@@ -54,6 +54,10 @@ workspace in it.
 | ~name~           | string            | the workspace name inside the root                              |
 
 A repository record carries ~repo_id~, ~name~, ~common_dir~, and ~registered_ms~.
+The remote identity is read at registration but deliberately not stored: no
+decision in this child needs it, and keeping the persisted identity to the
+common directory alone keeps registration reproducible across machines. The
+roles child can add it later, when role and remote policy actually need it.
 
 Lease records live in their own file, keyed by ~workspace_id~ and ~mode~.
 
