@@ -145,13 +145,16 @@ the next record or a typed refusal; it performs no IO and asserts the state lock
 in debug builds, the same shape child 1 used for ~leases::decide~.
 
 #+BEGIN_SRC rust
-pub(crate) fn step(record: &Run, event: Event, observed: &Observed) -> Result<Run, RpcError>
+pub fn step(record: Option<&Run>, event: Event, observed: &Observed) -> Result<EdgeDraft, RpcError>
 #+END_SRC
 
 ~Observed~ is the already-gathered evidence an edge's precondition needs: the
 terminal facts, the lease record, the workspace branch head, the evidence
 commit, the report disposition of this attempt, and the workspace closeout fact.
 Gathering happens before the lock; nothing in ~step~ reads a file or a process.
+The record is an ~Option~ because the first row of the table has no record yet:
+~delegate~ is admissible exactly when there is none, and every other event
+refuses without one.
 
 | From                | Event       | To            | Precondition read from ~Observed~                                                 |
 |---------------------+-------------+---------------+-----------------------------------------------------------------------------------|
@@ -171,7 +174,24 @@ Gathering happens before the lock; nothing in ~step~ reads a file or a process.
 Every other pair, including any edge out of ~Terminated~ and any backward step,
 is refused and writes nothing. The refusal names the only legal next event for
 the record's state, computed from the same table, so the message cannot drift
-from the rule.
+from the rule. A precondition that is not observed is refused separately, with
+the precondition named, so a caller can tell an illegal edge from an edge whose
+facts are not in yet.
+
+The master's single ~decide~ event is carried as three code events,
+~DecideAccept~, ~DecideRetry~, and ~DecideAbort~, so the refusal names the
+decision that was attempted and so the abort skip cannot be reached by a variant
+the caller did not choose. The row count above is unchanged: two rows carry
+~decide~, and only the abort row sets the skip flag.
+
+Parking is the one place where the master's "any non-terminal" needed a rule of
+its own, because two parking states exist and a second park on a parked record
+could otherwise lose ~parked_from~. The rule is: ~park~ is admissible from every
+chain state and from ~Blocked~, preserving the original ~parked_from~; ~park~ is
+refused from ~NeedsHuman~, because no automatic transition leaves ~NeedsHuman~;
+and ~park~ on a ~Blocked~ record is admissible only as an escalation to
+~NeedsHuman~, never as another ~Blocked~. That keeps the chain monotone through
+a park, a resume, and a re-park.
 
 The abort skip is recorded rather than normalized. The master permits exactly one
 skip, and a chain that silently re-labelled it would lose the property I3 exists
