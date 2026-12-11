@@ -144,9 +144,17 @@ no existing ~orch~ data. The five child changes are:
   state, and the ~Herdr.app~ and mobile boundary.
 
 ** Modified Capabilities
-None. The repository has no existing capability specifications under
-~openspec/specs/~, and this change adds capabilities without modifying any
-existing observable behavior of the terminal execution layer.
+None of the terminal execution layer's observable behavior changes, and the
+repository held no capability specification under ~openspec/specs/~ when this
+change was written.
+
+Two of the six capabilities now exist there, because child change
+~torcho-workspace-and-leases~ was archived on 2026-12-12 and its archive moved
+~orchestration/workspace-management~ and ~orchestration/write-leases~ into
+~openspec/specs/orchestration/~. This change's deltas for those two
+capabilities therefore add requirements to capability files that already exist,
+rather than creating them. The four capabilities still absent from
+~openspec/specs/~ are the ones children 2 to 5 add.
 
 * Impact
 
