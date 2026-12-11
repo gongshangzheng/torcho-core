@@ -93,19 +93,42 @@ byte-identical.
 - *WHEN* workspace creation and lease acquisition both succeeded and the run's terminal is live with a pid
 - *THEN* ~provision~ moves the record to ~Provisioned~ and appends the edge to the history
 
-** Requirement: The abort decision is the only skip and it is recorded as one
+** Requirement: The abort decision is a skip and it is recorded as one
 The transition from ~NeedsHuman~ to ~Terminated~ on an abort decision SHALL be
-the single permitted skip. It SHALL be admissible only with a non-empty reason
-and a stated decision basis, SHALL be marked as a skip in the history, and SHALL
-NOT be reachable from any other state or by any other event.
+admissible only with a non-empty reason and a stated decision basis, SHALL be
+marked as a skip in the history, and SHALL NOT be reachable from any other state
+or by any other event.
 
 *** Scenario: Abort records a skip
 - *WHEN* a person decides abort with a reason for a run parked in ~NeedsHuman~
 - *THEN* the record enters ~Terminated~, the history edge names ~decide~ and marks the step a skip, and the reason and basis are persisted
 
+** Requirement: The orphaned abandon is the second skip and only it leaves a park
+The transition from the orphaned park to ~Terminated~ on an ~abandon~ SHALL be
+admissible only with an observed exit fact, a write lease released through the
+audited path or absent, and a deliberately kept workspace. It SHALL be marked as
+a skip in the history, SHALL be the only automatic edge out of any parking state,
+and SHALL record outcome ~orphaned~.
+
+*** Scenario: An orphaned abandon records a skip
+- *WHEN* the daemon observes the child's exit for a run parked with cause ~orphaned_observed~, the lease is released in audit order or absent, and the workspace was kept
+- *THEN* the record enters ~Terminated~ with outcome ~orphaned~ and the history edge names ~abandon~ and marks the step a skip
+
+*** Scenario: A parked run whose lease release fails stays parked
+- *WHEN* the workspace was kept but the audited lease release fails or leaves the recovery barrier standing
+- *THEN* the run stays in the orphaned park with its lease and the diagnostic names the audited release as the blocker
+
+*** Scenario: An orphaned abandon records a skip
+- *WHEN* the daemon observes the child's exit for a run parked with cause ~orphaned_observed~, the lease is released in audit order or absent, and the workspace was kept
+- *THEN* the record enters ~Terminated~ with outcome ~orphaned~ and the history edge names ~abandon~ and marks the step a skip
+
+*** Scenario: A parked run whose lease release fails stays parked
+- *WHEN* the workspace was kept but the audited lease release fails or leaves the recovery barrier standing
+- *THEN* the run stays in the orphaned park with its lease and the diagnostic names the audited release as the blocker
+
 *** Scenario: No other skip exists
-- *WHEN* any event other than an abort decision would leave a non-terminal state for ~Terminated~
-- *THEN* the transition is refused and the record is unchanged
+- *WHEN* any event other than an abort decision or an orphaned abandon would leave a non-terminal state for ~Terminated~
+- *THEN* the transition is refused and the record is unchanged, and the enumerated state-and-event table shows exactly the two skip-capable pairs
 
 ** Requirement: An unknown exit fact parks the run and names its cause
 When a run's exit fact is unknown the run SHALL park in ~NeedsHuman~, and the

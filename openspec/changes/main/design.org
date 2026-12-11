@@ -135,7 +135,8 @@ edges; anything else is rejected and leaves the record unchanged.
 | any non-terminal     | ~NeedsHuman~ | ~park~          | a human decision is required: unknown exit fact, recovery barrier, reap-gate failure                      |
 | ~Blocked~            | parked-from  | ~resume~        | the named precondition is observed satisfied                                                              |
 | ~NeedsHuman~         | parked-from  | ~decide~        | accept or retry recorded with a non-empty reason                                                          |
-| ~NeedsHuman~         | ~Terminated~ | ~decide~        | abort recorded with a non-empty reason; the only permitted skip, recorded as such                        |
+| ~NeedsHuman~         | ~Terminated~ | ~decide~        | abort recorded with a non-empty reason; a skip, and one of exactly two permitted skip edges              |
+| orphaned park        | ~Terminated~ | ~abandon~       | observed exit fact for the bound terminal, write lease released through the audited path or absent, and the workspace kept deliberately; a skip, and the only automatic edge that leaves a park |
 
 The provision edge is ordered, because a lease binds a live terminal: create
 the workspace, start the terminal, then acquire the lease against it. The
@@ -173,8 +174,8 @@ unqualified; a correction is stated in the row.
 |-----+----------------------------------------------------------------------------------------------------+--------------------------------------------------|
 | I1  | At most one active write lease exists per workspace                                               | ~tests::i1_two_writers_one_wins~ (shipped)       |
 | I2  | No run parks for an unknown exit and any automatic reclaim stops with it                          | planned, child 2: ~run::tests::holder_lost_parks_and_blocks_reclaim~ |
-| I3  | The chain never moves backward, except from a parking state to its parked-from state              | planned, child 2: ~run::tests::chain_is_monotone~ |
-| I4  | A skip edge is rejected and the record is not written                                             | planned, child 2: ~run::tests::a_skip_is_rejected~ |
+| I3  | The chain never moves backward, except from a parking state to its parked-from state, and a parked run is abandoned only from the orphaned park | planned, child 2: ~run::tests::chain_is_monotone~ |
+| I4  | A skip edge is rejected unless it is one of the two named skips, and the test enumerates every state-and-event pair to prove which are skip-capable rather than trusting prose | planned, child 2: ~run::tests::a_skip_is_rejected~, ~run::tests::only_two_skips_are_capable~ |
 | I5  | A live terminal is bound to at most one non-terminal run                                          | planned, child 2: ~run::tests::one_terminal_one_run~ |
 | I6  | No run reaches ~Reaped~ with an unverified lease release                                          | planned, child 2: ~run::tests::reaped_requires_lease_release~ |
 | I7  | Blocked leases are never pruned automatically                                                     | ~tests::i7_prune_leaves_blocked~ (shipped; was ~leases::tests::prune_leaves_blocked~) |
@@ -520,8 +521,10 @@ Parent death alone releases nothing. The sequence is fixed: the parent terminal
 finishes, the daemon terminates the bound child terminal, the child's exit fact
 is observed on its terminal record (state finished with an exit code or a
 signal), and only then is the write lease released in the audit order — attempt,
-delete, directory flush, result — and the run closed as ~Terminated~ with
-outcome ~orphaned~. Releasing the lease at the moment of the parent's death would
+delete, directory flush, result. The run parks first, in the Blocked-class
+~orphaned_observed~ park that nobody may resume, and only the ~abandon~ edge
+carries it from there to ~Terminated~ with outcome ~orphaned~. Nothing jumps
+from a working state to ~Terminated~. Releasing the lease at the moment of the parent's death would
 admit a new writer in two cases that are both still live: the killed child
 finishing its last writes, and a child that is in fact still running when the
 daemon was absent or its machine line was down. That is the fail-open shape the
@@ -638,7 +641,7 @@ only the safe actions with ~--apply~, and prints JSON for scripts.
 | Class      | Observed state                                                                  | Action                                                                                                    |
 |------------+---------------------------------------------------------------------------------+-----------------------------------------------------------------------------------------------------------|
 | ~intact~   | terminal live, lease owner matches that terminal, workspace path exists         | rebind, and the run returns to its chain state: a run that was ~Executing~ keeps running, not re-dispatched  |
-| ~orphaned~ | parent finished, child terminated by the existing orphan path                   | wait for the observed exit fact, then release the lease in audit order, run ends ~Terminated~ with outcome ~orphaned~, worktree and branch kept |
+| ~orphaned~ | parent finished, child terminated by the existing orphan path                   | the run is in its chain state until the exit fact is observed; the first pass parks it in the Blocked-class orphaned park (~Blocked~, cause ~orphaned_observed~), then the ~abandon~ edge ends it ~Terminated~ with outcome ~orphaned~ once the lease is released in audit order and the workspace is kept. An unmet precondition leaves it parked, never ~Terminated~ |
 | ~unknown~  | exit fact unknowable: ~holder_lost~, restart without adoption, disconnected line | park in ~NeedsHuman~ and hold the lease; never guess                                                       |
 | ~missing~  | the referenced terminal and worktree are both gone                              | mark ~missing~ and name it in the output; delete no record and no directory                                |
 

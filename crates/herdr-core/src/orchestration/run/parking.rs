@@ -43,6 +43,9 @@ pub fn diagnostic(record: &Run, cause: ParkCause, observed_address: Option<&str>
         ParkCause::HolderLost => {
             format!("{}: terminal {address} has reason holder_lost with no exit_code and no signal", cause.name())
         }
+        ParkCause::OrphanedObserved => {
+            format!("{}: terminal {address} exited after its parent finished", cause.name())
+        }
         ParkCause::Other | ParkCause::Unspecified => {
             format!("{}: terminal {address} has no observed exit fact", cause.name())
         }

@@ -49,6 +49,7 @@ pub enum Event {
     DecideAccept,
     DecideRetry,
     DecideAbort,
+    Abandon,
 }
 
 impl Event {
@@ -66,6 +67,7 @@ impl Event {
             Event::DecideAccept => "decide accept",
             Event::DecideRetry => "decide retry",
             Event::DecideAbort => "decide abort",
+            Event::Abandon => "abandon",
         }
     }
 }
@@ -164,6 +166,9 @@ pub enum ParkCause {
     StoppedByRestart,
     NoTerminalToAdopt,
     LineDisconnected,
+    /// The parent finished and the child's exit was observed. A Blocked-class
+    /// park nobody may resume; the only way out is the abandon edge.
+    OrphanedObserved,
     Other,
     #[default]
     Unspecified,
@@ -176,6 +181,7 @@ impl ParkCause {
             ParkCause::StoppedByRestart => "stopped_by_restart",
             ParkCause::NoTerminalToAdopt => "no_terminal_to_adopt",
             ParkCause::LineDisconnected => "line_disconnected",
+            ParkCause::OrphanedObserved => "orphaned_observed",
             ParkCause::Other => "other",
             ParkCause::Unspecified => "unspecified",
         }

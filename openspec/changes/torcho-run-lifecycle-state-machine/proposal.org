@@ -40,9 +40,11 @@ record already holds.
 
 The record follows the master's seven-state chain with its complete allowed
 transition table expressed as code-level preconditions and events, the
-~parked_from~ field, the two parking states ~Blocked~ and ~NeedsHuman~, and the
-single permitted skip from ~NeedsHuman~ to ~Terminated~ by an abort decision,
-recorded as a skip in the history.
+~parked_from~ field, and the two parking states ~Blocked~ and ~NeedsHuman~. Two
+skip edges are permitted, both recorded as skips in the history: the abort a
+person decides from ~NeedsHuman~, and the ~abandon~ the daemon applies from the
+orphaned park once the child's exit is observed, the lease is released in audit
+order or absent, and the workspace is kept.
 
 An unknown exit fact parks the run fail-closed: the three observable causes are
 terminal reason ~holder_lost~ or ~stopped_by_restart~ with no exit code and no

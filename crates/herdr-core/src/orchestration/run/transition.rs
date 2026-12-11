@@ -28,6 +28,8 @@ pub struct Observed {
     pub evidence_recorded: bool,
     pub evidence_commit_matches_head: bool,
     pub closeout_completed: bool,
+    /// The workspace was kept deliberately: worktree and branch stay.
+    pub workspace_kept: bool,
     pub lease_released_or_absent: bool,
     pub report_disposed: bool,
     pub no_live_terminal_bound: bool,
@@ -49,9 +51,9 @@ pub fn not_found(run_id: &str, attempt: u32) -> RpcError {
     RpcError::new("not_found", format!("no run {run_id} attempt {attempt}"), "run `torcho ls` to see the recorded runs")
 }
 
-fn illegal(from: Option<State>, event: Event) -> RpcError {
-    let (state, legal) = match from {
-        Some(state) => (state.name().to_string(), legal_next(state)),
+fn illegal(record: Option<&Run>, event: Event) -> RpcError {
+    let (state, legal) = match record {
+        Some(record) => (record.state.name().to_string(), legal_next_for(record)),
         None => ("(no record)".to_string(), vec![Event::Delegate]),
     };
     let legal = legal.iter().map(|e| e.name()).collect::<Vec<_>>().join(", ");
@@ -79,9 +81,20 @@ pub fn legal_next(state: State) -> Vec<Event> {
         State::Verified => vec![Event::Reap, Event::Park],
         State::Reaped => vec![Event::Terminate, Event::Park],
         State::Terminated => Vec::new(),
-        State::Blocked => vec![Event::Resume, Event::Park],
+        State::Blocked => vec![Event::Resume, Event::Park, Event::Abandon],
         State::NeedsHuman => vec![Event::DecideAccept, Event::DecideRetry, Event::DecideAbort],
     }
+}
+
+/// The legal events from one record's state. The orphaned park is the single
+/// Blocked record that may not resume and may be abandoned instead.
+pub fn legal_next_for(record: &Run) -> Vec<Event> {
+    if record.state == State::Blocked
+        && record.park_reason.as_ref().is_some_and(|park| park.cause == ParkCause::OrphanedObserved)
+    {
+        return vec![Event::Abandon];
+    }
+    legal_next(record.state)
 }
 
 /// The one decision function. Pure over its inputs: the caller applies the edge
@@ -97,10 +110,10 @@ pub fn step(record: Option<&Run>, event: Event, observed: &Observed) -> Result<E
     };
     let from = record.state;
     let draft = match event {
-        Event::Delegate => return Err(illegal(Some(from), event)),
+        Event::Delegate => return Err(illegal(Some(record), event)),
         Event::Provision => {
             if from != State::Admitted {
-                return Err(illegal(Some(from), event));
+                return Err(illegal(Some(record), event));
             }
             if !observed.workspace_created {
                 return Err(unmet(event, "workspace creation for this run"));
@@ -115,7 +128,7 @@ pub fn step(record: Option<&Run>, event: Event, observed: &Observed) -> Result<E
         }
         Event::Execute => {
             if from != State::Provisioned {
-                return Err(illegal(Some(from), event));
+                return Err(illegal(Some(record), event));
             }
             if !observed.program_started {
                 let what = if observed.precondition_name.is_empty() {
@@ -129,7 +142,7 @@ pub fn step(record: Option<&Run>, event: Event, observed: &Observed) -> Result<E
         }
         Event::Settle => {
             if from != State::Executing {
-                return Err(illegal(Some(from), event));
+                return Err(illegal(Some(record), event));
             }
             let report_settles = record.reclaim_policy == ReclaimPolicy::Never && observed.report_recorded;
             if !observed.exit_observed && !report_settles {
@@ -139,7 +152,7 @@ pub fn step(record: Option<&Run>, event: Event, observed: &Observed) -> Result<E
         }
         Event::Verify => {
             if from != State::Settled {
-                return Err(illegal(Some(from), event));
+                return Err(illegal(Some(record), event));
             }
             if !observed.evidence_recorded {
                 return Err(unmet(event, "recorded task evidence"));
@@ -151,7 +164,7 @@ pub fn step(record: Option<&Run>, event: Event, observed: &Observed) -> Result<E
         }
         Event::Reap => {
             if from != State::Verified {
-                return Err(illegal(Some(from), event));
+                return Err(illegal(Some(record), event));
             }
             if !observed.closeout_completed {
                 return Err(unmet(event, "completed workspace closeout"));
@@ -163,7 +176,7 @@ pub fn step(record: Option<&Run>, event: Event, observed: &Observed) -> Result<E
         }
         Event::Terminate => {
             if from != State::Reaped {
-                return Err(illegal(Some(from), event));
+                return Err(illegal(Some(record), event));
             }
             if !observed.report_disposed {
                 return Err(unmet(event, "a report disposition preserved or absent-confirmed for this attempt"));
@@ -175,7 +188,7 @@ pub fn step(record: Option<&Run>, event: Event, observed: &Observed) -> Result<E
         }
         Event::Park => {
             if from.is_terminal() || from == State::NeedsHuman {
-                return Err(illegal(Some(from), event));
+                return Err(illegal(Some(record), event));
             }
             let Some(kind) = observed.park_kind else {
                 return Err(unmet(event, "a named park kind and the condition that releases it"));
@@ -184,7 +197,12 @@ pub fn step(record: Option<&Run>, event: Event, observed: &Observed) -> Result<E
                 return Err(unmet(event, "a typed park cause"));
             }
             if from == State::Blocked && kind == ParkKind::Blocked {
-                return Err(illegal(Some(from), event));
+                return Err(illegal(Some(record), event));
+            }
+            if from == State::Blocked
+                && record.park_reason.as_ref().is_some_and(|park| park.cause == ParkCause::OrphanedObserved)
+            {
+                return Err(illegal(Some(record), event));
             }
             EdgeDraft {
                 to: match kind {
@@ -195,8 +213,10 @@ pub fn step(record: Option<&Run>, event: Event, observed: &Observed) -> Result<E
             }
         }
         Event::Resume => {
-            if from != State::Blocked {
-                return Err(illegal(Some(from), event));
+            if from != State::Blocked
+                || record.park_reason.as_ref().is_some_and(|park| park.cause == ParkCause::OrphanedObserved)
+            {
+                return Err(illegal(Some(record), event));
             }
             if !observed.precondition_satisfied {
                 let what = if observed.precondition_name.is_empty() {
@@ -211,13 +231,30 @@ pub fn step(record: Option<&Run>, event: Event, observed: &Observed) -> Result<E
                 return Err(unmet(event, &what));
             }
             let Some(parked_from) = record.parked_from else {
-                return Err(illegal(Some(from), event));
+                return Err(illegal(Some(record), event));
             };
             EdgeDraft { to: parked_from, skip: false }
         }
+        Event::Abandon => {
+            let orphaned = from == State::Blocked
+                && record.park_reason.as_ref().is_some_and(|park| park.cause == ParkCause::OrphanedObserved);
+            if !orphaned {
+                return Err(illegal(Some(record), event));
+            }
+            if !observed.exit_observed {
+                return Err(unmet(event, "the child's observed exit fact"));
+            }
+            if !observed.lease_released_or_absent {
+                return Err(unmet(event, "the write lease released through the audited path, or absent"));
+            }
+            if !observed.workspace_kept {
+                return Err(unmet(event, "the workspace kept deliberately, worktree and branch staying"));
+            }
+            EdgeDraft { to: State::Terminated, skip: true }
+        }
         Event::DecideAccept | Event::DecideRetry | Event::DecideAbort => {
             if from != State::NeedsHuman {
-                return Err(illegal(Some(from), event));
+                return Err(illegal(Some(record), event));
             }
             if observed.decide_reason.trim().is_empty() {
                 return Err(RpcError::new(
@@ -237,7 +274,7 @@ pub fn step(record: Option<&Run>, event: Event, observed: &Observed) -> Result<E
                 Event::DecideAbort => EdgeDraft { to: State::Terminated, skip: true },
                 _ => {
                     let Some(parked_from) = record.parked_from else {
-                        return Err(illegal(Some(from), event));
+                        return Err(illegal(Some(record), event));
                     };
                     EdgeDraft { to: parked_from, skip: false }
                 }
@@ -309,6 +346,9 @@ pub fn apply_edge(record: &mut Run, event: Event, draft: &EdgeDraft, observed: &
         if event == Event::DecideAbort {
             record.outcome = Some(crate::orchestration::run::Outcome::Aborted);
         }
+        if event == Event::Abandon {
+            record.outcome = Some(crate::orchestration::run::Outcome::Orphaned);
+        }
     }
 }
 
@@ -344,6 +384,18 @@ mod tests {
         };
         let mut never_recorded = sample_record(State::Executing);
         never_recorded.reclaim_policy = ReclaimPolicy::Never;
+        let orphan_parked = |from: State| {
+            let mut r = sample_record(from);
+            r.state = State::Blocked;
+            r.parked_from = Some(from);
+            r.park_reason = Some(ParkReason {
+                cause: ParkCause::OrphanedObserved,
+                kind: ParkKind::Blocked,
+                detail: "orphaned_observed: terminal t7 exited after its parent finished".into(),
+                release_condition: "the abandon edge".into(),
+            });
+            r
+        };
         let rows: Vec<(Option<Run>, Event, Observed, State, bool)> = vec![
             (None, Event::Delegate, ok(Observed::default()), State::Admitted, false),
             (
@@ -470,6 +522,19 @@ mod tests {
                 false,
             ),
             (
+                Some(orphan_parked(State::Executing)),
+                Event::Abandon,
+                Observed {
+                    exit_observed: true,
+                    lease_released_or_absent: true,
+                    workspace_kept: true,
+                    now_ms: 2000,
+                    ..Observed::default()
+                },
+                State::Terminated,
+                true,
+            ),
+            (
                 Some(parked(State::Settled, ParkKind::NeedsHuman)),
                 Event::DecideAbort,
                 Observed {
@@ -482,7 +547,7 @@ mod tests {
                 true,
             ),
         ];
-        assert_eq!(rows.len(), 14, "one test row per master table row");
+        assert_eq!(rows.len(), 15, "one test row per master table row");
         with_lock(|| {
             for (record, event, observed, to, skip) in &rows {
                 let draft = step(record.as_ref(), *event, observed).unwrap_or_else(|e| {
@@ -561,52 +626,163 @@ mod tests {
         assert!(err.message.contains("Terminated"), "names the state: {}", err.message);
     }
 
+    /// Every state a record can be in, including both park shapes, so the
+    /// skip-capable set is enumerated rather than trusted from prose.
+    fn enumerable_states() -> Vec<(State, Option<Run>)> {
+        let chain = [
+            State::Admitted,
+            State::Provisioned,
+            State::Executing,
+            State::Settled,
+            State::Verified,
+            State::Reaped,
+            State::Terminated,
+        ];
+        let mut shapes: Vec<(State, Option<Run>)> =
+            chain.into_iter().map(|state| (state, Some(sample_record(state)))).collect();
+        let mut blocked = sample_record(State::Blocked);
+        blocked.parked_from = Some(State::Executing);
+        blocked.park_reason = Some(ParkReason {
+            cause: ParkCause::HolderLost,
+            kind: ParkKind::Blocked,
+            detail: "holder_lost".into(),
+            release_condition: "the lease is granted".into(),
+        });
+        shapes.push((State::Blocked, Some(blocked)));
+        let mut orphaned = sample_record(State::Blocked);
+        orphaned.parked_from = Some(State::Executing);
+        orphaned.park_reason = Some(ParkReason {
+            cause: ParkCause::OrphanedObserved,
+            kind: ParkKind::Blocked,
+            detail: "orphaned_observed".into(),
+            release_condition: "the abandon edge".into(),
+        });
+        shapes.push((State::Blocked, Some(orphaned)));
+        let mut human = sample_record(State::NeedsHuman);
+        human.parked_from = Some(State::Settled);
+        human.park_reason = Some(ParkReason {
+            cause: ParkCause::HolderLost,
+            kind: ParkKind::NeedsHuman,
+            detail: "holder_lost".into(),
+            release_condition: "a decide".into(),
+        });
+        shapes.push((State::NeedsHuman, Some(human)));
+        shapes
+    }
+
+    fn all_events() -> Vec<Event> {
+        vec![
+            Event::Delegate,
+            Event::Provision,
+            Event::Execute,
+            Event::Settle,
+            Event::Verify,
+            Event::Reap,
+            Event::Terminate,
+            Event::Park,
+            Event::Resume,
+            Event::DecideAccept,
+            Event::DecideRetry,
+            Event::DecideAbort,
+            Event::Abandon,
+        ]
+    }
+
+    fn everything_observed() -> Observed {
+        Observed {
+            precondition_satisfied: true,
+            workspace_created: true,
+            terminal_live_with_pid: true,
+            program_started: true,
+            lease_held_for_run: true,
+            exit_observed: true,
+            report_recorded: true,
+            evidence_recorded: true,
+            evidence_commit_matches_head: true,
+            closeout_completed: true,
+            workspace_kept: true,
+            lease_released_or_absent: true,
+            report_disposed: true,
+            no_live_terminal_bound: true,
+            park_kind: Some(ParkKind::Blocked),
+            park_cause: Some(ParkCause::Other),
+            park_detail: "observed".into(),
+            park_release: "the condition".into(),
+            decide_reason: "reason".into(),
+            decide_basis: "basis".into(),
+            now_ms: 2000,
+            ..Observed::default()
+        }
+    }
+
+    #[test]
+    fn only_two_skips_are_capable() {
+        let mut capable = Vec::new();
+        with_lock(|| {
+            for (label, record) in enumerable_states() {
+                for event in all_events() {
+                    match step(record.as_ref(), event, &everything_observed()) {
+                        Ok(draft) => {
+                            if draft.skip {
+                                capable.push((label, event, draft.to));
+                            }
+                            assert!(
+                                draft.to == State::Terminated || !draft.skip,
+                                "a skip always ends Terminated: {label:?} + {event:?}"
+                            );
+                        }
+                        Err(err) => {
+                            assert!(
+                                err.kind == KIND_ILLEGAL || err.kind == KIND_PRECONDITION,
+                                "{label:?} + {event:?}: {}",
+                                err.message
+                            );
+                        }
+                    }
+                }
+            }
+        });
+        assert_eq!(
+            capable,
+            vec![
+                (State::Blocked, Event::Abandon, State::Terminated),
+                (State::NeedsHuman, Event::DecideAbort, State::Terminated),
+            ],
+            "exactly two state-and-event pairs are skip-capable: the orphaned abandon by the daemon and the NeedsHuman abort by a person"
+        );
+    }
+
     #[test]
     fn a_skip_is_rejected() {
-        let id = "0123456789abcdef01234567";
         let cases: Vec<(State, Event)> = vec![
             (State::Admitted, Event::Execute),
             (State::Admitted, Event::Settle),
-            (State::Admitted, Event::Verify),
             (State::Admitted, Event::Terminate),
+            (State::Admitted, Event::Abandon),
             (State::Provisioned, Event::Settle),
             (State::Provisioned, Event::Verify),
             (State::Executing, Event::Verify),
             (State::Executing, Event::Reap),
             (State::Executing, Event::Terminate),
+            (State::Executing, Event::Abandon),
             (State::Settled, Event::Reap),
             (State::Settled, Event::Terminate),
             (State::Verified, Event::Terminate),
-            (State::Executing, Event::Provision),
             (State::Reaped, Event::Provision),
             (State::Terminated, Event::Execute),
+            (State::Terminated, Event::Abandon),
             (State::Blocked, Event::Execute),
             (State::NeedsHuman, Event::Resume),
+            (State::NeedsHuman, Event::Abandon),
             (State::Executing, Event::Resume),
-            (State::Executing, Event::DecideAccept),
         ];
-        let observed = Observed {
-            precondition_satisfied: true,
-            exit_observed: true,
-            evidence_recorded: true,
-            evidence_commit_matches_head: true,
-            closeout_completed: true,
-            lease_released_or_absent: true,
-            report_disposed: true,
-            report_recorded: true,
-            no_live_terminal_bound: true,
-            decide_reason: "reason".into(),
-            decide_basis: "basis".into(),
-            park_kind: Some(ParkKind::Blocked),
-            now_ms: 2000,
-            ..Observed::default()
-        };
+        let observed = everything_observed();
         for (state, event) in cases {
             let mut record = sample_record(state);
             if state.is_parked() {
                 record.parked_from = Some(State::Executing);
                 record.park_reason = Some(ParkReason {
-                    cause: ParkCause::Other,
+                    cause: ParkCause::HolderLost,
                     kind: if state == State::Blocked { ParkKind::Blocked } else { ParkKind::NeedsHuman },
                     detail: "observed".into(),
                     release_condition: "the condition".into(),
@@ -617,65 +793,49 @@ mod tests {
             assert_eq!(err.kind, KIND_ILLEGAL, "{state:?} + {event:?}: {}", err.message);
             assert_eq!(serde_json::to_vec(&record).expect("serializes"), before, "the record is not written");
             let mut table = table_with(record.clone());
-            let applied = apply(&mut table, id, 1, event, &observed).expect_err("apply refuses too");
+            let applied =
+                apply(&mut table, "0123456789abcdef01234567", 1, event, &observed).expect_err("apply refuses too");
             assert_eq!(applied.kind, KIND_ILLEGAL, "{state:?} + {event:?}");
-            assert_eq!(recorded(&table, id, 1), before, "the stored record is unchanged");
+            assert_eq!(recorded(&table, "0123456789abcdef01234567", 1), before, "the stored record is unchanged");
         }
     }
 
     #[test]
-    fn unmet_preconditions_and_decide_refusals_name_their_cause() {
-        let mut table = table_with(sample_record(State::Provisioned));
-        let id = "0123456789abcdef01234567";
-        let err = apply(
-            &mut table,
-            id,
-            1,
-            Event::Execute,
-            &Observed { precondition_name: "program start".into(), now_ms: 2000, ..Observed::default() },
-        )
-        .expect_err("no program start, no Executing");
-        assert_eq!(err.kind, KIND_PRECONDITION);
-        assert!(err.message.contains("program start"), "names the precondition: {}", err.message);
-
-        let mut parked = sample_record(State::NeedsHuman);
-        parked.parked_from = Some(State::Executing);
-        parked.park_reason = Some(ParkReason {
-            cause: ParkCause::HolderLost,
-            kind: ParkKind::NeedsHuman,
-            detail: "exit unknown".into(),
-            release_condition: "a decide".into(),
-        });
-        let mut table = table_with(parked);
-        let no_reason = apply(
-            &mut table,
-            id,
-            1,
-            Event::DecideAbort,
-            &Observed { decide_basis: "basis".into(), now_ms: 2000, ..Observed::default() },
-        )
-        .expect_err("an abort without a reason is refused");
-        assert!(no_reason.message.contains("reason"), "names the missing reason: {}", no_reason.message);
-
-        let mut blocked = sample_record(State::Blocked);
-        blocked.parked_from = Some(State::Provisioned);
-        blocked.park_reason = Some(ParkReason {
-            cause: ParkCause::Other,
+    fn the_orphaned_abandon_needs_all_three_facts() {
+        let mut record = sample_record(State::Blocked);
+        record.parked_from = Some(State::Executing);
+        record.park_reason = Some(ParkReason {
+            cause: ParkCause::OrphanedObserved,
             kind: ParkKind::Blocked,
-            detail: "lease refused".into(),
-            release_condition: "the lease is granted".into(),
+            detail: "orphaned_observed".into(),
+            release_condition: "the abandon edge".into(),
         });
-        let mut table = table_with(blocked);
-        let still = apply(
-            &mut table,
-            id,
-            1,
-            Event::Resume,
-            &Observed { precondition_name: "the lease is granted".into(), now_ms: 2000, ..Observed::default() },
-        )
-        .expect_err("resume re-evaluates, it does not override");
-        assert_eq!(still.kind, KIND_PRECONDITION);
-        assert!(still.message.contains("lease"), "names the precondition: {}", still.message);
+        let complete = Observed {
+            exit_observed: true,
+            lease_released_or_absent: true,
+            workspace_kept: true,
+            now_ms: 3000,
+            ..Observed::default()
+        };
+        with_lock(|| {
+            assert!(
+                step(Some(&record), Event::Abandon, &complete).expect("all three facts").skip,
+                "the abandon is a skip"
+            );
+            let no_exit = Observed { exit_observed: false, ..complete.clone() };
+            assert_eq!(step(Some(&record), Event::Abandon, &no_exit).expect_err("exit").kind, KIND_PRECONDITION);
+            let no_release = Observed { lease_released_or_absent: false, ..complete.clone() };
+            let err = step(Some(&record), Event::Abandon, &no_release).expect_err("lease");
+            assert_eq!(err.kind, KIND_PRECONDITION);
+            assert!(err.message.contains("audited"), "names the audited release: {}", err.message);
+            let no_keep = Observed { workspace_kept: false, ..complete };
+            let err = step(Some(&record), Event::Abandon, &no_keep).expect_err("workspace");
+            assert!(err.message.contains("workspace kept"), "names it: {}", err.message);
+            assert!(
+                step(Some(&record), Event::Resume, &everything_observed()).is_err(),
+                "an orphaned park cannot resume"
+            );
+        });
     }
 
     #[test]

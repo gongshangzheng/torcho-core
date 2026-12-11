@@ -169,7 +169,8 @@ refuses without one.
 | any non-terminal    | ~park~      | ~NeedsHuman~  | a person is required: unknown exit, barrier, failed gate                          |
 | ~Blocked~           | ~resume~    | ~parked_from~ | that precondition is observed satisfied                                           |
 | ~NeedsHuman~        | ~decide~    | ~parked_from~ | accept or retry with a non-empty reason and basis                                 |
-| ~NeedsHuman~        | ~decide~    | ~Terminated~  | abort with a non-empty reason and basis; the only skip, flagged in the history    |
+| ~NeedsHuman~        | ~decide~    | ~Terminated~  | abort with a non-empty reason and basis; a skip, one of exactly two skip edges     |
+| orphaned park       | ~abandon~   | ~Terminated~  | observed exit fact, lease released in audit order or absent, workspace kept; a skip, and the only automatic edge out of a park |
 
 Every other pair, including any edge out of ~Terminated~ and any backward step,
 is refused and writes nothing. The refusal names the only legal next event for
@@ -193,11 +194,24 @@ and ~park~ on a ~Blocked~ record is admissible only as an escalation to
 ~NeedsHuman~, never as another ~Blocked~. That keeps the chain monotone through
 a park, a resume, and a re-park.
 
-The abort skip is recorded rather than normalized. The master permits exactly one
-skip, and a chain that silently re-labelled it would lose the property I3 exists
-to protect: reading a history must show that the run did not settle, verify, or
-reap. The history edge therefore carries a skip flag, and the record's outcome
-records ~aborted~ with the decision basis.
+Skips are recorded rather than normalized. The master permits exactly two skip
+edges — the abort a person decides from ~NeedsHuman~, and the ~abandon~ the
+daemon applies from the orphaned park after it has observed the child's exit —
+and a chain that silently re-labelled either would lose the property I3 exists to
+protect: reading a history must show that the run did not settle, verify, or
+reap. Every history edge therefore carries a skip flag, the abort records
+~aborted~ with the decision basis, and the abandon records ~orphaned~ with the
+observed exit it read.
+
+The orphaned park is narrower than an ordinary park in both directions. It is a
+~Blocked~-class park with the typed cause ~orphaned_observed~, so nobody may
+~resume~ it, and it is refused as a target of a second ~park~. Its only exit is
+~abandon~, whose three preconditions are that the child's exit fact is observed
+rather than inferred, that the run's write lease was released through the audited
+deletion path or is absent, and that the workspace was kept deliberately with its
+worktree and branch staying. If any one is unmet the run stays parked and the
+diagnostic names which one; the case where the workspace is kept but the lease
+release fails therefore stays parked with its lease, never ~Terminated~.
 
 ** Provisioning order and the program-start observation
 
@@ -476,7 +490,7 @@ session the repository's traps require; no test starts a real agent.
 |-----+--------------------------------------------------------+-------------------------------+-----------------------------|
 | I2  | ~run::tests::holder_lost_parks_and_blocks_reclaim~      | ~run/parking.rs~              | this child                  |
 | I3  | ~run::tests::chain_is_monotone~                         | ~run/transition.rs~           | this child                  |
-| I4  | ~run::tests::a_skip_is_rejected~                        | ~run/transition.rs~           | this child                  |
+| I4  | ~run::tests::a_skip_is_rejected~, ~run::tests::only_two_skips_are_capable~ | ~run/transition.rs~           | this child                  |
 | I5  | ~run::tests::one_terminal_one_run~                      | ~run/transition.rs~           | this child                  |
 | I6  | ~run::tests::reaped_requires_lease_release~             | ~run/gate.rs~                 | this child                  |
 | I13 | ~run::tests::terminal_record_gains_no_field~             | ~run.rs~                      | this child, on the record it writes |
