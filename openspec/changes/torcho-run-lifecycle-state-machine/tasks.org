@@ -3,7 +3,7 @@
 #+OPENSPEC_TASK_MODEL: leaf-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 
-* DOING Run lifecycle state machine
+* DONE Run lifecycle state machine
 :PROPERTIES:
 :ID: 518306fa-0553-4deb-998e-af1bf3518a36
 :END:
@@ -106,7 +106,7 @@ Tests run::tests::driver_success_is_not_exit_proof (I21) and run::tests::exit_ze
 :RECORDED_AT: 2026-12-11T22:16:35.997Z
 :END:
 Landed in 8ef631b. run/verdict.rs defines TerminalObservation, the only view a run decision takes of a terminal record: state is live with a pid and no loss, program_lost, program_started, exit_code, signal, reason, and exit_proven (not live with a code or a signal). The exit fact is recorded only from those fields, or from exit_from_decision with a non-empty basis and a code or signal; no driver result, status word, turn, or prose enters either path. I21 is proven by driver_success_is_not_exit_proof: a running terminal yields no exit fact, last_exit stays empty, the run does not settle, and a decision without a basis is refused. Acceptance is separate and a set, not a boolean: acceptance_passed requires a non-empty set with every command zero, record_evidence records a commit only on a pass, and verification_blocker names exit_not_proven, the failing command with its exit code, or evidence_not_recorded for an empty set. I26 is proven by exit_zero_is_not_acceptance in both directions: zero exit with a failing command is not verified and names the command and code, and passing acceptance with an unconfirmed exit is not verified. The report disposition is per attempt: record_report refuses any attempt but the record's own, requires a captured body for preserved and both a reason reference and a confirmation basis for absent-confirmed, treats half of the pair as unknown rather than disposed, and changes no run state; a_report_is_disposed_per_attempt_and_changes_no_state proves attempt 1's report does not satisfy attempt 2 and that recording leaves state and evidence untouched. Capture of the trailing output through terminal.read stays child 4's, in orchestration/report.rs.
-** DOING Lifecycle policy fields and the reclaim gate
+** DONE Lifecycle policy fields and the reclaim gate
 :PROPERTIES:
 :ID: ba67c0f5-d56d-41a4-94ad-0983441466bf
 :DEPENDS_ON: 7b1e3e89-b676-407b-b394-59d9e980dff8, ed7304e1-5972-468a-83ba-d0fdc705fc2e
@@ -127,7 +127,7 @@ Lifecycle policy is two immutable admission-time fields. policy::tests::policy_d
 The reclaim gate is one five-condition conjunction with a per-condition report. gate::tests::each_blocker_is_reproduced_singly builds a record that satisfies four of the five and checks the gate refuses while naming exactly the missing one, once for each condition, so a partial match is expressible only as a named blocker. gate::tests::reaped_requires_lease_release covers the condition that overlaps the lease, and gate::tests::reclaim_never_is_never_reclaimed proves reclaim_policy never is excluded before the conjunction is even evaluated and reports never_excluded. gate::tests::reap_does_not_wait_for_the_round proves I25: reclaim evaluates and reaps one run independently, so a sibling that is not reclaimable does not hold the round.
 
 Verification at 213b2d0 with ZIG=/Volumes/LEGION_PSSD/toolchain/zig/zig and proxy variables unset: cargo test --locked --lib orchestration -> 95 passed, 0 failed, 286 filtered out, exit 0 (log /tmp/hc-verify/test-orch.txt); cargo test --locked --lib -> 380 passed, 1 ignored, exit 0; cargo clippy -p herdr-core --lib -- -D warnings -> exit 0; cargo fmt --all -- --check -> exit 0. No upstream file changed in this leaf.
-** TODO Finish hook, orphan cascade and startup reconcile
+** DONE Finish hook, orphan cascade and startup reconcile
 :PROPERTIES:
 :ID: 5d3835af-be68-4e23-8a3c-ca86d089778c
 :DEPENDS_ON: e2258b87-b796-47c3-8416-383681baf0b1, ba67c0f5-d56d-41a4-94ad-0983441466bf
@@ -151,7 +151,21 @@ hooks::tests::startup_reconcile_runs_once_before_admission proves the reconcile 
 
 Verification at 213b2d0 with ZIG=/Volumes/LEGION_PSSD/toolchain/zig/zig and proxy variables unset: cargo test --locked --lib orchestration -> 95 passed, exit 0 (log /tmp/hc-verify/test-orch.txt); cargo test --locked --lib -> 380 passed, 1 ignored; clippy -p herdr-core --lib -- -D warnings -> exit 0; fmt --all -- --check -> exit 0. Row 13, the one-call hook inside Core::record_finish, is deliberately not wired in this leaf and is still to be added as its own c
 Report: /tmp/hc-verify/leaf7.md (2122 bytes, 7 lines)
-** TODO Run-side recovery classification
+**** [PASS] 2026-12-11T22:44:35.316Z wired at a197cfd: finish hook in Core::record_finish, startup reconcile in Core::start, both proven by invocation in runtime::tests
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 432b2af8ee6612dd7ba2673502063db91e135b0d0c330b005a76665d8fb0f1ee
+:RECORDED_AT: 2026-12-11T22:44:35.316Z
+:END:
+The finish hook and the startup reconcile are now wired, so hooks.rs has production callers and nothing in it is dead code.
+
+The finish call site is Core::record_finish, immediately after st.reg.finish(id, exit.code, exit.signal, reason, now_ms()) at runtime.rs:460, through a new private helper Core::observe_run_finish that clones the finished terminal record and calls hooks::observe_finish with it. That function is the only place a finish enters the daemon for an exit, a kill, holder_lost, and stopped_by_restart, so it is the only place a run learns of a finish. The helper performs no disk IO: the run and lease tables only mark themselves dirty for the ordered writer, and save_dirty is what queues files, so nothing that touches disk runs under the state lock. It writes no terminal fact; the two new assertions prove the terminal schema key set is unchanged across the finish and that the exit fact lands on the run.
+
+The startup call site is Core::start, after attach_all() returns and before Ok(core), so the reconcile runs after adoption and before the core can serve anything. It is guarded by a Core field holding hooks::Startup, so a second call in the same boot returns None and changes nothing, and a second boot over the same state is a no-op because recover::reconcile is idempotent. Both call sites are one new base change row each: row 13 for the finish hook, added when this child was authored, and row 14 for the startup call, added with this wiring because the master's table had no row for it.
+
+Wiring is proven by invocation, not by prose, with two unit tests in runtime::tests, since Core::start and Core::record_finish are reachable there without new scaffolding: runtime::tests::a_finish_reaches_its_run_through_record_finish boots an isolated core, inserts an Executing run bound to a live terminal, calls Core::record_finish, and asserts the run moved to Settled with exit code 0 recorded and last_exit.observed_ms set, while the terminal schema key set is unchanged; runtime::tests::startup_reconciles_loaded_runs_
+Report: /tmp/hc-verify/leaf7-wiring.md (3463 bytes, 13 lines)
+** DONE Run-side recovery classification
 :PROPERTIES:
 :ID: 529380ed-d64d-446d-9b9e-bfe157be2fd8
 :DEPENDS_ON: 5d3835af-be68-4e23-8a3c-ca86d089778c
