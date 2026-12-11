@@ -47,6 +47,12 @@ pub struct Core {
     dirty: std::sync::atomic::AtomicBool,
     save_due: Notify,
     pub(crate) image_due: Notify,
+    /// Set once `start` has adopted every holder and reconciled the run
+    /// records. Admission reads it: a pass before this point refuses every leaf,
+    /// so no dispatch can start against unclassified records. The reconcile's
+    /// own once-per-boot guard stays in `orchestration::Tables`; this is the
+    /// published observation of it, not a second guard.
+    startup_reconciled: std::sync::atomic::AtomicBool,
     registry_writer: RegistryWriter,
 }
 
@@ -169,6 +175,14 @@ thread_local! {
 
 /// Returns `true` if the current thread currently holds `Core`'s state lock.
 /// Used by debug assertions to enforce the global `network.view` -> `core.state` lock order.
+impl Core {
+    /// Whether the startup reconcile has run. Admission refuses every leaf
+    /// until it has, which is how I24 is checked rather than assumed.
+    pub(crate) fn startup_reconciled(&self) -> bool {
+        self.startup_reconciled.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
 pub(crate) fn holding_state_lock() -> bool {
     #[cfg(debug_assertions)]
     {
@@ -297,9 +311,11 @@ impl Core {
             dirty: Default::default(),
             save_due: Notify::new(),
             image_due: Notify::new(),
+            startup_reconciled: std::sync::atomic::AtomicBool::new(false),
         });
         core.attach_all()?;
         core.reconcile_runs(&mut core.lock(), None);
+        core.startup_reconciled.store(true, std::sync::atomic::Ordering::SeqCst);
         Ok(core)
     }
 

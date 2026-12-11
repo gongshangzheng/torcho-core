@@ -3,7 +3,8 @@
 //! the glob intersection two claims conflict on. Nothing here reads Org text.
 
 use crate::rpc::RpcError;
-use serde::Deserialize;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -26,6 +27,13 @@ pub struct Leaf {
     pub position: String,
     pub title: String,
     pub state: String,
+    /// The leaf's own `:ROLE:` hint; the CLI reports it as `taskRole` because
+    /// `role` on a node is its graph position (leaf or parent).
+    #[serde(default, rename = "taskRole")]
+    pub task_role: Option<String>,
+    /// The leaf's `:DRIVER:` declaration, when it names one.
+    #[serde(default)]
+    pub driver: Option<String>,
     #[serde(default)]
     pub files: Vec<String>,
     #[serde(default)]
@@ -46,7 +54,7 @@ pub struct Entry {
     pub blocked_by: Vec<Blocker>,
 }
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize, Serialize, JsonSchema, Clone, Debug, Default, PartialEq)]
 pub struct Blocker {
     #[serde(default, rename = "dependencyId")]
     pub dependency: String,
@@ -92,6 +100,10 @@ pub struct Node {
     pub role: String,
     #[serde(default)]
     pub state: String,
+    #[serde(default, rename = "taskRole")]
+    pub task_role: Option<String>,
+    #[serde(default)]
+    pub driver: Option<String>,
     #[serde(default)]
     pub files: Vec<String>,
     #[serde(default)]
@@ -141,10 +153,11 @@ pub struct Run {
     pub stderr: String,
 }
 
-/// The CLI seam's answer. `read` takes any function with this shape, so a test
-/// substitutes a captured document and the rule that the CLI is the source of
-/// truth never turns into a spawned process in a unit test.
-pub type Reader = fn(&Path, &str) -> Run;
+/// The CLI seam: every call a test may substitute goes through a function with
+/// this shape, so the rule that the CLI is the source of truth never turns into
+/// a spawned process in a unit test. The slice is the OpenSpec subcommand and
+/// its arguments, without `-C`.
+pub type Runner<'a> = dyn Fn(&Path, &[&str]) -> Run + 'a;
 
 /// Where the OpenSpec root is resolved from and which change is read.
 pub struct Target<'a> {
@@ -152,36 +165,43 @@ pub struct Target<'a> {
     pub change: &'a str,
 }
 
-pub fn command(checkout: &Path, change: &str) -> String {
-    format!("openspec task graph --change {change} --json -C {}", checkout.display())
+/// The arguments of the two commands this module runs.
+pub const GRAPH_ARGS: &[&str] = &["task", "graph", "--change", "--json"];
+pub const VALIDATE_ARGS: &[&str] = &["validate", "--strict", "--json"];
+
+pub fn command(checkout: &Path, args: &[&str]) -> String {
+    format!("openspec {} -C {}", args.join(" "), checkout.display())
 }
 
-pub fn run(checkout: &Path, change: &str) -> Run {
-    let output = std::process::Command::new("openspec")
-        .arg("task")
-        .arg("graph")
-        .arg("--change")
-        .arg(change)
-        .arg("--json")
-        .arg("-C")
-        .arg(checkout)
-        .output();
+pub fn run(checkout: &Path, args: &[&str]) -> Run {
+    let output = std::process::Command::new("openspec").args(args).arg("-C").arg(checkout).output();
     match output {
         Ok(output) => Run {
-            command: command(checkout, change),
+            command: command(checkout, args),
             status: output.status.code(),
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
             stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
         },
-        Err(e) => {
-            Run { command: command(checkout, change), status: None, stdout: String::new(), stderr: e.to_string() }
-        }
+        Err(e) => Run { command: command(checkout, args), status: None, stdout: String::new(), stderr: e.to_string() },
     }
 }
 
+fn graph_args(change: &str) -> Vec<String> {
+    vec!["task".into(), "graph".into(), "--change".into(), change.into(), "--json".into()]
+}
+
+fn validate_args(change: &str) -> Vec<String> {
+    vec!["validate".into(), change.into(), "--strict".into(), "--json".into()]
+}
+
+fn call(runner: &Runner<'_>, checkout: &Path, args: &[String]) -> Run {
+    let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
+    runner(checkout, &borrowed)
+}
+
 /// Read one change's leaves, or refuse with a kind and the command it ran.
-pub fn read(target: &Target<'_>, reader: impl Fn(&Path, &str) -> Run) -> Result<Vec<Leaf>, RpcError> {
-    let run = reader(target.checkout, target.change);
+pub fn read(target: &Target<'_>, runner: &Runner<'_>) -> Result<Vec<Leaf>, RpcError> {
+    let run = call(runner, target.checkout, &graph_args(target.change));
     let hint = "a change whose graph cannot be read is refused for this pass; it is not a change with no work";
     if run.status != Some(0) {
         let said = !run.stderr.trim().is_empty();
@@ -218,6 +238,8 @@ pub fn read(target: &Target<'_>, reader: impl Fn(&Path, &str) -> Run) -> Result<
             position: node.position,
             title: node.title,
             state: node.state,
+            task_role: node.task_role,
+            driver: node.driver,
             files: node.files,
             resources: node.resources,
             dependencies: node.dependencies,
@@ -457,7 +479,7 @@ fn match_parts(parts: &[Part], name: &str) -> bool {
 }
 
 /// What two claims collide on, named so a reader can act.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub enum Crash {
     /// Both scopes are the whole repository.
     WholeRepository,
@@ -471,7 +493,7 @@ pub enum Crash {
 
 /// A conflict between a candidate claim and a claim already held by a run or by
 /// another candidate leaf.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Conflict {
     pub candidate: String,
     pub candidate_position: String,
@@ -483,7 +505,7 @@ pub struct Conflict {
     pub cancel: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub enum HeldBy {
     /// A run record, with its state, and the leaf it claims.
     Run { run_id: String, attempt: u32, state: String, leaf: String, position: String },
@@ -557,6 +579,226 @@ pub fn conflict(one: &Claim, other: &Claim, holder: HeldBy) -> Option<Conflict> 
     })
 }
 
+pub const KIND_UNACCEPTED: &str = "change_not_accepted";
+
+/// Assemble the `graph.list` answer for one change from its document and the
+/// pass's verdict. Read-only: it reads the plan, writes nothing.
+pub fn report(
+    change: &str,
+    repo_id: &str,
+    source: &Result<GraphFacts, RpcError>,
+    result: &crate::orchestration::admission::TargetResult,
+    runs: &[crate::orchestration::admission::LiveRun],
+    now_ms: u64,
+) -> Report {
+    let mut report = Report {
+        change: change.to_string(),
+        repo_id: repo_id.to_string(),
+        evaluated_ms: now_ms,
+        capacity: result.capacity.clone(),
+        leaves: Vec::new(),
+        counts: Counts::default(),
+        refusal: result.refusal.clone(),
+        sample_failure: None,
+    };
+    let leaves: &[Leaf] = match source {
+        Ok(facts) => &facts.leaves,
+        Err(_) => &[],
+    };
+    for leaf in leaves {
+        let startable = startable(leaf);
+        let admitted = result.ready.iter().find(|admission| admission.leaf == leaf.id);
+        let held = result.not_admitted.iter().find(|held| held.leaf == leaf.id);
+        let run = runs.iter().find(|run| run.change == change && run.leaf == leaf.id);
+        let readiness = match run.map(|run| run.state) {
+            Some(crate::orchestration::run::State::Blocked) => "parked",
+            Some(crate::orchestration::run::State::NeedsHuman) => "awaiting_person",
+            Some(state) if !state.is_terminal() => "running",
+            _ if startable => "ready",
+            _ => match leaf.state.as_str() {
+                "DONE" => "done",
+                "CANCELLED" => "cancelled",
+                "ABORTED" => "aborted",
+                _ => "blocked",
+            },
+        };
+        let admission = match (admitted, held, run) {
+            (Some(_), _, _) => "admitted",
+            (_, Some(_), _) => "held",
+            (_, _, Some(_)) => "running",
+            _ if startable => "eligible",
+            _ => "not_startable",
+        };
+        report.leaves.push(LeafReport {
+            leaf: leaf.id.clone(),
+            position: leaf.position.clone(),
+            title: leaf.title.clone(),
+            state: leaf.state.clone(),
+            readiness: readiness.to_string(),
+            startable,
+            blocked_by: leaf.entry.blocked_by.clone(),
+            files: leaf.files.clone(),
+            resources: leaf.resources.clone(),
+            checkout: checkout(leaf).ok().flatten(),
+            conflicts: held.and_then(|held| held.conflict.clone()).into_iter().collect(),
+            run: run.map(|run| run.run_id.clone()),
+            run_state: run.map(|run| run.state.name().to_string()),
+            admission: admission.to_string(),
+            reason: held.map(|held| held.reason.name().to_string()),
+            detail: held.map(|held| held.detail.clone()).unwrap_or_else(|| {
+                if let Ok(Some(name)) = checkout(leaf) {
+                    format!("would ask for workspace {name}")
+                } else {
+                    String::new()
+                }
+            }),
+            slot: admitted.map(|admission| admission.slot),
+            role: Some(leaf.task_role.clone().unwrap_or_else(|| "worker".to_string())),
+            driver: leaf.driver.clone(),
+        });
+    }
+    let counts = &mut report.counts;
+    counts.leaves = report.leaves.len();
+    for row in &report.leaves {
+        counts.startable += usize::from(row.startable);
+        counts.ready += usize::from(row.readiness == "ready");
+        counts.admitted += usize::from(row.admission == "admitted");
+        counts.held += usize::from(row.admission == "held");
+        counts.blocked += usize::from(row.readiness == "blocked");
+        counts.running += usize::from(row.readiness == "running");
+        counts.parked += usize::from(row.readiness == "parked" || row.readiness == "awaiting_person");
+    }
+    report
+}
+
+/// The CLI's validation report: `{"items":[{"valid":bool,"issues":[...]}]}`.
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+struct Validation {
+    #[serde(default)]
+    items: Vec<ValidatedItem>,
+}
+
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+struct ValidatedItem {
+    #[serde(default)]
+    valid: bool,
+    #[serde(default)]
+    issues: Vec<Issue>,
+}
+
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+struct Issue {
+    #[serde(default)]
+    level: String,
+    #[serde(default)]
+    message: String,
+}
+
+/// Whether the change's artifacts are accepted, which every leaf's readiness
+/// depends on. One `openspec validate --strict --json` per change per pass.
+pub fn accepted(target: &Target<'_>, runner: &Runner<'_>) -> Result<(), RpcError> {
+    let run = call(runner, target.checkout, &validate_args(target.change));
+    let hint = "a leaf is admitted only from an accepted change; fix the artifact the validation report names, then wake admission again";
+    if run.status != Some(0) {
+        return Err(RpcError::new(
+            KIND_UNAVAILABLE,
+            format!(
+                "`{}` failed with {}: {}",
+                run.command,
+                run.status.map_or_else(|| "no exit status".into(), |s| format!("exit status {s}")),
+                if run.stderr.trim().is_empty() { run.stdout.trim() } else { run.stderr.trim() }
+            ),
+            hint,
+        ));
+    }
+    let report = serde_json::from_str::<Validation>(&run.stdout).map_err(|e| {
+        RpcError::new(KIND_UNREADABLE, format!("`{}` answered a report that cannot be read: {e}", run.command), hint)
+    })?;
+    let item = report.items.first();
+    if item.is_some_and(|item| item.valid) {
+        return Ok(());
+    }
+    let said = item
+        .and_then(|item| item.issues.iter().find(|issue| issue.level == "ERROR").or_else(|| item.issues.first()))
+        .map(|issue| issue.message.clone())
+        .unwrap_or_else(|| "the report names no item".to_string());
+    Err(RpcError::new(KIND_UNACCEPTED, format!("change {} is not accepted: {said}", target.change), hint))
+}
+
+/// One change's leaves and whether its artifacts are accepted. Read once per
+/// change per pass, with no lock held.
+#[derive(Clone, Debug)]
+pub struct GraphFacts {
+    pub leaves: Vec<Leaf>,
+    pub accepted: Result<(), RpcError>,
+}
+
+/// A refusal as the report and the plan carry it: the three fields a caller
+/// acts on, without the RPC envelope's code.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Refusal {
+    pub kind: String,
+    pub message: String,
+    pub hint: String,
+}
+
+impl Refusal {
+    pub fn of(error: &RpcError) -> Refusal {
+        Refusal { kind: error.kind.clone(), message: error.message.clone(), hint: error.hint.clone() }
+    }
+}
+
+/// One leaf's row of `graph.list`, assembled from the CLI document and the
+/// pass's plan. Every field is a value a client asserts on; none is prose.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, Default, PartialEq)]
+pub struct LeafReport {
+    pub leaf: String,
+    pub position: String,
+    pub title: String,
+    pub state: String,
+    pub readiness: String,
+    pub startable: bool,
+    pub blocked_by: Vec<Blocker>,
+    pub files: Vec<String>,
+    pub resources: Vec<String>,
+    pub checkout: Option<String>,
+    pub conflicts: Vec<Conflict>,
+    pub run: Option<String>,
+    pub run_state: Option<String>,
+    pub admission: String,
+    pub reason: Option<String>,
+    pub detail: String,
+    pub slot: Option<u32>,
+    pub role: Option<String>,
+    pub driver: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, Default, PartialEq)]
+pub struct Counts {
+    pub leaves: usize,
+    pub startable: usize,
+    pub ready: usize,
+    pub admitted: usize,
+    pub held: usize,
+    pub blocked: usize,
+    pub running: usize,
+    pub parked: usize,
+}
+
+/// The `graph.list` answer: one row per leaf, the counts, and the refusals that
+/// kept the pass from admitting. Read-only.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, Default, PartialEq)]
+pub struct Report {
+    pub change: String,
+    pub repo_id: String,
+    pub evaluated_ms: u64,
+    pub capacity: Option<crate::orchestration::admission::Capacity>,
+    pub leaves: Vec<LeafReport>,
+    pub counts: Counts,
+    pub refusal: Option<Refusal>,
+    pub sample_failure: Option<Refusal>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -584,12 +826,22 @@ mod tests {
         )
     }
 
-    fn reader_free(document: String) -> Run {
+    fn ok(stdout: &str) -> Run {
         Run {
             command: "openspec task graph --change c --json -C /tmp".into(),
             status: Some(0),
-            stdout: document,
+            stdout: stdout.to_string(),
             stderr: String::new(),
+        }
+    }
+
+    fn validation(valid: bool, issue: &str) -> String {
+        if valid {
+            r#"{"items":[{"id":"c","type":"change","valid":true,"issues":[]}]}"#.to_string()
+        } else {
+            format!(
+                r#"{{"items":[{{"id":"c","type":"change","valid":false,"issues":[{{"level":"ERROR","message":"{issue}"}}]}}]}}"#
+            )
         }
     }
 
@@ -597,25 +849,28 @@ mod tests {
     fn reads_the_cli_document() {
         let nodes = r#"{"id":"p","position":"1","title":"parent","role":"parent","state":"TODO"},
             {"id":"a","position":"1.1","title":"A","role":"leaf","state":"TODO","files":["crates/a/**"],
-             "resources":["gpu"],"dependencies":[],"entry":{"ready":true,"blockedBy":[]},
+             "resources":["worktree/neomacs"],"taskRole":"reviewer","driver":"cargo test",
+             "dependencies":[],"entry":{"ready":true,"blockedBy":[]},
              "delivery":{"delivered":false,"closed":false,"cancelled":false}}"#;
         let document = document("c", nodes);
-        let captured = std::cell::RefCell::new(None);
-        let reader = |checkout: &Path, change: &str| {
-            captured.replace(Some((checkout.display().to_string(), change.to_string())));
-            reader_free(document.clone())
+        let captured = std::cell::RefCell::new(Vec::new());
+        let reader: &Runner<'_> = &|checkout: &Path, args: &[&str]| {
+            captured.borrow_mut().push((checkout.display().to_string(), args.join(" ")));
+            ok(&document)
         };
         let leaves = read(&Target { checkout: Path::new("/tmp"), change: "c" }, reader).expect("the CLI answered");
         assert_eq!(
             captured.into_inner(),
-            Some(("/tmp".to_string(), "c".to_string())),
-            "the seam got the checkout and the change"
+            vec![("/tmp".to_string(), "task graph --change c --json".to_string())],
+            "the seam got the graph command for the checkout"
         );
         assert_eq!(leaves.len(), 1, "a parent node is not a leaf");
         let one = &leaves[0];
         assert_eq!((one.position.as_str(), one.state.as_str()), ("1.1", "TODO"));
         assert_eq!(one.files, vec!["crates/a/**".to_string()]);
-        assert_eq!(one.resources, vec!["gpu".to_string()]);
+        assert_eq!(one.resources, vec!["worktree/neomacs".to_string()]);
+        assert_eq!(one.task_role.as_deref(), Some("reviewer"), "the leaf's own :ROLE: is taskRole");
+        assert_eq!(one.driver.as_deref(), Some("cargo test"));
         assert!(startable(one));
     }
 
@@ -638,14 +893,14 @@ mod tests {
     #[test]
     fn error_envelope_is_a_refusal() {
         let envelope = r#"{"status":[{"severity":"error","code":"task_error","message":"WAITING is only allowed on parent tasks"}]}"#;
-        let reader = |_: &Path, _: &str| Run {
+        let reader = |_: &Path, _: &[&str]| Run {
             command: "openspec task graph --change c --json -C /tmp".into(),
             status: Some(0),
             stdout: envelope.to_string(),
             stderr: String::new(),
         };
-        let err =
-            read(&Target { checkout: Path::new("/tmp"), change: "c" }, reader).expect_err("an envelope is not a graph");
+        let err = read(&Target { checkout: Path::new("/tmp"), change: "c" }, &reader)
+            .expect_err("an envelope is not a graph");
         assert_eq!(err.kind, KIND_UNREADABLE);
         assert!(err.message.contains("task_error"), "names the code: {}", err.message);
         assert!(err.message.contains("WAITING is only allowed"), "names the CLI's message: {}", err.message);
@@ -654,27 +909,28 @@ mod tests {
 
     #[test]
     fn unparsable_document_is_a_refusal() {
-        let reader = |_: &Path, _: &str| Run {
+        let reader = |_: &Path, _: &[&str]| Run {
             command: "openspec task graph --change c --json -C /tmp".into(),
             status: Some(0),
             stdout: "not a document".to_string(),
             stderr: String::new(),
         };
         let err =
-            read(&Target { checkout: Path::new("/tmp"), change: "c" }, reader).expect_err("garbage is not a graph");
+            read(&Target { checkout: Path::new("/tmp"), change: "c" }, &reader).expect_err("garbage is not a graph");
         assert_eq!(err.kind, KIND_UNREADABLE);
         assert!(err.message.contains("cannot be read"), "{}", err.message);
     }
 
     #[test]
     fn missing_binary_is_a_refusal() {
-        let reader = |_: &Path, _: &str| Run {
+        let reader = |_: &Path, _: &[&str]| Run {
             command: "openspec task graph --change c --json -C /tmp".into(),
             status: None,
             stdout: String::new(),
             stderr: "No such file or directory (os error 2)".to_string(),
         };
-        let err = read(&Target { checkout: Path::new("/tmp"), change: "c" }, reader).expect_err("no tool is no answer");
+        let err =
+            read(&Target { checkout: Path::new("/tmp"), change: "c" }, &reader).expect_err("no tool is no answer");
         assert_eq!(err.kind, KIND_UNAVAILABLE);
         assert!(err.message.contains("no exit status"), "{}", err.message);
         assert!(err.message.contains("No such file"), "names the stderr: {}", err.message);
@@ -682,16 +938,50 @@ mod tests {
 
     #[test]
     fn a_failing_command_reports_its_exit_status() {
-        let reader = |_: &Path, _: &str| Run {
+        let reader = |_: &Path, _: &[&str]| Run {
             command: "openspec task graph --change c --json -C /tmp".into(),
             status: Some(1),
             stdout: String::new(),
             stderr: "Change 'c' not found".to_string(),
         };
-        let err = read(&Target { checkout: Path::new("/tmp"), change: "c" }, reader).expect_err("exit 1 is a refusal");
+        let err = read(&Target { checkout: Path::new("/tmp"), change: "c" }, &reader).expect_err("exit 1 is a refusal");
         assert_eq!(err.kind, KIND_UNAVAILABLE);
         assert!(err.message.contains("exit status 1"), "{}", err.message);
         assert!(err.message.contains("Change 'c' not found"), "{}", err.message);
+    }
+
+    #[test]
+    fn accepted_reads_the_validation_report() {
+        let captured = std::cell::RefCell::new(Vec::new());
+        let report = validation(true, "");
+        let reader: &Runner<'_> = &|_: &Path, args: &[&str]| {
+            captured.borrow_mut().push(args.join(" "));
+            ok(&report)
+        };
+        accepted(&Target { checkout: Path::new("/tmp"), change: "c" }, reader).expect("an accepted change");
+        assert_eq!(captured.into_inner(), vec!["validate c --strict --json".to_string()]);
+
+        let reader = |_: &Path, _: &[&str]| ok(&validation(false, "Change must have at least one delta"));
+        let err = accepted(&Target { checkout: Path::new("/tmp"), change: "c" }, &reader)
+            .expect_err("an unacceptable change is refused");
+        assert_eq!(err.kind, KIND_UNACCEPTED);
+        assert!(err.message.contains("at least one delta"), "names the issue: {}", err.message);
+        assert!(err.message.contains("change c is not accepted"), "names the change: {}", err.message);
+    }
+
+    #[test]
+    fn a_validation_that_cannot_run_is_unavailable() {
+        let reader = |_: &Path, _: &[&str]| Run {
+            command: "openspec validate c --strict --json -C /tmp".into(),
+            status: Some(1),
+            stdout: String::new(),
+            stderr: "Error: no such command".to_string(),
+        };
+        let err = accepted(&Target { checkout: Path::new("/tmp"), change: "c" }, &reader).expect_err("exit 1 refuses");
+        assert_eq!(err.kind, KIND_UNAVAILABLE);
+        assert!(err.message.contains("openspec validate c --strict --json"), "names the command: {}", err.message);
+        assert!(err.message.contains("exit status 1"), "names the status: {}", err.message);
+        assert!(err.message.contains("no such command"), "names the stderr: {}", err.message);
     }
 
     #[test]
@@ -841,5 +1131,88 @@ mod tests {
             assert!(one.matches(path), "{pattern} should match {path}");
         }
         assert!(!Pattern::parse("crates/x/*.rs").unwrap().matches("crates/x/deep/a.rs"));
+    }
+
+    fn held_plan() -> crate::orchestration::admission::TargetResult {
+        use crate::orchestration::admission::{Admission, Capacity, Held, HeldReason, TargetResult};
+        TargetResult {
+            repo_id: "repo1".into(),
+            change: "c".into(),
+            capacity: Some(Capacity { window: 2, slots_in_use: 0, ..Capacity::default() }),
+            ready: vec![Admission {
+                change: "c".into(),
+                leaf: "id-1.1".into(),
+                position: "1.1".into(),
+                workspace_name: "1.1".into(),
+                role: "worker".into(),
+                driver: Some("cargo test".into()),
+                patterns: vec!["a.rs".into()],
+                resources: Vec::new(),
+                slot: 0,
+            }],
+            not_admitted: vec![Held {
+                leaf: "id-1.3".into(),
+                position: "1.3".into(),
+                reason: HeldReason::Capped,
+                detail: "this pass admits at most 2".into(),
+                conflict: None,
+            }],
+            refusal: None,
+        }
+    }
+
+    #[test]
+    fn report_explains_a_held_leaf() {
+        let mut one = leaf("1.1", &["a.rs"], &[]);
+        one.task_role = Some("reviewer".into());
+        one.driver = Some("cargo test".into());
+        let blocked = Leaf {
+            id: "id-1.2".into(),
+            position: "1.2".into(),
+            title: "blocked".into(),
+            state: "TODO".into(),
+            entry: Entry {
+                ready: false,
+                blocked_by: vec![Blocker { dependency: "id-1.1".into(), reason: "not_delivered".into() }],
+            },
+            ..Default::default()
+        };
+        let mut capped = leaf("1.3", &["c.rs"], &["worktree/neomacs"]);
+        capped.id = "id-1.3".into();
+        let source = Ok(GraphFacts { leaves: vec![one, blocked, capped], accepted: Ok(()) });
+        let report = report("c", "repo1", &source, &held_plan(), &[], 1_000);
+        assert_eq!(report.counts.leaves, 3);
+        assert_eq!(report.counts.admitted, 1);
+        assert_eq!(report.counts.held, 1);
+        assert_eq!(report.counts.blocked, 1);
+        assert_eq!(report.evaluated_ms, 1_000);
+        let admitted = &report.leaves[0];
+        assert_eq!((admitted.admission.as_str(), admitted.readiness.as_str()), ("admitted", "ready"));
+        assert_eq!(admitted.slot, Some(0));
+        assert_eq!(admitted.role.as_deref(), Some("reviewer"));
+        assert_eq!(admitted.driver.as_deref(), Some("cargo test"));
+        let blocked = &report.leaves[1];
+        assert_eq!((blocked.admission.as_str(), blocked.readiness.as_str()), ("not_startable", "blocked"));
+        assert_eq!(blocked.blocked_by[0].reason, "not_delivered", "the blocker names the CLI's reason");
+        assert_eq!(blocked.blocked_by[0].dependency, "id-1.1");
+        let capped = &report.leaves[2];
+        assert_eq!((capped.admission.as_str(), capped.readiness.as_str()), ("held", "ready"));
+        assert_eq!(capped.reason.as_deref(), Some("capped"));
+        assert_eq!(capped.checkout.as_deref(), Some("neomacs"), "the checkout token is the workspace name");
+        assert_eq!(capped.detail, "this pass admits at most 2");
+    }
+
+    #[test]
+    fn report_is_read_only() {
+        let one = leaf("1.1", &["a.rs"], &[]);
+        let source = Ok(GraphFacts { leaves: vec![one], accepted: Ok(()) });
+        let first = report("c", "repo1", &source, &held_plan(), &[], 1_000);
+        let second = report("c", "repo1", &source, &held_plan(), &[], 1_000);
+        assert_eq!(first, second, "the report is a function of its inputs");
+        assert_eq!(
+            serde_json::to_vec(&first).expect("serializes"),
+            serde_json::to_vec(&second).expect("serializes"),
+            "byte for byte, including the order"
+        );
     }
 }

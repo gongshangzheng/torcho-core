@@ -1062,3 +1062,121 @@ fn startup_reconciles_loaded_runs_once() {
     drop(core);
     std::fs::remove_dir_all(root).expect("clean up");
 }
+
+/// I24 through the daemon, not through the function: `Core::start` reconciles
+/// the loaded runs and only then publishes the fact, and admission refuses every
+/// leaf on the same records while that fact is false.
+#[test]
+fn startup_reconciles_before_admission() {
+    use crate::orchestration::admission::{self, Facts, Sample, Scheduler, Target};
+    use crate::orchestration::graph;
+    use crate::orchestration::run::{State, Table, sample_record};
+    use std::collections::BTreeMap;
+
+    let root = std::env::temp_dir().join(format!("hc-startup-admission-{}", platform::random_hex()));
+    let paths = Paths {
+        state: root.join("state"),
+        config: root.join("config.toml"),
+        socket: root.join("run/core.sock"),
+        holder_socket: root.join("run/core.holder.sock"),
+    };
+    paths.create_dirs().unwrap();
+    let seeded = {
+        let mut table = Table::default();
+        let mut run = sample_record(State::Executing);
+        run.terminal = Some("t999".into());
+        run.task.change = "c".into();
+        run.task.leaf = "id-1.9".into();
+        table.put(run.clone()).expect("record");
+        std::fs::create_dir_all(paths.state.join(crate::orchestration::DIR)).unwrap();
+        std::fs::write(
+            paths.state.join(crate::orchestration::DIR).join(crate::orchestration::run::FILE),
+            serde_json::to_vec(&table.snapshot()).unwrap(),
+        )
+        .unwrap();
+        run
+    };
+    let core = Core::start(paths, CoreInfo { id: "test".into(), name: "test".into() }).unwrap();
+    assert!(core.startup_reconciled(), "Core::start publishes the reconcile before it returns");
+    let classified = { core.lock().orchestration.runs.get(&seeded.run_id, 1).expect("the record loaded").clone() };
+    assert_eq!(
+        classified.outcome,
+        Some(crate::orchestration::run::Outcome::Missing),
+        "the reconcile ran first: the loaded run was classified before any admission pass"
+    );
+
+    let document = serde_json::json!({
+        "change": "c",
+        "graph": {"nodes": [
+            {"id": "id-1.1", "position": "1.1", "title": "A", "role": "leaf", "state": "TODO",
+             "files": ["a.rs"], "entry": {"ready": true, "blockedBy": []},
+             "delivery": {"delivered": false, "closed": false, "cancelled": false}},
+            {"id": "id-1.9", "position": "1.9", "title": "Z", "role": "leaf", "state": "TODO",
+             "files": ["z.rs"], "entry": {"ready": true, "blockedBy": []},
+             "delivery": {"delivered": false, "closed": false, "cancelled": false}}
+        ], "diagnostics": []}
+    })
+    .to_string();
+    let runner: &graph::Runner<'_> = &move |_: &std::path::Path, args: &[&str]| graph::Run {
+        command: args.join(" "),
+        status: Some(0),
+        stdout: if args.first() == Some(&"validate") {
+            r#"{"items":[{"id":"c","valid":true,"issues":[]}]}"#.to_string()
+        } else {
+            document.clone()
+        },
+        stderr: String::new(),
+    };
+    let sample = |terminals: u32, now_ms: u64| {
+        Ok(Sample {
+            host: None,
+            load1: 0.1,
+            cpus: 4,
+            available_bytes: 8 << 30,
+            live_run_terminals: Some(terminals),
+            sampled_ms: now_ms,
+        })
+    };
+    let targets = vec![Target { repo_id: "repo1".into(), checkout: root.clone(), change: "c".into() }];
+
+    // The same records with the fact withheld: every leaf is refused by name.
+    let withheld = {
+        let st = core.lock();
+        let facts = Facts::gather(&st, false, now_ms(), BTreeMap::new());
+        let graphs = BTreeMap::from([(
+            "c".to_string(),
+            graph::read(&graph::Target { checkout: &root, change: "c" }, runner).map(|leaves| graph::GraphFacts {
+                leaves,
+                accepted: graph::accepted(&graph::Target { checkout: &root, change: "c" }, runner),
+            }),
+        )]);
+        admission::plan(&targets, &facts, &graphs, &sample(1, now_ms()))
+    };
+    assert_eq!(withheld.admitted(), 0, "no leaf is admitted while the startup reconcile is pending");
+    assert_eq!(
+        withheld.targets[0].refusal.as_ref().map(|refusal| refusal.kind.as_str()),
+        Some(admission::KIND_STARTUP),
+        "the refusal names the reconcile"
+    );
+    assert!(
+        withheld.targets[0].refusal.as_ref().unwrap().message.contains("startup reconcile"),
+        "{}",
+        withheld.targets[0].refusal.as_ref().unwrap().message
+    );
+
+    // The daemon's own first pass: the reconcile has run, so admission resumes
+    // and the classified record is in the plan the pass produced.
+    let scheduler = Scheduler::default();
+    scheduler.wake();
+    let pass = scheduler.take().expect("a pass is due");
+    let plan = admission::pass(&core, &targets, runner, sample, &scheduler);
+    scheduler.end(pass, &plan);
+    assert!(plan.targets[0].refusal.is_none(), "admission resumes after the reconcile: {:?}", plan.targets[0].refusal);
+    assert_eq!(plan.admitted(), 1, "the ready leaf is admitted on the first pass after startup");
+    assert!(
+        plan.runs.iter().any(|live| live.run_id == seeded.run_id && live.state == State::Executing),
+        "the pass saw the run the startup reconcile classified"
+    );
+    drop(core);
+    remove_root(&root);
+}

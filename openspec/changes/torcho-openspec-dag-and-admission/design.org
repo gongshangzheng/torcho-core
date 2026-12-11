@@ -271,7 +271,14 @@ the second member of the group lands in the checkout the first created instead
 of a second one. One rule, one source, no second declaration and no dead parser
 field.
 
-~graph.rs~ derives the name with ~checkout_name(leaf) -> Option<String>~: exactly
+Readiness also requires the change's artifacts to be accepted, which is one
+~openspec validate <change> --strict --json~ per change per pass. The seam is
+one closure taking the OpenSpec subcommand and its arguments, so both commands
+are substituted by one test closure and neither is spawned in a unit test. A
+refused validation holds every leaf of the change with ~artifacts_not_accepted~
+and puts the CLI's first error in the target's refusal.
+
+~graph.rs~ derives the name with ~checkout(leaf) -> Result<Option<String>, String>~: exactly
 one token with the ~worktree/~ prefix and a non-empty remainder containing no
 slash yields that remainder. Zero such tokens yields ~None~ and the leaf asks
 for a workspace of admission's choosing. Two different such tokens, or an empty
@@ -408,6 +415,16 @@ daemon's host, and runs whose ~machine~ is set count on that machine. The sample
 count is the daemon's host only, which is why the two are combined with ~max~ on
 the local host and not on a remote one.
 
+Everything the window needs is reconstructible from records: occupancies come
+from run states and terminal facts, and capacity comes from a fresh sample. The
+one thing a restart loses is *when* each ready leaf was first seen, which is
+memory the scheduler keeps and nothing persists; after a restart every leaf ties
+and the order falls to change and leaf id. That is a change of order, never of
+outcome, and it is the only unrecoverable input of the pass.
+
+A leaf that already has a non-terminal run is not a candidate, so a pass can
+never double-dispatch the leaf whose worker is already out.
+
 When the window shrinks, a run admitted and not yet provisioned keeps its
 reservation. Nothing is revoked, cancelled, or re-provisioned: the window is
 recomputed on every pass, so a shrink stops new admissions until the sample
@@ -442,17 +459,23 @@ here so child 5 can call them without inventing a second vocabulary:
 
 #+BEGIN_SRC rust
 impl Facts {
-    pub(crate) fn gather(st: &State, now_ms: u64) -> Facts;          // state lock held, no IO
+    pub(crate) fn gather(st: &State, startup_reconciled: bool, now_ms: u64,
+                         ready_since: BTreeMap<(String, String), u64>) -> Facts;  // lock held, no IO
 }
-pub(crate) fn plan(targets: &[Target], facts: Facts, graphs: &Graphs, samples: &Samples)
-    -> Result<Plan, RpcError>;                                       // state lock held, no IO
-pub(crate) async fn pass(core: &Arc<Core>, targets: &[Target]) -> Result<Plan, RpcError>;  // the three phases
+pub(crate) fn plan(targets: &[Target], facts: &Facts, graphs: &Graphs,
+                   sample: &Result<Sample, RpcError>) -> Plan;          // lock held, no IO
+pub(crate) fn pass(core: &Arc<Core>, targets: &[Target], runner: &graph::Runner<'_>,
+                   sample: impl Fn(u32, u64) -> Result<Sample, RpcError>,
+                   scheduler: &Scheduler) -> Plan;                       // the three phases
 #+END_SRC
 
-~Graphs~ maps a change name to a ~graph::Graph~ or the refusal that reading it
-produced, and ~Samples~ maps a host to a ~Sample~ or its failure; both are
-filled by ~pass~ with the lock released, and both are what a test hands to
-~plan~ directly.
+~Graphs~ maps a change name to a ~graph::GraphFacts~ (the leaves and the
+validation verdict) or the refusal that reading it produced. One sample is taken
+for the pass, on the host the daemon runs on, because no leaf declaration names
+a machine: the ~sample~ argument is the seam through which child 5 may pass a
+remote sampler when a leaf starts naming one. ~pass~ blocks, so the loop child 5
+spawns runs it on a blocking task; ~plan~ is what a test hands the gathered
+facts, the documents, and the sample to directly.
 
 ** The plan's shape**
 
@@ -601,7 +624,8 @@ than a mirror.
 | ~evaluated_ms~        | u64                 | when this evaluation ran                                        |
 | ~capacity~            | ~Capacity~          | window, occupancy, host, and the refusal when the sample failed |
 | ~leaves~              | array of ~LeafReport~ | every leaf of the change, in document order                    |
-| ~refusal~             | optional ~RpcError~  | the CLI refusal for the change, when there was one              |
+| ~refusal~             | optional ~Refusal~   | the CLI or startup refusal for the change, when there was one    |
+| ~counts~              | ~Counts~             | leaves, startable, ready, admitted, held, blocked, running, parked |
 
 | ~LeafReport~ field     | Type                    | Meaning                                                     |
 |-----------------------+-------------------------+-------------------------------------------------------------|
@@ -609,7 +633,8 @@ than a mirror.
 | ~position~            | string                  | ~3.2~                                                         |
 | ~title~               | string                  | the leaf title                                               |
 | ~state~               | string                  | the CLI's leaf state                                         |
-| ~readiness~           | enum                    | ~ready~, ~blocked~, ~running~, ~parked~, ~done~, ~cancelled~, ~aborted~, ~awaiting_person~ |
+| ~startable~           | bool                    | the CLI's readiness conjunction, before arbitration          |
+| ~readiness~           | string                  | ~ready~, ~blocked~, ~running~, ~parked~, ~awaiting_person~, ~done~, ~cancelled~, ~aborted~ |
 | ~blocked_by~          | array                   | dependency id, position, and the CLI's reason                 |
 | ~files~               | array                   | as declared                                                  |
 | ~resources~           | array                   | as declared                                                  |
@@ -617,8 +642,11 @@ than a mirror.
 | ~conflicts~           | array                   | holding ~run_id~, ~attempt~, ~state~, the two patterns, and the wait and kill commands |
 | ~resource_verdict~    | enum                    | ~admitted~, ~held~, ~not_applicable~, with the detail         |
 | ~run~                 | optional                | the non-terminal run of this leaf: id, attempt, state         |
-| ~admission~           | enum                    | ~admitted~, ~held~, ~eligible~ (ready and would be admitted with a free slot), ~not_applicable~ |
-| ~reason~              | optional ~HeldReason~ + detail | why a ready leaf is not admitted                     |
+| ~admission~           | string                  | ~admitted~, ~held~, ~running~, ~eligible~, ~not_startable~  |
+| ~reason~              | optional string         | the held reason's name                                       |
+| ~detail~              | string                  | the sentence behind the reason, or the workspace it would ask for |
+| ~slot~                | optional u32            | the slot an admitted leaf would take                         |
+| ~role~, ~driver~       | optional strings        | the leaf's ~:ROLE:~ and ~:DRIVER:~                           |
 
 ~readiness~ and ~admission~ are two axes on purpose. A leaf can be ~ready~ and
 ~held~ at the same time, and collapsing them into one field is what makes an
@@ -669,16 +697,19 @@ the task graph, and the sample.
 
 * Base changes
 
-One row, and it is tests only.
+Two rows: one production field in ~runtime.rs~ and one test in its test file.
 
 | #  | File                                             | Change                                                                | Size       | Reason                                                                                     |
 |----+--------------------------------------------------+-----------------------------------------------------------------------+------------+---------------------------------------------------------------------------------------------|
-| 15 | ~crates/herdr-core/src/runtime/tests.rs~          | one test that proves the startup reconcile completes before the first admission pass, through the real ~Core::start~ | ~90 lines | I24 is about the daemon's startup order, and no test file outside this one can reach ~Core::start~ |
+| 15 | ~crates/herdr-core/src/runtime/tests.rs~          | one test that proves the startup reconcile completes before the first admission pass, through the real ~Core::start~ | ~130 lines | I24 is about the daemon's startup order, and no test file outside this one can reach ~Core::start~ |
+| 16 | ~crates/herdr-core/src/runtime.rs~                | one field on ~Core~, set after the startup reconcile returns in ~Core::start~, and a ~pub(crate)~ reader for it | ~8 lines | admission must be able to check that the reconcile ran; the once-per-boot guard stays in ~orchestration::Tables~ and this is its published observation, not a second guard |
 
 Row 15 is additive: it is appended below the existing tests, it modifies none of
-them, and it is the same kind of row child 2 recorded as row 14. The master's
-table stops at row 14 and its rows 1 to 13 are shipped; this child needs none of
-them.
+them, and it is the same kind of row child 2 recorded as row 14. Row 16 is the
+smallest form of the I24 gate: reading the guard inside ~orchestration::Tables~
+would have meant changing a field's visibility in child 1's file, and the
+master's ownership rule admits no such edit. The master's table stops at row 14
+and its rows 1 to 13 are shipped; this child needs none of them.
 
 The master's "Upstream diff is row 13 plus tests" reading holds: this child adds
 no production upstream line. The three lines in
@@ -740,13 +771,14 @@ upstream, and are reported as an ownership exception in the section above.
    scanner in ~orchestration/occupancy.rs~ for the same reason, and the first
    change that needs a second platform primitive should move both behind one
    interface.
-9. *~graph.list~ evaluates on demand, and a remote sample has no terminal
-   count.* The master says the report carries the verdict of the last evaluation;
-   reading a cached verdict would need a second lock or a mutable shared cell, so
-   the report evaluates. The master also says the sample includes the number of
-   live run terminals; the daemon's registry holds local terminals only, so a
-   remote sample carries no count and that host's occupancy is the recorded slot
-   count.
+9. *~graph.list~ evaluates on demand, and a pass samples one host.* The master
+   says the report carries the verdict of the last evaluation; reading a cached
+   verdict would need a second lock or a mutable shared cell, so the report
+   evaluates. The master also says the sample includes the number of live run
+   terminals; the daemon's registry holds local terminals only, so a remote
+   sample carries no count and that host's occupancy is the recorded slot count.
+   No leaf declaration names a machine, so a pass samples the daemon's own host;
+   the ~sample~ argument is the seam a remote sampler will arrive through.
 10. *Windows cannot be sampled in this child.* The memory probe on Windows needs
     ~GlobalMemoryStatusEx~, whose ~windows-sys~ feature is not enabled in
     ~crates/herdr-core/Cargo.toml~, and enabling a feature is a manifest edit
@@ -765,9 +797,9 @@ test does not fail on a host without the tool.
 
 | #   | Invariant                                                        | Proving test                                                                 | File                |
 |-----+------------------------------------------------------------------+-----------------------------------------------------------------------------+---------------------|
-| I15 | Admission writes no run, workspace, or lease record               | ~admission::tests::scheduler_writes_nothing~                                  | ~admission.rs~      |
-| I23 | A lost or duplicated wakeup changes no outcome                    | ~admission::tests::wakeup_loss_and_duplication~                               | ~admission.rs~      |
-| I24 | Startup begins with one full reconcile before admission resumes    | ~admission::tests::startup_reconciles_first~ and ~runtime::tests::startup_reconciles_before_admission~ | ~admission.rs~, ~runtime/tests.rs~ |
+| I15 | Admission writes no run, workspace, or lease record               | ~admission::tests::scheduler_writes_nothing~ (byte-identical files after a real pass on a real ~Core~) | ~admission.rs~      |
+| I23 | A lost or duplicated wakeup changes no outcome                    | ~admission::tests::wakeup_loss_and_duplication~, ~admission::tests::the_safety_net_counts_only_what_the_events_missed~ | ~admission.rs~      |
+| I24 | Startup begins with one full reconcile before admission resumes    | ~admission::tests::startup_reconciles_first~ and ~runtime::tests::startup_reconciles_before_admission~ (the daemon's own first pass) | ~admission.rs~, ~runtime/tests.rs~ |
 | I25 | A run is reaped without waiting for its round's siblings          | ~admission::tests::a_freed_slot_is_refilled_without_waiting~ (the admission half; child 2 proves the reap half in ~run::tests::reap_does_not_wait_for_the_round~) | ~admission.rs~ |
 
 Requirement-level tests this child also owes, in the file they belong to:
@@ -781,10 +813,15 @@ Requirement-level tests this child also owes, in the file they belong to:
 | Resource tokens and checkout tokens      | ~graph::tests::a_shared_resource_conflicts~, ~graph::tests::checkout_token_names_the_workspace~, ~graph::tests::an_ambiguous_checkout_token_is_reported~ (shipped) |
 | Conflict reporting names the run         | ~graph::tests::a_conflict_names_the_holder_and_the_commands~ (shipped) |
 | Sampling                                 | ~admission::tests::sample_parses_the_probe~, ~admission::tests::an_unusable_probe_is_a_failure_not_a_zero~, ~admission::tests::a_remote_probe_is_read_through_the_line_result~, ~admission::tests::a_failed_sample_refuses_growth~, ~admission::tests::this_host_answers_or_names_the_platform~, ~admission::tests::the_probe_names_its_three_facts~ (shipped) |
-| Window                                   | ~admission::tests::window_follows_memory~, ~admission::tests::load_stops_growth~, ~admission::tests::recorded_occupancy_defers_to_the_sample~ (leaf 4) |
-| Window shrink keeps reservations         | ~admission::tests::a_shrinking_window_never_revokes_a_reservation~        (leaf 4) |
-| Safety net is counted and logged         | ~admission::tests::the_safety_net_counts_what_the_events_missed~         (leaf 5) |
-| graph.list report                        | ~graph::tests::report_explains_a_held_leaf~, ~graph::tests::report_is_read_only~ (leaf 6) |
+| Window                                   | ~admission::tests::window_follows_memory~, ~admission::tests::load_stops_growth~, ~admission::tests::recorded_occupancy_defers_to_the_sample~ (shipped) |
+| Window shrink keeps reservations         | ~admission::tests::a_shrinking_window_never_revokes_a_reservation~ (shipped) |
+| The window and the cap together          | ~admission::tests::a_capped_pass_admits_two_and_names_the_rest~, ~admission::tests::a_window_full_holds_before_the_cap~, ~admission::tests::the_order_is_longest_ready_then_change_then_leaf~, ~admission::tests::ready_since_is_remembered_and_forgotten~ (shipped) |
+| Conflicts in the plan                    | ~admission::tests::a_write_domain_conflict_holds_the_later_leaf~, ~admission::tests::a_resource_conflict_holds_the_later_leaf~, ~admission::tests::a_running_run_conflicts_with_a_leaf_in_its_scope~ (shipped) |
+| Sample and acceptances hold the pass     | ~admission::tests::a_failed_sample_refuses_growth_for_every_leaf~, ~admission::tests::an_unaccepted_change_holds_every_leaf~ (shipped) |
+| Reclaim and person sets                  | ~admission::tests::reclaim_and_person_sets_are_read_from_the_records~ (shipped) |
+| Determinism                              | ~admission::tests::the_same_facts_produce_the_same_plan~ (shipped) |
+| Safety net is counted and logged         | ~admission::tests::the_safety_net_counts_only_what_the_events_missed~ (shipped) |
+| graph.list report                        | ~graph::tests::report_explains_a_held_leaf~, ~graph::tests::report_is_read_only~ (shipped) |
 
 * The ~:FILES:~ table
 
