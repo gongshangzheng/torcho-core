@@ -180,6 +180,21 @@ pub(crate) fn holding_state_lock() -> bool {
     }
 }
 
+/// Test-only: take and release the state-lock depth so lease decisions that
+/// assert the lock can be exercised without a whole `Core`. Compiles only under
+/// `#[cfg(test)]`, touches no runtime behavior.
+#[cfg(test)]
+pub(crate) fn take_state_lock_depth_for_tests() {
+    #[cfg(debug_assertions)]
+    STATE_LOCK_DEPTH.with(|depth| depth.set(depth.get() + 1));
+}
+
+#[cfg(test)]
+pub(crate) fn release_state_lock_depth_for_tests() {
+    #[cfg(debug_assertions)]
+    STATE_LOCK_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
+}
+
 /// Guard for `Core.state` that tracks lock nesting in debug builds to catch lock-order inversions.
 pub struct StateGuard<'a>(MutexGuard<'a, State>);
 
