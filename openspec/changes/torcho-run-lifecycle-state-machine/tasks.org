@@ -1,0 +1,81 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+OPENSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* TODO Run lifecycle state machine
+:PROPERTIES:
+:ID: 518306fa-0553-4deb-998e-af1bf3518a36
+:END:
+Persisted Run record, transition table, parking, fail-closed exit handling, lifecycle policy, reclaim gate, daemon hooks, and the run-side reconcile. The Run record is the only run-to-terminal binding; Terminal gains no field.
+** TODO Run record, table, runs file and writer wiring
+:PROPERTIES:
+:ID: 82d75a14-c38d-4785-abce-cfed9b18717a
+:FILES: crates/herdr-core/src/orchestration/run.rs,crates/herdr-core/src/orchestration/run/transition.rs,crates/herdr-core/src/orchestration/run/provision.rs,crates/herdr-core/src/orchestration/run/parking.rs,crates/herdr-core/src/orchestration/run/verdict.rs,crates/herdr-core/src/orchestration/run/policy.rs,crates/herdr-core/src/orchestration/run/gate.rs,crates/herdr-core/src/orchestration/run/hooks.rs,crates/herdr-core/src/orchestration/run/recover.rs,crates/herdr-core/src/orchestration/mod.rs
+:END:
+Define the Run record with the master field list, no lease token and no duplicated terminal fact, the 32-edge bounded history, its table keyed by run_id and attempt, and its file orchestration/runs.json written through orchestration::persistence::Writer. Declare the run submodules in run.rs and create each of them empty, so later leaves touch only their own file. Extend orchestration/mod.rs by the runs table field, one save arm, and one writer entry, because Core::save and Core::flush_saved live there. No transition logic in this leaf.
+*** Acceptance Criteria
+Tests run::tests::restart_reloads_state (I14) and run::tests::terminal_record_gains_no_field (I13) pass; a transition that is reported reloads in the reported state after a restart; a serialized record carries no token, digest, exit code, signal, pid, or screen; the history is bounded to 32 edges.
+** TODO Transition table and chain guard
+:PROPERTIES:
+:ID: ef2789bd-9e78-4f64-8acf-c308890a71fa
+:DEPENDS_ON: 82d75a14-c38d-4785-abce-cfed9b18717a
+:FILES: crates/herdr-core/src/orchestration/run/transition.rs
+:END:
+Implement step: the master's complete transition table as one decision function with code-level preconditions and events, the chain guard that refuses every skip and backward step while naming the only legal next event, and the 32-edge history with the abort skip flagged. Facts arrive in Observed; the function performs no IO and asserts the state lock in debug builds.
+*** Acceptance Criteria
+Tests run::tests::chain_is_monotone (I3), run::tests::a_skip_is_rejected (I4), and run::tests::one_terminal_one_run (I5) pass; every row of the design.org transition table has a case; a refused edge leaves the record byte-identical and names the only legal next event.
+** TODO Provisioning order and observed program start
+:PROPERTIES:
+:ID: 7b1e3e89-b676-407b-b394-59d9e980dff8
+:DEPENDS_ON: ef2789bd-9e78-4f64-8acf-c308890a71fa
+:FILES: crates/herdr-core/src/orchestration/run/provision.rs
+:END:
+Express the ordered provision edge and the execute precondition. Provisioned requires workspace creation success through the shipped workspace::create_workspace signature, a live run terminal with a pid whose capability went into its spawn environment, and a lease acquired through leases::Store::apply so the token never reaches a record. Executing requires the observed program_started_ms together with a pid, and never a state equality alone. An unmet precondition parks in Blocked naming it.
+*** Acceptance Criteria
+The provision edge is admissible only in the order workspace then terminal then lease, with a test that a lease refusal parks the run in Blocked naming the lease precondition and starts no execution; a terminal without pid or without program_started_ms never reaches Executing, including one whose program was lost.
+** TODO Fail-closed parking on an unknown exit fact
+:PROPERTIES:
+:ID: e2258b87-b796-47c3-8416-383681baf0b1
+:DEPENDS_ON: ef2789bd-9e78-4f64-8acf-c308890a71fa
+:FILES: crates/herdr-core/src/orchestration/run/parking.rs
+:END:
+Read the run's terminal record for the three observable causes: reason holder_lost or stopped_by_restart with no exit_code and no signal, an address absent from the registry with nothing to adopt, and a machine line whose state is not connected. Park in NeedsHuman naming the cause, the terminal or machine, and the fields read; keep the lease and drop the run from the reclaim set; never write an exit code, signal, or finished state; treat Terminal::program_lost as neither live nor exited.
+*** Acceptance Criteria
+Tests run::tests::holder_lost_parks_and_blocks_reclaim (I2) pass, with one case per cause; each park names its reason and the fields it read; a parked run's lease is neither released nor pruned and no closeout starts; no terminal record is written by the park path.
+** TODO Exit fact, acceptance and per-attempt report disposition
+:PROPERTIES:
+:ID: ed7304e1-5972-468a-83ba-d0fdc705fc2e
+:DEPENDS_ON: ef2789bd-9e78-4f64-8acf-c308890a71fa
+:FILES: crates/herdr-core/src/orchestration/run/verdict.rs
+:END:
+Establish the exit fact only from the terminal record fields state, pid, exit_code, signal, and reason, or from a recorded decide basis, and record it as last_exit. Record the attempt's acceptance results, hold the per-attempt report disposition (preserved, or absent-confirmed with reason reference and confirmation basis), and answer verification as the pair of the confirmed exit fact and passed acceptance. Capture of the report body is child 4's, in orchestration/report.rs.
+*** Acceptance Criteria
+Tests run::tests::driver_success_is_not_exit_proof (I21) and run::tests::exit_zero_is_not_acceptance (I26) pass; a zero exit with a failing acceptance command is not verified and the command with its code is reported; passing acceptance with no confirmed exit is not verified; a disposition for a superseded attempt, or one missing its confirmation basis, counts as unknown.
+** TODO Lifecycle policy fields and the reclaim gate
+:PROPERTIES:
+:ID: ba67c0f5-d56d-41a4-94ad-0983441466bf
+:DEPENDS_ON: 7b1e3e89-b676-407b-b394-59d9e980dff8, ed7304e1-5972-468a-83ba-d0fdc705fc2e
+:FILES: crates/herdr-core/src/orchestration/run/policy.rs,crates/herdr-core/src/orchestration/run/gate.rs
+:END:
+Write reclaim_policy and survival at admission, default delegated sub-agents to when_done with ephemeral_parent and coordinator-class runs to never with independent, and refuse any later change with a typed error naming the field. Implement the five-conjunct gate over recorded acceptance, exit fact, worktree settlement, lease release, and report preservation, with the blocker names the master states, a never run excluded before evaluation, and reaping per run.
+*** Acceptance Criteria
+Tests run::tests::reaped_requires_lease_release (I6), run::tests::reclaim_never_is_never_reclaimed (I22), and run::tests::reap_does_not_wait_for_the_round (I25) pass; each blocker is reproduced singly and named; a partial match parks and never forces; a policy change on an existing record is refused.
+** TODO Finish hook, orphan cascade and startup reconcile
+:PROPERTIES:
+:ID: 5d3835af-be68-4e23-8a3c-ca86d089778c
+:DEPENDS_ON: e2258b87-b796-47c3-8416-383681baf0b1, ba67c0f5-d56d-41a4-94ad-0983441466bf
+:FILES: crates/herdr-core/src/orchestration/run/hooks.rs,crates/herdr-core/src/runtime.rs
+:END:
+Add base change row 13: one call inside Core::record_finish after Registry::finish at runtime.rs:414, which is the single place a finish enters the daemon for an exit, a kill, holder_lost, and stopped_by_restart. The call hands the observed record to the run side, which sets the exit fact or parks, and classifies the bound leases with leases::classify_on_finish from the same observation. Observe the parent-death cascade through notes::Job::Orphaned and die_with_parent with no new termination path, and run the run-side reconcile once after attach_all returns and before admission resumes.
+*** Acceptance Criteria
+Test run::tests::parent_death_needs_observed_exit (I29) passes; a holder loss and a restart reach the run side through the same call with no second observation path; an ephemeral_parent child is terminated by the shipped orphan handling and an independent child survives; the startup reconcile runs once after adoption, an adopted run keeps its chain state, an unadopted run parks, and a second call in the same boot changes nothing.
+** TODO Run-side recovery classification
+:PROPERTIES:
+:ID: 529380ed-d64d-446d-9b9e-bfe157be2fd8
+:DEPENDS_ON: 5d3835af-be68-4e23-8a3c-ca86d089778c
+:FILES: crates/herdr-core/src/orchestration/run/recover.rs
+:END:
+Classify every run as intact, orphaned, unknown, or missing from the observed terminal, lease, workspace, and machine-line facts, and act per the design.org table: rebind and keep the chain state, close Terminated with outcome orphaned only on the observed exit, park holding the lease, or mark missing and name it. Release a lease only through the audited deletion, never fabricate an exit fact, and never treat recovery as acceptance.
+*** Acceptance Criteria
+Test run::tests::recover_is_idempotent_and_classified (I30) passes: every class maps to its action, a second run reports a no-op and leaves the records byte-identical, an unknown run never releases its lease, a missing run is named with nothing deleted, and no evidence is recorded or acceptance rerun.

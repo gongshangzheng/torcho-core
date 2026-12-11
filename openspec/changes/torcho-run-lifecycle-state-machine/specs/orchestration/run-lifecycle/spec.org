@@ -1,0 +1,419 @@
+#+TITLE: Spec Delta
+
+* Purpose
+This capability gives the daemon the persisted ~Run~ record that the master
+change's "The Run state machine" section defines, the code-level form of its
+transition table, the fail-closed parking rules, the two lifecycle policy fields
+and the reclaim gate, the daemon hook points the run side needs, the run-side
+half of layer-wide recovery, report disposition per attempt, and the panel
+property. It is implemented by child change
+~torcho-run-lifecycle-state-machine~ on top of the workspace and lease records
+that ~torcho-workspace-and-leases~ archived.
+
+Every requirement here refers to a decision already made in
+~openspec/changes/main/design.org~. Requirements in this file state the
+observable behaviour the daemon must show; the enumerations the master decided
+(the transition table, the three parking causes, the four recovery classes) are
+written out as code-level tables in this change's ~design.org~, and the
+requirements below name them rather than repeat them.
+
+* ADDED Requirements
+** Requirement: The run file holds one record per attempt
+The daemon SHALL persist run records in ~orchestration/runs.json~ under the
+session state directory, one record per dispatch attempt, keyed by ~run_id~ and
+carrying its ~attempt~ number. The file SHALL be written through the ordered
+writer pattern child 1 established, so a snapshot is queued under the state lock
+and no disk IO happens while that lock is held.
+
+*** Scenario: The record lives in its own file
+- *WHEN* a run is admitted and the daemon saves
+- *THEN* ~orchestration/runs.json~ contains the record and the workspace, lease, and terminal files are unchanged by the run write
+
+*** Scenario: One attempt is one record
+- *WHEN* a run is retried after a park
+- *THEN* the new attempt is a record of its own with its own ~attempt~ number, and the earlier attempt's record is not rewritten
+
+** Requirement: The record stores no capability and no duplicated terminal fact
+The record SHALL hold no lease token and no capability digest, and no terminal
+fact the terminal record already holds: no exit code, no signal, no pid, no
+screen, and no status. It SHALL name its ~terminal~ address and its ~lease_id~,
+and those facts SHALL be read from the terminal and lease records when a
+decision needs them.
+
+*** Scenario: The record stores no capability
+- *WHEN* a run record is serialized after its lease was acquired
+- *THEN* the serialized record carries ~lease_id~ and no token or digest material
+
+*** Scenario: The record duplicates no terminal fact
+- *WHEN* a run record is serialized while its terminal is live
+- *THEN* the record carries no exit code, signal, pid, or screen content
+
+** Requirement: The record carries the master's field list
+The record SHALL carry ~run_id~, ~attempt~, ~state~, ~parked_from~,
+~reclaim_policy~, ~survival~, ~panel~, ~role~, ~task~, ~machine~, ~terminal~,
+~workspace_id~, ~lease_id~, ~evidence~, ~report~, ~last_exit~, ~outcome~,
+~created_ms~, and ~updated_ms~, shaped as the master design states.
+~park_reason~ SHALL be present exactly while the run is parked.
+
+*** Scenario: A park reason exists exactly while parked
+- *WHEN* a run is parked and read back
+- *THEN* the record names the park kind, the observed detail, and the condition that releases it
+
+*** Scenario: An unparked record carries no park reason
+- *WHEN* a run is in a chain state and read back
+- *THEN* its record carries no park kind, detail, or release condition
+
+** Requirement: Transition history is bounded to the last 32 edges
+The record SHALL keep a transition history of at most 32 edges, each edge naming
+its event, its source state, its destination state, and its observed time. The
+history SHALL drop the oldest edge rather than grow, and the file SHALL stay
+bounded in size as a run lives.
+
+*** Scenario: History is bounded
+- *WHEN* a run takes its thirty-third transition
+- *THEN* the history holds the 32 most recent edges and the record's size stays bounded
+
+** Requirement: Each transition is a named event with a checked precondition
+The record SHALL advance only along the master's seven-state chain, through
+transitions named for their events. Each transition SHALL be admissible only
+when its precondition holds, as this change's ~design.org~ states the table as
+code-level conditions and events. Any other pair SHALL be refused with a typed
+error naming the only legal next event, and the record SHALL be left
+byte-identical.
+
+*** Scenario: A skip is refused and nothing is written
+- *WHEN* a caller requests ~execute~ on a run in ~Admitted~
+- *THEN* the refusal names ~provision~ as the only legal next event and the persisted record is unchanged
+
+*** Scenario: A backward step is refused
+- *WHEN* a caller requests ~provision~ on a run in ~Executing~
+- *THEN* the refusal names the only legal next event for ~Executing~ and the record is unchanged
+
+*** Scenario: A satisfied precondition admits the edge
+- *WHEN* workspace creation and lease acquisition both succeeded and the run's terminal is live with a pid
+- *THEN* ~provision~ moves the record to ~Provisioned~ and appends the edge to the history
+
+** Requirement: The abort decision is the only skip and it is recorded as one
+The transition from ~NeedsHuman~ to ~Terminated~ on an abort decision SHALL be
+the single permitted skip. It SHALL be admissible only with a non-empty reason
+and a stated decision basis, SHALL be marked as a skip in the history, and SHALL
+NOT be reachable from any other state or by any other event.
+
+*** Scenario: Abort records a skip
+- *WHEN* a person decides abort with a reason for a run parked in ~NeedsHuman~
+- *THEN* the record enters ~Terminated~, the history edge names ~decide~ and marks the step a skip, and the reason and basis are persisted
+
+*** Scenario: No other skip exists
+- *WHEN* any event other than an abort decision would leave a non-terminal state for ~Terminated~
+- *THEN* the transition is refused and the record is unchanged
+
+** Requirement: An unknown exit fact parks the run and names its cause
+When a run's exit fact is unknown the run SHALL park in ~NeedsHuman~, and the
+park SHALL name which observable cause was read, the terminal or machine it read
+it from, and the fields behind it. The causes SHALL be exactly the three this
+change's ~design.org~ lists: a lost or replaced holder, a terminal the core
+cannot adopt, and a disconnected machine line.
+
+*** Scenario: A lost holder parks the run
+- *WHEN* the holder dies and the run's terminal record shows ~reason~ ~holder_lost~ with no exit code and no signal
+- *THEN* the run parks in ~NeedsHuman~ naming ~holder_lost~ and its terminal address
+
+*** Scenario: A restart without adoption parks the run
+- *WHEN* the daemon starts and no holder adopted the run's terminal, so the record carries ~stopped_by_restart~
+- *THEN* the run parks in ~NeedsHuman~ naming the restart and the terminal address
+
+*** Scenario: A terminal that is gone parks the run
+- *WHEN* the run's terminal is absent from the registry and nothing can be adopted
+- *THEN* the run parks in ~NeedsHuman~ naming the absent terminal rather than concluding anything about the program
+
+*** Scenario: A disconnected line parks the run
+- *WHEN* the run's terminal is on a machine whose line state is not connected
+- *THEN* the run parks in ~NeedsHuman~ naming the machine and its line state
+
+** Requirement: No exit fact is ever synthesized
+The daemon SHALL NOT write an exit code, a signal, or a finished state to a
+terminal record in order to conclude a run, and SHALL NOT advance such a run to
+~Settled~. The record's ~last_exit~ SHALL stay empty until an observed terminal
+fact or a recorded decision establishes it.
+
+*** Scenario: Parking leaves the exit empty
+- *WHEN* a run parks for a lost holder
+- *THEN* its ~last_exit~ carries no code, no signal, and no observation time
+
+** Requirement: A parked run keeps its lease and leaves the reclaim set
+While a run is parked for an unknown exit fact, its lease SHALL NOT be released,
+pruned, or classified stale, and the run SHALL NOT enter the reclaim set the gate
+is evaluated over. The park SHALL be persisted before that suppression is
+reported to a caller.
+
+*** Scenario: Lease survives automatic pruning
+- *WHEN* lease pruning runs while a run is parked for an unknown exit
+- *THEN* the run's lease record is neither released nor pruned
+
+*** Scenario: No reclaim is attempted
+- *WHEN* a parked run would otherwise be evaluated for reclaim
+- *THEN* the run is skipped and no workspace closeout starts
+
+** Requirement: The exit fact comes only from observed terminal fields
+The exit fact SHALL be established only from the run's terminal record fields
+~state~, ~pid~, ~exit_code~, ~signal~, and ~reason~, or from a human decision
+recorded through ~decide~ that states its basis. Program start SHALL be the
+observed ~program_started_ms~ together with a recorded ~pid~. A terminal whose
+program is lost SHALL be treated as having no exit fact rather than as live. No
+driver result, report, status word, turn count, or prose SHALL establish either
+fact.
+
+*** Scenario: Driver success is not exit proof
+- *WHEN* a driver reports success while the terminal record shows no observed exit
+- *THEN* the run stays out of ~Settled~ and the missing exit fact is named
+
+*** Scenario: A live-but-lost program is not live
+- *WHEN* a terminal record's state is live and its pid is gone with a loss reason
+- *THEN* the run's precondition checks treat the terminal as not live and the exit fact as unknown
+
+*** Scenario: The turn counter is evidence only
+- *WHEN* a run with ~reclaim_policy never~ records a report and its terminal turn count changes
+- *THEN* the turn count is copied into the history as evidence and settles nothing
+
+** Requirement: Policy is admitted once and refused afterwards
+~reclaim_policy~ and ~survival~ SHALL be written at admission and immutable
+afterwards. A delegated sub-agent SHALL default to ~when_done~ with
+~ephemeral_parent~; a coordinator-class run SHALL be admitted with ~never~ and
+~independent~. A request to change either field of an existing record SHALL be
+refused with a typed error naming the field.
+
+*** Scenario: Neither field can change
+- *WHEN* a caller requests a policy change on an existing run
+- *THEN* the refusal names the field and both stored values are unchanged
+
+*** Scenario: Delegation defaults are the sub-agent pair
+- *WHEN* ~delegate~ admits a sub-agent with no policy argument
+- *THEN* the record carries ~reclaim_policy when_done~ and ~survival ephemeral_parent~
+
+*** Scenario: A coordinator-class run is admitted as never and independent
+- *WHEN* a coordinator-class run is admitted without policy arguments
+- *THEN* the record carries ~reclaim_policy never~ and ~survival independent~
+
+** Requirement: Reclamation requires the five-conjunct gate in one verdict
+Reclamation SHALL proceed only on one verdict that all five conditions hold: the
+acceptance commands passed for this attempt, the exit fact is confirmed by the
+terminal record, the branch is merged into its base or carries no change, the
+write lease is verified released or absent, and the report is preserved for this
+attempt. A run admitted ~reclaim_policy never~ SHALL NOT be auto-reclaimed even
+when all five hold.
+
+*** Scenario: All five hold
+- *WHEN* acceptance passed, exit is confirmed, the branch is merged, the lease is released, and the report is preserved
+- *THEN* the run is reclaimable and is reaped without waiting for the runs admitted beside it
+
+*** Scenario: Never is never reclaimed
+- *WHEN* all five conditions hold for a run admitted ~reclaim_policy never~
+- *THEN* the run is not reclaimed and its terminal keeps running
+
+*** Scenario: A run is reaped without its round
+- *WHEN* one run's gate holds while the runs admitted beside it are still executing
+- *THEN* that run is reclaimed at once and its slot and workspace are released
+
+** Requirement: A partial gate match names every unmet condition and never forces
+Each unmet condition SHALL contribute its own named blocker, drawn from the
+master's blocker vocabulary, and a partial match SHALL park the run or leave it
+unreclaimed. No caller, decision, or recovery path SHALL force a reclaim on a
+partial match.
+
+*** Scenario: A partial match parks and names the blocker
+- *WHEN* acceptance, exit proof, worktree settlement, and the report hold while the lease release is unverified
+- *THEN* no reclamation starts and the blockers name ~write_lease_not_verified_released~
+
+*** Scenario: Two unmet conditions are both named
+- *WHEN* the exit fact is unconfirmed and the report is unknown
+- *THEN* the blockers name ~exit_not_proven~ and ~report_not_disposed~ together
+
+** Requirement: The finish observation enters through one daemon call site
+The run side SHALL observe a terminal's end from ~Core::record_finish~, the
+single place the daemon records a finish through every cause: an exit, a killed
+terminal, a lost holder, and a restart that adopted nothing. The same call SHALL
+classify the lease records bound to that terminal, so the lease classification
+and the run's settle or park decision come from one observation.
+
+*** Scenario: The exit fact and the lease classification come from one observation
+- *WHEN* a terminal finishes with an observed exit code
+- *THEN* the bound lease is classified from that observation and the run's exit fact is set from the same record
+
+*** Scenario: Holder loss reaches the run side
+- *WHEN* the holder dies and the daemon records the finish as ~holder_lost~
+- *THEN* the bound run parks in ~NeedsHuman~ through the same call and no second observation path exists
+
+** Requirement: A sub-agent's terminal dies with its parent through the shipped path
+A run admitted ~ephemeral_parent~ SHALL have its terminal started with
+~die_with_parent~ set, and an ~independent~ run SHALL have it clear. The run
+side SHALL add no termination path: when a parent terminal finishes, the daemon's
+existing orphan handling terminates the child.
+
+*** Scenario: The child ends through the shipped orphan handling
+- *WHEN* a parent terminal of an ~ephemeral_parent~ run finishes
+- *THEN* the child terminal is terminated by the daemon's existing orphan handling, with no new termination call from the run side
+
+*** Scenario: An independent run outlives its parent
+- *WHEN* the parent of an ~independent~ run finishes
+- *THEN* the run's terminal keeps running
+
+** Requirement: An orphaned run converges only on the observed child exit
+After a parent ends, a bound ~ephemeral_parent~ run SHALL converge only when the
+child terminal's exit fact is observed. Only then SHALL the write lease be
+released in the audit order and the run close ~Terminated~ with outcome
+~orphaned~. An unobserved child exit SHALL park the run in ~NeedsHuman~ with the
+missing observation named and the lease held.
+
+*** Scenario: Orphaned closes after the observed exit
+- *WHEN* the child terminal record shows a finished state with an exit code or a signal after parent death
+- *THEN* the lease is released in the audit order and the run is ~Terminated~ with outcome ~orphaned~
+
+*** Scenario: An unobserved child exit parks and holds the lease
+- *WHEN* parent death is observed but the child's exit fact is not
+- *THEN* the run parks in ~NeedsHuman~ naming the missing observation and keeps its lease
+
+** Requirement: Orphaning keeps the workspace
+An ~orphaned~ outcome SHALL end the terminal and release the lease, and SHALL
+NOT remove the worktree or its branch, so the next coordinator can take the
+workspace over.
+
+*** Scenario: The workspace survives orphaning
+- *WHEN* a run closes as ~orphaned~
+- *THEN* its worktree directory and branch still exist and workspace preflight still runs on them
+
+** Requirement: The run-side reconcile runs once after adoption and before admission
+The daemon SHALL run the run-side reconcile exactly once after startup adoption
+completes and before admission resumes. A run whose terminal was adopted SHALL
+return to its chain state without re-dispatch, a run whose terminal was not
+adopted SHALL park for the unknown exit fact, and acceptance commands SHALL NOT
+be rerun. A second reconcile in the same boot SHALL change nothing.
+
+*** Scenario: An adopted run keeps its chain state
+- *WHEN* the daemon restarts while a run is ~Executing~ and its holder still answers
+- *THEN* the run is rebound to the adopted terminal and stays in ~Executing~, with no new dispatch and no acceptance rerun
+
+*** Scenario: No adoption parks the run
+- *WHEN* the daemon starts where no holder survived
+- *THEN* every affected run parks in ~NeedsHuman~ naming the unknown exit fact and keeps its lease
+
+** Requirement: Recovery classifies each run into four classes
+The run side of ~torcho recover~ SHALL classify every run as exactly one of
+~intact~, ~orphaned~, ~unknown~, or ~missing~, and SHALL act per that class as
+this change's ~design.org~ table states. The classification SHALL be reported
+per run with the observed facts behind it.
+
+*** Scenario: Each class acts as its table says
+- *WHEN* recovery runs over one run of each class
+- *THEN* the ~intact~ run is rebound and keeps its state, the ~orphaned~ run closes only on its observed exit, the ~unknown~ run parks holding its lease, and the ~missing~ run is named with nothing deleted
+
+*** Scenario: A missing run is named, not cleaned
+- *WHEN* the referenced terminal and worktree are both gone
+- *THEN* the run is reported ~missing~ and no record, directory, or branch is deleted
+
+** Requirement: Recovery is idempotent and is not verification
+Recovery SHALL be idempotent: a second run in a row SHALL change nothing and
+report a no-op. It SHALL NOT fabricate an exit fact, SHALL NOT release a lease
+classified ~unknown~, SHALL NOT delete a worktree, a branch, or the audit log,
+and SHALL NOT verify a run, because acceptance is neither rerun nor presumed.
+
+*** Scenario: A second recovery is a no-op
+- *WHEN* recovery runs twice in a row
+- *THEN* the second run reports a no-op and the run records are unchanged
+
+*** Scenario: Recovery is not verification
+- *WHEN* recovery rebinds an ~intact~ run
+- *THEN* the run's state is unchanged, no evidence is recorded, and the acceptance commands are not treated as passed
+
+*** Scenario: Unknown never releases
+- *WHEN* recovery applies over a run whose exit fact is unknowable
+- *THEN* the run parks and its lease is still held
+
+** Requirement: The report disposition is recorded per attempt
+Each attempt SHALL carry its own report disposition: ~preserved~ with a captured
+body, or ~absent-confirmed~ with a non-empty reason reference and confirmation
+basis. A disposition for a superseded attempt SHALL NOT satisfy a later
+attempt's gate, and a missing or half-specified disposition SHALL count as
+unknown.
+
+*** Scenario: A stale attempt does not count
+- *WHEN* the stored report belongs to attempt one and the run is on attempt two
+- *THEN* the gate reports ~report_not_disposed~ for attempt two
+
+*** Scenario: An absent report needs both parts
+- *WHEN* a disposition of ~absent-confirmed~ carries a reason reference but no confirmation basis
+- *THEN* the disposition is treated as unknown and reclamation is blocked
+
+** Requirement: The report body is the trailing terminal output
+The report body SHALL be captured from the run's terminal with ~terminal.read~
+at the moment the run settles, and attached to the run and attempt it belongs
+to. The worker SHALL NOT be required to call any reporting command.
+
+*** Scenario: A report is captured without a reporting command
+- *WHEN* a worker finishes without calling any reporting command
+- *THEN* the run stores the trailing output as its report body for that attempt and the gate sees the report as preserved
+
+*** Scenario: The tail is taken at settle time
+- *WHEN* the run settles
+- *THEN* the captured body is the terminal output after its last turn ended, not an earlier read
+
+** Requirement: A verified run needs both the exit fact and passed acceptance
+Verification SHALL require the confirmed exit fact and the passed acceptance
+commands of that attempt. A zero exit code with a failing acceptance command
+SHALL NOT verify a run, and passing acceptance with an unconfirmed exit SHALL NOT
+verify a run. The failing command with its code, or the missing exit fact, SHALL
+be reported. A report disposition SHALL change no state.
+
+*** Scenario: Zero exit with failing acceptance is not verified
+- *WHEN* the worker exits zero and a declared acceptance command exits non-zero
+- *THEN* the run is not verified and the failing command and its code are reported
+
+*** Scenario: Passing acceptance with no confirmed exit is not verified
+- *WHEN* acceptance commands pass while the terminal record carries no confirmed exit
+- *THEN* the run is not verified and the missing exit fact is named
+
+*** Scenario: Reporting cannot verify a settled run
+- *WHEN* a preserved report is recorded for a settled run whose acceptance has not passed
+- *THEN* the run stays out of ~Verified~ and the acceptance blocker is still reported
+
+** Requirement: The surface is eleven methods and eleven flat verbs
+The run surface SHALL be reachable through ~run.delegate~, ~run.list~,
+~run.get~, ~run.wait~, ~run.kill~, ~run.reap~, ~run.close~, ~run.resume~,
+~run.decide~, ~run.report~, and ~run.recover~, and through the flat verbs
+~delegate~, ~ls~, ~get~, ~wait~, ~kill~, ~reap~, ~close~, ~resume~, ~decide~,
+~report~, and ~recover~.
+
+*** Scenario: The mapping is one to one
+- *WHEN* the verb table in this change's ~design.org~ is read
+- *THEN* each verb maps to exactly one method name of the list above and each method has exactly one verb
+
+** Requirement: Run is not a verb and this child registers nothing
+~run~ SHALL NOT be a verb, because ~hc run~ already starts a terminal with an
+argv. This child SHALL NOT register any method or command: child
+~torcho-rpc-cli-and-host-bridge~ registers all eleven methods and wires all
+eleven verbs.
+
+*** Scenario: Run is not a command name
+- *WHEN* a user runs ~torcho run~
+- *THEN* the CLI reports that no such subcommand exists and lists the flat verbs that do
+
+*** Scenario: Registration is not this child's
+- *WHEN* this child is complete and ~rpc.discover~ is read
+- *THEN* the method list is unchanged, because nothing of this surface is registered until child ~torcho-rpc-cli-and-host-bridge~ lands
+
+** Requirement: Panel is a recorded property and never a dispatch default
+Every run record SHALL carry ~panel~ with the values ~none~, ~observe~, and
+~lead~, defaulting to ~none~. ~delegate~ SHALL offer no option that starts a run
+panelled. The value SHALL enter no lease decision, no exit verdict, and no gate
+condition.
+
+*** Scenario: Delegation records no panel
+- *WHEN* a run is delegated with no panel argument
+- *THEN* the record carries ~panel none~ and its terminal has no viewer
+
+*** Scenario: There is no panelled default
+- *WHEN* the delegate surface is inspected for a panel argument with a non-none default
+- *THEN* no such argument or default exists, and a panel can only be attached afterwards
+
+*** Scenario: Panel does not reach the gate
+- *WHEN* a run with any panel value is evaluated by the reclaim gate
+- *THEN* the verdict is identical for all three values
