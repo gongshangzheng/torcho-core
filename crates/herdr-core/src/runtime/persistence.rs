@@ -10,7 +10,7 @@ use tokio::sync::watch;
 const FIRST_RETRY: Duration = Duration::from_millis(100);
 const MAX_RETRY: Duration = Duration::from_secs(5);
 
-pub(super) struct RegistryWriter {
+pub(crate) struct RegistryWriter {
     queue: Arc<(Mutex<Pending>, Condvar)>,
     completed: watch::Receiver<Completion>,
     worker: Option<JoinHandle<()>>,
@@ -34,7 +34,7 @@ impl RegistryWriter {
         Self::start(move |bytes| write_atomic(&path, bytes))
     }
 
-    pub(super) fn start(mut write: impl FnMut(&[u8]) -> io::Result<()> + Send + 'static) -> io::Result<Self> {
+    pub(crate) fn start(mut write: impl FnMut(&[u8]) -> io::Result<()> + Send + 'static) -> io::Result<Self> {
         let queue = Arc::new((Mutex::new(Pending::default()), Condvar::new()));
         let (done, completed) = watch::channel(Completion::default());
         let work = queue.clone();

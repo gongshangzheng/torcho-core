@@ -1,0 +1,84 @@
+//! The orchestration layer's state: repository, workspace, and lease records in
+//! their own files beside the terminal registry, written through the same
+//! ordered writer so no disk IO is held against the state lock.
+//!
+//! Nothing here references a run. The run side holds the reference, so a run
+//! record lost with a crashed client cannot lock a workspace or hide a lease.
+
+pub mod audit;
+pub mod barrier;
+pub mod git;
+pub mod leases;
+pub mod occupancy;
+pub mod persistence;
+pub mod types;
+pub mod workspace;
+
+#[cfg(test)]
+mod tests;
+
+use std::io;
+use std::path::Path;
+
+/// The directory every orchestration file lives in, under the session state dir.
+pub const DIR: &str = "orchestration";
+
+pub struct Tables {
+    pub workspaces: workspace::Table,
+    pub leases: leases::Table,
+    files: Option<Files>,
+}
+
+struct Files {
+    workspaces: persistence::Writer,
+    leases: persistence::Writer,
+}
+
+impl Default for Tables {
+    /// Empty tables with no writers: only a `State` built outside `Core::start`
+    /// gets this, and such a table can never persist.
+    fn default() -> Tables {
+        Tables { workspaces: Default::default(), leases: Default::default(), files: None }
+    }
+}
+
+impl Tables {
+    pub fn load(state: &Path) -> io::Result<Tables> {
+        let dir = state.join(DIR);
+        std::fs::create_dir_all(&dir)?;
+        let files = Files {
+            workspaces: persistence::Writer::new(dir.join(workspace::FILE))?,
+            leases: persistence::Writer::new(dir.join(leases::FILE))?,
+        };
+        Ok(Tables {
+            workspaces: workspace::Table::load(&dir.join(workspace::FILE))?,
+            leases: leases::Table::load(&dir.join(leases::FILE)),
+            files: Some(files),
+        })
+    }
+
+    /// Called with the state lock held: only queues the files that changed.
+    pub fn save_dirty(&self) {
+        let Some(files) = &self.files else { return };
+        if self.workspaces.take_dirty() {
+            match serde_json::to_vec(&self.workspaces.snapshot()) {
+                Ok(bytes) => files.workspaces.save(bytes),
+                Err(e) => eprintln!("core: cannot save workspaces: {e}"),
+            }
+        }
+        if self.leases.take_dirty() {
+            match serde_json::to_vec(&self.leases.snapshot()) {
+                Ok(bytes) => files.leases.save(bytes),
+                Err(e) => eprintln!("core: cannot save leases: {e}"),
+            }
+        }
+    }
+
+    /// The writers, cloned so their flush can be awaited without the state lock.
+    pub fn writers(&self) -> Vec<persistence::Writer> {
+        match &self.files {
+            Some(files) => vec![files.workspaces.clone(), files.leases.clone()],
+            None => Vec::new(),
+        }
+    }
+}

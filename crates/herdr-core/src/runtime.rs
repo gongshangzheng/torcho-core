@@ -19,7 +19,7 @@ use tokio::sync::{Notify, oneshot};
 
 mod holder_log;
 mod holders;
-mod persistence;
+pub(crate) mod persistence;
 use persistence::RegistryWriter;
 
 pub struct Core {
@@ -54,6 +54,8 @@ pub struct Core {
 pub struct State {
     pub reg: Registry,
     pub docs: std::collections::BTreeMap<String, crate::api::DocGetResult>,
+    /// Workspace and lease records; no disk IO under this lock.
+    pub orchestration: crate::orchestration::Tables,
     pub screens: HashMap<u32, Screen>,
     pub relays: HashMap<u32, Relay>,
     /// One deadline per terminal; image streams replace it instead of spawning timers.
@@ -236,6 +238,7 @@ impl Core {
             Default::default()
         });
         std::fs::create_dir_all(paths.state.join("screens"))?;
+        let orchestration = crate::orchestration::Tables::load(&paths.state)?;
         let mut machines: Vec<crate::machines::Machine> = read_state(&paths.state.join("machines.json"))?;
         machines.retain(|machine| !machine.is_network());
         let peers = read_state(&paths.state.join("peers.json"))?;
@@ -251,7 +254,7 @@ impl Core {
             restart: Default::default(),
             registry_writer: RegistryWriter::new(paths.state.join("terminals.json"))?,
             paths,
-            state: Mutex::new(State { reg, docs, machines, peers, ..Default::default() }),
+            state: Mutex::new(State { reg, docs, machines, peers, orchestration, ..Default::default() }),
             changed: Notify::new(),
             jobs,
             jobs_rx: Mutex::new(Some(jobs_rx)),
@@ -299,6 +302,7 @@ impl Core {
         self.dirty.store(false, std::sync::atomic::Ordering::SeqCst);
         let bytes = serde_json::to_vec(&st.reg).expect("registry serializes");
         self.registry_writer.save(bytes);
+        st.orchestration.save_dirty();
     }
 
     /// Acknowledged mutations wait here without holding the state lock or blocking the executor.
@@ -320,10 +324,19 @@ impl Core {
     }
 
     async fn wait_for_save(&self) -> Result<io::Result<()>, crate::rpc::RpcError> {
-        tokio::time::timeout(Duration::from_secs(10), self.registry_writer.flush()).await.map_err(|_| {
+        let orchestration = self.lock().orchestration.writers();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            self.registry_writer.flush().await?;
+            for writer in &orchestration {
+                writer.flush().await?;
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|_| {
             crate::rpc::RpcError::new(
                 "unavailable",
-                "registry persistence timed out; the operation may already have completed",
+                "persistence timed out; the operation may already have completed",
                 "check the terminal and disk before retrying",
             )
         })

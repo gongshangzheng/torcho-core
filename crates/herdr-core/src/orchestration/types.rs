@@ -1,0 +1,181 @@
+//! Record shapes for the orchestration layer: repositories, workspaces, and
+//! write leases. None of them references a run; the run side keeps that
+//! reference, so a lost run cannot lock a workspace or hide a lease.
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Random ids are 24 hex characters, the length the daemon mints.
+pub const ID_LEN: usize = 24;
+/// A lease outlives a slow heartbeat but not an abandoned one.
+pub const LEASE_HEARTBEAT_MS: u64 = 15 * 60 * 1000;
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct RepoRecord {
+    pub repo_id: String,
+    pub name: String,
+    /// Resolved `git rev-parse --git-common-dir`: what every linked worktree shares.
+    pub common_dir: String,
+    pub registered_ms: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct WorkspaceRecord {
+    pub workspace_id: String,
+    /// Goes up on every metadata change; identity is id and generation.
+    pub generation: u64,
+    pub repo_id: String,
+    pub path: String,
+    pub branch: String,
+    pub created_ms: u64,
+    /// The common directory the checkout resolved to when it was recorded.
+    pub common_dir: String,
+    pub name: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum LeaseMode {
+    Read,
+    Write,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Verification {
+    Active,
+    Stale,
+    Blocked,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct LeaseRecord {
+    pub lease_id: String,
+    /// New on every acquisition of the same workspace; a superseded one is refused.
+    pub generation: u64,
+    /// Hex SHA-256 of the write token. The token itself is never stored.
+    pub capability_digest: String,
+    pub workspace_id: String,
+    pub path: String,
+    pub terminal: String,
+    pub pid: u32,
+    /// The bound terminal's creation time, so a reused pid cannot pass for it.
+    pub started_ms: u64,
+    pub mode: LeaseMode,
+    pub created_ms: u64,
+    /// Renewal horizon: evidence for a person, never a verdict.
+    pub expires_ms: u64,
+    pub verification: Verification,
+    /// Why it classifies as blocked, when it does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<String>,
+}
+
+/// The workspace file's on-disk shape.
+#[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
+pub struct WorkspaceFile {
+    #[serde(default)]
+    pub repos: BTreeMap<String, RepoRecord>,
+    #[serde(default)]
+    pub workspaces: BTreeMap<String, WorkspaceRecord>,
+}
+
+/// The lease file's on-disk shape.
+#[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
+pub struct LeaseFile {
+    #[serde(default)]
+    pub leases: BTreeMap<String, LeaseRecord>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    fn keys_of(value: &Value, into: &mut Vec<String>) {
+        match value {
+            Value::Object(fields) => {
+                for (key, field) in fields {
+                    into.push(key.clone());
+                    keys_of(field, into);
+                }
+            }
+            Value::Array(items) => items.iter().for_each(|item| keys_of(item, into)),
+            _ => {}
+        }
+    }
+
+    fn keys<T: Serialize>(value: &T) -> Vec<String> {
+        let mut keys = Vec::new();
+        keys_of(&serde_json::to_value(value).expect("serializes"), &mut keys);
+        keys
+    }
+
+    fn sample_lease() -> LeaseRecord {
+        LeaseRecord {
+            lease_id: "0123456789abcdef01234567".into(),
+            generation: 1,
+            capability_digest: "00".repeat(32),
+            workspace_id: "0123456789abcdef01234568".into(),
+            path: "/w/mussel".into(),
+            terminal: "t7".into(),
+            pid: 42,
+            started_ms: 1,
+            mode: LeaseMode::Write,
+            created_ms: 2,
+            expires_ms: 3,
+            verification: Verification::Blocked,
+            blocked: Some("its holder is gone".into()),
+        }
+    }
+
+    #[test]
+    fn no_run_field_outside_runs() {
+        let repo = RepoRecord {
+            repo_id: "0123456789abcdef01234569".into(),
+            name: "torcho-core".into(),
+            common_dir: "/r/.git".into(),
+            registered_ms: 1,
+        };
+        let workspace = WorkspaceRecord {
+            workspace_id: "0123456789abcdef01234568".into(),
+            generation: 3,
+            repo_id: repo.repo_id.clone(),
+            path: "/w/mussel".into(),
+            branch: "gongshangzheng/child1".into(),
+            created_ms: 2,
+            common_dir: repo.common_dir.clone(),
+            name: "mussel".into(),
+        };
+        let lease = sample_lease();
+
+        for (what, keys) in [
+            ("repo", keys(&repo)),
+            ("workspace", keys(&workspace)),
+            ("lease", keys(&lease)),
+            (
+                "workspace file",
+                keys(&WorkspaceFile {
+                    repos: BTreeMap::from([(repo.repo_id.clone(), repo.clone())]),
+                    workspaces: BTreeMap::from([(workspace.workspace_id.clone(), workspace.clone())]),
+                }),
+            ),
+            ("lease file", keys(&LeaseFile { leases: BTreeMap::from([(lease.lease_id.clone(), lease.clone())]) })),
+        ] {
+            for key in keys {
+                assert!(
+                    !key.to_ascii_lowercase().contains("run"),
+                    "{what} carries a run-shaped field {key:?}; the run reference belongs on the Run record"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_record_round_trips_through_json() {
+        let lease = sample_lease();
+        let text = serde_json::to_vec(&lease).expect("serializes");
+        assert_eq!(serde_json::from_slice::<LeaseRecord>(&text).expect("parses"), lease);
+        assert!(!String::from_utf8_lossy(&text).contains("run"));
+    }
+}
