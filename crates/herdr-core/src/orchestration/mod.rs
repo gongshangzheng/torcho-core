@@ -5,9 +5,11 @@
 //! Nothing here references a run. The run side holds the reference, so a run
 //! record lost with a crashed client cannot lock a workspace or hide a lease.
 
+pub mod admission;
 pub mod audit;
 pub mod barrier;
 pub mod git;
+pub mod graph;
 pub mod leases;
 pub mod occupancy;
 pub mod persistence;

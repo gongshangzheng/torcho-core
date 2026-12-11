@@ -774,19 +774,17 @@ Requirement-level tests this child also owes, in the file they belong to:
 
 | Requirement                              | Test                                                                   |
 |------------------------------------------+-------------------------------------------------------------------------|
-| Readiness through the CLI                | ~graph::tests::reads_the_cli_document~, ~graph::tests::startable_needs_todo_and_the_entry_gate~ |
-| An unreadable graph refuses              | ~graph::tests::error_envelope_is_a_refusal~, ~graph::tests::unparsable_document_is_a_refusal~, ~graph::tests::missing_binary_is_a_refusal~ |
-| Dependencies block with a reason         | ~graph::tests::dependencies_block_as_the_cli_says~                     |
-| Glob intersection                        | ~graph::tests::globs_intersect~, ~graph::tests::globs_stay_disjoint~     |
-| Whole-repository scope                   | ~graph::tests::missing_scope_is_whole_repository~, ~graph::tests::unprovable_scope_is_whole_repository~ |
-| Resource tokens                          | ~graph::tests::a_shared_resource_conflicts~                             |
-| Conflict reporting names the run         | ~admission::tests::conflict_names_the_holder_and_the_command~           |
-| Checkout token rule                      | ~graph::tests::checkout_token_names_the_workspace~, ~graph::tests::an_ambiguous_checkout_token_is_reported~, ~graph::tests::a_shared_resource_conflicts~ |
-| Sampling                                 | ~admission::tests::sample_parses_the_probe~, ~admission::tests::a_failed_sample_refuses_growth~ |
-| Window                                   | ~admission::tests::window_follows_memory~, ~admission::tests::load_stops_growth~, ~admission::tests::recorded_occupancy_defers_to_the_sample~ |
-| Window shrink keeps reservations         | ~admission::tests::a_shrinking_window_never_revokes_a_reservation~        |
-| Safety net is counted and logged         | ~admission::tests::the_safety_net_counts_what_the_events_missed~         |
-| graph.list report                        | ~graph::tests::report_explains_a_held_leaf~, ~graph::tests::report_is_read_only~ |
+| Readiness through the CLI                | ~graph::tests::reads_the_cli_document~, ~graph::tests::startable_needs_todo_and_the_entry_gate~, ~graph::tests::dependencies_block_as_the_cli_says~ (shipped) |
+| An unreadable graph refuses              | ~graph::tests::error_envelope_is_a_refusal~, ~graph::tests::unparsable_document_is_a_refusal~, ~graph::tests::missing_binary_is_a_refusal~, ~graph::tests::a_failing_command_reports_its_exit_status~ (shipped) |
+| Glob intersection                        | ~graph::tests::globs_intersect~, ~graph::tests::globs_stay_disjoint~, ~graph::tests::pattern_matching_agrees_with_intersection~ (shipped) |
+| Whole-repository scope                   | ~graph::tests::missing_scope_is_whole_repository~, ~graph::tests::unprovable_scope_is_whole_repository~ (shipped) |
+| Resource tokens and checkout tokens      | ~graph::tests::a_shared_resource_conflicts~, ~graph::tests::checkout_token_names_the_workspace~, ~graph::tests::an_ambiguous_checkout_token_is_reported~ (shipped) |
+| Conflict reporting names the run         | ~graph::tests::a_conflict_names_the_holder_and_the_commands~ (shipped) |
+| Sampling                                 | ~admission::tests::sample_parses_the_probe~, ~admission::tests::an_unusable_probe_is_a_failure_not_a_zero~, ~admission::tests::a_remote_probe_is_read_through_the_line_result~, ~admission::tests::a_failed_sample_refuses_growth~, ~admission::tests::this_host_answers_or_names_the_platform~, ~admission::tests::the_probe_names_its_three_facts~ (shipped) |
+| Window                                   | ~admission::tests::window_follows_memory~, ~admission::tests::load_stops_growth~, ~admission::tests::recorded_occupancy_defers_to_the_sample~ (leaf 4) |
+| Window shrink keeps reservations         | ~admission::tests::a_shrinking_window_never_revokes_a_reservation~        (leaf 4) |
+| Safety net is counted and logged         | ~admission::tests::the_safety_net_counts_what_the_events_missed~         (leaf 5) |
+| graph.list report                        | ~graph::tests::report_explains_a_held_leaf~, ~graph::tests::report_is_read_only~ (leaf 6) |
 
 * The ~:FILES:~ table
 

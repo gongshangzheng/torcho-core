@@ -1,0 +1,331 @@
+//! Host resources sampled before admission: the one-minute load, the logical
+//! CPU count, the memory a new worker may take, and the live terminals held by
+//! runs. Sampled with no lock held, and a sample that cannot be taken refuses
+//! growth with the reason instead of assuming capacity.
+
+use crate::rpc::RpcError;
+use base64::Engine as _;
+use std::time::Duration;
+
+pub const KIND_SAMPLE: &str = "resource_sample_unavailable";
+
+/// Memory admission never spends on workers.
+pub const SAFETY_FLOOR_BYTES: u64 = 2 << 30;
+/// Memory reserved for each additional concurrent worker.
+pub const WORKER_RESERVE_BYTES: u64 = 1 << 30;
+/// One-minute load per logical CPU at which growth stops.
+pub const LOAD_PER_CPU_MAX: f64 = 1.0;
+/// One probe's deadline, local or remote.
+pub const SAMPLE_TIMEOUT_MS: u64 = 2_000;
+/// A sample older than this is not evidence of anything and refuses growth.
+pub const SAMPLE_MAX_AGE_MS: u64 = 30_000;
+/// Admissions one pass may make; the window still bounds the concurrent total.
+pub const MAX_ADMISSIONS_PER_PASS: usize = 2;
+/// The periodic pass that backstops a lost notification.
+pub const SAFETY_NET_MS: u64 = 5_000;
+
+/// The probe, in the one text form the local and the remote path both parse:
+/// one `key value` line per fact. It answers on a Linux machine from /proc and
+/// on a macOS machine from `sysctl` and `vm_stat`, so a remote sample needs no
+/// second parser.
+pub const PROBE: &str = concat!(
+    "if [ -r /proc/meminfo ]; then ",
+    "printf 'load1 %s\\ncpus %s\\navailable %s\\n' \"$(cut -d' ' -f1 /proc/loadavg)\" \"$(nproc)\" ",
+    "\"$(( $(awk '/MemAvailable/{print $2}' /proc/meminfo) * 1024 ))\"; ",
+    "else printf 'load1 %s\\ncpus %s\\navailable %s\\n' ",
+    "\"$(sysctl -n vm.loadavg | tr -d '{}' | awk '{print $1}')\" \"$(sysctl -n hw.ncpu)\" ",
+    "\"$(( $(vm_stat | awk '/Pages free|Pages inactive|Pages speculative/{gsub(/\\./,\"\",$3); s+=$3} END{print s}') ",
+    "* $(sysctl -n hw.pagesize) ))\"; fi"
+);
+
+/// One sample. `host` is absent on the daemon's own host.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sample {
+    pub host: Option<String>,
+    pub load1: f64,
+    pub cpus: u32,
+    pub available_bytes: u64,
+    /// Live terminals bound to non-terminal runs, on the daemon's own host only.
+    pub live_run_terminals: Option<u32>,
+    pub sampled_ms: u64,
+}
+
+impl Sample {
+    pub fn age_ms(&self, now_ms: u64) -> u64 {
+        now_ms.saturating_sub(self.sampled_ms)
+    }
+}
+
+/// The probe's text into its three facts. Every one is required: a probe that
+/// printed nothing is not a sample of zero.
+pub fn parse(text: &str) -> Result<(f64, u32, u64), String> {
+    let (mut load1, mut cpus, mut available) = (None, None, None);
+    for line in text.lines() {
+        let mut parts = line.split_whitespace();
+        let (Some(key), Some(value)) = (parts.next(), parts.next()) else { continue };
+        match key {
+            "load1" => load1 = Some(value.parse::<f64>().map_err(|e| format!("load1 {value:?}: {e}"))?),
+            "cpus" => cpus = Some(value.parse::<u32>().map_err(|e| format!("cpus {value:?}: {e}"))?),
+            "available" => available = Some(value.parse::<u64>().map_err(|e| format!("available {value:?}: {e}"))?),
+            _ => continue,
+        }
+    }
+    let mut missing = Vec::new();
+    if load1.is_none() {
+        missing.push("load1");
+    }
+    if cpus.is_none() {
+        missing.push("cpus");
+    }
+    if available.is_none() {
+        missing.push("available");
+    }
+    if !missing.is_empty() {
+        return Err(format!("the probe answered no {}", missing.join(", ")));
+    }
+    match (load1, cpus, available) {
+        (Some(load1), Some(cpus), Some(available)) if cpus > 0 => Ok((load1, cpus, available)),
+        (_, Some(_), Some(_)) => Err("the probe answered a CPU count of zero".to_string()),
+        _ => Err("the probe answered neither a load nor a memory figure".to_string()),
+    }
+}
+
+/// The daemon's own host. The probe runs before any lock is taken.
+pub fn local(live_run_terminals: u32, now_ms: u64) -> Result<Sample, RpcError> {
+    let text = platform::probe()?;
+    let (load1, cpus, available_bytes) = parse(&text)
+        .map_err(|e| unavailable(&format!("this host's probe ({}) answered unusably: {e}", platform::NAME)))?;
+    Ok(Sample {
+        host: None,
+        load1,
+        cpus,
+        available_bytes,
+        live_run_terminals: Some(live_run_terminals),
+        sampled_ms: now_ms,
+    })
+}
+
+/// What `machine.exec` answers. Declared here rather than reused from
+/// `api::types` because that module is private to `api`, and the orchestration
+/// layer does not reach into the method table's types.
+#[derive(serde::Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Exec {
+    #[serde(default)]
+    pub code: Option<i32>,
+    #[serde(default)]
+    pub stdout: String,
+    #[serde(default)]
+    pub stderr: String,
+    #[serde(default)]
+    pub timed_out: bool,
+    #[serde(default)]
+    pub ms: u64,
+}
+
+/// Another machine, sampled there through its line. The caller clones the line
+/// out under the state lock and awaits this call with the lock released.
+pub async fn remote(line: &crate::remote::Line, machine: &str, now_ms: u64) -> Result<Sample, RpcError> {
+    let params = serde_json::json!({"line": PROBE, "timeout": SAMPLE_TIMEOUT_MS as f64 / 1000.0});
+    let reply = line.call(machine, "machine.exec", params, Duration::from_millis(SAMPLE_TIMEOUT_MS)).await?;
+    let result: Exec = serde_json::from_value(reply)
+        .map_err(|e| unavailable(&format!("{machine} answered a sample that cannot be read: {e}")))?;
+    from_exec(machine, &result, now_ms)
+}
+
+/// A machine's `machine.exec` result into a sample: a timeout, a non-zero exit,
+/// or output that does not parse is a refusal naming what the machine said.
+pub fn from_exec(machine: &str, result: &Exec, now_ms: u64) -> Result<Sample, RpcError> {
+    let decode = |text: &str| match base64::engine::general_purpose::STANDARD.decode(text.trim()) {
+        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+        Err(_) => String::new(),
+    };
+    let stdout = decode(&result.stdout);
+    let stderr = decode(&result.stderr);
+    if result.timed_out {
+        return Err(unavailable(&format!("the probe on {machine} ran out of time after {} ms", result.ms)));
+    }
+    if result.code != Some(0) {
+        return Err(unavailable(&format!(
+            "the probe on {machine} failed with {}: {}",
+            result.code.map_or_else(|| "no exit status".into(), |code| format!("exit status {code}")),
+            if stderr.trim().is_empty() { "(no stderr)" } else { stderr.trim() }
+        )));
+    }
+    let (load1, cpus, available_bytes) = parse(&stdout)
+        .map_err(|e| unavailable(&format!("the probe on {machine} answered {stdout:?}, unusably: {e}")))?;
+    Ok(Sample {
+        host: Some(machine.to_string()),
+        load1,
+        cpus,
+        available_bytes,
+        live_run_terminals: None,
+        sampled_ms: now_ms,
+    })
+}
+
+/// Whether a sample is fresh enough to decide on. Stale is a refusal with its
+/// age, never a quiet reuse.
+pub fn fresh(sample: &Sample, now_ms: u64) -> Result<(), RpcError> {
+    let age = sample.age_ms(now_ms);
+    if age > SAMPLE_MAX_AGE_MS {
+        return Err(unavailable(&format!(
+            "the sample of {} is {age} ms old, past the {SAMPLE_MAX_AGE_MS} ms a decision may use",
+            sample.host.as_deref().unwrap_or("this host")
+        )));
+    }
+    Ok(())
+}
+
+fn unavailable(message: &str) -> RpcError {
+    RpcError::new(
+        KIND_SAMPLE,
+        message,
+        "no admission is decided for that host in this pass; retry when the sample can be taken",
+    )
+}
+
+/// The local probe runs the same shell line the remote one runs, so both paths
+/// share one parser and one failure vocabulary. It lives here rather than in
+/// `platform/` because this child may not touch an upstream line, the same
+/// exception child 1's occupancy scanner records: the first change that needs a
+/// second platform primitive moves both behind one interface.
+#[cfg(unix)]
+mod platform {
+    use crate::rpc::RpcError;
+    pub const NAME: &str = std::env::consts::OS;
+
+    pub fn probe() -> Result<String, RpcError> {
+        let out = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(super::PROBE)
+            .output()
+            .map_err(|e| super::unavailable(&format!("cannot run the probe with `sh`: {e}")))?;
+        if !out.status.success() {
+            return Err(super::unavailable(&format!(
+                "the probe on this host failed with {}: {}",
+                out.status,
+                String::from_utf8_lossy(&out.stderr).trim()
+            )));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+}
+
+#[cfg(not(unix))]
+mod platform {
+    use crate::rpc::RpcError;
+    pub const NAME: &str = std::env::consts::OS;
+
+    pub fn probe() -> Result<String, RpcError> {
+        Err(super::unavailable(&format!(
+            "no memory probe on {NAME} in this change; it needs GlobalMemoryStatusEx and a manifest feature"
+        )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn exec(stdout: &str, code: Option<i32>, stderr: &str) -> Exec {
+        let encode = |text: &str| base64::engine::general_purpose::STANDARD.encode(text.as_bytes());
+        Exec { code, stdout: encode(stdout), stderr: encode(stderr), timed_out: false, ms: 12 }
+    }
+
+    #[test]
+    fn sample_parses_the_probe() {
+        let text = "load1 5.78\ncpus 10\navailable 4141875200\n";
+        assert_eq!(parse(text), Ok((5.78, 10, 4_141_875_200)));
+        assert_eq!(parse("cpus 10\nload1 0.5\navailable 3\n"), Ok((0.5, 10, 3)), "the order does not matter");
+        assert_eq!(
+            parse("load1 0.5\ncpus 4\navailable 3\nnote ignored\n"),
+            Ok((0.5, 4, 3)),
+            "an unknown key is ignored"
+        );
+    }
+
+    #[test]
+    fn an_unusable_probe_is_a_failure_not_a_zero() {
+        let empty = parse("").expect_err("nothing printed is not a sample");
+        assert!(empty.contains("no load1, cpus, available"), "{empty}");
+        let partial = parse("load1 1.0\n").expect_err("two facts are missing");
+        assert!(partial.contains("cpus") && partial.contains("available"), "{partial}");
+        let junk = parse("load1 soon\ncpus 4\navailable 8\n").expect_err("a word is not a number");
+        assert!(junk.contains("load1"), "{junk}");
+        let zero = parse("load1 1.0\ncpus 0\navailable 8\n").expect_err("zero CPUs is not an answer");
+        assert!(zero.contains("zero"), "{zero}");
+    }
+
+    #[test]
+    fn a_remote_probe_is_read_through_the_line_result() {
+        let sample = from_exec("buildbox", &exec("load1 2.5\ncpus 8\navailable 8589934592\n", Some(0), ""), 1000)
+            .expect("the machine answered");
+        assert_eq!(sample.host.as_deref(), Some("buildbox"));
+        assert_eq!((sample.load1, sample.cpus, sample.available_bytes), (2.5, 8, 8_589_934_592));
+        assert_eq!(sample.live_run_terminals, None, "a remote sample carries no local terminal count");
+        assert_eq!(sample.sampled_ms, 1000);
+    }
+
+    #[test]
+    fn a_failed_sample_refuses_growth() {
+        let failed = from_exec("buildbox", &exec("", Some(127), "sh: vm_stat: not found"), 1000)
+            .expect_err("a failing probe is a refusal");
+        assert_eq!(failed.kind, KIND_SAMPLE);
+        assert!(failed.message.contains("buildbox"), "names the host: {}", failed.message);
+        assert!(failed.message.contains("exit status 127"), "names the status: {}", failed.message);
+        assert!(failed.message.contains("vm_stat: not found"), "names the stderr: {}", failed.message);
+
+        let mut timed_out = exec("", Some(0), "");
+        timed_out.timed_out = true;
+        let timeout = from_exec("buildbox", &timed_out, 1000).expect_err("a timeout is a refusal");
+        assert_eq!(timeout.kind, KIND_SAMPLE);
+        assert!(timeout.message.contains("out of time"), "{}", timeout.message);
+
+        let unusable = from_exec("buildbox", &exec("", Some(0), ""), 1000).expect_err("an empty answer is a refusal");
+        assert_eq!(unusable.kind, KIND_SAMPLE);
+        assert!(unusable.message.contains("unusably"), "{}", unusable.message);
+
+        let stale = Sample {
+            host: None,
+            load1: 1.0,
+            cpus: 4,
+            available_bytes: 8 << 30,
+            live_run_terminals: Some(0),
+            sampled_ms: 1_000,
+        };
+        assert!(fresh(&stale, 1_000 + SAMPLE_MAX_AGE_MS).is_ok(), "a sample within its age is usable");
+        let refused = fresh(&stale, 1_000 + SAMPLE_MAX_AGE_MS + 1).expect_err("an old sample is refused");
+        assert_eq!(refused.kind, KIND_SAMPLE);
+        assert!(refused.message.contains("past the"), "names the age bound: {}", refused.message);
+    }
+
+    #[test]
+    fn this_host_answers_or_names_the_platform() {
+        match local(3, 1_000) {
+            Ok(sample) => {
+                assert_eq!(sample.host, None);
+                assert!(sample.cpus > 0, "a sampled host has CPUs: {sample:?}");
+                assert!(sample.available_bytes > 0, "a sampled host has memory: {sample:?}");
+                assert!(sample.load1 >= 0.0, "a load average is not negative: {sample:?}");
+                assert_eq!(sample.live_run_terminals, Some(3));
+                assert_eq!(sample.age_ms(1_500), 500);
+            }
+            Err(e) => {
+                assert_eq!(e.kind, KIND_SAMPLE);
+                assert!(e.message.contains(platform::NAME), "names the platform: {}", e.message);
+                assert!(
+                    cfg!(not(any(target_os = "macos", target_os = "linux"))),
+                    "a supported platform answered with a refusal: {}",
+                    e.message
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_probe_names_its_three_facts() {
+        for key in ["load1 %s", "cpus %s", "available %s"] {
+            assert!(PROBE.contains(key), "the probe prints {key}");
+        }
+    }
+}
