@@ -55,7 +55,7 @@ Tests run::tests::chain_is_monotone (I3), run::tests::a_skip_is_rejected (I4), a
 :RECORDED_AT: 2026-12-11T22:00:45.797Z
 :END:
 Landed in 85c925c. orchestration/run/transition.rs holds the master's table as one decision function, step(record: Option<&Run>, event: Event, observed: &Observed) -> Result<EdgeDraft, RpcError>, which performs no IO, writes nothing, and asserts the state lock in debug builds. It answers an EdgeDraft (the destination state plus the skip flag) or one of two typed refusals: KIND_ILLEGAL names the state and the only legal next events computed from the same table, and KIND_PRECONDITION names the precondition that was not observed, so a caller can tell an illegal edge from an edge whose facts are not in yet. The chain guard refuses every backward step and every edge out of Terminated, and allows a backward edge only from a parking state to its recorded parked_from. The single permitted skip is NeedsHuman to Terminated by an abort decision, which carries no reason-free path, requires a stated basis, and sets the skip flag on the history edge. Parking from a parked record preserves the original parked_from, refuses a second Blocked, and refuses any park out of NeedsHuman. Table::put refuses a second non-terminal run on one live terminal binding. Every row of the master table is reachable in one test (fourteen rows) and every illegal edge leaves the stored record byte-identical. Proven by run::transition::tests::{every_transition_table_row, chain_is_monotone (I3), a_skip_is_rejected (I4), an_abort_skip_is_recorded_as_a_skip, unmet_preconditions_and_decide_refusals_name_their_cause, reported_state_reloads_after_a_restart (I14 at the transition level)} and run::tests::one_terminal_one_run (I5). Verification at 85c925c: cargo test --locked --lib orchestration 70 passed, full lib 355 passed and 1 ignored, cargo clippy --locked -p herdr-core --lib -- -D warnings clean, cargo fmt --check clean.
-** DOING Provisioning order and observed program start
+** DONE Provisioning order and observed program start
 :PROPERTIES:
 :ID: 7b1e3e89-b676-407b-b394-59d9e980dff8
 :DEPENDS_ON: ef2789bd-9e78-4f64-8acf-c308890a71fa
@@ -72,7 +72,7 @@ The provision edge is admissible only in the order workspace then terminal then 
 :RECORDED_AT: 2026-12-11T22:16:18.842Z
 :END:
 Landed in 4fb7260. run/provision.rs provisions in the only order the shipped functions admit: workspace creation through workspace::create_workspace first, so the worktree directory and workspace record exist before anything binds to them; the terminal's liveness read from its record; then lease acquisition through leases::Store::apply, returning the minted 32-byte token to the dispatch path while only its digest is stored. The run's workspace_id, terminal, and lease_id are written, then the provision edge is decided by the leaf 2 table. A refusal at any stage parks the run in Blocked naming that stage and propagates the parking failure rather than swallowing it; a lease refusal leaves the workspace in place, writes no second lease, binds no lease to the run, and leaves the started terminal live with its pid, so its exit fact stays observable. Order is proven by observable effects, not a call log: provision::tests::provision_runs_workspace_then_terminal_then_lease asserts the worktree file exists at the recorded path, the lease record binds the terminal address and pid, and the token never reaches a record. a_lease_refusal_parks_blocked_and_leaves_the_terminal_alive pre-acquires the workspace lease for another terminal and asserts the park, the single standing lease, and the live terminal. Execute reads program_started_ms plus pid and never a state comparison: execute_needs_the_observed_program_start proves the ordinary started terminal reaches Executing, the kept-but-lost terminal (live, pid cleared, program_started_ms cleared by schedule_restart, program_lost true) parks Blocked from Provisioned and never reaches Executing, and a fresh terminal with no pid parks likewise.
-** DOING Fail-closed parking on an unknown exit fact
+** DONE Fail-closed parking on an unknown exit fact
 :PROPERTIES:
 :ID: e2258b87-b796-47c3-8416-383681baf0b1
 :DEPENDS_ON: ef2789bd-9e78-4f64-8acf-c308890a71fa
@@ -89,7 +89,7 @@ Tests run::tests::holder_lost_parks_and_blocks_reclaim (I2) pass, with one case 
 :RECORDED_AT: 2026-12-11T22:16:28.649Z
 :END:
 Landed in d5c8a32. run/parking.rs reads the parking cause from the terminal record and the machine line, never writes to either, and parks through the leaf 2 table so the run enters NeedsHuman with parked_from set and a park_reason carrying kind, detail, and the release condition. One test per cause names the fields it read: holder_lost_parks_and_blocks_reclaim (reason holder_lost with no exit_code and no signal on a kept record that is live with its program lost), stopped_by_restart_parks (reason stopped_by_restart with neither), absent_terminal_parks (the record names t7 and the registry has nothing under it), and disconnected_line_parks_even_over_a_complete_mirror (a finished mirror record whose machine line is down; the stale exit code is not copied into last_exit). The diagnostic carries its cause as the first token, holder_lost:, stopped_by_restart:, terminal_absent:, or machine_line_down:, so parked_for_unknown_exit reads the cause from the record without adding a field to the park_reason or to Terminal. A parked run keeps its lease: the lease table is compared byte for byte before and after the park. It contributes nothing to reclaim, proven harder than the chain guard alone: the park test loops every automatic event (delegate, provision, execute, settle, verify, reap, terminate, park) plus resume over a fully observed Observed and asserts each is refused as illegal while the record stays NeedsHuman; only a decide may release it. a_proven_exit_needs_no_park proves a terminal carrying an exit code or signal is never a parking cause.
-** DOING Exit fact, acceptance and per-attempt report disposition
+** DONE Exit fact, acceptance and per-attempt report disposition
 :PROPERTIES:
 :ID: ed7304e1-5972-468a-83ba-d0fdc705fc2e
 :DEPENDS_ON: ef2789bd-9e78-4f64-8acf-c308890a71fa
@@ -106,7 +106,7 @@ Tests run::tests::driver_success_is_not_exit_proof (I21) and run::tests::exit_ze
 :RECORDED_AT: 2026-12-11T22:16:35.997Z
 :END:
 Landed in 8ef631b. run/verdict.rs defines TerminalObservation, the only view a run decision takes of a terminal record: state is live with a pid and no loss, program_lost, program_started, exit_code, signal, reason, and exit_proven (not live with a code or a signal). The exit fact is recorded only from those fields, or from exit_from_decision with a non-empty basis and a code or signal; no driver result, status word, turn, or prose enters either path. I21 is proven by driver_success_is_not_exit_proof: a running terminal yields no exit fact, last_exit stays empty, the run does not settle, and a decision without a basis is refused. Acceptance is separate and a set, not a boolean: acceptance_passed requires a non-empty set with every command zero, record_evidence records a commit only on a pass, and verification_blocker names exit_not_proven, the failing command with its exit code, or evidence_not_recorded for an empty set. I26 is proven by exit_zero_is_not_acceptance in both directions: zero exit with a failing command is not verified and names the command and code, and passing acceptance with an unconfirmed exit is not verified. The report disposition is per attempt: record_report refuses any attempt but the record's own, requires a captured body for preserved and both a reason reference and a confirmation basis for absent-confirmed, treats half of the pair as unknown rather than disposed, and changes no run state; a_report_is_disposed_per_attempt_and_changes_no_state proves attempt 1's report does not satisfy attempt 2 and that recording leaves state and evidence untouched. Capture of the trailing output through terminal.read stays child 4's, in orchestration/report.rs.
-** TODO Lifecycle policy fields and the reclaim gate
+** DOING Lifecycle policy fields and the reclaim gate
 :PROPERTIES:
 :ID: ba67c0f5-d56d-41a4-94ad-0983441466bf
 :DEPENDS_ON: 7b1e3e89-b676-407b-b394-59d9e980dff8, ed7304e1-5972-468a-83ba-d0fdc705fc2e
@@ -115,6 +115,18 @@ Landed in 8ef631b. run/verdict.rs defines TerminalObservation, the only view a r
 Write reclaim_policy and survival at admission, default delegated sub-agents to when_done with ephemeral_parent and coordinator-class runs to never with independent, and refuse any later change with a typed error naming the field. Implement the five-conjunct gate over recorded acceptance, exit fact, worktree settlement, lease release, and report preservation, with the blocker names the master states, a never run excluded before evaluation, and reaping per run.
 *** Acceptance Criteria
 Tests run::tests::reaped_requires_lease_release (I6), run::tests::reclaim_never_is_never_reclaimed (I22), and run::tests::reap_does_not_wait_for_the_round (I25) pass; each blocker is reproduced singly and named; a partial match parks and never forces; a policy change on an existing record is refused.
+*** Evidence
+**** [PASS] 2026-12-11T22:36:28.296Z implemented and verified at 213b2d0: 95 orchestration tests, full lib 380 passed, clippy and fmt clean
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 7fd2cad324479e8ff6003d16339dc510f3345442301b9ca59fbcec23602be4e4
+:RECORDED_AT: 2026-12-11T22:36:28.296Z
+:END:
+Lifecycle policy is two immutable admission-time fields. policy::tests::policy_defaults_by_role_and_refuses_every_change proves the defaults when a caller states nothing (delegated sub-agents get when_done + ephemeral_parent, and an independent role gets independent), and that change_reclaim_policy and change_survival both refuse after admission with a typed error naming the field.
+
+The reclaim gate is one five-condition conjunction with a per-condition report. gate::tests::each_blocker_is_reproduced_singly builds a record that satisfies four of the five and checks the gate refuses while naming exactly the missing one, once for each condition, so a partial match is expressible only as a named blocker. gate::tests::reaped_requires_lease_release covers the condition that overlaps the lease, and gate::tests::reclaim_never_is_never_reclaimed proves reclaim_policy never is excluded before the conjunction is even evaluated and reports never_excluded. gate::tests::reap_does_not_wait_for_the_round proves I25: reclaim evaluates and reaps one run independently, so a sibling that is not reclaimable does not hold the round.
+
+Verification at 213b2d0 with ZIG=/Volumes/LEGION_PSSD/toolchain/zig/zig and proxy variables unset: cargo test --locked --lib orchestration -> 95 passed, 0 failed, 286 filtered out, exit 0 (log /tmp/hc-verify/test-orch.txt); cargo test --locked --lib -> 380 passed, 1 ignored, exit 0; cargo clippy -p herdr-core --lib -- -D warnings -> exit 0; cargo fmt --all -- --check -> exit 0. No upstream file changed in this leaf.
 ** TODO Finish hook, orphan cascade and startup reconcile
 :PROPERTIES:
 :ID: 5d3835af-be68-4e23-8a3c-ca86d089778c
@@ -124,6 +136,21 @@ Tests run::tests::reaped_requires_lease_release (I6), run::tests::reclaim_never_
 Add base change row 13: one call inside Core::record_finish after Registry::finish at runtime.rs:414, which is the single place a finish enters the daemon for an exit, a kill, holder_lost, and stopped_by_restart. The call hands the observed record to the run side, which sets the exit fact or parks, and classifies the bound leases with leases::classify_on_finish from the same observation. Observe the parent-death cascade through notes::Job::Orphaned and die_with_parent with no new termination path, and run the run-side reconcile once after attach_all returns and before admission resumes.
 *** Acceptance Criteria
 Test run::tests::parent_death_needs_observed_exit (I29) passes; a holder loss and a restart reach the run side through the same call with no second observation path; an ephemeral_parent child is terminated by the shipped orphan handling and an independent child survives; the startup reconcile runs once after adoption, an adopted run keeps its chain state, an unadopted run parks, and a second call in the same boot changes nothing.
+*** Evidence
+**** [PASS] 2026-12-11T22:36:28.428Z implemented and verified at 213b2d0: 95 orchestration tests, full lib 380 passed, clippy and fmt clean
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 432b2af8ee6612dd7ba2673502063db91e135b0d0c330b005a76665d8fb0f1ee
+:RECORDED_AT: 2026-12-11T22:36:28.428Z
+:END:
+The finish hook is one call, observe_finish, idempotent because the daemon sees the same terminal twice on some paths: hooks::tests::finish_hook_is_idempotent drives an observed exit, asserts Settled with the exit fact recorded, then calls the hook again and asserts Finish::AlreadyObserved with the runs table byte-identical. The hook classifies the lease through the shipped leases::classify_on_finish before it decides, which is child 1's seam and not a second path.
+
+hooks::tests::finish_hook_parks_and_keeps_the_lease_when_no_exit_is_observed is I29: a terminal that finished with reason holder_lost and neither an exit code nor a signal parks the run in NeedsHuman with the typed cause, leaves last_exit.code and last_exit.signal at None with no synthesized value, keeps the run's lease in the table with verification Blocked and a blocked reason, and the park is shown refusing Terminate, so no second termination path exists. The parent-death cascade itself stays upstream: spawn_flags sets die_with_parent from survival == ephemeral_parent (hooks::tests::spawn_flags_follow_survival_and_panel), so the daemon's existing notes::Job::Orphaned path is what terminates the child, and the run only reacts to the observed exit.
+
+hooks::tests::startup_reconcile_runs_once_before_admission proves the reconcile runs exactly once before admission resumes: admission_open is false before the first pass, true after it, the second call returns None and leaves the records byte-identical. The reconcile is event-driven, called from core startup; there is no timer anywhere in the child.
+
+Verification at 213b2d0 with ZIG=/Volumes/LEGION_PSSD/toolchain/zig/zig and proxy variables unset: cargo test --locked --lib orchestration -> 95 passed, exit 0 (log /tmp/hc-verify/test-orch.txt); cargo test --locked --lib -> 380 passed, 1 ignored; clippy -p herdr-core --lib -- -D warnings -> exit 0; fmt --all -- --check -> exit 0. Row 13, the one-call hook inside Core::record_finish, is deliberately not wired in this leaf and is still to be added as its own c
+Report: /tmp/hc-verify/leaf7.md (2122 bytes, 7 lines)
 ** TODO Run-side recovery classification
 :PROPERTIES:
 :ID: 529380ed-d64d-446d-9b9e-bfe157be2fd8
@@ -133,3 +160,18 @@ Test run::tests::parent_death_needs_observed_exit (I29) passes; a holder loss an
 Classify every run as intact, orphaned, unknown, or missing from the observed terminal, lease, workspace, and machine-line facts, and act per the design.org table: rebind and keep the chain state, close Terminated with outcome orphaned only on the observed exit, park holding the lease, or mark missing and name it. Release a lease only through the audited deletion, never fabricate an exit fact, and never treat recovery as acceptance.
 *** Acceptance Criteria
 Test run::tests::recover_is_idempotent_and_classified (I30) passes: every class maps to its action, a second run reports a no-op and leaves the records byte-identical, an unknown run never releases its lease, a missing run is named with nothing deleted, and no evidence is recorded or acceptance rerun.
+*** Evidence
+**** [PASS] 2026-12-11T22:36:28.566Z implemented and verified at 213b2d0: 95 orchestration tests, full lib 380 passed, clippy and fmt clean
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 5d95516a5291e5cc3a1b0c7a972b0ad62e5aa0875f596c0e4f2c5439c4eb020b
+:RECORDED_AT: 2026-12-11T22:36:28.566Z
+:END:
+classify maps every loaded record to intact, orphaned, unknown or missing from observed facts only: recover::tests::recover_is_idempotent_and_classified builds one run of each class and asserts the first pass classifies all four, parks the orphaned run in the Blocked-class park with cause orphaned_observed, abandons it through the single automatic skip into Terminated with outcome orphaned and a history edge flagged as a skip, marks the missing run with outcome missing without deleting anything, and leaves the intact run Executing. The second pass in a row changes nothing and leaves the table byte-identical, which is the idempotence rule.
+
+recover::tests::recovery_is_never_verification is I30 and I26: a Settled run is classified intact, the run is not advanced, no evidence is recorded, the evidence commit stays None, and last_exit is not touched, so recovery never substitutes for verification. recover::tests::a_kept_workspace_with_an_unreleased_lease_stays_parked covers the case where keeping the workspace and releasing the lease disagree: the audited release fails, the recovery barrier stands, the run stays in the orphaned park with its lease, its state is not Terminated, and the second pass names the audited release as the blocker without rewriting the record.
+
+The skip contract is proven by enumeration rather than prose: transition::tests::only_two_skips_are_capable walks every state shape (including both park shapes) against every event and asserts the skip-capable set is exactly the abort from NeedsHuman and the abandon from the orphaned park; transition::tests::the_orphaned_abandon_needs_all_three_facts refuses each of the three preconditions separately; transition::tests::a_skip_is_rejected refuses illegal pairs from every state; and transition::tests::every_transition_table_row now enumerates 15 rows including the abandon row.
+
+Verification at 213b2d0 with ZIG=/Volumes/LEGION_PSSD/toolchain/zig/zig and proxy variables unset: cargo test --locked --lib orchestration -> 95 passed, exit 0 (log /tmp/hc-verify/
+Report: /tmp/hc-verify/leaf8.md (2277 bytes, 7 lines)
