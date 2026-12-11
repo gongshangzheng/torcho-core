@@ -137,7 +137,7 @@ Read-only preflight over the checklist in design.org, each item reporting the fa
 Each of the six items is reproduced blocking on its own fact; an unreadable git status blocks rather than passes; the barrier stops preflight; a platform with no scanner blocks the occupancy item.
 ** Evidence
 Leaf 9 implemented as workspace::preflight plus orchestration::occupancy: the barrier is evaluated first and refuses the whole preflight with recovery_required naming the barrier path (workspace::tests::preflight_barrier_refuses_the_whole_preflight_first); the remaining items read git status --porcelain (workspace::tests::preflight_dirty_blocks_with_the_changed_paths), git rev-list --count <target>..<branch> with the caller-named target (workspace::tests::preflight_unmerged_blocks_with_the_commit_count), .lock entries in the shared git directory (workspace::tests::preflight_git_lock_blocks_naming_the_lock_file), the occupancy scanner (workspace::tests::preflight_occupied_blocks_naming_the_pid, a real sleep process in the tree killed by exact pid, and orchestration::occupancy::tests::a_process_in_the_tree_is_seen_and_named_exclusions_are_skipped), and the lease table's stored classification (workspace::tests::preflight_active_write_lease_blocks_and_stale_does_not, workspace::tests::preflight_unreadable_lease_table_blocks_the_lease_item); a clean workspace passes all six (workspace::tests::preflight_clean_workspace_passes_all_six) and a missing worktree blocks the git item rather than passing (workspace::tests::preflight_missing_worktree_blocks_rather_than_passes). cargo test --locked --lib orchestration 47 passed 0 failed.
-* TODO Serialized merge with main-checkout check
+* DONE Serialized merge with main-checkout check
 :PROPERTIES:
 :ID: 373a3b0b-8b93-42ff-8476-7125c6b42801
 :DEPENDS_ON: bd29050b-fc33-4220-8753-548c2693f847
@@ -146,7 +146,9 @@ Leaf 9 implemented as workspace::preflight plus orchestration::occupancy: the ba
 Merge one workspace branch into its target under a per-repository serialization taken outside the state lock. Read the main checkout branch first and refuse when it differs from the target, naming both branches. Report conflicts with their paths and leave the record unchanged.
 ** Acceptance Criteria
 A second merge of the same repository waits for the first; a main checkout on another branch refuses and creates no merge commit; a conflict leaves the record unchanged.
-* TODO Removal gated on preflight
+** Evidence
+Leaf 10 implemented as workspace::merge_workspace over workspace::MergeLocks (repo_id to tokio::sync::Mutex map in workspace.rs, no new module), with git wrappers merge_no_edit, merge_abort, unmerged_paths, is_ancestor and branch_delete_merged in git.rs. The sequence takes the repository lock, reads the main checkout's current branch and refuses with merge_target_mismatch naming both branches when it differs from the expected target, verifies the workspace HEAD equals the named branch's head, merges without the state lock held, and only then runs the caller's bump closure under the state lock to raise the generation. Conflicts abort the merge, list the conflicted paths and refuse with merge_conflict, leaving the target checkout exactly as before. Proven by workspace::tests::{merge_fast_forward_bumps_generation, merge_clean_non_fast_forward, merge_conflict_aborts_and_leaves_the_target_untouched, merge_refuses_when_the_main_checkout_is_on_another_branch, concurrent_merges_of_one_repo_do_not_interleave} (the last an async multi-thread test whose enter/leave hook intervals for one repository are disjoint).
+* DONE Removal gated on preflight
 :PROPERTIES:
 :ID: 945376fe-babe-4b90-b025-7074faff7ec5
 :DEPENDS_ON: 373a3b0b-8b93-42ff-8476-7125c6b42801
@@ -155,3 +157,5 @@ A second merge of the same repository waits for the first; a main checkout on an
 workspace.remove runs preflight itself and refuses on any blocked item, changing nothing, with no force path around the lease or barrier items. A passing removal deletes the worktree and record, and deletes the branch only when preflight proved it merged. Operations read workspace, lease and barrier facts only.
 ** Acceptance Criteria
 workspace::tests::remove_requires_preflight (I20) and workspace::tests::preflight_and_remove_without_runs (I12) pass; a leased workspace is not removable; an unmerged branch survives removal.
+** Evidence
+Leaf 11 implemented as workspace::remove_workspace: it runs the six-item preflight in the same operation and refuses on the first blocked item with that item's typed refusal, changing nothing and with no force path; on a pass it removes the worktree from the main checkout, deletes the branch with git branch -d (never -D, safe because preflight proved it merged), then deletes the record. Proven by workspace::tests::{remove_success_leaves_no_directory_branch_or_record, remove_refuses_on_a_dirty_tree, remove_refuses_on_an_unmerged_branch, remove_refuses_on_an_active_lease, remove_refuses_on_a_set_barrier}; cargo test --locked --lib orchestration 57 passed 0 failed, full lib 342 passed 0 failed, clippy -D warnings and fmt --check clean.
