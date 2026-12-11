@@ -2,7 +2,9 @@
 //! facts observed before the lock. It performs no IO, writes nothing, and answers
 //! either the edge to apply or a typed refusal naming the legal next events.
 
-use crate::orchestration::run::{Edge, Event, ParkKind, ParkReason, ReclaimPolicy, Run, State, Table, trim_history};
+use crate::orchestration::run::{
+    Edge, Event, ParkCause, ParkKind, ParkReason, ReclaimPolicy, Run, State, Table, trim_history,
+};
 use crate::rpc::RpcError;
 
 pub const KIND_ILLEGAL: &str = "illegal_transition";
@@ -30,6 +32,7 @@ pub struct Observed {
     pub report_disposed: bool,
     pub no_live_terminal_bound: bool,
     pub park_kind: Option<ParkKind>,
+    pub park_cause: Option<ParkCause>,
     pub park_detail: String,
     pub park_release: String,
     pub decide_reason: String,
@@ -177,6 +180,9 @@ pub fn step(record: Option<&Run>, event: Event, observed: &Observed) -> Result<E
             let Some(kind) = observed.park_kind else {
                 return Err(unmet(event, "a named park kind and the condition that releases it"));
             };
+            if kind == ParkKind::NeedsHuman && observed.park_cause.is_none_or(|cause| cause == ParkCause::Unspecified) {
+                return Err(unmet(event, "a typed park cause"));
+            }
             if from == State::Blocked && kind == ParkKind::Blocked {
                 return Err(illegal(Some(from), event));
             }
@@ -293,6 +299,7 @@ pub fn apply_edge(record: &mut Run, event: Event, draft: &EdgeDraft, observed: &
                 State::Blocked => ParkKind::Blocked,
                 _ => ParkKind::NeedsHuman,
             },
+            cause: observed.park_cause.unwrap_or_default(),
             detail: observed.park_detail.clone(),
             release_condition: observed.park_release.clone(),
         });
@@ -327,8 +334,12 @@ mod tests {
             let mut r = sample_record(from);
             r.state = if matches!(kind, ParkKind::Blocked) { State::Blocked } else { State::NeedsHuman };
             r.parked_from = Some(from);
-            r.park_reason =
-                Some(ParkReason { kind, detail: "observed".into(), release_condition: "the condition".into() });
+            r.park_reason = Some(ParkReason {
+                cause: ParkCause::HolderLost,
+                kind,
+                detail: "observed".into(),
+                release_condition: "the condition".into(),
+            });
             r
         };
         let mut never_recorded = sample_record(State::Executing);
@@ -418,6 +429,7 @@ mod tests {
                 Event::Park,
                 Observed {
                     park_kind: Some(ParkKind::NeedsHuman),
+                    park_cause: Some(ParkCause::HolderLost),
                     park_detail: "exit unknown".into(),
                     park_release: "a decide".into(),
                     now_ms: 2000,
@@ -594,6 +606,7 @@ mod tests {
             if state.is_parked() {
                 record.parked_from = Some(State::Executing);
                 record.park_reason = Some(ParkReason {
+                    cause: ParkCause::Other,
                     kind: if state == State::Blocked { ParkKind::Blocked } else { ParkKind::NeedsHuman },
                     detail: "observed".into(),
                     release_condition: "the condition".into(),
@@ -628,6 +641,7 @@ mod tests {
         let mut parked = sample_record(State::NeedsHuman);
         parked.parked_from = Some(State::Executing);
         parked.park_reason = Some(ParkReason {
+            cause: ParkCause::HolderLost,
             kind: ParkKind::NeedsHuman,
             detail: "exit unknown".into(),
             release_condition: "a decide".into(),
@@ -646,6 +660,7 @@ mod tests {
         let mut blocked = sample_record(State::Blocked);
         blocked.parked_from = Some(State::Provisioned);
         blocked.park_reason = Some(ParkReason {
+            cause: ParkCause::Other,
             kind: ParkKind::Blocked,
             detail: "lease refused".into(),
             release_condition: "the lease is granted".into(),
@@ -694,6 +709,7 @@ mod tests {
         let mut record = sample_record(State::NeedsHuman);
         record.parked_from = Some(State::Executing);
         record.park_reason = Some(ParkReason {
+            cause: ParkCause::HolderLost,
             kind: ParkKind::NeedsHuman,
             detail: "exit unknown".into(),
             release_condition: "a decide".into(),

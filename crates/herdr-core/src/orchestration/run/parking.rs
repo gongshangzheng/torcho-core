@@ -10,32 +10,7 @@ use crate::terminals::Terminal;
 
 pub const RELEASE_CONDITION: &str = "a torcho decide decision with a non-empty reason and its basis";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ParkCause {
-    HolderLost,
-    StoppedByRestart,
-    TerminalAbsent,
-    MachineLineDown,
-}
-
-impl ParkCause {
-    pub fn name(&self) -> &'static str {
-        match self {
-            ParkCause::HolderLost => "holder_lost",
-            ParkCause::StoppedByRestart => "stopped_by_restart",
-            ParkCause::TerminalAbsent => "terminal_absent",
-            ParkCause::MachineLineDown => "machine_line_down",
-        }
-    }
-
-    /// The cause a park diagnostic names in its first token, so a reader of the
-    /// record can tell an unknown-exit park from any other parking.
-    pub fn from_diagnostic(detail: &str) -> Option<ParkCause> {
-        [ParkCause::HolderLost, ParkCause::StoppedByRestart, ParkCause::TerminalAbsent, ParkCause::MachineLineDown]
-            .into_iter()
-            .find(|cause| detail.starts_with(&format!("{}:", cause.name())))
-    }
-}
+pub use crate::orchestration::run::ParkCause;
 
 /// Read the parking cause for a run, if one stands. ~line_connected~ is the
 /// machine line's state as reported for the run's machine: ~Some(false)~ means
@@ -43,11 +18,11 @@ impl ParkCause {
 /// looking mirror record proves nothing.
 pub fn park_cause(record: &Run, terminal: Option<&Terminal>, line_connected: Option<bool>) -> Option<ParkCause> {
     if record.machine.is_some() && line_connected == Some(false) {
-        return Some(ParkCause::MachineLineDown);
+        return Some(ParkCause::LineDisconnected);
     }
     let address = record.terminal.as_deref()?;
     let Some(terminal) = terminal.filter(|t| t.address == address) else {
-        return Some(ParkCause::TerminalAbsent);
+        return Some(ParkCause::NoTerminalToAdopt);
     };
     let observed = TerminalObservation::from_terminal(terminal);
     if observed.exit_code.is_none() && observed.signal.is_none() {
@@ -68,16 +43,19 @@ pub fn diagnostic(record: &Run, cause: ParkCause, observed_address: Option<&str>
         ParkCause::HolderLost => {
             format!("{}: terminal {address} has reason holder_lost with no exit_code and no signal", cause.name())
         }
+        ParkCause::Other | ParkCause::Unspecified => {
+            format!("{}: terminal {address} has no observed exit fact", cause.name())
+        }
         ParkCause::StoppedByRestart => {
             format!(
                 "{}: terminal {address} has reason stopped_by_restart with no exit_code and no signal",
                 cause.name()
             )
         }
-        ParkCause::TerminalAbsent => {
+        ParkCause::NoTerminalToAdopt => {
             format!("{}: terminal {address} is absent from the registry and nothing can be adopted", cause.name())
         }
-        ParkCause::MachineLineDown => {
+        ParkCause::LineDisconnected => {
             format!(
                 "{}: machine {} line is not connected, so the mirror for {address} cannot be refreshed",
                 cause.name(),
@@ -110,6 +88,7 @@ pub fn park_run(
     })?;
     let observed = Observed {
         park_kind: Some(ParkKind::NeedsHuman),
+        park_cause: Some(cause),
         park_detail: diagnostic(&current, cause, terminal.map(|t| t.address.as_str())),
         park_release: RELEASE_CONDITION.into(),
         now_ms,
@@ -118,14 +97,39 @@ pub fn park_run(
     crate::orchestration::run::transition::apply(table, run_id, attempt, Event::Park, &observed)
 }
 
-/// Whether the run is parked for an unknown exit fact: parked in ~NeedsHuman~
-/// by this module's cause. Such a run contributes nothing to reclaim.
-pub fn parked_for_unknown_exit(record: &Run) -> bool {
-    record.state == crate::orchestration::run::State::NeedsHuman
-        && record
-            .park_reason
-            .as_ref()
-            .is_some_and(|park| park.kind == ParkKind::NeedsHuman && ParkCause::from_diagnostic(&park.detail).is_some())
+/// The unknown-exit cause a parked record carries, read from the typed field.
+/// A ~NeedsHuman~ record whose cause is the serde default is a schema state
+/// this code refuses rather than interprets: it cannot tell why no cause was
+/// recorded, so it says so instead of guessing.
+pub fn unknown_exit_cause(record: &Run) -> Result<Option<ParkCause>, RpcError> {
+    if record.state != crate::orchestration::run::State::NeedsHuman {
+        return Ok(None);
+    }
+    let park = record.park_reason.as_ref().ok_or_else(|| {
+        RpcError::new(
+            "precondition_unmet",
+            format!("run {} is parked with no park reason", record.run_id),
+            "inspect the record; a parked run names its cause",
+        )
+    })?;
+    if park.kind != ParkKind::NeedsHuman {
+        return Ok(None);
+    }
+    match park.cause {
+        ParkCause::Unspecified => Err(RpcError::new(
+            "precondition_unmet",
+            format!("run {} is parked in NeedsHuman with no typed cause", record.run_id),
+            "inspect the record; a park reason written before the cause field existed cannot be interpreted",
+        )),
+        cause if cause.is_unknown_exit() => Ok(Some(cause)),
+        _ => Ok(None),
+    }
+}
+
+/// Whether the run is parked for an unknown exit fact. Such a run contributes
+/// nothing to reclaim.
+pub fn parked_for_unknown_exit(record: &Run) -> Result<bool, RpcError> {
+    Ok(unknown_exit_cause(record)?.is_some())
 }
 
 #[cfg(test)]
@@ -200,6 +204,7 @@ mod tests {
         assert_eq!(parked.parked_from, Some(State::Executing));
         let park = parked.park_reason.as_ref().expect("the park is named");
         assert_eq!(park.kind, ParkKind::NeedsHuman);
+        assert_eq!(park.cause, ParkCause::HolderLost, "the cause is a value, not prose");
         assert!(park.detail.contains("holder_lost"), "names the reason: {}", park.detail);
         assert!(
             park.detail.contains("exit_code") && park.detail.contains("signal"),
@@ -208,7 +213,8 @@ mod tests {
         );
         assert!(park.detail.contains(&terminal.address), "names the terminal: {}", park.detail);
         assert!(park.release_condition.contains("decide"), "names the release: {}", park.release_condition);
-        assert!(parked_for_unknown_exit(&parked));
+        assert_eq!(parked_for_unknown_exit(&parked), Ok(true));
+        assert_eq!(unknown_exit_cause(&parked), Ok(Some(ParkCause::HolderLost)));
 
         assert_eq!(
             serde_json::to_vec(&leases.snapshot()).expect("serializes"),
@@ -270,7 +276,8 @@ mod tests {
         let park = parked.park_reason.as_ref().expect("named");
         assert!(park.detail.contains("absent from the registry"), "names the absence: {}", park.detail);
         assert!(park.detail.contains("t7"), "names the address: {}", park.detail);
-        assert!(parked_for_unknown_exit(&parked));
+        assert_eq!(parked_for_unknown_exit(&parked), Ok(true));
+        assert_eq!(unknown_exit_cause(&parked), Ok(Some(ParkCause::NoTerminalToAdopt)));
     }
 
     #[test]
@@ -298,6 +305,21 @@ mod tests {
         assert!(park.detail.contains("not connected"), "names the line: {}", park.detail);
         assert!(park.detail.contains("mirror"), "names why the record proves nothing: {}", park.detail);
         assert_eq!(parked.last_exit.code, None, "the stale mirror's exit is not adopted");
+    }
+
+    #[test]
+    fn a_legacy_park_reason_without_a_cause_is_refused() {
+        // A record written before the cause field existed deserializes with the
+        // default. Reading a cause from it must refuse, never guess from prose.
+        let legacy = r#"{"kind":"needs_human","detail":"holder_lost: terminal t7 has reason holder_lost","release_condition":"a decide"}"#;
+        let park: crate::orchestration::run::ParkReason =
+            serde_json::from_str(legacy).expect("the old shape still loads");
+        assert_eq!(park.cause, ParkCause::Unspecified);
+        let mut record = sample_record(State::NeedsHuman);
+        record.park_reason = Some(park);
+        let err = unknown_exit_cause(&record).expect_err("an unspecified cause is refused, not interpreted");
+        assert!(err.message.contains("no typed cause"), "{}", err.message);
+        assert!(parked_for_unknown_exit(&record).is_err());
     }
 
     #[test]

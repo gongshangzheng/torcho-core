@@ -150,9 +150,51 @@ pub enum Outcome {
     Missing,
 }
 
+/// Why a run is parked, stated as a value rather than recovered from prose.
+/// The four unknown-exit causes are the fail-closed set; ~Other~ is a
+/// ~NeedsHuman~ park for a reason outside that set (a failed gate, a barrier);
+/// ~Unspecified~ is only the serde default for a record written before the
+/// field existed, and reading a cause from it is refused.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ParkCause {
+    HolderLost,
+    StoppedByRestart,
+    NoTerminalToAdopt,
+    LineDisconnected,
+    Other,
+    #[default]
+    Unspecified,
+}
+
+impl ParkCause {
+    pub fn name(&self) -> &'static str {
+        match self {
+            ParkCause::HolderLost => "holder_lost",
+            ParkCause::StoppedByRestart => "stopped_by_restart",
+            ParkCause::NoTerminalToAdopt => "no_terminal_to_adopt",
+            ParkCause::LineDisconnected => "line_disconnected",
+            ParkCause::Other => "other",
+            ParkCause::Unspecified => "unspecified",
+        }
+    }
+
+    pub fn is_unknown_exit(&self) -> bool {
+        matches!(
+            self,
+            ParkCause::HolderLost
+                | ParkCause::StoppedByRestart
+                | ParkCause::NoTerminalToAdopt
+                | ParkCause::LineDisconnected
+        )
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct ParkReason {
     pub kind: ParkKind,
+    #[serde(default)]
+    pub cause: ParkCause,
     pub detail: String,
     pub release_condition: String,
 }
