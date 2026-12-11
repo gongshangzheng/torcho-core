@@ -3,12 +3,12 @@
 #+OPENSPEC_TASK_MODEL: leaf-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 
-* TODO Run lifecycle state machine
+* DOING Run lifecycle state machine
 :PROPERTIES:
 :ID: 518306fa-0553-4deb-998e-af1bf3518a36
 :END:
 Persisted Run record, transition table, parking, fail-closed exit handling, lifecycle policy, reclaim gate, daemon hooks, and the run-side reconcile. The Run record is the only run-to-terminal binding; Terminal gains no field.
-** TODO Run record, table, runs file and writer wiring
+** DOING Run record, table, runs file and writer wiring
 :PROPERTIES:
 :ID: 82d75a14-c38d-4785-abce-cfed9b18717a
 :FILES: crates/herdr-core/src/orchestration/run.rs,crates/herdr-core/src/orchestration/run/transition.rs,crates/herdr-core/src/orchestration/run/provision.rs,crates/herdr-core/src/orchestration/run/parking.rs,crates/herdr-core/src/orchestration/run/verdict.rs,crates/herdr-core/src/orchestration/run/policy.rs,crates/herdr-core/src/orchestration/run/gate.rs,crates/herdr-core/src/orchestration/run/hooks.rs,crates/herdr-core/src/orchestration/run/recover.rs,crates/herdr-core/src/orchestration/mod.rs
@@ -16,7 +16,22 @@ Persisted Run record, transition table, parking, fail-closed exit handling, life
 Define the Run record with the master field list, no lease token and no duplicated terminal fact, the 32-edge bounded history, its table keyed by run_id and attempt, and its file orchestration/runs.json written through orchestration::persistence::Writer. Declare the run submodules in run.rs and create each of them empty, so later leaves touch only their own file. Extend orchestration/mod.rs by the runs table field, one save arm, and one writer entry, because Core::save and Core::flush_saved live there. No transition logic in this leaf.
 *** Acceptance Criteria
 Tests run::tests::restart_reloads_state (I14) and run::tests::terminal_record_gains_no_field (I13) pass; a transition that is reported reloads in the reported state after a restart; a serialized record carries no token, digest, exit code, signal, pid, or screen; the history is bounded to 32 edges.
-** TODO Transition table and chain guard
+*** Evidence
+**** [PASS] 2026-12-11T22:00:30.224Z Run record, table, runs file and writer wiring landed
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 4ddcb5eda4f39c11549e6291b9808ee598ec106bef607a28c3d354bd18e40878
+:RECORDED_AT: 2026-12-11T22:00:30.224Z
+:END:
+Landed in f70a3a6. orchestration/run.rs defines the master's field list exactly (run_id, attempt, state, parked_from, park_reason with kind/detail/release condition, reclaim_policy, survival, panel, role, task, machine, terminal, workspace_id, lease_id, evidence, report, last_exit, outcome, created_ms, updated_ms, history) with no lease token, digest, exit code, signal, pid, or screen on the record, and the history bounded to the last 32 edges by trim_history on load, on put, and on snapshot. The table is keyed by (run_id, attempt), remembers an unreadable runs.json rather than treating it as empty, and refuses every write while that stands. orchestration/mod.rs gained only the third table field, its save arm, and its writer registration, so the runs file is queued under the state lock by Core::save and flushed by Core::flush_saved through the same persistence::Writer child 1 established. run.rs declares the run submodules and each later leaf's file exists empty. I14 and I13 are proven by run::tests::restart_reloads_state (a stored record reloads exactly as written, state, updated_ms, and history included) and by run::tests::terminal_record_gains_no_field (a serialized Terminal carries no run, role, policy, survival, panel, or attempt key, and the Run record carries no token, pid, exit code, signal, screen, or status). Also run::tests::an_unreadable_file_is_remembered_and_blocks_writes, run::tests::history_is_bounded_to_32_edges, and run::tests::one_terminal_one_run. Verification at 85c925c: cargo test --locked --lib orchestration 70 passed, full lib 355 passed and 1 ignored, cargo clippy --locked -p herdr-core --lib -- -D warnings clean, cargo fmt --check clean.
+**** [REOPENED] 2026-12-11T22:00:50.613Z Delivered and verified in f70a3a6; held in DOING until the coordinator review...
+:PROPERTIES:
+:RESULT: reopened
+:CRITERIA_SHA256: 4ddcb5eda4f39c11549e6291b9808ee598ec106bef607a28c3d354bd18e40878
+:RECORDED_AT: 2026-12-11T22:00:50.613Z
+:END:
+Delivered and verified in f70a3a6; held in DOING until the coordinator reviews this pass
+** DOING Transition table and chain guard
 :PROPERTIES:
 :ID: ef2789bd-9e78-4f64-8acf-c308890a71fa
 :DEPENDS_ON: 82d75a14-c38d-4785-abce-cfed9b18717a
@@ -25,6 +40,14 @@ Tests run::tests::restart_reloads_state (I14) and run::tests::terminal_record_ga
 Implement step: the master's complete transition table as one decision function with code-level preconditions and events, the chain guard that refuses every skip and backward step while naming the only legal next event, and the 32-edge history with the abort skip flagged. Facts arrive in Observed; the function performs no IO and asserts the state lock in debug builds.
 *** Acceptance Criteria
 Tests run::tests::chain_is_monotone (I3), run::tests::a_skip_is_rejected (I4), and run::tests::one_terminal_one_run (I5) pass; every row of the design.org transition table has a case; a refused edge leaves the record byte-identical and names the only legal next event.
+*** Evidence
+**** [PASS] 2026-12-11T22:00:45.797Z Transition table and chain guard landed
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: c2ad26053ba371a2dd0649f8b605d7636ad7dd5c52ce2ab0105753e00d37280b
+:RECORDED_AT: 2026-12-11T22:00:45.797Z
+:END:
+Landed in 85c925c. orchestration/run/transition.rs holds the master's table as one decision function, step(record: Option<&Run>, event: Event, observed: &Observed) -> Result<EdgeDraft, RpcError>, which performs no IO, writes nothing, and asserts the state lock in debug builds. It answers an EdgeDraft (the destination state plus the skip flag) or one of two typed refusals: KIND_ILLEGAL names the state and the only legal next events computed from the same table, and KIND_PRECONDITION names the precondition that was not observed, so a caller can tell an illegal edge from an edge whose facts are not in yet. The chain guard refuses every backward step and every edge out of Terminated, and allows a backward edge only from a parking state to its recorded parked_from. The single permitted skip is NeedsHuman to Terminated by an abort decision, which carries no reason-free path, requires a stated basis, and sets the skip flag on the history edge. Parking from a parked record preserves the original parked_from, refuses a second Blocked, and refuses any park out of NeedsHuman. Table::put refuses a second non-terminal run on one live terminal binding. Every row of the master table is reachable in one test (fourteen rows) and every illegal edge leaves the stored record byte-identical. Proven by run::transition::tests::{every_transition_table_row, chain_is_monotone (I3), a_skip_is_rejected (I4), an_abort_skip_is_recorded_as_a_skip, unmet_preconditions_and_decide_refusals_name_their_cause, reported_state_reloads_after_a_restart (I14 at the transition level)} and run::tests::one_terminal_one_run (I5). Verification at 85c925c: cargo test --locked --lib orchestration 70 passed, full lib 355 passed and 1 ignored, cargo clippy --locked -p herdr-core --lib -- -D warnings clean, cargo fmt --check clean.
 ** TODO Provisioning order and observed program start
 :PROPERTIES:
 :ID: 7b1e3e89-b676-407b-b394-59d9e980dff8
