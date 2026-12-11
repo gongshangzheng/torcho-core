@@ -43,6 +43,8 @@ pub struct Core {
     pub(crate) sweeps: Arc<std::sync::atomic::AtomicUsize>,
     /// Holder startup and goodbye cannot cross, or a stop could leave a new holder behind.
     holder_start: Mutex<()>,
+    /// The run reconcile runs once per boot; a second call in the same boot does nothing.
+    startup: Mutex<crate::orchestration::run::hooks::Startup>,
     /// The registry changed in a way a crash may lose: `save_soon` writes it shortly.
     dirty: std::sync::atomic::AtomicBool,
     save_due: Notify,
@@ -275,12 +277,58 @@ impl Core {
             jobs_rx: Mutex::new(Some(jobs_rx)),
             sweeps: Default::default(),
             holder_start: Default::default(),
+            startup: Mutex::new(Default::default()),
             dirty: Default::default(),
             save_due: Notify::new(),
             image_due: Notify::new(),
         });
         core.attach_all()?;
+        core.reconcile_runs_at_startup();
         Ok(core)
+    }
+
+    /// Hand one observed finish to the run side. The caller holds the state lock,
+    /// and nothing here touches disk: the run and lease tables only mark
+    /// themselves dirty for the ordered writer.
+    fn observe_run_finish(&self, st: &mut State, id: u32) {
+        let Some(terminal) = st.reg.terminals.get(&id).cloned() else { return };
+        let recorded = crate::orchestration::run::hooks::observe_finish(
+            &mut st.orchestration.runs,
+            &mut st.orchestration.leases,
+            &terminal,
+            now_ms(),
+        );
+        if let Err(e) = recorded {
+            let _ = writeln!(io::stderr(), "core: cannot record a run finish: {}", e.message);
+        }
+    }
+
+    /// Reconcile every loaded run once, after adoption and before the core serves
+    /// anything. A restart builds a new guard and runs the same idempotent pass.
+    fn reconcile_runs_at_startup(&self) {
+        let mut st = self.lock();
+        let state: &mut State = &mut st;
+        let terminals = state.reg.terminals.clone();
+        let lines = std::collections::BTreeMap::new();
+        let facts = crate::orchestration::run::recover::Facts {
+            terminals: &terminals,
+            workspaces: &state.orchestration.workspaces,
+            lines: &lines,
+            now_ms: now_ms(),
+        };
+        let store = crate::orchestration::leases::Store::new(&self.paths.state.join(crate::orchestration::DIR));
+        let mut startup = self.startup.lock().unwrap_or_else(|p| p.into_inner());
+        match startup.reconcile_once(&mut state.orchestration.runs, &mut state.orchestration.leases, &facts, &store) {
+            Ok(Some(report)) if report.changed => {
+                let _ = writeln!(io::stderr(), "core: reconciled {} run records at startup", report.verdicts.len());
+            }
+            Ok(_) => {}
+            Err(e) => {
+                let _ = writeln!(io::stderr(), "core: cannot reconcile run records: {}", e.message);
+            }
+        }
+        drop(startup);
+        state.orchestration.save_dirty();
     }
 
     /// Settings from config.toml, read fresh (a broken file means defaults here;
@@ -412,6 +460,7 @@ impl Core {
             self.status_changed(st, id, change);
         }
         st.reg.finish(id, exit.code, exit.signal, reason, now_ms());
+        self.observe_run_finish(st, id);
         let finished_ms = st.reg.terminals.get(&id).and_then(|t| t.finished_ms);
         let end = serde_json::json!({"reason": reason, "exit_code": exit.code, "signal": exit.signal, "finished_ms": finished_ms});
         let pending = st.reg.terminals[&id].is_live();

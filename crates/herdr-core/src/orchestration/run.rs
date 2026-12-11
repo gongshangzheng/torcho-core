@@ -3,11 +3,11 @@
 //! terminal; none of those records holds a run side reference.
 
 pub mod gate;
-pub mod parking;
 pub mod hooks;
-pub mod recover;
+pub mod parking;
 pub mod policy;
 pub mod provision;
+pub mod recover;
 pub mod transition;
 pub mod verdict;
 

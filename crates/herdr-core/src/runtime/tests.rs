@@ -950,3 +950,102 @@ async fn cancelled_stitch_restores_viewport_before_releasing_busy_gate() {
     drop(core);
     remove_root(&root);
 }
+
+/// The wiring, not the handler: a terminal that exits reaches its run only
+/// because `Core::record_finish` hands the observed record to the run side.
+#[test]
+fn a_finish_reaches_its_run_through_record_finish() {
+    use crate::orchestration::run::{State, sample_record};
+    let (core, root) = test_core();
+    let mut st = core.lock();
+    let id = st
+        .reg
+        .create(crate::terminals::NewTerminal { argv: vec!["true".into()], ..Default::default() }, now_ms())
+        .expect("terminal");
+    {
+        let terminal = st.reg.terminals.get_mut(&id).expect("record");
+        terminal.pid = Some(41);
+        terminal.program_started_ms = Some(1500);
+    }
+    let mut run = sample_record(State::Executing);
+    run.terminal = Some(st.reg.terminals[&id].address.clone());
+    st.orchestration.runs.put(run.clone()).expect("run record");
+    let schema_before: Vec<String> = serde_json::to_value(&st.reg.terminals[&id])
+        .expect("terminal serializes")
+        .as_object()
+        .expect("an object")
+        .keys()
+        .cloned()
+        .collect();
+    core.record_finish(&mut st, id, Exit { code: Some(0), signal: None }, "exited");
+    let recorded = st.orchestration.runs.get(&run.run_id, 1).expect("the run is still recorded");
+    assert_eq!(recorded.state, State::Settled, "the finish moved the run through the hook");
+    assert_eq!(recorded.last_exit.code, Some(0), "the observed exit fact is recorded");
+    assert!(recorded.last_exit.observed_ms.is_some());
+    let schema_after: Vec<String> = serde_json::to_value(&st.reg.terminals[&id])
+        .expect("terminal serializes")
+        .as_object()
+        .expect("an object")
+        .keys()
+        .cloned()
+        .collect();
+    assert_eq!(
+        schema_after, schema_before,
+        "the terminal schema gains no field from the run hook (I13); Registry::finish owns the values"
+    );
+    drop(st);
+    drop(core);
+    std::fs::remove_dir_all(root).expect("clean up");
+}
+
+/// The startup reconcile is wired into `Core::start`, after adoption, and the
+/// guard keeps a second call in the same boot from reclassifying.
+#[test]
+fn startup_reconciles_loaded_runs_once() {
+    use crate::orchestration::run::{Outcome, State, Table, sample_record};
+    let root = std::env::temp_dir().join(format!("hc-startup-reconcile-{}", platform::random_hex()));
+    let paths = Paths {
+        state: root.join("state"),
+        config: root.join("config.toml"),
+        socket: root.join("run/core.sock"),
+        holder_socket: root.join("run/core.holder.sock"),
+    };
+    paths.create_dirs().unwrap();
+    let loaded = {
+        let mut table = Table::default();
+        let mut run = sample_record(State::Executing);
+        run.terminal = Some("t999".into());
+        run.workspace_id = None;
+        table.put(run.clone()).expect("record");
+        std::fs::create_dir_all(paths.state.join(crate::orchestration::DIR)).unwrap();
+        std::fs::write(
+            paths.state.join(crate::orchestration::DIR).join(crate::orchestration::run::FILE),
+            serde_json::to_vec(&table.snapshot()).unwrap(),
+        )
+        .unwrap();
+        run
+    };
+    let core = Core::start(paths, CoreInfo { id: "test".into(), name: "test".into() }).unwrap();
+    let reconciled = {
+        let st = core.lock();
+        st.orchestration.runs.get(&loaded.run_id, 1).expect("the record loaded").clone()
+    };
+    assert_eq!(
+        reconciled.outcome,
+        Some(Outcome::Missing),
+        "Core::start classified the loaded run, so the reconcile ran before the core served anything"
+    );
+    assert_eq!(reconciled.state, State::Executing, "recovery marks and names; it never verifies");
+    let before = {
+        let st = core.lock();
+        serde_json::to_vec(&st.orchestration.runs.snapshot()).expect("serializes")
+    };
+    core.reconcile_runs_at_startup();
+    let after = {
+        let st = core.lock();
+        serde_json::to_vec(&st.orchestration.runs.snapshot()).expect("serializes")
+    };
+    assert_eq!(after, before, "a second pass in the same boot changes nothing");
+    drop(core);
+    std::fs::remove_dir_all(root).expect("clean up");
+}
