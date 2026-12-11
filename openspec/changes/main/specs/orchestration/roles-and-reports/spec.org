@@ -48,7 +48,8 @@ lease on it.
 
 ** Requirement: Coordinators hold the full surface
 Coordinators SHALL hold the full orchestration surface, and the coordinator,
-planner, and reviewer roles SHALL be admitted with ~sticky~ lifecycle policy.
+planner, and reviewer roles SHALL be admitted with ~reclaim_policy never~ and
+~survival independent~.
 A refusal SHALL name the caller's role, the refused operation, and the role
 that would hold it.
 
@@ -129,6 +130,17 @@ SHALL count as unknown at the gate.
 *** Scenario: Absent report needs both reasons
 - *WHEN* a disposition of ~absent-confirmed~ carries a reason reference but no confirmation basis
 - *THEN* the disposition is treated as unknown and blocks reclamation
+
+** Requirement: Reporting changes no state
+Recording a report disposition SHALL change no run state, SHALL NOT move a run
+to ~Verified~, and SHALL satisfy the gate for the named attempt only.
+Verification SHALL remain the pair of the confirmed exit fact and the passed
+acceptance commands, and the ~torcho report~ command SHALL record a disposition
+without being a verification path.
+
+*** Scenario: Reporting cannot verify a settled run
+- *WHEN* a caller records a preserved report for a settled run whose acceptance commands have not passed
+- *THEN* the run stays out of ~Verified~ and the acceptance blocker is still reported
 
 ** Requirement: A report is bound to a run and attempt
 A report SHALL be stored against the run id and the attempt number it was

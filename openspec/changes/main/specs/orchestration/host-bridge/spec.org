@@ -121,6 +121,10 @@ fail-closed rule.
 - *WHEN* ~hc kill --force~ is called on a terminal bound to an active run
 - *THEN* the terminal is killed and the run is parked with the unknown exit fact named
 
+*** Scenario: The guard only reads orchestration state
+- *WHEN* a forced kill parks a run bound to the killed terminal
+- *THEN* the park is performed by the orchestration module's own observation path and the kill handler itself wrote no orchestration record
+
 *** Scenario: Plain terminals keep the old behavior
 - *WHEN* ~hc kill~ is called on a terminal no run is bound to
 - *THEN* the behaviour is byte-identical to the released behaviour

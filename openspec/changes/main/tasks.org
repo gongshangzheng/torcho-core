@@ -99,7 +99,7 @@ Persisted Run record, transition table, parking, fail-closed exit handling, life
 :DEPENDS_ON: 83b90d2e-fef7-4e22-b694-333a4de239ba
 :FILES: crates/herdr-core/src/orchestration/run.rs,crates/herdr-core/src/orchestration/persistence.rs
 :END:
-Define the persisted Run record fields from design.org, one record per dispatch attempt, loaded at Core start and written through the orchestration writer. Include the panel property (none default, observe, lead) from the panel policy section. Transitions are durable before reported, following flush_saved semantics.
+Define the persisted Run record fields from design.org, one record per dispatch attempt, loaded at Core start and written through the orchestration writer. Fields include reclaim_policy (when_done or never), survival (ephemeral_parent or independent), and panel (none by default, observe, lead). Transitions are durable before reported, following flush_saved semantics.
 *** Acceptance Criteria
 Tests I14 pass; a transition reported to a caller reloads in the reported state after restart.
 ** TODO Transition table and chain guard
@@ -144,9 +144,18 @@ Tests: Blocked condition flip returns to parked-from state; NeedsHuman ignores a
 :DEPENDS_ON: 87b8d060-7544-45ed-9743-68e98c3ab59d
 :FILES: crates/herdr-core/src/orchestration/run.rs
 :END:
-Policy reclaim_when_done, sticky, ephemeral_parent set at admission and immutable. Reclaim gate: evidence recorded, exit proven, worktree settled, lease verified released or absent, report settled. Partial match names blockers and parks; never forces.
+Policy is two independent fields set at admission and immutable: reclaim_policy when_done or never, and survival ephemeral_parent or independent. Reclaim gate: acceptance commands passed, exit fact confirmed, branch merged or unchanged, lease verified released or absent, report preserved. Partial match names blockers and parks; never forces.
 *** Acceptance Criteria
-Tests I6, I22, I25 pass; each blocker reproduced singly; sticky never auto-reclaimed; a run is reaped as soon as its own gate holds without waiting for its round.
+Tests I6, I22, I25 pass; each blocker reproduced singly; a reclaim_policy never run is never auto-reclaimed; a run is reaped as soon as its own gate holds without waiting for its round.
+** TODO Parent death, orphaned convergence, and the lease threshold
+:PROPERTIES:
+:ID: 5cdfc3ec-196f-4801-84fe-f3413b99fbd1
+:DEPENDS_ON: fd944cf3-115a-4a25-b19e-aa976ce7c059
+:FILES: crates/herdr-core/src/orchestration/run.rs,crates/herdr-core/src/orchestration/leases.rs
+:END:
+An ephemeral_parent run starts its terminal with die_with_parent so the existing orphan path in notes.rs terminates it; no new termination logic. After parent death the run converges only on the observed exit fact of the child terminal, then releases the lease in audit order and closes Terminated with outcome orphaned. Unobserved exit parks in NeedsHuman holding the lease. Orphaned keeps the worktree and branch, and torcho ls shows the outcome.
+*** Acceptance Criteria
+Tests I29 pass: parent death terminates the child through the existing orphan path; exit observed then lease released in audit order and outcome orphaned; unobserved exit parks with the lease held; workspace and branch survive orphaning; torcho ls shows orphaned.
 * TODO Child 3 torcho-openspec-dag-and-admission
 :PROPERTIES:
 :ID: edbf7e0a-d6c0-4da6-95c0-31ff9060616c

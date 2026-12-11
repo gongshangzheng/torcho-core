@@ -60,10 +60,14 @@ releases it. When the exit fact of a worker is unknown — the terminal reports
 — the ~Run~ is parked rather than concluded, and automatic lease reclaim and
 lease release stop until the fact is established (fail-closed).
 
-Lifecycle policy becomes a property of the ~Run~ record, not a per-call
-decision: ~reclaim_when_done~ (the default for workers), ~sticky~ (coordinator,
-planner, and reviewer roles; never auto-reclaimed), and ~ephemeral_parent~
-(tied to the parent terminal). The reclaim gate is a conjunction of five
+Lifecycle behaviour becomes two properties of the ~Run~ record, not a per-call
+decision: ~reclaim_policy~ (~when_done~ for workers, ~never~ for coordinator-class
+runs) and ~survival~ (~ephemeral_parent~ by default for delegated sub-agents,
+dying with the parent terminal through the daemon's existing ~die_with_parent~
+mechanism; ~independent~ for runs that outlive it). A parent's death releases a
+child's write lease only after the child's own exit fact is observed, an
+~orphaned~ run keeps its worktree and branch, and every delegated sub-agent
+starts without a panel, ~panel: none~. The reclaim gate is a conjunction of five
 conditions that must all hold; a partial match parks the ~Run~ instead of
 forcing reclamation.
 

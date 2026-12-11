@@ -22,7 +22,8 @@ ledger files or from re-probing processes outside the daemon.
 - *THEN* it reads only its own state file and probes no process outside its holders
 
 ** Requirement: The fields of a Run record
-The record SHALL carry ~run_id~, ~attempt~, ~state~, ~lifecycle_policy~,
+The record SHALL carry ~run_id~, ~attempt~, ~state~, ~reclaim_policy~,
+~survival~, ~panel~,
 ~role~, ~terminal~ once a terminal exists, ~workspace_id~, ~lease_id~,
 ~machine~ when the terminal runs remotely, ~evidence~, ~report~,
 ~created_ms~, ~updated_ms~, and ~park_reason~ present exactly while parked.
@@ -32,13 +33,13 @@ The record SHALL carry ~run_id~, ~attempt~, ~state~, ~lifecycle_policy~,
 - *THEN* the record reports its parking state and the reason, and a chain-state run reports no park reason
 
 ** Requirement: The terminal binding lives only in the Run record
-The ~Terminal~ record SHALL NOT gain a ~run_id~, ~role~, or
-~lifecycle_policy~ field. The binding between a run and a terminal SHALL exist
-only on the run side.
+The ~Terminal~ record SHALL NOT gain a ~run_id~, ~role~, ~reclaim_policy~,
+~survival~, or ~panel~ field. The binding between a run and a terminal SHALL
+exist only on the run side.
 
 *** Scenario: Terminal record stays free of orchestration fields
 - *WHEN* orchestration state is persisted after a run starts
-- *THEN* the serialized ~Terminal~ record contains no run, role, or lifecycle policy field
+- *THEN* the serialized ~Terminal~ record contains no run, role, reclaim policy, survival, or panel field
 
 ** Requirement: Single mandatory forward chain
 The system SHALL admit ~Run~ transitions only along the chain ~Admitted~,
@@ -82,6 +83,20 @@ relevant state change or on an explicit ~run.resume~.
 *** Scenario: Unmet precondition is visible
 - *WHEN* a run is parked in ~Blocked~ for a write-domain conflict
 - *THEN* ~torcho get~ names the conflicting declaration while the run is parked
+
+** Requirement: Resume is a re-evaluation, not an override
+~run.resume~ SHALL re-check the parked run's named precondition under the state
+lock and SHALL refuse with a typed refusal naming that precondition while it is
+still unmet. It SHALL NOT touch a run parked in ~NeedsHuman~, and it SHALL NOT
+skip an edge of the chain.
+
+*** Scenario: Resume refused while the precondition still fails
+- *WHEN* a person calls ~torcho resume~ on a run parked in ~Blocked~ whose named lease precondition still fails
+- *THEN* the call is refused with a typed error naming the lease precondition and the record stays parked
+
+*** Scenario: Resume cannot release NeedsHuman
+- *WHEN* ~run.resume~ names a run parked in ~NeedsHuman~
+- *THEN* it is refused and only ~torcho decide~ can release that run
 
 ** Requirement: NeedsHuman releases only by human decision
 The system SHALL park a run in ~NeedsHuman~ when a human decision is required,
@@ -133,28 +148,61 @@ through ~torcho decide~ that states its basis.
 - *WHEN* a driver reports success while the terminal record shows no observed exit
 - *THEN* the exit fact remains unknown and the run stays parked
 
-** Requirement: Lifecycle policy is set at admission
-Every ~Run~ record SHALL carry exactly one lifecycle policy, set at admission
-and immutable afterwards: ~reclaim_when_done~, ~sticky~, or
-~ephemeral_parent~.
+** Requirement: Reclaim policy and survival are set at admission
+Every ~Run~ record SHALL carry two fields set at admission and immutable
+afterwards: ~reclaim_policy~ (~when_done~ or ~never~) and ~survival~
+(~ephemeral_parent~ or ~independent~). A delegated sub-agent SHALL default to
+~when_done~ with ~ephemeral_parent~; a coordinator's own run SHALL be ~never~
+with ~independent~.
 
-*** Scenario: Policy cannot change after admission
-- *WHEN* a caller attempts to change the lifecycle policy of an existing run
-- *THEN* the daemon rejects the request and the stored policy is unchanged
+*** Scenario: Neither field changes after admission
+- *WHEN* a caller attempts to change either field of an existing run
+- *THEN* the daemon rejects the request and both stored fields are unchanged
 
-** Requirement: What each lifecycle policy allows
-~reclaim_when_done~ is the worker default. ~sticky~, used for the coordinator,
-planner, and reviewer roles, SHALL never be auto-reclaimed. ~ephemeral_parent~
-becomes reclaimable only when its parent terminal has finished and the reclaim
-gate holds.
+** Requirement: What reclaim_policy allows
+~when_done~ admits a run to reclamation when the gate holds. ~never~ SHALL
+never be auto-reclaimed, and its settlement SHALL rest on its recorded report
+with the terminal turn count kept in the transition history as evidence only.
 
-*** Scenario: Sticky run is never auto-reclaimed
-- *WHEN* the reclaim gate holds in full for a ~sticky~ coordinator run
+*** Scenario: Never is never auto-reclaimed
+- *WHEN* the reclaim gate holds in full for a ~reclaim_policy never~ coordinator run
 - *THEN* the run is not reclaimed and its terminal keeps running
 
-*** Scenario: Ephemeral run waits for its parent
-- *WHEN* an ~ephemeral_parent~ run settles while its parent terminal is still live
-- *THEN* the run is not reclaimed until the parent finishes and the gate holds
+** Requirement: Sub-agents die with their parent by default
+A run admitted ~ephemeral_parent~ SHALL start its terminal with
+~die_with_parent~ set, so the daemon's existing parent-death path terminates it.
+An ~independent~ run SHALL start with that flag clear.
+
+*** Scenario: Parent death terminates the child terminal
+- *WHEN* the parent terminal of an ~ephemeral_parent~ run finishes
+- *THEN* the daemon terminates the child terminal through its existing orphan handling, with no new termination path in the orchestration layer
+
+*** Scenario: Independent run outlives its parent
+- *WHEN* the parent of an ~independent~ run finishes
+- *THEN* the run's terminal keeps running
+
+** Requirement: Parent death converges only on the observed exit fact
+After a parent ends, a bound ~ephemeral_parent~ run SHALL converge only when the
+child terminal's exit fact is observed (state finished with an exit code or a
+signal). Only then SHALL its write lease be released in audit order and the run
+closed ~Terminated~ with outcome ~orphaned~.
+
+*** Scenario: Orphaned closes after the observed exit
+- *WHEN* the child terminal record shows finished with an exit code or a signal after parent death
+- *THEN* the lease is released in audit order, the run is ~Terminated~ with outcome ~orphaned~, and ~torcho ls~ shows that outcome
+
+*** Scenario: Unobserved exit parks and keeps the lease
+- *WHEN* parent death is observed but the child terminal's exit fact is not
+- *THEN* the run parks in ~NeedsHuman~ naming the missing observation, and its lease stays held
+
+** Requirement: An orphaned run keeps its workspace
+An ~orphaned~ outcome SHALL end the terminal and release the lease, and SHALL
+NOT remove the worktree or its branch, so the next coordinator can take the
+workspace over.
+
+*** Scenario: Workspace survives orphaning
+- *WHEN* a run closes as ~orphaned~
+- *THEN* its worktree directory and branch still exist and preflight can run on them
 
 ** Requirement: Panel policy is a Run property
 Every ~Run~ record SHALL carry a ~panel~ property with three values: ~none~
@@ -165,6 +213,10 @@ verdict.
 *** Scenario: Panel defaults to none
 - *WHEN* a run is delegated without a panel argument
 - *THEN* the record shows ~panel: none~ and no viewer is attached to its terminal
+
+*** Scenario: Delegate offers no panelled default
+- *WHEN* a caller dispatches a sub-agent
+- *THEN* there is no option to start it panelled by default, and a panel can only be attached afterwards
 
 ** Requirement: A panel-less run stays fully observable
 With ~panel: none~ the terminal SHALL hold the headless size and SHALL remain

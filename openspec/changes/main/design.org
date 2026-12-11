@@ -81,6 +81,16 @@ method behave differently — with the single documented exception of ~hc kill~
 and ~hc rm~ refusing a terminal bound to an active run without ~--force~, which
 is a behavior change and is stated as such in the host-bridge capability.
 
+That guard is the only place where layer (a) reads layer (b), so its direction is
+pinned rather than left to review. The handler calls one read-only query exported
+by the orchestration module — the active run bound to a terminal address — and
+does nothing else with the answer beyond refusing or proceeding. The terminal
+layer never mutates orchestration state: a forced kill writes no orchestration
+record, and the resulting park happens through the orchestration module's own
+path when it observes the terminal's exit fact. The orchestration module never
+calls into ~api.rs~; it uses the registry and the terminal records the daemon
+already holds. This is invariant I28.
+
 The two layers share the state lock and the persistence discipline, and nothing
 else. Layer (b) never writes a terminal record; layer (a) never reads a ~Run~.
 
@@ -117,7 +127,7 @@ edges; anything else is rejected and leaves the record unchanged.
 | (no record)          | ~Admitted~   | ~delegate~      | spec valid: task identified, role stated, lifecycle policy stated                                        |
 | ~Admitted~           | ~Provisioned~| ~provision~     | ~workspace.create~ succeeded, a terminal for the run is live with a pid, ~lease.acquire~ succeeded        |
 | ~Provisioned~        | ~Executing~  | ~execute~       | the run's terminal is live and its program start was observed by the daemon                               |
-| ~Executing~          | ~Settled~    | ~settle~        | exit fact observed (state finished with exit code or signal) or a sticky run has a recorded report        |
+| ~Executing~          | ~Settled~    | ~settle~        | exit fact observed (state finished with exit code or signal), or a ~reclaim_policy never~ run has a recorded report        |
 | ~Settled~            | ~Verified~   | ~verify~        | task evidence recorded and its commit equals the workspace branch head                                    |
 | ~Verified~           | ~Reaped~     | ~reap~          | workspace closeout completed and the write lease was verified released or absent                          |
 | ~Reaped~             | ~Terminated~ | ~terminate~     | report disposition is preserved or absent-confirmed for this attempt, and no live terminal is bound       |
@@ -142,7 +152,7 @@ the daemon already tracks both (~status~, ~last_output~, ~output_seq~).
 *** Persisted fields of a Run
 
 ~run_id~, ~attempt~, ~state~, ~parked_from~, ~park_reason~ (kind, detail, and
-the release condition), ~lifecycle_policy~, ~panel~, ~role~, ~task~ (change and leaf org
+the release condition), ~reclaim_policy~, ~survival~, ~panel~, ~role~, ~task~ (change and leaf org
 id), ~machine~, ~terminal~, ~workspace_id~, ~lease_id~, ~evidence~ (recorded,
 commit, time), ~report~ (status, location, reason reference, confirmation
 basis, attempt), ~last_exit~ (code, signal, reason, observed time), ~outcome~,
@@ -177,10 +187,12 @@ no lease token and no terminal facts the terminal record already holds.
 | I19 | A reused path yields a new workspace identity                                                     | ~workspace::tests::path_reuse_new_identity~      |
 | I20 | Removal refuses unless preflight passed in the same operation                                     | ~workspace::tests::remove_requires_preflight~    |
 | I21 | The exit fact comes only from a terminal record or a recorded decision                            | ~run::tests::driver_success_is_not_exit_proof~   |
-| I22 | A sticky run is never auto-reclaimed                                                              | ~run::tests::sticky_is_never_reclaimed~          |
+| I22 | A run with ~reclaim_policy never~ is never auto-reclaimed                                         | ~run::tests::reclaim_never_is_never_reclaimed~   |
 | I25 | A run is reaped without waiting for its round's siblings                                         | ~run::tests::reap_does_not_wait_for_the_round~   |
 | I26 | A zero exit code with failing acceptance is not a verified run                                    | ~report::tests::exit_zero_is_not_acceptance~     |
 | I27 | A run with panel none has no viewer and keeps the headless size                                  | ~run::tests::panel_none_has_no_viewer~           |
+| I28 | The kill and rm guard reads orchestration state only, and writes none of it                        | ~api::tests::kill_guard_reads_and_never_writes~  |
+| I29 | A run with ~survival: ephemeral_parent~ converges only on an observed exit fact                  | ~run::tests::parent_death_needs_observed_exit~   |
 
 *** Fail-closed parking
 
@@ -192,6 +204,12 @@ record is absent because the daemon has nothing to adopt, or the terminal lives
 on a machine whose line is down so the mirror cannot be refreshed. In those
 cases the run parks in ~NeedsHuman~, keeps its lease, and stops contributing to
 reclaim. The daemon never synthesizes an exit code.
+
+The resume edge is a re-evaluation, not an override. It re-checks the named
+precondition under the state lock and refuses with the precondition named when
+it is still unmet; it cannot touch a ~NeedsHuman~ run, and it never skips an
+edge. A resume that could force a transition would be a second, weaker path
+around the gate, which is exactly what the chain exists to prevent.
 
 *** Durability ordering
 
@@ -216,9 +234,18 @@ and only then the run's ~Reaped~ written.
 
 ** Lifecycle policy and the reclaim gate
 
-Policy is set at admission and immutable, because a policy that can change
-after a terminal started would make reclamation depend on who asked last. The
-gate is the five-conjunct verdict ported from ~safeToReclaim~ in
+Policy is two fields, set at admission and immutable, because a single
+three-valued choice conflated two independent axes: when a run may be reclaimed,
+and whether it ends with its parent. ~reclaim_policy~ is ~when_done~ or ~never~;
+~survival~ is ~ephemeral_parent~ or ~independent~. The transition table and the
+gate read them separately: ~reclaim_policy~ decides whether reclamation may ever
+happen without a person, ~survival~ decides whether the terminal ends with its
+parent. A delegated sub-agent defaults to ~when_done~ with
+~ephemeral_parent~; a coordinator's own run is ~never~ with ~independent~. A
+policy that could change after a terminal started would make reclamation depend
+on who asked last.
+
+The gate is the five-conjunct verdict ported from ~safeToReclaim~ in
 ~src/lifecycle.ts~, keeping its blocker names as the observable output: the
 acceptance commands passed, the exit fact is confirmed by the holder's terminal
 record, the branch is merged or carries no change, the write lease instance is
@@ -453,15 +480,51 @@ in the specification: evidence and leftovers belong in the last segment, and a
 mid-flight decision is asked when it arises, because a question deferred to the
 end of an interrupted run is never asked.
 
+The report can never verify a run. Recording a disposition stores a report and
+its provenance against one attempt; it changes no state, cannot move a run to
+~Verified~, and does not satisfy the gate of a later attempt. Verification stays
+the pair of the exit fact and the acceptance commands.
+
 Acceptance is separate from the report. The change declares acceptance commands,
 they run in the workspace, and their exit codes are recorded on the attempt
 alongside the holder's exit fact. Verification requires both. Neither an exit
 code of zero nor a convincing final paragraph can substitute for a failing
 command, and a passing command cannot substitute for a confirmed exit.
 
+** Parent death, orphaned runs, and the lease observation threshold
+
+A delegated sub-agent dies with its parent by default, through the mechanism the
+daemon already has. ~Terminal~ carries ~die_with_parent~
+(~crates/herdr-core/src/terminals.rs~), ~hc run~ sets it by default unless the
+parent is asked to let the child outlive it (~crates/herdr-core/src/cli.rs~), and
+when a parent finishes the daemon enqueues ~notes::Job::Orphaned~ and kills every
+live terminal with ~die_with_parent~ whose ~parent~ is that terminal
+(~crates/herdr-core/src/notes.rs~). ~delegate~ starts its terminal on that same
+default and writes no second termination path; a run admitted ~independent~ opts
+out explicitly.
+
+Parent death alone releases nothing. The sequence is fixed: the parent terminal
+finishes, the daemon terminates the bound child terminal, the child's exit fact
+is observed on its terminal record (state finished with an exit code or a
+signal), and only then is the write lease released in the audit order — attempt,
+delete, directory flush, result — and the run closed as ~Terminated~ with
+outcome ~orphaned~. Releasing the lease at the moment of the parent's death would
+admit a new writer in two cases that are both still live: the killed child
+finishing its last writes, and a child that is in fact still running when the
+daemon was absent or its machine line was down. That is the fail-open shape the
+fail-closed rule exists to refuse.
+
+If the exit fact cannot be observed, the run parks in ~NeedsHuman~ with its lease
+held, and the diagnostic naming the missing observation is the human exit.
+~orphaned~ never deletes the workspace: the worktree and its branch stay for the
+next coordinator to take over, so a parent's crash cannot discard finished work.
+~torcho ls~ shows the orphaned outcome on the record.
+
 ** Panel policy
 
-A run carries ~panel~ with three values, default ~none~. The distinction already
+A run carries ~panel~ with three values, default ~none~, and ~delegate~ offers
+no panelled-by-default option: every dispatched sub-agent starts panel-less, and
+a panel is attached afterwards if a person wants one. The distinction already
 exists in the daemon: a terminal and its viewers are separate objects, and only
 ~terminal.attach~ creates a ~Viewer~ and starts pushing frames to it
 (~crates/herdr-core/src/viewers.rs~). Without a viewer the daemon still builds
@@ -542,15 +605,39 @@ daemon starts, observes, and cleans up. What the layer deliberately does not
 own is anything about how a person arranges or returns to views; that stays with
 ~Herdr.app~ and mobile as documents.
 
+** The four questions raised in review
+
+A ~reclaim_policy never~ run settles on its recorded report, and that report stays the only
+durable signal of its progress; the terminal's turn counter is copied into the
+transition history as evidence only and is never read as a settlement condition.
+The alternative, treating a turn boundary as settlement, would make a chatty
+worker look finished between turns.
+
+The board document carries active and parked runs only. Finished runs are read
+with ~torcho ls --all~, because the board is rewritten on every phase change and
+its value is what is running now, while history is what an operator asks for
+deliberately.
+
+~torcho doctor~ stays read-only. Clearing the recovery barrier remains a separate
+explicit command a person runs after the four checks it reports, so the act of
+diagnosing can never be the act of clearing. A repair mode would merge those two
+decisions into one keystroke.
+
+The lease token is not rotated on heartbeat: one token per acquisition, with a
+fresh token, lease id, and generation on the next acquisition. Rotation would
+need a delivery channel to a process already running, and the property that
+matters — an unforgeable capability per acquisition with only its digest stored —
+holds without it, matching ~orch~'s per-acquire capability.
+
 ** The five child changes
 
 | Child change                        | Responsibility                                                                                          | Depends on                              | Acceptance gate                                                                                     |
 |-------------------------------------+---------------------------------------------------------------------------------------------------------+-----------------------------------------+------------------------------------------------------------------------------------------------------|
-| ~torcho-workspace-and-leases~       | Base change rows 1 to 4, workspace records and RPCs, lease records, decisions, audit log, barrier        | none beyond the base                    | I1, I7, I8, I9, I10, I11, I12, I16, I19, I20 pass; ~workspace.*~ and ~lease.*~ methods registered     |
-| ~torcho-run-lifecycle-state-machine~| ~Run~ record, transition table, parking, fail-closed exit handling, policy, reclaim gate                 | ~torcho-workspace-and-leases~            | I2, I3, I4, I5, I6, I14, I21, I22, I25, I26 pass; every transition row has a test                              |
+| ~torcho-workspace-and-leases~       | Base change rows 1 to 3, workspace records and RPCs, lease records, decisions, audit log, barrier        | none beyond the base                    | I1, I7, I8, I9, I10, I11, I12, I16, I19, I20 pass; ~workspace.*~ and ~lease.*~ methods registered     |
+| ~torcho-run-lifecycle-state-machine~| ~Run~ record, transition table, parking, fail-closed exit handling, policy, reclaim gate                 | ~torcho-workspace-and-leases~            | I2, I3, I4, I5, I6, I14, I21, I22, I25, I26, I29 pass; every transition row has a test                              |
 | ~torcho-openspec-dag-and-admission~ | Task-graph readiness, write-domain arbitration, resource sampling, sliding-window scheduler               | ~torcho-run-lifecycle-state-machine~     | I15, I23, I24 pass; ~graph.list~ and ~torcho graph~ return the full report; refill-on-notification is tested  |
 | ~torcho-roles-isolation-and-reports~| Role contracts, per-run isolation, report disposition                                                    | ~torcho-run-lifecycle-state-machine~     | role refusals, isolation, report capture from trailing output, both success facts, and all three ~report_not_disposed~ cases pass                             |
-| ~torcho-rpc-cli-and-host-bridge~    | Method registration, parameter and result types, ~torcho~ binary, ~hc kill~ and ~hc rm~ guard, documents, ~SKILL.md~ | ~torcho-workspace-and-leases~, ~torcho-run-lifecycle-state-machine~ | I13, I17, I18, I27 pass; every method of the inventory is callable; ~torcho~ command tests pass; the kill and rm guard tests pass |
+| ~torcho-rpc-cli-and-host-bridge~    | Method registration, parameter and result types, ~torcho~ binary, ~hc kill~ and ~hc rm~ guard, documents, ~SKILL.md~ | ~torcho-workspace-and-leases~, ~torcho-run-lifecycle-state-machine~ | I13, I17, I18, I27, I28 pass; every method of the inventory is callable; ~torcho~ command tests pass; the kill and rm guard tests pass |
 
 A child change may be archived only when its acceptance gate passes against the
 invariants in this document, with the test names above present and green. A
@@ -581,9 +668,9 @@ anchor.
 | 3 | ~crates/herdr-core/src/runtime/persistence.rs~     | ~RegistryWriter~ and ~RegistryWriter::start~ become ~pub(crate)~                               | 2 lines     | reuse the ordered write pattern for orchestration files                   | visibility change only                                                     |
 | 4 | ~crates/herdr-core/src/api.rs~                     | ~mod orchestration;~ and one registration line per new method                              | ~22 lines    | the method table is the single source of the API and the CLI               | append the block after the last ~machine.*~ entry                          |
 | 5 | ~crates/herdr-core/src/api/types.rs~               | optional ~force~ on the kill and rm parameter type                                         | 2 lines     | the documented kill and rm guard needs an explicit override                | add the field with ~#[arg(long)]~ beside the terminal field                 |
-| 6 | ~crates/herdr-core/src/api.rs~ (~terminal_kill~, ~terminal_rm~) | refuse a run-bound terminal unless forced                                                  | ~10 lines   | bypassing lifecycle would leave an unknown exit fact                      | look up the binding in the orchestration table, then the existing path      |
-| 7 | ~crates/herdr-core/src/cli.rs~                     | ~Orch(OrchCmd)~ variant and ~mod orch;~                                                       | 3 lines     | the ~hc~ command surface gains no other command                            | add the variant at the end of ~Cmd~                                        |
-| 8 | ~crates/herdr-core/src/cli/orch.rs~                | new: the ~torcho~-style verbs under ~hc orch~                                                 | new file    | keep orchestration CLI code out of the shared CLI modules                 | new file, no anchor                                                        |
+| 6 | ~crates/herdr-core/src/api.rs~ (~terminal_kill~, ~terminal_rm~) | refuse a run-bound terminal unless forced                                                  | ~10 lines   | bypassing lifecycle would leave an unknown exit fact                      | call the orchestration module's read-only active-run query, then the existing path |
+| 7 | ~crates/herdr-core/src/cli.rs~                     | ~mod orch;~ only                                                                             | 1 line      | the shared clap tree needs declaring; ~hc~ gains no subcommand             | add the declaration beside the other ~mod~ lines                            |
+| 8 | ~crates/herdr-core/src/cli/orch.rs~                | new: the shared clap tree the ~torcho~ binary parses                                          | new file    | one CLI definition for one surface, reachable only as ~torcho~            | new file, no anchor                                                        |
 | 9 | ~crates/herdr-core/src/bin/torcho.rs~              | new: the ~torcho~ entry point, delegating to the same CLI code                               | new file    | a second binary without duplicating the client                            | new file, no anchor                                                        |
 | 10 | ~crates/herdr-core/Cargo.toml~                     | a ~[[bin]]~ entry for ~torcho~                                                                 | 3 lines     | ship the second binary                                                    | add the table beside the existing ~[[bin]]~                                |
 | 11 | ~crates/herdr-core/src/SKILL.md~                   | a section on delegation, documents, and the kill guard                                     | ~20 lines    | the repository requires the manual to track agent-facing behavior          | append a section; no anchor in the middle                                  |
@@ -604,6 +691,9 @@ Explicitly not changed, and to be rejected in review if a patch tries:
   methods: no existing field changes meaning.
 - New dependencies: the orchestration layer uses what the crate already has.
 - Configuration keys: the resource floor and per-worker reserve are constants.
+- ~crates/herdr-core/src/cli.rs~ command surface: ~hc~ gains no orchestration
+  subcommand, because ~torcho~ is the only user-facing name and a second name
+  would double the manual and the skill text.
 
 * Conflicts found in the base
 
@@ -707,16 +797,8 @@ are archived, and its archive moves the six capabilities into
 
 * Open Questions
 
-- Whether a sticky run's ~Settled~ should record a turn count rather than a
-  report disposition. The current decision uses the recorded report, which is
-  the only durable signal a sticky worker produces.
-- Whether the board document should include finished runs at all, given the 1
-  MiB cap and the write cost. The current decision lists active and parked runs
-  only, and history is read from ~torcho ls --all~.
-- Whether ~torcho doctor~ should grow a repair action beyond clearing the
-  barrier. Not in this contract.
-- Whether the lease token should be rotated on heartbeat. The current decision
-  keeps one token per acquisition, matching ~orch~'s per-acquire capability.
+None. The four questions raised during review are decided below, in Decisions,
+so no child change has to choose them under time pressure.
 
 * Parallelizable work and file ownership
 
