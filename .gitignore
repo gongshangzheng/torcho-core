@@ -1,3 +1,8 @@
 /target
 /.local
 /AGENTS.local.md
+
+/.pi/
+/.orch/reports/
+/.orch/archived-reports/
+/.orch/handoff-*.md

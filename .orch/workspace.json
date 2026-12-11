@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "paths": [],
+  "deps": {
+    "node": {
+      "strategy": "isolated",
+      "lockfiles": [
+        "package.json",
+        "pnpm-lock.yaml"
+      ],
+      "forbidMainStoreLinkWriteback": true
+    }
+  },
+  "integration": {
+    "tester": {
+      "enabled": false,
+      "profile": "tester",
+      "testPatterns": [
+        "test/**",
+        "**/*.test.ts"
+      ],
+      "requireDistinctAgent": false
+    }
+  },
+  "modelPools": {},
+  "equipment": {
+    "tester": {
+      "role": "tester",
+      "skills": [],
+      "noExtensions": true,
+      "mcp": {
+        "allow": [
+          "fs"
+        ],
+        "deny": [
+          "browser"
+        ]
+      },
+      "writeScope": "tests-only",
+      "modelTier": "tester",
+      "strictIsolation": true
+    },
+    "executor": {
+      "role": "executor",
+      "skills": [],
+      "writeScope": {
+        "allow": [
+          "crates/**",
+          "distribution/**",
+          "docs/**",
+          "schema/**",
+          "scripts/**",
+          "skills/**",
+          "vendor/**"
+        ]
+      }
+    }
+  }
+}
