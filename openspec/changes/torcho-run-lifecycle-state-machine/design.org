@@ -388,6 +388,40 @@ restarting the program. The value enters no lease decision, no exit verdict, and
 no gate condition; the row exists so a person can read how a run is being
 watched, and child 4 owns the isolation behaviour that consumes it.
 
+** What leaves 3 to 5 settled in code
+
+Six facts these leaves fixed, recorded here because a later leaf reads them and
+the record's field list is closed.
+
+1. ~run.rs~ is the module root and the wiring file. It declares the submodules
+   and holds the record, the table, and the small glue that ties a submodule to a
+   write; no leaf puts its logic there, and it never reaches into an upstream
+   file. Declaring a submodule is part of the leaf that fills it.
+2. A parking diagnostic carries its cause as its first token, ~holder_lost:~,
+   ~stopped_by_restart:~, ~terminal_absent:~, or ~machine_line_down:~, so
+   ~parked_for_unknown_exit~ reads the cause from the record without a new field.
+   The record's ~park_reason~ keeps exactly the three parts the master lists.
+3. An absent terminal is a cause only when the record names one. A run that has
+   not reached ~Provisioned~ names no terminal, so an empty registry is not a
+   parking cause for it; a run that names ~t7~ and finds nothing registered under
+   that address parks with ~terminal_absent~.
+4. A down machine line parks the run even when the mirror looks finished. The
+   mirror of a disconnected machine cannot be refreshed, so its exit code is
+   stale evidence and is never copied into ~last_exit~. The check reads
+   ~MachineView.state~ through the caller's ~line_connected~ fact and runs before
+   the terminal record is read at all.
+5. A kept terminal loses ~program_started_ms~ when its program is lost
+   (~kept.rs~ clears it in ~schedule_restart~), so "started once" is not a fact
+   the record keeps. The ~execute~ precondition therefore reads the three live
+   facts together: ~program_started_ms~ present, a pid present, and
+   ~Terminal::program_lost()~ false. A lost kept record is live and not lost-free;
+   both halves of that are tested.
+6. Acceptance is a set of commands, not a boolean. An empty set is not a pass, a
+   single non-zero command is a failure that names its command and code, and only
+   a non-empty all-zero set with a named commit records evidence. The report
+   disposition is written against (run, attempt) and refused for any other
+   attempt, so a retry starts without one.
+
 ** Files and responsibilities
 
 | File                                                   | Responsibility                                                                     |
@@ -407,6 +441,8 @@ watched, and child 4 owns the isolation behaviour that consumes it.
 ~run.rs~ is the only new top-level file in ~orchestration/~; every other new file
 sits beneath it in ~orchestration/run/~. ~orchestration/report.rs~ stays child
 4's, ~orchestration/admission.rs~ and ~graph.rs~ child 3's, ~roles.rs~ child 4's.
+The master's ownership row for this child names ~run.rs~ alone; the files beneath
+it are this child's too, and the row is read that way.
 
 Two overlaps are named rather than hidden. The master's ownership table gives
 ~orchestration/mod.rs~ and ~orchestration/persistence.rs~ to child 1, which is
