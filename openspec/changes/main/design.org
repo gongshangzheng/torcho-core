@@ -162,38 +162,50 @@ no lease token and no terminal facts the terminal record already holds.
 
 *** Invariants and the tests that prove them
 
+Every row below was reconciled against the shipped code at ~f4522bc~, not
+against the plan that produced it. A row is in one of three states: the named
+test exists and is shipped, the row names the test that actually proves the
+invariant where the original name did not exist, or the row is marked
+~planned, child N~ because that child has not shipped. A shipped row is
+unqualified; a correction is stated in the row.
+
 | #   | Invariant                                                                                          | Proving test                                     |
 |-----+----------------------------------------------------------------------------------------------------+--------------------------------------------------|
-| I1  | At most one active write lease exists per workspace                                               | ~leases::tests::two_writers_one_wins~            |
-| I2  | No run parks for an unknown exit and any automatic reclaim stops with it                          | ~run::tests::holder_lost_parks_and_blocks_reclaim~|
-| I3  | The chain never moves backward, except from a parking state to its parked-from state              | ~run::tests::chain_is_monotone~                  |
-| I4  | A skip edge is rejected and the record is not written                                             | ~run::tests::a_skip_is_rejected~                 |
-| I5  | A live terminal is bound to at most one non-terminal run                                          | ~run::tests::one_terminal_one_run~               |
-| I6  | No run reaches ~Reaped~ with an unverified lease release                                          | ~run::tests::reaped_requires_lease_release~      |
-| I7  | Blocked leases are never pruned automatically                                                     | ~leases::tests::prune_leaves_blocked~            |
-| I8  | Expiry alone never makes a lease reclaimable                                                      | ~leases::tests::expired_but_live_stays_active~   |
-| I9  | The recovery barrier blocks acquire, release, prune, preflight, and closeout                      | ~leases::tests::barrier_blocks_every_change~     |
-| I10 | A lease deletion is audited as attempt, then delete, then result under one operation id           | ~leases::tests::audit_order_holds~               |
-| I11 | Workspace and lease records serialize with no run field                                           | ~types::tests::no_run_field_outside_runs~        |
-| I12 | Workspace operations run with no run record present                                               | ~workspace::tests::preflight_and_remove_without_runs~ |
-| I13 | The ~Terminal~ schema gains no field                                                              | ~api::tests::terminal_schema_unchanged~          |
-| I14 | A persisted transition survives a daemon restart                                                  | ~persistence::tests::restart_reloads_state~      |
-| I15 | Admission writes no run, workspace, or lease record                                               | ~admission::tests::scheduler_writes_nothing~     |
-| I23 | A lost or duplicated wakeup changes no outcome                                                    | ~admission::tests::wakeup_loss_and_duplication~  |
-| I24 | Startup begins with one full reconcile before admission resumes                                       | ~admission::tests::startup_reconciles_first~     |
-| I16 | An acquisition result carries no token                                                            | ~leases::tests::acquire_hides_token~             |
-| I17 | The released method inventory keeps working                                                       | ~tests/compat.rs~ (existing, unchanged)          |
-| I18 | Terminal event shapes are unchanged                                                               | ~events::tests::orchestration_adds_no_event_kind~|
-| I19 | A reused path yields a new workspace identity                                                     | ~workspace::tests::path_reuse_new_identity~      |
-| I20 | Removal refuses unless preflight passed in the same operation                                     | ~workspace::tests::remove_requires_preflight~    |
-| I21 | The exit fact comes only from a terminal record or a recorded decision                            | ~run::tests::driver_success_is_not_exit_proof~   |
-| I22 | A run with ~reclaim_policy never~ is never auto-reclaimed                                         | ~run::tests::reclaim_never_is_never_reclaimed~   |
-| I25 | A run is reaped without waiting for its round's siblings                                         | ~run::tests::reap_does_not_wait_for_the_round~   |
-| I26 | A zero exit code with failing acceptance is not a verified run                                    | ~report::tests::exit_zero_is_not_acceptance~     |
-| I27 | A run with panel none has no viewer and keeps the headless size                                  | ~run::tests::panel_none_has_no_viewer~           |
-| I28 | The kill and rm guard reads orchestration state only, and writes none of it                        | ~api::tests::kill_guard_reads_and_never_writes~  |
-| I29 | A run with ~survival: ephemeral_parent~ converges only on an observed exit fact                  | ~run::tests::parent_death_needs_observed_exit~   |
-| I30 | ~torcho recover~ acts per its four-class table and is a no-op on a second run                    | ~recover::tests::recover_is_idempotent_and_classified~ |
+| I1  | At most one active write lease exists per workspace                                               | ~tests::i1_two_writers_one_wins~ (shipped)       |
+| I2  | No run parks for an unknown exit and any automatic reclaim stops with it                          | planned, child 2: ~run::tests::holder_lost_parks_and_blocks_reclaim~ |
+| I3  | The chain never moves backward, except from a parking state to its parked-from state              | planned, child 2: ~run::tests::chain_is_monotone~ |
+| I4  | A skip edge is rejected and the record is not written                                             | planned, child 2: ~run::tests::a_skip_is_rejected~ |
+| I5  | A live terminal is bound to at most one non-terminal run                                          | planned, child 2: ~run::tests::one_terminal_one_run~ |
+| I6  | No run reaches ~Reaped~ with an unverified lease release                                          | planned, child 2: ~run::tests::reaped_requires_lease_release~ |
+| I7  | Blocked leases are never pruned automatically                                                     | ~tests::i7_prune_leaves_blocked~ (shipped; was ~leases::tests::prune_leaves_blocked~) |
+| I8  | Expiry alone never makes a lease reclaimable                                                      | ~tests::i8_expiry_alone_never_reclaims~ (shipped; was ~leases::tests::expired_but_live_stays_active~) |
+| I9  | The recovery barrier blocks acquire, release, prune, preflight, and closeout                      | ~tests::i9_barrier_blocks_every_change~ (shipped; was ~leases::tests::barrier_blocks_every_change~) |
+| I10 | A lease deletion is audited as attempt, then delete, then result under one operation id           | ~tests::i10_audit_order_holds~ (shipped; was ~leases::tests::audit_order_holds~) |
+| I11 | Workspace and lease records serialize with no run field                                           | ~types::tests::no_run_field_outside_runs~ (shipped) |
+| I12 | Workspace operations run with no run record present                                               | ~workspace::tests::remove_success_leaves_no_directory_branch_or_record~ (shipped; was ~preflight_and_remove_without_runs~, which does not exist; the invariant also holds structurally because orchestration has no run table) |
+| I13 | The ~Terminal~ schema gains no field                                                              | planned, child 5: ~api::tests::terminal_schema_unchanged~ (no shipped test; ~tests/compat.rs~ permits additive optional fields and so cannot prove this) |
+| I14 | A persisted transition survives a daemon restart                                                  | planned, child 2: ~run::tests::restart_reloads_state~ (was ~persistence::tests::restart_reloads_state~) |
+| I15 | Admission writes no run, workspace, or lease record                                               | planned, child 3: ~admission::tests::scheduler_writes_nothing~ |
+| I23 | A lost or duplicated wakeup changes no outcome                                                    | planned, child 3: ~admission::tests::wakeup_loss_and_duplication~ |
+| I24 | Startup begins with one full reconcile before admission resumes                                       | planned, child 3: ~admission::tests::startup_reconciles_first~ |
+| I16 | An acquisition result carries no token                                                            | ~tests::i16_acquire_hides_token~ (shipped; was ~leases::tests::acquire_hides_token~) |
+| I17 | The released method inventory keeps working                                                       | ~tests/compat.rs::the_api_only_grows_since_the_last_release~ (shipped, unchanged; was the bare file) |
+| I18 | Terminal event shapes are unchanged                                                               | planned, child 5: ~events::tests::orchestration_adds_no_event_kind~ |
+| I19 | A reused path yields a new workspace identity                                                     | ~workspace::tests::path_reuse_new_identity~ (shipped) |
+| I20 | Removal refuses unless preflight passed in the same operation                                     | ~workspace::tests::remove_refuses_on_a_dirty_tree~ and its siblings (shipped; was ~remove_requires_preflight~, which does not exist) |
+| I21 | The exit fact comes only from a terminal record or a recorded decision                            | planned, child 2: ~run::tests::driver_success_is_not_exit_proof~ |
+| I22 | A run with ~reclaim_policy never~ is never auto-reclaimed                                         | planned, child 2: ~run::tests::reclaim_never_is_never_reclaimed~ |
+| I25 | A run is reaped without waiting for its round's siblings                                         | planned, child 2: ~run::tests::reap_does_not_wait_for_the_round~ |
+| I26 | A zero exit code with failing acceptance is not a verified run                                    | planned, child 4: ~report::tests::exit_zero_is_not_acceptance~ (child 2 proves the verdict half in ~run/verdict.rs~) |
+| I27 | A run with panel none has no viewer and keeps the headless size                                  | planned, child 4: ~run::tests::panel_none_has_no_viewer~ |
+| I28 | The kill and rm guard reads orchestration state only, and writes none of it                        | planned, child 5: ~api::tests::kill_guard_reads_and_never_writes~ |
+| I29 | A run with ~survival: ephemeral_parent~ converges only on an observed exit fact                  | planned, child 2: ~run::tests::parent_death_needs_observed_exit~ |
+| I30 | ~torcho recover~ acts per its four-class table and is a no-op on a second run                    | planned, child 2: ~run::tests::recover_is_idempotent_and_classified~ (was ~recover::tests::~) |
+
+No row is aspirational: a planned row names the child whose gate covers it, and
+that child's own design states the test it will add. Child 1's cross-module
+tests live in ~orchestration/tests.rs~, which is why the shipped rows name
+~tests::~ rather than the module the invariant belongs to.
 
 *** Fail-closed parking
 
