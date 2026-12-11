@@ -847,14 +847,20 @@ chains are ~graph.rs~ (readiness, arbitration, report) and ~admission.rs~
 
 | File                                                    | Responsibility                                                                    |
 |---------------------------------------------------------+------------------------------------------------------------------------------------|
-| ~orchestration/graph.rs~                                 | the CLI invocation and its error taxonomy, the leaf model, the startable rule, the pattern language and its intersection, the claims, the conflict shape, and the ~graph.list~ report |
-| ~orchestration/admission.rs~                             | the probe and the sample (local and remote), the constants, the window and the slot rule, the facts gather, the plan and its reasons, the pass, and the wake state machine |
+| ~orchestration/graph.rs~                                 | the CLI invocation and its error taxonomy, the leaf model, the startable rule, the claims, the conflict shape, and the ~graph.list~ report |
+| ~orchestration/graph/pattern.rs~                         | the pattern language: parsing a declaration, deciding whether two intersect, and matching one against a spelled path |
+| ~orchestration/admission.rs~                             | the constants, the window and the slot rule, the facts gather, the plan and its reasons, the pass, and the wake state machine |
+| ~orchestration/admission/sample.rs~                      | the probe and the sample (local and remote), the parser, the age limit, and the platform refusals |
 | ~orchestration/mod.rs~                                   | two module declarations and one accessor for the startup flag (child 1's file, three lines) |
+| ~orchestration/admission/sample.rs~, ~orchestration/graph/pattern.rs~ | the probe and the pattern language, split out of the two files above |
 | ~crates/herdr-core/src/runtime/tests.rs~                  | one appended test for the startup ordering (base row 15)                            |
 
-Both new files keep their tests in a ~#[cfg(test)] mod tests~ block inside
-themselves, as child 2's rule requires; neither adds a case to child 1's
-~orchestration/tests.rs~.
+Each file keeps its tests in a ~#[cfg(test)] mod tests~ block inside itself, as
+child 2's rule requires; none adds a case to child 1's ~orchestration/tests.rs~.
+The two submodules exist for the repository's size rule: ~admission.rs~ and
+~graph.rs~ each crossed 48 KB with their tests inline, and the seam is real
+(the probe and the pattern language are independent of the decisions that use
+them).
 
 * Parallel work and file ownership
 
