@@ -8,7 +8,7 @@
 :ID: 518306fa-0553-4deb-998e-af1bf3518a36
 :END:
 Persisted Run record, transition table, parking, fail-closed exit handling, lifecycle policy, reclaim gate, daemon hooks, and the run-side reconcile. The Run record is the only run-to-terminal binding; Terminal gains no field.
-** DOING Run record, table, runs file and writer wiring
+** DONE Run record, table, runs file and writer wiring
 :PROPERTIES:
 :ID: 82d75a14-c38d-4785-abce-cfed9b18717a
 :FILES: crates/herdr-core/src/orchestration/run.rs,crates/herdr-core/src/orchestration/run/transition.rs,crates/herdr-core/src/orchestration/run/provision.rs,crates/herdr-core/src/orchestration/run/parking.rs,crates/herdr-core/src/orchestration/run/verdict.rs,crates/herdr-core/src/orchestration/run/policy.rs,crates/herdr-core/src/orchestration/run/gate.rs,crates/herdr-core/src/orchestration/run/hooks.rs,crates/herdr-core/src/orchestration/run/recover.rs,crates/herdr-core/src/orchestration/mod.rs
@@ -31,7 +31,14 @@ Landed in f70a3a6. orchestration/run.rs defines the master's field list exactly 
 :RECORDED_AT: 2026-12-11T22:00:50.613Z
 :END:
 Delivered and verified in f70a3a6; held in DOING until the coordinator reviews this pass
-** DOING Transition table and chain guard
+**** [PASS] 2026-12-11T22:16:12.913Z Re-verified at 44c2794
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 4ddcb5eda4f39c11549e6291b9808ee598ec106bef607a28c3d354bd18e40878
+:RECORDED_AT: 2026-12-11T22:16:12.913Z
+:END:
+Re-verified after the coordinator accepted leaves 1 and 2. cargo test --locked --lib orchestration 81 passed at 44c2794 (leaf 3), with run::tests::{restart_reloads_state, terminal_record_gains_no_field, history_is_bounded_to_32_edges, one_terminal_one_run, an_unreadable_file_is_remembered_and_blocks_writes} among them.
+** DONE Transition table and chain guard
 :PROPERTIES:
 :ID: ef2789bd-9e78-4f64-8acf-c308890a71fa
 :DEPENDS_ON: 82d75a14-c38d-4785-abce-cfed9b18717a
@@ -48,7 +55,7 @@ Tests run::tests::chain_is_monotone (I3), run::tests::a_skip_is_rejected (I4), a
 :RECORDED_AT: 2026-12-11T22:00:45.797Z
 :END:
 Landed in 85c925c. orchestration/run/transition.rs holds the master's table as one decision function, step(record: Option<&Run>, event: Event, observed: &Observed) -> Result<EdgeDraft, RpcError>, which performs no IO, writes nothing, and asserts the state lock in debug builds. It answers an EdgeDraft (the destination state plus the skip flag) or one of two typed refusals: KIND_ILLEGAL names the state and the only legal next events computed from the same table, and KIND_PRECONDITION names the precondition that was not observed, so a caller can tell an illegal edge from an edge whose facts are not in yet. The chain guard refuses every backward step and every edge out of Terminated, and allows a backward edge only from a parking state to its recorded parked_from. The single permitted skip is NeedsHuman to Terminated by an abort decision, which carries no reason-free path, requires a stated basis, and sets the skip flag on the history edge. Parking from a parked record preserves the original parked_from, refuses a second Blocked, and refuses any park out of NeedsHuman. Table::put refuses a second non-terminal run on one live terminal binding. Every row of the master table is reachable in one test (fourteen rows) and every illegal edge leaves the stored record byte-identical. Proven by run::transition::tests::{every_transition_table_row, chain_is_monotone (I3), a_skip_is_rejected (I4), an_abort_skip_is_recorded_as_a_skip, unmet_preconditions_and_decide_refusals_name_their_cause, reported_state_reloads_after_a_restart (I14 at the transition level)} and run::tests::one_terminal_one_run (I5). Verification at 85c925c: cargo test --locked --lib orchestration 70 passed, full lib 355 passed and 1 ignored, cargo clippy --locked -p herdr-core --lib -- -D warnings clean, cargo fmt --check clean.
-** TODO Provisioning order and observed program start
+** DOING Provisioning order and observed program start
 :PROPERTIES:
 :ID: 7b1e3e89-b676-407b-b394-59d9e980dff8
 :DEPENDS_ON: ef2789bd-9e78-4f64-8acf-c308890a71fa
@@ -57,7 +64,15 @@ Landed in 85c925c. orchestration/run/transition.rs holds the master's table as o
 Express the ordered provision edge and the execute precondition. Provisioned requires workspace creation success through the shipped workspace::create_workspace signature, a live run terminal with a pid whose capability went into its spawn environment, and a lease acquired through leases::Store::apply so the token never reaches a record. Executing requires the observed program_started_ms together with a pid, and never a state equality alone. An unmet precondition parks in Blocked naming it.
 *** Acceptance Criteria
 The provision edge is admissible only in the order workspace then terminal then lease, with a test that a lease refusal parks the run in Blocked naming the lease precondition and starts no execution; a terminal without pid or without program_started_ms never reaches Executing, including one whose program was lost.
-** TODO Fail-closed parking on an unknown exit fact
+*** Evidence
+**** [PASS] 2026-12-11T22:16:18.842Z Ordered provision edge and execute precondition landed
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 49d37581ec23bb3648feb5333ca722ae8accf69ab3880f5ecc18b830647b3b0b
+:RECORDED_AT: 2026-12-11T22:16:18.842Z
+:END:
+Landed in 4fb7260. run/provision.rs provisions in the only order the shipped functions admit: workspace creation through workspace::create_workspace first, so the worktree directory and workspace record exist before anything binds to them; the terminal's liveness read from its record; then lease acquisition through leases::Store::apply, returning the minted 32-byte token to the dispatch path while only its digest is stored. The run's workspace_id, terminal, and lease_id are written, then the provision edge is decided by the leaf 2 table. A refusal at any stage parks the run in Blocked naming that stage and propagates the parking failure rather than swallowing it; a lease refusal leaves the workspace in place, writes no second lease, binds no lease to the run, and leaves the started terminal live with its pid, so its exit fact stays observable. Order is proven by observable effects, not a call log: provision::tests::provision_runs_workspace_then_terminal_then_lease asserts the worktree file exists at the recorded path, the lease record binds the terminal address and pid, and the token never reaches a record. a_lease_refusal_parks_blocked_and_leaves_the_terminal_alive pre-acquires the workspace lease for another terminal and asserts the park, the single standing lease, and the live terminal. Execute reads program_started_ms plus pid and never a state comparison: execute_needs_the_observed_program_start proves the ordinary started terminal reaches Executing, the kept-but-lost terminal (live, pid cleared, program_started_ms cleared by schedule_restart, program_lost true) parks Blocked from Provisioned and never reaches Executing, and a fresh terminal with no pid parks likewise.
+** DOING Fail-closed parking on an unknown exit fact
 :PROPERTIES:
 :ID: e2258b87-b796-47c3-8416-383681baf0b1
 :DEPENDS_ON: ef2789bd-9e78-4f64-8acf-c308890a71fa
@@ -66,7 +81,15 @@ The provision edge is admissible only in the order workspace then terminal then 
 Read the run's terminal record for the three observable causes: reason holder_lost or stopped_by_restart with no exit_code and no signal, an address absent from the registry with nothing to adopt, and a machine line whose state is not connected. Park in NeedsHuman naming the cause, the terminal or machine, and the fields read; keep the lease and drop the run from the reclaim set; never write an exit code, signal, or finished state; treat Terminal::program_lost as neither live nor exited.
 *** Acceptance Criteria
 Tests run::tests::holder_lost_parks_and_blocks_reclaim (I2) pass, with one case per cause; each park names its reason and the fields it read; a parked run's lease is neither released nor pruned and no closeout starts; no terminal record is written by the park path.
-** TODO Exit fact, acceptance and per-attempt report disposition
+*** Evidence
+**** [PASS] 2026-12-11T22:16:28.649Z Fail-closed parking on the three causes landed
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 93f0a46a1de468ee5ad0f2fe5c81075041aece4dfdf8ac06befcac9f80698b76
+:RECORDED_AT: 2026-12-11T22:16:28.649Z
+:END:
+Landed in d5c8a32. run/parking.rs reads the parking cause from the terminal record and the machine line, never writes to either, and parks through the leaf 2 table so the run enters NeedsHuman with parked_from set and a park_reason carrying kind, detail, and the release condition. One test per cause names the fields it read: holder_lost_parks_and_blocks_reclaim (reason holder_lost with no exit_code and no signal on a kept record that is live with its program lost), stopped_by_restart_parks (reason stopped_by_restart with neither), absent_terminal_parks (the record names t7 and the registry has nothing under it), and disconnected_line_parks_even_over_a_complete_mirror (a finished mirror record whose machine line is down; the stale exit code is not copied into last_exit). The diagnostic carries its cause as the first token, holder_lost:, stopped_by_restart:, terminal_absent:, or machine_line_down:, so parked_for_unknown_exit reads the cause from the record without adding a field to the park_reason or to Terminal. A parked run keeps its lease: the lease table is compared byte for byte before and after the park. It contributes nothing to reclaim, proven harder than the chain guard alone: the park test loops every automatic event (delegate, provision, execute, settle, verify, reap, terminate, park) plus resume over a fully observed Observed and asserts each is refused as illegal while the record stays NeedsHuman; only a decide may release it. a_proven_exit_needs_no_park proves a terminal carrying an exit code or signal is never a parking cause.
+** DOING Exit fact, acceptance and per-attempt report disposition
 :PROPERTIES:
 :ID: ed7304e1-5972-468a-83ba-d0fdc705fc2e
 :DEPENDS_ON: ef2789bd-9e78-4f64-8acf-c308890a71fa
@@ -75,6 +98,14 @@ Tests run::tests::holder_lost_parks_and_blocks_reclaim (I2) pass, with one case 
 Establish the exit fact only from the terminal record fields state, pid, exit_code, signal, and reason, or from a recorded decide basis, and record it as last_exit. Record the attempt's acceptance results, hold the per-attempt report disposition (preserved, or absent-confirmed with reason reference and confirmation basis), and answer verification as the pair of the confirmed exit fact and passed acceptance. Capture of the report body is child 4's, in orchestration/report.rs.
 *** Acceptance Criteria
 Tests run::tests::driver_success_is_not_exit_proof (I21) and run::tests::exit_zero_is_not_acceptance (I26) pass; a zero exit with a failing acceptance command is not verified and the command with its code is reported; passing acceptance with no confirmed exit is not verified; a disposition for a superseded attempt, or one missing its confirmation basis, counts as unknown.
+*** Evidence
+**** [PASS] 2026-12-11T22:16:35.997Z Exit fact, acceptance, and per-attempt report disposition landed
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: d732e421cb698ef185a7df8d3cf1fc50fb0cee36007c0f3d0cbee72143661e09
+:RECORDED_AT: 2026-12-11T22:16:35.997Z
+:END:
+Landed in 8ef631b. run/verdict.rs defines TerminalObservation, the only view a run decision takes of a terminal record: state is live with a pid and no loss, program_lost, program_started, exit_code, signal, reason, and exit_proven (not live with a code or a signal). The exit fact is recorded only from those fields, or from exit_from_decision with a non-empty basis and a code or signal; no driver result, status word, turn, or prose enters either path. I21 is proven by driver_success_is_not_exit_proof: a running terminal yields no exit fact, last_exit stays empty, the run does not settle, and a decision without a basis is refused. Acceptance is separate and a set, not a boolean: acceptance_passed requires a non-empty set with every command zero, record_evidence records a commit only on a pass, and verification_blocker names exit_not_proven, the failing command with its exit code, or evidence_not_recorded for an empty set. I26 is proven by exit_zero_is_not_acceptance in both directions: zero exit with a failing command is not verified and names the command and code, and passing acceptance with an unconfirmed exit is not verified. The report disposition is per attempt: record_report refuses any attempt but the record's own, requires a captured body for preserved and both a reason reference and a confirmation basis for absent-confirmed, treats half of the pair as unknown rather than disposed, and changes no run state; a_report_is_disposed_per_attempt_and_changes_no_state proves attempt 1's report does not satisfy attempt 2 and that recording leaves state and evidence untouched. Capture of the trailing output through terminal.read stays child 4's, in orchestration/report.rs.
 ** TODO Lifecycle policy fields and the reclaim gate
 :PROPERTIES:
 :ID: ba67c0f5-d56d-41a4-94ad-0983441466bf
