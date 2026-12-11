@@ -179,3 +179,35 @@ pub fn is_ancestor(cwd: &Path, ancestor: &str, descendant: &str) -> bool {
         .status()
         .is_ok_and(|status| status.success())
 }
+
+/// Whether a checkout is a bare repository (`git rev-parse
+/// --is-bare-repository`). A bare repository has no working tree, so it can
+/// never host a torcho workspace.
+pub fn is_bare(checkout: &Path) -> Result<bool, RpcError> {
+    let text = run_git(checkout, &["rev-parse", "--is-bare-repository"])?;
+    Ok(text.trim() == "true")
+}
+
+/// The main worktree for a common directory: the first entry of
+/// `git --git-dir=<common> worktree list --porcelain`, which git itself
+/// defines as the main worktree. Never reconstructed from the common
+/// directory's parent, which is wrong for bare repositories and submodules.
+pub fn main_worktree(common_dir: &Path) -> Result<PathBuf, RpcError> {
+    let git_dir = format!("--git-dir={}", common_dir.display());
+    let args = ["worktree", "list", "--porcelain"];
+    let output = Command::new("git")
+        .arg(&git_dir)
+        .args(args)
+        .output()
+        .map_err(|e| git_error(common_dir, &args, &format!("cannot run git: {e}")))?;
+    if !output.status.success() {
+        return Err(git_error(common_dir, &args, &String::from_utf8_lossy(&output.stderr)));
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    for line in text.lines() {
+        if let Some(path) = line.strip_prefix("worktree ") {
+            return Ok(PathBuf::from(path));
+        }
+    }
+    Err(git_error(common_dir, &args, "no worktree entry in the output"))
+}

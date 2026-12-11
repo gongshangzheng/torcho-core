@@ -21,6 +21,7 @@ pub const KIND_EXISTS: &str = "workspace_exists";
 pub const KIND_BRANCH_HELD: &str = "branch_held";
 pub const KIND_NOT_FOUND: &str = "workspace_not_found";
 pub const KIND_MISMATCH: &str = "workspace_mismatch";
+pub const KIND_BARE: &str = "bare_repository";
 
 fn err(kind: &'static str, message: String, hint: String) -> RpcError {
     RpcError::new(kind, message, hint)
@@ -89,6 +90,14 @@ impl Table {
     /// Registering a second checkout of the same repository returns the
     /// existing record unchanged.
     pub fn register_repository(&mut self, checkout: &Path, now_ms: u64) -> Result<RepoRecord, RpcError> {
+        if git::is_bare(checkout)? {
+            return Err(err(
+                KIND_BARE,
+                format!("{} is a bare repository; torcho workspaces need a working tree", checkout.display()),
+                "register a working checkout of the repository instead: merging and editing both need files on disk"
+                    .into(),
+            ));
+        }
         let common = git::common_dir(checkout)?;
         if let Some(existing) = self.repo_by_common_dir(&common) {
             return Ok(existing);
@@ -123,10 +132,11 @@ impl Table {
 }
 
 /// The repository's root-slot name: the parent of its `.git` directory, or
-/// the common directory's own last component for a bare layout.
+/// the common directory's own last component.
 ///
-/// Two different repositories can compute the same slot name (a bare
-/// `release.git` and a working tree `release/`). That collision is made
+/// Two different repositories can compute the same slot name (two working
+/// trees both named `release/` in different parent directories). That
+/// collision is made
 /// explicit, never silent: the later registration keeps its record but its
 /// slot name gains a short suffix derived from its repo_id, recorded in the
 /// stored name itself, so every repository keeps a unique slot. A computed
@@ -135,8 +145,6 @@ fn slot_name_for(common: &Path) -> Result<String, RpcError> {
     let name = |path: &Path| path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let base = if common.file_name().is_some_and(|n| n == ".git") {
         name(common.parent().unwrap_or(common))
-    } else if common.extension().is_some_and(|ext| ext == "git") {
-        name(Path::new(common.file_stem().unwrap_or_default()))
     } else {
         name(common)
     };
@@ -709,10 +717,11 @@ pub fn remove_workspace(
         return Err(refusal);
     }
 
-    // Git commands run from the main checkout (the common directory's
-    // parent), never from inside the tree being removed.
-    let main_checkout =
-        Path::new(&record.common_dir).parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from(&record.path));
+    // Git commands run from the main worktree, derived from the common
+    // directory through git itself (first worktree-list entry), never from
+    // inside the tree being removed and never reconstructed from the
+    // common directory's parent.
+    let main_checkout = git::main_worktree(Path::new(&record.common_dir))?;
     let ws_path = Path::new(&record.path);
     git::worktree_remove(&main_checkout, ws_path)?;
     if let Err(e) = git::branch_delete_merged(&main_checkout, &record.branch) {
@@ -975,37 +984,39 @@ mod tests {
         }
     }
 
+    fn working_repo(dir: &Path) -> PathBuf {
+        std::fs::create_dir_all(dir).expect("repo dir");
+        git(dir, &["init", "-b", "main"]);
+        git(dir, &["config", "user.email", "test@example.invalid"]);
+        git(dir, &["config", "user.name", "Test"]);
+        std::fs::write(dir.join("file.txt"), "one\n").expect("seed");
+        git(dir, &["add", "."]);
+        git(dir, &["commit", "-m", "one"]);
+        dir.to_path_buf()
+    }
+
     #[test]
     fn name_collision_gets_a_suffixed_slot_and_distinct_workspaces() {
         let s = scratch();
-        // A working tree named `release` and a bare `release.git` of it: both
-        // compute the slot name `release`.
-        let working = s.0.join("release");
-        std::fs::create_dir_all(&working).expect("working dir");
-        git(&working, &["init", "-b", "main"]);
-        git(&working, &["config", "user.email", "test@example.invalid"]);
-        git(&working, &["config", "user.name", "Test"]);
-        std::fs::write(working.join("file.txt"), "one\n").expect("seed");
-        git(&working, &["add", "."]);
-        git(&working, &["commit", "-m", "one"]);
-        let bare = s.0.join("release.git");
-        let out = Command::new("git").arg("clone").arg("--bare").arg(&working).arg(&bare).output().expect("clone bare");
-        assert!(out.status.success(), "clone --bare failed: {}", String::from_utf8_lossy(&out.stderr));
+        // Two different working trees, both named `release`, in different
+        // parent directories: both compute the slot name `release`.
+        let first_dir = working_repo(&s.0.join("a/release"));
+        let second_dir = working_repo(&s.0.join("b/release"));
 
         let root = s.0.join("root");
         let mut table = Table::default();
-        let first = table.register_repository(&working, 1000).expect("register working");
+        let first = table.register_repository(&first_dir, 1000).expect("register first");
         assert_eq!(first.name, "release");
-        let second = table.register_repository(&bare, 2000).expect("register bare");
+        let second = table.register_repository(&second_dir, 2000).expect("register second");
         assert_ne!(second.repo_id, first.repo_id, "different repositories");
         assert_ne!(second.name, first.name, "the collision is explicit in the stored slot name");
         assert!(second.name.starts_with("release-"), "suffixed slot name: {}", second.name);
         assert_eq!(&second.name["release-".len()..], &second.repo_id[..4], "the suffix derives from the repo_id");
 
-        let one = create_workspace(&mut table, &root, &working, "alpha", "topic/alpha", "main", 3000)
+        let one = create_workspace(&mut table, &root, &first_dir, "alpha", "topic/alpha", "main", 3000)
             .expect("workspace in first")
             .record;
-        let two = create_workspace(&mut table, &root, &bare, "beta", "topic/beta", "main", 3000)
+        let two = create_workspace(&mut table, &root, &second_dir, "beta", "topic/beta", "main", 3000)
             .expect("workspace in second")
             .record;
         assert_ne!(one.path, two.path, "distinct slots, distinct workspaces");
@@ -1013,6 +1024,41 @@ mod tests {
         assert!(Path::new(&two.path).starts_with(root.join(&second.name).join(&second.name)));
         assert!(Path::new(&one.path).join("file.txt").exists());
         assert!(Path::new(&two.path).join("file.txt").exists());
+    }
+
+    #[test]
+    fn bare_repository_registration_is_refused() {
+        let s = scratch();
+        let working = working_repo(&s.0.join("release"));
+        let bare = s.0.join("release.git");
+        let out = Command::new("git").arg("clone").arg("--bare").arg(&working).arg(&bare).output().expect("clone bare");
+        assert!(out.status.success(), "clone --bare failed: {}", String::from_utf8_lossy(&out.stderr));
+
+        let mut table = Table::default();
+        let err = table.register_repository(&bare, 1000).expect_err("bare repositories are refused");
+        assert_eq!(err.kind, KIND_BARE);
+        assert!(err.message.contains("bare"), "names the refusal: {}", err.message);
+        assert!(err.message.contains(bare.to_string_lossy().as_ref() as &str), "names the path: {}", err.message);
+        assert!(table.repos.is_empty(), "nothing was registered");
+    }
+
+    #[test]
+    fn main_worktree_derivation_agrees_for_checkout_and_linked_worktree() {
+        let s = scratch();
+        let (main, _root) = repo(&s.0);
+        let expected = main.canonicalize().expect("main canonical");
+        let from_main = git::main_worktree(&git::common_dir(&main).expect("common")).expect("derive from main");
+        assert_eq!(from_main.canonicalize().expect("derived canonical"), expected);
+
+        let linked = s.0.join("linked");
+        git(&main, &["worktree", "add", "-b", "side", linked.to_str().expect("utf8")]);
+        let from_linked =
+            git::main_worktree(&git::common_dir(&linked).expect("common via linked")).expect("derive via linked");
+        assert_eq!(
+            from_linked.canonicalize().expect("derived canonical"),
+            expected,
+            "a linked worktree resolves to the same main worktree"
+        );
     }
 
     fn preflight_setup(s: &Scratch) -> (Table, PathBuf, WorkspaceRecord) {
