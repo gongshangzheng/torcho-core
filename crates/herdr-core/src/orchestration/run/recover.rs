@@ -19,6 +19,19 @@ pub enum Class {
     Orphaned,
     Unknown,
     Missing,
+    /// The run's machine line has not settled yet, so nothing is judged: the
+    /// record is left byte-identical and classified again when the line settles.
+    Deferred,
+}
+
+/// A machine line as the reconcile may read it: settled one way, the other, or
+/// not yet settled. A line that has never been dialed is not a failed line, and
+/// treating the two alike is what turned every restart into manual work.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Line {
+    Connected,
+    Failed,
+    NotYetKnown,
 }
 
 impl Class {
@@ -28,6 +41,7 @@ impl Class {
             Class::Orphaned => "orphaned",
             Class::Unknown => "unknown",
             Class::Missing => "missing",
+            Class::Deferred => "deferred",
         }
     }
 }
@@ -37,9 +51,9 @@ impl Class {
 pub struct Facts<'a> {
     pub terminals: &'a BTreeMap<u32, Terminal>,
     pub workspaces: &'a workspace::Table,
-    /// Whether each machine's line is connected. A machine with no entry here is
-    /// not connected, which is what parks its runs.
-    pub lines: &'a BTreeMap<String, bool>,
+    /// Each machine line's settled state. A machine with no entry here has not
+    /// been dialed yet, so its runs are deferred rather than parked.
+    pub lines: &'a BTreeMap<String, Line>,
     pub now_ms: u64,
 }
 
@@ -72,8 +86,21 @@ fn workspace_kept(facts: &Facts<'_>, record: &Run) -> bool {
         .is_some_and(|w| std::path::Path::new(&w.path).exists())
 }
 
-fn line_down(facts: &Facts<'_>, record: &Run) -> bool {
-    record.machine.as_ref().is_some_and(|machine| facts.lines.get(machine).copied() != Some(true))
+/// The line a record depends on: a local run depends on no line, so it reads as
+/// connected, and a machine with no entry has not settled yet.
+pub fn line_of(facts: &Facts<'_>, record: &Run) -> Line {
+    match record.machine.as_ref() {
+        None => Line::Connected,
+        Some(machine) => facts.lines.get(machine).copied().unwrap_or(Line::NotYetKnown),
+    }
+}
+
+fn line_connected(facts: &Facts<'_>, record: &Run) -> Option<bool> {
+    match line_of(facts, record) {
+        Line::Connected => Some(true),
+        Line::Failed => Some(false),
+        Line::NotYetKnown => None,
+    }
 }
 
 /// The lease instance this run holds, when the table still carries it.
@@ -100,8 +127,25 @@ pub fn classify(record: &Run, facts: &Facts<'_>, leases: &crate::orchestration::
             (Class::Missing, format!("run {} names no terminal and its worktree is gone", record.run_id))
         };
     };
-    if line_down(facts, record) {
-        return (Class::Unknown, format!("machine line for {address} is not connected"));
+    let line = line_of(facts, record);
+    if line == Line::NotYetKnown {
+        return (
+            Class::Deferred,
+            format!(
+                "run {} waits on machine {} whose line is not yet known",
+                record.run_id,
+                record.machine.as_deref().unwrap_or_default()
+            ),
+        );
+    }
+    if line == Line::Failed {
+        return (
+            Class::Unknown,
+            format!(
+                "machine {} line failed, so the mirror for {address} cannot be refreshed",
+                record.machine.as_deref().unwrap_or_default()
+            ),
+        );
     }
     let Some(terminal) = terminal_for(facts, Some(address)) else {
         return if workspace_kept(facts, record) {
@@ -128,9 +172,7 @@ pub fn classify(record: &Run, facts: &Facts<'_>, leases: &crate::orchestration::
             format!("terminal {address} exited with an observed fact; the run keeps its chain state"),
         );
     }
-    if park_cause(record, Some(terminal), facts.lines.get(record.machine.as_deref().unwrap_or_default()).copied())
-        .is_some()
-    {
+    if park_cause(record, Some(terminal), line_connected(facts, record)).is_some() {
         return (Class::Unknown, format!("terminal {address} has no observable exit fact"));
     }
     let lease_matches = lease_of(leases, record).is_none_or(|lease| lease.terminal == address);
@@ -156,11 +198,8 @@ fn park_orphaned(runs: &mut Table, record: &Run, detail: &str, now_ms: u64) -> R
 
 fn park_unknown(runs: &mut Table, record: &Run, facts: &Facts<'_>, detail: &str) -> Result<Run, RpcError> {
     let terminal = terminal_for(facts, record.terminal.as_deref());
-    let cause = terminal
-        .and_then(|t| {
-            park_cause(record, Some(t), facts.lines.get(record.machine.as_deref().unwrap_or_default()).copied())
-        })
-        .unwrap_or(ParkCause::Other);
+    let cause =
+        terminal.and_then(|t| park_cause(record, Some(t), line_connected(facts, record))).unwrap_or(ParkCause::Other);
     let observed = Observed {
         park_kind: Some(ParkKind::NeedsHuman),
         park_cause: Some(cause),
@@ -262,11 +301,45 @@ pub fn reconcile(
     facts: &Facts<'_>,
     store: &Store,
 ) -> Result<Report, RpcError> {
+    reconcile_where(runs, leases, facts, store, None)
+}
+
+/// Re-classify the runs on one machine, called when its line settles. The same
+/// body as the layer-wide pass, filtered to the records that were waiting.
+pub fn reconcile_machine(
+    runs: &mut Table,
+    leases: &mut crate::orchestration::leases::Table,
+    facts: &Facts<'_>,
+    store: &Store,
+    machine: &str,
+) -> Result<Report, RpcError> {
+    reconcile_where(runs, leases, facts, store, Some(machine))
+}
+
+fn reconcile_where(
+    runs: &mut Table,
+    leases: &mut crate::orchestration::leases::Table,
+    facts: &Facts<'_>,
+    store: &Store,
+    only_machine: Option<&str>,
+) -> Result<Report, RpcError> {
     let mut report = Report::default();
     for record in runs.runs.values().cloned().collect::<Vec<_>>() {
+        if let Some(machine) = only_machine
+            && record.machine.as_deref() != Some(machine)
+        {
+            continue;
+        }
         let (class, detail) = classify(&record, facts, leases);
         let (action, changed) = match class {
             Class::Intact => ("rebind and keep the chain state".to_string(), false),
+            Class::Deferred => (
+                format!(
+                    "left untouched: {} line is not yet known, and the pass re-runs when it settles",
+                    record.machine.as_deref().unwrap_or_default()
+                ),
+                false,
+            ),
             Class::Orphaned => {
                 let already_parked = record.state == State::Blocked
                     && record.park_reason.as_ref().is_some_and(|park| park.cause == ParkCause::OrphanedObserved);
@@ -457,6 +530,79 @@ mod tests {
         assert!(!second.changed, "the second pass changes nothing");
         assert!(second.verdicts.iter().all(|v| !v.changed), "{second:?}");
         assert_eq!(serde_json::to_vec(&runs.snapshot()).expect("serializes"), before, "records are byte-identical");
+        std::fs::remove_dir_all(dir).expect("clean up");
+    }
+
+    fn remote_run(address: &str) -> Run {
+        let mut record = sample_record(State::Executing);
+        record.machine = Some("rohan".into());
+        record.terminal = Some(address.into());
+        record
+    }
+
+    #[test]
+    fn a_line_settles_before_its_runs_are_judged() {
+        let dir = scratch();
+        let worktree = dir.join("worktree");
+        std::fs::create_dir_all(&worktree).expect("worktree");
+        let store = Store::new(&dir);
+        let workspaces = workspaces_at(&worktree);
+        let mut reg = Registry::default();
+        let live = live_terminal(&mut reg);
+        let address = reg.terminals[&live].address.clone();
+        let terminals = reg.terminals.clone();
+
+        let cases = [
+            (Line::Connected, Class::Intact, false),
+            (Line::Failed, Class::Unknown, true),
+            (Line::NotYetKnown, Class::Deferred, false),
+        ];
+        for (state, expected, parked) in cases {
+            let mut runs = Table::default();
+            let record = remote_run(&address);
+            runs.put(record.clone()).expect("record");
+            let mut leases = crate::orchestration::leases::Table::default();
+            let mut lines = BTreeMap::new();
+            lines.insert("rohan".to_string(), state);
+            let facts = Facts { terminals: &terminals, workspaces: &workspaces, lines: &lines, now_ms: 4000 };
+            let report = with_lock(|| reconcile(&mut runs, &mut leases, &facts, &store)).expect("reconcile runs");
+            assert_eq!(count(&report, expected), 1, "{state:?} classifies as {expected:?}");
+            let after = runs.get(&record.run_id, 1).expect("record").clone();
+            if parked {
+                assert_eq!(after.state, State::NeedsHuman, "a failed line parks the run");
+                let park = after.park_reason.as_ref().expect("named");
+                assert_eq!(park.cause, ParkCause::LineDisconnected);
+                assert!(park.detail.contains("rohan"), "the diagnostic names the machine: {}", park.detail);
+            } else if expected == Class::Deferred {
+                assert_eq!(after, record, "a line that has not settled leaves the record untouched");
+                assert!(!report.changed, "nothing is written for a deferred run");
+                assert!(
+                    report.verdicts[0].action.contains("not yet known"),
+                    "the verdict says why it waits: {}",
+                    report.verdicts[0].action
+                );
+            } else {
+                assert_eq!(after.state, State::Executing, "an intact run keeps its chain state");
+            }
+        }
+
+        let mut runs = Table::default();
+        let record = remote_run(&address);
+        runs.put(record.clone()).expect("record");
+        let mut leases = crate::orchestration::leases::Table::default();
+        let unknown = BTreeMap::new();
+        let waiting = Facts { terminals: &terminals, workspaces: &workspaces, lines: &unknown, now_ms: 4000 };
+        let first = with_lock(|| reconcile(&mut runs, &mut leases, &waiting, &store)).expect("boot pass");
+        assert_eq!(count(&first, Class::Deferred), 1, "a machine with no line at all has not settled either");
+        assert_eq!(runs.get(&record.run_id, 1).expect("record"), &record);
+
+        let mut lines = BTreeMap::new();
+        lines.insert("rohan".to_string(), Line::Connected);
+        let facts = Facts { terminals: &terminals, workspaces: &workspaces, lines: &lines, now_ms: 5000 };
+        let settled = with_lock(|| reconcile_machine(&mut runs, &mut leases, &facts, &store, "rohan"))
+            .expect("line settle re-runs the pass");
+        assert_eq!(count(&settled, Class::Intact), 1, "the run is classified once the line connects");
+        assert_eq!(runs.get(&record.run_id, 1).expect("record").state, State::Executing);
         std::fs::remove_dir_all(dir).expect("clean up");
     }
 

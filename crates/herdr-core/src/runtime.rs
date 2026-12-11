@@ -43,8 +43,6 @@ pub struct Core {
     pub(crate) sweeps: Arc<std::sync::atomic::AtomicUsize>,
     /// Holder startup and goodbye cannot cross, or a stop could leave a new holder behind.
     holder_start: Mutex<()>,
-    /// The run reconcile runs once per boot; a second call in the same boot does nothing.
-    startup: Mutex<crate::orchestration::run::hooks::Startup>,
     /// The registry changed in a way a crash may lose: `save_soon` writes it shortly.
     dirty: std::sync::atomic::AtomicBool,
     save_due: Notify,
@@ -226,6 +224,25 @@ const RELINK_GAP: Duration = Duration::from_secs(5);
 /// How long a reconnect waits for the holder's welcome.
 const RELINK_WAIT: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 5000 });
 
+/// Each machine line's settled state, keyed by machine id, as the run reconcile
+/// reads it. A line nobody has dialed yet has not settled, which is not the same
+/// as failing, and only a settled failure may park a run.
+fn line_states(st: &State) -> std::collections::BTreeMap<String, crate::orchestration::run::recover::Line> {
+    use crate::orchestration::run::recover::Line;
+    use crate::remote::LineState;
+    st.machines
+        .iter()
+        .map(|machine| {
+            let settled = match st.lines.get(&machine.id) {
+                Some(LineState::Connected(_)) => Line::Connected,
+                Some(LineState::Connecting) | None => Line::NotYetKnown,
+                Some(_) => Line::Failed,
+            };
+            (machine.id.clone(), settled)
+        })
+        .collect()
+}
+
 pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
@@ -277,13 +294,12 @@ impl Core {
             jobs_rx: Mutex::new(Some(jobs_rx)),
             sweeps: Default::default(),
             holder_start: Default::default(),
-            startup: Mutex::new(Default::default()),
             dirty: Default::default(),
             save_due: Notify::new(),
             image_due: Notify::new(),
         });
         core.attach_all()?;
-        core.reconcile_runs_at_startup();
+        core.reconcile_runs(&mut core.lock(), None);
         Ok(core)
     }
 
@@ -303,32 +319,35 @@ impl Core {
         }
     }
 
-    /// Reconcile every loaded run once, after adoption and before the core serves
-    /// anything. A restart builds a new guard and runs the same idempotent pass.
-    fn reconcile_runs_at_startup(&self) {
-        let mut st = self.lock();
-        let state: &mut State = &mut st;
-        let terminals = state.reg.terminals.clone();
-        let lines = std::collections::BTreeMap::new();
-        let facts = crate::orchestration::run::recover::Facts {
-            terminals: &terminals,
-            workspaces: &state.orchestration.workspaces,
-            lines: &lines,
-            now_ms: now_ms(),
-        };
+    /// Reconcile the runs the daemon just learned something about: the whole
+    /// layer once at startup, or one machine's runs when its line settles. The
+    /// once-per-boot guard lives in the orchestration tables.
+    pub(crate) fn reconcile_runs(&self, st: &mut State, machine: Option<&str>) {
+        let terminals = st.reg.terminals.clone();
+        let lines = line_states(st);
         let store = crate::orchestration::leases::Store::new(&self.paths.state.join(crate::orchestration::DIR));
-        let mut startup = self.startup.lock().unwrap_or_else(|p| p.into_inner());
-        match startup.reconcile_once(&mut state.orchestration.runs, &mut state.orchestration.leases, &facts, &store) {
-            Ok(Some(report)) if report.changed => {
-                let _ = writeln!(io::stderr(), "core: reconciled {} run records at startup", report.verdicts.len());
+        let now = now_ms();
+        let reconciled = match machine {
+            None => st
+                .orchestration
+                .reconcile_runs_once(&terminals, &lines, &store, now)
+                .map(|report| report.map(|r| r.verdicts.len())),
+            Some(machine) => st
+                .orchestration
+                .reconcile_runs_on(machine, &terminals, &lines, &store, now)
+                .map(|report| Some(report.verdicts.len())),
+        };
+        match reconciled {
+            Ok(Some(count)) => {
+                let where_ = machine.unwrap_or("startup");
+                let _ = writeln!(io::stderr(), "core: reconciled {count} run records ({where_})");
             }
-            Ok(_) => {}
+            Ok(None) => {}
             Err(e) => {
                 let _ = writeln!(io::stderr(), "core: cannot reconcile run records: {}", e.message);
             }
         }
-        drop(startup);
-        state.orchestration.save_dirty();
+        st.orchestration.save_dirty();
     }
 
     /// Settings from config.toml, read fresh (a broken file means defaults here;

@@ -390,6 +390,7 @@ async fn supervise(core: Arc<Core>, mut id: String) {
             st.lines.insert(id.clone(), state);
             if !unchanged {
                 core.changed.notify_waiters();
+                core.reconcile_runs(st, Some(&id));
             }
         };
         let hello = json!({"framed": true, "core": core.info, "calls_you": m.name, "features": crate::api::FEATURES});
@@ -501,6 +502,7 @@ async fn hold(core: &Arc<Core>, m: &Machine, mut d: crate::machines::Dialed) {
         for message in st.machine_outbox.remove(&m.id).unwrap_or_default() {
             line.message(&message);
         }
+        core.reconcile_runs(&mut st, Some(&m.id));
     }
     core.changed.notify_waiters();
     tokio::spawn(reattach(core.clone(), m.clone(), line.clone()));

@@ -1,11 +1,11 @@
 //! The three daemon hooks: the finish hook where a terminal's end is observed,
 //! the parent-death cascade (which stays upstream's `notes::Job::Orphaned` and
-//! `die_with_parent`, so this module only sets the spawn flag), and the startup
-//! reconcile that runs once before admission resumes.
+//! `die_with_parent`, so this module only sets the spawn flag). The startup
+//! reconcile's once-per-boot guard lives in `orchestration::Tables`, beside the
+//! records it covers.
 
 use crate::orchestration::leases::{self, TerminalFacts, TerminalState};
 use crate::orchestration::run::parking;
-use crate::orchestration::run::recover::{self, Facts, Report};
 use crate::orchestration::run::transition::{self, Observed};
 use crate::orchestration::run::verdict::{self, TerminalObservation};
 use crate::orchestration::run::{Event, Panel, ParkCause, Run, State, Survival, Table};
@@ -83,35 +83,6 @@ pub fn observe_finish(
     parking::park_run(runs, &record.run_id, record.attempt, Some(terminal), None, now_ms)?;
     let cause = parking::park_cause(&record, Some(terminal), None).unwrap_or(ParkCause::Other);
     Ok(Finish::Parked(cause))
-}
-
-/// The startup reconcile, run exactly once before admission resumes. The guard
-/// is the whole point: a second call must not reclassify, because a run parked
-/// by the first pass would be re-read as a fresh observation.
-#[derive(Default)]
-pub struct Startup {
-    reconciled: bool,
-}
-
-impl Startup {
-    pub fn admission_open(&self) -> bool {
-        self.reconciled
-    }
-
-    pub fn reconcile_once(
-        &mut self,
-        runs: &mut Table,
-        leases: &mut leases::Table,
-        facts: &Facts<'_>,
-        store: &leases::Store,
-    ) -> Result<Option<Report>, RpcError> {
-        if self.reconciled {
-            return Ok(None);
-        }
-        let report = recover::reconcile(runs, leases, facts, store)?;
-        self.reconciled = true;
-        Ok(Some(report))
-    }
 }
 
 #[cfg(test)]
@@ -242,30 +213,5 @@ mod tests {
         assert!(!flags.die_with_parent, "an independent run outlives its parent");
         assert!(!flags.outside_panel);
         assert_eq!(Panel::default(), Panel::NoPanel, "delegate offers no panelled default");
-    }
-
-    #[test]
-    fn startup_reconcile_runs_once_before_admission() {
-        let dir = scratch();
-        let store = leases::Store::new(&dir);
-        let mut runs = Table::default();
-        let mut leases = leases::Table::default();
-        let terminals = std::collections::BTreeMap::new();
-        let workspaces = crate::orchestration::workspace::Table::default();
-        let lines = std::collections::BTreeMap::new();
-        let facts = Facts { terminals: &terminals, workspaces: &workspaces, lines: &lines, now_ms: 4000 };
-        let mut startup = Startup::default();
-        assert!(!startup.admission_open(), "admission waits for the reconcile");
-        let first = startup.reconcile_once(&mut runs, &mut leases, &facts, &store).expect("reconcile runs");
-        assert!(first.is_some());
-        assert!(startup.admission_open(), "admission resumes after one pass");
-        let before = serde_json::to_vec(&runs.snapshot()).expect("serializes");
-        assert_eq!(
-            with_lock(|| startup.reconcile_once(&mut runs, &mut leases, &facts, &store)).expect("second call"),
-            None,
-            "the reconcile does not run twice"
-        );
-        assert_eq!(serde_json::to_vec(&runs.snapshot()).expect("serializes"), before);
-        std::fs::remove_dir_all(dir).expect("clean up");
     }
 }

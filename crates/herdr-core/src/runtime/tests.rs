@@ -1011,19 +1011,24 @@ fn startup_reconciles_loaded_runs_once() {
         holder_socket: root.join("run/core.holder.sock"),
     };
     paths.create_dirs().unwrap();
-    let loaded = {
+    let (loaded, remote) = {
         let mut table = Table::default();
         let mut run = sample_record(State::Executing);
         run.terminal = Some("t999".into());
         run.workspace_id = None;
         table.put(run.clone()).expect("record");
+        let mut far = sample_record(State::Executing);
+        far.run_id = "0123456789abcdef01234570".into();
+        far.terminal = Some("rohan/t4".into());
+        far.machine = Some("rohan-host".into());
+        table.put(far.clone()).expect("remote record");
         std::fs::create_dir_all(paths.state.join(crate::orchestration::DIR)).unwrap();
         std::fs::write(
             paths.state.join(crate::orchestration::DIR).join(crate::orchestration::run::FILE),
             serde_json::to_vec(&table.snapshot()).unwrap(),
         )
         .unwrap();
-        run
+        (run, far)
     };
     let core = Core::start(paths, CoreInfo { id: "test".into(), name: "test".into() }).unwrap();
     let reconciled = {
@@ -1036,11 +1041,19 @@ fn startup_reconciles_loaded_runs_once() {
         "Core::start classified the loaded run, so the reconcile ran before the core served anything"
     );
     assert_eq!(reconciled.state, State::Executing, "recovery marks and names; it never verifies");
+    let waiting = {
+        let st = core.lock();
+        st.orchestration.runs.get(&remote.run_id, 1).expect("the remote record loaded").clone()
+    };
+    assert_eq!(
+        waiting, remote,
+        "a run on a machine whose line has not been dialed yet is left untouched at startup, not parked"
+    );
     let before = {
         let st = core.lock();
         serde_json::to_vec(&st.orchestration.runs.snapshot()).expect("serializes")
     };
-    core.reconcile_runs_at_startup();
+    core.reconcile_runs(&mut core.lock(), None);
     let after = {
         let st = core.lock();
         serde_json::to_vec(&st.orchestration.runs.snapshot()).expect("serializes")

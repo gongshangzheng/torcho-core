@@ -536,3 +536,28 @@ fn lease_table_load_blocks_on_an_unreadable_file() {
     assert_eq!(Table::load(&dir.join("missing.json")).unreadable, None, "a missing file is an empty table");
     std::fs::remove_dir_all(dir).expect("clean up");
 }
+
+/// The once-per-boot guard lives with the records it covers, not beside the
+/// state lock: a second call reports nothing and writes nothing.
+#[test]
+fn the_startup_reconcile_runs_once_per_boot() {
+    use crate::orchestration::run::{State, sample_record};
+    let dir = std::env::temp_dir().join(format!("hc-startup-guard-{}", crate::platform::random_hex()));
+    std::fs::create_dir_all(&dir).expect("scratch");
+    let store = Store::new(&dir);
+    let mut tables = crate::orchestration::Tables::load(&dir).expect("tables load");
+    let mut run = sample_record(State::Executing);
+    run.terminal = Some("t404".into());
+    run.workspace_id = None;
+    tables.runs.put(run.clone()).expect("record");
+    let terminals = BTreeMap::new();
+    let lines = BTreeMap::new();
+    let first = with_lock(|| tables.reconcile_runs_once(&terminals, &lines, &store, 4000)).expect("first pass");
+    let first = first.expect("the first call reconciles");
+    assert!(first.changed, "the loaded run is classified");
+    let before = serde_json::to_vec(&tables.runs.snapshot()).expect("serializes");
+    let second = with_lock(|| tables.reconcile_runs_once(&terminals, &lines, &store, 5000)).expect("second call");
+    assert_eq!(second, None, "a second call in the same boot does nothing");
+    assert_eq!(serde_json::to_vec(&tables.runs.snapshot()).expect("serializes"), before);
+    std::fs::remove_dir_all(dir).expect("clean up");
+}

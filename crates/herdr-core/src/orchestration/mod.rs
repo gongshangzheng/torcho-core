@@ -28,6 +28,10 @@ pub struct Tables {
     pub workspaces: workspace::Table,
     pub leases: leases::Table,
     pub runs: run::Table,
+    /// The startup reconcile runs once per boot. The guard lives here, beside the
+    /// records it covers and under the state lock, so no second mutex exists next
+    /// to `Core::state`.
+    reconciled: bool,
     files: Option<Files>,
 }
 
@@ -41,7 +45,13 @@ impl Default for Tables {
     /// Empty tables with no writers: only a `State` built outside `Core::start`
     /// gets this, and such a table can never persist.
     fn default() -> Tables {
-        Tables { workspaces: Default::default(), leases: Default::default(), runs: Default::default(), files: None }
+        Tables {
+            workspaces: Default::default(),
+            leases: Default::default(),
+            runs: Default::default(),
+            reconciled: false,
+            files: None,
+        }
     }
 }
 
@@ -58,6 +68,7 @@ impl Tables {
             workspaces: workspace::Table::load(&dir.join(workspace::FILE))?,
             leases: leases::Table::load(&dir.join(leases::FILE)),
             runs: run::Table::load(&dir.join(run::FILE)),
+            reconciled: false,
             files: Some(files),
         })
     }
@@ -83,6 +94,38 @@ impl Tables {
                 Err(e) => eprintln!("core: cannot save runs: {e}"),
             }
         }
+    }
+
+    /// Classify every loaded run once per boot, before admission resumes. A
+    /// second call in the same boot reports nothing and changes nothing.
+    pub fn reconcile_runs_once(
+        &mut self,
+        terminals: &std::collections::BTreeMap<u32, crate::terminals::Terminal>,
+        lines: &std::collections::BTreeMap<String, run::recover::Line>,
+        store: &leases::Store,
+        now_ms: u64,
+    ) -> Result<Option<run::recover::Report>, crate::rpc::RpcError> {
+        if self.reconciled {
+            return Ok(None);
+        }
+        let facts = run::recover::Facts { terminals, workspaces: &self.workspaces, lines, now_ms };
+        let report = run::recover::reconcile(&mut self.runs, &mut self.leases, &facts, store)?;
+        self.reconciled = true;
+        Ok(Some(report))
+    }
+
+    /// Re-classify one machine's runs when its line settles. No guard: a line
+    /// settles rarely, and the pass is idempotent.
+    pub fn reconcile_runs_on(
+        &mut self,
+        machine: &str,
+        terminals: &std::collections::BTreeMap<u32, crate::terminals::Terminal>,
+        lines: &std::collections::BTreeMap<String, run::recover::Line>,
+        store: &leases::Store,
+        now_ms: u64,
+    ) -> Result<run::recover::Report, crate::rpc::RpcError> {
+        let facts = run::recover::Facts { terminals, workspaces: &self.workspaces, lines, now_ms };
+        run::recover::reconcile_machine(&mut self.runs, &mut self.leases, &facts, store, machine)
     }
 
     /// The writers, cloned so their flush can be awaited without the state lock.
