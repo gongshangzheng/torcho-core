@@ -1,0 +1,103 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+OPENSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* TODO Base rows 1-3, module skeleton, per-file writers
+:PROPERTIES:
+:ID: 2cd42480-8d21-4c3b-9e45-ece04d10cec3
+:FILES: crates/herdr-core/src/lib.rs,crates/herdr-core/src/runtime.rs,crates/herdr-core/src/runtime/persistence.rs,crates/herdr-core/src/orchestration/mod.rs,crates/herdr-core/src/orchestration/persistence.rs
+:END:
+Master Base changes rows 1 to 3 only: the lib.rs module declaration, the single State field with its load in Core::start and save hook, and the two RegistryWriter visibility lines. Declare every orchestration submodule and create its empty file, so later leaves touch only their own file. Wrap RegistryWriter in orchestration::persistence::Writer, one instance per file, save under the state lock and flush after an acknowledged mutation.
+** Acceptance Criteria
+A fresh daemon starts with empty orchestration tables; git diff against origin/gongshangzheng/torcho-master-openspec touches only lib.rs, runtime.rs, runtime/persistence.rs and new files under crates/herdr-core/src/orchestration/.
+* TODO Record shapes for workspaces and leases
+:PROPERTIES:
+:ID: c5edb475-74d4-434c-b006-4d8a82d9aaf4
+:DEPENDS_ON: 2cd42480-8d21-4c3b-9e45-ece04d10cec3
+:FILES: crates/herdr-core/src/orchestration/types.rs,crates/herdr-core/src/orchestration/tests.rs
+:END:
+Workspace, repository, and lease record structs with the fields in design.org, plus request and result structs and error kinds. Both families serialize with no run field. Unreadable lease file starts blocked rather than empty.
+** Acceptance Criteria
+types::tests::no_run_field_outside_runs passes (I11).
+* TODO Lease decision core and three buckets
+:PROPERTIES:
+:ID: 2cb5a846-c38f-441c-a046-22ca2428aa52
+:DEPENDS_ON: c5edb475-74d4-434c-b006-4d8a82d9aaf4
+:FILES: crates/herdr-core/src/orchestration/leases.rs
+:END:
+leases::decide as the one decision function, asserting runtime::holding_state_lock() in debug builds, with facts gathered before the lock and no IO inside. Classification into active, stale, blocked from lease records and Terminal facts; one active write lease per workspace; blocked records never collected; expiry never a verdict.
+** Acceptance Criteria
+leases::tests::two_writers_one_wins (I1), leases::tests::prune_leaves_blocked (I7), and leases::tests::expired_but_live_stays_active (I8) pass.
+* TODO Recovery barrier file and refusals
+:PROPERTIES:
+:ID: e3df87bd-9f29-45f5-877d-7361fc9efc95
+:DEPENDS_ON: 2cb5a846-c38f-441c-a046-22ca2428aa52
+:FILES: crates/herdr-core/src/orchestration/barrier.rs,crates/herdr-core/src/orchestration/leases.rs
+:END:
+barrier::read, raise, and clear over orchestration/.recovery-barrier.json. While set, acquire, release, prune, workspace preflight and workspace closeout refuse with the barrier named and the clearing command suggested. Only an explicit person-run clear with a non-empty reason removes it, and the clearing is audited.
+** Acceptance Criteria
+leases::tests::barrier_blocks_every_change passes (I9): all five operations refuse, a restart keeps the barrier, and no automatic path clears it.
+* TODO Audited release and prune
+:PROPERTIES:
+:ID: 9856b3f8-e01b-4512-aba9-e266772aa120
+:DEPENDS_ON: e3df87bd-9f29-45f5-877d-7361fc9efc95
+:FILES: crates/herdr-core/src/orchestration/leases.rs,crates/herdr-core/src/orchestration/audit.rs
+:END:
+One release implementation used by direct release, prune, and later by layer-wide recovery: append attempt and flush, rewrite leases without the record, flush the directory, append result under the same operation id and flush. A failed directory flush or result append raises the barrier before returning the error.
+** Acceptance Criteria
+leases::tests::audit_order_holds passes (I10); prune visits stale records only; an unconfirmable result raises the barrier and reports a possibly completed delete.
+* TODO Acquisition bound to a live terminal
+:PROPERTIES:
+:ID: ad89e5f1-c329-4c88-9c70-a7a6a9fb9e0b
+:DEPENDS_ON: 9856b3f8-e01b-4512-aba9-e266772aa120
+:FILES: crates/herdr-core/src/orchestration/leases.rs
+:END:
+Mint lease id, generation and 256-bit token before the terminal starts, deliver the token only through the run terminal spawn environment, store only the digest, refuse a terminal that is not live on this core, and never fall back to the daemon pid. Heartbeat and release present token and generation; a superseded generation is refused.
+** Acceptance Criteria
+leases::tests::acquire_hides_token passes (I16); a finished terminal is refused with a typed error; a superseded generation is refused.
+* TODO Repository registration, root, workspace records and identity
+:PROPERTIES:
+:ID: 0c3c9e35-a452-43b0-8e0b-79ed85ca4cbb
+:DEPENDS_ON: c5edb475-74d4-434c-b006-4d8a82d9aaf4
+:FILES: crates/herdr-core/src/orchestration/workspace.rs,crates/herdr-core/src/orchestration/git.rs
+:END:
+Register a repository by resolved git common directory, create worktrees only under /Volumes/LEGION_PSSD/Developer/worktrees/<repo>/<repo>/<name>, and store workspace records with workspace_id, generation, repo_id, path, branch, created_ms and common_dir. Identity compares by id and generation; a checkout resolving elsewhere is an identity mismatch that blocks removal.
+** Acceptance Criteria
+workspace::tests::path_reuse_new_identity passes (I19); a path outside the root is refused and creates nothing; generation rises on a metadata change.
+* TODO workspace.create from a named base
+:PROPERTIES:
+:ID: 2ee3daad-cb15-42c3-9c1d-34c9b5b81425
+:DEPENDS_ON: 0c3c9e35-a452-43b0-8e0b-79ed85ca4cbb
+:FILES: crates/herdr-core/src/orchestration/workspace.rs,crates/herdr-core/src/orchestration/git.rs
+:END:
+Create branch and managed worktree from a named base, write the record, and report created or reused. Refuse an unregistered repository, a branch held by a managed worktree, and an occupied target path; never reset an existing branch.
+** Acceptance Criteria
+A fresh creation yields generation 1 at the root path; an existing branch is attached without reset or the call refuses naming it; an occupied path leaves both checkouts untouched.
+* TODO Six-item preflight
+:PROPERTIES:
+:ID: bd29050b-fc33-4220-8753-548c2693f847
+:DEPENDS_ON: 2ee3daad-cb15-42c3-9c1d-34c9b5b81425, ad89e5f1-c329-4c88-9c70-a7a6a9fb9e0b
+:FILES: crates/herdr-core/src/orchestration/workspace.rs,crates/herdr-core/src/orchestration/occupancy.rs,crates/herdr-core/src/orchestration/git.rs
+:END:
+Read-only preflight over the checklist in design.org, each item reporting the fact it read and a refusal that names the next command: uncommitted, unmerged, git lock files, external occupancy, write lease, recovery barrier. An unevaluable item blocks. Occupancy uses lsof on Darwin and /proc on Linux and blocks where neither exists.
+** Acceptance Criteria
+Each of the six items is reproduced blocking on its own fact; an unreadable git status blocks rather than passes; the barrier stops preflight; a platform with no scanner blocks the occupancy item.
+* TODO Serialized merge with main-checkout check
+:PROPERTIES:
+:ID: 373a3b0b-8b93-42ff-8476-7125c6b42801
+:DEPENDS_ON: bd29050b-fc33-4220-8753-548c2693f847
+:FILES: crates/herdr-core/src/orchestration/workspace.rs,crates/herdr-core/src/orchestration/git.rs
+:END:
+Merge one workspace branch into its target under a per-repository serialization taken outside the state lock. Read the main checkout branch first and refuse when it differs from the target, naming both branches. Report conflicts with their paths and leave the record unchanged.
+** Acceptance Criteria
+A second merge of the same repository waits for the first; a main checkout on another branch refuses and creates no merge commit; a conflict leaves the record unchanged.
+* TODO Removal gated on preflight
+:PROPERTIES:
+:ID: 945376fe-babe-4b90-b025-7074faff7ec5
+:DEPENDS_ON: 373a3b0b-8b93-42ff-8476-7125c6b42801
+:FILES: crates/herdr-core/src/orchestration/workspace.rs,crates/herdr-core/src/orchestration/git.rs
+:END:
+workspace.remove runs preflight itself and refuses on any blocked item, changing nothing, with no force path around the lease or barrier items. A passing removal deletes the worktree and record, and deletes the branch only when preflight proved it merged. Operations read workspace, lease and barrier facts only.
+** Acceptance Criteria
+workspace::tests::remove_requires_preflight (I20) and workspace::tests::preflight_and_remove_without_runs (I12) pass; a leased workspace is not removable; an unmerged branch survives removal.

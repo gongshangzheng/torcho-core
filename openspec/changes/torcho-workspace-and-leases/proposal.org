@@ -1,0 +1,95 @@
+#+TITLE: Proposal
+
+* Why
+
+The master change ~openspec/changes/main/~ establishes the architecture
+contract: one daemon, two state layers, a persisted ~Run~ record per dispatch
+attempt, workspace records, and in-process single-writer leases. This child
+change is the first implementation slice of that contract and the only one that
+touches the daemon's own files, so it must land first and stay small enough to
+replay across upstream merges.
+
+Without it, nothing downstream can be built. The lifecycle child cannot reach
+~Provisioned~ because provisioning requires a workspace and a write lease. The
+admission child cannot arbitrate a workspace because no workspace exists to
+name. The CLI child has nothing to call. The three base rows in the master's
+Base changes table (~lib.rs~ module declaration, one ~State~ field with
+load/save in ~runtime.rs~, and the two visibility lines in
+~runtime/persistence.rs~) exist only to make this child's state and its
+persistence reachable from the daemon.
+
+The rules this child ports are already proven in the TypeScript ~orch~ and are
+not being redesigned: single writer per workspace, unforgeable capability per
+acquisition, classification into active, stale, and blocked, deletion audited in
+a fixed order, and a recovery barrier that stops every change until a person
+looks. What changes is where they run — inside the daemon that owns the PTY and
+the exit fact, instead of across separate CLI invocations guarded by lock files.
+
+* What Changes
+
+The daemon gains an orchestration module tree with two state tables and their
+files under its existing state directory: workspace records with stable identity,
+and lease records with a capability digest, a generation, and a terminal
+binding. Repository registration records the resolved git common directory so
+worktrees are created under one root instead of wherever a caller happens to be.
+
+Workspace operations become in-process calls with typed refusals: create a
+repository-registered worktree from a named base, list, run the six-item
+preflight, merge one branch into the main checkout's branch under a
+per-repository serialization, and remove only when a preflight in the same
+operation passed.
+
+Lease decisions become one mutex-guarded decision point: acquire bound to a live
+terminal, heartbeat, release, prune, and classify. Every lease lists as active,
+stale, or blocked; expiry never makes a lease reclaimable on its own; blocked
+records are never collected automatically. Every deletion appends an audit
+attempt, deletes, flushes the directory, and appends the result under one
+operation id, and an unconfirmable result raises the recovery barrier.
+
+There is no observable behavior change for plain ~hc~ users, no new RPC method
+registration, and no CLI verb in this child. The capability specifications here
+add the requirements the daemon must satisfy; the methods that expose them are
+registered by ~torcho-rpc-cli-and-host-bridge~, which owns the method table and
+the CLI surface.
+
+* Capabilities
+** New Capabilities
+- ~orchestration/workspace-management~: repository registration, the single
+  worktree root, stable workspace identity, creation, the six-item preflight,
+  serialized merge, and preflight-gated removal.
+- ~orchestration/write-leases~: the in-process decision point, the terminal
+  binding, capability delivery, the three classification buckets, the deletion
+  audit order, the recovery barrier, and the human-discretion release rules.
+
+** Modified Capabilities
+None. The master change has not been archived, so ~openspec/specs/~ is still
+empty and these deltas are additive. When the master is archived they become
+the capability files these children extend, and a later child that changes an
+existing requirement must reopen it as a modification.
+
+* Impact
+
+Affected upstream files are only the master's Base changes rows 1 to 3:
+~crates/herdr-core/src/lib.rs~ (one module declaration),
+~crates/herdr-core/src/runtime.rs~ (one field on ~State~, its load in
+~Core::start~, and its save hook), and
+~crates/herdr-core/src/runtime/persistence.rs~ (two visibility lines). Everything
+else is new code under ~crates/herdr-core/src/orchestration/~:
+~mod.rs~, ~types.rs~, ~workspace.rs~, ~leases.rs~, ~persistence.rs~, ~git.rs~,
+~occupancy.rs~, ~audit.rs~, ~barrier.rs~, and their tests.
+
+Not touched by this child: ~terminals.rs~ (the ~Terminal~ struct gains nothing,
+so a run binding never enters the file upstream changes most), ~events.rs~,
+~holder.rs~, ~holder_proto.rs~, ~wire.rs~, the method table in ~api.rs~, and the
+CLI in ~cli.rs~.
+
+Invariants from the master that this child must satisfy, with the tests that
+prove them: I1 (one active write lease per workspace),
+I7 (blocked leases are never pruned), I8 (expiry alone never reclaims), I9 (the
+barrier blocks acquire, release, prune, preflight, closeout), I10 (audit order
+holds), I11 (no run field in workspace or lease records), I12 (workspace
+operations work with no run record), I16 (an acquisition result carries no
+token), I19 (a reused path yields a new workspace identity), I20 (removal
+requires a preflight that passed in the same operation).
+
+Rollout and rollback are stated in ~openspec/changes/torcho-workspace-and-leases/design.org~.

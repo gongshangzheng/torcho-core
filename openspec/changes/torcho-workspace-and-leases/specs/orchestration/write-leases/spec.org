@@ -1,0 +1,157 @@
+#+TITLE: Spec Delta
+
+* Purpose
+This capability gives the daemon in-process single-writer leases: one decision
+point, a lease bound to a real live terminal, an unforgeable capability per
+acquisition, three classification buckets, an audited deletion order, and a
+recovery barrier. It implements ~orchestration/write-leases~ from
+~openspec/changes/main/design.org~ and satisfies master invariants I1, I7, I8,
+I9, I10, I11, and I16.
+
+* ADDED Requirements
+** Requirement: Lease record fields
+A lease record SHALL carry ~lease_id~, ~generation~, ~capability_digest~,
+~workspace_id~, ~path~, ~terminal~ address, ~pid~ at acquisition, ~mode~,
+~created_ms~, ~expires_ms~, and ~verification~ (active, stale, or blocked). It
+SHALL carry no ~run_id~ field, which master invariant I11 enforces.
+
+*** Scenario: Record shape has no run field
+- *WHEN* a lease record is serialized
+- *THEN* the fields above appear and no run field appears (I11)
+
+*** Scenario: Digest replaces the token
+- *WHEN* a lease record is read from disk
+- *THEN* it holds the token digest and never the token itself (I16)
+
+** Requirement: Acquisition binds a live terminal
+Acquisition SHALL take a workspace and a terminal address, resolve the address
+through the terminal registry, and refuse unless it names a live terminal on this
+core. The record SHALL keep that address, its pid, and its creation time.
+
+*** Scenario: Finished terminal refused
+- *WHEN* acquisition names a finished terminal
+- *THEN* the refusal is typed, names the terminal, and writes no lease
+
+*** Scenario: Live terminal accepted
+- *WHEN* acquisition names a live terminal and the workspace has no active write lease
+- *THEN* a lease is recorded with that address, pid, and creation time (I1)
+
+** Requirement: The token is delivered to the terminal only
+Each acquisition SHALL mint a 256-bit token, deliver it only through the spawn
+environment of the bound terminal, and store only its digest. The result SHALL
+carry the lease identity and generation and no token, and the daemon SHALL NOT
+fall back to its own pid as an owner.
+
+*** Scenario: Result hides the token
+- *WHEN* acquisition returns success
+- *THEN* the result has the lease id and generation and no token (I16)
+
+*** Scenario: No daemon-pid owner
+- *WHEN* a caller requests a lease without naming a live terminal
+- *THEN* the refusal is typed and no lease owned by the daemon's pid exists
+
+** Requirement: A fresh identity per acquisition
+Every acquisition SHALL mint a new lease id, a new generation, and a new token. A
+heartbeat or release SHALL present the token and generation of the instance it
+claims; a superseded generation SHALL be refused and SHALL NOT revive it.
+
+*** Scenario: Superseded generation refused
+- *WHEN* a heartbeat presents the generation of a lease that was released and re-acquired
+- *THEN* it is refused and the current instance is untouched
+
+** Requirement: One decision point under the core state lock
+Every lease decision SHALL be made by one function, ~leases::decide~, called only
+while the daemon's state lock is held, with a debug assertion that the lock is
+held. Facts SHALL be collected before the lock is taken; the decision SHALL
+perform no IO.
+
+*** Scenario: Decision asserts the lock
+- *WHEN* the decision function is called in a debug build with the state lock held
+- *THEN* it returns a verdict, and a call without the lock trips the assertion
+
+*** Scenario: Facts are collected outside
+- *WHEN* classification needs terminal facts and a directory scan
+- *THEN* both are gathered before the lock and only the verdict is computed under it
+
+** Requirement: Three classification buckets
+Every lease SHALL classify as active, stale, or blocked. Active means a live
+terminal whose pid equals the recorded pid. Stale means the bound terminal's exit
+is proven by an observed record. Blocked means the exit fact is unknown, and
+blocked records SHALL never be collected automatically.
+
+*** Scenario: Proven exit is stale
+- *WHEN* the bound terminal shows finished with exit code zero
+- *THEN* the lease lists as stale (I7)
+
+*** Scenario: Unknown exit is blocked and kept
+- *WHEN* the bound terminal ended with ~holder_lost~ and pruning runs
+- *THEN* the lease lists as blocked and is left in place (I7)
+
+** Requirement: Expiry is not evidence
+A lease whose ~expires_ms~ has passed SHALL stay active or blocked according to
+its exit evidence, and SHALL NOT become reclaimable from expiry alone.
+
+*** Scenario: Expired but live stays active
+- *WHEN* an expired lease's terminal is still live
+- *THEN* it lists as active and is not pruned (I8)
+
+** Requirement: Audited deletion order
+Deletion SHALL append an attempt record and flush it, remove the record, flush
+the containing directory, and append a result record under the same operation id.
+The audit log SHALL be append-only and SHALL live beside the lease records.
+
+*** Scenario: Order is attempt, delete, result
+- *WHEN* a lease is released
+- *THEN* the audit shows the attempt before the record disappeared and the result after, under one operation id (I10)
+
+** Requirement: An unconfirmable deletion raises the recovery barrier
+A deletion whose result cannot be confirmed SHALL raise the recovery barrier and
+report that the operation may have completed.
+
+*** Scenario: Failed result write raises the barrier
+- *WHEN* the result record cannot be flushed
+- *THEN* the barrier is set and the release reports a possibly completed delete
+
+** Requirement: The barrier stops five operations
+While the barrier is set, acquire, release, prune, workspace preflight, and
+workspace closeout SHALL each refuse with the barrier named, and each refusal
+SHALL name the command that clears it.
+
+*** Scenario: Barrier blocks acquisition
+- *WHEN* the barrier is set and acquisition is requested
+- *THEN* it refuses, names the barrier, and suggests the clearing command (I9)
+
+*** Scenario: Barrier survives restart
+- *WHEN* the daemon restarts with the barrier set
+- *THEN* the barrier is still set and the five operations still refuse (I9)
+
+** Requirement: Only a person clears the barrier
+Clearing the barrier SHALL require a non-empty reason, SHALL append its own audit
+record, and SHALL be reachable only from an explicit command. No automatic path
+SHALL clear it.
+
+*** Scenario: Clearing is audited
+- *WHEN* a person clears the barrier with a reason
+- *THEN* the barrier file is gone and the audit log records the clearing with that reason
+
+** Requirement: Human-discretion release
+A person MAY release a lease whose owner is not proven dead. The release SHALL
+require a non-empty reason, SHALL be recorded as discretionary, and SHALL NOT
+record or imply that the owner exited.
+
+*** Scenario: Reason required
+- *WHEN* a discretionary release is requested without a reason
+- *THEN* it is refused and the lease is unchanged
+
+*** Scenario: No death claim
+- *WHEN* a discretionary release succeeds against a live owner
+- *THEN* the audit names it discretionary with the reason and claims no exit
+
+** Requirement: Release has one implementation
+Every release path, including layer-wide recovery, SHALL call the same release
+function that writes the audit order, so no caller can release a lease outside
+the audited path.
+
+*** Scenario: Recovery uses the audited release
+- *WHEN* layer-wide recovery releases an ~orphaned~ run's lease
+- *THEN* the audit log shows the same attempt, delete, result sequence as a direct release
