@@ -127,6 +127,13 @@ Lifecycle policy is two immutable admission-time fields. policy::tests::policy_d
 The reclaim gate is one five-condition conjunction with a per-condition report. gate::tests::each_blocker_is_reproduced_singly builds a record that satisfies four of the five and checks the gate refuses while naming exactly the missing one, once for each condition, so a partial match is expressible only as a named blocker. gate::tests::reaped_requires_lease_release covers the condition that overlaps the lease, and gate::tests::reclaim_never_is_never_reclaimed proves reclaim_policy never is excluded before the conjunction is even evaluated and reports never_excluded. gate::tests::reap_does_not_wait_for_the_round proves I25: reclaim evaluates and reaps one run independently, so a sibling that is not reclaimable does not hold the round.
 
 Verification at 213b2d0 with ZIG=/Volumes/LEGION_PSSD/toolchain/zig/zig and proxy variables unset: cargo test --locked --lib orchestration -> 95 passed, 0 failed, 286 filtered out, exit 0 (log /tmp/hc-verify/test-orch.txt); cargo test --locked --lib -> 380 passed, 1 ignored, exit 0; cargo clippy -p herdr-core --lib -- -D warnings -> exit 0; cargo fmt --all -- --check -> exit 0. No upstream file changed in this leaf.
+**** [PASS] 2026-12-11T22:54:08.195Z unchanged by this pass; policy and gate still pass in the 96-test suite
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 7fd2cad324479e8ff6003d16339dc510f3345442301b9ca59fbcec23602be4e4
+:RECORDED_AT: 2026-12-11T22:54:08.195Z
+:END:
+Leaf 6 is untouched by this pass: policy and gate still pass in the same suite, and the R1/R2/R3 corrections changed no policy or gate code. cargo test --locked --lib orchestration at a4cd064 counts 96 passed, exit 0, including policy::tests::policy_defaults_by_role_and_refuses_every_change, gate::tests::each_blocker_is_reproduced_singly, reaped_requires_lease_release, reclaim_never_is_never_reclaimed, and reap_does_not_wait_for_the_round. clippy -D warnings and fmt --check are clean in the same run.
 ** DONE Finish hook, orphan cascade and startup reconcile
 :PROPERTIES:
 :ID: 5d3835af-be68-4e23-8a3c-ca86d089778c
@@ -165,6 +172,20 @@ The startup call site is Core::start, after attach_all() returns and before Ok(c
 
 Wiring is proven by invocation, not by prose, with two unit tests in runtime::tests, since Core::start and Core::record_finish are reachable there without new scaffolding: runtime::tests::a_finish_reaches_its_run_through_record_finish boots an isolated core, inserts an Executing run bound to a live terminal, calls Core::record_finish, and asserts the run moved to Settled with exit code 0 recorded and last_exit.observed_ms set, while the terminal schema key set is unchanged; runtime::tests::startup_reconciles_loaded_runs_
 Report: /tmp/hc-verify/leaf7-wiring.md (3463 bytes, 13 lines)
+**** [PASS] 2026-12-11T22:54:02.345Z R1, R2 and R3 landed at a4cd064: 96 orchestration tests, 383 lib, clippy and fmt clean
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 432b2af8ee6612dd7ba2673502063db91e135b0d0c330b005a76665d8fb0f1ee
+:RECORDED_AT: 2026-12-11T22:54:02.345Z
+:END:
+Three corrections landed at a4cd064, with the contract text in 1d94a1c.
+
+R1, the line is three-valued. Line state is now recover::Line with Connected, Failed, and NotYetKnown, and a machine with no entry in the map has not been dialed rather than being down. recover::tests::a_line_settles_before_its_runs_are_judged is the requested test with the three cases: a connected line classifies the run intact; a failed line parks it in NeedsHuman with cause line_disconnected and a diagnostic naming the machine; a line not yet known leaves the record byte-identical, reports deferred, and is then classified intact when the line connects. The same test starts from an empty map, which is what a boot looks like, and asserts the deferred record is unchanged and that nothing is written for it. The re-run is event-driven: Core::reconcile_runs gains a machine filter, and the daemon calls it at the two places a line settles, remote::hold when the line becomes connected (remote.rs:505) and the down closure in remote::supervise when it fails (remote.rs:393), each inside the branch that already notifies waiters. There is no timer anywhere in the child.
+
+R2, the guard moved into the tables. orchestration::Tables now holds the reconciled flag and exposes reconcile_runs_once; the Core field, its initializer, and hooks::Startup are gone, so no second mutex sits beside Core.state. Base row 14 as written (the Core field and the Core::start call) is deleted; the startup and line-settle calls were folded into row 13, which is now the one structural row and names all three call sites. The guard is proven by orchestration::tests::the_startup_reconcile_runs_once_per_boot: the first call reconciles and changes the record, the second returns None and leaves the snapshot byte-identical, and runtime::tests::startup_reconciles_loaded_runs_once still proves the call happens in Core::start, now also asserting that a loaded run on an undialed machine is left untouched at boot.
+
+R3, the tests file is recorded. Base row 14 now records crates/herdr-core/sr
+Report: /tmp/hc-verify/r1r2r3.md (2748 bytes, 9 lines)
 ** DONE Run-side recovery classification
 :PROPERTIES:
 :ID: 529380ed-d64d-446d-9b9e-bfe157be2fd8
@@ -189,3 +210,17 @@ The skip contract is proven by enumeration rather than prose: transition::tests:
 
 Verification at 213b2d0 with ZIG=/Volumes/LEGION_PSSD/toolchain/zig/zig and proxy variables unset: cargo test --locked --lib orchestration -> 95 passed, exit 0 (log /tmp/hc-verify/
 Report: /tmp/hc-verify/leaf8.md (2277 bytes, 7 lines)
+**** [PASS] 2026-12-11T22:54:02.478Z recovery defers a run whose machine line has not settled, proven by a_line_settles_before_its_runs_are_judged
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 5d95516a5291e5cc3a1b0c7a972b0ad62e5aa0875f596c0e4f2c5439c4eb020b
+:RECORDED_AT: 2026-12-11T22:54:02.478Z
+:END:
+Three corrections landed at a4cd064, with the contract text in 1d94a1c.
+
+R1, the line is three-valued. Line state is now recover::Line with Connected, Failed, and NotYetKnown, and a machine with no entry in the map has not been dialed rather than being down. recover::tests::a_line_settles_before_its_runs_are_judged is the requested test with the three cases: a connected line classifies the run intact; a failed line parks it in NeedsHuman with cause line_disconnected and a diagnostic naming the machine; a line not yet known leaves the record byte-identical, reports deferred, and is then classified intact when the line connects. The same test starts from an empty map, which is what a boot looks like, and asserts the deferred record is unchanged and that nothing is written for it. The re-run is event-driven: Core::reconcile_runs gains a machine filter, and the daemon calls it at the two places a line settles, remote::hold when the line becomes connected (remote.rs:505) and the down closure in remote::supervise when it fails (remote.rs:393), each inside the branch that already notifies waiters. There is no timer anywhere in the child.
+
+R2, the guard moved into the tables. orchestration::Tables now holds the reconciled flag and exposes reconcile_runs_once; the Core field, its initializer, and hooks::Startup are gone, so no second mutex sits beside Core.state. Base row 14 as written (the Core field and the Core::start call) is deleted; the startup and line-settle calls were folded into row 13, which is now the one structural row and names all three call sites. The guard is proven by orchestration::tests::the_startup_reconcile_runs_once_per_boot: the first call reconciles and changes the record, the second returns None and leaves the snapshot byte-identical, and runtime::tests::startup_reconciles_loaded_runs_once still proves the call happens in Core::start, now also asserting that a loaded run on an undialed machine is left untouched at boot.
+
+R3, the tests file is recorded. Base row 14 now records crates/herdr-core/sr
+Report: /tmp/hc-verify/r1r2r3.md (2748 bytes, 9 lines)
