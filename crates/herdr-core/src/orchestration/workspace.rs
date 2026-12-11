@@ -94,15 +94,13 @@ impl Table {
             return Ok(existing);
         }
         // The remote identity distinguishes a fork that shares a directory
-        // spelling; the common directory stays the identity either way.
+        // spelling; the common directory stays the identity either way. It is
+        // read here but not stored: no decision in this child needs it.
         let _remote = git::remote_identity(checkout);
-        let name = repo_name(&common);
-        let record = RepoRecord {
-            repo_id: mint_id(),
-            name,
-            common_dir: common.to_string_lossy().into_owned(),
-            registered_ms: now_ms,
-        };
+        let repo_id = mint_id();
+        let name = self.slot_name(&common, &repo_id)?;
+        let record =
+            RepoRecord { repo_id, name, common_dir: common.to_string_lossy().into_owned(), registered_ms: now_ms };
         self.repos.insert(record.repo_id.clone(), record.clone());
         self.mark_dirty();
         Ok(record)
@@ -124,16 +122,58 @@ impl Table {
     }
 }
 
-/// The repository's directory name: the parent of its `.git` directory, or the
-/// common directory's own last component for a bare layout.
-fn repo_name(common: &Path) -> String {
+/// The repository's root-slot name: the parent of its `.git` directory, or
+/// the common directory's own last component for a bare layout.
+///
+/// Two different repositories can compute the same slot name (a bare
+/// `release.git` and a working tree `release/`). That collision is made
+/// explicit, never silent: the later registration keeps its record but its
+/// slot name gains a short suffix derived from its repo_id, recorded in the
+/// stored name itself, so every repository keeps a unique slot. A computed
+/// name that is empty or `.` refuses, naming the common directory.
+fn slot_name_for(common: &Path) -> Result<String, RpcError> {
     let name = |path: &Path| path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    if common.file_name().is_some_and(|n| n == ".git") {
+    let base = if common.file_name().is_some_and(|n| n == ".git") {
         name(common.parent().unwrap_or(common))
     } else if common.extension().is_some_and(|ext| ext == "git") {
         name(Path::new(common.file_stem().unwrap_or_default()))
     } else {
         name(common)
+    };
+    if base.is_empty() || base == "." {
+        return Err(err(
+            KIND_NAME,
+            format!("no usable slot name for common directory {}", common.display()),
+            "register the repository from a named checkout directory".into(),
+        ));
+    }
+    Ok(base)
+}
+
+impl Table {
+    fn slot_name(&self, common: &Path, repo_id: &str) -> Result<String, RpcError> {
+        let base = slot_name_for(common)?;
+        let common_text = common.to_string_lossy();
+        let taken =
+            |candidate: &str| self.repos.values().any(|repo| repo.name == candidate && repo.common_dir != common_text);
+        if !taken(&base) {
+            return Ok(base);
+        }
+        let mut suffix_len = 4;
+        loop {
+            let candidate = format!("{base}-{}", &repo_id[..suffix_len.min(repo_id.len())]);
+            if !taken(&candidate) {
+                return Ok(candidate);
+            }
+            suffix_len += 2;
+            if suffix_len > repo_id.len() {
+                return Err(err(
+                    KIND_NAME,
+                    format!("every slot name for {} is taken", common.display()),
+                    "rename the checkout directory, then register it again".into(),
+                ));
+            }
+        }
     }
 }
 
@@ -294,6 +334,207 @@ pub fn create_workspace(
     table.workspaces.insert(record.workspace_id.clone(), record.clone());
     table.mark_dirty();
     Ok(CreateOutcome { record, reused: false })
+}
+
+/// One preflight item: its name, whether it blocks, and the fact it read.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PreflightItem {
+    pub name: &'static str,
+    pub kind: &'static str,
+    pub hint: String,
+    pub blocked: bool,
+    pub fact: String,
+}
+
+/// The outcome of one [`preflight`] pass: every item, in contract order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PreflightReport {
+    pub workspace_id: String,
+    pub items: Vec<PreflightItem>,
+}
+
+impl PreflightReport {
+    pub fn passed(&self) -> bool {
+        self.items.iter().all(|item| !item.blocked)
+    }
+
+    pub fn first_blocked(&self) -> Option<&PreflightItem> {
+        self.items.iter().find(|item| item.blocked)
+    }
+
+    /// The typed refusal for the first blocked item, when there is one.
+    pub fn refusal(&self) -> Option<RpcError> {
+        self.first_blocked().map(|item| {
+            err(
+                item.kind,
+                format!("preflight item {} blocked for workspace {}: {}", item.name, self.workspace_id, item.fact),
+                item.hint.clone(),
+            )
+        })
+    }
+}
+
+fn item(name: &'static str, kind: &'static str, hint: String, fact: Result<String, RpcError>) -> PreflightItem {
+    match fact {
+        Ok(text) => PreflightItem { name, kind, hint, blocked: false, fact: text },
+        Err(e) => PreflightItem { name, kind, hint, blocked: true, fact: e.message },
+    }
+}
+
+/// Runs the six-item preflight over one workspace and reports each item's
+/// fact. The barrier is evaluated first and refuses the whole preflight
+/// outright. Every other item that cannot be evaluated reports blocked with
+/// the error it saw; an unevaluated item never passes.
+pub fn preflight(
+    table: &Table,
+    leases: &crate::orchestration::leases::Table,
+    barrier_path: &Path,
+    workspace_id: &str,
+    target: &str,
+    exclude_pids: &[u32],
+) -> Result<PreflightReport, RpcError> {
+    let record = table.workspaces.get(workspace_id).ok_or_else(|| {
+        err(
+            KIND_NOT_FOUND,
+            format!("no workspace {workspace_id}"),
+            "run `torcho workspace ls` to see registered workspaces".into(),
+        )
+    })?;
+    if barrier_path.exists() {
+        return Err(crate::orchestration::barrier::barrier_error(barrier_path, "workspace preflight"));
+    }
+    let path = Path::new(&record.path);
+
+    let dirty_hint = "commit or stash the changes, then run `torcho workspace preflight` again".to_string();
+    let uncommitted = item(
+        "uncommitted",
+        "workspace_dirty",
+        dirty_hint.clone(),
+        git::status_porcelain(path).and_then(|text| {
+            if text.trim().is_empty() {
+                Ok(format!("git status --porcelain is empty in {}", path.display()))
+            } else {
+                let paths: Vec<&str> = text.lines().map(|line| line.trim()).filter(|line| !line.is_empty()).collect();
+                Err(err(
+                    "workspace_dirty",
+                    format!("uncommitted changes in {}: {}", path.display(), paths.join(", ")),
+                    dirty_hint.clone(),
+                ))
+            }
+        }),
+    );
+
+    let range = format!("{target}..{}", record.branch);
+    let unmerged_hint = format!("merge the branch first: `torcho workspace merge {} --into {target}`", record.name);
+    let unmerged = item(
+        "unmerged",
+        "workspace_unmerged",
+        unmerged_hint.clone(),
+        git::rev_list_count(path, &range).and_then(|count| {
+            if count == 0 {
+                Ok(format!("0 commits in {} are not in {target}", record.branch))
+            } else {
+                Err(err(
+                    "workspace_unmerged",
+                    format!("{count} commit(s) in {} are not in {target}", record.branch),
+                    unmerged_hint.clone(),
+                ))
+            }
+        }),
+    );
+
+    let lock_hint = "remove the stale lock file, then run `torcho workspace preflight` again".to_string();
+    let locks = item(
+        "git lock",
+        "workspace_locked",
+        lock_hint.clone(),
+        git_lock_fact(path).and_then(|locks| {
+            if locks.is_empty() {
+                Ok("no .lock entries in the shared git directory".into())
+            } else {
+                Err(err(
+                    "workspace_locked",
+                    format!("git lock file(s) present: {}", locks.join(", ")),
+                    lock_hint.clone(),
+                ))
+            }
+        }),
+    );
+
+    let occupancy_hint = "stop the named process, then run `torcho workspace preflight` again".to_string();
+    let occ_fact = match crate::orchestration::occupancy::scan(path, exclude_pids) {
+        crate::orchestration::occupancy::Scan::Clear => {
+            Ok(format!("no process working directory inside {}", path.display()))
+        }
+        crate::orchestration::occupancy::Scan::Occupied(pids) => Err(err(
+            "workspace_occupied",
+            format!(
+                "process(es) {} work inside {}",
+                pids.iter().map(u32::to_string).collect::<Vec<_>>().join(", "),
+                path.display()
+            ),
+            occupancy_hint.clone(),
+        )),
+        crate::orchestration::occupancy::Scan::Blocked(message) => {
+            Err(err("workspace_occupied", message, occupancy_hint.clone()))
+        }
+    };
+    let occupancy = item("occupancy", "workspace_occupied", occupancy_hint, occ_fact);
+
+    let lease_hint =
+        "release it first: `torcho lease release` with the owner's capability or a discretionary reason".to_string();
+    let lease_fact = if let Some(unreadable) = &leases.unreadable {
+        Err(err("lease_held", format!("the lease table cannot be read: {unreadable}"), lease_hint.clone()))
+    } else {
+        match leases.leases.values().find(|lease| {
+            lease.workspace_id == workspace_id
+                && lease.mode == crate::orchestration::types::LeaseMode::Write
+                && lease.verification != crate::orchestration::types::Verification::Stale
+        }) {
+            Some(held) => Err(err(
+                "lease_held",
+                format!("write lease {} held by terminal {} ({:?})", held.lease_id, held.terminal, held.verification),
+                lease_hint.clone(),
+            )),
+            None => Ok(format!("no active write lease for workspace {workspace_id}")),
+        }
+    };
+    let lease = item("lease", "lease_held", lease_hint, lease_fact);
+
+    let barrier = PreflightItem {
+        name: "barrier",
+        kind: "recovery_required",
+        hint: "a person must inspect the audit log beside it, then run `torcho lease clear-barrier --reason ...`"
+            .into(),
+        blocked: false,
+        fact: format!("no recovery barrier at {}", barrier_path.display()),
+    };
+
+    Ok(PreflightReport {
+        workspace_id: workspace_id.to_string(),
+        items: vec![uncommitted, unmerged, locks, occupancy, lease, barrier],
+    })
+}
+
+/// The `.git/*.lock` entry names in the checkout's shared git directory.
+fn git_lock_fact(path: &Path) -> Result<Vec<String>, RpcError> {
+    let common = git::common_dir(path)?;
+    let mut locks = Vec::new();
+    let entries = std::fs::read_dir(&common).map_err(|e| {
+        err(
+            "workspace_locked",
+            format!("cannot list {}: {e}", common.display()),
+            "inspect the directory, then run `torcho workspace preflight` again".into(),
+        )
+    })?;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.ends_with(".lock") {
+            locks.push(format!("{}/{}", common.display(), name));
+        }
+    }
+    locks.sort();
+    Ok(locks)
 }
 
 #[cfg(test)]
@@ -530,5 +771,276 @@ mod tests {
         assert_eq!(err.kind, crate::orchestration::git::KIND_GIT);
         assert!(!root.join("main/main/alpha").exists());
         assert!(table.workspaces.is_empty());
+    }
+
+    #[test]
+    fn slot_name_refuses_an_unusable_name() {
+        for common in ["/", "/.git"] {
+            let err = slot_name_for(Path::new(common)).expect_err("no usable name");
+            assert_eq!(err.kind, KIND_NAME);
+            assert!(err.message.contains(common), "names the path: {}", err.message);
+        }
+    }
+
+    #[test]
+    fn name_collision_gets_a_suffixed_slot_and_distinct_workspaces() {
+        let s = scratch();
+        // A working tree named `release` and a bare `release.git` of it: both
+        // compute the slot name `release`.
+        let working = s.0.join("release");
+        std::fs::create_dir_all(&working).expect("working dir");
+        git(&working, &["init", "-b", "main"]);
+        git(&working, &["config", "user.email", "test@example.invalid"]);
+        git(&working, &["config", "user.name", "Test"]);
+        std::fs::write(working.join("file.txt"), "one\n").expect("seed");
+        git(&working, &["add", "."]);
+        git(&working, &["commit", "-m", "one"]);
+        let bare = s.0.join("release.git");
+        let out = Command::new("git").arg("clone").arg("--bare").arg(&working).arg(&bare).output().expect("clone bare");
+        assert!(out.status.success(), "clone --bare failed: {}", String::from_utf8_lossy(&out.stderr));
+
+        let root = s.0.join("root");
+        let mut table = Table::default();
+        let first = table.register_repository(&working, 1000).expect("register working");
+        assert_eq!(first.name, "release");
+        let second = table.register_repository(&bare, 2000).expect("register bare");
+        assert_ne!(second.repo_id, first.repo_id, "different repositories");
+        assert_ne!(second.name, first.name, "the collision is explicit in the stored slot name");
+        assert!(second.name.starts_with("release-"), "suffixed slot name: {}", second.name);
+        assert_eq!(&second.name["release-".len()..], &second.repo_id[..4], "the suffix derives from the repo_id");
+
+        let one = create_workspace(&mut table, &root, &working, "alpha", "topic/alpha", "main", 3000)
+            .expect("workspace in first")
+            .record;
+        let two = create_workspace(&mut table, &root, &bare, "beta", "topic/beta", "main", 3000)
+            .expect("workspace in second")
+            .record;
+        assert_ne!(one.path, two.path, "distinct slots, distinct workspaces");
+        assert!(Path::new(&one.path).starts_with(root.join("release/release")));
+        assert!(Path::new(&two.path).starts_with(root.join(&second.name).join(&second.name)));
+        assert!(Path::new(&one.path).join("file.txt").exists());
+        assert!(Path::new(&two.path).join("file.txt").exists());
+    }
+
+    fn preflight_setup(s: &Scratch) -> (Table, PathBuf, WorkspaceRecord) {
+        let (mut table, main, root, _repo) = registered(s);
+        let record =
+            create_workspace(&mut table, &root, &main, "alpha", "topic/alpha", "main", 3000).expect("create").record;
+        (table, main, record)
+    }
+
+    fn item<'a>(report: &'a PreflightReport, name: &str) -> &'a PreflightItem {
+        report.items.iter().find(|i| i.name == name).expect("item present")
+    }
+
+    #[test]
+    fn preflight_clean_workspace_passes_all_six() {
+        let s = scratch();
+        let (table, _main, record) = preflight_setup(&s);
+        let leases = crate::orchestration::leases::Table::default();
+        let report = preflight(
+            &table,
+            &leases,
+            &s.0.join(".recovery-barrier.json"),
+            &record.workspace_id,
+            "main",
+            &[std::process::id()],
+        )
+        .expect("preflight runs");
+        assert!(report.passed(), "all six pass: {:?}", report.items.iter().filter(|i| i.blocked).collect::<Vec<_>>());
+        assert_eq!(report.items.len(), 6);
+        assert!(!item(&report, "barrier").blocked);
+        assert!(item(&report, "barrier").fact.contains(".recovery-barrier.json"));
+    }
+
+    #[test]
+    fn preflight_dirty_blocks_with_the_changed_paths() {
+        let s = scratch();
+        let (table, _main, record) = preflight_setup(&s);
+        std::fs::write(Path::new(&record.path).join("file.txt"), "changed\n").expect("dirty the tree");
+        let leases = crate::orchestration::leases::Table::default();
+        let report = preflight(
+            &table,
+            &leases,
+            &s.0.join(".recovery-barrier.json"),
+            &record.workspace_id,
+            "main",
+            &[std::process::id()],
+        )
+        .expect("runs");
+        let dirty = item(&report, "uncommitted");
+        assert!(dirty.blocked);
+        assert!(dirty.fact.contains("file.txt"), "names the changed path: {}", dirty.fact);
+        assert_eq!(report.refusal().expect("refusal").kind, "workspace_dirty");
+        assert!(!item(&report, "unmerged").blocked, "the other items still report");
+    }
+
+    #[test]
+    fn preflight_unmerged_blocks_with_the_commit_count() {
+        let s = scratch();
+        let (table, _main, record) = preflight_setup(&s);
+        let ws = Path::new(&record.path);
+        std::fs::write(ws.join("file.txt"), "two\n").expect("change");
+        git(ws, &["commit", "-am", "two"]);
+        let leases = crate::orchestration::leases::Table::default();
+        let report = preflight(
+            &table,
+            &leases,
+            &s.0.join(".recovery-barrier.json"),
+            &record.workspace_id,
+            "main",
+            &[std::process::id()],
+        )
+        .expect("runs");
+        let unmerged = item(&report, "unmerged");
+        assert!(unmerged.blocked, "{unmerged:?}");
+        assert!(unmerged.fact.contains("1 commit"), "names the count: {}", unmerged.fact);
+        assert!(!item(&report, "uncommitted").blocked, "committed, so clean");
+    }
+
+    #[test]
+    fn preflight_git_lock_blocks_naming_the_lock_file() {
+        let s = scratch();
+        let (table, main, record) = preflight_setup(&s);
+        std::fs::write(main.join(".git/index.lock"), "").expect("plant lock");
+        let leases = crate::orchestration::leases::Table::default();
+        let report = preflight(
+            &table,
+            &leases,
+            &s.0.join(".recovery-barrier.json"),
+            &record.workspace_id,
+            "main",
+            &[std::process::id()],
+        )
+        .expect("runs");
+        let lock = item(&report, "git lock");
+        assert!(lock.blocked);
+        assert!(lock.fact.contains("index.lock"), "names the lock: {}", lock.fact);
+    }
+
+    #[test]
+    fn preflight_occupied_blocks_naming_the_pid() {
+        let s = scratch();
+        let (table, _main, record) = preflight_setup(&s);
+        let ws = Path::new(&record.path);
+        std::fs::create_dir_all(ws.join("sub")).expect("subdir");
+        let mut sleeper =
+            Command::new("sleep").arg("60").current_dir(ws.join("sub")).spawn().expect("spawn sleeper in tree");
+        let pid = sleeper.id();
+        let leases = crate::orchestration::leases::Table::default();
+        let report = preflight(
+            &table,
+            &leases,
+            &s.0.join(".recovery-barrier.json"),
+            &record.workspace_id,
+            "main",
+            &[std::process::id()],
+        )
+        .expect("runs");
+        sleeper.kill().expect("kill sleeper by exact pid");
+        let _ = sleeper.wait();
+        let occupancy = item(&report, "occupancy");
+        assert!(occupancy.blocked, "{occupancy:?}");
+        assert!(occupancy.fact.contains(&pid.to_string()), "names the pid: {}", occupancy.fact);
+    }
+
+    #[test]
+    fn preflight_active_write_lease_blocks_and_stale_does_not() {
+        let s = scratch();
+        let (table, _main, record) = preflight_setup(&s);
+        let store = crate::orchestration::leases::Store::new(&s.0);
+        let mut leases = crate::orchestration::leases::Table::default();
+        let live = crate::orchestration::leases::TerminalFacts {
+            address: "t7".into(),
+            state: crate::orchestration::leases::TerminalState::Live,
+            pid: 42,
+            started_ms: 100,
+            exit_code: None,
+            signal: None,
+        };
+        let held = store.try_acquire(&mut leases, &record.workspace_id, &record.path, &live, 1000).expect("acquire");
+        let report = preflight(
+            &table,
+            &leases,
+            &s.0.join(".recovery-barrier.json"),
+            &record.workspace_id,
+            "main",
+            &[std::process::id()],
+        )
+        .expect("runs");
+        let lease_item = item(&report, "lease");
+        assert!(lease_item.blocked, "{lease_item:?}");
+        assert!(lease_item.fact.contains(&held.lease_id), "names the lease: {}", lease_item.fact);
+        assert!(lease_item.fact.contains("t7"), "names the owner terminal: {}", lease_item.fact);
+
+        let finished = crate::orchestration::leases::TerminalFacts {
+            state: crate::orchestration::leases::TerminalState::Finished,
+            exit_code: Some(0),
+            ..live
+        };
+        crate::orchestration::leases::classify_on_finish(&mut leases, &finished, 2000);
+        let report = preflight(
+            &table,
+            &leases,
+            &s.0.join(".recovery-barrier.json"),
+            &record.workspace_id,
+            "main",
+            &[std::process::id()],
+        )
+        .expect("runs");
+        assert!(!item(&report, "lease").blocked, "a proven-dead owner does not hold the workspace");
+    }
+
+    #[test]
+    fn preflight_unreadable_lease_table_blocks_the_lease_item() {
+        let s = scratch();
+        let (table, _main, record) = preflight_setup(&s);
+        let mut leases = crate::orchestration::leases::Table::default();
+        leases.unreadable = Some(format!("{}: permission denied", s.0.join("leases.json").display()));
+        let report = preflight(
+            &table,
+            &leases,
+            &s.0.join(".recovery-barrier.json"),
+            &record.workspace_id,
+            "main",
+            &[std::process::id()],
+        )
+        .expect("runs");
+        let lease_item = item(&report, "lease");
+        assert!(lease_item.blocked, "unreadable is blocked, never pass: {lease_item:?}");
+        assert!(lease_item.fact.contains("permission denied"));
+    }
+
+    #[test]
+    fn preflight_barrier_refuses_the_whole_preflight_first() {
+        let s = scratch();
+        let (table, _main, record) = preflight_setup(&s);
+        // Dirty the tree too: the barrier refusal must win over every item.
+        std::fs::write(Path::new(&record.path).join("file.txt"), "changed\n").expect("dirty");
+        let barrier_path = s.0.join(".recovery-barrier.json");
+        std::fs::write(&barrier_path, "{}").expect("barrier");
+        let leases = crate::orchestration::leases::Table::default();
+        let err = preflight(&table, &leases, &barrier_path, &record.workspace_id, "main", &[std::process::id()])
+            .expect_err("barrier refuses outright");
+        assert_eq!(err.kind, "recovery_required");
+        assert!(err.message.contains(".recovery-barrier.json"), "names the barrier: {}", err.message);
+    }
+
+    #[test]
+    fn preflight_missing_worktree_blocks_rather_than_passes() {
+        let s = scratch();
+        let (table, _main, record) = preflight_setup(&s);
+        std::fs::remove_dir_all(&record.path).expect("remove the worktree dir");
+        let leases = crate::orchestration::leases::Table::default();
+        let report = preflight(
+            &table,
+            &leases,
+            &s.0.join(".recovery-barrier.json"),
+            &record.workspace_id,
+            "main",
+            &[std::process::id()],
+        )
+        .expect("runs");
+        assert!(item(&report, "uncommitted").blocked, "an unevaluable item blocks: {:?}", item(&report, "uncommitted"));
     }
 }
