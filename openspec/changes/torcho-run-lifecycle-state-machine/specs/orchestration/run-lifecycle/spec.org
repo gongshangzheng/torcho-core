@@ -309,7 +309,7 @@ The daemon SHALL run the run-side reconcile exactly once after startup adoption
 completes and before admission resumes. A run whose terminal was adopted SHALL
 return to its chain state without re-dispatch, a run whose terminal was not
 adopted SHALL park for the unknown exit fact, and acceptance commands SHALL NOT
-be rerun. A second reconcile in the same boot SHALL change nothing.
+be rerun.
 
 *** Scenario: An adopted run keeps its chain state
 - *WHEN* the daemon restarts while a run is ~Executing~ and its holder still answers
@@ -319,15 +319,38 @@ be rerun. A second reconcile in the same boot SHALL change nothing.
 - *WHEN* the daemon starts where no holder survived
 - *THEN* every affected run parks in ~NeedsHuman~ naming the unknown exit fact and keeps its lease
 
-** Requirement: Recovery classifies each run into four classes
+** Requirement: The once-per-boot guard lives in the orchestration tables
+The guard that makes the startup reconcile a single pass SHALL be held by the
+orchestration tables under the core state lock, and SHALL NOT be a field or a
+second mutex on the daemon core. A second reconcile in the same boot SHALL report
+nothing and change nothing.
+
+*** Scenario: A second pass in one boot is empty
+- *WHEN* the startup reconcile is called twice in the same boot
+- *THEN* the second call reports no verdicts and the run records are byte-identical
+
+** Requirement: Recovery classifies each run into four classes, or defers it
 The run side of ~torcho recover~ SHALL classify every run as exactly one of
 ~intact~, ~orphaned~, ~unknown~, or ~missing~, and SHALL act per that class as
-this change's ~design.org~ table states. The classification SHALL be reported
-per run with the observed facts behind it.
+this change's ~design.org~ table states. A run whose machine line has not
+settled SHALL be reported ~deferred~ and left byte-identical instead. The
+classification SHALL be reported per run with the observed facts behind it.
 
 *** Scenario: Each class acts as its table says
 - *WHEN* recovery runs over one run of each class
 - *THEN* the ~intact~ run is rebound and keeps its state, the ~orphaned~ run closes only on its observed exit, the ~unknown~ run parks holding its lease, and the ~missing~ run is named with nothing deleted
+
+*** Scenario: A line that has not settled defers its run
+- *WHEN* the daemon starts and a run's machine line has not been dialed or is still connecting
+- *THEN* the run is reported ~deferred~, its record is unchanged, and it is classified again when that line settles
+
+*** Scenario: A failed line parks its run naming the machine
+- *WHEN* a run's machine line ends failed, unreachable, or needing a login or an update
+- *THEN* the run parks in ~NeedsHuman~ with cause ~line_disconnected~ and the diagnostic names the machine
+
+*** Scenario: A settled line classifies its runs for real
+- *WHEN* a deferred run's machine line connects
+- *THEN* that machine's runs are classified in the same event and an intact run keeps its chain state
 
 *** Scenario: A missing run is named, not cleaned
 - *WHEN* the referenced terminal and worktree are both gone

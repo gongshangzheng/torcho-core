@@ -644,6 +644,13 @@ only the safe actions with ~--apply~, and prints JSON for scripts.
 | ~orphaned~ | parent finished, child terminated by the existing orphan path                   | the run is in its chain state until the exit fact is observed; the first pass parks it in the Blocked-class orphaned park (~Blocked~, cause ~orphaned_observed~), then the ~abandon~ edge ends it ~Terminated~ with outcome ~orphaned~ once the lease is released in audit order and the workspace is kept. An unmet precondition leaves it parked, never ~Terminated~ |
 | ~unknown~  | exit fact unknowable: ~holder_lost~, restart without adoption, disconnected line | park in ~NeedsHuman~ and hold the lease; never guess                                                       |
 | ~missing~  | the referenced terminal and worktree are both gone                              | mark ~missing~ and name it in the output; delete no record and no directory                                |
+| ~deferred~ | the run's machine line has not settled yet: never dialed, or still connecting   | touch nothing; the run is classified again when that line settles, connected or failed                     |
+
+Line state is three-valued, and that is what keeps a restart from turning healthy
+remote work into manual work: connected classifies normally, failed parks, and a
+line that has not settled defers the run instead of parking it, because a line
+nobody has dialed yet is not evidence of anything. The re-run is event-driven off
+the line's own transition, never a timer.
 
 Three rules are absolute for ~recover~: it is idempotent, so a second run in a row
 changes nothing and reports a no-op; it never fabricates an exit fact, never
@@ -723,12 +730,15 @@ anchor.
 | 10 | ~crates/herdr-core/Cargo.toml~                     | a ~[[bin]]~ entry for ~torcho~                                                                 | 3 lines     | ship the second binary                                                    | add the table beside the existing ~[[bin]]~                                |
 | 11 | ~crates/herdr-core/src/SKILL.md~                   | a section on delegation, documents, and the kill guard                                     | ~20 lines    | the repository requires the manual to track agent-facing behavior          | append a section; no anchor in the middle                                  |
 | 12 | ~schema/hc.openrpc.json~                           | regenerated                                                                               | generated   | the published schema follows the method table                             | ~HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0~                     |
-| 13 | ~crates/herdr-core/src/runtime.rs~                 | one call inside ~Core::record_finish~ after ~st.reg.finish(...)~ at line 414, handing the observed terminal record to the run side | ~4 lines    | every finish enters the daemon there, for every cause: an exit, a kill, ~holder_lost~, and ~stopped_by_restart~ | insert after that call; it reads the record it already holds and writes no terminal fact |
-| 14 | ~crates/herdr-core/src/runtime.rs~                 | the startup reconcile call in ~Core::start~ after ~attach_all~ returns, plus the one-shot guard field it needs | ~20 lines   | the layer-wide reconcile must run after adoption and before the core serves anything, or a restart would resume admission over runs nobody classified | call it after ~attach_all~; the guard makes a second call in one boot a no-op |
+| 13 | ~crates/herdr-core/src/runtime.rs~, ~crates/herdr-core/src/remote.rs~ | the daemon's calls into the run side: the finish hook after ~st.reg.finish(...)~ in ~Core::record_finish~, the startup reconcile after ~attach_all~ returns in ~Core::start~, and the line-settle reclassification where a machine line becomes connected (~remote.rs~, ~hold~) or fails (~remote.rs~, the ~down~ closure) | ~65 lines   | the run side must learn of every finish, classify loaded runs once before admission, and re-classify the runs waiting on a line when it settles; there is no other point in the daemon where those facts arrive | insert the three calls and the two small helpers they need (~observe_run_finish~, ~reconcile_machine_runs~, ~line_states~); the hooks read the records they already hold and write no terminal fact, and the once-per-boot guard lives in ~orchestration::Tables~, not in ~Core~ |
+| 14 | ~crates/herdr-core/src/runtime/tests.rs~           | the two wiring tests: a finish reaching its run through ~record_finish~, and a loaded run classified at startup | ~110 lines  | the wiring must be proven by invocation, not by prose, and there is no test file outside this one that can reach ~Core::start~ and ~Core::record_finish~ | tests only: added below the existing tests, no existing test modified |
 
-Row 14 was added when the wiring landed. Child 3 owns I24 and the admission
-gate; this row only places the call in ~Core::start~ and keeps the run-side
-reconcile idempotent for the second boot of the same state.
+Row 13 was extended, not added, when the wiring landed: the finish hook was its
+original content, and the startup and line-settle calls are the same kind of
+base change. Row 14 records the upstream test file explicitly so a reviewer
+replaying the diff can see it is additive. The one-shot guard is deliberately
+**not** in this table: it lives in ~orchestration::Tables~, which this change
+owns, so no second mutex sits beside ~Core.state~.
 
 Row 13 was added when child 2 was authored: child 1 shipped
 ~leases::classify_on_finish~ with no production call site, and

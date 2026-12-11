@@ -305,8 +305,8 @@ Three hook points exist and one of them is a base change.
    run side, which sets the run's exit fact from it, parks the run when the fact
    is missing, and calls ~leases::classify_on_finish~ with the same observation
    so that lease classification and the run decision cannot disagree. This is
-   base change row 13: the master's Base changes table has no row for a call
-   inside ~record_finish~.
+   base change row 13, which also carries the startup and line-settle calls
+   below: the master's Base changes table has no row for any of them.
 2. The parent-death cascade. Nothing new is written. A run admitted
    ~ephemeral_parent~ starts its terminal with ~die_with_parent~ set, exactly as
    ~hc run~ does by default; ~record_finish~ enqueues ~notes::Job::Orphaned~
@@ -318,10 +318,33 @@ Three hook points exist and one of them is a base change.
    through ~Tables::load~), then calls ~attach_all~ (~runtime.rs:282~), which
    adopts holders and records ~stopped_by_restart~ for what nothing adopted. The
    run-side reconcile therefore runs after ~attach_all~ returns and before any
-   admission work starts. This child wires the call and owns the one-shot guard
-   (base change row 14); child 3 still owns I24 and the admission gate that the
-   call precedes, and a second boot over the same state is a no-op because the
-   pass itself is idempotent.
+   admission work starts. The once-per-boot guard lives in
+   ~orchestration::Tables~, beside the records it covers and under the state
+   lock, so there is no second mutex next to ~Core.state~ and no ~Core~ field;
+   child 3 still owns I24 and the admission gate that the call precedes, and a
+   second boot over the same state is a no-op because the pass itself is
+   idempotent.
+4. The line-settle reclassification. A run on a machine depends on that machine's
+   line, and the daemon settles a line in exactly two places: ~remote::hold~
+   (~remote.rs:500~) inserts ~LineState::Connected~, and the ~down~ closure in
+   ~remote::supervise~ (~remote.rs:390~) inserts ~Unreachable~, ~NeedsLogin~, or
+   ~NeedsUpdate~. The reconcile reads the line as three values — connected,
+   failed, not yet known — and a machine nobody has dialed is not yet known, so
+   its runs are deferred rather than parked. When a line settles, the daemon
+   re-classifies that machine's runs there and then: the re-run is driven by the
+   line's own transition, never by a timer. At startup no line has been dialed,
+   so every remote run is deferred and each one is classified when its machine
+   connects.
+
+Line state is three-valued on purpose. A line that has not settled — never
+dialed, or still connecting — is not a failed line, and treating the two alike
+would park every remote run on every daemon restart and make a restart turn
+healthy remote work into manual work. The three readings are: connected,
+classify normally; failed, park in ~NeedsHuman~ naming the machine; not yet
+known, leave the record byte-identical and classify it again when the line
+settles. The report names the third case as ~deferred~ so an operator can see
+what is waiting and why, and a deferred run contributes nothing to reclaim
+because nothing about it has been decided.
 
 The run side never enqueues a job, never kills a terminal, and never writes a
 terminal record. The guard in the other direction (child 5's ~hc kill~ refusal)
@@ -345,11 +368,12 @@ acceptance is not verified, and passing acceptance with no confirmed exit is not
 verified. A report disposition changes no state, and ~report~ is not a
 verification path.
 
-** Recovery: the run side's four classes
+** Recovery: the run side's four classes, and the one that waits
 
 ~torcho recover~ classifies every run as ~intact~, ~orphaned~, ~unknown~, or
-~missing~ and acts per the master's table. The run side's reads and writes per
-class:
+~missing~ and acts per the master's table. A run whose machine line has not
+settled is reported ~deferred~ instead, which is not a fifth action but the
+absence of one. The run side's reads and writes per class:
 
 | Class      | Run-side read                                                        | Run-side action                                                        |
 |------------+----------------------------------------------------------------------+------------------------------------------------------------------------|
@@ -357,6 +381,7 @@ class:
 | ~orphaned~ | parent finished, child finished with an exit code or a signal         | release the lease through ~leases~, close ~Terminated~ with outcome ~orphaned~ |
 | ~unknown~  | one of the three fail-closed causes                                   | park in ~NeedsHuman~ with the cause named; keep the lease               |
 | ~missing~  | terminal absent and workspace path absent                             | set outcome ~missing~ and name it; delete nothing                       |
+| ~deferred~ | the run's machine line has not settled: never dialed, or still connecting | write nothing; classify again when the line settles                 |
 
 Idempotence is a property of the actions, not a guard: an intact run rebound to
 the same terminal is unchanged, an orphaned run already terminated has no live
@@ -448,10 +473,11 @@ the record's field list is closed.
 | ~orchestration/run/verdict.rs~                          | the exit fact, acceptance results, report disposition per attempt, verification    |
 | ~orchestration/run/policy.rs~                           | the two immutable policy fields, admission defaults, the change refusal            |
 | ~orchestration/run/gate.rs~                             | the five-conjunct gate, blocker names, the per-run reap decision                   |
-| ~orchestration/run/hooks.rs~                            | the finish hook body, the orphan cascade observation, the startup reconcile entry   |
-| ~orchestration/run/recover.rs~                          | the four-class run-side classification and its idempotent actions                   |
-| ~orchestration/mod.rs~                                  | the runs table field, one save arm, one writer entry (child 1's file, extended)     |
-| ~crates/herdr-core/src/runtime.rs~                      | the one call inside ~Core::record_finish~ (base row 13)                            |
+| ~orchestration/run/hooks.rs~                            | the finish hook body and the orphan cascade observation                             |
+| ~orchestration/run/recover.rs~                          | the four-class run-side classification, the deferred case, and its idempotent actions |
+| ~orchestration/mod.rs~                                  | the runs table field, one save arm, one writer entry, and the once-per-boot reconcile guard (child 1's file, extended) |
+| ~crates/herdr-core/src/runtime.rs~, ~remote.rs~          | the daemon's calls into the run side (base row 13)                                 |
+| ~crates/herdr-core/src/runtime/tests.rs~                | the two wiring tests only, added below the existing ones (base row 14)             |
 
 ~run.rs~ is the only new top-level file in ~orchestration/~; every other new file
 sits beneath it in ~orchestration/run/~. ~orchestration/report.rs~ stays child
@@ -470,15 +496,23 @@ generic over a path.
 
 One row, and it is the only one:
 
-| #  | File                                 | Change                                                                       | Size    | Reason                                                                 |
-|----+--------------------------------------+------------------------------------------------------------------------------+---------+------------------------------------------------------------------------|
-| 13 | ~crates/herdr-core/src/runtime.rs~    | one call in ~Core::record_finish~ after ~st.reg.finish(...)~ at line 414     | ~4 lines | that function is the only place the daemon observes a finish, for every cause |
+| #  | File                                             | Change                                                                                          | Size       | Reason                                                                 |
+|----+--------------------------------------------------+-------------------------------------------------------------------------------------------------+------------+------------------------------------------------------------------------|
+| 13 | ~crates/herdr-core/src/runtime.rs~, ~remote.rs~   | the daemon's calls into the run side: the finish hook in ~Core::record_finish~, the startup reconcile in ~Core::start~, and the line-settle reclassification in ~remote::hold~ and the ~down~ closure | ~65 lines  | those are the only places the daemon observes a finish, finishes adopting, or settles a machine line |
+| 14 | ~crates/herdr-core/src/runtime/tests.rs~          | the two wiring tests, appended below the existing tests                                         | ~110 lines | the wiring must be proven by invocation, and no other test file can reach ~Core::start~ and ~Core::record_finish~ |
 
-Row 13 is a new row beyond the master's rows 1 to 12, which this child otherwise
-needs none of. Without it, a run cannot learn that its terminal ended except by
-polling the registry, and the holder-loss and restart causes would never reach
-the run side at all. The call is one line plus its error handling and it reads
-the record it already holds; it writes no terminal fact.
+Rows 13 and 14 are new rows beyond the master's rows 1 to 12, which this child
+otherwise needs none of. Without row 13 a run cannot learn that its terminal
+ended except by polling the registry, the holder-loss and restart causes would
+never reach the run side, and a run parked by a restart would never be
+reclassified when its machine line came back. Its calls read the records they
+already hold and write no terminal fact. Row 14 is tests only: it states plainly
+that the change is additive and that no existing test was modified, so a reviewer
+replaying the diff on a later upstream can see it.
+
+The once-per-boot guard is deliberately not a base row: it is a field and a
+method on ~orchestration::Tables~, which this child owns, so no second mutex
+exists beside ~Core.state~ and no ~Core~ field is added.
 
 * Invariants this child must satisfy
 
@@ -652,7 +686,9 @@ invariant I11 is what makes this rollback safe.
 Archive. This child may be archived when its fourteen invariant tests pass, the
 whole suite passes (~just check~), the compatibility test is unchanged, and
 ~git diff --stat~ against ~f4522bc~ shows only ~orchestration/mod.rs~,
-~runtime.rs~, and new files under ~crates/herdr-core/src/orchestration/~.
+~runtime.rs~, ~remote.rs~ (the three line-settle and reconcile calls),
+~runtime/tests.rs~ (tests only), and new files under
+~crates/herdr-core/src/orchestration/~.
 
 * Open Questions
 
