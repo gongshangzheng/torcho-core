@@ -2,7 +2,9 @@
 //! its file. The run side holds the reference to a workspace, a lease, and a
 //! terminal; none of those records holds a run side reference.
 
+pub mod gate;
 pub mod parking;
+pub mod policy;
 pub mod provision;
 pub mod transition;
 pub mod verdict;
