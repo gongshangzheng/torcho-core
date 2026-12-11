@@ -11,6 +11,7 @@ pub mod git;
 pub mod leases;
 pub mod occupancy;
 pub mod persistence;
+pub mod run;
 pub mod types;
 pub mod workspace;
 
@@ -26,19 +27,21 @@ pub const DIR: &str = "orchestration";
 pub struct Tables {
     pub workspaces: workspace::Table,
     pub leases: leases::Table,
+    pub runs: run::Table,
     files: Option<Files>,
 }
 
 struct Files {
     workspaces: persistence::Writer,
     leases: persistence::Writer,
+    runs: persistence::Writer,
 }
 
 impl Default for Tables {
     /// Empty tables with no writers: only a `State` built outside `Core::start`
     /// gets this, and such a table can never persist.
     fn default() -> Tables {
-        Tables { workspaces: Default::default(), leases: Default::default(), files: None }
+        Tables { workspaces: Default::default(), leases: Default::default(), runs: Default::default(), files: None }
     }
 }
 
@@ -49,10 +52,12 @@ impl Tables {
         let files = Files {
             workspaces: persistence::Writer::new(dir.join(workspace::FILE))?,
             leases: persistence::Writer::new(dir.join(leases::FILE))?,
+            runs: persistence::Writer::new(dir.join(run::FILE))?,
         };
         Ok(Tables {
             workspaces: workspace::Table::load(&dir.join(workspace::FILE))?,
             leases: leases::Table::load(&dir.join(leases::FILE)),
+            runs: run::Table::load(&dir.join(run::FILE)),
             files: Some(files),
         })
     }
@@ -72,12 +77,18 @@ impl Tables {
                 Err(e) => eprintln!("core: cannot save leases: {e}"),
             }
         }
+        if self.runs.take_dirty() {
+            match serde_json::to_vec(&self.runs.snapshot()) {
+                Ok(bytes) => files.runs.save(bytes),
+                Err(e) => eprintln!("core: cannot save runs: {e}"),
+            }
+        }
     }
 
     /// The writers, cloned so their flush can be awaited without the state lock.
     pub fn writers(&self) -> Vec<persistence::Writer> {
         match &self.files {
-            Some(files) => vec![files.workspaces.clone(), files.leases.clone()],
+            Some(files) => vec![files.workspaces.clone(), files.leases.clone(), files.runs.clone()],
             None => Vec::new(),
         }
     }

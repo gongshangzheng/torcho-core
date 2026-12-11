@@ -1,0 +1,532 @@
+//! The persisted ~Run~ record: one record per dispatch attempt, its table, and
+//! its file. The run side holds the reference to a workspace, a lease, and a
+//! terminal; none of those records holds a run side reference.
+
+pub mod transition;
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::io;
+use std::path::Path;
+use std::sync::atomic::AtomicBool;
+
+/// The file every run record lives in, under the orchestration directory.
+pub const FILE: &str = "runs.json";
+
+/// The history kept on a record: how a run arrived where it is, bounded so the
+/// file stays small as runs live long.
+pub const HISTORY_LIMIT: usize = 32;
+
+/// Trim a history to its newest edges: appending is the only growth, and the
+/// oldest edge is the first to go.
+pub fn trim_history(history: &mut Vec<Edge>) {
+    if history.len() > HISTORY_LIMIT {
+        let excess = history.len() - HISTORY_LIMIT;
+        history.drain(..excess);
+    }
+}
+
+pub const KIND_UNREADABLE: &str = "unavailable";
+pub const KIND_TERMINAL_BOUND: &str = "terminal_bound";
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Event {
+    Delegate,
+    Provision,
+    Execute,
+    Settle,
+    Verify,
+    Reap,
+    Terminate,
+    Park,
+    Resume,
+    DecideAccept,
+    DecideRetry,
+    DecideAbort,
+}
+
+impl Event {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Event::Delegate => "delegate",
+            Event::Provision => "provision",
+            Event::Execute => "execute",
+            Event::Settle => "settle",
+            Event::Verify => "verify",
+            Event::Reap => "reap",
+            Event::Terminate => "terminate",
+            Event::Park => "park",
+            Event::Resume => "resume",
+            Event::DecideAccept => "decide accept",
+            Event::DecideRetry => "decide retry",
+            Event::DecideAbort => "decide abort",
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    #[default]
+    Admitted,
+    Provisioned,
+    Executing,
+    Settled,
+    Verified,
+    Reaped,
+    Terminated,
+    Blocked,
+    NeedsHuman,
+}
+
+impl State {
+    pub fn is_terminal(&self) -> bool {
+        matches!(self, State::Terminated)
+    }
+
+    pub fn is_parked(&self) -> bool {
+        matches!(self, State::Blocked | State::NeedsHuman)
+    }
+
+    pub fn name(&self) -> &'static str {
+        match self {
+            State::Admitted => "Admitted",
+            State::Provisioned => "Provisioned",
+            State::Executing => "Executing",
+            State::Settled => "Settled",
+            State::Verified => "Verified",
+            State::Reaped => "Reaped",
+            State::Terminated => "Terminated",
+            State::Blocked => "Blocked",
+            State::NeedsHuman => "NeedsHuman",
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ParkKind {
+    Blocked,
+    NeedsHuman,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ReclaimPolicy {
+    #[default]
+    WhenDone,
+    Never,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Survival {
+    #[default]
+    EphemeralParent,
+    Independent,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Panel {
+    #[serde(rename = "none")]
+    #[default]
+    NoPanel,
+    #[serde(rename = "observe")]
+    Observe,
+    #[serde(rename = "lead")]
+    Lead,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    Completed,
+    Aborted,
+    Orphaned,
+    Missing,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ParkReason {
+    pub kind: ParkKind,
+    pub detail: String,
+    pub release_condition: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct TaskRef {
+    pub change: String,
+    pub leaf: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Evidence {
+    pub recorded: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recorded_ms: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ReportStatus {
+    #[default]
+    Unknown,
+    Preserved,
+    AbsentConfirmed,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Report {
+    pub status: ReportStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirmation_basis: Option<String>,
+    pub attempt: u32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct LastExit {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signal: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_ms: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Edge {
+    pub event: Event,
+    pub from: Option<State>,
+    pub to: State,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub skip: bool,
+    pub ms: u64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub basis: String,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Run {
+    pub run_id: String,
+    pub attempt: u32,
+    pub state: State,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parked_from: Option<State>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub park_reason: Option<ParkReason>,
+    pub reclaim_policy: ReclaimPolicy,
+    pub survival: Survival,
+    pub panel: Panel,
+    pub role: String,
+    pub task: TaskRef,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lease_id: Option<String>,
+    pub evidence: Evidence,
+    pub report: Report,
+    pub last_exit: LastExit,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<Outcome>,
+    pub created_ms: u64,
+    pub updated_ms: u64,
+    #[serde(default)]
+    pub history: Vec<Edge>,
+}
+
+impl Run {
+    /// The edge the master table calls a skip, recorded as one: an abort decision
+    /// leaving ~NeedsHuman~ for ~Terminated~ without settling, verifying, or reaping.
+    pub fn last_edge_was_a_skip(&self) -> bool {
+        self.history.last().is_some_and(|edge| edge.skip)
+    }
+}
+
+#[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
+pub struct RunFile {
+    #[serde(default)]
+    pub runs: Vec<Run>,
+}
+
+/// The run table: loaded from its file, remembered as unreadable when the file
+/// cannot be trusted, and marked dirty for the snapshot writer.
+#[derive(Default)]
+pub struct Table {
+    pub runs: BTreeMap<(String, u32), Run>,
+    /// Set when the file could not be read: a record that cannot be read must
+    /// not be read as absent, so no write replaces the file while this stands.
+    pub unreadable: Option<String>,
+    dirty: AtomicBool,
+}
+
+impl Table {
+    /// Never fails: an unreadable file is remembered, never silently cleared.
+    pub fn load(path: &Path) -> Table {
+        let parse = |bytes: &[u8]| {
+            serde_json::from_slice::<RunFile>(bytes).map(|f| f.runs).map_err(|e| format!("{}: {e}", path.display()))
+        };
+        let (records, unreadable) = match std::fs::read(path) {
+            Ok(bytes) => match parse(&bytes) {
+                Ok(records) => (records, None),
+                Err(e) => (Vec::new(), Some(e)),
+            },
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (Vec::new(), None),
+            Err(e) => (Vec::new(), Some(format!("{}: {e}", path.display()))),
+        };
+        let mut runs = BTreeMap::new();
+        for mut record in records {
+            trim_history(&mut record.history);
+            runs.insert((record.run_id.clone(), record.attempt), record);
+        }
+        Table { runs, unreadable, dirty: AtomicBool::new(false) }
+    }
+
+    pub fn snapshot(&self) -> RunFile {
+        let mut runs: Vec<Run> = self.runs.values().cloned().collect();
+        runs.sort_by(|a, b| (a.run_id.as_str(), a.attempt).cmp(&(b.run_id.as_str(), b.attempt)));
+        for record in &mut runs {
+            trim_history(&mut record.history);
+        }
+        RunFile { runs }
+    }
+
+    pub fn take_dirty(&self) -> bool {
+        self.dirty.swap(false, std::sync::atomic::Ordering::SeqCst)
+    }
+
+    pub fn mark_dirty(&self) {
+        self.dirty.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub fn get(&self, run_id: &str, attempt: u32) -> Option<&Run> {
+        self.runs.get(&(run_id.to_string(), attempt))
+    }
+
+    /// The other live record bound to the same terminal, if one stands. A binding
+    /// is (machine, terminal); a terminated run binds nothing.
+    fn live_binding(
+        &self,
+        terminal: Option<&str>,
+        machine: Option<&str>,
+        except: Option<&(String, u32)>,
+    ) -> Option<Run> {
+        let terminal = terminal?;
+        self.runs
+            .values()
+            .find(|r| {
+                except.is_none_or(|key| (r.run_id.as_str(), r.attempt) != (key.0.as_str(), key.1))
+                    && !r.state.is_terminal()
+                    && r.terminal.as_deref() == Some(terminal)
+                    && r.machine.as_deref() == machine
+            })
+            .cloned()
+    }
+
+    /// Insert or replace one record, trimming its history and marking the table
+    /// dirty. Refused while the file was unreadable, and when the record would
+    /// bind a terminal a live run already binds.
+    pub fn put(&mut self, mut record: Run) -> Result<Run, crate::rpc::RpcError> {
+        if let Some(why) = &self.unreadable {
+            return Err(crate::rpc::RpcError::new(
+                KIND_UNREADABLE,
+                format!("run records cannot be read: {why}"),
+                "the records are uncertain, so no run can be written until a person inspects the file",
+            ));
+        }
+        let key = (record.run_id.clone(), record.attempt);
+        if let Some(other) = self.live_binding(record.terminal.as_deref(), record.machine.as_deref(), Some(&key)) {
+            return Err(crate::rpc::RpcError::new(
+                KIND_TERMINAL_BOUND,
+                format!(
+                    "terminal {} is already bound to live run {} attempt {}",
+                    record.terminal.as_deref().unwrap_or_default(),
+                    other.run_id,
+                    other.attempt
+                ),
+                "a live terminal is bound to at most one non-terminal run; terminate or park that run first",
+            ));
+        }
+        trim_history(&mut record.history);
+        self.runs.insert(key, record.clone());
+        self.mark_dirty();
+        Ok(record)
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn with_lock<T>(f: impl FnOnce() -> T) -> T {
+    crate::orchestration::leases::under_state_lock_for_tests(f)
+}
+
+#[cfg(test)]
+pub(crate) fn sample_record(state: State) -> Run {
+    Run {
+        run_id: "0123456789abcdef01234567".into(),
+        attempt: 1,
+        state,
+        parked_from: None,
+        park_reason: None,
+        reclaim_policy: ReclaimPolicy::WhenDone,
+        survival: Survival::EphemeralParent,
+        panel: Panel::NoPanel,
+        role: "worker".into(),
+        task: TaskRef { change: "torcho-run-lifecycle-state-machine".into(), leaf: "82d75a14".into() },
+        machine: None,
+        terminal: Some("t7".into()),
+        workspace_id: Some("0123456789abcdef01234568".into()),
+        lease_id: Some("0123456789abcdef01234569".into()),
+        evidence: Evidence::default(),
+        report: Report::default(),
+        last_exit: LastExit::default(),
+        outcome: None,
+        created_ms: 1000,
+        updated_ms: 1000,
+        history: Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    fn table_with(record: Run) -> Table {
+        let mut table = Table::default();
+        table.runs.insert((record.run_id.clone(), record.attempt), record);
+        table
+    }
+
+    fn recorded(table: &Table, run_id: &str, attempt: u32) -> Vec<u8> {
+        serde_json::to_vec(table.get(run_id, attempt).expect("recorded")).expect("serializes")
+    }
+
+    fn scratch_dir() -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("hc-run-table-{}", crate::platform::random_hex()));
+        std::fs::create_dir_all(&dir).expect("scratch");
+        dir
+    }
+
+    #[test]
+    fn restart_reloads_state() {
+        let dir = scratch_dir();
+        let path = dir.join(FILE);
+        let mut record = sample_record(State::Settled);
+        record.history.push(Edge {
+            event: Event::Settle,
+            from: Some(State::Executing),
+            to: State::Settled,
+            skip: false,
+            ms: 2000,
+            note: String::new(),
+            basis: String::new(),
+        });
+        record.updated_ms = 2000;
+        let mut table = Table::default();
+        let stored = table.put(record).expect("the record is stored");
+        std::fs::write(&path, serde_json::to_vec(&table.snapshot()).expect("snapshot")).expect("write runs file");
+
+        let reloaded = Table::load(&path);
+        assert!(reloaded.unreadable.is_none(), "the file reads clean: {:?}", reloaded.unreadable);
+        let again = reloaded.get("0123456789abcdef01234567", 1).expect("the run reloads");
+        assert_eq!(again, &stored, "the record reloads exactly as it was written");
+        assert_eq!(again.state, State::Settled);
+        assert_eq!(again.updated_ms, 2000);
+        assert_eq!(again.history.last().expect("edge").event, Event::Settle);
+        std::fs::remove_dir_all(dir).expect("clean up");
+    }
+
+    #[test]
+    fn an_unreadable_file_is_remembered_and_blocks_writes() {
+        let dir = scratch_dir();
+        let path = dir.join(FILE);
+        std::fs::write(&path, b"not json\n").expect("write garbage");
+        let mut table = Table::load(&path);
+        let why = table.unreadable.clone().expect("the failure is remembered");
+        assert!(why.contains("runs.json"), "names the file: {why}");
+        assert!(table.runs.is_empty(), "nothing is read as absent");
+        let err = table.put(sample_record(State::Admitted)).expect_err("no write over an unreadable file");
+        assert_eq!(err.kind, KIND_UNREADABLE);
+        std::fs::remove_dir_all(dir).expect("clean up");
+    }
+
+    #[test]
+    fn terminal_record_gains_no_field() {
+        use crate::terminals::{NewTerminal, Public, Registry};
+        let mut reg = Registry::default();
+        let id = reg
+            .create(NewTerminal { argv: vec!["true".into()], cwd: "/".into(), ..Default::default() }, 1000)
+            .expect("terminal creates");
+        let wire = serde_json::to_value(Public(reg.terminals[&id].clone())).expect("serializes");
+        let now = serde_json::to_value(&reg.terminals[&id]).expect("serializes");
+        let forbidden = ["run_id", "run", "role", "reclaim_policy", "survival", "panel", "attempt", "parked_from"];
+        for (what, value) in [("wire", &wire), ("stored", &now)] {
+            let Value::Object(fields) = value else { panic!("{what} record is an object") };
+            for key in fields.keys() {
+                assert!(!forbidden.contains(&key.as_str()), "{what} terminal record carries {key:?}");
+                assert!(!key.to_ascii_lowercase().contains("run"), "{what} terminal record carries run-shaped {key:?}");
+            }
+        }
+        let record = serde_json::to_value(sample_record(State::Executing)).expect("run serializes");
+        let Value::Object(fields) = &record else { panic!("run record is an object") };
+        for key in ["token", "capability_digest", "pid", "exit_code", "signal", "screen", "status"] {
+            assert!(!fields.contains_key(key), "run record duplicates {key:?}; the lease and terminal records hold it");
+        }
+        assert!(fields.contains_key("lease_id"), "the run names the lease it holds");
+    }
+
+    #[test]
+    fn history_is_bounded_to_32_edges() {
+        let mut record = sample_record(State::Executing);
+        for i in 0..40u64 {
+            record.history.push(Edge {
+                event: Event::Settle,
+                from: Some(State::Executing),
+                to: State::Settled,
+                skip: false,
+                ms: 1000 + i,
+                note: String::new(),
+                basis: String::new(),
+            });
+        }
+        let mut table = Table::default();
+        let stored = table.put(record).expect("insert");
+        assert_eq!(stored.history.len(), HISTORY_LIMIT, "the oldest edges are dropped");
+        assert_eq!(stored.history.first().expect("first").ms, 1008, "the newest 32 survive");
+        assert_eq!(stored.history.last().expect("last").ms, 1039);
+    }
+
+    #[test]
+    fn one_terminal_one_run() {
+        let mut table = table_with(sample_record(State::Executing));
+        let mut rival = sample_record(State::Admitted);
+        rival.run_id = "0123456789abcdef01234568".into();
+        let err = table.put(rival.clone()).expect_err("a second live run on one terminal is refused");
+        assert_eq!(err.kind, KIND_TERMINAL_BOUND);
+        assert!(err.message.contains("0123456789abcdef01234567"), "names the holder: {}", err.message);
+
+        rival.machine = Some("laptop".into());
+        table.put(rival.clone()).expect("a different machine is a different terminal");
+        rival.machine = None;
+        table.runs.get_mut(&("0123456789abcdef01234567".into(), 1)).expect("holder").state = State::Terminated;
+        table.put(rival).expect("a terminated run binds nothing");
+    }
+}
