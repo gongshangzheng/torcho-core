@@ -3,6 +3,7 @@
 //! terminal; none of those records holds a run side reference.
 
 pub mod transition;
+pub mod verdict;
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -413,10 +414,6 @@ mod tests {
         let mut table = Table::default();
         table.runs.insert((record.run_id.clone(), record.attempt), record);
         table
-    }
-
-    fn recorded(table: &Table, run_id: &str, attempt: u32) -> Vec<u8> {
-        serde_json::to_vec(table.get(run_id, attempt).expect("recorded")).expect("serializes")
     }
 
     fn scratch_dir() -> std::path::PathBuf {
