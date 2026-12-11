@@ -1,1 +1,567 @@
-//! The four-class run-side recovery classification (leaf 8).
+//! The run side of layer-wide recovery: classify every record into one of four
+//! classes and act per class. Idempotent by construction — every action is a
+//! function of observed state, so a second pass finds nothing to change — and
+//! never verification: no evidence is written and no acceptance is rerun.
+
+use crate::orchestration::leases::{ApplyOutcome, Facts as LeaseFacts, Request, Store, TerminalFacts, TerminalState};
+use crate::orchestration::run::parking::{RELEASE_CONDITION, park_cause};
+use crate::orchestration::run::transition::Observed;
+use crate::orchestration::run::verdict::TerminalObservation;
+use crate::orchestration::run::{Event, Outcome, ParkCause, ParkKind, Run, State, Table};
+use crate::orchestration::workspace;
+use crate::rpc::RpcError;
+use crate::terminals::Terminal;
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Class {
+    Intact,
+    Orphaned,
+    Unknown,
+    Missing,
+}
+
+impl Class {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Class::Intact => "intact",
+            Class::Orphaned => "orphaned",
+            Class::Unknown => "unknown",
+            Class::Missing => "missing",
+        }
+    }
+}
+
+/// What classification reads, gathered by the caller before any lock: terminal
+/// records, workspace records, and the connectedness of each machine line.
+pub struct Facts<'a> {
+    pub terminals: &'a BTreeMap<u32, Terminal>,
+    pub workspaces: &'a workspace::Table,
+    /// Whether each machine's line is connected. A machine with no entry here is
+    /// not connected, which is what parks its runs.
+    pub lines: &'a BTreeMap<String, bool>,
+    pub now_ms: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Verdict {
+    pub run_id: String,
+    pub attempt: u32,
+    pub class: Class,
+    pub detail: String,
+    pub action: String,
+    pub changed: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Report {
+    pub verdicts: Vec<Verdict>,
+    pub changed: bool,
+}
+
+fn terminal_for<'a>(facts: &'a Facts<'_>, address: Option<&str>) -> Option<&'a Terminal> {
+    let address = address?;
+    facts.terminals.values().find(|t| t.address == address)
+}
+
+fn workspace_kept(facts: &Facts<'_>, record: &Run) -> bool {
+    record
+        .workspace_id
+        .as_ref()
+        .and_then(|id| facts.workspaces.workspaces.get(id))
+        .is_some_and(|w| std::path::Path::new(&w.path).exists())
+}
+
+fn line_down(facts: &Facts<'_>, record: &Run) -> bool {
+    record.machine.as_ref().is_some_and(|machine| facts.lines.get(machine).copied() != Some(true))
+}
+
+/// The lease instance this run holds, when the table still carries it.
+pub fn lease_of<'a>(
+    leases: &'a crate::orchestration::leases::Table,
+    record: &Run,
+) -> Option<&'a crate::orchestration::types::LeaseRecord> {
+    let id = record.lease_id.as_deref()?;
+    leases.leases.get(id)
+}
+
+/// Classify one record. Order matters: a finished record is intact (nothing to
+/// do), then an exit observed under a finished parent is orphaned, then a record
+/// this core cannot trust is unknown, and only a record whose terminal and
+/// worktree are both gone is missing.
+pub fn classify(record: &Run, facts: &Facts<'_>, leases: &crate::orchestration::leases::Table) -> (Class, String) {
+    if record.state.is_terminal() || record.outcome == Some(Outcome::Missing) {
+        return (Class::Intact, format!("run {} is already {}", record.run_id, record.state.name()));
+    }
+    let Some(address) = record.terminal.as_deref() else {
+        return if workspace_kept(facts, record) {
+            (Class::Unknown, format!("run {} names no terminal while its worktree stands", record.run_id))
+        } else {
+            (Class::Missing, format!("run {} names no terminal and its worktree is gone", record.run_id))
+        };
+    };
+    if line_down(facts, record) {
+        return (Class::Unknown, format!("machine line for {address} is not connected"));
+    }
+    let Some(terminal) = terminal_for(facts, Some(address)) else {
+        return if workspace_kept(facts, record) {
+            (Class::Unknown, format!("terminal {address} is absent from the registry while the worktree still exists"))
+        } else {
+            (Class::Missing, format!("terminal {address} and the worktree are both gone"))
+        };
+    };
+    let observed = TerminalObservation::from_terminal(terminal);
+    if observed.exit_proven {
+        let parent_finished = terminal
+            .parent
+            .as_deref()
+            .and_then(|parent| facts.terminals.values().find(|t| t.address == parent))
+            .is_some_and(|parent| !parent.is_live());
+        if parent_finished {
+            return (
+                Class::Orphaned,
+                format!("terminal {address} exited with an observed fact after its parent finished"),
+            );
+        }
+        return (
+            Class::Intact,
+            format!("terminal {address} exited with an observed fact; the run keeps its chain state"),
+        );
+    }
+    if park_cause(record, Some(terminal), facts.lines.get(record.machine.as_deref().unwrap_or_default()).copied())
+        .is_some()
+    {
+        return (Class::Unknown, format!("terminal {address} has no observable exit fact"));
+    }
+    let lease_matches = lease_of(leases, record).is_none_or(|lease| lease.terminal == address);
+    if observed.live_with_pid && lease_matches && workspace_kept(facts, record) {
+        return (Class::Intact, format!("terminal {address} is live and bound; the run keeps running"));
+    }
+    (Class::Unknown, format!("terminal {address} is live without a pid, so its program is unproven"))
+}
+
+/// Park an orphaned run in the Blocked-class orphan park. Nobody may resume it;
+/// the abandon edge is its only way out.
+fn park_orphaned(runs: &mut Table, record: &Run, detail: &str, now_ms: u64) -> Result<Run, RpcError> {
+    let observed = Observed {
+        park_kind: Some(ParkKind::Blocked),
+        park_cause: Some(ParkCause::OrphanedObserved),
+        park_detail: format!("orphaned_observed: {detail}"),
+        park_release: RELEASE_CONDITION.into(),
+        now_ms,
+        ..Observed::default()
+    };
+    crate::orchestration::run::transition::apply(runs, &record.run_id, record.attempt, Event::Park, &observed)
+}
+
+fn park_unknown(runs: &mut Table, record: &Run, facts: &Facts<'_>, detail: &str) -> Result<Run, RpcError> {
+    let terminal = terminal_for(facts, record.terminal.as_deref());
+    let cause = terminal
+        .and_then(|t| {
+            park_cause(record, Some(t), facts.lines.get(record.machine.as_deref().unwrap_or_default()).copied())
+        })
+        .unwrap_or(ParkCause::Other);
+    let observed = Observed {
+        park_kind: Some(ParkKind::NeedsHuman),
+        park_cause: Some(cause),
+        park_detail: format!("recovery classified the run unknown: {detail}"),
+        park_release: RELEASE_CONDITION.into(),
+        now_ms: facts.now_ms,
+        ..Observed::default()
+    };
+    crate::orchestration::run::transition::apply(runs, &record.run_id, record.attempt, Event::Park, &observed)
+}
+
+/// Release the run's lease through the audited deletion child 1 exports. A
+/// failed release is returned as an error and the run stays parked: the only
+/// unrecoverable case is one where nobody knows whether the delete ran.
+fn release_lease(
+    leases: &mut crate::orchestration::leases::Table,
+    store: &Store,
+    record: &Run,
+    terminal: Option<&Terminal>,
+    now_ms: u64,
+) -> Result<(), RpcError> {
+    let Some(lease) = lease_of(leases, record).cloned() else { return Ok(()) };
+    let request = Request {
+        action: "release",
+        workspace_id: lease.workspace_id.clone(),
+        lease_id: Some(lease.lease_id),
+        generation: None,
+        capability_digest: None,
+        terminal: None,
+        mode: None,
+        now_ms,
+    };
+    let bound = terminal.map(|t| TerminalFacts {
+        address: t.address.clone(),
+        state: if t.is_live() { TerminalState::Live } else { TerminalState::Finished },
+        pid: t.pid.unwrap_or(0),
+        started_ms: t.created_ms,
+        exit_code: t.exit_code,
+        signal: t.signal,
+    });
+    let gathered = LeaseFacts { barrier: store.barrier.is_set(), unreadable: leases.unreadable.clone() };
+    match store.apply(leases, &request, &gathered, bound.as_ref())? {
+        ApplyOutcome::Released { .. } => Ok(()),
+        other => Err(RpcError::new(
+            "write_lease_not_verified_released",
+            format!("lease for run {} was not released: {other:?}", record.run_id),
+            "the exit fact or the lease record is not yet enough to release; inspect `torcho lease list`",
+        )),
+    }
+}
+
+/// Close an orphaned run: release the lease, then abandon through the single
+/// automatic skip. Both facts are required, and a failed release leaves the run
+/// parked with its diagnostic naming the audited release as the blocker.
+fn close_orphaned(
+    runs: &mut Table,
+    leases: &mut crate::orchestration::leases::Table,
+    record: &Run,
+    facts: &Facts<'_>,
+    store: &Store,
+) -> Result<Result<Run, String>, RpcError> {
+    if store.barrier.is_set() {
+        return Ok(Err(
+            "the recovery barrier stands after an unconfirmed lease deletion, so the audited release cannot be verified"
+                .to_string(),
+        ));
+    }
+    let terminal = terminal_for(facts, record.terminal.as_deref());
+    let exit_observed = record
+        .last_exit
+        .observed_ms
+        .is_some_and(|_| record.last_exit.code.is_some() || record.last_exit.signal.is_some())
+        || terminal.is_some_and(|t| TerminalObservation::from_terminal(t).exit_proven);
+    if !exit_observed {
+        return Ok(Err("the child's exit fact is not observed".to_string()));
+    }
+    if let Err(err) = release_lease(leases, store, record, terminal, facts.now_ms) {
+        return Ok(Err(format!("the write lease was not released through the audited path: {}", err.message)));
+    }
+    if !workspace_kept(facts, record) {
+        return Ok(Err("the workspace was not kept, so nothing is handed over".to_string()));
+    }
+    let observed = Observed {
+        exit_observed: true,
+        lease_released_or_absent: true,
+        workspace_kept: true,
+        now_ms: facts.now_ms,
+        ..Observed::default()
+    };
+    crate::orchestration::run::transition::apply(runs, &record.run_id, record.attempt, Event::Abandon, &observed)
+        .map(Ok)
+}
+
+/// Reconcile every record: classify, then act per class. A second call in a row
+/// finds every record in its class's resting state and changes nothing.
+pub fn reconcile(
+    runs: &mut Table,
+    leases: &mut crate::orchestration::leases::Table,
+    facts: &Facts<'_>,
+    store: &Store,
+) -> Result<Report, RpcError> {
+    let mut report = Report::default();
+    for record in runs.runs.values().cloned().collect::<Vec<_>>() {
+        let (class, detail) = classify(&record, facts, leases);
+        let (action, changed) = match class {
+            Class::Intact => ("rebind and keep the chain state".to_string(), false),
+            Class::Orphaned => {
+                let already_parked = record.state == State::Blocked
+                    && record.park_reason.as_ref().is_some_and(|park| park.cause == ParkCause::OrphanedObserved);
+                let (parked, park_wrote) = if already_parked {
+                    (record.clone(), false)
+                } else {
+                    (park_orphaned(runs, &record, &detail, facts.now_ms)?, true)
+                };
+                {
+                    match close_orphaned(runs, leases, &parked, facts, store)? {
+                        Ok(closed) => {
+                            report.changed = true;
+                            report.verdicts.push(Verdict {
+                                run_id: record.run_id.clone(),
+                                attempt: record.attempt,
+                                class,
+                                detail,
+                                action: format!(
+                                    "released the lease in audit order and abandoned into {} with outcome {:?}",
+                                    closed.state.name(),
+                                    closed.outcome
+                                ),
+                                changed: true,
+                            });
+                            continue;
+                        }
+                        Err(blocker) => (
+                            format!(
+                                "stays parked in the orphaned Blocked park with its lease: the run cannot be abandoned because {blocker}"
+                            ),
+                            park_wrote,
+                        ),
+                    }
+                }
+            }
+            Class::Unknown => {
+                if record.state == State::NeedsHuman {
+                    ("already parked holding its lease".to_string(), false)
+                } else {
+                    park_unknown(runs, &record, facts, &detail)?;
+                    ("parked in NeedsHuman holding its lease".to_string(), true)
+                }
+            }
+            Class::Missing => {
+                let mut next = record.clone();
+                next.outcome = Some(Outcome::Missing);
+                runs.put(next)?;
+                ("marked missing and named; nothing deleted".to_string(), true)
+            }
+        };
+        report.changed |= changed;
+        report.verdicts.push(Verdict {
+            run_id: record.run_id.clone(),
+            attempt: record.attempt,
+            class,
+            detail,
+            action,
+            changed,
+        });
+    }
+    Ok(report)
+}
+
+pub fn count(report: &Report, class: Class) -> usize {
+    report.verdicts.iter().filter(|v| v.class == class).count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::orchestration::run::{Outcome, sample_record, with_lock};
+    use crate::terminals::{NewTerminal, Registry};
+
+    fn scratch() -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("hc-recover-{}", crate::platform::random_hex()));
+        std::fs::create_dir_all(&dir).expect("scratch");
+        dir
+    }
+
+    fn workspaces_at(path: &std::path::Path) -> workspace::Table {
+        let mut table = workspace::Table::default();
+        table.workspaces.insert(
+            "0123456789abcdef01234568".into(),
+            crate::orchestration::types::WorkspaceRecord {
+                workspace_id: "0123456789abcdef01234568".into(),
+                generation: 1,
+                repo_id: "0123456789abcdef01234569".into(),
+                path: path.to_string_lossy().into_owned(),
+                branch: "topic/alpha".into(),
+                created_ms: 1000,
+                common_dir: "/repo/.git".into(),
+                name: "alpha".into(),
+            },
+        );
+        table
+    }
+
+    fn parent_and_child() -> (Registry, u32, u32) {
+        let mut reg = Registry::default();
+        let parent = reg
+            .create(NewTerminal { argv: vec!["true".into()], cwd: "/".into(), ..Default::default() }, 1000)
+            .expect("parent");
+        let child = reg
+            .create(
+                NewTerminal {
+                    argv: vec!["true".into()],
+                    cwd: "/".into(),
+                    parent: Some(reg.terminals[&parent].address.clone()),
+                    die_with_parent: true,
+                    ..Default::default()
+                },
+                1000,
+            )
+            .expect("child");
+        {
+            let t = reg.terminals.get_mut(&child).expect("child record");
+            t.pid = Some(43);
+            t.program_started_ms = Some(1500);
+        }
+        (reg, parent, child)
+    }
+
+    fn live_terminal(reg: &mut Registry) -> u32 {
+        let id = reg
+            .create(NewTerminal { argv: vec!["true".into()], cwd: "/".into(), ..Default::default() }, 1000)
+            .expect("live");
+        {
+            let t = reg.terminals.get_mut(&id).expect("record");
+            t.pid = Some(44);
+            t.program_started_ms = Some(1500);
+        }
+        id
+    }
+
+    #[test]
+    fn recover_is_idempotent_and_classified() {
+        let dir = scratch();
+        let worktree = dir.join("worktree");
+        std::fs::create_dir_all(&worktree).expect("worktree");
+        let store = Store::new(&dir);
+        let workspaces = workspaces_at(&worktree);
+
+        let (mut reg, parent, child) = parent_and_child();
+        let live = live_terminal(&mut reg);
+        let orphan_address = reg.terminals[&child].address.clone();
+        let live_address = reg.terminals[&live].address.clone();
+        reg.finish(parent, Some(0), None, "exited", 2000);
+        reg.finish(child, Some(137), None, "killed", 2500);
+
+        let mut intact = sample_record(State::Executing);
+        intact.run_id = "0123456789abcdef01234560".into();
+        intact.terminal = Some(live_address);
+        let mut orphaned = sample_record(State::Executing);
+        orphaned.run_id = "0123456789abcdef01234561".into();
+        orphaned.terminal = Some(orphan_address);
+        let mut unknown = sample_record(State::Executing);
+        unknown.run_id = "0123456789abcdef01234562".into();
+        unknown.terminal = Some("t99".into());
+        let mut missing = sample_record(State::Executing);
+        missing.run_id = "0123456789abcdef01234563".into();
+        missing.terminal = Some("t98".into());
+        missing.workspace_id = None;
+
+        let mut runs = Table::default();
+        for record in [intact, orphaned, unknown, missing] {
+            runs.put(record).expect("record");
+        }
+        let terminals = reg.terminals.clone();
+        let lines = BTreeMap::new();
+        let facts = Facts { terminals: &terminals, workspaces: &workspaces, lines: &lines, now_ms: 4000 };
+        let mut leases = crate::orchestration::leases::Table::default();
+
+        let first = with_lock(|| reconcile(&mut runs, &mut leases, &facts, &store)).expect("reconcile runs");
+        assert_eq!(first.verdicts.len(), 4, "every loaded run is classified");
+        assert_eq!(count(&first, Class::Intact), 1);
+        assert_eq!(count(&first, Class::Orphaned), 1);
+        assert_eq!(count(&first, Class::Unknown), 1);
+        assert_eq!(count(&first, Class::Missing), 1);
+        let closed = runs.get("0123456789abcdef01234561", 1).expect("orphaned record");
+        assert_eq!(closed.state, State::Terminated, "an orphaned run ends Terminated");
+        assert_eq!(closed.outcome, Some(Outcome::Orphaned));
+        assert!(closed.last_edge_was_a_skip(), "the abandon is recorded as a skip");
+        assert_eq!(runs.get("0123456789abcdef01234560", 1).expect("intact").state, State::Executing);
+        assert_eq!(runs.get("0123456789abcdef01234563", 1).expect("missing").outcome, Some(Outcome::Missing));
+
+        let before = serde_json::to_vec(&runs.snapshot()).expect("serializes");
+        let second = with_lock(|| reconcile(&mut runs, &mut leases, &facts, &store)).expect("reconcile runs again");
+        assert!(!second.changed, "the second pass changes nothing");
+        assert!(second.verdicts.iter().all(|v| !v.changed), "{second:?}");
+        assert_eq!(serde_json::to_vec(&runs.snapshot()).expect("serializes"), before, "records are byte-identical");
+        std::fs::remove_dir_all(dir).expect("clean up");
+    }
+
+    #[test]
+    fn recovery_is_never_verification() {
+        let dir = scratch();
+        let worktree = dir.join("worktree");
+        std::fs::create_dir_all(&worktree).expect("worktree");
+        let store = Store::new(&dir);
+        let workspaces = workspaces_at(&worktree);
+        let mut reg = Registry::default();
+        let live = live_terminal(&mut reg);
+        let address = reg.terminals[&live].address.clone();
+        let mut record = sample_record(State::Settled);
+        record.terminal = Some(address);
+        let mut runs = Table::default();
+        runs.put(record.clone()).expect("settled record");
+        let terminals = reg.terminals.clone();
+        let lines = BTreeMap::new();
+        let facts = Facts { terminals: &terminals, workspaces: &workspaces, lines: &lines, now_ms: 4000 };
+        let mut leases = crate::orchestration::leases::Table::default();
+        let report = with_lock(|| reconcile(&mut runs, &mut leases, &facts, &store)).expect("reconcile runs");
+        assert!(report.verdicts.iter().all(|v| v.class == Class::Intact));
+        let after = runs.get(&record.run_id, 1).expect("record stands");
+        assert_eq!(after.state, State::Settled, "recovery never advances a run");
+        assert!(!after.evidence.recorded, "no evidence is written");
+        assert_eq!(after.evidence.commit, None);
+        assert_eq!(after.last_exit, record.last_exit, "no exit fact is fabricated");
+        std::fs::remove_dir_all(dir).expect("clean up");
+    }
+
+    #[test]
+    fn a_kept_workspace_with_an_unreleased_lease_stays_parked() {
+        let dir = scratch();
+        let worktree = dir.join("worktree");
+        std::fs::create_dir_all(&worktree).expect("worktree");
+        let mut store = Store::new(&dir);
+        store.sync_dir_override =
+            Some(std::sync::Arc::new(|| Err(crate::rpc::RpcError::internal("directory flush failed"))));
+        let workspaces = workspaces_at(&worktree);
+
+        let (mut reg, parent, child) = parent_and_child();
+        let address = reg.terminals[&child].address.clone();
+        reg.finish(parent, Some(0), None, "exited", 2000);
+        reg.finish(child, Some(137), None, "killed", 2500);
+
+        let mut record = sample_record(State::Executing);
+        record.terminal = Some(address.clone());
+        record.lease_id = Some("0123456789abcdef01234567".into());
+        let mut runs = Table::default();
+        runs.put(record.clone()).expect("record");
+        let mut leases = crate::orchestration::leases::Table::default();
+        leases.leases.insert(
+            "0123456789abcdef01234567".into(),
+            crate::orchestration::types::LeaseRecord {
+                lease_id: "0123456789abcdef01234567".into(),
+                generation: 1,
+                capability_digest: "00".repeat(32),
+                workspace_id: "0123456789abcdef01234568".into(),
+                path: worktree.to_string_lossy().into_owned(),
+                terminal: address,
+                pid: 43,
+                started_ms: 1000,
+                mode: crate::orchestration::types::LeaseMode::Write,
+                created_ms: 1000,
+                expires_ms: 9000,
+                verification: crate::orchestration::types::Verification::Stale,
+                blocked: None,
+            },
+        );
+        let terminals = reg.terminals.clone();
+        let lines = BTreeMap::new();
+        let facts = Facts { terminals: &terminals, workspaces: &workspaces, lines: &lines, now_ms: 4000 };
+
+        with_lock(|| reconcile(&mut runs, &mut leases, &facts, &store)).expect("reconcile runs");
+        let after = runs.get(&record.run_id, 1).expect("record");
+        assert_ne!(
+            after.state,
+            State::Terminated,
+            "a kept workspace with an unreleased lease never reaches Terminated"
+        );
+        assert_eq!(after.state, State::Blocked);
+        let park = after.park_reason.as_ref().expect("named");
+        assert_eq!(park.cause, ParkCause::OrphanedObserved);
+        assert!(park.detail.contains("orphaned_observed"), "{}", park.detail);
+        let verdict = &serde_json::to_value(&after.history).expect("serializes")[0];
+        assert!(verdict["event"].as_str().is_some());
+        assert!(
+            store.barrier.is_set(),
+            "the audited release raised the barrier, which is the durable signal that the delete may have run"
+        );
+
+        let action = with_lock(|| reconcile(&mut runs, &mut leases, &facts, &store)).expect("second pass");
+        let orphan = action.verdicts.iter().find(|v| v.class == Class::Orphaned).expect("classified");
+        assert!(
+            orphan.action.contains("audited release"),
+            "the diagnostic names the audited release as the blocker: {}",
+            orphan.action
+        );
+        assert_eq!(
+            runs.get(&record.run_id, 1).expect("record").state,
+            State::Blocked,
+            "the barrier keeps it parked until a person inspects the audit log"
+        );
+        assert!(!orphan.changed, "a stuck orphan is not rewritten on every pass");
+        std::fs::remove_dir_all(dir).expect("clean up");
+    }
+}

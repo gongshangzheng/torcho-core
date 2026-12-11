@@ -4,6 +4,7 @@
 
 pub mod gate;
 pub mod parking;
+pub mod recover;
 pub mod policy;
 pub mod provision;
 pub mod transition;
