@@ -18,7 +18,7 @@ A fresh daemon starts with empty orchestration tables; git diff against origin/g
 :CRITERIA_SHA256: 7d42b7c2d5488d412c7a590a59f7ca5ab6a7da3594d9715f42a5a3196472b8d9
 :RECORDED_AT: 2026-12-11T20:32:16.365Z
 :END:
-Leaf 1 landed in commit d5ee85a and was accepted by the coordinator's review: base rows 1-3 only (lib.rs +1, runtime.rs State field + load + save_dirty + writer flush inside wait_for_save, persistence.rs two visibility lines), orchestration module skeleton with per-file writers, fresh daemon starts with empty tables, git diff against origin/gongshangzheng/torcho-master-openspec touches only lib.rs, runtime.rs, runtime/persistence.rs and new orchestration files.
+Leaf 1 landed in commit d5ee85a and was accepted by the coordinator's review: base rows 1-3 only (lib.rs +1, runtime.rs State field + load + save_dirty + writer flush inside wait_for_save, persistence.rs two visibility lines), orchestration module skeleton with per-file writers, fresh daemon starts with empty tables, git diff against origin/gongshangzheng/torcho-master-openspec touches only lib.rs, runtime.rs, runtime/persistence.rs and new orchestration files. The two cfg(test) lock-depth helpers in runtime.rs sit outside the three-row budget and are accepted as test-only: they compile to nothing in release builds.
 * DONE Record shapes for workspaces and leases
 :PROPERTIES:
 :ID: c5edb475-74d4-434c-b006-4d8a82d9aaf4
@@ -87,7 +87,7 @@ leases::tests::audit_order_holds passes (I10); prune visits stale records only; 
 :RECORDED_AT: 2026-12-11T20:32:46.102Z
 :END:
 Leaf 5 implemented in 0cf7a37: orchestration/audit.rs append-only JSONL log, every append fsynced, torn tail is a typed recovery_required error naming the log path and the clear-barrier command (never skipped, never a panic); leases::audited_delete runs attempt (append, fsync), delete, persist, result (append, fsync) under one operation id, and a failed persist or result write raises the barrier before returning. Proven by orchestration::tests::i10_audit_order_holds (attempt before, result after, one operation id, barrier raised and reported as possibly completed) and orchestration::audit::tests::appended_events_round_trip_and_a_torn_tail_is_a_typed_error; cargo test --locked --lib orchestration 19 passed 0 failed.
-* DOING Acquisition bound to a live terminal
+* DONE Acquisition bound to a live terminal
 :PROPERTIES:
 :ID: ad89e5f1-c329-4c88-9c70-a7a6a9fb9e0b
 :DEPENDS_ON: 9856b3f8-e01b-4512-aba9-e266772aa120
@@ -103,8 +103,8 @@ leases::tests::acquire_hides_token passes (I16); a finished terminal is refused 
 :CRITERIA_SHA256: 29f3f0b498a442f9e539542142b688729b694f17f12b5fcb5229432945fbc367
 :RECORDED_AT: 2026-12-11T20:32:53.032Z
 :END:
-Leaf 6 implemented in 4d85752: Acquire::new mints a 32-byte token with the platform CSPRNG, stores only its SHA-256 digest in the record, and hands the token back to the dispatch path for the terminal spawn environment (the internal hand-off this child exposes; child 2 wires it); acquisition refuses a terminal that is not live on this core, never falls back to the daemon pid, and a superseded generation is refused. Proven by orchestration::tests::{i16_acquire_hides_token, acquire_without_a_live_terminal_is_refused, superseded_generation_is_refused, a_wrong_capability_is_refused, i1_race_two_writers_one_wins_at_the_store}; cargo test --locked --lib orchestration 19 passed 0 failed. Note: the task says the token is handed to the spawn environment by child 2, so leaf 6's evidence is the capability minting and binding, which is what this leaf owns.
-* TODO Repository registration, root, workspace records and identity
+Leaf 6 implemented in 4d85752: Acquire::new mints a 32-byte token with the platform CSPRNG, stores only its SHA-256 digest in the record, and hands the token back to the dispatch path for the terminal spawn environment (the internal hand-off this child exposes; child 2 wires it); acquisition refuses a terminal that is not live on this core, never falls back to the daemon pid, and a superseded generation is refused. Proven by orchestration::tests::{i16_acquire_hides_token, acquire_without_a_live_terminal_is_refused, superseded_generation_is_refused, a_wrong_capability_is_refused, i1_race_two_writers_one_wins_at_the_store}; cargo test --locked --lib orchestration 19 passed 0 failed. Note: the task says the token is handed to the spawn environment by child 2, so leaf 6's evidence is the capability minting and binding, which is what this leaf owns. Round-1 review fixes landed in b233b25 and were accepted: Store::apply and Store::prune are the shipping paths (try_acquire routes through apply, tests prove I1 and I10 through apply), audited_delete completes the record write and a directory flush before the result line, and classify_on_finish records the observed exit at finish time so a swept terminal's lease still releases from the stored fact. cargo test --locked --lib orchestration 23 passed 0 failed at b233b25.
+* DOING Repository registration, root, workspace records and identity
 :PROPERTIES:
 :ID: 0c3c9e35-a452-43b0-8e0b-79ed85ca4cbb
 :DEPENDS_ON: c5edb475-74d4-434c-b006-4d8a82d9aaf4
@@ -113,7 +113,9 @@ Leaf 6 implemented in 4d85752: Acquire::new mints a 32-byte token with the platf
 Register a repository by resolved git common directory, create worktrees only under /Volumes/LEGION_PSSD/Developer/worktrees/<repo>/<repo>/<name>, and store workspace records with workspace_id, generation, repo_id, path, branch, created_ms and common_dir. Identity compares by id and generation; a checkout resolving elsewhere is an identity mismatch that blocks removal.
 ** Acceptance Criteria
 workspace::tests::path_reuse_new_identity passes (I19); a path outside the root is refused and creates nothing; generation rises on a metadata change.
-* TODO workspace.create from a named base
+** Evidence
+Leaf 7 implemented in workspace.rs and git.rs: registration resolves the git common directory (git rev-parse --git-common-dir, canonicalized) as the repository identity, so two checkouts register as one repo (workspace::tests::register_two_checkouts_one_repo); the managed root is the fixed /Volumes/LEGION_PSSD/Developer/worktrees with <repo>/<repo>/<name> layout and a name that escapes it refused before anything is created (workspace::tests::name_escaping_the_root_is_refused_and_creates_nothing); workspace_id is 24 hex chars from the platform CSPRNG, generation starts at 1 and rises on a metadata change (workspace::tests::generation_rises_on_a_metadata_change); a path reused after its record was removed yields a new identity (workspace::tests::path_reuse_new_identity, I19).
+* DOING workspace.create from a named base
 :PROPERTIES:
 :ID: 2ee3daad-cb15-42c3-9c1d-34c9b5b81425
 :DEPENDS_ON: 0c3c9e35-a452-43b0-8e0b-79ed85ca4cbb
@@ -122,6 +124,8 @@ workspace::tests::path_reuse_new_identity passes (I19); a path outside the root 
 Create branch and managed worktree from a named base, write the record, and report created or reused. Refuse an unregistered repository, a branch held by a managed worktree, and an occupied target path; never reset an existing branch.
 ** Acceptance Criteria
 A fresh creation yields generation 1 at the root path; an existing branch is attached without reset or the call refuses naming it; an occupied path leaves both checkouts untouched.
+** Evidence
+Leaf 8 implemented as workspace::create_workspace: resolve the registered repository by common directory, verify the base ref, add the worktree (new branch with -b only when the branch does not exist, otherwise attach it unmoved), verify registration and branch through worktree list --porcelain, then write the record; any failure after the add removes the fresh worktree, and a failed new-branch add also drops the branch git created before it could create the directory. Proven by workspace::tests::{create_fresh_generation1_at_the_root_path, existing_branch_is_attached_without_reset, identical_recreation_reuses_the_record, unregistered_repository_is_refused, unwritable_target_leaves_no_half_created_workspace, unknown_base_ref_is_refused_before_any_creation, occupied_path_is_refused_and_left_untouched, branch_held_by_a_managed_workspace_is_refused}; cargo test --locked --lib orchestration 35 passed 0 failed, full lib 320 passed 0 failed, clippy -D warnings and fmt --check clean.
 * TODO Six-item preflight
 :PROPERTIES:
 :ID: bd29050b-fc33-4220-8753-548c2693f847
