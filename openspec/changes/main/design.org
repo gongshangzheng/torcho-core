@@ -720,6 +720,13 @@ anchor.
 | 10 | ~crates/herdr-core/Cargo.toml~                     | a ~[[bin]]~ entry for ~torcho~                                                                 | 3 lines     | ship the second binary                                                    | add the table beside the existing ~[[bin]]~                                |
 | 11 | ~crates/herdr-core/src/SKILL.md~                   | a section on delegation, documents, and the kill guard                                     | ~20 lines    | the repository requires the manual to track agent-facing behavior          | append a section; no anchor in the middle                                  |
 | 12 | ~schema/hc.openrpc.json~                           | regenerated                                                                               | generated   | the published schema follows the method table                             | ~HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0~                     |
+| 13 | ~crates/herdr-core/src/runtime.rs~                 | one call inside ~Core::record_finish~ after ~st.reg.finish(...)~ at line 414, handing the observed terminal record to the run side | ~4 lines    | every finish enters the daemon there, for every cause: an exit, a kill, ~holder_lost~, and ~stopped_by_restart~ | insert after that call; it reads the record it already holds and writes no terminal fact |
+
+Row 13 was added when child 2 was authored: child 1 shipped
+~leases::classify_on_finish~ with no production call site, and
+~Core::record_finish~ is the only place a run can learn that its terminal ended
+without polling the registry. Without the row the fail-closed rule has no way to
+fire for the holder-loss and restart causes.
 
 Everything else is new code under ~crates/herdr-core/src/orchestration/~ and
 touches no upstream line.
@@ -861,15 +868,24 @@ same file:
 
 | Owner                                 | Files                                                                            |
 |---------------------------------------+----------------------------------------------------------------------------------|
-| ~torcho-workspace-and-leases~          | base rows 1 to 3, ~orchestration/mod.rs~, ~orchestration/types.rs~, ~orchestration/persistence.rs~, ~orchestration/workspace.rs~, ~orchestration/leases.rs~, ~orchestration/audit.rs~, ~orchestration/barrier.rs~, ~orchestration/git.rs~, ~orchestration/occupancy.rs~, ~orchestration/tests.rs~ |
-| ~torcho-run-lifecycle-state-machine~   | ~orchestration/run.rs~, ~orchestration/docs.rs~                                    |
+| ~torcho-workspace-and-leases~          | base rows 1 to 3, ~orchestration/mod.rs~ (shared, see the rule below), ~orchestration/types.rs~, ~orchestration/persistence.rs~, ~orchestration/workspace.rs~, ~orchestration/leases.rs~, ~orchestration/audit.rs~, ~orchestration/barrier.rs~, ~orchestration/git.rs~, ~orchestration/occupancy.rs~, ~orchestration/tests.rs~ |
+| ~torcho-run-lifecycle-state-machine~   | ~orchestration/run.rs~ and everything under ~orchestration/run/~, base row 13 |
 | ~torcho-openspec-dag-and-admission~    | ~orchestration/admission.rs~, ~orchestration/graph.rs~                             |
 | ~torcho-roles-isolation-and-reports~   | ~orchestration/roles.rs~, ~orchestration/report.rs~                                |
-| ~torcho-rpc-cli-and-host-bridge~       | base rows 4 to 12, ~crates/herdr-core/src/cli/orch.rs~, ~crates/herdr-core/src/bin/torcho.rs~ |
+| ~torcho-rpc-cli-and-host-bridge~       | base rows 4 to 12, ~orchestration/docs.rs~, ~crates/herdr-core/src/cli/orch.rs~, ~crates/herdr-core/src/bin/torcho.rs~ |
 
 ~orchestration/tests.rs~ is child 1's cross-module test file. Later children do
 not add cases to it; each keeps its tests inside the module it owns, in a
 ~#[cfg(test)] mod tests~ block, so the ownership table stays exclusive.
+
+~orchestration/mod.rs~ is the one shared file, because the daemon's single save
+path and its flush list live there: ~Tables::save_dirty~ is called from
+~Core::save~ and ~Tables::writers()~ feeds ~Core::flush_saved~, so a new
+table cannot be persisted without a line in that file. The rule is narrow and
+enforced in review: child 1 owns the file, and a later child may add only its
+own table field, its own save arm, and its own writer registration. Any other
+edit to ~orchestration/mod.rs~ — changing the load order, the save discipline,
+the existing tables, or the file's structure — is a review rejection.
 
 Verification evidence per child change: its gate's named tests, a run of the
 whole suite (~just check~), the compatibility test unchanged, and

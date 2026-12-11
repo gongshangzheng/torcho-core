@@ -353,12 +353,10 @@ Eleven verbs, eleven methods, no ~run~ verb. Registration and the CLI are child
 | ~report~  | ~run.report~   | child 5                                     | disposition written per attempt  |
 | ~recover~ | ~run.recover~  | child 5                                     | four-class classification        |
 
-~run.recover~ is one method more than the master's additive inventory in
-~orchestration/host-bridge~ lists, which names ~run.delegate~ through
-~run.report~ and ~graph.list~. The master's run-lifecycle and host-bridge specs
-both require ~torcho recover~, and a command is one API call, so the method has
-to exist; the inventory line is one line short and is recorded as an open
-question rather than silently resolved here.
+~run.recover~ is the eleventh method. The master's additive inventory in
+~orchestration/host-bridge~ now lists it beside ~run.delegate~ through
+~run.report~ and ~graph.list~, because ~torcho recover~ is required by the
+run-lifecycle and host-bridge specs and a command is one API call.
 
 ** Panel policy
 
@@ -482,10 +480,61 @@ session the repository's traps require; no test starts a real agent.
    belongs to child 5. This child proves the same property at its own boundary:
    the record it writes carries no ~Terminal~ field and the ~Terminal~ it reads
    gains none.
-10. The master's additive inventory omits ~run.recover~, while the master's
-    run-lifecycle and host-bridge specs require ~torcho recover~. This child
-    specifies ~run.recover~ and records the gap as an open question for the
-    maintainer instead of picking a new name silently.
+10. The master's additive inventory did not list ~run.recover~ while the master's
+    run-lifecycle and host-bridge specs require ~torcho recover~. That gap is
+    closed in the master's host-bridge inventory, which now names ~run.recover~
+    beside ~run.report~; this child's eleven-method table is the inventory whole.
+
+* Master invariant names this child reconciled
+
+The master's invariant table was written before its code existed, so some rows
+named tests nobody wrote. Those rows are now reconciled against the shipped code
+in ~openspec/changes/main/design.org~. Rows this child's work made accountable,
+and what each now says:
+
+| #   | Before                                                            | After                                                                |
+|-----+-------------------------------------------------------------------+----------------------------------------------------------------------|
+| I13 | ~api::tests::terminal_schema_unchanged~, presented as existing     | planned, child 5; this child proves the record boundary in ~run.rs~   |
+| I14 | ~persistence::tests::restart_reloads_state~                        | planned, child 2: ~run::tests::restart_reloads_state~ (this child)    |
+| I26 | ~report::tests::exit_zero_is_not_acceptance~, unqualified          | planned, child 4, with child 2 proving the verdict half               |
+| I27 | ~run::tests::panel_none_has_no_viewer~, unqualified                | planned, child 4                                                     |
+| I30 | ~recover::tests::recover_is_idempotent_and_classified~             | planned, child 2: ~run::tests::recover_is_idempotent_and_classified~ |
+
+The same sweep corrected rows outside this child: I1, I7, I8, I9, I10, and I16
+named their tests in the wrong module (child 1 keeps cross-module tests in
+~orchestration/tests.rs~), I12 and I20 named tests that do not exist and now
+name the shipped tests that prove them, and I17 now names the compatibility test
+rather than its bare file.
+
+* Repository infrastructure, not an upstream change
+
+This repository needs one setup step in every fresh worktree: ~vendor/ghostty~
+is a git submodule, and git does not share submodules between worktrees, so a new
+worktree starts with an empty directory and ~crates/ghostty-vt/build.rs~ panics
+before any Rust compiles. That is a property of the checkout layout, not of the
+daemon, so it is fixed once for every future worktree rather than per worktree
+by hand:
+
+| File                     | Purpose                                                                 |
+|--------------------------+-------------------------------------------------------------------------|
+| ~orca.yaml~               | declares ~scripts.setup: bash scripts/orca-setup.sh~ so Orca runs it when it creates a workspace |
+| ~scripts/orca-setup.sh~   | resolves the repository root from its own location and runs ~git submodule update --init --depth 1 vendor/ghostty~ |
+
+This is not a base change row. Rows 1 to 13 modify upstream Rust source that a
+rebase must replay; these two files are repository infrastructure that upstream
+does not have, they touch no compiled code, and no upstream merge can conflict
+with them. They are listed here so a reader who sees them in ~git diff --stat~
+knows what they are and does not look for a missing row.
+
+The script is idempotent and resolves the root from ~BASH_SOURCE~, so it works
+from any worktree and from the main checkout. Zig is not part of it: the toolchain
+is installed on this machine outside ~PATH~, and a build that needs a specific
+Zig passes ~ZIG=~ itself.
+
+Orca's stored per-repository setup, ~hookSettings.scripts.setup~, takes
+precedence over ~orca.yaml~ when it is set. If a machine's stored setup is ever
+configured for this repository, these two files stop being what runs there, and
+that stored value must then carry the submodule step itself.
 
 * Risks / Trade-offs
 
@@ -536,10 +585,6 @@ whole suite passes (~just check~), the compatibility test is unchanged, and
 
 * Open Questions
 
-- ~run.recover~: the master's additive inventory does not list it while the
-  specs require ~torcho recover~. This child assumes one method named
-  ~run.recover~ and child 5 registers it; if the maintainer prefers the recovery
-  surface under another name, only the name changes.
 - Whether the run table should keep finished records for an operator's history
   (the master says the board carries active and parked runs and history is read
   with ~torcho ls --all~). This child keeps a record until it is ~Terminated~ and

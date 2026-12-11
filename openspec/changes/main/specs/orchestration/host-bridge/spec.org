@@ -45,7 +45,7 @@ The new methods SHALL be ~workspace.create~, ~workspace.list~,
 ~lease.acquire~, ~lease.list~, ~lease.heartbeat~, ~lease.release~,
 ~lease.clear_barrier~, ~run.delegate~, ~run.list~, ~run.get~, ~run.wait~,
 ~run.kill~, ~run.reap~, ~run.close~, ~run.resume~, ~run.decide~,
-~run.report~, and ~graph.list~.
+~run.report~, ~run.recover~, and ~graph.list~.
 
 *** Scenario: Every method is callable once
 - *WHEN* ~rpc.discover~ is read after the change
@@ -54,8 +54,8 @@ The new methods SHALL be ~workspace.create~, ~workspace.list~,
 ** Requirement: Methods required by other capabilities are declared here
 ~run.resume~ and ~run.decide~ SHALL exist for the parking rules of
 ~orchestration/run-lifecycle~, ~run.report~ for the disposition rule of
-~orchestration/roles-and-reports~, and ~lease.acquire~ SHALL exist as a method
-while staying unexposed as a command.
+~orchestration/roles-and-reports~, ~run.recover~ for the layer-wide reconcile,
+and ~lease.acquire~ SHALL exist as a method while staying unexposed as a command.
 
 *** Scenario: Acquire is reached only through dispatch
 - *WHEN* a run is delegated
