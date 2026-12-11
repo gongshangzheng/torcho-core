@@ -1,0 +1,147 @@
+#+TITLE: Proposal
+
+* Why
+
+The master change ~openspec/changes/main/~ states in "Admission and scheduling"
+and in the ~orchestration/admission-scheduling~ capability how the daemon
+decides which dispatch may start next: readiness from the change's own
+~tasks.org~, write-domain arbitration from the leaf declarations, resource
+sampling before admission, and a sliding-window scheduler that is a reconcile
+loop woken by events. This child implements that contract. Where this proposal,
+the specification, or ~design.org~ names a decision, the master decided it, and
+the two archived children implemented the state this child reads.
+
+Three facts make this child necessary now.
+
+First, the daemon can create nothing. Child 2 shipped the transition table, the
+~Run~ record, provisioning, parking, the reclaim gate, and the layer-wide
+recovery, and archived. Nothing in the tree decides *which* leaf of a change
+should be dispatched next, so every run still depends on a person choosing a
+task and on that person knowing which leaves are blocked, which write scopes
+collide with a running run, and whether the machine has the memory for one more
+worker.
+
+Second, ~orch~ answered those three questions with a fixed batch and a poll.
+~src/batch.ts~ waits for a whole round before reaping, which is why a finished
+worktree keeps its lease and disk for as long as the slowest sibling runs, and
+~src/resource-guard.ts~ samples the host only at a batch boundary. The daemon
+already notifies every lifecycle change through ~Core.changed~
+(~crates/herdr-core/src/runtime.rs:459~) and every event, documents included,
+through the same notification (~crates/herdr-core/src/events.rs:241~), so a
+scheduler inside it can react to the first worker finishing.
+
+Third, the readiness source exists and this repository's own instruction is to
+use it. The OpenSpec CLI at ~2.4.0-fork.2~ reports a change's leaves, their
+~:FILES:~ and ~:RESOURCES:~ declarations, their ~:DEPENDS_ON:~ edges, and its own
+per-leaf entry verdict through ~openspec task graph --change <change> --json~.
+Reading that document keeps the daemon from ever disagreeing with the tool that
+validates the file. The failure this child refuses is the one that distinction
+creates: a daemon that cannot run the CLI and reports "nothing is ready" has
+told the caller the opposite of the truth. Admission refuses with a typed error
+instead, because "no work" and "cannot tell" are different answers.
+
+* What Changes
+
+The daemon gains a readiness evaluator in
+~crates/herdr-core/src/orchestration/graph.rs~. One call to
+~openspec task graph --change <change> --json~ per change per pass yields the
+leaf set, each leaf's state, its declared ~:FILES:~ and ~:RESOURCES:~, its
+dependency edges, the CLI's own ~entry.ready~ verdict, and the per-dependency
+blocking reasons. A leaf is startable when the CLI reports it startable: leaf
+role, state ~TODO~, and entry gate open. The daemon does not re-derive dependency
+readiness, so a dependency that is cancelled, aborted, undelivered, or part of a
+cycle blocks exactly as the CLI says it does. Two answers refuse the whole change
+with a typed error rather than an empty ready set: the CLI cannot be executed,
+and its output is an error envelope or cannot be parsed.
+
+Write-domain arbitration becomes a real intersection test over globs. A leaf's
+~:FILES:~ entries are repository-relative patterns with ~*~, ~?~, and ~**~
+segments, and two declarations conflict when the pattern languages intersect,
+which is decidable and is implemented directly in ~graph.rs~. The CLI's own wave
+grouping is not reused for this: ~org-task-dispatch.js~ rejects a glob outright as
+"not an exact file (globs are unsupported)" and otherwise compares exact path
+strings, so it would place ~crates/x/**~ beside ~crates/x/a.rs~ in one wave. A
+leaf that declares no ~:FILES:~, or a scope the daemon cannot prove is
+repository-relative, is treated as the whole repository and conflicts with every
+other leaf; that is the conservative reading and the report says so in those
+words. ~:RESOURCES:~ entries are explicit mutual-exclusion tokens, and
+~:WORKTREE_GROUP:~ names leaves that share one checkout and therefore run one at
+a time.
+
+Resource sampling happens before admission and outside the state lock. The
+sample carries the one-minute load average, the logical CPU count, the available
+memory, and the number of live terminals bound to non-terminal runs. The safety
+floor and the per-worker reserve are constants, and a growth verdict is computed
+from them. A sample that cannot be taken blocks admission for that pass with the
+reason, on the same principle as the CLI refusal.
+
+The scheduler is a reconcile loop. Every wakeup recomputes the ready set, the set
+awaiting reclaim, and the set awaiting a person from persisted state and terminal
+records, and acts only on the difference. The wake source is one
+~Core.changed~ notification, which the daemon already sends for every lifecycle
+change and for every event; a bounded periodic pass exists as a latency safety net
+and counts itself when it admits something the events missed. The first action
+after startup is one full reconcile, and admission refuses to run before it.
+
+Concurrency is a sliding window. A slot is occupied by a run whose program is
+running or about to run, and it is released when that run's terminal is no longer
+live, so a freed slot is refilled on the notification that a run settled. A run
+admitted and not yet provisioned keeps its reservation when the window shrinks;
+only new admissions stop. A batch is an admission unit only: no run waits for its
+round's siblings, and reaping stays per run.
+
+The read-only report is ~graph.list~, surfaced as ~torcho graph~ by child 5. It
+returns every leaf of one change with its readiness, the dependency or pattern or
+resource that blocks it, its write-domain conflicts naming the holding run and the
+pattern pair, its worktree group, its resource verdict, and, for a leaf that looks
+ready and is not admitted, the reason.
+
+Admission writes neither layer. It reads run, workspace, lease, task-graph, and
+resource facts and reports the admissions it decides; the run record is created by
+the delegate path, which child ~torcho-rpc-cli-and-host-bridge~ registers. A slot
+is a derived count plus the pass's own planned reservations, never a record.
+
+* Capabilities
+** New Capabilities
+- ~orchestration/admission-scheduling~: readiness from the change's ~tasks.org~
+  through the OpenSpec CLI, write-domain and resource arbitration, resource
+  sampling, the reconcile-loop sliding-window scheduler, and the ~graph.list~
+  report.
+
+** Modified Capabilities
+None. This child adds one capability and changes no requirement of
+~orchestration/workspace-management~, ~orchestration/write-leases~, or
+~orchestration/run-lifecycle~, the three capabilities the archived children
+moved into ~openspec/specs/~. It changes no observable behavior of the terminal
+execution layer, registers no method, and adds no command.
+
+* Impact
+
+New code is two files under ~crates/herdr-core/src/orchestration/~:
+~admission.rs~ for the sampler, the window, the plan, and the wake state
+machine, and ~graph.rs~ for the CLI document, the leaf model, the glob
+intersection, the conflict report, and the ~graph.list~ report. Each file holds
+its own ~#[cfg(test)] mod tests~ module.
+
+Two owned files are extended, both by declaration rather than by logic.
+~crates/herdr-core/src/orchestration/mod.rs~ gains ~pub mod admission;~ and
+~pub mod graph;~ for the same reason child 2 added ~pub mod run;~, and one
+read-only accessor so a pass can tell "the startup reconcile has not run yet"
+from "there are no runs"; child 1 owns that file and its extension rule allows
+only a child's own table field, save arm, and writer registration, so the
+accessor is named as an exception in ~design.org~ and in the report.
+~crates/herdr-core/src/runtime/tests.rs~ gains one test that proves the startup
+ordering through the real ~Core::start~; it is tests only and is recorded as base
+change row 15.
+
+No production upstream line changes. This child reads the state the two archived
+children persist and calls the functions they export. It does not touch
+~api.rs~, ~api/types.rs~, ~cli.rs~, ~terminals.rs~, ~events.rs~, ~remote.rs~, or
+~runtime.rs~, and it adds no dependency and no configuration key.
+
+Master invariants this child must satisfy, with the tests that prove them: I15,
+I23, I24, and the admission-side half of I25. The mapping from invariant to test
+name is in ~design.org~, which also lists every point where the shipped code of
+children 1 and 2 forces a deviation from the master design.
+
+Rollout and rollback are stated in ~design.org~.

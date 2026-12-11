@@ -1,0 +1,71 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+OPENSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* TODO Child 3 torcho-openspec-dag-and-admission
+:PROPERTIES:
+:ID: 368f78a1-6deb-403f-9d1c-b5edd8ff5578
+:END:
+Readiness from the change's tasks.org through the OpenSpec CLI, write-domain arbitration, resource sampling, reconcile-loop sliding-window scheduler, graph.list report. Admission reads both layers and writes neither.
+** TODO Read the change graph through the OpenSpec CLI
+:PROPERTIES:
+:ID: e8dd7b4d-158d-4f8b-9e21-6cc4b94f9f47
+:FILES: crates/herdr-core/src/orchestration/graph.rs
+:END:
+Invoke openspec task graph --change <change> --json -C <main checkout, from git::main_worktree of the repository's common_dir> and parse graph.nodes, graph.diagnostics, and the leaf model (id, position, title, role, state, files, resources, dependencies, entry.ready, entry.blockedBy, delivery, worktreeGroup). Every optional field is serde-default. Startable is leaf role and state TODO and entry.ready and not delivered. Distinguish an answer from an executable failure (openspec_unavailable) and from an unreadable answer (openspec_unreadable, naming the status envelope or the serde path); both refuse the change for the pass and neither reports an empty ready set.
+*** Acceptance Criteria
+Tests graph::tests::reads_the_cli_document, graph::tests::startable_needs_todo_and_the_entry_gate, graph::tests::error_envelope_is_a_refusal, graph::tests::unparsable_document_is_a_refusal, graph::tests::missing_binary_is_a_refusal, graph::tests::dependencies_block_as_the_cli_says pass; a change whose every leaf is blocked reports no ready leaf with reasons and raises no refusal; a DOING leaf and a DONE leaf without evidence are not startable.
+** TODO Write-domain conflict arbitration
+:PROPERTIES:
+:ID: 5dfdb21b-76cb-4e06-be38-aec70ba01f58
+:DEPENDS_ON: e8dd7b4d-158d-4f8b-9e21-6cc4b94f9f47
+:FILES: crates/herdr-core/src/orchestration/graph.rs
+:END:
+Pattern language over repository-relative paths: ** as a whole segment, * and ? inside a segment, everything else literal. Segment intersection and pattern intersection by dynamic program. A claim is Proven(patterns) or WholeRepository for no declaration, an absolute path, a .. segment, an empty segment, a volume prefix, a NUL byte, or a leading ! exclusion. Resources compare for equality. Worktree group names the shared checkout and serializes its members. Conflict carries the holding run_id, attempt, state, both patterns, and the torcho wait and torcho kill commands. The CLI's --waves is not used because its overlap test rejects globs and compares exact strings.
+*** Acceptance Criteria
+Tests graph::tests::globs_intersect, globs_stay_disjoint, missing_scope_is_whole_repository, unprovable_scope_is_whole_repository, a_shared_resource_conflicts, group_members_share_a_checkout pass; crates/x/** and crates/x/a.rs conflict; crates/x/y.rs and crates/z/** do not; a leaf with no :FILES: conflicts with every other claim; a conflict names the run, the pattern pair, and both commands.
+** TODO Host resource sampling
+:PROPERTIES:
+:ID: 464b5094-6b65-46a1-a225-2623ca93d0a9
+:FILES: crates/herdr-core/src/orchestration/admission.rs
+:END:
+Sample load1, cpus, available_bytes, and the count of live terminals bound to non-terminal runs, as Sample, outside the state lock. Constants SAFETY_FLOOR_BYTES 2 GiB, WORKER_RESERVE_BYTES 1 GiB, LOAD_PER_CPU_MAX 1.0, SAMPLE_TIMEOUT_MS 2000, SAFETY_NET_MS 5000. Linux reads /proc/loadavg and MemAvailable; macOS uses libc::getloadavg and pagesize with vm_stat; any other platform fails with the platform named. The remote probe runs the same command through remote::Line::call with machine.exec, with the line cloned under the lock and called after it. A sample failure is a typed refusal for that host in that pass, never an admission.
+*** Acceptance Criteria
+Tests admission::tests::sample_parses_the_probe and admission::tests::a_failed_sample_refuses_growth pass; an unparsable probe is a failure and not a zero; a closed or absent line fails the remote sample with the line's reason; no probe runs while the state lock is held.
+** TODO Window, slots, and the admission plan
+:PROPERTIES:
+:ID: a3ff7e47-e826-4019-b17b-b09f70164949
+:DEPENDS_ON: 464b5094-6b65-46a1-a225-2623ca93d0a9, 5dfdb21b-76cb-4e06-be38-aec70ba01f58
+:FILES: crates/herdr-core/src/orchestration/admission.rs
+:END:
+capacity = load-led zero when load1/cpus reaches LOAD_PER_CPU_MAX, else saturating (available - floor) / reserve. Occupancy is max(recorded slots, sampled live run terminals) on the local host and the recorded count on a remote one. A slot is held by Admitted, Provisioned, Executing, or a parked run with a live terminal; Settled, Verified, Reaped and Terminated hold none. Plan carries targets, ready admissions in document order, held leaves with a HeldReason, the reclaim-pending runs, the runs awaiting a person, and the capacity. A pass counts its own reservations so one pass cannot overshoot. A shrink stops new admissions and revokes no reservation. Decide under the state lock with runtime::holding_state_lock() asserted and performs no IO.
+*** Acceptance Criteria
+Tests admission::tests::window_follows_memory, load_stops_growth, recorded_occupancy_defers_to_the_sample, a_shrinking_window_never_revokes_a_reservation, and conflict_names_the_holder_and_the_command pass; a pass over an empty table admits nothing and returns a plan; the decide call asserts the state lock.
+** TODO Reconcile pass, wake state machine, and the startup gate
+:PROPERTIES:
+:ID: f42ee2aa-72e6-4e4f-b88a-6e47a1935088
+:DEPENDS_ON: a3ff7e47-e826-4019-b17b-b09f70164949
+:FILES: crates/herdr-core/src/orchestration/admission.rs,crates/herdr-core/src/orchestration/mod.rs
+:END:
+One pass has three phases: gather facts under the state lock with no IO, read the graph and the samples with no lock, decide under the lock. The target set is the distinct task.change of non-terminal runs plus the changes a caller named. Scheduler holds pending, passes, admissions, safety_net_admissions; wake sets pending and a compare-and-swap takes it, so duplicate wakes collapse and a missed one is retried by the safety net, which counts and logs an admission the events missed. The loader registers Core.changed.notified(), pins and enables it before taking a pass, as wait.rs:182 does. The pass admits nothing while Tables::reconciled is false and reports every ready leaf as StartupReconcilePending; the accessor pub(crate) fn reconciled() is the three-line exception in child 1's file.
+*** Acceptance Criteria
+Tests I15 admission::tests::scheduler_writes_nothing, I23 admission::tests::wakeup_loss_and_duplication, I24 admission::tests::startup_reconciles_first, I25 admission::tests::a_freed_slot_is_refilled_without_waiting, and admission::tests::the_safety_net_counts_what_the_events_missed pass; the run, workspace, and lease files are byte-identical before and after a pass; two wakeups produce one pass and one admission; a pass on unreconciled tables admits nothing.
+** TODO graph.list report
+:PROPERTIES:
+:ID: bd6aede0-2e4a-41f0-8f81-e27804c70ce2
+:DEPENDS_ON: 5dfdb21b-76cb-4e06-be38-aec70ba01f58, a3ff7e47-e826-4019-b17b-b09f70164949
+:FILES: crates/herdr-core/src/orchestration/graph.rs
+:END:
+Assemble the read-only report for one change and repository: per leaf its readiness, blocked_by, files, resources, worktree_group, conflicts naming the holding run, resource verdict, the run bound to it, and the admission verdict with the HeldReason why a ready leaf is not admitted. Params change and optional repo (id or checkout path; absent means the only registered repository). Structs derive serde and schemars::JsonSchema for child 5 to re-export. Evaluation is on demand and writes nothing, neither a record nor a document.
+*** Acceptance Criteria
+Tests graph::tests::report_explains_a_held_leaf and graph::tests::report_is_read_only pass; a change with one ready leaf held by the window and one blocked leaf reports both with their reasons and the blocking dependency by position and id; two calls in a row leave run, workspace, and lease files byte-identical.
+** TODO Startup reconcile gate proven through Core::start
+:PROPERTIES:
+:ID: 5c0eddae-6db2-41f6-9696-1d050469db60
+:DEPENDS_ON: f42ee2aa-72e6-4e4f-b88a-6e47a1935088
+:FILES: crates/herdr-core/src/runtime/tests.rs,crates/herdr-core/src/orchestration/mod.rs
+:END:
+Base change row 15, tests only: one appended test that drives the real Core::start over a scratch session whose runs.json holds an Executing run with holder_lost and a lease, asserts the startup reconcile classified it before the test asks for a pass, and asserts the pass admits nothing while the flag is false and may admit once it is set. No existing test is modified.
+*** Acceptance Criteria
+Test runtime::tests::startup_reconciles_before_admission passes; no existing test in the file changes; the test builds its scratch state through the file's existing test_core helper and removes it afterwards.
