@@ -1,0 +1,281 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+OPENSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* TODO Child 1 torcho-workspace-and-leases
+:PROPERTIES:
+:ID: f5d94a81-8ac4-4fa2-b8bb-5ec866afd5a3
+:END:
+Workspace records, workspace RPC handlers, in-process leases, audit log, and recovery barrier. Base change rows 1 to 3 from design.org land here.
+** TODO Base rows 1-3 and orchestration module skeleton
+:PROPERTIES:
+:ID: 4cc4d841-873a-4acd-8c46-69e9c43bd6a5
+:FILES: crates/herdr-core/src/lib.rs,crates/herdr-core/src/runtime.rs,crates/herdr-core/src/runtime/persistence.rs,crates/herdr-core/src/orchestration/**
+:END:
+Register the orchestration module in lib.rs, add the State field and Core loading in runtime.rs, and widen RegistryWriter visibility in runtime/persistence.rs (design.org Base changes rows 1 to 3). Add orchestration persistence with one writer per file under the state directory: runs, workspaces, leases, audit log.
+*** Acceptance Criteria
+openspec validate main --strict passes; a fresh daemon starts with empty orchestration files; no file under holder, terminals, or events changed (git diff against master touches only lib.rs, runtime.rs, runtime/persistence.rs, and new orchestration files).
+** TODO Workspace records, repository registration, identity
+:PROPERTIES:
+:ID: 9f38aa8b-1bcd-4de5-abfa-78067c5a4e0e
+:DEPENDS_ON: 4cc4d841-873a-4acd-8c46-69e9c43bd6a5
+:FILES: crates/herdr-core/src/orchestration/workspace.rs,crates/herdr-core/src/orchestration/mod.rs,crates/herdr-core/src/orchestration/types.rs
+:END:
+Persist repository registration by resolved git common directory and workspace records with workspace_id, generation, repo_id, path, branch, created_ms, and common directory. Enforce the single worktree root. No run field exists on workspace records.
+*** Acceptance Criteria
+Tests: path reuse yields a new workspace_id (I19); record serialization contains no run field (I11); a path outside the root is refused.
+** TODO workspace.create
+:PROPERTIES:
+:ID: e93afe52-ae61-4040-9b0a-bfb219da3618
+:DEPENDS_ON: 9f38aa8b-1bcd-4de5-abfa-78067c5a4e0e
+:FILES: crates/herdr-core/src/orchestration/workspace.rs
+:END:
+Create branch and managed worktree under the root from a named base, register the record, refuse occupied paths and branches held elsewhere, never reset an existing branch.
+*** Acceptance Criteria
+Tests: fresh record created at the root path; occupied path by a different identity refused and both checkouts untouched.
+** TODO workspace.preflight checklist
+:PROPERTIES:
+:ID: 5a1e5035-4a01-4926-bb30-80bfc1bd0ddd
+:DEPENDS_ON: e93afe52-ae61-4040-9b0a-bfb219da3618
+:FILES: crates/herdr-core/src/orchestration/workspace.rs,crates/herdr-core/src/orchestration/leases.rs
+:END:
+Read-only preflight reporting pass or blocked per item: uncommitted changes, unmerged commits, git lock files, external processes in the worktree, active or unverifiable write lease, recovery barrier. Unevaluable checks block.
+*** Acceptance Criteria
+Tests: each blocker reproduced in a scratch repo; unreadable status blocks; barrier stops preflight.
+** TODO workspace.merge serialized per repository
+:PROPERTIES:
+:ID: 68f8db69-6451-4eda-a702-e361633fcbc5
+:DEPENDS_ON: 5a1e5035-4a01-4926-bb30-80bfc1bd0ddd
+:FILES: crates/herdr-core/src/orchestration/workspace.rs
+:END:
+Merge one workspace branch into its target under a per-repository lock. Read the main checkout branch first and refuse when it differs from the target. Report conflicts without auto-resolving.
+*** Acceptance Criteria
+Tests: second merge waits; main checkout on another branch refuses with both branches named and no merge commit; conflict reported, record unchanged.
+** TODO workspace.remove gated on preflight
+:PROPERTIES:
+:ID: d997d373-0ca1-4c92-9894-63133871068d
+:DEPENDS_ON: 68f8db69-6451-4eda-a702-e361633fcbc5
+:FILES: crates/herdr-core/src/orchestration/workspace.rs
+:END:
+Removal runs preflight in the same operation and refuses unless every item passes. No force path bypasses lease or barrier items. Preview reports the lease item, closing the orch remove --preview gap.
+*** Acceptance Criteria
+Tests: remove --preview on a leased workspace reports blocked; I20 removal requires preflight; clean merged workspace removal deletes worktree and record.
+** TODO Lease decision core and classification buckets
+:PROPERTIES:
+:ID: 4be14eba-d3b1-4915-a938-fed58ae0c188
+:DEPENDS_ON: 4cc4d841-873a-4acd-8c46-69e9c43bd6a5
+:FILES: crates/herdr-core/src/orchestration/leases.rs
+:END:
+Pure decision logic behind one mutex: active, stale, blocked classification from lease records and Terminal facts (state, exit_code, signal, reason, pid). Expiry alone never reclaims; blocked records are never auto-collected.
+*** Acceptance Criteria
+Tests I7, I8 pass; scenario table over holder_lost, stopped_by_restart, spawn_pending, finished, live-pid mismatch.
+** TODO Lease acquire bound to a live Terminal
+:PROPERTIES:
+:ID: 9162e2f9-06ff-48dc-9c96-ea2965c55423
+:DEPENDS_ON: 4be14eba-d3b1-4915-a938-fed58ae0c188
+:FILES: crates/herdr-core/src/orchestration/leases.rs
+:END:
+Acquire resolves a live terminal on this core, mints lease id, generation, and 256-bit token, delivers the token only into the run terminal spawn environment, stores only its digest. No daemon-pid fallback. No command exposes acquire.
+*** Acceptance Criteria
+Tests I1, I16 pass; finished or unknown terminal refused; superseded generation rejected.
+** TODO Lease heartbeat, release, audit order, recovery barrier
+:PROPERTIES:
+:ID: 83b90d2e-fef7-4e22-b694-333a4de239ba
+:DEPENDS_ON: 9162e2f9-06ff-48dc-9c96-ea2965c55423
+:FILES: crates/herdr-core/src/orchestration/leases.rs,crates/herdr-core/src/orchestration/persistence.rs
+:END:
+Heartbeat and release under the decision point. Deletion appends fsyncd attempt, deletes, fsyncs the directory, appends result under the same operation id. Unconfirmable result raises the barrier. Barrier blocks acquire, release, prune, preflight, closeout; only a person with a reason clears it. Discretionary release requires a reason and never claims owner death.
+*** Acceptance Criteria
+Tests I9, I10 pass; barrier survives restart; discretionary release without reason refused; audit shows attempt before delete and result after.
+* TODO Child 2 torcho-run-lifecycle-state-machine
+:PROPERTIES:
+:ID: c7b44a14-84e5-4156-9014-a9c495b728a5
+:END:
+Persisted Run record, transition table, parking, fail-closed exit handling, lifecycle policy, reclaim gate. The Run record is the only run-to-terminal binding; Terminal gains no fields.
+** TODO Run record and persistence
+:PROPERTIES:
+:ID: bcf11802-bb3d-480d-a4c1-09523b4fa09d
+:DEPENDS_ON: 83b90d2e-fef7-4e22-b694-333a4de239ba
+:FILES: crates/herdr-core/src/orchestration/run.rs,crates/herdr-core/src/orchestration/persistence.rs
+:END:
+Define the persisted Run record fields from design.org, one record per dispatch attempt, loaded at Core start and written through the orchestration writer. Include the panel property (none default, observe, lead) from the panel policy section. Transitions are durable before reported, following flush_saved semantics.
+*** Acceptance Criteria
+Tests I14 pass; a transition reported to a caller reloads in the reported state after restart.
+** TODO Transition table and chain guard
+:PROPERTIES:
+:ID: 32ea7777-f2fb-4766-8356-315b1f1247f4
+:DEPENDS_ON: bcf11802-bb3d-480d-a4c1-09523b4fa09d
+:FILES: crates/herdr-core/src/orchestration/run.rs
+:END:
+Implement the allowed transition table in design.org: seven-state forward chain, parking edges, the single recorded abort skip. Reject skips and backward steps naming the legal next event without writing.
+*** Acceptance Criteria
+Tests I3, I4 pass; every table row has a case.
+** TODO Provisioning order and observed program start
+:PROPERTIES:
+:ID: 1bb7b6ea-8402-4264-8c85-63df40d287ac
+:DEPENDS_ON: 32ea7777-f2fb-4766-8356-315b1f1247f4
+:FILES: crates/herdr-core/src/orchestration/run.rs,crates/herdr-core/src/orchestration/workspace.rs,crates/herdr-core/src/orchestration/leases.rs
+:END:
+Provisioned requires workspace.create success, a live run terminal with pid, then lease.acquire against that terminal. Executing requires the observed program start. Unmet preconditions park in Blocked naming the precondition.
+*** Acceptance Criteria
+Test: lease refusal parks the run and starts no execution; terminal without pid never reaches Executing.
+** TODO Fail-closed parking on unknown exit facts
+:PROPERTIES:
+:ID: f4e5e35e-46a2-4bc6-a1fa-0968820ae3a7
+:DEPENDS_ON: 1bb7b6ea-8402-4264-8c85-63df40d287ac
+:FILES: crates/herdr-core/src/orchestration/run.rs
+:END:
+holder_lost, stopped_by_restart without adoption, and disconnected machine lines park the run in NeedsHuman, freeze its lease, and stop automatic reclaim. Exit is established only by an observed terminal record or a recorded decide basis.
+*** Acceptance Criteria
+Tests I2, I21 pass; driver success without terminal exit leaves the run parked.
+** TODO Parking release: resume and decide
+:PROPERTIES:
+:ID: 87b8d060-7544-45ed-9743-68e98c3ab59d
+:DEPENDS_ON: f4e5e35e-46a2-4bc6-a1fa-0968820ae3a7
+:FILES: crates/herdr-core/src/orchestration/run.rs
+:END:
+Blocked releases automatically when its named precondition is observed satisfied, on state changes and on run.resume. NeedsHuman releases only through run.decide with accept, retry, or abort and a non-empty reason. CLI verbs resume and decide are exposed by child 5.
+*** Acceptance Criteria
+Tests: Blocked condition flip returns to parked-from state; NeedsHuman ignores automatic transitions; decide without reason refused.
+** TODO Lifecycle policy and the reclaim gate
+:PROPERTIES:
+:ID: fd944cf3-115a-4a25-b19e-aa976ce7c059
+:DEPENDS_ON: 87b8d060-7544-45ed-9743-68e98c3ab59d
+:FILES: crates/herdr-core/src/orchestration/run.rs
+:END:
+Policy reclaim_when_done, sticky, ephemeral_parent set at admission and immutable. Reclaim gate: evidence recorded, exit proven, worktree settled, lease verified released or absent, report settled. Partial match names blockers and parks; never forces.
+*** Acceptance Criteria
+Tests I6, I22, I25 pass; each blocker reproduced singly; sticky never auto-reclaimed; a run is reaped as soon as its own gate holds without waiting for its round.
+* TODO Child 3 torcho-openspec-dag-and-admission
+:PROPERTIES:
+:ID: edbf7e0a-d6c0-4da6-95c0-31ff9060616c
+:END:
+Dependency readiness from tasks.org through the OpenSpec CLI, write-domain arbitration, resource sampling, reconcile-loop sliding-window scheduler. Admission reads state and writes none.
+** TODO Task graph readiness via the OpenSpec CLI
+:PROPERTIES:
+:ID: 76b67428-3ed0-4461-a91e-e6d5e6327f91
+:DEPENDS_ON: fd944cf3-115a-4a25-b19e-aa976ce7c059
+:FILES: crates/herdr-core/src/orchestration/admission.rs,crates/herdr-core/src/orchestration/graph.rs
+:END:
+Read leaves, depends-on edges, FILES, RESOURCES, WORKTREE_GROUP through openspec task list --json. Ready requires accepted artifacts, startable leaf, all dependencies done; cancelled or aborted dependencies block.
+*** Acceptance Criteria
+Tests: ready leaf admitted; cancelled dependency blocks the dependent with its id named.
+** TODO Write-domain conflict arbitration
+:PROPERTIES:
+:ID: 302ff69d-9718-4071-b75b-ec94148e164e
+:DEPENDS_ON: 76b67428-3ed0-4461-a91e-e6d5e6327f91
+:FILES: crates/herdr-core/src/orchestration/admission.rs
+:END:
+Provable disjointness only; unprovable counts as overlap; missing FILES scope conflicts with everything; shared RESOURCES conflict; WORKTREE_GROUP shares a checkout but not a round.
+*** Acceptance Criteria
+Tests for each rule including glob overlap edge cases ported from orch arbitration behavior.
+** TODO Resource sampling before admission
+:PROPERTIES:
+:ID: 8d822cd6-2707-4365-a20d-869ad2e8db1f
+:DEPENDS_ON: 302ff69d-9718-4071-b75b-ec94148e164e
+:FILES: crates/herdr-core/src/orchestration/admission.rs
+:END:
+Sample memory and load per CPU on the target host, remotely through machine.exec when needed. Fixed per-worker reserve and safety floor as constants. Sampling failure refuses window growth.
+*** Acceptance Criteria
+Tests: pressure holds the window; sampling failure refuses rather than admits.
+** TODO Reconcile-loop sliding-window scheduler
+:PROPERTIES:
+:ID: a28cdfc0-f149-46b0-844e-9f152f6b2e7e
+:DEPENDS_ON: 8d822cd6-2707-4365-a20d-869ad2e8db1f
+:FILES: crates/herdr-core/src/orchestration/admission.rs
+:END:
+On every wakeup recompute ready, reclaim-pending, and human-pending sets under the state lock and act only on the difference. First startup action is a full reconcile. Events never authorize: leases, audit, barrier, parking, slots decided from persisted state. Scheduler writes no records. Reaping is per run: a run whose gate holds is reaped at once, never waiting for its round; merges serialize per repository and run in parallel across repositories.
+*** Acceptance Criteria
+Tests I15, I23, I24 pass; freed slot refilled on notification; lost wakeup backstopped.
+** TODO graph.list report
+:PROPERTIES:
+:ID: 0ea1c1fb-287e-4df4-b9d5-a138e47cfa5a
+:DEPENDS_ON: a28cdfc0-f149-46b0-844e-9f152f6b2e7e
+:FILES: crates/herdr-core/src/orchestration/graph.rs
+:END:
+Return per-leaf readiness, blockers, write-domain conflicts, worktree group, and last resource verdict. Read-only.
+*** Acceptance Criteria
+Test: torcho graph data path returns the full report for a change with a ready and a blocked leaf.
+* TODO Child 4 torcho-roles-isolation-and-reports
+:PROPERTIES:
+:ID: 71423a1b-33c9-4d0d-b0b0-1b5769fdfcef
+:END:
+Role contracts stated at admission, per-run terminal isolation, report disposition feeding the reclaim gate.
+** TODO Role contracts
+:PROPERTIES:
+:ID: 4dd3c4ff-d40e-49b1-8991-a2512c111474
+:DEPENDS_ON: fd944cf3-115a-4a25-b19e-aa976ce7c059
+:FILES: crates/herdr-core/src/orchestration/roles.rs
+:END:
+Roles coordinator, planner, reviewer, worker stated explicitly at admission; the tasks.org ROLE hint is advisory only. Refusals name caller role, operation, and holding role. Default is worker.
+*** Acceptance Criteria
+Tests: hint does not grant coordinator; worker merge refused; reviewer write lease refused; planner blocked by live lease.
+** TODO Per-run isolation
+:PROPERTIES:
+:ID: b66871da-8be4-4c4e-b933-9478f78af8e8
+:DEPENDS_ON: 4dd3c4ff-d40e-49b1-8991-a2512c111474
+:FILES: crates/herdr-core/src/orchestration/roles.rs,crates/herdr-core/src/orchestration/run.rs
+:END:
+Each run gets its own terminal in its workspace, never shared, never die_with_parent. Isolation enforced by lease and write scope, never by labels. Panel policy governs viewers only: none keeps the headless size with no viewer, observe attaches a read-only viewer, lead attaches a full viewer; a panel can be added or removed at runtime through the existing attach path.
+*** Acceptance Criteria
+Tests: concurrent runs hold distinct terminals; stripped labels change no lease decision; I27 panel none has no viewer and keeps the headless size.
+** TODO Report disposition recording
+:PROPERTIES:
+:ID: 4222e6e6-bf79-40c6-b393-695157bbb8e1
+:DEPENDS_ON: b66871da-8be4-4c4e-b933-9478f78af8e8
+:FILES: crates/herdr-core/src/orchestration/report.rs,crates/herdr-core/src/orchestration/run.rs
+:END:
+Success is decided by the holder exit fact plus the declared acceptance commands, never by prose. Capture the report body from the worker trailing output with terminal.read at settle time and store it on the Run record, bound to run and attempt. The worker reports by finishing; evidence and leftovers belong in its last output segment.
+*** Acceptance Criteria
+Tests I26 pass: zero exit with failing acceptance is not verified; passing acceptance with unconfirmed exit is not verified; report captured without any reporting command; missing or incomplete disposition blocks reclaim.
+* TODO Child 5 torcho-rpc-cli-and-host-bridge
+:PROPERTIES:
+:ID: f6a8eb18-c9da-4f77-8ed7-035949f74e09
+:END:
+Method table registration, parameter and result types, torcho binary with flat verbs, hc kill and hc rm guard, torcho documents, SKILL.md. Base change rows 4 to 12. No child change is archived before its gate passes against the master invariants.
+** TODO RPC registration and schema regeneration
+:PROPERTIES:
+:ID: 95da3126-9826-4dd1-911e-f2bdee558ef3
+:DEPENDS_ON: 0ea1c1fb-287e-4df4-b9d5-a138e47cfa5a, 4222e6e6-bf79-40c6-b393-695157bbb8e1
+:FILES: crates/herdr-core/src/api.rs,crates/herdr-core/src/orchestration/types.rs,crates/herdr-core/src/orchestration/mod.rs,schema/hc.openrpc.json
+:END:
+Register every new method once in api.rs with types in the orchestration module; regenerate schema/hc.openrpc.json with HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0. Base rows 4 and 12.
+*** Acceptance Criteria
+Tests I13, I17 pass; rpc.discover lists each method exactly once; compat test unchanged and green.
+** TODO hc kill and hc rm run-boundary guard
+:PROPERTIES:
+:ID: 56c344f8-841b-4c53-9f3e-d2058b33f436
+:DEPENDS_ON: 95da3126-9826-4dd1-911e-f2bdee558ef3
+:FILES: crates/herdr-core/src/api.rs,crates/herdr-core/src/api/types.rs,crates/herdr-core/src/cli.rs
+:END:
+Refuse kill and rm on a terminal bound to an active run, naming the run id and the torcho command; --force proceeds and the run parks fail-closed. Base rows 5 and 6.
+*** Acceptance Criteria
+Tests: refused without force and terminal keeps running; forced kill parks the run; unbound terminal behavior byte-identical.
+** TODO SKILL.md and command docs
+:PROPERTIES:
+:ID: 64ffe078-fc67-4eb1-b1e8-d14470af8cb6
+:DEPENDS_ON: 56c344f8-841b-4c53-9f3e-d2058b33f436
+:FILES: crates/herdr-core/src/SKILL.md,docs/commands.md
+:END:
+Document delegation, documents, and the kill guard in crates/herdr-core/src/SKILL.md and docs/commands.md as agent-facing behavior changes. Base row 11.
+*** Acceptance Criteria
+Manual review against the spec scenarios; hc kill and rm entries name the refusal and --force.
+** TODO torcho binary and flat verbs
+:PROPERTIES:
+:ID: 76ba45dd-df90-42eb-b439-f1ddf8fec112
+:DEPENDS_ON: 64ffe078-fc67-4eb1-b1e8-d14470af8cb6
+:FILES: crates/herdr-core/src/cli.rs,crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/bin/torcho.rs,crates/herdr-core/Cargo.toml
+:END:
+Second binary sharing the RPC client. Flat verbs delegate, ls, get, wait, kill, reap, close, resume, decide, report. Groups: workspace create ls preflight merge remove; lease list heartbeat release (no acquire command); graph; doctor; id --json. Run.wait is event-driven. Base rows 7 to 10.
+*** Acceptance Criteria
+CLI tests: delegate is the only creation path; torcho run does not exist; lease acquire does not exist; one command is one call.
+** TODO torcho documents publication
+:PROPERTIES:
+:ID: 5ab62a51-eea1-4eb1-b484-b6a94c64ab98
+:DEPENDS_ON: 76ba45dd-df90-42eb-b439-f1ddf8fec112
+:FILES: crates/herdr-core/src/orchestration/docs.rs
+:END:
+Publish torcho.board, torcho.run.<short>, torcho.lease, torcho.graph through doc.set on phase, parking, and classification changes only. Correct foreign writes by re-reading the version. Events release: hc events --doc torcho.* shows the board with no base change.
+*** Acceptance Criteria
+Tests I18 pass; subscriber with torcho.* filter receives document events and no new terminal event kinds; output never rewrites documents.
