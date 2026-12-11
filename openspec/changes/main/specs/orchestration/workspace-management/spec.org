@@ -1,0 +1,147 @@
+#+TITLE: Spec Delta
+
+* Purpose
+This capability specifies repository registration, worktree creation under the
+single worktree root, stable workspace identity, the preflight checklist, the
+serialized per-repository merge, and removal gated on a passing preflight. It
+is implemented by child change ~torcho-workspace-and-leases~. Every operation
+specified here works with no ~Run~ context.
+
+* ADDED Requirements
+** Requirement: Repository registration and the single worktree root
+The system SHALL register a repository by its resolved git common directory
+and SHALL create every managed worktree of that repository under
+~/Volumes/LEGION_PSSD/Developer/worktrees/<repo>/<repo>/<name>~, creating the
+root and repository levels when missing.
+
+*** Scenario: Worktree lands in the fixed root
+- *WHEN* a workspace is created for repository ~torcho-core~ with name ~mussel~
+- *THEN* its path is ~/Volumes/LEGION_PSSD/Developer/worktrees/torcho-core/torcho-core/mussel~
+
+*** Scenario: Missing root levels are created
+- *WHEN* a workspace is created for a registered repository whose root directory does not exist yet
+- *THEN* the root and the repository level are created and the worktree is placed inside them
+
+** Requirement: Worktree paths outside the root are refused
+A requested worktree path outside the single root SHALL be refused with an
+invalid-parameter error, and nothing SHALL be created.
+
+*** Scenario: Path outside the root refused
+- *WHEN* a caller requests a workspace path outside the configured root
+- *THEN* the daemon refuses with an invalid-parameter error and creates nothing
+
+** Requirement: Workspace identity fields
+Every workspace record SHALL carry ~workspace_id~, ~generation~, ~repo_id~,
+~path~, ~branch~, ~created_ms~, and the checkout's resolved git common
+directory. ~generation~ SHALL increment on every metadata change.
+
+*** Scenario: Generation increases on change
+- *WHEN* a workspace record's branch is updated
+- *THEN* its generation increases and its ~workspace_id~ stays the same
+
+** Requirement: Identity comparisons never rely on a path
+Identity SHALL be compared by ~workspace_id~ and ~generation~, so a reused path
+SHALL be a different workspace, and a record whose checkout resolves to another
+git common directory SHALL block removal as an identity mismatch.
+
+*** Scenario: Path reuse is not mistaken for the same workspace
+- *WHEN* a workspace is removed and a new workspace is later created at the same path
+- *THEN* the new record carries a new ~workspace_id~ and the old identity is not reused
+
+*** Scenario: Identity mismatch blocks removal
+- *WHEN* preflight inspects a recorded workspace whose checkout resolves to a different git common directory
+- *THEN* preflight blocks with an identity mismatch and removal is refused
+
+** Requirement: workspace.create
+~workspace.create~, exposed as ~torcho workspace create~, SHALL create a branch
+and a managed worktree from a named base, register the record, and report
+whether it created or reused a checkout. It SHALL refuse an unregistered
+repository, a branch held by another managed worktree, and an occupied target
+path, and SHALL NOT reset an existing branch.
+
+*** Scenario: Create reports a fresh record
+- *WHEN* ~workspace.create~ runs for an unoccupied path with a new branch
+- *THEN* the worktree exists at the root path, the record carries a new ~workspace_id~ and generation 1, and the result reports created
+
+*** Scenario: Create refuses an occupied path
+- *WHEN* ~workspace.create~ targets a path that holds a checkout with a different recorded identity
+- *THEN* the daemon refuses, names the occupying workspace, and leaves both checkouts untouched
+
+** Requirement: The preflight checklist
+~workspace.preflight~, exposed as ~torcho workspace preflight~, SHALL report
+each item as pass or blocked: uncommitted changes, unmerged commits against the
+merge target, any ~.git/*.lock~ file in the shared git directory, external
+processes inside the worktree, an active or unverifiable write lease, and an
+uncleared recovery barrier.
+
+*** Scenario: Unmerged commits block
+- *WHEN* the worktree branch has commits not contained in the merge target
+- *THEN* the unmerged-commits item is blocked and preflight reports not removable
+
+*** Scenario: Lock file blocks
+- *WHEN* a ~.git/index.lock~ file exists in the shared git directory
+- *THEN* the lock item is blocked and no merge or removal is offered
+
+*** Scenario: External process blocks
+- *WHEN* a process outside the daemon works with its working directory inside the worktree
+- *THEN* the external-process item is blocked and names that process
+
+** Requirement: Preflight blocks when it cannot evaluate
+A check that cannot be evaluated SHALL block rather than pass. Preflight SHALL
+be read-only and SHALL refuse to run while the recovery barrier is set.
+
+*** Scenario: Unreadable status blocks rather than passes
+- *WHEN* the git status of the worktree cannot be evaluated
+- *THEN* the uncommitted-changes item is reported blocked, not passed
+
+*** Scenario: Barrier stops preflight
+- *WHEN* the recovery barrier is set and preflight is requested
+- *THEN* preflight refuses and names the barrier
+
+** Requirement: Merges are serialized per repository
+Merges SHALL be serialized per registered repository, so at most one merge runs
+in a repository at a time and a second request waits for the first result.
+
+*** Scenario: Second merge waits
+- *WHEN* two workspaces of one repository request a merge at the same time
+- *THEN* the second merge does not start until the first one finished, and its result is reported separately
+
+** Requirement: The main checkout's branch is checked before merging
+Before merging, the system SHALL read the main checkout's current branch and
+SHALL require the merge target to equal it, refusing with a blocked state that
+names both branches otherwise. No merge commit SHALL be created on a mismatch.
+
+*** Scenario: Main checkout on another branch refuses the merge
+- *WHEN* the main checkout is on branch ~dev~ while the merge target is ~master~
+- *THEN* the merge is refused with a blocked state naming both branches, and no merge commit is created
+
+** Requirement: Merge conflicts are reported and never auto-resolved
+A conflicting merge SHALL refuse, report the conflicting paths, and leave the
+workspace record unchanged. Conflict resolution stays a person's decision.
+
+*** Scenario: Conflict is reported
+- *WHEN* a merge produces a conflict on one file
+- *THEN* the merge reports the conflicting path, creates no merge commit, and leaves the record unchanged
+
+** Requirement: workspace.remove requires a passing preflight
+~workspace.remove~, exposed as ~torcho workspace remove~, SHALL refuse removal
+unless a preflight run in the same operation passes every item, and SHALL report
+the blocked items without changing anything. The system SHALL NOT provide a
+force path that bypasses the lease or recovery-barrier items.
+
+*** Scenario: Preview without a lease barrier is not possible
+- *WHEN* a caller runs ~torcho workspace remove --preview~ on a workspace held by an active write lease
+- *THEN* preflight reports the lease item blocked and the preview says removal would be refused
+
+*** Scenario: Removal proceeds on a clean merged workspace
+- *WHEN* preflight passes for a clean, merged workspace with no lease and no barrier
+- *THEN* the worktree directory and the record are removed and the merged branch is deleted
+
+** Requirement: Workspace operations need no Run context
+Every workspace operation SHALL accept workspace identity or a path and SHALL
+NOT require a ~Run~, a dispatch context, or a caller-bound lease session. Workspace
+behaviour that is only coherent inside a dispatch SHALL be refused by review.
+
+*** Scenario: Removal from a plain shell
+- *WHEN* a person runs ~torcho workspace remove~ for a workspace whose run record no longer exists
+- *THEN* preflight and removal proceed on workspace and lease facts alone

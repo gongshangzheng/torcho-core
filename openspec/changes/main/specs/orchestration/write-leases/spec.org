@@ -1,0 +1,157 @@
+#+TITLE: Spec Delta
+
+* Purpose
+This capability specifies in-process single-writer leases: one decision point
+inside the daemon, a fresh generation and an unforgeable write token per
+acquisition, the three classification buckets, the deletion audit log, the
+recovery barrier, and the human-release rules. It is implemented by child
+change ~torcho-workspace-and-leases~.
+
+* ADDED Requirements
+** Requirement: One decision point inside the daemon
+All lease decisions — acquire, heartbeat, release, classification, and prune —
+SHALL run as one mutex-guarded decision point inside the daemon, serialized
+against each other, with the decision logic separated from the IO that records
+it so it can be tested without processes.
+
+*** Scenario: Concurrent acquisitions serialize
+- *WHEN* two acquisitions for one workspace arrive at the same time
+- *THEN* exactly one writer lease is recorded and the other request is refused
+
+*** Scenario: Decisions test without processes
+- *WHEN* the lease decision logic is tested over a fixed table of records and terminal facts
+- *THEN* the verdicts are asserted without starting a daemon, a holder, or a terminal
+
+** Requirement: No external lock files
+The system SHALL NOT consult external lock files, and SHALL NOT require a lease
+decision to cross a CLI invocation boundary.
+
+*** Scenario: No lock file is created
+- *WHEN* a lease is acquired and released
+- *THEN* no lock file appears beside the lease records
+
+** Requirement: A lease is bound to a real live Terminal
+Acquisition SHALL take a terminal address, resolve it through the terminal
+registry, and refuse when it does not name a live terminal on this core. The
+lease SHALL record that address, the terminal's pid at acquisition, and the
+terminal's creation time.
+
+*** Scenario: Acquisition without a live terminal refused
+- *WHEN* a caller acquires a lease naming a finished or unknown terminal
+- *THEN* the daemon refuses and records no lease
+
+*** Scenario: Binding is observable
+- *WHEN* a lease is listed after acquisition
+- *THEN* it names the terminal address, the pid at acquisition, and the terminal's creation time
+
+** Requirement: The token goes to the terminal and nowhere else
+The write token SHALL be delivered only into the spawn environment of the
+workspace's terminal, and the lease record SHALL store only its digest. The
+system SHALL NOT fall back to the daemon's own pid or to any process the daemon
+cannot observe as that terminal's program. Display labels written with
+~terminal.label~ MAY name the owner but SHALL NOT be treated as identity.
+
+*** Scenario: Token never returned to the caller
+- *WHEN* a caller acquires a write lease successfully
+- *THEN* the result carries the lease identity and generation, the record carries the token digest, and the token itself appears neither in the result nor in the terminal's screen
+
+*** Scenario: Labels are not identity
+- *WHEN* a caller strips or rewrites the display labels on a live terminal
+- *THEN* lease classification is unchanged, because identity comes from the record and terminal facts
+
+** Requirement: Fresh generation and unforgeable token per acquisition
+Every acquisition SHALL mint a new lease id, a new generation, and a new
+256-bit random write token. A later heartbeat, renew, or release SHALL require
+the token and generation of the instance it claims.
+
+*** Scenario: Superseded generation rejected
+- *WHEN* a heartbeat arrives carrying the generation of a lease that was already released and re-acquired
+- *THEN* the heartbeat is rejected and the current instance is untouched
+
+** Requirement: Three classification buckets
+Every lease SHALL classify as active, stale, or blocked. Active means a live
+terminal whose pid equals the recorded pid. Stale means the bound terminal's
+exit is proven by an observed record: state finished with an exit code or a
+signal. Blocked means the exit fact is unknown.
+
+*** Scenario: Live owner is active
+- *WHEN* a lease's bound terminal is live with the recorded pid
+- *THEN* the lease lists as active
+
+*** Scenario: Proven exit makes a lease stale
+- *WHEN* a lease's bound terminal record shows finished with exit code zero
+- *THEN* the lease lists as stale and is eligible for automatic pruning
+
+*** Scenario: Unknown exit is blocked
+- *WHEN* a lease's bound terminal ended with reason ~holder_lost~
+- *THEN* the lease lists as blocked
+
+** Requirement: Expiry alone never makes a lease reclaimable
+A record whose expiry has passed SHALL stay active or blocked according to its
+exit evidence, and blocked records SHALL never be collected automatically.
+
+*** Scenario: Expired lease with a live owner stays active
+- *WHEN* a lease's expiry has passed while its terminal is still live
+- *THEN* the lease lists as active and is not pruned
+
+*** Scenario: Blocked lease survives pruning
+- *WHEN* automatic pruning runs over a blocked lease
+- *THEN* the lease is left in place
+
+** Requirement: Deletion ordering and the audit log
+Every lease deletion SHALL append an attempt record and flush it, delete the
+record, flush the containing directory, and append a result record carrying the
+same operation id. The audit log SHALL be append-only and SHALL live beside the
+lease records.
+
+*** Scenario: Attempt precedes deletion and result follows it
+- *WHEN* a lease is released
+- *THEN* the audit log contains an attempt record for the operation id before the record disappears and a result record for the same operation id after
+
+** Requirement: An unconfirmable deletion raises the recovery barrier
+A deletion whose result cannot be confirmed SHALL raise the recovery barrier
+and SHALL be reported as failed with the operation possibly completed.
+
+*** Scenario: Unconfirmable deletion raises the barrier
+- *WHEN* the result record cannot be flushed after the record was deleted
+- *THEN* the recovery barrier is set and the release reports that it may have completed
+
+** Requirement: The recovery barrier blocks every lease and workspace change
+While the recovery barrier is set, acquire, release, prune, preflight, and
+closeout SHALL refuse with a blocked state naming the barrier. Only a person
+SHALL clear it, through an explicit command that records a non-empty reason and
+appends its own audit record.
+
+*** Scenario: Barrier blocks acquisition
+- *WHEN* the recovery barrier is set and a caller requests a write lease
+- *THEN* the daemon refuses with the barrier named and records nothing
+
+*** Scenario: Person clears the barrier
+- *WHEN* a person clears the barrier with a reason
+- *THEN* the barrier file is removed, the clearing is audited, and lease operations resume
+
+*** Scenario: No automatic clearing
+- *WHEN* the daemon restarts with the barrier set
+- *THEN* the barrier is still set and lease changes stay refused
+
+** Requirement: Human-discretion release
+A person MAY release a lease whose owner is not proven dead. Such a release
+SHALL require a non-empty reason, SHALL be recorded as discretionary in the
+audit log, and SHALL NOT record or imply that the owner process died.
+
+*** Scenario: Discretionary release requires a reason
+- *WHEN* a person requests a release of a lease bound to a live terminal without a reason
+- *THEN* the daemon refuses the release
+
+*** Scenario: Discretionary release does not claim owner death
+- *WHEN* a discretionary release succeeds
+- *THEN* the audit record names the release as discretionary and carries the reason, with no claim that the owner exited
+
+** Requirement: Lease records carry no run reference
+A lease record SHALL carry its id, generation, workspace path and
+~workspace_id~, mode, bound terminal address and pid, owner facts, creation
+time, expiry, and classification evidence. It SHALL NOT carry a ~run_id~ field.
+
+*** Scenario: Lease listing without runs
+- *WHEN* ~torcho lease list~ runs after the corresponding run records were removed
+- *THEN* the leases are classified from lease records and terminal facts alone

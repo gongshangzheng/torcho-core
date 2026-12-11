@@ -1,0 +1,163 @@
+#+TITLE: Spec Delta
+
+* Purpose
+This capability specifies how the daemon decides which dispatch may start next:
+dependency readiness from the change ~tasks.org~, write-domain conflict
+arbitration from task declarations, resource sampling before admission, and an
+event-driven sliding-window scheduler. It is implemented by child change
+~torcho-openspec-dag-and-admission~.
+
+* ADDED Requirements
+** Requirement: Task graph facts are read through the OpenSpec CLI
+The system SHALL read the leaf task graph of a change, including each leaf's
+~:DEPENDS_ON:~ edges and its ~:FILES:~, ~:RESOURCES:~, and
+~:WORKTREE_GROUP:~ declarations, through the OpenSpec CLI's task listing rather
+than by parsing Org text itself.
+
+*** Scenario: Declarations come from the CLI
+- *WHEN* admission evaluates a change's leaves
+- *THEN* each leaf's dependencies and declarations are the ones ~openspec task list --json~ reports
+
+** Requirement: A leaf is ready only when its dependencies are done
+A leaf SHALL be ready only when the change artifacts are accepted, the leaf is
+startable, and every task named by its ~:DEPENDS_ON:~ is done. A dependency
+that is cancelled, aborted, or blocked SHALL NOT count as done.
+
+*** Scenario: Ready leaf is admitted
+- *WHEN* a leaf has no dependencies and no conflicting declaration
+- *THEN* the leaf is reported ready and eligible for admission
+
+*** Scenario: Cancelled dependency does not unlock
+- *WHEN* a leaf depends on a task that was cancelled
+- *THEN* the leaf is reported blocked on that dependency
+
+** Requirement: Write-domain conflict arbitration
+Two leaves SHALL share a dispatch round only when their ~:FILES:~ scopes
+provably cannot touch the same path and they declare no shared ~:RESOURCES:~
+entry. Unprovable disjointness SHALL count as overlap, and a leaf without a
+usable write scope SHALL conflict with every other leaf.
+
+*** Scenario: Overlapping scopes do not share a round
+- *WHEN* two ready leaves both declare a write scope covering ~crates/herdr-core/src/api.rs~
+- *THEN* only one of them is admitted in that round and the other is reported as conflicted
+
+*** Scenario: Missing scope conflicts with everything
+- *WHEN* a ready leaf declares no ~:FILES:~ entries
+- *THEN* it is reported as conflicting with every other ready leaf
+
+** Requirement: Worktree groups share a checkout but not a round
+Leaves declaring the same ~:WORKTREE_GROUP:~ SHALL share one checkout and
+SHALL be dispatched one at a time, because one checkout holds one write lease
+at a time.
+
+*** Scenario: Group members share a checkout but not a round
+- *WHEN* two leaves declare the same worktree group
+- *THEN* they are assigned one checkout and dispatched one after the other
+
+** Requirement: Host resources are sampled before admission
+Before admitting a leaf, the system SHALL sample available memory and
+one-minute load relative to the logical CPU count on the host the run executes
+on, including through ~machine.exec~ when the host is another machine.
+
+*** Scenario: Remote host is sampled remotely
+- *WHEN* a leaf targets a machine
+- *THEN* the resource sample is taken on that machine, not on the daemon's host
+
+** Requirement: The window grows only within the resource budget
+Admission SHALL reserve a fixed memory budget per additional concurrent worker
+and SHALL refuse to grow the window when the sample leaves less than the fixed
+safety floor. Both values SHALL be constants, not configuration. A sampling
+failure SHALL refuse growth.
+
+*** Scenario: Pressure holds the window
+- *WHEN* the sample shows available memory below the floor
+- *THEN* no new run is admitted in that evaluation and the reason is reported as resource pressure
+
+*** Scenario: Sampling failure refuses rather than assumes capacity
+- *WHEN* the resource sample cannot be taken on the target host
+- *THEN* admission refuses to grow the window and reports the sampling failure
+
+** Requirement: Sliding-window scheduling
+The scheduler SHALL fill free slots whenever a slot frees, driven by the
+daemon's lifecycle notification (~Core.changed~) and the orchestration document
+events, and SHALL NOT wait for a fixed batch boundary. A bounded periodic
+re-evaluation MAY exist only as a safety net for missed notifications.
+
+*** Scenario: Freed slot is refilled without a barrier
+- *WHEN* one executing run settles and its slot frees
+- *THEN* the next admissible leaf is admitted on the resulting notification, without waiting for the rest of the batch
+
+*** Scenario: Notification loss is backstopped
+- *WHEN* a lifecycle notification is missed
+- *THEN* the periodic safety-net pass admits the pending leaf and the record shows the later admission time
+
+** Requirement: The scheduler is a reconcile loop, events only wake it
+On every wakeup — a lifecycle notification, a document event, the periodic
+safety net, or daemon startup — the scheduler SHALL recompute the ready set,
+the set awaiting reclaim, and the set awaiting a person from persisted state
+and terminal records under the state lock, and SHALL act only on the
+difference. It SHALL NOT fold events into state one by one. Its first act
+after startup SHALL be one full reconcile.
+
+*** Scenario: A missed wakeup does not stall the dependent
+- *WHEN* a run settles and its lifecycle notification is lost
+- *THEN* the next reconcile still admits the successor, because readiness is recomputed from the record, not from the event
+
+*** Scenario: Duplicate delivery changes nothing
+- *WHEN* the same wakeup is delivered twice
+- *THEN* the second reconcile finds no difference and issues no lease action
+
+*** Scenario: Startup reconciles before serving dispatch
+- *WHEN* the daemon restarts with runs in several states
+- *THEN* the first scheduler action is a full reconcile, and only then may admission resume
+
+** Requirement: Events wake, they never authorize
+Wakeups SHALL carry no identity and SHALL NOT be treated as permission. Lease
+acquisition and release, the audit ordering, the recovery barrier, parking,
+and slot counting SHALL be decided under the state lock from persisted state
+and terminal records, never from an event a caller could replay.
+
+*** Scenario: A replayed wakeup earns nothing
+- *WHEN* a wakeup naming a settled run is replayed after that run was already reaped
+- *THEN* the reconcile finds no difference and no lease or workspace action follows
+
+*** Scenario: Events trigger the four management duties
+- *WHEN* any wakeup arrives
+- *THEN* the reconcile may refill a freed slot, re-evaluate the reclaim gate of a finished terminal, mark a run awaiting a person for stalling, and publish the board document — and nothing else without a persisted decision
+
+** Requirement: Admission and scheduling write no state
+Admission and scheduling SHALL read run, workspace, lease, task-graph, and
+resource facts, and SHALL NOT write run, workspace, or lease state. Every write
+SHALL go through the RPC that owns it.
+
+*** Scenario: Scheduler asks lifecycle to start
+- *WHEN* the scheduler selects a leaf for admission
+- *THEN* the run record is created by the lifecycle admission call, and the scheduler keeps no record of its own
+
+*** Scenario: Scheduler holds no lease state
+- *WHEN* a workspace's lease is blocked
+- *THEN* the scheduler reports the conflict from lease reads and does not modify the lease
+
+** Requirement: A batch is an admission unit, never a reap barrier
+Leaves admitted together in one round SHALL be independent of each other
+afterwards: each run is reaped when its own gate holds, and no run waits for
+siblings of its round. Merges SHALL be serialized per repository and MAY run in
+parallel across repositories.
+
+*** Scenario: Reaping ignores the round
+- *WHEN* the first of a round's runs holds its full gate while the rest still execute
+- *THEN* it is reaped at once and its slot is reused, with no wait for the round
+
+*** Scenario: Repository is the only merge serialization
+- *WHEN* two rounds of different repositories finish at once
+- *THEN* their merges proceed in parallel and each repository has at most one merge running
+
+** Requirement: Readiness and conflict reporting
+The system SHALL provide ~graph.list~, exposed as ~torcho graph~, returning
+for every leaf its readiness, blocking dependencies, write-domain conflicts,
+worktree group, and the resource verdict of the last evaluation. The report
+SHALL be read-only.
+
+*** Scenario: Graph shows a blocked leaf and its reason
+- *WHEN* ~torcho graph~ runs for a change with one ready leaf and one leaf blocked on a dependency
+- *THEN* the report names each leaf's state and the blocking dependency by id

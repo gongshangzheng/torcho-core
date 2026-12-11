@@ -1,0 +1,266 @@
+#+TITLE: Spec Delta
+
+* Purpose
+This capability specifies the persisted ~Run~ record, its mandatory forward
+chain, its two parking states, fail-closed handling of unknown exit facts,
+lifecycle policy as a ~Run~ property, and the reclaim gate. It is implemented
+by child change ~torcho-run-lifecycle-state-machine~, on top of the workspace
+and lease records from ~torcho-workspace-and-leases~.
+
+* ADDED Requirements
+** Requirement: One persisted Run record per dispatch attempt
+The system SHALL persist exactly one ~Run~ record per dispatch attempt in the
+daemon's orchestration state file, and SHALL NOT derive run state from external
+ledger files or from re-probing processes outside the daemon.
+
+*** Scenario: Run identity survives CLI invocations
+- *WHEN* a coordinator starts a run through ~torcho delegate~ and a later, separate invocation reads the run through ~torcho get~
+- *THEN* both invocations observe the same persisted record and the same ~run_id~
+
+*** Scenario: No external ledger is read
+- *WHEN* the daemon loads orchestration state at startup
+- *THEN* it reads only its own state file and probes no process outside its holders
+
+** Requirement: The fields of a Run record
+The record SHALL carry ~run_id~, ~attempt~, ~state~, ~lifecycle_policy~,
+~role~, ~terminal~ once a terminal exists, ~workspace_id~, ~lease_id~,
+~machine~ when the terminal runs remotely, ~evidence~, ~report~,
+~created_ms~, ~updated_ms~, and ~park_reason~ present exactly while parked.
+
+*** Scenario: Parked record shows its reason
+- *WHEN* a run is parked and read through ~torcho get~
+- *THEN* the record reports its parking state and the reason, and a chain-state run reports no park reason
+
+** Requirement: The terminal binding lives only in the Run record
+The ~Terminal~ record SHALL NOT gain a ~run_id~, ~role~, or
+~lifecycle_policy~ field. The binding between a run and a terminal SHALL exist
+only on the run side.
+
+*** Scenario: Terminal record stays free of orchestration fields
+- *WHEN* orchestration state is persisted after a run starts
+- *THEN* the serialized ~Terminal~ record contains no run, role, or lifecycle policy field
+
+** Requirement: Single mandatory forward chain
+The system SHALL admit ~Run~ transitions only along the chain ~Admitted~,
+~Provisioned~, ~Executing~, ~Settled~, ~Verified~, ~Reaped~, ~Terminated~.
+Every skip, backward step, or transition out of ~Terminated~ SHALL be rejected
+with an error naming the legal next event and SHALL NOT mutate the record.
+~Terminated~ is the only terminal state.
+
+*** Scenario: Forward transition along the chain
+- *WHEN* a run in ~Executing~ produces its observed exit fact and evidence
+- *THEN* the record advances to ~Settled~ and persists the transition
+
+*** Scenario: Skip attempt rejected
+- *WHEN* a caller requests a transition from ~Admitted~ directly to ~Executing~
+- *THEN* the daemon rejects the request, names ~Provisioned~ as the only legal next state, and leaves the record unchanged
+
+** Requirement: Explicit preconditions for Provisioned and Reaped
+The transition to ~Provisioned~ SHALL require that ~workspace.create~
+succeeded for the run's ~workspace_id~ and that lease acquisition succeeded for
+its ~lease_id~. The transition to ~Reaped~ SHALL require that workspace
+closeout completed and that the write lease was verified released.
+
+*** Scenario: Provisioned waits for workspace and lease
+- *WHEN* workspace creation succeeded but lease acquisition was refused because an active write lease exists
+- *THEN* the run remains out of ~Provisioned~, is parked in ~Blocked~ with the lease precondition named, and no terminal is started for it
+
+*** Scenario: Reaped waits for closeout and lease release
+- *WHEN* a verified run's lease release cannot be confirmed
+- *THEN* the run stays in ~Verified~ or parks in ~Blocked~ naming the lease release precondition, and the workspace is not reported removed
+
+** Requirement: Blocked parks on an unmet precondition and releases automatically
+The system SHALL park a run in ~Blocked~ when a named precondition is unmet,
+SHALL name that precondition on the record, and SHALL return the run to its
+chain state when the daemon observes the precondition satisfied, on any
+relevant state change or on an explicit ~run.resume~.
+
+*** Scenario: Blocked releases on its condition
+- *WHEN* the dependency blocking a ~Blocked~ run completes and the daemon re-evaluates readiness
+- *THEN* the run leaves ~Blocked~, returns to its chain state, and the transition is persisted
+
+*** Scenario: Unmet precondition is visible
+- *WHEN* a run is parked in ~Blocked~ for a write-domain conflict
+- *THEN* ~torcho get~ names the conflicting declaration while the run is parked
+
+** Requirement: NeedsHuman releases only by human decision
+The system SHALL park a run in ~NeedsHuman~ when a human decision is required,
+and SHALL leave that state only through ~torcho decide~ with an accept, retry, or
+abort outcome and a non-empty reason. No automatic transition SHALL leave
+~NeedsHuman~.
+
+*** Scenario: NeedsHuman ignores automatic release
+- *WHEN* state changes occur while a run is parked in ~NeedsHuman~ and no human decision has been recorded
+- *THEN* the run remains in ~NeedsHuman~ and no lease or workspace cleanup proceeds for it
+
+*** Scenario: Human decision releases NeedsHuman
+- *WHEN* a person calls ~torcho decide~ with outcome abort and a non-empty reason for a ~NeedsHuman~ run
+- *THEN* the run leaves ~NeedsHuman~ following the abort outcome, and the decision and reason are persisted on the record
+
+** Requirement: An unknown exit fact parks the run
+When a run's exit fact is unknown, the system SHALL park the run in
+~NeedsHuman~ naming the cause and SHALL NOT advance it to ~Settled~. The
+causes are reason ~holder_lost~ or ~stopped_by_restart~ with no exit code and
+no signal, a restart that adopted no holder for the terminal, and a
+disconnected machine line.
+
+*** Scenario: holder_lost parks the run
+- *WHEN* the holder dies and the run's terminal record shows reason ~holder_lost~ with neither exit code nor signal
+- *THEN* the run is parked in ~NeedsHuman~, its lease stays held, and no reclaim is attempted
+
+*** Scenario: Daemon restart without adoption parks the run
+- *WHEN* the daemon restarts and a run's terminal was not adopted by any holder
+- *THEN* the run is parked in ~NeedsHuman~ with the restart named as the cause, until the exit fact is established
+
+*** Scenario: Disconnected remote line parks the run
+- *WHEN* a run's machine line disconnects and the terminal record on that machine cannot be refreshed
+- *THEN* the run is parked rather than concluded, and it resumes evaluation when the line returns
+
+** Requirement: Automatic cleanup stops while the exit fact is unknown
+While a run is parked for an unknown exit fact, automatic reclaim SHALL NOT
+run, and the run's write lease SHALL NOT be released or pruned as stale.
+
+*** Scenario: Lease stays held
+- *WHEN* a run is parked for an unknown exit and lease pruning runs
+- *THEN* the run's lease is neither released nor pruned
+
+** Requirement: Only an observed terminal fact or a recorded decision establishes the exit
+The exit fact SHALL be established only by an observed terminal record — state
+finished, or an exit code or a signal present — or by a human decision recorded
+through ~torcho decide~ that states its basis.
+
+*** Scenario: Success reported by the driver is not exit proof
+- *WHEN* a driver reports success while the terminal record shows no observed exit
+- *THEN* the exit fact remains unknown and the run stays parked
+
+** Requirement: Lifecycle policy is set at admission
+Every ~Run~ record SHALL carry exactly one lifecycle policy, set at admission
+and immutable afterwards: ~reclaim_when_done~, ~sticky~, or
+~ephemeral_parent~.
+
+*** Scenario: Policy cannot change after admission
+- *WHEN* a caller attempts to change the lifecycle policy of an existing run
+- *THEN* the daemon rejects the request and the stored policy is unchanged
+
+** Requirement: What each lifecycle policy allows
+~reclaim_when_done~ is the worker default. ~sticky~, used for the coordinator,
+planner, and reviewer roles, SHALL never be auto-reclaimed. ~ephemeral_parent~
+becomes reclaimable only when its parent terminal has finished and the reclaim
+gate holds.
+
+*** Scenario: Sticky run is never auto-reclaimed
+- *WHEN* the reclaim gate holds in full for a ~sticky~ coordinator run
+- *THEN* the run is not reclaimed and its terminal keeps running
+
+*** Scenario: Ephemeral run waits for its parent
+- *WHEN* an ~ephemeral_parent~ run settles while its parent terminal is still live
+- *THEN* the run is not reclaimed until the parent finishes and the gate holds
+
+** Requirement: Panel policy is a Run property
+Every ~Run~ record SHALL carry a ~panel~ property with three values: ~none~
+(the default), ~observe~, and ~lead~. The property states how an operator may
+watch the run; it SHALL NOT enter the reclaim gate, the lease, or any exit
+verdict.
+
+*** Scenario: Panel defaults to none
+- *WHEN* a run is delegated without a panel argument
+- *THEN* the record shows ~panel: none~ and no viewer is attached to its terminal
+
+** Requirement: A panel-less run stays fully observable
+With ~panel: none~ the terminal SHALL hold the headless size and SHALL remain
+visible to ~terminal.list~, readable through ~terminal.read~, and governed by
+~terminal.wait~ and the status word, with its exit fact recorded as usual.
+
+*** Scenario: Headless run is observable end to end
+- *WHEN* a ~panel: none~ run is listed, read, and waited on
+- *THEN* all three answer from daemon state and the terminal keeps the headless size
+
+** Requirement: Observe attaches a read-only viewer
+With ~panel: observe~ exactly one read-only viewer SHALL follow the terminal's
+frames without taking input or negotiating size.
+
+*** Scenario: Observer cannot type
+- *WHEN* input arrives for an observe-class viewer
+- *THEN* it is refused and the program never sees it
+
+** Requirement: Lead attaches a full viewer
+With ~panel: lead~ one viewer SHALL lead the terminal, negotiating its size and
+taking its input under the existing viewer rules.
+
+*** Scenario: Lead resizes the terminal
+- *WHEN* the leading viewer changes size
+- *THEN* the terminal grid follows, as it does for a leading ~hc attach~ viewer today
+
+** Requirement: The reclaim gate is a conjunction of five conditions
+Reclamation SHALL proceed only when the acceptance commands passed, the exit
+fact is confirmed by the holder's terminal record, the branch is merged into its
+base or carries no change, the run's write lease instance is verified released
+or absent, and the report is preserved — all together, in one verdict.
+
+*** Scenario: All five hold
+- *WHEN* acceptance passed, exit is confirmed, the branch is merged, the lease is released, and the report is preserved
+- *THEN* the run is reclaimable
+
+*** Scenario: Exit code zero is not exit proof by itself
+- *WHEN* a driver result reports success but the terminal record shows no observed exit
+- *THEN* the gate reports ~exit_not_proven~ and the run is not reclaimed
+
+** Requirement: Reaping is per run and immediate
+Each run SHALL be reaped as soon as its own gate holds, releasing its
+concurrency slot and its worktree at that moment. Reaping SHALL NOT wait for
+the other runs admitted in the same round, and a batch SHALL NOT act as a reap
+barrier. Merges SHALL be serialized per repository and MAY run in parallel
+across repositories.
+
+*** Scenario: Early finisher is reaped while siblings still run
+- *WHEN* one of three runs admitted together holds its full gate and its two siblings are still executing
+- *THEN* the finished run is reaped immediately and its slot and worktree are released, with no wait for the siblings
+
+*** Scenario: Two repositories merge in parallel
+- *WHEN* two workspaces of different repositories are ready to merge
+- *THEN* both merges run concurrently, while two workspaces of one repository wait for each other
+
+** Requirement: A partial match names blockers and never forces
+Each unmet condition SHALL contribute its own named blocker:
+~evidence_not_recorded~, ~exit_not_proven~, ~worktree_not_settled~,
+~write_lease_not_verified_released~, or ~report_not_disposed~. A partial match
+SHALL park or leave the run unreclaimed.
+
+*** Scenario: Partial gate match blocks reclaim
+- *WHEN* evidence, exit proof, and worktree settlement hold but the lease release is unverified
+- *THEN* reclamation does not proceed and the blocker list names ~write_lease_not_verified_released~
+
+** Requirement: Transition persistence ordering
+Every transition that advances, parks, or unparks a run SHALL be persisted
+before the transition is reported to the caller, and the fact-change
+notification SHALL follow the queued write. A write failure SHALL be reported
+as possibly completed, following the existing ~flush_saved~ contract.
+
+*** Scenario: Transition is durable before it is reported
+- *WHEN* a caller receives a successful response for a state transition
+- *THEN* a daemon restart at that point reloads the run in the reported state
+
+** Requirement: One-way dependency from Run to workspace and lease
+The ~Run~ record SHALL carry ~workspace_id~ and ~lease_id~. The workspace
+record and the lease record SHALL NOT carry a ~run_id~ field, weak or otherwise.
+Lifecycle decisions SHALL read exit facts only from ~Terminal~ records;
+workspace and lease decisions SHALL read only lease records, workspace records,
+and the recovery barrier.
+
+*** Scenario: Workspace record carries no run reference
+- *WHEN* a workspace record is serialized for ~torcho workspace ls~
+- *THEN* the output contains the workspace identity fields and no run field
+
+*** Scenario: Run loss does not lock the workspace
+- *WHEN* a ~Run~ record is removed while its workspace and lease remain
+- *THEN* the workspace can still pass preflight and its lease can still be released without any run context
+
+** Requirement: The live Terminal is the only shared entity
+The single entity connection between the lifecycle layer and the workspace
+layer SHALL be the live ~Terminal~ a lease is bound to. Workspace and lease
+decisions SHALL NOT read run state, and lifecycle decisions SHALL NOT read
+workspace records beyond the closeout fact it consumes.
+
+*** Scenario: Lease classification ignores runs
+- *WHEN* lease classification runs while a run is parked for an unknown exit
+- *THEN* the classification reads the lease record and the bound terminal's facts only
