@@ -176,7 +176,7 @@ Dependency readiness from tasks.org through the OpenSpec CLI, write-domain arbit
 :DEPENDS_ON: fd944cf3-115a-4a25-b19e-aa976ce7c059
 :FILES: crates/herdr-core/src/orchestration/admission.rs,crates/herdr-core/src/orchestration/graph.rs
 :END:
-Read leaves, depends-on edges, FILES, RESOURCES, WORKTREE_GROUP through openspec task list --json. Ready requires accepted artifacts, startable leaf, all dependencies done; cancelled or aborted dependencies block.
+Read leaves, depends-on edges, FILES and RESOURCES through openspec task list --json. Ready requires accepted artifacts, startable leaf, all dependencies done; cancelled or aborted dependencies block.
 *** Acceptance Criteria
 Tests: ready leaf admitted; cancelled dependency blocks the dependent with its id named.
 ** TODO Write-domain conflict arbitration
@@ -185,7 +185,7 @@ Tests: ready leaf admitted; cancelled dependency blocks the dependent with its i
 :DEPENDS_ON: 76b67428-3ed0-4461-a91e-e6d5e6327f91
 :FILES: crates/herdr-core/src/orchestration/admission.rs
 :END:
-Provable disjointness only; unprovable counts as overlap; missing FILES scope conflicts with everything; shared RESOURCES conflict; WORKTREE_GROUP shares a checkout but not a round.
+Provable disjointness only; unprovable counts as overlap; missing FILES scope conflicts with everything; shared RESOURCES conflict; a worktree/<name> resource token is both the exclusion and the workspace name.
 *** Acceptance Criteria
 Tests for each rule including glob overlap edge cases ported from orch arbitration behavior.
 ** TODO Resource sampling before admission
@@ -203,7 +203,7 @@ Tests: pressure holds the window; sampling failure refuses rather than admits.
 :DEPENDS_ON: 8d822cd6-2707-4365-a20d-869ad2e8db1f
 :FILES: crates/herdr-core/src/orchestration/admission.rs
 :END:
-On every wakeup recompute ready, reclaim-pending, and human-pending sets under the state lock and act only on the difference. First startup action is a full reconcile. Events never authorize: leases, audit, barrier, parking, slots decided from persisted state. Scheduler writes no records. Reaping is per run: a run whose gate holds is reaped at once, never waiting for its round; merges serialize per repository and run in parallel across repositories.
+On every wakeup recompute ready, reclaim-pending, and human-pending sets under the state lock and act only on the difference. First startup action is a full reconcile. Events never authorize: leases, audit, barrier, parking, slots decided from persisted state. At most two admissions per pass (a named constant), ordered ready-longest first then change and leaf id, with the cap counted and logged; the cap is a safety bound on how many builds one wake starts and may delay work but never changes correctness. Scheduler writes no records. Reaping is per run: a run whose gate holds is reaped at once, never waiting for its round; merges serialize per repository and run in parallel across repositories.
 *** Acceptance Criteria
 Tests I15, I23, I24 pass; freed slot refilled on notification; lost wakeup backstopped.
 ** TODO graph.list report
@@ -212,7 +212,7 @@ Tests I15, I23, I24 pass; freed slot refilled on notification; lost wakeup backs
 :DEPENDS_ON: a28cdfc0-f149-46b0-844e-9f152f6b2e7e
 :FILES: crates/herdr-core/src/orchestration/graph.rs
 :END:
-Return per-leaf readiness, blockers, write-domain conflicts, worktree group, and last resource verdict. Read-only.
+Return per-leaf readiness, blockers, write-domain conflicts, checkout token, and last resource verdict. Read-only.
 *** Acceptance Criteria
 Test: torcho graph data path returns the full report for a change with a ready and a blocked leaf.
 * TODO Child 4 torcho-roles-isolation-and-reports

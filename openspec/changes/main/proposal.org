@@ -93,7 +93,7 @@ prune, preflight, and closeout until a person clears it.
 
 Admission and scheduling become event-driven. Dependency-graph readiness
 comes from the change ~tasks.org~, write-domain conflicts are arbitrated from
-~:FILES:~ and ~:WORKTREE_GROUP:~ declarations, resources are sampled before
+~:FILES:~ declarations and ~:RESOURCES:~ tokens, resources are sampled before
 admission, and a sliding-window scheduler driven by ~Core.changed~ and
 ~Events~ replaces the fixed batch barrier with polling.
 

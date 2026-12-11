@@ -3,12 +3,12 @@
 #+OPENSPEC_TASK_MODEL: leaf-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 
-* TODO Child 3 torcho-openspec-dag-and-admission
+* DOING Child 3 torcho-openspec-dag-and-admission
 :PROPERTIES:
 :ID: 368f78a1-6deb-403f-9d1c-b5edd8ff5578
 :END:
 Readiness from the change's tasks.org through the OpenSpec CLI, write-domain arbitration, resource sampling, reconcile-loop sliding-window scheduler, graph.list report. Admission reads both layers and writes neither.
-** TODO Read the change graph through the OpenSpec CLI
+** DOING Read the change graph through the OpenSpec CLI
 :PROPERTIES:
 :ID: e8dd7b4d-158d-4f8b-9e21-6cc4b94f9f47
 :FILES: crates/herdr-core/src/orchestration/graph.rs
@@ -22,10 +22,10 @@ Tests graph::tests::reads_the_cli_document, graph::tests::startable_needs_todo_a
 :DEPENDS_ON: e8dd7b4d-158d-4f8b-9e21-6cc4b94f9f47
 :FILES: crates/herdr-core/src/orchestration/graph.rs
 :END:
-Pattern language over repository-relative paths: ** as a whole segment, * and ? inside a segment, everything else literal. Segment intersection and pattern intersection by dynamic program. A claim is Proven(patterns) or WholeRepository for no declaration, an absolute path, a .. segment, an empty segment, a volume prefix, a NUL byte, or a leading ! exclusion. Resources compare for equality. Worktree group names the shared checkout and serializes its members. Conflict carries the holding run_id, attempt, state, both patterns, and the torcho wait and torcho kill commands. The CLI's --waves is not used because its overlap test rejects globs and compares exact strings.
+Pattern language over repository-relative paths: ** as a whole segment, * and ? inside a segment, everything else literal. Segment intersection and pattern intersection by dynamic program. A claim is Proven(patterns) or WholeRepository for no declaration, an absolute path, a .. segment, an empty segment, a volume prefix, a NUL byte, or a leading ! exclusion. Resources compare for equality, and a worktree/<name> token also names the workspace admission asks for (one token, both halves); two different worktree tokens or an empty name is an ambiguity the leaf's conflicts report rather than resolve. Conflict carries the holding run_id, attempt, state, both patterns, and the torcho wait and torcho kill commands. The CLI's --waves is not used because its overlap test rejects globs and compares exact strings.
 *** Acceptance Criteria
-Tests graph::tests::globs_intersect, globs_stay_disjoint, missing_scope_is_whole_repository, unprovable_scope_is_whole_repository, a_shared_resource_conflicts, group_members_share_a_checkout pass; crates/x/** and crates/x/a.rs conflict; crates/x/y.rs and crates/z/** do not; a leaf with no :FILES: conflicts with every other claim; a conflict names the run, the pattern pair, and both commands.
-** TODO Host resource sampling
+Tests graph::tests::globs_intersect, globs_stay_disjoint, missing_scope_is_whole_repository, unprovable_scope_is_whole_repository, a_shared_resource_conflicts, checkout_token_names_the_workspace, an_ambiguous_checkout_token_is_reported pass; crates/x/** and crates/x/a.rs conflict; crates/x/y.rs and crates/z/** do not; a leaf with no :FILES: conflicts with every other claim; a conflict names the run, the pattern pair, and both commands.
+** DOING Host resource sampling
 :PROPERTIES:
 :ID: 464b5094-6b65-46a1-a225-2623ca93d0a9
 :FILES: crates/herdr-core/src/orchestration/admission.rs
@@ -57,7 +57,7 @@ Tests I15 admission::tests::scheduler_writes_nothing, I23 admission::tests::wake
 :DEPENDS_ON: 5dfdb21b-76cb-4e06-be38-aec70ba01f58, a3ff7e47-e826-4019-b17b-b09f70164949
 :FILES: crates/herdr-core/src/orchestration/graph.rs
 :END:
-Assemble the read-only report for one change and repository: per leaf its readiness, blocked_by, files, resources, worktree_group, conflicts naming the holding run, resource verdict, the run bound to it, and the admission verdict with the HeldReason why a ready leaf is not admitted. Params change and optional repo (id or checkout path; absent means the only registered repository). Structs derive serde and schemars::JsonSchema for child 5 to re-export. Evaluation is on demand and writes nothing, neither a record nor a document.
+Assemble the read-only report for one change and repository: per leaf its readiness, blocked_by, files, resources, checkout name, conflicts naming the holding run, resource verdict, the run bound to it, and the admission verdict with the HeldReason why a ready leaf is not admitted. Params change and optional repo (id or checkout path; absent means the only registered repository). Structs derive serde and schemars::JsonSchema for child 5 to re-export. Evaluation is on demand and writes nothing, neither a record nor a document.
 *** Acceptance Criteria
 Tests graph::tests::report_explains_a_held_leaf and graph::tests::report_is_read_only pass; a change with one ready leaf held by the window and one blocked leaf reports both with their reasons and the blocking dependency by position and id; two calls in a row leave run, workspace, and lease files byte-identical.
 ** TODO Startup reconcile gate proven through Core::start

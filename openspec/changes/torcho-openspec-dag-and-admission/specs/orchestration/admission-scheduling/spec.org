@@ -109,18 +109,23 @@ conflict naming the entry and the holding run.
 - *WHEN* a running run declares ~gpu~ and a ready leaf declares ~gpu~
 - *THEN* the leaf is reported in conflict on ~gpu~ and is not admitted beside that run
 
-** Requirement: Worktree groups share a checkout but not a round
-Leaves declaring the same ~:WORKTREE_GROUP:~ SHALL be assigned one checkout and
-SHALL be dispatched one at a time, because one checkout holds one write lease at
-a time.
+** Requirement: A checkout token is both the exclusion and the workspace name
+A ~:RESOURCES:~ entry of the form ~worktree/<name>~ SHALL name the checkout its
+leaf runs in. Leaves declaring the same token SHALL share that checkout and
+SHALL be dispatched one at a time, because one checkout holds one write lease
+at a time. Admission SHALL ask for the workspace by that name.
 
-*** Scenario: Group members share a checkout but not a round
-- *WHEN* two leaves declare the same worktree group
-- *THEN* both are assigned the same workspace name and only one of them is admitted while the other's run is non-terminal
+*** Scenario: Token members share a checkout but not a round
+- *WHEN* two leaves declare the same ~worktree/<name>~ resource
+- *THEN* both are assigned the workspace named <name> and only one of them is admitted while the other's run is non-terminal
 
-*** Scenario: An unreadable group is never inferred
-- *WHEN* the CLI document carries no group for a leaf
-- *THEN* the leaf is reported with no group and no grouping decision is taken from any other field
+*** Scenario: A token that names no checkout is only an exclusion
+- *WHEN* a leaf declares ~gpu~ and no ~worktree/<name>~ entry
+- *THEN* admission asks for a workspace of its own choosing and the token only serializes
+
+*** Scenario: An ambiguous checkout declaration is never guessed
+- *WHEN* a leaf declares two different ~worktree/<name>~ entries, or an entry with an empty name
+- *THEN* the leaf is reported with no checkout, and the ambiguity is named in its conflicts rather than resolved by guessing
 
 ** Requirement: Host resources are sampled before admission
 Before admitting any leaf, the system SHALL sample the target host's one-minute
@@ -136,6 +141,14 @@ machine through the machine's line.
 *** Scenario: Sampling failure refuses rather than assumes capacity
 - *WHEN* a sample cannot be taken for the target host
 - *THEN* admission admits nothing for that host in that pass and reports the sampling failure with its reason
+
+*** Scenario: A stale sample refuses growth
+- *WHEN* a sample older than the named maximum age is offered for a pass
+- *THEN* admission treats it as unavailable: nothing is admitted for that host and the reason names the sample's age
+
+*** Scenario: An unsupported platform refuses growth
+- *WHEN* the daemon runs on a platform with no probe
+- *THEN* sampling fails with the platform named and admission admits nothing for that host
 
 ** Requirement: The window grows only within the resource budget
 Admission SHALL reserve a fixed memory amount per additional concurrent worker,
@@ -218,6 +231,26 @@ write SHALL go through the method that owns it.
 - *WHEN* a slot is occupied or released
 - *THEN* the run, workspace, and lease files are byte-identical before and after the pass
 
+** Requirement: One pass admits at most a bounded number of leaves
+A single pass SHALL admit at most two leaves, a named constant rather than
+configuration, even when the window has room for more. Admission SHALL order
+ready leaves longest-ready first, then by change and leaf id. The window SHALL
+still bound the concurrent total. A pass stopped by the cap SHALL be counted
+and logged. The cap may delay work and SHALL NOT change the outcome a later
+pass reaches.
+
+*** Scenario: A wide-open window still admits only two
+- *WHEN* five leaves are ready, the window admits five, and no run is running
+- *THEN* the pass admits two and reports the other three as held by the cap
+
+*** Scenario: The oldest ready leaf goes first
+- *WHEN* three leaves are ready, one observed ready earlier than the other two
+- *THEN* that leaf is admitted first, and ties break by change then leaf id
+
+*** Scenario: The cap is observable
+- *WHEN* a pass admits two leaves while ready leaves remain and the window had room
+- *THEN* the pass reports two admissions, three held back, and increments the cap counter
+
 ** Requirement: A batch is an admission unit, never a reap barrier
 Leaves admitted in one pass SHALL be independent of each other afterwards: each
 run is reaped when its own gate holds, and no run waits for the siblings of its
@@ -231,7 +264,7 @@ repositories.
 ** Requirement: Readiness and conflict reporting
 The system SHALL provide ~graph.list~, exposed as ~torcho graph~, returning for
 every leaf of one change its readiness, the dependency or pattern or resource that
-blocks it, its write-domain conflicts naming the holding run, its worktree group,
+blocks it, its write-domain conflicts naming the holding run, its checkout token,
 its resource verdict, and, for a leaf that looks ready and is not admitted, the
 reason it was not. The report SHALL be read-only.
 

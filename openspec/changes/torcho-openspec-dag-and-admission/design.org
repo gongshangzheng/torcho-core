@@ -43,7 +43,7 @@ installed CLI at ~2.4.0-fork.2~ rather than assumed:
   and sets the private ~Tables::reconciled~ flag (~orchestration/mod.rs:34~).
 - ~Run~ (~crates/herdr-core/src/orchestration/run.rs:278~) carries ~task {change,
   leaf}~, ~state~, ~terminal~, ~workspace_id~, and ~lease_id~, and nothing about
-  files, resources, or groups. ~Table::get~ is at ~run.rs:375~ and ~Table::put~
+  files, resources, or checkout tokens. ~Table::get~ is at ~run.rs:375~ and ~Table::put~
   at ~run.rs:402~.
 - ~run::transition::step~ (~run/transition.rs:102~) is the only admission edge,
   and it answers ~Admitted~ for ~Event::Delegate~ when
@@ -85,9 +85,9 @@ assumed:
   ~graph~ key. A missing change answers the same way.
 - The leaf model's declaration keys are ~FILES~, ~RESOURCES~, ~DRIVER~, ~ROLE~,
   and ~EFFORT~ (~/Volumes/LEGION_PSSD/code/openspec/dist/core/parsers/org-tasks.js:16~).
-  There is no ~WORKTREE_GROUP~ in the model: a scratch change declaring
-  ~:WORKTREE_GROUP: alpha~ answered a node with no group field, no diagnostic,
-  and no error.
+  There is no worktree-group declaration in the model, and there will not be one
+  from this child: a shared checkout is expressed with a ~worktree/<name>~
+  resource token instead (decision recorded in deviation 1).
 
 * Goals / Non-Goals
 
@@ -139,7 +139,7 @@ The document is parsed into one shape and everything else is derived from it:
 | ~:DEPENDS_ON:~        | ~nodes[*].dependencies~                     | the report names dependency positions, not only ids     |
 | delivery              | ~nodes[*].delivery.delivered~, ~.closed~     | a delivered leaf is not startable                        |
 | graph health          | ~graph.diagnostics~                         | cycles and dangling edges are reported, not invented     |
-| group                 | ~nodes[*].worktreeGroup~ (absent today)      | the group rule (deviation 1)                             |
+| checkout              | derived from ~nodes[*].resources~            | a ~worktree/<name>~ token names the workspace (decision 1) |
 
 The leaf model is a struct with ~#[serde(default)]~ on every optional field, so a
 field the CLI stops emitting degrades to absent instead of failing the pass.
@@ -254,30 +254,30 @@ practice as well as in principle.
 
 ** Resource declarations are mutual-exclusion tokens
 
-~:RESOURCES:~ entries are opaque tokens compared for equality, as the CLI reports
-them. Two claims conflict when they share a token. A resource token claims no
-path, so it does not affect the write domain; it only serializes the leaves that
-name it. Nothing interprets a token's spelling.
+~:RESOURCES:~ entries are tokens compared for equality, as the CLI reports them.
+Two claims conflict when they share a token. A resource token claims no path, so
+it does not affect the write domain; it only serializes the leaves that name it.
+Exactly one spelling is interpreted: a token of the form ~worktree/<name>~ names
+the checkout its leaf runs in (next section). Every other token is opaque.
 
-** Worktree groups: the rule, and the CLI gap**
+** Checkout tokens: one resource entry is both halves**
 
-The master's rule is that leaves declaring one ~:WORKTREE_GROUP:~ share one
-checkout and are dispatched one at a time. The checkout half is expressed as the
-workspace name admission asks for: group members propose the group token as their
-workspace name, so the second member of a group targets the checkout the first
-one created instead of a second one. The serialization half is the same
-mutual-exclusion test as a resource: a group whose member run is non-terminal
-blocks the other members.
+A shared checkout needs two things: the leaves that share it must not run at
+once, and they must ask for the same workspace. The CLI already reports
+~:RESOURCES:~ and already treats equal names as mutual exclusion, which is the
+first half. The second half becomes a naming convention on the same token: a
+resource named ~worktree/<name>~ is the workspace name admission asks for, so
+the second member of the group lands in the checkout the first created instead
+of a second one. One rule, one source, no second declaration and no dead parser
+field.
 
-The declaration itself has no source. The CLI's leaf model carries ~FILES~,
-~RESOURCES~, ~DRIVER~, ~ROLE~, and ~EFFORT~ and no group, and a scratch change
-declaring one answered silently: no field, no diagnostic, no error. The parser in
-~graph.rs~ therefore accepts a ~worktreeGroup~ key when the CLI emits one and
-treats its absence as "no group". The rule is implemented, tested at the decision
-boundary over a document that carries the key, and inert in production until the
-CLI emits it. Deviation 1 states the three ways out; the master's requirement and
-this child's specification are written for the CLI to carry the token, so the
-requirement is not weakened and the tool is the thing that is missing.
+~graph.rs~ derives the name with ~checkout_name(leaf) -> Option<String>~: exactly
+one token with the ~worktree/~ prefix and a non-empty remainder containing no
+slash yields that remainder. Zero such tokens yields ~None~ and the leaf asks
+for a workspace of admission's choosing. Two different such tokens, or an empty
+name, yields ~None~ as well, and the ambiguity is reported in the leaf's
+conflicts rather than resolved by guessing. The serialization half needs no new
+code at all: it is the resource test above.
 
 ** Which runs occupy a write domain**
 
@@ -320,8 +320,8 @@ or cancel it with `torcho kill 0123456789abcdef01234567`.
 
 The fields are the holding ~run_id~ and ~attempt~, the holding run's state, the
 candidate's pattern and the holder's pattern, and the two commands. The refusal
-kind is ~write_domain_conflict~, and the resource and group cases use
-~resource_conflict~ and ~worktree_group_held~ with the token named. The
+kind is ~write_domain_conflict~, and the resource case (a checkout token
+included) uses ~resource_conflict~ with the token named. The
 ~graph.list~ report carries the same naming in structured fields, so a client
 does not parse the sentence.
 
@@ -346,7 +346,9 @@ The constants are named and are not configuration:
 | ~WORKER_RESERVE_BYTES~ | 1 GiB      | memory reserved for each additional concurrent worker        |
 | ~LOAD_PER_CPU_MAX~     | 1.0        | one-minute load per logical CPU at which growth stops        |
 | ~SAMPLE_TIMEOUT_MS~    | 2000       | one probe's deadline, local or remote                        |
+| ~SAMPLE_MAX_AGE_MS~    | 30000      | a sample older than this refuses growth for that pass        |
 | ~SAFETY_NET_MS~        | 5000       | the periodic pass that backstops a lost notification         |
+| ~MAX_ADMISSIONS_PER_PASS~ | 2       | admissions one pass may make, the window still bounding the total |
 
 Two GiB and one GiB are chosen against this machine's numbers: 16 GiB of memory,
 10 logical CPUs, and about 3.9 GiB available at an idle desktop with the sizes
@@ -370,6 +372,13 @@ terminals. A line that is absent, not connected, fails the call, or answers
 unparsably fails the sample with that reason. A remote sample carries no
 ~live_run_terminals~, because the daemon's registry holds local terminals only;
 occupancy for a remote host is the recorded slot count (deviation 9).
+
+A sample is a statement about one moment and is consumed by one pass. A sample
+whose age exceeds ~SAMPLE_MAX_AGE_MS~ at decision time is treated as
+unavailable: nothing is admitted for that host and the reason names the age. A
+platform with no probe (Windows in this child, deviation 10) is the same
+outcome with the platform named. Both are refusals with names, never a
+default of capacity.
 
 ** The window, and what a slot is
 
@@ -468,7 +477,7 @@ pub struct Admission {
     pub change: String,
     pub leaf: String,               // org id
     pub position: String,           // "3.2"
-    pub workspace_name: String,     // the group token, or the leaf's position
+    pub workspace_name: String,     // the checkout token's name, or the leaf's position
     pub patterns: Vec<String>,      // as declared, for the delegate call
     pub resources: Vec<String>,
 }
@@ -477,8 +486,8 @@ pub struct Held { pub leaf: String, pub position: String, pub reason: HeldReason
 
 pub enum HeldReason {
     WindowFull, ResourcePressure, LoadPressure, SampleUnavailable,
-    WriteDomainConflict, ResourceConflict, WorktreeGroupHeld,
-    NotSelected, StartupReconcilePending, ArtifactsNotAccepted,
+    WriteDomainConflict, ResourceConflict, CapHeld,
+    StartupReconcilePending, ArtifactsNotAccepted,
 }
 #+END_SRC
 
@@ -487,11 +496,12 @@ sample's host, so a caller can print the numbers rather than a verdict.
 `not_admitted` is what makes the report able to answer "why is this ready leaf
 not running", which is the question the master's report requirement asks.
 
-`NotSelected` is the case where the window had room for the leaf in general and
-the pass spent it on an earlier leaf of the same change. It is a reason rather
-than a silent omission because the alternative reading is that the leaf is
-blocked, and a person watching the board would wait for a condition that is not
-coming.
+`CapHeld` is the case where the window had room for the leaf and the pass
+stopped at the per-pass cap. It is a reason rather than a silent omission
+because the alternative reading is that the leaf is blocked, and a person
+watching the board would wait for a condition that is not coming. A capped pass
+increments a counter and logs one line with the number admitted and the number
+held back.
 
 ** The target set, and why no change is scheduled without an act**
 
@@ -603,7 +613,7 @@ than a mirror.
 | ~blocked_by~          | array                   | dependency id, position, and the CLI's reason                 |
 | ~files~               | array                   | as declared                                                  |
 | ~resources~           | array                   | as declared                                                  |
-| ~worktree_group~      | optional string         | as declared, absent today                                     |
+| ~checkout~            | optional string         | the ~worktree/<name>~ token's name, derived from resources    |
 | ~conflicts~           | array                   | holding ~run_id~, ~attempt~, ~state~, the two patterns, and the wait and kill commands |
 | ~resource_verdict~    | enum                    | ~admitted~, ~held~, ~not_applicable~, with the detail         |
 | ~run~                 | optional                | the non-terminal run of this leaf: id, attempt, state         |
@@ -635,10 +645,20 @@ a cached verdict.
 
 ** Ordering, determinism, and what admission refuses to do
 
-Leaves are considered in document order as the CLI returns them, which is the
-order a person reads the change. Within one pass the first leaf that fits the
-window is admitted and later leaves are ~NotSelected~, so two daemons reading the
-same state produce the same plan.
+A pass admits at most ~MAX_ADMISSIONS_PER_PASS~ leaves (2 to start), a named
+constant in ~admission.rs~ beside the resource constants, even when the window
+has room for more. The reason is blast radius rather than latency: one wake
+that starts the whole window starts several cargo builds and test suites at
+once, and this machine has already been run at load 100 or more by two workers
+whose builds had to be killed and whose leaked processes reaped. The window
+still bounds the concurrent total; the cap bounds how many new builds one wake
+starts, and a pass stopped by it is counted and logged. The cap may delay work
+and never changes which outcome a later pass reaches.
+
+Ready leaves are ordered longest-ready first, then by change and leaf id, so
+two daemons reading the same state produce the same plan. "Longest ready" is
+measured from when the scheduler first observed the leaf ready, which is memory
+the scheduler keeps and the daemon persists nowhere (see Open Questions).
 
 Admission never writes a run, workspace, or lease record; never creates a
 workspace, a terminal, or a lease; never calls a method in ~api.rs~ or ~api/types.rs~
@@ -667,18 +687,17 @@ upstream, and are reported as an ownership exception in the section above.
 
 * Deviations from the master design that the shipped code forces
 
-1. *~:WORKTREE_GROUP:~ has no source in the tool.* The CLI's leaf model carries
-   ~FILES~, ~RESOURCES~, ~DRIVER~, ~ROLE~, and ~EFFORT~
-   (~dist/core/parsers/org-tasks.js:16~), and a scratch change declaring
-   ~:WORKTREE_GROUP: alpha~ answered no group field, no diagnostic, and no error.
-   The rule is implemented over a ~worktreeGroup~ key that the parser reads when
-   present and that the CLI does not emit today, so the checkout-sharing half is
-   inert in production and mutual exclusion is available through a ~:RESOURCES:~
-   token. Three ways out, for the maintainer to choose: ask the OpenSpec CLI to
-   emit the group in its leaf model; replace the group in the master design with
-   a resource token convention; or let admission read the Org property itself,
-   which the repository instruction and this capability's first requirement both
-   forbid. This child ships the rule and does not choose.
+1. *A shared checkout is a resource token, by decision.* The CLI's leaf model
+   carries ~FILES~, ~RESOURCES~, ~DRIVER~, ~ROLE~, and ~EFFORT~
+   (~dist/core/parsers/org-tasks.js:16~) and no group declaration, and this child
+   does not ask a fork it does not control to grow one and does not read
+   ~tasks.org~ itself. The serialization half already exists as resource mutual
+   exclusion; the checkout half is a naming convention on the same token
+   (~worktree/<name>~ is the workspace name admission asks for, so the second
+   member lands in the checkout the first created). The master's design and
+   admission specification were revised in the same commit to say so. One rule,
+   one source, no dead field: the parser carries no group key and no inert
+   branch.
 2. *The CLI's own overlap test is exact-string equality, so it cannot be
    reused.* ~normalizeOrgTaskDispatchPath~ rejects globs
    (~dist/core/org-task-dispatch.js:25~) and ~orgTaskWaveClaimsConflict~ compares
@@ -712,7 +731,7 @@ upstream, and are reported as an ownership exception in the section above.
    alternative, a placeholder apply that writes a run record, would violate I15
    inside the child that must prove it.
 7. *A run carries no write scope.* ~Run~ has ~task {change, leaf}~ and no files,
-   resources, or group (child 2's field list is closed and tested). Patterns are
+   resources, or checkout name (child 2's field list is closed and tested). Patterns are
    re-derived per pass from the change's CLI document, and a leaf that is absent
    from the document degrades to whole-repository.
 8. *The probe is not in ~platform/~.* The repository convention puts OS-specific
@@ -762,7 +781,7 @@ Requirement-level tests this child also owes, in the file they belong to:
 | Whole-repository scope                   | ~graph::tests::missing_scope_is_whole_repository~, ~graph::tests::unprovable_scope_is_whole_repository~ |
 | Resource tokens                          | ~graph::tests::a_shared_resource_conflicts~                             |
 | Conflict reporting names the run         | ~admission::tests::conflict_names_the_holder_and_the_command~           |
-| Worktree group rule                      | ~graph::tests::group_members_share_a_checkout~, ~admission::tests::group_serializes_members~ |
+| Checkout token rule                      | ~graph::tests::checkout_token_names_the_workspace~, ~graph::tests::an_ambiguous_checkout_token_is_reported~, ~graph::tests::a_shared_resource_conflicts~ |
 | Sampling                                 | ~admission::tests::sample_parses_the_probe~, ~admission::tests::a_failed_sample_refuses_growth~ |
 | Window                                   | ~admission::tests::window_follows_memory~, ~admission::tests::load_stops_growth~, ~admission::tests::recorded_occupancy_defers_to_the_sample~ |
 | Window shrink keeps reservations         | ~admission::tests::a_shrinking_window_never_revokes_a_reservation~        |
@@ -875,15 +894,15 @@ by this child, so nothing is orphaned.
 Archive. This child may be archived when its four named invariant tests and the
 requirement tests pass, the whole suite passes (~just check~), the compatibility
 test is unchanged, and ~git diff --stat~ against ~8cdfdc1~ shows only
-~orchestration/mod.rs~ (three lines), ~runtime/tests.rs~ (tests only), and the
-two new files.
+~orchestration/mod.rs~ (two declarations and one accessor), ~runtime/tests.rs~
+(tests only), the two new files, and the master change's three decision-1 and
+decision-2 edits.
 
 * Open Questions
 
-- Whether the OpenSpec CLI should carry ~:WORKTREE_GROUP:~ in its leaf model, or
-  the master should express a shared checkout as a resource token. Until one
-  happens, the group rule is inert in production (deviation 1).
-- Whether the window should also consider a per-pass admission cap (the pass
-  admits up to the window at once, which on a large machine can start several
-  workers in one wake). The pass preserves the memory budget, so the cap would be
-  a latency trade-off rather than a safety one, and no requirement asks for it.
+- Where "longest ready" is measured from. The CLI document carries no
+  ready-since time, so the scheduler's in-memory first-observation time is the
+  only candidate, and it resets on restart. Whether that is acceptable, or
+  whether document order should break the tie instead, is a leaf-4 decision; the
+  order itself (longest ready, then change, then leaf id) is decided.
+

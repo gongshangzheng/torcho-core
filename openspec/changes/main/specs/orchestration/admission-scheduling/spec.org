@@ -10,9 +10,8 @@ event-driven sliding-window scheduler. It is implemented by child change
 * ADDED Requirements
 ** Requirement: Task graph facts are read through the OpenSpec CLI
 The system SHALL read the leaf task graph of a change, including each leaf's
-~:DEPENDS_ON:~ edges and its ~:FILES:~, ~:RESOURCES:~, and
-~:WORKTREE_GROUP:~ declarations, through the OpenSpec CLI's task listing rather
-than by parsing Org text itself.
+~:DEPENDS_ON:~ edges and its ~:FILES:~ and ~:RESOURCES:~ declarations, through
+the OpenSpec CLI's task listing rather than by parsing Org text itself.
 
 *** Scenario: Declarations come from the CLI
 - *WHEN* admission evaluates a change's leaves
@@ -45,14 +44,16 @@ usable write scope SHALL conflict with every other leaf.
 - *WHEN* a ready leaf declares no ~:FILES:~ entries
 - *THEN* it is reported as conflicting with every other ready leaf
 
-** Requirement: Worktree groups share a checkout but not a round
-Leaves declaring the same ~:WORKTREE_GROUP:~ SHALL share one checkout and
+** Requirement: A checkout token is both the exclusion and the workspace name
+A ~:RESOURCES:~ entry of the form ~worktree/<name>~ SHALL name the checkout its
+leaf runs in. Leaves declaring the same token SHALL share that checkout and
 SHALL be dispatched one at a time, because one checkout holds one write lease
-at a time.
+at a time. Admission SHALL ask for the workspace by that name, so the second
+member lands in the checkout the first created.
 
-*** Scenario: Group members share a checkout but not a round
-- *WHEN* two leaves declare the same worktree group
-- *THEN* they are assigned one checkout and dispatched one after the other
+*** Scenario: Token members share a checkout but not a round
+- *WHEN* two leaves declare the same ~worktree/<name>~ resource
+- *THEN* admission asks for one workspace named <name> for both, and admits the second only after the first's run is terminal
 
 ** Requirement: Host resources are sampled before admission
 Before admitting a leaf, the system SHALL sample available memory and
@@ -138,6 +139,21 @@ SHALL go through the RPC that owns it.
 - *WHEN* a workspace's lease is blocked
 - *THEN* the scheduler reports the conflict from lease reads and does not modify the lease
 
+** Requirement: One pass admits at most a bounded number of leaves
+A single pass SHALL admit at most two leaves, a named constant, even when the
+window has room for more, and SHALL order ready leaves longest-ready first, then
+by change and leaf id. The window SHALL still bound the concurrent total. A pass
+stopped by the cap SHALL be counted and logged. The cap may delay work and SHALL
+NOT change the outcome a later pass reaches.
+
+*** Scenario: A wide-open window still admits only two
+- *WHEN* five leaves are ready, the window admits five, and no run is running
+- *THEN* the pass admits two and reports the other three as held by the cap
+
+*** Scenario: The oldest ready leaf goes first
+- *WHEN* three leaves are ready, one observed ready earlier than the other two
+- *THEN* that leaf is admitted first, and ties break by change then leaf id
+
 ** Requirement: A batch is an admission unit, never a reap barrier
 Leaves admitted together in one round SHALL be independent of each other
 afterwards: each run is reaped when its own gate holds, and no run waits for
@@ -155,7 +171,7 @@ parallel across repositories.
 ** Requirement: Readiness and conflict reporting
 The system SHALL provide ~graph.list~, exposed as ~torcho graph~, returning
 for every leaf its readiness, blocking dependencies, write-domain conflicts,
-worktree group, and the resource verdict of the last evaluation. The report
+checkout token, and the resource verdict of the last evaluation. The report
 SHALL be read-only.
 
 *** Scenario: Graph shows a blocked leaf and its reason

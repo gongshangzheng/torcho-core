@@ -64,9 +64,11 @@ strings, so it would place ~crates/x/**~ beside ~crates/x/a.rs~ in one wave. A
 leaf that declares no ~:FILES:~, or a scope the daemon cannot prove is
 repository-relative, is treated as the whole repository and conflicts with every
 other leaf; that is the conservative reading and the report says so in those
-words. ~:RESOURCES:~ entries are explicit mutual-exclusion tokens, and
-~:WORKTREE_GROUP:~ names leaves that share one checkout and therefore run one at
-a time.
+words. ~:RESOURCES:~ entries are explicit mutual-exclusion tokens. A token of the form
+~worktree/<name>~ is also the checkout its leaf runs in: admission asks for the
+workspace by that name, so the second member of the group lands in the checkout
+the first created, and the token's mutual exclusion is what serializes them.
+One source, one token, no second declaration.
 
 Resource sampling happens before admission and outside the state lock. The
 sample carries the one-minute load average, the logical CPU count, the available
@@ -93,7 +95,7 @@ round's siblings, and reaping stays per run.
 The read-only report is ~graph.list~, surfaced as ~torcho graph~ by child 5. It
 returns every leaf of one change with its readiness, the dependency or pattern or
 resource that blocks it, its write-domain conflicts naming the holding run and the
-pattern pair, its worktree group, its resource verdict, and, for a leaf that looks
+pattern pair, its checkout token, its resource verdict, and, for a leaf that looks
 ready and is not admitted, the reason.
 
 Admission writes neither layer. It reads run, workspace, lease, task-graph, and

@@ -409,7 +409,9 @@ Readiness comes from the OpenSpec CLI's own report of a change's leaves, so the
 daemon never parses Org text and never disagrees with the tool that validates
 the file. Write-domain arbitration reuses the rule ~orch~ already proves:
 disjointness must be provable, an unusable scope conflicts with everything, and
-a worktree group shares a checkout but not a round.
+a checkout named by a resource token is both the mutual exclusion and the
+workspace name admission asks for. A cap of two admissions per pass bounds how
+many builds a single wake can start.
 
 The scheduler is a reconcile loop, and events only wake it. The event stream
 does not support any other reading: the module comment in ~events.rs~ states
