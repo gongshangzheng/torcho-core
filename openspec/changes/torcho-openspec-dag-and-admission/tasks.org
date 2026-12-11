@@ -3,7 +3,7 @@
 #+OPENSPEC_TASK_MODEL: leaf-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 
-* DOING Child 3 torcho-openspec-dag-and-admission
+* DONE Child 3 torcho-openspec-dag-and-admission
 :PROPERTIES:
 :ID: 368f78a1-6deb-403f-9d1c-b5edd8ff5578
 :END:
@@ -91,7 +91,7 @@ Tests I15 admission::tests::scheduler_writes_nothing, I23 admission::tests::wake
 :RECORDED_AT: 2026-12-11T23:40:56.277Z
 :END:
 Landed in 73a482b. One pass has three phases: Facts::gather copies runs, workspace-to-repository, terminal liveness and the startup fact under the state lock with no IO; graph::read and graph::accepted run with the lock released; plan() decides under the lock again, asserting runtime::holding_state_lock() in debug builds, and returns the Plan as its whole output. pass() is synchronous, so the loop child 5 spawns runs it on a blocking task, and it takes the CLI runner and the sampler as seams. The wake state machine is Scheduler: wake() sets pending, take() compare-and-swaps a single-flight pass and clears pending, so two wakes collapse into one pass and a wake during a pass is not lost; a pass taken with nothing pending reports safety_net and, when it admits, increments safety_net_admissions and writes one stderr line. end() counts passes, admissions and capped holds. A wake pass and a safety-net pass over the same records and sample produce byte-identical plans, which is what makes a lost wake change no outcome: tests wakeup_loss_and_duplication and the_safety_net_counts_only_what_the_events_missed. The startup gate is a checked precondition rather than an ordering comment: while Facts.startup_reconciled is false the plan admits nothing, holds every ready leaf with startup_reconcile_pending, and puts a refusal of kind startup_reconcile_pending naming the reconcile on the target; startup_reconciles_first pins that. I15 is proven end to end in scheduler_writes_nothing, which starts a real Core, flushes runs.json, workspaces.json and leases.json, runs a real pass with substituted CLI and sampler, admits one leaf, and asserts the three files are byte-identical. Verified at 1da551d: 142 orchestration tests, 430 lib tests, clippy -D warnings clean, fmt --check clean.
-** DOING graph.list report
+** DONE graph.list report
 :PROPERTIES:
 :ID: bd6aede0-2e4a-41f0-8f81-e27804c70ce2
 :DEPENDS_ON: 5dfdb21b-76cb-4e06-be38-aec70ba01f58, a3ff7e47-e826-4019-b17b-b09f70164949
@@ -108,7 +108,7 @@ Tests graph::tests::report_explains_a_held_leaf and graph::tests::report_is_read
 :RECORDED_AT: 2026-12-11T23:40:56.394Z
 :END:
 Landed in 73a482b. graph::report assembles the graph.list answer from the CLI document and the pass's verdict: per leaf the org id, position, title, CLI state, startable, readiness (ready, blocked, running, parked, awaiting_person, done, cancelled, aborted), the blocked_by entries with the CLI's reasons, files, resources, the checkout token's name, the conflicts naming the holding run or leaf with the wait and kill commands, the bound run and its state, the admission verdict (admitted, held, running, eligible, not_startable), the held reason and its sentence, the slot, and the role and driver. Counts carry leaves, startable, ready, admitted, held, blocked, running and parked; the Report also carries the capacity, the target refusal and evaluated_ms. The types derive Serialize, Deserialize and schemars::JsonSchema so child 5 can re-export them as the method's result. The report is a function of its inputs and writes nothing: report_is_read_only asserts two calls are equal and byte-identical when serialized, and report_explains_a_held_leaf asserts on fields, never on rendered text, for an admitted leaf, a leaf blocked by an undelivered dependency, and a leaf held by the cap with a checkout token. Verified at 1da551d: cargo test --locked --lib orchestration 142 passed (graph and pattern included), full lib 430 passed and 1 ignored, clippy -D warnings clean, fmt --check clean.
-** DOING Startup reconcile gate proven through Core::start
+** DONE Startup reconcile gate proven through Core::start
 :PROPERTIES:
 :ID: 5c0eddae-6db2-41f6-9696-1d050469db60
 :DEPENDS_ON: f42ee2aa-72e6-4e4f-b88a-6e47a1935088
