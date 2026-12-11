@@ -140,3 +140,42 @@ pub fn rev_list_count(checkout: &Path, range: &str) -> Result<u64, RpcError> {
         git_error(checkout, &["rev-list", "--count", range], &format!("unparseable count {:?}", text.trim()))
     })
 }
+
+/// `git branch -d <branch>`: the safe delete, refused by git itself unless
+/// the branch is merged. Removal uses only this form.
+pub fn branch_delete_merged(checkout: &Path, branch: &str) -> Result<(), RpcError> {
+    run_git(checkout, &["branch", "-d", branch])?;
+    Ok(())
+}
+
+/// `git merge --no-edit <branch>` in `cwd`. A conflict is an ordinary
+/// failure here; the caller reads the unmerged paths and aborts.
+pub fn merge_no_edit(cwd: &Path, branch: &str) -> Result<(), RpcError> {
+    run_git(cwd, &["merge", "--no-edit", branch])?;
+    Ok(())
+}
+
+/// `git merge --abort`: restores the tree a refused merge touched.
+pub fn merge_abort(cwd: &Path) -> Result<(), RpcError> {
+    run_git(cwd, &["merge", "--abort"])?;
+    Ok(())
+}
+
+/// Paths with unresolved conflicts (`git diff --name-only --diff-filter=U`).
+pub fn unmerged_paths(cwd: &Path) -> Result<Vec<String>, RpcError> {
+    let text = run_git(cwd, &["diff", "--name-only", "--diff-filter=U"])?;
+    Ok(text.lines().map(str::to_string).filter(|line| !line.is_empty()).collect())
+}
+
+/// Whether `ancestor` is an ancestor of `descendant`
+/// (`git merge-base --is-ancestor`, exit-status only).
+pub fn is_ancestor(cwd: &Path, ancestor: &str, descendant: &str) -> bool {
+    Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(["merge-base", "--is-ancestor", ancestor, descendant])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}

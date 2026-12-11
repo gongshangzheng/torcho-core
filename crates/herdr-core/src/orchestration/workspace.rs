@@ -537,6 +537,199 @@ fn git_lock_fact(path: &Path) -> Result<Vec<String>, RpcError> {
     Ok(locks)
 }
 
+/// Per-repository merge serialization: one lock per repository, taken around
+/// the whole merge sequence and never while the state lock is held. Merges
+/// of different repositories hold different locks and may overlap.
+#[derive(Default)]
+pub struct MergeLocks {
+    locks: std::sync::Mutex<BTreeMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
+}
+
+impl MergeLocks {
+    pub fn new() -> MergeLocks {
+        MergeLocks::default()
+    }
+
+    fn lock_for(&self, repo_id: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+        let mut locks = self.locks.lock().expect("merge lock map");
+        locks.entry(repo_id.to_string()).or_insert_with(|| std::sync::Arc::new(tokio::sync::Mutex::new(()))).clone()
+    }
+
+    async fn acquire(&self, repo_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        self.lock_for(repo_id).lock_owned().await
+    }
+}
+
+pub const KIND_MERGE_TARGET: &str = "merge_target_mismatch";
+pub const KIND_MERGE_CONFLICT: &str = "merge_conflict";
+
+/// What a completed merge produced.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MergeOutcome {
+    pub workspace_id: String,
+    pub head_before: String,
+    pub head_after: String,
+    pub fast_forward: bool,
+    pub generation: u64,
+}
+
+/// Merges a workspace branch into the main checkout, serialized per
+/// repository.
+///
+/// The sequence runs without the state lock: take the repository lock, read
+/// the main checkout's current branch and refuse when it is not the expected
+/// target, verify the workspace checkout's head is the branch head the
+/// record names, then merge. A conflict aborts the merge, leaving the main
+/// checkout exactly as before, and refuses naming the conflicted paths. Only
+/// after a successful merge does `bump` run (under the caller's state lock)
+/// to raise the record's generation and queue its write. `hook` observes
+/// the critical section: called with `"enter"` after the repository lock is
+/// taken and `"leave"` before it is released, with the workspace id.
+pub async fn merge_workspace<F>(
+    locks: &MergeLocks,
+    record: &WorkspaceRecord,
+    main_checkout: &Path,
+    target_branch: Option<&str>,
+    hook: &(dyn Fn(&str, &str) + Send + Sync),
+    bump: F,
+) -> Result<MergeOutcome, RpcError>
+where
+    F: FnOnce(&str) -> Result<u64, RpcError>,
+{
+    let _guard = locks.acquire(&record.repo_id).await;
+    hook("enter", &record.workspace_id);
+    let result = merge_locked(record, main_checkout, target_branch, bump);
+    hook("leave", &record.workspace_id);
+    result
+}
+
+fn merge_locked<F>(
+    record: &WorkspaceRecord,
+    main_checkout: &Path,
+    target_branch: Option<&str>,
+    bump: F,
+) -> Result<MergeOutcome, RpcError>
+where
+    F: FnOnce(&str) -> Result<u64, RpcError>,
+{
+    let current = git::current_branch(main_checkout)?;
+    let target = match target_branch {
+        Some(expected) => {
+            if current != expected {
+                return Err(err(
+                    KIND_MERGE_TARGET,
+                    format!("main checkout is on branch {current:?}, not the expected target {expected:?}"),
+                    format!(
+                        "switch it yourself: `git -C {} switch {expected}`, then merge again",
+                        main_checkout.display()
+                    ),
+                ));
+            }
+            expected.to_string()
+        }
+        None => {
+            if current.is_empty() {
+                return Err(err(
+                    KIND_MERGE_TARGET,
+                    format!("main checkout at {} is detached; no target branch can be named", main_checkout.display()),
+                    "switch the main checkout to the target branch, then merge again".to_string(),
+                ));
+            }
+            current
+        }
+    };
+
+    // The workspace checkout's head must be the head of the branch the
+    // record names; anything else means the record no longer describes the
+    // checkout, and merging on that basis would move the wrong commits.
+    let ws_path = Path::new(&record.path);
+    let ws_head = git::verify_commit(ws_path, "HEAD")?;
+    let branch_head = git::verify_commit(main_checkout, &format!("refs/heads/{}", record.branch))?;
+    if ws_head != branch_head {
+        return Err(err(
+            KIND_MISMATCH,
+            format!(
+                "workspace {} HEAD {ws_head} is not branch {} head {branch_head}",
+                record.workspace_id, record.branch
+            ),
+            format!("inspect `git -C {} status`, then run `torcho workspace ls`", record.path),
+        ));
+    }
+
+    let head_before = git::verify_commit(main_checkout, "HEAD")?;
+    let fast_forward_possible = git::is_ancestor(main_checkout, &head_before, &branch_head);
+    if let Err(merge_err) = git::merge_no_edit(main_checkout, &record.branch) {
+        let conflicts = git::unmerged_paths(main_checkout).unwrap_or_default();
+        let _ = git::merge_abort(main_checkout);
+        if !conflicts.is_empty() {
+            return Err(err(
+                KIND_MERGE_CONFLICT,
+                format!("merging {} into {target} conflicts in: {}", record.branch, conflicts.join(", ")),
+                "a person resolves it in the main checkout; nothing was merged or changed there".into(),
+            ));
+        }
+        return Err(merge_err);
+    }
+    let head_after = git::verify_commit(main_checkout, "HEAD")?;
+    let generation = bump(&record.workspace_id)?;
+    Ok(MergeOutcome {
+        workspace_id: record.workspace_id.clone(),
+        head_before,
+        head_after,
+        fast_forward: fast_forward_possible,
+        generation,
+    })
+}
+
+/// Removes a workspace: worktree, branch and record, in that order.
+///
+/// The six-item preflight runs inside this same operation and any blocked
+/// item refuses here, changing nothing — there is no force path around the
+/// lease or the barrier. The branch is deleted with `git branch -d` (never
+/// `-D`) only because a passing preflight proved it merged. The only other
+/// worktree removal in this child is the rollback inside
+/// [`create_workspace`], which removes only the tree it just created.
+pub fn remove_workspace(
+    table: &mut Table,
+    leases: &crate::orchestration::leases::Table,
+    barrier_path: &Path,
+    workspace_id: &str,
+    target: &str,
+    exclude_pids: &[u32],
+) -> Result<WorkspaceRecord, RpcError> {
+    let record = table.workspaces.get(workspace_id).cloned().ok_or_else(|| {
+        err(
+            KIND_NOT_FOUND,
+            format!("no workspace {workspace_id}"),
+            "run `torcho workspace ls` to see registered workspaces".into(),
+        )
+    })?;
+    let report = preflight(table, leases, barrier_path, workspace_id, target, exclude_pids)?;
+    if let Some(refusal) = report.refusal() {
+        return Err(refusal);
+    }
+
+    // Git commands run from the main checkout (the common directory's
+    // parent), never from inside the tree being removed.
+    let main_checkout =
+        Path::new(&record.common_dir).parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from(&record.path));
+    let ws_path = Path::new(&record.path);
+    git::worktree_remove(&main_checkout, ws_path)?;
+    if let Err(e) = git::branch_delete_merged(&main_checkout, &record.branch) {
+        return Err(err(
+            git::KIND_GIT,
+            format!(
+                "worktree {} was removed but branch {} could not be deleted: {}; the record stays",
+                record.path, record.branch, e.message
+            ),
+            format!("delete it by hand once merged: `git -C {} branch -d {}`", main_checkout.display(), record.branch),
+        ));
+    }
+    table.workspaces.remove(workspace_id);
+    table.mark_dirty();
+    Ok(record)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1042,5 +1235,265 @@ mod tests {
         )
         .expect("runs");
         assert!(item(&report, "uncommitted").blocked, "an unevaluable item blocks: {:?}", item(&report, "uncommitted"));
+    }
+
+    fn commit_in(dir: &Path, file: &str, content: &str, message: &str) {
+        std::fs::write(dir.join(file), content).expect("write change");
+        git(dir, &["add", file]);
+        git(dir, &["commit", "-m", message]);
+    }
+
+    fn noop_hook(_step: &str, _id: &str) {}
+
+    #[tokio::test]
+    async fn merge_fast_forward_bumps_generation() {
+        let s = scratch();
+        let (mut table, main, record) = preflight_setup(&s);
+        let ws = Path::new(&record.path);
+        commit_in(ws, "file.txt", "two\n", "two");
+        let ws_head = git::verify_commit(ws, "HEAD").expect("ws head");
+        let locks = MergeLocks::new();
+        let outcome = merge_workspace(&locks, &record, &main, Some("main"), &noop_hook, |id| table.bump_generation(id))
+            .await
+            .expect("fast-forward merge");
+        assert!(outcome.fast_forward);
+        assert_eq!(outcome.head_after, ws_head);
+        assert_eq!(outcome.generation, 2, "the merge raised the record generation");
+        assert_eq!(table.workspaces[&record.workspace_id].generation, 2);
+        assert_eq!(git::verify_commit(&main, "HEAD").expect("main head"), ws_head);
+        assert!(git::status_porcelain(&main).expect("status").trim().is_empty());
+    }
+
+    #[tokio::test]
+    async fn merge_clean_non_fast_forward() {
+        let s = scratch();
+        let (mut table, main, record) = preflight_setup(&s);
+        commit_in(Path::new(&record.path), "file.txt", "ws\n", "ws change");
+        commit_in(&main, "other.txt", "main\n", "main change");
+        let locks = MergeLocks::new();
+        let outcome = merge_workspace(&locks, &record, &main, Some("main"), &noop_hook, |id| table.bump_generation(id))
+            .await
+            .expect("clean merge");
+        assert!(!outcome.fast_forward, "both sides moved: a merge commit, not a fast-forward");
+        assert_eq!(std::fs::read_to_string(main.join("file.txt")).expect("ws change present"), "ws\n");
+        assert_eq!(std::fs::read_to_string(main.join("other.txt")).expect("main change present"), "main\n");
+        assert!(git::status_porcelain(&main).expect("status").trim().is_empty());
+    }
+
+    #[tokio::test]
+    async fn merge_conflict_aborts_and_leaves_the_target_untouched() {
+        let s = scratch();
+        let (mut table, main, record) = preflight_setup(&s);
+        commit_in(&main, "file.txt", "main version\n", "main rewrites");
+        commit_in(Path::new(&record.path), "file.txt", "ws version\n", "ws rewrites");
+        let head_before = git::verify_commit(&main, "HEAD").expect("main head before");
+        let locks = MergeLocks::new();
+        let err = merge_workspace(&locks, &record, &main, Some("main"), &noop_hook, |id| table.bump_generation(id))
+            .await
+            .expect_err("conflicting merge refused");
+        assert_eq!(err.kind, KIND_MERGE_CONFLICT);
+        assert!(err.message.contains("file.txt"), "names the conflicted path: {}", err.message);
+        assert_eq!(
+            git::verify_commit(&main, "HEAD").expect("main head after"),
+            head_before,
+            "the target head is unchanged"
+        );
+        assert!(git::status_porcelain(&main).expect("status").trim().is_empty(), "the aborted merge left a clean tree");
+        assert_eq!(
+            table.workspaces[&record.workspace_id].generation, 1,
+            "a refused merge does not bump the generation"
+        );
+    }
+
+    #[tokio::test]
+    async fn merge_refuses_when_the_main_checkout_is_on_another_branch() {
+        let s = scratch();
+        let (mut table, main, record) = preflight_setup(&s);
+        commit_in(Path::new(&record.path), "file.txt", "two\n", "two");
+        git(&main, &["switch", "-c", "other"]);
+        let head_before = git::verify_commit(&main, "HEAD").expect("head before");
+        let locks = MergeLocks::new();
+        let err = merge_workspace(&locks, &record, &main, Some("main"), &noop_hook, |id| table.bump_generation(id))
+            .await
+            .expect_err("wrong target branch refused");
+        assert_eq!(err.kind, KIND_MERGE_TARGET);
+        assert!(err.message.contains("other") && err.message.contains("main"), "names both branches: {}", err.message);
+        assert_eq!(git::verify_commit(&main, "HEAD").expect("head after"), head_before, "nothing was merged");
+        assert_eq!(git::current_branch(&main).expect("current branch"), "other");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn concurrent_merges_of_one_repo_do_not_interleave() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::sync::{Arc, Mutex};
+        let s = scratch();
+        let (mut table, main, _record) = preflight_setup(&s);
+        let second = create_workspace(&mut table, &s.0.join("root"), &main, "beta", "topic/beta", "main", 3000)
+            .expect("second workspace")
+            .record;
+        let first = table.workspaces.values().find(|w| w.name == "alpha").expect("first").clone();
+        commit_in(Path::new(&first.path), "a.txt", "a\n", "a change");
+        commit_in(Path::new(&second.path), "b.txt", "b\n", "b change");
+
+        let shared = Arc::new(Mutex::new(table));
+        let locks = Arc::new(MergeLocks::new());
+        let seq = Arc::new(AtomicU64::new(0));
+        let events: Arc<Mutex<Vec<(u64, String, String)>>> = Arc::new(Mutex::new(Vec::new()));
+        let hook = {
+            let seq = seq.clone();
+            let events = events.clone();
+            move |step: &str, id: &str| {
+                events.lock().expect("events").push((
+                    seq.fetch_add(1, Ordering::SeqCst),
+                    step.to_string(),
+                    id.to_string(),
+                ));
+            }
+        };
+        let bump_for = |shared: &Arc<Mutex<Table>>| {
+            let shared = shared.clone();
+            move |id: &str| shared.lock().expect("table").bump_generation(id)
+        };
+        let (res_a, res_b) = tokio::join!(
+            merge_workspace(&locks, &first, &main, Some("main"), &hook, bump_for(&shared)),
+            merge_workspace(&locks, &second, &main, Some("main"), &hook, bump_for(&shared)),
+        );
+        res_a.expect("first merge lands");
+        res_b.expect("second merge lands after it");
+        let events = events.lock().expect("events");
+        let interval = |id: &str| {
+            let enter = events.iter().find(|(_, step, w)| w == id && step == "enter").expect("enter").0;
+            let leave = events.iter().find(|(_, step, w)| w == id && step == "leave").expect("leave").0;
+            (enter, leave)
+        };
+        let (enter_a, leave_a) = interval(&first.workspace_id);
+        let (enter_b, leave_b) = interval(&second.workspace_id);
+        assert!(
+            leave_a < enter_b || leave_b < enter_a,
+            "same-repository critical sections are disjoint: a {enter_a}..{leave_a}, b {enter_b}..{leave_b}"
+        );
+        assert!(main.join("a.txt").exists() && main.join("b.txt").exists(), "both merges are in");
+    }
+
+    #[test]
+    fn remove_success_leaves_no_directory_branch_or_record() {
+        let s = scratch();
+        let (mut table, main, record) = preflight_setup(&s);
+        let leases = crate::orchestration::leases::Table::default();
+        let removed = remove_workspace(
+            &mut table,
+            &leases,
+            &s.0.join(".recovery-barrier.json"),
+            &record.workspace_id,
+            "main",
+            &[std::process::id()],
+        )
+        .expect("clean removal");
+        assert_eq!(removed.workspace_id, record.workspace_id);
+        assert!(!Path::new(&record.path).exists(), "the directory is gone");
+        assert!(!git::branch_exists(&main, &record.branch), "the branch is deleted");
+        assert!(!table.workspaces.contains_key(&record.workspace_id), "the record is gone");
+        let listed = git::worktree_list(&main).expect("list");
+        assert!(!listed.iter().any(|e| e.path == Path::new(&record.path)), "no worktree registration remains");
+    }
+
+    #[test]
+    fn remove_refuses_on_a_dirty_tree() {
+        let s = scratch();
+        let (mut table, main, record) = preflight_setup(&s);
+        std::fs::write(Path::new(&record.path).join("file.txt"), "changed\n").expect("dirty");
+        let leases = crate::orchestration::leases::Table::default();
+        let err = remove_workspace(
+            &mut table,
+            &leases,
+            &s.0.join(".recovery-barrier.json"),
+            &record.workspace_id,
+            "main",
+            &[std::process::id()],
+        )
+        .expect_err("dirty refused");
+        assert_eq!(err.kind, "workspace_dirty");
+        assert!(
+            Path::new(&record.path).exists()
+                && table.workspaces.contains_key(&record.workspace_id)
+                && git::branch_exists(&main, &record.branch),
+            "nothing changed"
+        );
+    }
+
+    #[test]
+    fn remove_refuses_on_an_unmerged_branch() {
+        let s = scratch();
+        let (mut table, main, record) = preflight_setup(&s);
+        commit_in(Path::new(&record.path), "file.txt", "two\n", "two");
+        let leases = crate::orchestration::leases::Table::default();
+        let err = remove_workspace(
+            &mut table,
+            &leases,
+            &s.0.join(".recovery-barrier.json"),
+            &record.workspace_id,
+            "main",
+            &[std::process::id()],
+        )
+        .expect_err("unmerged refused");
+        assert_eq!(err.kind, "workspace_unmerged");
+        assert!(
+            Path::new(&record.path).exists()
+                && table.workspaces.contains_key(&record.workspace_id)
+                && git::branch_exists(&main, &record.branch),
+            "nothing changed"
+        );
+    }
+
+    #[test]
+    fn remove_refuses_on_an_active_lease() {
+        let s = scratch();
+        let (mut table, main, record) = preflight_setup(&s);
+        let store = crate::orchestration::leases::Store::new(&s.0);
+        let mut leases = crate::orchestration::leases::Table::default();
+        let live = crate::orchestration::leases::TerminalFacts {
+            address: "t7".into(),
+            state: crate::orchestration::leases::TerminalState::Live,
+            pid: 42,
+            started_ms: 100,
+            exit_code: None,
+            signal: None,
+        };
+        store.try_acquire(&mut leases, &record.workspace_id, &record.path, &live, 1000).expect("acquire");
+        let err = remove_workspace(
+            &mut table,
+            &leases,
+            &s.0.join(".recovery-barrier.json"),
+            &record.workspace_id,
+            "main",
+            &[std::process::id()],
+        )
+        .expect_err("leased refused");
+        assert_eq!(err.kind, "lease_held");
+        assert!(
+            Path::new(&record.path).exists()
+                && table.workspaces.contains_key(&record.workspace_id)
+                && git::branch_exists(&main, &record.branch),
+            "nothing changed"
+        );
+    }
+
+    #[test]
+    fn remove_refuses_on_a_set_barrier() {
+        let s = scratch();
+        let (mut table, main, record) = preflight_setup(&s);
+        let barrier_path = s.0.join(".recovery-barrier.json");
+        std::fs::write(&barrier_path, "{}").expect("barrier");
+        let leases = crate::orchestration::leases::Table::default();
+        let err =
+            remove_workspace(&mut table, &leases, &barrier_path, &record.workspace_id, "main", &[std::process::id()])
+                .expect_err("barrier refused");
+        assert_eq!(err.kind, "recovery_required");
+        assert!(
+            Path::new(&record.path).exists()
+                && table.workspaces.contains_key(&record.workspace_id)
+                && git::branch_exists(&main, &record.branch),
+            "nothing changed"
+        );
     }
 }
