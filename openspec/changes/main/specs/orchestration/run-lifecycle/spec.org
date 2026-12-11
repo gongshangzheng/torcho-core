@@ -204,6 +204,21 @@ workspace over.
 - *WHEN* a run closes as ~orphaned~
 - *THEN* its worktree directory and branch still exist and preflight can run on them
 
+** Requirement: Recovery after a daemon restart continues running work
+After a daemon restart or ~hc server restart~, a run whose terminal was adopted
+by a holder SHALL return to its chain state and keep running; it SHALL NOT be
+re-dispatched, and its acceptance commands SHALL NOT be rerun as part of
+recovery. A run interrupted by a machine reboot, whose holders are all gone,
+SHALL park in ~NeedsHuman~ with its lease held.
+
+*** Scenario: Adopted run keeps executing
+- *WHEN* the daemon restarts while a run is ~Executing~ and its holder still answers
+- *THEN* the terminal is adopted, the run is rebound to it, and it continues in ~Executing~ with no new dispatch
+
+*** Scenario: Machine reboot parks the run
+- *WHEN* the daemon starts on a machine where no holder survived
+- *THEN* every affected run parks in ~NeedsHuman~ with the unknown exit fact named and its lease held
+
 ** Requirement: Panel policy is a Run property
 Every ~Run~ record SHALL carry a ~panel~ property with three values: ~none~
 (the default), ~observe~, and ~lead~. The property states how an operator may

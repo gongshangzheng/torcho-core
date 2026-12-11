@@ -193,6 +193,7 @@ no lease token and no terminal facts the terminal record already holds.
 | I27 | A run with panel none has no viewer and keeps the headless size                                  | ~run::tests::panel_none_has_no_viewer~           |
 | I28 | The kill and rm guard reads orchestration state only, and writes none of it                        | ~api::tests::kill_guard_reads_and_never_writes~  |
 | I29 | A run with ~survival: ephemeral_parent~ converges only on an observed exit fact                  | ~run::tests::parent_death_needs_observed_exit~   |
+| I30 | ~torcho recover~ acts per its four-class table and is a no-op on a second run                    | ~recover::tests::recover_is_idempotent_and_classified~ |
 
 *** Fail-closed parking
 
@@ -605,6 +606,38 @@ daemon starts, observes, and cleans up. What the layer deliberately does not
 own is anything about how a person arranges or returns to views; that stays with
 ~Herdr.app~ and mobile as documents.
 
+** Layer-wide recovery after a restart
+
+A daemon restart is not a process restart. The holder owns the PTY and outlives
+the core, and at startup ~holders::attach_all~ adopts every terminal from every
+holder that still answers (~crates/herdr-core/src/runtime/holders.rs~);
+~server.restart~ exists to hand over rather than end programs. After a restart or
+~hc server restart~ most workers are therefore still running, and what needs
+recovery is the orchestration layer's records and classification, not the
+programs. A machine reboot is the different case: every holder is gone, so the
+exit facts are unknown and the fail-closed rule parks those runs.
+
+The two granularities stay separate commands. ~torcho resume <run>~ re-evaluates
+one parked run's precondition; ~torcho recover~ reconciles the whole layer. The
+daemon runs ~recover~ once after startup (as the startup reconcile already
+requires), and a person may run it by hand. It prints a plan by default, applies
+only the safe actions with ~--apply~, and prints JSON for scripts.
+
+| Class      | Observed state                                                                  | Action                                                                                                    |
+|------------+---------------------------------------------------------------------------------+-----------------------------------------------------------------------------------------------------------|
+| ~intact~   | terminal live, lease owner matches that terminal, workspace path exists         | rebind, and the run returns to its chain state: a run that was ~Executing~ keeps running, not re-dispatched  |
+| ~orphaned~ | parent finished, child terminated by the existing orphan path                   | wait for the observed exit fact, then release the lease in audit order, run ends ~Terminated~ with outcome ~orphaned~, worktree and branch kept |
+| ~unknown~  | exit fact unknowable: ~holder_lost~, restart without adoption, disconnected line | park in ~NeedsHuman~ and hold the lease; never guess                                                       |
+| ~missing~  | the referenced terminal and worktree are both gone                              | mark ~missing~ and name it in the output; delete no record and no directory                                |
+
+Three rules are absolute for ~recover~: it is idempotent, so a second run in a row
+changes nothing and reports a no-op; it never fabricates an exit fact, never
+releases a lease in ~unknown~, and never treats recovery as acceptance, because
+verification still reruns the acceptance commands; and it never deletes a
+worktree, a branch, or the audit log. It has no privileged path around the lease
+audit ordering — it calls the same release the lease module exports, which is why
+this child's lease release must already be the only way out.
+
 ** The four questions raised in review
 
 A ~reclaim_policy never~ run settles on its recorded report, and that report stays the only
@@ -634,7 +667,7 @@ holds without it, matching ~orch~'s per-acquire capability.
 | Child change                        | Responsibility                                                                                          | Depends on                              | Acceptance gate                                                                                     |
 |-------------------------------------+---------------------------------------------------------------------------------------------------------+-----------------------------------------+------------------------------------------------------------------------------------------------------|
 | ~torcho-workspace-and-leases~       | Base change rows 1 to 3, workspace records and RPCs, lease records, decisions, audit log, barrier        | none beyond the base                    | I1, I7, I8, I9, I10, I11, I12, I16, I19, I20 pass; ~workspace.*~ and ~lease.*~ methods registered     |
-| ~torcho-run-lifecycle-state-machine~| ~Run~ record, transition table, parking, fail-closed exit handling, policy, reclaim gate                 | ~torcho-workspace-and-leases~            | I2, I3, I4, I5, I6, I14, I21, I22, I25, I26, I29 pass; every transition row has a test                              |
+| ~torcho-run-lifecycle-state-machine~| ~Run~ record, transition table, parking, fail-closed exit handling, policy, reclaim gate, layer-wide ~recover~ | ~torcho-workspace-and-leases~            | I2, I3, I4, I5, I6, I14, I21, I22, I25, I26, I29, I30 pass; every transition row has a test                              |
 | ~torcho-openspec-dag-and-admission~ | Task-graph readiness, write-domain arbitration, resource sampling, sliding-window scheduler               | ~torcho-run-lifecycle-state-machine~     | I15, I23, I24 pass; ~graph.list~ and ~torcho graph~ return the full report; refill-on-notification is tested  |
 | ~torcho-roles-isolation-and-reports~| Role contracts, per-run isolation, report disposition                                                    | ~torcho-run-lifecycle-state-machine~     | role refusals, isolation, report capture from trailing output, both success facts, and all three ~report_not_disposed~ cases pass                             |
 | ~torcho-rpc-cli-and-host-bridge~    | Method registration, parameter and result types, ~torcho~ binary, ~hc kill~ and ~hc rm~ guard, documents, ~SKILL.md~ | ~torcho-workspace-and-leases~, ~torcho-run-lifecycle-state-machine~ | I13, I17, I18, I27, I28 pass; every method of the inventory is callable; ~torcho~ command tests pass; the kill and rm guard tests pass |

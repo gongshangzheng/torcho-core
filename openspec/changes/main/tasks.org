@@ -156,6 +156,15 @@ Tests I6, I22, I25 pass; each blocker reproduced singly; a reclaim_policy never 
 An ephemeral_parent run starts its terminal with die_with_parent so the existing orphan path in notes.rs terminates it; no new termination logic. After parent death the run converges only on the observed exit fact of the child terminal, then releases the lease in audit order and closes Terminated with outcome orphaned. Unobserved exit parks in NeedsHuman holding the lease. Orphaned keeps the worktree and branch, and torcho ls shows the outcome.
 *** Acceptance Criteria
 Tests I29 pass: parent death terminates the child through the existing orphan path; exit observed then lease released in audit order and outcome orphaned; unobserved exit parks with the lease held; workspace and branch survive orphaning; torcho ls shows orphaned.
+** TODO torcho recover: layer-wide reconcile
+:PROPERTIES:
+:ID: 3daf7278-4ff8-4943-868e-65a356862b45
+:DEPENDS_ON: 5cdfc3ec-196f-4801-84fe-f3413b99fbd1
+:FILES: crates/herdr-core/src/orchestration/recover.rs,crates/herdr-core/src/orchestration/run.rs
+:END:
+Reconcile the whole orchestration layer after startup and on demand. Classify every record as intact, orphaned, unknown, or missing and act per the master design table: intact rebinds and keeps its chain state without re-dispatch, orphaned waits for the observed exit fact then releases the lease in audit order with outcome orphaned, unknown parks in NeedsHuman holding the lease, missing is named and nothing is deleted. Plan by default, --apply for safe actions, --json for scripts, no-op on a second run.
+*** Acceptance Criteria
+Test recover::tests::recover_is_idempotent_and_classified passes: every class maps to its action, the second run produces no change, unknown never releases a lease, and recovery never verifies.
 * TODO Child 3 torcho-openspec-dag-and-admission
 :PROPERTIES:
 :ID: edbf7e0a-d6c0-4da6-95c0-31ff9060616c

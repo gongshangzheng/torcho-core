@@ -174,6 +174,34 @@ permanently wrong.
 - *WHEN* another caller overwrites ~torcho.board~ and a run later changes phase
 - *THEN* the orchestration layer re-reads the document version, rewrites its own board, and no document write fails permanently
 
+** Requirement: Layer-wide recovery is its own command
+~torcho recover~ SHALL reconcile the whole orchestration layer, printing a plan
+by default and changing state only with ~--apply~, with ~--json~ for scripts. It
+SHALL classify every record as ~intact~, ~orphaned~, ~unknown~, or ~missing~ and
+act per the table in the master design.
+
+*** Scenario: Classification drives the action
+- *WHEN* ~torcho recover --apply~ runs over one record of each class
+- *THEN* the ~intact~ run is rebound and keeps its chain state, the ~orphaned~ run closes only after its observed exit, the ~unknown~ run parks holding its lease, and the ~missing~ run is named with nothing deleted
+
+** Requirement: Recover is idempotent and fabricates nothing
+Recovery SHALL be idempotent, SHALL NOT fabricate an exit fact, SHALL NOT release
+a lease classified ~unknown~, SHALL NOT treat recovery as acceptance, and SHALL
+NOT delete a worktree, a branch, or the audit log. The daemon SHALL run it once
+after startup.
+
+*** Scenario: Dry run changes nothing
+- *WHEN* ~torcho recover~ runs without ~--apply~
+- *THEN* it prints the classification and the planned actions and writes no record
+
+*** Scenario: Second apply is a no-op
+- *WHEN* ~torcho recover --apply~ runs twice in a row
+- *THEN* the second run reports a no-op and changes nothing
+
+*** Scenario: Recover does not verify
+- *WHEN* ~torcho recover --apply~ rebinds an ~intact~ run
+- *THEN* the run stays where it was in the chain and its acceptance commands are not treated as passed
+
 ** Requirement: Panels can be added and removed at runtime
 ~hc attach~ SHALL keep its existing meaning for any terminal, including a run
 terminal: attaching creates a viewer and detaching removes it, without
