@@ -147,7 +147,12 @@ cannot live in ~platform/~. It lives in ~orchestration::occupancy~ and reuses th
 two scanners the TypeScript ~orch~ already relies on
 (~src/workspace/repo.ts~): ~lsof -w -F pcn -a -d cwd~ on Darwin, and
 ~links in /proc/<pid>/cwd~ on Linux. On any platform with neither, the item is
-blocked with the reason, because not inspected is not not-occupied. This is a
+blocked with the reason, because not inspected is not not-occupied. The same rule
+covers the scanner's own failures: a non-zero exit, a non-empty stderr warning,
+or output that cannot be parsed into rows all mean not inspected, so the item
+blocks with the scanner's message. ~lsof~ run as an ordinary user silently omits
+processes it cannot read, which makes "it printed nothing" the weakest possible
+evidence and never a pass. This is a
 departure from the repository convention that OS-specific behavior lives in
 ~platform/~; it is deliberate, to keep this child's upstream diff at three rows.
 The first child that needs another platform primitive should move both the
@@ -292,9 +297,10 @@ functions it exports are the ones the RPC child wraps, which is why they take
 * Risks / Trade-offs
 
 - The occupancy scanner is external. ~lsof~ may be missing or slow; a slow scan
-  is bounded by a timeout and reported as blocked, never as pass. On Windows the
-  item always blocks, which makes removal impossible there until a scanner lands;
-  the refusal names that.
+  is bounded by a timeout and reported as blocked, never as pass, and a warning on
+  its stderr is treated the same way, so a permission-limited scan cannot pass an
+  item by printing nothing. On Windows the item always blocks, which makes removal
+  impossible there until a scanner lands; the refusal names that.
 - Git probes run outside the state lock, which is what keeps terminals responsive,
   but it means preflight is a snapshot: a file can change after the check and
   before the removal. The mitigation is the single writer lease, which is the

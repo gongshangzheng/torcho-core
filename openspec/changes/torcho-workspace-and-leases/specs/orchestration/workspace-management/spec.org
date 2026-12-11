@@ -118,6 +118,25 @@ with no scanner, because not inspected is not the same as not occupied.
 - *WHEN* the platform has no occupancy scanner
 - *THEN* the item is blocked with that reason instead of passing
 
+** Requirement: An inconclusive scan blocks
+A scan that cannot be trusted SHALL block the item, never pass it: a non-zero
+scanner exit, a non-empty stderr warning, or output the parser cannot classify
+SHALL each report blocked with the scanner's own message. This is the missing
+platform rule applied to the scanner's own failures, because ~lsof~ run as a
+normal user omits processes it cannot read.
+
+*** Scenario: Permission-limited lsof blocks
+- *WHEN* ~lsof~ exits zero but prints a warning on stderr that some processes could not be inspected
+- *THEN* the occupancy item is blocked with that warning and removal is refused
+
+*** Scenario: Non-zero scanner exit blocks
+- *WHEN* the scanner exits non-zero
+- *THEN* the item is blocked with the exit code and the scanner's message
+
+*** Scenario: Unclassifiable output blocks
+- *WHEN* the scanner's output cannot be parsed into rows
+- *THEN* the item is blocked rather than read as no processes found
+
 ** Requirement: Merges are serialized per repository
 Merges SHALL be serialized per registered repository, so at most one merge runs
 in a repository at a time and a second request waits for the first result.
