@@ -724,6 +724,11 @@ anchor.
 | 11 | ~crates/herdr-core/src/SKILL.md~                   | a section on delegation, documents, and the kill guard                                     | ~20 lines    | the repository requires the manual to track agent-facing behavior          | append a section; no anchor in the middle                                  |
 | 12 | ~schema/hc.openrpc.json~                           | regenerated                                                                               | generated   | the published schema follows the method table                             | ~HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0~                     |
 | 13 | ~crates/herdr-core/src/runtime.rs~                 | one call inside ~Core::record_finish~ after ~st.reg.finish(...)~ at line 414, handing the observed terminal record to the run side | ~4 lines    | every finish enters the daemon there, for every cause: an exit, a kill, ~holder_lost~, and ~stopped_by_restart~ | insert after that call; it reads the record it already holds and writes no terminal fact |
+| 14 | ~crates/herdr-core/src/runtime.rs~                 | the startup reconcile call in ~Core::start~ after ~attach_all~ returns, plus the one-shot guard field it needs | ~20 lines   | the layer-wide reconcile must run after adoption and before the core serves anything, or a restart would resume admission over runs nobody classified | call it after ~attach_all~; the guard makes a second call in one boot a no-op |
+
+Row 14 was added when the wiring landed. Child 3 owns I24 and the admission
+gate; this row only places the call in ~Core::start~ and keeps the run-side
+reconcile idempotent for the second boot of the same state.
 
 Row 13 was added when child 2 was authored: child 1 shipped
 ~leases::classify_on_finish~ with no production call site, and

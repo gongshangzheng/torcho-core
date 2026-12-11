@@ -318,9 +318,10 @@ Three hook points exist and one of them is a base change.
    through ~Tables::load~), then calls ~attach_all~ (~runtime.rs:282~), which
    adopts holders and records ~stopped_by_restart~ for what nothing adopted. The
    run-side reconcile therefore runs after ~attach_all~ returns and before any
-   admission work starts. Child 3 owns I24 and calls the entry point once;
-   this child defines what the entry point does to each run and makes a second
-   call in the same boot a no-op.
+   admission work starts. This child wires the call and owns the one-shot guard
+   (base change row 14); child 3 still owns I24 and the admission gate that the
+   call precedes, and a second boot over the same state is a no-op because the
+   pass itself is idempotent.
 
 The run side never enqueues a job, never kills a terminal, and never writes a
 terminal record. The guard in the other direction (child 5's ~hc kill~ refusal)
