@@ -499,8 +499,8 @@ session the repository's traps require; no test starts a real agent.
 | I22 | ~run::tests::reclaim_never_is_never_reclaimed~          | ~run/gate.rs~                 | this child                  |
 | I25 | ~run::tests::reap_does_not_wait_for_the_round~          | ~run/gate.rs~                 | this child                  |
 | I26 | ~run::tests::exit_zero_is_not_acceptance~               | ~run/verdict.rs~              | this child for the verdict; child 4 owns capture |
-| I27 | ~run::tests::panel_none_has_no_viewer~                  | ~run.rs~                      | child 4 owns the viewer assertion; this child records and refuses a default |
-| I29 | ~run::tests::parent_death_needs_observed_exit~          | ~run/hooks.rs~                | this child                  |
+| I27 | ~run::hooks::tests::spawn_flags_follow_survival_and_panel~ | ~run/hooks.rs~                | child 4 owns the viewer assertion; this child records ~panel~, refuses a panelled default, and derives the headless spawn flag |
+| I29 | ~run::hooks::tests::finish_hook_parks_and_keeps_the_lease_when_no_exit_is_observed~ | ~run/hooks.rs~                | this child                  |
 | I30 | ~run::tests::recover_is_idempotent_and_classified~      | ~run/recover.rs~              | this child                  |
 
 * Deviations from the master design that child 1's shipped code forces

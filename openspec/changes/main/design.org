@@ -200,7 +200,7 @@ unqualified; a correction is stated in the row.
 | I26 | A zero exit code with failing acceptance is not a verified run                                    | planned, child 4: ~report::tests::exit_zero_is_not_acceptance~ (child 2 proves the verdict half in ~run/verdict.rs~) |
 | I27 | A run with panel none has no viewer and keeps the headless size                                  | planned, child 4: ~run::tests::panel_none_has_no_viewer~ |
 | I28 | The kill and rm guard reads orchestration state only, and writes none of it                        | planned, child 5: ~api::tests::kill_guard_reads_and_never_writes~ |
-| I29 | A run with ~survival: ephemeral_parent~ converges only on an observed exit fact                  | planned, child 2: ~run::tests::parent_death_needs_observed_exit~ |
+| I29 | A run with ~survival: ephemeral_parent~ converges only on an observed exit fact                  | planned, child 2: ~run::hooks::tests::finish_hook_parks_and_keeps_the_lease_when_no_exit_is_observed~ |
 | I30 | ~torcho recover~ acts per its four-class table and is a no-op on a second run                    | planned, child 2: ~run::tests::recover_is_idempotent_and_classified~ (was ~recover::tests::~) |
 
 No row is aspirational: a planned row names the child whose gate covers it, and
