@@ -1,0 +1,745 @@
+#+TITLE: Design
+
+* Context
+
+The proposal in ~openspec/changes/main/proposal.org~ moves orchestration off the
+TypeScript ~orch~ and into the ~herdr-core~ daemon. The capability
+specifications under ~openspec/changes/main/specs/orchestration/~ state the
+observable behavior; this document states how the daemon is arranged to produce
+it and why the choices were made.
+
+The base is ~master~ at ~ddacb44~. Facts this design relies on, all read from
+that tree rather than assumed:
+
+- One long-lived daemon, ~Core~ (~crates/herdr-core/src/runtime.rs~), owns a
+  ~Mutex<State>~ and a ~Notify~ called ~changed~ that is notified on every
+  lifecycle change (for example at the end of ~Core::finish~ and in
+  ~Events::deliver_event~). Waiters use ~changed.notified()~, as ~wait.rs~ and
+  ~exec.rs~ already do.
+- The terminal registry is persisted by ~RegistryWriter~
+  (~crates/herdr-core/src/runtime/persistence.rs~): snapshots are queued under
+  the state lock and written by a dedicated thread, so no disk IO happens while
+  the state lock is held, and ~flush~ waits for the atomic replacement of the
+  snapshot the caller queued.
+- A terminal's record (~crates/herdr-core/src/terminals.rs~) carries ~state~,
+  ~pid~, ~exit_code~, ~signal~, ~reason~, ~turn~, ~status~, ~parent~, ~keep~,
+  ~die_with_parent~, and the retention constants ~RETAIN_MS~ and
+  ~MAX_FINISHED~. The reason vocabulary is documented on the field and includes
+  ~exited~, ~killed~, ~server_stop~, ~host_shutdown~, ~signaled~,
+  ~holder_lost~, ~stopped_by_restart~, and ~spawn_pending~.
+- Holders own the PTYs. ~crates/herdr-core/src/runtime/holders.rs~ records
+  reason ~holder_lost~ when a holder dies and ~stopped_by_restart~ for a live
+  record no holder adopted at startup, both with no exit code and no signal.
+  ~crates/herdr-core/src/holder_proto.rs~ shows the exit frame the holder sends.
+- ~crates/herdr-core/src/api.rs~ holds the single method table. The published
+  OpenRPC document is generated from it, and
+  ~crates/herdr-core/tests/compat.rs~ enforces that the API only grows against
+  ~schema/released.openrpc.json~.
+- Documents (~doc.get~, ~doc.set~) are named JSON values with optimistic
+  concurrency on a version, persisted atomically to ~docs.json~, and their
+  events are delivered to subscribers whose ~Filter.docs~ names or prefixes
+  match (~crates/herdr-core/src/events.rs~).
+- Machines (~crates/herdr-core/src/machines.rs~) and lines
+  (~crates/herdr-core/src/remote.rs~) relay terminals; a lost line drops
+  in-flight waits and the mirror goes stale.
+- State files live in the session state directory from ~Paths::from_env~
+  (~crates/herdr-core/src/paths.rs~), written with ~write_atomic~, which
+  writes a temporary file, calls ~sync_all~, and renames.
+
+* Goals / Non-Goals
+
+Goals. Put every orchestration decision that needs a process fact inside the
+daemon that observes the fact. Keep the terminal surface byte-compatible for
+~Herdr.app~, ~hc~, and remote and mobile clients. Persist one ~Run~ record per
+dispatch attempt with a state machine that cannot skip and cannot conclude on
+an unknown exit fact. Move workspace and write-lease rules from ~orch~ without
+weakening them. Make admission event-driven. Keep the base diff small and
+mechanical enough to replay across upstream merges.
+
+Non-goals. A UI. A new wire protocol. A migration of ~orch~ data. Configuration
+for tunables nobody asked for. Any change to the holder protocol, the
+~Terminal~ struct, the event shapes, or existing wire fields.
+
+* Decisions
+
+** Layering: two state layers, one daemon
+
+Layer (a) is the terminal execution layer, which is ~herdr-core~ as it stands:
+~Terminal~, ~Registry~, the holder protocol, the method table, the events
+stream, machines, and lines. It answers what a program is doing and how it
+ended.
+
+Layer (b) is the orchestration layer, which is new code under
+~crates/herdr-core/src/orchestration/~. It owns ~Run~ records, workspace
+records, lease records, admission, and the documents it publishes.
+
+What layer (b) may do to layer (a): read terminal records, subscribe to events,
+call the existing terminal methods through the same in-process handlers, and
+add new methods. What it may not do: add fields to ~Terminal~, change a reason
+string, change an event shape, change the holder protocol, or make an existing
+method behave differently — with the single documented exception of ~hc kill~
+and ~hc rm~ refusing a terminal bound to an active run without ~--force~, which
+is a behavior change and is stated as such in the host-bridge capability.
+
+The two layers share the state lock and the persistence discipline, and nothing
+else. Layer (b) never writes a terminal record; layer (a) never reads a ~Run~.
+
+** What wire-compatible means concretely
+
+Wire-compatible means four checks, each with a test:
+
+1. Every method in ~schema/released.openrpc.json~ keeps its name, its parameter
+   names, and every result field. The existing ~tests/compat.rs~ passes
+   unchanged.
+2. New capability arrives only as new methods, plus optional new parameters
+   (the ~--force~ flag on ~terminal.kill~ and ~terminal.rm~) and optional new
+   result fields (orchestration counters in ~server.status~).
+3. ~hello~ may list one new feature string; the generation number does not
+   change and no existing feature string changes meaning.
+4. The events stream keeps every released event kind and field. Orchestration
+   facts travel as documents, which the released filter vocabulary already
+   supports.
+
+** The Run state machine
+
+A ~Run~ is the persisted record of one dispatch attempt. It replaces both the
+per-dispatch ledger directories (~src/runs/store.ts~ in ~orch~, guarded by a
+~.lock~ file named by ~RUN_LEDGER_LOCK_SUFFIX~) and the in-memory attempt
+tracking of ~src/attempts.ts~. One record, one writer, one life.
+
+*** The forward chain and the allowed transition table
+
+The chain has seven states. Every edge below is the complete set of legal
+edges; anything else is rejected and leaves the record unchanged.
+
+| From                 | To           | Event           | Condition observed before the edge                                                                       |
+|----------------------+--------------+-----------------+----------------------------------------------------------------------------------------------------------|
+| (no record)          | ~Admitted~   | ~delegate~      | spec valid: task identified, role stated, lifecycle policy stated                                        |
+| ~Admitted~           | ~Provisioned~| ~provision~     | ~workspace.create~ succeeded, a terminal for the run is live with a pid, ~lease.acquire~ succeeded        |
+| ~Provisioned~        | ~Executing~  | ~execute~       | the run's terminal is live and its program start was observed by the daemon                               |
+| ~Executing~          | ~Settled~    | ~settle~        | exit fact observed (state finished with exit code or signal) or a sticky run has a recorded report        |
+| ~Settled~            | ~Verified~   | ~verify~        | task evidence recorded and its commit equals the workspace branch head                                    |
+| ~Verified~           | ~Reaped~     | ~reap~          | workspace closeout completed and the write lease was verified released or absent                          |
+| ~Reaped~             | ~Terminated~ | ~terminate~     | report disposition is preserved or absent-confirmed for this attempt, and no live terminal is bound       |
+| any non-terminal     | ~Blocked~    | ~park~          | a named precondition is unmet and is expected to become true without a person                            |
+| any non-terminal     | ~NeedsHuman~ | ~park~          | a human decision is required: unknown exit fact, recovery barrier, reap-gate failure                      |
+| ~Blocked~            | parked-from  | ~resume~        | the named precondition is observed satisfied                                                              |
+| ~NeedsHuman~         | parked-from  | ~decide~        | accept or retry recorded with a non-empty reason                                                          |
+| ~NeedsHuman~         | ~Terminated~ | ~decide~        | abort recorded with a non-empty reason; the only permitted skip, recorded as such                        |
+
+The provision edge is ordered, because a lease binds a live terminal: create
+the workspace, start the terminal, then acquire the lease against it. The
+precondition named by the master contract — workspace creation and lease
+acquisition both succeeded — is therefore checked after the terminal exists,
+and an acquisition failure parks the run with the terminal left running and its
+exit fact still observed by the daemon.
+
+~Provisioned~ exists so that "the environment is ready" and "the program is
+working" are separate observations. The program-start observation is the
+terminal record gaining a pid and either a status report or its first output;
+the daemon already tracks both (~status~, ~last_output~, ~output_seq~).
+
+*** Persisted fields of a Run
+
+~run_id~, ~attempt~, ~state~, ~parked_from~, ~park_reason~ (kind, detail, and
+the release condition), ~lifecycle_policy~, ~panel~, ~role~, ~task~ (change and leaf org
+id), ~machine~, ~terminal~, ~workspace_id~, ~lease_id~, ~evidence~ (recorded,
+commit, time), ~report~ (status, location, reason reference, confirmation
+basis, attempt), ~last_exit~ (code, signal, reason, observed time), ~outcome~,
+~created_ms~, ~updated_ms~, and a bounded transition history (the last 32
+edges) so an operator can read how a record arrived where it is. The record has
+no lease token and no terminal facts the terminal record already holds.
+
+*** Invariants and the tests that prove them
+
+| #   | Invariant                                                                                          | Proving test                                     |
+|-----+----------------------------------------------------------------------------------------------------+--------------------------------------------------|
+| I1  | At most one active write lease exists per workspace                                               | ~leases::tests::two_writers_one_wins~            |
+| I2  | No run parks for an unknown exit and any automatic reclaim stops with it                          | ~run::tests::holder_lost_parks_and_blocks_reclaim~|
+| I3  | The chain never moves backward, except from a parking state to its parked-from state              | ~run::tests::chain_is_monotone~                  |
+| I4  | A skip edge is rejected and the record is not written                                             | ~run::tests::a_skip_is_rejected~                 |
+| I5  | A live terminal is bound to at most one non-terminal run                                          | ~run::tests::one_terminal_one_run~               |
+| I6  | No run reaches ~Reaped~ with an unverified lease release                                          | ~run::tests::reaped_requires_lease_release~      |
+| I7  | Blocked leases are never pruned automatically                                                     | ~leases::tests::prune_leaves_blocked~            |
+| I8  | Expiry alone never makes a lease reclaimable                                                      | ~leases::tests::expired_but_live_stays_active~   |
+| I9  | The recovery barrier blocks acquire, release, prune, preflight, and closeout                      | ~leases::tests::barrier_blocks_every_change~     |
+| I10 | A lease deletion is audited as attempt, then delete, then result under one operation id           | ~leases::tests::audit_order_holds~               |
+| I11 | Workspace and lease records serialize with no run field                                           | ~types::tests::no_run_field_outside_runs~        |
+| I12 | Workspace operations run with no run record present                                               | ~workspace::tests::preflight_and_remove_without_runs~ |
+| I13 | The ~Terminal~ schema gains no field                                                              | ~api::tests::terminal_schema_unchanged~          |
+| I14 | A persisted transition survives a daemon restart                                                  | ~persistence::tests::restart_reloads_state~      |
+| I15 | Admission writes no run, workspace, or lease record                                               | ~admission::tests::scheduler_writes_nothing~     |
+| I23 | A lost or duplicated wakeup changes no outcome                                                    | ~admission::tests::wakeup_loss_and_duplication~  |
+| I24 | Startup begins with one full reconcile before admission resumes                                       | ~admission::tests::startup_reconciles_first~     |
+| I16 | An acquisition result carries no token                                                            | ~leases::tests::acquire_hides_token~             |
+| I17 | The released method inventory keeps working                                                       | ~tests/compat.rs~ (existing, unchanged)          |
+| I18 | Terminal event shapes are unchanged                                                               | ~events::tests::orchestration_adds_no_event_kind~|
+| I19 | A reused path yields a new workspace identity                                                     | ~workspace::tests::path_reuse_new_identity~      |
+| I20 | Removal refuses unless preflight passed in the same operation                                     | ~workspace::tests::remove_requires_preflight~    |
+| I21 | The exit fact comes only from a terminal record or a recorded decision                            | ~run::tests::driver_success_is_not_exit_proof~   |
+| I22 | A sticky run is never auto-reclaimed                                                              | ~run::tests::sticky_is_never_reclaimed~          |
+| I25 | A run is reaped without waiting for its round's siblings                                         | ~run::tests::reap_does_not_wait_for_the_round~   |
+| I26 | A zero exit code with failing acceptance is not a verified run                                    | ~report::tests::exit_zero_is_not_acceptance~     |
+| I27 | A run with panel none has no viewer and keeps the headless size                                  | ~run::tests::panel_none_has_no_viewer~           |
+
+*** Fail-closed parking
+
+An unknown exit fact has exactly three causes in this daemon, and all three are
+observable without guessing: ~Terminal.reason~ is ~holder_lost~ or
+~stopped_by_restart~ with no exit code and no signal (written by
+~Core::record_finish~ from a dead holder or from ~attach_all~), the terminal
+record is absent because the daemon has nothing to adopt, or the terminal lives
+on a machine whose line is down so the mirror cannot be refreshed. In those
+cases the run parks in ~NeedsHuman~, keeps its lease, and stops contributing to
+reclaim. The daemon never synthesizes an exit code.
+
+*** Durability ordering
+
+~RegistryWriter~ already gives ordered, lock-free writes. The orchestration
+layer uses the same pattern with its own writer instances, one per file. These
+transitions must be durable before the named consequence:
+
+| Transition                    | Durable before                                                  |
+|-------------------------------+-----------------------------------------------------------------|
+| ~Admitted~                    | any workspace creation for the run                              |
+| ~Provisioned~                 | the lease may be considered held; ~Executing~ work may start     |
+| ~Executing~ to ~Settled~      | the reclaim gate may be evaluated as passing                    |
+| ~Settled~ to ~Verified~       | evidence may be read as recorded for this attempt               |
+| ~Reaped~                      | the workspace may be reported removed and the lease as released |
+| ~Terminated~                  | the record may be reported final and its terminal reclaimed     |
+| any parking edge              | automatic reclaim and automatic lease release may be suppressed |
+
+The lease deletion sequence is stricter than a single write, because a partially
+applied deletion is the one state a person must inspect: audit attempt appended
+and flushed, record removed, directory flushed, result appended and flushed,
+and only then the run's ~Reaped~ written.
+
+** Lifecycle policy and the reclaim gate
+
+Policy is set at admission and immutable, because a policy that can change
+after a terminal started would make reclamation depend on who asked last. The
+gate is the five-conjunct verdict ported from ~safeToReclaim~ in
+~src/lifecycle.ts~, keeping its blocker names as the observable output: the
+acceptance commands passed, the exit fact is confirmed by the holder's terminal
+record, the branch is merged or carries no change, the write lease instance is
+verified released or absent, and the report is preserved.
+
+Success and the report are two separate sources. Success needs both the exit
+fact and the acceptance commands: an exit code of zero is a statement about one
+program, and a passing acceptance run is a statement about the workspace, and
+neither substitutes for the other. Nothing in the gate reads prose; a worker's
+claim changes no verdict. The report body is a different artefact: it is the
+worker's trailing output, captured with ~terminal.read~ when the run settles and
+stored on the ~Run~ record. The worker reports by finishing, which is why the
+specification asks for evidence and leftovers in the last output segment and for
+mid-flight questions to be asked at the time rather than deferred. This is the
+same shape as reading an agent's last message rather than requiring a status
+command.
+
+A partial match parks. Forcing a reclaim on a partial match is the failure mode
+this design refuses: it would delete a workspace whose writer may still run.
+
+Reaping is per run. The moment one run's gate holds, it is reaped and its slot
+and worktree are released, whether or not the siblings admitted in the same
+round are still executing. A batch is an admission unit only. The reason is
+concrete: waiting for a round keeps a finished worktree holding a write lease
+and disk for as long as the slowest member runs, and every extra minute widens
+the window in which the other branches drift from a base that could already have
+advanced. Merging early also means later branches merge onto a newer base, which
+tends to produce fewer conflicts than the reverse order.
+
+Merge serialization is per repository, because a merge touches the shared main
+checkout and its branch. Different repositories share nothing, so their merges
+run in parallel.
+
+** One-way dependency between lifecycle and workspace
+
+The dependency is one-way by construction: ~Run~ carries ~workspace_id~ and
+~lease_id~, and neither workspace nor lease records carry a run reference. The
+reason is failure containment. A lease must be decidable, auditable, and
+releasable when no run record exists, because the run may have been lost with a
+crashed client, while the workspace and the writer it holds are still real.
+Anything that only makes sense inside a dispatch is a design defect and is
+rejected in review: workspace preflight, merge, remove, and lease list,
+heartbeat, and release all work from the state directory and terminal facts
+alone.
+
+Failure mechanics are shared; decision inputs are not. Shared: the audit log,
+the recovery barrier, and the persistence ordering. Separate: workspace and
+lease decisions read lease records, workspace records, and the barrier;
+lifecycle decisions read ~Terminal~ records. The only entity both touch is the
+live terminal a lease is bound to.
+
+** Workspace management
+
+*** Repository registration, the root, and identity
+
+A repository registers by its resolved git common directory, which is what the
+worktrees share. Records go in the daemon's state directory, never inside a
+checkout and never inside ~.git~, so a checkout's ~info/exclude~ stays
+untouched. The single root is
+~/Volumes/LEGION_PSSD/Developer/worktrees/<repo>/<repo>/<name>~; the doubled
+repository level matches the layout already in use on this machine, confirmed
+by the tree at ~/Volumes/LEGION_PSSD/Developer/worktrees/torcho-core/torcho-core/mussel~.
+
+Identity is ~workspace_id~ plus ~generation~, not the path, because a path is
+reused the moment a workspace is removed, and a path-keyed store cannot tell a
+new checkout from an old one. Records also keep the resolved common directory
+so a checkout swapped underneath a record is reported as an identity mismatch
+instead of being merged or deleted by mistake.
+
+*** Preflight and removal
+
+Preflight evaluates six items in a fixed order and stops mutating nothing:
+uncommitted changes, unmerged commits against the target, ~.git/*.lock~ files,
+external processes inside the worktree, an active or unverifiable write lease,
+and the recovery barrier. An item that cannot be evaluated blocks. Removal
+requires a preflight that passed in the same operation, so there is no preview
+path and no force path around the lease or the barrier.
+
+The base ~orch~ behavior that this closes: ~LocalWorkspace.preflightResolved~ in
+~src/workspace/local.ts~ checks dirty, merge, lock, and occupancy, and the lease
+scan exists only in ~WorkspaceCloseout.buildChecks~ in
+~src/workspace/closeout.ts~. A bare removal therefore reports a plan without the
+lease item.
+
+*** Serialized merge
+
+Merging is a per-repository critical section. Before merging, the main
+checkout's branch is read and must equal the merge target; a mismatch refuses
+rather than merging into whatever branch happens to be checked out elsewhere.
+Conflicts are reported and left to a person.
+
+** Single-writer leases
+
+*** One decision point
+
+All lease decisions run under one mutex-guarded function inside the daemon, so
+two writers cannot interleave an acquire and a prune. The decision function is
+pure: it takes the lease table and the bound terminal's facts and returns a
+verdict and the records to write. IO stays outside it, which is the same
+separation the repository already applies to deciding code, and it lets the
+whole classification and gate table be tested without a daemon.
+
+*** Token delivery and binding
+
+A lease binds a live terminal: acquisition resolves the address through
+~Registry::resolve~ and refuses anything that is not live on this core. The
+token is 256 bits of randomness, delivered only through the spawn environment
+of the run's terminal, and the record stores only its digest, which is why the
+record can be read, listed, and audited without exposing a capability. A caller
+that presents a superseded generation is refused rather than revived.
+
+There is no fallback to the daemon's own pid. In ~orch~ the capability goes to
+the process that will write, and the CLI that requests it exits immediately; in
+this daemon the equivalent is the terminal's own process, and the daemon is
+never its own writer.
+
+Labels written with ~terminal.label~ may say which run owns a terminal, but a
+label is caller-writable data, so it is display only.
+
+*** Classification buckets
+
+Active: the bound terminal is live with the recorded pid. Stale: the terminal
+record proves exit, meaning state finished with an exit code or a signal.
+Blocked: everything else, including ~holder_lost~, ~stopped_by_restart~,
+~spawn_pending~, a terminal missing from the registry, an unreadable record,
+and a set barrier. Expiry is a hint for a person; it is not evidence, so an
+expired lease with a live owner stays active and an expired lease with an
+unknown exit stays blocked and uncollected.
+
+*** Deletion ordering, audit, and the recovery barrier
+
+The ordering in the spec exists because the only unrecoverable case is "the
+record is gone and nobody knows whether the delete ran". Appending the attempt
+first makes that case readable, and the barrier stops every later change from
+building on an unknown state. The barrier is a file beside the records, cleared
+only by a person with a reason, and its clearing is itself audited.
+
+*** Human release
+
+A person may release a lease whose owner is alive, because a stuck workspace
+must be recoverable. The record then says discretionary with a reason and names
+no death that was not observed.
+
+** Admission and scheduling
+
+Readiness comes from the OpenSpec CLI's own report of a change's leaves, so the
+daemon never parses Org text and never disagrees with the tool that validates
+the file. Write-domain arbitration reuses the rule ~orch~ already proves:
+disjointness must be provable, an unusable scope conflicts with everything, and
+a worktree group shares a checkout but not a round.
+
+The scheduler is a reconcile loop, and events only wake it. The event stream
+does not support any other reading: the module comment in ~events.rs~ states
+that a subscriber that falls behind receives a ~missed~ notification plus a
+fresh snapshot instead of a backlog, and ~Events::snapshot~ returns
+~{seq, terminals}~, a projection of current state rather than a replayable log.
+~Core.changed~ says the same thing from the other side: "Woken on every
+lifecycle change; waiters re-check what they need." A wakeup is therefore a
+prompt to re-check, not a unit of account. Folding events into state one by
+one would make a single lost or duplicated delivery a permanent drift, and
+the failure mode is worse than drift: "unlock the successor when the ~Settled~
+event arrives" stalls forever when that event is lost, even though the
+snapshot already shows ~Settled~.
+
+The scheduler is a sliding window because the alternative — a fixed batch — was
+the reason ~orch~ polled: a batch boundary cannot react to the first worker
+finishing. A finish already notifies ~Core.changed~, and orchestration document
+events notify the document subscribers, so a freed slot is refilled on the
+notification. ~Notify::notify_waiters~ drops a notification nobody is waiting
+for, so a bounded periodic pass remains as a safety net; it is not the normal
+path.
+
+On every wakeup — notification, document event, safety-net pass, or daemon
+startup — the scheduler recomputes three sets from persisted state and terminal
+records under the state lock: the ready set, the set awaiting reclaim, and the
+set awaiting a person. It acts only on the difference between the recomputed
+sets and the last actions it took. The first thing the daemon does after
+startup is one full reconcile, which has the same purpose as ~orch~'s startup
+scan of its ledger, without scanning any external ledger.
+
+Events have a positive list of jobs and no others. They may release admission
+(the moment a run reaches a terminal or parked state the ready set is
+recomputed, replacing the batch barrier and its polling), trigger reclaim
+(a finished terminal causes the reclaim gate to be recomputed), signal a stall
+(no state change or no output for a long interval marks the run awaiting a
+person; that is an observable signal, not a verdict), keep several ends
+consistent (the board document is published on the same stream ~Herdr.app~,
+mobile, and scripts subscribe to, visible today with ~hc events --doc
+'torcho.*'~), and carry waiting itself (~terminal.wait~ is already
+event-driven; ~run.wait~ adds no polling).
+
+Events never authorize anything. They carry no identity and any subscriber can
+receive one, so none of these may be decided by an event: taking or releasing
+a write lease, the audit ordering and barrier, a fail-closed parking verdict,
+or a concurrency slot count. All of those are decided under the state lock from
+persisted state and terminal records.
+
+
+Admission and scheduling never write. They read run, workspace, lease, graph,
+and resource facts and call the RPC that owns the write. This keeps the ledger
+authoritative in one place: a scheduler bug can select a poor next task, but it
+cannot corrupt a record.
+
+** Persistence layout
+
+Under the session state directory from ~Paths::from_env~:
+
+- ~orchestration/runs.json~ — ~Run~ records, written on every transition.
+- ~orchestration/workspaces.json~ — repository and workspace records, written
+  on registration and on metadata change.
+- ~orchestration/leases.json~ — lease records, written on acquire, heartbeat,
+  and classification change.
+- ~orchestration/lease-audit.jsonl~ — append-only deletion audit.
+- ~orchestration/.recovery-barrier.json~ — present only while a person must
+  inspect the audit.
+
+Four files rather than one because their write rates differ by orders of
+magnitude: heartbeats must not rewrite the run table, and the audit log must be
+append-only to be ordered. Each file gets its own ~RegistryWriter~ instance, so
+the same proven ordering applies and no disk IO happens under the state lock.
+The divider into the runtime's own files is deliberate: ~terminals.json~ keeps
+its schema, and an upstream change to it never touches orchestration state.
+
+** Reports and success
+
+A report has exactly one source: the worker terminal's trailing output, read
+with ~terminal.read~ at settle time and stored with the ~Run~ record. The
+alternative, a reporting command the worker must remember to call, fails
+silently when the worker is interrupted or exits early, and it duplicates what
+the terminal already holds. The cost is a discipline on the worker side, stated
+in the specification: evidence and leftovers belong in the last segment, and a
+mid-flight decision is asked when it arises, because a question deferred to the
+end of an interrupted run is never asked.
+
+Acceptance is separate from the report. The change declares acceptance commands,
+they run in the workspace, and their exit codes are recorded on the attempt
+alongside the holder's exit fact. Verification requires both. Neither an exit
+code of zero nor a convincing final paragraph can substitute for a failing
+command, and a passing command cannot substitute for a confirmed exit.
+
+** Panel policy
+
+A run carries ~panel~ with three values, default ~none~. The distinction already
+exists in the daemon: a terminal and its viewers are separate objects, and only
+~terminal.attach~ creates a ~Viewer~ and starts pushing frames to it
+(~crates/herdr-core/src/viewers.rs~). Without a viewer the daemon still builds
+the screen, parses output and the ~OSC 7501~ status, and answers ~terminal.list~,
+~terminal.read~, ~terminal.wait~, and ~terminal.get~. The headless size in
+~crates/herdr-core/src/config.rs~ (default 200 by 120) exists for exactly this
+case.
+
+| Value      | Behaviour                                                                                          |
+|------------+----------------------------------------------------------------------------------------------------|
+| ~none~     | no viewer is attached; the terminal holds the headless size and stays fully observable          |
+| ~observe~  | a read-only viewer receives frames; input and size negotiation are not taken over                |
+| ~lead~     | a full viewer leads: it negotiates size and takes input                                            |
+
+What ~none~ saves is specific: relay frame encoding and transfer to a viewer,
+per-viewer resizes and relayouts driven by those resizes, and on the GUI side the
+layout and drawing of a pane per worker terminal, which is the dominant cost when
+several workers run at once. What ~none~ does not save is equally specific: PTY
+reads, ANSI parsing, the screen, scrollback history, and status tracking, because
+reading, waiting, and evidence capture all depend on them. A panel-less run is not
+a free run.
+
+The panel may also be absent for a stability reason rather than cost. A TUI
+program that receives a new size on every pane resize redoes its layout each time
+and can change behaviour; at the fixed headless size its initial size is stable and
+reproducible across runs. A panel can be attached later, through the same attach
+path ~hc attach~ uses, without disturbing the program that is already running,
+and can be detached again. Panel is therefore a property of how a person watches
+a run, not of the run itself, which is why it is not part of the lease or the gate.
+
+** The document channel for orchestration state
+
+The document channel is the only place orchestration state becomes observable,
+because it is the one mechanism the released clients already understand and
+because its filter selects by name with prefixes. Documents: ~torcho.board~ for
+the run board, ~torcho.run.<short>~ per run with a 12-hex short id,
+~torcho.lease~ for lease classification, ~torcho.graph~ for the readiness and
+conflict report. Names obey the existing document name rules (at most 32
+characters of ~a-z~, ~0-9~, ~-~, ~_~, ~.~), which is why the short id exists.
+
+Writes happen on phase, parking, and classification changes only, never on
+terminal output, because ~doc.set~ persists the whole document table atomically
+under the state lock and a per-output write would be a self-inflicted hot path.
+
+The terminal event channel is not extended. ~Core::emit~ is keyed by a terminal
+id, and an ~Admitted~ run has no terminal yet, so the shape does not fit; this
+is also why the orchestration events do not become terminal events.
+
+** The boundary to Herdr.app and mobile
+
+~Herdr.app~, mobile clients, and ~hc~ keep the terminal surface they have. What
+they gain is additive: new methods they may ignore, optional fields they may
+ignore, and documents they may subscribe to. ~torcho.board~ and
+~torcho.run.<short>~ are the panels; a client renders them where it likes.
+
+The rule from ~AGENTS.md~ that governs this boundary is quoted here:
+
+#+BEGIN_SRC text
+Core is a runtime, not a multiplexer. If a feature only makes sense with a
+layout or a workspace to return to, it does not belong here.
+#+END_SRC
+
+The design honours it in three ways. It stores no layout, tab, pane, or return
+path; panel position is the client's business. It adds no state that exists
+only to restore a view. And it adds no feature whose purpose is switching
+between things: a workspace here is a checkout a supervised process runs in,
+with a lease on who may write it, which is a process-supervision concern the
+runtime already owns through terminals and holders, not a layout concern.
+
+** Why the orchestration layer is still a runtime concern
+
+Three of its concerns are already the runtime's: owning programs (terminals and
+holders), owning the exit fact (the holder's exit frame and
+~Core::record_finish~), and deciding when work may proceed on this machine
+(concurrency and resources). The fourth, the workspace, is a git checkout bound
+to a writer, which is the same kind of object as a terminal: something the
+daemon starts, observes, and cleans up. What the layer deliberately does not
+own is anything about how a person arranges or returns to views; that stays with
+~Herdr.app~ and mobile as documents.
+
+** The five child changes
+
+| Child change                        | Responsibility                                                                                          | Depends on                              | Acceptance gate                                                                                     |
+|-------------------------------------+---------------------------------------------------------------------------------------------------------+-----------------------------------------+------------------------------------------------------------------------------------------------------|
+| ~torcho-workspace-and-leases~       | Base change rows 1 to 4, workspace records and RPCs, lease records, decisions, audit log, barrier        | none beyond the base                    | I1, I7, I8, I9, I10, I11, I12, I16, I19, I20 pass; ~workspace.*~ and ~lease.*~ methods registered     |
+| ~torcho-run-lifecycle-state-machine~| ~Run~ record, transition table, parking, fail-closed exit handling, policy, reclaim gate                 | ~torcho-workspace-and-leases~            | I2, I3, I4, I5, I6, I14, I21, I22, I25, I26 pass; every transition row has a test                              |
+| ~torcho-openspec-dag-and-admission~ | Task-graph readiness, write-domain arbitration, resource sampling, sliding-window scheduler               | ~torcho-run-lifecycle-state-machine~     | I15, I23, I24 pass; ~graph.list~ and ~torcho graph~ return the full report; refill-on-notification is tested  |
+| ~torcho-roles-isolation-and-reports~| Role contracts, per-run isolation, report disposition                                                    | ~torcho-run-lifecycle-state-machine~     | role refusals, isolation, report capture from trailing output, both success facts, and all three ~report_not_disposed~ cases pass                             |
+| ~torcho-rpc-cli-and-host-bridge~    | Method registration, parameter and result types, ~torcho~ binary, ~hc kill~ and ~hc rm~ guard, documents, ~SKILL.md~ | ~torcho-workspace-and-leases~, ~torcho-run-lifecycle-state-machine~ | I13, I17, I18, I27 pass; every method of the inventory is callable; ~torcho~ command tests pass; the kill and rm guard tests pass |
+
+A child change may be archived only when its acceptance gate passes against the
+invariants in this document, with the test names above present and green. A
+child change that changes an invariant must change this document first.
+
+** Out of scope
+
+Rewriting ~Herdr.app~'s UI. Any behavior change for plain ~hc~ users beyond the
+documented ~hc kill~ and ~hc rm~ guard. Migrating existing ~orch~ data. Adding
+configuration keys. Changing the holder protocol, the ~Terminal~ struct, the
+event shapes, or existing wire fields.
+
+The TypeScript ~orch~ is frozen: no new changes are developed against it,
+existing complete changes stay merged, and it keeps working for repositories
+already using it. There is no dual-write and no import.
+
+* Base changes
+
+Every row below is a modification of upstream code and is recorded so an
+upstream rebase can replay it. Sizes are the maximum expected; each is a
+mechanical edit that does not depend on surrounding code beyond the named
+anchor.
+
+| # | File                                             | Change                                                                                    | Size        | Reason                                                                    | Replay method                                                              |
+|---+--------------------------------------------------+-------------------------------------------------------------------------------------------+-------------+---------------------------------------------------------------------------+----------------------------------------------------------------------------|
+| 1 | ~crates/herdr-core/src/lib.rs~                     | ~pub mod orchestration;~                                                                      | 1 line      | expose the module tree                                                    | insert after ~pub mod notes;~                                              |
+| 2 | ~crates/herdr-core/src/runtime.rs~                 | one field on ~State~ holding the orchestration tables; load in ~Core::start~; save hook       | ~10 lines    | the daemon owns the state, so it loads and saves it                       | add the field to ~State~, load beside ~machines~ in ~Core::start~          |
+| 3 | ~crates/herdr-core/src/runtime/persistence.rs~     | ~RegistryWriter~ and ~RegistryWriter::start~ become ~pub(crate)~                               | 2 lines     | reuse the ordered write pattern for orchestration files                   | visibility change only                                                     |
+| 4 | ~crates/herdr-core/src/api.rs~                     | ~mod orchestration;~ and one registration line per new method                              | ~22 lines    | the method table is the single source of the API and the CLI               | append the block after the last ~machine.*~ entry                          |
+| 5 | ~crates/herdr-core/src/api/types.rs~               | optional ~force~ on the kill and rm parameter type                                         | 2 lines     | the documented kill and rm guard needs an explicit override                | add the field with ~#[arg(long)]~ beside the terminal field                 |
+| 6 | ~crates/herdr-core/src/api.rs~ (~terminal_kill~, ~terminal_rm~) | refuse a run-bound terminal unless forced                                                  | ~10 lines   | bypassing lifecycle would leave an unknown exit fact                      | look up the binding in the orchestration table, then the existing path      |
+| 7 | ~crates/herdr-core/src/cli.rs~                     | ~Orch(OrchCmd)~ variant and ~mod orch;~                                                       | 3 lines     | the ~hc~ command surface gains no other command                            | add the variant at the end of ~Cmd~                                        |
+| 8 | ~crates/herdr-core/src/cli/orch.rs~                | new: the ~torcho~-style verbs under ~hc orch~                                                 | new file    | keep orchestration CLI code out of the shared CLI modules                 | new file, no anchor                                                        |
+| 9 | ~crates/herdr-core/src/bin/torcho.rs~              | new: the ~torcho~ entry point, delegating to the same CLI code                               | new file    | a second binary without duplicating the client                            | new file, no anchor                                                        |
+| 10 | ~crates/herdr-core/Cargo.toml~                     | a ~[[bin]]~ entry for ~torcho~                                                                 | 3 lines     | ship the second binary                                                    | add the table beside the existing ~[[bin]]~                                |
+| 11 | ~crates/herdr-core/src/SKILL.md~                   | a section on delegation, documents, and the kill guard                                     | ~20 lines    | the repository requires the manual to track agent-facing behavior          | append a section; no anchor in the middle                                  |
+| 12 | ~schema/hc.openrpc.json~                           | regenerated                                                                               | generated   | the published schema follows the method table                             | ~HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0~                     |
+
+Everything else is new code under ~crates/herdr-core/src/orchestration/~ and
+touches no upstream line.
+
+Explicitly not changed, and to be rejected in review if a patch tries:
+
+- ~crates/herdr-core/src/holder_proto.rs~ and ~crates/herdr-core/src/holder.rs~:
+  the holder protocol stays as it is.
+- ~crates/herdr-core/src/terminals.rs~: the ~Terminal~ struct gains nothing, so
+  no run, role, or policy field enters the file that upstream changes most.
+- ~crates/herdr-core/src/events.rs~: event kinds and shapes stay as they are;
+  orchestration state travels as documents.
+- ~crates/herdr-core/src/wire.rs~ and the parameters and results of existing
+  methods: no existing field changes meaning.
+- New dependencies: the orchestration layer uses what the crate already has.
+- Configuration keys: the resource floor and per-worker reserve are constants.
+
+* Conflicts found in the base
+
+Three places where the code, or the brief, does not match what one might
+assume, stated here rather than written around.
+
+** The size figure for orch
+
+The task brief describes ~orch~ as roughly 46k lines. At ~979acf3~ the modules
+this change replaces measure 32,454 lines (23,034 under ~src/workspace~ and
+~src/runs~, 9,420 in ~src/lifecycle.ts~, ~src/arbitration.ts~,
+~src/attempts.ts~, ~src/resource-guard.ts~, ~src/batch.ts~, ~src/dispatch.ts~),
+and all of ~src/~ measures 125,510 lines with tests under ~test/~ adding
+110,291 more. The 46k figure is not reproducible at that commit; the proposal
+uses the measured numbers.
+
+** Removal without a lease check
+
+~orch~'s removal path does not consult leases. ~LocalWorkspace.preflightResolved~
+checks dirty, merge, lock, and occupancy, and the lease scan is added only by
+~WorkspaceCloseout.buildChecks~, which the closeout entry point uses. The
+capability specification therefore makes the lease item a first-class preflight
+item, and removal requires a preflight that passed in the same operation.
+
+** Two parallel state machines in orch**
+
+~orch~ keeps ~RunState~ (~starting~, ~running~, ~needs-human~, ~completed~,
+~failed~, ~aborted~, ~reaped~) and a separate phase chain (~RUN_PHASES~ with
+eight entries including ~ready~), with a legacy derivation
+~derivePhaseFromLegacyState~ for records written before phases existed. This
+design keeps one chain of seven states, folds ~ready~ into the observed program
+start that begins ~Executing~, and writes no derivation code, because there is
+no legacy data to read.
+
+** Lease records carrying dispatch context**
+
+~orch~ lease records carry ~change~ and ~task~ (see ~LeaseRecordV2~ in
+~src/workspace/leases.ts~) and are stored per worktree with a ~.lock~ directory
+and a ~holder.json~. That is dispatch context inside the lease store, and a
+file-based mutex. This design removes both: a lease carries its workspace and
+terminal binding only, and the mutex is in process.
+
+** Notifications can be lost**
+
+~Core.changed~ is a ~Notify~ used with ~notify_waiters~, which drops a wakeup
+nobody is waiting for. A scheduler built only on it would occasionally sleep
+through work, so the spec states a bounded periodic pass as a safety net. The
+event stream has the same property for plain subscribers that fall behind, which
+the existing ~missed~ notification already handles.
+
+** Documents are unauthenticated and whole-table writes**
+
+~doc.set~ has no ownership or authorization: any caller can write any name, and
+the whole document table is serialized and atomically written under the state
+lock on each set, capped at 1 MiB per document. The design therefore keeps
+orchestration documents small, writes them on change rather than on output, and
+corrects a foreign write by re-reading the version. A caller that overwrites
+~torcho.board~ can briefly mislead a reader; it cannot corrupt orchestration
+state, which lives in the orchestration files.
+
+* Risks / Trade-offs
+
+- Leases and runs share the daemon's state lock with terminal operations. A
+  slow git scan in preflight outside the lock is fine; a git scan inside it
+  would stall terminals. Preflight therefore collects facts outside the lock and
+  decides under it.
+- Fsync per transition costs milliseconds. The reclaim path and lease deletion
+  pay it; heartbeats do not, and the audit log is appended in batches of one
+  operation rather than per record.
+- The token in the spawn environment is visible to the program it is given to,
+  by design, and to anyone who can read that program's environment through the
+  platform. A viewer of the terminal's screen cannot see it, which is the
+  property that mattered for the input-stream alternative.
+- The document board is a projection, not the source of truth. A client that
+  reads it while the daemon is down sees a stale board; ~torcho ls~ always reads
+  the state file.
+- An identity mismatch on a recorded path blocks removal until a person acts.
+  That is deliberate, and it is the one place where a stale record needs
+  attention rather than cleanup.
+- The base change to ~hc kill~ and ~hc rm~ is the only behavior change, and it
+  is a refusal that names a command. A user who scripts ~hc kill~ over all
+  terminals will see it when a run is active.
+
+* Migration Plan
+
+Rollout. The orchestration layer ships behind additive methods and documents.
+~orch~ keeps working unchanged for repositories that use it; the daemon reads
+no ~orch~ state. Adoption is per project: a project switches dispatch to
+~torcho delegate~ when its change is authored against this contract.
+
+Rollback. Stop using the ~torcho~ commands. The daemon's terminal surface is
+unchanged, so ~hc~ and ~Herdr.app~ keep working. Orchestration state files can
+be deleted while no run is active; every lease must be released or
+discretionarily released first. The ~hc kill~ and ~hc rm~ guard is part of the
+base change, so reverting it means reverting base row 6 alone.
+
+Archive. Child changes are archived one at a time as their gates pass, in the
+dependency order of the table. The master change is archived only when all five
+are archived, and its archive moves the six capabilities into
+~openspec/specs/orchestration/~.
+
+* Open Questions
+
+- Whether a sticky run's ~Settled~ should record a turn count rather than a
+  report disposition. The current decision uses the recorded report, which is
+  the only durable signal a sticky worker produces.
+- Whether the board document should include finished runs at all, given the 1
+  MiB cap and the write cost. The current decision lists active and parked runs
+  only, and history is read from ~torcho ls --all~.
+- Whether ~torcho doctor~ should grow a repair action beyond clearing the
+  barrier. Not in this contract.
+- Whether the lease token should be rotated on heartbeat. The current decision
+  keeps one token per acquisition, matching ~orch~'s per-acquire capability.
+
+* Parallelizable work and file ownership
+
+The child changes execute serially, in the order of the table, because each one
+extends the method table that the previous one established. Inside a child
+change, leaves may run in parallel only when their ~:FILES:~ scopes are
+disjoint, which the tool enforces; the orchestration module is split so that is
+possible: ~run.rs~, ~workspace.rs~, ~leases.rs~, ~admission.rs~, ~roles.rs~,
+~report.rs~, ~graph.rs~, ~docs.rs~, ~types.rs~, and ~mod.rs~.
+
+Exclusive ownership across the whole program, so two children never write the
+same file:
+
+| Owner                                 | Files                                                                            |
+|---------------------------------------+----------------------------------------------------------------------------------|
+| ~torcho-workspace-and-leases~          | base rows 1 to 3, ~orchestration/workspace.rs~, ~orchestration/leases.rs~, ~orchestration/mod.rs~, ~orchestration/types.rs~ |
+| ~torcho-run-lifecycle-state-machine~   | ~orchestration/run.rs~, ~orchestration/docs.rs~                                    |
+| ~torcho-openspec-dag-and-admission~    | ~orchestration/admission.rs~, ~orchestration/graph.rs~                             |
+| ~torcho-roles-isolation-and-reports~   | ~orchestration/roles.rs~, ~orchestration/report.rs~                                |
+| ~torcho-rpc-cli-and-host-bridge~       | base rows 4 to 12, ~crates/herdr-core/src/cli/orch.rs~, ~crates/herdr-core/src/bin/torcho.rs~ |
+
+Verification evidence per child change: its gate's named tests, a run of the
+whole suite (~just check~), the compatibility test unchanged, and
+~git diff --stat~ against the previous child change showing no file outside its
+ownership. Document writes are verified through ~events.subscribe~ with the
+~torcho.*~ document filter rather than by reading the state files directly.
