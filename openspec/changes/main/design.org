@@ -839,19 +839,25 @@ The child changes execute serially, in the order of the table, because each one
 extends the method table that the previous one established. Inside a child
 change, leaves may run in parallel only when their ~:FILES:~ scopes are
 disjoint, which the tool enforces; the orchestration module is split so that is
-possible: ~run.rs~, ~workspace.rs~, ~leases.rs~, ~admission.rs~, ~roles.rs~,
-~report.rs~, ~graph.rs~, ~docs.rs~, ~types.rs~, and ~mod.rs~.
+possible: ~run.rs~, ~workspace.rs~, ~leases.rs~, ~audit.rs~, ~barrier.rs~,
+~git.rs~, ~occupancy.rs~, ~persistence.rs~, ~recover.rs~, ~admission.rs~,
+~roles.rs~, ~report.rs~, ~graph.rs~, ~docs.rs~, ~types.rs~, ~tests.rs~, and
+~mod.rs~.
 
 Exclusive ownership across the whole program, so two children never write the
 same file:
 
 | Owner                                 | Files                                                                            |
 |---------------------------------------+----------------------------------------------------------------------------------|
-| ~torcho-workspace-and-leases~          | base rows 1 to 3, ~orchestration/workspace.rs~, ~orchestration/leases.rs~, ~orchestration/mod.rs~, ~orchestration/types.rs~ |
+| ~torcho-workspace-and-leases~          | base rows 1 to 3, ~orchestration/mod.rs~, ~orchestration/types.rs~, ~orchestration/persistence.rs~, ~orchestration/workspace.rs~, ~orchestration/leases.rs~, ~orchestration/audit.rs~, ~orchestration/barrier.rs~, ~orchestration/git.rs~, ~orchestration/occupancy.rs~, ~orchestration/tests.rs~ |
 | ~torcho-run-lifecycle-state-machine~   | ~orchestration/run.rs~, ~orchestration/docs.rs~                                    |
 | ~torcho-openspec-dag-and-admission~    | ~orchestration/admission.rs~, ~orchestration/graph.rs~                             |
 | ~torcho-roles-isolation-and-reports~   | ~orchestration/roles.rs~, ~orchestration/report.rs~                                |
 | ~torcho-rpc-cli-and-host-bridge~       | base rows 4 to 12, ~crates/herdr-core/src/cli/orch.rs~, ~crates/herdr-core/src/bin/torcho.rs~ |
+
+~orchestration/tests.rs~ is child 1's cross-module test file. Later children do
+not add cases to it; each keeps its tests inside the module it owns, in a
+~#[cfg(test)] mod tests~ block, so the ownership table stays exclusive.
 
 Verification evidence per child change: its gate's named tests, a run of the
 whole suite (~just check~), the compatibility test unchanged, and
