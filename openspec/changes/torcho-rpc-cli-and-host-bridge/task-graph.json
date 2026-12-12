@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "taskModel": "leaf-v1",
   "sourcePath": "tasks.org",
-  "sourceSha256": "c9dc551e283b91c8250e15e54e6ae592cf7a63c4c46d2d8ee0ed3e953c2efbf7",
+  "sourceSha256": "c665b85360393b6c48babde50fccbc48ab65800e5ebd08883298bfd8aee954b7",
   "nodes": [
     {
       "taskId": "07c2afc9-194f-4b60-aecd-3cd3fb479364",
@@ -249,8 +249,8 @@
       "taskId": "d0fc35af-51a6-47b4-809a-2f2f9d1317f6",
       "position": "1.5",
       "line": 78,
-      "state": "TODO",
-      "materializedState": "TODO",
+      "state": "DOING",
+      "materializedState": "DOING",
       "role": "leaf",
       "parentId": "07c2afc9-194f-4b60-aecd-3cd3fb479364",
       "ancestorIds": [
