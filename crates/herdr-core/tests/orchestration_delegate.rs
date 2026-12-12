@@ -24,98 +24,101 @@ fn find_openspec() -> PathBuf {
     panic!("openspec CLI not found on PATH; the delegate graph read needs it");
 }
 
-/// Put `openspec` and the node it runs on symlinks on a non-HOME prefix of
-/// the test process PATH before the Session is created, so the daemon
-/// (started with the isolated PATH, which drops HOME dirs containing hc)
-/// finds the same working pair the test shell finds. Created once for the
-/// binary; both tests share it.
-fn openspec_prefix() -> PathBuf {
-    static PREFIX: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    swap_homebrew_node(&find_node());
+/// The node the test shell finds first, or the `HC_TEST_NODE` override.
+/// Nothing outside the repository is ever modified to make a node work:
+/// a broken node on this host is reported and the tests skip loudly.
+fn node_candidate() -> Option<PathBuf> {
+    if let Ok(path) = std::env::var("HC_TEST_NODE") {
+        let candidate = PathBuf::from(path);
+        return candidate.exists().then_some(candidate);
+    }
+    for dir in std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()) {
+        let node = dir.join("node");
+        if node.exists() {
+            return Some(node);
+        }
+    }
+    None
+}
+
+fn node_works(node: &Path) -> bool {
+    Command::new(node)
+        .arg("--version")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// Symlink openspec and a working node into a scratch prefix on the test
+/// process PATH, so the daemon (started with the isolated PATH, which drops
+/// HOME dirs containing hc) finds the same pair. Returns None when no
+/// working node exists; callers skip loudly rather than patch the host.
+fn openspec_prefix() -> Option<PathBuf> {
+    static PREFIX: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     PREFIX
         .get_or_init(|| {
+            let node = node_candidate().filter(|n| node_works(n))?;
             let bin = PathBuf::from(format!("/var/tmp/hc-delegate-bin-{}", std::process::id()));
-            std::fs::create_dir_all(&bin).expect("bin dir");
+            std::fs::create_dir_all(&bin).ok()?;
             let link = |name: &str, target: &Path| {
                 let link = bin.join(name);
                 let _ = std::fs::remove_file(&link);
                 #[cfg(unix)]
-                std::os::unix::fs::symlink(target, &link).expect("tool symlink");
+                std::os::unix::fs::symlink(target, &link).ok()?;
+                Some(())
             };
-            link("openspec", &find_openspec());
-            for dir in std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()) {
-                let node = dir.join("node");
-                if node.exists() {
-                    link("node", &node);
-                    break;
-                }
-            }
+            link("openspec", &find_openspec())?;
+            link("node", &node)?;
             // This host's launchd cannot hand a holder its detach connection
             // (the same failure m0's run test hits here). With an SSH mark
-            // the core and holder start directly, which is what a remote
-            // launch does anyway.
+            // the core and holder start directly, as a remote launch does.
             unsafe { std::env::set_var("SSH_CONNECTION", "127.0.0.1 40000 127.0.0.1 22") };
             let original = std::env::var("PATH").unwrap_or_default();
             // SAFETY: set once, before any Session in this binary starts a
             // daemon; the value only prepends the shared prefix above.
             unsafe { std::env::set_var("PATH", format!("{}:{original}", bin.display())) };
-            bin
+            Some(bin)
         })
         .clone()
 }
 
-/// The daemon's PATH reaches /opt/homebrew/bin before the test prefix on
-/// this host, and that host's homebrew node is broken (a missing simdjson
-/// dylib). Point its node symlink at the working node for the test binary's
-/// lifetime, refcounted across the parallel tests, restored on last release.
-fn node_guard() -> &'static std::sync::Mutex<(Option<PathBuf>, usize)> {
-    static GUARD: std::sync::OnceLock<std::sync::Mutex<(Option<PathBuf>, usize)>> = std::sync::OnceLock::new();
-    GUARD.get_or_init(|| std::sync::Mutex::new((None, 0)))
+fn skip_reason(reason: &str) {
+    eprintln!(
+        "SKIP orchestration_delegate: {reason}\n         run these tests on a quiet host with a working holder, with a working node          (set HC_TEST_NODE=<node> if PATH's node is broken):\n         cargo test --locked -p herdr-core --test orchestration_delegate -- --ignored"
+    );
 }
 
-fn find_node() -> PathBuf {
-    for dir in std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()) {
-        let node = dir.join("node");
-        if node.exists() {
-            return node;
-        }
+/// The two host conditions every test in this file needs, checked up front
+/// so an unmet condition names itself instead of failing as a timeout.
+fn host_ready(s: &Session) -> Result<(), String> {
+    let load = Command::new("sysctl").args(["-n", "vm.loadavg"]).output().map_err(|e| e.to_string())?;
+    let cpus = Command::new("sysctl").args(["-n", "hw.ncpu"]).output().map_err(|e| e.to_string())?;
+    let load1: f64 = String::from_utf8_lossy(&load.stdout)
+        .trim()
+        .trim_matches(|c| c == '{' || c == '}')
+        .split_whitespace()
+        .next()
+        .and_then(|v| v.parse().ok())
+        .ok_or_else(|| "cannot read load average".to_string())?;
+    let cpus: f64 =
+        String::from_utf8_lossy(&cpus.stdout).trim().parse().map_err(|_| "cannot read CPU count".to_string())?;
+    if cpus > 0.0 && load1 / cpus >= 1.0 {
+        return Err(format!("host load {load1} on {cpus} CPUs is at the admission ceiling (1.0 per CPU)"));
     }
-    panic!("node not found on PATH");
-}
-
-fn swap_homebrew_node(working: &Path) {
-    let link = PathBuf::from("/opt/homebrew/bin/node");
-    let Ok(mut guard) = node_guard().lock() else { return };
-    if guard.1 == 0 {
-        guard.0 = std::fs::read_link(&link).ok();
-        let _ = std::fs::remove_file(&link);
-        #[cfg(unix)]
-        {
-            let _ = std::os::unix::fs::symlink(working, &link);
+    let probe = s.cmd().args(["run", "--bg", "--name", "hc-probe", "sh", "-c", "true"]).output();
+    match probe {
+        Ok(out) if out.status.success() => {
+            let _ = s.cmd().args(["kill", "hc-probe"]).output();
+            Ok(())
         }
+        Ok(out) => Err(format!(
+            "a holder cannot start a terminal here (probe exit {}): {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        )),
+        Err(e) => Err(format!("holder probe did not run: {e}")),
     }
-    guard.1 += 1;
-}
-
-fn release_homebrew_node() {
-    let Ok(mut guard) = node_guard().lock() else { return };
-    guard.1 = guard.1.saturating_sub(1);
-    if guard.1 == 0 {
-        let link = PathBuf::from("/opt/homebrew/bin/node");
-        let _ = std::fs::remove_file(&link);
-        if let Some(original) = guard.0.take() {
-            #[cfg(unix)]
-            {
-                let _ = std::os::unix::fs::symlink(original, &link);
-            }
-        }
-    }
-}
-
-struct NodeGuard;
-
-impl Drop for NodeGuard {
-    fn drop(&mut self) {}
 }
 
 /// A connection whose reads wait as long as a delegate may take on a loaded
@@ -187,9 +190,17 @@ fn delegate_params(repo: &Path, program: Value) -> Value {
 #[test]
 #[ignore = "needs a quiet host and a working holder: admission refuses above load 1.0 per CPU and this host launches holders through launchd, which fails here (same failure m0 run hits)"]
 fn delegate_creates_an_executing_run_with_a_bound_write_lease() {
-    let bin = openspec_prefix();
-    let _node_guard = NodeGuard;
+    let Some(bin) = openspec_prefix() else {
+        skip_reason(
+            "no working node found (set HC_TEST_NODE to a working node; this host's homebrew node is broken, and tests never patch it)",
+        );
+        return;
+    };
     let s = Session::new();
+    if let Err(reason) = host_ready(&s) {
+        skip_reason(&reason);
+        return;
+    }
     let status = s.json(&["server", "status"]);
     assert_eq!(status["orch_active_runs"], 0, "counters present but zero: {status}");
     let repo = scratch_repo(&s.root);
@@ -222,9 +233,17 @@ fn delegate_creates_an_executing_run_with_a_bound_write_lease() {
 #[test]
 #[ignore = "needs a quiet host and a working holder: admission refuses above load 1.0 per CPU and this host launches holders through launchd, which fails here (same failure m0 run hits)"]
 fn a_failed_terminal_start_parks_naming_the_step() {
-    let bin = openspec_prefix();
-    let _node_guard = NodeGuard;
+    let Some(bin) = openspec_prefix() else {
+        skip_reason(
+            "no working node found (set HC_TEST_NODE to a working node; this host's homebrew node is broken, and tests never patch it)",
+        );
+        return;
+    };
     let s = Session::new();
+    if let Err(reason) = host_ready(&s) {
+        skip_reason(&reason);
+        return;
+    }
     let _ = s.json(&["server", "status"]);
     let repo = scratch_repo(&s.root);
     let mut conn = long_conn(&s);
@@ -239,16 +258,23 @@ fn a_failed_terminal_start_parks_naming_the_step() {
     let park = &runs[0]["park_reason"];
     assert!(park["detail"].as_str().is_some_and(|d| d.contains("terminal start")), "park names the step: {park}");
     drop(conn);
-    release_homebrew_node();
     let _ = std::fs::remove_dir_all(&bin);
 }
 
 #[test]
 #[ignore = "needs a quiet host and a working holder: admission refuses above load 1.0 per CPU and this host launches holders through launchd, which fails here (same failure m0 run hits)"]
 fn the_kill_guard_refuses_an_active_run_and_force_parks_it() {
-    let bin = openspec_prefix();
-    let _node_guard = NodeGuard;
+    let Some(bin) = openspec_prefix() else {
+        skip_reason(
+            "no working node found (set HC_TEST_NODE to a working node; this host's homebrew node is broken, and tests never patch it)",
+        );
+        return;
+    };
     let s = Session::new();
+    if let Err(reason) = host_ready(&s) {
+        skip_reason(&reason);
+        return;
+    }
     let _ = s.json(&["server", "status"]);
     let repo = scratch_repo(&s.root);
     let mut conn = long_conn(&s);
