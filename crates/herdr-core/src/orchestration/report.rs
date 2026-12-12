@@ -173,8 +173,149 @@ pub fn bound_to_own_attempt(record: &Run) -> bool {
     record.report.attempt == record.attempt
 }
 
+// Acceptance commands: the declared per-leaf commands that run in the run's
+// workspace after the worker's exit fact was observed. Passing is the pair
+// child 2's verdict module reads; this module owns getting the facts to it.
+//
+// The commands are declared per task leaf in the change's tasks.org, read
+// through the OpenSpec CLI's leaf document with a serde-default field — the
+// daemon never parses Org text. Until the CLI fork reports the `accept` key
+// the leaf model does not yet carry, the declared set is empty, and child
+// 2's shipped `acceptance_passed` refuses an empty set: no acceptance, no
+// verified run. That is the fail-closed reading.
+
+use crate::orchestration::run::verdict::AcceptanceOutcome;
+
+/// Seconds one acceptance command may run. The leaf may ask for less through
+/// its declaration; `exec` caps at its own MAX_TIMEOUT.
+pub const ACCEPTANCE_TIMEOUT_SECONDS: f64 = 60.0;
+
+/// One declared command and its result. `declared` is the leaf's spelling;
+/// the outcome is the recorded fact the verify evidence reads.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DeclaredCommand {
+    pub command: String,
+}
+
+impl DeclaredCommand {
+    pub fn outcome(&self, exit_code: i32) -> AcceptanceOutcome {
+        AcceptanceOutcome { command: self.command.clone(), exit_code }
+    }
+}
+
+/// What one command's run produced, from the daemon's exec result.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CommandResult {
+    Ran {
+        exit_code: i32,
+    },
+    /// The command could not be run, or was ended early: a failure naming why,
+    /// never a skip.
+    Failed {
+        why: String,
+    },
+}
+
+impl CommandResult {
+    /// The recorded outcome: a non-zero exit, a signal, a timeout, or a
+    /// command that could not start is a failure with its reason. Exit code
+    /// zero alone is the pass.
+    pub fn outcome(&self, declared: &DeclaredCommand) -> AcceptanceOutcome {
+        match self {
+            CommandResult::Ran { exit_code: 0 } => {
+                AcceptanceOutcome { command: declared.command.clone(), exit_code: 0 }
+            }
+            CommandResult::Ran { exit_code } => {
+                AcceptanceOutcome { command: declared.command.clone(), exit_code: *exit_code }
+            }
+            CommandResult::Failed { why } => {
+                AcceptanceOutcome { command: format!("{} (could not run: {why})", declared.command), exit_code: -1 }
+            }
+        }
+    }
+}
+
+/// Run one declared command in the run's workspace through the daemon's exec:
+/// no terminal, outside the state lock, with a timeout. A `line` is run by
+/// that shell, as the leaf declared it.
+pub async fn run_one(
+    core: &std::sync::Arc<crate::runtime::Core>,
+    declared: &DeclaredCommand,
+    workspace_path: &str,
+    timeout: Option<f64>,
+) -> Result<CommandResult, RpcError> {
+    let params = crate::api::ExecParams {
+        line: Some(declared.command.clone()),
+        argv: Vec::new(),
+        on: None,
+        cwd: Some(workspace_path.to_string()),
+        env: Vec::new(),
+        timeout: Some(timeout.unwrap_or(ACCEPTANCE_TIMEOUT_SECONDS)),
+        input: None,
+        stdin: false,
+    };
+    let result = crate::exec::run(core, params, false).await;
+    match result {
+        Ok(result) if result.timed_out => {
+            Ok(CommandResult::Failed { why: format!("timed out after {} ms", result.ms) })
+        }
+        Ok(result) => match (result.code, result.signal) {
+            (Some(code), _) => Ok(CommandResult::Ran { exit_code: code }),
+            (None, Some(signal)) => Ok(CommandResult::Failed { why: format!("ended by signal {signal}") }),
+            (None, None) => Ok(CommandResult::Failed { why: "ended with no exit code and no signal".into() }),
+        },
+        Err(err) => Ok(CommandResult::Failed { why: format!("{}: {}", err.kind, err.message) }),
+    }
+}
+
+/// Run the declared set, in declaration order, and stop at the first failure
+/// only after recording it: every declared command's outcome lands in the
+/// answer, and a command that cannot run is a failure naming why. The set is
+/// the caller's to declare; an empty set answers empty and child 2's
+/// `acceptance_passed` refuses it.
+pub async fn run_all(
+    core: &std::sync::Arc<crate::runtime::Core>,
+    declared: &[DeclaredCommand],
+    workspace_path: &str,
+    timeout: Option<f64>,
+) -> Result<Vec<AcceptanceOutcome>, RpcError> {
+    let mut outcomes = Vec::with_capacity(declared.len());
+    for command in declared {
+        let result = run_one(core, command, workspace_path, timeout).await?;
+        outcomes.push(result.outcome(command));
+    }
+    Ok(outcomes)
+}
+
+/// Record the attempt's acceptance: the outcomes and the workspace branch head
+/// the evidence names, through child 2's shipped `record_evidence`. The verify
+/// edge stays child 2's; this is the write the edge reads.
+pub fn record_acceptance(record: &mut Run, commit: &str, outcomes: &[AcceptanceOutcome], now_ms: u64) {
+    verdict::record_evidence(record, commit, outcomes, now_ms);
+}
+
+/// I26's both directions, read off the recorded facts: the verified pair is
+/// the proven exit plus the passed acceptance; neither substitutes for the
+/// other. Child 2's `verification_blocker` is the authority; this wrapper
+/// names the answer for the capture side.
+pub fn acceptance_verdict(
+    observed: &verdict::TerminalObservation,
+    outcomes: &[AcceptanceOutcome],
+) -> Result<(), String> {
+    match verdict::verification_blocker(observed, outcomes) {
+        Some(blocker) => Err(blocker),
+        None => Ok(()),
+    }
+}
+
+/// Whether the recorded acceptance stands: at least one command ran and every
+/// one exited zero. An empty set is not a pass.
+pub fn acceptance_passed(outcomes: &[AcceptanceOutcome]) -> bool {
+    verdict::acceptance_passed(outcomes)
+}
+
 #[cfg(test)]
-mod tests {
+mod acceptance_tests {
     use super::*;
     use crate::api::CoreInfo;
     use crate::orchestration::run::verdict::TerminalObservation;
@@ -417,5 +558,224 @@ mod cap_tests {
         assert!(truncated);
         assert!(kept.len() <= super::REPORT_BODY_MAX_BYTES);
         assert!(kept.ends_with('é'), "the kept tail is whole characters");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+
+    use super::*;
+    use crate::api::CoreInfo;
+    use crate::orchestration::run::verdict::TerminalObservation;
+    use crate::orchestration::run::{State, sample_record};
+    use crate::paths::Paths;
+    use crate::runtime::Core;
+    use crate::terminals::{NewTerminal, Registry};
+    use std::path::PathBuf;
+    use std::process::Command as StdCommand;
+
+    fn core_for(tag: &str) -> (std::sync::Arc<Core>, PathBuf) {
+        let root = crate::test_tmp().join(format!("hc-accept-{tag}-{}", crate::platform::random_hex()));
+        let paths = Paths {
+            socket: root.join("run/core.sock"),
+            holder_socket: root.join("run/core.holder.sock"),
+            state: root.join("state"),
+            config: root.join("config.toml"),
+        };
+        paths.create_dirs().expect("dirs");
+        let core = Core::start(paths, CoreInfo { id: "test".into(), name: "test".into() }).expect("core starts");
+        (core, root)
+    }
+
+    /// A scratch git repository standing in for the run's workspace.
+    fn workspace(tag: &str, root: &PathBuf) -> PathBuf {
+        let dir = root.join(tag);
+        std::fs::create_dir_all(&dir).expect("workspace dir");
+        let git = |args: &[&str]| {
+            let out = StdCommand::new("git").arg("-C").arg(&dir).args(args).output().expect("git runs");
+            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        };
+        git(&["init", "-b", "main"]);
+        git(&["config", "user.email", "test@example.invalid"]);
+        git(&["config", "user.name", "Test"]);
+        std::fs::write(dir.join("file.txt"), "one\n").expect("seed");
+        git(&["add", "."]);
+        git(&["commit", "-m", "one"]);
+        dir
+    }
+
+    fn declared(commands: &[&str]) -> Vec<DeclaredCommand> {
+        commands.iter().map(|c| DeclaredCommand { command: (*c).to_string() }).collect()
+    }
+
+    #[tokio::test]
+    async fn acceptance_runs_in_the_workspace() {
+        let (core, root) = core_for("run");
+        let dir = workspace("ws", &root);
+        // The command sees the workspace as its cwd: it writes a file there,
+        // and the file exists after the run.
+        let commands = declared(&["touch written-by-acceptance.txt"]);
+        let outcomes = run_all(&core, &commands, dir.to_str().expect("utf8"), None).await.expect("ran");
+        assert_eq!(outcomes.len(), 1);
+        assert_eq!(outcomes[0].exit_code, 0, "the command ran clean: {:?}", outcomes[0]);
+        assert!(dir.join("written-by-acceptance.txt").exists(), "the cwd was the workspace");
+        drop(core);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn a_command_that_cannot_run_is_a_failure() {
+        let (core, root) = core_for("fail");
+        let dir = workspace("ws", &root);
+        // A program that does not exist: exec answers the shell's 127, which
+        // is a failure with the code recorded, not a skip.
+        let outcomes = run_all(&core, &declared(&["this-binary-does-not-exist-0dbe31"]), dir.to_str().unwrap(), None)
+            .await
+            .expect("the answer, not an error");
+        assert_eq!(outcomes.len(), 1);
+        assert!(outcomes[0].exit_code != 0, "not a pass: {:?}", outcomes[0]);
+        assert!(
+            outcomes[0].command.contains("this-binary-does-not-exist-0dbe31"),
+            "names the command: {:?}",
+            outcomes[0].command
+        );
+        // A command whose cwd the daemon cannot enter cannot run at all: exec
+        // refuses with spawn_failed, which is a failure naming why, never a skip.
+        let missing = root.join("no-such-workspace-0dbe31");
+        let outcome = run_one(&core, &declared(&["true"])[0], missing.to_str().unwrap(), None)
+            .await
+            .expect("the answer, not an error");
+        let failed = outcome.outcome(&declared(&["true"])[0]);
+        assert!(failed.exit_code != 0);
+        assert!(failed.command.contains("could not run"), "names why: {:?}", failed.command);
+        // A command that times out.
+        let outcomes = run_all(&core, &declared(&["sleep 30"]), dir.to_str().unwrap(), Some(1.0)).await.expect("ran");
+        assert!(outcomes[0].exit_code != 0);
+        assert!(outcomes[0].command.contains("timed out"), "names the timeout: {:?}", outcomes[0].command);
+        drop(core);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn every_command_must_pass_in_order() {
+        let (core, root) = core_for("order");
+        let dir = workspace("ws", &root);
+        // All pass: the set passes.
+        let outcomes = run_all(&core, &declared(&["true", "true"]), dir.to_str().unwrap(), None).await.expect("ran");
+        assert!(acceptance_passed(&outcomes), "all zero: {outcomes:?}");
+        // One fails: the set fails, and the failing command is named.
+        let outcomes =
+            run_all(&core, &declared(&["true", "sh -c 'exit 3'"]), dir.to_str().unwrap(), None).await.expect("ran");
+        assert!(!acceptance_passed(&outcomes));
+        let failed = outcomes.iter().find(|o| o.exit_code != 0).expect("the failure is recorded");
+        assert_eq!(failed.exit_code, 3);
+        assert!(failed.command.contains("exit 3"), "the failing command with its code: {:?}", failed.command);
+        drop(core);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn an_empty_acceptance_set_is_not_a_pass() {
+        assert!(!acceptance_passed(&[]), "no command ran, no evidence");
+        let (mut reg, id) = {
+            let mut reg = Registry::default();
+            let id = reg
+                .create(NewTerminal { argv: vec!["true".into()], cwd: "/".into(), ..Default::default() }, 1000)
+                .expect("terminal");
+            (reg, id)
+        };
+        reg.finish(id, Some(0), None, "exited", 2000);
+        let observed = TerminalObservation::from_terminal(&reg.terminals[&id]);
+        assert!(observed.exit_proven, "the exit half stands");
+        let blocker = acceptance_verdict(&observed, &[]).expect_err("the acceptance half does not");
+        assert!(blocker.contains("evidence_not_recorded"), "{blocker}");
+    }
+
+    #[test]
+    fn exit_zero_with_failing_acceptance_is_not_verified() {
+        // I26, first direction: the holder proved a zero exit; a declared
+        // command failed; the run is not verified and the failing command and
+        // its code are reported.
+        let (mut reg, id) = {
+            let mut reg = Registry::default();
+            let id = reg
+                .create(NewTerminal { argv: vec!["true".into()], cwd: "/".into(), ..Default::default() }, 1000)
+                .expect("terminal");
+            (reg, id)
+        };
+        reg.finish(id, Some(0), None, "exited", 2000);
+        let observed = TerminalObservation::from_terminal(&reg.terminals[&id]);
+        let outcomes = vec![
+            AcceptanceOutcome { command: "cargo test --lib".into(), exit_code: 0 },
+            AcceptanceOutcome { command: "cargo test --features slow".into(), exit_code: 1 },
+        ];
+        let blocker = acceptance_verdict(&observed, &outcomes).expect_err("failing acceptance blocks");
+        assert!(blocker.contains("cargo test --features slow") && blocker.contains("exit code 1"), "{blocker}");
+        // The evidence records the absence of a pass, not a pass.
+        let mut record = sample_record(State::Settled);
+        record_acceptance(&mut record, "abc123", &outcomes, 3000);
+        assert!(!record.evidence.recorded, "failing acceptance is not recorded evidence");
+    }
+
+    #[tokio::test]
+    async fn passing_acceptance_with_an_unconfirmed_exit_is_not_verified() {
+        // I26, second direction: every command passes while the terminal
+        // record carries no confirmed exit; the run is not verified and the
+        // missing exit fact is named.
+        let (core, root) = core_for("unconfirmed");
+        let dir = workspace("ws", &root);
+        let outcomes = run_all(&core, &declared(&["true"]), dir.to_str().unwrap(), None).await.expect("ran");
+        assert!(acceptance_passed(&outcomes), "the acceptance half stands: {outcomes:?}");
+        let (mut reg, id) = {
+            let mut reg = Registry::default();
+            let id = reg
+                .create(
+                    NewTerminal { argv: vec!["true".into()], cwd: "/".into(), keep: true, ..Default::default() },
+                    1000,
+                )
+                .expect("terminal");
+            {
+                let t = reg.terminals.get_mut(&id).expect("record");
+                t.pid = Some(42);
+                t.program_started_ms = Some(1500);
+            }
+            (reg, id)
+        };
+        reg.finish(id, None, None, "holder_lost", 2000);
+        let observed = TerminalObservation::from_terminal(&reg.terminals[&id]);
+        assert!(!observed.exit_proven, "holder loss is not an exit");
+        let blocker = acceptance_verdict(&observed, &outcomes).expect_err("the exit half does not stand");
+        assert!(blocker.contains("exit_not_proven"), "{blocker}");
+        // Child 2's record_evidence reads the acceptance half alone; the
+        // verify edge refuses on the exit half. Recorded evidence without a
+        // proven exit never reaches Verified.
+        let mut record = sample_record(State::Settled);
+        record_acceptance(&mut record, "abc123", &outcomes, 3000);
+        assert!(record.evidence.recorded, "the acceptance half records");
+        let blocker = verdict::verification_blocker(&observed, &outcomes).expect("the pair still refuses");
+        assert!(blocker.contains("exit_not_proven"), "{blocker}");
+        drop(core);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn the_recorded_evidence_needs_both_facts() {
+        // Together, the verified pair: a proven exit and a passing acceptance
+        // record evidence; the verify edge reads recorded and the commit.
+        let (mut reg, id) = {
+            let mut reg = Registry::default();
+            let id = reg
+                .create(NewTerminal { argv: vec!["true".into()], cwd: "/".into(), ..Default::default() }, 1000)
+                .expect("terminal");
+            (reg, id)
+        };
+        reg.finish(id, Some(0), None, "exited", 2000);
+        let observed = TerminalObservation::from_terminal(&reg.terminals[&id]);
+        let outcomes = vec![AcceptanceOutcome { command: "true".into(), exit_code: 0 }];
+        assert_eq!(acceptance_verdict(&observed, &outcomes), Ok(()), "both facts hold");
+        let mut record = sample_record(State::Settled);
+        record_acceptance(&mut record, "abc123", &outcomes, 3000);
+        assert!(record.evidence.recorded);
+        assert_eq!(record.evidence.commit.as_deref(), Some("abc123"));
     }
 }
