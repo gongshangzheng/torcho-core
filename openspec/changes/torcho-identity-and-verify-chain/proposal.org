@@ -1,0 +1,40 @@
+#+TITLE: Proposal
+
+* Why
+
+The design review (report section 6, P0 items 1 and 2) found two gaps that block
+production dispatch. The role gate trusts a self-reported ~role~ string, so any
+local client that omits ~caller~ acts as coordinator. Delegated runs also stop at
+~Settled~: nothing runs acceptance or records evidence, so ~run.reap~ parks every
+run in ~NeedsHuman~.
+
+* What Changes
+
+** Caller identity (P0-2)
+
+The daemon derives the caller from the connection instead of the request body.
+Proposed source: the unix socket peer pid (~LOCAL_PEERPID~ on macOS,
+~SO_PEERCRED~ on Linux), walked up the parent chain to a terminal the daemon
+owns. A connection whose chain reaches no terminal is an external client and
+holds the coordinator role only when the socket owner uid matches the daemon.
+The ~role~ request field is removed from the wire schema (public interface
+change; the CLI stops sending it).
+
+** Verify chain (P0-3)
+
+After ~Settled~ the daemon runs the leaf's declared acceptance commands outside
+the state lock with a timeout, records evidence through ~record_evidence~, and
+applies ~Event::Verify~. ~run.reap~ then reaches ~Reaped~. Acceptance commands
+need a source; proposed: an ~accept~ field on ~run.delegate~ params, default
+empty (fail closed), because the OpenSpec CLI leaf model does not yet carry one.
+
+* Open Decisions
+
+1. Identity: peer-pid parent walk (proposed) or per-run token for worker-level
+   operations with local config authorizing coordinator clients.
+2. Acceptance source: ~run.delegate~ param (proposed) or wait for the CLI leaf
+   ~accept~ key.
+
+* Out of Scope
+
+P1 and P2 findings; remote machines; multi-attempt retry.
