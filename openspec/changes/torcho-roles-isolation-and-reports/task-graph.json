@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "taskModel": "leaf-v1",
   "sourcePath": "tasks.org",
-  "sourceSha256": "2f3dc2ab857fbdf778da61f4034137430088622ff6f9e89307dc0f6324c47e5e",
+  "sourceSha256": "99ebc1c7840a4509106cbc79d8c707ca17b04dd79a30952469d4351367d70a0e",
   "nodes": [
     {
       "taskId": "71423a1b-33c9-4d0d-b0b0-1b5769fdfcef",
@@ -178,9 +178,15 @@
         "undeliveredChildIds": [],
         "evidence": {
           "criteriaSha256": "2778d478ff3e8e61f5176b69100acecc31423d3eca57e9bdaa5db84f886f74eb",
-          "status": "missing_evidence",
-          "validPass": false,
-          "recordCount": 0
+          "status": "verified_pass",
+          "validPass": true,
+          "recordCount": 1,
+          "latestResult": "pass",
+          "latestMatchingResult": "pass",
+          "latestCriteriaSha256": "2778d478ff3e8e61f5176b69100acecc31423d3eca57e9bdaa5db84f886f74eb",
+          "latestRecordedAt": "2026-12-12T00:42:44.197Z",
+          "latestPassCriteriaSha256": "2778d478ff3e8e61f5176b69100acecc31423d3eca57e9bdaa5db84f886f74eb",
+          "latestPassRecordedAt": "2026-12-12T00:42:44.197Z"
         }
       },
       "summary": {
@@ -194,7 +200,7 @@
     {
       "taskId": "c4a1e001-0004-4000-8000-000000000004",
       "position": "1.4",
-      "line": 53,
+      "line": 61,
       "state": "TODO",
       "materializedState": "TODO",
       "role": "leaf",
@@ -245,7 +251,7 @@
     {
       "taskId": "c4a1e001-0005-4000-8000-000000000005",
       "position": "1.5",
-      "line": 62,
+      "line": 70,
       "state": "TODO",
       "materializedState": "TODO",
       "role": "leaf",
