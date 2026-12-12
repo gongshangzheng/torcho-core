@@ -67,6 +67,7 @@ pub fn acquire_for_run(
     workspace: &WorkspaceRecord,
     terminal: &Terminal,
     now_ms: u64,
+    supplied_digest: Option<String>,
 ) -> Result<(LeaseRecord, Vec<u8>), RpcError> {
     let facts = lease_facts(terminal)?;
     leases.workspace_paths.insert(workspace.workspace_id.clone(), workspace.path.clone());
@@ -75,8 +76,8 @@ pub fn acquire_for_run(
         workspace_id: workspace.workspace_id.clone(),
         lease_id: None,
         generation: None,
-        capability_digest: None,
-        capability_supplied: false,
+        capability_supplied: supplied_digest.is_some(),
+        capability_digest: supplied_digest,
         terminal: Some(terminal.address.clone()),
         mode: Some(crate::orchestration::types::LeaseMode::Write),
         now_ms,
@@ -160,7 +161,7 @@ pub fn provision_run(
         )?;
         return Err(err);
     }
-    let (lease, token) = match acquire_for_run(context.leases, context.store, &workspace, terminal, now_ms) {
+    let (lease, token) = match acquire_for_run(context.leases, context.store, &workspace, terminal, now_ms, None) {
         Ok(pair) => pair,
         Err(err) => {
             park_blocked(
@@ -332,8 +333,8 @@ mod tests {
 
         let (reg, holder_id) = live_terminal();
         let holder = &reg.terminals[&holder_id];
-        let (held, _token) =
-            acquire_for_run(&mut leases, &store, &workspace, holder, 1100).expect("another writer holds it first");
+        let (held, _token) = acquire_for_run(&mut leases, &store, &workspace, holder, 1100, None)
+            .expect("another writer holds it first");
         assert_eq!(leases.leases.len(), 1);
 
         let (run_reg, run_id_num) = live_terminal();
