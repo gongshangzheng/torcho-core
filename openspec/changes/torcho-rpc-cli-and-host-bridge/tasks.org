@@ -8,7 +8,7 @@
 :ID: 07c2afc9-194f-4b60-aecd-3cd3fb479364
 :END:
 The wire boundary of the orchestration layer: the additive method inventory in the single method table, wire compatibility against the released schema, the delegate path as the production entry point for children 1 to 4, the kill and rm guard, the torcho binary with its flat surface, orchestration documents on the existing channel, and the manual updates. Base rows 4 to 12 plus one row-13 extension line; shared-file edits in leases.rs, run/provision.rs, roles.rs, and orchestration/mod.rs stated in design.org.
-** DOING RPC registration, types, and schema regeneration
+** DONE RPC registration, types, and schema regeneration
 :PROPERTIES:
 :ID: c79ccfce-c734-4842-80a9-5cc8938ab6dc
 :FILES: crates/herdr-core/src/api.rs,crates/herdr-core/src/api/types.rs,crates/herdr-core/src/api/orchestration.rs,schema/hc.openrpc.json
@@ -16,6 +16,14 @@ The wire boundary of the orchestration layer: the additive method inventory in t
 Register every inventory method once in the api.rs method table (one macro entry each), with parameter and result types in api/types.rs and handlers in the new api/orchestration.rs. server.status gains the three optional counters; hello gains the orchestration feature string; TerminalParams gains the optional force field. Regenerate schema/hc.openrpc.json with HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0 in the same commit. Base rows 4, 5, and 12.
 *** Acceptance Criteria
 Tests I13, I17 pass (api::tests::terminal_schema_unchanged new; tests/compat.rs against schema/released.openrpc.json unchanged and green); rpc.discover lists each of the 22 methods exactly once; no released method name, parameter, or result field changed (compat diff shows additions only).
+*** Evidence
+**** [PASS] 2026-12-12T01:24:52.760Z Leaf 1 landed in 67efb27: 22 methods registered, schema regenerated additive-only, I13+I17 green
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: cc4d2c66a6f2912dc33bcc96599370b3b2701511523c00fd2d0fb9b60eb3fd72
+:RECORDED_AT: 2026-12-12T01:24:52.760Z
+:END:
+Landed in 67efb27. All 22 inventory methods registered once in the api.rs method table with handlers in new api/orchestration.rs and parameter/result/view types in api/types.rs; server.status gains orch_active_runs/orch_parked_runs/orch_held_leases, hello gains the orchestration feature string, and terminal.kill/terminal.rm are re-registered against their own TerminalForceParams (terminal, force, caller) with TerminalParams untouched and terminal.get unchanged. Schema regenerated with HC_UPDATE_SCHEMA=1: diff against HEAD adds exactly the 22 methods and removes none (compat test against schema/released.openrpc.json: 2 passed; method-set comparison vs HEAD: 22 added, 0 removed). I13 proven by new api::tests::terminal_schema_unchanged comparing the generated Terminal component property set to the released one. The supplied-digest seam also landed here (leases.rs grant arm honours a supplied digest behind the four pins, Request.capability_supplied recorded, mechanical false literals in recover.rs/tests.rs/provision.rs/roles.rs), with its four proof tests in leases::supplied_digest_tests; delegate itself lands in leaf 2, so run.delegate currently returns a typed unavailable naming torcho ls. Verification at 67efb27: cargo test --locked --lib orchestration 176 passed, terminal_schema_unchanged passed, compat 2 passed, clippy -D warnings clean, fmt --check clean, no merfolk herdr-core process.
 ** TODO Delegate end to end, with the token-order seam
 :PROPERTIES:
 :ID: 98d42e68-cd44-4ed9-84c9-1e72ca09a712
