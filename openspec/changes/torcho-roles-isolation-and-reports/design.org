@@ -1,0 +1,622 @@
+#+TITLE: Design
+
+* Context
+
+This child implements the roles-isolation-reports slice of
+~openspec/changes/main/~. The master's ~design.org~ is the contract and this
+document does not restate it: the role set, the refusal shape, the isolation
+rule, the panel table, the report rules, the acceptance pair, and the
+trust-boundary question all live there. What this document states is what the
+master left to implementation, which shipped functions this child calls by
+name, where the three archived children's code forces a different shape, and
+how the master's one stale wording is corrected.
+
+Base is ~master~ at ~02d271a~, which contains children 1 to 3 archived, their
+capability specifications under ~openspec/specs/orchestration/~, and the code
+under ~crates/herdr-core/src/orchestration/~
+(~workspace.rs~, ~git.rs~, ~occupancy.rs~, ~leases.rs~, ~audit.rs~,
+~barrier.rs~, ~run.rs~ with ~run/*.rs~, ~admission.rs~ with
+~admission/sample.rs~, ~graph.rs~ with ~graph/pattern.rs~).
+
+Master decisions this child implements, by section: "Lifecycle policy and the
+reclaim gate" (the report half of the gate), "Reports and success", "Parent
+death, orphaned runs, and the lease observation threshold" (which survival
+implies for the spawn flags), "Panel policy", "Single-writer leases" (labels
+are display only), and the ~orchestration/roles-and-reports~ capability.
+
+Facts this design relies on, read from the tree at ~02d271a~ rather than
+assumed:
+
+- The ~Run~ record (~crates/herdr-core/src/orchestration/run.rs:278~) already
+  carries ~role~ as a ~String~, plus ~panel~ (~Panel~: ~NoPanel~, ~Observe~,
+  ~Lead~, default ~NoPanel~), ~survival~, ~reclaim_policy~, ~report~
+  (~ReportStatus~: ~Unknown~, ~Preserved~, ~AbsentConfirmed~, with ~location~,
+  ~reason~, ~confirmation_basis~, ~attempt~), ~terminal~, ~workspace_id~,
+  ~lease_id~, ~last_exit~, and ~evidence~. Nothing reads ~role~: the shipped
+  verdict, gate, transition, and recovery functions take no role argument and
+  check none.
+- ~run/policy.rs~ ships ~defaults_for_role~, which answers
+  ~(Never, Independent)~ for coordinator, planner, and reviewer and
+  ~(WhenDone, EphemeralParent)~ for everything else, and refuses any policy
+  change after admission (~KIND_POLICY_IMMUTABLE~).
+- ~run/hooks.rs~ ships ~spawn_flags(record)~, deriving ~die_with_parent~ from
+  ~survival == EphemeralParent~ and ~outside_panel~ from ~panel == NoPanel~,
+  and ~observe_finish~, the finish hook called from ~Core::record_finish~
+  (~runtime.rs:327~), which records the exit fact, settles, or parks. The hook
+  is the one place a settle happens today, and it writes nothing about reports.
+- ~run/verdict.rs~ ships the verdict half of reports: ~record_report~ (per
+  attempt, ~preserved~ needs a ~location~, ~absent-confirmed~ needs both a
+  reason reference and a confirmation basis, ~Unknown~ records nothing),
+  ~report_disposed~ (the gate's reading), ~verification_blocker~,
+  ~acceptance_passed~ (non-empty, all zero), ~record_evidence~,
+  ~record_exit_fact~, ~exit_from_decision~, and ~TerminalObservation~. The
+  ~location~ field is an ~Option<String>~ the capture is expected to fill with
+  the stored body's path or name.
+- ~run/gate.rs~ ships ~GateInputs~ (five booleans) and ~evaluate~, reading
+  ~report_preserved~ through ~report_disposed(record)~. Nothing sets the
+  report fields on a real settle path today.
+- ~run/transition.rs~ ships ~step~ and ~apply~ over ~Observed~; the ~settle~
+  edge needs ~exit_observed~ (or ~report_recorded~ for a ~never~ run); the
+  ~verify~ edge needs ~evidence_recorded~ and
+  ~evidence_commit_matches_head~.
+- ~run/provision.rs~ ships the ordered ~provision_run~ (workspace, terminal,
+  lease through ~leases::Store::apply~, returning the minted 32-byte token for
+  the spawn environment) and ~mark_executing~.
+- ~admission.rs~ ships ~Admission~ (~admission.rs:222~) with a ~role~ field
+  filled from the leaf's ~:ROLE:~ hint, defaulting to ~worker~
+  (~admission.rs:490~): the plan already hands dispatch a role suggestion.
+  ~graph.rs~ reports the same hint as ~taskRole~ (~graph.rs:33~). No code
+  validates the hint or grants anything with it.
+- ~leases.rs~ ships ~Store::apply~ (the decision point, asserting the state
+  lock), ~classify_on_finish~, ~TerminalFacts~ (no ~reason~ field), and
+  ~ApplyOutcome::Granted { lease, token }~.
+- ~workspace.rs~ ships ~create_workspace~ (~:221~), ~preflight~ (~:396~),
+  ~merge_workspace~ (~:596~, async, per-repository ~MergeLocks~),
+  ~remove_workspace~ (~:700~), and ~workspace_path~ under the single root.
+- The daemon's one-shot exec is ~machine.exec~ (~api.rs:173~ →
+  ~exec.rs::run~): argv or a shell line, a working directory, a timeout
+  (~DEFAULT_TIMEOUT~ 60 s, ~MAX_TIMEOUT~ 600 s), piped stdout and stderr
+  (cap ~MAX_STDOUT~ 8 MiB), its own process group, ~kill_on_drop~, and a
+  result carrying the exit code and exactly what it wrote. It runs with no
+  terminal, so it cannot write the workspaces it runs in; the write lease
+  stays with the run terminal.
+- The daemon's terminal surface: ~State.viewers~
+  (~runtime.rs:69~, ~HashMap<u32, Vec<Viewer>>~) is the viewer table;
+  ~terminal.attach~ (~api.rs:511~, ~viewers::attach~) is the only thing that
+  creates a ~Viewer~; ~Core::record_finish~ removes a terminal's viewers
+  (~runtime.rs:516~). ~Core::screen_text~ (~runtime.rs:549~) answers the
+  plain text of a live or finished terminal, from the in-memory screen or the
+  written snapshot, which is what ~terminal.read~ serves from.
+  ~Terminal~ carries ~turn~ (~terminals.rs:72~, "goes up each time the status
+  leaves ~working~"), ~printed~ (~:107~), ~program_started_ms~, ~exit_code~,
+  ~signal~, ~reason~. ~config::Config::headless~ (~config.rs:63~) answers
+  ~200x120~ by default.
+- ~registry.create~ (~terminals.rs:250~) takes ~NewTerminal~ with ~cols~,
+  ~rows~, ~sized~, ~die_with_parent~, ~parent~, ~cwd~; a run terminal is born
+  sized or headless exactly once at creation.
+
+* Goals / Non-Goals
+
+Goals. The four roles as one decision table with typed three-part refusals; a
+stated trust boundary; per-run terminal and workspace isolation as run-side
+fact; the I27 viewer assertion; report capture from the trailing output at
+settle time, bounded and stored beside the run record; acceptance commands read
+from the leaf declaration and run through the daemon's exec; the report
+disposition the gate consumes, wired to child 2's shipped functions; an
+upstream diff of zero lines.
+
+Non-Goals. Method registration, the ~torcho~ binary, CLI verbs, documents, the
+kill and rm guard, ~SKILL.md~ (child 5). Dispatch, the delegate path, and the
+admission loop (child 5 applies what child 3 planned). Readiness, arbitration,
+sampling (child 3, shipped). Any change to ~Terminal~, events, holders, the
+wire, or existing methods. Configuration keys. Judging the worker's prose.
+
+* Decisions
+
+** Roles: one decision table, one establishment path
+
+The four roles and their operations, as one table. A request the caller's role
+does not hold is refused with kind ~role_denied~ and a message naming the
+caller's role, the operation, and the holding role, in that order; the refusal
+carries no prose to parse, and tests assert on the three parts by field, not by
+string matching.
+
+| Operation                                   | coordinator | planner | reviewer | worker |
+|---------------------------------------------+-------------+---------+----------+--------|
+| admit a run (~delegate~)                     | yes         | no      | no       | no     |
+| create a workspace (~workspace.create~)      | yes         | yes     | no       | no     |
+| ask for preflight (~workspace.preflight~)    | yes         | yes     | yes      | no     |
+| merge (~workspace.merge~)                    | yes         | no      | no       | no     |
+| remove (~workspace.remove~)                  | yes         | no      | no       | no     |
+| acquire a write lease (~lease.acquire~)      | yes         | no      | no       | no     |
+| release a lease, own (~lease.release~)       | yes         | no      | no       | yes    |
+| release a lease, another run's               | yes         | no      | no       | no     |
+| clear the recovery barrier                   | yes         | no      | no       | no     |
+| decide a parked run (~run.decide~)           | yes         | no      | no       | no     |
+| resume (~run.resume~)                        | yes         | no      | no       | no     |
+| reap and close (~run.reap~, ~run.close~)     | yes         | no      | no       | no     |
+| report a disposition for the own attempt (~run.report~) | yes | yes  | yes      | yes    |
+| recover the layer (~run.recover~)            | yes         | no      | no       | no     |
+
+The planner row the master states as parking is admission-side: a planner's
+prepare-phase run that targets a workspace holding another run's live lease is
+parked in ~Blocked~ by the shipped provision order (child 2's
+~provision_run~ parks with the lease precondition named). The roles layer adds
+no second mechanism; the table's "acquire" row is the refusal that keeps a
+planner from ever reaching that lease through its own request.
+
+How a role is established, given that this daemon has no user accounts. The
+role is a property of a run, not of a caller identity: it is stated in the
+delegate request, recorded on the ~Run~ at admission by child 2's shipped
+admission write, and immutable afterwards — child 2's ~policy.rs~ already
+refuses policy changes after admission, and the role rides the same immutability
+(the same write path that refuses a ~reclaim_policy~ change refuses a ~role~
+change; if a separate kind is wanted it is ~role_immutable~, decided here so
+child 5 has one answer). A terminal's role is the role of the run it is bound
+to: the roles layer resolves caller → terminal → bound run → ~role~, and an
+unbound terminal holds the worker role at most and may not merge, remove,
+release, or decide. A terminal whose bound run is in a terminal state holds the
+worker role at most for operations on other runs; its own run's chain edges are
+the run side's business and stay with the run side.
+
+The trust boundary, stated so no reader has to infer it. The daemon's socket
+is reachable by any process that can open it, and the daemon distinguishes
+callers by exactly two things: the ~caller~ terminal address a client declares
+(~HC_TERMINAL_ID~ inside a terminal) and, for remote calls, the machine line
+the call arrived on. Neither is authentication. Therefore: authority from role
+decides orchestration operations only; the write capability is and stays the
+lease token, delivered only into the run terminal's spawn environment, and a
+caller without the token writes nothing whatever its role. A process inside a
+run terminal can call the RPC and does so under its terminal's bound run role —
+that is necessary, because the report path below reads the same identity — and
+it gains exactly what its role grants, nothing more: the worker program can
+report, and cannot merge. The one asymmetry to know: the token in its
+environment lets the worker program write the workspace, which is the job it
+was started to do; role adds no authority to that and cannot revoke it, because
+the token is child 1's mechanism and this child does not touch it.
+
+The ~:ROLE:~ hint stays advisory, as the master already states and child 3's
+code already treats it: ~Admission.role~ is a suggestion dispatch passes along,
+the daemon records it only because the delegate call stated it, and the
+test named in the invariants section proves a hint that says coordinator over a
+stated worker yields a worker.
+
+** Isolation: one terminal, one workspace, enforced by lease and scope
+
+Each run's terminal is created for the run, in the run's own workspace, and
+never shared: child 2 already refuses a second live binding of one terminal
+(~run::tests::one_terminal_one_run~, ~KIND_TERMINAL_BOUND~), and the terminal
+is born with the workspace path as ~cwd~ at creation. The remaining isolation
+facts this child states and proves:
+
+- A second run against a workspace whose lease a live run holds never starts:
+  the shipped provision order parks it in ~Blocked~ naming the lease
+  precondition (child 2's ~provision::tests::a_lease_refusal_parks_blocked_and_leaves_the_terminal_alive~
+  proves the park; the roles child proves the workspace-side invariant once
+  more from the roles table so the isolation row of the master's gate has its
+  named test).
+- Labels are display only. The master says it; the proof is that every lease
+  and role decision reads lease records and terminal facts, and none reads
+  ~Terminal.labels~: the test strips the labels from a live terminal and
+  asserts the release refusal for another run's lease is unchanged.
+- The run terminal holds the workspace path as its working directory, set at
+  creation, never re-pointed.
+
+** The stale isolation wording, quoted and corrected
+
+The master contradicts itself, and the later decision wins.
+
+Place one — the stale one, ~openspec/changes/main/specs/orchestration/roles-and-reports/spec.org~,
+Requirement "Each run executes in its own terminal", lines 60 to 63:
+
+#+BEGIN_SRC text
+** Requirement: Each run executes in its own terminal
+Each run SHALL execute in a terminal created for it, never shared with another
+run, with the workspace path as its working directory and without
+~die_with_parent~.
+#+END_SRC
+
+Place two — the governing decision, ~openspec/changes/main/design.org~,
+section "Parent death, orphaned runs, and the lease observation threshold":
+
+#+BEGIN_SRC text
+~delegate~ starts its terminal on that same default and writes no second
+termination path; a run admitted ~independent~ opts out explicitly.
+#+END_SRC
+
+and the same design's "Lifecycle policy and the reclaim gate":
+
+#+BEGIN_SRC text
+A delegated sub-agent defaults to ~when_done~ with ~ephemeral_parent~; a
+coordinator's own run is ~never~ with ~independent~.
+#+END_SRC
+
+Place three — the shipped code, ~run/hooks.rs~, ~spawn_flags~:
+~die_with_parent: record.survival == Survival::EphemeralParent~, proven by
+~run::hooks::tests::spawn_flags_follow_survival_and_panel~, which asserts "the
+delegated sub-agent dies with its parent".
+
+The resolution: ~ephemeral_parent~ is the default for workers and it is
+implemented through ~die_with_parent~, which is exactly the mechanism the
+master's parent-death section wants (the existing orphan path in ~notes.rs~
+does the terminating, and child 2's I29 test proves the park-and-hold on an
+unobserved exit). The leaf's "without ~die_with_parent~" is stale wording from
+before the survival axis was split out of the old one-field design. A worker
+without ~die_with_parent~ would leak: the run's parent finishes, the terminal
+stays live with no watcher, and the exit fact waits for nothing in particular.
+
+The exact edit this change proposes for the stale leaf (the ~MUTATED~
+requirement in this change's spec task, quoted verbatim so the diff is
+mechanical):
+
+#+BEGIN_SRC text
+-** Requirement: Each run executes in its own terminal
+-Each run SHALL execute in a terminal created for it, never shared with another
+-run, with the workspace path as its working directory and without
+-~die_with_parent~.
++** Requirement: Each run executes in its own terminal
++Each run SHALL execute in a terminal created for it, never shared with another
++run, with the workspace path as its working directory. Its survival policy
++SHALL set the terminal's ~die_with_parent~ flag: a run admitted
++~ephemeral_parent~ (the default for a delegated sub-agent) starts with
++~die_with_parent~ set and ends through the daemon's existing parent-death
++path; a run admitted ~independent~ starts with the flag clear.
+#+END_SRC
+
+The tasks.org wording "never die_with_parent" (child 4 leaf "Per-run
+isolation", line 238) is corrected in the same commit to "isolation is
+enforced by lease and write scope, never by labels; survival sets
+~die_with_parent~ per the master's parent-death decision", because the tasks
+file feeds dispatch and a stale ~:FILES:~-adjacent claim there outlives the
+spec.
+
+** Panel: the record, the viewer table, and the I27 assertion
+
+Child 2 records ~panel~ and refuses a panelled default
+(~Panel::default() == NoPanel~, asserted in its shipped test) and derives the
+spawn flag. The assertion it deferred is this child's, and it is stated
+precisely:
+
+- A run with ~panel none~ has no ~Viewer~ for its terminal: for the terminal
+  address bound to the run, ~State.viewers~ has no entry (or an empty vector)
+  while the run executes.
+- Its screen size is the headless size from ~config::Config::headless~
+  (default 200×120): the run terminal is created with ~sized: false~ and the
+  daemon answers ~headless()~ for it, which is the size the program is started
+  with and keeps until a leading viewer negotiates another.
+- Adding a panel later is ~terminal.attach~ (or ~hc attach~): it creates a
+  ~Viewer~ on the existing terminal, frames flow, the program is not restarted,
+  and the ~Run~ record is byte-identical afterwards — the test reads the record
+  before and after an attach and compares bytes.
+- ~observe~ and ~lead~ change what the attach creates (a read-only viewer; a
+  viewer that leads size and input), never the record: ~panel~ is a property
+  of how a person watches a run, not of the run, which is the master's sentence
+  and stays true here.
+
+The I27 test lives in ~roles.rs~ (~roles::tests::panel_none_has_no_viewer~)
+because this child owns the file where the observable behavior is proven; it
+constructs a real registry terminal through ~Registry::create~, binds it to a
+~panel none~ record, asserts the empty viewer table and the headless size, then
+attaches a viewer the way ~viewers::attach~ does and asserts the record's bytes
+are unchanged.
+
+** Reports: what "trailing" means, exactly
+
+The report body is the worker's trailing output, captured by the orchestration
+layer at settle time. The master says "the trailing output, read with
+~terminal.read~"; the exact reading this change implements:
+
+- *When*: once, at the settle edge. The settle path is child 2's
+  ~observe_finish~ hook; this child adds the capture call beside it, in
+  ~report.rs~, so the settle and the capture are one observation and no second
+  path can capture at a different moment. A ~never~-policy run that settles on
+  its recorded report does not capture: its terminal may still be running.
+- *What*: the terminal's plain screen text after the worker's last turn ended.
+  The turn boundary is ~Terminal.turn~ — it goes up each time the status
+  leaves ~working~ — and capture happens at settle, which is after the last
+  turn by definition of the settle edge (the exit fact was observed; a program
+  cannot print after its process ended). Concretely the capture reads the same
+  text ~terminal.read~ serves, ~Core::screen_text~, which covers the live
+  screen and the written snapshot for a finished terminal, so the capture
+  works after the screen is gone.
+- *How much*: the body is capped at ~REPORT_BODY_MAX_BYTES = 256 KiB~, taken
+  from the end (the trailing side), with the cap recorded on the stored body
+  when truncation happened. 256 KiB holds a full test summary or a long
+  ~git diff --stat~ with room to spare; a cap is required because the body
+  sits in the orchestration state directory and a runaway worker could print
+  megabytes of stack trace.
+- *Nothing after the last turn*: if the worker printed nothing after its last
+  turn ended (or printed nothing at all), the captured body is empty; nothing
+  is stored, and the disposition stays ~Unknown~ until an ~absent-confirmed~
+  disposition records a reason reference and a confirmation basis. The master's
+  discipline puts evidence in the last output segment; silence is therefore
+  evidence of nothing and is never read as ~preserved~.
+- *Where stored*: beside the ~Run~ record, in the orchestration state
+  directory, as ~orchestration/reports/<run_id>-<attempt>.txt~, written with
+  the repository's ~write_atomic~. ~runs.json~ carries only the disposition
+  fields child 2 already defined (~status~, ~location~, ~reason~,
+  ~confirmation_basis~, ~attempt~); the ~location~ field holds the stored
+  body's file name. A body inline in ~runs.json~ would bloat the table the
+  daemon rewrites on every transition — the exact thing the master's
+  persistence layout separates files to avoid — so the table never carries
+  bodies, and the test asserts a serialized record with a preserved report is
+  under one KiB.
+
+** Acceptance: declared per leaf, run through the daemon's exec
+
+*Declared where*: in the change's ~tasks.org~, on the task leaf, as an
+~ACCEPT~ declaration key — the same declaration mechanism as ~:FILES:~,
+~:RESOURCES:~, ~:ROLE:~, and ~:DRIVER:~ that the OpenSpec CLI's leaf model
+already carries. Child 3 measured the leaf model's declaration keys
+(~FILES~, ~RESOURCES~, ~DRIVER~, ~ROLE~, ~EFFORT~) at
+~dist/core/parsers/org-tasks.js:16~; ~ACCEPT~ is not among them today.
+
+This is the one place this child needs a declaration the upstream OpenSpec CLI
+does not yet report. The choice, stated rather than hidden: the commands are
+read from the leaf document the CLI returns, through a serde-default optional
+field ~accept~; a leaf the CLI cannot report an ~accept~ for has an empty
+acceptance set, which child 2's shipped ~acceptance_passed~ already refuses
+("an empty set is not a pass"). The daemon never parses Org text — that rule
+holds — so until the CLI carries the key, a change that wants verified runs
+needs the CLI fork to report ~accept~, exactly as it already reports ~taskRole~
+for ~:ROLE:~. The alternative, parsing ~tasks.org~ here, would put a second
+reader of the file beside the tool that validates it, which the master refuses
+("the daemon never parses Org text and never disagrees with the tool that
+validates the file"). The deviation is recorded in the deviations section, and
+the master's tasks.org gets a line in this child's leaf noting the CLI
+dependency, so the dependency is visible where dispatch is planned.
+
+*How they run*: each command runs through the daemon's own ~machine.exec~
+(~exec.rs::run~) with ~cwd~ = the run's workspace path, the leaf's command as
+~line~, and the leaf's timeout (default 60 s, capped by ~exec~'s own
+~MAX_TIMEOUT~). The exec runs with no terminal and outside the state lock —
+~exec~ is already async and lock-free, gathering nothing under the lock — so
+a slow test suite never holds the lock terminals need. It cannot disturb the
+worker: it runs in the same checkout the worker's lease covers, after the
+worker's exit fact was observed, so the writer is gone; the lease is still held
+(it is released at reap), which is what keeps a second writer out while
+acceptance runs.
+
+*What counts as passing*: the command set passes when at least one command ran
+and every one exited zero, evaluated in declaration order — child 2's shipped
+~acceptance_passed~, unchanged. A command that cannot be started
+(~spawn_failed~), that exceeds its timeout, or that is swept by a core stop is
+a failure naming the command with the reason, never a skip; the results are
+recorded through child 2's ~record_evidence~, which records the commit only on
+a pass. The verify edge reads ~evidence_recorded~ and
+~evidence_commit_matches_head~ exactly as child 2 shipped them; this child
+owns getting the facts to those functions, not the edge.
+
+*Which functions in verdict.rs this child calls, and which it adds*: it calls
+~acceptance_passed~, ~record_evidence~, ~verification_blocker~,
+~record_report~, and ~report_disposed~ — all shipped, none changed. It adds
+nothing to ~run/verdict.rs~ or any file under ~run/~: the capture, the
+acceptance execution, and the disposition call all live in ~report.rs~, which
+imports the five shipped functions. That is what keeps the ownership table
+exclusive: child 2's files are frozen from this child's side.
+
+** The report disposition and the gate
+
+The disposition half is child 2's, shipped: ~preserved~ needs a captured body
+(the ~location~), ~absent-confirmed~ needs both a reason reference and a
+confirmation basis, ~Unknown~ records nothing and blocks the gate, a stale
+attempt's report does not count, and recording changes no run state. This child
+wires the capture to it: at settle, capture runs first; a non-empty body is
+stored beside the record and ~record_report~ is called with ~Preserved~ and
+the location; an empty body records nothing and leaves ~Unknown~ standing, so
+reclamation reports ~report_not_disposed~ until a person or a coordinator
+records the ~absent-confirmed~ disposition through ~run.report~ (child 5's
+verb), which is child 2's ~record_report~ behind the roles check from this
+change's table (the worker may report its own attempt; everyone else needs a
+role that holds the operation for that run — the same three-part refusal).
+
+Who may record a disposition for whom: the worker program may record its own
+attempt's disposition (that is the "the worker reports by finishing" path when
+it wants to add an absent-confirmed note), and any role above worker in the
+table may record a disposition for a run it names. A disposition is still not
+verification: child 2's test ~a_report_is_disposed_per_attempt_and_changes_no_state~
+stays the authority, and this child adds the roles-side refusal so the check is
+proven at its own boundary.
+
+** Where the code lives, and the shared-file question
+
+Two files, both new, both owned by this child per the master's ownership
+table:
+
+| File                          | Responsibility                                                                    |
+|-------------------------------+------------------------------------------------------------------------------------|
+| ~orchestration/roles.rs~       | the role table, the caller-to-role resolution, ~role_denied~ refusals, the isolation and panel tests, the trust-boundary helpers |
+| ~orchestration/report.rs~       | the settle-time capture, the trailing-output reading, the size cap and storage, the acceptance execution, the disposition call |
+
+Nothing in ~orchestration/run/~ changes: the design above is written so that
+every run-side need is met by importing shipped functions
+(~record_report~, ~report_disposed~, ~acceptance_passed~, ~record_evidence~,
+~TerminalObservation~, ~spawn_flags~, ~Event~, ~Observed~). The one structural
+question is the settle path: ~hooks::observe_finish~ settles and returns, and
+capture must happen at settle. Rather than edit child 2's ~hooks.rs~, this
+change adds the capture call where the finish is observed — one line in the
+hook's caller is child 2's base row 13 in ~runtime.rs~, which is already this
+repository's accepted hook seam; the call is
+~report::capture_at_settle(&terminal, &record)~ placed by the same row 13
+mechanism the master documents, it reads the terminal and the record, writes
+only orchestration state, and is idempotent (a second sighting of the same
+finish re-captures nothing, because ~record_report~ refuses a second
+~preserved~ for the same attempt only when the disposition stands — the
+capture checks the record's report status first and returns unchanged when it
+is already ~Preserved~).
+
+That line is the whole upstream-adjacent cost of this child, and it is
+structural, not mechanical: it is justified line by line below, in the base
+diff section. The master's ownership table gives ~runtime.rs~ to children 1 to
+3 (rows 1 to 3, 13); this change extends row 13's hook by one call and states
+the extension in the master's base-changes table rather than inventing a new
+row, because it is the same seam, the same reason, and one line.
+
+~orchestration/mod.rs~: no edit. This change adds no table, no save arm, and
+no writer — report bodies are plain files written ~write_atomic~ at settle,
+not snapshot state, and roles are data on the existing ~Run~ record.
+
+** Base changes this child needs
+
+One line, added to the hook seam row 13 already carries:
+
+| #  | File                          | Change                                                          | Size    | Reason                                                                    |
+|----+-------------------------------+-----------------------------------------------------------------+---------+----------------------------------------------------------------------------|
+| 13+| ~crates/herdr-core/src/runtime.rs~ | one call, ~report::capture_at_settle(&terminal, &record)~, inside the finish hook's settled arm (beside the existing ~observe_finish~ call in ~observe_run_finish~, ~runtime.rs:327~) | 1 line | capture must happen at the settle observation, and ~Core::record_finish~ is the only place the daemon observes it; a second capture path would race the settle or capture at a different moment than the exit fact |
+
+The line is structural because ~observe_run_finish~ currently hands the
+finish to ~hooks::observe_finish~ and nothing else; the call must stand where
+the settled outcome is known, which is inside that one function. It reads two
+records the caller already holds (~terminal~, cloned in the function's first
+line; ~record~, found by the hook), writes no terminal fact, takes no second
+lock, and does no IO beyond ~write_atomic~ of the bounded body — which the
+hook's existing contract already permits, because the run and lease tables
+mark themselves dirty and the write happens on the caller's path, not under
+the lock. Everything else is new code under ~orchestration/~, touching no
+upstream line.
+
+Explicitly not changed, and rejected in review if a patch tries:
+~terminals.rs~, ~events.rs~, ~holder.rs~, ~holder_proto.rs~, ~wire.rs~,
+~api.rs~, ~api/types.rs~, ~cli.rs~, ~leases.rs~, ~workspace.rs~,
+~admission.rs~, ~graph.rs~, ~barrier.rs~, ~audit.rs~, ~git.rs~,
+~occupancy.rs~, ~persistence.rs~, ~orchestration/mod.rs~, and every file
+under ~orchestration/run/~.
+
+** Deviations from the master design that the shipped code forces
+
+1. *The plan's ~Admission.role~ already defaults from the hint.* Child 3's
+   ~admission.rs:490~ fills ~Admission.role~ from ~task_role~ with a ~worker~
+   default, so the hint flows to dispatch as a suggestion today. The master's
+   roles spec says the hint "SHALL NOT be used as authority"; nothing grants
+   authority with it, and this child's test proves a coordinator hint over a
+   stated worker records a worker. No change is needed beyond the test, but
+   the master's tasks.org hint wording ("the tasks.org ROLE hint is advisory
+   only") is read as: the hint may pre-fill the delegate suggestion, and the
+   stated role at admission wins.
+2. *The finish hook is the only settle path, and it is child 2's file.* The
+   master's report section says capture happens "when the run settles"; the
+   shipped settle lives inside ~hooks::observe_finish~. Editing ~hooks.rs~
+   would breach the ownership table, so the capture call stands in the hook's
+   caller (~runtime.rs~, ~observe_run_finish~), by the base-row-13 extension
+   above. The function this child adds is in ~report.rs~ and is the only new
+   code on that path.
+3. *~terminal.read~ is a wire method with a caller, not a function the
+   orchestration layer can call.* The master says the tail is captured "with
+   ~terminal.read~"; the orchestration layer never reaches into ~api.rs~, and
+   ~terminal.read~'s handler serves from ~Core::screen_text~. The capture
+   therefore reads ~Core::screen_text~ — the same source, the same text — and
+   states the equivalence here so the master's wording is honored in source,
+   not in name. The wire method is untouched.
+4. *The report body's storage location field is child 2's ~location~.* The
+   master's field list says the report carries "location"; child 2 shipped it
+   as ~Option<String>~ and its ~record_report~ requires it non-empty for
+   ~preserved~. This child fills it with the stored file name
+   (~<run_id>-<attempt>.txt~ under ~orchestration/reports/~), which is the
+   reading child 2's own test already implies ("capture the trailing terminal
+   output, then record it as preserved").
+5. *The acceptance declaration needs one CLI leaf-model key the upstream CLI
+   does not report yet.* ~ACCEPT~ is not in the measured key list
+   (~org-tasks.js:16~). The daemon reads it from the CLI document with a
+   serde-default field and never parses Org; until the CLI fork reports the
+   key, acceptance sets are empty and no run verifies, which is the fail-closed
+   reading. The master's tasks.org leaf is amended to name the dependency.
+6. *The master's leaf wording "never die_with_parent" is stale.* Resolved and
+   corrected above, with the exact edit; the governing decision is the
+   master's own parent-death section and child 2's shipped ~spawn_flags~.
+7. *The master's invariant I27 names ~run::tests::panel_none_has_no_viewer~.*
+   The file it names is child 2's, and child 2 explicitly deferred the viewer
+   assertion to this child. The test lands in ~roles.rs~
+   (~roles::tests::panel_none_has_no_viewer~) and the master's invariant table
+   row is updated to name it there, in the same commit.
+
+** Invariants this child must satisfy
+
+The master's invariant rows I26 and I27 are this child's to complete; child 2
+proved the verdict halves. The role-refusal and isolation rows come from the
+master's acceptance-gate row for this child ("role refusals, isolation, report
+capture from trailing output, both success facts, and all three
+~report_not_disposed~ cases").
+
+| #   | Invariant or requirement                                        | Proving test                                              | File          |
+|-----+------------------------------------------------------------------+-----------------------------------------------------------+---------------|
+| I26 | Zero exit with failing acceptance is not verified; passing acceptance with unconfirmed exit is not verified; captured without a reporting command | ~report::tests::exit_zero_is_not_acceptance~ extends the verdict half with the capture: settle, capture, record, assert the run is not verified with the failing command named; the unconfirmed-exit direction reuses child 2's shipped assertions beside the capture | ~report.rs~ |
+| I27 | A run with panel none has no viewer and keeps the headless size  | ~roles::tests::panel_none_has_no_viewer~                   | ~roles.rs~    |
+| Gate| Role refusals name caller role, operation, holding role          | ~roles::tests::a_refusal_names_the_three_parts~ and ~roles::tests::worker_cannot_administer~, ~roles::tests::reviewer_cannot_take_a_write_lease~, ~roles::tests::planner_blocked_by_a_live_lease~ | ~roles.rs~    |
+| Gate| The hint does not grant a role                                   | ~roles::tests::the_hint_does_not_grant_a_role~             | ~roles.rs~    |
+| Gate| An unbound terminal holds worker at most                          | ~roles::tests::an_unbound_terminal_holds_worker_at_most~   | ~roles.rs~    |
+| Gate| Concurrent runs hold distinct terminals; labels change no decision | ~roles::tests::runs_hold_distinct_terminals~, ~roles::tests::stripped_labels_change_no_lease_decision~ | ~roles.rs~    |
+| Gate| Report captured without any reporting command; tail at settle     | ~report::tests::the_tail_is_taken_at_settle~, ~report::tests::captured_without_a_reporting_command~ | ~report.rs~   |
+| Gate| Trailing defined: silence after the last turn is an absent report  | ~report::tests::silence_after_the_last_turn_is_absent~     | ~report.rs~   |
+| Gate| Body capped and stored beside the record, not in ~runs.json~       | ~report::tests::the_body_is_capped_and_stored_beside_the_record~ | ~report.rs~ |
+| Gate| Acceptance: declared per leaf, exec in workspace, outside the lock, timeout, order, unrunnable is failure | ~report::tests::acceptance_runs_in_the_workspace~, ~report::tests::a_command_that_cannot_run_is_a_failure~, ~report::tests::every_command_must_pass~, ~report::tests::an_empty_acceptance_set_is_not_a_pass~ | ~report.rs~   |
+| Gate| All three ~report_not_disposed~ cases (settled without a tail; absent-confirmed half-specified; stale attempt) | ~report::tests::report_not_disposed_has_three_cases~ (extending child 2's per-attempt test with the capture path) | ~report.rs~   |
+| Gate| Survival default: ephemeral_parent uses die_with_parent            | ~roles::tests::a_delegated_worker_dies_with_its_parent~ (extends the shipped ~spawn_flags~ test with the admission default path) | ~roles.rs~    |
+
+Every test is a lib unit test over records, terminal facts, and real
+scratch git repositories where a workspace is needed, in the isolated session
+the repository's traps require; the acceptance tests run real commands
+(~true~, ~false~, ~sh -c 'exit 3'~) through the same exec path shape, never a
+real agent.
+
+* What this child does not do
+
+| Concern                                             | Owner                                         |
+|-----------------------------------------------------+-----------------------------------------------|
+| RPC registration, parameter and result types, schema  | ~torcho-rpc-cli-and-host-bridge~ (child 5)    |
+| CLI verbs, the ~torcho~ binary, the flat verb surface | ~torcho-rpc-cli-and-host-bridge~ (child 5)    |
+| The document channel (~torcho.board~, ~torcho.run.*~) | ~torcho-rpc-cli-and-host-bridge~ (child 5)    |
+| Dispatch: the delegate path and the loop that applies a plan | ~torcho-rpc-cli-and-host-bridge~ (child 5), applying child 3's plan |
+| Admission: readiness, arbitration, sampling, the window | ~torcho-openspec-dag-and-admission~ (child 3, shipped) |
+| The ~hc kill~ and ~hc rm~ guard and ~--force~         | ~torcho-rpc-cli-and-host-bridge~ (child 5)    |
+| The verdict half of reports (~record_report~, ~report_disposed~, ~acceptance_passed~ semantics) | ~torcho-run-lifecycle-state-machine~ (child 2, shipped; this child calls it) |
+| Lease release, audit order, barrier                   | ~torcho-workspace-and-leases~ (child 1, shipped) |
+
+* Risks / Trade-offs
+
+- The role check is per operation and the caller identity is declared, not
+  proven: a client that lies about its ~caller~ address gets the bound run's
+  role, which is the leak the write token already bounds. Role authority adds
+  orchestration-operation safety only; it is not an authentication story, and
+  the spec says so rather than implying one.
+- Capture at settle reads the screen after the process ended. A full-screen
+  worker that died on an alternate screen leaves the snapshot as the source;
+  ~screen_text~ covers it, but the text of an alternate screen is the
+  application's final frame, which is the discipline the master accepts
+  ("evidence and leftovers belong in the last segment").
+- The 256 KiB cap truncates from the front. A summary at the very start of a
+  huge final segment loses its beginning; the cap is recorded, and the
+  terminal's own scrollback still holds the rest for a person.
+- Acceptance through ~machine.exec~ inherits ~exec~'s ~MAX_RUNNING~ (16) and
+  ~MAX_TIMEOUT~ (600 s): a change declaring more acceptance commands than the
+  exec budget holds fails with the budget named rather than queueing, which is
+  the fail-closed reading.
+- The one-line hook extension touches ~runtime.rs~, which upstream changes
+  most. The anchor is inside the function row 13 already anchors, so a
+  replaying rebase meets both edits at the same place.
+
+* Migration Plan
+
+Rollout. Purely additive. No method is registered and no verb exists until
+child 5, so ~rpc.discover~ and the released schema are unchanged; the capture
+call changes no behavior for plain ~hc~ users because it acts only on runs,
+and no run exists until ~run.delegate~ is registered.
+
+Rollback. Delete ~orchestration/roles.rs~ and ~orchestration/report.rs~,
+remove the one capture call and its declaration from ~runtime.rs~ and
+~orchestration/mod.rs~, and drop the ~orchestration/reports/~ directory. No
+record format changed: the ~report~ fields this child fills are child 2's,
+already in the schema, and absent-confirmed records written by ~run.report~
+stay readable without this code.
+
+Archive. This child may be archived when its named tests pass, the whole suite
+passes (~just check~), the compatibility test is unchanged, and
+~git diff --stat~ against ~02d271a~ shows only the two new files under
+~orchestration/~, the one-line hook extension and its declaration in
+~runtime.rs~ and ~orchestration/mod.rs~, and the master's three documented
+edits (the stale leaf correction, the I27 row, the tasks.org hint line).
+
+* Open Questions
+
+None. The two questions this child could have faced — which side wins on
+~die_with_parent~, and where the acceptance declaration lives — are decided
+above, with the master's own text quoted.
