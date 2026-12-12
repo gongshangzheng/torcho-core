@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "taskModel": "leaf-v1",
   "sourcePath": "tasks.org",
-  "sourceSha256": "464bad478bf68a4df1c29c24f8bbe23a54730373767b857dc7fe59963901f076",
+  "sourceSha256": "a584b2e362990b97cd2982de282cf474c2b565fc2a138b1b05d53667def12c14",
   "nodes": [
     {
       "taskId": "07c2afc9-194f-4b60-aecd-3cd3fb479364",
@@ -38,18 +38,16 @@
         "cancelled": false,
         "reason": "undelivered_children",
         "undeliveredChildIds": [
-          "98d42e68-cd44-4ed9-84c9-1e72ca09a712",
-          "3845c5ca-2561-44dc-9261-9d016ff0ad33",
           "2f4c31eb-e100-4b1d-9f08-5b9493d78909",
           "d0fc35af-51a6-47b4-809a-2f2f9d1317f6"
         ]
       },
       "summary": {
         "leafCount": 5,
-        "deliveredLeafCount": 1,
+        "deliveredLeafCount": 3,
         "cancelledLeafCount": 0,
-        "closedLeafCount": 1,
-        "incompleteLeafCount": 4
+        "closedLeafCount": 3,
+        "incompleteLeafCount": 2
       }
     },
     {
@@ -102,8 +100,8 @@
       "taskId": "98d42e68-cd44-4ed9-84c9-1e72ca09a712",
       "position": "1.2",
       "line": 27,
-      "state": "DOING",
-      "materializedState": "DOING",
+      "state": "DONE",
+      "materializedState": "DONE",
       "role": "leaf",
       "parentId": "07c2afc9-194f-4b60-aecd-3cd3fb479364",
       "ancestorIds": [
@@ -122,32 +120,38 @@
         "blockedBy": []
       },
       "delivery": {
-        "delivered": false,
-        "closed": false,
+        "delivered": true,
+        "closed": true,
         "cancelled": false,
-        "reason": "incomplete_state",
+        "reason": "delivered",
         "undeliveredChildIds": [],
         "evidence": {
           "criteriaSha256": "c890b1571e75df0245ce67358e53c44d994efd32360511078d6cd2e8bf7b167d",
-          "status": "missing_evidence",
-          "validPass": false,
-          "recordCount": 0
+          "status": "verified_pass",
+          "validPass": true,
+          "recordCount": 1,
+          "latestResult": "pass",
+          "latestMatchingResult": "pass",
+          "latestCriteriaSha256": "c890b1571e75df0245ce67358e53c44d994efd32360511078d6cd2e8bf7b167d",
+          "latestRecordedAt": "2026-12-12T01:57:48.131Z",
+          "latestPassCriteriaSha256": "c890b1571e75df0245ce67358e53c44d994efd32360511078d6cd2e8bf7b167d",
+          "latestPassRecordedAt": "2026-12-12T01:57:48.131Z"
         }
       },
       "summary": {
         "leafCount": 1,
-        "deliveredLeafCount": 0,
+        "deliveredLeafCount": 1,
         "cancelledLeafCount": 0,
-        "closedLeafCount": 0,
-        "incompleteLeafCount": 1
+        "closedLeafCount": 1,
+        "incompleteLeafCount": 0
       }
     },
     {
       "taskId": "3845c5ca-2561-44dc-9261-9d016ff0ad33",
       "position": "1.3",
-      "line": 36,
-      "state": "DOING",
-      "materializedState": "DOING",
+      "line": 44,
+      "state": "DONE",
+      "materializedState": "DONE",
       "role": "leaf",
       "parentId": "07c2afc9-194f-4b60-aecd-3cd3fb479364",
       "ancestorIds": [
@@ -166,30 +170,36 @@
         "blockedBy": []
       },
       "delivery": {
-        "delivered": false,
-        "closed": false,
+        "delivered": true,
+        "closed": true,
         "cancelled": false,
-        "reason": "incomplete_state",
+        "reason": "delivered",
         "undeliveredChildIds": [],
         "evidence": {
           "criteriaSha256": "dd00da92d4b31499108b80075100ff2222791c12b44a85c0c5083096fcbd8a6a",
-          "status": "missing_evidence",
-          "validPass": false,
-          "recordCount": 0
+          "status": "verified_pass",
+          "validPass": true,
+          "recordCount": 1,
+          "latestResult": "pass",
+          "latestMatchingResult": "pass",
+          "latestCriteriaSha256": "dd00da92d4b31499108b80075100ff2222791c12b44a85c0c5083096fcbd8a6a",
+          "latestRecordedAt": "2026-12-12T01:57:54.052Z",
+          "latestPassCriteriaSha256": "dd00da92d4b31499108b80075100ff2222791c12b44a85c0c5083096fcbd8a6a",
+          "latestPassRecordedAt": "2026-12-12T01:57:54.052Z"
         }
       },
       "summary": {
         "leafCount": 1,
-        "deliveredLeafCount": 0,
+        "deliveredLeafCount": 1,
         "cancelledLeafCount": 0,
-        "closedLeafCount": 0,
-        "incompleteLeafCount": 1
+        "closedLeafCount": 1,
+        "incompleteLeafCount": 0
       }
     },
     {
       "taskId": "2f4c31eb-e100-4b1d-9f08-5b9493d78909",
       "position": "1.4",
-      "line": 45,
+      "line": 61,
       "state": "TODO",
       "materializedState": "TODO",
       "role": "leaf",
@@ -200,27 +210,20 @@
       "childIds": [],
       "descendantLeafIds": [],
       "entry": {
-        "ready": false,
+        "ready": true,
         "ownDependencies": [
           "98d42e68-cd44-4ed9-84c9-1e72ca09a712"
         ],
         "effectiveDependencies": [
           "98d42e68-cd44-4ed9-84c9-1e72ca09a712"
         ],
-        "blockedBy": [
-          {
-            "dependencyId": "98d42e68-cd44-4ed9-84c9-1e72ca09a712",
-            "sourceTaskId": "2f4c31eb-e100-4b1d-9f08-5b9493d78909",
-            "inherited": false,
-            "reason": "not_delivered"
-          }
-        ]
+        "blockedBy": []
       },
       "delivery": {
         "delivered": false,
         "closed": false,
         "cancelled": false,
-        "reason": "entry_blocked",
+        "reason": "incomplete_state",
         "undeliveredChildIds": [],
         "evidence": {
           "criteriaSha256": "5e17afca830cb3ffbaaf06314c6463e6c1b2fab599ae90dd0a22b285e55ad411",
@@ -240,7 +243,7 @@
     {
       "taskId": "d0fc35af-51a6-47b4-809a-2f2f9d1317f6",
       "position": "1.5",
-      "line": 54,
+      "line": 70,
       "state": "TODO",
       "materializedState": "TODO",
       "role": "leaf",
@@ -317,10 +320,10 @@
   ],
   "summary": {
     "leafCount": 5,
-    "deliveredLeafCount": 1,
+    "deliveredLeafCount": 3,
     "cancelledLeafCount": 0,
-    "closedLeafCount": 1,
-    "incompleteLeafCount": 4
+    "closedLeafCount": 3,
+    "incompleteLeafCount": 2
   },
   "cycleEdges": [],
   "diagnostics": []
