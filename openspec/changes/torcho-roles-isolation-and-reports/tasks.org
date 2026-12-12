@@ -3,12 +3,12 @@
 #+OPENSPEC_TASK_MODEL: leaf-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 
-* TODO Child 4 torcho-roles-isolation-and-reports
+* DOING Child 4 torcho-roles-isolation-and-reports
 :PROPERTIES:
 :ID: 71423a1b-33c9-4d0d-b0b0-1b5769fdfcef
 :END:
 Role contracts stated at admission with typed refusals and a stated trust boundary, per-run terminal isolation, panel policy completed with the I27 viewer assertion, report capture from the trailing output, acceptance commands through the daemon's exec, and the report disposition feeding the reclaim gate. Two new files, ~roles.rs~ and ~report.rs~; one line on the finish-hook seam.
-** TODO Role table, caller resolution, and typed refusals
+** DOING Role table, caller resolution, and typed refusals
 :PROPERTIES:
 :ID: c4a1e001-0001-4000-8000-000000000001
 :FILES: crates/herdr-core/src/orchestration/roles.rs
