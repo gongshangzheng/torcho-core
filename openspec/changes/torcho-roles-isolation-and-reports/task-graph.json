@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "taskModel": "leaf-v1",
   "sourcePath": "tasks.org",
-  "sourceSha256": "8c7d9a9024e80a65e6ed125ce8d6b06e835f88b68a6d55abc96c3605ef94f6b2",
+  "sourceSha256": "771b2ad765a0a38083281fb9b0370b90e5d78042e9d68eeb368007446c4bc216",
   "nodes": [
     {
       "taskId": "71423a1b-33c9-4d0d-b0b0-1b5769fdfcef",
@@ -38,16 +38,15 @@
         "cancelled": false,
         "reason": "undelivered_children",
         "undeliveredChildIds": [
-          "c4a1e001-0004-4000-8000-000000000004",
           "c4a1e001-0005-4000-8000-000000000005"
         ]
       },
       "summary": {
         "leafCount": 5,
-        "deliveredLeafCount": 3,
+        "deliveredLeafCount": 4,
         "cancelledLeafCount": 0,
-        "closedLeafCount": 3,
-        "incompleteLeafCount": 2
+        "closedLeafCount": 4,
+        "incompleteLeafCount": 1
       }
     },
     {
@@ -200,8 +199,8 @@
       "taskId": "c4a1e001-0004-4000-8000-000000000004",
       "position": "1.4",
       "line": 68,
-      "state": "TODO",
-      "materializedState": "TODO",
+      "state": "DONE",
+      "materializedState": "DONE",
       "role": "leaf",
       "parentId": "71423a1b-33c9-4d0d-b0b0-1b5769fdfcef",
       "ancestorIds": [
@@ -220,10 +219,10 @@
         "blockedBy": []
       },
       "delivery": {
-        "delivered": false,
-        "closed": false,
+        "delivered": true,
+        "closed": true,
         "cancelled": false,
-        "reason": "incomplete_state",
+        "reason": "delivered",
         "undeliveredChildIds": [],
         "evidence": {
           "criteriaSha256": "29653190cbac77f7be109a7cbc21a4d7c5d31373b71698cf530fe7d7f294ee6b",
@@ -240,10 +239,10 @@
       },
       "summary": {
         "leafCount": 1,
-        "deliveredLeafCount": 0,
+        "deliveredLeafCount": 1,
         "cancelledLeafCount": 0,
-        "closedLeafCount": 0,
-        "incompleteLeafCount": 1
+        "closedLeafCount": 1,
+        "incompleteLeafCount": 0
       }
     },
     {
@@ -260,27 +259,20 @@
       "childIds": [],
       "descendantLeafIds": [],
       "entry": {
-        "ready": false,
+        "ready": true,
         "ownDependencies": [
           "c4a1e001-0004-4000-8000-000000000004"
         ],
         "effectiveDependencies": [
           "c4a1e001-0004-4000-8000-000000000004"
         ],
-        "blockedBy": [
-          {
-            "dependencyId": "c4a1e001-0004-4000-8000-000000000004",
-            "sourceTaskId": "c4a1e001-0005-4000-8000-000000000005",
-            "inherited": false,
-            "reason": "not_delivered"
-          }
-        ]
+        "blockedBy": []
       },
       "delivery": {
         "delivered": false,
         "closed": false,
         "cancelled": false,
-        "reason": "entry_blocked",
+        "reason": "incomplete_state",
         "undeliveredChildIds": [],
         "evidence": {
           "criteriaSha256": "7c5e5cf15f1aecac5a3fdd4c59ff3a22fa7169af75c8e0c92b25265075625083",
@@ -326,10 +318,10 @@
   ],
   "summary": {
     "leafCount": 5,
-    "deliveredLeafCount": 3,
+    "deliveredLeafCount": 4,
     "cancelledLeafCount": 0,
-    "closedLeafCount": 3,
-    "incompleteLeafCount": 2
+    "closedLeafCount": 4,
+    "incompleteLeafCount": 1
   },
   "cycleEdges": [],
   "diagnostics": []
