@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "taskModel": "leaf-v1",
   "sourcePath": "tasks.org",
-  "sourceSha256": "b68634527f769a475b7c73e12ff9eb58f820d5fe281494f016534671fdf790d0",
+  "sourceSha256": "bd36682dba9ccbd61f26e079e1f22777a4260dd99a12c5fd7225886989fafd05",
   "nodes": [
     {
       "taskId": "71423a1b-33c9-4d0d-b0b0-1b5769fdfcef",
@@ -276,13 +276,13 @@
           "criteriaSha256": "7c5e5cf15f1aecac5a3fdd4c59ff3a22fa7169af75c8e0c92b25265075625083",
           "status": "verified_pass",
           "validPass": true,
-          "recordCount": 1,
+          "recordCount": 2,
           "latestResult": "pass",
           "latestMatchingResult": "pass",
           "latestCriteriaSha256": "7c5e5cf15f1aecac5a3fdd4c59ff3a22fa7169af75c8e0c92b25265075625083",
-          "latestRecordedAt": "2026-12-12T00:49:09.470Z",
+          "latestRecordedAt": "2026-12-12T01:02:59.399Z",
           "latestPassCriteriaSha256": "7c5e5cf15f1aecac5a3fdd4c59ff3a22fa7169af75c8e0c92b25265075625083",
-          "latestPassRecordedAt": "2026-12-12T00:49:09.470Z"
+          "latestPassRecordedAt": "2026-12-12T01:02:59.399Z"
         }
       },
       "summary": {
