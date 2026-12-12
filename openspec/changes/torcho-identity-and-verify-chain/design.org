@@ -1,0 +1,270 @@
+#+TITLE: Design
+
+* Context
+
+The review at /var/tmp/torcho-core-review/report.md (section 4.1 P0-1, P0-2,
+P0-3) and the maintainer's approved decisions (item 40, e1336) fix the shape
+of this change: per-run lease tokens authorize worker-level operations, local
+configuration authorizes the coordinator, and acceptance commands arrive
+through a new ~run.delegate~ ~accept~ field. Commit a485d34 already landed
+the release half of P0-1: ~lease_release~ decides ownership from the
+presented capability digest and generation alone, never from the stated
+caller address. This design states what remains: the identity resolution for
+every other mutating method, and the daemon-side executor for the verify
+chain.
+
+Facts this design relies on, read from the tree at d559a5f rather than
+assumed:
+
+- ~schema/released.openrpc.json~ (v0.1.23) contains none of the orchestration
+  methods. The whole orchestration surface is unreleased; parameters may
+  change without touching the compat test.
+- The lease token is 256 bits of randomness minted per acquisition, delivered
+  only into the run terminal's spawn environment as ~HC_ORCH_LEASE_TOKEN~,
+  stored only as a SHA-256 digest, and proven by ~digest_of_token~. The
+  digest is in ~LeaseRecord.capability_digest~ and in the acquire result's
+  ~capability_digest~ field.
+- ~roles::resolve_for_terminal~ resolves a ~caller~ terminal address to the
+  role recorded on the non-terminal run bound to it, and worker at most
+  otherwise. This path exists, is tested, and stays; what this change removes
+  is the second branch that parses a stated ~role~ string.
+- Twelve orchestration params structs carry ~#[arg(skip)] role~; ~cli/orch.rs~
+  sends ~role: "coordinator"~ on ~doctor --clear-barrier~ (the one shipped
+  self-report call site) and threads ~role~ through delegate, decide, reap,
+  close, recover, release, and report. The ~DelegateParams.role~ field is
+  different in kind: it states the admitted run's role (record data), which
+  the roles spec requires, and it stays.
+- The verify half is shipped and waiting for a caller: ~Event::Verify~ from
+  ~Settled~ requires ~evidence_recorded~ and
+  ~evidence_commit_matches_head~; ~verdict::record_evidence~ sets ~recorded~
+  only when the acceptance outcomes are non-empty and all zero and a commit
+  is named; ~report::run_one~/~run_all~ run declared commands in a workspace
+  through ~crate::exec~ (own process group, no terminal, ~MAX_RUNNING~
+  slots, timeout cap ~MAX_TIMEOUT~ = 600 s) outside the state lock. None of
+  these have a production caller today.
+- The forked OpenSpec CLI's leaf model reports ~taskRole~ (the ~:ROLE:~
+  hint) but carries no ~accept~ key, and ~task-graph.json~ persists neither
+  hint. The decision to pass acceptance through ~run.delegate~ therefore
+  matches the tool as it is, not as a future leaf model would have it.
+
+* Goals / Non-Goals
+
+Goals. A caller's authority comes from a capability the daemon minted and can
+check, never from a string the client typed. The verify chain runs in
+production: a settled run reaches ~Verified~ without a person. Every rule
+lands with a named refusal scenario and a test.
+
+Non-goals. No peer-pid parent-chain identification. No new authentication
+framework beyond the two token kinds the lease module already shapes. No
+replay protection ledger for verify (see Repeats). No change to released
+methods, the ~Terminal~ struct, event shapes, or configuration keys beyond
+reading one environment variable the daemon already inherits. No
+implementation work in this revision: the original antigravity worker resumes
+the implementation (approved decision 3).
+
+* Decisions
+
+** Caller identity: tokens, not statements
+
+*** The three identities
+
+The daemon resolves one caller identity per request, in this order; the first
+match wins and later fields cannot upgrade it:
+
+1. *Coordinator token* — the request carries ~coordinator_token~ whose
+   ~digest_of_token~ equals the digest of ~HC_ORCH_COORDINATOR_TOKEN~ taken
+   from the daemon process's environment at boot. The caller acts as
+   coordinator. The digest is held in memory only; it is never written to
+   disk, logged, or echoed in an error.
+2. *Run token* — the request carries ~capability_token~ whose digest matches
+   the ~capability_digest~ of a lease record that is bound to a live terminal
+   and to a run in a non-terminal state. The caller acts with that run's
+   recorded role. The lease-token path authorizes exactly the two
+   worker-level operations that role already grants: ~LeaseReleaseOwn~ for
+   that run's lease and ~ReportOwnAttempt~ for that run's attempt. It grants
+   nothing else; a run token presented with a coordinator operation is
+   refused as ~role_denied~, naming worker.
+3. *Caller terminal* — the request carries ~caller~ and no token. The role is
+   ~resolve_for_terminal~'s answer, worker at most.
+
+No token and no caller: worker, at most, and only the operations worker
+already holds. A request that carries both tokens resolves as coordinator
+(order 1 first); the two digest spaces are 256-bit random and colliding is
+not a usable attack, and the resolution order is fixed so a client cannot
+choose its own precedence.
+
+*** What the coordinator may do, and the guard against its own leak
+
+The coordinator token holds every operation the role table already gives the
+coordinator role. The boundary the review demanded — the daemon must not
+grant authority from a self-reported field — is met because both tokens are
+secrets the daemon minted or its operator placed, not strings the client
+invented. The wire field ~role~ is deleted from all params except
+~DelegateParams~; the parser never reads it again.
+
+*** Token lifecycle
+
+| Stage | Rule |
+|-------+------|
+| Mint | The lease token is minted at delegate time (shipped ~mint_capability~); the coordinator token is the operator's environment value at daemon boot. |
+| Delivery | The lease token travels only in the run terminal's spawn environment (~HC_ORCH_LEASE_TOKEN~). The coordinator token travels in each operator client's own environment; the CLI passes it through the additive ~coordinator_token~ params field from ~HC_ORCH_COORDINATOR_TOKEN~ in the invoking shell. |
+| Storage | Only SHA-256 digests are stored: the lease digest on the lease record, the coordinator digest in daemon memory. Tokens never touch disk. |
+| Logs and queries | ~run.list~, ~run.get~, ~lease.list~, and documents carry digests only, as shipped. No new output prints a token or the coordinator digest. |
+| Revocation | A lease token dies with its lease: after release the digest no longer matches a live lease, so the run-token identity stops resolving. The coordinator token is replaced by restarting the daemon with a new environment value; a daemon restart also clears nothing about lease digests, which stay bound to their records. |
+| Reuse across runs | A run token is minted per run; presenting it against another run's lease fails the digest match. A leaked run token can only act within its own run's two worker operations until the lease is released — the capability the review's P0-1 named, now closed. |
+| Mixing | The coordinator token never substitutes for a lease token: ~LeaseReleaseOwn~ on a live owner still needs the run's own token or a discretionary reason, because ~decide_release~ returns ~discretion_release~ for a live owner regardless of which identity resolved. Role and capability stay separate, as the roles spec states. |
+
+The audit gains the two fields the shipped write-leases spec already promises:
+~AuditEvent::Attempt~ and ~AuditEvent::Result~ carry ~discretionary~ (bool)
+and ~reason~ (optional string), written on the discretionary path; the
+release action becomes ~release_discretionary~ there, distinguishable from a
+token-owner ~release~. Readers tolerate the old spelling, which stays valid
+for released-as-proven-exit deletions.
+
+*** Refusals and their tests
+
+| Scenario | Refusal | Test |
+|----------+---------+------|
+| ~role: "coordinator"~ in the request body | Field absent from the schema; a client sending it is ignored — authority does not come from it | ~api::tests::stated_role_grants_nothing~ |
+| Mutating call with no token and no bound terminal | ~role_denied~ naming worker | extension of the shipped ~api::tests::worker_merge_refused_at_the_wire~ |
+| Wrong or stale ~capability_token~ on ~lease.release~ | ~forbidden~ (shipped digest-mismatch path) | shipped ~tests/orchestration_lease_release.rs~ |
+| Run token over a coordinator operation | ~role_denied~ naming worker | ~api::tests::run_token_cannot_coordinate~ |
+| Coordinator token on a live owner's release without ~--discretionary --reason~ | ~discretion_release~ (unchanged ~decide_release~ verdict) | extension of the shipped release test |
+| ~coordinator_token~ wrong | treated as absent: the identity falls through to caller-terminal or worker; the error names what was checked | ~api::tests::wrong_coordinator_token_is_not_coordinator~ |
+
+** Verify chain: the daemon executes the acceptance commands
+
+*** The accept field
+
+~DelegateParams~ gains ~accept: Vec<String>~ (shell lines, executed by
+~crate::exec~ with ~line~, as ~report::run_one~ already does). The record
+stores them on the new ~acceptance~ field, written at admission together
+with the role and policy fields and immutable afterwards, like them. Empty is
+the default and never passes: ~acceptance_passed~ already refuses an empty
+set, and the verify executor records the empty set as evidence-not-recorded
+rather than treating it as a pass or skipping it.
+
+*** The executor
+
+The daemon runs the leaf's acceptance commands once per settled attempt,
+outside the state lock, in the run's workspace:
+
+1. The finish hook (shipped ~observe_finish~) settles the run on the proven
+   exit. The settle transition is durable; the record is ~Settled~.
+2. A task queued on the daemon's existing async runtime picks the settled
+   record up (see Trigger below), reads ~record.acceptance~, takes the
+   workspace path from the workspace record, and runs
+   ~report::run_all~: each line through ~crate::exec~ with the default 60 s
+   timeout, in the workspace path as cwd, outside the state lock, with
+   ~MAX_RUNNING~ bounding concurrency.
+3. The workspace branch head is read (a ~git rev-parse~ in the workspace, the
+   same subprocess style ~occupancy.rs~ uses), still outside the lock.
+4. The outcomes and the head commit are recorded through the shipped
+   ~verdict::record_evidence~ and the run advances through the shipped
+   ~Event::Verify~ edge under the state lock; the verify edge re-checks
+   ~evidence_recorded~ and ~evidence_commit_matches_head~ as shipped.
+5. ~save~ persists and publishes, as every mutating handler ends today.
+
+A failing command, a command that cannot start, a timeout, or a signal ends
+the pass with the failure named (shipped ~CommandResult::outcome~), records
+~evidence.recorded = false~, and leaves the run in ~Settled~: the next
+~run.reap~ parks it in ~NeedsHuman~ naming ~evidence_not_recorded~, which is
+the shipped fail-closed verdict for a failed acceptance run. A person can
+then decide. The daemon does not retry acceptance on its own.
+
+*** Trigger, and why there is no second scheduler here
+
+The queue task subscribes to ~Core.changed~, the notification every finish
+already sends. On wake it scans the run table for ~Settled~ records whose
+~evidence.recorded_ms~ is ~None~, and runs the executor for them. This is
+not the admission scheduler and does not reopen the scheduler-wiring question
+(review item S2, out of scope): it is one consumer of an existing
+notification, in the same file family as the finish hook, with the same
+re-check-on-wake discipline ~run.wait~ uses. A lost wakeup delays verification
+until the next notify or the next delegate's save, and the
+~Settled~-state scan finds the record anyway; the state machine is the
+authority, the trigger only prompts it.
+
+*** Lock discipline
+
+Every step that touches records or runs a subprocess is outside the state
+lock except the two record writes (evidence, verify edge), which are short,
+lock-held mutations the transition module already shapes. The executor never
+runs an acceptance command while holding the lock — the exact defect the
+review found in the shipped handlers (P1-4) and refuses here.
+
+*** Attempt attribution, repeats, stale results, and mid-execution parks
+
+- *Attribution.* Evidence, like the report, is bound to the attempt it was
+  produced for: ~record_evidence~ writes into the record the executor read
+  under the lock, keyed ~(run_id, attempt)~; a run that moved between the
+  executor's read and its write (a park, a decision) fails the re-fetch
+  compare and the executor abandons that pass without writing — the next
+  wake re-evaluates from the record's current state.
+- *Repeats.* The executor's own trigger is ~evidence.recorded_ms.is_none()~,
+  so a recorded attempt is never run twice by the executor. A caller-forced
+  second ~run.reap~ on a ~Verified~ record is the shipped idempotence of the
+  gate, not a re-execution.
+- *Stale results.* Evidence is meaningful only for the commit it names. The
+  verify edge re-checks ~evidence_commit_matches_head~ at apply time; if the
+  workspace head moved after the commands ran (a person, a merge), the edge
+  refuses with the precondition named and the stale evidence never verifies
+  anything. The next wake runs the commands again against the new head.
+- *Mid-execution park.* The executor holds no lock across the run; a park or
+  decision that lands while commands run is recorded first (whoever holds the
+  lock wins), and the executor's write step re-fetches the record, sees the
+  changed state, and abandons without writing. ~Event::Verify~ from anything
+  but ~Settled~ is refused by the transition table, so a raced write cannot
+  verify a parked run.
+- *Restart and recovery.* Evidence is persisted with the record, so a restart
+  never reuses the previous attempt's evidence: ~record_evidence_ms~ riding
+  the record means a re-adopted ~Executing~ run that settles later is
+  verified from its own fresh pass, and a ~Settled~ record with recorded
+  evidence is left alone (the once-per-record guard). Recovery (shipped
+  four-class table) changes no evidence and reruns no acceptance, as the
+  run-lifecycle spec already requires; the queue task simply re-finds the
+  settled records it has not verified, after the startup reconcile, in the
+  same boot.
+
+*** Deltas
+
+- ~orchestration/roles-and-reports~ — MODIFIED: The trust boundary is stated
+  (tokens, not statements; the resolution order).
+- ~orchestration/run-lifecycle~ — MODIFIED: The record carries the master's
+  field list (adds ~acceptance~); ADDED: The daemon verifies a settled run by
+  executing its declared acceptance commands (the executor, its lock
+  discipline, attribution, repeats, restart).
+- ~orchestration/host-bridge~ — MODIFIED: Caller role gates every mutating
+  method (token resolution replaces the stated role); Delegate runs the
+  shipped steps in order (the ~accept~ param).
+
+* Risks / Trade-offs
+
+- The coordinator token lives in the daemon's environment; anyone who can
+  read the daemon process's environment can read it. That is the same
+  exposure the lease token already accepts (master design, Risks), and it is
+  the approved decision's mechanism.
+- ~HC_ORCH_COORDINATOR_TOKEN~ is read once at boot. An operator who rotates
+  it must restart the daemon; the refusal path names the restart.
+- The verify trigger is a notification consumer, so a pathological notify
+  storm wakes it often; the scan is in-memory over the run table under the
+  lock and costs nothing when no record is settled-and-unverified.
+- Empty ~accept~ runs stay in ~Settled~ with ~evidence_not_recorded~ until a
+  person decides. That is the approved fail-closed reading, and it makes
+  every delegated leaf need either acceptance commands or an abort decision.
+
+* Migration Plan
+
+One commit revises the documents only. The original antigravity worker
+implements from them when its quota resets (approved decision 3): the params
+cleanup, the token resolution at the boundary, the audit fields, the
+~acceptance~ field, the executor, and the deltas' tests, in that order, each
+behind its named test. No data migration: orchestration state files are
+session-scoped and unreleased.
+
+* Open Questions
+
+The coordinator token's variable name and the params field name are the two
+spelling choices the approved decision left open; the proposal names the
+defaults for the coordinator to confirm. Everything else is decided here and
+in the deltas.

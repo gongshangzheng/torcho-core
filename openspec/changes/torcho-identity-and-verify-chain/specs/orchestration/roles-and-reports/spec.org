@@ -1,0 +1,49 @@
+#+TITLE: Spec Delta — orchestration/roles-and-reports
+
+* MODIFIED Requirements
+
+** Requirement: The trust boundary is stated
+The daemon SHALL establish every caller's authority from a capability it
+itself minted or its operator placed, and SHALL NOT derive authority from a
+role string a request states. Authority comes from exactly three sources,
+stated below; anything else holds the worker role at most.
+
+*** Scenario: The coordinator token authorizes the coordinator
+- *WHEN* a request carries ~coordinator_token~ whose digest equals the digest of ~HC_ORCH_COORDINATOR_TOKEN~, read from the daemon process's environment at boot and held in memory only
+- *THEN* the request is evaluated as the coordinator role
+
+*** Scenario: A wrong coordinator token falls through
+- *WHEN* a request carries a ~coordinator_token~ whose digest does not match
+- *THEN* the field is treated as absent, the caller resolves through its terminal identity or as worker, and the refusal names what was checked
+
+*** Scenario: A run token acts only within its own run
+- *WHEN* a request carries ~capability_token~ whose digest matches the live write lease bound to a non-terminal run
+- *THEN* the caller acts with that run's recorded role, and only for releasing that run's own lease and reporting that run's own attempt
+
+*** Scenario: A run token cannot coordinate
+- *WHEN* a request carries a run's capability token and asks to merge, remove, decide, or clear the barrier
+- *THEN* the request is refused with ~role_denied~ naming the worker role, the operation, and the coordinator role
+
+*** Scenario: A released lease's token authorizes nothing
+- *WHEN* a caller presents a token whose digest matched a lease that has since been released
+- *THEN* the run-token identity does not resolve, and the caller holds worker at most
+
+*** Scenario: No statement grants authority
+- *WHEN* a request carries no matching token
+- *THEN* the caller resolves through its caller-terminal identity at most, an unbound caller holds worker at most, and no method except ~run.delegate~ reads a ~role~ request field
+
+*** Scenario: A worker process can report, not verify
+- *WHEN* the worker program inside a run terminal calls ~run.report~ for its own attempt with its run's capability token
+- *THEN* the disposition is recorded under its run's worker role, and the record shows the report came from the run's own terminal
+
+*** Scenario: A worker process cannot merge
+- *WHEN* the worker program inside a run terminal calls ~workspace.merge~
+- *THEN* the daemon refuses with the three-part refusal, exactly as for any other worker caller
+
+*** Scenario: Role never substitutes for the token
+- *WHEN* a coordinator-role caller asks for an operation that requires presenting the lease token it does not hold
+- *THEN* the request is refused for the missing capability, the coordinator token grants no substitute, and a live owner's lease is released only by its own token or a discretionary release with a reason
+
+*** Scenario: The audit records a discretionary release as discretionary
+- *WHEN* a discretionary release succeeds against a live owner
+- *THEN* the audit event carries ~discretionary~ true and the stated ~reason~, under an action distinguishable from a token-owner release

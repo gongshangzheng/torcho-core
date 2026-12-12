@@ -2,39 +2,105 @@
 
 * Why
 
-The design review (report section 6, P0 items 1 and 2) found two gaps that block
-production dispatch. The role gate trusts a self-reported ~role~ string, so any
-local client that omits ~caller~ acts as coordinator. Delegated runs also stop at
-~Settled~: nothing runs acceptance or records evidence, so ~run.reap~ parks every
-run in ~NeedsHuman~.
+The design review (/var/tmp/torcho-core-review/report.md, sections 4.1 and 6)
+found two gaps that block production dispatch, and the maintainer approved the
+repair direction in item 40 (decision e1336):
+
+1. P0-2 — the role gate trusts a self-reported ~role~ string. Any local client
+   that omits ~caller~ and writes ~role: "coordinator"~ acts as coordinator
+   (~caller_role~ in ~api/orchestration.rs:85~). Commit a485d34 already closed
+   the release half of P0-1 by deciding ownership from the capability token
+   only; the stated-role hole remains on every other mutating method.
+2. P0-3 — delegated runs stop at ~Settled~. Nothing runs the leaf's acceptance
+   commands or records evidence in production, so ~Event::Verify~ has no
+   caller, ~run.reap~ parks every settled run in ~NeedsHuman~, and the chain
+   ~delegate → settle → verify → reap → terminate~ is unreachable outside
+   unit tests.
 
 * What Changes
 
-** Caller identity (P0-2)
+** Caller identity (P0-2), per the approved decision
 
-The daemon derives the caller from the connection instead of the request body.
-Proposed source: the unix socket peer pid (~LOCAL_PEERPID~ on macOS,
-~SO_PEERCRED~ on Linux), walked up the parent chain to a terminal the daemon
-owns. A connection whose chain reaches no terminal is an external client and
-holds the coordinator role only when the socket owner uid matches the daemon.
-The ~role~ request field is removed from the wire schema (public interface
-change; the CLI stops sending it).
+Worker-level operations verify the per-run lease token; coordinator authority
+comes from local configuration, not from any wire field.
 
-** Verify chain (P0-3)
+- The ~role~ request field is removed from every orchestration params struct
+  except ~DelegateParams~, where ~role~ states the admitted run's role at
+  admission (record data, not caller identity) and stays.
+- A mutating caller presents the per-run capability token (the lease token the
+  daemon already minted into ~HC_ORCH_LEASE_TOKEN~ in the run terminal's spawn
+  environment). A token whose digest matches the live lease bound to a
+  non-terminal run identifies the caller as that run's recorded role, and
+  authorizes exactly the two worker-level operations: releasing that run's own
+  lease and reporting that run's own attempt. A missing, stale, or
+  wrong-token caller resolves to the caller-terminal identity at most, and an
+  unbound caller is a worker at most.
+- The daemon reads a coordinator capability from its local configuration at
+  boot: the environment variable ~HC_ORCH_COORDINATOR_TOKEN~ of the daemon
+  process, the same delivery channel as the lease token. A client presents its
+  own ~HC_ORCH_COORDINATOR_TOKEN~ value in an additive ~coordinator_token~
+  params field; a digest match grants the coordinator role. No token, no
+  coordinator authority — the self-reported string is gone.
+- The discretionary-release audit record gains ~discretionary~ and ~reason~
+  fields, so the audit keeps the promise the shipped write-leases spec already
+  makes ("the audit names it discretionary with the reason"); today the audit
+  event cannot carry them.
 
-After ~Settled~ the daemon runs the leaf's declared acceptance commands outside
-the state lock with a timeout, records evidence through ~record_evidence~, and
-applies ~Event::Verify~. ~run.reap~ then reaches ~Reaped~. Acceptance commands
-need a source; proposed: an ~accept~ field on ~run.delegate~ params, default
-empty (fail closed), because the OpenSpec CLI leaf model does not yet carry one.
+** Verify chain (P0-3), per the approved decision
 
-* Open Decisions
+Acceptance commands are passed to ~run.delegate~ through a new ~accept~ field
+(a list of shell lines), stored on the run record at admission, default empty.
+An empty set never passes. After the daemon observes the run's exit fact and
+the record settles, the daemon itself executes the declared commands in the
+run's workspace outside the state lock, with a timeout, records the outcomes
+and the workspace branch head as this attempt's evidence through the shipped
+~record_evidence~, and applies the shipped ~Event::Verify~ edge. The daemon
+re-triggers nothing that already recorded evidence; after a restart, a
+~Settled~ record whose evidence was never recorded is verified once, and
+acceptance is never rerun for a run whose exit was already adopted.
 
-1. Identity: peer-pid parent walk (proposed) or per-run token for worker-level
-   operations with local config authorizing coordinator clients.
-2. Acceptance source: ~run.delegate~ param (proposed) or wait for the CLI leaf
-   ~accept~ key.
+* Design and Deltas
+
+design.org states the identity resolution order, the token lifecycle, the
+verify executor's lock and retry behaviour, and how repeats, stale results,
+and mid-execution parks land in the existing state machine. Deltas:
+
+- ~orchestration/roles-and-reports~ — the trust-boundary requirement is
+  rewritten: authority is a presented capability, never a stated role.
+- ~orchestration/run-lifecycle~ — the record field list gains ~acceptance~;
+  a new requirement states the daemon-side verify executor.
+- ~orchestration/host-bridge~ — the caller-gate requirement and the delegate
+  step list are aligned with the identity and accept decisions.
+
+* Decisions (approved, item 40 e1336 — not reopened here)
+
+1. Caller identity is the per-run lease token for worker-level operations;
+   local configuration authorizes the coordinator. The proposal's earlier
+   socket-peer-pid parent-chain scheme is dropped.
+2. Acceptance commands arrive through the new ~run.delegate~ ~accept~ field;
+   an empty value cannot pass verification.
+3. Implementation stays with the original antigravity worker (resuming around
+   2026-12-12 15:48 +08:00). This change carries plan and specification
+   revisions only.
+
+* Open Points for the Coordinator
+
+1. The coordinator token's concrete channel is named here as
+   ~HC_ORCH_COORDINATOR_TOKEN~ (daemon boot environment, digest held in
+   memory, presented by clients through an additive params field). The
+   decision fixed the mechanism — local configuration authorizes the
+   coordinator — but not the variable's name or the params field; confirm both
+   or rename before implementation.
+2. ~coordinator_token~ travels as an additive optional params field on
+   mutating orchestration methods. The orchestration surface is unreleased
+   (schema/released.openrpc.json at v0.1.23 contains none of these methods),
+   so no compatibility test is affected; this note records that fact rather
+   than asking a new question.
 
 * Out of Scope
 
-P1 and P2 findings; remote machines; multi-attempt retry.
+P1 and P2 findings of the review (admission atomicity, lock-bound IO,
+scheduler wiring, workspace root enforcement, and the rest of section 6 stay
+with their own follow-ups). Remote machines. Multi-attempt retry. Replacing
+the original implementer. No production code or test implementation in this
+revision — documents only.

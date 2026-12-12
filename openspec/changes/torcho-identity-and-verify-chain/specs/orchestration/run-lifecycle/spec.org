@@ -1,0 +1,77 @@
+#+TITLE: Spec Delta — orchestration/run-lifecycle
+
+* MODIFIED Requirements
+
+** Requirement: The record carries the master's field list
+The record SHALL carry the master's field list: ~run_id~, ~attempt~,
+~state~, ~parked_from~, ~reclaim_policy~, ~survival~, ~panel~, ~role~,
+~task~, ~machine~, ~terminal~, ~workspace_id~, ~lease_id~, ~evidence~,
+~report~, ~last_exit~, ~outcome~, ~acceptance~, ~created_ms~, and
+~updated_ms~. ~park_reason~ SHALL be present exactly while the run is
+parked.
+
+*** Scenario: A park reason exists exactly while parked
+- *WHEN* a run is parked and read back
+- *THEN* the record names the park kind, the observed detail, and the condition that releases it
+
+*** Scenario: An unparked record carries no park reason
+- *WHEN* a run is in a chain state and read back
+- *THEN* its record carries no park kind, detail, or release condition
+
+*** Scenario: Acceptance is written at admission and immutable
+- *WHEN* a run is delegated with acceptance commands and any later request carries different commands
+- *THEN* the record still carries the commands stated at admission, and the later request is refused with the field named
+
+* ADDED Requirements
+
+** Requirement: The daemon verifies a settled run by executing its declared acceptance commands
+When a run's exit fact is observed and the record is ~Settled~, the daemon
+SHALL execute the record's declared acceptance commands, in declaration
+order, in the run's workspace, outside the state lock, each through the
+daemon's one-shot exec with a timeout. The pass rule and the recording rules
+are as stated in the scenarios; the state lock SHALL be held against none of
+the command execution.
+
+*** Scenario: A settled run with passing acceptance is verified
+- *WHEN* the run settles with a proven exit and its declared acceptance commands all exit zero
+- *THEN* the evidence names the workspace branch head, the record advances to ~Verified~, and no person intervened
+
+*** Scenario: A failing command is recorded and the run stays settled
+- *WHEN* a declared acceptance command exits non-zero
+- *THEN* the evidence records the failure naming that command, the record stays in ~Settled~, and the next reclaim evaluation names ~evidence_not_recorded~
+
+*** Scenario: An empty acceptance set is recorded, never skipped
+- *WHEN* a run settles whose delegate request declared no acceptance commands
+- *THEN* no evidence is recorded, the record stays in ~Settled~, and the reclaim blocker names the missing evidence; the set passes only when at least one command ran and every command exited zero
+
+*** Scenario: The commands run outside the state lock
+- *WHEN* an acceptance command executes
+- *THEN* terminal operations proceed while it runs, and only the evidence write and the verify edge take the state lock
+
+*** Scenario: A command that cannot run or times out is a failure
+- *WHEN* a declared acceptance command cannot be started or exceeds its timeout
+- *THEN* the acceptance run is recorded as a failure naming that command, and the run is not verified
+
+** Requirement: Verification evidence is produced once per attempt and never reused across attempts or restarts
+The daemon SHALL produce a run's evidence at most once per attempt. Evidence
+SHALL belong to the attempt that produced it, and the verify edge SHALL
+refuse when the evidence's commit no longer equals the workspace branch head.
+Recovery and a daemon restart SHALL neither rerun acceptance for a run whose
+evidence is recorded nor treat a previous attempt's evidence as satisfying a
+later attempt.
+
+*** Scenario: A recorded attempt is not run twice
+- *WHEN* the executor wakes and finds a ~Settled~ record whose evidence is recorded
+- *THEN* it skips the record, and the acceptance commands do not run again
+
+*** Scenario: A moved head refuses the verify edge
+- *WHEN* the evidence's commit no longer equals the workspace branch head when the verify edge is applied
+- *THEN* the edge is refused with the precondition named, the stale evidence verifies nothing, and the commands run again against the new head on a later pass
+
+*** Scenario: A restart neither reruns nor reuses
+- *WHEN* the daemon restarts with a ~Settled~ record whose evidence is recorded
+- *THEN* the evidence stands, the commands do not rerun, and the record is left byte-identical
+
+*** Scenario: A parked run is never verified by a raced write
+- *WHEN* the executor's write step finds the record no longer in ~Settled~
+- *THEN* the executor writes nothing, and the verify edge is not applied

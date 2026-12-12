@@ -1,0 +1,101 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+OPENSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* TODO Wire types and the audit fields
+:PROPERTIES:
+:ID: f1a0a2b3-4c5d-4e6f-8a90-1b2c3d4e5f60
+:FILES: crates/herdr-core/src/api/types.rs,crates/herdr-core/src/orchestration/audit.rs
+:END:
+Remove the ~role~ field from the eleven orchestration params structs that are
+not ~DelegateParams~; add ~coordinator_token~ (optional string) to the
+mutating orchestration params; add ~accept~ (list of shell lines) to
+~DelegateParams~; extend ~AuditEvent::Attempt~ and ~AuditEvent::Result~ with
+~discretionary~ and ~reason~ and write the discretionary release under the
+~release_discretionary~ action. Regenerate the published schema
+(~HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0~).
+** Acceptance Criteria
+The schema contains no ~role~ parameter on any orchestration method except
+~run.delegate~, contains ~coordinator_token~ on the mutating methods and
+~accept~ on ~run.delegate~, and the audit events round-trip with the new
+fields while old log lines still parse.
+* TODO Token resolution at the boundary
+:PROPERTIES:
+:ID: f2b1b3c4-5d6e-4f70-9a01-2c3d4e5f6071
+:DEPENDS_ON: f1a0a2b3-4c5d-4e6f-8a90-1b2c3d4e5f60
+:FILES: crates/herdr-core/src/api/orchestration.rs,crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/orchestration/roles.rs
+:END:
+Read ~HC_ORCH_COORDINATOR_TOKEN~ at daemon boot into a digest; resolve each
+request's identity in the design's fixed order (coordinator token, run token
+against a live lease on a non-terminal run, caller terminal, worker); delete
+the stated-role branch from ~caller_role~; pass the coordinator token from
+~HC_ORCH_COORDINATOR_TOKEN~ in the invoking shell through ~cli/orch.rs~;
+stop the CLI from sending ~role~ on ~doctor --clear-barrier~. The CLI change
+sits in this leaf because it is the only shipped call site that stops
+self-reporting.
+** Acceptance Criteria
+api::tests::stated_role_grants_nothing, api::tests::run_token_cannot_coordinate,
+and api::tests::wrong_coordinator_token_is_not_coordinator pass, and the
+existing role-refusal tests pass unchanged against token-resolved identities.
+* TODO Discretionary audit fields on the release path
+:PROPERTIES:
+:ID: f3c2c4d5-6e7f-4a81-ab12-3d4e5f607182
+:DEPENDS_ON: f2b1b3c4-5d6e-4f70-9a01-2c3d4e5f6071
+:FILES: crates/herdr-core/src/api/orchestration.rs,crates/herdr-core/src/orchestration/leases.rs
+:END:
+The discretionary branch of ~lease_release~ writes ~discretionary: true~ and
+the stated reason into the audit attempt and result under the
+~release_discretionary~ action; a token-owner release keeps the plain
+~release~ action. The digest presented by the coordinator's discretionary
+release is the lease's, unchanged.
+** Acceptance Criteria
+tests/orchestration_lease_release.rs gains the case where a discretionary
+release's audit event carries ~discretionary~ and ~reason~ under
+~release_discretionary~, and the shipped order test still passes.
+* TODO The acceptance field on the record
+:PROPERTIES:
+:ID: f4d3d5e6-7f80-4b92-bc23-4e5f60718293
+:DEPENDS_ON: f3c2c4d5-6e7f-4a81-ab12-3d4e5f607182
+:FILES: crates/herdr-core/src/orchestration/run.rs,crates/herdr-core/src/api/orchestration.rs
+:END:
+Add ~acceptance~ (the declared command lines) to the ~Run~ record, written at
+admission beside ~role~ and the policy fields and immutable afterwards;
+~run.delegate~ stores the request's ~accept~ list there.
+** Acceptance Criteria
+A record serialized after delegation carries exactly the requested commands;
+a later request to change them is refused naming the field; an omitted list
+is stored empty.
+* TODO The verify executor and its trigger
+:PROPERTIES:
+:ID: f5e4e6f7-8091-4c03-9d34-5f60718293a4
+:DEPENDS_ON: f4d3d5e6-7f80-4b92-bc23-4e5f60718293
+:FILES: crates/herdr-core/src/orchestration/report.rs,crates/herdr-core/src/orchestration/run/hooks.rs,crates/herdr-core/src/api/orchestration.rs
+:END:
+One task on the daemon's runtime subscribes to ~Core.changed~, scans for
+~Settled~ records with unrecorded evidence, and runs the executor: read
+~acceptance~ and the workspace path, run ~report::run_all~ outside the lock
+with the default timeout, read the workspace branch head, re-fetch the
+record, and write the evidence plus the ~Event::Verify~ edge under the lock.
+Abandon the pass when the re-fetched record is not the settled one. No
+rerun for recorded evidence; stale-head evidence refuses at the verify edge.
+** Acceptance Criteria
+The delta's eight scenarios pass, including the raced-park and the
+moved-head cases, and an end-to-end test walks delegate → settle → verify →
+reap → terminate through the real daemon with a passing acceptance command.
+* TODO The end-to-end verify chain test and manual alignment
+:PROPERTIES:
+:ID: f6f5f7a8-91a2-4d14-ae45-60718293a4b5
+:DEPENDS_ON: f5e4e6f7-8091-4c03-9d34-5f60718293a4
+:FILES: crates/herdr-core/tests/orchestration_delegate.rs,crates/herdr-core/src/SKILL.md,docs/commands.md
+:END:
+The end-to-end chain test in the real daemon: delegate a leaf with an
+~accept~ command, drive the worker terminal to a proven exit, watch the
+record reach ~Verified~, ~Reaped~, and ~Terminated~; and the negative case
+where the acceptance command fails and the run parks in ~NeedsHuman~ naming
+~evidence_not_recorded~. Update ~SKILL.md~ and ~docs/commands.md~ for the
+token resolution, the ~accept~ field, and the coordinator token.
+** Acceptance Criteria
+The chain test reaches ~Terminated~ with no person in the loop, the failing
+acceptance case parks with the named blocker, and the manual documents every
+behaviour this change adds in the same commit.

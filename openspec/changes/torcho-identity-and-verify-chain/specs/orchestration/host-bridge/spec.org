@@ -1,0 +1,38 @@
+#+TITLE: Spec Delta — orchestration/host-bridge
+
+* MODIFIED Requirements
+
+** Requirement: Caller role gates every mutating method
+Each mutating method SHALL resolve the caller's identity as the
+roles-and-reports capability states, and SHALL refuse with the typed
+~role_denied~ naming caller role, operation, and holding role before any
+write. No mutating method SHALL read a ~role~ request field; the wire field
+is absent from their parameter types.
+
+*** Scenario: Worker merge refused at the wire
+- *WHEN* a caller presenting no token requests ~workspace.merge~
+- *THEN* the call is refused naming the worker role, the operation, and that a coordinator holds it
+
+*** Scenario: The coordinator token is the wire's coordinator authority
+- *WHEN* a caller presents the coordinator token and requests ~workspace.merge~
+- *THEN* the call is evaluated as the coordinator role
+
+** Requirement: Delegate runs the shipped steps in order
+~run.delegate~ SHALL run the shipped steps in order: graph readiness,
+admission plan, admitted record, workspace creation, capability mint,
+terminal start with the token in its spawn environment, lease acquisition
+through ~Store::apply~, then Admitted to Provisioned to Executing. Panel
+default SHALL be none; survival default for a worker SHALL be
+~ephemeral_parent~.
+
+*** Scenario: Dispatch creates a provisioned, executing run
+- *WHEN* a coordinator delegates a startable leaf for a worker
+- *THEN* the run holds a distinct terminal in its own workspace, a write lease bound to that terminal, and state Executing
+
+*** Scenario: A failed step parks naming the step
+- *WHEN* workspace creation, terminal start, lease acquisition, or the observed program start fails during delegation
+- *THEN* the run is parked Blocked naming that step and the missing precondition, and no later step runs
+
+*** Scenario: Acceptance commands land on the record
+- *WHEN* a delegate request carries its ~accept~ field, a list of shell lines defaulting to empty
+- *THEN* the admitted record carries exactly that list, treats it as immutable from admission, and an empty or omitted list is stored as empty and never counts as a pass; the request's ~role~ field states the admitted run's role as record data and grants the caller no authority
