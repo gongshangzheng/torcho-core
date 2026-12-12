@@ -998,6 +998,52 @@ fn a_finish_reaches_its_run_through_record_finish() {
     std::fs::remove_dir_all(root).expect("clean up");
 }
 
+/// The capture wiring: the same settle observation also reads the trailing
+/// output and stores the report body beside the record, without any reporting
+/// command and without a second observation path.
+#[test]
+fn a_settle_captures_the_report_body_beside_the_record() {
+    use crate::orchestration::report::bodies_dir;
+    use crate::orchestration::run::{ReportStatus, State, sample_record};
+    let (core, root) = test_core();
+    let mut st = core.lock();
+    let id = st
+        .reg
+        .create(crate::terminals::NewTerminal { argv: vec!["true".into()], ..Default::default() }, now_ms())
+        .expect("terminal");
+    {
+        let terminal = st.reg.terminals.get_mut(&id).expect("record");
+        terminal.pid = Some(41);
+        terminal.program_started_ms = Some(1500);
+    }
+    // The screen the settle observation will read: the worker's trailing
+    // output, as terminal.read would serve it.
+    let settings = crate::config::load(&core.paths.config).expect("settings");
+    let mut screen = ghostty_vt::Terminal::new(80, 24, settings.history_bytes());
+    screen.write(b"build ok\r\nevidence: abc123\r\n");
+    st.screens.insert(id, screen);
+    let mut run = sample_record(State::Executing);
+    run.terminal = Some(st.reg.terminals[&id].address.clone());
+    st.orchestration.runs.put(run.clone()).expect("run record");
+    core.record_finish(&mut st, id, Exit { code: Some(0), signal: None }, "exited");
+    let settled = st.orchestration.runs.get(&run.run_id, 1).expect("the run settled");
+    assert_eq!(settled.state, State::Settled);
+    assert_eq!(settled.report.status, ReportStatus::Preserved, "the capture ran at the settle observation");
+    let location = settled.report.location.clone().expect("the location names the body");
+    let name = location.rsplit('/').next().expect("a file name");
+    let stored = std::fs::read(bodies_dir(&core.paths.state).join(name)).expect("the body beside the record");
+    let text = String::from_utf8(stored).expect("text");
+    assert!(text.contains("build ok") && text.contains("evidence: abc123"), "the trailing output: {text:?}");
+    // A second sighting of the same finish re-captures nothing.
+    let before = serde_json::to_vec(settled).expect("serializes");
+    core.record_finish(&mut st, id, Exit { code: Some(0), signal: None }, "exited");
+    let after = st.orchestration.runs.get(&run.run_id, 1).expect("record");
+    assert_eq!(serde_json::to_vec(after).expect("serializes"), before, "idempotent across a second sighting");
+    drop(st);
+    drop(core);
+    std::fs::remove_dir_all(root).expect("clean up");
+}
+
 /// The startup reconcile is wired into `Core::start`, after adoption, and the
 /// guard keeps a second call in the same boot from reclassifying.
 #[test]

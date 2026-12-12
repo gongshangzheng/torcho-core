@@ -333,6 +333,33 @@ impl Core {
         if let Err(e) = recorded {
             let _ = writeln!(io::stderr(), "core: cannot record a run finish: {}", e.message);
         }
+        self.capture_run_report(st, &terminal);
+    }
+
+    /// Capture the settled run's report body, one screen read at the settle
+    /// observation (base row 13 extension; the capture is bounded, stored
+    /// beside the record, and idempotent across a second sighting).
+    fn capture_run_report(&self, st: &mut State, terminal: &crate::terminals::Terminal) {
+        let captured = self.report_trailing(st, terminal);
+        let outcome =
+            crate::orchestration::report::capture_at_settle(self, &mut st.orchestration.runs, terminal, &captured);
+        if let Err(e) = outcome {
+            let _ = writeln!(io::stderr(), "core: cannot capture a run report: {}", e.message);
+        }
+    }
+
+    /// The trailing text, read from the same source terminal.read serves; the
+    /// read happens against the state the caller already holds.
+    fn report_trailing(
+        &self,
+        st: &State,
+        terminal: &crate::terminals::Terminal,
+    ) -> crate::orchestration::report::Captured {
+        let id = crate::terminals::parse_id(&terminal.address)
+            .or_else(|| terminal.address.rsplit('/').next().and_then(crate::terminals::parse_id));
+        let Some(id) = id else { return Default::default() };
+        let trailing = self.screen_text(st, id).filter(|text| !text.trim_end().is_empty());
+        crate::orchestration::report::Captured { trailing }
     }
 
     /// Reconcile the runs the daemon just learned something about: the whole
