@@ -1,0 +1,74 @@
+#+TITLE: Spec Delta
+
+* Purpose
+This capability specifies in-process single-writer leases: one decision point
+inside the daemon, a fresh generation and an unforgeable write token per
+acquisition, the three classification buckets, the deletion audit log, the
+recovery barrier, and the human-release rules. It is implemented by child
+change ~torcho-workspace-and-leases~.
+This delta was reconciled at archive time for change ~main~. The child changes shipped these requirements into ~openspec/specs/orchestration/~ under refined wording before this archive ran, so the operations below record disposition rather than new text: requirements whose names the shipped spec kept are restated under MODIFIED with the shipped block verbatim (an identity change); requirements the children shipped under a refined name are RENAMED from the roadmap name below to the shipped name (already applied, so the archive merge skips them); roadmap statements with no shipped counterpart are carried under REMOVED with their original text (absent from the shipped spec, which the archive treats as already removed). The original roadmap wording remains in git history.
+
+* MODIFIED Requirements
+
+** Requirement: Three classification buckets
+Every lease SHALL classify as active, stale, or blocked. Active means a live
+terminal whose pid equals the recorded pid. Stale means the bound terminal's exit
+is proven by an observed record. Blocked means the exit fact is unknown, and
+blocked records SHALL never be collected automatically.
+
+*** Scenario: Proven exit is stale
+- *WHEN* the bound terminal shows finished with exit code zero
+- *THEN* the lease lists as stale (I7)
+
+*** Scenario: Unknown exit is blocked and kept
+- *WHEN* the bound terminal ended with ~holder_lost~ and pruning runs
+- *THEN* the lease lists as blocked and is left in place (I7)
+
+** Requirement: An unconfirmable deletion raises the recovery barrier
+A deletion whose result cannot be confirmed SHALL raise the recovery barrier and
+report that the operation may have completed.
+
+*** Scenario: Failed result write raises the barrier
+- *WHEN* the result record cannot be flushed
+- *THEN* the barrier is set and the release reports a possibly completed delete
+
+** Requirement: Human-discretion release
+A person MAY release a lease whose owner is not proven dead. The release SHALL
+require a non-empty reason, SHALL be recorded as discretionary, and SHALL NOT
+record or imply that the owner exited.
+
+*** Scenario: Reason required
+- *WHEN* a discretionary release is requested without a reason
+- *THEN* it is refused and the lease is unchanged
+
+*** Scenario: No death claim
+- *WHEN* a discretionary release succeeds against a live owner
+- *THEN* the audit names it discretionary with the reason and claims no exit
+
+* RENAMED Requirements
+- FROM: A lease is bound to a real live Terminal
+- TO: Acquisition binds a live terminal
+- FROM: Deletion ordering and the audit log
+- TO: Audited deletion order
+- FROM: Expiry alone never makes a lease reclaimable
+- TO: Expiry is not evidence
+- FROM: Fresh generation and unforgeable token per acquisition
+- TO: A fresh identity per acquisition
+- FROM: Lease records carry no run reference
+- TO: Lease record fields
+- FROM: One decision point inside the daemon
+- TO: One decision point under the core state lock
+- FROM: The recovery barrier blocks every lease and workspace change
+- TO: The barrier stops five operations
+- FROM: The token goes to the terminal and nowhere else
+- TO: The token is delivered to the terminal only
+
+* REMOVED Requirements
+
+** Requirement: No external lock files
+The system SHALL NOT consult external lock files, and SHALL NOT require a lease
+decision to cross a CLI invocation boundary.
+
+*** Scenario: No lock file is created
+- *WHEN* a lease is acquired and released
+- *THEN* no lock file appears beside the lease records

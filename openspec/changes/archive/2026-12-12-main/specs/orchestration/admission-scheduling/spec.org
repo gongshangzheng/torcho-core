@@ -1,0 +1,202 @@
+#+TITLE: Spec Delta
+
+* Purpose
+This capability specifies how the daemon decides which dispatch may start next:
+dependency readiness from the change ~tasks.org~, write-domain conflict
+arbitration from task declarations, resource sampling before admission, and an
+event-driven sliding-window scheduler. It is implemented by child change
+~torcho-openspec-dag-and-admission~.
+This delta was reconciled at archive time for change ~main~. The child changes shipped these requirements into ~openspec/specs/orchestration/~ under refined wording before this archive ran, so the operations below record disposition rather than new text: requirements whose names the shipped spec kept are restated under MODIFIED with the shipped block verbatim (an identity change); requirements the children shipped under a refined name are RENAMED from the roadmap name below to the shipped name (already applied, so the archive merge skips them); roadmap statements with no shipped counterpart are carried under REMOVED with their original text (absent from the shipped spec, which the archive treats as already removed). The original roadmap wording remains in git history.
+
+* MODIFIED Requirements
+
+** Requirement: Task graph facts are read through the OpenSpec CLI
+The system SHALL obtain a change's leaf set, each leaf's state, its ~:FILES:~ and
+~:RESOURCES:~ declarations, its ~:DEPENDS_ON:~ edges, and the CLI's per-leaf entry
+verdict by executing the OpenSpec CLI and reading its JSON document. The daemon
+SHALL NOT parse Org text itself.
+
+*** Scenario: Declarations come from the CLI
+- *WHEN* admission evaluates a change's leaves
+- *THEN* each leaf's files, resources, and dependencies are the values ~openspec task graph --change <change> --json~ reports for that change
+
+*** Scenario: A declaration the CLI does not report is not invented
+- *WHEN* a leaf declares a property the CLI's leaf model does not carry
+- *THEN* admission records that declaration as absent and reports the absence, and reads no Org text to recover it
+
+** Requirement: A checkout token is both the exclusion and the workspace name
+A ~:RESOURCES:~ entry of the form ~worktree/<name>~ SHALL name the checkout its
+leaf runs in. Leaves declaring the same token SHALL share that checkout and
+SHALL be dispatched one at a time, because one checkout holds one write lease
+at a time. Admission SHALL ask for the workspace by that name.
+
+*** Scenario: Token members share a checkout but not a round
+- *WHEN* two leaves declare the same ~worktree/<name>~ resource
+- *THEN* both are assigned the workspace named <name> and only one of them is admitted while the other's run is non-terminal
+
+*** Scenario: A token that names no checkout is only an exclusion
+- *WHEN* a leaf declares ~gpu~ and no ~worktree/<name>~ entry
+- *THEN* admission asks for a workspace of its own choosing and the token only serializes
+
+*** Scenario: An ambiguous checkout declaration is never guessed
+- *WHEN* a leaf declares two different ~worktree/<name>~ entries, or an entry with an empty name
+- *THEN* the leaf is reported with no checkout, and the ambiguity is named in its conflicts rather than resolved by guessing
+
+** Requirement: Host resources are sampled before admission
+Before admitting any leaf, the system SHALL sample the target host's one-minute
+load average, its logical CPU count, its available memory, and the number of live
+terminals bound to non-terminal runs. The sample SHALL be taken outside the state
+lock. When the target host is another machine, the sample SHALL be taken on that
+machine through the machine's line.
+
+*** Scenario: Remote host is sampled remotely
+- *WHEN* a leaf targets a machine
+- *THEN* the load and memory figures are read by executing the probe on that machine and the report names that machine
+
+*** Scenario: Sampling failure refuses rather than assumes capacity
+- *WHEN* a sample cannot be taken for the target host
+- *THEN* admission admits nothing for that host in that pass and reports the sampling failure with its reason
+
+*** Scenario: A stale sample refuses growth
+- *WHEN* a sample older than the named maximum age is offered for a pass
+- *THEN* admission treats it as unavailable: nothing is admitted for that host and the reason names the sample's age
+
+*** Scenario: An unsupported platform refuses growth
+- *WHEN* the daemon runs on a platform with no probe
+- *THEN* sampling fails with the platform named and admission admits nothing for that host
+
+** Requirement: The window grows only within the resource budget
+Admission SHALL reserve a fixed memory amount per additional concurrent worker,
+SHALL refuse to grow the window while the sample leaves less than the fixed
+safety floor, and SHALL refuse to grow it while the one-minute load per logical
+CPU reaches its fixed ceiling. Both amounts and the ceiling SHALL be constants
+rather than configuration. Occupancy SHALL be the larger of the recorded slot
+count and the sampled count of live run terminals.
+
+*** Scenario: Pressure holds the window
+- *WHEN* the sample shows available memory below the floor plus one worker's reserve
+- *THEN* no new run is admitted in that evaluation and the reason is reported as resource pressure
+
+*** Scenario: Load holds the window
+- *WHEN* the one-minute load per logical CPU reaches the ceiling
+- *THEN* no new run is admitted in that evaluation and the reason is reported as load pressure
+
+*** Scenario: Recorded occupancy below the observed one is not trusted
+- *WHEN* the sample counts more live run terminals than the records show
+- *THEN* admission uses the sampled count for the occupancy it enforces
+
+** Requirement: Sliding-window scheduling
+The scheduler SHALL fill free slots whenever a slot frees, driven by the daemon's
+lifecycle notification, and SHALL NOT wait for a fixed batch boundary. A bounded
+periodic re-evaluation MAY exist only as a safety net for missed notifications,
+SHALL be observable through a counter and a log line when it admits something the
+events missed, and correctness SHALL NOT depend on it.
+
+*** Scenario: Freed slot is refilled without a barrier
+- *WHEN* one executing run's terminal ends and its slot frees
+- *THEN* the next admissible leaf is admitted on the resulting notification, without waiting for any sibling
+
+*** Scenario: Notification loss is backstopped
+- *WHEN* a lifecycle notification is missed
+- *THEN* the periodic safety-net pass admits the pending leaf, and the admission is counted and logged as a safety-net admission
+
+** Requirement: The scheduler is a reconcile loop, events only wake it
+On every wakeup the scheduler SHALL recompute the ready set, the set awaiting
+reclaim, and the set awaiting a person from persisted state and terminal records
+under the state lock, and SHALL act only on the difference. It SHALL NOT fold
+events into state one by one, and a lost or duplicated wakeup SHALL change no
+outcome. Its first act after startup SHALL be one full reconcile, and admission
+SHALL NOT resume before that reconcile has completed.
+
+*** Scenario: Startup reconciles before serving dispatch
+- *WHEN* the daemon restarts with runs in several states
+- *THEN* the first scheduler action is a full reconcile, and no admission is decided before it returns
+
+*** Scenario: A missed wakeup does not stall the dependent
+- *WHEN* a run settles and its lifecycle notification is lost
+- *THEN* the next reconcile still admits the successor, because readiness is recomputed from records and the task graph
+
+*** Scenario: Duplicate delivery changes nothing
+- *WHEN* the same wakeup is delivered twice
+- *THEN* the second pass finds no admissible difference and reports no admission
+
+** Requirement: Events wake, they never authorize
+Wakeups SHALL carry no identity and SHALL NOT be treated as permission. Slot
+counting, readiness, and conflict decisions SHALL be taken under the state lock
+from persisted state, terminal records, and the task graph.
+
+*** Scenario: A replayed wakeup earns nothing
+- *WHEN* a wakeup naming a settled run arrives after that run was already reaped
+- *THEN* the reconcile finds no difference and no admission follows
+
+** Requirement: Admission and scheduling write no state
+Admission and scheduling SHALL read run, workspace, lease, task-graph, and
+resource facts, and SHALL NOT write any run, workspace, or lease record. Every
+write SHALL go through the method that owns it.
+
+*** Scenario: Scheduler asks the lifecycle to start
+- *WHEN* the scheduler selects a leaf for admission
+- *THEN* the selection is reported as an admission decision and the run record is created by the delegate path, with no record written by admission
+
+*** Scenario: Scheduler holds no lease state
+- *WHEN* a workspace's lease is blocked
+- *THEN* the scheduler reports the conflict from lease reads and does not modify the lease
+
+*** Scenario: A slot is a count, not a record
+- *WHEN* a slot is occupied or released
+- *THEN* the run, workspace, and lease files are byte-identical before and after the pass
+
+** Requirement: One pass admits at most a bounded number of leaves
+A single pass SHALL admit at most two leaves, a named constant rather than
+configuration, even when the window has room for more. Admission SHALL order
+ready leaves longest-ready first, then by change and leaf id. The window SHALL
+still bound the concurrent total. A pass stopped by the cap SHALL be counted
+and logged. The cap may delay work and SHALL NOT change the outcome a later
+pass reaches.
+
+*** Scenario: A wide-open window still admits only two
+- *WHEN* five leaves are ready, the window admits five, and no run is running
+- *THEN* the pass admits two and reports the other three as held by the cap
+
+*** Scenario: The oldest ready leaf goes first
+- *WHEN* three leaves are ready, one observed ready earlier than the other two
+- *THEN* that leaf is admitted first, and ties break by change then leaf id
+
+*** Scenario: The cap is observable
+- *WHEN* a pass admits two leaves while ready leaves remain and the window had room
+- *THEN* the pass reports two admissions, three held back, and increments the cap counter
+
+** Requirement: A batch is an admission unit, never a reap barrier
+Leaves admitted in one pass SHALL be independent of each other afterwards: each
+run is reaped when its own gate holds, and no run waits for the siblings of its
+pass. Merges SHALL be serialized per repository and MAY run in parallel across
+repositories.
+
+*** Scenario: Reaping ignores the pass
+- *WHEN* the first of a pass's runs holds its full gate while the rest still execute
+- *THEN* it is reaped at once, and a slot it frees is refillable in the same pass
+
+** Requirement: Readiness and conflict reporting
+The system SHALL provide ~graph.list~, exposed as ~torcho graph~, returning for
+every leaf of one change its readiness, the dependency or pattern or resource that
+blocks it, its write-domain conflicts naming the holding run, its checkout token,
+its resource verdict, and, for a leaf that looks ready and is not admitted, the
+reason it was not. The report SHALL be read-only.
+
+*** Scenario: Graph shows a blocked leaf and its reason
+- *WHEN* ~graph.list~ runs for a change with one ready leaf and one leaf blocked on a dependency
+- *THEN* the report names each leaf's readiness and the blocking dependency by position and id
+
+*** Scenario: Graph shows why a ready leaf is not admitted
+- *WHEN* a leaf is ready and the window is full
+- *THEN* the report names that leaf as ready and states that it was not admitted because the window was full
+
+*** Scenario: Graph writes nothing
+- *WHEN* ~graph.list~ is called repeatedly
+- *THEN* the run, workspace, and lease files are unchanged and no document is written
+
+* RENAMED Requirements
+- FROM: A leaf is ready only when its dependencies are done
+- TO: A leaf is ready only when the CLI reports its entry gate open
+- FROM: Write-domain conflict arbitration
+- TO: Write-domain arbitration over repository-relative globs

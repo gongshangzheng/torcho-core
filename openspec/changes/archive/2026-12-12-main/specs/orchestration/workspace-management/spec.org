@@ -1,0 +1,43 @@
+#+TITLE: Spec Delta
+
+* Purpose
+This capability specifies repository registration, worktree creation under the
+single worktree root, stable workspace identity, the preflight checklist, the
+serialized per-repository merge, and removal gated on a passing preflight. It
+is implemented by child change ~torcho-workspace-and-leases~. Every operation
+specified here works with no ~Run~ context.
+This delta was reconciled at archive time for change ~main~. The child changes shipped these requirements into ~openspec/specs/orchestration/~ under refined wording before this archive ran, so the operations below record disposition rather than new text: requirements whose names the shipped spec kept are restated under MODIFIED with the shipped block verbatim (an identity change); requirements the children shipped under a refined name are RENAMED from the roadmap name below to the shipped name (already applied, so the archive merge skips them); roadmap statements with no shipped counterpart are carried under REMOVED with their original text (absent from the shipped spec, which the archive treats as already removed). The original roadmap wording remains in git history.
+
+* MODIFIED Requirements
+
+** Requirement: Merges are serialized per repository
+Merges SHALL be serialized per registered repository, so at most one merge runs
+in a repository at a time and a second request waits for the first result.
+
+*** Scenario: Second merge waits
+- *WHEN* two workspaces of one repository request a merge together
+- *THEN* the second starts only after the first finishes and reports its own result
+
+* RENAMED Requirements
+- FROM: Identity comparisons never rely on a path
+- TO: Identity never rests on a path
+- FROM: Merge conflicts are reported and never auto-resolved
+- TO: Merge conflicts are reported, never resolved
+- FROM: Preflight blocks when it cannot evaluate
+- TO: Preflight blocks on what it cannot evaluate
+- FROM: Repository registration and the single worktree root
+- TO: Repository registration by resolved git common directory
+- FROM: Worktree paths outside the root are refused
+- TO: One fixed worktree root
+- FROM: The main checkout's branch is checked before merging
+- TO: The main checkout branch is checked before merging
+- FROM: The preflight checklist
+- TO: Preflight reads six facts and writes nothing
+- FROM: Workspace identity fields
+- TO: Workspace record fields
+- FROM: Workspace operations need no Run context
+- TO: Workspace operations need no run context
+- FROM: workspace.create
+- TO: Creation from a named base
+- FROM: workspace.remove requires a passing preflight
+- TO: Removal requires a passing preflight in the same operation

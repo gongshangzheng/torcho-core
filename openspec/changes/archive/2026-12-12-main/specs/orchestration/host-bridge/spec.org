@@ -1,0 +1,172 @@
+#+TITLE: Spec Delta
+
+* Purpose
+This capability specifies the wire boundary of the orchestration layer: what
+stays byte-compatible in the existing terminal runtime, the additive RPC
+surface, the second binary ~torcho~, the orchestration documents published
+through the existing document channel, and the boundary to ~Herdr.app~ and
+mobile clients. It is implemented by child change
+~torcho-rpc-cli-and-host-bridge~. In this capability a ~Run~ is the persisted
+record of one dispatch attempt, and the RPC surface names it ~run~ while the
+command line never does.
+This delta was reconciled at archive time for change ~main~. The child changes shipped these requirements into ~openspec/specs/orchestration/~ under refined wording before this archive ran, so the operations below record disposition rather than new text: requirements whose names the shipped spec kept are restated under MODIFIED with the shipped block verbatim (an identity change); requirements the children shipped under a refined name are RENAMED from the roadmap name below to the shipped name (already applied, so the archive merge skips them); roadmap statements with no shipped counterpart are carried under REMOVED with their original text (absent from the shipped spec, which the archive treats as already removed). The original roadmap wording remains in git history.
+
+* MODIFIED Requirements
+
+** Requirement: The additive method inventory
+The daemon SHALL expose ~workspace.create~, ~workspace.list~,
+~workspace.preflight~, ~workspace.merge~, ~workspace.remove~,
+~lease.acquire~, ~lease.list~, ~lease.heartbeat~, ~lease.release~,
+~lease.clear_barrier~, ~run.delegate~, ~run.list~, ~run.get~, ~run.wait~,
+~run.kill~, ~run.reap~, ~run.close~, ~run.resume~, ~run.decide~,
+~run.report~, ~run.recover~, and ~graph.list~, each calling the shipped
+function named for it in the design's method table.
+
+*** Scenario: Acquire is reached through dispatch
+- *WHEN* a run is delegated
+- *THEN* the daemon acquires the write lease itself and no command exposes acquisition
+
+*** Scenario: The token never travels over RPC
+- *WHEN* ~lease.acquire~ is called or listed
+- *THEN* no result carries a lease token, only the lease record with its digest
+
+** Requirement: doctor and id report observed facts
+~torcho doctor~ SHALL report holder liveness, barrier presence, leftover
+git lock files, and stale or blocked leases from observed records, naming
+the missing evidence for a blocked lease, and SHALL write only when
+clearing the barrier with a non-empty reason through ~lease.clear_barrier~.
+~torcho id --json~ SHALL print host and environment identity as JSON and
+exit zero.
+
+*** Scenario: Doctor names the missing fact
+- *WHEN* a stale lease exists whose bound terminal has no proven exit
+- *THEN* doctor lists it as blocked and names the missing exit evidence
+
+** Requirement: A foreign document write is corrected
+On a version conflict the layer SHALL re-read the document, rewrite its own
+value at the new version, and continue. A foreign overwrite SHALL NOT leave
+orchestration state permanently wrong or make publication fail permanently.
+
+*** Scenario: Foreign overwrite corrected
+- *WHEN* another caller overwrites ~torcho.board~ and a run later changes phase
+- *THEN* the board is rewritten from orchestration state at the current version
+
+** Requirement: No layout concern enters the runtime
+No method, document, or command SHALL store a layout, tab, pane, or return
+path. Orchestration state that a client renders SHALL travel as documents
+the client chooses to subscribe to.
+
+*** Scenario: Position stays the client's business
+- *WHEN* a reviewer asks where a panel's position is stored
+- *THEN* the answer is that the runtime stores only documents
+
+* RENAMED Requirements
+- FROM: A second binary shares the daemon connection
+- TO: The torcho binary shares the hc client
+- FROM: New capability is registered as additive methods
+- TO: The method table is the single source
+- FROM: Existing methods keep their names, parameters, and results
+- TO: Additive changes to released methods
+- FROM: The flat verb surface
+- TO: The flat and grouped verb surface
+- FROM: hc kill and hc rm refuse a terminal bound to an active run
+- TO: The kill and rm guard reads state and writes none
+- FROM: Orchestration waits are event-driven
+- TO: Run wait is event-driven
+- FROM: Layer-wide recovery is its own command
+- TO: Recovery is plan by default and apply on request
+- FROM: Document names and write cadence
+- TO: Documents publish state, on change only
+
+* REMOVED Requirements
+
+** Requirement: Methods required by other capabilities are declared here
+~run.resume~ and ~run.decide~ SHALL exist for the parking rules of
+~orchestration/run-lifecycle~, ~run.report~ for the disposition rule of
+~orchestration/roles-and-reports~, ~run.recover~ for the layer-wide reconcile,
+and ~lease.acquire~ SHALL exist as a method while staying unexposed as a command.
+
+*** Scenario: Acquire is reached only through dispatch
+- *WHEN* a run is delegated
+- *THEN* the daemon calls ~lease.acquire~ itself and no command exposes that method
+
+** Requirement: The grouped command surface
+~torcho~ SHALL provide ~workspace create|ls|preflight|merge|remove~,
+~lease list|heartbeat|release~, ~graph~, ~doctor~, and ~id~. ~lease acquire~
+SHALL NOT be a command.
+
+*** Scenario: Lease group has no acquire
+- *WHEN* a user runs ~torcho lease acquire~
+- *THEN* the CLI reports that the subcommand does not exist and lists the lease commands that do
+
+** Requirement: Other hc commands are unchanged
+No other existing ~hc~ command SHALL change behaviour. In particular ~hc ls~
+gains no orchestration column, ~hc events~ keeps its event shapes, and ~hc
+server stop~ and ~hc server restart~ gain no interactive confirmation.
+
+*** Scenario: No column appears
+- *WHEN* ~hc ls~ output is compared with the released output format
+- *THEN* the columns and fields are identical
+
+** Requirement: Orchestration state is published as documents
+The orchestration layer SHALL publish its state through the existing document
+channel — ~doc.set~ and the ~doc~ event kind, selected by ~events.subscribe~
+document filters — and SHALL NOT extend terminal event shapes.
+
+*** Scenario: Subscriber hears the board without terminal events
+- *WHEN* a client subscribes with the document filter ~torcho.*~
+- *THEN* it receives document events for the board and runs and receives no terminal event shape it did not already receive
+
+*** Scenario: No event shape change
+- *WHEN* the terminal event stream is compared with the released behaviour
+- *THEN* every event kind and field of the released runtime is unchanged
+
+** Requirement: Recover is idempotent and fabricates nothing
+Recovery SHALL be idempotent, SHALL NOT fabricate an exit fact, SHALL NOT release
+a lease classified ~unknown~, SHALL NOT treat recovery as acceptance, and SHALL
+NOT delete a worktree, a branch, or the audit log. The daemon SHALL run it once
+after startup.
+
+*** Scenario: Dry run changes nothing
+- *WHEN* ~torcho recover~ runs without ~--apply~
+- *THEN* it prints the classification and the planned actions and writes no record
+
+*** Scenario: Second apply is a no-op
+- *WHEN* ~torcho recover --apply~ runs twice in a row
+- *THEN* the second run reports a no-op and changes nothing
+
+*** Scenario: Recover does not verify
+- *WHEN* ~torcho recover --apply~ rebinds an ~intact~ run
+- *THEN* the run stays where it was in the chain and its acceptance commands are not treated as passed
+
+** Requirement: Panels can be added and removed at runtime
+~hc attach~ SHALL keep its existing meaning for any terminal, including a run
+terminal: attaching creates a viewer and detaching removes it, without
+restarting or resizing away from the program's current state the run's
+observation path. A run admitted with ~panel: none~ SHALL accept a later attach.
+
+*** Scenario: Panel added to a running run
+- *WHEN* a panel-less run is already executing and a person attaches to its terminal
+- *THEN* frames flow to that viewer and the program continues undisturbed
+
+*** Scenario: Panel removed mid-run
+- *WHEN* the only viewer of a run terminal detaches
+- *THEN* the terminal keeps running headless and its exit fact is still recorded
+
+** Requirement: server.status stays compatible and counts orchestration state
+~server.status~ SHALL keep every existing field with its existing meaning and
+MAY gain optional orchestration counters for active runs, parked runs, and held
+leases.
+
+*** Scenario: Stop leaves runs parked
+- *WHEN* the daemon stops while runs are active
+- *THEN* on the next start those runs are parked with the unknown exit fact named, and no confirmation prompt was added to ~hc server stop~
+
+** Requirement: The Herdr.app and mobile boundary
+Clients SHALL keep working against the unchanged terminal surface.
+Orchestration state SHALL reach ~Herdr.app~ and mobile clients only as
+documents they choose to subscribe to.
+
+*** Scenario: Client unaware of orchestration still works
+- *WHEN* a client that predates the orchestration layer connects and lists terminals, attaches to one, and reads its output
+- *THEN* every call behaves as it did against the released daemon
