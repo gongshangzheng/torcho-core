@@ -235,16 +235,16 @@ Tests: hint does not grant coordinator; worker merge refused; reviewer write lea
 :DEPENDS_ON: 4dd3c4ff-d40e-49b1-8991-a2512c111474
 :FILES: crates/herdr-core/src/orchestration/roles.rs,crates/herdr-core/src/orchestration/run.rs
 :END:
-Each run gets its own terminal in its workspace, never shared, never die_with_parent. Isolation enforced by lease and write scope, never by labels. Panel policy governs viewers only: none keeps the headless size with no viewer, observe attaches a read-only viewer, lead attaches a full viewer; a panel can be added or removed at runtime through the existing attach path.
+Each run gets its own terminal in its workspace, never shared. Isolation is enforced by lease and write scope, never by labels; survival sets ~die_with_parent~ per the master's parent-death decision (an ~ephemeral_parent~ worker starts with the flag set; an ~independent~ run starts with it clear). Panel policy governs viewers only: none keeps the headless size with no viewer, observe attaches a read-only viewer, lead attaches a full viewer; a panel can be added or removed at runtime through the existing attach path.
 *** Acceptance Criteria
-Tests: concurrent runs hold distinct terminals; stripped labels change no lease decision; I27 panel none has no viewer and keeps the headless size.
+Tests: concurrent runs hold distinct terminals; stripped labels change no lease decision; I27 panel none has no viewer and keeps the headless size (roles::tests::panel_none_has_no_viewer).
 ** TODO Report disposition recording
 :PROPERTIES:
 :ID: 4222e6e6-bf79-40c6-b393-695157bbb8e1
 :DEPENDS_ON: b66871da-8be4-4c4e-b933-9478f78af8e8
 :FILES: crates/herdr-core/src/orchestration/report.rs,crates/herdr-core/src/orchestration/run.rs
 :END:
-Success is decided by the holder exit fact plus the declared acceptance commands, never by prose. Capture the report body from the worker trailing output with terminal.read at settle time and store it on the Run record, bound to run and attempt. The worker reports by finishing; evidence and leftovers belong in its last output segment.
+Success is decided by the holder exit fact plus the declared acceptance commands, never by prose. Acceptance commands are declared per task leaf as an ~ACCEPT~ declaration key, read through the OpenSpec CLI's leaf document — the CLI fork must report the key, as it already reports ~taskRole~ for ~:ROLE:~; until then the declared set is empty and no run verifies, which is fail-closed. Capture the report body from the worker trailing output with terminal.read at settle time and store it beside the Run record, bound to run and attempt. The worker reports by finishing; evidence and leftovers belong in its last output segment.
 *** Acceptance Criteria
 Tests I26 pass: zero exit with failing acceptance is not verified; passing acceptance with unconfirmed exit is not verified; report captured without any reporting command; missing or incomplete disposition blocks reclaim.
 * TODO Child 5 torcho-rpc-cli-and-host-bridge
