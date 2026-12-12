@@ -9,6 +9,10 @@ publish.workspace = true
 name = "herdr-core"
 path = "src/main.rs"
 
+[[bin]]
+name = "torcho"
+path = "src/bin/torcho.rs"
+
 [dependencies]
 aws-lc-rs = { version = "=1.19.0", default-features = false, features = ["aws-lc-sys"] }
 base64 = "0.22"

@@ -1,0 +1,469 @@
+//! `torcho`: the orchestration CLI. One command is one API call through the
+//! same client `hc` uses; the tree lives here and only the torcho binary
+//! mounts it, so `hc` gains no command. Refusals print the typed kind and
+//! the next command, never a bare message.
+
+use super::{Out, call, fail, print, to};
+use crate::api::{
+    DelegateParams, GraphListParams, LeaseClearBarrierParams, LeaseHeartbeatParams, LeaseListParams,
+    LeaseReleaseParams, RunDecideParams, RunGetParams, RunIdParams, RunListParams, RunRecoverParams, RunReportParams,
+    RunWaitParams, WorkspaceCreateParams, WorkspaceMergeParams, WorkspacePreflightParams, WorkspaceRemoveParams,
+};
+use crate::client;
+use crate::paths::Paths;
+use crate::rpc::RpcError;
+use clap::{Parser, Subcommand};
+use serde_json::{Value, json};
+use std::io::IsTerminal;
+use std::path::{Path, PathBuf};
+
+#[derive(Parser)]
+#[command(name = "torcho", version, about = "torcho: delegate and supervise agent runs over herdr-core")]
+struct Cli {
+    /// JSON output even in a terminal.
+    #[arg(long, global = true)]
+    json: bool,
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Delegate one leaf: the only way to create a run.
+    Delegate(DelegateParams),
+    /// List runs.
+    Ls(RunListParams),
+    /// Show one run.
+    Get(RunGetParams),
+    /// Wait until a run reaches a terminal or parked state.
+    Wait(RunWaitParams),
+    /// Kill the terminal bound to a run.
+    Kill(RunIdParams),
+    /// Reap settled runs: one run, or every settled run when no run is named.
+    Reap(ReapArgs),
+    /// Close a reaped run.
+    Close(RunIdParams),
+    /// Resume one parked run whose precondition holds again.
+    Resume(RunIdParams),
+    /// Decide a NeedsHuman run: accept, retry, or abort.
+    Decide(RunDecideParams),
+    /// Record a report disposition for one attempt. Never verifies.
+    Report(RunReportParams),
+    /// Reconcile the whole layer: prints a plan by default, --apply acts.
+    Recover(RunRecoverParams),
+    /// Repository workspaces.
+    Workspace {
+        #[command(subcommand)]
+        action: WorkspaceCmd,
+    },
+    /// Write leases.
+    Lease {
+        #[command(subcommand)]
+        action: LeaseCmd,
+    },
+    /// Readiness and conflict report for one change.
+    Graph(GraphListParams),
+    /// Holder, barrier, git locks, and stale or blocked leases, as observed.
+    Doctor(DoctorArgs),
+    /// Host and environment identity.
+    Id,
+}
+
+#[derive(clap::Args)]
+struct ReapArgs {
+    /// One run to reap; omitted reaps every settled run.
+    pub run_id: Option<String>,
+    #[arg(long, default_value_t = 1)]
+    pub attempt: u32,
+    #[arg(skip)]
+    pub caller: Option<String>,
+    #[arg(skip)]
+    pub role: Option<String>,
+}
+
+#[derive(Subcommand)]
+enum WorkspaceCmd {
+    /// Register a repository and create a workspace branch worktree.
+    Create(WorkspaceCreateParams),
+    /// List registered repositories and workspaces.
+    Ls,
+    /// Evaluate the six preflight items without mutating anything.
+    Preflight(WorkspacePreflightParams),
+    /// Merge a workspace branch into the main checkout.
+    Merge(WorkspaceMergeParams),
+    /// Remove a workspace after a passing preflight in the same call.
+    Remove(WorkspaceRemoveParams),
+}
+
+#[derive(Subcommand)]
+enum LeaseCmd {
+    /// List leases with their classification.
+    List(LeaseListParams),
+    /// Extend a lease. The token comes from $HC_ORCH_LEASE_TOKEN unless --capability-token is given.
+    Heartbeat(HeartbeatArgs),
+    /// Release a lease: owner, proven-exit, or discretionary with --reason.
+    Release(LeasedReleaseArgs),
+    /// Clear the recovery barrier with a recorded reason.
+    ClearBarrier(LeaseClearBarrierParams),
+}
+
+#[derive(clap::Args)]
+struct HeartbeatArgs {
+    pub lease_id: String,
+    pub generation: u64,
+    /// Capability token hex; omitted reads $HC_ORCH_LEASE_TOKEN.
+    #[arg(long)]
+    pub capability_token: Option<String>,
+}
+
+#[derive(clap::Args)]
+struct LeasedReleaseArgs {
+    pub lease_id: String,
+    #[arg(long)]
+    pub generation: Option<u64>,
+    #[arg(long)]
+    pub capability_token: Option<String>,
+    #[arg(long)]
+    pub reason: Option<String>,
+    #[arg(long)]
+    pub discretionary: bool,
+    #[arg(skip)]
+    pub caller: Option<String>,
+    #[arg(skip)]
+    pub role: Option<String>,
+}
+
+#[derive(clap::Args)]
+struct DoctorArgs {
+    /// Clear the recovery barrier with this recorded reason instead of only reporting it.
+    #[arg(long)]
+    pub clear_barrier: Option<String>,
+}
+
+pub fn main() -> i32 {
+    client::remember_exe();
+    let piped = !std::io::stdout().is_terminal();
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(e) => e.exit(),
+    };
+    let json = cli.json || piped;
+    match run(cli.cmd, json) {
+        Ok(Some(out)) => {
+            print(&out, json);
+            0
+        }
+        Ok(None) => 0,
+        Err(err) => fail(&err, json),
+    }
+}
+
+fn with_caller(mut params: Value) -> Value {
+    if let (Some(id), Some(map)) = (client::terminal_id(), params.as_object_mut())
+        && map.contains_key("caller")
+    {
+        map.insert("caller".into(), json!(id));
+    }
+    params
+}
+
+fn one(paths: &Paths, method: &str, params: Value) -> Result<Out, RpcError> {
+    let result = call(paths, method, with_caller(params))?;
+    Ok(Out { human: serde_json::to_string_pretty(&result).unwrap_or_default(), json: result })
+}
+
+fn env_token() -> Option<String> {
+    std::env::var("HC_ORCH_LEASE_TOKEN").ok().filter(|v| !v.is_empty())
+}
+
+fn run(cmd: Cmd, json: bool) -> Result<Option<Out>, RpcError> {
+    let paths = Paths::from_env()?;
+    let out = match cmd {
+        Cmd::Delegate(p) => one(&paths, "run.delegate", to(&p))?,
+        Cmd::Ls(p) => one(&paths, "run.list", to(&p))?,
+        Cmd::Get(p) => one(&paths, "run.get", to(&p))?,
+        Cmd::Wait(p) => one(&paths, "run.wait", to(&p))?,
+        Cmd::Kill(p) => one(&paths, "run.kill", to(&p))?,
+        Cmd::Close(p) => one(&paths, "run.close", to(&p))?,
+        Cmd::Resume(p) => one(&paths, "run.resume", to(&p))?,
+        Cmd::Decide(p) => one(&paths, "run.decide", to(&p))?,
+        Cmd::Report(p) => one(&paths, "run.report", to(&p))?,
+        Cmd::Recover(p) => one(&paths, "run.recover", to(&p))?,
+        Cmd::Reap(args) => {
+            if let Some(run_id) = &args.run_id {
+                let p = RunIdParams {
+                    run_id: run_id.clone(),
+                    attempt: args.attempt,
+                    caller: args.caller.clone(),
+                    role: args.role.clone(),
+                };
+                one(&paths, "run.reap", to(&p))?
+            } else {
+                let settled = call(&paths, "run.list", json!({"state": "settled"}))?;
+                let mut results = Vec::new();
+                let mut first_err: Option<RpcError> = None;
+                for run in settled["runs"].as_array().cloned().unwrap_or_default() {
+                    let attempt = run["attempt"].as_u64().unwrap_or(1) as u32;
+                    let p = RunIdParams {
+                        run_id: run["run_id"].as_str().unwrap_or_default().to_string(),
+                        attempt,
+                        caller: args.caller.clone(),
+                        role: args.role.clone(),
+                    };
+                    match call(&paths, "run.reap", with_caller(to(&p))) {
+                        Ok(result) => results.push(result),
+                        Err(err) => {
+                            if first_err.is_none() {
+                                first_err = Some(err);
+                            }
+                        }
+                    }
+                }
+                let value = json!({"reaped": results});
+                if let Some(err) = first_err {
+                    // Results already gathered stay visible on stderr-side
+                    // JSON only when asked; the typed refusal decides.
+                    let _ = value;
+                    return Err(err);
+                }
+                Out { human: serde_json::to_string_pretty(&value).unwrap_or_default(), json: value }
+            }
+        }
+        Cmd::Workspace { action } => match action {
+            WorkspaceCmd::Create(p) => one(&paths, "workspace.create", to(&p))?,
+            WorkspaceCmd::Ls => one(&paths, "workspace.list", json!({}))?,
+            WorkspaceCmd::Preflight(p) => one(&paths, "workspace.preflight", to(&p))?,
+            WorkspaceCmd::Merge(p) => one(&paths, "workspace.merge", to(&p))?,
+            WorkspaceCmd::Remove(p) => one(&paths, "workspace.remove", to(&p))?,
+        },
+        Cmd::Lease { action } => match action {
+            LeaseCmd::List(p) => one(&paths, "lease.list", to(&p))?,
+            LeaseCmd::Heartbeat(args) => {
+                let token = args.capability_token.clone().or_else(env_token).ok_or_else(|| {
+                    RpcError::invalid_params(
+                        "no capability token: run inside the run terminal, or pass --capability-token",
+                    )
+                })?;
+                let p = LeaseHeartbeatParams {
+                    lease_id: args.lease_id,
+                    generation: args.generation,
+                    capability_token: token,
+                };
+                one(&paths, "lease.heartbeat", to(&p))?
+            }
+            LeaseCmd::Release(args) => {
+                let p = LeaseReleaseParams {
+                    lease_id: args.lease_id,
+                    generation: args.generation,
+                    capability_token: args.capability_token.clone().or_else(env_token),
+                    reason: args.reason,
+                    discretionary: args.discretionary,
+                    caller: args.caller,
+                    role: args.role,
+                };
+                one(&paths, "lease.release", to(&p))?
+            }
+            LeaseCmd::ClearBarrier(p) => one(&paths, "lease.clear_barrier", to(&p))?,
+        },
+        Cmd::Graph(p) => one(&paths, "graph.list", to(&p))?,
+        Cmd::Doctor(args) => doctor(&paths, args)?,
+        Cmd::Id => id(&paths)?,
+    };
+    let _ = json;
+    Ok(Some(out))
+}
+
+fn id(paths: &Paths) -> Result<Out, RpcError> {
+    let status = call(paths, "server.status", json!({})).ok();
+    let host = std::env::var("HOSTNAME")
+        .ok()
+        .filter(|h| !h.is_empty())
+        .or_else(|| status.as_ref().and_then(|s| s["core"]["name"].as_str().map(str::to_string)))
+        .unwrap_or_else(|| "localhost".to_string());
+    let value = json!({
+        "host": host,
+        "session": std::env::var("HC_SESSION").unwrap_or_else(|_| "default".into()),
+        "socket": paths.socket.display().to_string(),
+        "core_id": status.as_ref().and_then(|s| s["core"]["id"].as_str()),
+        "version": env!("CARGO_PKG_VERSION"),
+    });
+    let human = format!(
+        "host {} session {} core {}",
+        value["host"].as_str().unwrap_or("?"),
+        value["session"].as_str().unwrap_or("?"),
+        value["core_id"].as_str().unwrap_or("unreachable")
+    );
+    Ok(Out { human, json: value })
+}
+
+fn lock_files(workspace: &Path, common_dir: Option<&str>) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+    let git = workspace.join(".git");
+    if let Ok(text) = std::fs::read_to_string(&git) {
+        if let Some(dir) = text.strip_prefix("gitdir:") {
+            dirs.push(PathBuf::from(dir.trim()));
+        }
+    } else {
+        dirs.push(git);
+    }
+    if let Some(common) = common_dir {
+        dirs.push(PathBuf::from(common));
+    }
+    for dir in dirs {
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().is_some_and(|e| e == "lock") {
+                    found.push(path.display().to_string());
+                }
+            }
+        }
+    }
+    found.sort();
+    found.dedup();
+    found
+}
+
+fn doctor(paths: &Paths, args: DoctorArgs) -> Result<Out, RpcError> {
+    let status = call(paths, "server.status", json!({}))?;
+    let holder = status["holder"].clone();
+    if let Some(reason) = &args.clear_barrier {
+        let p = LeaseClearBarrierParams { reason: reason.clone(), caller: None, role: Some("coordinator".into()) };
+        call(paths, "lease.clear_barrier", with_caller(to(&p)))?;
+    }
+    let orch_dir = paths.state.join(crate::orchestration::DIR);
+    let barrier_present = orch_dir.join(crate::orchestration::barrier::FILE).exists();
+    let leases = call(paths, "lease.list", json!({}))?;
+    let workspaces = call(paths, "workspace.list", json!({}))?;
+    let mut git_locks = Vec::new();
+    for workspace in workspaces["workspaces"].as_array().cloned().unwrap_or_default() {
+        if let Some(path) = workspace["path"].as_str() {
+            git_locks.extend(lock_files(Path::new(path), workspace["common_dir"].as_str()));
+        }
+    }
+    let stale: Vec<Value> = leases["leases"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|l| l["verification"] == "stale" || l["verification"] == "blocked")
+        .collect();
+    let value = json!({
+        "holder": holder,
+        "barrier": {"present": barrier_present},
+        "git_locks": git_locks,
+        "stale_or_blocked_leases": stale.iter().map(|l| json!({
+            "lease_id": l["lease_id"],
+            "workspace_id": l["workspace_id"],
+            "terminal": l["terminal"],
+            "verification": l["verification"],
+            "blocked": l["blocked"],
+            "missing_evidence": if l["verification"] == "blocked" { json!("exit fact for the bound terminal") } else { Value::Null },
+        })).collect::<Vec<_>>(),
+    });
+    let human = format!(
+        "holder {} barrier {} git_locks {} stale_or_blocked {}",
+        if value["holder"].is_null() { "none".to_string() } else { value["holder"]["pid"].to_string() },
+        if barrier_present { "present" } else { "absent" },
+        git_locks.len(),
+        stale.len()
+    );
+    Ok(Out { human, json: value })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    /// The verb-to-method map the acceptance check proves: every verb names
+    /// exactly one method from the api table, and every orchestration method
+    /// is reached except lease.acquire, which dispatch calls itself.
+    fn verb_methods() -> Vec<(String, &'static str)> {
+        vec![
+            ("delegate".into(), "run.delegate"),
+            ("ls".into(), "run.list"),
+            ("get".into(), "run.get"),
+            ("wait".into(), "run.wait"),
+            ("kill".into(), "run.kill"),
+            ("reap".into(), "run.reap"),
+            ("close".into(), "run.close"),
+            ("resume".into(), "run.resume"),
+            ("decide".into(), "run.decide"),
+            ("report".into(), "run.report"),
+            ("recover".into(), "run.recover"),
+            ("workspace create".into(), "workspace.create"),
+            ("workspace ls".into(), "workspace.list"),
+            ("workspace preflight".into(), "workspace.preflight"),
+            ("workspace merge".into(), "workspace.merge"),
+            ("workspace remove".into(), "workspace.remove"),
+            ("lease list".into(), "lease.list"),
+            ("lease heartbeat".into(), "lease.heartbeat"),
+            ("lease release".into(), "lease.release"),
+            ("lease clear-barrier".into(), "lease.clear_barrier"),
+            ("graph".into(), "graph.list"),
+        ]
+    }
+
+    fn torcho_verbs() -> Vec<String> {
+        let cmd = Cli::command();
+        let mut verbs = Vec::new();
+        for sub in cmd.get_subcommands() {
+            if sub.get_name() == "help" {
+                continue;
+            }
+            let subs: Vec<_> = sub.get_subcommands().map(|s| s.get_name().to_string()).collect();
+            if subs.is_empty() {
+                verbs.push(sub.get_name().to_string());
+            } else {
+                for one in subs {
+                    if one != "help" {
+                        verbs.push(format!("{} {one}", sub.get_name()));
+                    }
+                }
+            }
+        }
+        verbs
+    }
+
+    #[test]
+    fn every_verb_maps_to_exactly_one_registered_method() {
+        let verbs = torcho_verbs();
+        let map = verb_methods();
+        let mapped: Vec<&str> = map.iter().map(|(_, m)| *m).collect();
+        for (verb, method) in &map {
+            assert!(verbs.contains(verb), "verb {verb} missing from the clap tree: {verbs:?}");
+            assert!(crate::api::METHOD_NAMES.contains(method), "method {method} for verb {verb} is not registered");
+        }
+        for verb in &verbs {
+            if verb == "doctor" || verb == "id" {
+                continue;
+            }
+            assert_eq!(map.iter().filter(|(v, _)| v == verb).count(), 1, "verb {verb} maps to exactly one method");
+        }
+        assert!(!verbs.iter().any(|v| v == "run"), "run is not a verb: {verbs:?}");
+        assert!(!verbs.iter().any(|v| v == "lease acquire"), "lease acquire is not a command: {verbs:?}");
+        for method in crate::api::METHOD_NAMES.iter().filter(|m| {
+            m.starts_with("workspace.") || m.starts_with("lease.") || m.starts_with("run.") || *m == &"graph.list"
+        }) {
+            if *method == "lease.acquire" {
+                continue;
+            }
+            assert!(mapped.contains(method), "method {method} has no verb");
+        }
+    }
+
+    #[test]
+    fn hc_command_set_is_unchanged_by_torcho() {
+        let names = crate::cli::command_names();
+        for verb in
+            ["delegate", "workspace", "lease", "graph", "doctor", "recover", "reap", "resume", "decide", "report"]
+        {
+            assert!(!names.iter().any(|n| n == verb), "hc must not gain {verb}: {names:?}");
+        }
+        for expected in ["kill", "rm", "run", "ls", "get", "wait"] {
+            assert!(names.iter().any(|n| n == expected), "hc keeps {expected}: {names:?}");
+        }
+    }
+}
