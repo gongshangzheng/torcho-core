@@ -39,11 +39,10 @@ pub fn cap_body(body: &str) -> (String, bool) {
     (String::from_utf8_lossy(&bytes[start..]).into_owned(), true)
 }
 
-/// What the settle path hands the capture: the trailing text read outside the
-/// state lock, and the facts read under it. `trailing` is the plain screen
-/// text at settle time, which is after the worker's last turn ended — the
-/// settle edge requires the exit fact, and a process cannot print after it
-/// ended.
+/// What the settle path hands the capture: the trailing text, read from the
+/// held state. `trailing` is the plain screen text at settle time, which is
+/// after the worker's last turn ended — the settle edge requires the exit
+/// fact, and a process cannot print after it ended.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Captured {
     pub trailing: Option<String>,
@@ -51,13 +50,23 @@ pub struct Captured {
 
 /// Read the same text `terminal.read` serves, from the source it serves it
 /// from: the live screen, or the written snapshot for a finished terminal.
-/// The read is the caller's to place outside the state lock; this function
-/// takes none.
-pub fn read_trailing(core: &crate::runtime::Core, terminal: &Terminal) -> Captured {
-    let st = core.lock();
-    let trailing = core.screen_text(&st, terminal_id_of(core, terminal));
-    drop(st);
+/// The one read path: against the state the caller already holds, so the
+/// production settle path and tests read trailing text the same way. A
+/// whitespace-only tail is filtered here, so empty output means absent.
+pub fn trailing_in_state(core: &crate::runtime::Core, st: &crate::runtime::State, terminal: &Terminal) -> Captured {
+    let trailing = core.screen_text(st, terminal_id_of(core, terminal));
     Captured { trailing: trailing.filter(|text| !text.trim_end().is_empty()) }
+}
+
+/// The production settle capture: read the trailing text from the held
+/// state, then store and record it through `capture_at_settle`.
+pub fn capture_settled(
+    core: &crate::runtime::Core,
+    st: &mut crate::runtime::State,
+    terminal: &Terminal,
+) -> Result<CaptureOutcome, RpcError> {
+    let captured = trailing_in_state(core, st, terminal);
+    capture_at_settle(core, &mut st.orchestration.runs, terminal, &captured)
 }
 
 fn terminal_id_of(core: &crate::runtime::Core, terminal: &Terminal) -> u32 {
@@ -363,7 +372,7 @@ mod acceptance_tests {
         let (core, _root) = core_for("capture");
         let terminal = terminal_with_output(&core, "build ok\ntests 4 passed\nevidence: abc123\n");
         let mut runs = runs_with_terminal(&terminal);
-        let captured = read_trailing(&core, &terminal);
+        let captured = trailing_in_state(&core, &core.lock(), &terminal);
         // The screen is what terminal.read would serve; the capture reads it
         // whole, every line of the worker's output included.
         let body = captured.trailing.clone().expect("a body");
@@ -390,7 +399,7 @@ mod acceptance_tests {
         // nothing, nothing is stored, the disposition stays unknown, and the
         // absent disposition is then recorded with the fixed reason.
         let terminal = terminal_with_output(&core, "");
-        let captured = read_trailing(&core, &terminal);
+        let captured = trailing_in_state(&core, &core.lock(), &terminal);
         assert_eq!(captured.trailing, None, "silence is not a body");
         let mut runs = runs_with_terminal(&terminal);
         let outcome = with_lock(|| capture_at_settle(&core, &mut runs, &terminal, &captured)).expect("capture");
@@ -418,7 +427,7 @@ mod acceptance_tests {
         let (core, _root) = core_for("cap");
         let long = "x".repeat(REPORT_BODY_MAX_BYTES + 4096);
         let terminal = terminal_with_output(&core, &long);
-        let captured = read_trailing(&core, &terminal);
+        let captured = trailing_in_state(&core, &core.lock(), &terminal);
         let mut runs = runs_with_terminal(&terminal);
         let outcome = with_lock(|| capture_at_settle(&core, &mut runs, &terminal, &captured)).expect("capture");
         let CaptureOutcome::Stored { run_id, attempt, location } = outcome else { panic!("stored") };
@@ -449,7 +458,7 @@ mod acceptance_tests {
         // missed or a later one could add (the process is gone at settle).
         let (core, _root) = core_for("tail");
         let terminal = terminal_with_output(&core, "progress 1\nprogress 2\nFINAL: all done, leftovers in out/\n");
-        let captured = read_trailing(&core, &terminal);
+        let captured = trailing_in_state(&core, &core.lock(), &terminal);
         let body = captured.trailing.expect("a body exists");
         assert!(body.contains("FINAL: all done, leftovers in out/"), "the settle-time tail, whole: {body:?}");
         assert!(body.contains("progress 1"), "the screen holds the run's output history");
@@ -465,7 +474,7 @@ mod acceptance_tests {
         let (core, _root) = core_for("attempt");
         let terminal = terminal_with_output(&core, "attempt one body\n");
         let mut runs = runs_with_terminal(&terminal);
-        let captured = read_trailing(&core, &terminal);
+        let captured = trailing_in_state(&core, &core.lock(), &terminal);
         let outcome = with_lock(|| capture_at_settle(&core, &mut runs, &terminal, &captured)).expect("capture");
         let CaptureOutcome::Stored { run_id, attempt, .. } = outcome else { panic!("stored") };
         assert_eq!(attempt, 1);
@@ -496,7 +505,7 @@ mod acceptance_tests {
         let (core, _root) = core_for("idempotent");
         let terminal = terminal_with_output(&core, "the only capture\n");
         let mut runs = runs_with_terminal(&terminal);
-        let captured = read_trailing(&core, &terminal);
+        let captured = trailing_in_state(&core, &core.lock(), &terminal);
         let first = with_lock(|| capture_at_settle(&core, &mut runs, &terminal, &captured)).expect("first");
         let CaptureOutcome::Stored { run_id, .. } = first else { panic!("stored") };
         let before = serde_json::to_vec(runs.get(&run_id, 1).expect("record")).expect("serializes");
@@ -509,7 +518,7 @@ mod acceptance_tests {
         );
         // A terminal no run is bound to captures nothing.
         let stray = terminal_with_output(&core, "no run here\n");
-        let stray_captured = read_trailing(&core, &stray);
+        let stray_captured = trailing_in_state(&core, &core.lock(), &stray);
         let outcome = with_lock(|| capture_at_settle(&core, &mut runs, &stray, &stray_captured)).expect("no run");
         assert_eq!(outcome, CaptureOutcome::NoRun);
         drop(core);
