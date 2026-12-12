@@ -24,7 +24,7 @@ Tests I13, I17 pass (api::tests::terminal_schema_unchanged new; tests/compat.rs 
 :RECORDED_AT: 2026-12-12T01:24:52.760Z
 :END:
 Landed in 67efb27. All 22 inventory methods registered once in the api.rs method table with handlers in new api/orchestration.rs and parameter/result/view types in api/types.rs; server.status gains orch_active_runs/orch_parked_runs/orch_held_leases, hello gains the orchestration feature string, and terminal.kill/terminal.rm are re-registered against their own TerminalForceParams (terminal, force, caller) with TerminalParams untouched and terminal.get unchanged. Schema regenerated with HC_UPDATE_SCHEMA=1: diff against HEAD adds exactly the 22 methods and removes none (compat test against schema/released.openrpc.json: 2 passed; method-set comparison vs HEAD: 22 added, 0 removed). I13 proven by new api::tests::terminal_schema_unchanged comparing the generated Terminal component property set to the released one. The supplied-digest seam also landed here (leases.rs grant arm honours a supplied digest behind the four pins, Request.capability_supplied recorded, mechanical false literals in recover.rs/tests.rs/provision.rs/roles.rs), with its four proof tests in leases::supplied_digest_tests; delegate itself lands in leaf 2, so run.delegate currently returns a typed unavailable naming torcho ls. Verification at 67efb27: cargo test --locked --lib orchestration 176 passed, terminal_schema_unchanged passed, compat 2 passed, clippy -D warnings clean, fmt --check clean, no merfolk herdr-core process.
-** TODO Delegate end to end, with the token-order seam
+** DOING Delegate end to end, with the token-order seam
 :PROPERTIES:
 :ID: 98d42e68-cd44-4ed9-84c9-1e72ca09a712
 :DEPENDS_ON: c79ccfce-c734-4842-80a9-5cc8938ab6dc
