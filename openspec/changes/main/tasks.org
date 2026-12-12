@@ -3,12 +3,12 @@
 #+OPENSPEC_TASK_MODEL: leaf-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 
-* TODO Child 1 torcho-workspace-and-leases
+* DONE Child 1 torcho-workspace-and-leases
 :PROPERTIES:
 :ID: f5d94a81-8ac4-4fa2-b8bb-5ec866afd5a3
 :END:
 Workspace records, workspace RPC handlers, in-process leases, audit log, and recovery barrier. Base change rows 1 to 3 from design.org land here.
-** TODO Base rows 1-3 and orchestration module skeleton
+** DONE Base rows 1-3 and orchestration module skeleton
 :PROPERTIES:
 :ID: 4cc4d841-873a-4acd-8c46-69e9c43bd6a5
 :FILES: crates/herdr-core/src/lib.rs,crates/herdr-core/src/runtime.rs,crates/herdr-core/src/runtime/persistence.rs,crates/herdr-core/src/orchestration/**
@@ -16,7 +16,15 @@ Workspace records, workspace RPC handlers, in-process leases, audit log, and rec
 Register the orchestration module in lib.rs, add the State field and Core loading in runtime.rs, and widen RegistryWriter visibility in runtime/persistence.rs (design.org Base changes rows 1 to 3). Add orchestration persistence with one writer per file under the state directory: runs, workspaces, leases, audit log.
 *** Acceptance Criteria
 openspec validate main --strict passes; a fresh daemon starts with empty orchestration files; no file under holder, terminals, or events changed (git diff against master touches only lib.rs, runtime.rs, runtime/persistence.rs, and new orchestration files).
-** TODO Workspace records, repository registration, identity
+*** Evidence
+**** [PASS] 2026-12-12T02:25:17.873Z Executed in archived child change 2026-12-12-torcho-workspace-and-leases; gate at f4522bc
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: affd926ab093201940afe092b54b606d6ae0ed5d50ebd3a3fb397e8699652d86
+:RECORDED_AT: 2026-12-12T02:25:17.873Z
+:END:
+Executed inside archived child change `2026-12-12-torcho-workspace-and-leases` (archive commit 37f1455); that child's gate ran at head f4522bc: cargo test --locked --lib orchestration 59 passed, full lib 344 passed and 1 ignored, clippy -D warnings clean, fmt --check clean. This master leaf, "Base rows 1-3 and orchestration module skeleton", was the roadmap form of work delivered under that child's own leaves; the delivered capability spec is openspec/specs/orchestration/workspace-management/spec.org and the child's archived tasks.org carries the per-leaf evidence.
+** DONE Workspace records, repository registration, identity
 :PROPERTIES:
 :ID: 9f38aa8b-1bcd-4de5-abfa-78067c5a4e0e
 :DEPENDS_ON: 4cc4d841-873a-4acd-8c46-69e9c43bd6a5
@@ -25,7 +33,15 @@ openspec validate main --strict passes; a fresh daemon starts with empty orchest
 Persist repository registration by resolved git common directory and workspace records with workspace_id, generation, repo_id, path, branch, created_ms, and common directory. Enforce the single worktree root. No run field exists on workspace records.
 *** Acceptance Criteria
 Tests: path reuse yields a new workspace_id (I19); record serialization contains no run field (I11); a path outside the root is refused.
-** TODO workspace.create
+*** Evidence
+**** [PASS] 2026-12-12T02:25:21.545Z Executed in archived child change 2026-12-12-torcho-workspace-and-leases; gate at f4522bc
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 06f1b46c6312a28238b11b739aad306738ca5b51a05aac021dd94713a5a8fe44
+:RECORDED_AT: 2026-12-12T02:25:21.545Z
+:END:
+Executed inside archived child change `2026-12-12-torcho-workspace-and-leases` (archive commit 37f1455); that child's gate ran at head f4522bc: cargo test --locked --lib orchestration 59 passed, full lib 344 passed and 1 ignored, clippy -D warnings clean, fmt --check clean. This master leaf, "Workspace records, repository registration, identity", was the roadmap form of work delivered under that child's own leaves; the delivered capability spec is openspec/specs/orchestration/workspace-management/spec.org and the child's archived tasks.org carries the per-leaf evidence.
+** DONE workspace.create
 :PROPERTIES:
 :ID: e93afe52-ae61-4040-9b0a-bfb219da3618
 :DEPENDS_ON: 9f38aa8b-1bcd-4de5-abfa-78067c5a4e0e
@@ -34,7 +50,15 @@ Tests: path reuse yields a new workspace_id (I19); record serialization contains
 Create branch and managed worktree under the root from a named base, register the record, refuse occupied paths and branches held elsewhere, never reset an existing branch.
 *** Acceptance Criteria
 Tests: fresh record created at the root path; occupied path by a different identity refused and both checkouts untouched.
-** TODO workspace.preflight checklist
+*** Evidence
+**** [PASS] 2026-12-12T02:25:26.423Z Executed in archived child change 2026-12-12-torcho-workspace-and-leases; gate at f4522bc
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 5b342440e5700df6f5eee05841b22c3b35a8e47ec55c092500ec275a84f8aa2f
+:RECORDED_AT: 2026-12-12T02:25:26.423Z
+:END:
+Executed inside archived child change `2026-12-12-torcho-workspace-and-leases` (archive commit 37f1455); that child's gate ran at head f4522bc: cargo test --locked --lib orchestration 59 passed, full lib 344 passed and 1 ignored, clippy -D warnings clean, fmt --check clean. This master leaf, "workspace.create", was the roadmap form of work delivered under that child's own leaves; the delivered capability spec is openspec/specs/orchestration/workspace-management/spec.org and the child's archived tasks.org carries the per-leaf evidence.
+** DONE workspace.preflight checklist
 :PROPERTIES:
 :ID: 5a1e5035-4a01-4926-bb30-80bfc1bd0ddd
 :DEPENDS_ON: e93afe52-ae61-4040-9b0a-bfb219da3618
@@ -43,7 +67,15 @@ Tests: fresh record created at the root path; occupied path by a different ident
 Read-only preflight reporting pass or blocked per item: uncommitted changes, unmerged commits, git lock files, external processes in the worktree, active or unverifiable write lease, recovery barrier. Unevaluable checks block.
 *** Acceptance Criteria
 Tests: each blocker reproduced in a scratch repo; unreadable status blocks; barrier stops preflight.
-** TODO workspace.merge serialized per repository
+*** Evidence
+**** [PASS] 2026-12-12T02:25:30.652Z Executed in archived child change 2026-12-12-torcho-workspace-and-leases; gate at f4522bc
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: fee858565177d9f5433c096bd1f404f8cde1abd1bd984b4858882fba56fa09e7
+:RECORDED_AT: 2026-12-12T02:25:30.652Z
+:END:
+Executed inside archived child change `2026-12-12-torcho-workspace-and-leases` (archive commit 37f1455); that child's gate ran at head f4522bc: cargo test --locked --lib orchestration 59 passed, full lib 344 passed and 1 ignored, clippy -D warnings clean, fmt --check clean. This master leaf, "workspace.preflight checklist", was the roadmap form of work delivered under that child's own leaves; the delivered capability spec is openspec/specs/orchestration/workspace-management/spec.org and the child's archived tasks.org carries the per-leaf evidence.
+** DONE workspace.merge serialized per repository
 :PROPERTIES:
 :ID: 68f8db69-6451-4eda-a702-e361633fcbc5
 :DEPENDS_ON: 5a1e5035-4a01-4926-bb30-80bfc1bd0ddd
@@ -52,7 +84,15 @@ Tests: each blocker reproduced in a scratch repo; unreadable status blocks; barr
 Merge one workspace branch into its target under a per-repository lock. Read the main checkout branch first and refuse when it differs from the target. Report conflicts without auto-resolving.
 *** Acceptance Criteria
 Tests: second merge waits; main checkout on another branch refuses with both branches named and no merge commit; conflict reported, record unchanged.
-** TODO workspace.remove gated on preflight
+*** Evidence
+**** [PASS] 2026-12-12T02:25:33.347Z Executed in archived child change 2026-12-12-torcho-workspace-and-leases; gate at f4522bc
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 0195b47850ec883c0aeaaa7435f69c35dfb6a052a1ac4db31819c5953780fbfc
+:RECORDED_AT: 2026-12-12T02:25:33.347Z
+:END:
+Executed inside archived child change `2026-12-12-torcho-workspace-and-leases` (archive commit 37f1455); that child's gate ran at head f4522bc: cargo test --locked --lib orchestration 59 passed, full lib 344 passed and 1 ignored, clippy -D warnings clean, fmt --check clean. This master leaf, "workspace.merge serialized per repository", was the roadmap form of work delivered under that child's own leaves; the delivered capability spec is openspec/specs/orchestration/workspace-management/spec.org and the child's archived tasks.org carries the per-leaf evidence.
+** DONE workspace.remove gated on preflight
 :PROPERTIES:
 :ID: d997d373-0ca1-4c92-9894-63133871068d
 :DEPENDS_ON: 68f8db69-6451-4eda-a702-e361633fcbc5
@@ -61,7 +101,15 @@ Tests: second merge waits; main checkout on another branch refuses with both bra
 Removal runs preflight in the same operation and refuses unless every item passes. No force path bypasses lease or barrier items. Preview reports the lease item, closing the orch remove --preview gap.
 *** Acceptance Criteria
 Tests: remove --preview on a leased workspace reports blocked; I20 removal requires preflight; clean merged workspace removal deletes worktree and record.
-** TODO Lease decision core and classification buckets
+*** Evidence
+**** [PASS] 2026-12-12T02:25:34.892Z Executed in archived child change 2026-12-12-torcho-workspace-and-leases; gate at f4522bc
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: a61c4856119b483b078d85e3d227ced7a36d8dfab6f597f276840bd0a8dd3266
+:RECORDED_AT: 2026-12-12T02:25:34.892Z
+:END:
+Executed inside archived child change `2026-12-12-torcho-workspace-and-leases` (archive commit 37f1455); that child's gate ran at head f4522bc: cargo test --locked --lib orchestration 59 passed, full lib 344 passed and 1 ignored, clippy -D warnings clean, fmt --check clean. This master leaf, "workspace.remove gated on preflight", was the roadmap form of work delivered under that child's own leaves; the delivered capability spec is openspec/specs/orchestration/workspace-management/spec.org and the child's archived tasks.org carries the per-leaf evidence.
+** DONE Lease decision core and classification buckets
 :PROPERTIES:
 :ID: 4be14eba-d3b1-4915-a938-fed58ae0c188
 :DEPENDS_ON: 4cc4d841-873a-4acd-8c46-69e9c43bd6a5
@@ -70,7 +118,15 @@ Tests: remove --preview on a leased workspace reports blocked; I20 removal requi
 Pure decision logic behind one mutex: active, stale, blocked classification from lease records and Terminal facts (state, exit_code, signal, reason, pid). Expiry alone never reclaims; blocked records are never auto-collected.
 *** Acceptance Criteria
 Tests I7, I8 pass; scenario table over holder_lost, stopped_by_restart, spawn_pending, finished, live-pid mismatch.
-** TODO Lease acquire bound to a live Terminal
+*** Evidence
+**** [PASS] 2026-12-12T02:25:36.371Z Executed in archived child change 2026-12-12-torcho-workspace-and-leases; gate at f4522bc
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 1d095f71efa1acd65ed506092e386b93b1d8f4a70ba88f1c309423ece5d97bf8
+:RECORDED_AT: 2026-12-12T02:25:36.371Z
+:END:
+Executed inside archived child change `2026-12-12-torcho-workspace-and-leases` (archive commit 37f1455); that child's gate ran at head f4522bc: cargo test --locked --lib orchestration 59 passed, full lib 344 passed and 1 ignored, clippy -D warnings clean, fmt --check clean. This master leaf, "Lease decision core and classification buckets", was the roadmap form of work delivered under that child's own leaves; the delivered capability spec is openspec/specs/orchestration/workspace-management/spec.org and the child's archived tasks.org carries the per-leaf evidence.
+** DONE Lease acquire bound to a live Terminal
 :PROPERTIES:
 :ID: 9162e2f9-06ff-48dc-9c96-ea2965c55423
 :DEPENDS_ON: 4be14eba-d3b1-4915-a938-fed58ae0c188
@@ -79,7 +135,15 @@ Tests I7, I8 pass; scenario table over holder_lost, stopped_by_restart, spawn_pe
 Acquire resolves a live terminal on this core, mints lease id, generation, and 256-bit token, delivers the token only into the run terminal spawn environment, stores only its digest. No daemon-pid fallback. No command exposes acquire.
 *** Acceptance Criteria
 Tests I1, I16 pass; finished or unknown terminal refused; superseded generation rejected.
-** TODO Lease heartbeat, release, audit order, recovery barrier
+*** Evidence
+**** [PASS] 2026-12-12T02:25:37.594Z Executed in archived child change 2026-12-12-torcho-workspace-and-leases; gate at f4522bc
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 3dd0dc2560f54f5b1effbe02591d2a00016d9657be28481dfb914f38f96bcb81
+:RECORDED_AT: 2026-12-12T02:25:37.594Z
+:END:
+Executed inside archived child change `2026-12-12-torcho-workspace-and-leases` (archive commit 37f1455); that child's gate ran at head f4522bc: cargo test --locked --lib orchestration 59 passed, full lib 344 passed and 1 ignored, clippy -D warnings clean, fmt --check clean. This master leaf, "Lease acquire bound to a live Terminal", was the roadmap form of work delivered under that child's own leaves; the delivered capability spec is openspec/specs/orchestration/workspace-management/spec.org and the child's archived tasks.org carries the per-leaf evidence.
+** DONE Lease heartbeat, release, audit order, recovery barrier
 :PROPERTIES:
 :ID: 83b90d2e-fef7-4e22-b694-333a4de239ba
 :DEPENDS_ON: 9162e2f9-06ff-48dc-9c96-ea2965c55423
@@ -88,12 +152,20 @@ Tests I1, I16 pass; finished or unknown terminal refused; superseded generation 
 Heartbeat and release under the decision point. Deletion appends fsyncd attempt, deletes, fsyncs the directory, appends result under the same operation id. Unconfirmable result raises the barrier. Barrier blocks acquire, release, prune, preflight, closeout; only a person with a reason clears it. Discretionary release requires a reason and never claims owner death.
 *** Acceptance Criteria
 Tests I9, I10 pass; barrier survives restart; discretionary release without reason refused; audit shows attempt before delete and result after.
-* TODO Child 2 torcho-run-lifecycle-state-machine
+*** Evidence
+**** [PASS] 2026-12-12T02:25:39.254Z Executed in archived child change 2026-12-12-torcho-workspace-and-leases; gate at f4522bc
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 15a27bb69bd00cb5ff0d49893156884d9fb551c2043779b8b48a650456522696
+:RECORDED_AT: 2026-12-12T02:25:39.254Z
+:END:
+Executed inside archived child change `2026-12-12-torcho-workspace-and-leases` (archive commit 37f1455); that child's gate ran at head f4522bc: cargo test --locked --lib orchestration 59 passed, full lib 344 passed and 1 ignored, clippy -D warnings clean, fmt --check clean. This master leaf, "Lease heartbeat, release, audit order, recovery barrier", was the roadmap form of work delivered under that child's own leaves; the delivered capability spec is openspec/specs/orchestration/workspace-management/spec.org and the child's archived tasks.org carries the per-leaf evidence.
+* DONE Child 2 torcho-run-lifecycle-state-machine
 :PROPERTIES:
 :ID: c7b44a14-84e5-4156-9014-a9c495b728a5
 :END:
 Persisted Run record, transition table, parking, fail-closed exit handling, lifecycle policy, reclaim gate. The Run record is the only run-to-terminal binding; Terminal gains no fields.
-** TODO Run record and persistence
+** DONE Run record and persistence
 :PROPERTIES:
 :ID: bcf11802-bb3d-480d-a4c1-09523b4fa09d
 :DEPENDS_ON: 83b90d2e-fef7-4e22-b694-333a4de239ba
@@ -102,7 +174,15 @@ Persisted Run record, transition table, parking, fail-closed exit handling, life
 Define the persisted Run record fields from design.org, one record per dispatch attempt, loaded at Core start and written through the orchestration writer. Fields include reclaim_policy (when_done or never), survival (ephemeral_parent or independent), and panel (none by default, observe, lead). Transitions are durable before reported, following flush_saved semantics.
 *** Acceptance Criteria
 Tests I14 pass; a transition reported to a caller reloads in the reported state after restart.
-** TODO Transition table and chain guard
+*** Evidence
+**** [PASS] 2026-12-12T02:25:41.209Z Executed in archived child change 2026-12-12-torcho-run-lifecycle-state-machine; gate at a4cd064
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 7d3e9f8ef63497259b76a65117e96e244867a367daef0b2546f25a872a1f127f
+:RECORDED_AT: 2026-12-12T02:25:41.209Z
+:END:
+Executed inside archived child change `2026-12-12-torcho-run-lifecycle-state-machine` (archive commit 8cdfdc1); that child's gate ran at head a4cd064: cargo test --locked --lib orchestration 96 passed, full lib 383 passed, clippy -D warnings and fmt --check clean. This master leaf, "Run record and persistence", was the roadmap form of work delivered under that child's own leaves; the delivered capability spec is openspec/specs/orchestration/run-lifecycle/spec.org and the child's archived tasks.org carries the per-leaf evidence.
+** DONE Transition table and chain guard
 :PROPERTIES:
 :ID: 32ea7777-f2fb-4766-8356-315b1f1247f4
 :DEPENDS_ON: bcf11802-bb3d-480d-a4c1-09523b4fa09d
@@ -111,7 +191,15 @@ Tests I14 pass; a transition reported to a caller reloads in the reported state 
 Implement the allowed transition table in design.org: seven-state forward chain, parking edges, the single recorded abort skip. Reject skips and backward steps naming the legal next event without writing.
 *** Acceptance Criteria
 Tests I3, I4 pass; every table row has a case.
-** TODO Provisioning order and observed program start
+*** Evidence
+**** [PASS] 2026-12-12T02:25:42.488Z Executed in archived child change 2026-12-12-torcho-run-lifecycle-state-machine; gate at a4cd064
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 6c194d70ab21c3e4c787657fe80c540c4e64c8e2ca12954ae9bc68590eec2804
+:RECORDED_AT: 2026-12-12T02:25:42.488Z
+:END:
+Executed inside archived child change `2026-12-12-torcho-run-lifecycle-state-machine` (archive commit 8cdfdc1); that child's gate ran at head a4cd064: cargo test --locked --lib orchestration 96 passed, full lib 383 passed, clippy -D warnings and fmt --check clean. This master leaf, "Transition table and chain guard", was the roadmap form of work delivered under that child's own leaves; the delivered capability spec is openspec/specs/orchestration/run-lifecycle/spec.org and the child's archived tasks.org carries the per-leaf evidence.
+** DONE Provisioning order and observed program start
 :PROPERTIES:
 :ID: 1bb7b6ea-8402-4264-8c85-63df40d287ac
 :DEPENDS_ON: 32ea7777-f2fb-4766-8356-315b1f1247f4
@@ -120,7 +208,15 @@ Tests I3, I4 pass; every table row has a case.
 Provisioned requires workspace.create success, a live run terminal with pid, then lease.acquire against that terminal. Executing requires the observed program start. Unmet preconditions park in Blocked naming the precondition.
 *** Acceptance Criteria
 Test: lease refusal parks the run and starts no execution; terminal without pid never reaches Executing.
-** TODO Fail-closed parking on unknown exit facts
+*** Evidence
+**** [PASS] 2026-12-12T02:25:44.370Z Executed in archived child change 2026-12-12-torcho-run-lifecycle-state-machine; gate at a4cd064
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: bf02f375fac332d6f7bd645bad1318bf5ca3f0c26d7c67cae4dacc1368d49b9b
+:RECORDED_AT: 2026-12-12T02:25:44.370Z
+:END:
+Executed inside archived child change `2026-12-12-torcho-run-lifecycle-state-machine` (archive commit 8cdfdc1); that child's gate ran at head a4cd064: cargo test --locked --lib orchestration 96 passed, full lib 383 passed, clippy -D warnings and fmt --check clean. This master leaf, "Provisioning order and observed program start", was the roadmap form of work delivered under that child's own leaves; the delivered capability spec is openspec/specs/orchestration/run-lifecycle/spec.org and the child's archived tasks.org carries the per-leaf evidence.
+** DONE Fail-closed parking on unknown exit facts
 :PROPERTIES:
 :ID: f4e5e35e-46a2-4bc6-a1fa-0968820ae3a7
 :DEPENDS_ON: 1bb7b6ea-8402-4264-8c85-63df40d287ac
@@ -129,7 +225,15 @@ Test: lease refusal parks the run and starts no execution; terminal without pid 
 holder_lost, stopped_by_restart without adoption, and disconnected machine lines park the run in NeedsHuman, freeze its lease, and stop automatic reclaim. Exit is established only by an observed terminal record or a recorded decide basis.
 *** Acceptance Criteria
 Tests I2, I21 pass; driver success without terminal exit leaves the run parked.
-** TODO Parking release: resume and decide
+*** Evidence
+**** [PASS] 2026-12-12T02:25:48.929Z Executed in archived child change 2026-12-12-torcho-run-lifecycle-state-machine; gate at a4cd064
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 603a692cc8ef7b1f4402d7255fdcf93bacf510c3a9a89148bcbc47d1179ea572
+:RECORDED_AT: 2026-12-12T02:25:48.929Z
+:END:
+Executed inside archived child change `2026-12-12-torcho-run-lifecycle-state-machine` (archive commit 8cdfdc1); that child's gate ran at head a4cd064: cargo test --locked --lib orchestration 96 passed, full lib 383 passed, clippy -D warnings and fmt --check clean. This master leaf, "Fail-closed parking on unknown exit facts", was the roadmap form of work delivered under that child's own leaves; the delivered capability spec is openspec/specs/orchestration/run-lifecycle/spec.org and the child's archived tasks.org carries the per-leaf evidence.
+** DONE Parking release: resume and decide
 :PROPERTIES:
 :ID: 87b8d060-7544-45ed-9743-68e98c3ab59d
 :DEPENDS_ON: f4e5e35e-46a2-4bc6-a1fa-0968820ae3a7
@@ -138,7 +242,15 @@ Tests I2, I21 pass; driver success without terminal exit leaves the run parked.
 Blocked releases automatically when its named precondition is observed satisfied, on state changes and on run.resume. NeedsHuman releases only through run.decide with accept, retry, or abort and a non-empty reason. CLI verbs resume and decide are exposed by child 5.
 *** Acceptance Criteria
 Tests: Blocked condition flip returns to parked-from state; NeedsHuman ignores automatic transitions; decide without reason refused.
-** TODO Lifecycle policy and the reclaim gate
+*** Evidence
+**** [PASS] 2026-12-12T02:25:51.873Z Executed in archived child change 2026-12-12-torcho-run-lifecycle-state-machine; gate at a4cd064
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 8f7bd221eb3899f3eed6fdfc9087b2bb44143519833d83063bea582e4a9dd206
+:RECORDED_AT: 2026-12-12T02:25:51.873Z
+:END:
+Executed inside archived child change `2026-12-12-torcho-run-lifecycle-state-machine` (archive commit 8cdfdc1); that child's gate ran at head a4cd064: cargo test --locked --lib orchestration 96 passed, full lib 383 passed, clippy -D warnings and fmt --check clean. This master leaf, "Parking release: resume and decide", was the roadmap form of work delivered under that child's own leaves; the delivered capability spec is openspec/specs/orchestration/run-lifecycle/spec.org and the child's archived tasks.org carries the per-leaf evidence.
+** DONE Lifecycle policy and the reclaim gate
 :PROPERTIES:
 :ID: fd944cf3-115a-4a25-b19e-aa976ce7c059
 :DEPENDS_ON: 87b8d060-7544-45ed-9743-68e98c3ab59d
@@ -147,7 +259,15 @@ Tests: Blocked condition flip returns to parked-from state; NeedsHuman ignores a
 Policy is two independent fields set at admission and immutable: reclaim_policy when_done or never, and survival ephemeral_parent or independent. Reclaim gate: acceptance commands passed, exit fact confirmed, branch merged or unchanged, lease verified released or absent, report preserved. Partial match names blockers and parks; never forces.
 *** Acceptance Criteria
 Tests I6, I22, I25 pass; each blocker reproduced singly; a reclaim_policy never run is never auto-reclaimed; a run is reaped as soon as its own gate holds without waiting for its round.
-** TODO Parent death, orphaned convergence, and the lease threshold
+*** Evidence
+**** [PASS] 2026-12-12T02:25:53.160Z Executed in archived child change 2026-12-12-torcho-run-lifecycle-state-machine; gate at a4cd064
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: b2d3c2c30da44e6cac93a4fc07fbec1ab293f49ae4c3340ad4425f5fdb5bb440
+:RECORDED_AT: 2026-12-12T02:25:53.160Z
+:END:
+Executed inside archived child change `2026-12-12-torcho-run-lifecycle-state-machine` (archive commit 8cdfdc1); that child's gate ran at head a4cd064: cargo test --locked --lib orchestration 96 passed, full lib 383 passed, clippy -D warnings and fmt --check clean. This master leaf, "Lifecycle policy and the reclaim gate", was the roadmap form of work delivered under that child's own leaves; the delivered capability spec is openspec/specs/orchestration/run-lifecycle/spec.org and the child's archived tasks.org carries the per-leaf evidence.
+** DONE Parent death, orphaned convergence, and the lease threshold
 :PROPERTIES:
 :ID: 5cdfc3ec-196f-4801-84fe-f3413b99fbd1
 :DEPENDS_ON: fd944cf3-115a-4a25-b19e-aa976ce7c059
@@ -156,7 +276,15 @@ Tests I6, I22, I25 pass; each blocker reproduced singly; a reclaim_policy never 
 An ephemeral_parent run starts its terminal with die_with_parent so the existing orphan path in notes.rs terminates it; no new termination logic. After parent death the run converges only on the observed exit fact of the child terminal, then releases the lease in audit order and closes Terminated with outcome orphaned. Unobserved exit parks in NeedsHuman holding the lease. Orphaned keeps the worktree and branch, and torcho ls shows the outcome.
 *** Acceptance Criteria
 Tests I29 pass: parent death terminates the child through the existing orphan path; exit observed then lease released in audit order and outcome orphaned; unobserved exit parks with the lease held; workspace and branch survive orphaning; torcho ls shows orphaned.
-** TODO torcho recover: layer-wide reconcile
+*** Evidence
+**** [PASS] 2026-12-12T02:25:54.769Z Executed in archived child change 2026-12-12-torcho-run-lifecycle-state-machine; gate at a4cd064
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: d580053f35bac1fa11dcb7aba9daa6ec6df698327b4b27864674398a92594e00
+:RECORDED_AT: 2026-12-12T02:25:54.769Z
+:END:
+Executed inside archived child change `2026-12-12-torcho-run-lifecycle-state-machine` (archive commit 8cdfdc1); that child's gate ran at head a4cd064: cargo test --locked --lib orchestration 96 passed, full lib 383 passed, clippy -D warnings and fmt --check clean. This master leaf, "Parent death, orphaned convergence, and the lease threshold", was the roadmap form of work delivered under that child's own leaves; the delivered capability spec is openspec/specs/orchestration/run-lifecycle/spec.org and the child's archived tasks.org carries the per-leaf evidence.
+** DONE torcho recover: layer-wide reconcile
 :PROPERTIES:
 :ID: 3daf7278-4ff8-4943-868e-65a356862b45
 :DEPENDS_ON: 5cdfc3ec-196f-4801-84fe-f3413b99fbd1
@@ -165,12 +293,20 @@ Tests I29 pass: parent death terminates the child through the existing orphan pa
 Reconcile the whole orchestration layer after startup and on demand. Classify every record as intact, orphaned, unknown, or missing and act per the master design table: intact rebinds and keeps its chain state without re-dispatch, orphaned waits for the observed exit fact then releases the lease in audit order with outcome orphaned, unknown parks in NeedsHuman holding the lease, missing is named and nothing is deleted. Plan by default, --apply for safe actions, --json for scripts, no-op on a second run.
 *** Acceptance Criteria
 Test recover::tests::recover_is_idempotent_and_classified passes: every class maps to its action, the second run produces no change, unknown never releases a lease, and recovery never verifies.
-* TODO Child 3 torcho-openspec-dag-and-admission
+*** Evidence
+**** [PASS] 2026-12-12T02:25:56.727Z Executed in archived child change 2026-12-12-torcho-run-lifecycle-state-machine; gate at a4cd064
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 5d16452e79d84667d71ea055f29e94e08f5f602839b08b102eb58d8818d40d7f
+:RECORDED_AT: 2026-12-12T02:25:56.727Z
+:END:
+Executed inside archived child change `2026-12-12-torcho-run-lifecycle-state-machine` (archive commit 8cdfdc1); that child's gate ran at head a4cd064: cargo test --locked --lib orchestration 96 passed, full lib 383 passed, clippy -D warnings and fmt --check clean. This master leaf, "torcho recover: layer-wide reconcile", was the roadmap form of work delivered under that child's own leaves; the delivered capability spec is openspec/specs/orchestration/run-lifecycle/spec.org and the child's archived tasks.org carries the per-leaf evidence.
+* DONE Child 3 torcho-openspec-dag-and-admission
 :PROPERTIES:
 :ID: edbf7e0a-d6c0-4da6-95c0-31ff9060616c
 :END:
 Dependency readiness from tasks.org through the OpenSpec CLI, write-domain arbitration, resource sampling, reconcile-loop sliding-window scheduler. Admission reads state and writes none.
-** TODO Task graph readiness via the OpenSpec CLI
+** DONE Task graph readiness via the OpenSpec CLI
 :PROPERTIES:
 :ID: 76b67428-3ed0-4461-a91e-e6d5e6327f91
 :DEPENDS_ON: fd944cf3-115a-4a25-b19e-aa976ce7c059
@@ -179,7 +315,15 @@ Dependency readiness from tasks.org through the OpenSpec CLI, write-domain arbit
 Read leaves, depends-on edges, FILES and RESOURCES through openspec task list --json. Ready requires accepted artifacts, startable leaf, all dependencies done; cancelled or aborted dependencies block.
 *** Acceptance Criteria
 Tests: ready leaf admitted; cancelled dependency blocks the dependent with its id named.
-** TODO Write-domain conflict arbitration
+*** Evidence
+**** [PASS] 2026-12-12T02:25:58.083Z Executed in archived child change 2026-12-12-torcho-openspec-dag-and-admission; gate at 1da551d
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 320cf91dcd30095e008e92feed573846322b3a0e601bf60fa441bd73524a3aaf
+:RECORDED_AT: 2026-12-12T02:25:58.083Z
+:END:
+Executed inside archived child change `2026-12-12-torcho-openspec-dag-and-admission` (archive commit a2db858); that child's gate ran at head 1da551d: cargo test --locked --lib orchestration 142 passed, full lib 430 passed and 1 ignored, clippy -D warnings clean, fmt --check clean. This master leaf, "Task graph readiness via the OpenSpec CLI", was the roadmap form of work delivered under that child's own leaves; the delivered capability spec is openspec/specs/orchestration/admission-scheduling/spec.org and the child's archived tasks.org carries the per-leaf evidence.
+** DONE Write-domain conflict arbitration
 :PROPERTIES:
 :ID: 302ff69d-9718-4071-b75b-ec94148e164e
 :DEPENDS_ON: 76b67428-3ed0-4461-a91e-e6d5e6327f91
@@ -188,7 +332,15 @@ Tests: ready leaf admitted; cancelled dependency blocks the dependent with its i
 Provable disjointness only; unprovable counts as overlap; missing FILES scope conflicts with everything; shared RESOURCES conflict; a worktree/<name> resource token is both the exclusion and the workspace name.
 *** Acceptance Criteria
 Tests for each rule including glob overlap edge cases ported from orch arbitration behavior.
-** TODO Resource sampling before admission
+*** Evidence
+**** [PASS] 2026-12-12T02:25:59.201Z Executed in archived child change 2026-12-12-torcho-openspec-dag-and-admission; gate at 1da551d
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 7a75b07520fc074a60880b1fdd3fd2cd7e7b7c362272c1c106422c3de5f6d637
+:RECORDED_AT: 2026-12-12T02:25:59.201Z
+:END:
+Executed inside archived child change `2026-12-12-torcho-openspec-dag-and-admission` (archive commit a2db858); that child's gate ran at head 1da551d: cargo test --locked --lib orchestration 142 passed, full lib 430 passed and 1 ignored, clippy -D warnings clean, fmt --check clean. This master leaf, "Write-domain conflict arbitration", was the roadmap form of work delivered under that child's own leaves; the delivered capability spec is openspec/specs/orchestration/admission-scheduling/spec.org and the child's archived tasks.org carries the per-leaf evidence.
+** DONE Resource sampling before admission
 :PROPERTIES:
 :ID: 8d822cd6-2707-4365-a20d-869ad2e8db1f
 :DEPENDS_ON: 302ff69d-9718-4071-b75b-ec94148e164e
@@ -197,7 +349,15 @@ Tests for each rule including glob overlap edge cases ported from orch arbitrati
 Sample memory and load per CPU on the target host, remotely through machine.exec when needed. Fixed per-worker reserve and safety floor as constants. Sampling failure refuses window growth.
 *** Acceptance Criteria
 Tests: pressure holds the window; sampling failure refuses rather than admits.
-** TODO Reconcile-loop sliding-window scheduler
+*** Evidence
+**** [PASS] 2026-12-12T02:26:00.520Z Executed in archived child change 2026-12-12-torcho-openspec-dag-and-admission; gate at 1da551d
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 0fa6e0c05cc656880b3e44c5b4274e7f9404baca607504009998918e87de1cd8
+:RECORDED_AT: 2026-12-12T02:26:00.520Z
+:END:
+Executed inside archived child change `2026-12-12-torcho-openspec-dag-and-admission` (archive commit a2db858); that child's gate ran at head 1da551d: cargo test --locked --lib orchestration 142 passed, full lib 430 passed and 1 ignored, clippy -D warnings clean, fmt --check clean. This master leaf, "Resource sampling before admission", was the roadmap form of work delivered under that child's own leaves; the delivered capability spec is openspec/specs/orchestration/admission-scheduling/spec.org and the child's archived tasks.org carries the per-leaf evidence.
+** DONE Reconcile-loop sliding-window scheduler
 :PROPERTIES:
 :ID: a28cdfc0-f149-46b0-844e-9f152f6b2e7e
 :DEPENDS_ON: 8d822cd6-2707-4365-a20d-869ad2e8db1f
@@ -206,7 +366,15 @@ Tests: pressure holds the window; sampling failure refuses rather than admits.
 On every wakeup recompute ready, reclaim-pending, and human-pending sets under the state lock and act only on the difference. First startup action is a full reconcile. Events never authorize: leases, audit, barrier, parking, slots decided from persisted state. At most two admissions per pass (a named constant), ordered ready-longest first then change and leaf id, with the cap counted and logged; the cap is a safety bound on how many builds one wake starts and may delay work but never changes correctness. Scheduler writes no records. Reaping is per run: a run whose gate holds is reaped at once, never waiting for its round; merges serialize per repository and run in parallel across repositories.
 *** Acceptance Criteria
 Tests I15, I23, I24 pass; freed slot refilled on notification; lost wakeup backstopped.
-** TODO graph.list report
+*** Evidence
+**** [PASS] 2026-12-12T02:26:01.812Z Executed in archived child change 2026-12-12-torcho-openspec-dag-and-admission; gate at 1da551d
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 5f4589460bdca202f82d9e15543f099d9fe8e4f6ca1c62e65d0be396b0be4c58
+:RECORDED_AT: 2026-12-12T02:26:01.812Z
+:END:
+Executed inside archived child change `2026-12-12-torcho-openspec-dag-and-admission` (archive commit a2db858); that child's gate ran at head 1da551d: cargo test --locked --lib orchestration 142 passed, full lib 430 passed and 1 ignored, clippy -D warnings clean, fmt --check clean. This master leaf, "Reconcile-loop sliding-window scheduler", was the roadmap form of work delivered under that child's own leaves; the delivered capability spec is openspec/specs/orchestration/admission-scheduling/spec.org and the child's archived tasks.org carries the per-leaf evidence.
+** DONE graph.list report
 :PROPERTIES:
 :ID: 0ea1c1fb-287e-4df4-b9d5-a138e47cfa5a
 :DEPENDS_ON: a28cdfc0-f149-46b0-844e-9f152f6b2e7e
@@ -215,12 +383,20 @@ Tests I15, I23, I24 pass; freed slot refilled on notification; lost wakeup backs
 Return per-leaf readiness, blockers, write-domain conflicts, checkout token, and last resource verdict. Read-only.
 *** Acceptance Criteria
 Test: torcho graph data path returns the full report for a change with a ready and a blocked leaf.
-* TODO Child 4 torcho-roles-isolation-and-reports
+*** Evidence
+**** [PASS] 2026-12-12T02:26:03.548Z Executed in archived child change 2026-12-12-torcho-openspec-dag-and-admission; gate at 1da551d
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 65d02f8ef2430d9034e6c43bff866e09534de2ea5eeaa755ae470a2863694a90
+:RECORDED_AT: 2026-12-12T02:26:03.548Z
+:END:
+Executed inside archived child change `2026-12-12-torcho-openspec-dag-and-admission` (archive commit a2db858); that child's gate ran at head 1da551d: cargo test --locked --lib orchestration 142 passed, full lib 430 passed and 1 ignored, clippy -D warnings clean, fmt --check clean. This master leaf, "graph.list report", was the roadmap form of work delivered under that child's own leaves; the delivered capability spec is openspec/specs/orchestration/admission-scheduling/spec.org and the child's archived tasks.org carries the per-leaf evidence.
+* DONE Child 4 torcho-roles-isolation-and-reports
 :PROPERTIES:
 :ID: 71423a1b-33c9-4d0d-b0b0-1b5769fdfcef
 :END:
 Role contracts stated at admission, per-run terminal isolation, report disposition feeding the reclaim gate.
-** TODO Role contracts
+** DONE Role contracts
 :PROPERTIES:
 :ID: 4dd3c4ff-d40e-49b1-8991-a2512c111474
 :DEPENDS_ON: fd944cf3-115a-4a25-b19e-aa976ce7c059
@@ -229,7 +405,15 @@ Role contracts stated at admission, per-run terminal isolation, report dispositi
 Roles coordinator, planner, reviewer, worker stated explicitly at admission; the tasks.org ROLE hint is advisory only. Refusals name caller role, operation, and holding role. Default is worker.
 *** Acceptance Criteria
 Tests: hint does not grant coordinator; worker merge refused; reviewer write lease refused; planner blocked by live lease.
-** TODO Per-run isolation
+*** Evidence
+**** [PASS] 2026-12-12T02:26:06.384Z Executed in archived child change 2026-12-12-torcho-roles-isolation-and-reports; gate at 20d2016
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 5d63298641bbb1a2d9150f6e8cc05703f89ceb67d59ba9b31850776b9aca7ebe
+:RECORDED_AT: 2026-12-12T02:26:06.384Z
+:END:
+Executed inside archived child change `2026-12-12-torcho-roles-isolation-and-reports` (archive commit 913d341); that child's gate ran at head 20d2016: cargo test --locked --lib orchestration 172 passed and 0 failed (coordinator re-ran at that head), clippy -D warnings clean, fmt --check clean. This master leaf, "Role contracts", was the roadmap form of work delivered under that child's own leaves; the delivered capability spec is openspec/specs/orchestration/roles-and-reports/spec.org and the child's archived tasks.org carries the per-leaf evidence.
+** DONE Per-run isolation
 :PROPERTIES:
 :ID: b66871da-8be4-4c4e-b933-9478f78af8e8
 :DEPENDS_ON: 4dd3c4ff-d40e-49b1-8991-a2512c111474
@@ -238,7 +422,15 @@ Tests: hint does not grant coordinator; worker merge refused; reviewer write lea
 Each run gets its own terminal in its workspace, never shared. Isolation is enforced by lease and write scope, never by labels; survival sets ~die_with_parent~ per the master's parent-death decision (an ~ephemeral_parent~ worker starts with the flag set; an ~independent~ run starts with it clear). Panel policy governs viewers only: none keeps the headless size with no viewer, observe attaches a read-only viewer, lead attaches a full viewer; a panel can be added or removed at runtime through the existing attach path.
 *** Acceptance Criteria
 Tests: concurrent runs hold distinct terminals; stripped labels change no lease decision; I27 panel none has no viewer and keeps the headless size (roles::tests::panel_none_has_no_viewer).
-** TODO Report disposition recording
+*** Evidence
+**** [PASS] 2026-12-12T02:26:08.675Z Executed in archived child change 2026-12-12-torcho-roles-isolation-and-reports; gate at 20d2016
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 8c2a16c61d351df4c2ba99033abee59538966e0a2b0f03c71ae6ad7068cd2b0c
+:RECORDED_AT: 2026-12-12T02:26:08.675Z
+:END:
+Executed inside archived child change `2026-12-12-torcho-roles-isolation-and-reports` (archive commit 913d341); that child's gate ran at head 20d2016: cargo test --locked --lib orchestration 172 passed and 0 failed (coordinator re-ran at that head), clippy -D warnings clean, fmt --check clean. This master leaf, "Per-run isolation", was the roadmap form of work delivered under that child's own leaves; the delivered capability spec is openspec/specs/orchestration/roles-and-reports/spec.org and the child's archived tasks.org carries the per-leaf evidence.
+** DONE Report disposition recording
 :PROPERTIES:
 :ID: 4222e6e6-bf79-40c6-b393-695157bbb8e1
 :DEPENDS_ON: b66871da-8be4-4c4e-b933-9478f78af8e8
@@ -247,12 +439,20 @@ Tests: concurrent runs hold distinct terminals; stripped labels change no lease 
 Success is decided by the holder exit fact plus the declared acceptance commands, never by prose. Acceptance commands are declared per task leaf as an ~ACCEPT~ declaration key, read through the OpenSpec CLI's leaf document — the CLI fork must report the key, as it already reports ~taskRole~ for ~:ROLE:~; until then the declared set is empty and no run verifies, which is fail-closed. Capture the report body from the worker trailing output with terminal.read at settle time and store it beside the Run record, bound to run and attempt. The worker reports by finishing; evidence and leftovers belong in its last output segment.
 *** Acceptance Criteria
 Tests I26 pass: zero exit with failing acceptance is not verified; passing acceptance with unconfirmed exit is not verified; report captured without any reporting command; missing or incomplete disposition blocks reclaim.
-* TODO Child 5 torcho-rpc-cli-and-host-bridge
+*** Evidence
+**** [PASS] 2026-12-12T02:26:10.475Z Executed in archived child change 2026-12-12-torcho-roles-isolation-and-reports; gate at 20d2016
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 0a7f7f92b0b9508f25aaf15cc19b0efd6249268fa11d1ea182799f17d26a906a
+:RECORDED_AT: 2026-12-12T02:26:10.475Z
+:END:
+Executed inside archived child change `2026-12-12-torcho-roles-isolation-and-reports` (archive commit 913d341); that child's gate ran at head 20d2016: cargo test --locked --lib orchestration 172 passed and 0 failed (coordinator re-ran at that head), clippy -D warnings clean, fmt --check clean. This master leaf, "Report disposition recording", was the roadmap form of work delivered under that child's own leaves; the delivered capability spec is openspec/specs/orchestration/roles-and-reports/spec.org and the child's archived tasks.org carries the per-leaf evidence.
+* DONE Child 5 torcho-rpc-cli-and-host-bridge
 :PROPERTIES:
 :ID: f6a8eb18-c9da-4f77-8ed7-035949f74e09
 :END:
 Method table registration, parameter and result types, torcho binary with flat verbs, hc kill and hc rm guard, torcho documents, SKILL.md. Base change rows 4 to 12. No child change is archived before its gate passes against the master invariants.
-** TODO RPC registration and schema regeneration
+** DONE RPC registration and schema regeneration
 :PROPERTIES:
 :ID: 95da3126-9826-4dd1-911e-f2bdee558ef3
 :DEPENDS_ON: 0ea1c1fb-287e-4df4-b9d5-a138e47cfa5a, 4222e6e6-bf79-40c6-b393-695157bbb8e1
@@ -261,7 +461,15 @@ Method table registration, parameter and result types, torcho binary with flat v
 Register every new method once in api.rs with types in the orchestration module; regenerate schema/hc.openrpc.json with HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0. Base rows 4 and 12.
 *** Acceptance Criteria
 Tests I13, I17 pass; rpc.discover lists each method exactly once; compat test unchanged and green.
-** TODO hc kill and hc rm run-boundary guard
+*** Evidence
+**** [PASS] 2026-12-12T02:26:11.968Z Executed in archived child change 2026-12-12-torcho-rpc-cli-and-host-bridge; gate at d043605
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: a1e5ada3c51e683550d250eba2084b2081236292f621451ac539fcd4a00b56bc
+:RECORDED_AT: 2026-12-12T02:26:11.968Z
+:END:
+Executed inside archived child change `2026-12-12-torcho-rpc-cli-and-host-bridge` (archive commit 913d341); that child's gate ran at head d043605: cargo test --locked --lib orchestration 179 passed, compat 2 passed, cli_docs 2 passed, integration file 1 passed with 3 ignored end-to-end cases loudly skipped, clippy -D warnings clean, fmt --check clean. This master leaf, "RPC registration and schema regeneration", was the roadmap form of work delivered under that child's own leaves; the delivered capability spec is openspec/specs/orchestration/host-bridge/spec.org and the child's archived tasks.org carries the per-leaf evidence.
+** DONE hc kill and hc rm run-boundary guard
 :PROPERTIES:
 :ID: 56c344f8-841b-4c53-9f3e-d2058b33f436
 :DEPENDS_ON: 95da3126-9826-4dd1-911e-f2bdee558ef3
@@ -270,7 +478,15 @@ Tests I13, I17 pass; rpc.discover lists each method exactly once; compat test un
 Refuse kill and rm on a terminal bound to an active run, naming the run id and the torcho command; --force proceeds and the run parks fail-closed. Base rows 5 and 6.
 *** Acceptance Criteria
 Tests: refused without force and terminal keeps running; forced kill parks the run; unbound terminal behavior byte-identical.
-** TODO SKILL.md and command docs
+*** Evidence
+**** [PASS] 2026-12-12T02:26:12.961Z Executed in archived child change 2026-12-12-torcho-rpc-cli-and-host-bridge; gate at d043605
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 4ff008f3e308f3b2ca0ed43198d02bcb6d0002753a9b2d8384f98a1893ba3335
+:RECORDED_AT: 2026-12-12T02:26:12.961Z
+:END:
+Executed inside archived child change `2026-12-12-torcho-rpc-cli-and-host-bridge` (archive commit 913d341); that child's gate ran at head d043605: cargo test --locked --lib orchestration 179 passed, compat 2 passed, cli_docs 2 passed, integration file 1 passed with 3 ignored end-to-end cases loudly skipped, clippy -D warnings clean, fmt --check clean. This master leaf, "hc kill and hc rm run-boundary guard", was the roadmap form of work delivered under that child's own leaves; the delivered capability spec is openspec/specs/orchestration/host-bridge/spec.org and the child's archived tasks.org carries the per-leaf evidence.
+** DONE SKILL.md and command docs
 :PROPERTIES:
 :ID: 64ffe078-fc67-4eb1-b1e8-d14470af8cb6
 :DEPENDS_ON: 56c344f8-841b-4c53-9f3e-d2058b33f436
@@ -279,7 +495,15 @@ Tests: refused without force and terminal keeps running; forced kill parks the r
 Document delegation, documents, and the kill guard in crates/herdr-core/src/SKILL.md and docs/commands.md as agent-facing behavior changes. Base row 11.
 *** Acceptance Criteria
 Manual review against the spec scenarios; hc kill and rm entries name the refusal and --force.
-** TODO torcho binary and flat verbs
+*** Evidence
+**** [PASS] 2026-12-12T02:26:15.355Z Executed in archived child change 2026-12-12-torcho-rpc-cli-and-host-bridge; gate at d043605
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: f0eef277763dd3dc61d65d037349c8ad62a9aa00240ef6bcf888a79da5f4a18d
+:RECORDED_AT: 2026-12-12T02:26:15.355Z
+:END:
+Executed inside archived child change `2026-12-12-torcho-rpc-cli-and-host-bridge` (archive commit 913d341); that child's gate ran at head d043605: cargo test --locked --lib orchestration 179 passed, compat 2 passed, cli_docs 2 passed, integration file 1 passed with 3 ignored end-to-end cases loudly skipped, clippy -D warnings clean, fmt --check clean. This master leaf, "SKILL.md and command docs", was the roadmap form of work delivered under that child's own leaves; the delivered capability spec is openspec/specs/orchestration/host-bridge/spec.org and the child's archived tasks.org carries the per-leaf evidence.
+** DONE torcho binary and flat verbs
 :PROPERTIES:
 :ID: 76ba45dd-df90-42eb-b439-f1ddf8fec112
 :DEPENDS_ON: 64ffe078-fc67-4eb1-b1e8-d14470af8cb6
@@ -288,7 +512,15 @@ Manual review against the spec scenarios; hc kill and rm entries name the refusa
 Second binary sharing the RPC client. Flat verbs delegate, ls, get, wait, kill, reap, close, resume, decide, report. Groups: workspace create ls preflight merge remove; lease list heartbeat release (no acquire command); graph; doctor; id --json. Run.wait is event-driven. Base rows 7 to 10.
 *** Acceptance Criteria
 CLI tests: delegate is the only creation path; torcho run does not exist; lease acquire does not exist; one command is one call.
-** TODO torcho documents publication
+*** Evidence
+**** [PASS] 2026-12-12T02:26:19.769Z Executed in archived child change 2026-12-12-torcho-rpc-cli-and-host-bridge; gate at d043605
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 0f304ec555b0f5beb225a02bde3cdd0c9e2b85eef07116d7712c7bddc69e9230
+:RECORDED_AT: 2026-12-12T02:26:19.769Z
+:END:
+Executed inside archived child change `2026-12-12-torcho-rpc-cli-and-host-bridge` (archive commit 913d341); that child's gate ran at head d043605: cargo test --locked --lib orchestration 179 passed, compat 2 passed, cli_docs 2 passed, integration file 1 passed with 3 ignored end-to-end cases loudly skipped, clippy -D warnings clean, fmt --check clean. This master leaf, "torcho binary and flat verbs", was the roadmap form of work delivered under that child's own leaves; the delivered capability spec is openspec/specs/orchestration/host-bridge/spec.org and the child's archived tasks.org carries the per-leaf evidence.
+** DONE torcho documents publication
 :PROPERTIES:
 :ID: 5ab62a51-eea1-4eb1-b484-b6a94c64ab98
 :DEPENDS_ON: 76ba45dd-df90-42eb-b439-f1ddf8fec112
@@ -297,3 +529,11 @@ CLI tests: delegate is the only creation path; torcho run does not exist; lease 
 Publish torcho.board, torcho.run.<short>, torcho.lease, torcho.graph through doc.set on phase, parking, and classification changes only. Correct foreign writes by re-reading the version. Events release: hc events --doc torcho.* shows the board with no base change.
 *** Acceptance Criteria
 Tests I18 pass; subscriber with torcho.* filter receives document events and no new terminal event kinds; output never rewrites documents.
+*** Evidence
+**** [PASS] 2026-12-12T02:26:24.519Z Executed in archived child change 2026-12-12-torcho-rpc-cli-and-host-bridge; gate at d043605
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 5e2416dde1f43caf8b653d957c2325afa34083cec67dcfb87af4c516447d2f40
+:RECORDED_AT: 2026-12-12T02:26:24.519Z
+:END:
+Executed inside archived child change `2026-12-12-torcho-rpc-cli-and-host-bridge` (archive commit 913d341); that child's gate ran at head d043605: cargo test --locked --lib orchestration 179 passed, compat 2 passed, cli_docs 2 passed, integration file 1 passed with 3 ignored end-to-end cases loudly skipped, clippy -D warnings clean, fmt --check clean. This master leaf, "torcho documents publication", was the roadmap form of work delivered under that child's own leaves; the delivered capability spec is openspec/specs/orchestration/host-bridge/spec.org and the child's archived tasks.org carries the per-leaf evidence.
