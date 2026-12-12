@@ -1,0 +1,516 @@
+#+TITLE: Design
+
+This document states what child ~torcho-rpc-cli-and-host-bridge~ builds on top
+of the archived children 1 to 4, which shipped functions each new method
+calls by name, where the shipped code forces a different shape than the
+master's brief assumed, and exactly which upstream lines the replay list
+gains. It does not restate the master design; it implements it.
+
+Base is the branch carrying children 1 to 4: master at ~02d271a~ plus the
+child 4 commits (role table, isolation and I27, report capture, acceptance,
+and the settle-hook seam trimmed to a four-line row-13 extension in
+~runtime.rs~). The shipped facts this child builds on, each verified in the
+code at authoring time:
+
+- The method table in ~api.rs~ registers every method once in a macro table
+  whose entries carry the handler, the parameter type, the result type, a
+  description, and the error kinds; parameter and result types live in
+  ~api/types.rs~ and derive clap arguments, so one struct is the RPC
+  parameter, the CLI argument, and the schema component at once.
+- ~schema/hc.openrpc.json~ regenerates with
+  ~HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0~, and
+  ~tests/compat.rs~ (test name
+  ~the_api_only_grows_since_the_last_release~) checks the code against
+  ~schema/released.openrpc.json~: every released method keeps its name and
+  parameter names, and every released result field is still produced.
+  Additive optional fields pass that check by design, which is why
+  invariant I13 (the ~Terminal~ schema gains no field) still needs its own
+  planned test in this child.
+- ~terminal.kill~ and ~terminal.rm~ both take the shared ~TerminalParams~
+  type, as does ~terminal.get~. ~server.status~ answers ~StatusResult~ from
+  ~api/types.rs~. ~hello~ answers ~HelloResult~ whose ~features~ list is the
+  ~FEATURES~ constant in ~api.rs~.
+- The document channel already exists end to end: ~doc.get~ and ~doc.set~
+  handlers in ~api/doc.rs~ (version-checked, 1 MiB cap, atomic persist,
+  document event emitted), document filters in ~events.subscribe~, and the
+  document rules in ~addr::check_name~ (at most 32 characters of lowercase
+  letters, digits, and ~-~, ~_~, ~.~).
+- Child 1 shipped ~workspace::create_workspace~ (~workspace.rs:221~),
+  ~workspace::preflight~ (~workspace.rs:396~),
+  ~workspace::merge_workspace~ (~workspace.rs:596~, async, serialized per
+  repository through ~MergeLocks~), ~workspace::remove_workspace~
+  (~workspace.rs:700~), and ~workspace::Table::snapshot~.
+- Child 1 shipped the lease decision point ~leases::decide~ and
+  ~Store::apply~ (~leases.rs:411~), the classification
+  ~leases::classify_on_finish~ (~leases.rs:589~), and
+  ~leases::mint_capability~ (~leases.rs:617~), which returns the token
+  bytes and their digest. Generation checks and the audited deletion all
+  live behind ~Store::apply~.
+- Child 2 shipped the run table and transition decision
+  (~run::transition::step~ is pure; ~transition::apply~ applies an edge),
+  the provision stages in ~run/provision.rs~ (~provision_workspace~,
+  ~acquire_for_run~, ~provision_run~, ~mark_executing~), the reclaim gate in
+  ~run/gate.rs~ (~evaluate~, ~evaluate_facts~, ~reclaim~), recovery in
+  ~run/recover.rs~ (~classify~ per record, ~reconcile~ layer-wide,
+  ~reconcile_machine~ per machine), the finish hook
+  ~run::hooks::observe_finish~, and ~run::hooks::spawn_flags~.
+- Child 3 shipped the graph read (~graph::read~ over the OpenSpec CLI
+  runner, ~graph::startable~, ~graph::report~) and the admission plan
+  (~admission::plan~ pure under the state lock, ~admission::pass~ the
+  IO-gathering pass, ~Scheduler~ the wake state machine).
+- Child 4 shipped the role table (~roles::decide~, ~roles::holds~,
+  ~roles::resolve_for_terminal~, ~roles::apply_admission_role~), report
+  capture at settle wired into the row-13 finish hook, and acceptance
+  execution (~report::run_all~ through the daemon exec,
+  ~report::record_acceptance~, ~report::acceptance_verdict~).
+- ~Core.changed~ is the wake mechanism ~terminal.wait~ uses: waiters pin
+  the notification, re-check state under the lock on each wake, and the
+  timeout is the only timer. ~run.wait~ reuses exactly that loop.
+- Terminals start through the existing path in ~api/run.rs~ (~terminal_env~
+  builds the spawn environment from a base map plus extras), and the
+  program start is observed as ~program_started_ms~ plus a pid on the
+  terminal record.
+
+** The method table
+
+Registration discipline, unchanged from the shipped table: one entry per
+method in the macro table in ~api.rs~, the handler in the new
+~api/orchestration.rs~ module, parameter and result types in
+~api/types.rs~. The master's base row 4 estimated one line per method; the
+shipped macro entry is four lines (name and handler, description, errors),
+so the row as shipped is one entry per method at roughly four lines each.
+The table below is the contract this child registers. "Caller gate" names
+the child 4 operation the handler checks before any write; read-only
+methods (~*.list~, ~*.get~, ~workspace.preflight~, ~graph.list~,
+~run.wait~) still resolve the caller for audit but refuse nothing that
+~roles::decide~ allows every role.
+
+| Method | Parameters (api/types.rs) | Result | Calls (shipped fn) | Caller gate |
+|--------+---------------------------+--------+--------------------+-------------|
+| ~workspace.create~ | ~WorkspaceCreateParams { checkout, name, branch, base, root? }~ | ~WorkspaceRecord~ plus ~reused~ flag | ~workspace::create_workspace~ (~workspace.rs:221~) | ~WorkspaceCreate~ |
+| ~workspace.list~ | ~Empty~ | ~{ workspaces, repos }~ from the table snapshot | ~workspace::Table::snapshot~ | none (read) |
+| ~workspace.preflight~ | ~{ workspace_id, target }~ | ~PreflightReport~ | ~workspace::preflight~ (~workspace.rs:396~) | none (read) |
+| ~workspace.merge~ | ~{ workspace_id, target_branch?, main_checkout }~ | ~MergeOutcome~ | ~workspace::merge_workspace~ (~workspace.rs:596~) through ~MergeLocks~ held in ~Tables~ | ~WorkspaceMerge~ |
+| ~workspace.remove~ | ~{ workspace_id, target }~ | the removed ~WorkspaceRecord~ | ~workspace::remove_workspace~ (~workspace.rs:700~), preflight inside | ~WorkspaceRemove~ |
+| ~lease.acquire~ | ~{ workspace_id, terminal, mode, capability_digest, caller?, role? }~ | ~LeaseRecord~ (never a token) | ~leases::Store::apply~ with action acquire (~leases.rs:411~) | ~LeaseAcquire~ |
+| ~lease.list~ | ~{ workspace_id? }~ | ~{ leases }~ with current classification | ~leases::classify_on_finish~ per bound terminal, then the table | none (read) |
+| ~lease.heartbeat~ | ~{ lease_id, generation, capability_token }~ | ~LeaseRecord~ | ~Store::apply~ action heartbeat; digest computed from the presented token by ~leases::hex_digest~ | token check inside ~decide~ |
+| ~lease.release~ | ~{ lease_id, generation, capability_token?, reason?, discretionary }~ | ~{ released }~ | ~Store::apply~ action release: owner path with capability, or discretionary with reason, audited either way | ~LeaseReleaseForeign~ unless the lease is the caller's own, then ~LeaseReleaseOwn~ |
+| ~lease.clear_barrier~ | ~{ reason }~ (non-empty) | ~{ cleared: true }~ | ~Barrier::clear~ (~barrier.rs:49~), audited | ~BarrierClear~ |
+| ~run.delegate~ | ~DelegateParams { change, leaf_id, role?, program, panel?, survival?, reclaim_policy?, caller? }~ | ~DelegateResult { run, terminal, workspace_id, lease_id }~ | the delegate sequence below | ~Delegate~ |
+| ~run.list~ | ~{ state?, run_id? }~ | ~{ runs }~ | ~run::Table~ snapshot, filtered | none (read) |
+| ~run.get~ | ~{ run_id, attempt }~ | ~Run~ | ~run::Table::get~ | none (read) |
+| ~run.wait~ | ~{ run_id, attempt, timeout? }~ | ~{ run, ended }~ | the ~terminal.wait~ changed-notification loop over run state | none (read) |
+| ~run.kill~ | ~{ run_id, attempt }~ | ~Run~ as observed after the kill is issued | the existing terminal kill path for the bound terminal; the finish hook settles the run | ~RunKill~ (coordinator) |
+| ~run.reap~ | ~{ run_id, attempt }~ | ~Run~ | ~gate::evaluate_facts~ then ~gate::reclaim~ (~gate.rs:84,109~) | gate decides; ~never~ policy returns the record unchanged |
+| ~run.close~ | ~{ run_id, attempt }~ | ~Run~ | ~transition::apply~ with ~Event::Terminate~; illegal states refused by ~step~ naming the legal next events | ~RunClose~ |
+| ~run.resume~ | ~{ run_id, attempt }~ | ~Run~ | ~transition::apply~ with ~Event::Resume~ over re-gathered observed facts | ~RunResume~ |
+| ~run.decide~ | ~{ run_id, attempt, decision: accept\|retry\|abort }~ | ~Run~ | ~transition::apply~ with ~DecideAccept~ / ~DecideRetry~ / ~DecideAbort~ | ~RunDecide~ |
+| ~run.report~ | ~{ run_id, attempt, status, location?, reason?, basis?, caller? }~ | ~Run~ | ~verdict::record_report~ (~verdict.rs:140~) behind the role check; records a disposition only, verifies nothing | ~RunReport~ (own attempt for worker) |
+| ~run.recover~ | ~{ apply: bool, machine? }~ | ~recover::Report~ | ~recover::classify~ per record for the plan; ~recover::reconcile~ / ~reconcile_machine~ when applying | ~RunRecover~ |
+| ~graph.list~ | ~{ change, checkout }~ | ~graph::Report~ | ~graph::read~ + ~admission::plan~ for the target, composed by ~graph::report~ (~graph.rs:445~) | none (read) |
+
+Caller resolution, identical at every mutating handler: the handler takes
+the caller's stated terminal from the optional ~caller~ field (the
+~torcho~ client sets it from ~$HC_TERMINAL_ID~ when it runs inside a
+terminal). When present, ~roles::resolve_for_terminal~ decides — a bound
+run's recorded role, worker at most otherwise. When absent, the handler
+parses the optional stated ~role~ field once at the boundary (an unknown
+spelling is refused, never defaulted past the check) and defaults to
+worker. ~roles::decide~ then gates the operation named in the table, and
+its typed ~role_denied~ (kind, caller role, operation, holding role) is
+the refusal the wire returns. Token-carrying lease calls
+(~lease.heartbeat~, owner ~lease.release~) are gated by the capability
+check inside ~leases::decide~ instead; the role gate still runs first for
+a caller that resolves to a role below the operation.
+
+** Wire compatibility, concretely
+
+Three additive changes to released methods, each optional and each covered
+by the compatibility test:
+
+1. ~server.status~ gains ~orch_active_runs~, ~orch_parked_runs~, and
+   ~orch_held_leases~ as optional fields on ~StatusResult~ (absent when
+   the counters cannot be read, which is never in practice; the fields
+   are ~skip_serializing_if~ optional so an older daemon shape is
+   unchanged). Existing fields keep names, meanings, and types.
+2. ~hello~ gains one feature string, ~"orchestration"~, appended to the
+   ~FEATURES~ constant. The generation number does not change and no
+   existing feature string changes meaning.
+3. ~TerminalParams~ gains ~force: bool~ with ~#[arg(long)]~ and
+   ~#[serde(default)]~. Because the type is shared, ~terminal.get~ also
+   accepts and ignores the field; the shipped alternative — separate
+   kill and rm parameter types — would fork the CLI argument definition
+   the master put in one place. The compatibility test proves the
+   released requests (which omit ~force~) still parse.
+
+~tests/compat.rs~ against ~schema/released.openrpc.json~ is the test that
+proves the inventory only grows (invariant I17, already shipped and
+unchanged). The schema regenerates with
+~HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0~ and the regenerated
+~schema/hc.openrpc.json~ is committed in the same change; the m0 schema
+test then fails any later drift between table and file. I13
+(~api::tests::terminal_schema_unchanged~) is new in this child: the
+compat test permits additive optional fields, so I13 pins the ~Terminal~
+schema itself — no new field on the terminal record or its public view —
+which no shipped code changes.
+
+** The torcho binary
+
+~Cargo.toml~ gains a second ~[[bin]]~ entry, ~torcho~, pointing at the new
+~src/bin/torcho.rs~. The binary's entry point delegates to the same CLI
+code ~hc~ runs: ~cli::main~ gains a binary selector (or, equivalently, the
+~torcho~ entry sets the same environment the daemon-startup path already
+uses and calls the orch dispatcher in ~cli/orch.rs~). The shared clap tree
+lives in ~cli/orch.rs~ (base row 8, new file); ~cli.rs~ gains only the
+~mod orch;~ declaration (base row 7, one line). ~hc~ mounts none of it: no
+~torcho~ subcommand appears in ~hc --help~, and ~cli::command_names~ — the
+list the help-completeness test checks — is unchanged for ~hc~.
+
+Verb to method mapping is one command to one call, with parameters taken
+from the same structs the RPC layer uses (the clap-derive pattern the
+shipped params already follow):
+
+| torcho verb | Method | Notes |
+|-------------+--------+-------|
+| ~delegate <spec>~ | ~run.delegate~ | the only creation path; no ~run~ verb exists |
+| ~ls~ | ~run.list~ | |
+| ~get <run>~ | ~run.get~ | |
+| ~wait <run>~ | ~run.wait~ | event-driven; timeout is a check-in, not an error |
+| ~kill <run>~ | ~run.kill~ | coordinator-gated at the daemon |
+| ~reap~ | ~run.reap~ per settled run | the verb iterates settled runs and calls once per run; a partial match parks and is reported per run |
+| ~close <run>~ | ~run.close~ | |
+| ~resume <run>~ | ~run.resume~ | one parked run's precondition, not the layer-wide pass |
+| ~decide <run> accept\|retry\|abort~ | ~run.decide~ | |
+| ~report <run> ...~ | ~run.report~ | records a disposition; never verifies |
+| ~recover [--apply] [--json]~ | ~run.recover~ | plan by default; --apply changes state |
+| ~workspace create\|ls\|preflight\|merge\|remove~ | matching ~workspace.*~ | |
+| ~lease list\|heartbeat\|release\|clear-barrier~ | matching ~lease.*~ | no acquire verb; heartbeat and owner-release read the token from ~$HC_ORCH_LEASE_TOKEN~ in the spawn environment |
+| ~graph <change>~ | ~graph.list~ | |
+| ~doctor~ | composed reads (below) | writes only via ~lease.clear_barrier~ when asked |
+| ~id --json~ | no RPC: local identity print | host and environment identity in the shape ~hc id~ prints |
+
+~doctor~ is a client-side composition, not a new method: it calls
+~server.status~ (holder liveness), ~lease.list~ (stale and blocked
+leases, each with the classification reason the lease table carries),
+~workspace.list~ plus the shipped lock scan behind preflight item three,
+and reads barrier presence from the lease list's refusal kind. It writes
+nothing except when the operator passes the barrier-clearing flag with a
+reason, which is one ~lease.clear_barrier~ call. A stale lease whose bound
+terminal has no proven exit is reported blocked naming the missing exit
+evidence — observed fact, never a guess.
+
+** Delegate end to end
+
+~run.delegate~ is where children 1 to 4 first get a production entry
+point. The handler in ~api/orchestration.rs~ runs these steps in this
+order, each under the discipline its shipped function requires (graph and
+workspace IO outside the state lock, decisions under it):
+
+1. *Role gate.* Resolve the caller (above) and check ~Delegate~. A refusal
+  returns before anything is read or written.
+2. *Spec read.* Read the change's leaves through the shipped graph runner
+  (~graph::read~ over the OpenSpec CLI, never parsed Org). The leaf named
+  by ~leaf_id~ must exist and be startable (~graph::startable~); a leaf
+  whose dependencies are unmet is refused naming the blockers, and no
+  record is created.
+3. *Admission.* Gather facts and run ~admission::plan~ for the one target
+  (the same composition ~admission::pass~ uses, minus the scheduler). The
+  leaf must appear in the plan's ready set for this change; if the plan
+  holds it, the hold reason is the refusal. On admission, write the record
+  through ~transition::apply~ with ~Event::Delegate~ (record absent to
+  Admitted), applying child 2's policy defaults
+  (~policy::apply_admission_policy~: a delegated worker defaults
+  ~when_done~ + ~ephemeral_parent~; coordinator, planner, and reviewer
+  default ~never~ + ~independent~) and child 4's
+  ~roles::apply_admission_role~ with the stated role — the leaf's
+  ~:ROLE:~ hint arriving through the graph read is the suggestion, never
+  the authority, and the explicit delegate role beats it. Panel defaults
+  to none; an explicit ~panel: observe|lead~ is recorded but the delegate
+  default offers no panelled start.
+4. *Workspace.* ~provision::provision_workspace~ (child 1's
+  ~create_workspace~): create or reuse the run's worktree. Failure parks
+  the run Blocked naming workspace creation.
+5. *Capability mint.* ~leases::mint_capability~ returns the 256-bit token
+  and its digest. This step exists in this order because of the deviation
+  below: the token must exist before the terminal starts.
+6. *Terminal start.* Start the program through the existing terminal-run
+  path (~api/run.rs~ helpers) with argv from the delegate parameters,
+  cwd set to the workspace path, spawn flags from
+  ~run::hooks::spawn_flags~ for the record (a worker's
+  ~ephemeral_parent~ sets ~die_with_parent~; independent roles do not),
+  headless size from config for panel none, and the spawn environment
+  carrying ~HC_ORCH_LEASE_TOKEN~ as the lowercase hex of the token
+  bytes. Failure parks naming terminal start; a terminal that started
+  stays alive and observable either way.
+7. *Lease acquire.* ~provision::acquire_for_run~ against the now-live
+  terminal, through ~Store::apply~ with the pre-minted digest supplied
+  (deviation below). Grant binds workspace, terminal, and lease on the
+  record. Refusal parks naming lease acquisition and leaves the terminal
+  running with its exit fact observable.
+8. *Provisioned.* ~transition::apply~ with ~Event::Provision~ over the
+  observed facts (workspace created, terminal live with pid, lease held).
+9. *Executing.* Wait event-driven on ~Core.changed~ for the observed
+  program start (~program_started_ms~ and pid, child 2's predicate in
+  ~provision::program_start_observed~), with the configured start
+  timeout as the only timer. Observed: ~mark_executing~ applies
+  ~Event::Execute~. Not observed in time: park Blocked naming the
+  program start, terminal left running.
+
+*Failure rule.* Every step failure after the record exists parks the run
+Blocked through ~transition::apply~ with ~Event::Park~, the park detail
+naming the step and the missing precondition in child 2's shipped wording
+shape ("lease acquisition refused: …; release: lease acquisition succeeds
+for this run"). The daemon then returns the parked record and the typed
+error's kind for that step; the caller sees both the run and why it
+parked. No step deletes a workspace, a terminal, or a lease on failure:
+cleanup is a person's ~torcho~ command, because a partial provision is
+exactly the state recovery must be able to classify.
+
+*Return.* On success, ~DelegateResult~ carries the run record (state
+Executing), the terminal address, the workspace id, and the lease id. The
+token is never in the result: it went to the spawn environment in step 6
+and nowhere else (invariant I16).
+
+*** The token-order deviation, stated
+
+The shipped acquire mints inside ~Store::apply~ (~Acquire::new~,
+~leases.rs:742~): the decision must bind a live terminal, so the mint
+happens after the terminal exists — but the token belongs in that
+terminal's spawn environment, which is fixed at start. Child 2's design
+named this seam (~Store::apply~ returning the token) and child 2's
+~provision_run~ returns the token to its caller, but no caller can put it
+into an already-started terminal's environment. The resolution this child
+specifies, and the only one that keeps both shipped rules (lease binds a
+live terminal; token only in spawn env):
+
+- Step 5 mints before start, as above.
+- ~Store::apply~ honours a supplied digest: when the acquire
+  ~Request~ carries ~capability_digest~, the grant stores that digest
+  instead of minting, and the returned token is empty (the caller already
+  holds the token; returning it again would widen its travel). This is a
+  small change in child 1's ~leases.rs~, inside the grant arm of ~apply~.
+- ~provision::acquire_for_run~ takes the supplied digest and passes it in
+  the request it already builds. This is a small change in child 2's
+  ~run/provision.rs~.
+
+Both files are shared with earlier children; the ownership table below
+records the rows. The alternative — starting the terminal, acquiring, and
+injecting the token into a running process's environment — has no shipped
+mechanism and would invent one; it is rejected here rather than left for
+implementation to improvise.
+
+** The kill and rm guard
+
+~terminal_kill~ and ~terminal_rm~ in ~api.rs~ (base row 6) gain the guard
+before their existing paths: resolve the terminal, then call the
+orchestration module's one read-only query — new in this child but in
+child 4's file, ~roles::active_run_for_terminal(runs, address) ->
+Option<Run short facts>~ (run id, attempt, state) — under the state lock
+the handler already takes. If a run in a non-terminal state is bound to
+the address and ~force~ is false, refuse with kind ~run_bound~ naming the
+run id and the suggested command (~torcho kill <run>~ for kill;
+~torcho close <run>~ after reap for rm), and touch nothing. With ~force~,
+the existing kill or rm path runs unchanged; the resulting park comes
+from the finish observation the daemon already performs (row 13), never
+from the handler. The handler writes no run, workspace, or lease record
+in either branch (invariant I28,
+~api::tests::kill_guard_reads_and_never_writes~ asserts the orchestration
+tables are byte-identical across refused, forced, and unbound calls). A
+terminal no run is bound to takes the released path exactly.
+
+Active means the bound run's state is not one of the terminal states
+(~Reaped~, ~Terminated~): a reaped run's terminal may be removed freely,
+which is what lets closeout finish. A bound run that is parked is still
+active for this guard — its lease may be held and its exit unknown — so
+~--force~ is the documented way past it, and the forced path's park names
+the unknown exit fact.
+
+** Run wait, recover, and the daemon's own reconcile
+
+~run.wait~ pins ~Core.changed~, then loops: under the lock, read the
+record; if it is in a terminal state, or parked, return it with
+~ended: true~; if the deadline passed, return it with ~ended: false~;
+otherwise await the next notification. Notifications are prompts to
+re-check persisted state, exactly as the admission scheduler treats them,
+so a lost wake cannot strand the wait past its timeout and no poll
+interval exists.
+
+~run.recover~ with ~apply: false~ classifies every record with
+~recover::classify~ and returns the report with planned actions and no
+writes; the classification needs the line facts the shipped ~Facts~
+gathering already provides. With ~apply: true~ it calls
+~recover::reconcile~ (or ~reconcile_machine~ when ~machine~ is named),
+which is also what the daemon runs once at startup under the row-13
+wiring child 2 shipped — the method and the startup pass are one code
+path, so a hand-run recover and a boot-time recover cannot disagree. The
+~torcho recover~ verb prints the plan by default and passes ~apply~ only
+with ~--apply~.
+
+** Documents
+
+~orchestration/docs.rs~ (new, child 5) builds and publishes four document
+names through the existing channel, by calling the shipped ~doc_get~ /
+~doc_set~ handler functions directly (their visibility widens from
+~pub(super)~ to ~pub(crate)~ in ~api/doc.rs~, two lines, recorded as a
+row-4 extension below):
+
+- ~torcho.board~ — one summary entry per active or parked run: short id,
+  run id, attempt, state, role, workspace name, lease classification,
+  park cause when parked, and the terminal address. Terminal-state runs
+  are absent. No history, no edge list, no report bodies.
+- ~torcho.run.<short>~ — per run: the same summary plus policy fields,
+  panel, evidence summary (commit, acceptance outcomes by command), and
+  report disposition with its location (never the body). The short id is
+  the first 12 hex characters of the run id, which keeps the name inside
+  the 32-character rule with room to spare.
+- ~torcho.lease~ — lease classification per workspace: workspace id, lease
+  id, generation, mode, verification class, and the bound terminal
+  address. Digests are never published.
+- ~torcho.graph~ — the last ~graph.list~ report per change evaluated,
+  readiness and conflict report included.
+
+*Cadence.* Publication happens on phase, parking, and classification
+changes only — the moments a transition applies, a lease classification
+changes, or a park lands — never on terminal output. The call sites are:
+the end of each mutating handler in ~api/orchestration.rs~ (after its
+transition applies), the finish observation in ~runtime.rs~ beside the
+capture call (one further row-13 extension line, §Files), and the startup
+reconcile. Publication reads the tables under the state lock, builds the
+JSON values outside it, and writes through ~doc_set~; the document write
+persists atomically and emits the document event subscribers already
+filter on.
+
+*Size bound.* The channel caps a document at 1 MiB. Board and lease
+entries are summaries by construction, so the bound is a runaway guard,
+not a truncation rule: a serialized document over the cap is a bug, and
+publication logs it and keeps the previous version rather than publishing
+a partial board. Nothing is ever silently truncated.
+
+*Foreign writes.* ~doc_set~ refuses a stale version with kind
+~conflict~. Publication treats that refusal as the recovery path: re-read
+with ~doc_get~, rewrite the layer's own value at the returned version,
+once. A second conflict in the same publication is logged and the next
+change-driven publication retries — a foreign writer can delay the board
+by one change, never wedge it permanently, and no timer retries in
+between.
+
+** Skill manual and command docs
+
+~SKILL.md~ gains an orchestration section (base row 11): the roles and
+who may do what, ~torcho delegate~ as the only creation path with its
+step order and park behaviour, waiting on runs, the document filters a
+client may subscribe to, recovery's plan/apply split, and the kill guard
+with ~--force~. ~docs/commands.md~ gains the ~torcho~ verb list and the
+~hc kill --force~ / ~hc rm~(force) entries naming the refusal. Both land
+in the same commit as the behaviour (the repository rule: agent-facing
+behaviour changes update the manual in the same commit), and the spec's
+manual scenario is checked in review against the registered surface, the
+same way the shipped help-completeness check compares ~help.txt~ against
+the command list.
+
+** Files, base rows, and ownership
+
+Upstream replay rows this child consumes or extends (master base table):
+
+| Row | File | Change |
+|-----|------|--------|
+| 4 | ~api.rs~ | ~mod orchestration;~ plus one macro entry per new method (~22 entries); ~"orchestration"~ appended to ~FEATURES~; widened ~doc_set~ call; row extended by ~api/doc.rs~ visibility (2 lines) |
+| 5 | ~api/types.rs~ | ~force~ field on ~TerminalParams~ (2 lines), plus the new parameter and result types and the three optional ~StatusResult~ counters |
+| 6 | ~api.rs~ handlers | the kill and rm guard (~10 lines) calling the read-only query |
+| 7 | ~cli.rs~ | ~mod orch;~ (1 line) |
+| 8 | ~cli/orch.rs~ | new file: the shared clap tree ~torcho~ parses |
+| 9 | ~src/bin/torcho.rs~ | new file: the ~torcho~ entry point delegating to the shared client code |
+| 10 | ~Cargo.toml~ | the ~torcho~ ~[[bin]]~ entry (3 lines) |
+| 11 | ~SKILL.md~ | the orchestration section (~20 lines) |
+| 12 | ~schema/hc.openrpc.json~ | regenerated in the same commit |
+| 13 (ext.) | ~runtime.rs~ | one publication call beside the child 4 capture call in ~observe_run_finish~ |
+
+Shared files owned by earlier children, with the exact edit this child
+needs — the master's ownership table gains these rows for this child:
+
+| Shared file | Owner | This child's edit |
+|-------------|-------|-------------------|
+| ~orchestration/leases.rs~ | child 1 | ~Store::apply~ grant arm honours a supplied acquire digest (token-order deviation above) |
+| ~orchestration/run/provision.rs~ | child 2 | ~acquire_for_run~ takes and passes the supplied digest |
+| ~orchestration/roles.rs~ | child 4 | add the read-only ~active_run_for_terminal~ query for the kill guard (invariant I28) |
+| ~orchestration/mod.rs~ | child 1 | ~pub mod docs;~ declaration; ~Tables~ gains the ~MergeLocks~ instance ~workspace.merge~ serializes through |
+| ~orchestration/run.rs~ | child 2 | none planned; if the guard query needs record fields it does not have, that is reported as a deviation here before implementation, not absorbed silently |
+
+New files this child owns outright: ~orchestration/docs.rs~,
+~api/orchestration.rs~ (handlers; upstream replay is trivial because the
+file is new), ~cli/orch.rs~, ~src/bin/torcho.rs~. Tests live in the module
+they prove: handler and guard tests in ~api/tests~ range or
+~api/orchestration.rs~ test module, CLI tests beside ~cli/orch.rs~, document
+tests in ~docs.rs~, plus invariants I13 and I18 where the master names
+them (~api::tests::terminal_schema_unchanged~,
+~events::tests::orchestration_adds_no_event_kind~,
+~api::tests::kill_guard_reads_and_never_writes~ for I28).
+
+** Deviations forced by children 1 to 4
+
+1. *Token order.* The shipped acquire mints after the terminal is live, so
+   the token cannot be in the spawn environment. Resolved above by
+   pre-minting in delegate and honouring a supplied digest in
+   ~Store::apply~. This is the one place this child changes earlier
+   children's behaviour, and it is additive: an acquire without a supplied
+   digest keeps the shipped mint-and-return path.
+2. *Parameter types live in ~api/types.rs~.* The master tasks placed the
+   RPC leaf's types in ~orchestration/types.rs~; the shipped table pattern
+   (one struct serving RPC, CLI args, and schema) puts them in
+   ~api/types.rs~ beside the existing entries. Records stay in
+   ~orchestration/types.rs~ where children 1 to 4 shipped them; only the
+   wire parameter and result structs are new types in ~api/types.rs~.
+3. *Registration entries are not one line.* The shipped macro entry is
+   four lines per method. Row 4's estimate (~22 lines) becomes ~22
+   entries; the replay instructions in the master table are updated to
+   say so.
+4. *~force~ rides the shared ~TerminalParams~.* The field lands on the
+   type ~terminal.get~ also uses. It is optional, defaulted, and ignored
+   by get; the compat test proves released requests still parse. The
+   alternative (new kill/rm-only types) forks the CLI definition for no
+   wire benefit.
+5. *~provision_run~ is not called as a unit.* Child 2's ordered edge
+   assumes a caller that has already started the terminal and then runs
+   workspace, lease, provision. Delegate needs the terminal started
+   between workspace creation and lease acquisition with a pre-minted
+   token, so delegate composes the shipped stages
+   (~provision_workspace~, terminal start, ~acquire_for_run~,
+   ~Event::Provision~) rather than calling ~provision_run~ whole.
+   ~provision_run~ keeps its shipped tests and semantics; delegate's
+   composition is the same stages in the same order.
+6. *No caller-resolution input existed on the wire.* Child 4's
+   ~resolve_for_terminal~ takes an optional terminal address, but no
+   shipped parameter carried one for orchestration calls. The optional
+   ~caller~ field on the new mutating params is that input, set by the
+   ~torcho~ client from ~$HC_TERMINAL_ID~.
+
+** Invariants and gate
+
+| Invariant | Test this child adds or satisfies |
+|-----------|-----------------------------------|
+| I13 — the ~Terminal~ schema gains no field | ~api::tests::terminal_schema_unchanged~ (new; compat.rs cannot prove it) |
+| I17 — the released inventory keeps working | ~tests/compat.rs::the_api_only_grows_since_the_last_release~ (shipped, unchanged, must stay green) |
+| I18 — terminal event shapes unchanged | ~events::tests::orchestration_adds_no_event_kind~ (new) |
+| I27 — panel none has no viewer, headless size | shipped by child 4 (~roles::tests::panel_none_has_no_viewer~); delegate's panel default none is asserted here so the record and the viewer table agree from the first call |
+| I28 — kill/rm guard reads state, writes none | ~api::tests::kill_guard_reads_and_never_writes~ (new) |
+
+Gate row (master): I13, I17, I18, I27, I28 pass; every inventory method is
+callable through ~rpc.discover~ and one ~torcho~ command is one call;
+delegate creates a provisioned, executing run end to end in tests over a
+real core and scratch repositories; the kill and rm guard tests pass
+(refused without force, forced park through the finish observation,
+unbound byte-identical); document tests prove change-only cadence,
+foreign-write correction, and the ~torcho.*~ subscription with no new
+terminal event kind.
+
+** What remains unattested after this child
+
+Nothing functional remains unbuilt: archiving this child makes the master
+change archivable. What stays unattested until the environments exist is
+behaviour, not code: a real second machine exercising machine-prefixed
+delegate and line-settle reclassification, ~Herdr.app~ rendering
+~torcho.board~ and ~torcho.run.<short>~ from a subscription, and a mobile
+client subscribing to documents. The daemon side of each is proven here
+against the released schema, real terminals, and scratch git
+repositories; the client side is proven by whoever ships the client.

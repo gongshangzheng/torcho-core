@@ -1,0 +1,54 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+OPENSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* TODO Child 5 torcho-rpc-cli-and-host-bridge
+:PROPERTIES:
+:ID: 07c2afc9-194f-4b60-aecd-3cd3fb479364
+:END:
+The wire boundary of the orchestration layer: the additive method inventory in the single method table, wire compatibility against the released schema, the delegate path as the production entry point for children 1 to 4, the kill and rm guard, the torcho binary with its flat surface, orchestration documents on the existing channel, and the manual updates. Base rows 4 to 12 plus one row-13 extension line; shared-file edits in leases.rs, run/provision.rs, roles.rs, and orchestration/mod.rs stated in design.org.
+** TODO RPC registration, types, and schema regeneration
+:PROPERTIES:
+:ID: c79ccfce-c734-4842-80a9-5cc8938ab6dc
+:FILES: crates/herdr-core/src/api.rs,crates/herdr-core/src/api/types.rs,crates/herdr-core/src/api/orchestration.rs,schema/hc.openrpc.json
+:END:
+Register every inventory method once in the api.rs method table (one macro entry each), with parameter and result types in api/types.rs and handlers in the new api/orchestration.rs. server.status gains the three optional counters; hello gains the orchestration feature string; TerminalParams gains the optional force field. Regenerate schema/hc.openrpc.json with HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0 in the same commit. Base rows 4, 5, and 12.
+*** Acceptance Criteria
+Tests I13, I17 pass (api::tests::terminal_schema_unchanged new; tests/compat.rs against schema/released.openrpc.json unchanged and green); rpc.discover lists each of the 22 methods exactly once; no released method name, parameter, or result field changed (compat diff shows additions only).
+** TODO Delegate end to end, with the token-order seam
+:PROPERTIES:
+:ID: 98d42e68-cd44-4ed9-84c9-1e72ca09a712
+:DEPENDS_ON: c79ccfce-c734-4842-80a9-5cc8938ab6dc
+:FILES: crates/herdr-core/src/api/orchestration.rs,crates/herdr-core/src/orchestration/leases.rs,crates/herdr-core/src/orchestration/run/provision.rs
+:END:
+run.delegate in shipped order: role gate, graph read and startable check, admission plan and the Admitted record (policy defaults, stated role over the hint, panel none default), workspace create, capability mint, terminal start with HC_ORCH_LEASE_TOKEN in the spawn environment and shipped spawn_flags (worker survival ephemeral_parent), lease acquire through Store::apply, Provisioned, then event-driven wait for the observed program start to Executing. Any step failure parks Blocked naming the step. The shared edits: Store::apply honours a supplied acquire digest instead of minting (child 1 file), acquire_for_run passes the supplied digest (child 2 file). workspace.merge, lease.list/heartbeat/release/clear_barrier, run.list/get/wait/kill/reap/close/resume/decide/report/recover, and graph.list handlers land here calling the shipped functions named in design.org; every mutating handler runs the child 4 role gate.
+*** Acceptance Criteria
+Delegate over a real core and scratch repository creates an Executing run with distinct terminal, own workspace, and bound write lease; each step failure parks naming the step; the token appears in no result, record, or list output (I16); run.wait returns on the transition without polling; recover dry-run writes nothing and a second apply is a no-op (I30 wire half); worker merge refused role_denied at the wire.
+** TODO hc kill and hc rm run-boundary guard
+:PROPERTIES:
+:ID: 3845c5ca-2561-44dc-9261-9d016ff0ad33
+:DEPENDS_ON: c79ccfce-c734-4842-80a9-5cc8938ab6dc
+:FILES: crates/herdr-core/src/api.rs,crates/herdr-core/src/orchestration/roles.rs
+:END:
+terminal.kill and terminal.rm refuse a terminal bound to an active run unless force is set, naming the run id and the torcho command; forced paths run unchanged and the park arrives through the finish observation. The read-only query active_run_for_terminal is added to roles.rs (child 4 file). Base row 6.
+*** Acceptance Criteria
+Tests: refused without force and the terminal keeps running; forced kill parks the run naming the unknown exit fact; unbound terminal behaviour byte-identical. I28 passes: api::tests::kill_guard_reads_and_never_writes proves the orchestration tables are byte-identical across refused, forced, and unbound calls.
+** TODO torcho binary and flat verbs
+:PROPERTIES:
+:ID: 2f4c31eb-e100-4b1d-9f08-5b9493d78909
+:DEPENDS_ON: 98d42e68-cd44-4ed9-84c9-1e72ca09a712
+:FILES: crates/herdr-core/src/cli.rs,crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/bin/torcho.rs,crates/herdr-core/Cargo.toml
+:END:
+Second [[bin]] torcho sharing the RPC client. The shared clap tree lives in cli/orch.rs; cli.rs gains only the mod orch; declaration and hc mounts nothing. Flat verbs delegate, ls, get, wait, kill, reap, close, resume, decide, report, recover; groups workspace and lease (no acquire verb); graph; doctor as composed reads; id --json. Base rows 7 to 10.
+*** Acceptance Criteria
+CLI tests: delegate is the only creation path; torcho run does not exist and lists the flat verbs; torcho lease acquire does not exist; one command is one call (torcho get makes exactly one run.get); hc command list and help unchanged (command_names test green).
+** TODO Documents publication and the manual
+:PROPERTIES:
+:ID: d0fc35af-51a6-47b4-809a-2f2f9d1317f6
+:DEPENDS_ON: 2f4c31eb-e100-4b1d-9f08-5b9493d78909
+:FILES: crates/herdr-core/src/orchestration/docs.rs,crates/herdr-core/src/orchestration/mod.rs,crates/herdr-core/src/runtime.rs,crates/herdr-core/src/SKILL.md,docs/commands.md
+:END:
+orchestration/docs.rs publishes torcho.board (active and parked runs only, never history), torcho.run.<short>, torcho.lease, and torcho.graph through doc.get/doc_set on phase, parking, and classification changes only, never on terminal output; a version conflict re-reads and rewrites the layer's own value once. Publication call sites: mutating handlers, the finish observation beside the child 4 capture call (row-13 extension), and startup reconcile. mod.rs gains the docs declaration. SKILL.md gains the orchestration section and docs/commands.md the torcho verbs and kill guard entries, same commit as the behaviour. Base row 11.
+*** Acceptance Criteria
+Tests I18 pass (events::tests::orchestration_adds_no_event_kind); a torcho.* subscriber receives document events and no new terminal event kind; terminal output advances no document version; a foreign overwrite of torcho.board is corrected on the next change; manual review shows every documented command exists and the kill entries name the refusal and --force.
