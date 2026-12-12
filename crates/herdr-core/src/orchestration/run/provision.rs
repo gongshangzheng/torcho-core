@@ -76,6 +76,7 @@ pub fn acquire_for_run(
         lease_id: None,
         generation: None,
         capability_digest: None,
+        capability_supplied: false,
         terminal: Some(terminal.address.clone()),
         mode: Some(crate::orchestration::types::LeaseMode::Write),
         now_ms,

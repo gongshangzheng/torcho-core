@@ -228,6 +228,7 @@ fn release_lease(
         lease_id: Some(lease.lease_id),
         generation: None,
         capability_digest: None,
+        capability_supplied: false,
         terminal: None,
         mode: None,
         now_ms,

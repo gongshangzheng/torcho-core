@@ -116,6 +116,11 @@ pub struct Request {
     pub generation: Option<u64>,
     /// Hex digest of the presented capability; None where no capability applies.
     pub capability_digest: Option<String>,
+    /// True when an acquire's digest was minted by the caller (the daemon's
+    /// delegate path) before terminal start, rather than by ~Store::apply~.
+    /// Recorded on the request so a supplied acquisition is distinguishable
+    /// from a minted one; it must agree with `capability_digest` being set.
+    pub capability_supplied: bool,
     pub terminal: Option<String>,
     pub mode: Option<LeaseMode>,
     pub now_ms: u64,
@@ -148,6 +153,55 @@ pub const KIND_NOT_LIVE: &str = "terminal_not_live";
 pub const KIND_FORBIDDEN: &str = "capability_mismatch";
 pub const KIND_NOT_FOUND: &str = "lease_not_found";
 pub const KIND_UNREADABLE: &str = "unavailable";
+pub const KIND_DIGEST_INVALID: &str = "invalid_capability_digest";
+pub const KIND_DIGEST_TAKEN: &str = "capability_digest_taken";
+
+fn supplied_digest(table: &Table, request: &Request) -> Result<Option<String>, RpcError> {
+    let Some(digest) = &request.capability_digest else {
+        if request.capability_supplied {
+            return Err(err(
+                KIND_DIGEST_INVALID,
+                "capability_supplied is set but no digest was supplied".into(),
+                "mint the capability first (`torcho delegate` does), then pass its digest".into(),
+            ));
+        }
+        return Ok(None);
+    };
+    if !request.capability_supplied {
+        return Err(err(
+            KIND_DIGEST_INVALID,
+            "a capability digest was supplied without recording it as caller-supplied".into(),
+            "set capability_supplied alongside the digest, as `torcho delegate` does".into(),
+        ));
+    }
+    let valid = digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    if !valid {
+        return Err(err(
+            KIND_DIGEST_INVALID,
+            format!("capability digest {digest:?} is not exactly 64 lowercase hex characters"),
+            "mint a 256-bit capability and pass its hex digest unchanged; `torcho delegate` does this".into(),
+        ));
+    }
+    if request.mode == Some(LeaseMode::Read) {
+        return Err(err(
+            KIND_DIGEST_INVALID,
+            "a read lease carries no capability, so a supplied digest is refused".into(),
+            "acquire read leases without a digest; write leases carry the capability".into(),
+        ));
+    }
+    if table
+        .leases
+        .values()
+        .any(|lease| lease.verification != Verification::Stale && lease.capability_digest == *digest)
+    {
+        return Err(err(
+            KIND_DIGEST_TAKEN,
+            format!("capability digest {digest:?} is already carried by a live lease"),
+            "mint a fresh capability per acquisition; `torcho delegate` does this".into(),
+        ));
+    }
+    Ok(Some(digest.clone()))
+}
 
 fn err(kind: &'static str, message: String, hint: String) -> RpcError {
     RpcError::new(kind, message, hint)
@@ -423,15 +477,27 @@ impl Store {
         let verdict = verdict?;
         match verdict {
             Verdict::Grant { record } => {
+                // Pinned supplied-digest arm (child 5): validate shape,
+                // uniqueness, and write-only before anything is stored.
+                let supplied = supplied_digest(table, request)?;
                 let path = table.workspace_paths.get(&record.workspace_id).cloned().unwrap_or_default();
                 let terminal = terminal.expect("grant implies terminal");
                 let acquire = Acquire::new(&record.workspace_id, &path, terminal, request.now_ms);
                 let mut record = record;
                 record.lease_id = acquire.record.lease_id.clone();
-                record.capability_digest = acquire.digest.clone();
+                let token = match supplied {
+                    Some(digest) => {
+                        record.capability_digest = digest;
+                        Vec::new()
+                    }
+                    None => {
+                        record.capability_digest = acquire.digest.clone();
+                        acquire.token
+                    }
+                };
                 table.leases.insert(record.lease_id.clone(), record.clone());
                 table.mark_dirty();
-                Ok(ApplyOutcome::Granted { lease: record, token: acquire.token })
+                Ok(ApplyOutcome::Granted { lease: record, token })
             }
             Verdict::Extend { record } => {
                 table.leases.insert(record.lease_id.clone(), record.clone());
@@ -481,6 +547,7 @@ impl Store {
                 lease_id: Some(lease_id.clone()),
                 generation: None,
                 capability_digest: None,
+                capability_supplied: false,
                 terminal: None,
                 mode: None,
                 now_ms,
@@ -511,6 +578,7 @@ impl Store {
             lease_id: None,
             generation: None,
             capability_digest: None,
+            capability_supplied: false,
             terminal: Some(terminal.address.clone()),
             mode: Some(LeaseMode::Write),
             now_ms,
@@ -756,5 +824,106 @@ impl Acquire {
             blocked: None,
         };
         Acquire { token, digest, record }
+    }
+}
+
+#[cfg(test)]
+mod supplied_digest_tests {
+    use super::*;
+    use crate::orchestration::types::Verification;
+
+    fn live() -> TerminalFacts {
+        TerminalFacts {
+            address: "t7".into(),
+            state: TerminalState::Live,
+            pid: 42,
+            started_ms: 100,
+            exit_code: None,
+            signal: None,
+        }
+    }
+
+    fn supplied_request(mode: LeaseMode, digest: Option<String>) -> Request {
+        Request {
+            action: "acquire",
+            workspace_id: "ws".into(),
+            lease_id: None,
+            generation: None,
+            capability_supplied: digest.is_some(),
+            capability_digest: digest,
+            terminal: Some("t7".into()),
+            mode: Some(mode),
+            now_ms: 1000,
+        }
+    }
+
+    fn scratch() -> (Store, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("hc-supplied-digest-{}", crate::platform::random_hex()));
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        (Store::new(&dir), dir)
+    }
+
+    #[test]
+    fn a_malformed_supplied_digest_is_refused() {
+        let (store, dir) = scratch();
+        let mut table = Table::default();
+        let facts = Facts { barrier: false, unreadable: None };
+        for bad in ["xyz".to_string(), "AB".repeat(32), "a".repeat(63), "a".repeat(65)] {
+            let request = supplied_request(LeaseMode::Write, Some(bad.clone()));
+            let err = under_state_lock_for_tests(|| store.apply(&mut table, &request, &facts, Some(&live())))
+                .expect_err("malformed digest refused");
+            assert_eq!(err.kind, KIND_DIGEST_INVALID, "{bad}");
+            assert!(err.hint.contains("torcho delegate"), "names the next command: {}", err.hint);
+        }
+        assert!(table.leases.is_empty(), "nothing stored");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_duplicate_supplied_digest_is_refused() {
+        let (store, dir) = scratch();
+        let mut table = Table::default();
+        let facts = Facts { barrier: false, unreadable: None };
+        let digest = "cd".repeat(32);
+        // First acquisition on ws with the supplied digest.
+        let first = supplied_request(LeaseMode::Write, Some(digest.clone()));
+        under_state_lock_for_tests(|| store.apply(&mut table, &first, &facts, Some(&live()))).expect("first grant");
+        // Second workspace, same digest: one capability, one lease.
+        let mut second = supplied_request(LeaseMode::Write, Some(digest.clone()));
+        second.workspace_id = "ws2".into();
+        let err = under_state_lock_for_tests(|| store.apply(&mut table, &second, &facts, Some(&live())))
+            .expect_err("duplicate refused");
+        assert_eq!(err.kind, KIND_DIGEST_TAKEN);
+        assert_eq!(table.leases.len(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_read_lease_with_a_supplied_digest_is_refused() {
+        let (store, dir) = scratch();
+        let mut table = Table::default();
+        let facts = Facts { barrier: false, unreadable: None };
+        let request = supplied_request(LeaseMode::Read, Some("ab".repeat(32)));
+        let err = under_state_lock_for_tests(|| store.apply(&mut table, &request, &facts, Some(&live())))
+            .expect_err("read lease with digest refused");
+        assert_eq!(err.kind, KIND_DIGEST_INVALID);
+        assert!(table.leases.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_happy_path_stores_exactly_the_supplied_digest_with_an_empty_token() {
+        let (store, dir) = scratch();
+        let mut table = Table::default();
+        let facts = Facts { barrier: false, unreadable: None };
+        let digest = "ef".repeat(32);
+        let request = supplied_request(LeaseMode::Write, Some(digest.clone()));
+        let outcome =
+            under_state_lock_for_tests(|| store.apply(&mut table, &request, &facts, Some(&live()))).expect("grant");
+        let ApplyOutcome::Granted { lease, token } = outcome else { panic!("granted") };
+        assert_eq!(lease.capability_digest, digest, "exactly the supplied digest");
+        assert!(token.is_empty(), "the caller already holds the token; nothing returned");
+        assert_eq!(lease.verification, Verification::Active);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

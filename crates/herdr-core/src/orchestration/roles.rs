@@ -83,6 +83,7 @@ pub enum Operation {
     /// A disposition for the run and attempt the caller's own run is on.
     ReportOwnAttempt,
     RunRecover,
+    RunKill,
 }
 
 impl Operation {
@@ -102,6 +103,7 @@ impl Operation {
             Operation::RunReapClose => "run.reap and run.close",
             Operation::ReportOwnAttempt => "run.report (own attempt)",
             Operation::RunRecover => "run.recover",
+            Operation::RunKill => "run.kill",
         }
     }
 
@@ -540,6 +542,7 @@ mod tests {
             lease_id: Some("0123456789abcdef01234567".into()),
             generation: Some(1),
             capability_digest: None,
+            capability_supplied: false,
             terminal: Some(owner_address.clone()),
             mode: None,
             now_ms: 5000,

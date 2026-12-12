@@ -34,12 +34,120 @@
         ],
         "type": "object"
       },
+      "Blocker": {
+        "properties": {
+          "dependencyId": {
+            "default": "",
+            "type": "string"
+          },
+          "reason": {
+            "default": "",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "Capacity": {
+        "description": "The window this sample allows, and the occupancy it is read against.",
+        "properties": {
+          "available_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cpus": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "host": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "load1": {
+            "format": "double",
+            "type": "number"
+          },
+          "load_limited": {
+            "type": "boolean"
+          },
+          "slots_in_use": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "window": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "window",
+          "slots_in_use",
+          "load_limited",
+          "load1",
+          "cpus",
+          "available_bytes"
+        ],
+        "type": "object"
+      },
       "Children": {
         "enum": [
           "any",
           "all"
         ],
         "type": "string"
+      },
+      "ClearBarrierResult": {
+        "properties": {
+          "cleared": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "cleared"
+        ],
+        "type": "object"
+      },
+      "Conflict": {
+        "description": "A conflict between a candidate claim and a claim already held by a run or by\nanother candidate leaf.",
+        "properties": {
+          "cancel": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "candidate": {
+            "type": "string"
+          },
+          "candidate_position": {
+            "type": "string"
+          },
+          "crash": {
+            "$ref": "#/components/schemas/Crash"
+          },
+          "holder": {
+            "$ref": "#/components/schemas/HeldBy"
+          },
+          "wait": {
+            "description": "The command that waits on the holding run; absent when the holder is a\nleaf that has not started, because there is nothing to wait on yet.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "candidate",
+          "candidate_position",
+          "holder",
+          "crash"
+        ],
+        "type": "object"
       },
       "CoreInfo": {
         "properties": {
@@ -55,6 +163,161 @@
         "required": [
           "id",
           "name"
+        ],
+        "type": "object"
+      },
+      "Counts": {
+        "properties": {
+          "admitted": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "blocked": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "held": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "leaves": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "parked": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ready": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "running": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "startable": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "leaves",
+          "startable",
+          "ready",
+          "admitted",
+          "held",
+          "blocked",
+          "running",
+          "parked"
+        ],
+        "type": "object"
+      },
+      "Crash": {
+        "description": "What two claims collide on, named so a reader can act.",
+        "oneOf": [
+          {
+            "const": "WholeRepository",
+            "description": "Both scopes are the whole repository.",
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A whole-repository scope against one pattern.",
+            "properties": {
+              "WholeAgainst": {
+                "properties": {
+                  "pattern": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "pattern"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "WholeAgainst"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Two patterns whose languages intersect.",
+            "properties": {
+              "Patterns": {
+                "properties": {
+                  "one": {
+                    "type": "string"
+                  },
+                  "other": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "one",
+                  "other"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "Patterns"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "One exclusive token both claims name.",
+            "properties": {
+              "Resource": {
+                "properties": {
+                  "token": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "token"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "Resource"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "DelegateResult": {
+        "properties": {
+          "lease_id": {
+            "type": "string"
+          },
+          "run": {
+            "$ref": "#/components/schemas/RunView"
+          },
+          "terminal": {
+            "type": "string"
+          },
+          "workspace_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "run",
+          "terminal",
+          "workspace_id",
+          "lease_id"
         ],
         "type": "object"
       },
@@ -311,6 +574,74 @@
         ],
         "type": "object"
       },
+      "HeldBy": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "A run record, with its state, and the leaf it claims.",
+            "properties": {
+              "Run": {
+                "properties": {
+                  "attempt": {
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "leaf": {
+                    "type": "string"
+                  },
+                  "position": {
+                    "type": "string"
+                  },
+                  "run_id": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "run_id",
+                  "attempt",
+                  "state",
+                  "leaf",
+                  "position"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "Run"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Another candidate leaf of the same pass.",
+            "properties": {
+              "Leaf": {
+                "properties": {
+                  "leaf": {
+                    "type": "string"
+                  },
+                  "position": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "leaf",
+                  "position"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "Leaf"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "HelloResult": {
         "properties": {
           "core": {
@@ -467,6 +798,214 @@
         },
         "required": [
           "turn"
+        ],
+        "type": "object"
+      },
+      "LeafReport": {
+        "description": "One leaf's row of `graph.list`, assembled from the CLI document and the\npass's plan. Every field is a value a client asserts on; none is prose.",
+        "properties": {
+          "admission": {
+            "type": "string"
+          },
+          "blocked_by": {
+            "items": {
+              "$ref": "#/components/schemas/Blocker"
+            },
+            "type": "array"
+          },
+          "checkout": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "conflicts": {
+            "items": {
+              "$ref": "#/components/schemas/Conflict"
+            },
+            "type": "array"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "driver": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "files": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "leaf": {
+            "type": "string"
+          },
+          "position": {
+            "type": "string"
+          },
+          "readiness": {
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resources": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "run": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "run_state": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "slot": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "startable": {
+            "type": "boolean"
+          },
+          "state": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "leaf",
+          "position",
+          "title",
+          "state",
+          "readiness",
+          "startable",
+          "blocked_by",
+          "files",
+          "resources",
+          "conflicts",
+          "admission",
+          "detail"
+        ],
+        "type": "object"
+      },
+      "LeaseListResult": {
+        "properties": {
+          "leases": {
+            "items": {
+              "$ref": "#/components/schemas/LeaseView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "leases"
+        ],
+        "type": "object"
+      },
+      "LeaseReleaseResult": {
+        "properties": {
+          "released": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "released"
+        ],
+        "type": "object"
+      },
+      "LeaseView": {
+        "properties": {
+          "blocked": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "capability_digest": {
+            "type": "string"
+          },
+          "created_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "expires_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "generation": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "lease_id": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "pid": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "started_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "terminal": {
+            "type": "string"
+          },
+          "verification": {
+            "type": "string"
+          },
+          "workspace_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "lease_id",
+          "generation",
+          "capability_digest",
+          "workspace_id",
+          "path",
+          "terminal",
+          "pid",
+          "started_ms",
+          "mode",
+          "created_ms",
+          "expires_ms",
+          "verification"
         ],
         "type": "object"
       },
@@ -737,6 +1276,35 @@
           "host",
           "version",
           "state"
+        ],
+        "type": "object"
+      },
+      "MergeResult": {
+        "properties": {
+          "fast_forward": {
+            "type": "boolean"
+          },
+          "generation": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "head_after": {
+            "type": "string"
+          },
+          "head_before": {
+            "type": "string"
+          },
+          "workspace_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspace_id",
+          "head_before",
+          "head_after",
+          "fast_forward",
+          "generation"
         ],
         "type": "object"
       },
@@ -1208,6 +1776,51 @@
         ],
         "type": "object"
       },
+      "PreflightItemView": {
+        "properties": {
+          "blocked": {
+            "type": "boolean"
+          },
+          "fact": {
+            "type": "string"
+          },
+          "hint": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "hint",
+          "blocked",
+          "fact"
+        ],
+        "type": "object"
+      },
+      "PreflightResult": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PreflightItemView"
+            },
+            "type": "array"
+          },
+          "workspace_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspace_id",
+          "items"
+        ],
+        "type": "object"
+      },
       "PutBeginResult": {
         "properties": {
           "transfer": {
@@ -1280,6 +1893,77 @@
         ],
         "type": "object"
       },
+      "RecoverResult": {
+        "properties": {
+          "changed": {
+            "type": "boolean"
+          },
+          "verdicts": {
+            "items": {
+              "$ref": "#/components/schemas/RecoverVerdictView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "verdicts",
+          "changed"
+        ],
+        "type": "object"
+      },
+      "RecoverVerdictView": {
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "attempt": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "changed": {
+            "type": "boolean"
+          },
+          "class": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "run_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "attempt",
+          "class",
+          "detail",
+          "action",
+          "changed"
+        ],
+        "type": "object"
+      },
+      "Refusal": {
+        "description": "A refusal as the report and the plan carry it: the three fields a caller\nacts on, without the RPC envelope's code.",
+        "properties": {
+          "hint": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "message",
+          "hint"
+        ],
+        "type": "object"
+      },
       "RelayEndpointView": {
         "properties": {
           "ca_sha256": {
@@ -1314,6 +1998,108 @@
         },
         "required": [
           "removed"
+        ],
+        "type": "object"
+      },
+      "RepoView": {
+        "properties": {
+          "common_dir": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "registered_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "repo_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo_id",
+          "name",
+          "common_dir",
+          "registered_ms"
+        ],
+        "type": "object"
+      },
+      "Report": {
+        "description": "The `graph.list` answer: one row per leaf, the counts, and the refusals that\nkept the pass from admitting. Read-only.",
+        "properties": {
+          "capacity": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Capacity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "change": {
+            "type": "string"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/Counts"
+          },
+          "evaluated_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "leaves": {
+            "items": {
+              "$ref": "#/components/schemas/LeafReport"
+            },
+            "type": "array"
+          },
+          "refusal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Refusal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "repo_id": {
+            "type": "string"
+          },
+          "sample_failure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Refusal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "change",
+          "repo_id",
+          "evaluated_ms",
+          "leaves",
+          "counts"
+        ],
+        "type": "object"
+      },
+      "RunListResult": {
+        "properties": {
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/RunView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "runs"
         ],
         "type": "object"
       },
@@ -1566,6 +2352,101 @@
         ],
         "type": "object"
       },
+      "RunView": {
+        "properties": {
+          "attempt": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "change": {
+            "type": "string"
+          },
+          "leaf": {
+            "type": "string"
+          },
+          "lease_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "machine": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "panel": {
+            "type": "string"
+          },
+          "park_reason": true,
+          "reclaim_policy": {
+            "type": "string"
+          },
+          "report_location": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "report_status": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "survival": {
+            "type": "string"
+          },
+          "terminal": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspace_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "run_id",
+          "attempt",
+          "state",
+          "role",
+          "panel",
+          "survival",
+          "reclaim_policy",
+          "change",
+          "leaf",
+          "report_status"
+        ],
+        "type": "object"
+      },
+      "RunWaitResult": {
+        "properties": {
+          "ended": {
+            "type": "boolean"
+          },
+          "run": {
+            "$ref": "#/components/schemas/RunView"
+          }
+        },
+        "required": [
+          "run",
+          "ended"
+        ],
+        "type": "object"
+      },
       "SendResult": {
         "properties": {
           "started": {
@@ -1695,6 +2576,33 @@
             "description": "Account for the administrator's loginctl enable-linger command.",
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "orch_active_runs": {
+            "description": "Orchestration counters: active runs. Absent when unreadable.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "orch_held_leases": {
+            "description": "Orchestration counters: held write leases (active or blocked).",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "orch_parked_runs": {
+            "description": "Orchestration counters: parked runs (Blocked or NeedsHuman).",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
               "null"
             ]
           },
@@ -2096,6 +3004,117 @@
           "reason",
           "turn",
           "children"
+        ],
+        "type": "object"
+      },
+      "WorkspaceCreateResult": {
+        "properties": {
+          "branch": {
+            "type": "string"
+          },
+          "common_dir": {
+            "type": "string"
+          },
+          "created_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "generation": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "repo_id": {
+            "type": "string"
+          },
+          "reused": {
+            "type": "boolean"
+          },
+          "workspace_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspace_id",
+          "generation",
+          "repo_id",
+          "path",
+          "branch",
+          "created_ms",
+          "common_dir",
+          "name",
+          "reused"
+        ],
+        "type": "object"
+      },
+      "WorkspaceListResult": {
+        "properties": {
+          "repos": {
+            "items": {
+              "$ref": "#/components/schemas/RepoView"
+            },
+            "type": "array"
+          },
+          "workspaces": {
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "workspaces",
+          "repos"
+        ],
+        "type": "object"
+      },
+      "WorkspaceView": {
+        "properties": {
+          "branch": {
+            "type": "string"
+          },
+          "common_dir": {
+            "type": "string"
+          },
+          "created_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "generation": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "repo_id": {
+            "type": "string"
+          },
+          "workspace_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspace_id",
+          "generation",
+          "repo_id",
+          "path",
+          "branch",
+          "created_ms",
+          "common_dir",
+          "name"
         ],
         "type": "object"
       }
@@ -3225,6 +4244,16 @@
           }
         },
         {
+          "description": "Run-bound guard override: proceed even though an active run is\nbound to this terminal.",
+          "name": "force",
+          "required": false,
+          "schema": {
+            "default": false,
+            "description": "Run-bound guard override: proceed even though an active run is\nbound to this terminal.",
+            "type": "boolean"
+          }
+        },
+        {
           "description": "The terminal: `t7`, a name, or `machine/t7`.",
           "name": "terminal",
           "required": true,
@@ -3293,6 +4322,16 @@
               "string",
               "null"
             ]
+          }
+        },
+        {
+          "description": "Run-bound guard override: proceed even though an active run is\nbound to this terminal.",
+          "name": "force",
+          "required": false,
+          "schema": {
+            "default": false,
+            "description": "Run-bound guard override: proceed even though an active run is\nbound to this terminal.",
+            "type": "boolean"
           }
         },
         {
@@ -5722,6 +6761,1892 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/NetworkBlockResult"
+        }
+      }
+    },
+    {
+      "description": "Create a repository workspace (worktree) for a branch; registers the repository on first use.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_workspace_name"
+          },
+          "message": "invalid_workspace_name"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "repo_not_registered"
+          },
+          "message": "repo_not_registered"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "workspace_exists"
+          },
+          "message": "workspace_exists"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "branch_held"
+          },
+          "message": "branch_held"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "bare_repository"
+          },
+          "message": "bare_repository"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "workspace.create",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "The base ref a new branch starts from.",
+          "name": "base",
+          "required": true,
+          "schema": {
+            "description": "The base ref a new branch starts from.",
+            "type": "string"
+          }
+        },
+        {
+          "description": "The new or existing branch the worktree carries.",
+          "name": "branch",
+          "required": true,
+          "schema": {
+            "description": "The new or existing branch the worktree carries.",
+            "type": "string"
+          }
+        },
+        {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "The repository checkout to register and branch worktrees from.",
+          "name": "checkout",
+          "required": true,
+          "schema": {
+            "description": "The repository checkout to register and branch worktrees from.",
+            "type": "string"
+          }
+        },
+        {
+          "description": "The workspace name under the root.",
+          "name": "name",
+          "required": true,
+          "schema": {
+            "description": "The workspace name under the root.",
+            "type": "string"
+          }
+        },
+        {
+          "name": "role",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "The worktrees root; omitted uses the daemon's default root.",
+          "name": "root",
+          "required": false,
+          "schema": {
+            "description": "The worktrees root; omitted uses the daemon's default root.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/WorkspaceCreateResult"
+        }
+      }
+    },
+    {
+      "description": "List registered repositories and workspaces with their generations.",
+      "errors": [],
+      "name": "workspace.list",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/WorkspaceListResult"
+        }
+      }
+    },
+    {
+      "description": "Evaluate the six preflight items for a workspace without mutating anything.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "workspace_not_found"
+          },
+          "message": "workspace_not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "recovery_required"
+          },
+          "message": "recovery_required"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "workspace.preflight",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "role",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "target",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "workspace_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/PreflightResult"
+        }
+      }
+    },
+    {
+      "description": "Merge a workspace branch into the main checkout, serialized per repository; conflicts refuse and leave the checkout unchanged.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "workspace_not_found"
+          },
+          "message": "workspace_not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "merge_target_mismatch"
+          },
+          "message": "merge_target_mismatch"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "merge_conflict"
+          },
+          "message": "merge_conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "workspace.merge",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "The main checkout to merge into.",
+          "name": "main_checkout",
+          "required": true,
+          "schema": {
+            "description": "The main checkout to merge into.",
+            "type": "string"
+          }
+        },
+        {
+          "name": "role",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Expected target branch in the main checkout; omitted accepts the\nchecked-out branch after recording it in the result.",
+          "name": "target_branch",
+          "required": false,
+          "schema": {
+            "description": "Expected target branch in the main checkout; omitted accepts the\nchecked-out branch after recording it in the result.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "workspace_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/MergeResult"
+        }
+      }
+    },
+    {
+      "description": "Remove a workspace after a passing preflight in the same call; there is no force path around the lease or the barrier.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "workspace_not_found"
+          },
+          "message": "workspace_not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "recovery_required"
+          },
+          "message": "recovery_required"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "workspace.remove",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "role",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "target",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "workspace_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/WorkspaceView"
+        }
+      }
+    },
+    {
+      "description": "Acquire a lease bound to a live terminal. The token is never returned; only its digest is stored.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "workspace_busy"
+          },
+          "message": "workspace_busy"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "terminal_not_live"
+          },
+          "message": "terminal_not_live"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_capability_digest"
+          },
+          "message": "invalid_capability_digest"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "capability_digest_taken"
+          },
+          "message": "capability_digest_taken"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "recovery_required"
+          },
+          "message": "recovery_required"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "lease.acquire",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Pre-minted capability digest (delegate only); omitted mints here.",
+          "name": "capability_digest",
+          "required": false,
+          "schema": {
+            "description": "Pre-minted capability digest (delegate only); omitted mints here.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "`write` or `read`.",
+          "name": "mode",
+          "required": true,
+          "schema": {
+            "description": "`write` or `read`.",
+            "type": "string"
+          }
+        },
+        {
+          "name": "role",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "terminal",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "workspace_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/LeaseView"
+        }
+      }
+    },
+    {
+      "description": "List leases with their current classification (active, stale, blocked).",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "lease.list",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "workspace_id",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/LeaseListResult"
+        }
+      }
+    },
+    {
+      "description": "Extend a lease by presenting its generation and capability token.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "lease_not_found"
+          },
+          "message": "lease_not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "capability_mismatch"
+          },
+          "message": "capability_mismatch"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_capability_digest"
+          },
+          "message": "invalid_capability_digest"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "recovery_required"
+          },
+          "message": "recovery_required"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "lease.heartbeat",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "The capability token (hex) from the spawn environment.",
+          "name": "capability_token",
+          "required": true,
+          "schema": {
+            "description": "The capability token (hex) from the spawn environment.",
+            "type": "string"
+          }
+        },
+        {
+          "name": "generation",
+          "required": true,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "lease_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/LeaseView"
+        }
+      }
+    },
+    {
+      "description": "Release a lease through the audited deletion: proven-exit, owner, or discretionary with a reason.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "lease_not_found"
+          },
+          "message": "lease_not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "capability_mismatch"
+          },
+          "message": "capability_mismatch"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "discretion_release"
+          },
+          "message": "discretion_release"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_released"
+          },
+          "message": "not_released"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "recovery_required"
+          },
+          "message": "recovery_required"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "lease.release",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "The capability token (hex) for an owner release.",
+          "name": "capability_token",
+          "required": false,
+          "schema": {
+            "description": "The capability token (hex) for an owner release.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "discretionary",
+          "required": false,
+          "schema": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "lease_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "description": "Required for a discretionary release by a non-owner.",
+          "name": "reason",
+          "required": false,
+          "schema": {
+            "description": "Required for a discretionary release by a non-owner.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "role",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/LeaseReleaseResult"
+        }
+      }
+    },
+    {
+      "description": "Clear the recovery barrier after inspecting the audit log; the reason is recorded.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "lease.clear_barrier",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Non-empty reason, recorded in the audit.",
+          "name": "reason",
+          "required": true,
+          "schema": {
+            "description": "Non-empty reason, recorded in the audit.",
+            "type": "string"
+          }
+        },
+        {
+          "name": "role",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ClearBarrierResult"
+        }
+      }
+    },
+    {
+      "description": "Delegate one leaf: graph readiness, admission, workspace, terminal start with the lease token in its environment, lease acquisition, then Admitted to Provisioned to Executing.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "run.delegate",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "The change name in the checkout.",
+          "name": "change",
+          "required": true,
+          "schema": {
+            "description": "The change name in the checkout.",
+            "type": "string"
+          }
+        },
+        {
+          "description": "The repository checkout holding the change.",
+          "name": "checkout",
+          "required": true,
+          "schema": {
+            "description": "The repository checkout holding the change.",
+            "type": "string"
+          }
+        },
+        {
+          "description": "The leaf id to delegate.",
+          "name": "leaf_id",
+          "required": true,
+          "schema": {
+            "description": "The leaf id to delegate.",
+            "type": "string"
+          }
+        },
+        {
+          "description": "`none` (default), `observe`, or `lead`.",
+          "name": "panel",
+          "required": false,
+          "schema": {
+            "description": "`none` (default), `observe`, or `lead`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Program and arguments for the run terminal.",
+          "name": "program",
+          "required": true,
+          "schema": {
+            "description": "Program and arguments for the run terminal.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        {
+          "description": "`when_done` (worker default) or `never`.",
+          "name": "reclaim_policy",
+          "required": false,
+          "schema": {
+            "description": "`when_done` (worker default) or `never`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Stated role; omitted defaults to worker. A caller terminal's bound\nrun role wins over this.",
+          "name": "role",
+          "required": false,
+          "schema": {
+            "description": "Stated role; omitted defaults to worker. A caller terminal's bound\nrun role wins over this.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "`ephemeral_parent` (worker default) or `independent`.",
+          "name": "survival",
+          "required": false,
+          "schema": {
+            "description": "`ephemeral_parent` (worker default) or `independent`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/DelegateResult"
+        }
+      }
+    },
+    {
+      "description": "List run records, optionally filtered by state or run id.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "run.list",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "run_id",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "state",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/RunListResult"
+        }
+      }
+    },
+    {
+      "description": "Read one run record by id and attempt.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "run.get",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "attempt",
+          "required": false,
+          "schema": {
+            "default": 1,
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "run_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/RunView"
+        }
+      }
+    },
+    {
+      "description": "Wait until a run reaches a terminal or parked state; a timeout is a check-in, not an error.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "run.wait",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "attempt",
+          "required": false,
+          "schema": {
+            "default": 1,
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "run_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "description": "Seconds before the wait checks in; omitted uses the configured\nwait timeout.",
+          "name": "timeout",
+          "required": false,
+          "schema": {
+            "description": "Seconds before the wait checks in; omitted uses the configured\nwait timeout.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/RunWaitResult"
+        }
+      }
+    },
+    {
+      "description": "Kill the terminal bound to a run; its exit arrives through the finish observation.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "run.kill",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "attempt",
+          "required": false,
+          "schema": {
+            "default": 1,
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "role",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/RunView"
+        }
+      }
+    },
+    {
+      "description": "Run the reclaim gate for one run: reap when every conjunct holds, park naming the blockers otherwise.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "run.reap",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "attempt",
+          "required": false,
+          "schema": {
+            "default": 1,
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "role",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/RunView"
+        }
+      }
+    },
+    {
+      "description": "Close a reaped run whose report is disposed and no live terminal is bound.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "run.close",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "attempt",
+          "required": false,
+          "schema": {
+            "default": 1,
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "role",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/RunView"
+        }
+      }
+    },
+    {
+      "description": "Resume one parked run whose precondition holds again.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "run.resume",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "attempt",
+          "required": false,
+          "schema": {
+            "default": 1,
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "role",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/RunView"
+        }
+      }
+    },
+    {
+      "description": "Decide a NeedsHuman run: accept, retry, or abort with a stated reason.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "run.decide",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "attempt",
+          "required": false,
+          "schema": {
+            "default": 1,
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "basis",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "`accept`, `retry`, or `abort`.",
+          "name": "decision",
+          "required": true,
+          "schema": {
+            "description": "`accept`, `retry`, or `abort`.",
+            "type": "string"
+          }
+        },
+        {
+          "name": "reason",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "role",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/RunView"
+        }
+      }
+    },
+    {
+      "description": "Record a report disposition for one attempt; recording verifies nothing.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "report_not_disposed"
+          },
+          "message": "report_not_disposed"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "run.report",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "attempt",
+          "required": false,
+          "schema": {
+            "default": 1,
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "basis",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "location",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "reason",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "role",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "description": "`preserved` or `absent-confirmed`.",
+          "name": "status",
+          "required": true,
+          "schema": {
+            "description": "`preserved` or `absent-confirmed`.",
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/RunView"
+        }
+      }
+    },
+    {
+      "description": "Classify every run record (intact, orphaned, unknown, missing, deferred); apply acts per class, dry-run only plans.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "run.recover",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Apply the classification actions; omitted is a dry-run plan.",
+          "name": "apply",
+          "required": false,
+          "schema": {
+            "default": false,
+            "description": "Apply the classification actions; omitted is a dry-run plan.",
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Restrict to one machine's runs.",
+          "name": "machine",
+          "required": false,
+          "schema": {
+            "description": "Restrict to one machine's runs.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "role",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/RecoverResult"
+        }
+      }
+    },
+    {
+      "description": "Read one change's readiness and conflict report for this pass.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "graph.list",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "change",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "description": "The repository checkout holding the change.",
+          "name": "checkout",
+          "required": true,
+          "schema": {
+            "description": "The repository checkout holding the change.",
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Report"
         }
       }
     },

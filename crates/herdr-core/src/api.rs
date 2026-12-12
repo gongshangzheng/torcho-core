@@ -26,6 +26,7 @@ pub const FEATURES: &[&str] = &[
     "restart_environment",
     "put_chunks",
     crate::network::FEATURE,
+    "orchestration",
 ];
 
 pub const FINISHED_LINES: usize = 1000;
@@ -33,6 +34,7 @@ pub const FINISHED_LINES: usize = 1000;
 pub const IDENTITY_VARS: &[&str] = &["TERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "COLORTERM"];
 
 mod doc;
+mod orchestration;
 mod put;
 mod run;
 mod types;
@@ -126,10 +128,10 @@ methods! { Ctx<'_>;
     "terminal.get" => terminal_get, TerminalParams => Public,
         "One terminal's facts, live or finished.",
         errors ["not_found", "machine_unknown", "denied"];
-    "terminal.kill" => terminal_kill, TerminalParams => Public,
+    "terminal.kill" => terminal_kill, TerminalForceParams => Public,
         "End the program: hangup, then terminate, then kill. Returns the observed result.",
         errors ["not_found", "machine_unknown", "unavailable", "denied"];
-    "terminal.rm" => terminal_rm, TerminalParams => RemoveResult,
+    "terminal.rm" => terminal_rm, TerminalForceParams => RemoveResult,
         "Remove a finished terminal.",
         errors ["not_found", "machine_unknown", "live", "unavailable", "denied"];
     "terminal.keep" => terminal_keep, KeepParams => Public,
@@ -212,6 +214,72 @@ methods! { Ctx<'_>;
     "machine.block" => machine_block, MachineBlockParams => NetworkBlockResult,
         "Block or unblock a network device locally on this core.",
         errors ["denied", "invalid_params", "unavailable", "internal"];
+    "workspace.create" => orchestration::workspace_create, WorkspaceCreateParams => WorkspaceCreateResult,
+        "Create a repository workspace (worktree) for a branch; registers the repository on first use.",
+        errors ["invalid_workspace_name", "repo_not_registered", "workspace_exists", "branch_held", "bare_repository", "role_denied", "invalid_params", "internal"];
+    "workspace.list" => orchestration::workspace_list, Empty => WorkspaceListResult,
+        "List registered repositories and workspaces with their generations.",
+        errors [];
+    "workspace.preflight" => orchestration::workspace_preflight, WorkspacePreflightParams => PreflightResult,
+        "Evaluate the six preflight items for a workspace without mutating anything.",
+        errors ["workspace_not_found", "recovery_required", "role_denied", "invalid_params", "internal"];
+    "workspace.merge" => orchestration::workspace_merge, WorkspaceMergeParams => MergeResult,
+        "Merge a workspace branch into the main checkout, serialized per repository; conflicts refuse and leave the checkout unchanged.",
+        errors ["workspace_not_found", "merge_target_mismatch", "merge_conflict", "role_denied", "invalid_params", "internal"];
+    "workspace.remove" => orchestration::workspace_remove, WorkspaceRemoveParams => WorkspaceView,
+        "Remove a workspace after a passing preflight in the same call; there is no force path around the lease or the barrier.",
+        errors ["workspace_not_found", "recovery_required", "role_denied", "invalid_params", "internal"];
+    "lease.acquire" => orchestration::lease_acquire, LeaseAcquireParams => LeaseView,
+        "Acquire a lease bound to a live terminal. The token is never returned; only its digest is stored.",
+        errors ["workspace_busy", "terminal_not_live", "invalid_capability_digest", "capability_digest_taken", "recovery_required", "role_denied", "invalid_params", "internal"];
+    "lease.list" => orchestration::lease_list, LeaseListParams => LeaseListResult,
+        "List leases with their current classification (active, stale, blocked).",
+        errors ["invalid_params", "internal"];
+    "lease.heartbeat" => orchestration::lease_heartbeat, LeaseHeartbeatParams => LeaseView,
+        "Extend a lease by presenting its generation and capability token.",
+        errors ["lease_not_found", "capability_mismatch", "invalid_capability_digest", "recovery_required", "invalid_params", "internal"];
+    "lease.release" => orchestration::lease_release, LeaseReleaseParams => LeaseReleaseResult,
+        "Release a lease through the audited deletion: proven-exit, owner, or discretionary with a reason.",
+        errors ["lease_not_found", "capability_mismatch", "discretion_release", "not_released", "recovery_required", "role_denied", "invalid_params", "internal"];
+    "lease.clear_barrier" => orchestration::lease_clear_barrier, LeaseClearBarrierParams => ClearBarrierResult,
+        "Clear the recovery barrier after inspecting the audit log; the reason is recorded.",
+        errors ["role_denied", "invalid_params", "internal"];
+    "run.delegate" => orchestration::run_delegate, DelegateParams => DelegateResult,
+        "Delegate one leaf: graph readiness, admission, workspace, terminal start with the lease token in its environment, lease acquisition, then Admitted to Provisioned to Executing.",
+        errors ["role_denied", "invalid_params", "unavailable", "internal"];
+    "run.list" => orchestration::run_list, RunListParams => RunListResult,
+        "List run records, optionally filtered by state or run id.",
+        errors ["invalid_params", "internal"];
+    "run.get" => orchestration::run_get, RunGetParams => RunView,
+        "Read one run record by id and attempt.",
+        errors ["not_found", "invalid_params", "internal"];
+    "run.wait" => orchestration::run_wait, RunWaitParams => RunWaitResult,
+        "Wait until a run reaches a terminal or parked state; a timeout is a check-in, not an error.",
+        errors ["not_found", "invalid_params", "internal"];
+    "run.kill" => orchestration::run_kill, RunIdParams => RunView,
+        "Kill the terminal bound to a run; its exit arrives through the finish observation.",
+        errors ["not_found", "role_denied", "invalid_params", "unavailable", "internal"];
+    "run.reap" => orchestration::run_reap, RunIdParams => RunView,
+        "Run the reclaim gate for one run: reap when every conjunct holds, park naming the blockers otherwise.",
+        errors ["not_found", "role_denied", "invalid_params", "unavailable", "internal"];
+    "run.close" => orchestration::run_close, RunIdParams => RunView,
+        "Close a reaped run whose report is disposed and no live terminal is bound.",
+        errors ["not_found", "role_denied", "invalid_params", "internal"];
+    "run.resume" => orchestration::run_resume, RunIdParams => RunView,
+        "Resume one parked run whose precondition holds again.",
+        errors ["not_found", "role_denied", "invalid_params", "internal"];
+    "run.decide" => orchestration::run_decide, RunDecideParams => RunView,
+        "Decide a NeedsHuman run: accept, retry, or abort with a stated reason.",
+        errors ["not_found", "role_denied", "invalid_params", "internal"];
+    "run.report" => orchestration::run_report, RunReportParams => RunView,
+        "Record a report disposition for one attempt; recording verifies nothing.",
+        errors ["not_found", "report_not_disposed", "role_denied", "invalid_params", "internal"];
+    "run.recover" => orchestration::run_recover, RunRecoverParams => RecoverResult,
+        "Classify every run record (intact, orphaned, unknown, missing, deferred); apply acts per class, dry-run only plans.",
+        errors ["role_denied", "invalid_params", "internal"];
+    "graph.list" => orchestration::graph_list, GraphListParams => crate::orchestration::graph::Report,
+        "Read one change's readiness and conflict report for this pass.",
+        errors ["invalid_params", "unavailable", "internal"];
     "rpc.discover" => rpc_discover, Empty => serde_json::Value,
         "The whole API as an OpenRPC document: every method with its params, result and errors in JSON Schema.",
         errors [];
@@ -285,6 +353,28 @@ async fn server_status(core: Ctx<'_>, _: Empty) -> Result<StatusResult, RpcError
         installed_by: crate::client::installed_by().map(String::from),
         keeps_running_after_logout,
         logout_linger_user,
+        orch_active_runs: Some(st.orchestration.runs.runs.values().filter(|r| !r.state.is_terminal()).count()),
+        orch_parked_runs: Some(
+            st.orchestration
+                .runs
+                .runs
+                .values()
+                .filter(|r| {
+                    matches!(
+                        r.state,
+                        crate::orchestration::run::State::Blocked | crate::orchestration::run::State::NeedsHuman
+                    )
+                })
+                .count(),
+        ),
+        orch_held_leases: Some(
+            st.orchestration
+                .leases
+                .leases
+                .values()
+                .filter(|l| l.verification != crate::orchestration::types::Verification::Stale)
+                .count(),
+        ),
     })
 }
 
@@ -366,7 +456,7 @@ async fn terminal_get(core: Ctx<'_>, p: TerminalParams) -> Result<Public, RpcErr
     result
 }
 
-async fn terminal_kill(core: Ctx<'_>, p: TerminalParams) -> Result<Public, RpcError> {
+async fn terminal_kill(core: Ctx<'_>, p: TerminalForceParams) -> Result<Public, RpcError> {
     let id = resolve(core, &p.terminal)?;
     if core.lock().reg.terminals.get(&id).is_some_and(|t| t.is_live()) {
         core.lock().killing.insert(id);
@@ -378,7 +468,7 @@ async fn terminal_kill(core: Ctx<'_>, p: TerminalParams) -> Result<Public, RpcEr
     result
 }
 
-async fn terminal_rm(core: Ctx<'_>, p: TerminalParams) -> Result<RemoveResult, RpcError> {
+async fn terminal_rm(core: Ctx<'_>, p: TerminalForceParams) -> Result<RemoveResult, RpcError> {
     let id = resolve(core, &p.terminal)?;
     {
         let mut st = core.lock();
@@ -964,4 +1054,30 @@ async fn machine_rm(core: Ctx<'_>, p: MachineRmParams) -> Result<RemoveResult, R
 
 async fn rpc_discover(_: Ctx<'_>, _: Empty) -> Result<serde_json::Value, RpcError> {
     Ok(openrpc())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// I13: the released Terminal schema keeps exactly its released fields.
+    /// The compat test permits additive optional fields elsewhere, so this
+    /// pins the Terminal component itself against the released schema.
+    #[test]
+    fn terminal_schema_unchanged() {
+        fn keys(schema: &serde_json::Value) -> Vec<String> {
+            let mut names: Vec<String> =
+                schema["properties"].as_object().expect("terminal schema has properties").keys().cloned().collect();
+            names.sort();
+            names
+        }
+        let current = openrpc();
+        let current = current["components"]["schemas"]["Terminal"].clone();
+        let released_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schema/released.openrpc.json");
+        let released: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&released_path).expect("released schema reads"))
+                .expect("released schema parses");
+        let released = released["components"]["schemas"]["Terminal"].clone();
+        assert_eq!(keys(&current), keys(&released), "the Terminal schema gains or loses no field");
+    }
 }

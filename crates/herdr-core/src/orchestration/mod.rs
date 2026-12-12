@@ -32,6 +32,8 @@ pub struct Tables {
     pub workspaces: workspace::Table,
     pub leases: leases::Table,
     pub runs: run::Table,
+    /// Per-repository merge serialization, shared by every merge call.
+    pub merge_locks: std::sync::Arc<workspace::MergeLocks>,
     /// The startup reconcile runs once per boot. The guard lives here, beside the
     /// records it covers and under the state lock, so no second mutex exists next
     /// to `Core::state`.
@@ -53,6 +55,7 @@ impl Default for Tables {
             workspaces: Default::default(),
             leases: Default::default(),
             runs: Default::default(),
+            merge_locks: std::sync::Arc::new(workspace::MergeLocks::new()),
             reconciled: false,
             files: None,
         }
@@ -72,6 +75,7 @@ impl Tables {
             workspaces: workspace::Table::load(&dir.join(workspace::FILE))?,
             leases: leases::Table::load(&dir.join(leases::FILE)),
             runs: run::Table::load(&dir.join(run::FILE)),
+            merge_locks: std::sync::Arc::new(workspace::MergeLocks::new()),
             reconciled: false,
             files: Some(files),
         })
