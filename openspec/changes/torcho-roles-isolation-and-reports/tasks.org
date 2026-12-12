@@ -11,7 +11,6 @@ Role contracts stated at admission with typed refusals and a stated trust bounda
 ** TODO Role table, caller resolution, and typed refusals
 :PROPERTIES:
 :ID: c4a1e001-0001-4000-8000-000000000001
-:DEPENDS_ON: fd944cf3-115a-4a25-b19e-aa976ce7c059
 :FILES: crates/herdr-core/src/orchestration/roles.rs
 :END:
 The four roles (coordinator, planner, reviewer, worker) as one decision table over operations: admit, workspace create/preflight/merge/remove, lease acquire and release (own and foreign), barrier clear, decide, resume, reap, close, report the own attempt, recover. Refusals are kind ~role_denied~ naming caller role, operation, and holding role as separate fields, asserted by field in tests. Role resolution: caller terminal → bound run → recorded role; an unbound terminal holds worker at most and may not merge, remove, release a foreign lease, or decide; a terminal whose run is terminal-state holds worker at most for operations on other runs. The role is established only by the delegate request and is immutable afterwards; the tasks.org ~:ROLE:~ hint never grants anything, and child 3's ~Admission.role~ suggestion is recorded only as stated. State the trust boundary in the module: role authority decides orchestration operations only, the lease token stays the only write capability, and a process inside a run terminal calls under its run's role.
