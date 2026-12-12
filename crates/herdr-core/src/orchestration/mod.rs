@@ -13,6 +13,8 @@ pub mod graph;
 pub mod leases;
 pub mod occupancy;
 pub mod persistence;
+pub mod report;
+pub mod roles;
 pub mod run;
 pub mod types;
 pub mod workspace;
