@@ -17,6 +17,15 @@ repair direction in item 40 (decision e1336):
    ~delegate → settle → verify → reap → terminate~ is unreachable outside
    unit tests.
 
+A coordination pass over this change's plan (post-1419c45 review) found the
+plan's own logic gaps — the caller fallback that could still be read as an
+authority source, a token lifetime that conflicted with the report timing of
+the shipped chain, the coordinator credential's inheritance by spawned
+children, an acceptance-evidence ordering that could vouch for the wrong
+commit, conflicting once/retry rules, and a lost-wakeup stall — and this
+revision states each of them as decided, testable behaviour in design.org and
+the deltas.
+
 * What Changes
 
 ** Caller identity (P0-2), per the approved decision
@@ -29,18 +38,22 @@ comes from local configuration, not from any wire field.
   admission (record data, not caller identity) and stays.
 - A mutating caller presents the per-run capability token (the lease token the
   daemon already minted into ~HC_ORCH_LEASE_TOKEN~ in the run terminal's spawn
-  environment). A token whose digest matches the live lease bound to a
-  non-terminal run identifies the caller as that run's recorded role, and
-  authorizes exactly the two worker-level operations: releasing that run's own
-  lease and reporting that run's own attempt. A missing, stale, or
-  wrong-token caller resolves to the caller-terminal identity at most, and an
-  unbound caller is a worker at most.
+  environment). A token whose digest matches the lease record of a non-terminal
+  run identifies the caller as that run's recorded role, and authorizes exactly
+  the two worker-level operations: releasing that run's own lease and reporting
+  that run's own attempt. Whatever the recorded role — including coordinator —
+  a run token grants nothing beyond those two operations. The ~caller~ terminal
+  address locates and attributes a request and never authorizes one: without a
+  matching token the caller holds the worker ceiling, and an address pointing
+  at a coordinator-role run buys no coordinator authority.
 - The daemon reads a coordinator capability from its local configuration at
   boot: the environment variable ~HC_ORCH_COORDINATOR_TOKEN~ of the daemon
-  process, the same delivery channel as the lease token. A client presents its
-  own ~HC_ORCH_COORDINATOR_TOKEN~ value in an additive ~coordinator_token~
-  params field; a digest match grants the coordinator role. No token, no
-  coordinator authority — the self-reported string is gone.
+  process, the same delivery channel as the lease token. The daemon drops the
+  variable from its own environment at boot, before any child spawns, so
+  worker terminals and acceptance execs inherit no coordinator credential. A
+  client presents its own ~HC_ORCH_COORDINATOR_TOKEN~ value in an additive
+  ~coordinator_token~ params field; a digest match grants the coordinator
+  role. No token, no coordinator authority — the self-reported string is gone.
 - The discretionary-release audit record gains ~discretionary~ and ~reason~
   fields, so the audit keeps the promise the shipped write-leases spec already
   makes ("the audit names it discretionary with the reason"); today the audit
@@ -53,22 +66,27 @@ Acceptance commands are passed to ~run.delegate~ through a new ~accept~ field
 An empty set never passes. After the daemon observes the run's exit fact and
 the record settles, the daemon itself executes the declared commands in the
 run's workspace outside the state lock, with a timeout, records the outcomes
-and the workspace branch head as this attempt's evidence through the shipped
-~record_evidence~, and applies the shipped ~Event::Verify~ edge. The daemon
-re-triggers nothing that already recorded evidence; after a restart, a
-~Settled~ record whose evidence was never recorded is verified once, and
-acceptance is never rerun for a run whose exit was already adopted.
+and the workspace branch head — captured before the commands run, re-checked
+before the write — as this attempt's evidence through the shipped
+~record_evidence~, and applies the shipped ~Event::Verify~ edge. A failed
+acceptance is recorded once and stays parked for a person; ~decide retry~
+clears the recorded failure and re-queues exactly one further pass. After a
+restart, a ~Settled~ record whose evidence was never recorded is verified
+once in the new boot, and acceptance is never rerun for a record whose
+evidence already stands. The trigger is the existing ~Core.changed~
+notification with the shipped enable-before-check ordering plus a startup
+scan; a lost wakeup delays verification until the next notification, never
+forever.
 
-* Design and Deltas
-
-design.org states the identity resolution order, the token lifecycle, the
-verify executor's lock and retry behaviour, and how repeats, stale results,
-and mid-execution parks land in the existing state machine. Deltas:
+** Deltas
 
 - ~orchestration/roles-and-reports~ — the trust-boundary requirement is
-  rewritten: authority is a presented capability, never a stated role.
+  rewritten: authority is a presented capability; the caller address locates
+  and never authorizes; the coordinator token is never inherited by a child.
 - ~orchestration/run-lifecycle~ — the record field list gains ~acceptance~;
-  a new requirement states the daemon-side verify executor.
+  new requirements state the daemon-side verify executor (head capture,
+  retry semantics) and its trigger (startup scan, notification order,
+  contention).
 - ~orchestration/host-bridge~ — the caller-gate requirement and the delegate
   step list are aligned with the identity and accept decisions.
 
@@ -82,20 +100,10 @@ and mid-execution parks land in the existing state machine. Deltas:
 3. Implementation stays with the original antigravity worker (resuming around
    2026-12-12 15:48 +08:00). This change carries plan and specification
    revisions only.
-
-* Open Points for the Coordinator
-
-1. The coordinator token's concrete channel is named here as
-   ~HC_ORCH_COORDINATOR_TOKEN~ (daemon boot environment, digest held in
-   memory, presented by clients through an additive params field). The
-   decision fixed the mechanism — local configuration authorizes the
-   coordinator — but not the variable's name or the params field; confirm both
-   or rename before implementation.
-2. ~coordinator_token~ travels as an additive optional params field on
-   mutating orchestration methods. The orchestration surface is unreleased
-   (schema/released.openrpc.json at v0.1.23 contains none of these methods),
-   so no compatibility test is affected; this note records that fact rather
-   than asking a new question.
+4. The coordinator credential's spelling is confirmed as
+   ~HC_ORCH_COORDINATOR_TOKEN~ (environment) and ~coordinator_token~
+   (params field), and its non-inheritance by child processes is part of
+   this change's contract, tested like any other behaviour here.
 
 * Out of Scope
 

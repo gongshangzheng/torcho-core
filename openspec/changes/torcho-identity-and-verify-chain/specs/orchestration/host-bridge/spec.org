@@ -4,10 +4,12 @@
 
 ** Requirement: Caller role gates every mutating method
 Each mutating method SHALL resolve the caller's identity as the
-roles-and-reports capability states, and SHALL refuse with the typed
+roles-and-reports capability states — coordinator token, run token, then
+the caller-address worker ceiling — and SHALL refuse with the typed
 ~role_denied~ naming caller role, operation, and holding role before any
 write. No mutating method SHALL read a ~role~ request field; the wire field
-is absent from their parameter types.
+is absent from their parameter types. A wrong ~coordinator_token~ resolves
+as absent and cannot upgrade the request.
 
 *** Scenario: Worker merge refused at the wire
 - *WHEN* a caller presenting no token requests ~workspace.merge~
@@ -17,13 +19,18 @@ is absent from their parameter types.
 - *WHEN* a caller presents the coordinator token and requests ~workspace.merge~
 - *THEN* the call is evaluated as the coordinator role
 
+*** Scenario: A stated coordinator address is refused without its token
+- *WHEN* a caller with no token sets ~caller~ to a coordinator-role run's terminal and requests ~run.decide~
+- *THEN* the call is refused naming the worker role, the operation, and the coordinator role, and the record is unchanged
+
 ** Requirement: Delegate runs the shipped steps in order
 ~run.delegate~ SHALL run the shipped steps in order: graph readiness,
 admission plan, admitted record, workspace creation, capability mint,
-terminal start with the token in its spawn environment, lease acquisition
-through ~Store::apply~, then Admitted to Provisioned to Executing. Panel
-default SHALL be none; survival default for a worker SHALL be
-~ephemeral_parent~.
+terminal start with the lease token in its spawn environment and no
+coordinator credential in the environment of any spawned process, lease
+acquisition through ~Store::apply~, then Admitted to Provisioned to
+Executing. Panel default SHALL be none; survival default for a worker SHALL
+be ~ephemeral_parent~.
 
 *** Scenario: Dispatch creates a provisioned, executing run
 - *WHEN* a coordinator delegates a startable leaf for a worker

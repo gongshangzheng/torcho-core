@@ -26,43 +26,78 @@ parked.
 
 ** Requirement: The daemon verifies a settled run by executing its declared acceptance commands
 When a run's exit fact is observed and the record is ~Settled~, the daemon
-SHALL execute the record's declared acceptance commands, in declaration
-order, in the run's workspace, outside the state lock, each through the
-daemon's one-shot exec with a timeout. The pass rule and the recording rules
-are as stated in the scenarios; the state lock SHALL be held against none of
-the command execution.
+SHALL execute the record's declared acceptance commands in the run's
+workspace, outside the state lock. The workspace branch head SHALL be
+captured before the first command and re-read before the record write; the
+evidence SHALL name the captured head.
 
 *** Scenario: A settled run with passing acceptance is verified
-- *WHEN* the run settles with a proven exit and its declared acceptance commands all exit zero
-- *THEN* the evidence names the workspace branch head, the record advances to ~Verified~, and no person intervened
+- *WHEN* the run settles with a proven exit and its declared acceptance commands all exit zero and the head is unchanged from capture to write
+- *THEN* the evidence names the workspace branch head captured before the commands ran, the record advances to ~Verified~, and no person intervened
 
 *** Scenario: A failing command is recorded and the run stays settled
-- *WHEN* a declared acceptance command exits non-zero
-- *THEN* the evidence records the failure naming that command, the record stays in ~Settled~, and the next reclaim evaluation names ~evidence_not_recorded~
+- *WHEN* a declared acceptance command exits non-zero or cannot be started
+- *THEN* the evidence records the failure naming that command with its recorded time, the record stays in ~Settled~, and the next reclaim evaluation names ~evidence_not_recorded~; no acceptance runs again for that record until a ~decide retry~ decision clears the recorded failure
+
+*** Scenario: A decide retry clears the recorded failure and re-queues once
+- *WHEN* a person records ~decide retry~ with a non-empty reason on a record parked for ~evidence_not_recorded~
+- *THEN* the record returns to ~Settled~ on the same attempt, its evidence fields are cleared, and the executor's selector finds it again and runs the commands once against the head that then stands; no other wake re-runs a record whose evidence is recorded
 
 *** Scenario: An empty acceptance set is recorded, never skipped
 - *WHEN* a run settles whose delegate request declared no acceptance commands
 - *THEN* no evidence is recorded, the record stays in ~Settled~, and the reclaim blocker names the missing evidence; the set passes only when at least one command ran and every command exited zero
 
 *** Scenario: The commands run outside the state lock
-- *WHEN* an acceptance command executes
+- *WHEN* an acceptance command executes or the workspace head is read
 - *THEN* terminal operations proceed while it runs, and only the evidence write and the verify edge take the state lock
 
 *** Scenario: A command that cannot run or times out is a failure
 - *WHEN* a declared acceptance command cannot be started or exceeds its timeout
 - *THEN* the acceptance run is recorded as a failure naming that command, and the run is not verified
 
+*** Scenario: A moved head between capture and write refuses verification
+- *WHEN* the workspace branch head re-read before the write differs from the head captured before the commands ran
+- *THEN* nothing of the pass is persisted — no evidence, no recorded time — the stale evidence verifies nothing, and the commands run again against the head that then stands on a later pass
+
+** Requirement: The verify trigger scans at startup and consumes notifications without polling
+The daemon SHALL run one task that selects ~Settled~ records with
+unrecorded evidence, executes their acceptance, and waits on ~Core.changed~
+with the notification registered and enabled before the table is re-checked.
+At startup the task SHALL scan the existing table before its first wait.
+The task SHALL hold one pass in flight at a time and SHALL add no timer or
+polling loop.
+
+*** Scenario: A settled record existing at startup is verified
+- *WHEN* the daemon starts with a run already ~Settled~ and unrecorded, and no notification fires
+- *THEN* the startup scan selects it and the acceptance commands run
+
+*** Scenario: A finish between scan and wait is not lost
+- *WHEN* a run settles while the task is between its table scan and its wait
+- *THEN* the enabled notification receives the finish, and the task selects the record on its next wake
+
+*** Scenario: Draining continues until no executable record remains
+- *WHEN* one wake selects several settled records and the earlier passes complete
+- *THEN* the task keeps executing them to exhaustion before waiting, and every selected record is handled exactly once per selectable state
+
+*** Scenario: Slot exhaustion defers without recording
+- *WHEN* the acceptance pass cannot take an exec slot and the exec answers ~unavailable~
+- *THEN* nothing is recorded for that record, it stays ~Settled~ with unrecorded evidence, the executor logs the deferral, and the pass retries through the task's bounded wait or the next notification, never as a hot loop
+
+*** Scenario: A pass that completes wakes no repeat
+- *WHEN* the executor writes a pass's outcome and saves
+- *THEN* the record it wrote is no longer selectable — recorded, or advanced past ~Settled~ — and the task's own saves trigger no further execution for it
+
 ** Requirement: Verification evidence is produced once per attempt and never reused across attempts or restarts
-The daemon SHALL produce a run's evidence at most once per attempt. Evidence
-SHALL belong to the attempt that produced it, and the verify edge SHALL
-refuse when the evidence's commit no longer equals the workspace branch head.
-Recovery and a daemon restart SHALL neither rerun acceptance for a run whose
-evidence is recorded nor treat a previous attempt's evidence as satisfying a
-later attempt.
+The daemon SHALL produce a run's evidence at most once per attempt, reached
+only through the state machine: a recorded failure SHALL stand until a
+~decide retry~ clears it, and no path SHALL rerun acceptance on its own.
+Evidence SHALL belong to the attempt that produced it, and the verify edge
+SHALL refuse when the evidence's commit no longer equals the workspace
+branch head. A pass's outcome and its verify edge SHALL persist together.
 
 *** Scenario: A recorded attempt is not run twice
 - *WHEN* the executor wakes and finds a ~Settled~ record whose evidence is recorded
-- *THEN* it skips the record, and the acceptance commands do not run again
+- *THEN* it skips the record, and the acceptance commands do not run again until a decision clears the evidence
 
 *** Scenario: A moved head refuses the verify edge
 - *WHEN* the evidence's commit no longer equals the workspace branch head when the verify edge is applied
@@ -71,6 +106,10 @@ later attempt.
 *** Scenario: A restart neither reruns nor reuses
 - *WHEN* the daemon restarts with a ~Settled~ record whose evidence is recorded
 - *THEN* the evidence stands, the commands do not rerun, and the record is left byte-identical
+
+*** Scenario: A crash between evidence and verify edge is impossible on disk
+- *WHEN* the daemon stops at any point after a pass began
+- *THEN* the record on disk is either ~Settled~ with no recorded evidence — the pass is lost and re-selected after restart — or already advanced past verification; no persisted record shows evidence recorded while still ~Settled~ and unverified from an unfinished pass
 
 *** Scenario: A parked run is never verified by a raced write
 - *WHEN* the executor's write step finds the record no longer in ~Settled~
