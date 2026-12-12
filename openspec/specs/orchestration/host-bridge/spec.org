@@ -1,0 +1,210 @@
+#+TITLE: orchestration/host-bridge Specification
+
+* Purpose
+
+This capability makes the orchestration layer reachable without changing the
+released terminal surface: the additive RPC inventory and its types, wire
+compatibility against the released schema, the second binary ~torcho~ and
+its flat verb surface, the delegate path end to end, the ~hc kill~ and
+~hc rm~ run-boundary guard, orchestration documents on the existing channel,
+layer-wide recovery as a command, and the manual updates that track
+agent-facing behaviour. It is implemented by child change
+~torcho-rpc-cli-and-host-bridge~ on top of the workspace, lease, run,
+admission, and role records children 1 to 4 archived.
+
+* Requirements
+
+** Requirement: The method table is the single source
+Each orchestration method SHALL be registered exactly once in the daemon's
+single method table, with its parameter and result types in ~api/types.rs~.
+No method name, parameter name, or result field of a released method SHALL
+change. The published schema SHALL be regenerated from the table, never
+edited by hand.
+
+*** Scenario: Every method appears exactly once
+- *WHEN* ~rpc.discover~ is read after the change
+- *THEN* each inventory method appears exactly once with its parameters, result, and errors
+
+*** Scenario: The inventory only grows
+- *WHEN* the compatibility test runs against ~schema/released.openrpc.json~
+- *THEN* every released request is still accepted and every released result field is still produced
+
+** Requirement: The additive method inventory
+The daemon SHALL expose ~workspace.create~, ~workspace.list~,
+~workspace.preflight~, ~workspace.merge~, ~workspace.remove~,
+~lease.acquire~, ~lease.list~, ~lease.heartbeat~, ~lease.release~,
+~lease.clear_barrier~, ~run.delegate~, ~run.list~, ~run.get~, ~run.wait~,
+~run.kill~, ~run.reap~, ~run.close~, ~run.resume~, ~run.decide~,
+~run.report~, ~run.recover~, and ~graph.list~, each calling the shipped
+function named for it in the design's method table.
+
+*** Scenario: Acquire is reached through dispatch
+- *WHEN* a run is delegated
+- *THEN* the daemon acquires the write lease itself and no command exposes acquisition
+
+*** Scenario: The token never travels over RPC
+- *WHEN* ~lease.acquire~ is called or listed
+- *THEN* no result carries a lease token, only the lease record with its digest
+
+** Requirement: Additive changes to released methods
+~server.status~ SHALL keep every existing field and MAY gain optional
+orchestration counters. ~hello~ SHALL keep its generation and every existing
+feature string and MAY gain one feature string. ~terminal.kill~ and
+~terminal.rm~ SHALL gain one optional ~force~ field defaulting to false.
+
+*** Scenario: An older client still works
+- *WHEN* a client predating the orchestration layer connects and lists terminals
+- *THEN* every call behaves as it did against the released daemon
+
+** Requirement: The torcho binary shares the hc client
+The system SHALL ship a second binary ~torcho~ in the same crate, sharing
+the RPC client, so that each command is one API call. ~hc~ SHALL gain no
+command; the shared clap tree SHALL live in ~cli/orch.rs~ and only the
+~torcho~ binary SHALL mount it.
+
+*** Scenario: One command is one call
+- *WHEN* ~torcho get <run>~ runs
+- *THEN* it makes exactly one ~run.get~ call and prints the result
+
+*** Scenario: Run is not a verb
+- *WHEN* a user runs ~torcho run~
+- *THEN* the CLI reports that no such subcommand exists and lists the flat verbs
+
+** Requirement: The flat and grouped verb surface
+~torcho~ SHALL provide ~delegate~, ~ls~, ~get~, ~wait~, ~kill~, ~reap~,
+~close~, ~resume~, ~decide~, ~report~, and ~recover~, the groups
+~workspace create|ls|preflight|merge|remove~ and
+~lease list|heartbeat|release|clear-barrier~, plus ~graph~, ~doctor~, and
+~id~. ~lease acquire~ SHALL NOT be a command. ~delegate~ SHALL be the only
+way to create a run.
+
+*** Scenario: Lease group has no acquire
+- *WHEN* a user runs ~torcho lease acquire~
+- *THEN* the CLI reports that the subcommand does not exist and lists the lease commands that do
+
+** Requirement: Delegate runs the shipped steps in order
+~run.delegate~ SHALL run the shipped steps in order: graph readiness,
+admission plan, admitted record, workspace creation, capability mint,
+terminal start with the token in its spawn environment, lease acquisition
+through ~Store::apply~, then Admitted to Provisioned to Executing. Panel
+default SHALL be none; survival default for a worker SHALL be
+~ephemeral_parent~.
+
+*** Scenario: Dispatch creates a provisioned, executing run
+- *WHEN* a coordinator delegates a startable leaf for a worker
+- *THEN* the run holds a distinct terminal in its own workspace, a write lease bound to that terminal, and state Executing
+
+*** Scenario: A failed step parks naming the step
+- *WHEN* workspace creation, terminal start, lease acquisition, or the observed program start fails during delegation
+- *THEN* the run is parked Blocked naming that step and the missing precondition, and no later step runs
+
+** Requirement: Caller role gates every mutating method
+Each mutating method SHALL resolve the caller's role as child 4 defines —
+a run-bound terminal resolves to its run's recorded role, an unbound
+terminal holds worker at most, an external caller states its role — and
+SHALL refuse with the typed ~role_denied~ naming caller role, operation,
+and holding role before any write.
+
+*** Scenario: Worker merge refused at the wire
+- *WHEN* a worker requests ~workspace.merge~
+- *THEN* the call is refused naming the worker role, the operation, and that a coordinator holds it
+
+** Requirement: The kill and rm guard reads state and writes none
+~hc kill~ and ~hc rm~ SHALL refuse a terminal bound to an active run without
+~--force~, naming the run id and the ~torcho~ command to use. With
+~--force~ the terminal is killed or removed and the bound run parks through
+the orchestration module's own finish observation; the kill and rm handlers
+SHALL write no orchestration record.
+
+*** Scenario: Kill refused while a run is active
+- *WHEN* ~hc kill~ is called on a terminal bound to an active run without ~--force~
+- *THEN* the call is refused naming the run and the terminal keeps running
+
+*** Scenario: Forced kill parks the run
+- *WHEN* ~hc kill --force~ is called on that terminal
+- *THEN* the terminal ends and the run is parked with the unknown exit fact named
+
+*** Scenario: Plain terminals keep the released behaviour
+- *WHEN* ~hc kill~ or ~hc rm~ targets a terminal no run is bound to
+- *THEN* the behaviour is identical to the released behaviour
+
+** Requirement: Run wait is event-driven
+~run.wait~ SHALL return on the run's transition to a terminal or parked
+state through the same change-notification mechanism ~terminal.wait~ uses,
+re-checking persisted state on each wake. Polling SHALL NOT be its primary
+trigger.
+
+*** Scenario: Wait returns on the transition
+- *WHEN* a caller waits on a run and the run settles
+- *THEN* the wait returns the settled record without a poll interval elapsing
+
+** Requirement: Recovery is plan by default and apply on request
+~run.recover~ SHALL classify every record as ~intact~, ~orphaned~,
+~unknown~, ~missing~, or ~deferred~. Without ~apply~ it SHALL change no
+record and return the classification and planned actions. With ~apply~ it
+SHALL act per the master table, fabricate no exit fact, release no
+~unknown~ lease, treat no recovery as acceptance, and delete no worktree,
+branch, or audit entry. A second apply SHALL be a no-op.
+
+*** Scenario: Dry run changes nothing
+- *WHEN* ~run.recover~ is called without ~apply~
+- *THEN* it returns the plan and writes no record
+
+*** Scenario: Second apply is a no-op
+- *WHEN* recover is applied twice in a row
+- *THEN* the second report changes nothing
+
+** Requirement: Documents publish state, on change only
+The layer SHALL publish ~torcho.board~, ~torcho.run.<short>~,
+~torcho.lease~, and ~torcho.graph~ through the existing document channel.
+The board SHALL carry active and parked runs only, never history. Documents
+SHALL be rewritten only on a phase, parking, or classification change,
+never on terminal output, and SHALL obey the existing document name rules
+and the channel's size cap.
+
+*** Scenario: Output does not rewrite documents
+- *WHEN* a run's terminal prints output with no state change
+- *THEN* no orchestration document version advances
+
+*** Scenario: A subscriber hears the board
+- *WHEN* a client subscribes with the document filter ~torcho.*~
+- *THEN* it receives document events and no new terminal event shape
+
+** Requirement: A foreign document write is corrected
+On a version conflict the layer SHALL re-read the document, rewrite its own
+value at the new version, and continue. A foreign overwrite SHALL NOT leave
+orchestration state permanently wrong or make publication fail permanently.
+
+*** Scenario: Foreign overwrite corrected
+- *WHEN* another caller overwrites ~torcho.board~ and a run later changes phase
+- *THEN* the board is rewritten from orchestration state at the current version
+
+** Requirement: doctor and id report observed facts
+~torcho doctor~ SHALL report holder liveness, barrier presence, leftover
+git lock files, and stale or blocked leases from observed records, naming
+the missing evidence for a blocked lease, and SHALL write only when
+clearing the barrier with a non-empty reason through ~lease.clear_barrier~.
+~torcho id --json~ SHALL print host and environment identity as JSON and
+exit zero.
+
+*** Scenario: Doctor names the missing fact
+- *WHEN* a stale lease exists whose bound terminal has no proven exit
+- *THEN* doctor lists it as blocked and names the missing exit evidence
+
+** Requirement: The manual tracks agent-facing behaviour
+~SKILL.md~ and ~docs/commands.md~ SHALL document delegation, the document
+channel, recovery, and the kill guard in the same commit that changes the
+behaviour. The kill and rm entries SHALL name the refusal and ~--force~.
+
+*** Scenario: Manual review against the surface
+- *WHEN* the manual is read against the registered methods and verbs
+- *THEN* every agent-facing behaviour the change adds is documented and no documented command does not exist
+
+** Requirement: No layout concern enters the runtime
+No method, document, or command SHALL store a layout, tab, pane, or return
+path. Orchestration state that a client renders SHALL travel as documents
+the client chooses to subscribe to.
+
+*** Scenario: Position stays the client's business
+- *WHEN* a reviewer asks where a panel's position is stored
+- *THEN* the answer is that the runtime stores only documents

@@ -1,0 +1,283 @@
+#+TITLE: orchestration/roles-and-reports Specification
+
+* Purpose
+
+This capability makes the roles-and-reports half of
+~openspec/changes/main/design.org~ enforceable: role-scoped execution
+permissions with typed refusals, per-run terminal isolation, panel policy as
+run-side fact, report capture from the worker's trailing output, acceptance
+commands as the second success fact, and the report disposition the reclaim
+gate consumes. It is implemented by child change
+~torcho-roles-isolation-and-reports~ on top of the run records child
+~torcho-run-lifecycle-state-machine~ archived and the workspace and lease
+records child ~torcho-workspace-and-leases~ archived.
+
+* Requirements
+
+** Requirement: Role is data stated at admission, never taken from the task hint
+The system SHALL record a run's role at admission from the explicit role
+argument, drawn from the fixed set coordinator, planner, reviewer, and worker,
+and SHALL leave the record's ~role~ immutable afterwards. The OpenSpec leaf
+hint ~:ROLE:~ SHALL NOT be used as authority: admission passes the hint to the
+daemon as the stated role only through an explicit delegation decision, and a
+hint that disagrees with the stated role changes nothing.
+
+*** Scenario: Task hint does not grant a role
+- *WHEN* a leaf declares ~:ROLE: coordinator~ and the admission call states worker
+- *THEN* the run is a worker and coordinator permissions are not available to it
+
+*** Scenario: A stated role is recorded and immutable
+- *WHEN* a run is admitted stating reviewer and any later request carries a different role
+- *THEN* the record still carries reviewer and the later request is evaluated as reviewer
+
+** Requirement: Missing role defaults to worker
+A run admitted without an explicit role SHALL be a worker.
+
+*** Scenario: Missing role defaults to worker
+- *WHEN* an admission request names no role
+- *THEN* the persisted run carries the worker role
+
+** Requirement: The worker role may finish and report, and nothing else
+A worker SHALL be able to ask only for the operations on its own run's chain
+and report surface: release its own lease when its exit fact is observed, and
+record a report disposition for its own attempt. Workers SHALL NOT merge or
+remove a workspace, release a lease they do not own, clear the recovery
+barrier, admit other runs, or decide a parked run.
+
+*** Scenario: Worker cannot merge
+- *WHEN* a worker run calls ~workspace.merge~
+- *THEN* the daemon refuses, naming the worker role, the merge operation, and the coordinator role that holds it
+
+*** Scenario: Worker cannot remove
+- *WHEN* a worker run calls ~workspace.remove~
+- *THEN* the daemon refuses with the same three-part refusal naming the coordinator role
+
+*** Scenario: Worker cannot release another run's lease
+- *WHEN* a worker run asks to release a lease bound to another run's terminal
+- *THEN* the daemon refuses naming the operation and the role that holds it
+
+*** Scenario: Worker cannot decide or admit
+- *WHEN* a worker run asks to decide a parked run or to admit a new one
+- *THEN* the daemon refuses both with the three-part refusal
+
+** Requirement: Planners may prepare but not write or judge
+A planner SHALL be able to create a workspace and ask for preflight, and SHALL
+NOT acquire a write lease, execute in a workspace holding another run's write
+lease, merge, remove, decide, or clear the barrier.
+
+*** Scenario: Planner blocked by a live lease
+- *WHEN* a planner run is admitted against a workspace with an active write lease
+- *THEN* the run parks in ~Blocked~ naming the lease precondition
+
+*** Scenario: Planner cannot merge or remove
+- *WHEN* a planner run calls ~workspace.merge~ or ~workspace.remove~
+- *THEN* the daemon refuses naming the planner role, the operation, and the coordinator role
+
+** Requirement: Reviewers are read-only
+A reviewer SHALL hold read access to a workspace and SHALL NOT acquire a write
+lease on it, merge it, remove it, decide a parked run, or clear the barrier.
+
+*** Scenario: Reviewer cannot take a write lease
+- *WHEN* a reviewer run requests an exclusive write lease
+- *THEN* the request is refused and read access remains available
+
+** Requirement: Coordinators hold the full surface
+The coordinator role SHALL hold every orchestration operation, and the
+coordinator, planner, and reviewer roles SHALL be admitted with
+~reclaim_policy never~ and ~survival independent~. A refusal SHALL name the
+caller's role, the refused operation, and the role that would hold it.
+
+*** Scenario: Refusal explains itself
+- *WHEN* a worker attempts a coordinator operation
+- *THEN* the error names the worker role, the operation, and the coordinator role
+
+** Requirement: The role of a caller is the role of the run its terminal is bound to
+The daemon SHALL evaluate every request against the role recorded on the run
+bound to the caller's terminal: an unbound terminal SHALL hold the worker role
+at most, and SHALL NOT merge, remove, release a lease it does not own, or
+decide. A terminal whose bound run is terminal-state SHALL hold the worker role
+at most for operations on other runs.
+
+*** Scenario: An unbound terminal cannot administer
+- *WHEN* a caller whose terminal is bound to no run asks to merge a workspace or decide a parked run
+- *THEN* the daemon refuses, and the refusal names that the caller holds no admitted role
+
+*** Scenario: A bound terminal carries its run's role
+- *WHEN* a caller works inside the terminal of a planner run
+- *THEN* its requests are evaluated against the planner role recorded at that run's admission
+
+** Requirement: The trust boundary is stated
+The daemon SHALL treat every RPC caller as a terminal identity or an external
+client, and SHALL NOT infer authority from a process, a path, or a user
+account. A process inside a run terminal MAY call the RPC under the role of the
+run bound to that terminal; the write token stays the only write capability,
+and a caller without the token writes nothing whatever its role.
+
+*** Scenario: A worker process can report, not verify
+- *WHEN* the worker program inside a run terminal calls ~run.report~ for its own attempt
+- *THEN* the disposition is recorded under its run's worker role, and the record shows the report came from the run's own terminal
+
+*** Scenario: A worker process cannot merge
+- *WHEN* the worker program inside a run terminal calls ~workspace.merge~
+- *THEN* the daemon refuses with the three-part refusal, exactly as for any other worker caller
+
+*** Scenario: Role never substitutes for the token
+- *WHEN* a coordinator-role caller asks for an operation that requires presenting the lease token it does not hold
+- *THEN* the request is refused for the missing capability, and the role grants no substitute
+
+** Requirement: Each run executes in its own terminal in its own workspace
+Each run SHALL execute in a terminal created for it, never shared with another
+run, with the workspace path as its working directory. A run SHALL NOT start in
+a workspace whose write lease a live run holds.
+
+*** Scenario: Runs never share a terminal
+- *WHEN* two runs execute at the same time
+- *THEN* each has a distinct terminal address
+
+*** Scenario: Second run refused on a leased workspace
+- *WHEN* a workspace holds an active write lease and another run is admitted against the same workspace
+- *THEN* admission parks the run and starts no terminal
+
+** Requirement: Isolation rests on leases and scopes, not labels
+Isolation SHALL be enforced by the write lease on the workspace and by the
+task's declared write scope. Display labels SHALL NOT be treated as identity.
+
+*** Scenario: Labels are display only
+- *WHEN* a caller strips the run labels from a live terminal and then requests a lease release for another run's lease
+- *THEN* the release is still refused, because identity comes from the lease record and terminal facts
+
+** Requirement: A delegated sub-agent defaults to ephemeral_parent
+A run delegated with no survival argument SHALL be admitted
+~survival: ephemeral_parent~ and SHALL start its terminal with
+~die_with_parent~ set, so the daemon's existing parent-death path terminates
+it; coordinator, planner, and reviewer runs SHALL be admitted ~independent~.
+The master leaf that says otherwise is stale and is corrected by this change
+(the exact edit is in this change's ~design.org~).
+
+*** Scenario: A delegated worker dies with its parent
+- *WHEN* a run is admitted with no survival argument and its parent terminal finishes
+- *THEN* the run's terminal is terminated by the existing orphan path and the run converges only on the observed exit fact
+
+*** Scenario: A coordinator-class run outlives its parent
+- *WHEN* a coordinator, planner, or reviewer run's parent terminal finishes
+- *THEN* the run's terminal keeps running
+
+** Requirement: Panel none is the default and means no viewer at the headless size
+Every run record SHALL carry ~panel~ with the values ~none~, ~observe~, and
+~lead~, defaulting to ~none~, and ~delegate~ SHALL offer no option that starts
+a run panelled. A run with ~panel none~ SHALL have no ~Viewer~ for its terminal
+and its screen SHALL hold the headless size from configuration. A panel added
+later SHALL be an attach through the existing path and SHALL change nothing on
+the ~Run~ record. The value SHALL enter no lease decision, no exit verdict, and
+no gate condition.
+
+*** Scenario: A panel-less run has no viewer
+- *WHEN* a run is executing with ~panel none~
+- *THEN* no viewer is attached to its terminal and the terminal's size is the configured headless size
+
+*** Scenario: Delegation records no panel
+- *WHEN* a run is delegated with no panel argument
+- *THEN* the record carries ~panel none~ and its terminal has no viewer
+
+*** Scenario: Adding a panel changes no record
+- *WHEN* a person attaches a viewer to a panel-less run's terminal mid-run
+- *THEN* frames flow to that viewer, the program continues, and the run record is byte-identical
+
+** Requirement: Success is decided by exit facts and acceptance commands
+A run's success SHALL be decided by two independent facts: the holder's exit
+fact on the run's terminal record, and the exit codes of the change's declared
+acceptance commands run in the workspace. Both SHALL be met. An exit code zero
+of the worker program SHALL NOT by itself mark the work accepted, and a passing
+acceptance run SHALL NOT stand in for a confirmed exit. The orchestration layer
+SHALL NOT judge success from the worker's prose.
+
+*** Scenario: Zero exit with failing acceptance is not success
+- *WHEN* the worker exits with code zero and a declared acceptance command exits non-zero
+- *THEN* the run is not verified, and the failing command and its exit code are reported
+
+*** Scenario: Passing acceptance with an unconfirmed exit is not success
+- *WHEN* the acceptance commands pass while the terminal record carries no confirmed exit
+- *THEN* the run is not verified and the missing exit fact is named
+
+*** Scenario: Prose is not judged
+- *WHEN* the worker's final output claims success while the acceptance commands fail
+- *THEN* the claim changes no verdict
+
+** Requirement: Acceptance commands are declared per leaf and run in the workspace
+A change SHALL declare its acceptance commands in the ~tasks.org~ of the
+change, on the task leaf the run executes, and the system SHALL read them
+through the OpenSpec CLI's leaf document, never by parsing Org text. The
+set passes when at least one command ran and every command exited zero in
+order; a command that cannot be started, times out, or exits non-zero SHALL be
+a failure naming the command, never a skip. An empty acceptance set SHALL NOT
+count as a pass.
+
+*** Scenario: Acceptance is read from the leaf declaration
+- *WHEN* a run's leaf declares acceptance commands and the run settles
+- *THEN* the commands executed are exactly the ones the CLI's leaf document reports
+
+*** Scenario: Acceptance runs in the workspace outside the state lock
+- *WHEN* the acceptance commands execute
+- *THEN* each runs in the run's workspace through the daemon's one-shot exec, with a timeout, and the state lock is held against none of it
+
+*** Scenario: A command that cannot run is a failure
+- *WHEN* a declared acceptance command cannot be started or exceeds its timeout
+- *THEN* the acceptance run fails naming that command, and the run is not verified
+
+*** Scenario: Every command must pass
+- *WHEN* a leaf declares two acceptance commands and the first exits zero and the second exits non-zero
+- *THEN* the acceptance run fails naming the second command and its exit code
+
+** Requirement: The report is the worker's trailing output captured at settle
+The report body SHALL be captured by the orchestration layer from the worker
+terminal's trailing output when the run settles, read the way ~terminal.read~
+reads it, without the worker calling any command. The body SHALL be stored
+whole up to the size cap beside the ~Run~ record, not inside ~runs.json~;
+~runs.json~ SHALL carry only the disposition fields. A body truncated at the
+cap SHALL be stored with the cap recorded.
+
+*** Scenario: Report is captured without a reporting command
+- *WHEN* a worker finishes without calling any reporting command
+- *THEN* the run stores the trailing output as its report body and the gate sees the report as preserved
+
+*** Scenario: Tail is taken at settle time
+- *WHEN* the run settles
+- *THEN* the captured tail is the terminal output after its last turn ended, not an earlier read
+
+*** Scenario: Silence after the last turn is an absent report
+- *WHEN* the worker printed nothing after its last turn ended and the run settles
+- *THEN* no body is stored, and the disposition stays unknown until an ~absent-confirmed~ disposition records why
+
+** Requirement: Report disposition is a fact, never an inference
+A report disposition SHALL be ~preserved~ when a non-empty tail was captured
+and stored, or ~absent-confirmed~ when no tail exists and a non-empty reason
+reference and confirmation basis explain why. A phase transition SHALL NOT imply
+a disposition, and a disposition missing either part of ~absent-confirmed~
+SHALL count as unknown at the gate.
+
+*** Scenario: Settled is not preserved
+- *WHEN* a run settles and no tail has been captured
+- *THEN* its report state is unknown, and reclamation reports ~report_not_disposed~
+
+*** Scenario: Absent report needs both reasons
+- *WHEN* a disposition of ~absent-confirmed~ carries a reason reference but no confirmation basis
+- *THEN* the disposition is treated as unknown and blocks reclamation
+
+** Requirement: Reporting changes no state
+Recording a report disposition SHALL change no run state, SHALL NOT move a run
+to ~Verified~, and SHALL satisfy the gate for the named attempt only. The
+~torcho report~ command SHALL record a disposition without being a verification
+path, and capture SHALL happen without any reporting command.
+
+*** Scenario: Reporting cannot verify a settled run
+- *WHEN* a caller records a preserved report for a settled run whose acceptance commands have not passed
+- *THEN* the run stays out of ~Verified~ and the acceptance blocker is still reported
+
+** Requirement: A report is bound to a run and attempt
+A report SHALL be stored against the run id and the attempt number it was
+captured for, and SHALL be refused when either is empty, the attempt does not
+exist, or the attempt is superseded.
+
+*** Scenario: Stale attempt report does not count
+- *WHEN* the stored report belongs to attempt one and the run is on attempt two
+- *THEN* the gate reports ~report_not_disposed~ for attempt two
