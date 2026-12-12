@@ -27,7 +27,9 @@ code at authoring time:
   invariant I13 (the ~Terminal~ schema gains no field) still needs its own
   planned test in this child.
 - ~terminal.kill~ and ~terminal.rm~ both take the shared ~TerminalParams~
-  type, as does ~terminal.get~. ~server.status~ answers ~StatusResult~ from
+  type, as does ~terminal.get~; this child re-registers kill and rm
+  against their own ~TerminalForceParams~ (pinned in review, §Deviations
+  item 4). ~server.status~ answers ~StatusResult~ from
   ~api/types.rs~. ~hello~ answers ~HelloResult~ whose ~features~ list is the
   ~FEATURES~ constant in ~api.rs~.
 - The document channel already exists end to end: ~doc.get~ and ~doc.set~
@@ -137,12 +139,15 @@ by the compatibility test:
 2. ~hello~ gains one feature string, ~"orchestration"~, appended to the
    ~FEATURES~ constant. The generation number does not change and no
    existing feature string changes meaning.
-3. ~TerminalParams~ gains ~force: bool~ with ~#[arg(long)]~ and
-   ~#[serde(default)]~. Because the type is shared, ~terminal.get~ also
-   accepts and ignores the field; the shipped alternative — separate
-   kill and rm parameter types — would fork the CLI argument definition
-   the master put in one place. The compatibility test proves the
-   released requests (which omit ~force~) still parse.
+3. ~terminal.kill~ and ~terminal.rm~ are re-registered against their own
+   parameter type, ~TerminalForceParams~ (terminal plus ~force: bool~
+   with ~#[arg(long)]~ and ~#[serde(default)]~, plus ~caller~). The
+   shared ~TerminalParams~ is untouched: ~terminal.get~ is a read method
+   and gains no write flag it would ignore. Released requests for kill
+   and rm omit ~force~ and still parse, which the compatibility test
+   proves. The CLI still shares one argument definition through the
+   flattened terminal fields; only the RPC parameter types are
+   separate.
 
 ~tests/compat.rs~ against ~schema/released.openrpc.json~ is the test that
 proves the inventory only grows (invariant I17, already shipped and
@@ -300,9 +305,43 @@ injecting the token into a running process's environment — has no shipped
 mechanism and would invent one; it is rejected here rather than left for
 implementation to improvise.
 
+*** Supplied-digest pins
+
+Honouring a caller-supplied digest widens an authority if it is loose, so
+the grant arm in ~Store::apply~ pins it before any record is written. The
+caller in the only legitimate flow is the daemon itself (delegate, step
+5); these pins keep that true:
+
+1. *Shape.* A supplied digest must be exactly 64 lowercase hex
+   characters. Anything else — wrong length, uppercase, non-hex — is
+   refused with the typed kind ~invalid_capability_digest~ naming the
+   requirement and the next command. No truncation, no normalisation, no
+   case folding.
+2. *Uniqueness.* The daemon refuses to store a digest that any other live
+   (non-stale) lease already carries, kind
+   ~capability_digest_taken~. One capability never authorises two leases,
+   so a leaked token cannot be replayed as a second acquisition's digest.
+3. *Write only.* A supplied digest is never accepted for a read lease,
+   which carries no capability; a read-mode acquire with a digest is
+   refused like a malformed one.
+4. *Provenance.* The lease ~Request~ records the acquisition as
+   caller-supplied (a dedicated field set alongside the digest, checked
+   for agreement with it: supplied flag without a digest, or a digest
+   without the flag, is refused). The grant therefore distinguishes a
+   supplied capability from a minted one at apply time and in any audit
+   written from the request, and returns an empty token for a supplied
+   grant — the caller already holds the token from step 5.
+
+Proofs (child 2 leaf): malformed digest refused, duplicate digest
+refused, read-mode acquire with a digest refused, and the happy path
+storing exactly the supplied digest with an empty returned token.
+Acquires that supply no digest keep the shipped mint-and-return path
+unchanged.
+
 ** The kill and rm guard
 
-~terminal_kill~ and ~terminal_rm~ in ~api.rs~ (base row 6) gain the guard
+~terminal_kill~ and ~terminal_rm~ in ~api.rs~ (base row 6, re-registered
+against ~TerminalForceParams~) gain the guard
 before their existing paths: resolve the terminal, then call the
 orchestration module's one read-only query — new in this child but in
 child 4's file, ~roles::active_run_for_terminal(runs, address) ->
@@ -416,7 +455,7 @@ Upstream replay rows this child consumes or extends (master base table):
 | Row | File | Change |
 |-----|------|--------|
 | 4 | ~api.rs~ | ~mod orchestration;~ plus one macro entry per new method (~22 entries); ~"orchestration"~ appended to ~FEATURES~; widened ~doc_set~ call; row extended by ~api/doc.rs~ visibility (2 lines) |
-| 5 | ~api/types.rs~ | ~force~ field on ~TerminalParams~ (2 lines), plus the new parameter and result types and the three optional ~StatusResult~ counters |
+| 5 | ~api/types.rs~ | new ~TerminalForceParams~ for kill and rm (terminal, ~force~, caller); ~TerminalParams~ untouched; plus the new parameter and result types and the three optional ~StatusResult~ counters |
 | 6 | ~api.rs~ handlers | the kill and rm guard (~10 lines) calling the read-only query |
 | 7 | ~cli.rs~ | ~mod orch;~ (1 line) |
 | 8 | ~cli/orch.rs~ | new file: the shared clap tree ~torcho~ parses |
@@ -465,11 +504,12 @@ them (~api::tests::terminal_schema_unchanged~,
    four lines per method. Row 4's estimate (~22 lines) becomes ~22
    entries; the replay instructions in the master table are updated to
    say so.
-4. *~force~ rides the shared ~TerminalParams~.* The field lands on the
-   type ~terminal.get~ also uses. It is optional, defaulted, and ignored
-   by get; the compat test proves released requests still parse. The
-   alternative (new kill/rm-only types) forks the CLI definition for no
-   wire benefit.
+4. *~force~ gets its own parameter type.* Pinned in review before code:
+   ~TerminalForceParams~ carries terminal, ~force~, and ~caller~ for
+   ~terminal.kill~ and ~terminal.rm~ only. ~TerminalParams~ stays
+   byte-identical, so the read method ~terminal.get~ accepts no write
+   flag. The CLI definition is still shared by flattening the terminal
+   fields; the RPC types stay separate.
 5. *~provision_run~ is not called as a unit.* Child 2's ordered edge
    assumes a caller that has already started the terminal and then runs
    workspace, lease, provision. Delegate needs the terminal started
