@@ -6865,22 +6865,22 @@
           }
         },
         {
-          "description": "The workspace name under the root.",
-          "name": "name",
-          "required": true,
-          "schema": {
-            "description": "The workspace name under the root.",
-            "type": "string"
-          }
-        },
-        {
-          "name": "role",
+          "name": "coordinator_token",
           "required": false,
           "schema": {
             "type": [
               "string",
               "null"
             ]
+          }
+        },
+        {
+          "description": "The workspace name under the root.",
+          "name": "name",
+          "required": true,
+          "schema": {
+            "description": "The workspace name under the root.",
+            "type": "string"
           }
         },
         {
@@ -6969,7 +6969,7 @@
           }
         },
         {
-          "name": "role",
+          "name": "coordinator_token",
           "required": false,
           "schema": {
             "type": [
@@ -7060,22 +7060,22 @@
           }
         },
         {
-          "description": "The main checkout to merge into.",
-          "name": "main_checkout",
-          "required": true,
-          "schema": {
-            "description": "The main checkout to merge into.",
-            "type": "string"
-          }
-        },
-        {
-          "name": "role",
+          "name": "coordinator_token",
           "required": false,
           "schema": {
             "type": [
               "string",
               "null"
             ]
+          }
+        },
+        {
+          "description": "The main checkout to merge into.",
+          "name": "main_checkout",
+          "required": true,
+          "schema": {
+            "description": "The main checkout to merge into.",
+            "type": "string"
           }
         },
         {
@@ -7158,7 +7158,7 @@
           }
         },
         {
-          "name": "role",
+          "name": "coordinator_token",
           "required": false,
           "schema": {
             "type": [
@@ -7275,22 +7275,22 @@
           }
         },
         {
-          "description": "`write` or `read`.",
-          "name": "mode",
-          "required": true,
-          "schema": {
-            "description": "`write` or `read`.",
-            "type": "string"
-          }
-        },
-        {
-          "name": "role",
+          "name": "coordinator_token",
           "required": false,
           "schema": {
             "type": [
               "string",
               "null"
             ]
+          }
+        },
+        {
+          "description": "`write` or `read`.",
+          "name": "mode",
+          "required": true,
+          "schema": {
+            "description": "`write` or `read`.",
+            "type": "string"
           }
         },
         {
@@ -7522,6 +7522,16 @@
           }
         },
         {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
           "name": "discretionary",
           "required": false,
           "schema": {
@@ -7554,16 +7564,6 @@
           "required": false,
           "schema": {
             "description": "Required for a discretionary release by a non-owner.",
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        {
-          "name": "role",
-          "required": false,
-          "schema": {
             "type": [
               "string",
               "null"
@@ -7617,22 +7617,22 @@
           }
         },
         {
-          "description": "Non-empty reason, recorded in the audit.",
-          "name": "reason",
-          "required": true,
-          "schema": {
-            "description": "Non-empty reason, recorded in the audit.",
-            "type": "string"
-          }
-        },
-        {
-          "name": "role",
+          "name": "coordinator_token",
           "required": false,
           "schema": {
             "type": [
               "string",
               "null"
             ]
+          }
+        },
+        {
+          "description": "Non-empty reason, recorded in the audit.",
+          "name": "reason",
+          "required": true,
+          "schema": {
+            "description": "Non-empty reason, recorded in the audit.",
+            "type": "string"
           }
         }
       ],
@@ -7707,6 +7707,16 @@
           }
         },
         {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
           "description": "The leaf id to delegate.",
           "name": "leaf_id",
           "required": true,
@@ -7752,11 +7762,11 @@
           }
         },
         {
-          "description": "Stated role; omitted defaults to worker. A caller terminal's bound\nrun role wins over this.",
+          "description": "The admitted run role; omitted uses the graph role or worker.",
           "name": "role",
           "required": false,
           "schema": {
-            "description": "Stated role; omitted defaults to worker. A caller terminal's bound\nrun role wins over this.",
+            "description": "The admitted run role; omitted uses the graph role or worker.",
             "type": [
               "string",
               "null"
@@ -8014,7 +8024,7 @@
           }
         },
         {
-          "name": "role",
+          "name": "coordinator_token",
           "required": false,
           "schema": {
             "type": [
@@ -8101,7 +8111,7 @@
           }
         },
         {
-          "name": "role",
+          "name": "coordinator_token",
           "required": false,
           "schema": {
             "type": [
@@ -8181,7 +8191,7 @@
           }
         },
         {
-          "name": "role",
+          "name": "coordinator_token",
           "required": false,
           "schema": {
             "type": [
@@ -8261,7 +8271,7 @@
           }
         },
         {
-          "name": "role",
+          "name": "coordinator_token",
           "required": false,
           "schema": {
             "type": [
@@ -8351,6 +8361,16 @@
           }
         },
         {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
           "description": "`accept`, `retry`, or `abort`.",
           "name": "decision",
           "required": true,
@@ -8361,16 +8381,6 @@
         },
         {
           "name": "reason",
-          "required": false,
-          "schema": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        {
-          "name": "role",
           "required": false,
           "schema": {
             "type": [
@@ -8467,6 +8477,38 @@
           }
         },
         {
+          "name": "capability_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
           "name": "location",
           "required": false,
           "schema": {
@@ -8478,16 +8520,6 @@
         },
         {
           "name": "reason",
-          "required": false,
-          "schema": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        {
-          "name": "role",
           "required": false,
           "schema": {
             "type": [
@@ -8569,11 +8601,9 @@
           }
         },
         {
-          "description": "Restrict to one machine's runs.",
-          "name": "machine",
+          "name": "coordinator_token",
           "required": false,
           "schema": {
-            "description": "Restrict to one machine's runs.",
             "type": [
               "string",
               "null"
@@ -8581,9 +8611,11 @@
           }
         },
         {
-          "name": "role",
+          "description": "Restrict to one machine's runs.",
+          "name": "machine",
           "required": false,
           "schema": {
+            "description": "Restrict to one machine's runs.",
             "type": [
               "string",
               "null"

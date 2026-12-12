@@ -279,7 +279,10 @@ pub(crate) fn child_env(base: BTreeMap<String, String>, extra: BTreeMap<String, 
     env.insert("TERM_PROGRAM".into(), "ghostty".into());
     let extra = extra.into_iter().map(|(key, value)| (identity_key(&key).map_or(key, str::to_owned), value)).collect();
     crate::platform::merge_env(&mut env, extra);
-    env.retain(|key, _| !crate::platform::resume_env(key.as_ref()));
+    env.retain(|key, _| {
+        !crate::platform::resume_env(key.as_ref())
+            && !crate::platform::environment_key_eq(key.as_ref(), crate::orchestration::identity::COORDINATOR_TOKEN)
+    });
     if let Ok(session) = std::env::var("HC_SESSION") {
         env.insert("HC_SESSION".into(), session);
     }

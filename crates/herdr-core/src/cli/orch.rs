@@ -78,7 +78,7 @@ struct ReapArgs {
     #[arg(skip)]
     pub caller: Option<String>,
     #[arg(skip)]
-    pub role: Option<String>,
+    pub coordinator_token: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -130,7 +130,7 @@ struct LeasedReleaseArgs {
     #[arg(skip)]
     pub caller: Option<String>,
     #[arg(skip)]
-    pub role: Option<String>,
+    pub coordinator_token: Option<String>,
 }
 
 #[derive(clap::Args)]
@@ -164,6 +164,23 @@ fn with_caller(mut params: Value) -> Value {
     {
         map.insert("caller".into(), json!(id));
     }
+    if let Some(map) = params.as_object_mut() {
+        if map.contains_key("coordinator_token") {
+            map.insert(
+                "coordinator_token".into(),
+                json!(std::env::var(crate::orchestration::identity::COORDINATOR_TOKEN).ok()),
+            );
+        }
+        if map.contains_key("capability_token") && map["capability_token"].is_null() {
+            map.insert("capability_token".into(), json!(env_token()));
+        }
+        if map.contains_key("generation") && map["generation"].is_null() {
+            map.insert(
+                "generation".into(),
+                json!(std::env::var("HC_ORCH_LEASE_GENERATION").ok().and_then(|v| v.parse::<u64>().ok())),
+            );
+        }
+    }
     params
 }
 
@@ -195,7 +212,7 @@ fn run(cmd: Cmd, json: bool) -> Result<Option<Out>, RpcError> {
                     run_id: run_id.clone(),
                     attempt: args.attempt,
                     caller: args.caller.clone(),
-                    role: args.role.clone(),
+                    coordinator_token: args.coordinator_token.clone(),
                 };
                 one(&paths, "run.reap", to(&p))?
             } else {
@@ -208,7 +225,7 @@ fn run(cmd: Cmd, json: bool) -> Result<Option<Out>, RpcError> {
                         run_id: run["run_id"].as_str().unwrap_or_default().to_string(),
                         attempt,
                         caller: args.caller.clone(),
-                        role: args.role.clone(),
+                        coordinator_token: args.coordinator_token.clone(),
                     };
                     match call(&paths, "run.reap", with_caller(to(&p))) {
                         Ok(result) => results.push(result),
@@ -254,12 +271,14 @@ fn run(cmd: Cmd, json: bool) -> Result<Option<Out>, RpcError> {
             LeaseCmd::Release(args) => {
                 let p = LeaseReleaseParams {
                     lease_id: args.lease_id,
-                    generation: args.generation,
+                    generation: args
+                        .generation
+                        .or_else(|| std::env::var("HC_ORCH_LEASE_GENERATION").ok()?.parse().ok()),
                     capability_token: args.capability_token.clone().or_else(env_token),
                     reason: args.reason,
                     discretionary: args.discretionary,
                     caller: args.caller,
-                    role: args.role,
+                    coordinator_token: args.coordinator_token,
                 };
                 one(&paths, "lease.release", to(&p))?
             }
@@ -329,7 +348,7 @@ fn doctor(paths: &Paths, args: DoctorArgs) -> Result<Out, RpcError> {
     let status = call(paths, "server.status", json!({}))?;
     let holder = status["holder"].clone();
     if let Some(reason) = &args.clear_barrier {
-        let p = LeaseClearBarrierParams { reason: reason.clone(), caller: None, role: Some("coordinator".into()) };
+        let p = LeaseClearBarrierParams { reason: reason.clone(), caller: None, coordinator_token: None };
         call(paths, "lease.clear_barrier", with_caller(to(&p)))?;
     }
     let orch_dir = paths.state.join(crate::orchestration::DIR);

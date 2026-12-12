@@ -23,6 +23,7 @@ pub(crate) mod persistence;
 use persistence::RegistryWriter;
 
 pub struct Core {
+    pub(crate) coordinator_digest: Option<String>,
     pub info: CoreInfo,
     pub(crate) network: Mutex<Option<Arc<crate::network::Network>>>,
     pub(crate) network_enrollment: crate::network::Enrollment,
@@ -291,7 +292,13 @@ impl Core {
         machines.retain(|machine| !machine.is_network());
         let peers = read_state(&paths.state.join("peers.json"))?;
         let (jobs, jobs_rx) = tokio::sync::mpsc::unbounded_channel();
+        let coordinator_digest = std::env::var(crate::orchestration::identity::COORDINATOR_TOKEN)
+            .ok()
+            .map(|token| crate::orchestration::identity::digest(&token))
+            .transpose()
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.message))?;
         let core = Arc::new(Core {
+            coordinator_digest,
             info,
             network: Default::default(),
             network_enrollment: Default::default(),

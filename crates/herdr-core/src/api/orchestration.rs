@@ -79,22 +79,8 @@ fn run_view(record: &Run) -> RunView {
     }
 }
 
-/// Resolve the caller once, at the handler boundary: a caller terminal
-/// resolves to its bound run's recorded role; otherwise the stated role is
-/// parsed (refused when misspelled), defaulting to worker.
-fn caller_role(core: &Core, caller: Option<&str>, stated: Option<&str>) -> Result<Role, RpcError> {
-    if caller.is_some() {
-        let st = core.lock();
-        return Ok(crate::orchestration::roles::resolve_for_terminal(&st.orchestration.runs, caller));
-    }
-    match stated {
-        Some(value) => Role::parse(value),
-        None => Ok(Role::Worker),
-    }
-}
-
-fn gate(core: &Core, caller: Option<&str>, stated: Option<&str>, operation: Operation) -> Result<Role, RpcError> {
-    let role = caller_role(core, caller, stated)?;
+fn gate(core: &Core, token: Option<&str>, operation: Operation) -> Result<Role, RpcError> {
+    let role = if crate::orchestration::identity::coordinator(core, token) { Role::Coordinator } else { Role::Worker };
     crate::orchestration::roles::decide(role, operation)?;
     Ok(role)
 }
@@ -135,7 +121,7 @@ pub(super) async fn workspace_create(
     core: Ctx<'_>,
     p: WorkspaceCreateParams,
 ) -> Result<WorkspaceCreateResult, RpcError> {
-    gate(core, p.caller.as_deref(), p.role.as_deref(), Operation::WorkspaceCreate)?;
+    gate(core, p.coordinator_token.as_deref(), Operation::WorkspaceCreate)?;
     let checkout = PathBuf::from(&p.checkout);
     let root = match &p.root {
         Some(root) => PathBuf::from(root),
@@ -182,7 +168,7 @@ pub(super) async fn workspace_preflight(
     core: Ctx<'_>,
     p: WorkspacePreflightParams,
 ) -> Result<PreflightResult, RpcError> {
-    gate(core, p.caller.as_deref(), p.role.as_deref(), Operation::WorkspacePreflight)?;
+    gate(core, p.coordinator_token.as_deref(), Operation::WorkspacePreflight)?;
     let barrier_path = store(core).barrier.path().to_path_buf();
     let st = core.lock();
     let report = crate::orchestration::workspace::preflight(
@@ -210,7 +196,7 @@ pub(super) async fn workspace_preflight(
 }
 
 pub(super) async fn workspace_merge(core: Ctx<'_>, p: WorkspaceMergeParams) -> Result<MergeResult, RpcError> {
-    gate(core, p.caller.as_deref(), p.role.as_deref(), Operation::WorkspaceMerge)?;
+    gate(core, p.coordinator_token.as_deref(), Operation::WorkspaceMerge)?;
     let (record, locks) = {
         let st = core.lock();
         let record = st
@@ -246,7 +232,7 @@ pub(super) async fn workspace_merge(core: Ctx<'_>, p: WorkspaceMergeParams) -> R
 }
 
 pub(super) async fn workspace_remove(core: Ctx<'_>, p: WorkspaceRemoveParams) -> Result<WorkspaceView, RpcError> {
-    gate(core, p.caller.as_deref(), p.role.as_deref(), Operation::WorkspaceRemove)?;
+    gate(core, p.coordinator_token.as_deref(), Operation::WorkspaceRemove)?;
     let barrier_path = store(core).barrier.path().to_path_buf();
     let removed = {
         let mut st = core.lock();
@@ -265,7 +251,7 @@ pub(super) async fn workspace_remove(core: Ctx<'_>, p: WorkspaceRemoveParams) ->
 }
 
 pub(super) async fn lease_acquire(core: Ctx<'_>, p: LeaseAcquireParams) -> Result<LeaseView, RpcError> {
-    gate(core, p.caller.as_deref(), p.role.as_deref(), Operation::LeaseAcquire)?;
+    gate(core, p.coordinator_token.as_deref(), Operation::LeaseAcquire)?;
     let mode = match p.mode.as_str() {
         "write" => LeaseMode::Write,
         "read" => LeaseMode::Read,
@@ -328,18 +314,7 @@ pub(super) async fn lease_list(core: Ctx<'_>, p: LeaseListParams) -> Result<Leas
     })
 }
 
-fn digest_of_token(token_hex: &str) -> Result<String, RpcError> {
-    if !token_hex.len().is_multiple_of(2) || !token_hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(RpcError::new(
-            "invalid_capability_digest",
-            "the capability token is not lowercase hex".to_string(),
-            "run inside the run terminal that holds HC_ORCH_LEASE_TOKEN in its environment",
-        ));
-    }
-    let bytes: Vec<u8> =
-        (0..token_hex.len()).step_by(2).map(|i| u8::from_str_radix(&token_hex[i..i + 2], 16).expect("hex")).collect();
-    Ok(crate::orchestration::leases::hex_digest(&bytes))
-}
+use crate::orchestration::identity::digest as digest_of_token;
 
 pub(super) async fn lease_heartbeat(core: Ctx<'_>, p: LeaseHeartbeatParams) -> Result<LeaseView, RpcError> {
     let digest = digest_of_token(&p.capability_token)?;
@@ -376,52 +351,34 @@ pub(super) async fn lease_heartbeat(core: Ctx<'_>, p: LeaseHeartbeatParams) -> R
 }
 
 pub(super) async fn lease_release(core: Ctx<'_>, p: LeaseReleaseParams) -> Result<LeaseReleaseResult, RpcError> {
-    let caller = caller_role(core, p.caller.as_deref(), p.role.as_deref())?;
     let dir = orch_dir(core);
     let store = store(core);
-    {
-        let st = core.lock();
-        let lease =
-            st.orchestration.leases.leases.get(&p.lease_id).ok_or_else(|| not_found("lease", &p.lease_id))?.clone();
-        // Ownership is the token, never the stated caller address.
-        let own = match &p.capability_token {
-            Some(token) => {
-                let presented = digest_of_token(token)?;
-                if p.generation != Some(lease.generation) || presented != lease.capability_digest {
-                    return Err(RpcError::new(
-                        crate::orchestration::leases::KIND_FORBIDDEN,
-                        format!("the capability presented does not match lease {}", lease.lease_id),
-                        "the capability is held by the terminal's own process; run `torcho lease release` inside it, or release with --discretionary --reason ...",
-                    ));
-                }
-                true
-            }
-            None => false,
-        };
-        crate::orchestration::roles::decide(
-            caller,
-            if own { Operation::LeaseReleaseOwn } else { Operation::LeaseReleaseForeign },
-        )?;
-    }
-    if p.discretionary && p.reason.as_deref().is_none_or(|r| r.trim().is_empty()) {
-        return Err(RpcError::invalid_params(
-            "a discretionary release requires --reason naming why a person frees this workspace",
-        ));
-    }
     let released = {
         let mut st = core.lock();
-        let lease_terminal = {
-            let lease =
-                st.orchestration.leases.leases.get(&p.lease_id).ok_or_else(|| not_found("lease", &p.lease_id))?;
-            lease.terminal.clone()
-        };
-        let facts = terminal_facts(&st, &lease_terminal);
+        let lease =
+            st.orchestration.leases.leases.get(&p.lease_id).ok_or_else(|| not_found("lease", &p.lease_id))?.clone();
+        if p.discretionary {
+            gate(core, p.coordinator_token.as_deref(), Operation::LeaseReleaseForeign)?;
+            if p.reason.as_deref().is_none_or(|r| r.trim().is_empty()) {
+                return Err(RpcError::invalid_params("a discretionary release requires a non-empty reason"));
+            }
+        } else if p.generation != Some(lease.generation)
+            || p.capability_token.as_deref().map(digest_of_token).transpose()?.as_deref()
+                != Some(lease.capability_digest.as_str())
+        {
+            return Err(RpcError::new(
+                crate::orchestration::leases::KIND_FORBIDDEN,
+                "the capability does not match the target lease and generation",
+                "present the owner's capability or use a coordinator discretionary release with a reason",
+            ));
+        }
+        let facts = terminal_facts(&st, &lease.terminal);
         let request = Request {
             action: "release",
             workspace_id: String::new(),
             lease_id: Some(p.lease_id.clone()),
-            generation: p.generation,
-            capability_digest: p.capability_token.as_deref().map(digest_of_token).transpose()?,
+            generation: Some(lease.generation),
+            capability_digest: Some(lease.capability_digest.clone()),
             capability_supplied: false,
             terminal: None,
             mode: None,
@@ -429,43 +386,46 @@ pub(super) async fn lease_release(core: Ctx<'_>, p: LeaseReleaseParams) -> Resul
         };
         let gathered =
             LeaseFacts { barrier: store.barrier.is_set(), unreadable: st.orchestration.leases.unreadable.clone() };
-        match store.apply(&mut st.orchestration.leases, &request, &gathered, facts.as_ref()) {
-            Ok(ApplyOutcome::Released { lease_id, .. }) => lease_id,
-            Ok(ApplyOutcome::Kept { reason }) => {
+        let mut deleted = false;
+        if p.discretionary {
+            if gathered.barrier || gathered.unreadable.is_some() {
                 return Err(RpcError::new(
-                    "not_released",
-                    reason.to_string(),
-                    "run `torcho doctor` to see the lease state and its missing evidence",
+                    "recovery_required",
+                    "lease records require recovery",
+                    "inspect torcho doctor",
                 ));
             }
-            Ok(other) => return Err(RpcError::internal(format!("release produced {other:?}"))),
-            Err(e) if p.discretionary && e.kind == "discretion_release" => {
-                // A person's release of a live owner's lease: the audited
-                // deletion directly, as the shipped refusal names. The
-                // shipped audit event carries no reason field, so the
-                // action is the static discretionary label; the wire
-                // reason is validated above.
-                let leases_file = dir.join(crate::orchestration::leases::FILE);
-                crate::orchestration::leases::audited_delete(
-                    &store.audit,
-                    &store.barrier,
-                    &mut st.orchestration.leases.leases,
-                    &p.lease_id,
-                    "release",
-                    now_ms(),
-                    |map| {
-                        let bytes = serde_json::to_vec(&crate::orchestration::types::LeaseFile { leases: map.clone() })
-                            .map_err(|e| RpcError::internal(e.to_string()))?;
-                        crate::paths::write_atomic(&leases_file, &bytes)
-                            .map_err(|e| RpcError::internal(format!("cannot write {}: {e}", leases_file.display())))
-                    },
-                    &|| crate::orchestration::leases::sync_directory(&dir),
-                )?;
-                st.orchestration.leases.mark_dirty();
-                p.lease_id.clone()
+        } else {
+            match store.apply(&mut st.orchestration.leases, &request, &gathered, facts.as_ref()) {
+                Ok(ApplyOutcome::Released { .. }) => deleted = true,
+                Ok(ApplyOutcome::Kept { reason }) => {
+                    return Err(RpcError::new("not_released", reason, "inspect torcho doctor"));
+                }
+                Ok(other) => return Err(RpcError::internal(format!("release produced {other:?}"))),
+                Err(e) if e.kind == "discretion_release" => {}
+                Err(e) => return Err(e),
             }
-            Err(e) => return Err(e),
         }
+        if !deleted {
+            let leases_file = dir.join(crate::orchestration::leases::FILE);
+            crate::orchestration::leases::audited_delete(
+                &store.audit,
+                &store.barrier,
+                &mut st.orchestration.leases.leases,
+                &p.lease_id,
+                if p.discretionary { "release_discretionary" } else { "release" },
+                if p.discretionary { p.reason.as_deref() } else { None },
+                now_ms(),
+                |map| {
+                    let bytes = serde_json::to_vec(&crate::orchestration::types::LeaseFile { leases: map.clone() })
+                        .map_err(|e| RpcError::internal(e.to_string()))?;
+                    crate::paths::write_atomic(&leases_file, &bytes).map_err(|e| RpcError::internal(e.to_string()))
+                },
+                &|| crate::orchestration::leases::sync_directory(&dir),
+            )?;
+            st.orchestration.leases.mark_dirty();
+        }
+        p.lease_id.clone()
     };
     save(core).await?;
     Ok(LeaseReleaseResult { released })
@@ -475,7 +435,7 @@ pub(super) async fn lease_clear_barrier(
     core: Ctx<'_>,
     p: LeaseClearBarrierParams,
 ) -> Result<ClearBarrierResult, RpcError> {
-    gate(core, p.caller.as_deref(), p.role.as_deref(), Operation::BarrierClear)?;
+    gate(core, p.coordinator_token.as_deref(), Operation::BarrierClear)?;
     if p.reason.trim().is_empty() {
         return Err(RpcError::invalid_params(
             "clearing the recovery barrier requires a non-empty --reason recorded in the audit",
@@ -556,7 +516,7 @@ async fn park_step(core: &Core, run_id: &str, attempt: u32, step: &str, err: &Rp
 
 pub(super) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Result<DelegateResult, RpcError> {
     use crate::orchestration::run::{Panel, ReclaimPolicy, Survival, TaskRef};
-    let caller = gate(core, p.caller.as_deref(), p.role.as_deref(), Operation::Delegate)?;
+    gate(core, p.coordinator_token.as_deref(), Operation::Delegate)?;
     if p.program.is_empty() {
         return Err(RpcError::invalid_params(
             "delegate needs a program to run in the run terminal: torcho delegate <spec> -- <program...>",
@@ -667,7 +627,11 @@ pub(super) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Result<Del
         updated_ms: now,
         history: Vec::new(),
     };
-    crate::orchestration::roles::apply_admission_role(&mut record, Some(caller), suggestion)?;
+    crate::orchestration::roles::apply_admission_role(
+        &mut record,
+        p.role.as_deref().map(Role::parse).transpose()?,
+        suggestion,
+    )?;
     crate::orchestration::run::policy::apply_admission_policy(&mut record, reclaim_policy, survival)?;
     {
         let mut st = core.lock();
@@ -707,6 +671,7 @@ pub(super) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Result<Del
     // Step: terminal start, token in the spawn environment.
     let mut env: BTreeMap<String, String> = BTreeMap::new();
     env.insert("HC_ORCH_LEASE_TOKEN".into(), token_hex);
+    env.insert("HC_ORCH_LEASE_GENERATION".into(), "1".into());
     let run_params = RunParams {
         argv: p.program.clone(),
         line: None,
@@ -891,7 +856,7 @@ pub(super) async fn run_wait(core: Ctx<'_>, p: RunWaitParams) -> Result<RunWaitR
 }
 
 pub(super) async fn run_kill(core: Ctx<'_>, p: RunIdParams) -> Result<RunView, RpcError> {
-    gate(core, p.caller.as_deref(), p.role.as_deref(), Operation::RunKill)?;
+    gate(core, p.coordinator_token.as_deref(), Operation::RunKill)?;
     let address = {
         let st = core.lock();
         let record = get_run(&st, &p.run_id, p.attempt)?;
@@ -911,7 +876,7 @@ pub(super) async fn run_kill(core: Ctx<'_>, p: RunIdParams) -> Result<RunView, R
 }
 
 pub(super) async fn run_reap(core: Ctx<'_>, p: RunIdParams) -> Result<RunView, RpcError> {
-    gate(core, p.caller.as_deref(), p.role.as_deref(), Operation::RunReapClose)?;
+    gate(core, p.coordinator_token.as_deref(), Operation::RunReapClose)?;
     let view = {
         let mut st = core.lock();
         let record = get_run(&st, &p.run_id, p.attempt)?;
@@ -967,7 +932,7 @@ pub(super) async fn run_reap(core: Ctx<'_>, p: RunIdParams) -> Result<RunView, R
 }
 
 pub(super) async fn run_close(core: Ctx<'_>, p: RunIdParams) -> Result<RunView, RpcError> {
-    gate(core, p.caller.as_deref(), p.role.as_deref(), Operation::RunReapClose)?;
+    gate(core, p.coordinator_token.as_deref(), Operation::RunReapClose)?;
     let view = {
         let mut st = core.lock();
         let record = get_run(&st, &p.run_id, p.attempt)?;
@@ -994,7 +959,7 @@ pub(super) async fn run_close(core: Ctx<'_>, p: RunIdParams) -> Result<RunView, 
 }
 
 pub(super) async fn run_resume(core: Ctx<'_>, p: RunIdParams) -> Result<RunView, RpcError> {
-    gate(core, p.caller.as_deref(), p.role.as_deref(), Operation::RunResume)?;
+    gate(core, p.coordinator_token.as_deref(), Operation::RunResume)?;
     let view = {
         let mut st = core.lock();
         let record = get_run(&st, &p.run_id, p.attempt)?;
@@ -1033,7 +998,7 @@ pub(super) async fn run_resume(core: Ctx<'_>, p: RunIdParams) -> Result<RunView,
 }
 
 pub(super) async fn run_decide(core: Ctx<'_>, p: RunDecideParams) -> Result<RunView, RpcError> {
-    gate(core, p.caller.as_deref(), p.role.as_deref(), Operation::RunDecide)?;
+    gate(core, p.coordinator_token.as_deref(), Operation::RunDecide)?;
     let event = match p.decision.as_str() {
         "accept" => Event::DecideAccept,
         "retry" => Event::DecideRetry,
@@ -1061,25 +1026,6 @@ pub(super) async fn run_decide(core: Ctx<'_>, p: RunDecideParams) -> Result<RunV
 }
 
 pub(super) async fn run_report(core: Ctx<'_>, p: RunReportParams) -> Result<RunView, RpcError> {
-    let caller = caller_role(core, p.caller.as_deref(), p.role.as_deref())?;
-    {
-        let st = core.lock();
-        if let Some(address) = p.caller.as_deref() {
-            let bound = st.orchestration.runs.runs.values().find(|r| r.terminal.as_deref() == Some(address));
-            if let Some(bound) = bound
-                && (bound.run_id.as_str(), bound.attempt) != (p.run_id.as_str(), p.attempt)
-                && caller == Role::Worker
-            {
-                return Err(crate::orchestration::roles::RoleRefusal {
-                    caller_role: caller,
-                    operation: Operation::ReportOwnAttempt.name(),
-                    holding_role: Role::Coordinator,
-                }
-                .error());
-            }
-        }
-    }
-    crate::orchestration::roles::decide(caller, Operation::ReportOwnAttempt)?;
     let status = match p.status.as_str() {
         "preserved" => crate::orchestration::run::ReportStatus::Preserved,
         "absent-confirmed" => crate::orchestration::run::ReportStatus::AbsentConfirmed,
@@ -1090,6 +1036,28 @@ pub(super) async fn run_report(core: Ctx<'_>, p: RunReportParams) -> Result<RunV
     let view = {
         let mut st = core.lock();
         let mut record = get_run(&st, &p.run_id, p.attempt)?;
+        if matches!(record.state, RunState::Reaped | RunState::Terminated) {
+            return Err(RpcError::new(
+                "report_not_disposed",
+                "this run has finished its report window",
+                "read the recorded disposition with torcho get",
+            ));
+        }
+        if !crate::orchestration::identity::coordinator(core, p.coordinator_token.as_deref())
+            && !crate::orchestration::identity::owns(
+                &st.orchestration.leases,
+                &record,
+                p.capability_token.as_deref(),
+                p.generation,
+            )
+        {
+            return Err(crate::orchestration::roles::RoleRefusal {
+                caller_role: Role::Worker,
+                operation: Operation::ReportOwnAttempt.name(),
+                holding_role: Role::Coordinator,
+            }
+            .error());
+        }
         crate::orchestration::run::verdict::record_report(
             &mut record,
             p.attempt,
@@ -1106,7 +1074,7 @@ pub(super) async fn run_report(core: Ctx<'_>, p: RunReportParams) -> Result<RunV
 }
 
 pub(super) async fn run_recover(core: Ctx<'_>, p: RunRecoverParams) -> Result<RecoverResult, RpcError> {
-    gate(core, p.caller.as_deref(), p.role.as_deref(), Operation::RunRecover)?;
+    gate(core, p.coordinator_token.as_deref(), Operation::RunRecover)?;
     let store = store(core);
     let result = {
         let mut st = core.lock();

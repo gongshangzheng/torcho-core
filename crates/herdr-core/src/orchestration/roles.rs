@@ -143,10 +143,7 @@ impl RoleRefusal {
                 self.holding_role.name(),
                 self.caller_role.name()
             ),
-            format!(
-                "ask a run whose recorded role is {}, or have the request stated by that role",
-                self.holding_role.name()
-            ),
+            format!("present the locally configured coordinator capability for {} authority", self.holding_role.name()),
         )
     }
 }

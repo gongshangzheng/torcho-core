@@ -10,10 +10,12 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+const COORDINATOR: &str = "112233445566778899aabbccddeeff00112233445566778899aabbccddeeff00";
 const TOKEN: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
 
 fn digest(token_hex: &str) -> String {
-    let bytes: Vec<u8> = (0..token_hex.len()).step_by(2).map(|i| u8::from_str_radix(&token_hex[i..i + 2], 16).unwrap()).collect();
+    let bytes: Vec<u8> =
+        (0..token_hex.len()).step_by(2).map(|i| u8::from_str_radix(&token_hex[i..i + 2], 16).unwrap()).collect();
     Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -44,19 +46,21 @@ fn leased() -> Leased {
     // This host's launchd cannot hand a holder its detach connection; an SSH
     // mark starts the core and holder directly, as a remote launch does.
     s.env.push(("SSH_CONNECTION".into(), "127.0.0.1 40000 127.0.0.1 22".into()));
+    s.env.push(("HC_ORCH_COORDINATOR_TOKEN".into(), COORDINATOR.into()));
+    common::orchestration::start(&s);
     let repo = scratch_repo(&s.root);
     let terminal = s.json(&["run", "--bg", "sleep", "120"])["address"].as_str().unwrap().to_string();
     let mut conn = s.connect();
     let ws = conn.call(
         1,
         "workspace.create",
-        json!({"checkout": repo.display().to_string(), "name": "w", "branch": "b/w", "base": "HEAD", "role": "planner"}),
+        json!({"checkout": repo.display().to_string(), "name": "w", "branch": "b/w", "base": "HEAD", "coordinator_token": COORDINATOR}),
     );
     let workspace_id = ws["result"]["workspace_id"].as_str().unwrap_or_else(|| panic!("{ws}")).to_string();
     let lease = conn.call(
         2,
         "lease.acquire",
-        json!({"workspace_id": workspace_id, "terminal": terminal, "mode": "write", "capability_digest": digest(TOKEN), "role": "coordinator"}),
+        json!({"workspace_id": workspace_id, "terminal": terminal, "mode": "write", "capability_digest": digest(TOKEN), "coordinator_token": COORDINATOR}),
     );
     let lease_id = lease["result"]["lease_id"].as_str().unwrap_or_else(|| panic!("{lease}")).to_string();
     drop(conn);
@@ -86,10 +90,39 @@ fn the_owner_with_the_token_releases_its_lease() {
     let reply = l.s.connect().call(
         3,
         "lease.release",
-        json!({"lease_id": l.lease_id, "caller": l.terminal, "capability_token": TOKEN, "generation": 1, "discretionary": true, "reason": "done"}),
+        json!({"lease_id": l.lease_id, "caller": l.terminal, "capability_token": TOKEN, "generation": 1}),
     );
     assert!(reply.get("result").is_some(), "{reply}");
     assert!(lease_ids(&l).is_empty());
+    let audit =
+        std::fs::read_to_string(l.s.root.join("state/herdr-core/test/orchestration/lease-audit.jsonl")).unwrap();
+    let attempt: Value = serde_json::from_str(audit.lines().next().unwrap()).unwrap();
+    assert_eq!(attempt["action"], "release");
+    assert_eq!(attempt["discretionary"], false);
+}
+
+#[test]
+fn discretionary_release_requires_coordinator_and_records_reason() {
+    let l = leased();
+    let reply = l.s.connect().call(
+        3,
+        "lease.release",
+        json!({
+            "lease_id":l.lease_id, "coordinator_token":COORDINATOR, "discretionary":true, "reason":"operator takeover",
+        }),
+    );
+    assert!(reply.get("result").is_some(), "{reply}");
+    assert!(lease_ids(&l).is_empty());
+    let audit =
+        std::fs::read_to_string(l.s.root.join("state/herdr-core/test/orchestration/lease-audit.jsonl")).unwrap();
+    for line in audit.lines() {
+        let event: Value = serde_json::from_str(line).unwrap();
+        assert_eq!(event["discretionary"], true);
+        assert_eq!(event["reason"], "operator takeover");
+        if event["event"] == "attempt" {
+            assert_eq!(event["action"], "release_discretionary");
+        }
+    }
 }
 
 #[test]

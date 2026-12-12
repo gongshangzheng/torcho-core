@@ -74,10 +74,21 @@ torcho recover --apply          # classify and act on every record after a resta
 Delegate is the only way to create a run. It checks the change graph, asks
 admission, creates the workspace, starts the terminal with the write lease
 token in its environment, and records the run. If any step fails the run is
-parked naming that step; nothing proceeds on a guess. Roles come from the
-delegate request, are recorded at admission, and never change: a worker may
-release its own lease and report its own attempt, a planner creates
-workspaces, and everything else is the coordinator's.
+parked naming that step; nothing proceeds on a guess. The delegate role is
+immutable admitted-run data. Requests authenticate with capabilities. Configure
+HC_ORCH_COORDINATOR_TOKEN as 64 hexadecimal characters before starting core,
+and export it in the coordinating shell. The CLI sends coordinator_token for
+coordinator operations. Caller terminal addresses provide attribution only.
+
+A run's HC_ORCH_LEASE_TOKEN and HC_ORCH_LEASE_GENERATION authorize its own
+lease release and report. Reports remain available after exit, in Settled,
+Verified, and parked states while the bound lease exists. Reaped and Terminated
+records refuse reports. Deleting the lease revokes its capability. A coordinator
+can then record a legal disposition before Reaped. Discretionary lease release
+requires coordinator credentials and a non-empty reason, both recorded in the
+audit. A run token grants only own operations even for a coordinator-role run.
+Terminal and exec children filter HC_ORCH_COORDINATOR_TOKEN after explicit
+environment overrides merge. The daemon retains its boot environment.
 
 A run's panel is `none` unless you ask for `--panel observe` or `--panel
 lead`; there is no panelled default, and a headless run is the normal case. A

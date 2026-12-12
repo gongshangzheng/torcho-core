@@ -7,6 +7,7 @@
 mod common;
 
 use common::Session;
+use common::orchestration::{COORDINATOR, session};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -182,7 +183,7 @@ fn delegate_params(repo: &Path, program: Value) -> Value {
         "checkout": repo.display().to_string(),
         "change": "demo",
         "leaf_id": "22222222-2222-4222-8222-222222222222",
-        "role": "coordinator",
+        "coordinator_token": COORDINATOR,
         "program": program,
     })
 }
@@ -196,7 +197,7 @@ fn delegate_creates_an_executing_run_with_a_bound_write_lease() {
         );
         return;
     };
-    let s = Session::new();
+    let s = session();
     if let Err(reason) = host_ready(&s) {
         skip_reason(&reason);
         return;
@@ -224,7 +225,7 @@ fn delegate_creates_an_executing_run_with_a_bound_write_lease() {
     assert_eq!(leases[0]["capability_digest"].as_str().map(str::len), Some(64), "digest stored, token never returned");
     assert!(leases[0].get("token").is_none());
 
-    let killed = conn.call(4, "run.kill", json!({"run_id": run_id, "attempt": 1, "role": "coordinator"}));
+    let killed = conn.call(4, "run.kill", json!({"run_id": run_id, "attempt": 1, "coordinator_token": COORDINATOR}));
     assert!(killed.get("result").is_some(), "kill reply: {killed}");
     drop(conn);
     let _ = std::fs::remove_dir_all(&bin);
@@ -239,7 +240,7 @@ fn a_failed_terminal_start_parks_naming_the_step() {
         );
         return;
     };
-    let s = Session::new();
+    let s = session();
     if let Err(reason) = host_ready(&s) {
         skip_reason(&reason);
         return;
@@ -270,7 +271,7 @@ fn the_kill_guard_refuses_an_active_run_and_force_parks_it() {
         );
         return;
     };
-    let s = Session::new();
+    let s = session();
     if let Err(reason) = host_ready(&s) {
         skip_reason(&reason);
         return;
@@ -319,7 +320,7 @@ fn the_kill_guard_refuses_an_active_run_and_force_parks_it() {
 
 #[test]
 fn a_document_subscriber_sees_the_board_without_terminal_events() {
-    let s = Session::new();
+    let s = session();
     let _ = s.json(&["server", "status"]);
     let repo = scratch_repo(&s.root);
     let mut sub = s.connect();
@@ -338,7 +339,7 @@ fn a_document_subscriber_sees_the_board_without_terminal_events() {
             "name": "board-demo",
             "branch": "board/demo",
             "base": "HEAD",
-            "role": "planner",
+            "coordinator_token": COORDINATOR,
         }),
     );
     assert!(reply.get("result").is_some(), "workspace create publishes the board: {reply}");

@@ -1006,7 +1006,7 @@ pub struct WorkspaceCreateParams {
     #[arg(skip)]
     pub caller: Option<String>,
     #[arg(skip)]
-    pub role: Option<String>,
+    pub coordinator_token: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema, Clone, Debug)]
@@ -1049,7 +1049,7 @@ pub struct WorkspacePreflightParams {
     #[arg(skip)]
     pub caller: Option<String>,
     #[arg(skip)]
-    pub role: Option<String>,
+    pub coordinator_token: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -1080,7 +1080,7 @@ pub struct WorkspaceMergeParams {
     #[arg(skip)]
     pub caller: Option<String>,
     #[arg(skip)]
-    pub role: Option<String>,
+    pub coordinator_token: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -1099,7 +1099,7 @@ pub struct WorkspaceRemoveParams {
     #[arg(skip)]
     pub caller: Option<String>,
     #[arg(skip)]
-    pub role: Option<String>,
+    pub coordinator_token: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema, Clone, Debug)]
@@ -1133,7 +1133,7 @@ pub struct LeaseAcquireParams {
     #[arg(skip)]
     pub caller: Option<String>,
     #[arg(skip)]
-    pub role: Option<String>,
+    pub coordinator_token: Option<String>,
 }
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
@@ -1176,7 +1176,7 @@ pub struct LeaseReleaseParams {
     #[arg(skip)]
     pub caller: Option<String>,
     #[arg(skip)]
-    pub role: Option<String>,
+    pub coordinator_token: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -1191,7 +1191,7 @@ pub struct LeaseClearBarrierParams {
     #[arg(skip)]
     pub caller: Option<String>,
     #[arg(skip)]
-    pub role: Option<String>,
+    pub coordinator_token: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -1233,8 +1233,7 @@ pub struct DelegateParams {
     pub change: String,
     /// The leaf id to delegate.
     pub leaf_id: String,
-    /// Stated role; omitted defaults to worker. A caller terminal's bound
-    /// run role wins over this.
+    /// The admitted run role; omitted uses the graph role or worker.
     #[arg(long)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
@@ -1253,6 +1252,8 @@ pub struct DelegateParams {
     #[arg(long)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reclaim_policy: Option<String>,
+    #[arg(skip)]
+    pub coordinator_token: Option<String>,
     #[arg(skip)]
     pub caller: Option<String>,
 }
@@ -1320,7 +1321,7 @@ pub struct RunIdParams {
     #[arg(skip)]
     pub caller: Option<String>,
     #[arg(skip)]
-    pub role: Option<String>,
+    pub coordinator_token: Option<String>,
 }
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
@@ -1340,12 +1341,16 @@ pub struct RunDecideParams {
     #[arg(skip)]
     pub caller: Option<String>,
     #[arg(skip)]
-    pub role: Option<String>,
+    pub coordinator_token: Option<String>,
 }
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
 pub struct RunReportParams {
     pub run_id: String,
+    #[arg(long)]
+    pub capability_token: Option<String>,
+    #[arg(long)]
+    pub generation: Option<u64>,
     #[arg(long, default_value_t = 1)]
     #[serde(default = "one_attempt")]
     pub attempt: u32,
@@ -1363,7 +1368,7 @@ pub struct RunReportParams {
     #[arg(skip)]
     pub caller: Option<String>,
     #[arg(skip)]
-    pub role: Option<String>,
+    pub coordinator_token: Option<String>,
 }
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
@@ -1379,7 +1384,7 @@ pub struct RunRecoverParams {
     #[arg(skip)]
     pub caller: Option<String>,
     #[arg(skip)]
-    pub role: Option<String>,
+    pub coordinator_token: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]

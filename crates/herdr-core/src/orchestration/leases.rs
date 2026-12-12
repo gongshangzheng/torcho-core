@@ -515,6 +515,7 @@ impl Store {
                     map,
                     &remove_lease_id,
                     "release",
+                    None,
                     request.now_ms,
                     |leases| {
                         written.set(written.get() + 1);
@@ -714,6 +715,7 @@ pub fn audited_delete(
     leases: &mut BTreeMap<String, LeaseRecord>,
     lease_id: &str,
     action: &'static str,
+    reason: Option<&str>,
     now_ms: u64,
     persist: impl FnOnce(&BTreeMap<String, LeaseRecord>) -> Result<(), RpcError>,
     sync_dir: &dyn Fn() -> Result<(), RpcError>,
@@ -726,6 +728,8 @@ pub fn audited_delete(
             lease_id: lease_id.to_string(),
             workspace_id,
             action: action.to_string(),
+            discretionary: action == "release_discretionary",
+            reason: reason.map(str::to_owned),
             ms: now_ms,
         })
         .map_err(|e| RpcError::internal(format!("cannot append the audit attempt: {e}")))?;
@@ -765,6 +769,8 @@ pub fn audited_delete(
         lease_id: lease_id.to_string(),
         ms: crate::runtime::now_ms(),
         ok: true,
+        discretionary: action == "release_discretionary",
+        reason: reason.map(str::to_owned),
     }) {
         let message = e.to_string();
         barrier

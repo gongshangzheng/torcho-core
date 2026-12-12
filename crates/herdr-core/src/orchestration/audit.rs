@@ -20,10 +20,23 @@ pub enum AuditEvent {
         workspace_id: String,
         /// "release" or "prune".
         action: String,
+        #[serde(default)]
+        discretionary: bool,
+        #[serde(default)]
+        reason: Option<String>,
         ms: u64,
     },
     /// Written after the deletion is on disk.
-    Result { operation_id: String, lease_id: String, ms: u64, ok: bool },
+    Result {
+        operation_id: String,
+        lease_id: String,
+        ms: u64,
+        ok: bool,
+        #[serde(default)]
+        discretionary: bool,
+        #[serde(default)]
+        reason: Option<String>,
+    },
     /// A person cleared the recovery barrier with a reason.
     BarrierCleared { operation_id: String, reason: String, ms: u64 },
 }
@@ -97,6 +110,8 @@ mod tests {
             lease_id: "lease".into(),
             workspace_id: "ws".into(),
             action: "release".into(),
+            discretionary: false,
+            reason: None,
             ms: 1,
         }
     }

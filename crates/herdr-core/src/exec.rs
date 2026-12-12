@@ -91,7 +91,10 @@ fn env(
     }
     env.insert("PWD".into(), cwd.into());
     env.extend(extra);
-    env.retain(|key, _| !crate::platform::resume_env(key.as_ref()));
+    env.retain(|key, _| {
+        !crate::platform::resume_env(key.as_ref())
+            && !crate::platform::environment_key_eq(key.as_ref(), crate::orchestration::identity::COORDINATOR_TOKEN)
+    });
     env.insert(crate::sweep::VAR.into(), token.into());
     env
 }
