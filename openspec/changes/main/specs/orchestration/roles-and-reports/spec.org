@@ -59,8 +59,11 @@ that would hold it.
 
 ** Requirement: Each run executes in its own terminal
 Each run SHALL execute in a terminal created for it, never shared with another
-run, with the workspace path as its working directory and without
-~die_with_parent~.
+run, with the workspace path as its working directory. Its survival policy
+SHALL set the terminal's ~die_with_parent~ flag: a run admitted
+~ephemeral_parent~ (the default for a delegated sub-agent) starts with
+~die_with_parent~ set and ends through the daemon's existing parent-death
+path; a run admitted ~independent~ starts with the flag clear.
 
 *** Scenario: Runs never share a terminal
 - *WHEN* two runs execute at the same time
