@@ -383,26 +383,25 @@ pub(super) async fn lease_release(core: Ctx<'_>, p: LeaseReleaseParams) -> Resul
         let st = core.lock();
         let lease =
             st.orchestration.leases.leases.get(&p.lease_id).ok_or_else(|| not_found("lease", &p.lease_id))?.clone();
-        let own = p.caller.as_deref().is_some_and(|address| {
-            address == lease.terminal
-                || st.orchestration.runs.runs.values().any(|r| {
-                    r.terminal.as_deref() == Some(address) && r.lease_id.as_deref() == Some(p.lease_id.as_str())
-                })
-        });
+        // Ownership is the token, never the stated caller address.
+        let own = match &p.capability_token {
+            Some(token) => {
+                let presented = digest_of_token(token)?;
+                if p.generation != Some(lease.generation) || presented != lease.capability_digest {
+                    return Err(RpcError::new(
+                        crate::orchestration::leases::KIND_FORBIDDEN,
+                        format!("the capability presented does not match lease {}", lease.lease_id),
+                        "the capability is held by the terminal's own process; run `torcho lease release` inside it, or release with --discretionary --reason ...",
+                    ));
+                }
+                true
+            }
+            None => false,
+        };
         crate::orchestration::roles::decide(
             caller,
             if own { Operation::LeaseReleaseOwn } else { Operation::LeaseReleaseForeign },
         )?;
-        if let Some(token) = &p.capability_token {
-            let presented = digest_of_token(token)?;
-            if p.generation != Some(lease.generation) || presented != lease.capability_digest {
-                return Err(RpcError::new(
-                    crate::orchestration::leases::KIND_FORBIDDEN,
-                    format!("the capability presented does not match lease {}", lease.lease_id),
-                    "the capability is held by the terminal's own process; run `torcho lease release` inside it, or release with --discretionary --reason ...",
-                ));
-            }
-        }
     }
     if p.discretionary && p.reason.as_deref().is_none_or(|r| r.trim().is_empty()) {
         return Err(RpcError::invalid_params(
