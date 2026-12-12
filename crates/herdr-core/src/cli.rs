@@ -2,7 +2,7 @@
 
 use crate::api::{
     AttachParams, ExecParams, InterruptParams, KeysParams, LabelParams, ListParams, PutParams, ReadParams, RunParams,
-    SendParams, SubscribeParams, TerminalParams, WaitParams,
+    SendParams, SubscribeParams, TerminalForceParams, TerminalParams, WaitParams,
 };
 use crate::client;
 use crate::paths::Paths;
@@ -52,9 +52,9 @@ enum Cmd {
     /// Show one terminal.
     Get(TerminalParams),
     /// End a terminal's program (hangup, then escalate).
-    Kill(TerminalParams),
+    Kill(TerminalForceParams),
     /// Remove a finished terminal.
-    Rm(TerminalParams),
+    Rm(TerminalForceParams),
     /// Set labels (key=value; key= removes).
     Label(LabelParams),
     /// Keep a live terminal after loss (--off disables).

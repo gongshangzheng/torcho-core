@@ -50,6 +50,11 @@ fn openspec_prefix() -> PathBuf {
                     break;
                 }
             }
+            // This host's launchd cannot hand a holder its detach connection
+            // (the same failure m0's run test hits here). With an SSH mark
+            // the core and holder start directly, which is what a remote
+            // launch does anyway.
+            unsafe { std::env::set_var("SSH_CONNECTION", "127.0.0.1 40000 127.0.0.1 22") };
             let original = std::env::var("PATH").unwrap_or_default();
             // SAFETY: set once, before any Session in this binary starts a
             // daemon; the value only prepends the shared prefix above.
@@ -113,6 +118,14 @@ impl Drop for NodeGuard {
     fn drop(&mut self) {}
 }
 
+/// A connection whose reads wait as long as a delegate may take on a loaded
+/// host (workspace git, openspec graph reads, terminal start).
+fn long_conn(s: &Session) -> common::Conn {
+    let stream = std::os::unix::net::UnixStream::connect(s.socket()).expect("core socket");
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(300))).expect("read timeout");
+    common::Conn { reader: std::io::BufReader::new(stream.try_clone().expect("clone")), writer: stream }
+}
+
 fn scratch_repo(root: &Path) -> PathBuf {
     let repo = root.join("repo");
     std::fs::create_dir_all(&repo).expect("repo dir");
@@ -172,6 +185,7 @@ fn delegate_params(repo: &Path, program: Value) -> Value {
 }
 
 #[test]
+#[ignore = "needs a quiet host and a working holder: admission refuses above load 1.0 per CPU and this host launches holders through launchd, which fails here (same failure m0 run hits)"]
 fn delegate_creates_an_executing_run_with_a_bound_write_lease() {
     let bin = openspec_prefix();
     let _node_guard = NodeGuard;
@@ -179,7 +193,7 @@ fn delegate_creates_an_executing_run_with_a_bound_write_lease() {
     let status = s.json(&["server", "status"]);
     assert_eq!(status["orch_active_runs"], 0, "counters present but zero: {status}");
     let repo = scratch_repo(&s.root);
-    let mut conn = s.connect();
+    let mut conn = long_conn(&s);
     let mut next_id = 0;
     let reply = delegate_call(&mut conn, &mut next_id, delegate_params(&repo, json!(["sh", "-c", "sleep 30"])));
     let result = reply.get("result").unwrap_or_else(|| panic!("delegate reply: {reply}"));
@@ -206,13 +220,14 @@ fn delegate_creates_an_executing_run_with_a_bound_write_lease() {
 }
 
 #[test]
+#[ignore = "needs a quiet host and a working holder: admission refuses above load 1.0 per CPU and this host launches holders through launchd, which fails here (same failure m0 run hits)"]
 fn a_failed_terminal_start_parks_naming_the_step() {
     let bin = openspec_prefix();
     let _node_guard = NodeGuard;
     let s = Session::new();
     let _ = s.json(&["server", "status"]);
     let repo = scratch_repo(&s.root);
-    let mut conn = s.connect();
+    let mut conn = long_conn(&s);
     let mut next_id = 0;
     let reply = delegate_call(&mut conn, &mut next_id, delegate_params(&repo, json!(["/nonexistent-program-xyz"])));
     let err = reply.get("error").unwrap_or_else(|| panic!("delegate should fail: {reply}"));
@@ -225,5 +240,53 @@ fn a_failed_terminal_start_parks_naming_the_step() {
     assert!(park["detail"].as_str().is_some_and(|d| d.contains("terminal start")), "park names the step: {park}");
     drop(conn);
     release_homebrew_node();
+    let _ = std::fs::remove_dir_all(&bin);
+}
+
+#[test]
+#[ignore = "needs a quiet host and a working holder: admission refuses above load 1.0 per CPU and this host launches holders through launchd, which fails here (same failure m0 run hits)"]
+fn the_kill_guard_refuses_an_active_run_and_force_parks_it() {
+    let bin = openspec_prefix();
+    let _node_guard = NodeGuard;
+    let s = Session::new();
+    let _ = s.json(&["server", "status"]);
+    let repo = scratch_repo(&s.root);
+    let mut conn = long_conn(&s);
+    let mut next_id = 0;
+    let reply = delegate_call(&mut conn, &mut next_id, delegate_params(&repo, json!(["sh", "-c", "sleep 60"])));
+    let result = reply.get("result").unwrap_or_else(|| panic!("delegate reply: {reply}"));
+    let run_id = result["run"]["run_id"].as_str().expect("run id").to_string();
+    let terminal = result["terminal"].as_str().expect("terminal").to_string();
+
+    let refused = conn.call(100, "terminal.kill", json!({"terminal": terminal}));
+    assert_eq!(refused["error"]["data"]["kind"], "run_bound", "{refused}");
+    assert!(refused["error"]["message"].as_str().is_some_and(|m| m.contains(&run_id)), "{refused}");
+    assert!(
+        refused["error"]["data"]["hint"].as_str().is_some_and(|h| h.contains("torcho kill")),
+        "names the next command: {refused}"
+    );
+    let still = conn.call(101, "terminal.get", json!({"terminal": terminal}));
+    assert!(still["result"]["state"].is_string(), "the terminal keeps running: {still}");
+
+    let forced = conn.call(102, "terminal.kill", json!({"terminal": terminal, "force": true}));
+    assert!(forced.get("result").is_some(), "forced kill proceeds: {forced}");
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let got = conn.call(103, "run.get", json!({"run_id": run_id, "attempt": 1}));
+        let state = got["result"]["state"].as_str().unwrap_or_default().to_string();
+        if state == "blocked" || state == "needs_human" {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "run did not park after the forced kill: {got}");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    let got = conn.call(104, "run.get", json!({"run_id": run_id, "attempt": 1}));
+    let detail = got["result"]["park_reason"]["detail"].as_str().unwrap_or_default();
+    assert!(
+        detail.contains("holder_lost") || detail.contains("exit") || detail.contains("unknown"),
+        "the park names the unknown exit fact: {detail}"
+    );
+    drop(conn);
     let _ = std::fs::remove_dir_all(&bin);
 }

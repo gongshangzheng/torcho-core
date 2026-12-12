@@ -456,8 +456,36 @@ async fn terminal_get(core: Ctx<'_>, p: TerminalParams) -> Result<Public, RpcErr
     result
 }
 
+/// The kill and rm guard (I28): a terminal bound to an active run is refused
+/// without `force`, naming the run and the command that owns the lifecycle.
+/// The guard reads orchestration state and writes none of it; a forced call
+/// proceeds on the shipped path, and the park arrives through the finish
+/// observation the daemon already performs.
+fn guard_run_bound(core: &Core, id: u32, force: bool, action: &str) -> Result<(), RpcError> {
+    if force {
+        return Ok(());
+    }
+    let address = crate::terminals::address(id);
+    let bound = {
+        let st = core.lock();
+        crate::orchestration::roles::active_run_for_terminal(&st.orchestration.runs, &address)
+    };
+    let Some((run_id, attempt)) = bound else { return Ok(()) };
+    let (verb, why) = if action == "rm" {
+        ("torcho close", "removing it would forget a run whose lifecycle is still open")
+    } else {
+        ("torcho kill", "killing it would leave the run with an unknown exit fact")
+    };
+    Err(RpcError::new(
+        "run_bound",
+        format!("{address} is bound to active run {run_id} attempt {attempt}; {why}"),
+        format!("use `{verb} {run_id}` for the run's lifecycle, or repeat with --force to proceed anyway"),
+    ))
+}
+
 async fn terminal_kill(core: Ctx<'_>, p: TerminalForceParams) -> Result<Public, RpcError> {
     let id = resolve(core, &p.terminal)?;
+    guard_run_bound(core, id, p.force, "kill")?;
     if core.lock().reg.terminals.get(&id).is_some_and(|t| t.is_live()) {
         core.lock().killing.insert(id);
         core.kill(&[id]).await;
@@ -470,6 +498,7 @@ async fn terminal_kill(core: Ctx<'_>, p: TerminalForceParams) -> Result<Public, 
 
 async fn terminal_rm(core: Ctx<'_>, p: TerminalForceParams) -> Result<RemoveResult, RpcError> {
     let id = resolve(core, &p.terminal)?;
+    guard_run_bound(core, id, p.force, "rm")?;
     {
         let mut st = core.lock();
         if st.reg.terminals.get(&id).is_some_and(|t| t.is_live()) {
@@ -1059,6 +1088,59 @@ async fn rpc_discover(_: Ctx<'_>, _: Empty) -> Result<serde_json::Value, RpcErro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// I28: the kill and rm guard reads orchestration state and writes none of
+    /// it. The three calls — refused without force, forced, and an unbound
+    /// terminal — leave every orchestration table byte-identical.
+    #[test]
+    fn kill_guard_reads_and_never_writes() {
+        let root = crate::test_tmp().join(format!("hc-kill-guard-{}", crate::platform::random_hex()));
+        let paths = crate::paths::Paths {
+            socket: root.join("run/core.sock"),
+            holder_socket: root.join("run/core.holder.sock"),
+            state: root.join("state"),
+            config: root.join("config.toml"),
+        };
+        paths.create_dirs().expect("dirs");
+        let core = Core::start(paths, CoreInfo { id: "test".into(), name: "test".into() }).expect("core starts");
+        let (bound_id, free_id, address) = {
+            let mut st = core.lock();
+            let bound = st
+                .reg
+                .create(NewTerminal { argv: vec!["sh".into()], cwd: "/".into(), ..Default::default() }, 1000)
+                .expect("bound terminal");
+            let free = st
+                .reg
+                .create(NewTerminal { argv: vec!["sh".into()], cwd: "/".into(), ..Default::default() }, 1001)
+                .expect("free terminal");
+            let address = st.reg.terminals[&bound].address.clone();
+            let mut record = crate::orchestration::run::sample_record(crate::orchestration::run::State::Executing);
+            record.terminal = Some(address.clone());
+            st.orchestration.runs.put(record).expect("run record");
+            (bound, free, address)
+        };
+        let snapshot = || {
+            let st = core.lock();
+            (
+                serde_json::to_vec(&st.orchestration.runs.snapshot()).expect("runs serialize"),
+                serde_json::to_vec(&st.orchestration.leases.snapshot()).expect("leases serialize"),
+                serde_json::to_vec(&st.orchestration.workspaces.snapshot()).expect("workspaces serialize"),
+            )
+        };
+        let before = snapshot();
+        let refused = guard_run_bound(&core, bound_id, false, "kill").expect_err("refused without force");
+        assert_eq!(refused.kind, "run_bound");
+        assert!(refused.message.contains(&address), "names the terminal: {}", refused.message);
+        assert!(refused.hint.contains("torcho kill"), "names the next command: {}", refused.hint);
+        let rm_refused = guard_run_bound(&core, bound_id, false, "rm").expect_err("rm refused too");
+        assert!(rm_refused.hint.contains("torcho close"), "{}", rm_refused.hint);
+        guard_run_bound(&core, bound_id, true, "kill").expect("forced proceeds");
+        guard_run_bound(&core, free_id, false, "kill").expect("unbound proceeds");
+        let after = snapshot();
+        assert_eq!(before, after, "the guard wrote no orchestration record");
+        drop(core);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     /// I13: the released Terminal schema keeps exactly its released fields.
     /// The compat test permits additive optional fields elsewhere, so this

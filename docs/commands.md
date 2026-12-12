@@ -287,8 +287,9 @@ Arguments:
   [TERMINAL]  The terminal: `t7`, a name, or `machine/t7`
 
 Options:
-      --json  JSON output even in a terminal
-  -h, --help  Print help
+      --force  Run-bound guard override: proceed even though an active run is bound to this terminal
+      --json   JSON output even in a terminal
+  -h, --help   Print help
 ```
 
 ## hc label
@@ -481,8 +482,9 @@ Arguments:
   [TERMINAL]  The terminal: `t7`, a name, or `machine/t7`
 
 Options:
-      --json  JSON output even in a terminal
-  -h, --help  Print help
+      --force  Run-bound guard override: proceed even though an active run is bound to this terminal
+      --json   JSON output even in a terminal
+  -h, --help   Print help
 ```
 
 ## hc run

@@ -178,6 +178,18 @@ pub fn decide(caller: Role, operation: Operation) -> Result<(), RpcError> {
         .error())
 }
 
+/// The active run bound to a terminal address, if any: the read-only query
+/// the kill and rm guard uses (I28). "Active" is a non-terminal run state,
+/// so a reaped or terminated run's terminal can be removed freely, and a
+/// parked run is still active because its lease may be held and its exit
+/// unknown. Returns the run id and attempt, never a record.
+pub fn active_run_for_terminal(runs: &Table, address: &str) -> Option<(String, u32)> {
+    runs.runs
+        .values()
+        .find(|record| record.terminal.as_deref() == Some(address) && !record.state.is_terminal())
+        .map(|record| (record.run_id.clone(), record.attempt))
+}
+
 /// Resolve the role a caller acts with, from the caller terminal address and
 /// the run table. A terminal bound to a non-terminal run acts with that run's
 /// recorded role; an unbound terminal, or one whose run is already terminal,
