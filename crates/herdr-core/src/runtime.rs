@@ -333,10 +333,12 @@ impl Core {
         if let Err(e) = recorded {
             let _ = writeln!(io::stderr(), "core: cannot record a run finish: {}", e.message);
         }
-        // Base row 13 extension: the settled run's report capture.
+        // Base row 13 extension: the settled run's report capture, then the
+        // document publication for the change this observation made.
         if let Err(e) = crate::orchestration::report::capture_settled(self, st, &terminal) {
             let _ = writeln!(io::stderr(), "core: cannot capture a run report: {}", e.message);
         }
+        crate::orchestration::docs::publish(self, st);
     }
 
     /// Reconcile the runs the daemon just learned something about: the whole

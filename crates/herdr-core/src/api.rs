@@ -38,6 +38,7 @@ mod orchestration;
 mod put;
 mod run;
 mod types;
+pub(crate) use doc::set_in_state;
 use doc::*;
 use put::*;
 pub use put::{begin_read, forget_puts};

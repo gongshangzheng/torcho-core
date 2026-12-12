@@ -99,10 +99,14 @@ fn gate(core: &Core, caller: Option<&str>, stated: Option<&str>, operation: Oper
     Ok(role)
 }
 
+/// Persist what the handler changed and publish the documents for it: the
+/// one place a mutating handler ends, so publication happens on phase and
+/// classification changes only.
 async fn save(core: &Core) -> Result<(), RpcError> {
     {
-        let st = core.lock();
+        let mut st = core.lock();
         st.orchestration.save_dirty();
+        crate::orchestration::docs::publish(core, &mut st);
     }
     core.flush_saved().await
 }
@@ -139,6 +143,9 @@ pub(super) async fn workspace_create(
     };
     let outcome = {
         let mut st = core.lock();
+        // Registration is part of creation's promise: the record keys the
+        // repository by its common directory, so it must exist first.
+        st.orchestration.workspaces.register_repository(&checkout, now_ms())?;
         crate::orchestration::workspace::create_workspace(
             &mut st.orchestration.workspaces,
             &root,

@@ -8,6 +8,7 @@
 pub mod admission;
 pub mod audit;
 pub mod barrier;
+pub mod docs;
 pub mod git;
 pub mod graph;
 pub mod leases;
@@ -34,6 +35,9 @@ pub struct Tables {
     pub runs: run::Table,
     /// Per-repository merge serialization, shared by every merge call.
     pub merge_locks: std::sync::Arc<workspace::MergeLocks>,
+    /// The last value published per document name: a settled document is not
+    /// rewritten, so terminal output never bumps a version.
+    pub docs_published: std::collections::BTreeMap<String, serde_json::Value>,
     /// The startup reconcile runs once per boot. The guard lives here, beside the
     /// records it covers and under the state lock, so no second mutex exists next
     /// to `Core::state`.
@@ -56,6 +60,7 @@ impl Default for Tables {
             leases: Default::default(),
             runs: Default::default(),
             merge_locks: std::sync::Arc::new(workspace::MergeLocks::new()),
+            docs_published: Default::default(),
             reconciled: false,
             files: None,
         }
@@ -76,6 +81,7 @@ impl Tables {
             leases: leases::Table::load(&dir.join(leases::FILE)),
             runs: run::Table::load(&dir.join(run::FILE)),
             merge_locks: std::sync::Arc::new(workspace::MergeLocks::new()),
+            docs_published: Default::default(),
             reconciled: false,
             files: Some(files),
         })

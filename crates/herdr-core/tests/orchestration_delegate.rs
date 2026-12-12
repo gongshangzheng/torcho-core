@@ -316,3 +316,43 @@ fn the_kill_guard_refuses_an_active_run_and_force_parks_it() {
     drop(conn);
     let _ = std::fs::remove_dir_all(&bin);
 }
+
+#[test]
+fn a_document_subscriber_sees_the_board_without_terminal_events() {
+    let s = Session::new();
+    let _ = s.json(&["server", "status"]);
+    let repo = scratch_repo(&s.root);
+    let mut sub = s.connect();
+    let snapshot = sub.call(1, "events.subscribe", json!({"docs": ["torcho.*"]}));
+    assert_eq!(
+        snapshot["result"]["terminals"],
+        json!([]),
+        "a document filter carries no terminal snapshot: {snapshot}"
+    );
+    let mut conn = long_conn(&s);
+    let reply = conn.call(
+        2,
+        "workspace.create",
+        json!({
+            "checkout": repo.display().to_string(),
+            "name": "board-demo",
+            "branch": "board/demo",
+            "base": "HEAD",
+            "role": "planner",
+        }),
+    );
+    assert!(reply.get("result").is_some(), "workspace create publishes the board: {reply}");
+    // The first event this subscriber receives is the board document, and it
+    // carries no terminal fact.
+    let mut line = String::new();
+    use std::io::BufRead;
+    sub.reader.read_line(&mut line).expect("a document event");
+    let event: Value = serde_json::from_str(&line).expect("json event line");
+    assert_eq!(event["params"]["type"], "doc", "document event: {event}");
+    assert_eq!(event["params"]["data"]["name"], "torcho.board", "{event}");
+    let board = conn.call(3, "doc.get", json!({"name": "torcho.board"}));
+    assert_eq!(board["result"]["value"]["active"], 0, "{board}");
+    assert!(board["result"]["value"]["runs"].as_array().is_some(), "{board}");
+    drop(conn);
+    drop(sub);
+}

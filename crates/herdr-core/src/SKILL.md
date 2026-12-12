@@ -55,6 +55,44 @@ children start agents unless you say so. Codex needs `--no-daemon`.
 If a launch says the task was not sent, read the terminal first (a trust
 dialog may be open), fix that, then send the task. Don't blindly resend.
 
+## Orchestrate supervised runs with torcho
+
+`torcho` is the second binary for supervised work: it delegates a task to an
+agent in its own workspace, tracks the run, and reclaims it. One command is
+one API call. `hc` gains nothing; use `torcho` for this.
+
+```sh
+torcho delegate openspec/changes/demo --leaf 22222222 -- sh -c 'claude -p ...'
+torcho ls                       # every run, with state and workspace
+torcho get <run>                # one run record
+torcho wait <run>               # until settled or parked; --timeout is a check-in
+torcho kill <run>               # end its terminal; the exit fact still lands
+torcho reap                     # reclaim every settled run whose gate holds
+torcho recover --apply          # classify and act on every record after a restart
+```
+
+Delegate is the only way to create a run. It checks the change graph, asks
+admission, creates the workspace, starts the terminal with the write lease
+token in its environment, and records the run. If any step fails the run is
+parked naming that step; nothing proceeds on a guess. Roles come from the
+delegate request, are recorded at admission, and never change: a worker may
+release its own lease and report its own attempt, a planner creates
+workspaces, and everything else is the coordinator's.
+
+A run's panel is `none` unless you ask for `--panel observe` or `--panel
+lead`; there is no panelled default, and a headless run is the normal case. A
+worker's survival is `ephemeral_parent`, so it ends with its parent.
+
+The board is a document, not an event stream: subscribe with
+`hc events --doc 'torcho.*'` to receive `torcho.board` and `torcho.run.<short>`
+when a run changes phase or parks. Output never rewrites a document. A client
+renders the board wherever it likes; the runtime stores no layout.
+
+`hc kill` and `hc rm` refuse a terminal bound to an active run and name the
+`torcho` command to use instead. `--force` proceeds, and the run parks because
+its terminal's exit is no longer observable. Remove a terminal only after its
+run is closed.
+
 ## Wait well
 
 - `hc wait --children all`: until none of your children is working.
