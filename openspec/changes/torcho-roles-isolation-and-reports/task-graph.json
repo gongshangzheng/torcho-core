@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "taskModel": "leaf-v1",
   "sourcePath": "tasks.org",
-  "sourceSha256": "99ebc1c7840a4509106cbc79d8c707ca17b04dd79a30952469d4351367d70a0e",
+  "sourceSha256": "33f1e7fc7f243a0b0d08a26e68b2fe720f795f3df6649e2e1ed52cf43ae2151d",
   "nodes": [
     {
       "taskId": "71423a1b-33c9-4d0d-b0b0-1b5769fdfcef",
@@ -180,13 +180,13 @@
           "criteriaSha256": "2778d478ff3e8e61f5176b69100acecc31423d3eca57e9bdaa5db84f886f74eb",
           "status": "verified_pass",
           "validPass": true,
-          "recordCount": 1,
+          "recordCount": 2,
           "latestResult": "pass",
           "latestMatchingResult": "pass",
           "latestCriteriaSha256": "2778d478ff3e8e61f5176b69100acecc31423d3eca57e9bdaa5db84f886f74eb",
-          "latestRecordedAt": "2026-12-12T00:42:44.197Z",
+          "latestRecordedAt": "2026-12-12T00:44:44.807Z",
           "latestPassCriteriaSha256": "2778d478ff3e8e61f5176b69100acecc31423d3eca57e9bdaa5db84f886f74eb",
-          "latestPassRecordedAt": "2026-12-12T00:42:44.197Z"
+          "latestPassRecordedAt": "2026-12-12T00:44:44.807Z"
         }
       },
       "summary": {
@@ -200,7 +200,7 @@
     {
       "taskId": "c4a1e001-0004-4000-8000-000000000004",
       "position": "1.4",
-      "line": 61,
+      "line": 68,
       "state": "TODO",
       "materializedState": "TODO",
       "role": "leaf",
@@ -251,7 +251,7 @@
     {
       "taskId": "c4a1e001-0005-4000-8000-000000000005",
       "position": "1.5",
-      "line": 70,
+      "line": 77,
       "state": "TODO",
       "materializedState": "TODO",
       "role": "leaf",
