@@ -2,14 +2,14 @@
   "formatVersion": 1,
   "taskModel": "leaf-v1",
   "sourcePath": "tasks.org",
-  "sourceSha256": "dcd916ca755be67c401e9e20e42815aeda2b7a8932ce1f8a289a05cf9517e137",
+  "sourceSha256": "9a8c51e987e150d1fad725744a7b4a0831b578223d191fff37c5de070d4e1a63",
   "nodes": [
     {
       "taskId": "07c2afc9-194f-4b60-aecd-3cd3fb479364",
       "position": "1",
       "line": 6,
-      "state": "TODO",
-      "materializedState": "TODO",
+      "state": "DOING",
+      "materializedState": "DOING",
       "role": "parent",
       "ancestorIds": [],
       "childIds": [
@@ -57,8 +57,8 @@
       "taskId": "c79ccfce-c734-4842-80a9-5cc8938ab6dc",
       "position": "1.1",
       "line": 11,
-      "state": "TODO",
-      "materializedState": "TODO",
+      "state": "DOING",
+      "materializedState": "DOING",
       "role": "leaf",
       "parentId": "07c2afc9-194f-4b60-aecd-3cd3fb479364",
       "ancestorIds": [
@@ -130,7 +130,7 @@
         "reason": "entry_blocked",
         "undeliveredChildIds": [],
         "evidence": {
-          "criteriaSha256": "ac8271172ab9a84f21e6448aee1b2d1e29164e0c20bfd070c442587a80fb6c4e",
+          "criteriaSha256": "c890b1571e75df0245ce67358e53c44d994efd32360511078d6cd2e8bf7b167d",
           "status": "missing_evidence",
           "validPass": false,
           "recordCount": 0

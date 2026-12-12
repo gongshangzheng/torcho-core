@@ -3,12 +3,12 @@
 #+OPENSPEC_TASK_MODEL: leaf-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 
-* TODO Child 5 torcho-rpc-cli-and-host-bridge
+* DOING Child 5 torcho-rpc-cli-and-host-bridge
 :PROPERTIES:
 :ID: 07c2afc9-194f-4b60-aecd-3cd3fb479364
 :END:
 The wire boundary of the orchestration layer: the additive method inventory in the single method table, wire compatibility against the released schema, the delegate path as the production entry point for children 1 to 4, the kill and rm guard, the torcho binary with its flat surface, orchestration documents on the existing channel, and the manual updates. Base rows 4 to 12 plus one row-13 extension line; shared-file edits in leases.rs, run/provision.rs, roles.rs, and orchestration/mod.rs stated in design.org.
-** TODO RPC registration, types, and schema regeneration
+** DOING RPC registration, types, and schema regeneration
 :PROPERTIES:
 :ID: c79ccfce-c734-4842-80a9-5cc8938ab6dc
 :FILES: crates/herdr-core/src/api.rs,crates/herdr-core/src/api/types.rs,crates/herdr-core/src/api/orchestration.rs,schema/hc.openrpc.json
