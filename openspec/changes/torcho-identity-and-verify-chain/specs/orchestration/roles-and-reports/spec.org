@@ -3,12 +3,11 @@
 * MODIFIED Requirements
 
 ** Requirement: The trust boundary is stated
-The daemon SHALL establish every caller's authority from a capability it
-itself minted or its operator placed, and SHALL NOT derive authority from a
-role string a request states or from a caller address alone. The ~caller~
-terminal address SHALL locate and attribute a request; it SHALL NOT
-authorize one. Authority comes from exactly two token sources, stated below;
-anything else holds the worker role at most.
+The daemon SHALL authorize identity-dependent mutations through a verified
+coordinator capability or a target-bound run capability. A role string or
+caller address SHALL grant no authority. Missing or invalid credentials
+SHALL refuse before writing. Worker in a refusal SHALL name only the
+unauthenticated ceiling.
 
 *** Scenario: The coordinator token authorizes the coordinator
 - *WHEN* a request carries ~coordinator_token~ whose digest equals the digest of ~HC_ORCH_COORDINATOR_TOKEN~, read from the daemon process's environment at boot and held in memory only
@@ -19,8 +18,8 @@ anything else holds the worker role at most.
 - *THEN* the field is treated as absent, the caller resolves through its run token if one matches, or holds worker at most, and the refusal names what was checked
 
 *** Scenario: A run token acts only within its own run
-- *WHEN* a request carries ~capability_token~ whose digest matches the lease record of a run in a non-terminal state
-- *THEN* the caller acts with that run's recorded role, and only for releasing that run's own lease and reporting that run's own attempt
+- *WHEN* a request carries ~capability_token~ matching a bound lease's digest and generation
+- *THEN* the trusted identity names that lease, run, and attempt, and authorizes only a matching own release or own report within the allowed state window
 
 *** Scenario: A coordinator-role run's token still cannot coordinate
 - *WHEN* a request carries the capability token of a run whose recorded role is coordinator and asks to merge, remove, decide, or clear the barrier
@@ -28,11 +27,11 @@ anything else holds the worker role at most.
 
 *** Scenario: A released lease's token authorizes nothing
 - *WHEN* a caller presents a token whose digest matched a lease record that is no longer in the lease table
-- *THEN* the run-token identity does not resolve, and the caller holds worker at most
+- *THEN* the run-token identity does not resolve and every identity-dependent mutation is refused without a record change
 
 *** Scenario: A caller address without a token is a worker
 - *WHEN* a request carries only a ~caller~ terminal address, bound or unbound, and no matching token
-- *THEN* the caller holds the worker role for authorization on every mutating operation, whatever role the run bound to that address records; the address still names the caller in records and locates which run a request is about
+- *THEN* every identity-dependent mutation is refused without changing records, whatever role the addressed run records; the address only supplies attribution
 
 *** Scenario: A coordinator run's terminal address grants no authority
 - *WHEN* a request with no token states the ~caller~ address of a run whose recorded role is coordinator and asks to merge, remove, decide, or clear the barrier
@@ -40,18 +39,26 @@ anything else holds the worker role at most.
 
 *** Scenario: A wrong run token cannot be upgraded by its caller address
 - *WHEN* a request presents a ~capability_token~ whose digest matches no live lease and states a ~caller~ address bound to a run with an admitted role
-- *THEN* the caller holds the worker ceiling for that operation; the failed presentation is not repaired by the address
+- *THEN* the request is refused before any write; the caller address supplies no credential or own-run binding
 
 *** Scenario: No statement grants authority
 - *WHEN* a request carries no matching token
 - *THEN* no method except ~run.delegate~ reads a ~role~ request field, and the caller resolves as the caller-address rules above state
 
 *** Scenario: A worker process can report, not verify
-- *WHEN* the worker program inside a run terminal calls ~run.report~ for its own attempt with its run's capability token while the record is settled and not yet past verification
-- *THEN* the disposition is recorded under its run's worker role, the record shows the report came from the run's own terminal, and a record already past verification accepts no further report
+- *WHEN* a caller reports its own attempt with the matching run capability and generation while the bound lease exists and the record has not reached Reaped or Terminated, including Settled, Verified, and parked states
+- *THEN* the disposition is recorded for the trusted run and attempt, independently of proven exit or the request's caller address
+
+*** Scenario: Missing or foreign report credentials refuse without changes
+- *WHEN* a report carries no token, a wrong token, a token belonging to another run, or a released lease's token
+- *THEN* the request is refused and the target report is unchanged
+
+*** Scenario: A coordinator completes a report after lease deletion
+- *WHEN* the lease has been deleted and an authorized coordinator submits a legal disposition before Reaped or Terminated
+- *THEN* the disposition is recorded and can satisfy the reclaim gate
 
 *** Scenario: A report after the chain has moved is refused
-- *WHEN* ~run.report~ names a record that has already advanced past verification — verified, reaped, or closed
+- *WHEN* ~run.report~ names a Reaped or Terminated record
 - *THEN* the request is refused, the recorded disposition stands, and no token reopens it
 
 *** Scenario: A worker process cannot merge
@@ -68,10 +75,11 @@ anything else holds the worker role at most.
 
 ** Requirement: The coordinator token is never inherited by a child process
 The daemon SHALL read ~HC_ORCH_COORDINATOR_TOKEN~ from its own environment
-at boot, reduce it to a digest held in memory, and remove the variable from
-its own environment before any child process is spawned. No worker terminal,
-acceptance exec, or other daemon child SHALL observe the coordinator token or
-its digest in its environment, and no daemon output SHALL print either.
+at boot and reduce it to a digest held in memory. Terminal and exec environment
+builders SHALL remove the named variable after all explicit overrides merge,
+using platform environment-key comparison. They SHALL never add the digest
+to child environments or outputs. The daemon SHALL NOT mutate its global
+process environment in the multithreaded runtime.
 
 *** Scenario: A worker terminal's environment has no coordinator token
 - *WHEN* the daemon delegates a run and the run terminal's environment is read
@@ -80,3 +88,7 @@ its digest in its environment, and no daemon output SHALL print either.
 *** Scenario: An acceptance exec's environment has no coordinator token
 - *WHEN* the verify executor runs a declared acceptance command and the command prints its environment
 - *THEN* the printed environment carries no ~HC_ORCH_COORDINATOR_TOKEN~ and no digest material
+
+*** Scenario: Explicit environment overrides cannot restore the credential
+- *WHEN* terminal.run or machine.exec receives an explicit HC_ORCH_COORDINATOR_TOKEN override
+- *THEN* the final child environment omits that variable

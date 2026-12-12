@@ -4,8 +4,8 @@
 
 ** Requirement: Caller role gates every mutating method
 Each mutating method SHALL resolve the caller's identity as the
-roles-and-reports capability states — coordinator token, run token, then
-the caller-address worker ceiling — and SHALL refuse with the typed
+roles-and-reports capability states — coordinator token, then a target-bound
+run token, otherwise no identity-dependent authority — and SHALL refuse with the typed
 ~role_denied~ naming caller role, operation, and holding role before any
 write. No mutating method SHALL read a ~role~ request field; the wire field
 is absent from their parameter types. A wrong ~coordinator_token~ resolves
@@ -27,7 +27,7 @@ as absent and cannot upgrade the request.
 ~run.delegate~ SHALL run the shipped steps in order: graph readiness,
 admission plan, admitted record, workspace creation, capability mint,
 terminal start with the lease token in its spawn environment and no
-coordinator credential in the environment of any spawned process, lease
+named coordinator credential after final terminal/exec environment merging, lease
 acquisition through ~Store::apply~, then Admitted to Provisioned to
 Executing. Panel default SHALL be none; survival default for a worker SHALL
 be ~ephemeral_parent~.

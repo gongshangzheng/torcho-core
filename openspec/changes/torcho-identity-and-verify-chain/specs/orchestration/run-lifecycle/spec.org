@@ -35,17 +35,17 @@ evidence SHALL name the captured head.
 - *WHEN* the run settles with a proven exit and its declared acceptance commands all exit zero and the head is unchanged from capture to write
 - *THEN* the evidence names the workspace branch head captured before the commands ran, the record advances to ~Verified~, and no person intervened
 
-*** Scenario: A failing command is recorded and the run stays settled
+*** Scenario: A failing command is recorded and parked
 - *WHEN* a declared acceptance command exits non-zero or cannot be started
-- *THEN* the evidence records the failure naming that command with its recorded time, the record stays in ~Settled~, and the next reclaim evaluation names ~evidence_not_recorded~; no acceptance runs again for that record until a ~decide retry~ decision clears the recorded failure
+- *THEN* unsuccessful evidence carries its completion time, NeedsHuman names the command failure and evidence_not_recorded, and no acceptance runs again until a decide retry clears the verification failure
 
 *** Scenario: A decide retry clears the recorded failure and re-queues once
 - *WHEN* a person records ~decide retry~ with a non-empty reason on a record parked for ~evidence_not_recorded~
-- *THEN* the record returns to ~Settled~ on the same attempt, its evidence fields are cleared, and the executor's selector finds it again and runs the commands once against the head that then stands; no other wake re-runs a record whose evidence is recorded
+- *THEN* the existing retry transition returns to parked_from using its existing attempt semantics, clears verification evidence for a verification retry, and permits one new pass; notifications alone never clear completed evidence
 
 *** Scenario: An empty acceptance set is recorded, never skipped
 - *WHEN* a run settles whose delegate request declared no acceptance commands
-- *THEN* no evidence is recorded, the record stays in ~Settled~, and the reclaim blocker names the missing evidence; the set passes only when at least one command ran and every command exited zero
+- *THEN* recorded is false, recorded_ms marks completion, and the run parks NeedsHuman naming the empty set and evidence_not_recorded; no notification or restart repeats the empty pass
 
 *** Scenario: The commands run outside the state lock
 - *WHEN* an acceptance command executes or the workspace head is read
@@ -57,15 +57,14 @@ evidence SHALL name the captured head.
 
 *** Scenario: A moved head between capture and write refuses verification
 - *WHEN* the workspace branch head re-read before the write differs from the head captured before the commands ran
-- *THEN* nothing of the pass is persisted — no evidence, no recorded time — the stale evidence verifies nothing, and the commands run again against the head that then stands on a later pass
+- *THEN* recorded is false, recorded_ms marks completion, and NeedsHuman names evidence_commit_matches_head with both observed heads; only an explicit retry decision permits another pass
 
 ** Requirement: The verify trigger scans at startup and consumes notifications without polling
-The daemon SHALL run one task that selects ~Settled~ records with
-unrecorded evidence, executes their acceptance, and waits on ~Core.changed~
-with the notification registered and enabled before the table is re-checked.
-At startup the task SHALL scan the existing table before its first wait.
-The task SHALL hold one pass in flight at a time and SHALL add no timer or
-polling loop.
+The daemon SHALL scan selectable Settled records at startup, enable its
+Core.changed waiter before rechecking, and track concurrent in-flight
+run/attempt keys. The existing exec limit SHALL bound process concurrency.
+An unfinished pass SHALL NOT block other ready runs. The consumer SHALL
+use no timer or polling.
 
 *** Scenario: A settled record existing at startup is verified
 - *WHEN* the daemon starts with a run already ~Settled~ and unrecorded, and no notification fires
@@ -79,21 +78,23 @@ polling loop.
 - *WHEN* one wake selects several settled records and the earlier passes complete
 - *THEN* the task keeps executing them to exhaustion before waiting, and every selected record is handled exactly once per selectable state
 
-*** Scenario: Slot exhaustion defers without recording
-- *WHEN* the acceptance pass cannot take an exec slot and the exec answers ~unavailable~
-- *THEN* nothing is recorded for that record, it stays ~Settled~ with unrecorded evidence, the executor logs the deferral, and the pass retries through the task's bounded wait or the next notification, never as a hot loop
+*** Scenario: Slot exhaustion parks with an explicit recovery condition
+- *WHEN* the acceptance pass cannot take an exec slot and exec answers unavailable
+- *THEN* unsuccessful evidence marks completion and NeedsHuman names the capacity refusal; a coordinator's decide retry after capacity is available permits one new pass
+
+*** Scenario: An unfinished pass does not block another record
+- *WHEN* one selected acceptance command remains running and another run becomes ready
+- *THEN* the second run can execute within the existing exec capacity without waiting for the first command
 
 *** Scenario: A pass that completes wakes no repeat
 - *WHEN* the executor writes a pass's outcome and saves
 - *THEN* the record it wrote is no longer selectable — recorded, or advanced past ~Settled~ — and the task's own saves trigger no further execution for it
 
 ** Requirement: Verification evidence is produced once per attempt and never reused across attempts or restarts
-The daemon SHALL produce a run's evidence at most once per attempt, reached
-only through the state machine: a recorded failure SHALL stand until a
-~decide retry~ clears it, and no path SHALL rerun acceptance on its own.
-Evidence SHALL belong to the attempt that produced it, and the verify edge
-SHALL refuse when the evidence's commit no longer equals the workspace
-branch head. A pass's outcome and its verify edge SHALL persist together.
+Evidence SHALL belong to its selected run/attempt. A completed pass SHALL
+stand until an explicit retry decision. Successful evidence and Verify SHALL
+persist together after the HEAD check. A failure SHALL persist completion
+and its parked disposition. Startup SHALL select only incomplete passes.
 
 *** Scenario: A recorded attempt is not run twice
 - *WHEN* the executor wakes and finds a ~Settled~ record whose evidence is recorded
@@ -101,15 +102,15 @@ branch head. A pass's outcome and its verify edge SHALL persist together.
 
 *** Scenario: A moved head refuses the verify edge
 - *WHEN* the evidence's commit no longer equals the workspace branch head when the verify edge is applied
-- *THEN* the edge is refused with the precondition named, the stale evidence verifies nothing, and the commands run again against the new head on a later pass
+- *THEN* the run parks with the precondition named and unsuccessful completion recorded; stale evidence verifies nothing and an explicit decide retry is required
 
 *** Scenario: A restart neither reruns nor reuses
 - *WHEN* the daemon restarts with a ~Settled~ record whose evidence is recorded
 - *THEN* the evidence stands, the commands do not rerun, and the record is left byte-identical
 
-*** Scenario: A crash between evidence and verify edge is impossible on disk
+*** Scenario: Completed success and failure snapshots survive restart
 - *WHEN* the daemon stops at any point after a pass began
-- *THEN* the record on disk is either ~Settled~ with no recorded evidence — the pass is lost and re-selected after restart — or already advanced past verification; no persisted record shows evidence recorded while still ~Settled~ and unverified from an unfinished pass
+- *THEN* disk contains either the selectable Settled record from an interrupted pass, the successful Verified snapshot, or the completed failed disposition; completed success and failure do not re-execute after restart
 
 *** Scenario: A parked run is never verified by a raced write
 - *WHEN* the executor's write step finds the record no longer in ~Settled~

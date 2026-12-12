@@ -2,113 +2,71 @@
 
 * Why
 
-The design review (/var/tmp/torcho-core-review/report.md, sections 4.1 and 6)
-found two gaps that block production dispatch, and the maintainer approved the
-repair direction in item 40 (decision e1336):
-
-1. P0-2 — the role gate trusts a self-reported ~role~ string. Any local client
-   that omits ~caller~ and writes ~role: "coordinator"~ acts as coordinator
-   (~caller_role~ in ~api/orchestration.rs:85~). Commit a485d34 already closed
-   the release half of P0-1 by deciding ownership from the capability token
-   only; the stated-role hole remains on every other mutating method.
-2. P0-3 — delegated runs stop at ~Settled~. Nothing runs the leaf's acceptance
-   commands or records evidence in production, so ~Event::Verify~ has no
-   caller, ~run.reap~ parks every settled run in ~NeedsHuman~, and the chain
-   ~delegate → settle → verify → reap → terminate~ is unreachable outside
-   unit tests.
-
-A coordination pass over this change's plan (post-1419c45 review) found the
-plan's own logic gaps — the caller fallback that could still be read as an
-authority source, a token lifetime that conflicted with the report timing of
-the shipped chain, the coordinator credential's inheritance by spawned
-children, an acceptance-evidence ordering that could vouch for the wrong
-commit, conflicting once/retry rules, and a lost-wakeup stall — and this
-revision states each of them as decided, testable behaviour in design.org and
-the deltas.
+The design review at /var/tmp/torcho-core-review/report.md found three P0
+issues. Commit a485d34 fixes P0-1, the unauthenticated lease release. P0-2
+still trusts caller role statements, and P0-3 has no production caller for
+acceptance execution or Verify. Item 40 e1336 approves capability-based
+identity and acceptance commands supplied through ~run.delegate.accept~.
 
 * What Changes
 
-** Caller identity (P0-2), per the approved decision
+** P0-2 caller identity
 
-Worker-level operations verify the per-run lease token; coordinator authority
-comes from local configuration, not from any wire field.
+The daemon resolves coordinator authority from ~coordinator_token~ matching
+the boot environment's ~HC_ORCH_COORDINATOR_TOKEN~ digest. A run capability
+authorizes only its bound run/attempt/generation's own release and report.
+The caller address only attributes requests. Missing, incorrect, revoked,
+and foreign tokens refuse identity-dependent writes. The run's recorded role
+never elevates its capability to coordinator authority.
 
-- The ~role~ request field is removed from every orchestration params struct
-  except ~DelegateParams~, where ~role~ states the admitted run's role at
-  admission (record data, not caller identity) and stays.
-- A mutating caller presents the per-run capability token (the lease token the
-  daemon already minted into ~HC_ORCH_LEASE_TOKEN~ in the run terminal's spawn
-  environment). A token whose digest matches the lease record of a non-terminal
-  run identifies the caller as that run's recorded role, and authorizes exactly
-  the two worker-level operations: releasing that run's own lease and reporting
-  that run's own attempt. Whatever the recorded role — including coordinator —
-  a run token grants nothing beyond those two operations. The ~caller~ terminal
-  address locates and attributes a request and never authorizes one: without a
-  matching token the caller holds the worker ceiling, and an address pointing
-  at a coordinator-role run buys no coordinator authority.
-- The daemon reads a coordinator capability from its local configuration at
-  boot: the environment variable ~HC_ORCH_COORDINATOR_TOKEN~ of the daemon
-  process, the same delivery channel as the lease token. The daemon drops the
-  variable from its own environment at boot, before any child spawns, so
-  worker terminals and acceptance execs inherit no coordinator credential. A
-  client presents its own ~HC_ORCH_COORDINATOR_TOKEN~ value in an additive
-  ~coordinator_token~ params field; a digest match grants the coordinator
-  role. No token, no coordinator authority — the self-reported string is gone.
-- The discretionary-release audit record gains ~discretionary~ and ~reason~
-  fields, so the audit keeps the promise the shipped write-leases spec already
-  makes ("the audit names it discretionary with the reason"); today the audit
-  event cannot carry them.
+The ~role~ request field remains only on delegate as admitted record data.
+Report authorization remains available through Verified and parked states
+while the bound lease exists. Reaped and Terminated records refuse reports.
+Proven exit itself does not revoke a token. Lease deletion revokes it, after
+which daemon capture or an authorized coordinator supplies legal dispositions.
 
-** Verify chain (P0-3), per the approved decision
+Child terminal and exec environments filter the named coordinator credential
+after explicit overrides merge. The runtime reads the boot variable without
+mutating its multithreaded process environment. Discretionary release records
+its reason and discretionary flag in backward-compatible audit events.
 
-Acceptance commands are passed to ~run.delegate~ through a new ~accept~ field
-(a list of shell lines), stored on the run record at admission, default empty.
-An empty set never passes. After the daemon observes the run's exit fact and
-the record settles, the daemon itself executes the declared commands in the
-run's workspace outside the state lock, with a timeout, records the outcomes
-and the workspace branch head — captured before the commands run, re-checked
-before the write — as this attempt's evidence through the shipped
-~record_evidence~, and applies the shipped ~Event::Verify~ edge. A failed
-acceptance is recorded once and stays parked for a person; ~decide retry~
-clears the recorded failure and re-queues exactly one further pass. After a
-restart, a ~Settled~ record whose evidence was never recorded is verified
-once in the new boot, and acceptance is never rerun for a record whose
-evidence already stands. The trigger is the existing ~Core.changed~
-notification with the shipped enable-before-check ordering plus a startup
-scan; a lost wakeup delays verification until the next notification, never
-forever.
+** P0-3 verification chain
 
-** Deltas
+Delegate stores the immutable ~acceptance~ list, default empty. On Settled,
+the daemon reads HEAD, runs acceptance with the existing timeout and process
+containment outside the lock, reads HEAD again, and rechecks the run/attempt
+and state revision. A passing result with unchanged HEAD records evidence
+and Verify in one snapshot. Failures, empty sets, stale HEAD, and capacity
+refusals record completion and a concrete reason in NeedsHuman.
 
-- ~orchestration/roles-and-reports~ — the trust-boundary requirement is
-  rewritten: authority is a presented capability; the caller address locates
-  and never authorizes; the coordinator token is never inherited by a child.
-- ~orchestration/run-lifecycle~ — the record field list gains ~acceptance~;
-  new requirements state the daemon-side verify executor (head capture,
-  retry semantics) and its trigger (startup scan, notification order,
-  contention).
-- ~orchestration/host-bridge~ — the caller-gate requirement and the delegate
-  step list are aligned with the identity and accept decisions.
+The startup scan and enable-before-check notification consumer drive ready
+records without polling. Concurrent passes prevent one unfinished command
+from blocking other ready records. Completed passes never self-retry.
+~decide retry~ follows the existing transition and attempt semantics, clearing
+verification evidence only when retrying that verification. A restart reruns
+only an interrupted pass without stored completion. No-argument reap includes
+Verified runs so the real delegate → settle → verify → reap → terminate
+chain is usable from API and CLI.
 
-* Decisions (approved, item 40 e1336 — not reopened here)
+* Approved Decisions
 
-1. Caller identity is the per-run lease token for worker-level operations;
-   local configuration authorizes the coordinator. The proposal's earlier
-   socket-peer-pid parent-chain scheme is dropped.
-2. Acceptance commands arrive through the new ~run.delegate~ ~accept~ field;
-   an empty value cannot pass verification.
-3. Implementation stays with the original antigravity worker (resuming around
-   2026-12-12 15:48 +08:00). This change carries plan and specification
-   revisions only.
-4. The coordinator credential's spelling is confirmed as
-   ~HC_ORCH_COORDINATOR_TOKEN~ (environment) and ~coordinator_token~
-   (params field), and its non-inheritance by child processes is part of
-   this change's contract, tested like any other behaviour here.
+Item 40 e1336 approves per-run tokens, locally configured coordinator
+authority, and ~run.delegate.accept~. The coordinator confirms the names
+~HC_ORCH_COORDINATOR_TOKEN~ and ~coordinator_token~. The implementation
+handoff approves resolving the remaining document inconsistencies against
+the actual state machine and environment builders. No further product
+choice is needed for these repairs.
+
+* Deliverables
+
+Update design, three capability deltas, tasks, and task graph, then strict
+validate. Commit P0-2 and P0-3 independently with real isolated API/CLI
+regressions, updated generated schema, and agent manual. Preserve a485d34
+and regress both owner and discretionary release. Report runtime evidence
+separately from documentation validation.
 
 * Out of Scope
 
-P1 and P2 findings of the review (admission atomicity, lock-bound IO,
-scheduler wiring, workspace root enforcement, and the rest of section 6 stay
-with their own follow-ups). Remote machines. Multi-attempt retry. Replacing
-the original implementer. No production code or test implementation in this
-revision — documents only.
+The review's P1/P2 findings, remote dispatch, and a new retry-attempt model
+remain separate follow-ups. No master merge or upstream push is authorized
+by this implementation handoff.

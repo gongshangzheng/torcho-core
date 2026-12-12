@@ -22,22 +22,22 @@ The schema contains no ~role~ parameter on any orchestration method except
 ~run.delegate~, contains ~coordinator_token~ on the mutating methods and
 ~accept~ on ~run.delegate~, and the audit events round-trip with the new
 fields while old log lines still parse.
-* TODO Token resolution at the boundary and the boot-time credential drop
+* TODO Token resolution and final child credential filtering
 :PROPERTIES:
 :ID: f2b1b3c4-5d6e-4f70-9a01-2c3d4e5f6071
 :DEPENDS_ON: f1a0a2b3-4c5d-4e6f-8a90-1b2c3d4e5f60
-:FILES: crates/herdr-core/src/api/orchestration.rs,crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/orchestration/roles.rs,crates/herdr-core/src/runtime.rs,crates/herdr-core/src/runtime/tests.rs,crates/herdr-core/tests/environment.rs
+:FILES: crates/herdr-core/src/api/orchestration.rs,crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/orchestration/roles.rs,crates/herdr-core/src/runtime.rs,crates/herdr-core/src/api/run.rs,crates/herdr-core/src/exec.rs,crates/herdr-core/tests/orchestration_identity.rs,crates/herdr-core/tests/environment.rs,crates/herdr-core/tests/orchestration_delegate.rs,crates/herdr-core/tests/torcho_cli.rs
 :END:
-Read ~HC_ORCH_COORDINATOR_TOKEN~ at daemon boot (~Core::start~ in
-~runtime.rs~) into a digest held in the core, and drop the variable from the
-daemon's own environment in the same boot path before any child can spawn,
-so ~program_env~, ~child_env~, and ~exec::env~ hand no coordinator credential
-to any worker terminal or acceptance exec. Resolve each request's identity in
-the design's fixed order (coordinator token, run token against the lease
-record of a non-terminal run, caller terminal as a worker ceiling, worker):
-the caller address locates and attributes but never authorizes, a failed
-token presentation pins the worker ceiling, and a run whose recorded role is
-coordinator still grants its token only the run's own release and report.
+Read HC_ORCH_COORDINATOR_TOKEN during Core::start into an in-memory digest.
+Filter its named variable after explicit environment overrides merge in
+child_env and exec::env using platform environment-key comparison. Keep the
+multithreaded daemon's global environment intact. Resolve coordinator token,
+then a trusted run/attempt/lease/generation binding; no token grants no
+identity-dependent mutation. A caller address supplies attribution only.
+Permit own reports while the lease remains verifiable until Reaped or
+Terminated, including Verified and parked states. Refuse released and foreign
+tokens without changes, including coordinator-role run tokens on coordinator
+operations.
 Delete the stated-role branch from ~caller_role~; keep ~resolve_for_terminal~
 as the location reader; pass the coordinator token from
 ~HC_ORCH_COORDINATOR_TOKEN~ in the invoking shell through ~cli/orch.rs~;
@@ -48,12 +48,11 @@ api::tests::coordinator_role_run_token_still_cannot_coordinate,
 api::tests::coordinator_terminal_address_without_token_is_worker,
 api::tests::wrong_run_token_and_coordinator_caller_is_refused,
 api::tests::caller_address_cannot_report_foreign_run,
-api::tests::report_after_terminal_state_is_refused, and
-api::tests::wrong_coordinator_token_is_not_coordinator pass; the boot test in
-runtime::tests shows no child environment carries the variable; the
-environment integration test asserts a delegated worker terminal's
-environment has no ~HC_ORCH_COORDINATOR_TOKEN~; the existing role-refusal
-tests pass unchanged against token-resolved identities.
+report_after_reaped_is_refused and wrong_coordinator_token_is_not_coordinator
+pass. Real API/CLI tests cover own reports after exit and verification,
+missing/wrong/foreign/released credentials with unchanged reports, and normal
+and explicit terminal/exec environment merging. Update existing authorized
+callers to present credentials. Schema and manual describe the new boundary.
 * TODO Discretionary audit fields on the release path
 :PROPERTIES:
 :ID: f3c2c4d5-6e7f-4a81-ab12-3d4e5f607182
@@ -89,7 +88,7 @@ is stored empty; the fixtures build and the existing record tests pass.
 :PROPERTIES:
 :ID: f5e4e6f7-8091-4c03-9d34-5f60718293a4
 :DEPENDS_ON: f4d3d5e6-7f80-4b92-bc23-4e5f60718293
-:FILES: crates/herdr-core/src/orchestration/report.rs,crates/herdr-core/src/orchestration/run/transition.rs,crates/herdr-core/src/runtime.rs,crates/herdr-core/src/orchestration/tests.rs
+:FILES: crates/herdr-core/src/orchestration/report.rs,crates/herdr-core/src/orchestration/run/verify.rs,crates/herdr-core/src/orchestration/run/transition.rs,crates/herdr-core/src/runtime.rs,crates/herdr-core/src/orchestration/tests.rs,crates/herdr-core/tests/orchestration_verify.rs
 :END:
 Implement the executor in ~report.rs~: select ~Settled~ records with
 unrecorded evidence, read ~acceptance~ and the workspace path, capture the
@@ -97,28 +96,27 @@ workspace branch head, run ~report::run_all~ outside the lock with the
 default timeout, re-read the head, and in one short lock-held section
 re-fetch the record (same ~(run_id, attempt)~, still ~Settled~), record the
 evidence naming the captured head, and apply the ~Event::Verify~ edge; a
-head or state mismatch abandons the pass with nothing persisted. Extend the
-~DecideRetry~ edge in ~run/transition.rs~ to clear the attempt's evidence
-fields, so a decided retry re-enters the executor's selection exactly once
-per decision. Wire the trigger task in ~runtime.rs~: enable-then-check on
-~Core.changed~ (the ~exec::stopping~ ordering), a startup scan before the
-first wait, drain-to-exhaustion, and the ~run.wait~-shaped bounded wait on
-exec-slot exhaustion. Unit and race tests for these semantics live in
-~report.rs~'s test module and ~orchestration/tests.rs~; the real-daemon
-end-to-end walk is leaf 6's deliverable, not repeated here.
+state or attempt revision mismatch discards the pass. A changed HEAD, empty
+set, timeout, failed command, or exec-slot refusal stores unsuccessful
+completion and parks with a concrete reason. Extend DecideRetry to clear
+verification evidence only for a verification retry using the existing
+transition and attempt semantics. Wire a startup scan and enable-before-check
+Core.changed consumer with tracked concurrent passes. No timer or polling.
+Tests exercise the real executor and daemon; an unfinished pass permits other
+ready runs to execute within existing exec capacity.
 ** Acceptance Criteria
 The executor-scenario tests pass in the lib suite: pass-verify, failure
 recorded with no self-retry, retry-decision re-queue, empty-accept set,
-head-moved abandonment with nothing persisted, raced park writes nothing,
-recorded evidence never re-selected, startup scan picks a pre-existing
-settled record, scan-then-finish is not lost, and slot exhaustion defers
-without recording. The transition test shows ~decide retry~ clearing the
+head-moved completion parks, raced park writes nothing, recorded evidence
+never re-selected, startup scan picks a pre-existing settled record,
+scan-then-finish is not lost, restart preserves success and failed disposition,
+and slot exhaustion parks until an explicit retry. The transition test shows ~decide retry~ clearing the
 evidence and ~decide accept~ never fabricating it.
 * TODO The end-to-end verify chain test and manual alignment
 :PROPERTIES:
 :ID: f6f5f7a8-91a2-4d14-ae45-60718293a4b5
 :DEPENDS_ON: f5e4e6f7-8091-4c03-9d34-5f60718293a4
-:FILES: crates/herdr-core/tests/orchestration_verify.rs,crates/herdr-core/src/SKILL.md,docs/commands.md
+:FILES: crates/herdr-core/tests/orchestration_verify.rs,crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/SKILL.md,docs/commands.md
 :END:
 The chain's real-daemon acceptance in a new integration test,
 ~tests/orchestration_verify.rs~, following the ~orchestration_delegate.rs~
@@ -128,8 +126,8 @@ and ~Terminated~ with no person in the loop; and the negative case where the
 acceptance command fails, the run parks in ~NeedsHuman~ naming
 ~evidence_not_recorded~, and a ~decide retry~ leads to exactly one further
 acceptance run. Update ~SKILL.md~ and ~docs/commands.md~ for the token
-resolution, the caller-address ceiling, the ~accept~ field, the report
-window, and the coordinator token.
+resolution, the attribution-only caller address, the accept field, report
+window, coordinator token, and no-argument reap including Verified records.
 ** Acceptance Criteria
 The chain test reaches ~Terminated~ with no person in the loop, the failing
 acceptance case parks with the named blocker and re-runs exactly once after
