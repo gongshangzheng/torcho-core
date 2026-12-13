@@ -67,9 +67,17 @@ fn terminal_and_exec_filter_inherited_and_explicit_coordinator_credentials() {
 #[test]
 fn report_capabilities_are_target_bound_and_survive_exit_and_verification() {
     use common::orchestration::{TOKEN, seed, stored};
-    for state in ["settled", "verified", "reaped", "terminated"] {
+    for (state, acceptance, settled_state) in [
+        ("settled", &[][..], Some("needs_human")),
+        ("settled", &["true"][..], Some("verified")),
+        ("reaped", &[][..], None),
+        ("terminated", &[][..], None),
+    ] {
         let s = common::orchestration::session();
-        seed(&s, state, &[]);
+        seed(&s, state, &acceptance.iter().copied().map(str::to_string).collect::<Vec<_>>());
+        if let Some(target) = settled_state {
+            common::wait_until(&format!("run reaches {target}"), || stored(&s)["state"] == target);
+        }
         let before = stored(&s);
         let foreign = s.connect().call(10, "run.report", json!({"run_id":"other", "status":"preserved", "location":"foreign", "capability_token":TOKEN, "generation":1}));
         assert!(foreign.get("error").is_some(), "{foreign}");
