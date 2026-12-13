@@ -137,3 +137,91 @@ fn old_audit_lines_remain_readable() {
         assert!(value["reason"].is_null());
     }
 }
+
+#[test]
+fn wrong_coordinator_token_refuses_merge_remove_and_decide_without_state_change() {
+    let s = session();
+    let repo = s.root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |dir: &std::path::Path, args: &[&str]| {
+        let out = std::process::Command::new("git").args(args).current_dir(dir).output().unwrap();
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    git(&repo, &["init", "-q", "-b", "main", "."]);
+    git(&repo, &["config", "user.email", "t@t.t"]);
+    git(&repo, &["config", "user.name", "t"]);
+    std::fs::write(repo.join("f.txt"), "hi\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "init"]);
+
+    let ws = s.connect().call(
+        1,
+        "workspace.create",
+        json!({
+            "checkout": repo.display().to_string(),
+            "name": "ws-p3",
+            "branch": "topic/p3",
+            "base": "HEAD",
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    let workspace_id = ws["result"]["workspace_id"].as_str().unwrap_or_else(|| panic!("{ws}")).to_string();
+    let worktree = std::path::PathBuf::from(ws["result"]["path"].as_str().unwrap());
+    git(&worktree, &["config", "user.email", "t@t.t"]);
+    git(&worktree, &["config", "user.name", "t"]);
+    std::fs::write(worktree.join("change.txt"), "work\n").unwrap();
+    git(&worktree, &["add", "change.txt"]);
+    git(&worktree, &["commit", "-qm", "branch work"]);
+
+    let head_before = git(&repo, &["rev-parse", "HEAD"]);
+    let ws_file = s.root.join("state/herdr-core/test/orchestration/workspaces.json");
+    let ws_before = std::fs::read(&ws_file).unwrap();
+    let wrong = "ff".repeat(32);
+
+    let merge_reply = s.connect().call(
+        2,
+        "workspace.merge",
+        json!({
+            "workspace_id": workspace_id,
+            "main_checkout": repo.display().to_string(),
+            "coordinator_token": wrong,
+        }),
+    );
+    assert_eq!(merge_reply["error"]["data"]["kind"], "role_denied", "{merge_reply}");
+    assert_eq!(git(&repo, &["rev-parse", "HEAD"]), head_before);
+    assert_eq!(std::fs::read(&ws_file).unwrap(), ws_before);
+
+    let remove_reply = s.connect().call(
+        3,
+        "workspace.remove",
+        json!({
+            "workspace_id": workspace_id,
+            "target": "main",
+            "coordinator_token": wrong,
+        }),
+    );
+    assert_eq!(remove_reply["error"]["data"]["kind"], "role_denied", "{remove_reply}");
+    assert!(worktree.exists(), "worktree remains intact");
+    assert_eq!(std::fs::read(&ws_file).unwrap(), ws_before);
+
+    let s2 = common::orchestration::session();
+    common::orchestration::seed(&s2, "settled", &[]);
+    common::wait_until("run reaches needs_human", || common::orchestration::stored(&s2)["state"] == "needs_human");
+    let before = common::orchestration::stored(&s2);
+    for decision in ["accept", "retry", "abort"] {
+        let reply = s2.connect().call(
+            4,
+            "run.decide",
+            json!({
+                "run_id": "run1",
+                "decision": decision,
+                "reason": "unauthorized",
+                "basis": "forged",
+                "coordinator_token": wrong,
+            }),
+        );
+        assert_eq!(reply["error"]["data"]["kind"], "role_denied", "{decision}: {reply}");
+        assert_eq!(common::orchestration::stored(&s2), before, "{decision} must not mutate state");
+    }
+}

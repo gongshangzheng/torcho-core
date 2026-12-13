@@ -27,9 +27,11 @@ parked.
 ** Requirement: The daemon verifies a settled run by executing its declared acceptance commands
 When a run's exit fact is observed and the record is ~Settled~, the daemon
 SHALL execute the record's declared acceptance commands in the run's
-workspace, outside the state lock. The workspace branch head SHALL be
-captured before the first command and re-read before the record write; the
-evidence SHALL name the captured head.
+workspace, outside the state lock. The workspace branch head and tracked
+working-tree cleanliness (~--untracked-files=no~) SHALL be checked before the
+first command and re-checked before the record write; the evidence SHALL name
+the captured head and SHALL refuse verification when tracked changes are
+uncommitted.
 
 *** Scenario: A settled run with passing acceptance is verified
 - *WHEN* the run settles with a proven exit and its declared acceptance commands all exit zero and the head is unchanged from capture to write
@@ -58,6 +60,14 @@ evidence SHALL name the captured head.
 *** Scenario: A moved head between capture and write refuses verification
 - *WHEN* the workspace branch head re-read before the write differs from the head captured before the commands ran
 - *THEN* recorded is false, recorded_ms marks completion, and NeedsHuman names evidence_commit_matches_head with both observed heads; only an explicit retry decision permits another pass
+
+*** Scenario: Uncommitted tracked changes refuse verification
+- *WHEN* tracked files in the workspace have uncommitted modifications or staged changes before or after acceptance execution
+- *THEN* recorded is false, recorded_ms marks completion, and NeedsHuman names evidence_dirty_worktree; untracked files alone do not block verification
+
+*** Scenario: A decide accept on a verification park is refused
+- *WHEN* an operator submits ~decide accept~ on a run parked in NeedsHuman from Settled for verification failure
+- *THEN* the request is refused with ~illegal_transition~ naming ~decide retry~ and ~decide abort~, and both the parked state and evidence stay unchanged
 
 ** Requirement: The verify trigger scans at startup and consumes notifications without polling
 The daemon SHALL scan selectable Settled records at startup, enable its
@@ -89,6 +99,14 @@ use no timer or polling.
 *** Scenario: A pass that completes wakes no repeat
 - *WHEN* the executor writes a pass's outcome and saves
 - *THEN* the record it wrote is no longer selectable — recorded, or advanced past ~Settled~ — and the task's own saves trigger no further execution for it
+
+*** Scenario: Daemon stop during acceptance abandons without parking
+- *WHEN* the daemon begins stopping while an acceptance pass is starting or running
+- *THEN* the executor abandons the pass without writing NeedsHuman or ~evidence_not_recorded~, leaving the record Settled so the next startup scan re-verifies it
+
+*** Scenario: A persistence failure suppresses repeated runs for the same revision
+- *WHEN* storing a verification transition fails while the run remains Settled
+- *THEN* the executor records the run attempt and revision in its in-memory suppression set so wakeup notifications do not re-run acceptance until the record revision changes or the daemon restarts
 
 ** Requirement: Verification evidence is produced once per attempt and never reused across attempts or restarts
 Evidence SHALL belong to its selected run/attempt. A completed pass SHALL

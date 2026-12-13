@@ -1,0 +1,606 @@
+use super::*;
+use crate::api::CoreInfo;
+use crate::orchestration::run::verdict::TerminalObservation;
+use crate::orchestration::run::{State, sample_record};
+use crate::paths::Paths;
+use crate::runtime::Core;
+use crate::terminals::{NewTerminal, Registry};
+use std::path::PathBuf;
+use std::process::Command as StdCommand;
+
+pub(crate) fn with_lock<T>(f: impl FnOnce() -> T) -> T {
+    crate::orchestration::run::with_lock(f)
+}
+
+mod acceptance_tests {
+    use super::super::*;
+    use super::with_lock;
+    use crate::api::CoreInfo;
+    use crate::orchestration::run::verdict::TerminalObservation;
+    use crate::orchestration::run::{State, sample_record};
+    use crate::paths::Paths;
+    use crate::runtime::Core;
+    use crate::terminals::{NewTerminal, Registry};
+
+    fn core_for(tag: &str) -> (std::sync::Arc<Core>, std::path::PathBuf) {
+        let root = crate::test_tmp().join(format!("hc-report-{tag}-{}", crate::platform::random_hex()));
+        let paths = Paths {
+            socket: root.join("run/core.sock"),
+            holder_socket: root.join("run/core.holder.sock"),
+            state: root.join("state"),
+            config: root.join("config.toml"),
+        };
+        paths.create_dirs().expect("dirs");
+        let core = Core::start(paths, CoreInfo { id: "test".into(), name: "test".into() }).expect("core starts");
+        (core, root)
+    }
+
+    fn terminal_with_output(core: &Core, output: &str) -> Terminal {
+        let settings = crate::config::load(&core.paths.config).expect("settings");
+        let mut st = core.lock();
+        let id = st
+            .reg
+            .create(NewTerminal { argv: vec!["sh".into()], cwd: "/".into(), ..Default::default() }, 1000)
+            .expect("terminal creates");
+        let mut screen = ghostty_vt::Terminal::new(80, 24, settings.history_bytes());
+        screen.write(output.as_bytes());
+        st.screens.insert(id, screen);
+        st.reg.terminals[&id].clone()
+    }
+
+    fn runs_with_terminal(terminal: &Terminal) -> Table {
+        let mut record = sample_record(State::Settled);
+        record.terminal = Some(terminal.address.clone());
+        let mut runs = Table::default();
+        runs.put(record).expect("record");
+        runs
+    }
+
+    #[test]
+    fn captured_without_a_reporting_command() {
+        let (core, _root) = core_for("capture");
+        let terminal = terminal_with_output(&core, "build ok\ntests 4 passed\nevidence: abc123\n");
+        let mut runs = runs_with_terminal(&terminal);
+        let captured = trailing_in_state(&core, &core.lock(), &terminal);
+        let body = captured.trailing.clone().expect("a body");
+        assert!(body.contains("build ok") && body.contains("tests 4 passed") && body.contains("evidence: abc123"));
+        let outcome = with_lock(|| capture_at_settle(&core, &mut runs, &terminal, &captured)).expect("capture");
+        let CaptureOutcome::Stored { run_id, attempt, location } = outcome else { panic!("stored, got {outcome:?}") };
+        assert_eq!(attempt, 1);
+        assert_eq!(location, format!("reports/{run_id}-1.txt"));
+        let stored =
+            std::fs::read(bodies_dir(&core.paths.state).join(format!("{run_id}-1.txt"))).expect("body on disk");
+        assert_eq!(stored, body.as_bytes());
+        let (status, report) = disposition_of(&runs, &run_id, 1).expect("record");
+        assert_eq!(status, ReportStatus::Preserved);
+        assert_eq!(report.location.as_deref(), Some(location.as_str()));
+        assert!(crate::orchestration::run::verdict::report_disposed(runs.get(&run_id, 1).expect("record")));
+        drop(core);
+        let _ = std::fs::remove_dir_all(_root);
+    }
+
+    #[test]
+    fn silence_after_the_last_turn_is_absent() {
+        let (core, _root) = core_for("silence");
+        let terminal = terminal_with_output(&core, "");
+        let captured = trailing_in_state(&core, &core.lock(), &terminal);
+        assert_eq!(captured.trailing, None, "silence is not a body");
+        let mut runs = runs_with_terminal(&terminal);
+        let outcome = with_lock(|| capture_at_settle(&core, &mut runs, &terminal, &captured)).expect("capture");
+        assert_eq!(outcome, CaptureOutcome::Empty(1));
+        let (status, _) = disposition_of(&runs, &sample_record(State::Settled).run_id, 1).expect("record");
+        assert_eq!(status, ReportStatus::Unknown);
+        assert!(!crate::orchestration::run::verdict::report_disposed(
+            runs.get(&sample_record(State::Settled).run_id, 1).expect("record")
+        ));
+        let mut record = runs.get(&sample_record(State::Settled).run_id, 1).expect("record").clone();
+        record_absent_from_capture(&mut record, &captured, "the settle-time screen read returned empty")
+            .expect("absent records");
+        assert_eq!(record.report.status, ReportStatus::AbsentConfirmed);
+        assert_eq!(record.report.reason.as_deref(), Some(EMPTY_REASON));
+        assert_eq!(record.report.confirmation_basis.as_deref(), Some("the settle-time screen read returned empty"));
+        assert!(crate::orchestration::run::verdict::report_disposed(&record));
+        drop(core);
+        let _ = std::fs::remove_dir_all(_root);
+    }
+
+    #[test]
+    fn the_body_is_capped_and_stored_beside_the_record() {
+        let (core, _root) = core_for("cap");
+        let long = "x".repeat(REPORT_BODY_MAX_BYTES + 4096);
+        let terminal = terminal_with_output(&core, &long);
+        let captured = trailing_in_state(&core, &core.lock(), &terminal);
+        let mut runs = runs_with_terminal(&terminal);
+        let outcome = with_lock(|| capture_at_settle(&core, &mut runs, &terminal, &captured)).expect("capture");
+        let CaptureOutcome::Stored { run_id, attempt, location } = outcome else { panic!("stored") };
+        assert!(location.ends_with(&format!("{run_id}-{attempt}.txt")));
+        let stored =
+            std::fs::read(bodies_dir(&core.paths.state).join(format!("{run_id}-{attempt}.txt"))).expect("body");
+        assert_eq!(stored.len(), REPORT_BODY_MAX_BYTES, "kept from the end within the cap");
+        let (status, report) = disposition_of(&runs, &run_id, attempt).expect("record");
+        assert_eq!(status, ReportStatus::Preserved);
+        assert!(
+            report.reason.as_deref().is_some_and(|r| r.contains("truncated")),
+            "the cap is recorded: {:?}",
+            report.reason
+        );
+        let record = runs.get(&run_id, attempt).expect("record");
+        let serialized = serde_json::to_vec(record).expect("serializes");
+        assert!(serialized.len() < 1024, "runs.json carries no body: {} bytes", serialized.len());
+        drop(core);
+        let _ = std::fs::remove_dir_all(_root);
+    }
+
+    #[test]
+    fn the_tail_is_taken_at_settle() {
+        let (core, _root) = core_for("tail");
+        let terminal = terminal_with_output(&core, "progress 1\nprogress 2\nFINAL: all done, leftovers in out/\n");
+        let captured = trailing_in_state(&core, &core.lock(), &terminal);
+        let body = captured.trailing.expect("a body exists");
+        assert!(body.contains("FINAL: all done, leftovers in out/"), "the settle-time tail, whole: {body:?}");
+        assert!(body.contains("progress 1"), "the screen holds the run's output history");
+        drop(core);
+        let _ = std::fs::remove_dir_all(_root);
+    }
+
+    #[test]
+    fn a_report_for_attempt_n_cannot_satisfy_attempt_n_plus_1() {
+        let (core, _root) = core_for("attempt");
+        let terminal = terminal_with_output(&core, "attempt one body\n");
+        let mut runs = runs_with_terminal(&terminal);
+        let captured = trailing_in_state(&core, &core.lock(), &terminal);
+        let outcome = with_lock(|| capture_at_settle(&core, &mut runs, &terminal, &captured)).expect("capture");
+        let CaptureOutcome::Stored { run_id, attempt, .. } = outcome else { panic!("stored") };
+        assert_eq!(attempt, 1);
+        let record = runs.get(&run_id, 1).expect("record").clone();
+        assert!(bound_to_own_attempt(&record));
+        let mut retry = record;
+        retry.attempt = 2;
+        retry.report = Report::default();
+        assert!(!bound_to_own_attempt(&retry) || retry.report.attempt != retry.attempt);
+        assert!(!crate::orchestration::run::verdict::report_disposed(&retry));
+        let stale = crate::orchestration::run::verdict::record_report(
+            &mut retry,
+            1,
+            ReportStatus::Preserved,
+            Some("stale".into()),
+            None,
+            None,
+        );
+        assert!(stale.is_err(), "attempt 1's report cannot satisfy attempt 2");
+        drop(core);
+        let _ = std::fs::remove_dir_all(_root);
+    }
+
+    #[test]
+    fn a_second_sighting_changes_nothing() {
+        let (core, _root) = core_for("idempotent");
+        let terminal = terminal_with_output(&core, "the only capture\n");
+        let mut runs = runs_with_terminal(&terminal);
+        let captured = trailing_in_state(&core, &core.lock(), &terminal);
+        let first = with_lock(|| capture_at_settle(&core, &mut runs, &terminal, &captured)).expect("first");
+        let CaptureOutcome::Stored { run_id, .. } = first else { panic!("stored") };
+        let before = serde_json::to_vec(runs.get(&run_id, 1).expect("record")).expect("serializes");
+        let second = with_lock(|| capture_at_settle(&core, &mut runs, &terminal, &captured)).expect("second");
+        assert_eq!(second, CaptureOutcome::Already(1), "the disposition stands");
+        assert_eq!(
+            serde_json::to_vec(runs.get(&run_id, 1).expect("record")).expect("serializes"),
+            before,
+            "nothing is rewritten"
+        );
+        let stray = terminal_with_output(&core, "no run here\n");
+        let stray_captured = trailing_in_state(&core, &core.lock(), &stray);
+        let outcome = with_lock(|| capture_at_settle(&core, &mut runs, &stray, &stray_captured)).expect("no run");
+        assert_eq!(outcome, CaptureOutcome::NoRun);
+        drop(core);
+        let _ = std::fs::remove_dir_all(_root);
+    }
+
+    #[test]
+    fn the_exit_fact_and_the_capture_are_one_observation() {
+        let (core, _root) = core_for("exit");
+        let mut reg = Registry::default();
+        let id = reg
+            .create(NewTerminal { argv: vec!["true".into()], cwd: "/".into(), ..Default::default() }, 1000)
+            .expect("terminal creates");
+        reg.finish(id, Some(0), None, "exited", 2000);
+        let terminal = reg.terminals[&id].clone();
+        let observation = TerminalObservation::from_terminal(&terminal);
+        assert!(observation.exit_proven && observation.exit_code == Some(0));
+        let mut runs = runs_with_terminal(&terminal);
+        let outcome =
+            with_lock(|| capture_at_settle(&core, &mut runs, &terminal, &Captured { trailing: Some("done\n".into()) }))
+                .expect("capture");
+        assert!(matches!(outcome, CaptureOutcome::Stored { .. }));
+        drop(core);
+        let _ = std::fs::remove_dir_all(_root);
+    }
+}
+
+mod cap_tests {
+    #[test]
+    fn the_cap_keeps_the_tail_and_survives_utf8_boundaries() {
+        let (kept, truncated) = super::super::cap_body(&"a".repeat(super::super::REPORT_BODY_MAX_BYTES));
+        assert!(!truncated && kept.len() == super::super::REPORT_BODY_MAX_BYTES);
+        let body = format!("{}é", "x".repeat(super::super::REPORT_BODY_MAX_BYTES));
+        let (kept, truncated) = super::super::cap_body(&body);
+        assert!(truncated);
+        assert!(kept.len() <= super::super::REPORT_BODY_MAX_BYTES);
+        assert!(kept.ends_with('é'), "the kept tail is whole characters");
+    }
+}
+
+fn core_for(tag: &str) -> (std::sync::Arc<Core>, PathBuf) {
+    let root = crate::test_tmp().join(format!("hc-accept-{tag}-{}", crate::platform::random_hex()));
+    let paths = Paths {
+        socket: root.join("run/core.sock"),
+        holder_socket: root.join("run/core.holder.sock"),
+        state: root.join("state"),
+        config: root.join("config.toml"),
+    };
+    paths.create_dirs().expect("dirs");
+    let core = Core::start(paths, CoreInfo { id: "test".into(), name: "test".into() }).expect("core starts");
+    (core, root)
+}
+
+fn workspace(tag: &str, root: &Path) -> PathBuf {
+    let dir = root.join(tag);
+    std::fs::create_dir_all(&dir).expect("workspace dir");
+    let git = |args: &[&str]| {
+        let out = StdCommand::new("git").arg("-C").arg(&dir).args(args).output().expect("git runs");
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    git(&["init", "-b", "main"]);
+    git(&["config", "user.email", "test@example.invalid"]);
+    git(&["config", "user.name", "Test"]);
+    std::fs::write(dir.join("file.txt"), "one\n").expect("seed");
+    git(&["add", "."]);
+    git(&["commit", "-m", "one"]);
+    dir
+}
+
+fn declared(commands: &[&str]) -> Vec<DeclaredCommand> {
+    commands.iter().map(|c| DeclaredCommand { command: (*c).to_string() }).collect()
+}
+
+fn seed_settled_run(core: &Core, workspace_dir: &Path, acceptance: Vec<String>) -> String {
+    let mut record = sample_record(State::Settled);
+    record.workspace_id = Some("ws1".into());
+    record.acceptance = acceptance;
+    let run_id = record.run_id.clone();
+    let ws = crate::orchestration::types::WorkspaceRecord {
+        workspace_id: "ws1".into(),
+        generation: 1,
+        repo_id: "repo1".into(),
+        path: workspace_dir.to_string_lossy().into_owned(),
+        branch: "main".into(),
+        created_ms: 1000,
+        common_dir: workspace_dir.join(".git").to_string_lossy().into_owned(),
+        name: "ws".into(),
+    };
+    let mut st = core.lock();
+    st.orchestration.workspaces.workspaces.insert("ws1".into(), ws);
+    st.orchestration.runs.runs.insert((run_id.clone(), 1), record);
+    run_id
+}
+
+#[tokio::test]
+async fn acceptance_runs_in_the_workspace() {
+    let (core, root) = core_for("run");
+    let dir = workspace("ws", &root);
+    let commands = declared(&["touch written-by-acceptance.txt"]);
+    let outcomes = run_all(&core, &commands, dir.to_str().expect("utf8"), None).await.expect("ran");
+    assert_eq!(outcomes.len(), 1);
+    assert_eq!(outcomes[0].exit_code, 0, "the command ran clean: {:?}", outcomes[0]);
+    assert!(dir.join("written-by-acceptance.txt").exists(), "the cwd was the workspace");
+    drop(core);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[tokio::test]
+async fn a_command_that_cannot_run_is_a_failure() {
+    let (core, root) = core_for("fail");
+    let dir = workspace("ws", &root);
+    let outcomes = run_all(&core, &declared(&["this-binary-does-not-exist-0dbe31"]), dir.to_str().unwrap(), None)
+        .await
+        .expect("the answer, not an error");
+    assert_eq!(outcomes.len(), 1);
+    assert!(outcomes[0].exit_code != 0, "not a pass: {:?}", outcomes[0]);
+    assert!(
+        outcomes[0].command.contains("this-binary-does-not-exist-0dbe31"),
+        "names the command: {:?}",
+        outcomes[0].command
+    );
+    let missing = root.join("no-such-workspace-0dbe31");
+    let outcome = run_one(&core, &declared(&["true"])[0], missing.to_str().unwrap(), None)
+        .await
+        .expect("the answer, not an error");
+    let failed = outcome.outcome(&declared(&["true"])[0]);
+    assert!(failed.exit_code != 0);
+    assert!(failed.command.contains("could not run"), "names why: {:?}", failed.command);
+    let outcomes = run_all(&core, &declared(&["sleep 30"]), dir.to_str().unwrap(), Some(1.0)).await.expect("ran");
+    assert!(outcomes[0].exit_code != 0);
+    assert!(outcomes[0].command.contains("timed out"), "names the timeout: {:?}", outcomes[0].command);
+    drop(core);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[tokio::test]
+async fn every_command_must_pass_in_order() {
+    let (core, root) = core_for("order");
+    let dir = workspace("ws", &root);
+    let outcomes = run_all(&core, &declared(&["true", "true"]), dir.to_str().unwrap(), None).await.expect("ran");
+    assert!(acceptance_passed(&outcomes), "all zero: {outcomes:?}");
+    let outcomes =
+        run_all(&core, &declared(&["true", "sh -c 'exit 3'"]), dir.to_str().unwrap(), None).await.expect("ran");
+    assert!(!acceptance_passed(&outcomes));
+    let failed = outcomes.iter().find(|o| o.exit_code != 0).expect("the failure is recorded");
+    assert_eq!(failed.exit_code, 3);
+    assert!(failed.command.contains("exit 3"), "the failing command with its code: {:?}", failed.command);
+    drop(core);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn an_empty_acceptance_set_is_not_a_pass() {
+    assert!(!acceptance_passed(&[]), "no command ran, no evidence");
+    let (mut reg, id) = {
+        let mut reg = Registry::default();
+        let id = reg
+            .create(NewTerminal { argv: vec!["true".into()], cwd: "/".into(), ..Default::default() }, 1000)
+            .expect("terminal");
+        (reg, id)
+    };
+    reg.finish(id, Some(0), None, "exited", 2000);
+    let observed = TerminalObservation::from_terminal(&reg.terminals[&id]);
+    assert!(observed.exit_proven, "the exit half stands");
+    let blocker = acceptance_verdict(&observed, &[]).expect_err("the acceptance half does not");
+    assert!(blocker.contains("evidence_not_recorded"), "{blocker}");
+}
+
+#[test]
+fn exit_zero_with_failing_acceptance_is_not_verified() {
+    let (mut reg, id) = {
+        let mut reg = Registry::default();
+        let id = reg
+            .create(NewTerminal { argv: vec!["true".into()], cwd: "/".into(), ..Default::default() }, 1000)
+            .expect("terminal");
+        (reg, id)
+    };
+    reg.finish(id, Some(0), None, "exited", 2000);
+    let observed = TerminalObservation::from_terminal(&reg.terminals[&id]);
+    let outcomes = vec![
+        AcceptanceOutcome { command: "cargo test --lib".into(), exit_code: 0 },
+        AcceptanceOutcome { command: "cargo test --features slow".into(), exit_code: 1 },
+    ];
+    let blocker = acceptance_verdict(&observed, &outcomes).expect_err("failing acceptance blocks");
+    assert!(blocker.contains("cargo test --features slow") && blocker.contains("exit code 1"), "{blocker}");
+    let mut record = sample_record(State::Settled);
+    record_acceptance(&mut record, "abc123", &outcomes, 3000);
+    assert!(!record.evidence.recorded, "failing acceptance is not recorded evidence");
+}
+
+#[tokio::test]
+async fn passing_acceptance_with_an_unconfirmed_exit_is_not_verified() {
+    let (core, root) = core_for("unconfirmed");
+    let dir = workspace("ws", &root);
+    let outcomes = run_all(&core, &declared(&["true"]), dir.to_str().unwrap(), None).await.expect("ran");
+    assert!(acceptance_passed(&outcomes), "the acceptance half stands: {outcomes:?}");
+    let (mut reg, id) = {
+        let mut reg = Registry::default();
+        let id = reg
+            .create(NewTerminal { argv: vec!["true".into()], cwd: "/".into(), keep: true, ..Default::default() }, 1000)
+            .expect("terminal");
+        {
+            let t = reg.terminals.get_mut(&id).expect("record");
+            t.pid = Some(42);
+            t.program_started_ms = Some(1500);
+        }
+        (reg, id)
+    };
+    reg.finish(id, None, None, "holder_lost", 2000);
+    let observed = TerminalObservation::from_terminal(&reg.terminals[&id]);
+    assert!(!observed.exit_proven, "holder loss is not an exit");
+    let blocker = acceptance_verdict(&observed, &outcomes).expect_err("the exit half does not stand");
+    assert!(blocker.contains("exit_not_proven"), "{blocker}");
+    let mut record = sample_record(State::Settled);
+    record_acceptance(&mut record, "abc123", &outcomes, 3000);
+    assert!(record.evidence.recorded, "the acceptance half records");
+    let blocker = verdict::verification_blocker(&observed, &outcomes).expect("the pair still refuses");
+    assert!(blocker.contains("exit_not_proven"), "{blocker}");
+    drop(core);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn the_recorded_evidence_needs_both_facts() {
+    let (mut reg, id) = {
+        let mut reg = Registry::default();
+        let id = reg
+            .create(NewTerminal { argv: vec!["true".into()], cwd: "/".into(), ..Default::default() }, 1000)
+            .expect("terminal");
+        (reg, id)
+    };
+    reg.finish(id, Some(0), None, "exited", 2000);
+    let observed = TerminalObservation::from_terminal(&reg.terminals[&id]);
+    let outcomes = vec![AcceptanceOutcome { command: "true".into(), exit_code: 0 }];
+    assert_eq!(acceptance_verdict(&observed, &outcomes), Ok(()), "both facts hold");
+    let mut record = sample_record(State::Settled);
+    record_acceptance(&mut record, "abc123", &outcomes, 3000);
+    assert!(record.evidence.recorded);
+    assert_eq!(record.evidence.commit.as_deref(), Some("abc123"));
+}
+
+#[test]
+fn unavailable_classification_distinguishes_stopping_from_capacity() {
+    let stopping_mid_exec = VerifyRun::Completed {
+        before: "aaa".into(),
+        after: "aaa".into(),
+        dirty_after: Vec::new(),
+        outcomes: vec![AcceptanceOutcome {
+            command: "true (could not run: unavailable: the core stopped during the exec)".into(),
+            exit_code: -1,
+        }],
+    };
+    assert!(decide_verification(stopping_mid_exec).is_none());
+
+    let stopping_pre_exec = VerifyRun::Completed {
+        before: "aaa".into(),
+        after: "aaa".into(),
+        dirty_after: Vec::new(),
+        outcomes: vec![AcceptanceOutcome {
+            command: "true (could not run: unavailable: the core is stopping)".into(),
+            exit_code: -1,
+        }],
+    };
+    assert!(decide_verification(stopping_pre_exec).is_none());
+
+    let capacity = VerifyRun::Completed {
+        before: "aaa".into(),
+        after: "aaa".into(),
+        dirty_after: Vec::new(),
+        outcomes: vec![AcceptanceOutcome {
+            command: "true (could not run: unavailable: 16 execs are running already)".into(),
+            exit_code: -1,
+        }],
+    };
+    let verdict = decide_verification(capacity).expect("capacity rejection parks");
+    assert!(!verdict.success);
+    assert!(verdict.detail.contains("exec capacity rejected"), "{}", verdict.detail);
+
+    let failed = VerifyRun::Completed {
+        before: "aaa".into(),
+        after: "aaa".into(),
+        dirty_after: Vec::new(),
+        outcomes: vec![AcceptanceOutcome { command: "false".into(), exit_code: 1 }],
+    };
+    let verdict = decide_verification(failed).expect("command failure parks");
+    assert!(!verdict.success);
+    assert!(verdict.detail.contains("failed with exit code 1"), "{}", verdict.detail);
+    assert!(!verdict.detail.contains("exec capacity rejected"), "{}", verdict.detail);
+
+    let dirty = VerifyRun::Dirty { when: "before acceptance", paths: vec!["M file.txt".into()] };
+    let verdict = decide_verification(dirty).expect("dirty worktree parks");
+    assert!(!verdict.success);
+    assert!(verdict.detail.contains("evidence_dirty_worktree"), "{}", verdict.detail);
+}
+
+#[tokio::test]
+async fn stopping_during_verify_abandons_without_parking() {
+    let (core, root) = core_for("stopping");
+    let dir = workspace("ws", &root);
+    let started = root.join("exec-started");
+    let run_id = seed_settled_run(&core, &dir, vec![format!("touch '{}' && sleep 30", started.display())]);
+
+    let selected = candidates(&core);
+    assert_eq!(selected.len(), 1);
+    let handle = tokio::spawn(verify_one(core.clone(), selected.into_iter().next().unwrap()));
+
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !started.exists() {
+        assert!(tokio::time::Instant::now() < deadline, "acceptance exec did not start in time");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+
+    core.lock().stopping = true;
+    core.changed.notify_waiters();
+    tokio::time::timeout(std::time::Duration::from_secs(10), handle)
+        .await
+        .expect("verify_one stops promptly")
+        .expect("verify_one joins cleanly");
+
+    let st = core.lock();
+    let record = st.orchestration.runs.get(&run_id, 1).expect("record exists");
+    assert_eq!(record.state, State::Settled);
+    assert!(!record.evidence.recorded);
+    assert_eq!(record.evidence.recorded_ms, None);
+    assert_eq!(record.park_reason, None);
+    drop(st);
+    drop(core);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[tokio::test]
+async fn persistence_failure_suppresses_repeat_until_revision_changes() {
+    let (core, root) = core_for("suppress");
+    let dir = workspace("ws", &root);
+    let counter = root.join("count");
+    let run_id = seed_settled_run(&core, &dir, vec![format!("echo ran >> '{}'", counter.display())]);
+    core.lock().orchestration.runs.unreadable = Some("simulated unreadable".into());
+
+    let loop_handle = tokio::spawn(verify_loop(core.clone()));
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let count = std::fs::read_to_string(&counter).unwrap_or_default();
+        let suppressed = {
+            let tracker = core.verification.lock().unwrap();
+            tracker.suppressed.contains_key(&(run_id.clone(), 1)) && tracker.inflight.is_empty()
+        };
+        if count == "ran\n" && suppressed {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "suppression not recorded: count={count:?}");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+
+    core.changed.notify_waiters();
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    assert_eq!(std::fs::read_to_string(&counter).unwrap_or_default(), "ran\n");
+    assert!(candidates(&core).is_empty());
+
+    {
+        let mut st = core.lock();
+        st.orchestration.runs.unreadable = None;
+        if let Some(record) = st.orchestration.runs.runs.get_mut(&(run_id.clone(), 1)) {
+            record.updated_ms += 1;
+        }
+    }
+    core.changed.notify_waiters();
+
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let verified = {
+            let st = core.lock();
+            st.orchestration.runs.get(&run_id, 1).is_some_and(|r| r.state == State::Verified)
+        };
+        if verified {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "run did not verify after revision change");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+
+    assert_eq!(std::fs::read_to_string(&counter).unwrap_or_default(), "ran\nran\n");
+    assert!(candidates(&core).is_empty());
+    assert!(core.verification.lock().unwrap().suppressed.is_empty());
+
+    core.lock().stopping = true;
+    core.changed.notify_waiters();
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), loop_handle).await;
+    drop(core);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn tracked_dirty_worktree_detected_while_untracked_ignored() {
+    let root = crate::test_tmp().join(format!("hc-dirty-{}", crate::platform::random_hex()));
+    let dir = workspace("ws", &root);
+    let path = dir.to_str().expect("utf8");
+
+    assert!(tracked_dirty(path).expect("clean").is_empty());
+    std::fs::write(dir.join("untracked.log"), "noise\n").expect("untracked");
+    assert!(tracked_dirty(path).expect("untracked ignored").is_empty());
+
+    std::fs::write(dir.join("file.txt"), "changed\n").expect("modify tracked");
+    let dirty = tracked_dirty(path).expect("modified tracked");
+    assert!(dirty.iter().any(|line| line.contains("file.txt")), "{dirty:?}");
+
+    std::fs::write(dir.join("file.txt"), "one\n").expect("restore");
+    std::fs::write(dir.join("staged.txt"), "new\n").expect("staged");
+    let out = StdCommand::new("git").args(["-C", path, "add", "staged.txt"]).output().expect("git add");
+    assert!(out.status.success());
+    let dirty = tracked_dirty(path).expect("staged");
+    assert!(dirty.iter().any(|line| line.contains("staged.txt")), "{dirty:?}");
+
+    let _ = std::fs::remove_dir_all(root);
+}

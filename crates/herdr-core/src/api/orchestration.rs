@@ -364,8 +364,9 @@ pub(super) async fn lease_release(core: Ctx<'_>, p: LeaseReleaseParams) -> Resul
                 return Err(RpcError::invalid_params("a discretionary release requires a non-empty reason"));
             }
         } else if p.generation != Some(lease.generation)
-            || p.capability_token.as_deref().map(digest_of_token).transpose()?.as_deref()
-                != Some(lease.capability_digest.as_str())
+            || !p.capability_token.as_deref().map(digest_of_token).transpose()?.is_some_and(|presented| {
+                crate::orchestration::identity::digest_eq(&presented, &lease.capability_digest)
+            })
         {
             return Err(RpcError::new(
                 crate::orchestration::leases::KIND_FORBIDDEN,
@@ -1015,23 +1016,14 @@ pub(super) async fn run_decide(core: Ctx<'_>, p: RunDecideParams) -> Result<RunV
             now_ms: now_ms(),
             ..Observed::default()
         };
-        if event == Event::DecideRetry {
-            let mut record = get_run(&st, &p.run_id, p.attempt)?;
-            crate::orchestration::run::transition::step(Some(&record), event, &observed)?;
-            let verification_park = record.state == RunState::NeedsHuman
-                && record.park_reason.as_ref().is_some_and(|park| park.detail.starts_with("evidence_"));
-            if verification_park {
-                record.evidence = Default::default();
-                st.orchestration.runs.put(record)?;
-            }
+        let current = get_run(&st, &p.run_id, p.attempt)?;
+        let draft = crate::orchestration::run::transition::step(Some(&current), event, &observed)?;
+        let mut next = current;
+        if event == Event::DecideRetry && crate::orchestration::run::transition::is_verification_park(&next) {
+            next.evidence = Default::default();
         }
-        run_view(&crate::orchestration::run::transition::apply(
-            &mut st.orchestration.runs,
-            &p.run_id,
-            p.attempt,
-            event,
-            &observed,
-        )?)
+        crate::orchestration::run::transition::apply_edge(&mut next, event, &draft, &observed);
+        run_view(&st.orchestration.runs.put(next)?)
     };
     save(core).await?;
     core.changed.notify_waiters();

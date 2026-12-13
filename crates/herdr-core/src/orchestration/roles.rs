@@ -187,20 +187,6 @@ pub fn active_run_for_terminal(runs: &Table, address: &str) -> Option<(String, u
         .map(|record| (record.run_id.clone(), record.attempt))
 }
 
-/// Resolve the role a caller acts with, from the caller terminal address and
-/// the run table. A terminal bound to a non-terminal run acts with that run's
-/// recorded role; an unbound terminal, or one whose run is already terminal,
-/// holds worker at most. A caller that states no terminal address is an
-/// external client: the daemon records who asked only when there is an address
-/// to record, and the operation's own check still applies to the resolved
-/// role, so nothing is granted by arriving without one.
-pub fn resolve_for_terminal(runs: &Table, caller_terminal: Option<&str>) -> Role {
-    let Some(address) = caller_terminal else { return Role::Worker };
-    let bound =
-        runs.runs.values().find(|record| record.terminal.as_deref() == Some(address) && !record.state.is_terminal());
-    bound.and_then(|record| Role::parse(&record.role).ok()).unwrap_or(Role::Worker)
-}
-
 /// The role recorded on a run, read at the boundary where an operation names a
 /// run (foreign release, reporting for an attempt). Refused, not defaulted,
 /// when the record's spelling is not one of the four.
@@ -246,12 +232,6 @@ mod tests {
     use crate::orchestration::run::hooks::{self, SpawnFlags};
     use crate::orchestration::run::{State, sample_record, with_lock};
     use crate::terminals::NewTerminal;
-
-    fn table_with(record: Run) -> Table {
-        let mut table = Table::default();
-        table.runs.insert((record.run_id.clone(), record.attempt), record);
-        table
-    }
 
     fn bound_record(role: Role, terminal: &str) -> Run {
         let mut record = sample_record(State::Executing);
@@ -346,36 +326,9 @@ mod tests {
     }
 
     #[test]
-    fn an_unbound_terminal_holds_worker_at_most() {
-        let mut coordinator_run = bound_record(Role::Coordinator, "t7");
-        coordinator_run.state = State::Terminated;
-        let runs = table_with(coordinator_run);
-
-        // No address at all: an external client resolves to worker.
-        assert_eq!(resolve_for_terminal(&runs, None), Role::Worker);
-        // An address nothing is bound to: worker at most.
-        assert_eq!(resolve_for_terminal(&runs, Some("t9")), Role::Worker);
-        // The bound run is already terminal: worker at most for other runs.
-        assert_eq!(resolve_for_terminal(&runs, Some("t7")), Role::Worker);
-        // A live coordinator run: the terminal's role is the run's role.
-        let live = table_with(bound_record(Role::Coordinator, "t7"));
-        assert_eq!(resolve_for_terminal(&live, Some("t7")), Role::Coordinator);
-        assert_eq!(resolve_for_terminal(&live, Some("t8")), Role::Worker);
-        // And the worker ceiling holds where it matters.
-        decide(resolve_for_terminal(&live, Some("t8")), Operation::WorkspaceRemove).expect_err("unbound cannot remove");
-        decide(resolve_for_terminal(&runs, Some("t7")), Operation::RunDecide)
-            .expect_err("terminal-state run cannot decide");
-    }
-
-    #[test]
     fn a_worker_releases_only_its_own_lease() {
-        let runs = table_with(bound_record(Role::Worker, "t7"));
-        let caller = resolve_for_terminal(&runs, Some("t7"));
-        assert_eq!(caller, Role::Worker);
-        // Its own lease: allowed by the table.
-        decide(caller, Operation::LeaseReleaseOwn).expect("own release is worker's row");
-        // Another run's lease: refused, naming coordinator.
-        let err = decide(caller, Operation::LeaseReleaseForeign).expect_err("foreign release refused");
+        decide(Role::Worker, Operation::LeaseReleaseOwn).expect("own release is worker's row");
+        let err = decide(Role::Worker, Operation::LeaseReleaseForeign).expect_err("foreign release refused");
         assert_eq!(err.kind, KIND_ROLE_DENIED);
         let refusal = RoleRefusal {
             caller_role: Role::Worker,

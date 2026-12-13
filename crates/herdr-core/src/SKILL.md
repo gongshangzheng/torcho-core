@@ -99,15 +99,19 @@ A run's panel is `none` unless you ask for `--panel observe` or `--panel
 lead`; there is no panelled default, and a headless run is the normal case. A
 worker's survival is `ephemeral_parent`, so it ends with its parent.
 
-When a run settles, the daemon runs its declared acceptance commands in the
-run's workspace, outside the state lock. Passing every command with an
-unchanged workspace head records the evidence and moves the run to `Verified`
-with no person involved. A failing or unstartable command, an empty set, a
-timed-out command, or a head that moved during the pass parks the run in
-`NeedsHuman` naming the cause, and the commands do not run again until
-`torcho decide <run> retry --reason ...` clears that evidence. The scan runs at
-startup and on every lifecycle notification; a completed result survives a
-restart.
+When a run settles, the daemon checks that tracked files in the workspace are
+clean (`--untracked-files=no`, ignoring untracked files) and runs its declared
+acceptance commands in the run's workspace, outside the state lock. Passing
+every command with an unchanged workspace head and clean tracked files records
+the evidence and moves the run to `Verified` with no person involved. A failing
+or unstartable command, an empty set, a timed-out command, a dirty tracked
+working tree (`evidence_dirty_worktree`), or a head that moved during the pass
+parks the run in `NeedsHuman` naming the cause, and the commands do not run
+again until `torcho decide <run> retry --reason ...` clears that evidence.
+`torcho decide <run> accept` is refused on a verification park (`retry` or
+`abort` must be used instead). The scan runs at startup and on every lifecycle
+notification; a completed result survives a restart, while an interrupted pass
+during daemon stop is abandoned without parking so restart re-verifies it.
 
 The board is a document, not an event stream: subscribe with
 `hc events --doc 'torcho.*'` to receive `torcho.board` and `torcho.run.<short>`

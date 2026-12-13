@@ -78,28 +78,40 @@ passes.
 
 ** Execution order and writes
 
-1. Select a Settled record whose ~evidence.recorded_ms~ is absent. Capture
-   the run, attempt, update/history revision, and workspace path under the
-   state lock.
-2. Read HEAD in the workspace outside the lock, before acceptance starts.
+1. Select a Settled record whose ~evidence.recorded_ms~ is absent, skipping any
+   run/attempt currently in flight or suppressed for its present revision.
+   Capture the run, attempt, update/history revision, and workspace path under
+   the state lock.
+2. Outside the lock, verify the daemon is not stopping, read HEAD, and check
+   tracked worktree cleanliness via ~git status --porcelain --untracked-files=no~
+   (untracked files do not block). If tracked changes are dirty, skip execution
+   and proceed to park with ~evidence_dirty_worktree~.
 3. Execute ~report::run_all~ outside the lock in that workspace.
-4. Read HEAD again outside the lock.
-5. Re-fetch the same run and attempt under the lock. Discard results if the
-   state, history revision, or selected evidence changed during execution.
-   A concurrent report-only update is preserved by modifying the fresh record.
-6. On passing non-empty acceptance and matching HEAD values, record evidence
-   naming the first HEAD and apply ~Event::Verify~ to the clone. Put the
-   completed clone once and persist one snapshot.
-7. On command failure, timeout, spawn failure, empty acceptance, HEAD read
-   failure, changed HEAD, or exec-slot refusal, set ~recorded_ms~, leave
-   ~recorded~ false, and park the clone in NeedsHuman with the concrete
-   failure and its existing typed park cause. Persist that failed disposition
-   once. No failed result applies Verify.
+4. Check if the daemon is stopping or exec returned a stopping ~unavailable~
+   error; if so, abandon the pass without writing or suppressing so a restart
+   scans and verifies it automatically.
+5. Read HEAD and tracked worktree cleanliness again outside the lock.
+6. Re-fetch the same run and attempt under the lock. Discard results if the
+   daemon is stopping or if state, history revision, or selected evidence
+   changed during execution. A concurrent report-only update is preserved by
+   modifying the fresh record.
+7. On passing non-empty acceptance with matching HEAD values and clean tracked
+   files before and after execution, record evidence naming the first HEAD and
+   apply ~Event::Verify~ to the clone. Put the completed clone once and persist
+   one snapshot.
+8. On command failure, timeout, spawn failure, empty acceptance, HEAD or git
+   status read failure, changed HEAD, dirty tracked tree, or exec capacity
+   refusal, set ~recorded_ms~, leave ~recorded~ false, and park the clone in
+   NeedsHuman with the concrete failure and its existing typed park cause.
+   Persist that failed disposition once. No failed result applies Verify. If
+   ~step~ or ~runs.put~ fails, record ~(run_id, attempt) -> revision~ in the
+   in-memory suppression map so notifications do not trigger an unbounded rerun.
 
-The HEAD reads establish the commit identities at execution boundaries.
-Working files follow the existing dirty-tree conventions. No snapshot of
-working files is claimed. A state change while commands run discards the
-result without changing the newer record.
+The HEAD reads establish commit identities at execution boundaries, and
+~--untracked-files=no~ prevents unrecorded local code edits from masquerading
+as clean HEAD evidence while tolerating untracked logs or scratch artifacts.
+A state change while commands run discards the result without changing the
+newer record.
 
 ** Completion, retry, and restart
 
@@ -111,26 +123,36 @@ the snapshot leaves either Verified or the completed failed disposition.
 
 ~DecideRetry~ uses the shipped transition to ~parked_from~ on the existing
 attempt. A retry of a verification failure clears that attempt's evidence,
-which permits one new pass. Accept never fabricates passing evidence. Failed,
-empty, or stale results never re-execute because of their own save or notify.
-A restart scans only selectable records. Recorded results remain intact.
-An interrupted pass may execute again after restart because it never stored
-completion. Acceptance commands must account for that existing crash boundary.
+which permits one new pass. ~DecideAccept~ on a verification park (~NeedsHuman~
+parked from ~Settled~ for ~evidence_*~ or recorded unsuccessful evidence) is
+refused fail-closed with ~illegal_transition~ directing the operator to
+~decide retry~ or ~decide abort~, leaving state and evidence unchanged so runs
+cannot be stranded in ~Settled~. Failed, empty, stale, or dirty-tree results
+never re-execute because of their own save or notify. A restart scans only
+selectable records. Recorded results remain intact. An interrupted pass or
+a persistence-suppressed pass may execute again after restart because no
+completed evidence was stored. Acceptance commands must account for that
+existing crash boundary.
 
 ** Trigger and contention
 
 The daemon starts one notification consumer after startup reconciliation.
 It enables ~Core.changed.notified()~ before scanning and scans immediately on
-startup. It tracks in-flight run/attempt keys and concurrently drives selected
-passes on the existing runtime, so an unfinished command does not prevent a
-different ready run from executing. The existing exec limit bounds actual
-process concurrency. Completion and notifications prompt another scan. The
-loop has no timer, polling, or unbounded self-retry.
+startup. It tracks in-flight run/attempt keys and revision-keyed persistence
+failures in memory, and concurrently drives selected passes on the existing
+runtime, so an unfinished command does not prevent a different ready run from
+executing. The existing exec limit bounds actual process concurrency.
+Completion and notifications prompt another scan; suppressed revisions are
+pruned once the run's revision, state, or evidence changes. The loop has no
+timer, polling, or unbounded self-retry.
 
-The existing exec ~unavailable~ slot refusal becomes a concrete unsuccessful
-pass parked for a coordinator decision. ~decide retry~ after capacity becomes
-available is its explicit recovery condition. This uses the existing typed
-failure and decision paths and needs no second slot-waiting mechanism.
+The existing exec ~unavailable~ capacity refusal (~execs are running already~)
+becomes a concrete unsuccessful pass parked for a coordinator decision, while
+daemon-stop ~unavailable~ errors (~the core stopped during the exec~ or
+~the core is stopping~) abandon the pass cleanly without parking. ~decide retry~
+after capacity becomes available is the explicit recovery condition for
+capacity exhaustion. This uses the existing typed failure and decision paths
+and needs no second slot-waiting mechanism.
 
 * Scope and verification
 

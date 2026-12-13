@@ -33,20 +33,26 @@ its reason and discretionary flag in backward-compatible audit events.
 ** P0-3 verification chain
 
 Delegate stores the immutable ~acceptance~ list, default empty. On Settled,
-the daemon reads HEAD, runs acceptance with the existing timeout and process
-containment outside the lock, reads HEAD again, and rechecks the run/attempt
-and state revision. A passing result with unchanged HEAD records evidence
-and Verify in one snapshot. Failures, empty sets, stale HEAD, and capacity
-refusals record completion and a concrete reason in NeedsHuman.
+the daemon reads HEAD and checks tracked worktree cleanliness
+(~--untracked-files=no~), runs acceptance with the existing timeout and process
+containment outside the lock, reads HEAD and tracked worktree cleanliness
+again, and rechecks the run/attempt and state revision. A passing result with
+unchanged HEAD and clean tracked files records evidence and Verify in one
+snapshot. Failures, empty sets, stale HEAD, uncommitted tracked changes
+(~evidence_dirty_worktree~), and capacity refusals record completion and a
+concrete reason in NeedsHuman. Daemon stop during verification abandons the
+pass without parking so startup scan re-verifies on restart, and failed
+state writes suppress repeat execution for that unchanged revision.
 
 The startup scan and enable-before-check notification consumer drive ready
 records without polling. Concurrent passes prevent one unfinished command
 from blocking other ready records. Completed passes never self-retry.
 ~decide retry~ follows the existing transition and attempt semantics, clearing
-verification evidence only when retrying that verification. A restart reruns
-only an interrupted pass without stored completion. No-argument reap includes
-Verified runs so the real delegate → settle → verify → reap → terminate
-chain is usable from API and CLI.
+verification evidence only when retrying that verification; ~decide accept~
+is refused with ~illegal_transition~ on verification parks so runs cannot be
+stranded in ~Settled~. A restart reruns only an interrupted pass without stored
+completion. No-argument reap includes Verified runs so the real delegate →
+settle → verify → reap → terminate chain is usable from API and CLI.
 
 * Approved Decisions
 
@@ -67,6 +73,5 @@ separately from documentation validation.
 
 * Out of Scope
 
-The review's P1/P2 findings, remote dispatch, and a new retry-attempt model
-remain separate follow-ups. No master merge or upstream push is authorized
-by this implementation handoff.
+Remote dispatch and a new retry-attempt model remain separate follow-ups. No
+master merge or upstream push is authorized by this implementation handoff.

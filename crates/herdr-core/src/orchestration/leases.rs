@@ -401,7 +401,7 @@ fn check_capability(lease: &LeaseRecord, request: &Request) -> Result<(), RpcErr
             capability_hint(),
         ));
     }
-    if presented != lease.capability_digest {
+    if !crate::orchestration::identity::digest_eq(presented, &lease.capability_digest) {
         return Err(err(
             KIND_FORBIDDEN,
             format!("the capability presented does not match lease {}", lease.lease_id),

@@ -176,3 +176,132 @@ fn delegate_settle_verify_reap_and_close_run_without_a_person() {
     let closed = s.connect().call(3, "run.close", json!({"run_id": run_id, "coordinator_token": COORDINATOR}));
     assert_eq!(closed["result"]["state"], "terminated", "{closed}");
 }
+
+#[test]
+fn decide_accept_on_verification_park_is_refused_and_never_strands_settled() {
+    for accept in [&["exit 7".to_string()][..], &[]] {
+        let s = session();
+        seed(&s, "settled", accept);
+        await_state(&s, "needs_human");
+        await_persisted(&s, "needs_human");
+        let before = stored(&s);
+        let refused = s.connect().call(
+            2,
+            "run.decide",
+            json!({
+                "run_id": "run1",
+                "decision": "accept",
+                "reason": "skip verify",
+                "coordinator_token": COORDINATOR,
+            }),
+        );
+        assert_eq!(refused["error"]["data"]["kind"], "illegal_transition", "{refused}");
+        assert!(
+            refused["error"]["message"].as_str().is_some_and(|m| m.contains("retry") && m.contains("abort")),
+            "{refused}"
+        );
+        assert_eq!(stored(&s), before, "refused accept leaves record untouched");
+        assert_eq!(s.connect().call(3, "run.get", json!({"run_id": "run1"}))["result"]["state"], "needs_human");
+        if !accept.is_empty() {
+            let aborted = s.connect().call(
+                4,
+                "run.decide",
+                json!({
+                    "run_id": "run1",
+                    "decision": "abort",
+                    "reason": "stop failed run",
+                    "basis": "verification did not pass",
+                    "coordinator_token": COORDINATOR,
+                }),
+            );
+            assert_eq!(aborted["result"]["state"], "terminated", "{aborted}");
+            await_persisted(&s, "terminated");
+        }
+    }
+}
+
+fn git_in(dir: &std::path::Path, args: &[&str]) {
+    let status = std::process::Command::new("git").args(args).current_dir(dir).status().unwrap();
+    assert!(status.success(), "git {args:?}");
+}
+
+fn mark_seeded_settled(s: &common::Session) {
+    let runs_path = s.root.join("state/herdr-core/test/orchestration/runs.json");
+    let mut doc: serde_json::Value = serde_json::from_slice(&std::fs::read(&runs_path).unwrap()).unwrap();
+    doc["runs"][0]["state"] = json!("settled");
+    std::fs::write(&runs_path, serde_json::to_vec(&doc).unwrap()).unwrap();
+}
+
+#[test]
+fn dirty_tracked_worktree_before_and_after_acceptance_parks_while_untracked_passes() {
+    let s = session();
+    let marker = s.root.join("marker");
+    seed(&s, "executing", &[format!("echo ran >> '{}'", marker.display())]);
+    s.json(&["server", "stop"]);
+    let repo = s.root.join("repo");
+    std::fs::write(repo.join("tracked.txt"), "v1\n").unwrap();
+    git_in(&repo, &["add", "tracked.txt"]);
+    git_in(&repo, &["-c", "user.name=test", "-c", "user.email=test@test", "commit", "-qm", "add tracked"]);
+    std::fs::write(repo.join("tracked.txt"), "v2\n").unwrap();
+    std::fs::write(repo.join("untracked.log"), "noise\n").unwrap();
+    mark_seeded_settled(&s);
+    start(&s);
+
+    await_state(&s, "needs_human");
+    await_persisted(&s, "needs_human");
+    let parked = stored(&s);
+    assert_eq!(parked["evidence"]["recorded"], false, "{parked}");
+    assert!(parked["evidence"]["recorded_ms"].is_number(), "{parked}");
+    let detail = parked["park_reason"]["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("evidence_dirty_worktree")
+            && detail.contains("before acceptance")
+            && detail.contains("tracked.txt"),
+        "{detail}"
+    );
+    assert!(!marker.exists(), "acceptance must not run on dirty tracked tree");
+
+    let refused = s.connect().call(
+        2,
+        "run.decide",
+        json!({"run_id": "run1", "decision": "accept", "reason": "skip dirty", "coordinator_token": COORDINATOR}),
+    );
+    assert_eq!(refused["error"]["data"]["kind"], "illegal_transition", "{refused}");
+    assert_eq!(stored(&s), parked);
+
+    git_in(&repo, &["add", "tracked.txt"]);
+    git_in(&repo, &["-c", "user.name=test", "-c", "user.email=test@test", "commit", "-qm", "commit tracked"]);
+    let retried = s.connect().call(
+        3,
+        "run.decide",
+        json!({"run_id": "run1", "decision": "retry", "reason": "committed tracked changes", "coordinator_token": COORDINATOR}),
+    );
+    assert!(retried.get("result").is_some(), "{retried}");
+    await_state(&s, "verified");
+    await_persisted(&s, "verified");
+    assert_eq!(stored(&s)["evidence"]["recorded"], true);
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), "ran\n");
+
+    let s2 = session();
+    seed(&s2, "executing", &["sh -c 'echo dirty >> tracked.txt'".to_string()]);
+    s2.json(&["server", "stop"]);
+    let repo2 = s2.root.join("repo");
+    std::fs::write(repo2.join("tracked.txt"), "v1\n").unwrap();
+    git_in(&repo2, &["add", "tracked.txt"]);
+    git_in(&repo2, &["-c", "user.name=test", "-c", "user.email=test@test", "commit", "-qm", "add tracked"]);
+    mark_seeded_settled(&s2);
+    start(&s2);
+
+    await_state(&s2, "needs_human");
+    await_persisted(&s2, "needs_human");
+    let parked2 = stored(&s2);
+    assert_eq!(parked2["evidence"]["recorded"], false, "{parked2}");
+    assert!(parked2["evidence"]["recorded_ms"].is_number(), "{parked2}");
+    let detail2 = parked2["park_reason"]["detail"].as_str().unwrap();
+    assert!(
+        detail2.contains("evidence_dirty_worktree")
+            && detail2.contains("after acceptance")
+            && detail2.contains("tracked.txt"),
+        "{detail2}"
+    );
+}

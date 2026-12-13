@@ -15,11 +15,18 @@ pub fn digest(token: &str) -> Result<String, RpcError> {
     Ok(crate::orchestration::leases::hex_digest(&bytes))
 }
 
+pub fn digest_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let diff = a.iter().zip(b.iter()).fold(0u8, |acc, (&x, &y)| acc | (x ^ y));
+    std::hint::black_box(diff) == 0
+}
+
 pub fn coordinator(core: &crate::runtime::Core, token: Option<&str>) -> bool {
-    token
-        .and_then(|value| digest(value).ok())
-        .as_ref()
-        .is_some_and(|value| Some(value) == core.coordinator_digest.as_ref())
+    let Some(expected) = core.coordinator_digest.as_deref() else { return false };
+    token.and_then(|value| digest(value).ok()).is_some_and(|value| digest_eq(&value, expected))
 }
 
 pub fn owns(
@@ -32,5 +39,28 @@ pub fn owns(
     generation == Some(lease.generation)
         && run.workspace_id.as_deref() == Some(lease.workspace_id.as_str())
         && run.terminal.as_deref() == Some(lease.terminal.as_str())
-        && token.and_then(|value| digest(value).ok()).as_deref() == Some(lease.capability_digest.as_str())
+        && token.and_then(|value| digest(value).ok()).is_some_and(|value| digest_eq(&value, &lease.capability_digest))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::digest_eq;
+
+    #[test]
+    fn digest_eq_matches_only_equal_byte_sequences() {
+        let a = "0123456789abcdef".repeat(4);
+        assert!(digest_eq(&a, &a.clone()));
+        let mut first_diff = a.clone();
+        first_diff.replace_range(0..1, "f");
+        assert!(!digest_eq(&a, &first_diff));
+        let mut mid_diff = a.clone();
+        mid_diff.replace_range(31..32, "0");
+        assert!(!digest_eq(&a, &mid_diff));
+        let mut last_diff = a.clone();
+        last_diff.replace_range(63..64, "e");
+        assert!(!digest_eq(&a, &last_diff));
+        assert!(!digest_eq(&a, &a[..63]));
+        assert!(digest_eq("", ""));
+        assert!(!digest_eq("", "0"));
+    }
 }

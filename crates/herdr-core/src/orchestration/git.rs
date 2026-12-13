@@ -128,6 +128,12 @@ pub fn status_porcelain(checkout: &Path) -> Result<String, RpcError> {
     run_git(checkout, &["status", "--porcelain"])
 }
 
+/// `git status --porcelain --untracked-files=no` for a checkout: empty when
+/// tracked files have no uncommitted modifications or staged changes.
+pub fn tracked_status_porcelain(checkout: &Path) -> Result<String, RpcError> {
+    run_git(checkout, &["status", "--porcelain", "--untracked-files=no"])
+}
+
 /// `git branch --show-current`: empty when detached.
 pub fn current_branch(checkout: &Path) -> Result<String, RpcError> {
     Ok(run_git(checkout, &["branch", "--show-current"])?.trim().to_string())

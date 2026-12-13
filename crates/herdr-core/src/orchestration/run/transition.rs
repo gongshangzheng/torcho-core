@@ -86,13 +86,26 @@ pub fn legal_next(state: State) -> Vec<Event> {
     }
 }
 
+/// Whether a run is parked in NeedsHuman specifically because verification
+/// failed or could not record valid evidence from Settled.
+pub fn is_verification_park(record: &Run) -> bool {
+    record.state == State::NeedsHuman
+        && record.parked_from == Some(State::Settled)
+        && (record.park_reason.as_ref().is_some_and(|park| park.detail.starts_with("evidence_"))
+            || (record.evidence.recorded_ms.is_some() && !record.evidence.recorded))
+}
+
 /// The legal events from one record's state. The orphaned park is the single
-/// Blocked record that may not resume and may be abandoned instead.
+/// Blocked record that may not resume and may be abandoned instead; a
+/// verification park may only retry or abort.
 pub fn legal_next_for(record: &Run) -> Vec<Event> {
     if record.state == State::Blocked
         && record.park_reason.as_ref().is_some_and(|park| park.cause == ParkCause::OrphanedObserved)
     {
         return vec![Event::Abandon];
+    }
+    if is_verification_park(record) {
+        return vec![Event::DecideRetry, Event::DecideAbort];
     }
     legal_next(record.state)
 }
@@ -255,6 +268,14 @@ pub fn step(record: Option<&Run>, event: Event, observed: &Observed) -> Result<E
         Event::DecideAccept | Event::DecideRetry | Event::DecideAbort => {
             if from != State::NeedsHuman {
                 return Err(illegal(Some(record), event));
+            }
+            if event == Event::DecideAccept && is_verification_park(record) {
+                return Err(RpcError::new(
+                    KIND_ILLEGAL,
+                    "decide accept cannot clear a verification park; legal next events: decide retry, decide abort"
+                        .to_string(),
+                    "use `torcho decide <run> retry --reason ...` to re-run acceptance or `torcho decide <run> abort --reason ... --basis ...` to terminate the run",
+                ));
             }
             if observed.decide_reason.trim().is_empty() {
                 return Err(RpcError::new(
@@ -898,5 +919,65 @@ mod tests {
         assert_eq!(edge.note, "abandoned");
         assert_eq!(edge.basis, "the workspace is stale");
         assert!(ended.parked_from.is_none() && ended.park_reason.is_none(), "the park is discharged");
+    }
+
+    #[test]
+    fn decide_accept_refuses_verification_park() {
+        for detail in [
+            "evidence_not_recorded: exit code 1",
+            "evidence_commit_matches_head: moved",
+            "evidence_dirty_worktree: uncommitted",
+        ] {
+            let mut record = sample_record(State::NeedsHuman);
+            record.parked_from = Some(State::Settled);
+            record.evidence.recorded = false;
+            record.evidence.recorded_ms = Some(1500);
+            record.park_reason = Some(ParkReason {
+                kind: ParkKind::NeedsHuman,
+                cause: ParkCause::Other,
+                detail: detail.into(),
+                release_condition: "a torcho decide retry".into(),
+            });
+            assert_eq!(legal_next_for(&record), vec![Event::DecideRetry, Event::DecideAbort]);
+
+            let before = serde_json::to_vec(&record).expect("serializes");
+            let mut table = table_with(record.clone());
+            let observed = Observed { decide_reason: "skip".into(), now_ms: 2000, ..Observed::default() };
+            let err = apply(&mut table, &record.run_id, 1, Event::DecideAccept, &observed)
+                .expect_err("accept refused on verification park");
+            assert_eq!(err.kind, KIND_ILLEGAL);
+            assert!(err.message.contains("decide retry") && err.message.contains("decide abort"), "{}", err.message);
+            assert_eq!(recorded(&table, &record.run_id, 1), before, "record stays unchanged");
+
+            with_lock(|| {
+                let retry = step(Some(&record), Event::DecideRetry, &observed).expect("retry allowed");
+                assert_eq!(retry, EdgeDraft { to: State::Settled, skip: false });
+                let abort = step(
+                    Some(&record),
+                    Event::DecideAbort,
+                    &Observed { decide_reason: "stop".into(), decide_basis: "wontfix".into(), ..observed.clone() },
+                )
+                .expect("abort allowed");
+                assert_eq!(abort, EdgeDraft { to: State::Terminated, skip: true });
+            });
+        }
+
+        let mut holder_park = sample_record(State::NeedsHuman);
+        holder_park.parked_from = Some(State::Settled);
+        holder_park.park_reason = Some(ParkReason {
+            kind: ParkKind::NeedsHuman,
+            cause: ParkCause::HolderLost,
+            detail: "holder_lost".into(),
+            release_condition: "a decide".into(),
+        });
+        with_lock(|| {
+            let accept = step(
+                Some(&holder_park),
+                Event::DecideAccept,
+                &Observed { decide_reason: "ok".into(), now_ms: 2000, ..Observed::default() },
+            )
+            .expect("non-verification park still allows accept");
+            assert_eq!(accept, EdgeDraft { to: State::Settled, skip: false });
+        });
     }
 }
