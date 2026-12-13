@@ -73,6 +73,31 @@ unauthenticated ceiling.
 - *WHEN* a discretionary release succeeds against a live owner
 - *THEN* the audit event carries ~discretionary~ true and the stated ~reason~, under an action distinguishable from a token-owner release
 
+** Requirement: Acceptance commands are declared per leaf and run in the workspace
+A delegated run SHALL declare its acceptance commands through ~run.delegate~'s
+~accept~ field and store them immutably in ~Run.acceptance~, rather than
+reading ~tasks.org~. The set passes only when at least one command runs and all
+exit zero in order; any start failure, timeout, or non-zero exit SHALL fail
+naming the command. An empty or omitted set SHALL NOT pass.
+
+*** Scenario: Acceptance is read from the leaf declaration
+- *WHEN* a coordinator delegates a leaf carrying ~accept~ commands and the run settles
+- *THEN* the commands executed are exactly the immutable ~acceptance~ list recorded at admission for that leaf's run
+
+*** Scenario: Acceptance runs in the workspace outside the state lock
+- *WHEN* the acceptance commands execute
+- *THEN* each runs in the run's workspace through the daemon's one-shot exec, with a timeout, and the state lock is held against none of it
+
+*** Scenario: A command that cannot run is a failure
+- *WHEN* a declared acceptance command cannot be started or exceeds its timeout
+- *THEN* the acceptance run fails naming that command, and the run is not verified
+
+*** Scenario: Every command must pass
+- *WHEN* a delegated run declares two acceptance commands and the first exits zero and the second exits non-zero
+- *THEN* the acceptance run fails naming the second command and its exit code
+
+* ADDED Requirements
+
 ** Requirement: The coordinator token is never inherited by a child process
 The daemon SHALL read ~HC_ORCH_COORDINATOR_TOKEN~ from its own environment
 at boot and reduce it to a digest held in memory. Terminal and exec environment
@@ -92,3 +117,9 @@ process environment in the multithreaded runtime.
 *** Scenario: Explicit environment overrides cannot restore the credential
 - *WHEN* terminal.run or machine.exec receives an explicit HC_ORCH_COORDINATOR_TOKEN override
 - *THEN* the final child environment omits that variable
+
+* REMOVED Requirements
+
+** Requirement: The role of a caller is the role of the run its terminal is bound to
+*Reason*: Superseded by capability-based authorization in ~The trust boundary is stated~ (Item 40 e1336 / P0-2). Caller terminal addresses provide attribution only and grant no authority; coordinator operations require ~coordinator_token~ matching ~HC_ORCH_COORDINATOR_TOKEN~, and own lease release or report requires the target-bound run capability token and generation.
+*Migration*: Supply ~HC_ORCH_COORDINATOR_TOKEN~ (sent as ~coordinator_token~ by the CLI) for coordinator operations, or ~HC_ORCH_LEASE_TOKEN~ and ~HC_ORCH_LEASE_GENERATION~ for own release and own report.

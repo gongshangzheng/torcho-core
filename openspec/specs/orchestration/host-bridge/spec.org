@@ -85,10 +85,11 @@ way to create a run.
 ** Requirement: Delegate runs the shipped steps in order
 ~run.delegate~ SHALL run the shipped steps in order: graph readiness,
 admission plan, admitted record, workspace creation, capability mint,
-terminal start with the token in its spawn environment, lease acquisition
-through ~Store::apply~, then Admitted to Provisioned to Executing. Panel
-default SHALL be none; survival default for a worker SHALL be
-~ephemeral_parent~.
+terminal start with the lease token in its spawn environment and no
+named coordinator credential after final terminal/exec environment merging, lease
+acquisition through ~Store::apply~, then Admitted to Provisioned to
+Executing. Panel default SHALL be none; survival default for a worker SHALL
+be ~ephemeral_parent~.
 
 *** Scenario: Dispatch creates a provisioned, executing run
 - *WHEN* a coordinator delegates a startable leaf for a worker
@@ -98,16 +99,30 @@ default SHALL be none; survival default for a worker SHALL be
 - *WHEN* workspace creation, terminal start, lease acquisition, or the observed program start fails during delegation
 - *THEN* the run is parked Blocked naming that step and the missing precondition, and no later step runs
 
+*** Scenario: Acceptance commands land on the record
+- *WHEN* a delegate request carries its ~accept~ field, a list of shell lines defaulting to empty
+- *THEN* the admitted record carries exactly that list, treats it as immutable from admission, and an empty or omitted list is stored as empty and never counts as a pass; the request's ~role~ field states the admitted run's role as record data and grants the caller no authority
+
 ** Requirement: Caller role gates every mutating method
-Each mutating method SHALL resolve the caller's role as child 4 defines —
-a run-bound terminal resolves to its run's recorded role, an unbound
-terminal holds worker at most, an external caller states its role — and
-SHALL refuse with the typed ~role_denied~ naming caller role, operation,
-and holding role before any write.
+Each mutating method SHALL resolve the caller's identity as the
+roles-and-reports capability states — coordinator token, then a target-bound
+run token, otherwise no identity-dependent authority — and SHALL refuse with the typed
+~role_denied~ naming caller role, operation, and holding role before any
+write. No mutating method SHALL read a ~role~ request field; the wire field
+is absent from their parameter types. A wrong ~coordinator_token~ resolves
+as absent and cannot upgrade the request.
 
 *** Scenario: Worker merge refused at the wire
-- *WHEN* a worker requests ~workspace.merge~
+- *WHEN* a caller presenting no token requests ~workspace.merge~
 - *THEN* the call is refused naming the worker role, the operation, and that a coordinator holds it
+
+*** Scenario: The coordinator token is the wire's coordinator authority
+- *WHEN* a caller presents the coordinator token and requests ~workspace.merge~
+- *THEN* the call is evaluated as the coordinator role
+
+*** Scenario: A stated coordinator address is refused without its token
+- *WHEN* a caller with no token sets ~caller~ to a coordinator-role run's terminal and requests ~run.decide~
+- *THEN* the call is refused naming the worker role, the operation, and the coordinator role, and the record is unchanged
 
 ** Requirement: The kill and rm guard reads state and writes none
 ~hc kill~ and ~hc rm~ SHALL refuse a terminal bound to an active run without
