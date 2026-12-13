@@ -190,7 +190,7 @@ mod tests {
         record.terminal = Some("t7".into());
         {
             let mut st = core.lock();
-            st.orchestration.runs.put(record.clone()).expect("run");
+            st.orchestration.runs.put(record).expect("run");
             publish(&core, &mut st);
         }
         let board = {
@@ -257,7 +257,7 @@ mod tests {
         // The layer's next change republishes its own value at the new version.
         {
             let mut st = core.lock();
-            let mut parked = record.clone();
+            let mut parked = record;
             parked.state = RunState::Blocked;
             st.orchestration.runs.put(parked).expect("parked run");
             publish(&core, &mut st);

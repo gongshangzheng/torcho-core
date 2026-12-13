@@ -895,7 +895,7 @@ mod supplied_digest_tests {
         let first = supplied_request(LeaseMode::Write, Some(digest.clone()));
         under_state_lock_for_tests(|| store.apply(&mut table, &first, &facts, Some(&live()))).expect("first grant");
         // Second workspace, same digest: one capability, one lease.
-        let mut second = supplied_request(LeaseMode::Write, Some(digest.clone()));
+        let mut second = supplied_request(LeaseMode::Write, Some(digest));
         second.workspace_id = "ws2".into();
         let err = under_state_lock_for_tests(|| store.apply(&mut table, &second, &facts, Some(&live())))
             .expect_err("duplicate refused");

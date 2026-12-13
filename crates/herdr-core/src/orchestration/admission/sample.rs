@@ -308,11 +308,9 @@ mod tests {
             Err(e) => {
                 assert_eq!(e.kind, KIND_SAMPLE);
                 assert!(e.message.contains(platform::NAME), "names the platform: {}", e.message);
-                assert!(
-                    cfg!(not(any(target_os = "macos", target_os = "linux"))),
-                    "a supported platform answered with a refusal: {}",
-                    e.message
-                );
+                if cfg!(any(target_os = "macos", target_os = "linux")) {
+                    panic!("a supported platform answered with a refusal: {}", e.message);
+                }
             }
         }
     }

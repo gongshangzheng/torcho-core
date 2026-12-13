@@ -91,12 +91,6 @@ mod tests {
     use crate::orchestration::run::{sample_record, with_lock};
     use crate::terminals::{NewTerminal, Registry};
 
-    fn scratch() -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("hc-hooks-{}", crate::platform::random_hex()));
-        std::fs::create_dir_all(&dir).expect("scratch");
-        dir
-    }
-
     fn registry_with(address_target: &mut String) -> (Registry, u32) {
         let mut reg = Registry::default();
         let id = reg
@@ -185,7 +179,7 @@ mod tests {
         );
         assert!(kept.blocked.is_some(), "the lease names why it is blocked");
         assert!(
-            with_lock(|| step_terminate_refused(&parked)),
+            with_lock(|| step_terminate_refused(parked)),
             "no automatic event reaches Terminated from the park, so no second termination path exists"
         );
     }

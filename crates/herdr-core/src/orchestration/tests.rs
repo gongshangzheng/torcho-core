@@ -558,7 +558,7 @@ fn the_startup_reconcile_runs_once_per_boot() {
     let mut run = sample_record(State::Executing);
     run.terminal = Some("t404".into());
     run.workspace_id = None;
-    tables.runs.put(run.clone()).expect("record");
+    tables.runs.put(run).expect("record");
     let terminals = BTreeMap::new();
     let lines = BTreeMap::new();
     let first = with_lock(|| tables.reconcile_runs_once(&terminals, &lines, &store, 4000)).expect("first pass");

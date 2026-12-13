@@ -858,7 +858,7 @@ mod tests {
         assert!(!startable(&one));
         assert_eq!(one.entry.blocked_by[0].dependency, "a");
         assert_eq!(one.entry.blocked_by[0].reason, "cancelled");
-        let done_without_evidence = Leaf { state: "DONE".into(), delivery: Delivery::default(), ..one.clone() };
+        let done_without_evidence = Leaf { state: "DONE".into(), delivery: Delivery::default(), ..one };
         assert!(!startable(&done_without_evidence), "state DONE alone is not startable");
         assert!(!delivered(&done_without_evidence), "DONE without evidence is not delivered");
     }
@@ -869,7 +869,7 @@ mod tests {
         let right = claim(&leaf("1.2", &["crates/herdr-core/src/orchestration/admission.rs"], &[]));
         assert_eq!(left.scope, Scope::Proven);
         assert!(conflict(&left, &right, HeldBy::Leaf { leaf: "x".into(), position: "1.2".into() }).is_none());
-        let rider = Claim { scope: Scope::WholeRepository, patterns: Vec::new(), ..right.clone() };
+        let rider = Claim { scope: Scope::WholeRepository, patterns: Vec::new(), ..right };
         let err = conflict(&left, &rider, HeldBy::Leaf { leaf: "y".into(), position: "1.3".into() })
             .expect("a whole-repository scope conflicts with a proven one");
         assert_eq!(err.crash, Crash::WholeAgainst { pattern: "crates/herdr-core/src/orchestration/graph.rs".into() });

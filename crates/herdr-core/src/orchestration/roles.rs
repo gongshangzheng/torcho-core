@@ -240,11 +240,6 @@ pub fn change_role(record: &Run, _value: Role) -> Result<(), RpcError> {
 }
 
 #[cfg(test)]
-pub(crate) fn with_lock<T>(f: impl FnOnce() -> T) -> T {
-    crate::orchestration::run::with_lock(f)
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use crate::orchestration::run::Panel;
@@ -546,7 +541,7 @@ mod tests {
             blocked: None,
         };
         let request = || Request {
-            action: "release".into(),
+            action: "release",
             workspace_id: "0123456789abcdef01234568".into(),
             lease_id: Some("0123456789abcdef01234567".into()),
             generation: Some(1),
