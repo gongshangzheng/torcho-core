@@ -2354,6 +2354,13 @@
       },
       "RunView": {
         "properties": {
+          "acceptance": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "attempt": {
             "format": "uint32",
             "minimum": 0,
@@ -7678,6 +7685,19 @@
       "name": "run.delegate",
       "paramStructure": "by-name",
       "params": [
+        {
+          "description": "Shell commands run in the workspace after the run settles.",
+          "name": "accept",
+          "required": false,
+          "schema": {
+            "default": [],
+            "description": "Shell commands run in the workspace after the run settles.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
         {
           "name": "caller",
           "required": false,

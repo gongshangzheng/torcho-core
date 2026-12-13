@@ -64,6 +64,7 @@ fn run_view(record: &Run) -> RunView {
         attempt: record.attempt,
         state: wire(&record.state),
         role: record.role.clone(),
+        acceptance: record.acceptance.clone(),
         panel: wire(&record.panel),
         survival: wire(&record.survival),
         reclaim_policy: wire(&record.reclaim_policy),
@@ -378,7 +379,7 @@ pub(super) async fn lease_release(core: Ctx<'_>, p: LeaseReleaseParams) -> Resul
             workspace_id: String::new(),
             lease_id: Some(p.lease_id.clone()),
             generation: Some(lease.generation),
-            capability_digest: Some(lease.capability_digest.clone()),
+            capability_digest: Some(lease.capability_digest),
             capability_supplied: false,
             terminal: None,
             mode: None,
@@ -615,6 +616,7 @@ pub(super) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Result<Del
         panel,
         role: "worker".into(),
         task: TaskRef { change: p.change.clone(), leaf: p.leaf_id.clone() },
+        acceptance: p.accept.clone(),
         machine: None,
         terminal: None,
         workspace_id: None,
@@ -1013,6 +1015,16 @@ pub(super) async fn run_decide(core: Ctx<'_>, p: RunDecideParams) -> Result<RunV
             now_ms: now_ms(),
             ..Observed::default()
         };
+        if event == Event::DecideRetry {
+            let mut record = get_run(&st, &p.run_id, p.attempt)?;
+            crate::orchestration::run::transition::step(Some(&record), event, &observed)?;
+            let verification_park = record.state == RunState::NeedsHuman
+                && record.park_reason.as_ref().is_some_and(|park| park.detail.starts_with("evidence_"));
+            if verification_park {
+                record.evidence = Default::default();
+                st.orchestration.runs.put(record)?;
+            }
+        }
         run_view(&crate::orchestration::run::transition::apply(
             &mut st.orchestration.runs,
             &p.run_id,
@@ -1022,6 +1034,7 @@ pub(super) async fn run_decide(core: Ctx<'_>, p: RunDecideParams) -> Result<RunV
         )?)
     };
     save(core).await?;
+    core.changed.notify_waiters();
     Ok(view)
 }
 

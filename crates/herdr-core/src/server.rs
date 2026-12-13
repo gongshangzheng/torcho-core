@@ -100,6 +100,7 @@ pub fn serve() -> io::Result<()> {
         if let Some(jobs) = core.jobs_rx.lock().unwrap_or_else(|p| p.into_inner()).take() {
             tokio::spawn(core.clone().run_jobs(jobs));
         }
+        tokio::spawn(crate::orchestration::report::verify_loop(core.clone()));
         crate::remote::start_all(&core);
         if let Err(err) = crate::network::reload(&core) {
             eprintln!("core: network unavailable: {err}");

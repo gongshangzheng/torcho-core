@@ -216,10 +216,19 @@ fn run(cmd: Cmd, json: bool) -> Result<Option<Out>, RpcError> {
                 };
                 one(&paths, "run.reap", to(&p))?
             } else {
-                let settled = call(&paths, "run.list", json!({"state": "settled"}))?;
+                let mut runs = call(&paths, "run.list", json!({"state": "settled"}))?["runs"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                runs.extend(
+                    call(&paths, "run.list", json!({"state": "verified"}))?["runs"]
+                        .as_array()
+                        .cloned()
+                        .unwrap_or_default(),
+                );
                 let mut results = Vec::new();
                 let mut first_err: Option<RpcError> = None;
-                for run in settled["runs"].as_array().cloned().unwrap_or_default() {
+                for run in runs {
                     let attempt = run["attempt"].as_u64().unwrap_or(1) as u32;
                     let p = RunIdParams {
                         run_id: run["run_id"].as_str().unwrap_or_default().to_string(),

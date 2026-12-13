@@ -1205,6 +1205,8 @@ pub struct RunView {
     pub attempt: u32,
     pub state: String,
     pub role: String,
+    #[serde(default)]
+    pub acceptance: Vec<String>,
     pub panel: String,
     pub survival: String,
     pub reclaim_policy: String,
@@ -1252,6 +1254,10 @@ pub struct DelegateParams {
     #[arg(long)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reclaim_policy: Option<String>,
+    /// Shell commands run in the workspace after the run settles.
+    #[arg(long)]
+    #[serde(default)]
+    pub accept: Vec<String>,
     #[arg(skip)]
     pub coordinator_token: Option<String>,
     #[arg(skip)]

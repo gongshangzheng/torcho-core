@@ -54,6 +54,7 @@ pub struct Core {
     /// own once-per-boot guard stays in `orchestration::Tables`; this is the
     /// published observation of it, not a second guard.
     startup_reconciled: std::sync::atomic::AtomicBool,
+    pub(crate) verification_inflight: Mutex<HashSet<(String, u32)>>,
     registry_writer: RegistryWriter,
 }
 
@@ -319,6 +320,7 @@ impl Core {
             save_due: Notify::new(),
             image_due: Notify::new(),
             startup_reconciled: std::sync::atomic::AtomicBool::new(false),
+            verification_inflight: Mutex::new(HashSet::new()),
         });
         core.attach_all()?;
         core.reconcile_runs(&mut core.lock(), None);

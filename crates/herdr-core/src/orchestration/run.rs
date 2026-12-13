@@ -289,6 +289,8 @@ pub struct Run {
     pub panel: Panel,
     pub role: String,
     pub task: TaskRef,
+    #[serde(default)]
+    pub acceptance: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -445,6 +447,7 @@ pub(crate) fn sample_record(state: State) -> Run {
         panel: Panel::NoPanel,
         role: "worker".into(),
         task: TaskRef { change: "torcho-run-lifecycle-state-machine".into(), leaf: "82d75a14".into() },
+        acceptance: Vec::new(),
         machine: None,
         terminal: Some("t7".into()),
         workspace_id: Some("0123456789abcdef01234568".into()),

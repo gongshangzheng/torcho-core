@@ -9,6 +9,7 @@ use crate::orchestration::run::{Report, ReportStatus, Run, Table};
 use crate::rpc::RpcError;
 use crate::terminals::Terminal;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// The body is capped and kept from the end: a summary at the very start of a
 /// huge final segment loses its beginning, but the cap is recorded and the
@@ -323,6 +324,164 @@ pub fn acceptance_passed(outcomes: &[AcceptanceOutcome]) -> bool {
     verdict::acceptance_passed(outcomes)
 }
 
+#[derive(Clone, Debug)]
+struct VerificationCandidate {
+    run_id: String,
+    attempt: u32,
+    revision: (usize, u64),
+    acceptance: Vec<DeclaredCommand>,
+    workspace_path: Option<String>,
+}
+
+fn candidates(core: &Arc<crate::runtime::Core>) -> Vec<VerificationCandidate> {
+    let mut inflight = core.verification_inflight.lock().unwrap_or_else(|p| p.into_inner());
+    let st = core.lock();
+    st.orchestration
+        .runs
+        .runs
+        .values()
+        .filter(|record| {
+            record.state == crate::orchestration::run::State::Settled && record.evidence.recorded_ms.is_none()
+        })
+        .filter_map(|record| {
+            let key = (record.run_id.clone(), record.attempt);
+            if !inflight.insert(key.clone()) {
+                return None;
+            }
+            Some(VerificationCandidate {
+                run_id: key.0,
+                attempt: key.1,
+                revision: (record.history.len(), record.updated_ms),
+                acceptance: record.acceptance.iter().cloned().map(|command| DeclaredCommand { command }).collect(),
+                workspace_path: record.workspace_id.as_deref().and_then(|id| {
+                    st.orchestration.workspaces.workspaces.get(id).map(|workspace| workspace.path.clone())
+                }),
+            })
+        })
+        .collect()
+}
+
+fn release_candidate(core: &Arc<crate::runtime::Core>, candidate: &VerificationCandidate) {
+    let mut inflight = core.verification_inflight.lock().unwrap_or_else(|p| p.into_inner());
+    inflight.remove(&(candidate.run_id.clone(), candidate.attempt));
+    core.changed.notify_waiters();
+}
+
+fn head(path: &str) -> Result<String, RpcError> {
+    crate::orchestration::git::verify_commit(Path::new(path), "HEAD")
+}
+
+async fn verify_one(core: Arc<crate::runtime::Core>, candidate: VerificationCandidate) {
+    let result = async {
+        let Some(workspace_path) = candidate.workspace_path.as_deref() else {
+            return Err("workspace path is missing".to_string());
+        };
+        let before = head(workspace_path).map_err(|error| error.message)?;
+        let outcomes =
+            run_all(&core, &candidate.acceptance, workspace_path, None).await.map_err(|error| error.message)?;
+        let after = head(workspace_path).map_err(|error| error.message)?;
+        Ok((before, after, outcomes))
+    }
+    .await;
+
+    {
+        let mut st = core.lock();
+        let Some(current) = st.orchestration.runs.get(&candidate.run_id, candidate.attempt).cloned() else {
+            drop(st);
+            release_candidate(&core, &candidate);
+            return;
+        };
+        if current.state != crate::orchestration::run::State::Settled
+            || (current.history.len(), current.updated_ms) != candidate.revision
+            || current.evidence.recorded_ms.is_some()
+        {
+            drop(st);
+            release_candidate(&core, &candidate);
+            return;
+        }
+        let now = crate::runtime::now_ms();
+        let (success, detail, commit, outcomes) = match result {
+            Ok((before, after, outcomes)) if before == after && acceptance_passed(&outcomes) => {
+                (true, String::new(), before, outcomes)
+            }
+            Ok((before, after, outcomes)) if before != after => (
+                false,
+                format!("evidence_commit_matches_head: workspace HEAD changed from {before} to {after}"),
+                before,
+                outcomes,
+            ),
+            Ok((_, _, outcomes)) => {
+                let detail = outcomes
+                    .iter()
+                    .find(|outcome| outcome.exit_code != 0)
+                    .map(|outcome| {
+                        if outcome.command.contains("(could not run: unavailable: ") {
+                            return format!(
+                                "evidence_not_recorded: exec capacity rejected acceptance command {:?}",
+                                outcome.command
+                            );
+                        }
+                        format!(
+                            "evidence_not_recorded: acceptance command {:?} failed with exit code {}",
+                            outcome.command, outcome.exit_code
+                        )
+                    })
+                    .unwrap_or_else(|| "evidence_not_recorded: no acceptance commands were declared".into());
+                (false, detail, String::new(), outcomes)
+            }
+            Err(detail) => (false, format!("evidence_not_recorded: {detail}"), String::new(), Vec::new()),
+        };
+        let mut next = current;
+        if success {
+            verdict::record_evidence(&mut next, &commit, &outcomes, now);
+        } else {
+            verdict::record_evidence(&mut next, "", &[], now);
+        }
+        let event =
+            if success { crate::orchestration::run::Event::Verify } else { crate::orchestration::run::Event::Park };
+        let observed = crate::orchestration::run::transition::Observed {
+            evidence_recorded: success,
+            evidence_commit_matches_head: success,
+            park_kind: (!success).then_some(crate::orchestration::run::ParkKind::NeedsHuman),
+            park_cause: (!success).then_some(crate::orchestration::run::ParkCause::Other),
+            park_detail: detail,
+            park_release: "a torcho decide retry after the verification condition is addressed".into(),
+            now_ms: now,
+            ..Default::default()
+        };
+        if let Ok(edge) = crate::orchestration::run::transition::step(Some(&next), event, &observed) {
+            crate::orchestration::run::transition::apply_edge(&mut next, event, &edge, &observed);
+            if let Err(error) = st.orchestration.runs.put(next) {
+                eprintln!("core: cannot store verification for {}: {}", candidate.run_id, error.message);
+            } else {
+                core.save(&st);
+            }
+        }
+    }
+    if let Err(error) = core.flush_saved().await {
+        eprintln!("core: cannot persist verification for {}: {}", candidate.run_id, error.message);
+    }
+    core.changed.notify_waiters();
+    release_candidate(&core, &candidate);
+}
+
+/// Start the event-driven verifier. Startup selection happens before the first
+/// wait, and a completed record is never selected again without decide retry.
+pub async fn verify_loop(core: Arc<crate::runtime::Core>) {
+    loop {
+        let changed = core.changed.notified();
+        tokio::pin!(changed);
+        changed.as_mut().enable();
+        for candidate in candidates(&core) {
+            tokio::spawn(verify_one(core.clone(), candidate));
+        }
+        if core.lock().stopping {
+            return;
+        }
+        changed.await;
+    }
+}
+
 #[cfg(test)]
 mod acceptance_tests {
     use super::*;
@@ -387,7 +546,7 @@ mod acceptance_tests {
         let (status, report) = disposition_of(&runs, &run_id, 1).expect("record");
         assert_eq!(status, ReportStatus::Preserved);
         assert_eq!(report.location.as_deref(), Some(location.as_str()));
-        assert_eq!(crate::orchestration::run::verdict::report_disposed(runs.get(&run_id, 1).expect("record")), true);
+        assert!(crate::orchestration::run::verdict::report_disposed(runs.get(&run_id, 1).expect("record")));
         drop(core);
         let _ = std::fs::remove_dir_all(_root);
     }
@@ -481,7 +640,7 @@ mod acceptance_tests {
         let record = runs.get(&run_id, 1).expect("record").clone();
         assert!(bound_to_own_attempt(&record));
         // The run retries as attempt 2: no report is bound, the gate refuses.
-        let mut retry = record.clone();
+        let mut retry = record;
         retry.attempt = 2;
         retry.report = Report::default();
         assert!(!bound_to_own_attempt(&retry) || retry.report.attempt != retry.attempt);
@@ -597,7 +756,7 @@ mod tests {
     }
 
     /// A scratch git repository standing in for the run's workspace.
-    fn workspace(tag: &str, root: &PathBuf) -> PathBuf {
+    fn workspace(tag: &str, root: &Path) -> PathBuf {
         let dir = root.join(tag);
         std::fs::create_dir_all(&dir).expect("workspace dir");
         let git = |args: &[&str]| {

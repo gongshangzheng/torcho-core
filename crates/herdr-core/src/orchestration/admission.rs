@@ -740,7 +740,9 @@ mod tests {
         with_lock(|| plan(targets, facts, graphs, sampled))
     }
 
-    fn homes() -> (Vec<Target>, BTreeMap<String, Result<GraphFacts, RpcError>>, Result<Sample, RpcError>) {
+    type Homes = (Vec<Target>, BTreeMap<String, Result<GraphFacts, RpcError>>, Result<Sample, RpcError>);
+
+    fn homes() -> Homes {
         let targets = vec![target("c")];
         let graphs = BTreeMap::from([(
             "c".to_string(),
@@ -1172,6 +1174,7 @@ mod tests {
             panel: crate::orchestration::run::Panel::NoPanel,
             role: "worker".into(),
             task: TaskRef { change: change.into(), leaf: leaf.into() },
+            acceptance: Vec::new(),
             machine: None,
             terminal: Some("t1".into()),
             workspace_id: None,

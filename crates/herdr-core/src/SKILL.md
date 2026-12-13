@@ -62,19 +62,24 @@ agent in its own workspace, tracks the run, and reclaims it. One command is
 one API call. `hc` gains nothing; use `torcho` for this.
 
 ```sh
-torcho delegate openspec/changes/demo --leaf 22222222 -- sh -c 'claude -p ...'
+torcho delegate openspec/changes/demo --leaf 22222222 --accept 'cargo test' -- sh -c 'claude -p ...'
 torcho ls                       # every run, with state and workspace
 torcho get <run>                # one run record
 torcho wait <run>               # until settled or parked; --timeout is a check-in
 torcho kill <run>               # end its terminal; the exit fact still lands
-torcho reap                     # reclaim every settled run whose gate holds
+torcho decide <run> retry --reason '...'   # reopen a verification failure
+torcho reap                     # reclaim every settled or verified run whose gate holds
 torcho recover --apply          # classify and act on every record after a restart
 ```
 
 Delegate is the only way to create a run. It checks the change graph, asks
 admission, creates the workspace, starts the terminal with the write lease
 token in its environment, and records the run. If any step fails the run is
-parked naming that step; nothing proceeds on a guess. The delegate role is
+parked naming that step; nothing proceeds on a guess. `--accept` declares the
+shell commands that decide the work; the record stores them at admission and
+they never change afterwards. An empty or omitted list never counts as a pass.
+
+The delegate role is
 immutable admitted-run data. Requests authenticate with capabilities. Configure
 HC_ORCH_COORDINATOR_TOKEN as 64 hexadecimal characters before starting core,
 and export it in the coordinating shell. The CLI sends coordinator_token for
@@ -93,6 +98,16 @@ environment overrides merge. The daemon retains its boot environment.
 A run's panel is `none` unless you ask for `--panel observe` or `--panel
 lead`; there is no panelled default, and a headless run is the normal case. A
 worker's survival is `ephemeral_parent`, so it ends with its parent.
+
+When a run settles, the daemon runs its declared acceptance commands in the
+run's workspace, outside the state lock. Passing every command with an
+unchanged workspace head records the evidence and moves the run to `Verified`
+with no person involved. A failing or unstartable command, an empty set, a
+timed-out command, or a head that moved during the pass parks the run in
+`NeedsHuman` naming the cause, and the commands do not run again until
+`torcho decide <run> retry --reason ...` clears that evidence. The scan runs at
+startup and on every lifecycle notification; a completed result survives a
+restart.
 
 The board is a document, not an event stream: subscribe with
 `hc events --doc 'torcho.*'` to receive `torcho.board` and `torcho.run.<short>`

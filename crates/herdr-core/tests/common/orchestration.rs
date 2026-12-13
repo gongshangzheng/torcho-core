@@ -21,20 +21,19 @@ pub fn session() -> Session {
 
 pub fn start(s: &Session) {
     let log = std::fs::File::create(s.root.join("direct-core.log")).unwrap();
-    s.cmd()
+    let mut server = s
+        .cmd()
         .arg("serve")
         .stdin(std::process::Stdio::null())
         .stdout(log.try_clone().unwrap())
         .stderr(log)
         .spawn()
         .unwrap();
+    std::thread::spawn(move || server.wait());
     super::wait_until("isolated direct core starts", || s.connect_ok());
 }
 
 pub fn seed(s: &Session, state: &str, acceptance: &[String]) -> Value {
-    s.json(&["run", "sh", "-c", "true"]);
-    s.json(&["run", "sh", "-c", "true"]);
-    let terminal = s.json(&["get", "t1"]);
     s.json(&["server", "stop"]);
     let repo = s.root.join("repo");
     std::fs::create_dir_all(&repo).unwrap();
@@ -44,13 +43,33 @@ pub fn seed(s: &Session, state: &str, acceptance: &[String]) -> Value {
     ] {
         assert!(std::process::Command::new("git").args(args).current_dir(&repo).status().unwrap().success());
     }
-    let dir = s.root.join("state/herdr-core/test/orchestration");
+    let state_dir = s.root.join("state/herdr-core/test");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    let mut registry = herdr_core::terminals::Registry::default();
+    for address in ["t1", "t2"] {
+        let now = herdr_core::runtime::now_ms();
+        let id = registry
+            .create(
+                herdr_core::terminals::NewTerminal {
+                    argv: vec!["true".into()],
+                    cwd: repo.display().to_string(),
+                    ..Default::default()
+                },
+                now,
+            )
+            .unwrap();
+        registry.terminals.get_mut(&id).unwrap().address = address.to_string();
+        registry.finish(id, Some(0), None, "exited", now);
+    }
+    std::fs::write(state_dir.join("terminals.json"), serde_json::to_vec(&registry).unwrap()).unwrap();
+    let dir = state_dir.join("orchestration");
+    std::fs::create_dir_all(&dir).unwrap();
     let run = json!({
         "run_id":"run1", "attempt":1, "state":state, "reclaim_policy":"when_done", "survival":"independent",
         "panel":"none", "role":"coordinator", "task":{"change":"demo", "leaf":"leaf"},
         "terminal":"t1", "workspace_id":"ws1", "lease_id":"lease1", "evidence":{"recorded":false},
-        "report":{"status":"unknown", "attempt":1}, "last_exit":{"code":0,"observed_ms":1},
-        "acceptance":acceptance, "created_ms":1, "updated_ms":1, "history":[],
+        "report":{"status":"preserved", "location":"reports/run1-1.txt", "attempt":1},
+        "last_exit":{"code":0,"observed_ms":1}, "acceptance":acceptance, "created_ms":1, "updated_ms":1, "history":[],
     });
     let mut other = run.clone();
     other["run_id"] = json!("run2");
@@ -71,7 +90,7 @@ pub fn seed(s: &Session, state: &str, acceptance: &[String]) -> Value {
         dir.join("leases.json"),
         json!({"leases":{"lease1":{
             "lease_id":"lease1", "generation":1, "capability_digest":digest(TOKEN), "workspace_id":"ws1",
-            "path":repo.display().to_string(), "terminal":"t1", "pid":1, "started_ms":terminal["created_ms"],
+            "path":repo.display().to_string(), "terminal":"t1", "pid":1, "started_ms":1,
             "mode":"write", "created_ms":1, "expires_ms":9999999999999_u64, "verification":"stale",
         }}})
         .to_string(),
