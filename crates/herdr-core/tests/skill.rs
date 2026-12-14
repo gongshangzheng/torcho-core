@@ -1,3 +1,15 @@
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+const SKILL: &str = include_str!("../src/skill/supervision.md");
+const BOUNDARIES: &str = include_str!("../src/skill/boundaries.org");
+const TARGET_FILES: [&str; 3] = ["SKILL.md", "references/agent-skill-boundaries.org", ".verbatim-manifest.json"];
+
 // The installable skill is the repo's stub; it points agents to `hc --skill`.
 #[test]
 fn the_installable_stub_is_a_valid_skill() {
@@ -30,7 +42,7 @@ fn the_torcho_stub_is_a_valid_skill_pointing_to_torcho_skill() {
 #[test]
 fn the_two_manuals_split_with_one_cross_reference_line_each() {
     let terminal = include_str!("../src/skill/terminal.md");
-    let supervision = include_str!("../src/skill/supervision.md");
+    let supervision = SKILL;
 
     let terminal_pointers: Vec<&str> = terminal.lines().filter(|l| l.contains("torcho --skill")).collect();
     assert_eq!(terminal_pointers.len(), 1, "terminal manual has one torcho pointer: {terminal_pointers:?}");
@@ -80,7 +92,7 @@ fn the_two_manuals_split_with_one_cross_reference_line_each() {
 
 #[test]
 fn the_migrated_boundaries_reference_names_torcho_and_openspec_as_authority() {
-    let boundaries = include_str!("../src/skill/boundaries.org");
+    let boundaries = BOUNDARIES;
     assert!(boundaries.starts_with("#+TITLE:"), "org title keyword stays on the first line");
     assert!(boundaries.contains("torcho --skill"));
     assert!(boundaries.contains("openspec"));
@@ -106,4 +118,370 @@ fn the_migrated_boundaries_reference_names_torcho_and_openspec_as_authority() {
     ] {
         assert!(!boundaries.contains(retired), "retired command surface must not stay authoritative: {retired}");
     }
+}
+
+static NEXT: AtomicU32 = AtomicU32::new(0);
+
+struct Scratch {
+    root: PathBuf,
+}
+
+impl Scratch {
+    fn new(label: &str) -> Self {
+        let base = std::env::var_os("HC_TEST_TMPDIR").map_or_else(|| PathBuf::from("/var/tmp"), PathBuf::from);
+        let root =
+            base.join(format!("hc-skill-test-{}-{}-{label}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("project")).unwrap();
+        Scratch { root }
+    }
+
+    fn home(&self) -> PathBuf {
+        self.root.join("home")
+    }
+
+    fn project(&self) -> PathBuf {
+        self.root.join("project")
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut cmd = Command::new(torcho_bin());
+        cmd.args(args)
+            .current_dir(self.project())
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+            .env("NO_COLOR", "1")
+            .env("HOME", self.home())
+            .env("HC_SESSION", format!("item57-skill-test-{}", std::process::id()))
+            .env("XDG_CONFIG_HOME", self.root.join("xdg-config"))
+            .env("XDG_STATE_HOME", self.root.join("xdg-state"))
+            .env("XDG_RUNTIME_DIR", self.root.join("xdg-run"))
+            .stdin(Stdio::null());
+        cmd
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        self.command(args).output().unwrap()
+    }
+
+    fn target(&self, global: bool) -> PathBuf {
+        if global { self.home().join(".agents/skills/torcho") } else { self.project().join(".pi/skills/torcho") }
+    }
+
+    fn assert_offline(&self) {
+        for dir in ["xdg-config", "xdg-state", "xdg-run"] {
+            assert!(!self.root.join(dir).exists(), "skill command created core state: {dir}");
+        }
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+fn torcho_bin() -> PathBuf {
+    if let Some(bin) = std::env::var_os("HC_TEST_TORCHO").filter(|value| !value.is_empty()) {
+        return PathBuf::from(bin);
+    }
+    PathBuf::from(env!("CARGO_BIN_EXE_torcho"))
+}
+
+fn stdout_json(out: &Output) -> Value {
+    let text = String::from_utf8(out.stdout.clone()).unwrap();
+    serde_json::from_str(&text).unwrap_or_else(|e| {
+        panic!("stdout is not JSON ({e}):\n{text}\nstderr:\n{}", String::from_utf8_lossy(&out.stderr))
+    })
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn snapshot(root: &Path) -> BTreeMap<String, Vec<u8>> {
+    fn walk(base: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
+        let mut entries: Vec<_> = fs::read_dir(dir).unwrap().map(|entry| entry.unwrap()).collect();
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            let path = entry.path();
+            let rel = path.strip_prefix(base).unwrap().to_string_lossy().replace('\\', "/");
+            let meta = fs::symlink_metadata(&path).unwrap();
+            assert!(!meta.file_type().is_symlink(), "unexpected symlink: {}", path.display());
+            if meta.is_dir() {
+                walk(base, &path, out);
+            } else {
+                out.insert(rel, fs::read(&path).unwrap());
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    if root.exists() {
+        walk(root, root, &mut out);
+    }
+    out
+}
+
+fn tree_paths(root: &Path) -> BTreeSet<String> {
+    fn walk(base: &Path, dir: &Path, out: &mut BTreeSet<String>) {
+        let mut entries: Vec<_> = fs::read_dir(dir).unwrap().map(|entry| entry.unwrap()).collect();
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            let path = entry.path();
+            let rel = path.strip_prefix(base).unwrap().to_string_lossy().replace('\\', "/");
+            let meta = fs::symlink_metadata(&path).unwrap();
+            assert!(!meta.file_type().is_symlink(), "unexpected symlink: {}", path.display());
+            if meta.is_dir() {
+                out.insert(format!("{rel}/"));
+                walk(base, &path, out);
+            } else {
+                out.insert(rel);
+            }
+        }
+    }
+    let mut out = BTreeSet::new();
+    if root.exists() {
+        walk(root, root, &mut out);
+    }
+    out
+}
+
+fn install_and_check_manifests(target: &Path) {
+    let manifest_bytes = fs::read(target.join(".verbatim-manifest.json")).unwrap();
+    assert!(manifest_bytes.ends_with(b"\n"), "manifest ends with a trailing newline");
+    let manifest: Value = serde_json::from_slice(&manifest_bytes).unwrap();
+    assert_eq!(manifest["command"], "torcho skill install");
+    assert_eq!(manifest["version"], 1);
+    let files = manifest["files"].as_object().unwrap();
+    assert_eq!(files.len(), 2);
+    assert!(!files.contains_key(".verbatim-manifest.json"));
+    for (rel, digest) in files {
+        let bytes = fs::read(target.join(rel)).unwrap();
+        assert_eq!(digest.as_str().unwrap(), sha256_hex(&bytes), "manifest digest for {rel}");
+    }
+
+    let source = SKILL;
+    let installed = fs::read_to_string(target.join("SKILL.md")).unwrap();
+    let digest = sha256_hex(source.as_bytes());
+    let header = format!("<!-- managed-by: torcho skill install; sha256:{digest} -->");
+    assert_eq!(installed.matches(&header).count(), 1, "one managed header");
+    assert_eq!(installed.lines().nth(4), Some(header.as_str()), "header follows the frontmatter");
+    assert!(installed.starts_with("---\nname: torcho\n"));
+    assert_eq!(
+        installed.replacen(&format!("{header}\n"), "", 1),
+        source,
+        "installed SKILL.md is the source plus header"
+    );
+    assert_eq!(fs::read(target.join("references/agent-skill-boundaries.org")).unwrap(), BOUNDARIES.as_bytes());
+}
+
+#[test]
+fn torcho_skill_prints_supervision_source_offline() {
+    let scratch = Scratch::new("print");
+    let out = scratch.run(&["--skill"]);
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(out.stdout, SKILL.as_bytes());
+    assert!(out.stderr.is_empty());
+    scratch.assert_offline();
+    assert_eq!(tree_paths(&scratch.home()), BTreeSet::new());
+
+    let extra = scratch.run(&["--skill", "--json"]);
+    assert!(!extra.status.success(), "--skill with an extra argument is a usage error");
+    assert_ne!(extra.stdout, SKILL.as_bytes());
+    scratch.assert_offline();
+}
+
+#[test]
+fn torcho_skill_install_global_writes_managed_tree_without_symlinks() {
+    let scratch = Scratch::new("global");
+    let out = scratch.run(&["skill", "install", "--global"]);
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let value = stdout_json(&out);
+    let target = scratch.target(true);
+    assert_eq!(value["scope"], "global");
+    assert_eq!(value["command"], "torcho skill install");
+    assert_eq!(value["target"], target.display().to_string());
+    let files: Vec<&str> = value["files"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+    assert_eq!(files, TARGET_FILES);
+
+    let expected = BTreeSet::from([
+        ".agents/".to_string(),
+        ".agents/skills/".to_string(),
+        ".agents/skills/torcho/".to_string(),
+        ".agents/skills/torcho/.verbatim-manifest.json".to_string(),
+        ".agents/skills/torcho/SKILL.md".to_string(),
+        ".agents/skills/torcho/references/".to_string(),
+        ".agents/skills/torcho/references/agent-skill-boundaries.org".to_string(),
+    ]);
+    assert_eq!(tree_paths(&scratch.home()), expected);
+    install_and_check_manifests(&target);
+    scratch.assert_offline();
+
+    let before = snapshot(&target);
+    let again = scratch.run(&["skill", "install", "--global"]);
+    assert!(again.status.success(), "stderr: {}", String::from_utf8_lossy(&again.stderr));
+    assert_eq!(snapshot(&target), before, "manifest and payload bytes are deterministic");
+}
+
+#[test]
+fn torcho_skill_install_project_writes_only_the_project_and_keeps_unmanaged_files() {
+    let scratch = Scratch::new("project");
+    let out = scratch.run(&["skill", "install"]);
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let value = stdout_json(&out);
+    let target = scratch.target(false);
+    assert_eq!(value["scope"], "project");
+    assert_eq!(Path::new(value["target"].as_str().unwrap()), fs::canonicalize(&target).unwrap());
+    assert_eq!(tree_paths(&scratch.home()), BTreeSet::new(), "project install must not create the global tree");
+    install_and_check_manifests(&target);
+
+    let unmanaged = target.join("notes.md");
+    fs::write(&unmanaged, "keep me\n").unwrap();
+    let again = scratch.run(&["skill", "install"]);
+    assert!(again.status.success(), "stderr: {}", String::from_utf8_lossy(&again.stderr));
+    assert_eq!(fs::read_to_string(&unmanaged).unwrap(), "keep me\n", "install keeps unmanaged files");
+
+    let check = scratch.run(&["skill", "check"]);
+    assert!(check.status.success(), "stderr: {}", String::from_utf8_lossy(&check.stderr));
+    assert_eq!(stdout_json(&check)["ok"], true, "check ignores unmanaged files");
+    assert_eq!(fs::read_to_string(&unmanaged).unwrap(), "keep me\n");
+    scratch.assert_offline();
+}
+
+#[test]
+fn torcho_skill_install_global_without_home_writes_nothing() {
+    for empty in [false, true] {
+        let scratch = Scratch::new(if empty { "empty-home" } else { "unset-home" });
+        let mut cmd = scratch.command(&["skill", "install", "--global"]);
+        if empty {
+            cmd.env("HOME", "");
+        } else {
+            cmd.env_remove("HOME");
+        }
+        let out = cmd.output().unwrap();
+        assert!(!out.status.success(), "global install must refuse without HOME");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("HOME"), "error names HOME: {stderr}");
+        assert_eq!(tree_paths(&scratch.root), BTreeSet::from(["project/".to_string()]), "nothing was written");
+    }
+}
+
+#[test]
+fn torcho_skill_check_passes_after_install_and_writes_nothing() {
+    let scratch = Scratch::new("check-ok");
+    assert!(scratch.run(&["skill", "install", "--global"]).status.success());
+    let target = scratch.target(true);
+    let before = snapshot(&target);
+    let out = scratch.run(&["skill", "check", "--global"]);
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let value = stdout_json(&out);
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["target"], target.display().to_string());
+    let files = value["files"].as_array().unwrap();
+    assert_eq!(files.len(), TARGET_FILES.len());
+    for entry in files {
+        assert_eq!(entry["state"], "matching", "{entry}");
+        assert!(TARGET_FILES.contains(&entry["path"].as_str().unwrap()));
+    }
+    assert!(value["differences"].as_array().unwrap().is_empty());
+    assert_eq!(snapshot(&target), before, "check leaves the tree byte-identical");
+    scratch.assert_offline();
+}
+
+#[test]
+fn torcho_skill_check_reports_tampered_file_as_differing() {
+    let scratch = Scratch::new("tamper");
+    assert!(scratch.run(&["skill", "install", "--global"]).status.success());
+    let target = scratch.target(true);
+    let boundary = target.join("references/agent-skill-boundaries.org");
+    fs::write(&boundary, format!("{BOUNDARIES}tampered\n")).unwrap();
+    let before = snapshot(&target);
+    let out = scratch.run(&["skill", "check", "--global"]);
+    assert!(!out.status.success(), "drift exits non-zero");
+    assert_eq!(out.status.code(), Some(1));
+    let value = stdout_json(&out);
+    assert_eq!(value["ok"], false);
+    let differences = value["differences"].as_array().unwrap();
+    assert!(
+        differences.iter().any(|d| d["path"] == "references/agent-skill-boundaries.org" && d["state"] == "differing"),
+        "tampered path named as differing: {differences:?}"
+    );
+    assert_eq!(snapshot(&target), before, "drifted check leaves the tree byte-identical");
+    scratch.assert_offline();
+}
+
+#[test]
+fn torcho_skill_check_reports_deleted_file_as_missing_and_keeps_it_deleted() {
+    let scratch = Scratch::new("missing");
+    assert!(scratch.run(&["skill", "install", "--global"]).status.success());
+    let target = scratch.target(true);
+    let skill = target.join("SKILL.md");
+    fs::remove_file(&skill).unwrap();
+    let before = snapshot(&target);
+    let out = scratch.run(&["skill", "check", "--global"]);
+    assert!(!out.status.success(), "missing file exits non-zero");
+    assert_eq!(out.status.code(), Some(1));
+    let value = stdout_json(&out);
+    assert_eq!(value["ok"], false);
+    let differences = value["differences"].as_array().unwrap();
+    assert!(
+        differences.iter().any(|d| d["path"] == "SKILL.md" && d["state"] == "missing"),
+        "deleted path named as missing: {differences:?}"
+    );
+    assert!(!skill.exists(), "check must not recreate the missing file");
+    assert_eq!(snapshot(&target), before, "missing check leaves the tree byte-identical");
+    scratch.assert_offline();
+}
+
+#[test]
+fn torcho_skill_check_reports_manifest_digest_drift_even_when_payloads_match() {
+    let scratch = Scratch::new("manifest-drift");
+    assert!(scratch.run(&["skill", "install"]).status.success());
+    let target = scratch.target(false);
+    let manifest_path = target.join(".verbatim-manifest.json");
+    let text = fs::read_to_string(&manifest_path).unwrap();
+    let manifest: Value = serde_json::from_str(&text).unwrap();
+    let old_digest = manifest["files"]["SKILL.md"].as_str().unwrap().to_string();
+    let new_digest = format!("{}{}", if old_digest.starts_with('0') { '1' } else { '0' }, &old_digest[1..]);
+    fs::write(&manifest_path, text.replace(&old_digest, &new_digest)).unwrap();
+    let out = scratch.run(&["skill", "check"]);
+    assert!(!out.status.success());
+    let value = stdout_json(&out);
+    assert_eq!(value["ok"], false);
+    let differences = value["differences"].as_array().unwrap();
+    assert!(
+        differences.iter().any(|d| d["path"] == ".verbatim-manifest.json" && d["state"] == "differing"),
+        "manifest drift is named: {differences:?}"
+    );
+    for entry in value["files"].as_array().unwrap() {
+        if entry["path"] == "SKILL.md" || entry["path"] == "references/agent-skill-boundaries.org" {
+            assert_eq!(entry["state"], "matching", "payload files still match: {entry}");
+        }
+    }
+    scratch.assert_offline();
+}
+
+#[test]
+fn torcho_skill_check_reports_unreadable_file() {
+    let scratch = Scratch::new("unreadable");
+    assert!(scratch.run(&["skill", "install"]).status.success());
+    let target = scratch.target(false);
+    let boundary = target.join("references/agent-skill-boundaries.org");
+    fs::remove_file(&boundary).unwrap();
+    fs::create_dir(&boundary).unwrap();
+    let out = scratch.run(&["skill", "check"]);
+    assert!(!out.status.success());
+    let value = stdout_json(&out);
+    assert_eq!(value["ok"], false);
+    let differences = value["differences"].as_array().unwrap();
+    assert!(
+        differences.iter().any(|d| {
+            d["path"] == "references/agent-skill-boundaries.org"
+                && d["state"] == "unreadable"
+                && d["detail"].as_str().is_some_and(|detail| !detail.is_empty())
+        }),
+        "unreadable path names the OS error: {differences:?}"
+    );
+    assert!(boundary.is_dir(), "check leaves the observed path untouched");
+    scratch.assert_offline();
 }

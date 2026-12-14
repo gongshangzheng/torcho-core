@@ -19,6 +19,7 @@ pub mod orch;
 mod output;
 mod run;
 mod server;
+mod skill;
 mod update;
 use file::*;
 use machine::*;

@@ -3,6 +3,7 @@
 //! mounts it, so `hc` gains no command. Refusals print the typed kind and
 //! the next command, never a bare message.
 
+use super::skill::SkillAction;
 use super::{Out, call, fail, print, to};
 use crate::api::{
     DelegateParams, GraphListParams, LeaseClearBarrierParams, LeaseHeartbeatParams, LeaseListParams,
@@ -67,6 +68,11 @@ enum Cmd {
     Doctor(DoctorArgs),
     /// Host and environment identity.
     Id,
+    /// Print, install, or verify the built-in torcho skill.
+    Skill {
+        #[command(subcommand)]
+        action: SkillAction,
+    },
 }
 
 #[derive(clap::Args)]
@@ -141,19 +147,24 @@ struct DoctorArgs {
 }
 
 pub fn main() -> i32 {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if matches!(args.iter().map(|arg| arg.to_str()).collect::<Vec<_>>().as_slice(), [Some("--skill")]) {
+        print!("{}", crate::skill::SUPERVISION);
+        return 0;
+    }
     client::remember_exe();
     let piped = !std::io::stdout().is_terminal();
-    let cli = match Cli::try_parse() {
+    let cli = match Cli::try_parse_from(std::env::args_os().take(1).chain(args.iter().cloned())) {
         Ok(cli) => cli,
         Err(e) => e.exit(),
     };
     let json = cli.json || piped;
     match run(cli.cmd, json) {
-        Ok(Some(out)) => {
+        Ok((Some(out), code)) => {
             print(&out, json);
-            0
+            code
         }
-        Ok(None) => 0,
+        Ok((None, code)) => code,
         Err(err) => fail(&err, json),
     }
 }
@@ -193,7 +204,11 @@ fn env_token() -> Option<String> {
     std::env::var("HC_ORCH_LEASE_TOKEN").ok().filter(|v| !v.is_empty())
 }
 
-fn run(cmd: Cmd, json: bool) -> Result<Option<Out>, RpcError> {
+fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
+    let cmd = match cmd {
+        Cmd::Skill { action } => return super::skill::run(action, json),
+        other => other,
+    };
     let paths = Paths::from_env()?;
     let out = match cmd {
         Cmd::Delegate(p) => one(&paths, "run.delegate", to(&p))?,
@@ -296,9 +311,10 @@ fn run(cmd: Cmd, json: bool) -> Result<Option<Out>, RpcError> {
         Cmd::Graph(p) => one(&paths, "graph.list", to(&p))?,
         Cmd::Doctor(args) => doctor(&paths, args)?,
         Cmd::Id => id(&paths)?,
+        Cmd::Skill { .. } => unreachable!("skill commands return before resolving paths"),
     };
     let _ = json;
-    Ok(Some(out))
+    Ok((Some(out), 0))
 }
 
 fn id(paths: &Paths) -> Result<Out, RpcError> {
@@ -474,13 +490,20 @@ mod tests {
             assert!(crate::api::METHOD_NAMES.contains(method), "method {method} for verb {verb} is not registered");
         }
         for verb in &verbs {
-            if verb == "doctor" || verb == "id" {
+            if matches!(verb.as_str(), "doctor" | "id" | "skill install" | "skill check") {
                 continue;
             }
             assert_eq!(map.iter().filter(|(v, _)| v == verb).count(), 1, "verb {verb} maps to exactly one method");
         }
         assert!(!verbs.iter().any(|v| v == "run"), "run is not a verb: {verbs:?}");
         assert!(!verbs.iter().any(|v| v == "lease acquire"), "lease acquire is not a command: {verbs:?}");
+        for offline in ["skill install", "skill check"] {
+            assert!(verbs.iter().any(|v| v == offline), "offline verb {offline} missing: {verbs:?}");
+            assert!(
+                !crate::api::METHOD_NAMES.iter().any(|method| method.starts_with("skill.")),
+                "skill verbs are not RPC methods"
+            );
+        }
         for method in crate::api::METHOD_NAMES.iter().filter(|m| {
             m.starts_with("workspace.") || m.starts_with("lease.") || m.starts_with("run.") || *m == &"graph.list"
         }) {
@@ -494,9 +517,19 @@ mod tests {
     #[test]
     fn hc_command_set_is_unchanged_by_torcho() {
         let names = crate::cli::command_names();
-        for verb in
-            ["delegate", "workspace", "lease", "graph", "doctor", "recover", "reap", "resume", "decide", "report"]
-        {
+        for verb in [
+            "delegate",
+            "workspace",
+            "lease",
+            "graph",
+            "doctor",
+            "recover",
+            "reap",
+            "resume",
+            "decide",
+            "report",
+            "skill",
+        ] {
             assert!(!names.iter().any(|n| n == verb), "hc must not gain {verb}: {names:?}");
         }
         for expected in ["kill", "rm", "run", "ls", "get", "wait"] {

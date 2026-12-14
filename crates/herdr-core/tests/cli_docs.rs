@@ -68,6 +68,93 @@ fn render(reference: &Reference) -> String {
     doc
 }
 
+fn read_torcho_help(words: &[&str]) -> String {
+    let output = Command::new(env!("CARGO_BIN_EXE_torcho"))
+        .args(words)
+        .env("NO_COLOR", "1")
+        .env("COLUMNS", "100")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "torcho help {words:?}: {}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8(output.stdout).unwrap().replace("\r\n", "\n")
+}
+
+fn torcho_reference() -> Reference {
+    let mut reference = Reference::new();
+    let mut pending = vec![String::new()];
+    while let Some(path) = pending.pop() {
+        let mut words: Vec<_> = path.split_whitespace().collect();
+        words.push("--help");
+        let help = read_torcho_help(&words);
+        if let Some((_, commands)) = help.split_once("Commands:\n") {
+            for line in commands.lines().take_while(|line| line.starts_with("  ")) {
+                let child = line.split_whitespace().next().unwrap();
+                if child != "help" {
+                    pending.push(format!("{path} {child}").trim().to_owned());
+                }
+            }
+        }
+        reference.insert(path, help);
+    }
+    reference
+}
+
+fn check_torcho_span(span: &str, reference: &Reference) -> Result<(), String> {
+    let unquoted =
+        span.split(['\'', '"']).enumerate().map(|(i, s)| if i % 2 == 0 { s } else { "_" }).collect::<Vec<_>>().join("");
+    let tokens: Vec<_> = unquoted.split_whitespace().collect();
+    let start = tokens.iter().enumerate().position(|(i, w)| {
+        *w == "torcho" && (tokens[..i].iter().all(|w| w.contains('=')) || i > 0 && tokens[i - 1] == "|")
+    });
+    let Some(start) = start else {
+        return Ok(());
+    };
+    let mut path = String::new();
+    let mut i = start + 1;
+    while i < tokens.len() {
+        let word = tokens[i];
+        if matches!(word, "--" | "#" | "|" | ";" | "&&") {
+            break;
+        }
+        if word.starts_with("--") {
+            let flag = word.split('=').next().unwrap();
+            let known = flag_value(&reference[&path], flag)
+                .or_else(|| flag_value(&reference[""], flag))
+                .or_else(|| ["--skill"].contains(&flag).then_some(false));
+            let Some(takes_value) = known else {
+                return Err(format!("unknown flag {flag} for torcho {path}"));
+            };
+            if takes_value && !word.contains('=') {
+                i += 1;
+            }
+        } else if !word.starts_with('-')
+            && (path.is_empty() || reference.keys().any(|p| p.starts_with(&format!("{path} "))))
+        {
+            if word.starts_with(['<', '[']) {
+                break;
+            }
+            path = format!("{path} {word}").trim().into();
+            if !reference.contains_key(&path) {
+                return Err(format!("unknown command torcho {path}"));
+            }
+        }
+        i += 1;
+    }
+    Ok(())
+}
+
+fn check_torcho_markdown(path: &str, text: &str, reference: &Reference) -> Vec<String> {
+    let mut errors = Vec::new();
+    for (line, source) in text.lines().enumerate() {
+        for span in source.split('`') {
+            if let Err(error) = check_torcho_span(span, reference) {
+                errors.push(format!("{path}:{}: {error}", line + 1));
+            }
+        }
+    }
+    errors
+}
+
 fn check_span(span: &str, reference: &Reference) -> Result<(), String> {
     // Quoted payloads are opaque; this is a docs check, not a shell parser.
     let unquoted =
@@ -197,4 +284,46 @@ fn checker_catches_drift_without_treating_program_arguments_as_hc_flags() {
     assert_eq!(errors.len(), 2);
     assert!(errors[0].starts_with("README.md:2:"));
     assert!(errors[1].starts_with("README.md:4:"));
+}
+
+#[test]
+fn torcho_skill_help_and_supervision_examples_are_current() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let reference = torcho_reference();
+    for path in ["skill", "skill install", "skill check"] {
+        assert!(reference.contains_key(path), "torcho {path} help is missing");
+    }
+    for path in ["skill install", "skill check"] {
+        assert_eq!(flag_value(&reference[path], "--global"), Some(false), "torcho {path} presents --global");
+    }
+    assert!(reference["skill"].contains("install") && reference["skill"].contains("check"));
+
+    let supervision = include_str!("../src/skill/supervision.md");
+    let errors = check_torcho_markdown("crates/herdr-core/src/skill/supervision.md", supervision, &reference);
+    assert!(errors.is_empty(), "{}", errors.join("\n"));
+    let examples = supervision.lines().filter(|line| line.trim_start().starts_with("torcho ")).count();
+    assert!(examples >= 20, "supervision manual carries command examples: {examples}");
+
+    for good in [
+        "torcho --skill",
+        "torcho skill install --global",
+        "torcho skill check --json",
+        "torcho delegate <checkout> <change> <leaf_id> --accept 'cargo test' -- sh -c 'agent'",
+        "HC_SESSION=scratch torcho ls",
+    ] {
+        assert!(check_torcho_span(good, &reference).is_ok(), "{good}");
+    }
+    for bad in [
+        "torcho nonsense",
+        "torcho skill nope",
+        "torcho skill install --bad",
+        "torcho ls --oops",
+        "torcho lease acquire",
+    ] {
+        assert!(check_torcho_span(bad, &reference).is_err(), "{bad}");
+    }
+
+    let generated = std::fs::read_to_string(root.join("docs/commands.md")).unwrap();
+    assert!(generated.contains("## hc"), "docs/commands.md stays the hc document");
+    assert!(!generated.contains("## torcho"), "docs/commands.md carries no torcho section");
 }
