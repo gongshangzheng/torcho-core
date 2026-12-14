@@ -850,3 +850,20 @@ fn unreadable_file_fails_closed() {
     }
     assert_eq!(std::fs::read(&ws_file).expect("read"), b"{corrupt json", "corrupt file is never overwritten");
 }
+
+#[test]
+fn out_of_root_path_is_refused_before_creating_anything() {
+    let s = scratch();
+    let configured = s.0.join("managed-root");
+    let outside = s.0.join("outside-root");
+    std::fs::create_dir_all(&configured).expect("configured");
+    std::fs::create_dir_all(&outside).expect("outside");
+
+    assert!(validate_root_containment(&configured, &configured).is_ok());
+    let inside = configured.join("sub");
+    assert!(validate_root_containment(&configured, &inside).is_ok());
+    let err = validate_root_containment(&configured, &outside).expect_err("outside path refused");
+    assert_eq!(err.kind, KIND_NAME);
+    let traversal = configured.join("../outside-root");
+    assert_eq!(validate_root_containment(&configured, &traversal).unwrap_err().kind, KIND_NAME);
+}

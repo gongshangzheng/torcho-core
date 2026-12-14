@@ -172,6 +172,16 @@ impl Drop for WorkspaceReservation {
 }
 
 pub(super) async fn graph_list(core: Ctx<'_>, p: GraphListParams) -> Result<graph::Report, RpcError> {
+    if !core.startup_reconciled() {
+        let detail = core.lock().orchestration.startup_error().map(|e| format!(": {e}")).unwrap_or_default();
+        return Err(RpcError::new(
+            crate::orchestration::admission::KIND_STARTUP,
+            format!(
+                "the startup reconcile of run records has not completed, so graph admission is unavailable{detail}"
+            ),
+            "run `torcho doctor` to inspect startup errors or clear the recovery barrier",
+        ));
+    }
     let checkout = PathBuf::from(&p.checkout);
     let target = graph::Target { checkout: &checkout, change: &p.change };
     let source = match graph::read_async(&target).await {

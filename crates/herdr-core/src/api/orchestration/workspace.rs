@@ -10,11 +10,12 @@ pub(in crate::api) async fn workspace_create(
     };
 
     gate(core, p.coordinator_token.as_deref(), Operation::WorkspaceCreate)?;
-    let checkout = PathBuf::from(&p.checkout);
+    let configured_root = crate::config::resolve_worktree_root(&core.paths.config)?;
     let root = match &p.root {
-        Some(root) => PathBuf::from(root),
-        None => checkout.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from(".")),
+        Some(root) => crate::orchestration::workspace::validate_root_containment(&configured_root, Path::new(root))?,
+        None => crate::orchestration::workspace::canonicalize_with_ancestor(&configured_root)?,
     };
+    let checkout = PathBuf::from(&p.checkout);
     if git::is_bare(&checkout).await? {
         return Err(RpcError::new(
             crate::orchestration::workspace::KIND_BARE,

@@ -8,12 +8,8 @@ use crate::orchestration::run::{ParkCause, State};
 use crate::rpc::RpcError;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
-use std::io::Write;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 pub mod sample;
 pub use sample::{
@@ -23,8 +19,6 @@ pub use sample::{
 
 /// Admissions one pass may make; the window still bounds the concurrent total.
 pub const MAX_ADMISSIONS_PER_PASS: usize = 2;
-/// The periodic pass that backstops a lost notification.
-pub const SAFETY_NET_MS: u64 = 5_000;
 
 pub const KIND_STARTUP: &str = "startup_reconcile_pending";
 
@@ -58,6 +52,8 @@ pub struct Facts {
     /// Whether the startup reconcile has run. Admission refuses every leaf
     /// until it has.
     pub startup_reconciled: bool,
+    /// Retained startup error when `startup_reconciled` is false.
+    pub startup_error: Option<String>,
     pub runs: Vec<RunFact>,
     /// Workspace id to the repository it belongs to.
     pub repos: BTreeMap<String, String>,
@@ -105,7 +101,15 @@ impl Facts {
                 cause: run.park_reason.as_ref().map(|park| park.cause),
             })
             .collect();
-        Facts { now_ms, startup_reconciled, runs, repos, live, ready_since }
+        Facts {
+            now_ms,
+            startup_reconciled,
+            startup_error: st.orchestration.startup_error().map(str::to_string),
+            runs,
+            repos,
+            live,
+            ready_since,
+        }
     }
 
     fn terminal_live(&self, address: Option<&str>) -> bool {
@@ -359,14 +363,15 @@ pub fn plan(targets: &[Target], facts: &Facts, graphs: &Graphs, sample: &Result<
     };
 
     if !facts.startup_reconciled {
+        let detail = facts.startup_error.as_deref().map(|e| format!(": {e}")).unwrap_or_default();
         for (index, target) in targets.iter().enumerate() {
             plan.targets[index].refusal = Some(Refusal::of(&RpcError::new(
                 KIND_STARTUP,
                 format!(
-                    "the startup reconcile of run records has not run, so no leaf of {} is admitted",
+                    "the startup reconcile of run records has not run, so no leaf of {} is admitted{detail}",
                     target.change
                 ),
-                "wait for the daemon's startup reconcile to finish; admission resumes on the next wake",
+                "run `torcho doctor` to inspect startup errors or clear the recovery barrier",
             )));
         }
     }
@@ -376,6 +381,9 @@ pub fn plan(targets: &[Target], facts: &Facts, graphs: &Graphs, sample: &Result<
     };
     for (index, target) in targets.iter().enumerate() {
         plan.targets[index].capacity = capacity.clone();
+        if !facts.startup_reconciled {
+            continue;
+        }
         match graphs.get(&target.change) {
             Some(Ok(source)) => {
                 if let Err(error) = &source.accepted {
@@ -542,141 +550,6 @@ fn first_conflict(
         }
     }
     None
-}
-
-/// One pass: gather under the lock, read the graphs and the sample with no lock
-/// held, decide under the lock again. Writes nothing.
-pub fn pass(
-    core: &Arc<crate::runtime::Core>,
-    targets: &[Target],
-    runner: &graph::Runner<'_>,
-    sample: impl Fn(u32, u64) -> Result<Sample, RpcError>,
-    scheduler: &Scheduler,
-) -> Plan {
-    let now_ms = crate::runtime::now_ms();
-    let startup_reconciled = core.startup_reconciled();
-    let facts = {
-        let st = core.lock();
-        Facts::gather(&st, startup_reconciled, now_ms, scheduler.ready_since())
-    };
-    let graphs: Graphs = targets
-        .iter()
-        .map(|target| {
-            let read = graph::Target { checkout: target.checkout.as_path(), change: target.change.as_str() };
-            let source = graph::read(&read, runner)
-                .map(|leaves| graph::GraphFacts { leaves, accepted: graph::accepted(&read, runner) });
-            (target.change.clone(), source)
-        })
-        .collect();
-    let sampled = sample(facts.live_run_terminals(), now_ms);
-    let plan = {
-        let _held = core.lock();
-        plan(targets, &facts, &graphs, &sampled)
-    };
-    scheduler.observe(now_ms, &plan);
-    plan
-}
-
-/// One pass's frame: whether it was asked for by a wake or taken by the safety
-/// net because nothing woke it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Pass {
-    pub safety_net: bool,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Counters {
-    pub passes: u64,
-    pub admissions: u64,
-    pub capped: u64,
-    pub safety_net_admissions: u64,
-}
-
-/// The wake state machine. A wake sets a flag, a pass takes it, and a wake that
-/// arrives during a pass is not lost: it collapses into the next one. A pass
-/// taken with no flag pending is a safety-net pass, which exists only to explain
-/// a missed wake.
-#[derive(Default)]
-pub struct Scheduler {
-    pending: AtomicBool,
-    running: AtomicBool,
-    passes: AtomicU64,
-    admissions: AtomicU64,
-    capped: AtomicU64,
-    safety_net_admissions: AtomicU64,
-    ready_since: Mutex<BTreeMap<(String, String), u64>>,
-}
-
-impl Scheduler {
-    pub fn wake(&self) {
-        self.pending.store(true, Ordering::SeqCst);
-    }
-
-    /// Take a pass if none is in flight. `safety_net` says no wake was pending,
-    /// which is the only case in which an admission is a missed wake.
-    pub fn take(&self) -> Option<Pass> {
-        if self.running.swap(true, Ordering::SeqCst) {
-            return None;
-        }
-        let woke = self.pending.swap(false, Ordering::SeqCst);
-        Some(Pass { safety_net: !woke })
-    }
-
-    pub fn end(&self, pass: Pass, plan: &Plan) {
-        let admitted = plan.admitted() as u64;
-        let capped = plan
-            .targets
-            .iter()
-            .flat_map(|target| target.not_admitted.iter())
-            .filter(|held| held.reason == HeldReason::Capped)
-            .count() as u64;
-        self.passes.fetch_add(1, Ordering::SeqCst);
-        self.admissions.fetch_add(admitted, Ordering::SeqCst);
-        self.capped.fetch_add(capped, Ordering::SeqCst);
-        if pass.safety_net && admitted > 0 {
-            self.safety_net_admissions.fetch_add(admitted, Ordering::SeqCst);
-            let _ = writeln!(
-                std::io::stderr(),
-                "core: admission admitted {admitted} with no wake pending; a wake was missed (safety net)"
-            );
-        }
-        self.running.store(false, Ordering::SeqCst);
-    }
-
-    pub fn counters(&self) -> Counters {
-        Counters {
-            passes: self.passes.load(Ordering::SeqCst),
-            admissions: self.admissions.load(Ordering::SeqCst),
-            capped: self.capped.load(Ordering::SeqCst),
-            safety_net_admissions: self.safety_net_admissions.load(Ordering::SeqCst),
-        }
-    }
-
-    pub fn ready_since(&self) -> BTreeMap<(String, String), u64> {
-        self.ready_since.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
-    }
-
-    /// Remember when each startable leaf was first seen, and forget the leaves
-    /// that are no longer startable. First-seen times live in memory only, so
-    /// after a restart every leaf ties and the order falls to change and leaf
-    /// id; nothing else the plan needs is lost, because every other input is a
-    /// record.
-    pub fn observe(&self, now_ms: u64, plan: &Plan) {
-        let mut seen = self.ready_since.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut here = BTreeSet::new();
-        for target in &plan.targets {
-            for admission in &target.ready {
-                here.insert((target.change.clone(), admission.leaf.clone()));
-            }
-            for held in &target.not_admitted {
-                here.insert((target.change.clone(), held.leaf.clone()));
-            }
-        }
-        seen.retain(|key, _| here.contains(key));
-        for key in here {
-            seen.entry(key).or_insert(now_ms);
-        }
-    }
 }
 
 #[cfg(test)]

@@ -50,7 +50,7 @@ Torn ~lease-audit.jsonl~ tails or unpaired ~Attempt~ entries raise ~.recovery-ba
 - ~cargo test --locked -p herdr-core --lib~: 489 passed, 0 failed, 1 ignored (plus 1 passed nofile test).
 - ~cargo test --locked -p herdr-core --test compat~: 2 passed, 0 failed.
 - ~cargo test --locked -p herdr-core --test m0~: 11 passed, 1 failed (~invalid_utf8_arguments_are_usage_errors_not_panics~ hit known external-volume TCC 15s holder startup timeout; schema match test passed after ~HC_UPDATE_SCHEMA=1~).
-* TODO Enforce atomic admission, durable Admitted flush, configured worktree_root, and S2 dead-code removal
+* DONE Enforce atomic admission, durable Admitted flush, configured worktree_root, and S2 dead-code removal
 :PROPERTIES:
 :ID: babf5822-ba02-423a-af49-f3291777f9f3
 :DEPENDS_ON: 01072a4c-4e3c-4993-a54e-cdb6b90aa566
@@ -59,6 +59,14 @@ Torn ~lease-audit.jsonl~ tails or unpaired ~Attempt~ entries raise ~.recovery-ba
 Close #4, #8, #9 (~S2~ Option A), and #10 (~S6~ Option A): add ~worktree_root: Option<String>~ to ~config.rs~ and resolve via ~HC_ORCH_WORKTREE_ROOT~ then ~config.toml~, failing closed with ~worktree_root_unconfigured~ on ~workspace.create~ and ~run.delegate~ when unset (leaving plain ~hc~ and read/lease unaffected); delete hardcoded ~workspace::ROOT~ and ~checkout.parent()~ fallbacks and enforce canonicalized containment inside ~worktree_root~; remove dead ~Scheduler~, ~admission::pass~, ~Pass~, ~Counters~, and ~SAFETY_NET_MS~ from ~admission/mod.rs~; ensure ~admission::plan~ keeps ~startup_reconcile_pending~ with retained startup error as dominating refusal in both ~run.delegate~ and ~graph.list~; refactor ~run.delegate~ so graph read, bare/common-dir check, and sampling happen once outside ~Core.state~, sample freshness check, fresh ~Facts::gather~, ~admission::plan~, leaf conflict check, and ~Admitted~ insertion happen atomically inside one ~Core.state~ lock, and ~core.flush_saved().await~ completes durably before any worktree creation or terminal spawn.
 ** Acceptance Criteria
 Unconfigured ~worktree_root~ refuses ~workspace.create~ and ~run.delegate~ with ~worktree_root_unconfigured~ while plain ~hc~ terminal commands pass; out-of-root paths refuse before creating directories or records; dead ~Scheduler~ / ~pass~ / ~SAFETY_NET_MS~ symbols are gone; ~graph.list~ and ~run.delegate~ refuse with ~startup_reconcile_pending~ naming the startup error when ~startup_reconciled~ is false; concurrent ~run.delegate~ calls for one leaf serialize atomically with at most one ~Admitted~ record flushed to ~runs.json~ before worktree creation; ~cargo fmt~, ~cargo clippy~, and tests across ~config~, ~workspace~, ~admission~, and ~runtime::tests_orchestration~ pass.
+** Verification Notes
+- ~wc -c~: all modified Rust files < 48,000 bytes (max ~workspace/tests.rs~ 36,558 B; ~workspace/mod.rs~ 22,785 B; ~runtime/tests_orchestration.rs~ 21,323 B; ~admission/mod.rs~ 20,306 B; ~admission/tests.rs~ 19,336 B; ~api/orchestration/delegate.rs~ 19,061 B; ~config.rs~ 8,924 B; ~api/orchestration/workspace.rs~ 8,820 B; ~api/orchestration/mod.rs~ 7,175 B).
+- ~cargo fmt --all -- --check~: exit 0.
+- ~cargo clippy --locked --all-targets -- -D warnings~: exit 0.
+- ~cargo test --locked -p herdr-core --lib~: 491 passed, 0 failed, 1 ignored (plus 1 passed nofile test).
+- ~cargo test --locked -p herdr-core --test compat~: 2 passed, 0 failed.
+- ~cargo test --locked -p herdr-core --test m0~: 11 passed, 1 failed (~invalid_utf8_arguments_are_usage_errors_not_panics~ hit known external-volume TCC 15s holder startup timeout; schema match test passed).
+- ~openspec validate torcho-production-readiness-and-orphan-handover --strict~: exit 0.
 * TODO Implement Scheme A persisted parent tracking, runtime orphan convergence, handover views, and --workspace continuation
 :PROPERTIES:
 :ID: 7132a807-1548-43e7-9aad-0529bc230d15

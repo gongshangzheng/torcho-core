@@ -3,7 +3,7 @@
 use crate::rpc::RpcError;
 use serde::Deserialize;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 #[derive(Deserialize, Default)]
@@ -37,6 +37,8 @@ pub struct Config {
     pub machine_timeout: Option<f64>,
     /// Hosted Herdr Cloud control plane URL (default https://cloud.herdr.dev).
     pub cloud_url: Option<String>,
+    /// Managed root directory for `torcho` git worktrees. `HC_ORCH_WORKTREE_ROOT` wins.
+    pub worktree_root: Option<String>,
 }
 
 fn seconds<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Duration>, D::Error> {
@@ -96,6 +98,34 @@ pub fn load(path: &Path) -> Result<Config, RpcError> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
         Err(e) => Err(invalid(format!("{}: {e}", path.display()))),
     }
+}
+
+/// Resolves the managed worktree root from `HC_ORCH_WORKTREE_ROOT` or `config.toml`.
+/// Refuses fail-closed with `worktree_root_unconfigured` when neither is set.
+pub fn resolve_worktree_root(config_path: &Path) -> Result<PathBuf, RpcError> {
+    let from_env = std::env::var_os("HC_ORCH_WORKTREE_ROOT")
+        .map(|v| v.to_string_lossy().trim().to_string())
+        .filter(|s| !s.is_empty());
+    let raw = match from_env {
+        Some(path) => path,
+        None => {
+            let config = load(config_path)?;
+            config.worktree_root.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).ok_or_else(
+                || {
+                    RpcError::new(
+                        "worktree_root_unconfigured",
+                        "worktree_root is not configured",
+                        "set worktree_root in $HOME/.config/herdr-core/config.toml or set HC_ORCH_WORKTREE_ROOT",
+                    )
+                },
+            )?
+        }
+    };
+    let path = PathBuf::from(&raw);
+    if !path.is_absolute() {
+        return Err(RpcError::invalid_params(format!("worktree_root {raw:?} must be an absolute path")));
+    }
+    Ok(path)
 }
 
 /// Delivery must keep running even while the config is being fixed.
@@ -160,5 +190,23 @@ mod tests {
         for bad in ["alt+x", "ctrl+", "ctrl+ab", "ctrl+1", "x"] {
             assert_eq!(key(bad).unwrap_err().kind, "config", "{bad}");
         }
+    }
+
+    #[test]
+    fn resolve_worktree_root_reads_config_and_refuses_when_unset() {
+        let dir = crate::test_tmp().join(format!("hc-cfg-root-{}", crate::platform::random_hex()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = dir.join("config.toml");
+        if std::env::var_os("HC_ORCH_WORKTREE_ROOT").is_none() {
+            let err = resolve_worktree_root(&cfg).unwrap_err();
+            assert_eq!(err.kind, "worktree_root_unconfigured");
+
+            std::fs::write(&cfg, "worktree_root = \"/var/tmp/hc-worktrees\"\n").unwrap();
+            assert_eq!(resolve_worktree_root(&cfg).unwrap(), PathBuf::from("/var/tmp/hc-worktrees"));
+
+            std::fs::write(&cfg, "worktree_root = \"relative/path\"\n").unwrap();
+            assert_eq!(resolve_worktree_root(&cfg).unwrap_err().kind, "invalid_params");
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

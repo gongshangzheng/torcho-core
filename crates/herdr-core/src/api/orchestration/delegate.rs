@@ -81,7 +81,53 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             "delegate needs a program to run in the run terminal: torcho delegate <spec> -- <program...>",
         ));
     }
+    let panel = match p.panel.as_deref() {
+        None | Some("none") => Panel::NoPanel,
+        Some("observe") => Panel::Observe,
+        Some("lead") => Panel::Lead,
+        Some(other) => return Err(RpcError::invalid_params(format!("panel {other:?} is not none, observe, or lead"))),
+    };
+    let survival = match p.survival.as_deref() {
+        None => None,
+        Some("ephemeral_parent") => Some(Survival::EphemeralParent),
+        Some("independent") => Some(Survival::Independent),
+        Some(other) => {
+            return Err(RpcError::invalid_params(format!("survival {other:?} is not ephemeral_parent or independent")));
+        }
+    };
+    let reclaim_policy = match p.reclaim_policy.as_deref() {
+        None => None,
+        Some("when_done") => Some(ReclaimPolicy::WhenDone),
+        Some("never") => Some(ReclaimPolicy::Never),
+        Some(other) => {
+            return Err(RpcError::invalid_params(format!("reclaim_policy {other:?} is not when_done or never")));
+        }
+    };
+    let requested_role = p.role.as_deref().map(Role::parse).transpose()?;
+
+    if !core.startup_reconciled() {
+        let detail = core.lock().orchestration.startup_error().map(|e| format!(": {e}")).unwrap_or_default();
+        return Err(RpcError::new(
+            crate::orchestration::admission::KIND_STARTUP,
+            format!("the startup reconcile of run records has not run, so no leaf of {} is admitted{detail}", p.change),
+            "run `torcho doctor` to inspect startup errors or clear the recovery barrier",
+        ));
+    }
+
+    let configured_root = crate::config::resolve_worktree_root(&core.paths.config)?;
+    let root = crate::orchestration::workspace::canonicalize_with_ancestor(&configured_root)?;
+
     let checkout = PathBuf::from(&p.checkout);
+    if crate::orchestration::git::is_bare(&checkout).await? {
+        return Err(RpcError::new(
+            crate::orchestration::workspace::KIND_BARE,
+            format!("{} is a bare repository; torcho workspaces need a working tree", checkout.display()),
+            "register a working checkout of the repository instead: merging and editing both need files on disk"
+                .to_string(),
+        ));
+    }
+    let common = crate::orchestration::git::common_dir(&checkout).await?;
+
     let target = graph::Target { checkout: &checkout, change: &p.change };
     let leaves = graph::read_async(&target).await?;
     let leaf = leaves
@@ -107,106 +153,126 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             format!("finish its dependencies first; `torcho graph {}` names what blocks it", p.change),
         ));
     }
-    if crate::orchestration::git::is_bare(&checkout).await? {
-        return Err(RpcError::new(
-            crate::orchestration::workspace::KIND_BARE,
-            format!("{} is a bare repository; torcho workspaces need a working tree", checkout.display()),
-            "register a working checkout of the repository instead: merging and editing both need files on disk"
-                .to_string(),
-        ));
-    }
-    let common = crate::orchestration::git::common_dir(&checkout).await?;
-    // Register the repository so the admission plan can key capacity by it;
-    // workspace creation still happens after admission below.
-    {
-        let mut st = core.lock();
-        st.orchestration.workspaces.register_repository_with_common_dir(&common, now_ms())?;
-    }
     let source = Ok(graph::GraphFacts { leaves, accepted: graph::accepted_async(&target).await });
-    let (target_result, _live_runs) = plan_target(core, &checkout, &p.change, &source).await?;
-    if let Some(refusal) = &target_result.refusal {
-        return Err(RpcError {
-            code: -32000,
-            kind: refusal.kind.clone(),
-            message: refusal.message.clone(),
-            hint: refusal.hint.clone(),
-        });
-    }
-    if !target_result.ready.iter().any(|a| a.leaf == p.leaf_id) {
-        let detail = target_result
-            .not_admitted
-            .iter()
-            .find(|h| h.leaf == p.leaf_id)
-            .map(|h| h.detail.clone())
-            .unwrap_or_else(|| "the admission plan did not admit this leaf".to_string());
-        return Err(RpcError::new(
-            "leaf_held",
-            format!("leaf {} is held by admission: {detail}", p.leaf_id),
-            format!("run `torcho graph {}` to see why, and retry when it admits", p.change),
-        ));
-    }
-    let panel = match p.panel.as_deref() {
-        None | Some("none") => Panel::NoPanel,
-        Some("observe") => Panel::Observe,
-        Some("lead") => Panel::Lead,
-        Some(other) => return Err(RpcError::invalid_params(format!("panel {other:?} is not none, observe, or lead"))),
+
+    let sample_now = now_ms();
+    let live_terminals = {
+        let st = core.lock();
+        crate::orchestration::admission::Facts::gather(&st, core.startup_reconciled(), sample_now, BTreeMap::new())
+            .live_run_terminals()
     };
-    let survival = match p.survival.as_deref() {
-        None => None,
-        Some("ephemeral_parent") => Some(Survival::EphemeralParent),
-        Some("independent") => Some(Survival::Independent),
-        Some(other) => {
-            return Err(RpcError::invalid_params(format!("survival {other:?} is not ephemeral_parent or independent")));
-        }
-    };
-    let reclaim_policy = match p.reclaim_policy.as_deref() {
-        None => None,
-        Some("when_done") => Some(ReclaimPolicy::WhenDone),
-        Some("never") => Some(ReclaimPolicy::Never),
-        Some(other) => {
-            return Err(RpcError::invalid_params(format!("reclaim_policy {other:?} is not when_done or never")));
-        }
-    };
+    let sample = crate::orchestration::admission::sample::local_async(live_terminals, sample_now).await;
+    let mut graphs: crate::orchestration::admission::Graphs = BTreeMap::new();
+    graphs.insert(p.change.clone(), source);
+
     let run_id = crate::platform::random_hex();
     let attempt = 1;
-    let now = now_ms();
     let suggestion = leaf.task_role.as_deref().and_then(|r| crate::orchestration::roles::Role::parse(r).ok());
-    let mut record = Run {
-        run_id: run_id.clone(),
-        attempt,
-        state: RunState::Admitted,
-        parked_from: None,
-        park_reason: None,
-        reclaim_policy: ReclaimPolicy::WhenDone,
-        survival: Survival::EphemeralParent,
-        panel,
-        role: "worker".into(),
-        task: TaskRef { change: p.change.clone(), leaf: p.leaf_id.clone() },
-        acceptance: p.accept.clone(),
-        machine: None,
-        terminal: None,
-        workspace_id: None,
-        lease_id: None,
-        evidence: Default::default(),
-        report: Default::default(),
-        last_exit: Default::default(),
-        outcome: None,
-        created_ms: now,
-        updated_ms: now,
-        history: Vec::new(),
-    };
-    crate::orchestration::roles::apply_admission_role(
-        &mut record,
-        p.role.as_deref().map(Role::parse).transpose()?,
-        suggestion,
-    )?;
-    crate::orchestration::run::policy::apply_admission_policy(&mut record, reclaim_policy, survival)?;
+
     {
         let mut st = core.lock();
-        st.orchestration.runs.put(record.clone())?;
+        if !core.startup_reconciled() {
+            let detail = st.orchestration.startup_error().map(|e| format!(": {e}")).unwrap_or_default();
+            return Err(RpcError::new(
+                crate::orchestration::admission::KIND_STARTUP,
+                format!(
+                    "the startup reconcile of run records has not run, so no leaf of {} is admitted{detail}",
+                    p.change
+                ),
+                "run `torcho doctor` to inspect startup errors or clear the recovery barrier",
+            ));
+        }
+        let unreadable = st.orchestration.unreadable_tables();
+        if !unreadable.is_empty() {
+            return Err(RpcError::new(
+                "unavailable",
+                format!("orchestration records cannot be read: {}", unreadable.join("; ")),
+                "inspect `torcho doctor` before delegating",
+            ));
+        }
+        let repo = st.orchestration.workspaces.register_repository_with_common_dir(&common, now_ms())?;
+        let now = now_ms();
+        let facts = crate::orchestration::admission::Facts::gather(&st, true, now, BTreeMap::new());
+        let plan = crate::orchestration::admission::plan(
+            &[crate::orchestration::admission::Target {
+                repo_id: repo.repo_id,
+                checkout: checkout.clone(),
+                change: p.change.clone(),
+            }],
+            &facts,
+            &graphs,
+            &sample,
+        );
+        let target_result = plan.targets.into_iter().next().expect("single target");
+        if let Some(refusal) = &target_result.refusal {
+            return Err(RpcError {
+                code: -32000,
+                kind: refusal.kind.clone(),
+                message: refusal.message.clone(),
+                hint: refusal.hint.clone(),
+            });
+        }
+        if !target_result.ready.iter().any(|a| a.leaf == p.leaf_id) {
+            let detail = target_result
+                .not_admitted
+                .iter()
+                .find(|h| h.leaf == p.leaf_id)
+                .map(|h| h.detail.clone())
+                .unwrap_or_else(|| "the admission plan did not admit this leaf".to_string());
+            return Err(RpcError::new(
+                "leaf_held",
+                format!("leaf {} is held by admission: {detail}", p.leaf_id),
+                format!("run `torcho graph {}` to see why, and retry when it admits", p.change),
+            ));
+        }
+        if st
+            .orchestration
+            .runs
+            .runs
+            .values()
+            .any(|r| !r.state.is_terminal() && r.task.change == p.change && r.task.leaf == p.leaf_id)
+        {
+            return Err(RpcError::new(
+                "leaf_held",
+                format!("leaf {} already has an active run", p.leaf_id),
+                format!("run `torcho ls` to inspect active runs for {}", p.change),
+            ));
+        }
+
+        let mut record = Run {
+            run_id: run_id.clone(),
+            attempt,
+            state: RunState::Admitted,
+            parked_from: None,
+            park_reason: None,
+            reclaim_policy: ReclaimPolicy::WhenDone,
+            survival: Survival::EphemeralParent,
+            panel,
+            role: "worker".into(),
+            task: TaskRef { change: p.change.clone(), leaf: p.leaf_id.clone() },
+            acceptance: p.accept.clone(),
+            machine: None,
+            terminal: None,
+            workspace_id: None,
+            lease_id: None,
+            evidence: Default::default(),
+            report: Default::default(),
+            last_exit: Default::default(),
+            outcome: None,
+            created_ms: now,
+            updated_ms: now,
+            history: Vec::new(),
+        };
+        crate::orchestration::roles::apply_admission_role(&mut record, requested_role, suggestion)?;
+        crate::orchestration::run::policy::apply_admission_policy(&mut record, reclaim_policy, survival)?;
+        st.orchestration.runs.put(record)?;
+        st.orchestration.save_dirty();
+        crate::orchestration::docs::publish(core, &mut st);
     }
-    // Step: workspace (Phase 1 lock -> Phase 2 out-of-lock git -> Phase 3 lock).
-    let root = checkout.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
+
+    // Durable barrier: Admitted must be flushed to runs.json before any worktree or terminal is created.
+    core.flush_saved().await?;
+
     let short = &run_id[..12];
     let ws_name = format!("run-{short}");
     let ws_branch = format!("torcho/{short}");

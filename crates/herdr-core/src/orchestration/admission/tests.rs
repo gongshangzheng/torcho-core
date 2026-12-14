@@ -340,74 +340,16 @@ fn the_order_is_longest_ready_then_change_then_leaf() {
 }
 
 #[test]
-fn wakeup_loss_and_duplication() {
+fn plan_is_deterministic_without_scheduler() {
     let (targets, graphs, sampled) = homes();
-    let scheduler = Scheduler::default();
-    scheduler.wake();
-    scheduler.wake();
-    let pass = scheduler.take().expect("a pass is due");
-    assert!(!pass.safety_net, "a pending wake makes this a wake pass");
-    assert!(scheduler.take().is_none(), "no second pass runs beside the first");
     let facts = facts_of(Vec::new());
-    let admitted = derive(&targets, &facts, &graphs, &sampled);
-    scheduler.end(pass, &admitted);
-    assert_eq!(scheduler.counters().admissions, 2, "two wakes produced one pass and its admissions");
-
-    scheduler.wake();
-    let again = scheduler.take().expect("the wake after the pass is not lost");
-    assert!(!again.safety_net);
-    let duplicate = derive(&targets, &facts, &graphs, &sampled);
-    assert_eq!(duplicate, admitted, "the same records and sample produce the same plan");
-    scheduler.end(again, &duplicate);
-
-    let net = scheduler.take().expect("the safety net takes a pass when nothing woke it");
-    assert!(net.safety_net, "a pass with no pending wake is a safety-net pass");
-    let missed = derive(&targets, &facts, &graphs, &sampled);
-    assert_eq!(missed, admitted, "a missed wake changes no outcome: the next pass decides the same");
-    scheduler.end(net, &missed);
-    assert_eq!(scheduler.counters().safety_net_admissions, 2, "and the net says so when it admits");
-}
-
-#[test]
-fn the_safety_net_counts_only_what_the_events_missed() {
-    let (targets, graphs, sampled) = homes();
-    let plan = derive(&targets, &facts_of(Vec::new()), &graphs, &sampled);
-    let scheduler = Scheduler::default();
-    scheduler.wake();
-    let woke = scheduler.take().expect("a pass");
-    scheduler.end(woke, &plan);
-    assert_eq!(scheduler.counters().safety_net_admissions, 0, "a wake pass is not a missed wake");
-    let net = scheduler.take().expect("a safety-net pass");
-    assert!(net.safety_net);
-    scheduler.end(net, &plan);
-    assert_eq!(scheduler.counters().safety_net_admissions, 2, "a net pass that admits is counted");
-    assert_eq!(scheduler.counters().passes, 2);
-
-    let nothing = Plan::default();
-    let capped = Scheduler::default();
-    let quiet = capped.take().expect("a pass");
-    capped.end(quiet, &nothing);
-    assert_eq!(capped.counters().safety_net_admissions, 0, "a net pass that admits nothing is not counted");
-}
-
-#[test]
-fn ready_since_is_remembered_and_forgotten() {
-    let (targets, graphs, sampled) = homes();
-    let scheduler = Scheduler::default();
-    let first = derive(&targets, &facts_of(Vec::new()), &graphs, &sampled);
-    scheduler.observe(1_000, &first);
-    assert_eq!(scheduler.ready_since().len(), 3, "three startable leaves are remembered");
-    let later = derive(&targets, &Facts { now_ms: 5_000, ..facts_of(Vec::new()) }, &graphs, &sampled);
-    scheduler.observe(5_000, &later);
-    assert!(scheduler.ready_since().values().all(|seen| *seen == 1_000), "a leaf seen before keeps its first time");
-    let blocked = BTreeMap::from([("c".to_string(), source(vec![leaf("1.1", &["a.rs"], &[])]))]);
-    let smaller = derive(&targets, &facts_of(Vec::new()), &blocked, &sampled);
-    scheduler.observe(9_000, &smaller);
-    assert_eq!(scheduler.ready_since().len(), 1, "a leaf that is no longer startable is forgotten");
+    let first = derive(&targets, &facts, &graphs, &sampled);
+    let second = derive(&targets, &facts, &graphs, &sampled);
+    assert_eq!(first, second, "on-demand admission plan is pure and deterministic (I23)");
 }
 
 #[tokio::test]
-async fn scheduler_writes_nothing() {
+async fn plan_writes_nothing() {
     use crate::orchestration::DIR;
     let root = crate::test_tmp().join(format!("hc-admission-writes-{}", crate::platform::random_hex()));
     let paths = crate::paths::Paths {
@@ -463,14 +405,22 @@ async fn scheduler_writes_nothing() {
         },
         stderr: String::new(),
     };
-    let scheduler = Scheduler::default();
-    let plan = pass(
-        &core,
-        &[Target { repo_id: "repo1".into(), checkout: root.clone(), change: "c".into() }],
-        &runner,
-        |terminals, _now_ms| Ok(sample(8_192, 0.1, 4, Some(terminals))),
-        &scheduler,
-    );
+    let read_target = graph::Target { checkout: &root, change: "c" };
+    let source = graph::read(&read_target, &runner)
+        .map(|leaves| graph::GraphFacts { leaves, accepted: graph::accepted(&read_target, &runner) });
+    let graphs = BTreeMap::from([("c".to_string(), source)]);
+    let plan = {
+        let st = core.lock();
+        let now_ms = 1_000;
+        let facts = Facts::gather(&st, core.startup_reconciled(), now_ms, BTreeMap::new());
+        let sampled = Ok(sample(8_192, 0.1, 4, Some(facts.live_run_terminals())));
+        plan(
+            &[Target { repo_id: "repo1".into(), checkout: root.clone(), change: "c".into() }],
+            &facts,
+            &graphs,
+            &sampled,
+        )
+    };
     assert_eq!(plan.admitted(), 1, "the pass decided an admission");
     let after: Vec<Option<Vec<u8>>> = files.iter().map(|(_, path)| std::fs::read(path).ok()).collect();
     assert_eq!(before, after, "the pass wrote no run, workspace, or lease record (I15)");

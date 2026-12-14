@@ -213,7 +213,7 @@ fn startup_reconciles_loaded_runs_once() {
 /// leaf on the same records while that fact is false.
 #[test]
 fn startup_reconciles_before_admission() {
-    use crate::orchestration::admission::{self, Facts, Sample, Scheduler, Target};
+    use crate::orchestration::admission::{self, Facts, Sample, Target};
     use crate::orchestration::graph;
     use crate::orchestration::run::{State, Table, sample_record};
     use std::collections::BTreeMap;
@@ -309,13 +309,20 @@ fn startup_reconciles_before_admission() {
         withheld.targets[0].refusal.as_ref().unwrap().message
     );
 
-    // The daemon's own first pass: the reconcile has run, so admission resumes
-    // and the classified record is in the plan the pass produced.
-    let scheduler = Scheduler::default();
-    scheduler.wake();
-    let pass = scheduler.take().expect("a pass is due");
-    let plan = admission::pass(&core, &targets, runner, sample, &scheduler);
-    scheduler.end(pass, &plan);
+    // On-demand admission after reconcile: admission resumes and sees the classified record.
+    let graphs = BTreeMap::from([(
+        "c".to_string(),
+        graph::read(&graph::Target { checkout: &root, change: "c" }, runner).map(|leaves| graph::GraphFacts {
+            leaves,
+            accepted: graph::accepted(&graph::Target { checkout: &root, change: "c" }, runner),
+        }),
+    )]);
+    let plan = {
+        let st = core.lock();
+        let now = now_ms();
+        let facts = Facts::gather(&st, core.startup_reconciled(), now, BTreeMap::new());
+        admission::plan(&targets, &facts, &graphs, &sample(facts.live_run_terminals(), now))
+    };
     assert!(plan.targets[0].refusal.is_none(), "admission resumes after the reconcile: {:?}", plan.targets[0].refusal);
     assert_eq!(plan.admitted(), 1, "the ready leaf is admitted on the first pass after startup");
     assert!(
@@ -395,6 +402,109 @@ fn startup_failure_withholds_reconcile_gate() {
         st.orchestration.startup_error()
     );
     drop(st);
+    drop(core);
+    remove_root(&root);
+}
+
+#[tokio::test]
+async fn startup_reconcile_pending_dominates_graph_and_delegate_errors() {
+    use crate::orchestration::audit::{Audit, AuditEvent};
+    let root = std::env::temp_dir().join(format!("hc-startup-dom-{}", platform::random_hex()));
+    let paths = Paths {
+        state: root.join("state"),
+        config: root.join("config.toml"),
+        socket: root.join("run/core.sock"),
+        holder_socket: root.join("run/core.holder.sock"),
+    };
+    paths.create_dirs().unwrap();
+    let orch = paths.state.join(crate::orchestration::DIR);
+    std::fs::create_dir_all(&orch).unwrap();
+    Audit::new(&orch)
+        .append(&AuditEvent::Attempt {
+            operation_id: "op-dom".into(),
+            lease_id: "l1".into(),
+            workspace_id: "w1".into(),
+            action: "release".into(),
+            discretionary: false,
+            reason: None,
+            ms: 1,
+        })
+        .unwrap();
+
+    let mut core = Core::start(paths, CoreInfo { id: "test".into(), name: "test".into() }).unwrap();
+    let tok = "11".repeat(32);
+    Arc::get_mut(&mut core).unwrap().coordinator_digest = Some(crate::orchestration::identity::digest(&tok).unwrap());
+    assert!(!core.startup_reconciled());
+    let call = crate::api::Call { core: &core, conn: None, peer: None, plain: None, can_wait: true };
+    let graph_err = crate::api::dispatch(
+        &call,
+        "graph.list",
+        serde_json::json!({"checkout": root.to_string_lossy(), "change": "missing-change"}),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(graph_err.kind, "startup_reconcile_pending");
+    assert!(graph_err.message.contains("op-dom"), "{}", graph_err.message);
+
+    let delegate_err = crate::api::dispatch(
+        &call,
+        "run.delegate",
+        serde_json::json!({
+            "checkout": root.to_string_lossy(),
+            "change": "missing-change",
+            "leaf_id": "1.1",
+            "program": ["true"],
+            "coordinator_token": tok
+        }),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(delegate_err.kind, "startup_reconcile_pending");
+    assert!(delegate_err.message.contains("op-dom"), "{}", delegate_err.message);
+
+    drop(core);
+    remove_root(&root);
+}
+
+#[tokio::test]
+async fn worktree_root_unconfigured_refuses_orchestration_only() {
+    let (mut core, root) = test_core();
+    let tok = "22".repeat(32);
+    Arc::get_mut(&mut core).unwrap().coordinator_digest = Some(crate::orchestration::identity::digest(&tok).unwrap());
+    let call = crate::api::Call { core: &core, conn: None, peer: None, plain: None, can_wait: true };
+    if std::env::var_os("HC_ORCH_WORKTREE_ROOT").is_none() {
+        let ws_err = crate::api::dispatch(
+            &call,
+            "workspace.create",
+            serde_json::json!({
+                "checkout": root.to_string_lossy(),
+                "name": "w1",
+                "branch": "b1",
+                "base": "HEAD",
+                "coordinator_token": tok
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(ws_err.kind, "worktree_root_unconfigured");
+
+        let del_err = crate::api::dispatch(
+            &call,
+            "run.delegate",
+            serde_json::json!({
+                "checkout": root.to_string_lossy(),
+                "change": "c1",
+                "leaf_id": "1.1",
+                "program": ["true"],
+                "coordinator_token": tok
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(del_err.kind, "worktree_root_unconfigured");
+    }
+    let status = crate::api::dispatch(&call, "server.status", serde_json::json!({})).await;
+    assert!(status.is_ok(), "plain server RPCs remain unaffected");
     drop(core);
     remove_root(&root);
 }

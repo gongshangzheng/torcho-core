@@ -10,9 +10,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub const FILE: &str = "workspaces.json";
 
-/// The one managed root: worktrees live under `<root>/<repo>/<repo>/<name>`.
-pub const ROOT: &str = "/Volumes/LEGION_PSSD/Developer/worktrees";
-
 pub const KIND_NAME: &str = "invalid_workspace_name";
 pub const KIND_NOT_REGISTERED: &str = "repo_not_registered";
 pub const KIND_EXISTS: &str = "workspace_exists";
@@ -206,22 +203,119 @@ impl Table {
     }
 }
 
-/// The managed path for a workspace name inside a repository's root slot.
-pub fn workspace_path(root: &Path, repo_name: &str, name: &str) -> Result<PathBuf, RpcError> {
-    if name.is_empty()
-        || name == "."
-        || name == ".."
-        || name.contains('/')
-        || name.contains('\\')
-        || Path::new(name).components().count() != 1
+fn validate_single_segment(label: &str, value: &str) -> Result<(), RpcError> {
+    if value.is_empty()
+        || value == "."
+        || value == ".."
+        || value.contains('/')
+        || value.contains('\\')
+        || Path::new(value).components().count() != 1
     {
         return Err(err(
             KIND_NAME,
-            format!("workspace name {name:?} is not a single directory name"),
+            format!("{label} {value:?} is not a single directory name"),
             "choose one directory name, for example `torcho workspace create <name> --branch <branch>`".into(),
         ));
     }
-    Ok(root.join(repo_name).join(repo_name).join(name))
+    Ok(())
+}
+
+/// Canonicalizes `path` by resolving its deepest existing ancestor and
+/// re-attaching any not-yet-created trailing segments (rejecting `..`).
+pub fn canonicalize_with_ancestor(path: &Path) -> Result<PathBuf, RpcError> {
+    let mut missing = Vec::new();
+    let mut cursor = path;
+    loop {
+        if cursor.exists() {
+            let mut base = cursor.canonicalize().map_err(|e| {
+                err(
+                    KIND_NAME,
+                    format!("cannot resolve {}: {e}", cursor.display()),
+                    "check that the path and its parent directories are accessible".into(),
+                )
+            })?;
+            for seg in missing.into_iter().rev() {
+                base.push(seg);
+            }
+            return Ok(base);
+        }
+        let Some(name) = cursor.file_name() else {
+            return Err(err(
+                KIND_NAME,
+                format!("path {} has no existing ancestor", path.display()),
+                "use an absolute path under an existing directory".into(),
+            ));
+        };
+        if name == ".." {
+            return Err(err(
+                KIND_NAME,
+                format!("path {} must not contain parent-directory segments", path.display()),
+                "use a direct path inside worktree_root".into(),
+            ));
+        }
+        missing.push(name.to_os_string());
+        cursor = cursor.parent().ok_or_else(|| {
+            err(
+                KIND_NAME,
+                format!("path {} has no existing ancestor", path.display()),
+                "use an absolute path under an existing directory".into(),
+            )
+        })?;
+    }
+}
+
+/// Validates that `requested_root` canonicalizes inside `configured_root` (or equals it).
+pub fn validate_root_containment(configured_root: &Path, requested_root: &Path) -> Result<PathBuf, RpcError> {
+    if !requested_root.is_absolute() {
+        return Err(err(
+            KIND_NAME,
+            format!("workspace root {} must be an absolute path", requested_root.display()),
+            "provide an absolute path inside worktree_root or omit --root".into(),
+        ));
+    }
+    if requested_root.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        return Err(err(
+            KIND_NAME,
+            format!("workspace root {} must not contain '..'", requested_root.display()),
+            "provide a direct path inside worktree_root".into(),
+        ));
+    }
+    let canonical_configured = canonicalize_with_ancestor(configured_root)?;
+    let canonical_requested = canonicalize_with_ancestor(requested_root)?;
+    if !canonical_requested.starts_with(&canonical_configured) {
+        return Err(err(
+            KIND_NAME,
+            format!(
+                "workspace root {} is outside configured worktree_root {}",
+                requested_root.display(),
+                configured_root.display()
+            ),
+            "choose a root inside worktree_root or omit --root".into(),
+        ));
+    }
+    Ok(canonical_requested)
+}
+
+/// The managed path for a workspace name inside a repository's root slot.
+pub fn workspace_path(root: &Path, repo_name: &str, name: &str) -> Result<PathBuf, RpcError> {
+    validate_single_segment("repository slot name", repo_name)?;
+    validate_single_segment("workspace name", name)?;
+    if root.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        return Err(err(
+            KIND_NAME,
+            format!("workspace root {} must not contain '..'", root.display()),
+            "provide a direct path inside worktree_root".into(),
+        ));
+    }
+    let target = root.join(repo_name).join(repo_name).join(name);
+    if !target.starts_with(root) {
+        return Err(err(
+            KIND_NAME,
+            format!("workspace path {} escapes root {}", target.display(), root.display()),
+            "choose a single-segment workspace name".into(),
+        ));
+    }
+    Ok(target)
 }
 
 /// What a creation produced: a fresh record, or the identical record that was
