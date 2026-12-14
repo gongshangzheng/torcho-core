@@ -97,6 +97,28 @@ pub fn observe_finish(
         if record.state != State::Executing {
             return Ok(Finish::Recorded);
         }
+    }
+    if observation.reason.as_deref() == Some("killed") {
+        let exit_desc = match (terminal.exit_code, terminal.signal) {
+            (Some(code), _) => format!("exit code {code}"),
+            (_, Some(sig)) => format!("signal {sig}"),
+            _ => "no exit code and no signal".to_string(),
+        };
+        let observed = Observed {
+            park_kind: Some(ParkKind::NeedsHuman),
+            park_cause: Some(ParkCause::Other),
+            park_detail: format!(
+                "killed: terminal {} was killed before a normal exit with {exit_desc}",
+                terminal.address
+            ),
+            park_release: parking::RELEASE_CONDITION.into(),
+            now_ms,
+            ..Observed::default()
+        };
+        transition::apply(runs, &record.run_id, record.attempt, Event::Park, &observed)?;
+        return Ok(Finish::Parked(ParkCause::Other));
+    }
+    if observation.exit_proven {
         let observed = Observed { exit_observed: true, lease_held_for_run: true, now_ms, ..Observed::default() };
         transition::apply(runs, &record.run_id, record.attempt, Event::Settle, &observed)?;
         return Ok(Finish::Settled);
@@ -202,6 +224,36 @@ mod tests {
         assert!(
             with_lock(|| step_terminate_refused(parked)),
             "no automatic event reaches Terminated from the park, so no second termination path exists"
+        );
+    }
+
+    #[test]
+    fn a_force_killed_terminal_parks_and_never_settles_even_with_passing_acceptance() {
+        let mut address = String::new();
+        let (mut reg, id) = registry_with(&mut address);
+        let mut record = sample_record(State::Executing);
+        record.terminal = Some(address.clone());
+        record.lease_id = Some("0123456789abcdef01234567".into());
+        record.acceptance = vec!["true".into()];
+        let mut runs = Table::default();
+        runs.put(record).expect("record");
+        let mut leases = held_lease(&address, "0123456789abcdef01234567");
+        reg.finish(id, None, Some(15), "killed", 2000);
+        let terminal = reg.terminals[&id].clone();
+        let hook = with_lock(|| observe_finish(&mut runs, &mut leases, &terminal, 3000)).expect("hook runs");
+        assert_eq!(hook, Finish::Parked(ParkCause::Other), "a killed terminal parks instead of settling");
+        let parked = runs.get(&record_run_id(), 1).expect("record");
+        assert_eq!(parked.state, State::NeedsHuman, "a killed terminal never settles");
+        assert_eq!(parked.parked_from, Some(State::Executing));
+        assert_eq!(parked.last_exit.signal, Some(15), "the observed signal is recorded, never synthesized");
+        assert!(!parked.evidence.recorded, "no acceptance pass ever ran");
+        let detail = parked.park_reason.as_ref().expect("named").detail.clone();
+        assert!(detail.contains("killed"), "the park names the kill: {detail}");
+        assert!(detail.contains("exit") && detail.contains("signal"), "the park names the observed fields: {detail}");
+        assert_eq!(
+            transition::legal_next_for(parked),
+            vec![Event::DecideAccept, Event::DecideRetry, Event::DecideAbort],
+            "no automatic event reaches Settled or Verified from the park"
         );
     }
 
