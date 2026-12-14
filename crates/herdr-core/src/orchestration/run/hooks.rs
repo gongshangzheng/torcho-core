@@ -8,7 +8,7 @@ use crate::orchestration::leases::{self, TerminalFacts, TerminalState};
 use crate::orchestration::run::parking;
 use crate::orchestration::run::transition::{self, Observed};
 use crate::orchestration::run::verdict::{self, TerminalObservation};
-use crate::orchestration::run::{Event, Panel, ParkCause, Run, State, Survival, Table};
+use crate::orchestration::run::{Event, Panel, ParkCause, ParkKind, Run, State, Survival, Table};
 use crate::rpc::RpcError;
 use crate::terminals::Terminal;
 
@@ -33,6 +33,7 @@ pub enum Finish {
     AlreadyObserved,
     Recorded,
     Settled,
+    OrphanedConverging { run_id: String, attempt: u32 },
     Parked(ParkCause),
 }
 
@@ -73,6 +74,26 @@ pub fn observe_finish(
         let mut next = record.clone();
         verdict::record_exit_fact(&mut next, &observation, now_ms);
         runs.put(next)?;
+        if record.survival == Survival::EphemeralParent
+            && record.parent_exited_ms.is_some()
+            && !matches!(record.state, State::Settled | State::Verified | State::Reaped)
+        {
+            let exit_desc = match (terminal.exit_code, terminal.signal) {
+                (Some(code), _) => format!("exit code {code}"),
+                (_, Some(sig)) => format!("signal {sig}"),
+                _ => "observed exit".to_string(),
+            };
+            let observed = Observed {
+                park_kind: Some(ParkKind::Blocked),
+                park_cause: Some(ParkCause::OrphanedObserved),
+                park_detail: format!("orphaned_observed: parent exited and child finished with {exit_desc}"),
+                park_release: parking::RELEASE_CONDITION.into(),
+                now_ms,
+                ..Observed::default()
+            };
+            transition::apply(runs, &record.run_id, record.attempt, Event::Park, &observed)?;
+            return Ok(Finish::OrphanedConverging { run_id: record.run_id, attempt: record.attempt });
+        }
         if record.state != State::Executing {
             return Ok(Finish::Recorded);
         }
@@ -207,5 +228,79 @@ mod tests {
         assert!(!flags.die_with_parent, "an independent run outlives its parent");
         assert!(!flags.outside_panel);
         assert_eq!(Panel::default(), Panel::NoPanel, "delegate offers no panelled default");
+    }
+
+    #[test]
+    fn parent_exited_ephemeral_child_proven_exit_parks_orphaned_without_settling() {
+        let mut address = String::new();
+        let (mut reg, id) = registry_with(&mut address);
+        let mut record = sample_record(State::Executing);
+        record.terminal = Some(address.clone());
+        record.survival = Survival::EphemeralParent;
+        record.parent_terminal = Some("t1".into());
+        record.parent_exited_ms = Some(1900);
+        record.lease_id = Some("0123456789abcdef01234567".into());
+        let mut runs = Table::default();
+        runs.put(record.clone()).expect("record");
+        let mut leases = held_lease(&address, "0123456789abcdef01234567");
+        reg.finish(id, None, Some(15), "killed", 2000);
+        let terminal = reg.terminals[&id].clone();
+
+        let hook = with_lock(|| observe_finish(&mut runs, &mut leases, &terminal, 2100)).expect("hook");
+        assert_eq!(hook, Finish::OrphanedConverging { run_id: record.run_id.clone(), attempt: 1 });
+        let parked = runs.get(&record.run_id, 1).expect("parked");
+        assert_eq!(parked.state, State::Blocked, "skips Settled and parks Blocked(OrphanedObserved)");
+        assert_eq!(parked.park_reason.as_ref().expect("reason").cause, ParkCause::OrphanedObserved);
+        assert_eq!(parked.last_exit.signal, Some(15));
+        assert_eq!(
+            leases.leases["0123456789abcdef01234567"].verification,
+            crate::orchestration::types::Verification::Stale
+        );
+    }
+
+    #[test]
+    fn parent_exited_holder_lost_stays_needs_human_with_blocked_lease() {
+        let mut address = String::new();
+        let (mut reg, id) = registry_with(&mut address);
+        let mut record = sample_record(State::Executing);
+        record.terminal = Some(address.clone());
+        record.survival = Survival::EphemeralParent;
+        record.parent_terminal = Some("t1".into());
+        record.parent_exited_ms = Some(1900);
+        record.lease_id = Some("0123456789abcdef01234567".into());
+        let mut runs = Table::default();
+        runs.put(record.clone()).expect("record");
+        let mut leases = held_lease(&address, "0123456789abcdef01234567");
+        reg.finish(id, None, None, "holder_lost", 2000);
+        let terminal = reg.terminals[&id].clone();
+
+        let hook = with_lock(|| observe_finish(&mut runs, &mut leases, &terminal, 2100)).expect("hook");
+        assert_eq!(hook, Finish::Parked(ParkCause::HolderLost));
+        let parked = runs.get(&record.run_id, 1).expect("parked");
+        assert_eq!(parked.state, State::NeedsHuman);
+        assert_eq!(
+            leases.leases["0123456789abcdef01234567"].verification,
+            crate::orchestration::types::Verification::Blocked
+        );
+    }
+
+    #[test]
+    fn independent_child_settles_normally_after_parent_exit() {
+        let mut address = String::new();
+        let (mut reg, id) = registry_with(&mut address);
+        let mut record = sample_record(State::Executing);
+        record.terminal = Some(address.clone());
+        record.survival = Survival::Independent;
+        record.parent_terminal = Some("t1".into());
+        record.parent_exited_ms = Some(1900);
+        let mut runs = Table::default();
+        runs.put(record.clone()).expect("record");
+        let mut leases = held_lease(&address, "0123456789abcdef01234567");
+        reg.finish(id, Some(0), None, "exited", 2000);
+        let terminal = reg.terminals[&id].clone();
+
+        let hook = with_lock(|| observe_finish(&mut runs, &mut leases, &terminal, 2100)).expect("hook");
+        assert_eq!(hook, Finish::Settled);
+        assert_eq!(runs.get(&record.run_id, 1).expect("settled").state, State::Settled);
     }
 }

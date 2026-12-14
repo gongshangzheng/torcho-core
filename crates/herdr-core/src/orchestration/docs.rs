@@ -75,8 +75,43 @@ pub fn entry(st: &CoreState, record: &Run) -> Value {
     })
 }
 
+fn handover_entry(st: &CoreState, record: &Run) -> Value {
+    let ws = record.workspace_id.as_deref().and_then(|id| st.orchestration.workspaces.workspaces.get(id));
+    let lease_status =
+        record.lease_id.as_deref().and_then(|id| st.orchestration.leases.leases.get(id)).map(|l| {
+            match l.verification {
+                Verification::Active => "active",
+                Verification::Stale => "stale",
+                Verification::Blocked => "blocked",
+            }
+        });
+    let reason = record.handover.as_ref().map(|h| h.reason.as_str()).unwrap_or_else(|| {
+        if matches!(record.state, State::Settled | State::Verified) { "parent_exited_unreaped" } else { "orphaned" }
+    });
+    json!({
+        "run_id": record.run_id,
+        "attempt": record.attempt,
+        "state": state_name(record.state),
+        "outcome": record.outcome,
+        "reason": reason,
+        "recorded_ms": record.handover.as_ref().map(|h| h.recorded_ms).unwrap_or(record.updated_ms),
+        "change": record.task.change,
+        "leaf": record.task.leaf,
+        "workspace_id": record.workspace_id,
+        "workspace_path": record.handover.as_ref().and_then(|h| h.workspace_path.clone()).or_else(|| ws.map(|w| w.path.clone())),
+        "branch": record.handover.as_ref().and_then(|h| h.branch.clone()).or_else(|| ws.map(|w| w.branch.clone())),
+        "parent_terminal": record.parent_terminal,
+        "parent_exited_ms": record.parent_exited_ms,
+        "last_exit": record.last_exit,
+        "report_status": record.report.status,
+        "report_location": record.report.location,
+        "lease_status": lease_status,
+    })
+}
+
 /// The board value: every active or parked run, sorted by run id, and the
-/// counters a person reads at a glance. Terminal runs are absent.
+/// counters a person reads at a glance. Terminal runs are absent from `runs`;
+/// pending-handover runs appear in `pending_handover`.
 pub fn board(st: &CoreState) -> Value {
     let mut runs: Vec<&Run> = st.orchestration.runs.runs.values().filter(|r| !r.state.is_terminal()).collect();
     runs.sort_by(|a, b| (a.run_id.as_str(), a.attempt).cmp(&(b.run_id.as_str(), b.attempt)));
@@ -84,11 +119,22 @@ pub fn board(st: &CoreState) -> Value {
     let active = runs.iter().filter(|r| !r.state.is_parked()).count();
     let parked = runs.iter().filter(|r| r.state.is_parked()).count();
     let held = st.orchestration.leases.leases.values().filter(|l| l.verification != Verification::Stale).count();
+    let mut handovers: Vec<&Run> = st
+        .orchestration
+        .runs
+        .runs
+        .values()
+        .filter(|r| crate::orchestration::run::is_pending_handover(r, &st.orchestration.workspaces))
+        .collect();
+    handovers.sort_by(|a, b| (a.run_id.as_str(), a.attempt).cmp(&(b.run_id.as_str(), b.attempt)));
+    let pending_handover: Vec<Value> = handovers.iter().map(|r| handover_entry(st, r)).collect();
     json!({
         "active": active,
         "parked": parked,
         "held_leases": held,
         "runs": entries,
+        "pending_handover_count": pending_handover.len(),
+        "pending_handover": pending_handover,
     })
 }
 
@@ -264,6 +310,77 @@ mod tests {
             let board = &st.docs[BOARD];
             assert!(board.value.get("hijacked").is_none(), "the foreign value is gone: {}", board.value);
             assert_eq!(board.value["parked"], 1, "the layer's own board stands");
+        }
+        drop(core);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn board_exposes_pending_handover_until_superseded_or_removed() {
+        let (core, root) = core_for("handover");
+        let ws_id = "0123456789abcdef01234568".to_string();
+        let mut orphaned = sample_record(RunState::Terminated);
+        orphaned.run_id = "0123456789abcdef01234501".into();
+        orphaned.outcome = Some(crate::orchestration::run::Outcome::Orphaned);
+        orphaned.workspace_id = Some(ws_id.clone());
+        orphaned.parent_terminal = Some("t1".into());
+        orphaned.parent_exited_ms = Some(1500);
+        orphaned.handover = Some(crate::orchestration::run::Handover {
+            reason: "orphaned".into(),
+            recorded_ms: 1600,
+            workspace_path: Some("/var/tmp/ws".into()),
+            branch: Some("torcho/abc".into()),
+            superseded_by_run_id: None,
+        });
+        let mut settled = sample_record(RunState::Settled);
+        settled.run_id = "0123456789abcdef01234502".into();
+        settled.terminal = Some("t8".into());
+        settled.workspace_id = Some(ws_id.clone());
+        settled.parent_terminal = Some("t1".into());
+        settled.parent_exited_ms = Some(1500);
+        settled.handover = Some(crate::orchestration::run::Handover {
+            reason: "parent_exited_unreaped".into(),
+            recorded_ms: 1500,
+            workspace_path: Some("/var/tmp/ws".into()),
+            branch: Some("torcho/abc".into()),
+            superseded_by_run_id: None,
+        });
+        {
+            let mut st = core.lock();
+            st.orchestration.workspaces.workspaces.insert(
+                ws_id.clone(),
+                crate::orchestration::types::WorkspaceRecord {
+                    workspace_id: ws_id.clone(),
+                    generation: 1,
+                    repo_id: "repo1".into(),
+                    path: "/var/tmp/ws".into(),
+                    branch: "torcho/abc".into(),
+                    created_ms: 1000,
+                    common_dir: "/repo/.git".into(),
+                    name: "run-abc".into(),
+                },
+            );
+            st.orchestration.runs.put(orphaned).expect("orphaned");
+            st.orchestration.runs.put(settled).expect("settled");
+            publish(&core, &mut st);
+            let board = &st.docs[BOARD].value;
+            assert_eq!(board["pending_handover_count"], 2);
+            assert_eq!(board["runs"].as_array().map(Vec::len), Some(1), "only non-terminal Settled in runs");
+            assert_eq!(board["pending_handover"].as_array().map(Vec::len), Some(2));
+        }
+        {
+            let mut st = core.lock();
+            let state = &mut *st;
+            crate::orchestration::run::orphan::supersede_pending_handovers(
+                &mut state.orchestration.runs,
+                &state.orchestration.workspaces,
+                &ws_id,
+                "0123456789abcdef01234599",
+                2000,
+            );
+            publish(&core, state);
+            let board = &state.docs[BOARD].value;
+            assert_eq!(board["pending_handover_count"], 0, "superseded runs leave pending_handover");
         }
         drop(core);
         let _ = std::fs::remove_dir_all(root);

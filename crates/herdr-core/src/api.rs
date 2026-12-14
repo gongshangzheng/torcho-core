@@ -379,7 +379,14 @@ async fn server_status(core: Ctx<'_>, _: Empty) -> Result<StatusResult, RpcError
         orch_startup_reconciled: Some(core.startup_reconciled()),
         orch_startup_error: st.orchestration.startup_error().map(str::to_string),
         orch_unreadable_tables: st.orchestration.unreadable_tables(),
-        orch_pending_handover: None,
+        orch_pending_handover: Some(
+            st.orchestration
+                .runs
+                .runs
+                .values()
+                .filter(|r| crate::orchestration::run::is_pending_handover(r, &st.orchestration.workspaces))
+                .count(),
+        ),
     })
 }
 

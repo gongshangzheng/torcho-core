@@ -67,7 +67,7 @@ Unconfigured ~worktree_root~ refuses ~workspace.create~ and ~run.delegate~ with 
 - ~cargo test --locked -p herdr-core --test compat~: 2 passed, 0 failed.
 - ~cargo test --locked -p herdr-core --test m0~: 11 passed, 1 failed (~invalid_utf8_arguments_are_usage_errors_not_panics~ hit known external-volume TCC 15s holder startup timeout; schema match test passed).
 - ~openspec validate torcho-production-readiness-and-orphan-handover --strict~: exit 0.
-* TODO Implement Scheme A persisted parent tracking, runtime orphan convergence, handover views, and --workspace continuation
+* DONE Implement Scheme A persisted parent tracking, runtime orphan convergence, handover views, and --workspace continuation
 :PROPERTIES:
 :ID: 7132a807-1548-43e7-9aad-0529bc230d15
 :DEPENDS_ON: babf5822-ba02-423a-af49-f3291777f9f3
@@ -76,6 +76,11 @@ Unconfigured ~worktree_root~ refuses ~workspace.create~ and ~run.delegate~ with 
 Implement Scheme A runtime orphan convergence and successor handover: add backward-compatible ~parent_terminal~, ~parent_exited_ms~, and ~handover~ fields to ~Run~ (~orchestration/run.rs~) without duplicating live terminal fields; stamp ~parent_exited_ms~ on non-terminal children when a parent terminal finishes (~runtime.rs~, ~notes.rs~), keeping pre-exit ~Settled~ / ~Verified~ children in their chain state with handover metadata; converge proven child exits on parent-exited ~ephemeral_parent~ runs in ~run/hooks.rs~ and new ~run/orphan.rs~ by skipping ~Settled~ and ~verify_loop~, capturing trailing output in memory, parking ~Blocked(OrphanedObserved)~, writing the report file outside ~Core.state~, releasing the write lease via the unified audited path, keeping worktree and branch intact, and closing via ~Event::Abandon~ as ~Terminated(outcome = orphaned)~ (while unproven exits stay fail-closed in ~NeedsHuman~ with ~Blocked~ leases); update ~run/recover.rs~ to consult persisted ~parent_terminal~ / ~parent_exited_ms~ across ~Core::prune~ and wire live ~runtime::line_states~ into ~run.recover~; expose structured ~pending_handover~ in ~run.list~ (~torcho ls~ / ~--handover~) and ~torcho.board~ (~docs.rs~); and add ~--workspace <workspace_id>~ to ~DelegateParams~ / ~torcho delegate~ to validate repo alignment, refuse ~Active~ / ~Blocked~ write leases, clear ~Stale~ leases via the unified audited path, reuse worktree and branch intact, pass monotonically incremented ~HC_ORCH_LEASE_GENERATION~, and mark superseded handover entries.
 ** Acceptance Criteria
 Legacy ~runs.json~ deserializes with new optional fields defaulted; parent exit followed by proven child exit closes the run ~Terminated(orphaned)~ with audited lease release, preserved report, and retained worktree/branch without running ~verify_loop~; unproven ~holder_lost~ child exit parks in ~NeedsHuman~ holding a ~Blocked~ lease; pruned parent terminal still classifies child as ~orphaned~ on ~recover~; unreaped ~Settled~ / ~Verified~ children keep chain state and appear with orphaned runs in ~torcho ls~ and ~torcho.board~ until superseded via ~torcho delegate --workspace~ with incremented generation or removed; ~cargo fmt~, ~cargo clippy~, and lib tests across ~run~, ~hooks~, ~orphan~, ~recover~, ~docs~, and ~cli::orch~ pass.
+** Verification Notes
+- ~wc -c~: all modified/new Rust files < 48,000 bytes (max ~api.rs~ 46,426 B; ~recover.rs~ 44,771 B; ~runtime.rs~ 41,149 B; ~notes.rs~ 25,470 B; ~delegate.rs~ 24,572 B; ~tests_orchestration.rs~ 24,361 B; ~run.rs~ 24,193 B; ~cli/orch.rs~ 20,633 B; ~admission/tests.rs~ 19,423 B; ~docs.rs~ 16,180 B; ~api/orchestration/run.rs~ 15,798 B; ~orphan.rs~ 15,748 B; ~api/types/orchestration.rs~ 14,006 B; ~hooks.rs~ 13,852 B; ~api/orchestration/mod.rs~ 9,544 B).
+- ~cargo fmt --all -- --check~: exit 0.
+- ~cargo clippy --locked --all-targets -- -D warnings~: exit 0.
+- ~cargo test --locked -p herdr-core --lib~: 501 passed, 0 failed, 1 ignored.
 * TODO Regenerate OpenRPC schema, align docs and manuals, and add shared-target packaging and rollback scripts
 :PROPERTIES:
 :ID: a1ea48ae-0788-4a59-83b2-8e88dc8c6585

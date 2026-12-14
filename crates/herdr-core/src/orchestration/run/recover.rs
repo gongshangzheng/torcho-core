@@ -7,7 +7,7 @@ use crate::orchestration::leases::{Store, TerminalFacts, TerminalState};
 use crate::orchestration::run::parking::{RELEASE_CONDITION, park_cause};
 use crate::orchestration::run::transition::Observed;
 use crate::orchestration::run::verdict::TerminalObservation;
-use crate::orchestration::run::{Event, Outcome, ParkCause, ParkKind, Run, State, Table};
+use crate::orchestration::run::{Event, Outcome, ParkCause, ParkKind, Run, State, Survival, Table, make_handover};
 use crate::orchestration::workspace;
 use crate::rpc::RpcError;
 use crate::terminals::Terminal;
@@ -113,6 +113,23 @@ pub fn lease_of<'a>(
     leases.leases.get(id)
 }
 
+fn parent_finished(record: &Run, terminal: &Terminal, facts: &Facts<'_>) -> bool {
+    if record.survival != Survival::EphemeralParent {
+        return false;
+    }
+    if record.parent_exited_ms.is_some() {
+        return true;
+    }
+    let parent_addr = record.parent_terminal.as_deref().or(terminal.parent.as_deref());
+    let Some(parent) = parent_addr else {
+        return false;
+    };
+    match facts.terminals.values().find(|t| t.address == parent) {
+        Some(t) => !t.is_live(),
+        None => !parent.contains('/'),
+    }
+}
+
 /// Classify one record. Order matters: a finished record is intact (nothing to
 /// do), then an exit observed under a finished parent is orphaned, then a record
 /// this core cannot trust is unknown, and only a record whose terminal and
@@ -157,12 +174,13 @@ pub fn classify(record: &Run, facts: &Facts<'_>, leases: &crate::orchestration::
     };
     let observed = TerminalObservation::from_terminal(terminal);
     if observed.exit_proven {
-        let parent_finished = terminal
-            .parent
-            .as_deref()
-            .and_then(|parent| facts.terminals.values().find(|t| t.address == parent))
-            .is_some_and(|parent| !parent.is_live());
-        if parent_finished {
+        if matches!(record.state, State::Settled | State::Verified) {
+            return (
+                Class::Intact,
+                format!("terminal {address} exited with an observed fact; the run keeps its chain state"),
+            );
+        }
+        if parent_finished(record, terminal, facts) {
             return (
                 Class::Orphaned,
                 format!("terminal {address} exited with an observed fact after its parent finished"),
@@ -281,7 +299,26 @@ pub fn plan_reconcile(
         }
         let (class, detail) = classify(&record, facts, leases);
         let (action, changed) = match class {
-            Class::Intact => ("rebind and keep the chain state".to_string(), false),
+            Class::Intact => {
+                let mut stamped = false;
+                if matches!(record.state, State::Settled | State::Verified)
+                    && terminal_for(facts, record.terminal.as_deref())
+                        .is_some_and(|t| parent_finished(&record, t, facts))
+                    && (record.parent_exited_ms.is_none() || record.handover.is_none())
+                {
+                    let mut next = record.clone();
+                    if next.parent_exited_ms.is_none() {
+                        next.parent_exited_ms = Some(facts.now_ms);
+                    }
+                    if next.handover.is_none() {
+                        next.handover =
+                            Some(make_handover(&next, facts.workspaces, "parent_exited_unreaped", facts.now_ms));
+                    }
+                    runs.put(next)?;
+                    stamped = true;
+                }
+                ("rebind and keep the chain state".to_string(), stamped)
+            }
             Class::Deferred => (
                 format!(
                     "left untouched: {} line is not yet known, and the pass re-runs when it settles",
@@ -385,7 +422,7 @@ pub fn finish_orphaned(
         });
         return Ok(());
     }
-    let Some(record) = runs.get(&pending.run_id, pending.attempt).cloned() else {
+    let Some(mut record) = runs.get(&pending.run_id, pending.attempt).cloned() else {
         return Ok(());
     };
     let ws_kept = record
@@ -404,6 +441,13 @@ pub fn finish_orphaned(
         });
         return Ok(());
     }
+    if record.parent_exited_ms.is_none() {
+        record.parent_exited_ms = Some(now_ms);
+    }
+    if record.handover.is_none() {
+        record.handover = Some(make_handover(&record, workspaces, "orphaned", now_ms));
+    }
+    runs.put(record)?;
     let observed = Observed {
         exit_observed: true,
         lease_released_or_absent: true,
@@ -465,6 +509,15 @@ fn close_orphaned(
     if !workspace_kept(facts, record) {
         return Ok(Err("the workspace was not kept, so nothing is handed over".to_string()));
     }
+    if let Some(mut next) = runs.get(&record.run_id, record.attempt).cloned() {
+        if next.parent_exited_ms.is_none() {
+            next.parent_exited_ms = Some(facts.now_ms);
+        }
+        if next.handover.is_none() {
+            next.handover = Some(make_handover(&next, facts.workspaces, "orphaned", facts.now_ms));
+        }
+        runs.put(next)?;
+    }
     let observed = Observed {
         exit_observed: true,
         lease_released_or_absent: true,
@@ -515,7 +568,26 @@ fn reconcile_where(
         }
         let (class, detail) = classify(&record, facts, leases);
         let (action, changed) = match class {
-            Class::Intact => ("rebind and keep the chain state".to_string(), false),
+            Class::Intact => {
+                let mut stamped = false;
+                if matches!(record.state, State::Settled | State::Verified)
+                    && terminal_for(facts, record.terminal.as_deref())
+                        .is_some_and(|t| parent_finished(&record, t, facts))
+                    && (record.parent_exited_ms.is_none() || record.handover.is_none())
+                {
+                    let mut next = record.clone();
+                    if next.parent_exited_ms.is_none() {
+                        next.parent_exited_ms = Some(facts.now_ms);
+                    }
+                    if next.handover.is_none() {
+                        next.handover =
+                            Some(make_handover(&next, facts.workspaces, "parent_exited_unreaped", facts.now_ms));
+                    }
+                    runs.put(next)?;
+                    stamped = true;
+                }
+                ("rebind and keep the chain state".to_string(), stamped)
+            }
             Class::Deferred => (
                 format!(
                     "left untouched: {} line is not yet known, and the pass re-runs when it settles",
@@ -890,6 +962,77 @@ mod tests {
             "the barrier keeps it parked until a person inspects the audit log"
         );
         assert!(!orphan.changed, "a stuck orphan is not rewritten on every pass");
+        std::fs::remove_dir_all(dir).expect("clean up");
+    }
+
+    #[test]
+    fn pruned_parent_still_classifies_orphaned() {
+        let dir = scratch();
+        let worktree = dir.join("worktree");
+        std::fs::create_dir_all(&worktree).expect("worktree");
+        let store = Store::new(&dir);
+        let workspaces = workspaces_at(&worktree);
+
+        let (mut reg, parent, child) = parent_and_child();
+        let parent_address = reg.terminals[&parent].address.clone();
+        let child_address = reg.terminals[&child].address.clone();
+        reg.finish(parent, Some(0), None, "exited", 2000);
+        reg.finish(child, Some(143), None, "killed", 2500);
+        // Simulate Core::prune removing the finished parent terminal from terminals.json.
+        reg.terminals.remove(&parent);
+
+        let mut orphaned = sample_record(State::Executing);
+        orphaned.run_id = "0123456789abcdef01234570".into();
+        orphaned.terminal = Some(child_address);
+        orphaned.parent_terminal = Some(parent_address);
+        let mut runs = Table::default();
+        runs.put(orphaned.clone()).expect("record");
+        let terminals = reg.terminals.clone();
+        let lines = BTreeMap::new();
+        let facts = Facts { terminals: &terminals, workspaces: &workspaces, lines: &lines, now_ms: 4000 };
+        let mut leases = crate::orchestration::leases::Table::default();
+
+        let report = with_lock(|| reconcile(&mut runs, &mut leases, &facts, &store)).expect("reconcile");
+        assert_eq!(count(&report, Class::Orphaned), 1, "pruned local parent still classifies child as orphaned");
+        let closed = runs.get(&orphaned.run_id, 1).expect("closed");
+        assert_eq!(closed.state, State::Terminated);
+        assert_eq!(closed.outcome, Some(Outcome::Orphaned));
+        assert_eq!(closed.handover.as_ref().expect("handover").reason, "orphaned");
+        std::fs::remove_dir_all(dir).expect("clean up");
+    }
+
+    #[test]
+    fn settled_child_after_parent_exit_stays_intact_with_handover() {
+        let dir = scratch();
+        let worktree = dir.join("worktree");
+        std::fs::create_dir_all(&worktree).expect("worktree");
+        let store = Store::new(&dir);
+        let workspaces = workspaces_at(&worktree);
+
+        let (mut reg, parent, child) = parent_and_child();
+        let parent_address = reg.terminals[&parent].address.clone();
+        let child_address = reg.terminals[&child].address.clone();
+        reg.finish(child, Some(0), None, "exited", 2000);
+        reg.finish(parent, Some(0), None, "exited", 2500);
+        reg.terminals.remove(&parent);
+
+        let mut settled = sample_record(State::Settled);
+        settled.run_id = "0123456789abcdef01234571".into();
+        settled.terminal = Some(child_address);
+        settled.parent_terminal = Some(parent_address);
+        let mut runs = Table::default();
+        runs.put(settled.clone()).expect("record");
+        let terminals = reg.terminals.clone();
+        let lines = BTreeMap::new();
+        let facts = Facts { terminals: &terminals, workspaces: &workspaces, lines: &lines, now_ms: 4000 };
+        let mut leases = crate::orchestration::leases::Table::default();
+
+        let report = with_lock(|| reconcile(&mut runs, &mut leases, &facts, &store)).expect("reconcile");
+        assert_eq!(count(&report, Class::Intact), 1, "pre-exit Settled child stays Intact");
+        let after = runs.get(&settled.run_id, 1).expect("record");
+        assert_eq!(after.state, State::Settled, "completed work is not abandoned");
+        assert!(after.parent_exited_ms.is_some());
+        assert_eq!(after.handover.as_ref().expect("handover").reason, "parent_exited_unreaped");
         std::fs::remove_dir_all(dir).expect("clean up");
     }
 }

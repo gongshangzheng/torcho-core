@@ -4,6 +4,16 @@ pub(in crate::api) async fn run_list(core: Ctx<'_>, p: RunListParams) -> Result<
     let st = core.lock();
     let state = p.state.as_deref();
     let run_id = p.run_id.as_deref();
+    let mut pending_runs: Vec<&Run> = st
+        .orchestration
+        .runs
+        .runs
+        .values()
+        .filter(|r| crate::orchestration::run::is_pending_handover(r, &st.orchestration.workspaces))
+        .collect();
+    pending_runs.sort_by(|a, b| (a.run_id.as_str(), a.attempt).cmp(&(b.run_id.as_str(), b.attempt)));
+    let pending_handover: Vec<RunView> = pending_runs.iter().map(|r| run_view_in_state(Some(&st), r)).collect();
+
     let mut runs: Vec<&Run> = st
         .orchestration
         .runs
@@ -11,9 +21,10 @@ pub(in crate::api) async fn run_list(core: Ctx<'_>, p: RunListParams) -> Result<
         .values()
         .filter(|r| state.is_none_or(|s| wire(&r.state) == s))
         .filter(|r| run_id.is_none_or(|id| r.run_id == id))
+        .filter(|r| !p.handover || crate::orchestration::run::is_pending_handover(r, &st.orchestration.workspaces))
         .collect();
     runs.sort_by(|a, b| (a.run_id.as_str(), a.attempt).cmp(&(b.run_id.as_str(), b.attempt)));
-    Ok(RunListResult { runs: runs.iter().map(|r| run_view(r)).collect() })
+    Ok(RunListResult { runs: runs.iter().map(|r| run_view_in_state(Some(&st), r)).collect(), pending_handover })
 }
 
 pub(super) fn get_run(st: &crate::runtime::State, run_id: &str, attempt: u32) -> Result<Run, RpcError> {
@@ -26,7 +37,7 @@ pub(super) fn get_run(st: &crate::runtime::State, run_id: &str, attempt: u32) ->
 
 pub(in crate::api) async fn run_get(core: Ctx<'_>, p: RunGetParams) -> Result<RunView, RpcError> {
     let st = core.lock();
-    Ok(run_view(&get_run(&st, &p.run_id, p.attempt)?))
+    Ok(run_view_in_state(Some(&st), &get_run(&st, &p.run_id, p.attempt)?))
 }
 
 pub(in crate::api) async fn run_wait(core: Ctx<'_>, p: RunWaitParams) -> Result<RunWaitResult, RpcError> {
@@ -274,7 +285,7 @@ pub(in crate::api) async fn run_recover(core: Ctx<'_>, p: RunRecoverParams) -> R
         let (mut report, pending) = {
             let mut st = core.lock();
             let state = &mut *st;
-            let lines: BTreeMap<String, crate::orchestration::run::recover::Line> = BTreeMap::new();
+            let lines = crate::runtime::line_states(state);
             let facts = crate::orchestration::run::recover::Facts {
                 terminals: &state.reg.terminals,
                 workspaces: &state.orchestration.workspaces,
@@ -328,7 +339,7 @@ pub(in crate::api) async fn run_recover(core: Ctx<'_>, p: RunRecoverParams) -> R
         report
     } else {
         let st = core.lock();
-        let lines: BTreeMap<String, crate::orchestration::run::recover::Line> = BTreeMap::new();
+        let lines = crate::runtime::line_states(&st);
         let facts = crate::orchestration::run::recover::Facts {
             terminals: &st.reg.terminals,
             workspaces: &st.orchestration.workspaces,

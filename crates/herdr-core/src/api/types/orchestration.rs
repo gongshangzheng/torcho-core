@@ -213,6 +213,27 @@ pub struct ClearBarrierResult {
 }
 
 #[derive(Serialize, JsonSchema, Clone, Debug)]
+pub struct HandoverView {
+    pub reason: String,
+    pub recorded_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_exit: Option<serde_json::Value>,
+    pub report_status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report_location: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lease_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub superseded_by_run_id: Option<String>,
+}
+
+#[derive(Serialize, JsonSchema, Clone, Debug)]
 pub struct RunView {
     pub run_id: String,
     pub attempt: u32,
@@ -238,6 +259,14 @@ pub struct RunView {
     pub report_status: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub report_location: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_terminal: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_exited_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handover: Option<HandoverView>,
 }
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
@@ -271,6 +300,10 @@ pub struct DelegateParams {
     #[arg(long)]
     #[serde(default)]
     pub accept: Vec<String>,
+    /// Existing workspace id to continue on (successor handover).
+    #[arg(long = "workspace")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_id: Option<String>,
     #[arg(skip)]
     pub coordinator_token: Option<String>,
     #[arg(skip)]
@@ -293,11 +326,17 @@ pub struct RunListParams {
     #[arg(long)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_id: Option<String>,
+    /// Filter to runs awaiting successor handover.
+    #[arg(long)]
+    #[serde(default)]
+    pub handover: bool,
 }
 
 #[derive(Serialize, JsonSchema)]
 pub struct RunListResult {
     pub runs: Vec<RunView>,
+    #[serde(default)]
+    pub pending_handover: Vec<RunView>,
 }
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]

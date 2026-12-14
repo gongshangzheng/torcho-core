@@ -244,7 +244,7 @@ const RELINK_WAIT: Duration = Duration::from_millis(if cfg!(test) { 200 } else {
 /// Each machine line's settled state, keyed by machine id, as the run reconcile
 /// reads it. A line nobody has dialed yet has not settled, which is not the same
 /// as failing, and only a settled failure may park a run.
-fn line_states(st: &State) -> std::collections::BTreeMap<String, crate::orchestration::run::recover::Line> {
+pub(crate) fn line_states(st: &State) -> std::collections::BTreeMap<String, crate::orchestration::run::recover::Line> {
     use crate::orchestration::run::recover::Line;
     use crate::remote::LineState;
     st.machines
@@ -501,6 +501,11 @@ impl Core {
                     }
                 }
             }
+            Ok(crate::orchestration::run::hooks::Finish::OrphanedConverging { run_id, attempt }) => {
+                let captured = crate::orchestration::report::trailing_in_state(self, st, &terminal);
+                let _ =
+                    self.jobs.send(crate::notes::Job::ConvergeOrphan { run_id, attempt, trailing: captured.trailing });
+            }
             Ok(crate::orchestration::run::hooks::Finish::Parked(_)) => {}
             Err(e) => {
                 let _ = writeln!(io::stderr(), "core: cannot record a run finish: {}", e.message);
@@ -679,6 +684,15 @@ impl Core {
             t.news += 1;
             t.told_parent = false;
         } else {
+            let parent_addr = crate::terminals::address(id);
+            if crate::orchestration::run::orphan::mark_parent_exited(
+                &mut st.orchestration.runs,
+                &st.orchestration.workspaces,
+                &parent_addr,
+                now_ms(),
+            ) {
+                crate::orchestration::docs::publish(self, st);
+            }
             self.news(st, id);
             let _ = self.jobs.send(crate::notes::Job::Orphaned(id));
             crate::remote::orphaned_afar(self, st, id); // before `--rm` forgets where it reached

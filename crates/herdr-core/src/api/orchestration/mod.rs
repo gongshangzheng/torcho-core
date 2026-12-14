@@ -58,7 +58,53 @@ fn workspace_view(record: &crate::orchestration::types::WorkspaceRecord) -> Work
     }
 }
 
-fn run_view(record: &Run) -> RunView {
+fn handover_view(st: Option<&crate::runtime::State>, record: &Run) -> Option<HandoverView> {
+    let ws =
+        st.and_then(|s| record.workspace_id.as_deref().and_then(|id| s.orchestration.workspaces.workspaces.get(id)));
+    let lease_status = st.and_then(|s| {
+        record.lease_id.as_deref().and_then(|id| s.orchestration.leases.leases.get(id)).map(|l| wire(&l.verification))
+    });
+    let pending =
+        st.is_some_and(|s| crate::orchestration::run::is_pending_handover(record, &s.orchestration.workspaces));
+    let h = match &record.handover {
+        Some(h) => h.clone(),
+        None if pending => crate::orchestration::run::Handover {
+            reason: if matches!(record.state, RunState::Settled | RunState::Verified) {
+                "parent_exited_unreaped".into()
+            } else {
+                "orphaned".into()
+            },
+            recorded_ms: record.updated_ms,
+            workspace_path: ws.map(|w| w.path.clone()),
+            branch: ws.map(|w| w.branch.clone()),
+            superseded_by_run_id: None,
+        },
+        None => return None,
+    };
+    let last_exit = if record.last_exit.observed_ms.is_some()
+        || record.last_exit.code.is_some()
+        || record.last_exit.signal.is_some()
+        || record.last_exit.reason.is_some()
+    {
+        serde_json::to_value(&record.last_exit).ok()
+    } else {
+        None
+    };
+    Some(HandoverView {
+        reason: h.reason,
+        recorded_ms: h.recorded_ms,
+        workspace_id: record.workspace_id.clone(),
+        workspace_path: h.workspace_path.or_else(|| ws.map(|w| w.path.clone())),
+        branch: h.branch.or_else(|| ws.map(|w| w.branch.clone())),
+        last_exit,
+        report_status: wire(&record.report.status),
+        report_location: record.report.location.clone(),
+        lease_status,
+        superseded_by_run_id: h.superseded_by_run_id,
+    })
+}
+
+fn run_view_in_state(st: Option<&crate::runtime::State>, record: &Run) -> RunView {
     RunView {
         run_id: record.run_id.clone(),
         attempt: record.attempt,
@@ -77,7 +123,15 @@ fn run_view(record: &Run) -> RunView {
         park_reason: record.park_reason.as_ref().and_then(|p| serde_json::to_value(p).ok()),
         report_status: wire(&record.report.status),
         report_location: record.report.location.clone(),
+        outcome: record.outcome.as_ref().map(wire),
+        parent_terminal: record.parent_terminal.clone(),
+        parent_exited_ms: record.parent_exited_ms,
+        handover: handover_view(st, record),
     }
+}
+
+fn run_view(record: &Run) -> RunView {
+    run_view_in_state(None, record)
 }
 
 fn gate(core: &Core, token: Option<&str>, operation: Operation) -> Result<Role, RpcError> {
@@ -131,6 +185,7 @@ pub(in crate::api) use workspace::*;
 pub(super) enum ReservationKind {
     Creating,
     Removing,
+    Reserving,
 }
 
 pub(super) struct WorkspaceReservation {
@@ -157,6 +212,9 @@ impl WorkspaceReservation {
             }
             ReservationKind::Removing => {
                 st.orchestration.workspaces.removing_workspaces.remove(&self.key);
+            }
+            ReservationKind::Reserving => {
+                st.orchestration.workspaces.reserving_workspaces.remove(&self.key);
             }
         }
     }

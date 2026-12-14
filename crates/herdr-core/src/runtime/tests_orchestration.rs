@@ -508,3 +508,65 @@ async fn worktree_root_unconfigured_refuses_orchestration_only() {
     drop(core);
     remove_root(&root);
 }
+
+#[tokio::test]
+async fn run_list_exposes_pending_handover_and_filters_with_handover_flag() {
+    let (core, root) = test_core();
+    let ws_id = "0123456789abcdef01234568".to_string();
+    let ws_dir = root.join("ws");
+    std::fs::create_dir_all(&ws_dir).expect("ws dir");
+    {
+        let mut st = core.lock();
+        st.orchestration.workspaces.workspaces.insert(
+            ws_id.clone(),
+            crate::orchestration::types::WorkspaceRecord {
+                workspace_id: ws_id.clone(),
+                generation: 1,
+                repo_id: "repo1".into(),
+                path: ws_dir.to_string_lossy().into_owned(),
+                branch: "torcho/handover".into(),
+                created_ms: 1000,
+                common_dir: "/repo/.git".into(),
+                name: "run-handover".into(),
+            },
+        );
+        let mut orphaned = crate::orchestration::run::sample_record(crate::orchestration::run::State::Terminated);
+        orphaned.run_id = "0123456789abcdef01234510".into();
+        orphaned.outcome = Some(crate::orchestration::run::Outcome::Orphaned);
+        orphaned.workspace_id = Some(ws_id.clone());
+        orphaned.parent_terminal = Some("t1".into());
+        orphaned.parent_exited_ms = Some(1500);
+        orphaned.handover = Some(crate::orchestration::run::Handover {
+            reason: "orphaned".into(),
+            recorded_ms: 1600,
+            workspace_path: Some(ws_dir.to_string_lossy().into_owned()),
+            branch: Some("torcho/handover".into()),
+            superseded_by_run_id: None,
+        });
+        let mut normal = crate::orchestration::run::sample_record(crate::orchestration::run::State::Executing);
+        normal.run_id = "0123456789abcdef01234511".into();
+        normal.terminal = Some("t9".into());
+        normal.workspace_id = None;
+        st.orchestration.runs.put(orphaned).expect("orphaned");
+        st.orchestration.runs.put(normal).expect("normal");
+    }
+
+    let call = crate::api::Call { core: &core, conn: None, peer: None, plain: None, can_wait: true };
+    let all = crate::api::dispatch(&call, "run.list", serde_json::json!({})).await.expect("run.list");
+    assert_eq!(all["runs"].as_array().map(Vec::len), Some(2));
+    assert_eq!(all["pending_handover"].as_array().map(Vec::len), Some(1));
+    assert_eq!(all["pending_handover"][0]["run_id"], "0123456789abcdef01234510");
+    assert_eq!(all["pending_handover"][0]["handover"]["reason"], "orphaned");
+    assert_eq!(all["pending_handover"][0]["handover"]["branch"], "torcho/handover");
+
+    let only_handover =
+        crate::api::dispatch(&call, "run.list", serde_json::json!({"handover": true})).await.expect("handover list");
+    assert_eq!(only_handover["runs"].as_array().map(Vec::len), Some(1));
+    assert_eq!(only_handover["runs"][0]["run_id"], "0123456789abcdef01234510");
+
+    let status = crate::api::dispatch(&call, "server.status", serde_json::json!({})).await.expect("status");
+    assert_eq!(status["orch_pending_handover"], 1);
+
+    drop(core);
+    remove_root(&root);
+}

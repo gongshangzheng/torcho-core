@@ -18,6 +18,8 @@ pub enum Job {
     NotesAfar(String),
     /// Persist a settled run's captured report body outside `Core.state`.
     PersistReport { run_id: String, attempt: u32, body: String },
+    /// Converge an orphaned child run after proven exit outside `Core.state`.
+    ConvergeOrphan { run_id: String, attempt: u32, trailing: Option<String> },
 }
 
 fn parent_id(t: &Terminal) -> Option<u32> {
@@ -267,8 +269,19 @@ impl Core {
                 }
                 Job::Orphaned(parent) => {
                     let address = crate::terminals::address(parent);
-                    let kids: Vec<u32> = {
+                    let (kids, marked) = {
                         let mut st = self.lock();
+                        let state = &mut *st;
+                        let marked = crate::orchestration::run::orphan::mark_parent_exited(
+                            &mut state.orchestration.runs,
+                            &state.orchestration.workspaces,
+                            &address,
+                            now_ms(),
+                        );
+                        if marked {
+                            crate::orchestration::docs::publish(&self, state);
+                            self.save(state);
+                        }
                         let kids: Vec<u32> = st
                             .reg
                             .terminals
@@ -279,14 +292,25 @@ impl Core {
                             .map(Terminal::id)
                             .collect();
                         st.killing.extend(&kids);
-                        kids
+                        (kids, marked)
                     };
                     let core = self.clone();
-                    tokio::spawn(async move { core.kill(&kids).await });
+                    tokio::spawn(async move {
+                        if marked || !kids.is_empty() {
+                            let _ = core.flush_saved().await;
+                        }
+                        core.kill(&kids).await;
+                    });
                 }
                 Job::PersistReport { run_id, attempt, body } => {
                     let core = self.clone();
                     tokio::spawn(async move { Self::persist_report(core, run_id, attempt, body).await });
+                }
+                Job::ConvergeOrphan { run_id, attempt, trailing } => {
+                    let core = self.clone();
+                    tokio::spawn(async move {
+                        crate::orchestration::run::orphan::converge(core, run_id, attempt, trailing).await;
+                    });
                 }
             }
         }

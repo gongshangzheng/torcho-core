@@ -503,4 +503,30 @@ mod tests {
             assert!(names.iter().any(|n| n == expected), "hc keeps {expected}: {names:?}");
         }
     }
+
+    #[test]
+    fn delegate_workspace_and_ls_handover_flags_parse() {
+        let parsed = Cli::try_parse_from([
+            "torcho",
+            "delegate",
+            "/repo",
+            "chg",
+            "leaf-1",
+            "--workspace",
+            "ws123",
+            "--",
+            "echo",
+            "hi",
+        ])
+        .expect("delegate --workspace parses");
+        match parsed.cmd {
+            Cmd::Delegate(p) => assert_eq!(p.workspace_id.as_deref(), Some("ws123")),
+            _ => panic!("expected delegate"),
+        }
+        let ls = Cli::try_parse_from(["torcho", "ls", "--handover"]).expect("ls --handover parses");
+        match ls.cmd {
+            Cmd::Ls(p) => assert!(p.handover),
+            _ => panic!("expected ls"),
+        }
+    }
 }

@@ -4,6 +4,7 @@
 
 pub mod gate;
 pub mod hooks;
+pub mod orphan;
 pub mod parking;
 pub mod policy;
 pub mod provision;
@@ -275,6 +276,19 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Handover {
+    /// "orphaned" or "parent_exited_unreaped".
+    pub reason: String,
+    pub recorded_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub superseded_by_run_id: Option<String>,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Run {
     pub run_id: String,
@@ -299,6 +313,12 @@ pub struct Run {
     pub workspace_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lease_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_terminal: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_exited_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handover: Option<Handover>,
     pub evidence: Evidence,
     pub report: Report,
     pub last_exit: LastExit,
@@ -308,6 +328,33 @@ pub struct Run {
     pub updated_ms: u64,
     #[serde(default)]
     pub history: Vec<Edge>,
+}
+
+pub fn make_handover(
+    record: &Run,
+    workspaces: &crate::orchestration::workspace::Table,
+    reason: &str,
+    now_ms: u64,
+) -> Handover {
+    let ws = record.workspace_id.as_deref().and_then(|id| workspaces.workspaces.get(id));
+    Handover {
+        reason: reason.to_string(),
+        recorded_ms: now_ms,
+        workspace_path: ws.map(|w| w.path.clone()),
+        branch: ws.map(|w| w.branch.clone()),
+        superseded_by_run_id: None,
+    }
+}
+
+pub fn is_pending_handover(record: &Run, workspaces: &crate::orchestration::workspace::Table) -> bool {
+    if record.handover.as_ref().is_some_and(|h| h.superseded_by_run_id.is_some()) {
+        return false;
+    }
+    if !record.workspace_id.as_deref().is_some_and(|id| workspaces.workspaces.contains_key(id)) {
+        return false;
+    }
+    (record.state == State::Terminated && record.outcome == Some(Outcome::Orphaned))
+        || (matches!(record.state, State::Settled | State::Verified) && record.parent_exited_ms.is_some())
 }
 
 impl Run {
@@ -452,6 +499,9 @@ pub(crate) fn sample_record(state: State) -> Run {
         terminal: Some("t7".into()),
         workspace_id: Some("0123456789abcdef01234568".into()),
         lease_id: Some("0123456789abcdef01234569".into()),
+        parent_terminal: None,
+        parent_exited_ms: None,
+        handover: None,
         evidence: Evidence::default(),
         report: Report::default(),
         last_exit: LastExit::default(),
@@ -582,5 +632,45 @@ mod tests {
         rival.machine = None;
         table.runs.get_mut(&("0123456789abcdef01234567".into(), 1)).expect("holder").state = State::Terminated;
         table.put(rival).expect("a terminated run binds nothing");
+    }
+
+    #[test]
+    fn legacy_runs_json_deserializes_with_optional_handover_fields_defaulted() {
+        let dir = scratch_dir();
+        let path = dir.join(FILE);
+        let mut record = sample_record(State::Executing);
+        let mut obj = serde_json::to_value(&record).expect("serialize");
+        let map = obj.as_object_mut().expect("object");
+        map.remove("parent_terminal");
+        map.remove("parent_exited_ms");
+        map.remove("handover");
+        let legacy_file = serde_json::json!({ "runs": [obj] });
+        std::fs::write(&path, serde_json::to_vec(&legacy_file).expect("bytes")).expect("write");
+
+        let loaded = Table::load(&path);
+        assert!(loaded.unreadable.is_none());
+        let got = loaded.get(&record.run_id, 1).expect("legacy run");
+        assert!(got.parent_terminal.is_none());
+        assert!(got.parent_exited_ms.is_none());
+        assert!(got.handover.is_none());
+
+        record.parent_terminal = Some("t1".into());
+        record.parent_exited_ms = Some(2500);
+        record.handover = Some(Handover {
+            reason: "orphaned".into(),
+            recorded_ms: 2600,
+            workspace_path: Some("/var/tmp/ws".into()),
+            branch: Some("torcho/abc".into()),
+            superseded_by_run_id: None,
+        });
+        let mut table = Table::default();
+        table.put(record.clone()).expect("put");
+        std::fs::write(&path, serde_json::to_vec(&table.snapshot()).expect("snapshot")).expect("write");
+        let reloaded = Table::load(&path);
+        let roundtrip = reloaded.get(&record.run_id, 1).expect("roundtrip");
+        assert_eq!(roundtrip.parent_terminal.as_deref(), Some("t1"));
+        assert_eq!(roundtrip.parent_exited_ms, Some(2500));
+        assert_eq!(roundtrip.handover, record.handover);
+        std::fs::remove_dir_all(dir).expect("clean up");
     }
 }

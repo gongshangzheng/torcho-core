@@ -169,7 +169,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
     let attempt = 1;
     let suggestion = leaf.task_role.as_deref().and_then(|r| crate::orchestration::roles::Role::parse(r).ok());
 
-    {
+    let (reused_workspace, stale_leases, mut reserve_guard) = {
         let mut st = core.lock();
         if !core.startup_reconciled() {
             let detail = st.orchestration.startup_error().map(|e| format!(": {e}")).unwrap_or_default();
@@ -239,6 +239,66 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             ));
         }
 
+        let (reused_ws, stale_leases, guard) = if let Some(ws_id) = p.workspace_id.as_deref() {
+            let ws = st
+                .orchestration
+                .workspaces
+                .workspaces
+                .get(ws_id)
+                .cloned()
+                .ok_or_else(|| not_found("workspace", ws_id))?;
+            if !Path::new(&ws.path).is_dir() {
+                return Err(RpcError::new(
+                    crate::orchestration::workspace::KIND_NOT_FOUND,
+                    format!("workspace {ws_id} path {} does not exist on disk", ws.path),
+                    "inspect `torcho workspace ls`",
+                ));
+            }
+            let common_str = common.to_string_lossy();
+            if ws.common_dir != common_str.as_ref() {
+                return Err(RpcError::new(
+                    crate::orchestration::workspace::KIND_MISMATCH,
+                    format!("workspace {ws_id} belongs to repository {}, not {}", ws.common_dir, common.display()),
+                    "pass a workspace belonging to the target repository checkout",
+                ));
+            }
+            if st.orchestration.workspaces.reserving_workspaces.contains(ws_id)
+                || st.orchestration.workspaces.removing_workspaces.contains(ws_id)
+            {
+                return Err(RpcError::new(
+                    "workspace_busy",
+                    format!("workspace {ws_id} is currently reserved by another operation"),
+                    "retry after the concurrent workspace operation completes",
+                ));
+            }
+            if let Some(held) = st.orchestration.leases.leases.values().find(|l| {
+                l.workspace_id == ws_id
+                    && l.mode == LeaseMode::Write
+                    && matches!(l.verification, Verification::Active | Verification::Blocked)
+            }) {
+                return Err(RpcError::new(
+                    "workspace_busy",
+                    format!("workspace {ws_id} holds a {} write lease {}", wire(&held.verification), held.lease_id),
+                    "wait for the active lease to end or inspect blocked leases with `torcho doctor`",
+                ));
+            }
+            let stale: Vec<(String, Option<TerminalFacts>)> = st
+                .orchestration
+                .leases
+                .leases
+                .values()
+                .filter(|l| {
+                    l.workspace_id == ws_id && l.mode == LeaseMode::Write && l.verification == Verification::Stale
+                })
+                .map(|l| (l.lease_id.clone(), terminal_facts(&st, &l.terminal)))
+                .collect();
+            st.orchestration.workspaces.reserving_workspaces.insert(ws_id.to_string());
+            let guard = WorkspaceReservation::new(core.core.clone(), ReservationKind::Reserving, ws_id.to_string());
+            (Some(ws), stale, Some(guard))
+        } else {
+            (None, Vec::new(), None)
+        };
+
         let mut record = Run {
             run_id: run_id.clone(),
             attempt,
@@ -255,6 +315,9 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             terminal: None,
             workspace_id: None,
             lease_id: None,
+            parent_terminal: p.caller.clone(),
+            parent_exited_ms: None,
+            handover: None,
             evidence: Default::default(),
             report: Default::default(),
             last_exit: Default::default(),
@@ -268,60 +331,94 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         st.orchestration.runs.put(record)?;
         st.orchestration.save_dirty();
         crate::orchestration::docs::publish(core, &mut st);
-    }
+        (reused_ws, stale_leases, guard)
+    };
 
     // Durable barrier: Admitted must be flushed to runs.json before any worktree or terminal is created.
     core.flush_saved().await?;
 
     let short = &run_id[..12];
-    let ws_name = format!("run-{short}");
-    let ws_branch = format!("torcho/{short}");
-    let workspace_result: Result<crate::orchestration::types::WorkspaceRecord, RpcError> = async {
-        use crate::orchestration::workspace::{
-            CreatePlan, commit_create, create_worktree_git, prepare_create, rollback_worktree_git,
-        };
-        let (repo, target_path, target_text, guard) = {
-            let mut st = core.lock();
-            let repo = st.orchestration.workspaces.register_repository_with_common_dir(&common, now_ms())?;
-            match prepare_create(&st.orchestration.workspaces, &root, &repo, &ws_name, &ws_branch, "HEAD")? {
-                CreatePlan::Reused(record) => return Ok(record),
-                CreatePlan::Create { target, target_text } => {
-                    st.orchestration.workspaces.creating_workspaces.insert(target_text.clone());
-                    let guard =
-                        WorkspaceReservation::new(core.core.clone(), ReservationKind::Creating, target_text.clone());
-                    (repo, target, target_text, guard)
-                }
-            }
-        };
-        let created_common = create_worktree_git(&checkout, &target_path, &ws_branch, "HEAD").await?;
-        let committed = {
-            let mut st = core.lock();
-            let res = commit_create(
-                &mut st.orchestration.workspaces,
-                &repo,
-                target_text,
-                &ws_name,
-                &ws_branch,
-                &created_common,
-                now_ms(),
-            );
-            guard.release(&mut st);
-            res
-        };
-        match committed {
-            Ok(outcome) => Ok(outcome.record),
-            Err(e) => {
-                rollback_worktree_git(&checkout, &target_path).await;
-                Err(e)
+    let workspace = if let Some(existing) = reused_workspace {
+        for (stale_id, tf) in stale_leases {
+            let req = crate::orchestration::leases::AuditedReleaseParams {
+                lease_id: stale_id.clone(),
+                action: "release",
+                discretionary: false,
+                reason: None,
+                now_ms: now_ms(),
+                owner_auth: None,
+                run_decide: true,
+            };
+            let released =
+                crate::orchestration::leases::release_audited_async(core, req, tf).await.and_then(|outcome| {
+                    match outcome {
+                        crate::orchestration::leases::ReleaseOutcome::Released => Ok(()),
+                        crate::orchestration::leases::ReleaseOutcome::Kept(reason) => Err(RpcError::new(
+                            "write_lease_not_verified_released",
+                            format!("stale lease {stale_id} was not released: {reason}"),
+                            "inspect `torcho lease list`",
+                        )),
+                    }
+                });
+            if let Err(err) = released {
+                park_step(core, &run_id, attempt, "stale lease release", &err).await;
+                return Err(err);
             }
         }
-    }
-    .await;
-    let workspace = match workspace_result {
-        Ok(record) => record,
-        Err(err) => {
-            park_step(core, &run_id, attempt, "workspace creation", &err).await;
-            return Err(err);
+        existing
+    } else {
+        let ws_name = format!("run-{short}");
+        let ws_branch = format!("torcho/{short}");
+        let workspace_result: Result<crate::orchestration::types::WorkspaceRecord, RpcError> = async {
+            use crate::orchestration::workspace::{
+                CreatePlan, commit_create, create_worktree_git, prepare_create, rollback_worktree_git,
+            };
+            let (repo, target_path, target_text, guard) = {
+                let mut st = core.lock();
+                let repo = st.orchestration.workspaces.register_repository_with_common_dir(&common, now_ms())?;
+                match prepare_create(&st.orchestration.workspaces, &root, &repo, &ws_name, &ws_branch, "HEAD")? {
+                    CreatePlan::Reused(record) => return Ok(record),
+                    CreatePlan::Create { target, target_text } => {
+                        st.orchestration.workspaces.creating_workspaces.insert(target_text.clone());
+                        let guard = WorkspaceReservation::new(
+                            core.core.clone(),
+                            ReservationKind::Creating,
+                            target_text.clone(),
+                        );
+                        (repo, target, target_text, guard)
+                    }
+                }
+            };
+            let created_common = create_worktree_git(&checkout, &target_path, &ws_branch, "HEAD").await?;
+            let committed = {
+                let mut st = core.lock();
+                let res = commit_create(
+                    &mut st.orchestration.workspaces,
+                    &repo,
+                    target_text,
+                    &ws_name,
+                    &ws_branch,
+                    &created_common,
+                    now_ms(),
+                );
+                guard.release(&mut st);
+                res
+            };
+            match committed {
+                Ok(outcome) => Ok(outcome.record),
+                Err(e) => {
+                    rollback_worktree_git(&checkout, &target_path).await;
+                    Err(e)
+                }
+            }
+        }
+        .await;
+        match workspace_result {
+            Ok(record) => record,
+            Err(err) => {
+                park_step(core, &run_id, attempt, "workspace creation", &err).await;
+                return Err(err);
+            }
         }
     };
     {
@@ -333,11 +430,16 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
     // Step: capability mint, before the terminal starts (token-order seam).
     let (token, digest) = crate::orchestration::leases::mint_capability();
     let token_hex: String = token.iter().map(|b| format!("{b:02x}")).collect();
-    let flags = crate::orchestration::run::hooks::spawn_flags(&get_run(&core.lock(), &run_id, attempt)?);
-    // Step: terminal start, token in the spawn environment.
+    let (flags, next_generation) = {
+        let st = core.lock();
+        let flags = crate::orchestration::run::hooks::spawn_flags(&get_run(&st, &run_id, attempt)?);
+        let generation = st.orchestration.leases.peek_next_generation(&workspace.workspace_id);
+        (flags, generation)
+    };
+    // Step: terminal start, token and monotonic generation in the spawn environment.
     let mut env: BTreeMap<String, String> = BTreeMap::new();
     env.insert("HC_ORCH_LEASE_TOKEN".into(), token_hex);
-    env.insert("HC_ORCH_LEASE_GENERATION".into(), "1".into());
+    env.insert("HC_ORCH_LEASE_GENERATION".into(), next_generation.to_string());
     let run_params = RunParams {
         argv: p.program.clone(),
         line: None,
@@ -411,11 +513,25 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         let mut current = get_run(&st, &run_id, attempt)?;
         current.lease_id = Some(lease.lease_id.clone());
         st.orchestration.runs.put(current)?;
+        let now = now_ms();
+        if p.workspace_id.is_some() {
+            let state = &mut *st;
+            crate::orchestration::run::orphan::supersede_pending_handovers(
+                &mut state.orchestration.runs,
+                &state.orchestration.workspaces,
+                &workspace.workspace_id,
+                &run_id,
+                now,
+            );
+        }
+        if let Some(guard) = reserve_guard.take() {
+            guard.release(&mut st);
+        }
         let observed = Observed {
             workspace_created: true,
             terminal_live_with_pid: true,
             lease_held_for_run: true,
-            now_ms: now_ms(),
+            now_ms: now,
             ..Observed::default()
         };
         crate::orchestration::run::transition::apply(
@@ -467,8 +583,9 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         }
     };
     save(core).await?;
+    let view = run_view_in_state(Some(&core.lock()), &executed);
     Ok(DelegateResult {
-        run: run_view(&executed),
+        run: view,
         terminal: address,
         workspace_id: workspace.workspace_id.clone(),
         lease_id: lease.lease_id.clone(),
