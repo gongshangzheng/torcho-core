@@ -1,0 +1,226 @@
+---
+name: torcho
+description: "Use torcho to delegate a task leaf into its own worktree, supervise admitted runs, leases, workspaces, acceptance commands, human decisions, handover, recovery, and reaping; run `torcho --skill` for this full manual."
+---
+
+# torcho: delegated runs that stay accountable
+
+The torcho command delegates one OpenSpec task leaf to an agent or program in its own
+worktree, keeps the run record and its write lease, verifies the declared
+acceptance commands when the run settles, and reclaims the workspace only when
+every gate fact holds. One command is one API call. For terminal operations,
+run `hc --skill`.
+
+Exact flags: `torcho <command> --help`. This manual prints with
+`torcho --skill` and is installed by `torcho skill install`.
+
+## Ideas
+
+- **Run.** A delegated task attempt bound to a change leaf, a role, a
+  workspace, a lease, and a terminal. `torcho delegate` is the only way to
+  create a run; `torcho lease` has no `acquire` subcommand.
+- **Workspace.** A branch worktree outside the main checkout, created from a
+  registered repository. Workspaces are reused only by successor handover,
+  never shared by two active writers.
+- **Lease.** A write or read claim on a workspace. A write lease is held by
+  one run and requires its capability token for heartbeat and owner release.
+- **Acceptance.** Shell commands declared at admission that decide whether the
+  work passes. An empty or omitted list never counts as a pass.
+- **Observed facts.** Every action reports what was observed, never what was
+  assumed. Unproven exits stay fail-closed in `NeedsHuman`.
+
+## Command surface
+
+```sh
+torcho delegate <checkout> <change> <leaf_id> --accept 'cargo test' -- sh -c 'claude -p ...'
+torcho graph <change> <checkout>
+torcho ls
+torcho get <run_id>
+torcho wait <run_id> --timeout 30
+torcho decide <run_id> retry --reason 'flaky acceptance command'
+torcho reap <run_id>
+torcho close <run_id>
+torcho resume <run_id>
+torcho report <run_id> preserved --location <path>
+torcho recover --apply
+torcho doctor
+torcho id
+```
+
+`--json` is accepted on every command, and piped output selects JSON.
+Failures print the typed `{error: {kind, message, hint}}` shape; the hint names
+the next command.
+
+## Workspaces
+
+Set `worktree_root` in `~/.config/herdr-core/config.toml` or export
+`HC_ORCH_WORKTREE_ROOT` (the environment variable wins). When neither is set,
+`torcho workspace create` and `torcho delegate` refuse fail-closed with
+`worktree_root_unconfigured`; plain terminal commands stay unaffected.
+
+```sh
+torcho workspace create <checkout> <name> <branch> <base>
+torcho workspace ls
+torcho workspace preflight <workspace_id> <target>
+torcho workspace merge <workspace_id> <main_checkout>
+torcho workspace remove <workspace_id> <target>
+```
+
+Create registers the repository, validates that the worktree path stays under
+the configured root and outside the main checkout, and reuses an existing
+workspace only on its recorded identity. Preflight evaluates every removal fact
+without mutating anything. Merge and remove run only after their gates hold;
+a refusal names the failing fact and the command that resolves it.
+
+## Admission and graph
+
+`torcho graph <change> <checkout>` reads the change graph through the
+`openspec` CLI and reports readiness, conflicts, resource claims, and live
+runs. OpenSpec owns the task graph, task states, and evidence; torcho never
+reads Org files directly and never writes task state.
+
+Admission planning runs on demand for `torcho delegate` and `torcho graph`.
+If startup audit scanning (`lease-audit.jsonl`), table loading
+(`workspaces.json`, `leases.json`, `runs.json`), or reconciliation failed, both
+commands refuse with `startup_reconcile_pending` until `torcho doctor` resolves
+the cause or clears the recovery barrier with a recorded reason.
+
+`torcho delegate` checks the change graph, atomically admits and flushes the
+`Admitted` record before creating or reusing the workspace, starts the terminal
+with `HC_ORCH_LEASE_TOKEN` and a monotonically incremented
+`HC_ORCH_LEASE_GENERATION`, and records the run. If any step fails, the run
+parks naming that step; nothing proceeds on a guess. The delegate role is
+immutable admitted-run data. `--accept` stores the acceptance commands at
+admission and they never change afterwards; repeat `--accept` once per command.
+
+```sh
+torcho delegate <checkout> <change> <leaf_id> --role worker --accept 'cargo test' -- sh -c 'run-agent'
+torcho delegate <checkout> <change> <leaf_id> --workspace <workspace_id> --accept 'cargo test' -- sh -c 'run-agent'
+```
+
+A run's panel is `none` unless `--panel observe` or `--panel lead` is given; a
+headless run is the normal case. A worker's survival is `ephemeral_parent`, so
+it ends with its parent. `--survival independent` and `--reclaim-policy never`
+are explicit choices when a run must outlive or skip reaping.
+
+## Leases and capabilities
+
+Requests authenticate with capabilities. Export `HC_ORCH_COORDINATOR_TOKEN` as
+64 hexadecimal characters before starting core and in the coordinating shell
+for coordinator operations. Caller terminal addresses provide attribution only.
+
+A run's `HC_ORCH_LEASE_TOKEN` and `HC_ORCH_LEASE_GENERATION` authorize its own
+lease release and report. Reports remain available after exit, in `Settled`,
+`Verified`, and parked states while the bound lease exists. Reaped and
+`Terminated` records refuse reports. Deleting the lease revokes its capability;
+a coordinator can then record a legal disposition before `Reaped`. A run token
+grants only its own operations even for a coordinator-role run.
+
+```sh
+torcho lease list
+torcho lease list --workspace-id <workspace_id>
+torcho lease heartbeat <lease_id> <generation>
+torcho lease release <lease_id> --capability-token <token>
+torcho lease release <lease_id> --discretionary --reason 'owner gone'
+torcho lease clear-barrier 'checked every stale lease'
+```
+
+Discretionary release requires coordinator credentials and a non-empty
+`--reason`; both are recorded in the audit. Clearing the recovery barrier also
+requires a non-empty recorded reason. Terminal and exec children filter
+`HC_ORCH_COORDINATOR_TOKEN` after explicit environment overrides merge; the
+daemon retains its boot environment.
+
+## Acceptance and human decisions
+
+When a run settles, the daemon checks that tracked files in the workspace are
+clean (`--untracked-files=no`, ignoring untracked files) and runs its declared
+acceptance commands in the run's workspace, outside the state lock. Passing
+every command with an unchanged workspace head and clean tracked files records
+the evidence and moves the run to `Verified` with no person involved.
+
+A failing or unstartable command, an empty set, a timed-out command, a dirty
+tracked working tree (`evidence_dirty_worktree`), or a head that moved during
+the pass parks the run in `NeedsHuman` naming the cause. The commands do not
+run again until `torcho decide <run_id> retry --reason <reason>` clears that
+evidence. `torcho decide <run_id> accept` is refused on a verification park;
+use `retry` or `abort`. The scan runs at startup and on every lifecycle
+notification; a completed result survives a restart, while an interrupted pass
+during daemon stop is abandoned without parking so restart re-verifies it.
+
+```sh
+torcho decide <run_id> accept --reason 'manual review passed'
+torcho decide <run_id> retry --reason 're-run after fixing the build'
+torcho decide <run_id> abort --reason 'change abandoned'
+torcho report <run_id> preserved --location <path>
+torcho report <run_id> absent-confirmed --reason 'no report written'
+```
+
+A run token reports its own report disposition with `--capability-token` and
+`--generation`, or from the run environment. `torcho decide` accepts `accept`,
+`retry`, or `abort`; the reason and basis are recorded in the audit.
+
+## Handover, recovery, and reaping
+
+When a parent terminal exits, `ephemeral_parent` children that exit with an
+observed exit code or signal skip `Settled` and acceptance verification,
+persist their trailing output report outside the state lock, release their
+write lease through the audited single-writer path, keep their worktree and
+branch intact, and close `Terminated(orphaned)` with handover metadata.
+
+Unproven child exits (`holder_lost`) stay fail-closed in `NeedsHuman` holding
+a `Blocked` write lease. Child runs already in `Settled` or `Verified` before
+parent exit keep their chain state and join `pending_handover` in
+`torcho ls`. A successor continues on a retained workspace with
+`torcho delegate --workspace <workspace_id>`, which refuses `Active` or
+`Blocked` write leases (`workspace_busy`), clears any `Stale` lease in audit
+order, reuses the worktree and branch unmodified with an incremented lease
+generation, and marks prior handover entries superseded.
+
+```sh
+torcho ls --handover
+torcho recover
+torcho recover --apply
+torcho recover --apply --machine <machine>
+torcho reap
+torcho reap <run_id> --attempt 1
+torcho close <run_id>
+torcho resume <run_id>
+torcho doctor
+torcho doctor --clear-barrier 'lease records reconciled'
+```
+
+`torcho recover` prints its classification plan by default and acts only with
+`--apply`. `torcho reap` reclaims every settled or verified run whose gate
+holds: observed exit fact, clean acceptance evidence, settled worktree, released
+or absent lease, and disposed report. `torcho close` terminates a record whose
+terminal is no longer live and whose report is disposed. `torcho resume`
+reopens a parked run only when its recorded workspace and terminal
+precondition still holds. `torcho doctor` reports holder, barrier, startup
+reconcile state, unreadable tables, git locks, and stale or blocked leases as
+observed.
+
+## Board documents
+
+The board is a document, not an event stream: document events carry
+`torcho.board` and `torcho.run.<short>` when a run changes phase or parks.
+Output never rewrites a document; the runtime stores no layout.
+
+## Install and verify this manual
+
+```sh
+torcho skill install
+torcho skill install --global
+torcho skill check
+torcho skill check --global
+```
+
+Without `--global`, install writes `.pi/skills/torcho/` under the current
+project directory. With `--global`, it writes
+`$HOME/.agents/skills/torcho/` and refuses without writing when `HOME` is unset
+or empty. Install materializes `SKILL.md` with a managed sha256 header,
+`references/agent-skill-boundaries.org` verbatim, and `.verbatim-manifest.json`
+last, creates no symlink, and deletes no unmanaged file. `torcho skill check`
+is strictly read-only: a full match exits 0, and any missing, differing, or
+unreadable file exits non-zero naming each relative path and observed state.
+Neither verb connects to core.

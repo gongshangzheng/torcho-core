@@ -143,7 +143,6 @@ enum Cmd {
 }
 
 const HELP: &str = include_str!("help.txt");
-const SKILL: &str = include_str!("SKILL.md");
 /// Every command a person or agent can type (for checking the help names them all).
 pub fn command_names() -> Vec<String> {
     use clap::CommandFactory;
@@ -167,7 +166,7 @@ pub fn main() -> i32 {
             return 0;
         }
         [Some("--skill")] => {
-            print!("{SKILL}");
+            print!("{}", crate::skill::TERMINAL);
             return 0;
         }
         [Some("--licenses")] => {
