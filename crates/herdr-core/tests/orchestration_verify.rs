@@ -96,80 +96,35 @@ fn acceptance_timeout_parks_with_the_reason() {
 }
 
 /// The chain the spec requires: delegate, settle, verify, reap, close with no
-/// person in the loop. It needs a real holder and admission below the load
-/// ceiling, so it is ignored on a host that cannot meet both; the seeded tests
-/// above prove the executor itself.
+/// person in the loop.
 #[test]
-#[ignore = "needs a quiet host and a working holder: admission refuses above load 1.0 per CPU and this host launches holders through launchd, which fails here (same failure m0 run hits)"]
 fn delegate_settle_verify_reap_and_close_run_without_a_person() {
-    if std::process::Command::new("openspec").arg("--version").output().is_err() {
-        eprintln!("SKIP orchestration_verify: openspec is not on PATH");
+    let mut s = common::orchestration::session_stopped();
+    if common::orchestration::attach_openspec_bin(&mut s).is_none() {
+        eprintln!("SKIP orchestration_verify: openspec or working node not found on PATH");
         return;
     }
-    let load = std::process::Command::new("sysctl").args(["-n", "vm.loadavg"]).output().unwrap();
-    let cpus = std::process::Command::new("sysctl").args(["-n", "hw.ncpu"]).output().unwrap();
-    let load1: f64 = String::from_utf8_lossy(&load.stdout)
-        .trim()
-        .trim_matches(|c| c == '{' || c == '}')
-        .split_whitespace()
-        .next()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(f64::MAX);
-    let cpus: f64 = String::from_utf8_lossy(&cpus.stdout).trim().parse().unwrap_or(1.0);
-    if load1 / cpus >= 1.0 {
-        eprintln!("SKIP orchestration_verify: host load {load1} on {cpus} CPUs is at the admission ceiling");
-        return;
-    }
-    let s = session();
-    let repo = s.root.join("repo");
-    let change = repo.join("openspec/changes/demo");
-    std::fs::create_dir_all(change.join("specs/demo")).unwrap();
-    let git = |args: &[&str]| {
-        assert!(std::process::Command::new("git").args(args).current_dir(&repo).status().unwrap().success());
-    };
-    git(&["init", "-q", "-b", "main", "."]);
-    git(&["config", "user.email", "t@t.t"]);
-    git(&["config", "user.name", "t"]);
-    std::fs::write(change.join(".openspec.yaml"), "schema: spec-driven-org\ncreated: 2026-12-12\n").unwrap();
-    std::fs::write(change.join("proposal.org"), "#+TITLE: Proposal\n\n* Why\n\nTests.\n").unwrap();
-    std::fs::write(change.join("design.org"), "#+TITLE: Design\n\nIt works.\n").unwrap();
-    std::fs::write(
-        change.join("specs/demo/spec.org"),
-        "#+TITLE: Spec Delta\n\n* Purpose\n\nDemo.\n\n* ADDED Requirements\n\n** Requirement: Demo\nThe system SHALL work.\n\n*** Scenario: It works\n- *WHEN* asked\n- *THEN* it works\n",
-    )
-    .unwrap();
-    std::fs::write(
-        change.join("tasks.org"),
-        "#+TITLE: Tasks\n#+STARTUP: num\n#+OPENSPEC_TASK_MODEL: leaf-v1\n#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED\n\n* TODO Demo parent\n:PROPERTIES:\n:ID: 11111111-1111-4111-8111-111111111111\n:END:\nParent.\n** TODO Demo leaf\n:PROPERTIES:\n:ID: 22222222-2222-4222-8222-222222222222\n:END:\nDo the thing.\n",
-    )
-    .unwrap();
-    git(&["add", "."]);
-    git(&["commit", "-qm", "init"]);
+    start(&s);
+    let repo = common::orchestration::scratch_repo_with_openspec(&s.root);
 
     let params = json!({
         "checkout": repo.display().to_string(),
         "change": "demo",
-        "leaf_id": "22222222-2222-4222-8222-222222222222",
+        "leaf_id": common::orchestration::LEAF_ID,
         "coordinator_token": COORDINATOR,
         "accept": ["true"],
-        "program": ["sh", "-c", "echo done"],
+        "program": ["sh", "-c", "echo done; sleep 1"],
     });
-    // Admission refuses at the load ceiling; the plan held the leaf before any
-    // record existed, so retrying the same call is safe.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    let reply = loop {
-        let reply = s.connect().call(1, "run.delegate", params.clone());
-        if reply["error"]["data"]["kind"].as_str() != Some("leaf_held") {
-            break reply;
-        }
-        assert!(std::time::Instant::now() < deadline, "admission held at the load ceiling for 30s: {reply}");
-        std::thread::sleep(std::time::Duration::from_secs(2));
-    };
+    let mut conn = s.connect();
+    let reply = common::orchestration::delegate_call(&mut conn, 1, params);
     let run_id = reply["result"]["run"]["run_id"].as_str().unwrap_or_else(|| panic!("{reply}")).to_string();
     let state = |s: &common::Session| -> String {
         s.connect().call(1, "run.get", json!({"run_id": run_id}))["result"]["state"].as_str().unwrap_or_default().into()
     };
-    common::wait_until("the run settles", || state(&s) == "settled");
+    common::wait_until("the run settles or verifies", || {
+        let st = state(&s);
+        st == "settled" || st == "verified"
+    });
     common::wait_until("the run verifies", || state(&s) == "verified");
     let reaped = s.connect().call(2, "run.reap", json!({"run_id": run_id, "coordinator_token": COORDINATOR}));
     assert_eq!(reaped["result"]["state"], "reaped", "{reaped}");

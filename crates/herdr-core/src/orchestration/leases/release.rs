@@ -79,6 +79,7 @@ fn check_release_preconditions(
                 "present the owner's capability or use a coordinator discretionary release with a reason",
             ));
         }
+        return Ok(Some(lease.workspace_id.clone()));
     }
     if req.run_decide {
         let request = Request {

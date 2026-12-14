@@ -429,6 +429,9 @@ impl Core {
         let writers = {
             let mut st = self.lock();
             st.orchestration.set_reconciled(true);
+            if !st.orchestration.runs.runs.is_empty() {
+                crate::orchestration::docs::publish(self, &mut st);
+            }
             st.orchestration.save_dirty();
             st.orchestration.writers()
         };
@@ -536,6 +539,9 @@ impl Core {
             Ok(Some(count)) => {
                 let where_ = machine.unwrap_or("startup");
                 let _ = writeln!(io::stderr(), "core: reconciled {count} run records ({where_})");
+                if count > 0 {
+                    crate::orchestration::docs::publish(self, st);
+                }
             }
             Ok(None) => {}
             Err(e) => {

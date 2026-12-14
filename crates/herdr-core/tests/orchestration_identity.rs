@@ -8,10 +8,7 @@ use serde_json::{Value, json};
 const COORDINATOR: &str = "112233445566778899aabbccddeeff00112233445566778899aabbccddeeff00";
 
 fn session() -> Session {
-    let mut s = Session::new();
-    s.env.push(("SSH_CONNECTION".into(), "test-direct".into()));
-    s.env.push(("HC_ORCH_COORDINATOR_TOKEN".into(), COORDINATOR.into()));
-    common::orchestration::start(&s);
+    let s = common::orchestration::session();
     std::fs::write(s.root.join("state/herdr-core/test/orchestration/.recovery-barrier.json"), "{}").unwrap();
     s
 }
@@ -59,7 +56,7 @@ fn terminal_and_exec_filter_inherited_and_explicit_coordinator_credentials() {
         assert!(reply.get("result").is_some(), "{reply}");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "unset");
     }
-    let torcho = std::path::Path::new(common::BIN).with_file_name("torcho");
+    let torcho = common::orchestration::torcho_bin(&s);
     let out = s.program(torcho).args(["doctor", "--clear-barrier", "CLI credential regression"]).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }

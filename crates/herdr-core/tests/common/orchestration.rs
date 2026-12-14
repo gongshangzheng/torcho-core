@@ -1,9 +1,12 @@
 use super::Session;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 pub const COORDINATOR: &str = "112233445566778899aabbccddeeff00112233445566778899aabbccddeeff00";
 pub const TOKEN: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+pub const LEAF_ID: &str = "22222222-2222-4222-8222-222222222222";
 
 pub fn digest(token: &str) -> String {
     let bytes: Vec<u8> =
@@ -11,12 +14,128 @@ pub fn digest(token: &str) -> String {
     Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-pub fn session() -> Session {
+pub fn apply_test_bin(s: &mut Session) {
+    if let Some(bin) = std::env::var_os("HC_TEST_BIN").filter(|v| !v.is_empty()) {
+        s.bin = PathBuf::from(bin);
+    }
+}
+
+pub fn torcho_bin(s: &Session) -> PathBuf {
+    if let Some(bin) = std::env::var_os("HC_TEST_TORCHO").filter(|v| !v.is_empty()) {
+        return PathBuf::from(bin);
+    }
+    let sibling = s.bin.with_file_name("torcho");
+    if sibling.exists() {
+        return sibling;
+    }
+    Path::new(super::BIN).with_file_name("torcho")
+}
+
+pub fn session_stopped() -> Session {
     let mut s = Session::new();
+    apply_test_bin(&mut s);
+    let worktrees = s.root.join("worktrees");
+    std::fs::create_dir_all(&worktrees).unwrap();
+    s.env.push(("SSH_CONNECTION".into(), "test-direct".into()));
+    s.env.push(("HC_ORCH_COORDINATOR_TOKEN".into(), COORDINATOR.into()));
+    s.env.push(("HC_ORCH_WORKTREE_ROOT".into(), worktrees.display().to_string()));
+    s
+}
+
+pub fn session_without_worktree_root() -> Session {
+    let mut s = Session::new();
+    apply_test_bin(&mut s);
     s.env.push(("SSH_CONNECTION".into(), "test-direct".into()));
     s.env.push(("HC_ORCH_COORDINATOR_TOKEN".into(), COORDINATOR.into()));
     start(&s);
     s
+}
+
+pub fn session() -> Session {
+    let s = session_stopped();
+    start(&s);
+    s
+}
+
+pub fn prepend_path(s: &mut Session, dir: &Path) {
+    let real_home = std::env::var_os("HOME").map(PathBuf::from);
+    let base: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|p| {
+            std::env::split_paths(&p)
+                .filter(|d| {
+                    let under_home = real_home.as_ref().is_some_and(|h| d.starts_with(h));
+                    !(under_home && (d.join("hc").exists() || d.join("herdr-core").exists()))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut paths = vec![dir.to_path_buf()];
+    paths.extend(base);
+    let joined = std::env::join_paths(paths).unwrap().to_string_lossy().into_owned();
+    s.env.push(("PATH".into(), joined));
+}
+
+pub fn attach_openspec_bin(s: &mut Session) -> Option<PathBuf> {
+    let openspec = std::env::var_os("OPENSPEC").map(PathBuf::from).or_else(|| {
+        std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join("openspec")).find(|p| p.exists())
+    })?;
+    let node = std::env::var_os("HC_TEST_NODE")
+        .map(PathBuf::from)
+        .filter(|p| p.exists())
+        .or_else(|| std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join("node")).find(|p| p.exists()))?;
+    let ok = Command::new(&node)
+        .arg("--version")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|st| st.success());
+    if !ok {
+        return None;
+    }
+    let bin = s.root.join("openspec-bin");
+    std::fs::create_dir_all(&bin).ok()?;
+    for (name, target) in [("openspec", openspec.as_path()), ("node", node.as_path())] {
+        let link = bin.join(name);
+        let _ = std::fs::remove_file(&link);
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, &link).ok()?;
+    }
+    prepend_path(s, &bin);
+    Some(bin)
+}
+
+pub fn scratch_repo_with_openspec(root: &Path) -> PathBuf {
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).expect("repo dir");
+    let run = |args: &[&str]| {
+        let status = Command::new("git").args(args).current_dir(&repo).status().expect("git runs");
+        assert!(status.success(), "git {args:?}");
+    };
+    run(&["init", "-q", "-b", "main", "."]);
+    run(&["config", "user.email", "t@t.t"]);
+    run(&["config", "user.name", "t"]);
+    std::fs::write(repo.join("f.txt"), "hi\n").expect("file");
+    let change = repo.join("openspec/changes/demo");
+    std::fs::create_dir_all(change.join("specs/demo")).expect("change dirs");
+    std::fs::write(change.join(".openspec.yaml"), "schema: spec-driven-org\ncreated: 2026-12-12\n").expect("yaml");
+    std::fs::write(change.join("proposal.org"), "#+TITLE: Proposal\n\n* Why\n\nBecause tests need it.\n")
+        .expect("proposal");
+    std::fs::write(change.join("design.org"), "#+TITLE: Design\n\nIt works.\n").expect("design");
+    std::fs::write(
+        change.join("specs/demo/spec.org"),
+        "#+TITLE: Spec Delta\n\n* Purpose\n\nDemo capability for tests.\n\n* ADDED Requirements\n\n** Requirement: Demo works\nThe system SHALL work.\n\n*** Scenario: It works\n- *WHEN* asked\n- *THEN* it works\n",
+    )
+    .expect("spec");
+    std::fs::write(
+        change.join("tasks.org"),
+        format!(
+            "#+TITLE: Tasks\n#+STARTUP: num\n#+OPENSPEC_TASK_MODEL: leaf-v1\n#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED\n\n* TODO Demo parent\n:PROPERTIES:\n:ID: 11111111-1111-4111-8111-111111111111\n:END:\nParent.\n** TODO Demo leaf\n:PROPERTIES:\n:ID: {LEAF_ID}\n:END:\nDo the thing.\n"
+        ),
+    )
+    .expect("tasks");
+    run(&["add", "."]);
+    run(&["commit", "-qm", "init"]);
+    repo
 }
 
 pub fn start(s: &Session) {
@@ -103,4 +222,19 @@ pub fn seed(s: &Session, state: &str, acceptance: &[String]) -> Value {
 pub fn stored(s: &Session) -> Value {
     let file = std::fs::read(s.root.join("state/herdr-core/test/orchestration/runs.json")).unwrap();
     serde_json::from_slice::<Value>(&file).unwrap()["runs"][0].clone()
+}
+
+pub fn delegate_call(conn: &mut super::Conn, id: u64, params: Value) -> Value {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
+    let mut req_id = id;
+    loop {
+        let reply = conn.call(req_id, "run.delegate", params.clone());
+        let ceiling = reply["error"]["data"]["kind"].as_str() == Some("leaf_held")
+            && reply["error"]["message"].as_str().is_some_and(|m| m.contains("ceiling"));
+        if !ceiling || std::time::Instant::now() >= deadline {
+            return reply;
+        }
+        req_id += 1;
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    }
 }

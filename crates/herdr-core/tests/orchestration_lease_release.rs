@@ -42,12 +42,7 @@ struct Leased {
 }
 
 fn leased() -> Leased {
-    let mut s = Session::new();
-    // This host's launchd cannot hand a holder its detach connection; an SSH
-    // mark starts the core and holder directly, as a remote launch does.
-    s.env.push(("SSH_CONNECTION".into(), "127.0.0.1 40000 127.0.0.1 22".into()));
-    s.env.push(("HC_ORCH_COORDINATOR_TOKEN".into(), COORDINATOR.into()));
-    common::orchestration::start(&s);
+    let s = common::orchestration::session();
     let repo = scratch_repo(&s.root);
     let terminal = s.json(&["run", "--bg", "sleep", "120"])["address"].as_str().unwrap().to_string();
     let mut conn = s.connect();
