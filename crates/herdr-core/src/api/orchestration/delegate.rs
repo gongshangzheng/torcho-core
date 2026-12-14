@@ -1,14 +1,19 @@
 use super::*;
 
-pub(super) fn plan_target(
+pub(super) async fn plan_target(
     core: &Core,
     checkout: &Path,
     change: &str,
     source: &Result<graph::GraphFacts, RpcError>,
 ) -> Result<(crate::orchestration::admission::TargetResult, Vec<crate::orchestration::admission::LiveRun>), RpcError> {
+    let common = crate::orchestration::git::common_dir(checkout).await.ok();
     let repo_id = {
         let st = core.lock();
-        st.orchestration.workspaces.repo_for(checkout).map(|r| r.repo_id).unwrap_or_default()
+        common
+            .as_deref()
+            .and_then(|c| st.orchestration.workspaces.repo_by_common_dir(c))
+            .map(|r| r.repo_id)
+            .unwrap_or_default()
     };
     let now = now_ms();
     let (facts, live_terminals) = {
@@ -18,7 +23,7 @@ pub(super) fn plan_target(
         let live = facts.live_run_terminals();
         (facts, live)
     };
-    let sample = crate::orchestration::admission::sample::local(live_terminals, now);
+    let sample = crate::orchestration::admission::sample::local_async(live_terminals, now).await;
     let mut graphs: crate::orchestration::admission::Graphs = BTreeMap::new();
     graphs.insert(change.to_string(), source.clone());
     let plan = {
@@ -78,7 +83,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
     }
     let checkout = PathBuf::from(&p.checkout);
     let target = graph::Target { checkout: &checkout, change: &p.change };
-    let leaves = graph::read(&target, &graph::run)?;
+    let leaves = graph::read_async(&target).await?;
     let leaf = leaves
         .iter()
         .find(|l| l.id == p.leaf_id)
@@ -102,15 +107,23 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             format!("finish its dependencies first; `torcho graph {}` names what blocks it", p.change),
         ));
     }
+    if crate::orchestration::git::is_bare(&checkout).await? {
+        return Err(RpcError::new(
+            crate::orchestration::workspace::KIND_BARE,
+            format!("{} is a bare repository; torcho workspaces need a working tree", checkout.display()),
+            "register a working checkout of the repository instead: merging and editing both need files on disk"
+                .to_string(),
+        ));
+    }
+    let common = crate::orchestration::git::common_dir(&checkout).await?;
     // Register the repository so the admission plan can key capacity by it;
     // workspace creation still happens after admission below.
     {
         let mut st = core.lock();
-        st.orchestration.workspaces.register_repository(&checkout, now_ms())?;
+        st.orchestration.workspaces.register_repository_with_common_dir(&common, now_ms())?;
     }
-    let source = graph::read(&target, &graph::run)
-        .map(|leaves| graph::GraphFacts { leaves, accepted: graph::accepted(&target, &graph::run) });
-    let (target_result, _live_runs) = plan_target(core, &checkout, &p.change, &source)?;
+    let source = Ok(graph::GraphFacts { leaves, accepted: graph::accepted_async(&target).await });
+    let (target_result, _live_runs) = plan_target(core, &checkout, &p.change, &source).await?;
     if let Some(refusal) = &target_result.refusal {
         return Err(RpcError {
             code: -32000,
@@ -192,20 +205,52 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         let mut st = core.lock();
         st.orchestration.runs.put(record.clone())?;
     }
-    // Step: workspace.
+    // Step: workspace (Phase 1 lock -> Phase 2 out-of-lock git -> Phase 3 lock).
     let root = checkout.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
     let short = &run_id[..12];
-    let params = crate::orchestration::run::provision::ProvisionParams {
-        root: &root,
-        checkout: &checkout,
-        name: &format!("run-{short}"),
-        branch: &format!("torcho/{short}"),
-        base: "HEAD",
-    };
-    let workspace_result = {
-        let mut st = core.lock();
-        crate::orchestration::run::provision::provision_workspace(&mut st.orchestration.workspaces, &params, now_ms())
-    };
+    let ws_name = format!("run-{short}");
+    let ws_branch = format!("torcho/{short}");
+    let workspace_result: Result<crate::orchestration::types::WorkspaceRecord, RpcError> = async {
+        use crate::orchestration::workspace::{
+            CreatePlan, commit_create, create_worktree_git, prepare_create, rollback_worktree_git,
+        };
+        let (repo, target_path, target_text, guard) = {
+            let mut st = core.lock();
+            let repo = st.orchestration.workspaces.register_repository_with_common_dir(&common, now_ms())?;
+            match prepare_create(&st.orchestration.workspaces, &root, &repo, &ws_name, &ws_branch, "HEAD")? {
+                CreatePlan::Reused(record) => return Ok(record),
+                CreatePlan::Create { target, target_text } => {
+                    st.orchestration.workspaces.creating_workspaces.insert(target_text.clone());
+                    let guard =
+                        WorkspaceReservation::new(core.core.clone(), ReservationKind::Creating, target_text.clone());
+                    (repo, target, target_text, guard)
+                }
+            }
+        };
+        let created_common = create_worktree_git(&checkout, &target_path, &ws_branch, "HEAD").await?;
+        let committed = {
+            let mut st = core.lock();
+            let res = commit_create(
+                &mut st.orchestration.workspaces,
+                &repo,
+                target_text,
+                &ws_name,
+                &ws_branch,
+                &created_common,
+                now_ms(),
+            );
+            guard.release(&mut st);
+            res
+        };
+        match committed {
+            Ok(outcome) => Ok(outcome.record),
+            Err(e) => {
+                rollback_worktree_git(&checkout, &target_path).await;
+                Err(e)
+            }
+        }
+    }
+    .await;
     let workspace = match workspace_result {
         Ok(record) => record,
         Err(err) => {

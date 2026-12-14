@@ -29,13 +29,14 @@ pub struct ProvisionContext<'a> {
 
 /// Stage one: create (or reuse) the run's workspace through the shipped
 /// workspace creation. Nothing else has happened yet when this returns.
-pub fn provision_workspace(
+pub async fn provision_workspace(
     workspaces: &mut crate::orchestration::workspace::Table,
     params: &ProvisionParams<'_>,
     now_ms: u64,
 ) -> Result<WorkspaceRecord, RpcError> {
     let outcome =
-        create_workspace(workspaces, params.root, params.checkout, params.name, params.branch, params.base, now_ms)?;
+        create_workspace(workspaces, params.root, params.checkout, params.name, params.branch, params.base, now_ms)
+            .await?;
     Ok(outcome.record)
 }
 
@@ -118,7 +119,7 @@ fn park_blocked(
 /// already-started terminal. A refusal at any stage parks the run in ~Blocked~
 /// naming that stage, and the terminal that was started stays alive with its
 /// exit fact still observable on its record.
-pub fn provision_run(
+pub async fn provision_run(
     runs: &mut crate::orchestration::run::Table,
     context: &mut ProvisionContext<'_>,
     params: &ProvisionParams<'_>,
@@ -127,7 +128,7 @@ pub fn provision_run(
     terminal: &Terminal,
     now_ms: u64,
 ) -> Result<(Run, Vec<u8>), RpcError> {
-    let workspace = match provision_workspace(context.workspaces, params, now_ms) {
+    let workspace = match provision_workspace(context.workspaces, params, now_ms).await {
         Ok(record) => record,
         Err(err) => {
             park_blocked(
@@ -247,7 +248,7 @@ mod tests {
         assert!(out.status.success(), "git {args:?} failed: {}", String::from_utf8_lossy(&out.stderr));
     }
 
-    fn setup() -> (Scratch, crate::orchestration::workspace::Table, std::path::PathBuf, std::path::PathBuf) {
+    async fn setup() -> (Scratch, crate::orchestration::workspace::Table, std::path::PathBuf, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("hc-prov-test-{}", crate::platform::random_hex()));
         std::fs::create_dir_all(&dir).expect("scratch");
         let main = dir.join("main");
@@ -259,7 +260,7 @@ mod tests {
         git(&main, &["add", "."]);
         git(&main, &["commit", "-m", "one"]);
         let mut workspaces = crate::orchestration::workspace::Table::default();
-        workspaces.register_repository(&main, 1000).expect("register");
+        workspaces.register_repository(&main, 1000).await.expect("register");
         let root = dir.join("root");
         (Scratch(dir), workspaces, main, root)
     }
@@ -287,9 +288,9 @@ mod tests {
         runs
     }
 
-    #[test]
-    fn provision_runs_workspace_then_terminal_then_lease() {
-        let (scratch, mut workspaces, main, root) = setup();
+    #[tokio::test]
+    async fn provision_runs_workspace_then_terminal_then_lease() {
+        let (scratch, mut workspaces, main, root) = setup().await;
         let state = scratch.0.join("state");
         std::fs::create_dir_all(&state).expect("state");
         let store = Store::new(&state);
@@ -302,6 +303,7 @@ mod tests {
         let mut context = ProvisionContext { workspaces: &mut workspaces, leases: &mut leases, store: &store };
         let (record, token) =
             provision_run(&mut runs, &mut context, &params, "0123456789abcdef01234567", 1, terminal, 2000)
+                .await
                 .expect("provision applies");
 
         assert_eq!(record.state, State::Provisioned);
@@ -319,16 +321,16 @@ mod tests {
         assert!(program_start_observed(terminal), "the started terminal satisfies execute's precondition");
     }
 
-    #[test]
-    fn a_lease_refusal_parks_blocked_and_leaves_the_terminal_alive() {
-        let (scratch, mut workspaces, main, root) = setup();
+    #[tokio::test]
+    async fn a_lease_refusal_parks_blocked_and_leaves_the_terminal_alive() {
+        let (scratch, mut workspaces, main, root) = setup().await;
         let state = scratch.0.join("state");
         std::fs::create_dir_all(&state).expect("state");
         let store = Store::new(&state);
         let mut leases = crate::orchestration::leases::Table::default();
         let params =
             ProvisionParams { root: &root, checkout: &main, name: "alpha", branch: "topic/alpha", base: "main" };
-        let workspace = provision_workspace(&mut workspaces, &params, 1000).expect("workspace first");
+        let workspace = provision_workspace(&mut workspaces, &params, 1000).await.expect("workspace first");
         assert!(Path::new(&workspace.path).exists(), "stage one is observable on disk");
 
         let (reg, holder_id) = live_terminal();
@@ -342,6 +344,7 @@ mod tests {
         let mut runs = admitted();
         let mut context = ProvisionContext { workspaces: &mut workspaces, leases: &mut leases, store: &store };
         let err = provision_run(&mut runs, &mut context, &params, "0123456789abcdef01234567", 1, run_terminal, 2000)
+            .await
             .expect_err("the workspace is held");
         assert_eq!(err.kind, crate::orchestration::leases::KIND_HELD);
 

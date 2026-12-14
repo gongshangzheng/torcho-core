@@ -26,6 +26,15 @@ pub struct Table {
 }
 
 impl Table {
+    pub fn clone_for_read(&self) -> Table {
+        Table {
+            leases: self.leases.clone(),
+            workspace_paths: self.workspace_paths.clone(),
+            unreadable: self.unreadable.clone(),
+            dirty: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
     /// Never fails: an unreadable file is remembered, never silently cleared.
     pub fn load(path: &Path) -> Table {
         let parse = |bytes: &[u8]| {

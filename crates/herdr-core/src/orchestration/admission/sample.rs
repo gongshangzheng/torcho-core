@@ -88,7 +88,18 @@ pub fn parse(text: &str) -> Result<(f64, u32, u64), String> {
 /// The daemon's own host. The probe runs before any lock is taken.
 pub fn local(live_run_terminals: u32, now_ms: u64) -> Result<Sample, RpcError> {
     let text = platform::probe()?;
-    let (load1, cpus, available_bytes) = parse(&text)
+    sample_from_probe_text(&text, live_run_terminals, now_ms)
+}
+
+/// Async local host probe with bounded subprocess concurrency and explicit
+/// timeout (`SAMPLE_TIMEOUT_MS`). Never blocks the single-threaded runtime.
+pub async fn local_async(live_run_terminals: u32, now_ms: u64) -> Result<Sample, RpcError> {
+    let text = platform::probe_async(Duration::from_millis(SAMPLE_TIMEOUT_MS)).await?;
+    sample_from_probe_text(&text, live_run_terminals, now_ms)
+}
+
+fn sample_from_probe_text(text: &str, live_run_terminals: u32, now_ms: u64) -> Result<Sample, RpcError> {
+    let (load1, cpus, available_bytes) = parse(text)
         .map_err(|e| unavailable(&format!("this host's probe ({}) answered unusably: {e}", platform::NAME)))?;
     Ok(Sample {
         host: None,
@@ -204,6 +215,26 @@ mod platform {
         }
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     }
+
+    pub async fn probe_async(timeout: std::time::Duration) -> Result<String, RpcError> {
+        let _permit = crate::orchestration::subprocess_permit().await;
+        let mut cmd = tokio::process::Command::new("sh");
+        cmd.arg("-c").arg(super::PROBE).kill_on_drop(true);
+        let out = tokio::time::timeout(timeout, cmd.output())
+            .await
+            .map_err(|_| {
+                super::unavailable(&format!("the probe on this host timed out after {} ms", timeout.as_millis()))
+            })?
+            .map_err(|e| super::unavailable(&format!("cannot run the probe with `sh`: {e}")))?;
+        if !out.status.success() {
+            return Err(super::unavailable(&format!(
+                "the probe on this host failed with {}: {}",
+                out.status,
+                String::from_utf8_lossy(&out.stderr).trim()
+            )));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
 }
 
 #[cfg(not(unix))]
@@ -215,6 +246,10 @@ mod platform {
         Err(super::unavailable(&format!(
             "no memory probe on {NAME} in this change; it needs GlobalMemoryStatusEx and a manifest feature"
         )))
+    }
+
+    pub async fn probe_async(_timeout: std::time::Duration) -> Result<String, RpcError> {
+        probe()
     }
 }
 
@@ -319,6 +354,17 @@ mod tests {
     fn the_probe_names_its_three_facts() {
         for key in ["load1 %s", "cpus %s", "available %s"] {
             assert!(PROBE.contains(key), "the probe prints {key}");
+        }
+    }
+
+    #[tokio::test]
+    async fn local_async_succeeds_and_zero_timeout_returns_typed_error() {
+        if cfg!(any(target_os = "macos", target_os = "linux")) {
+            let sample = local_async(2, 1_000).await.expect("local_async");
+            assert_eq!(sample.live_run_terminals, Some(2));
+            let err = platform::probe_async(Duration::ZERO).await.expect_err("zero timeout must fail");
+            assert_eq!(err.kind, KIND_SAMPLE);
+            assert!(err.message.contains("timed out"), "{}", err.message);
         }
     }
 }

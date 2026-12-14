@@ -428,11 +428,11 @@ async fn scheduler_writes_nothing() {
     )
     .expect("core starts");
     let state_dir = core.paths.state.clone();
+    let common = crate::orchestration::git::common_dir(&root).await;
     {
         let mut st = core.lock();
-        let repository = st.orchestration.workspaces.register_repository(&root, 1_000);
-        if let Ok(repo) = repository {
-            let _ = repo;
+        if let Ok(common) = common {
+            let _ = st.orchestration.workspaces.register_repository_with_common_dir(&common, 1_000);
         }
         st.orchestration.workspaces.mark_dirty();
         st.orchestration.runs.put(sample_run("c", "id-1.9")).expect("a run record");

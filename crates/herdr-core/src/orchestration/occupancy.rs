@@ -2,13 +2,15 @@
 //!
 //! The scanner inspects process working directories outside any platform
 //! change to the upstream tree. It fails closed: a scanner that cannot run,
-//! exits non-zero, warns on stderr, or prints rows that cannot be parsed
-//! means the tree was not inspected, and not inspected is blocked, never
+//! times out, exits non-zero, warns on stderr, or prints rows that cannot be
+//! parsed means the tree was not inspected, and not inspected is blocked, never
 //! clear. The caller's own daemon pid and its holder children are excluded
 //! by naming them, because the daemon legitimately holds its terminals.
 
 use std::path::Path;
-use std::process::Command;
+use std::time::Duration;
+
+pub const OCCUPANCY_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// What a scan of one tree found.
 #[derive(Clone, Debug, PartialEq)]
@@ -29,46 +31,12 @@ fn inside(cwd: &Path, tree: &Path) -> bool {
     cwd == tree || cwd.starts_with(&tree)
 }
 
-/// Scans process working directories for occupants of `tree`, skipping the
-/// pids named in `exclude` (the daemon and its holder children).
-pub fn scan(tree: &Path, exclude: &[u32]) -> Scan {
-    #[cfg(target_os = "macos")]
-    {
-        scan_lsof(tree, exclude)
-    }
-    #[cfg(target_os = "linux")]
-    {
-        scan_proc(tree, exclude)
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    {
-        let _ = (tree, exclude);
-        Scan::Blocked("no occupancy scanner on this platform".into())
-    }
-}
-
-/// `lsof -w -F pcn -a -d cwd`, argv only. Every row is parsed; a row that is
-/// not a known field makes the whole scan inconclusive.
-#[cfg(target_os = "macos")]
-fn scan_lsof(tree: &Path, exclude: &[u32]) -> Scan {
-    let output = match Command::new("lsof").args(["-w", "-F", "pcn", "-a", "-d", "cwd"]).output() {
-        Ok(output) => output,
-        Err(e) => return Scan::Blocked(format!("lsof cannot run: {e}")),
-    };
-    if !output.status.success() {
-        return Scan::Blocked(format!(
-            "lsof exited {}: {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    if !stderr.trim().is_empty() {
-        return Scan::Blocked(format!("lsof warned: {}", stderr.trim()));
-    }
+/// Parse `lsof -w -F pcn -a -d cwd` stdout into a [`Scan`]. Any unknown field
+/// or unparseable pid fails closed to [`Scan::Blocked`].
+pub fn parse_lsof_output(stdout: &str, tree: &Path, exclude: &[u32]) -> Scan {
     let mut pid: Option<u32> = None;
     let mut occupied: Vec<u32> = Vec::new();
-    for line in String::from_utf8_lossy(&output.stdout).lines() {
+    for line in stdout.lines() {
         if line.is_empty() {
             continue;
         }
@@ -92,6 +60,60 @@ fn scan_lsof(tree: &Path, exclude: &[u32]) -> Scan {
         }
     }
     if occupied.is_empty() { Scan::Clear } else { Scan::Occupied(occupied) }
+}
+
+/// Scans process working directories for occupants of `tree` without blocking
+/// the single-threaded runtime, skipping the pids named in `exclude`.
+pub async fn scan_async(tree: &Path, exclude: &[u32]) -> Scan {
+    scan_async_with_timeout(tree, exclude, OCCUPANCY_TIMEOUT).await
+}
+
+async fn scan_async_with_timeout(tree: &Path, exclude: &[u32], timeout: Duration) -> Scan {
+    #[cfg(target_os = "macos")]
+    {
+        scan_lsof_async(tree, exclude, timeout).await
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let tree = tree.to_path_buf();
+        let exclude = exclude.to_vec();
+        match tokio::time::timeout(timeout, tokio::task::spawn_blocking(move || scan_proc(&tree, &exclude))).await {
+            Ok(Ok(scan)) => scan,
+            Ok(Err(e)) => Scan::Blocked(format!("occupancy scan task failed: {e}")),
+            Err(_) => Scan::Blocked(format!("occupancy scan timed out after {}s", timeout.as_secs())),
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = (tree, exclude, timeout);
+        Scan::Blocked("no occupancy scanner on this platform".into())
+    }
+}
+
+/// `lsof -w -F pcn -a -d cwd`, argv only. Every row is parsed; a row that is
+/// not a known field makes the whole scan inconclusive.
+#[cfg(target_os = "macos")]
+async fn scan_lsof_async(tree: &Path, exclude: &[u32], timeout: Duration) -> Scan {
+    let _permit = crate::orchestration::subprocess_permit().await;
+    let mut cmd = tokio::process::Command::new("lsof");
+    cmd.args(["-w", "-F", "pcn", "-a", "-d", "cwd"]).kill_on_drop(true);
+    let output = match tokio::time::timeout(timeout, cmd.output()).await {
+        Ok(Ok(output)) => output,
+        Ok(Err(e)) => return Scan::Blocked(format!("lsof cannot run: {e}")),
+        Err(_) => return Scan::Blocked(format!("lsof timed out after {}s", timeout.as_secs())),
+    };
+    if !output.status.success() {
+        return Scan::Blocked(format!(
+            "lsof exited {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if !stderr.trim().is_empty() {
+        return Scan::Blocked(format!("lsof warned: {}", stderr.trim()));
+    }
+    parse_lsof_output(&String::from_utf8_lossy(&output.stdout), tree, exclude)
 }
 
 /// `/proc/<pid>/cwd` symlinks on Linux. A pid whose cwd cannot be read for a
@@ -125,24 +147,31 @@ fn scan_proc(tree: &Path, exclude: &[u32]) -> Scan {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Child;
+    use std::process::{Child, Command};
 
     fn spawn_sleep_in(dir: &Path) -> Child {
         Command::new("sleep").arg("60").current_dir(dir).spawn().expect("spawn sleep in tree")
     }
 
-    #[test]
-    fn a_process_in_the_tree_is_seen_and_named_exclusions_are_skipped() {
+    #[tokio::test]
+    async fn a_process_in_the_tree_is_seen_and_named_exclusions_are_skipped() {
         let dir = std::env::temp_dir().join(format!("hc-occ-test-{}", crate::platform::random_hex()));
         std::fs::create_dir_all(dir.join("sub")).expect("tree");
         let mut sleeper = spawn_sleep_in(&dir.join("sub"));
         let pid = sleeper.id();
-        let found = scan(&dir, &[std::process::id()]);
-        let cleared = scan(&dir, &[std::process::id(), pid]);
+        let found = scan_async(&dir, &[std::process::id()]).await;
+        let cleared = scan_async(&dir, &[std::process::id(), pid]).await;
         sleeper.kill().expect("kill sleeper by its pid");
         let _ = sleeper.wait();
         assert_eq!(found, Scan::Occupied(vec![pid]), "the occupant is reported by pid");
         assert_eq!(cleared, Scan::Clear, "a named exclusion is not occupancy");
         std::fs::remove_dir_all(dir).expect("clean up");
+    }
+
+    #[tokio::test]
+    async fn zero_timeout_blocks_fail_closed() {
+        let dir = std::env::temp_dir();
+        let scan = scan_async_with_timeout(&dir, &[std::process::id()], Duration::ZERO).await;
+        assert!(matches!(scan, Scan::Blocked(ref msg) if msg.contains("timed out")), "{scan:?}");
     }
 }

@@ -46,24 +46,14 @@ fn item(name: &'static str, kind: &'static str, hint: String, fact: Result<Strin
 }
 
 /// Runs the six-item preflight over one workspace and reports each item's
-/// fact. The barrier is evaluated first and refuses the whole preflight
-/// outright. Every other item that cannot be evaluated reports blocked with
-/// the error it saw; an unevaluated item never passes.
-pub fn preflight(
-    table: &Table,
+/// fact. Safe to call after snapshotting `record` and `leases` out of `Core.state`.
+pub async fn preflight_facts(
+    record: &WorkspaceRecord,
     leases: &crate::orchestration::leases::Table,
     barrier_path: &Path,
-    workspace_id: &str,
     target: &str,
     exclude_pids: &[u32],
 ) -> Result<PreflightReport, RpcError> {
-    let record = table.workspaces.get(workspace_id).ok_or_else(|| {
-        err(
-            KIND_NOT_FOUND,
-            format!("no workspace {workspace_id}"),
-            "run `torcho workspace ls` to see registered workspaces".into(),
-        )
-    })?;
     if barrier_path.exists() {
         return Err(crate::orchestration::barrier::barrier_error(barrier_path, "workspace preflight"));
     }
@@ -74,7 +64,7 @@ pub fn preflight(
         "uncommitted",
         "workspace_dirty",
         dirty_hint.clone(),
-        git::status_porcelain(path).and_then(|text| {
+        git::status_porcelain(path).await.and_then(|text| {
             if text.trim().is_empty() {
                 Ok(format!("git status --porcelain is empty in {}", path.display()))
             } else {
@@ -94,7 +84,7 @@ pub fn preflight(
         "unmerged",
         "workspace_unmerged",
         unmerged_hint.clone(),
-        git::rev_list_count(path, &range).and_then(|count| {
+        git::rev_list_count(path, &range).await.and_then(|count| {
             if count == 0 {
                 Ok(format!("0 commits in {} are not in {target}", record.branch))
             } else {
@@ -112,7 +102,7 @@ pub fn preflight(
         "git lock",
         "workspace_locked",
         lock_hint.clone(),
-        git_lock_fact(path).and_then(|locks| {
+        git_lock_fact_async(path).await.and_then(|locks| {
             if locks.is_empty() {
                 Ok("no .lock entries in the shared git directory".into())
             } else {
@@ -126,7 +116,7 @@ pub fn preflight(
     );
 
     let occupancy_hint = "stop the named process, then run `torcho workspace preflight` again".to_string();
-    let occ_fact = match crate::orchestration::occupancy::scan(path, exclude_pids) {
+    let occ_fact = match crate::orchestration::occupancy::scan_async(path, exclude_pids).await {
         crate::orchestration::occupancy::Scan::Clear => {
             Ok(format!("no process working directory inside {}", path.display()))
         }
@@ -151,7 +141,7 @@ pub fn preflight(
         Err(err("lease_held", format!("the lease table cannot be read: {unreadable}"), lease_hint.clone()))
     } else {
         match leases.leases.values().find(|lease| {
-            lease.workspace_id == workspace_id
+            lease.workspace_id == record.workspace_id
                 && lease.mode == crate::orchestration::types::LeaseMode::Write
                 && lease.verification != crate::orchestration::types::Verification::Stale
         }) {
@@ -160,7 +150,7 @@ pub fn preflight(
                 format!("write lease {} held by terminal {} ({:?})", held.lease_id, held.terminal, held.verification),
                 lease_hint.clone(),
             )),
-            None => Ok(format!("no active write lease for workspace {workspace_id}")),
+            None => Ok(format!("no active write lease for workspace {}", record.workspace_id)),
         }
     };
     let lease = item("lease", "lease_held", lease_hint, lease_fact);
@@ -175,28 +165,52 @@ pub fn preflight(
     };
 
     Ok(PreflightReport {
-        workspace_id: workspace_id.to_string(),
+        workspace_id: record.workspace_id.clone(),
         items: vec![uncommitted, unmerged, locks, occupancy, lease, barrier],
     })
 }
 
-/// The `.git/*.lock` entry names in the checkout's shared git directory.
-fn git_lock_fact(path: &Path) -> Result<Vec<String>, RpcError> {
-    let common = git::common_dir(path)?;
-    let mut locks = Vec::new();
-    let entries = std::fs::read_dir(&common).map_err(|e| {
+/// Runs the six-item preflight over one workspace and reports each item's
+/// fact.
+pub async fn preflight(
+    table: &Table,
+    leases: &crate::orchestration::leases::Table,
+    barrier_path: &Path,
+    workspace_id: &str,
+    target: &str,
+    exclude_pids: &[u32],
+) -> Result<PreflightReport, RpcError> {
+    let record = table.workspaces.get(workspace_id).ok_or_else(|| {
         err(
-            "workspace_locked",
-            format!("cannot list {}: {e}", common.display()),
-            "inspect the directory, then run `torcho workspace preflight` again".into(),
+            KIND_NOT_FOUND,
+            format!("no workspace {workspace_id}"),
+            "run `torcho workspace ls` to see registered workspaces".into(),
         )
     })?;
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name.ends_with(".lock") {
-            locks.push(format!("{}/{}", common.display(), name));
+    preflight_facts(record, leases, barrier_path, target, exclude_pids).await
+}
+
+/// The `.git/*.lock` entry names in the checkout's shared git directory.
+async fn git_lock_fact_async(path: &Path) -> Result<Vec<String>, RpcError> {
+    let common = git::common_dir(path).await?;
+    tokio::task::spawn_blocking(move || {
+        let mut locks = Vec::new();
+        let entries = std::fs::read_dir(&common).map_err(|e| {
+            err(
+                "workspace_locked",
+                format!("cannot list {}: {e}", common.display()),
+                "inspect the directory, then run `torcho workspace preflight` again".into(),
+            )
+        })?;
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".lock") {
+                locks.push(format!("{}/{}", common.display(), name));
+            }
         }
-    }
-    locks.sort();
-    Ok(locks)
+        locks.sort();
+        Ok(locks)
+    })
+    .await
+    .map_err(|e| err("workspace_locked", format!("lock scan task failed: {e}"), "retry preflight".into()))?
 }

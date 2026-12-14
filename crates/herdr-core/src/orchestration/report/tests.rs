@@ -533,7 +533,7 @@ async fn persistence_failure_suppresses_repeat_until_revision_changes() {
     loop {
         let count = std::fs::read_to_string(&counter).unwrap_or_default();
         let suppressed = {
-            let tracker = core.verification.lock().unwrap();
+            let tracker = core.lock_verification();
             tracker.suppressed.contains_key(&(run_id.clone(), 1)) && tracker.inflight.is_empty()
         };
         if count == "ran\n" && suppressed {
@@ -572,7 +572,7 @@ async fn persistence_failure_suppresses_repeat_until_revision_changes() {
 
     assert_eq!(std::fs::read_to_string(&counter).unwrap_or_default(), "ran\nran\n");
     assert!(candidates(&core).is_empty());
-    assert!(core.verification.lock().unwrap().suppressed.is_empty());
+    assert!(core.lock_verification().suppressed.is_empty());
 
     core.lock().stopping = true;
     core.changed.notify_waiters();
@@ -581,25 +581,25 @@ async fn persistence_failure_suppresses_repeat_until_revision_changes() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-#[test]
-fn tracked_dirty_worktree_detected_while_untracked_ignored() {
+#[tokio::test]
+async fn tracked_dirty_worktree_detected_while_untracked_ignored() {
     let root = crate::test_tmp().join(format!("hc-dirty-{}", crate::platform::random_hex()));
     let dir = workspace("ws", &root);
     let path = dir.to_str().expect("utf8");
 
-    assert!(tracked_dirty(path).expect("clean").is_empty());
+    assert!(tracked_dirty_async(path).await.expect("clean").is_empty());
     std::fs::write(dir.join("untracked.log"), "noise\n").expect("untracked");
-    assert!(tracked_dirty(path).expect("untracked ignored").is_empty());
+    assert!(tracked_dirty_async(path).await.expect("untracked ignored").is_empty());
 
     std::fs::write(dir.join("file.txt"), "changed\n").expect("modify tracked");
-    let dirty = tracked_dirty(path).expect("modified tracked");
+    let dirty = tracked_dirty_async(path).await.expect("modified tracked");
     assert!(dirty.iter().any(|line| line.contains("file.txt")), "{dirty:?}");
 
     std::fs::write(dir.join("file.txt"), "one\n").expect("restore");
     std::fs::write(dir.join("staged.txt"), "new\n").expect("staged");
     let out = StdCommand::new("git").args(["-C", path, "add", "staged.txt"]).output().expect("git add");
     assert!(out.status.success());
-    let dirty = tracked_dirty(path).expect("staged");
+    let dirty = tracked_dirty_async(path).await.expect("staged");
     assert!(dirty.iter().any(|line| line.contains("staged.txt")), "{dirty:?}");
 
     let _ = std::fs::remove_dir_all(root);

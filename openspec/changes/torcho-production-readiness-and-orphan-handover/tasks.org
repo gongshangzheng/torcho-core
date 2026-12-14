@@ -18,7 +18,7 @@ Every modified and newly created Rust source file measures strictly below 48,000
 - ~cargo test --locked -p herdr-core --lib~: 477 passed, 0 failed, 1 ignored.
 - ~cargo test --locked -p herdr-core --test compat~: 2 passed, 0 failed.
 - ~cargo test --locked -p herdr-core --test m0~: 11 passed, 1 failed (~invalid_utf8_arguments_are_usage_errors_not_panics~ failed on unsigned-binary launchd TCC holder startup on external volume; schema match test passed).
-* TODO Move orchestration subprocess and report I/O off state lock and short-circuit plain terminals
+* DONE Move orchestration subprocess and report I/O off state lock and short-circuit plain terminals
 :PROPERTIES:
 :ID: 13a26ba6-fc21-4505-b010-48bca8842cab
 :DEPENDS_ON: cf9274df-fa95-4dba-9f8a-6ae04a58ce09
@@ -27,6 +27,13 @@ Every modified and newly created Rust source file measures strictly below 48,000
 Enforce the single-threaded Tokio and ~Core.state~ zero-I/O boundary (#5, #20): add debug lock-order check on ~Core::verification~ (~network.view~ -> ~Core.verification~ -> ~Core.state~); convert ~orchestration/git.rs~, ~orchestration/occupancy.rs~, ~orchestration/graph.rs~, ~orchestration/admission/sample.rs~, and ~report.rs~ verification checks to bounded-concurrency (~ORCH_SUBPROCESS_LIMIT = 8~) ~tokio::process::Command~ with ~kill_on_drop(true)~ and explicit timeouts (~GIT_TIMEOUT~, ~GIT_MERGE_TIMEOUT~, ~OCCUPANCY_TIMEOUT~, ~OPENSPEC_TIMEOUT~, ~SAMPLE_TIMEOUT_MS~); refactor ~workspace.create~, ~workspace.preflight~, ~workspace.merge~, ~workspace.remove~, and ~repo_for~ to snapshot under ~Core.state~, run async git/lsof/proc outside the lock (excluding daemon and live holder PIDs, blocking on scan timeout), and re-check state/reservations before committing; short-circuit ~Core::observe_run_finish~ immediately on ~Finish::Ignored~ and ~Finish::AlreadyObserved~ with zero screen read, ~capture_settled~, or ~docs::publish~; remove ~panic!~ from ~report::terminal_id_of~; and move bound-run report directory/file creation out of ~Core.state~ via ~notes::Job::PersistReport~.
 ** Acceptance Criteria
 No synchronous ~std::process::Command~, ~std::fs~ directory/file write, or ~fsync~ remains inside any ~Core.state~ lock section; plain terminal finish triggers zero ~capture_settled~ or ~docs::publish~ work; slow or stalled ~git~ / ~lsof~ / ~openspec~ / probe subprocesses do not stall plain terminal RPCs and time out cleanly with typed errors; ~cargo fmt --all -- --check~, ~cargo clippy --locked --all-targets -- -D warnings~, and unit tests across ~git~, ~occupancy~, ~graph~, ~sample~, ~workspace~, ~report~, and ~runtime::tests_orchestration::plain_terminal_finish_short_circuits~ pass.
+** Verification Notes
+- ~wc -c~: all modified/new Rust files < 48,000 bytes (max ~graph.rs~ 44,849 B, ~leases.rs~ 38,679 B, ~runtime.rs~ 34,809 B, ~workspace/tests.rs~ 34,626 B, ~report/tests.rs~ 27,838 B, ~report.rs~ 26,130 B, ~notes.rs~ 24,253 B).
+- ~cargo fmt --all -- --check~: exit 0.
+- ~cargo clippy --locked --all-targets -- -D warnings~: exit 0.
+- ~cargo test --locked -p herdr-core --lib~: 483 passed, 0 failed, 1 ignored (includes ~git::tests::zero_timeout_returns_typed_git_error~, ~occupancy::tests::zero_timeout_blocks_fail_closed~, ~graph::tests::zero_timeout_returns_unavailable_error~, ~admission::sample::tests::local_async_succeeds_and_zero_timeout_returns_typed_error~, ~runtime::tests_orchestration::plain_terminal_finish_short_circuits~, ~runtime::tests_orchestration::slow_subprocess_does_not_block_plain_terminal~).
+- ~cargo test --locked -p herdr-core --test compat~: 2 passed, 0 failed.
+- ~cargo test --locked -p herdr-core --test m0~: 12 passed, 0 failed.
 * TODO Unify single-writer leases persistence, fail-closed workspace loading, audit scan, and startup reconcile gate
 :PROPERTIES:
 :ID: 01072a4c-4e3c-4993-a54e-cdb6b90aa566

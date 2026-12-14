@@ -171,9 +171,37 @@ pub struct Target<'a> {
 /// The arguments of the two commands this module runs.
 pub const GRAPH_ARGS: &[&str] = &["task", "graph", "--change", "--json"];
 pub const VALIDATE_ARGS: &[&str] = &["validate", "--strict", "--json"];
+pub const OPENSPEC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
 pub fn command(checkout: &Path, args: &[&str]) -> String {
     format!("openspec {} -C {}", args.join(" "), checkout.display())
+}
+
+pub async fn run_async_with_timeout(checkout: &Path, args: &[&str], timeout: std::time::Duration) -> Run {
+    let _permit = crate::orchestration::subprocess_permit().await;
+    let mut cmd = tokio::process::Command::new("openspec");
+    cmd.args(args).arg("-C").arg(checkout).kill_on_drop(true);
+    match tokio::time::timeout(timeout, cmd.output()).await {
+        Ok(Ok(output)) => Run {
+            command: command(checkout, args),
+            status: output.status.code(),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        },
+        Ok(Err(e)) => {
+            Run { command: command(checkout, args), status: None, stdout: String::new(), stderr: e.to_string() }
+        }
+        Err(_) => Run {
+            command: command(checkout, args),
+            status: None,
+            stdout: String::new(),
+            stderr: format!("timed out after {}s", timeout.as_secs()),
+        },
+    }
+}
+
+pub async fn run_async(checkout: &Path, args: &[&str]) -> Run {
+    run_async_with_timeout(checkout, args, OPENSPEC_TIMEOUT).await
 }
 
 pub fn run(checkout: &Path, args: &[&str]) -> Run {
@@ -205,6 +233,20 @@ fn call(runner: &Runner<'_>, checkout: &Path, args: &[String]) -> Run {
 /// Read one change's leaves, or refuse with a kind and the command it ran.
 pub fn read(target: &Target<'_>, runner: &Runner<'_>) -> Result<Vec<Leaf>, RpcError> {
     let run = call(runner, target.checkout, &graph_args(target.change));
+    parse_read_output(&run)
+}
+
+/// Async version of [`read`] using bounded-concurrency `tokio::process::Command`
+/// with `OPENSPEC_TIMEOUT`.
+pub async fn read_async(target: &Target<'_>) -> Result<Vec<Leaf>, RpcError> {
+    let args = graph_args(target.change);
+    let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
+    let run = run_async(target.checkout, &borrowed).await;
+    parse_read_output(&run)
+}
+
+/// Pure parser for `openspec task graph --change <c> --json` output.
+pub fn parse_read_output(run: &Run) -> Result<Vec<Leaf>, RpcError> {
     let hint = "a change whose graph cannot be read is refused for this pass; it is not a change with no work";
     if run.status != Some(0) {
         let said = !run.stderr.trim().is_empty();
@@ -557,6 +599,20 @@ struct Issue {
 /// depends on. One `openspec validate --strict --json` per change per pass.
 pub fn accepted(target: &Target<'_>, runner: &Runner<'_>) -> Result<(), RpcError> {
     let run = call(runner, target.checkout, &validate_args(target.change));
+    parse_accepted_output(target.change, &run)
+}
+
+/// Async version of [`accepted`] using bounded-concurrency `tokio::process::Command`
+/// with `OPENSPEC_TIMEOUT`.
+pub async fn accepted_async(target: &Target<'_>) -> Result<(), RpcError> {
+    let args = validate_args(target.change);
+    let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
+    let run = run_async(target.checkout, &borrowed).await;
+    parse_accepted_output(target.change, &run)
+}
+
+/// Pure parser for `openspec validate <c> --strict --json` output.
+pub fn parse_accepted_output(change: &str, run: &Run) -> Result<(), RpcError> {
     let hint = "a leaf is admitted only from an accepted change; fix the artifact the validation report names, then wake admission again";
     if run.status != Some(0) {
         return Err(RpcError::new(
@@ -581,7 +637,7 @@ pub fn accepted(target: &Target<'_>, runner: &Runner<'_>) -> Result<(), RpcError
         .and_then(|item| item.issues.iter().find(|issue| issue.level == "ERROR").or_else(|| item.issues.first()))
         .map(|issue| issue.message.clone())
         .unwrap_or_else(|| "the report names no item".to_string());
-    Err(RpcError::new(KIND_UNACCEPTED, format!("change {} is not accepted: {said}", target.change), hint))
+    Err(RpcError::new(KIND_UNACCEPTED, format!("change {change} is not accepted: {said}"), hint))
 }
 
 /// One change's leaves and whether its artifacts are accepted. Read once per
@@ -1038,5 +1094,15 @@ mod tests {
             serde_json::to_vec(&second).expect("serializes"),
             "byte for byte, including the order"
         );
+    }
+
+    #[tokio::test]
+    async fn zero_timeout_returns_unavailable_error() {
+        let dir = std::env::temp_dir();
+        let run = run_async_with_timeout(&dir, &["--version"], std::time::Duration::ZERO).await;
+        assert_eq!(run.status, None);
+        assert!(run.stderr.contains("timed out"), "{}", run.stderr);
+        let err = parse_read_output(&run).expect_err("timed out run must fail");
+        assert_eq!(err.kind, KIND_UNAVAILABLE);
     }
 }

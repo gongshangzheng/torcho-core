@@ -61,12 +61,12 @@ where
 {
     let _guard = locks.acquire(&record.repo_id).await;
     hook("enter", &record.workspace_id);
-    let result = merge_locked(record, main_checkout, target_branch, bump);
+    let result = merge_locked(record, main_checkout, target_branch, bump).await;
     hook("leave", &record.workspace_id);
     result
 }
 
-fn merge_locked<F>(
+async fn merge_locked<F>(
     record: &WorkspaceRecord,
     main_checkout: &Path,
     target_branch: Option<&str>,
@@ -75,7 +75,7 @@ fn merge_locked<F>(
 where
     F: FnOnce(&str) -> Result<u64, RpcError>,
 {
-    let current = git::current_branch(main_checkout)?;
+    let current = git::current_branch(main_checkout).await?;
     let target = match target_branch {
         Some(expected) => {
             if current != expected {
@@ -106,8 +106,8 @@ where
     // record names; anything else means the record no longer describes the
     // checkout, and merging on that basis would move the wrong commits.
     let ws_path = Path::new(&record.path);
-    let ws_head = git::verify_commit(ws_path, "HEAD")?;
-    let branch_head = git::verify_commit(main_checkout, &format!("refs/heads/{}", record.branch))?;
+    let ws_head = git::verify_commit(ws_path, "HEAD").await?;
+    let branch_head = git::verify_commit(main_checkout, &format!("refs/heads/{}", record.branch)).await?;
     if ws_head != branch_head {
         return Err(err(
             KIND_MISMATCH,
@@ -119,11 +119,11 @@ where
         ));
     }
 
-    let head_before = git::verify_commit(main_checkout, "HEAD")?;
-    let fast_forward_possible = git::is_ancestor(main_checkout, &head_before, &branch_head);
-    if let Err(merge_err) = git::merge_no_edit(main_checkout, &record.branch) {
-        let conflicts = git::unmerged_paths(main_checkout).unwrap_or_default();
-        let _ = git::merge_abort(main_checkout);
+    let head_before = git::verify_commit(main_checkout, "HEAD").await?;
+    let fast_forward_possible = git::is_ancestor(main_checkout, &head_before, &branch_head).await;
+    if let Err(merge_err) = git::merge_no_edit(main_checkout, &record.branch).await {
+        let conflicts = git::unmerged_paths(main_checkout).await.unwrap_or_default();
+        let _ = git::merge_abort(main_checkout).await;
         if !conflicts.is_empty() {
             return Err(err(
                 KIND_MERGE_CONFLICT,
@@ -133,7 +133,7 @@ where
         }
         return Err(merge_err);
     }
-    let head_after = git::verify_commit(main_checkout, "HEAD")?;
+    let head_after = git::verify_commit(main_checkout, "HEAD").await?;
     let generation = bump(&record.workspace_id)?;
     Ok(MergeOutcome {
         workspace_id: record.workspace_id.clone(),

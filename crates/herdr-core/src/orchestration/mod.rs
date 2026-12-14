@@ -30,6 +30,15 @@ use std::path::Path;
 /// The directory every orchestration file lives in, under the session state dir.
 pub const DIR: &str = "orchestration";
 
+/// Maximum concurrent orchestration subprocesses (`git`, `lsof`, `openspec`, probes).
+pub const ORCH_SUBPROCESS_LIMIT: usize = 8;
+
+static SUBPROCESS_SEM: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(ORCH_SUBPROCESS_LIMIT);
+
+pub(crate) async fn subprocess_permit() -> tokio::sync::SemaphorePermit<'static> {
+    SUBPROCESS_SEM.acquire().await.expect("orchestration subprocess semaphore is never closed")
+}
+
 pub struct Tables {
     pub workspaces: workspace::Table,
     pub leases: leases::Table,

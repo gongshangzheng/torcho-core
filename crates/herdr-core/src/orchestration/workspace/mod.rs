@@ -5,7 +5,7 @@ use crate::orchestration::git;
 use crate::orchestration::types::{RepoRecord, WorkspaceFile, WorkspaceRecord};
 use crate::paths::read_state;
 use crate::rpc::RpcError;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -38,6 +38,9 @@ pub fn mint_id() -> String {
 pub struct Table {
     pub repos: BTreeMap<String, RepoRecord>,
     pub workspaces: BTreeMap<String, WorkspaceRecord>,
+    pub creating_workspaces: BTreeSet<String>,
+    pub removing_workspaces: BTreeSet<String>,
+    pub reserving_workspaces: BTreeSet<String>,
     dirty: AtomicBool,
 }
 
@@ -70,8 +73,8 @@ impl Table {
 
     /// The registered repository a checkout belongs to, by resolved common
     /// directory. Two checkouts of one repository resolve to one record.
-    pub fn repo_for(&self, checkout: &Path) -> Result<RepoRecord, RpcError> {
-        let common = git::common_dir(checkout)?;
+    pub async fn repo_for(&self, checkout: &Path) -> Result<RepoRecord, RpcError> {
+        let common = git::common_dir(checkout).await?;
         self.repo_by_common_dir(&common).ok_or_else(|| {
             err(
                 KIND_NOT_REGISTERED,
@@ -86,11 +89,26 @@ impl Table {
         self.repos.values().find(|repo| repo.common_dir == common).cloned()
     }
 
+    /// Pure in-memory repository registration from a pre-resolved `common_dir`.
+    /// Must only be called with a verified non-bare repository common directory.
+    pub fn register_repository_with_common_dir(&mut self, common: &Path, now_ms: u64) -> Result<RepoRecord, RpcError> {
+        if let Some(existing) = self.repo_by_common_dir(common) {
+            return Ok(existing);
+        }
+        let repo_id = mint_id();
+        let name = self.slot_name(common, &repo_id)?;
+        let record =
+            RepoRecord { repo_id, name, common_dir: common.to_string_lossy().into_owned(), registered_ms: now_ms };
+        self.repos.insert(record.repo_id.clone(), record.clone());
+        self.mark_dirty();
+        Ok(record)
+    }
+
     /// Records a repository by the common directory a checkout resolves to.
     /// Registering a second checkout of the same repository returns the
     /// existing record unchanged.
-    pub fn register_repository(&mut self, checkout: &Path, now_ms: u64) -> Result<RepoRecord, RpcError> {
-        if git::is_bare(checkout)? {
+    pub async fn register_repository(&mut self, checkout: &Path, now_ms: u64) -> Result<RepoRecord, RpcError> {
+        if git::is_bare(checkout).await? {
             return Err(err(
                 KIND_BARE,
                 format!("{} is a bare repository; torcho workspaces need a working tree", checkout.display()),
@@ -98,21 +116,9 @@ impl Table {
                     .into(),
             ));
         }
-        let common = git::common_dir(checkout)?;
-        if let Some(existing) = self.repo_by_common_dir(&common) {
-            return Ok(existing);
-        }
-        // The remote identity distinguishes a fork that shares a directory
-        // spelling; the common directory stays the identity either way. It is
-        // read here but not stored: no decision in this child needs it.
-        let _remote = git::remote_identity(checkout);
-        let repo_id = mint_id();
-        let name = self.slot_name(&common, &repo_id)?;
-        let record =
-            RepoRecord { repo_id, name, common_dir: common.to_string_lossy().into_owned(), registered_ms: now_ms };
-        self.repos.insert(record.repo_id.clone(), record.clone());
-        self.mark_dirty();
-        Ok(record)
+        let common = git::common_dir(checkout).await?;
+        let _remote = git::remote_identity(checkout).await;
+        self.register_repository_with_common_dir(&common, now_ms)
     }
 
     /// Raises a workspace record's generation after a metadata change.
@@ -211,22 +217,22 @@ pub struct CreateOutcome {
     pub reused: bool,
 }
 
-/// Creates a managed worktree for `branch` from `base` and writes its record.
-///
-/// The repository must already be registered (by common directory). The
-/// target is always `<root>/<repo>/<repo>/<name>`; an existing directory there
-/// is refused and never adopted. Any failure after the worktree was added
-/// removes that worktree before the error returns, so a half-created
-/// workspace is never left behind.
-pub fn create_workspace(
-    table: &mut Table,
+/// Phase 1 outcome of [`prepare_create`].
+pub enum CreatePlan {
+    Reused(WorkspaceRecord),
+    Create { target: PathBuf, target_text: String },
+}
+
+/// Phase 1 (under `Core.state`): validate inputs, check reservations and
+/// existing workspace/branch conflicts without touching disk or git.
+pub fn prepare_create(
+    table: &Table,
     root: &Path,
-    checkout: &Path,
+    repo: &RepoRecord,
     name: &str,
     branch: &str,
     base: &str,
-    now_ms: u64,
-) -> Result<CreateOutcome, RpcError> {
+) -> Result<CreatePlan, RpcError> {
     if branch.is_empty() || base.is_empty() {
         return Err(err(
             KIND_NAME,
@@ -234,13 +240,19 @@ pub fn create_workspace(
             "name both: `torcho workspace create <name> --branch <branch> --base <ref>`".into(),
         ));
     }
-    let repo = table.repo_for(checkout)?;
     let target = workspace_path(root, &repo.name, name)?;
     let target_text = target.to_string_lossy().into_owned();
 
+    if table.creating_workspaces.contains(&target_text) {
+        return Err(err(
+            KIND_EXISTS,
+            format!("workspace creation at {} is already in progress", target.display()),
+            "wait for the in-flight creation to finish, then retry".into(),
+        ));
+    }
     if let Some(existing) = table.workspaces.values().find(|w| w.path == target_text) {
         if existing.repo_id == repo.repo_id && existing.branch == branch {
-            return Ok(CreateOutcome { record: existing.clone(), reused: true });
+            return Ok(CreatePlan::Reused(existing.clone()));
         }
         return Err(err(
             KIND_EXISTS,
@@ -253,11 +265,106 @@ pub fn create_workspace(
             "run `torcho workspace ls` to see it, or choose another name".into(),
         ));
     }
+    if let Some(held) = table.workspaces.values().find(|w| w.repo_id == repo.repo_id && w.branch == branch) {
+        return Err(err(
+            KIND_BRANCH_HELD,
+            format!("branch {branch} is already held by workspace {} at {}", held.workspace_id, held.path),
+            format!("run `torcho workspace ls` and work in {}, or choose another branch", held.path),
+        ));
+    }
+    Ok(CreatePlan::Create { target, target_text })
+}
+
+/// Phase 2 (outside `Core.state`): create the git worktree on disk and verify
+/// it appears in `git worktree list`. Rolls back the created tree on failure.
+pub async fn create_worktree_git(
+    checkout: &Path,
+    target: &Path,
+    branch: &str,
+    base: &str,
+) -> Result<PathBuf, RpcError> {
     if target.symlink_metadata().is_ok() {
         return Err(err(
             KIND_EXISTS,
             format!("{} already exists and is not a managed workspace; it will not be adopted", target.display()),
             format!("inspect `ls {}` yourself, then remove it or choose another name", target.display()),
+        ));
+    }
+    git::verify_commit(checkout, base).await?;
+    let branch_existed = git::branch_exists(checkout, branch).await;
+    if branch_existed {
+        git::worktree_add_existing_branch(checkout, target, branch).await?;
+    } else if let Err(e) = git::worktree_add_new_branch(checkout, target, branch, base).await {
+        if git::branch_exists(checkout, branch).await {
+            let _ = git::branch_delete(checkout, branch).await;
+        }
+        return Err(e);
+    }
+
+    let cleanup = |cause: RpcError| async move {
+        match git::worktree_remove(checkout, target).await {
+            Ok(()) => cause,
+            Err(remove) => err(
+                KIND_MISMATCH,
+                format!(
+                    "{}; additionally the fresh worktree at {} could not be removed: {}",
+                    cause.message,
+                    target.display(),
+                    remove.message
+                ),
+                format!(
+                    "remove it by hand: `git -C {} worktree remove --force {}`",
+                    checkout.display(),
+                    target.display()
+                ),
+            ),
+        }
+    };
+    let listed = match git::worktree_list(checkout).await {
+        Ok(listed) => listed,
+        Err(e) => return Err(cleanup(e).await),
+    };
+    let canonical_target = target.canonicalize().unwrap_or_else(|_| target.to_path_buf());
+    let verified = listed.iter().any(|entry| {
+        entry.path.canonicalize().unwrap_or_else(|_| entry.path.clone()) == canonical_target
+            && entry.branch.as_deref() == Some(format!("refs/heads/{branch}").as_str())
+    });
+    if !verified {
+        return Err(cleanup(err(
+            KIND_MISMATCH,
+            format!("worktree at {} is not registered on branch {branch}", target.display()),
+            format!(
+                "inspect `git -C {} worktree list --porcelain`, then run `torcho workspace ls`",
+                checkout.display()
+            ),
+        ))
+        .await);
+    }
+    git::common_dir(checkout).await
+}
+
+/// Phase 4 rollback (outside `Core.state`): remove an orphaned worktree when
+/// Phase 3 rejects after git already added it.
+pub async fn rollback_worktree_git(checkout: &Path, target: &Path) {
+    let _ = git::worktree_remove(checkout, target).await;
+}
+
+/// Phase 3 (under `Core.state`): re-check conflicts and commit the new
+/// `WorkspaceRecord` in memory.
+pub fn commit_create(
+    table: &mut Table,
+    repo: &RepoRecord,
+    target_text: String,
+    name: &str,
+    branch: &str,
+    common: &Path,
+    now_ms: u64,
+) -> Result<CreateOutcome, RpcError> {
+    if let Some(existing) = table.workspaces.values().find(|w| w.path == target_text) {
+        return Err(err(
+            KIND_EXISTS,
+            format!("path {target_text} is already workspace {} on branch {}", existing.workspace_id, existing.branch),
+            "run `torcho workspace ls` to see it, or choose another name".into(),
         ));
     }
     if let Some(held) = table.workspaces.values().find(|w| w.repo_id == repo.repo_id && w.branch == branch) {
@@ -267,72 +374,10 @@ pub fn create_workspace(
             format!("run `torcho workspace ls` and work in {}, or choose another branch", held.path),
         ));
     }
-
-    git::verify_commit(checkout, base)?;
-    let branch_existed = git::branch_exists(checkout, branch);
-    if branch_existed {
-        git::worktree_add_existing_branch(checkout, &target, branch)?;
-    } else if let Err(e) = git::worktree_add_new_branch(checkout, &target, branch, base) {
-        // `worktree add -b` creates the branch before it creates the
-        // directory, so a failed add can leave a branch with no worktree.
-        // Drop exactly that branch; the original refusal still returns.
-        if git::branch_exists(checkout, branch) {
-            let _ = git::branch_delete(checkout, branch);
-        }
-        return Err(e);
-    }
-
-    // From here the worktree exists on disk; every failure removes it again.
-    let cleanup = |table: &Table, cause: RpcError| -> RpcError {
-        match git::worktree_remove(checkout, &target) {
-            Ok(()) => cause,
-            Err(remove) => {
-                let _ = table;
-                err(
-                    KIND_MISMATCH,
-                    format!(
-                        "{}; additionally the fresh worktree at {} could not be removed: {}",
-                        cause.message,
-                        target.display(),
-                        remove.message
-                    ),
-                    format!(
-                        "remove it by hand: `git -C {} worktree remove --force {}`",
-                        checkout.display(),
-                        target.display()
-                    ),
-                )
-            }
-        }
-    };
-    let listed = match git::worktree_list(checkout) {
-        Ok(listed) => listed,
-        Err(e) => return Err(cleanup(table, e)),
-    };
-    let canonical_target = target.canonicalize().unwrap_or_else(|_| target.clone());
-    let verified = listed.iter().any(|entry| {
-        entry.path.canonicalize().unwrap_or_else(|_| entry.path.clone()) == canonical_target
-            && entry.branch.as_deref() == Some(format!("refs/heads/{branch}").as_str())
-    });
-    if !verified {
-        return Err(cleanup(
-            table,
-            err(
-                KIND_MISMATCH,
-                format!("worktree at {} is not registered on branch {branch}", target.display()),
-                format!(
-                    "inspect `git -C {} worktree list --porcelain`, then run `torcho workspace ls`",
-                    checkout.display()
-                ),
-            ),
-        ));
-    }
-
-    let common = git::common_dir(checkout)?;
     let record = WorkspaceRecord {
         workspace_id: mint_id(),
         generation: 1,
-        repo_id: repo.repo_id,
+        repo_id: repo.repo_id.clone(),
         path: target_text,
         branch: branch.to_string(),
         created_ms: now_ms,
@@ -344,23 +389,53 @@ pub fn create_workspace(
     Ok(CreateOutcome { record, reused: false })
 }
 
+/// Creates a managed worktree for `branch` from `base` and writes its record.
+pub async fn create_workspace(
+    table: &mut Table,
+    root: &Path,
+    checkout: &Path,
+    name: &str,
+    branch: &str,
+    base: &str,
+    now_ms: u64,
+) -> Result<CreateOutcome, RpcError> {
+    let repo = table.repo_for(checkout).await?;
+    let (target, target_text) = match prepare_create(table, root, &repo, name, branch, base)? {
+        CreatePlan::Reused(record) => return Ok(CreateOutcome { record, reused: true }),
+        CreatePlan::Create { target, target_text } => (target, target_text),
+    };
+    let common = create_worktree_git(checkout, &target, branch, base).await?;
+    commit_create(table, &repo, target_text, name, branch, &common, now_ms)
+}
+
 mod merge;
 mod preflight;
 #[cfg(test)]
 mod tests;
 
 pub use merge::{KIND_MERGE_CONFLICT, KIND_MERGE_TARGET, MergeLocks, MergeOutcome, merge_workspace};
-pub use preflight::{PreflightItem, PreflightReport, preflight};
+pub use preflight::{PreflightItem, PreflightReport, preflight, preflight_facts};
+
+/// Phase 2 (outside `Core.state`): remove the git worktree and merged branch.
+pub async fn remove_worktree_git(record: &WorkspaceRecord) -> Result<(), RpcError> {
+    let main_checkout = git::main_worktree(Path::new(&record.common_dir)).await?;
+    let ws_path = Path::new(&record.path);
+    git::worktree_remove(&main_checkout, ws_path).await?;
+    if let Err(e) = git::branch_delete_merged(&main_checkout, &record.branch).await {
+        return Err(err(
+            git::KIND_GIT,
+            format!(
+                "worktree {} was removed but branch {} could not be deleted: {}; the record stays",
+                record.path, record.branch, e.message
+            ),
+            format!("delete it by hand once merged: `git -C {} branch -d {}`", main_checkout.display(), record.branch),
+        ));
+    }
+    Ok(())
+}
 
 /// Removes a workspace: worktree, branch and record, in that order.
-///
-/// The six-item preflight runs inside this same operation and any blocked
-/// item refuses here, changing nothing — there is no force path around the
-/// lease or the barrier. The branch is deleted with `git branch -d` (never
-/// `-D`) only because a passing preflight proved it merged. The only other
-/// worktree removal in this child is the rollback inside
-/// [`create_workspace`], which removes only the tree it just created.
-pub fn remove_workspace(
+pub async fn remove_workspace(
     table: &mut Table,
     leases: &crate::orchestration::leases::Table,
     barrier_path: &Path,
@@ -375,28 +450,11 @@ pub fn remove_workspace(
             "run `torcho workspace ls` to see registered workspaces".into(),
         )
     })?;
-    let report = preflight(table, leases, barrier_path, workspace_id, target, exclude_pids)?;
+    let report = preflight_facts(&record, leases, barrier_path, target, exclude_pids).await?;
     if let Some(refusal) = report.refusal() {
         return Err(refusal);
     }
-
-    // Git commands run from the main worktree, derived from the common
-    // directory through git itself (first worktree-list entry), never from
-    // inside the tree being removed and never reconstructed from the
-    // common directory's parent.
-    let main_checkout = git::main_worktree(Path::new(&record.common_dir))?;
-    let ws_path = Path::new(&record.path);
-    git::worktree_remove(&main_checkout, ws_path)?;
-    if let Err(e) = git::branch_delete_merged(&main_checkout, &record.branch) {
-        return Err(err(
-            git::KIND_GIT,
-            format!(
-                "worktree {} was removed but branch {} could not be deleted: {}; the record stays",
-                record.path, record.branch, e.message
-            ),
-            format!("delete it by hand once merged: `git -C {} branch -d {}`", main_checkout.display(), record.branch),
-        ));
-    }
+    remove_worktree_git(&record).await?;
     table.workspaces.remove(workspace_id);
     table.mark_dirty();
     Ok(record)

@@ -54,7 +54,7 @@ pub struct Core {
     /// own once-per-boot guard stays in `orchestration::Tables`; this is the
     /// published observation of it, not a second guard.
     startup_reconciled: std::sync::atomic::AtomicBool,
-    pub(crate) verification: Mutex<crate::orchestration::report::VerificationTracker>,
+    verification: Mutex<crate::orchestration::report::VerificationTracker>,
     registry_writer: RegistryWriter,
 }
 
@@ -328,9 +328,20 @@ impl Core {
         Ok(core)
     }
 
+    pub(crate) fn lock_verification(
+        &self,
+    ) -> std::sync::MutexGuard<'_, crate::orchestration::report::VerificationTracker> {
+        debug_assert!(
+            !holding_state_lock(),
+            "lock order violation: Core.verification must be acquired before Core.state"
+        );
+        self.verification.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
     /// Hand one observed finish to the run side. The caller holds the state lock,
     /// and nothing here touches disk: the run and lease tables only mark
-    /// themselves dirty for the ordered writer.
+    /// themselves dirty for the ordered writer, and report file persistence is
+    /// dispatched off-lock through `notes::Job::PersistReport`.
     fn observe_run_finish(&self, st: &mut State, id: u32) {
         let Some(terminal) = st.reg.terminals.get(&id).cloned() else { return };
         let recorded = crate::orchestration::run::hooks::observe_finish(
@@ -339,13 +350,30 @@ impl Core {
             &terminal,
             now_ms(),
         );
-        if let Err(e) = recorded {
-            let _ = writeln!(io::stderr(), "core: cannot record a run finish: {}", e.message);
-        }
-        // Base row 13 extension: the settled run's report capture, then the
-        // document publication for the change this observation made.
-        if let Err(e) = crate::orchestration::report::capture_settled(self, st, &terminal) {
-            let _ = writeln!(io::stderr(), "core: cannot capture a run report: {}", e.message);
+        match recorded {
+            Ok(crate::orchestration::run::hooks::Finish::Ignored)
+            | Ok(crate::orchestration::run::hooks::Finish::AlreadyObserved) => return,
+            Ok(crate::orchestration::run::hooks::Finish::Settled)
+            | Ok(crate::orchestration::run::hooks::Finish::Recorded) => {
+                if let Some(record) = st.orchestration.runs.runs.values().find(|r| {
+                    r.terminal.as_deref() == Some(terminal.address.as_str())
+                        && r.report.status != crate::orchestration::run::ReportStatus::Preserved
+                        && r.report.status != crate::orchestration::run::ReportStatus::AbsentConfirmed
+                }) {
+                    let captured = crate::orchestration::report::trailing_in_state(self, st, &terminal);
+                    if let Some(body) = captured.trailing {
+                        let _ = self.jobs.send(crate::notes::Job::PersistReport {
+                            run_id: record.run_id.clone(),
+                            attempt: record.attempt,
+                            body,
+                        });
+                    }
+                }
+            }
+            Ok(crate::orchestration::run::hooks::Finish::Parked(_)) => {}
+            Err(e) => {
+                let _ = writeln!(io::stderr(), "core: cannot record a run finish: {}", e.message);
+            }
         }
         crate::orchestration::docs::publish(self, st);
     }

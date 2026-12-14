@@ -56,12 +56,21 @@ pub struct Captured {
 /// production settle path and tests read trailing text the same way. A
 /// whitespace-only tail is filtered here, so empty output means absent.
 pub fn trailing_in_state(core: &crate::runtime::Core, st: &crate::runtime::State, terminal: &Terminal) -> Captured {
-    let trailing = core.screen_text(st, terminal_id_of(core, terminal));
+    let Some(id) = terminal_id_of(terminal) else {
+        eprintln!(
+            "core: terminal address {:?} carries no id; capture cannot read {}",
+            terminal.address,
+            core.paths.state.display()
+        );
+        return Captured { trailing: None };
+    };
+    let trailing = core.screen_text(st, id);
     Captured { trailing: trailing.filter(|text| !text.trim_end().is_empty()) }
 }
 
 /// The production settle capture: read the trailing text from the held
 /// state, then store and record it through `capture_at_settle`.
+#[cfg(test)]
 pub fn capture_settled(
     core: &crate::runtime::Core,
     st: &mut crate::runtime::State,
@@ -71,19 +80,59 @@ pub fn capture_settled(
     capture_at_settle(core, &mut st.orchestration.runs, terminal, &captured)
 }
 
-fn terminal_id_of(core: &crate::runtime::Core, terminal: &Terminal) -> u32 {
-    crate::terminals::parse_id(&terminal.address)
-        .or_else(|| {
-            // A machine-prefixed address (machine/t7): the id after the slash.
-            terminal.address.rsplit('/').next().and_then(crate::terminals::parse_id)
-        })
-        .unwrap_or_else(|| {
-            panic!(
-                "terminal address {:?} carries no id; capture cannot read {}",
-                terminal.address,
-                core.paths.state.display()
-            )
-        })
+fn terminal_id_of(terminal: &Terminal) -> Option<u32> {
+    crate::terminals::parse_id(&terminal.address).or_else(|| {
+        // A machine-prefixed address (machine/t7): the id after the slash.
+        terminal.address.rsplit('/').next().and_then(crate::terminals::parse_id)
+    })
+}
+
+/// Write a capped report body to `reports/<run_id>-<attempt>.txt` via atomic
+/// file write. Safe to call on a blocking thread outside `Core.state`.
+pub fn write_report_body_blocking(
+    state: &Path,
+    run_id: &str,
+    attempt: u32,
+    body: &str,
+) -> Result<Option<(String, bool)>, RpcError> {
+    let (kept, truncated) = cap_body(body);
+    if kept.trim_end().is_empty() {
+        return Ok(None);
+    }
+    let dir = bodies_dir(state);
+    std::fs::create_dir_all(&dir).map_err(|e| RpcError::internal(format!("cannot create {}: {e}", dir.display())))?;
+    let name = body_file_name(run_id, attempt);
+    let path = dir.join(format!("{run_id}-{attempt}.txt"));
+    crate::paths::write_atomic(&path, kept.as_bytes())
+        .map_err(|e| RpcError::internal(format!("cannot store the report body {}: {e}", path.display())))?;
+    Ok(Some((name, truncated)))
+}
+
+/// Record `ReportStatus::Preserved` in memory for a run whose report body was
+/// already persisted to disk.
+pub fn record_preserved_report(
+    runs: &mut Table,
+    run_id: &str,
+    attempt: u32,
+    name: String,
+    truncated: bool,
+) -> Result<CaptureOutcome, RpcError> {
+    let Some(mut next) = runs.get(run_id, attempt).cloned() else {
+        return Ok(CaptureOutcome::NoRun);
+    };
+    if next.report.status == ReportStatus::Preserved || next.report.status == ReportStatus::AbsentConfirmed {
+        return Ok(CaptureOutcome::Already(attempt));
+    }
+    verdict::record_report(
+        &mut next,
+        attempt,
+        ReportStatus::Preserved,
+        Some(name.clone()),
+        truncated.then(|| format!("truncated at {REPORT_BODY_MAX_BYTES} bytes, kept from the end")),
+        None,
+    )?;
+    runs.put(next)?;
+    Ok(CaptureOutcome::Stored { run_id: run_id.to_string(), attempt, location: name })
 }
 
 /// Capture at settle, idempotent across a second sighting of the same finish.
@@ -108,27 +157,11 @@ pub fn capture_at_settle(
     let Some(body) = captured.trailing.as_deref() else {
         return Ok(CaptureOutcome::Empty(record.attempt));
     };
-    let (kept, truncated) = cap_body(body);
-    if kept.trim_end().is_empty() {
+    let Some((name, truncated)) = write_report_body_blocking(&core.paths.state, &record.run_id, record.attempt, body)?
+    else {
         return Ok(CaptureOutcome::Empty(record.attempt));
-    }
-    let name = body_file_name(&record.run_id, record.attempt);
-    let path = bodies_dir(&core.paths.state).join(format!("{}-{}.txt", record.run_id, record.attempt));
-    std::fs::create_dir_all(bodies_dir(&core.paths.state))
-        .map_err(|e| RpcError::internal(format!("cannot create {}: {e}", bodies_dir(&core.paths.state).display())))?;
-    crate::paths::write_atomic(&path, kept.as_bytes())
-        .map_err(|e| RpcError::internal(format!("cannot store the report body {}: {e}", path.display())))?;
-    let mut next = record.clone();
-    verdict::record_report(
-        &mut next,
-        record.attempt,
-        ReportStatus::Preserved,
-        Some(name.clone()),
-        truncated.then(|| format!("truncated at {REPORT_BODY_MAX_BYTES} bytes, kept from the end")),
-        None,
-    )?;
-    runs.put(next)?;
-    Ok(CaptureOutcome::Stored { run_id: record.run_id, attempt: record.attempt, location: name })
+    };
+    record_preserved_report(runs, &record.run_id, record.attempt, name, truncated)
 }
 
 /// Record the absent disposition for a settled run whose trailing output was
@@ -423,7 +456,7 @@ fn decide_verification(run: VerifyRun) -> Option<VerificationVerdict> {
 }
 
 fn candidates(core: &Arc<crate::runtime::Core>) -> Vec<VerificationCandidate> {
-    let mut tracker = core.verification.lock().unwrap_or_else(|p| p.into_inner());
+    let mut tracker = core.lock_verification();
     let st = core.lock();
     if st.stopping {
         return Vec::new();
@@ -463,7 +496,7 @@ fn candidates(core: &Arc<crate::runtime::Core>) -> Vec<VerificationCandidate> {
 
 fn release_candidate(core: &Arc<crate::runtime::Core>, candidate: &VerificationCandidate, suppress: bool) {
     {
-        let mut tracker = core.verification.lock().unwrap_or_else(|p| p.into_inner());
+        let mut tracker = core.lock_verification();
         let key = (candidate.run_id.clone(), candidate.attempt);
         if suppress {
             tracker.suppressed.insert(key.clone(), candidate.revision);
@@ -473,12 +506,12 @@ fn release_candidate(core: &Arc<crate::runtime::Core>, candidate: &VerificationC
     core.changed.notify_waiters();
 }
 
-fn head(path: &str) -> Result<String, RpcError> {
-    crate::orchestration::git::verify_commit(Path::new(path), "HEAD")
+async fn head_async(path: &str) -> Result<String, RpcError> {
+    crate::orchestration::git::verify_commit(Path::new(path), "HEAD").await
 }
 
-fn tracked_dirty(path: &str) -> Result<Vec<String>, RpcError> {
-    let text = crate::orchestration::git::tracked_status_porcelain(Path::new(path))?;
+async fn tracked_dirty_async(path: &str) -> Result<Vec<String>, RpcError> {
+    let text = crate::orchestration::git::tracked_status_porcelain(Path::new(path)).await?;
     Ok(text.lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_string).collect())
 }
 
@@ -490,11 +523,11 @@ async fn verify_one(core: Arc<crate::runtime::Core>, candidate: VerificationCand
         let Some(workspace_path) = candidate.workspace_path.as_deref() else {
             return VerifyRun::Error("workspace path is missing".to_string());
         };
-        let before = match head(workspace_path) {
+        let before = match head_async(workspace_path).await {
             Ok(before) => before,
             Err(error) => return VerifyRun::Error(error.message),
         };
-        let dirty_before = match tracked_dirty(workspace_path) {
+        let dirty_before = match tracked_dirty_async(workspace_path).await {
             Ok(paths) => paths,
             Err(error) => return VerifyRun::Error(error.message),
         };
@@ -508,11 +541,11 @@ async fn verify_one(core: Arc<crate::runtime::Core>, candidate: VerificationCand
         if core.lock().stopping || outcomes.iter().any(is_stopping_outcome) {
             return VerifyRun::Stopped;
         }
-        let after = match head(workspace_path) {
+        let after = match head_async(workspace_path).await {
             Ok(after) => after,
             Err(error) => return VerifyRun::Error(error.message),
         };
-        let dirty_after = match tracked_dirty(workspace_path) {
+        let dirty_after = match tracked_dirty_async(workspace_path).await {
             Ok(paths) => paths,
             Err(error) => return VerifyRun::Error(error.message),
         };

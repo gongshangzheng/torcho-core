@@ -128,15 +128,65 @@ pub(in crate::api) use lease::*;
 pub(in crate::api) use run::*;
 pub(in crate::api) use workspace::*;
 
+pub(super) enum ReservationKind {
+    Creating,
+    Removing,
+}
+
+pub(super) struct WorkspaceReservation {
+    core: Arc<Core>,
+    kind: ReservationKind,
+    key: String,
+    armed: bool,
+}
+
+impl WorkspaceReservation {
+    pub(super) fn new(core: Arc<Core>, kind: ReservationKind, key: String) -> Self {
+        Self { core, kind, key, armed: true }
+    }
+
+    pub(super) fn release(mut self, st: &mut crate::runtime::State) {
+        self.remove_from(st);
+        self.armed = false;
+    }
+
+    fn remove_from(&self, st: &mut crate::runtime::State) {
+        match self.kind {
+            ReservationKind::Creating => {
+                st.orchestration.workspaces.creating_workspaces.remove(&self.key);
+            }
+            ReservationKind::Removing => {
+                st.orchestration.workspaces.removing_workspaces.remove(&self.key);
+            }
+        }
+    }
+}
+
+impl Drop for WorkspaceReservation {
+    fn drop(&mut self) {
+        if self.armed {
+            let mut st = self.core.lock();
+            self.remove_from(&mut st);
+        }
+    }
+}
+
 pub(super) async fn graph_list(core: Ctx<'_>, p: GraphListParams) -> Result<graph::Report, RpcError> {
     let checkout = PathBuf::from(&p.checkout);
     let target = graph::Target { checkout: &checkout, change: &p.change };
-    let source = graph::read(&target, &graph::run)
-        .map(|leaves| graph::GraphFacts { leaves, accepted: graph::accepted(&target, &graph::run) });
+    let source = match graph::read_async(&target).await {
+        Ok(leaves) => Ok(graph::GraphFacts { leaves, accepted: graph::accepted_async(&target).await }),
+        Err(e) => Err(e),
+    };
+    let common = crate::orchestration::git::common_dir(&checkout).await.ok();
     let repo_id = {
         let st = core.lock();
-        st.orchestration.workspaces.repo_for(&checkout).map(|r| r.repo_id).unwrap_or_default()
+        common
+            .as_deref()
+            .and_then(|c| st.orchestration.workspaces.repo_by_common_dir(c))
+            .map(|r| r.repo_id)
+            .unwrap_or_default()
     };
-    let (target_result, live_runs) = plan_target(core, &checkout, &p.change, &source)?;
+    let (target_result, live_runs) = plan_target(core, &checkout, &p.change, &source).await?;
     Ok(graph::report(&p.change, &repo_id, &source, &target_result, &live_runs, now_ms()))
 }
