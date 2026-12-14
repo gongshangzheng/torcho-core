@@ -3,7 +3,7 @@
 #+OPENSPEC_TASK_MODEL: leaf-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 
-* TODO Split builtin skill sources and migrate the boundary reference
+* DONE Split builtin skill sources and migrate the boundary reference
 :PROPERTIES:
 :ID: b122c4b4-625c-4bc7-985d-db106d6cf544
 :FILES: crates/herdr-core/src/skill/**,crates/herdr-core/src/SKILL.md,crates/herdr-core/src/cli.rs,skills/herdr-core/SKILL.md,skills/torcho/SKILL.md,crates/herdr-core/tests/skill.rs
@@ -11,7 +11,15 @@
 Split the single embedded manual into terminal and supervised-run sources under ~crates/herdr-core/src/skill/~, rewrite and migrate ~agent-skill-boundaries.org~ from ~tangwen-orchestration~ so ~torcho~ and the OpenSpec task graph are the authority instead of ~orch~, add the ~skills/torcho/SKILL.md~ stub, and move ~hc --skill~ onto the terminal source with exactly one cross-reference line in each manual. Passing this leaf proves ~hc --skill~ output equals the terminal source and the two sources no longer contain each other's chapters.
 ** Acceptance Criteria
 Every added or touched Rust file measures strictly below 48,000 bytes by ~wc -c~; ~crates/herdr-core/src/SKILL.md~ is removed and ~cli.rs~ embeds ~skill/terminal.md~ through ~skill/mod.rs~; the migrated ~skill/boundaries.org~ contains no instruction presenting an ~orch~ command as current authority; ~cargo test --locked -p herdr-core --test skill~ passes including the torcho stub frontmatter and pointer checks and the one-line cross-reference assertions in both directions; ~cargo fmt --all -- --check~ exits 0.
-* TODO Implement torcho --skill, skill install, and skill check
+** Evidence
+*** [PASS] 2026-12-14T16:04:53.808Z Leaf 1: split embedded manuals, migrate boundary reference, add torcho stub
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: a3220a1cb5ea8c6f6f380a38fdc8aff3e01ae0adcf0b004b82b09448e13e98b7
+:RECORDED_AT: 2026-12-14T16:04:53.808Z
+:END:
+Implemented in commit c819dd2 (refactor(herdr-core): split embedded skill manuals and migrate boundary reference). Added crates/herdr-core/src/skill/{terminal.md,supervision.md,boundaries.org,mod.rs}; deleted crates/herdr-core/src/SKILL.md; cli.rs now prints crate::skill::TERMINAL; added skills/torcho/SKILL.md; migrated boundaries.org names torcho and openspec as authority and carries no retired orch commands. Rust file sizes (wc -c): cli.rs 36347, lib.rs 975, skill/mod.rs 2241 (leaf1 form 335), tests/skill.rs 20368. Validated after commit: cargo fmt --all -- --check exit 0; cargo test --locked -p herdr-core --test skill exit 0 (13 passed at final wave state).
+* DONE Implement torcho --skill, skill install, and skill check
 :PROPERTIES:
 :ID: 255d8b31-ad3d-456e-94e3-d118055b2d55
 :DEPENDS_ON: b122c4b4-625c-4bc7-985d-db106d6cf544
@@ -21,6 +29,14 @@ Every added or touched Rust file measures strictly below 48,000 bytes by ~wc -c~
 Add offline handling in ~crates/herdr-core/src/cli/orch.rs~ and a new ~crates/herdr-core/src/cli/skill.rs~ module: sole-argument ~torcho --skill~ prints the supervision source before clap and without a core connection, ~torcho skill install [--global]~ materializes SKILL.md with the managed sha256 header, ~references/agent-skill-boundaries.org~ verbatim, and a last-written ~.verbatim-manifest.json~ into the project or global target without creating symlinks or deleting unmanaged files, and ~torcho skill check [--global]~ verifies read-only against embedded bytes, exiting 0 on match and non-zero with the observed difference list on missing, differing, or unreadable files. Passing this leaf proves install then check agrees byte for byte in an isolated home and that tampering or deleting a file is reported by name.
 ** Acceptance Criteria
 Every added or touched Rust file measures strictly below 48,000 bytes by ~wc -c~; mock-free integration tests against the real ~torcho~ binary in isolated HOME and project directories pass for --skill output equality, global and project install targets, manifest digest agreement, no-symlink assertion, HOME-unset global refusal, check exit 0 after install, tamper drift named with non-zero exit, deletion named missing with non-zero exit, and check leaving the tree byte-identical; ~crates/herdr-core/tests/cli_docs.rs~ validates the torcho skill help tree and supervision-source examples against the real torcho binary while docs/commands.md stays the hc document; ~cargo fmt --all -- --check~, ~cargo clippy --locked --all-targets -- -D warnings~, and ~cargo test --locked -p herdr-core --test skill --test cli_docs~ exit 0.
+** Evidence
+*** [PASS] 2026-12-14T16:04:54.430Z Leaf 2: implement torcho --skill and offline skill install/check with tests
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: e4c7bc41c5e245a2f683452554c6e808473e759e521a65733ce82056eadde2d3
+:RECORDED_AT: 2026-12-14T16:04:54.430Z
+:END:
+Implemented in commit d610e60 (feat(herdr-core): add torcho skill command surface and offline install check). Added crates/herdr-core/src/cli/skill.rs and offline handling in cli/orch.rs; torcho --skill prints supervision.md before clap/paths; skill install/check resolve project or global target offline, write managed header + verbatim reference + last-written manifest, create no symlinks, and check read-only reports missing/differing/unreadable. Extended tests/skill.rs (13 tests) and tests/cli_docs.rs (3 tests) using real torcho binary, isolated HOME/project, no mocks. Rust file sizes (wc -c): cli/skill.rs 4574, cli/orch.rs 21882, skill/mod.rs 2241, tests/skill.rs 20368, tests/cli_docs.rs 12936, cli.rs 36347 (all below 48000). Validated after commit: cargo fmt exit 0; cargo clippy --locked --all-targets -- -D warnings exit 0; cargo test --locked -p herdr-core --lib exit 0 (503 passed, 1 ignored); --test skill 13 passed; --test cli_docs 3 passed; --test compat 2 passed.
 * TODO Wire install-local skill refresh and prove the sandbox end to end
 :PROPERTIES:
 :ID: f11ed186-d7b4-4725-8402-ce602b716856
