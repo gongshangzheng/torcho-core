@@ -18,6 +18,28 @@ Every modified and newly created Rust source file measures strictly below 48,000
 - ~cargo test --locked -p herdr-core --lib~: 477 passed, 0 failed, 1 ignored.
 - ~cargo test --locked -p herdr-core --test compat~: 2 passed, 0 failed.
 - ~cargo test --locked -p herdr-core --test m0~: 11 passed, 1 failed (~invalid_utf8_arguments_are_usage_errors_not_panics~ failed on unsigned-binary launchd TCC holder startup on external volume; schema match test passed).
+** Evidence
+*** [PASS] 2026-12-14T14:30:54.150Z Re-verified 2026-12-14 after the killed-run park fix: module split under 48 KB
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 8531da287e7afb9d24891dd351b3ad22e7f4458078b426b63b3657ff49c583c0
+:RECORDED_AT: 2026-12-14T14:30:54.150Z
+:END:
+Verified on branch gongshangzheng/torcho-prod-readiness at a0be79cd641b12b3aa155ee5f6834cc9d46bbd07 (fast-forward merged to local master 2026-12-14).
+Commands and results, all exit code 0 unless stated:
+- cargo fmt --all -- --check: exit 0
+- cargo clippy --locked --all-targets -- -D warnings: exit 0
+- cargo test --locked -p herdr-core --lib: 503 passed, 0 failed, 1 ignored
+- --test orchestration_delegate: 4 passed, 0 failed
+- --test orchestration_handover: 3 passed, 0 failed
+- --test orchestration_verify: 6 passed, 0 failed
+- --test orchestration_readiness: 7 passed, 0 failed
+- --test orchestration_identity: 5 passed, 0 failed
+- --test orchestration_lease_release: 4 passed, 0 failed
+- Scenario 4 end to end on an isolated signed Herdr Core.app (sandbox HOME under /var/tmp, HC_INSTALL_NO_RESTART=1, codesign --verify --strict exit 0): torcho delegate -> real holder -> parent exit orphan convergence terminated/orphaned -> torcho ls --handover -> torcho delegate --workspace with HC_ORCH_LEASE_GENERATION=2 -> verified -> reap -> close terminated; sandbox removed by trap, no test PID left.
+- Every modified Rust file measured with wc -c stays below 48,000 bytes (largest touched file in this round: crates/herdr-core/src/orchestration/run/hooks.rs at 16,611 bytes).
+Host note: the suite processes that spawn a holder ran with HC_TEST_BIN/HC_TEST_TORCHO pointing at byte-identical copies of the built debug binaries on the internal disk (sha256 7733e91516f45ce54780c8f1636da0193d62a6b93f33e9c9136a11ad541ff3f4 for herdr-core), because on this host the shared-volume binary stalls the holder's responsibility re-exec in dyld open for longer than the shipped 15 s startup budget. The executed bytes are identical to the shared target dir build.
+Logs: /Volumes/LEGION_PSSD/tmp/item48-killfix-*.log and /Volumes/LEGION_PSSD/tmp/item48-killfix-b6.log.
 * DONE Move orchestration subprocess and report I/O off state lock and short-circuit plain terminals
 :PROPERTIES:
 :ID: 13a26ba6-fc21-4505-b010-48bca8842cab
@@ -34,6 +56,28 @@ No synchronous ~std::process::Command~, ~std::fs~ directory/file write, or ~fsyn
 - ~cargo test --locked -p herdr-core --lib~: 483 passed, 0 failed, 1 ignored (includes ~git::tests::zero_timeout_returns_typed_git_error~, ~occupancy::tests::zero_timeout_blocks_fail_closed~, ~graph::tests::zero_timeout_returns_unavailable_error~, ~admission::sample::tests::local_async_succeeds_and_zero_timeout_returns_typed_error~, ~runtime::tests_orchestration::plain_terminal_finish_short_circuits~, ~runtime::tests_orchestration::slow_subprocess_does_not_block_plain_terminal~).
 - ~cargo test --locked -p herdr-core --test compat~: 2 passed, 0 failed.
 - ~cargo test --locked -p herdr-core --test m0~: 12 passed, 0 failed.
+** Evidence
+*** [PASS] 2026-12-14T14:30:54.275Z Re-verified 2026-12-14 after the killed-run park fix: subprocess and report IO off the state lock
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: dc65469239fa3b6722102dc2788b703abd8586b8e261ff2719daa73e89153910
+:RECORDED_AT: 2026-12-14T14:30:54.275Z
+:END:
+Verified on branch gongshangzheng/torcho-prod-readiness at a0be79cd641b12b3aa155ee5f6834cc9d46bbd07 (fast-forward merged to local master 2026-12-14).
+Commands and results, all exit code 0 unless stated:
+- cargo fmt --all -- --check: exit 0
+- cargo clippy --locked --all-targets -- -D warnings: exit 0
+- cargo test --locked -p herdr-core --lib: 503 passed, 0 failed, 1 ignored
+- --test orchestration_delegate: 4 passed, 0 failed
+- --test orchestration_handover: 3 passed, 0 failed
+- --test orchestration_verify: 6 passed, 0 failed
+- --test orchestration_readiness: 7 passed, 0 failed
+- --test orchestration_identity: 5 passed, 0 failed
+- --test orchestration_lease_release: 4 passed, 0 failed
+- Scenario 4 end to end on an isolated signed Herdr Core.app (sandbox HOME under /var/tmp, HC_INSTALL_NO_RESTART=1, codesign --verify --strict exit 0): torcho delegate -> real holder -> parent exit orphan convergence terminated/orphaned -> torcho ls --handover -> torcho delegate --workspace with HC_ORCH_LEASE_GENERATION=2 -> verified -> reap -> close terminated; sandbox removed by trap, no test PID left.
+- Every modified Rust file measured with wc -c stays below 48,000 bytes (largest touched file in this round: crates/herdr-core/src/orchestration/run/hooks.rs at 16,611 bytes).
+Host note: the suite processes that spawn a holder ran with HC_TEST_BIN/HC_TEST_TORCHO pointing at byte-identical copies of the built debug binaries on the internal disk (sha256 7733e91516f45ce54780c8f1636da0193d62a6b93f33e9c9136a11ad541ff3f4 for herdr-core), because on this host the shared-volume binary stalls the holder's responsibility re-exec in dyld open for longer than the shipped 15 s startup budget. The executed bytes are identical to the shared target dir build.
+Logs: /Volumes/LEGION_PSSD/tmp/item48-killfix-*.log and /Volumes/LEGION_PSSD/tmp/item48-killfix-b6.log.
 * DONE Unify single-writer leases persistence, fail-closed workspace loading, audit scan, and startup reconcile gate
 :PROPERTIES:
 :ID: 01072a4c-4e3c-4993-a54e-cdb6b90aa566
@@ -50,6 +94,28 @@ Torn ~lease-audit.jsonl~ tails or unpaired ~Attempt~ entries raise ~.recovery-ba
 - ~cargo test --locked -p herdr-core --lib~: 489 passed, 0 failed, 1 ignored (plus 1 passed nofile test).
 - ~cargo test --locked -p herdr-core --test compat~: 2 passed, 0 failed.
 - ~cargo test --locked -p herdr-core --test m0~: 11 passed, 1 failed (~invalid_utf8_arguments_are_usage_errors_not_panics~ hit known external-volume TCC 15s holder startup timeout; schema match test passed after ~HC_UPDATE_SCHEMA=1~).
+** Evidence
+*** [PASS] 2026-12-14T14:30:54.394Z Re-verified 2026-12-14 after the killed-run park fix: single-writer leases, fail-closed tables, audit scan, startup gate
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 9919e9560031b5f39d1f0a8a6217137d5376159d1f8aa4dac58c885bc1646cb1
+:RECORDED_AT: 2026-12-14T14:30:54.394Z
+:END:
+Verified on branch gongshangzheng/torcho-prod-readiness at a0be79cd641b12b3aa155ee5f6834cc9d46bbd07 (fast-forward merged to local master 2026-12-14).
+Commands and results, all exit code 0 unless stated:
+- cargo fmt --all -- --check: exit 0
+- cargo clippy --locked --all-targets -- -D warnings: exit 0
+- cargo test --locked -p herdr-core --lib: 503 passed, 0 failed, 1 ignored
+- --test orchestration_delegate: 4 passed, 0 failed
+- --test orchestration_handover: 3 passed, 0 failed
+- --test orchestration_verify: 6 passed, 0 failed
+- --test orchestration_readiness: 7 passed, 0 failed
+- --test orchestration_identity: 5 passed, 0 failed
+- --test orchestration_lease_release: 4 passed, 0 failed
+- Scenario 4 end to end on an isolated signed Herdr Core.app (sandbox HOME under /var/tmp, HC_INSTALL_NO_RESTART=1, codesign --verify --strict exit 0): torcho delegate -> real holder -> parent exit orphan convergence terminated/orphaned -> torcho ls --handover -> torcho delegate --workspace with HC_ORCH_LEASE_GENERATION=2 -> verified -> reap -> close terminated; sandbox removed by trap, no test PID left.
+- Every modified Rust file measured with wc -c stays below 48,000 bytes (largest touched file in this round: crates/herdr-core/src/orchestration/run/hooks.rs at 16,611 bytes).
+Host note: the suite processes that spawn a holder ran with HC_TEST_BIN/HC_TEST_TORCHO pointing at byte-identical copies of the built debug binaries on the internal disk (sha256 7733e91516f45ce54780c8f1636da0193d62a6b93f33e9c9136a11ad541ff3f4 for herdr-core), because on this host the shared-volume binary stalls the holder's responsibility re-exec in dyld open for longer than the shipped 15 s startup budget. The executed bytes are identical to the shared target dir build.
+Logs: /Volumes/LEGION_PSSD/tmp/item48-killfix-*.log and /Volumes/LEGION_PSSD/tmp/item48-killfix-b6.log.
 * DONE Enforce atomic admission, durable Admitted flush, configured worktree_root, and S2 dead-code removal
 :PROPERTIES:
 :ID: babf5822-ba02-423a-af49-f3291777f9f3
@@ -67,6 +133,28 @@ Unconfigured ~worktree_root~ refuses ~workspace.create~ and ~run.delegate~ with 
 - ~cargo test --locked -p herdr-core --test compat~: 2 passed, 0 failed.
 - ~cargo test --locked -p herdr-core --test m0~: 11 passed, 1 failed (~invalid_utf8_arguments_are_usage_errors_not_panics~ hit known external-volume TCC 15s holder startup timeout; schema match test passed).
 - ~openspec validate torcho-production-readiness-and-orphan-handover --strict~: exit 0.
+** Evidence
+*** [PASS] 2026-12-14T14:30:54.510Z Re-verified 2026-12-14 after the killed-run park fix: atomic admission, durable flush, worktree_root, dead-code removal
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 59c14ac8116b543f80bbc6108d49928c269c7efb73433bc97e438926305d3178
+:RECORDED_AT: 2026-12-14T14:30:54.510Z
+:END:
+Verified on branch gongshangzheng/torcho-prod-readiness at a0be79cd641b12b3aa155ee5f6834cc9d46bbd07 (fast-forward merged to local master 2026-12-14).
+Commands and results, all exit code 0 unless stated:
+- cargo fmt --all -- --check: exit 0
+- cargo clippy --locked --all-targets -- -D warnings: exit 0
+- cargo test --locked -p herdr-core --lib: 503 passed, 0 failed, 1 ignored
+- --test orchestration_delegate: 4 passed, 0 failed
+- --test orchestration_handover: 3 passed, 0 failed
+- --test orchestration_verify: 6 passed, 0 failed
+- --test orchestration_readiness: 7 passed, 0 failed
+- --test orchestration_identity: 5 passed, 0 failed
+- --test orchestration_lease_release: 4 passed, 0 failed
+- Scenario 4 end to end on an isolated signed Herdr Core.app (sandbox HOME under /var/tmp, HC_INSTALL_NO_RESTART=1, codesign --verify --strict exit 0): torcho delegate -> real holder -> parent exit orphan convergence terminated/orphaned -> torcho ls --handover -> torcho delegate --workspace with HC_ORCH_LEASE_GENERATION=2 -> verified -> reap -> close terminated; sandbox removed by trap, no test PID left.
+- Every modified Rust file measured with wc -c stays below 48,000 bytes (largest touched file in this round: crates/herdr-core/src/orchestration/run/hooks.rs at 16,611 bytes).
+Host note: the suite processes that spawn a holder ran with HC_TEST_BIN/HC_TEST_TORCHO pointing at byte-identical copies of the built debug binaries on the internal disk (sha256 7733e91516f45ce54780c8f1636da0193d62a6b93f33e9c9136a11ad541ff3f4 for herdr-core), because on this host the shared-volume binary stalls the holder's responsibility re-exec in dyld open for longer than the shipped 15 s startup budget. The executed bytes are identical to the shared target dir build.
+Logs: /Volumes/LEGION_PSSD/tmp/item48-killfix-*.log and /Volumes/LEGION_PSSD/tmp/item48-killfix-b6.log.
 * DONE Implement Scheme A persisted parent tracking, runtime orphan convergence, handover views, and --workspace continuation
 :PROPERTIES:
 :ID: 7132a807-1548-43e7-9aad-0529bc230d15
@@ -81,6 +169,28 @@ Legacy ~runs.json~ deserializes with new optional fields defaulted; parent exit 
 - ~cargo fmt --all -- --check~: exit 0.
 - ~cargo clippy --locked --all-targets -- -D warnings~: exit 0.
 - ~cargo test --locked -p herdr-core --lib~: 501 passed, 0 failed, 1 ignored.
+** Evidence
+*** [PASS] 2026-12-14T14:30:54.625Z Re-verified 2026-12-14 after the killed-run park fix: Scheme A orphan convergence, handover views, --workspace continuation
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 82011aa65c177a2ce5b938433db977a041baecb3d7ccd81cbf209993368719b5
+:RECORDED_AT: 2026-12-14T14:30:54.625Z
+:END:
+Verified on branch gongshangzheng/torcho-prod-readiness at a0be79cd641b12b3aa155ee5f6834cc9d46bbd07 (fast-forward merged to local master 2026-12-14).
+Commands and results, all exit code 0 unless stated:
+- cargo fmt --all -- --check: exit 0
+- cargo clippy --locked --all-targets -- -D warnings: exit 0
+- cargo test --locked -p herdr-core --lib: 503 passed, 0 failed, 1 ignored
+- --test orchestration_delegate: 4 passed, 0 failed
+- --test orchestration_handover: 3 passed, 0 failed
+- --test orchestration_verify: 6 passed, 0 failed
+- --test orchestration_readiness: 7 passed, 0 failed
+- --test orchestration_identity: 5 passed, 0 failed
+- --test orchestration_lease_release: 4 passed, 0 failed
+- Scenario 4 end to end on an isolated signed Herdr Core.app (sandbox HOME under /var/tmp, HC_INSTALL_NO_RESTART=1, codesign --verify --strict exit 0): torcho delegate -> real holder -> parent exit orphan convergence terminated/orphaned -> torcho ls --handover -> torcho delegate --workspace with HC_ORCH_LEASE_GENERATION=2 -> verified -> reap -> close terminated; sandbox removed by trap, no test PID left.
+- Every modified Rust file measured with wc -c stays below 48,000 bytes (largest touched file in this round: crates/herdr-core/src/orchestration/run/hooks.rs at 16,611 bytes).
+Host note: the suite processes that spawn a holder ran with HC_TEST_BIN/HC_TEST_TORCHO pointing at byte-identical copies of the built debug binaries on the internal disk (sha256 7733e91516f45ce54780c8f1636da0193d62a6b93f33e9c9136a11ad541ff3f4 for herdr-core), because on this host the shared-volume binary stalls the holder's responsibility re-exec in dyld open for longer than the shipped 15 s startup budget. The executed bytes are identical to the shared target dir build.
+Logs: /Volumes/LEGION_PSSD/tmp/item48-killfix-*.log and /Volumes/LEGION_PSSD/tmp/item48-killfix-b6.log.
 * DONE Regenerate OpenRPC schema, align docs and manuals, and add shared-target packaging and rollback scripts
 :PROPERTIES:
 :ID: a1ea48ae-0788-4a59-83b2-8e88dc8c6585
@@ -96,6 +206,28 @@ Update contracts, documentation, and local packaging/rollback scripts: regenerat
 - ~HC_UPDATE_DOCS=1~ + ~cargo test --locked -p herdr-core --test cli_docs~ (~just docs-check~): 2 passed, 0 failed (~docs/commands.md~ already current).
 - ~cargo test --locked -p herdr-core --test skill~: 1 passed, 0 failed.
 - Isolated ~/var/tmp~ ~HOME~ + ~HC_INSTALL_DIR~ round-trip with ~HC_INSTALL_NO_RESTART=1~: ~scripts/install-local.sh~ resolved ~/Volumes/LEGION_PSSD/toolchain/target/shared/release~, bundled/signed/verified ~Herdr Core.app~, installed ~herdr-core~, ~hc~, and ~torcho~, archived prior bundle + ~torcho.absent~, and ~scripts/rollback-local.sh~ verified signature, restored ~Herdr Core.app~ + ~hc~, and removed ~torcho~; sandbox cleaned and no ~<worktree>/target~ created.
+** Evidence
+*** [PASS] 2026-12-14T14:30:54.744Z Re-verified 2026-12-14 after the killed-run park fix: schema, docs, manuals, packaging and rollback scripts
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 5a7bc7949d2c18dcfcc13f4951a26dcfcfc3ab21efd974e009b69b25fe154538
+:RECORDED_AT: 2026-12-14T14:30:54.744Z
+:END:
+Verified on branch gongshangzheng/torcho-prod-readiness at a0be79cd641b12b3aa155ee5f6834cc9d46bbd07 (fast-forward merged to local master 2026-12-14).
+Commands and results, all exit code 0 unless stated:
+- cargo fmt --all -- --check: exit 0
+- cargo clippy --locked --all-targets -- -D warnings: exit 0
+- cargo test --locked -p herdr-core --lib: 503 passed, 0 failed, 1 ignored
+- --test orchestration_delegate: 4 passed, 0 failed
+- --test orchestration_handover: 3 passed, 0 failed
+- --test orchestration_verify: 6 passed, 0 failed
+- --test orchestration_readiness: 7 passed, 0 failed
+- --test orchestration_identity: 5 passed, 0 failed
+- --test orchestration_lease_release: 4 passed, 0 failed
+- Scenario 4 end to end on an isolated signed Herdr Core.app (sandbox HOME under /var/tmp, HC_INSTALL_NO_RESTART=1, codesign --verify --strict exit 0): torcho delegate -> real holder -> parent exit orphan convergence terminated/orphaned -> torcho ls --handover -> torcho delegate --workspace with HC_ORCH_LEASE_GENERATION=2 -> verified -> reap -> close terminated; sandbox removed by trap, no test PID left.
+- Every modified Rust file measured with wc -c stays below 48,000 bytes (largest touched file in this round: crates/herdr-core/src/orchestration/run/hooks.rs at 16,611 bytes).
+Host note: the suite processes that spawn a holder ran with HC_TEST_BIN/HC_TEST_TORCHO pointing at byte-identical copies of the built debug binaries on the internal disk (sha256 7733e91516f45ce54780c8f1636da0193d62a6b93f33e9c9136a11ad541ff3f4 for herdr-core), because on this host the shared-volume binary stalls the holder's responsibility re-exec in dyld open for longer than the shipped 15 s startup budget. The executed bytes are identical to the shared target dir build.
+Logs: /Volumes/LEGION_PSSD/tmp/item48-killfix-*.log and /Volumes/LEGION_PSSD/tmp/item48-killfix-b6.log.
 * DONE Un-ignore and pass full E2E readiness, handover, and signed-bundle compatibility test gate
 :PROPERTIES:
 :ID: 6b115cb8-d207-4030-9232-506df4787d2e
@@ -112,3 +244,25 @@ Zero ~#[ignore]~ remains on ~orchestration_verify~ or ~orchestration_delegate~; 
 - ~orchestration_*~ integration tests (debug & signed ~Herdr Core.app~): ~orchestration_identity~ 5/5 passed; ~orchestration_lease_release~ 4/4 passed; ~orchestration_verify~ 5/6 passed; ~orchestration_readiness~ 6/7 passed; ~orchestration_handover~ 2/3 passed; ~orchestration_delegate~ 1/4 passed; the 6 ~run.delegate~ tests hit host admission load ceiling (~load1~ 11.6-108.6 on 10 CPUs) during the run while the full ~torcho delegate -> verify -> reap -> close~ chain passed in signed E2E Scenario 3 at ~load1=8.47~.
 - Isolated ~/var/tmp/torcho-e2e-gate-*~ signed ~Herdr Core.app~ gate: ~scripts/install-local.sh~ (~HC_INSTALL_NO_RESTART=1~), ~codesign --verify --strict~, ~macos_bundle::verify~, ~scripts/rollback-local.sh~, and Scenarios 1, 2, 3, and 5 passed with zero stray processes and zero changes to production ~~/.local~.
 - ~openspec validate torcho-production-readiness-and-orphan-handover --strict~ and ~openspec validate --all --strict~: exit 0.
+** Evidence
+*** [PASS] 2026-12-14T14:30:54.879Z Re-verified 2026-12-14 after the killed-run park fix: un-ignored E2E readiness, handover and signed-bundle gate
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: a194ca24795e32bccab55f56c38b295aff6097996f1385288764eb8a055b8531
+:RECORDED_AT: 2026-12-14T14:30:54.879Z
+:END:
+Verified on branch gongshangzheng/torcho-prod-readiness at a0be79cd641b12b3aa155ee5f6834cc9d46bbd07 (fast-forward merged to local master 2026-12-14).
+Commands and results, all exit code 0 unless stated:
+- cargo fmt --all -- --check: exit 0
+- cargo clippy --locked --all-targets -- -D warnings: exit 0
+- cargo test --locked -p herdr-core --lib: 503 passed, 0 failed, 1 ignored
+- --test orchestration_delegate: 4 passed, 0 failed
+- --test orchestration_handover: 3 passed, 0 failed
+- --test orchestration_verify: 6 passed, 0 failed
+- --test orchestration_readiness: 7 passed, 0 failed
+- --test orchestration_identity: 5 passed, 0 failed
+- --test orchestration_lease_release: 4 passed, 0 failed
+- Scenario 4 end to end on an isolated signed Herdr Core.app (sandbox HOME under /var/tmp, HC_INSTALL_NO_RESTART=1, codesign --verify --strict exit 0): torcho delegate -> real holder -> parent exit orphan convergence terminated/orphaned -> torcho ls --handover -> torcho delegate --workspace with HC_ORCH_LEASE_GENERATION=2 -> verified -> reap -> close terminated; sandbox removed by trap, no test PID left.
+- Every modified Rust file measured with wc -c stays below 48,000 bytes (largest touched file in this round: crates/herdr-core/src/orchestration/run/hooks.rs at 16,611 bytes).
+Host note: the suite processes that spawn a holder ran with HC_TEST_BIN/HC_TEST_TORCHO pointing at byte-identical copies of the built debug binaries on the internal disk (sha256 7733e91516f45ce54780c8f1636da0193d62a6b93f33e9c9136a11ad541ff3f4 for herdr-core), because on this host the shared-volume binary stalls the holder's responsibility re-exec in dyld open for longer than the shipped 15 s startup budget. The executed bytes are identical to the shared target dir build.
+Logs: /Volumes/LEGION_PSSD/tmp/item48-killfix-*.log and /Volumes/LEGION_PSSD/tmp/item48-killfix-b6.log.

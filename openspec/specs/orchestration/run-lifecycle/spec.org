@@ -51,12 +51,11 @@ decision needs them.
 - *THEN* the record carries no exit code, signal, pid, or screen content
 
 ** Requirement: The record carries the master's field list
-The record SHALL carry the master's field list: ~run_id~, ~attempt~,
-~state~, ~parked_from~, ~reclaim_policy~, ~survival~, ~panel~, ~role~,
-~task~, ~machine~, ~terminal~, ~workspace_id~, ~lease_id~, ~evidence~,
-~report~, ~last_exit~, ~outcome~, ~acceptance~, ~created_ms~, and
-~updated_ms~. ~park_reason~ SHALL be present exactly while the run is
-parked.
+The record SHALL carry the master's field list (~run_id~ through ~updated_ms~,
+including ~acceptance~) plus backward-compatible optional fields
+~parent_terminal~, ~parent_exited_ms~, and ~handover~ (~#[serde(default)]~)
+without duplicating live terminal facts. ~park_reason~ SHALL be present
+exactly while parked.
 
 *** Scenario: A park reason exists exactly while parked
 - *WHEN* a run is parked and read back
@@ -69,6 +68,10 @@ parked.
 *** Scenario: Acceptance is written at admission and immutable
 - *WHEN* a run is delegated with acceptance commands and any later request carries different commands
 - *THEN* the record still carries the commands stated at admission, and the later request is refused with the field named
+
+*** Scenario: Parent relation and handover fields persist with backward compatibility
+- *WHEN* a ~runs.json~ file written before this change is loaded beside newly delegated runs carrying ~parent_terminal~, ~parent_exited_ms~, and ~handover~
+- *THEN* legacy records deserialize cleanly with those optional fields absent and new runs persist them across daemon restarts without duplicating live terminal fields
 
 ** Requirement: Transition history is bounded to the last 32 edges
 The record SHALL keep a transition history of at most 32 edges, each edge naming
@@ -111,19 +114,11 @@ or by any other event.
 - *THEN* the record enters ~Terminated~, the history edge names ~decide~ and marks the step a skip, and the reason and basis are persisted
 
 ** Requirement: The orphaned abandon is the second skip and only it leaves a park
-The transition from the orphaned park to ~Terminated~ on an ~abandon~ SHALL be
-admissible only with an observed exit fact, a write lease released through the
-audited path or absent, and a deliberately kept workspace. It SHALL be marked as
-a skip in the history, SHALL be the only automatic edge out of any parking state,
-and SHALL record outcome ~orphaned~.
-
-*** Scenario: An orphaned abandon records a skip
-- *WHEN* the daemon observes the child's exit for a run parked with cause ~orphaned_observed~, the lease is released in audit order or absent, and the workspace was kept
-- *THEN* the record enters ~Terminated~ with outcome ~orphaned~ and the history edge names ~abandon~ and marks the step a skip
-
-*** Scenario: A parked run whose lease release fails stays parked
-- *WHEN* the workspace was kept but the audited lease release fails or leaves the recovery barrier standing
-- *THEN* the run stays in the orphaned park with its lease and the diagnostic names the audited release as the blocker
+The transition from the orphaned park (~Blocked~ with cause ~orphaned_observed~)
+to ~Terminated~ on ~abandon~ SHALL be admissible only with an observed exit fact,
+a write lease released through the audited path or absent, and a deliberately
+kept workspace. It SHALL be marked as a skip in the history, SHALL be the only
+automatic edge out of any parking state, and SHALL record outcome ~orphaned~.
 
 *** Scenario: An orphaned abandon records a skip
 - *WHEN* the daemon observes the child's exit for a run parked with cause ~orphaned_observed~, the lease is released in audit order or absent, and the workspace was kept
@@ -259,11 +254,12 @@ partial match.
 - *THEN* the blockers name ~exit_not_proven~ and ~report_not_disposed~ together
 
 ** Requirement: The finish observation enters through one daemon call site
-The run side SHALL observe a terminal's end from ~Core::record_finish~, the
-single place the daemon records a finish through every cause: an exit, a killed
-terminal, a lost holder, and a restart that adopted nothing. The same call SHALL
-classify the lease records bound to that terminal, so the lease classification
-and the run's settle or park decision come from one observation.
+The run side SHALL observe a terminal's end from ~Core::record_finish~, which
+SHALL classify bound leases and settle or park the run from one observation.
+On ~Finish::Ignored~ or ~Finish::AlreadyObserved~, ~Core::observe_run_finish~
+SHALL short-circuit with zero screen reads, zero report capture, and zero
+~docs::publish~ calls. Report writes SHALL run outside ~Core.state~ without
+panicking on terminal addresses.
 
 *** Scenario: The exit fact and the lease classification come from one observation
 - *WHEN* a terminal finishes with an observed exit code
@@ -272,6 +268,14 @@ and the run's settle or park decision come from one observation.
 *** Scenario: Holder loss reaches the run side
 - *WHEN* the holder dies and the daemon records the finish as ~holder_lost~
 - *THEN* the bound run parks in ~NeedsHuman~ through the same call and no second observation path exists
+
+*** Scenario: Plain terminal finish short-circuits with zero orchestration I/O
+- *WHEN* a plain non-orchestration terminal finishes or is killed
+- *THEN* ~Core::observe_run_finish~ returns immediately after ~Finish::Ignored~, reads no screen snapshot for reporting, creates no report directory or file, and triggers no ~docs::publish~
+
+*** Scenario: Bound run report body writes outside the state lock
+- *WHEN* a bound run finishes with non-empty trailing output
+- *THEN* the trailing text is copied in memory while ~Core.state~ is held and written atomically to ~reports/<run_id>-<attempt>.txt~ asynchronously outside ~Core.state~
 
 ** Requirement: A sub-agent's terminal dies with its parent through the shipped path
 A run admitted ~ephemeral_parent~ SHALL have its terminal started with
@@ -288,19 +292,20 @@ existing orphan handling terminates the child.
 - *THEN* the run's terminal keeps running
 
 ** Requirement: An orphaned run converges only on the observed child exit
-After a parent ends, a bound ~ephemeral_parent~ run SHALL converge only when the
-child terminal's exit fact is observed. Only then SHALL the write lease be
-released in the audit order and the run close ~Terminated~ with outcome
-~orphaned~. An unobserved child exit SHALL park the run in ~NeedsHuman~ with the
-missing observation named and the lease held.
+After parent death, an ~ephemeral_parent~ child run SHALL converge only on an
+observed child exit (~exit_code~ or ~signal~): runtime ~observe_finish~ SHALL
+skip ~Settled~ and ~verify_loop~, capture trailing output, park in
+~Blocked(orphaned_observed)~, release the lease out of lock via the unified
+audited path, record ~handover~, and close ~Terminated(orphaned)~. An unproven
+exit SHALL park in ~NeedsHuman~ holding its ~Blocked~ lease.
 
 *** Scenario: Orphaned closes after the observed exit
-- *WHEN* the child terminal record shows a finished state with an exit code or a signal after parent death
-- *THEN* the lease is released in the audit order and the run is ~Terminated~ with outcome ~orphaned~
+- *WHEN* the parent terminal of an executing ~ephemeral_parent~ child exits and the child terminal ends with an observed exit code or signal
+- *THEN* ~Settled~ and automatic acceptance verification are skipped, the trailing output report is saved outside ~Core.state~, the write lease is released in audit order outside ~Core.state~, structured ~handover~ metadata is recorded, the worktree and branch stay intact, and the run closes ~Terminated~ with outcome ~orphaned~
 
 *** Scenario: An unobserved child exit parks and holds the lease
-- *WHEN* parent death is observed but the child's exit fact is not
-- *THEN* the run parks in ~NeedsHuman~ naming the missing observation and keeps its lease
+- *WHEN* parent death is observed and the child terminal ends with ~holder_lost~ or missing exit code and signal
+- *THEN* the run parks in ~NeedsHuman~ naming the missing observation and keeps its lease classified ~Blocked~
 
 ** Requirement: Orphaning keeps the workspace
 An ~orphaned~ outcome SHALL end the terminal and release the lease, and SHALL
@@ -312,11 +317,12 @@ workspace over.
 - *THEN* its worktree directory and branch still exist and workspace preflight still runs on them
 
 ** Requirement: The run-side reconcile runs once after adoption and before admission
-The daemon SHALL run the run-side reconcile exactly once after startup adoption
-completes and before admission resumes. A run whose terminal was adopted SHALL
-return to its chain state without re-dispatch, a run whose terminal was not
-adopted SHALL park for the unknown exit fact, and acceptance commands SHALL NOT
-be rerun.
+After startup adoption, the daemon SHALL check readability of all three
+orchestration tables, scan ~lease-audit.jsonl~, run ~reconcile_runs_once~, and
+flush updates. It SHALL set ~startup_reconciled = true~ ONLY when every step
+succeeds; otherwise it SHALL retain the failure reason and refuse ~run.delegate~
+and ~graph.list~ with ~startup_reconcile_pending~. Adopted runs keep their chain
+state; unadopted runs park; acceptance is never rerun.
 
 *** Scenario: An adopted run keeps its chain state
 - *WHEN* the daemon restarts while a run is ~Executing~ and its holder still answers
@@ -325,6 +331,10 @@ be rerun.
 *** Scenario: No adoption parks the run
 - *WHEN* the daemon starts where no holder survived
 - *THEN* every affected run parks in ~NeedsHuman~ naming the unknown exit fact and keeps its lease
+
+*** Scenario: Startup reconcile failure keeps admission gated with startup_reconcile_pending
+- *WHEN* any orchestration table is unreadable, the audit scan detects an incomplete deletion, or startup reconciliation errors
+- *THEN* ~startup_reconciled~ remains false with the concrete failure reason retained, and ~run.delegate~ and ~graph.list~ refuse with ~startup_reconcile_pending~ naming that reason
 
 ** Requirement: The once-per-boot guard lives in the orchestration tables
 The guard that makes the startup reconcile a single pass SHALL be held by the
@@ -337,11 +347,12 @@ nothing and change nothing.
 - *THEN* the second call reports no verdicts and the run records are byte-identical
 
 ** Requirement: Recovery classifies each run into four classes, or defers it
-The run side of ~torcho recover~ SHALL classify every run as exactly one of
-~intact~, ~orphaned~, ~unknown~, or ~missing~, and SHALL act per that class as
-this change's ~design.org~ table states. A run whose machine line has not
-settled SHALL be reported ~deferred~ and left byte-identical instead. The
-classification SHALL be reported per run with the observed facts behind it.
+~torcho recover~ SHALL classify every run as ~intact~, ~orphaned~, ~unknown~,
+~missing~, or ~deferred~ using live ~line_states~ and executing any `--apply`
+lease release outside ~Core.state~ via the unified audited path. Parent-death
+checks SHALL consult persisted ~parent_exited_ms~ and ~parent_terminal~ first
+(surviving ~Core::prune~), while keeping already-~Settled~ or ~Verified~ runs
+intact in their chain state.
 
 *** Scenario: Each class acts as its table says
 - *WHEN* recovery runs over one run of each class
@@ -362,6 +373,10 @@ classification SHALL be reported per run with the observed facts behind it.
 *** Scenario: A missing run is named, not cleaned
 - *WHEN* the referenced terminal and worktree are both gone
 - *THEN* the run is reported ~missing~ and no record, directory, or branch is deleted
+
+*** Scenario: Pruned parent terminal still classifies child as orphaned via persisted parent_terminal
+- *WHEN* an ~ephemeral_parent~ child run exited with a proven exit code after its local parent terminal was pruned from ~terminals.json~
+- *THEN* ~recover~ classifies the child run from persisted ~parent_exited_ms~ / ~parent_terminal~ as ~orphaned~ rather than ~intact~
 
 ** Requirement: Recovery is idempotent and is not verification
 Recovery SHALL be idempotent: a second run in a row SHALL change nothing and
@@ -398,8 +413,10 @@ unknown.
 
 ** Requirement: The report body is the trailing terminal output
 The report body SHALL be captured from the run's terminal with ~terminal.read~
-at the moment the run settles, and attached to the run and attempt it belongs
-to. The worker SHALL NOT be required to call any reporting command.
+semantics at the moment the run settles or converges as ~orphaned~ on a proven
+exit, copied in memory and written atomically outside ~Core.state~ to
+~reports/<run_id>-<attempt>.txt~, and attached to the run and attempt it
+belongs to. The worker SHALL NOT be required to call any reporting command.
 
 *** Scenario: A report is captured without a reporting command
 - *WHEN* a worker finishes without calling any reporting command
@@ -408,6 +425,10 @@ to. The worker SHALL NOT be required to call any reporting command.
 *** Scenario: The tail is taken at settle time
 - *WHEN* the run settles
 - *THEN* the captured body is the terminal output after its last turn ended, not an earlier read
+
+*** Scenario: Orphaned child captures trailing output outside the state lock
+- *WHEN* an ~ephemeral_parent~ child converges on a proven exit after parent death with trailing terminal output
+- *THEN* the trailing output is persisted atomically to ~reports/<run_id>-<attempt>.txt~ outside ~Core.state~ and recorded as ~preserved~ before the run closes ~Terminated(orphaned)~
 
 ** Requirement: A verified run needs both the exit fact and passed acceptance
 Verification SHALL require the confirmed exit fact and the passed acceptance
@@ -580,3 +601,33 @@ and its parked disposition. Startup SHALL select only incomplete passes.
 *** Scenario: A parked run is never verified by a raced write
 - *WHEN* the executor's write step finds the record no longer in ~Settled~
 - *THEN* the executor writes nothing, and the verify edge is not applied
+
+** Requirement: Parent exit propagates to bound child runs
+When a parent terminal finishes, the daemon SHALL stamp and persist
+~parent_exited_ms~ on every bound non-terminal child run before ending
+~ephemeral_parent~ children. Child runs already in ~Settled~ or ~Verified~
+before parent death SHALL preserve their chain state and completed work, record
+handover metadata, and enter the pending-handover view.
+
+*** Scenario: Unreaped settled or verified child keeps its chain state and joins handover
+- *WHEN* a child run has already reached ~Settled~ or ~Verified~ before its parent terminal finishes without reaping it
+- *THEN* the child run stays in ~Settled~ or ~Verified~ with its evidence and report preserved, records ~parent_exited_ms~ and handover metadata, and appears in the pending-handover view
+
+*** Scenario: Parent exit timestamp persists before child termination completes
+- *WHEN* a parent terminal of an executing ~ephemeral_parent~ child finishes
+- *THEN* ~parent_exited_ms~ is persisted on the child run before ~Job::Orphaned~ kills the child terminal
+
+** Requirement: Admitted record is durable before workspace creation or terminal spawn
+During ~run.delegate~, the daemon SHALL enqueue ~save_dirty~ and await durable
+~flush_saved~ of the ~Admitted~ run record outside ~Core.state~ lock strictly
+before creating any git worktree or starting any terminal. A failure to flush
+~Admitted~ SHALL abort delegation before any workspace or terminal side effect
+occurs.
+
+*** Scenario: Admitted flush completes before provisioning begins
+- *WHEN* a leaf is admitted during ~run.delegate~
+- *THEN* ~orchestration/runs.json~ on disk already contains the ~Admitted~ record before ~git worktree add~ or ~terminal.run~ begins
+
+*** Scenario: Failed Admitted flush prevents worktree creation and terminal start
+- *WHEN* flushing the newly inserted ~Admitted~ record fails
+- *THEN* ~run.delegate~ returns ~unavailable~ without creating a worktree directory or spawning a terminal

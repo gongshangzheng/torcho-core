@@ -53,13 +53,20 @@ fall back to its own pid as an owner.
 - *THEN* the refusal is typed and no lease owned by the daemon's pid exists
 
 ** Requirement: A fresh identity per acquisition
-Every acquisition SHALL mint a new lease id, a new generation, and a new token. A
-heartbeat or release SHALL present the token and generation of the instance it
-claims; a superseded generation SHALL be refused and SHALL NOT revive it.
+Every acquisition SHALL mint a new ~lease_id~, a monotonically incremented
+per-workspace ~generation~ persisted across releases and daemon restarts (delivered
+to the bound terminal through ~HC_ORCH_LEASE_GENERATION~), and a new 256-bit
+capability token. A heartbeat or release SHALL present the token and generation
+of the instance it claims; a superseded generation SHALL be refused and SHALL NOT
+revive it.
 
 *** Scenario: Superseded generation refused
 - *WHEN* a heartbeat presents the generation of a lease that was released and re-acquired
 - *THEN* it is refused and the current instance is untouched
+
+*** Scenario: Re-acquisition after release increments generation across restarts
+- *WHEN* a workspace's generation 1 write lease is released, the daemon restarts or stays running, and a successor acquires a new write lease on the same workspace
+- *THEN* the new lease records generation 2, delivers ~HC_ORCH_LEASE_GENERATION=2~ to the successor terminal, and generation 1 credentials are refused
 
 ** Requirement: One decision point under the core state lock
 Every lease decision SHALL be made by one function, ~leases::decide~, called only
@@ -98,21 +105,33 @@ its exit evidence, and SHALL NOT become reclaimable from expiry alone.
 - *THEN* it lists as active and is not pruned (I8)
 
 ** Requirement: Audited deletion order
-Deletion SHALL append an attempt record and flush it, remove the record, flush
-the containing directory, and append a result record under the same operation id.
-The audit log SHALL be append-only and SHALL live beside the lease records.
+Every write to ~leases.json~ SHALL serialize through the single ordered
+~RegistryWriter~ using unique per-write temp filenames. Deletion SHALL append
+and ~fsync~ an ~Attempt~, remove the lease and flush the ~leases.json~ atomic
+replacement plus directory ~fsync~ via the single writer outside ~Core.state~,
+and only then append and ~fsync~ a matching ~Result~.
 
 *** Scenario: Order is attempt, delete, result
 - *WHEN* a lease is released
-- *THEN* the audit shows the attempt before the record disappeared and the result after, under one operation id (I10)
+- *THEN* the audit shows the ~Attempt~ before the record disappeared and the ~Result~ only after ~leases.json~ atomic replacement and directory ~fsync~ completed, under one ~operation_id~ (I10)
+
+*** Scenario: Concurrent lease updates and releases never collide on temp files or resurrect deleted leases
+- *WHEN* lease releases, acquisitions, heartbeats, and finish classifications overlap concurrently
+- *THEN* unique temporary filenames prevent truncation races and the single ordered writer never overwrites a newer ~leases.json~ state with a stale snapshot
 
 ** Requirement: An unconfirmable deletion raises the recovery barrier
-A deletion whose result cannot be confirmed SHALL raise the recovery barrier and
-report that the operation may have completed.
+A deletion whose ~leases.json~ replacement, directory ~fsync~, or ~Result~ audit
+write fails or cannot be confirmed SHALL raise ~.recovery-barrier.json~
+atomically without truncating existing barrier entries, and SHALL report that
+the operation may have completed.
 
 *** Scenario: Failed result write raises the barrier
-- *WHEN* the result record cannot be flushed
-- *THEN* the barrier is set and the release reports a possibly completed delete
+- *WHEN* the ~Result~ record or durable flush cannot be confirmed
+- *THEN* the barrier is set and the release reports ~recovery_required~
+
+*** Scenario: Repeated barrier raises preserve earlier entries
+- *WHEN* a recovery barrier file already exists with an earlier detail and another unconfirmable deletion or startup audit check raises the barrier
+- *THEN* ~.recovery-barrier.json~ preserves the earlier barrier entries alongside the new entry
 
 ** Requirement: The barrier stops five operations
 While the barrier is set, acquire, release, prune, workspace preflight, and
@@ -150,10 +169,39 @@ record or imply that the owner exited.
 - *THEN* the audit names it discretionary with the reason and claims no exit
 
 ** Requirement: Release has one implementation
-Every release path, including layer-wide recovery, SHALL call the same release
-function that writes the audit order, so no caller can release a lease outside
-the audited path.
+Owner release, coordinator discretionary release (preserving ~discretionary~,
+~reason~, and ~release_discretionary~), recovery release, runtime orphan
+convergence release, successor ~--workspace~ stale cleanup, and prune SHALL all
+call the single out-of-lock audited release implementation backed by the single
+ordered ~leases.json~ writer.
 
 *** Scenario: Recovery uses the audited release
 - *WHEN* layer-wide recovery releases an ~orphaned~ run's lease
-- *THEN* the audit log shows the same attempt, delete, result sequence as a direct release
+- *THEN* the audit log shows the same ~Attempt~, single-writer durable delete, ~Result~ sequence as a direct release
+
+*** Scenario: Discretionary release uses the same single-writer audited path
+- *WHEN* a coordinator executes a discretionary ~lease.release~ with a non-empty reason
+- *THEN* it executes through the unified out-of-lock single-writer audited path and records ~discretionary: true~, ~reason~, and action ~release_discretionary~
+
+*** Scenario: Runtime orphan convergence uses the same single-writer audited path
+- *WHEN* runtime parent-exit orphan convergence releases a child run's write lease
+- *THEN* the deletion executes outside ~Core.state~ through the same unified single-writer audited path
+
+** Requirement: Startup scans the lease audit log for incomplete deletions
+At startup before completing reconciliation, the daemon SHALL scan
+~orchestration/lease-audit.jsonl~ via ~Audit::read~ for any torn trailing line
+or any ~Attempt~ after the latest ~BarrierCleared~ lacking a matching ~Result~.
+Any incomplete entry SHALL raise ~.recovery-barrier.json~ and keep admission
+gated until cleared by a person.
+
+*** Scenario: Unpaired attempt after latest barrier clear raises the barrier at startup
+- *WHEN* ~lease-audit.jsonl~ contains an ~Attempt~ event after the latest ~BarrierCleared~ event with no matching ~Result~
+- *THEN* daemon startup raises ~.recovery-barrier.json~ naming that ~operation_id~ and ~startup_reconciled~ stays false
+
+*** Scenario: Torn audit tail raises the barrier at startup
+- *WHEN* ~lease-audit.jsonl~ ends with a partial line or invalid JSON without a trailing newline
+- *THEN* daemon startup raises ~.recovery-barrier.json~ naming ~lease-audit.jsonl~ and keeps admission gated
+
+*** Scenario: Paired attempt and result after barrier clear keep the barrier clear
+- *WHEN* every ~Attempt~ after the latest ~BarrierCleared~ has a matching ~Result~ and no torn tail exists
+- *THEN* startup raises no recovery barrier from the audit scan
