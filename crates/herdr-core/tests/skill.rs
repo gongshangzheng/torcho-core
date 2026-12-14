@@ -485,3 +485,26 @@ fn torcho_skill_check_reports_unreadable_file() {
     assert!(boundary.is_dir(), "check leaves the observed path untouched");
     scratch.assert_offline();
 }
+
+#[test]
+fn install_local_refreshes_global_skill_through_installed_torcho_before_restart() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let script = fs::read_to_string(root.join("scripts/install-local.sh")).unwrap();
+    let torcho_installed = script.find("mv -f \"$bin/torcho.new\" \"$bin/torcho\"").unwrap();
+    let backup = script.find("cp -R \"$skill_dir\" \"$backup/torcho-skill\"").unwrap();
+    let absent = script.find(": > \"$backup/torcho-skill.absent\"").unwrap();
+    let install = script.find("\"$bin/torcho\" skill install --global").unwrap();
+    let check = script.find("\"$bin/torcho\" skill check --global").unwrap();
+    let restart = script.find("sh scripts/restart-core.sh").unwrap();
+    assert!(
+        torcho_installed < backup && backup < install && install < check && check < restart,
+        "backup, install, and check run after torcho install and before restart"
+    );
+    assert!(backup < absent && absent < install, "absent marker branch precedes the refresh");
+    assert!(script.contains("HC_INSTALL_NO_SKILL"), "opt-out flag is honoured");
+    assert!(script.contains("skipping torcho skill refresh (HC_INSTALL_NO_SKILL=1)"), "skip line is printed");
+    assert!(
+        !script.contains("\"$target_dir/release/torcho\" skill"),
+        "skill steps never run the external-volume build output"
+    );
+}

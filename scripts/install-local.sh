@@ -65,6 +65,21 @@ fi
 install -m 755 "$target_dir/release/torcho" "$bin/torcho.new"
 mv -f "$bin/torcho.new" "$bin/torcho"
 
+# Skill steps run through the installed copy only: executing the build output
+# directly can raise a macOS TCC prompt on the external volume.
+if [ "${HC_INSTALL_NO_SKILL:-0}" = "1" ]; then
+  echo "install-local: skipping torcho skill refresh (HC_INSTALL_NO_SKILL=1)"
+else
+  skill_dir="$HOME/.agents/skills/torcho"
+  if [ -e "$skill_dir" ]; then
+    cp -R "$skill_dir" "$backup/torcho-skill"
+  else
+    : > "$backup/torcho-skill.absent"
+  fi
+  "$bin/torcho" skill install --global
+  "$bin/torcho" skill check --global
+fi
+
 if [ "${HC_INSTALL_NO_RESTART:-0}" != "1" ]; then
   sh scripts/restart-core.sh "$bin/herdr-core"
 fi
