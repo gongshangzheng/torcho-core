@@ -1,0 +1,344 @@
+use super::*;
+
+pub(in crate::api) async fn run_list(core: Ctx<'_>, p: RunListParams) -> Result<RunListResult, RpcError> {
+    let st = core.lock();
+    let state = p.state.as_deref();
+    let run_id = p.run_id.as_deref();
+    let mut runs: Vec<&Run> = st
+        .orchestration
+        .runs
+        .runs
+        .values()
+        .filter(|r| state.is_none_or(|s| wire(&r.state) == s))
+        .filter(|r| run_id.is_none_or(|id| r.run_id == id))
+        .collect();
+    runs.sort_by(|a, b| (a.run_id.as_str(), a.attempt).cmp(&(b.run_id.as_str(), b.attempt)));
+    Ok(RunListResult { runs: runs.iter().map(|r| run_view(r)).collect() })
+}
+
+pub(super) fn get_run(st: &crate::runtime::State, run_id: &str, attempt: u32) -> Result<Run, RpcError> {
+    st.orchestration
+        .runs
+        .get(run_id, attempt)
+        .cloned()
+        .ok_or_else(|| crate::orchestration::run::transition::not_found(run_id, attempt))
+}
+
+pub(in crate::api) async fn run_get(core: Ctx<'_>, p: RunGetParams) -> Result<RunView, RpcError> {
+    let st = core.lock();
+    Ok(run_view(&get_run(&st, &p.run_id, p.attempt)?))
+}
+
+pub(in crate::api) async fn run_wait(core: Ctx<'_>, p: RunWaitParams) -> Result<RunWaitResult, RpcError> {
+    let timeout = super::waiting::wait_timeout(core, p.timeout).unwrap_or(Duration::from_secs(180));
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        {
+            let st = core.lock();
+            let record = get_run(&st, &p.run_id, p.attempt)?;
+            let ended = record.state.is_terminal() || matches!(record.state, RunState::Blocked | RunState::NeedsHuman);
+            if ended || std::time::Instant::now() >= deadline {
+                return Ok(RunWaitResult { run: run_view(&record), ended });
+            }
+        }
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if let Ok(()) = tokio::time::timeout(remaining, core.changed.notified()).await {}
+    }
+}
+
+pub(in crate::api) async fn run_kill(core: Ctx<'_>, p: RunIdParams) -> Result<RunView, RpcError> {
+    gate(core, p.coordinator_token.as_deref(), Operation::RunKill)?;
+    let address = {
+        let st = core.lock();
+        let record = get_run(&st, &p.run_id, p.attempt)?;
+        record.terminal.ok_or_else(|| RpcError::invalid_params(format!("run {} has no terminal bound", p.run_id)))?
+    };
+    let id = resolve(core, &address)?;
+    {
+        let mut st = core.lock();
+        if st.reg.terminals.get(&id).is_some_and(|t| t.is_live()) {
+            st.killing.insert(id);
+        }
+    }
+    core.kill(&[id]).await;
+    core.flush_saved().await?;
+    let st = core.lock();
+    Ok(run_view(&get_run(&st, &p.run_id, p.attempt)?))
+}
+
+pub(in crate::api) async fn run_reap(core: Ctx<'_>, p: RunIdParams) -> Result<RunView, RpcError> {
+    gate(core, p.coordinator_token.as_deref(), Operation::RunReapClose)?;
+    let view = {
+        let mut st = core.lock();
+        let record = get_run(&st, &p.run_id, p.attempt)?;
+        let terminal = record
+            .terminal
+            .as_deref()
+            .and_then(|address| st.reg.terminals.values().find(|t| t.address == address).cloned())
+            .ok_or_else(|| {
+                RpcError::new(
+                    "unavailable",
+                    format!("run {} has no terminal record to judge", p.run_id),
+                    "run `torcho get` to see the run, and `torcho recover` to classify it",
+                )
+            })?;
+        let observed = crate::orchestration::run::verdict::TerminalObservation::from_terminal(&terminal);
+        let exit_recorded = record.last_exit.observed_ms.is_some()
+            && (record.last_exit.code.is_some() || record.last_exit.signal.is_some());
+        let worktree_settled = !terminal.is_live()
+            && record
+                .workspace_id
+                .as_deref()
+                .and_then(|id| st.orchestration.workspaces.workspaces.get(id))
+                .is_some_and(|w| Path::new(&w.path).exists());
+        let lease_released = match &record.lease_id {
+            None => true,
+            Some(lease_id) => {
+                st.orchestration.leases.leases.get(lease_id).is_none_or(|l| l.verification == Verification::Stale)
+            }
+        };
+        let report = crate::orchestration::run::gate::evaluate(
+            &record,
+            crate::orchestration::run::gate::GateInputs {
+                acceptance_passed: record.evidence.recorded,
+                exit_confirmed: observed.exit_proven || exit_recorded,
+                worktree_settled,
+                lease_released_or_absent: lease_released,
+                report_preserved: crate::orchestration::run::verdict::report_disposed(&record),
+            },
+        );
+        match crate::orchestration::run::gate::reclaim(
+            &mut st.orchestration.runs,
+            &p.run_id,
+            p.attempt,
+            &report,
+            now_ms(),
+        )? {
+            Some(reaped) => run_view(&reaped),
+            None => run_view(&get_run(&st, &p.run_id, p.attempt)?),
+        }
+    };
+    save(core).await?;
+    Ok(view)
+}
+
+pub(in crate::api) async fn run_close(core: Ctx<'_>, p: RunIdParams) -> Result<RunView, RpcError> {
+    gate(core, p.coordinator_token.as_deref(), Operation::RunReapClose)?;
+    let view = {
+        let mut st = core.lock();
+        let record = get_run(&st, &p.run_id, p.attempt)?;
+        let no_live = record
+            .terminal
+            .as_deref()
+            .is_none_or(|address| !st.reg.terminals.values().any(|t| t.address == address && t.is_live()));
+        let observed = Observed {
+            report_disposed: crate::orchestration::run::verdict::report_disposed(&record),
+            no_live_terminal_bound: no_live,
+            now_ms: now_ms(),
+            ..Observed::default()
+        };
+        run_view(&crate::orchestration::run::transition::apply(
+            &mut st.orchestration.runs,
+            &p.run_id,
+            p.attempt,
+            Event::Terminate,
+            &observed,
+        )?)
+    };
+    save(core).await?;
+    Ok(view)
+}
+
+pub(in crate::api) async fn run_resume(core: Ctx<'_>, p: RunIdParams) -> Result<RunView, RpcError> {
+    gate(core, p.coordinator_token.as_deref(), Operation::RunResume)?;
+    let view = {
+        let mut st = core.lock();
+        let record = get_run(&st, &p.run_id, p.attempt)?;
+        let terminal = record
+            .terminal
+            .as_deref()
+            .and_then(|address| st.reg.terminals.values().find(|t| t.address == address).cloned());
+        let observed = terminal.as_ref().map(crate::orchestration::run::verdict::TerminalObservation::from_terminal);
+        let mut facts = Observed {
+            precondition_satisfied: true,
+            workspace_created: record.workspace_id.is_some(),
+            terminal_live_with_pid: observed.as_ref().is_some_and(|o| o.live_with_pid),
+            program_started: observed.as_ref().is_some_and(|o| o.program_started),
+            lease_held_for_run: record.lease_id.is_some(),
+            now_ms: now_ms(),
+            ..Observed::default()
+        };
+        // A resume is refused when the parked precondition no longer holds:
+        // a bound terminal that is gone or not live, or a missing workspace.
+        if record.workspace_id.is_none() {
+            facts.precondition_satisfied = false;
+        }
+        if record.terminal.is_some() && !observed.as_ref().is_some_and(|o| o.live_with_pid || o.exit_proven) {
+            facts.precondition_satisfied = false;
+        }
+        run_view(&crate::orchestration::run::transition::apply(
+            &mut st.orchestration.runs,
+            &p.run_id,
+            p.attempt,
+            Event::Resume,
+            &facts,
+        )?)
+    };
+    save(core).await?;
+    Ok(view)
+}
+
+pub(in crate::api) async fn run_decide(core: Ctx<'_>, p: RunDecideParams) -> Result<RunView, RpcError> {
+    gate(core, p.coordinator_token.as_deref(), Operation::RunDecide)?;
+    let event = match p.decision.as_str() {
+        "accept" => Event::DecideAccept,
+        "retry" => Event::DecideRetry,
+        "abort" => Event::DecideAbort,
+        other => return Err(RpcError::invalid_params(format!("decision {other:?} is not accept, retry, or abort"))),
+    };
+    let view = {
+        let mut st = core.lock();
+        let observed = Observed {
+            decide_reason: p.reason.clone().unwrap_or_default(),
+            decide_basis: p.basis.clone().unwrap_or_default(),
+            now_ms: now_ms(),
+            ..Observed::default()
+        };
+        let current = get_run(&st, &p.run_id, p.attempt)?;
+        let draft = crate::orchestration::run::transition::step(Some(&current), event, &observed)?;
+        let mut next = current;
+        if event == Event::DecideRetry && crate::orchestration::run::transition::is_verification_park(&next) {
+            next.evidence = Default::default();
+        }
+        crate::orchestration::run::transition::apply_edge(&mut next, event, &draft, &observed);
+        run_view(&st.orchestration.runs.put(next)?)
+    };
+    save(core).await?;
+    core.changed.notify_waiters();
+    Ok(view)
+}
+
+pub(in crate::api) async fn run_report(core: Ctx<'_>, p: RunReportParams) -> Result<RunView, RpcError> {
+    let status = match p.status.as_str() {
+        "preserved" => crate::orchestration::run::ReportStatus::Preserved,
+        "absent-confirmed" => crate::orchestration::run::ReportStatus::AbsentConfirmed,
+        other => {
+            return Err(RpcError::invalid_params(format!("status {other:?} is not preserved or absent-confirmed")));
+        }
+    };
+    let view = {
+        let mut st = core.lock();
+        let mut record = get_run(&st, &p.run_id, p.attempt)?;
+        if matches!(record.state, RunState::Reaped | RunState::Terminated) {
+            return Err(RpcError::new(
+                "report_not_disposed",
+                "this run has finished its report window",
+                "read the recorded disposition with torcho get",
+            ));
+        }
+        if !crate::orchestration::identity::coordinator(core, p.coordinator_token.as_deref())
+            && !crate::orchestration::identity::owns(
+                &st.orchestration.leases,
+                &record,
+                p.capability_token.as_deref(),
+                p.generation,
+            )
+        {
+            return Err(crate::orchestration::roles::RoleRefusal {
+                caller_role: Role::Worker,
+                operation: Operation::ReportOwnAttempt.name(),
+                holding_role: Role::Coordinator,
+            }
+            .error());
+        }
+        crate::orchestration::run::verdict::record_report(
+            &mut record,
+            p.attempt,
+            status,
+            p.location.clone(),
+            p.reason.clone(),
+            p.basis.clone(),
+        )?;
+        let saved = st.orchestration.runs.put(record)?;
+        run_view(&saved)
+    };
+    save(core).await?;
+    Ok(view)
+}
+
+pub(in crate::api) async fn run_recover(core: Ctx<'_>, p: RunRecoverParams) -> Result<RecoverResult, RpcError> {
+    gate(core, p.coordinator_token.as_deref(), Operation::RunRecover)?;
+    let store = store(core);
+    let result = {
+        let mut st = core.lock();
+        if p.apply {
+            let state = &mut *st;
+            let lines: BTreeMap<String, crate::orchestration::run::recover::Line> = BTreeMap::new();
+            let facts = crate::orchestration::run::recover::Facts {
+                terminals: &state.reg.terminals,
+                workspaces: &state.orchestration.workspaces,
+                lines: &lines,
+                now_ms: now_ms(),
+            };
+
+            match &p.machine {
+                Some(machine) => crate::orchestration::run::recover::reconcile_machine(
+                    &mut state.orchestration.runs,
+                    &mut state.orchestration.leases,
+                    &facts,
+                    &store,
+                    machine,
+                )?,
+                None => crate::orchestration::run::recover::reconcile(
+                    &mut state.orchestration.runs,
+                    &mut state.orchestration.leases,
+                    &facts,
+                    &store,
+                )?,
+            }
+        } else {
+            let lines: BTreeMap<String, crate::orchestration::run::recover::Line> = BTreeMap::new();
+            let facts = crate::orchestration::run::recover::Facts {
+                terminals: &st.reg.terminals,
+                workspaces: &st.orchestration.workspaces,
+                lines: &lines,
+                now_ms: now_ms(),
+            };
+            let mut report = crate::orchestration::run::recover::Report::default();
+            for record in st.orchestration.runs.runs.values() {
+                if p.machine.as_deref().is_some_and(|m| record.machine.as_deref() != Some(m)) {
+                    continue;
+                }
+                let (class, detail) =
+                    crate::orchestration::run::recover::classify(record, &facts, &st.orchestration.leases);
+                report.verdicts.push(crate::orchestration::run::recover::Verdict {
+                    run_id: record.run_id.clone(),
+                    attempt: record.attempt,
+                    class,
+                    detail,
+                    action: "plan only; run recover --apply to act".to_string(),
+                    changed: false,
+                });
+            }
+            report
+        }
+    };
+    if p.apply {
+        save(core).await?;
+    }
+    Ok(RecoverResult {
+        changed: result.changed,
+        verdicts: result
+            .verdicts
+            .iter()
+            .map(|v| RecoverVerdictView {
+                run_id: v.run_id.clone(),
+                attempt: v.attempt,
+                class: v.class.name().to_string(),
+                detail: v.detail.clone(),
+                action: v.action.clone(),
+                changed: v.changed,
+            })
+            .collect(),
+    })
+}

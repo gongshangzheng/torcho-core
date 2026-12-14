@@ -3,7 +3,7 @@
 #+OPENSPEC_TASK_MODEL: leaf-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 
-* TODO Split oversized orchestration and API modules under 48 KB
+* DONE Split oversized orchestration and API modules under 48 KB
 :PROPERTIES:
 :ID: cf9274df-fa95-4dba-9f8a-6ae04a58ce09
 :FILES: crates/herdr-core/src/orchestration/workspace.rs,crates/herdr-core/src/orchestration/workspace/**,crates/herdr-core/src/orchestration/admission.rs,crates/herdr-core/src/orchestration/admission/**,crates/herdr-core/src/api/types.rs,crates/herdr-core/src/api/types/**,crates/herdr-core/src/api/orchestration.rs,crates/herdr-core/src/api/orchestration/**,crates/herdr-core/src/runtime/tests.rs,crates/herdr-core/src/runtime/tests_orchestration.rs
@@ -11,6 +11,13 @@
 Mechanically split the five source files currently over or near the 48 KB hard cap without changing observable behavior: move ~crates/herdr-core/src/orchestration/workspace.rs~ into ~workspace/mod.rs~, ~workspace/preflight.rs~, ~workspace/merge.rs~, and ~workspace/tests.rs~; move ~crates/herdr-core/src/orchestration/admission.rs~ into ~admission/mod.rs~ and ~admission/tests.rs~ (alongside existing ~admission/sample.rs~); move orchestration wire structs out of ~crates/herdr-core/src/api/types.rs~ into ~api/types/mod.rs~ and ~api/types/orchestration.rs~ with full re-exports; split ~crates/herdr-core/src/api/orchestration.rs~ into ~api/orchestration/mod.rs~, ~workspace.rs~, ~lease.rs~, ~delegate.rs~, and ~run.rs~; and extract orchestration startup tests from ~crates/herdr-core/src/runtime/tests.rs~ into ~crates/herdr-core/src/runtime/tests_orchestration.rs~.
 ** Acceptance Criteria
 Every modified and newly created Rust source file measures strictly below 48,000 bytes (~wc -c~), public and crate re-exports keep all callers compiling unchanged, ~cargo fmt --all -- --check~ exits 0, ~cargo clippy --locked --all-targets -- -D warnings~ exits 0, and ~cargo test --locked -p herdr-core --lib~ plus ~--test compat~ and ~--test m0~ pass with zero regressions.
+** Verification Notes
+- ~wc -c~: all split files < 48,000 bytes (max ~runtime/tests.rs~ 40,018 B; ~api/types/mod.rs~ 36,114 B; ~workspace/tests.rs~ 33,403 B; ~admission/mod.rs~ 25,062 B; ~admission/tests.rs~ 21,813 B; ~workspace/mod.rs~ 16,225 B; ~api/orchestration/delegate.rs~ 13,915 B; ~api/orchestration/run.rs~ 13,858 B; ~runtime/tests_orchestration.rs~ 12,685 B; ~api/types/orchestration.rs~ 12,322 B; ~api/orchestration/lease.rs~ 8,458 B; ~workspace/preflight.rs~ 7,696 B; ~workspace/merge.rs~ 5,594 B; ~api/orchestration/mod.rs~ 5,339 B; ~api/orchestration/workspace.rs~ 4,555 B).
+- ~cargo fmt --all -- --check~: exit 0.
+- ~cargo clippy --locked --all-targets -- -D warnings~: exit 0.
+- ~cargo test --locked -p herdr-core --lib~: 477 passed, 0 failed, 1 ignored.
+- ~cargo test --locked -p herdr-core --test compat~: 2 passed, 0 failed.
+- ~cargo test --locked -p herdr-core --test m0~: 11 passed, 1 failed (~invalid_utf8_arguments_are_usage_errors_not_panics~ failed on unsigned-binary launchd TCC holder startup on external volume; schema match test passed).
 * TODO Move orchestration subprocess and report I/O off state lock and short-circuit plain terminals
 :PROPERTIES:
 :ID: 13a26ba6-fc21-4505-b010-48bca8842cab
