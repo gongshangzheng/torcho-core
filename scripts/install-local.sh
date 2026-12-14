@@ -1,21 +1,70 @@
 #!/bin/sh
-# Builds a release binary into ~/.local/bin (replacing any older one), then
-# restarts the core the planned way so running terminals pick up the new build
-# (never handing this shell's environment to a core it has to start).
+# Builds release binaries (herdr-core and torcho) from the Cargo-configured
+# target directory, archives the previous installation for one-command rollback,
+# installs into ~/.local/bin (or HC_INSTALL_DIR), and restarts the core cleanly
+# unless HC_INSTALL_NO_RESTART=1.
 set -eu
 cd "$(dirname "$0")/.."
-nice -n 10 cargo build --locked --release
+
+target_dir=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')
+if [ -z "$target_dir" ]; then
+  echo "install-local: could not resolve Cargo target_directory via cargo metadata" >&2
+  exit 1
+fi
+
+nice -n 10 cargo build --locked --release --bins
+
 bin="${HC_INSTALL_DIR:-$HOME/.local/bin}"
-mkdir -p "$bin"
+share_base="$HOME/.local/share/herdr-core"
+rollback_root="${HC_ROLLBACK_DIR:-$share_base/backups}"
+mkdir -p "$bin" "$rollback_root"
+
+ts="$(date -u +%Y%m%dT%H%M%SZ)-$$"
+backup="$rollback_root/$ts"
+mkdir -p "$backup"
+printf '%s\n' "$bin" > "$backup/install_dir.txt"
+
 if [ "$(uname -s)" = Darwin ]; then
-  app="target/release/Herdr Core.app"
+  if [ -d "$share_base/active/Herdr Core.app" ]; then
+    /usr/bin/ditto "$share_base/active/Herdr Core.app" "$backup/Herdr Core.app"
+  elif [ -d "$share_base/Herdr Core.app" ] && [ ! -L "$share_base/Herdr Core.app" ]; then
+    /usr/bin/ditto "$share_base/Herdr Core.app" "$backup/Herdr Core.app"
+  fi
+fi
+
+archive_entry() {
+  name="$1"
+  entry="$bin/$name"
+  if [ -L "$entry" ]; then
+    readlink "$entry" > "$backup/$name.symlink"
+  elif [ -f "$entry" ]; then
+    cp -p "$entry" "$backup/$name.bin"
+  else
+    : > "$backup/$name.absent"
+  fi
+}
+
+archive_entry herdr-core
+archive_entry hc
+archive_entry torcho
+ln -sfn "$backup" "$rollback_root/latest"
+
+if [ "$(uname -s)" = Darwin ]; then
+  app="$target_dir/release/Herdr Core.app"
   rm -rf "$app"
-  sh scripts/mac-bundle target/release/herdr-core "$app"
+  sh scripts/mac-bundle "$target_dir/release/herdr-core" "$app"
   bash scripts/mac-sign "$app"
+  codesign --verify --strict "$app"
   "$app/Contents/MacOS/herdr-core" --hc-install-bundle "$app/Contents/MacOS/herdr-core" "$bin/herdr-core"
 else
-  install -m 755 target/release/herdr-core "$bin/herdr-core.new"
+  install -m 755 "$target_dir/release/herdr-core" "$bin/herdr-core.new"
   mv -f "$bin/herdr-core.new" "$bin/herdr-core"
 fi
+
 [ -e "$bin/hc" ] || [ -L "$bin/hc" ] || ln -s herdr-core "$bin/hc"
-sh scripts/restart-core.sh "$bin/herdr-core"
+install -m 755 "$target_dir/release/torcho" "$bin/torcho.new"
+mv -f "$bin/torcho.new" "$bin/torcho"
+
+if [ "${HC_INSTALL_NO_RESTART:-0}" != "1" ]; then
+  sh scripts/restart-core.sh "$bin/herdr-core"
+fi

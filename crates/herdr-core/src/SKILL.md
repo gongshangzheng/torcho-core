@@ -62,22 +62,48 @@ agent in its own workspace, tracks the run, and reclaims it. One command is
 one API call. `hc` gains nothing; use `torcho` for this.
 
 ```sh
-torcho delegate openspec/changes/demo --leaf 22222222 --accept 'cargo test' -- sh -c 'claude -p ...'
-torcho ls                       # every run, with state and workspace
-torcho get <run>                # one run record
+torcho delegate <checkout> <change> <leaf_id> --accept 'cargo test' -- sh -c 'claude -p ...'
+torcho delegate <checkout> <change> <leaf_id> --workspace <workspace_id> -- sh -c 'claude -p ...'
+torcho ls                       # runs plus pending_handover entries
+torcho ls --handover            # only runs awaiting successor handover
+torcho get <run>                # one run record (including handover metadata)
 torcho wait <run>               # until settled or parked; --timeout is a check-in
 torcho kill <run>               # end its terminal; the exit fact still lands
 torcho decide <run> retry --reason '...'   # reopen a verification failure
 torcho reap                     # reclaim every settled or verified run whose gate holds
 torcho recover --apply          # classify and act on every record after a restart
+torcho doctor                   # holder, barrier, startup reconcile, unreadable tables, leases
 ```
 
-Delegate is the only way to create a run. It checks the change graph, asks
-admission, creates the workspace, starts the terminal with the write lease
-token in its environment, and records the run. If any step fails the run is
+Delegate is the only way to create a run. Configure `worktree_root` in
+`~/.config/herdr-core/config.toml` or set `HC_ORCH_WORKTREE_ROOT` (env wins);
+if neither is set, `torcho workspace create` and `torcho delegate` refuse
+fail-closed with `worktree_root_unconfigured` while plain `hc` commands stay
+unaffected. Admission planning runs on demand for `torcho delegate` and
+`torcho graph`; if startup audit scanning (`lease-audit.jsonl`), table loading
+(`workspaces.json`, `leases.json`, `runs.json`), or reconciliation failed,
+both commands refuse with `startup_reconcile_pending` until resolved via
+`torcho doctor`. Delegate checks the change graph, atomically admits and
+flushes `Admitted` before creating or reusing the workspace, starts the
+terminal with `HC_ORCH_LEASE_TOKEN` and a monotonically incremented
+`HC_ORCH_LEASE_GENERATION`, and records the run. If any step fails the run is
 parked naming that step; nothing proceeds on a guess. `--accept` declares the
 shell commands that decide the work; the record stores them at admission and
 they never change afterwards. An empty or omitted list never counts as a pass.
+
+When a parent terminal exits, `ephemeral_parent` children that exit with an
+observed exit code or signal skip `Settled` and acceptance verification,
+persist their trailing output report outside the state lock, release their
+write lease through the audited single-writer path, keep their worktree and
+branch intact, and close `Terminated(orphaned)` with handover metadata.
+Unproven child exits (`holder_lost`) stay fail-closed in `NeedsHuman` holding a
+`Blocked` write lease. Child runs already in `Settled` or `Verified` before
+parent exit keep their chain state and join `pending_handover` in `torcho ls`
+and `torcho.board`. A successor continues on a retained workspace with
+`torcho delegate --workspace <workspace_id>`, which refuses `Active` or
+`Blocked` write leases (`workspace_busy`), clears any `Stale` lease in audit
+order, reuses the worktree and branch unmodified with an incremented lease
+generation, and marks prior handover entries superseded.
 
 The delegate role is
 immutable admitted-run data. Requests authenticate with capabilities. Configure

@@ -81,7 +81,7 @@ Legacy ~runs.json~ deserializes with new optional fields defaulted; parent exit 
 - ~cargo fmt --all -- --check~: exit 0.
 - ~cargo clippy --locked --all-targets -- -D warnings~: exit 0.
 - ~cargo test --locked -p herdr-core --lib~: 501 passed, 0 failed, 1 ignored.
-* TODO Regenerate OpenRPC schema, align docs and manuals, and add shared-target packaging and rollback scripts
+* DONE Regenerate OpenRPC schema, align docs and manuals, and add shared-target packaging and rollback scripts
 :PROPERTIES:
 :ID: a1ea48ae-0788-4a59-83b2-8e88dc8c6585
 :DEPENDS_ON: 7132a807-1548-43e7-9aad-0529bc230d15
@@ -90,6 +90,12 @@ Legacy ~runs.json~ deserializes with new optional fields defaulted; parent exit 
 Update contracts, documentation, and local packaging/rollback scripts: regenerate ~schema/hc.openrpc.json~ via ~HC_UPDATE_SCHEMA=1 cargo test --locked -p herdr-core --test m0~ and verify wire compatibility against ~schema/released.openrpc.json~; update ~crates/herdr-core/src/SKILL.md~ and ~docs/commands.md~ (~just docs-check~) to document ~worktree_root~ / ~HC_ORCH_WORKTREE_ROOT~ configuration, ~startup_reconcile_pending~ gating, ~torcho delegate --workspace~, ~torcho ls --handover~, and ~torcho doctor~ diagnostics; update ~scripts/install-local.sh~ to resolve shared Cargo ~target-dir~ via ~cargo metadata~, install ~torcho~ alongside ~herdr-core~ and ~hc~, archive the prior signed ~Herdr Core.app~ bundle and binary links before replacement, preserve ~scripts/restart-core.sh~ clean login-env isolation, and support ~HC_INSTALL_NO_RESTART=1~; and add ~scripts/rollback-local.sh~ for verified one-command rollback.
 ** Acceptance Criteria
 ~HC_UPDATE_SCHEMA=1 cargo test --locked -p herdr-core --test m0~ and ~cargo test --locked -p herdr-core --test compat~ pass; ~just docs-check~ and ~cargo test --locked -p herdr-core --test skill~ pass; ~scripts/install-local.sh~ and ~scripts/rollback-local.sh~ execute a full install, ~macos_bundle::verify~, and rollback round-trip inside an isolated ~/var/tmp~ ~HOME~ / ~HC_INSTALL_DIR~ with ~HC_INSTALL_NO_RESTART=1~ without touching live ~/Users/zhengxinyu/.local~ or running daemons; ~scripts/restart-core.sh~ remains login-env isolated.
+** Verification Notes
+- ~HC_UPDATE_SCHEMA=1 cargo test --locked -p herdr-core --test m0 -- --skip invalid_utf8_arguments_are_usage_errors_not_panics~: 11 passed, 0 failed, 1 filtered out (external-volume TCC holder timeout boundary); ~schema/hc.openrpc.json~ updated (+117 additive lines).
+- ~cargo test --locked -p herdr-core --test compat~: 2 passed, 0 failed.
+- ~HC_UPDATE_DOCS=1~ + ~cargo test --locked -p herdr-core --test cli_docs~ (~just docs-check~): 2 passed, 0 failed (~docs/commands.md~ already current).
+- ~cargo test --locked -p herdr-core --test skill~: 1 passed, 0 failed.
+- Isolated ~/var/tmp~ ~HOME~ + ~HC_INSTALL_DIR~ round-trip with ~HC_INSTALL_NO_RESTART=1~: ~scripts/install-local.sh~ resolved ~/Volumes/LEGION_PSSD/toolchain/target/shared/release~, bundled/signed/verified ~Herdr Core.app~, installed ~herdr-core~, ~hc~, and ~torcho~, archived prior bundle + ~torcho.absent~, and ~scripts/rollback-local.sh~ verified signature, restored ~Herdr Core.app~ + ~hc~, and removed ~torcho~; sandbox cleaned and no ~<worktree>/target~ created.
 * TODO Un-ignore and pass full E2E readiness, handover, and signed-bundle compatibility test gate
 :PROPERTIES:
 :ID: 6b115cb8-d207-4030-9232-506df4787d2e

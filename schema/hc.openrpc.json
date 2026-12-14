@@ -574,6 +574,64 @@
         ],
         "type": "object"
       },
+      "HandoverView": {
+        "properties": {
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_exit": true,
+          "lease_status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "recorded_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "report_location": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "report_status": {
+            "type": "string"
+          },
+          "superseded_by_run_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspace_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspace_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "reason",
+          "recorded_ms",
+          "report_status"
+        ],
+        "type": "object"
+      },
       "HeldBy": {
         "oneOf": [
           {
@@ -2091,6 +2149,13 @@
       },
       "RunListResult": {
         "properties": {
+          "pending_handover": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/RunView"
+            },
+            "type": "array"
+          },
           "runs": {
             "items": {
               "$ref": "#/components/schemas/RunView"
@@ -2369,6 +2434,16 @@
           "change": {
             "type": "string"
           },
+          "handover": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HandoverView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "leaf": {
             "type": "string"
           },
@@ -2384,8 +2459,28 @@
               "null"
             ]
           },
+          "outcome": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "panel": {
             "type": "string"
+          },
+          "parent_exited_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "parent_terminal": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "park_reason": true,
           "reclaim_policy": {
@@ -7834,6 +7929,18 @@
               "null"
             ]
           }
+        },
+        {
+          "description": "Existing workspace id to continue on (successor handover).",
+          "name": "workspace_id",
+          "required": false,
+          "schema": {
+            "description": "Existing workspace id to continue on (successor handover).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
         }
       ],
       "result": {
@@ -7864,6 +7971,16 @@
       "name": "run.list",
       "paramStructure": "by-name",
       "params": [
+        {
+          "description": "Filter to runs awaiting successor handover.",
+          "name": "handover",
+          "required": false,
+          "schema": {
+            "default": false,
+            "description": "Filter to runs awaiting successor handover.",
+            "type": "boolean"
+          }
+        },
         {
           "name": "run_id",
           "required": false,
