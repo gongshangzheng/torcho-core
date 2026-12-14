@@ -243,6 +243,18 @@ pub struct StatusResult {
     /// Orchestration counters: held write leases (active or blocked).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orch_held_leases: Option<usize>,
+    /// Whether startup orchestration audit scan, table load, and reconcile succeeded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orch_startup_reconciled: Option<bool>,
+    /// Retained startup orchestration error when `orch_startup_reconciled` is false.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orch_startup_error: Option<String>,
+    /// Unreadable orchestration table files detected at startup.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub orch_unreadable_tables: Vec<String>,
+    /// Pending handover count for successor coordinators.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orch_pending_handover: Option<usize>,
 }
 
 #[derive(Deserialize, JsonSchema)]

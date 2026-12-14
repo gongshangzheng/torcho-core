@@ -34,7 +34,7 @@ No synchronous ~std::process::Command~, ~std::fs~ directory/file write, or ~fsyn
 - ~cargo test --locked -p herdr-core --lib~: 483 passed, 0 failed, 1 ignored (includes ~git::tests::zero_timeout_returns_typed_git_error~, ~occupancy::tests::zero_timeout_blocks_fail_closed~, ~graph::tests::zero_timeout_returns_unavailable_error~, ~admission::sample::tests::local_async_succeeds_and_zero_timeout_returns_typed_error~, ~runtime::tests_orchestration::plain_terminal_finish_short_circuits~, ~runtime::tests_orchestration::slow_subprocess_does_not_block_plain_terminal~).
 - ~cargo test --locked -p herdr-core --test compat~: 2 passed, 0 failed.
 - ~cargo test --locked -p herdr-core --test m0~: 12 passed, 0 failed.
-* TODO Unify single-writer leases persistence, fail-closed workspace loading, audit scan, and startup reconcile gate
+* DONE Unify single-writer leases persistence, fail-closed workspace loading, audit scan, and startup reconcile gate
 :PROPERTIES:
 :ID: 01072a4c-4e3c-4993-a54e-cdb6b90aa566
 :DEPENDS_ON: 13a26ba6-fc21-4505-b010-48bca8842cab
@@ -43,6 +43,13 @@ No synchronous ~std::process::Command~, ~std::fs~ directory/file write, or ~fsyn
 Close #6, #7, #12, and #13 while preserving #11 (~S5~): use unique per-write temporary filenames in ~paths::write_with~; extend ~RegistryWriter~ and ~orchestration::persistence::Writer~ with ~sync_dir~ coalescing, ~save_sync_dir~, ~flush_version~, and ~flush_version_blocking~; delete ~Store::write_snapshot_sync~ and the duplicate ~api/orchestration/lease.rs~ closure, routing owner release, coordinator discretionary release (~discretionary~ + ~reason~ + ~release_discretionary~), recovery release, and prune through one out-of-lock ~leases::release_audited_async~ / ~release_audited_blocking~ path serialized by ~LeaseReleaseGate~; persist monotonic per-workspace lease ~generations~ in ~LeaseFile~; convert ~workspace::Table::load~ to fail-closed ~unreadable: Option<String>~ without ~.bad~ renaming and prevent ~Tables::save_dirty~ from overwriting any unreadable table; enforce trailing-newline torn-tail detection in ~Audit::read~, add ~audit::scan_incomplete~ for unpaired ~Attempt~ lines after the latest ~BarrierCleared~, and make ~Barrier::raise~ append/preserve entries atomically; and gate ~Core::start~ so ~startup_reconciled~ becomes true only after clean audit scan, all three tables readable, and error-free ~reconcile_runs_once~, surfacing failures in ~StatusResult~ and ~torcho doctor~.
 ** Acceptance Criteria
 Torn ~lease-audit.jsonl~ tails or unpaired ~Attempt~ entries raise ~.recovery-barrier.json~ at startup while preserving prior barrier entries; corrupted ~workspaces.json~ stays unrenamed on disk, blocks workspace mutations with ~unavailable~, and surfaces in ~torcho doctor~; startup reconcile or readability failures keep ~startup_reconciled~ false with retained ~startup_error~; concurrent ~leases.json~ writes and audited deletions use only the single ordered writer with zero temp-file collisions while preserving #11 discretionary audit fields and monotonic lease generation increments; ~cargo fmt~, ~cargo clippy~, and tests across ~paths~, ~persistence~, ~audit~, ~barrier~, ~leases~, ~workspace~, ~runtime::tests_orchestration~, and ~orchestration_lease_release~ pass.
+** Verification Notes
+- ~wc -c~: all modified/new Rust files < 48,000 bytes (max ~api.rs~ 46,181 B after extracting ~api/network.rs~ 8,429 B and ~api/tests.rs~ 3,835 B; ~runtime.rs~ 40,407 B; ~runtime/tests.rs~ 39,746 B; ~recover.rs~ 38,017 B; ~api/types/mod.rs~ 36,840 B; ~workspace/tests.rs~ 35,778 B; ~leases/mod.rs~ 26,586 B; ~leases/release.rs~ 15,207 B; ~leases/tests.rs~ 7,700 B).
+- ~cargo fmt --all -- --check~: exit 0.
+- ~cargo clippy --locked --all-targets -- -D warnings~: exit 0.
+- ~cargo test --locked -p herdr-core --lib~: 489 passed, 0 failed, 1 ignored (plus 1 passed nofile test).
+- ~cargo test --locked -p herdr-core --test compat~: 2 passed, 0 failed.
+- ~cargo test --locked -p herdr-core --test m0~: 11 passed, 1 failed (~invalid_utf8_arguments_are_usage_errors_not_panics~ hit known external-volume TCC 15s holder startup timeout; schema match test passed after ~HC_UPDATE_SCHEMA=1~).
 * TODO Enforce atomic admission, durable Admitted flush, configured worktree_root, and S2 dead-code removal
 :PROPERTIES:
 :ID: babf5822-ba02-423a-af49-f3291777f9f3

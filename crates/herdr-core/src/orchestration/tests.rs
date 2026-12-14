@@ -5,8 +5,8 @@
 use crate::orchestration::audit::AuditEvent;
 use crate::orchestration::barrier::barrier_error;
 use crate::orchestration::leases::{
-    Acquire, ApplyOutcome, Facts, Request, Store, Table, TerminalFacts, TerminalState, Verdict, barrier_hint,
-    classify_on_finish, decide, mint_capability,
+    Acquire, ApplyOutcome, AuditedReleaseParams, Facts, ReleaseOutcome, Request, Store, Table, TerminalFacts,
+    TerminalState, Verdict, barrier_hint, classify_on_finish, decide, mint_capability, release_table_audited_blocking,
 };
 use crate::orchestration::types::{LeaseMode, Verification};
 use std::collections::BTreeMap;
@@ -91,6 +91,8 @@ fn i7_prune_leaves_blocked() {
     let dir = std::env::temp_dir().join(format!("hc-lease-prune-{}", crate::platform::random_hex()));
     std::fs::create_dir_all(&dir).expect("scratch");
     let store = Store::new(&dir);
+    let writer =
+        crate::orchestration::persistence::Writer::new(dir.join(crate::orchestration::leases::FILE)).expect("writer");
     let mut table = Table::default();
     store.try_acquire(&mut table, "ws", "/w", &live_terminal(), 1000).expect("acquire");
     // Blocked: the terminal finished without an observed exit fact.
@@ -98,7 +100,7 @@ fn i7_prune_leaves_blocked() {
     let record = table.leases.values().next().expect("held");
     assert_eq!(record.verification, Verification::Blocked, "an unknown exit fact blocks the record");
 
-    let outcome = store.prune(&mut table, &facts(false), 100_000).expect("prune");
+    let outcome = store.prune(&mut table, &writer, &facts(false), 100_000).expect("prune");
     assert!(outcome.released.is_empty(), "blocked records are never collected");
     assert_eq!(table.leases.len(), 1, "the blocked record stays");
     assert!(
@@ -124,12 +126,14 @@ fn i8_expiry_alone_never_reclaims() {
     let dir = std::env::temp_dir().join(format!("hc-lease-expiry-{}", crate::platform::random_hex()));
     std::fs::create_dir_all(&dir).expect("scratch");
     let store = Store::new(&dir);
+    let writer =
+        crate::orchestration::persistence::Writer::new(dir.join(crate::orchestration::leases::FILE)).expect("writer");
     let mut table = Table::default();
     let lease = store.try_acquire(&mut table, "ws", "/w", &live_terminal(), 1000).expect("acquire");
     // Long expired, but the owner is live: classification comes from the fresh
     // terminal facts, so expiry alone reclaims nothing.
     table.leases.get_mut(&lease.lease_id).expect("held").expires_ms = 100;
-    let outcome = store.prune(&mut table, &facts(false), 100_000).expect("prune");
+    let outcome = store.prune(&mut table, &writer, &facts(false), 100_000).expect("prune");
     assert!(outcome.released.is_empty(), "an expired lease with a live owner is not reclaimable");
     assert_eq!(table.leases.len(), 1);
     std::fs::remove_dir_all(dir).expect("clean up");
@@ -163,37 +167,27 @@ fn i9_barrier_blocks_every_change() {
 
 #[test]
 fn i10_audit_order_holds() {
-    use std::sync::Mutex;
     let dir = std::env::temp_dir().join(format!("hc-lease-audit-{}", crate::platform::random_hex()));
     std::fs::create_dir_all(&dir).expect("scratch");
     let store = Store::new(&dir);
+    let writer =
+        crate::orchestration::persistence::Writer::new(dir.join(crate::orchestration::leases::FILE)).expect("writer");
     let mut table = Table::default();
     let lease = store.try_acquire(&mut table, "ws", "/w", &live_terminal(), 1000).expect("acquire");
 
-    // The order is observable through the injected sync_dir closure.
-    let order = Arc::new(Mutex::new(Vec::<&'static str>::new()));
-    let release = Request {
+    let req = AuditedReleaseParams {
+        lease_id: lease.lease_id.clone(),
         action: "release",
-        workspace_id: "ws".into(),
-        lease_id: Some(lease.lease_id.clone()),
-        generation: None,
-        capability_digest: None,
-        capability_supplied: false,
-        terminal: Some("t7".into()),
-        mode: None,
+        discretionary: false,
+        reason: None,
         now_ms: 2000,
+        owner_auth: None,
+        run_decide: true,
     };
-    let facts = Facts { barrier: store.barrier.is_set(), unreadable: None };
-    let order2 = order.clone();
-    let outcome = store.apply(&mut table, &release, &facts, Some(&finished_terminal())).expect("release");
-    let _ = order2; // sync_dir is fixed to sync_directory on Store; order is asserted below via audit timestamps
-    match outcome {
-        ApplyOutcome::Released { lease_id, snapshot_writes } => {
-            assert_eq!(lease_id, lease.lease_id);
-            assert_eq!(snapshot_writes, 1, "the record file was written synchronously between the audit lines");
-        }
-        other => panic!("expected Released, got {other:?}"),
-    }
+    let outcome =
+        with_lock(|| release_table_audited_blocking(&store, &writer, &mut table, &req, Some(&finished_terminal())))
+            .expect("release");
+    assert_eq!(outcome, ReleaseOutcome::Released);
     assert!(!table.leases.contains_key(&lease.lease_id), "the record is gone after the delete");
     let events = store.audit.read().expect("audit parses");
     let ops: Vec<&str> = events
@@ -208,79 +202,14 @@ fn i10_audit_order_holds() {
     assert_eq!(ops[0], ops[1], "one operation id ties them");
     assert!(matches!(events.first(), Some(AuditEvent::Attempt { .. })), "the attempt is written first");
     assert!(matches!(events.last(), Some(AuditEvent::Result { .. })), "the result is written last");
-    // The record file on disk no longer contains the released lease: the
-    // synchronous write completed before the result line was appended.
     let on_disk = std::fs::read_to_string(dir.join(crate::orchestration::leases::FILE)).expect("record file");
     assert!(!on_disk.contains(&lease.lease_id), "the shipped record write completed before the result line");
 
-    // A directory flush that cannot happen surfaces from the shipped sync
-    // function: point the store's audit at a directory that no longer exists
-    // mid-flight by deleting it after the attempt was written is not
-    // observable here, so instead assert the shipped sync_directory on a
-    // missing directory raises a typed internal error.
     let missing = dir.join("gone");
     let err = crate::orchestration::leases::sync_directory(&missing).expect_err("no such directory");
     assert!(err.message.contains("gone"), "names the directory: {}", err.message);
+    drop(writer);
     std::fs::remove_dir_all(&dir).expect("clean up");
-}
-
-#[test]
-fn i10_sync_dir_runs_between_record_write_and_result_line() {
-    use std::sync::Mutex;
-    let dir = std::env::temp_dir().join(format!("hc-lease-order-{}", crate::platform::random_hex()));
-    std::fs::create_dir_all(&dir).expect("scratch");
-    let mut store = Store::new(&dir);
-    let mut table = Table::default();
-    let lease = store.try_acquire(&mut table, "ws", "/w", &live_terminal(), 1000).expect("acquire");
-
-    let order = Arc::new(Mutex::new(Vec::<&'static str>::new()));
-    let order2 = order.clone();
-    // Record the shipped steps: the audit append is observable through the log
-    // only at the end, so the injected sync_dir records its own position, and
-    // the persist step is observable through the on-disk record file.
-    let snapshot_seen = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let snapshot_seen2 = snapshot_seen.clone();
-    let dir2 = dir.clone();
-    store.sync_dir_override = Some(std::sync::Arc::new(move || {
-        // The shipped persist closure has already run when the dir fsync runs;
-        // the record file must exist and be parseable at that moment.
-        let file = dir2.join(crate::orchestration::leases::FILE);
-        let ok = std::fs::read_to_string(&file)
-            .map(|t| serde_json::from_str::<crate::orchestration::types::LeaseFile>(&t).is_ok())
-            .unwrap_or(false);
-        snapshot_seen2.store(ok, std::sync::atomic::Ordering::SeqCst);
-        order2.lock().expect("order").push("dir-fsync");
-        Ok(())
-    }));
-
-    // Wrap the audit appends: the ordering proof compares the sync_dir position
-    // against the attempt/result lines. Since audit.append is not injectable,
-    // observe the record file inside sync_dir instead: the shipped order means
-    // the deletion is already visible in the on-disk snapshot when dir fsync runs.
-    let release = Request {
-        action: "release",
-        workspace_id: "ws".into(),
-        lease_id: Some(lease.lease_id.clone()),
-        generation: None,
-        capability_digest: None,
-        capability_supplied: false,
-        terminal: Some("t7".into()),
-        mode: None,
-        now_ms: 2000,
-    };
-    let facts = Facts { barrier: store.barrier.is_set(), unreadable: None };
-    let outcome = store.apply(&mut table, &release, &facts, Some(&finished_terminal())).expect("release");
-    assert!(matches!(outcome, ApplyOutcome::Released { snapshot_writes: 1, .. }));
-    let order = order.lock().expect("order").clone();
-    assert_eq!(order, ["dir-fsync"], "the dir fsync ran once, between the record write and the result line");
-    assert!(
-        snapshot_seen.load(std::sync::atomic::Ordering::SeqCst),
-        "the record file was complete and parseable when the dir fsync ran"
-    );
-    let on_disk = std::fs::read_to_string(dir.join(crate::orchestration::leases::FILE)).expect("record file");
-    assert!(!on_disk.contains(&lease.lease_id), "the removal is in the snapshot the dir fsync covered");
-    assert_eq!(store.audit.read().expect("audit").len(), 2, "attempt and result surround it");
-    std::fs::remove_dir_all(dir).expect("clean up");
 }
 
 #[test]
@@ -288,33 +217,31 @@ fn b3_classify_on_finish_then_release_from_the_stored_fact() {
     let dir = std::env::temp_dir().join(format!("hc-lease-classify-{}", crate::platform::random_hex()));
     std::fs::create_dir_all(&dir).expect("scratch");
     let store = Store::new(&dir);
+    let writer =
+        crate::orchestration::persistence::Writer::new(dir.join(crate::orchestration::leases::FILE)).expect("writer");
     let mut table = Table::default();
     let lease = store.try_acquire(&mut table, "ws", "/w", &live_terminal(), 1000).expect("acquire");
 
-    // The holder proves the exit; the daemon classifies at that moment.
     classify_on_finish(&mut table, &finished_terminal(), 2000);
     let record = table.leases.get(&lease.lease_id).expect("held");
     assert_eq!(record.verification, Verification::Stale, "the observed exit makes the record stale");
     assert!(record.blocked.is_none(), "no blocked reason on a proven exit");
 
-    // The terminal record is then swept by retention: the registry has nothing,
-    // and the release still works from the stored fact.
-    let release = Request {
+    let req = AuditedReleaseParams {
+        lease_id: lease.lease_id.clone(),
         action: "release",
-        workspace_id: "ws".into(),
-        lease_id: Some(lease.lease_id.clone()),
-        generation: None,
-        capability_digest: None,
-        capability_supplied: false,
-        terminal: None,
-        mode: None,
+        discretionary: false,
+        reason: None,
         now_ms: 3000,
+        owner_auth: None,
+        run_decide: true,
     };
-    let facts = Facts { barrier: store.barrier.is_set(), unreadable: None };
-    let outcome = store.apply(&mut table, &release, &facts, None).expect("release from the stored fact");
-    assert!(matches!(outcome, ApplyOutcome::Released { .. }), "no person needed: {outcome:?}");
+    let outcome = with_lock(|| release_table_audited_blocking(&store, &writer, &mut table, &req, None))
+        .expect("release from the stored fact");
+    assert_eq!(outcome, ReleaseOutcome::Released, "no person needed");
     assert!(table.leases.is_empty());
     assert_eq!(store.audit.read().expect("audit").len(), 2, "attempt and result");
+    drop(writer);
     std::fs::remove_dir_all(dir).expect("clean up");
 }
 

@@ -85,6 +85,8 @@ pub struct WorkspaceFile {
 pub struct LeaseFile {
     #[serde(default)]
     pub leases: BTreeMap<String, LeaseRecord>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub generations: BTreeMap<String, u64>,
 }
 
 #[cfg(test)]
@@ -160,7 +162,13 @@ mod tests {
                     workspaces: BTreeMap::from([(workspace.workspace_id.clone(), workspace.clone())]),
                 }),
             ),
-            ("lease file", keys(&LeaseFile { leases: BTreeMap::from([(lease.lease_id.clone(), lease.clone())]) })),
+            (
+                "lease file",
+                keys(&LeaseFile {
+                    leases: BTreeMap::from([(lease.lease_id.clone(), lease.clone())]),
+                    generations: BTreeMap::new(),
+                }),
+            ),
         ] {
             for key in keys {
                 assert!(

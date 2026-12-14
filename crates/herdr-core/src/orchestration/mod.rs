@@ -52,6 +52,7 @@ pub struct Tables {
     /// records it covers and under the state lock, so no second mutex exists next
     /// to `Core::state`.
     reconciled: bool,
+    startup_error: Option<String>,
     files: Option<Files>,
 }
 
@@ -72,6 +73,7 @@ impl Default for Tables {
             merge_locks: std::sync::Arc::new(workspace::MergeLocks::new()),
             docs_published: Default::default(),
             reconciled: false,
+            startup_error: None,
             files: None,
         }
     }
@@ -87,34 +89,69 @@ impl Tables {
             runs: persistence::Writer::new(dir.join(run::FILE))?,
         };
         Ok(Tables {
-            workspaces: workspace::Table::load(&dir.join(workspace::FILE))?,
+            workspaces: workspace::Table::load(&dir.join(workspace::FILE)),
             leases: leases::Table::load(&dir.join(leases::FILE)),
             runs: run::Table::load(&dir.join(run::FILE)),
             merge_locks: std::sync::Arc::new(workspace::MergeLocks::new()),
             docs_published: Default::default(),
             reconciled: false,
+            startup_error: None,
             files: Some(files),
         })
     }
 
-    /// Called with the state lock held: only queues the files that changed.
+    pub fn startup_error(&self) -> Option<&str> {
+        self.startup_error.as_deref()
+    }
+
+    pub fn set_startup_error(&mut self, error: Option<String>) {
+        self.startup_error = error;
+    }
+
+    pub fn is_reconciled(&self) -> bool {
+        self.reconciled
+    }
+
+    pub fn set_reconciled(&mut self, reconciled: bool) {
+        self.reconciled = reconciled;
+    }
+
+    pub fn unreadable_tables(&self) -> Vec<String> {
+        [&self.workspaces.unreadable, &self.leases.unreadable, &self.runs.unreadable]
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect()
+    }
+
+    pub fn leases_writer(&self) -> Option<persistence::Writer> {
+        self.files.as_ref().map(|f| f.leases.clone())
+    }
+
+    /// Called with the state lock held: only queues the files that changed and are readable.
     pub fn save_dirty(&self) {
         let Some(files) = &self.files else { return };
-        if self.workspaces.take_dirty() {
+        if self.workspaces.unreadable.is_none() && self.workspaces.take_dirty() {
             match serde_json::to_vec(&self.workspaces.snapshot()) {
-                Ok(bytes) => files.workspaces.save(bytes),
+                Ok(bytes) => {
+                    files.workspaces.save(bytes);
+                }
                 Err(e) => eprintln!("core: cannot save workspaces: {e}"),
             }
         }
-        if self.leases.take_dirty() {
+        if self.leases.unreadable.is_none() && self.leases.take_dirty() {
             match serde_json::to_vec(&self.leases.snapshot()) {
-                Ok(bytes) => files.leases.save(bytes),
+                Ok(bytes) => {
+                    files.leases.save(bytes);
+                }
                 Err(e) => eprintln!("core: cannot save leases: {e}"),
             }
         }
-        if self.runs.take_dirty() {
+        if self.runs.unreadable.is_none() && self.runs.take_dirty() {
             match serde_json::to_vec(&self.runs.snapshot()) {
-                Ok(bytes) => files.runs.save(bytes),
+                Ok(bytes) => {
+                    files.runs.save(bytes);
+                }
                 Err(e) => eprintln!("core: cannot save runs: {e}"),
             }
         }

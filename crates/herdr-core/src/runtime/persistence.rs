@@ -1,5 +1,5 @@
 //! Ordered registry persistence, without disk IO on the core state lock.
-use crate::paths::write_atomic;
+use crate::paths::{sync_dir, write_atomic};
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
@@ -11,19 +11,21 @@ const FIRST_RETRY: Duration = Duration::from_millis(100);
 const MAX_RETRY: Duration = Duration::from_secs(5);
 
 pub(crate) struct RegistryWriter {
-    queue: Arc<(Mutex<Pending>, Condvar)>,
+    queue: Arc<(Mutex<Pending>, Condvar, Condvar)>,
     completed: watch::Receiver<Completion>,
     worker: Option<JoinHandle<()>>,
 }
 
 #[derive(Default)]
 struct Pending {
-    latest: Option<(u64, Vec<u8>)>,
+    latest: Option<(u64, Vec<u8>, bool)>,
     submitted: u64,
+    saved: u64,
+    failed: Option<(u64, String)>,
     closed: bool,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Completion {
     saved: u64,
     failed: Option<(u64, String)>,
@@ -31,35 +33,58 @@ struct Completion {
 
 impl RegistryWriter {
     pub fn new(path: PathBuf) -> io::Result<Self> {
-        Self::start(move |bytes| write_atomic(&path, bytes))
+        Self::start_with_sync(move |bytes, do_sync| {
+            write_atomic(&path, bytes)?;
+            if do_sync {
+                sync_dir(path.parent())?;
+            }
+            Ok(())
+        })
     }
 
+    #[cfg(test)]
     pub(crate) fn start(mut write: impl FnMut(&[u8]) -> io::Result<()> + Send + 'static) -> io::Result<Self> {
-        let queue = Arc::new((Mutex::new(Pending::default()), Condvar::new()));
+        Self::start_with_sync(move |bytes, _| write(bytes))
+    }
+
+    pub(crate) fn start_with_sync(
+        mut write: impl FnMut(&[u8], bool) -> io::Result<()> + Send + 'static,
+    ) -> io::Result<Self> {
+        let queue = Arc::new((Mutex::new(Pending::default()), Condvar::new(), Condvar::new()));
         let (done, completed) = watch::channel(Completion::default());
         let work = queue.clone();
         let worker = std::thread::Builder::new().name("registry-writer".into()).spawn(move || {
-            let (mutex, changed) = &*work;
+            let (mutex, changed, completed_cv) = &*work;
             let mut pending = mutex.lock().unwrap();
             let mut retry = FIRST_RETRY;
             loop {
-                if let Some((version, bytes)) = pending.latest.take() {
+                if let Some((version, bytes, do_sync)) = pending.latest.take() {
                     drop(pending);
-                    let result = write(&bytes);
+                    let result = write(&bytes, do_sync);
                     if let Err(e) = &result {
                         let _ = writeln!(io::stderr(), "core: cannot save terminals: {e}");
                     }
                     pending = mutex.lock().unwrap();
                     match result {
                         Ok(()) => {
+                            pending.saved = version;
+                            pending.failed = None;
                             done.send_replace(Completion { saved: version, failed: None });
+                            completed_cv.notify_all();
                             retry = FIRST_RETRY;
                         }
                         Err(e) => {
-                            done.send_modify(|done| done.failed = Some((version, e.to_string())));
+                            let failure = (version, e.to_string());
+                            pending.failed = Some(failure.clone());
+                            done.send_modify(|done| done.failed = Some(failure));
+                            completed_cv.notify_all();
                             if !pending.closed {
-                                // A save submitted during the write already supersedes this one.
-                                pending.latest.get_or_insert((version, bytes));
+                                // A save submitted during the write already supersedes this one;
+                                // preserve sync_dir if either write requested it.
+                                match &mut pending.latest {
+                                    Some((_, _, prev_sync)) => *prev_sync |= do_sync,
+                                    None => pending.latest = Some((version, bytes, do_sync)),
+                                }
                                 pending = changed.wait_timeout_while(pending, retry, |p| !p.closed).unwrap().0;
                                 retry = (retry * 2).min(MAX_RETRY);
                             }
@@ -76,17 +101,33 @@ impl RegistryWriter {
     }
 
     /// Called under the core lock: snapshots enter the queue in state order.
-    pub fn save(&self, bytes: Vec<u8>) {
-        let (mutex, changed) = &*self.queue;
+    pub fn save(&self, bytes: Vec<u8>) -> u64 {
+        self.save_with(bytes, false)
+    }
+
+    /// Called under the core lock: snapshots enter the queue and fsync the parent directory.
+    pub fn save_sync_dir(&self, bytes: Vec<u8>) -> u64 {
+        self.save_with(bytes, true)
+    }
+
+    fn save_with(&self, bytes: Vec<u8>, sync_dir: bool) -> u64 {
+        let (mutex, changed, _) = &*self.queue;
         let mut pending = mutex.lock().unwrap();
         pending.submitted += 1;
-        pending.latest = Some((pending.submitted, bytes));
+        let version = pending.submitted;
+        let prev_sync = pending.latest.as_ref().is_some_and(|(_, _, s)| *s);
+        pending.latest = Some((version, bytes, sync_dir || prev_sync));
         changed.notify_one();
+        version
     }
 
     /// Wait for the current snapshot, not for unrelated future saves. Never hold the core lock.
     pub async fn flush(&self) -> io::Result<()> {
         let version = self.queue.0.lock().unwrap().submitted;
+        self.flush_version(version).await
+    }
+
+    pub async fn flush_version(&self, version: u64) -> io::Result<()> {
         let mut completed = self.completed.clone();
         let result = completed
             .wait_for(|done| done.saved >= version || done.failed.as_ref().is_some_and(|(v, _)| *v >= version))
@@ -98,13 +139,41 @@ impl RegistryWriter {
             Err(io::Error::other(result.failed.as_ref().expect("failed version").1.clone()))
         }
     }
+
+    pub fn flush_blocking(&self) -> io::Result<()> {
+        let version = self.queue.0.lock().unwrap().submitted;
+        self.flush_version_blocking(version)
+    }
+
+    pub fn flush_version_blocking(&self, version: u64) -> io::Result<()> {
+        if version == 0 {
+            return Ok(());
+        }
+        let (mutex, _, completed_cv) = &*self.queue;
+        let mut pending = mutex.lock().unwrap();
+        loop {
+            if pending.saved >= version {
+                return Ok(());
+            }
+            if let Some((v, msg)) = &pending.failed
+                && *v >= version
+            {
+                return Err(io::Error::other(msg.clone()));
+            }
+            if pending.closed {
+                return Err(io::Error::other("registry writer stopped"));
+            }
+            pending = completed_cv.wait(pending).unwrap();
+        }
+    }
 }
 
 impl Drop for RegistryWriter {
     fn drop(&mut self) {
-        let (mutex, changed) = &*self.queue;
+        let (mutex, changed, completed_cv) = &*self.queue;
         mutex.lock().unwrap().closed = true;
         changed.notify_one();
+        completed_cv.notify_all();
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }

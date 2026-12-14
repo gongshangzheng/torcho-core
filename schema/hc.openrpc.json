@@ -2613,6 +2613,36 @@
               "null"
             ]
           },
+          "orch_pending_handover": {
+            "description": "Pending handover count for successor coordinators.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "orch_startup_error": {
+            "description": "Retained startup orchestration error when `orch_startup_reconciled` is false.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "orch_startup_reconciled": {
+            "description": "Whether startup orchestration audit scan, table load, and reconcile succeeded.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "orch_unreadable_tables": {
+            "description": "Unreadable orchestration table files detected at startup.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "pid": {
             "format": "uint32",
             "minimum": 0,

@@ -377,9 +377,15 @@ fn doctor(paths: &Paths, args: DoctorArgs) -> Result<Out, RpcError> {
         .into_iter()
         .filter(|l| l["verification"] == "stale" || l["verification"] == "blocked")
         .collect();
+    let startup_reconciled = status["orch_startup_reconciled"].as_bool().unwrap_or(true);
+    let startup_error = status["orch_startup_error"].clone();
+    let unreadable_tables = status["orch_unreadable_tables"].as_array().cloned().unwrap_or_default();
     let value = json!({
         "holder": holder,
         "barrier": {"present": barrier_present},
+        "startup_reconciled": startup_reconciled,
+        "startup_error": startup_error,
+        "unreadable_tables": unreadable_tables,
         "git_locks": git_locks,
         "stale_or_blocked_leases": stale.iter().map(|l| json!({
             "lease_id": l["lease_id"],
@@ -391,11 +397,14 @@ fn doctor(paths: &Paths, args: DoctorArgs) -> Result<Out, RpcError> {
         })).collect::<Vec<_>>(),
     });
     let human = format!(
-        "holder {} barrier {} git_locks {} stale_or_blocked {}",
+        "holder {} barrier {} startup_reconciled {} unreadable_tables {} git_locks {} stale_or_blocked {}{}",
         if value["holder"].is_null() { "none".to_string() } else { value["holder"]["pid"].to_string() },
         if barrier_present { "present" } else { "absent" },
+        startup_reconciled,
+        unreadable_tables.len(),
         git_locks.len(),
-        stale.len()
+        stale.len(),
+        startup_error.as_str().map(|e| format!(" startup_error=\"{e}\"")).unwrap_or_default()
     );
     Ok(Out { human, json: value })
 }

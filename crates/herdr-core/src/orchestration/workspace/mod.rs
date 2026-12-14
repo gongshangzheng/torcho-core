@@ -3,10 +3,8 @@
 
 use crate::orchestration::git;
 use crate::orchestration::types::{RepoRecord, WorkspaceFile, WorkspaceRecord};
-use crate::paths::read_state;
 use crate::rpc::RpcError;
 use std::collections::{BTreeMap, BTreeSet};
-use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -41,21 +39,36 @@ pub struct Table {
     pub creating_workspaces: BTreeSet<String>,
     pub removing_workspaces: BTreeSet<String>,
     pub reserving_workspaces: BTreeSet<String>,
+    /// Set when `workspaces.json` could not be read or parsed. Kept intact on
+    /// disk; mutations refuse with `unavailable` and `save_dirty` never overwrites.
+    pub unreadable: Option<String>,
     dirty: AtomicBool,
 }
 
 impl Table {
-    /// A missing file is an empty table; an unreadable one is quarantined and
-    /// the table starts empty, as the daemon already does for documents.
-    pub fn load(path: &Path) -> io::Result<Table> {
-        match read_state::<WorkspaceFile>(path) {
-            Ok(file) => Ok(Table { repos: file.repos, workspaces: file.workspaces, ..Default::default() }),
-            Err(e) => {
-                let _ = std::fs::rename(path, path.with_extension("bad"));
-                eprintln!("core: cannot load workspaces, starting empty: {e}");
-                Ok(Table::default())
-            }
+    /// Never fails: a missing file is an empty table; an unreadable or corrupt
+    /// file is remembered in `unreadable` without renaming or overwriting it.
+    pub fn load(path: &Path) -> Table {
+        let (repos, workspaces, unreadable) = match std::fs::read(path) {
+            Ok(bytes) => match serde_json::from_slice::<WorkspaceFile>(&bytes) {
+                Ok(file) => (file.repos, file.workspaces, None),
+                Err(e) => (Default::default(), Default::default(), Some(format!("{}: {e}", path.display()))),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Default::default(), Default::default(), None),
+            Err(e) => (Default::default(), Default::default(), Some(format!("{}: {e}", path.display()))),
+        };
+        Table { repos, workspaces, unreadable, ..Default::default() }
+    }
+
+    pub fn ensure_readable(&self) -> Result<(), RpcError> {
+        if let Some(why) = &self.unreadable {
+            return Err(err(
+                "unavailable",
+                format!("workspace records cannot be read: {why}"),
+                "inspect workspaces.json and `torcho doctor` before retrying".into(),
+            ));
         }
+        Ok(())
     }
 
     pub fn snapshot(&self) -> WorkspaceFile {
@@ -92,6 +105,7 @@ impl Table {
     /// Pure in-memory repository registration from a pre-resolved `common_dir`.
     /// Must only be called with a verified non-bare repository common directory.
     pub fn register_repository_with_common_dir(&mut self, common: &Path, now_ms: u64) -> Result<RepoRecord, RpcError> {
+        self.ensure_readable()?;
         if let Some(existing) = self.repo_by_common_dir(common) {
             return Ok(existing);
         }
@@ -123,6 +137,7 @@ impl Table {
 
     /// Raises a workspace record's generation after a metadata change.
     pub fn bump_generation(&mut self, workspace_id: &str) -> Result<u64, RpcError> {
+        self.ensure_readable()?;
         let record = self.workspaces.get_mut(workspace_id).ok_or_else(|| {
             err(
                 KIND_NOT_FOUND,
@@ -233,6 +248,7 @@ pub fn prepare_create(
     branch: &str,
     base: &str,
 ) -> Result<CreatePlan, RpcError> {
+    table.ensure_readable()?;
     if branch.is_empty() || base.is_empty() {
         return Err(err(
             KIND_NAME,
@@ -360,6 +376,7 @@ pub fn commit_create(
     common: &Path,
     now_ms: u64,
 ) -> Result<CreateOutcome, RpcError> {
+    table.ensure_readable()?;
     if let Some(existing) = table.workspaces.values().find(|w| w.path == target_text) {
         return Err(err(
             KIND_EXISTS,
@@ -443,6 +460,7 @@ pub async fn remove_workspace(
     target: &str,
     exclude_pids: &[u32],
 ) -> Result<WorkspaceRecord, RpcError> {
+    table.ensure_readable()?;
     let record = table.workspaces.get(workspace_id).cloned().ok_or_else(|| {
         err(
             KIND_NOT_FOUND,

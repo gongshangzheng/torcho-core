@@ -3,7 +3,7 @@
 //! function of observed state, so a second pass finds nothing to change — and
 //! never verification: no evidence is written and no acceptance is rerun.
 
-use crate::orchestration::leases::{ApplyOutcome, Facts as LeaseFacts, Request, Store, TerminalFacts, TerminalState};
+use crate::orchestration::leases::{Store, TerminalFacts, TerminalState};
 use crate::orchestration::run::parking::{RELEASE_CONDITION, park_cause};
 use crate::orchestration::run::transition::Observed;
 use crate::orchestration::run::verdict::TerminalObservation;
@@ -12,6 +12,7 @@ use crate::orchestration::workspace;
 use crate::rpc::RpcError;
 use crate::terminals::Terminal;
 use std::collections::BTreeMap;
+use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Class {
@@ -211,9 +212,18 @@ fn park_unknown(runs: &mut Table, record: &Run, facts: &Facts<'_>, detail: &str)
     crate::orchestration::run::transition::apply(runs, &record.run_id, record.attempt, Event::Park, &observed)
 }
 
-/// Release the run's lease through the audited deletion child 1 exports. A
-/// failed release is returned as an error and the run stays parked: the only
-/// unrecoverable case is one where nobody knows whether the delete ran.
+fn terminal_to_facts(t: &Terminal) -> TerminalFacts {
+    TerminalFacts {
+        address: t.address.clone(),
+        state: if t.is_live() { TerminalState::Live } else { TerminalState::Finished },
+        pid: t.pid.unwrap_or(0),
+        started_ms: t.created_ms,
+        exit_code: t.exit_code,
+        signal: t.signal,
+    }
+}
+
+/// Release the run's lease through the unified audited path.
 fn release_lease(
     leases: &mut crate::orchestration::leases::Table,
     store: &Store,
@@ -222,34 +232,206 @@ fn release_lease(
     now_ms: u64,
 ) -> Result<(), RpcError> {
     let Some(lease) = lease_of(leases, record).cloned() else { return Ok(()) };
-    let request = Request {
+    let writer = crate::orchestration::persistence::Writer::new(store.dir.join(crate::orchestration::leases::FILE))
+        .map_err(|e| RpcError::internal(format!("cannot open leases writer: {e}")))?;
+    let bound = terminal.map(terminal_to_facts);
+    let req = crate::orchestration::leases::AuditedReleaseParams {
+        lease_id: lease.lease_id,
         action: "release",
-        workspace_id: lease.workspace_id.clone(),
-        lease_id: Some(lease.lease_id),
-        generation: None,
-        capability_digest: None,
-        capability_supplied: false,
-        terminal: None,
-        mode: None,
+        discretionary: false,
+        reason: None,
         now_ms,
+        owner_auth: None,
+        run_decide: true,
     };
-    let bound = terminal.map(|t| TerminalFacts {
-        address: t.address.clone(),
-        state: if t.is_live() { TerminalState::Live } else { TerminalState::Finished },
-        pid: t.pid.unwrap_or(0),
-        started_ms: t.created_ms,
-        exit_code: t.exit_code,
-        signal: t.signal,
-    });
-    let gathered = LeaseFacts { barrier: store.barrier.is_set(), unreadable: leases.unreadable.clone() };
-    match store.apply(leases, &request, &gathered, bound.as_ref())? {
-        ApplyOutcome::Released { .. } => Ok(()),
-        other => Err(RpcError::new(
+    match crate::orchestration::leases::release_table_audited_blocking(store, &writer, leases, &req, bound.as_ref())? {
+        crate::orchestration::leases::ReleaseOutcome::Released => Ok(()),
+        crate::orchestration::leases::ReleaseOutcome::Kept(reason) => Err(RpcError::new(
             "write_lease_not_verified_released",
-            format!("lease for run {} was not released: {other:?}", record.run_id),
+            format!("lease for run {} was not released: {reason}", record.run_id),
             "the exit fact or the lease record is not yet enough to release; inspect `torcho lease list`",
         )),
     }
+}
+
+pub struct PendingOrphanRelease {
+    pub run_id: String,
+    pub attempt: u32,
+    pub class: Class,
+    pub detail: String,
+    pub lease_id: Option<String>,
+    pub terminal: Option<TerminalFacts>,
+    pub park_wrote: bool,
+}
+
+pub fn plan_reconcile(
+    runs: &mut Table,
+    leases: &crate::orchestration::leases::Table,
+    facts: &Facts<'_>,
+    store: &Store,
+    only_machine: Option<&str>,
+) -> Result<(Report, Vec<PendingOrphanRelease>), RpcError> {
+    let mut report = Report::default();
+    let mut pending_orphans = Vec::new();
+    for record in runs.runs.values().cloned().collect::<Vec<_>>() {
+        if let Some(machine) = only_machine
+            && record.machine.as_deref() != Some(machine)
+        {
+            continue;
+        }
+        let (class, detail) = classify(&record, facts, leases);
+        let (action, changed) = match class {
+            Class::Intact => ("rebind and keep the chain state".to_string(), false),
+            Class::Deferred => (
+                format!(
+                    "left untouched: {} line is not yet known, and the pass re-runs when it settles",
+                    record.machine.as_deref().unwrap_or_default()
+                ),
+                false,
+            ),
+            Class::Orphaned => {
+                let already_parked = record.state == State::Blocked
+                    && record.park_reason.as_ref().is_some_and(|park| park.cause == ParkCause::OrphanedObserved);
+                let (parked, park_wrote) = if already_parked {
+                    (record.clone(), false)
+                } else {
+                    (park_orphaned(runs, &record, &detail, facts.now_ms)?, true)
+                };
+                if store.barrier.is_set() {
+                    (
+                        "stays parked in the orphaned Blocked park with its lease: the run cannot be abandoned because the recovery barrier stands after an unconfirmed lease deletion, so the audited release cannot be verified".to_string(),
+                        park_wrote,
+                    )
+                } else {
+                    let terminal = terminal_for(facts, parked.terminal.as_deref());
+                    let exit_observed = parked
+                        .last_exit
+                        .observed_ms
+                        .is_some_and(|_| parked.last_exit.code.is_some() || parked.last_exit.signal.is_some())
+                        || terminal.is_some_and(|t| TerminalObservation::from_terminal(t).exit_proven);
+                    if !exit_observed {
+                        (
+                            "stays parked in the orphaned Blocked park with its lease: the run cannot be abandoned because the child's exit fact is not observed".to_string(),
+                            park_wrote,
+                        )
+                    } else if !workspace_kept(facts, &parked) {
+                        (
+                            "stays parked in the orphaned Blocked park with its lease: the run cannot be abandoned because the workspace was not kept, so nothing is handed over".to_string(),
+                            park_wrote,
+                        )
+                    } else {
+                        let lease_id = lease_of(leases, &parked).map(|l| l.lease_id.clone());
+                        pending_orphans.push(PendingOrphanRelease {
+                            run_id: record.run_id.clone(),
+                            attempt: record.attempt,
+                            class,
+                            detail,
+                            lease_id,
+                            terminal: terminal.map(terminal_to_facts),
+                            park_wrote,
+                        });
+                        continue;
+                    }
+                }
+            }
+            Class::Unknown => {
+                if record.state == State::NeedsHuman {
+                    ("already parked holding its lease".to_string(), false)
+                } else {
+                    park_unknown(runs, &record, facts, &detail)?;
+                    ("parked in NeedsHuman holding its lease".to_string(), true)
+                }
+            }
+            Class::Missing => {
+                let mut next = record.clone();
+                next.outcome = Some(Outcome::Missing);
+                runs.put(next)?;
+                ("marked missing and named; nothing deleted".to_string(), true)
+            }
+        };
+        report.changed |= changed;
+        report.verdicts.push(Verdict {
+            run_id: record.run_id.clone(),
+            attempt: record.attempt,
+            class,
+            detail,
+            action,
+            changed,
+        });
+    }
+    Ok((report, pending_orphans))
+}
+
+pub fn finish_orphaned(
+    runs: &mut Table,
+    workspaces: &crate::orchestration::workspace::Table,
+    report: &mut Report,
+    pending: PendingOrphanRelease,
+    release_result: Result<(), RpcError>,
+    now_ms: u64,
+) -> Result<(), RpcError> {
+    if let Err(err) = release_result {
+        report.changed |= pending.park_wrote;
+        report.verdicts.push(Verdict {
+            run_id: pending.run_id,
+            attempt: pending.attempt,
+            class: pending.class,
+            detail: pending.detail,
+            action: format!(
+                "stays parked in the orphaned Blocked park with its lease: the run cannot be abandoned because the write lease was not released through the audited path: {}",
+                err.message
+            ),
+            changed: pending.park_wrote,
+        });
+        return Ok(());
+    }
+    let Some(record) = runs.get(&pending.run_id, pending.attempt).cloned() else {
+        return Ok(());
+    };
+    let ws_kept = record
+        .workspace_id
+        .as_deref()
+        .is_some_and(|id| workspaces.workspaces.get(id).is_some_and(|w| Path::new(&w.path).is_dir()));
+    if !ws_kept {
+        report.changed |= pending.park_wrote;
+        report.verdicts.push(Verdict {
+            run_id: pending.run_id,
+            attempt: pending.attempt,
+            class: pending.class,
+            detail: pending.detail,
+            action: "stays parked in the orphaned Blocked park with its lease: the run cannot be abandoned because the workspace was not kept, so nothing is handed over".to_string(),
+            changed: pending.park_wrote,
+        });
+        return Ok(());
+    }
+    let observed = Observed {
+        exit_observed: true,
+        lease_released_or_absent: true,
+        workspace_kept: true,
+        now_ms,
+        ..Observed::default()
+    };
+    let closed = crate::orchestration::run::transition::apply(
+        runs,
+        &pending.run_id,
+        pending.attempt,
+        Event::Abandon,
+        &observed,
+    )?;
+    report.changed = true;
+    report.verdicts.push(Verdict {
+        run_id: pending.run_id,
+        attempt: pending.attempt,
+        class: pending.class,
+        detail: pending.detail,
+        action: format!(
+            "released the lease in audit order and abandoned into {} with outcome {:?}",
+            closed.state.name(),
+            closed.outcome
+        ),
+        changed: true,
+    });
+    Ok(())
 }
 
 /// Close an orphaned run: release the lease, then abandon through the single
@@ -640,9 +822,8 @@ mod tests {
         let dir = scratch();
         let worktree = dir.join("worktree");
         std::fs::create_dir_all(&worktree).expect("worktree");
-        let mut store = Store::new(&dir);
-        store.sync_dir_override =
-            Some(std::sync::Arc::new(|| Err(crate::rpc::RpcError::internal("directory flush failed"))));
+        let store = Store::new(&dir);
+        store.barrier.raise("directory flush failed").expect("raise barrier");
         let workspaces = workspaces_at(&worktree);
 
         let (mut reg, parent, child) = parent_and_child();

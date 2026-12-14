@@ -54,6 +54,7 @@ pub struct Core {
     /// own once-per-boot guard stays in `orchestration::Tables`; this is the
     /// published observation of it, not a second guard.
     startup_reconciled: std::sync::atomic::AtomicBool,
+    pub(crate) lease_release_gate: tokio::sync::Mutex<()>,
     verification: Mutex<crate::orchestration::report::VerificationTracker>,
     registry_writer: RegistryWriter,
 }
@@ -320,11 +321,141 @@ impl Core {
             save_due: Notify::new(),
             image_due: Notify::new(),
             startup_reconciled: std::sync::atomic::AtomicBool::new(false),
+            lease_release_gate: Default::default(),
             verification: Mutex::new(crate::orchestration::report::VerificationTracker::default()),
         });
         core.attach_all()?;
-        core.reconcile_runs(&mut core.lock(), None);
-        core.startup_reconciled.store(true, std::sync::atomic::Ordering::SeqCst);
+        core.run_startup_reconcile_gate();
+        Ok(core)
+    }
+
+    fn run_startup_reconcile_gate(&self) {
+        let orch_dir = self.paths.state.join(crate::orchestration::DIR);
+        let store = crate::orchestration::leases::Store::new(&orch_dir);
+        if let Err(err) = crate::orchestration::audit::scan_incomplete(&store.audit) {
+            let msg = match store.barrier.raise(&err.message) {
+                Ok(()) => err.message,
+                Err(io_err) => format!("{}; also failed to raise barrier: {io_err}", err.message),
+            };
+            let _ = writeln!(io::stderr(), "core: startup audit scan failed: {msg}");
+            self.lock().orchestration.set_startup_error(Some(msg));
+            return;
+        }
+        let unreadable = self.lock().orchestration.unreadable_tables();
+        if !unreadable.is_empty() {
+            let msg = format!("unreadable orchestration tables: {}", unreadable.join("; "));
+            let _ = writeln!(io::stderr(), "core: {msg}");
+            self.lock().orchestration.set_startup_error(Some(msg));
+            return;
+        }
+        let now = now_ms();
+        let planned = {
+            let mut st = self.lock();
+            let state = &mut *st;
+            if state.orchestration.is_reconciled() {
+                Ok(None)
+            } else {
+                let lines = line_states(state);
+                let facts = crate::orchestration::run::recover::Facts {
+                    terminals: &state.reg.terminals,
+                    workspaces: &state.orchestration.workspaces,
+                    lines: &lines,
+                    now_ms: now,
+                };
+                crate::orchestration::run::recover::plan_reconcile(
+                    &mut state.orchestration.runs,
+                    &state.orchestration.leases,
+                    &facts,
+                    &store,
+                    None,
+                )
+                .map(Some)
+            }
+        };
+        let (mut report, pending) = match planned {
+            Ok(Some(pair)) => pair,
+            Ok(None) => {
+                self.startup_reconciled.store(true, std::sync::atomic::Ordering::SeqCst);
+                return;
+            }
+            Err(err) => {
+                let _ = writeln!(io::stderr(), "core: startup reconcile failed: {}", err.message);
+                self.lock().orchestration.set_startup_error(Some(err.message));
+                return;
+            }
+        };
+        for item in pending {
+            let release_res = match &item.lease_id {
+                Some(lease_id) => {
+                    let req = crate::orchestration::leases::AuditedReleaseParams {
+                        lease_id: lease_id.clone(),
+                        action: "release",
+                        discretionary: false,
+                        reason: None,
+                        now_ms: now,
+                        owner_auth: None,
+                        run_decide: true,
+                    };
+                    crate::orchestration::leases::release_audited_blocking(self, req, item.terminal.as_ref()).and_then(
+                        |outcome| match outcome {
+                            crate::orchestration::leases::ReleaseOutcome::Released => Ok(()),
+                            crate::orchestration::leases::ReleaseOutcome::Kept(reason) => {
+                                Err(crate::rpc::RpcError::new(
+                                    "write_lease_not_verified_released",
+                                    format!("lease for run {} was not released: {reason}", item.run_id),
+                                    "inspect `torcho lease list`",
+                                ))
+                            }
+                        },
+                    )
+                }
+                None => Ok(()),
+            };
+            let mut st = self.lock();
+            let state = &mut *st;
+            if let Err(err) = crate::orchestration::run::recover::finish_orphaned(
+                &mut state.orchestration.runs,
+                &state.orchestration.workspaces,
+                &mut report,
+                item,
+                release_res,
+                now,
+            ) {
+                let _ = writeln!(io::stderr(), "core: startup reconcile finish failed: {}", err.message);
+                state.orchestration.set_startup_error(Some(err.message));
+                return;
+            }
+        }
+        let writers = {
+            let mut st = self.lock();
+            st.orchestration.set_reconciled(true);
+            st.orchestration.save_dirty();
+            st.orchestration.writers()
+        };
+        for writer in writers {
+            if let Err(err) = writer.flush_blocking() {
+                let msg = format!("startup reconcile flush failed: {err}");
+                let _ = writeln!(io::stderr(), "core: {msg}");
+                let mut st = self.lock();
+                st.orchestration.set_reconciled(false);
+                st.orchestration.set_startup_error(Some(msg));
+                return;
+            }
+        }
+        let _ = writeln!(io::stderr(), "core: reconciled {} run records (startup)", report.verdicts.len());
+        self.startup_reconciled.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn start_with_registry_writer_for_tests(
+        paths: Paths,
+        info: CoreInfo,
+        registry_writer: RegistryWriter,
+    ) -> io::Result<Arc<Self>> {
+        let mut core = Self::start(paths, info)?;
+        if let Some(c) = Arc::get_mut(&mut core) {
+            c.registry_writer = registry_writer;
+        }
         Ok(core)
     }
 

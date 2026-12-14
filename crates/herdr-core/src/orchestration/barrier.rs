@@ -4,8 +4,22 @@
 
 use crate::orchestration::audit::{Audit, AuditEvent};
 use crate::rpc::RpcError;
-use std::io::{self, Write};
+use serde::{Deserialize, Serialize};
+use std::io;
 use std::path::{Path, PathBuf};
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+struct BarrierEntry {
+    detail: String,
+    ms: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+struct BarrierDoc {
+    detail: String,
+    #[serde(default)]
+    entries: Vec<BarrierEntry>,
+}
 
 pub const FILE: &str = ".recovery-barrier.json";
 
@@ -19,6 +33,7 @@ pub fn barrier_error(path: &Path, operation: &str) -> RpcError {
     )
 }
 
+#[derive(Clone)]
 pub struct Barrier {
     path: PathBuf,
 }
@@ -38,10 +53,24 @@ impl Barrier {
 
     /// Raises the barrier. Called after an operation whose result could not be
     /// persisted, so the file lands even if the process dies right after.
+    /// Preserves prior barrier entries without truncation.
     pub fn raise(&self, detail: &str) -> io::Result<()> {
-        let mut file = std::fs::OpenOptions::new().create(true).write(true).truncate(true).open(&self.path)?;
-        file.write_all(serde_json::json!({ "detail": detail }).to_string().as_bytes())?;
-        file.sync_all()
+        let mut entries = match std::fs::read(&self.path) {
+            Ok(bytes) => match serde_json::from_slice::<BarrierDoc>(&bytes) {
+                Ok(doc) if !doc.entries.is_empty() => doc.entries,
+                Ok(doc) => vec![BarrierEntry { detail: doc.detail, ms: 0 }],
+                Err(_) => vec![BarrierEntry { detail: String::from_utf8_lossy(&bytes).into_owned(), ms: 0 }],
+            },
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(e),
+        };
+        if !entries.iter().any(|entry| entry.detail == detail) {
+            entries.push(BarrierEntry { detail: detail.to_string(), ms: crate::runtime::now_ms() });
+        }
+        let doc = BarrierDoc { detail: detail.to_string(), entries };
+        let bytes = serde_json::to_vec(&doc)?;
+        crate::paths::write_atomic(&self.path, &bytes)?;
+        crate::paths::sync_dir(self.path.parent())
     }
 
     /// Clears the barrier for a person, appending the reason to the audit log
@@ -109,6 +138,21 @@ mod tests {
         assert!(
             matches!(audit.read().expect("parses").last(), Some(AuditEvent::BarrierCleared { reason, .. }) if reason.contains("inspected"))
         );
+        std::fs::remove_dir_all(dir).expect("clean up");
+    }
+
+    #[test]
+    fn raise_preserves_prior_entries_and_legacy_format() {
+        let dir = scratch("preserve");
+        let barrier = Barrier::new(&dir);
+        std::fs::write(barrier.path(), br#"{"detail":"legacy cause"}"#).expect("legacy");
+        barrier.raise("second cause").expect("raise second");
+        barrier.raise("second cause").expect("dedup second");
+        let doc: BarrierDoc = serde_json::from_slice(&std::fs::read(barrier.path()).expect("read")).expect("parse");
+        assert_eq!(doc.detail, "second cause");
+        assert_eq!(doc.entries.len(), 2);
+        assert_eq!(doc.entries[0].detail, "legacy cause");
+        assert_eq!(doc.entries[1].detail, "second cause");
         std::fs::remove_dir_all(dir).expect("clean up");
     }
 }

@@ -104,85 +104,33 @@ pub(in crate::api) async fn lease_release(
     core: Ctx<'_>,
     p: LeaseReleaseParams,
 ) -> Result<LeaseReleaseResult, RpcError> {
-    let dir = orch_dir(core);
-    let store = store(core);
-    let released = {
-        let mut st = core.lock();
-        let lease =
-            st.orchestration.leases.leases.get(&p.lease_id).ok_or_else(|| not_found("lease", &p.lease_id))?.clone();
-        if p.discretionary {
-            gate(core, p.coordinator_token.as_deref(), Operation::LeaseReleaseForeign)?;
-            if p.reason.as_deref().is_none_or(|r| r.trim().is_empty()) {
-                return Err(RpcError::invalid_params("a discretionary release requires a non-empty reason"));
-            }
-        } else if p.generation != Some(lease.generation)
-            || !p.capability_token.as_deref().map(digest_of_token).transpose()?.is_some_and(|presented| {
-                crate::orchestration::identity::digest_eq(&presented, &lease.capability_digest)
-            })
-        {
-            return Err(RpcError::new(
-                crate::orchestration::leases::KIND_FORBIDDEN,
-                "the capability does not match the target lease and generation",
-                "present the owner's capability or use a coordinator discretionary release with a reason",
-            ));
+    if p.discretionary {
+        gate(core, p.coordinator_token.as_deref(), Operation::LeaseReleaseForeign)?;
+        if p.reason.as_deref().is_none_or(|r| r.trim().is_empty()) {
+            return Err(RpcError::invalid_params("a discretionary release requires a non-empty reason"));
         }
-        let facts = terminal_facts(&st, &lease.terminal);
-        let request = Request {
-            action: "release",
-            workspace_id: String::new(),
-            lease_id: Some(p.lease_id.clone()),
-            generation: Some(lease.generation),
-            capability_digest: Some(lease.capability_digest),
-            capability_supplied: false,
-            terminal: None,
-            mode: None,
-            now_ms: now_ms(),
-        };
-        let gathered =
-            LeaseFacts { barrier: store.barrier.is_set(), unreadable: st.orchestration.leases.unreadable.clone() };
-        let mut deleted = false;
-        if p.discretionary {
-            if gathered.barrier || gathered.unreadable.is_some() {
-                return Err(RpcError::new(
-                    "recovery_required",
-                    "lease records require recovery",
-                    "inspect torcho doctor",
-                ));
-            }
-        } else {
-            match store.apply(&mut st.orchestration.leases, &request, &gathered, facts.as_ref()) {
-                Ok(ApplyOutcome::Released { .. }) => deleted = true,
-                Ok(ApplyOutcome::Kept { reason }) => {
-                    return Err(RpcError::new("not_released", reason, "inspect torcho doctor"));
-                }
-                Ok(other) => return Err(RpcError::internal(format!("release produced {other:?}"))),
-                Err(e) if e.kind == "discretion_release" => {}
-                Err(e) => return Err(e),
-            }
-        }
-        if !deleted {
-            let leases_file = dir.join(crate::orchestration::leases::FILE);
-            crate::orchestration::leases::audited_delete(
-                &store.audit,
-                &store.barrier,
-                &mut st.orchestration.leases.leases,
-                &p.lease_id,
-                if p.discretionary { "release_discretionary" } else { "release" },
-                if p.discretionary { p.reason.as_deref() } else { None },
-                now_ms(),
-                |map| {
-                    let bytes = serde_json::to_vec(&crate::orchestration::types::LeaseFile { leases: map.clone() })
-                        .map_err(|e| RpcError::internal(e.to_string()))?;
-                    crate::paths::write_atomic(&leases_file, &bytes).map_err(|e| RpcError::internal(e.to_string()))
-                },
-                &|| crate::orchestration::leases::sync_directory(&dir),
-            )?;
-            st.orchestration.leases.mark_dirty();
-        }
-        p.lease_id.clone()
+    }
+    let (owner_auth, terminal) = if p.discretionary {
+        (None, None)
+    } else {
+        let capability_digest = p.capability_token.as_deref().map(digest_of_token).transpose()?;
+        let st = core.lock();
+        let terminal =
+            st.orchestration.leases.leases.get(&p.lease_id).and_then(|lease| terminal_facts(&st, &lease.terminal));
+        (Some(crate::orchestration::leases::OwnerAuth { generation: p.generation, capability_digest }), terminal)
     };
+    let req = crate::orchestration::leases::AuditedReleaseParams {
+        lease_id: p.lease_id.clone(),
+        action: if p.discretionary { "release_discretionary" } else { "release" },
+        discretionary: p.discretionary,
+        reason: if p.discretionary { p.reason } else { None },
+        now_ms: now_ms(),
+        owner_auth,
+        run_decide: !p.discretionary,
+    };
+    crate::orchestration::leases::release_audited_async(core, req, terminal).await?;
     save(core).await?;
-    Ok(LeaseReleaseResult { released })
+    Ok(LeaseReleaseResult { released: p.lease_id })
 }
 
 pub(in crate::api) async fn lease_clear_barrier(

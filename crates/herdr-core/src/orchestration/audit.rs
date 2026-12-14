@@ -4,8 +4,9 @@
 
 use crate::rpc::RpcError;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs::OpenOptions;
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 pub const FILE: &str = "lease-audit.jsonl";
@@ -70,15 +71,37 @@ impl Audit {
     /// anything that does not parse) is a typed error naming the log path,
     /// because the state the audit describes is uncertain.
     pub fn read(&self) -> Result<Vec<AuditEvent>, RpcError> {
-        let file = match OpenOptions::new().read(true).open(&self.path) {
-            Ok(file) => file,
+        let bytes = match std::fs::read(&self.path) {
+            Ok(bytes) => bytes,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(e) => return Err(RpcError::internal(format!("cannot read {}: {e}", self.path.display()))),
         };
+        if bytes.is_empty() {
+            return Ok(Vec::new());
+        }
+        if !bytes.ends_with(b"\n") {
+            return Err(RpcError::new(
+                "recovery_required",
+                format!("audit log {} has a torn tail without a trailing newline", self.path.display()),
+                format!(
+                    "inspect {} and clear the recovery barrier with `torcho lease clear-barrier --reason ...`",
+                    self.path.display()
+                ),
+            ));
+        }
+        let text = std::str::from_utf8(&bytes).map_err(|e| {
+            RpcError::new(
+                "recovery_required",
+                format!("audit log {} is not valid UTF-8: {e}", self.path.display()),
+                format!(
+                    "inspect {} and clear the recovery barrier with `torcho lease clear-barrier --reason ...`",
+                    self.path.display()
+                ),
+            )
+        })?;
         let mut events = Vec::new();
-        for (index, line) in BufReader::new(file).lines().enumerate() {
-            let line = line.map_err(|e| RpcError::internal(format!("cannot read {}: {e}", self.path.display())))?;
-            let Ok(event) = serde_json::from_str::<AuditEvent>(&line) else {
+        for (index, line) in text.lines().enumerate() {
+            let Ok(event) = serde_json::from_str::<AuditEvent>(line) else {
                 return Err(RpcError::new(
                     "recovery_required",
                     format!("audit log {} line {} is not a whole audit event", self.path.display(), index + 1),
@@ -92,6 +115,39 @@ impl Audit {
         }
         Ok(events)
     }
+}
+
+/// Scans `audit` for torn tails or unpaired `Attempt` lines after the latest
+/// `BarrierCleared` boundary.
+pub fn scan_incomplete(audit: &Audit) -> Result<(), RpcError> {
+    let events = audit.read()?;
+    let start = events.iter().rposition(|e| matches!(e, AuditEvent::BarrierCleared { .. })).map_or(0, |i| i + 1);
+    let mut pending: BTreeMap<String, (&str, &str, &str)> = BTreeMap::new();
+    for event in &events[start..] {
+        match event {
+            AuditEvent::Attempt { operation_id, lease_id, workspace_id, action, .. } => {
+                pending.insert(operation_id.clone(), (lease_id, workspace_id, action));
+            }
+            AuditEvent::Result { operation_id, .. } => {
+                pending.remove(operation_id);
+            }
+            AuditEvent::BarrierCleared { .. } => {}
+        }
+    }
+    if let Some((operation_id, (lease_id, workspace_id, action))) = pending.into_iter().next() {
+        return Err(RpcError::new(
+            "recovery_required",
+            format!(
+                "audit log {} has incomplete operation {operation_id} (lease {lease_id}, workspace {workspace_id}, action {action})",
+                audit.path().display()
+            ),
+            format!(
+                "inspect {} and clear the recovery barrier with `torcho lease clear-barrier --reason ...`",
+                audit.path().display()
+            ),
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -136,6 +192,51 @@ mod tests {
         assert_eq!(err.kind, "recovery_required");
         assert!(err.message.contains("lease-audit.jsonl"), "names the log: {}", err.message);
         assert!(err.hint.contains("clear-barrier"), "names the way out: {}", err.hint);
+        std::fs::remove_dir_all(dir).expect("clean up");
+    }
+
+    #[test]
+    fn valid_json_without_trailing_newline_is_a_torn_tail() {
+        let dir = scratch("no-nl");
+        let audit = Audit::new(&dir);
+        let raw = serde_json::to_vec(&attempt("op-1")).expect("serializes");
+        std::fs::write(audit.path(), raw).expect("write without newline");
+        let err = audit.read().expect_err("missing trailing newline is torn");
+        assert_eq!(err.kind, "recovery_required");
+        assert!(err.message.contains("trailing newline"), "{}", err.message);
+        std::fs::remove_dir_all(dir).expect("clean up");
+    }
+
+    #[test]
+    fn scan_incomplete_catches_unpaired_attempts_after_latest_barrier_cleared() {
+        let dir = scratch("scan");
+        let audit = Audit::new(&dir);
+        assert!(scan_incomplete(&audit).is_ok());
+
+        audit.append(&attempt("old-unpaired")).expect("append");
+        assert_eq!(scan_incomplete(&audit).unwrap_err().kind, "recovery_required");
+
+        audit
+            .append(&AuditEvent::BarrierCleared { operation_id: "clr-1".into(), reason: "checked".into(), ms: 2 })
+            .expect("clear");
+        assert!(scan_incomplete(&audit).is_ok(), "prior unpaired attempt before BarrierCleared is cleared");
+
+        audit.append(&attempt("op-2")).expect("append attempt");
+        let err = scan_incomplete(&audit).unwrap_err();
+        assert_eq!(err.kind, "recovery_required");
+        assert!(err.message.contains("op-2"), "{}", err.message);
+
+        audit
+            .append(&AuditEvent::Result {
+                operation_id: "op-2".into(),
+                lease_id: "lease".into(),
+                ms: 3,
+                ok: true,
+                discretionary: false,
+                reason: None,
+            })
+            .expect("append result");
+        assert!(scan_incomplete(&audit).is_ok());
         std::fs::remove_dir_all(dir).expect("clean up");
     }
 }

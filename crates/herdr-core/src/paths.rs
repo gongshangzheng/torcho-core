@@ -84,20 +84,42 @@ pub(crate) fn write_secret_nosync(path: &Path, bytes: &[u8]) -> io::Result<()> {
     write_with(path, bytes, crate::platform::open_secret_temp, false)
 }
 
+pub fn sync_dir(dir: Option<&Path>) -> io::Result<()> {
+    let Some(dir) = dir.filter(|d| !d.as_os_str().is_empty()) else {
+        return Ok(());
+    };
+    std::fs::File::open(dir)?.sync_all()
+}
+
+fn unique_temp_path(path: &Path) -> PathBuf {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("state");
+    let tmp_name = format!(".{name}.{}.{}.tmp", std::process::id(), crate::platform::random_hex());
+    match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.join(tmp_name),
+        _ => PathBuf::from(tmp_name),
+    }
+}
+
 fn write_with(
     path: &Path,
     bytes: &[u8],
     open: impl FnOnce(&Path) -> io::Result<std::fs::File>,
     sync: bool,
 ) -> io::Result<()> {
-    let tmp = path.with_extension("tmp");
-    let mut file = open(&tmp)?;
-    file.write_all(bytes)?;
-    if sync {
-        file.sync_all()?;
+    let tmp = unique_temp_path(path);
+    let write_res = (|| -> io::Result<()> {
+        let mut file = open(&tmp)?;
+        file.write_all(bytes)?;
+        if sync {
+            file.sync_all()?;
+        }
+        drop(file);
+        std::fs::rename(&tmp, path)
+    })();
+    if write_res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
     }
-    drop(file);
-    std::fs::rename(tmp, path)
+    write_res
 }
 
 /// Hex digits in a holder's socket name.

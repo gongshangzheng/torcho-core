@@ -20,11 +20,28 @@ impl Writer {
     }
 
     /// Called with the state lock held: only queues.
-    pub fn save(&self, bytes: Vec<u8>) {
-        self.inner.save(bytes);
+    pub fn save(&self, bytes: Vec<u8>) -> u64 {
+        self.inner.save(bytes)
+    }
+
+    /// Called with the state lock held: queues a write that also fsyncs the parent directory.
+    pub fn save_sync_dir(&self, bytes: Vec<u8>) -> u64 {
+        self.inner.save_sync_dir(bytes)
     }
 
     pub async fn flush(&self) -> io::Result<()> {
         self.inner.flush().await
+    }
+
+    pub async fn flush_version(&self, version: u64) -> io::Result<()> {
+        self.inner.flush_version(version).await
+    }
+
+    pub fn flush_blocking(&self) -> io::Result<()> {
+        self.inner.flush_blocking()
+    }
+
+    pub fn flush_version_blocking(&self, version: u64) -> io::Result<()> {
+        self.inner.flush_version_blocking(version)
     }
 }

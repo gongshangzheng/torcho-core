@@ -2,13 +2,22 @@
 //! under the core state lock and asserts it; facts are gathered before the
 //! lock, the decision does no IO, and every deletion follows the audited order.
 
-use crate::orchestration::audit::{Audit, AuditEvent};
+use crate::orchestration::audit::Audit;
 use crate::orchestration::barrier::Barrier;
 use crate::orchestration::types::{LEASE_HEARTBEAT_MS, LeaseMode, LeaseRecord, Verification};
 use crate::rpc::RpcError;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+
+mod release;
+#[cfg(test)]
+mod tests;
+
+pub use release::{
+    AuditedReleaseParams, OwnerAuth, ReleaseOutcome, audited_delete, release_audited_async, release_audited_blocking,
+    release_table_audited_blocking, sync_directory,
+};
 
 pub const FILE: &str = "leases.json";
 
@@ -17,10 +26,12 @@ pub const FILE: &str = "leases.json";
 #[derive(Default)]
 pub struct Table {
     pub leases: BTreeMap<String, LeaseRecord>,
+    /// Monotonic per-workspace lease generation counter persisted in `leases.json`.
+    pub generations: BTreeMap<String, u64>,
     /// Workspace path per workspace id, for the lease records this store mints.
     pub workspace_paths: BTreeMap<String, String>,
     /// Set when the file could not be read. Records that cannot be read must
-    /// never be read as released, so every decision reports blocked while set.
+    /// never be read as released, so every decision blocks while set.
     pub unreadable: Option<String>,
     dirty: std::sync::atomic::AtomicBool,
 }
@@ -29,6 +40,7 @@ impl Table {
     pub fn clone_for_read(&self) -> Table {
         Table {
             leases: self.leases.clone(),
+            generations: self.generations.clone(),
             workspace_paths: self.workspace_paths.clone(),
             unreadable: self.unreadable.clone(),
             dirty: std::sync::atomic::AtomicBool::new(false),
@@ -39,27 +51,40 @@ impl Table {
     pub fn load(path: &Path) -> Table {
         let parse = |bytes: &[u8]| {
             serde_json::from_slice::<crate::orchestration::types::LeaseFile>(bytes)
-                .map(|f| f.leases)
                 .map_err(|e| format!("{}: {e}", path.display()))
         };
-        let (leases, unreadable) = match std::fs::read(path) {
+        let (leases, generations, unreadable) = match std::fs::read(path) {
             Ok(bytes) => match parse(&bytes) {
-                Ok(leases) => (leases, None),
-                Err(e) => (Default::default(), Some(e)),
+                Ok(file) => (file.leases, file.generations, None),
+                Err(e) => (Default::default(), Default::default(), Some(e)),
             },
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Default::default(), None),
-            Err(e) => (Default::default(), Some(format!("{}: {e}", path.display()))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Default::default(), Default::default(), None),
+            Err(e) => (Default::default(), Default::default(), Some(format!("{}: {e}", path.display()))),
         };
         Table {
             leases,
+            generations,
             workspace_paths: Default::default(),
             unreadable,
             dirty: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
+    pub fn peek_next_generation(&self, workspace_id: &str) -> u64 {
+        let persisted = self.generations.get(workspace_id).copied().unwrap_or(0);
+        let active =
+            self.leases.values().filter(|l| l.workspace_id == workspace_id).map(|l| l.generation).max().unwrap_or(0);
+        persisted.max(active) + 1
+    }
+
+    pub fn next_generation(&mut self, workspace_id: &str) -> u64 {
+        let next = self.peek_next_generation(workspace_id);
+        self.generations.insert(workspace_id.to_string(), next);
+        next
+    }
+
     pub fn snapshot(&self) -> crate::orchestration::types::LeaseFile {
-        crate::orchestration::types::LeaseFile { leases: self.leases.clone() }
+        crate::orchestration::types::LeaseFile { leases: self.leases.clone(), generations: self.generations.clone() }
     }
 
     pub fn take_dirty(&self) -> bool {
@@ -127,8 +152,6 @@ pub struct Request {
     pub capability_digest: Option<String>,
     /// True when an acquire's digest was minted by the caller (the daemon's
     /// delegate path) before terminal start, rather than by ~Store::apply~.
-    /// Recorded on the request so a supplied acquisition is distinguishable
-    /// from a minted one; it must agree with `capability_digest` being set.
     pub capability_supplied: bool,
     pub terminal: Option<String>,
     pub mode: Option<LeaseMode>,
@@ -281,8 +304,6 @@ fn decide_acquire(
     if facts.barrier {
         unreachable!("the barrier is checked before this point");
     }
-    // One active write lease per workspace (I1). A blocked lease keeps the
-    // workspace locked: its exit fact is unknown, so no new writer may enter.
     let held = table.values().any(|lease| {
         lease.workspace_id == request.workspace_id
             && lease.mode == LeaseMode::Write
@@ -307,7 +328,6 @@ fn decide_acquire(
     let lease = LeaseRecord {
         lease_id: crate::platform::random_hex(),
         generation: 1,
-        // Filled by acquire before the record is written; the digest only.
         capability_digest: String::new(),
         workspace_id: request.workspace_id.clone(),
         path: String::new(),
@@ -338,24 +358,13 @@ fn decide_release(
 ) -> Result<Verdict, RpcError> {
     let lease = lease_for(table, request)?;
     let bound = terminal.filter(|t| t.address == lease.terminal);
-    // The exit fact comes from the fresh observation, not only the stored
-    // verification: the holder may have proven the exit after the record was
-    // last classified. A Blocked record was already classified unknown, so a
-    // missing observation confirms it rather than starting a new guess.
     let exit_proven = bound.is_some_and(|t| t.exit_is_proven());
     let owner_alive = match bound {
         Some(t) => matches!(t.state, TerminalState::Live),
-        // The terminal is gone from the registry. For a record already
-        // classified Blocked, the stored unknown stands; anything else had its
-        // exit observed once and was classified at that moment, so the stored
-        // fact governs (stale releases, active asks for a person).
         None => lease.verification != Verification::Blocked,
     };
     match (&lease.verification, owner_alive, exit_proven) {
-        // Proven exit: the audited deletion proceeds.
         (Verification::Stale, _, _) | (_, false, true) => {}
-        // A live owner releases only by discretionary release, which requires
-        // the caller's reason and never claims the owner died.
         (Verification::Active | Verification::Blocked, true, _) => {
             return Err(err(
                 "discretion_release",
@@ -363,7 +372,6 @@ fn decide_release(
                 "its owner is not proven dead; run `torcho lease release --reason ...` to release it as a person, and the audit will record a discretionary release".into(),
             ));
         }
-        // Not live and not proven: keep it (never deleted by prune or release).
         (Verification::Blocked, _, _) => {
             return Ok(Verdict::Keep { reason: "blocked leases are never released automatically" });
         }
@@ -374,8 +382,6 @@ fn decide_release(
 
 fn decide_prune(table: &BTreeMap<String, LeaseRecord>, request: &Request) -> Result<Verdict, RpcError> {
     let lease = lease_for(table, request)?;
-    // Only a proven exit makes a lease a prune candidate; blocked records are
-    // never collected, and expiry is not evidence.
     if lease.verification != Verification::Stale {
         return Ok(Verdict::Keep {
             reason: "not stale; blocked records are never collected and expiry alone never reclaims",
@@ -435,42 +441,17 @@ pub struct Store {
     pub dir: PathBuf,
     pub barrier: Barrier,
     pub audit: Audit,
-    /// Test-only override of the directory flush, so the audit order is
-    /// observable. None means the shipped `sync_directory`.
-    #[cfg(test)]
-    pub sync_dir_override: Option<std::sync::Arc<dyn Fn() -> Result<(), RpcError> + Send + Sync>>,
 }
 
 impl Store {
     pub fn new(dir: &Path) -> Store {
-        Store {
-            dir: dir.to_path_buf(),
-            barrier: Barrier::new(dir),
-            audit: Audit::new(dir),
-            #[cfg(test)]
-            sync_dir_override: None,
-        }
+        Store { dir: dir.to_path_buf(), barrier: Barrier::new(dir), audit: Audit::new(dir) }
     }
 
-    /// The directory flush the deletion path uses: the injected override under
-    /// test, the shipped `sync_directory` in production.
-    fn sync_dir(&self) -> Result<(), RpcError> {
-        #[cfg(test)]
-        if let Some(sync) = &self.sync_dir_override {
-            return sync();
-        }
-        sync_directory(&self.dir)
-    }
-
-    /// The shipping decision-and-apply path. The caller holds the state lock
-    /// (asserted in [`decide`]); this applies the verdict to the table, marks it
-    /// dirty, and on Release runs the audited deletion with a synchronous
-    /// snapshot write plus directory fsync, as the contract requires. Facts and
-    /// terminal observations are gathered by the caller before the lock.
-    ///
-    /// On Grant the returned record carries the minted capability in
-    /// [`ApplyOutcome::token`]; the token goes to the terminal's spawn
-    /// environment, and only the digest was stored.
+    /// Applies Grant, Extend, and Keep decisions in memory under `Core.state`.
+    /// Deletions (`Verdict::Release`) must go through `release_audited_async` or
+    /// `release_audited_blocking` so `leases.json` is written only by the
+    /// single ordered writer outside `Core.state`.
     pub fn apply(
         &self,
         table: &mut Table,
@@ -486,14 +467,13 @@ impl Store {
         let verdict = verdict?;
         match verdict {
             Verdict::Grant { record } => {
-                // Pinned supplied-digest arm (child 5): validate shape,
-                // uniqueness, and write-only before anything is stored.
                 let supplied = supplied_digest(table, request)?;
                 let path = table.workspace_paths.get(&record.workspace_id).cloned().unwrap_or_default();
                 let terminal = terminal.expect("grant implies terminal");
                 let acquire = Acquire::new(&record.workspace_id, &path, terminal, request.now_ms);
                 let mut record = record;
                 record.lease_id = acquire.record.lease_id.clone();
+                record.generation = table.next_generation(&record.workspace_id);
                 let token = match supplied {
                     Some(digest) => {
                         record.capability_digest = digest;
@@ -513,36 +493,32 @@ impl Store {
                 table.mark_dirty();
                 Ok(ApplyOutcome::Extended { lease: record })
             }
-            Verdict::Release { remove_lease_id } => {
-                // audited_delete mutates the map in place; the snapshot closure
-                // sees the map after the removal and writes it synchronously.
-                let written = std::cell::Cell::new(0);
-                let map = &mut table.leases;
-                audited_delete(
-                    &self.audit,
-                    &self.barrier,
-                    map,
-                    &remove_lease_id,
-                    "release",
-                    None,
-                    request.now_ms,
-                    |leases| {
-                        written.set(written.get() + 1);
-                        self.write_snapshot_sync(leases)
-                    },
-                    &|| self.sync_dir(),
-                )?;
-                table.mark_dirty();
-                Ok(ApplyOutcome::Released { lease_id: remove_lease_id, snapshot_writes: written.into_inner() })
+            Verdict::Release { .. } => {
+                Err(RpcError::internal("lease deletion must use release_audited_async or release_audited_blocking"))
             }
             Verdict::Keep { reason } => Ok(ApplyOutcome::Kept { reason }),
         }
     }
 
-    /// Prunes the stale set one audited deletion at a time, stopping at the
-    /// first error (the barrier is already raised where audited_delete raised
-    /// it). Blocked records are never candidates: the decision filters on stale.
-    pub fn prune(&self, table: &mut Table, facts: &Facts, now_ms: u64) -> Result<PruneOutcome, RpcError> {
+    /// Prunes the stale set one audited deletion at a time through the single
+    /// ordered `Writer`, stopping at the first error or kept lease.
+    pub fn prune(
+        &self,
+        table: &mut Table,
+        writer: &crate::orchestration::persistence::Writer,
+        facts: &Facts,
+        now_ms: u64,
+    ) -> Result<PruneOutcome, RpcError> {
+        if facts.barrier {
+            return Err(err(KIND_BARRIER, "prune is blocked by the recovery barrier".into(), barrier_hint()));
+        }
+        if let Some(why) = &facts.unreadable {
+            return Err(err(
+                KIND_UNREADABLE,
+                format!("lease records cannot be read: {why}"),
+                "the records are uncertain, so no lease decision can be taken until a person inspects them".into(),
+            ));
+        }
         let stale: Vec<String> = table
             .leases
             .values()
@@ -551,21 +527,18 @@ impl Store {
             .collect();
         let mut released = Vec::new();
         for lease_id in stale {
-            let request = Request {
+            let req = AuditedReleaseParams {
+                lease_id: lease_id.clone(),
                 action: "prune",
-                workspace_id: String::new(),
-                lease_id: Some(lease_id.clone()),
-                generation: None,
-                capability_digest: None,
-                capability_supplied: false,
-                terminal: None,
-                mode: None,
+                discretionary: false,
+                reason: None,
                 now_ms,
+                owner_auth: None,
+                run_decide: true,
             };
-            match self.apply(table, &request, facts, None)? {
-                ApplyOutcome::Released { lease_id, .. } => released.push(lease_id),
-                ApplyOutcome::Kept { reason } => return Ok(PruneOutcome { released, stopped: Some(reason) }),
-                other => return Err(RpcError::internal(format!("prune produced an unexpected verdict: {other:?}"))),
+            match release_table_audited_blocking(self, writer, table, &req, None)? {
+                ReleaseOutcome::Released => released.push(lease_id),
+                ReleaseOutcome::Kept(reason) => return Ok(PruneOutcome { released, stopped: Some(reason) }),
             }
         }
         Ok(PruneOutcome { released, stopped: None })
@@ -596,22 +569,11 @@ impl Store {
         let facts = Facts { barrier: self.barrier.is_set(), unreadable: None };
         match self.apply(table, &request, &facts, Some(terminal))? {
             ApplyOutcome::Granted { lease, token } => {
-                let _ = token; // held by the caller's dispatch path, never stored
+                let _ = token;
                 Ok(lease)
             }
             _ => Err(crate::rpc::RpcError::internal("unexpected verdict")),
         }
-    }
-
-    /// The synchronous snapshot write the deletion path uses. Rare, and required
-    /// by the audit order: the record file must be complete on disk before the
-    /// result line is appended.
-    fn write_snapshot_sync(&self, leases: &BTreeMap<String, LeaseRecord>) -> Result<(), RpcError> {
-        let bytes = serde_json::to_vec(&crate::orchestration::types::LeaseFile { leases: leases.clone() })
-            .map_err(|e| RpcError::internal(format!("cannot serialize the lease table: {e}")))?;
-        let path = self.dir.join(FILE);
-        crate::paths::write_atomic(&path, &bytes)
-            .map_err(|e| RpcError::internal(format!("cannot write {}: {e}", path.display())))
     }
 }
 
@@ -626,10 +588,6 @@ pub enum ApplyOutcome {
     Extended {
         lease: LeaseRecord,
     },
-    Released {
-        lease_id: String,
-        snapshot_writes: usize,
-    },
     Kept {
         reason: &'static str,
     },
@@ -643,8 +601,7 @@ pub struct PruneOutcome {
     pub stopped: Option<&'static str>,
 }
 
-/// The daemon's lease tables, wired to their files. Kept minimal: the dispatch
-/// path (child 2) wraps it, and the RPC layer calls it after gathering facts.
+/// The daemon's lease tables, wired to their files.
 pub struct LeaseTables {
     pub table: Table,
     pub store: Store,
@@ -659,11 +616,7 @@ impl LeaseTables {
 }
 
 /// Classifies every lease bound to a finished terminal at the moment the
-/// daemon observes the exit: the holder proved the process exited, so the
-/// record carries Stale with the observed exit, and a later release works from
-/// the stored fact even after the terminal record is swept by retention. A
-/// finish without an exit code or a signal is unknown, and the record becomes
-/// Blocked with the reason kept. Called from the same place child 2 hooks.
+/// daemon observes the exit.
 pub fn classify_on_finish(table: &mut Table, terminal: &TerminalFacts, now_ms: u64) -> usize {
     let mut classified = 0;
     for lease in table.leases.values_mut() {
@@ -690,8 +643,7 @@ pub fn classify_on_finish(table: &mut Table, terminal: &TerminalFacts, now_ms: u
     classified
 }
 
-/// The write capability: 32 bytes from the platform CSPRNG, delivered to the
-/// terminal's spawn environment by the dispatch path; only the digest persists.
+/// The write capability: 32 bytes from the platform CSPRNG.
 pub fn mint_capability() -> (Vec<u8>, String) {
     let mut bytes = [0u8; TOKEN_BYTES];
     crate::platform::random_bytes(&mut bytes);
@@ -703,110 +655,6 @@ pub fn hex_digest(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
     hasher.finalize().iter().map(|b| format!("{b:02x}")).collect()
-}
-
-/// One audited deletion, in the fixed order: attempt (append, fsync), delete
-/// with a completed record write, directory fsync, result (append, fsync). A
-/// record write or result line that cannot be persisted raises the recovery
-/// barrier before the error is returned, because a record that is gone without
-/// a result line is the one state a person must inspect.
-///
-/// The deletion path is synchronous, unlike acquire and heartbeat: deletion is
-/// rare, and the contract requires the record write to be complete (not merely
-/// queued) and the containing directory fsynced before the result line is
-/// appended. The queued writer keeps the hot paths off the state lock; this
-/// path pays the milliseconds to make the audit order real. `sync_dir` is
-/// injected so tests can observe the order.
-#[allow(clippy::too_many_arguments)]
-pub fn audited_delete(
-    audit: &Audit,
-    barrier: &Barrier,
-    leases: &mut BTreeMap<String, LeaseRecord>,
-    lease_id: &str,
-    action: &'static str,
-    reason: Option<&str>,
-    now_ms: u64,
-    persist: impl FnOnce(&BTreeMap<String, LeaseRecord>) -> Result<(), RpcError>,
-    sync_dir: &dyn Fn() -> Result<(), RpcError>,
-) -> Result<(), RpcError> {
-    let operation_id = crate::platform::random_hex();
-    let workspace_id = leases.get(lease_id).map(|l| l.workspace_id.clone()).unwrap_or_default();
-    audit
-        .append(&AuditEvent::Attempt {
-            operation_id: operation_id.clone(),
-            lease_id: lease_id.to_string(),
-            workspace_id,
-            action: action.to_string(),
-            discretionary: action == "release_discretionary",
-            reason: reason.map(str::to_owned),
-            ms: now_ms,
-        })
-        .map_err(|e| RpcError::internal(format!("cannot append the audit attempt: {e}")))?;
-    leases.remove(lease_id);
-    if let Err(e) = persist(leases) {
-        let message = e.message;
-        barrier.raise(&format!("the record file for lease {lease_id} could not be rewritten: {message}")).map_err(
-            |io_err| {
-                RpcError::internal(format!(
-                    "cannot rewrite the record file or write the recovery barrier: {message}; {io_err}"
-                ))
-            },
-        )?;
-        return Err(err(
-            KIND_BARRIER,
-            format!("lease {lease_id} was deleted but its record file could not be rewritten: {message}"),
-            barrier_hint(),
-        ));
-    }
-    if let Err(e) = sync_dir() {
-        let message = e.message;
-        barrier
-            .raise(&format!("the directory could not be flushed after deleting lease {lease_id}: {message}"))
-            .map_err(|io_err| {
-                RpcError::internal(format!(
-                    "cannot flush the directory or write the recovery barrier: {message}; {io_err}"
-                ))
-            })?;
-        return Err(err(
-            KIND_BARRIER,
-            format!("lease {lease_id} was deleted but its directory could not be flushed: {message}"),
-            barrier_hint(),
-        ));
-    }
-    if let Err(e) = audit.append(&AuditEvent::Result {
-        operation_id: operation_id.clone(),
-        lease_id: lease_id.to_string(),
-        ms: crate::runtime::now_ms(),
-        ok: true,
-        discretionary: action == "release_discretionary",
-        reason: reason.map(str::to_owned),
-    }) {
-        let message = e.to_string();
-        barrier
-            .raise(&format!(
-                "the result line for lease {lease_id} could not be written: {message}; operation {operation_id}"
-            ))
-            .map_err(|io_err| {
-                RpcError::internal(format!(
-                    "cannot write the audit result or the recovery barrier: {message}; {io_err}"
-                ))
-            })?;
-        Err(err(
-            KIND_BARRIER,
-            format!("lease {lease_id} was deleted but its audit result could not be persisted: {message}"),
-            barrier_hint(),
-        ))
-    } else {
-        Ok(())
-    }
-}
-
-/// The production directory flush: open the directory and sync_all it, so the
-/// record-file removal is durable before the result line claims it happened.
-pub fn sync_directory(dir: &Path) -> Result<(), RpcError> {
-    let opened =
-        std::fs::File::open(dir).map_err(|e| RpcError::internal(format!("cannot open {}: {e}", dir.display())))?;
-    opened.sync_all().map_err(|e| RpcError::internal(format!("cannot flush {}: {e}", dir.display())))
 }
 
 /// Owned-write lease for one workspace, applied by callers that already hold
@@ -839,106 +687,5 @@ impl Acquire {
             blocked: None,
         };
         Acquire { token, digest, record }
-    }
-}
-
-#[cfg(test)]
-mod supplied_digest_tests {
-    use super::*;
-    use crate::orchestration::types::Verification;
-
-    fn live() -> TerminalFacts {
-        TerminalFacts {
-            address: "t7".into(),
-            state: TerminalState::Live,
-            pid: 42,
-            started_ms: 100,
-            exit_code: None,
-            signal: None,
-        }
-    }
-
-    fn supplied_request(mode: LeaseMode, digest: Option<String>) -> Request {
-        Request {
-            action: "acquire",
-            workspace_id: "ws".into(),
-            lease_id: None,
-            generation: None,
-            capability_supplied: digest.is_some(),
-            capability_digest: digest,
-            terminal: Some("t7".into()),
-            mode: Some(mode),
-            now_ms: 1000,
-        }
-    }
-
-    fn scratch() -> (Store, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!("hc-supplied-digest-{}", crate::platform::random_hex()));
-        std::fs::create_dir_all(&dir).expect("scratch dir");
-        (Store::new(&dir), dir)
-    }
-
-    #[test]
-    fn a_malformed_supplied_digest_is_refused() {
-        let (store, dir) = scratch();
-        let mut table = Table::default();
-        let facts = Facts { barrier: false, unreadable: None };
-        for bad in ["xyz".to_string(), "AB".repeat(32), "a".repeat(63), "a".repeat(65)] {
-            let request = supplied_request(LeaseMode::Write, Some(bad.clone()));
-            let err = under_state_lock_for_tests(|| store.apply(&mut table, &request, &facts, Some(&live())))
-                .expect_err("malformed digest refused");
-            assert_eq!(err.kind, KIND_DIGEST_INVALID, "{bad}");
-            assert!(err.hint.contains("torcho delegate"), "names the next command: {}", err.hint);
-        }
-        assert!(table.leases.is_empty(), "nothing stored");
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn a_duplicate_supplied_digest_is_refused() {
-        let (store, dir) = scratch();
-        let mut table = Table::default();
-        let facts = Facts { barrier: false, unreadable: None };
-        let digest = "cd".repeat(32);
-        // First acquisition on ws with the supplied digest.
-        let first = supplied_request(LeaseMode::Write, Some(digest.clone()));
-        under_state_lock_for_tests(|| store.apply(&mut table, &first, &facts, Some(&live()))).expect("first grant");
-        // Second workspace, same digest: one capability, one lease.
-        let mut second = supplied_request(LeaseMode::Write, Some(digest));
-        second.workspace_id = "ws2".into();
-        let err = under_state_lock_for_tests(|| store.apply(&mut table, &second, &facts, Some(&live())))
-            .expect_err("duplicate refused");
-        assert_eq!(err.kind, KIND_DIGEST_TAKEN);
-        assert_eq!(table.leases.len(), 1);
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn a_read_lease_with_a_supplied_digest_is_refused() {
-        let (store, dir) = scratch();
-        let mut table = Table::default();
-        let facts = Facts { barrier: false, unreadable: None };
-        let request = supplied_request(LeaseMode::Read, Some("ab".repeat(32)));
-        let err = under_state_lock_for_tests(|| store.apply(&mut table, &request, &facts, Some(&live())))
-            .expect_err("read lease with digest refused");
-        assert_eq!(err.kind, KIND_DIGEST_INVALID);
-        assert!(table.leases.is_empty());
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn the_happy_path_stores_exactly_the_supplied_digest_with_an_empty_token() {
-        let (store, dir) = scratch();
-        let mut table = Table::default();
-        let facts = Facts { barrier: false, unreadable: None };
-        let digest = "ef".repeat(32);
-        let request = supplied_request(LeaseMode::Write, Some(digest.clone()));
-        let outcome =
-            under_state_lock_for_tests(|| store.apply(&mut table, &request, &facts, Some(&live()))).expect("grant");
-        let ApplyOutcome::Granted { lease, token } = outcome else { panic!("granted") };
-        assert_eq!(lease.capability_digest, digest, "exactly the supplied digest");
-        assert!(token.is_empty(), "the caller already holds the token; nothing returned");
-        assert_eq!(lease.verification, Verification::Active);
-        let _ = std::fs::remove_dir_all(dir);
     }
 }

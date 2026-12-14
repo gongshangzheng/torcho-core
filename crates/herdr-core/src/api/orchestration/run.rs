@@ -269,59 +269,89 @@ pub(in crate::api) async fn run_report(core: Ctx<'_>, p: RunReportParams) -> Res
 pub(in crate::api) async fn run_recover(core: Ctx<'_>, p: RunRecoverParams) -> Result<RecoverResult, RpcError> {
     gate(core, p.coordinator_token.as_deref(), Operation::RunRecover)?;
     let store = store(core);
-    let result = {
-        let mut st = core.lock();
-        if p.apply {
+    let result = if p.apply {
+        let now = now_ms();
+        let (mut report, pending) = {
+            let mut st = core.lock();
             let state = &mut *st;
             let lines: BTreeMap<String, crate::orchestration::run::recover::Line> = BTreeMap::new();
             let facts = crate::orchestration::run::recover::Facts {
                 terminals: &state.reg.terminals,
                 workspaces: &state.orchestration.workspaces,
                 lines: &lines,
-                now_ms: now_ms(),
+                now_ms: now,
             };
-
-            match &p.machine {
-                Some(machine) => crate::orchestration::run::recover::reconcile_machine(
-                    &mut state.orchestration.runs,
-                    &mut state.orchestration.leases,
-                    &facts,
-                    &store,
-                    machine,
-                )?,
-                None => crate::orchestration::run::recover::reconcile(
-                    &mut state.orchestration.runs,
-                    &mut state.orchestration.leases,
-                    &facts,
-                    &store,
-                )?,
-            }
-        } else {
-            let lines: BTreeMap<String, crate::orchestration::run::recover::Line> = BTreeMap::new();
-            let facts = crate::orchestration::run::recover::Facts {
-                terminals: &st.reg.terminals,
-                workspaces: &st.orchestration.workspaces,
-                lines: &lines,
-                now_ms: now_ms(),
-            };
-            let mut report = crate::orchestration::run::recover::Report::default();
-            for record in st.orchestration.runs.runs.values() {
-                if p.machine.as_deref().is_some_and(|m| record.machine.as_deref() != Some(m)) {
-                    continue;
+            crate::orchestration::run::recover::plan_reconcile(
+                &mut state.orchestration.runs,
+                &state.orchestration.leases,
+                &facts,
+                &store,
+                p.machine.as_deref(),
+            )?
+        };
+        for item in pending {
+            let release_result = match &item.lease_id {
+                Some(lease_id) => {
+                    let req = crate::orchestration::leases::AuditedReleaseParams {
+                        lease_id: lease_id.clone(),
+                        action: "release",
+                        discretionary: false,
+                        reason: None,
+                        now_ms: now,
+                        owner_auth: None,
+                        run_decide: true,
+                    };
+                    crate::orchestration::leases::release_audited_async(core, req, item.terminal.clone())
+                        .await
+                        .and_then(|outcome| match outcome {
+                            crate::orchestration::leases::ReleaseOutcome::Released => Ok(()),
+                            crate::orchestration::leases::ReleaseOutcome::Kept(reason) => Err(RpcError::new(
+                                "write_lease_not_verified_released",
+                                format!("lease for run {} was not released: {reason}", item.run_id),
+                                "inspect `torcho lease list`",
+                            )),
+                        })
                 }
-                let (class, detail) =
-                    crate::orchestration::run::recover::classify(record, &facts, &st.orchestration.leases);
-                report.verdicts.push(crate::orchestration::run::recover::Verdict {
-                    run_id: record.run_id.clone(),
-                    attempt: record.attempt,
-                    class,
-                    detail,
-                    action: "plan only; run recover --apply to act".to_string(),
-                    changed: false,
-                });
-            }
-            report
+                None => Ok(()),
+            };
+            let mut st = core.lock();
+            let state = &mut *st;
+            crate::orchestration::run::recover::finish_orphaned(
+                &mut state.orchestration.runs,
+                &state.orchestration.workspaces,
+                &mut report,
+                item,
+                release_result,
+                now,
+            )?;
         }
+        report
+    } else {
+        let st = core.lock();
+        let lines: BTreeMap<String, crate::orchestration::run::recover::Line> = BTreeMap::new();
+        let facts = crate::orchestration::run::recover::Facts {
+            terminals: &st.reg.terminals,
+            workspaces: &st.orchestration.workspaces,
+            lines: &lines,
+            now_ms: now_ms(),
+        };
+        let mut report = crate::orchestration::run::recover::Report::default();
+        for record in st.orchestration.runs.runs.values() {
+            if p.machine.as_deref().is_some_and(|m| record.machine.as_deref() != Some(m)) {
+                continue;
+            }
+            let (class, detail) =
+                crate::orchestration::run::recover::classify(record, &facts, &st.orchestration.leases);
+            report.verdicts.push(crate::orchestration::run::recover::Verdict {
+                run_id: record.run_id.clone(),
+                attempt: record.attempt,
+                class,
+                detail,
+                action: "plan only; run recover --apply to act".to_string(),
+                changed: false,
+            });
+        }
+        report
     };
     if p.apply {
         save(core).await?;

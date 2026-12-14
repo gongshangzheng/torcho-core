@@ -45,7 +45,7 @@ fn a_finish_reaches_its_run_through_record_finish() {
     );
     drop(st);
     drop(core);
-    std::fs::remove_dir_all(root).expect("clean up");
+    remove_root(&root);
 }
 
 /// The capture wiring: the same settle observation also captures the trailing
@@ -106,7 +106,7 @@ async fn a_settle_captures_the_report_body_beside_the_record() {
     jobs_task.abort();
     let _ = jobs_task.await;
     drop(core);
-    std::fs::remove_dir_all(root).expect("clean up");
+    remove_root(&root);
 }
 
 /// R1: finishing a plain terminal with no bound run short-circuits immediately
@@ -140,7 +140,7 @@ fn plain_terminal_finish_short_circuits() {
         "plain terminal finish must not create reports dir"
     );
     drop(core);
-    std::fs::remove_dir_all(root).expect("clean up");
+    remove_root(&root);
 }
 
 /// The startup reconcile is wired into `Core::start`, after adoption, and the
@@ -205,7 +205,7 @@ fn startup_reconciles_loaded_runs_once() {
     };
     assert_eq!(after, before, "a second pass in the same boot changes nothing");
     drop(core);
-    std::fs::remove_dir_all(root).expect("clean up");
+    remove_root(&root);
 }
 
 /// I24 through the daemon, not through the function: `Core::start` reconciles
@@ -353,6 +353,48 @@ async fn slow_subprocess_does_not_block_plain_terminal() {
     );
     slow.abort();
     let _ = slow.await;
+    drop(core);
+    remove_root(&root);
+}
+
+#[test]
+fn startup_failure_withholds_reconcile_gate() {
+    use crate::orchestration::audit::{Audit, AuditEvent};
+    use crate::orchestration::barrier::Barrier;
+
+    let root = std::env::temp_dir().join(format!("hc-startup-fail-{}", platform::random_hex()));
+    let paths = Paths {
+        state: root.join("state"),
+        config: root.join("config.toml"),
+        socket: root.join("run/core.sock"),
+        holder_socket: root.join("run/core.holder.sock"),
+    };
+    paths.create_dirs().unwrap();
+    let orch = paths.state.join(crate::orchestration::DIR);
+    std::fs::create_dir_all(&orch).unwrap();
+    let audit = Audit::new(&orch);
+    audit
+        .append(&AuditEvent::Attempt {
+            operation_id: "op-unpaired".into(),
+            lease_id: "l1".into(),
+            workspace_id: "w1".into(),
+            action: "release".into(),
+            discretionary: false,
+            reason: None,
+            ms: 1,
+        })
+        .unwrap();
+
+    let core = Core::start(paths, CoreInfo { id: "test".into(), name: "test".into() }).unwrap();
+    assert!(!core.startup_reconciled(), "unpaired audit attempt withholds startup_reconciled");
+    assert!(Barrier::new(&orch).is_set(), "barrier raised at startup");
+    let st = core.lock();
+    assert!(
+        st.orchestration.startup_error().is_some_and(|e| e.contains("op-unpaired")),
+        "startup_error retained: {:?}",
+        st.orchestration.startup_error()
+    );
+    drop(st);
     drop(core);
     remove_root(&root);
 }

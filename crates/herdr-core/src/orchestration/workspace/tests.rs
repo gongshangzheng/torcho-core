@@ -824,3 +824,29 @@ async fn remove_refuses_on_a_set_barrier() {
         "nothing changed"
     );
 }
+
+#[test]
+fn unreadable_file_fails_closed() {
+    let s = scratch();
+    let orch = s.0.join(crate::orchestration::DIR);
+    std::fs::create_dir_all(&orch).expect("orch dir");
+    let ws_file = orch.join(FILE);
+    std::fs::write(&ws_file, b"{corrupt json").expect("write corrupt");
+
+    let tables = crate::orchestration::Tables::load(&s.0).expect("Tables::load is infallible");
+    assert!(tables.workspaces.unreadable.is_some(), "unreadable is recorded");
+    assert!(ws_file.exists(), "corrupt workspaces.json stays unrenamed on disk");
+    assert!(!ws_file.with_extension("bad").exists(), "never renamed to .bad");
+
+    let mut table = tables.workspaces;
+    let err = table.register_repository_with_common_dir(&s.0, 1).expect_err("mutator refuses");
+    assert_eq!(err.kind, "unavailable");
+    table.mark_dirty();
+    let tables = crate::orchestration::Tables::load(&s.0).expect("reload");
+    tables.workspaces.mark_dirty();
+    tables.save_dirty();
+    for w in tables.writers() {
+        w.flush_blocking().expect("flush");
+    }
+    assert_eq!(std::fs::read(&ws_file).expect("read"), b"{corrupt json", "corrupt file is never overwritten");
+}
