@@ -312,8 +312,12 @@ fn holder_lost_parks_needs_human_with_blocked_lease_and_workspace_delegate_refus
 
     let ws_blocked = s.root.join("worktrees/repo/repo/ws-blocked");
     let ws_active = s.root.join("worktrees/repo/repo/ws-active");
+    let ws_foreign = s.root.join("worktrees/foreign/foreign/ws-foreign");
+    let foreign_common = s.root.join("foreign/.git");
     std::fs::create_dir_all(&ws_blocked).unwrap();
     std::fs::create_dir_all(&ws_active).unwrap();
+    std::fs::create_dir_all(&ws_foreign).unwrap();
+    std::fs::create_dir_all(&foreign_common).unwrap();
 
     let run_unknown = json!({
         "run_id": "run-holder-lost",
@@ -351,6 +355,11 @@ fn holder_lost_parks_needs_human_with_blocked_lease_and_workspace_delegate_refus
                     "workspace_id": "ws-active", "generation": 1, "repo_id": "repo1",
                     "path": ws_active.display().to_string(), "branch": "topic/active",
                     "created_ms": 1, "common_dir": repo.join(".git").display().to_string(), "name": "ws-active"
+                },
+                "ws-foreign": {
+                    "workspace_id": "ws-foreign", "generation": 1, "repo_id": "repo2",
+                    "path": ws_foreign.display().to_string(), "branch": "topic/foreign",
+                    "created_ms": 1, "common_dir": foreign_common.display().to_string(), "name": "ws-foreign"
                 }
             }
         })
@@ -409,5 +418,27 @@ fn holder_lost_parks_needs_human_with_blocked_lease_and_workspace_delegate_refus
         if kind == "workspace_busy" {
             assert!(reply["error"]["message"].as_str().is_some_and(|m| m.contains(ws_id)), "{reply}");
         }
+    }
+
+    // A workspace of another repository is refused as a mismatch, never reused.
+    let foreign = long_conn(&s).call(
+        4,
+        "run.delegate",
+        json!({
+            "checkout": repo.display().to_string(),
+            "change": "demo",
+            "leaf_id": LEAF_ID,
+            "workspace_id": "ws-foreign",
+            "coordinator_token": COORDINATOR,
+            "program": ["true"],
+        }),
+    );
+    let foreign_kind = foreign["error"]["data"]["kind"].as_str().unwrap_or_default();
+    assert!(
+        foreign_kind == "workspace_mismatch" || foreign_kind == "leaf_held",
+        "a workspace of another repository must refuse fail-closed: {foreign}"
+    );
+    if foreign_kind == "workspace_mismatch" {
+        assert!(foreign["error"]["message"].as_str().is_some_and(|m| m.contains("ws-foreign")), "{foreign}");
     }
 }

@@ -254,8 +254,8 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                     "inspect `torcho workspace ls`",
                 ));
             }
-            let common_str = common.to_string_lossy();
-            if ws.common_dir != common_str.as_ref() {
+            let common_ws = crate::orchestration::workspace::canonical_or_self(Path::new(&ws.common_dir));
+            if common_ws != crate::orchestration::workspace::canonical_or_self(&common) {
                 return Err(RpcError::new(
                     crate::orchestration::workspace::KIND_MISMATCH,
                     format!("workspace {ws_id} belongs to repository {}, not {}", ws.common_dir, common.display()),

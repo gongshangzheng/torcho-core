@@ -826,6 +826,36 @@ async fn remove_refuses_on_a_set_barrier() {
 }
 
 #[test]
+fn common_dir_match_resolves_symlinked_spellings_and_rejects_other_repositories() {
+    let s = scratch();
+    let (main, _root) = repo(&s.0);
+    let common = main.join(".git");
+    let alias = s.0.join("alias");
+    std::os::unix::fs::symlink(&common, &alias).expect("symlinked spelling of the common dir");
+
+    let mut table = Table::default();
+    let record = table.register_repository_with_common_dir(&alias, 1000).expect("a symlinked spelling registers");
+    assert_eq!(
+        table.repo_by_common_dir(&common).expect("the resolved spelling finds the record").repo_id,
+        record.repo_id
+    );
+    assert_eq!(
+        table.register_repository_with_common_dir(&common, 2000).expect("register again").repo_id,
+        record.repo_id,
+        "one repository keeps one record however its spelling resolves"
+    );
+    assert_eq!(table.repos.len(), 1);
+
+    let other = s.0.join("other");
+    std::fs::create_dir_all(&other).expect("repo dir");
+    git(&other, &["init", "-b", "main"]);
+    assert!(
+        table.repo_by_common_dir(&other.join(".git")).is_none(),
+        "a different repository never matches an existing record"
+    );
+}
+
+#[test]
 fn unreadable_file_fails_closed() {
     let s = scratch();
     let orch = s.0.join(crate::orchestration::DIR);

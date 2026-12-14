@@ -95,19 +95,20 @@ impl Table {
     }
 
     pub fn repo_by_common_dir(&self, common: &Path) -> Option<RepoRecord> {
-        let common = common.to_string_lossy().into_owned();
-        self.repos.values().find(|repo| repo.common_dir == common).cloned()
+        let common = canonical_or_self(common);
+        self.repos.values().find(|repo| canonical_or_self(Path::new(&repo.common_dir)) == common).cloned()
     }
 
     /// Pure in-memory repository registration from a pre-resolved `common_dir`.
     /// Must only be called with a verified non-bare repository common directory.
     pub fn register_repository_with_common_dir(&mut self, common: &Path, now_ms: u64) -> Result<RepoRecord, RpcError> {
         self.ensure_readable()?;
-        if let Some(existing) = self.repo_by_common_dir(common) {
+        let common = canonical_or_self(common);
+        if let Some(existing) = self.repo_by_common_dir(&common) {
             return Ok(existing);
         }
         let repo_id = mint_id();
-        let name = self.slot_name(common, &repo_id)?;
+        let name = self.slot_name(&common, &repo_id)?;
         let record =
             RepoRecord { repo_id, name, common_dir: common.to_string_lossy().into_owned(), registered_ms: now_ms };
         self.repos.insert(record.repo_id.clone(), record.clone());
@@ -179,9 +180,12 @@ fn slot_name_for(common: &Path) -> Result<String, RpcError> {
 impl Table {
     fn slot_name(&self, common: &Path, repo_id: &str) -> Result<String, RpcError> {
         let base = slot_name_for(common)?;
-        let common_text = common.to_string_lossy();
-        let taken =
-            |candidate: &str| self.repos.values().any(|repo| repo.name == candidate && repo.common_dir != common_text);
+        let common = canonical_or_self(common);
+        let taken = |candidate: &str| {
+            self.repos
+                .values()
+                .any(|repo| repo.name == candidate && canonical_or_self(Path::new(&repo.common_dir)) != common)
+        };
         if !taken(&base) {
             return Ok(base);
         }
@@ -218,6 +222,13 @@ fn validate_single_segment(label: &str, value: &str) -> Result<(), RpcError> {
         ));
     }
     Ok(())
+}
+
+/// Canonicalizes `path` when it exists so symlink spellings (for example
+/// macOS `/var/tmp` versus `/private/var/tmp`) compare equal; falls back to
+/// the path itself when it does not resolve, keeping distinct paths distinct.
+pub fn canonical_or_self(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// Canonicalizes `path` by resolving its deepest existing ancestor and
@@ -492,7 +503,7 @@ pub fn commit_create(
         path: target_text,
         branch: branch.to_string(),
         created_ms: now_ms,
-        common_dir: common.to_string_lossy().into_owned(),
+        common_dir: canonical_or_self(common).to_string_lossy().into_owned(),
         name: name.to_string(),
     };
     table.workspaces.insert(record.workspace_id.clone(), record.clone());
