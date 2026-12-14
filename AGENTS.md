@@ -69,6 +69,17 @@ layout or a workspace to return to, it does not belong here.
   `just lint` is fmt, clippy, and clippy for Windows from Linux. `just check`
   is lint plus the whole suite. Run it before proposing a commit.
 
+### Shared Cargo target directory & serial builds
+
+All worktrees of this repository share one Cargo `target-dir` configured by
+`$CARGO_HOME/config.toml` or the host environment.
+
+- Run all Cargo builds and tests serially; wait for an active build or test run
+  to finish before starting another so invocations do not contend for the shared
+  target directory lock.
+- Do not pass `--target-dir`, do not set `CARGO_TARGET_DIR` or a repository-level
+  `build.target-dir` override, and do not generate `<worktree>/target`.
+
 ## Contributing
 
 Work on a branch and open a pull request to `master`. CI must pass and Can
