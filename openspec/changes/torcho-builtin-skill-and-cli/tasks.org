@@ -1,0 +1,33 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+OPENSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* TODO Split builtin skill sources and migrate the boundary reference
+:PROPERTIES:
+:ID: b122c4b4-625c-4bc7-985d-db106d6cf544
+:FILES: crates/herdr-core/src/skill/**,crates/herdr-core/src/SKILL.md,crates/herdr-core/src/cli.rs,skills/herdr-core/SKILL.md,skills/torcho/SKILL.md,crates/herdr-core/tests/skill.rs
+:END:
+Split the single embedded manual into terminal and supervised-run sources under ~crates/herdr-core/src/skill/~, rewrite and migrate ~agent-skill-boundaries.org~ from ~tangwen-orchestration~ so ~torcho~ and the OpenSpec task graph are the authority instead of ~orch~, add the ~skills/torcho/SKILL.md~ stub, and move ~hc --skill~ onto the terminal source with exactly one cross-reference line in each manual. Passing this leaf proves ~hc --skill~ output equals the terminal source and the two sources no longer contain each other's chapters.
+** Acceptance Criteria
+Every added or touched Rust file measures strictly below 48,000 bytes by ~wc -c~; ~crates/herdr-core/src/SKILL.md~ is removed and ~cli.rs~ embeds ~skill/terminal.md~ through ~skill/mod.rs~; the migrated ~skill/boundaries.org~ contains no instruction presenting an ~orch~ command as current authority; ~cargo test --locked -p herdr-core --test skill~ passes including the torcho stub frontmatter and pointer checks and the one-line cross-reference assertions in both directions; ~cargo fmt --all -- --check~ exits 0.
+* TODO Implement torcho --skill, skill install, and skill check
+:PROPERTIES:
+:ID: 255d8b31-ad3d-456e-94e3-d118055b2d55
+:DEPENDS_ON: b122c4b4-625c-4bc7-985d-db106d6cf544
+:FILES: crates/herdr-core/src/cli/skill.rs,crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/skill/mod.rs,crates/herdr-core/tests/skill.rs,crates/herdr-core/tests/cli_docs.rs
+:RESOURCES: cargo-target
+:END:
+Add offline handling in ~crates/herdr-core/src/cli/orch.rs~ and a new ~crates/herdr-core/src/cli/skill.rs~ module: sole-argument ~torcho --skill~ prints the supervision source before clap and without a core connection, ~torcho skill install [--global]~ materializes SKILL.md with the managed sha256 header, ~references/agent-skill-boundaries.org~ verbatim, and a last-written ~.verbatim-manifest.json~ into the project or global target without creating symlinks or deleting unmanaged files, and ~torcho skill check [--global]~ verifies read-only against embedded bytes, exiting 0 on match and non-zero with the observed difference list on missing, differing, or unreadable files. Passing this leaf proves install then check agrees byte for byte in an isolated home and that tampering or deleting a file is reported by name.
+** Acceptance Criteria
+Every added or touched Rust file measures strictly below 48,000 bytes by ~wc -c~; mock-free integration tests against the real ~torcho~ binary in isolated HOME and project directories pass for --skill output equality, global and project install targets, manifest digest agreement, no-symlink assertion, HOME-unset global refusal, check exit 0 after install, tamper drift named with non-zero exit, deletion named missing with non-zero exit, and check leaving the tree byte-identical; ~crates/herdr-core/tests/cli_docs.rs~ validates the torcho skill help tree and supervision-source examples against the real torcho binary while docs/commands.md stays the hc document; ~cargo fmt --all -- --check~, ~cargo clippy --locked --all-targets -- -D warnings~, and ~cargo test --locked -p herdr-core --test skill --test cli_docs~ exit 0.
+* TODO Wire install-local skill refresh and prove the sandbox end to end
+:PROPERTIES:
+:ID: f11ed186-d7b4-4725-8402-ce602b716856
+:DEPENDS_ON: 255d8b31-ad3d-456e-94e3-d118055b2d55
+:FILES: scripts/install-local.sh,crates/herdr-core/tests/skill.rs,crates/herdr-core/tests/cli_docs.rs,docs/commands.md
+:RESOURCES: cargo-target
+:END:
+Extend ~scripts/install-local.sh~ so that after the torcho binary is installed and before any core restart it archives an existing global skill tree into the existing rollback snapshot, runs the installed binary global skill install and global skill check, honours ~HC_INSTALL_NO_SKILL=1~ by printing the skip and running neither step, and fails without restarting when refresh or check fails, never running skill steps directly from the external-volume build output and never bypassing TCC. Prove the whole surface with a ~/var/tmp~ sandbox install and just check. Passing this leaf proves a real isolated install leaves the global skill refreshed, checked, backed up, and skippable by flag.
+** Acceptance Criteria
+Sandbox run under ~/var/tmp~ with isolated HOME and install directory and HC_INSTALL_NO_RESTART=1 exits 0, the installed torcho global skill exists and passes check inside the sandbox, the rollback snapshot holds the prior skill tree or its absent marker exactly as the binary archiving does, and a second sandbox run with HC_INSTALL_NO_SKILL=1 prints the skip line and leaves a tampered skill tree byte-identical; ~just check~ exits 0 serially against the shared target directory at /Volumes/LEGION_PSSD/toolchain/target/shared with no worktree target directory created, and every source file this change touched is strictly below 48,000 bytes; when holder-spawning tests run on this host they use HC_TEST_BIN and HC_TEST_TORCHO byte-identical internal-disk copies per the archived gate.
