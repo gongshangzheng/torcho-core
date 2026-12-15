@@ -4,7 +4,11 @@ set -euo pipefail
 
 bin=${1:?usage: mac-sign herdr-core}
 root=$(cd "$(dirname "$0")/.." && pwd)
-options=(--options runtime --entitlements "$root/distribution/macos-entitlements.plist" --identifier dev.herdr.core)
+identifier=${2:-dev.herdr.core}
+options=(--options runtime --identifier "$identifier")
+if [[ $identifier != dev.herdr.torcho ]]; then
+  options+=(--entitlements "$root/distribution/macos-entitlements.plist")
+fi
 sign_target() {
   if [[ -d $bin/Contents/MacOS ]]; then
     codesign --force "${options[@]}" "$@" "$bin/Contents/MacOS/herdr-core"
@@ -18,7 +22,7 @@ sign_target() {
 # on a keychain authorization prompt nobody answers (agent shells have no GUI
 # to click "Allow"), so bound each codesign call and fall back to ad-hoc.
 SIGN_TIMEOUT_SECONDS=30
-LOCAL_IDENTITY="${TORCHO_CODESIGN_IDENTITY:-Torcho Local Dev}"
+LOCAL_IDENTITY="${TORCHO_CODESIGN_IDENTITY:-${TORCHO_LOCAL_SIGN_IDENTITY:-${HERDR_MAC_SIGN_IDENTITY:-Torcho Local Dev}}}"
 sign_identity="-"
 sign_target_local() {
   local targets=("$bin")

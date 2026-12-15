@@ -60,7 +60,7 @@ fn terminal_and_exec_filter_inherited_and_explicit_coordinator_credentials() {
         assert!(reply.get("result").is_some(), "{reply}");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "unset|unset");
     }
-    let torcho = common::orchestration::torcho_bin(&s);
+    let torcho = common::orchestration::torcho_bin();
     let out = s.program(torcho).args(["doctor", "--clear-barrier", "CLI credential regression"]).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }
@@ -385,7 +385,7 @@ fn empty_or_whitespace_override_never_falls_back_to_file() {
     write_barrier(&s);
     for value in ["", "   "] {
         let out = s
-            .program(common::orchestration::torcho_bin(&s))
+            .program(common::orchestration::torcho_bin())
             .env("TORCHO_COORDINATOR_TOKEN", value)
             .args(["doctor", "--clear-barrier", "empty override regression"])
             .output()
@@ -396,7 +396,7 @@ fn empty_or_whitespace_override_never_falls_back_to_file() {
         assert!(s.root.join("state/herdr-core/test/orchestration/.recovery-barrier.json").exists());
     }
     let out = s
-        .program(common::orchestration::torcho_bin(&s))
+        .program(common::orchestration::torcho_bin())
         .args(["doctor", "--clear-barrier", "file fallback regression"])
         .output()
         .unwrap();
@@ -406,7 +406,7 @@ fn empty_or_whitespace_override_never_falls_back_to_file() {
 #[test]
 fn torcho_cli_reads_persistent_token_file_without_environment() {
     let torcho = |s: &Session| {
-        s.program(common::orchestration::torcho_bin(s))
+        s.program(common::orchestration::torcho_bin())
             .args(["doctor", "--clear-barrier", "cli token file regression"])
             .output()
             .unwrap()
