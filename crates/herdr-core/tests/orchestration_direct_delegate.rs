@@ -844,7 +844,7 @@ fn direct_delegate_runs_without_openspec_and_covers_lifecycle_handover_and_audit
             "task_id": "hand-over", "workspace_id": pred_ws, "files": ["src/b.txt"],
             "resources": ["res-new"], "title": "Hand Over",
         }),
-        json!(["sh", "-c", format!("printf '%s' \"$HC_ORCH_LEASE_GENERATION\" > '{}'; sleep 60", gen_file.display())]),
+        json!(["sh", "-c", format!("printf '%s' \"$TORCHO_LEASE_GENERATION\" > '{}'; sleep 60", gen_file.display())]),
     );
     let mut conn = long_conn(&s);
     let successor_reply = delegate_call(&mut conn, 1, successor_params);
