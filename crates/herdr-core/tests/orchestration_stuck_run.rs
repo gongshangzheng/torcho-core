@@ -44,6 +44,15 @@ fn stored_row(s: &Session, run_id: &str) -> Value {
 
 #[test]
 fn admitted_run_with_dead_terminal_aborts_and_frees_its_task_key() {
+    stuck_terminal_aborts("admitted");
+}
+
+#[test]
+fn blocked_run_with_dead_terminal_aborts_and_frees_its_task_key() {
+    stuck_terminal_aborts("blocked");
+}
+
+fn stuck_terminal_aborts(shape: &str) {
     let mut s = session_stopped();
     s.env.push(("PATH".into(), "/usr/bin:/bin:/usr/sbin:/sbin".into()));
     let profile = s.root.join("config/torcho/roles/executor.md");
@@ -115,15 +124,38 @@ fn admitted_run_with_dead_terminal_aborts_and_frees_its_task_key() {
     let mut doc: Value = serde_json::from_slice(&std::fs::read(&runs_path).expect("runs.json")).expect("runs json");
     for row in doc["runs"].as_array_mut().expect("runs") {
         if row["run_id"] == run_id {
-            row["state"] = json!("admitted");
-            row["parked_from"] = Value::Null;
-            row["park_reason"] = Value::Null;
             row["outcome"] = Value::Null;
+            if shape == "blocked" {
+                // The instant-exit shape: lease acquisition refused before any
+                // lease existed, so the run parked Blocked from Admitted.
+                row["state"] = json!("blocked");
+                row["parked_from"] = json!("admitted");
+                row["park_reason"] = json!({
+                    "kind": "blocked",
+                    "cause": "unspecified",
+                    "detail": format!("lease acquisition: terminal {terminal} is not live with a pid"),
+                    "release_condition": "lease acquisition succeeds",
+                });
+                row["lease_id"] = Value::Null;
+            } else {
+                row["state"] = json!("admitted");
+                row["parked_from"] = Value::Null;
+                row["park_reason"] = Value::Null;
+            }
         }
     }
     std::fs::write(&runs_path, serde_json::to_vec(&doc).expect("runs serialize")).expect("rewrite runs");
+    if shape == "blocked" {
+        let leases_path = s.root.join("state/herdr-core/test/orchestration/leases.json");
+        let mut leases: Value =
+            serde_json::from_slice(&std::fs::read(&leases_path).expect("leases.json")).expect("leases json");
+        if let Some(map) = leases["leases"].as_object_mut() {
+            map.remove(&lease_id);
+        }
+        std::fs::write(&leases_path, serde_json::to_vec(&leases).expect("leases serialize")).expect("rewrite leases");
+    }
     start(&s);
-    assert_eq!(run_json(&s, &run_id)["state"], "admitted", "the stuck run stays admitted after restart");
+    assert_eq!(run_json(&s, &run_id)["state"], shape, "the stuck run stays {shape} after restart");
 
     let before = stored_row(&s, &run_id);
     let history_before = before["history"].as_array().expect("history").len();
