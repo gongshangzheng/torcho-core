@@ -524,6 +524,7 @@ To repair the sidebar, rerun `sh scripts/install-sidebar.sh` or
 settings, and shared state and verifies the restored content against the
 backup. A standalone sidebar backup is restored with
 `sh scripts/install-sidebar.sh --restore <sidebar-backup>`. The deployment
-script never restarts Herdr Desktop. Herdr Desktop hot-reloads mod source
-edits on save, but replacing the mod directory does not always reload the
-running window; restart Herdr Desktop when the updated sidebar does not appear.
+script never restarts Herdr Desktop. Herdr Desktop reloads a saved mod in
+place; the deployment leaves the running window in place and reports any mod
+load error through `herdr-app status` and `herdr-app check`. Restart Herdr
+Desktop only when an updated sidebar does not appear in the window.
