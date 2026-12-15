@@ -145,6 +145,36 @@ pub fn private_file(path: &Path) -> io::Result<File> {
     std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)
 }
 
+pub fn read_coordinator_token_file(path: &Path) -> super::CoordinatorTokenFile {
+    use super::CoordinatorTokenFile;
+    use std::io::Read;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let file = match std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return CoordinatorTokenFile::Missing,
+        Err(error) if error.raw_os_error() == Some(libc::ELOOP) => {
+            return CoordinatorTokenFile::Rejected("permission");
+        }
+        Err(_) => return CoordinatorTokenFile::Rejected("read"),
+    };
+    let Ok(meta) = file.metadata() else { return CoordinatorTokenFile::Rejected("read") };
+    if meta.len() > 128 {
+        return CoordinatorTokenFile::Rejected("size");
+    }
+    if !meta.is_file() || meta.uid() != unsafe { libc::geteuid() } || meta.mode() & 0o7777 & 0o077 != 0 {
+        return CoordinatorTokenFile::Rejected("permission");
+    }
+    let mut bytes = Vec::new();
+    if file.take(129).read_to_end(&mut bytes).is_err() {
+        return CoordinatorTokenFile::Rejected("read");
+    }
+    if bytes.len() > 128 {
+        return CoordinatorTokenFile::Rejected("size");
+    }
+    CoordinatorTokenFile::Contents(bytes)
+}
+
 pub(crate) fn open_state_temp(path: &Path) -> io::Result<File> {
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
     let mut options = std::fs::OpenOptions::new();

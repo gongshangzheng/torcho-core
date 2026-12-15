@@ -2685,7 +2685,12 @@
               "null"
             ]
           },
-          "orch_active_runs": {
+          "pid": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "torcho_active_runs": {
             "description": "Orchestration counters: active runs. Absent when unreadable.",
             "format": "uint",
             "minimum": 0,
@@ -2694,7 +2699,7 @@
               "null"
             ]
           },
-          "orch_held_leases": {
+          "torcho_held_leases": {
             "description": "Orchestration counters: held write leases (active or blocked).",
             "format": "uint",
             "minimum": 0,
@@ -2703,7 +2708,7 @@
               "null"
             ]
           },
-          "orch_parked_runs": {
+          "torcho_parked_runs": {
             "description": "Orchestration counters: parked runs (Blocked or NeedsHuman).",
             "format": "uint",
             "minimum": 0,
@@ -2712,7 +2717,7 @@
               "null"
             ]
           },
-          "orch_pending_handover": {
+          "torcho_pending_handover": {
             "description": "Pending handover count for successor coordinators.",
             "format": "uint",
             "minimum": 0,
@@ -2721,31 +2726,26 @@
               "null"
             ]
           },
-          "orch_startup_error": {
-            "description": "Retained startup orchestration error when `orch_startup_reconciled` is false.",
+          "torcho_startup_error": {
+            "description": "Retained startup orchestration error when `torcho_startup_reconciled` is false.",
             "type": [
               "string",
               "null"
             ]
           },
-          "orch_startup_reconciled": {
+          "torcho_startup_reconciled": {
             "description": "Whether startup orchestration audit scan, table load, and reconcile succeeded.",
             "type": [
               "boolean",
               "null"
             ]
           },
-          "orch_unreadable_tables": {
+          "torcho_unreadable_tables": {
             "description": "Unreadable orchestration table files detected at startup.",
             "items": {
               "type": "string"
             },
             "type": "array"
-          },
-          "pid": {
-            "format": "uint32",
-            "minimum": 0,
-            "type": "integer"
           },
           "uptime_ms": {
             "format": "uint64",

@@ -37,7 +37,7 @@ pub struct Config {
     pub machine_timeout: Option<f64>,
     /// Hosted Herdr Cloud control plane URL (default https://cloud.herdr.dev).
     pub cloud_url: Option<String>,
-    /// Managed root directory for `torcho` git worktrees. `HC_ORCH_WORKTREE_ROOT` wins.
+    /// Managed root directory for `torcho` git worktrees. `TORCHO_WORKTREE_ROOT` wins.
     pub worktree_root: Option<String>,
 }
 
@@ -100,10 +100,10 @@ pub fn load(path: &Path) -> Result<Config, RpcError> {
     }
 }
 
-/// Resolves the managed worktree root from `HC_ORCH_WORKTREE_ROOT` or `config.toml`.
+/// Resolves the managed worktree root from `TORCHO_WORKTREE_ROOT` or `config.toml`.
 /// Refuses fail-closed with `worktree_root_unconfigured` when neither is set.
 pub fn resolve_worktree_root(config_path: &Path) -> Result<PathBuf, RpcError> {
-    let from_env = std::env::var_os("HC_ORCH_WORKTREE_ROOT")
+    let from_env = std::env::var_os("TORCHO_WORKTREE_ROOT")
         .map(|v| v.to_string_lossy().trim().to_string())
         .filter(|s| !s.is_empty());
     let raw = match from_env {
@@ -115,7 +115,7 @@ pub fn resolve_worktree_root(config_path: &Path) -> Result<PathBuf, RpcError> {
                     RpcError::new(
                         "worktree_root_unconfigured",
                         "worktree_root is not configured",
-                        "set worktree_root in $HOME/.config/herdr-core/config.toml or set HC_ORCH_WORKTREE_ROOT",
+                        "set worktree_root in $HOME/.config/herdr-core/config.toml or set TORCHO_WORKTREE_ROOT",
                     )
                 },
             )?
@@ -197,7 +197,7 @@ mod tests {
         let dir = crate::test_tmp().join(format!("hc-cfg-root-{}", crate::platform::random_hex()));
         std::fs::create_dir_all(&dir).unwrap();
         let cfg = dir.join("config.toml");
-        if std::env::var_os("HC_ORCH_WORKTREE_ROOT").is_none() {
+        if std::env::var_os("TORCHO_WORKTREE_ROOT").is_none() {
             let err = resolve_worktree_root(&cfg).unwrap_err();
             assert_eq!(err.kind, "worktree_root_unconfigured");
 

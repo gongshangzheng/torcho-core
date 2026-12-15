@@ -224,6 +224,7 @@ mod tests {
     #[test]
     fn logout_warning_is_human_only_and_requires_observed_false() {
         let paths = Paths {
+            coordinator_token_path: "unused".into(),
             socket: "unused".into(),
             holder_socket: "unused".into(),
             state: "unused".into(),

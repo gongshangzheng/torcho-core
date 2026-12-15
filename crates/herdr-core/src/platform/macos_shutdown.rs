@@ -258,6 +258,7 @@ mod tests {
         use std::io::{BufRead, BufReader};
         let root = crate::test_tmp().join(format!("hc-mac-shutdown-{}", super::super::random_hex()));
         let paths = || Paths {
+            coordinator_token_path: root.join("torcho/coordinator.token"),
             state: root.join("state"),
             config: root.join("config.toml"),
             socket: root.join("core.sock"),
