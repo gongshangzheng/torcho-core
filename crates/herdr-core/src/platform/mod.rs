@@ -418,6 +418,12 @@ pub(crate) fn coordinator_token_rejected(path: &std::path::Path, reason: &str) {
     eprintln!("coordinator_token_rejected source=file reason={reason} path={}", path.display());
 }
 
+pub enum CoordinatorTokenFile {
+    Missing,
+    Rejected(&'static str),
+    Contents(Vec<u8>),
+}
+
 pub(crate) fn environment_key_eq(key: &std::ffi::OsStr, name: &str) -> bool {
     if cfg!(windows) { key.eq_ignore_ascii_case(std::ffi::OsStr::new(name)) } else { key == name }
 }

@@ -1,5 +1,4 @@
 use crate::rpc::RpcError;
-use std::io;
 use std::path::Path;
 
 pub const COORDINATOR_TOKEN: &str = "TORCHO_COORDINATOR_TOKEN";
@@ -34,28 +33,16 @@ pub fn coordinator_digest_from_env_and_file(path: &Path) -> Result<Option<String
 }
 
 pub fn coordinator_token_from_file(path: &Path) -> Option<String> {
+    use crate::platform::CoordinatorTokenFile;
     let rejected = |reason: &str| {
         crate::platform::coordinator_token_rejected(path, reason);
         None
     };
-    let meta = match std::fs::symlink_metadata(path) {
-        Ok(meta) => meta,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
-        Err(_) => return rejected("read"),
+    let bytes = match crate::platform::read_coordinator_token_file(path) {
+        CoordinatorTokenFile::Missing => return None,
+        CoordinatorTokenFile::Rejected(reason) => return rejected(reason),
+        CoordinatorTokenFile::Contents(bytes) => bytes,
     };
-    if meta.len() > 128 {
-        return rejected("size");
-    }
-    if !crate::platform::coordinator_token_file_approved(path) {
-        return rejected("permission");
-    }
-    let bytes = match std::fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(_) => return rejected("read"),
-    };
-    if bytes.len() > 128 {
-        return rejected("size");
-    }
     let body = bytes.strip_suffix(b"\r\n").or_else(|| bytes.strip_suffix(b"\n")).unwrap_or(&bytes);
     if body.len() != 64 || !body.iter().all(|b| b.is_ascii_hexdigit()) {
         return rejected("format");

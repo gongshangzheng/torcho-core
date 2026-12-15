@@ -198,11 +198,10 @@ fn one(paths: &Paths, method: &str, params: Value) -> Result<Out, RpcError> {
 }
 
 fn coordinator_token(paths: &Paths) -> Option<String> {
-    std::env::var(crate::orchestration::identity::COORDINATOR_TOKEN)
-        .ok()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-        .or_else(|| crate::orchestration::identity::coordinator_token_from_file(&paths.coordinator_token_path))
+    if let Ok(value) = std::env::var(crate::orchestration::identity::COORDINATOR_TOKEN) {
+        return Some(value.trim().to_string());
+    }
+    crate::orchestration::identity::coordinator_token_from_file(&paths.coordinator_token_path)
 }
 
 fn env_token() -> Option<String> {

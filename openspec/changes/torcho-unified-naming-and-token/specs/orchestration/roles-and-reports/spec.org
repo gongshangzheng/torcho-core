@@ -144,6 +144,10 @@ secret output, and continue terminal startup.
 - *WHEN* ~TORCHO_COORDINATOR_TOKEN~ contains a valid 64-character hexadecimal value and the token file contains another valid value
 - *THEN* the environment value authorizes coordinator operations and the file value does not
 
+*** Scenario: An empty override variable never falls back to the file
+- *WHEN* ~TORCHO_COORDINATOR_TOKEN~ is set to an empty or whitespace-only value while the token file is valid
+- *THEN* the daemon refuses startup with the invalid digest error, and a torcho CLI operation sends the empty token, receives role_denied, and leaves the file unread
+
 *** Scenario: CLI reads the persistent token when the environment is absent
 - *WHEN* a torcho coordinator operation runs without ~TORCHO_COORDINATOR_TOKEN~ and the session token file is valid
 - *THEN* the CLI sends that token and the operation lands

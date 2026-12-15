@@ -138,7 +138,10 @@ Requests authenticate with capabilities. Export `TORCHO_COORDINATOR_TOKEN` as
 64 hexadecimal characters before starting core and in the coordinating shell
 for coordinator operations. The environment variable takes precedence. When
 it is absent, the daemon and the `torcho` CLI load the persistent coordinator
-token from `${XDG_CONFIG_HOME:-$HOME/.config}/torcho/coordinator.token`. The
+token from `${XDG_CONFIG_HOME:-$HOME/.config}/torcho/coordinator.token`. An
+explicitly set variable, including an empty or whitespace-only value, is an
+override and never falls back to the file: the daemon refuses startup and the
+CLI sends the empty value, which the daemon refuses. The
 file must be mode 0600, owned by the current user, and hold one 64-character
 hexadecimal value with at most one trailing newline. A loose, malformed, or
 oversized file is rejected with a `coordinator_token_rejected` diagnostic

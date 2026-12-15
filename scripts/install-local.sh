@@ -4,7 +4,6 @@
 # installs into ~/.local/bin (or HC_INSTALL_DIR), and restarts the core cleanly
 # unless HC_INSTALL_NO_RESTART=1.
 set -eu
-cd "$(dirname "$0")/.."
 
 token_file_mode() {
   if [ "$(uname -s)" = Darwin ]; then
@@ -41,7 +40,7 @@ prepare_coordinator_token() {
     exit 1
   fi
   token_tmp="$token_dir/.coordinator.token.tmp.$$"
-  if ! openssl rand -hex 32 > "$token_tmp"; then
+  if ! (umask 077; openssl rand -hex 32 > "$token_tmp"); then
     rm -f "$token_tmp"
     echo "install-local: failed to generate a coordinator token" >&2
     exit 1
@@ -55,6 +54,12 @@ prepare_coordinator_token() {
   fi
 }
 
+case "$0" in
+  install-local.sh|*/install-local.sh) : ;;
+  *) return 0 2>/dev/null || exit 0 ;;
+esac
+
+cd "$(dirname "$0")/.."
 prepare_coordinator_token
 
 target_dir=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')
