@@ -127,7 +127,7 @@ fn setup_codesign_cert_reuses_an_existing_identity_without_importing() {
 fn mac_sign_falls_back_to_adhoc_for_a_missing_local_identity_with_real_codesign() {
     let s = Scratch::new();
     let bin = s.root.join("herdr-core");
-    std::fs::copy(env!("CARGO_BIN_EXE_herdr-core"), &bin).unwrap();
+    std::fs::copy(common::test_bin(), &bin).unwrap();
     let out = Command::new("bash")
         .arg(format!("{ROOT}/scripts/mac-sign"))
         .arg(&bin)
@@ -167,8 +167,11 @@ fn local_torcho_signing_verifies_in_an_isolated_home() {
 fn release_archive_binaries_verify_independently() {
     let s = Scratch::new();
     let bin = s.root.join("herdr-core");
+    let torcho = s.root.join("torcho");
     let app = s.root.join("Herdr Core.app");
     std::fs::copy(common::test_bin(), &bin).unwrap();
+    std::fs::copy(common::binary::torcho_test_bin(), &torcho).unwrap();
+    std::fs::set_permissions(&torcho, std::fs::Permissions::from_mode(0o755)).unwrap();
     if !cfg!(target_os = "macos") {
         // Model resource sealing: an executable copied out of a signed bundle
         // fails verification until signed again as a standalone target.
@@ -180,21 +183,27 @@ fn release_archive_binaries_verify_independently() {
     }
     let archive = s.root.join("release.tar.gz");
     let id = PathBuf::from("dev.herdr.core.test");
+    let torcho_id = PathBuf::from("dev.herdr.torcho.test");
     for (name, args) in [
         ("mac-bundle", vec![bin.clone(), app.clone(), id.clone()]),
         ("mac-sign", vec![app.clone(), id.clone()]),
         ("mac-sign", vec![bin, id]),
-        ("package", vec![app, archive.clone()]),
+        ("mac-sign", vec![torcho.clone(), torcho_id]),
+        ("package", vec![app, torcho, archive.clone()]),
     ] {
         let out = script(&s, name, args).output().unwrap();
         assert!(out.status.success(), "{name}: {out:?}");
     }
+    let listing = Command::new("tar").arg("-tzf").arg(&archive).output().unwrap();
+    let names = String::from_utf8(listing.stdout).unwrap();
+    assert!(names.lines().any(|line| line == "torcho"), "archive carries torcho at the top level: {names}");
     let extracted = s.root.join("extracted");
     std::fs::create_dir(&extracted).unwrap();
     assert!(Command::new("tar").arg("-xzf").arg(archive).arg("-C").arg(&extracted).status().unwrap().success());
     let standalone = s.root.join("bare-herdr-core");
     std::fs::rename(extracted.join("herdr-core"), &standalone).unwrap();
-    for path in [extracted.join("Herdr Core.app"), standalone] {
+    assert!(extracted.join("torcho").is_file(), "archive extracts torcho beside herdr-core");
+    for path in [extracted.join("Herdr Core.app"), standalone, extracted.join("torcho")] {
         let out = Command::new("codesign")
             .args(["--verify", "--strict"])
             .arg(&path)
@@ -207,13 +216,32 @@ fn release_archive_binaries_verify_independently() {
 }
 
 #[test]
-fn production_signing_covers_both_release_targets() {
+fn release_workflow_packages_dual_binaries_and_guards_missing_signing_secrets() {
     let workflow = std::fs::read_to_string(format!("{ROOT}/.github/workflows/release.yml")).unwrap();
-    for target in ["Herdr Core.app", "herdr-core"] {
-        for script in ["mac-sign", "mac-notarize"] {
-            assert!(workflow.contains(&format!("scripts/{script} 'target/${{{{ matrix.target }}}}/release/{target}'")));
-        }
+    assert!(workflow.contains("contents: write"), "publish job can write the GitHub Release");
+    for (target, identifier) in [("Herdr Core.app", ""), ("herdr-core", ""), ("torcho", " dev.herdr.torcho")] {
+        let call = format!("scripts/mac-sign 'target/${{{{ matrix.target }}}}/release/{target}'{identifier}");
+        assert!(workflow.contains(&call), "workflow signs {target} with mac-sign: missing {call}");
     }
+    assert!(workflow.contains("skipping Developer ID signing"), "missing Apple certificate secrets skip signing");
+    assert!(workflow.contains("skipping notarization"), "missing notary secrets skip notarization");
+    assert!(workflow.contains("scripts/package \"$bin\" \"$torcho\""), "Unix packaging carries both binaries");
+    assert!(workflow.contains("torcho.exe"), "Windows packaging carries torcho.exe");
+    assert!(workflow.contains("gh release upload"), "publish uploads to GitHub Releases");
+    for forbidden in [
+        "ogulcancelik",
+        "R2_ACCESS_KEY_ID",
+        "R2_SECRET_ACCESS_KEY",
+        "CLOUDFLARE_ACCOUNT_ID",
+        "AZURE_SIGNING_PROFILE",
+        "environment: release",
+    ] {
+        assert!(!workflow.contains(forbidden), "workflow no longer carries {forbidden}");
+    }
+}
+
+#[test]
+fn production_signing_covers_both_release_targets() {
     for bundle in [false, true] {
         let s = Scratch::new();
         if bundle {

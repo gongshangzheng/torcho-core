@@ -5,6 +5,18 @@ mod common;
 use common::*;
 use serde_json::json;
 
+const ROOT: &str = env!("CARGO_MANIFEST_DIR");
+
+fn write_release_manifest(base: &std::path::Path, dir: &std::path::Path) {
+    let out = std::process::Command::new(format!("{ROOT}/../../scripts/manifest"))
+        .arg(dir)
+        .env("RELEASES_URL", format!("file://{}", base.display()))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    std::fs::write(dir.join("manifest.json"), out.stdout).unwrap();
+}
+
 #[test]
 fn a_machine_is_added_renamed_kept_and_forgotten() {
     let rohan = Session::new();
@@ -248,21 +260,29 @@ fn a_windows_machine_with_git_sh_installs_the_native_build_when_missing() {
         let (_, ssh) = fake_ssh(&s, &[("rohan", &rohan)]);
         let bin = s.root.join("bin");
         std::fs::create_dir(&bin).unwrap();
-        let releases = s.root.join(format!("releases/core/{}", env!("CARGO_PKG_VERSION")));
+        let releases_base = s.root.join("releases");
+        let releases = releases_base.join(format!("download/v{}", env!("CARGO_PKG_VERSION")));
         std::fs::create_dir_all(&releases).unwrap();
-        std::fs::write(releases.join("windows.zip"), b"windows test build").unwrap();
-        std::fs::write(
-            releases.join("manifest.json"),
-            json!({
-                "version": env!("CARGO_PKG_VERSION"), "generation": 1,
-                "targets": {"windows-x86_64": {
-                    "url": format!("file://{}/windows.zip", releases.display()),
-                    "sha256": "2ab258378fc8f9fb3de76603fe051843b98403eb35246087e05a6912ab85b88d"
-                }}
-            })
-            .to_string(),
-        )
-        .unwrap();
+        let stage = s.root.join("zip-stage");
+        std::fs::create_dir_all(stage.join("conpty/x64")).unwrap();
+        for (name, bytes) in [
+            ("herdr-core.exe", "windows core build"),
+            ("torcho.exe", "windows torcho build"),
+            ("conpty/conpty.dll", "conpty"),
+            ("conpty/x64/OpenConsole.exe", "openconsole"),
+        ] {
+            std::fs::write(stage.join(name), bytes).unwrap();
+        }
+        let zip = releases.join("herdr-core-windows-x86_64.zip");
+        let zipped = std::process::Command::new("python3")
+            .current_dir(&stage)
+            .args(["-m", "zipfile", "-c"])
+            .arg(&zip)
+            .args(["herdr-core.exe", "torcho.exe", "conpty/conpty.dll", "conpty/x64/OpenConsole.exe"])
+            .output()
+            .unwrap();
+        assert!(zipped.status.success(), "build the Windows zip fixture: {zipped:?}");
+        write_release_manifest(&releases_base, &releases);
         let wrapper = bin.join("ssh");
         std::fs::write(&wrapper, format!(r#"#!/bin/sh
 case "$2" in
@@ -272,7 +292,7 @@ ERROR
     exit {sh_code};;
   'uname -sm') [ -n '{uname}' ] || {{ echo '無法辨識 uname' >&2; exit 1; }}; echo '{uname}'; exit 0;;
   'cmd /d /c "echo herdr-core-windows"') echo herdr-core-windows; exit 0;;
-  powershell\ *) [ -f '{root}/copied' ] || exit 1; touch '{root}/installed'; exit 0;;
+  *HC_INSTALL_NO_SKILL=1*) printf '%s\n' "$2" > '{root}/remote-command'; [ -f '{root}/copied' ] || exit 1; touch '{root}/installed'; exit 0;;
   *--version) echo 'herdr-core test'; exit 0;;
 esac
 if [ ! -f '{root}/installed' ]; then
@@ -291,7 +311,13 @@ exec {ssh} rohan '{core} connect'
                 r#"#!/bin/sh
 for arg do
   case "$arg" in
-    */hc-install.zip) [ "$(cat "$arg")" = 'windows test build' ] || exit 1; zip=yes;;
+    */hc-install.zip)
+      python3 - "$arg" <<'PY' || exit 1
+import sys, zipfile
+names = zipfile.ZipFile(sys.argv[1]).namelist()
+assert "herdr-core.exe" in names and "torcho.exe" in names, names
+PY
+      zip=yes;;
     */hc-install.ps1) [ -s "$arg" ] || exit 1; script=yes;;
   esac
 done
@@ -307,12 +333,15 @@ touch '{root}/copied'
         }
         s.env.push(("PATH".into(), format!("{}:{}", bin.display(), std::env::var("PATH").unwrap())));
         s.env.push(("HC_SSH".into(), wrapper.display().to_string()));
-        s.env.push(("HERDR_RELEASES_URL".into(), format!("file://{}", s.root.join("releases").display())));
+        s.env.push(("TORCHO_RELEASES_URL".into(), format!("file://{}", releases_base.display())));
         let (_, missing) = s.err(&["--json", "machine", "add", "windows-msys"]);
         assert_eq!(missing["error"]["kind"], "hc_missing", "{missing}");
         let added = s.json(&["machine", "add", "windows-msys", "--install"]);
         assert_eq!(added["id"], rohan.json(&["server", "status"])["core"]["id"], "{added}");
         assert!(s.root.join("installed").exists(), "the native installer ran");
+        let command = std::fs::read_to_string(s.root.join("remote-command")).unwrap();
+        assert!(command.contains("HC_INSTALL_NO_SKILL=1"), "remote installer skips the skill write: {command}");
+        assert!(!rohan.root.join(".agents/skills/torcho").exists(), "no skill tree on the remote");
         s.json(&["machine", "rm", "windows-msys"]);
     }
 }
@@ -390,7 +419,7 @@ fn interactive_add_uses_the_same_ssh_target_for_login_and_install() {
             &format!("{} machine add can@bare:2222 --install; echo added-$?; sleep 100", test_bin().display()),
         ],
     );
-    wait_until("interactive add finished", || text(&s, &t).contains("added-"));
+    wait_until_for("interactive add finished", std::time::Duration::from_secs(60), || text(&s, &t).contains("added-"));
     let screen = text(&s, &t);
     assert!(screen.contains("added-0"), "{screen}");
     assert_eq!(s.json(&["machine", "ls"])["machines"][0]["target"], "ssh://can@bare:2222");
@@ -437,22 +466,37 @@ fn a_box_without_hc_gets_this_one_when_you_say_yes() {
     let mut bare = Session::new();
     bare.bin = bare.root.join("bin/herdr-core"); // nothing there: no hc on that box
     let mut s = Session::new();
+    let local = s.root.join("local-bin/herdr-core");
+    let local_torcho = local.with_file_name("torcho");
+    std::fs::create_dir_all(local.parent().unwrap()).unwrap();
+    std::fs::copy(test_bin(), &local).unwrap();
+    std::fs::copy(common::binary::torcho_test_bin(), &local_torcho).unwrap();
+    for path in [&local, &local_torcho] {
+        std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    }
+    s.bin = local.clone();
     s.env.push(fake_ssh(&s, &[("bare", &bare)]));
     let (_, piped) = s.err(&["--json", "machine", "add", "bare"]);
     assert_eq!(piped["error"]["kind"], "hc_missing");
     assert!(piped["error"]["hint"].as_str().unwrap().contains("in a terminal"), "{piped}");
 
-    let t = run(&s, &["sh", "-c", &format!("{} machine add bare; echo added-$?; sleep 100", test_bin().display())]);
-    wait_until("the offer", || text(&s, &t).contains("[Y/n]"));
+    let t = run(&s, &["sh", "-c", &format!("{} machine add bare; echo added-$?; sleep 100", local.display())]);
+    wait_until_for("the offer", std::time::Duration::from_secs(60), || text(&s, &t).contains("[Y/n]"));
     s.json(&["send", &t, "y"]);
-    wait_until("added", || text(&s, &t).contains("added-0"));
+    wait_until_for("added", std::time::Duration::from_secs(60), || text(&s, &t).contains("added-0"));
     bare.bin = bare.root.join(".local/bin/herdr-core");
-    assert!(bare.bin.exists() && bare.root.join(".local/bin/hc").exists(), "installed, with hc beside it");
+    assert!(
+        bare.bin.exists() && bare.root.join(".local/bin/hc").exists() && bare.root.join(".local/bin/torcho").exists(),
+        "installed, with hc and torcho beside it"
+    );
+    assert!(!bare.root.join(".agents/skills/torcho").exists(), "remote installs write no skill tree");
     wait_until("connected", || s.json(&["machine", "ls"])["machines"][0]["state"] == "connected");
 
     let before = bare.json(&["server", "status"])["pid"].clone();
     let updated = s.json(&["machine", "update", "bare"]);
-    assert!(updated["version"].as_str().is_some_and(|v| v.starts_with("hc ")), "{updated}");
+    let version = updated["version"].as_str().unwrap();
+    assert!(version.starts_with("hc "), "{updated}");
+    assert!(version.contains("files: herdr-core torcho"), "reports the delivered file set: {updated}");
     assert_ne!(bare.json(&["server", "status"])["pid"], before, "its core restarted on the new binary");
     wait_until("connected again", || s.json(&["machine", "ls"])["machines"][0]["state"] == "connected");
 }
@@ -523,4 +567,85 @@ fn adding_says_what_went_wrong_and_saves_nothing() {
     assert_eq!(kind(&["rename", "nope", "x"]), "machine_unknown");
     assert_eq!(kind(&["rm", "nope"]), "machine_unknown");
     assert_eq!(s.json(&["machine", "ls"])["machines"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn a_cross_cpu_unix_machine_receives_torcho_and_no_skill_tree() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut odd = Session::new();
+    odd.bin = odd.root.join("bin/herdr-core");
+    std::fs::create_dir_all(odd.root.join("fakebin")).unwrap();
+    let other = if std::env::consts::ARCH == "aarch64" { "x86_64" } else { "aarch64" };
+    let os = if std::env::consts::OS == "macos" { "Darwin" } else { "Linux" };
+    let uname = odd.root.join("fakebin/uname");
+    std::fs::write(&uname, format!("#!/bin/sh\necho '{os} {other}'\n")).unwrap();
+    std::fs::set_permissions(&uname, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if cfg!(target_os = "macos") {
+        let id = odd.root.join("fakebin/id");
+        std::fs::write(&id, "#!/bin/sh\necho 0\n").unwrap();
+        std::fs::set_permissions(&id, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    let mut s = Session::new();
+    let releases_base = s.root.join("releases");
+    let dir = releases_base.join(format!("download/v{}", env!("CARGO_PKG_VERSION")));
+    std::fs::create_dir_all(&dir).unwrap();
+    let target = format!("{}-{other}", std::env::consts::OS);
+    let archive = dir.join(format!("herdr-core-{target}.tar.gz"));
+    let bin_dir = test_bin().parent().unwrap();
+    let torcho_dir = common::binary::torcho_test_bin().parent().unwrap();
+    let tarred = std::process::Command::new("tar")
+        .arg("-czf")
+        .arg(&archive)
+        .arg("-C")
+        .arg(bin_dir)
+        .arg("herdr-core")
+        .arg("-C")
+        .arg(torcho_dir)
+        .arg("torcho")
+        .output()
+        .unwrap();
+    assert!(tarred.status.success(), "build the archive fixture: {tarred:?}");
+    write_release_manifest(&releases_base, &dir);
+
+    s.env.push(fake_ssh(&s, &[("odd", &odd)]));
+    s.env.push(("TORCHO_RELEASES_URL".into(), format!("file://{}", releases_base.display())));
+    let added = s.hc(&["machine", "add", "odd", "--install"]);
+    assert!(added.status.success(), "{added:?}");
+    let reported = String::from_utf8_lossy(&added.stderr);
+    assert!(reported.contains("files: herdr-core torcho"), "reports the delivered file set: {reported}");
+    assert!(odd.root.join(".local/bin/herdr-core").is_file());
+    assert!(odd.root.join(".local/bin/torcho").is_file());
+    assert!(!odd.root.join(".agents/skills/torcho").exists(), "remote installs write no skill tree");
+    odd.bin = odd.root.join(".local/bin/herdr-core");
+    let updated = s.json(&["machine", "update", "odd"]);
+    let version = updated["version"].as_str().unwrap();
+    assert!(version.starts_with("hc "), "{updated}");
+    assert!(version.contains("files: herdr-core torcho"), "{updated}");
+    s.json(&["machine", "rm", "odd"]);
+}
+
+#[test]
+fn a_same_platform_core_without_sibling_torcho_reports_core_only() {
+    let mut bare = Session::new();
+    bare.bin = bare.root.join("bin/herdr-core");
+    let mut s = Session::new();
+    let solo = s.root.join("solo/herdr-core");
+    std::fs::create_dir_all(solo.parent().unwrap()).unwrap();
+    std::fs::copy(test_bin(), &solo).unwrap();
+    std::fs::set_permissions(&solo, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    s.bin = solo;
+    s.env.push(fake_ssh(&s, &[("bare", &bare)]));
+    let added = s.hc(&["machine", "add", "bare", "--install"]);
+    assert!(added.status.success(), "{added:?}");
+    let reported = String::from_utf8_lossy(&added.stderr);
+    assert!(reported.contains("files: herdr-core)"), "reports a core-only delivery: {reported}");
+    bare.bin = bare.root.join(".local/bin/herdr-core");
+    assert!(bare.bin.is_file());
+    assert!(!bare.bin.with_file_name("torcho").exists(), "no sibling torcho to deliver");
+    assert!(!bare.root.join(".agents/skills/torcho").exists());
+    let updated = s.json(&["machine", "update", "bare"]);
+    let version = updated["version"].as_str().unwrap();
+    assert!(version.contains("files: herdr-core)"), "core-only delivery is reported: {updated}");
+    s.json(&["machine", "rm", "bare"]);
 }

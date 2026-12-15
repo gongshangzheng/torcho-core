@@ -90,7 +90,7 @@ jobs:
           fi
           scripts/mac-sign 'target/${{ matrix.target }}/release/Herdr Core.app'
           scripts/mac-sign 'target/${{ matrix.target }}/release/herdr-core'
-          scripts/mac-sign 'target/${{ matrix.target }}/release/torcho'
+          scripts/mac-sign 'target/${{ matrix.target }}/release/torcho' dev.herdr.torcho
       - name: Notarize macOS bundle and standalone executables
         if: runner.os == 'macOS' && github.event_name == 'push' && github.ref_type == 'tag'
         env:

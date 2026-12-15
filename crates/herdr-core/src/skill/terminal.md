@@ -124,3 +124,6 @@ hc file edit --on vps /srv/app/x.rs --old 'a' --new 'b'
 - Tests that need their own core use their own `HC_SESSION` and scratch
   XDG folders.
 - Errors come as `{error: {kind, message, hint}}`; the hint says what to do.
+- Upgrade hc and torcho with the GitHub Releases install script or with
+  `scripts/install-local.sh` from a source checkout. Network `hc update` is
+  disabled; `hc update --from <file>` swaps in a local build only.

@@ -112,8 +112,8 @@ enum Cmd {
     /// Templates you can run by name (~/.config/herdr-core/templates).
     Templates,
     /// Swap this hc for a local build and restart (terminals keep running).
-    /// Network update is disabled: without --from the command refuses and
-    /// downloads nothing.
+    /// Network update is disabled: without --from the command refuses, downloads
+    /// nothing, and must be upgraded through the GitHub install script or a source build.
     Update {
         /// A local herdr-core binary or Herdr Core.app bundle to swap in.
         #[arg(long, value_name = "FILE", conflicts_with = "version")]
