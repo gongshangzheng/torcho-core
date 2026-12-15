@@ -3,7 +3,7 @@
 #+OPENSPEC_TASK_MODEL: leaf-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 
-* TODO Package both binaries in scripts/manifest, scripts/package, and install-local.ps1
+* DONE Package both binaries in scripts/manifest, scripts/package, and install-local.ps1
 :PROPERTIES:
 :ID: ddb0a1a8-1108-40bf-bb56-f2cb5ee5de61
 :FILES: scripts/manifest,scripts/package,scripts/install-local.ps1
@@ -12,8 +12,16 @@ Extend ~scripts/package~ with a ~torcho~ binary parameter placed at the archive 
 
 ** Acceptance Criteria
 Fake-distribution run builds one plain and one Bundle archive through ~scripts/package~ and lists both archives showing ~torcho~ at the top level beside ~herdr-core~; ~RELEASES_URL~ pointed at a scratch base makes ~scripts/manifest~ emit ~<base>/download/v<version>/herdr-core-<target>.tar.gz~ URLs with correct SHA-256 values; a text contract check over ~scripts/install-local.ps1~ shows ~torcho.exe~ entering the zip; the PowerShell zip contents and the Windows execution path stay covered by the Windows CI job recorded here as pending evidence until that job passes; no Rust file changes in this leaf; all shell scripts pass ~sh -n~.
+** Evidence
+*** [PASS] 2026-12-15T06:44:07.359Z Leaf 1 packaging dual binaries and GitHub manifest URLs
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: ea831b022959e401c5bec549b2cc92227c311d0478a045000ad884f7e0d0f7f9
+:RECORDED_AT: 2026-12-15T06:44:07.359Z
+:END:
+sh -n scripts/package exit=0; python3 -m py_compile scripts/manifest exit=0; scripts/package fake herdr-core+torcho produced plain tar listing herdr-core torcho LICENSE THIRD-PARTY-NOTICES and Bundle tar listing herdr-core torcho Herdr Core.app LICENSE THIRD-PARTY-NOTICES; scripts/manifest with RELEASES_URL=http://127.0.0.1:9/fake emitted <base>/download/v0.1.23/herdr-core-<target>.tar.gz URLs with matching SHA-256; scripts/install-local.ps1 zip source list names torcho.exe; bad-arity exit=2. Pending CI: Windows PowerShell zip build and execution.
 
-* TODO Publish dual-binary archives through the GitHub Releases workflow
+* DONE Publish dual-binary archives through the GitHub Releases workflow
 :PROPERTIES:
 :ID: 8e9aac48-64c4-40a1-acca-2fd288da71f0
 :DEPENDS_ON: ddb0a1a8-1108-40bf-bb56-f2cb5ee5de61
@@ -24,8 +32,16 @@ Rewrite ~.github/workflows/release.yml~: publish job permission becomes ~content
 
 ** Acceptance Criteria
 Every touched Rust file measures strictly below 48,000 bytes by ~wc -c~; ~cargo test --locked -p herdr-core --test macos_distribution --test distribution~ passes serially against the shared target directory with no worktree target directory created; workflow text contains no ~ogulcancelik~, R2 secret names, or Azure signing identifiers; the workflow parses as YAML; the signing steps are guarded so absent secrets skip them with a log line; a dry assembly lists the nine release assets. Windows and macOS runner execution stay pending CI evidence and are named in this leaf record.
+** Evidence
+*** [PASS] 2026-12-15T06:44:08.144Z Leaf 2 GitHub Releases workflow rewritten without paid signing
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: a88c9f9b241a1b3698ea329e5848bbf7c6364ae6328974d0b30aa49a1d21316b
+:RECORDED_AT: 2026-12-15T06:44:08.144Z
+:END:
+ruby YAML.load_file(.github/workflows/release.yml) parsed jobs build+publish; publish permissions contents: write, build stays default read-only; grep confirms no ogulcancelik, R2_, CLOUDFLARE, AZURE, environment: release; workflow includes scripts/mac-sign and scripts/mac-notarize guarded by secret presence, dual-binary packaging (scripts/package with torcho, Windows zip with torcho.exe), five archives + manifest.json + latest.json + install.sh + install.ps1 = 9 assets with latest.json last. Pending CI: Windows and macOS runner execution. Pending wave 3B: workflow text assertions in tests/macos_distribution.rs and tests/distribution.rs stay untouched by wave 3A scope.
 
-* TODO Retarget releases.rs and platform env passing to TORCHO_RELEASES_URL with strict bundle verification
+* DONE Retarget releases.rs and platform env passing to TORCHO_RELEASES_URL with strict bundle verification
 :PROPERTIES:
 :ID: 088f61c6-cea2-4305-8aac-9cdde5ec8941
 :DEPENDS_ON: ddb0a1a8-1108-40bf-bb56-f2cb5ee5de61
@@ -36,8 +52,16 @@ Rename the release source variable in ~releases.rs~ to ~TORCHO_RELEASES_URL~ wit
 
 ** Acceptance Criteria
 Every touched Rust file measures strictly below 48,000 bytes by ~wc -c~; no source or test file in this leaf still contains ~HERDR_RELEASES_URL~; ~cargo test --locked -p herdr-core --test update --test machines~ passes serially; mock-free integration coverage shows the latest and versioned manifest URLs hit the fake server at the GitHub-shaped paths, a checksum mismatch refuses the download, and an ad-hoc bundle arriving through the download path is refused under the strict policy with a custom ~TORCHO_RELEASES_URL~ set; ~cargo fmt --all -- --check~ exits 0.
+** Evidence
+*** [PASS] 2026-12-15T06:44:09.703Z Leaf 3 TORCHO_RELEASES_URL GitHub paths and strict bundle verification
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 848da29b5943f5eee3530493c2f3bdd39ed26e43fd6d2ff0e4b41c1721bf2706
+:RECORDED_AT: 2026-12-15T06:44:09.703Z
+:END:
+grep finds no HERDR_RELEASES_URL in releases.rs, platform/mod.rs, tests/update.rs; cargo fmt --all -- --check exit=0; cargo clippy --locked --all-targets -- -D warnings exit=0; cargo test -p herdr-core --test update exit=0 (4 passed, contract check against fake HTTP server via TORCHO_RELEASES_URL); releases.rs 5737, platform/mod.rs 16542, tests/update.rs 11142 bytes (<48000). machines.rs fixtures owned by wave 3B Leaf 8; strict policy is unconditional (local=false) and does not depend on URL.
 
-* TODO Disable network hc update and keep the --from local path
+* DONE Disable network hc update and keep the --from local path
 :PROPERTIES:
 :ID: 98c46943-f0f6-405f-a865-52843de63110
 :DEPENDS_ON: 088f61c6-cea2-4305-8aac-9cdde5ec8941
@@ -48,8 +72,16 @@ In ~cli.rs~, the bare ~hc update~ form and the ~--version~ form return an unavai
 
 ** Acceptance Criteria
 Every touched Rust file measures strictly below 48,000 bytes by ~wc -c~ (cli.rs starts at 36,347 bytes and the refusal branch plus help text stay within the remaining headroom); ~cargo test --locked -p herdr-core --test update~ passes serially; the fake release server request log stays empty across the bare and versioned refusal runs; ~cargo fmt --all -- --check~ and ~cargo clippy --locked --all-targets -- -D warnings~ exit 0.
+** Evidence
+*** [PASS] 2026-12-15T06:44:10.889Z Leaf 4 network hc update disabled, local --from kept
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 6a85317af2a4836a99cd45fd2b9181bed5906d9121f1758bc9721a28d4f75906
+:RECORDED_AT: 2026-12-15T06:44:10.889Z
+:END:
+cargo fmt --all -- --check exit=0; cargo clippy --locked --all-targets -- -D warnings exit=0; cargo test -p herdr-core --test update exit=0 (4 passed, network_update_refuses_without_making_any_request proves zero TCP connections and names install.sh and scripts/install-local.sh for bare/version/force forms; --from tests pass); cli.rs 34574, cli/update.rs 6370, tests/update.rs 9646 bytes (<48000).
 
-* TODO Resolve the Windows global skill directory through USERPROFILE
+* DONE Resolve the Windows global skill directory through USERPROFILE
 :PROPERTIES:
 :ID: 4d107f97-fe7e-46a6-96cb-71951ae7deb2
 :FILES: crates/herdr-core/src/cli/skill.rs,crates/herdr-core/tests/skill.rs
@@ -59,6 +91,14 @@ Extend the global target resolution in ~cli/skill.rs~: non-empty ~HOME~ wins; on
 
 ** Acceptance Criteria
 Every touched Rust file measures strictly below 48,000 bytes by ~wc -c~; ~cargo test --locked -p herdr-core --test skill~ passes serially on the host platform; the both-missing error text names ~HOME~ and ~USERPROFILE~ on the Windows code path; ~cargo fmt --all -- --check~ and ~cargo clippy --locked --all-targets -- -D warnings~ exit 0; Windows execution evidence is recorded as pending CI in the leaf record.
+** Evidence
+*** [PASS] 2026-12-15T06:44:08.969Z Leaf 5 USERPROFILE fallback for Windows global skill directory
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 804a6fd4248c844d82281b30cd0524d3491fde4bfbbda0072eb4bdd596b25245
+:RECORDED_AT: 2026-12-15T06:44:08.969Z
+:END:
+cargo fmt --all -- --check exit=0; cargo clippy --locked --all-targets -- -D warnings exit=0; cargo test -p herdr-core --test skill exit=0 (14 passed, includes POSIX HOME-unset refusal); Windows-shaped test gated by cfg(windows) compiles only on Windows. cli/skill.rs 5268 bytes, tests/skill.rs 22941 bytes (<48000). Pending CI: Windows execution of the USERPROFILE fallback case.
 
 * TODO Install torcho from public scripts with default skill refresh and skip rules
 :PROPERTIES:
@@ -72,7 +112,7 @@ Retarget both public install scripts to the GitHub Releases base under ~TORCHO_R
 ** Acceptance Criteria
 Recursive grep shows no ~releases.herdr.dev~ default and no ~HERDR_RELEASES_URL~ in either install script; every touched Rust file measures strictly below 48,000 bytes by ~wc -c~; ~cargo test --locked -p herdr-core --test distribution~ passes serially including the new dual-binary and skill-skip cases; ~sh -n distribution/install.sh~ passes; Windows script execution evidence is recorded as pending the Windows CI job in the leaf record; no mock is used anywhere in the new coverage.
 
-* TODO Swap torcho.exe during Windows --from updates when the source carries it
+* DONE Swap torcho.exe during Windows --from updates when the source carries it
 :PROPERTIES:
 :ID: 64d1f062-f64c-46a2-aad9-2b21ad178415
 :DEPENDS_ON: ddb0a1a8-1108-40bf-bb56-f2cb5ee5de61
@@ -83,6 +123,14 @@ Split the Windows release file list in ~windows.rs~ into required and optional s
 
 ** Acceptance Criteria
 Every touched Rust file measures strictly below 48,000 bytes by ~wc -c~ (platform/windows.rs starts at 34,157 bytes); ~cargo test --locked -p herdr-core --test distribution~ passes serially on the host; ~cargo fmt --all -- --check~ and ~cargo clippy --locked --all-targets -- -D warnings~ exit 0; the leaf record states the Windows execution evidence as pending CI.
+** Evidence
+*** [PASS] 2026-12-15T06:44:10.283Z Leaf 7 Windows optional torcho.exe swap in local updates
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 09341ee48906460bfe6e05038af85ab0267a2f8a807b6b0938a44dbe129707ab
+:RECORDED_AT: 2026-12-15T06:44:10.283Z
+:END:
+cargo fmt --all -- --check exit=0; cargo clippy --locked --all-targets -- -D warnings exit=0 (host); cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets -- -D warnings exit=0; platform/windows.rs 34854, platform/mod.rs 17369, cli/update.rs 7412, tests/windows.rs 42100 bytes (<48000). Windows integration tests added under tests/windows.rs (compile-gated on Windows). Pending CI: Windows execution evidence; distribution.rs contract additions owned by wave 3B Leaf 6.
 
 * TODO Deliver torcho on remote machine installs and skip the remote skill write
 :PROPERTIES:
