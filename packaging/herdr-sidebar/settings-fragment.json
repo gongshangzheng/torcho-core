@@ -1,0 +1,8 @@
+{
+  "layouts": {
+    "main-roles": {
+      "space_marks": "color",
+      "helpers": "show"
+    }
+  }
+}
