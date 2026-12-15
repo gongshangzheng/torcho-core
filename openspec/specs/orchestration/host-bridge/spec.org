@@ -317,11 +317,12 @@ the installed binary only, never bypass TCC; live cutover stays manual.
 ** Requirement: torcho skill install materializes a managed verbatim copy
 ~torcho skill install~ SHALL materialize the embedded supervision source
 and boundary reference into ~.pi/skills/torcho/~, or into
-~$HOME/.agents/skills/torcho/~ with ~--global~. Installed ~SKILL.md~ SHALL
+~$HOME/.agents/skills/torcho/~ with ~--global~ (on Windows,
+~USERPROFILE~ when ~HOME~ is unset or empty). Installed ~SKILL.md~ SHALL
 carry the managed sha256 header, the reference SHALL sit verbatim under
-~references/~, and ~.verbatim-manifest.json~ SHALL record every managed
-file's installed sha256, written last. Install SHALL create no symlink,
-delete no unmanaged file, and connect to no core.
+~references/~, and ~.verbatim-manifest.json~ SHALL record each file's
+sha256, written last. Install SHALL create no symlink
+and delete no unmanaged file.
 
 *** Scenario: Global install writes only the entity directory with header and manifest
 - *WHEN* ~torcho skill install --global~ runs against an isolated home
@@ -332,8 +333,16 @@ delete no unmanaged file, and connect to no core.
 - *THEN* the managed files exist under that directory's ~.pi/skills/torcho/~ and the isolated home's global skill directory is not created
 
 *** Scenario: Global install without HOME writes nothing
-- *WHEN* ~torcho skill install --global~ runs with ~HOME~ unset
+- *WHEN* ~torcho skill install --global~ runs on a POSIX platform with ~HOME~ unset
 - *THEN* the command exits non-zero naming the missing ~HOME~ variable and no skill file is written anywhere
+
+*** Scenario: Windows global install falls back to USERPROFILE
+- *WHEN* ~torcho skill install --global~ runs on Windows with ~HOME~ unset and ~USERPROFILE~ pointing at an isolated profile
+- *THEN* the managed files exist under ~%USERPROFILE%/.agents/skills/torcho/~ and the command exits zero
+
+*** Scenario: Windows global install with neither HOME nor USERPROFILE writes nothing
+- *WHEN* ~torcho skill install --global~ runs on Windows with both ~HOME~ and ~USERPROFILE~ unset
+- *THEN* the command exits non-zero naming both variables and no skill file is written anywhere
 
 ** Requirement: torcho skill check verifies read-only and reports observed drift
 ~torcho skill check~ SHALL resolve the install target for its scope and
@@ -381,3 +390,28 @@ and check SHALL connect to no core.
 *** Scenario: Rollback keeps the installed token path
 - *WHEN* rollback-local restores the previous binaries in an isolated home
 - *THEN* torcho/coordinator.token stays present with mode 0600 and the home config path for herdr-core holds no token file
+
+** Requirement: Public and remote installs deliver torcho with skill boundaries
+~scripts/install-local.ps1~ SHALL include ~torcho.exe~ in the built zip.
+~scripts/upgrade-test.sh~ SHALL build the previous ~torcho~ beside its
+core. Public install scripts SHALL install ~torcho~ beside
+~herdr-core~ and refresh the global skill by default, skipping with a
+printed reason for root, system-directory, zip-handoff, and remote
+installs. Remote installs SHALL deliver ~torcho~ when the payload
+carries it and report the delivered file set.
+
+*** Scenario: Windows source install zip carries torcho.exe
+- *WHEN* ~scripts/install-local.ps1~ builds its zip in a checkout
+- *THEN* the zip listing names ~herdr-core.exe~, ~torcho.exe~, and ~conpty/~
+
+*** Scenario: Upgrade test builds the previous torcho beside the previous core
+- *WHEN* ~scripts/upgrade-test.sh~ runs against a previous release ref whose build succeeds
+- *THEN* the staged previous-release directory holds both ~herdr-core~ and ~torcho~ from that ref, and the upgrade suite asserts both binaries on the new tree
+
+*** Scenario: Public script install refreshes the global skill by default
+- *WHEN* ~distribution/install.sh~ completes a non-root install into a directory under the user home against a fake release server
+- *THEN* the installed ~torcho~ global install and check both succeed, and the script output names the refreshed skill target
+
+*** Scenario: Remote machine install delivers torcho and skips the skill write
+- *WHEN* a cross-platform machine install runs through ~hc machine add~ against a fake remote target
+- *THEN* the remote install directory holds ~torcho~ beside ~herdr-core~, no global skill tree is written on the remote, and the reported output names the delivered file set
