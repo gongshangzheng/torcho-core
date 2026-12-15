@@ -542,7 +542,7 @@ fn holder_restarts_a_crashed_core_even_after_an_update() {
     let mut s = Session::new();
     s.env.push(("HC_HOLDER_GRACE_MS".into(), "100".into()));
     s.bin = s.root.join("herdr-core");
-    std::fs::copy(BIN, &s.bin).unwrap();
+    std::fs::copy(test_bin(), &s.bin).unwrap();
     run(&s, &["sleep", "100"]);
     let core = status(&s)["pid"].as_i64().unwrap();
     // An update swaps the binary under the running holder.
@@ -560,7 +560,7 @@ fn holder_restarts_a_crashed_core_even_after_an_update() {
 fn an_update_rolls_new_terminals_onto_a_new_holder_while_the_old_one_drains() {
     let mut s = Session::new();
     s.bin = s.root.join("herdr-core");
-    std::fs::copy(BIN, &s.bin).unwrap();
+    std::fs::copy(test_bin(), &s.bin).unwrap();
     let old = run(&s, &["sleep", "100"]);
     let holder = status(&s)["holder"].clone();
     let old_holder = holder["pid"].as_i64().unwrap();

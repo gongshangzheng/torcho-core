@@ -8,11 +8,12 @@ fn a_login_profile_running_hc_captures_only_once() {
     use std::os::unix::fs::PermissionsExt;
     let mut s = Session::new();
     let shell = s.root.join("login-shell");
+    let bin = s.bin.display();
     std::fs::write(
         &shell,
         format!(
             "#!/bin/sh\necho capture >> \"$HOME/captures\"\n\
-             if [ \"$(wc -l < \"$HOME/captures\")\" -lt 4 ]; then '{BIN}' ls >/dev/null; fi\n\
+             if [ \"$(wc -l < \"$HOME/captures\")\" -lt 4 ]; then '{bin}' ls >/dev/null; fi\n\
              [ \"$1\" != -l ] || shift\nexec /bin/sh \"$@\"\n"
         ),
     )
