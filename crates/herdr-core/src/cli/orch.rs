@@ -46,7 +46,7 @@ enum Cmd {
     Close(RunIdParams),
     /// Resume one parked run whose precondition holds again.
     Resume(RunIdParams),
-    /// Decide a NeedsHuman run: accept, retry, or abort.
+    /// Decide a run: accept or retry a NeedsHuman run, or abort it.
     Decide(RunDecideParams),
     /// Record a report disposition for one attempt. Never verifies.
     Report(RunReportParams),
