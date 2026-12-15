@@ -3,15 +3,17 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
 
+#[path = "common/binary.rs"]
+mod binary;
+
 type Reference = BTreeMap<String, String>;
 
 fn read_help(words: &[&str]) -> String {
-    let output = Command::new(env!("CARGO_BIN_EXE_herdr-core"))
-        .args(words)
-        .env("NO_COLOR", "1")
-        .env("COLUMNS", "100")
-        .output()
-        .unwrap();
+    let mut command = Command::new(binary::test_bin());
+    if cfg!(target_os = "macos") {
+        command.current_dir("/var/tmp");
+    }
+    let output = command.args(words).env("NO_COLOR", "1").env("COLUMNS", "100").output().unwrap();
     assert!(output.status.success(), "help {words:?}: {}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8(output.stdout)
         .unwrap()
@@ -69,12 +71,11 @@ fn render(reference: &Reference) -> String {
 }
 
 fn read_torcho_help(words: &[&str]) -> String {
-    let output = Command::new(env!("CARGO_BIN_EXE_torcho"))
-        .args(words)
-        .env("NO_COLOR", "1")
-        .env("COLUMNS", "100")
-        .output()
-        .unwrap();
+    let mut command = Command::new(binary::torcho_test_bin());
+    if cfg!(target_os = "macos") {
+        command.current_dir("/var/tmp");
+    }
+    let output = command.args(words).env("NO_COLOR", "1").env("COLUMNS", "100").output().unwrap();
     assert!(output.status.success(), "torcho help {words:?}: {}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8(output.stdout).unwrap().replace("\r\n", "\n")
 }

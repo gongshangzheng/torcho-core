@@ -7,6 +7,7 @@ use std::sync::atomic::AtomicBool;
 async fn orphan_notifications_require_the_parent_cores_current_connection() {
     let root = crate::test_tmp().join(format!("hc-orphan-{}", crate::platform::random_hex()));
     let paths = Paths {
+        coordinator_token_path: root.join("torcho/coordinator.token"),
         socket: root.join("core.sock"),
         holder_socket: root.join("holder.sock"),
         state: root.clone(),
@@ -38,6 +39,7 @@ async fn removing_or_replacing_a_machine_drops_its_status_poll() {
     for replacement in [false, true] {
         let root = std::path::PathBuf::from(format!("/var/tmp/hc-poll-{}", crate::platform::random_hex()));
         let paths = Paths {
+            coordinator_token_path: root.join("torcho/coordinator.token"),
             socket: root.join("core.sock"),
             holder_socket: root.join("holder.sock"),
             state: root.clone(),
@@ -149,6 +151,7 @@ async fn automatic_input_survives_relays_but_not_a_capability_downgrade() {
             crate::platform::random_hex()
         ));
         let paths = Paths {
+            coordinator_token_path: root.join("torcho/coordinator.token"),
             socket: root.join("core.sock"),
             holder_socket: root.join("holder.sock"),
             state: root.clone(),
@@ -216,6 +219,7 @@ async fn automatic_input_survives_relays_but_not_a_capability_downgrade() {
 async fn detaching_a_relay_drops_output_waiting_for_credit() {
     let root = crate::test_tmp().join(format!("hc-relay-detach-{}", crate::platform::random_hex()));
     let paths = Paths {
+        coordinator_token_path: root.join("torcho/coordinator.token"),
         socket: root.join("core.sock"),
         holder_socket: root.join("holder.sock"),
         state: root.clone(),
@@ -263,6 +267,7 @@ async fn detaching_a_relay_drops_output_waiting_for_credit() {
 async fn reattach_applies_missed_sizes_without_replaying_delivered_activity() {
     let root = crate::test_tmp().join(format!("hc-reattach-{}", crate::platform::random_hex()));
     let paths = Paths {
+        coordinator_token_path: root.join("torcho/coordinator.token"),
         socket: root.join("core.sock"),
         holder_socket: root.join("holder.sock"),
         state: root.clone(),
@@ -386,6 +391,7 @@ async fn failed_reattach_drains_pending_data_before_close() {
     let root =
         crate::test_tmp().join(format!("hc-reattach-drain-{}-{}", std::process::id(), crate::platform::random_hex()));
     let paths = Paths {
+        coordinator_token_path: root.join("torcho/coordinator.token"),
         socket: root.join("core.sock"),
         holder_socket: root.join("holder.sock"),
         state: root.clone(),
@@ -460,6 +466,7 @@ fn remote_misses_and_renames_keep_subscribers_on_the_current_machine() {
     let root =
         crate::test_tmp().join(format!("hc-doc-missed-{}-{}", std::process::id(), crate::platform::random_hex()));
     let paths = Paths {
+        coordinator_token_path: root.join("torcho/coordinator.token"),
         socket: root.join("core.sock"),
         holder_socket: root.join("holder.sock"),
         state: root.clone(),
@@ -580,6 +587,7 @@ fn the_line_lost_notice_fits_narrow_grids_without_changing_autowrap() {
 fn frames_on_a_connection_that_never_relayed_do_not_wait_for_the_state_lock() {
     let root = crate::test_tmp().join(format!("hc-relay-{}", crate::platform::random_hex()));
     let paths = Paths {
+        coordinator_token_path: root.join("torcho/coordinator.token"),
         socket: root.join("core.sock"),
         holder_socket: root.join("holder.sock"),
         state: root.clone(),
@@ -606,6 +614,7 @@ fn frames_on_a_connection_that_never_relayed_do_not_wait_for_the_state_lock() {
 fn frames_on_a_local_channel_do_not_wait_for_the_state_lock_when_another_channel_is_relayed() {
     let root = crate::test_tmp().join(format!("hc-relay-shared-{}", crate::platform::random_hex()));
     let paths = Paths {
+        coordinator_token_path: root.join("torcho/coordinator.token"),
         socket: root.join("core.sock"),
         holder_socket: root.join("holder.sock"),
         state: root.clone(),
@@ -637,6 +646,7 @@ fn frames_on_a_local_channel_do_not_wait_for_the_state_lock_when_another_channel
 async fn outbound_off_callbacks_mirror_caps_key_grants_and_ssh_peer_protection() {
     let root = crate::test_tmp().join(format!("hc-sec-p1-{}", crate::platform::random_hex()));
     let paths = Paths {
+        coordinator_token_path: root.join("torcho/coordinator.token"),
         socket: root.join("core.sock"),
         holder_socket: root.join("holder.sock"),
         state: root.clone(),
@@ -928,6 +938,7 @@ async fn outbound_off_callbacks_mirror_caps_key_grants_and_ssh_peer_protection()
 async fn tell_peer_frames_each_child_note_separately() {
     let root = crate::test_tmp().join(format!("hc-tell-peer-{}", crate::platform::random_hex()));
     let paths = Paths {
+        coordinator_token_path: root.join("torcho/coordinator.token"),
         socket: root.join("core.sock"),
         holder_socket: root.join("holder.sock"),
         state: root.clone(),

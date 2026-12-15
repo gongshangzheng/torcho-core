@@ -159,8 +159,11 @@ fn corrupted_workspaces_json_fails_closed_without_bad_rename_and_surfaces_in_doc
     assert!(!orch_dir.join("workspaces.json.bad").exists(), "must not rename corrupt workspaces.json to .bad");
 
     let status = s.json(&["server", "status"]);
-    assert_eq!(status["orch_startup_reconciled"], false, "{status}");
-    let unreadable = status["orch_unreadable_tables"].as_array().expect("unreadable tables");
+    assert_eq!(status["torcho_startup_reconciled"], false, "{status}");
+    for old in ["orch_startup_reconciled", "orch_unreadable_tables"] {
+        assert!(status.get(old).is_none(), "old status field {old} must be absent: {status}");
+    }
+    let unreadable = status["torcho_unreadable_tables"].as_array().expect("unreadable tables");
     assert!(
         unreadable.iter().any(|v| v.as_str().is_some_and(|s| s.contains("workspaces.json"))),
         "status must name workspaces.json: {status}"
@@ -197,7 +200,7 @@ fn corrupted_workspaces_json_fails_closed_without_bad_rename_and_surfaces_in_doc
     );
     assert_eq!(del_err["error"]["data"]["kind"], "startup_reconcile_pending", "{del_err}");
 
-    let doctor_out = s.program(torcho_bin(&s)).args(["doctor", "--json"]).output().unwrap();
+    let doctor_out = s.program(torcho_bin()).args(["doctor", "--json"]).output().unwrap();
     assert!(doctor_out.status.success(), "torcho doctor failed: {}", String::from_utf8_lossy(&doctor_out.stderr));
     let doctor: Value = serde_json::from_slice(&doctor_out.stdout).unwrap();
     assert_eq!(doctor["startup_reconciled"], false, "{doctor}");
@@ -245,7 +248,7 @@ fn torn_tail_and_unpaired_attempt_in_lease_audit_raise_startup_barrier() {
         let barrier_text = std::fs::read_to_string(&barrier_file).unwrap();
         assert!(barrier_text.contains(expected_needle), "{label}: barrier must name {expected_needle}: {barrier_text}");
 
-        let doctor_out = s.program(torcho_bin(&s)).args(["doctor", "--json"]).output().unwrap();
+        let doctor_out = s.program(torcho_bin()).args(["doctor", "--json"]).output().unwrap();
         assert!(doctor_out.status.success(), "{label}: {}", String::from_utf8_lossy(&doctor_out.stderr));
         let doctor: Value = serde_json::from_slice(&doctor_out.stdout).unwrap();
         assert_eq!(doctor["barrier"]["present"], true, "{label}: {doctor}");

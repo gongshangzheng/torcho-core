@@ -69,7 +69,7 @@ the next command.
 ## Workspaces
 
 Set `worktree_root` in `~/.config/herdr-core/config.toml` or export
-`HC_ORCH_WORKTREE_ROOT` (the environment variable wins). When neither is set,
+`TORCHO_WORKTREE_ROOT` (the environment variable wins). When neither is set,
 `torcho workspace create` and `torcho delegate` refuse fail-closed with
 `worktree_root_unconfigured`; plain terminal commands stay unaffected.
 Failing closed matters because a guessed root could place a branch worktree
@@ -116,8 +116,8 @@ five-minute figure.
 
 `torcho delegate` checks the change graph, atomically admits and flushes the
 `Admitted` record before creating or reusing the workspace, starts the terminal
-with `HC_ORCH_LEASE_TOKEN` and a monotonically incremented
-`HC_ORCH_LEASE_GENERATION`, and records the run. If any step fails, the run
+with `TORCHO_LEASE_TOKEN` and a monotonically incremented
+`TORCHO_LEASE_GENERATION`, and records the run. If any step fails, the run
 parks naming that step; nothing proceeds on a guess. The delegate role is
 immutable admitted-run data. `--accept` stores the acceptance commands at
 admission and they never change afterwards; repeat `--accept` once per command.
@@ -134,11 +134,24 @@ are explicit choices when a run must outlive or skip reaping.
 
 ## Leases and capabilities
 
-Requests authenticate with capabilities. Export `HC_ORCH_COORDINATOR_TOKEN` as
+Requests authenticate with capabilities. Export `TORCHO_COORDINATOR_TOKEN` as
 64 hexadecimal characters before starting core and in the coordinating shell
-for coordinator operations. Caller terminal addresses provide attribution only.
+for coordinator operations. The environment variable takes precedence. When
+it is absent, the daemon and the `torcho` CLI load the persistent coordinator
+token from `${XDG_CONFIG_HOME:-$HOME/.config}/torcho/coordinator.token`. An
+explicitly set variable, including an empty or whitespace-only value, is an
+override and never falls back to the file: the daemon refuses startup and the
+CLI sends the empty value, which the daemon refuses. The
+file must be mode 0600, owned by the current user, and hold one 64-character
+hexadecimal value with at most one trailing newline. A loose, malformed, or
+oversized file is rejected with a `coordinator_token_rejected` diagnostic
+naming the reason and path, the daemon stays unauthenticated, and terminal
+panels still start. `scripts/install-local.sh` prepares the file before any
+core restart when it is missing: it generates one token at mode 0600 in a
+mode 0700 directory, or migrates an existing `herdr-core/coordinator.token`
+that is already mode 0600. Caller terminal addresses provide attribution only.
 
-A run's `HC_ORCH_LEASE_TOKEN` and `HC_ORCH_LEASE_GENERATION` authorize its own
+A run's `TORCHO_LEASE_TOKEN` and `TORCHO_LEASE_GENERATION` authorize its own
 lease release and report. Reports remain available after exit, in `Settled`,
 `Verified`, and parked states while the bound lease exists. Reaped and
 `Terminated` records refuse reports. Deleting the lease revokes its capability;
@@ -156,8 +169,9 @@ torcho lease clear-barrier 'checked every stale lease'
 
 Discretionary release requires coordinator credentials and a non-empty
 `--reason`; both are recorded in the audit. Clearing the recovery barrier also
-requires a non-empty recorded reason. Terminal and exec children filter
-`HC_ORCH_COORDINATOR_TOKEN` after explicit environment overrides merge; the
+requires a non-empty recorded reason. Terminal and exec children never inherit
+the coordinator token: both environment builders delete it after explicit
+environment overrides merge, so an explicit override cannot restore it; the
 daemon retains its boot environment. Filtering matters because a delegated
 program holds only its own lease capability: if it also inherited the
 coordinator token, it could discretionarily release another run's lease and
@@ -211,7 +225,7 @@ parent exit keep their chain state and join `pending_handover` in
 `Blocked` write leases (`workspace_busy`), clears any `Stale` lease in audit
 order, reuses the worktree and branch unmodified with an incremented lease
 generation, and marks prior handover entries superseded. Incrementing
-`HC_ORCH_LEASE_GENERATION` on successor handover matters because the token
+`TORCHO_LEASE_GENERATION` on successor handover matters because the token
 and generation pair identifies the current holder: a stale holder from the
 previous generation cannot heartbeat or release under the new lease, so the
 successor's claim cannot be revoked by leftover credentials.

@@ -88,8 +88,10 @@ fn callers_use_the_cores_terminal_identity() {
     assert_eq!(out.trim(), expected, "{out:?}");
 
     // The outer pane supplies a real PTY to the nested CLI.
-    let command =
-        format!("TERM=xterm-kitty COLORTERM=24bit TERM_PROGRAM=kitty TERM_PROGRAM_VERSION=0.40 {BIN} run {probe}");
+    let command = format!(
+        "TERM=xterm-kitty COLORTERM=24bit TERM_PROGRAM=kitty TERM_PROGRAM_VERSION=0.40 '{}' run {probe}",
+        s.bin.display()
+    );
     let (code, out) = hc(&s, &["run", "sh", "-c", &command]);
     assert_eq!(code, 0, "{out}");
     assert_eq!(out.trim(), expected, "{out:?}");

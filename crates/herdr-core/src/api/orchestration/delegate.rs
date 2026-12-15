@@ -438,8 +438,8 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
     };
     // Step: terminal start, token and monotonic generation in the spawn environment.
     let mut env: BTreeMap<String, String> = BTreeMap::new();
-    env.insert("HC_ORCH_LEASE_TOKEN".into(), token_hex);
-    env.insert("HC_ORCH_LEASE_GENERATION".into(), next_generation.to_string());
+    env.insert("TORCHO_LEASE_TOKEN".into(), token_hex);
+    env.insert("TORCHO_LEASE_GENERATION".into(), next_generation.to_string());
     let run_params = RunParams {
         argv: p.program.clone(),
         line: None,

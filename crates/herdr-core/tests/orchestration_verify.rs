@@ -24,7 +24,10 @@ fn startup_verifies_once_and_restart_preserves_completed_evidence() {
     seed(
         &s,
         "settled",
-        &[format!("test -z \"${{HC_ORCH_COORDINATOR_TOKEN+x}}\" && echo pass >> '{}'", marker.display())],
+        &[format!(
+            "test -z \"${{TORCHO_COORDINATOR_TOKEN+x}}\" && test -z \"${{HC_ORCH_COORDINATOR_TOKEN+x}}\" && echo pass >> '{}'",
+            marker.display()
+        )],
     );
     await_state(&s, "verified");
     await_persisted(&s, "verified");

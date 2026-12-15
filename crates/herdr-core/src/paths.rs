@@ -11,14 +11,11 @@ pub struct Paths {
     pub holder_socket: PathBuf,
     pub state: PathBuf,
     pub config: PathBuf,
+    pub coordinator_token_path: PathBuf,
 }
 
 fn xdg(var: &str, fallback: PathBuf) -> PathBuf {
     std::env::var_os(var).filter(|v| !v.is_empty()).map_or(fallback, PathBuf::from)
-}
-
-pub(crate) fn config_path(config_home: PathBuf) -> PathBuf {
-    xdg("XDG_CONFIG_HOME", config_home).join("herdr-core").join("config.toml")
 }
 
 impl Paths {
@@ -26,7 +23,9 @@ impl Paths {
         let session = session(std::env::var("HC_SESSION").ok())?;
         let (state_home, config_home) = crate::platform::data_dirs();
         let state = xdg("XDG_STATE_HOME", state_home).join("herdr-core").join(&session);
-        let config = config_path(config_home);
+        let config_root = xdg("XDG_CONFIG_HOME", config_home);
+        let config = config_root.join("herdr-core").join("config.toml");
+        let coordinator_token_path = config_root.join("torcho").join("coordinator.token");
         // Where sockets go (Windows: the named pipe namespace), and their name prefix.
         let (run, prefix) = crate::platform::endpoints(&state);
         // HC_SOCKET, else `socket` in config, else the runtime dir. The holder sits beside it.
@@ -50,14 +49,15 @@ impl Paths {
                 "use a shorter HC_SESSION (or socket in the config)",
             ));
         }
-        Ok(Paths { socket, holder_socket, config, state })
+        Ok(Paths { socket, holder_socket, config, state, coordinator_token_path })
     }
 
     pub fn create_dirs(&self) -> std::io::Result<()> {
         use crate::platform::private_dir;
         private_dir(&self.state)?;
         private_dir(self.socket.parent().expect("socket has a parent"))?;
-        private_dir(self.holder_socket.parent().expect("socket has a parent"))
+        private_dir(self.holder_socket.parent().expect("socket has a parent"))?;
+        private_dir(self.coordinator_token_path.parent().expect("token has a parent"))
     }
 }
 

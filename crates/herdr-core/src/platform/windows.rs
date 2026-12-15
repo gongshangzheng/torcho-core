@@ -428,6 +428,85 @@ pub(crate) fn open_secret_temp(path: &Path) -> io::Result<File> {
     Ok(unsafe { File::from_raw_handle(handle as RawHandle) })
 }
 
+pub fn read_coordinator_token_file(path: &Path) -> super::CoordinatorTokenFile {
+    use super::CoordinatorTokenFile;
+    use std::io::Read;
+    use windows_sys::Win32::Security::Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT};
+    use windows_sys::Win32::Security::{ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION, GetAce};
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return CoordinatorTokenFile::Missing,
+        Err(_) => return CoordinatorTokenFile::Rejected("read"),
+    };
+    if meta.len() > 128 {
+        return CoordinatorTokenFile::Rejected("size");
+    }
+    if !meta.is_file() {
+        return CoordinatorTokenFile::Rejected("permission");
+    }
+    let everyone: [u8; 12] = [1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0];
+    let name = wide(path.as_os_str());
+    unsafe {
+        let mut sd: *mut c_void = null_mut();
+        let mut dacl: *mut ACL = null_mut();
+        if GetNamedSecurityInfoW(
+            name.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            null_mut(),
+            null_mut(),
+            &mut dacl,
+            null_mut(),
+            &mut sd,
+        ) != 0
+            || dacl.is_null()
+        {
+            if !sd.is_null() {
+                LocalFree(sd);
+            }
+            return CoordinatorTokenFile::Rejected("permission");
+        }
+        let mut approved = true;
+        let mut index = 0u32;
+        while approved {
+            let mut ace: *mut c_void = null_mut();
+            if GetAce(dacl, index, &mut ace) == 0 {
+                break;
+            }
+            index += 1;
+            let header = &*(ace as *const ACE_HEADER);
+            if header.AceSize == 0 {
+                approved = false;
+            } else if header.AceType == 0 {
+                let allowed = &*(ace as *const ACCESS_ALLOWED_ACE);
+                let sid = &allowed.SidStart as *const u32 as *const u8;
+                let len = 8 + 4 * (*sid.add(1) as usize);
+                if allowed.Mask != 0 && std::slice::from_raw_parts(sid, len) == everyone {
+                    approved = false;
+                }
+            }
+        }
+        if !sd.is_null() {
+            LocalFree(sd);
+        }
+        if !approved {
+            return CoordinatorTokenFile::Rejected("permission");
+        }
+    }
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(_) => return CoordinatorTokenFile::Rejected("read"),
+    };
+    let mut bytes = Vec::new();
+    if file.take(129).read_to_end(&mut bytes).is_err() {
+        return CoordinatorTokenFile::Rejected("read");
+    }
+    if bytes.len() > 128 {
+        return CoordinatorTokenFile::Rejected("size");
+    }
+    CoordinatorTokenFile::Contents(bytes)
+}
+
 pub fn private_dir(path: &Path) -> io::Result<()> {
     if path.as_os_str().to_string_lossy().starts_with(r"\\.\pipe") {
         return Ok(());

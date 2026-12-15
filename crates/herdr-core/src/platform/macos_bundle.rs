@@ -8,6 +8,7 @@ pub const EXECUTABLE: &str = "Contents/MacOS/herdr-core";
 const REQUIREMENT: &str =
     "=identifier \"dev.herdr.core\" and anchor apple generic and certificate leaf[subject.OU] = \"2W9652Q7QR\"";
 const BUNDLE_ID: &str = "dev.herdr.core";
+const TEST_REQUIREMENT: &str = "=identifier \"dev.herdr.core.test\"";
 const OFFICIAL_TEAM: &str = "2W9652Q7QR";
 const DEFAULT_LOCAL_IDENTITY: &str = "Torcho Local Dev";
 const LSREGISTER: &str =
@@ -93,6 +94,17 @@ pub fn verify(path: &Path, local: bool) -> io::Result<()> {
     };
     if verify(REQUIREMENT).is_ok() {
         return Ok(());
+    }
+    // Test bundles can only be installed by a locally running test build.
+    if local
+        && let Ok(exe) = std::env::current_exe()
+        && checked(
+            "/usr/bin/codesign",
+            &["--verify".as_ref(), "-R".as_ref(), TEST_REQUIREMENT.as_ref(), bundle(&exe).unwrap_or(&exe).as_os_str()],
+        )
+        .is_ok()
+    {
+        return verify(TEST_REQUIREMENT);
     }
     // Explicit local builds can be ad-hoc or signed with the stable local
     // identity, but another team's signature is never ours. The remote path
