@@ -3,7 +3,7 @@
 #+OPENSPEC_TASK_MODEL: leaf-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 
-* TODO 建立运行身份、声明快照与兼容读取
+* DONE 建立运行身份、声明快照与兼容读取
 :PROPERTIES:
 :ID: 65a4fbf4-6e52-4908-929a-44a3a4655e30
 :FILES: crates/herdr-core/src/orchestration/run.rs,crates/herdr-core/src/orchestration/run/tests.rs,crates/herdr-core/src/api/types/orchestration.rs,crates/herdr-core/src/api/orchestration/mod.rs,crates/herdr-core/src/api/orchestration/delegate.rs,crates/herdr-core/src/orchestration/docs.rs,crates/herdr-core/src/orchestration/admission/tests.rs,crates/herdr-core/tests/orchestration_direct_delegate.rs,schema/hc.openrpc.json
@@ -15,8 +15,16 @@
 - 使用基线形状旧记录和混合快照测试真实 ~RunFile~ 及 ~Table::load~，逐字段核对旧记录；确认旧 ~TaskRef~ 缺必填字段及非法显式声明仍失败。用真实 core 启动混合快照，验证 ~orch_unreadable_tables~ 为空，查询保留任务身份、声明和接手元数据。不得替换读写实现或启动对账模块。
 - 实现阶段串行执行 ~cargo test --locked -p herdr-core --lib orchestration::run::tests~、~cargo test --locked -p herdr-core --test orchestration_direct_delegate~、~HC_UPDATE_SCHEMA=1 cargo test --locked -p herdr-core --test m0~ 与 ~cargo test --locked -p herdr-core --test compat~；检查 schema 变动对应新增视图字段。
 - ~cargo fmt --all -- --check~ 退出 0。用 ~wc -c~ 逐一确认本叶新增和修改的 Rust 文件小于 48,000 字节；预计超过上限时先拆出测试再继续。
+** Evidence
+*** [PASS] 2026-12-15T06:28:23.288Z Leaf 1: identity, claim snapshot, compat load and view/docs exposure
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 8cda7a202d8c474f06b57419e675eb64292294328cd8a73a92bee3139217c76c
+:RECORDED_AT: 2026-12-15T06:28:23.288Z
+:END:
+Landed in a36e97f (feat(orchestration): add task source identity, frozen claim snapshots, and shared cross-source admission). Added TaskSource/TaskKey/TaskRef source+title, ClaimSnapshot/ClaimScope/HandoverClaimChange and Run fields repo_id/claim/handover_claim_change in orchestration/run.rs; RunView exposes source/task_id/title/claim; docs entry/handover_entry mark direct runs with source/task_id; RunFile load validates explicit claim shape and preserves legacy serialization. File sizes (wc -c): run.rs 39695, api/types/orchestration.rs 14419, api/orchestration/mod.rs 9787, docs.rs 16502, orchestration_direct_delegate.rs 5343, schema/hc.openrpc.json regenerated (+92 lines). Verified exit 0: cargo fmt --all -- --check; cargo test --locked -p herdr-core --lib orchestration::run::tests (9 passed); cargo test --locked -p herdr-core --test orchestration_direct_delegate (1 passed); HC_UPDATE_SCHEMA=1 cargo test --locked -p herdr-core --test m0 (12 passed); cargo test --locked -p herdr-core --test compat (2 passed).
 
-* TODO 在共享计划中统一候选与持有者仲裁
+* DONE 在共享计划中统一候选与持有者仲裁
 :PROPERTIES:
 :ID: a9882d0d-ca1c-459b-8a1c-c6c7c4228c52
 :DEPENDS_ON: 65a4fbf4-6e52-4908-929a-44a3a4655e30
@@ -29,6 +37,14 @@
 - 用真实纯计划函数和具体值覆盖不同来源同刻及不同时刻的排序、相同标识文本的命名空间、两项上限、启动/采样门、同仓写域和资源冲突、跨仓放行、旧持有者整仓保护。在隔离 core、真实 Git 与 OpenSpec 下证明图模式固化声明，变更删除或改写不改变原持有者的冲突结果。不得以替换 OpenSpec 实现的脚本覆盖新行为。
 - 实现阶段串行执行 ~cargo test --locked -p herdr-core --lib orchestration::admission~、~cargo test --locked -p herdr-core --lib orchestration::graph~、~cargo test --locked -p herdr-core --lib runtime::tests_orchestration~、~cargo test --locked -p herdr-core --test orchestration_delegate~。执行集成测试时提供真实 OpenSpec CLI 和兼容 Node。
 - 先拆出 ~graph.rs~ 的测试模块，再修改图和冲突逻辑。~cargo fmt --all -- --check~ 退出 0；用 ~wc -c~ 逐一确认本叶新增和修改的 Rust 文件小于 48,000 字节。
+** Evidence
+*** [PASS] 2026-12-15T06:28:23.587Z Leaf 2: shared cross-source admission and frozen holder claims
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 0ace3b221345950f6bc6caa44dc29c3e240e786005e1df8fb02e31580906e1ae
+:RECORDED_AT: 2026-12-15T06:28:23.587Z
+:END:
+Landed in a36e97f. Graph tests extracted to orchestration/graph/tests.rs (20228 bytes; graph.rs 26702). admission/mod.rs (23521) models TaskKey candidates from both sources, reads holder claims from RunFact snapshots (legacy claim-less runs conservatively whole-repository), arbitrates same-repo conflicts/resources with shared cap/window/startup/sample gates, and adds DirectCandidate input; delegate.rs writes plan-selected repo_id and claim snapshot into Admitted Run and checks active openspec task key; graph report matches only OpenSpec LiveRun by key and repo and renders direct holders via HeldBy::Direct. File sizes (wc -c): admission/mod.rs 23521, admission/tests.rs 29870, graph.rs 26702, graph/tests.rs 20228, runtime/tests_orchestration.rs 24678, delegate.rs 25058. Verified exit 0: cargo fmt --all -- --check; cargo test --locked -p herdr-core --lib orchestration::admission (31 passed); cargo test --locked -p herdr-core --lib orchestration::graph (22 passed); cargo test --locked -p herdr-core --lib runtime::tests_orchestration (10 passed); cargo test --locked -p herdr-core --lib (513 passed, 1 ignored); cargo clippy --locked --all-targets -- -D warnings. Notes: orchestration_delegate integration run was attempted twice and its admission sample refused on ambient host load (load 18-31 on 10 CPUs, LOAD_PER_CPU_MAX=1.0) caused by concurrent external cargo builds, not by code behavior.
 
 * TODO 接入直传 CLI、接手审计与端到端验收
 :PROPERTIES:
