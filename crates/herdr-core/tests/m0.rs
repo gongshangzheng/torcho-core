@@ -61,6 +61,23 @@ fn autostarts_and_keeps_its_identity_across_restarts() {
 }
 
 #[test]
+fn unwinding_a_session_reaps_its_core_and_holder() {
+    let mut core = 0;
+    let mut holder = 0;
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let s = Session::new();
+        run(&s, &["sleep", "100"]);
+        let status = s.json(&["server", "status"]);
+        core = status["pid"].as_i64().unwrap();
+        holder = status["holder"]["pid"].as_i64().unwrap();
+        std::panic::panic_any("session cleanup regression");
+    }));
+    assert_eq!(result.unwrap_err().downcast_ref::<&str>(), Some(&"session cleanup regression"));
+    assert!(!pid_alive(core), "core {core} survived session cleanup");
+    assert!(!pid_alive(holder), "holder {holder} survived session cleanup");
+}
+
+#[test]
 fn concurrent_commands_start_one_core() {
     let s = Session::new();
     let children: Vec<_> =

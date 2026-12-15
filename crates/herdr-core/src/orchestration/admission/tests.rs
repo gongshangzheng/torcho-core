@@ -64,10 +64,11 @@ fn direct_candidate(task_id: &str, files: &[&str], resources: &[&str], since: u6
     }
 }
 
-fn sample(available_mb: u64, load1: f64, cpus: u32, terminals: Option<u32>) -> Sample {
+fn sample(available_mb: u64, load1: f64, load5: f64, cpus: u32, terminals: Option<u32>) -> Sample {
     Sample {
         host: None,
         load1,
+        load5,
         cpus,
         available_bytes: available_mb << 20,
         live_run_terminals: terminals,
@@ -97,35 +98,59 @@ fn homes() -> Homes {
         "c".to_string(),
         source(vec![leaf("1.1", &["a.rs"], &[]), leaf("1.2", &["b.rs"], &[]), leaf("1.3", &["c.rs"], &[])]),
     )]);
-    let sampled = Ok(sample(8_192, 0.1, 4, Some(0)));
+    let sampled = Ok(sample(8_192, 0.1, 0.1, 4, Some(0)));
     (targets, graphs, sampled)
 }
 
 #[test]
 fn window_follows_memory() {
-    let plenty = capacity(&sample(8_192, 0.5, 8, Some(0)), 0);
+    let plenty = capacity(&sample(8_192, 0.5, 0.5, 8, Some(0)), 0);
     assert_eq!(plenty.window, 6, "8 GiB minus the 2 GiB floor is six 1 GiB workers");
     assert!(!plenty.load_limited);
-    let tight = capacity(&sample(2_512, 0.5, 8, Some(0)), 0);
+    let tight = capacity(&sample(2_512, 0.5, 0.5, 8, Some(0)), 0);
     assert_eq!(tight.window, 0, "below the floor plus one reserve is no room");
-    let recorded = capacity(&sample(8_192, 0.5, 8, Some(1)), 3);
+    let recorded = capacity(&sample(8_192, 0.5, 0.5, 8, Some(1)), 3);
     assert_eq!(recorded.slots_in_use, 3, "the larger of the recorded and the sampled occupancy");
 }
 
 #[test]
-fn load_stops_growth() {
-    let busy = capacity(&sample(8_192, 8.0, 8, Some(0)), 0);
-    assert_eq!(busy.window, 0);
-    assert!(busy.load_limited);
-    let calm = capacity(&sample(8_192, 3.9, 8, Some(0)), 0);
-    assert!(calm.window > 0, "just under one per CPU still has room");
+fn load_bands_gate_the_window() {
+    for (load, windows) in [
+        (3.999_999, [0, 1, 2, 6]),
+        (4.0, [0, 1, 1, 3]),
+        (6.999_999, [0, 1, 1, 3]),
+        (7.0, [0, 1, 1, 1]),
+        (9.999_999, [0, 1, 1, 1]),
+        (10.0, [0, 0, 0, 0]),
+    ] {
+        for (available_mb, expected) in
+            [(2_048, windows[0]), (3_072, windows[1]), (4_096, windows[2]), (8_192, windows[3])]
+        {
+            let capacity = capacity(&sample(available_mb, load, load, 4, Some(0)), 0);
+            assert_eq!(capacity.window, expected, "load {load} on 4 CPUs with {available_mb} MiB available");
+            assert_eq!(capacity.load_limited, load == 10.0, "load {load} on 4 CPUs");
+        }
+    }
+}
+
+#[test]
+fn load_bands_gate_the_plan() {
+    let (targets, graphs, _) = homes();
+    let ceiling = derive(&targets, &facts_of(Vec::new()), &graphs, &Ok(sample(8_192, 10.0, 10.0, 4, Some(0))));
+    assert_eq!(ceiling.admitted(), 0);
+    let held = &ceiling.targets[0].not_admitted[0];
+    assert_eq!(held.reason, HeldReason::ResourcePressure);
+    assert_eq!(held.detail, "the effective load is at the ceiling on 4 CPUs");
+    let derated = derive(&targets, &facts_of(Vec::new()), &graphs, &Ok(sample(4_096, 4.0, 4.0, 4, Some(0))));
+    assert_eq!(derated.admitted(), 1, "a memory window of two halved rounding up admits one");
+    assert_eq!(derated.targets[0].not_admitted[0].reason, HeldReason::WindowFull);
 }
 
 #[test]
 fn recorded_occupancy_defers_to_the_sample() {
-    let recorded = capacity(&sample(8_192, 0.1, 8, Some(2)), 1);
+    let recorded = capacity(&sample(8_192, 0.1, 0.1, 8, Some(2)), 1);
     assert_eq!(recorded.slots_in_use, 2, "a live terminal the records missed still occupies a slot");
-    let fewer = capacity(&sample(8_192, 0.1, 8, Some(0)), 2);
+    let fewer = capacity(&sample(8_192, 0.1, 0.1, 8, Some(0)), 2);
     assert_eq!(fewer.slots_in_use, 2, "a record the sample cannot see still occupies a slot");
 }
 
@@ -139,13 +164,13 @@ fn a_shrinking_window_never_revokes_a_reservation() {
     let mut holder = run_fact("0123456789abcdef01234567", State::Admitted, "c", "id-1.9");
     holder.claim = Some(frozen(&["z.rs"], &[], "1.9"));
     let facts = facts_of(vec![holder]);
-    let shrunk = derive(&targets, &facts, &graphs, &Ok(sample(2_512, 0.1, 4, Some(0))));
+    let shrunk = derive(&targets, &facts, &graphs, &Ok(sample(2_512, 0.1, 0.1, 4, Some(0))));
     assert_eq!(shrunk.admitted(), 0, "a window of zero admits nothing");
     assert_eq!(shrunk.runs.len(), 1, "and revokes nothing: the admitted run is still recorded in the plan");
     assert_eq!(shrunk.runs[0].state, State::Admitted);
     let held = &shrunk.targets[0].not_admitted;
     assert_eq!(held[0].reason, HeldReason::ResourcePressure);
-    let grown = derive(&targets, &facts, &graphs, &Ok(sample(8_192, 0.1, 4, Some(1))));
+    let grown = derive(&targets, &facts, &graphs, &Ok(sample(8_192, 0.1, 0.1, 4, Some(1))));
     assert_eq!(grown.admitted(), 2, "with room again, the pass admits");
 }
 
@@ -165,7 +190,7 @@ fn a_capped_pass_admits_two_and_names_the_rest() {
 #[test]
 fn a_window_full_holds_before_the_cap() {
     let (targets, graphs, _) = homes();
-    let plan = derive(&targets, &facts_of(Vec::new()), &graphs, &Ok(sample(3_072, 0.1, 4, Some(0))));
+    let plan = derive(&targets, &facts_of(Vec::new()), &graphs, &Ok(sample(3_072, 0.1, 0.1, 4, Some(0))));
     assert_eq!(plan.admitted(), 1, "a window of one admits one");
     assert_eq!(plan.targets[0].not_admitted[0].reason, HeldReason::WindowFull);
 }
@@ -177,7 +202,7 @@ fn a_write_domain_conflict_holds_the_later_leaf() {
         "c".to_string(),
         source(vec![leaf("1.1", &["crates/x/**"], &[]), leaf("1.2", &["crates/x/a.rs"], &[])]),
     )]);
-    let plan = derive(&targets, &facts_of(Vec::new()), &graphs, &Ok(sample(8_192, 0.1, 4, Some(0))));
+    let plan = derive(&targets, &facts_of(Vec::new()), &graphs, &Ok(sample(8_192, 0.1, 0.1, 4, Some(0))));
     assert_eq!(plan.admitted(), 1, "two intersecting scopes never share a pass");
     let held = &plan.targets[0].not_admitted[0];
     assert_eq!(held.reason, HeldReason::WriteDomainConflict);
@@ -196,7 +221,7 @@ fn a_resource_conflict_holds_the_later_leaf() {
         "c".to_string(),
         source(vec![leaf("1.1", &["a.rs"], &["worktree/neomacs"]), leaf("1.2", &["b.rs"], &["worktree/neomacs"])]),
     )]);
-    let plan = derive(&targets, &facts_of(Vec::new()), &graphs, &Ok(sample(8_192, 0.1, 4, Some(0))));
+    let plan = derive(&targets, &facts_of(Vec::new()), &graphs, &Ok(sample(8_192, 0.1, 0.1, 4, Some(0))));
     assert_eq!(plan.admitted(), 1);
     let held = &plan.targets[0].not_admitted[0];
     assert_eq!(held.reason, HeldReason::ResourceConflict);
@@ -219,7 +244,7 @@ fn a_running_run_conflicts_with_a_leaf_in_its_scope() {
         repos: BTreeMap::from([("w1".to_string(), "repo1".to_string())]),
         ..facts_of(vec![running])
     };
-    let plan = derive(&targets, &facts, &graphs, &Ok(sample(8_192, 0.1, 4, Some(1))));
+    let plan = derive(&targets, &facts, &graphs, &Ok(sample(8_192, 0.1, 0.1, 4, Some(1))));
     assert_eq!(plan.admitted(), 0, "the running run holds the scope");
     let held = &plan.targets[0].not_admitted[0];
     assert_eq!(held.reason, HeldReason::WriteDomainConflict);
@@ -277,7 +302,7 @@ fn a_freed_slot_is_refilled_without_waiting() {
         "c".to_string(),
         source(vec![leaf("1.1", &["a.rs"], &[]), leaf("1.2", &["b.rs"], &[]), leaf("1.9", &["z.rs"], &[])]),
     )]);
-    let window_two = Ok(sample(4_096, 0.1, 4, Some(1)));
+    let window_two = Ok(sample(4_096, 0.1, 0.1, 4, Some(1)));
     let mut holder = run_fact("0123456789abcdef01234567", State::Executing, "c", "id-1.9");
     holder.claim = Some(frozen(&["z.rs"], &[], "1.9"));
     let busy = Facts {
@@ -289,7 +314,7 @@ fn a_freed_slot_is_refilled_without_waiting() {
     assert_eq!(first.admitted(), 1, "a window of two has one slot beside the running worker");
     assert_eq!(first.targets[0].ready[0].leaf, "id-1.1", "and the slot goes to the next leaf");
     let freed = Facts { repos: BTreeMap::from([("w1".to_string(), "repo1".to_string())]), ..facts_of(Vec::new()) };
-    let second = derive(&targets, &freed, &graphs, &Ok(sample(4_096, 0.1, 4, Some(0))));
+    let second = derive(&targets, &freed, &graphs, &Ok(sample(4_096, 0.1, 0.1, 4, Some(0))));
     assert_eq!(second.admitted(), 2, "both slots refill on the next pass, with no wait for any round");
     assert_eq!(
         second.targets[0].ready.iter().map(|a| a.leaf.as_str()).collect::<Vec<_>>(),
@@ -309,7 +334,7 @@ fn reclaim_and_person_sets_are_read_from_the_records() {
         &[target("c")],
         &facts,
         &BTreeMap::from([("c".to_string(), source(vec![]))]),
-        &Ok(sample(8_192, 0.1, 4, Some(0))),
+        &Ok(sample(8_192, 0.1, 0.1, 4, Some(0))),
     );
     assert_eq!(plan.reclaim.iter().map(|reap| reap.run_id.as_str()).collect::<Vec<_>>(), vec!["a"]);
     assert_eq!(plan.awaiting_a_person.len(), 1);
@@ -345,7 +370,7 @@ fn the_order_is_longest_ready_then_change_then_leaf() {
         ]),
         ..facts_of(Vec::new())
     };
-    let plan = derive(&targets, &facts, &graphs, &Ok(sample(8_192, 0.1, 4, Some(0))));
+    let plan = derive(&targets, &facts, &graphs, &Ok(sample(8_192, 0.1, 0.1, 4, Some(0))));
     let mut rows: Vec<(u32, String, String)> = plan
         .targets
         .iter()
@@ -360,7 +385,7 @@ fn the_order_is_longest_ready_then_change_then_leaf() {
         vec![("a".to_string(), "id-1.2".to_string()), ("b".to_string(), "id-1.1".to_string())],
         "the leaf seen ready longest goes first"
     );
-    let ties = derive(&targets, &facts_of(Vec::new()), &graphs, &Ok(sample(8_192, 0.1, 4, Some(0))));
+    let ties = derive(&targets, &facts_of(Vec::new()), &graphs, &Ok(sample(8_192, 0.1, 0.1, 4, Some(0))));
     let mut tied_rows: Vec<(u32, String, String)> = ties
         .targets
         .iter()
@@ -451,7 +476,7 @@ async fn plan_writes_nothing() {
         let st = core.lock();
         let now_ms = 1_000;
         let facts = Facts::gather(&st, core.startup_reconciled(), now_ms, BTreeMap::new());
-        let sampled = Ok(sample(8_192, 0.1, 4, Some(facts.live_run_terminals())));
+        let sampled = Ok(sample(8_192, 0.1, 0.1, 4, Some(facts.live_run_terminals())));
         plan(
             &[Target { repo_id: "repo1".into(), checkout: root.clone(), change: "c".into() }],
             &facts,
@@ -529,7 +554,7 @@ fn mixed_sources_obey_one_cap_and_source_order_at_the_same_instant() {
         direct_candidate("alpha", &["y.rs"], &[], 1_000),
         direct_candidate("mid", &["w.rs"], &[], 1_000),
     ];
-    let sampled = Ok(sample(8_192, 0.1, 4, Some(0)));
+    let sampled = Ok(sample(8_192, 0.1, 0.1, 4, Some(0)));
     let plan = derive_direct(&targets, &facts_of(Vec::new()), &graphs, &direct, &sampled);
     assert_eq!(
         admitted_keys(&plan),
@@ -564,7 +589,7 @@ fn equal_identity_text_in_different_sources_both_admit() {
     let targets = vec![target("c")];
     let graphs = BTreeMap::from([("c".to_string(), source(vec![graph_leaf]))]);
     let direct = vec![direct_candidate("check-readme", &["b.rs"], &[], 1_000)];
-    let plan = derive_direct(&targets, &facts_of(Vec::new()), &graphs, &direct, &Ok(sample(8_192, 0.1, 4, Some(0))));
+    let plan = derive_direct(&targets, &facts_of(Vec::new()), &graphs, &direct, &Ok(sample(8_192, 0.1, 0.1, 4, Some(0))));
     assert_eq!(plan.admitted(), 2, "the same text in two sources is two tasks: {plan:?}");
     assert_eq!(plan.direct_ready[0].change, "");
     assert_eq!(plan.direct_ready[0].leaf, "check-readme");
@@ -583,7 +608,7 @@ fn equal_identity_text_in_different_sources_both_admit() {
 #[test]
 fn holders_from_both_sources_arbitrate_against_both_candidate_sources() {
     let targets = vec![target("c")];
-    let sample_ok = Ok(sample(8_192, 0.1, 4, Some(1)));
+    let sample_ok = Ok(sample(8_192, 0.1, 0.1, 4, Some(1)));
 
     // A direct holder blocks a graph candidate in its scope, and on a shared resource.
     let mut direct_holder = run_fact("directrun1", State::Executing, "", "check-x");
@@ -639,7 +664,7 @@ fn a_legacy_holder_without_a_claim_holds_the_whole_repository() {
         repos: BTreeMap::from([("w1".to_string(), "repo1".to_string())]),
         ..facts_of(vec![legacy])
     };
-    let plan = derive(&targets, &facts, &graphs, &Ok(sample(8_192, 0.1, 4, Some(1))));
+    let plan = derive(&targets, &facts, &graphs, &Ok(sample(8_192, 0.1, 0.1, 4, Some(1))));
     assert_eq!(plan.admitted(), 0, "a missing claim conservatively holds the whole repository");
     assert_eq!(plan.targets[0].not_admitted[0].reason, HeldReason::WriteDomainConflict);
 }
@@ -660,7 +685,7 @@ fn a_holder_keeps_its_frozen_claim_after_its_document_changes() {
             leaf("1.3", &["crates/y/a.rs"], &[]),
         ]),
     )]);
-    let plan = derive(&targets, &facts, &graphs, &Ok(sample(8_192, 0.1, 4, Some(1))));
+    let plan = derive(&targets, &facts, &graphs, &Ok(sample(8_192, 0.1, 0.1, 4, Some(1))));
     let held: Vec<&Held> = plan.targets[0].not_admitted.iter().collect();
     assert_eq!(held.len(), 1, "only the leaf inside the frozen scope is held: {held:?}");
     assert_eq!(held[0].leaf, "id-1.2");
@@ -682,7 +707,7 @@ fn startup_and_sample_gates_hold_direct_candidates_too() {
     let direct = vec![direct_candidate("check-x", &["b.rs"], &[], 1_000)];
 
     let unreconciled = Facts { startup_reconciled: false, ..facts_of(Vec::new()) };
-    let plan = derive_direct(&targets, &unreconciled, &graphs, &direct, &Ok(sample(8_192, 0.1, 4, Some(0))));
+    let plan = derive_direct(&targets, &unreconciled, &graphs, &direct, &Ok(sample(8_192, 0.1, 0.1, 4, Some(0))));
     assert_eq!(plan.admitted(), 0);
     assert_eq!(plan.direct_not_admitted[0].reason, HeldReason::StartupReconcilePending);
 

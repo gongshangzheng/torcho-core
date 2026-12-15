@@ -4,7 +4,11 @@ set -euo pipefail
 
 bin=${1:?usage: mac-sign herdr-core}
 root=$(cd "$(dirname "$0")/.." && pwd)
-options=(--options runtime --entitlements "$root/distribution/macos-entitlements.plist" --identifier dev.herdr.core)
+identifier=${2:-dev.herdr.core}
+options=(--options runtime --identifier "$identifier")
+if [[ $identifier != dev.herdr.torcho ]]; then
+  options+=(--entitlements "$root/distribution/macos-entitlements.plist")
+fi
 sign_target() {
   if [[ -d $bin/Contents/MacOS ]]; then
     codesign --force "${options[@]}" "$@" "$bin/Contents/MacOS/herdr-core"
@@ -12,8 +16,75 @@ sign_target() {
   codesign --force "${options[@]}" "$@" "$bin"
   codesign --verify --strict "$bin"
 }
+
+# Local signing (no APPLE_CERTIFICATE_P12): prefer the stable local identity
+# so TCC recognises the same app across rebuilds. Signing can block forever
+# on a keychain authorization prompt nobody answers (agent shells have no GUI
+# to click "Allow"), so bound each codesign call and fall back to ad-hoc.
+SIGN_TIMEOUT_SECONDS=30
+LOCAL_IDENTITY="${TORCHO_CODESIGN_IDENTITY:-${TORCHO_LOCAL_SIGN_IDENTITY:-${HERDR_MAC_SIGN_IDENTITY:-Torcho Local Dev}}}"
+sign_identity="-"
+sign_target_local() {
+  local targets=("$bin")
+  if [[ -d $bin/Contents/MacOS ]]; then
+    targets=("$bin/Contents/MacOS/herdr-core" "$bin")
+  fi
+  local target pid waited status
+  for target in "${targets[@]}"; do
+    if [[ $sign_identity == "-" ]]; then
+      codesign --force "${options[@]}" --sign - "$target"
+      continue
+    fi
+    codesign --force "${options[@]}" --timestamp=none --sign "$sign_identity" "$target" &
+    pid=$!
+    waited=0
+    status=0
+    while kill -0 "$pid" 2>/dev/null; do
+      if [[ $waited -ge $SIGN_TIMEOUT_SECONDS ]]; then
+        kill "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+        echo "warning: signing identity downgraded to ad-hoc for this build." >&2
+        echo "  codesign with '$sign_identity' did not finish within ${SIGN_TIMEOUT_SECONDS}s for $target:" >&2
+        echo "  a keychain authorization prompt may be waiting unanswered on screen." >&2
+        echo "  Run scripts/setup-codesign-cert.sh once, click the prompt if one is shown," >&2
+        echo "  unlock the login keychain, then rerun to get the local identity back." >&2
+        sign_identity="-"
+        codesign --force "${options[@]}" --sign - "$target"
+        status=0
+        break
+      fi
+      sleep 1
+      waited=$((waited + 1))
+    done
+    if [[ $sign_identity != "-" ]]; then
+      wait "$pid" || status=$?
+      if [[ $status -ne 0 ]]; then
+        echo "warning: codesign with local identity '$sign_identity' failed (exit $status) for $target; falling back to ad-hoc." >&2
+        echo "  Run scripts/setup-codesign-cert.sh once and verify:" >&2
+        echo "    security find-identity -v -p codesigning | grep -F '\"$sign_identity\"'" >&2
+        sign_identity="-"
+        codesign --force "${options[@]}" --sign - "$target"
+      fi
+    fi
+  done
+  codesign --verify --strict "$bin"
+}
+has_local_identity() {
+  case "$LOCAL_IDENTITY" in
+    ''|*$'\n'*|*$'\r'*|*\"*) return 1 ;;
+  esac
+  security find-identity -v -p codesigning 2>/dev/null | grep -Fq -- "\"$LOCAL_IDENTITY\""
+}
+
 if [[ -z ${APPLE_CERTIFICATE_P12:-} && -z ${APPLE_CERTIFICATE_PASSWORD:-} ]]; then
-  sign_target --sign -
+  if has_local_identity; then
+    sign_identity="$LOCAL_IDENTITY"
+    sign_target_local
+  else
+    echo "note: local codesigning identity '$LOCAL_IDENTITY' not found; using ad-hoc codesign ('-')." >&2
+    echo "  Run scripts/setup-codesign-cert.sh once for a stable identity across rebuilds (TCC)." >&2
+    sign_target --sign -
+  fi
   exit 0
 fi
 : "${APPLE_CERTIFICATE_P12:?missing certificate}"

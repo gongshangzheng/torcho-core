@@ -7,6 +7,10 @@ use std::process::Command;
 pub const EXECUTABLE: &str = "Contents/MacOS/herdr-core";
 const REQUIREMENT: &str =
     "=identifier \"dev.herdr.core\" and anchor apple generic and certificate leaf[subject.OU] = \"2W9652Q7QR\"";
+const BUNDLE_ID: &str = "dev.herdr.core";
+const TEST_REQUIREMENT: &str = "=identifier \"dev.herdr.core.test\"";
+const OFFICIAL_TEAM: &str = "2W9652Q7QR";
+const DEFAULT_LOCAL_IDENTITY: &str = "Torcho Local Dev";
 const LSREGISTER: &str =
     "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
 
@@ -24,6 +28,63 @@ fn checked(program: &str, args: &[&std::ffi::OsStr]) -> io::Result<()> {
     }
 }
 
+fn local_identity() -> String {
+    local_identity_from(std::env::var("TORCHO_CODESIGN_IDENTITY").ok())
+}
+
+fn local_identity_from(value: Option<String>) -> String {
+    value.filter(|name| valid_local_identity(name)).unwrap_or_else(|| DEFAULT_LOCAL_IDENTITY.to_string())
+}
+
+fn valid_local_identity(name: &str) -> bool {
+    !name.is_empty() && !name.contains(['\n', '\r', '"'])
+}
+
+fn local_requirement(identity: &str) -> String {
+    let escaped = identity.replace('\\', "\\\\").replace('"', "\\\"");
+    format!("=identifier \"{BUNDLE_ID}\" and certificate leaf[subject.CN] = \"{escaped}\"")
+}
+
+struct SigningInfo<'a> {
+    identifier: Option<&'a str>,
+    authorities: Vec<&'a str>,
+    adhoc: bool,
+}
+
+fn signing_info<'a>(text: &'a str) -> SigningInfo<'a> {
+    let mut info = SigningInfo { identifier: None, authorities: Vec::new(), adhoc: false };
+    for line in text.lines() {
+        if let Some(value) = line.strip_prefix("Identifier=") {
+            info.identifier = Some(value.trim());
+        } else if let Some(value) = line.strip_prefix("Authority=") {
+            info.authorities.push(value.trim());
+        } else if line == "Signature=adhoc" {
+            info.adhoc = true;
+        }
+    }
+    info
+}
+
+fn signature_allowed(local: bool, info: &SigningInfo<'_>, local_identity: &str) -> bool {
+    if info.identifier != Some(BUNDLE_ID) {
+        return false;
+    }
+    let official = info
+        .authorities
+        .iter()
+        .any(|authority| authority.starts_with("Developer ID Application:") && authority.contains(OFFICIAL_TEAM));
+    if official {
+        return true;
+    }
+    if !local {
+        return false;
+    }
+    if info.adhoc {
+        return true;
+    }
+    info.authorities.contains(&local_identity)
+}
+
 pub fn verify(path: &Path, local: bool) -> io::Result<()> {
     let verify = |requirement: &str| {
         checked(
@@ -34,11 +95,30 @@ pub fn verify(path: &Path, local: bool) -> io::Result<()> {
     if verify(REQUIREMENT).is_ok() {
         return Ok(());
     }
-    // Explicit local builds can be ad-hoc, but another team's signature is never ours.
+    // Test bundles can only be installed by a locally running test build.
+    if local
+        && let Ok(exe) = std::env::current_exe()
+        && checked(
+            "/usr/bin/codesign",
+            &["--verify".as_ref(), "-R".as_ref(), TEST_REQUIREMENT.as_ref(), bundle(&exe).unwrap_or(&exe).as_os_str()],
+        )
+        .is_ok()
+    {
+        return verify(TEST_REQUIREMENT);
+    }
+    // Explicit local builds can be ad-hoc or signed with the stable local
+    // identity, but another team's signature is never ours. The remote path
+    // (`local = false`) never reaches this branch.
     if local {
-        let out = Command::new("/usr/bin/codesign").arg("-dv").arg(path).output()?;
-        if String::from_utf8_lossy(&out.stderr).lines().any(|line| line == "Signature=adhoc") {
-            return verify("=identifier \"dev.herdr.core\"");
+        let identity = local_identity();
+        if verify(&local_requirement(&identity)).is_ok() {
+            return Ok(());
+        }
+        let out = Command::new("/usr/bin/codesign").arg("-dvv").arg(path).output()?;
+        let text = String::from_utf8_lossy(&out.stderr);
+        let info = signing_info(&text);
+        if signature_allowed(true, &info, &identity) {
+            return verify(&format!("=identifier \"{BUNDLE_ID}\""));
         }
     }
     Err(io::Error::other("expected Herdr's Developer ID signature (dev.herdr.core, team 2W9652Q7QR)"))
@@ -416,6 +496,46 @@ mod tests {
     fn live_paths_include_this_process() {
         let paths = live_executables().unwrap();
         assert!(paths.contains(&std::env::current_exe().unwrap().canonicalize().unwrap()));
+    }
+
+    #[test]
+    fn local_path_allows_the_stable_local_identity_and_official_or_adhoc_signatures() {
+        let info = signing_info("Identifier=dev.herdr.core\nAuthority=Torcho Local Dev\n");
+        assert!(signature_allowed(true, &info, "Torcho Local Dev"));
+        let adhoc = signing_info("Identifier=dev.herdr.core\nSignature=adhoc\n");
+        assert!(signature_allowed(true, &adhoc, "Torcho Local Dev"));
+        let official = signing_info(
+            "Identifier=dev.herdr.core\nAuthority=Developer ID Application: Herdr (2W9652Q7QR)\nAuthority=Apple Root CA\n",
+        );
+        assert!(signature_allowed(true, &official, "Torcho Local Dev"));
+        assert!(signature_allowed(false, &official, "Torcho Local Dev"));
+    }
+
+    #[test]
+    fn remote_path_rejects_the_local_identity_and_adhoc_signatures() {
+        let local = signing_info("Identifier=dev.herdr.core\nAuthority=Torcho Local Dev\n");
+        assert!(!signature_allowed(false, &local, "Torcho Local Dev"));
+        let adhoc = signing_info("Identifier=dev.herdr.core\nSignature=adhoc\n");
+        assert!(!signature_allowed(false, &adhoc, "Torcho Local Dev"));
+    }
+
+    #[test]
+    fn mismatched_bundle_id_or_certificate_identity_is_rejected() {
+        let wrong_id = signing_info("Identifier=com.example.other\nAuthority=Torcho Local Dev\n");
+        assert!(!signature_allowed(true, &wrong_id, "Torcho Local Dev"));
+        let wrong_cert = signing_info("Identifier=dev.herdr.core\nAuthority=Other Local Dev\n");
+        assert!(!signature_allowed(true, &wrong_cert, "Torcho Local Dev"));
+        let wrong_team =
+            signing_info("Identifier=dev.herdr.core\nAuthority=Developer ID Application: X (OTHERTEAM1)\n");
+        assert!(!signature_allowed(true, &wrong_team, "Torcho Local Dev"));
+        assert_eq!(local_identity_from(None), "Torcho Local Dev");
+        assert_eq!(local_identity_from(Some("Custom Dev".to_string())), "Custom Dev");
+        assert_eq!(local_identity_from(Some(String::new())), "Torcho Local Dev");
+        assert_eq!(local_identity_from(Some("bad\"name".to_string())), "Torcho Local Dev");
+        assert_eq!(
+            local_requirement("Torcho Local Dev"),
+            "=identifier \"dev.herdr.core\" and certificate leaf[subject.CN] = \"Torcho Local Dev\""
+        );
     }
 
     #[test]

@@ -58,7 +58,12 @@ fn script(s: &Scratch, name: &str, args: impl IntoIterator<Item = impl AsRef<OsS
         .env("PATH", format!("{}:{}", s.root.join("tools").display(), std::env::var("PATH").unwrap()))
         .env("CALLS", s.root.join("calls"))
         .env_remove("APPLE_CERTIFICATE_P12")
-        .env_remove("APPLE_CERTIFICATE_PASSWORD");
+        .env_remove("APPLE_CERTIFICATE_PASSWORD")
+        .env_remove("TORCHO_CODESIGN_IDENTITY")
+        .env_remove("TORCHO_LOCAL_SIGN_IDENTITY")
+        .env_remove("HERDR_MAC_SIGN_IDENTITY")
+        .current_dir(&s.root)
+        .env("TMPDIR", &s.root);
     cmd
 }
 
@@ -66,6 +71,7 @@ fn script(s: &Scratch, name: &str, args: impl IntoIterator<Item = impl AsRef<OsS
 fn mac_sign_uses_runtime_and_entitlements_even_for_ad_hoc_builds() {
     let s = Scratch::new();
     stub(&s, "codesign", "exit 0");
+    stub(&s, "security", "exit 0");
     std::fs::create_dir_all(s.root.join("herdr-core/Contents/MacOS")).unwrap();
     let out = script(&s, "mac-sign", [s.root.join("herdr-core")]).output().unwrap();
     assert!(out.status.success(), "{out:?}");
@@ -74,9 +80,87 @@ fn mac_sign_uses_runtime_and_entitlements_even_for_ad_hoc_builds() {
     assert!(calls.contains("--entitlements ") && calls.contains("macos-entitlements.plist"), "{calls}");
     assert!(calls.contains("--identifier dev.herdr.core"), "{calls}");
     assert!(calls.contains("--verify --strict"), "{calls}");
-    let lines: Vec<_> = calls.lines().collect();
+    let lines: Vec<_> = calls.lines().filter(|line| line.starts_with("codesign --force")).collect();
     assert!(lines[0].ends_with("/Contents/MacOS/herdr-core"), "nested executable first: {calls}");
     assert!(lines[1].ends_with("/herdr-core"), "then bundle: {calls}");
+}
+
+#[test]
+fn mac_sign_prefers_the_local_identity_when_no_p12_is_present() {
+    let s = Scratch::new();
+    stub(&s, "codesign", "exit 0");
+    stub(&s, "security", "case $1 in find-identity) echo '1) ABCDEF \"Torcho Local Dev\"' ;; esac");
+    std::fs::create_dir_all(s.root.join("herdr-core/Contents/MacOS")).unwrap();
+    let out = script(&s, "mac-sign", [s.root.join("herdr-core")])
+        .env("TORCHO_CODESIGN_IDENTITY", "Torcho Local Dev")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let calls = std::fs::read_to_string(s.root.join("calls")).unwrap();
+    let signs: Vec<_> = calls.lines().filter(|line| line.starts_with("codesign --force")).collect();
+    assert_eq!(signs.len(), 2, "{calls}");
+    for sign in signs {
+        assert!(sign.contains("--sign Torcho Local Dev"), "{sign}");
+        assert!(sign.contains("--timestamp=none"), "{sign}");
+        assert!(!sign.contains("--sign -"), "{sign}");
+    }
+}
+
+#[test]
+fn setup_codesign_cert_reuses_an_existing_identity_without_importing() {
+    let s = Scratch::new();
+    stub(
+        &s,
+        "security",
+        "case $1 in default-keychain) echo '\"/tmp/login.keychain-db\"' ;; find-identity) echo '1) ABCDEF \"Torcho Local Dev\"' ;; esac",
+    );
+    let out = script(&s, "setup-codesign-cert.sh", Vec::<String>::new()).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("already exists"), "{out:?}");
+    let calls = std::fs::read_to_string(s.root.join("calls")).unwrap_or_default();
+    assert!(!calls.contains("security import"), "{calls}");
+    assert!(!calls.contains("add-trusted-cert"), "{calls}");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_sign_falls_back_to_adhoc_for_a_missing_local_identity_with_real_codesign() {
+    let s = Scratch::new();
+    let bin = s.root.join("herdr-core");
+    std::fs::copy(env!("CARGO_BIN_EXE_herdr-core"), &bin).unwrap();
+    let out = Command::new("bash")
+        .arg(format!("{ROOT}/scripts/mac-sign"))
+        .arg(&bin)
+        .env_remove("APPLE_CERTIFICATE_P12")
+        .env_remove("APPLE_CERTIFICATE_PASSWORD")
+        .env("TORCHO_CODESIGN_IDENTITY", "Torcho Local Dev Item63 Missing")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let info = Command::new("/usr/bin/codesign").args(["-dv", "--verbose=4"]).arg(&bin).output().unwrap();
+    let text = String::from_utf8_lossy(&info.stderr);
+    assert!(text.contains("Signature=adhoc"), "{text}");
+    assert!(text.contains("Identifier=dev.herdr.core"), "{text}");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn local_torcho_signing_verifies_in_an_isolated_home() {
+    let s = Scratch::new();
+    let bin = s.root.join(".local/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let torcho = bin.join("torcho.new");
+    std::fs::copy(common::binary::torcho_test_bin(), &torcho).unwrap();
+    let out = script(&s, "mac-sign", [&torcho, &PathBuf::from("dev.herdr.torcho")])
+        .current_dir(&s.root)
+        .env("HOME", &s.root)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let out = Command::new("/usr/bin/codesign").args(["--verify", "--strict"]).arg(&torcho).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let out = Command::new("/usr/bin/codesign").arg("-dvv").arg(&torcho).output().unwrap();
+    assert!(String::from_utf8_lossy(&out.stderr).lines().any(|line| line == "Identifier=dev.herdr.torcho"));
 }
 
 #[test]
@@ -84,7 +168,7 @@ fn release_archive_binaries_verify_independently() {
     let s = Scratch::new();
     let bin = s.root.join("herdr-core");
     let app = s.root.join("Herdr Core.app");
-    std::fs::copy(env!("CARGO_BIN_EXE_herdr-core"), &bin).unwrap();
+    std::fs::copy(common::test_bin(), &bin).unwrap();
     if !cfg!(target_os = "macos") {
         // Model resource sealing: an executable copied out of a signed bundle
         // fails verification until signed again as a standalone target.
@@ -95,10 +179,11 @@ fn release_archive_binaries_verify_independently() {
         );
     }
     let archive = s.root.join("release.tar.gz");
+    let id = PathBuf::from("dev.herdr.core.test");
     for (name, args) in [
-        ("mac-bundle", vec![bin.clone(), app.clone()]),
-        ("mac-sign", vec![app.clone()]),
-        ("mac-sign", vec![bin]),
+        ("mac-bundle", vec![bin.clone(), app.clone(), id.clone()]),
+        ("mac-sign", vec![app.clone(), id.clone()]),
+        ("mac-sign", vec![bin, id]),
         ("package", vec![app, archive.clone()]),
     ] {
         let out = script(&s, name, args).output().unwrap();
@@ -145,6 +230,7 @@ fn production_signing_covers_both_release_targets() {
         let out = script(&s, "mac-sign", [s.root.join("herdr-core")])
             .env("APPLE_CERTIFICATE_P12", "dGVzdA==")
             .env("APPLE_CERTIFICATE_PASSWORD", "test-password")
+            .env("TORCHO_CODESIGN_IDENTITY", "Torcho Local Dev")
             .output()
             .unwrap();
         assert!(out.status.success(), "{out:?}");
@@ -157,6 +243,7 @@ fn production_signing_covers_both_release_targets() {
             {
                 assert!(sign.contains(option), "{sign}");
             }
+            assert!(!sign.contains("Torcho Local Dev"), "P12 path must win over local identity: {sign}");
         }
         assert!(calls.contains("codesign --verify --strict"), "{calls}");
         assert!(calls.contains("security delete-keychain"), "{calls}");

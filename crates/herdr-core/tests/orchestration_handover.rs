@@ -96,7 +96,7 @@ fn runtime_parent_exit_converges_orphan_and_workspace_delegate_continues_with_in
     let leases = conn.call(5, "lease.list", json!({"workspace_id": ws_id}));
     assert!(leases["result"]["leases"].as_array().unwrap().is_empty(), "write lease must be released: {leases}");
 
-    let handover_out = s.program(torcho_bin(&s)).args(["ls", "--handover", "--json"]).output().unwrap();
+    let handover_out = s.program(torcho_bin()).args(["ls", "--handover", "--json"]).output().unwrap();
     assert!(handover_out.status.success(), "{}", String::from_utf8_lossy(&handover_out.stderr));
     let handover_ls: Value = serde_json::from_slice(&handover_out.stdout).unwrap();
     assert!(
@@ -274,7 +274,7 @@ fn pruned_parent_classifies_orphaned_on_recover_and_pre_exit_verified_stays_in_h
     let leases = s.connect().call(3, "lease.list", json!({}));
     assert!(leases["result"]["leases"].as_array().unwrap().is_empty(), "orphaned lease1 must be released: {leases}");
 
-    let handover_out = s.program(torcho_bin(&s)).args(["ls", "--handover", "--json"]).output().unwrap();
+    let handover_out = s.program(torcho_bin()).args(["ls", "--handover", "--json"]).output().unwrap();
     assert!(handover_out.status.success(), "{}", String::from_utf8_lossy(&handover_out.stderr));
     let handover_ls: Value = serde_json::from_slice(&handover_out.stdout).unwrap();
     let pending = handover_ls["pending_handover"].as_array().unwrap();

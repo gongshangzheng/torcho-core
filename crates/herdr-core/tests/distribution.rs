@@ -38,10 +38,14 @@ impl Releases {
         let root = s.root.join("releases");
         std::fs::create_dir_all(&root).unwrap();
         let ready = root.join("server-port");
-        let server = Command::new("python3")
-            .arg(format!("{ROOT}/tests/releases_server.py"))
+        let script = s.root.join("releases_server.py");
+        std::fs::write(&script, include_bytes!("releases_server.py")).unwrap();
+        let server = s
+            .program("python3")
+            .arg(script)
             .arg(&ready)
             .current_dir(&root)
+            .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::inherit())
             .spawn()
@@ -56,20 +60,24 @@ impl Releases {
         r.url = format!("http://127.0.0.1:{}", port.unwrap());
         let dir = r.root.join("core").join(version);
         std::fs::create_dir_all(&dir).unwrap();
-        let bin_dir = Path::new(BIN).parent().unwrap();
+        let binary = test_bin();
+        let bin_dir = binary.parent().unwrap();
         for t in targets {
             let tar = dir.join(format!("herdr-core-{t}.tar.gz"));
             if cfg!(target_os = "macos") && t.starts_with("macos-") {
                 let app = s.root.join("Herdr Core.app");
                 let standalone = s.root.join("herdr-core");
-                std::fs::copy(BIN, &standalone).unwrap();
+                std::fs::copy(test_bin(), &standalone).unwrap();
+                let id = PathBuf::from("dev.herdr.core.test");
                 for (script, args) in [
-                    ("mac-bundle", vec![PathBuf::from(BIN), app.clone()]),
-                    ("mac-sign", vec![app.clone()]),
-                    ("mac-sign", vec![standalone]),
+                    ("mac-bundle", vec![binary.to_path_buf(), app.clone(), id.clone()]),
+                    ("mac-sign", vec![app.clone(), id.clone()]),
+                    ("mac-sign", vec![standalone, id]),
                     ("package", vec![app, tar]),
                 ] {
                     let out = Command::new("bash")
+                        .current_dir(&s.root)
+                        .env("TMPDIR", &s.root)
                         .arg(format!("{ROOT}/../../scripts/{script}"))
                         .args(args)
                         .env_remove("APPLE_CERTIFICATE_P12")
@@ -116,6 +124,32 @@ impl Drop for Releases {
     }
 }
 
+#[test]
+fn releases_server_exits_when_its_parent_is_killed() {
+    let s = Session::new();
+    std::fs::write(s.root.join("releases_server.py"), include_bytes!("releases_server.py")).unwrap();
+    let mut parent = s
+        .program("sh")
+        .args([
+            "-c",
+            "mkfifo parent; python3 releases_server.py port <parent & echo $! >server-pid; exec sleep 100 >parent",
+        ])
+        .spawn()
+        .unwrap();
+    let mut server: Option<i32> = None;
+    wait_until("the releases server pid and port", || {
+        server = std::fs::read_to_string(s.root.join("server-pid")).ok().and_then(|p| p.trim().parse().ok());
+        server.is_some() && s.root.join("port").is_file()
+    });
+    parent.kill().unwrap();
+    parent.wait().unwrap();
+    wait_until("the releases server exits at EOF", || {
+        let out = Command::new("/bin/ps").args(["-o", "stat=", "-p", &server.unwrap().to_string()]).output().unwrap();
+        let state = String::from_utf8_lossy(&out.stdout);
+        state.trim().is_empty() || state.trim_start().starts_with('Z')
+    });
+}
+
 fn here() -> String {
     let arch = if std::env::consts::ARCH == "aarch64" { "aarch64" } else { "x86_64" };
     format!("{}-{arch}", std::env::consts::OS)
@@ -152,7 +186,7 @@ fn the_install_script_installs_and_then_updates_without_stopping_anything() {
 
     s.bin = bin.join("hc");
     if cfg!(target_os = "macos") {
-        let (_, err) = s.err(&["update", "--from", BIN]);
+        let (_, err) = s.err(&["update", "--from", test_bin().to_str().unwrap()]);
         assert_eq!(err["error"]["kind"], "refused");
         assert!(err["error"]["hint"].as_str().unwrap().contains("Herdr Core.app"));
         let source = s.root.join("Herdr Core.app");
@@ -478,7 +512,7 @@ fn a_bundle_installer_never_replaces_a_host_application() {
     let _r = Releases::new(&s, THIS, &[&here()]);
     let host = s.root.join("Host.app/Contents/MacOS/herdr-core");
     std::fs::create_dir_all(host.parent().unwrap()).unwrap();
-    std::fs::copy(BIN, &host).unwrap();
+    std::fs::copy(test_bin(), &host).unwrap();
     let source = s.root.join("Herdr Core.app/Contents/MacOS/herdr-core");
     let before = std::fs::read(&host).unwrap();
     let out = s.program(source.to_str().unwrap()).arg("--hc-install-bundle").arg(&source).arg(&host).output().unwrap();
@@ -514,7 +548,7 @@ fn a_bare_development_core_never_downloads_or_migrates_on_startup() {
     let mut s = Session::new();
     let bin = s.root.join(".local/bin");
     std::fs::create_dir_all(&bin).unwrap();
-    std::fs::copy(BIN, bin.join("herdr-core")).unwrap();
+    std::fs::copy(test_bin(), bin.join("herdr-core")).unwrap();
     s.bin = bin.join("herdr-core");
     s.env.push(("HERDR_RELEASES_URL".into(), format!("file://{}/missing", s.root.display())));
     let pid = s.json(&["server", "status"])["pid"].clone();
@@ -532,7 +566,7 @@ fn an_explicit_bundle_upgrade_restarts_before_its_first_new_holder() {
     let r = Releases::new(&s, THIS, &[&here()]);
     let bin = s.root.join(".local/bin");
     std::fs::create_dir_all(&bin).unwrap();
-    std::fs::copy(BIN, bin.join("herdr-core")).unwrap();
+    std::fs::copy(test_bin(), bin.join("herdr-core")).unwrap();
     s.bin = bin.join("herdr-core");
     s.env.push(("HERDR_RELEASES_URL".into(), r.url.clone()));
     let pid = s.json(&["server", "status"])["pid"].clone();
@@ -623,7 +657,7 @@ fn hc_update_downloads_checks_and_swaps() {
     let r = Releases::new(&s, NEWER, &[&here()]);
     let dir = s.root.join(".local/bin");
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::copy(BIN, dir.join("herdr-core")).unwrap();
+    std::fs::copy(test_bin(), dir.join("herdr-core")).unwrap();
     s.bin = dir.join("herdr-core");
     s.env.push(("PATH".into(), "/usr/bin:/bin".into()));
     s.env.push(("HERDR_RELEASES_URL".into(), r.url.clone()));
@@ -646,7 +680,7 @@ fn hc_update_to_a_version_takes_at_least_that_one() {
     let r = Releases::new(&s, NEWER, &[&here()]);
     let dir = s.root.join(".local/bin");
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::copy(BIN, dir.join("herdr-core")).unwrap();
+    std::fs::copy(test_bin(), dir.join("herdr-core")).unwrap();
     s.bin = dir.join("herdr-core");
     s.env.push(("PATH".into(), "/usr/bin:/bin".into()));
     s.env.push(("HERDR_RELEASES_URL".into(), r.url.clone()));
@@ -673,7 +707,7 @@ fn hc_update_never_takes_a_release_of_another_generation() {
     std::fs::write(&latest, breaking).unwrap();
     let dir = s.root.join(".local/bin");
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::copy(BIN, dir.join("herdr-core")).unwrap(); // never the build under test
+    std::fs::copy(test_bin(), dir.join("herdr-core")).unwrap(); // never the build under test
     s.bin = dir.join("herdr-core");
     s.env.push(("PATH".into(), "/usr/bin:/bin".into()));
     s.env.push(("HERDR_RELEASES_URL".into(), r.url.clone()));
@@ -700,7 +734,7 @@ fn a_machine_of_another_cpu_gets_the_released_build_for_it() {
     let r = Releases::new(&s, THIS, &[&target]);
     s.env.push(fake_ssh(&s, &[("odd", &odd)]));
     s.env.push(("HERDR_RELEASES_URL".into(), r.url.clone()));
-    let t = run(&s, &["sh", "-c", &format!("{BIN} machine add odd; echo added-$?; sleep 100")]);
+    let t = run(&s, &["sh", "-c", &format!("{} machine add odd; echo added-$?; sleep 100", test_bin().display())]);
     wait_until("the offer", || text(&s, &t).contains("[Y/n]"));
     s.json(&["send", &t, "y"]);
     wait_until("added", || text(&s, &t).contains("added-0"));

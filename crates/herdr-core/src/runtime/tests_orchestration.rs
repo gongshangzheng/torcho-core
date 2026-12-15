@@ -283,6 +283,7 @@ fn startup_reconciles_before_admission() {
         Ok(Sample {
             host: None,
             load1: 0.1,
+            load5: 0.1,
             cpus: 4,
             available_bytes: 8 << 30,
             live_run_terminals: Some(terminals),

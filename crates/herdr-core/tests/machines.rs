@@ -382,7 +382,14 @@ fn interactive_add_uses_the_same_ssh_target_for_login_and_install() {
     let wrapper =
         executable(&s, &format!("#!/bin/sh\n[ \"$1\" = ssh://can@bare:2222 ] || exit 255\nexec {ssh} \"$@\"\n"));
     s.env.push(("HC_SSH".into(), wrapper));
-    let t = run(&s, &["sh", "-c", &format!("{BIN} machine add can@bare:2222 --install; echo added-$?; sleep 100")]);
+    let t = run(
+        &s,
+        &[
+            "sh",
+            "-c",
+            &format!("{} machine add can@bare:2222 --install; echo added-$?; sleep 100", test_bin().display()),
+        ],
+    );
     wait_until("interactive add finished", || text(&s, &t).contains("added-"));
     let screen = text(&s, &t);
     assert!(screen.contains("added-0"), "{screen}");
@@ -403,7 +410,8 @@ fn a_box_that_asks_for_a_code_is_added_from_a_terminal() {
     let (_, piped) = s.err(&["--json", "machine", "add", "otp-rohan"]);
     assert_eq!(piped["error"]["kind"], "needs_login", "{piped}");
 
-    let t = run(&s, &["sh", "-c", &format!("{BIN} machine add otp-rohan; echo added-$?; sleep 100")]);
+    let t =
+        run(&s, &["sh", "-c", &format!("{} machine add otp-rohan; echo added-$?; sleep 100", test_bin().display())]);
     wait_until("the code prompt", || text(&s, &t).contains("Verification code:"));
     s.json(&["send", &t, "123456"]);
     wait_until("added", || text(&s, &t).contains("added-0"));
@@ -418,7 +426,7 @@ fn a_box_that_asks_for_a_code_is_added_from_a_terminal() {
     let before = std::fs::read_to_string(&attempts).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(600));
     assert_eq!(std::fs::read_to_string(&attempts).unwrap(), before, "authentication must not retry rapidly");
-    let t = run(&s, &["sh", "-c", &format!("{BIN} machine login otp-rohan; sleep 100")]);
+    let t = run(&s, &["sh", "-c", &format!("{} machine login otp-rohan; sleep 100", test_bin().display())]);
     wait_until("the code prompt", || text(&s, &t).contains("Verification code:"));
     s.json(&["send", &t, "123456"]);
     wait_until("the line back at once", || text(&s, &t).contains("logged in to otp-rohan: connected"));
@@ -434,7 +442,7 @@ fn a_box_without_hc_gets_this_one_when_you_say_yes() {
     assert_eq!(piped["error"]["kind"], "hc_missing");
     assert!(piped["error"]["hint"].as_str().unwrap().contains("in a terminal"), "{piped}");
 
-    let t = run(&s, &["sh", "-c", &format!("{BIN} machine add bare; echo added-$?; sleep 100")]);
+    let t = run(&s, &["sh", "-c", &format!("{} machine add bare; echo added-$?; sleep 100", test_bin().display())]);
     wait_until("the offer", || text(&s, &t).contains("[Y/n]"));
     s.json(&["send", &t, "y"]);
     wait_until("added", || text(&s, &t).contains("added-0"));
