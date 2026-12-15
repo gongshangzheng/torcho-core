@@ -316,6 +316,33 @@ window 字段语义在分档归零档保持原样，中间档位下 load_limited
 /Volumes/LEGION_PSSD/tmp/item64-admission-proposal-report-20261215.md
 供设计阶段引用。
 
+* 主人裁定固化（Item 64 阶段二）
+
+主人 e1976 对四项待裁定决策的裁定结果如下。阶段二据此编写
+~design.org~、规格增量与 ~tasks.org~，阶段三按任务图实施。
+
+决策一（内存口径）采用方案甲。macOS 可用内存采用 ~memory_pressure~ 的
+System-wide memory free percentage 折算 ~hw.memsize~ 总内存，
+~SAFETY_FLOOR_BYTES~ 维持 2 GiB，~WORKER_RESERVE_BYTES~ 维持 1 GiB。百分比
+字段缺失或解析异常时按采样失败拒绝准入增长，拒绝语义见 ~design.org~ 的
+探针章节。
+
+决策二（负载曲线）采用方案二叠加方案三。有效单核负载为
+~(load1 + load5) / 2.0 / cpus~。比值小于 1.0 时按内存允许的全窗口放行；
+比值进入 [1.0, 1.75) 时窗口折半；比值进入 [1.75, 2.5) 时窗口收敛为至多
+1 个槽位；比值达到 2.5 时窗口清零，~load_limited~ 为真，拒绝文案包含
+ceiling 关键词，~tests/common/orchestration.rs~ 的 delegate_call 重试逻辑
+保持兼容。
+
+决策三（配置覆盖）采用常量形态。准入阈值维持常量，遵循归档规格
+~admission-scheduling~ 的常量约束，本变更新增
+~TORCHO_*~ 环境变量覆盖面为零。
+
+决策四（远端探针兼容）采用选项甲。共享 ~PROBE~ 输出新增 ~load5~ 事实键，
+Linux 读取 ~/proc/loadavg~ 第二列，macOS 读取 ~vm.loadavg~ 第二个数值。
+新守护进程读到缺少 ~load5~ 键的旧探针输出时按 ~load1~ 兜底计算均值；
+旧版本守护进程读到新增 ~load5~ 行时按现行未知键忽略行为跳过该行。
+
 * 不在本次范围的内容
 
 Windows 平台探针维持现行拒绝语义。跨平台的平台抽象重构移出本变更范围。
