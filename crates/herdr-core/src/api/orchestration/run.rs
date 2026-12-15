@@ -430,6 +430,7 @@ pub(in crate::api) async fn run_recover(core: Ctx<'_>, p: RunRecoverParams) -> R
     };
     if p.apply {
         save(core).await?;
+        core.changed.notify_waiters();
     }
     Ok(RecoverResult {
         changed: result.changed,

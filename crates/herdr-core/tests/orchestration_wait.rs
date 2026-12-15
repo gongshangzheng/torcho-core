@@ -112,3 +112,11 @@ fn wait_times_out_while_the_run_is_executing() {
     let finished = conn.call(2, "run.wait", json!({"run_id": delegated["run"]["run_id"], "timeout": 5}));
     assert_eq!(finished["result"]["run"]["state"], "verified", "{finished}");
 }
+
+#[test]
+fn wait_on_a_missing_run_returns_not_found() {
+    let s = session_stopped();
+    start(&s);
+    let reply = s.connect().call(1, "run.wait", json!({"run_id": "missing-run", "timeout": 5}));
+    assert_eq!(reply["error"]["data"]["kind"], "not_found", "{reply}");
+}
