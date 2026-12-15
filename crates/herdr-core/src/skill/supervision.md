@@ -1,6 +1,6 @@
 ---
 name: torcho
-description: "Use torcho for supervised multi-agent runs: delegate one OpenSpec tasks.org leaf into an isolated worktree under a single-writer write lease, check readiness and conflicts, run declared acceptance commands, record NeedsHuman decisions, hand over orphans after a parent terminal exits, and recover, reap, or close runs. Use it whenever the user asks for 多代理监督派发, 写租约, 孤儿接手, or 验收卡住, or mentions delegate, workspace, lease, verify, decide, ls --handover, delegate --workspace, reap, close, recover, doctor, board, torcho --skill, or torcho skill install/check, even when they never name torcho explicitly."
+description: "Use torcho for supervised multi-agent runs: delegate one OpenSpec tasks.org leaf into an isolated worktree under a single-writer write lease, check readiness and conflicts, run declared acceptance commands, record NeedsHuman decisions, hand over orphans after a parent terminal exits, and recover, reap, or close runs. Use it whenever the user asks for 多代理监督派发, 写租约, 孤儿接手, or 验收卡住, or mentions delegate, workspace, lease, verify, decide, ls --handover, delegate --workspace, reap, close, recover, doctor, board, torcho --skill, or torcho skill install/check, even when they never name torcho explicitly. Running torcho's own `torcho skill install` or `torcho skill check` triggers this skill; writing eval cases for a skill, drafting or editing skill text, or optimizing a trigger description is skill-creator work and does not trigger this skill."
 ---
 
 # torcho: delegated runs that stay accountable
@@ -299,3 +299,9 @@ last, creates no symlink, and deletes no unmanaged file. `torcho skill check`
 is strictly read-only: a full match exits 0, and any missing, differing, or
 unreadable file exits non-zero naming each relative path and observed state.
 Neither verb connects to core.
+
+When reporting a `torcho skill check` result, list all three managed files by
+relative path with each file's observed state: `SKILL.md`,
+`references/agent-skill-boundaries.org`, and `.verbatim-manifest.json`, each
+with its state such as `matching`. Give the three paths and states item by
+item in place of a single summary statement covering the check result.
