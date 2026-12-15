@@ -11,13 +11,13 @@ use std::os::unix::net::UnixListener;
 fn an_up_to_date_binary_restarts_only_an_older_running_core() {
     let mut s = Session::new();
     let version = env!("CARGO_PKG_VERSION");
-    std::fs::create_dir_all(s.root.join("core")).unwrap();
+    std::fs::create_dir_all(s.root.join("latest/download")).unwrap();
     std::fs::write(
-        s.root.join("core/latest.json"),
+        s.root.join("latest/download/latest.json"),
         json!({"version": version, "generation": herdr_core::api::GENERATION, "targets": {}}).to_string(),
     )
     .unwrap();
-    s.env.push(("HERDR_RELEASES_URL".into(), format!("file://{}", s.root.display())));
+    s.env.push(("TORCHO_RELEASES_URL".into(), format!("file://{}", s.root.display())));
     let args = ["update", "--version", version];
     assert_eq!(s.json(&args)["updated"], false);
     assert!(!s.connect_ok(), "checking an absent core must not start one");
