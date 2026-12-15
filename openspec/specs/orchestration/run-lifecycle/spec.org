@@ -51,23 +51,29 @@ decision needs them.
 - *THEN* the record carries no exit code, signal, pid, or screen content
 
 ** Requirement: The record carries the master's field list
-运行记录 SHALL 携带主字段列表（~run_id~ 至 ~updated_ms~，含 ~acceptance~）与向后兼容可选字段 ~parent_terminal~、~parent_exited_ms~、~handover~，并增加结构化工作角色字段 ~work_role~ 与既有权限档位字段 ~role~ 并列。~work_role~ SHALL 带缺省反序列化，旧记录缺失该字段时读取无损回落为既有 ~role~ 权限词；API 与 ~torcho ls~、~torcho get~ SHALL 暴露工作角色与权限档位。记录 SHALL 不重复终端实时事实，~park_reason~ SHALL 恰在停放期间存在。
+=Run= SHALL 保留原有字段（包括 =acceptance=、=parent_terminal=、
+=parent_exited_ms= 和 =handover=）与 =park_reason= 只在停放时出现的约束。
+=TaskRef= SHALL 保留必填字符串 =change=、=leaf=，并以缺省为 OpenSpec 的来源字段
+区分直传。所有新准入记录 SHALL 持久化仓库身份和声明快照；直传记录 SHALL 显式
+标记来源，并保存 id 和传入的可选标题。结构化工作角色字段 =work_role= SHALL 带缺省
+反序列化，旧记录缺失该字段时读取回落为既有 =role= 权限词。新增存储字段 SHALL 可缺省，序列化旧记录时
+省略缺省新增字段；图来源旧记录缺少必填任务字段仍按记录错误处理。
 
 *** Scenario: A park reason exists exactly while parked
-- *WHEN* a run is parked and read back
-- *THEN* the record names the park kind, the observed detail, and the condition that releases it
+- *WHEN* 调用方读取停放的运行记录
+- *THEN* 记录具有停放类型、具体原因与解除条件
 
 *** Scenario: An unparked record carries no park reason
-- *WHEN* a run is in a chain state and read back
-- *THEN* its record carries no park kind, detail, or release condition
+- *WHEN* 调用方读取未停放的运行记录
+- *THEN* 记录省略停放原因
 
 *** Scenario: Acceptance is written at admission and immutable
-- *WHEN* a run is delegated with acceptance commands and any later request carries different commands
-- *THEN* the record still carries the commands stated at admission, and the later request is refused with the field named
+- *WHEN* 调用方派发带验收命令的运行，之后尝试改写验收命令
+- *THEN* 运行保留准入时的命令，后续请求被拒绝并指出字段
 
 *** Scenario: Parent relation and handover fields persist with backward compatibility
-- *WHEN* a ~runs.json~ file written before this change is loaded beside newly delegated runs carrying ~parent_terminal~, ~parent_exited_ms~, and ~handover~
-- *THEN* legacy records deserialize cleanly with those optional fields absent and new runs persist them across daemon restarts without duplicating live terminal fields
+- *WHEN* 启动时的 =runs.json= 含无新增字段的有效旧记录及新图、直传记录
+- *THEN* =unreadable_tables= 不报告该表，快照重读保留旧字段、接手记录及两种新声明，重新序列化旧记录时不写入缺省的新增字段
 
 *** Scenario: Legacy run files fall back to the permission word as work role
 - *WHEN* a run record written before this change lacks ~work_role~ and carries ~role: "reviewer"~
@@ -631,3 +637,30 @@ occurs.
 *** Scenario: Failed Admitted flush prevents worktree creation and terminal start
 - *WHEN* flushing the newly inserted ~Admitted~ record fails
 - *THEN* ~run.delegate~ returns ~unavailable~ without creating a worktree directory or spawning a terminal
+
+** Requirement: Direct runs retain the existing acceptance semantics
+直传验收 SHALL 留空或按顺序记录所给命令，准入后保持不可变。空集合 SHALL 在
+运行结算后的验收步骤进入 =NeedsHuman=，标明缺少验收命令且不记录通过证据。
+
+*** Scenario: An empty direct acceptance list parks after settlement
+- *WHEN* 直传以空验收集合启动，程序正常结束并进入结算
+- *THEN* 验收流程停放该运行并命名空集合，记录不进入 =Verified=
+
+*** Scenario: Declared acceptance runs in the delegated worktree
+- *WHEN* 直传运行正常结束，且所给的非空验收命令在干净工作区全部通过
+- *THEN* 服务端记录该工作区的验收证据并沿现有链推进至 =Verified=
+
+** Requirement: A direct handover records each accepted declaration change
+=delegate --direct --workspace= SHALL 在既有工作区和租约校验后按新声明准入；
+旧记录的任务键、原写域和资源 SHALL 保留。工作区有待接手运行时，直传 SHALL
+匹配同一任务键的终止记录。在接手同一终止任务且声明改变时，后继
+运行 SHALL 记录前任运行键、工作区、变更时刻及原声明；新声明随同后继的准入记录
+落盘。后继 SHALL 继续按现行规则提高租约代次并标记前任已被接手。
+
+*** Scenario: A successor changes its claim with durable audit
+- *WHEN* 同一 id 的直传接手已终止前任所保留的工作区，修改写域和资源，且新声明通过准入与租约校验
+- *THEN* 新旧记录分别保留各自声明，后继记录可追溯前任并保留原声明，工作区与分支沿用，租约代次递增，重启后仍可查证变更
+
+*** Scenario: Refused handover leaves its predecessor and audit unchanged
+- *WHEN* 直传接手的声明不合法、与其他运行冲突，或目标工作区有活跃或阻塞写租约
+- *THEN* 请求拒绝，前任声明及接手标记不变，且没有后继的声明变更审计

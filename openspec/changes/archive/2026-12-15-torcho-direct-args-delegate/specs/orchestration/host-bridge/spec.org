@@ -6,8 +6,9 @@
 =run.delegate= SHALL 为唯一的派发方法，接受 OpenSpec 和直传两种输入。服务端
 SHALL 强制工作区根目录设置，在 =Core.state= 锁外采样并按来源取得候选（仅图来源
 调用 OpenSpec），原子准入并落盘 =Admitted=，随后创建或复用工作区、生成能力令牌
-及单调 =HC_ORCH_LEASE_GENERATION=、启动不含协调者凭证的终端、经 =Store::apply=
-获取租约，并按观察到的事实推进到 =Executing=。面板缺省为 =none=，worker 生存
+及单调 =TORCHO_LEASE_GENERATION=、启动不含协调者凭证的终端、经 =Store::apply=
+获取租约，并按观察到的事实推进到 =Executing=。派发入口 SHALL 在准入前解析两级角色配置并 fail-closed 拒绝非法配置，终端启动 SHALL 写入
+~torcho.*~ 标签、角色环境变量与状态目录角色说明文件。面板缺省为 =none=，worker 生存
 策略缺省为 =ephemeral_parent=。
 
 *** Scenario: Dispatch creates a provisioned, executing run
@@ -25,6 +26,14 @@ SHALL 强制工作区根目录设置，在 =Core.state= 锁外采样并按来源
 *** Scenario: Delegation refuses when worktree_root is unconfigured
 - *WHEN* =HC_ORCH_WORKTREE_ROOT= 和配置中的 =worktree_root= 都未设置
 - *THEN* 派发以 =worktree_root_unconfigured= 拒绝，没有准入或新工作区
+
+*** Scenario: Invalid role profile refuses before admission
+- *WHEN* the resolved role profile has invalid frontmatter, a permission above its ceiling, an invalid skill entry, or a missing declared skill
+- *THEN* ~run.delegate~ refuses with a typed error before admitting a run and creates no workspace, terminal, or lease
+
+*** Scenario: Role mount lands on the run terminal before execution
+- *WHEN* a valid delegation starts its terminal
+- *THEN* the terminal carries the ~torcho.*~ labels and work-role terminal name, its environment carries the ~TORCHO_*~ variables, the role description file exists under the session state directory, the workspace ~git status~ stays clean, and template runs receive template body then role body then task
 
 * ADDED Requirements
 
