@@ -246,8 +246,8 @@ methods! { Ctx<'_>;
         "Clear the recovery barrier after inspecting the audit log; the reason is recorded.",
         errors ["role_denied", "invalid_params", "internal"];
     "run.delegate" => orchestration::run_delegate, DelegateParams => DelegateResult,
-        "Delegate one leaf: graph readiness, admission, workspace, terminal start with the lease token in its environment, lease acquisition, then Admitted to Provisioned to Executing.",
-        errors ["role_denied", "invalid_params", "unavailable", "internal"];
+        "Delegate one OpenSpec leaf or a direct task: input validation, admission, workspace, terminal start with the lease token in its environment, lease acquisition, then Admitted to Provisioned to Executing.",
+        errors ["role_denied", "invalid_params", "unavailable", "repo_not_registered", "leaf_held", "internal"];
     "run.list" => orchestration::run_list, RunListParams => RunListResult,
         "List run records, optionally filtered by state or run id.",
         errors ["invalid_params", "internal"];

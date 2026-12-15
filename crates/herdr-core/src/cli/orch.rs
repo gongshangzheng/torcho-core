@@ -30,7 +30,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Delegate one leaf: the only way to create a run.
+    /// Delegate one OpenSpec leaf or a direct task: the only way to create a run.
     Delegate(DelegateParams),
     /// List runs.
     Ls(RunListParams),
@@ -560,6 +560,130 @@ mod tests {
         match ls.cmd {
             Cmd::Ls(p) => assert!(p.handover),
             _ => panic!("expected ls"),
+        }
+    }
+
+    #[test]
+    fn delegate_clap_parses_graph_positionals_direct_flags_and_program_tails() {
+        let graph = Cli::try_parse_from([
+            "torcho", "delegate", "/repo", "demo", "leaf-1", "--accept", "true", "--", "sh", "-c", "echo hi",
+        ])
+        .expect("graph delegate parses");
+        match graph.cmd {
+            Cmd::Delegate(p) => {
+                assert!(!p.direct);
+                assert_eq!(p.change.as_deref(), Some("demo"));
+                assert_eq!(p.leaf_id.as_deref(), Some("leaf-1"));
+                assert_eq!(p.accept, vec!["true".to_string()]);
+                assert_eq!(p.program, vec!["sh", "-c", "echo hi"]);
+                assert_eq!(p.workspace_id, None);
+                assert_eq!(p.task_id, None);
+                assert_eq!(p.files, None);
+                assert!(!p.whole_repo);
+                assert!(p.resources.is_empty());
+            }
+            _ => panic!("expected delegate"),
+        }
+        let legacy = Cli::try_parse_from(["torcho", "delegate", "/repo", "demo", "leaf-1", "sh", "-c", "echo hi"])
+            .expect("legacy graph tail without -- parses");
+        match legacy.cmd {
+            Cmd::Delegate(p) => {
+                assert_eq!(p.change.as_deref(), Some("demo"));
+                assert_eq!(p.leaf_id.as_deref(), Some("leaf-1"));
+                assert_eq!(p.program, vec!["sh", "-c", "echo hi"]);
+            }
+            _ => panic!("expected delegate"),
+        }
+        let direct = Cli::try_parse_from([
+            "torcho",
+            "delegate",
+            "/repo",
+            "--direct",
+            "--task-id",
+            "check-readme",
+            "--title",
+            "Check README",
+            "--files",
+            "README.md",
+            "--files",
+            "src/**",
+            "--resource",
+            "worktree/docs",
+            "--resource",
+            "gpu",
+            "--accept",
+            "test -f README.md",
+            "--",
+            "sh",
+            "-c",
+            "echo hi",
+        ])
+        .expect("direct delegate parses");
+        match direct.cmd {
+            Cmd::Delegate(p) => {
+                assert!(p.direct);
+                assert_eq!(p.change, None);
+                assert_eq!(p.leaf_id, None);
+                assert_eq!(p.task_id.as_deref(), Some("check-readme"));
+                assert_eq!(p.title.as_deref(), Some("Check README"));
+                assert_eq!(p.files, Some(vec!["README.md".to_string(), "src/**".to_string()]));
+                assert!(!p.whole_repo);
+                assert_eq!(p.resources, vec!["worktree/docs".to_string(), "gpu".to_string()]);
+                assert_eq!(p.accept, vec!["test -f README.md".to_string()]);
+                assert_eq!(p.program, vec!["sh", "-c", "echo hi"]);
+            }
+            _ => panic!("expected delegate"),
+        }
+        let whole = Cli::try_parse_from([
+            "torcho",
+            "delegate",
+            "/repo",
+            "--direct",
+            "--task-id",
+            "check-tree",
+            "--whole-repo",
+            "--",
+            "true",
+        ])
+        .expect("whole-repo direct delegate parses");
+        match whole.cmd {
+            Cmd::Delegate(p) => {
+                assert!(p.direct && p.whole_repo);
+                assert_eq!(p.task_id.as_deref(), Some("check-tree"));
+                assert_eq!(p.files, None);
+                assert_eq!(p.program, vec!["true"]);
+            }
+            _ => panic!("expected delegate"),
+        }
+        let conflicted = Cli::try_parse_from([
+            "torcho",
+            "delegate",
+            "/repo",
+            "--direct",
+            "--task-id",
+            "x",
+            "--files",
+            "a.rs",
+            "--whole-repo",
+            "--",
+            "true",
+        ])
+        .expect("clap accepts the two conflicting flags and the RPC validates them");
+        match conflicted.cmd {
+            Cmd::Delegate(p) => {
+                assert!(p.files.is_some() && p.whole_repo);
+            }
+            _ => panic!("expected delegate"),
+        }
+        let graph_direct_field =
+            Cli::try_parse_from(["torcho", "delegate", "/repo", "demo", "leaf-1", "--files", "a.rs", "--", "true"])
+                .expect("clap accepts direct fields in graph mode and the RPC validates them");
+        match graph_direct_field.cmd {
+            Cmd::Delegate(p) => {
+                assert!(!p.direct);
+                assert_eq!(p.files, Some(vec!["a.rs".to_string()]));
+            }
+            _ => panic!("expected delegate"),
         }
     }
 }

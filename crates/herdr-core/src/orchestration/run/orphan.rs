@@ -52,6 +52,29 @@ pub fn supersede_pending_handovers(
     successor_run_id: &str,
     now: u64,
 ) -> bool {
+    supersede_where(runs, workspaces, workspace_id, successor_run_id, now, |_| true)
+}
+
+/// Mark the pending-handover run on `workspace_id` carrying `key` as superseded.
+pub fn supersede_handover_for_key(
+    runs: &mut Table,
+    workspaces: &workspace::Table,
+    workspace_id: &str,
+    successor_run_id: &str,
+    key: &crate::orchestration::run::TaskKey,
+    now: u64,
+) -> bool {
+    supersede_where(runs, workspaces, workspace_id, successor_run_id, now, |record| record.task.key() == *key)
+}
+
+fn supersede_where(
+    runs: &mut Table,
+    workspaces: &workspace::Table,
+    workspace_id: &str,
+    successor_run_id: &str,
+    now: u64,
+    matches: impl Fn(&crate::orchestration::run::Run) -> bool,
+) -> bool {
     let targets: Vec<(String, u32)> = runs
         .runs
         .values()
@@ -59,6 +82,7 @@ pub fn supersede_pending_handovers(
             r.run_id != successor_run_id
                 && r.workspace_id.as_deref() == Some(workspace_id)
                 && is_pending_handover(r, workspaces)
+                && matches(r)
         })
         .map(|r| (r.run_id.clone(), r.attempt))
         .collect();

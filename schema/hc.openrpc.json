@@ -7868,7 +7868,7 @@
       }
     },
     {
-      "description": "Delegate one leaf: graph readiness, admission, workspace, terminal start with the lease token in its environment, lease acquisition, then Admitted to Provisioned to Executing.",
+      "description": "Delegate one OpenSpec leaf or a direct task: input validation, admission, workspace, terminal start with the lease token in its environment, lease acquisition, then Admitted to Provisioned to Executing.",
       "errors": [
         {
           "code": -32000,
@@ -7890,6 +7890,20 @@
             "kind": "unavailable"
           },
           "message": "unavailable"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "repo_not_registered"
+          },
+          "message": "repo_not_registered"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "leaf_held"
+          },
+          "message": "leaf_held"
         },
         {
           "code": -32603,
@@ -7926,20 +7940,23 @@
           }
         },
         {
-          "description": "The change name in the checkout.",
+          "description": "The change name in the checkout (OpenSpec mode).",
           "name": "change",
-          "required": true,
+          "required": false,
           "schema": {
-            "description": "The change name in the checkout.",
-            "type": "string"
+            "description": "The change name in the checkout (OpenSpec mode).",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         {
-          "description": "The repository checkout holding the change.",
+          "description": "The repository checkout holding the change or the direct task.",
           "name": "checkout",
           "required": true,
           "schema": {
-            "description": "The repository checkout holding the change.",
+            "description": "The repository checkout holding the change or the direct task.",
             "type": "string"
           }
         },
@@ -7954,12 +7971,40 @@
           }
         },
         {
-          "description": "The leaf id to delegate.",
-          "name": "leaf_id",
-          "required": true,
+          "description": "Delegate a direct task without an OpenSpec change.",
+          "name": "direct",
+          "required": false,
           "schema": {
-            "description": "The leaf id to delegate.",
-            "type": "string"
+            "default": false,
+            "description": "Delegate a direct task without an OpenSpec change.",
+            "type": "boolean"
+          }
+        },
+        {
+          "description": "Repository-relative write patterns for a direct run (repeatable).",
+          "name": "files",
+          "required": false,
+          "schema": {
+            "description": "Repository-relative write patterns for a direct run (repeatable).",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "The leaf id to delegate (OpenSpec mode).",
+          "name": "leaf_id",
+          "required": false,
+          "schema": {
+            "description": "The leaf id to delegate (OpenSpec mode).",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         {
@@ -7999,6 +8044,18 @@
           }
         },
         {
+          "description": "Exclusive resource tokens for a direct run (repeatable).",
+          "name": "resources",
+          "required": false,
+          "schema": {
+            "description": "Exclusive resource tokens for a direct run (repeatable).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        {
           "description": "The admitted run role; omitted uses the graph role or worker.",
           "name": "role",
           "required": false,
@@ -8020,6 +8077,40 @@
               "string",
               "null"
             ]
+          }
+        },
+        {
+          "description": "The direct task identifier.",
+          "name": "task_id",
+          "required": false,
+          "schema": {
+            "description": "The direct task identifier.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Optional display title for a direct run.",
+          "name": "title",
+          "required": false,
+          "schema": {
+            "description": "Optional display title for a direct run.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Claim the whole repository for a direct run.",
+          "name": "whole_repo",
+          "required": false,
+          "schema": {
+            "default": false,
+            "description": "Claim the whole repository for a direct run.",
+            "type": "boolean"
           }
         },
         {

@@ -589,7 +589,8 @@ fn equal_identity_text_in_different_sources_both_admit() {
     let targets = vec![target("c")];
     let graphs = BTreeMap::from([("c".to_string(), source(vec![graph_leaf]))]);
     let direct = vec![direct_candidate("check-readme", &["b.rs"], &[], 1_000)];
-    let plan = derive_direct(&targets, &facts_of(Vec::new()), &graphs, &direct, &Ok(sample(8_192, 0.1, 0.1, 4, Some(0))));
+    let plan =
+        derive_direct(&targets, &facts_of(Vec::new()), &graphs, &direct, &Ok(sample(8_192, 0.1, 0.1, 4, Some(0))));
     assert_eq!(plan.admitted(), 2, "the same text in two sources is two tasks: {plan:?}");
     assert_eq!(plan.direct_ready[0].change, "");
     assert_eq!(plan.direct_ready[0].leaf, "check-readme");

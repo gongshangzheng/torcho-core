@@ -5,10 +5,10 @@ description: "Use torcho for supervised multi-agent runs: delegate one OpenSpec 
 
 # torcho: delegated runs that stay accountable
 
-The torcho command delegates one OpenSpec task leaf to an agent or program in its own
-worktree, keeps the run record and its write lease, verifies the declared
-acceptance commands when the run settles, and reclaims the workspace only when
-every gate fact holds. One command is one API call. For terminal operations,
+The torcho command delegates one OpenSpec task leaf or one direct task to an
+agent or program in its own worktree, keeps the run record and its write lease,
+verifies the declared acceptance commands when the run settles, and reclaims the
+workspace only when every gate fact holds. One command is one API call. For terminal operations,
 run `hc --skill`.
 
 Exact flags: `torcho <command> --help`. This manual prints with
@@ -48,6 +48,7 @@ Exact flags: `torcho <command> --help`. This manual prints with
 
 ```sh
 torcho delegate <checkout> <change> <leaf_id> --accept 'cargo test' -- sh -c 'claude -p ...'
+torcho delegate <checkout> --direct --task-id check-readme --title 'Check README' --files 'README.md' --resource 'worktree/docs' --accept 'test -f README.md' -- sh -c 'claude -p ...'
 torcho graph <change> <checkout>
 torcho ls
 torcho get <run_id>
@@ -131,6 +132,51 @@ A run's panel is `none` unless `--panel observe` or `--panel lead` is given; a
 headless run is the normal case. A worker's survival is `ephemeral_parent`, so
 it ends with its parent. `--survival independent` and `--reclaim-policy never`
 are explicit choices when a run must outlive or skip reaping.
+
+### Direct delegation
+
+`torcho delegate --direct` admits a supervised run without an OpenSpec change.
+The checkout must be a registered non-bare Git worktree; it may omit
+`openspec/`, and the path runs no OpenSpec command. The request carries
+`--task-id` (1 to 128 ASCII bytes, starting with a letter or digit, then
+letters, digits, dots, underscores, or hyphens) and an optional display
+`--title`. The program argv follows `--` and is required.
+
+The task must declare its write scope explicitly. Repeat `--files` with a
+repository-relative pattern for each proven path, or pass `--whole-repo` for the
+whole repository. Omitting both, sending an empty `--files` list, and passing
+`--files` together with `--whole-repo` all refuse with `invalid_params`. Repeat
+`--resource` for exclusive resource tokens; `worktree/<name>` participates in
+conflict checks as a token and does not name a workspace. Direct tasks carry no
+dependency field; cross-task serialization uses `--resource` tokens. Role,
+panel, survival, reclaim policy, and acceptance commands keep their existing
+meanings, and direct identifiers use their own namespace separate from OpenSpec
+change and leaf keys. `torcho ls` and `torcho get` show `source`, `task_id`,
+`title`, and the frozen `claim` for direct runs; graph runs keep their change
+and leaf fields.
+
+```sh
+torcho delegate <checkout> --direct --task-id check-readme --title 'Check README' --files 'README.md' --resource 'worktree/docs' --accept 'test -f README.md' -- sh -c 'run-agent'
+torcho delegate <checkout> --direct --task-id check-tree --whole-repo -- sh -c 'run-agent'
+```
+
+### Direct handover
+
+A direct successor continues on a retained workspace with `--workspace` and the
+same `--task-id`. The workspace must hold a pending handover whose task key
+matches; otherwise the request refuses naming the workspace and identifier. The
+successor may change `--files`, `--whole-repo`, and `--resource` after the same
+validation as the first admission. When the declaration changed, the admitted
+successor stores a `handover_claim_change` audit carrying the workspace, the
+predecessor run id and attempt, the recorded time, and the predecessor claim;
+the predecessor keeps its own claim and marks `superseded_by_run_id` when
+provisioning succeeds. Refused handovers leave the predecessor and the audit
+unchanged.
+
+```sh
+torcho ls --handover
+torcho delegate <checkout> --direct --task-id check-readme --workspace <workspace_id> --files 'README.md' --resource 'worktree/docs' --accept 'test -f README.md' -- sh -c 'run-agent'
+```
 
 ## Leases and capabilities
 
@@ -253,6 +299,22 @@ torcho graph <change> <checkout>
 torcho delegate <checkout> <change> <leaf_id> --role worker --accept 'cargo test' -- sh -c 'run-agent'
 torcho wait <run_id> --timeout 30
 torcho get <run_id>
+torcho reap <run_id>
+torcho close <run_id>
+```
+
+### Direct task: delegate, wait, verify, reap
+
+Publish a direct task with its write scope and acceptance commands, then check
+the recorded claim through `ls` and `get` and wait for settlement. Reap and
+close after the acceptance evidence records a pass; a run without acceptance
+commands parks in `NeedsHuman` after settlement.
+
+```sh
+torcho delegate <checkout> --direct --task-id check-readme --title 'Check README' --files 'README.md' --resource 'worktree/docs' --accept 'test -f README.md' -- sh -c 'run-agent'
+torcho ls
+torcho get <run_id>
+torcho wait <run_id> --timeout 30
 torcho reap <run_id>
 torcho close <run_id>
 ```
