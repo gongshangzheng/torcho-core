@@ -15,12 +15,7 @@ records child ~torcho-workspace-and-leases~ archived.
 * Requirements
 
 ** Requirement: Role is data stated at admission, never taken from the task hint
-The system SHALL record a run's role at admission from the explicit role
-argument, drawn from the fixed set coordinator, planner, reviewer, and worker,
-and SHALL leave the record's ~role~ immutable afterwards. The OpenSpec leaf
-hint ~:ROLE:~ SHALL NOT be used as authority: admission passes the hint to the
-daemon as the stated role only through an explicit delegation decision, and a
-hint that disagrees with the stated role changes nothing.
+派发准入 SHALL 接受八个工作角色词与四个既有权限词共十个派发角色词，~omni~ SHALL 以类型化错误拒绝并列出合法集合。工作角色 SHALL 经固定映射得到权限档位，并写入准入后不可变的 ~work_role~ 与 ~role~ 字段；审阅类三角色封顶于 ~reviewer~，配置抬升在准入边界 fail-closed 拒绝。~:ROLE:~ 提示 SHALL 支持八个工作角色词并作为建议，未知提示忽略且提示不授予权限。只读类运行 SHALL 保持现有工作区与租约生产生命周期，权限收紧仅作用于运行内操作。
 
 *** Scenario: Task hint does not grant a role
 - *WHEN* a leaf declares ~:ROLE: coordinator~ and the admission call states worker
@@ -28,7 +23,31 @@ hint that disagrees with the stated role changes nothing.
 
 *** Scenario: A stated role is recorded and immutable
 - *WHEN* a run is admitted stating reviewer and any later request carries a different role
-- *THEN* the record still carries reviewer and the later request is evaluated as reviewer
+- *THEN* the record still carries work role reviewer and permission tier reviewer and the later request is evaluated as reviewer
+
+*** Scenario: Work role words map to permission tiers
+- *WHEN* a run is admitted with each of ~architect~, ~planner~, ~executor~, ~reviewer~, ~explorer~, ~tester~, ~writer~, ~researcher~
+- *THEN* the record stores the stated work role and the permission tier ~planner~ for architect and planner, ~worker~ for executor and writer and tester, ~reviewer~ for reviewer and explorer and researcher
+
+*** Scenario: Existing permission words keep same-name tiers
+- *WHEN* a run is admitted with ~coordinator~, ~planner~, ~reviewer~, or ~worker~
+- *THEN* the record stores that word as work role and the same-name permission tier
+
+*** Scenario: Omni is rejected with the legal set
+- *WHEN* ~torcho delegate --role omni~ or the equivalent admission request is called
+- *THEN* the refusal is typed and lists the ten legal role words, and no run is admitted
+
+*** Scenario: Unknown task hint is ignored
+- *WHEN* a leaf declares an unknown ~:ROLE:~ hint and the admission request states no role
+- *THEN* the hint is ignored and the run defaults to worker
+
+*** Scenario: Reviewer-class work roles keep existing provisioning lifecycle
+- *WHEN* a run is admitted with ~reviewer~, ~explorer~, or ~researcher~
+- *THEN* workspace and lease provisioning follow the existing lifecycle, while in-run orchestration operations are capped at the reviewer tier
+
+*** Scenario: Profile permission raise is refused at admission
+- *WHEN* an admitted role has a profile file whose ~permission~ is above its default ceiling
+- *THEN* admission refuses fail-closed with a typed error and creates no run
 
 ** Requirement: Missing role defaults to worker
 A run admitted without an explicit role SHALL be a worker.
