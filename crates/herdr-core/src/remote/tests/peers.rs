@@ -46,7 +46,7 @@ async fn children_wait_retries_with_the_same_remote_parent() {
     let mut wait = Box::pin(forward(&core, &machine, "terminal.wait", params));
     for _ in 0..2 {
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let line = Line::new(tx);
+        let line = Line::new(tx, None);
         core.lock().lines.insert(machine.id.clone(), LineState::Connected(line.clone()));
         tokio::select! {
             biased;

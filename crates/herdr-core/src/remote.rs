@@ -72,6 +72,7 @@ pub struct Line {
     /// The events subscription that keeps this machine's mirror: its call id,
     /// then its channel, and a line of events not yet whole.
     mirror: Mutex<(u64, Option<u32>, Vec<u8>)>,
+    network_peer: Option<crate::network::Peer>,
     closed: AtomicBool,
     /// Puts in pieces take turns on it.
     bulk: put::Lane,
@@ -80,8 +81,9 @@ pub struct Line {
 }
 
 impl Line {
-    fn new(frames: mpsc::UnboundedSender<Vec<u8>>) -> Arc<Line> {
+    fn new(frames: mpsc::UnboundedSender<Vec<u8>>, network_peer: Option<crate::network::Peer>) -> Arc<Line> {
         Arc::new(Line {
+            network_peer,
             frames,
             closed: AtomicBool::new(false),
             pending: Mutex::default(),
@@ -94,6 +96,9 @@ impl Line {
     }
 
     fn close(&self) {
+        if let Some(peer) = &self.network_peer {
+            peer.finish();
+        }
         let mut pending = lock(&self.pending);
         self.closed.store(true, Ordering::Relaxed);
         pending.clear();
@@ -321,7 +326,9 @@ pub fn start_all(core: &Arc<Core>) {
 /// off to 30 s, or more slowly when a login is needed) until it is removed.
 pub fn keep_up(core: &Arc<Core>, id: String) {
     let mut st = core.lock();
-    st.lines.insert(id.clone(), LineState::Connecting);
+    if let Some(LineState::Connected(old)) = st.lines.insert(id.clone(), LineState::Connecting) {
+        old.close();
+    }
     let task = tokio::spawn(supervise(core.clone(), id.clone()));
     if let Some(old) = st.line_tasks.insert(id, task.abort_handle()) {
         old.abort();
@@ -504,7 +511,7 @@ async fn refresh_status(core: &Arc<Core>, m: &Machine, line: &Arc<Line>, interva
 /// Serves one open line until it closes.
 async fn hold(core: &Arc<Core>, m: &Machine, mut d: crate::machines::Dialed) {
     let (frames, mut out) = mpsc::unbounded_channel::<Vec<u8>>();
-    let line = Line::new(frames);
+    let line = Line::new(frames, d.network.clone());
     {
         let mut st = core.lock();
         st.lines.insert(m.id.clone(), LineState::Connected(line.clone()));
@@ -690,9 +697,6 @@ async fn hold(core: &Arc<Core>, m: &Machine, mut d: crate::machines::Dialed) {
     // died and stayed "connecting" for good. It is reaped in the background.
     if let Some(mut child) = d.child {
         let _ = child.start_kill();
-    }
-    if let Some(peer) = &d.network {
-        peer.finish();
     }
 }
 
@@ -1008,4 +1012,29 @@ async fn from_machine(
     {
         line.message(&crate::rpc::response(id.clone(), result));
     }
+}
+
+pub(crate) async fn stream_peer(core: &Core, on: &str) -> Result<crate::network::Peer, RpcError> {
+    let m = core
+        .lock()
+        .machines
+        .iter()
+        .find(|m| m.name == on || m.id == on)
+        .filter(|m| m.is_network() && on != core.info.name && on != core.info.id)
+        .cloned()
+        .ok_or_else(|| RpcError::new("denied", "streams require a Herdr Network machine", "hc machine ls"))?;
+    let line = route::line(core, &m).await?;
+    let peer = line
+        .network_peer
+        .as_ref()
+        .filter(|p| Some(p.remote_id()) == crate::network::peer_key(&m.target) && p.trusted())
+        .ok_or_else(|| RpcError::new("denied", "network access lost", ""))?;
+    if peer.session.is_none() {
+        return Err(RpcError::new(
+            "needs_update",
+            format!("update the remote Core on {on} for network streams"),
+            "hc update",
+        ));
+    }
+    Ok(peer.clone())
 }
