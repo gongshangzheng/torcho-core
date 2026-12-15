@@ -316,7 +316,11 @@ torcho report <run_id> absent-confirmed --reason 'no report written'
 
 A run token reports its own report disposition with `--capability-token` and
 `--generation`, or from the run environment. `torcho decide` accepts `accept`,
-`retry`, or `abort`; the reason and basis are recorded in the audit.
+`retry`, or `abort`; the reason and basis are recorded in the audit. `abort`
+is also legal from `Admitted` and `Blocked` when no live terminal is bound
+to the run (for example, the program exited before the run executed): it
+terminates the run, releases its lease through the audited path, and removes
+its role file while keeping the run record and its history.
 
 ## Handover, recovery, and reaping
 

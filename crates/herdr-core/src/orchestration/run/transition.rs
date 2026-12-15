@@ -74,14 +74,14 @@ fn unmet(event: Event, what: &str) -> RpcError {
 
 pub fn legal_next(state: State) -> Vec<Event> {
     match state {
-        State::Admitted => vec![Event::Provision, Event::Park],
+        State::Admitted => vec![Event::Provision, Event::Park, Event::DecideAbort],
         State::Provisioned => vec![Event::Execute, Event::Park],
         State::Executing => vec![Event::Settle, Event::Park],
         State::Settled => vec![Event::Verify, Event::Park],
         State::Verified => vec![Event::Reap, Event::Park],
         State::Reaped => vec![Event::Terminate, Event::Park],
         State::Terminated => Vec::new(),
-        State::Blocked => vec![Event::Resume, Event::Park, Event::Abandon],
+        State::Blocked => vec![Event::Resume, Event::Park, Event::Abandon, Event::DecideAbort],
         State::NeedsHuman => vec![Event::DecideAccept, Event::DecideRetry, Event::DecideAbort],
     }
 }
@@ -266,8 +266,18 @@ pub fn step(record: Option<&Run>, event: Event, observed: &Observed) -> Result<E
             EdgeDraft { to: State::Terminated, skip: true }
         }
         Event::DecideAccept | Event::DecideRetry | Event::DecideAbort => {
-            if from != State::NeedsHuman {
+            // Abort is also the legal exit for a run that never executed: an
+            // Admitted (or Blocked from Admitted) run whose terminal is gone
+            // has no chain edge left, so a person terminates it by decision.
+            let orphaned = from == State::Blocked
+                && record.park_reason.as_ref().is_some_and(|park| park.cause == ParkCause::OrphanedObserved);
+            let abortable =
+                event == Event::DecideAbort && matches!(from, State::Admitted | State::Blocked) && !orphaned;
+            if from != State::NeedsHuman && !abortable {
                 return Err(illegal(Some(record), event));
+            }
+            if abortable && !observed.no_live_terminal_bound {
+                return Err(unmet(event, "no live terminal bound to this run"));
             }
             if event == Event::DecideAccept && is_verification_park(record) {
                 return Err(RpcError::new(
@@ -567,8 +577,34 @@ mod tests {
                 State::Terminated,
                 true,
             ),
+            (
+                Some(sample_record(State::Admitted)),
+                Event::DecideAbort,
+                Observed {
+                    decide_reason: "terminal died".into(),
+                    decide_basis: "terminal t7 is finished".into(),
+                    no_live_terminal_bound: true,
+                    now_ms: 2000,
+                    ..Observed::default()
+                },
+                State::Terminated,
+                true,
+            ),
+            (
+                Some(parked(State::Admitted, ParkKind::Blocked)),
+                Event::DecideAbort,
+                Observed {
+                    decide_reason: "terminal died".into(),
+                    decide_basis: "terminal t7 is finished".into(),
+                    no_live_terminal_bound: true,
+                    now_ms: 2000,
+                    ..Observed::default()
+                },
+                State::Terminated,
+                true,
+            ),
         ];
-        assert_eq!(rows.len(), 15, "one test row per master table row");
+        assert_eq!(rows.len(), 17, "one test row per master table row");
         with_lock(|| {
             for (record, event, observed, to, skip) in &rows {
                 let draft = step(record.as_ref(), *event, observed).unwrap_or_else(|e| {
@@ -737,7 +773,7 @@ mod tests {
     }
 
     #[test]
-    fn only_two_skips_are_capable() {
+    fn abort_and_abandon_are_the_only_skips() {
         let mut capable = Vec::new();
         with_lock(|| {
             for (label, record) in enumerable_states() {
@@ -766,10 +802,12 @@ mod tests {
         assert_eq!(
             capable,
             vec![
+                (State::Admitted, Event::DecideAbort, State::Terminated),
+                (State::Blocked, Event::DecideAbort, State::Terminated),
                 (State::Blocked, Event::Abandon, State::Terminated),
                 (State::NeedsHuman, Event::DecideAbort, State::Terminated),
             ],
-            "exactly two state-and-event pairs are skip-capable: the orphaned abandon by the daemon and the NeedsHuman abort by a person"
+            "skip-capable pairs: abort from Admitted, Blocked, or NeedsHuman by a person, and the orphaned abandon by the daemon"
         );
     }
 
@@ -780,6 +818,7 @@ mod tests {
             (State::Admitted, Event::Settle),
             (State::Admitted, Event::Terminate),
             (State::Admitted, Event::Abandon),
+            (State::Provisioned, Event::DecideAbort),
             (State::Provisioned, Event::Settle),
             (State::Provisioned, Event::Verify),
             (State::Executing, Event::Verify),
@@ -856,6 +895,24 @@ mod tests {
                 step(Some(&record), Event::Resume, &everything_observed()).is_err(),
                 "an orphaned park cannot resume"
             );
+        });
+    }
+
+    #[test]
+    fn abort_from_admitted_needs_no_live_terminal() {
+        let record = sample_record(State::Admitted);
+        let decided = Observed {
+            decide_reason: "stop".into(),
+            decide_basis: "terminal t7 finished".into(),
+            now_ms: 2000,
+            ..Observed::default()
+        };
+        with_lock(|| {
+            let err = step(Some(&record), Event::DecideAbort, &decided).expect_err("live terminal refuses abort");
+            assert_eq!(err.kind, KIND_PRECONDITION, "{}", err.message);
+            assert!(err.message.contains("no live terminal"), "{}", err.message);
+            let gone = Observed { no_live_terminal_bound: true, ..decided };
+            assert!(step(Some(&record), Event::DecideAbort, &gone).expect("dead terminal aborts").skip);
         });
     }
 
