@@ -3,7 +3,7 @@
 #+OPENSPEC_TASK_MODEL: leaf-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 
-* DOING 本仓 torcho-core 实施
+* DONE 本仓 torcho-core 实施
 :PROPERTIES:
 :ID: 8da3ce8c-113c-4bf8-b428-e910522e9c73
 :END:
@@ -68,7 +68,7 @@ Landed in 88d8211. orchestration/role_adapters.rs exposes the unified adapt entr
 :END:
 Landed in 88d8211. Run.work_role uses serde default and skips none; RunView exposes required work_role with legacy fallback to the recorded role permission word; delegate admission resolves the work role from explicit request or :ROLE: suggestion, resolves the two-level role profile fail-closed before admitting any run or creating a workspace, terminal or lease, writes immutable work_role and permission tier, updates DelegateParams.role help to the ten legal words, and regenerates schema/hc.openrpc.json. Verified at 88d8211: HC_UPDATE_SCHEMA=1 m0 and clean m0 each passed 13 tests; orchestration_role_admission passed 6 tests over real core and torcho with no leftover HC_SESSION=test processes; compat passed 2 tests; cargo clippy --locked --workspace --all-targets -- -D warnings exit 0; cargo fmt --all -- --check exit 0.
 
-** TODO 接入终端标签、环境、角色文件、模板首条消息与 pi 适配
+** DONE 接入终端标签、环境、角色文件、模板首条消息与 pi 适配
 :PROPERTIES:
 :ID: fd43e9ac-183f-4b92-bffa-c64dd7f3fc54
 :DEPENDS_ON: 37862a8f-d185-4408-9885-2165f022c237,0bcc7967-ecd7-463b-a447-c7f7637f747d
@@ -79,8 +79,16 @@ Landed in 88d8211. Run.work_role uses serde default and skips none; RunView expo
 
 *** Acceptance Criteria
 ~cargo test --locked -p herdr-core --test orchestration_role_profiles~ 通过且无 mock，覆盖：真实运行终端携带 ~torcho.role~、~torcho.perm~、~torcho.title~、~torcho.run~ 标签且不含 ~orch.role~ 与裸键 ~run~；终端名为 ~<工作角色词>-<short>~；标题换行、控制字符、80 字符截断与空标题回退叶 id；六个 ~TORCHO_*~ 环境变量存在且无技能无说明时两项为空字符串；角色说明文件位于状态目录且权限仅当前用户可读写、父目录仅当前用户可进入、内容含角色正文与技能清单；工作区 ~git status --short~ 不含角色文件；启动失败立即清理文件、运行连续期间留存、~run.close~ 后删除；模板首条消息顺序为模板正文、角色正文、任务文本；非模板程序无额外终端输入；真实 ~pi~ 适配参数插入位置、~--no-skills~ 与 ~-ns~ 跳过、重复 ~--skill~ 去重、~--append-system-prompt~ 文件路径注入，以及 ~codex~ 或未适配命令跳过第二层；调用方终端环境携带 ~$HC_TERMINAL_ID~ 时自动继承父终端且派发参数无 ~--parent~。接触文件均严格低于 48,000 字节；~cargo fmt --all -- --check~ 与 ~cargo clippy --locked --all-targets -- -D warnings~ 退出 0。
+*** Evidence
+**** [PASS] 2026-12-15T13:16:17.273Z Leaf 1.4 terminal mount landed in cb740f7
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: eb84db665f1f3fd2f83ad227a33c7d38240bf680f424d4044f2ba0a6640f4abf
+:RECORDED_AT: 2026-12-15T13:16:17.273Z
+:END:
+Landed in cb740f7. New api/orchestration/role_mount.rs cleans leaf titles by removing newlines and tabs, replacing other control characters with spaces, collapsing whitespace, truncating to 80 Unicode characters, and falling back to the leaf id; it builds torcho.role, torcho.perm, torcho.title and torcho.run labels, names terminals <work-role>-<short>, injects TORCHO_ROLE, TORCHO_PERM, TORCHO_TITLE, TORCHO_RUN_ID, TORCHO_SKILLS and TORCHO_ROLE_FILE with empty-string semantics, and atomically writes the 0600 role description into a private 0700 state orchestration/roles directory with startup-failure cleanup. delegate.rs wires labels, name, environment and role file while keeping automatic HC_TERMINAL_ID parent inheritance and adding no --parent; run.close deletes the role file. templates.rs orders template body, role body and task text; api/run.rs uses a crate-internal RoleCarrier after template expansion for first-layer injection and the registered pi adapter, while non-template programs receive no terminal input. Verified at cb740f7: cargo test --locked -p herdr-core --test orchestration_role_profiles passed 6 tests; lib tests filtered by role passed 41; orchestration_delegate passed 4; orchestration_role_admission passed 6; cargo clippy --locked --workspace --all-targets -- -D warnings exit 0; cargo fmt --all -- --check exit 0; every touched Rust file is below 48000 bytes.
 
-** TODO 更新监督手册并验证文档契约测试
+** DONE 更新监督手册并验证文档契约测试
 :PROPERTIES:
 :ID: 3f826f0c-0814-4664-936e-4a5d00ed39be
 :DEPENDS_ON: fd43e9ac-183f-4b92-bffa-c64dd7f3fc54
@@ -91,6 +99,14 @@ Landed in 88d8211. Run.work_role uses serde default and skips none; RunView expo
 
 *** Acceptance Criteria
 ~cargo test --locked -p herdr-core --test skill~ 与 ~cargo test --locked -p herdr-core --test cli_docs~ 通过；~torcho --skill~ 输出来自更新后的监督手册；手册包含会话边界、标签契约、角色配置路径、环境变量、模板顺序与 ~pi~ 适配章节，命令示例均能在真实 ~torcho~ 帮助树中解析，且与终端手册保持唯一交叉引用行；交接给 Item 62 合入后租约与协调者变量名按 ~TORCHO_LEASE_TOKEN~、~TORCHO_LEASE_GENERATION~、~TORCHO_COORDINATOR_TOKEN~ 表述的边界已在设计记录；~crates/herdr-core/src/skill/supervision.md~ 低于 48,000 字节；~cargo fmt --all -- --check~ 退出 0。
+*** Evidence
+**** [PASS] 2026-12-15T13:16:29.635Z Leaf 1.5 supervision manual landed in cb740f7
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: c992b5558ca3b3ce501f98ebd790fe9f0f27af19f8c61e3ba426653e5649e6f2
+:RECORDED_AT: 2026-12-15T13:16:29.635Z
+:END:
+Landed in cb740f7. skill/supervision.md adds the default-session boundary (no side-channel HC_SESSION; HC_TERMINAL_SOCKET ownership filtering explains the lost parent mount), the torcho.* label contract, <work-role>-<short> terminal naming, the ten --role words with permission ceilings, the two-level role profile paths and frontmatter rules, the six TORCHO_* environment variables and state role-file location with lifecycle, template-body/role-body/task ordering, and the registered pi adapter rules. Lease and coordinator variable names are written with the Item 62 TORCHO_LEASE_TOKEN, TORCHO_LEASE_GENERATION and TORCHO_COORDINATOR_TOKEN names; Item 62 has not merged into this branch yet, so the rename boundary is recorded rather than implemented here. tests/skill.rs asserts the session, label, naming, role, environment, profile-path, role-file, template-order and pi sections, the absence of HC_ORCH_ names in the manual, and the single hc --skill cross-reference line; tests/cli_docs.rs asserts --role parses against real torcho help and --parent is rejected. Verified at cb740f7: cargo test --locked -p herdr-core --test skill passed 15 tests; --test cli_docs passed 3; --test m0 passed 13; --test compat passed 2; cargo fmt --all -- --check exit 0; supervision.md is 18854 bytes. MyConf sidebar leaves remain TODO outside this commit.
 
 * TODO 跨仓 MyConf 同步交付（在 MyConf 仓执行，不随本仓提交）
 :PROPERTIES:
