@@ -17,7 +17,7 @@ pub enum SkillAction {
 
 #[derive(Args)]
 pub struct SkillTargetArgs {
-    /// Use $HOME/.agents/skills/torcho instead of the current project's .pi/skills/torcho.
+    /// Use the global skill directory ($HOME/.agents/skills/torcho; USERPROFILE on Windows when HOME is unset) instead of the current project's .pi/skills/torcho.
     #[arg(long)]
     pub global: bool,
 }
@@ -31,12 +31,23 @@ pub fn run(action: SkillAction, _json: bool) -> Result<(Option<Out>, i32), RpcEr
 
 fn resolve(global: bool) -> Result<(PathBuf, &'static str), RpcError> {
     if global {
-        let Some(home) = std::env::var_os("HOME").filter(|value| !value.is_empty()) else {
-            return Err(RpcError::new(
-                "usage",
-                "HOME is unset or empty; cannot resolve $HOME/.agents/skills/torcho",
-                "set HOME or run torcho skill install without --global for the project target",
-            ));
+        let home = std::env::var_os("HOME").filter(|value| !value.is_empty()).or_else(|| {
+            cfg!(windows).then(|| std::env::var_os("USERPROFILE").filter(|value| !value.is_empty())).flatten()
+        });
+        let Some(home) = home else {
+            return Err(if cfg!(windows) {
+                RpcError::new(
+                    "usage",
+                    "HOME and USERPROFILE are unset or empty; cannot resolve the global skill directory",
+                    "set HOME or USERPROFILE, or run torcho skill install without --global for the project target",
+                )
+            } else {
+                RpcError::new(
+                    "usage",
+                    "HOME is unset or empty; cannot resolve $HOME/.agents/skills/torcho",
+                    "set HOME or run torcho skill install without --global for the project target",
+                )
+            });
         };
         return Ok((PathBuf::from(home).join(".agents/skills/torcho"), "global"));
     }

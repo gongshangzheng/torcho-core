@@ -462,6 +462,8 @@ pub struct Run {
     pub survival: Survival,
     pub panel: Panel,
     pub role: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_role: Option<String>,
     pub task: TaskRef,
     #[serde(default)]
     pub acceptance: Vec<String>,
@@ -705,6 +707,7 @@ pub(crate) fn sample_record(state: State) -> Run {
         survival: Survival::EphemeralParent,
         panel: Panel::NoPanel,
         role: "worker".into(),
+        work_role: Some("worker".into()),
         task: TaskRef::openspec("torcho-run-lifecycle-state-machine", "82d75a14"),
         acceptance: Vec::new(),
         machine: None,

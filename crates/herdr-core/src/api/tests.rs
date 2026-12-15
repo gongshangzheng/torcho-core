@@ -7,6 +7,7 @@ use super::*;
 fn kill_guard_reads_and_never_writes() {
     let root = crate::test_tmp().join(format!("hc-kill-guard-{}", crate::platform::random_hex()));
     let paths = crate::paths::Paths {
+        coordinator_token_path: root.join("torcho/coordinator.token"),
         socket: root.join("run/core.sock"),
         holder_socket: root.join("run/core.holder.sock"),
         state: root.join("state"),

@@ -53,12 +53,9 @@ fall back to its own pid as an owner.
 - *THEN* the refusal is typed and no lease owned by the daemon's pid exists
 
 ** Requirement: A fresh identity per acquisition
-Every acquisition SHALL mint a new ~lease_id~, a monotonically incremented
-per-workspace ~generation~ persisted across releases and daemon restarts (delivered
-to the bound terminal through ~HC_ORCH_LEASE_GENERATION~), and a new 256-bit
-capability token. A heartbeat or release SHALL present the token and generation
-of the instance it claims; a superseded generation SHALL be refused and SHALL NOT
-revive it.
+
+Every acquisition SHALL mint a fresh lease identity and SHALL deliver ~TORCHO_LEASE_TOKEN~ and
+~TORCHO_LEASE_GENERATION~ to its terminal.
 
 *** Scenario: Superseded generation refused
 - *WHEN* a heartbeat presents the generation of a lease that was released and re-acquired
@@ -66,7 +63,15 @@ revive it.
 
 *** Scenario: Re-acquisition after release increments generation across restarts
 - *WHEN* a workspace's generation 1 write lease is released, the daemon restarts or stays running, and a successor acquires a new write lease on the same workspace
-- *THEN* the new lease records generation 2, delivers ~HC_ORCH_LEASE_GENERATION=2~ to the successor terminal, and generation 1 credentials are refused
+- *THEN* the new lease records generation 2, delivers ~TORCHO_LEASE_GENERATION=2~ to the successor terminal, and generation 1 credentials are refused
+
+*** Scenario: A successor terminal receives the new lease variables
+- *WHEN* a coordinator delegates a successor onto a retained workspace
+- *THEN* the successor terminal environment contains ~TORCHO_LEASE_TOKEN~ and the incremented ~TORCHO_LEASE_GENERATION~, and contains neither old lease variable
+
+*** Scenario: The old lease variables do not authenticate a CLI command
+- *WHEN* only ~HC_ORCH_LEASE_TOKEN~ and ~HC_ORCH_LEASE_GENERATION~ are set in a run terminal
+- *THEN* lease heartbeat and release report that no capability credential is present and no lease changes
 
 ** Requirement: One decision point under the core state lock
 Every lease decision SHALL be made by one function, ~leases::decide~, called only

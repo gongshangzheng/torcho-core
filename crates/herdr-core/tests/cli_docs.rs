@@ -312,6 +312,7 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "torcho delegate <checkout> <change> <leaf_id> --accept 'cargo test' -- sh -c 'agent'",
         "torcho delegate /repo --direct --task-id check-readme --title 'Check README' --files README.md --resource worktree/docs --accept 'test -f README.md' -- sh -c 'agent'",
         "torcho delegate /repo --direct --task-id check-tree --whole-repo -- true",
+        "torcho delegate <checkout> <change> <leaf_id> --role architect -- pi",
         "HC_SESSION=scratch torcho ls",
     ] {
         assert!(check_torcho_span(good, &reference).is_ok(), "{good}");
@@ -323,6 +324,7 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "torcho ls --oops",
         "torcho lease acquire",
         "torcho delegate /repo --direct --task-id check-readme --bogus",
+        "torcho delegate <checkout> <change> <leaf_id> --parent t1 -- pi",
     ] {
         assert!(check_torcho_span(bad, &reference).is_err(), "{bad}");
     }

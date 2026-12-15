@@ -1,0 +1,208 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+OPENSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* DONE Switch external environment variables and status fields to torcho names
+:PROPERTIES:
+:ID: 4b5b3c5d-6845-4280-99ca-d3e7d1159cd7
+:FILES: crates/herdr-core/src/orchestration/identity.rs,crates/herdr-core/src/config.rs,crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/api.rs,crates/herdr-core/src/api/types/mod.rs,crates/herdr-core/src/api/run.rs,crates/herdr-core/src/exec.rs,crates/herdr-core/src/api/orchestration/delegate.rs,crates/herdr-core/src/runtime/tests_orchestration.rs,crates/herdr-core/tests/common/mod.rs,crates/herdr-core/tests/common/orchestration.rs,crates/herdr-core/tests/orchestration_identity.rs,crates/herdr-core/tests/orchestration_verify.rs,crates/herdr-core/tests/orchestration_delegate.rs,crates/herdr-core/tests/orchestration_readiness.rs,crates/herdr-core/tests/orchestration_handover.rs,schema/hc.openrpc.json
+:RESOURCES: cargo-target
+:END:
+Rename the four external environment variables from ~HC_ORCH_*~ to ~TORCHO_*~ and
+the seven ~StatusResult~ fields from ~orch_*~ to ~torcho_*~. Update the shared
+constant, daemon startup environment lookup, config-root parsing, CLI request
+injection, delegate terminal injection, terminal and exec filtering, status
+population and ~doctor~ consumption. Terminal and exec environment builders
+delete both ~TORCHO_COORDINATOR_TOKEN~ and ~HC_ORCH_COORDINATOR_TOKEN~ after all
+explicit overrides merge. CLI lease credentials come only from
+~TORCHO_LEASE_TOKEN~ and ~TORCHO_LEASE_GENERATION~. Tests assert the new
+variables and fields; the old lease variables authenticate nothing.
+** Acceptance Criteria
+~rg~ finds no ~HC_ORCH_COORDINATOR_TOKEN~, ~HC_ORCH_LEASE_TOKEN~,
+~HC_ORCH_LEASE_GENERATION~ or ~HC_ORCH_WORKTREE_ROOT~ outside
+~openspec/changes/archive/~, and finds no old ~orch_*~ status field in live
+source or ~schema/hc.openrpc.json~; only the two coordinator deletion lists
+retain the old coordinator name. Every touched Rust file is strictly below
+48,000 bytes by ~wc -c~. ~HC_UPDATE_SCHEMA=1 cargo test --locked -p herdr-core
+--test m0~ regenerates ~schema/hc.openrpc.json~ and exits 0. Mock-free
+real-binary tests pass: ~cargo test --locked -p herdr-core --test
+orchestration_identity --test orchestration_verify --test
+orchestration_delegate --test orchestration_readiness --test
+orchestration_handover~ and ~cargo test --locked -p herdr-core --lib~. The
+delegate scenario proves a worker terminal carries ~TORCHO_LEASE_TOKEN~ and
+~TORCHO_LEASE_GENERATION=1~; the verified scenario proves a terminal printout
+omits both coordinator names; the readiness scenario proves server.status has
+~torcho_startup_reconciled~ and no old field.
+** Evidence
+*** [PASS] 2026-12-15T13:03:23.173Z Leaf 1 PASS: external names switched, old names only in deletion lists and tests, schema regenerated
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: b9be2989654245e6049a0a5719aa815fbcf555cc90afee0803764a246afdc552
+:RECORDED_AT: 2026-12-15T13:03:23.173Z
+:END:
+Final single gate run (item62-wave3b-gates5-summary.log): fmt exit 0; deny exit 0; clippy host exit 0; clippy x86_64-pc-windows-msvc exit 0; docs-check exit 0. Tests: m0 13 passed, orchestration_delegate 4 passed, orchestration_verify 6 passed, orchestration_readiness 7 passed, orchestration_handover 3 passed, orchestration_identity 16 passed, lib 507 passed. rg HC_ORCH_ crates scripts schema docs finds old names only in api/run.rs and exec.rs coordinator deletion lists and absence assertions in orchestration tests. rg '"orch_' schema/hc.openrpc.json returns nothing; schema/hc.openrpc.json carries the seven torcho_* StatusResult fields. Touched Rust files are below 48000 bytes (largest network/links.rs 47538, api.rs 46440).
+
+* DONE Load the persistent coordinator token from Paths with platform guards
+:PROPERTIES:
+:ID: 0d558067-af75-470c-a9ef-da2c3f224899
+:DEPENDS_ON: 4b5b3c5d-6845-4280-99ca-d3e7d1159cd7
+:FILES: crates/herdr-core/src/paths.rs,crates/herdr-core/src/runtime.rs,crates/herdr-core/src/orchestration/identity.rs,crates/herdr-core/src/platform/mod.rs,crates/herdr-core/src/platform/unix.rs,crates/herdr-core/src/platform/windows.rs,crates/herdr-core/tests/common/mod.rs,crates/herdr-core/tests/common/orchestration.rs,crates/herdr-core/tests/orchestration_identity.rs
+:RESOURCES: cargo-target
+:END:
+Add the ~torcho/coordinator.token~ path to ~Paths~ using the existing XDG
+config root, prepare its parent directory through ~private_dir~, and store it
+on ~Core~. Add one identity entry point that gives
+~TORCHO_COORDINATOR_TOKEN~ precedence, trims the existing 64-hex environment
+value, then reads the persistent file. Unix approval requires a regular
+non-symlink file owned by the effective uid with no group or other mode bits.
+Windows approval queries the file DACL and requires zero shared access bits
+between the current user and Everyone. Both platforms reject content over
+128 bytes. After dropping one trailing CR/LF, content must be exactly 64 ASCII
+hex characters. Missing files return an empty digest. Permission, format,
+read and size failures write one stderr line containing
+~coordinator_token_rejected source=file reason=...~ and the path, return an
+empty digest, and let startup continue. ~Core::start~ passes the explicit path
+and keeps terminal panels running.
+** Acceptance Criteria
+Every touched Rust file is strictly below 48,000 bytes by ~wc -c~ with these
+current-byte ceilings: identity.rs 6,000; paths.rs 10,500; runtime.rs 46,000;
+platform/mod.rs 17,500; platform/unix.rs 38,000; platform/windows.rs 37,000.
+Library tests construct ~Paths~ only through its production constructor or a
+path-helper fixture and ~cargo test --locked -p herdr-core --lib~ exits 0.
+~cargo test --locked -p herdr-core --test orchestration_identity~ exits 0 over
+real isolated daemons: file-loaded coordinator succeeds, environment value
+overrides file value, missing file starts unauthenticated, mode 0644 rejects
+with ~reason=permission~ while a panel starts, empty and non-hex content reject
+with ~reason=format~ while a panel starts, and an oversized file rejects with
+~reason=size~. Tests use scratch HOME and XDG_CONFIG_HOME only. No mock is used.
+** Evidence
+*** [PASS] 2026-12-15T13:03:36.261Z Leaf 2 PASS: persistent token path and guarded loading verified
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: cb29827a6387eb08890358cf4d396e2c4b570ff13fa2d61813ed952da55fff79
+:RECORDED_AT: 2026-12-15T13:03:36.261Z
+:END:
+Final single gate run: orchestration_identity 16 passed (persistent 0600 load, 0644 permission rejection, invalid/empty/non-hex format, 200-byte size, symlink permission, CRLF-terminated 64-hex, 128/129-byte boundary, missing file unauthenticated, environment override, empty/whitespace override startup refusal); lib 507 passed; clippy host and Windows target exit 0; docs-check exit 0. Unix read_coordinator_token_file opens once with O_RDONLY|O_NOFOLLOW|O_NONBLOCK and validates metadata on the open descriptor. Files: identity.rs 3576 bytes, platform/unix.rs 37979, platform/windows.rs 36988, platform/mod.rs 16840, runtime.rs 41495.
+
+* DONE Read the coordinator token file in the torcho CLI fallback
+:PROPERTIES:
+:ID: efff6d22-ef95-4db0-a190-8e7a2cc58451
+:DEPENDS_ON: 0d558067-af75-470c-a9ef-da2c3f224899
+:FILES: crates/herdr-core/src/cli/orch.rs,crates/herdr-core/tests/common/orchestration.rs,crates/herdr-core/tests/orchestration_identity.rs
+:RESOURCES: cargo-target
+:END:
+When an RPC payload contains ~coordinator_token~, populate it from
+~TORCHO_COORDINATOR_TOKEN~ first. When the variable is absent, resolve the
+current session ~Paths~ and read the persistent token through the same platform
+guard and format rules. A rejected file writes the same no-secret diagnostic,
+sends no valid coordinator token, and lets the daemon refuse the operation.
+Explicit environment values remain unchanged. Direct coordinator-token
+arguments in existing CLI commands keep their present precedence rules.
+** Acceptance Criteria
+~crates/herdr-core/src/cli/orch.rs~ and touched tests are strictly below
+48,000 bytes by ~wc -c~. ~cargo test --locked -p herdr-core --test
+orchestration_identity~ exits 0. A real torcho binary in an isolated session
+succeeds at ~doctor --clear-barrier~ using only a valid 0600 session token
+file, emits ~reason=permission~ and fails closed for a 0644 session token
+file, and succeeds through the direct environment override when that variable
+is present. The test reads no host token file and uses no mock.
+** Evidence
+*** [PASS] 2026-12-15T13:03:36.670Z Leaf 3 PASS: torcho CLI falls back to persistent token file and refuses empty explicit override
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: a139771c936b72145b493ecdf60f90f6b899cd542da1389657e86956d14360f3
+:RECORDED_AT: 2026-12-15T13:03:36.670Z
+:END:
+Final single gate run: orchestration_identity 16 passed including torcho_cli_reads_persistent_token_file_without_environment and empty_or_whitespace_override_never_falls_back_to_file; docs-check exit 0; clippy host and Windows target exit 0. CLI reads TORCHO_COORDINATOR_TOKEN as explicit override including empty/whitespace values (sends empty token, daemon refuses with role_denied) and reads session token file only when variable absent.
+
+* DONE Prepare and migrate the coordinator token in install-local
+:PROPERTIES:
+:ID: 975eeee9-599c-4521-8df9-48f9107092e9
+:DEPENDS_ON: 4b5b3c5d-6845-4280-99ca-d3e7d1159cd7
+:FILES: scripts/install-local.sh,scripts/restart-core.sh,scripts/rollback-local.sh,crates/herdr-core/tests/skill.rs
+:RESOURCES: cargo-target
+:END:
+Add token preparation to ~scripts/install-local.sh~ before any core restart.
+Create ${XDG_CONFIG_HOME:-$HOME/.config}/torcho at mode 0700. If the new token
+exists, change nothing. If it is absent and the herdr-core token exists, require
+mode 0600, atomically rename it to the new path, and require final mode 0600.
+If both are absent, generate 64 hexadecimal characters with
+~openssl rand -hex 32~, write them with one trailing newline to a same-directory
+temporary file at mode 0600, and rename the temporary file into place. Missing
+~openssl~ or failed permission checks exit non-zero before restart. Keep the
+existing restart allowlist in ~scripts/restart-core.sh~ and leave the token
+file unchanged in ~scripts/rollback-local.sh~. Token preparation runs for both
+~HC_INSTALL_NO_SKILL=1~ and ~HC_INSTALL_NO_RESTART=1~ sandboxes.
+** Acceptance Criteria
+~cargo test --locked -p herdr-core --test skill~ exits 0. A shell-driven
+sandbox under /var/tmp with isolated HOME, XDG_CONFIG_HOME and install
+directory proves: fresh generation creates a 0700 directory and a 0600 file
+with 64 hexadecimal characters plus one newline; a second run leaves the file
+byte-identical; a seeded 0600 old file moves to the new path and leaves no old
+file; a seeded 0644 old file makes installation exit non-zero, leaves that file
+in place, and runs no restart; rollback in the sandbox leaves
+torcho/coordinator.token present at mode 0600. Each sandbox is removed after
+its assertions.
+** Evidence
+*** [PASS] 2026-12-15T13:03:37.078Z Leaf 4 PASS: install-local token prep covered by real script regression tests
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: f60ddb3f65addcf8ba9ca02f9e4933cb85f0d84e9bd32bcb0a95bbfb31f5251d
+:RECORDED_AT: 2026-12-15T13:03:37.078Z
+:END:
+Final single gate run: install_local_token 5 passed (fresh 0700 dir and 0600 65-byte token, second run byte-identical, 0600 old path migration, 0644 refusal leaving old file in place, rollback keeping installed token); skill 14 passed; clippy host and Windows target exit 0; docs-check exit 0. install-local create temp token under umask 077 then chmod 600, mv and mode verification; rollback-local leaves token unchanged. token temp file is 0600 from creation.
+
+* DONE Update the supervised manual and boundary reference
+:PROPERTIES:
+:ID: d4c0812a-b3fe-447d-98fd-f5b05d1350ec
+:DEPENDS_ON: efff6d22-ef95-4db0-a190-8e7a2cc58451,975eeee9-599c-4521-8df9-48f9107092e9
+:FILES: crates/herdr-core/src/skill/supervision.md,crates/herdr-core/src/skill/boundaries.org,crates/herdr-core/tests/skill.rs,crates/herdr-core/tests/cli_docs.rs,docs/commands.md
+:RESOURCES: cargo-target
+:END:
+Replace the four environment-variable names in the supervised manual and
+boundary reference. Document the persistent token path, 0600 guard, environment
+precedence, rejected-file unauthenticated state, and install-time generation
+and migration. Change the terminal-manual negative assertions to the new lease
+variable names and keep the retired command-name assertions unchanged. Refresh
+generated command documentation through the existing docs command.
+** Acceptance Criteria
+~cargo test --locked -p herdr-core --test skill --test cli_docs~ exits 0 using
+the real ~torcho~ binary. ~just docs-check~ exits 0. The embedded terminal
+manual contains neither ~TORCHO_LEASE_TOKEN~ nor ~TORCHO_LEASE_GENERATION~; the
+supervised manual contains the persistent path, all four new variable names and
+the install rule. Touched Rust files are strictly below 48,000 bytes.
+** Evidence
+*** [PASS] 2026-12-15T13:03:37.485Z Leaf 5 PASS: supervised manual, boundary reference and generated docs current
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 2ed7e8ebe7d7356250f2629c987cbbba823f4c856d9141ca44fd4f60e96b8d08
+:RECORDED_AT: 2026-12-15T13:03:37.485Z
+:END:
+Final single gate run: skill 14 passed; cli_docs 3 passed; just docs-check exit 0 (cli_docs 3 passed); docs-check log item62-wave3b-docs-check.log. supervision.md states four TORCHO_* variables, persistent path, 0600 guard, explicit empty override, install generation/migration; boundaries.org names TORCHO_WORKTREE_ROOT; docs/commands.md matches generated help.
+
+* DONE Run the final format, lint, docs and full-suite gate
+:PROPERTIES:
+:ID: 19111e52-3cdc-4d97-b878-8282a9d3a23a
+:DEPENDS_ON: d4c0812a-b3fe-447d-98fd-f5b05d1350ec
+:FILES: crates/herdr-core/src/orchestration/identity.rs,crates/herdr-core/src/runtime.rs,crates/herdr-core/src/config.rs,crates/herdr-core/src/paths.rs,crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/api.rs,crates/herdr-core/src/api/types/mod.rs,crates/herdr-core/src/api/run.rs,crates/herdr-core/src/exec.rs,crates/herdr-core/src/api/orchestration/delegate.rs,crates/herdr-core/src/skill/supervision.md,crates/herdr-core/src/skill/boundaries.org,schema/hc.openrpc.json,docs/commands.md,scripts/install-local.sh,scripts/restart-core.sh,scripts/rollback-local.sh,crates/herdr-core/tests/cli_docs.rs,crates/herdr-core/tests/skill.rs
+:RESOURCES: cargo-target
+:END:
+Run the complete repository gate serially in the shared Cargo target
+directory. Confirm the regenerated schema, generated docs, manual text, token
+loading scenarios, install sandbox and file sizes agree. Resolve any failure
+inside the owning leaf scope before this final gate.
+** Acceptance Criteria
+~just check~ exits 0. ~just docs-check~ exits 0. Every Rust file touched by
+this change measures strictly below 48,000 bytes by ~wc -c~. ~rg~ finds no old
+external environment-variable reads or old status fields outside archive and
+the two coordinator deletion lists. The final run creates no worktree-local
+target directory.
+** Evidence
+*** [PASS] 2026-12-15T13:03:37.906Z Leaf 6 PASS: single full gate run all 59 steps exit 0
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 9c9666ce8a9f18fa68c4c5b5bdd6812695cc332f42b5ff46ce9f2f0e7e112d1c
+:RECORDED_AT: 2026-12-15T13:03:37.906Z
+:END:
+Single full gate run logs: /Volumes/LEGION_PSSD/tmp/item62-wave3b-gates5-summary.log and item62-wave3b-*.log. Exits: fmt 0, deny 0, clippy host 0, clippy x86_64-pc-windows-msvc 0, docs-check 0, build 0, test-build 0, lib 507 passed, 48 test executables all exit 0 including m0 13, compat, skill 14, cli_docs 3, install_local_token 5, orchestration_identity 16, orchestration_verify 6, orchestration_delegate 4, orchestration_readiness 7, orchestration_handover 3, orchestration_lease_release 4, distribution, macos_distribution, machines, update, network. Shared target lock held during direct test run; no HC_SESSION=test leftovers; vendor/ghostty restored empty; no worktree target directory. wc -c all touched Rust files under 48000 (largest links.rs 47538, api.rs 46440); rg HC_ORCH_ only deletion lists and test absence assertions; rg '"orch_' schema empty.

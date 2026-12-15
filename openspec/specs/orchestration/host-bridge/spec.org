@@ -47,14 +47,19 @@ function named for it in the design's method table.
 - *THEN* no result carries a lease token, only the lease record with its digest
 
 ** Requirement: Additive changes to released methods
-~server.status~ SHALL keep every existing field and MAY gain optional
-orchestration counters. ~hello~ SHALL keep its generation and every existing
-feature string and MAY gain one feature string. ~terminal.kill~ and
-~terminal.rm~ SHALL gain one optional ~force~ field defaulting to false.
+~server.status~ SHALL keep every released field and SHALL publish its seven orchestration counters only under ~torcho_*~ names.
 
 *** Scenario: An older client still works
 - *WHEN* a client predating the orchestration layer connects and lists terminals
 - *THEN* every call behaves as it did against the released daemon
+
+*** Scenario: Status publishes only the torcho counters
+- *WHEN* server.status is called by an isolated orchestration session with active, parked, held, startup and handover facts
+- *THEN* the response carries torcho_active_runs, torcho_parked_runs, torcho_held_leases, torcho_startup_reconciled, torcho_startup_error, torcho_unreadable_tables and torcho_pending_handover with those observed values, and carries none of the seven old orch_ names
+
+*** Scenario: The regenerated schema carries the new field names
+- *WHEN* rpc.discover is read after schema regeneration
+- *THEN* StatusResult declares the seven torcho_ fields and declares no orch_ field
 
 ** Requirement: The torcho binary shares the hc client
 The system SHALL ship a second binary ~torcho~ in the same crate, sharing
@@ -91,12 +96,7 @@ way to create a run.
 - *THEN* the supervised-run manual prints as pure text, the exit code is zero, and no core connection is attempted
 
 ** Requirement: Delegate runs the shipped steps in order
-~run.delegate~ SHALL enforce host ~worktree_root~, gather graph and sample
-outside ~Core.state~, atomically admit and flush ~Admitted~ before
-provisioning, create or reuse the workspace, mint a token with monotonic
-~HC_ORCH_LEASE_GENERATION~, start the terminal with no coordinator credential,
-acquire the lease via ~Store::apply~, and advance to ~Executing~. Panel defaults
-to ~none~; worker survival defaults to ~ephemeral_parent~.
+~run.delegate~ SHALL 在准入阶段解析两级角色配置并 fail-closed 拒绝非法配置、越权档位与无效技能，再按既有顺序完成原子准入与落盘、工作区创建或复用、能力铸造、终端启动、租约获取与 ~Executing~ 转移。终端启动 SHALL 写入 ~torcho.*~ 标签、~<工作角色词>-<short>~ 名称、~TORCHO_*~ 角色环境变量与状态目录角色说明文件，并在模板路径拼接角色正文后发送首条消息。派发入口 SHALL 不提供 ~--parent~ 参数，面板默认 ~none~，worker 生存默认 ~ephemeral_parent~。
 
 *** Scenario: Dispatch creates a provisioned, executing run
 - *WHEN* a coordinator delegates a startable leaf for a worker
@@ -108,11 +108,19 @@ to ~none~; worker survival defaults to ~ephemeral_parent~.
 
 *** Scenario: Acceptance commands land on the record
 - *WHEN* a delegate request carries its ~accept~ field, a list of shell lines defaulting to empty
-- *THEN* the admitted record carries exactly that list, treats it as immutable from admission, and an empty or omitted list is stored as empty and never counts as a pass; the request's ~role~ field states the admitted run's role as record data and grants the caller no authority
+- *THEN* the admitted record carries exactly that list, treats it as immutable from admission, and an empty or omitted list is stored as empty and never counts as a pass; the request's ~role~ field states the admitted work role as record data and grants the caller no authority
 
 *** Scenario: Delegation refuses when worktree_root is unconfigured
 - *WHEN* neither ~HC_ORCH_WORKTREE_ROOT~ nor ~worktree_root~ in ~config.toml~ is configured and ~run.delegate~ is called
 - *THEN* ~run.delegate~ refuses fail-closed with ~worktree_root_unconfigured~ without admitting a run or creating a worktree
+
+*** Scenario: Invalid role profile refuses before admission
+- *WHEN* the resolved role profile has invalid frontmatter, a permission above its ceiling, an invalid skill entry, or a missing declared skill
+- *THEN* ~run.delegate~ refuses with a typed error before admitting a run and creates no workspace, terminal, or lease
+
+*** Scenario: Role mount lands on the run terminal before execution
+- *WHEN* a valid delegation starts its terminal
+- *THEN* the terminal carries the ~torcho.*~ labels and work-role terminal name, its environment carries the ~TORCHO_*~ variables, the role description file exists under the session state directory, the workspace ~git status~ stays clean, and template runs receive template body then role body then task
 
 ** Requirement: Caller role gates every mutating method
 Each mutating method SHALL resolve the caller's identity as the
@@ -213,13 +221,7 @@ orchestration state permanently wrong or make publication fail permanently.
 - *THEN* the board is rewritten from orchestration state at the current version
 
 ** Requirement: doctor and id report observed facts
-~torcho doctor~ SHALL report holder liveness, barrier presence, leftover git
-lock files, stale or blocked leases from observed records (naming missing
-evidence for a blocked lease), unreadable orchestration tables
-(~workspaces.json~, ~leases.json~, ~runs.json~), and startup reconciliation
-status/failure reason, and SHALL write only when clearing the barrier with a
-non-empty reason through ~lease.clear_barrier~. ~torcho id --json~ SHALL print
-host and environment identity as JSON and exit zero.
+~torcho doctor~ SHALL consume ~torcho_startup_reconciled~, ~torcho_startup_error~ and ~torcho_unreadable_tables~ from server.status and SHALL keep its existing top-level keys. It SHALL write only for barrier clearing with a non-empty reason.
 
 *** Scenario: Doctor names the missing fact
 - *WHEN* a stale lease exists whose bound terminal has no proven exit
@@ -229,14 +231,12 @@ host and environment identity as JSON and exit zero.
 - *WHEN* an orchestration table is unreadable or startup reconciliation failed
 - *THEN* ~torcho doctor~ lists each unreadable table and reports ~startup_reconciled: false~ with the retained startup error reason
 
+*** Scenario: Doctor reads the renamed status fields
+- *WHEN* server.status returns torcho_startup_reconciled false, a startup error and an unreadable table
+- *THEN* doctor reports those observed values under its existing top-level keys
+
 ** Requirement: The manual tracks agent-facing behaviour
-The terminal and supervised manuals SHALL each embed from a single source
-under ~crates/herdr-core/src/skill/~, with one cross-reference line to the
-other binary's ~--skill~ and no copied chapters. The boundary reference
-SHALL embed from the same directory and materialize only through install.
-Stubs SHALL point to their own binary's ~--skill~. ~SKILL.md~ and
-~docs/commands.md~ SHALL track behaviour in the same commit, and the kill
-and rm entries SHALL name the refusal and ~--force~.
+The supervised manual SHALL name the four ~TORCHO_*~ variables, the persistent token path, the 0600 guard and the environment override. The terminal manual SHALL contain neither lease variable.
 
 *** Scenario: Manual review against the surface
 - *WHEN* the manual is read against the registered methods and verbs
@@ -250,6 +250,10 @@ and rm entries SHALL name the refusal and ~--force~.
 - *WHEN* the installable stubs for herdr-core and torcho are read
 - *THEN* the herdr-core stub names ~hc --skill~ and the torcho stub names ~torcho --skill~, each as the source of its full manual
 
+*** Scenario: The terminal manual carries no lease credential name
+- *WHEN* tests/skill.rs reads the embedded terminal manual
+- *THEN* it contains neither ~TORCHO_LEASE_TOKEN~ nor ~TORCHO_LEASE_GENERATION~
+
 ** Requirement: No layout concern enters the runtime
 No method, document, or command SHALL store a layout, tab, pane, or return
 path. Orchestration state that a client renders SHALL travel as documents
@@ -260,16 +264,11 @@ the client chooses to subscribe to.
 - *THEN* the answer is that the runtime stores only documents
 
 ** Requirement: Successor delegation reuses an existing workspace
-When ~run.delegate~ receives ~--workspace <workspace_id>~, it SHALL validate
-workspace existence and repository ~common_dir~ match, refuse ~Active~ or
-~Blocked~ write leases fail-closed with ~workspace_busy~, clear any ~Stale~
-write lease via the unified audited release path, reuse the worktree and branch
-unmodified, mint an incremented ~HC_ORCH_LEASE_GENERATION~, and mark prior
-pending-handover runs on that workspace superseded.
+When ~run.delegate~ receives ~--workspace <workspace_id>~, it SHALL validate identity, SHALL refuse Active or Blocked leases, SHALL clear Stale leases through the audited path, SHALL reuse the workspace, and SHALL mint an incremented ~TORCHO_LEASE_GENERATION~.
 
 *** Scenario: Successor delegation reuses an existing workspace with an incremented lease generation
 - *WHEN* a coordinator calls ~torcho delegate --workspace <workspace_id>~ for a retained orphaned or unreaped workspace with no ~Active~ or ~Blocked~ write lease
-- *THEN* the existing worktree and branch are reused unmodified, the new run receives a fresh capability token and incremented ~HC_ORCH_LEASE_GENERATION~, and prior pending-handover runs on that workspace record ~superseded_by_run_id~
+- *THEN* the existing worktree and branch are reused unmodified, the new run receives a fresh capability token and incremented ~TORCHO_LEASE_GENERATION~, and prior pending-handover runs on that workspace record ~superseded_by_run_id~
 
 *** Scenario: Successor delegation refuses a workspace holding an active or blocked write lease
 - *WHEN* ~run.delegate~ with ~--workspace <workspace_id>~ targets a workspace carrying an ~Active~ or ~Blocked~ write lease
@@ -280,10 +279,7 @@ pending-handover runs on that workspace superseded.
 - *THEN* the ~Stale~ lease is released through the single-writer out-of-lock audited deletion path before the successor acquires its incremented-generation lease
 
 ** Requirement: Run listing exposes the pending-handover view
-~run.list~ (~torcho ls~ and ~torcho ls --handover~) SHALL expose structured
-pending-handover metadata for ~Terminated(outcome = orphaned)~ runs and
-parent-exited unreaped ~Settled~ / ~Verified~ runs whose workspaces remain
-active on disk and un-superseded.
+~run.list~ SHALL return pending-handover runs, and server.status SHALL count the same set under ~torcho_pending_handover~.
 
 *** Scenario: Orphaned and unreaped parent-exited runs appear in handover listing
 - *WHEN* a workspace has an ~orphaned~ run or a parent-exited unreaped ~Settled~ / ~Verified~ run not yet superseded by a successor
@@ -321,11 +317,12 @@ the installed binary only, never bypass TCC; live cutover stays manual.
 ** Requirement: torcho skill install materializes a managed verbatim copy
 ~torcho skill install~ SHALL materialize the embedded supervision source
 and boundary reference into ~.pi/skills/torcho/~, or into
-~$HOME/.agents/skills/torcho/~ with ~--global~. Installed ~SKILL.md~ SHALL
+~$HOME/.agents/skills/torcho/~ with ~--global~ (on Windows,
+~USERPROFILE~ when ~HOME~ is unset or empty). Installed ~SKILL.md~ SHALL
 carry the managed sha256 header, the reference SHALL sit verbatim under
-~references/~, and ~.verbatim-manifest.json~ SHALL record every managed
-file's installed sha256, written last. Install SHALL create no symlink,
-delete no unmanaged file, and connect to no core.
+~references/~, and ~.verbatim-manifest.json~ SHALL record each file's
+sha256, written last. Install SHALL create no symlink
+and delete no unmanaged file.
 
 *** Scenario: Global install writes only the entity directory with header and manifest
 - *WHEN* ~torcho skill install --global~ runs against an isolated home
@@ -336,8 +333,16 @@ delete no unmanaged file, and connect to no core.
 - *THEN* the managed files exist under that directory's ~.pi/skills/torcho/~ and the isolated home's global skill directory is not created
 
 *** Scenario: Global install without HOME writes nothing
-- *WHEN* ~torcho skill install --global~ runs with ~HOME~ unset
+- *WHEN* ~torcho skill install --global~ runs on a POSIX platform with ~HOME~ unset
 - *THEN* the command exits non-zero naming the missing ~HOME~ variable and no skill file is written anywhere
+
+*** Scenario: Windows global install falls back to USERPROFILE
+- *WHEN* ~torcho skill install --global~ runs on Windows with ~HOME~ unset and ~USERPROFILE~ pointing at an isolated profile
+- *THEN* the managed files exist under ~%USERPROFILE%/.agents/skills/torcho/~ and the command exits zero
+
+*** Scenario: Windows global install with neither HOME nor USERPROFILE writes nothing
+- *WHEN* ~torcho skill install --global~ runs on Windows with both ~HOME~ and ~USERPROFILE~ unset
+- *THEN* the command exits non-zero naming both variables and no skill file is written anywhere
 
 ** Requirement: torcho skill check verifies read-only and reports observed drift
 ~torcho skill check~ SHALL resolve the install target for its scope and
@@ -362,3 +367,51 @@ and check SHALL connect to no core.
 *** Scenario: Check succeeds with no core running
 - *WHEN* ~torcho skill check~ runs in an environment where no core session exists
 - *THEN* the check completes from the embedded sources and the on-disk tree alone, with no connection attempt and no daemon started
+
+** Requirement: Installation prepares the persistent coordinator token
+~scripts/install-local.sh~ SHALL prepare the torcho coordinator token before restart, migrate a valid old token, generate a missing token, and stop before restart on failure.
+
+*** Scenario: A fresh sandbox install generates a private token
+- *WHEN* scripts/install-local.sh runs with HC_INSTALL_NO_RESTART=1 against an isolated HOME and XDG_CONFIG_HOME with no token file in either location
+- *THEN* torcho/coordinator.token exists with mode 0600 in a 0700 directory, its content is 64 hexadecimal characters plus one newline, and no restart runs
+
+*** Scenario: A second sandbox install keeps the generated token
+- *WHEN* install-local runs again in the same isolated HOME after a successful generation
+- *THEN* coordinator.token is byte-identical to the first run
+
+*** Scenario: Installation migrates the old token file
+- *WHEN* install-local runs in a sandbox whose herdr-core/coordinator.token has mode 0600 and whose torcho/coordinator.token is absent
+- *THEN* the file appears at torcho/coordinator.token with mode 0600, the old path is absent, and the directory mode is 0700
+
+*** Scenario: Installation refuses a loose old token file before restart
+- *WHEN* the old token file has mode 0644
+- *THEN* install-local exits non-zero, no core restart runs, and the old file stays in place
+
+*** Scenario: Rollback keeps the installed token path
+- *WHEN* rollback-local restores the previous binaries in an isolated home
+- *THEN* torcho/coordinator.token stays present with mode 0600 and the home config path for herdr-core holds no token file
+
+** Requirement: Public and remote installs deliver torcho with skill boundaries
+~scripts/install-local.ps1~ SHALL include ~torcho.exe~ in the built zip.
+~scripts/upgrade-test.sh~ SHALL build the previous ~torcho~ beside its
+core. Public install scripts SHALL install ~torcho~ beside
+~herdr-core~ and refresh the global skill by default, skipping with a
+printed reason for root, system-directory, zip-handoff, and remote
+installs. Remote installs SHALL deliver ~torcho~ when the payload
+carries it and report the delivered file set.
+
+*** Scenario: Windows source install zip carries torcho.exe
+- *WHEN* ~scripts/install-local.ps1~ builds its zip in a checkout
+- *THEN* the zip listing names ~herdr-core.exe~, ~torcho.exe~, and ~conpty/~
+
+*** Scenario: Upgrade test builds the previous torcho beside the previous core
+- *WHEN* ~scripts/upgrade-test.sh~ runs against a previous release ref whose build succeeds
+- *THEN* the staged previous-release directory holds both ~herdr-core~ and ~torcho~ from that ref, and the upgrade suite asserts both binaries on the new tree
+
+*** Scenario: Public script install refreshes the global skill by default
+- *WHEN* ~distribution/install.sh~ completes a non-root install into a directory under the user home against a fake release server
+- *THEN* the installed ~torcho~ global install and check both succeed, and the script output names the refreshed skill target
+
+*** Scenario: Remote machine install delivers torcho and skips the skill write
+- *WHEN* a cross-platform machine install runs through ~hc machine add~ against a fake remote target
+- *THEN* the remote install directory holds ~torcho~ beside ~herdr-core~, no global skill tree is written on the remote, and the reported output names the delivered file set

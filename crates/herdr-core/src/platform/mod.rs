@@ -77,7 +77,7 @@ const CORE_INPUTS: &[&str] = &[
     "HC_SESSION",
     "HC_SOCKET",
     "HC_INSTALL_DIR",
-    "HERDR_RELEASES_URL",
+    "TORCHO_RELEASES_URL",
     "XDG_CONFIG_HOME",
     "XDG_DATA_HOME",
     "XDG_STATE_HOME",
@@ -319,9 +319,9 @@ pub fn legacy_bundle_notice(state: &std::path::Path) {
 pub fn verify_release_bundle(path: &std::path::Path) -> std::io::Result<()> {
     #[cfg(target_os = "macos")]
     if macos_bundle::source_is_bundle(path) {
-        let local = std::env::var("HERDR_RELEASES_URL")
-            .is_ok_and(|url| url.trim_end_matches('/') != "https://releases.herdr.dev");
-        macos_bundle::verify(path.parent().unwrap().parent().unwrap().parent().unwrap(), local)?;
+        // Downloaded bundles always verify under the strict policy; the
+        // release URL no longer feeds the decision.
+        macos_bundle::verify(path.parent().unwrap().parent().unwrap().parent().unwrap(), false)?;
     }
     Ok(())
 }
@@ -342,6 +342,28 @@ pub fn update_source(path: &std::path::Path) -> std::path::PathBuf {
         return path.join(macos_bundle::EXECUTABLE);
     }
     path.to_path_buf()
+}
+
+/// What a Windows swap did with torcho.exe, from files observed beside the
+/// source and in the install folder after the exchange. None elsewhere.
+pub fn torcho_swap_note(from: &std::path::Path, dest: &std::path::Path) -> Option<&'static str> {
+    #[cfg(windows)]
+    {
+        let source_torcho = from.parent()?.join("torcho.exe");
+        let installed_torcho = dest.parent()?.join("torcho.exe");
+        Some(if source_torcho.is_file() && installed_torcho.is_file() {
+            "torcho.exe swapped from the source folder"
+        } else if installed_torcho.is_file() {
+            "torcho.exe kept; none beside the source"
+        } else {
+            "no torcho.exe beside the source or in the install folder"
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (from, dest);
+        None
+    }
 }
 
 pub fn bundle_update_hint() -> Option<&'static str> {
@@ -412,6 +434,16 @@ pub const SSH_LOGIN: &[&str] = &["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"];
 /// This process's environment, without what isn't UTF-8.
 pub fn utf8_vars() -> impl Iterator<Item = (String, String)> {
     std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+}
+
+pub(crate) fn coordinator_token_rejected(path: &std::path::Path, reason: &str) {
+    eprintln!("coordinator_token_rejected source=file reason={reason} path={}", path.display());
+}
+
+pub enum CoordinatorTokenFile {
+    Missing,
+    Rejected(&'static str),
+    Contents(Vec<u8>),
 }
 
 pub(crate) fn environment_key_eq(key: &std::ffi::OsStr, name: &str) -> bool {

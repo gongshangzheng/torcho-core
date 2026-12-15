@@ -43,11 +43,27 @@ fn delegate_params(repo: &Path, program: Value) -> Value {
 fn delegate_creates_an_executing_run_with_a_bound_write_lease() {
     let s = delegate_session();
     let status = s.json(&["server", "status"]);
-    assert_eq!(status["orch_active_runs"], 0, "counters present but zero: {status}");
+    assert_eq!(status["torcho_active_runs"], 0, "counters present but zero: {status}");
+    for old in [
+        "orch_active_runs",
+        "orch_parked_runs",
+        "orch_held_leases",
+        "orch_startup_reconciled",
+        "orch_startup_error",
+        "orch_unreadable_tables",
+        "orch_pending_handover",
+    ] {
+        assert!(status.get(old).is_none(), "old status field {old} must be absent: {status}");
+    }
     let repo = scratch_repo_with_openspec(&s.root);
     let mut conn = long_conn(&s);
+    let lease_env = s.root.join("lease-environment");
+    let program = format!(
+        "printf '%s|%s|%s|%s' \"${{TORCHO_LEASE_TOKEN-unset}}\" \"${{TORCHO_LEASE_GENERATION-unset}}\" \"${{HC_ORCH_LEASE_TOKEN-unset}}\" \"${{HC_ORCH_LEASE_GENERATION-unset}}\" > '{}'; sleep 30",
+        lease_env.display()
+    );
     let reply =
-        common::orchestration::delegate_call(&mut conn, 1, delegate_params(&repo, json!(["sh", "-c", "sleep 30"])));
+        common::orchestration::delegate_call(&mut conn, 1, delegate_params(&repo, json!(["sh", "-c", program])));
     let result = reply.get("result").unwrap_or_else(|| panic!("delegate reply: {reply}"));
     assert_eq!(result["run"]["state"], "executing", "{result}");
     assert_eq!(result["run"]["leaf"], common::orchestration::LEAF_ID);
@@ -64,6 +80,15 @@ fn delegate_creates_an_executing_run_with_a_bound_write_lease() {
     assert_eq!(leases[0]["lease_id"], result["lease_id"]);
     assert_eq!(leases[0]["capability_digest"].as_str().map(str::len), Some(64), "digest stored, token never returned");
     assert!(leases[0].get("token").is_none());
+    common::wait_until("worker terminal writes lease environment", || lease_env.exists());
+    let captured = std::fs::read_to_string(&lease_env).unwrap();
+    let fields: Vec<&str> = captured.split('|').collect();
+    assert_eq!(fields.len(), 4, "{captured}");
+    assert_eq!(fields[0].len(), 64, "{captured}");
+    assert!(fields[0].bytes().all(|b| b.is_ascii_hexdigit()), "{}", fields[0]);
+    assert_eq!(fields[1], "1", "{captured}");
+    assert_eq!(fields[2], "unset", "{captured}");
+    assert_eq!(fields[3], "unset", "{captured}");
 
     let killed = conn.call(4, "run.kill", json!({"run_id": run_id, "attempt": 1, "coordinator_token": COORDINATOR}));
     assert!(killed.get("result").is_some(), "kill reply: {killed}");

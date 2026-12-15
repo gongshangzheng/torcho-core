@@ -10,6 +10,30 @@ mod common;
 use common::*;
 use serde_json::Value;
 
+fn version_of(path: &std::path::Path) -> String {
+    let out = std::process::Command::new(path).arg("--version").output().unwrap();
+    assert!(out.status.success(), "{} --version: {out:?}", path.display());
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+#[test]
+fn both_binaries_are_staged_with_matching_versions() {
+    let old = std::env::var_os("HC_OLD_BIN").map(std::path::PathBuf::from);
+    if let Some(old) = old.as_deref() {
+        let old_torcho = old.with_file_name("torcho");
+        if old_torcho.is_file() {
+            let (core, torcho) = (version_of(old), version_of(&old_torcho));
+            assert_eq!(
+                core.strip_prefix("hc "),
+                torcho.strip_prefix("torcho "),
+                "previous release versions: {core} / {torcho}"
+            );
+        }
+    }
+    let (core, torcho) = (version_of(test_bin()), version_of(common::binary::torcho_test_bin()));
+    assert_eq!(core.strip_prefix("hc "), torcho.strip_prefix("torcho "), "current tree versions: {core} / {torcho}");
+}
+
 #[test]
 fn draft_handover_works_with_a_previous_core_in_both_directions() {
     let Some(old) = std::env::var_os("HC_OLD_BIN").map(std::path::PathBuf::from) else {

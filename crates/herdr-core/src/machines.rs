@@ -544,8 +544,9 @@ pub fn install(paths: &crate::paths::Paths, to: Reach, session: Option<&str>) ->
         let m = crate::releases::manifest(Some(version), &scratch.0).map_err(not_released)?;
         crate::releases::download(&m, &there.replace(' ', "-"), &scratch.0, bundle)?
     };
-    let (exe, bundled) = install_payload(&bin, &scratch.0)?;
-    let n = exe.len();
+    let (payload, bundled, files) = install_payload(&bin, &scratch.0)?;
+    let n = payload.len();
+    let file_list = files.join(" ");
     let session = session.map(|s| format!("HC_SESSION={s} ")).unwrap_or_default();
     if bundled {
         let script = format!(
@@ -553,9 +554,10 @@ pub fn install(paths: &crate::paths::Paths, to: Reach, session: Option<&str>) ->
              head -c {n} > \"$t/core.tar\"; [ $(wc -c < \"$t/core.tar\") -eq {n} ]; \
              tar -xf \"$t/core.tar\" -C \"$t\"; b=\"$t/Herdr Core.app/Contents/MacOS/herdr-core\"; \
              \"$b\" --hc-install-bundle \"$b\" \"$d/herdr-core\"; \
-             {session}\"$d/herdr-core\" server restart > /dev/null; \"$d/herdr-core\" --version"
+             {session}\"$d/herdr-core\" server restart > /dev/null; \
+             printf \"%s (files: {file_list})\\n\" \"$(\"$d/herdr-core\" --version)\""
         );
-        return run_there(paths, to, &format!("sh -c '{script}'"), &exe);
+        return run_there(paths, to, &format!("sh -c '{script}'"), &payload);
     }
     let guard = if macos {
         "case $(readlink \"$d/herdr-core\" || true) in */Contents/MacOS/herdr-core) \
@@ -563,20 +565,30 @@ pub fn install(paths: &crate::paths::Paths, to: Reach, session: Option<&str>) ->
     } else {
         ""
     };
+    let deliver_torcho = files.contains(&"torcho");
+    let torcho_stage = if deliver_torcho {
+        "o=$d/.torcho.new.$$; cp \"$t/torcho\" \"$o\"; chmod 755 \"$o\"; \"$o\" --version > /dev/null || { rm -f \"$c\" \"$o\"; echo \"torcho does not run there\" >&2; exit 4; }; "
+    } else {
+        ""
+    };
+    let torcho_move = if deliver_torcho { "; mv -f \"$o\" \"$d/torcho\"" } else { "" };
     // Into a temp file beside the target, checked whole and running, then swapped.
     let script = format!(
-        "set -e; d=$HOME/.local/bin; mkdir -p $d; {guard}rm -f $d/.herdr-core.new.*; t=$d/.herdr-core.new.$$; \
-         head -c {n} > $t; [ $(($(wc -c < $t))) -eq {n} ] || {{ rm -f $t; echo \"the copy arrived incomplete\" >&2; exit 3; }}; \
-         chmod 755 $t; $t --version > /dev/null || {{ rm -f $t; echo \"this hc does not run there\" >&2; exit 4; }}; \
-         mv -f $t $d/herdr-core; command -v hc > /dev/null 2>&1 || [ -e $d/hc ] || ln -s herdr-core $d/hc; \
-         {session}$d/herdr-core server restart > /dev/null; $d/herdr-core --version"
+        "set -e; d=$HOME/.local/bin; mkdir -p $d; {guard}c=$d/.herdr-core.new.$$; o=$d/.torcho.new.$$; t=$(mktemp -d); \
+         trap \"rm -rf \\\"$t\\\" \\\"$c\\\" \\\"$o\\\"\" EXIT; \
+         head -c {n} > \"$t/payload.tar\"; [ $(wc -c < \"$t/payload.tar\") -eq {n} ] || {{ echo \"the copy arrived incomplete\" >&2; exit 3; }}; \
+         tar -xf \"$t/payload.tar\" -C \"$t\"; cp \"$t/herdr-core\" \"$c\"; chmod 755 \"$c\"; \
+         \"$c\" --version > /dev/null || {{ rm -f \"$c\"; echo \"this hc does not run there\" >&2; exit 4; }}; \
+         {torcho_stage}mv -f \"$c\" $d/herdr-core{torcho_move}; command -v hc > /dev/null 2>&1 || [ -e $d/hc ] || ln -s herdr-core $d/hc; \
+         {session}$d/herdr-core server restart > /dev/null; \
+         printf \"%s (files: {file_list})\\n\" \"$($d/herdr-core --version)\""
     );
-    run_there(paths, to, &format!("sh -c '{script}'"), &exe)
+    run_there(paths, to, &format!("sh -c '{script}'"), &payload)
 }
 
-fn install_payload(bin: &Path, scratch: &Path) -> Result<(Vec<u8>, bool), RpcError> {
+fn install_payload(bin: &Path, scratch: &Path) -> Result<(Vec<u8>, bool, Vec<&'static str>), RpcError> {
     let bundled = bin.ends_with("Herdr Core.app/Contents/MacOS/herdr-core");
-    let path = if bundled {
+    let (archive, files) = if bundled {
         let root = bin.parent().unwrap().parent().unwrap().parent().unwrap();
         let archive = scratch.join("core-bundle.tar");
         let status = std::process::Command::new("tar")
@@ -591,12 +603,26 @@ fn install_payload(bin: &Path, scratch: &Path) -> Result<(Vec<u8>, bool), RpcErr
         if !status.success() {
             return Err(RpcError::internal("cannot pack the core bundle"));
         }
-        archive
+        (archive, vec!["Herdr Core.app"])
     } else {
-        bin.to_path_buf()
+        let archive = scratch.join("core-payload.tar");
+        let dir = bin.parent().unwrap();
+        let torcho = dir.join("torcho");
+        let mut files = vec!["herdr-core"];
+        let mut cmd = std::process::Command::new("tar");
+        cmd.arg("-cf").arg(&archive).arg("-C").arg(dir).arg("herdr-core").env("COPYFILE_DISABLE", "1");
+        if torcho.is_file() {
+            cmd.arg("torcho");
+            files.push("torcho");
+        }
+        let status = cmd.status().map_err(|e| RpcError::internal(e.to_string()))?;
+        if !status.success() {
+            return Err(RpcError::internal("cannot pack the core payload"));
+        }
+        (archive, files)
     };
-    let bytes = std::fs::read(path).map_err(|e| RpcError::internal(e.to_string()))?;
-    Ok((bytes, bundled))
+    let bytes = std::fs::read(archive).map_err(|e| RpcError::internal(e.to_string()))?;
+    Ok((bytes, bundled, files))
 }
 
 /// Windows there: this version's release zip and the installer go to its
@@ -639,10 +665,13 @@ fn install_windows(paths: &crate::paths::Paths, target: &str, session: Option<&s
     run_there(
         paths,
         to,
-        &format!("powershell -NoProfile -ExecutionPolicy Bypass -File hc-install.ps1 hc-install.zip{session}"),
+        &format!(
+            "cmd /d /c \"set HC_INSTALL_NO_SKILL=1&& powershell -NoProfile -ExecutionPolicy Bypass -File hc-install.ps1 hc-install.zip{session}\""
+        ),
         b"",
     )?;
-    run_there(paths, to, &format!("{WINDOWS_HC} --version"), b"")
+    let version = run_there(paths, to, &format!("{WINDOWS_HC} --version"), b"")?;
+    Ok(format!("{version} (files: herdr-core.exe torcho.exe)"))
 }
 
 #[cfg(test)]

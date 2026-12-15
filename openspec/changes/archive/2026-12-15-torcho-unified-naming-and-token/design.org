@@ -1,0 +1,318 @@
+#+TITLE: Design
+
+* Context
+
+本设计实现 Item 62 阶段二规划。主人已经确认外部命名彻底切换、持久化令牌路径、
+安装生成与存量迁移，以及令牌拒绝加载时保持未认证状态四项裁定。当前代码的协调者
+摘要只从
+~HC_ORCH_COORDINATOR_TOKEN~ 启动环境变量生成，字段位于
+~crates/herdr-core/src/runtime.rs~ 的 ~Core~ 结构，摘要计算位于
+~crates/herdr-core/src/orchestration/identity.rs~。固定路径
+~$HOME/.config/herdr-core/coordinator.token~ 已经存在，模式为 ~0600~；本规划
+没有读取该文件内容。
+
+外部接口盘点已经确认 4 个环境变量和 7 个状态字段需要切换：
+~TORCHO_COORDINATOR_TOKEN~、~TORCHO_LEASE_TOKEN~、
+~TORCHO_LEASE_GENERATION~、~TORCHO_WORKTREE_ROOT~，以及以 ~torcho_~ 开头的
+7 个状态字段。仓内 ~orchestration/~ 目录、持久化记录布局、内部变量和终端运行时
+变量保持不变。
+
+* Goals / Non-Goals
+
+** 目标
+
+- 将外部环境变量和状态字段切换到新名称，删除旧名称读取路径并删除旧字段输出。
+- 从 ~${XDG_CONFIG_HOME:-$HOME/.config}/torcho/coordinator.token~ 加载协调者令牌。
+- 由 ~scripts/install-local.sh~ 在文件缺失时生成令牌或迁移旧文件。
+- 在令牌文件权限或格式异常时拒绝加载令牌，同时保持终端面板运行。
+- 使用现有 ~Paths~ XDG 解析和隔离测试会话限制真实令牌文件访问范围。
+- 保持所有触及的 Rust 文件低于 48,000 字节。
+
+** 非目标
+
+- 仓内模块目录、方法表、RPC 参数名和持久化表布局保持现有名称。
+- 守护进程启动阶段保持只读文件状态，文件创建与迁移由安装步骤承担。
+- 文档生成、schema 再生和契约测试以既有固定命令完成，新增测试遵循真实二进制与
+  隔离会话模式。
+
+* Decisions
+
+** 1. 环境变量和状态字段采用单次切换
+
+实现将 4 个环境变量字符串替换为 ~TORCHO_*~ 名称，并将
+~crates/herdr-core/src/api/types/mod.rs~ 中 7 个字段重命名为 ~torcho_*~。
+~crates/herdr-core/src/api.rs~ 的状态填充、
+~crates/herdr-core/src/cli/orch.rs~ 的状态消费和生成 schema 使用同一组名称。
+旧环境变量在守护进程、CLI、终端注入和子进程过滤中全部删除。旧变量名只在协调者
+过滤器中保留一个删除对象，用于清除从旧核心继承的同名变量；状态响应直接省略旧
+字段。
+
+外部进程读取 ~server.status~ 时直接使用新字段。
+~crates/herdr-core/src/cli/orch.rs~ 的 ~doctor~ 逻辑读取新字段，并继续输出自身
+顶层键 ~startup_reconciled~、~startup_error~ 与 ~unreadable_tables~。
+
+** 2. 令牌路径由 Paths 统一解析
+
+新增路径入口设在 ~crates/herdr-core/src/paths.rs~，与现有 config 路径解析使用
+同一个 XDG 配置根。Unix 路径由 ~xdg~ 解析结果拼入
+~torcho/coordinator.token~，回退值为平台数据目录提供的主目录下 ~.config~。
+Windows 路径由 roaming 配置根拼入同一个相对路径。路径入口返回可替换的构造
+值，生产代码在 ~Paths::from_env~ 构造时计算一次。
+
+~crates/herdr-core/src/paths.rs~ 把协调者令牌路径加入 ~Paths~，并在
+~create_dirs~ 中用现有
+~platform::private_dir~ 准备令牌目录。Unix 目录模式为 ~0700~；Windows 目录使用
+现有的 owner-only DACL。
+
+** 3. 身份入口按进程环境与文件顺序解析
+
+~crates/herdr-core/src/orchestration/identity.rs~ 增加单一路径入口
+~coordinator_digest_from_env_and_file~。该入口接收可选的显式令牌路径，调用方
+是 ~Core::start~ 的启动边界。入口按以下顺序执行：
+
+1. 若进程环境包含 ~TORCHO_COORDINATOR_TOKEN~，入口读取该值并交给现有
+   ~digest~ 校验；校验成功时返回摘要，由环境变量覆盖文件来源；校验失败时沿用
+   现有启动传播规则，返回类型化无效摘要错误。显式设置为空或纯空白同样视为
+   显式覆盖，入口不读取令牌文件，空值经去空白后长度为零，进入启动错误传播。
+2. 若环境变量缺失，入口读取协调者令牌文件并进行模式与格式校验；成功时返回摘要。
+3. 若文件缺失，入口返回空摘要。
+4. 若文件权限宽松或内容格式无效，入口先通过
+   ~platform::coordinator_token_rejected~ 输出一条没有秘密的 stderr 诊断，再返回
+   空摘要。
+
+令牌文件解析沿用现有 64 位十六进制摘要规则。文件内容先去掉结尾单个
+CR/LF 序列，再检查长度为 64 且全部字符为 ASCII 十六进制字符。空内容、内部
+换行、长度偏差和非十六进制字符都进入拒绝加载路径。摘要计算沿用
+~orchestration::identity::digest~，进程内存继续保存
+~coordinator_digest: Option<String>~。
+
+环境变量值进入现有摘要规则前先去除首尾空格。文件来源继续执行类型、权限与大小
+检查。
+
+** 4. Core::start 保留文件路径并隔离启动错误
+
+~crates/herdr-core/src/runtime.rs~ 的 ~Core~ 增加
+~coordinator_token_path: PathBuf~。~Core::start~ 调用身份入口时传入
+~paths.coordinator_token_path~，同时把该路径写入新字段。文件缺失、权限异常和
+格式异常都通过入口返回空摘要，~Core::start~ 继续建立终端面板、状态、holder 与
+编排表。环境变量格式无效沿用现有传播：摘要入口返回类型化错误，
+~Core::start~ 对外返回包含该消息的 IO 错误。
+
+文件读取失败和文件格式异常分别进入拒绝加载诊断。诊断只包含路径与原因类别，
+且包含单个空格分隔的固定类别：~reason=permission~、~reason=format~、
+~reason=read~ 或 ~reason=size~。诊断由平台入口输出。
+
+** 5. 平台文件守卫按 OS 隔离
+
+~crates/herdr-core/src/platform/unix.rs~ 增加
+~coordinator_token_file_approved~。该函数使用
+~symlink_metadata~ 检查文件类型，拒绝 symlink、目录和非普通文件；模式
+~0o7777 & 0o077~ 必须为零，当前用户的 UID 必须等于有效 UID。守护进程随后只读取
+现有普通文件，返回字节数超过 128 也进入拒绝路径。
+
+~crates/herdr-core/src/platform/windows.rs~ 增加同名入口。入口使用
+~GetNamedSecurityInfoW~ 读取文件 DACL，比较当前用户与 Everyone SID 共享的
+访问位，并要求共享位为零。文件内容读取继续执行 128 字节上限，超过上限时进入
+拒绝路径。
+
+平台守卫统一暴露单个函数名。共享代码只调用
+~platform::coordinator_token_file_approved~，没有新增 cfg 分支。
+
+** 6. CLI 文件回退和状态字段消费同步更新
+
+~crates/herdr-core/src/cli/orch.rs~ 使用新环境变量名构造 RPC 请求，并把
+~env_token~ 的读取对象切换为 ~TORCHO_LEASE_TOKEN~。协调者令牌填充从核心路径
+读取：
+
+- 请求中的 ~coordinator_token~ 字段存在时，CLI 先读取
+  ~TORCHO_COORDINATOR_TOKEN~；变量缺失时读取当前会话的协调者令牌文件。变量存在
+  但值为空或纯空白时按显式覆盖处理，CLI 发送空令牌且不回退到文件，由守护进程拒绝。
+- 协调者令牌文件继续经过权限和格式守卫；守卫失败时 CLI 写入无秘密诊断，并把
+  请求中的协调者令牌设为空。
+- CLI 输出时，状态字段读取新名称。
+
+~doctor~ 从状态响应读取 ~torcho_startup_reconciled~、
+~torcho_startup_error~ 与 ~torcho_unreadable_tables~。
+
+终端环境注入与子进程过滤在下面两个位置同步切换：
+
+- ~crates/herdr-core/src/api/orchestration/delegate.rs~ 写入
+  ~TORCHO_LEASE_TOKEN~ 与 ~TORCHO_LEASE_GENERATION~。
+- ~crates/herdr-core/src/api/run.rs~ 和
+  ~crates/herdr-core/src/exec.rs~ 在合并显式环境变量之后删除
+  ~TORCHO_COORDINATOR_TOKEN~ 与旧变量名。
+
+** 7. 安装脚本完成生成、迁移与权限设置
+
+~scripts/install-local.sh~ 在构建安装、skill 刷新与核心重启之前运行令牌步骤：
+
+1. 计算
+   ~token_dir="${XDG_CONFIG_HOME:-$HOME/.config}/torcho"~ 和
+   ~token_file="$token_dir/coordinator.token"~，并用
+   ~mkdir -p~ 创建目录，
+   随后以 ~chmod 700 "$token_dir"~ 设置目录权限。
+2. 目标文件存在时跳过生成与迁移。
+3. 目标文件缺失且旧文件存在时，先检查旧文件模式恰为 ~0600~，再用
+   ~mv "$old_token" "$new_token"~ 原子重命名；随后以
+   ~chmod 600 "$new_token"~ 核查并设置新文件权限。权限检查失败时脚本
+   以非零状态退出，核心重启停止。
+4. 目标文件与旧文件均缺失时，脚本通过
+   ~openssl rand -hex 32~ 生成 64 位十六进制令牌，写入同目录临时文件，
+   以 ~chmod 600~ 设置临时文件权限，再以
+   ~mv "$token_tmp" "$token_file"~ 发布。
+
+~HC_INSTALL_NO_RESTART=1~ 与 ~HC_INSTALL_NO_SKILL=1~ 只控制既有重启和 skill
+步骤。
+
+** 8. 手册、边界文档与生成产物同步
+
+~crates/herdr-core/src/skill/supervision.md~ 记录新环境变量、令牌文件路径、
+环境变量覆盖、~0600~ 守卫、拒绝加载状态和安装生成规则。
+~crates/herdr-core/src/skill/boundaries.org~ 的工作区根变量同步更新。
+~crates/herdr-core/tests/skill.rs~ 的负向断言改用新租约变量名；退役命令名断言保持
+原样。
+
+schema 再生固定使用
+~HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0~，生成
+~schema/hc.openrpc.json~。文档生成固定使用
+~just docs~，文档校验固定使用
+~just docs-check~。
+
+* 文件与体积预算
+
+~crates/herdr-core/src/runtime.rs~ 预留约 4,500 字节，当前 41,414 字节，规划上限 46,000 字节。
+~crates/herdr-core/src/cli/orch.rs~ 当前 21,882 字节，规划上限 25,000 字节。
+~crates/herdr-core/src/api.rs~ 当前 46,426 字节，规划上限 47,900 字节。
+~crates/herdr-core/src/orchestration/identity.rs~ 当前 2,505 字节，规划上限 6,000 字节。
+~crates/herdr-core/src/paths.rs~ 当前 7,128 字节，规划上限 10,500 字节。
+~crates/herdr-core/src/config.rs~ 当前 8,924 字节，规划上限 10,000 字节。
+~crates/herdr-core/src/api/types/mod.rs~ 当前 36,840 字节，规划上限 38,500 字节。
+~crates/herdr-core/src/api/run.rs~ 当前 14,491 字节，规划上限 15,500 字节。
+~crates/herdr-core/src/exec.rs~ 当前 12,229 字节，规划上限 13,000 字节。
+~crates/herdr-core/src/api/orchestration/delegate.rs~ 当前 24,660 字节，规划上限 25,500 字节。
+~crates/herdr-core/src/platform/unix.rs~ 当前 36,674 字节，规划上限 38,000 字节。
+~crates/herdr-core/src/platform/windows.rs~ 当前 34,157 字节，规划上限 37,000 字节。
+~crates/herdr-core/src/platform/mod.rs~ 当前 16,560 字节，规划上限 17,500 字节。
+~crates/herdr-core/src/runtime/tests_orchestration.rs~ 当前 24,361 字节，规划上限 27,000 字节。
+~crates/herdr-core/tests/common/mod.rs~ 当前 15,647 字节，规划上限 17,000 字节。
+~crates/herdr-core/tests/common/orchestration.rs~ 当前 9,889 字节，规划上限 12,500 字节。
+~crates/herdr-core/tests/orchestration_identity.rs~ 当前 9,660 字节，规划上限 20,000 字节。
+~crates/herdr-core/tests/orchestration_verify.rs~ 当前 11,017 字节，规划上限 12,000 字节。
+~crates/herdr-core/tests/orchestration_delegate.rs~ 当前 8,067 字节，规划上限 9,500 字节。
+~crates/herdr-core/tests/orchestration_readiness.rs~ 当前 17,105 字节，规划上限 18,000 字节。
+~crates/herdr-core/tests/orchestration_handover.rs~ 当前 19,526 字节，规划上限 20,500 字节。
+~crates/herdr-core/tests/skill.rs~ 当前 21,773 字节，规划上限 27,000 字节。
+~crates/herdr-core/tests/cli_docs.rs~ 当前 12,680 字节，规划上限 14,000 字节。
+~crates/herdr-core/src/runtime.rs~ 的规划空间约 4,500 字节，
+~crates/herdr-core/src/cli/orch.rs~ 的规划空间约 3,100 字节，
+~crates/herdr-core/src/api.rs~ 只承担同等长度的名称替换，剩余空间约 1,500
+字节。实现期间每个叶子验收命令都包含 ~wc -c~ 体积核查，文件超过规划上限时
+在同一叶子内拆分职责并重新计数。
+
+* Decisions on File Boundaries
+
+** 核心状态与令牌路径
+
+- ~crates/herdr-core/src/paths.rs~ 提供协调者令牌路径和路径构造器；环境变量
+  回退到平台配置根。
+- ~crates/herdr-core/src/platform/unix.rs~ 与
+  ~crates/herdr-core/src/platform/windows.rs~ 分别实现守卫和诊断输出。
+- ~crates/herdr-core/src/orchestration/identity.rs~ 拥有令牌格式规则和摘要替换。
+- ~crates/herdr-core/src/runtime.rs~ 只保存路径和摘要字段。
+
+** 环境变量与状态字段
+
+- ~crates/herdr-core/src/config.rs~ 拥有工作区根解析。
+- ~crates/herdr-core/src/cli/orch.rs~ 拥有 CLI 参数填充、状态读取和 doctor 输出。
+- ~crates/herdr-core/src/api.rs~ 与
+  ~crates/herdr-core/src/api/types/mod.rs~ 拥有状态响应；锁内填充。
+- ~crates/herdr-core/src/api/orchestration/delegate.rs~ 拥有租约环境注入。
+- ~crates/herdr-core/src/api/run.rs~ 与
+  ~crates/herdr-core/src/exec.rs~ 拥有子进程环境组装和协调者变量过滤。
+
+** 脚本与文档
+
+- ~scripts/install-local.sh~ 拥有生成、迁移和权限设置。
+- ~scripts/restart-core.sh~ 保持现有白名单，文件加载恢复协调者权限。
+- ~scripts/rollback-local.sh~ 保持回滚后重启核心，令牌文件保持安装后状态。
+- ~crates/herdr-core/src/skill/supervision.md~ 与
+  ~crates/herdr-core/src/skill/boundaries.org~ 同步手册文本。
+
+* 跨进程传输与测试隔离设计
+
+** 守护进程启动顺序
+
+~Core::start~ 先读取显式环境变量。环境变量校验成功时，启动过程直接写入摘要并
+跳过文件读取。环境变量缺失时，启动过程通过平台守卫读取令牌文件；权限或格式
+异常时，入口写入拒绝诊断并返回空摘要。随后启动过程建立状态、holder、终端与
+编排表，终端面板基础运行时进入同一服务环。
+
+** CLI 请求顺序
+
+CLI 的协调者填充读取新变量。变量缺失时，CLI 使用当前会话的协调者令牌路径读取
+文件；读取结果为空时，请求中的协调者令牌保持空值。文件守卫失败时，CLI 输出
+同格式诊断；RPC 请求继续发出，并由守护进程的空摘要拒绝协调者权限。
+
+** 隔离会话配置根
+
+~crates/herdr-core/tests/common/mod.rs~ 的当前会话构造器已经通过
+~env_clear~ 设置 ~HOME~、~XDG_CONFIG_HOME~、~XDG_STATE_HOME~ 与
+~XDG_RUNTIME_DIR~。隔离守护进程的配置根因此指向会话临时目录，路径解析只会得到
+该目录中的 ~torcho/coordinator.token~。
+
+隔离测试继续把环境变量显式写入会话变量集合。
+~crates/herdr-core/tests/common/orchestration.rs~ 的
+~session_stopped~ 构造器只写入新名称。真实令牌文件通过文件来源场景写入会话配置
+目录，测试进程读取该路径并核查摘要。
+
+** 安装脚本沙箱
+
+安装与迁移场景使用独立 ~HOME~、独立 ~XDG_CONFIG_HOME~ 和独立安装目录。旧文件
+先写入沙箱内的 ~herdr-core~ 目录并设置为 ~0600~。运行令牌步骤后，场景核查新
+路径存在、旧路径消失、目录模式为 ~0700~、文件模式为 ~0600~，并核查文件内容
+长度为 65 字节且最后字节为换行。新文件生成场景以
+~openssl rand -hex 32~ 写入临时文件；同一沙箱第二次运行跳过生成，文件字节保持
+不变。
+
+* Risks / Trade-offs
+
+- 命名切换会让引用旧环境变量的外部脚本在升级后失效。实现完成时删除旧变量读取，
+  终端与 exec 环境过滤同步删除旧变量名；手册和 schema 一同更新。
+- 令牌路径切换后，旧核心二进制读取旧文件，新核心读取新文件。安装步骤在二进制
+  安装与核心重启之间完成原子重命名，后续回滚继续读取新路径。
+- ~0600~ 守卫会拒绝组可读或全局可读文件。守护进程保留未认证状态并输出诊断，终端
+  面板继续运行；管理员修正权限后重启核心即可恢复加载。
+- CLI 在请求阶段读取令牌文件。文件权限变化后，下一次 CLI 请求直接得到空令牌，
+  守护进程继续拒绝协调者权限。
+- Windows ACL 守卫需要为平台编译保留额外代码。平台入口保持在
+  ~platform/windows.rs~，共享摘要逻辑继续位于身份模块。
+
+* Migration Plan
+
+** 步骤 1：切换外部名称
+
+更新环境变量常量、CLI 读取、终端注入、子进程过滤、状态类型、状态填充和
+~doctor~ 消费。
+
+** 步骤 2：接入令牌路径与启动加载
+
+扩展 ~Paths~ 和 ~Core~，接入平台守卫、摘要入口、拒绝诊断和 CLI 文件回退。
+
+** 步骤 3：更新安装脚本与手册
+
+在安装脚本中增加生成、迁移和权限步骤，更新监督手册与边界参考，并重新生成帮助文档
+与 schema。
+
+** 步骤 4：运行集成与安装沙箱验收
+
+运行身份、验证、委派、就绪、交接、skill 和文档契约测试；使用独立配置目录运行
+安装、迁移和权限拒载场景。
+
+** 回滚
+
+回滚保持新令牌文件状态。旧令牌值通过新路径继续加载，状态字段和环境变量随二进制
+回滚恢复旧名称。
+
+* Open Questions
+
+- 无未决问题。

@@ -1,0 +1,230 @@
+#+TITLE: Proposal
+
+* Why
+
+本仓的公开分发链路仍然沿用上游 Herdr 的发布基础设施。打包与签名步骤使用上游 Apple Developer ID、App Store Connect 公证凭据和 Azure Artifact Signing；发布作业把产物写入 Cloudflare R2，并用上游维护者账号作为发布条件；安装脚本的默认地址、macOS Bundle 校验和在线更新清单都指向 ~releases.herdr.dev~。这些路径在方案 B 下无法使用：方案 B 不购买 Apple Developer Program 证书，不购买商业 Azure Trusted Signing，面向开源与技术用户分发 ~torcho-core~。
+
+与此同时，本仓已经合入 ~torcho~ 二进制与内置技能命令。~scripts/install-local.sh~ 会在源码安装时同时安装 ~herdr-core~、~hc~ 与 ~torcho~，并刷新全局技能；~scripts/install-local.ps1~、~scripts/package~、~distribution/install.sh~ 与 ~distribution/install.ps1~ 仍然只处理 ~herdr-core~。发布工作流构建的归档因此缺少 ~torcho~，公开安装脚本安装后也无法直接使用 ~torcho~。发布通道与本地源码安装路径之间因此存在行为差异。
+
+本阶段只做全仓只读盘点并编写本提案。阶段一不创建 ~design.org~、~specs/~ 与 ~tasks.org~，不修改 Rust 源码、workflow、安装脚本或 README，不运行 Cargo，不推送远端。主人确认下文的四项选择后，再进入设计、规格与实现。
+
+* 主人裁定 e2029（阶段二固化依据）
+
+主人已拍板以下五项裁定。阶段二的 ~design.org~、~specs/~ 与 ~tasks.org~ 全部以本节为准；下文「需要主人裁定的四项选择」一节保留为阶段一盘点记录，其中标注推荐的选项与本节冲突时，以本节为准。
+
+裁定一（macOS 分发形态）：源码构建安装为主路径，配合本地建证脚本 ~scripts/setup-codesign-cert.sh~ 与 ~scripts/install-local.sh~。~gongshangzheng/torcho-core~ GitHub Releases 同时提供无公证预编译包，附清晰的 ~xattr -dr com.apple.quarantine~ 指引与可选本地重签说明。本轮新增范围中不包含 Homebrew Tap 或 Formula。
+
+裁定二（跨平台归档与安装脚本）：每个平台目标产出单一归档，归档同时包含 ~herdr-core~ 与 ~torcho~。macOS 归档包含 ~Herdr Core.app~、根 ~herdr-core~ 与顶层 ~torcho~；Windows 归档包含 ~herdr-core.exe~、~torcho.exe~ 与 ~conpty/~；Linux 归档包含静态 musl ~herdr-core~ 与 ~torcho~。发布清单保留现有每目标条目模型。~distribution/install.sh~ 与 ~distribution/install.ps1~ 同时安装两个二进制，默认执行 ~torcho skill install --global~ 与 ~torcho skill check --global~，保留 ~HC_INSTALL_NO_SKILL=1~ 跳过开关。root 或系统目录安装、zip 交接与远端机器安装默认跳过技能写入。Windows 下无 ~HOME~ 时依赖 ~USERPROFILE~ 定位全局技能目录的问题在本变更内修复。
+
+裁定三（Bundle 标识兼容边界）：保留 ~dev.herdr.core~、~Herdr Core.app~、launchd 前缀与现有安装路径，优先完成发布通道改造。
+
+裁定四（在线自更新策略）：默认停用指向上游与网络源的 ~hc update~ 自动更新。无参数形式与 ~--version~ 形式返回清晰的不可用提示，提示改用 GitHub 安装脚本或源码重装。~--from~ 本地安装路径保留。~macos_bundle.rs~ 对远端签名的严格拒绝策略保留，远端验签判定不再根据 URL 放宽。
+
+裁定五（发布源环境变量命名）：~HERDR_RELEASES_URL~ 切换为 ~TORCHO_RELEASES_URL~，同步核查测试与 ~platform/mod.rs~ 的环境变量传递清单。其余 ~HC_INSTALL_*~、~HC_VERSION~、~HC_BUNDLE_ONLY~ 与 ~HC_ROLLBACK_DIR~ 保留原名，对齐 Item 62 的命名边界。
+
+* 只读盘点结果
+
+** 发布工作流
+
+~.github/workflows/release.yml~ 当前承担五个平台的构建与发布。该文件包含以下与上游发布身份绑定的内容。
+
+- 第 40 行把 tag 构建绑定到 GitHub ~release~ environment，该环境同时承载 Apple 证书与 R2 凭据。
+- 第 69 至 70 行以 ~cargo build --release --locked --target ... -p herdr-core~ 构建包目标；第 98 至 127 行的 Unix 与 Windows 打包步骤只复制 ~herdr-core~ 或 ~Herdr Core.app~，归档中没有 ~torcho~。
+- 第 77 至 88 行在 tag 构建时强制要求 ~APPLE_CERTIFICATE_P12~ 与 ~APPLE_CERTIFICATE_PASSWORD~，缺少任一凭据就失败。第 89 至 97 行在 tag 构建时调用 ~scripts/mac-notarize~，并读取 ~APPLE_API_KEY~、~APPLE_API_KEY_ID~ 与 ~APPLE_API_ISSUER~。
+- 第 135 至 190 行的 ~sign-windows~ 作业要求 ~github.triggering_actor == 'ogulcancelik'~，使用 Azure Artifact Signing 的 ~herdrsigning~ 账户、Azure OIDC 登录与 ~AZURE_SIGNING_PROFILE~；签名描述仍为 ~Herdr~，描述地址为 ~https://herdr.dev~。方案 B 不采购 Azure Trusted Signing，该作业需要移除或保持禁用。
+- 第 192 至 233 行的 ~publish~ 作业同样要求发布者账号为 ~ogulcancelik~，从 ~R2_ACCESS_KEY_ID~、~R2_SECRET_ACCESS_KEY~、~CLOUDFLARE_ACCOUNT_ID~ 与 ~R2_BUCKET~ 读取 R2 配置，并使用 ~environment: release~。
+- 第 224 至 233 行把归档、~manifest.json~、安装脚本写入 R2 的 ~core/<version>/~、~core/latest.json~、~core/install.sh~ 与 ~core/install.ps1~。工作流没有创建 GitHub Release，也没有上传 GitHub Release 资产；仓库顶部的 ~permissions: contents: read~（第 14 至 15 行）不允许写 release。
+- 发布清单只记录归档的 SHA-256。清单自身没有独立签名；当前信任边界是 R2 服务、HTTPS 与发布账号。
+
+** 安装与打包脚本
+
+- ~distribution/install.sh~ 第 4、10、13 行把默认发布地址写成 ~https://releases.herdr.dev~，并读取 ~HERDR_RELEASES_URL~；第 42 至 44 行按 ~core/latest.json~ 或 ~core/$HC_VERSION/manifest.json~ 取清单；第 53 至 63 行为 R2 下载计数添加 ~?src=install~ 或 ~?src=update~；第 99 至 102 行在默认上游地址上执行上游 Developer ID 校验；第 103 行安装 Bundle；第 109 至 118 行只替换 ~herdr-core~。脚本没有解包或安装 ~torcho~，也没有调用 ~torcho skill install~。
+- ~distribution/install.ps1~ 第 3、26 行使用同一个上游默认地址与 ~HERDR_RELEASES_URL~；第 43 行读取 ~core/latest.json~ 或版本清单；第 64 至 82 行只解包并复制 ~herdr-core.exe~ 与 ~conpty~；第 83 至 85 行创建 ~hc.exe~ 硬链接。脚本没有处理 ~torcho.exe~，也没有全局技能刷新。
+- ~scripts/install-local.ps1~ 第 5 至 13 行构建整包后只把 ~herdr-core.exe~ 与 ~conpty~ 放入 zip，缺少 ~torcho.exe~。这与同目录的 Unix 源码安装脚本行为不一致。
+- ~scripts/install-local.sh~ 第 2 至 5、15、47 至 49、64 至 66、68 至 81 行已经安装 ~herdr-core~、~hc~、~torcho~，调用已安装的 ~torcho skill install --global~ 与 ~torcho skill check --global~，并支持 ~HC_INSTALL_NO_SKILL=1~ 跳过技能步骤。第 52 至 62 行在 macOS 上组装并用本地签名身份签署 ~Herdr Core.app~。该脚本是源码安装入口，不读取发布地址。
+- ~scripts/package~ 第 9 至 26 行只复制 ~herdr-core~ 与可选的 ~Herdr Core.app~；~scripts/mac-bundle~ 第 4 至 12 行只组装以 ~herdr-core~ 为可执行文件的 Bundle。两个脚本都没有 ~torcho~ 参数或归档条目。
+- ~scripts/mac-sign~ 第 2 行说明 ~APPLE_CERTIFICATE_P12~ 用途，第 7 行固定标识为 ~dev.herdr.core~，第 16 至 85 行提供无 P12 时的本地身份或 ad-hoc 回退，第 86 至 117 行提供 Developer ID 路径。~scripts/mac-notarize~ 第 5 至 8 行强制要求五个 Apple 公证相关变量中的三个，第 15 至 56 行提交、等待、装订并做 Gatekeeper 评估。
+- ~scripts/setup-codesign-cert.sh~ 第 3 至 16、81 至 109 行创建并信任本地自签名身份，默认名称为 ~Torcho Local Dev~，可由 ~TORCHO_CODESIGN_IDENTITY~ 覆盖。该路径是方案 B 下源码构建保持 TCC 授权的关键。
+- ~scripts/manifest~ 第 9 至 10、19、22 至 28 行把清单 URL 生成为 ~$RELEASES_URL/core/<version>/<asset>~，只匹配 ~herdr-core-*.tar.gz~ 与 ~herdr-core-*.zip~。改用 GitHub Releases 后，这一 URL 生成规则与 GitHub 的 ~releases/download/v<version>/<asset>~ 路径不一致。
+- ~scripts/upgrade-test.sh~ 第 4 至 23 行只构建并测试旧版 ~herdr-core~，没有验证 ~torcho~ 随归档升级。~scripts/rollback-local.sh~ 第 8 至 9、40 至 55 行已经能恢复 Bundle、~hc~ 与 ~torcho~，但只在源码安装备份内使用。
+
+** macOS Bundle 与签名
+
+- ~distribution/macos-Info.plist~ 第 4 至 7 行固定 ~CFBundleIdentifier = dev.herdr.core~、~CFBundleName = Herdr Core~、~CFBundleExecutable = herdr-core~。
+- ~crates/herdr-core/src/platform/macos_bundle.rs~ 第 8 至 12 行固定官方要求、Bundle ID ~dev.herdr.core~、团队 ~2W9652Q7QR~ 与本地身份默认值；第 30 至 32 行读取 ~TORCHO_CODESIGN_IDENTITY~；第 67 至 85 行区分官方签名、本地身份与 ad-hoc；第 87 至 112 行在官方要求失败后只对本地路径接受本地身份或 ad-hoc；第 163 至 165 行判断 Bundle 安装是否位于用户 HOME；第 245 至 382 行负责 Bundle 安装、保留旧版本、原子交换与别名迁移；第 281 至 283、337 行固定 ~Herdr Core.app~ 目录名；第 414 至 435 行处理裸装完成与旧版提示；第 438 至 440 行判断 Bundle 来源。
+- ~crates/herdr-core/src/platform/macos_launchd.rs~ 第 17 行固定 launchd 作业前缀为 ~dev.herdr.core.~。
+- ~crates/herdr-core/src/platform/mod.rs~ 第 319 至 326 行按 ~HERDR_RELEASES_URL~ 是否等于 ~https://releases.herdr.dev~ 推断远程 Bundle 是否走本地签名校验；第 339 至 345 行处理 Bundle 作为更新来源；第 347 至 350 行给出 Bundle 更新提示；第 352 至 358 行给出隐私授权提示。
+- ~distribution/macos-signing.md~ 第 3 至 15 行要求五个 Apple 凭据，第 17 至 22 行说明标识与 TCC，第 32 至 49 行说明 Bundle、公证和安装路径，第 58 至 62 行把 tag 发布定义为 Developer ID 与公证检查。该文档整体描述上游发布流程，方案 B 下需要重写。
+
+** 在线更新与发布清单
+
+- ~crates/herdr-core/src/releases.rs~ 第 1 至 4 行说明清单来自 ~releases.herdr.dev~；第 25 至 34 行默认地址为该上游域名，错误提示也指向该域名；第 50 至 59 行按 ~core/latest.json~ 与 ~core/<version>/manifest.json~ 取清单；第 83 至 105 行下载归档并调用 ~verify_release_bundle~；第 108 至 125 行校验 SHA-256；第 145 至 148 行生成本机目标名。
+- ~crates/herdr-core/src/cli.rs~ 第 115 至 127 行定义 ~hc update~ 的 ~--from~、~--version~ 与 ~--force~；第 617 至 664 行在无 ~--from~ 时下载清单与归档，并调用 ~update~；第 665 行处理 ~--from~ 的本地更新。当前网络更新只替换 ~herdr-core~ 或 Bundle，不安装归档中的 ~torcho~。
+- ~crates/herdr-core/src/cli/update.rs~ 第 78 至 151 行完成替换与重启。第 96 至 109 行会拒绝包管理器安装；第 116 至 122 行调用平台交换函数；第 144 至 149 行输出更新结果。
+- ~crates/herdr-core/src/platform/windows.rs~ 第 531 至 532 行的 ~RELEASE~ 常量只列出 ~herdr-core.exe~、~conpty\conpty.dll~ 与 ~conpty\x64\OpenConsole.exe~；第 564 至 640 行的 ~swap_in~ 依据该列表暂存和替换文件。新增 ~torcho.exe~ 后，Windows 更新路径需要同步扩展。
+- ~crates/herdr-core/src/machines.rs~ 第 526 至 574 行在跨平台或跨 CPU 安装时读取发布清单并下载归档；第 577 至 600 行对 macOS 只打包 ~Herdr Core.app~；第 602 行以后把 Windows 安装脚本与 zip 发送到远端。远端安装当前只得到 ~herdr-core~，归档中出现 ~torcho~ 不会自动让远端获得 ~torcho~。
+
+** 安装后的 torcho 与技能
+
+- ~crates/herdr-core/src/cli/skill.rs~ 第 32 至 41 行的全局目标只读取环境变量 ~HOME~，并写入 ~$HOME/.agents/skills/torcho~。Windows 的 ~install.ps1~ 计划默认运行 ~torcho skill install --global~ 时，需要先确认 ~HOME~ 在 PowerShell 会话中存在；Windows 通常提供 ~USERPROFILE~。若直接调用，技能安装可能以缺少 ~HOME~ 失败。
+- ~crates/herdr-core/tests/skill.rs~ 第 490 至 509 行把 ~scripts/install-local.sh~ 的安装顺序、备份、技能刷新、跳过开关与重启顺序写成契约测试。公开安装脚本增加 ~torcho~ 与技能刷新后，需要同类契约覆盖。
+- ~distribution/install.sh~ 以 root 运行时当前允许安装独立可执行文件。方案 B 若默认执行 ~torcho skill install --global~，root 运行会把技能写入 root 主目录，或因为 ~HOME~ 指向调用者而写入非预期位置。安装脚本需要为 root 或系统目录安装保留跳过路径。
+
+** 文档、生成物与测试契约
+
+- ~README.md~ 第 8 至 25 行给出 ~releases.herdr.dev~ 的安装命令并说明 ~hc update~，第 176 至 188 行给出源码构建与 ~just install~。README 没有公开安装 ~torcho~ 的步骤，也没有无公证预编译包的隔离属性说明。
+- ~docs/security.md~ 第 94 至 111 行说明默认发布服务、清单校验、Windows 条件签名与 macOS 的 ~2W9652Q7QR~ / ~dev.herdr.core~ 校验。方案 B 下这些段落需要改写为 GitHub Releases、SHA-256 信任边界与无公证提示。
+- ~docs/commands.md~ 第 632 至 645 行是生成的 ~hc update~ 帮助。若在线更新策略或 ~--from~ 说明改变，需要通过 ~just docs~ 刷新并由 ~crates/herdr-core/tests/cli_docs.rs~ 检查。
+- ~crates/herdr-core/tests/update.rs~ 第 20 行与第 11 至 62 行使用 ~HERDR_RELEASES_URL~ 和 ~core/latest.json~ 构造更新测试；第 91 至 151 行验证本地文件更新与终端保留。
+- ~crates/herdr-core/tests/distribution.rs~ 第 20 至 117 行构造假发布站，第 63 至 76 行在 macOS 上调用 ~mac-bundle~、~mac-sign~ 与 ~package~，第 95 至 107 行调用 ~scripts/manifest~；第 125 至 210 行验证安装脚本、Bundle 安装与更新；第 213 至 237 行验证系统级安装；第 240 至 257 行验证 ~HC_BUNDLE_ONLY~；第 259 至 307 行验证 noexec 临时目录；第 309 至 367 行验证远端 Bundle 安装；第 369 至 399 行验证 root 远端独立产物；第 401 至 491 行验证并发安装、别名与宿主应用保护；第 513 至 551 行验证裸装不自动下载；第 553 至 618 行验证安装脚本的下载计数标记；第 621 至 706 行验证 ~hc update~、版本下限、协议代际与其他 CPU 发布物。上述测试大量使用 ~HERDR_RELEASES_URL~、~Herdr Core.app~ 与当前归档布局。
+- ~crates/herdr-core/tests/macos_distribution.rs~ 第 67 至 82 行断言签名包含 ~--identifier dev.herdr.core~；第 85 至 103 行验证本地身份优先；第 106 至 119 行验证证书复用；第 123 至 140 行验证 ad-hoc 回退；第 143 至 182 行验证归档内 Bundle 与独立可执行文件分别可验签；第 185 至 226 行断言 workflow 同时包含 ~mac-sign~ 与 ~mac-notarize~；第 229 至 234 行验证权限描述；第 237 至 294 行验证公证与 Gatekeeper。移除公证步骤或改变 Bundle ID 会直接改动这些测试。
+- ~crates/herdr-core/tests/macos.rs~ 第 51 至 60 行断言可执行文件嵌入 ~dev.herdr.core~ 与 ~Herdr Core~ 身份；第 79 至 83 行断言 launchd 作业前缀为 ~dev.herdr.core.~。
+- ~crates/herdr-core/tests/machines.rs~ 第 251 至 310 行构造 Windows 发布 zip 与 ~manifest.json~，第 310 行设置 ~HERDR_RELEASES_URL~。归档增加 ~torcho.exe~ 后，远端 Windows 安装夹具与安装脚本检查需要同步。
+- ~crates/herdr-core/tests/cli_docs.rs~ 第 225 至 235 行检查 ~docs/commands.md~ 与 README/docs 命令示例。更新帮助文本后需要重新生成文档。
+
+** 盘点结论与范围边界
+
+发布链路的分散点有三类。第一类是发布身份：Apple 证书、公证 API、Azure 签名、上游维护者账号与 R2 凭据。第二类是产物边界：归档只有 ~herdr-core~，没有 ~torcho~；macOS 归档同时带 Bundle 与根可执行文件。第三类是信任边界：默认发布域名与 macOS 团队校验、清单 SHA-256、以及对任意自定义地址自动放宽 Bundle 验签。
+
+本提案不处理与发布通道无关的上游服务地址：~crates/herdr-core/src/network.rs~ 第 45 至 46 行的 ~cloud.herdr.dev~ 与 ~relay-*.herdr.dev~ 属于设备网络能力，~SECURITY.md~ 与 ~CONTRIBUTING.md~ 的 ~herdrdev/herdr-core~ 链接属于问题报告入口，~AGENTS.md~ 第 14 行的维护者名称属于项目说明。它们不参与归档、安装或升级，若需要更换应另立变更，避免与本提案的发布决策混在一起。
+
+* What Changes
+
+** 发布通道
+
+发布工作流从 R2 切换到 ~gongshangzheng/torcho-core~ 的 GitHub Releases。tag 推送触发构建；发布作业用仓库的 ~GITHUB_TOKEN~ 创建或更新对应 tag 的 Release，上传五类归档、~manifest.json~、~latest.json~、~install.sh~ 与 ~install.ps1~。发布作业不再读取 R2 凭据，也不再依赖 ~release~ environment；顶层或发布作业的权限需要从只读改为允许写 Release。~latest.json~ 每次发布都上传，GitHub 的 ~releases/latest/download/latest.json~ 作为最新清单地址。
+
+Release 资产地址约定为 ~https://github.com/gongshangzheng/torcho-core/releases/download/v<version>/<asset>~；版本清单为同目录的 ~manifest.json~，最新清单为 ~https://github.com/gongshangzheng/torcho-core/releases/latest/download/latest.json~。安装脚本与 ~scripts/manifest~ 需要按这个约定生成或读取 URL；当前 ~core/<version>/~ 的 URL 规则要替换，不能保留 R2 路径作为默认回退。
+
+** 归档内容
+
+每个平台每个架构发布一个归档，归档内同时包含 ~herdr-core~ 与 ~torcho~，并保留现有归档文件名 ~herdr-core-<target>.tar.gz~ 或 ~herdr-core-<target>.zip~，让发布清单的目标键和现有测试夹具继续使用同一套目标名。
+
+- Linux x86_64 与 aarch64：静态 musl 的 ~herdr-core~、~torcho~、~LICENSE~ 与 ~THIRD-PARTY-NOTICES~，使用 ~.tar.gz~。
+- macOS x86_64 与 aarch64：~Herdr Core.app~、供旧更新器使用的根 ~herdr-core~、顶层 ~torcho~、~LICENSE~ 与 ~THIRD-PARTY-NOTICES~，使用 ~.tar.gz~。~torcho~ 放在归档顶层，放进 Bundle 内部会改变签名与现有安装逻辑的边界。
+- Windows x86_64：~herdr-core.exe~、~torcho.exe~、~conpty/~、~LICENSE~ 与 ~THIRD-PARTY-NOTICES~，使用 ~.zip~。
+
+~scripts/package~、~scripts/install-local.ps1~、release workflow 的两处打包步骤、发布清单生成和测试夹具都需要加入 ~torcho~。Windows 平台交换列表 ~RELEASE~ 与远端安装路径要判断是否同步安装 ~torcho~；当前网络更新只替换 ~herdr-core~，这一差异在四项裁定中单独处理。
+
+** 安装脚本
+
+~distribution/install.sh~ 与 ~distribution/install.ps1~ 的默认地址改为 GitHub Releases，并同时安装 ~herdr-core~、~hc~ 与 ~torcho~。Unix 保持 ~HC_INSTALL_DIR~ 与 ~$HOME/.local/bin~ 的现有语义；Windows 保持 ~%LOCALAPPDATA%\Programs\herdr-core~、~hc.exe~ 硬链接与 PATH 写入逻辑。macOS 继续使用 ~--hc-install-bundle~ 安装完整 Bundle，并把 ~torcho~ 放到 Bundle 入口同级目录。
+
+安装完成后默认运行 ~torcho skill install --global~，随后运行 ~torcho skill check --global~。保留 ~HC_INSTALL_NO_SKILL=1~ 跳过技能步骤，用于隔离测试、系统目录安装与用户明确拒绝。root 安装、通过本地 zip 或远端机器交接的安装路径应默认跳过全局技能写入，或要求显式开启；Windows 需要先解决 ~HOME~ 与 ~USERPROFILE~ 的解析差异。
+
+** 源码构建入口
+
+macOS 方案 B 的主路径是源码构建安装。README 将给出 ~git clone~、~git submodule update --init --depth 1~、~bash scripts/setup-codesign-cert.sh~ 与 ~bash scripts/install-local.sh~ 的步骤。该路径不生成隔离属性，本地签名身份在多次重建之间保持稳定，TCC 授权可以保留。~HC_INSTALL_NO_RESTART=1~ 与 ~HC_INSTALL_NO_SKILL=1~ 的既有语义保持不变。
+
+GitHub Releases 的无公证预编译包作为次选路径。README 与 ~docs/security.md~ 将明确说明浏览器下载会带隔离属性，需要执行 ~xattr -dr com.apple.quarantine~ 后才能启动；可选指引是下载源码后在本地重新运行 ~scripts/mac-sign~ 或源码安装脚本，以稳定身份重新签名。预编译包的 ad-hoc 签名会随版本变化，TCC 授权可能在升级后重新询问，这一点需要写明。
+
+** 文档与测试
+
+README、~docs/security.md~、~distribution/macos-signing.md~ 与生成的 ~docs/commands.md~ 随发布通道、签名策略和更新策略更新。测试方面，假发布站、归档夹具、安装脚本断言、macOS 签名断言与 workflow 断言同步调整；新增 ~torcho~ 存在于归档、安装后位于目标目录、技能刷新成功与跳过开关生效的覆盖。当前 ~production_signing_covers_both_release_targets~ 对 ~mac-notarize~ 的 workflow 断言在方案 B 下不能保留原样。
+
+* 需要主人裁定的四项选择
+
+** 选择一：macOS 方案 B 的分发形态
+
+选项 A：以源码构建安装为主，GitHub Releases 提供无公证预编译包。
+
+- 源码路径需要 Rust、Zig 0.16 与仓库依赖，执行 ~scripts/setup-codesign-cert.sh~ 后在本地生成 ~Torcho Local Dev~ 身份，再由 ~scripts/install-local.sh~ 组装、签名、安装 ~Herdr Core.app~ 与 ~torcho~。本地产物没有隔离属性，TCC 授权以稳定本地身份保存。
+- 预编译路径面向没有工具链的用户。用户下载归档后需要移除隔离属性，或按文档在本地重新签名。该路径的 TCC 授权稳定性取决于 ad-hoc 签名，升级后可能重新询问。
+- 该选项改动集中在安装脚本、签名说明与发布产物，不引入新的包管理器仓库。
+
+选项 B：在选项 A 之外增加 Homebrew Tap 或源码 Formula。
+
+- 需要独立的 tap 仓库、Formula 版本与 SHA-256 更新、Rust 与 Zig 构建依赖，以及 macOS 两个架构的构建或 bottle 维护。每次发布都要同步 Formula。
+- Homebrew 的安装前缀、链接方式与用户 HOME 下的 ~Herdr Core.app~ 路径不一致；Formula 直接安装二进制时会绕过 Bundle、launchd 与 TCC 的现有语义。~brew upgrade~ 也不会执行 ~scripts/restart-core.sh~ 与技能刷新。
+- 若要保留 Bundle 与 TCC 语义，需要额外的 cask 或 post-install 迁移步骤，维护面大于当前发布通道本身。
+
+影响与推荐：选项 A 覆盖方案 B 的核心目标，复杂度与维护面最低，且与现有源码安装脚本、签名脚本和文档可以直接衔接。建议阶段一采用选项 A，把 Homebrew 入口留到有明确用户需求且发布通道稳定之后；若增加，优先考虑只安装命令行的源码 Formula，并明确不支持 Bundle 与 TCC 语义。
+
+** 选择二：发布产物内容与跨平台安装脚本边界
+
+选项 A：每个目标一个归档，归档同时包含 ~herdr-core~ 与 ~torcho~；安装脚本同时安装两者并默认刷新全局技能。
+
+- 发布清单继续保持每个目标一个 SHA-256，归档名称保持 ~herdr-core-<target>~，目标键保持 ~linux-x86_64~、~macos-aarch64~、~windows-x86_64~ 等现有格式。
+- Unix 安装脚本从归档顶层取得 ~torcho~，与 ~herdr-core~ 安装到同一目录；macOS 将 ~torcho~ 放在归档顶层，不放进 ~Herdr Core.app~；Windows 将 ~torcho.exe~ 复制到 ~%LOCALAPPDATA%\Programs\herdr-core~。
+- 安装脚本调用已安装的 ~torcho skill install --global~ 与 ~torcho skill check --global~，保留 ~HC_INSTALL_NO_SKILL=1~。root 安装、zip 交接与远端机器安装默认跳过技能写入。
+- 需要同步扩展 ~scripts/package~、Windows 打包步骤、~scripts/install-local.ps1~、测试夹具、Windows ~RELEASE~ 列表以及远端安装路径。远端机器安装是否同步安装 ~torcho~ 要在设计阶段明确；若不同步，文档必须说明远端只有 ~herdr-core~。
+
+选项 B：为 ~herdr-core~ 与 ~torcho~ 分别发布归档，安装脚本按需下载。
+
+- 发布资产数量翻倍，~scripts/manifest~ 的 targets 结构、安装脚本的下载与校验逻辑、伪发布测试站都要扩展；每个目标需要两个 SHA-256 或引入新的清单结构。
+- macOS Bundle 与 ~torcho~ 的版本绑定关系变弱，升级可能只更新其中一个二进制，技能与监督手册的版本也会分离。
+
+影响与推荐：选项 A 复用现有归档名、目标键、安装路径和校验模型，改动面更小，升级时两个二进制保持同一版本。建议采用选项 A，并在设计中明确远端机器安装与 root 安装的技能写入边界。
+
+** 选择三：Bundle ID 与 Herdr.app 兼容边界
+
+选项 A：保留 ~dev.herdr.core~、~Herdr Core.app~、~herdr-core~ 与现有安装路径。
+
+- 仓内可见的身份契约包括 Info.plist 的 Bundle ID 与应用名、~macos_launchd~ 的作业前缀、~Herdr Core.app~ 目录名、~$HOME/.local/share/herdr-core/active/Herdr Core.app~ 路径与 ~current~ 别名。保留这些名称可以避免迁移旧 Bundle、重授 TCC 与改动大量安装/测试路径。
+- 上游 Herdr 的正式签名团队校验仍然保留在代码中；方案 B 的预编译包走 ad-hoc 或本地身份分支，不会被误认为官方 Developer ID 签名。
+- 风险是同一台机器上的上游 Herdr Core 与 Torcho 使用相同 Bundle ID，LaunchServices、launchd 标签与 TCC 记录可能冲突；ad-hoc 预编译包在版本变化后也可能重新触发隐私授权。外部 Herdr.app 的实际发现逻辑不在本仓，保留名称只能保证仓内可见契约不变，不能替代真实 Herdr.app 环境的验证。
+
+选项 B：启用独立标识，例如 ~dev.torcho.core~ 与 ~Torcho Core.app~。
+
+- 需要同步修改 Info.plist、签名标识、~macos_bundle~ 常量、launchd 前缀、Bundle 目录名、安装路径、归档顶层名称、文档和测试。已有 ~Herdr Core.app~ 安装需要迁移或重新安装，TCC 授权会按新标识重新建立。
+- 该选项消除与上游应用的标识冲突，产品身份更清晰；代价是迁移面大，且必须在有 Herdr.app 的环境中确认桌面端仍能找到或兼容新的核心。
+
+影响与推荐：阶段一建议保留选项 A，优先完成发布通道与安装内容，避免把品牌迁移、TCC 重授和外部应用兼容验证混入同一变更。若主人要求上游 Herdr 与 Torcho 在同一台机器长期共存，或公开分发必须使用独立产品标识，则选择选项 B，并把迁移与 Herdr.app 实测列为设计阶段的前置条件。
+
+** 选择四：在线自更新策略
+
+选项 A：把默认在线更新源切换为 ~gongshangzheng/torcho-core~ 的 GitHub Releases，并以发布清单的 SHA-256 校验作为主要校验。
+
+- ~hc update~ 默认读取 GitHub 的 ~latest.json~ 或版本 ~manifest.json~，下载归档并校验 SHA-256；下载与安装逻辑继续使用 ~releases.rs~ 与平台交换函数。
+- macOS 没有官方 Developer ID 时，需要把 Bundle 校验策略从“地址是否为上游域名”改为显式来源策略：官方 GitHub 源可以接受带正确 Bundle ID 的 ad-hoc 或本地身份签名，其他自定义源需要用户显式信任。不能继续用“地址不等于上游”作为自动放宽验签的条件。
+- 更新路径需要同时处理 ~torcho~：Unix 安装脚本与在线更新都要把归档中的 ~torcho~ 安装到目标目录；Windows 的 ~RELEASE~ 列表与 ~swap_in~ 需要增加 ~torcho.exe~；全局技能刷新要在两个二进制都就位后执行。
+- 信任边界是 GitHub 账号、仓库权限、HTTPS 与发布清单的 SHA-256。清单没有独立签名，ad-hoc 签名证明 Bundle 自签名后未被修改，不能证明发布者身份；控制仓库或 Release 的攻击者可以同时替换归档与清单。对安全敏感的用户，源码构建仍然是唯一不依赖预编译产物的路径。
+
+选项 B：默认停用指向上游的在线自更新，统一通过安装脚本或源码重装覆盖升级。
+
+- ~hc update~ 无参数与 ~--version~ 形式返回明确的不可用错误，提示运行 GitHub 安装脚本或源码安装脚本；~--from~ 继续保留给显式本地构建与开发者。
+- ~macos_bundle~ 的远程路径继续保持严格拒绝本地身份与 ad-hoc 签名，不因为公开分发而放宽；这样不会把未公证 Bundle 纳入自动替换信任链。
+- 安装脚本本身仍然下载归档并校验 SHA-256，并同时安装 ~herdr-core~、~torcho~ 与技能；升级步骤是用户显式执行的安装脚本或源码重装，失败时保留旧安装与回滚备份。
+- 跨平台或跨 CPU 的 ~hc machine add~ 与 ~hc machine update~ 仍需要发布清单；设计阶段需要明确这些路径是否继续使用 GitHub 清单，以及远端机器是否安装 ~torcho~。
+
+影响与推荐：选项 B 的安全边界最清晰，保留当前 ~macos_bundle~ 对远程签名的严格要求，也避免在没有独立签名的情况下扩展自动更新信任链；代价是用户升级要重新运行安装脚本。选项 A 保留 ~hc update~ 的便利，但需要新增 GitHub 发布清单、显式来源策略与跨平台 ~torcho~ 原子更新，且信任边界仍以 GitHub 与 SHA-256 为基础。阶段一建议采用选项 B：默认停用在线自更新，保留 ~--from~ 与安装脚本升级；若主人需要自动更新，再单独立项设计独立签名的清单或更新密钥。
+
+* 环境变量命名边界
+
+当前与发布、安装和签名相关的外部变量分为三组。
+
+- 发布源变量 ~HERDR_RELEASES_URL~ 出现在 ~crates/herdr-core/src/releases.rs:26~、~crates/herdr-core/src/platform/mod.rs:80~ 与 ~322~、~distribution/install.sh:13~、~distribution/install.ps1:26~，以及 ~crates/herdr-core/tests/update.rs:20~、~crates/herdr-core/tests/distribution.rs~ 的多个位置、~crates/herdr-core/tests/machines.rs:310~ 与 ~docs/security.md:111~。该名称来自上游，建议改为 ~TORCHO_RELEASES_URL~，并从代码、脚本、测试与文档中移除旧名称。
+- 安装目录与版本变量 ~HC_INSTALL_DIR~、~HC_VERSION~ 出现在 ~distribution/install.sh:9-14,42-43~、~distribution/install.ps1:9-10,27,43~、~crates/herdr-core/src/platform/macos_bundle.rs:319~、~scripts/install-local.sh:4,17~、~scripts/rollback-local.sh:17-18~ 与相关测试。~HC_BUNDLE_ONLY~、~HC_INSTALLING~、~HC_INSTALL_NO_RESTART~、~HC_INSTALL_NO_SKILL~ 与 ~HC_ROLLBACK_DIR~ 也是既有安装/回滚开关。
+- 签名身份变量 ~TORCHO_CODESIGN_IDENTITY~ 已存在于 ~scripts/mac-sign:21~、~scripts/setup-codesign-cert.sh:10~、~crates/herdr-core/src/platform/macos_bundle.rs:31~ 与 ~crates/herdr-core/tests/macos_distribution.rs:62,91,132,208~。
+
+Item 62 已锁定外部环境变量切换到 ~TORCHO_*~ 的范围为四个 ~HC_ORCH_*~ 变量，并明确保留 ~HC_INSTALL_*~、~HC_ROLLBACK_DIR~、~HC_VERSION~ 与 ~HC_BUNDLE_ONLY~ 等安装/开发工具变量；本提案不改变该裁定。建议只把发布源变量 ~HERDR_RELEASES_URL~ 改为 ~TORCHO_RELEASES_URL~，其余 ~HC_*~ 安装变量保持原名，旧名称不保留兼容别名。这样 ~TORCHO_*~ 承担产品身份与分发端点，~HC_*~ 承担运行时、会话与既有安装开关，两套前缀的边界可以用一条规则说明，测试也不会出现双读回退。
+
+若主人希望把安装目录、版本与跳过开关一并迁入 ~TORCHO_INSTALL_*~ 体系，则需要与 Item 62 的锁定结果重新协调，并为现有脚本、文档和测试提供一段迁移期。该方案的改动面明显更大，建议另立变更，避免与本提案的发布通道决策同时进行。
+
+~TORCHO_RELEASES_URL~ 的信任语义需要单独写清：官方默认值指向 ~gongshangzheng/torcho-core~ 的 GitHub Releases；测试与镜像可以覆盖该变量，但覆盖值不自动获得 macOS 本地签名验签的放宽。自定义源需要用户显式声明信任，或者只使用 ~hc update --from~ 的本地文件路径。
+
+* Capabilities
+
+** New Capabilities
+
+- ~distribution/release-channel~：GitHub Releases 发布产物、归档内容、安装脚本、无公证 macOS 预编译包与在线更新策略。阶段一不创建该能力目录；主人确认四项裁定后，在设计阶段补充 ~specs/distribution/release-channel/spec.org~ 的增量。
+
+** Modified Capabilities
+
+- ~orchestration/host-bridge~：安装脚本在安装 ~herdr-core~ 与 ~hc~ 之外安装 ~torcho~、刷新全局技能、保留 ~HC_INSTALL_NO_SKILL=1~，以及远端机器安装的技能写入边界。现有 ~openspec/specs/orchestration/host-bridge/spec.org~ 已包含 ~scripts/install-local.sh~ 与技能安装的要求；阶段一不修改该规格，设计阶段补充增量。
+
+* Impact
+
+- 发布运维：release workflow 的权限、触发器、打包、签名、公证、Windows 签名与发布目标从 R2 与 Apple/Azure 凭据改为 GitHub Releases；发布账号条件从 ~ogulcancelik~ 改为仓库所有者条件。需要维护 GitHub Release 资产与 ~latest.json~。
+- 安装行为：Linux、macOS、Windows 的默认安装地址、归档内容、安装目录与 PATH 行为改变；全局技能刷新新增默认步骤与跳过路径；root、Windows、远端机器安装需要额外边界处理。
+- macOS 信任与隐私：源码构建继续使用本地身份与 Bundle；预编译包使用 ad-hoc 签名且没有公证，Gatekeeper 隔离属性与 TCC 授权行为需要文档化；若选择独立 Bundle ID，则旧安装、TCC 授权与外部 Herdr.app 兼容需要迁移和实测。
+- 在线更新：若采用选项 B，~hc update~ 的网络路径停用，~--from~ 保留；若采用选项 A，~releases.rs~、~platform/mod.rs~、~macos_bundle.rs~、~platform/windows.rs~、~cli.rs~ 与安装脚本都要扩展来源策略与 ~torcho~ 更新。
+- 测试与文档：~distribution.rs~、~macos_distribution.rs~、~update.rs~、~machines.rs~、~macos.rs~、~skill.rs~、~cli_docs.rs~ 的断言与夹具需要调整；README、~docs/security.md~、~distribution/macos-signing.md~ 与 ~docs/commands.md~ 需要更新。`just check` 与文档检查在实现阶段必须通过。
+- 兼容性：归档名称与目标键可以保持不变；Bundle ID、应用名、可执行文件名与安装路径属于行为契约，变更时需要迁移旧安装并重新授权。
+- 不在本变更范围内：~cloud.herdr.dev~、~relay-*.herdr.dev~ 等设备网络服务地址，上游问题报告链接，以及 ~AGENTS.md~ 中的维护者说明。它们不参与发布归档、安装或升级。
+
+* 阶段一验证与后续
+
+阶段一完成后运行 ~openspec status --change torcho-public-release-path-b~ 与 ~openspec validate torcho-public-release-path-b --strict~。由于本阶段禁止创建 ~specs/~，严格校验会报告缺少规格增量；该结果如实记录，不使用 ~skip_specs: true~ 掩盖。全仓只读盘点、提案要点与四项裁定选项另写入 ~/Volumes/LEGION_PSSD/tmp/item66-release-b-proposal-report-20261215.md~。
+
+阶段二在主人确认四项裁定后创建设计、规格与任务，再修改 workflow、安装脚本、Rust 源码、README 与测试。阶段一不运行 Cargo，不修改源码，不推送远端。

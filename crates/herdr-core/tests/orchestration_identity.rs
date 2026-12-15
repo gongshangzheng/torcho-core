@@ -39,22 +39,26 @@ fn self_reported_identity_cannot_clear_the_barrier() {
 #[test]
 fn terminal_and_exec_filter_inherited_and_explicit_coordinator_credentials() {
     let s = session();
-    for extra in [json!({}), json!({"HC_ORCH_COORDINATOR_TOKEN": "explicit-secret"})] {
+    for extra in [
+        json!({}),
+        json!({"TORCHO_COORDINATOR_TOKEN": "explicit-secret"}),
+        json!({"HC_ORCH_COORDINATOR_TOKEN": "explicit-secret"}),
+    ] {
         let reply = s.connect().call(
             1,
             "machine.exec",
             json!({
-                "line": "printf '%s' \"${HC_ORCH_COORDINATOR_TOKEN-unset}\"", "env": extra,
+                "line": "printf '%s|%s' \"${TORCHO_COORDINATOR_TOKEN-unset}\" \"${HC_ORCH_COORDINATOR_TOKEN-unset}\"", "env": extra,
             }),
         );
-        assert_eq!(reply["result"]["stdout"], "dW5zZXQ=", "{reply}");
+        assert_eq!(reply["result"]["stdout"], "dW5zZXR8dW5zZXQ=", "{reply}");
         let file = s.root.join("terminal-environment");
         let reply = s.connect().call(2, "terminal.run", json!({
-            "argv": ["sh", "-c", format!("printf '%s' \"${{HC_ORCH_COORDINATOR_TOKEN-unset}}\" > '{}'", file.display())],
+            "argv": ["sh", "-c", format!("printf '%s|%s' \"${{TORCHO_COORDINATOR_TOKEN-unset}}\" \"${{HC_ORCH_COORDINATOR_TOKEN-unset}}\" > '{}'", file.display())],
             "env": extra, "wait": true,
         }));
         assert!(reply.get("result").is_some(), "{reply}");
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "unset");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "unset|unset");
     }
     let torcho = common::orchestration::torcho_bin();
     let out = s.program(torcho).args(["doctor", "--clear-barrier", "CLI credential regression"]).output().unwrap();
@@ -229,4 +233,202 @@ fn wrong_coordinator_token_refuses_merge_remove_and_decide_without_state_change(
         assert_eq!(reply["error"]["data"]["kind"], "role_denied", "{decision}: {reply}");
         assert_eq!(common::orchestration::stored(&s2), before, "{decision} must not mutate state");
     }
+}
+
+fn write_barrier(s: &Session) {
+    let dir = s.root.join("state/herdr-core/test/orchestration");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(".recovery-barrier.json"), "{}").unwrap();
+}
+
+fn clear_barrier(s: &Session, token: &str) -> Value {
+    s.connect().call(1, "lease.clear_barrier", json!({"reason": "token file regression", "coordinator_token": token}))
+}
+
+fn panel_starts(s: &Session) {
+    let reply = s.connect().call(1, "terminal.run", json!({"argv": ["true"], "wait": true}));
+    assert!(reply.get("result").is_some(), "{reply}");
+}
+
+fn daemon_log(s: &Session) -> String {
+    std::fs::read_to_string(s.root.join("direct-core.log")).unwrap_or_default()
+}
+
+#[test]
+fn persistent_token_file_loads_at_startup() {
+    let s = common::orchestration::session_with_token_file(format!("{COORDINATOR}\n").as_bytes(), 0o600);
+    assert!(!daemon_log(&s).contains("coordinator_token_rejected"), "{}", daemon_log(&s));
+    write_barrier(&s);
+    let reply = clear_barrier(&s, COORDINATOR);
+    assert!(reply.get("result").is_some(), "{reply}");
+    assert_eq!(
+        std::fs::read_to_string(s.root.join("config/torcho/coordinator.token")).unwrap(),
+        format!("{COORDINATOR}\n")
+    );
+}
+
+#[test]
+fn environment_override_replaces_persistent_token_file() {
+    let env_token = "ff".repeat(32);
+    let mut s = common::orchestration::session_stopped_without_coordinator();
+    s.env.push(("TORCHO_COORDINATOR_TOKEN".into(), env_token.clone()));
+    common::orchestration::write_token_file(&s, format!("{COORDINATOR}\n").as_bytes(), 0o600);
+    common::orchestration::start(&s);
+    write_barrier(&s);
+    let refused = clear_barrier(&s, COORDINATOR);
+    assert_eq!(refused["error"]["data"]["kind"], "role_denied", "{refused}");
+    let reply = clear_barrier(&s, &env_token);
+    assert!(reply.get("result").is_some(), "{reply}");
+}
+
+#[test]
+fn missing_token_file_starts_unauthenticated_without_rejection() {
+    let s = common::orchestration::session_stopped_without_coordinator();
+    common::orchestration::start(&s);
+    assert!(!daemon_log(&s).contains("coordinator_token_rejected"), "{}", daemon_log(&s));
+    assert!(!s.root.join("config/torcho/coordinator.token").exists());
+    let refused = clear_barrier(&s, COORDINATOR);
+    assert_eq!(refused["error"]["data"]["kind"], "role_denied", "{refused}");
+    panel_starts(&s);
+}
+
+#[test]
+fn loose_token_file_rejected_but_panels_start() {
+    let s = common::orchestration::session_with_token_file(format!("{COORDINATOR}\n").as_bytes(), 0o644);
+    assert!(daemon_log(&s).contains("coordinator_token_rejected source=file reason=permission"), "{}", daemon_log(&s));
+    let refused = clear_barrier(&s, COORDINATOR);
+    assert_eq!(refused["error"]["data"]["kind"], "role_denied", "{refused}");
+    panel_starts(&s);
+}
+
+#[test]
+fn invalid_token_file_rejected_but_panels_start() {
+    for contents in [
+        Vec::new(),
+        format!("{}\n", "z".repeat(64)).into_bytes(),
+        format!("{}abcd\n{}ef\n", "a".repeat(32), "b".repeat(32)).into_bytes(),
+        format!("{COORDINATOR}\nextra\n").into_bytes(),
+    ] {
+        let s = common::orchestration::session_with_token_file(&contents, 0o600);
+        assert!(
+            daemon_log(&s).contains("coordinator_token_rejected source=file reason=format"),
+            "contents {contents:?} log: {}",
+            daemon_log(&s)
+        );
+        let refused = clear_barrier(&s, COORDINATOR);
+        assert_eq!(refused["error"]["data"]["kind"], "role_denied", "{refused}");
+        panel_starts(&s);
+    }
+}
+
+#[test]
+fn oversized_token_file_rejected_but_panels_start() {
+    let contents = vec![b'a'; 200];
+    let s = common::orchestration::session_with_token_file(&contents, 0o600);
+    assert!(daemon_log(&s).contains("coordinator_token_rejected source=file reason=size"), "{}", daemon_log(&s));
+    let refused = clear_barrier(&s, COORDINATOR);
+    assert_eq!(refused["error"]["data"]["kind"], "role_denied", "{refused}");
+    panel_starts(&s);
+}
+
+#[test]
+fn symlinked_token_file_rejected_but_panels_start() {
+    let s = common::orchestration::session_stopped_without_coordinator();
+    let target = s.root.join("outside-token");
+    std::fs::write(&target, format!("{COORDINATOR}\n")).unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let link = s.root.join("config/torcho/coordinator.token");
+    std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    common::orchestration::start(&s);
+    assert!(daemon_log(&s).contains("coordinator_token_rejected source=file reason=permission"), "{}", daemon_log(&s));
+    let refused = clear_barrier(&s, COORDINATOR);
+    assert_eq!(refused["error"]["data"]["kind"], "role_denied", "{refused}");
+    panel_starts(&s);
+}
+
+#[test]
+fn crlf_terminated_token_file_loads_at_startup() {
+    let s = common::orchestration::session_with_token_file(format!("{COORDINATOR}\r\n").as_bytes(), 0o600);
+    assert!(!daemon_log(&s).contains("coordinator_token_rejected"), "{}", daemon_log(&s));
+    write_barrier(&s);
+    let reply = clear_barrier(&s, COORDINATOR);
+    assert!(reply.get("result").is_some(), "{reply}");
+}
+
+#[test]
+fn token_file_size_boundary_separates_format_from_size() {
+    let at_limit = vec![b'a'; 128];
+    let s = common::orchestration::session_with_token_file(&at_limit, 0o600);
+    assert!(daemon_log(&s).contains("coordinator_token_rejected source=file reason=format"), "{}", daemon_log(&s));
+    panel_starts(&s);
+    let over_limit = vec![b'a'; 129];
+    let s = common::orchestration::session_with_token_file(&over_limit, 0o600);
+    assert!(daemon_log(&s).contains("coordinator_token_rejected source=file reason=size"), "{}", daemon_log(&s));
+    panel_starts(&s);
+}
+
+#[test]
+fn empty_or_whitespace_override_never_falls_back_to_file() {
+    for value in ["", "   "] {
+        let s = common::orchestration::session_stopped_without_coordinator();
+        common::orchestration::write_token_file(&s, format!("{COORDINATOR}\n").as_bytes(), 0o600);
+        let out = s.cmd().arg("serve").env("TORCHO_COORDINATOR_TOKEN", value).output().unwrap();
+        assert!(!out.status.success(), "empty override must refuse daemon startup");
+        let shown = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(shown.contains("64 hexadecimal"), "{shown}");
+    }
+    let s = common::orchestration::session_with_token_file(format!("{COORDINATOR}\n").as_bytes(), 0o600);
+    write_barrier(&s);
+    for value in ["", "   "] {
+        let out = s
+            .program(common::orchestration::torcho_bin())
+            .env("TORCHO_COORDINATOR_TOKEN", value)
+            .args(["doctor", "--clear-barrier", "empty override regression"])
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "empty override must not clear the barrier");
+        let shown = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(shown.contains("role_denied"), "{shown}");
+        assert!(s.root.join("state/herdr-core/test/orchestration/.recovery-barrier.json").exists());
+    }
+    let out = s
+        .program(common::orchestration::torcho_bin())
+        .args(["doctor", "--clear-barrier", "file fallback regression"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+#[test]
+fn torcho_cli_reads_persistent_token_file_without_environment() {
+    let torcho = |s: &Session| {
+        s.program(common::orchestration::torcho_bin())
+            .args(["doctor", "--clear-barrier", "cli token file regression"])
+            .output()
+            .unwrap()
+    };
+    let s = common::orchestration::session_with_token_file(format!("{COORDINATOR}\n").as_bytes(), 0o600);
+    write_barrier(&s);
+    let out = torcho(&s);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+
+    let loose = common::orchestration::session_with_token_file(format!("{COORDINATOR}\n").as_bytes(), 0o644);
+    write_barrier(&loose);
+    let out = torcho(&loose);
+    assert!(!out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+    let shown = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(shown.contains("reason=permission"), "{shown}");
+
+    let env_token = "ff".repeat(32);
+    let mut env_session = common::orchestration::session_stopped_without_coordinator();
+    env_session.env.push(("TORCHO_COORDINATOR_TOKEN".into(), env_token));
+    common::orchestration::write_token_file(&env_session, format!("{COORDINATOR}\n").as_bytes(), 0o600);
+    common::orchestration::start(&env_session);
+    write_barrier(&env_session);
+    let out = torcho(&env_session);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }

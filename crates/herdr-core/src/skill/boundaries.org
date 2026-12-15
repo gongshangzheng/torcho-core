@@ -135,7 +135,7 @@ OpenSpec 驱动的跨 worktree 任务运行、写作用域与资源仲裁、租�
 ~torcho delegate~ 可将 ~--role~ 记录为不可变的准入数据；未声明时取任务图角色
 或默认 worker。运行的角色、验收命令与工作区身份在准入后不因后续命令改变。
 工作区根目录只来自 ~$HOME/.config/herdr-core/config.toml~ 的 ~worktree_root~ 或
-环境变量 ~HC_ORCH_WORKTREE_ROOT~（环境变量优先）；两者都未设置时，创建与委派
+环境变量 ~TORCHO_WORKTREE_ROOT~（环境变量优先）；两者都未设置时，创建与委派
 以 ~worktree_root_unconfigured~ 失败关闭，不猜测默认路径。
 
 ** 沙箱与审批不属于 ~torcho~ 的运行契约

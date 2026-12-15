@@ -1,0 +1,141 @@
+#+TITLE: Spec Delta — distribution/release-channel
+
+* ADDED Requirements
+
+** Requirement: GitHub Releases is the release channel
+The workflow SHALL publish each tag to the ~gongshangzheng/torcho-core~
+GitHub Release with ~GITHUB_TOKEN~ under ~contents: write~. Paths SHALL
+follow ~latest/download/latest.json~,
+~download/v<version>/manifest.json~, and
+~download/v<version>/<asset>~ under the base; ~TORCHO_RELEASES_URL~
+SHALL override the base. The manifest SHALL keep one {url, sha256}
+entry per target. No R2 credential, ~release~ environment, or named
+publisher account SHALL be required.
+
+*** Scenario: Tag build uploads release assets to GitHub Releases
+- *WHEN* a tag matching the crate version is pushed and the release workflow completes
+- *THEN* the GitHub Release for that tag holds the five archives, ~manifest.json~, ~latest.json~, ~install.sh~, and ~install.ps1~, with ~latest.json~ uploaded last among the assets
+
+*** Scenario: Manifest fetch follows the GitHub path rule with an override base
+- *WHEN* ~TORCHO_RELEASES_URL~ points at a local fake release server and the latest manifest is requested
+- *THEN* the request goes to <base>/latest/download/latest.json and each target URL in the returned manifest resolves under <base>/download/v<version>/
+
+*** Scenario: Missing signing credentials still complete the tag build
+- *WHEN* a tag build runs with ~APPLE_CERTIFICATE_P12~ and the notary credentials unset
+- *THEN* the build produces the unsigned macOS archives, logs the skipped signing steps, and exits zero
+
+** Requirement: One archive per target carries both binaries
+Each platform archive SHALL contain ~herdr-core~ and ~torcho~ together
+under the existing ~herdr-core-<target>~ filename. Linux archives SHALL
+hold static musl ~herdr-core~ and ~torcho~. macOS archives SHALL hold
+~Herdr Core.app~, the root ~herdr-core~, and top-level ~torcho~.
+Windows archives SHALL hold ~herdr-core.exe~, ~torcho.exe~, and
+~conpty/~. Every archive SHALL also carry ~LICENSE~ and
+~THIRD-PARTY-NOTICES~.
+
+*** Scenario: Linux archive listing shows both binaries at the top level
+- *WHEN* a Linux archive produced by ~scripts/package~ is listed after packaging
+- *THEN* the listing names ~herdr-core~, ~torcho~, ~LICENSE~, and ~THIRD-PARTY-NOTICES~ at the archive top level
+
+*** Scenario: macOS archive keeps torcho outside the bundle
+- *WHEN* a macOS archive produced by the workflow is listed
+- *THEN* the listing names ~Herdr Core.app~, root ~herdr-core~, top-level ~torcho~, ~LICENSE~, and ~THIRD-PARTY-NOTICES~, and ~Herdr Core.app~ contains no ~torcho~ entry
+
+*** Scenario: Windows archive carries torcho.exe beside conpty
+- *WHEN* a Windows zip produced by the workflow is listed
+- *THEN* the listing names ~herdr-core.exe~, ~torcho.exe~, ~conpty/~, ~LICENSE~, and ~THIRD-PARTY-NOTICES~
+
+** Requirement: Public install scripts install both binaries and refresh the global skill
+~distribution/install.sh~ and ~distribution/install.ps1~ SHALL default
+to the GitHub base, read ~TORCHO_RELEASES_URL~, install ~herdr-core~
+and ~torcho~ into the existing locations, and run the installed
+~torcho~ global skill install and check. The refresh SHALL be skipped
+with a printed reason for ~HC_INSTALL_NO_SKILL=1~, root, system
+directory, zip handoff, and remote installs. A failed refresh SHALL
+exit non-zero while reporting both binaries in place.
+
+*** Scenario: Unix script install places torcho beside herdr-core and passes skill check
+- *WHEN* ~distribution/install.sh~ runs against a fake release server in an isolated home with an isolated install directory
+- *THEN* ~herdr-core~, ~hc~, and ~torcho~ exist in the install directory, the global skill tree exists under the isolated home, and ~torcho skill check --global~ exits zero afterwards
+
+*** Scenario: Windows script install places torcho.exe and refreshes the skill
+- *WHEN* ~distribution/install.ps1~ runs against a fake release server in an isolated profile
+- *THEN* ~herdr-core.exe~, ~hc.exe~, and ~torcho.exe~ exist in the install directory and the global skill check exits zero afterwards
+
+*** Scenario: HC_INSTALL_NO_SKILL leaves the skill tree untouched
+- *WHEN* either public install script runs with ~HC_INSTALL_NO_SKILL=1~ against a tampered global skill tree
+- *THEN* the script prints the skip reason, the tampered tree stays byte-identical, and both binaries are installed
+
+*** Scenario: Root install skips the skill refresh
+- *WHEN* ~distribution/install.sh~ runs as root against an isolated install directory
+- *THEN* the script prints the skip reason for the root install, installs both binaries, and writes no global skill tree
+
+** Requirement: macOS preinstall packages are unsigned with documented handling
+GitHub Releases macOS archives SHALL carry ad-hoc signed bundles and
+executables with ~dev.herdr.core~ identity. Documentation SHALL name
+the ~xattr -dr com.apple.quarantine~ command, the ~scripts/mac-sign~
+re-signing route, and the source-build route through
+~scripts/setup-codesign-cert.sh~ and ~scripts/install-local.sh~ as
+the primary macOS path.
+
+*** Scenario: Preinstall documentation names the quarantine command
+- *WHEN* the macOS distribution documentation is read after this change
+- *THEN* it contains the ~xattr -dr com.apple.quarantine~ command, the local re-signing route, and the source-build route in one section
+
+*** Scenario: Unsigned macOS bundle still passes seal verification
+- *WHEN* an ad-hoc signed ~Herdr Core.app~ from a release archive is verified with codesign in a test
+- *THEN* verification exits zero and the bundle identifier reads ~dev.herdr.core~
+
+** Requirement: Network update is disabled and local update stays available
+~hc update~ without ~--from~ SHALL return an unavailable error naming
+the GitHub install script and the source install script, for the
+bare and ~--version~ forms alike, with ~--force~ leaving the refusal
+in place. ~hc update --from~ SHALL keep accepting a local binary or
+bundle. Downloaded bundle verification SHALL apply the strict
+~macos_bundle~ policy with no URL input. Machine installation SHALL
+keep consuming release manifests through the same fetch path.
+
+*** Scenario: Bare hc update refuses with upgrade routes named
+- *WHEN* a user runs ~hc update~ with no arguments and a network-capable environment
+- *THEN* the command exits non-zero, names the GitHub install script and the source install script, and downloads nothing
+
+*** Scenario: Versioned hc update refuses identically
+- *WHEN* a user runs ~hc update --version 0.2.0~ 
+- *THEN* the command exits non-zero with the same unavailable error and no manifest request is made
+
+*** Scenario: Local hc update from a file still swaps the binary
+- *WHEN* a user runs ~hc update --from <local herdr-core>~ against an isolated home
+- *THEN* the running core restarts on the new binary and its terminals keep running
+
+*** Scenario: Downloaded bundle verification ignores the release URL
+- *WHEN* a bundle downloaded through the manifest path is verified with an ad-hoc signature and ~TORCHO_RELEASES_URL~ points at a custom mirror
+- *THEN* verification refuses the bundle under the strict policy and the refusal names the signature state
+
+** Requirement: Release source naming uses TORCHO_RELEASES_URL
+The release source environment variable SHALL be
+~TORCHO_RELEASES_URL~ in ~releases.rs~, the platform environment
+passing list, both public install scripts, tests, and documentation.
+~HC_INSTALL_*~, ~HC_VERSION~, ~HC_BUNDLE_ONLY~, and
+~HC_ROLLBACK_DIR~ SHALL keep their names.
+
+*** Scenario: Old variable name no longer selects the release source
+- *WHEN* ~HERDR_RELEASES_URL~ alone is set in the environment and a manifest fetch runs
+- *THEN* the fetch resolves against the default GitHub Releases base
+
+*** Scenario: Core input passing carries the new variable name
+- *WHEN* the login environment capture list is inspected in source
+- *THEN* it contains ~TORCHO_RELEASES_URL~ and no ~HERDR_RELEASES_URL~ entry
+
+** Requirement: Windows local update swaps torcho.exe when present beside the source
+The Windows platform swap SHALL treat ~torcho.exe~ as an optional
+release file: a source directory holding ~torcho.exe~ swaps it with
+the core executable in the planned exchange, and a source directory
+without ~torcho.exe~ swaps the required files only.
+
+*** Scenario: Windows --from update with sibling torcho.exe replaces both
+- *WHEN* ~hc update --from~ runs on Windows with a source directory holding ~herdr-core.exe~ and ~torcho.exe~
+- *THEN* both installed executables match the source bytes after the swap and the core restarts
+
+*** Scenario: Windows --from update without sibling torcho.exe keeps the old torcho
+- *WHEN* ~hc update --from~ runs on Windows with a source directory holding only ~herdr-core.exe~
+- *THEN* the core executable is replaced, the previously installed ~torcho.exe~ stays byte-identical, and the output reports the observed file set

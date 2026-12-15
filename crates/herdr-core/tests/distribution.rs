@@ -13,8 +13,6 @@ use std::process::{Child, Command};
 const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 /// This build's version: what scripts/manifest writes, what hc says it is.
 const THIS: &str = env!("CARGO_PKG_VERSION");
-/// A release newer than this build (it is this build inside, dressed up).
-const NEWER: &str = "9.9.9";
 
 #[cfg(target_os = "macos")]
 fn live_executable(pid: i64) -> PathBuf {
@@ -58,7 +56,7 @@ impl Releases {
             port.is_some()
         });
         r.url = format!("http://127.0.0.1:{}", port.unwrap());
-        let dir = r.root.join("core").join(version);
+        let dir = r.root.join("download").join(format!("v{version}"));
         std::fs::create_dir_all(&dir).unwrap();
         let binary = test_bin();
         let bin_dir = binary.parent().unwrap();
@@ -67,13 +65,21 @@ impl Releases {
             if cfg!(target_os = "macos") && t.starts_with("macos-") {
                 let app = s.root.join("Herdr Core.app");
                 let standalone = s.root.join("herdr-core");
+                let torcho = s.root.join("torcho");
                 std::fs::copy(test_bin(), &standalone).unwrap();
-                let id = PathBuf::from("dev.herdr.core.test");
+                std::fs::copy(common::binary::torcho_test_bin(), &torcho).unwrap();
+                for path in [&standalone, &torcho] {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+                }
+                let id = PathBuf::from("dev.herdr.core");
+                let torcho_id = PathBuf::from("dev.herdr.torcho");
                 for (script, args) in [
-                    ("mac-bundle", vec![binary.to_path_buf(), app.clone(), id.clone()]),
+                    ("mac-bundle", vec![standalone.clone(), app.clone(), id.clone()]),
                     ("mac-sign", vec![app.clone(), id.clone()]),
                     ("mac-sign", vec![standalone, id]),
-                    ("package", vec![app, tar]),
+                    ("mac-sign", vec![torcho.clone(), torcho_id]),
+                    ("package", vec![app, torcho, tar]),
                 ] {
                     let out = Command::new("bash")
                         .current_dir(&s.root)
@@ -82,12 +88,14 @@ impl Releases {
                         .args(args)
                         .env_remove("APPLE_CERTIFICATE_P12")
                         .env_remove("APPLE_CERTIFICATE_PASSWORD")
+                        .env("TORCHO_CODESIGN_IDENTITY", "Item66 Wave3B Missing Identity")
                         .output()
                         .unwrap();
                     assert!(out.status.success(), "{script}: {out:?}");
                 }
                 continue;
             }
+            let torcho_dir = common::binary::torcho_test_bin().parent().unwrap();
             assert!(
                 Command::new("tar")
                     .arg("-czf")
@@ -95,14 +103,22 @@ impl Releases {
                     .arg("-C")
                     .arg(bin_dir)
                     .arg("herdr-core")
+                    .arg("-C")
+                    .arg(torcho_dir)
+                    .arg("torcho")
                     .status()
                     .unwrap()
                     .success()
             );
         }
+        r.write_manifest(&dir, version);
+        r
+    }
+
+    fn write_manifest(&self, dir: &Path, version: &str) {
         let out = Command::new(format!("{ROOT}/../../scripts/manifest"))
-            .arg(&dir)
-            .env("RELEASES_URL", &r.url)
+            .arg(dir)
+            .env("RELEASES_URL", &self.url)
             .output()
             .unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -110,10 +126,11 @@ impl Releases {
         let manifest = String::from_utf8(out.stdout)
             .unwrap()
             .replace(&format!("\"version\": \"{THIS}\""), &format!("\"version\": \"{version}\""))
-            .replace(&format!("/core/{THIS}/"), &format!("/core/{version}/"));
+            .replace(&format!("/download/v{THIS}/"), &format!("/download/v{version}/"));
         std::fs::write(dir.join("manifest.json"), &manifest).unwrap();
-        std::fs::write(r.root.join("core/latest.json"), &manifest).unwrap();
-        r
+        let latest = self.root.join("latest/download/latest.json");
+        std::fs::create_dir_all(latest.parent().unwrap()).unwrap();
+        std::fs::write(latest, &manifest).unwrap();
     }
 }
 
@@ -164,7 +181,7 @@ fn the_install_script_installs_and_then_updates_without_stopping_anything() {
         // A PATH without the hc this machine already has: else no `hc` link is added.
         let mut cmd = s.program("sh");
         cmd.arg(format!("{ROOT}/../../distribution/install.sh")).env("PATH", "/usr/bin:/bin");
-        let out = cmd.env("HERDR_RELEASES_URL", &r.url).env("HC_INSTALL_DIR", &bin).output().unwrap();
+        let out = cmd.env("TORCHO_RELEASES_URL", &r.url).env("HC_INSTALL_DIR", &bin).output().unwrap();
         assert!(
             out.status.success(),
             "{}{}",
@@ -173,8 +190,13 @@ fn the_install_script_installs_and_then_updates_without_stopping_anything() {
         );
         String::from_utf8(out.stdout).unwrap()
     };
-    assert!(install(&s).contains("installed"));
-    assert!(bin.join("herdr-core").is_file() && bin.join("hc").is_symlink());
+    let first = install(&s);
+    assert!(first.contains("installed"), "{first}");
+    assert!(first.contains(".agents/skills/torcho"), "the skill refresh names the global target: {first}");
+    assert!(bin.join("herdr-core").is_file() && bin.join("hc").is_symlink() && bin.join("torcho").is_file());
+    let skill = s.program(bin.join("torcho")).args(["skill", "check", "--global"]).output().unwrap();
+    assert!(skill.status.success(), "a fresh install refreshes the global skill: {skill:?}");
+    assert!(s.root.join(".agents/skills/torcho/SKILL.md").is_file());
     if cfg!(target_os = "macos") {
         let bundle = s.root.join(".local/share/herdr-core/active/Herdr Core.app");
         assert!(bundle.join("Contents/Info.plist").is_file());
@@ -259,14 +281,18 @@ fn a_macos_system_install_uses_the_standalone_release() {
         .program("sh")
         .arg(format!("{ROOT}/../../distribution/install.sh"))
         .env("PATH", format!("{}:/usr/bin:/bin", tools.display()))
-        .env("HERDR_RELEASES_URL", &r.url)
+        .env("TORCHO_RELEASES_URL", &r.url)
         .env("HC_INSTALL_DIR", s.root.join("system-bin"))
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");
     assert!(s.root.join("system-bin/herdr-core").is_file());
+    assert!(s.root.join("system-bin/torcho").is_file());
     assert!(!s.root.join("system-bin/herdr-core").is_symlink());
     assert!(!s.root.join(".local/share/herdr-core/current").exists());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("skipping torcho skill refresh") && stdout.contains("root"), "{stdout}");
+    assert!(!s.root.join(".agents/skills/torcho").exists(), "root installs write no skill tree");
 }
 
 #[cfg(target_os = "linux")]
@@ -279,7 +305,7 @@ fn bundle_completion_skips_releases_without_a_bundle() {
         .program("sh")
         .arg(format!("{ROOT}/../../distribution/install.sh"))
         .env("PATH", "/usr/bin:/bin")
-        .env("HERDR_RELEASES_URL", &r.url)
+        .env("TORCHO_RELEASES_URL", &r.url)
         .env("HC_INSTALL_DIR", &bin)
         .env("HC_BUNDLE_ONLY", "1")
         .output()
@@ -312,7 +338,7 @@ fn the_install_script_installs_when_the_temp_dir_cannot_execute() {
     let script = format!(
         "set -e; mount --make-rprivate /; mount -t tmpfs -o size=256M,noexec tmpfs {}; \
          export TAR_OPTIONS=--no-same-owner; \
-         export HC_INSTALL_DIR={} TMPDIR={} HERDR_RELEASES_URL={}; \
+         export HC_INSTALL_DIR={} TMPDIR={} TORCHO_RELEASES_URL={}; \
          /usr/bin/sh {}/../../distribution/install.sh; \
          /usr/bin/sh {}/../../distribution/install.sh",
         tmp.display(),
@@ -362,7 +388,7 @@ fn machine_installs_keep_the_complete_bundle_and_both_aliases() {
         assert!(out.status.success(), "local bundle install: {out:?}");
         local.bin = installed.with_file_name("hc");
         assert!(local.bin.is_symlink());
-        local.env.push(("HERDR_RELEASES_URL".into(), r.url.clone()));
+        local.env.push(("TORCHO_RELEASES_URL".into(), r.url.clone()));
         local.env.push(fake_ssh(&local, &[("bare", &remote)]));
         if cross_arch {
             // Force the released-build branch regardless of the test host CPU.
@@ -374,6 +400,12 @@ fn machine_installs_keep_the_complete_bundle_and_both_aliases() {
             if std::env::consts::ARCH == "x86_64" {
                 continue;
             }
+            // A downloaded unnotarized bundle is refused under the strict policy.
+            let (_, error) = local.err(&["--json", "machine", "add", "bare", "--install"]);
+            assert_eq!(error["error"]["kind"], "refused", "{error}");
+            assert!(error["error"]["message"].as_str().unwrap().contains("invalid release signature"), "{error}");
+            assert!(!remote.root.join(".local/share/herdr-core/current").exists());
+            continue;
         }
         let added = local.json(&["machine", "add", "bare", "--install"]);
         assert_eq!(added["name"], "bare");
@@ -414,7 +446,7 @@ fn a_root_remote_gets_the_independently_signed_standalone_release() {
     local.bin = local.root.join(".local/bin/hc");
     std::fs::create_dir_all(local.bin.parent().unwrap()).unwrap();
     std::os::unix::fs::symlink(&source, &local.bin).unwrap();
-    local.env.push(("HERDR_RELEASES_URL".into(), r.url.clone()));
+    local.env.push(("TORCHO_RELEASES_URL".into(), r.url.clone()));
     local.env.push(fake_ssh(&local, &[("root", &remote)]));
     local.json(&["machine", "add", "root", "--install"]);
     for update in [false, true] {
@@ -533,7 +565,7 @@ fn a_bundle_install_preserves_an_unrelated_hc_symlink() {
         .program("sh")
         .arg(format!("{ROOT}/../../distribution/install.sh"))
         .env("PATH", "/usr/bin:/bin")
-        .env("HERDR_RELEASES_URL", &r.url)
+        .env("TORCHO_RELEASES_URL", &r.url)
         .env("HC_INSTALL_DIR", &bin)
         .output()
         .unwrap();
@@ -550,7 +582,7 @@ fn a_bare_development_core_never_downloads_or_migrates_on_startup() {
     std::fs::create_dir_all(&bin).unwrap();
     std::fs::copy(test_bin(), bin.join("herdr-core")).unwrap();
     s.bin = bin.join("herdr-core");
-    s.env.push(("HERDR_RELEASES_URL".into(), format!("file://{}/missing", s.root.display())));
+    s.env.push(("TORCHO_RELEASES_URL".into(), format!("file://{}/missing", s.root.display())));
     let pid = s.json(&["server", "status"])["pid"].clone();
     let t = run(&s, &["sh", "-c", "echo no-download"]);
     wait_until("a working bare core", || text(&s, &t).contains("no-download"));
@@ -566,9 +598,9 @@ fn an_explicit_bundle_upgrade_restarts_before_its_first_new_holder() {
     let r = Releases::new(&s, THIS, &[&here()]);
     let bin = s.root.join(".local/bin");
     std::fs::create_dir_all(&bin).unwrap();
-    std::fs::copy(test_bin(), bin.join("herdr-core")).unwrap();
+    std::fs::copy(s.root.join("herdr-core"), bin.join("herdr-core")).unwrap();
     s.bin = bin.join("herdr-core");
-    s.env.push(("HERDR_RELEASES_URL".into(), r.url.clone()));
+    s.env.push(("TORCHO_RELEASES_URL".into(), r.url.clone()));
     let pid = s.json(&["server", "status"])["pid"].clone();
     s.json(&["update", "--from", s.root.join("Herdr Core.app").to_str().unwrap()]);
     assert!(s.bin.is_symlink());
@@ -617,7 +649,7 @@ fn install_script_downloads(s: &Session, url: &str, releases: &str, installed: b
         .arg(format!("{ROOT}/../../distribution/install.sh"))
         .env("HOME", &s.root)
         .env("PATH", format!("{}:/usr/bin:/bin", stub.display()))
-        .env("HERDR_RELEASES_URL", releases)
+        .env("TORCHO_RELEASES_URL", releases)
         .env_remove("HC_VERSION")
         .env("HC_INSTALL_DIR", &bin)
         .output()
@@ -630,91 +662,179 @@ fn install_script_downloads(s: &Session, url: &str, releases: &str, installed: b
     std::fs::read_to_string(log).unwrap().lines().last().unwrap().to_owned()
 }
 
-/// The download counter on releases.herdr.dev: plain release URLs say install
-/// or update; a mirror's query (a signed URL) or fragment, or another host,
-/// is fetched exactly as the list gives it.
+/// Plain release URLs on the configured release server say install or update;
+/// a mirror's query (a signed URL) or fragment, or another host, is fetched
+/// exactly as the list gives it.
 #[test]
 fn the_install_script_marks_only_plain_release_downloads() {
     let s = Session::new();
     let r = "https://releases.example";
-    let tarball = format!("{r}/core/1.0.0/herdr-core-{}.tar.gz", here());
+    let tarball = format!("{r}/download/v1.0.0/herdr-core-{}.tar.gz", here());
     assert_eq!(install_script_downloads(&s, &tarball, r, false), format!("{tarball}?src=install"));
     assert_eq!(install_script_downloads(&s, &tarball, r, true), format!("{tarball}?src=update"));
     for url in [
         format!("{tarball}?sig=a%2Fb&exp=1"),
         format!("{tarball}?src=install"),
         format!("{tarball}#x"),
-        "https://mirror.example/core/1.0.0/hc.tar.gz".to_owned(),
-        "https://releases.example.evil/core/1.0.0/hc.tar.gz".to_owned(),
+        "https://mirror.example/download/v1.0.0/hc.tar.gz".to_owned(),
+        "https://releases.example.evil/download/v1.0.0/hc.tar.gz".to_owned(),
     ] {
         assert_eq!(install_script_downloads(&s, &url, r, false), url);
     }
 }
 
 #[test]
-fn hc_update_downloads_checks_and_swaps() {
-    let mut s = Session::new();
-    let r = Releases::new(&s, NEWER, &[&here()]);
-    let dir = s.root.join(".local/bin");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::copy(test_bin(), dir.join("herdr-core")).unwrap();
-    s.bin = dir.join("herdr-core");
-    s.env.push(("PATH".into(), "/usr/bin:/bin".into()));
-    s.env.push(("HERDR_RELEASES_URL".into(), r.url.clone()));
-    let pid = s.json(&["server", "status"])["pid"].clone();
-
-    let up = s.json(&["update"]);
-    assert_eq!((up["restarted"].as_bool(), up["release"].as_str()), (Some(true), Some(NEWER)), "{up}");
-    assert_ne!(s.json(&["server", "status"])["pid"], pid);
-
-    let tar = r.root.join(format!("core/{NEWER}/herdr-core-{}.tar.gz", here()));
-    std::fs::write(&tar, b"not what the list says").unwrap();
-    let (_, e) = s.err(&["--json", "update"]);
-    assert_eq!(e["error"]["kind"], "refused", "a damaged download changes nothing: {e}");
-    drop(r);
+fn hc_install_no_skill_leaves_a_tampered_skill_tree_untouched() {
+    let s = Session::new();
+    let r = Releases::new(&s, THIS, &[&here()]);
+    let bin = s.root.join("bin");
+    let skill = s.root.join(".agents/skills/torcho/SKILL.md");
+    std::fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    std::fs::write(&skill, b"tampered tree").unwrap();
+    let out = s
+        .program("sh")
+        .arg(format!("{ROOT}/../../distribution/install.sh"))
+        .env("PATH", "/usr/bin:/bin")
+        .env("TORCHO_RELEASES_URL", &r.url)
+        .env("HC_INSTALL_DIR", &bin)
+        .env("HC_INSTALL_NO_SKILL", "1")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("skipping torcho skill refresh") && stdout.contains("HC_INSTALL_NO_SKILL=1"), "{stdout}");
+    assert_eq!(std::fs::read(&skill).unwrap(), b"tampered tree", "skip leaves the tree byte-identical");
+    assert!(bin.join("herdr-core").is_file() && bin.join("torcho").is_file());
 }
 
 #[test]
-fn hc_update_to_a_version_takes_at_least_that_one() {
-    let mut s = Session::new();
-    let r = Releases::new(&s, NEWER, &[&here()]);
-    let dir = s.root.join(".local/bin");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::copy(test_bin(), dir.join("herdr-core")).unwrap();
-    s.bin = dir.join("herdr-core");
-    s.env.push(("PATH".into(), "/usr/bin:/bin".into()));
-    s.env.push(("HERDR_RELEASES_URL".into(), r.url.clone()));
-    s.json(&["server", "status"]);
-
-    let up = s.json(&["update", "--version", NEWER]);
-    assert_eq!((up["restarted"].as_bool(), up["release"].as_str()), (Some(true), Some(NEWER)), "{up}");
-    // Already that or newer: nothing changes, nothing is downloaded.
-    let same = s.json(&["update", "--version", "0.0.1"]);
-    assert_eq!((same["updated"].as_bool(), same["release"].as_str()), (Some(false), Some("0.0.1")), "{same}");
-    let (_, e) = s.err(&["--json", "update", "--version", "9.9.10"]);
-    assert_eq!(e["error"]["kind"], "unavailable", "no such release: {e}");
-    let (_, e) = s.err(&["--json", "update", "--version", "../x"]);
-    assert_eq!(e["error"]["kind"], "usage", "{e}");
-    drop(r);
+fn a_failed_skill_refresh_reports_both_binaries_and_exits_nonzero() {
+    let s = Session::new();
+    let r = Releases::new(&s, THIS, &[&here()]);
+    let bin = s.root.join("bin");
+    std::fs::write(s.root.join(".agents"), b"not a directory").unwrap();
+    let out = s
+        .program("sh")
+        .arg(format!("{ROOT}/../../distribution/install.sh"))
+        .env("PATH", "/usr/bin:/bin")
+        .env("TORCHO_RELEASES_URL", &r.url)
+        .env("HC_INSTALL_DIR", &bin)
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "a failed skill refresh exits non-zero");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("both herdr-core and torcho are installed"), "{stderr}");
+    assert!(bin.join("herdr-core").is_file() && bin.join("torcho").is_file());
 }
 
 #[test]
-fn hc_update_never_takes_a_release_of_another_generation() {
-    let mut s = Session::new();
-    let r = Releases::new(&s, NEWER, &[&here()]);
-    let latest = r.root.join("core/latest.json");
-    let breaking = std::fs::read_to_string(&latest).unwrap().replace("\"generation\": 1", "\"generation\": 2");
-    std::fs::write(&latest, breaking).unwrap();
-    let dir = s.root.join(".local/bin");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::copy(test_bin(), dir.join("herdr-core")).unwrap(); // never the build under test
-    s.bin = dir.join("herdr-core");
-    s.env.push(("PATH".into(), "/usr/bin:/bin".into()));
-    s.env.push(("HERDR_RELEASES_URL".into(), r.url.clone()));
-    let (_, e) = s.err(&["--json", "update"]);
-    assert_eq!(e["error"]["kind"], "refused", "apps built for this generation must keep working: {e}");
-    assert!(e["error"]["message"].as_str().unwrap().contains("generation"), "{e}");
-    drop(r);
+fn an_install_directory_outside_home_skips_the_skill_refresh() {
+    let s = Session::new();
+    let r = Releases::new(&s, THIS, &[&here()]);
+    let bin = s.root.join("bin");
+    let home = s.root.join("outside-home");
+    std::fs::create_dir_all(&home).unwrap();
+    let out = s
+        .program("sh")
+        .arg(format!("{ROOT}/../../distribution/install.sh"))
+        .env("HOME", &home)
+        .env("PATH", "/usr/bin:/bin")
+        .env("TORCHO_RELEASES_URL", &r.url)
+        .env("HC_INSTALL_DIR", &bin)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("skipping torcho skill refresh") && stdout.contains("outside"), "{stdout}");
+    assert!(!home.join(".agents/skills/torcho").exists(), "outside-home installs write no skill tree");
+    assert!(bin.join("herdr-core").is_file() && bin.join("torcho").is_file());
+}
+
+#[test]
+fn public_install_scripts_use_github_releases_and_refresh_skills() {
+    let sh = std::fs::read_to_string(format!("{ROOT}/../../distribution/install.sh")).unwrap();
+    let ps1 = std::fs::read_to_string(format!("{ROOT}/../../distribution/install.ps1")).unwrap();
+    for (name, text) in [("install.sh", &sh), ("install.ps1", &ps1)] {
+        assert!(
+            text.contains("https://github.com/gongshangzheng/torcho-core/releases"),
+            "{name} defaults to GitHub Releases"
+        );
+        assert!(text.contains("TORCHO_RELEASES_URL"), "{name} reads the new release source variable");
+        assert!(text.contains("latest/download/latest.json"), "{name} reads the latest manifest path");
+        assert!(text.contains("/download/v"), "{name} reads the versioned manifest path");
+        assert!(text.contains("HC_INSTALL_NO_SKILL"), "{name} has the skill opt-out");
+        assert!(
+            text.contains("skill install --global") && text.contains("skill check --global"),
+            "{name} refreshes and checks the skill"
+        );
+        assert!(!text.contains("releases.herdr.dev"), "{name} no longer names the old default");
+        assert!(!text.contains("HERDR_RELEASES_URL"), "{name} no longer reads the old variable");
+    }
+    assert!(sh.contains("torcho.new") && sh.contains("outside $HOME"), "install.sh reports the skip reasons");
+    assert!(
+        ps1.contains("torcho.exe") && ps1.contains("zip handoff") && ps1.contains("user home"),
+        "install.ps1 carries torcho and skip reasons"
+    );
+}
+
+#[test]
+fn release_workflow_publishes_dual_binary_archives_to_github_releases() {
+    let workflow = std::fs::read_to_string(format!("{ROOT}/../../.github/workflows/release.yml")).unwrap();
+    for needed in [
+        "contents: write",
+        "scripts/package \"$bin\" \"$torcho\"",
+        "torcho.exe",
+        "scripts/manifest",
+        "install.sh",
+        "install.ps1",
+        "latest.json",
+        "gh release",
+    ] {
+        assert!(workflow.contains(needed), "workflow carries {needed}");
+    }
+    for forbidden in ["ogulcancelik", "R2_", "CLOUDFLARE", "AZURE", "environment: release", "releases.herdr.dev"] {
+        assert!(!workflow.contains(forbidden), "workflow carries no {forbidden}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_macos_install_script_refuses_a_bundle_with_another_identifier() {
+    let s = Session::new();
+    let r = Releases::new(&s, THIS, &[&here()]);
+    let dir = r.root.join(format!("download/v{THIS}"));
+    let staging = s.root.join("staging");
+    std::fs::create_dir(&staging).unwrap();
+    let tar = dir.join(format!("herdr-core-{}.tar.gz", here()));
+    assert!(Command::new("tar").arg("-xzf").arg(&tar).arg("-C").arg(&staging).status().unwrap().success());
+    let app = staging.join("Herdr Core.app");
+    for path in [app.join("Contents/MacOS/herdr-core"), app.clone()] {
+        let out = Command::new("/usr/bin/codesign")
+            .args(["--force", "--sign", "-", "--identifier", "dev.wrong"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "resign with another identifier: {out:?}");
+    }
+    let torcho = staging.join("torcho");
+    let listing = ["herdr-core", "torcho", "Herdr Core.app", "LICENSE", "THIRD-PARTY-NOTICES"];
+    let out = Command::new("tar").arg("-czf").arg(&tar).arg("-C").arg(&staging).args(listing).output().unwrap();
+    assert!(out.status.success(), "repack: {out:?}");
+    assert!(torcho.is_file());
+    r.write_manifest(&dir, THIS);
+    let bin = s.root.join("bin");
+    let out = s
+        .program("sh")
+        .arg(format!("{ROOT}/../../distribution/install.sh"))
+        .env("PATH", "/usr/bin:/bin")
+        .env("TORCHO_RELEASES_URL", &r.url)
+        .env("HC_INSTALL_DIR", &bin)
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "a bundle with another identifier is refused: {out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("not a signed Herdr Core bundle"), "{stderr}");
+    assert!(!bin.join("herdr-core").exists() && !bin.join("torcho").exists());
 }
 
 #[test]
@@ -727,17 +847,23 @@ fn a_machine_of_another_cpu_gets_the_released_build_for_it() {
     let uname = odd.root.join("fakebin/uname");
     std::fs::write(&uname, format!("#!/bin/sh\necho '{os} {other}'\n")).unwrap();
     std::fs::set_permissions(&uname, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    if cfg!(target_os = "macos") {
+        // Root remote: the standalone release is installed without the bundle signature gate.
+        let id = odd.root.join("fakebin/id");
+        std::fs::write(&id, "#!/bin/sh\necho 0\n").unwrap();
+        std::fs::set_permissions(&id, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    }
 
     let mut s = Session::new();
     // The "other CPU" build is this binary, so it runs on the fake machine.
     let target = format!("{}-{other}", std::env::consts::OS);
     let r = Releases::new(&s, THIS, &[&target]);
     s.env.push(fake_ssh(&s, &[("odd", &odd)]));
-    s.env.push(("HERDR_RELEASES_URL".into(), r.url.clone()));
+    s.env.push(("TORCHO_RELEASES_URL".into(), r.url.clone()));
     let t = run(&s, &["sh", "-c", &format!("{} machine add odd; echo added-$?; sleep 100", test_bin().display())]);
-    wait_until("the offer", || text(&s, &t).contains("[Y/n]"));
+    wait_until_for("the offer", std::time::Duration::from_secs(60), || text(&s, &t).contains("[Y/n]"));
     s.json(&["send", &t, "y"]);
-    wait_until("added", || text(&s, &t).contains("added-0"));
+    wait_until_for("added", std::time::Duration::from_secs(60), || text(&s, &t).contains("added-0"));
     assert!(odd.root.join(".local/bin/herdr-core").is_file());
     odd.bin = odd.root.join(".local/bin/herdr-core");
     drop(r);

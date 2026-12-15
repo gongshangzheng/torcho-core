@@ -6,8 +6,11 @@ set -eu
 ref=${1:?usage: scripts/upgrade-test.sh <git ref of the previous release>}
 root=$(git rev-parse --show-toplevel)
 sha=$(git -C "$root" rev-parse --short "$ref")
-bin=/var/tmp/hc-upgrade/$sha/herdr-core
-if [ ! -x "$bin" ]; then
+dir=/var/tmp/hc-upgrade/$sha
+bin=$dir/herdr-core
+torcho=$dir/torcho
+has_torcho=$(git -C "$root" show "$ref:crates/herdr-core/Cargo.toml" | grep -c '^name = "torcho"$' || true)
+if [ ! -x "$bin" ] || { [ "$has_torcho" -gt 0 ] && [ ! -x "$torcho" ]; }; then
     src=/var/tmp/hc-upgrade/$sha-src
     rm -rf "$src"
     git -C "$root" worktree add --detach "$src" "$ref"
@@ -17,10 +20,21 @@ if [ ! -x "$bin" ]; then
     else
         git -C "$src" submodule update --init --depth 1 vendor/ghostty
     fi
-    (cd "$src" && CARGO_TARGET_DIR=/var/tmp/hc-upgrade/target cargo build --locked -q --bin herdr-core)
-    mkdir -p "$(dirname "$bin")"
+    bins="--bin herdr-core"
+    if [ "$has_torcho" -gt 0 ]; then bins="$bins --bin torcho"; else rm -f /var/tmp/hc-upgrade/target/debug/torcho; fi
+    (cd "$src" && CARGO_TARGET_DIR=/var/tmp/hc-upgrade/target cargo build --locked -q $bins)
+    mkdir -p "$dir"
     cp /var/tmp/hc-upgrade/target/debug/herdr-core "$bin"
+    if [ "$has_torcho" -gt 0 ]; then cp /var/tmp/hc-upgrade/target/debug/torcho "$torcho"; fi
     git -C "$root" worktree remove --force "$src"
+fi
+if [ "$has_torcho" -gt 0 ]; then
+    old_hc=$("$bin" --version)
+    old_torcho=$("$torcho" --version)
+    [ "${old_hc#hc }" = "${old_torcho#torcho }" ] || {
+        echo "upgrade-test: previous herdr-core ($old_hc) and torcho ($old_torcho) versions differ" >&2
+        exit 1
+    }
 fi
 cd "$root"
 HC_OLD_BIN="$bin" cargo test --locked -q --test upgrade -- --nocapture

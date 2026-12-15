@@ -7,22 +7,69 @@ Core draws nothing. Use it from your shell, an agent, or your own app.
 
 ## Install
 
+### macOS from source (primary path)
+
+Building from source with a local signing identity keeps privacy grants (TCC)
+stable across rebuilds and attaches no quarantine attribute.
+
+```sh
+git clone https://github.com/gongshangzheng/torcho-core.git
+cd torcho-core
+git submodule update --init --depth 1
+bash scripts/setup-codesign-cert.sh
+bash scripts/install-local.sh
+```
+
+`scripts/setup-codesign-cert.sh` creates and trusts the local `Torcho Local Dev`
+identity; set `TORCHO_CODESIGN_IDENTITY` to use another name.
+`scripts/install-local.sh` builds `herdr-core`, `hc`, and `torcho`, assembles and
+signs `Herdr Core.app`, installs the binaries into `~/.local/bin`, and refreshes
+the global `torcho` skill. `HC_INSTALL_NO_RESTART=1` keeps the current core and
+`HC_INSTALL_NO_SKILL=1` skips the skill refresh.
+
+### Prebuilt packages from GitHub Releases
+
 Linux and macOS:
 
 ```sh
-curl -fsSL https://releases.herdr.dev/core/install.sh | sh
+curl -fsSL https://github.com/gongshangzheng/torcho-core/releases/latest/download/install.sh | sh
 ```
 
 Windows (PowerShell):
 
 ```powershell
-powershell -c "irm https://releases.herdr.dev/core/install.ps1 | iex"
+powershell -c "irm https://github.com/gongshangzheng/torcho-core/releases/latest/download/install.ps1 | iex"
 ```
+
+Each archive carries `herdr-core`, `torcho`, and the runtime files for its
+platform. The installer puts both binaries in the install directory and runs
+`torcho skill install --global` and `torcho skill check --global`. Set
+`HC_INSTALL_NO_SKILL=1` to skip the skill refresh. Root installs, install
+directories outside the user home, zip handoffs, and remote machine installs
+skip the refresh and print the reason.
 
 Builds are available for Linux and macOS on x86_64 and aarch64, and Windows on x86_64.
 Linux builds are static. On Windows, templates and quoted shell commands need `sh` on PATH, such as Git for Windows provides.
 
-Run `hc update` to update. Running terminals keep running.
+The macOS prebuilt archive is ad-hoc signed with identifier `dev.herdr.core` and
+is not notarized. A browser download carries the quarantine attribute; remove it
+before launching:
+
+```sh
+xattr -dr com.apple.quarantine "/path/to/Herdr Core.app"
+```
+
+For a stable privacy identity, either use the source build above or extract the
+archive and re-sign the bundle and executables locally with `scripts/mac-sign`.
+An ad-hoc signature changes with every release, so macOS may ask for privacy
+access again after an upgrade. [macOS signing](distribution/macos-signing.md)
+covers the exact steps.
+
+To upgrade, run the install script again or rebuild from source with
+`scripts/install-local.sh`. Running terminals keep running. Network update
+through `hc update` is disabled; `hc update --from <file>` swaps in a local
+build.
+
 When a command or app starts a stopped core, Linux and macOS load exports from
 your non-interactive login shell, including macOS `.zprofile` settings. Login
 PATH takes precedence. Directories available only in the calling shell are
@@ -30,10 +77,10 @@ appended. Starts through systemd or launchd also keep settings from the user
 service manager, with login exports taking precedence. On Windows, programs
 use the user and system environment, including PATH.
 
-Updates and `hc server restart` keep the running core's environment.
+Upgrades and `hc server restart` keep the running core's environment.
 Use `hc server start` for a stopped core or `hc server restart --fresh` to
 adopt the environment of a shell outside Herdr.
-An update that starts the replacement implicitly without a saved environment
+A restart that starts the replacement implicitly without a saved environment
 uses the platform defaults.
 
 If saving fails, the restart still goes ahead using the start rules above.

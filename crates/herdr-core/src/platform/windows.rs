@@ -428,6 +428,85 @@ pub(crate) fn open_secret_temp(path: &Path) -> io::Result<File> {
     Ok(unsafe { File::from_raw_handle(handle as RawHandle) })
 }
 
+pub fn read_coordinator_token_file(path: &Path) -> super::CoordinatorTokenFile {
+    use super::CoordinatorTokenFile;
+    use std::io::Read;
+    use windows_sys::Win32::Security::Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT};
+    use windows_sys::Win32::Security::{ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION, GetAce};
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return CoordinatorTokenFile::Missing,
+        Err(_) => return CoordinatorTokenFile::Rejected("read"),
+    };
+    if meta.len() > 128 {
+        return CoordinatorTokenFile::Rejected("size");
+    }
+    if !meta.is_file() {
+        return CoordinatorTokenFile::Rejected("permission");
+    }
+    let everyone: [u8; 12] = [1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0];
+    let name = wide(path.as_os_str());
+    unsafe {
+        let mut sd: *mut c_void = null_mut();
+        let mut dacl: *mut ACL = null_mut();
+        if GetNamedSecurityInfoW(
+            name.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            null_mut(),
+            null_mut(),
+            &mut dacl,
+            null_mut(),
+            &mut sd,
+        ) != 0
+            || dacl.is_null()
+        {
+            if !sd.is_null() {
+                LocalFree(sd);
+            }
+            return CoordinatorTokenFile::Rejected("permission");
+        }
+        let mut approved = true;
+        let mut index = 0u32;
+        while approved {
+            let mut ace: *mut c_void = null_mut();
+            if GetAce(dacl, index, &mut ace) == 0 {
+                break;
+            }
+            index += 1;
+            let header = &*(ace as *const ACE_HEADER);
+            if header.AceSize == 0 {
+                approved = false;
+            } else if header.AceType == 0 {
+                let allowed = &*(ace as *const ACCESS_ALLOWED_ACE);
+                let sid = &allowed.SidStart as *const u32 as *const u8;
+                let len = 8 + 4 * (*sid.add(1) as usize);
+                if allowed.Mask != 0 && std::slice::from_raw_parts(sid, len) == everyone {
+                    approved = false;
+                }
+            }
+        }
+        if !sd.is_null() {
+            LocalFree(sd);
+        }
+        if !approved {
+            return CoordinatorTokenFile::Rejected("permission");
+        }
+    }
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(_) => return CoordinatorTokenFile::Rejected("read"),
+    };
+    let mut bytes = Vec::new();
+    if file.take(129).read_to_end(&mut bytes).is_err() {
+        return CoordinatorTokenFile::Rejected("read");
+    }
+    if bytes.len() > 128 {
+        return CoordinatorTokenFile::Rejected("size");
+    }
+    CoordinatorTokenFile::Contents(bytes)
+}
+
 pub fn private_dir(path: &Path) -> io::Result<()> {
     if path.as_os_str().to_string_lossy().starts_with(r"\\.\pipe") {
         return Ok(());
@@ -528,8 +607,13 @@ pub fn make_executable(_: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// The files of a release, as they sit beside herdr-core.exe.
+/// The required files of a release, as they sit beside herdr-core.exe.
 const RELEASE: [&str; 3] = ["herdr-core.exe", r"conpty\conpty.dll", r"conpty\x64\OpenConsole.exe"];
+
+/// Optional release files: swapped only when present beside the source, so a
+/// source carrying torcho.exe updates it in the same exchange and a source
+/// without it leaves the installed torcho.exe byte-identical.
+const OPTIONAL_RELEASE: [&str; 1] = ["torcho.exe"];
 
 /// The executable path of a running process, when the OS can report it.
 pub fn process_exe(pid: u32) -> Option<PathBuf> {
@@ -593,7 +677,7 @@ pub fn swap_in(from: &Path, dest: &Path, works: impl Fn(&Path) -> bool) -> io::R
                     && hex.bytes().all(|b| b.is_ascii_hexdigit())
             })
         };
-        let ours = ["herdr-core.exe", "conpty.dll", "openconsole.exe", "hc.exe"]
+        let ours = ["herdr-core.exe", "torcho.exe", "conpty.dll", "openconsole.exe", "hc.exe"]
             .iter()
             .flat_map(|f| ["old", "new", "failed"].map(|w| format!("{f}.{w}-")))
             .any(|prefix| name.strip_prefix(&prefix).is_some_and(tagged));
@@ -616,6 +700,15 @@ pub fn swap_in(from: &Path, dest: &Path, works: impl Fn(&Path) -> bool) -> io::R
             let (from, to) = (src.join(rel), dir.join(rel));
             if !from.is_file() {
                 continue; // a bare exe (an app's own build): its ConPTY stays
+            }
+            std::fs::create_dir_all(to.parent().unwrap())?;
+            std::fs::copy(&from, aside(&to, "new"))?;
+            done.push((aside(&to, "new"), to));
+        }
+        for rel in OPTIONAL_RELEASE {
+            let (from, to) = (src.join(rel), dir.join(rel));
+            if !from.is_file() {
+                continue; // no torcho.exe beside the source: the installed one stays
             }
             std::fs::create_dir_all(to.parent().unwrap())?;
             std::fs::copy(&from, aside(&to, "new"))?;
