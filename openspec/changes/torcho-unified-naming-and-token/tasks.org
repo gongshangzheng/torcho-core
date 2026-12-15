@@ -3,7 +3,7 @@
 #+OPENSPEC_TASK_MODEL: leaf-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 
-* TODO Switch external environment variables and status fields to torcho names
+* DONE Switch external environment variables and status fields to torcho names
 :PROPERTIES:
 :ID: 4b5b3c5d-6845-4280-99ca-d3e7d1159cd7
 :FILES: crates/herdr-core/src/orchestration/identity.rs,crates/herdr-core/src/config.rs,crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/api.rs,crates/herdr-core/src/api/types/mod.rs,crates/herdr-core/src/api/run.rs,crates/herdr-core/src/exec.rs,crates/herdr-core/src/api/orchestration/delegate.rs,crates/herdr-core/src/runtime/tests_orchestration.rs,crates/herdr-core/tests/common/mod.rs,crates/herdr-core/tests/common/orchestration.rs,crates/herdr-core/tests/orchestration_identity.rs,crates/herdr-core/tests/orchestration_verify.rs,crates/herdr-core/tests/orchestration_delegate.rs,crates/herdr-core/tests/orchestration_readiness.rs,crates/herdr-core/tests/orchestration_handover.rs,schema/hc.openrpc.json
@@ -35,7 +35,7 @@ delegate scenario proves a worker terminal carries ~TORCHO_LEASE_TOKEN~ and
 omits both coordinator names; the readiness scenario proves server.status has
 ~torcho_startup_reconciled~ and no old field.
 
-* TODO Load the persistent coordinator token from Paths with platform guards
+* DONE Load the persistent coordinator token from Paths with platform guards
 :PROPERTIES:
 :ID: 0d558067-af75-470c-a9ef-da2c3f224899
 :DEPENDS_ON: 4b5b3c5d-6845-4280-99ca-d3e7d1159cd7
@@ -69,7 +69,7 @@ with ~reason=permission~ while a panel starts, empty and non-hex content reject
 with ~reason=format~ while a panel starts, and an oversized file rejects with
 ~reason=size~. Tests use scratch HOME and XDG_CONFIG_HOME only. No mock is used.
 
-* TODO Read the coordinator token file in the torcho CLI fallback
+* DONE Read the coordinator token file in the torcho CLI fallback
 :PROPERTIES:
 :ID: efff6d22-ef95-4db0-a190-8e7a2cc58451
 :DEPENDS_ON: 0d558067-af75-470c-a9ef-da2c3f224899
@@ -92,7 +92,7 @@ file, emits ~reason=permission~ and fails closed for a 0644 session token
 file, and succeeds through the direct environment override when that variable
 is present. The test reads no host token file and uses no mock.
 
-* TODO Prepare and migrate the coordinator token in install-local
+* DONE Prepare and migrate the coordinator token in install-local
 :PROPERTIES:
 :ID: 975eeee9-599c-4521-8df9-48f9107092e9
 :DEPENDS_ON: 4b5b3c5d-6845-4280-99ca-d3e7d1159cd7
@@ -121,7 +121,7 @@ in place, and runs no restart; rollback in the sandbox leaves
 torcho/coordinator.token present at mode 0600. Each sandbox is removed after
 its assertions.
 
-* TODO Update the supervised manual and boundary reference
+* DONE Update the supervised manual and boundary reference
 :PROPERTIES:
 :ID: d4c0812a-b3fe-447d-98fd-f5b05d1350ec
 :DEPENDS_ON: efff6d22-ef95-4db0-a190-8e7a2cc58451,975eeee9-599c-4521-8df9-48f9107092e9
