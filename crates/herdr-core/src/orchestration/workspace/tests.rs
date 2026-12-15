@@ -825,6 +825,7 @@ async fn remove_refuses_on_a_set_barrier() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn common_dir_match_resolves_symlinked_spellings_and_rejects_other_repositories() {
     let s = scratch();
