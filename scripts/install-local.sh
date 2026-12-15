@@ -63,6 +63,9 @@ fi
 
 [ -e "$bin/hc" ] || [ -L "$bin/hc" ] || ln -s herdr-core "$bin/hc"
 install -m 755 "$target_dir/release/torcho" "$bin/torcho.new"
+if [ "$(uname -s)" = Darwin ]; then
+  bash scripts/mac-sign "$bin/torcho.new" dev.herdr.torcho
+fi
 mv -f "$bin/torcho.new" "$bin/torcho"
 
 # Skill steps run through the installed copy only: executing the build output

@@ -1,8 +1,12 @@
 #![allow(dead_code)]
 
+pub mod binary;
 pub mod framed;
 pub mod holder;
 pub mod orchestration;
+mod reap;
+
+pub use binary::test_bin;
 
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Write};
@@ -11,8 +15,6 @@ use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
-
-pub const BIN: &str = env!("CARGO_BIN_EXE_herdr-core");
 
 /// A program that prints every byte it receives as hex, one at a time
 /// (GNU and BSD alike; plain od waits for 16 bytes).
@@ -60,12 +62,13 @@ impl Session {
                 std::thread::sleep(Duration::from_secs(limit));
                 eprintln!("test binary still running after {limit} s: cleaning up and aborting");
                 // Abort skips every Drop, so end this binary's sessions here first.
-                let ours = test_tmp().join(format!("hc-test-{}-", std::process::id())).display().to_string();
-                for pid in procs_with(&ours) {
-                    unsafe { libc::kill(pid, libc::SIGKILL) };
+                let ours = test_tmp().join(format!("hc-test-{}-", std::process::id()));
+                let remaining = reap::finish(&ours, true);
+                if !remaining.is_empty() {
+                    eprintln!("test watchdog could not reap {remaining:?}");
                 }
                 for dir in std::fs::read_dir(test_tmp()).into_iter().flatten().flatten() {
-                    if dir.path().display().to_string().starts_with(&ours) {
+                    if dir.path().as_os_str().as_encoded_bytes().starts_with(ours.as_os_str().as_encoded_bytes()) {
                         let _ = std::fs::remove_dir_all(dir.path());
                     }
                 }
@@ -78,7 +81,7 @@ impl Session {
             std::fs::create_dir_all(root.join(dir)).unwrap();
         }
         // Sends don't wait for fake agents to settle unless a test asks.
-        Session { root, env: vec![("HC_SETTLE_MS".into(), "0".into())], bin: BIN.into() }
+        Session { root, env: vec![("HC_SETTLE_MS".into(), "0".into())], bin: test_bin().to_path_buf() }
     }
 
     pub fn cmd(&self) -> Command {
@@ -88,7 +91,9 @@ impl Session {
     /// Any program with this session's environment (its HOME, XDG dirs, env).
     pub fn program(&self, program: impl AsRef<std::ffi::OsStr>) -> Command {
         let mut cmd = Command::new(program);
+        cmd.current_dir(&self.root);
         cmd.env_clear()
+            .env("TMPDIR", &self.root)
             .env("PATH", isolated_path())
             .env("HOME", &self.root)
             // Without it the core falls back to the account's login shell; zsh in an empty HOME waits in its new-user menu.
@@ -169,35 +174,18 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        // Bring the core up (it adopts the holder's terminals), then stop everything.
-        // Never panic here: a panic during cleanup aborts every other test's cleanup.
-        let _ = self.try_hc(&["server", "status"]);
-        let _ = self.try_hc(&["server", "stop"]);
-        // Anything still running from this session is a bug; never leave it behind.
-        let mut leaks = Vec::new();
-        let ours = format!("XDG_STATE_HOME={}\0", self.root.join("state").display());
-        // A process in the act of exiting is not a leak: give stragglers a moment.
-        let start = Instant::now();
-        while !procs_with(&ours).is_empty() && start.elapsed() < Duration::from_secs(2) {
-            std::thread::sleep(Duration::from_millis(50));
+        if self.connect_ok() || !reap::members(&self.root, false).is_empty() {
+            let _ = self.try_hc(&["server", "stop"]);
         }
-        for pid in procs_with(&ours) {
-            let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
-            let cmdline = String::from_utf8_lossy(&cmdline).replace('\0', " ");
-            let test = std::thread::current().name().unwrap_or("?").to_string();
-            let note = format!("LEAK in {test}: pid {pid} ({}) still running after server stop\n", cmdline.trim());
+        let remaining = reap::finish(&self.root, false);
+        if !remaining.is_empty() {
+            let note = format!("test session {:?}: could not reap {remaining:?}\n", self.root);
             eprint!("{note}");
             let log = std::fs::OpenOptions::new().create(true).append(true).open(test_tmp().join("hc-test-leaks.log"));
             let _ = log.and_then(|mut f| f.write_all(note.as_bytes()));
-            unsafe { libc::kill(pid, libc::SIGKILL) };
-            leaks.push(note);
         }
         let _ = std::fs::remove_dir_all(&self.root);
-        // Cleaned up first; then the test fails (unless it is failing already:
-        // a second panic would abort every other test's cleanup).
-        if !leaks.is_empty() && !std::thread::panicking() {
-            panic!("processes outlived server stop:\n{}", leaks.concat());
-        }
+        assert!(remaining.is_empty() || std::thread::panicking(), "processes outlived session cleanup: {remaining:?}");
     }
 }
 
@@ -228,27 +216,6 @@ impl Conn {
     }
 }
 
-/// Processes (other than us) whose environment mentions `needle`. Linux
-/// only: macOS shows no other process's environment (`ps -E` prints none,
-/// checked on macOS 27), so there the leak check finds nothing; the ghost
-/// tests are what cover leftovers on macOS.
-fn procs_with(needle: &str) -> Vec<i32> {
-    if cfg!(target_os = "macos") {
-        return Vec::new();
-    }
-    let me = std::process::id() as i32;
-    std::fs::read_dir("/proc")
-        .expect("the leak check needs /proc")
-        .flatten()
-        .filter_map(|e| {
-            let pid: i32 = e.file_name().to_string_lossy().parse().ok()?;
-            let env = std::fs::read(e.path().join("environ")).ok()?;
-            let hit = env.windows(needle.len()).any(|w| w == needle.as_bytes());
-            (hit && pid != me).then_some(pid)
-        })
-        .collect()
-}
-
 /// The env that points `local`'s core at a fake `ssh`: a target containing a host's name
 /// runs the remote command as that session's machine would (its own HOME and
 /// XDG dirs, `herdr-core` on PATH, nothing else from here); `nohc` is a
@@ -264,7 +231,7 @@ pub fn fake_ssh(local: &Session, hosts: &[(&str, &Session)]) -> (String, String)
         // `<root>/fakebin` first: a test can give a machine its own `uname`.
         let bin_dir = format!("{r}/fakebin:{}", s.bin.parent().unwrap().display());
         cases.push_str(&format!(
-            "  *{host}*) exec env -i HOME={r} PATH={bin_dir}:/usr/bin:/bin HC_SESSION=test HC_TEST_ISOLATED=1 HC_SETTLE_MS=0 \
+            "  *{host}*) cd '{r}' || exit; exec env -i HOME={r} TMPDIR={r} PATH={bin_dir}:/usr/bin:/bin HC_SESSION=test HC_TEST_ISOLATED=1 HC_SETTLE_MS=0 \
              XDG_RUNTIME_DIR={r}/run XDG_STATE_HOME={r}/state XDG_CONFIG_HOME={r}/config sh -c \"$*\" ;;\n"
         ));
     }
@@ -327,7 +294,7 @@ pub fn touch(s: &Session, name: &str) {
 /// Writes hc to `to` as another build, the way an update brings one: on Linux
 /// a copy is the same build, so the copy gets another linker build id.
 pub fn write_new_build(to: &std::path::Path) {
-    let mut exe = std::fs::read(BIN).unwrap();
+    let mut exe = std::fs::read(test_bin()).unwrap();
     if let Some(note) = exe.windows(16).position(|w| w[12..] == *b"GNU\0" && w[8..12] == [3, 0, 0, 0]) {
         exe[note + 16] ^= 0xff;
     }

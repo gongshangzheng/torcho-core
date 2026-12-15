@@ -56,7 +56,7 @@ fn terminal_and_exec_filter_inherited_and_explicit_coordinator_credentials() {
         assert!(reply.get("result").is_some(), "{reply}");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "unset");
     }
-    let torcho = common::orchestration::torcho_bin(&s);
+    let torcho = common::orchestration::torcho_bin();
     let out = s.program(torcho).args(["doctor", "--clear-barrier", "CLI credential regression"]).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }

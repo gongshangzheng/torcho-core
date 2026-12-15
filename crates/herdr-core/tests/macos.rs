@@ -50,7 +50,7 @@ fn independent(s: &Session, pid: i64) -> bool {
 
 #[test]
 fn executable_has_bound_core_identity_and_usage_descriptions() {
-    let output = Command::new("/usr/bin/otool").args(["-P", BIN]).output().unwrap();
+    let output = Command::new("/usr/bin/otool").args(["-P", common::binary::BIN]).output().unwrap();
     assert!(output.status.success(), "{output:?}");
     let plist = String::from_utf8(output.stdout).unwrap();
     for value in ["dev.herdr.core", "Herdr Core", "NSLocalNetworkUsageDescription", "NSAppleEventsUsageDescription"] {
@@ -313,7 +313,7 @@ fn an_old_core_hands_over_to_an_independent_fixed_core() {
     // The updater AND the serving core here are still the installed baseline.
     // The old CLI remembers this install path, replaces itself, then starts
     // the new `serve` directly, exactly as Herdr.app's hc update does.
-    let out = s.hc(&["update", "--from", BIN]);
+    let out = s.hc(&["update", "--from", test_bin().to_str().unwrap()]);
     assert!(out.status.success(), "{out:?}");
     wait_until("replacement core", || s.connect_ok() && s.json(&["server", "status"])["pid"].as_i64() != Some(old_pid));
     let pid = s.json(&["server", "status"])["pid"].as_i64().unwrap();

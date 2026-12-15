@@ -31,8 +31,9 @@ fn recording_ssh(local: &Session, remote: &Session) -> (String, std::path::PathB
         &ssh,
         format!(
             "#!/bin/sh\necho $$ > {}\nexec env -i HOME={r} PATH=/usr/bin:/bin HC_SESSION=test \\
-         XDG_RUNTIME_DIR={r}/run XDG_STATE_HOME={r}/state XDG_CONFIG_HOME={r}/config {BIN} connect\n",
+         XDG_RUNTIME_DIR={r}/run XDG_STATE_HOME={r}/state XDG_CONFIG_HOME={r}/config '{bin}' connect\n",
             line_pid.display(),
+            bin = remote.bin.display(),
         ),
     )
     .unwrap();
@@ -394,7 +395,7 @@ fn a_first_foreground_remote_child_can_reach_only_its_parent() {
     let parent = run(&s, &["sleep", "100"]);
     let unrelated = run(&s, &["sleep", "100"]);
     let core_id = s.json(&["server", "status"])["core"]["id"].as_str().unwrap().to_string();
-    let probe = format!("{BIN} --json get {core_id}/{parent}");
+    let probe = format!("'{}' --json get {core_id}/{parent}", rohan.bin.display());
     let out = s
         .cmd()
         .env("HC_TERMINAL_ID", &parent)
@@ -455,7 +456,10 @@ fn a_failed_remote_launch_preserves_a_concurrent_and_then_established_grant() {
     let core_id = s.json(&["server", "status"])["core"]["id"].as_str().unwrap().to_string();
     let address = format!("{core_id}/{parent}");
     let started = rohan.root.join("started");
-    let probe = script(&rohan, &format!("touch '{}'; w release; {BIN} --json get {address}", started.display()));
+    let probe = script(
+        &rohan,
+        &format!("touch '{}'; w release; '{}' --json get {address}", started.display(), rohan.bin.display()),
+    );
     let mut foreground = s
         .cmd()
         .env("HC_TERMINAL_ID", &parent)

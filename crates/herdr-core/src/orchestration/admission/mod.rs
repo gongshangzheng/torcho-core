@@ -13,8 +13,8 @@ use std::path::PathBuf;
 
 pub mod sample;
 pub use sample::{
-    Exec, KIND_SAMPLE, LOAD_PER_CPU_MAX, PROBE, SAFETY_FLOOR_BYTES, SAMPLE_MAX_AGE_MS, SAMPLE_TIMEOUT_MS, Sample,
-    WORKER_RESERVE_BYTES, fresh, local, parse, remote,
+    Exec, KIND_SAMPLE, LOAD_PER_CPU_CEILING, LOAD_PER_CPU_HALF, LOAD_PER_CPU_SINGLE, PROBE, SAFETY_FLOOR_BYTES,
+    SAMPLE_MAX_AGE_MS, SAMPLE_TIMEOUT_MS, Sample, WORKER_RESERVE_BYTES, fresh, local, parse, remote,
 };
 
 /// Admissions one pass may make; the window still bounds the concurrent total.
@@ -156,16 +156,26 @@ pub struct Capacity {
 }
 
 /// `capacity` is derived, never counted twice: occupancy is the larger of the
-/// recorded slots and the sampled live terminal count, and the window is zero
-/// at the load ceiling, otherwise the memory past the floor divided by the
-/// per-worker reserve.
+/// recorded slots and the sampled live terminal count, and the window is the
+/// memory past the floor divided by the per-worker reserve, derated by the
+/// effective per-CPU load.
 pub fn capacity(sample: &Sample, recorded_slots: u32) -> Capacity {
     let cpus = sample.cpus.max(1);
-    let load_limited = sample.load1 / f64::from(cpus) >= LOAD_PER_CPU_MAX;
-    let memory = sample.available_bytes.saturating_sub(SAFETY_FLOOR_BYTES) / WORKER_RESERVE_BYTES;
+    let effective_load = (sample.load1 + sample.load5) / 2.0 / f64::from(cpus);
+    let memory_window = u32::try_from(sample.available_bytes.saturating_sub(SAFETY_FLOOR_BYTES) / WORKER_RESERVE_BYTES)
+        .unwrap_or(u32::MAX);
+    let (window, load_limited) = if effective_load >= LOAD_PER_CPU_CEILING {
+        (0, true)
+    } else if effective_load >= LOAD_PER_CPU_SINGLE {
+        (memory_window.min(1), false)
+    } else if effective_load >= LOAD_PER_CPU_HALF {
+        (memory_window / 2 + memory_window % 2, false)
+    } else {
+        (memory_window, false)
+    };
     Capacity {
         host: sample.host.clone(),
-        window: if load_limited { 0 } else { u32::try_from(memory).unwrap_or(u32::MAX) },
+        window,
         slots_in_use: recorded_slots.max(sample.live_run_terminals.unwrap_or(0)),
         load_limited,
         load1: sample.load1,
@@ -464,7 +474,7 @@ pub fn plan(targets: &[Target], facts: &Facts, graphs: &Graphs, sample: &Result<
             hold(
                 HeldReason::ResourcePressure,
                 if capacity.load_limited {
-                    format!("load {} is at the ceiling on {} CPUs", capacity.load1, capacity.cpus)
+                    format!("the effective load is at the ceiling on {} CPUs", capacity.cpus)
                 } else {
                     format!(
                         "less than the {} MiB floor plus one {} MiB worker reserve is available",

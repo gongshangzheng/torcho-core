@@ -145,7 +145,7 @@ impl Scratch {
     }
 
     fn command(&self, args: &[&str]) -> Command {
-        let mut cmd = Command::new(torcho_bin());
+        let mut cmd = Command::new(binary::torcho_test_bin());
         cmd.args(args)
             .current_dir(self.project())
             .env_clear()
@@ -181,12 +181,8 @@ impl Drop for Scratch {
     }
 }
 
-fn torcho_bin() -> PathBuf {
-    if let Some(bin) = std::env::var_os("HC_TEST_TORCHO").filter(|value| !value.is_empty()) {
-        return PathBuf::from(bin);
-    }
-    PathBuf::from(env!("CARGO_BIN_EXE_torcho"))
-}
+#[path = "common/binary.rs"]
+mod binary;
 
 fn stdout_json(out: &Output) -> Value {
     let text = String::from_utf8(out.stdout.clone()).unwrap();
