@@ -6,7 +6,21 @@
 
 与此同时，本仓已经合入 ~torcho~ 二进制与内置技能命令。~scripts/install-local.sh~ 会在源码安装时同时安装 ~herdr-core~、~hc~ 与 ~torcho~，并刷新全局技能；~scripts/install-local.ps1~、~scripts/package~、~distribution/install.sh~ 与 ~distribution/install.ps1~ 仍然只处理 ~herdr-core~。发布工作流构建的归档因此缺少 ~torcho~，公开安装脚本安装后也无法直接使用 ~torcho~。发布通道与本地源码安装路径之间因此存在行为差异。
 
-本阶段只做全仓只读盘点并编写本提案。阶段一不创建 ~design.org~、~specs/~ 与 ~tasks.org~，不修改 Rust 源码、workflow、安装脚本或 README，不运行 Cargo，不推送远端。主人确认下文的四项裁定后，再进入设计、规格与实现。
+本阶段只做全仓只读盘点并编写本提案。阶段一不创建 ~design.org~、~specs/~ 与 ~tasks.org~，不修改 Rust 源码、workflow、安装脚本或 README，不运行 Cargo，不推送远端。主人确认下文的四项选择后，再进入设计、规格与实现。
+
+* 主人裁定 e2029（阶段二固化依据）
+
+主人已拍板以下五项裁定。阶段二的 ~design.org~、~specs/~ 与 ~tasks.org~ 全部以本节为准；下文「需要主人裁定的四项选择」一节保留为阶段一盘点记录，其中标注推荐的选项与本节冲突时，以本节为准。
+
+裁定一（macOS 分发形态）：源码构建安装为主路径，配合本地建证脚本 ~scripts/setup-codesign-cert.sh~ 与 ~scripts/install-local.sh~。~gongshangzheng/torcho-core~ GitHub Releases 同时提供无公证预编译包，附清晰的 ~xattr -dr com.apple.quarantine~ 指引与可选本地重签说明。本轮新增范围中不包含 Homebrew Tap 或 Formula。
+
+裁定二（跨平台归档与安装脚本）：每个平台目标产出单一归档，归档同时包含 ~herdr-core~ 与 ~torcho~。macOS 归档包含 ~Herdr Core.app~、根 ~herdr-core~ 与顶层 ~torcho~；Windows 归档包含 ~herdr-core.exe~、~torcho.exe~ 与 ~conpty/~；Linux 归档包含静态 musl ~herdr-core~ 与 ~torcho~。发布清单保留现有每目标条目模型。~distribution/install.sh~ 与 ~distribution/install.ps1~ 同时安装两个二进制，默认执行 ~torcho skill install --global~ 与 ~torcho skill check --global~，保留 ~HC_INSTALL_NO_SKILL=1~ 跳过开关。root 或系统目录安装、zip 交接与远端机器安装默认跳过技能写入。Windows 下无 ~HOME~ 时依赖 ~USERPROFILE~ 定位全局技能目录的问题在本变更内修复。
+
+裁定三（Bundle 标识兼容边界）：保留 ~dev.herdr.core~、~Herdr Core.app~、launchd 前缀与现有安装路径，优先完成发布通道改造。
+
+裁定四（在线自更新策略）：默认停用指向上游与网络源的 ~hc update~ 自动更新。无参数形式与 ~--version~ 形式返回清晰的不可用提示，提示改用 GitHub 安装脚本或源码重装。~--from~ 本地安装路径保留。~macos_bundle.rs~ 对远端签名的严格拒绝策略保留，远端验签判定不再根据 URL 放宽。
+
+裁定五（发布源环境变量命名）：~HERDR_RELEASES_URL~ 切换为 ~TORCHO_RELEASES_URL~，同步核查测试与 ~platform/mod.rs~ 的环境变量传递清单。其余 ~HC_INSTALL_*~、~HC_VERSION~、~HC_BUNDLE_ONLY~ 与 ~HC_ROLLBACK_DIR~ 保留原名，对齐 Item 62 的命名边界。
 
 * 只读盘点结果
 
