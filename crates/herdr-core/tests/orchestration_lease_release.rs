@@ -1,3 +1,4 @@
+#![cfg(unix)]
 //! `lease.release` against a real core: the capability token, not the caller
 //! address, decides ownership (write-leases: "Role never substitutes for the
 //! token").

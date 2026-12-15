@@ -1,3 +1,4 @@
+#![cfg(unix)]
 //! Delegate end to end over a real core and holder (child 5 leaf 2): the
 //! handler's terminal start needs a real holder, which only the shipped
 //! binary can spawn; lib tests run from the test binary. This file is the

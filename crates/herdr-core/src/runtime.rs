@@ -449,7 +449,7 @@ impl Core {
         self.startup_reconciled.store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn start_with_registry_writer_for_tests(
         paths: Paths,
         info: CoreInfo,
