@@ -139,6 +139,8 @@ else
   "$bin/torcho" skill check --global
 fi
 
+sh scripts/install-sidebar.sh "$backup"
+
 if [ "${HC_INSTALL_NO_RESTART:-0}" != "1" ]; then
   sh scripts/restart-core.sh "$bin/herdr-core"
 fi

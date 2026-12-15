@@ -127,6 +127,11 @@ try {
             Fail "torcho skill check failed"
         }
     }
+    if ($env:HC_INSTALL_NO_SIDEBAR -eq "1") {
+        Write-Host "install-sidebar: skipping sidebar deployment (HC_INSTALL_NO_SIDEBAR=1)"
+    } else {
+        Write-Host "install-sidebar: skipping sidebar deployment (the Windows sidebar mirror is not implemented in this wave; the sidebar bundle and scripts/install-sidebar.sh ship in Unix archives)"
+    }
     Write-Host "Agents: hc --skill. People: hc --help."
 } finally {
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
