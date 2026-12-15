@@ -71,16 +71,24 @@ command; the shared clap tree SHALL live in ~cli/orch.rs~ and only the
 - *THEN* the CLI reports that no such subcommand exists and lists the flat verbs
 
 ** Requirement: The flat and grouped verb surface
-~torcho~ SHALL provide ~delegate~, ~ls~, ~get~, ~wait~, ~kill~, ~reap~,
-~close~, ~resume~, ~decide~, ~report~, and ~recover~, the groups
-~workspace create|ls|preflight|merge|remove~ and
-~lease list|heartbeat|release|clear-barrier~, plus ~graph~, ~doctor~, and
-~id~. ~lease acquire~ SHALL NOT be a command. ~delegate~ SHALL be the only
+~torcho~ SHALL provide the flat verbs and the ~workspace~ and ~lease~
+groups, plus ~graph~, ~doctor~, ~id~, and ~skill install|check~ with an
+optional ~--global~ flag operating offline. Sole-argument ~torcho --skill~
+SHALL print the supervised manual as pure text and exit zero offline.
+~lease acquire~ SHALL NOT be a command, and ~delegate~ SHALL be the only
 way to create a run.
 
 *** Scenario: Lease group has no acquire
 - *WHEN* a user runs ~torcho lease acquire~
 - *THEN* the CLI reports that the subcommand does not exist and lists the lease commands that do
+
+*** Scenario: Skill group carries install and check with an optional global flag
+- *WHEN* a user reads ~torcho skill install --help~ or ~torcho skill check --help~
+- *THEN* the help presents the verb and its optional ~--global~ flag, and neither verb is an RPC method
+
+*** Scenario: Sole --skill prints the supervised manual offline
+- *WHEN* a user runs ~torcho --skill~ with no core running
+- *THEN* the supervised-run manual prints as pure text, the exit code is zero, and no core connection is attempted
 
 ** Requirement: Delegate runs the shipped steps in order
 ~run.delegate~ SHALL enforce host ~worktree_root~, gather graph and sample
@@ -222,13 +230,25 @@ host and environment identity as JSON and exit zero.
 - *THEN* ~torcho doctor~ lists each unreadable table and reports ~startup_reconciled: false~ with the retained startup error reason
 
 ** Requirement: The manual tracks agent-facing behaviour
-~SKILL.md~ and ~docs/commands.md~ SHALL document delegation, the document
-channel, recovery, and the kill guard in the same commit that changes the
-behaviour. The kill and rm entries SHALL name the refusal and ~--force~.
+The terminal and supervised manuals SHALL each embed from a single source
+under ~crates/herdr-core/src/skill/~, with one cross-reference line to the
+other binary's ~--skill~ and no copied chapters. The boundary reference
+SHALL embed from the same directory and materialize only through install.
+Stubs SHALL point to their own binary's ~--skill~. ~SKILL.md~ and
+~docs/commands.md~ SHALL track behaviour in the same commit, and the kill
+and rm entries SHALL name the refusal and ~--force~.
 
 *** Scenario: Manual review against the surface
 - *WHEN* the manual is read against the registered methods and verbs
 - *THEN* every agent-facing behaviour the change adds is documented and no documented command does not exist
+
+*** Scenario: The two manuals divide responsibilities with one cross-reference line each
+- *WHEN* ~hc --skill~ and ~torcho --skill~ outputs are read against the embedded sources
+- *THEN* the terminal manual contains no supervised-run chapter beyond one line pointing to ~torcho --skill~, the supervised manual contains no terminal chapter beyond one line pointing to ~hc --skill~, and neither output contains the other manual's text
+
+*** Scenario: Stubs point to their own binary manual
+- *WHEN* the installable stubs for herdr-core and torcho are read
+- *THEN* the herdr-core stub names ~hc --skill~ and the torcho stub names ~torcho --skill~, each as the source of its full manual
 
 ** Requirement: No layout concern enters the runtime
 No method, document, or command SHALL store a layout, tab, pane, or return
@@ -274,11 +294,13 @@ active on disk and un-superseded.
 - *THEN* the superseded run no longer appears in ~pending_handover~ or ~torcho.board~
 
 ** Requirement: Local packaging, installation, and one-command rollback
-~scripts/install-local.sh~ SHALL resolve the Cargo target directory via ~cargo
-metadata~, install ~torcho~ alongside ~herdr-core~ and ~hc~, preserve
-~scripts/restart-core.sh~ login-environment isolation, and archive the prior
-signed ~Herdr Core.app~ bundle and links for ~scripts/rollback-local.sh~. Live
-production cutover execution SHALL remain a manual step after all gates pass.
+~scripts/install-local.sh~ SHALL resolve the target via ~cargo metadata~,
+install ~torcho~ with ~herdr-core~ and ~hc~, preserve restart isolation,
+and archive the prior bundle for rollback. After installing, it
+SHALL back up any global skill tree, run the installed binary's global
+install and check, and not restart on failure. ~HC_INSTALL_NO_SKILL=1~
+SHALL skip all three steps with a printed notice. Skill steps SHALL use
+the installed binary only, never bypass TCC; live cutover stays manual.
 
 *** Scenario: Install script discovers shared target-dir and stages torcho alongside Herdr Core.app
 - *WHEN* ~scripts/install-local.sh~ runs in a checkout using a shared Cargo ~target-dir~ with ~HC_INSTALL_NO_RESTART=1~ against an isolated install prefix
@@ -287,3 +309,56 @@ production cutover execution SHALL remain a manual step after all gates pass.
 *** Scenario: Pre-cutover archive enables one-command rollback to the previous bundle and binaries
 - *WHEN* ~scripts/rollback-local.sh~ runs against the backup created by ~scripts/install-local.sh~
 - *THEN* it verifies the backed-up bundle signature, restores the previous ~Herdr Core.app~, ~herdr-core~, ~hc~, and ~torcho~ state cleanly, and leaves ~scripts/restart-core.sh~ environment isolation intact
+
+*** Scenario: Install refreshes and checks the global skill with the installed binary
+- *WHEN* ~scripts/install-local.sh~ completes the binary install in an isolated home without ~HC_INSTALL_NO_SKILL~ set
+- *THEN* the prior global skill tree is present in the rollback snapshot, the installed ~torcho~ global install and check both succeed against ~$HOME/.agents/skills/torcho/~, and the script's remaining steps continue
+
+*** Scenario: HC_INSTALL_NO_SKILL skips the refresh explicitly
+- *WHEN* ~scripts/install-local.sh~ runs with ~HC_INSTALL_NO_SKILL=1~ against an isolated home whose global skill tree was tampered with before the run
+- *THEN* the script prints that the skill refresh was skipped, the tampered tree is left byte-identical, and no skill install or check command runs
+
+** Requirement: torcho skill install materializes a managed verbatim copy
+~torcho skill install~ SHALL materialize the embedded supervision source
+and boundary reference into ~.pi/skills/torcho/~, or into
+~$HOME/.agents/skills/torcho/~ with ~--global~. Installed ~SKILL.md~ SHALL
+carry the managed sha256 header, the reference SHALL sit verbatim under
+~references/~, and ~.verbatim-manifest.json~ SHALL record every managed
+file's installed sha256, written last. Install SHALL create no symlink,
+delete no unmanaged file, and connect to no core.
+
+*** Scenario: Global install writes only the entity directory with header and manifest
+- *WHEN* ~torcho skill install --global~ runs against an isolated home
+- *THEN* ~SKILL.md~ with the managed header, ~references/~ with the boundary reference, and ~.verbatim-manifest.json~ exist under ~$HOME/.agents/skills/torcho/~, every manifest digest matches the installed file it names, and no path under the isolated home added by the command is a symlink
+
+*** Scenario: Project install writes only under the current project
+- *WHEN* ~torcho skill install~ runs in a scratch project directory without ~--global~
+- *THEN* the managed files exist under that directory's ~.pi/skills/torcho/~ and the isolated home's global skill directory is not created
+
+*** Scenario: Global install without HOME writes nothing
+- *WHEN* ~torcho skill install --global~ runs with ~HOME~ unset
+- *THEN* the command exits non-zero naming the missing ~HOME~ variable and no skill file is written anywhere
+
+** Requirement: torcho skill check verifies read-only and reports observed drift
+~torcho skill check~ SHALL resolve the install target for its scope and
+compare every managed file and the manifest against embedded-source bytes,
+writing nothing. A full match SHALL exit zero. Any missing, differing, or
+unreadable managed file SHALL exit non-zero and name each observed
+difference by path and state. Unmanaged files SHALL NOT affect the result,
+and check SHALL connect to no core.
+
+*** Scenario: Check passes immediately after install and writes nothing
+- *WHEN* ~torcho skill check --global~ runs against an isolated home right after a successful global install
+- *THEN* the exit code is zero and every file under the global skill directory is byte-identical before and after the check
+
+*** Scenario: Tampered file is named as differing
+- *WHEN* one materialized file is modified after install and ~torcho skill check~ runs for that scope
+- *THEN* the exit code is non-zero, the difference list names that relative path as differing, and the exit is not reported as a successful check
+
+*** Scenario: Deleted file is named as missing
+- *WHEN* one materialized file is deleted after install and ~torcho skill check~ runs for that scope
+- *THEN* the exit code is non-zero, the difference list names that relative path as missing, and no file is recreated by the check
+
+*** Scenario: Check succeeds with no core running
+- *WHEN* ~torcho skill check~ runs in an environment where no core session exists
+- *THEN* the check completes from the embedded sources and the on-disk tree alone, with no connection attempt and no daemon started
