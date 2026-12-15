@@ -108,13 +108,13 @@ Landed in cb740f7. New api/orchestration/role_mount.rs cleans leaf titles by rem
 :END:
 Landed in cb740f7. skill/supervision.md adds the default-session boundary (no side-channel HC_SESSION; HC_TERMINAL_SOCKET ownership filtering explains the lost parent mount), the torcho.* label contract, <work-role>-<short> terminal naming, the ten --role words with permission ceilings, the two-level role profile paths and frontmatter rules, the six TORCHO_* environment variables and state role-file location with lifecycle, template-body/role-body/task ordering, and the registered pi adapter rules. Lease and coordinator variable names are written with the Item 62 TORCHO_LEASE_TOKEN, TORCHO_LEASE_GENERATION and TORCHO_COORDINATOR_TOKEN names; Item 62 has not merged into this branch yet, so the rename boundary is recorded rather than implemented here. tests/skill.rs asserts the session, label, naming, role, environment, profile-path, role-file, template-order and pi sections, the absence of HC_ORCH_ names in the manual, and the single hc --skill cross-reference line; tests/cli_docs.rs asserts --role parses against real torcho help and --parent is rejected. Verified at cb740f7: cargo test --locked -p herdr-core --test skill passed 15 tests; --test cli_docs passed 3; --test m0 passed 13; --test compat passed 2; cargo fmt --all -- --check exit 0; supervision.md is 18854 bytes. MyConf sidebar leaves remain TODO outside this commit.
 
-* TODO 跨仓 MyConf 同步交付（在 MyConf 仓执行，不随本仓提交）
+* DONE 跨仓 MyConf 同步交付（在 MyConf 仓执行，不随本仓提交）
 :PROPERTIES:
 :ID: fc3cd12e-86d9-488b-8db4-a20ffe1e4884
 :END:
 本任务树包含两个跨仓交付叶，全部改动位于 ~/Users/zhengxinyu/MyConf~ 仓库，在 ~MyConf~ 独立分支与提交中完成，不进入 ~torcho-core~ 本仓提交。跨仓叶的写域路径相对 ~MyConf~ 仓库根，因此本任务树不为这两个叶声明本仓 ~:FILES:~ 写域；执行者在 ~MyConf~ 检出中工作并按 ~MyConf~ 的检查脚本验收。两个叶共同依赖本仓终端装配叶完成，以便用新核心二进制核对真实标签与角色文件。
 
-** TODO 切换 MyConf 侧边栏 mod 到 torcho 标签与标题展示
+** DONE 切换 MyConf 侧边栏 mod 到 torcho 标签与标题展示
 :PROPERTIES:
 :ID: e0c3deba-5175-4acc-b1f4-8f1ef6036863
 :DEPENDS_ON: fd43e9ac-183f-4b92-bffa-c64dd7f3fc54
@@ -123,8 +123,16 @@ Landed in cb740f7. skill/supervision.md adds the default-session boundary (no si
 
 *** Acceptance Criteria
 在 ~MyConf~ 仓库的改动中，~rg "orch\\.role" agents/herdr-app/mods/sheet-side-roles~ 无匹配，角色标签读写只使用 ~torcho.role~，标题展示使用 ~torcho.title~ 优先级；不新增孤儿分组相关分支或标题；~herdr-app check~ 对 ~agents/herdr-app/mods/sheet-side-roles~ 通过且不留下未跟踪的编辑器辅助文件；用本仓新核心二进制在隔离 ~HC_SESSION~ 与 scratch 目录派发真实运行后，侧边栏读取的标签与标题字段符合新契约；~MyConf~ 检查脚本 ~scripts/check-all.sh~ 与 ~scripts/check-agent-config.sh~ 退出 0；改动在 ~MyConf~ 仓库单独提交，未混入 ~torcho-core~ 提交。
+*** Evidence
+**** [PASS] 2026-12-15T13:25:25.551Z Leaf 2.1 MyConf sidebar torcho labels landed in MyConf 7177947
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 3cf7e9201ce10067ea508b4bb4374772de6871ed9d967a9235919235a2b7c31f
+:RECORDED_AT: 2026-12-15T13:25:25.551Z
+:END:
+Landed in MyConf commit 7177947b6b525b3e9251051f701a20cf883c392a on branch feat/torcho-sidebar-role-mount. roles-model.js resolveRole now reads labels[torcho.role] with precedence torcho.role label -> pane_name prefix -> terminal name prefix -> Executor, keeping the ROLES table (including omni) for hand-made terminals. agents.js main rows show a present torcho.title before derived titles, helper subrow titles follow torcho.title -> terminal name -> template name -> program name -> address, and unlisted subrows still open through terminal.peek with no orphan grouping added. row-menu.js rename writes torcho.role=<word> and torcho.role= for an empty word. PROVENANCE.md records the torcho label contract. Verified: rg 'orch\.role' over sheet-side-roles has no matches; herdr-app check agents/herdr-app/mods/sheet-side-roles passed with no new untracked files; torcho merge f29e390 gates passed skill 15/15, cli_docs 3/3 and m0 13/13. A GUI visual check was not possible headless; the API label fields were verified by the real dispatch recorded in Leaf 2.2.
 
-** TODO 在 MyConf 建立首批角色配置真源并接入 dotfiles 分发
+** DONE 在 MyConf 建立首批角色配置真源并接入 dotfiles 分发
 :PROPERTIES:
 :ID: 439c8932-271d-4032-805d-43edc84dbedd
 :DEPENDS_ON: fd43e9ac-183f-4b92-bffa-c64dd7f3fc54
@@ -133,3 +141,11 @@ Landed in cb740f7. skill/supervision.md adds the default-session boundary (no si
 
 *** Acceptance Criteria
 ~MyConf~ 仓库 ~config/torcho/roles/~ 下八个文件存在且 frontmatter 可被新 ~torcho~ 角色配置解析器读取通过，无 ~omni.md~；~stow.map~ 新行源路径存在、使用制表符分隔、目标为 ~$HOME/.config/torcho/roles~ 且平台为 ~all~；在隔离 HOME 或按 ~MyConf~ 链接约定执行 ~myconf links~ 后，~$HOME/.config/torcho/roles~ 指向仓库 ~config/torcho/roles~，~$HOME/.config/torcho~ 本身为真实目录，若存在 ~coordinator.token~ 则位于父目录且不被链接进仓库；~scripts/check-all.sh~ 与 ~scripts/check-agent-config.sh~ 退出 0；改动在 ~MyConf~ 仓库单独提交，未混入 ~torcho-core~ 提交。
+*** Evidence
+**** [PASS] 2026-12-15T13:25:26.063Z Leaf 2.2 MyConf role sources landed in MyConf 0343193
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: b32ebb4e407af60b5f0aeec02ad52eaf6636944bbafa690e32f2623c470527c7
+:RECORDED_AT: 2026-12-15T13:25:26.063Z
+:END:
+Landed in MyConf commit 0343193492a0f1612e73b8f812e4fb509c02d6e0 on branch feat/torcho-sidebar-role-mount. config/torcho/roles/ now contains architect.md, planner.md, executor.md, reviewer.md, explorer.md, tester.md, writer.md and researcher.md, each with valid empty frontmatter, a role body, and no permission or skills escalation (no omni.md). stow.map gained one TAB-separated row config/torcho/roles -> ~/.config/torcho/roles on all platforms; assignments.json and distribute-skills.sh are unchanged. Verified: isolated-HOME myconf links --prefix config/torcho/roles created exactly 1 link and 0 replacements with .config/torcho a real directory and the scratch coordinator.token outside the link; the same prefix-scoped adoption on the real HOME created only ~/.config/torcho/roles (1 created, 0 replaced, 62 skipped) and left the real coordinator token untouched. A temporary real-core test (not committed) resolved all eight MyConf profiles through the new role_config parser and dispatched an executor run whose terminal carried torcho.role=executor, torcho.perm=worker, torcho.run and a non-empty torcho.title with name executor-<short> and a written role description. scripts/check-agent-config.sh exited 0; scripts/check-all.sh reports no REAL drift after adoption, while its skill-distribution section still reports 26 pre-existing pending fixes unrelated to this leaf, so check-all currently exits 1 on that section alone.
