@@ -100,7 +100,7 @@ Every touched Rust file measures strictly below 48,000 bytes by ~wc -c~; ~cargo 
 :END:
 cargo fmt --all -- --check exit=0; cargo clippy --locked --all-targets -- -D warnings exit=0; cargo test -p herdr-core --test skill exit=0 (14 passed, includes POSIX HOME-unset refusal); Windows-shaped test gated by cfg(windows) compiles only on Windows. cli/skill.rs 5268 bytes, tests/skill.rs 22941 bytes (<48000). Pending CI: Windows execution of the USERPROFILE fallback case.
 
-* TODO Install torcho from public scripts with default skill refresh and skip rules
+* DONE Install torcho from public scripts with default skill refresh and skip rules
 :PROPERTIES:
 :ID: 0a019d25-11d6-419b-82c9-b71d7cad0350
 :DEPENDS_ON: ddb0a1a8-1108-40bf-bb56-f2cb5ee5de61,088f61c6-cea2-4305-8aac-9cdde5ec8941,4d107f97-fe7e-46a6-96cb-71951ae7deb2
@@ -111,6 +111,14 @@ Retarget both public install scripts to the GitHub Releases base under ~TORCHO_R
 
 ** Acceptance Criteria
 Recursive grep shows no ~releases.herdr.dev~ default and no ~HERDR_RELEASES_URL~ in either install script; every touched Rust file measures strictly below 48,000 bytes by ~wc -c~; ~cargo test --locked -p herdr-core --test distribution~ passes serially including the new dual-binary and skill-skip cases; ~sh -n distribution/install.sh~ passes; Windows script execution evidence is recorded as pending the Windows CI job in the leaf record; no mock is used anywhere in the new coverage.
+** Evidence
+*** [PASS] 2026-12-15T13:49:43.598Z Leaf 6 public install scripts with dual-binary install and skill refresh
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: a68caee7d73044a252add1f5ab20cb4f411880a7367cd56b51d17a115f12fcd2
+:RECORDED_AT: 2026-12-15T13:49:43.598Z
+:END:
+sh -n distribution/install.sh exit=0; sh -n scripts/upgrade-test.sh exit=0; cargo fmt --all -- --check exit=0; cargo clippy --locked --all-targets -- -D warnings exit=0; cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets -- -D warnings exit=0; cargo test --locked -p herdr-core --test distribution exit=0 (19 passed); cargo test --locked -p herdr-core --test macos_distribution exit=0 (12 passed); tests/distribution.rs 40778 bytes, tests/macos_distribution.rs 16079 bytes (<48000). Recursive grep finds no releases.herdr.dev default and no HERDR_RELEASES_URL in either install script. Pending CI: Windows PowerShell execution evidence from the Windows CI job.
 
 * DONE Swap torcho.exe during Windows --from updates when the source carries it
 :PROPERTIES:
@@ -132,7 +140,7 @@ Every touched Rust file measures strictly below 48,000 bytes by ~wc -c~ (platfor
 :END:
 cargo fmt --all -- --check exit=0; cargo clippy --locked --all-targets -- -D warnings exit=0 (host); cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets -- -D warnings exit=0; platform/windows.rs 34854, platform/mod.rs 17369, cli/update.rs 7412, tests/windows.rs 42100 bytes (<48000). Windows integration tests added under tests/windows.rs (compile-gated on Windows). Pending CI: Windows execution evidence; distribution.rs contract additions owned by wave 3B Leaf 6.
 
-* TODO Deliver torcho on remote machine installs and skip the remote skill write
+* DONE Deliver torcho on remote machine installs and skip the remote skill write
 :PROPERTIES:
 :ID: 876ec7a8-0dfc-461e-9264-d2ec1b465ad9
 :DEPENDS_ON: 088f61c6-cea2-4305-8aac-9cdde5ec8941,0a019d25-11d6-419b-82c9-b71d7cad0350
@@ -143,8 +151,16 @@ Extend the Unix remote payload in ~machines.rs~: after a manifest download, the 
 
 ** Acceptance Criteria
 Every touched Rust file measures strictly below 48,000 bytes by ~wc -c~ (machines.rs starts at 30,656 bytes); ~cargo test --locked -p herdr-core --test machines~ passes serially; the remote command text carries the skip variable on the Windows path and the Unix path writes no global skill tree; ~cargo fmt --all -- --check~ exits 0; no mock is used in the new coverage.
+** Evidence
+*** [PASS] 2026-12-15T13:49:56.613Z Leaf 8 remote machine install delivers torcho and skips remote skill write
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 2c9e339e9c0091668e5d85e03b3b5a73bc10a6364560e519a60048e9dff349f5
+:RECORDED_AT: 2026-12-15T13:49:56.613Z
+:END:
+cargo fmt --all -- --check exit=0; cargo clippy --locked --all-targets -- -D warnings exit=0; cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets -- -D warnings exit=0; cargo test --locked -p herdr-core --test machines exit=0 (22 passed); src/machines.rs 32298 bytes, tests/machines.rs 31104 bytes (<48000). Remote Unix payload reports files herdr-core torcho, or core-only when no sibling torcho is present; the Windows remote command carries HC_INSTALL_NO_SKILL=1. Pending CI: Windows execution evidence from the Windows CI job.
 
-* TODO Rewrite distribution documentation, regenerate command docs, and extend upgrade-test
+* DONE Rewrite distribution documentation, regenerate command docs, and extend upgrade-test
 :PROPERTIES:
 :ID: e08f56f0-9cfc-4073-a07f-7683ec983810
 :DEPENDS_ON: 8e9aac48-64c4-40a1-acca-2fd288da71f0,98c46943-f0f6-405f-a865-52843de63110,0a019d25-11d6-419b-82c9-b71d7cad0350
@@ -155,3 +171,11 @@ Rewrite the README install section as a source-build primary route with the GitH
 
 ** Acceptance Criteria
 Every touched Rust file measures strictly below 48,000 bytes by ~wc -c~; ~cargo test --locked -p herdr-core --test cli_docs~ passes serially; running ~just docs~ after this leaf produces no diff in ~docs/commands.md~; recursive grep over the five documentation files finds no ~releases.herdr.dev~ default route; ~sh -n scripts/upgrade-test.sh~ passes; full-suite evidence comes from the closing ~just check~ run recorded in the change notes, executed serially with no worktree target directory created.
+** Evidence
+*** [PASS] 2026-12-15T13:49:57.918Z Leaf 9 scheme B documentation, regenerated command docs, and upgrade test extension
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 8f55db615f66199083da6bb1a2034cc7cd14242429e5fe544bac6092f67599da
+:RECORDED_AT: 2026-12-15T13:49:57.918Z
+:END:
+cargo fmt --all -- --check exit=0; cargo clippy --locked --all-targets -- -D warnings exit=0; cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets -- -D warnings exit=0; cargo test --locked -p herdr-core --test cli_docs exit=0 (3 passed); cargo test --locked -p herdr-core --test upgrade exit=0 (4 passed); cargo test --locked -p herdr-core --lib exit=0 (507 passed, 1 ignored); cargo test --locked -p herdr-core --test update exit=0 (4 passed); cargo test --locked -p herdr-core --test skill exit=0 (14 passed); sh -n scripts/upgrade-test.sh exit=0; just docs exit=0 with docs/commands.md unchanged at SHA-256 ce9bd83642da22c13f75a4aae3c215843a201d2a7a19692878a112775c3f6a14; src/cli.rs 34692 bytes, tests/upgrade.rs 10308 bytes (<48000). Recursive grep over README.md, docs/security.md, distribution/macos-signing.md, docs/commands.md and src/skill/terminal.md finds no releases.herdr.dev default route. Pending CI: Windows runner execution evidence.
