@@ -1,4 +1,5 @@
 use super::*;
+use crate::orchestration::roles::WorkRole;
 
 pub(super) async fn plan_target(
     core: &Core,
@@ -103,7 +104,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             return Err(RpcError::invalid_params(format!("reclaim_policy {other:?} is not when_done or never")));
         }
     };
-    let requested_role = p.role.as_deref().map(Role::parse).transpose()?;
+    let requested_role = p.role.as_deref().map(WorkRole::parse).transpose()?;
 
     if !core.startup_reconciled() {
         let detail = core.lock().orchestration.startup_error().map(|e| format!(": {e}")).unwrap_or_default();
@@ -154,6 +155,10 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         ));
     }
     let source = Ok(graph::GraphFacts { leaves, accepted: graph::accepted_async(&target).await });
+    let suggestion = leaf.task_role.as_deref().and_then(|value| WorkRole::parse(value).ok());
+    let work_role = crate::orchestration::roles::resolve_work_role(requested_role, suggestion);
+    let roots = crate::orchestration::role_config::Roots::from_env(&checkout);
+    let profile = crate::orchestration::role_config::resolve(work_role, &roots)?;
 
     let sample_now = now_ms();
     let live_terminals = {
@@ -167,7 +172,6 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
 
     let run_id = crate::platform::random_hex();
     let attempt = 1;
-    let suggestion = leaf.task_role.as_deref().and_then(|r| crate::orchestration::roles::Role::parse(r).ok());
 
     let (reused_workspace, stale_leases, mut reserve_guard) = {
         let mut st = core.lock();
@@ -309,6 +313,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             survival: Survival::EphemeralParent,
             panel,
             role: "worker".into(),
+            work_role: None,
             task: TaskRef { change: p.change.clone(), leaf: p.leaf_id.clone() },
             acceptance: p.accept.clone(),
             machine: None,
@@ -326,7 +331,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             updated_ms: now,
             history: Vec::new(),
         };
-        crate::orchestration::roles::apply_admission_role(&mut record, requested_role, suggestion)?;
+        crate::orchestration::roles::apply_admission_role(&mut record, work_role, profile.permission)?;
         crate::orchestration::run::policy::apply_admission_policy(&mut record, reclaim_policy, survival)?;
         st.orchestration.runs.put(record)?;
         st.orchestration.save_dirty();

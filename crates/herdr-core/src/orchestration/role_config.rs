@@ -1,0 +1,243 @@
+//! Two-level role profiles: user and project markdown files with template-style
+//! frontmatter, deterministic skill resolution and role description rendering.
+
+use crate::orchestration::roles::{Role, WorkRole};
+use crate::rpc::RpcError;
+use std::path::{Path, PathBuf};
+
+pub const KIND_INVALID_ROLE_PROFILE: &str = "invalid_role_profile";
+pub const KIND_ROLE_SKILL_NOT_FOUND: &str = "role_skill_not_found";
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Roots {
+    pub home: Option<PathBuf>,
+    pub xdg_config_home: Option<PathBuf>,
+    pub checkout: PathBuf,
+}
+
+impl Roots {
+    pub fn from_env(checkout: &Path) -> Roots {
+        let non_empty = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
+        Roots {
+            home: non_empty("HOME"),
+            xdg_config_home: non_empty("XDG_CONFIG_HOME"),
+            checkout: checkout.to_path_buf(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RoleProfile {
+    pub work_role: WorkRole,
+    pub permission: Role,
+    pub skills: Vec<PathBuf>,
+    pub skill_entries: Vec<String>,
+    pub body: String,
+    pub source: Option<PathBuf>,
+}
+
+fn invalid(path: &Path, detail: impl Into<String>) -> RpcError {
+    RpcError::new(
+        KIND_INVALID_ROLE_PROFILE,
+        format!("{}: {}", path.display(), detail.into()),
+        "fix the role profile frontmatter or remove the file; recognized keys are permission and skills",
+    )
+}
+
+fn skill_not_found(entry: &str, searched: &[PathBuf]) -> RpcError {
+    let roots = searched.iter().map(|path| path.display().to_string()).collect::<Vec<_>>().join(", ");
+    RpcError::new(
+        KIND_ROLE_SKILL_NOT_FOUND,
+        format!("skill {entry:?} has no valid SKILL.md at {roots}"),
+        "create the skill directory with a SKILL.md, or fix the skills entry in the role profile",
+    )
+}
+
+fn user_profile_path(work_role: WorkRole, roots: &Roots) -> Option<PathBuf> {
+    let base = roots
+        .xdg_config_home
+        .as_ref()
+        .filter(|path| !path.as_os_str().is_empty())
+        .cloned()
+        .or_else(|| roots.home.as_ref().map(|home| home.join(".config")))?;
+    Some(base.join("torcho").join("roles").join(format!("{}.md", work_role.name())))
+}
+
+fn read_if_present(path: &Path) -> Result<Option<String>, RpcError> {
+    match std::fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(invalid(path, format!("cannot inspect role profile: {error}"))),
+        Ok(_) => std::fs::read_to_string(path)
+            .map(Some)
+            .map_err(|error| invalid(path, format!("cannot read role profile: {error}"))),
+    }
+}
+
+fn validate_skill_entry(path: &Path, entry: &str) -> Result<(), RpcError> {
+    if entry.chars().any(|c| c == '\0' || c.is_control()) {
+        return Err(invalid(path, format!("skill entry {entry:?} contains a control character")));
+    }
+    if entry.contains('/') {
+        if entry.split('/').any(|segment| segment == "..") {
+            return Err(invalid(path, format!("skill path {entry:?} contains a .. traversal segment")));
+        }
+        return Ok(());
+    }
+    if entry.contains("..") {
+        return Err(invalid(path, format!("skill name {entry:?} contains ..")));
+    }
+    let mut chars = entry.chars();
+    let valid_first = chars.next().is_some_and(|c| c.is_ascii_alphanumeric());
+    let valid_rest = chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    if !(valid_first && valid_rest) {
+        return Err(invalid(path, format!("skill name {entry:?} is not [A-Za-z0-9][A-Za-z0-9._-]*")));
+    }
+    Ok(())
+}
+
+fn valid_skill_target(target: &Path) -> bool {
+    match std::fs::metadata(target) {
+        Ok(meta) if meta.is_dir() => target.join("SKILL.md").is_file(),
+        Ok(meta) if meta.is_file() => target.file_name().is_some_and(|name| name == "SKILL.md"),
+        _ => false,
+    }
+}
+
+fn resolve_skill(entry: &str, roots: &Roots) -> Result<PathBuf, RpcError> {
+    if entry.contains('/') {
+        let target = if entry.starts_with('/') { PathBuf::from(entry) } else { roots.checkout.join(entry) };
+        if valid_skill_target(&target) {
+            return Ok(target);
+        }
+        return Err(skill_not_found(entry, &[target]));
+    }
+    let mut candidates =
+        vec![roots.checkout.join(".agents/skills").join(entry), roots.checkout.join(".pi/skills").join(entry)];
+    if let Some(home) = &roots.home {
+        candidates.push(home.join(".pi/agent/skills").join(entry));
+        candidates.push(home.join(".agents/skills").join(entry));
+    }
+    if let Some(found) = candidates.iter().find(|candidate| valid_skill_target(candidate)) {
+        return Ok(found.clone());
+    }
+    Err(skill_not_found(entry, &candidates))
+}
+
+fn parse_profile(work_role: WorkRole, path: &Path, text: &str, roots: &Roots) -> Result<RoleProfile, RpcError> {
+    let normalized = text.replace("\r\n", "\n");
+    let mut lines = normalized.split('\n');
+    if lines.next() != Some("---") {
+        return Err(invalid(path, "frontmatter must start with --- on the first line"));
+    }
+    let mut front = Vec::new();
+    let mut body_lines = Vec::new();
+    let mut closed = false;
+    for line in lines {
+        if !closed && line == "---" {
+            closed = true;
+            continue;
+        }
+        if closed {
+            body_lines.push(line);
+        } else {
+            front.push(line);
+        }
+    }
+    if !closed {
+        return Err(invalid(path, "frontmatter never closes with ---"));
+    }
+    let mut permission = work_role.default_permission();
+    let mut skill_entries = Vec::new();
+    for line in front {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Some((key, value)) = line.split_once(':') else {
+            return Err(invalid(path, format!("frontmatter line is not `key: value`: {line:?}")));
+        };
+        match key.trim() {
+            "permission" => {
+                let value = value.trim();
+                let parsed = Role::parse(value).map_err(|_| {
+                    invalid(path, format!("permission {value:?} is not one of coordinator, planner, reviewer, worker"))
+                })?;
+                if !work_role.permits(parsed) {
+                    return Err(invalid(
+                        path,
+                        format!(
+                            "permission {value:?} raises {} above its ceiling {}",
+                            work_role.name(),
+                            work_role.ceiling().name()
+                        ),
+                    ));
+                }
+                permission = parsed;
+            }
+            "skills" => {
+                for raw in value.split(',') {
+                    let entry = raw.trim();
+                    if entry.is_empty() {
+                        continue;
+                    }
+                    validate_skill_entry(path, entry)?;
+                    skill_entries.push(entry.to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut skills = Vec::with_capacity(skill_entries.len());
+    for entry in &skill_entries {
+        skills.push(resolve_skill(entry, roots)?);
+    }
+    Ok(RoleProfile {
+        work_role,
+        permission,
+        skills,
+        skill_entries,
+        body: body_lines.join("\n").trim().to_string(),
+        source: Some(path.to_path_buf()),
+    })
+}
+
+pub fn resolve(work_role: WorkRole, roots: &Roots) -> Result<RoleProfile, RpcError> {
+    let project = roots.checkout.join(".torcho").join("roles").join(format!("{}.md", work_role.name()));
+    let selected = match read_if_present(&project)? {
+        Some(text) => Some((project, text)),
+        None => match user_profile_path(work_role, roots) {
+            Some(path) => read_if_present(&path)?.map(|text| (path, text)),
+            None => None,
+        },
+    };
+    match selected {
+        Some((path, text)) => parse_profile(work_role, &path, &text, roots),
+        None => Ok(RoleProfile {
+            work_role,
+            permission: work_role.default_permission(),
+            skills: Vec::new(),
+            skill_entries: Vec::new(),
+            body: String::new(),
+            source: None,
+        }),
+    }
+}
+
+pub fn render_description(profile: &RoleProfile, title: &str, run_id: &str) -> String {
+    let mut text = format!(
+        "role: {}\npermission: {}\ntitle: {}\nrun: {}\nskills: {}\n\n",
+        profile.work_role.name(),
+        profile.permission.name(),
+        title,
+        run_id,
+        profile.skill_entries.join(",")
+    );
+    let body = profile.body.trim();
+    if !body.is_empty() {
+        text.push_str(body);
+        text.push('\n');
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests;

@@ -2513,6 +2513,9 @@
               "null"
             ]
           },
+          "work_role": {
+            "type": "string"
+          },
           "workspace_id": {
             "type": [
               "string",
@@ -2525,6 +2528,7 @@
           "attempt",
           "state",
           "role",
+          "work_role",
           "panel",
           "survival",
           "reclaim_policy",
@@ -7907,11 +7911,11 @@
           }
         },
         {
-          "description": "The admitted run role; omitted uses the graph role or worker.",
+          "description": "The admitted work role: architect, planner, executor, reviewer, explorer, tester, writer,\nresearcher, coordinator, or worker; omitted uses the graph role or worker.",
           "name": "role",
           "required": false,
           "schema": {
-            "description": "The admitted run role; omitted uses the graph role or worker.",
+            "description": "The admitted work role: architect, planner, executor, reviewer, explorer, tester, writer,\nresearcher, coordinator, or worker; omitted uses the graph role or worker.",
             "type": [
               "string",
               "null"

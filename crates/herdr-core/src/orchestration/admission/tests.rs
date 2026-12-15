@@ -465,6 +465,7 @@ fn sample_run(change: &str, leaf: &str) -> crate::orchestration::run::Run {
         survival: Survival::EphemeralParent,
         panel: crate::orchestration::run::Panel::NoPanel,
         role: "worker".into(),
+        work_role: Some("worker".into()),
         task: TaskRef { change: change.into(), leaf: leaf.into() },
         acceptance: Vec::new(),
         machine: None,
