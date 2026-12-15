@@ -91,6 +91,44 @@ fn the_two_manuals_split_with_one_cross_reference_line_each() {
 }
 
 #[test]
+fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
+    for needle in [
+        "## Session boundary",
+        "HC_SESSION",
+        "HC_TERMINAL_SOCKET",
+        "torcho.role",
+        "torcho.perm",
+        "torcho.title",
+        "torcho.run",
+        "<work-role>-<short>",
+        "TORCHO_ROLE",
+        "TORCHO_PERM",
+        "TORCHO_TITLE",
+        "TORCHO_RUN_ID",
+        "TORCHO_SKILLS",
+        "TORCHO_ROLE_FILE",
+        "TORCHO_LEASE_TOKEN",
+        "TORCHO_LEASE_GENERATION",
+        "TORCHO_COORDINATOR_TOKEN",
+        "TORCHO_WORKTREE_ROOT",
+        "$XDG_CONFIG_HOME/torcho/roles/<role>.md",
+        "<checkout>/.torcho/roles/<role>.md",
+        "invalid_role_profile",
+        "role_skill_not_found",
+        "<state>/orchestration/roles/<run_id>.md",
+        "template body, role body, task text",
+        "--append-system-prompt",
+        "--no-skills",
+        "-ns",
+        "--role",
+    ] {
+        assert!(SKILL.contains(needle), "supervision manual misses {needle:?}");
+    }
+    assert!(!SKILL.contains("HC_ORCH_"), "supervision manual uses torcho variable names");
+    assert!(!SKILL.contains("--parent"), "delegate has no --parent flag");
+}
+
+#[test]
 fn the_migrated_boundaries_reference_names_torcho_and_openspec_as_authority() {
     let boundaries = BOUNDARIES;
     assert!(boundaries.starts_with("#+TITLE:"), "org title keyword stays on the first line");

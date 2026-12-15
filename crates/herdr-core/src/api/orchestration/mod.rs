@@ -175,6 +175,7 @@ fn not_found(what: &str, id: &str) -> RpcError {
 
 mod delegate;
 mod lease;
+mod role_mount;
 mod run;
 mod workspace;
 

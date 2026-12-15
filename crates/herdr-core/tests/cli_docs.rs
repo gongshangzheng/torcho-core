@@ -310,6 +310,7 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "torcho skill install --global",
         "torcho skill check --json",
         "torcho delegate <checkout> <change> <leaf_id> --accept 'cargo test' -- sh -c 'agent'",
+        "torcho delegate <checkout> <change> <leaf_id> --role architect -- pi",
         "HC_SESSION=scratch torcho ls",
     ] {
         assert!(check_torcho_span(good, &reference).is_ok(), "{good}");
@@ -320,6 +321,7 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "torcho skill install --bad",
         "torcho ls --oops",
         "torcho lease acquire",
+        "torcho delegate <checkout> <change> <leaf_id> --parent t1 -- pi",
     ] {
         assert!(check_torcho_span(bad, &reference).is_err(), "{bad}");
     }

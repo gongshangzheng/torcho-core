@@ -1,0 +1,179 @@
+use crate::api::types::Label;
+use crate::orchestration::role_config::{self, RoleProfile};
+use crate::orchestration::roles::{Role, WorkRole};
+use crate::rpc::RpcError;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+pub(super) const TITLE_LIMIT: usize = 80;
+
+pub(super) fn clean_title(title: &str, fallback: &str) -> String {
+    let primary = normalize_title(title);
+    if primary.is_empty() { normalize_title(fallback) } else { primary }
+}
+
+fn normalize_title(value: &str) -> String {
+    let mut out = String::new();
+    let mut space = false;
+    for ch in value.chars() {
+        if matches!(ch, '\n' | '\r' | '\t') {
+            continue;
+        }
+        if ch.is_control() || ch.is_whitespace() {
+            if !out.is_empty() {
+                space = true;
+            }
+            continue;
+        }
+        if space {
+            out.push(' ');
+            space = false;
+        }
+        out.push(ch);
+    }
+    out.chars().take(TITLE_LIMIT).collect()
+}
+
+pub(super) fn terminal_name(work_role: WorkRole, run_id: &str) -> String {
+    format!("{}-{}", work_role.name(), run_id.get(..12).unwrap_or(run_id))
+}
+
+pub(super) fn labels(work_role: WorkRole, permission: Role, title: &str, run_id: &str) -> Vec<Label> {
+    vec![
+        Label("torcho.role".into(), work_role.name().into()),
+        Label("torcho.perm".into(), permission.name().into()),
+        Label("torcho.title".into(), title.into()),
+        Label("torcho.run".into(), run_id.into()),
+    ]
+}
+
+pub(super) fn role_file_path(state: &Path, run_id: &str) -> PathBuf {
+    state.join(crate::orchestration::DIR).join("roles").join(format!("{run_id}.md"))
+}
+
+pub(super) struct RoleMount {
+    pub title: String,
+    pub role_file: Option<PathBuf>,
+}
+
+impl RoleMount {
+    pub fn prepare(
+        state: &Path,
+        run_id: &str,
+        profile: &RoleProfile,
+        leaf_title: &str,
+        leaf_id: &str,
+    ) -> Result<RoleMount, RpcError> {
+        let title = clean_title(leaf_title, leaf_id);
+        let role_file = match &profile.source {
+            None => None,
+            Some(_) => Some(write_role_file(state, run_id, profile, &title)?),
+        };
+        Ok(RoleMount { title, role_file })
+    }
+
+    pub fn insert_env(
+        &self,
+        env: &mut BTreeMap<String, String>,
+        work_role: WorkRole,
+        permission: Role,
+        run_id: &str,
+        profile: &RoleProfile,
+    ) {
+        env.insert("TORCHO_ROLE".into(), work_role.name().into());
+        env.insert("TORCHO_PERM".into(), permission.name().into());
+        env.insert("TORCHO_TITLE".into(), self.title.clone());
+        env.insert("TORCHO_RUN_ID".into(), run_id.into());
+        env.insert("TORCHO_SKILLS".into(), profile.skill_entries.join(","));
+        env.insert(
+            "TORCHO_ROLE_FILE".into(),
+            self.role_file.as_ref().map(|path| path.display().to_string()).unwrap_or_default(),
+        );
+    }
+
+    pub fn labels(&self, work_role: WorkRole, permission: Role, run_id: &str) -> Vec<Label> {
+        labels(work_role, permission, &self.title, run_id)
+    }
+}
+
+fn write_role_file(state: &Path, run_id: &str, profile: &RoleProfile, title: &str) -> Result<PathBuf, RpcError> {
+    let path = role_file_path(state, run_id);
+    let dir = path.parent().expect("role file path has a parent");
+    crate::platform::private_dir(dir).map_err(|error| role_file_error(&path, error))?;
+    let text = role_config::render_description(profile, title, run_id);
+    crate::paths::write_secret(&path, text.as_bytes()).map_err(|error| {
+        let _ = std::fs::remove_file(&path);
+        role_file_error(&path, error)
+    })?;
+    Ok(path)
+}
+
+fn role_file_error(path: &Path, error: std::io::Error) -> RpcError {
+    RpcError::new(
+        "unavailable",
+        format!("cannot write role description file {}: {error}", path.display()),
+        "check that the session state directory is writable",
+    )
+}
+
+pub(super) fn remove_role_file(state: &Path, run_id: &str) -> Result<(), RpcError> {
+    let path = role_file_path(state, run_id);
+    match std::fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(RpcError::new(
+            "unavailable",
+            format!("cannot remove role description file {}: {error}", path.display()),
+            "check the session state directory",
+        )),
+    }
+}
+
+pub(super) struct RoleFileGuard {
+    path: Option<PathBuf>,
+}
+
+impl RoleFileGuard {
+    pub fn new(role_file: Option<&Path>) -> RoleFileGuard {
+        RoleFileGuard { path: role_file.map(Path::to_path_buf) }
+    }
+
+    pub fn disarm(&mut self) {
+        self.path = None;
+    }
+}
+
+impl Drop for RoleFileGuard {
+    fn drop(&mut self) {
+        if let Some(path) = &self.path {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn title_cleans_controls_whitespace_and_falls_back_to_leaf_id() {
+        assert_eq!(clean_title("  line\none\t\x07 two   three  ", "leaf-1"), "lineone two three");
+        assert_eq!(clean_title("\n\x07\t", "leaf-1"), "leaf-1");
+        assert_eq!(clean_title("   ", " leaf-1 "), "leaf-1");
+    }
+
+    #[test]
+    fn title_truncates_to_eighty_unicode_characters() {
+        let long = format!("{}尾", "角".repeat(90));
+        let clean = clean_title(&long, "leaf-1");
+        assert_eq!(clean.chars().count(), TITLE_LIMIT);
+        assert!(clean.starts_with("角角角"));
+        assert_eq!(clean_title("短标题", "leaf-1"), "短标题");
+    }
+
+    #[test]
+    fn terminal_name_uses_work_role_and_short_run_id() {
+        assert_eq!(terminal_name(WorkRole::Architect, "0123456789abcdef"), "architect-0123456789ab");
+        assert_eq!(terminal_name(WorkRole::Worker, "short"), "worker-short");
+    }
+}
