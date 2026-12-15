@@ -52,7 +52,8 @@ Core does not add another encryption layer or authenticate a remote user itself.
 
 Adding a machine gives local clients access to its hc account's commands, files, and terminals.
 Trust the destination, the SSH target, and any custom connection command.
-Machine installation or update copies executable code there and restarts that session's core.
+Machine installation or update copies executable code there, including `torcho` when the payload carries it, and restarts that session's core.
+Remote installation skips the global skill refresh on that machine and reports the delivered file set.
 Forgetting a machine removes the connection here, not its remote programs or state.
 See [machines](machines.md).
 
@@ -82,30 +83,56 @@ State is not encrypted by core. Removing state is destructive, not a way to stop
 
 ## Updates and signing
 
+Network update is disabled. `hc update` without arguments and
+`hc update --version` return an unavailable error and download nothing. Upgrade
+by running the release install script again or by rebuilding from source with
+`scripts/install-local.sh`. Both routes install `herdr-core`, `hc`, and `torcho`
+together and refresh the global skill unless the skip conditions apply.
+Local swaps restart the core while holders keep the terminals running.
+
+The local form installs a local build or bundle:
+
 ```sh
-hc update
-hc update --version 0.1.5
+hc update --from /path/to/herdr-core
 ```
 
-The version form means at least that version, not an exact downgrade.
-Updates restart the core while holders keep the terminals running.
-An update may also restart an older running core when the installed binary is already current.
+Only use a build you trust. The updater's compatibility checks cover protocol
+compatibility only, so review the local build before installing it.
 
-Release installers and updates download a manifest and check the archive's SHA-256 against it.
-The default release service is HTTPS at releases.herdr.dev.
-This trusts the release service and HTTPS; a checksum is not an independently signed release manifest.
-The manifest is not verified with a separate signing key.
+Release installers download a manifest and archive from the
+`gongshangzheng/torcho-core` GitHub Releases. Every archive carries both
+`herdr-core` and `torcho`, and the installer verifies the archive's SHA-256
+against the manifest before unpacking it. The manifest has no separate signing
+key. The trust boundary is GitHub repository permissions, HTTPS, and the
+manifest SHA-256. Anyone who controls the repository or its Release can replace
+the archive and the manifest together. Users who need a path independent of
+those controls should build from source.
 
-Windows release signing is conditional in the release workflow.
-When the signing profile is configured, the workflow signs and verifies the executable with Azure Artifact Signing.
-If the profile is unset, it publishes unsigned builds. Windows may block those builds.
-Do not assume every downloaded build is signed.
+Windows release archives are unsigned. The release workflow has no paid signing
+step, and Windows may warn or block the downloaded installer or executables. Do
+not assume a downloaded Windows build carries a signature.
 
-`hc update --from /path/to/herdr-core` installs a local build instead of downloading one.
-Only use a build you trust. The updater's compatibility checks are not a review of its code.
+macOS prebuilt archives are ad-hoc signed with identifier `dev.herdr.core` and
+are not notarized. The installer verifies the bundle seal and that identifier
+with the system `codesign` before installing `Herdr Core.app`. A browser
+download carries the quarantine attribute; remove it before launching:
 
-On macOS, a release that ships `Herdr Core.app` installs as that bundle when hc is installed under your home folder and not as root.
-With the default release service, the installer and `hc update` refuse the bundle unless `codesign` finds it signed by Herdr's Apple team (`2W9652Q7QR`) with identifier `dev.herdr.core`.
-Once hc runs from the bundle, an update will not replace it with a bare executable.
-As root or outside your home folder, they install the plain `herdr-core` executable, checked only by its SHA-256.
-With another `HERDR_RELEASES_URL`, or `hc update --from` a bundle, an ad-hoc signature with that identifier is enough, so that service or file is trusted as it is.
+```sh
+xattr -dr com.apple.quarantine "/path/to/Herdr Core.app"
+```
+
+To keep a stable privacy identity, use the source build route with
+`scripts/setup-codesign-cert.sh` and `scripts/install-local.sh`, or extract the
+archive and re-sign the bundle and executables locally with `scripts/mac-sign`.
+Ad-hoc signatures change with each release, so macOS may ask for privacy access
+again after an upgrade. Review or reset grants under System Settings, Privacy &
+Security. [macOS signing](../distribution/macos-signing.md) gives the complete
+steps.
+
+On macOS, a release that ships `Herdr Core.app` installs as that bundle when hc
+is installed under your home folder and not as root. As root or outside your
+home folder, the installer places the plain `herdr-core` and `torcho`
+executables, checked by SHA-256 and the bundle check where applicable. Bundles
+downloaded through a manifest verify under the strict signature policy; a
+custom `TORCHO_RELEASES_URL` does not loosen that check. Once hc runs from the
+bundle, a local update refuses to replace it with a bare executable.

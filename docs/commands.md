@@ -50,7 +50,7 @@ More
   events                      follow changes live
   server start|stop|status|restart
                               stop parks kept terminals; next start resumes them or opens shells
-  update [--version X|--from <file>]   latest release, at least X, or a build
+  update [--from <file>]              swap in a local build (network update disabled)
   connect                     the API over stdin/stdout (ssh box hc connect)
   schema                      the API as JSON Schema, for app builders
 
@@ -632,15 +632,15 @@ Options:
 ## hc update
 
 ```text
-Swap this hc for another build and restart (terminals keep running)
+Swap this hc for a local build and restart (terminals keep running). Network update is disabled: without --from the command refuses, downloads nothing, and must be upgraded through the GitHub install script or a source build
 
 Usage: hc update [OPTIONS]
 
 Options:
-      --from <FILE>      A herdr-core binary to use (default: download the latest release)
+      --from <FILE>      A local herdr-core binary or Herdr Core.app bundle to swap in
       --json             JSON output even in a terminal
-      --version <X.Y.Z>  At least this release (`0.1.4`): nothing changes when this hc is already that or newer
-      --force            Allow an older version (saved state only moves forward), or a release of another protocol generation
+      --version <X.Y.Z>  Refused while network update is disabled
+      --force            With --from, allow an older version (saved state only moves forward). Does not lift the network-update refusal
   -h, --help             Print help
 ```
 
