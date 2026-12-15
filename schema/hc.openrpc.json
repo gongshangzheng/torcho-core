@@ -101,6 +101,45 @@
         ],
         "type": "string"
       },
+      "ClaimScope": {
+        "enum": [
+          "proven",
+          "whole_repository"
+        ],
+        "type": "string"
+      },
+      "ClaimSnapshot": {
+        "description": "The write scope and resources frozen at admission. `files` and\n`resources` always serialize inside the object, empty included.",
+        "properties": {
+          "files": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "position": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resources": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ClaimScope"
+          }
+        },
+        "required": [
+          "scope",
+          "files",
+          "resources"
+        ],
+        "type": "object"
+      },
       "ClearBarrierResult": {
         "properties": {
           "cleared": {
@@ -695,6 +734,31 @@
             },
             "required": [
               "Leaf"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A direct candidate admitted earlier in the same pass.",
+            "properties": {
+              "Direct": {
+                "properties": {
+                  "position": {
+                    "type": "string"
+                  },
+                  "task_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "task_id",
+                  "position"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "Direct"
             ],
             "type": "object"
           }
@@ -2434,6 +2498,16 @@
           "change": {
             "type": "string"
           },
+          "claim": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClaimSnapshot"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "handover": {
             "anyOf": [
               {
@@ -2501,13 +2575,31 @@
           "run_id": {
             "type": "string"
           },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "state": {
             "type": "string"
           },
           "survival": {
             "type": "string"
           },
+          "task_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "terminal": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
             "type": [
               "string",
               "null"

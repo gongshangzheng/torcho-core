@@ -36,6 +36,7 @@ pub(super) async fn plan_target(
             }],
             &facts,
             &graphs,
+            &[],
             &sample,
         )
     };
@@ -201,6 +202,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             }],
             &facts,
             &graphs,
+            &[],
             &sample,
         );
         let target_result = plan.targets.into_iter().next().expect("single target");
@@ -225,13 +227,16 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                 format!("run `torcho graph {}` to see why, and retry when it admits", p.change),
             ));
         }
-        if st
-            .orchestration
-            .runs
-            .runs
-            .values()
-            .any(|r| !r.state.is_terminal() && r.task.change == p.change && r.task.leaf == p.leaf_id)
-        {
+        let admitted_claim = target_result
+            .ready
+            .iter()
+            .find(|a| a.leaf == p.leaf_id)
+            .map(|a| (a.repo_id.clone(), a.claim.clone()))
+            .expect("the ready admission was just checked");
+        if st.orchestration.runs.runs.values().any(|r| {
+            !r.state.is_terminal()
+                && r.task.key() == crate::orchestration::run::TaskKey::OpenSpec(p.change.clone(), p.leaf_id.clone())
+        }) {
             return Err(RpcError::new(
                 "leaf_held",
                 format!("leaf {} already has an active run", p.leaf_id),
@@ -309,11 +314,14 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             survival: Survival::EphemeralParent,
             panel,
             role: "worker".into(),
-            task: TaskRef { change: p.change.clone(), leaf: p.leaf_id.clone() },
+            task: TaskRef::openspec(&p.change, &p.leaf_id),
             acceptance: p.accept.clone(),
             machine: None,
             terminal: None,
             workspace_id: None,
+            repo_id: Some(admitted_claim.0),
+            claim: Some(admitted_claim.1),
+            handover_claim_change: None,
             lease_id: None,
             parent_terminal: p.caller.clone(),
             parent_exited_ms: None,

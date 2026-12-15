@@ -232,6 +232,13 @@ fn startup_reconciles_before_admission() {
         run.terminal = Some("t999".into());
         run.task.change = "c".into();
         run.task.leaf = "id-1.9".into();
+        run.repo_id = Some("repo1".into());
+        run.claim = Some(crate::orchestration::run::ClaimSnapshot {
+            scope: crate::orchestration::run::ClaimScope::Proven,
+            files: vec!["z.rs".into()],
+            resources: Vec::new(),
+            position: Some("1.9".into()),
+        });
         table.put(run.clone()).expect("record");
         std::fs::create_dir_all(paths.state.join(crate::orchestration::DIR)).unwrap();
         std::fs::write(
@@ -295,7 +302,7 @@ fn startup_reconciles_before_admission() {
                 accepted: graph::accepted(&graph::Target { checkout: &root, change: "c" }, runner),
             }),
         )]);
-        admission::plan(&targets, &facts, &graphs, &sample(1, now_ms()))
+        admission::plan(&targets, &facts, &graphs, &[], &sample(1, now_ms()))
     };
     assert_eq!(withheld.admitted(), 0, "no leaf is admitted while the startup reconcile is pending");
     assert_eq!(
@@ -321,7 +328,7 @@ fn startup_reconciles_before_admission() {
         let st = core.lock();
         let now = now_ms();
         let facts = Facts::gather(&st, core.startup_reconciled(), now, BTreeMap::new());
-        admission::plan(&targets, &facts, &graphs, &sample(facts.live_run_terminals(), now))
+        admission::plan(&targets, &facts, &graphs, &[], &sample(facts.live_run_terminals(), now))
     };
     assert!(plan.targets[0].refusal.is_none(), "admission resumes after the reconcile: {:?}", plan.targets[0].refusal);
     assert_eq!(plan.admitted(), 1, "the ready leaf is admitted on the first pass after startup");

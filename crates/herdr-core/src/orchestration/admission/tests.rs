@@ -1,7 +1,7 @@
 use super::*;
 
-use crate::orchestration::graph::{Entry, GraphFacts};
-use crate::orchestration::run::with_lock;
+use crate::orchestration::graph::{Entry, GraphFacts, Leaf};
+use crate::orchestration::run::{ClaimScope, ClaimSnapshot, TaskKey, with_lock};
 
 fn leaf(position: &str, files: &[&str], resources: &[&str]) -> Leaf {
     Leaf {
@@ -35,10 +35,32 @@ fn run_fact(id: &str, state: State, change: &str, leaf: &str) -> RunFact {
         state,
         change: change.into(),
         leaf: leaf.into(),
+        key: TaskKey::OpenSpec(change.into(), leaf.into()),
+        repo_id: None,
+        claim: None,
         terminal: Some("t1".into()),
         machine: None,
         workspace: Some("w1".into()),
         cause: None,
+    }
+}
+
+fn frozen(files: &[&str], resources: &[&str], position: &str) -> ClaimSnapshot {
+    ClaimSnapshot {
+        scope: ClaimScope::Proven,
+        files: files.iter().map(|f| f.to_string()).collect(),
+        resources: resources.iter().map(|r| r.to_string()).collect(),
+        position: Some(position.into()),
+    }
+}
+
+fn direct_candidate(task_id: &str, files: &[&str], resources: &[&str], since: u64) -> DirectCandidate {
+    DirectCandidate {
+        repo_id: "repo1".into(),
+        task_id: task_id.into(),
+        claim: frozen(files, resources, task_id),
+        ready_since: since,
+        workspace_name: format!("run-{task_id}"),
     }
 }
 
@@ -54,7 +76,17 @@ fn sample(available_mb: u64, load1: f64, cpus: u32, terminals: Option<u32>) -> S
 }
 
 fn derive(targets: &[Target], facts: &Facts, graphs: &Graphs, sampled: &Result<Sample, RpcError>) -> Plan {
-    with_lock(|| plan(targets, facts, graphs, sampled))
+    with_lock(|| plan(targets, facts, graphs, &[], sampled))
+}
+
+fn derive_direct(
+    targets: &[Target],
+    facts: &Facts,
+    graphs: &Graphs,
+    direct: &[DirectCandidate],
+    sampled: &Result<Sample, RpcError>,
+) -> Plan {
+    with_lock(|| plan(targets, facts, graphs, direct, sampled))
 }
 
 type Homes = (Vec<Target>, BTreeMap<String, Result<GraphFacts, RpcError>>, Result<Sample, RpcError>);
@@ -104,7 +136,9 @@ fn a_shrinking_window_never_revokes_a_reservation() {
         "c".to_string(),
         source(vec![leaf("1.1", &["a.rs"], &[]), leaf("1.2", &["b.rs"], &[]), leaf("1.9", &["z.rs"], &[])]),
     )]);
-    let facts = facts_of(vec![run_fact("0123456789abcdef01234567", State::Admitted, "c", "id-1.9")]);
+    let mut holder = run_fact("0123456789abcdef01234567", State::Admitted, "c", "id-1.9");
+    holder.claim = Some(frozen(&["z.rs"], &[], "1.9"));
+    let facts = facts_of(vec![holder]);
     let shrunk = derive(&targets, &facts, &graphs, &Ok(sample(2_512, 0.1, 4, Some(0))));
     assert_eq!(shrunk.admitted(), 0, "a window of zero admits nothing");
     assert_eq!(shrunk.runs.len(), 1, "and revokes nothing: the admitted run is still recorded in the plan");
@@ -179,6 +213,7 @@ fn a_running_run_conflicts_with_a_leaf_in_its_scope() {
     )]);
     let mut running = run_fact("0123456789abcdef01234567", State::Executing, "c", "id-1.1");
     running.terminal = Some("t1".into());
+    running.claim = Some(frozen(&["crates/x/**"], &[], "1.1"));
     let facts = Facts {
         live: BTreeMap::from([("t1".to_string(), true)]),
         repos: BTreeMap::from([("w1".to_string(), "repo1".to_string())]),
@@ -243,21 +278,24 @@ fn a_freed_slot_is_refilled_without_waiting() {
         source(vec![leaf("1.1", &["a.rs"], &[]), leaf("1.2", &["b.rs"], &[]), leaf("1.9", &["z.rs"], &[])]),
     )]);
     let window_two = Ok(sample(4_096, 0.1, 4, Some(1)));
+    let mut holder = run_fact("0123456789abcdef01234567", State::Executing, "c", "id-1.9");
+    holder.claim = Some(frozen(&["z.rs"], &[], "1.9"));
     let busy = Facts {
         live: BTreeMap::from([("t1".to_string(), true)]),
         repos: BTreeMap::from([("w1".to_string(), "repo1".to_string())]),
-        ..facts_of(vec![run_fact("0123456789abcdef01234567", State::Executing, "c", "id-1.9")])
+        ..facts_of(vec![holder])
     };
     let first = derive(&targets, &busy, &graphs, &window_two);
     assert_eq!(first.admitted(), 1, "a window of two has one slot beside the running worker");
     assert_eq!(first.targets[0].ready[0].leaf, "id-1.1", "and the slot goes to the next leaf");
-    let freed = Facts {
-        repos: BTreeMap::from([("w1".to_string(), "repo1".to_string())]),
-        ..facts_of(vec![run_fact("0123456789abcdef01234567", State::Terminated, "c", "id-1.9")])
-    };
+    let freed = Facts { repos: BTreeMap::from([("w1".to_string(), "repo1".to_string())]), ..facts_of(Vec::new()) };
     let second = derive(&targets, &freed, &graphs, &Ok(sample(4_096, 0.1, 4, Some(0))));
     assert_eq!(second.admitted(), 2, "both slots refill on the next pass, with no wait for any round");
-    assert!(second.targets[0].not_admitted.is_empty(), "nothing is left waiting on the round that finished");
+    assert_eq!(
+        second.targets[0].ready.iter().map(|a| a.leaf.as_str()).collect::<Vec<_>>(),
+        vec!["id-1.1", "id-1.2"],
+        "the freed holder's own leaf is eligible again and waits behind the two refills"
+    );
 }
 
 #[test]
@@ -302,8 +340,8 @@ fn the_order_is_longest_ready_then_change_then_leaf() {
     ]);
     let facts = Facts {
         ready_since: BTreeMap::from([
-            (("a".to_string(), "id-1.2".to_string()), 500),
-            (("b".to_string(), "id-1.1".to_string()), 900),
+            (TaskKey::OpenSpec("a".into(), "id-1.2".into()), 500),
+            (TaskKey::OpenSpec("b".into(), "id-1.1".into()), 900),
         ]),
         ..facts_of(Vec::new())
     };
@@ -418,6 +456,7 @@ async fn plan_writes_nothing() {
             &[Target { repo_id: "repo1".into(), checkout: root.clone(), change: "c".into() }],
             &facts,
             &graphs,
+            &[],
             &sampled,
         )
     };
@@ -429,7 +468,7 @@ async fn plan_writes_nothing() {
 }
 
 fn sample_run(change: &str, leaf: &str) -> crate::orchestration::run::Run {
-    use crate::orchestration::run::{ReclaimPolicy, Run, Survival, TaskRef};
+    use crate::orchestration::run::{ClaimScope, ClaimSnapshot, ReclaimPolicy, Run, Survival, TaskRef};
     Run {
         run_id: "0123456789abcdef01234567".into(),
         attempt: 1,
@@ -440,11 +479,19 @@ fn sample_run(change: &str, leaf: &str) -> crate::orchestration::run::Run {
         survival: Survival::EphemeralParent,
         panel: crate::orchestration::run::Panel::NoPanel,
         role: "worker".into(),
-        task: TaskRef { change: change.into(), leaf: leaf.into() },
+        task: TaskRef::openspec(change, leaf),
         acceptance: Vec::new(),
         machine: None,
         terminal: Some("t1".into()),
         workspace_id: None,
+        repo_id: Some("repo1".into()),
+        claim: Some(ClaimSnapshot {
+            scope: ClaimScope::Proven,
+            files: vec!["z.rs".into()],
+            resources: Vec::new(),
+            position: Some("1.9".into()),
+        }),
+        handover_claim_change: None,
         lease_id: None,
         parent_terminal: None,
         parent_exited_ms: None,
@@ -457,4 +504,191 @@ fn sample_run(change: &str, leaf: &str) -> crate::orchestration::run::Run {
         updated_ms: 1_000,
         history: Vec::new(),
     }
+}
+
+fn admitted_keys(plan: &Plan) -> Vec<(TaskKey, u32)> {
+    let mut rows: Vec<(TaskKey, u32)> = plan
+        .targets
+        .iter()
+        .flat_map(|target| target.ready.iter().map(|a| (a.key.clone(), a.slot)))
+        .chain(plan.direct_ready.iter().map(|a| (a.key.clone(), a.slot)))
+        .collect();
+    rows.sort_by_key(|(_, slot)| *slot);
+    rows
+}
+
+#[test]
+fn mixed_sources_obey_one_cap_and_source_order_at_the_same_instant() {
+    let targets = vec![target("c")];
+    let graphs = BTreeMap::from([(
+        "c".to_string(),
+        source(vec![leaf("1.2", &["b.rs"], &[]), leaf("1.1", &["a.rs"], &[]), leaf("1.3", &["d.rs"], &[])]),
+    )]);
+    let direct = vec![
+        direct_candidate("zeta", &["z.rs"], &[], 1_000),
+        direct_candidate("alpha", &["y.rs"], &[], 1_000),
+        direct_candidate("mid", &["w.rs"], &[], 1_000),
+    ];
+    let sampled = Ok(sample(8_192, 0.1, 4, Some(0)));
+    let plan = derive_direct(&targets, &facts_of(Vec::new()), &graphs, &direct, &sampled);
+    assert_eq!(
+        admitted_keys(&plan),
+        vec![(TaskKey::OpenSpec("c".into(), "id-1.1".into()), 0), (TaskKey::OpenSpec("c".into(), "id-1.2".into()), 1),],
+        "at the same instant graph leaves go first, by leaf id, and the shared cap admits two"
+    );
+    let held_keys: Vec<TaskKey> = plan
+        .targets
+        .iter()
+        .flat_map(|target| target.not_admitted.iter().map(|held| held.key.clone()))
+        .chain(plan.direct_not_admitted.iter().map(|held| held.key.clone()))
+        .collect();
+    assert_eq!(held_keys.len(), 4, "one graph leaf and three direct tasks are held: {held_keys:?}");
+    assert!(
+        plan.direct_not_admitted.iter().all(|held| held.reason == HeldReason::Capped),
+        "over-cap direct tasks report capped while the window has room"
+    );
+
+    let earlier = vec![direct_candidate("zeta", &["z.rs"], &[], 500)];
+    let plan = derive_direct(&targets, &facts_of(Vec::new()), &graphs, &earlier, &sampled);
+    assert_eq!(
+        admitted_keys(&plan)[0],
+        (TaskKey::Direct("zeta".into()), 0),
+        "the earliest ready task goes first whatever its source"
+    );
+}
+
+#[test]
+fn equal_identity_text_in_different_sources_both_admit() {
+    let mut graph_leaf = leaf("1.1", &["a.rs"], &[]);
+    graph_leaf.id = "check-readme".into();
+    let targets = vec![target("c")];
+    let graphs = BTreeMap::from([("c".to_string(), source(vec![graph_leaf]))]);
+    let direct = vec![direct_candidate("check-readme", &["b.rs"], &[], 1_000)];
+    let plan = derive_direct(&targets, &facts_of(Vec::new()), &graphs, &direct, &Ok(sample(8_192, 0.1, 4, Some(0))));
+    assert_eq!(plan.admitted(), 2, "the same text in two sources is two tasks: {plan:?}");
+    assert_eq!(plan.direct_ready[0].change, "");
+    assert_eq!(plan.direct_ready[0].leaf, "check-readme");
+    assert_eq!(
+        plan.direct_ready[0].claim.files,
+        vec!["b.rs".to_string()],
+        "the direct claim is frozen on the admission"
+    );
+    assert_eq!(
+        plan.targets[0].ready[0].claim.files,
+        vec!["a.rs".to_string()],
+        "the graph claim is frozen on the admission"
+    );
+}
+
+#[test]
+fn holders_from_both_sources_arbitrate_against_both_candidate_sources() {
+    let targets = vec![target("c")];
+    let sample_ok = Ok(sample(8_192, 0.1, 4, Some(1)));
+
+    // A direct holder blocks a graph candidate in its scope, and on a shared resource.
+    let mut direct_holder = run_fact("directrun1", State::Executing, "", "check-x");
+    direct_holder.key = TaskKey::Direct("check-x".into());
+    direct_holder.repo_id = Some("repo1".into());
+    direct_holder.claim = Some(frozen(&["crates/x/**"], &["worktree/docs"], "check-x"));
+    direct_holder.terminal = Some("t1".into());
+    let graphs = BTreeMap::from([(
+        "c".to_string(),
+        source(vec![
+            leaf("1.1", &["crates/x/a.rs"], &[]),
+            leaf("1.2", &["other.rs"], &["worktree/docs"]),
+            leaf("1.3", &["free.rs"], &[]),
+        ]),
+    )]);
+    let facts = facts_of(vec![direct_holder]);
+    let plan = derive(&targets, &facts, &graphs, &sample_ok);
+    assert_eq!(plan.admitted(), 1, "only the disjoint leaf admits: {plan:?}");
+    let held = &plan.targets[0].not_admitted;
+    assert_eq!(held.len(), 2);
+    assert_eq!(held[0].reason, HeldReason::WriteDomainConflict);
+    assert!(held[0].detail.contains("directrun1"), "{}", held[0].detail);
+    assert_eq!(held[1].reason, HeldReason::ResourceConflict);
+    assert!(held[1].detail.contains("worktree/docs"), "{}", held[1].detail);
+
+    // A graph holder blocks a direct candidate.
+    let mut graph_holder = run_fact("graphrun1", State::Executing, "c", "id-1.1");
+    graph_holder.repo_id = Some("repo1".into());
+    graph_holder.claim = Some(frozen(&["crates/x/**"], &[], "1.1"));
+    let facts = facts_of(vec![graph_holder]);
+    let direct = vec![direct_candidate("check-x", &["crates/x/a.rs"], &[], 1_000)];
+    let plan = derive_direct(&targets, &facts, &graphs, &direct, &sample_ok);
+    assert_eq!(plan.direct_not_admitted.len(), 1);
+    assert_eq!(plan.direct_not_admitted[0].reason, HeldReason::WriteDomainConflict);
+    assert!(plan.direct_not_admitted[0].detail.contains("graphrun1"), "{}", plan.direct_not_admitted[0].detail);
+
+    // The same holder in another repository blocks nobody.
+    let mut foreign = run_fact("directrun2", State::Executing, "", "check-x");
+    foreign.key = TaskKey::Direct("check-x".into());
+    foreign.repo_id = Some("repo2".into());
+    foreign.claim = Some(frozen(&["crates/x/**"], &[], "check-x"));
+    let plan = derive_direct(&targets, &facts_of(vec![foreign]), &graphs, &direct, &sample_ok);
+    assert_eq!(plan.admitted(), 2, "cross-repository claims never meet: {plan:?}");
+}
+
+#[test]
+fn a_legacy_holder_without_a_claim_holds_the_whole_repository() {
+    let targets = vec![target("c")];
+    let graphs = BTreeMap::from([("c".to_string(), source(vec![leaf("1.1", &["a.rs"], &[])]))]);
+    let legacy = run_fact("legacyrun1", State::Executing, "c", "id-9.9");
+    let facts = Facts {
+        live: BTreeMap::from([("t1".to_string(), true)]),
+        repos: BTreeMap::from([("w1".to_string(), "repo1".to_string())]),
+        ..facts_of(vec![legacy])
+    };
+    let plan = derive(&targets, &facts, &graphs, &Ok(sample(8_192, 0.1, 4, Some(1))));
+    assert_eq!(plan.admitted(), 0, "a missing claim conservatively holds the whole repository");
+    assert_eq!(plan.targets[0].not_admitted[0].reason, HeldReason::WriteDomainConflict);
+}
+
+#[test]
+fn a_holder_keeps_its_frozen_claim_after_its_document_changes() {
+    let targets = vec![target("c")];
+    // The holder was admitted for crates/x/**; the document now says crates/y/**.
+    let mut holder = run_fact("graphrun1", State::Executing, "c", "id-1.1");
+    holder.repo_id = Some("repo1".into());
+    holder.claim = Some(frozen(&["crates/x/**"], &[], "1.1"));
+    let facts = facts_of(vec![holder]);
+    let graphs = BTreeMap::from([(
+        "c".to_string(),
+        source(vec![
+            leaf("1.1", &["crates/y/**"], &[]),
+            leaf("1.2", &["crates/x/a.rs"], &[]),
+            leaf("1.3", &["crates/y/a.rs"], &[]),
+        ]),
+    )]);
+    let plan = derive(&targets, &facts, &graphs, &Ok(sample(8_192, 0.1, 4, Some(1))));
+    let held: Vec<&Held> = plan.targets[0].not_admitted.iter().collect();
+    assert_eq!(held.len(), 1, "only the leaf inside the frozen scope is held: {held:?}");
+    assert_eq!(held[0].leaf, "id-1.2");
+    assert!(held[0].detail.contains("graphrun1"), "{}", held[0].detail);
+    assert_eq!(
+        plan.targets[0].ready[0].leaf, "id-1.3",
+        "the changed document does not extend the holder into crates/y"
+    );
+    for admission in &plan.targets[0].ready {
+        assert_eq!(admission.repo_id, "repo1");
+        assert!(!admission.claim.files.is_empty(), "graph admissions carry their frozen claim");
+    }
+}
+
+#[test]
+fn startup_and_sample_gates_hold_direct_candidates_too() {
+    let targets = vec![target("c")];
+    let graphs = BTreeMap::from([("c".to_string(), source(vec![leaf("1.1", &["a.rs"], &[])]))]);
+    let direct = vec![direct_candidate("check-x", &["b.rs"], &[], 1_000)];
+
+    let unreconciled = Facts { startup_reconciled: false, ..facts_of(Vec::new()) };
+    let plan = derive_direct(&targets, &unreconciled, &graphs, &direct, &Ok(sample(8_192, 0.1, 4, Some(0))));
+    assert_eq!(plan.admitted(), 0);
+    assert_eq!(plan.direct_not_admitted[0].reason, HeldReason::StartupReconcilePending);
+
+    let failure = Err(sample::unavailable("the probe failed"));
+    let plan = derive_direct(&targets, &facts_of(Vec::new()), &graphs, &direct, &failure);
+    assert_eq!(plan.admitted(), 0);
+    assert_eq!(plan.direct_not_admitted[0].reason, HeldReason::SampleUnavailable);
+    assert!(plan.direct_not_admitted[0].detail.contains("probe"), "{}", plan.direct_not_admitted[0].detail);
 }

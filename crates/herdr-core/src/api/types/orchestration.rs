@@ -255,6 +255,14 @@ pub struct RunView {
     pub change: String,
     pub leaf: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claim: Option<crate::orchestration::run::ClaimSnapshot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub park_reason: Option<serde_json::Value>,
     pub report_status: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
