@@ -44,16 +44,22 @@ pub(in crate::api) async fn run_wait(core: Ctx<'_>, p: RunWaitParams) -> Result<
     let timeout = super::waiting::wait_timeout(core, p.timeout).unwrap_or(Duration::from_secs(180));
     let deadline = std::time::Instant::now() + timeout;
     loop {
+        let notified = core.changed.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
         {
             let st = core.lock();
             let record = get_run(&st, &p.run_id, p.attempt)?;
-            let ended = record.state.is_terminal() || matches!(record.state, RunState::Blocked | RunState::NeedsHuman);
+            let ended = matches!(
+                record.state,
+                RunState::Verified | RunState::Reaped | RunState::Terminated | RunState::Blocked | RunState::NeedsHuman
+            );
             if ended || std::time::Instant::now() >= deadline {
                 return Ok(RunWaitResult { run: run_view(&record), ended });
             }
         }
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-        if let Ok(()) = tokio::time::timeout(remaining, core.changed.notified()).await {}
+        let _ = tokio::time::timeout(remaining, notified).await;
     }
 }
 

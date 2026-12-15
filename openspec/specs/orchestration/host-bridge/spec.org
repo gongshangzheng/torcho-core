@@ -155,14 +155,24 @@ SHALL write no orchestration record.
 - *THEN* the behaviour is identical to the released behaviour
 
 ** Requirement: Run wait is event-driven
-~run.wait~ SHALL return on the run's transition to a terminal or parked
-state through the same change-notification mechanism ~terminal.wait~ uses,
-re-checking persisted state on each wake. Polling SHALL NOT be its primary
-trigger.
+~run.wait~ SHALL return the record with ~ended: true~ on observing
+~Verified~, ~Reaped~, ~Terminated~, ~Blocked~, or ~NeedsHuman~. It SHALL
+keep waiting through ~Settled~ while automatic acceptance runs, using the
+same change notification as ~terminal.wait~: register before checking state
+and re-check on each wake. Polling SHALL NOT be its primary trigger. On
+timeout it SHALL return the record with ~ended: false~.
 
-*** Scenario: Wait returns on the transition
-- *WHEN* a caller waits on a run and the run settles
-- *THEN* the wait returns the settled record without a poll interval elapsing
+*** Scenario: Wait returns when automatic acceptance completes
+- *WHEN* a caller is waiting as a run enters ~Settled~
+- *THEN* the wait continues until acceptance yields ~Verified~ or parks the run in ~NeedsHuman~, and returns without waiting for reaping or closing
+
+*** Scenario: Wait returns an already finished or parked run
+- *WHEN* a caller waits on a run already in ~Verified~, ~Reaped~, ~Terminated~, ~Blocked~, or ~NeedsHuman~
+- *THEN* the wait returns the observed record immediately with ~ended: true~
+
+*** Scenario: Wait times out while the run is executing
+- *WHEN* a caller's wait reaches its deadline and the run is still ~Executing~
+- *THEN* the wait returns the executing record with ~ended: false~
 
 ** Requirement: Recovery is plan by default and apply on request
 ~run.recover~ SHALL classify every record as ~intact~, ~orphaned~,

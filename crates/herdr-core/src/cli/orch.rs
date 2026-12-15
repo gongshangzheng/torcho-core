@@ -36,7 +36,10 @@ enum Cmd {
     Ls(RunListParams),
     /// Show one run.
     Get(RunGetParams),
-    /// Wait until a run reaches a terminal or parked state.
+    /// Wait for Verified, Reaped, Terminated, Blocked, or NeedsHuman.
+    ///
+    /// Waits through Settled while automatic acceptance runs. On timeout, returns
+    /// the current run with ended: false if it has not reached one of those states.
     Wait(RunWaitParams),
     /// Kill the terminal bound to a run.
     Kill(RunIdParams),

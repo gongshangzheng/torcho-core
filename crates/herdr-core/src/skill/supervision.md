@@ -231,12 +231,18 @@ observed.
 
 ## Worked examples
 
-### Normal delegated run: delegate, wait, verify, reap
+### Normal delegated run: delegate, wait, reap, close
 
-Check readiness first, delegate one leaf with its acceptance commands, then
-wait for the run to settle or park. Reap and close only after the observed
-gates hold; if the wait reports `NeedsHuman`, decide `retry` or `abort`
-with a recorded reason instead of reaping past the park.
+Check readiness first, then delegate one leaf with its acceptance commands.
+`torcho wait` waits through `Settled` while automatic acceptance runs. It
+returns with `ended: true` as soon as the run is `Verified`, `Reaped`,
+`Terminated`, `Blocked`, or `NeedsHuman`, including if the run is already
+in one of those states. A timeout with the run still in progress returns
+`ended: false` and the current run record.
+
+After `Verified`, reap and close once their gates hold. If the run parks
+in `NeedsHuman` after a verification failure, use `retry` or `abort` with
+a recorded reason.
 
 ```sh
 torcho graph <change> <checkout>
