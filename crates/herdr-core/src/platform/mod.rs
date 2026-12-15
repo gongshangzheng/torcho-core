@@ -351,13 +351,13 @@ pub fn torcho_swap_note(from: &std::path::Path, dest: &std::path::Path) -> Optio
     {
         let source_torcho = from.parent()?.join("torcho.exe");
         let installed_torcho = dest.parent()?.join("torcho.exe");
-        return Some(if source_torcho.is_file() && installed_torcho.is_file() {
+        Some(if source_torcho.is_file() && installed_torcho.is_file() {
             "torcho.exe swapped from the source folder"
         } else if installed_torcho.is_file() {
             "torcho.exe kept; none beside the source"
         } else {
             "no torcho.exe beside the source or in the install folder"
-        });
+        })
     }
     #[cfg(not(windows))]
     {
