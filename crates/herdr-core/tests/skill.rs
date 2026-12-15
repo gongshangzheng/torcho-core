@@ -366,6 +366,28 @@ fn torcho_skill_install_global_without_home_writes_nothing() {
     }
 }
 
+#[cfg(windows)]
+#[test]
+fn torcho_skill_global_falls_back_to_userprofile_and_refuses_without_both() {
+    let scratch = Scratch::new("userprofile");
+    let profile = scratch.root.join("profile");
+    let mut cmd = scratch.command(&["skill", "install", "--global"]);
+    cmd.env_remove("HOME").env("USERPROFILE", &profile);
+    let out = cmd.output().unwrap();
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let target = profile.join(".agents/skills/torcho");
+    install_and_check_manifests(&target);
+    let mut check = scratch.command(&["skill", "check", "--global"]);
+    check.env_remove("HOME").env("USERPROFILE", &profile);
+    assert!(check.output().unwrap().status.success());
+    let mut neither = scratch.command(&["skill", "install", "--global"]);
+    neither.env_remove("HOME").env_remove("USERPROFILE");
+    let out = neither.output().unwrap();
+    assert!(!out.status.success(), "global install must refuse without HOME and USERPROFILE");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("HOME") && stderr.contains("USERPROFILE"), "error names both variables: {stderr}");
+}
+
 #[test]
 fn torcho_skill_check_passes_after_install_and_writes_nothing() {
     let scratch = Scratch::new("check-ok");
