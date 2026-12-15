@@ -94,6 +94,7 @@ fn env(
     env.retain(|key, _| {
         !crate::platform::resume_env(key.as_ref())
             && !crate::platform::environment_key_eq(key.as_ref(), crate::orchestration::identity::COORDINATOR_TOKEN)
+            && !crate::platform::environment_key_eq(key.as_ref(), "HC_ORCH_COORDINATOR_TOKEN")
     });
     env.insert(crate::sweep::VAR.into(), token.into());
     env

@@ -110,6 +110,7 @@ fn run_view_in_state(st: Option<&crate::runtime::State>, record: &Run) -> RunVie
         attempt: record.attempt,
         state: wire(&record.state),
         role: record.role.clone(),
+        work_role: record.work_role.clone().unwrap_or_else(|| record.role.clone()),
         acceptance: record.acceptance.clone(),
         panel: wire(&record.panel),
         survival: wire(&record.survival),
@@ -120,6 +121,10 @@ fn run_view_in_state(st: Option<&crate::runtime::State>, record: &Run) -> RunVie
         machine: record.machine.clone(),
         change: record.task.change.clone(),
         leaf: record.task.leaf.clone(),
+        source: record.task.is_direct().then(|| record.task.source.name().to_string()),
+        task_id: record.task.is_direct().then(|| record.task.leaf.clone()),
+        title: record.task.title.clone(),
+        claim: record.claim.clone(),
         park_reason: record.park_reason.as_ref().and_then(|p| serde_json::to_value(p).ok()),
         report_status: wire(&record.report.status),
         report_location: record.report.location.clone(),
@@ -174,6 +179,7 @@ fn not_found(what: &str, id: &str) -> RpcError {
 
 mod delegate;
 mod lease;
+mod role_mount;
 mod run;
 mod workspace;
 

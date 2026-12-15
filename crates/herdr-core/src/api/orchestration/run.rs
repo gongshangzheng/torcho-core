@@ -163,6 +163,7 @@ pub(in crate::api) async fn run_close(core: Ctx<'_>, p: RunIdParams) -> Result<R
         )?)
     };
     save(core).await?;
+    super::role_mount::remove_role_file(&core.paths.state, &p.run_id)?;
     Ok(view)
 }
 
@@ -213,17 +214,71 @@ pub(in crate::api) async fn run_decide(core: Ctx<'_>, p: RunDecideParams) -> Res
         "abort" => Event::DecideAbort,
         other => return Err(RpcError::invalid_params(format!("decision {other:?} is not accept, retry, or abort"))),
     };
+    let observed = Observed {
+        decide_reason: p.reason.clone().unwrap_or_default(),
+        decide_basis: p.basis.clone().unwrap_or_default(),
+        now_ms: now_ms(),
+        ..Observed::default()
+    };
+    // Facts for the abort cleanup, gathered before any lease release: whether
+    // a live terminal is still bound, the lease the run holds, and the
+    // terminal facts the audited release is judged against.
+    let (lease_id, terminal_facts, pre_execute_abort) = {
+        let st = core.lock();
+        let record = get_run(&st, &p.run_id, p.attempt)?;
+        let mut observed = observed.clone();
+        observed.no_live_terminal_bound = record
+            .terminal
+            .as_deref()
+            .is_none_or(|address| !st.reg.terminals.values().any(|t| t.address == address && t.is_live()));
+        crate::orchestration::run::transition::step(Some(&record), event, &observed)?;
+        let terminal_facts = record.terminal.as_deref().and_then(|address| {
+            st.reg.terminals.values().find(|t| t.address == address).map(|t| TerminalFacts {
+                address: t.address.clone(),
+                state: if t.is_live() { TerminalState::Live } else { TerminalState::Finished },
+                pid: t.pid.unwrap_or(0),
+                started_ms: t.created_ms,
+                exit_code: t.exit_code,
+                signal: t.signal,
+            })
+        });
+        let pre_execute_abort =
+            event == Event::DecideAbort && matches!(record.state, RunState::Admitted | RunState::Blocked);
+        (record.lease_id, terminal_facts, pre_execute_abort)
+    };
+    // A pre-execution abort releases the run's lease through the audited path
+    // before the record terminates, mirroring the orphaned close.
+    if pre_execute_abort && let Some(lease_id) = &lease_id {
+        let req = crate::orchestration::leases::AuditedReleaseParams {
+            lease_id: lease_id.clone(),
+            action: "release",
+            discretionary: false,
+            reason: None,
+            now_ms: now_ms(),
+            owner_auth: None,
+            run_decide: true,
+        };
+        match crate::orchestration::leases::release_audited_async(core, req, terminal_facts).await? {
+            crate::orchestration::leases::ReleaseOutcome::Released => {}
+            crate::orchestration::leases::ReleaseOutcome::Kept(reason) => {
+                return Err(RpcError::new(
+                    "write_lease_not_verified_released",
+                    format!("lease for run {} was not released: {reason}", p.run_id),
+                    "inspect `torcho lease list`",
+                ));
+            }
+        }
+    }
     let view = {
         let mut st = core.lock();
-        let observed = Observed {
-            decide_reason: p.reason.clone().unwrap_or_default(),
-            decide_basis: p.basis.clone().unwrap_or_default(),
-            now_ms: now_ms(),
-            ..Observed::default()
-        };
-        let current = get_run(&st, &p.run_id, p.attempt)?;
-        let draft = crate::orchestration::run::transition::step(Some(&current), event, &observed)?;
-        let mut next = current;
+        let record = get_run(&st, &p.run_id, p.attempt)?;
+        let mut observed = observed.clone();
+        observed.no_live_terminal_bound = record
+            .terminal
+            .as_deref()
+            .is_none_or(|address| !st.reg.terminals.values().any(|t| t.address == address && t.is_live()));
+        let draft = crate::orchestration::run::transition::step(Some(&record), event, &observed)?;
+        let mut next = record;
         if event == Event::DecideRetry && crate::orchestration::run::transition::is_verification_park(&next) {
             next.evidence = Default::default();
         }
@@ -231,6 +286,9 @@ pub(in crate::api) async fn run_decide(core: Ctx<'_>, p: RunDecideParams) -> Res
         run_view(&st.orchestration.runs.put(next)?)
     };
     save(core).await?;
+    if event == Event::DecideAbort {
+        super::role_mount::remove_role_file(&core.paths.state, &p.run_id)?;
+    }
     core.changed.notify_waiters();
     Ok(view)
 }

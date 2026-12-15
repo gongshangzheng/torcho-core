@@ -407,6 +407,7 @@ async fn a_wait_leaves_nothing_registered_however_it_ends() {
 pub(super) fn test_core() -> (Arc<Core>, PathBuf) {
     let root = std::env::temp_dir().join(format!("hc-persistence-{}", platform::random_hex()));
     let paths = Paths {
+        coordinator_token_path: root.join("torcho/coordinator.token"),
         state: root.join("state"),
         config: root.join("config.toml"),
         socket: root.join("run/core.sock"),
@@ -462,6 +463,7 @@ async fn label_and_kill_reply_with_the_record_observed_before_flushing() {
 fn a_blocked_registry_write_does_not_hold_the_core_lock() {
     let root = crate::test_tmp().join(format!("hc-save-lock-{}", platform::random_hex()));
     let paths = Paths {
+        coordinator_token_path: root.join("torcho/coordinator.token"),
         state: root.join("state"),
         config: root.join("config.toml"),
         socket: root.join("run/core.sock"),
@@ -500,6 +502,7 @@ fn a_blocked_registry_write_does_not_hold_the_core_lock() {
 async fn a_prepared_restart_survives_sigterm_and_rejects_stop() {
     let root = std::env::temp_dir().join(format!("hc-restart-stop-{}", platform::random_hex()));
     let paths = Paths {
+        coordinator_token_path: root.join("torcho/coordinator.token"),
         state: root.join("state"),
         config: root.join("config.toml"),
         socket: root.join("run/core.sock"),
@@ -543,6 +546,7 @@ fn host_shutdown_is_lost_without_overriding_explicit_actions() {
 fn a_new_holder_of_another_build_reports_both_identities() {
     let root = crate::test_tmp().join(format!("hc-holder-build-{}", platform::random_hex()));
     let paths = Paths {
+        coordinator_token_path: root.join("torcho/coordinator.token"),
         state: root.join("state"),
         config: root.join("config.toml"),
         socket: root.join("run/core.sock"),
@@ -585,6 +589,7 @@ const GARBAGE: [u8; 9] = [proto::OUTPUT, 1, 0, 0, 0, 0xff, 0xff, 0xff, 0xff];
 #[cfg(unix)]
 fn on_fake_holder(root: &std::path::Path, answers: &[&str]) -> (Arc<Core>, u32, mpsc::Receiver<String>) {
     let paths = Paths {
+        coordinator_token_path: root.join("torcho/coordinator.token"),
         state: root.join("state"),
         config: root.join("config.toml"),
         socket: root.join("run/core.sock"),
@@ -728,6 +733,7 @@ fn a_reconnect_that_fails_leaves_the_holders_terminals_live() {
 async fn waiting_for_holder_start_does_not_block_the_core_executor() {
     let root = crate::test_tmp().join(format!("hc-holder-start-{}", platform::random_hex()));
     let paths = Paths {
+        coordinator_token_path: root.join("torcho/coordinator.token"),
         state: root.join("state"),
         config: root.join("config.toml"),
         socket: root.join("run/core.sock"),
@@ -847,6 +853,7 @@ fn adopting_a_holder_whose_tail_repeats_the_status_announces_nothing() {
 async fn cancelled_stitch_restores_viewport_before_releasing_busy_gate() {
     let root = crate::test_tmp().join(format!("hc-stitch-cancel-{}", platform::random_hex()));
     let paths = Paths {
+        coordinator_token_path: root.join("torcho/coordinator.token"),
         state: root.join("state"),
         config: root.join("config.toml"),
         socket: root.join("run/core.sock"),

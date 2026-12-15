@@ -14,39 +14,53 @@ pub fn digest(token: &str) -> String {
     Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-pub fn apply_test_bin(s: &mut Session) {
-    if let Some(bin) = std::env::var_os("HC_TEST_BIN").filter(|v| !v.is_empty()) {
-        s.bin = PathBuf::from(bin);
-    }
-}
-
-pub fn torcho_bin(s: &Session) -> PathBuf {
-    if let Some(bin) = std::env::var_os("HC_TEST_TORCHO").filter(|v| !v.is_empty()) {
-        return PathBuf::from(bin);
-    }
-    let sibling = s.bin.with_file_name("torcho");
-    if sibling.exists() {
-        return sibling;
-    }
-    Path::new(super::BIN).with_file_name("torcho")
+pub fn torcho_bin() -> &'static Path {
+    super::binary::torcho_test_bin()
 }
 
 pub fn session_stopped() -> Session {
     let mut s = Session::new();
-    apply_test_bin(&mut s);
     let worktrees = s.root.join("worktrees");
     std::fs::create_dir_all(&worktrees).unwrap();
     s.env.push(("SSH_CONNECTION".into(), "test-direct".into()));
-    s.env.push(("HC_ORCH_COORDINATOR_TOKEN".into(), COORDINATOR.into()));
-    s.env.push(("HC_ORCH_WORKTREE_ROOT".into(), worktrees.display().to_string()));
+    s.env.push(("TORCHO_COORDINATOR_TOKEN".into(), COORDINATOR.into()));
+    s.env.push(("TORCHO_WORKTREE_ROOT".into(), worktrees.display().to_string()));
+    s
+}
+
+pub fn session_stopped_without_coordinator() -> Session {
+    let mut s = Session::new();
+    let worktrees = s.root.join("worktrees");
+    std::fs::create_dir_all(&worktrees).unwrap();
+    s.env.push(("SSH_CONNECTION".into(), "test-direct".into()));
+    s.env.push(("TORCHO_WORKTREE_ROOT".into(), worktrees.display().to_string()));
+    s
+}
+
+pub fn write_token_file(s: &Session, contents: &[u8], mode: u32) {
+    let file = s.root.join("config/torcho/coordinator.token");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, contents).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
+}
+
+pub fn session_with_token_file(contents: &[u8], mode: u32) -> Session {
+    let s = session_stopped_without_coordinator();
+    write_token_file(&s, contents, mode);
+    start(&s);
     s
 }
 
 pub fn session_without_worktree_root() -> Session {
     let mut s = Session::new();
-    apply_test_bin(&mut s);
     s.env.push(("SSH_CONNECTION".into(), "test-direct".into()));
-    s.env.push(("HC_ORCH_COORDINATOR_TOKEN".into(), COORDINATOR.into()));
+    s.env.push(("TORCHO_COORDINATOR_TOKEN".into(), COORDINATOR.into()));
     start(&s);
     s
 }

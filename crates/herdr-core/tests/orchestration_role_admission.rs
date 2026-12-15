@@ -1,0 +1,334 @@
+#![cfg(unix)]
+
+mod common;
+
+use common::orchestration::{
+    COORDINATOR, attach_openspec_bin, delegate_call, seed, session, session_stopped, start, torcho_bin,
+};
+use common::{Conn, Session, wait_until};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn delegate_session() -> Session {
+    let mut s = session_stopped();
+    assert!(attach_openspec_bin(&mut s).is_some(), "openspec and working node must be available on PATH");
+    start(&s);
+    s
+}
+
+fn leaf_id(n: u32) -> String {
+    format!("22222222-2222-4222-8222-{n:012x}")
+}
+
+fn git(repo: &Path, args: &[&str]) {
+    let status = Command::new("git").args(args).current_dir(repo).status().expect("git runs");
+    assert!(status.success(), "git {args:?}");
+}
+
+fn repo_with_leaf(s: &Session, name: &str, n: u32, hint: Option<&str>) -> (PathBuf, String) {
+    let repo = s.root.join(name);
+    std::fs::create_dir_all(&repo).expect("repo dir");
+    git(&repo, &["init", "-q", "-b", "main", "."]);
+    git(&repo, &["config", "user.email", "t@t.t"]);
+    git(&repo, &["config", "user.name", "t"]);
+    std::fs::write(repo.join("f.txt"), "hi\n").expect("file");
+    let change = repo.join("openspec/changes/demo");
+    std::fs::create_dir_all(change.join("specs/demo")).expect("change dirs");
+    std::fs::write(change.join(".openspec.yaml"), "schema: spec-driven-org\ncreated: 2026-12-15\n").expect("yaml");
+    std::fs::write(change.join("proposal.org"), "#+TITLE: Proposal\n\n* Why\n\nBecause tests need it.\n")
+        .expect("proposal");
+    std::fs::write(change.join("design.org"), "#+TITLE: Design\n\nIt works.\n").expect("design");
+    std::fs::write(
+        change.join("specs/demo/spec.org"),
+        "#+TITLE: Spec Delta\n\n* Purpose\n\nDemo capability for tests.\n\n* ADDED Requirements\n\n** Requirement: Demo works\nThe system SHALL work.\n\n*** Scenario: It works\n- *WHEN* asked\n- *THEN* it works\n",
+    )
+    .expect("spec");
+    let id = leaf_id(n);
+    let role_line = hint.map(|value| format!(":ROLE: {value}\n")).unwrap_or_default();
+    std::fs::write(
+        change.join("tasks.org"),
+        format!(
+            "#+TITLE: Tasks\n#+STARTUP: num\n#+OPENSPEC_TASK_MODEL: leaf-v1\n#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED\n\n* TODO Parent\n:PROPERTIES:\n:ID: 11111111-1111-4111-8111-111111111111\n:END:\nParent.\n** TODO Leaf {n}\n:PROPERTIES:\n:ID: {id}\n{role_line}:END:\nDo leaf {n}.\n"
+        ),
+    )
+    .expect("tasks");
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "init"]);
+    (repo, id)
+}
+
+fn long_conn(s: &Session) -> Conn {
+    let stream = std::os::unix::net::UnixStream::connect(s.socket()).expect("core socket");
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(60))).expect("read timeout");
+    Conn { reader: std::io::BufReader::new(stream.try_clone().expect("clone")), writer: stream }
+}
+
+fn delegate(conn: &mut Conn, id: u64, repo: &Path, leaf: &str, role: Option<&str>, program: Value) -> Value {
+    let mut params = json!({
+        "checkout": repo.display().to_string(),
+        "change": "demo",
+        "leaf_id": leaf,
+        "coordinator_token": COORDINATOR,
+        "program": program,
+    });
+    if let Some(role) = role {
+        params["role"] = json!(role);
+    }
+    delegate_call(conn, id, params)
+}
+
+fn delegate_ok(conn: &mut Conn, id: u64, repo: &Path, leaf: &str, role: Option<&str>) -> Value {
+    let reply = delegate(conn, id, repo, leaf, role, json!(["sh", "-c", "sleep 30"]));
+    reply.get("result").unwrap_or_else(|| panic!("delegate failed: {reply}")).clone()
+}
+
+fn kill_and_settle(conn: &mut Conn, run_id: &str) {
+    let killed = conn.call(900, "run.kill", json!({"run_id": run_id, "attempt": 1, "coordinator_token": COORDINATOR}));
+    assert!(killed.get("result").is_some(), "kill failed: {killed}");
+    wait_until("run settles after kill", || {
+        let got = conn.call(901, "run.get", json!({"run_id": run_id, "attempt": 1}));
+        let state = got["result"]["state"].as_str().unwrap_or_default();
+        !matches!(state, "admitted" | "provisioned" | "executing")
+    });
+}
+
+fn stored_run(s: &Session, run_id: &str) -> Value {
+    let file = std::fs::read(s.root.join("state/herdr-core/test/orchestration/runs.json")).expect("runs file");
+    let doc: Value = serde_json::from_slice(&file).expect("runs json");
+    doc["runs"]
+        .as_array()
+        .expect("runs array")
+        .iter()
+        .find(|run| run["run_id"] == run_id)
+        .unwrap_or_else(|| panic!("run {run_id} missing from {doc}"))
+        .clone()
+}
+
+fn write_profile(root: &Path, role_word: &str, text: &str) -> PathBuf {
+    let path = root.join("config/torcho/roles").join(format!("{role_word}.md"));
+    std::fs::create_dir_all(path.parent().expect("parent")).expect("role dir");
+    std::fs::write(&path, text).expect("role profile");
+    path
+}
+
+fn write_project_profile(repo: &Path, role_word: &str, text: &str) -> PathBuf {
+    let path = repo.join(".torcho/roles").join(format!("{role_word}.md"));
+    std::fs::create_dir_all(path.parent().expect("parent")).expect("role dir");
+    std::fs::write(&path, text).expect("project profile");
+    path
+}
+
+fn torcho(s: &Session, args: &[&str]) -> Output {
+    s.program(torcho_bin()).args(args).output().expect("torcho runs")
+}
+
+fn assert_no_side_effects(s: &Session, conn: &mut Conn) {
+    let runs = conn.call(500, "run.list", json!({}));
+    assert_eq!(runs["result"]["runs"].as_array().map(Vec::len), Some(0), "runs created: {runs}");
+    let workspaces = conn.call(501, "workspace.list", json!({}));
+    assert_eq!(
+        workspaces["result"]["workspaces"].as_array().map(Vec::len),
+        Some(0),
+        "workspaces created: {workspaces}"
+    );
+    let leases = conn.call(502, "lease.list", json!({}));
+    assert_eq!(leases["result"]["leases"].as_array().map(Vec::len), Some(0), "leases created: {leases}");
+    let terminals = conn.call(503, "terminal.list", json!({"all": true}));
+    assert_eq!(terminals["result"]["terminals"].as_array().map(Vec::len), Some(0), "terminals created: {terminals}");
+    let worktrees: Vec<_> = std::fs::read_dir(s.root.join("worktrees")).expect("worktrees dir").collect();
+    assert!(worktrees.is_empty(), "workspace directories created: {worktrees:?}");
+}
+
+#[test]
+fn ten_legal_roles_admit_with_work_role_and_permission() {
+    let s = delegate_session();
+    let mut conn = long_conn(&s);
+    let cases = [
+        ("architect", "planner"),
+        ("planner", "planner"),
+        ("executor", "worker"),
+        ("reviewer", "reviewer"),
+        ("explorer", "reviewer"),
+        ("tester", "worker"),
+        ("writer", "worker"),
+        ("researcher", "reviewer"),
+        ("coordinator", "coordinator"),
+        ("worker", "worker"),
+    ];
+    for (index, (role_word, permission)) in cases.into_iter().enumerate() {
+        let (repo, leaf) = repo_with_leaf(&s, &format!("repo-role-{index}"), index as u32 + 1, None);
+        let result = delegate_ok(&mut conn, 10 + index as u64, &repo, &leaf, Some(role_word));
+        assert_eq!(result["run"]["work_role"], role_word, "role response: {result}");
+        assert_eq!(result["run"]["role"], permission, "permission response: {result}");
+        let run_id = result["run"]["run_id"].as_str().expect("run id");
+        let stored = stored_run(&s, run_id);
+        assert_eq!(stored["work_role"], role_word, "stored record: {stored}");
+        assert_eq!(stored["role"], permission, "stored record: {stored}");
+        if index == 0 {
+            let ls = torcho(&s, &["--json", "ls"]);
+            assert!(ls.status.success(), "torcho ls failed: {}", String::from_utf8_lossy(&ls.stderr));
+            let listed: Value = serde_json::from_slice(&ls.stdout).expect("ls json");
+            let row = listed["runs"].as_array().unwrap().iter().find(|run| run["run_id"] == run_id).unwrap();
+            assert_eq!(row["work_role"], role_word, "{listed}");
+            assert_eq!(row["role"], permission, "{listed}");
+            let get = torcho(&s, &["--json", "get", run_id]);
+            assert!(get.status.success(), "torcho get failed: {}", String::from_utf8_lossy(&get.stderr));
+            let got: Value = serde_json::from_slice(&get.stdout).expect("get json");
+            assert_eq!(got["work_role"], role_word, "{got}");
+            assert_eq!(got["role"], permission, "{got}");
+        }
+        kill_and_settle(&mut conn, run_id);
+    }
+}
+
+#[test]
+fn omni_and_unknown_roles_are_refused_listing_legal_set_without_side_effects() {
+    let s = delegate_session();
+    let (repo, leaf) = repo_with_leaf(&s, "repo-refuse", 1, None);
+    let mut conn = long_conn(&s);
+
+    let repo_path = repo.display().to_string();
+    let cli =
+        torcho(&s, &["--json", "delegate", &repo_path, "demo", &leaf, "--role", "omni", "--", "sh", "-c", "sleep 30"]);
+    assert_eq!(cli.status.code(), Some(6), "cli omni stderr: {}", String::from_utf8_lossy(&cli.stderr));
+    let err: Value = serde_json::from_slice(&cli.stderr).expect("cli error json");
+    assert_eq!(err["error"]["kind"], "invalid_params", "{err}");
+    for word in herdr_core::orchestration::roles::LEGAL_ROLES {
+        assert!(err["error"]["message"].as_str().unwrap().contains(word), "message misses {word}: {err}");
+        assert!(err["error"]["hint"].as_str().unwrap().contains(word), "hint misses {word}: {err}");
+    }
+
+    for role_word in ["omni", "architect2"] {
+        let reply = delegate(&mut conn, 20, &repo, &leaf, Some(role_word), json!(["sh", "-c", "sleep 30"]));
+        let err = reply.get("error").unwrap_or_else(|| panic!("role {role_word} must fail: {reply}"));
+        assert_eq!(err["data"]["kind"], "invalid_params", "{err}");
+        for word in herdr_core::orchestration::roles::LEGAL_ROLES {
+            assert!(err["message"].as_str().unwrap().contains(word), "message misses {word}: {err}");
+        }
+    }
+    assert_no_side_effects(&s, &mut conn);
+}
+
+#[test]
+fn role_hints_suggest_eight_work_roles_ignore_unknown_and_yield_to_explicit_role() {
+    let s = delegate_session();
+    let mut conn = long_conn(&s);
+    let hints = [
+        ("architect", "planner"),
+        ("planner", "planner"),
+        ("executor", "worker"),
+        ("reviewer", "reviewer"),
+        ("explorer", "reviewer"),
+        ("tester", "worker"),
+        ("writer", "worker"),
+        ("researcher", "reviewer"),
+    ];
+    let mut seq = 1u32;
+    for (role_word, permission) in hints {
+        let (repo, leaf) = repo_with_leaf(&s, &format!("repo-hint-{seq}"), seq, Some(role_word));
+        let result = delegate_ok(&mut conn, 100 + seq as u64, &repo, &leaf, None);
+        assert_eq!(result["run"]["work_role"], role_word, "hint {role_word}: {result}");
+        assert_eq!(result["run"]["role"], permission, "hint {role_word}: {result}");
+        kill_and_settle(&mut conn, result["run"]["run_id"].as_str().unwrap());
+        seq += 1;
+    }
+    for unknown in ["wizard", "omni"] {
+        let (repo, leaf) = repo_with_leaf(&s, &format!("repo-hint-{seq}"), seq, Some(unknown));
+        let result = delegate_ok(&mut conn, 100 + seq as u64, &repo, &leaf, None);
+        assert_eq!(result["run"]["work_role"], "worker", "unknown hint {unknown}: {result}");
+        assert_eq!(result["run"]["role"], "worker", "unknown hint {unknown}: {result}");
+        kill_and_settle(&mut conn, result["run"]["run_id"].as_str().unwrap());
+        seq += 1;
+    }
+    let (repo, leaf) = repo_with_leaf(&s, &format!("repo-hint-{seq}"), seq, Some("architect"));
+    let result = delegate_ok(&mut conn, 100 + seq as u64, &repo, &leaf, Some("reviewer"));
+    assert_eq!(result["run"]["work_role"], "reviewer", "explicit role wins: {result}");
+    assert_eq!(result["run"]["role"], "reviewer", "explicit role wins: {result}");
+}
+
+#[test]
+fn profiles_apply_project_override_user_lowering_and_missing_defaults() {
+    let s = delegate_session();
+    let mut conn = long_conn(&s);
+
+    write_profile(&s.root, "architect", "---\npermission: reviewer\n---\nuser body\n");
+    let (repo_override, leaf_override) = repo_with_leaf(&s, "repo-override", 1, None);
+    let skill = repo_override.join(".agents/skills/project-skill");
+    std::fs::create_dir_all(&skill).expect("skill dir");
+    std::fs::write(skill.join("SKILL.md"), "---\nname: project-skill\n---\n").expect("skill");
+    write_project_profile(
+        &repo_override,
+        "architect",
+        "---\npermission: worker\nskills: project-skill\n---\nproject body\n",
+    );
+    let overridden = delegate_ok(&mut conn, 200, &repo_override, &leaf_override, Some("architect"));
+    assert_eq!(overridden["run"]["work_role"], "architect", "{overridden}");
+    assert_eq!(overridden["run"]["role"], "worker", "project profile overrides user: {overridden}");
+    kill_and_settle(&mut conn, overridden["run"]["run_id"].as_str().unwrap());
+
+    write_profile(&s.root, "planner", "---\npermission: reviewer\n---\nlowered body\n");
+    let (repo_lowered, leaf_lowered) = repo_with_leaf(&s, "repo-lowered", 2, None);
+    let lowered = delegate_ok(&mut conn, 201, &repo_lowered, &leaf_lowered, Some("planner"));
+    assert_eq!(lowered["run"]["work_role"], "planner", "{lowered}");
+    assert_eq!(lowered["run"]["role"], "reviewer", "user profile lowers permission: {lowered}");
+    kill_and_settle(&mut conn, lowered["run"]["run_id"].as_str().unwrap());
+
+    let (repo_default, leaf_default) = repo_with_leaf(&s, "repo-default", 3, None);
+    let defaulted = delegate_ok(&mut conn, 202, &repo_default, &leaf_default, Some("executor"));
+    assert_eq!(defaulted["run"]["work_role"], "executor", "{defaulted}");
+    assert_eq!(defaulted["run"]["role"], "worker", "missing profiles use default: {defaulted}");
+    kill_and_settle(&mut conn, defaulted["run"]["run_id"].as_str().unwrap());
+}
+
+#[test]
+fn invalid_profiles_fail_closed_without_run_workspace_terminal_or_lease() {
+    let s = delegate_session();
+    let (repo, leaf) = repo_with_leaf(&s, "repo-invalid", 1, None);
+    let mut conn = long_conn(&s);
+    let cases = [
+        ("architect", "no frontmatter here\n", "invalid_role_profile", "frontmatter"),
+        ("reviewer", "---\npermission: planner\n---\nbody\n", "invalid_role_profile", "ceiling"),
+        ("executor", "---\nskills: ../escape\n---\nbody\n", "invalid_role_profile", "../escape"),
+        ("writer", "---\nskills: missing-skill\n---\nbody\n", "role_skill_not_found", "missing-skill"),
+    ];
+    for (index, (role_word, text, kind, needle)) in cases.into_iter().enumerate() {
+        write_profile(&s.root, role_word, text);
+        let reply =
+            delegate(&mut conn, 300 + index as u64, &repo, &leaf, Some(role_word), json!(["sh", "-c", "sleep 30"]));
+        let err = reply.get("error").unwrap_or_else(|| panic!("profile for {role_word} must fail: {reply}"));
+        assert_eq!(err["data"]["kind"], kind, "case {role_word}: {err}");
+        let message = err["message"].as_str().unwrap_or_default();
+        assert!(message.contains(needle), "case {role_word} message misses {needle:?}: {err}");
+        assert_no_side_effects(&s, &mut conn);
+    }
+}
+
+#[test]
+fn legacy_runs_json_falls_back_to_permission_word_and_cli_exposes_fields() {
+    let s = session();
+    seed(&s, "executing", &[]);
+    let legacy_file = s.root.join("state/herdr-core/test/orchestration/runs.json");
+    let before: Value = serde_json::from_slice(&std::fs::read(&legacy_file).expect("runs file")).expect("json");
+    assert!(before["runs"][0].get("work_role").is_none(), "legacy file lacks work_role: {}", before["runs"][0]);
+    let mut conn = long_conn(&s);
+    let got = conn.call(400, "run.get", json!({"run_id": "run1", "attempt": 1}));
+    assert_eq!(got["result"]["work_role"], "coordinator", "fallback work_role: {got}");
+    assert_eq!(got["result"]["role"], "coordinator", "recorded permission: {got}");
+    assert_eq!(got["result"]["leaf"], "leaf", "legacy fields intact: {got}");
+
+    let ls = torcho(&s, &["--json", "ls"]);
+    assert!(ls.status.success(), "torcho ls failed: {}", String::from_utf8_lossy(&ls.stderr));
+    let listed: Value = serde_json::from_slice(&ls.stdout).expect("ls json");
+    let row = listed["runs"].as_array().unwrap().iter().find(|run| run["run_id"] == "run1").unwrap();
+    assert_eq!(row["work_role"], "coordinator", "{listed}");
+    assert_eq!(row["role"], "coordinator", "{listed}");
+    let get = torcho(&s, &["--json", "get", "run1"]);
+    assert!(get.status.success(), "torcho get failed: {}", String::from_utf8_lossy(&get.stderr));
+    let view: Value = serde_json::from_slice(&get.stdout).expect("get json");
+    assert_eq!(view["work_role"], "coordinator", "{view}");
+    assert_eq!(view["role"], "coordinator", "{view}");
+    let after: Value = serde_json::from_slice(&std::fs::read(&legacy_file).expect("runs file")).expect("json");
+    assert!(after["runs"][0].get("work_role").is_none(), "legacy record was not rewritten: {}", after["runs"][0]);
+    assert_eq!(after["runs"][0]["report"]["location"], "reports/run1-1.txt", "no data loss: {}", after["runs"][0]);
+}

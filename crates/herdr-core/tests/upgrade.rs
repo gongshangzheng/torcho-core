@@ -10,6 +10,30 @@ mod common;
 use common::*;
 use serde_json::Value;
 
+fn version_of(path: &std::path::Path) -> String {
+    let out = std::process::Command::new(path).arg("--version").output().unwrap();
+    assert!(out.status.success(), "{} --version: {out:?}", path.display());
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+#[test]
+fn both_binaries_are_staged_with_matching_versions() {
+    let old = std::env::var_os("HC_OLD_BIN").map(std::path::PathBuf::from);
+    if let Some(old) = old.as_deref() {
+        let old_torcho = old.with_file_name("torcho");
+        if old_torcho.is_file() {
+            let (core, torcho) = (version_of(old), version_of(&old_torcho));
+            assert_eq!(
+                core.strip_prefix("hc "),
+                torcho.strip_prefix("torcho "),
+                "previous release versions: {core} / {torcho}"
+            );
+        }
+    }
+    let (core, torcho) = (version_of(test_bin()), version_of(common::binary::torcho_test_bin()));
+    assert_eq!(core.strip_prefix("hc "), torcho.strip_prefix("torcho "), "current tree versions: {core} / {torcho}");
+}
+
 #[test]
 fn draft_handover_works_with_a_previous_core_in_both_directions() {
     let Some(old) = std::env::var_os("HC_OLD_BIN").map(std::path::PathBuf::from) else {
@@ -18,7 +42,7 @@ fn draft_handover_works_with_a_previous_core_in_both_directions() {
     };
     let mut s = Session::new();
     s.env.extend([("HC_QUIET_MS".into(), "0".into()), ("HC_DRAFT_MS".into(), "60000".into())]);
-    install(&mut s, std::path::Path::new(BIN));
+    install(&mut s, test_bin());
     let t = start(&s, &["sh", "-c", BYTES]);
     let mut person = common::framed::Viewer::attach(&s, &t, 80, 24, serde_json::json!({}));
     person.typed(b"draft");
@@ -26,7 +50,7 @@ fn draft_handover_works_with_a_previous_core_in_both_directions() {
     s.json(&["server", "restart"]);
     assert_eq!(get(&s, &t)["screen"], "exact");
     s.json(&["send", &t, "x"]);
-    install(&mut s, std::path::Path::new(BIN));
+    install(&mut s, test_bin());
     s.json(&["server", "restart"]);
     assert_eq!(get(&s, &t)["screen"], "exact");
     let start = std::time::Instant::now();
@@ -47,7 +71,7 @@ fn an_old_retained_holder_restores_the_new_cores_environment_after_raw_restart()
     install(&mut s, &old);
     let terminal = start(&s, &["sh", "-c", "echo ready; while read line; do echo got-$line; done"]);
     says(&s, &terminal, "ready");
-    install(&mut s, std::path::Path::new(BIN));
+    install(&mut s, test_bin());
     s.env.retain(|(key, _)| key != "HC_RESTART_VALUE");
     s.env.push(("HC_RESTART_VALUE".into(), "saved-core".into()));
     let pid = s.json(&["server", "restart"])["pid"].clone();
@@ -99,12 +123,12 @@ fn a_materialized_or_replaced_executable_can_start_its_first_holder() {
     for retain_old in [true, false] {
         let mut s = Session::new();
         s.env.push(("HC_HOLDER_GRACE_MS".into(), "100".into()));
-        install(&mut s, std::path::Path::new(BIN));
+        install(&mut s, test_bin());
         let pid = s.json(&["server", "status"])["pid"].clone();
         if retain_old {
             std::fs::rename(&s.bin, s.root.join("retired-core")).unwrap();
         }
-        install(&mut s, std::path::Path::new(BIN));
+        install(&mut s, test_bin());
         let t = start(&s, &["sh", "-c", "echo first-holder; sleep 100"]);
         says(&s, &t, "first-holder");
         let status = s.json(&["server", "status"]);
@@ -133,7 +157,7 @@ fn an_update_keeps_terminals_and_machines_running() {
         eprintln!("skipped: no HC_OLD_BIN (run scripts/upgrade-test.sh <previous release>)");
         return;
     };
-    let new = std::path::PathBuf::from(BIN);
+    let new = test_bin().to_path_buf();
     let mut rohan = Session::new();
     let mut s = Session::new();
     install(&mut rohan, &old);

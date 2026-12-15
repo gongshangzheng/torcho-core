@@ -1,7 +1,8 @@
 # A release: push a tag `v<version>` matching crates/herdr-core/Cargo.toml.
 # Five builds: Linux x86_64/aarch64, macOS x86_64/aarch64, and Windows x86_64.
 # Linux uses static musl for compatibility with older distros.
-# Upload versioned files first, core/latest.json last, so nobody sees a
+# Each archive carries herdr-core and torcho together.
+# Upload versioned files first, latest.json last, so nobody sees a
 # version whose files aren't up yet.
 name: release
 
@@ -36,8 +37,6 @@ jobs:
           - { name: macos-x86_64, target: x86_64-apple-darwin, runner: macos-15 }
           - { name: windows-x86_64, target: x86_64-pc-windows-msvc, runner: windows-2022 }
     runs-on: ${{ matrix.runner }}
-    # Only tag pushes can use the release environment's Apple certificate.
-    environment: ${{ github.event_name == 'push' && github.ref_type == 'tag' && 'release' || 'build' }}
     timeout-minutes: 75
     defaults:
       run:
@@ -74,37 +73,49 @@ jobs:
       - name: Assemble macOS bundle
         if: runner.os == 'macOS'
         run: sh scripts/mac-bundle target/${{ matrix.target }}/release/herdr-core 'target/${{ matrix.target }}/release/Herdr Core.app'
-      - name: Sign macOS bundle and standalone executable
+      # Developer ID signing is optional: without APPLE_CERTIFICATE_P12 the
+      # scripts/mac-sign call sites below fall back to ad-hoc signing and the
+      # build still succeeds. To re-enable Developer ID signing and
+      # notarization, provide APPLE_CERTIFICATE_P12, APPLE_CERTIFICATE_PASSWORD,
+      # APPLE_API_KEY, APPLE_API_KEY_ID and APPLE_API_ISSUER secrets; the
+      # scripts/mac-sign and scripts/mac-notarize call sites stay unchanged.
+      - name: Sign macOS bundle and standalone executables
         if: runner.os == 'macOS'
         env:
-          APPLE_CERTIFICATE_P12: ${{ github.event_name == 'push' && github.ref_type == 'tag' && secrets.APPLE_CERTIFICATE_P12 || '' }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ github.event_name == 'push' && github.ref_type == 'tag' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
         run: |
-          if [ "$IS_TAG" = true ] && [ "${{ github.event_name }}" = push ]; then
-            : "${APPLE_CERTIFICATE_P12:?missing release certificate}"
-            : "${APPLE_CERTIFICATE_PASSWORD:?missing release certificate password}"
+          if [ -z "$APPLE_CERTIFICATE_P12" ] || [ -z "$APPLE_CERTIFICATE_PASSWORD" ]; then
+            echo "skipping Developer ID signing: Apple certificate secrets not set; producing ad-hoc signed archives"
           fi
           scripts/mac-sign 'target/${{ matrix.target }}/release/Herdr Core.app'
           scripts/mac-sign 'target/${{ matrix.target }}/release/herdr-core'
-      - name: Notarize macOS bundle and standalone executable
+          scripts/mac-sign 'target/${{ matrix.target }}/release/torcho' dev.herdr.torcho
+      - name: Notarize macOS bundle and standalone executables
         if: runner.os == 'macOS' && github.event_name == 'push' && github.ref_type == 'tag'
         env:
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: |
+          if [ -z "$APPLE_API_KEY" ] || [ -z "$APPLE_API_KEY_ID" ] || [ -z "$APPLE_API_ISSUER" ]; then
+            echo "skipping notarization: Apple notary secrets not set"
+            exit 0
+          fi
           bash scripts/mac-notarize 'target/${{ matrix.target }}/release/Herdr Core.app'
           bash scripts/mac-notarize 'target/${{ matrix.target }}/release/herdr-core'
+          bash scripts/mac-notarize 'target/${{ matrix.target }}/release/torcho'
       - name: Pack
         if: runner.os != 'Windows'
         run: |
           bin=target/${{ matrix.target }}/release/herdr-core
+          torcho=target/${{ matrix.target }}/release/torcho
           "$bin" --version # it runs on its own platform
           if [ "${{ runner.os }}" = Linux ]; then file "$bin" | grep -q 'static' || { file "$bin"; echo "not static"; exit 1; }; fi
           mkdir -p dist
           if [ "${{ runner.os }}" = macOS ]; then bin="$(dirname "$bin")/Herdr Core.app"; fi
-          sh scripts/package "$bin" dist/herdr-core-${{ matrix.name }}.tar.gz
-      # Windows: a zip of the exe, Microsoft's ConPTY (Windows' own swallows
+          sh scripts/package "$bin" "$torcho" dist/herdr-core-${{ matrix.name }}.tar.gz
+      # Windows: a zip of the exes, Microsoft's ConPTY (Windows' own swallows
       # answers to programs) and its notices. Zipped by Windows' tar, which
       # is also what unpacks it.
       - name: Pack (Windows)
@@ -112,6 +123,7 @@ jobs:
         shell: pwsh
         run: |
           $bin = "target/${{ matrix.target }}/release/herdr-core.exe"
+          $torcho = "target/${{ matrix.target }}/release/torcho.exe"
           & $bin --version
           if ($LASTEXITCODE) { throw "it does not run" }
           # A clean Windows has no Visual C++ runtime.
@@ -119,11 +131,12 @@ jobs:
           foreach ($dll in "vcruntime140", "msvcp140", "api-ms-win-crt-") { if ($text.Contains($dll)) { throw "herdr-core.exe imports $dll" } }
           New-Item -ItemType Directory -Force stage/THIRD-PARTY-NOTICES, dist | Out-Null
           Copy-Item $bin stage/
+          Copy-Item $torcho stage/
           Copy-Item LICENSE stage/
           Copy-Item crates/herdr-core/THIRD-PARTY-NOTICES stage/THIRD-PARTY-NOTICES/herdr-core.txt
           scripts/fetch-conpty.ps1 -Dest stage
           Copy-Item distribution/windows/* stage/THIRD-PARTY-NOTICES/
-          tar -a -cf dist/herdr-core-${{ matrix.name }}.zip -C stage herdr-core.exe conpty LICENSE THIRD-PARTY-NOTICES
+          tar -a -cf dist/herdr-core-${{ matrix.name }}.zip -C stage herdr-core.exe torcho.exe conpty LICENSE THIRD-PARTY-NOTICES
           if ($LASTEXITCODE) { throw "zip failed" }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -132,82 +145,13 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # Sign Windows builds for maintainer tag/manual runs. ConPTY is already signed.
-  # Azure trusts only the signing environment (v* tags and master).
-  # Azure IDs are environment variables; the job condition needs repository-level
-  # AZURE_SIGNING_PROFILE. Unset profile means unsigned releases.
-  sign-windows:
-    needs: build
-    if: >-
-      github.triggering_actor == 'ogulcancelik' && vars.AZURE_SIGNING_PROFILE != ''
-      && ((github.event_name == 'push' && github.ref_type == 'tag') || github.event_name == 'workflow_dispatch')
-    environment: signing
-    runs-on: windows-2022
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      id-token: write
-    defaults:
-      run:
-        shell: pwsh
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: herdr-core-windows-x86_64
-          path: dist
-      - run: |
-          New-Item -ItemType Directory -Force stage | Out-Null
-          tar -xf dist/herdr-core-windows-x86_64.zip -C stage
-          if ($LASTEXITCODE) { throw "unzip failed" }
-      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
-        with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      - uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
-        with:
-          endpoint: https://eus.codesigning.azure.net/
-          signing-account-name: herdrsigning
-          certificate-profile-name: ${{ vars.AZURE_SIGNING_PROFILE }}
-          files: ${{ github.workspace }}\stage\herdr-core.exe
-          description: Herdr
-          description-url: https://herdr.dev
-      - name: Check the signature
-        run: |
-          $sig = Get-AuthenticodeSignature stage\herdr-core.exe
-          $sig | Format-List Status, StatusMessage, SignerCertificate
-          if ($sig.Status -ne 'Valid') { exit 1 }
-      - run: |
-          Remove-Item dist/herdr-core-windows-x86_64.zip
-          tar -a -cf dist/herdr-core-windows-x86_64.zip -C stage herdr-core.exe conpty LICENSE THIRD-PARTY-NOTICES
-          if ($LASTEXITCODE) { throw "zip failed" }
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: herdr-core-windows-x86_64
-          path: dist/herdr-core-windows-x86_64.zip
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 7
-
   publish:
-    needs: [build, sign-windows]
-    # Only a tag push by Can publishes: anyone with write access can re-run an
-    # old tag's run, which would point latest.json back at that version.
-    # sign-windows may be skipped, not failed.
-    if: >-
-      !cancelled() && needs.build.result == 'success' && needs.sign-windows.result != 'failure'
-      && github.event_name == 'push' && github.ref_type == 'tag' && github.triggering_actor == 'ogulcancelik'
-    # The R2 keys live here, usable only from v* tags.
-    environment: release
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    env:
-      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-      AWS_DEFAULT_REGION: auto
-      ENDPOINT: https://${{ vars.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
-      BUCKET: ${{ vars.R2_BUCKET }}
-      RELEASES_URL: ${{ vars.RELEASES_URL }}
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -221,13 +165,15 @@ jobs:
           version=${GITHUB_REF_NAME#v}
           export NOTES="$(awk -v heading="## [$version] - " 'index($0, heading) == 1 { found = 1; next } found && /^## / { exit } found && /^- / { sub(/^- /, ""); print; exit }' CHANGELOG.md)"
           scripts/manifest dist > dist/manifest.json && cat dist/manifest.json
-      - name: Upload
+          cp dist/manifest.json dist/latest.json
+      - name: Upload to the GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/herdr-core/Cargo.toml | head -1)
-          s3() { aws s3 cp --endpoint-url "$ENDPOINT" "$@"; }
-          for f in dist/herdr-core-*.tar.gz dist/herdr-core-*.zip dist/manifest.json; do
-            s3 "$f" "s3://$BUCKET/core/$version/$(basename "$f")" --cache-control "public, max-age=31536000, immutable"
-          done
-          s3 dist/manifest.json "s3://$BUCKET/core/latest.json" --cache-control "no-cache" --content-type application/json
-          s3 distribution/install.sh "s3://$BUCKET/core/install.sh" --cache-control "no-cache" --content-type text/x-shellscript
-          s3 distribution/install.ps1 "s3://$BUCKET/core/install.ps1" --cache-control "no-cache" --content-type text/plain
+          assets=(dist/herdr-core-*.tar.gz dist/herdr-core-*.zip dist/manifest.json distribution/install.sh distribution/install.ps1)
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --title "torcho-core $GITHUB_REF_NAME" --verify-tag
+          fi
+          gh release upload "$GITHUB_REF_NAME" dist/latest.json --repo "$GITHUB_REPOSITORY" --clobber

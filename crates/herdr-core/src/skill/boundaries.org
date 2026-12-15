@@ -42,9 +42,12 @@ harness 代码与门禁确定性保证、不再依赖 prompt 提醒的约束。�
 
 ~torcho~ 负责一次被委派并被验收的任务运行，命令面覆盖：
 
-- *~torcho delegate~*：唯一的创建运行入口。它通过 ~openspec~ CLI 读取叶子与
-  依赖事实，做写作用域与资源互斥准入，原子写入 ~Admitted~ 记录，再创建或复用
-  worktree、分配写租约并在独立终端启动程序；任一步失败即停放并点名失败步骤。
+- *~torcho delegate~*：唯一的创建运行入口。图模式通过 ~openspec~ CLI 读取叶子与
+  依赖事实；直传模式以 ~--direct~、~--task-id~、~--files~ 或 ~--whole-repo~ 与
+  ~--resource~ 直接声明任务，状态表固化写作用域与资源声明，路径不调用
+  ~openspec~ CLI。两种来源共用写作用域与资源互斥准入、原子 ~Admitted~ 记录、
+  worktree 创建或复用、写租约分配与独立终端启动；任一步失败即停放并点名失败
+  步骤。直传接手在声明变化时于后继记录写入 ~handover_claim_change~ 审计。
 - *~torcho workspace~*：创建、列出、预检、合入与移除工作区。所有受管 worktree
   位于配置根目录下的主检出之外，元数据与租约记录在 core 状态的
   ~orchestration/~ 目录。移除前必须通过预检；合入与移除都不自动解决冲突。
@@ -60,7 +63,8 @@ harness 代码与门禁确定性保证、不再依赖 prompt 提醒的约束。�
   只读校验本 skill 的安装副本。这三个路径不连接 core、不启动守护进程。
 
 ~torcho~ 不拥有 OpenSpec 规格与任务状态，不读取 Org 正文，不提供波次命令，也不
-自动合入冲突。
+自动合入冲突。直传任务的声明由命令行参数提供，运行记录与视图标识其来源；
+~torcho graph~ 保持 OpenSpec 专用。
 
 ** ~openspec~（规格、任务图与证据真源）
 
@@ -131,7 +135,7 @@ OpenSpec 驱动的跨 worktree 任务运行、写作用域与资源仲裁、租�
 ~torcho delegate~ 可将 ~--role~ 记录为不可变的准入数据；未声明时取任务图角色
 或默认 worker。运行的角色、验收命令与工作区身份在准入后不因后续命令改变。
 工作区根目录只来自 ~$HOME/.config/herdr-core/config.toml~ 的 ~worktree_root~ 或
-环境变量 ~HC_ORCH_WORKTREE_ROOT~（环境变量优先）；两者都未设置时，创建与委派
+环境变量 ~TORCHO_WORKTREE_ROOT~（环境变量优先）；两者都未设置时，创建与委派
 以 ~worktree_root_unconfigured~ 失败关闭，不猜测默认路径。
 
 ** 沙箱与审批不属于 ~torcho~ 的运行契约
@@ -146,11 +150,14 @@ OpenSpec 驱动的跨 worktree 任务运行、写作用域与资源仲裁、租�
 以下约束由 ~torcho~、~openspec~ 与宿主代码直接判定，不再写入 worker prompt，
 也不依赖模型自觉遵守：
 
-1. *任务数据源与依赖*：~torcho graph~ 与 ~torcho delegate~ 只通过 ~openspec~
-   CLI 的 JSON 读取叶子、~:FILES:~、~:RESOURCES:~、~:DRIVER:~ 与依赖事实；
-   ~openspec~ 是任务状态与证据的唯一写入口，~torcho~ 不读 Org 正文。
-2. *写作用域与资源互斥*：准入规划对同类写作用域与共享资源做互斥检查，冲突
-   的叶子不被准入；~:FILES:~ 未声明的叶子不会与其他任务同轮并行。
+1. *任务数据源与依赖*：图模式经 ~openspec~ CLI 的 JSON 读取叶子、~:FILES:~、
+   ~:RESOURCES:~、~:DRIVER:~ 与依赖事实；直传模式由 ~--direct~ 参数给出任务
+   标识、写域与资源，要求 checkout 是已登记的非裸 Git 工作区，仓库可无
+   ~openspec/~ 目录，路径不调用 ~openspec~ CLI。~openspec~ 仍是 OpenSpec 变更
+   状态与证据的唯一写入口，~torcho~ 不读 Org 正文。
+2. *写作用域与资源互斥*：准入规划从非终止运行记录读取固化的写作用域与资源
+   声明，对两种来源的同仓候选与持有者做互斥检查，冲突的候选不被准入；直传
+   缺省写域与无法证明的模式在准入前拒绝，整仓范围需显式 ~--whole-repo~。
 3. *工作区选址与身份*：~torcho workspace create~ 校验根目录包含关系、拒绝裸
    仓库与主检出内路径，并把元数据写入 core 状态而非修改工作树；删除前必须
    通过预检。

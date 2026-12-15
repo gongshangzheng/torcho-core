@@ -28,25 +28,6 @@ pub(super) fn older(a: &str, b: &str) -> bool {
     matches!((parts(a), parts(b)), (Some(a), Some(b)) if a < b)
 }
 
-/// The installed binary can be current while a core started before it was
-/// replaced is still running. Do not start a core just to check its version.
-pub(super) fn up_to_date(paths: &Paths, release: &str, human: String) -> Result<Out, RpcError> {
-    let this = format!("hc {}", env!("CARGO_PKG_VERSION"));
-    let mut out = Out { json: json!({"release": release, "now": this, "updated": false}), human };
-    if let Some(stream) = client::connect_existing(paths) {
-        let status = client::call(&stream, "server.status", json!({}))?;
-        if older(&format!("hc {}", status["version"].as_str().unwrap_or_default()), &this) {
-            client::call(&stream, "server.restart", json!({}))?;
-            wait_closed(&stream);
-            let status = call(paths, "server.status", json!({}))?;
-            out.json["restarted"] = true.into();
-            out.json["pid"] = status["pid"].clone();
-            out.human.push_str(&format!("; older core restarted (pid {}), terminals kept", status["pid"]));
-        }
-    }
-    Ok(out)
-}
-
 /// Finds a working installed `hc` when `--from` is the running binary itself:
 /// first the binary running this session's core, then the default user install
 /// directory (never grabbing unrelated binaries from PATH).
@@ -141,11 +122,16 @@ pub(super) fn update(paths: &Paths, from: &std::path::Path, force: bool) -> Resu
     } else {
         call(paths, "server.status", json!({}))?
     };
+    let torcho_note = crate::platform::torcho_swap_note(from, &dest);
     let human = format!(
-        "{shown}: {was} -> {now}; core running again (pid {}), terminals kept{}",
+        "{shown}: {was} -> {now}; core running again (pid {}), terminals kept{}{}",
         status["pid"],
+        torcho_note.map(|note| format!("; {note}")).unwrap_or_default(),
         crate::platform::privacy_upgrade_notice(&dest)
     );
-    let json = json!({"path": shown, "was": was, "now": now, "restarted": restarted, "pid": status["pid"]});
+    let mut json = json!({"path": shown, "was": was, "now": now, "restarted": restarted, "pid": status["pid"]});
+    if let Some(note) = torcho_note {
+        json["torcho_exe"] = note.into();
+    }
     Ok(Out { json, human })
 }

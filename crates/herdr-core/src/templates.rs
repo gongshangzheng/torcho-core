@@ -188,9 +188,17 @@ impl Core {
     }
 }
 
-/// The first message: instructions, then the task.
+/// The first message: template instructions, role body, then the task.
 pub fn first_message(t: &Template, prompt: &str) -> String {
-    [t.body.trim(), prompt.trim()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n")
+    first_message_with_role(t, "", prompt)
+}
+
+pub fn first_message_with_role(t: &Template, role_body: &str, prompt: &str) -> String {
+    [t.body.trim(), role_body.trim(), prompt.trim()]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 #[cfg(test)]
@@ -206,6 +214,16 @@ mod tests {
         assert_eq!(parse("reviewer", &text.replace('\n', "\r\n")).unwrap(), expected);
         let mixed = text.replacen("---\n", "---\r\n", 1).replace("Second line.\n", "Second line.\r\n");
         assert_eq!(parse("reviewer", &mixed).unwrap(), expected);
+    }
+
+    #[test]
+    fn first_message_orders_template_role_and_task() {
+        let t = parse("reviewer", "---\nname: reviewer\ncommand: pi\n---\nTemplate body.\n").unwrap();
+        assert_eq!(
+            first_message_with_role(&t, "Role body.\n", "Task text."),
+            "Template body.\n\nRole body.\n\nTask text."
+        );
+        assert_eq!(first_message_with_role(&t, "  ", "Task text."), "Template body.\n\nTask text.");
     }
 
     #[test]

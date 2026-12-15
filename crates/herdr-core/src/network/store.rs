@@ -436,6 +436,7 @@ mod tests {
             let state = root.join("state");
             std::fs::create_dir_all(&state).unwrap();
             let paths = Paths {
+                coordinator_token_path: root.join("torcho/coordinator.token"),
                 socket: root.join("core.sock"),
                 holder_socket: root.join("core.holder.sock"),
                 config: root.join("config.toml"),

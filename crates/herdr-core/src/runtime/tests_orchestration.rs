@@ -150,6 +150,7 @@ fn startup_reconciles_loaded_runs_once() {
     use crate::orchestration::run::{Outcome, State, Table, sample_record};
     let root = std::env::temp_dir().join(format!("hc-startup-reconcile-{}", platform::random_hex()));
     let paths = Paths {
+        coordinator_token_path: root.join("torcho/coordinator.token"),
         state: root.join("state"),
         config: root.join("config.toml"),
         socket: root.join("run/core.sock"),
@@ -220,6 +221,7 @@ fn startup_reconciles_before_admission() {
 
     let root = std::env::temp_dir().join(format!("hc-startup-admission-{}", platform::random_hex()));
     let paths = Paths {
+        coordinator_token_path: root.join("torcho/coordinator.token"),
         state: root.join("state"),
         config: root.join("config.toml"),
         socket: root.join("run/core.sock"),
@@ -232,6 +234,13 @@ fn startup_reconciles_before_admission() {
         run.terminal = Some("t999".into());
         run.task.change = "c".into();
         run.task.leaf = "id-1.9".into();
+        run.repo_id = Some("repo1".into());
+        run.claim = Some(crate::orchestration::run::ClaimSnapshot {
+            scope: crate::orchestration::run::ClaimScope::Proven,
+            files: vec!["z.rs".into()],
+            resources: Vec::new(),
+            position: Some("1.9".into()),
+        });
         table.put(run.clone()).expect("record");
         std::fs::create_dir_all(paths.state.join(crate::orchestration::DIR)).unwrap();
         std::fs::write(
@@ -276,6 +285,7 @@ fn startup_reconciles_before_admission() {
         Ok(Sample {
             host: None,
             load1: 0.1,
+            load5: 0.1,
             cpus: 4,
             available_bytes: 8 << 30,
             live_run_terminals: Some(terminals),
@@ -295,7 +305,7 @@ fn startup_reconciles_before_admission() {
                 accepted: graph::accepted(&graph::Target { checkout: &root, change: "c" }, runner),
             }),
         )]);
-        admission::plan(&targets, &facts, &graphs, &sample(1, now_ms()))
+        admission::plan(&targets, &facts, &graphs, &[], &sample(1, now_ms()))
     };
     assert_eq!(withheld.admitted(), 0, "no leaf is admitted while the startup reconcile is pending");
     assert_eq!(
@@ -321,7 +331,7 @@ fn startup_reconciles_before_admission() {
         let st = core.lock();
         let now = now_ms();
         let facts = Facts::gather(&st, core.startup_reconciled(), now, BTreeMap::new());
-        admission::plan(&targets, &facts, &graphs, &sample(facts.live_run_terminals(), now))
+        admission::plan(&targets, &facts, &graphs, &[], &sample(facts.live_run_terminals(), now))
     };
     assert!(plan.targets[0].refusal.is_none(), "admission resumes after the reconcile: {:?}", plan.targets[0].refusal);
     assert_eq!(plan.admitted(), 1, "the ready leaf is admitted on the first pass after startup");
@@ -371,6 +381,7 @@ fn startup_failure_withholds_reconcile_gate() {
 
     let root = std::env::temp_dir().join(format!("hc-startup-fail-{}", platform::random_hex()));
     let paths = Paths {
+        coordinator_token_path: root.join("torcho/coordinator.token"),
         state: root.join("state"),
         config: root.join("config.toml"),
         socket: root.join("run/core.sock"),
@@ -411,6 +422,7 @@ async fn startup_reconcile_pending_dominates_graph_and_delegate_errors() {
     use crate::orchestration::audit::{Audit, AuditEvent};
     let root = std::env::temp_dir().join(format!("hc-startup-dom-{}", platform::random_hex()));
     let paths = Paths {
+        coordinator_token_path: root.join("torcho/coordinator.token"),
         state: root.join("state"),
         config: root.join("config.toml"),
         socket: root.join("run/core.sock"),
@@ -472,7 +484,7 @@ async fn worktree_root_unconfigured_refuses_orchestration_only() {
     let tok = "22".repeat(32);
     Arc::get_mut(&mut core).unwrap().coordinator_digest = Some(crate::orchestration::identity::digest(&tok).unwrap());
     let call = crate::api::Call { core: &core, conn: None, peer: None, plain: None, can_wait: true };
-    if std::env::var_os("HC_ORCH_WORKTREE_ROOT").is_none() {
+    if std::env::var_os("TORCHO_WORKTREE_ROOT").is_none() {
         let ws_err = crate::api::dispatch(
             &call,
             "workspace.create",
@@ -565,7 +577,7 @@ async fn run_list_exposes_pending_handover_and_filters_with_handover_flag() {
     assert_eq!(only_handover["runs"][0]["run_id"], "0123456789abcdef01234510");
 
     let status = crate::api::dispatch(&call, "server.status", serde_json::json!({})).await.expect("status");
-    assert_eq!(status["orch_pending_handover"], 1);
+    assert_eq!(status["torcho_pending_handover"], 1);
 
     drop(core);
     remove_root(&root);

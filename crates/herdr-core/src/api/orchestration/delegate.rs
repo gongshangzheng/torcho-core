@@ -1,4 +1,5 @@
 use super::*;
+use crate::orchestration::roles::WorkRole;
 
 pub(super) async fn plan_target(
     core: &Core,
@@ -36,6 +37,7 @@ pub(super) async fn plan_target(
             }],
             &facts,
             &graphs,
+            &[],
             &sample,
         )
     };
@@ -73,6 +75,112 @@ async fn park_step(core: &Core, run_id: &str, attempt: u32, step: &str, err: &Rp
     let _ = save(core).await;
 }
 
+enum DelegateMode {
+    OpenSpec { change: String, leaf_id: String },
+    Direct { task_id: String, title: Option<String>, claim: crate::orchestration::run::ClaimSnapshot },
+}
+
+impl DelegateMode {
+    fn task_key(&self) -> crate::orchestration::run::TaskKey {
+        use crate::orchestration::run::TaskKey;
+        match self {
+            DelegateMode::OpenSpec { change, leaf_id } => TaskKey::OpenSpec(change.clone(), leaf_id.clone()),
+            DelegateMode::Direct { task_id, .. } => TaskKey::Direct(task_id.clone()),
+        }
+    }
+
+    fn label(&self) -> String {
+        match self {
+            DelegateMode::OpenSpec { change, .. } => format!("no leaf of {change} is admitted"),
+            DelegateMode::Direct { task_id, .. } => format!("no direct task {task_id} is admitted"),
+        }
+    }
+}
+
+fn parse_mode(p: &DelegateParams) -> Result<DelegateMode, RpcError> {
+    use crate::orchestration::run::{ClaimScope, ClaimSnapshot, valid_direct_task_id};
+    if p.direct {
+        if p.change.is_some() || p.leaf_id.is_some() {
+            return Err(RpcError::invalid_params(
+                "direct delegation refuses change and leaf_id; pass --direct with --task-id and a write scope",
+            ));
+        }
+        let Some(task_id) = p.task_id.as_deref() else {
+            return Err(RpcError::invalid_params("direct delegation requires task_id (--task-id)"));
+        };
+        if !valid_direct_task_id(task_id) {
+            return Err(RpcError::invalid_params(format!(
+                "task_id {task_id:?} must be 1 to 128 ASCII bytes starting with a letter or digit, then letters, digits, dots, underscores, or hyphens"
+            )));
+        }
+        for token in &p.resources {
+            if token.trim().is_empty() || token.contains('\0') {
+                return Err(RpcError::invalid_params(format!(
+                    "resources token {token:?} must be non-blank and carry no NUL"
+                )));
+            }
+        }
+        let (scope, files) = if p.whole_repo && p.files.is_some() {
+            return Err(RpcError::invalid_params(
+                "files and whole_repo are mutually exclusive; declare --files patterns or --whole-repo",
+            ));
+        } else if p.whole_repo {
+            (ClaimScope::WholeRepository, Vec::new())
+        } else if let Some(files) = &p.files {
+            if files.is_empty() {
+                return Err(RpcError::invalid_params(
+                    "files is empty; declare at least one repository-relative pattern in files or set whole_repo",
+                ));
+            }
+            let parsed = files
+                .iter()
+                .map(|file| {
+                    crate::orchestration::graph::Pattern::parse(file).map(|pattern| pattern.text).ok_or_else(|| {
+                        RpcError::invalid_params(format!(
+                            "files pattern {file:?} cannot be proven inside the repository"
+                        ))
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            (ClaimScope::Proven, parsed)
+        } else {
+            return Err(RpcError::invalid_params(
+                "direct delegation requires files or whole_repo: no write scope was declared",
+            ));
+        };
+        let claim = ClaimSnapshot { scope, files, resources: p.resources.clone(), position: None };
+        claim.validate().map_err(RpcError::invalid_params)?;
+        Ok(DelegateMode::Direct { task_id: task_id.to_string(), title: p.title.clone(), claim })
+    } else {
+        let mut direct_fields = Vec::new();
+        if p.task_id.is_some() {
+            direct_fields.push("task_id");
+        }
+        if p.title.is_some() {
+            direct_fields.push("title");
+        }
+        if p.files.is_some() {
+            direct_fields.push("files");
+        }
+        if p.whole_repo {
+            direct_fields.push("whole_repo");
+        }
+        if !p.resources.is_empty() {
+            direct_fields.push("resources");
+        }
+        if !direct_fields.is_empty() {
+            return Err(RpcError::invalid_params(format!(
+                "OpenSpec delegation refuses direct fields: {}",
+                direct_fields.join(", ")
+            )));
+        }
+        let change = p.change.clone().ok_or_else(|| RpcError::invalid_params("OpenSpec delegation requires change"))?;
+        let leaf_id =
+            p.leaf_id.clone().ok_or_else(|| RpcError::invalid_params("OpenSpec delegation requires leaf_id"))?;
+        Ok(DelegateMode::OpenSpec { change, leaf_id })
+    }
+}
+
 pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Result<DelegateResult, RpcError> {
     use crate::orchestration::run::{Panel, ReclaimPolicy, Survival, TaskRef};
     gate(core, p.coordinator_token.as_deref(), Operation::Delegate)?;
@@ -103,13 +211,17 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             return Err(RpcError::invalid_params(format!("reclaim_policy {other:?} is not when_done or never")));
         }
     };
-    let requested_role = p.role.as_deref().map(Role::parse).transpose()?;
+    let requested_role = p.role.as_deref().map(WorkRole::parse).transpose()?;
+    let mode = parse_mode(&p)?;
+    let task_key = mode.task_key();
+    let request_ms = now_ms();
+    let mode_label = mode.label();
 
     if !core.startup_reconciled() {
         let detail = core.lock().orchestration.startup_error().map(|e| format!(": {e}")).unwrap_or_default();
         return Err(RpcError::new(
             crate::orchestration::admission::KIND_STARTUP,
-            format!("the startup reconcile of run records has not run, so no leaf of {} is admitted{detail}", p.change),
+            format!("the startup reconcile of run records has not run, so {mode_label}{detail}"),
             "run `torcho doctor` to inspect startup errors or clear the recovery barrier",
         ));
     }
@@ -128,32 +240,58 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
     }
     let common = crate::orchestration::git::common_dir(&checkout).await?;
 
-    let target = graph::Target { checkout: &checkout, change: &p.change };
-    let leaves = graph::read_async(&target).await?;
-    let leaf = leaves
-        .iter()
-        .find(|l| l.id == p.leaf_id)
-        .ok_or_else(|| {
-            RpcError::new(
-                "not_found",
-                format!("no leaf {} in change {}", p.leaf_id, p.change),
-                format!("run `torcho graph {}` to list the change's leaves", p.change),
-            )
-        })?
-        .clone();
-    if !graph::startable(&leaf) {
-        return Err(RpcError::new(
-            "leaf_not_startable",
-            format!(
-                "leaf {} is {} and is not startable (dependencies: {})",
-                leaf.id,
-                leaf.state,
-                if leaf.dependencies.is_empty() { "none".to_string() } else { leaf.dependencies.join(", ") }
-            ),
-            format!("finish its dependencies first; `torcho graph {}` names what blocks it", p.change),
-        ));
-    }
-    let source = Ok(graph::GraphFacts { leaves, accepted: graph::accepted_async(&target).await });
+    let (graphs, suggestion, role_title, role_id) = match &mode {
+        DelegateMode::OpenSpec { change, leaf_id } => {
+            let target = graph::Target { checkout: &checkout, change };
+            let leaves = graph::read_async(&target).await?;
+            let leaf = leaves
+                .iter()
+                .find(|l| l.id == *leaf_id)
+                .ok_or_else(|| {
+                    RpcError::new(
+                        "not_found",
+                        format!("no leaf {leaf_id} in change {change}"),
+                        format!("run `torcho graph {change}` to list the change's leaves"),
+                    )
+                })?
+                .clone();
+            if !graph::startable(&leaf) {
+                return Err(RpcError::new(
+                    "leaf_not_startable",
+                    format!(
+                        "leaf {} is {} and is not startable (dependencies: {})",
+                        leaf.id,
+                        leaf.state,
+                        if leaf.dependencies.is_empty() { "none".to_string() } else { leaf.dependencies.join(", ") }
+                    ),
+                    format!("finish its dependencies first; `torcho graph {change}` names what blocks it"),
+                ));
+            }
+            let suggestion =
+                leaf.task_role.as_deref().and_then(|r| crate::orchestration::roles::WorkRole::parse(r).ok());
+            let source = Ok(graph::GraphFacts { leaves, accepted: graph::accepted_async(&target).await });
+            let mut graphs: crate::orchestration::admission::Graphs = BTreeMap::new();
+            graphs.insert(change.clone(), source);
+            (graphs, suggestion, leaf.title.clone(), leaf.id.clone())
+        }
+        DelegateMode::Direct { task_id, title, .. } => {
+            let registered = {
+                let st = core.lock();
+                st.orchestration.workspaces.repo_by_common_dir(&common).map(|repo| repo.repo_id)
+            };
+            if registered.is_none() {
+                return Err(RpcError::new(
+                    crate::orchestration::workspace::KIND_NOT_REGISTERED,
+                    format!("repository for {} is not registered", checkout.display()),
+                    "run `torcho workspace create <checkout> <name> <branch> <base>` to register it first",
+                ));
+            }
+            (BTreeMap::new(), None, title.clone().unwrap_or_else(|| task_id.clone()), task_id.clone())
+        }
+    };
+    let work_role = crate::orchestration::roles::resolve_work_role(requested_role, suggestion);
+    let roots = crate::orchestration::role_config::Roots::from_env(&checkout);
+    let profile = crate::orchestration::role_config::resolve(work_role, &roots)?;
 
     let sample_now = now_ms();
     let live_terminals = {
@@ -162,12 +300,9 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             .live_run_terminals()
     };
     let sample = crate::orchestration::admission::sample::local_async(live_terminals, sample_now).await;
-    let mut graphs: crate::orchestration::admission::Graphs = BTreeMap::new();
-    graphs.insert(p.change.clone(), source);
 
     let run_id = crate::platform::random_hex();
     let attempt = 1;
-    let suggestion = leaf.task_role.as_deref().and_then(|r| crate::orchestration::roles::Role::parse(r).ok());
 
     let (reused_workspace, stale_leases, mut reserve_guard) = {
         let mut st = core.lock();
@@ -175,10 +310,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             let detail = st.orchestration.startup_error().map(|e| format!(": {e}")).unwrap_or_default();
             return Err(RpcError::new(
                 crate::orchestration::admission::KIND_STARTUP,
-                format!(
-                    "the startup reconcile of run records has not run, so no leaf of {} is admitted{detail}",
-                    p.change
-                ),
+                format!("the startup reconcile of run records has not run, so {mode_label}{detail}"),
                 "run `torcho doctor` to inspect startup errors or clear the recovery barrier",
             ));
         }
@@ -190,55 +322,101 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                 "inspect `torcho doctor` before delegating",
             ));
         }
-        let repo = st.orchestration.workspaces.register_repository_with_common_dir(&common, now_ms())?;
+        let (admitted_repo_id, admitted_claim, _) = match &mode {
+            DelegateMode::OpenSpec { change, leaf_id } => {
+                let repo = st.orchestration.workspaces.register_repository_with_common_dir(&common, now_ms())?;
+                let now = now_ms();
+                let facts = crate::orchestration::admission::Facts::gather(&st, true, now, BTreeMap::new());
+                let plan = crate::orchestration::admission::plan(
+                    &[crate::orchestration::admission::Target {
+                        repo_id: repo.repo_id,
+                        checkout: checkout.clone(),
+                        change: change.clone(),
+                    }],
+                    &facts,
+                    &graphs,
+                    &[],
+                    &sample,
+                );
+                let target_result = plan.targets.into_iter().next().expect("single target");
+                if let Some(refusal) = &target_result.refusal {
+                    return Err(RpcError {
+                        code: -32000,
+                        kind: refusal.kind.clone(),
+                        message: refusal.message.clone(),
+                        hint: refusal.hint.clone(),
+                    });
+                }
+                let key = crate::orchestration::run::TaskKey::OpenSpec(change.clone(), leaf_id.clone());
+                let admitted = target_result.ready.iter().find(|a| a.key == key).cloned();
+                let Some(admitted) = admitted else {
+                    let detail = target_result
+                        .not_admitted
+                        .iter()
+                        .find(|h| h.key == key)
+                        .map(|h| h.detail.clone())
+                        .unwrap_or_else(|| "the admission plan did not admit this leaf".to_string());
+                    return Err(RpcError::new(
+                        "leaf_held",
+                        format!("leaf {leaf_id} is held by admission: {detail}"),
+                        format!("run `torcho graph {change}` to see why, and retry when it admits"),
+                    ));
+                };
+                if st.orchestration.runs.runs.values().any(|r| !r.state.is_terminal() && r.task.key() == key) {
+                    return Err(RpcError::new(
+                        "leaf_held",
+                        format!("leaf {leaf_id} already has an active run"),
+                        format!("run `torcho ls` to inspect active runs for {change}"),
+                    ));
+                }
+                (admitted.repo_id, admitted.claim, suggestion)
+            }
+            DelegateMode::Direct { task_id, claim, .. } => {
+                let Some(repo_id) = st.orchestration.workspaces.repo_by_common_dir(&common).map(|repo| repo.repo_id)
+                else {
+                    return Err(RpcError::new(
+                        crate::orchestration::workspace::KIND_NOT_REGISTERED,
+                        format!("repository for {} is not registered", checkout.display()),
+                        "run `torcho workspace create <checkout> <name> <branch> <base>` to register it first",
+                    ));
+                };
+                if st.orchestration.runs.runs.values().any(|r| !r.state.is_terminal() && r.task.key() == task_key) {
+                    return Err(RpcError::new(
+                        "leaf_held",
+                        format!("direct task {task_id} already has an active run"),
+                        "run `torcho ls` and `torcho get` to inspect active runs",
+                    ));
+                }
+                let now = now_ms();
+                let facts = crate::orchestration::admission::Facts::gather(&st, true, now, BTreeMap::new());
+                let candidate = crate::orchestration::admission::DirectCandidate {
+                    repo_id,
+                    task_id: task_id.clone(),
+                    claim: claim.clone(),
+                    ready_since: request_ms,
+                    workspace_name: format!("run-{}", &run_id[..run_id.len().min(12)]),
+                };
+                let empty_graphs = BTreeMap::new();
+                let plan = crate::orchestration::admission::plan(&[], &facts, &empty_graphs, &[candidate], &sample);
+                if let Some(held) = plan.direct_not_admitted.iter().find(|h| h.key == task_key) {
+                    return Err(RpcError::new(
+                        "leaf_held",
+                        format!("direct task {task_id} is held by admission ({}): {}", held.reason.name(), held.detail),
+                        "run `torcho ls` and `torcho get` to see the holding run, and retry when it is released",
+                    ));
+                }
+                let Some(admitted) = plan.direct_ready.iter().find(|a| a.key == task_key) else {
+                    return Err(RpcError::new(
+                        "leaf_held",
+                        format!("direct task {task_id} was not admitted by the plan"),
+                        "run `torcho ls` and `torcho get` to inspect runs",
+                    ));
+                };
+                (admitted.repo_id.clone(), admitted.claim.clone(), suggestion)
+            }
+        };
         let now = now_ms();
-        let facts = crate::orchestration::admission::Facts::gather(&st, true, now, BTreeMap::new());
-        let plan = crate::orchestration::admission::plan(
-            &[crate::orchestration::admission::Target {
-                repo_id: repo.repo_id,
-                checkout: checkout.clone(),
-                change: p.change.clone(),
-            }],
-            &facts,
-            &graphs,
-            &sample,
-        );
-        let target_result = plan.targets.into_iter().next().expect("single target");
-        if let Some(refusal) = &target_result.refusal {
-            return Err(RpcError {
-                code: -32000,
-                kind: refusal.kind.clone(),
-                message: refusal.message.clone(),
-                hint: refusal.hint.clone(),
-            });
-        }
-        if !target_result.ready.iter().any(|a| a.leaf == p.leaf_id) {
-            let detail = target_result
-                .not_admitted
-                .iter()
-                .find(|h| h.leaf == p.leaf_id)
-                .map(|h| h.detail.clone())
-                .unwrap_or_else(|| "the admission plan did not admit this leaf".to_string());
-            return Err(RpcError::new(
-                "leaf_held",
-                format!("leaf {} is held by admission: {detail}", p.leaf_id),
-                format!("run `torcho graph {}` to see why, and retry when it admits", p.change),
-            ));
-        }
-        if st
-            .orchestration
-            .runs
-            .runs
-            .values()
-            .any(|r| !r.state.is_terminal() && r.task.change == p.change && r.task.leaf == p.leaf_id)
-        {
-            return Err(RpcError::new(
-                "leaf_held",
-                format!("leaf {} already has an active run", p.leaf_id),
-                format!("run `torcho ls` to inspect active runs for {}", p.change),
-            ));
-        }
-
+        let mut handover_claim_change = None;
         let (reused_ws, stale_leases, guard) = if let Some(ws_id) = p.workspace_id.as_deref() {
             let ws = st
                 .orchestration
@@ -282,6 +460,40 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                     "wait for the active lease to end or inspect blocked leases with `torcho doctor`",
                 ));
             }
+            if let DelegateMode::Direct { task_id, .. } = &mode {
+                let pending: Vec<Run> = st
+                    .orchestration
+                    .runs
+                    .runs
+                    .values()
+                    .filter(|r| {
+                        r.workspace_id.as_deref() == Some(ws_id)
+                            && crate::orchestration::run::is_pending_handover(r, &st.orchestration.workspaces)
+                    })
+                    .cloned()
+                    .collect();
+                if !pending.is_empty() {
+                    let Some(pred) = pending.into_iter().find(|r| r.task.key() == task_key) else {
+                        return Err(RpcError::new(
+                            crate::orchestration::workspace::KIND_MISMATCH,
+                            format!("workspace {ws_id} has no pending handover for direct task {task_id}"),
+                            "pass the workspace retained by the terminated run for this task id, or omit --workspace",
+                        ));
+                    };
+                    let old_claim = pred.claim.clone().unwrap_or_else(|| {
+                        crate::orchestration::run::ClaimSnapshot::whole_repository(Vec::new(), Vec::new())
+                    });
+                    if old_claim != admitted_claim {
+                        handover_claim_change = Some(crate::orchestration::run::HandoverClaimChange {
+                            workspace_id: ws_id.to_string(),
+                            predecessor_run_id: pred.run_id,
+                            predecessor_attempt: pred.attempt,
+                            recorded_ms: now,
+                            claim: old_claim,
+                        });
+                    }
+                }
+            }
             let stale: Vec<(String, Option<TerminalFacts>)> = st
                 .orchestration
                 .leases
@@ -309,11 +521,18 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             survival: Survival::EphemeralParent,
             panel,
             role: "worker".into(),
-            task: TaskRef { change: p.change.clone(), leaf: p.leaf_id.clone() },
+            work_role: None,
+            task: match &mode {
+                DelegateMode::OpenSpec { change, leaf_id } => TaskRef::openspec(change, leaf_id),
+                DelegateMode::Direct { task_id, title, .. } => TaskRef::direct(task_id, title.clone()),
+            },
             acceptance: p.accept.clone(),
             machine: None,
             terminal: None,
             workspace_id: None,
+            repo_id: Some(admitted_repo_id),
+            claim: Some(admitted_claim),
+            handover_claim_change,
             lease_id: None,
             parent_terminal: p.caller.clone(),
             parent_exited_ms: None,
@@ -326,7 +545,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             updated_ms: now,
             history: Vec::new(),
         };
-        crate::orchestration::roles::apply_admission_role(&mut record, requested_role, suggestion)?;
+        crate::orchestration::roles::apply_admission_role(&mut record, work_role, profile.permission)?;
         crate::orchestration::run::policy::apply_admission_policy(&mut record, reclaim_policy, survival)?;
         st.orchestration.runs.put(record)?;
         st.orchestration.save_dirty();
@@ -427,6 +646,15 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         current.workspace_id = Some(workspace.workspace_id.clone());
         st.orchestration.runs.put(current)?;
     }
+    let role_mount =
+        match super::role_mount::RoleMount::prepare(&core.paths.state, &run_id, &profile, &role_title, &role_id) {
+            Ok(mount) => mount,
+            Err(err) => {
+                park_step(core, &run_id, attempt, "role mount", &err).await;
+                return Err(err);
+            }
+        };
+    let mut role_file_guard = super::role_mount::RoleFileGuard::new(role_mount.role_file.as_deref());
     // Step: capability mint, before the terminal starts (token-order seam).
     let (token, digest) = crate::orchestration::leases::mint_capability();
     let token_hex: String = token.iter().map(|b| format!("{b:02x}")).collect();
@@ -438,18 +666,19 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
     };
     // Step: terminal start, token and monotonic generation in the spawn environment.
     let mut env: BTreeMap<String, String> = BTreeMap::new();
-    env.insert("HC_ORCH_LEASE_TOKEN".into(), token_hex);
-    env.insert("HC_ORCH_LEASE_GENERATION".into(), next_generation.to_string());
+    env.insert("TORCHO_LEASE_TOKEN".into(), token_hex);
+    env.insert("TORCHO_LEASE_GENERATION".into(), next_generation.to_string());
+    role_mount.insert_env(&mut env, work_role, profile.permission, &run_id, &profile);
     let run_params = RunParams {
         argv: p.program.clone(),
         line: None,
         size: None,
         display: None,
-        name: Some(format!("run-{short}")),
+        name: Some(super::role_mount::terminal_name(work_role, &run_id)),
         cwd: Some(workspace.path.clone()),
         on: None,
         env,
-        labels: vec![Label("run".into(), run_id.clone())],
+        labels: role_mount.labels(work_role, profile.permission, &run_id),
         parent: p.caller.clone(),
         no_parent: p.caller.is_none(),
         no_notify: false,
@@ -462,7 +691,12 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         timeout: None,
         caller: p.caller.clone(),
     };
-    let started = match crate::api::run::terminal_run(core, run_params).await {
+    let role = crate::api::run::RoleCarrier {
+        body: profile.body.clone(),
+        skills: profile.skills.clone(),
+        role_file: role_mount.role_file.clone(),
+    };
+    let started = match crate::api::run::terminal_run_with_role(core, run_params, role).await {
         Ok(result) => result.terminal.0,
         Err(err) => {
             park_step(core, &run_id, attempt, "terminal start", &err).await;
@@ -516,13 +750,24 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         let now = now_ms();
         if p.workspace_id.is_some() {
             let state = &mut *st;
-            crate::orchestration::run::orphan::supersede_pending_handovers(
-                &mut state.orchestration.runs,
-                &state.orchestration.workspaces,
-                &workspace.workspace_id,
-                &run_id,
-                now,
-            );
+            if matches!(mode, DelegateMode::Direct { .. }) {
+                crate::orchestration::run::orphan::supersede_handover_for_key(
+                    &mut state.orchestration.runs,
+                    &state.orchestration.workspaces,
+                    &workspace.workspace_id,
+                    &run_id,
+                    &task_key,
+                    now,
+                );
+            } else {
+                crate::orchestration::run::orphan::supersede_pending_handovers(
+                    &mut state.orchestration.runs,
+                    &state.orchestration.workspaces,
+                    &workspace.workspace_id,
+                    &run_id,
+                    now,
+                );
+            }
         }
         if let Some(guard) = reserve_guard.take() {
             guard.release(&mut st);
@@ -583,6 +828,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         }
     };
     save(core).await?;
+    role_file_guard.disarm();
     let view = run_view_in_state(Some(&core.lock()), &executed);
     Ok(DelegateResult {
         run: view,

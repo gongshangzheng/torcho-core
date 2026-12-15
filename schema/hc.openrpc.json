@@ -101,6 +101,45 @@
         ],
         "type": "string"
       },
+      "ClaimScope": {
+        "enum": [
+          "proven",
+          "whole_repository"
+        ],
+        "type": "string"
+      },
+      "ClaimSnapshot": {
+        "description": "The write scope and resources frozen at admission. `files` and\n`resources` always serialize inside the object, empty included.",
+        "properties": {
+          "files": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "position": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resources": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ClaimScope"
+          }
+        },
+        "required": [
+          "scope",
+          "files",
+          "resources"
+        ],
+        "type": "object"
+      },
       "ClearBarrierResult": {
         "properties": {
           "cleared": {
@@ -695,6 +734,31 @@
             },
             "required": [
               "Leaf"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A direct candidate admitted earlier in the same pass.",
+            "properties": {
+              "Direct": {
+                "properties": {
+                  "position": {
+                    "type": "string"
+                  },
+                  "task_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "task_id",
+                  "position"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "Direct"
             ],
             "type": "object"
           }
@@ -2434,6 +2498,16 @@
           "change": {
             "type": "string"
           },
+          "claim": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClaimSnapshot"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "handover": {
             "anyOf": [
               {
@@ -2501,17 +2575,38 @@
           "run_id": {
             "type": "string"
           },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "state": {
             "type": "string"
           },
           "survival": {
             "type": "string"
           },
+          "task_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "terminal": {
             "type": [
               "string",
               "null"
             ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "work_role": {
+            "type": "string"
           },
           "workspace_id": {
             "type": [
@@ -2525,6 +2620,7 @@
           "attempt",
           "state",
           "role",
+          "work_role",
           "panel",
           "survival",
           "reclaim_policy",
@@ -2681,7 +2777,12 @@
               "null"
             ]
           },
-          "orch_active_runs": {
+          "pid": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "torcho_active_runs": {
             "description": "Orchestration counters: active runs. Absent when unreadable.",
             "format": "uint",
             "minimum": 0,
@@ -2690,7 +2791,7 @@
               "null"
             ]
           },
-          "orch_held_leases": {
+          "torcho_held_leases": {
             "description": "Orchestration counters: held write leases (active or blocked).",
             "format": "uint",
             "minimum": 0,
@@ -2699,7 +2800,7 @@
               "null"
             ]
           },
-          "orch_parked_runs": {
+          "torcho_parked_runs": {
             "description": "Orchestration counters: parked runs (Blocked or NeedsHuman).",
             "format": "uint",
             "minimum": 0,
@@ -2708,7 +2809,7 @@
               "null"
             ]
           },
-          "orch_pending_handover": {
+          "torcho_pending_handover": {
             "description": "Pending handover count for successor coordinators.",
             "format": "uint",
             "minimum": 0,
@@ -2717,31 +2818,26 @@
               "null"
             ]
           },
-          "orch_startup_error": {
-            "description": "Retained startup orchestration error when `orch_startup_reconciled` is false.",
+          "torcho_startup_error": {
+            "description": "Retained startup orchestration error when `torcho_startup_reconciled` is false.",
             "type": [
               "string",
               "null"
             ]
           },
-          "orch_startup_reconciled": {
+          "torcho_startup_reconciled": {
             "description": "Whether startup orchestration audit scan, table load, and reconcile succeeded.",
             "type": [
               "boolean",
               "null"
             ]
           },
-          "orch_unreadable_tables": {
+          "torcho_unreadable_tables": {
             "description": "Unreadable orchestration table files detected at startup.",
             "items": {
               "type": "string"
             },
             "type": "array"
-          },
-          "pid": {
-            "format": "uint32",
-            "minimum": 0,
-            "type": "integer"
           },
           "uptime_ms": {
             "format": "uint64",
@@ -7776,7 +7872,7 @@
       }
     },
     {
-      "description": "Delegate one leaf: graph readiness, admission, workspace, terminal start with the lease token in its environment, lease acquisition, then Admitted to Provisioned to Executing.",
+      "description": "Delegate one OpenSpec leaf or a direct task: input validation, admission, workspace, terminal start with the lease token in its environment, lease acquisition, then Admitted to Provisioned to Executing.",
       "errors": [
         {
           "code": -32000,
@@ -7798,6 +7894,20 @@
             "kind": "unavailable"
           },
           "message": "unavailable"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "repo_not_registered"
+          },
+          "message": "repo_not_registered"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "leaf_held"
+          },
+          "message": "leaf_held"
         },
         {
           "code": -32603,
@@ -7834,20 +7944,23 @@
           }
         },
         {
-          "description": "The change name in the checkout.",
+          "description": "The change name in the checkout (OpenSpec mode).",
           "name": "change",
-          "required": true,
+          "required": false,
           "schema": {
-            "description": "The change name in the checkout.",
-            "type": "string"
+            "description": "The change name in the checkout (OpenSpec mode).",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         {
-          "description": "The repository checkout holding the change.",
+          "description": "The repository checkout holding the change or the direct task.",
           "name": "checkout",
           "required": true,
           "schema": {
-            "description": "The repository checkout holding the change.",
+            "description": "The repository checkout holding the change or the direct task.",
             "type": "string"
           }
         },
@@ -7862,12 +7975,40 @@
           }
         },
         {
-          "description": "The leaf id to delegate.",
-          "name": "leaf_id",
-          "required": true,
+          "description": "Delegate a direct task without an OpenSpec change.",
+          "name": "direct",
+          "required": false,
           "schema": {
-            "description": "The leaf id to delegate.",
-            "type": "string"
+            "default": false,
+            "description": "Delegate a direct task without an OpenSpec change.",
+            "type": "boolean"
+          }
+        },
+        {
+          "description": "Repository-relative write patterns for a direct run (repeatable).",
+          "name": "files",
+          "required": false,
+          "schema": {
+            "description": "Repository-relative write patterns for a direct run (repeatable).",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "The leaf id to delegate (OpenSpec mode).",
+          "name": "leaf_id",
+          "required": false,
+          "schema": {
+            "description": "The leaf id to delegate (OpenSpec mode).",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         {
@@ -7907,11 +8048,23 @@
           }
         },
         {
-          "description": "The admitted run role; omitted uses the graph role or worker.",
+          "description": "Exclusive resource tokens for a direct run (repeatable).",
+          "name": "resources",
+          "required": false,
+          "schema": {
+            "description": "Exclusive resource tokens for a direct run (repeatable).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        {
+          "description": "The admitted work role: architect, planner, executor, reviewer, explorer, tester, writer,\nresearcher, coordinator, or worker; omitted uses the graph role or worker.",
           "name": "role",
           "required": false,
           "schema": {
-            "description": "The admitted run role; omitted uses the graph role or worker.",
+            "description": "The admitted work role: architect, planner, executor, reviewer, explorer, tester, writer,\nresearcher, coordinator, or worker; omitted uses the graph role or worker.",
             "type": [
               "string",
               "null"
@@ -7928,6 +8081,40 @@
               "string",
               "null"
             ]
+          }
+        },
+        {
+          "description": "The direct task identifier.",
+          "name": "task_id",
+          "required": false,
+          "schema": {
+            "description": "The direct task identifier.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Optional display title for a direct run.",
+          "name": "title",
+          "required": false,
+          "schema": {
+            "description": "Optional display title for a direct run.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Claim the whole repository for a direct run.",
+          "name": "whole_repo",
+          "required": false,
+          "schema": {
+            "default": false,
+            "description": "Claim the whole repository for a direct run.",
+            "type": "boolean"
           }
         },
         {

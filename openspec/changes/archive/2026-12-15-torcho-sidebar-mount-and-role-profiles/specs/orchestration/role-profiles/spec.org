@@ -1,0 +1,140 @@
+#+TITLE: Spec Delta — orchestration/role-profiles
+
+* Purpose
+
+本能力定义 ~torcho~ 派发角色配置、技能解析、运行环境与角色说明注入、模板首条消息衔接、内置 ~pi~ 适配以及终端标签与挂载契约。
+
+* ADDED Requirements
+
+** Requirement: Role profiles resolve from two levels once at admission
+派发准入阶段 SHALL 解析工作角色的两级角色配置：用户级位于 ~$XDG_CONFIG_HOME/torcho/roles/<角色词>.md~，未设置 ~XDG_CONFIG_HOME~ 时回落 ~$HOME/.config/torcho/roles/<角色词>.md~；项目级位于 ~<checkout>/.torcho/roles/<角色词>.md~，存在时覆盖用户级同名文件。两级均缺失时 SHALL 使用内置缺省映射，不加载技能与角色说明并继续派发。文件存在但 frontmatter 格式非法时 SHALL 在准入阶段以类型化错误 fail-closed 拒绝派发。解析结果 SHALL 在准入时固化，运行期间不回读。
+
+*** Scenario: Project profile overrides user profile
+- *WHEN* 同一个工作角色在用户级与项目级都存在配置文件
+- *THEN* 派发使用项目级文件的角色正文、权限与技能清单，用户级同名文件被覆盖
+
+*** Scenario: Missing profiles use the builtin default
+- *WHEN* 用户级与项目级角色配置文件都不存在
+- *THEN* 派发按内置映射成功继续，不加载技能与角色说明，~TORCHO_ROLE_FILE~ 为空字符串
+
+*** Scenario: Invalid frontmatter refuses before admission
+- *WHEN* 角色配置文件缺少 frontmatter 或 frontmatter 行无法解析
+- *THEN* 派发在准入阶段以类型化错误拒绝，未创建运行、工作区、终端或租约
+
+*** Scenario: Parsed profile is not reread during the run
+- *WHEN* 运行启动后角色配置文件被修改或删除
+- *THEN* 该运行继续使用准入时固化的角色正文、权限与技能清单
+
+** Requirement: Role profile frontmatter validates permission ceiling and skills
+角色配置文件的 frontmatter SHALL 识别 ~permission~ 与 ~skills~ 键并忽略未知键。~permission~ SHALL 取四级权限档位之一，且不得高于该工作角色的缺省封顶；审阅类三角色 ~reviewer~、~explorer~ 与 ~researcher~ 的封顶为 ~reviewer~，其他角色以其缺省映射档位为封顶。越过封顶、非法档位、非法技能名、含路径穿越段或控制字符的技能条目 SHALL 在准入边界 fail-closed 拒绝派发并返回类型化错误。
+
+*** Scenario: Lower permission is accepted
+- *WHEN* ~architect~ 的角色配置把 ~permission~ 设为 ~reviewer~
+- *THEN* 派发接受该配置，运行权限档位为 ~reviewer~ 且工作角色为 ~architect~
+
+*** Scenario: Raising a role above its ceiling is refused
+- *WHEN* ~reviewer~ 的角色配置把 ~permission~ 设为 ~worker~ 或 ~planner~、~coordinator~
+- *THEN* 派发以类型化错误拒绝并命名该角色封顶，未创建运行
+
+*** Scenario: Invalid skill entry or path traversal is refused
+- *WHEN* ~skills~ 条目包含斜杠的裸技能名、~..~ 路径穿越段、NUL 或控制字符
+- *THEN* 派发以类型化错误拒绝并命名违规条目，未创建运行
+
+*** Scenario: Unknown frontmatter key is ignored
+- *WHEN* 角色配置包含未识别的 frontmatter 键
+- *THEN* 该键被忽略，派发按已识别键继续
+
+** Requirement: Declared skills resolve deterministically and fail closed
+声明技能 SHALL 支持裸技能名与显式路径。裸技能名 SHALL 按项目 ~.agents/skills/<name>~、项目 ~.pi/skills/<name>~、用户 ~$HOME/.pi/agent/skills/<name>~、用户 ~$HOME/.agents/skills/<name>~ 的固定顺序解析，目标须为含 ~SKILL.md~ 的目录；显式路径 SHALL 为绝对路径或相对项目检出根路径，目标须为含 ~SKILL.md~ 的目录或名为 ~SKILL.md~ 的文件。符号链接按现有分发布局解析。任一技能找不到有效 ~SKILL.md~ 时 SHALL 在准入阶段 fail-closed 拒绝派发并命名技能条目。解析根取自受控目录与环境变量，隔离测试无需 mock。
+
+*** Scenario: Bare skill name follows the fixed search order
+- *WHEN* 同一裸技能名同时存在于多个搜索根
+- *THEN* 解析选用固定顺序中位置最靠前的目录
+
+*** Scenario: Explicit skill path is accepted
+- *WHEN* ~skills~ 声明一个存在的绝对路径或相对项目检出根路径，目标为目录且含 ~SKILL.md~ 或文件名为 ~SKILL.md~
+- *THEN* 该路径进入解析后的技能清单与 ~pi~ 适配参数
+
+*** Scenario: Missing skill or SKILL.md refuses at admission
+- *WHEN* 声明的裸技能名在所有搜索根中缺失，或目标目录缺少 ~SKILL.md~
+- *THEN* 派发以类型化错误 fail-closed 拒绝并命名技能条目，未创建运行与终端
+
+*** Scenario: Isolated tests verify resolution without mocks
+- *WHEN* 集成测试设置独立的 ~HOME~、~XDG_CONFIG_HOME~ 与 scratch 检出根并在其中放置技能目录
+- *THEN* 真实核心按受控目录解析技能，测试不替换文件系统实现
+
+** Requirement: Run environment and role description file stay outside the git worktree
+派发运行终端 SHALL 始终注入 ~TORCHO_ROLE~、~TORCHO_PERM~、~TORCHO_TITLE~、~TORCHO_RUN_ID~、~TORCHO_SKILLS~ 与 ~TORCHO_ROLE_FILE~；无技能时 ~TORCHO_SKILLS~ 为空字符串，无角色说明文件时 ~TORCHO_ROLE_FILE~ 为空字符串。存在角色说明时 SHALL 在启动前原子写入 ~<state>/orchestration/roles/<run_id>.md~，目录权限仅当前用户可进入，文件权限仅当前用户可读写，内容包含角色身份、权限、任务标题、技能清单与角色正文。该路径 SHALL 位于 git 工作树之外；启动失败时清理，运行存续期间留存，~run.close~ 时删除。
+
+*** Scenario: Environment variables are always present with explicit empty values
+- *WHEN* 一个没有角色配置文件且没有技能的运行启动
+- *THEN* 运行终端环境中 ~TORCHO_ROLE~、~TORCHO_PERM~、~TORCHO_TITLE~、~TORCHO_RUN_ID~ 为非空值，~TORCHO_SKILLS~ 与 ~TORCHO_ROLE_FILE~ 为存在且为空字符串
+
+*** Scenario: Role description file path and mode
+- *WHEN* 一个带角色配置的运行在终端启动前完成准备
+- *THEN* ~<state>/orchestration/roles/<run_id>.md~ 存在且仅当前用户可读写，父目录仅当前用户可进入，文件内容包含角色正文与声明的技能清单
+
+*** Scenario: Role file does not pollute git status
+- *WHEN* 角色说明文件写入后在工作区执行 ~git status --short~
+- *THEN* 输出不含该角色说明文件，工作树保持干净
+
+*** Scenario: Role file cleanup follows run lifecycle
+- *WHEN* 终端启动失败或运行记录到达 ~run.close~
+- *THEN* 启动失败时角色说明文件立即删除，运行停放、接手与结算期间文件留存，~run.close~ 后文件删除
+
+** Requirement: Template first message inserts role body between template body and task
+程序首 token 命中现有 Herdr 模板时，首条消息 SHALL 按模板正文、角色正文、任务文本的顺序拼接，各部分以空行分隔；角色正文缺失时 SHALL 保持模板正文与任务文本的既有拼接。程序不命中模板时，核心 SHALL 不向终端追加任何额外输入，角色说明仅经环境变量与 ~TORCHO_ROLE_FILE~ 传递。
+
+*** Scenario: Template first message ordering
+- *WHEN* 派发程序首 token 命中模板且角色配置带正文
+- *THEN* 代理就绪后收到的首条消息依次包含模板正文、角色正文与任务文本
+
+*** Scenario: Non-template program receives no extra input
+- *WHEN* 派发程序不命中任何模板
+- *THEN* 核心在启动后不向该终端追加输入，角色说明仍通过环境变量与角色说明文件提供
+
+** Requirement: Built-in pi adapter injects skills and role instructions without clobbering user flags
+核心 SHALL 将代理适配隔离为独立子模块，首批只登记 ~pi~ 适配。目标程序为 ~pi~ 裸名或绝对路径末段 basename 为 ~pi~ 时，适配器 SHALL 在模板 ~command~ 展开后识别目标，并将自动参数插在 ~--~ 分隔符与位置参数之前：为解析后的每个技能注入 ~--skill <path>~，角色说明文件存在时注入 ~--append-system-prompt <path>~。用户已传入 ~--no-skills~ 或 ~-ns~ 时 SHALL 跳过全部自动 ~--skill~ 注入，用户已传入相同 ~--skill~ 路径时 SHALL 去重。未知或未适配代理 SHALL 跳过第二层并保留第一层注入，不报错。
+
+*** Scenario: Pi direct argv receives skill and system prompt flags
+- *WHEN* 派发程序为 ~pi~ 裸名或绝对路径且角色配置声明技能与角色说明
+- *THEN* 启动参数包含每个 ~--skill <path>~ 与 ~--append-system-prompt <路径>~，插入位置在 ~--~ 分隔符与位置参数之前
+
+*** Scenario: Pi template command is adapted after expansion
+- *WHEN* 派发程序首 token 命中模板且模板 ~command~ 的第一个命令词是 ~pi~ 或其绝对路径
+- *THEN* 适配器在模板 ~command~ 展开后向命令词之后插入自动参数，模板正文与角色正文仍按首条消息顺序发送
+
+*** Scenario: Explicit no-skills skips automatic skill flags
+- *WHEN* 用户 argv 已包含 ~--no-skills~ 或 ~-ns~
+- *THEN* 适配器不注入任何自动 ~--skill~ 参数，保留系统提示注入与第一层注入
+
+*** Scenario: Duplicate skill path is deduplicated
+- *WHEN* 用户 argv 已经包含与解析技能相同的 ~--skill <path>~
+- *THEN* 同一路径只出现一次，其余声明技能仍按序注入
+
+*** Scenario: Unknown agent skips the second layer
+- *WHEN* 派发程序为 ~codex~、~agy~ 或任意外部命令
+- *THEN* 启动参数不被适配器改写，第一层环境变量与角色说明文件注入保持生效且派发不报错
+
+** Requirement: Terminal labels, names, and parent inheritance use the torcho contract
+派发终端 SHALL 写入四个标签：~torcho.role=<工作角色词>~、~torcho.perm=<权限档位>~、~torcho.title=<标题>~、~torcho.run=<run_id>~，不写入旧键 ~orch.role~ 与裸键 ~run~。~torcho.title~ 取叶子任务标题，缺失时回退叶子 id，清理换行与控制字符并按字符安全截断至 80 字符以内。终端名 SHALL 为 ~<工作角色词>-<short>~，~short~ 取 run id 前 12 位。派发入口 SHALL 不提供显式父终端参数，父终端仅经 ~$HC_TERMINAL_ID~ 自动继承；监督手册 SHALL 声明默认使用主核心 ~default~ 会话并禁止旁路 ~HC_SESSION~，侧边栏不新增孤儿分组。
+
+*** Scenario: Labels are written and old keys are absent
+- *WHEN* 运行终端启动后被读取标签
+- *THEN* 终端携带 ~torcho.role~、~torcho.perm~、~torcho.title~、~torcho.run~，不含 ~orch.role~ 与裸键 ~run~
+
+*** Scenario: Title cleans control characters and truncates safely
+- *WHEN* 叶子任务标题包含换行、控制字符或超过 80 个字符
+- *THEN* ~torcho.title~ 清除换行与控制字符并按字符边界截断到 80 字符以内；标题缺失时使用叶子 id
+
+*** Scenario: Terminal name carries work role and short id
+- *WHEN* 一个工作角色为 ~executor~ 的运行启动
+- *THEN* 终端名为 ~executor-<short>~，其中 ~short~ 为 run id 前 12 位
+
+*** Scenario: Parent terminal is inherited without an explicit flag
+- *WHEN* 协调者在终端环境中携带 ~$HC_TERMINAL_ID~ 执行派发
+- *THEN* 运行终端的 ~parent~ 指向该调用方终端，~torcho delegate~ 与 ~run.delegate~ 参数中不存在 ~--parent~ 字段
+
+*** Scenario: Session boundary is documented
+- *WHEN* 代理阅读监督手册的会话边界章节
+- *THEN* 手册声明日常编排使用主核心 ~default~ 会话，并禁止另起旁路 ~HC_SESSION~，侧边栏无孤儿分组

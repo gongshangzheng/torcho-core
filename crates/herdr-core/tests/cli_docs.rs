@@ -3,15 +3,17 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
 
+#[path = "common/binary.rs"]
+mod binary;
+
 type Reference = BTreeMap<String, String>;
 
 fn read_help(words: &[&str]) -> String {
-    let output = Command::new(env!("CARGO_BIN_EXE_herdr-core"))
-        .args(words)
-        .env("NO_COLOR", "1")
-        .env("COLUMNS", "100")
-        .output()
-        .unwrap();
+    let mut command = Command::new(binary::test_bin());
+    if cfg!(target_os = "macos") {
+        command.current_dir("/var/tmp");
+    }
+    let output = command.args(words).env("NO_COLOR", "1").env("COLUMNS", "100").output().unwrap();
     assert!(output.status.success(), "help {words:?}: {}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8(output.stdout)
         .unwrap()
@@ -69,12 +71,11 @@ fn render(reference: &Reference) -> String {
 }
 
 fn read_torcho_help(words: &[&str]) -> String {
-    let output = Command::new(env!("CARGO_BIN_EXE_torcho"))
-        .args(words)
-        .env("NO_COLOR", "1")
-        .env("COLUMNS", "100")
-        .output()
-        .unwrap();
+    let mut command = Command::new(binary::torcho_test_bin());
+    if cfg!(target_os = "macos") {
+        command.current_dir("/var/tmp");
+    }
+    let output = command.args(words).env("NO_COLOR", "1").env("COLUMNS", "100").output().unwrap();
     assert!(output.status.success(), "torcho help {words:?}: {}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8(output.stdout).unwrap().replace("\r\n", "\n")
 }
@@ -309,6 +310,9 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "torcho skill install --global",
         "torcho skill check --json",
         "torcho delegate <checkout> <change> <leaf_id> --accept 'cargo test' -- sh -c 'agent'",
+        "torcho delegate /repo --direct --task-id check-readme --title 'Check README' --files README.md --resource worktree/docs --accept 'test -f README.md' -- sh -c 'agent'",
+        "torcho delegate /repo --direct --task-id check-tree --whole-repo -- true",
+        "torcho delegate <checkout> <change> <leaf_id> --role architect -- pi",
         "HC_SESSION=scratch torcho ls",
     ] {
         assert!(check_torcho_span(good, &reference).is_ok(), "{good}");
@@ -319,6 +323,8 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "torcho skill install --bad",
         "torcho ls --oops",
         "torcho lease acquire",
+        "torcho delegate /repo --direct --task-id check-readme --bogus",
+        "torcho delegate <checkout> <change> <leaf_id> --parent t1 -- pi",
     ] {
         assert!(check_torcho_span(bad, &reference).is_err(), "{bad}");
     }

@@ -4,61 +4,28 @@ mod common;
 
 use common::*;
 use serde_json::{Value, json};
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixListener;
 
 #[test]
-fn an_up_to_date_binary_restarts_only_an_older_running_core() {
+fn network_update_refuses_without_making_any_request() {
     let mut s = Session::new();
-    let version = env!("CARGO_PKG_VERSION");
-    std::fs::create_dir_all(s.root.join("core")).unwrap();
-    std::fs::write(
-        s.root.join("core/latest.json"),
-        json!({"version": version, "generation": herdr_core::api::GENERATION, "targets": {}}).to_string(),
-    )
-    .unwrap();
-    s.env.push(("HERDR_RELEASES_URL".into(), format!("file://{}", s.root.display())));
-    let args = ["update", "--version", version];
-    assert_eq!(s.json(&args)["updated"], false);
-    assert!(!s.connect_ok(), "checking an absent core must not start one");
-    std::fs::create_dir_all(s.socket().parent().unwrap()).unwrap();
-    for (running, latest) in
-        [(version, false), ("999.0.0", false), ("unknown", false), ("0.0.0", false), ("0.0.0", true)]
-    {
-        let listener = UnixListener::bind(s.socket()).unwrap();
-        let socket = s.socket();
-        let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            stream.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            let mut line = String::new();
-            reader.read_line(&mut line).unwrap();
-            let req: Value = serde_json::from_str(&line).unwrap();
-            assert_eq!(req["method"], "server.status");
-            writeln!(stream, "{}", json!({"id": 1, "result": {"version": running}})).unwrap();
-            line.clear();
-            reader.read_line(&mut line).unwrap();
-            if running == "0.0.0" {
-                let req: Value = serde_json::from_str(&line).unwrap();
-                assert_eq!(req["method"], "server.restart");
-                writeln!(stream, "{}", json!({"id": 1, "result": {}})).unwrap();
-            } else {
-                assert!(line.is_empty(), "must leave {running} running");
-            }
-            drop(listener);
-            std::fs::remove_file(socket).unwrap();
-        });
-        let out = s.json(if latest { &["update"] } else { &args });
-        server.join().unwrap();
-        assert_eq!(out["updated"], false);
-        if running == "0.0.0" {
-            assert_eq!(out["restarted"], true);
-            assert_eq!(s.json(&["server", "status"])["version"], version);
-            s.json(&["server", "stop"]);
-        } else {
-            assert_ne!(out["restarted"], true);
-        }
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    s.env.push(("TORCHO_RELEASES_URL".into(), format!("http://127.0.0.1:{port}")));
+    for args in [
+        &["update"][..],
+        &["update", "--version", "9.9.9"][..],
+        &["update", "--force"][..],
+        &["update", "--version", "9.9.9", "--force"][..],
+    ] {
+        let (_, e) = s.err(&[&["--json"], args].concat());
+        assert_eq!(e["error"]["kind"], "unavailable", "{e}");
+        let hint = e["error"]["hint"].as_str().unwrap();
+        assert!(hint.contains("install.sh"), "hint names the GitHub install script: {hint}");
+        assert!(hint.contains("scripts/install-local.sh"), "hint names the source install script: {hint}");
     }
+    listener.set_nonblocking(true).unwrap();
+    assert!(listener.accept().is_err(), "network update must not connect to the release server");
+    assert!(!s.connect_ok(), "the refusal must not start a core");
 }
 
 #[test]
@@ -71,12 +38,12 @@ fn an_install_in_a_read_only_folder_explains_how_to_update_it() {
     let dir = s.root.join("bin");
     std::fs::create_dir(&dir).unwrap();
     s.bin = dir.join("herdr-core");
-    std::fs::copy(BIN, &s.bin).unwrap();
+    std::fs::copy(test_bin(), &s.bin).unwrap();
     s.env.push(("PATH".into(), format!("{}:/usr/bin:/bin", dir.display())));
     s.json(&["server", "start"]);
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
     let status = s.cmd().args(["server", "status"]).output().unwrap();
-    let update = s.cmd().args(["update", "--from", BIN]).output().unwrap();
+    let update = s.cmd().args(["update", "--from"]).arg(test_bin()).output().unwrap();
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
     let status: Value = serde_json::from_slice(&status.stdout).unwrap();
     assert_eq!(status["installed_by"], "system package manager");
@@ -93,7 +60,7 @@ fn update_from_a_file_swaps_hc_and_keeps_everything_running() {
     s.env.push(("HC_SESSION_VALUE".into(), "original".into()));
     let dir = s.root.join("bin");
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::copy(BIN, dir.join("herdr-core")).unwrap();
+    std::fs::copy(test_bin(), dir.join("herdr-core")).unwrap();
     std::os::unix::fs::symlink("herdr-core", dir.join("hc")).unwrap();
     s.env.push(("PATH".into(), format!("{}:/usr/bin:/bin", dir.display())));
     s.bin = dir.join("hc"); // run as `hc`, the way people do
@@ -106,7 +73,8 @@ fn update_from_a_file_swaps_hc_and_keeps_everything_running() {
         .env("NO_COLOR", "1")
         .env("HC_SESSION_VALUE", "updater")
         .env("HC_UPDATER_ONLY", "leaked")
-        .args(["update", "--from", BIN])
+        .args(["update", "--from"])
+        .arg(test_bin())
         .output()
         .unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -170,7 +138,7 @@ fn running_the_new_binary_with_from_itself_updates_installed_hc_or_refuses() {
 
     let staged = s.root.join("new/herdr-core");
     std::fs::create_dir_all(staged.parent().unwrap()).unwrap();
-    std::fs::copy(BIN, &staged).unwrap();
+    std::fs::copy(test_bin(), &staged).unwrap();
     s.bin = staged.clone();
 
     // Case 1: no running core and no real hc in $HOME/.local/bin -> refuses (never overwrites --from or unrelated hc).
@@ -184,7 +152,7 @@ fn running_the_new_binary_with_from_itself_updates_installed_hc_or_refuses() {
     // and deleting --from afterward does not break spawning new terminals.
     let custom = s.root.join("custom/herdr-core");
     std::fs::create_dir_all(custom.parent().unwrap()).unwrap();
-    std::fs::copy(BIN, &custom).unwrap();
+    std::fs::copy(test_bin(), &custom).unwrap();
     s.bin = custom.clone();
     s.json(&["server", "start"]);
     let pid_before = s.json(&["server", "status"])["pid"].clone();
@@ -207,8 +175,8 @@ fn running_the_new_binary_with_from_itself_updates_installed_hc_or_refuses() {
 
     // Case 3: core stopped, real hc exists in $HOME/.local/bin -> updates that binary and starts core from it.
     let installed = installed_dir.join("herdr-core");
-    std::fs::copy(BIN, &installed).unwrap();
-    std::fs::copy(BIN, &staged).unwrap();
+    std::fs::copy(test_bin(), &installed).unwrap();
+    std::fs::copy(test_bin(), &staged).unwrap();
     s.bin = staged.clone();
     let updated = s.json(&["update", "--from", staged.to_str().unwrap(), "--force"]);
     assert_eq!(updated["path"], installed.canonicalize().unwrap().display().to_string(), "{updated}");

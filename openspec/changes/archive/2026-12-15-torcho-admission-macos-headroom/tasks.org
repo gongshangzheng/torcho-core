@@ -1,0 +1,58 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+OPENSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* DONE Probe load5 fact and macOS memory-pressure available figure
+:PROPERTIES:
+:ID: b1698d7b-a24b-41f8-b56b-6a2aacbba742
+:FILES: crates/herdr-core/src/orchestration/admission/sample.rs,crates/herdr-core/src/orchestration/admission/tests.rs,crates/herdr-core/src/runtime/tests_orchestration.rs
+:RESOURCES: cargo-target
+:END:
+Extend the shared ~PROBE~ text in ~sample.rs~ with a ~load5~ fact line: the Linux branch reads column 2 of ~/proc/loadavg~, the macOS branch reads the second number of one ~sysctl -n vm.loadavg~ call. Switch the macOS ~available~ figure to the ~memory_pressure -Q~ System-wide memory free percentage times ~sysctl -n hw.memsize~ divided by 100, computed in shell arithmetic, and drop the ~vm_stat~ page sum. Validate the percentage (digits, 0 to 100) and the memory total (digits, greater than zero) inside the probe; a validation failure writes a named message to standard error and exits non-zero so both the local and remote paths refuse with ~resource_sample_unavailable~. Add ~load5: f64~ to ~Sample~ and to every ~Sample~ literal (the two constructors, the stale-sample test literal, the ~tests.rs~ sample helper with an explicit ~load5~ parameter and updated call sites, and the sample closure in ~runtime/tests_orchestration.rs~). Teach ~parse~ the ~load5~ arm: a present malformed or non-finite load value fails the probe, an absent ~load5~ line falls back to ~load1~, and unknown keys stay ignored for older daemons. Add the three load band-limit constants beside the existing memory constants.
+** Acceptance Criteria
+Every touched Rust file measures strictly below 48,000 bytes by ~wc -c~; ~cargo test --locked -p herdr-core --lib admission::sample::tests~ passes mock-free, covering the four-fact parse, the missing-load5 fallback to load1, malformed and non-finite load5 refusal, and the real this-host probe on macOS and Linux; ~cargo fmt --all -- --check~ exits 0, and the existing admission suites still pass with ~load5~ set equal to ~load1~ in the shared helper.
+** Evidence
+*** [PASS] 2026-12-15T06:49:48.490Z Leaf 1 verified: four-fact probe, macOS memory_pressure figure, load5 fallback
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 4a9655941cd9320303665c442cfaa708e1b614b3be2533430fa09ba022e59f0d
+:RECORDED_AT: 2026-12-15T06:49:48.490Z
+:END:
+Implemented the shared PROBE load5 fact on Linux (/proc/loadavg column 2) and macOS (sysctl vm.loadavg field 2), switched macOS available bytes to memory_pressure free percentage times hw.memsize divided by 100 with shell validation (percentage digits 0-100, total digits greater than zero, named stderr and non-zero exit on failure), added Sample.load5 with parser fallback to load1 and finite-load rejection, and updated every Sample literal. Verification: cargo test --locked -p herdr-core --lib admission::sample::tests passed 7 tests (log /Volumes/LEGION_PSSD/tmp/item64-leaf1-sample.log); cargo test --locked -p herdr-core --lib admission passed 27 tests (log /Volumes/LEGION_PSSD/tmp/item64-leaf1-admission.log); cargo fmt --all -- --check exited 0. Touched Rust files are below 48000 bytes at final measurement (sample.rs 17383, tests.rs 20680, runtime/tests_orchestration.rs 24385). No mocks were used; the this-host test runs the real local probe.
+* DONE Apply effective-load bands in capacity and plan
+:PROPERTIES:
+:ID: 36dc0065-81d2-43a0-85fc-66917e12e051
+:DEPENDS_ON: b1698d7b-a24b-41f8-b56b-6a2aacbba742
+:FILES: crates/herdr-core/src/orchestration/admission/mod.rs,crates/herdr-core/src/orchestration/admission/tests.rs
+:RESOURCES: cargo-target
+:END:
+Rewrite ~capacity~ in ~mod.rs~ around the effective per-CPU load ~(load1 + load5) / 2.0 / cpus~: below 1.0 the memory window stands, from 1.0 to below 1.75 the window is the memory window halved rounding up, from 1.75 to below 2.5 the window is the smaller of the memory window and 1, and at 2.5 and above the window is 0 with ~load_limited~ true. Remove ~LOAD_PER_CPU_MAX~ and its re-export. Keep the ~Capacity~ output shape unchanged and keep ~SAFETY_FLOOR_BYTES~ at 2 GiB and ~WORKER_RESERVE_BYTES~ at 1 GiB. Update the ~plan~ zero-window detail for the load-limited branch to name the effective load ceiling while retaining the word ceiling, so ~delegate_call~ in ~tests/common/orchestration.rs~ retries unchanged. Replace ~load_stops_growth~ with a band table pinning every boundary from both sides against memory windows of 0, 1, 2, and 6, and add plan cases for the ceiling detail at the top band and the ~window_full~ hold inside a derated band; the memory-window and reservation assertions keep their values.
+** Acceptance Criteria
+Every touched Rust file measures strictly below 48,000 bytes by ~wc -c~; ~cargo test --locked -p herdr-core --lib admission::tests~ passes, including the four-band table at the 1.0, 1.75, and 2.5 boundaries and the plan-level ceiling and window_full cases; ~cargo test --locked -p herdr-core --lib admission~ passes as a whole; ~cargo fmt --all -- --check~ and ~cargo clippy --locked --all-targets -- -D warnings~ exit 0 with no ~TORCHO_*~ environment variable added.
+** Evidence
+*** [PASS] 2026-12-15T06:50:08.957Z Leaf 2 verified: four effective-load bands in capacity and plan
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: f8b1989653130c3124a38f0e2d2fc11406e2bc8d83a00f9f5d9017666d8b77dc
+:RECORDED_AT: 2026-12-15T06:50:08.957Z
+:END:
+Rewrote capacity around effective per-CPU load (load1 + load5) / 2.0 / cpus: below 1.0 full memory window, 1.0 to below 1.75 halved rounding up, 1.75 to below 2.5 at most one slot, at or above 2.5 zero with load_limited true. Removed LOAD_PER_CPU_MAX and its re-export; added LOAD_PER_CPU_HALF, LOAD_PER_CPU_SINGLE and LOAD_PER_CPU_CEILING constants in sample.rs beside the unchanged 2 GiB floor and 1 GiB reserve. Updated the plan load-limited detail to the effective-load ceiling wording retaining the word ceiling. Replaced load_stops_growth with a band table over boundaries 1.0, 1.75 and 2.5 against memory windows 0, 1, 2 and 6, plus plan cases for the ceiling detail and window_full inside a derated band. Verification: cargo test --locked -p herdr-core --lib admission::tests passed 19 tests (log /Volumes/LEGION_PSSD/tmp/item64-leaf2-tests.log); cargo test --locked -p herdr-core --lib admission passed 28 tests (log /Volumes/LEGION_PSSD/tmp/item64-leaf2-admission.log); cargo fmt --all -- --check and cargo clippy --locked --all-targets -- -D warnings exited 0 (logs /Volumes/LEGION_PSSD/tmp/item64-leaf2-fmt.log and /Volumes/LEGION_PSSD/tmp/item64-leaf2-clippy.log). No TORCHO_ environment variable was added. Touched Rust files are below 48000 bytes (mod.rs 20675, tests.rs 20680, sample.rs 17383).
+* DONE Document the bands in the supervision manual and prove the integration suites
+:PROPERTIES:
+:ID: 2c14449e-2376-47ae-a677-776c50babd08
+:DEPENDS_ON: 36dc0065-81d2-43a0-85fc-66917e12e051
+:FILES: crates/herdr-core/src/skill/supervision.md
+:RESOURCES: cargo-target
+:END:
+Add a short paragraph to the admission section of ~crates/herdr-core/src/skill/supervision.md~ stating the effective-load bands, the macOS memory-pressure available figure, and the ceiling wording at the top band, matching the implemented behaviour. Then run the delegation integration suites against a live isolated daemon on this host so the real probe, the ceiling retry in ~delegate_call~, and the derated-window path are proven end to end; ~tests/common/orchestration.rs~ and the ~leaf_held~ assertions in ~orchestration_handover~ and ~orchestration_readiness~ stay unchanged unless a suite failure names a concrete mismatch, in which case the fix lands in the file the failure names and this leaf records it.
+** Acceptance Criteria
+~cargo test --locked -p herdr-core --test orchestration_readiness --test orchestration_delegate --test orchestration_verify --test orchestration_handover~ passes on this host with the real local probe; ~cargo test --locked -p herdr-core --lib admission~ passes; ~cargo fmt --all -- --check~ and ~cargo clippy --locked --all-targets -- -D warnings~ exit 0; every Rust file touched by the change measures strictly below 48,000 bytes by ~wc -c~; the manual paragraph matches the band thresholds in ~sample.rs~.
+** Evidence
+*** [PASS] 2026-12-15T06:50:15.761Z Leaf 3 verified: supervision manual paragraph and four integration suites pass
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: cb0d2c505ae19c30afebe2a90b28aee7b145cf4b590b8b5a2ca6b58dbed9ef41
+:RECORDED_AT: 2026-12-15T06:50:15.761Z
+:END:
+Added a short admission paragraph to crates/herdr-core/src/skill/supervision.md stating the macOS memory_pressure available figure with the unchanged 2 GiB floor and 1 GiB reserve, the four effective-load bands at 1.0, 1.75 and 2.5, the ceiling wording at the top band, and the load5 fallback to load1. No change was needed in tests/common/orchestration.rs or the leaf_held assertions. Verification on this host with the real local probe and privately copied this-worktree binaries (HC_TEST_BIN and HC_TEST_TORCHO pointed at /Volumes/LEGION_PSSD/tmp/item64-bin because other worktrees overwrite the shared target binaries): cargo test --locked -p herdr-core --test cli_docs passed 3 tests, --test skill passed 14 tests, --test orchestration_readiness passed 7 tests, --test orchestration_delegate passed 4 tests, --test orchestration_verify passed 6 tests, and --test orchestration_handover passed 3 tests (logs /Volumes/LEGION_PSSD/tmp/item64-cli_docs.log, /Volumes/LEGION_PSSD/tmp/item64-skill.log, /Volumes/LEGION_PSSD/tmp/item64-readiness.log, /Volumes/LEGION_PSSD/tmp/item64-delegate.log, /Volumes/LEGION_PSSD/tmp/item64-verify.log, /Volumes/LEGION_PSSD/tmp/item64-handover.log). An earlier readiness attempt failed on holder-start and socket-read timeouts under heavy multi-agent host load; residual test processes were cleaned after every suite and the final readiness run passed. cargo test --locked -p herdr-core --lib admission passed 28 tests; cargo fmt --all -- --check and cargo clippy --locked --all-targets -- -D warnings exited 0.

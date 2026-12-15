@@ -2,8 +2,8 @@
 # Package a built Unix binary with its redistribution notices.
 set -eu
 export COPYFILE_DISABLE=1
-if [ "$#" -ne 2 ]; then
-    echo "usage: scripts/package <herdr-core binary> <output.tar.gz>" >&2
+if [ "$#" -ne 3 ]; then
+    echo "usage: scripts/package <herdr-core binary> <torcho binary> <output.tar.gz>" >&2
     exit 2
 fi
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
@@ -17,10 +17,11 @@ if [ -d "$1/Contents/MacOS" ]; then
 else
     cp "$1" "$work/herdr-core"
 fi
+cp "$2" "$work/torcho"
 cp "$root/LICENSE" "$work/LICENSE"
 cp "$root/crates/herdr-core/THIRD-PARTY-NOTICES" "$work/THIRD-PARTY-NOTICES"
 if [ -d "$work/Herdr Core.app" ]; then
-    tar -czf "$2" -C "$work" herdr-core 'Herdr Core.app' LICENSE THIRD-PARTY-NOTICES
+    tar -czf "$3" -C "$work" herdr-core torcho 'Herdr Core.app' LICENSE THIRD-PARTY-NOTICES
 else
-    tar -czf "$2" -C "$work" herdr-core LICENSE THIRD-PARTY-NOTICES
+    tar -czf "$3" -C "$work" herdr-core torcho LICENSE THIRD-PARTY-NOTICES
 fi

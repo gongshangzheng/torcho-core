@@ -246,8 +246,8 @@ methods! { Ctx<'_>;
         "Clear the recovery barrier after inspecting the audit log; the reason is recorded.",
         errors ["role_denied", "invalid_params", "internal"];
     "run.delegate" => orchestration::run_delegate, DelegateParams => DelegateResult,
-        "Delegate one leaf: graph readiness, admission, workspace, terminal start with the lease token in its environment, lease acquisition, then Admitted to Provisioned to Executing.",
-        errors ["role_denied", "invalid_params", "unavailable", "internal"];
+        "Delegate one OpenSpec leaf or a direct task: input validation, admission, workspace, terminal start with the lease token in its environment, lease acquisition, then Admitted to Provisioned to Executing.",
+        errors ["role_denied", "invalid_params", "unavailable", "repo_not_registered", "leaf_held", "internal"];
     "run.list" => orchestration::run_list, RunListParams => RunListResult,
         "List run records, optionally filtered by state or run id.",
         errors ["invalid_params", "internal"];
@@ -354,8 +354,8 @@ async fn server_status(core: Ctx<'_>, _: Empty) -> Result<StatusResult, RpcError
         installed_by: crate::client::installed_by().map(String::from),
         keeps_running_after_logout,
         logout_linger_user,
-        orch_active_runs: Some(st.orchestration.runs.runs.values().filter(|r| !r.state.is_terminal()).count()),
-        orch_parked_runs: Some(
+        torcho_active_runs: Some(st.orchestration.runs.runs.values().filter(|r| !r.state.is_terminal()).count()),
+        torcho_parked_runs: Some(
             st.orchestration
                 .runs
                 .runs
@@ -368,7 +368,7 @@ async fn server_status(core: Ctx<'_>, _: Empty) -> Result<StatusResult, RpcError
                 })
                 .count(),
         ),
-        orch_held_leases: Some(
+        torcho_held_leases: Some(
             st.orchestration
                 .leases
                 .leases
@@ -376,10 +376,10 @@ async fn server_status(core: Ctx<'_>, _: Empty) -> Result<StatusResult, RpcError
                 .filter(|l| l.verification != crate::orchestration::types::Verification::Stale)
                 .count(),
         ),
-        orch_startup_reconciled: Some(core.startup_reconciled()),
-        orch_startup_error: st.orchestration.startup_error().map(str::to_string),
-        orch_unreadable_tables: st.orchestration.unreadable_tables(),
-        orch_pending_handover: Some(
+        torcho_startup_reconciled: Some(core.startup_reconciled()),
+        torcho_startup_error: st.orchestration.startup_error().map(str::to_string),
+        torcho_unreadable_tables: st.orchestration.unreadable_tables(),
+        torcho_pending_handover: Some(
             st.orchestration
                 .runs
                 .runs

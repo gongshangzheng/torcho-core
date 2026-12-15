@@ -1,16 +1,20 @@
 #!/bin/sh
-# Installs herdr-core (hc), or updates it:
+# Installs herdr-core (hc), torcho, and their global skill, or updates them:
 #
-#   curl -fsSL https://releases.herdr.dev/core/install.sh | sh
+#   curl -fsSL https://github.com/gongshangzheng/torcho-core/releases/latest/download/install.sh | sh
 #
-# Into ~/.local/bin/herdr-core, with `hc` beside it only if no `hc` exists
-# (some window managers ship one). An hc that is already there is swapped
-# the planned way (hc update --from): running terminals keep running. One
-# from a package manager is left to it. HC_VERSION=0.2.0 picks a version;
-# HERDR_RELEASES_URL points elsewhere (tests).
+# Into ~/.local/bin/herdr-core and ~/.local/bin/torcho, with `hc` beside it only
+# if no `hc` exists (some window managers ship one). An hc that is already
+# there is swapped the planned way (hc update --from): running terminals keep
+# running. One from a package manager is left to it. After both binaries are in
+# place the installed torcho refreshes the global skill unless HC_INSTALL_NO_SKILL=1,
+# the install is run as root, the install directory is outside HOME, or a zip or
+# remote handoff set HC_INSTALL_NO_SKILL=1. HC_VERSION=0.2.0 picks a version;
+# TORCHO_RELEASES_URL points elsewhere (tests).
 set -eu
 
-releases=${HERDR_RELEASES_URL:-https://releases.herdr.dev}
+releases=${TORCHO_RELEASES_URL:-https://github.com/gongshangzheng/torcho-core/releases}
+releases=${releases%/}
 bin=${HC_INSTALL_DIR:-$HOME/.local/bin}
 
 say() { printf '%s\n' "$*"; }
@@ -30,6 +34,7 @@ case "$(uname -m)" in
   *) fail "no build for $(uname -m)" ;;
 esac
 target="$os-$arch"
+uid=$(id -u)
 
 sha256() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
@@ -37,10 +42,10 @@ sha256() {
 }
 
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp" "$bin/herdr-core.staged"' EXIT
+trap 'rm -rf "$tmp" "$bin/herdr-core.staged" "$bin/torcho.new"' EXIT
 
-manifest="$releases/core/latest.json"
-[ -n "${HC_VERSION:-}" ] && manifest="$releases/core/$HC_VERSION/manifest.json"
+manifest="$releases/latest/download/latest.json"
+[ -n "${HC_VERSION:-}" ] && manifest="$releases/download/v$HC_VERSION/manifest.json"
 curl -fsSL "$manifest" -o "$tmp/manifest.json" || fail "cannot reach $manifest"
 # Read without jq: the manifest is flat enough for sed once spaces are gone.
 flat=$(tr -d '\n ' < "$tmp/manifest.json")
@@ -65,6 +70,7 @@ curl -fsSL "$download" -o "$tmp/hc.tar.gz" || fail "download failed: $url"
 [ "$(sha256 "$tmp/hc.tar.gz")" = "$want" ] || fail "the download is damaged (checksum mismatch); try again"
 tar -xzf "$tmp/hc.tar.gz" -C "$tmp"
 core=$tmp/herdr-core
+[ -f "$tmp/torcho" ] || fail "the download holds no torcho"
 if ! "$core" --version >/dev/null 2>&1; then
   # A noexec mount under the temp dir fails the check with EACCES, which is
   # not "cannot run here": stage on the destination filesystem and re-check.
@@ -80,7 +86,7 @@ fi
 mkdir -p "$bin"
 
 bundle=0
-if [ "$os" = macos ] && [ "$(id -u)" != 0 ]; then
+if [ "$os" = macos ] && [ "$uid" != 0 ]; then
   case "$bin" in "$HOME"/*) bundle=1 ;; esac
 fi
 if [ "$bundle" = 1 ] && [ -x "$tmp/Herdr Core.app/Contents/MacOS/herdr-core" ]; then
@@ -94,12 +100,9 @@ if [ "$bundle" = 1 ] && [ -x "$tmp/Herdr Core.app/Contents/MacOS/herdr-core" ]; 
       sub(/^hc /, "", old); sub(/^hc /, "", new)
       split(old, a, /[.-]/); split(new, b, /[.-]/)
       for (i=1; i<=3; i++) { if (a[i]+0 > b[i]+0) exit 1; if (a[i]+0 < b[i]+0) exit 0 }
-    }' || fail "$candidate is older than $installed; use hc update --from with --force to downgrade"
+    }' || fail "$candidate is older than $installed; update with the install script or rebuild from source to downgrade"
   fi
-  case "$releases" in
-    https://releases.herdr.dev | https://releases.herdr.dev/)
-      /usr/bin/codesign --verify --strict -R '=identifier "dev.herdr.core" and anchor apple generic and certificate leaf[subject.OU] = "2W9652Q7QR"' "$tmp/Herdr Core.app" || fail "not a signed Herdr release" ;;
-  esac
+  /usr/bin/codesign --verify --strict -R '=identifier "dev.herdr.core"' "$tmp/Herdr Core.app" || fail "not a signed Herdr Core bundle"
   "$bundled" --hc-install-bundle "$bundled" "$bin/herdr-core" || fail "installing Herdr Core.app failed"
   # A fresh install must not start a core (especially not a system/root core).
   if [ "$action" = updated ]; then
@@ -116,8 +119,34 @@ else
   mv -f "$bin/herdr-core.new" "$bin/herdr-core"
   say "hc $version installed into $bin/herdr-core."
 fi
+cp "$tmp/torcho" "$bin/torcho.new"
+chmod 755 "$bin/torcho.new"
+mv -f "$bin/torcho.new" "$bin/torcho"
+say "torcho $version installed into $bin/torcho."
 if ! command -v hc >/dev/null 2>&1 && [ ! -e "$bin/hc" ]; then
   ln -s herdr-core "$bin/hc"
+fi
+
+skill_skip=
+if [ "${HC_INSTALL_NO_SKILL:-0}" = 1 ]; then
+  skill_skip="HC_INSTALL_NO_SKILL=1"
+elif [ "$uid" = 0 ]; then
+  skill_skip="root install"
+else
+  case "$bin" in
+    "$HOME"/*) ;;
+    *) skill_skip="install directory is outside $HOME" ;;
+  esac
+fi
+if [ -n "$skill_skip" ]; then
+  say "skipping torcho skill refresh ($skill_skip)"
+else
+  if "$bin/torcho" skill install --global && "$bin/torcho" skill check --global; then
+    :
+  else
+    say "both herdr-core and torcho are installed in $bin, but the torcho global skill refresh did not complete" >&2
+    exit 1
+  fi
 fi
 
 case ":$PATH:" in

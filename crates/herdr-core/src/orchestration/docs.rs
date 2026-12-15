@@ -53,7 +53,7 @@ pub fn entry(st: &CoreState, record: &Run) -> Value {
         .as_ref()
         .and_then(|id| st.orchestration.workspaces.workspaces.get(id))
         .map(|w| w.name.clone());
-    json!({
+    let mut value = json!({
         "short": short(&record.run_id),
         "run_id": record.run_id,
         "attempt": record.attempt,
@@ -72,7 +72,12 @@ pub fn entry(st: &CoreState, record: &Run) -> Value {
             "detail": p.detail,
         })),
         "report": record.report.status,
-    })
+    });
+    if record.task.is_direct() {
+        value["source"] = json!("direct");
+        value["task_id"] = json!(record.task.leaf);
+    }
+    value
 }
 
 fn handover_entry(st: &CoreState, record: &Run) -> Value {
@@ -88,7 +93,7 @@ fn handover_entry(st: &CoreState, record: &Run) -> Value {
     let reason = record.handover.as_ref().map(|h| h.reason.as_str()).unwrap_or_else(|| {
         if matches!(record.state, State::Settled | State::Verified) { "parent_exited_unreaped" } else { "orphaned" }
     });
-    json!({
+    let mut value = json!({
         "run_id": record.run_id,
         "attempt": record.attempt,
         "state": state_name(record.state),
@@ -106,7 +111,12 @@ fn handover_entry(st: &CoreState, record: &Run) -> Value {
         "report_status": record.report.status,
         "report_location": record.report.location,
         "lease_status": lease_status,
-    })
+    });
+    if record.task.is_direct() {
+        value["source"] = json!("direct");
+        value["task_id"] = json!(record.task.leaf);
+    }
+    value
 }
 
 /// The board value: every active or parked run, sorted by run id, and the
@@ -219,6 +229,7 @@ mod tests {
     fn core_for(tag: &str) -> (std::sync::Arc<Core>, std::path::PathBuf) {
         let root = crate::test_tmp().join(format!("hc-docs-{tag}-{}", crate::platform::random_hex()));
         let paths = Paths {
+            coordinator_token_path: root.join("torcho/coordinator.token"),
             socket: root.join("run/core.sock"),
             holder_socket: root.join("run/core.holder.sock"),
             state: root.join("state"),

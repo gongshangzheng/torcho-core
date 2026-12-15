@@ -3,8 +3,8 @@
 //! writes none; the sampling it depends on lives in `sample` and is re-exported
 //! here so callers see one module.
 
-use crate::orchestration::graph::{self, Claim, Conflict, HeldBy, Leaf, Refusal, Scope};
-use crate::orchestration::run::{ParkCause, State};
+use crate::orchestration::graph::{self, Claim, Conflict, HeldBy, Refusal};
+use crate::orchestration::run::{ClaimSnapshot, ParkCause, State, TaskKey};
 use crate::rpc::RpcError;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -13,8 +13,8 @@ use std::path::PathBuf;
 
 pub mod sample;
 pub use sample::{
-    Exec, KIND_SAMPLE, LOAD_PER_CPU_MAX, PROBE, SAFETY_FLOOR_BYTES, SAMPLE_MAX_AGE_MS, SAMPLE_TIMEOUT_MS, Sample,
-    WORKER_RESERVE_BYTES, fresh, local, parse, remote,
+    Exec, KIND_SAMPLE, LOAD_PER_CPU_CEILING, LOAD_PER_CPU_HALF, LOAD_PER_CPU_SINGLE, PROBE, SAFETY_FLOOR_BYTES,
+    SAMPLE_MAX_AGE_MS, SAMPLE_TIMEOUT_MS, Sample, WORKER_RESERVE_BYTES, fresh, local, parse, remote,
 };
 
 /// Admissions one pass may make; the window still bounds the concurrent total.
@@ -39,10 +39,25 @@ pub struct RunFact {
     pub state: State,
     pub change: String,
     pub leaf: String,
+    pub key: TaskKey,
+    pub repo_id: Option<String>,
+    pub claim: Option<ClaimSnapshot>,
     pub terminal: Option<String>,
     pub machine: Option<String>,
     pub workspace: Option<String>,
     pub cause: Option<ParkCause>,
+}
+
+/// A direct task ready for admission on arrival: its frozen claim and the
+/// repository it was admitted against. No dependency or validation gate
+/// applies; the shared capacity, conflict, and cap rules do.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DirectCandidate {
+    pub repo_id: String,
+    pub task_id: String,
+    pub claim: ClaimSnapshot,
+    pub ready_since: u64,
+    pub workspace_name: String,
 }
 
 /// What a pass reads from the daemon, gathered under the state lock with no IO.
@@ -59,8 +74,8 @@ pub struct Facts {
     pub repos: BTreeMap<String, String>,
     /// Terminal address to whether its program is running.
     pub live: BTreeMap<String, bool>,
-    /// When each (change, leaf) was first seen startable, for the order.
-    pub ready_since: BTreeMap<(String, String), u64>,
+    /// When each task key was first seen startable, for the order.
+    pub ready_since: BTreeMap<TaskKey, u64>,
 }
 
 impl Facts {
@@ -68,7 +83,7 @@ impl Facts {
         st: &crate::runtime::State,
         startup_reconciled: bool,
         now_ms: u64,
-        ready_since: BTreeMap<(String, String), u64>,
+        ready_since: BTreeMap<TaskKey, u64>,
     ) -> Facts {
         let repos = st
             .orchestration
@@ -95,6 +110,9 @@ impl Facts {
                 state: run.state,
                 change: run.task.change.clone(),
                 leaf: run.task.leaf.clone(),
+                key: run.task.key(),
+                repo_id: run.repo_id.clone(),
+                claim: run.claim.clone(),
                 terminal: run.terminal.clone(),
                 machine: run.machine.clone(),
                 workspace: run.workspace_id.clone(),
@@ -128,8 +146,11 @@ impl Facts {
         self.runs.iter().filter(|run| self.terminal_live(run.terminal.as_deref())).count() as u32
     }
 
-    fn repo_of(&self, run: &RunFact) -> Option<&String> {
-        run.workspace.as_ref().and_then(|workspace| self.repos.get(workspace))
+    fn repo_of<'a>(&'a self, run: &'a RunFact) -> Option<&'a String> {
+        match &run.repo_id {
+            Some(repo_id) => Some(repo_id),
+            None => run.workspace.as_ref().and_then(|workspace| self.repos.get(workspace)),
+        }
     }
 }
 
@@ -156,16 +177,26 @@ pub struct Capacity {
 }
 
 /// `capacity` is derived, never counted twice: occupancy is the larger of the
-/// recorded slots and the sampled live terminal count, and the window is zero
-/// at the load ceiling, otherwise the memory past the floor divided by the
-/// per-worker reserve.
+/// recorded slots and the sampled live terminal count, and the window is the
+/// memory past the floor divided by the per-worker reserve, derated by the
+/// effective per-CPU load.
 pub fn capacity(sample: &Sample, recorded_slots: u32) -> Capacity {
     let cpus = sample.cpus.max(1);
-    let load_limited = sample.load1 / f64::from(cpus) >= LOAD_PER_CPU_MAX;
-    let memory = sample.available_bytes.saturating_sub(SAFETY_FLOOR_BYTES) / WORKER_RESERVE_BYTES;
+    let effective_load = (sample.load1 + sample.load5) / 2.0 / f64::from(cpus);
+    let memory_window = u32::try_from(sample.available_bytes.saturating_sub(SAFETY_FLOOR_BYTES) / WORKER_RESERVE_BYTES)
+        .unwrap_or(u32::MAX);
+    let (window, load_limited) = if effective_load >= LOAD_PER_CPU_CEILING {
+        (0, true)
+    } else if effective_load >= LOAD_PER_CPU_SINGLE {
+        (memory_window.min(1), false)
+    } else if effective_load >= LOAD_PER_CPU_HALF {
+        (memory_window / 2 + memory_window % 2, false)
+    } else {
+        (memory_window, false)
+    };
     Capacity {
         host: sample.host.clone(),
-        window: if load_limited { 0 } else { u32::try_from(memory).unwrap_or(u32::MAX) },
+        window,
         slots_in_use: recorded_slots.max(sample.live_run_terminals.unwrap_or(0)),
         load_limited,
         load1: sample.load1,
@@ -208,6 +239,7 @@ impl HeldReason {
 /// conflict that produced it when there is one.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Held {
+    pub key: TaskKey,
     pub leaf: String,
     pub position: String,
     pub reason: HeldReason,
@@ -219,6 +251,8 @@ pub struct Held {
 /// it would take. Read-only output; the pass creates no record.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Admission {
+    pub key: TaskKey,
+    pub repo_id: String,
     pub change: String,
     pub leaf: String,
     pub position: String,
@@ -227,6 +261,7 @@ pub struct Admission {
     pub driver: Option<String>,
     pub patterns: Vec<String>,
     pub resources: Vec<String>,
+    pub claim: ClaimSnapshot,
     pub slot: u32,
 }
 
@@ -237,6 +272,7 @@ pub struct LiveRun {
     pub state: State,
     pub change: String,
     pub leaf: String,
+    pub key: TaskKey,
     pub repo_id: Option<String>,
     pub terminal: Option<String>,
 }
@@ -273,6 +309,8 @@ pub struct TargetResult {
 pub struct Plan {
     pub evaluated_ms: u64,
     pub targets: Vec<TargetResult>,
+    pub direct_ready: Vec<Admission>,
+    pub direct_not_admitted: Vec<Held>,
     pub runs: Vec<LiveRun>,
     pub reclaim: Vec<Reclaim>,
     pub awaiting_a_person: Vec<Person>,
@@ -280,43 +318,59 @@ pub struct Plan {
 
 impl Plan {
     pub fn admitted(&self) -> usize {
-        self.targets.iter().map(|target| target.ready.len()).sum()
+        self.targets.iter().map(|target| target.ready.len()).sum::<usize>() + self.direct_ready.len()
     }
 
     pub fn held(&self) -> usize {
-        self.targets.iter().map(|target| target.not_admitted.len()).sum()
+        self.targets.iter().map(|target| target.not_admitted.len()).sum::<usize>() + self.direct_not_admitted.len()
+    }
+
+    pub fn admission_for(&self, key: &TaskKey) -> Option<&Admission> {
+        self.targets
+            .iter()
+            .flat_map(|target| target.ready.iter())
+            .chain(self.direct_ready.iter())
+            .find(|admission| admission.key == *key)
     }
 }
 
 /// The change graph documents of one pass, by change name.
 pub type Graphs = BTreeMap<String, Result<graph::GraphFacts, RpcError>>;
 
-fn whole(leaf: &str) -> Claim {
-    Claim {
-        leaf: leaf.to_string(),
-        position: leaf.to_string(),
-        scope: Scope::WholeRepository,
-        patterns: Vec::new(),
-        resources: Vec::new(),
-    }
-}
-
-fn claim_of(graphs: &Graphs, change: &str, leaf: &str) -> Claim {
-    let Some(Ok(source)) = graphs.get(change) else { return whole(leaf) };
-    source.leaves.iter().find(|candidate| candidate.id == leaf).map_or_else(|| whole(leaf), Claim::of)
-}
-
-struct Candidate<'a> {
-    target: usize,
-    change: &'a str,
-    leaf: &'a Leaf,
+#[derive(Clone)]
+struct Candidate {
+    key: TaskKey,
+    repo_id: String,
+    change: String,
+    leaf: String,
     claim: Claim,
+    snapshot: ClaimSnapshot,
     since: u64,
+    target: Option<usize>,
+    position: String,
+    workspace_name: String,
+    role: String,
+    driver: Option<String>,
+}
+
+impl Candidate {
+    fn sort_key(&self) -> (u64, u8, String, String) {
+        match &self.key {
+            TaskKey::OpenSpec(change, leaf) => (self.since, 0, change.clone(), leaf.clone()),
+            TaskKey::Direct(task_id) => (self.since, 1, String::new(), task_id.clone()),
+        }
+    }
 }
 
 /// The pass's decision. Runs under the core state lock, performs no IO, and
 /// writes nothing; the plan is its whole output.
-pub fn plan(targets: &[Target], facts: &Facts, graphs: &Graphs, sample: &Result<Sample, RpcError>) -> Plan {
+pub fn plan(
+    targets: &[Target],
+    facts: &Facts,
+    graphs: &Graphs,
+    direct: &[DirectCandidate],
+    sample: &Result<Sample, RpcError>,
+) -> Plan {
     debug_assert!(crate::runtime::holding_state_lock(), "the admission plan runs under the core state lock");
     let mut plan = Plan {
         evaluated_ms: facts.now_ms,
@@ -331,6 +385,8 @@ pub fn plan(targets: &[Target], facts: &Facts, graphs: &Graphs, sample: &Result<
                 refusal: None,
             })
             .collect(),
+        direct_ready: Vec::new(),
+        direct_not_admitted: Vec::new(),
         runs: facts
             .runs
             .iter()
@@ -340,6 +396,7 @@ pub fn plan(targets: &[Target], facts: &Facts, graphs: &Graphs, sample: &Result<
                 state: run.state,
                 change: run.change.clone(),
                 leaf: run.leaf.clone(),
+                key: run.key.clone(),
                 repo_id: facts.repo_of(run).cloned(),
                 terminal: run.terminal.clone(),
             })
@@ -401,33 +458,74 @@ pub fn plan(targets: &[Target], facts: &Facts, graphs: &Graphs, sample: &Result<
         }
     }
 
-    let mut candidates: Vec<Candidate<'_>> = Vec::new();
+    let active = |key: &TaskKey| facts.runs.iter().any(|run| run.key == *key && !run.state.is_terminal());
+    let mut candidates: Vec<Candidate> = Vec::new();
     for (index, target) in targets.iter().enumerate() {
         let Some(Ok(source)) = graphs.get(&target.change) else { continue };
-        for leaf in source.leaves.iter().filter(|leaf| {
-            graph::startable(leaf) && !facts.runs.iter().any(|run| run.change == target.change && run.leaf == leaf.id)
-        }) {
-            let since =
-                facts.ready_since.get(&(target.change.clone(), leaf.id.clone())).copied().unwrap_or(facts.now_ms);
-            candidates.push(Candidate { target: index, change: &target.change, leaf, claim: Claim::of(leaf), since });
+        for leaf in source.leaves.iter().filter(|leaf| graph::startable(leaf)) {
+            let key = TaskKey::OpenSpec(target.change.clone(), leaf.id.clone());
+            if active(&key) {
+                continue;
+            }
+            let since = facts.ready_since.get(&key).copied().unwrap_or(facts.now_ms);
+            let claim = Claim::of(leaf);
+            candidates.push(Candidate {
+                snapshot: ClaimSnapshot::from_graph(&claim),
+                workspace_name: graph::checkout(leaf).ok().flatten().unwrap_or_else(|| leaf.position.clone()),
+                role: leaf.task_role.clone().unwrap_or_else(|| "worker".to_string()),
+                driver: leaf.driver.clone(),
+                key,
+                repo_id: target.repo_id.clone(),
+                change: target.change.clone(),
+                leaf: leaf.id.clone(),
+                position: leaf.position.clone(),
+                claim,
+                since,
+                target: Some(index),
+            });
         }
     }
-    candidates.sort_by(|one, two| (one.since, one.change, &one.leaf.id).cmp(&(two.since, two.change, &two.leaf.id)));
+    for candidate in direct {
+        let key = TaskKey::Direct(candidate.task_id.clone());
+        if active(&key) {
+            continue;
+        }
+        candidates.push(Candidate {
+            position: candidate.claim.position.clone().unwrap_or_else(|| candidate.task_id.clone()),
+            claim: candidate.claim.to_graph_claim(&candidate.task_id),
+            snapshot: candidate.claim.clone(),
+            key,
+            repo_id: candidate.repo_id.clone(),
+            change: String::new(),
+            leaf: candidate.task_id.clone(),
+            since: candidate.ready_since,
+            target: None,
+            workspace_name: candidate.workspace_name.clone(),
+            role: "worker".to_string(),
+            driver: None,
+        });
+    }
+    candidates.sort_by_key(Candidate::sort_key);
 
-    let mut admitted: Vec<(&str, &str)> = Vec::new();
+    let mut admitted: Vec<Candidate> = Vec::new();
     for candidate in candidates {
-        let refusal = plan.targets[candidate.target].refusal.clone();
-        let mut hold = |reason: HeldReason, detail: String, conflict: Option<Conflict>| {
-            plan.targets[candidate.target].not_admitted.push(Held {
-                leaf: candidate.leaf.id.clone(),
-                position: candidate.leaf.position.clone(),
+        let refusal = candidate.target.and_then(|index| plan.targets[index].refusal.clone());
+        let hold = |plan: &mut Plan, reason: HeldReason, detail: String, conflict: Option<Conflict>| {
+            let held = Held {
+                key: candidate.key.clone(),
+                leaf: candidate.leaf.clone(),
+                position: candidate.position.clone(),
                 reason,
                 detail,
                 conflict,
-            });
+            };
+            match candidate.target {
+                Some(index) => plan.targets[index].not_admitted.push(held),
+                None => plan.direct_not_admitted.push(held),
+            }
         };
         if !facts.startup_reconciled {
-            hold(HeldReason::StartupReconcilePending, "the startup reconcile has not run".into(), None);
+            hold(&mut plan, HeldReason::StartupReconcilePending, "the startup reconcile has not run".into(), None);
             continue;
         }
         if let Some(refusal) = &refusal {
@@ -438,7 +536,7 @@ pub fn plan(targets: &[Target], facts: &Facts, graphs: &Graphs, sample: &Result<
             } else {
                 HeldReason::StartupReconcilePending
             };
-            hold(reason, refusal.message.clone(), None);
+            hold(&mut plan, reason, refusal.message.clone(), None);
             continue;
         }
         let Some(capacity) = capacity.clone() else {
@@ -447,24 +545,25 @@ pub fn plan(targets: &[Target], facts: &Facts, graphs: &Graphs, sample: &Result<
                 .err()
                 .map(|error| error.message.clone())
                 .unwrap_or_else(|| "the sample could not be taken".into());
-            hold(HeldReason::SampleUnavailable, detail, None);
+            hold(&mut plan, HeldReason::SampleUnavailable, detail, None);
             continue;
         };
-        if let Some(conflict) = first_conflict(&candidate, targets, facts, graphs, &admitted) {
+        if let Some(conflict) = first_conflict(&candidate, facts, &admitted) {
             let reason = match conflict.crash {
                 graph::Crash::Resource { .. } => HeldReason::ResourceConflict,
                 _ => HeldReason::WriteDomainConflict,
             };
             let detail = conflict.detail();
-            hold(reason, detail, Some(conflict));
+            hold(&mut plan, reason, detail, Some(conflict));
             continue;
         }
         let slot = capacity.slots_in_use.wrapping_add(admitted.len() as u32);
         if capacity.window == 0 {
             hold(
+                &mut plan,
                 HeldReason::ResourcePressure,
                 if capacity.load_limited {
-                    format!("load {} is at the ceiling on {} CPUs", capacity.load1, capacity.cpus)
+                    format!("the effective load is at the ceiling on {} CPUs", capacity.cpus)
                 } else {
                     format!(
                         "less than the {} MiB floor plus one {} MiB worker reserve is available",
@@ -477,75 +576,80 @@ pub fn plan(targets: &[Target], facts: &Facts, graphs: &Graphs, sample: &Result<
             continue;
         }
         if slot >= capacity.window {
-            hold(HeldReason::WindowFull, format!("the window of {} is occupied", capacity.window), None);
+            hold(&mut plan, HeldReason::WindowFull, format!("the window of {} is occupied", capacity.window), None);
             continue;
         }
         if admitted.len() >= MAX_ADMISSIONS_PER_PASS {
             hold(
+                &mut plan,
                 HeldReason::Capped,
                 format!("this pass admits at most {MAX_ADMISSIONS_PER_PASS}; the window still has room"),
                 None,
             );
             continue;
         }
-        let workspace_name =
-            graph::checkout(candidate.leaf).ok().flatten().unwrap_or_else(|| candidate.leaf.position.clone());
-        plan.targets[candidate.target].ready.push(Admission {
-            change: candidate.change.to_string(),
-            leaf: candidate.leaf.id.clone(),
-            position: candidate.leaf.position.clone(),
-            workspace_name,
-            role: candidate.leaf.task_role.clone().unwrap_or_else(|| "worker".to_string()),
-            driver: candidate.leaf.driver.clone(),
-            patterns: candidate.leaf.files.clone(),
-            resources: candidate.leaf.resources.clone(),
+        let admission = Admission {
+            key: candidate.key.clone(),
+            repo_id: candidate.repo_id.clone(),
+            change: candidate.change.clone(),
+            leaf: candidate.leaf.clone(),
+            position: candidate.position.clone(),
+            workspace_name: candidate.workspace_name.clone(),
+            role: candidate.role.clone(),
+            driver: candidate.driver.clone(),
+            patterns: candidate.snapshot.files.clone(),
+            resources: candidate.snapshot.resources.clone(),
+            claim: candidate.snapshot.clone(),
             slot,
-        });
-        admitted.push((candidate.change, candidate.leaf.id.as_str()));
+        };
+        match candidate.target {
+            Some(index) => plan.targets[index].ready.push(admission),
+            None => plan.direct_ready.push(admission),
+        }
+        admitted.push(candidate);
     }
     plan
 }
 
-fn first_conflict(
-    candidate: &Candidate<'_>,
-    targets: &[Target],
-    facts: &Facts,
-    graphs: &Graphs,
-    admitted: &[(&str, &str)],
-) -> Option<Conflict> {
-    let position_of = |change: &str, leaf: &str| {
-        graphs
-            .get(change)
-            .and_then(|source| source.as_ref().ok())
-            .and_then(|source| source.leaves.iter().find(|candidate| candidate.id == leaf))
-            .map_or_else(|| leaf.to_string(), |found| found.position.clone())
-    };
-    let repo = &targets[candidate.target].repo_id;
+fn first_conflict(candidate: &Candidate, facts: &Facts, admitted: &[Candidate]) -> Option<Conflict> {
     for run in &facts.runs {
-        let same_repo = facts.repo_of(run).is_none_or(|run_repo| run_repo == repo);
+        if run.state.is_terminal() {
+            continue;
+        }
+        let same_repo = facts.repo_of(run).is_none_or(|run_repo| run_repo == &candidate.repo_id);
         if !same_repo {
             continue;
         }
-        let holder = claim_of(graphs, &run.change, &run.leaf);
-        let position = position_of(&run.change, &run.leaf);
+        let holder = match &run.claim {
+            Some(claim) => claim.to_graph_claim(&run.leaf),
+            None => Claim {
+                leaf: run.leaf.clone(),
+                position: run.leaf.clone(),
+                scope: graph::Scope::WholeRepository,
+                patterns: Vec::new(),
+                resources: Vec::new(),
+            },
+        };
         let held = HeldBy::Run {
             run_id: run.run_id.clone(),
             attempt: run.attempt,
             state: run.state.name().to_string(),
             leaf: run.leaf.clone(),
-            position,
+            position: holder.position.clone(),
         };
         if let Some(conflict) = graph::conflict(&candidate.claim, &holder, held) {
             return Some(conflict);
         }
     }
-    for (change, leaf) in admitted {
-        if *change != candidate.change && *leaf == candidate.leaf.id {
+    for holder in admitted {
+        if holder.repo_id != candidate.repo_id {
             continue;
         }
-        let holder = claim_of(graphs, change, leaf);
-        let held = HeldBy::Leaf { leaf: (*leaf).to_string(), position: position_of(change, leaf) };
-        if let Some(conflict) = graph::conflict(&candidate.claim, &holder, held) {
+        let held = match &holder.key {
+            TaskKey::OpenSpec(_, leaf) => HeldBy::Leaf { leaf: leaf.clone(), position: holder.position.clone() },
+            TaskKey::Direct(task_id) => HeldBy::Direct { task_id: task_id.clone(), position: holder.position.clone() },
+        };
+        if let Some(conflict) = graph::conflict(&candidate.claim, &holder.claim, held) {
             return Some(conflict);
         }
     }

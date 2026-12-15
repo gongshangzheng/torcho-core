@@ -1,0 +1,463 @@
+use super::*;
+
+fn leaf(position: &str, files: &[&str], resources: &[&str]) -> Leaf {
+    Leaf {
+        id: format!("id-{position}"),
+        position: position.into(),
+        title: format!("leaf {position}"),
+        state: "TODO".into(),
+        files: files.iter().map(|f| f.to_string()).collect(),
+        resources: resources.iter().map(|r| r.to_string()).collect(),
+        entry: Entry { ready: true, blocked_by: Vec::new() },
+        ..Default::default()
+    }
+}
+
+fn claim(one: &Leaf) -> Claim {
+    Claim::of(one)
+}
+
+fn document(change: &str, nodes: &str) -> String {
+    format!(
+        r#"{{"change":"{change}","graph":{{"nodes":[{nodes}],"diagnostics":[]}},"root":{{"path":"/tmp","source":"nearest"}}}}"#
+    )
+}
+
+fn ok(stdout: &str) -> Run {
+    Run {
+        command: "openspec task graph --change c --json -C /tmp".into(),
+        status: Some(0),
+        stdout: stdout.to_string(),
+        stderr: String::new(),
+    }
+}
+
+fn validation(valid: bool, issue: &str) -> String {
+    if valid {
+        r#"{"items":[{"id":"c","type":"change","valid":true,"issues":[]}]}"#.to_string()
+    } else {
+        format!(
+            r#"{{"items":[{{"id":"c","type":"change","valid":false,"issues":[{{"level":"ERROR","message":"{issue}"}}]}}]}}"#
+        )
+    }
+}
+
+#[test]
+fn reads_the_cli_document() {
+    let nodes = r#"{"id":"p","position":"1","title":"parent","role":"parent","state":"TODO"},
+        {"id":"a","position":"1.1","title":"A","role":"leaf","state":"TODO","files":["crates/a/**"],
+         "resources":["worktree/neomacs"],"taskRole":"reviewer","driver":"cargo test",
+         "dependencies":[],"entry":{"ready":true,"blockedBy":[]},
+         "delivery":{"delivered":false,"closed":false,"cancelled":false}}"#;
+    let document = document("c", nodes);
+    let captured = std::cell::RefCell::new(Vec::new());
+    let reader: &Runner<'_> = &|checkout: &Path, args: &[&str]| {
+        captured.borrow_mut().push((checkout.display().to_string(), args.join(" ")));
+        ok(&document)
+    };
+    let leaves = read(&Target { checkout: Path::new("/tmp"), change: "c" }, reader).expect("the CLI answered");
+    assert_eq!(
+        captured.into_inner(),
+        vec![("/tmp".to_string(), "task graph --change c --json".to_string())],
+        "the seam got the graph command for the checkout"
+    );
+    assert_eq!(leaves.len(), 1, "a parent node is not a leaf");
+    let one = &leaves[0];
+    assert_eq!((one.position.as_str(), one.state.as_str()), ("1.1", "TODO"));
+    assert_eq!(one.files, vec!["crates/a/**".to_string()]);
+    assert_eq!(one.resources, vec!["worktree/neomacs".to_string()]);
+    assert_eq!(one.task_role.as_deref(), Some("reviewer"), "the leaf's own :ROLE: is taskRole");
+    assert_eq!(one.driver.as_deref(), Some("cargo test"));
+    assert!(startable(one));
+}
+
+#[test]
+fn startable_needs_todo_and_the_entry_gate() {
+    let mut one = leaf("1.1", &["a.rs"], &[]);
+    assert!(startable(&one), "a TODO leaf with an open gate is startable");
+    one.state = "DOING".into();
+    assert!(!startable(&one), "a DOING leaf holds the program that exists; entry.ready is true for it");
+    one.state = "ABORTED".into();
+    assert!(!startable(&one), "an ABORTED leaf is not startable though its own gate is open");
+    one.state = "TODO".into();
+    one.entry.ready = false;
+    assert!(!startable(&one), "a closed entry gate blocks the leaf");
+    one.entry.ready = true;
+    one.delivery.closed = true;
+    assert!(!startable(&one), "a closed leaf is not startable");
+}
+
+#[test]
+fn error_envelope_is_a_refusal() {
+    let envelope =
+        r#"{"status":[{"severity":"error","code":"task_error","message":"WAITING is only allowed on parent tasks"}]}"#;
+    let reader = |_: &Path, _: &[&str]| Run {
+        command: "openspec task graph --change c --json -C /tmp".into(),
+        status: Some(0),
+        stdout: envelope.to_string(),
+        stderr: String::new(),
+    };
+    let err =
+        read(&Target { checkout: Path::new("/tmp"), change: "c" }, &reader).expect_err("an envelope is not a graph");
+    assert_eq!(err.kind, KIND_UNREADABLE);
+    assert!(err.message.contains("task_error"), "names the code: {}", err.message);
+    assert!(err.message.contains("WAITING is only allowed"), "names the CLI's message: {}", err.message);
+    assert!(err.message.contains("openspec task graph"), "names the command: {}", err.message);
+}
+
+#[test]
+fn unparsable_document_is_a_refusal() {
+    let reader = |_: &Path, _: &[&str]| Run {
+        command: "openspec task graph --change c --json -C /tmp".into(),
+        status: Some(0),
+        stdout: "not a document".to_string(),
+        stderr: String::new(),
+    };
+    let err = read(&Target { checkout: Path::new("/tmp"), change: "c" }, &reader).expect_err("garbage is not a graph");
+    assert_eq!(err.kind, KIND_UNREADABLE);
+    assert!(err.message.contains("cannot be read"), "{}", err.message);
+}
+
+#[test]
+fn missing_binary_is_a_refusal() {
+    let reader = |_: &Path, _: &[&str]| Run {
+        command: "openspec task graph --change c --json -C /tmp".into(),
+        status: None,
+        stdout: String::new(),
+        stderr: "No such file or directory (os error 2)".to_string(),
+    };
+    let err = read(&Target { checkout: Path::new("/tmp"), change: "c" }, &reader).expect_err("no tool is no answer");
+    assert_eq!(err.kind, KIND_UNAVAILABLE);
+    assert!(err.message.contains("no exit status"), "{}", err.message);
+    assert!(err.message.contains("No such file"), "names the stderr: {}", err.message);
+}
+
+#[test]
+fn a_failing_command_reports_its_exit_status() {
+    let reader = |_: &Path, _: &[&str]| Run {
+        command: "openspec task graph --change c --json -C /tmp".into(),
+        status: Some(1),
+        stdout: String::new(),
+        stderr: "Change 'c' not found".to_string(),
+    };
+    let err = read(&Target { checkout: Path::new("/tmp"), change: "c" }, &reader).expect_err("exit 1 is a refusal");
+    assert_eq!(err.kind, KIND_UNAVAILABLE);
+    assert!(err.message.contains("exit status 1"), "{}", err.message);
+    assert!(err.message.contains("Change 'c' not found"), "{}", err.message);
+}
+
+#[test]
+fn accepted_reads_the_validation_report() {
+    let captured = std::cell::RefCell::new(Vec::new());
+    let report = validation(true, "");
+    let reader: &Runner<'_> = &|_: &Path, args: &[&str]| {
+        captured.borrow_mut().push(args.join(" "));
+        ok(&report)
+    };
+    accepted(&Target { checkout: Path::new("/tmp"), change: "c" }, reader).expect("an accepted change");
+    assert_eq!(captured.into_inner(), vec!["validate c --strict --json".to_string()]);
+
+    let reader = |_: &Path, _: &[&str]| ok(&validation(false, "Change must have at least one delta"));
+    let err = accepted(&Target { checkout: Path::new("/tmp"), change: "c" }, &reader)
+        .expect_err("an unacceptable change is refused");
+    assert_eq!(err.kind, KIND_UNACCEPTED);
+    assert!(err.message.contains("at least one delta"), "names the issue: {}", err.message);
+    assert!(err.message.contains("change c is not accepted"), "names the change: {}", err.message);
+}
+
+#[test]
+fn a_validation_that_cannot_run_is_unavailable() {
+    let reader = |_: &Path, _: &[&str]| Run {
+        command: "openspec validate c --strict --json -C /tmp".into(),
+        status: Some(1),
+        stdout: String::new(),
+        stderr: "Error: no such command".to_string(),
+    };
+    let err = accepted(&Target { checkout: Path::new("/tmp"), change: "c" }, &reader).expect_err("exit 1 refuses");
+    assert_eq!(err.kind, KIND_UNAVAILABLE);
+    assert!(err.message.contains("openspec validate c --strict --json"), "names the command: {}", err.message);
+    assert!(err.message.contains("exit status 1"), "names the status: {}", err.message);
+    assert!(err.message.contains("no such command"), "names the stderr: {}", err.message);
+}
+
+#[test]
+fn dependencies_block_as_the_cli_says() {
+    let one = Leaf {
+        id: "b".into(),
+        position: "1.2".into(),
+        state: "TODO".into(),
+        entry: Entry { ready: false, blocked_by: vec![Blocker { dependency: "a".into(), reason: "cancelled".into() }] },
+        ..Default::default()
+    };
+    assert!(!startable(&one));
+    assert_eq!(one.entry.blocked_by[0].dependency, "a");
+    assert_eq!(one.entry.blocked_by[0].reason, "cancelled");
+    let done_without_evidence = Leaf { state: "DONE".into(), delivery: Delivery::default(), ..one };
+    assert!(!startable(&done_without_evidence), "state DONE alone is not startable");
+    assert!(!delivered(&done_without_evidence), "DONE without evidence is not delivered");
+}
+
+#[test]
+fn globs_stay_disjoint() {
+    let left = claim(&leaf("1.1", &["crates/herdr-core/src/orchestration/graph.rs"], &[]));
+    let right = claim(&leaf("1.2", &["crates/herdr-core/src/orchestration/admission.rs"], &[]));
+    assert_eq!(left.scope, Scope::Proven);
+    assert!(conflict(&left, &right, HeldBy::Leaf { leaf: "x".into(), position: "1.2".into() }).is_none());
+    let rider = Claim { scope: Scope::WholeRepository, patterns: Vec::new(), ..right };
+    let err = conflict(&left, &rider, HeldBy::Leaf { leaf: "y".into(), position: "1.3".into() })
+        .expect("a whole-repository scope conflicts with a proven one");
+    assert_eq!(err.crash, Crash::WholeAgainst { pattern: "crates/herdr-core/src/orchestration/graph.rs".into() });
+}
+
+#[test]
+fn missing_scope_is_whole_repository() {
+    let empty = claim(&leaf("1.1", &[], &[]));
+    assert_eq!(empty.scope, Scope::WholeRepository);
+    let anything = claim(&leaf("1.2", &["src/lib.rs"], &[]));
+    let blocked = conflict(&anything, &empty, HeldBy::Leaf { leaf: empty.leaf.clone(), position: "1.1".into() })
+        .expect("conflicts with everything");
+    assert!(matches!(blocked.crash, Crash::WholeAgainst { .. } | Crash::WholeRepository));
+    let other = claim(&leaf("1.3", &[], &[]));
+    let both = conflict(&empty, &other, HeldBy::Leaf { leaf: other.leaf.clone(), position: "1.3".into() })
+        .expect("two whole-repository scopes conflict");
+    assert_eq!(both.crash, Crash::WholeRepository);
+}
+
+#[test]
+fn unprovable_scope_is_whole_repository() {
+    for declared in ["/etc/passwd", "../escape.rs", "a//b.rs", "C:/windows.rs", "!crates/**", "a\0b.rs"] {
+        let one = claim(&leaf("1.1", &[declared], &[]));
+        assert_eq!(one.scope, Scope::WholeRepository, "{declared} is not provable");
+    }
+}
+
+#[test]
+fn a_shared_resource_conflicts() {
+    let one = claim(&leaf("1.1", &["a.rs"], &["gpu"]));
+    let two = claim(&leaf("1.2", &["b.rs"], &["gpu"]));
+    let err = conflict(&two, &one, HeldBy::Leaf { leaf: one.leaf.clone(), position: "1.1".into() })
+        .expect("a shared token serializes");
+    assert_eq!(err.crash, Crash::Resource { token: "gpu".into() });
+    assert!(err.detail().contains("gpu"), "{}", err.detail());
+    let three = claim(&leaf("1.3", &["c.rs"], &["db"]));
+    assert!(conflict(&three, &one, HeldBy::Leaf { leaf: one.leaf.clone(), position: "1.1".into() }).is_none());
+}
+
+#[test]
+fn checkout_token_names_the_workspace() {
+    let one = leaf("1.1", &["a.rs"], &["worktree/neomacs"]);
+    assert_eq!(checkout(&one), Ok(Some("neomacs".into())));
+    let plain = leaf("1.2", &["b.rs"], &["gpu"]);
+    assert_eq!(checkout(&plain), Ok(None));
+    let shared = claim(&leaf("1.3", &["c.rs"], &["worktree/neomacs"]));
+    let first = claim(&one);
+    let err = conflict(&shared, &first, HeldBy::Leaf { leaf: first.leaf.clone(), position: "1.1".into() })
+        .expect("one checkout is one writer at a time");
+    assert_eq!(err.crash, Crash::Resource { token: "worktree/neomacs".into() });
+}
+
+#[test]
+fn an_ambiguous_checkout_token_is_reported() {
+    let two = leaf("1.1", &["a.rs"], &["worktree/one", "worktree/two"]);
+    let error = checkout(&two).expect_err("two checkouts cannot both be the workspace");
+    assert!(error.contains("2 different checkouts"), "{error}");
+    assert!(error.contains("worktree/one") && error.contains("worktree/two"), "{error}");
+    let empty = leaf("1.2", &["b.rs"], &["worktree/"]);
+    assert!(checkout(&empty).is_err(), "an empty name names no checkout");
+}
+
+#[test]
+fn a_conflict_names_the_holder_and_the_commands() {
+    let candidate = claim(&leaf("3.2", &["crates/herdr-core/src/orchestration/admission.rs"], &[]));
+    let holder = claim(&leaf("3.4", &["crates/herdr-core/src/orchestration/*.rs"], &[]));
+    let conflict = conflict(
+        &candidate,
+        &holder,
+        HeldBy::Run {
+            run_id: "0123456789abcdef01234567".into(),
+            attempt: 1,
+            state: "Executing".into(),
+            leaf: holder.leaf.clone(),
+            position: "3.4".into(),
+        },
+    )
+    .expect("a path and a glob over it intersect");
+    assert_eq!(conflict.wait.as_deref(), Some("torcho wait 0123456789abcdef01234567"));
+    assert_eq!(conflict.cancel.as_deref(), Some("torcho kill 0123456789abcdef01234567"));
+    let detail = conflict.detail();
+    assert!(detail.contains("0123456789abcdef01234567"), "{detail}");
+    assert!(detail.contains("3.2"), "{detail}");
+    assert!(detail.contains("admission.rs"), "{detail}");
+    assert!(detail.contains("orchestration/*.rs"), "{detail}");
+}
+
+fn held_plan() -> crate::orchestration::admission::TargetResult {
+    use crate::orchestration::admission::{Admission, Capacity, Held, HeldReason, TargetResult};
+    TargetResult {
+        repo_id: "repo1".into(),
+        change: "c".into(),
+        capacity: Some(Capacity { window: 2, slots_in_use: 0, ..Capacity::default() }),
+        ready: vec![Admission {
+            key: crate::orchestration::run::TaskKey::OpenSpec("c".into(), "id-1.1".into()),
+            repo_id: "repo1".into(),
+            claim: crate::orchestration::run::ClaimSnapshot {
+                scope: crate::orchestration::run::ClaimScope::Proven,
+                files: vec!["a.rs".into()],
+                resources: Vec::new(),
+                position: Some("1.1".into()),
+            },
+            change: "c".into(),
+            leaf: "id-1.1".into(),
+            position: "1.1".into(),
+            workspace_name: "1.1".into(),
+            role: "worker".into(),
+            driver: Some("cargo test".into()),
+            patterns: vec!["a.rs".into()],
+            resources: Vec::new(),
+            slot: 0,
+        }],
+        not_admitted: vec![Held {
+            key: crate::orchestration::run::TaskKey::OpenSpec("c".into(), "id-1.3".into()),
+            leaf: "id-1.3".into(),
+            position: "1.3".into(),
+            reason: HeldReason::Capped,
+            detail: "this pass admits at most 2".into(),
+            conflict: None,
+        }],
+        refusal: None,
+    }
+}
+
+#[test]
+fn report_explains_a_held_leaf() {
+    let mut one = leaf("1.1", &["a.rs"], &[]);
+    one.task_role = Some("reviewer".into());
+    one.driver = Some("cargo test".into());
+    let blocked = Leaf {
+        id: "id-1.2".into(),
+        position: "1.2".into(),
+        title: "blocked".into(),
+        state: "TODO".into(),
+        entry: Entry {
+            ready: false,
+            blocked_by: vec![Blocker { dependency: "id-1.1".into(), reason: "not_delivered".into() }],
+        },
+        ..Default::default()
+    };
+    let mut capped = leaf("1.3", &["c.rs"], &["worktree/neomacs"]);
+    capped.id = "id-1.3".into();
+    let source = Ok(GraphFacts { leaves: vec![one, blocked, capped], accepted: Ok(()) });
+    let report = report("c", "repo1", &source, &held_plan(), &[], 1_000);
+    assert_eq!(report.counts.leaves, 3);
+    assert_eq!(report.counts.admitted, 1);
+    assert_eq!(report.counts.held, 1);
+    assert_eq!(report.counts.blocked, 1);
+    assert_eq!(report.evaluated_ms, 1_000);
+    let admitted = &report.leaves[0];
+    assert_eq!((admitted.admission.as_str(), admitted.readiness.as_str()), ("admitted", "ready"));
+    assert_eq!(admitted.slot, Some(0));
+    assert_eq!(admitted.role.as_deref(), Some("reviewer"));
+    assert_eq!(admitted.driver.as_deref(), Some("cargo test"));
+    let blocked = &report.leaves[1];
+    assert_eq!((blocked.admission.as_str(), blocked.readiness.as_str()), ("not_startable", "blocked"));
+    assert_eq!(blocked.blocked_by[0].reason, "not_delivered", "the blocker names the CLI's reason");
+    assert_eq!(blocked.blocked_by[0].dependency, "id-1.1");
+    let capped = &report.leaves[2];
+    assert_eq!((capped.admission.as_str(), capped.readiness.as_str()), ("held", "ready"));
+    assert_eq!(capped.reason.as_deref(), Some("capped"));
+    assert_eq!(capped.checkout.as_deref(), Some("neomacs"), "the checkout token is the workspace name");
+    assert_eq!(capped.detail, "this pass admits at most 2");
+}
+
+#[test]
+fn report_is_read_only() {
+    let one = leaf("1.1", &["a.rs"], &[]);
+    let source = Ok(GraphFacts { leaves: vec![one], accepted: Ok(()) });
+    let first = report("c", "repo1", &source, &held_plan(), &[], 1_000);
+    let second = report("c", "repo1", &source, &held_plan(), &[], 1_000);
+    assert_eq!(first, second, "the report is a function of its inputs");
+    assert_eq!(
+        serde_json::to_vec(&first).expect("serializes"),
+        serde_json::to_vec(&second).expect("serializes"),
+        "byte for byte, including the order"
+    );
+}
+
+#[test]
+fn report_marks_a_direct_holder_without_a_direct_row() {
+    use crate::orchestration::admission::{Held, HeldReason, LiveRun, TargetResult};
+    use crate::orchestration::run::{State as RunState, TaskKey};
+
+    let one = leaf("1.1", &["crates/x/a.rs"], &[]);
+    let source = Ok(GraphFacts { leaves: vec![one], accepted: Ok(()) });
+    let conflict = Conflict {
+        candidate: "id-1.1".into(),
+        candidate_position: "1.1".into(),
+        holder: HeldBy::Run {
+            run_id: "directrun1".into(),
+            attempt: 1,
+            state: "Executing".into(),
+            leaf: "check-x".into(),
+            position: "check-x".into(),
+        },
+        crash: Crash::WholeAgainst { pattern: "crates/x/a.rs".into() },
+        wait: Some("torcho wait directrun1".into()),
+        cancel: Some("torcho kill directrun1".into()),
+    };
+    let result = TargetResult {
+        repo_id: "repo1".into(),
+        change: "c".into(),
+        capacity: None,
+        ready: Vec::new(),
+        not_admitted: vec![Held {
+            key: TaskKey::OpenSpec("c".into(), "id-1.1".into()),
+            leaf: "id-1.1".into(),
+            position: "1.1".into(),
+            reason: HeldReason::WriteDomainConflict,
+            detail: conflict.detail(),
+            conflict: Some(conflict),
+        }],
+        refusal: None,
+    };
+    let direct_run = LiveRun {
+        run_id: "directrun1".into(),
+        attempt: 1,
+        state: RunState::Executing,
+        change: String::new(),
+        leaf: "check-x".into(),
+        key: TaskKey::Direct("check-x".into()),
+        repo_id: Some("repo1".into()),
+        terminal: Some("t9".into()),
+    };
+    // Same leaf text as the graph leaf, but a direct key: not the leaf's run.
+    let same_text_direct = LiveRun {
+        run_id: "directrun2".into(),
+        attempt: 1,
+        state: RunState::Executing,
+        change: String::new(),
+        leaf: "id-1.1".into(),
+        key: TaskKey::Direct("id-1.1".into()),
+        repo_id: Some("repo1".into()),
+        terminal: Some("t10".into()),
+    };
+    let report = report("c", "repo1", &source, &result, &[direct_run, same_text_direct], 1_000);
+    assert_eq!(report.leaves.len(), 1, "no direct candidate gets a graph row");
+    let row = &report.leaves[0];
+    assert_eq!(row.run, None, "a direct run never occupies the leaf's run field");
+    assert_eq!(row.conflicts.len(), 1);
+    match &row.conflicts[0].holder {
+        HeldBy::Run { run_id, .. } => assert_eq!(run_id, "directrun1", "the direct holder is named in the conflict"),
+        other => panic!("holder is the direct run, got {other:?}"),
+    }
+    assert!(row.detail.contains("directrun1"), "{}", row.detail);
+}
+
+#[tokio::test]
+async fn zero_timeout_returns_unavailable_error() {
+    let dir = std::env::temp_dir();
+    let run = run_async_with_timeout(&dir, &["--version"], std::time::Duration::ZERO).await;
+    assert_eq!(run.status, None);
+    assert!(run.stderr.contains("timed out"), "{}", run.stderr);
+    let err = parse_read_output(&run).expect_err("timed out run must fail");
+    assert_eq!(err.kind, KIND_UNAVAILABLE);
+}

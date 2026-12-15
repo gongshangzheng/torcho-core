@@ -136,6 +136,7 @@ mod tests {
     fn the_last_repair_is_observed_after_interrupted_handshakes() {
         let root = crate::test_tmp().join(format!("hc-login-{}", super::super::random_hex()));
         let paths = Paths {
+            coordinator_token_path: root.join("torcho/coordinator.token"),
             state: root.join("state"),
             config: root.join("config.toml"),
             socket: root.join("core.sock"),

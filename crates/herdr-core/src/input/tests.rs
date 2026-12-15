@@ -180,6 +180,7 @@ fn pastes_are_bracketed_only_when_asked_and_cannot_end_early() {
 fn busy_guard_clears_busy_on_drop() {
     let dir = crate::test_tmp().join(format!("hc-busy-guard-{}", crate::platform::random_hex()));
     let paths = crate::paths::Paths {
+        coordinator_token_path: dir.join("torcho/coordinator.token"),
         socket: dir.join("core.sock"),
         holder_socket: dir.join("holder.sock"),
         state: dir.join("state"),

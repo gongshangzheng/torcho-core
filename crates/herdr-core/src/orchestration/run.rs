@@ -12,6 +12,7 @@ pub mod recover;
 pub mod transition;
 pub mod verdict;
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io;
@@ -210,10 +211,169 @@ pub struct ParkReason {
     pub release_condition: String,
 }
 
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskSource {
+    #[default]
+    OpenSpec,
+    Direct,
+}
+
+impl TaskSource {
+    pub fn is_openspec(&self) -> bool {
+        matches!(self, TaskSource::OpenSpec)
+    }
+
+    pub fn name(&self) -> &'static str {
+        match self {
+            TaskSource::OpenSpec => "openspec",
+            TaskSource::Direct => "direct",
+        }
+    }
+}
+
+/// One admitted task's identity. The source is part of the key, so a direct
+/// task id never collides with a graph leaf of the same text.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum TaskKey {
+    OpenSpec(String, String),
+    Direct(String),
+}
+
+impl TaskKey {
+    pub fn source(&self) -> TaskSource {
+        match self {
+            TaskKey::OpenSpec(..) => TaskSource::OpenSpec,
+            TaskKey::Direct(_) => TaskSource::Direct,
+        }
+    }
+}
+
+/// A direct task id: 1 to 128 ASCII bytes, starting alphanumeric, then
+/// alphanumerics, dots, underscores, or hyphens.
+pub fn valid_direct_task_id(task_id: &str) -> bool {
+    let bytes = task_id.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 128
+        && bytes[0].is_ascii_alphanumeric()
+        && bytes.iter().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct TaskRef {
     pub change: String,
     pub leaf: String,
+    #[serde(default, skip_serializing_if = "TaskSource::is_openspec")]
+    pub source: TaskSource,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+}
+
+impl TaskRef {
+    pub fn openspec(change: &str, leaf: &str) -> TaskRef {
+        TaskRef { change: change.into(), leaf: leaf.into(), source: TaskSource::OpenSpec, title: None }
+    }
+
+    pub fn direct(task_id: &str, title: Option<String>) -> TaskRef {
+        TaskRef { change: String::new(), leaf: task_id.into(), source: TaskSource::Direct, title }
+    }
+
+    pub fn key(&self) -> TaskKey {
+        match self.source {
+            TaskSource::OpenSpec => TaskKey::OpenSpec(self.change.clone(), self.leaf.clone()),
+            TaskSource::Direct => TaskKey::Direct(self.leaf.clone()),
+        }
+    }
+
+    pub fn is_direct(&self) -> bool {
+        matches!(self.source, TaskSource::Direct)
+    }
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ClaimScope {
+    Proven,
+    WholeRepository,
+}
+
+/// The write scope and resources frozen at admission. `files` and
+/// `resources` always serialize inside the object, empty included.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
+pub struct ClaimSnapshot {
+    pub scope: ClaimScope,
+    pub files: Vec<String>,
+    pub resources: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<String>,
+}
+
+impl ClaimSnapshot {
+    pub fn whole_repository(files: Vec<String>, resources: Vec<String>) -> ClaimSnapshot {
+        ClaimSnapshot { scope: ClaimScope::WholeRepository, files, resources, position: None }
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        match self.scope {
+            ClaimScope::Proven => {
+                if self.files.is_empty() {
+                    return Err("a proven claim needs at least one file pattern".into());
+                }
+                for file in &self.files {
+                    if crate::orchestration::graph::Pattern::parse(file).is_none() {
+                        return Err(format!("file pattern {file:?} cannot be proven inside the repository"));
+                    }
+                }
+            }
+            ClaimScope::WholeRepository => {
+                if !self.files.is_empty() {
+                    return Err("a whole_repository claim carries no file patterns".into());
+                }
+            }
+        }
+        for token in &self.resources {
+            if token.trim().is_empty() || token.contains('\0') {
+                return Err(format!("resource token {token:?} is blank or contains NUL"));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn from_graph(claim: &crate::orchestration::graph::Claim) -> ClaimSnapshot {
+        ClaimSnapshot {
+            scope: match claim.scope {
+                crate::orchestration::graph::Scope::Proven => ClaimScope::Proven,
+                crate::orchestration::graph::Scope::WholeRepository => ClaimScope::WholeRepository,
+            },
+            files: claim.patterns.clone(),
+            resources: claim.resources.clone(),
+            position: Some(claim.position.clone()),
+        }
+    }
+
+    pub fn to_graph_claim(&self, leaf: &str) -> crate::orchestration::graph::Claim {
+        crate::orchestration::graph::Claim {
+            leaf: leaf.to_string(),
+            position: self.position.clone().unwrap_or_else(|| leaf.to_string()),
+            scope: match self.scope {
+                ClaimScope::Proven => crate::orchestration::graph::Scope::Proven,
+                ClaimScope::WholeRepository => crate::orchestration::graph::Scope::WholeRepository,
+            },
+            patterns: self.files.clone(),
+            resources: self.resources.clone(),
+        }
+    }
+}
+
+/// The audit a successor run carries when a handover admitted it under a
+/// different claim than its predecessor held.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
+pub struct HandoverClaimChange {
+    pub workspace_id: String,
+    pub predecessor_run_id: String,
+    pub predecessor_attempt: u32,
+    pub recorded_ms: u64,
+    pub claim: ClaimSnapshot,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -302,6 +462,8 @@ pub struct Run {
     pub survival: Survival,
     pub panel: Panel,
     pub role: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_role: Option<String>,
     pub task: TaskRef,
     #[serde(default)]
     pub acceptance: Vec<String>,
@@ -311,6 +473,12 @@ pub struct Run {
     pub terminal: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claim: Option<ClaimSnapshot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handover_claim_change: Option<HandoverClaimChange>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lease_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -358,6 +526,22 @@ pub fn is_pending_handover(record: &Run, workspaces: &crate::orchestration::work
 }
 
 impl Run {
+    /// The claim admission arbitrates with: the frozen snapshot when the
+    /// record carries one, otherwise the conservative whole-repository
+    /// reading of a legacy record with no declaration.
+    pub fn graph_claim(&self) -> crate::orchestration::graph::Claim {
+        match &self.claim {
+            Some(claim) => claim.to_graph_claim(&self.task.leaf),
+            None => crate::orchestration::graph::Claim {
+                leaf: self.task.leaf.clone(),
+                position: self.task.leaf.clone(),
+                scope: crate::orchestration::graph::Scope::WholeRepository,
+                patterns: Vec::new(),
+                resources: Vec::new(),
+            },
+        }
+    }
+
     /// The edge the master table calls a skip, recorded as one: an abort decision
     /// leaving ~NeedsHuman~ for ~Terminated~ without settling, verifying, or reaping.
     pub fn last_edge_was_a_skip(&self) -> bool {
@@ -386,7 +570,37 @@ impl Table {
     /// Never fails: an unreadable file is remembered, never silently cleared.
     pub fn load(path: &Path) -> Table {
         let parse = |bytes: &[u8]| {
-            serde_json::from_slice::<RunFile>(bytes).map(|f| f.runs).map_err(|e| format!("{}: {e}", path.display()))
+            let file = serde_json::from_slice::<RunFile>(bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+            for record in &file.runs {
+                let invalid = record
+                    .claim
+                    .as_ref()
+                    .and_then(|claim| claim.validate().err())
+                    .map(|why| {
+                        format!(
+                            "{}: run {} attempt {} carries an invalid claim: {why}",
+                            path.display(),
+                            record.run_id,
+                            record.attempt
+                        )
+                    })
+                    .or_else(|| {
+                        record.handover_claim_change.as_ref().and_then(|change| {
+                            change.claim.validate().err().map(|why| {
+                                format!(
+                                    "{}: run {} attempt {} carries an invalid handover claim: {why}",
+                                    path.display(),
+                                    record.run_id,
+                                    record.attempt
+                                )
+                            })
+                        })
+                    });
+                if let Some(invalid) = invalid {
+                    return Err(invalid);
+                }
+            }
+            Ok(file.runs)
         };
         let (records, unreadable) = match std::fs::read(path) {
             Ok(bytes) => match parse(&bytes) {
@@ -493,11 +707,15 @@ pub(crate) fn sample_record(state: State) -> Run {
         survival: Survival::EphemeralParent,
         panel: Panel::NoPanel,
         role: "worker".into(),
-        task: TaskRef { change: "torcho-run-lifecycle-state-machine".into(), leaf: "82d75a14".into() },
+        work_role: Some("worker".into()),
+        task: TaskRef::openspec("torcho-run-lifecycle-state-machine", "82d75a14"),
         acceptance: Vec::new(),
         machine: None,
         terminal: Some("t7".into()),
         workspace_id: Some("0123456789abcdef01234568".into()),
+        repo_id: None,
+        claim: None,
+        handover_claim_change: None,
         lease_id: Some("0123456789abcdef01234569".into()),
         parent_terminal: None,
         parent_exited_ms: None,
@@ -515,7 +733,7 @@ pub(crate) fn sample_record(state: State) -> Run {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::Value;
+    use serde_json::{Value, json};
 
     fn table_with(record: Run) -> Table {
         let mut table = Table::default();
@@ -672,5 +890,142 @@ mod tests {
         assert_eq!(roundtrip.parent_exited_ms, Some(2500));
         assert_eq!(roundtrip.handover, record.handover);
         std::fs::remove_dir_all(dir).expect("clean up");
+    }
+
+    fn record_json(record: &Run) -> Value {
+        serde_json::to_value(record).expect("serialize")
+    }
+
+    #[test]
+    fn mixed_legacy_graph_and_direct_records_load_and_reserialize_legacy_shape() {
+        let dir = scratch_dir();
+        let path = dir.join(FILE);
+        let mut legacy = sample_record(State::Executing);
+        legacy.run_id = "0123456789abcdef01234573".into();
+        let mut legacy_json = record_json(&legacy);
+        legacy_json
+            .as_object_mut()
+            .expect("object")
+            .retain(|key, _| !matches!(key.as_str(), "repo_id" | "claim" | "handover_claim_change"));
+        legacy_json["task"].as_object_mut().expect("task").retain(|key, _| !matches!(key.as_str(), "source" | "title"));
+
+        let mut graph = sample_record(State::Executing);
+        graph.run_id = "0123456789abcdef01234571".into();
+        graph.workspace_id = None;
+        graph.repo_id = Some("repo1".into());
+        graph.claim = Some(ClaimSnapshot {
+            scope: ClaimScope::Proven,
+            files: vec!["crates/a/**".into()],
+            resources: vec!["worktree/docs".into()],
+            position: Some("1.1".into()),
+        });
+        graph.handover_claim_change = Some(HandoverClaimChange {
+            workspace_id: "ws1".into(),
+            predecessor_run_id: "0123456789abcdef01234570".into(),
+            predecessor_attempt: 1,
+            recorded_ms: 3000,
+            claim: ClaimSnapshot::whole_repository(Vec::new(), Vec::new()),
+        });
+
+        let mut direct = sample_record(State::Admitted);
+        direct.run_id = "0123456789abcdef01234572".into();
+        direct.terminal = None;
+        direct.workspace_id = None;
+        direct.task = TaskRef::direct("check-readme", Some("Check README".into()));
+        direct.repo_id = Some("repo1".into());
+        direct.claim = Some(ClaimSnapshot {
+            scope: ClaimScope::Proven,
+            files: vec!["README.md".into()],
+            resources: Vec::new(),
+            position: None,
+        });
+        let mixed = serde_json::json!({"runs": [legacy_json, record_json(&graph), record_json(&direct)]});
+        std::fs::write(&path, serde_json::to_vec(&mixed).expect("bytes")).expect("write");
+        let loaded = Table::load(&path);
+        assert!(loaded.unreadable.is_none(), "mixed file reads clean: {:?}", loaded.unreadable);
+        let old = loaded.get(&legacy.run_id, 1).expect("legacy record");
+        assert_eq!(old.task, TaskRef::openspec("torcho-run-lifecycle-state-machine", "82d75a14"));
+        assert!(old.repo_id.is_none() && old.claim.is_none() && old.handover_claim_change.is_none());
+        let graph = loaded.get(&graph.run_id, 1).expect("graph record");
+        assert_eq!(graph.repo_id.as_deref(), Some("repo1"));
+        assert_eq!(graph.claim.as_ref().expect("claim").files, vec!["crates/a/**".to_string()]);
+        assert_eq!(graph.claim.as_ref().expect("claim").position.as_deref(), Some("1.1"));
+        assert_eq!(graph.handover_claim_change.as_ref().expect("audit").predecessor_run_id, "0123456789abcdef01234570");
+        assert_eq!(graph.handover_claim_change.as_ref().expect("audit").claim.scope, ClaimScope::WholeRepository);
+        let direct = loaded.get(&direct.run_id, 1).expect("direct record");
+        assert_eq!(direct.task.key(), TaskKey::Direct("check-readme".into()));
+        assert_eq!(direct.task.title.as_deref(), Some("Check README"));
+        assert_eq!(direct.claim.as_ref().expect("claim").position, None);
+
+        let reserialized = serde_json::to_value(loaded.snapshot()).expect("snapshot");
+        let rows: Vec<&Value> = reserialized["runs"].as_array().expect("runs").iter().collect();
+        let old_row = rows.iter().find(|row| row["run_id"] == legacy.run_id).expect("legacy row");
+        for key in ["repo_id", "claim", "handover_claim_change"] {
+            assert!(old_row.get(key).is_none(), "legacy row regains {key}");
+        }
+        for key in ["source", "title"] {
+            assert!(old_row["task"].get(key).is_none(), "legacy task regains {key}");
+        }
+        let graph_row = rows.iter().find(|row| row["run_id"] == graph.run_id).expect("graph row");
+        assert_eq!(graph_row["claim"]["scope"], "proven");
+        assert_eq!(graph_row["claim"]["resources"], serde_json::json!(["worktree/docs"]));
+        let direct_row = rows.iter().find(|row| row["run_id"] == direct.run_id).expect("direct row");
+        assert_eq!(direct_row["task"]["source"], "direct");
+        assert_eq!(direct_row["task"]["change"], "");
+        assert_eq!(direct_row["task"]["leaf"], "check-readme");
+        assert_eq!(direct_row["claim"]["files"], serde_json::json!(["README.md"]));
+        assert_eq!(direct_row["claim"]["resources"], serde_json::json!([]), "empty resources serialize explicitly");
+        assert!(direct_row["claim"].get("position").is_none(), "absent position is omitted");
+        std::fs::remove_dir_all(dir).expect("clean up");
+    }
+
+    #[test]
+    fn missing_task_fields_unknown_source_and_invalid_claims_are_unreadable() {
+        let base = || record_json(&sample_record(State::Executing));
+        let mut missing_change = base();
+        missing_change["task"].as_object_mut().expect("task").remove("change");
+        let mut missing_leaf = base();
+        missing_leaf["task"].as_object_mut().expect("task").remove("leaf");
+        let mut bad_source = base();
+        bad_source["task"]["source"] = json!("bogus");
+        let bad_claim = |claim: Value| {
+            let mut row = base();
+            row["claim"] = claim;
+            row
+        };
+        let cases: Vec<Value> = vec![
+            missing_change,
+            missing_leaf,
+            bad_source,
+            bad_claim(json!({"scope":"proven","files":[],"resources":[]})),
+            bad_claim(json!({"scope":"whole_repository","files":["a.rs"],"resources":[]})),
+            bad_claim(json!({"scope":"proven","files":["/abs.rs"],"resources":[]})),
+            bad_claim(json!({"scope":"proven","files":["a.rs"],"resources":["  "]})),
+        ];
+        for (index, row) in cases.into_iter().enumerate() {
+            let dir = scratch_dir();
+            let path = dir.join(FILE);
+            std::fs::write(&path, serde_json::to_vec(&json!({"runs":[row]})).expect("bytes")).expect("write");
+            let loaded = Table::load(&path);
+            assert!(loaded.unreadable.is_some(), "case {index} must be remembered unreadable");
+            assert!(loaded.runs.is_empty(), "case {index} reads nothing as absent");
+            std::fs::remove_dir_all(dir).expect("clean up");
+        }
+    }
+
+    #[test]
+    fn task_keys_separate_sources_and_direct_ids_are_bounded() {
+        let graph = TaskRef::openspec("demo", "check-readme");
+        let direct = TaskRef::direct("check-readme", None);
+        assert_ne!(graph.key(), direct.key(), "equal leaf text in different sources is a different task");
+        assert!(graph.key() < direct.key(), "openspec sorts before direct at the same instant");
+        assert_eq!(direct.key().source(), TaskSource::Direct);
+        for valid in ["a", "A1", "check-readme", "a.b_c-d", &"x".repeat(128)] {
+            assert!(valid_direct_task_id(valid), "{valid:?} is a valid direct id");
+        }
+        for invalid in ["", "-lead", ".lead", "_lead", "has space", "a/b", "a:b", &"x".repeat(129)] {
+            assert!(!valid_direct_task_id(invalid), "{invalid:?} is not a valid direct id");
+        }
+        assert!(!valid_direct_task_id("é"), "non-ASCII is not a valid direct id");
     }
 }

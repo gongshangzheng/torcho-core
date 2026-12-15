@@ -313,6 +313,44 @@ fn update_swaps_the_whole_release_while_its_terminals_run() {
 }
 
 #[test]
+fn update_with_sibling_torcho_swaps_both_executables() {
+    let s = Session::new();
+    let exe = installed(&s);
+    std::fs::write(s.root.join(r"inst\torcho.exe"), b"torcho-old").unwrap();
+    let new_dir = s.root.join("new");
+    let new = release(&new_dir, "new-build");
+    std::fs::write(new_dir.join("torcho.exe"), b"torcho-new").unwrap();
+    let out = hc_at(&s, &exe, &["update", "--from", new.to_str().unwrap()]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(marked(&exe, "new-build"), "herdr-core.exe swapped");
+    assert_eq!(
+        std::fs::read(s.root.join(r"inst\torcho.exe")).unwrap(),
+        b"torcho-new",
+        "torcho.exe swapped with the core"
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("torcho.exe swapped"), "output reports the observed file set: {stdout}");
+}
+
+#[test]
+fn update_without_sibling_torcho_keeps_the_installed_one() {
+    let s = Session::new();
+    let exe = installed(&s);
+    std::fs::write(s.root.join(r"inst\torcho.exe"), b"torcho-old").unwrap();
+    let new = release(&s.root.join("new"), "new-build");
+    let out = hc_at(&s, &exe, &["update", "--from", new.to_str().unwrap()]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(marked(&exe, "new-build"), "herdr-core.exe swapped");
+    assert_eq!(
+        std::fs::read(s.root.join(r"inst\torcho.exe")).unwrap(),
+        b"torcho-old",
+        "installed torcho.exe untouched"
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("torcho.exe kept"), "output reports the observed file set: {stdout}");
+}
+
+#[test]
 fn an_update_that_cannot_finish_puts_everything_back() {
     let s = Session::new();
     let exe = installed(&s);

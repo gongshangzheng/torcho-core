@@ -1,0 +1,60 @@
+#+TITLE: Spec Delta — orchestration/direct-delegate
+
+* Purpose
+
+允许调用方在已登记的 Git 仓库中直接声明一个受监督任务，沿用 torcho 的准入、
+写租约、验收和接手机制。
+
+* ADDED Requirements
+
+** Requirement: Direct delegation has an explicit request mode
+=torcho delegate= SHALL 支持 =<checkout> --direct --task-id <id> ... -- <program...>=，
+并通过 =run.delegate= 接收等义的 =direct=、=task_id= 与 =program= 字段。直传
+SHALL 要求非空程序 argv，并允许可选的 =--title=、重复 =--resource= 与既有
+=--role=、=--accept= 和生命周期选项。直传 SHALL 拒绝 =change= 或 =leaf_id=；
+图模式 SHALL 要求既有图参数并拒绝直传专用字段。直传 SHALL 不调用 OpenSpec CLI。
+=checkout= SHALL 解析到已登记仓库的非裸 Git 工作区；该工作区可不含 =openspec/=。
+
+*** Scenario: Registered checkout works without OpenSpec
+- *WHEN* 调用方对已登记且不含 =openspec/= 的 Git 工作区执行直传，core 的 =PATH= 中也无 OpenSpec，且准入条件满足
+- *THEN* 程序按所给 argv 在独立工作区启动，返回新运行、终端、工作区和写租约，记录保留可选标题
+
+*** Scenario: Invalid request mode or checkout refuses before provisioning
+- *WHEN* CLI 或直接 RPC 混用图参数与直传参数、省略必要的标识或程序，或者直传使用未登记的非裸 Git 工作区
+- *THEN* 请求拒绝并命名问题；未登记仓库返回 =repo_not_registered=，上述拒绝均不创建运行、工作区、终端或租约
+
+** Requirement: Direct write scope is explicitly declared
+直传 SHALL 恰好声明一种写域：一个或多个 =--files= 仓库相对模式，或者
+=--whole-repo=。服务端 SHALL 使用图模式的路径模式证明规则；任一模式无法证明、
+缺少声明、显式空 =files= 或两种声明同时出现时 SHALL 拒绝。
+
+*** Scenario: Missing, conflicting and invalid declarations are rejected
+- *WHEN* 直传请求既无写域也无整仓声明、同时传入二者，或某一 =files= 值是绝对路径、逃逸模式或其他无法证明的模式
+- *THEN* 请求在准入前返回 =invalid_params=，提示命名 =files=、=whole_repo= 或无效模式，运行和租约表不增加记录
+
+*** Scenario: Explicit whole-repository claim is recorded
+- *WHEN* 已通过其他准入条件的直传仅给出 =--whole-repo=
+- *THEN* =torcho get= 返回整仓范围与空模式列表，该声明在同仓仲裁中与任一写域冲突
+
+** Requirement: Direct task identifiers have a separate namespace
+=task_id= SHALL 为 1 至 128 个 ASCII 字节，以字母或数字开头，其余允许字母、
+数字、点、下划线、连字符，匹配区分大小写。运行键 SHALL 显式区分直传 id 与
+OpenSpec 的 =(change, leaf)=。同一会话中，同一直传 id 有任何非 =Terminated=
+运行时 SHALL 拒绝再次派发；终止后 SHALL 允许重新使用，由新 =run_id= 保留记录历史。
+
+*** Scenario: Concurrent duplicate is rejected and a terminated identity is reusable
+- *WHEN* 两个相同 id 的直传调用并发，获准的一项后续终止并再次派发同一 id
+- *THEN* 第一次仅产生一个活跃运行，终止后的派发产生新的 =run_id=，旧记录仍可按原 id 查询
+
+*** Scenario: Equal leaf text does not collide with direct identity
+- *WHEN* 同一仓库的图叶与直传 id 的文本一致，二者的写域和资源互不冲突，窗口充足
+- *THEN* 两个运行都可准入，=torcho graph= 只把图来源的运行关联到该叶
+
+** Requirement: Direct resources provide mutual exclusion
+=--resource= SHALL 以原字符串作同仓互斥 token，空白 token 或含 NUL 的 token
+SHALL 被拒绝。=worktree/<name>= 仅参与互斥，工作区由现有运行命名或
+=--workspace= 指定。直传本轮 SHALL 不提供前置任务依赖字段或旗标。
+
+*** Scenario: Checkout-shaped resource serializes without naming a workspace
+- *WHEN* 两个同仓直传任务声明不重叠的文件及相同的 =worktree/docs= token
+- *THEN* 第二项收到资源冲突，第一项的工作区使用运行短标识命名

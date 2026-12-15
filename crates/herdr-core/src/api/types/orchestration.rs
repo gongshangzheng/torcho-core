@@ -239,6 +239,7 @@ pub struct RunView {
     pub attempt: u32,
     pub state: String,
     pub role: String,
+    pub work_role: String,
     #[serde(default)]
     pub acceptance: Vec<String>,
     pub panel: String,
@@ -255,6 +256,14 @@ pub struct RunView {
     pub change: String,
     pub leaf: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claim: Option<crate::orchestration::run::ClaimSnapshot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub park_reason: Option<serde_json::Value>,
     pub report_status: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -270,14 +279,43 @@ pub struct RunView {
 }
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
+#[command(allow_missing_positional = true)]
 pub struct DelegateParams {
-    /// The repository checkout holding the change.
+    /// The repository checkout holding the change or the direct task.
     pub checkout: String,
-    /// The change name in the checkout.
-    pub change: String,
-    /// The leaf id to delegate.
-    pub leaf_id: String,
-    /// The admitted run role; omitted uses the graph role or worker.
+    /// The change name in the checkout (OpenSpec mode).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<String>,
+    /// The leaf id to delegate (OpenSpec mode).
+    #[arg(value_terminator = "--")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leaf_id: Option<String>,
+    /// Delegate a direct task without an OpenSpec change.
+    #[arg(long)]
+    #[serde(default)]
+    pub direct: bool,
+    /// The direct task identifier.
+    #[arg(long = "task-id")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    /// Optional display title for a direct run.
+    #[arg(long)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Repository-relative write patterns for a direct run (repeatable).
+    #[arg(long = "files", value_name = "PATTERN")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<Vec<String>>,
+    /// Claim the whole repository for a direct run.
+    #[arg(long)]
+    #[serde(default)]
+    pub whole_repo: bool,
+    /// Exclusive resource tokens for a direct run (repeatable).
+    #[arg(long = "resource", value_name = "TOKEN")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub resources: Vec<String>,
+    /// The admitted work role: architect, planner, executor, reviewer, explorer, tester, writer,
+    /// researcher, coordinator, or worker; omitted uses the graph role or worker.
     #[arg(long)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,

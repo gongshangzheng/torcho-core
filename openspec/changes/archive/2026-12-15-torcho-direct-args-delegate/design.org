@@ -1,0 +1,208 @@
+#+TITLE: Design
+
+* Context
+
+[[file:proposal.org][提案]]记录已确认的范围。基线为 ~9dd5359~。运行时已有两个准入调用点：
+~run.delegate~ 承诺一次实际派发，~graph.list~ 预览一个变更。两者使用同一套
+~admission::plan~ 规则。本变更增加一个候选来源，并让两种来源的持有者都由
+~runs.json~ 提供声明。
+
+* Goals / Non-Goals
+
+保留单一派发 RPC、既有 OpenSpec 入口和单写者工作区租约。直传任务可在登记过的
+Git 仓库中脱离 OpenSpec 派发。保留验收、收割、接手、报告和恢复的状态机；本轮
+不新增直传依赖、队列、定时调度、工作区命名规则、远程执行或提示词文件接口。
+
+* Decisions
+
+** CLI 与 RPC 边界
+
+#+BEGIN_SRC sh
+torcho delegate <checkout> <change> <leaf_id> --accept 'test -f README.md' -- sh -c 'git status --short'
+torcho delegate <checkout> --direct --task-id check-readme --title 'Check README' --files 'README.md' --resource 'worktree/docs' --accept 'test -f README.md' -- sh -c 'git status --short'
+torcho delegate <checkout> --direct --task-id check-tree --whole-repo -- sh -c 'git status --short'
+#+END_SRC
+
+~DelegateParams~ 保持单个具名参数结构。新增 ~direct~、~task_id~、~title~、
+~files~、~whole_repo~、~resources~；对应旗标为 ~--direct~、~--task-id~、
+~--title~、~--files~、~--whole-repo~、~--resource~。~--files~ 与
+~--resource~ 每出现一次接收一个值。~change~、~leaf_id~ 改为可缺省字段，图模式
+由边界强制二者都存在，直传模式禁止同时携带图参数。图模式拒绝直传专用字段；两个
+布尔旗标缺省为 ~false~，可选字段缺省或为 ~None~ 时跳过序列化。对 ~files~ 保留
+缺省与空列表的区别：显式空列表无有效写域，且与 ~whole_repo=true~ 同时给出时仍
+构成互斥冲突。直传 CLI 通过 ~--~ 划定非空程序 argv。clap 在 ~delegate~ 上设置
+~allow_missing_positional~，将分隔符后的值送入末尾 argv；给 ~leaf_id~ 设置
+~value_terminator = "--"~，避免 clap 把后接选项的叶子 id 当成程序首参数。
+用实际解析测试覆盖 ~<leaf_id> --workspace~ 和旧图无分隔符的尾部 argv。
+CLI 仍经
+~Cmd::Delegate(DelegateParams)~ 执行一次 ~run.delegate~，维持 ~verb_methods~。
+RPC 在服务端执行同等的模式互斥和必填项校验；CLI 的用法错误不替代 RPC 校验。
+
+~task_id~ 区分大小写，长度为 1 至 128 个 ASCII 字节。首字符为字母或数字；其余
+字符为字母、数字、点、下划线或连字符。该标识仅用于比较与诊断。~title~ 是可选
+显示字符串。~program~ 保留既有启动语义；运行记录、视图和审计不新增完整 argv
+或提示词字段。~role~、~panel~、~survival~、~reclaim_policy~、~accept~、
+~workspace_id~、调用者认证沿用既有边界；直传缺省角色为 ~worker~。重复
+~--accept~ 保持输入顺序；空集合在结算后由原验收路径停放至 ~NeedsHuman~。
+
+模式、标识、写域及空资源 token 的错误使用 ~invalid_params~，并命名出错字段。
+模式校验在任何派发副作用之前完成。~Pattern::parse~ 是写域证明的共同语义：
+禁止空值、绝对路径、空段、~.~、~..~、反斜杠、冒号、NUL 和前导 ~!~。
+直传只有全部模式有效才接受 ~files~；显式 ~whole_repo~ 产生整仓范围。资源
+token 以原字符串作相等比较，禁止空白值和 NUL；~worktree/<name>~ 不作名字解析。
+
+** 持久化身份、声明与兼容规则
+
+~TaskRef~ 保持必填字符串 ~change~ 与 ~leaf~。新增 ~source~，用
+~#[serde(default, skip_serializing_if = "TaskSource::is_openspec")]~ 表达原
+图模式；直传写入 ~source: "direct"~、~change: ""~、~leaf: <task_id>~。
+~title: Option<String>~ 使用 ~#[serde(default, skip_serializing_if = "Option::is_none")]~。
+任务键用显式变体 ~OpenSpec(change, leaf)~、~Direct(task_id)~；标题不参与身份。
+两个键的活跃唯一性都按当前 core 会话判定，保持图模式现有覆盖范围。唯一性覆盖
+所有非 ~Terminated~ 状态，包括 ~Settled~、~Verified~、~Reaped~ 和停放。终止后
+派发创建新的 ~run_id~（~attempt=1~）；接手仅允许按既有规则更新旧记录的接手标记。
+
+~Run~ 新增可选 ~repo_id~、~claim~ 和 ~handover_claim_change~；三项均用
+~#[serde(default, skip_serializing_if = "Option::is_none")]~。新准入的两种来源
+都写入 ~repo_id~ 和 ~claim~。~claim~ 保存 ~scope~（~proven~ 或
+~whole_repository~）、~files~（已验证模式）、~resources~（原顺序 token），
+以及可选的图叶位置 ~position~。~files~ 与 ~resources~ 在对象内总是序列化，空值
+明确写为 ~[]~；~position: Option<String>~ 缺省为 ~None~，缺省时省略。~proven~ 要求非空的已证模式列表，
+~whole_repository~ 的 ~files~ 为空。图候选的空或不可证明写域沿用整仓，资源仍
+照原值固化；图的显示层可继续展示 OpenSpec 的原始声明。接手审计的字段形状见下文。
+
+旧文件由 ~RunFile~ / ~Table::load~ 原样读取；既有键、任务字段、状态、验收、
+证据、报告与历史按原有规则保留。旧记录缺少新字段时再次序列化仍省略这些字段。
+~TaskRef.change~ 或 ~TaskRef.leaf~ 缺失、未知来源值及不合法的显式声明形状
+继续报告不可读；合法旧记录及混合文件不新增 ~unreadable_tables~ 项。旧记录
+缺少 ~claim~ 只在计划内解释为整仓，旧资源未知；不读取 OpenSpec 或回写猜测所得
+声明。~repo_id~ 对旧记录从 ~workspace_id~ 反查；旧记录无法证明仓库时仍按可能
+同仓处理。新记录从 ~Admitted~ 起就携带仓库身份，以便工作区尚未供应时也能按仓库
+裁决。升级无需迁移脚本、OpenSpec 查表或额外启动步骤。
+
+** 共享准入计划
+
+图分支执行现有 ~read_async~、~accepted_async~、~startable~，把 ready 叶转换为
+候选；直传分支基于校验后的声明提交一个即刻就绪候选。两支在计划输入处携带同一
+任务键、仓库键、可仲裁声明、就绪时间，并保留图展示所需的元数据。只对图目标
+应用 OpenSpec 拒绝和依赖门。~ready_since~ 改用任务键，图沿用首次观测值或本轮
+时刻，直传用请求进入时捕获的时间；升序按 ~（ready_since, source, identity）~
+排序，同刻图先于直传，图按 ~change~ 后 ~leaf~，直传按 ~task_id~ 字典序。
+排序仅决定同一计划的候选；本轮每个请求仍按需触发计划，不把等待中的 RPC 合并入队。
+
+容量与拒绝优先级保持两种来源统一。启动对账、表格可读性、采样新鲜性、记录与存活
+终端计数取大、窗口上限和每轮最多两项继续适用。Git 公共目录解析、OpenSpec 进程
+和主机采样在锁外执行；在 ~Core.state~ 同一临界区检查启动/表读状态、采样时效，
+用新鲜 ~Facts~ 执行计划、选中本请求的完整任务键、检查工作区、写入 ~Admitted~。
+直传在锁外用 Git 确认 checkout 位于工作树内，并解析规范化的公共目录；在准入
+临界区按该目录核对持久化登记，未登记见 ~repo_not_registered~。图模式保留其
+按需登记。注册可经既有 ~torcho workspace create~ 完成。直传调用不解析
+OpenSpec 根目录，不运行任何 OpenSpec 命令。准入快照必须先经现有 writer 落盘，
+随后才创建工作区或启动程序。
+
+冲突检查以同仓的非终止 ~RunFact~ 声明和本轮已选候选声明为输入。共享资源、相交
+模式、整仓范围沿用同一比较例程，资源冲突优先；已选项保留完整仓库键和任务键，
+不同来源的相同标识文本不跳过比较。计划报告 holder 的运行 id、冲突原因及现有
+可用的等待提示；直传拒绝提示引导至 ~ls/get~。新直传工作区沿用 ~run-<short>~
+及 ~torcho/<short>~；~worktree/<name>~ 只参与互斥。图模式保持现有 checkout
+建议和实际供应路径。
+
+** 接手与声明审计
+
+直传接手用 ~--workspace~ 和同一个任务标识重走准入。仓库、路径、保留工作区、
+~Active~/~Blocked~ 租约、陈旧租约的审计释放与新代次仍由现有路径校验。旧运行
+必须满足任务键的非终止唯一性条件；接手不绕过任何其他持有者的冲突检查。若目标
+工作区有待接手运行，直传按工作区和任务键匹配已终止的前任；缺少匹配项时拒绝并命名
+工作区与标识。经允许的接手把旧声明保留在原记录，把新声明保存在后继记录。两者声明有变化时，在后继 ~Run.handover_claim_change~ 持久化工作区 id、
+前任 ~run_id~ 和 ~attempt~、观测时间及旧 ~claim~；当前 ~claim~ 即新值。前任的
+~superseded_by_run_id~ 继续在供应成功时对匹配的前任设置。审计随 ~Admitted~ 落盘，表示已接纳
+的声明变更；后续供应失败仍可区分于已完成接手。拒绝时无新增声明变更审计。记录
+复用现有有序写入和保留策略，~lease-audit.jsonl~ 继续记录租约释放，不混入声明数据。
+
+** 读取点核查
+
+以下路径以 ~crates/herdr-core/src/~ 为根；行号对应基线 ~9dd5359~。
+
+*** 身份读取与构造
+
+- ~api/orchestration/delegate.rs:215–240,302–326~：选择计划结果及查重都用
+  完整任务键。构造 ~Run~ 时从所选结果复制来源、声明与仓库身份。
+- ~orchestration/admission/mod.rs:66–104,319–349,405–415,493–505~：
+  ~Facts::gather~、~RunFact~、~LiveRun~、候选查重、~ready_since~、排序及
+  准入结果都携带显式任务键；位置文本只用于显示。
+- ~orchestration/graph.rs:511–518~：~report~ 只匹配 OpenSpec 来源的
+  ~LiveRun~，并核对仓库（仓库已知时）。直传持有者可出现在图叶子的冲突原因中，
+  不占用叶子的运行字段，也不增加图行。图行的依赖与就绪信息仍取原始图事实。
+- ~api/orchestration/mod.rs:107–135~：~run_view_in_state~ 保留 ~change~ 和
+  ~leaf~ 的必填字符串契约。直传额外返回 ~source~、~task_id~、可选 ~title~
+  和 ~claim~；有快照的图运行也返回 ~claim~。~source/task_id/title~ 在图运行中
+  省略，~claim~ 缺失时省略。现有复用 ~RunView~ 的调用自然得到同一形状。
+- ~orchestration/docs.rs:43–78,80–113~：~entry~ 与 ~handover_entry~ 同样
+  保留 ~change/leaf~，直传额外注明 ~source/task_id~，避免文档消费者将其解释
+  成图叶子。完整声明从 ~ls/get~ 读取，文档的发布触发条件不变。
+- ~orchestration/run.rs:214–218,305,485–510~、
+  ~orchestration/admission/tests.rs:431–465~ 构造记录；
+  ~runtime/tests_orchestration.rs:233–234~ 改写固定测试身份；这些测试
+  构造点改为显式来源或沿用 OpenSpec 缺省。~tests/common/orchestration.rs~ 与
+  ~tests/orchestration_handover.rs~（路径从 crate 根开始）含真实旧形状的 JSON
+  测试数据，保留用于兼容回归。审批、验收、报告、租约、关闭及恢复按运行键工作，
+  无其他生产代码读取 ~TaskRef.change/leaf~。
+
+*** 声明读取、推导和消费
+
+- ~orchestration/graph.rs:272–294,312–381~：CLI JSON 解析、图候选声明
+  和 checkout token 解析继续供图分支使用；复用现有模式解析器校验直传声明。
+- ~orchestration/graph.rs:437–484,541–558~：~crash/conflict~ 消费两份已构造
+  声明；~report~ 展示候选图文档的 ~files/resources/checkout~，其冲突来自计划。
+- ~orchestration/admission/mod.rs:294–306,408–415,492–505,510–553~：
+  ~claim_of/position_of~ 的持有者图查表移除；~Facts::gather~ 收集运行快照，
+  同轮候选复用自身已构造声明。~Admission~ 返回实际裁决过的声明；服务端保持
+  同一临界区将其复制给 ~Run~。~plan_target~ 仅给 ~graph.list~ 提供预览。
+- ~api/orchestration/delegate.rs:302–340~ 是新增声明的唯一写入起点；接手的
+  旧声明读取和审计也在此准入边界。~run/transition~、~run/recover~、~report~
+  和租约模块按现有方式读写记录，不重新解析写域或资源。
+
+** 模块落点与任务顺序
+
+1. 记录与视图：~orchestration/run.rs~、~api/types/orchestration.rs~、
+   ~api/orchestration/mod.rs~、~orchestration/docs.rs~；同步所有 ~Run~
+   字面量和旧格式测试，生成视图字段变动对应的 ~schema/hc.openrpc.json~。该叶先建立快照类型，实际准入写入由后续叶完成。
+2. 计划与派发：~orchestration/admission/mod.rs~、其 ~tests.rs~、
+   ~orchestration/graph.rs~、~api/orchestration/delegate.rs~；同步
+   ~runtime/tests_orchestration.rs~ 中的直接计划调用。先把 ~graph.rs~ 内置
+   测试移到现有目录下的 ~orchestration/graph/tests.rs~（基线 44,849 字节），
+   再追加仲裁或报告变更。更新真实派发集成测试。该叶完成图模式快照写入及
+   共同计划的两种候选、持有者仲裁与报告，直传参数边界由下一叶接入。
+3. 入口、接手与手册：~api/types/orchestration.rs~、~api/orchestration/delegate.rs~、
+   ~cli/orch.rs~、~orchestration/git.rs~ 的工作树检查、
+   ~orchestration/run/orphan.rs~ 的后继筛选及 ~api.rs~ 的方法说明与错误清单，生成
+   ~schema/hc.openrpc.json~。~api.rs~ 基线 46,426 字节，仅允许该方法的短文本
+   和必要错误条目；预计触及上限时先拆 API 方法表子模块并把新路径纳入叶写域。
+   ~skill/supervision.md~、~skill/boundaries.org~ 同步两种来源；
+   ~tests/cli_docs.rs~ 验证示例，新增 ~tests/orchestration_direct_delegate.rs~
+   与真实混跑/接手用例。实现阶段不手改发布基线 ~schema/released.openrpc.json~。
+
+任务沿 ~记录与视图 → 计划与派发 → 入口、接手与手册~ 串行执行：记录结构必须先
+得到可读兼容证据，计划消费记录类型，入口消费计划。每叶显式保留共享的
+~cargo-target~ 资源；所有实现期 Rust 测试先写用例，使用真实实现的纯决策测试
+与隔离目录中的 Git、OpenSpec、PTY、core；新增测试不注入 mock。每叶按变更文件
+逐一用 ~wc -c~ 验证所有 ~.rs~ 文件严格小于 48,000 字节；预计超限先按职责拆分，
+再验证拆出文件。本文列出的检验命令均为实现阶段任务，阶段二只执行 OpenSpec 验证。
+
+* Risks / Trade-offs
+
+存续的旧记录由整仓保护，可能暂时阻塞同仓中原本可并行的候选；这是历史声明未
+持久化时的保守解释，运行终止即解除。新的记录以入场时的声明为准；运行期间修改
+图文档只影响新候选。资源 token 仅表明同时占用冲突，任务编排者仍负责决定任务
+完成先后。写域声明用于准入仲裁；操作系统级文件访问隔离维持原有边界。
+
+* Migration Plan
+
+升级时直接加载原有文件，先保留旧运行的字段和值，再验证混合文件重启和启动对账。
+实现期在隔离会话先演练历史数据加载及新建运行，随后验证发布 schema 和既有 Graph
+调用。回退前先停止直传派发并结清活跃直传运行；旧二进制无法识别直传身份和持有者
+快照的语义，有活跃直传运行时保持使用对新记录兼容的版本。历史文件不原地改写。
+
+* Open Questions
+
+本阶段可执行规格和任务分解没有待批准决策。本轮暂缓直传依赖、排队和专用汇总视图。

@@ -133,15 +133,29 @@ at a time. Admission SHALL ask for the workspace by that name.
 - *THEN* the leaf is reported with no checkout, and the ambiguity is named in its conflicts rather than resolved by guessing
 
 ** Requirement: Host resources are sampled before admission
-Before admitting any leaf, the system SHALL sample the target host's load, CPUs,
-available memory, and live run terminals asynchronously outside ~Core.state~
-with ~SAMPLE_TIMEOUT_MS~ timeout, killing timed-out probes. Sample freshness
-against ~SAMPLE_MAX_AGE_MS~ SHALL be validated under ~Core.state~. Remote
-machines SHALL be sampled over their machine line.
+Before admitting any leaf, the system SHALL sample the target host's
+one-minute and five-minute loads, logical CPUs, available memory, and live
+run terminals outside ~Core.state~ under ~SAMPLE_TIMEOUT_MS~, killing
+timed-out probes. On macOS available memory SHALL be the ~memory_pressure~
+free percentage times ~sysctl -n hw.memsize~. Freshness against
+~SAMPLE_MAX_AGE_MS~ SHALL be validated under ~Core.state~. Remote machines
+SHALL be sampled over their machine line.
 
 *** Scenario: Remote host is sampled remotely
 - *WHEN* a leaf targets a machine
 - *THEN* the load and memory figures are read by executing the probe on that machine and the report names that machine
+
+*** Scenario: macOS available memory comes from the free percentage
+- *WHEN* the daemon's host runs macOS and a sample is taken
+- *THEN* the available figure equals the ~memory_pressure~ free percentage times ~hw.memsize~ divided by 100, and the window follows the memory budget from that figure
+
+*** Scenario: An unusable macOS memory reading refuses growth
+- *WHEN* the free percentage is missing, carries a non-numeric value, or falls outside 0 to 100, or the memory total is missing or unparsable
+- *THEN* admission admits nothing for that host in that pass and reports the sampling failure with its reason
+
+*** Scenario: A legacy probe answer without the five-minute load still samples
+- *WHEN* remote probe output carries ~load1~, ~cpus~, and ~available~ with no ~load5~ line
+- *THEN* the sample takes its five-minute load from the one-minute load and admission proceeds under the load bands
 
 *** Scenario: Sampling failure refuses rather than assumes capacity
 - *WHEN* a sample cannot be taken for the target host
@@ -160,44 +174,51 @@ machines SHALL be sampled over their machine line.
 - *THEN* the probe process is terminated, the daemon event loop stays responsive, and admission refuses with ~resource_sample_unavailable~
 
 ** Requirement: The window grows only within the resource budget
-Admission SHALL reserve a fixed memory amount per additional concurrent worker,
-SHALL refuse to grow the window while the sample leaves less than the fixed
-safety floor, and SHALL refuse to grow it while the one-minute load per logical
-CPU reaches its fixed ceiling. Both amounts and the ceiling SHALL be constants
-rather than configuration. Occupancy SHALL be the larger of the recorded slot
-count and the sampled count of live run terminals.
+Admission SHALL reserve ~SAFETY_FLOOR_BYTES~ (2 GiB) as its floor and
+~WORKER_RESERVE_BYTES~ (1 GiB) per additional concurrent worker. The
+effective per-CPU load ~(load1 + load5) / 2.0 / cpus~ gates the window: full
+memory window below 1.0, halved rounding up from 1.0 below 1.75, at most one
+slot from 1.75 below 2.5, zero with ~load_limited~ true at 2.5 and above.
+All amounts and band limits SHALL be constants. Occupancy SHALL be the
+larger of recorded slots and sampled live run terminals.
 
 *** Scenario: Pressure holds the window
 - *WHEN* the sample shows available memory below the floor plus one worker's reserve
 - *THEN* no new run is admitted in that evaluation and the reason is reported as resource pressure
 
+*** Scenario: Moderate effective load halves the window
+- *WHEN* the effective per-CPU load is at least 1.0 and below 1.75 and the memory window is 6
+- *THEN* the window is 3, admission proceeds while slots remain, and a leaf held by the reduced window is reported as window full
+
+*** Scenario: High effective load leaves one slot
+- *WHEN* the effective per-CPU load is at least 1.75 and below 2.5
+- *THEN* the window is at most one slot, and ~load_limited~ is false
+
 *** Scenario: Load holds the window
-- *WHEN* the one-minute load per logical CPU reaches the ceiling
-- *THEN* no new run is admitted in that evaluation and the reason is reported as load pressure
+- *WHEN* the effective per-CPU load reaches 2.5
+- *THEN* no new run is admitted in that evaluation, ~load_limited~ is true, and the refusal detail contains the word ceiling
 
 *** Scenario: Recorded occupancy below the observed one is not trusted
 - *WHEN* the sample counts more live run terminals than the records show
 - *THEN* admission uses the sampled count for the occupancy it enforces
 
 ** Requirement: One pass admits at most a bounded number of leaves
-A single ~admission::plan~ evaluation SHALL admit at most two leaves, a named
-constant (~MAX_ADMISSIONS_PER_PASS~) rather than configuration, even when the
-window has room for more. Admission SHALL order ready leaves longest-ready first
-(or deterministic tie-break by change and leaf id). The window SHALL still
-bound the concurrent total. Leaves held back by the pass cap SHALL be reported
-under ~HeldReason::Capped~.
+单次 =admission::plan= SHALL 按共享窗口及 =MAX_ADMISSIONS_PER_PASS= 上限至多
+准入两个候选，覆盖图叶及直传任务。先就绪先行；同刻 OpenSpec 先于直传，OpenSpec
+按变更名再按叶 id，直传按任务 id 排序。图就绪时间沿用首次观测值；直传采用请求
+到达时刻。窗口有余位而超出轮次上限的候选 SHALL 报 =capped=。
 
 *** Scenario: A wide-open window still admits only two
-- *WHEN* five leaves are ready, the window admits five, and no run is running
-- *THEN* ~admission::plan~ admits two and reports the other three as held with ~capped~
+- *WHEN* 同轮给定五个互不冲突的就绪候选，包含图与直传两种来源，且至少有五个空闲槽位
+- *THEN* 计划按共享顺序选中两项，另外三项报告 =capped=
 
 *** Scenario: The oldest ready leaf goes first
-- *WHEN* three leaves are ready, one observed ready earlier than the other two
-- *THEN* that leaf is admitted first, and ties break by change then leaf id
+- *WHEN* 同轮提供就绪时间不同或相同的图候选和直传候选，输入声明、时间和采样完全一致
+- *THEN* 最早就绪者先行，同刻按来源和身份排序；改变输入枚举顺序时选中的完整任务键与槽位顺序保持一致
 
 *** Scenario: The cap is observable
-- *WHEN* a plan admits two leaves while ready leaves remain and the window had room
-- *THEN* the plan reports two ready admissions and three ~not_admitted~ entries with reason ~capped~
+- *WHEN* 计划已选中两项且仍有其他互不冲突的就绪候选和槽位
+- *THEN* 计划将超出轮次上限的候选列为 =not_admitted=，原因为 =capped=
 
 ** Requirement: A batch is an admission unit, never a reap barrier
 Leaves admitted in one pass SHALL be independent of each other afterwards: each
@@ -250,23 +271,22 @@ or lease record. Every write SHALL go through the method that owns it.
 - *THEN* the run, workspace, and lease files are byte-identical before and after evaluation
 
 ** Requirement: On-demand admission is atomic and gated by startup reconciliation
-In ~run.delegate~, verifying ~startup_reconciled~, table readability, sample
-freshness, fresh ~Facts~, ~admission::plan~, leaf conflict checks, and
-inserting ~Admitted~ SHALL execute in one ~Core.state~ critical section.
-When ~startup_reconciled~ is false, ~startup_reconcile_pending~ SHALL dominate
-graph and sample refusals.
+=run.delegate= SHALL 在同一 =Core.state= 临界区核查 =startup_reconciled=、
+各表可读性、采样新鲜性与新鲜运行事实，执行计划、验证任务键和冲突并写入
+=Admitted=。两种来源 SHALL 共用这些门与主机负载、内存及占用窗口。启动对账
+未完成时，=startup_reconcile_pending= SHALL 优先于图和采样拒绝。
 
 *** Scenario: Concurrent delegates for the same leaf serialize atomically and only one admits
-- *WHEN* two ~run.delegate~ requests for the same ~(change, leaf)~ execute concurrently
-- *THEN* their admission check and ~Admitted~ insertion serialize under one ~Core.state~ critical section, so at most one request admits and the second sees the holding run and refuses
+- *WHEN* 两个请求并发派发同一图叶或同一直传 id
+- *THEN* 两次判定与写入串行化，最多一项产生 =Admitted=，另一项报告占用
 
 *** Scenario: Startup reconcile refusal is never overwritten by graph or sample refusals
-- *WHEN* ~startup_reconciled~ is false and the change graph or resource sample also returned an error
-- *THEN* ~admission::plan~ retains ~startup_reconcile_pending~ as the target refusal naming the startup failure reason
+- *WHEN* 启动对账未完成且图读取或采样也失败
+- *THEN* 准入报告 =startup_reconcile_pending=，命名已记录的启动原因
 
 *** Scenario: Stale sample gathered before the lock is refused under the lock
-- *WHEN* the pre-lock resource sample exceeds ~SAMPLE_MAX_AGE_MS~ by the time the atomic ~Core.state~ admission section runs
-- *THEN* admission refuses with ~resource_sample_unavailable~ naming the sample age and inserts no ~Admitted~ record
+- *WHEN* 进入临界区时样本年龄超过 =SAMPLE_MAX_AGE_MS=
+- *THEN* 两种来源均以 =resource_sample_unavailable= 拒绝并报告年龄，无 =Admitted= 写入
 
 ** Requirement: On-demand admission is deterministic
 Repeated ~admission::plan~ evaluations over identical persisted state, terminal
@@ -276,3 +296,22 @@ verdicts and mutate no state (reconciled invariant I23).
 *** Scenario: Repeated on-demand plan calls over identical facts are deterministic
 - *WHEN* ~admission::plan~ runs twice against identical ~Facts~, ~Graphs~, and fresh ~Sample~
 - *THEN* both returned plans carry identical ready and held verdicts and write no state
+
+** Requirement: Admission uses frozen claims for both task sources
+每次派发 SHALL 将准入所用的写域类别、已验证文件模式和资源 token 固化到 =Run=；
+共享计划 SHALL 从非终止 =Run= 获取持有者声明，从已选候选获取同轮声明，并在
+同仓范围应用既有写域与资源冲突规则。旧记录缺少声明时 SHALL 保守地占用整仓；
+仓库无法证明时 SHALL 按可能同仓处理。程序 SHALL 不调用 OpenSpec 来补读任何
+已有运行的声明。
+
+*** Scenario: Graph holder keeps its admitted claim after its document changes
+- *WHEN* 图叶运行获准后，调用方删除或更改该叶的文件与资源声明，再派发与原声明冲突的直传任务
+- *THEN* 计划拒绝直传候选并命名已有运行与原冲突项；更改后的图只为图候选提供输入
+
+*** Scenario: A direct holder competes with a graph candidate
+- *WHEN* 直传运行持有与图候选相交的写域或同名资源，且两者属于同仓
+- *THEN* 图报告的候选原因为写域或资源冲突，持有者含直传运行 id，报告无直传候选行
+
+*** Scenario: Legacy holder without a claim is protected conservatively
+- *WHEN* 已加载的旧格式非终止记录缺少声明，且同仓候选等待准入
+- *THEN* 计划报告整仓冲突，在旧运行终止后取消该冲突

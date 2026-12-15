@@ -25,6 +25,7 @@ mod acceptance_tests {
     fn core_for(tag: &str) -> (std::sync::Arc<Core>, std::path::PathBuf) {
         let root = crate::test_tmp().join(format!("hc-report-{tag}-{}", crate::platform::random_hex()));
         let paths = Paths {
+            coordinator_token_path: root.join("torcho/coordinator.token"),
             socket: root.join("run/core.sock"),
             holder_socket: root.join("run/core.holder.sock"),
             state: root.join("state"),
@@ -233,6 +234,7 @@ mod cap_tests {
 fn core_for(tag: &str) -> (std::sync::Arc<Core>, PathBuf) {
     let root = crate::test_tmp().join(format!("hc-accept-{tag}-{}", crate::platform::random_hex()));
     let paths = Paths {
+        coordinator_token_path: root.join("torcho/coordinator.token"),
         socket: root.join("run/core.sock"),
         holder_socket: root.join("run/core.holder.sock"),
         state: root.join("state"),
