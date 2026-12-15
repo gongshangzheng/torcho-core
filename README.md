@@ -23,9 +23,26 @@ bash scripts/install-local.sh
 `scripts/setup-codesign-cert.sh` creates and trusts the local `Torcho Local Dev`
 identity; set `TORCHO_CODESIGN_IDENTITY` to use another name.
 `scripts/install-local.sh` builds `herdr-core`, `hc`, and `torcho`, assembles and
-signs `Herdr Core.app`, installs the binaries into `~/.local/bin`, and refreshes
-the global `torcho` skill. `HC_INSTALL_NO_RESTART=1` keeps the current core and
-`HC_INSTALL_NO_SKILL=1` skips the skill refresh.
+signs `Herdr Core.app`, installs the binaries into `~/.local/bin`, refreshes
+the global `torcho` skill, and deploys the Herdr Desktop sidebar bundle from
+`packaging/herdr-sidebar` into `${HERDR_APP_CONFIG_DIR:-$HOME/.config/herdr-app}`.
+The sidebar step backs up the prior mods, layout, settings, and shared state
+under the install backup (`~/.local/share/herdr-core/backups/<timestamp>/sidebar`),
+materializes a symlinked mods directory without writing through to MyConf,
+merges `layouts.main-roles`, activates layout `main-roles`, and runs
+`herdr-app check` on the deployed mod; a failed check rolls the sidebar back to
+that backup. `HC_INSTALL_NO_RESTART=1` keeps the current core,
+`HC_INSTALL_NO_SKILL=1` skips the skill refresh, and
+`HC_INSTALL_NO_SIDEBAR=1` skips the sidebar deployment. Root installs skip the
+sidebar deployment because the Herdr Desktop config is user level. Restart
+Herdr Desktop if the updated mod does not reload in the open window.
+
+To deploy or repair only the sidebar, run `sh scripts/install-sidebar.sh`; it
+prints whether activation went through `herdr-app layout.switch` or
+`shared.json`. `sh scripts/rollback-local.sh [backup]` restores the sidebar
+alongside the binaries when that backup contains a sidebar snapshot, and
+`sh scripts/install-sidebar.sh --restore <sidebar backup>` restores a sidebar
+backup directly.
 
 ### Prebuilt packages from GitHub Releases
 
@@ -41,12 +58,20 @@ Windows (PowerShell):
 powershell -c "irm https://github.com/gongshangzheng/torcho-core/releases/latest/download/install.ps1 | iex"
 ```
 
-Each archive carries `herdr-core`, `torcho`, and the runtime files for its
-platform. The installer puts both binaries in the install directory and runs
-`torcho skill install --global` and `torcho skill check --global`. Set
-`HC_INSTALL_NO_SKILL=1` to skip the skill refresh. Root installs, install
-directories outside the user home, zip handoffs, and remote machine installs
-skip the refresh and print the reason.
+Each archive carries `herdr-core`, `torcho`, `install-sidebar.sh`, and the
+`herdr-sidebar` bundle alongside the runtime files for its platform. The
+installer puts both binaries in the install directory, runs
+`torcho skill install --global` and `torcho skill check --global`, and then
+deploys the bundled Herdr Desktop sidebar with the same script used by
+`scripts/install-local.sh` (backup under
+`~/.local/share/herdr-core/backups/sidebar-<timestamp>`, no writing through a
+mods or settings symlink, `herdr-app check` validation with rollback on
+failure). Set `HC_INSTALL_NO_SKILL=1` to skip the skill refresh and
+`HC_INSTALL_NO_SIDEBAR=1` to skip the sidebar deployment. Root installs,
+install directories outside the user home, zip handoffs, and remote machine
+installs skip the skill refresh and print the reason; root installs skip the
+sidebar deployment and print the reason. Windows installers report that the
+sidebar mirror is not yet implemented.
 
 Builds are available for Linux and macOS on x86_64 and aarch64, and Windows on x86_64.
 Linux builds are static. On Windows, templates and quoted shell commands need `sh` on PATH, such as Git for Windows provides.

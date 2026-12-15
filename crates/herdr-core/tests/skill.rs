@@ -140,6 +140,32 @@ fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
 }
 
 #[test]
+fn supervision_manual_documents_sidebar_deployment_verification_and_rollback() {
+    for needle in [
+        "## Deploy and manage the Herdr Desktop sidebar",
+        "packaging/herdr-sidebar/",
+        "scripts/install-sidebar.sh",
+        "distribution/install.sh",
+        "HC_INSTALL_NO_SIDEBAR=1",
+        "root installs skip it",
+        "~/MyConf/agents/herdr-app/",
+        "mods/sheet-side-roles",
+        "layouts/main-roles.json",
+        "settings-fragment.json",
+        "shared.json",
+        "herdr-app do layout.switch '{\"name\":\"main-roles\"}'",
+        "herdr-app check",
+        "torcho skill check --global",
+        ".verbatim-manifest.json",
+        "scripts/rollback-local.sh",
+        "scripts/install-sidebar.sh --restore",
+        "Herdr Desktop",
+    ] {
+        assert!(SKILL.contains(needle), "supervision manual misses sidebar text {needle:?}");
+    }
+}
+
+#[test]
 fn the_migrated_boundaries_reference_names_torcho_and_openspec_as_authority() {
     let boundaries = BOUNDARIES;
     assert!(boundaries.starts_with("#+TITLE:"), "org title keyword stays on the first line");

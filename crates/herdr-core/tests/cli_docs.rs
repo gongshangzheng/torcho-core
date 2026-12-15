@@ -302,6 +302,14 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
     let supervision = include_str!("../src/skill/supervision.md");
     let errors = check_torcho_markdown("crates/herdr-core/src/skill/supervision.md", supervision, &reference);
     assert!(errors.is_empty(), "{}", errors.join("\n"));
+    let sidebar = supervision
+        .split_once("## Deploy and manage the Herdr Desktop sidebar")
+        .expect("supervision manual carries the sidebar chapter")
+        .1;
+    assert!(sidebar.contains("herdr-app check") && sidebar.contains("HC_INSTALL_NO_SIDEBAR=1"));
+    let sidebar_errors =
+        check_torcho_markdown("crates/herdr-core/src/skill/supervision.md sidebar", sidebar, &reference);
+    assert!(sidebar_errors.is_empty(), "{}", sidebar_errors.join("\n"));
     let examples = supervision.lines().filter(|line| line.trim_start().starts_with("torcho ")).count();
     assert!(examples >= 20, "supervision manual carries command examples: {examples}");
 
