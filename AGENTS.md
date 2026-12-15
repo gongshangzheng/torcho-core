@@ -14,10 +14,13 @@ why.
 Can (`ogulcancelik`) maintains it. The code is authoritative; ask the
 maintainer about conflicting requirements.
 
-`hc --skill` prints the manual in `crates/herdr-core/src/SKILL.md`. The
-installable skill is the short stub in `skills/herdr-core/SKILL.md`: it says
-when to use hc and points to `hc --skill`, so it rarely changes.
-Keep the manual current when changing agent-facing behavior.
+`hc --skill` prints the terminal manual in
+`crates/herdr-core/src/skill/terminal.md`; `torcho --skill` prints the
+supervision manual in `crates/herdr-core/src/skill/supervision.md`. The
+installable skills are the short stubs in `skills/herdr-core/SKILL.md` and
+`skills/torcho/SKILL.md`: each says when to use its command and points to
+its own manual, so they rarely change.
+Keep the manuals current when changing agent-facing behavior.
 
 ## The rule
 

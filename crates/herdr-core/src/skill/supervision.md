@@ -1,6 +1,6 @@
 ---
 name: torcho
-description: "Use torcho to delegate a task leaf into its own worktree, supervise admitted runs, leases, workspaces, acceptance commands, human decisions, handover, recovery, and reaping; run `torcho --skill` for this full manual."
+description: "Use torcho for supervised multi-agent runs: delegate one OpenSpec tasks.org leaf into an isolated worktree under a single-writer write lease, check readiness and conflicts, run declared acceptance commands, record NeedsHuman decisions, hand over orphans after a parent terminal exits, and recover, reap, or close runs. Use it whenever the user asks for 多代理监督派发, 写租约, 孤儿接手, or 验收卡住, or mentions delegate, workspace, lease, verify, decide, ls --handover, delegate --workspace, reap, close, recover, doctor, board, torcho --skill, or torcho skill install/check, even when they never name torcho explicitly."
 ---
 
 # torcho: delegated runs that stay accountable
@@ -13,6 +13,21 @@ run `hc --skill`.
 
 Exact flags: `torcho <command> --help`. This manual prints with
 `torcho --skill` and is installed by `torcho skill install`.
+
+## When to read more
+
+- Read `references/agent-skill-boundaries.org` when a request sits between
+  layers: direct work in the current checkout versus a delegated run, a
+  terminal window versus a supervised run, an Orca-native worker versus a
+  torcho run, or a choice of remote-execution channel. That file defines
+  which tool owns which layer; this manual defines how torcho commands
+  behave. Read it before routing, not as a substitute for the command
+  surface below.
+- Turn to the terminal manual linked in the opening paragraph when the job
+  is starting, talking to, reading, or waiting for an interactive program
+  rather than admitting a supervised run. A supervised run is admitted by
+  `torcho delegate` alone; interactive terminal work stays with that
+  manual because it carries no leaf, lease, or acceptance record.
 
 ## Ideas
 
@@ -57,6 +72,10 @@ Set `worktree_root` in `~/.config/herdr-core/config.toml` or export
 `HC_ORCH_WORKTREE_ROOT` (the environment variable wins). When neither is set,
 `torcho workspace create` and `torcho delegate` refuse fail-closed with
 `worktree_root_unconfigured`; plain terminal commands stay unaffected.
+Failing closed matters because a guessed root could place a branch worktree
+inside the main checkout or another writer's tree, which would break the
+single-writer guarantee the lease is meant to prove. Plain terminal commands
+stay unaffected because they create no worktree and claim no lease.
 
 ```sh
 torcho workspace create <checkout> <name> <branch> <base>
@@ -129,7 +148,10 @@ Discretionary release requires coordinator credentials and a non-empty
 `--reason`; both are recorded in the audit. Clearing the recovery barrier also
 requires a non-empty recorded reason. Terminal and exec children filter
 `HC_ORCH_COORDINATOR_TOKEN` after explicit environment overrides merge; the
-daemon retains its boot environment.
+daemon retains its boot environment. Filtering matters because a delegated
+program holds only its own lease capability: if it also inherited the
+coordinator token, it could discretionarily release another run's lease and
+break the one-writer guarantee from inside the run it was meant to confine.
 
 ## Acceptance and human decisions
 
@@ -141,7 +163,10 @@ the evidence and moves the run to `Verified` with no person involved.
 
 A failing or unstartable command, an empty set, a timed-out command, a dirty
 tracked working tree (`evidence_dirty_worktree`), or a head that moved during
-the pass parks the run in `NeedsHuman` naming the cause. The commands do not
+the pass parks the run in `NeedsHuman` naming the cause. Parking an empty set
+matters for the same reason as parking a failure: with no declared command
+there is no observed pass, so treating silence as success would report green
+evidence that was never produced. The commands do not
 run again until `torcho decide <run_id> retry --reason <reason>` clears that
 evidence. `torcho decide <run_id> accept` is refused on a verification park;
 use `retry` or `abort`. The scan runs at startup and on every lifecycle
@@ -175,7 +200,11 @@ parent exit keep their chain state and join `pending_handover` in
 `torcho delegate --workspace <workspace_id>`, which refuses `Active` or
 `Blocked` write leases (`workspace_busy`), clears any `Stale` lease in audit
 order, reuses the worktree and branch unmodified with an incremented lease
-generation, and marks prior handover entries superseded.
+generation, and marks prior handover entries superseded. Incrementing
+`HC_ORCH_LEASE_GENERATION` on successor handover matters because the token
+and generation pair identifies the current holder: a stale holder from the
+previous generation cannot heartbeat or release under the new lease, so the
+successor's claim cannot be revoked by leftover credentials.
 
 ```sh
 torcho ls --handover
@@ -199,6 +228,42 @@ reopens a parked run only when its recorded workspace and terminal
 precondition still holds. `torcho doctor` reports holder, barrier, startup
 reconcile state, unreadable tables, git locks, and stale or blocked leases as
 observed.
+
+## Worked examples
+
+### Normal delegated run: delegate, wait, verify, reap
+
+Check readiness first, delegate one leaf with its acceptance commands, then
+wait for the run to settle or park. Reap and close only after the observed
+gates hold; if the wait reports `NeedsHuman`, decide `retry` or `abort`
+with a recorded reason instead of reaping past the park.
+
+```sh
+torcho graph <change> <checkout>
+torcho delegate <checkout> <change> <leaf_id> --role worker --accept 'cargo test' -- sh -c 'run-agent'
+torcho wait <run_id> --timeout 30
+torcho get <run_id>
+torcho reap <run_id>
+torcho close <run_id>
+```
+
+### Orphan handover: parent terminal exited
+
+List runs awaiting a successor, confirm no active or blocked write lease
+remains on the retained workspace, then delegate the next attempt onto that
+same workspace. The successor reuses the worktree and branch and receives an
+incremented lease generation.
+
+```sh
+torcho ls --handover
+torcho lease list --workspace-id <workspace_id>
+torcho delegate <checkout> <change> <leaf_id> --workspace <workspace_id> --accept 'cargo test' -- sh -c 'run-agent'
+torcho wait <run_id> --timeout 30
+```
+
+If `torcho delegate --workspace` refuses with `workspace_busy`, an active or
+blocked lease still holds the workspace; resolve that lease by its observed
+state first instead of forcing a second writer onto the same tree.
 
 ## Board documents
 
