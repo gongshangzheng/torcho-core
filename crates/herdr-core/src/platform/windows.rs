@@ -528,8 +528,13 @@ pub fn make_executable(_: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// The files of a release, as they sit beside herdr-core.exe.
+/// The required files of a release, as they sit beside herdr-core.exe.
 const RELEASE: [&str; 3] = ["herdr-core.exe", r"conpty\conpty.dll", r"conpty\x64\OpenConsole.exe"];
+
+/// Optional release files: swapped only when present beside the source, so a
+/// source carrying torcho.exe updates it in the same exchange and a source
+/// without it leaves the installed torcho.exe byte-identical.
+const OPTIONAL_RELEASE: [&str; 1] = ["torcho.exe"];
 
 /// The executable path of a running process, when the OS can report it.
 pub fn process_exe(pid: u32) -> Option<PathBuf> {
@@ -593,7 +598,7 @@ pub fn swap_in(from: &Path, dest: &Path, works: impl Fn(&Path) -> bool) -> io::R
                     && hex.bytes().all(|b| b.is_ascii_hexdigit())
             })
         };
-        let ours = ["herdr-core.exe", "conpty.dll", "openconsole.exe", "hc.exe"]
+        let ours = ["herdr-core.exe", "torcho.exe", "conpty.dll", "openconsole.exe", "hc.exe"]
             .iter()
             .flat_map(|f| ["old", "new", "failed"].map(|w| format!("{f}.{w}-")))
             .any(|prefix| name.strip_prefix(&prefix).is_some_and(tagged));
@@ -616,6 +621,15 @@ pub fn swap_in(from: &Path, dest: &Path, works: impl Fn(&Path) -> bool) -> io::R
             let (from, to) = (src.join(rel), dir.join(rel));
             if !from.is_file() {
                 continue; // a bare exe (an app's own build): its ConPTY stays
+            }
+            std::fs::create_dir_all(to.parent().unwrap())?;
+            std::fs::copy(&from, aside(&to, "new"))?;
+            done.push((aside(&to, "new"), to));
+        }
+        for rel in OPTIONAL_RELEASE {
+            let (from, to) = (src.join(rel), dir.join(rel));
+            if !from.is_file() {
+                continue; // no torcho.exe beside the source: the installed one stays
             }
             std::fs::create_dir_all(to.parent().unwrap())?;
             std::fs::copy(&from, aside(&to, "new"))?;

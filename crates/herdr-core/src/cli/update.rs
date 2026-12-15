@@ -141,11 +141,16 @@ pub(super) fn update(paths: &Paths, from: &std::path::Path, force: bool) -> Resu
     } else {
         call(paths, "server.status", json!({}))?
     };
+    let torcho_note = crate::platform::torcho_swap_note(from, &dest);
     let human = format!(
-        "{shown}: {was} -> {now}; core running again (pid {}), terminals kept{}",
+        "{shown}: {was} -> {now}; core running again (pid {}), terminals kept{}{}",
         status["pid"],
+        torcho_note.map(|note| format!("; {note}")).unwrap_or_default(),
         crate::platform::privacy_upgrade_notice(&dest)
     );
-    let json = json!({"path": shown, "was": was, "now": now, "restarted": restarted, "pid": status["pid"]});
+    let mut json = json!({"path": shown, "was": was, "now": now, "restarted": restarted, "pid": status["pid"]});
+    if let Some(note) = torcho_note {
+        json["torcho_exe"] = note.into();
+    }
     Ok(Out { json, human })
 }
