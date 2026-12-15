@@ -1,0 +1,46 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+OPENSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* TODO 建立运行身份、声明快照与兼容读取
+:PROPERTIES:
+:ID: 65a4fbf4-6e52-4908-929a-44a3a4655e30
+:FILES: crates/herdr-core/src/orchestration/run.rs,crates/herdr-core/src/orchestration/run/tests.rs,crates/herdr-core/src/api/types/orchestration.rs,crates/herdr-core/src/api/orchestration/mod.rs,crates/herdr-core/src/api/orchestration/delegate.rs,crates/herdr-core/src/orchestration/docs.rs,crates/herdr-core/src/orchestration/admission/tests.rs,crates/herdr-core/tests/orchestration_direct_delegate.rs,schema/hc.openrpc.json
+:RESOURCES: cargo-target
+:END:
+先写旧格式和混合格式测试。增加带来源的任务键、固化声明和仓库身份类型以及接手审计字段；保留值、文档和视图的兼容形状。此叶更新所有受影响的记录字面量；运行时派发仍可写缺省字段，下一叶接入实际声明。建立隔离会话启动混合快照的集成测试，与后续直传场景共用集成测试文件。
+
+** Acceptance Criteria
+- 使用基线形状旧记录和混合快照测试真实 ~RunFile~ 及 ~Table::load~，逐字段核对旧记录；确认旧 ~TaskRef~ 缺必填字段及非法显式声明仍失败。用真实 core 启动混合快照，验证 ~orch_unreadable_tables~ 为空，查询保留任务身份、声明和接手元数据。不得替换读写实现或启动对账模块。
+- 实现阶段串行执行 ~cargo test --locked -p herdr-core --lib orchestration::run::tests~、~cargo test --locked -p herdr-core --test orchestration_direct_delegate~、~HC_UPDATE_SCHEMA=1 cargo test --locked -p herdr-core --test m0~ 与 ~cargo test --locked -p herdr-core --test compat~；检查 schema 变动对应新增视图字段。
+- ~cargo fmt --all -- --check~ 退出 0。用 ~wc -c~ 逐一确认本叶新增和修改的 Rust 文件小于 48,000 字节；预计超过上限时先拆出测试再继续。
+
+* TODO 在共享计划中统一候选与持有者仲裁
+:PROPERTIES:
+:ID: a9882d0d-ca1c-459b-8a1c-c6c7c4228c52
+:DEPENDS_ON: 65a4fbf4-6e52-4908-929a-44a3a4655e30
+:FILES: crates/herdr-core/src/orchestration/admission/mod.rs,crates/herdr-core/src/orchestration/admission/tests.rs,crates/herdr-core/src/orchestration/graph.rs,crates/herdr-core/src/orchestration/graph/tests.rs,crates/herdr-core/src/runtime/tests_orchestration.rs,crates/herdr-core/src/api/orchestration/delegate.rs,crates/herdr-core/tests/orchestration_delegate.rs
+:RESOURCES: cargo-target
+:END:
+先加共享计划与图模式声明快照回归。按任务复合键建模两种候选，持有者从 ~Run~ 取仓库与声明；移除持有者图查表。合并同轮声明、容量窗口、排序、采样新鲜性和原子准入。图模式派发使用计划选中的声明写入 ~Run~，~graph~ 保留图叶视图并允许标出直传持有者。直传调用入口由下一叶接入。
+
+** Acceptance Criteria
+- 用真实纯计划函数和具体值覆盖不同来源同刻及不同时刻的排序、相同标识文本的命名空间、两项上限、启动/采样门、同仓写域和资源冲突、跨仓放行、旧持有者整仓保护。在隔离 core、真实 Git 与 OpenSpec 下证明图模式固化声明，变更删除或改写不改变原持有者的冲突结果。不得以替换 OpenSpec 实现的脚本覆盖新行为。
+- 实现阶段串行执行 ~cargo test --locked -p herdr-core --lib orchestration::admission~、~cargo test --locked -p herdr-core --lib orchestration::graph~、~cargo test --locked -p herdr-core --lib runtime::tests_orchestration~、~cargo test --locked -p herdr-core --test orchestration_delegate~。执行集成测试时提供真实 OpenSpec CLI 和兼容 Node。
+- 先拆出 ~graph.rs~ 的测试模块，再修改图和冲突逻辑。~cargo fmt --all -- --check~ 退出 0；用 ~wc -c~ 逐一确认本叶新增和修改的 Rust 文件小于 48,000 字节。
+
+* TODO 接入直传 CLI、接手审计与端到端验收
+:PROPERTIES:
+:ID: 97b5031f-f021-4758-844a-5e6277fa4569
+:DEPENDS_ON: a9882d0d-ca1c-459b-8a1c-c6c7c4228c52
+:FILES: crates/herdr-core/src/api/types/orchestration.rs,crates/herdr-core/src/api/orchestration/delegate.rs,crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/api.rs,crates/herdr-core/src/api/methods.rs,crates/herdr-core/src/orchestration/git.rs,crates/herdr-core/src/orchestration/run/orphan.rs,crates/herdr-core/src/skill/supervision.md,crates/herdr-core/src/skill/boundaries.org,crates/herdr-core/tests/orchestration_direct_delegate.rs,crates/herdr-core/tests/cli_docs.rs,schema/hc.openrpc.json
+:RESOURCES: cargo-target
+:END:
+先写 CLI、直接 RPC 和真实派发的用例。接入 ~--direct~ 旗标及输入校验，解析已登记的 Git 仓库，直传路径跳过 OpenSpec，复用同一计划、持久化和供应路径。接手通过工作区和租约规则后记录新旧声明的审计。更新监督手册及边界参考，重新生成方法表模式。
+
+** Acceptance Criteria
+- 使用真实 clap 测试图模式的原位置参数与程序尾部、直传模式的旗标与原 argv、参数互斥，以及动词/RPC 映射。用真实 RPC 直接提交错误模式、无效标识、空写域、无效模式和未登记 checkout，核对拒绝字段与无派发副作用。
+- 端到端测试用隔离 ~HC_SESSION~、scratch XDG 路径和真实 Git/PTY/core。用已登记且无 ~openspec/~ 的 checkout，在无 OpenSpec 可执行文件的 core 环境派发，核查 argv、worktree、租约和 ~ls/get~；另用真实 OpenSpec 检查双向混跑冲突与图行投影。覆盖同 id 并发拒绝、终止后复用、空验收停放、非空验收的真实执行、整仓旗标、资源互斥、有效及拒绝的声明变更接手、重启后的接手审计。测试不得使用伪造 CLI、替换进程、注入 mock 探针或重实现准入算法。
+- 实现阶段串行执行 ~cargo test --locked -p herdr-core --lib cli::orch::tests~、~cargo test --locked -p herdr-core --test orchestration_direct_delegate --test orchestration_handover --test cli_docs --test compat~、~HC_UPDATE_SCHEMA=1 cargo test --locked -p herdr-core --test m0~ 和 ~just check~；验证文档示例与真实帮助一致。外盘 macOS 环境需使用 ~HC_TEST_BIN~ 和 ~HC_TEST_TORCHO~ 指向同一构建的内盘副本，测试后清理 scratch；所有 Cargo 调用共享既有 target-dir。
+- 用 ~wc -c~ 确认所有新增和修改的 Rust 文件小于 48,000 字节；~api.rs~ 预计触及上限时先拆方法表模块。报告逐项记录测试结果和文件大小。

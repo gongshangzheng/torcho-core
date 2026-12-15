@@ -1,0 +1,60 @@
+#+TITLE: Spec Delta — orchestration/admission-scheduling
+
+* ADDED Requirements
+
+** Requirement: Admission uses frozen claims for both task sources
+每次派发 SHALL 将准入所用的写域类别、已验证文件模式和资源 token 固化到 =Run=；
+共享计划 SHALL 从非终止 =Run= 获取持有者声明，从已选候选获取同轮声明，并在
+同仓范围应用既有写域与资源冲突规则。旧记录缺少声明时 SHALL 保守地占用整仓；
+仓库无法证明时 SHALL 按可能同仓处理。程序 SHALL 不调用 OpenSpec 来补读任何
+已有运行的声明。
+
+*** Scenario: Graph holder keeps its admitted claim after its document changes
+- *WHEN* 图叶运行获准后，调用方删除或更改该叶的文件与资源声明，再派发与原声明冲突的直传任务
+- *THEN* 计划拒绝直传候选并命名已有运行与原冲突项；更改后的图只为图候选提供输入
+
+*** Scenario: A direct holder competes with a graph candidate
+- *WHEN* 直传运行持有与图候选相交的写域或同名资源，且两者属于同仓
+- *THEN* 图报告的候选原因为写域或资源冲突，持有者含直传运行 id，报告无直传候选行
+
+*** Scenario: Legacy holder without a claim is protected conservatively
+- *WHEN* 已加载的旧格式非终止记录缺少声明，且同仓候选等待准入
+- *THEN* 计划报告整仓冲突，在旧运行终止后取消该冲突
+
+* MODIFIED Requirements
+
+** Requirement: One pass admits at most a bounded number of leaves
+单次 =admission::plan= SHALL 按共享窗口及 =MAX_ADMISSIONS_PER_PASS= 上限至多
+准入两个候选，覆盖图叶及直传任务。先就绪先行；同刻 OpenSpec 先于直传，OpenSpec
+按变更名再按叶 id，直传按任务 id 排序。图就绪时间沿用首次观测值；直传采用请求
+到达时刻。窗口有余位而超出轮次上限的候选 SHALL 报 =capped=。
+
+*** Scenario: A wide-open window still admits only two
+- *WHEN* 同轮给定五个互不冲突的就绪候选，包含图与直传两种来源，且至少有五个空闲槽位
+- *THEN* 计划按共享顺序选中两项，另外三项报告 =capped=
+
+*** Scenario: The oldest ready leaf goes first
+- *WHEN* 同轮提供就绪时间不同或相同的图候选和直传候选，输入声明、时间和采样完全一致
+- *THEN* 最早就绪者先行，同刻按来源和身份排序；改变输入枚举顺序时选中的完整任务键与槽位顺序保持一致
+
+*** Scenario: The cap is observable
+- *WHEN* 计划已选中两项且仍有其他互不冲突的就绪候选和槽位
+- *THEN* 计划将超出轮次上限的候选列为 =not_admitted=，原因为 =capped=
+
+** Requirement: On-demand admission is atomic and gated by startup reconciliation
+=run.delegate= SHALL 在同一 =Core.state= 临界区核查 =startup_reconciled=、
+各表可读性、采样新鲜性与新鲜运行事实，执行计划、验证任务键和冲突并写入
+=Admitted=。两种来源 SHALL 共用这些门与主机负载、内存及占用窗口。启动对账
+未完成时，=startup_reconcile_pending= SHALL 优先于图和采样拒绝。
+
+*** Scenario: Concurrent delegates for the same leaf serialize atomically and only one admits
+- *WHEN* 两个请求并发派发同一图叶或同一直传 id
+- *THEN* 两次判定与写入串行化，最多一项产生 =Admitted=，另一项报告占用
+
+*** Scenario: Startup reconcile refusal is never overwritten by graph or sample refusals
+- *WHEN* 启动对账未完成且图读取或采样也失败
+- *THEN* 准入报告 =startup_reconcile_pending=，命名已记录的启动原因
+
+*** Scenario: Stale sample gathered before the lock is refused under the lock
+- *WHEN* 进入临界区时样本年龄超过 =SAMPLE_MAX_AGE_MS=
+- *THEN* 两种来源均以 =resource_sample_unavailable= 拒绝并报告年龄，无 =Admitted= 写入
