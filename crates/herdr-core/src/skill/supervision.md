@@ -19,10 +19,10 @@ Exact flags: `torcho <command> --help`. This manual prints with
 - Read `references/agent-skill-boundaries.org` when a request sits between
   layers: direct work in the current checkout versus a delegated run, a
   terminal window versus a supervised run, an Orca-native worker versus a
-  torcho run, or a choice of remote-execution channel. That file defines
-  which tool owns which layer; this manual defines how torcho commands
-  behave. Read it before routing, not as a substitute for the command
-  surface below.
+  supervised run admitted through torcho, or a choice of remote-execution
+  channel. That file defines which tool owns which layer; this manual
+  defines how torcho commands behave. Read it before routing, not as a
+  substitute for the command surface below.
 - Turn to the terminal manual linked in the opening paragraph when the job
   is starting, talking to, reading, or waiting for an interactive program
   rather than admitting a supervised run. A supervised run is admitted by
