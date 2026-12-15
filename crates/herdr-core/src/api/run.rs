@@ -2,20 +2,58 @@
 
 use super::*;
 
-pub(super) async fn terminal_run(core: Ctx<'_>, mut p: RunParams) -> Result<RunResult, RpcError> {
+#[derive(Default)]
+pub(super) struct RoleCarrier {
+    pub body: String,
+    pub skills: Vec<std::path::PathBuf>,
+    pub role_file: Option<std::path::PathBuf>,
+}
+
+pub(super) async fn terminal_run(core: Ctx<'_>, p: RunParams) -> Result<RunResult, RpcError> {
+    terminal_run_with_role(core, p, RoleCarrier::default()).await
+}
+
+pub(super) async fn terminal_run_with_role(
+    core: Ctx<'_>,
+    mut p: RunParams,
+    role: RoleCarrier,
+) -> Result<RunResult, RpcError> {
     // A template is found only by template lookup, never by terminal name.
     let template = match p.argv.first() {
         Some(name) => crate::templates::load(&core.paths, name)?,
         None => None,
     };
-    let first = template.as_ref().map(|t| crate::templates::first_message(t, &p.argv[1..].join(" ")));
+    let task = p.argv.get(1..).unwrap_or(&[]).join(" ");
+    let first = template.as_ref().map(|t| crate::templates::first_message_with_role(t, &role.body, &task));
+    let adapter_input = crate::orchestration::role_adapters::AdapterInput {
+        role_file: role.role_file.as_deref(),
+        skills: &role.skills,
+    };
     match (&template, p.line.take(), p.argv.is_empty()) {
         // A shell line (VAR=value prefixes, quotes, ~); sh replaces itself with a single command.
-        (Some(t), None, _) => p.argv = vec!["sh".into(), "-c".into(), t.command.clone()],
+        (Some(t), None, _) => {
+            let command = match crate::orchestration::role_adapters::adapt(
+                crate::orchestration::role_adapters::Invocation::Command(&t.command),
+                &adapter_input,
+            ) {
+                crate::orchestration::role_adapters::AdaptedProgram::Command(command) => command,
+                crate::orchestration::role_adapters::AdaptedProgram::Argv(_) => t.command.clone(),
+            };
+            p.argv = vec!["sh".into(), "-c".into(), command];
+        }
         // The shell is this machine's: the caller may be on another kind.
         (None, Some(line), true) => p.argv = crate::platform::shell_line(&line),
         (None, None, true) => p.argv = crate::config::load(&core.paths.config)?.shell()?,
-        (None, None, false) => {}
+        (None, None, false) => {
+            let original = std::mem::take(&mut p.argv);
+            p.argv = match crate::orchestration::role_adapters::adapt(
+                crate::orchestration::role_adapters::Invocation::Argv(&original),
+                &adapter_input,
+            ) {
+                crate::orchestration::role_adapters::AdaptedProgram::Argv(argv) => argv,
+                crate::orchestration::role_adapters::AdaptedProgram::Command(_) => original,
+            };
+        }
         _ => return Err(RpcError::invalid_params("give argv or line, not both")),
     }
     let quiet_ready = template.as_ref().is_some_and(|t| t.ready_when_quiet);
@@ -282,6 +320,7 @@ pub(crate) fn child_env(base: BTreeMap<String, String>, extra: BTreeMap<String, 
     env.retain(|key, _| {
         !crate::platform::resume_env(key.as_ref())
             && !crate::platform::environment_key_eq(key.as_ref(), crate::orchestration::identity::COORDINATOR_TOKEN)
+            && !crate::platform::environment_key_eq(key.as_ref(), "HC_ORCH_COORDINATOR_TOKEN")
     });
     if let Ok(session) = std::env::var("HC_SESSION") {
         env.insert("HC_SESSION".into(), session);

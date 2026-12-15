@@ -1,0 +1,173 @@
+#+TITLE: Spec Delta — orchestration/roles-and-reports
+
+* MODIFIED Requirements
+
+** Requirement: The trust boundary is stated
+
+The daemon SHALL authorize mutations only through a verified coordinator capability or a
+target-bound run capability.
+
+*** Scenario: The coordinator token authorizes the coordinator
+- *WHEN* a request carries ~coordinator_token~ whose digest equals the digest of the boot-time coordinator credential from ~TORCHO_COORDINATOR_TOKEN~ or from the validated persistent token file
+- *THEN* the request is evaluated as the coordinator role
+
+*** Scenario: A wrong coordinator token falls through
+- *WHEN* a request carries a ~coordinator_token~ whose digest does not match
+- *THEN* the field is treated as absent, the caller resolves through its run token if one matches, or holds worker at most, and the refusal names what was checked
+
+*** Scenario: A run token acts only within its own run
+- *WHEN* a request carries ~capability_token~ matching a bound lease's digest and generation
+- *THEN* the trusted identity names that lease, run, and attempt, and authorizes only a matching own release or own report within the allowed state window
+
+*** Scenario: The persistent token file authorizes the coordinator
+- *WHEN* the daemon starts without ~TORCHO_COORDINATOR_TOKEN~ and reads a 0600 file at ${XDG_CONFIG_HOME:-$HOME/.config}/torcho/coordinator.token containing one 64-character hexadecimal value with one optional trailing newline
+- *THEN* a request carrying that token is evaluated as the coordinator role
+
+*** Scenario: The environment places a file-loaded coordinator credential out of reach of child processes
+- *WHEN* the daemon starts with the persistent token file and a worker terminal environment is read
+- *THEN* it carries neither ~TORCHO_COORDINATOR_TOKEN~ nor ~HC_ORCH_COORDINATOR_TOKEN~
+
+*** Scenario: A coordinator-role run's token still cannot coordinate
+- *WHEN* a request carries the capability token of a run whose recorded role is coordinator and asks to merge, remove, decide, or clear the barrier
+- *THEN* the request is refused with ~role_denied~ naming the worker role, the operation, and the coordinator role; the run-token path grants only the run's own release and report, whatever the recorded role
+
+*** Scenario: A released lease's token authorizes nothing
+- *WHEN* a caller presents a token whose digest matched a lease record that is no longer in the lease table
+- *THEN* the run-token identity does not resolve and every identity-dependent mutation is refused without a record change
+
+*** Scenario: A caller address without a token is a worker
+- *WHEN* a request carries only a ~caller~ terminal address, bound or unbound, and no matching token
+- *THEN* every identity-dependent mutation is refused without changing records, whatever role the addressed run records; the address only supplies attribution
+
+*** Scenario: A coordinator run's terminal address grants no authority
+- *WHEN* a request with no token states the ~caller~ address of a run whose recorded role is coordinator and asks to merge, remove, decide, or clear the barrier
+- *THEN* the request is refused with ~role_denied~ naming the worker role, the operation, and the coordinator role, and the recorded role of the addressed run is unchanged
+
+*** Scenario: A wrong run token cannot be upgraded by its caller address
+- *WHEN* a request presents a ~capability_token~ whose digest matches no live lease and states a ~caller~ address bound to a run with an admitted role
+- *THEN* the request is refused before any write; the caller address supplies no credential or own-run binding
+
+*** Scenario: No statement grants authority
+- *WHEN* a request carries no matching token
+- *THEN* no method except ~run.delegate~ reads a ~role~ request field, and the caller resolves as the caller-address rules above state
+
+*** Scenario: A worker terminal's environment has no coordinator token
+- *WHEN* the daemon delegates a run and the run terminal's environment is read
+- *THEN* it carries no ~HC_ORCH_COORDINATOR_TOKEN~, whatever the daemon's boot environment carried
+
+*** Scenario: An acceptance exec's environment has no coordinator token
+- *WHEN* the verify executor runs a declared acceptance command and the command prints its environment
+- *THEN* the printed environment carries no ~HC_ORCH_COORDINATOR_TOKEN~ and no digest material
+
+*** Scenario: Explicit environment overrides cannot restore the credential
+- *WHEN* terminal.run or machine.exec receives an explicit HC_ORCH_COORDINATOR_TOKEN override
+- *THEN* the final child environment omits that variable
+- *WHEN* a request carries no matching token
+- *THEN* no method except ~run.delegate~ reads a ~role~ request field, and the caller resolves as the caller-address rules above state
+
+*** Scenario: A worker process can report, not verify
+- *WHEN* a caller reports its own attempt with the matching run capability and generation while the bound lease exists and the record has not reached Reaped or Terminated, including Settled, Verified, and parked states
+- *THEN* the disposition is recorded for the trusted run and attempt, independently of proven exit or the request's caller address
+
+*** Scenario: Missing or foreign report credentials refuse without changes
+- *WHEN* a report carries no token, a wrong token, a token belonging to another run, or a released lease's token
+- *THEN* the request is refused and the target report is unchanged
+
+*** Scenario: A coordinator completes a report after lease deletion
+- *WHEN* the lease has been deleted and an authorized coordinator submits a legal disposition before Reaped or Terminated
+- *THEN* the disposition is recorded and can satisfy the reclaim gate
+
+*** Scenario: A report after the chain has moved is refused
+- *WHEN* ~run.report~ names a Reaped or Terminated record
+- *THEN* the request is refused, the recorded disposition stands, and no token reopens it
+
+*** Scenario: A worker process cannot merge
+- *WHEN* the worker program inside a run terminal calls ~workspace.merge~
+- *THEN* the daemon refuses with the three-part refusal, exactly as for any other worker caller
+
+*** Scenario: Role never substitutes for the token
+- *WHEN* a coordinator-role caller asks for an operation that requires presenting the lease token it does not hold
+- *THEN* the request is refused for the missing capability, the coordinator token grants no substitute, and a live owner's lease is released only by its own token or a discretionary release with a reason
+
+*** Scenario: The audit records a discretionary release as discretionary
+- *WHEN* a discretionary release succeeds against a live owner
+- *THEN* the audit event carries ~discretionary~ true and the stated ~reason~, under an action distinguishable from a token-owner release
+
+** Requirement: The coordinator token is never inherited by a child process
+
+The daemon SHALL reduce the coordinator credential to a digest held in memory at boot. Terminal and
+exec environment builders remove ~TORCHO_COORDINATOR_TOKEN~ and ~HC_ORCH_COORDINATOR_TOKEN~ after
+all explicit overrides merge, using platform environment-key comparison. They never add the digest
+to child environments or outputs. The daemon does not mutate its global process environment in the
+multithreaded runtime.
+
+*** Scenario: A worker terminal's environment has no coordinator token
+- *WHEN* the daemon delegates a run and the run terminal's environment is read
+- *THEN* it carries no ~TORCHO_COORDINATOR_TOKEN~ and no ~HC_ORCH_COORDINATOR_TOKEN~, whatever the daemon's boot environment carried
+
+*** Scenario: An acceptance exec's environment has no coordinator token
+- *WHEN* the verify executor runs a declared acceptance command and the command prints its environment
+- *THEN* the printed environment carries no ~TORCHO_COORDINATOR_TOKEN~, no ~HC_ORCH_COORDINATOR_TOKEN~ and no digest material
+
+*** Scenario: Explicit environment overrides cannot restore the credential
+- *WHEN* terminal.run or machine.exec receives an explicit ~TORCHO_COORDINATOR_TOKEN~ or ~HC_ORCH_COORDINATOR_TOKEN~ override
+- *THEN* the final child environment omits both variables
+
+* ADDED Requirements
+
+** Requirement: Persistent coordinator token loading fails closed
+
+The daemon SHALL validate the persistent token file before startup use, reject invalid files without
+secret output, and continue terminal startup.
+
+*** Scenario: A valid persistent token file loads once at startup
+- *WHEN* no override variable is present, the file has mode 0600 and owner equal to the effective uid, and its content is 64 hexadecimal characters plus one newline
+- *THEN* coordinator operations carrying that token succeed and no file is created
+
+*** Scenario: A loose token file is rejected and panels still start
+- *WHEN* no override variable is present and the file mode allows group or other access
+- *THEN* stderr records reason=permission, coordinator operations are refused, and a terminal panel still starts
+
+*** Scenario: An invalid token file is rejected and panels still start
+- *WHEN* no override variable is present and the file contains an empty value, an interior newline or a non-hexadecimal character
+- *THEN* stderr records reason=format, coordinator operations are refused, and a terminal panel still starts
+
+*** Scenario: An oversized token file is rejected
+- *WHEN* no override variable is present and the token file length exceeds 128 bytes
+- *THEN* stderr records reason=size, the coordinator credential stays absent, and no token or digest material is printed
+
+*** Scenario: A missing token file starts unauthenticated
+- *WHEN* no override variable is present and the token file does not exist
+- *THEN* no file is created, no rejection diagnostic is emitted, coordinator operations are refused and terminal panels start
+
+*** Scenario: The environment override replaces the file source
+- *WHEN* ~TORCHO_COORDINATOR_TOKEN~ contains a valid 64-character hexadecimal value and the token file contains another valid value
+- *THEN* the environment value authorizes coordinator operations and the file value does not
+
+*** Scenario: An empty override variable never falls back to the file
+- *WHEN* ~TORCHO_COORDINATOR_TOKEN~ is set to an empty or whitespace-only value while the token file is valid
+- *THEN* the daemon refuses startup with the invalid digest error, and a torcho CLI operation sends the empty token, receives role_denied, and leaves the file unread
+
+*** Scenario: CLI reads the persistent token when the environment is absent
+- *WHEN* a torcho coordinator operation runs without ~TORCHO_COORDINATOR_TOKEN~ and the session token file is valid
+- *THEN* the CLI sends that token and the operation lands
+
+*** Scenario: A rejected file in the CLI leaves the request unauthenticated
+- *WHEN* a torcho coordinator operation runs without the override and the session token file has loose permissions
+- *THEN* stderr records reason=permission, the request carries no valid coordinator token, and the coordinator operation is refused
+
+** Requirement: Isolated tests do not read the host coordinator token
+
+Every isolated test session in this change SHALL point HOME, XDG_CONFIG_HOME, XDG_STATE_HOME and
+XDG_RUNTIME_DIR inside its scratch root before spawning the daemon or CLI. The daemon and CLI
+resolve the token path from that session root. A session without a token file starts
+unauthenticated. A file-source scenario writes its fixture token only under that scratch config root
+and asserts both the loaded digest path and the absence of host-file dependence.
+
+*** Scenario: An isolated session without a token file stays unauthenticated
+- *WHEN* an orchestration identity test session starts with its config root in scratch storage and no token bytes anywhere under it
+- *THEN* coordinator operations fail closed, terminal operations work, and the host token file is not consulted
+
+*** Scenario: A file-source scenario uses only the session token file
+- *WHEN* an identity test writes a valid 0600 token fixture under the session torcho config directory and starts the daemon
+- *THEN* coordinator operations carrying the fixture token succeed through the persistent-file path

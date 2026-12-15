@@ -236,25 +236,25 @@ pub struct StatusResult {
     pub logout_linger_user: Option<String>,
     /// Orchestration counters: active runs. Absent when unreadable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub orch_active_runs: Option<usize>,
+    pub torcho_active_runs: Option<usize>,
     /// Orchestration counters: parked runs (Blocked or NeedsHuman).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub orch_parked_runs: Option<usize>,
+    pub torcho_parked_runs: Option<usize>,
     /// Orchestration counters: held write leases (active or blocked).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub orch_held_leases: Option<usize>,
+    pub torcho_held_leases: Option<usize>,
     /// Whether startup orchestration audit scan, table load, and reconcile succeeded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub orch_startup_reconciled: Option<bool>,
-    /// Retained startup orchestration error when `orch_startup_reconciled` is false.
+    pub torcho_startup_reconciled: Option<bool>,
+    /// Retained startup orchestration error when `torcho_startup_reconciled` is false.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub orch_startup_error: Option<String>,
+    pub torcho_startup_error: Option<String>,
     /// Unreadable orchestration table files detected at startup.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub orch_unreadable_tables: Vec<String>,
+    pub torcho_unreadable_tables: Vec<String>,
     /// Pending handover count for successor coordinators.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub orch_pending_handover: Option<usize>,
+    pub torcho_pending_handover: Option<usize>,
 }
 
 #[derive(Deserialize, JsonSchema)]

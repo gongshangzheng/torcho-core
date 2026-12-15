@@ -239,6 +239,7 @@ pub struct RunView {
     pub attempt: u32,
     pub state: String,
     pub role: String,
+    pub work_role: String,
     #[serde(default)]
     pub acceptance: Vec<String>,
     pub panel: String,
@@ -277,7 +278,8 @@ pub struct DelegateParams {
     pub change: String,
     /// The leaf id to delegate.
     pub leaf_id: String,
-    /// The admitted run role; omitted uses the graph role or worker.
+    /// The admitted work role: architect, planner, executor, reviewer, explorer, tester, writer,
+    /// researcher, coordinator, or worker; omitted uses the graph role or worker.
     #[arg(long)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,

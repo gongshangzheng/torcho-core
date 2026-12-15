@@ -110,6 +110,7 @@ fn run_view_in_state(st: Option<&crate::runtime::State>, record: &Run) -> RunVie
         attempt: record.attempt,
         state: wire(&record.state),
         role: record.role.clone(),
+        work_role: record.work_role.clone().unwrap_or_else(|| record.role.clone()),
         acceptance: record.acceptance.clone(),
         panel: wire(&record.panel),
         survival: wire(&record.survival),
@@ -174,6 +175,7 @@ fn not_found(what: &str, id: &str) -> RpcError {
 
 mod delegate;
 mod lease;
+mod role_mount;
 mod run;
 mod workspace;
 

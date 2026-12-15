@@ -157,6 +157,7 @@ pub(in crate::api) async fn run_close(core: Ctx<'_>, p: RunIdParams) -> Result<R
         )?)
     };
     save(core).await?;
+    super::role_mount::remove_role_file(&core.paths.state, &p.run_id)?;
     Ok(view)
 }
 

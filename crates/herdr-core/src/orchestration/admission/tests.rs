@@ -378,6 +378,7 @@ async fn plan_writes_nothing() {
     use crate::orchestration::DIR;
     let root = crate::test_tmp().join(format!("hc-admission-writes-{}", crate::platform::random_hex()));
     let paths = crate::paths::Paths {
+        coordinator_token_path: root.join("torcho/coordinator.token"),
         state: root.join("state"),
         config: root.join("config.toml"),
         socket: root.join("run/core.sock"),
@@ -386,6 +387,7 @@ async fn plan_writes_nothing() {
     paths.create_dirs().expect("state dirs");
     let core = crate::runtime::Core::start(
         crate::paths::Paths {
+            coordinator_token_path: root.join("torcho/coordinator.token"),
             state: root.join("state"),
             config: root.join("config.toml"),
             socket: root.join("run/core.sock"),
@@ -465,6 +467,7 @@ fn sample_run(change: &str, leaf: &str) -> crate::orchestration::run::Run {
         survival: Survival::EphemeralParent,
         panel: crate::orchestration::run::Panel::NoPanel,
         role: "worker".into(),
+        work_role: Some("worker".into()),
         task: TaskRef { change: change.into(), leaf: leaf.into() },
         acceptance: Vec::new(),
         machine: None,

@@ -48,8 +48,8 @@ fn the_two_manuals_split_with_one_cross_reference_line_each() {
     assert_eq!(terminal_pointers.len(), 1, "terminal manual has one torcho pointer: {terminal_pointers:?}");
     assert!(!terminal.contains("## Orchestrate supervised runs"), "supervised-run chapter is gone from terminal");
     for supervised in [
-        "HC_ORCH_LEASE_TOKEN",
-        "HC_ORCH_LEASE_GENERATION",
+        "TORCHO_LEASE_TOKEN",
+        "TORCHO_LEASE_GENERATION",
         "torcho delegate",
         "torcho workspace",
         "torcho lease",
@@ -86,8 +86,57 @@ fn the_two_manuals_split_with_one_cross_reference_line_each() {
             "supervision manual must not copy terminal text: {terminal_chapter}"
         );
     }
+    for supervised in [
+        "TORCHO_COORDINATOR_TOKEN",
+        "TORCHO_LEASE_TOKEN",
+        "TORCHO_LEASE_GENERATION",
+        "TORCHO_WORKTREE_ROOT",
+        "${XDG_CONFIG_HOME:-$HOME/.config}/torcho/coordinator.token",
+        "0600",
+        "install-local",
+    ] {
+        assert!(supervision.contains(supervised), "supervision manual must state the token rules: {supervised}");
+    }
     assert!(supervision.contains("name: torcho"), "supervision manual opens with torcho frontmatter");
     assert!(supervision.contains("For terminal operations,\nrun `hc --skill`."), "supervision points to hc --skill");
+}
+
+#[test]
+fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
+    for needle in [
+        "## Session boundary",
+        "HC_SESSION",
+        "HC_TERMINAL_SOCKET",
+        "torcho.role",
+        "torcho.perm",
+        "torcho.title",
+        "torcho.run",
+        "<work-role>-<short>",
+        "TORCHO_ROLE",
+        "TORCHO_PERM",
+        "TORCHO_TITLE",
+        "TORCHO_RUN_ID",
+        "TORCHO_SKILLS",
+        "TORCHO_ROLE_FILE",
+        "TORCHO_LEASE_TOKEN",
+        "TORCHO_LEASE_GENERATION",
+        "TORCHO_COORDINATOR_TOKEN",
+        "TORCHO_WORKTREE_ROOT",
+        "$XDG_CONFIG_HOME/torcho/roles/<role>.md",
+        "<checkout>/.torcho/roles/<role>.md",
+        "invalid_role_profile",
+        "role_skill_not_found",
+        "<state>/orchestration/roles/<run_id>.md",
+        "template body, role body, task text",
+        "--append-system-prompt",
+        "--no-skills",
+        "-ns",
+        "--role",
+    ] {
+        assert!(SKILL.contains(needle), "supervision manual misses {needle:?}");
+    }
+    assert!(!SKILL.contains("HC_ORCH_"), "supervision manual uses torcho variable names");
+    assert!(!SKILL.contains("--parent"), "delegate has no --parent flag");
 }
 
 #[test]
@@ -519,6 +568,14 @@ fn install_local_refreshes_global_skill_through_installed_torcho_before_restart(
         "backup, install, and check run after torcho install and before restart"
     );
     assert!(backup < absent && absent < install, "absent marker branch precedes the refresh");
+    let token_prep = script.find("\nprepare_coordinator_token\n").expect("token preparation call");
+    assert!(token_prep < script.find("cargo build").unwrap(), "token preparation precedes the build");
+    assert!(token_prep < restart, "token preparation precedes restart");
+    assert!(script.contains("openssl rand -hex 32"), "missing token is generated with openssl");
+    assert!(
+        script.contains("token_dir=\"${XDG_CONFIG_HOME:-$HOME/.config}/torcho\""),
+        "token path resolves under the XDG config home"
+    );
     assert!(script.contains("HC_INSTALL_NO_SKILL"), "opt-out flag is honoured");
     assert!(script.contains("skipping torcho skill refresh (HC_INSTALL_NO_SKILL=1)"), "skip line is printed");
     assert!(

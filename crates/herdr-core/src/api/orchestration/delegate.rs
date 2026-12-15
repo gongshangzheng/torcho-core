@@ -1,4 +1,5 @@
 use super::*;
+use crate::orchestration::roles::WorkRole;
 
 pub(super) async fn plan_target(
     core: &Core,
@@ -103,7 +104,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             return Err(RpcError::invalid_params(format!("reclaim_policy {other:?} is not when_done or never")));
         }
     };
-    let requested_role = p.role.as_deref().map(Role::parse).transpose()?;
+    let requested_role = p.role.as_deref().map(WorkRole::parse).transpose()?;
 
     if !core.startup_reconciled() {
         let detail = core.lock().orchestration.startup_error().map(|e| format!(": {e}")).unwrap_or_default();
@@ -154,6 +155,10 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         ));
     }
     let source = Ok(graph::GraphFacts { leaves, accepted: graph::accepted_async(&target).await });
+    let suggestion = leaf.task_role.as_deref().and_then(|value| WorkRole::parse(value).ok());
+    let work_role = crate::orchestration::roles::resolve_work_role(requested_role, suggestion);
+    let roots = crate::orchestration::role_config::Roots::from_env(&checkout);
+    let profile = crate::orchestration::role_config::resolve(work_role, &roots)?;
 
     let sample_now = now_ms();
     let live_terminals = {
@@ -167,7 +172,6 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
 
     let run_id = crate::platform::random_hex();
     let attempt = 1;
-    let suggestion = leaf.task_role.as_deref().and_then(|r| crate::orchestration::roles::Role::parse(r).ok());
 
     let (reused_workspace, stale_leases, mut reserve_guard) = {
         let mut st = core.lock();
@@ -309,6 +313,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             survival: Survival::EphemeralParent,
             panel,
             role: "worker".into(),
+            work_role: None,
             task: TaskRef { change: p.change.clone(), leaf: p.leaf_id.clone() },
             acceptance: p.accept.clone(),
             machine: None,
@@ -326,7 +331,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             updated_ms: now,
             history: Vec::new(),
         };
-        crate::orchestration::roles::apply_admission_role(&mut record, requested_role, suggestion)?;
+        crate::orchestration::roles::apply_admission_role(&mut record, work_role, profile.permission)?;
         crate::orchestration::run::policy::apply_admission_policy(&mut record, reclaim_policy, survival)?;
         st.orchestration.runs.put(record)?;
         st.orchestration.save_dirty();
@@ -427,6 +432,15 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         current.workspace_id = Some(workspace.workspace_id.clone());
         st.orchestration.runs.put(current)?;
     }
+    let role_mount =
+        match super::role_mount::RoleMount::prepare(&core.paths.state, &run_id, &profile, &leaf.title, &leaf.id) {
+            Ok(mount) => mount,
+            Err(err) => {
+                park_step(core, &run_id, attempt, "role mount", &err).await;
+                return Err(err);
+            }
+        };
+    let mut role_file_guard = super::role_mount::RoleFileGuard::new(role_mount.role_file.as_deref());
     // Step: capability mint, before the terminal starts (token-order seam).
     let (token, digest) = crate::orchestration::leases::mint_capability();
     let token_hex: String = token.iter().map(|b| format!("{b:02x}")).collect();
@@ -438,18 +452,19 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
     };
     // Step: terminal start, token and monotonic generation in the spawn environment.
     let mut env: BTreeMap<String, String> = BTreeMap::new();
-    env.insert("HC_ORCH_LEASE_TOKEN".into(), token_hex);
-    env.insert("HC_ORCH_LEASE_GENERATION".into(), next_generation.to_string());
+    env.insert("TORCHO_LEASE_TOKEN".into(), token_hex);
+    env.insert("TORCHO_LEASE_GENERATION".into(), next_generation.to_string());
+    role_mount.insert_env(&mut env, work_role, profile.permission, &run_id, &profile);
     let run_params = RunParams {
         argv: p.program.clone(),
         line: None,
         size: None,
         display: None,
-        name: Some(format!("run-{short}")),
+        name: Some(super::role_mount::terminal_name(work_role, &run_id)),
         cwd: Some(workspace.path.clone()),
         on: None,
         env,
-        labels: vec![Label("run".into(), run_id.clone())],
+        labels: role_mount.labels(work_role, profile.permission, &run_id),
         parent: p.caller.clone(),
         no_parent: p.caller.is_none(),
         no_notify: false,
@@ -462,7 +477,12 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         timeout: None,
         caller: p.caller.clone(),
     };
-    let started = match crate::api::run::terminal_run(core, run_params).await {
+    let role = crate::api::run::RoleCarrier {
+        body: profile.body.clone(),
+        skills: profile.skills.clone(),
+        role_file: role_mount.role_file.clone(),
+    };
+    let started = match crate::api::run::terminal_run_with_role(core, run_params, role).await {
         Ok(result) => result.terminal.0,
         Err(err) => {
             park_step(core, &run_id, attempt, "terminal start", &err).await;
@@ -583,6 +603,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         }
     };
     save(core).await?;
+    role_file_guard.disarm();
     let view = run_view_in_state(Some(&core.lock()), &executed);
     Ok(DelegateResult {
         run: view,
