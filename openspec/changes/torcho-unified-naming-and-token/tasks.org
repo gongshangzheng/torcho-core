@@ -34,6 +34,14 @@ delegate scenario proves a worker terminal carries ~TORCHO_LEASE_TOKEN~ and
 ~TORCHO_LEASE_GENERATION=1~; the verified scenario proves a terminal printout
 omits both coordinator names; the readiness scenario proves server.status has
 ~torcho_startup_reconciled~ and no old field.
+** Evidence
+*** [PASS] 2026-12-15T13:03:23.173Z Leaf 1 PASS: external names switched, old names only in deletion lists and tests, schema regenerated
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: b9be2989654245e6049a0a5719aa815fbcf555cc90afee0803764a246afdc552
+:RECORDED_AT: 2026-12-15T13:03:23.173Z
+:END:
+Final single gate run (item62-wave3b-gates5-summary.log): fmt exit 0; deny exit 0; clippy host exit 0; clippy x86_64-pc-windows-msvc exit 0; docs-check exit 0. Tests: m0 13 passed, orchestration_delegate 4 passed, orchestration_verify 6 passed, orchestration_readiness 7 passed, orchestration_handover 3 passed, orchestration_identity 16 passed, lib 507 passed. rg HC_ORCH_ crates scripts schema docs finds old names only in api/run.rs and exec.rs coordinator deletion lists and absence assertions in orchestration tests. rg '"orch_' schema/hc.openrpc.json returns nothing; schema/hc.openrpc.json carries the seven torcho_* StatusResult fields. Touched Rust files are below 48000 bytes (largest network/links.rs 47538, api.rs 46440).
 
 * DONE Load the persistent coordinator token from Paths with platform guards
 :PROPERTIES:
@@ -68,6 +76,14 @@ overrides file value, missing file starts unauthenticated, mode 0644 rejects
 with ~reason=permission~ while a panel starts, empty and non-hex content reject
 with ~reason=format~ while a panel starts, and an oversized file rejects with
 ~reason=size~. Tests use scratch HOME and XDG_CONFIG_HOME only. No mock is used.
+** Evidence
+*** [PASS] 2026-12-15T13:03:36.261Z Leaf 2 PASS: persistent token path and guarded loading verified
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: cb29827a6387eb08890358cf4d396e2c4b570ff13fa2d61813ed952da55fff79
+:RECORDED_AT: 2026-12-15T13:03:36.261Z
+:END:
+Final single gate run: orchestration_identity 16 passed (persistent 0600 load, 0644 permission rejection, invalid/empty/non-hex format, 200-byte size, symlink permission, CRLF-terminated 64-hex, 128/129-byte boundary, missing file unauthenticated, environment override, empty/whitespace override startup refusal); lib 507 passed; clippy host and Windows target exit 0; docs-check exit 0. Unix read_coordinator_token_file opens once with O_RDONLY|O_NOFOLLOW|O_NONBLOCK and validates metadata on the open descriptor. Files: identity.rs 3576 bytes, platform/unix.rs 37979, platform/windows.rs 36988, platform/mod.rs 16840, runtime.rs 41495.
 
 * DONE Read the coordinator token file in the torcho CLI fallback
 :PROPERTIES:
@@ -91,6 +107,14 @@ succeeds at ~doctor --clear-barrier~ using only a valid 0600 session token
 file, emits ~reason=permission~ and fails closed for a 0644 session token
 file, and succeeds through the direct environment override when that variable
 is present. The test reads no host token file and uses no mock.
+** Evidence
+*** [PASS] 2026-12-15T13:03:36.670Z Leaf 3 PASS: torcho CLI falls back to persistent token file and refuses empty explicit override
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: a139771c936b72145b493ecdf60f90f6b899cd542da1389657e86956d14360f3
+:RECORDED_AT: 2026-12-15T13:03:36.670Z
+:END:
+Final single gate run: orchestration_identity 16 passed including torcho_cli_reads_persistent_token_file_without_environment and empty_or_whitespace_override_never_falls_back_to_file; docs-check exit 0; clippy host and Windows target exit 0. CLI reads TORCHO_COORDINATOR_TOKEN as explicit override including empty/whitespace values (sends empty token, daemon refuses with role_denied) and reads session token file only when variable absent.
 
 * DONE Prepare and migrate the coordinator token in install-local
 :PROPERTIES:
@@ -120,6 +144,14 @@ file; a seeded 0644 old file makes installation exit non-zero, leaves that file
 in place, and runs no restart; rollback in the sandbox leaves
 torcho/coordinator.token present at mode 0600. Each sandbox is removed after
 its assertions.
+** Evidence
+*** [PASS] 2026-12-15T13:03:37.078Z Leaf 4 PASS: install-local token prep covered by real script regression tests
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: f60ddb3f65addcf8ba9ca02f9e4933cb85f0d84e9bd32bcb0a95bbfb31f5251d
+:RECORDED_AT: 2026-12-15T13:03:37.078Z
+:END:
+Final single gate run: install_local_token 5 passed (fresh 0700 dir and 0600 65-byte token, second run byte-identical, 0600 old path migration, 0644 refusal leaving old file in place, rollback keeping installed token); skill 14 passed; clippy host and Windows target exit 0; docs-check exit 0. install-local create temp token under umask 077 then chmod 600, mv and mode verification; rollback-local leaves token unchanged. token temp file is 0600 from creation.
 
 * DONE Update the supervised manual and boundary reference
 :PROPERTIES:
@@ -140,8 +172,16 @@ the real ~torcho~ binary. ~just docs-check~ exits 0. The embedded terminal
 manual contains neither ~TORCHO_LEASE_TOKEN~ nor ~TORCHO_LEASE_GENERATION~; the
 supervised manual contains the persistent path, all four new variable names and
 the install rule. Touched Rust files are strictly below 48,000 bytes.
+** Evidence
+*** [PASS] 2026-12-15T13:03:37.485Z Leaf 5 PASS: supervised manual, boundary reference and generated docs current
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 2ed7e8ebe7d7356250f2629c987cbbba823f4c856d9141ca44fd4f60e96b8d08
+:RECORDED_AT: 2026-12-15T13:03:37.485Z
+:END:
+Final single gate run: skill 14 passed; cli_docs 3 passed; just docs-check exit 0 (cli_docs 3 passed); docs-check log item62-wave3b-docs-check.log. supervision.md states four TORCHO_* variables, persistent path, 0600 guard, explicit empty override, install generation/migration; boundaries.org names TORCHO_WORKTREE_ROOT; docs/commands.md matches generated help.
 
-* TODO Run the final format, lint, docs and full-suite gate
+* DONE Run the final format, lint, docs and full-suite gate
 :PROPERTIES:
 :ID: 19111e52-3cdc-4d97-b878-8282a9d3a23a
 :DEPENDS_ON: d4c0812a-b3fe-447d-98fd-f5b05d1350ec
@@ -158,3 +198,11 @@ this change measures strictly below 48,000 bytes by ~wc -c~. ~rg~ finds no old
 external environment-variable reads or old status fields outside archive and
 the two coordinator deletion lists. The final run creates no worktree-local
 target directory.
+** Evidence
+*** [PASS] 2026-12-15T13:03:37.906Z Leaf 6 PASS: single full gate run all 59 steps exit 0
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 9c9666ce8a9f18fa68c4c5b5bdd6812695cc332f42b5ff46ce9f2f0e7e112d1c
+:RECORDED_AT: 2026-12-15T13:03:37.906Z
+:END:
+Single full gate run logs: /Volumes/LEGION_PSSD/tmp/item62-wave3b-gates5-summary.log and item62-wave3b-*.log. Exits: fmt 0, deny 0, clippy host 0, clippy x86_64-pc-windows-msvc 0, docs-check 0, build 0, test-build 0, lib 507 passed, 48 test executables all exit 0 including m0 13, compat, skill 14, cli_docs 3, install_local_token 5, orchestration_identity 16, orchestration_verify 6, orchestration_delegate 4, orchestration_readiness 7, orchestration_handover 3, orchestration_lease_release 4, distribution, macos_distribution, machines, update, network. Shared target lock held during direct test run; no HC_SESSION=test leftovers; vendor/ghostty restored empty; no worktree target directory. wc -c all touched Rust files under 48000 (largest links.rs 47538, api.rs 46440); rg HC_ORCH_ only deletion lists and test absence assertions; rg '"orch_' schema empty.
