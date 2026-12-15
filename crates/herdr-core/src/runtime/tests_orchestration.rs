@@ -150,6 +150,7 @@ fn startup_reconciles_loaded_runs_once() {
     use crate::orchestration::run::{Outcome, State, Table, sample_record};
     let root = std::env::temp_dir().join(format!("hc-startup-reconcile-{}", platform::random_hex()));
     let paths = Paths {
+        coordinator_token_path: root.join("torcho/coordinator.token"),
         state: root.join("state"),
         config: root.join("config.toml"),
         socket: root.join("run/core.sock"),
@@ -220,6 +221,7 @@ fn startup_reconciles_before_admission() {
 
     let root = std::env::temp_dir().join(format!("hc-startup-admission-{}", platform::random_hex()));
     let paths = Paths {
+        coordinator_token_path: root.join("torcho/coordinator.token"),
         state: root.join("state"),
         config: root.join("config.toml"),
         socket: root.join("run/core.sock"),
@@ -372,6 +374,7 @@ fn startup_failure_withholds_reconcile_gate() {
 
     let root = std::env::temp_dir().join(format!("hc-startup-fail-{}", platform::random_hex()));
     let paths = Paths {
+        coordinator_token_path: root.join("torcho/coordinator.token"),
         state: root.join("state"),
         config: root.join("config.toml"),
         socket: root.join("run/core.sock"),
@@ -412,6 +415,7 @@ async fn startup_reconcile_pending_dominates_graph_and_delegate_errors() {
     use crate::orchestration::audit::{Audit, AuditEvent};
     let root = std::env::temp_dir().join(format!("hc-startup-dom-{}", platform::random_hex()));
     let paths = Paths {
+        coordinator_token_path: root.join("torcho/coordinator.token"),
         state: root.join("state"),
         config: root.join("config.toml"),
         socket: root.join("run/core.sock"),
@@ -473,7 +477,7 @@ async fn worktree_root_unconfigured_refuses_orchestration_only() {
     let tok = "22".repeat(32);
     Arc::get_mut(&mut core).unwrap().coordinator_digest = Some(crate::orchestration::identity::digest(&tok).unwrap());
     let call = crate::api::Call { core: &core, conn: None, peer: None, plain: None, can_wait: true };
-    if std::env::var_os("HC_ORCH_WORKTREE_ROOT").is_none() {
+    if std::env::var_os("TORCHO_WORKTREE_ROOT").is_none() {
         let ws_err = crate::api::dispatch(
             &call,
             "workspace.create",
@@ -566,7 +570,7 @@ async fn run_list_exposes_pending_handover_and_filters_with_handover_flag() {
     assert_eq!(only_handover["runs"][0]["run_id"], "0123456789abcdef01234510");
 
     let status = crate::api::dispatch(&call, "server.status", serde_json::json!({})).await.expect("status");
-    assert_eq!(status["orch_pending_handover"], 1);
+    assert_eq!(status["torcho_pending_handover"], 1);
 
     drop(core);
     remove_root(&root);

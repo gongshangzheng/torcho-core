@@ -414,6 +414,10 @@ pub fn utf8_vars() -> impl Iterator<Item = (String, String)> {
     std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
 }
 
+pub(crate) fn coordinator_token_rejected(path: &std::path::Path, reason: &str) {
+    eprintln!("coordinator_token_rejected source=file reason={reason} path={}", path.display());
+}
+
 pub(crate) fn environment_key_eq(key: &std::ffi::OsStr, name: &str) -> bool {
     if cfg!(windows) { key.eq_ignore_ascii_case(std::ffi::OsStr::new(name)) } else { key == name }
 }

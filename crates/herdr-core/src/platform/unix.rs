@@ -145,6 +145,12 @@ pub fn private_file(path: &Path) -> io::Result<File> {
     std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)
 }
 
+pub fn coordinator_token_file_approved(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(meta) = std::fs::symlink_metadata(path) else { return false };
+    meta.is_file() && meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o7777 & 0o077 == 0
+}
+
 pub(crate) fn open_state_temp(path: &Path) -> io::Result<File> {
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
     let mut options = std::fs::OpenOptions::new();

@@ -139,6 +139,7 @@ fn generations_increment_monotonically_across_releases() {
 async fn single_writer_and_concurrent_release_never_collide() {
     let root = std::env::temp_dir().join(format!("hc-single-writer-{}", crate::platform::random_hex()));
     let paths = crate::paths::Paths {
+        coordinator_token_path: root.join("torcho/coordinator.token"),
         state: root.join("state"),
         config: root.join("config.toml"),
         socket: root.join("run/core.sock"),

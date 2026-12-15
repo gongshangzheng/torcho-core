@@ -6,6 +6,57 @@
 set -eu
 cd "$(dirname "$0")/.."
 
+token_file_mode() {
+  if [ "$(uname -s)" = Darwin ]; then
+    stat -f %Lp "$1"
+  else
+    stat -c %a "$1"
+  fi
+}
+
+prepare_coordinator_token() {
+  token_dir="${XDG_CONFIG_HOME:-$HOME/.config}/torcho"
+  token_file="$token_dir/coordinator.token"
+  old_token="${XDG_CONFIG_HOME:-$HOME/.config}/herdr-core/coordinator.token"
+  mkdir -p "$token_dir"
+  chmod 700 "$token_dir"
+  if [ -e "$token_file" ]; then
+    return 0
+  fi
+  if [ -e "$old_token" ]; then
+    if [ "$(token_file_mode "$old_token")" != "600" ]; then
+      echo "install-local: refusing to migrate $old_token: mode is not 0600" >&2
+      exit 1
+    fi
+    mv "$old_token" "$token_file"
+    chmod 600 "$token_file"
+    if [ "$(token_file_mode "$token_file")" != "600" ]; then
+      echo "install-local: migrated token $token_file is not mode 0600" >&2
+      exit 1
+    fi
+    return 0
+  fi
+  if ! command -v openssl >/dev/null 2>&1; then
+    echo "install-local: openssl is required to generate a coordinator token" >&2
+    exit 1
+  fi
+  token_tmp="$token_dir/.coordinator.token.tmp.$$"
+  if ! openssl rand -hex 32 > "$token_tmp"; then
+    rm -f "$token_tmp"
+    echo "install-local: failed to generate a coordinator token" >&2
+    exit 1
+  fi
+  chmod 600 "$token_tmp"
+  mv "$token_tmp" "$token_file"
+  chmod 600 "$token_file"
+  if [ "$(token_file_mode "$token_file")" != "600" ]; then
+    echo "install-local: generated token $token_file is not mode 0600" >&2
+    exit 1
+  fi
+}
+
+prepare_coordinator_token
+
 target_dir=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')
 if [ -z "$target_dir" ]; then
   echo "install-local: could not resolve Cargo target_directory via cargo metadata" >&2

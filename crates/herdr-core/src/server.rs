@@ -746,6 +746,7 @@ mod tests {
     async fn committed_lifecycle_stop_still_signals_shutdown_after_peer_ends() {
         let dir = crate::test_tmp().join(format!("hc-lifecycle-{}", platform::random_hex()));
         let paths = Paths {
+            coordinator_token_path: dir.join("torcho/coordinator.token"),
             socket: dir.join("core.sock"),
             holder_socket: dir.join("holder.sock"),
             state: dir.join("state"),

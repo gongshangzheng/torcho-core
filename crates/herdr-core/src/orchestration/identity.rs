@@ -1,6 +1,8 @@
 use crate::rpc::RpcError;
+use std::io;
+use std::path::Path;
 
-pub const COORDINATOR_TOKEN: &str = "HC_ORCH_COORDINATOR_TOKEN";
+pub const COORDINATOR_TOKEN: &str = "TORCHO_COORDINATOR_TOKEN";
 
 pub fn digest(token: &str) -> Result<String, RpcError> {
     if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -22,6 +24,43 @@ pub fn digest_eq(a: &str, b: &str) -> bool {
     }
     let diff = a.iter().zip(b.iter()).fold(0u8, |acc, (&x, &y)| acc | (x ^ y));
     std::hint::black_box(diff) == 0
+}
+
+pub fn coordinator_digest_from_env_and_file(path: &Path) -> Result<Option<String>, RpcError> {
+    if let Ok(value) = std::env::var(COORDINATOR_TOKEN) {
+        return digest(value.trim()).map(Some);
+    }
+    coordinator_token_from_file(path).map(|token| digest(&token)).transpose()
+}
+
+pub fn coordinator_token_from_file(path: &Path) -> Option<String> {
+    let rejected = |reason: &str| {
+        crate::platform::coordinator_token_rejected(path, reason);
+        None
+    };
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
+        Err(_) => return rejected("read"),
+    };
+    if meta.len() > 128 {
+        return rejected("size");
+    }
+    if !crate::platform::coordinator_token_file_approved(path) {
+        return rejected("permission");
+    }
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(_) => return rejected("read"),
+    };
+    if bytes.len() > 128 {
+        return rejected("size");
+    }
+    let body = bytes.strip_suffix(b"\r\n").or_else(|| bytes.strip_suffix(b"\n")).unwrap_or(&bytes);
+    if body.len() != 64 || !body.iter().all(|b| b.is_ascii_hexdigit()) {
+        return rejected("format");
+    }
+    String::from_utf8(body.to_vec()).ok()
 }
 
 pub fn coordinator(core: &crate::runtime::Core, token: Option<&str>) -> bool {

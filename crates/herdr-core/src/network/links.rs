@@ -927,6 +927,7 @@ mod tests {
         let tmp = crate::test_tmp().join(format!("hc-remote-invite-{}", crate::platform::random_hex()));
         std::fs::create_dir_all(&tmp).unwrap();
         let paths = crate::paths::Paths {
+            coordinator_token_path: tmp.join("torcho/coordinator.token"),
             socket: tmp.join("s.sock"),
             holder_socket: tmp.join("h.sock"),
             state: tmp.join("state"),

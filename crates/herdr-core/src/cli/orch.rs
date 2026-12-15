@@ -105,7 +105,7 @@ enum WorkspaceCmd {
 enum LeaseCmd {
     /// List leases with their classification.
     List(LeaseListParams),
-    /// Extend a lease. The token comes from $HC_ORCH_LEASE_TOKEN unless --capability-token is given.
+    /// Extend a lease. The token comes from $TORCHO_LEASE_TOKEN unless --capability-token is given.
     Heartbeat(HeartbeatArgs),
     /// Release a lease: owner, proven-exit, or discretionary with --reason.
     Release(LeasedReleaseArgs),
@@ -117,7 +117,7 @@ enum LeaseCmd {
 struct HeartbeatArgs {
     pub lease_id: String,
     pub generation: u64,
-    /// Capability token hex; omitted reads $HC_ORCH_LEASE_TOKEN.
+    /// Capability token hex; omitted reads $TORCHO_LEASE_TOKEN.
     #[arg(long)]
     pub capability_token: Option<String>,
 }
@@ -169,7 +169,7 @@ pub fn main() -> i32 {
     }
 }
 
-fn with_caller(mut params: Value) -> Value {
+fn with_caller(paths: &Paths, mut params: Value) -> Value {
     if let (Some(id), Some(map)) = (client::terminal_id(), params.as_object_mut())
         && map.contains_key("caller")
     {
@@ -177,10 +177,7 @@ fn with_caller(mut params: Value) -> Value {
     }
     if let Some(map) = params.as_object_mut() {
         if map.contains_key("coordinator_token") {
-            map.insert(
-                "coordinator_token".into(),
-                json!(std::env::var(crate::orchestration::identity::COORDINATOR_TOKEN).ok()),
-            );
+            map.insert("coordinator_token".into(), json!(coordinator_token(paths)));
         }
         if map.contains_key("capability_token") && map["capability_token"].is_null() {
             map.insert("capability_token".into(), json!(env_token()));
@@ -188,7 +185,7 @@ fn with_caller(mut params: Value) -> Value {
         if map.contains_key("generation") && map["generation"].is_null() {
             map.insert(
                 "generation".into(),
-                json!(std::env::var("HC_ORCH_LEASE_GENERATION").ok().and_then(|v| v.parse::<u64>().ok())),
+                json!(std::env::var("TORCHO_LEASE_GENERATION").ok().and_then(|v| v.parse::<u64>().ok())),
             );
         }
     }
@@ -196,12 +193,20 @@ fn with_caller(mut params: Value) -> Value {
 }
 
 fn one(paths: &Paths, method: &str, params: Value) -> Result<Out, RpcError> {
-    let result = call(paths, method, with_caller(params))?;
+    let result = call(paths, method, with_caller(paths, params))?;
     Ok(Out { human: serde_json::to_string_pretty(&result).unwrap_or_default(), json: result })
 }
 
+fn coordinator_token(paths: &Paths) -> Option<String> {
+    std::env::var(crate::orchestration::identity::COORDINATOR_TOKEN)
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .or_else(|| crate::orchestration::identity::coordinator_token_from_file(&paths.coordinator_token_path))
+}
+
 fn env_token() -> Option<String> {
-    std::env::var("HC_ORCH_LEASE_TOKEN").ok().filter(|v| !v.is_empty())
+    std::env::var("TORCHO_LEASE_TOKEN").ok().filter(|v| !v.is_empty())
 }
 
 fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
@@ -251,7 +256,7 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
                         caller: args.caller.clone(),
                         coordinator_token: args.coordinator_token.clone(),
                     };
-                    match call(&paths, "run.reap", with_caller(to(&p))) {
+                    match call(&paths, "run.reap", with_caller(&paths, to(&p))) {
                         Ok(result) => results.push(result),
                         Err(err) => {
                             if first_err.is_none() {
@@ -295,9 +300,7 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
             LeaseCmd::Release(args) => {
                 let p = LeaseReleaseParams {
                     lease_id: args.lease_id,
-                    generation: args
-                        .generation
-                        .or_else(|| std::env::var("HC_ORCH_LEASE_GENERATION").ok()?.parse().ok()),
+                    generation: args.generation.or_else(|| std::env::var("TORCHO_LEASE_GENERATION").ok()?.parse().ok()),
                     capability_token: args.capability_token.clone().or_else(env_token),
                     reason: args.reason,
                     discretionary: args.discretionary,
@@ -374,7 +377,7 @@ fn doctor(paths: &Paths, args: DoctorArgs) -> Result<Out, RpcError> {
     let holder = status["holder"].clone();
     if let Some(reason) = &args.clear_barrier {
         let p = LeaseClearBarrierParams { reason: reason.clone(), caller: None, coordinator_token: None };
-        call(paths, "lease.clear_barrier", with_caller(to(&p)))?;
+        call(paths, "lease.clear_barrier", with_caller(paths, to(&p)))?;
     }
     let orch_dir = paths.state.join(crate::orchestration::DIR);
     let barrier_present = orch_dir.join(crate::orchestration::barrier::FILE).exists();
@@ -393,9 +396,9 @@ fn doctor(paths: &Paths, args: DoctorArgs) -> Result<Out, RpcError> {
         .into_iter()
         .filter(|l| l["verification"] == "stale" || l["verification"] == "blocked")
         .collect();
-    let startup_reconciled = status["orch_startup_reconciled"].as_bool().unwrap_or(true);
-    let startup_error = status["orch_startup_error"].clone();
-    let unreadable_tables = status["orch_unreadable_tables"].as_array().cloned().unwrap_or_default();
+    let startup_reconciled = status["torcho_startup_reconciled"].as_bool().unwrap_or(true);
+    let startup_error = status["torcho_startup_error"].clone();
+    let unreadable_tables = status["torcho_unreadable_tables"].as_array().cloned().unwrap_or_default();
     let value = json!({
         "holder": holder,
         "barrier": {"present": barrier_present},

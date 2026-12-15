@@ -564,6 +564,7 @@ mod tests {
         use crate::runtime::Core;
         let root = crate::test_tmp().join(format!("hc-roles-i27-{}", crate::platform::random_hex()));
         let paths = Paths {
+            coordinator_token_path: root.join("torcho/coordinator.token"),
             socket: root.join("run/core.sock"),
             holder_socket: root.join("run/core.holder.sock"),
             state: root.join("state"),

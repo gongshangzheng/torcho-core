@@ -159,8 +159,11 @@ fn corrupted_workspaces_json_fails_closed_without_bad_rename_and_surfaces_in_doc
     assert!(!orch_dir.join("workspaces.json.bad").exists(), "must not rename corrupt workspaces.json to .bad");
 
     let status = s.json(&["server", "status"]);
-    assert_eq!(status["orch_startup_reconciled"], false, "{status}");
-    let unreadable = status["orch_unreadable_tables"].as_array().expect("unreadable tables");
+    assert_eq!(status["torcho_startup_reconciled"], false, "{status}");
+    for old in ["orch_startup_reconciled", "orch_unreadable_tables"] {
+        assert!(status.get(old).is_none(), "old status field {old} must be absent: {status}");
+    }
+    let unreadable = status["torcho_unreadable_tables"].as_array().expect("unreadable tables");
     assert!(
         unreadable.iter().any(|v| v.as_str().is_some_and(|s| s.contains("workspaces.json"))),
         "status must name workspaces.json: {status}"
