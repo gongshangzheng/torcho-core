@@ -10,7 +10,6 @@ pub struct Peer {
     /// What it calls this core: terminals here are `calls_me/t7` there.
     pub calls_me: String,
     /// What it must hear and couldn't yet (notes for its terminals), oldest first.
-    #[serde(default)]
     pub outbox: Vec<Value>,
     /// Only network membership can keep this reverse route around.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

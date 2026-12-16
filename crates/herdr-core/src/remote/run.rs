@@ -87,35 +87,15 @@ fn not_started(e: &RpcError) -> bool {
     }
 }
 
-pub(super) async fn forward_once(core: &Core, m: &Machine, method: &str, mut params: Value) -> Result<Value, RpcError> {
-    if method == "terminal.run" {
-        // An older core ends a child with its parent only when asked to.
-        params["die_with_parent"] = json!(params["outlive_parent"] != true);
-    }
+pub(super) async fn forward_once(core: &Core, m: &Machine, method: &str, params: Value) -> Result<Value, RpcError> {
     let deadline = if method == "terminal.send" { Duration::MAX } else { deadline_for(core, method, &params) };
     let line = line(core, m).await?;
-    // An older core would read no program as "nothing to run".
-    let own_shell = params["argv"].as_array().is_none_or(Vec::is_empty) || params.get("line").is_some();
-    if method == "terminal.run" && own_shell && !line.features.iter().any(|f| f == "shell") {
-        return Err(RpcError::new(
-            "needs_update",
-            format!("{}'s hc is older and can't pick its own shell", m.name),
-            crate::machines::update_hint(&m.name, m.is_network()),
-        ));
-    }
     let grant = RunGrant::start(core, m, method, &params);
     let result = line.call(&m.name, method, params, deadline).await;
     if let Some(grant) = grant {
         grant.answered(&result);
     }
-    let reply = result.map_err(|e| match e.kind.as_str() {
-        "unknown_method" => RpcError::new(
-            "needs_update",
-            format!("{}'s hc is older and has no {method}", m.name),
-            crate::machines::update_hint(&m.name, m.is_network()),
-        ),
-        _ => e,
-    })?;
+    let reply = result?;
     // Document contents are opaque: address-shaped keys belong to the client.
     Ok(if method.starts_with("doc.") { reply } else { localize(core, &m.name, &[], reply) })
 }

@@ -32,15 +32,13 @@ pub(super) async fn reattach(core: Arc<Core>, m: Machine, line: Arc<Line>) {
         .map(|(k, r)| (*k, r.active_at, r.params["size_control"] == true))
         .collect();
     // Resume the most recent negotiated viewer first so it can reclaim a matching vacant grid.
-    // Keep the opposite ordering for legacy peers that used the last resumed viewer.
-    waiting.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| if a.2 { b.1.cmp(&a.1) } else { a.1.cmp(&b.1) }));
+    waiting.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| b.1.cmp(&a.1)));
     for (key @ (_, here), was_active_at, _) in waiting {
         let Some(r) = core.lock().relayed.get(&key).cloned() else { continue };
         // The screen is painted again; the viewer already has its history.
         let mut params = r.params.clone();
         params["history"] = 0.into();
         params["resumed"] = true.into();
-        negotiate_size(&line, &mut params);
         let deadline = deadline_for(&core, "terminal.attach", &params);
         let required = ["size_control", "resize_notifications"].into_iter().find(|key| r.params[*key] == true);
         let sink = ((r.conn.clone(), here), required);
@@ -56,7 +54,7 @@ pub(super) async fn reattach(core: Arc<Core>, m: Machine, line: Arc<Line>) {
             continue;
         };
         let reply = reply.ok();
-        if r.automatic_input && reply.as_ref().is_some_and(|reply| !automatic_input(&line, reply)) {
+        if r.automatic_input && reply.as_ref().is_some_and(|reply| !automatic_input(reply)) {
             st.relayed.remove(&key);
             close_remote_viewer(&line, reply.as_ref().unwrap());
             r.conn.with(|out| out.close(here, b""));
@@ -127,23 +125,14 @@ fn close_remote_viewer(line: &Line, reply: &Value) {
     }
 }
 
-pub(super) fn automatic_input(line: &Line, reply: &Value) -> bool {
-    line.features.iter().any(|f| f == "automatic_input") && reply["automatic_input"] == true
-}
-
-pub(super) fn negotiate_size(line: &Line, params: &mut Value) {
-    for feature in ["size_control", "resize_notifications"] {
-        if params[feature] == true && !line.features.iter().any(|f| f == feature) {
-            params[feature] = false.into();
-        }
-    }
+pub(super) fn automatic_input(reply: &Value) -> bool {
+    reply["automatic_input"] == true
 }
 
 /// Opens a viewer here on a terminal there: the stream channel there is
 /// relayed to a new channel on this connection, both ways.
 pub async fn attach(core: &Core, conn: &Arc<Conn>, m: &Machine, mut params: Value) -> Result<Value, RpcError> {
     let line = line(core, m).await?;
-    negotiate_size(&line, &mut params);
     let here = conn.new_channel();
     conn.with(|out| out.open_paused(here));
     let deadline = deadline_for(core, "terminal.attach", &params);
@@ -159,7 +148,7 @@ pub async fn attach(core: &Core, conn: &Arc<Conn>, m: &Machine, mut params: Valu
             let size_control = params["size_control"] == true && r["size_control"] == true;
             r["size_control"] = size_control.into();
             params["size_control"] = size_control.into();
-            let automatic_input = automatic_input(&line, &r);
+            let automatic_input = automatic_input(&r);
             r["automatic_input"] = automatic_input.into();
             let viewer = Relayed {
                 automatic_input,

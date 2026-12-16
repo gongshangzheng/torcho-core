@@ -28,6 +28,11 @@ struct Stream {
     size_control: bool,
 }
 
+fn features_are_current(hello: &Value) -> bool {
+    let Some(features) = hello["features"].as_array() else { return false };
+    crate::api::FEATURES.iter().all(|required| features.iter().any(|f| f.as_str() == Some(*required)))
+}
+
 /// A pending reply, its stream sink and any size feature required on resume.
 type StreamSink = (Sink, Option<&'static str>);
 type Waiting = (oneshot::Sender<Value>, Option<StreamSink>);
@@ -46,7 +51,7 @@ use run::forward_once;
 pub(crate) use run::grant_key;
 #[cfg(test)]
 use viewers::automatic_input;
-use viewers::{RESIZE_LOST, SIZE_CONTROL_LOST, negotiate_size, reattach};
+use viewers::{RESIZE_LOST, SIZE_CONTROL_LOST, reattach};
 pub use viewers::{Relayed, attach, conn_gone, relay_in};
 
 #[cfg(test)]
@@ -67,8 +72,6 @@ pub struct Line {
     /// The events subscription that keeps this machine's mirror: its call id,
     /// then its channel, and a line of events not yet whole.
     mirror: Mutex<(u64, Option<u32>, Vec<u8>)>,
-    /// What the core there said it can do (its `hello`).
-    features: Vec<String>,
     closed: AtomicBool,
     /// Puts in pieces take turns on it.
     bulk: put::Lane,
@@ -77,10 +80,8 @@ pub struct Line {
 }
 
 impl Line {
-    fn new(frames: mpsc::UnboundedSender<Vec<u8>>, hello: &Value) -> Arc<Line> {
-        let features = hello["features"].as_array().into_iter().flatten();
+    fn new(frames: mpsc::UnboundedSender<Vec<u8>>) -> Arc<Line> {
         Arc::new(Line {
-            features: features.filter_map(|f| f.as_str().map(String::from)).collect(),
             frames,
             closed: AtomicBool::new(false),
             pending: Mutex::default(),
@@ -102,8 +103,7 @@ impl Line {
     fn take_reply(&self, mut reply: Value) {
         let Some((waiter, sink)) = reply["id"].as_u64().and_then(|id| lock(&self.pending).remove(&id)) else { return };
         if let (Some((sink, required)), Some(there)) = (sink, reply["result"]["channel"].as_u64()) {
-            let supported =
-                |feature: &str| self.features.iter().any(|f| f == feature) && reply["result"][feature] == true;
+            let supported = |feature: &str| reply["result"][feature] == true;
             if let Some(feature) = required.filter(|feature| !supported(feature)) {
                 let reason = if feature == "size_control" { SIZE_CONTROL_LOST } else { RESIZE_LOST };
                 let _ = self.frames.send(wire::encode(there as u32, wire::CLOSE, b""));
@@ -410,6 +410,15 @@ async fn supervise(core: Arc<Core>, mut id: String) {
             Ok(d) if !m.is_network() && d.hello["core"]["id"] != m.id.as_str() => {
                 down(&mut core.lock(), format!("a different core answers there ({})", d.hello["core"]["id"]));
             }
+            Ok(mut d) if !features_are_current(&d.hello) => {
+                if let Some(peer) = &d.network {
+                    peer.finish();
+                }
+                if let Some(mut child) = d.child.take() {
+                    let _ = child.start_kill();
+                }
+                down(&mut core.lock(), "needs_update".into());
+            }
             Ok(d) => {
                 // `network.dial` already verified the peer's QUIC-authenticated EndpointId and migrated `m.id`.
                 if m.is_network()
@@ -495,7 +504,7 @@ async fn refresh_status(core: &Arc<Core>, m: &Machine, line: &Arc<Line>, interva
 /// Serves one open line until it closes.
 async fn hold(core: &Arc<Core>, m: &Machine, mut d: crate::machines::Dialed) {
     let (frames, mut out) = mpsc::unbounded_channel::<Vec<u8>>();
-    let line = Line::new(frames, &d.hello);
+    let line = Line::new(frames);
     {
         let mut st = core.lock();
         st.lines.insert(m.id.clone(), LineState::Connected(line.clone()));
@@ -905,13 +914,7 @@ fn apply(record: &mut Value, kind: &str, data: &Value) {
             set(record, &["reason", "exit_code", "signal", "finished_ms"]);
             record.as_object_mut().map(|r| r.remove("foreground"));
         }
-        "status" => {
-            set(record, &["status", "records", "reported"]);
-            // Older cores omit the timestamp. Keep the last one they supplied in a full record.
-            if let Some(status_ms) = data.get("status_ms") {
-                record["status_ms"] = status_ms.clone();
-            }
-        }
+        "status" => set(record, &["status", "records", "reported", "status_ms"]),
         "turn" => set(record, &["turn"]),
         "title" => set(record, &["title"]),
         "labels" => set(record, &["labels"]),

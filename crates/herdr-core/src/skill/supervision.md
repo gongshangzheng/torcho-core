@@ -75,7 +75,10 @@ same session as the visible terminal that will own the delegated run.
 - **Acceptance.** Shell commands declared at admission that decide whether the
   work passes. An empty or omitted list never counts as a pass.
 - **Observed facts.** Every action reports what was observed, never what was
-  assumed. Unproven exits stay fail-closed in `NeedsHuman`.
+  assumed. Unproven exits stay fail-closed in `NeedsHuman`. Peers and holders
+  must speak the current protocol: an older hc is refused with `needs_update`
+  rather than receiving partial fallback behavior, and old record shapes are
+  rejected as unreadable instead of being defaulted.
 - **Chain.** A chain delegates 2 to 16 ordered steps into one run and one
   shared terminal, workspace, role, and lease; each step keeps its task, claim,
   acceptance, prompt, and evidence. Steps run serially after OSC 7501 turn ends;

@@ -13,7 +13,7 @@ async fn provisional_grants_survive_only_successful_or_ambiguous_launches() {
     paths.create_dirs().unwrap();
     let core = Core::start(paths, crate::api::CoreInfo { id: "here".into(), name: "here".into() }).unwrap();
     let machine: Machine = serde_json::from_value(json!({
-        "name": "away", "target": "away", "id": "away", "host": "away", "version": "test"
+        "name": "away", "target": "away", "via": false, "temporary": false, "id": "away", "host": "away", "version": "test"
     }))
     .unwrap();
     let failed = || Err(RpcError::new("spawn_failed", "bad program", ""));

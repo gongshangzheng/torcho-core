@@ -18,11 +18,9 @@ pub struct Machine {
     pub target: String,
     /// `target` is a command that runs a shell line there, given as its last
     /// argument, like ssh (a provider's own CLI, ssh with its options).
-    #[serde(default)]
     pub via: bool,
     /// Short-lived (a sandbox for a task): clients may show it apart from the
     /// machines that stay. hc treats it like any other.
-    #[serde(default)]
     pub temporary: bool,
     /// The hc session there (null: its default).
     pub session: Option<String>,
@@ -33,10 +31,8 @@ pub struct Machine {
     /// Its hc version when last seen.
     pub version: String,
     /// Last observed systemd logout protection; null for old or unsupported cores.
-    #[serde(default)]
     pub keeps_running_after_logout: Option<bool>,
     /// Remote account for loginctl enable-linger, when applicable.
-    #[serde(default)]
     pub logout_linger_user: Option<String>,
 }
 

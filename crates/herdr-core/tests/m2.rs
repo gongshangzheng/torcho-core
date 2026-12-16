@@ -484,7 +484,7 @@ fn observers_receive_the_terminal_grid_and_a_repaint_when_it_changes() {
 }
 
 #[test]
-fn legacy_observers_do_not_receive_unsolicited_resize_paints() {
+fn observers_without_resize_requests_do_not_receive_unsolicited_resize_paints() {
     let s = Session::new();
     let t = run(&s, &["sh", "-c", "echo retained; exec sleep 100"]);
     wait_until("retained", || text(&s, &t).contains("retained"));
@@ -495,7 +495,7 @@ fn legacy_observers_do_not_receive_unsolicited_resize_paints() {
     wait_until("terminal resized", || size(&s, &t) == (60, 20));
     assert!(
         observer.conn.read(Duration::from_millis(200)).is_none(),
-        "legacy mobile ignores RESIZE and must not paint before its size event"
+        "an observer that did not request RESIZE must not paint before its size event"
     );
 }
 

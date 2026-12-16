@@ -1,6 +1,6 @@
 //! A put to another machine, in acknowledged pieces: a line carries one
 //! piece at a time, so typing, credit and other calls cross between them.
-//! Concurrent puts take turns. A core without pieces gets one whole put.
+//! Concurrent puts take turns.
 
 use super::*;
 use crate::put;
@@ -35,9 +35,6 @@ pub(super) async fn forward(core: &Core, m: &Machine, params: Value) -> Result<V
         return forward_once(core, m, "terminal.put", params).await;
     }
     let line = line(core, m).await?;
-    if !line.features.iter().any(|f| f == "put_chunks") {
-        return forward_once(core, m, "terminal.put", params).await;
-    }
     let mut p: crate::api::PutParams = crate::rpc::parse_params(params)?;
     let too_big = || RpcError::invalid_params(format!("at most {} MB per put", put::MAX_BYTES >> 20));
     if p.data.len() / 4 * 3 > put::MAX_BYTES + 3 {

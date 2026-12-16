@@ -18,13 +18,17 @@ async fn orphan_notifications_require_the_parent_cores_current_connection() {
     let parent = Arc::new(Conn::default());
     let neighbor = Arc::new(Conn::default());
     for (conn, id, name) in [(&parent, "parent-id", "parent"), (&neighbor, "neighbor-id", "neighbor")] {
-        assert!(peer_joined(&core, conn, &json!({"core": {"id": id, "name": name}})));
+        assert!(peer_joined(&core, conn, &json!({"core": {"id": id, "name": name}, "features": crate::api::FEATURES})));
     }
     let notice = json!({"parent": "parent-id/t3"});
     assert_eq!(orphaned(&core, Some(&neighbor), &notice).await.unwrap_err().kind, "denied");
     assert!(orphaned(&core, Some(&parent), &notice).await.is_ok());
     let replacement = Arc::new(Conn::default());
-    assert!(peer_joined(&core, &replacement, &json!({"core": {"id": "parent-id", "name": "parent"}})));
+    assert!(peer_joined(
+        &core,
+        &replacement,
+        &json!({"core": {"id": "parent-id", "name": "parent"}, "features": crate::api::FEATURES})
+    ));
     assert_eq!(orphaned(&core, Some(&parent), &notice).await.unwrap_err().kind, "denied");
     assert!(orphaned(&core, Some(&replacement), &notice).await.is_ok());
     for conn in [&neighbor, &replacement] {
@@ -48,7 +52,7 @@ async fn removing_or_replacing_a_machine_drops_its_status_poll() {
         paths.create_dirs().unwrap();
         let core = Core::start(paths, crate::api::CoreInfo { id: "here".into(), name: "here".into() }).unwrap();
         let machine: Machine = serde_json::from_value(json!({
-            "name": "away", "target": "away", "id": "away", "host": "away",
+            "name": "away", "target": "away", "via": false, "temporary": false, "id": "away", "host": "away",
             "version": "test", "session": null
         }))
         .unwrap();
@@ -111,7 +115,7 @@ async fn removing_or_replacing_a_machine_drops_its_status_poll() {
 async fn a_send_on_an_already_closed_line_fails_without_waiting() {
     for writer_gone in [false, true] {
         let (frames, mut rx) = mpsc::unbounded_channel();
-        let line = Line::new(frames, &json!({}));
+        let line = Line::new(frames);
         if writer_gone {
             rx.close();
         } else {
@@ -129,22 +133,26 @@ async fn a_send_on_an_already_closed_line_fails_without_waiting() {
 }
 
 #[test]
-fn automatic_input_requires_support_at_every_hop() {
-    for features in [json!([]), json!(["automatic_input"])] {
-        let (frames, _rx) = mpsc::unbounded_channel();
-        let line = Line::new(frames, &json!({"features": features}));
-        for reply in [json!({}), json!({"automatic_input": false}), json!({"automatic_input": true})] {
-            assert_eq!(
-                automatic_input(&line, &reply),
-                !features.as_array().unwrap().is_empty() && reply["automatic_input"] == true
-            );
-        }
+fn automatic_input_requires_confirmation_in_the_reply() {
+    let (frames, _rx) = mpsc::unbounded_channel();
+    let _line = Line::new(frames);
+    for reply in [json!({}), json!({"automatic_input": false}), json!({"automatic_input": true})] {
+        assert_eq!(automatic_input(&reply), reply["automatic_input"] == true);
     }
 }
 
+#[test]
+fn peers_must_advertise_every_current_feature() {
+    assert!(features_are_current(&json!({"features": crate::api::FEATURES})));
+    let mut missing = crate::api::FEATURES.to_vec();
+    missing.pop();
+    assert!(!features_are_current(&json!({"features": missing})));
+    assert!(!features_are_current(&json!({})), "a peer without a features list is incompatible");
+}
+
 #[tokio::test]
-async fn automatic_input_survives_relays_but_not_a_capability_downgrade() {
-    for (feature, confirmed) in [(false, true), (true, false), (true, true)] {
+async fn automatic_input_survives_relays_but_not_a_reply_refusal() {
+    for confirmed in [false, true] {
         let root = crate::test_tmp().join(format!(
             "hc-automatic-relay-{}-{}",
             std::process::id(),
@@ -180,7 +188,7 @@ async fn automatic_input_survives_relays_but_not_a_capability_downgrade() {
             Relayed {
                 active_at: std::time::Instant::now(),
                 automatic_input: true,
-                line: Line::new(old_frames, &json!({"features": ["automatic_input"]})),
+                line: Line::new(old_frames),
                 there: 9,
                 conn: conn.clone(),
                 machine: machine.id.clone(),
@@ -193,13 +201,13 @@ async fn automatic_input_survives_relays_but_not_a_capability_downgrade() {
         let frame = old_rx.recv().await.unwrap();
         assert_eq!(frame, wire::encode(9, wire::AUTOMATIC_INPUT, b"\x1b"));
         let (frames, mut rx) = mpsc::unbounded_channel();
-        let line = Line::new(frames, &json!({"features": if feature { vec!["automatic_input"] } else { vec![] }}));
+        let line = Line::new(frames);
         let task = tokio::spawn(reattach(core.clone(), machine, line.clone()));
         let request = rx.recv().await.unwrap();
         let request: Value = serde_json::from_slice(&request[wire::HEADER..]).unwrap();
         line.take_reply(json!({"id": request["id"], "result": {"channel": 10, "automatic_input": confirmed}}));
         task.await.unwrap();
-        if feature && confirmed {
+        if confirmed {
             assert!(core.lock().relayed.contains_key(&(conn_key(&conn), 7)));
             assert!(relay_in(&core, &conn, 7, wire::AUTOMATIC_INPUT, b"[48;24;80t"));
             assert_eq!(rx.recv().await.unwrap(), wire::encode(10, wire::AUTOMATIC_INPUT, b"[48;24;80t"));
@@ -236,7 +244,7 @@ async fn detaching_a_relay_drops_output_waiting_for_credit() {
         assert_eq!(out.queued(7), 1);
     });
     let (frames, mut rx) = mpsc::unbounded_channel();
-    let line = Line::new(frames, &json!({}));
+    let line = Line::new(frames);
     lock(&line.streams).insert(17, Stream { sink: (conn.clone(), 7), remote_cols: None, size_control: false });
     core.lock().relayed.insert(
         (conn_key(&conn), 7),
@@ -276,17 +284,17 @@ async fn reattach_applies_missed_sizes_without_replaying_delivered_activity() {
     paths.create_dirs().unwrap();
     let core = Core::start(paths, crate::api::CoreInfo { id: "here".into(), name: "here".into() }).unwrap();
     let machine: Machine = serde_json::from_value(json!({
-        "name": "away", "target": "away", "id": "away", "host": "away", "version": "test"
+        "name": "away", "target": "away", "via": false, "temporary": false, "id": "away", "host": "away", "version": "test"
     }))
     .unwrap();
     let conn = Arc::new(Conn::default());
     let (old_frames, _old_rx) = mpsc::unbounded_channel();
-    let old = Line::new(old_frames, &json!({}));
+    let old = Line::new(old_frames);
     let (frames, mut rx) = mpsc::unbounded_channel();
-    let line = Line::new(frames, &json!({}));
+    let line = Line::new(frames);
     let now = std::time::Instant::now();
     for (ch, active_at, target, via) in
-        [(7, now - Duration::from_secs(1), "t1", &old), (8, now, "t1", &old), (9, now, "t2", &line)]
+        [(7, now, "t1", &old), (8, now - Duration::from_secs(1), "t1", &old), (9, now, "t2", &line)]
     {
         conn.with(|out| {
             out.open(ch);
@@ -343,7 +351,7 @@ async fn reconnect_rejects_downgrade_before_mapping_fallback_data() {
     {
         // The immediate relay is capable, but its deeper path has downgraded.
         let (frames, mut rx) = mpsc::unbounded_channel();
-        let line = Line::new(frames, &json!({"features": [feature]}));
+        let line = Line::new(frames);
         let conn = Arc::new(Conn::default());
         conn.with(|out| {
             out.open(7);
@@ -420,7 +428,7 @@ async fn failed_reattach_drains_pending_data_before_close() {
         assert!(out.next_frame().is_none(), "pending output must wait for credit");
     });
     let (old_frames, old_rx) = mpsc::unbounded_channel();
-    let old_line = Line::new(old_frames, &json!({}));
+    let old_line = Line::new(old_frames);
     core.lock().relayed.insert(
         (conn_key(&conn), 7),
         Relayed {
@@ -437,7 +445,7 @@ async fn failed_reattach_drains_pending_data_before_close() {
     );
     drop(old_rx); // The viewer survives its old line.
     let (frames, mut rx) = mpsc::unbounded_channel();
-    let line = Line::new(frames, &json!({}));
+    let line = Line::new(frames);
     let task = tokio::spawn(reattach(core.clone(), machine, line.clone()));
     let request = rx.recv().await.unwrap();
     let request: Value = serde_json::from_slice(&request[wire::HEADER..]).unwrap();
@@ -500,7 +508,7 @@ fn remote_misses_and_renames_keep_subscribers_on_the_current_machine() {
         );
     }
     let (frames, _rx) = mpsc::unbounded_channel();
-    let line = Line::new(frames, &json!({}));
+    let line = Line::new(frames);
     mirror_events(&core, &machine, &line, b"{\"method\":\"missed\",\"params\":{\"seq\":9999,\"terminals\":[]}}\n");
     let msg: Value = serde_json::from_str(&rx.try_recv().expect("local missed notification")).unwrap();
     assert_eq!(msg["method"], "missed");
@@ -658,11 +666,11 @@ async fn outbound_off_callbacks_mirror_caps_key_grants_and_ssh_peer_protection()
     let key1 = iroh::SecretKey::generate().public();
     let key2 = iroh::SecretKey::generate().public();
     let sandbox: Machine = serde_json::from_value(json!({
-        "name": "sandbox", "target": format!("net:{key1}"), "id": "sb-core", "host": "net", "version": "test"
+        "name": "sandbox", "target": format!("net:{key1}"), "via": false, "temporary": false, "id": "sb-core", "host": "net", "version": "test"
     }))
     .unwrap();
     let impostor: Machine = serde_json::from_value(json!({
-        "name": "sandbox2", "target": format!("net:{key2}"), "id": "sb-core", "host": "net", "version": "test"
+        "name": "sandbox2", "target": format!("net:{key2}"), "via": false, "temporary": false, "id": "sb-core", "host": "net", "version": "test"
     }))
     .unwrap();
     core.lock().machines.push(sandbox.clone());
@@ -688,7 +696,7 @@ async fn outbound_off_callbacks_mirror_caps_key_grants_and_ssh_peer_protection()
     }
 
     let (frames, mut rx) = mpsc::unbounded_channel();
-    let line = Line::new(frames, &json!({}));
+    let line = Line::new(frames);
     let call_reply = |rx: &mut mpsc::UnboundedReceiver<Vec<u8>>| -> Value {
         let frame = rx.try_recv().expect("reply frame");
         serde_json::from_slice(&frame[wire::HEADER..]).unwrap()
@@ -903,7 +911,8 @@ async fn outbound_off_callbacks_mirror_caps_key_grants_and_ssh_peer_protection()
 
     let ssh_conn = Arc::new(Conn::default());
     let net_conn = Arc::new(Conn::for_network());
-    let peer_hello = json!({"core": {"id": "ssh-peer-1", "name": "box"}, "calls_you": "here"});
+    let peer_hello =
+        json!({"core": {"id": "ssh-peer-1", "name": "box"}, "calls_you": "here", "features": crate::api::FEATURES});
     assert!(peer_joined(&core, &ssh_conn, &peer_hello));
     assert!(!peer_joined(&core, &net_conn, &peer_hello), "network peer must not hijack an SSH peer route");
     // Disconnect the SSH peer with an empty outbox, but keep a live child whose parent is `box/t1`.
@@ -947,7 +956,7 @@ async fn tell_peer_frames_each_child_note_separately() {
     paths.create_dirs().unwrap();
     let core = Core::start(paths, crate::api::CoreInfo { id: "here".into(), name: "here".into() }).unwrap();
     let (ptx, mut prx) = mpsc::unbounded_channel();
-    let pline = Line::new(ptx, &json!({}));
+    let pline = Line::new(ptx);
     {
         let mut st = core.lock();
         st.peers.insert(
