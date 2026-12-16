@@ -8042,11 +8042,11 @@
           }
         },
         {
-          "description": "The leaf id to delegate (OpenSpec mode).",
+          "description": "The leaf to delegate (OpenSpec mode): a full leaf id, its position, or a unique id prefix of at least 4 characters.",
           "name": "leaf_id",
           "required": false,
           "schema": {
-            "description": "The leaf id to delegate (OpenSpec mode).",
+            "description": "The leaf to delegate (OpenSpec mode): a full leaf id, its position, or a unique id prefix of at least 4 characters.",
             "type": [
               "string",
               "null"

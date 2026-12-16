@@ -97,6 +97,48 @@ impl DelegateMode {
     }
 }
 
+fn resolve_leaf(leaves: &[graph::Leaf], selector: &str, change: &str) -> Result<graph::Leaf, RpcError> {
+    let candidates = |matches: &[&graph::Leaf]| {
+        matches.iter().map(|l| format!("{} (position {})", l.id, l.position)).collect::<Vec<_>>().join(", ")
+    };
+    let ambiguous = |matches: &[&graph::Leaf], why: &str| {
+        RpcError::invalid_params(format!(
+            "leaf selector {selector:?} is ambiguous in change {change} ({why}): {}",
+            candidates(matches)
+        ))
+        .with_hint(format!(
+            "leaf_id accepts a full id, a position, or a unique id prefix of at least 4 characters; run `torcho graph {change}` to list the change's leaves"
+        ))
+    };
+    let by_id: Vec<&graph::Leaf> = leaves.iter().filter(|l| l.id == selector).collect();
+    match by_id.len() {
+        1 => return Ok(by_id[0].clone()),
+        0 => {}
+        _ => return Err(ambiguous(&by_id, "duplicate id")),
+    }
+    let by_position: Vec<&graph::Leaf> = leaves.iter().filter(|l| l.position == selector).collect();
+    match by_position.len() {
+        1 => return Ok(by_position[0].clone()),
+        0 => {}
+        _ => return Err(ambiguous(&by_position, "duplicate position")),
+    }
+    if selector.chars().count() >= 4 {
+        let by_prefix: Vec<&graph::Leaf> = leaves.iter().filter(|l| l.id.starts_with(selector)).collect();
+        match by_prefix.len() {
+            1 => return Ok(by_prefix[0].clone()),
+            0 => {}
+            _ => return Err(ambiguous(&by_prefix, "id prefix matches more than one leaf")),
+        }
+    }
+    Err(RpcError::new(
+        "not_found",
+        format!("no leaf {selector} in change {change}"),
+        format!(
+            "leaf_id accepts a full id, a position, or a unique id prefix of at least 4 characters; run `torcho graph {change}` for the full leaf list"
+        ),
+    ))
+}
+
 fn parse_mode(p: &DelegateParams) -> Result<DelegateMode, RpcError> {
     use crate::orchestration::run::{ClaimScope, ClaimSnapshot, valid_direct_task_id};
     if p.direct {
@@ -212,8 +254,8 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         }
     };
     let requested_role = p.role.as_deref().map(WorkRole::parse).transpose()?;
-    let mode = parse_mode(&p)?;
-    let task_key = mode.task_key();
+    let mut mode = parse_mode(&p)?;
+    let mut task_key = mode.task_key();
     let request_ms = now_ms();
     let mode_label = mode.label();
 
@@ -240,21 +282,11 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
     }
     let common = crate::orchestration::git::common_dir(&checkout).await?;
 
-    let (graphs, suggestion, role_title, role_id) = match &mode {
+    let (graphs, suggestion, role_title, role_id, resolved_leaf_id) = match &mode {
         DelegateMode::OpenSpec { change, leaf_id } => {
             let target = graph::Target { checkout: &checkout, change };
             let leaves = graph::read_async(&target).await?;
-            let leaf = leaves
-                .iter()
-                .find(|l| l.id == *leaf_id)
-                .ok_or_else(|| {
-                    RpcError::new(
-                        "not_found",
-                        format!("no leaf {leaf_id} in change {change}"),
-                        format!("run `torcho graph {change}` to list the change's leaves"),
-                    )
-                })?
-                .clone();
+            let leaf = resolve_leaf(&leaves, leaf_id, change)?;
             if !graph::startable(&leaf) {
                 return Err(RpcError::new(
                     "leaf_not_startable",
@@ -272,7 +304,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             let source = Ok(graph::GraphFacts { leaves, accepted: graph::accepted_async(&target).await });
             let mut graphs: crate::orchestration::admission::Graphs = BTreeMap::new();
             graphs.insert(change.clone(), source);
-            (graphs, suggestion, leaf.title.clone(), leaf.id.clone())
+            (graphs, suggestion, leaf.title.clone(), leaf.id.clone(), Some(leaf.id.clone()))
         }
         DelegateMode::Direct { task_id, title, .. } => {
             let registered = {
@@ -286,9 +318,15 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                     "run `torcho workspace create <checkout> <name> <branch> <base>` to register it first",
                 ));
             }
-            (BTreeMap::new(), None, title.clone().unwrap_or_else(|| task_id.clone()), task_id.clone())
+            (BTreeMap::new(), None, title.clone().unwrap_or_else(|| task_id.clone()), task_id.clone(), None)
         }
     };
+    if let Some(full_id) = resolved_leaf_id
+        && let DelegateMode::OpenSpec { change, .. } = &mode
+    {
+        mode = DelegateMode::OpenSpec { change: change.clone(), leaf_id: full_id };
+        task_key = mode.task_key();
+    }
     let work_role = crate::orchestration::roles::resolve_work_role(requested_role, suggestion);
     let roots = crate::orchestration::role_config::Roots::from_env(&checkout);
     let profile = crate::orchestration::role_config::resolve(work_role, &roots)?;

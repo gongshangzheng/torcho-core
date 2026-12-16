@@ -301,7 +301,7 @@ pub struct DelegateParams {
     /// The change name in the checkout (OpenSpec mode).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub change: Option<String>,
-    /// The leaf id to delegate (OpenSpec mode).
+    /// The leaf to delegate (OpenSpec mode): a full leaf id, its position, or a unique id prefix of at least 4 characters.
     #[arg(value_terminator = "--")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub leaf_id: Option<String>,

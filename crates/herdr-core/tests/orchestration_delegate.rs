@@ -39,6 +39,80 @@ fn delegate_params(repo: &Path, program: Value) -> Value {
     })
 }
 
+fn scratch_repo_with_two_leaves_sharing_a_prefix(root: &Path) -> std::path::PathBuf {
+    let repo = scratch_repo_with_openspec(root);
+    let tasks = repo.join("openspec/changes/demo/tasks.org");
+    std::fs::write(
+        &tasks,
+        format!(
+            "#+TITLE: Tasks\n#+STARTUP: num\n#+OPENSPEC_TASK_MODEL: leaf-v1\n#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED\n\n* TODO Demo parent\n:PROPERTIES:\n:ID: 11111111-1111-4111-8111-111111111111\n:END:\nParent.\n** TODO Demo leaf\n:PROPERTIES:\n:ID: {}\n:END:\nDo the thing.\n** TODO Other leaf\n:PROPERTIES:\n:ID: 22222222-3333-4222-8222-222222222222\n:END:\nDo the other thing.\n",
+            common::orchestration::LEAF_ID
+        ),
+    )
+    .expect("two-leaf tasks");
+    for args in [vec!["add", "openspec/changes/demo/tasks.org"], vec!["commit", "-qm", "second leaf"]] {
+        let status = std::process::Command::new("git").args(&args).current_dir(&repo).status().expect("git runs");
+        assert!(status.success(), "git {args:?}");
+    }
+    repo
+}
+
+#[test]
+fn delegate_resolves_full_id_position_and_unique_prefix_to_the_same_leaf() {
+    for selector in [common::orchestration::LEAF_ID, "1.1", "2222"] {
+        let s = delegate_session();
+        let _ = s.json(&["server", "status"]);
+        let repo = scratch_repo_with_openspec(&s.root);
+        let mut conn = long_conn(&s);
+        let mut params = delegate_params(&repo, json!(["sh", "-c", "sleep 30"]));
+        params["leaf_id"] = json!(selector);
+        let reply = common::orchestration::delegate_call(&mut conn, 1, params);
+        let result = reply.get("result").unwrap_or_else(|| panic!("selector {selector} delegate reply: {reply}"));
+        assert_eq!(result["run"]["leaf"], common::orchestration::LEAF_ID, "selector {selector}: {result}");
+        assert_eq!(result["run"]["state"], "executing", "selector {selector}: {result}");
+        let run_id = result["run"]["run_id"].as_str().expect("run id").to_string();
+        let killed =
+            conn.call(2, "run.kill", json!({"run_id": run_id, "attempt": 1, "coordinator_token": COORDINATOR}));
+        assert!(killed.get("result").is_some(), "kill selector {selector}: {killed}");
+        drop(conn);
+        drop(s);
+    }
+}
+
+#[test]
+fn delegate_refuses_an_ambiguous_prefix_and_an_unknown_selector_without_a_run() {
+    let s = delegate_session();
+    let _ = s.json(&["server", "status"]);
+    let repo = scratch_repo_with_two_leaves_sharing_a_prefix(&s.root);
+    let mut conn = long_conn(&s);
+    let mut params = delegate_params(&repo, json!(["sh", "-c", "sleep 30"]));
+    params["leaf_id"] = json!("2222");
+    let reply = common::orchestration::delegate_call(&mut conn, 1, params.clone());
+    let err = reply.get("error").unwrap_or_else(|| panic!("ambiguous prefix should fail: {reply}"));
+    assert_eq!(err["data"]["kind"], "invalid_params", "{err}");
+    let message = err["message"].as_str().expect("error message");
+    assert!(message.contains(common::orchestration::LEAF_ID), "{message}");
+    assert!(message.contains("22222222-3333-4222-8222-222222222222"), "{message}");
+    assert!(message.contains("position 1.1"), "{message}");
+    assert!(message.contains("position 1.2"), "{message}");
+
+    for selector in ["deadbeef", "222"] {
+        params["leaf_id"] = json!(selector);
+        let reply = common::orchestration::delegate_call(&mut conn, 2, params.clone());
+        let err = reply.get("error").unwrap_or_else(|| panic!("selector {selector} should fail: {reply}"));
+        assert_eq!(err["data"]["kind"], "not_found", "{err}");
+        let hint = err["data"]["hint"].as_str().expect("error hint");
+        assert!(hint.contains("full id"), "{hint}");
+        assert!(hint.contains("position"), "{hint}");
+        assert!(hint.contains("unique id prefix"), "{hint}");
+        assert!(hint.contains("torcho graph"), "{hint}");
+    }
+    let listed = conn.call(3, "run.list", json!({}));
+    let runs = listed["result"]["runs"].as_array().expect("runs list");
+    assert!(runs.is_empty(), "refused selectors create no run: {runs:?}");
+    drop(conn);
+}
+
 #[test]
 fn delegate_creates_an_executing_run_with_a_bound_write_lease() {
     let s = delegate_session();

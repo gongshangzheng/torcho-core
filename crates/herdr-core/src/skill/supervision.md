@@ -131,6 +131,11 @@ with `TORCHO_LEASE_TOKEN` and a monotonically incremented
 parks naming that step; nothing proceeds on a guess. The delegate role is
 immutable admitted-run data. `--accept` stores the acceptance commands at
 admission and they never change afterwards; repeat `--accept` once per command.
+The OpenSpec `<leaf_id>` argument accepts three selector forms, tried in
+order: a full leaf id, the leaf's graph position (for example `1.1`), or a
+unique id prefix of at least 4 characters. An ambiguous selector is refused
+with the candidate full ids and positions listed; `torcho graph` lists every
+leaf with its full id and position.
 
 ```sh
 torcho delegate <checkout> <change> <leaf_id> --role worker --accept 'cargo test' -- sh -c 'run-agent'
