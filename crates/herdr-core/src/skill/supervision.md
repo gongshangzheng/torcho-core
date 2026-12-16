@@ -326,11 +326,13 @@ its role file while keeping the run record and its history.
 `torcho swarm` is torcho's native board surface: `join`, `roster`, `state`,
 `post`, `wake`, `wait`, and `monitor`. A board stores its roster and
 append-only messages in `<state>/orchestration/swarm.json` through the core's
-single writer. `post` persists before waking `@name` or `@all` targets; a
+single writer. `post` persists before waking `@name` or `@all` targets and
+reports `persisted: true`; undelivered explicit targets set `needs_human`; a
 killed member is terminal; `wait` blocks on ordered-writer commit events
-without polling; `monitor` is read-only unless `--wake` appends one reminder for one
-suggested target and never `@all`. Coordinator credentials hold join, state,
-wake, and monitor `--wake`; workers may post, wait, and read boards.
+without polling; `monitor` is read-only unless `swarm.monitor --wake` appends
+one reminder for one suggested target and never `@all`. Coordinator
+credentials hold join, state, wake, and monitor `--wake`; workers may post,
+wait, and read boards.
 
 Read `references/swarm.md` for the member and mention rules, wake delivery
 statuses, persistence layout, and command examples.
