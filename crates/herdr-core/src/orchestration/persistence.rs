@@ -24,6 +24,12 @@ impl Writer {
         self.inner.save(bytes)
     }
 
+    /// Called with the state lock held: queues a snapshot whose serialization
+    /// runs on the writer thread, keeping JSON building off the state lock.
+    pub fn save_deferred(&self, produce: impl FnOnce() -> io::Result<Vec<u8>> + Send + 'static) -> u64 {
+        self.inner.save_deferred(produce)
+    }
+
     /// Called with the state lock held: queues a write that also fsyncs the parent directory.
     pub fn save_sync_dir(&self, bytes: Vec<u8>) -> u64 {
         self.inner.save_sync_dir(bytes)

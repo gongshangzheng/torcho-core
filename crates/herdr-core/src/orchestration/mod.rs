@@ -130,32 +130,23 @@ impl Tables {
         self.files.as_ref().map(|f| f.leases.clone())
     }
 
-    /// Called with the state lock held: only queues the files that changed and are readable.
+    /// Called with the state lock held: clones the changed snapshots into the
+    /// ordered writer queue, which serializes and writes them off the lock.
     pub fn save_dirty(&self) {
         let Some(files) = &self.files else { return };
+        let serialize =
+            |snapshot: serde_json::Result<Vec<u8>>| -> io::Result<Vec<u8>> { snapshot.map_err(io::Error::other) };
         if self.workspaces.unreadable.is_none() && self.workspaces.take_dirty() {
-            match serde_json::to_vec(&self.workspaces.snapshot()) {
-                Ok(bytes) => {
-                    files.workspaces.save(bytes);
-                }
-                Err(e) => eprintln!("core: cannot save workspaces: {e}"),
-            }
+            let snapshot = self.workspaces.snapshot();
+            files.workspaces.save_deferred(move || serialize(serde_json::to_vec(&snapshot)));
         }
         if self.leases.unreadable.is_none() && self.leases.take_dirty() {
-            match serde_json::to_vec(&self.leases.snapshot()) {
-                Ok(bytes) => {
-                    files.leases.save(bytes);
-                }
-                Err(e) => eprintln!("core: cannot save leases: {e}"),
-            }
+            let snapshot = self.leases.snapshot();
+            files.leases.save_deferred(move || serialize(serde_json::to_vec(&snapshot)));
         }
         if self.runs.unreadable.is_none() && self.runs.take_dirty() {
-            match serde_json::to_vec(&self.runs.snapshot()) {
-                Ok(bytes) => {
-                    files.runs.save(bytes);
-                }
-                Err(e) => eprintln!("core: cannot save runs: {e}"),
-            }
+            let snapshot = self.runs.snapshot();
+            files.runs.save_deferred(move || serialize(serde_json::to_vec(&snapshot)));
         }
     }
 

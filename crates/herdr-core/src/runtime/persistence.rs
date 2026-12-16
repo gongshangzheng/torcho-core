@@ -16,9 +16,23 @@ pub(crate) struct RegistryWriter {
     worker: Option<JoinHandle<()>>,
 }
 
+enum Payload {
+    Bytes(Vec<u8>),
+    Deferred(Box<dyn FnOnce() -> io::Result<Vec<u8>> + Send + 'static>),
+}
+
+impl Payload {
+    fn into_bytes(self) -> io::Result<Vec<u8>> {
+        match self {
+            Payload::Bytes(bytes) => Ok(bytes),
+            Payload::Deferred(produce) => produce(),
+        }
+    }
+}
+
 #[derive(Default)]
 struct Pending {
-    latest: Option<(u64, Vec<u8>, bool)>,
+    latest: Option<(u64, Payload, bool)>,
     submitted: u64,
     saved: u64,
     failed: Option<(u64, String)>,
@@ -58,11 +72,23 @@ impl RegistryWriter {
             let mut pending = mutex.lock().unwrap();
             let mut retry = FIRST_RETRY;
             loop {
-                if let Some((version, bytes, do_sync)) = pending.latest.take() {
+                if let Some((version, payload, do_sync)) = pending.latest.take() {
                     drop(pending);
+                    let bytes = match payload.into_bytes() {
+                        Ok(bytes) => bytes,
+                        Err(e) => {
+                            let _ = writeln!(io::stderr(), "core: cannot save state: {e}");
+                            pending = mutex.lock().unwrap();
+                            let failure = (version, e.to_string());
+                            pending.failed = Some(failure.clone());
+                            done.send_modify(|done| done.failed = Some(failure));
+                            completed_cv.notify_all();
+                            continue;
+                        }
+                    };
                     let result = write(&bytes, do_sync);
                     if let Err(e) = &result {
-                        let _ = writeln!(io::stderr(), "core: cannot save terminals: {e}");
+                        let _ = writeln!(io::stderr(), "core: cannot save state: {e}");
                     }
                     pending = mutex.lock().unwrap();
                     match result {
@@ -83,7 +109,7 @@ impl RegistryWriter {
                                 // preserve sync_dir if either write requested it.
                                 match &mut pending.latest {
                                     Some((_, _, prev_sync)) => *prev_sync |= do_sync,
-                                    None => pending.latest = Some((version, bytes, do_sync)),
+                                    None => pending.latest = Some((version, Payload::Bytes(bytes), do_sync)),
                                 }
                                 pending = changed.wait_timeout_while(pending, retry, |p| !p.closed).unwrap().0;
                                 retry = (retry * 2).min(MAX_RETRY);
@@ -102,21 +128,27 @@ impl RegistryWriter {
 
     /// Called under the core lock: snapshots enter the queue in state order.
     pub fn save(&self, bytes: Vec<u8>) -> u64 {
-        self.save_with(bytes, false)
+        self.save_with(Payload::Bytes(bytes), false)
+    }
+
+    /// Called under the core lock: the snapshot is taken now and serialized by
+    /// the writer thread, so JSON building never runs against the state lock.
+    pub fn save_deferred(&self, produce: impl FnOnce() -> io::Result<Vec<u8>> + Send + 'static) -> u64 {
+        self.save_with(Payload::Deferred(Box::new(produce)), false)
     }
 
     /// Called under the core lock: snapshots enter the queue and fsync the parent directory.
     pub fn save_sync_dir(&self, bytes: Vec<u8>) -> u64 {
-        self.save_with(bytes, true)
+        self.save_with(Payload::Bytes(bytes), true)
     }
 
-    fn save_with(&self, bytes: Vec<u8>, sync_dir: bool) -> u64 {
+    fn save_with(&self, payload: Payload, sync_dir: bool) -> u64 {
         let (mutex, changed, _) = &*self.queue;
         let mut pending = mutex.lock().unwrap();
         pending.submitted += 1;
         let version = pending.submitted;
         let prev_sync = pending.latest.as_ref().is_some_and(|(_, _, s)| *s);
-        pending.latest = Some((version, bytes, sync_dir || prev_sync));
+        pending.latest = Some((version, payload, sync_dir || prev_sync));
         changed.notify_one();
         version
     }
@@ -276,5 +308,70 @@ mod tests {
         assert_eq!(writes.recv_timeout(Duration::from_secs(5)).unwrap(), [3]);
         release.send(Ok(())).unwrap();
         writer.flush().await.unwrap();
+    }
+
+    #[test]
+    fn deferred_saves_serialize_on_the_writer_thread_in_submission_order() {
+        let (writes_tx, writes) = mpsc::channel();
+        let writer = RegistryWriter::start(move |bytes| {
+            writes_tx.send(bytes.to_vec()).unwrap();
+            Ok(())
+        })
+        .unwrap();
+        let (serial_tx, serial) = mpsc::channel();
+        for n in 1..=3u8 {
+            let tx = serial_tx.clone();
+            writer.save_deferred(move || {
+                tx.send((n, std::thread::current().name().map(str::to_string))).unwrap();
+                Ok(vec![n])
+            });
+            writer.flush_blocking().unwrap();
+        }
+        drop(serial_tx);
+        let events: Vec<(u8, Option<String>)> = serial.try_iter().collect();
+        let order: Vec<u8> = events.iter().map(|(n, _)| *n).collect();
+        assert_eq!(order, vec![1, 2, 3], "deferred snapshots serialize in state order");
+        assert!(
+            events.iter().all(|(_, thread)| thread.as_deref() == Some("registry-writer")),
+            "deferred snapshots serialize on the writer thread, not under the caller's lock: {events:?}"
+        );
+        let got: Vec<Vec<u8>> = writes.try_iter().collect();
+        assert_eq!(got, vec![vec![1], vec![2], vec![3]]);
+        drop(writer);
+    }
+
+    #[test]
+    fn a_superseded_deferred_snapshot_is_never_serialized() {
+        let (started, writes) = mpsc::channel();
+        let (release, blocked) = mpsc::channel();
+        let writer = RegistryWriter::start(move |bytes| {
+            started.send(bytes.to_vec()).unwrap();
+            blocked.recv_timeout(Duration::from_secs(5)).unwrap();
+            Ok(())
+        })
+        .unwrap();
+        writer.save_deferred(|| Ok(vec![1]));
+        assert_eq!(writes.recv_timeout(Duration::from_secs(5)).unwrap(), vec![1]);
+        let serialized = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = serialized.clone();
+        writer.save_deferred(move || {
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(vec![2])
+        });
+        let seen = serialized.clone();
+        writer.save_deferred(move || {
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(vec![3])
+        });
+        release.send(()).unwrap();
+        assert_eq!(writes.recv_timeout(Duration::from_secs(5)).unwrap(), vec![3]);
+        assert_eq!(
+            serialized.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "only the newest deferred snapshot serializes"
+        );
+        release.send(()).unwrap();
+        writer.flush_blocking().unwrap();
+        drop(writer);
     }
 }
