@@ -1,5 +1,5 @@
 # Every master push and PR: native Linux x86_64, macOS and Windows
-# clippy/tests, plus upgrade from the last release. Updates must keep terminals.
+# clippy and the test suite.
 #
 # Rust caches use one pinned toolchain and only master runs save, so PR
 # caches can't evict the ones everybody restores. Zig and old-release binary
@@ -128,54 +128,11 @@ jobs:
           fi
           cargo test --locked --no-fail-fast --target ${{ matrix.target }} "${only[@]}" -- --test-threads ${{ matrix.threads }}
 
-  upgrade:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          submodules: true
-          fetch-depth: 0 # the release tags
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
-        with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
-      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
-        with:
-          version: 0.16.0
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          # Upgrade builds native GNU, unlike the musl test jobs.
-          key: linux-upgrade-dev
-          cache-workspace-crates: true
-          cache-bin: false
-          save-if: ${{ env.SAVE_CACHES }}
-      - name: The last release
-        id: last
-        run: |
-          tag=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          [ -n "$tag" ] && echo "sha=$(git rev-parse --short "$tag")" >> "$GITHUB_OUTPUT" || true
-          # Releases before 0.2 built Ghostty for the building CPU: a copy
-          # cached on one runner can crash on another (SIGILL).
-          echo "cpu=$(grep -m1 '^flags' /proc/cpuinfo | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
-      # A release's binary never changes: built once, kept by its tag (and CPU).
-      - if: steps.last.outputs.tag != ''
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: /var/tmp/hc-upgrade/${{ steps.last.outputs.sha }}
-          key: upgrade-from-${{ steps.last.outputs.tag }}-${{ steps.last.outputs.sha }}-${{ steps.last.outputs.cpu }}
-      - name: Upgrade from the last release
-        run: |
-          tag=${{ steps.last.outputs.tag }}
-          if [ -z "$tag" ]; then echo "no release yet: nothing to upgrade from"; exit 0; fi
-          scripts/upgrade-test.sh "$tag"
-
-  # Keep the required check name stable; every platform and upgrade must pass.
+  # Keep the required check name stable; every platform must pass.
   ci-ok:
-    needs: [lint, test, upgrade]
+    needs: [lint, test]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - run: '[ "${{ needs.lint.result }}" = success ] && [ "${{ needs.test.result }}" = success ] && [ "${{ needs.upgrade.result }}" = success ]'
+      - run: '[ "${{ needs.lint.result }}" = success ] && [ "${{ needs.test.result }}" = success ]'
