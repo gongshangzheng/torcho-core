@@ -291,9 +291,16 @@ fn checker_catches_drift_without_treating_program_arguments_as_hc_flags() {
 fn torcho_skill_help_and_supervision_examples_are_current() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let reference = torcho_reference();
-    for path in ["skill", "skill install", "skill check"] {
+    for path in ["skill", "skill install", "skill check", "role"] {
         assert!(reference.contains_key(path), "torcho {path} help is missing");
     }
+    assert_eq!(flag_value(&reference["role"], "--checkout"), Some(true), "torcho role presents --checkout <path>");
+    assert!(reference["role"].contains("[ROLE]"), "torcho role takes an optional role: {}", reference["role"]);
+    assert!(
+        reference["role"].contains("No ROLE lists all ten"),
+        "torcho role help describes the listing: {}",
+        reference["role"]
+    );
     for path in ["skill install", "skill check"] {
         assert_eq!(flag_value(&reference[path], "--global"), Some(false), "torcho {path} presents --global");
     }
@@ -324,6 +331,16 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
     {
         assert!(supervision.contains(needle), "supervision manual misses leaf selector wording {needle:?}");
     }
+    for needle in [
+        "torcho role",
+        "torcho role planner --json",
+        "--checkout <path>",
+        "invalid_role_profile",
+        "role_skill_not_found",
+        "without connecting to core or reading a token",
+    ] {
+        assert!(supervision.contains(needle), "supervision manual misses role command text {needle:?}");
+    }
     let pointer = supervision
         .split_once("## Deploy and manage the Herdr Desktop sidebar")
         .expect("supervision manual carries the sidebar pointer")
@@ -345,6 +362,10 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         for needle in needles {
             assert!(pointer.contains(needle), "{reference_path} pointer misses {needle:?}");
         }
+    }
+    let roles_reference = include_str!("../src/skill/roles-and-profiles.md");
+    for needle in ["torcho role <role>", "--checkout <path>", "no core connection, no token"] {
+        assert!(roles_reference.contains(needle), "roles reference misses role command text {needle:?}");
     }
     let sidebar = include_str!("../src/skill/sidebar.md");
     assert!(sidebar.contains("herdr-app check") && sidebar.contains("HC_INSTALL_NO_SIDEBAR=1"));
@@ -388,6 +409,9 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "torcho delegate /repo --direct --task-id check-readme --title 'Check README' --files README.md --resource worktree/docs --accept 'test -f README.md' -- sh -c 'agent'",
         "torcho delegate /repo --direct --task-id check-tree --whole-repo -- true",
         "torcho delegate <checkout> <change> <leaf_id> --role architect -- pi",
+        "torcho role",
+        "torcho role planner --json",
+        "torcho role planner --checkout /repo",
         "HC_SESSION=scratch torcho ls",
     ] {
         assert!(check_torcho_span(good, &reference).is_ok(), "{good}");
@@ -396,6 +420,7 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "torcho nonsense",
         "torcho skill nope",
         "torcho skill install --bad",
+        "torcho role planner --bad",
         "torcho ls --oops",
         "torcho lease acquire",
         "torcho delegate /repo --direct --task-id check-readme --bogus",

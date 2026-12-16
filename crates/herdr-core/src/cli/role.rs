@@ -1,0 +1,431 @@
+//! Offline `torcho role`: one work role's permissions, lifecycle defaults,
+//! and resolved profile. Reads files only; connects to no core, reads no token,
+//! writes nothing.
+
+use super::Out;
+use crate::orchestration::role_config::{self, Roots};
+use crate::orchestration::roles::{LEGAL_ROLES, Operation, Role, WorkRole, holds};
+use crate::orchestration::run::policy;
+use crate::orchestration::run::{ReclaimPolicy, Survival};
+use crate::rpc::RpcError;
+use clap::Args;
+use serde_json::{Value, json};
+use std::path::PathBuf;
+
+#[derive(Args)]
+pub struct RoleArgs {
+    /// Work role to describe; omitted lists all ten, exits 1 when any profile is invalid.
+    pub role: Option<String>,
+    /// Checkout whose .torcho/roles profiles are read; defaults to the current directory.
+    #[arg(long)]
+    pub checkout: Option<PathBuf>,
+}
+
+pub fn run(args: RoleArgs, _json: bool) -> Result<(Option<Out>, i32), RpcError> {
+    let checkout = checkout(args.checkout)?;
+    let roots = Roots::from_env(&checkout);
+    match args.role {
+        Some(word) => detail(&roots, WorkRole::parse(&word)?),
+        None => list(&roots),
+    }
+}
+
+fn checkout(given: Option<PathBuf>) -> Result<PathBuf, RpcError> {
+    let path = match given {
+        Some(path) => path,
+        None => std::env::current_dir().map_err(|error| {
+            RpcError::new(
+                "unavailable",
+                format!("cannot resolve the current directory: {error}"),
+                "pass --checkout <path>",
+            )
+        })?,
+    };
+    std::path::absolute(&path).map_err(|error| {
+        RpcError::new(
+            "unavailable",
+            format!("cannot resolve checkout {}: {error}", path.display()),
+            "pass an absolute --checkout <path>",
+        )
+    })
+}
+
+fn lifecycle(work_role: WorkRole, permission: Role) -> (ReclaimPolicy, Survival) {
+    policy::defaults_for(Some(work_role.name()), permission.name())
+}
+
+fn lifecycle_kind(reclaim: ReclaimPolicy, survival: Survival) -> &'static str {
+    if reclaim == ReclaimPolicy::Never && survival == Survival::Independent { "long-lived" } else { "one-shot" }
+}
+
+fn detail(roots: &Roots, work_role: WorkRole) -> Result<(Option<Out>, i32), RpcError> {
+    let (profile, level) = role_config::resolve_leveled(work_role, roots)?;
+    let default_permission = work_role.default_permission();
+    let ceiling = work_role.ceiling();
+    let lowered = profile.permission != default_permission;
+    let (reclaim_policy, survival) = lifecycle(work_role, profile.permission);
+    let permitted: Vec<&str> =
+        Operation::ALL.iter().filter(|operation| holds(profile.permission, **operation)).map(Operation::name).collect();
+    let denied: Vec<&str> = Operation::ALL
+        .iter()
+        .filter(|operation| !holds(profile.permission, **operation))
+        .map(Operation::name)
+        .collect();
+
+    let mut human = format!(
+        "work_role: {}\ndefault_permission: {}\nceiling: {}\n",
+        work_role.name(),
+        default_permission.name(),
+        ceiling.name()
+    );
+    let permission_note = if lowered {
+        format!("lowered from {} to {}", default_permission.name(), profile.permission.name())
+    } else {
+        "matches default and ceiling".to_string()
+    };
+    human.push_str(&format!("effective_permission: {} ({permission_note})\n", profile.permission.name()));
+    human.push_str(&format!(
+        "lifecycle: reclaim_policy {} survival {} ({}) (decided by work role; delegate --survival and --reclaim-policy override explicitly)\n",
+        reclaim_policy.name(),
+        survival.name(),
+        lifecycle_kind(reclaim_policy, survival)
+    ));
+    match (&profile.source, level) {
+        (Some(source), level) => {
+            human.push_str(&format!("profile_source: {} ({level})\n", source.display()));
+            if profile.body.is_empty() {
+                human.push_str("role_body: (empty)\n");
+            } else {
+                human.push_str(&format!("role_body:\n{}\n", profile.body));
+            }
+        }
+        (None, _) => {
+            human.push_str(
+                "profile_source: none (no profile file; built-in default has no role description body)\nrole_body: none\n",
+            );
+        }
+    }
+    if profile.skill_entries.is_empty() {
+        human.push_str("skills: none\n");
+    } else {
+        human.push_str("skills:\n");
+        for (entry, path) in profile.skill_entries.iter().zip(&profile.skills) {
+            human.push_str(&format!("  {entry} -> {}\n", path.display()));
+        }
+    }
+    human.push_str(&format!("permitted_operations: {}\n", join_or_none(&permitted)));
+    human.push_str(&format!("denied_operations: {}\n", join_or_none(&denied)));
+
+    let value = json!({
+        "checkout": roots.checkout.display().to_string(),
+        "work_role": work_role.name(),
+        "default_permission": default_permission.name(),
+        "ceiling": ceiling.name(),
+        "effective_permission": profile.permission.name(),
+        "permission_lowered": lowered,
+        "lifecycle": {"reclaim_policy": reclaim_policy, "survival": survival},
+        "profile": {
+            "source": profile.source.as_ref().map(|path| path.display().to_string()),
+            "level": level,
+            "body": profile.body,
+            "skill_entries": profile.skill_entries,
+            "skills": profile.skills.iter().map(|path| path.display().to_string()).collect::<Vec<_>>(),
+        },
+        "operations": {"permitted": permitted, "denied": denied},
+    });
+    Ok((Some(Out { human, json: value }), 0))
+}
+
+fn list(roots: &Roots) -> Result<(Option<Out>, i32), RpcError> {
+    let mut rows = Vec::new();
+    let mut lines = Vec::new();
+    let mut any_invalid = false;
+    for word in LEGAL_ROLES {
+        let work_role = WorkRole::parse(word).expect("LEGAL_ROLES holds work roles");
+        let default_permission = work_role.default_permission();
+        let ceiling = work_role.ceiling();
+        let (reclaim_policy, survival) = lifecycle(work_role, default_permission);
+        let kind = lifecycle_kind(reclaim_policy, survival);
+        let (row, line) = match role_config::resolve_leveled(work_role, roots) {
+            Ok((profile, level)) => {
+                let lowered = profile.permission != default_permission;
+                let effective = profile.permission.name();
+                let effective_text = if lowered {
+                    format!("{effective} (lowered from {})", default_permission.name())
+                } else {
+                    effective.to_string()
+                };
+                let source = profile.source.as_ref().map(|path| path.display().to_string());
+                let profile_text = match &source {
+                    Some(path) => format!("{level} ({path})"),
+                    None => level.to_string(),
+                };
+                let line = format!(
+                    "{}: default_permission={} lifecycle={kind} profile={profile_text} effective_permission={effective_text}",
+                    work_role.name(),
+                    default_permission.name(),
+                );
+                (
+                    json!({
+                        "work_role": work_role.name(),
+                        "default_permission": default_permission.name(),
+                        "ceiling": ceiling.name(),
+                        "effective_permission": effective,
+                        "permission_lowered": lowered,
+                        "lifecycle": {"reclaim_policy": reclaim_policy, "survival": survival},
+                        "profile": {
+                            "source": source,
+                            "level": level,
+                            "error": null,
+                        },
+                    }),
+                    line,
+                )
+            }
+            Err(error) => {
+                any_invalid = true;
+                let line = format!(
+                    "{}: default_permission={} lifecycle={kind} profile=invalid ({}: {}) effective_permission=-",
+                    work_role.name(),
+                    default_permission.name(),
+                    error.kind,
+                    error.message,
+                );
+                (
+                    json!({
+                        "work_role": work_role.name(),
+                        "default_permission": default_permission.name(),
+                        "ceiling": ceiling.name(),
+                        "effective_permission": Value::Null,
+                        "permission_lowered": Value::Null,
+                        "lifecycle": {"reclaim_policy": reclaim_policy, "survival": survival},
+                        "profile": {
+                            "source": null,
+                            "level": null,
+                            "error": {"kind": error.kind, "message": error.message, "hint": error.hint},
+                        },
+                    }),
+                    line,
+                )
+            }
+        };
+        rows.push(row);
+        lines.push(line);
+    }
+    let value = json!({"checkout": roots.checkout.display().to_string(), "roles": rows});
+    Ok((Some(Out { human: lines.join("\n"), json: value }), if any_invalid { 1 } else { 0 }))
+}
+
+fn join_or_none(names: &[&str]) -> String {
+    if names.is_empty() { "none".to_string() } else { names.join(", ") }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::Path;
+
+    fn scratch() -> PathBuf {
+        let root = crate::test_tmp().join(format!("torcho-role-{}", crate::platform::random_hex()));
+        fs::create_dir_all(root.join("checkout")).expect("checkout");
+        root
+    }
+
+    fn roots(root: &Path) -> Roots {
+        Roots {
+            home: Some(root.join("home")),
+            xdg_config_home: Some(root.join("xdg")),
+            checkout: root.join("checkout"),
+        }
+    }
+
+    fn write_profile(root: &Path, base: &str, role: &str, text: &str) -> PathBuf {
+        let path = root.join(base).join("roles").join(format!("{role}.md"));
+        fs::create_dir_all(path.parent().expect("parent")).expect("role dir");
+        fs::write(&path, text).expect("role profile");
+        path
+    }
+
+    fn write_skill(root: &Path, base: &str, name: &str) -> PathBuf {
+        let dir = root.join(base).join(name);
+        fs::create_dir_all(&dir).expect("skill dir");
+        fs::write(dir.join("SKILL.md"), format!("---\nname: {name}\n---\n")).expect("skill file");
+        dir
+    }
+
+    #[test]
+    fn detail_without_a_profile_reports_defaults_and_no_role_body() {
+        let root = scratch();
+        let (out, code) = detail(&roots(&root), WorkRole::Architect).expect("default detail");
+        assert_eq!(code, 0);
+        let out = out.expect("out");
+        for needle in [
+            "work_role: architect",
+            "default_permission: planner",
+            "ceiling: planner",
+            "effective_permission: planner (matches default and ceiling)",
+            "lifecycle: reclaim_policy never survival independent (long-lived)",
+            "profile_source: none (no profile file; built-in default has no role description body)",
+            "role_body: none",
+            "skills: none",
+            "permitted_operations: workspace.create, workspace.preflight, lease.release (own lease), run.report (own attempt)",
+            "denied_operations: delegate, workspace.merge",
+        ] {
+            assert!(out.human.contains(needle), "missing {needle:?}: {}", out.human);
+        }
+        assert_eq!(out.json["work_role"], "architect");
+        assert_eq!(out.json["default_permission"], "planner");
+        assert_eq!(out.json["ceiling"], "planner");
+        assert_eq!(out.json["effective_permission"], "planner");
+        assert_eq!(out.json["permission_lowered"], false);
+        assert_eq!(out.json["lifecycle"], json!({"reclaim_policy": "never", "survival": "independent"}));
+        assert_eq!(out.json["profile"]["source"], Value::Null);
+        assert_eq!(out.json["profile"]["level"], "none");
+        assert_eq!(out.json["profile"]["body"], "");
+        assert_eq!(out.json["profile"]["skill_entries"], json!([]));
+        assert_eq!(out.json["profile"]["skills"], json!([]));
+        assert_eq!(
+            out.json["operations"]["permitted"],
+            json!(["workspace.create", "workspace.preflight", "lease.release (own lease)", "run.report (own attempt)"])
+        );
+        assert_eq!(out.json["operations"]["denied"].as_array().expect("denied").len(), 11);
+        fs::remove_dir_all(root).expect("clean up");
+    }
+
+    #[test]
+    fn detail_reports_lowered_permission_and_project_profile_with_skills() {
+        let root = scratch();
+        let skill = write_skill(&root, "checkout/.agents/skills", "review-skill");
+        let profile = write_profile(
+            &root,
+            "checkout/.torcho",
+            "planner",
+            "---\npermission: reviewer\nskills: review-skill\n---\nline one\nline two\n",
+        );
+        let (out, code) = detail(&roots(&root), WorkRole::Planner).expect("lowered detail");
+        let out = out.expect("out");
+        assert_eq!(code, 0);
+        for needle in [
+            "effective_permission: reviewer (lowered from planner to reviewer)".to_string(),
+            "lifecycle: reclaim_policy never survival independent (long-lived)".to_string(),
+            format!("profile_source: {} (project)", profile.display()),
+            "role_body:\nline one\nline two\n".to_string(),
+            format!("  review-skill -> {}", skill.display()),
+            "permitted_operations: workspace.preflight, lease.release (own lease), run.report (own attempt)"
+                .to_string(),
+        ] {
+            assert!(out.human.contains(&needle), "missing {needle:?}: {}", out.human);
+        }
+        assert!(out.human.contains("denied_operations: delegate, workspace.create"), "{}", out.human);
+        assert_eq!(out.json["work_role"], "planner");
+        assert_eq!(out.json["default_permission"], "planner");
+        assert_eq!(out.json["ceiling"], "planner");
+        assert_eq!(out.json["effective_permission"], "reviewer");
+        assert_eq!(out.json["permission_lowered"], true);
+        assert_eq!(out.json["lifecycle"], json!({"reclaim_policy": "never", "survival": "independent"}));
+        assert_eq!(out.json["profile"]["source"], profile.display().to_string());
+        assert_eq!(out.json["profile"]["level"], "project");
+        assert_eq!(out.json["profile"]["body"], "line one\nline two");
+        assert_eq!(out.json["profile"]["skill_entries"], json!(["review-skill"]));
+        assert_eq!(out.json["profile"]["skills"], json!([skill.display().to_string()]));
+        assert_eq!(
+            out.json["operations"]["permitted"],
+            json!(["workspace.preflight", "lease.release (own lease)", "run.report (own attempt)"])
+        );
+        fs::remove_dir_all(root).expect("clean up");
+    }
+
+    #[test]
+    fn detail_reads_the_user_profile_and_the_project_profile_overrides_it() {
+        let root = scratch();
+        let user = write_profile(&root, "xdg/torcho", "executor", "---\n---\nuser body\n");
+        let (out, _) = detail(&roots(&root), WorkRole::Executor).expect("user detail");
+        let out = out.expect("out");
+        assert!(out.human.contains(&format!("profile_source: {} (user)", user.display())), "{}", out.human);
+        assert_eq!(out.json["profile"]["level"], "user");
+        assert_eq!(out.json["profile"]["body"], "user body");
+        assert_eq!(out.json["effective_permission"], "worker");
+        assert_eq!(out.json["lifecycle"], json!({"reclaim_policy": "when_done", "survival": "ephemeral_parent"}));
+        let project = write_profile(&root, "checkout/.torcho", "executor", "---\n---\nproject body\n");
+        let (out, _) = detail(&roots(&root), WorkRole::Executor).expect("project detail");
+        let out = out.expect("out");
+        assert!(out.human.contains(&format!("profile_source: {} (project)", project.display())), "{}", out.human);
+        assert_eq!(out.json["profile"]["level"], "project");
+        assert_eq!(out.json["profile"]["body"], "project body");
+        fs::remove_dir_all(root).expect("clean up");
+    }
+
+    #[test]
+    fn list_reports_ten_roles_and_marks_an_invalid_profile_without_hiding_the_rest() {
+        let root = scratch();
+        write_profile(&root, "checkout/.torcho", "worker", "---\npermission: reviewer\n---\n");
+        let roots = roots(&root);
+        let (out, code) = list(&roots).expect("list");
+        assert_eq!(code, 1, "an invalid profile makes the listing exit 1");
+        let out = out.expect("out");
+        let lines: Vec<&str> = out.human.lines().collect();
+        assert_eq!(lines.len(), 10, "{}", out.human);
+        for word in LEGAL_ROLES {
+            let line = lines.iter().find(|line| line.starts_with(&format!("{word}: "))).expect("row present");
+            assert!(line.contains("default_permission="), "{line}");
+            assert!(line.contains("effective_permission="), "{line}");
+        }
+        let long_lived = ["architect", "planner", "coordinator"];
+        for word in LEGAL_ROLES {
+            let line = lines.iter().find(|line| line.starts_with(&format!("{word}: "))).unwrap();
+            let kind = if long_lived.contains(&word) { "lifecycle=long-lived" } else { "lifecycle=one-shot" };
+            assert!(line.contains(kind), "{word}: {line}");
+        }
+        let worker_line = lines.iter().find(|line| line.starts_with("worker: ")).unwrap();
+        assert!(worker_line.contains("profile=invalid"), "{worker_line}");
+        assert!(worker_line.contains("invalid_role_profile"), "{worker_line}");
+        assert!(worker_line.contains("effective_permission=-"), "{worker_line}");
+        let architect_line = lines.iter().find(|line| line.starts_with("architect: ")).unwrap();
+        assert!(architect_line.contains("profile=none"), "{architect_line}");
+        assert!(architect_line.contains("effective_permission=planner"), "{architect_line}");
+        let rows = out.json["roles"].as_array().expect("rows");
+        assert_eq!(rows.len(), 10);
+        assert_eq!(out.json["checkout"], roots.checkout.display().to_string());
+        let worker = rows.iter().find(|row| row["work_role"] == "worker").expect("worker row");
+        assert!(worker["effective_permission"].is_null());
+        assert!(worker["permission_lowered"].is_null());
+        assert_eq!(worker["profile"]["error"]["kind"], "invalid_role_profile");
+        assert!(worker["profile"]["error"]["message"].as_str().unwrap().contains("ceiling"));
+        assert!(!worker["profile"]["error"]["hint"].as_str().unwrap().is_empty());
+        let architect = rows.iter().find(|row| row["work_role"] == "architect").expect("architect row");
+        assert_eq!(architect["effective_permission"], "planner");
+        assert_eq!(architect["lifecycle"], json!({"reclaim_policy": "never", "survival": "independent"}));
+        assert_eq!(architect["profile"]["level"], "none");
+        assert!(architect["profile"]["error"].is_null());
+        fs::remove_dir_all(root).expect("clean up");
+    }
+
+    #[test]
+    fn detail_fails_with_the_existing_profile_errors() {
+        let root = scratch();
+        let roots = roots(&root);
+        for (role, text, kind, needle) in [
+            ("worker", "---\npermission: reviewer\n---\n", "invalid_role_profile", "ceiling"),
+            ("architect", "---\npermission: planner\n", "invalid_role_profile", "never closes"),
+            ("reviewer", "---\nskills: missing-skill\n---\n", "role_skill_not_found", "missing-skill"),
+        ] {
+            write_profile(&root, "checkout/.torcho", role, text);
+            let error = detail(&roots, WorkRole::parse(role).expect("legal role")).err().expect("fails");
+            assert_eq!(error.kind, kind, "{role}");
+            assert!(error.message.contains(needle), "{role}: {}", error.message);
+            assert!(!error.hint.is_empty(), "{role}");
+        }
+        fs::remove_dir_all(root).expect("clean up");
+    }
+
+    #[test]
+    fn unknown_role_words_are_refused_with_the_legal_set() {
+        let error = WorkRole::parse("supervisor").expect_err("unknown role");
+        assert_eq!(error.kind, "invalid_params");
+        assert!(error.message.contains("supervisor"), "{}", error.message);
+        for word in LEGAL_ROLES {
+            assert!(error.hint.contains(word), "hint misses {word}: {}", error.hint);
+        }
+    }
+}

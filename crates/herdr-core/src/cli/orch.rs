@@ -3,6 +3,7 @@
 //! mounts it, so `hc` gains no command. Refusals print the typed kind and
 //! the next command, never a bare message.
 
+use super::role::RoleArgs;
 use super::skill::SkillAction;
 use super::{Out, call, fail, print, to};
 use crate::api::{
@@ -71,6 +72,8 @@ enum Cmd {
     Doctor(DoctorArgs),
     /// Host and environment identity.
     Id,
+    /// Show one work role's permissions, lifecycle defaults, and profile. No ROLE lists all ten.
+    Role(RoleArgs),
     /// Print, install, or verify the built-in torcho skill.
     Skill {
         #[command(subcommand)]
@@ -214,6 +217,7 @@ fn env_token() -> Option<String> {
 fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
     let cmd = match cmd {
         Cmd::Skill { action } => return super::skill::run(action, json),
+        Cmd::Role(args) => return super::role::run(args, json),
         other => other,
     };
     let paths = Paths::from_env()?;
@@ -316,6 +320,7 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
         Cmd::Graph(p) => one(&paths, "graph.list", to(&p))?,
         Cmd::Doctor(args) => doctor(&paths, args)?,
         Cmd::Id => id(&paths)?,
+        Cmd::Role(_) => unreachable!("role returns before resolving paths"),
         Cmd::Skill { .. } => unreachable!("skill commands return before resolving paths"),
     };
     let _ = json;
@@ -495,13 +500,14 @@ mod tests {
             assert!(crate::api::METHOD_NAMES.contains(method), "method {method} for verb {verb} is not registered");
         }
         for verb in &verbs {
-            if matches!(verb.as_str(), "doctor" | "id" | "skill install" | "skill check") {
+            if matches!(verb.as_str(), "doctor" | "id" | "role" | "skill install" | "skill check") {
                 continue;
             }
             assert_eq!(map.iter().filter(|(v, _)| v == verb).count(), 1, "verb {verb} maps to exactly one method");
         }
         assert!(!verbs.iter().any(|v| v == "run"), "run is not a verb: {verbs:?}");
         assert!(!verbs.iter().any(|v| v == "lease acquire"), "lease acquire is not a command: {verbs:?}");
+        assert!(verbs.iter().any(|v| v == "role"), "offline verb role missing: {verbs:?}");
         for offline in ["skill install", "skill check"] {
             assert!(verbs.iter().any(|v| v == offline), "offline verb {offline} missing: {verbs:?}");
             assert!(

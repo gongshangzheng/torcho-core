@@ -101,6 +101,25 @@ fn the_hint_does_not_grant_a_role() {
 }
 
 #[test]
+fn the_operation_table_lists_every_row_once_and_holds_downward() {
+    let names: Vec<&str> = Operation::ALL.iter().map(Operation::name).collect();
+    assert_eq!(names.len(), 15);
+    let unique: std::collections::BTreeSet<&str> = names.iter().copied().collect();
+    assert_eq!(unique.len(), names.len(), "operation names are distinct: {names:?}");
+    for operation in Operation::ALL {
+        let holder = operation.holding_role();
+        assert!(holds(holder, operation), "{} holds its own row", holder.name());
+        let lower = match holder {
+            Role::Coordinator => Role::Planner,
+            Role::Planner => Role::Reviewer,
+            Role::Reviewer => Role::Worker,
+            Role::Worker => continue,
+        };
+        assert!(!holds(lower, operation), "{} is below {}", lower.name(), operation.name());
+    }
+}
+
+#[test]
 fn ten_dispatch_roles_parse_and_rejections_list_the_legal_set() {
     for word in LEGAL_ROLES {
         assert_eq!(WorkRole::parse(word).expect("legal role").name(), word);

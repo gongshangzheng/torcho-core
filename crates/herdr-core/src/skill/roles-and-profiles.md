@@ -8,6 +8,12 @@ two levels are the user profile at
 `$XDG_CONFIG_HOME/torcho/roles/<role>.md` (falling back to
 `$HOME/.config/torcho/roles/<role>.md`) and the project profile at
 `<checkout>/.torcho/roles/<role>.md`; the project file overrides the user file.
+`torcho role <role>` reports the resolved profile for one work role offline
+(no core connection, no token): source path and level, body, skill entries
+with resolved paths, effective permission, lifecycle defaults, and the
+orchestration operations the effective permission permits and denies.
+`torcho role` with no role lists all ten roles; `--checkout <path>` reads the
+profiles of another checkout and `--json` emits the same facts structured.
 A missing profile yields the default body-free role. A bare skill entry resolves
 in order through `<checkout>/.agents/skills/<name>`, `~/.agents/skills/<name>`,
 `<checkout>/.pi/skills/<name>`, and `~/.pi/skills/<name>`; paths must be

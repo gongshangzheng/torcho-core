@@ -183,6 +183,27 @@ profile permission:
 | `planner`, `architect`, `coordinator` | `never` | `independent` |
 | every other role, including `reviewer` | `when_done` | `ephemeral_parent` |
 
+`torcho role` reads a work role's permissions, lifecycle defaults, and resolved
+profile without connecting to core or reading a token. With no role it lists
+all ten roles, one line each: default permission, long-lived or one-shot,
+profile source (`project`, `user`, or `none`), and effective permission. An
+invalid profile marks that row `invalid` and the listing exits 1 while the
+other rows still print. With a role it prints the detail: effective permission
+and whether the profile lowered it, the lifecycle defaults (decided by the work
+role; `delegate --survival` and `--reclaim-policy` override them explicitly),
+the profile source path and level (`project` overrides `user`), the full role
+body, resolved skill paths, and the orchestration operations `permitted` and
+`denied` by the effective permission. `--checkout <path>` selects the checkout
+whose `.torcho/roles` profiles are read instead of the current directory.
+Invalid profiles fail with the existing `invalid_role_profile` or
+`role_skill_not_found` error; `--json` emits the same facts structured.
+
+```sh
+torcho role
+torcho role planner --json
+torcho role planner --checkout /repo
+```
+
 Read `references/roles-and-profiles.md` when configuring profile `permission`
 and `skills` files, skill resolution, labels, `TORCHO_ROLE`/`TORCHO_PERM`/`TORCHO_TITLE`/`TORCHO_RUN_ID`/`TORCHO_SKILLS`/`TORCHO_ROLE_FILE`, role files, template assembly, or the `pi` adapter (`--append-system-prompt`, `--no-skills`, `-ns`).
 

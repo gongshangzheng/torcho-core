@@ -176,6 +176,25 @@ pub enum Operation {
 }
 
 impl Operation {
+    /// Every row of the master's table, in declaration order.
+    pub const ALL: [Operation; 15] = [
+        Operation::Delegate,
+        Operation::WorkspaceCreate,
+        Operation::WorkspacePreflight,
+        Operation::WorkspaceMerge,
+        Operation::WorkspaceRemove,
+        Operation::LeaseAcquire,
+        Operation::LeaseReleaseOwn,
+        Operation::LeaseReleaseForeign,
+        Operation::BarrierClear,
+        Operation::RunDecide,
+        Operation::RunResume,
+        Operation::RunReapClose,
+        Operation::ReportOwnAttempt,
+        Operation::RunRecover,
+        Operation::RunKill,
+    ];
+
     pub fn name(&self) -> &'static str {
         match self {
             Operation::Delegate => "delegate",

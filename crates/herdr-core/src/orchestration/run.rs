@@ -137,12 +137,30 @@ pub enum ReclaimPolicy {
     Never,
 }
 
+impl ReclaimPolicy {
+    pub fn name(&self) -> &'static str {
+        match self {
+            ReclaimPolicy::WhenDone => "when_done",
+            ReclaimPolicy::Never => "never",
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Survival {
     #[default]
     EphemeralParent,
     Independent,
+}
+
+impl Survival {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Survival::EphemeralParent => "ephemeral_parent",
+            Survival::Independent => "independent",
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 
 pub const KIND_INVALID_ROLE_PROFILE: &str = "invalid_role_profile";
 pub const KIND_ROLE_SKILL_NOT_FOUND: &str = "role_skill_not_found";
+pub const LEVEL_PROJECT: &str = "project";
+pub const LEVEL_USER: &str = "user";
+pub const LEVEL_NONE: &str = "none";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Roots {
@@ -200,25 +203,34 @@ fn parse_profile(work_role: WorkRole, path: &Path, text: &str, roots: &Roots) ->
     })
 }
 
-pub fn resolve(work_role: WorkRole, roots: &Roots) -> Result<RoleProfile, RpcError> {
+fn select(work_role: WorkRole, roots: &Roots) -> Result<Option<(PathBuf, &'static str, String)>, RpcError> {
     let project = roots.checkout.join(".torcho").join("roles").join(format!("{}.md", work_role.name()));
-    let selected = match read_if_present(&project)? {
-        Some(text) => Some((project, text)),
-        None => match user_profile_path(work_role, roots) {
-            Some(path) => read_if_present(&path)?.map(|text| (path, text)),
-            None => None,
-        },
-    };
-    match selected {
-        Some((path, text)) => parse_profile(work_role, &path, &text, roots),
-        None => Ok(RoleProfile {
-            work_role,
-            permission: work_role.default_permission(),
-            skills: Vec::new(),
-            skill_entries: Vec::new(),
-            body: String::new(),
-            source: None,
-        }),
+    if let Some(text) = read_if_present(&project)? {
+        return Ok(Some((project, LEVEL_PROJECT, text)));
+    }
+    let Some(path) = user_profile_path(work_role, roots) else { return Ok(None) };
+    Ok(read_if_present(&path)?.map(|text| (path, LEVEL_USER, text)))
+}
+
+pub fn resolve(work_role: WorkRole, roots: &Roots) -> Result<RoleProfile, RpcError> {
+    Ok(resolve_leveled(work_role, roots)?.0)
+}
+
+/// The resolved profile together with the level that supplied it: `project`, `user`, or `none`.
+pub fn resolve_leveled(work_role: WorkRole, roots: &Roots) -> Result<(RoleProfile, &'static str), RpcError> {
+    match select(work_role, roots)? {
+        Some((path, level, text)) => Ok((parse_profile(work_role, &path, &text, roots)?, level)),
+        None => Ok((
+            RoleProfile {
+                work_role,
+                permission: work_role.default_permission(),
+                skills: Vec::new(),
+                skill_entries: Vec::new(),
+                body: String::new(),
+                source: None,
+            },
+            LEVEL_NONE,
+        )),
     }
 }
 
