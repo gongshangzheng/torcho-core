@@ -1,5 +1,8 @@
 const rank = { blocked: 4, done: 3, working: 2, background: 1.5, idle: 1 };
 export const urgency = status => rank[status] ?? 0;
+// Helper terminals that report no OSC state word are still live processes; the
+// row shows them as running without letting them outrank a reported state.
+export const activeStatus = status => status === "working" || status === "running";
 
 export function buildAgentModel(list, all, parentOf) {
   const listed = new Map(list.map(a => [a.address, a.status]));
@@ -15,7 +18,8 @@ export function buildAgentModel(list, all, parentOf) {
     const members = (families.get(parent) ?? []).filter(k => !seen.has(k.address));
     return members.flatMap((k, i) => {
       const last = i === members.length - 1;
-      const status = listed.get(k.address) ?? (k.status === "error" ? "blocked" : k.status === "done" ? "idle" : k.status);
+      const status = listed.get(k.address)
+        ?? (k.status === "error" ? "blocked" : k.status === "done" ? "done" : k.status || "running");
       const next = new Set(seen).add(k.address);
       return [{ terminal: k, status, lines: [...lead, last ? "└" : "├"] }, ...tree(k.address, [...lead, last ? "" : "│"], next)];
     });

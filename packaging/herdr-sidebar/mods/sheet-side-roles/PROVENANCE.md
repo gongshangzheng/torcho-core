@@ -20,6 +20,7 @@ is a fork, not a fresh clone. Stated upstream (`mod.json` itself):
 Added files (absent from the shipped `sheet-side` of 0.1.20):
 
 - `agent-colors.js` — the role padding/colour table
+- `agent-status.js` — parent/child status, Background and helper-status model
 - `links.js` — `agents.links` reading and pruning
 - `nest-menu.js` — "Nest under…" / "Make independent" menu
 - `park.js` — parked agents, auto-park timer
@@ -46,6 +47,11 @@ only `torcho.role` and `torcho.title` and never the retired pre-torcho label.
   `torcho.role=` to clear it, and regular rows keep the pane title prefix in
   sync. No orphan grouping is added, and unlisted subrows still open through
   `terminal.peek`.
+- Helper status: a live helper without an OSC status word (such as a pane-less
+  executor that never reports) shows Running with the existing working
+  spinner; reported working spins, idle/done/blocked/error keep their own
+  marks (error maps to blocked), and finished or non-live helpers stay out of
+  the list and the Background classification.
 
 ## What is deliberately not in this folder
 

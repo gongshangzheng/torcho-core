@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildAgentModel } from "../mods/sheet-side-roles/agent-status.js";
+import { activeStatus, buildAgentModel } from "../mods/sheet-side-roles/agent-status.js";
 
 const torcho = title => ({
   "torcho.role": "worker",
@@ -13,19 +13,13 @@ function agent(address, status, parent = null, { labels = {}, state = "live" } =
   return { address, status, parent, labels, state, agent: true };
 }
 
-function helper(address, parent, status = null, { labels = {}, state = "live" } = {}) {
-  return { address, status, parent, labels, state, agent: false };
+function helper(address, parent, status = null, { labels = {}, state = "live", pane = null } = {}) {
+  return { address, status, parent, labels, state, pane, agent: false };
 }
 
 function build(terminals) {
   const list = terminals.filter(t => t.agent).map(({ address, status }) => ({ address, status }));
-  const all = terminals.map(t => ({
-    address: t.address,
-    parent: t.parent,
-    state: t.state,
-    status: t.status,
-    labels: t.labels,
-  }));
+  const all = terminals.map(({ agent, ...terminal }) => terminal);
   const parentOf = new Map(all.map(t => [t.address, t.parent]));
   const model = buildAgentModel(list, all, parentOf);
   const row = address => list.find(a => a.address === address);
@@ -122,4 +116,87 @@ test("folded nested helper subtrees still contribute status and Background", () 
   assert.equal(model.belowOf(parent).count, 4);
   assert.equal(model.belowOf(parent).background, true);
   assert.equal(model.sectionOf(parent), "background");
+  assert.deepEqual(helpers.map(h => h.status), ["running", "running", "running"]);
+});
+
+test("pane-less and pane-bearing live helpers show running with the working spinner", () => {
+  const { model } = build([
+    agent("p", "idle", null, { labels: torcho("parent") }),
+    helper("h-no-pane", "p", null, { labels: torcho("executor"), pane: null }),
+    helper("h-pane", "p", "working", { labels: torcho("executor"), pane: "pane-1" }),
+  ]);
+  const rows = model.helpers.get("p");
+  assert.deepEqual(rows.map(row => [row.terminal.address, row.terminal.pane, row.status]), [
+    ["h-no-pane", null, "running"],
+    ["h-pane", "pane-1", "working"],
+  ]);
+  for (const row of rows) assert.equal(activeStatus(row.status), true);
+  for (const status of ["idle", "done", "blocked", "background", null]) {
+    assert.equal(activeStatus(status), false, String(status));
+  }
+});
+
+test("helper rows distinguish running, working, idle, done and blocked", () => {
+  const { model } = build([
+    agent("p", "working", null, { labels: torcho("parent") }),
+    helper("h-run", "p", null, { labels: torcho("executor") }),
+    helper("h-work", "p", "working", { labels: torcho("executor") }),
+    helper("h-idle", "p", "idle", { labels: torcho("executor") }),
+    helper("h-done", "p", "done", { labels: torcho("executor") }),
+    helper("h-blocked", "p", "blocked", { labels: torcho("executor") }),
+    helper("h-error", "p", "error", { labels: torcho("executor") }),
+  ]);
+  assert.deepEqual(model.helpers.get("p").map(row => [row.terminal.address, row.status]), [
+    ["h-run", "running"],
+    ["h-work", "working"],
+    ["h-idle", "idle"],
+    ["h-done", "done"],
+    ["h-blocked", "blocked"],
+    ["h-error", "blocked"],
+  ]);
+});
+
+test("helper states keep the #107 section priorities", () => {
+  const cases = [
+    ["idle", [helper("h", "p", null, { labels: torcho("executor") })], "background"],
+    ["idle", [helper("h", "p", "idle", { labels: torcho("executor") })], "background"],
+    ["idle", [helper("h", "p", "done", { labels: torcho("executor") })], "background"],
+    ["idle", [helper("h", "p", "blocked", { labels: torcho("executor") })], "blocked"],
+    ["working", [helper("h", "p", "idle", { labels: torcho("executor") })], "working"],
+    ["done", [helper("h", "p", null, { labels: torcho("executor") })], "done"],
+  ];
+  for (const [status, children, expected] of cases) {
+    const { model, row } = build([agent("p", status, null, { labels: torcho("parent") }), ...children]);
+    assert.equal(model.sectionOf(row("p")), expected, `${status} with ${JSON.stringify(children)}`);
+  }
+});
+
+test("helper status follows terminal changes and finished rows stay excluded", () => {
+  const parent = agent("p", "idle", null, { labels: torcho("parent") });
+  const statusFor = (status, options) => build([parent, helper("h", "p", status, { labels: torcho("executor"), ...options })]);
+  assert.equal(statusFor(null).model.helpers.get("p")[0].status, "running");
+  assert.equal(statusFor("working").model.helpers.get("p")[0].status, "working");
+  assert.equal(statusFor("idle").model.helpers.get("p")[0].status, "idle");
+  assert.equal(statusFor("blocked").model.helpers.get("p")[0].status, "blocked");
+  const finished = statusFor(null, { state: "finished" });
+  assert.equal(finished.model.helpers.get("p").length, 0);
+  assert.equal(finished.model.sectionOf(finished.row("p")), "idle");
+  assert.equal(finished.model.belowOf(finished.row("p")).count, 0);
+});
+
+test("missing helper data degrades without inventing a parent or a finished row", () => {
+  const { model, row } = build([
+    agent("p", "idle", null, { labels: torcho("parent") }),
+    { address: "h1", parent: "p", state: "live", agent: false },
+    helper("h2", "missing-parent", null, { labels: torcho("orphan") }),
+    { address: "h3", parent: "p", state: "finished", agent: false },
+    { address: "h4", parent: "p", state: "live", status: "", labels: {}, agent: false },
+  ]);
+  assert.deepEqual(model.helpers.get("p").map(entry => [entry.terminal.address, entry.status]), [
+    ["h1", "running"],
+    ["h4", "running"],
+  ]);
+  assert.equal(model.helpers.get("missing-parent"), undefined);
+  assert.equal(model.belowOf(row("p")).count, 2);
+  assert.equal(model.sectionOf(row("p")), "background");
 });
