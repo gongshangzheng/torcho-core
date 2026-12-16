@@ -15,7 +15,7 @@ use std::time::Duration;
 const PROGRAM: &str = r#"
     r() { printf '\033]7501;%s\033\\' "$1"; }
     echo old-history-marker
-    i=0; while [ "$i" -lt 80 ]; do echo "row-$i"; i=$((i+1)); done
+    i=0; while [ "$i" -lt 200 ]; do echo "row-$i"; i=$((i+1)); done
     echo ready-for-input
     r state=blocked:kind=permission
     while IFS= read -r line; do
@@ -61,7 +61,7 @@ fn run_terminal_io_uses_the_original_live_terminal_and_requires_send_authority()
     assert_eq!(screen["how"], "screen", "{screen}");
     let text = screen["text"].as_str().unwrap();
     assert!(text.contains("ready-for-input") && !text.contains("old-history-marker"), "{screen}");
-    let history = torcho(&["read", run_id, "--attempt", "1", "--lines", "100"]);
+    let history = torcho(&["read", run_id, "--attempt", "1", "--lines", "250"]);
     assert_eq!(history["how"], "history", "{history}");
     assert!(history["text"].as_str().unwrap().contains("old-history-marker"), "{history}");
 

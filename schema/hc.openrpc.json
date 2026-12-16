@@ -8941,6 +8941,310 @@
       }
     },
     {
+      "description": "Read the original live local terminal bound to a run attempt.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "denied"
+          },
+          "message": "denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "run_unbound"
+          },
+          "message": "run_unbound"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "run_not_executing"
+          },
+          "message": "run_not_executing"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "binding_lost"
+          },
+          "message": "binding_lost"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "run.read",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "attempt",
+          "required": false,
+          "schema": {
+            "default": 1,
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Lines of history above the screen.",
+          "name": "lines",
+          "required": false,
+          "schema": {
+            "default": 0,
+            "description": "Lines of history above the screen.",
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "run_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ReadResult"
+        }
+      }
+    },
+    {
+      "description": "As coordinator, send text to the original live local terminal bound to a run attempt.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "denied"
+          },
+          "message": "denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "run_unbound"
+          },
+          "message": "run_unbound"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "run_not_executing"
+          },
+          "message": "run_not_executing"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "binding_lost"
+          },
+          "message": "binding_lost"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "blocked"
+          },
+          "message": "blocked"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "status_mismatch"
+          },
+          "message": "status_mismatch"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "cancelled"
+          },
+          "message": "cancelled"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "config"
+          },
+          "message": "config"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "run.send",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "attempt",
+          "required": false,
+          "schema": {
+            "default": 1,
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Type even if the program is blocked (it may answer its dialog).",
+          "name": "force",
+          "required": false,
+          "schema": {
+            "default": false,
+            "description": "Type even if the program is blocked (it may answer its dialog).",
+            "type": "boolean"
+          }
+        },
+        {
+          "description": "Only type if the status is exactly this.",
+          "name": "if",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IdleOrWorking"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only type if the status is exactly this."
+          }
+        },
+        {
+          "name": "run_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "description": "Pasted, then submitted with the program's submit key.",
+          "name": "text",
+          "required": true,
+          "schema": {
+            "description": "Pasted, then submitted with the program's submit key.",
+            "type": "string"
+          }
+        },
+        {
+          "description": "With wait: seconds before it checks in (default: config, else 180).",
+          "name": "timeout",
+          "required": false,
+          "schema": {
+            "description": "With wait: seconds before it checks in (default: config, else 180).",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Then wait for the turn this send started.",
+          "name": "wait",
+          "required": false,
+          "schema": {
+            "default": false,
+            "description": "Then wait for the turn this send started.",
+            "type": "boolean"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/SendResult"
+        }
+      }
+    },
+    {
       "description": "Wait until a run reaches a terminal or parked state; a timeout is a check-in, not an error.",
       "errors": [
         {

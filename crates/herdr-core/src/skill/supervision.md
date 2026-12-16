@@ -402,9 +402,9 @@ Send a reminder, correction, or new context with `torcho send <run_id> <text>`.
 Both commands require the original live binding of an executing run on the
 local core. Use `--attempt` to select an attempt (default: 1). If the
 binding is missing, the program has exited, or a successor has taken over,
-torcho refuses the request. Reading uses local terminal access. Sending
+the request is refused. Reading uses local terminal access. Sending
 also requires a coordinator token. For ordinary terminals use `hc read` and
-`hc send`; see `hc --skill`.
+`hc send`.
 
 ```sh
 torcho read <run_id> --lines 40

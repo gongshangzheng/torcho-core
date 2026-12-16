@@ -319,7 +319,7 @@ mod tests {
             format!("profile_source: {} (project)", profile.display()),
             "role_body:\nline one\nline two\n".to_string(),
             format!("  review-skill -> {}", skill.display()),
-            "permitted_operations: workspace.preflight, lease.release (own lease), run.report (own attempt)"
+            "permitted_operations: workspace.preflight, lease.release (own lease), run.report (own attempt), swarm.post, swarm.wait"
                 .to_string(),
         ] {
             assert!(out.human.contains(&needle), "missing {needle:?}: {}", out.human);
@@ -338,7 +338,13 @@ mod tests {
         assert_eq!(out.json["profile"]["skills"], json!([skill.display().to_string()]));
         assert_eq!(
             out.json["operations"]["permitted"],
-            json!(["workspace.preflight", "lease.release (own lease)", "run.report (own attempt)"])
+            json!([
+                "workspace.preflight",
+                "lease.release (own lease)",
+                "run.report (own attempt)",
+                "swarm.post",
+                "swarm.wait"
+            ])
         );
         fs::remove_dir_all(root).expect("clean up");
     }

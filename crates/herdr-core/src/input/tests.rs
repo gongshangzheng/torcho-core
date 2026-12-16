@@ -195,7 +195,7 @@ fn busy_guard_clears_busy_on_drop() {
         assert!(gate.viewer(b"held-keys", true).is_empty());
     }
     {
-        let _guard = BusyGuard { core: &core, id: 1 };
+        let _guard = BusyGuard { core: &core, id: 1, check: None };
     }
     // Dropping BusyGuard must immediately clear `busy` so subsequent human typing passes through.
     {
