@@ -208,17 +208,18 @@ impl Table {
         let terminal = validate_optional_line("terminal", input.terminal)?;
         let worktree = validate_optional_line("worktree", input.worktree)?;
         self.ensure_readable()?;
-        let board = self
-            .boards
-            .entry(board_id.to_string())
-            .or_insert_with(|| BoardRecord { board_id: board_id.to_string(), updated_ms: now_ms, ..Default::default() });
+        let board = self.boards.entry(board_id.to_string()).or_insert_with(|| BoardRecord {
+            board_id: board_id.to_string(),
+            updated_ms: now_ms,
+            ..Default::default()
+        });
         let existing = board.members.iter().position(|member| member.name == input.name);
         let member = if let Some(index) = existing {
             let previous = board.members[index].clone();
             if previous.state == MemberState::Killed {
                 return Err(member_killed(&input.name, board_id));
             }
-            let mut updated = Member {
+            let updated = Member {
                 name: previous.name,
                 driver: input.driver,
                 state,
@@ -231,10 +232,6 @@ impl Table {
                 wait_mentions_only: if state == MemberState::Waiting { previous.wait_mentions_only } else { None },
                 last_post_seq: previous.last_post_seq,
             };
-            if state != MemberState::Waiting {
-                updated.wait_cursor = None;
-                updated.wait_mentions_only = None;
-            }
             board.members[index] = updated.clone();
             updated
         } else {
@@ -260,17 +257,22 @@ impl Table {
         Ok(member)
     }
 
-    pub fn set_state(&mut self, board_id: &str, name: &str, next: MemberState, now_ms: u64) -> Result<Member, RpcError> {
+    pub fn set_state(
+        &mut self,
+        board_id: &str,
+        name: &str,
+        next: MemberState,
+        now_ms: u64,
+    ) -> Result<Member, RpcError> {
         validate_board_id(board_id)?;
         validate_member_name(name)?;
         self.ensure_readable()?;
-        let board = self
-            .boards
-            .get_mut(board_id)
+        let board = self.boards.get_mut(board_id).ok_or_else(|| member_not_found(name, board_id))?;
+        let member = board
+            .members
+            .iter_mut()
+            .find(|member| member.name == name)
             .ok_or_else(|| member_not_found(name, board_id))?;
-        let member = board.members.iter_mut().find(|member| member.name == name).ok_or_else(|| {
-            member_not_found(name, board_id)
-        })?;
         if member.state == MemberState::Killed && next != MemberState::Killed {
             return Err(member_killed(name, board_id));
         }
@@ -288,7 +290,8 @@ impl Table {
 
     pub fn post(&mut self, board_id: &str, input: PostInput, now_ms: u64) -> Result<Message, RpcError> {
         validate_board_id(board_id)?;
-        let author = validate_line("author", &input.author)?;
+        validate_member_name(&input.author)?;
+        let author = input.author;
         let body = validate_body(&input.body)?;
         let kind = match input.kind.as_deref() {
             None => MessageKind::Note,
@@ -296,13 +299,15 @@ impl Table {
         };
         let worktree = validate_optional_line("worktree", input.worktree)?;
         self.ensure_readable()?;
-        let board = self
-            .boards
-            .entry(board_id.to_string())
-            .or_insert_with(|| BoardRecord { board_id: board_id.to_string(), updated_ms: now_ms, ..Default::default() });
+        let board = self.boards.entry(board_id.to_string()).or_insert_with(|| BoardRecord {
+            board_id: board_id.to_string(),
+            updated_ms: now_ms,
+            ..Default::default()
+        });
         let seq = board.messages.last().map_or(1, |last| last.seq + 1);
         let mentions = extract_mentions(&body);
-        let message = Message { seq, ts_ms: now_ms, board_id: board_id.to_string(), author, worktree, kind, body, mentions };
+        let message =
+            Message { seq, ts_ms: now_ms, board_id: board_id.to_string(), author, worktree, kind, body, mentions };
         board.messages.push(message.clone());
         board.updated_ms = now_ms;
         if is_member_name(&message.author)
@@ -327,10 +332,7 @@ impl Table {
         validate_board_id(board_id)?;
         validate_member_name(name)?;
         self.ensure_readable()?;
-        let board = self
-            .boards
-            .get_mut(board_id)
-            .ok_or_else(|| member_not_found(name, board_id))?;
+        let board = self.boards.get_mut(board_id).ok_or_else(|| member_not_found(name, board_id))?;
         let member = board
             .members
             .iter_mut()
@@ -379,11 +381,7 @@ impl Table {
         validate_board_id(board_id)?;
         validate_member_name(name)?;
         self.ensure_readable()?;
-        Ok(self
-            .boards
-            .get(board_id)
-            .and_then(|board| board.members.iter().find(|member| member.name == name))
-            .cloned())
+        Ok(self.boards.get(board_id).and_then(|board| board.members.iter().find(|member| member.name == name)).cloned())
     }
 }
 
@@ -474,10 +472,10 @@ fn validate_line(field: &str, value: &str) -> Result<String, RpcError> {
             format!("pass a non-empty single-line --{field}"),
         ));
     }
-    if value.contains(['\r', '\n']) {
+    if value.chars().any(char::is_control) {
         return Err(RpcError::new(
             "invalid_member",
-            format!("swarm member field {field:?} must be a single line"),
+            format!("swarm member field {field:?} must not contain control characters"),
             format!("pass --{field} on one line"),
         ));
     }
@@ -516,15 +514,35 @@ pub fn member_killed(name: &str, board_id: &str) -> RpcError {
 }
 
 pub fn sort_members(members: &mut [Member]) {
-    members.sort_by(|left, right| (left.registered_ms, left.name.as_str()).cmp(&(right.registered_ms, right.name.as_str())));
+    members.sort_by(|left, right| {
+        (left.registered_ms, left.name.as_str()).cmp(&(right.registered_ms, right.name.as_str()))
+    });
 }
 
 fn is_word_or_address_glue(byte: u8) -> bool {
     byte.is_ascii_alphanumeric()
         || matches!(
             byte,
-            b'@' | b'.' | b'_' | b'%' | b'+' | b'-' | b'!' | b'#' | b'$' | b'&' | b'\'' | b'*' | b'/' | b'='
-                | b'?' | b'^' | b'`' | b'{' | b'|' | b'}' | b'~'
+            b'@' | b'.'
+                | b'_'
+                | b'%'
+                | b'+'
+                | b'-'
+                | b'!'
+                | b'#'
+                | b'$'
+                | b'&'
+                | b'\''
+                | b'*'
+                | b'/'
+                | b'='
+                | b'?'
+                | b'^'
+                | b'`'
+                | b'{'
+                | b'|'
+                | b'}'
+                | b'~'
         )
 }
 
@@ -817,9 +835,10 @@ pub fn inspect(
     let members: &[Member] = board.map(|board| board.members.as_slice()).unwrap_or(&[]);
     let messages: &[Message] = board.map(|board| board.messages.as_slice()).unwrap_or(&[]);
     let head_seq = messages.last().map_or(0, |message| message.seq);
-    let last_activity_ms = messages.last().map(|message| message.ts_ms).or_else(|| {
-        board.filter(|board| !board.members.is_empty()).map(|board| board.updated_ms)
-    });
+    let last_activity_ms = messages
+        .last()
+        .map(|message| message.ts_ms)
+        .or_else(|| board.filter(|board| !board.members.is_empty()).map(|board| board.updated_ms));
     let idle_for_seconds = last_activity_ms.map(|ts| now_ms.saturating_sub(ts) as f64 / 1000.0);
 
     let mut active_names = Vec::new();
@@ -868,9 +887,8 @@ pub fn inspect(
             .filter(|member| observed.get(&member.name) != Some(&ObservedStatus::Stopped))
             .filter(|member| member.terminal.as_deref().is_some_and(|terminal| !terminal.trim().is_empty()))
             .collect();
-        candidates.sort_by(|left, right| {
-            right.updated_ms.cmp(&left.updated_ms).then_with(|| left.name.cmp(&right.name))
-        });
+        candidates
+            .sort_by(|left, right| right.updated_ms.cmp(&left.updated_ms).then_with(|| left.name.cmp(&right.name)));
         match candidates.first() {
             Some(candidate) => (StallReason::IdleTimeout, Some(candidate.name.clone())),
             None => (StallReason::NoSuggestedTarget, None),

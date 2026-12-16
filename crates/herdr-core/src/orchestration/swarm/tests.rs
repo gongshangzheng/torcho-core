@@ -54,7 +54,10 @@ fn mentions_ignore_email_glue_case_and_overlong_names_and_keep_order() {
     assert_eq!(extract_mentions("user@example.com @verifier, @verifier"), vec!["verifier"]);
     assert_eq!(extract_mentions("@Verifier @all @all"), vec!["all"]);
     assert_eq!(extract_mentions("foo.@bar (@baz) 中文@qux"), vec!["baz", "qux"]);
-    assert_eq!(extract_mentions("@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa @bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"), Vec::<String>::new());
+    assert_eq!(
+        extract_mentions("@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa @bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
+        Vec::<String>::new()
+    );
     assert_eq!(extract_mentions("@verifier@all @all_x @all."), vec!["all_x", "all"]);
     assert_eq!(extract_mentions("@worker_2 please check @verifier"), vec!["worker_2", "verifier"]);
 }
@@ -124,7 +127,24 @@ fn join_state_and_killed_terminal_rules_hold() {
     assert_eq!(rejoined.role.as_deref(), Some("executor"));
     assert_eq!(rejoined.terminal.as_deref(), Some("t2"));
     assert_eq!(rejoined.wait_cursor, None);
-    assert_eq!(table.join("b", JoinInput { name: "writer".into(), driver: DEFAULT_DRIVER.into(), state: Some("killed".into()), role: None, terminal: None, worktree: None }, 21).unwrap_err().kind, "invalid_member");
+    assert_eq!(
+        table
+            .join(
+                "b",
+                JoinInput {
+                    name: "writer".into(),
+                    driver: DEFAULT_DRIVER.into(),
+                    state: Some("killed".into()),
+                    role: None,
+                    terminal: None,
+                    worktree: None
+                },
+                21
+            )
+            .unwrap_err()
+            .kind,
+        "invalid_member"
+    );
 
     assert_eq!(table.set_state("b", "writer", MemberState::Killed, 30).unwrap().state, MemberState::Killed);
     assert_eq!(table.set_state("b", "writer", MemberState::Killed, 31).unwrap().state, MemberState::Killed);
@@ -165,8 +185,24 @@ fn post_is_append_only_and_records_author_last_post_seq() {
     assert_eq!(author.last_post_seq, Some(2));
     assert_eq!(author.updated_ms, 20);
 
-    assert_eq!(table.post("b", PostInput { author: "writer".into(), body: "   ".into(), kind: None, worktree: None }, 21).unwrap_err().kind, "invalid_message");
-    assert_eq!(table.post("b", PostInput { author: "writer".into(), body: "x".into(), kind: Some("chat".into()), worktree: None }, 21).unwrap_err().kind, "invalid_message");
+    assert_eq!(
+        table
+            .post("b", PostInput { author: "writer".into(), body: "   ".into(), kind: None, worktree: None }, 21)
+            .unwrap_err()
+            .kind,
+        "invalid_message"
+    );
+    assert_eq!(
+        table
+            .post(
+                "b",
+                PostInput { author: "writer".into(), body: "x".into(), kind: Some("chat".into()), worktree: None },
+                21
+            )
+            .unwrap_err()
+            .kind,
+        "invalid_message"
+    );
 }
 
 #[test]
@@ -256,7 +292,10 @@ fn monitor_observation_corrects_declared_liveness_without_rewriting_members() {
     assert!(!facts.stalled);
     assert_eq!(facts.reason, StallReason::ActiveMembers);
     assert_eq!(facts.active_members, vec!["gone", "writer"]);
-    assert_eq!(facts.stopped_members.iter().map(|m| (m.name.as_str(), m.observed)).collect::<Vec<_>>(), vec![("verifier", Some(ObservedStatus::Stopped))]);
+    assert_eq!(
+        facts.stopped_members.iter().map(|m| (m.name.as_str(), m.observed)).collect::<Vec<_>>(),
+        vec![("verifier", Some(ObservedStatus::Stopped))]
+    );
     assert_eq!(table.board("b").unwrap().unwrap().members[1].state, MemberState::Working);
 }
 

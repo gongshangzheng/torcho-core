@@ -47,11 +47,16 @@ torcho swarm wake team --seq 3 --to verifier
 
 `wake` re-sends a directed notice for an already-persisted message and never
 appends a second record; `--to` defaults to the message mentions and rejects
-`all`. `wait` blocks on the core's change notification (registering before
-checking, no polling) until a matching message arrives, the optional timeout
-expires, or the caller disconnects. While blocked the member is `waiting` with
-`wait_cursor` set to `since` and `wait_mentions_only` recorded; every exit
-restores a waiting member to `working` and clears the cursor. With the default
+`all`. `wait` captures the ordered writer's commit cursor before reading the
+board, then waits without polling for a matching committed message, timeout,
+or disconnect. After a core restart, pass the last consumed sequence as
+`--since` to resume from the persisted board. A failed storage write sends
+no terminal notice or commit event. The writer may retry and commit the
+message later, so check the board before repeating a failed post.
+
+While blocked the member is `waiting` with `wait_cursor` set to `since` and
+`wait_mentions_only` recorded. On exit, a member that is still waiting returns
+to `working` and clears the cursor. With the default
 mentions-only filter, only non-self messages naming `@member` or `@all` wake
 it; `--all-messages` wakes on every non-self message after `since`. A matched
 wait returns every message after `since` plus `matched_seqs`; a timeout returns

@@ -1,0 +1,31 @@
+#+TITLE: Native swarm design
+
+* Runtime and persistence
+
+Each core session owns one swarm table alongside workspaces, leases and runs. The existing OS-held =core.lock= admits one writer process. Concurrent CLI clients mutate the table under the state mutex, and the ordered writer atomically replaces =orchestration/swarm.json=. Snapshots are cloned under the state lock and serialized on the writer thread.
+
+Messages are append-only logical records with monotonically increasing sequence numbers. Member =killed= state is terminal. Native =torcho= terminal delivery replaces the retired external drivers. Board membership role strings describe responsibilities and confer no permission.
+
+* Committed event waiting
+
+The ordered writer publishes the last successful version on its existing watch channel after atomic replacement. The wait captures this cursor before reading the board. Under the state lock it scans the board and captures the submitted version covering that read. It checks that version's commit before returning the scan. The wait subscribes with a strictly-newer version predicate, so a commit between the board scan and suspension remains observable. Cancellation and timeout use the existing request cancellation signal and one deadline. After restart, the wait reads the stored board using the caller's sequence cursor; the writer version is local to one daemon lifetime.
+
+A failed write does not advance the commit cursor or produce a terminal notice. The ordered writer retains its existing retry policy. If a later write commits the pending message, blocked waiters can read it; the writer never replays terminal delivery. The owner approved using core commit events in work item comment ~e2349~. This design needs no filesystem watcher or polling interval.
+
+* Permissions and delivery
+
+Coordinator credentials authorize join, state, repeat wake and monitor nudges. Worker operations include post and wait, with roster and read-only monitor available without coordinator credentials. Posts, repeat wakes, and monitor nudges pass the swarm writer's commit barrier before terminal sends. Broadcasts omit the author and killed members. Only failed explicit targets set ~needs_human~. Monitor reads once and appends at most one single-target reminder per invocation when requested.
+
+* File ownership and order
+
+~crates/herdr-core/src/orchestration/swarm.rs~ decides roster, message, and monitor behavior. ~crates/herdr-core/src/orchestration/mod.rs~ queues snapshots for the existing writer in ~crates/herdr-core/src/runtime/persistence.rs~. ~crates/herdr-core/src/api/orchestration/swarm.rs~ uses those commit versions and coordinates terminal delivery and request cancellation. The persistence and delivery tasks run serially because they share the RPC handlers and isolated session tests.
+
+~crates/herdr-core/src/cli/swarm.rs~ renders responses; ~crates/herdr-core/src/skill/swarm.md~ documents the public contract. Regenerate ~schema/hc.openrpc.json~ after the RPC changes, then verify help and the real CLI. Build and test commands share one Cargo target directory and run serially. Installation runs only after the isolated tests pass.
+
+* Validation
+
+Integration tests use isolated core sessions and real CLI processes and PTYs. They cover persistence and restart, concurrent joins/posts, directed and broadcast delivery, cursor filters, cancellation, timeout, read-only monitoring and single-target nudges. A failed filesystem replacement test exercises the real ordered writer without replacing the implementation. Skill, help, schema and OpenSpec checks cover the public contract.
+
+* Risks
+
+The snapshot file retains all messages; the writer serializes the full table per saved snapshot. The change introduces no retention policy. A storage error can leave a pending append that later commits, so check the board before repeating the post. Restart restores committed data; a caller must reconnect and issue a new wait with its last consumed sequence.

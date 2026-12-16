@@ -39,11 +39,7 @@ fn torcho_error(s: &Session, args: &[&str]) -> Value {
 fn torcho_worker(s: &Session, args: &[&str]) -> Output {
     let mut full: Vec<&str> = vec!["--json"];
     full.extend_from_slice(args);
-    s.program(torcho_bin())
-        .env_remove("TORCHO_COORDINATOR_TOKEN")
-        .args(&full)
-        .output()
-        .expect("torcho runs")
+    s.program(torcho_bin()).env_remove("TORCHO_COORDINATOR_TOKEN").args(&full).output().expect("torcho runs")
 }
 
 fn stored_swarm(s: &Session) -> Value {
@@ -84,8 +80,19 @@ fn roster_join_state_killed_and_restart_persistence() {
     let joined = torcho_json(
         &s,
         &[
-            "swarm", "join", "team", "--name", "writer-a", "--role", "executor", "--terminal", "t9", "--worktree",
-            "/wt", "--state", "waiting",
+            "swarm",
+            "join",
+            "team",
+            "--name",
+            "writer-a",
+            "--role",
+            "executor",
+            "--terminal",
+            "t9",
+            "--worktree",
+            "/wt",
+            "--state",
+            "waiting",
         ],
     );
     assert_eq!(joined["board_id"], "team");
@@ -137,6 +144,19 @@ fn roster_join_state_killed_and_restart_persistence() {
     assert_eq!(after["members"][0]["name"], "writer-a");
     assert_eq!(after["members"][0]["state"], "killed");
     assert_eq!(torcho_error(&s, &["swarm", "join", "team", "--name", "writer-a"])["kind"], "member_killed");
+    torcho_json(&s, &["swarm", "join", "team", "--name", "reader"]);
+    torcho_json(&s, &["swarm", "post", "team", "--author", "reader", "--body", "@all before restart", "--no-wake"]);
+    s.json(&["server", "stop"]);
+    wait_until("core stops with persisted messages", || !s.connect_ok());
+    start(&s);
+    let continued = torcho_json(&s, &["swarm", "wait", "team", "--member", "reader", "--since", "0", "--timeout", "0"]);
+    assert_eq!(continued["last_seq"], 1);
+    assert_eq!(continued["timed_out"], true, "self-authored messages do not wake the reader");
+    torcho_json(&s, &["swarm", "join", "team", "--name", "recipient"]);
+    let resumed =
+        torcho_json(&s, &["swarm", "wait", "team", "--member", "recipient", "--since", "0", "--timeout", "0"]);
+    assert_eq!(resumed["matched_seqs"], json!([1]));
+    assert_eq!(resumed["messages"][0]["body"], "@all before restart");
 }
 
 #[test]
@@ -153,7 +173,16 @@ fn post_persists_first_wakes_mentions_and_keeps_all_off_needs_human() {
     let posted = torcho_json(
         &s,
         &[
-            "swarm", "post", "team", "--author", "writer-a", "--kind", "report", "--worktree", "/wt", "--body",
+            "swarm",
+            "post",
+            "team",
+            "--author",
+            "writer-a",
+            "--kind",
+            "report",
+            "--worktree",
+            "/wt",
+            "--body",
             "@writer-a @verifier @ghost review #1",
         ],
     );
@@ -188,20 +217,14 @@ fn post_persists_first_wakes_mentions_and_keeps_all_off_needs_human() {
     assert_eq!(broadcast["broadcast"], true);
     assert_eq!(broadcast["targets"], json!(["idle", "verifier"]));
     assert_eq!(broadcast["needs_human"], false);
-    let idle = broadcast["deliveries"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|delivery| delivery["member"] == "idle")
-        .unwrap();
+    let idle =
+        broadcast["deliveries"].as_array().unwrap().iter().find(|delivery| delivery["member"] == "idle").unwrap();
     assert_eq!(idle["status"], "undelivered");
     assert_eq!(idle["reason"], "member_stopped");
     assert_eq!(idle["explicit"], false);
 
-    let quiet = torcho_json(
-        &s,
-        &["swarm", "post", "team", "--author", "writer-a", "--body", "quiet note", "--no-wake"],
-    );
+    let quiet =
+        torcho_json(&s, &["swarm", "post", "team", "--author", "writer-a", "--body", "quiet note", "--no-wake"]);
     assert_eq!(quiet["message"]["seq"], 3);
     assert_eq!(quiet["targets"], json!([]));
     assert_eq!(quiet["deliveries"], json!([]));
@@ -238,10 +261,14 @@ fn post_persists_first_wakes_mentions_and_keeps_all_off_needs_human() {
     let worker_value: Value = serde_json::from_slice(&worker_post.stdout).unwrap();
     assert_eq!(worker_value["persisted"], true);
     assert_eq!(worker_value["message"]["seq"], 4);
+    let killed = torcho_json(&s, &["swarm", "wake", "team", "--seq", "4", "--to", "dead"]);
+    assert_eq!(killed["deliveries"][0]["reason"], "member_killed");
+    assert_eq!(killed["needs_human"], true);
+    assert_eq!(stored_swarm(&s)["boards"]["team"]["messages"].as_array().unwrap().len(), 4);
 }
 
 #[test]
-fn wait_blocks_on_core_events_filters_mentions_and_restores_on_disconnect() {
+fn wait_blocks_on_commits_filters_mentions_and_restores_on_disconnect() {
     let s = session();
     torcho_json(&s, &["swarm", "join", "team", "--name", "verifier"]);
     torcho_json(&s, &["swarm", "join", "team", "--name", "writer-a"]);
@@ -265,7 +292,10 @@ fn wait_blocks_on_core_events_filters_mentions_and_restores_on_disconnect() {
     assert!(child.try_wait().unwrap().is_none(), "self message must not wake a wait");
 
     let started = Instant::now();
-    torcho_json(&s, &["swarm", "post", "team", "--author", "writer-a", "--body", "@verifier please review", "--no-wake"]);
+    torcho_json(
+        &s,
+        &["swarm", "post", "team", "--author", "writer-a", "--body", "@verifier please review", "--no-wake"],
+    );
     let out = child.wait_with_output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(started.elapsed() < Duration::from_secs(3), "event wake should be immediate");
@@ -289,7 +319,16 @@ fn wait_blocks_on_core_events_filters_mentions_and_restores_on_disconnect() {
     let all_child = s
         .program(torcho_bin())
         .args([
-            "--json", "swarm", "wait", "team", "--member", "verifier", "--since", "5", "--all-messages", "--timeout",
+            "--json",
+            "swarm",
+            "wait",
+            "team",
+            "--member",
+            "verifier",
+            "--since",
+            "5",
+            "--all-messages",
+            "--timeout",
             "10",
         ])
         .stdout(Stdio::piped())
@@ -309,7 +348,8 @@ fn wait_blocks_on_core_events_filters_mentions_and_restores_on_disconnect() {
     assert_eq!(value["messages"][0]["seq"], 6);
 
     let timed = Instant::now();
-    let timeout = torcho_json(&s, &["swarm", "wait", "team", "--member", "verifier", "--since", "6", "--timeout", "0.3"]);
+    let timeout =
+        torcho_json(&s, &["swarm", "wait", "team", "--member", "verifier", "--since", "6", "--timeout", "0.3"]);
     assert!(timed.elapsed() >= Duration::from_millis(250), "timeout waits: {:?}", timed.elapsed());
     assert_eq!(timeout["timed_out"], true);
     assert_eq!(timeout["matched_seqs"], json!([]));
@@ -318,10 +358,8 @@ fn wait_blocks_on_core_events_filters_mentions_and_restores_on_disconnect() {
     assert_eq!(timeout["member_state"], "working");
 
     torcho_json(&s, &["swarm", "post", "team", "--author", "writer-a", "--body", "@verifier now", "--no-wake"]);
-    let immediate = torcho_json(
-        &s,
-        &["swarm", "wait", "team", "--member", "verifier", "--since", "6", "--timeout", "1"],
-    );
+    let immediate =
+        torcho_json(&s, &["swarm", "wait", "team", "--member", "verifier", "--since", "6", "--timeout", "1"]);
     assert_eq!(immediate["matched_seqs"], json!([7]));
     assert_eq!(immediate["messages"][0]["seq"], 7);
     assert_eq!(immediate["member_state"], "working");
@@ -344,7 +382,8 @@ fn wait_blocks_on_core_events_filters_mentions_and_restores_on_disconnect() {
     let killed = torcho_error(&s, &["swarm", "wait", "team", "--member", "writer-a", "--timeout", "1"]);
     assert_eq!(killed["kind"], "member_killed");
 
-    let no_token = torcho_worker(&s, &["swarm", "wait", "team", "--member", "verifier", "--since", "7", "--timeout", "0.1"]);
+    let no_token =
+        torcho_worker(&s, &["swarm", "wait", "team", "--member", "verifier", "--since", "7", "--timeout", "0.1"]);
     assert!(no_token.status.success(), "worker wait is allowed: {}", String::from_utf8_lossy(&no_token.stderr));
 }
 
@@ -363,7 +402,16 @@ fn monitor_is_read_only_unless_wake_and_wakes_only_one_target() {
     );
     torcho_json(
         &s,
-        &["swarm", "post", "team", "--author", "coordinator", "--body", "@verifier the interface is frozen", "--no-wake"],
+        &[
+            "swarm",
+            "post",
+            "team",
+            "--author",
+            "coordinator",
+            "--body",
+            "@verifier the interface is frozen",
+            "--no-wake",
+        ],
     );
     let before = std::fs::read(s.root.join("state/herdr-core/test/orchestration/swarm.json")).unwrap();
     let verifier_before = read_text(&s, &verifier_term);
@@ -379,6 +427,7 @@ fn monitor_is_read_only_unless_wake_and_wakes_only_one_target() {
     assert_eq!(read_only["waiting_members"][0]["unread_seqs"], json!([1]));
     assert_eq!(read_only["waiting_members"][0]["unread_mentions"], true);
     assert!(read_only.get("nudge").is_none());
+    assert!(torcho_worker(&s, &["swarm", "monitor", "team"]).status.success());
     assert_eq!(std::fs::read(s.root.join("state/herdr-core/test/orchestration/swarm.json")).unwrap(), before);
     assert_eq!(read_text(&s, &verifier_term), verifier_before);
     assert_eq!(read_text(&s, &coordinator_term), coordinator_before);
@@ -507,4 +556,37 @@ fn concurrent_processes_join_and_post_are_serialized_by_the_core_writer() {
     let mut stored_seqs: Vec<u64> = messages.iter().map(|message| message["seq"].as_u64().unwrap()).collect();
     stored_seqs.sort();
     assert_eq!(stored_seqs, (1..=8).collect::<Vec<_>>());
+}
+
+#[test]
+fn wait_observes_only_commits_and_retry_commit_cannot_be_lost() {
+    let s = session();
+    let terminal = common::run(&s, &["cat"]);
+    torcho_json(&s, &["swarm", "join", "durable", "--name", "reader", "--terminal", &terminal]);
+    let mut waiting = s
+        .program(torcho_bin())
+        .args(["--json", "swarm", "wait", "durable", "--member", "reader", "--timeout", "10"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    wait_roster(&s, "durable", "reader", "waiting", Some(0));
+    let path = s.root.join("state/herdr-core/test/orchestration/swarm.json");
+    wait_until("wait cursor is committed", || stored_swarm(&s)["boards"]["durable"]["members"][0]["wait_cursor"] == 0);
+    std::fs::rename(&path, path.with_extension("before")).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    let failed = torcho_error(&s, &["swarm", "post", "durable", "--author", "writer", "--body", "@reader durable"]);
+    assert_eq!(failed["kind"], "unavailable");
+    let failed_wake = torcho_error(&s, &["swarm", "wake", "durable", "--seq", "1"]);
+    assert_eq!(failed_wake["kind"], "unavailable");
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(waiting.try_wait().unwrap().is_none(), "an uncommitted post must not release the waiter");
+    assert!(!read_text(&s, &terminal).contains("[swarm]"), "a failed post must not send a notice");
+    std::fs::remove_dir(&path).unwrap();
+    let output = waiting.wait_with_output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["matched_seqs"], json!([1]));
+    assert_eq!(stored_swarm(&s)["boards"]["durable"]["messages"][0]["body"], "@reader durable");
+    assert!(!read_text(&s, &terminal).contains("[swarm]"), "retrying storage must not retry terminal delivery");
 }

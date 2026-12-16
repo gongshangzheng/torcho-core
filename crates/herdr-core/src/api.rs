@@ -292,12 +292,12 @@ methods! { Ctx<'_>;
         errors ["role_denied", "invalid_board", "invalid_member_name", "invalid_member", "member_not_found", "member_killed", "unavailable", "internal"];
     "swarm.post" => orchestration::swarm_post, SwarmPostParams => SwarmWakeResult,
         "Append one message then wake its @name/@all targets; persisted stays true when an explicit target is unreachable (needs_human).",
-        errors ["role_denied", "invalid_board", "invalid_member_name", "invalid_message", "unavailable", "internal"];
+        errors ["role_denied", "invalid_board", "invalid_member_name", "invalid_member", "invalid_message", "invalid_params", "unavailable", "internal"];
     "swarm.wake" => orchestration::swarm_wake, SwarmWakeParams => SwarmWakeResult,
         "Re-send a wakeup for an already-persisted message without appending another record. Requires coordinator credentials.",
         errors ["role_denied", "invalid_board", "invalid_message", "invalid_target", "message_not_found", "unavailable", "internal"];
     "swarm.wait" => orchestration::swarm_wait, SwarmWaitParams => SwarmWaitResult,
-        "Block on core change events until a matching message arrives; the member is waiting with waitCursor while blocked, and timeout reports timed_out.",
+        "Wait without polling on ordered-writer commit events. Capture the commit cursor before reading and flush before exposing messages; timeout reports timed_out.",
         errors ["invalid_board", "invalid_member_name", "member_not_found", "member_killed", "invalid_params", "unavailable", "internal"];
     "swarm.monitor" => orchestration::swarm_monitor, SwarmMonitorParams => SwarmMonitorResult,
         "One-shot stateless stall inspection; strictly read-only unless --wake appends one reminder for one suggested target (coordinator only).",

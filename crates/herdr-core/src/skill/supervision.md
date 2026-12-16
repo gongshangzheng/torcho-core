@@ -327,8 +327,8 @@ its role file while keeping the run record and its history.
 `post`, `wake`, `wait`, and `monitor`. A board stores its roster and
 append-only messages in `<state>/orchestration/swarm.json` through the core's
 single writer. `post` persists before waking `@name` or `@all` targets; a
-killed member is terminal; `wait` blocks on core change events without
-polling; `monitor` is read-only unless `--wake` appends one reminder for one
+killed member is terminal; `wait` blocks on ordered-writer commit events
+without polling; `monitor` is read-only unless `--wake` appends one reminder for one
 suggested target and never `@all`. Coordinator credentials hold join, state,
 wake, and monitor `--wake`; workers may post, wait, and read boards.
 

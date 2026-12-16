@@ -1,0 +1,54 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+OPENSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* TODO Persist and govern swarm membership
+:PROPERTIES:
+:ID: 1f05eab7-ca8f-4d32-8c0a-d521a186e205
+:FILES: crates/herdr-core/src/orchestration/swarm.rs,crates/herdr-core/src/orchestration/swarm/**,crates/herdr-core/src/orchestration/roles.rs,crates/herdr-core/src/orchestration/roles/**,crates/herdr-core/src/api/orchestration/swarm.rs,crates/herdr-core/tests/orchestration_swarm.rs
+:RESOURCES: shared-cargo
+:END:
+Implement member transitions and coordinator authorization in ~crates/herdr-core/src/orchestration/swarm.rs~, ~crates/herdr-core/src/orchestration/roles.rs~, and ~crates/herdr-core/src/api/orchestration/swarm.rs~.
+** Acceptance Criteria
+Isolated CLI tests preserve concurrent joins across core restart, refuse resurrection of a killed member, and return typed errors for invalid or unauthorized changes.
+* TODO Observe persisted messages from a sequence cursor
+:PROPERTIES:
+:ID: cfe18976-9375-4692-a4cb-e063386e6411
+:DEPENDS_ON: 1f05eab7-ca8f-4d32-8c0a-d521a186e205
+:FILES: crates/herdr-core/src/runtime/persistence.rs,crates/herdr-core/src/orchestration/{mod,persistence}.rs,crates/herdr-core/src/api/orchestration/swarm.rs,crates/herdr-core/src/server.rs,crates/herdr-core/tests/orchestration_swarm.rs
+:RESOURCES: shared-cargo
+:END:
+Implement the ordered-writer commit cursor and wait in ~crates/herdr-core/src/runtime/persistence.rs~, ~crates/herdr-core/src/orchestration/{mod,persistence}.rs~, and ~crates/herdr-core/src/api/orchestration/swarm.rs~.
+** Acceptance Criteria
+A wait returns committed messages that land during or after subscription, filters by since and mentions, and restores status on timeout or disconnect. Filesystem failure does not wake it; recovery and core restart preserve access to committed messages.
+* TODO Deliver notices only for committed posts
+:PROPERTIES:
+:ID: 636621e2-69a8-4dcc-b609-36d916c3f83c
+:DEPENDS_ON: cfe18976-9375-4692-a4cb-e063386e6411
+:FILES: crates/herdr-core/src/api/orchestration/swarm.rs,crates/herdr-core/src/orchestration/swarm.rs,crates/herdr-core/tests/orchestration_swarm.rs
+:RESOURCES: shared-cargo
+:END:
+Apply the commit barrier to post and repeat wake in ~crates/herdr-core/src/api/orchestration/swarm.rs~.
+** Acceptance Criteria
+Real terminal tests show that failed writes do not deliver notices, directed failures retain the persisted message, broadcasts exclude the author, and repeat wake does not append.
+* TODO Inspect stalls and nudge a single target
+:PROPERTIES:
+:ID: 16d00398-c52b-44dc-8014-40ce478583b1
+:DEPENDS_ON: 636621e2-69a8-4dcc-b609-36d916c3f83c
+:FILES: crates/herdr-core/src/api/orchestration/swarm.rs,crates/herdr-core/src/orchestration/swarm.rs,crates/herdr-core/tests/orchestration_swarm.rs
+:RESOURCES: shared-cargo
+:END:
+Implement monitor classification and optional nudge in ~crates/herdr-core/src/orchestration/swarm.rs~ and ~crates/herdr-core/src/api/orchestration/swarm.rs~.
+** Acceptance Criteria
+Isolated CLI and terminal tests observe no write or send for read-only or healthy inspection, and exactly one appended and delivered reminder for an authorized actionable nudge.
+* TODO Verify the native swarm command contract
+:PROPERTIES:
+:ID: bf462a6d-6017-42b5-b08d-4baf250b3e02
+:DEPENDS_ON: 16d00398-c52b-44dc-8014-40ce478583b1
+:FILES: crates/herdr-core/src/api.rs,crates/herdr-core/src/api/types/orchestration.rs,crates/herdr-core/src/cli/swarm.rs,crates/herdr-core/src/skill/**,crates/herdr-core/tests/**,schema/hc.openrpc.json,openspec/**
+:RESOURCES: shared-cargo
+:END:
+Align CLI output, OpenRPC, the torcho skill reference, and OpenSpec; verify the release candidate and installed binaries.
+** Acceptance Criteria
+CLI help, role, skill, text size, schema, strict OpenSpec, and isolated terminal tests pass. The installed binary passes doctor, global skill check, swarm help and an isolated board smoke.

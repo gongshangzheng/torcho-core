@@ -35,6 +35,18 @@ impl Writer {
         self.inner.save_sync_dir(bytes)
     }
 
+    pub fn submitted_version(&self) -> u64 {
+        self.inner.submitted_version()
+    }
+
+    pub fn committed_version(&self) -> u64 {
+        self.inner.committed_version()
+    }
+
+    pub async fn next_commit(&self, version: u64) -> io::Result<()> {
+        self.inner.next_commit(version).await
+    }
+
     pub async fn flush(&self) -> io::Result<()> {
         self.inner.flush().await
     }

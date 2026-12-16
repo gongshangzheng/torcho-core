@@ -9,7 +9,7 @@ the retired external orch swarm process with the core's single-writer state,
 role permission model, and terminal send path; no orch compatibility layer,
 extra daemon, or MagicDNS lookup is kept.
 
-* Requirements
+* ADDED Requirements
 
 ** Requirement: Board roster and persistence layout
 The daemon SHALL persist swarm boards in ~<state>/orchestration/swarm.json~ through the same ordered single-writer
@@ -77,8 +77,9 @@ first-appearance order. A registered non-killed author SHALL record
 - *THEN* only valid lowercase mentions are recorded, every message keeps its ordered ~seq~, and the body is never rewritten
 
 ** Requirement: Persist before wake
-~swarm.post~ SHALL flush the appended message to disk before sending any
-wakeup. Mention targets SHALL be resolved deterministically: ~@all~ expands to
+~swarm.post~ SHALL commit the appended message before sending terminal wakes.
+A failed commit SHALL return ~unavailable~ without a wake; automatic storage
+retry SHALL NOT replay delivery. ~@all~ expands to
 every non-killed member except the author sorted by name; explicit mentions
 follow in first-appearance order skipping the author and duplicates.
 A wake notice SHALL be sent through the core's terminal send path to the
@@ -87,6 +88,10 @@ member's terminal address.
 *** Scenario: Message lands before wake delivery
 - *WHEN* a post mentions a target whose terminal delivery fails or is unreachable
 - *THEN* the appended message is already persisted on disk when delivery is attempted
+
+*** Scenario: A failed write does not send
+- *WHEN* the writer fails to commit a post
+- *THEN* the caller receives ~unavailable~ and the target terminal receives no wakeup from that call or from an automatic write retry
 
 ** Requirement: Unreachable wake targets are reported
 Missing, stopped, killed, terminal-less, or unreachable targets SHALL be
@@ -108,8 +113,8 @@ is non-explicit and SHALL NOT set it.
 - *THEN* the message is persisted with empty targets and deliveries and no terminal wake is attempted
 
 ** Requirement: Wake re-sends without appending
-~swarm.wake~ SHALL read an existing message by ~seq~ and re-send its wakeup
-without appending another record. ~--to~ SHALL name explicit member targets
+~swarm.wake~ SHALL read an existing message by ~seq~ and verify its commit
+before re-sending its wakeup without appending another record. ~--to~ SHALL name explicit member targets
 and reject reserved ~all~ with ~invalid_target~; omitted ~--to~ SHALL use the
 message's mention set. A missing message SHALL fail with ~message_not_found~.
 
@@ -118,15 +123,23 @@ message's mention set. A missing message SHALL fail with ~message_not_found~.
 - *THEN* deliveries are attempted, ~appended~ is false, ~persisted~ stays true, and the board message count is unchanged
 
 ** Requirement: Event-driven wait
-~swarm.wait~ SHALL register on the core's change notification before checking
-state and re-check on each change, with no polling loop. While blocked it SHALL
-record the member as ~waiting~ with ~wait_cursor~ and ~wait_mentions_only~, and
-every exit, timeout, or caller disconnect SHALL restore a waiting member to
-~working~ and clear the cursor.
+~swarm.wait~ SHALL capture the ordered writer's commit cursor before the first
+board read, wait for subsequent commits without polling, and return only
+committed messages. Carried sequence cursors SHALL remain usable after a core
+restart. While blocked, wait SHALL record ~waiting~ with ~wait_cursor~ and
+~wait_mentions_only~, and exit SHALL clear its waiting state.
 
-*** Scenario: A posted mention wakes a blocked wait
-- *WHEN* a member is blocked waiting and another process posts a matching mention
-- *THEN* the wait wakes promptly from the change notification without polling and rechecks the board
+*** Scenario: A commit during wait setup is not lost
+- *WHEN* another process commits a matching mention between the wait's initial board read and suspension
+- *THEN* the wait sees the newer commit and returns the matching message without polling
+
+*** Scenario: Failed writes do not wake a blocked wait
+- *WHEN* an already-blocked wait has no matching committed message and another process submits a matching post whose write fails
+- *THEN* the failed write does not wake the wait, and a successful retry can release it with the committed message
+
+*** Scenario: Resume from a sequence cursor after restart
+- *WHEN* the core restarts after persisting messages and a caller waits with a sequence cursor
+- *THEN* the wait finds matching committed messages after that cursor without requiring a new commit
 
 ** Requirement: Wait filters and results
 The default mentions-only filter SHALL wake on non-self messages naming

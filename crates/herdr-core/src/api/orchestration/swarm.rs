@@ -10,6 +10,30 @@ use crate::orchestration::swarm::{
 };
 use std::collections::BTreeMap;
 use std::time::Duration;
+use tokio::time::Instant;
+
+use crate::orchestration::persistence::Writer;
+
+fn swarm_writer(core: &crate::runtime::Core) -> Result<Writer, RpcError> {
+    core.lock()
+        .orchestration
+        .swarm_writer()
+        .ok_or_else(|| RpcError::new("unavailable", "swarm persistence writer is unavailable", "check `torcho doctor`"))
+}
+
+async fn commit(writer: &Writer, version: u64) -> Result<(), RpcError> {
+    tokio::time::timeout(Duration::from_secs(10), writer.flush_version(version))
+        .await
+        .map_err(|_| "persistence timed out".to_string())
+        .and_then(|result| result.map_err(|error| error.to_string()))
+        .map_err(|error| {
+            RpcError::new(
+                "unavailable",
+                format!("cannot commit swarm snapshot: {error}; the writer may still commit it"),
+                "check the disk and board before retrying",
+            )
+        })
+}
 
 fn observe_terminal(st: &crate::runtime::State, info: &crate::api::CoreInfo, address: &str) -> ObservedStatus {
     let Ok(local) = crate::addr::local(address, &info.id, &info.name) else {
@@ -70,17 +94,15 @@ fn undelivered(base: DeliveryBase<'_>, reason: SwarmDeliveryReason, detail: Opti
 /// Each target is observed through the core's terminal registry and sent one
 /// notice through the ordinary send path; unreachable explicit targets surface
 /// as an undelivered delivery and never lose the message.
-async fn deliver_targets(
-    core: &crate::runtime::Core,
-    members: &[swarm::Member],
-    message: &Message,
-    targets: &[WakeTarget],
-) -> Vec<SwarmDelivery> {
-    let by_name: BTreeMap<&str, &swarm::Member> =
-        members.iter().map(|member| (member.name.as_str(), member)).collect();
+async fn deliver_targets(core: &crate::runtime::Core, message: &Message, targets: &[WakeTarget]) -> Vec<SwarmDelivery> {
     let mut deliveries = Vec::new();
     for target in targets {
-        let Some(member) = by_name.get(target.name.as_str()).copied() else {
+        let member = core.lock().orchestration.swarm.boards[&message.board_id]
+            .members
+            .iter()
+            .find(|member| member.name == target.name)
+            .cloned();
+        let Some(member) = member else {
             deliveries.push(SwarmDelivery {
                 member: target.name.clone(),
                 status: SwarmDeliveryStatus::Undelivered,
@@ -176,9 +198,7 @@ async fn deliver_targets(
 }
 
 fn needs_human(deliveries: &[SwarmDelivery]) -> bool {
-    deliveries
-        .iter()
-        .any(|delivery| delivery.explicit && delivery.status == SwarmDeliveryStatus::Undelivered)
+    deliveries.iter().any(|delivery| delivery.explicit && delivery.status == SwarmDeliveryStatus::Undelivered)
 }
 
 fn wake_result(
@@ -205,19 +225,22 @@ fn wake_result(
 
 pub(in crate::api) async fn swarm_join(core: Ctx<'_>, p: SwarmJoinParams) -> Result<SwarmMemberResult, RpcError> {
     gate(core, p.coordinator_token.as_deref(), Operation::SwarmJoin)?;
-    let member = {
+    let writer = swarm_writer(core)?;
+    let (member, version) = {
         let mut st = core.lock();
         let input = JoinInput {
-            name: p.name.clone(),
-            driver: p.driver.clone(),
-            state: p.state.clone(),
-            role: p.role.clone(),
-            terminal: p.terminal.clone(),
-            worktree: p.worktree.clone(),
+            name: p.name,
+            driver: p.driver,
+            state: p.state,
+            role: p.role,
+            terminal: p.terminal,
+            worktree: p.worktree,
         };
-        st.orchestration.swarm.join(&p.board_id, input, now_ms())?
+        let member = st.orchestration.swarm.join(&p.board_id, input, now_ms())?;
+        st.orchestration.save_swarm();
+        (member, writer.submitted_version())
     };
-    save(core).await?;
+    commit(&writer, version).await?;
     Ok(SwarmMemberResult { board_id: p.board_id, member })
 }
 
@@ -238,46 +261,40 @@ pub(in crate::api) async fn swarm_roster(core: Ctx<'_>, p: SwarmRosterParams) ->
 pub(in crate::api) async fn swarm_state(core: Ctx<'_>, p: SwarmStateParams) -> Result<SwarmMemberResult, RpcError> {
     gate(core, p.coordinator_token.as_deref(), Operation::SwarmState)?;
     let state = MemberState::parse(&p.state)?;
-    let member = {
+    let writer = swarm_writer(core)?;
+    let (member, version) = {
         let mut st = core.lock();
-        st.orchestration.swarm.set_state(&p.board_id, &p.name, state, now_ms())?
+        let member = st.orchestration.swarm.set_state(&p.board_id, &p.name, state, now_ms())?;
+        st.orchestration.save_swarm();
+        (member, writer.submitted_version())
     };
-    save(core).await?;
-    core.changed.notify_waiters();
+    commit(&writer, version).await?;
     Ok(SwarmMemberResult { board_id: p.board_id, member })
 }
 
 pub(in crate::api) async fn swarm_post(core: Ctx<'_>, p: SwarmPostParams) -> Result<SwarmWakeResult, RpcError> {
     gate(core, p.coordinator_token.as_deref(), Operation::SwarmPost)?;
-    let body = p
-        .body
-        .clone()
-        .ok_or_else(|| RpcError::invalid_params("swarm post needs --body <text> or --file <path>"))?;
-    let (message, members) = {
+    let body = p.body.ok_or_else(|| RpcError::invalid_params("swarm post needs --body <text> or --file <path>"))?;
+    let writer = swarm_writer(core)?;
+    let (message, version) = {
         let mut st = core.lock();
         let message = st.orchestration.swarm.post(
             &p.board_id,
-            PostInput { author: p.author.clone(), body, kind: p.kind.clone(), worktree: p.worktree.clone() },
+            PostInput { author: p.author, body, kind: p.kind, worktree: p.worktree },
             now_ms(),
         )?;
-        let members = st
-            .orchestration
-            .swarm
-            .boards
-            .get(&p.board_id)
-            .map(|board| board.members.clone())
-            .unwrap_or_default();
-        (message, members)
+        st.orchestration.save_swarm();
+        (message, writer.submitted_version())
     };
-    save(core).await?;
-    core.changed.notify_waiters();
+    commit(&writer, version).await?;
     let mentions = swarm::mentions_of(&message);
     let broadcast = mentions.iter().any(|mention| mention == swarm::MENTION_ALL);
     if p.no_wake {
         return Ok(wake_result(&p.board_id, true, broadcast, message, &[], Vec::new()));
     }
+    let members = core.lock().orchestration.swarm.boards[&p.board_id].members.clone();
     let resolved = swarm::resolve_wake_targets(&mentions, &message.author, &members);
-    let deliveries = deliver_targets(core, &members, &message, &resolved.targets).await;
+    let deliveries = deliver_targets(core, &message, &resolved.targets).await;
     Ok(wake_result(&p.board_id, true, resolved.broadcast, message, &resolved.targets, deliveries))
 }
 
@@ -290,7 +307,8 @@ pub(in crate::api) async fn swarm_wake(core: Ctx<'_>, p: SwarmWakeParams) -> Res
             "use the seq of a persisted message from `torcho swarm monitor` or the post result",
         ));
     }
-    let (message, members) = {
+    let writer = swarm_writer(core)?;
+    let (message, version) = {
         let st = core.lock();
         let board = st.orchestration.swarm.board(&p.board_id)?.ok_or_else(|| {
             RpcError::new(
@@ -306,18 +324,22 @@ pub(in crate::api) async fn swarm_wake(core: Ctx<'_>, p: SwarmWakeParams) -> Res
                 "use the seq of a persisted message from `torcho swarm monitor` or the post result",
             )
         })?;
-        (message, board.members.clone())
+        (message, writer.submitted_version())
     };
+    commit(&writer, version).await?;
     let resolved = if p.to.is_empty() {
         let mentions = swarm::mentions_of(&message);
-        swarm::resolve_wake_targets(&mentions, &message.author, &members)
+        let members = &core.lock().orchestration.swarm.boards[&p.board_id].members;
+        swarm::resolve_wake_targets(&mentions, &message.author, members)
     } else {
         let mut names: Vec<String> = Vec::new();
         for raw in &p.to {
             if !swarm::is_member_name(raw) {
                 return Err(RpcError::new(
                     "invalid_target",
-                    format!("wake target {raw:?} must be a short member name matching ^[a-z0-9][a-z0-9_-]{{0,23}}$ excluding 'all'"),
+                    format!(
+                        "wake target {raw:?} must be a short member name matching ^[a-z0-9][a-z0-9_-]{{0,23}}$ excluding 'all'"
+                    ),
                     "pass --to <member> without the @ prefix; '@all' is not a wake target",
                 ));
             }
@@ -330,101 +352,87 @@ pub(in crate::api) async fn swarm_wake(core: Ctx<'_>, p: SwarmWakeParams) -> Res
             targets: names.into_iter().map(|name| WakeTarget { name, explicit: true }).collect(),
         }
     };
-    let deliveries = deliver_targets(core, &members, &message, &resolved.targets).await;
+    let deliveries = deliver_targets(core, &message, &resolved.targets).await;
     Ok(wake_result(&p.board_id, false, resolved.broadcast, message, &resolved.targets, deliveries))
 }
 
 pub(in crate::api) async fn swarm_wait(core: Ctx<'_>, p: SwarmWaitParams) -> Result<SwarmWaitResult, RpcError> {
     gate(core, p.coordinator_token.as_deref(), Operation::SwarmWait)?;
-    swarm::validate_board_id(&p.board_id)?;
     swarm::validate_member_name(&p.member)?;
-    let timeout = p
-        .timeout
-        .map(|seconds| {
-            if !seconds.is_finite() || seconds < 0.0 {
-                return Err(RpcError::invalid_params(format!("timeout must be 0 or more seconds, got {seconds}")));
-            }
-            Duration::try_from_secs_f64(seconds)
-                .map_err(|_| RpcError::invalid_params(format!("timeout must be 0 or more seconds, got {seconds}")))
+    let deadline = crate::api::types::seconds(p.timeout)?
+        .map(|duration| {
+            Instant::now().checked_add(duration).ok_or_else(|| RpcError::invalid_params("timeout is too large"))
         })
         .transpose()?;
     let mentions_only = !p.all_messages;
-    let deadline = timeout.map(|duration| tokio::time::Instant::now() + duration);
-    let mut first = true;
-    let mut matched: Option<swarm::WaitScan> = None;
-    let mut timed_out = false;
-    let mut aborted = false;
-    let mut last_seq = 0u64;
-
-    loop {
-        let notified = core.changed.notified();
-        tokio::pin!(notified);
-        notified.as_mut().enable();
-        let mut save_waiting = false;
-        let mut should_await = true;
-        {
-            let mut st = core.lock();
-            let board = st.orchestration.swarm.board(&p.board_id)?.cloned();
-            let member = board.as_ref().and_then(|board| board.members.iter().find(|m| m.name == p.member).cloned());
-            let Some(member) = member else {
-                return Err(swarm::member_not_found(&p.member, &p.board_id));
+    let writer = swarm_writer(core)?;
+    let timeout = async {
+        match deadline {
+            Some(deadline) => tokio::time::sleep_until(deadline).await,
+            None => std::future::pending().await,
+        }
+    };
+    tokio::pin!(timeout);
+    let mut waiting = false;
+    let mut last_seq = 0;
+    let waited: Result<_, RpcError> = async {
+        loop {
+            // The version predicate preserves a commit between the scan and suspension.
+            let cursor = writer.committed_version();
+            let (scan, state, version) = {
+                let st = core.lock();
+                let board = st.orchestration.swarm.board(&p.board_id)?;
+                let member = board
+                    .and_then(|board| board.members.iter().find(|member| member.name == p.member))
+                    .ok_or_else(|| swarm::member_not_found(&p.member, &p.board_id))?;
+                (swarm::scan_wait(board, &p.member, p.since, mentions_only), member.state, writer.submitted_version())
             };
-            if member.state == MemberState::Killed {
-                return Err(swarm::member_killed(&p.member, &p.board_id));
-            }
-            let scan = swarm::scan_wait(board.as_ref(), &p.member, p.since, mentions_only);
-            if last_seq != scan.last_seq {
+            if version <= cursor || !waiting {
+                commit(&writer, version).await?;
+                if state == MemberState::Killed {
+                    return Err(swarm::member_killed(&p.member, &p.board_id));
+                }
                 last_seq = scan.last_seq;
+                if !scan.matched_seqs.is_empty() {
+                    return Ok((scan, false, false));
+                }
+                if !waiting && !deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                    let version = {
+                        let mut st = core.lock();
+                        st.orchestration.swarm.begin_wait(&p.board_id, &p.member, p.since, mentions_only, now_ms())?;
+                        st.orchestration.save_swarm();
+                        writer.submitted_version()
+                    };
+                    waiting = true;
+                    commit(&writer, version).await?;
+                }
             }
-            if !scan.matched_seqs.is_empty() {
-                matched = Some(scan);
-                should_await = false;
-            } else if first {
-                st.orchestration.swarm.begin_wait(&p.board_id, &p.member, p.since, mentions_only, now_ms())?;
-                first = false;
-                save_waiting = true;
-            } else if deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
-                timed_out = true;
-                should_await = false;
+            tokio::select! {
+                biased;
+                () = crate::server::request_cancelled() => return Ok((swarm::WaitScan::default(), false, true)),
+                () = &mut timeout => return Ok((swarm::WaitScan::default(), true, false)),
+                committed = writer.next_commit(cursor) => committed.map_err(|error| {
+                    RpcError::new("unavailable", error.to_string(), "check `torcho doctor`")
+                })?,
             }
-        }
-        if save_waiting {
-            save(core).await?;
-        }
-        if !should_await {
-            break;
-        }
-        let timeout_hit = async {
-            match deadline {
-                Some(deadline) => tokio::time::sleep_until(deadline).await,
-                None => std::future::pending().await,
-            }
-        };
-        tokio::select! {
-            biased;
-            () = crate::server::request_cancelled() => {
-                aborted = true;
-                break;
-            }
-            _ = &mut notified => {}
-            _ = timeout_hit => {}
         }
     }
-
-    let member = {
+    .await;
+    let (member, version) = {
         let mut st = core.lock();
-        if matched.is_some() && first {
+        let member = if waiting {
+            st.orchestration.swarm.finish_wait(&p.board_id, &p.member, now_ms())?
+        } else if waited.as_ref().is_ok_and(|(scan, _, _)| !scan.matched_seqs.is_empty()) {
             Some(st.orchestration.swarm.mark_working(&p.board_id, &p.member, now_ms())?)
         } else {
-            st.orchestration.swarm.finish_wait(&p.board_id, &p.member, now_ms())?
-        }
+            st.orchestration.swarm.member(&p.board_id, &p.member)?
+        };
+        st.orchestration.save_swarm();
+        (member, writer.submitted_version())
     };
-    save(core).await?;
-    let member_state = member.map(|member| member.state).unwrap_or(MemberState::Working);
-    let (messages, matched_seqs) = match matched {
-        Some(scan) if !timed_out && !aborted => (scan.messages, scan.matched_seqs),
-        _ => (Vec::new(), Vec::new()),
-    };
+    let (scan, timed_out, aborted) = waited?;
+    commit(&writer, version).await?;
+    let member_state = member.map(|member| member.state).unwrap_or(MemberState::Stopped);
     Ok(SwarmWaitResult {
         board_id: p.board_id,
         member: p.member,
@@ -432,10 +440,10 @@ pub(in crate::api) async fn swarm_wait(core: Ctx<'_>, p: SwarmWaitParams) -> Res
         mentions_only,
         timed_out,
         aborted,
-        matched_seqs,
+        matched_seqs: scan.matched_seqs,
         last_seq,
         member_state,
-        messages,
+        messages: scan.messages,
     })
 }
 
@@ -479,7 +487,8 @@ pub(in crate::api) async fn swarm_monitor(
             head_seq: result.report.head_seq,
             anchor_seq,
         });
-        let (message, members) = {
+        let writer = swarm_writer(core)?;
+        let (message, version) = {
             let mut st = core.lock();
             let message = st.orchestration.swarm.post(
                 &p.board_id,
@@ -491,19 +500,12 @@ pub(in crate::api) async fn swarm_monitor(
                 },
                 now_ms(),
             )?;
-            let members = st
-                .orchestration
-                .swarm
-                .boards
-                .get(&p.board_id)
-                .map(|board| board.members.clone())
-                .unwrap_or_default();
-            (message, members)
+            st.orchestration.save_swarm();
+            (message, writer.submitted_version())
         };
-        save(core).await?;
-        core.changed.notify_waiters();
+        commit(&writer, version).await?;
         let targets = [WakeTarget { name: target.clone(), explicit: true }];
-        let deliveries = deliver_targets(core, &members, &message, &targets).await;
+        let deliveries = deliver_targets(core, &message, &targets).await;
         result.nudge = Some(SwarmMonitorNudge {
             message,
             target,

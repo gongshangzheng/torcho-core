@@ -114,7 +114,10 @@ fn wait_human(result: &Value) -> String {
     } else {
         format!(
             "woken by #{} with {} new message(s)",
-            result["matched_seqs"].as_array().and_then(|seqs| seqs.first()).map_or_else(|| "?".into(), Value::to_string),
+            result["matched_seqs"]
+                .as_array()
+                .and_then(|seqs| seqs.first())
+                .map_or_else(|| "?".into(), Value::to_string),
             result["messages"].as_array().map_or(0, Vec::len)
         )
     };
@@ -197,11 +200,8 @@ pub(super) fn run(paths: &Paths, action: SwarmCmd) -> Result<(Option<Out>, i32),
         SwarmCmd::Roster(p) => {
             let result = call_swarm(paths, "swarm.roster", to(&p))?;
             let members = result["members"].as_array().cloned().unwrap_or_default();
-            let mut lines = vec![format!(
-                "roster {} · {} member(s)",
-                result["board_id"].as_str().unwrap_or("?"),
-                members.len()
-            )];
+            let mut lines =
+                vec![format!("roster {} · {} member(s)", result["board_id"].as_str().unwrap_or("?"), members.len())];
             lines.extend(members.iter().map(member_line));
             for probe in result["probed"].as_array().into_iter().flatten() {
                 lines.push(format!(
@@ -262,7 +262,6 @@ pub(super) fn run(paths: &Paths, action: SwarmCmd) -> Result<(Option<Out>, i32),
     };
     Ok((Some(Out { json: result, human }), 0))
 }
-
 
 #[cfg(test)]
 mod tests {

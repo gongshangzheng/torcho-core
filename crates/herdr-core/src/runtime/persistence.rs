@@ -155,8 +155,24 @@ impl RegistryWriter {
 
     /// Wait for the current snapshot, not for unrelated future saves. Never hold the core lock.
     pub async fn flush(&self) -> io::Result<()> {
-        let version = self.queue.0.lock().unwrap().submitted;
-        self.flush_version(version).await
+        self.flush_version(self.submitted_version()).await
+    }
+
+    pub fn submitted_version(&self) -> u64 {
+        self.queue.0.lock().unwrap().submitted
+    }
+
+    pub fn committed_version(&self) -> u64 {
+        self.completed.borrow().saved
+    }
+
+    pub async fn next_commit(&self, version: u64) -> io::Result<()> {
+        self.completed
+            .clone()
+            .wait_for(|done| done.saved > version)
+            .await
+            .map(|_| ())
+            .map_err(|_| io::Error::other("registry writer stopped"))
     }
 
     pub async fn flush_version(&self, version: u64) -> io::Result<()> {
@@ -258,6 +274,21 @@ mod tests {
         writer.flush().await.unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"last");
         assert!(!path.with_extension("tmp").exists());
+        drop(writer);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn commit_between_cursor_read_and_subscription_remains_visible() {
+        let root = std::env::temp_dir().join(format!("hc-writer-{}", crate::platform::random_hex()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("swarm.json");
+        let writer = RegistryWriter::new(path.clone()).unwrap();
+        let cursor = writer.committed_version();
+        writer.save(b"committed".to_vec());
+        writer.flush().await.unwrap();
+        tokio::time::timeout(Duration::from_secs(1), writer.next_commit(cursor)).await.unwrap().unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), b"committed");
         drop(writer);
         std::fs::remove_dir_all(root).unwrap();
     }
