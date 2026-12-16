@@ -1,5 +1,7 @@
 use super::*;
-use crate::orchestration::roles::{KIND_ROLE_DENIED, WorkRole, delegation_refusal, may_delegate};
+use crate::orchestration::roles::{
+    KIND_ROLE_DENIED, WorkRole, delegation_permission_refusal, delegation_refusal, may_delegate_work_role,
+};
 
 pub(super) async fn plan_target(
     core: &Core,
@@ -233,6 +235,10 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         p.caller.as_deref(),
         Operation::Delegate,
     )?;
+    let caller_work_role = {
+        let st = core.lock();
+        run_work_role_from_capability(&st, p.run_capability.as_deref(), p.run_generation)?
+    };
     if p.workspace_id.is_some() && caller_role != Role::Coordinator {
         return Err(RpcError::new(
             KIND_ROLE_DENIED,
@@ -354,8 +360,17 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
     } else {
         "the default role"
     };
-    if !may_delegate(caller_role, work_role) || profile.permission.rank() > caller_role.rank() {
+    if !may_delegate_work_role(caller_role, caller_work_role, work_role) {
         return Err(delegation_refusal(caller_role, work_role, role_source));
+    }
+    if profile.permission.rank() > caller_role.rank() {
+        return Err(delegation_permission_refusal(
+            caller_role,
+            caller_work_role,
+            work_role,
+            profile.permission,
+            role_source,
+        ));
     }
 
     let sample_now = now_ms();

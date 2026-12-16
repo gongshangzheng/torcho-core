@@ -362,6 +362,181 @@ fn planner_run_capability_delegates_subordinates_and_refuses_escalation_and_work
 }
 
 #[test]
+fn architect_delegates_planner_researcher_and_worker_and_researcher_stays_read_only() {
+    let s = delegate_session();
+    let (repo, leaf) = repo_with_leaf(&s, "repo-architect-raw", 1, None);
+    let mut conn = long_conn(&s);
+    let cap_file = s.root.join("architect-cap.txt");
+    let program = format!(
+        "printf '%s|%s' \"$TORCHO_LEASE_TOKEN\" \"$TORCHO_LEASE_GENERATION\" > '{}'; sleep 60",
+        cap_file.display()
+    );
+    let architect = delegate_leaf(&mut conn, 10, &repo, &leaf, Some("architect"), json!(["sh", "-c", program]));
+    let architect_id = architect["run"]["run_id"].as_str().expect("architect id").to_string();
+    let architect_terminal = architect["terminal"].as_str().expect("architect terminal").to_string();
+    let architect_workspace = architect["workspace_id"].as_str().expect("architect workspace").to_string();
+    assert_eq!(architect["run"]["state"], "executing", "{architect}");
+    assert_eq!(architect["run"]["work_role"], "architect", "{architect}");
+    assert_eq!(architect["run"]["role"], "planner", "{architect}");
+    assert_eq!(architect["run"]["reclaim_policy"], "never", "{architect}");
+    assert_eq!(architect["run"]["survival"], "independent", "{architect}");
+    let (architect_token, architect_generation) = wait_capability(&cap_file);
+    assert_eq!(counts(&mut conn, 100), (1, 1, 1));
+
+    let planner_reply = delegate_call(
+        &mut conn,
+        20,
+        json!({
+            "checkout": repo.display().to_string(),
+            "direct": true,
+            "task_id": "architect-planner",
+            "files": ["plan.txt"],
+            "role": "planner",
+            "program": ["sleep", "60"],
+            "run_capability": &architect_token,
+            "run_generation": architect_generation,
+        }),
+    );
+    let planner = planner_reply
+        .get("result")
+        .unwrap_or_else(|| panic!("architect planner delegate failed: {planner_reply}"));
+    let planner_id = planner["run"]["run_id"].as_str().expect("planner id").to_string();
+    assert_eq!(planner["run"]["state"], "executing", "{planner}");
+    assert_eq!(planner["run"]["work_role"], "planner", "{planner}");
+    assert_eq!(planner["run"]["role"], "planner", "{planner}");
+    assert_eq!(planner["run"]["reclaim_policy"], "never", "{planner}");
+    assert_eq!(planner["run"]["survival"], "independent", "{planner}");
+    assert_eq!(planner["run"]["parent_terminal"].as_str(), Some(architect_terminal.as_str()), "{planner}");
+
+    let researcher_cap_file = s.root.join("researcher-cap.txt");
+    let researcher_program = format!(
+        "printf '%s|%s' \"$TORCHO_LEASE_TOKEN\" \"$TORCHO_LEASE_GENERATION\" > '{}'; sleep 60",
+        researcher_cap_file.display()
+    );
+    let researcher_reply = delegate_call(
+        &mut conn,
+        21,
+        json!({
+            "checkout": repo.display().to_string(),
+            "direct": true,
+            "task_id": "architect-researcher",
+            "files": ["research-notes.md"],
+            "role": "researcher",
+            "program": ["sh", "-c", researcher_program],
+            "run_capability": &architect_token,
+            "run_generation": architect_generation,
+        }),
+    );
+    let researcher = researcher_reply
+        .get("result")
+        .unwrap_or_else(|| panic!("architect researcher delegate failed: {researcher_reply}"));
+    let researcher_id = researcher["run"]["run_id"].as_str().expect("researcher id").to_string();
+    assert_eq!(researcher["run"]["state"], "executing", "{researcher}");
+    assert_eq!(researcher["run"]["work_role"], "researcher", "{researcher}");
+    assert_eq!(researcher["run"]["role"], "reviewer", "{researcher}");
+    assert_eq!(researcher["run"]["reclaim_policy"], "when_done", "{researcher}");
+    assert_eq!(researcher["run"]["survival"], "ephemeral_parent", "{researcher}");
+    assert_eq!(researcher["run"]["parent_terminal"].as_str(), Some(architect_terminal.as_str()), "{researcher}");
+    assert_ne!(researcher["workspace_id"].as_str(), Some(architect_workspace.as_str()), "{researcher}");
+    let role_file = s.root.join(format!("state/herdr-core/test/orchestration/roles/{researcher_id}.md"));
+    let role_text = std::fs::read_to_string(&role_file).expect("researcher role file");
+    for needle in [
+        "## Role contract: researcher",
+        "read-only",
+        "Write no files",
+        "Do not request or exercise write-lease authority",
+        "## Report contract",
+        "Conclusion:",
+        "Evidence:",
+        "Uncovered:",
+    ] {
+        assert!(role_text.contains(needle), "researcher role file misses {needle:?}: {role_text}");
+    }
+    assert!(!role_text.contains("docs/research/**"), "researcher role file claims a write path: {role_text}");
+    let (researcher_token, researcher_generation) = wait_capability(&researcher_cap_file);
+
+    let worker_reply = delegate_call(
+        &mut conn,
+        22,
+        json!({
+            "checkout": repo.display().to_string(),
+            "direct": true,
+            "task_id": "architect-worker",
+            "files": ["direct-work.txt"],
+            "role": "executor",
+            "program": ["sleep", "60"],
+            "run_capability": &architect_token,
+            "run_generation": architect_generation,
+        }),
+    );
+    let worker = worker_reply
+        .get("result")
+        .unwrap_or_else(|| panic!("architect direct delegate failed: {worker_reply}"));
+    let worker_id = worker["run"]["run_id"].as_str().expect("worker id").to_string();
+    assert_eq!(worker["run"]["work_role"], "executor", "{worker}");
+    assert_eq!(worker["run"]["role"], "worker", "{worker}");
+    assert_eq!(worker["run"]["parent_terminal"].as_str(), Some(architect_terminal.as_str()), "{worker}");
+    assert_eq!(counts(&mut conn, 120), (4, 4, 4));
+
+    let coordinator_reply = delegate_call(
+        &mut conn,
+        23,
+        json!({
+            "checkout": repo.display().to_string(),
+            "direct": true,
+            "task_id": "architect-coordinator",
+            "files": ["coord.txt"],
+            "role": "coordinator",
+            "program": ["sleep", "60"],
+            "run_capability": &architect_token,
+            "run_generation": architect_generation,
+        }),
+    );
+    assert_eq!(coordinator_reply["error"]["data"]["kind"], "role_denied", "{coordinator_reply}");
+    let message = coordinator_reply["error"]["message"].as_str().expect("message");
+    assert!(message.contains("architect") && message.contains("coordinator"), "{message}");
+    assert!(message.contains("effective permission") && message.contains("explicit --role"), "{message}");
+    assert_eq!(counts(&mut conn, 130), (4, 4, 4), "permission-cap refusal creates no state");
+
+    let researcher_created = conn.call(
+        24,
+        "workspace.create",
+        json!({
+            "checkout": repo.display().to_string(),
+            "name": "researcher-ws",
+            "branch": "researcher/branch",
+            "base": "HEAD",
+            "run_capability": &researcher_token,
+            "run_generation": researcher_generation,
+        }),
+    );
+    assert_eq!(researcher_created["error"]["data"]["kind"], "role_denied", "{researcher_created}");
+    let researcher_delegated = delegate_call(
+        &mut conn,
+        25,
+        json!({
+            "checkout": repo.display().to_string(),
+            "direct": true,
+            "task_id": "researcher-child",
+            "files": ["nested.txt"],
+            "role": "worker",
+            "program": ["sleep", "60"],
+            "run_capability": &researcher_token,
+            "run_generation": researcher_generation,
+        }),
+    );
+    assert_eq!(researcher_delegated["error"]["data"]["kind"], "role_denied", "{researcher_delegated}");
+    let message = researcher_delegated["error"]["message"].as_str().expect("message");
+    assert!(message.contains("reviewer") && message.contains("delegate") && message.contains("planner"), "{message}");
+    assert_eq!(counts(&mut conn, 140), (4, 4, 4), "researcher refusals create no state");
+
+    kill_as_coordinator(&mut conn, 90, &worker_id);
+    kill_as_coordinator(&mut conn, 91, &researcher_id);
+    kill_as_coordinator(&mut conn, 92, &planner_id);
+    kill_as_coordinator(&mut conn, 93, &architect_id);
+}
+
+#[test]
 fn run_context_cli_ignores_coordinator_token_file_and_submits_its_run_capability() {
     let s = delegate_session();
     write_token_file(&s, format!("{COORDINATOR}\n").as_bytes(), 0o600);

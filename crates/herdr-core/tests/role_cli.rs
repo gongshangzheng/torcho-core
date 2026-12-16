@@ -173,7 +173,68 @@ fn role_default_planner_and_architect_permit_delegate() {
         let denied = value["operations"]["denied"].as_array().expect("denied");
         assert_eq!(denied.len(), 15, "{role}: {value}");
         assert!(!denied.iter().any(|operation| operation.as_str() == Some("delegate")), "{role}: {value}");
+        let targets: Vec<&str> = value["delegation"]["targets"]
+            .as_array()
+            .expect("targets")
+            .iter()
+            .filter_map(|value| value.as_str())
+            .collect();
+        assert_eq!(value["delegation"]["may_delegate"], true, "{role}: {value}");
+        if role == "architect" {
+            assert_eq!(
+                targets,
+                [
+                    "architect",
+                    "planner",
+                    "executor",
+                    "reviewer",
+                    "explorer",
+                    "tester",
+                    "writer",
+                    "researcher",
+                    "worker"
+                ],
+                "{role}: {value}"
+            );
+            let guidance = value["delegation"]["guidance"].as_str().expect("architect guidance");
+            assert!(guidance.contains("prefer delegating a planner"), "{guidance}");
+            assert!(guidance.contains("direct delegation of any allowed role is permitted"), "{guidance}");
+            assert!(!guidance.contains("may not delegate"), "{guidance}");
+        } else {
+            assert_eq!(
+                targets,
+                ["executor", "reviewer", "explorer", "tester", "writer", "researcher", "worker"],
+                "{role}: {value}"
+            );
+            assert!(value["delegation"]["guidance"].is_null(), "{role}: {value}");
+        }
     }
+    fs::remove_dir_all(root).expect("clean up");
+}
+
+#[test]
+fn researcher_role_is_a_read_only_subagent_with_no_delegate_or_write_lease_path() {
+    let root = scratch();
+    let checkout = root.join("checkout");
+    let out = run(&root, &checkout, &["role", "researcher", "--json"]);
+    let value = json_stdout(&out);
+    assert_eq!(value["work_role"], "researcher");
+    assert_eq!(value["effective_permission"], "reviewer");
+    assert_eq!(value["lifecycle"], json!({"reclaim_policy": "when_done", "survival": "ephemeral_parent"}));
+    let body = value["profile"]["body"].as_str().expect("body");
+    assert!(body.contains("## Role contract: researcher"), "{body}");
+    assert!(body.contains("read-only"), "{body}");
+    assert!(body.contains("Write no files"), "{body}");
+    assert!(!body.contains("docs/research/**"), "{body}");
+    assert!(body.contains("Conclusion:") && body.contains("Evidence:") && body.contains("Uncovered:"));
+    let permitted = value["operations"]["permitted"].as_array().expect("permitted");
+    let denied = value["operations"]["denied"].as_array().expect("denied");
+    for operation in ["delegate", "workspace.create", "workspace.merge", "workspace.remove", "lease.acquire"] {
+        assert!(denied.iter().any(|value| value.as_str() == Some(operation)), "researcher denied misses {operation}");
+        assert!(!permitted.iter().any(|value| value.as_str() == Some(operation)), "researcher permits {operation}");
+    }
+    assert!(permitted.iter().any(|value| value.as_str() == Some("workspace.preflight")));
+    assert_eq!(value["delegation"], json!({"may_delegate": false, "targets": [], "guidance": null}));
     fs::remove_dir_all(root).expect("clean up");
 }
 

@@ -77,7 +77,7 @@ enum Cmd {
     Doctor(DoctorArgs),
     /// Host and environment identity.
     Id,
-    /// Show one work role's permissions, lifecycle defaults, and profile. No ROLE lists all ten.
+    /// Show one work role's permissions, lifecycle defaults, delegation targets, and profile. No ROLE lists all ten.
     Role(RoleArgs),
     /// Swarm boards: roster, messages, directed wakeup, wait, and stall monitor.
     Swarm {

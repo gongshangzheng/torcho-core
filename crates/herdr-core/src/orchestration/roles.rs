@@ -293,8 +293,9 @@ pub fn holds(caller: Role, operation: Operation) -> bool {
     caller.rank() >= operation.holding_role().rank()
 }
 
-/// A planner or architect may delegate only roles strictly below its permission
-/// tier; a coordinator may delegate every legal work role.
+/// A planner may delegate only roles strictly below its permission tier; a
+/// coordinator may delegate every legal work role. An architect is checked
+/// through `may_delegate_work_role` because it may delegate same-tier roles.
 pub fn may_delegate(caller: Role, target: WorkRole) -> bool {
     match caller {
         Role::Coordinator => true,
@@ -303,17 +304,83 @@ pub fn may_delegate(caller: Role, target: WorkRole) -> bool {
     }
 }
 
-/// Typed refusal for a delegation request outside the caller's subordinate set.
+/// Delegation matrix by caller work role and effective permission: a
+/// coordinator may delegate every legal work role, an architect may delegate
+/// any work role in the matrix, a planner may delegate only subordinate roles,
+/// and every other caller cannot delegate. The resolved target permission cap
+/// is checked separately at admission.
+pub fn may_delegate_work_role(caller: Role, caller_work_role: Option<WorkRole>, target: WorkRole) -> bool {
+    match (caller, caller_work_role) {
+        (Role::Coordinator, _) => true,
+        (Role::Planner, Some(WorkRole::Architect)) => true,
+        _ => may_delegate(caller, target),
+    }
+}
+
+/// The delegate targets shown by offline `torcho role`: the roles a caller
+/// work role and effective permission may delegate at the default target
+/// ceiling. The delegate profile's resolved permission is still capped at
+/// admission.
+pub fn delegation_targets(caller_work_role: WorkRole, caller_permission: Role) -> Vec<&'static str> {
+    if !holds(caller_permission, Operation::Delegate) {
+        return Vec::new();
+    }
+    LEGAL_ROLES
+        .iter()
+        .copied()
+        .filter(|word| {
+            let target = WorkRole::parse(word).expect("LEGAL_ROLES holds work roles");
+            may_delegate_work_role(caller_permission, Some(caller_work_role), target)
+                && target.default_permission().rank() <= caller_permission.rank()
+        })
+        .collect()
+}
+
+/// Default guidance for the architect's broad delegate grant. It is advice,
+/// not a permission restriction.
+pub fn delegation_guidance(caller_work_role: WorkRole, caller_permission: Role) -> Option<&'static str> {
+    (caller_work_role == WorkRole::Architect && holds(caller_permission, Operation::Delegate))
+        .then_some("prefer delegating a planner for planned work; direct delegation of any allowed role is permitted")
+}
+
+/// Typed refusal for a delegation request outside the caller's permitted set.
 pub fn delegation_refusal(caller: Role, target: WorkRole, source: &str) -> RpcError {
     RpcError::new(
         KIND_ROLE_DENIED,
         format!(
-            "{} may not delegate {} requested by {}; planner and architect callers may delegate only executor, reviewer, explorer, tester, writer, researcher, or worker",
+            "{} may not delegate {} requested by {}; a planner caller may delegate only executor, reviewer, explorer, tester, writer, researcher, or worker, while an architect caller may delegate any work role within its planner permission tier",
             caller.name(),
             target.name(),
             source
         ),
-        "omit --role or request one of executor, reviewer, explorer, tester, writer, researcher, or worker; planner, architect, and coordinator roles require a coordinator caller",
+        "omit --role or request a subordinate role; planner, architect, and coordinator targets require an architect or coordinator caller",
+    )
+}
+
+/// Typed refusal when the target's resolved effective permission exceeds the
+/// caller's effective permission.
+pub fn delegation_permission_refusal(
+    caller: Role,
+    caller_work_role: Option<WorkRole>,
+    target: WorkRole,
+    target_permission: Role,
+    source: &str,
+) -> RpcError {
+    let caller_label = caller_work_role.map(WorkRole::name).unwrap_or(caller.name());
+    RpcError::new(
+        KIND_ROLE_DENIED,
+        format!(
+            "{caller_label} may not delegate {} requested by {}: the child effective permission {} exceeds the caller's effective permission {}",
+            target.name(),
+            source,
+            target_permission.name(),
+            caller.name()
+        ),
+        format!(
+            "lower the {} role profile permission to {} or below, or choose a role within the caller's permission tier",
+            target.name(),
+            caller.name()
+        ),
     )
 }
 
@@ -346,6 +413,13 @@ pub fn active_run_for_terminal(runs: &Table, address: &str) -> Option<(String, u
 /// when the record's spelling is not one of the four.
 pub fn recorded_role(record: &Run) -> Result<Role, RpcError> {
     Role::parse(&record.role)
+}
+
+/// The work role recorded on a run; legacy records without `work_role` fall
+/// back to the recorded permission word. Refused, not defaulted, when the
+/// spelling is unknown.
+pub fn recorded_work_role(record: &Run) -> Result<WorkRole, RpcError> {
+    WorkRole::parse(record.work_role.as_deref().unwrap_or(&record.role))
 }
 
 pub fn resolve_work_role(stated: Option<WorkRole>, suggestion: Option<WorkRole>) -> WorkRole {

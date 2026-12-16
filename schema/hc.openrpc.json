@@ -8905,11 +8905,11 @@
           }
         },
         {
-          "description": "The admitted work role: architect, planner, executor, reviewer, explorer, tester, writer,\nresearcher, coordinator, or worker; omitted uses the graph role or worker. A planner or\narchitect caller delegates only executor, reviewer, explorer, tester, writer, researcher,\nor worker; planner, architect, and coordinator roles require a coordinator caller.",
+          "description": "The admitted work role: architect, planner, executor, reviewer, explorer, tester, writer,\nresearcher, coordinator, or worker; omitted uses the graph role or worker. A coordinator\nmay delegate any role; an architect may delegate any work role within its effective\npermission tier (prefer a planner for planned work); a planner may delegate only\nexecutor, reviewer, explorer, tester, writer, researcher, or worker. A lowered profile\nloses delegate.",
           "name": "role",
           "required": false,
           "schema": {
-            "description": "The admitted work role: architect, planner, executor, reviewer, explorer, tester, writer,\nresearcher, coordinator, or worker; omitted uses the graph role or worker. A planner or\narchitect caller delegates only executor, reviewer, explorer, tester, writer, researcher,\nor worker; planner, architect, and coordinator roles require a coordinator caller.",
+            "description": "The admitted work role: architect, planner, executor, reviewer, explorer, tester, writer,\nresearcher, coordinator, or worker; omitted uses the graph role or worker. A coordinator\nmay delegate any role; an architect may delegate any work role within its effective\npermission tier (prefer a planner for planned work); a planner may delegate only\nexecutor, reviewer, explorer, tester, writer, researcher, or worker. A lowered profile\nloses delegate.",
             "type": [
               "string",
               "null"

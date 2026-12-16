@@ -21,10 +21,13 @@ work passed. When a request sits between
 layers (direct work versus a delegated run, terminal versus supervised
 run, Orca-native worker versus torcho run), the manual's bundled
 `references/agent-skill-boundaries.org` section defines the routing.
-An active planner or architect run can delegate a subordinate role with
-`torcho delegate`; it cannot delegate `planner`, `architect`, or `coordinator`
-or reuse a workspace with `--workspace`. Its run capability identifies its
-recorded role, and the CLI inside a run never reads coordinator credentials.
+An active architect or planner run can delegate with `torcho delegate` under
+its recorded run capability; the CLI inside a run never reads coordinator
+credentials. An architect may delegate any work role within its effective
+permission tier (prefer a planner for planned work; direct delegation is
+permitted), a planner may delegate only a subordinate role, and `researcher`
+is a read-only subagent that reports through its final trailing output. Only a
+coordinator may reuse a workspace with `--workspace`.
 
 For terminal work (programs, agents, waiting, reading, other machines),
 run `hc --skill`.

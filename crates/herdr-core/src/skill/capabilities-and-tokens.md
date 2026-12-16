@@ -29,7 +29,8 @@ generation, workspace, terminal, and non-terminal run binding and evaluates the
 recorded `Run.role`. A valid run capability takes precedence over any
 coordinator token in the same request, and a caller address alone grants nothing.
 Lowered profile permissions govern this check, so a planner or architect run
-loses `delegate`. The same token and generation authorize the run's own lease
+loses `delegate`; a read-only `researcher` run resolves to `reviewer` and cannot
+delegate or create a workspace. The same token and generation authorize the run's own lease
 release and report through target-bound fields; reports remain available after
 exit, in `Settled`, `Verified`, and parked states while the bound lease exists.
 Reaped and `Terminated` records refuse reports. Deleting the lease revokes its

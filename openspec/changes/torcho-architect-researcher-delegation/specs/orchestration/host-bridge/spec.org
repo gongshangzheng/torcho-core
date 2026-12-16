@@ -1,0 +1,14 @@
+#+TITLE: Spec Delta — orchestration/host-bridge
+
+* ADDED Requirements
+
+** Requirement: Delegate and role help describe the delegation matrix
+The ~torcho delegate --role~ help and ~torcho role~ help SHALL describe the delegation matrix: coordinator delegates all roles, architect delegates any role within its effective permission tier with guidance preferring a planner, planner delegates only subordinate roles, a lowered profile loses ~delegate~, and ~researcher~ is a read-only subagent. The published ~DelegateParams.role~ schema description SHALL match the help text, with no new RPC method or field.
+
+*** Scenario: Delegate help names the role delegation rules
+- *WHEN* ~torcho delegate --help~ is printed
+- *THEN* the ~--role~ description names coordinator, architect, and planner delegation, the lowered-profile rule, and researcher read-only status, and the schema description matches
+
+*** Scenario: Role help names delegation targets
+- *WHEN* ~torcho role --help~ is printed
+- *THEN* the description names permissions, lifecycle defaults, delegation targets, and profile, and keeps the all-ten listing hint

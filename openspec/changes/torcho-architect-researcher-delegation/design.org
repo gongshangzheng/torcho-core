@@ -1,0 +1,54 @@
+#+TITLE: Design — architect 派发与只读 researcher
+
+* Context
+
+本设计在 ~master~ 上整合尚待合入的 #104（~2827e5f~）与 #105（~0b57a79~）后实现，以复用其运行能力令牌门禁、子角色封顶、内置角色契约与角色说明文件生成，避免重复实现两套身份或契约机制。基线提交为 ~43bb575~ 合并 #104 与 #105 的整合分支；本变更提交只追加在整合基线上。
+
+* Goals / Non-Goals
+
+** Goals
+
+- 允许 ~architect~ 派发任意工作角色（含 ~planner~、~architect~、~executor~、~researcher~），目标角色生效权限不得超过调用者生效权限。
+- 保持 ~planner~ 只派发从属工作角色且不可派发 ~planner~/~architect~/~coordinator~；保持 ~coordinator~ 可派发全部。
+- 明确 ~architect~ 的默认 guidance 是先派 ~planner~ 或按计划层级推进、避免默认直接派 ~worker~，但直接派发任意允许角色合法。
+- 将 ~researcher~ 补齐为可派发只读子代理：内置契约只读无文件写入、无 delegate/建/合/删工作区/写租约/裁定权限，一次性生命周期，共享三段式汇报，记录 ~parent_terminal~。
+- 同步权限矩阵、~torcho role~ 的 human/JSON 输出与帮助、schema 描述、skills/手册文档、OpenSpec 规格和测试。
+
+** Non-Goals
+
+- 不改变 #104 的 coordinator token/运行能力令牌校验、操作持有表、~--workspace~ coordinator 专属规则或降权逻辑。
+- 不改变 #105 的内置契约归属、profile 合并规则、未知键诊断、角色说明文件写入路径或模板拼接顺序。
+- 不新增 RPC 方法、CLI 字段或自定义角色集合；不引入 OS 级文件沙箱或独立角色令牌。
+- 不修改 ~MyConf~、真实用户 profile、已安装技能或生产 core；不运行 Cargo/rustc。
+
+* Decisions
+
+** 调用者身份须同时保留生效权限与工作角色
+
+~crates/herdr-core/src/orchestration/roles.rs~ 新增 ~recorded_work_role~，从 ~Run.work_role~ 读取工作角色，旧记录缺少该字段时回落到 ~Run.role~，未知拼写 fail-closed。~crates/herdr-core/src/api/orchestration/mod.rs~ 抽取 ~invoking_run~ 并新增 ~run_work_role_from_capability~；~delegate.rs~ 在 ~gate~ 通过后读取调用运行的工作角色，与 ~caller_role~（生效权限）一起交给 ~may_delegate_work_role~。这样 ~architect~（生效权限 ~planner~、工作角色 ~Architect~）可派发同档位的 ~planner~/~architect~，而 ~planner~ 调用者仍只可派发从属角色。目标 profile 解析后仍执行 ~profile.permission.rank() <= caller_role.rank()~ 的越权拒绝，并在失败时返回新的 ~delegation_permission_refusal~ 指名调用者角色、目标角色、目标生效权限与来源。
+
+** 权限矩阵与 guidance 单一来源
+
+~roles.rs~ 提供 ~may_delegate_work_role~、~delegation_targets~、~delegation_guidance~ 与 ~delegation_permission_refusal~；~delegation_targets~ 离线列出当前工作角色在有效权限下、按目标默认封顶可派发的角色集合。~architect~ 的 guidance 固定为「prefer delegating a planner for planned work; direct delegation of any allowed role is permitted」，只在 ~may_delegate~ 为真时展示；它不参与授权判定，不构成硬性拒绝。~cli/role.rs~ 的详情 human/JSON 与列表 JSON 直接调用同一组函数，避免 CLI 与 RPC 分叉。~architect~ 内置契约同步写入 guidance，并在文档中说明默认实践与权限边界的区别。
+
+** researcher 只读契约与派发路径
+
+~role_defaults.rs~ 的 ~RESEARCHER~ 契约改为只读：读全仓与外部来源，写零文件，经尾部输出汇报引用、日期与置信度，禁止写租约权限与任何文件编辑；~docs/research/**~ 写域被移除。~researcher~ 默认权限/封顶保持 ~reviewer~，因此操作表自然拒绝 ~delegate~、~workspace.create~、~workspace.merge~、~workspace.remove~、~lease.acquire~、~run.decide~，保留只读 ~workspace.preflight~、自有汇报与 swarm 参与。~coordinator~、~architect~ 与 ~planner~ 均可将其作为子角色派发；其生命周期默认保持一次性 ~when_done~/~ephemeral_parent~，子运行记录 ~parent_terminal~，与父终端共享共享汇报契约。委派运行仍按 ~torcho~ 现有 provision 路径持有隔离 workspace 的运行租约记录以维持生命周期与身份绑定，但该记录不授予 researcher 写租约请求权限或文件编辑权限。
+
+** 文档、CLI 与规格同步
+
+~supervision.md~、~roles-and-profiles.md~、~boundaries.org~、~lifecycle-and-rounds.md~、~capabilities-and-tokens.md~ 与 ~skills/torcho/SKILL.md~ 同步新的派发矩阵、architect guidance、researcher 只读契约、父子生命周期与汇报读取方式。~DelegateParams.role~ 帮助描述与 ~schema/hc.openrpc.json~ 两处描述同步更新；不重新运行 schema 生成器，留给获批窗口核验。新增 OpenSpec 规格覆盖角色矩阵、researcher 只读与 CLI 输出；测试增加角色纯逻辑断言、离线 CLI JSON/human 断言、真实 core/PTY 派发断言与文档契约断言。
+
+* Risks / Trade-offs
+
+- ~architect~ 可派发任意同档位角色意味着可形成 architect→architect/planner 链；当前不新增递归深度限制，沿用 #104 的单层调用者能力校验，避免引入未批准的新约束。
+- ~researcher~ 运行仍由 daemon 绑定标准 workspace 运行租约用于身份与生命周期；本变更收紧的是角色权限矩阵、写租约请求能力与文件写入契约，不是删除内部 lease 记录，避免破坏 #104 的 run capability 身份、recover/reap 门禁与既有测试。
+- 本地 schema 描述手工更新，需在共享 Cargo 窗口运行 M0 生成器确认字段描述与预期完全一致。
+
+* Migration Plan
+
+合并顺序为 #104（~2827e5f~）→ #105（~0b57a79~）→ 本变更。本分支当前已包含 #104 与 #105 的整合合并提交，顶层功能提交可直接在两者合入后 rebase 到 ~master~。获批 Cargo 窗口按串行顺序运行：~cargo fmt --all -- --check~、相关单元测试（~orchestration::roles~、~orchestration::role_defaults~、~orchestration::role_config~、~cli::role~）、集成测试（~role_cli~、~orchestration_planner_dispatch~、~orchestration_role_profiles~、~orchestration_role_admission~、~orchestration_identity~、~skill~、~cli_docs~）、~HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0~、~cargo test --locked -p herdr-core --test m0 --test compat~、~cargo clippy --locked --workspace --all-targets -- -D warnings~ 与 ~just check~。已完成的静态检查：~openspec validate torcho-architect-researcher-delegation --strict~、~git diff --check~ 与文本检索。
+
+* Open Questions
+
+无阻塞设计问题；未执行 Cargo、rustc 与模型调用，相关门禁留待共享窗口。

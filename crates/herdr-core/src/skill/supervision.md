@@ -195,12 +195,32 @@ calling terminal.
 The same-name permission words `coordinator` and `worker` admit their own
 permission. `omni` and unknown words are refused with the legal set. A `:ROLE:`
 hint in the leaf is only a suggestion; an explicit `--role` wins. A profile may
-lower its permission below the ceiling and may never raise it. A planner or
-architect run may delegate only `executor`, `reviewer`, `explorer`, `tester`,
-`writer`, `researcher`, or `worker`; it cannot delegate `planner`, `architect`,
-or `coordinator`, or reuse a workspace with `--workspace`. A profile lowered to
-`reviewer` or `worker` also loses `delegate` and `workspace.create`; a
-coordinator keeps those operations and may delegate all ten roles.
+lower its permission below the ceiling and may never raise it. Only a
+coordinator may reuse an existing workspace with `--workspace`.
+
+A coordinator may delegate all ten work roles. An architect may delegate any
+work role whose resolved effective permission does not exceed the architect's
+effective permission, including `planner`, `architect`, `executor`, and
+`researcher`; direct delegation is permitted, and the default guidance is to
+prefer delegating a planner or another planning step over dispatching workers
+directly. A planner may delegate only `executor`, `reviewer`, `explorer`,
+`tester`, `writer`, `researcher`, or `worker`; it cannot delegate `planner`,
+`architect`, or `coordinator`. A profile lowered to `reviewer` or `worker`
+also loses `delegate` and `workspace.create`; a coordinator keeps those
+operations. `researcher`, `reviewer`, `explorer`, and the worker-tier roles
+cannot delegate.
+
+`researcher` is a dispatchable read-only subagent: its effective permission is
+`reviewer`, it cannot delegate, create or merge or remove a workspace, decide a
+run, or acquire a write lease, and its built-in contract forbids file edits and
+requires a report through the final trailing output. A delegated child records
+the calling terminal as its `parent_terminal`; `architect`, `planner`, and
+`coordinator` children default to long-lived `never`/`independent`, while
+`researcher` and every other work role default to one-shot
+`when_done`/`ephemeral_parent`. Children report with the shared
+`Conclusion:`/`Evidence:`/`Uncovered:` contract; a one-shot child's final
+output is captured at settle and read with `torcho get` or `torcho wait`, not
+typed into the parent terminal.
 
 Every legal work role also carries a built-in role contract owned by
 torcho-core: duty, read/write boundary, prohibitions, and the shared report
@@ -225,12 +245,14 @@ detail: effective permission and whether the profile lowered it, the lifecycle
 defaults (decided by the work role; `delegate --survival` and
 `--reclaim-policy` override them explicitly), the profile source path and level
 (`project` overrides `user`), the effective role body (built-in contract plus
-profile supplement), resolved skill paths, and the orchestration operations
-`permitted` and `denied` by the effective permission. A missing profile shows
-source `none` and still prints the built-in contract body. `--checkout <path>`
-selects the checkout whose `.torcho/roles` profiles are read instead of the
-current directory. Invalid profiles fail with the existing `invalid_role_profile`
-or `role_skill_not_found` error; `--json` emits the same facts structured.
+profile supplement), resolved skill paths, the orchestration operations
+`permitted` and `denied` by the effective permission, and the delegation matrix
+(`may_delegate`, `targets`, and the architect's default guidance). A missing
+profile shows source `none` and still prints the built-in contract body.
+`--checkout <path>` selects the checkout whose `.torcho/roles` profiles are
+read instead of the current directory. Invalid profiles fail with the existing
+`invalid_role_profile` or `role_skill_not_found` error; `--json` emits the same
+facts structured.
 
 ```sh
 torcho role

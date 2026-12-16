@@ -48,6 +48,28 @@ fn writer_contract_keeps_one_shot_writing_scope() {
 }
 
 #[test]
+fn researcher_is_read_only_and_architect_guidance_prefers_a_planner() {
+    let researcher = built_in_body(WorkRole::Researcher);
+    assert!(researcher.contains("read-only"), "{researcher}");
+    assert!(researcher.contains("Write no files"), "{researcher}");
+    assert!(researcher.contains("Do not edit or generate any repository file"), "{researcher}");
+    assert!(researcher.contains("Do not request or exercise write-lease authority"), "{researcher}");
+    assert!(!researcher.contains("docs/research/**"), "researcher must not claim a write path: {researcher}");
+    assert!(
+        researcher.contains("Conclusion:")
+            && researcher.contains("Evidence:")
+            && researcher.contains("Uncovered:")
+    );
+    assert!(researcher.contains("citations, access dates, and confidence"), "{researcher}");
+
+    let architect = built_in_body(WorkRole::Architect);
+    assert!(architect.contains("You may delegate any work role within your effective permission tier"), "{architect}");
+    assert!(architect.contains("prefer delegating a planner"), "{architect}");
+    assert!(architect.contains("guidance, not a permission restriction"), "{architect}");
+    assert!(!architect.contains("You may not delegate"), "{architect}");
+}
+
+#[test]
 fn built_in_contracts_do_not_claim_retired_paths_or_old_environment_names() {
     for work_role in all_roles() {
         let body = built_in_body(work_role);

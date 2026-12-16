@@ -357,9 +357,11 @@ pub struct DelegateParams {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub resources: Vec<String>,
     /// The admitted work role: architect, planner, executor, reviewer, explorer, tester, writer,
-    /// researcher, coordinator, or worker; omitted uses the graph role or worker. A planner or
-    /// architect caller delegates only executor, reviewer, explorer, tester, writer, researcher,
-    /// or worker; planner, architect, and coordinator roles require a coordinator caller.
+    /// researcher, coordinator, or worker; omitted uses the graph role or worker. A coordinator
+    /// may delegate any role; an architect may delegate any work role within its effective
+    /// permission tier (prefer a planner for planned work); a planner may delegate only
+    /// executor, reviewer, explorer, tester, writer, researcher, or worker. A lowered profile
+    /// loses delegate.
     #[arg(long)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,

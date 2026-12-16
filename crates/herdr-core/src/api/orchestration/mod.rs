@@ -7,7 +7,7 @@
 use super::*;
 use crate::orchestration::graph;
 use crate::orchestration::leases::{ApplyOutcome, Facts as LeaseFacts, Request, Store, TerminalFacts, TerminalState};
-use crate::orchestration::roles::{Operation, Role};
+use crate::orchestration::roles::{Operation, Role, WorkRole};
 use crate::orchestration::run::transition::Observed;
 use crate::orchestration::run::{Event, Run, State as RunState};
 use crate::orchestration::types::{LeaseMode, Verification};
@@ -150,17 +150,32 @@ fn run_view(record: &Run) -> RunView {
     run_view_in_state(None, record)
 }
 
+fn invoking_run<'a>(
+    st: &'a crate::runtime::State,
+    token: Option<&str>,
+    generation: Option<u64>,
+) -> Option<&'a Run> {
+    let token = token?;
+    st.orchestration.runs.runs.values().find(|record| {
+        !record.state.is_terminal()
+            && crate::orchestration::identity::owns(&st.orchestration.leases, record, Some(token), generation)
+    })
+}
+
 fn run_role_from_capability(
     st: &crate::runtime::State,
     token: Option<&str>,
     generation: Option<u64>,
 ) -> Result<Option<Role>, RpcError> {
-    let Some(token) = token else { return Ok(None) };
-    let run = st.orchestration.runs.runs.values().find(|record| {
-        !record.state.is_terminal()
-            && crate::orchestration::identity::owns(&st.orchestration.leases, record, Some(token), generation)
-    });
-    run.map(crate::orchestration::roles::recorded_role).transpose()
+    invoking_run(st, token, generation).map(crate::orchestration::roles::recorded_role).transpose()
+}
+
+fn run_work_role_from_capability(
+    st: &crate::runtime::State,
+    token: Option<&str>,
+    generation: Option<u64>,
+) -> Result<Option<WorkRole>, RpcError> {
+    invoking_run(st, token, generation).map(crate::orchestration::roles::recorded_work_role).transpose()
 }
 
 fn caller_suppresses_coordinator(st: &crate::runtime::State, caller: Option<&str>) -> Result<bool, RpcError> {

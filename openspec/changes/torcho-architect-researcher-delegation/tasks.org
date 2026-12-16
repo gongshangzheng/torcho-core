@@ -1,0 +1,48 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+OPENSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* TODO 整合基线记录
+:PROPERTIES:
+:ID: 7f3d6a20-6f3e-4f53-9e62-3f6c5d7a8b01
+:FILES: openspec/changes/torcho-architect-researcher-delegation/design.org,openspec/changes/torcho-architect-researcher-delegation/proposal.org
+:RESOURCES: cargo-target
+:END:
+本分支在 ~master~ ~43bb575~ 上合并 #104（~2827e5f~）与 #105（~0b57a79~）作为整合基线，解决 ~supervision.md~ 与 ~role_cli.rs~ 的文本冲突，保留两者现有语义；本变更顶层提交只追加 architect 派发、researcher 只读、CLI delegation 输出、文档与规格。合并顺序记录为 #104 → #105 → 本变更，获批 Cargo 窗口后再 rebase 顶层提交到最新 ~master~；不推送。
+
+*** Acceptance Criteria
+整合合并提交包含 #104 与 #105 的历史且无未解决冲突；本变更设计文档记录合并顺序与 Cargo 待验证命令；未运行 Cargo/rustc，未修改用户配置、已安装技能或生产 core。
+
+* TODO 实现 architect 派发与 researcher 只读权限矩阵
+:PROPERTIES:
+:ID: 9c5a1e70-3a2d-4b6f-8e91-5d2f7c1a9b02
+:FILES: crates/herdr-core/src/orchestration/roles.rs,crates/herdr-core/src/orchestration/roles/tests.rs,crates/herdr-core/src/api/orchestration/mod.rs,crates/herdr-core/src/api/orchestration/delegate.rs,crates/herdr-core/src/orchestration/role_defaults.rs,crates/herdr-core/src/orchestration/role_defaults/tests.rs,crates/herdr-core/src/api/types/orchestration.rs,schema/hc.openrpc.json
+:RESOURCES: cargo-target
+:END:
+在 ~roles.rs~ 增加 ~recorded_work_role~、~may_delegate_work_role~、~delegation_targets~、~delegation_guidance~、~delegation_permission_refusal~；在 ~api/orchestration/mod.rs~ 抽取 ~invoking_run~ 并新增 ~run_work_role_from_capability~；在 ~delegate.rs~ 联合调用者生效权限与工作角色判定：coordinator 任意、architect 任意（受目标生效权限封顶）、planner 仅从属、其余不可派发，并保留 #104 的 ~--workspace~ 与降权拒绝。更新 ~role_defaults.rs~：architect 契约加入默认派发 guidance（非硬性拒绝），researcher 契约改为只读无文件写入与无写租约权限。同步 ~DelegateParams.role~ 帮助文本与 ~schema/hc.openrpc.json~ 两处描述。
+
+*** Acceptance Criteria
+~orchestration::roles~ 单元测试断言 architect 可派发 planner/researcher/executor/architect、planner 仍不可派发 architect/planner/coordinator、researcher 权限拒绝 delegate/workspace.create/merge/remove/lease.acquire/decide、architect guidance 含「prefer delegating a planner」且不含硬性拒绝、权限越顶拒绝命名 effective permission；~role_defaults~ 测试断言 researcher 契约只读且无 ~docs/research/**~、architect 契约含 guidance 与「guidance, not a permission restriction」；~schema/hc.openrpc.json~ 为合法 JSON 且描述与帮助一致。
+
+* TODO 同步 CLI role 输出、帮助、文档与技能说明
+:PROPERTIES:
+:ID: b2e4f6a1-7c8d-4e3f-9a10-6b7c8d9e0f03
+:FILES: crates/herdr-core/src/cli/role.rs,crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/skill/supervision.md,crates/herdr-core/src/skill/roles-and-profiles.md,crates/herdr-core/src/skill/lifecycle-and-rounds.md,crates/herdr-core/src/skill/capabilities-and-tokens.md,crates/herdr-core/src/skill/boundaries.org,skills/torcho/SKILL.md,crates/herdr-core/tests/role_cli.rs,crates/herdr-core/tests/skill.rs,crates/herdr-core/tests/cli_docs.rs,crates/herdr-core/tests/orchestration_planner_dispatch.rs
+:RESOURCES: cargo-target
+:END:
+在 ~cli/role.rs~ 详情 human/JSON 与列表 JSON 输出 ~delegation.may_delegate~、~delegation.targets~、~delegation.guidance~，列表非法 profile 行输出 ~null~；更新 ~torcho role~ 与 ~torcho delegate --role~ 帮助。更新监督手册、角色参考、生命周期参考、能力令牌参考、边界文档与 torcho skill stub，说明 architect 任意派发与默认先派 planner guidance、planner 从属边界、researcher 只读子代理权限/生命周期/汇报、~parent_terminal~ 与 ~torcho get/wait~ 读取。补充离线 CLI 测试、真实 core/PTY architect 派发 planner/researcher/executor 与 researcher 拒绝测试、文档契约断言。
+
+*** Acceptance Criteria
+~role_cli~ 与 ~cli/role.rs~ 测试覆盖 architect/planner 的 targets 与 guidance、researcher 的只读 permitted/denied/delegation/契约正文、降低权限后 targets 为空；~orchestration_planner_dispatch~ 新测试覆盖 architect 派发 planner/researcher/executor、目标越顶拒绝、researcher 不能 delegate/workspace.create 且无副作用、researcher 角色文件只读无写域；~skill~ 与 ~cli_docs~ 断言请求的帮助与文档文本；~git diff --check~ 退出 0。
+
+* TODO 校验 OpenSpec 与共享 Cargo 窗口待验证命令
+:PROPERTIES:
+:ID: d6f8a2b3-1e2f-4a5b-8c6d-7e8f9a0b1c04
+:FILES: openspec/changes/torcho-architect-researcher-delegation/proposal.org,openspec/changes/torcho-architect-researcher-delegation/design.org,openspec/changes/torcho-architect-researcher-delegation/tasks.org,openspec/changes/torcho-architect-researcher-delegation/specs/orchestration/roles-and-reports/spec.org,openspec/changes/torcho-architect-researcher-delegation/specs/orchestration/role-profiles/spec.org,openspec/changes/torcho-architect-researcher-delegation/specs/orchestration/host-bridge/spec.org
+:RESOURCES: cargo-target
+:END:
+运行静态校验并记录未运行的 Cargo/rustc 命令，供获批共享窗口串行执行。
+
+*** Acceptance Criteria
+~openspec validate torcho-architect-researcher-delegation --strict~ 与 ~git diff --check~ 退出 0；~openspec validate torcho-role-calibration --strict~ 仍通过；依赖 ~orchestration::roles~、~orchestration::role_defaults~、~orchestration::role_config~、~cli::role~ 单元测试，集成测试 ~role_cli~、~orchestration_planner_dispatch~、~orchestration_role_profiles~、~orchestration_role_admission~、~orchestration_identity~、~skill~、~cli_docs~，~HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0~、~cargo test --locked -p herdr-core --test m0 --test compat~、~cargo fmt --all -- --check~、~cargo clippy --locked --workspace --all-targets -- -D warnings~ 与 ~just check~ 待共享窗口执行；当前阶段不运行 Cargo/rustc。
