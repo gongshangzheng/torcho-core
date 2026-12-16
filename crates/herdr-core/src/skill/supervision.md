@@ -333,7 +333,9 @@ back-propagates a marked note to the parent terminal, and keeps the run
 executing. `torcho get <run_id>` and `torcho wait <run_id>` read `rounds[]`, and
 a round end never runs acceptance commands, records evidence, or becomes
 `Verified`. Between rounds the terminal and workspace stay live; upstream
-starts the next round with the send operation addressed to the run terminal.
+starts the next round with the send operation addressed to the run terminal
+(`hc send`), with the next prompt as its text. Send reminders to an executing
+run as described under "Observe and remind while a run is executing" below.
 When `torcho graph <change> <checkout>` shows every leaf `done`, `cancelled`,
 or `aborted`, or the change is archived, exit with `torcho kill <run_id>` then
 `torcho decide <run_id> abort --reason '<why>' --basis '<change state>'`;
@@ -343,6 +345,37 @@ Read `references/lifecycle-and-rounds.md` for the `rounds[]` fields (`round`,
 `state`, `ended_ms`, `final_text`, `delivered_ms`), terminal-tail capture limits,
 back-propagation and `notes = false` delivery, interactive versus one-shot
 programs, and full default/override details.
+
+## Observe and remind while a run is executing
+
+While a run is executing, read the program's live screen and history with
+`hc read <run terminal>` (`--lines <N>` adds history above the screen);
+`torcho get <run_id>` returns run metadata and round-end `final_text`, not live
+output. Send a reminder, correction, or new context to the same terminal with
+`hc send <run terminal> <text>`. These are `hc` commands, not torcho
+subcommands: there is no torcho send or read command. Read the terminal
+address from the `terminal` field of `torcho get <run_id>` or `torcho ls --json`.
+
+```sh
+torcho get <run_id>                                  # terminal field: t5
+hc read t5 --lines 40                                # live screen and history
+hc send t5 'Check the Linux path before finishing' --if working
+hc wait t5                                           # until it stops working
+```
+
+`hc send` types into the running program's terminal; it creates no run,
+changes no run state, and adds nothing to `rounds[]`. An interactive `pi`
+agent treats input during a turn as steering: it queues the message and
+delivers it after the current assistant turn finishes its tool calls, before
+the next model call (one message per completed turn by default). One-shot
+programs (`pi -p`, scripts, build commands) are not steerable mid-run.
+`hc send` waits for a person's unfinished draft before typing; `--if idle|working`
+types only when the status matches; `--wait` waits for the turn this send
+started; `--force` types into a blocked program's dialog and is used only when
+that answer is known to be wanted. `torcho wait <run_id>` waits for run state
+changes, while `hc wait <terminal>` waits for the terminal to stop working.
+This mid-run reminder differs from the round-end back-propagation and next
+round start in `references/lifecycle-and-rounds.md`.
 
 ## Handover, recovery, and reaping
 

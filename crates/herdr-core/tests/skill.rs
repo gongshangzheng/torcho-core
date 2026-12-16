@@ -95,9 +95,6 @@ fn the_two_manuals_split_with_one_cross_reference_line_each() {
         "## Work on another machine",
         "## Clean up and stay safe",
         "hc run",
-        "hc send",
-        "hc read",
-        "hc wait",
         "hc kill",
         "hc rm",
         "hc attach",
@@ -111,6 +108,28 @@ fn the_two_manuals_split_with_one_cross_reference_line_each() {
             "supervision manual must not copy terminal text: {terminal_chapter}"
         );
     }
+    let observe = supervision
+        .split_once("## Observe and remind while a run is executing")
+        .expect("supervision manual carries the observe-and-remind section")
+        .1
+        .split_once("## Handover, recovery, and reaping")
+        .expect("observe-and-remind section ends before handover")
+        .0;
+    let outside_observe = supervision.replace(observe, "");
+    for terminal_command in ["hc send", "hc read", "hc wait"] {
+        assert!(observe.contains(terminal_command), "observe-and-remind section names {terminal_command}");
+    }
+    for terminal_command in ["hc read", "hc wait"] {
+        assert!(
+            !outside_observe.contains(terminal_command),
+            "supervision manual keeps {terminal_command} inside the observe-and-remind section"
+        );
+    }
+    assert_eq!(
+        outside_observe.matches("hc send").count(),
+        1,
+        "supervision manual mentions hc send outside observe only for the next round"
+    );
     for supervised in [
         "TORCHO_COORDINATOR_TOKEN",
         "TORCHO_LEASE_TOKEN",
@@ -147,6 +166,24 @@ fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
         "including `reviewer`",
         "rounds[]",
         "the send operation addressed to the run terminal",
+        "(`hc send`), with the next prompt as its text",
+        "## Observe and remind while a run is executing",
+        "hc read <run terminal>",
+        "`--lines <N>` adds history above the screen",
+        "hc send <run terminal> <text>",
+        "there is no torcho send or read command",
+        "the `terminal` field of `torcho get <run_id>` or `torcho ls --json`",
+        "adds nothing to `rounds[]`",
+        "agent treats input during a turn as steering",
+        "delivers it after the current assistant turn finishes its tool calls",
+        "are not steerable mid-run",
+        "waits for a person's unfinished draft before typing",
+        "--if idle|working",
+        "--wait",
+        "--force",
+        "`torcho wait <run_id>` waits for run state",
+        "`hc wait <terminal>` waits for the terminal to stop working",
+        "differs from the round-end back-propagation and next",
         "torcho kill <run_id>",
     ] {
         assert!(SKILL.contains(needle), "supervision manual misses {needle:?}");
@@ -187,6 +224,11 @@ fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
         "notes = false",
         "the send operation addressed to the run terminal",
         "hc send",
+        "A reminder sent while the round is still executing also uses `hc send`",
+        "mid-turn input rather than a new round",
+        "nor adds an entry to `rounds[]`",
+        "Read the live screen with\n`hc read`",
+        "Observe and remind while a run is executing",
         "torcho kill <run_id>",
         "OSC 7501",
     ] {
