@@ -217,7 +217,7 @@ fn invite_roundtrip_and_invariants() {
     assert!(sh_encoded.len() < 400, "self-hosted invite should stay compact: {}", sh_encoded.len());
     assert_eq!(Invite::decode(&sh_encoded).unwrap(), self_hosted);
 
-    // Legacy v1 JSON invites remain decodable for compatibility (frozen wire JSON, not re-serialized).
+    // Legacy v1 JSON invites are refused with VERSION_MISMATCH, never parsed.
     let legacy_json = format!(
         r#"{{"v":1,"network_id":"{}","mode":"hosted","cloud_url":"https://cloud.herdr.dev","relays":[{{"url":"https://relay-eu1.herdr.dev","qad_port":7842}}],"admin_key":"{}","admin_hints":["10.0.0.5:41234"],"join_token":"{}","bootstrap_secret":"{}"}}"#,
         hosted.network_id,
@@ -226,13 +226,13 @@ fn invite_roundtrip_and_invariants() {
         hosted.bootstrap_secret.as_deref().unwrap(),
     );
     let legacy_encoded = format!("herdr-invite/1:{}", URL_SAFE_NO_PAD.encode(legacy_json));
-    let expected_v1 = Invite {
-        v: 1,
-        relays: vec![relay("https://relay-eu1.herdr.dev")],
-        admin_hints: vec!["10.0.0.5:41234".parse().unwrap()],
-        ..hosted.clone()
-    };
-    assert_eq!(Invite::decode(&legacy_encoded).unwrap(), expected_v1);
+    assert!(
+        Invite::decode(&legacy_encoded).unwrap_err().to_string().contains(VERSION_MISMATCH),
+        "a v1 invite is refused as an old version"
+    );
+    let mut old_v = hosted.clone();
+    old_v.v = 1;
+    assert!(old_v.encode().is_err(), "encoding an old version is refused too");
 
     let mut reused = hosted.clone();
     reused.bootstrap_secret = Some(reused.join_token.to_ascii_uppercase());

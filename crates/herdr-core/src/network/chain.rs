@@ -588,11 +588,8 @@ pub struct Invite {
 
 impl Invite {
     pub fn validate(&self) -> io::Result<()> {
-        if self.v > 2 {
+        if self.v != 2 {
             return Err(invalid_data(VERSION_MISMATCH));
-        }
-        if self.v == 0 {
-            return Err(invalid_data("unsupported invite version 0"));
         }
         hex_decode_32(&self.network_id).map_err(|_| invalid_data("invite network_id must be 64 hex characters"))?;
         hex_decode_32(&self.join_token).map_err(|_| invalid_data("invite join_token must be 64 hex characters"))?;
@@ -683,25 +680,8 @@ impl Invite {
         let (ver, data) = extract_invite_token(raw)?;
         match ver {
             "2" => Self::decode_v2(&data),
-            "1" => Self::decode_v1(&data),
             _ => Err(invalid_data(VERSION_MISMATCH)),
         }
-    }
-
-    fn decode_v1(data: &str) -> io::Result<Self> {
-        #[derive(Deserialize)]
-        struct Header {
-            v: u8,
-        }
-        let bytes = URL_SAFE_NO_PAD.decode(data).map_err(|e| invalid_data(format!("invalid invite base64: {e}")))?;
-        if let Ok(header) = serde_json::from_slice::<Header>(&bytes)
-            && header.v > 1
-        {
-            return Err(invalid_data(VERSION_MISMATCH));
-        }
-        let invite: Self = serde_json::from_slice(&bytes).map_err(|e| invalid_data(format!("invalid invite: {e}")))?;
-        invite.validate()?;
-        Ok(invite)
     }
 
     fn decode_v2(data: &str) -> io::Result<Self> {
