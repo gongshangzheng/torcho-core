@@ -543,6 +543,7 @@ impl Core {
             }
         }
         st.orchestration.save_dirty();
+        self.changed.notify_waiters();
     }
 
     /// Settings from config.toml, read fresh (a broken file means defaults here;
@@ -844,11 +845,7 @@ impl Core {
                     });
                     // The welcome may be unreadable (the reason relink failed).
                     // Shutdown needs no inventory: the holder ends its own programs.
-                    let hello = proto::json_frame(
-                        proto::HELLO,
-                        0,
-                        &proto::Hello { version: proto::VERSION, tail_offsets: true },
-                    );
+                    let hello = proto::json_frame(proto::HELLO, 0, &proto::Hello { version: proto::VERSION });
                     if io::Write::write_all(&mut stream, &hello).is_ok()
                         && io::Write::write_all(&mut stream, &proto::json_frame(proto::GOODBYE, 0, &mode)).is_ok()
                     {

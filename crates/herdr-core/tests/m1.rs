@@ -651,10 +651,7 @@ fn a_replaced_cores_late_goodbye_does_not_end_the_new_one() {
         let (mut old, _) = raw_hello(&socket);
         let mut new = std::os::unix::net::UnixStream::connect(&socket).unwrap();
         std::thread::sleep(Duration::from_millis(10));
-        raw_send(
-            &mut new,
-            proto::json_frame(proto::HELLO, 0, &proto::Hello { version: proto::VERSION, tail_offsets: true }),
-        );
+        raw_send(&mut new, proto::json_frame(proto::HELLO, 0, &proto::Hello { version: proto::VERSION }));
         // Fails when the holder already cut the old core off: then there is nothing to read late.
         let goodbye = proto::json_frame(proto::GOODBYE, 0, &proto::Goodbye::Handover);
         let _ = std::io::Write::write_all(&mut old, &goodbye);
@@ -692,10 +689,10 @@ fn a_draining_holder_keeps_its_programs_and_refuses_new_work_after_reconnect() {
 }
 
 #[test]
-fn legacy_handover_still_sends_only_the_unsaved_tail() {
+fn crash_after_handover_sends_the_full_tail_from_zero() {
     let s = Session::new();
     let (_holder, socket) = raw_holder(&s, "offsets");
-    let (mut core, _) = raw_hello_mode(&socket, false);
+    let (mut core, _) = raw_hello(&socket);
     raw_spawn(&mut core, 1, &["sh", "-c", "printf saved; sleep 100"]);
     let mut output = Vec::new();
     while !output.ends_with(b"saved") {
@@ -707,13 +704,13 @@ fn legacy_handover_still_sends_only_the_unsaved_tail() {
     raw_send(&mut core, proto::json_frame(proto::GOODBYE, 0, &proto::Goodbye::Handover));
     assert_eq!(proto::read(&mut core).unwrap().unwrap().0, proto::BYE);
 
-    let (mut legacy, welcome) = raw_hello_mode(&socket, false);
+    let (mut next, welcome) = raw_hello(&socket);
     assert_eq!(welcome.previous, "handover");
-    assert_eq!(welcome.terminals[0].raw_offset, 5);
+    assert_eq!(welcome.terminals[0].raw_offset, 0);
     assert_eq!(welcome.terminals[0].saved_offset, 5);
-    let (kind, _, tail) = proto::read(&mut legacy).unwrap().unwrap();
-    assert_eq!((kind, tail.as_slice()), (proto::TAIL, b"".as_slice()));
-    drop(legacy);
+    let (kind, _, tail) = proto::read(&mut next).unwrap().unwrap();
+    assert_eq!((kind, tail.as_slice()), (proto::TAIL, b"saved".as_slice()));
+    drop(next);
 
     let (mut crashed, welcome) = raw_hello(&socket);
     assert_eq!(welcome.previous, "crash");

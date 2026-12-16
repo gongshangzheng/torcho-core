@@ -32,11 +32,9 @@ pub const BYE: u8 = 107;
 pub const FOREGROUND_IS: u8 = 108;
 
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Hello {
     pub version: u32,
-    /// Send whole tails with their offsets; older cores expect a handover suffix.
-    #[serde(default)]
-    pub tail_offsets: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -82,11 +80,9 @@ pub struct Welcome {
     pub pid: u32,
     /// Which binary it runs (see client::build_id); a core of another build
     /// starts a new holder for new terminals and lets this one drain.
-    #[serde(default)]
     pub build: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub login_session: Option<crate::platform::LoginSession>,
-    #[serde(default)]
     pub draining: bool,
     /// How the previous core left: "none", "handover" or "crash".
     pub previous: String,
@@ -102,10 +98,8 @@ pub struct HeldTerminal {
     pub rows: u16,
     pub exit: Option<Exit>,
     /// Raw stream position of the first byte in this terminal's `TAIL` frame.
-    #[serde(default)]
     pub raw_offset: u64,
     /// Raw stream position up to which the handover snapshot covers output.
-    #[serde(default)]
     pub saved_offset: u64,
 }
 
@@ -158,4 +152,15 @@ pub fn read(r: &mut impl Read) -> io::Result<Option<(u8, u32, Vec<u8>)>> {
 
 pub fn parse<T: serde::de::DeserializeOwned>(payload: &[u8]) -> io::Result<T> {
     serde_json::from_slice(payload).map_err(io::Error::other)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hello_accepts_only_the_current_shape() {
+        assert!(parse::<Hello>(br#"{"version":1}"#).is_ok());
+        assert!(parse::<Hello>(br#"{"version":1,"tail_offsets":true}"#).is_err());
+    }
 }

@@ -5,7 +5,7 @@ use std::io::{self, Write};
 pub(super) fn startup(reg: &Registry, lost: &[u32]) {
     let mut counts = BTreeMap::new();
     for id in lost {
-        let instance = reg.terminals[id].holder.as_deref().or(reg.holder.as_deref());
+        let instance = reg.terminals[id].holder.as_deref();
         *counts.entry(instance).or_insert(0) += 1;
     }
     for (instance, lost) in counts {

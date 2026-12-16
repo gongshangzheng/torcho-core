@@ -19,18 +19,14 @@ pub struct Terminal {
     pub argv: Vec<String>,
     pub cwd: String,
     /// Recover a lost terminal in place using its OSC 7577 resume command or a shell. Ordinary exits and kills are final.
-    #[serde(default)]
     pub keep: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_cwd: Option<String>,
     /// Only caller overrides, never the inherited core environment.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub restart_env: BTreeMap<String, String>,
-    #[serde(default)]
     pub restart_after_ms: u64,
-    #[serde(default)]
     pub restart_delay_ms: u64,
-    #[serde(default)]
     pub program_started_ms: Option<u64>,
     /// "live" or "finished".
     pub state: String,
@@ -51,52 +47,38 @@ pub struct Terminal {
     pub cols: u16,
     pub rows: u16,
     /// A launch size or viewer has set the grid at least once.
-    #[serde(default = "default_true")]
     pub(crate) sized: bool,
     /// Which terminal the program believes it runs in (TERM_PROGRAM and
     /// version), fixed at start; XTVERSION answers with it.
-    #[serde(default)]
     pub identity: String,
     /// The program's own word for what it's doing (OSC 7501 root record);
     /// null if it never said, or after it exited.
-    #[serde(default)]
     pub status: Option<crate::status::Status>,
     /// When that word last changed, ms since the epoch; null if it never said.
-    #[serde(default)]
     pub status_ms: Option<u64>,
     /// Other 7501 records by id (programs reporting on several things).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub records: BTreeMap<String, crate::status::Status>,
     /// Goes up each time the status leaves `working`.
-    #[serde(default)]
     pub turn: u64,
     /// A sent launch task still awaiting its first completed turn (private).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_task_turn: Option<u64>,
     /// Whether the program ever sent a 7501 report.
-    #[serde(default)]
     pub reported: bool,
-    #[serde(default)]
     pub title: String,
     /// The terminal that started it (`t3`), set once at start.
-    #[serde(default)]
     pub parent: Option<String>,
     /// Its parent gets notes about it (see `--no-notify`).
-    #[serde(default)]
     pub notify: bool,
-    #[serde(default)]
     pub die_with_parent: bool,
     /// Removed right after it exits (once a waiting parent has the exit code).
-    #[serde(default)]
     pub rm: bool,
     /// Notable events so far: turns that ended, blocks, the exit.
-    #[serde(default)]
     pub news: u64,
     /// How many of those its parent has seen (read, get, wait, send, keys, kill).
-    #[serde(default)]
     pub seen: u64,
     /// How many of those a note already told its parent about.
-    #[serde(default)]
     pub noted: u64,
     /// It messaged its parent during this turn: the turn's end tells nothing new.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -119,10 +101,8 @@ pub struct Terminal {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(skip)]
     pub(crate) resume: Option<crate::resume::Resume>,
-    #[serde(default)]
     pub seen_ms: Option<u64>,
     /// The template that started it.
-    #[serde(default)]
     pub template: Option<String>,
     /// A template first message that was not sent; retained for later inspection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -214,8 +194,6 @@ pub fn parse_id(local: &str) -> Option<u32> {
 #[derive(Serialize, Deserialize, Default)]
 pub struct Registry {
     pub next_id: u32,
-    /// The holder these terminals run under.
-    pub holder: Option<String>,
     /// Last observed holder PIDs, retained for startup loss diagnostics.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub holder_pids: BTreeMap<String, u32>,
@@ -484,10 +462,6 @@ impl JsonSchema for Public {
 /// `RETAIN_MS`, or `HC_RETAIN_MS` (tests can't wait a day).
 fn retain_ms() -> u64 {
     std::env::var("HC_RETAIN_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(RETAIN_MS)
-}
-
-fn default_true() -> bool {
-    true
 }
 
 fn is_zero(n: &u64) -> bool {

@@ -197,12 +197,7 @@ fn takeover_cancels_an_old_holder_pipe_stalled_under_conpty_output() {
             conn.is_some()
         });
         let mut conn = conn.unwrap();
-        conn.write_all(&proto::json_frame(
-            proto::HELLO,
-            0,
-            &proto::Hello { version: proto::VERSION, tail_offsets: true },
-        ))
-        .unwrap();
+        conn.write_all(&proto::json_frame(proto::HELLO, 0, &proto::Hello { version: proto::VERSION })).unwrap();
         let (kind, _, payload) = proto::read(&mut conn).unwrap().unwrap();
         assert_eq!(kind, proto::WELCOME);
         (conn, proto::parse::<proto::Welcome>(&payload).unwrap())

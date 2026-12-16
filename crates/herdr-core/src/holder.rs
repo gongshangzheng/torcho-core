@@ -204,10 +204,12 @@ impl Holder {
     }
 
     fn serve(self: &Arc<Self>, mut stream: Stream) -> io::Result<()> {
-        let hello = match proto::read(&mut stream)? {
-            Some((proto::HELLO, _, payload)) => proto::parse::<proto::Hello>(&payload)?,
+        match proto::read(&mut stream)? {
+            Some((proto::HELLO, _, payload)) => {
+                proto::parse::<proto::Hello>(&payload)?;
+            }
             _ => return Ok(()),
-        };
+        }
         let (writer, kept) = (stream.try_clone()?, stream.try_clone()?);
         let (generation, output) = {
             let mut st = self.lock();
@@ -223,14 +225,7 @@ impl Holder {
             st.generation += 1;
             let mut ids: Vec<u32> = st.terms.keys().copied().collect();
             ids.sort();
-            let legacy_handover = !hello.tail_offsets && st.previous == "handover";
-            let tail_start = |t: &Term| {
-                if legacy_handover {
-                    t.saved_offset.saturating_sub(t.raw_offset).min(t.tail.len() as u64) as usize
-                } else {
-                    0
-                }
-            };
+
             let welcome = proto::Welcome {
                 version: proto::VERSION,
                 instance: self.instance.clone(),
@@ -249,7 +244,7 @@ impl Holder {
                             cols: t.cols,
                             rows: t.rows,
                             exit: t.exit,
-                            raw_offset: t.raw_offset + tail_start(t) as u64,
+                            raw_offset: t.raw_offset,
                             saved_offset: t.saved_offset,
                         }
                     })
@@ -259,7 +254,7 @@ impl Holder {
             for id in &ids {
                 let t = &st.terms[id];
                 let (a, b) = t.tail.as_slices();
-                out.extend(proto::frame(proto::TAIL, *id, &[a, b].concat()[tail_start(t)..]));
+                out.extend(proto::frame(proto::TAIL, *id, &[a, b].concat()));
             }
             let output = Arc::new(OutputQueue::new(out));
             let generation = st.generation;

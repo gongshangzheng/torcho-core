@@ -24,8 +24,7 @@ impl Core {
         self.take_over(stream, true, socket.as_ref(), None).map(drop)
     }
 
-    /// Holder sockets are `<session>.holder.<id>.sock`, next to `<session>.holder.sock`
-    /// (older holders: a 32-hex id).
+    /// Holder sockets are `<session>.holder.<id>.sock`, next to `<session>.holder.sock`.
     pub(super) fn holder_prefix(&self) -> String {
         let base = self.paths.holder_socket.display().to_string();
         format!("{}.", base.strip_suffix(".sock").unwrap_or(&base))
@@ -42,8 +41,10 @@ impl Core {
             .flatten()
             .map(|e| e.path())
             .filter(|p| {
-                let p = p.display().to_string();
-                p == self.paths.holder_socket.display().to_string() || (p.starts_with(&prefix) && p.ends_with(".sock"))
+                let s = p.display().to_string();
+                s.strip_prefix(&prefix)
+                    .and_then(|rest| rest.strip_suffix(".sock"))
+                    .is_some_and(|id| id.len() == crate::paths::HOLDER_ID && id.bytes().all(|b| b.is_ascii_hexdigit()))
             })
             .collect();
         sockets.sort();
@@ -129,7 +130,7 @@ impl Core {
     ) -> io::Result<Vec<u32>> {
         std::io::Write::write_all(
             &mut stream,
-            &proto::json_frame(proto::HELLO, 0, &proto::Hello { version: proto::VERSION, tail_offsets: true }),
+            &proto::json_frame(proto::HELLO, 0, &proto::Hello { version: proto::VERSION }),
         )?;
         let mut reader = BufReader::with_capacity(64 << 10, stream);
         let welcome: proto::Welcome = match proto::read(&mut reader)? {
@@ -215,10 +216,7 @@ impl Core {
     ) -> (Vec<u32>, Vec<(u32, u16, u16)>) {
         let instance = welcome.instance.as_str();
         let handover = welcome.previous == "handover";
-        // Records from before holders were tracked per terminal name one holder for all.
-        let legacy = st.reg.holder.clone();
-        let ours =
-            |t: &crate::terminals::Terminal| t.is_live() && t.holder.as_deref().or(legacy.as_deref()) == Some(instance);
+        let ours = |t: &crate::terminals::Terminal| t.is_live() && t.holder.as_deref() == Some(instance);
         let mut nudge = Vec::new();
         let mut exited = Vec::new();
         let mut adopted = Vec::new();

@@ -20,20 +20,9 @@ pub fn raw_holder(s: &Session, name: &str) -> (RawHolder, std::path::PathBuf) {
 }
 
 pub fn raw_hello(socket: &std::path::Path) -> (std::os::unix::net::UnixStream, proto::Welcome) {
-    raw_hello_mode(socket, true)
-}
-
-pub fn raw_hello_mode(
-    socket: &std::path::Path,
-    tail_offsets: bool,
-) -> (std::os::unix::net::UnixStream, proto::Welcome) {
     let mut core = std::os::unix::net::UnixStream::connect(socket).unwrap();
     core.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
-    let hello = if tail_offsets {
-        proto::json_frame(proto::HELLO, 0, &proto::Hello { version: proto::VERSION, tail_offsets })
-    } else {
-        proto::json_frame(proto::HELLO, 0, &serde_json::json!({ "version": proto::VERSION }))
-    };
+    let hello = proto::json_frame(proto::HELLO, 0, &proto::Hello { version: proto::VERSION });
     raw_send(&mut core, hello);
     let (kind, _, payload) = proto::read(&mut core).expect("a welcome within a second").unwrap();
     assert_eq!(kind, proto::WELCOME);
