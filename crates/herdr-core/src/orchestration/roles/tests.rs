@@ -267,6 +267,7 @@ fn a_delegated_worker_dies_with_its_parent_and_starts_panel_less() {
         let mut record = sample_record(State::Admitted);
         record.history.clear();
         record.role = role.name().into();
+        record.work_role = Some(role.name().into());
         crate::orchestration::run::policy::apply_admission_policy(&mut record, None, None)
             .expect("admission writes the policy pair");
         assert_eq!(record.survival, crate::orchestration::run::Survival::Independent, "{role:?}");

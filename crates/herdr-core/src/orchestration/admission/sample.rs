@@ -86,6 +86,9 @@ pub fn parse(text: &str) -> Result<(f64, f64, u32, u64), String> {
     if load1.is_none() {
         missing.push("load1");
     }
+    if load5.is_none() {
+        missing.push("load5");
+    }
     if cpus.is_none() {
         missing.push("cpus");
     }
@@ -95,9 +98,9 @@ pub fn parse(text: &str) -> Result<(f64, f64, u32, u64), String> {
     if !missing.is_empty() {
         return Err(format!("the probe answered no {}", missing.join(", ")));
     }
-    match (load1, cpus, available) {
-        (Some(load1), Some(cpus), Some(available)) if cpus > 0 => Ok((load1, load5.unwrap_or(load1), cpus, available)),
-        (_, Some(_), Some(_)) => Err("the probe answered a CPU count of zero".to_string()),
+    match (load1, load5, cpus, available) {
+        (Some(load1), Some(load5), Some(cpus), Some(available)) if cpus > 0 => Ok((load1, load5, cpus, available)),
+        (_, _, Some(_), Some(_)) => Err("the probe answered a CPU count of zero".to_string()),
         _ => Err("the probe answered neither a load nor a memory figure".to_string()),
     }
 }
@@ -290,9 +293,9 @@ mod tests {
     #[test]
     fn an_unusable_probe_is_a_failure_not_a_zero() {
         let empty = parse("").expect_err("nothing printed is not a sample");
-        assert!(empty.contains("no load1, cpus, available"), "{empty}");
-        let partial = parse("load1 1.0\n").expect_err("two facts are missing");
-        assert!(partial.contains("cpus") && partial.contains("available"), "{partial}");
+        assert!(empty.contains("no load1, load5, cpus, available"), "{empty}");
+        let partial = parse("load1 1.0\n").expect_err("three facts are missing");
+        assert!(partial.contains("load5") && partial.contains("cpus") && partial.contains("available"), "{partial}");
         let junk = parse("load1 soon\ncpus 4\navailable 8\n").expect_err("a word is not a number");
         assert!(junk.contains("load1"), "{junk}");
         for reading in ["load5 soon", "load5", "load5 inf", "load1 NaN"] {
@@ -300,16 +303,22 @@ mod tests {
                 .expect_err("a present load reading must be finite");
             assert!(unusable.contains(&reading[..5]), "{unusable}");
         }
-        let zero = parse("load1 1.0\ncpus 0\navailable 8\n").expect_err("zero CPUs is not an answer");
+        let zero = parse("load1 1.0\nload5 1.0\ncpus 0\navailable 8\n").expect_err("zero CPUs is not an answer");
         assert!(zero.contains("zero"), "{zero}");
     }
 
     #[test]
-    fn a_legacy_remote_probe_uses_load1_for_load5() {
-        let sample = from_exec("buildbox", &exec("load1 2.5\ncpus 8\navailable 8589934592\n", Some(0), ""), 1000)
-            .expect("the machine answered");
+    fn a_remote_probe_without_load5_is_refused() {
+        let err = from_exec("buildbox", &exec("load1 2.5\ncpus 8\navailable 8589934592\n", Some(0), ""), 1000)
+            .expect_err("the old probe shape is not a sample");
+        assert_eq!(err.kind, KIND_SAMPLE);
+        assert!(err.message.contains("load5"), "names the missing field: {}", err.message);
+
+        let sample =
+            from_exec("buildbox", &exec("load1 2.5\nload5 1.5\ncpus 8\navailable 8589934592\n", Some(0), ""), 1000)
+                .expect("the current probe parses");
         assert_eq!(sample.host.as_deref(), Some("buildbox"));
-        assert_eq!((sample.load1, sample.load5, sample.cpus, sample.available_bytes), (2.5, 2.5, 8, 8_589_934_592));
+        assert_eq!((sample.load1, sample.load5, sample.cpus, sample.available_bytes), (2.5, 1.5, 8, 8_589_934_592));
         assert_eq!(sample.live_run_terminals, None, "a remote sample carries no local terminal count");
         assert_eq!(sample.sampled_ms, 1000);
     }

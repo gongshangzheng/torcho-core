@@ -17,7 +17,6 @@ struct BarrierEntry {
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 struct BarrierDoc {
     detail: String,
-    #[serde(default)]
     entries: Vec<BarrierEntry>,
 }
 
@@ -56,11 +55,17 @@ impl Barrier {
     /// Preserves prior barrier entries without truncation.
     pub fn raise(&self, detail: &str) -> io::Result<()> {
         let mut entries = match std::fs::read(&self.path) {
-            Ok(bytes) => match serde_json::from_slice::<BarrierDoc>(&bytes) {
-                Ok(doc) if !doc.entries.is_empty() => doc.entries,
-                Ok(doc) => vec![BarrierEntry { detail: doc.detail, ms: 0 }],
-                Err(_) => vec![BarrierEntry { detail: String::from_utf8_lossy(&bytes).into_owned(), ms: 0 }],
-            },
+            Ok(bytes) => {
+                let doc: BarrierDoc = serde_json::from_slice(&bytes)
+                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {e}", self.path.display())))?;
+                if doc.entries.is_empty() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("{}: the barrier carries no entries", self.path.display()),
+                    ));
+                }
+                doc.entries
+            }
             Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
             Err(e) => return Err(e),
         };
@@ -142,17 +147,22 @@ mod tests {
     }
 
     #[test]
-    fn raise_preserves_prior_entries_and_legacy_format() {
+    fn raise_preserves_prior_entries_and_refuses_old_barrier_shapes() {
         let dir = scratch("preserve");
         let barrier = Barrier::new(&dir);
-        std::fs::write(barrier.path(), br#"{"detail":"legacy cause"}"#).expect("legacy");
+        barrier.raise("first cause").expect("raise first");
         barrier.raise("second cause").expect("raise second");
         barrier.raise("second cause").expect("dedup second");
         let doc: BarrierDoc = serde_json::from_slice(&std::fs::read(barrier.path()).expect("read")).expect("parse");
         assert_eq!(doc.detail, "second cause");
         assert_eq!(doc.entries.len(), 2);
-        assert_eq!(doc.entries[0].detail, "legacy cause");
+        assert_eq!(doc.entries[0].detail, "first cause");
         assert_eq!(doc.entries[1].detail, "second cause");
+        std::fs::write(barrier.path(), br#"{"detail":"old shape"}"#).expect("old shape");
+        assert!(barrier.raise("third cause").is_err(), "a barrier without entries is not migrated");
+        assert_eq!(std::fs::read(barrier.path()).expect("unchanged"), br#"{"detail":"old shape"}"#);
+        std::fs::write(barrier.path(), b"plain text old barrier").expect("old raw");
+        assert!(barrier.raise("fourth cause").is_err(), "a raw-text barrier is not migrated");
         std::fs::remove_dir_all(dir).expect("clean up");
     }
 }

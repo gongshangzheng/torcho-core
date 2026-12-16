@@ -7,33 +7,14 @@ use crate::rpc::RpcError;
 
 pub const KIND_POLICY_IMMUTABLE: &str = "policy_immutable";
 
-/// The admission defaults by permission tier, for records with no work role
-/// (legacy shapes in tests). Only the coordinator and planner tiers are
-/// long-lived; reviewer and worker runs are one-shot.
-pub fn defaults_for_role(role: &str) -> (ReclaimPolicy, Survival) {
-    match role {
-        "coordinator" | "planner" => (ReclaimPolicy::Never, Survival::Independent),
+/// The admission defaults by work role. The work role alone decides
+/// lifecycle: a profile may lower a planner's permission and the run stays
+/// long-lived, while `architect` shares that tier and every other work role
+/// is one-shot.
+pub fn defaults_for(work_role: Option<&str>, _role: &str) -> (ReclaimPolicy, Survival) {
+    match work_role {
+        Some("coordinator" | "planner" | "architect") => (ReclaimPolicy::Never, Survival::Independent),
         _ => (ReclaimPolicy::WhenDone, Survival::EphemeralParent),
-    }
-}
-
-/// The admission defaults by work role when one is stated. The work role,
-/// not the permission tier, decides lifecycle: a profile may lower a
-/// planner's permission, and the run stays long-lived. `architect` shares
-/// the planner tier (same default permission ceiling) and is long-lived
-/// with it; every other work role is one-shot.
-pub fn defaults_for(work_role: Option<&str>, role: &str) -> (ReclaimPolicy, Survival) {
-    // The work role decides where stated; the permission tier alone decides
-    // for legacy records, and stands when it names a long-lived tier the
-    // work role's ceiling allows (a planner-tier record is never a worker).
-    let long_lived =
-        matches!(work_role, Some("coordinator" | "planner" | "architect")) || matches!(role, "coordinator" | "planner");
-    if long_lived
-        && !matches!(work_role, Some("reviewer" | "executor" | "explorer" | "tester" | "writer" | "researcher"))
-    {
-        (ReclaimPolicy::Never, Survival::Independent)
-    } else {
-        (ReclaimPolicy::WhenDone, Survival::EphemeralParent)
     }
 }
 
@@ -92,6 +73,7 @@ mod tests {
 
         let mut coordinator = sample_record(State::Admitted);
         coordinator.role = "coordinator".into();
+        coordinator.work_role = Some("coordinator".into());
         apply_admission_policy(&mut coordinator, None, None).expect("admission writes policy");
         assert_eq!(coordinator.reclaim_policy, ReclaimPolicy::Never);
         assert_eq!(coordinator.survival, Survival::Independent);

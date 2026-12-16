@@ -311,15 +311,18 @@ mod tests {
     }
 
     #[test]
-    fn a_legacy_park_reason_without_a_cause_is_refused() {
-        // A record written before the cause field existed deserializes with the
-        // default. Reading a cause from it must refuse, never guess from prose.
+    fn a_park_reason_without_a_cause_is_refused_at_load() {
+        // A record written before the typed cause field existed is not a
+        // current record: it fails to parse instead of defaulting the cause.
         let legacy = r#"{"kind":"needs_human","detail":"holder_lost: terminal t7 has reason holder_lost","release_condition":"a decide"}"#;
-        let park: crate::orchestration::run::ParkReason =
-            serde_json::from_str(legacy).expect("the old shape still loads");
-        assert_eq!(park.cause, ParkCause::Unspecified);
+        assert!(serde_json::from_str::<crate::orchestration::run::ParkReason>(legacy).is_err());
         let mut record = sample_record(State::NeedsHuman);
-        record.park_reason = Some(park);
+        record.park_reason = Some(crate::orchestration::run::ParkReason {
+            kind: ParkKind::NeedsHuman,
+            cause: ParkCause::Unspecified,
+            detail: "observed".into(),
+            release_condition: "a decide".into(),
+        });
         let err = unknown_exit_cause(&record).expect_err("an unspecified cause is refused, not interpreted");
         assert!(err.message.contains("no typed cause"), "{}", err.message);
         assert!(parked_for_unknown_exit(&record).is_err());
