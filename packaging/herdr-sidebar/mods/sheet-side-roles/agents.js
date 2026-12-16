@@ -6,11 +6,10 @@ import { reconcileParked } from "./park.js";
 import { AGENT_COLORS, agentColor, colorLabel, pruneAgentColors } from "./agent-colors.js";
 import { pruneLinks, readLinks, setLinkedParent } from "./links.js";
 
-// "background" is not a Herdr status: it is a label the program sets
-// (`hc label <t> herdr.bg=1`) while it runs a long job, and the list gives it
-// its own section between Working and Idle.
-const rank = { blocked: 4, done: 3, working: 2, background: 1.5, idle: 1 };
-const urgency = status => rank[status] ?? 0;
+// "background" is not a Herdr status: it marks a branch whose live child or
+// helper still runs while the branch itself reports finished, or a program's
+// `hc label <t> herdr.bg=1` long job. The list gives it a section between
+// Working and Idle.
 const sections = { blocked: "Needs you", done: "Done", working: "Working", background: "Background", idle: "Idle" };
 export const groupedBySpace = () => shared("agents.sort") === "grouped";
 
@@ -482,86 +481,9 @@ export class AgentList {
     this.terminalNameOf = address => terminalName.get(address) ?? null;
     const terminalLabels = new Map(all.map(t => [t.address, t.labels ?? null]));
     this.labelsOf = address => terminalLabels.get(address) ?? null;
-    const agentSet = new Set(list.map(a => a.address));
-    const families = new Map();
-    for (const k of all) {
-      const parent = parentOf.get(k.address);
-      if (!parent || k.state !== "live" || agentSet.has(k.address)) continue;
-      if (!families.has(parent)) families.set(parent, []);
-      families.get(parent).push(k);
-    }
-    const tree = (parent, lead = [], seen = new Set()) => {
-      const members = (families.get(parent) ?? []).filter(k => !seen.has(k.address));
-      return members.flatMap((k, i) => {
-        const last = i === members.length - 1;
-        const status = listed.get(k.address) ?? (k.status === "error" ? "blocked" : k.status === "done" ? "idle" : k.status);
-        const next = new Set(seen).add(k.address);
-        return [{ terminal: k, status, lines: [...lead, last ? "└" : "├"] }, ...tree(k.address, [...lead, last ? "" : "│"], next)];
-      });
-    };
     this.parentOfAgent = parentOf;
-    const helpers = new Map(list.map(a => [a.address, tree(a.address)]));
-    // Agents nested under another agent: kept apart from helpers, because they
-    // own a pane, a status and their own menu.
-    const childOf = new Map();
-    for (const a of list) {
-      const parent = parentOf.get(a.address);
-      if (!parent || parent === a.address || !agentSet.has(parent)) continue;
-      if (!childOf.has(parent)) childOf.set(parent, []);
-      childOf.get(parent).push(a);
-    }
-    const nestedAgents = new Set([...childOf.values()].flat().map(a => a.address));
-    const nested = new Set([...helpers.values()].flatMap(ks => ks.map(k => k.terminal.address)));
-    // A branch is as urgent as the most urgent thing in it: a working or blocked
-    // agent anywhere below lifts the rows above it into that section. The same
-    // walk collects the `herdr.bg` label, so a branch whose worker runs a long
-    // job sits in Background.
-    // The program says so, on its own terminal: `hc label <t> herdr.bg=1` while
-    // a background job runs (the pi extension does this by itself).
-    const background = new Set(all.filter(t => {
-      const value = t.labels?.["herdr.bg"];
-      return typeof value === "string" && !["", "0", "false", "no", "off"].includes(value.toLowerCase());
-    }).map(t => t.address));
-    const isBackground = address => background.has(address);
-    const byAddress = new Map(list.map(a => [a.address, a]));
-    const summary = new Map();
-    const summarize = (address, seen = new Set()) => {
-      const cached = summary.get(address);
-      if (cached) return cached;
-      const a = byAddress.get(address);
-      if (!a || seen.has(address)) {
-        return { aggregate: null, background: false, below: { count: 0, statuses: [], worst: null } };
-      }
-      const next = new Set(seen).add(address);
-      const parts = (helpers.get(address) ?? []).map(k => k.status === "done" ? "idle" : k.status);
-      let deep = false;
-      for (const child of childOf.get(address) ?? []) {
-        const sub = summarize(child.address, next);
-        parts.push(sub.aggregate ?? child.status, ...sub.below.statuses);
-        deep = deep || sub.background;
-      }
-      const inBackground = isBackground(address) || deep;
-      const below = { count: parts.length, statuses: parts, background: inBackground,
-        worst: parts.reduce((top, n) => urgency(n) > urgency(top) ? n : top, null) };
-      const result = {
-        aggregate: [a.status, ...parts].reduce((top, n) => urgency(n) > urgency(top) ? n : top, null),
-        background: inBackground,
-        below,
-      };
-      summary.set(address, result);
-      return result;
-    };
-    const status = a => summarize(a.address).aggregate;
-    const belowOf = a => summarize(a.address).below;
-    // Which section a row belongs to: news first, then an idle branch that is
-    // still running something in the background. A branch that reports working
-    // stays in Working — Background is only for what has nothing in front.
-    const sectionOf = a => {
-      const state = status(a) ?? "idle";
-      return state === "idle" && summarize(a.address).background ? "background" : state;
-    };
-    // A background job keeps an agent out of the parked pile while it runs.
-    const parkState = a => summarize(a.address).background ? "working" : status(a);
+    const { helpers, childOf, nestedAgents, nested, status, belowOf, sectionOf, parkState } =
+      buildAgentModel(list, all, parentOf);
     this.statusOf = status;
     this.nestCandidates = address => {
       const below = new Set();
