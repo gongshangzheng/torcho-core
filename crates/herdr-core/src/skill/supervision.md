@@ -5,10 +5,11 @@ description: "Use torcho for supervised multi-agent runs: delegate one OpenSpec 
 
 # torcho: delegated runs that stay accountable
 
-The torcho command delegates one OpenSpec task leaf or one direct task to an
-agent or program in its own worktree, keeps the run record and its write lease,
-verifies the declared acceptance commands when the run settles, and reclaims the
-workspace only when every gate fact holds. One command is one API call. For terminal operations,
+The torcho command delegates one OpenSpec task leaf or one direct task to an agent or program in its own
+worktree, keeps the run record and its write lease, verifies the declared acceptance commands when the run
+settles, and reclaims the run record only when every gate fact holds; physical worktree removal is a
+separate coordinator operation after `torcho workspace preflight`. One command is one API call.
+For terminal operations,
 run `hc --skill`.
 
 Exact flags: `torcho <command> --help`. This manual prints with
@@ -101,14 +102,12 @@ the next command.
 
 ## Workspaces
 
-Set `worktree_root` in `~/.config/herdr-core/config.toml` or export
-`TORCHO_WORKTREE_ROOT` (the environment variable wins). When neither is set,
-`torcho workspace create` and `torcho delegate` refuse fail-closed with
-`worktree_root_unconfigured`; plain terminal commands stay unaffected.
-Failing closed matters because a guessed root could place a branch worktree
-inside the main checkout or another writer's tree, which would break the
-single-writer guarantee the lease is meant to prove. Plain terminal commands
-stay unaffected because they create no worktree and claim no lease.
+Set `worktree_root` in `~/.config/herdr-core/config.toml` or export `TORCHO_WORKTREE_ROOT` (the environment
+variable wins). When neither is set, `torcho workspace create` and `torcho delegate` refuse fail-closed with
+`worktree_root_unconfigured`; plain terminal commands stay unaffected. Failing closed matters because a
+guessed root could place a branch worktree inside the main checkout or another writer's tree, which would
+break the single-writer guarantee the lease is meant to prove. Plain terminal commands stay unaffected
+because they create no worktree and claim no lease.
 
 ```sh
 torcho workspace create <checkout> <name> <branch> <base>
@@ -118,11 +117,26 @@ torcho workspace merge <workspace_id> <main_checkout>
 torcho workspace remove <workspace_id> <target>
 ```
 
-Create registers the repository, validates that the worktree path stays under
-the configured root and outside the main checkout, and reuses an existing
-workspace only on its recorded identity. Preflight evaluates every removal fact
-without mutating anything. Merge and remove run only after their gates hold;
-a refusal names the failing fact and the command that resolves it.
+Create registers the repository, validates that the worktree path stays under the configured root and outside
+the main checkout, and reuses an existing workspace only on its recorded identity. Preflight evaluates every
+removal fact without mutating anything. Merge and remove run only after their gates hold; a refusal names the
+failing fact and the command that resolves it.
+
+### Workspace cleanup
+
+The coordinator or session owner who dispatched the run owns physical worktree removal, not the worker. A
+worker reports its branch, commit, changed files, report location, and unfinished items, releases its own
+lease, and never deletes the worktree; it also holds no removal permission. Remove a workspace only after the
+branch is merged into the target or abandonment is recorded with the patch and report kept outside the
+worktree, the run terminal and processes on the path have exited, and its report is disposed. Then run
+`torcho workspace preflight <workspace_id> <target>` and remove only when all six gates pass:
+`uncommitted` (git status --porcelain, which counts untracked files), `unmerged`, `git lock`, `occupancy`,
+`lease`, and `barrier`. Keep untracked reports and deliverables outside the worktree (for example
+`<checkout>/.torcho/planning/`) or commit them, because untracked files block preflight even though
+acceptance ignores them. Only `torcho workspace remove <workspace_id> <target>` deletes a torcho-managed
+worktree and merged branch; never use bare `git worktree remove` or `rm -rf`. Orca-owned worktrees are
+removed only through Orca's own worktree commands after its preview; Orca cleanup must not touch
+torcho-registered worktrees, and the two metadata sets are never mixed.
 
 ## Admission and graph
 
@@ -178,33 +192,25 @@ calling terminal.
 | `executor`, `tester`, `writer` | `worker` |
 | `reviewer`, `explorer`, `researcher` | `reviewer` |
 
-The same-name permission words `coordinator` and `worker` admit their own
-permission. `omni` and unknown words are refused with the legal set. A `:ROLE:`
-hint in the leaf is only a suggestion; an explicit `--role` wins. A profile may
-lower its permission below the ceiling and may never raise it.
+The same-name permission words `coordinator` and `worker` admit their own permission. `omni` and unknown
+words are refused with the legal set. A `:ROLE:` hint in the leaf is only a suggestion; an explicit `--role`
+wins. A profile may lower its permission below the ceiling and may never raise it.
 
-Admission lifecycle defaults follow the role stated at admission, not a lowered
-profile permission:
+Admission lifecycle defaults follow the role stated at admission, not a lowered profile permission:
+`planner`, `architect`, and `coordinator` default to `never` reclaim with `independent` survival, and every
+other role defaults to `when_done` reclaim with `ephemeral_parent` survival.
 
-| Role at admission | Reclaim | Survival |
-| --- | --- | --- |
-| `planner`, `architect`, `coordinator` | `never` | `independent` |
-| every other role, including `reviewer` | `when_done` | `ephemeral_parent` |
-
-`torcho role` reads a work role's permissions, lifecycle defaults, and resolved
-profile without connecting to core or reading a token. With no role it lists
-all ten roles, one line each: default permission, long-lived or one-shot,
-profile source (`project`, `user`, or `none`), and effective permission. An
-invalid profile marks that row `invalid` and the listing exits 1 while the
-other rows still print. With a role it prints the detail: effective permission
-and whether the profile lowered it, the lifecycle defaults (decided by the work
-role; `delegate --survival` and `--reclaim-policy` override them explicitly),
-the profile source path and level (`project` overrides `user`), the full role
-body, resolved skill paths, and the orchestration operations `permitted` and
-`denied` by the effective permission. `--checkout <path>` selects the checkout
-whose `.torcho/roles` profiles are read instead of the current directory.
-Invalid profiles fail with the existing `invalid_role_profile` or
-`role_skill_not_found` error; `--json` emits the same facts structured.
+`torcho role` reads a work role's permissions, lifecycle defaults, and resolved profile
+without connecting to core or reading a token. With no role it lists all ten roles, one line each: default
+permission, long-lived or one-shot, profile source (`project`, `user`, or `none`), and effective permission.
+An invalid profile marks that row `invalid` and the listing exits 1 while the other rows still print. With a
+role it prints the detail: effective permission and whether the profile lowered it, the lifecycle defaults
+(decided by the work role; `delegate --survival` and `--reclaim-policy` override them explicitly), the
+profile source path and level (`project` overrides `user`), the full role body, resolved skill paths, and the
+orchestration operations `permitted` and `denied` by the effective permission. `--checkout <path>` selects the
+checkout whose `.torcho/roles` profiles are read instead of the current directory. Invalid profiles fail with
+the existing `invalid_role_profile` or `role_skill_not_found` error; `--json` emits the same facts
+structured.
 
 ```sh
 torcho role
@@ -293,16 +299,13 @@ acceptance commands in the run's workspace, outside the state lock. Passing
 every command with an unchanged workspace head and clean tracked files records
 the evidence and moves the run to `Verified` with no person involved.
 
-A failing or unstartable command, an empty set, a timed-out command, a dirty
-tracked working tree (`evidence_dirty_worktree`), or a head that moved during
-the pass parks the run in `NeedsHuman` naming the cause. Parking an empty set
-matters for the same reason as parking a failure: with no declared command
-there is no observed pass, so treating silence as success would report green
-evidence that was never produced. The commands do not
-run again until `torcho decide <run_id> retry --reason <reason>` clears that
-evidence. `torcho decide <run_id> accept` is refused on a verification park;
-use `retry` or `abort`. The scan runs at startup and on every lifecycle
-notification; a completed result survives a restart, while an interrupted pass
+A failing or unstartable command, an empty set, a timed-out command, a dirty tracked working tree
+(`evidence_dirty_worktree`), or a head that moved during the pass parks the run in `NeedsHuman` naming the
+cause. Parking an empty set matters for the same reason as parking a failure: with no declared command there
+is no observed pass, so treating silence as success would report green evidence that was never produced. The
+commands do not run again until `torcho decide <run_id> retry --reason <reason>` clears that evidence.
+`torcho decide <run_id> accept` is refused on a verification park; use `retry` or `abort`. The scan runs at
+startup and on every lifecycle notification; a completed result survives a restart, while an interrupted pass
 during daemon stop is abandoned without parking so restart re-verifies it.
 
 ```sh
@@ -383,10 +386,11 @@ a round end never runs acceptance commands, records evidence, or becomes
 starts the next round with `torcho send <run_id> <text>`, using the next
 prompt as its text. Send reminders to an executing run as described under
 "Observe and remind while a run is executing" below.
-When `torcho graph <change> <checkout>` shows every leaf `done`, `cancelled`,
-or `aborted`, or the change is archived, exit with `torcho kill <run_id>` then
-`torcho decide <run_id> abort --reason '<why>' --basis '<change state>'`;
-the workspace follows the reclaim policy and the record and rounds stay history.
+When `torcho graph <change> <checkout>` shows every leaf `done`, `cancelled`, or `aborted`, or the change is
+archived, exit with `torcho kill <run_id>` then
+`torcho decide <run_id> abort --reason '<why>' --basis '<change state>'`. Reclaim policy governs only the run
+record: no policy deletes the worktree or branch, and the coordinator runs `torcho workspace preflight` and
+`torcho workspace remove` after the change is complete. The record and rounds stay history.
 
 Read `references/lifecycle-and-rounds.md` for the `rounds[]` fields (`round`,
 `state`, `ended_ms`, `final_text`, `delivered_ms`), terminal-tail capture limits,
@@ -395,16 +399,12 @@ programs, and full default/override details.
 
 ## Observe and remind while a run is executing
 
-Read the live screen with `torcho read <run_id>`. The option
-`--lines <N>` adds history above the screen.
-`torcho get <run_id>` returns run metadata and recorded round-end `final_text`.
-Send a reminder, correction, or new context with `torcho send <run_id> <text>`.
-Both commands require the original live binding of an executing run on the
-local core. Use `--attempt` to select an attempt (default: 1). If the
-binding is missing, the program has exited, or a successor has taken over,
-the request is refused. Reading uses local terminal access. Sending
-also requires a coordinator token. For ordinary terminals use `hc read` and
-`hc send`.
+Read the live screen with `torcho read <run_id>`. The option `--lines <N>` adds history above the screen.
+`torcho get <run_id>` returns run metadata and recorded round-end `final_text`. Send a reminder, correction,
+or new context with `torcho send <run_id> <text>`. Both commands require the original live binding of an
+executing run on the local core. Use `--attempt` to select an attempt (default: 1). If the binding is missing,
+the program has exited, or a successor has taken over, the request is refused. Reading uses local terminal
+access. Sending also requires a coordinator token. For ordinary terminals use `hc read` and `hc send`.
 
 ```sh
 torcho read <run_id> --lines 40
@@ -434,34 +434,30 @@ persist their trailing output report outside the state lock, release their
 write lease through the audited single-writer path, keep their worktree and
 branch intact, and close `Terminated(orphaned)` with handover metadata.
 
-Unproven child exits (`holder_lost`) stay fail-closed in `NeedsHuman` holding
-a `Blocked` write lease. Child runs already in `Settled` or `Verified` before
-parent exit keep their chain state and join `pending_handover` in
-`torcho ls`. A successor continues on a retained workspace with
-`torcho delegate --workspace <workspace_id>`, which refuses `Active` or
-`Blocked` write leases (`workspace_busy`), clears any `Stale` lease in audit
-order, reuses the worktree and branch unmodified with an incremented lease
-generation, and marks prior handover entries superseded. Incrementing
-`TORCHO_LEASE_GENERATION` on successor handover matters because the token
-and generation pair identifies the current holder: a stale holder from the
-previous generation cannot heartbeat or release under the new lease, so the
-successor's claim cannot be revoked by leftover credentials.
+Unproven child exits (`holder_lost`) stay fail-closed in `NeedsHuman` holding a `Blocked` write lease. Child
+runs already in `Settled` or `Verified` before parent exit keep their chain state and join `pending_handover`
+in `torcho ls`. A successor continues on a retained workspace with
+`torcho delegate --workspace <workspace_id>`, which refuses `Active` or `Blocked` write leases
+(`workspace_busy`), clears any `Stale` lease in audit order, reuses the worktree and branch unmodified with
+an incremented lease generation, and marks prior handover entries superseded. Incrementing
+`TORCHO_LEASE_GENERATION` on successor handover matters because the token and generation pair identifies the
+current holder: a stale holder from the previous generation cannot heartbeat or release under the new lease,
+so the successor's claim cannot be revoked by leftover credentials.
 
-Only in a recovery or reap scenario, inspect pending handovers with
-`torcho ls --handover` and use `torcho recover` (it prints its classification
-plan by default and acts only with `--apply`, optionally `--machine <machine>`)
-to report each observed run and path state item by item. `torcho reap`
-reclaims every settled or verified run whose gate holds: observed exit fact,
-clean acceptance evidence, settled worktree, released or absent lease, and
-disposed report; `torcho reap <run_id> --attempt 1` targets one attempt.
-`torcho close <run_id>` terminates a record whose terminal is no longer live
-and whose report is disposed. `torcho resume <run_id>` reopens a parked run
-only when its recorded workspace and terminal precondition still holds.
-`torcho doctor` reports holder, barrier, startup reconcile state, unreadable
+Only in a recovery or reap scenario, inspect pending handovers with `torcho ls --handover` and use
+`torcho recover` (it prints its classification plan by default and acts only with `--apply`, optionally
+`--machine <machine>`) to report each observed run and path state item by item. `torcho reap` moves every
+settled or verified run whose gate holds to `Reaped`: observed exit fact, clean acceptance evidence, settled
+worktree (the recorded path is observed, not deleted), released or absent lease, and disposed report;
+`torcho reap <run_id> --attempt 1` targets one attempt. Reclaim policy `when_done` and `torcho reap` and
+`torcho close` touch run records only and never delete a worktree or branch; physical removal is the
+coordinator's separate `torcho workspace preflight` and `torcho workspace remove` sequence after the cleanup
+gates hold. `torcho close <run_id>` terminates a record whose terminal is no longer live and whose report is
+disposed. `torcho resume <run_id>` reopens a parked run only when its recorded workspace and terminal
+precondition still holds. `torcho doctor` reports holder, barrier, startup reconcile state, unreadable
 tables, git locks, and stale or blocked leases as observed; use
-`torcho doctor --clear-barrier 'lease records reconciled'` only with a recorded
-reason. Name each missing gate fact or unreadable path and its observed state
-item by item instead of summarizing a refusal.
+`torcho doctor --clear-barrier 'lease records reconciled'` only with a recorded reason. Name each missing gate
+fact or unreadable path and its observed state item by item instead of summarizing a refusal.
 
 ## Worked examples
 

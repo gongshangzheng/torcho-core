@@ -14,7 +14,9 @@ defaults for any role, for example a one-shot planner with
 `--survival ephemeral_parent --reclaim-policy when_done`, or a long-lived
 executor with `--survival independent --reclaim-policy never`. Use an
 explicit override only when the task shape, not the role, decides the
-lifetime.
+lifetime. Reclaim policy governs only the run record: no policy deletes a
+physical worktree or branch, and `torcho reap` and `torcho close` never run
+`git worktree remove`.
 
 A long-lived run needs a program that stays alive between prompts, such as
 interactive `pi` without `-p`. A one-shot program (`pi -p`, a script, a test
@@ -65,9 +67,13 @@ Upstream detaches the planner when its OpenSpec change is complete: `torcho grap
 commands in order: `torcho kill <run_id>` ends the terminal, and
 `torcho decide <run_id> abort --reason '<why>' --basis '<change state>'`
 terminates the record from the killed park, releases the write lease through
-the audited path, and deletes the role file. The workspace stays where the
-run's reclaim policy puts it (`never` keeps worktree and branch), and the
-run record and its rounds remain as history.
+the audited path, and deletes the role file. Reclaim policy governs only the
+run record (`never` keeps it out of `torcho reap`), and the record and its
+rounds remain as history. No policy or `torcho reap`/`torcho close` command
+deletes the physical worktree or branch; after the change is complete the
+coordinator runs `torcho workspace preflight <workspace_id> <target>` and then
+`torcho workspace remove <workspace_id> <target>` once every preflight gate
+holds (including untracked files).
 
 ```sh
 torcho get <run_id>                 # rounds[] shows each ended turn

@@ -66,16 +66,43 @@ layout or a workspace to return to, it does not belong here.
 - After a dependency change, run `just notices`; before proposing a commit,
   run `just check` (recipes in `justfile`).
 
+### Worktree ownership and cleanup
+
+Every worktree has one responsible owner: the coordinator or session owner that
+dispatched it, never the worker. A worker ends by reporting its branch, commit,
+changed files, report location, and unfinished items; it never removes its own
+worktree. `torcho reap`, `torcho close`, and the `when_done` reclaim policy
+settle run records only and never delete a physical worktree or branch.
+
+Remove a worktree only after the branch is merged into the target (or an
+abandonment is recorded with patch and report preserved outside the worktree),
+its terminals and processes have exited, its write lease is released, and its
+report is disposed. For torcho-managed workspaces the coordinator runs
+`torcho workspace preflight <workspace_id> <target>` and removes only when all
+six gates pass: `uncommitted` (includes untracked files), `unmerged`,
+`git lock`, `occupancy`, `lease`, and `barrier`. Only
+`torcho workspace remove <workspace_id> <target>` deletes a torcho-managed
+worktree and merged branch. Never use bare `git worktree remove` or `rm -rf`,
+and never let Orca cleanup remove a torcho-registered worktree or mix Orca and
+torcho worktree metadata. Keep untracked reports and deliverables outside the
+worktree or commit them, because untracked files block preflight.
+
 ### Shared Cargo target directory & serial builds
 
-All worktrees of this repository share one Cargo `target-dir` configured by
-`$CARGO_HOME/config.toml` or the host environment.
+All Rust repositories and worktrees on this machine use the single shared Cargo
+target directory `/Volumes/LEGION_PSSD/toolchain/target/shared`.
 
+- Do not add a repository or worktree `build.target-dir` override in
+  `.cargo/config.toml`, do not set `CARGO_TARGET_DIR`, do not pass
+  `--target-dir`, and do not generate `<worktree>/target`.
+- Ensure `CARGO_HOME` is set (`/Volumes/LEGION_PSSD/toolchain/cargo`) so Cargo
+  reads the machine-level `$CARGO_HOME/config.toml` that selects the shared
+  target directory.
 - Run all Cargo builds and tests serially; wait for an active build or test run
   to finish before starting another so invocations do not contend for the shared
   target directory lock.
-- Do not pass `--target-dir`, do not set `CARGO_TARGET_DIR` or a repository-level
-  `build.target-dir` override, and do not generate `<worktree>/target`.
+- Never run `cargo clean` against the shared target directory; remove only the
+  specific profile or package output you verified is unused and unheld.
 
 ## Contributing
 

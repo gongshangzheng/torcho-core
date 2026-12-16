@@ -391,6 +391,47 @@ fn supervision_manual_documents_report_deliverable_location_convention() {
 }
 
 #[test]
+fn torcho_manuals_keep_record_reclaim_separate_from_worktree_removal() {
+    for needle in [
+        "reclaims the run record only when every gate fact holds",
+        "The coordinator or session owner who dispatched the run owns physical worktree removal, not the worker",
+        "`uncommitted` (git status --porcelain, which counts untracked files)",
+        "`unmerged`, `git lock`, `occupancy`,\n`lease`, and `barrier`",
+        "Only `torcho workspace remove <workspace_id> <target>` deletes a torcho-managed",
+        "never use bare `git worktree remove` or `rm -rf`",
+        "Orca cleanup must not touch\ntorcho-registered worktrees, and the two metadata sets are never mixed",
+        "touch run records only and never delete a worktree or branch",
+    ] {
+        assert!(SKILL.contains(needle), "supervision manual misses cleanup rule {needle:?}");
+    }
+    for needle in [
+        "Reclaim policy governs only the\nrun record",
+        "No policy or `torcho reap`/`torcho close` command\ndeletes the physical worktree or branch",
+        "`torcho workspace preflight <workspace_id> <target>`",
+        "`torcho workspace remove <workspace_id> <target>`",
+    ] {
+        assert!(LIFECYCLE_AND_ROUNDS.contains(needle), "lifecycle reference misses cleanup rule {needle:?}");
+    }
+    for needle in [
+        "`torcho reap` and `torcho close` settle run records only",
+        "torcho workspace preflight <workspace_id> <target>",
+        "torcho workspace remove <workspace_id> <target>",
+        "never use bare `git worktree remove` or `rm -rf`",
+        "The coordinator who dispatched the run owns",
+    ] {
+        assert!(WORKED_EXAMPLES.contains(needle), "worked examples miss cleanup rule {needle:?}");
+    }
+    for needle in [
+        "物理删除工作区只由",
+        "不删除物理 worktree 或分支",
+        "Orca 清理规则不得触碰 ~torcho~ 注册路径",
+        "全部六项门禁",
+    ] {
+        assert!(BOUNDARIES.contains(needle), "boundaries reference misses cleanup rule {needle:?}");
+    }
+}
+
+#[test]
 fn supervision_manual_limits_description_pointers_and_reference_details() {
     let frontmatter = SKILL.split("---\n").nth(1).expect("frontmatter");
     let line = frontmatter.lines().find_map(|line| line.strip_prefix("description: ")).expect("description");

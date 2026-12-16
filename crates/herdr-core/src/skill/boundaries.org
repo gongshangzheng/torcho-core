@@ -50,12 +50,18 @@
   步骤。直传接手在声明变化时于后继记录写入 ~handover_claim_change~ 审计。
 - *~torcho workspace~*：创建、列出、预检、合入与移除工作区。所有受管 worktree
   位于配置根目录下的主检出之外，元数据与租约记录在 core 状态的
-  ~orchestration/~ 目录。移除前必须通过预检；合入与移除都不自动解决冲突。
+  ~orchestration/~ 目录。移除前必须通过预检的六项门禁（~uncommitted~ 含未跟踪
+  文件、~unmerged~、~git lock~、~occupancy~、~lease~、~barrier~），再执行
+  ~torcho workspace remove~；合入与移除都不自动解决冲突。物理删除工作区只由
+  派发该运行的协调者或会话所有者在收尾时负责，工作者只提交与报告，不删除自己
+  的工作区。
 - *~torcho lease~*：列出、心跳、释放与清屏障。同一工作区只允许一个活跃写租约；
   租约心跳与所有者释放使用运行能力令牌，协调者裁量释放与清屏障必须有原因并
   写入审计。~torcho lease acquire~ 不是命令，运行只能经 ~delegate~ 创建。
 - *~torcho ls~ / ~get~ / ~wait~ / ~decide~ / ~report~ / ~reap~ / ~close~*：
   读取运行状态、等待收敛、记录人工裁定与报告处置、按门禁收割与关闭记录。
+  ~torcho reap~、~torcho close~ 与 ~when_done~ 回收策略只处理运行记录，
+  不删除物理 worktree 或分支。
 - *~torcho recover~ / ~doctor~ / ~id~*：重启后分类并恢复记录（默认只打印计划，
   ~--apply~ 才动作）、只读回显 holder、屏障、启动核对、不可读表、git 锁与陈旧
   租约、报告宿主与环境身份。
@@ -95,7 +101,10 @@
 内置浏览器渲染测试，以及 Orca 原生远端环境通道（~--environment~、~--host~、
 ~--on~）。需要创建、检查租约或收尾仓库 worktree 时，使用 ~torcho workspace~
 与 ~torcho lease~，不直接使用裸 ~git worktree~，也不在由 ~torcho~ 管理的任务上
-并入另一套 worktree 元数据。
+并入另一套 worktree 元数据。由 ~torcho~ 注册的工作区只能经 ~torcho workspace
+preflight~ 与 ~torcho workspace remove~ 物理删除；Orca 自己的 worktree 仅经
+Orca 的预览与移除命令收尾，Orca 清理规则不得触碰 ~torcho~ 注册路径，两套元数据
+不得混用。
 
 ** ~orchestration~（Orca 原生 Worker 监督工作流）
 
@@ -126,8 +135,11 @@ OpenSpec 驱动的跨 worktree 任务运行、写作用域与资源仲裁、租�
 协调者按波执行时，每一步都落回现有的两条命令面：用 ~openspec~ 选出叶子并
 在写回前校验证据，用 ~torcho graph~ 检查就绪与冲突，用 ~torcho delegate~ 委派
 互斥叶子，用 ~torcho wait~ / ~ls~ 等待收敛，用 ~torcho decide~ 记录人工裁定，
-再用 ~torcho reap~ 与 ~torcho close~ 回收已满足门禁的运行，最后才用 ~openspec~
-写回证据与推进下一波。任何一步失败都停在原地并保留现场，不推进下一波，不把
+再用 ~torcho reap~ 与 ~torcho close~ 回收已满足门禁的运行记录，最后才用 ~openspec~
+写回证据与推进下一波。~torcho reap~ 与 ~torcho close~ 不删除物理 worktree；需要
+移除工作区时，由协调者先确认分支已合入或已记录放弃且产物已移出工作区、终端与进程
+已退出、写租约已释放，再通过 ~torcho workspace preflight~ 全部六项门禁后执行
+~torcho workspace remove~。任何一步失败都停在原地并保留现场，不推进下一波，不把
 未验证的运行标成完成。
 
 * 角色、配置与边界约束

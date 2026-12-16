@@ -22,6 +22,28 @@ torcho reap <run_id>
 torcho close <run_id>
 ```
 
+`torcho reap` and `torcho close` settle run records only; they do not delete
+the physical worktree, branch, or Orca workspace metadata. The worker reports
+its branch, commit, changed files, report location, and unfinished items and
+never removes its own worktree. The coordinator who dispatched the run owns
+physical removal and performs it only after the branch is merged into the
+target (or abandonment is recorded with the patch and report kept outside the
+worktree), the terminal and path processes exited, the lease is released, and
+the report is disposed. Keep untracked reports outside the worktree or commit
+them; untracked files block preflight. Run preflight first and remove only when
+all six gates pass (`uncommitted` including untracked files, `unmerged`,
+`git lock`, `occupancy`, `lease`, `barrier`):
+
+```sh
+torcho workspace preflight <workspace_id> <target>
+torcho workspace remove <workspace_id> <target>
+```
+
+`torcho workspace remove` is the only deletion path for a torcho-managed
+worktree; never use bare `git worktree remove` or `rm -rf`. Orca-owned
+worktrees use Orca's own removal after its preview, and Orca cleanup must not
+touch torcho-registered worktrees or mix metadata.
+
 ### Direct task: delegate, wait, verify, reap
 
 Publish a direct task with its write scope and acceptance commands, then check
@@ -37,6 +59,12 @@ torcho wait <run_id> --timeout 30
 torcho reap <run_id>
 torcho close <run_id>
 ```
+
+As in the normal flow, `torcho reap` and `torcho close` touch only run records.
+The coordinator removes the torcho-managed worktree through
+`torcho workspace preflight` and `torcho workspace remove` once every gate
+holds after merge or recorded abandonment; the worker only reports and never
+deletes the worktree.
 
 ### Orphan handover: parent terminal exited
 
@@ -55,3 +83,9 @@ torcho wait <run_id> --timeout 30
 If `torcho delegate --workspace` refuses with `workspace_busy`, an active or
 blocked lease still holds the workspace; resolve that lease by its observed
 state first instead of forcing a second writer onto the same tree.
+
+An orphan handover retains the worktree and branch intact for its successor.
+When no successor is needed and the work is merged or abandoned, the
+coordinator still owns physical removal through `torcho workspace preflight`
+and `torcho workspace remove` after all six gates hold; `torcho reap`,
+`torcho close`, and the `when_done` policy never delete the worktree.
