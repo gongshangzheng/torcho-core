@@ -400,7 +400,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                         format!("run `torcho graph {change}` to see why, and retry when it admits"),
                     ));
                 };
-                if st.orchestration.runs.runs.values().any(|r| !r.state.is_terminal() && r.task.key() == key) {
+                if st.orchestration.runs.runs.values().any(|r| r.state.holds_claim() && r.task.key() == key) {
                     return Err(RpcError::new(
                         "leaf_held",
                         format!("leaf {leaf_id} already has an active run"),
@@ -418,7 +418,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                         "run `torcho workspace create <checkout> <name> <branch> <base>` to register it first",
                     ));
                 };
-                if st.orchestration.runs.runs.values().any(|r| !r.state.is_terminal() && r.task.key() == task_key) {
+                if st.orchestration.runs.runs.values().any(|r| r.state.holds_claim() && r.task.key() == task_key) {
                     return Err(RpcError::new(
                         "leaf_held",
                         format!("direct task {task_id} already has an active run"),

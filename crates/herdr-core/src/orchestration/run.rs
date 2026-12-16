@@ -100,6 +100,13 @@ impl State {
         matches!(self, State::Blocked | State::NeedsHuman)
     }
 
+    /// Whether a record in this state still claims its task key and write
+    /// domain. Settled, verified, and reaped workers have exited, so only a
+    /// live or parked record holds a claim.
+    pub fn holds_claim(&self) -> bool {
+        matches!(self, State::Admitted | State::Provisioned | State::Executing | State::Blocked | State::NeedsHuman)
+    }
+
     pub fn name(&self) -> &'static str {
         match self {
             State::Admitted => "Admitted",

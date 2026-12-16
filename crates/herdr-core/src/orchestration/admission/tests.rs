@@ -253,6 +253,63 @@ fn a_running_run_conflicts_with_a_leaf_in_its_scope() {
 }
 
 #[test]
+fn finished_runs_hold_neither_the_key_nor_the_write_domain() {
+    for state in [State::Settled, State::Verified, State::Reaped] {
+        let targets = vec![target("c")];
+        let graphs = BTreeMap::from([(
+            "c".to_string(),
+            source(vec![leaf("1.1", &["frontend/src/a.ts"], &[]), leaf("1.2", &["frontend/src/b.ts"], &[])]),
+        )]);
+        let mut finished = run_fact("finished1", state, "c", "id-1.1");
+        finished.repo_id = Some("repo1".into());
+        finished.claim = Some(frozen(&["frontend/src/**"], &[], "1.1"));
+        let plan = derive(&targets, &facts_of(vec![finished]), &graphs, &Ok(sample(8_192, 0.1, 0.1, 4, Some(0))));
+        assert_eq!(plan.admitted(), 2, "{state:?}: both leaves admit");
+        assert_eq!(
+            plan.targets[0].ready.iter().map(|admission| admission.leaf.as_str()).collect::<Vec<_>>(),
+            vec!["id-1.1", "id-1.2"],
+            "{state:?}: the finished run neither holds its own key nor conflicts with an overlapping leaf"
+        );
+        assert!(plan.targets[0].not_admitted.is_empty(), "{state:?}: {:?}", plan.targets[0].not_admitted);
+
+        let mut legacy = run_fact("finished2", state, "c", "id-9.9");
+        legacy.repo_id = Some("repo1".into());
+        let single = BTreeMap::from([("c".to_string(), source(vec![leaf("1.1", &["frontend/src/a.ts"], &[])]))]);
+        let plan = derive(&targets, &facts_of(vec![legacy]), &single, &Ok(sample(8_192, 0.1, 0.1, 4, Some(0))));
+        assert_eq!(
+            plan.admitted(),
+            1,
+            "{state:?}: a finished record without a claim no longer holds the whole repository"
+        );
+        assert!(plan.targets[0].not_admitted.is_empty(), "{state:?}: {:?}", plan.targets[0].not_admitted);
+    }
+}
+
+#[test]
+fn live_and_parked_runs_still_hold_their_key_and_write_domain() {
+    for state in [State::Executing, State::Blocked, State::NeedsHuman] {
+        let targets = vec![target("c")];
+        let graphs = BTreeMap::from([(
+            "c".to_string(),
+            source(vec![leaf("1.1", &["frontend/src/a.ts"], &[]), leaf("1.2", &["other/b.rs"], &[])]),
+        )]);
+        let mut holder = run_fact("holder1", state, "c", "id-1.1");
+        holder.repo_id = Some("repo1".into());
+        holder.claim = Some(frozen(&["other/b.rs"], &[], "1.1"));
+        let plan = derive(&targets, &facts_of(vec![holder]), &graphs, &Ok(sample(8_192, 0.1, 0.1, 4, Some(0))));
+        assert_eq!(plan.admitted(), 0, "{state:?}: the holder blocks admission");
+        assert_eq!(
+            plan.targets[0].not_admitted.len(),
+            1,
+            "{state:?}: the same-key leaf is skipped while only the domain conflict is listed: {:?}",
+            plan.targets[0].not_admitted
+        );
+        assert_eq!(plan.targets[0].not_admitted[0].leaf, "id-1.2", "{state:?}");
+        assert_eq!(plan.targets[0].not_admitted[0].reason, HeldReason::WriteDomainConflict, "{state:?}");
+    }
+}
+
+#[test]
 fn startup_reconciles_first() {
     let (targets, graphs, sampled) = homes();
     let facts = Facts { startup_reconciled: false, ..facts_of(Vec::new()) };
@@ -329,6 +386,8 @@ fn reclaim_and_person_sets_are_read_from_the_records() {
         run_fact("a", State::Verified, "c", "id-1.1"),
         run_fact("b", State::NeedsHuman, "c", "id-1.2"),
         run_fact("c", State::Executing, "c", "id-1.3"),
+        run_fact("d", State::Reaped, "c", "id-1.4"),
+        run_fact("e", State::Settled, "c", "id-1.5"),
     ]);
     let plan = derive(
         &[target("c")],
@@ -336,10 +395,14 @@ fn reclaim_and_person_sets_are_read_from_the_records() {
         &BTreeMap::from([("c".to_string(), source(vec![]))]),
         &Ok(sample(8_192, 0.1, 0.1, 4, Some(0))),
     );
-    assert_eq!(plan.reclaim.iter().map(|reap| reap.run_id.as_str()).collect::<Vec<_>>(), vec!["a"]);
+    assert_eq!(
+        plan.reclaim.iter().map(|reap| reap.run_id.as_str()).collect::<Vec<_>>(),
+        vec!["a", "d", "e"],
+        "settled, verified, and reaped records stay listed for reclaim even though they hold no claim"
+    );
     assert_eq!(plan.awaiting_a_person.len(), 1);
     assert_eq!(plan.awaiting_a_person[0].run_id, "b");
-    assert_eq!(plan.runs.len(), 3, "every non-terminal run is named");
+    assert_eq!(plan.runs.len(), 5, "every non-terminal run is named");
 }
 
 #[test]

@@ -57,6 +57,116 @@ fn scratch_repo_with_two_leaves_sharing_a_prefix(root: &Path) -> std::path::Path
     repo
 }
 
+fn seed_finished_run(s: &Session, repo: &Path, state: &str, task: Value) -> String {
+    let state_dir = s.root.join("state/herdr-core/test");
+    let orch_dir = state_dir.join("orchestration");
+    std::fs::create_dir_all(&orch_dir).unwrap();
+    let mut registry = herdr_core::terminals::Registry::default();
+    let now = herdr_core::runtime::now_ms();
+    let id = registry
+        .create(
+            herdr_core::terminals::NewTerminal {
+                argv: vec!["true".into()],
+                cwd: repo.display().to_string(),
+                ..Default::default()
+            },
+            now,
+        )
+        .unwrap();
+    registry.terminals.get_mut(&id).unwrap().address = "t1".into();
+    registry.finish(id, Some(0), None, "exited", now);
+    std::fs::write(state_dir.join("terminals.json"), serde_json::to_vec(&registry).unwrap()).unwrap();
+    let run_id = format!("finished-{state}");
+    let run = json!({
+        "run_id": run_id,
+        "attempt": 1,
+        "state": state,
+        "reclaim_policy": "never",
+        "survival": "independent",
+        "panel": "none",
+        "role": "worker",
+        "task": task,
+        "terminal": "t1",
+        "repo_id": "repo1",
+        "claim": {"scope": "proven", "files": ["frontend/src/**"], "resources": [], "position": "1.1"},
+        "evidence": {"recorded": false},
+        "report": {"status": "unknown", "attempt": 1},
+        "last_exit": {"code": 0, "observed_ms": 100},
+        "acceptance": [],
+        "created_ms": 1,
+        "updated_ms": 1,
+        "history": [],
+    });
+    std::fs::write(orch_dir.join("runs.json"), json!({"runs": [run]}).to_string()).unwrap();
+    std::fs::write(
+        orch_dir.join("workspaces.json"),
+        json!({
+            "repos": {"repo1": {"repo_id": "repo1", "name": "repo", "common_dir": repo.join(".git").display().to_string(), "registered_ms": 1}},
+            "workspaces": {},
+        })
+        .to_string(),
+    )
+    .unwrap();
+    run_id
+}
+
+#[test]
+fn delegate_admits_finished_run_keys_after_verified_and_reaped() {
+    for (mode, state) in
+        [("openspec", "verified"), ("openspec", "reaped"), ("direct", "verified"), ("direct", "reaped")]
+    {
+        let mut s = session_stopped();
+        assert!(attach_openspec_bin(&mut s).is_some(), "openspec and working node must be available on PATH");
+        let repo = scratch_repo_with_openspec(&s.root);
+        let tasks = repo.join("openspec/changes/demo/tasks.org");
+        std::fs::write(
+            &tasks,
+            format!(
+                "#+TITLE: Tasks\n#+STARTUP: num\n#+OPENSPEC_TASK_MODEL: leaf-v1\n#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED\n\n* TODO Demo parent\n:PROPERTIES:\n:ID: 11111111-1111-4111-8111-111111111111\n:END:\nParent.\n** TODO Demo leaf\n:PROPERTIES:\n:ID: {}\n:FILES: frontend/src/a.ts\n:END:\nDo the thing.\n",
+                common::orchestration::LEAF_ID
+            ),
+        )
+        .unwrap();
+        for args in [vec!["add", "openspec/changes/demo/tasks.org"], vec!["commit", "-qm", "declare files"]] {
+            let status = std::process::Command::new("git").args(&args).current_dir(&repo).status().expect("git runs");
+            assert!(status.success(), "git {args:?}");
+        }
+        let task = if mode == "openspec" {
+            json!({"change": "demo", "leaf": common::orchestration::LEAF_ID})
+        } else {
+            json!({"change": "", "leaf": "check-x", "source": "direct"})
+        };
+        let finished = seed_finished_run(&s, &repo, state, task);
+        start(&s);
+        let mut conn = long_conn(&s);
+        let params = if mode == "openspec" {
+            delegate_params(&repo, json!(["sh", "-c", "sleep 30"]))
+        } else {
+            json!({
+                "checkout": repo.display().to_string(),
+                "direct": true,
+                "task_id": "check-x",
+                "files": ["frontend/src/a.ts"],
+                "coordinator_token": COORDINATOR,
+                "program": ["sh", "-c", "sleep 30"],
+            })
+        };
+        let reply = common::orchestration::delegate_call(&mut conn, 1, params);
+        let result = reply
+            .get("result")
+            .unwrap_or_else(|| panic!("{mode}/{state}: delegate refused the key of a finished run: {reply}"));
+        assert_eq!(result["run"]["state"], "executing", "{mode}/{state}: {result}");
+        let run_id = result["run"]["run_id"].as_str().expect("run id");
+        let old = conn.call(3, "run.get", json!({"run_id": finished}));
+        assert_eq!(old["result"]["state"], state, "{mode}/{state}: the finished record keeps its state: {old}");
+        let killed =
+            conn.call(2, "run.kill", json!({"run_id": run_id, "attempt": 1, "coordinator_token": COORDINATOR}));
+        assert!(killed.get("result").is_some(), "{mode}/{state}: kill: {killed}");
+        drop(conn);
+        drop(s);
+    }
+}
+
 #[test]
 fn delegate_resolves_full_id_position_and_unique_prefix_to_the_same_leaf() {
     for selector in [common::orchestration::LEAF_ID, "1.1", "2222"] {

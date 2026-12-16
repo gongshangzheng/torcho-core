@@ -458,7 +458,7 @@ pub fn plan(
         }
     }
 
-    let active = |key: &TaskKey| facts.runs.iter().any(|run| run.key == *key && !run.state.is_terminal());
+    let active = |key: &TaskKey| facts.runs.iter().any(|run| run.key == *key && run.state.holds_claim());
     let mut candidates: Vec<Candidate> = Vec::new();
     for (index, target) in targets.iter().enumerate() {
         let Some(Ok(source)) = graphs.get(&target.change) else { continue };
@@ -613,7 +613,7 @@ pub fn plan(
 
 fn first_conflict(candidate: &Candidate, facts: &Facts, admitted: &[Candidate]) -> Option<Conflict> {
     for run in &facts.runs {
-        if run.state.is_terminal() {
+        if !run.state.holds_claim() {
             continue;
         }
         let same_repo = facts.repo_of(run).is_none_or(|run_repo| run_repo == &candidate.repo_id);
