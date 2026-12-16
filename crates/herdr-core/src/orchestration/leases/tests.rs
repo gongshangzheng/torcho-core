@@ -237,7 +237,7 @@ fn owner_auth_accepts_only_the_current_generation_and_matching_digest() {
         (Some(2), Some(good.clone()), false),
         (Some(3), Some("cd".repeat(32)), false),
         (Some(3), None, false),
-        (None, Some(good.clone()), false),
+        (None, Some(good), false),
     ] {
         let result = super::release::check_release_preconditions(&table, &store, &params(generation, digest), None);
         assert_eq!(result.is_ok(), accepted, "generation {generation:?} accepted={accepted}: {result:?}");

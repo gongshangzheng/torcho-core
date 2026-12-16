@@ -1,4 +1,3 @@
-use super::*;
 use crate::orchestration::run::{
     FILE, ParkCause, ParkKind, ParkReason, ROUNDS_LIMIT, Round, Run, RunFile, State, Table, sample_record,
 };
@@ -108,13 +107,13 @@ fn load_rejects_two_live_runs_bound_to_one_terminal_and_duplicate_keys() {
     terminated.state = State::Terminated;
     assert!(write_and_load(vec![first.clone(), terminated]).unreadable.is_none(), "terminated bindings do not bind");
 
-    let mut remote = second.clone();
+    let mut remote = second;
     remote.run_id = "0123456789abcdef01234563".into();
     remote.machine = Some("m2".into());
     assert!(write_and_load(vec![first.clone(), remote]).unreadable.is_none(), "distinct machines do not conflict");
 
     assert!(
-        write_and_load(vec![first.clone(), first.clone()]).unreadable.is_some(),
+        write_and_load(vec![first.clone(), first]).unreadable.is_some(),
         "the same run key twice is rejected rather than silently overwritten"
     );
 }

@@ -124,18 +124,15 @@ fn transition_table_admits_only_its_named_edges_and_never_mutates_on_refusal() {
         let mut admitted = Vec::new();
         for event in EVENTS {
             let result = step_locked(Some(&record), event, &observed);
-            match &result {
-                Ok(draft) => {
-                    admitted.push(event);
-                    if draft.skip {
-                        assert!(event == Event::DecideAbort, "{state:?} {event:?} may not be a skip: {draft:?}");
-                        assert!(matches!(draft.to, State::Terminated), "a skip ends in Terminated");
-                    }
-                    if event == Event::Park {
-                        assert!(draft.to.is_parked(), "Park lands in a parked state");
-                    }
+            if let Ok(draft) = &result {
+                admitted.push(event);
+                if draft.skip {
+                    assert!(event == Event::DecideAbort, "{state:?} {event:?} may not be a skip: {draft:?}");
+                    assert!(matches!(draft.to, State::Terminated), "a skip ends in Terminated");
                 }
-                Err(_) => {}
+                if event == Event::Park {
+                    assert!(draft.to.is_parked(), "Park lands in a parked state");
+                }
             }
             let mut table = Table::default();
             table.runs.insert((record.run_id.clone(), record.attempt), record.clone());
