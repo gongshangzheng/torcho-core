@@ -145,6 +145,35 @@ fn role_detail_shows_lowered_permission_project_profile_skills_and_lifecycle() {
 }
 
 #[test]
+fn role_default_planner_and_architect_permit_delegate() {
+    let root = scratch();
+    let checkout = root.join("checkout");
+    for role in ["architect", "planner"] {
+        let out = run(&root, &checkout, &["role", role, "--json"]);
+        let value = json_stdout(&out);
+        assert_eq!(value["work_role"], role);
+        assert_eq!(value["default_permission"], "planner");
+        assert_eq!(
+            value["operations"]["permitted"],
+            json!([
+                "delegate",
+                "workspace.create",
+                "workspace.preflight",
+                "lease.release (own lease)",
+                "run.report (own attempt)",
+                "swarm.post",
+                "swarm.wait"
+            ]),
+            "{role}: {value}"
+        );
+        let denied = value["operations"]["denied"].as_array().expect("denied");
+        assert_eq!(denied.len(), 15, "{role}: {value}");
+        assert!(!denied.iter().any(|operation| operation.as_str() == Some("delegate")), "{role}: {value}");
+    }
+    fs::remove_dir_all(root).expect("clean up");
+}
+
+#[test]
 fn role_checkout_flag_reads_profiles_from_another_checkout() {
     let root = scratch();
     let cwd = root.join("checkout");

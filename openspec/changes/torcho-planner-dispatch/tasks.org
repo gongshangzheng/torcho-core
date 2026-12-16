@@ -1,0 +1,53 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+OPENSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* TODO Planner/architect 子代理派发与运行身份实现
+:PROPERTIES:
+:ID: 80912480-6f57-416c-b5d9-1eefaee8b0d6
+:END:
+按已批准的工作项 104 实现 planner/architect 的从属子代理派发、运行租约令牌身份解析、运行上下文 CLI 令牌隔离、降权 profile 行为、文档与测试。合并顺序：先合入工作项 97（swarm）与工作项 99（run.send，冲突时先整合两者并保留各自操作与测试），再将本实现 rebase 到该基线并把 RunSend 与 swarm 操作显式纳入 Operation::ALL、holding_role、gate、参数与 role_cli 计数；随后实现工作项 103 的按角色面板默认值，最后处理工作项 105 的角色说明校准。所有子任务共享同一工作树文件，按顺序执行与验证；本轮仅允许静态检查，完整 Cargo 验证留待获批共享窗口。
+
+** TODO 实现角色表、运行能力网关与派发封顶
+:PROPERTIES:
+:ID: fee21230-e92d-4668-847a-d8042cb00b71
+:FILES: crates/herdr-core/src/orchestration/roles.rs,crates/herdr-core/src/orchestration/roles/tests.rs,crates/herdr-core/src/api/types/orchestration.rs,crates/herdr-core/src/api/orchestration/mod.rs,crates/herdr-core/src/api/orchestration/delegate.rs,crates/herdr-core/src/api/orchestration/workspace.rs,crates/herdr-core/src/api/orchestration/lease.rs,crates/herdr-core/src/api/orchestration/run.rs
+:RESOURCES: shared-cargo
+:END:
+将 Operation::Delegate 的持有人改为 planner，补齐按持有角色生成的拒绝提示；在所有带角色网关的参数类型上增加隐藏 run_capability 与 run_generation 字段并接入全部调用点；在网关按有效运行能力、绑定非协调者调用者的抑制规则、协调者能力、worker 缺省顺序解析 Run.role；在 delegate 准入前拒绝非协调者 --workspace、禁止 planner/architect 派发 architect/planner/coordinator 并校验子 profile 权限不超过调用者；保持独立工作区、租约、终端与生命周期路径不变。
+*** Acceptance Criteria
+单元测试覆盖操作表、planner/architect 允许与拒绝集合、降权 profile、role 拒绝提示；候选与准入前无状态副作用，coordinator 仍可派发十个角色及使用 --workspace；允许的从属角色按既有路径准入。
+
+** TODO 更新 CLI 运行上下文注入与 torcho role 输出契约
+:PROPERTIES:
+:ID: 043247df-bb35-4fc2-b9a6-05fbdb2b9ea4
+:DEPENDS_ON: fee21230-e92d-4668-847a-d8042cb00b71
+:FILES: crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/cli/role.rs,crates/herdr-core/tests/role_cli.rs
+:RESOURCES: shared-cargo
+:END:
+在 with_caller 中识别 TORCHO_RUN_ID 或 TORCHO_LEASE_TOKEN 运行上下文，向带字段的请求填入运行能力与代际，并在运行内将 coordinator_token 置空而不读取环境或持久文件；运行外保留环境优先、文件回退。更新 cli/role 测试与集成 role_cli 断言，使 planner/architect 默认 permitted 包含 delegate，降权 profile 的 permitted/denied 与真实权限表一致，且不泄露令牌。
+*** Acceptance Criteria
+role_cli 与 cli/role 单元测试覆盖默认 planner/architect 与 lowering；离线 role 命令不连接 core 或读取令牌；运行内注入行为有直接测试且运行外既有测试不回归。
+
+** TODO 更新 OpenRPC Schema、监督手册与 skill 契约
+:PROPERTIES:
+:ID: 706370cc-df37-4c31-8f01-8d9aa3e80707
+:DEPENDS_ON: 043247df-bb35-4fc2-b9a6-05fbdb2b9ea4
+:FILES: schema/hc.openrpc.json,crates/herdr-core/src/skill/supervision.md,crates/herdr-core/src/skill/roles-and-profiles.md,crates/herdr-core/src/skill/capabilities-and-tokens.md,skills/torcho/SKILL.md,crates/herdr-core/tests/cli_docs.rs,crates/herdr-core/tests/skill.rs
+:RESOURCES: shared-cargo
+:END:
+按生成类型规则更新受影响方法的 OpenRPC 参数与 delegate 帮助描述；更新 supervision、roles-and-profiles、capabilities-and-tokens 与仓内 torcho skill stub，说明 planner/architect 的从属派发、运行能力优先、运行内 CLI 不读 coordinator token、降权行为与 coordinator 独占边界；补充 cli_docs 与 skill 文本契约断言，保持 org 文档与 CLI 示例有效。
+*** Acceptance Criteria
+文本契约断言覆盖新增行为与字段名；帮助示例均能通过现有 CLI 文档检查；schema 变更可在共享窗口用 HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0 核实与生成器一致。
+
+** TODO 运行静态检查并准备共享 Cargo 验证汇报
+:PROPERTIES:
+:ID: abddf407-e4e6-42d7-9a5b-07d56a33cd7c
+:DEPENDS_ON: 706370cc-df37-4c31-8f01-8d9aa3e80707
+:FILES: openspec/changes/torcho-planner-dispatch/**,crates/herdr-core/**,schema/hc.openrpc.json,skills/torcho/SKILL.md
+:RESOURCES: shared-cargo
+:END:
+执行允许的静态检查并记录完整验证命令，不在本轮启动 Cargo/rustc、模型、生产 core 或安装。共享 Cargo 窗口获批后串行运行格式检查、定向单元测试、真实 core/PTY 集成测试、schema 重新生成与文档/skill 契约测试，并检查工作项 97/99 rebase 后的操作计数与合并顺序。
+*** Acceptance Criteria
+openspec validate torcho-planner-dispatch --strict、rustfmt --check、git diff --check 与文本检查通过；汇报提交、修改文件、未执行 Cargo 门禁与重跑命令；后续共享窗口验证全部定向与集成测试通过。

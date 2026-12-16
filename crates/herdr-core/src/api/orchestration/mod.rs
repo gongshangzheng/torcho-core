@@ -150,8 +150,50 @@ fn run_view(record: &Run) -> RunView {
     run_view_in_state(None, record)
 }
 
-fn gate(core: &Core, token: Option<&str>, operation: Operation) -> Result<Role, RpcError> {
-    let role = if crate::orchestration::identity::coordinator(core, token) { Role::Coordinator } else { Role::Worker };
+fn run_role_from_capability(
+    st: &crate::runtime::State,
+    token: Option<&str>,
+    generation: Option<u64>,
+) -> Result<Option<Role>, RpcError> {
+    let Some(token) = token else { return Ok(None) };
+    let run = st.orchestration.runs.runs.values().find(|record| {
+        !record.state.is_terminal()
+            && crate::orchestration::identity::owns(&st.orchestration.leases, record, Some(token), generation)
+    });
+    run.map(crate::orchestration::roles::recorded_role).transpose()
+}
+
+fn caller_suppresses_coordinator(st: &crate::runtime::State, caller: Option<&str>) -> Result<bool, RpcError> {
+    let Some(caller) = caller else { return Ok(false) };
+    let Some((run_id, attempt)) = crate::orchestration::roles::active_run_for_terminal(&st.orchestration.runs, caller)
+    else {
+        return Ok(false);
+    };
+    let Some(record) = st.orchestration.runs.get(&run_id, attempt) else { return Ok(false) };
+    Ok(crate::orchestration::roles::recorded_role(record)? != Role::Coordinator)
+}
+
+fn gate(
+    core: &Core,
+    coordinator_token: Option<&str>,
+    run_capability: Option<&str>,
+    run_generation: Option<u64>,
+    caller: Option<&str>,
+    operation: Operation,
+) -> Result<Role, RpcError> {
+    let bound_role = {
+        let st = core.lock();
+        match run_role_from_capability(&st, run_capability, run_generation)? {
+            Some(role) => Some(role),
+            None if caller_suppresses_coordinator(&st, caller)? => Some(Role::Worker),
+            None => None,
+        }
+    };
+    let role = match bound_role {
+        Some(role) => role,
+        None if crate::orchestration::identity::coordinator(core, coordinator_token) => Role::Coordinator,
+        None => Role::Worker,
+    };
     crate::orchestration::roles::decide(role, operation)?;
     Ok(role)
 }

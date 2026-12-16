@@ -21,6 +21,14 @@ relative without `..` or absolute. A malformed profile fails closed as
 `invalid_role_profile`; a skill without `SKILL.md` fails closed as
 `role_skill_not_found`.
 
+A planner or architect run may delegate only `executor`, `reviewer`, `explorer`,
+`tester`, `writer`, `researcher`, or `worker`; it cannot delegate `planner`,
+`architect`, or `coordinator`, or reuse a workspace with `--workspace`. The
+effective permission recorded at admission governs both the RPC role gate and
+`torcho role` output, so lowering a planner or architect profile to `reviewer`
+or `worker` removes `delegate` and `workspace.create` while preserving the work
+role and lifecycle defaults.
+
 Each run terminal carries labels `torcho.role`, `torcho.perm`, `torcho.title`,
 and `torcho.run`, and never the retired `orch.role` or bare `run` label. The
 terminal name is `<work-role>-<short>` using the first 12 characters of the run
@@ -37,6 +45,10 @@ description is written atomically with mode `0600` inside a private `0700`
 directory at `<state>/orchestration/roles/<run_id>.md`, outside the Git
 worktree. Startup failure removes the file immediately; a running run keeps it
 for takeover and diagnosis; `torcho close` removes it after termination.
+
+Role-gated requests from a run terminal present its `TORCHO_LEASE_TOKEN` and
+`TORCHO_LEASE_GENERATION` with its recorded role; a coordinator token never
+outranks a valid run capability, and a caller address alone grants nothing.
 
 When the delegated program matches a template, its first message is assembled in
 the order template body, role body, task text, separated by blank lines. A

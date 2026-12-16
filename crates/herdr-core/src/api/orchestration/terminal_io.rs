@@ -77,7 +77,14 @@ pub(in crate::api) async fn run_read(core: Ctx<'_>, p: RunReadParams) -> Result<
 
 pub(in crate::api) async fn run_send(core: Ctx<'_>, p: RunSendParams) -> Result<SendResult, RpcError> {
     local(core)?;
-    gate(core, p.coordinator_token.as_deref(), Operation::RunSend)?;
+    gate(
+        core,
+        p.coordinator_token.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+        p.caller.as_deref(),
+        Operation::RunSend,
+    )?;
     let timeout = wait_timeout(core, p.timeout)?;
     let (id, check) = target(core, p.run_id, p.attempt)?;
     terminal::send(

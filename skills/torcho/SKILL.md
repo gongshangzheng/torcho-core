@@ -17,6 +17,11 @@ who may write or whether the work passed. When a request sits between
 layers (direct work versus a delegated run, terminal versus supervised
 run, Orca-native worker versus torcho run), the manual's bundled
 `references/agent-skill-boundaries.org` section defines the routing.
+An active planner or architect run can delegate a subordinate role with
+`torcho delegate`; it cannot delegate `planner`, `architect`, or `coordinator`
+or reuse a workspace with `--workspace`. Its run capability identifies its
+recorded role, and the CLI inside a run never reads coordinator credentials.
+
 For terminal work (programs, agents, waiting, reading, other machines),
 run `hc --skill`.
 For the Herdr window (spaces, tabs, layouts, mods, what is shown),
