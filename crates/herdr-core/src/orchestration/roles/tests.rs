@@ -32,8 +32,16 @@ fn a_refusal_names_the_three_parts() {
 
 #[test]
 fn worker_cannot_administer() {
+    let delegate = decide(Role::Worker, Operation::Delegate).expect_err("worker cannot delegate");
+    assert_eq!(delegate.kind, KIND_ROLE_DENIED);
+    assert_eq!(
+        delegate.message,
+        RoleRefusal { caller_role: Role::Worker, operation: Operation::Delegate.name(), holding_role: Role::Planner }
+            .error()
+            .message
+    );
+    assert!(delegate.hint.contains("planner-role"), "{}", delegate.hint);
     for operation in [
-        Operation::Delegate,
         Operation::WorkspaceMerge,
         Operation::WorkspaceRemove,
         Operation::LeaseAcquire,
@@ -58,8 +66,8 @@ fn worker_cannot_administer() {
                 .message
         );
     }
-    // The two rows the table grants a worker; its own release must
-    // succeed while the foreign release is refused below.
+    // Rows the table grants a worker; its own release must succeed while
+    // the foreign release is refused below.
     decide(Role::Worker, Operation::LeaseReleaseOwn).expect("releasing its own lease");
     decide(Role::Worker, Operation::ReportOwnAttempt).expect("reporting its own attempt");
     decide(Role::Worker, Operation::SwarmPost).expect("posting to a swarm board is worker communication");
@@ -203,6 +211,7 @@ fn a_worker_releases_only_its_own_lease() {
 
 #[test]
 fn a_planner_creates_but_cannot_merge() {
+    decide(Role::Planner, Operation::Delegate).expect("a planner holds delegate");
     decide(Role::Planner, Operation::WorkspaceCreate).expect("the planner row is create");
     let err = decide(Role::Planner, Operation::WorkspaceMerge).expect_err("merge is coordinator's");
     assert_eq!(err.kind, KIND_ROLE_DENIED);
@@ -213,16 +222,140 @@ fn a_planner_creates_but_cannot_merge() {
     };
     assert_eq!(err.message, refusal.error().message);
     decide(Role::Planner, Operation::WorkspacePreflight).expect("a planner may ask for preflight");
+    for operation in [
+        Operation::WorkspaceRemove,
+        Operation::LeaseAcquire,
+        Operation::LeaseReleaseForeign,
+        Operation::BarrierClear,
+        Operation::RunDecide,
+        Operation::RunResume,
+        Operation::RunReapClose,
+        Operation::RunRecover,
+        Operation::RunKill,
+        Operation::SwarmJoin,
+        Operation::SwarmState,
+        Operation::SwarmWake,
+        Operation::SwarmMonitorWake,
+        Operation::RunSend,
+    ] {
+        decide(Role::Planner, operation).expect_err("planner cannot coordinate");
+    }
+    decide(Role::Planner, Operation::SwarmPost).expect("planner participates on boards");
+    decide(Role::Planner, Operation::SwarmWait).expect("planner waits on boards");
+}
+
+#[test]
+fn delegation_allows_only_subordinate_work_roles() {
+    let allowed = [
+        WorkRole::Executor,
+        WorkRole::Reviewer,
+        WorkRole::Explorer,
+        WorkRole::Tester,
+        WorkRole::Writer,
+        WorkRole::Researcher,
+        WorkRole::Worker,
+    ];
+    for work_role in allowed {
+        assert!(may_delegate(Role::Planner, work_role), "planner delegates {}", work_role.name());
+    }
+    for work_role in [WorkRole::Architect, WorkRole::Planner, WorkRole::Coordinator] {
+        assert!(!may_delegate(Role::Planner, work_role), "planner cannot delegate {}", work_role.name());
+        let err = delegation_refusal(Role::Planner, work_role, "explicit --role");
+        assert_eq!(err.kind, KIND_ROLE_DENIED);
+        assert!(err.message.contains("planner") && err.message.contains(work_role.name()), "{}", err.message);
+        assert!(err.message.contains("explicit --role"), "{}", err.message);
+        for allowed_word in ["executor", "reviewer", "explorer", "tester", "writer", "researcher", "worker"] {
+            assert!(err.message.contains(allowed_word), "message misses {allowed_word}: {}", err.message);
+        }
+    }
+    for work_role in LEGAL_ROLES {
+        let parsed = WorkRole::parse(work_role).expect("legal work role");
+        assert!(may_delegate(Role::Coordinator, parsed), "coordinator delegates {work_role}");
+    }
+    for caller in [Role::Reviewer, Role::Worker] {
+        for work_role in allowed {
+            assert!(!may_delegate(caller, work_role), "{} cannot delegate", caller.name());
+        }
+    }
+}
+
+#[test]
+fn architect_delegates_planner_and_researcher_stays_a_read_only_subagent() {
+    for word in LEGAL_ROLES {
+        let target = WorkRole::parse(word).expect("legal role");
+        assert!(may_delegate_work_role(Role::Planner, Some(WorkRole::Architect), target), "architect delegates {word}");
+    }
+    for forbidden in [WorkRole::Architect, WorkRole::Planner, WorkRole::Coordinator] {
+        assert!(
+            !may_delegate_work_role(Role::Planner, Some(WorkRole::Planner), forbidden),
+            "planner still cannot delegate {}",
+            forbidden.name()
+        );
+    }
+    let architect_targets = delegation_targets(WorkRole::Architect, Role::Planner);
+    for word in ["architect", "planner", "executor", "reviewer", "explorer", "tester", "writer", "researcher", "worker"]
+    {
+        assert!(architect_targets.contains(&word), "architect targets miss {word}: {architect_targets:?}");
+    }
+    assert!(!architect_targets.contains(&"coordinator"), "default coordinator ceiling exceeds planner");
+    assert_eq!(
+        delegation_targets(WorkRole::Planner, Role::Planner),
+        vec!["executor", "reviewer", "explorer", "tester", "writer", "researcher", "worker"]
+    );
+    assert!(delegation_targets(WorkRole::Architect, Role::Reviewer).is_empty());
+    assert!(delegation_targets(WorkRole::Researcher, Role::Reviewer).is_empty());
+    let guidance = delegation_guidance(WorkRole::Architect, Role::Planner).expect("architect guidance");
+    assert!(guidance.contains("prefer delegating a planner"), "{guidance}");
+    assert!(guidance.contains("direct delegation of any allowed role is permitted"), "{guidance}");
+    assert!(!guidance.contains("may not delegate"), "{guidance}");
+    assert!(delegation_guidance(WorkRole::Architect, Role::Reviewer).is_none());
+    assert!(delegation_guidance(WorkRole::Planner, Role::Planner).is_none());
+
+    let researcher = WorkRole::Researcher.default_permission();
+    assert_eq!(researcher, Role::Reviewer, "researcher keeps the read-only reviewer tier");
+    for denied in [
+        Operation::Delegate,
+        Operation::WorkspaceCreate,
+        Operation::WorkspaceMerge,
+        Operation::WorkspaceRemove,
+        Operation::LeaseAcquire,
+        Operation::RunDecide,
+    ] {
+        assert!(!holds(researcher, denied), "researcher must not hold {}", denied.name());
+    }
+    assert!(holds(researcher, Operation::WorkspacePreflight));
+    assert!(holds(researcher, Operation::ReportOwnAttempt));
+
+    let err = delegation_permission_refusal(
+        Role::Planner,
+        Some(WorkRole::Architect),
+        WorkRole::Coordinator,
+        Role::Coordinator,
+        "explicit --role",
+    );
+    assert_eq!(err.kind, KIND_ROLE_DENIED);
+    assert!(
+        err.message.contains("architect")
+            && err.message.contains("coordinator")
+            && err.message.contains("effective permission"),
+        "{}",
+        err.message
+    );
 }
 
 #[test]
 fn the_recorded_role_is_parsed_once_at_the_boundary() {
     let mut record = bound_record(Role::Coordinator, "t7");
     assert_eq!(recorded_role(&record), Ok(Role::Coordinator));
+    record.work_role = Some("architect".into());
+    assert_eq!(recorded_work_role(&record), Ok(WorkRole::Architect));
+    record.work_role = None;
+    assert_eq!(recorded_work_role(&record), Ok(WorkRole::Coordinator));
     record.role = "coordinatr".into();
     let err = recorded_role(&record).expect_err("an unknown spelling is refused, not defaulted");
     assert_eq!(err.kind, "invalid_params");
     assert!(err.message.contains("coordinatr"));
+    assert_eq!(recorded_work_role(&record).expect_err("unknown work role").kind, "invalid_params");
 }
 
 #[test]

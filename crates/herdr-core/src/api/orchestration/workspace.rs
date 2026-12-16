@@ -9,7 +9,14 @@ pub(in crate::api) async fn workspace_create(
         CreateOutcome, CreatePlan, commit_create, create_worktree_git, prepare_create, rollback_worktree_git,
     };
 
-    gate(core, p.coordinator_token.as_deref(), Operation::WorkspaceCreate)?;
+    gate(
+        core,
+        p.coordinator_token.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+        p.caller.as_deref(),
+        Operation::WorkspaceCreate,
+    )?;
     let configured_root = crate::config::resolve_worktree_root(&core.paths.config)?;
     let root = match &p.root {
         Some(root) => crate::orchestration::workspace::validate_root_containment(&configured_root, Path::new(root))?,
@@ -106,7 +113,14 @@ pub(in crate::api) async fn workspace_preflight(
     core: Ctx<'_>,
     p: WorkspacePreflightParams,
 ) -> Result<PreflightResult, RpcError> {
-    gate(core, p.coordinator_token.as_deref(), Operation::WorkspacePreflight)?;
+    gate(
+        core,
+        p.coordinator_token.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+        p.caller.as_deref(),
+        Operation::WorkspacePreflight,
+    )?;
     let barrier_path = store(core).barrier.path().to_path_buf();
     let (record, leases, exclude_pids) = {
         let st = core.lock();
@@ -141,7 +155,14 @@ pub(in crate::api) async fn workspace_preflight(
 }
 
 pub(in crate::api) async fn workspace_merge(core: Ctx<'_>, p: WorkspaceMergeParams) -> Result<MergeResult, RpcError> {
-    gate(core, p.coordinator_token.as_deref(), Operation::WorkspaceMerge)?;
+    gate(
+        core,
+        p.coordinator_token.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+        p.caller.as_deref(),
+        Operation::WorkspaceMerge,
+    )?;
     let (record, locks) = {
         let st = core.lock();
         let record = st
@@ -180,7 +201,14 @@ pub(in crate::api) async fn workspace_remove(
     core: Ctx<'_>,
     p: WorkspaceRemoveParams,
 ) -> Result<WorkspaceView, RpcError> {
-    gate(core, p.coordinator_token.as_deref(), Operation::WorkspaceRemove)?;
+    gate(
+        core,
+        p.coordinator_token.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+        p.caller.as_deref(),
+        Operation::WorkspaceRemove,
+    )?;
     let barrier_path = store(core).barrier.path().to_path_buf();
     let (record, leases, exclude_pids, guard) = {
         let mut st = core.lock();

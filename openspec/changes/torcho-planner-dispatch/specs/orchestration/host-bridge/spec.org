@@ -1,0 +1,106 @@
+#+TITLE: orchestration/host-bridge Specification
+
+* MODIFIED Requirements
+
+** Requirement: Caller role gates every mutating method
+Each mutating method SHALL resolve the caller's identity before any write: a valid
+active run capability resolves the recorded run role, a bound non-coordinator
+~caller~ suppresses ~coordinator_token~ and resolves worker, a valid
+~coordinator_token~ resolves coordinator, and the remainder resolves worker. A
+valid run capability SHALL precede ~coordinator_token~, and invalid, released, or
+foreign tokens SHALL resolve as absent. Refusals SHALL be typed ~role_denied~ before
+any write.
+
+*** Scenario: Worker merge refused at the wire
+- *WHEN* a caller presenting no token requests ~workspace.merge~
+- *THEN* the call is refused naming the worker role, the operation, and that a coordinator holds it
+
+*** Scenario: The coordinator token is the wire's coordinator authority
+- *WHEN* a caller outside a bound non-coordinator run presents the coordinator token and requests ~workspace.merge~
+- *THEN* the call is evaluated as the coordinator role
+
+*** Scenario: A stated coordinator address is refused without its token
+- *WHEN* a caller with no token sets ~caller~ to a coordinator-role run's terminal and requests ~run.decide~
+- *THEN* the call is refused naming the worker role, the operation, and the coordinator role, and the record is unchanged
+
+*** Scenario: A run capability authorizes its recorded role
+- *WHEN* an active planner run presents its matching hidden ~run_capability~ and ~run_generation~ to ~run.delegate~
+- *THEN* the call is evaluated as planner and proceeds through the subordinate-role boundary
+
+*** Scenario: A valid run capability overrides a supplied coordinator token
+- *WHEN* a planner, reviewer, or worker run presents its matching ~run_capability~ together with a valid ~coordinator_token~
+- *THEN* the recorded run role controls the decision and coordinator-only operations remain refused
+
+*** Scenario: A bound caller suppresses a coordinator token
+- *WHEN* a request names a ~caller~ bound to an active non-coordinator run, has no valid ~run_capability~, and includes a valid ~coordinator_token~
+- *THEN* the coordinator token is ignored, the caller resolves as worker, and the operation is refused with no state change
+
+*** Scenario: Mutating parameters carry hidden run-capability fields
+- *WHEN* the OpenRPC schema is generated for workspace.create, workspace.preflight, workspace.merge, workspace.remove, lease.acquire, lease.release, lease.clear_barrier, run.delegate, run.kill, run.reap, run.close, run.resume, run.decide, and run.recover
+- *THEN* each parameter list includes optional ~run_capability~ and ~run_generation~ fields with string-null and uint64-null schemas and no token value is returned
+
+** Requirement: Delegate runs the shipped steps in order
+=run.delegate= SHALL 为唯一的派发方法，接受 OpenSpec 和直传两种输入。服务端
+SHALL 强制工作区根目录设置，在 =Core.state= 锁外采样并按来源取得候选（仅图来源
+调用 OpenSpec），原子准入并落盘 =Admitted=，随后创建或复用工作区、生成能力令牌
+及单调 =TORCHO_LEASE_GENERATION=、启动不含协调者凭证的终端、经 =Store::apply=
+获取租约，并按观察到的事实推进到 =Executing=。派发入口 SHALL 在准入前解析两级角色配置并 fail-closed 拒绝非法配置，同时校验调用者有效角色、子角色从属边界及 ~--workspace~ 仅协调者可用；终端启动 SHALL 写入
+~torcho.*~ 标签、角色环境变量与状态目录角色说明文件。面板缺省为 =none=，worker 生存
+策略缺省为 =ephemeral_parent=。
+
+*** Scenario: Dispatch creates a provisioned, executing run
+- *WHEN* 协调者或有效的 planner、architect 调用者派发已通过输入、角色边界与共同准入校验的图叶或直传任务
+- *THEN* 运行具有独立终端、工作区以及绑定终端的写租约，并达到 =Executing=
+
+*** Scenario: A failed step parks naming the step
+- *WHEN* 派发过程中的工作区创建、终端启动、租约获取，或程序启动观察失败
+- *THEN* 运行进入 =Blocked=，报告失败的步骤与前置条件，后续步骤不再执行
+
+*** Scenario: Acceptance commands land on the record
+- *WHEN* 派发请求提供 =accept= 和显式运行角色，或省略 =accept=
+- *THEN* 记录保存原顺序验收命令或空集合，准入后不可改写；运行角色字段只决定该运行的角色，调用者权限由运行能力身份或协调者凭证决定
+
+*** Scenario: Delegation refuses when worktree_root is unconfigured
+- *WHEN* =HC_ORCH_WORKTREE_ROOT= 和配置中的 =worktree_root= 都未设置
+- *THEN* 派发以 =worktree_root_unconfigured= 拒绝，没有准入或新工作区
+
+*** Scenario: Invalid role profile refuses before admission
+- *WHEN* the resolved role profile has invalid frontmatter, a permission above its ceiling, an invalid skill entry, or a missing declared skill
+- *THEN* ~run.delegate~ refuses with a typed error before admitting a run and creates no workspace, terminal, or lease
+
+*** Scenario: Role mount lands on the run terminal before execution
+- *WHEN* a valid delegation starts its terminal
+- *THEN* the terminal carries the ~torcho.*~ labels and work-role terminal name, its environment carries the ~TORCHO_*~ variables, the role description file exists under the session state directory, the workspace ~git status~ stays clean, and template runs receive template body then role body then task
+
+*** Scenario: Planner and architect cannot reuse a workspace
+- *WHEN* a planner or architect caller submits ~run.delegate~ with ~--workspace~
+- *THEN* the request is refused with ~role_denied~ before admission and no workspace or lease is changed
+
+* ADDED Requirements
+
+** Requirement: Run-context CLI submits run capability and suppresses coordinator credentials
+Inside a run terminal (~TORCHO_RUN_ID~ or ~TORCHO_LEASE_TOKEN~ present), the torcho
+CLI SHALL submit hidden ~run_capability~ and ~run_generation~ fields from the run
+environment, keep target-bound capability fields for own release and report, and
+suppress ~coordinator_token~ without reading ~TORCHO_COORDINATOR_TOKEN~ or the token
+file. Outside a run context it SHALL retain environment-first then file precedence.
+
+*** Scenario: Planner terminal uses its own run capability
+- *WHEN* an agent inside an active planner run terminal runs ~torcho delegate~ to request a subordinate role helper without any coordinator token file
+- *THEN* the CLI sends the run capability and generation, the daemon evaluates the recorded planner role, and the helper is admitted without coordinator credentials
+
+*** Scenario: A coordinator token file is ignored inside a run
+- *WHEN* the persistent coordinator token file exists and a process inside an active planner, worker, or reviewer terminal runs a torcho CLI command with ~TORCHO_RUN_ID~ or ~TORCHO_LEASE_TOKEN~ present
+- *THEN* the CLI sends a null ~coordinator_token~ and the request never receives coordinator authority from that file or from ~TORCHO_COORDINATOR_TOKEN~
+
+*** Scenario: Ordinary coordinator terminal keeps environment and file precedence
+- *WHEN* ~torcho~ runs outside a run context with ~TORCHO_COORDINATOR_TOKEN~ set or with a valid 0600 coordinator token file
+- *THEN* the coordinator operations receive the same credential as before and succeed when authorized
+
+*** Scenario: Run capability fields never leak values
+- *WHEN* a run-context CLI request is serialized for RPC or a method result is read
+- *THEN* the request carries only the capability string and generation expected by the boundary, and no response, list, document, or error echoes the capability token value
+
+*** Scenario: Own report and lease release remain target-bound
+- *WHEN* a run inside its terminal reports its own attempt or releases its own lease using the existing capability fields
+- *THEN* the existing lease, generation, workspace, terminal, and run checks continue to authorize only the target-bound operation

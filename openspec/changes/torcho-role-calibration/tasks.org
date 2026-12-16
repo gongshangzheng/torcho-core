@@ -1,0 +1,69 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+OPENSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* TODO 本仓 torcho-core 实施
+:PROPERTIES:
+:ID: 16874299-4503-4844-aa12-4e2b78d53b64
+:END:
+本任务树包含 ~torcho-core~ 仓库内的五个实施叶，覆盖核心内置角色契约与 profile 合并、角色说明文件生成、~torcho role~ 展示、文档与技能搜索顺序一致性以及最终门禁。实现改动已落在当前分支的非构建阶段提交，Cargo、rustc 与模型门禁留待获批窗口执行并记录证据。合并顺序为 97/99 → 104 → 103/105（即 ~#97/#99 → #104 → #103/#105~）；本变更不修改 #104 的 ~roles.rs~ 操作授权表、令牌门禁与 delegate 权限断言，不修改 #103 的面板窗口逻辑，不触碰 ~MyConf~、真实用户 profile、已安装技能或生产核心。每个接触的 Rust 文件严格低于 48,000 字节。
+
+** TODO 实现核心内置角色契约与 profile 合并诊断
+:PROPERTIES:
+:ID: afeafef3-e0ee-4201-9cd1-80d00ebac8cf
+:FILES: crates/herdr-core/src/orchestration/mod.rs,crates/herdr-core/src/orchestration/role_defaults.rs,crates/herdr-core/src/orchestration/role_defaults/tests.rs,crates/herdr-core/src/orchestration/role_config.rs,crates/herdr-core/src/orchestration/role_config/tests.rs
+:RESOURCES: cargo-target
+:END:
+新增 ~crates/herdr-core/src/orchestration/role_defaults.rs~，为十个合法工作角色提供封闭的核心内置契约：每个角色拥有职责、读写边界与禁止事项，并共享包含 ~Conclusion:~、~Evidence:~ 与 ~Uncovered:~ 唯一段落的报告契约；~architect~ 保持全仓只读且仅可写 ~AGENTS.md~，~planner~ 负责 OpenSpec 规划与任务状态编排并将业务实现交由派发角色，~writer~ 保持一次性定位，角色契约只注入说明，不改变报告捕获、验收或验证判定。~role_defaults/tests.rs~ 覆盖十个角色的契约结构、唯一报告契约与 ~architect~/~planner~ 边界。更新 ~role_config.rs~ 与 ~role_config/tests.rs~：无 profile 时返回内置契约正文；有 profile 时将正文作为 ~## Profile supplement~ 追加在内置契约之后，不能移除基线契约或禁止事项；未知 frontmatter 键返回显式命名未知键与允许键的 ~invalid_role_profile~，并保持权限封顶、技能解析与路径校验既有语义。
+
+*** Acceptance Criteria
+~crates/herdr-core/src/orchestration/role_defaults.rs~、~role_defaults/tests.rs~、~role_config.rs~ 与 ~role_config/tests.rs~ 均严格低于 48,000 字节；~cargo test --locked -p herdr-core --lib orchestration::role_defaults --lib orchestration::role_config~ 通过且无 mock，覆盖十个合法角色的职责、读写边界、禁止事项与恰好一个共享 ~Conclusion:/Evidence:/Uncovered:~ 报告契约、~architect~ 与 ~planner~ 的边界差异、~writer~ 的一次性定位、无 profile 返回内置契约、profile 正文以 ~## Profile supplement~ 追加且无法删除基线、未知 frontmatter 键返回命名未知键与允许键的 ~invalid_role_profile~、权限降低与越顶抬升拒绝；~cargo fmt --all -- --check~ 退出 0；~roles.rs~ 操作授权表、令牌门禁与 delegate 权限断言保持未改动。
+
+** TODO 为每个派发运行生成有效角色说明文件
+:PROPERTIES:
+:ID: 6a6233f8-c2ea-4394-af37-029f7806d283
+:DEPENDS_ON: afeafef3-e0ee-4201-9cd1-80d00ebac8cf
+:FILES: crates/herdr-core/src/api/orchestration/role_mount.rs,crates/herdr-core/tests/orchestration_role_profiles.rs,crates/herdr-core/tests/orchestration_long_lived.rs
+:RESOURCES: cargo-target
+:END:
+更新 ~crates/herdr-core/src/api/orchestration/role_mount.rs~，使 ~RoleMount::prepare~ 不再等待外部 profile 存在，而是为每个派发运行写入 ~<state>/orchestration/roles/<run_id>.md~，保持目录 ~0700~、文件 ~0600~、原子写入、启动失败清理与 ~run.close~ 删除。角色说明文件包含角色头、技能清单、内置契约与存在的 ~## Profile supplement~，因此无 profile 时 ~TORCHO_ROLE_FILE~ 也非空且指向有效文件。更新 ~tests/orchestration_role_profiles.rs~ 与 ~tests/orchestration_long_lived.rs~，覆盖无 profile 的角色文件生成、空标题场景、模板首条消息按模板正文、内置契约、profile 补充、任务文本的顺序拼接，以及角色文件生命周期，不触碰面板窗口或权限门禁逻辑。
+
+*** Acceptance Criteria
+~crates/herdr-core/src/api/orchestration/role_mount.rs~、~tests/orchestration_role_profiles.rs~ 与 ~tests/orchestration_long_lived.rs~ 均严格低于 48,000 字节；~cargo test --locked -p herdr-core --test orchestration_role_profiles --test orchestration_long_lived~ 通过且无 mock，覆盖无 profile 时 ~TORCHO_ROLE_FILE~ 非空并包含内置契约、角色文件权限与位置、工作区 ~git status --short~ 无污染、启动失败清理与 ~run.close~ 删除、模板首条消息顺序及无额外终端输入；~cargo fmt --all -- --check~ 与 ~cargo clippy --locked --workspace --all-targets -- -D warnings~ 退出 0；未改动 #103 面板窗口实现。
+
+** TODO 展示无 profile 时的内置角色契约与 profile 补充
+:PROPERTIES:
+:ID: 160bbaf0-c2c9-400a-b447-4e46d8539930
+:DEPENDS_ON: afeafef3-e0ee-4201-9cd1-80d00ebac8cf
+:FILES: crates/herdr-core/src/cli/role.rs,crates/herdr-core/tests/role_cli.rs
+:RESOURCES: cargo-target
+:END:
+更新 ~crates/herdr-core/src/cli/role.rs~ 的详情与 JSON 输出：无 profile 时显示 ~profile_source: none (no profile file; built-in role contract applies)~ 与完整内置 ~role_body~，~profile.source~ 为空、~profile.level~ 为 ~none~ 但正文非空；有 profile 时显示内置契约加 ~## Profile supplement~ 并保留来源路径、级别与技能条目；列表仍展示十个角色，非法 profile 行标记 ~invalid~ 并使列表退出 1。更新 ~tests/role_cli.rs~ 覆盖无 profile 详情、项目覆盖、离线无状态写入与未知 frontmatter 键错误，不修改核心连接、令牌或操作列表。
+
+*** Acceptance Criteria
+~cargo test --locked -p herdr-core --lib cli::role~ 与 ~cargo test --locked -p herdr-core --test role_cli~ 通过且无 mock，覆盖 ~torcho role~ 无 profile 时输出内置契约与唯一报告契约、有 profile 时输出内置契约与补充且正文顺序正确、~--checkout~ 读取另一检出、列表十行与非法 profile 行诊断、未知 frontmatter 键错误；~crates/herdr-core/src/cli/role.rs~ 与 ~tests/role_cli.rs~ 低于 48,000 字节；~cargo fmt --all -- --check~ 退出 0。
+
+** TODO 对齐技能搜索顺序并更新角色文档与一致性测试
+:PROPERTIES:
+:ID: 7a5ffc3e-1d5a-4b88-991f-eac66bc793c6
+:DEPENDS_ON: afeafef3-e0ee-4201-9cd1-80d00ebac8cf, 6a6233f8-c2ea-4394-af37-029f7806d283, 160bbaf0-c2c9-400a-b447-4e46d8539930
+:FILES: crates/herdr-core/src/skill/roles-and-profiles.md,crates/herdr-core/src/skill/supervision.md,crates/herdr-core/src/skill/boundaries.org,skills/torcho/SKILL.md,crates/herdr-core/tests/skill.rs
+:RESOURCES: cargo-target
+:END:
+更新 ~crates/herdr-core/src/skill/roles-and-profiles.md~：写明核心内置契约、~## Profile supplement~ 的增量关系、无 profile 仍生成角色文件、未知 frontmatter 键诊断，并把裸技能名搜索顺序固定为 ~<checkout>/.agents/skills/<name>~、~<checkout>/.pi/skills/<name>~、~$HOME/.pi/agent/skills/<name>~、~$HOME/.agents/skills/<name>~。同步更新 ~supervision.md~、~boundaries.org~ 与 ~skills/torcho/SKILL.md~ 的内置契约、profile 增量、报告契约注入边界与合并边界说明。更新 ~tests/skill.rs~ 增加文档一致性断言，校验搜索根出现顺序、内置契约与 profile 补充说明、未知键诊断与角色文件始终写入表述，并保持手册命令示例与终端手册交叉引用约束。
+
+*** Acceptance Criteria
+~cargo test --locked -p herdr-core --test skill~ 与 ~cargo test --locked -p herdr-core --test cli_docs~ 通过；~roles-and-profiles.md~ 的四个技能搜索路径顺序与 ~role_config.rs~ 代码顺序一致；文档明确核心内置契约、profile 只可追加、无 profile 仍生成角色说明文件、未知 frontmatter 键显式诊断及报告契约不改变验收或验证；~supervision.md~ 正文低于 500 行且文件低于 48,000 字节；~cargo fmt --all -- --check~ 退出 0。
+
+** TODO 校验合并顺序、静态检查与完整 Cargo 门禁
+:PROPERTIES:
+:ID: ce707285-bb0c-4900-87fd-076f8bd8b8ab
+:DEPENDS_ON: 7a5ffc3e-1d5a-4b88-991f-eac66bc793c6
+:FILES: openspec/changes/torcho-role-calibration/design.org,openspec/changes/torcho-role-calibration/specs/orchestration/role-profiles/spec.org,openspec/changes/torcho-role-calibration/tasks.org,crates/herdr-core/tests/cli_docs.rs
+:RESOURCES: cargo-target
+:END:
+在获批窗口核对合并顺序 97/99 → 104 → 103/105（~#97/#99 → #104 → #103/#105~），确认本变更未修改 #104 的 ~roles.rs~ 操作授权表、令牌门禁或 delegate 权限断言，未修改 #103 的面板窗口逻辑，未触碰 ~MyConf~、真实用户 profile、已安装技能或生产核心。运行 OpenSpec 严格校验与完整构建门禁，完成后在叶内记录证据；本阶段不执行 Cargo、rustc 或模型调用。
+
+*** Acceptance Criteria
+~openspec validate torcho-role-calibration --strict~ 退出 0；~git diff --check~ 退出 0；获批窗口执行 ~cargo test --locked -p herdr-core --lib~、~cargo test --locked -p herdr-core --test orchestration_role_profiles --test orchestration_role_admission --test role_cli --test skill --test cli_docs --test orchestration_long_lived~、~cargo test --locked -p herdr-core --test m0~、~cargo test --locked -p herdr-core --test compat~ 全部通过；~cargo fmt --all -- --check~、~cargo clippy --locked --workspace --all-targets -- -D warnings~ 与 ~just check~ 退出 0；无 MyConf、用户配置、已安装技能或生产核心改动，相关证据记录在获批窗口的验证结果中。

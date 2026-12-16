@@ -85,13 +85,18 @@ torcho swarm monitor team
 torcho swarm monitor team --idle-seconds 120 --probe --wake
 ```
 
-Permissions follow the orchestration operation table. Coordinator credentials
-(`TORCHO_COORDINATOR_TOKEN` or the coordinator token file) hold `swarm.join`,
-`swarm.state`, `swarm.wake`, and `swarm.monitor --wake`, in addition to every
-worker row. A worker caller (no coordinator token) may `swarm.post` and
-`swarm.wait` for board participation, and may read `roster` and read-only
-`monitor`. Wrong or absent coordinator credentials resolve as the worker role
-and are refused with typed `role_denied` before any write. `--json` prints the
-same typed result fields as the table above; failures print the typed
-`{error: {kind, message, hint}}` shape and name the next `torcho swarm`
+Permissions follow the orchestration operation table. A run terminal's
+`run_capability` and `run_generation` resolve its recorded role before any
+coordinator token, and a bound non-coordinator caller suppresses a coordinator
+token; `--caller` alone grants nothing. Coordinator credentials
+(`TORCHO_COORDINATOR_TOKEN` or the coordinator token file) or a coordinator-role
+run capability hold `swarm.join`, `swarm.state`, `swarm.wake`, and
+`swarm.monitor --wake`, in addition to every worker row. A worker or planner run
+capability, or a worker caller without coordinator credentials, may `swarm.post`
+and `swarm.wait` for board participation, and may read `roster` and read-only
+`monitor`. Wrong or absent run capabilities grant no recorded role; without a
+valid coordinator capability or a non-coordinator binding, administrative
+operations are refused with typed `role_denied` before any write. `--json`
+prints the same typed result fields as the table above; failures print the
+typed `{error: {kind, message, hint}}` shape and name the next `torcho swarm`
 command.

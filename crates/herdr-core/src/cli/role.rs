@@ -4,7 +4,9 @@
 
 use super::Out;
 use crate::orchestration::role_config::{self, Roots};
-use crate::orchestration::roles::{LEGAL_ROLES, Operation, Role, WorkRole, holds};
+use crate::orchestration::roles::{
+    LEGAL_ROLES, Operation, Role, WorkRole, delegation_guidance, delegation_targets, holds,
+};
 use crate::orchestration::run::policy;
 use crate::orchestration::run::{ReclaimPolicy, Survival};
 use crate::rpc::RpcError;
@@ -71,6 +73,9 @@ fn detail(roots: &Roots, work_role: WorkRole) -> Result<(Option<Out>, i32), RpcE
         .filter(|operation| !holds(profile.permission, **operation))
         .map(Operation::name)
         .collect();
+    let may_delegate = holds(profile.permission, Operation::Delegate);
+    let delegate_targets = delegation_targets(work_role, profile.permission);
+    let guidance = delegation_guidance(work_role, profile.permission);
 
     let mut human = format!(
         "work_role: {}\ndefault_permission: {}\nceiling: {}\n",
@@ -93,17 +98,15 @@ fn detail(roots: &Roots, work_role: WorkRole) -> Result<(Option<Out>, i32), RpcE
     match (&profile.source, level) {
         (Some(source), level) => {
             human.push_str(&format!("profile_source: {} ({level})\n", source.display()));
-            if profile.body.is_empty() {
-                human.push_str("role_body: (empty)\n");
-            } else {
-                human.push_str(&format!("role_body:\n{}\n", profile.body));
-            }
         }
         (None, _) => {
-            human.push_str(
-                "profile_source: none (no profile file; built-in default has no role description body)\nrole_body: none\n",
-            );
+            human.push_str("profile_source: none (no profile file; built-in role contract applies)\n");
         }
+    }
+    if profile.body.is_empty() {
+        human.push_str("role_body: (empty)\n");
+    } else {
+        human.push_str(&format!("role_body:\n{}\n", profile.body));
     }
     if profile.skill_entries.is_empty() {
         human.push_str("skills: none\n");
@@ -115,6 +118,10 @@ fn detail(roots: &Roots, work_role: WorkRole) -> Result<(Option<Out>, i32), RpcE
     }
     human.push_str(&format!("permitted_operations: {}\n", join_or_none(&permitted)));
     human.push_str(&format!("denied_operations: {}\n", join_or_none(&denied)));
+    human.push_str(&format!("delegation: may_delegate={} targets={}\n", may_delegate, join_or_none(&delegate_targets)));
+    if let Some(guidance) = guidance {
+        human.push_str(&format!("delegation_guidance: {guidance}\n"));
+    }
 
     let value = json!({
         "checkout": roots.checkout.display().to_string(),
@@ -132,6 +139,11 @@ fn detail(roots: &Roots, work_role: WorkRole) -> Result<(Option<Out>, i32), RpcE
             "skills": profile.skills.iter().map(|path| path.display().to_string()).collect::<Vec<_>>(),
         },
         "operations": {"permitted": permitted, "denied": denied},
+        "delegation": {
+            "may_delegate": may_delegate,
+            "targets": delegate_targets,
+            "guidance": guidance,
+        },
     });
     Ok((Some(Out { human, json: value }), 0))
 }
@@ -160,6 +172,9 @@ fn list(roots: &Roots) -> Result<(Option<Out>, i32), RpcError> {
                     Some(path) => format!("{level} ({path})"),
                     None => level.to_string(),
                 };
+                let may_delegate = holds(profile.permission, Operation::Delegate);
+                let delegate_targets = delegation_targets(work_role, profile.permission);
+                let guidance = delegation_guidance(work_role, profile.permission);
                 let line = format!(
                     "{}: default_permission={} lifecycle={kind} profile={profile_text} effective_permission={effective_text}",
                     work_role.name(),
@@ -177,6 +192,11 @@ fn list(roots: &Roots) -> Result<(Option<Out>, i32), RpcError> {
                             "source": source,
                             "level": level,
                             "error": null,
+                        },
+                        "delegation": {
+                            "may_delegate": may_delegate,
+                            "targets": delegate_targets,
+                            "guidance": guidance,
                         },
                     }),
                     line,
@@ -204,6 +224,7 @@ fn list(roots: &Roots) -> Result<(Option<Out>, i32), RpcError> {
                             "level": null,
                             "error": {"kind": error.kind, "message": error.message, "hint": error.hint},
                         },
+                        "delegation": Value::Null,
                     }),
                     line,
                 )
@@ -216,8 +237,12 @@ fn list(roots: &Roots) -> Result<(Option<Out>, i32), RpcError> {
     Ok((Some(Out { human: lines.join("\n"), json: value }), if any_invalid { 1 } else { 0 }))
 }
 
-fn join_or_none(names: &[&str]) -> String {
-    if names.is_empty() { "none".to_string() } else { names.join(", ") }
+fn join_or_none<T: AsRef<str>>(names: &[T]) -> String {
+    if names.is_empty() {
+        "none".to_string()
+    } else {
+        names.iter().map(|name| name.as_ref()).collect::<Vec<&str>>().join(", ")
+    }
 }
 
 #[cfg(test)]
@@ -255,7 +280,7 @@ mod tests {
     }
 
     #[test]
-    fn detail_without_a_profile_reports_defaults_and_no_role_body() {
+    fn detail_without_a_profile_reports_defaults_and_builtin_contract() {
         let root = scratch();
         let (out, code) = detail(&roots(&root), WorkRole::Architect).expect("default detail");
         assert_eq!(code, 0);
@@ -266,11 +291,17 @@ mod tests {
             "ceiling: planner",
             "effective_permission: planner (matches default and ceiling)",
             "lifecycle: reclaim_policy never survival independent (long-lived)",
-            "profile_source: none (no profile file; built-in default has no role description body)",
-            "role_body: none",
+            "profile_source: none (no profile file; built-in role contract applies)",
+            "role_body:\n## Role contract: architect",
+            "## Report contract",
+            "Conclusion:",
+            "Evidence:",
+            "Uncovered:",
             "skills: none",
-            "permitted_operations: workspace.create, workspace.preflight, lease.release (own lease), run.report (own attempt)",
-            "denied_operations: delegate, workspace.merge",
+            "permitted_operations: delegate, workspace.create, workspace.preflight, lease.release (own lease), run.report (own attempt), swarm.post, swarm.wait",
+            "denied_operations: workspace.merge, workspace.remove",
+            "delegation: may_delegate=true targets=architect, planner, executor, reviewer, explorer, tester, writer, researcher, worker",
+            "delegation_guidance: prefer delegating a planner for planned work; direct delegation of any allowed role is permitted",
         ] {
             assert!(out.human.contains(needle), "missing {needle:?}: {}", out.human);
         }
@@ -282,12 +313,15 @@ mod tests {
         assert_eq!(out.json["lifecycle"], json!({"reclaim_policy": "never", "survival": "independent"}));
         assert_eq!(out.json["profile"]["source"], Value::Null);
         assert_eq!(out.json["profile"]["level"], "none");
-        assert_eq!(out.json["profile"]["body"], "");
+        let body = out.json["profile"]["body"].as_str().expect("body");
+        assert!(body.contains("AGENTS.md is the only repository file you may write"));
+        assert_eq!(body.matches("Conclusion:").count(), 1);
         assert_eq!(out.json["profile"]["skill_entries"], json!([]));
         assert_eq!(out.json["profile"]["skills"], json!([]));
         assert_eq!(
             out.json["operations"]["permitted"],
             json!([
+                "delegate",
                 "workspace.create",
                 "workspace.preflight",
                 "lease.release (own lease)",
@@ -296,7 +330,26 @@ mod tests {
                 "swarm.wait"
             ])
         );
-        assert_eq!(out.json["operations"]["denied"].as_array().expect("denied").len(), 16);
+        assert_eq!(out.json["operations"]["denied"].as_array().expect("denied").len(), 15);
+        assert_eq!(out.json["delegation"]["may_delegate"], true);
+        assert_eq!(
+            out.json["delegation"]["targets"],
+            json!([
+                "architect",
+                "planner",
+                "executor",
+                "reviewer",
+                "explorer",
+                "tester",
+                "writer",
+                "researcher",
+                "worker"
+            ])
+        );
+        assert_eq!(
+            out.json["delegation"]["guidance"],
+            "prefer delegating a planner for planned work; direct delegation of any allowed role is permitted"
+        );
         fs::remove_dir_all(root).expect("clean up");
     }
 
@@ -317,10 +370,11 @@ mod tests {
             "effective_permission: reviewer (lowered from planner to reviewer)".to_string(),
             "lifecycle: reclaim_policy never survival independent (long-lived)".to_string(),
             format!("profile_source: {} (project)", profile.display()),
-            "role_body:\nline one\nline two\n".to_string(),
+            "## Profile supplement\n\nline one\nline two".to_string(),
             format!("  review-skill -> {}", skill.display()),
             "permitted_operations: workspace.preflight, lease.release (own lease), run.report (own attempt), swarm.post, swarm.wait"
                 .to_string(),
+            "delegation: may_delegate=false targets=none".to_string(),
         ] {
             assert!(out.human.contains(&needle), "missing {needle:?}: {}", out.human);
         }
@@ -333,7 +387,8 @@ mod tests {
         assert_eq!(out.json["lifecycle"], json!({"reclaim_policy": "never", "survival": "independent"}));
         assert_eq!(out.json["profile"]["source"], profile.display().to_string());
         assert_eq!(out.json["profile"]["level"], "project");
-        assert_eq!(out.json["profile"]["body"], "line one\nline two");
+        assert!(out.json["profile"]["body"].as_str().unwrap().contains("## Role contract: planner"));
+        assert!(out.json["profile"]["body"].as_str().unwrap().ends_with("## Profile supplement\n\nline one\nline two"));
         assert_eq!(out.json["profile"]["skill_entries"], json!(["review-skill"]));
         assert_eq!(out.json["profile"]["skills"], json!([skill.display().to_string()]));
         assert_eq!(
@@ -346,6 +401,48 @@ mod tests {
                 "swarm.wait"
             ])
         );
+        assert_eq!(out.json["operations"]["denied"].as_array().expect("denied").len(), 17);
+        assert_eq!(out.json["delegation"]["may_delegate"], false);
+        assert_eq!(out.json["delegation"]["targets"], json!([]));
+        assert_eq!(out.json["delegation"]["guidance"], Value::Null);
+        fs::remove_dir_all(root).expect("clean up");
+    }
+
+    #[test]
+    fn detail_for_researcher_reports_read_only_permission_and_no_delegate_targets() {
+        let root = scratch();
+        let (out, code) = detail(&roots(&root), WorkRole::Researcher).expect("researcher detail");
+        assert_eq!(code, 0);
+        let out = out.expect("out");
+        for needle in [
+            "work_role: researcher",
+            "default_permission: reviewer",
+            "ceiling: reviewer",
+            "effective_permission: reviewer (matches default and ceiling)",
+            "lifecycle: reclaim_policy when_done survival ephemeral_parent (one-shot)",
+            "## Role contract: researcher",
+            "Write no files",
+            "Conclusion:",
+            "Evidence:",
+            "Uncovered:",
+            "permitted_operations: workspace.preflight, lease.release (own lease), run.report (own attempt), swarm.post, swarm.wait",
+            "denied_operations: delegate, workspace.create",
+            "delegation: may_delegate=false targets=none",
+        ] {
+            assert!(out.human.contains(needle), "missing {needle:?}: {}", out.human);
+        }
+        let permitted = out.json["operations"]["permitted"].as_array().expect("permitted");
+        let denied = out.json["operations"]["denied"].as_array().expect("denied");
+        for operation in ["delegate", "workspace.create", "workspace.merge", "workspace.remove", "lease.acquire"] {
+            assert!(
+                denied.iter().any(|value| value.as_str() == Some(operation)),
+                "researcher denied misses {operation}"
+            );
+            assert!(!permitted.iter().any(|value| value.as_str() == Some(operation)), "researcher permits {operation}");
+        }
+        assert_eq!(out.json["delegation"]["may_delegate"], false);
+        assert_eq!(out.json["delegation"]["targets"], json!([]));
+        assert_eq!(out.json["lifecycle"], json!({"reclaim_policy": "when_done", "survival": "ephemeral_parent"}));
         fs::remove_dir_all(root).expect("clean up");
     }
 
@@ -357,7 +454,9 @@ mod tests {
         let out = out.expect("out");
         assert!(out.human.contains(&format!("profile_source: {} (user)", user.display())), "{}", out.human);
         assert_eq!(out.json["profile"]["level"], "user");
-        assert_eq!(out.json["profile"]["body"], "user body");
+        let body = out.json["profile"]["body"].as_str().expect("user body");
+        assert!(body.contains("## Role contract: executor"));
+        assert!(body.ends_with("## Profile supplement\n\nuser body"), "{body}");
         assert_eq!(out.json["effective_permission"], "worker");
         assert_eq!(out.json["lifecycle"], json!({"reclaim_policy": "when_done", "survival": "ephemeral_parent"}));
         let project = write_profile(&root, "checkout/.torcho", "executor", "---\n---\nproject body\n");
@@ -365,7 +464,9 @@ mod tests {
         let out = out.expect("out");
         assert!(out.human.contains(&format!("profile_source: {} (project)", project.display())), "{}", out.human);
         assert_eq!(out.json["profile"]["level"], "project");
-        assert_eq!(out.json["profile"]["body"], "project body");
+        let body = out.json["profile"]["body"].as_str().expect("project body");
+        assert!(body.contains("## Role contract: executor"));
+        assert!(body.ends_with("## Profile supplement\n\nproject body"), "{body}");
         fs::remove_dir_all(root).expect("clean up");
     }
 
@@ -411,6 +512,15 @@ mod tests {
         assert_eq!(architect["lifecycle"], json!({"reclaim_policy": "never", "survival": "independent"}));
         assert_eq!(architect["profile"]["level"], "none");
         assert!(architect["profile"]["error"].is_null());
+        assert_eq!(architect["delegation"]["may_delegate"], true);
+        assert_eq!(architect["delegation"]["targets"].as_array().expect("architect targets").len(), 9);
+        assert!(
+            architect["delegation"]["guidance"].as_str().expect("guidance").contains("prefer delegating a planner")
+        );
+        let researcher = rows.iter().find(|row| row["work_role"] == "researcher").expect("researcher row");
+        assert_eq!(researcher["delegation"]["may_delegate"], false);
+        assert_eq!(researcher["delegation"]["targets"], json!([]));
+        assert_eq!(worker["delegation"], Value::Null);
         fs::remove_dir_all(root).expect("clean up");
     }
 
@@ -421,6 +531,7 @@ mod tests {
         for (role, text, kind, needle) in [
             ("worker", "---\npermission: reviewer\n---\n", "invalid_role_profile", "ceiling"),
             ("architect", "---\npermission: planner\n", "invalid_role_profile", "never closes"),
+            ("executor", "---\nunknown: value\n---\n", "invalid_role_profile", "unknown frontmatter key"),
             ("reviewer", "---\nskills: missing-skill\n---\n", "role_skill_not_found", "missing-skill"),
         ] {
             write_profile(&root, "checkout/.torcho", role, text);

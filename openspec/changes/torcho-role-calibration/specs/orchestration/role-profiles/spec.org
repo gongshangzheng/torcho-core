@@ -1,0 +1,96 @@
+#+TITLE: Spec Delta — orchestration/role-profiles
+
+* Purpose
+
+本能力定义 ~torcho~ 派发角色配置、技能解析、运行环境与角色说明注入、模板首条消息衔接、内置 ~pi~ 适配以及终端标签与挂载契约。
+
+* ADDED Requirements
+
+** Requirement: Built-in role contracts are core-owned and profiles supplement them
+十个合法工作角色 SHALL 各自拥有 ~torcho-core~ 内置契约，覆盖职责、读写边界、禁止事项与唯一的共享报告契约；共享报告契约固定使用 ~Conclusion:~、~Evidence:~ 与 ~Uncovered:~ 标签且只注入说明，不改变输出捕获、验收或验证。角色集合保持封闭；profile 正文只能作为 ~## Profile supplement~ 追加，不能删除或替换基线；未知 frontmatter 键以 ~invalid_role_profile~ 显式拒绝。
+
+*** Scenario: Missing profile still provides the full contract
+- *WHEN* 一个合法角色既没有用户级 profile 也没有项目级 profile，执行派发
+- *THEN* 有效角色正文包含该角色的职责、读写边界、禁止事项与唯一的共享报告契约，运行仍写出角色说明文件
+
+*** Scenario: Profile supplement is additive
+- *WHEN* 用户级或项目级 profile 提供角色正文
+- *THEN* 有效角色正文先包含内置角色契约与共享报告契约，再以 ~## Profile supplement~ 包含 profile 正文；内置禁止事项与唯一的报告契约保持不变
+
+*** Scenario: Unknown frontmatter key is diagnosed
+- *WHEN* profile 的 frontmatter 包含 ~permission~ 与 ~skills~ 之外的键
+- *THEN* 角色解析以 ~invalid_role_profile~ 拒绝并命名未知键与允许键，未创建运行、工作区、终端或租约
+
+*** Scenario: Architect and planner boundaries remain distinct
+- *WHEN* 读取 ~architect~ 与 ~planner~ 的内置契约
+- *THEN* ~architect~ 保持仓库只读且仅允许写 ~AGENTS.md~，~planner~ 负责规划与任务状态编排，报告契约不改变任何验收或验证结果
+
+* MODIFIED Requirements
+
+** Requirement: Role profiles resolve from two levels once at admission
+派发准入阶段 SHALL 解析工作角色的两级角色配置：用户级位于 ~$XDG_CONFIG_HOME/torcho/roles/<角色词>.md~，未设置 ~XDG_CONFIG_HOME~ 时回落 ~$HOME/.config/torcho/roles/<角色词>.md~；项目级位于 ~<checkout>/.torcho/roles/<角色词>.md~，存在时覆盖用户级同名文件。两级均缺失时 SHALL 使用核心内置角色契约作为有效角色正文，不加载技能并继续派发，运行仍写出角色说明文件。存在 profile 时 SHALL 将其正文作为 ~## Profile supplement~ 追加到内置契约之后。文件存在但 frontmatter 格式非法或包含未知键时 SHALL 在准入阶段以类型化错误 fail-closed 拒绝派发。解析结果 SHALL 在准入时固化，运行期间不回读。
+
+*** Scenario: Project profile overrides user profile
+- *WHEN* 同一个工作角色在用户级与项目级都存在配置文件
+- *THEN* 派发使用项目级 profile 作为追加补充，有效正文包含内置契约与项目级补充，项目级权限与技能覆盖用户级同名事实
+
+*** Scenario: Missing profiles use the builtin default
+- *WHEN* 用户级与项目级角色配置文件都不存在
+- *THEN* 派发按内置契约成功继续，不加载技能，~TORCHO_ROLE_FILE~ 指向写出内置契约的角色说明文件且 ~TORCHO_SKILLS~ 为空字符串
+
+*** Scenario: Invalid frontmatter refuses before admission
+- *WHEN* 角色配置文件缺少 frontmatter、frontmatter 行无法解析或包含未知键
+- *THEN* 派发在准入阶段以类型化错误拒绝，未创建运行、工作区、终端或租约
+
+*** Scenario: Parsed profile is not reread during the run
+- *WHEN* 运行启动后角色配置文件被修改或删除
+- *THEN* 该运行继续使用准入时固化的角色正文、权限与技能清单
+
+** Requirement: Role profile frontmatter validates permission ceiling and skills
+角色配置文件的 frontmatter SHALL 只识别 ~permission~ 与 ~skills~ 两个键；出现任何未知键时 SHALL 以类型化错误 ~invalid_role_profile~ 拒绝并命名未知键与允许键，不得静默忽略。~permission~ SHALL 取四级权限档位之一，且不得高于该工作角色的缺省封顶；审阅类三角色 ~reviewer~、~explorer~ 与 ~researcher~ 的封顶为 ~reviewer~，其他角色以其缺省映射档位为封顶。越过封顶、非法档位、非法技能名、含路径穿越段或控制字符的技能条目 SHALL 在准入边界 fail-closed 拒绝派发并返回类型化错误。
+
+*** Scenario: Lower permission is accepted
+- *WHEN* ~architect~ 的角色配置把 ~permission~ 设为 ~reviewer~
+- *THEN* 派发接受该配置，运行权限档位为 ~reviewer~ 且工作角色为 ~architect~
+
+*** Scenario: Raising a role above its ceiling is refused
+- *WHEN* ~reviewer~ 的角色配置把 ~permission~ 设为 ~worker~ 或 ~planner~、~coordinator~
+- *THEN* 派发以类型化错误拒绝并命名该角色封顶，未创建运行
+
+*** Scenario: Invalid skill entry or path traversal is refused
+- *WHEN* ~skills~ 条目包含斜杠的裸技能名、~..~ 路径穿越段、NUL 或控制字符
+- *THEN* 派发以类型化错误拒绝并命名违规条目，未创建运行
+
+*** Scenario: Unknown frontmatter key is ignored
+- *WHEN* 角色配置包含未识别的 frontmatter 键
+- *THEN* 该键不再按旧行为忽略；派发以 ~invalid_role_profile~ fail-closed 拒绝，错误命名未知键与允许的 ~permission~、~skills~，未创建运行
+
+** Requirement: Run environment and role description file stay outside the git worktree
+派发运行终端 SHALL 始终注入 ~TORCHO_ROLE~、~TORCHO_PERM~、~TORCHO_TITLE~、~TORCHO_RUN_ID~、~TORCHO_SKILLS~ 与 ~TORCHO_ROLE_FILE~；无技能时 ~TORCHO_SKILLS~ 为空字符串。每次派发运行 SHALL 在启动前原子写入 ~<state>/orchestration/roles/<run_id>.md~，使 ~TORCHO_ROLE_FILE~ 始终为存在文件的绝对路径；文件内容包含角色身份、权限、任务标题、技能清单、内置角色契约与存在的 ~## Profile supplement~，并包含唯一的共享报告契约。目录权限仅当前用户可进入，文件权限仅当前用户可读写。该路径 SHALL 位于 git 工作树之外；启动失败时清理，运行存续期间留存，~run.close~ 时删除。
+
+*** Scenario: Environment variables are always present with explicit empty values
+- *WHEN* 一个没有角色配置文件且没有技能的运行启动
+- *THEN* 运行终端环境中 ~TORCHO_ROLE~、~TORCHO_PERM~、~TORCHO_TITLE~、~TORCHO_RUN_ID~ 为非空值，~TORCHO_SKILLS~ 为空字符串，~TORCHO_ROLE_FILE~ 为非空的角色说明文件绝对路径
+
+*** Scenario: Role description file path and mode
+- *WHEN* 一个带或不带角色配置的运行在终端启动前完成准备
+- *THEN* ~<state>/orchestration/roles/<run_id>.md~ 存在且仅当前用户可读写，父目录仅当前用户可进入，文件内容包含内置角色契约、声明的技能清单与存在的 profile 补充
+
+*** Scenario: Role file does not pollute git status
+- *WHEN* 角色说明文件写入后在工作区执行 ~git status --short~
+- *THEN* 输出不含该角色说明文件，工作树保持干净
+
+*** Scenario: Role file cleanup follows run lifecycle
+- *WHEN* 终端启动失败或运行记录到达 ~run.close~
+- *THEN* 启动失败时角色说明文件立即删除，运行停放、接手与结算期间文件留存，~run.close~ 后文件删除
+
+** Requirement: Template first message inserts role body between template body and task
+程序首 token 命中现有 Herdr 模板时，首条消息 SHALL 按模板正文、有效角色正文、任务文本的顺序拼接，各部分以空行分隔；有效角色正文由核心内置角色契约与存在的 profile 补充构成，并在无 profile 时仍非空。程序不命中模板时，核心 SHALL 不向终端追加任何额外输入，角色说明仅经环境变量与 ~TORCHO_ROLE_FILE~ 传递。
+
+*** Scenario: Template first message ordering
+- *WHEN* 派发程序首 token 命中模板，且角色配置没有 profile 或带有 profile 补充
+- *THEN* 代理就绪后收到的首条消息依次包含模板正文、内置角色契约、存在的 profile 补充与任务文本
+
+*** Scenario: Non-template program receives no extra input
+- *WHEN* 派发程序不命中任何模板
+- *THEN* 核心在启动后不向该终端追加输入，角色说明仍通过环境变量与角色说明文件提供

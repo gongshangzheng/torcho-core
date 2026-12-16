@@ -1,0 +1,26 @@
+#+TITLE: Spec Delta — orchestration/role-profiles
+
+* ADDED Requirements
+
+** Requirement: Offline role output reports the delegation matrix
+~torcho role~ SHALL report delegation facts offline: human detail adds ~delegation: may_delegate=<bool> targets=<roles>~ and architect ~delegation_guidance~; JSON detail and list rows add a ~delegation~ object with ~may_delegate~, ~targets~, and ~guidance~. Targets follow the role matrix and effective permission, and help text SHALL mention delegation targets.
+
+*** Scenario: Architect role output carries targets and guidance
+- *WHEN* ~torcho role architect --json~ runs offline with no profile
+- *THEN* ~delegation.may_delegate~ is true, ~delegation.targets~ includes ~architect~, ~planner~, ~executor~, and ~researcher~ and excludes default ~coordinator~, and ~delegation.guidance~ prefers delegating a planner while allowing direct delegation
+
+*** Scenario: Planner role output lists only subordinate targets
+- *WHEN* ~torcho role planner --json~ runs offline with no profile
+- *THEN* ~delegation.targets~ is exactly ~executor~, ~reviewer~, ~explorer~, ~tester~, ~writer~, ~researcher~, and ~worker~ and ~delegation.guidance~ is null
+
+*** Scenario: Researcher role output is read-only with no delegation
+- *WHEN* ~torcho role researcher --json~ runs offline
+- *THEN* ~delegation.may_delegate~ is false, ~delegation.targets~ is empty, the effective permission is ~reviewer~, and the built-in contract states read-only investigation with no file writes
+
+*** Scenario: Lowered planner role output loses delegation
+- *WHEN* a planner project profile sets ~permission: reviewer~
+- *THEN* ~delegation.may_delegate~ is false, ~delegation.targets~ is empty, and ~delegate~ and ~workspace.create~ are in denied operations
+
+*** Scenario: Role help describes delegation targets
+- *WHEN* ~torcho role --help~ and ~torcho delegate --help~ are printed
+- *THEN* the role help names delegation targets and the delegate help describes coordinator, architect, and planner delegation and researcher read-only status

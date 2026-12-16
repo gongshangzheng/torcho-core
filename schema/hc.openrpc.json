@@ -7813,6 +7813,28 @@
               "null"
             ]
           }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
         }
       ],
       "result": {
@@ -7893,6 +7915,28 @@
           "schema": {
             "type": [
               "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
               "null"
             ]
           }
@@ -7998,6 +8042,28 @@
           }
         },
         {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
           "description": "Expected target branch in the main checkout; omitted accepts the\nchecked-out branch after recording it in the result.",
           "name": "target_branch",
           "required": false,
@@ -8082,6 +8148,28 @@
           "schema": {
             "type": [
               "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
               "null"
             ]
           }
@@ -8210,6 +8298,28 @@
           "schema": {
             "description": "`write` or `read`.",
             "type": "string"
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         {
@@ -8488,6 +8598,28 @@
               "null"
             ]
           }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
         }
       ],
       "result": {
@@ -8552,6 +8684,28 @@
           "schema": {
             "description": "Non-empty reason, recorded in the audit.",
             "type": "string"
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         }
       ],
@@ -8751,13 +8905,35 @@
           }
         },
         {
-          "description": "The admitted work role: architect, planner, executor, reviewer, explorer, tester, writer,\nresearcher, coordinator, or worker; omitted uses the graph role or worker.",
+          "description": "The admitted work role: architect, planner, executor, reviewer, explorer, tester, writer,\nresearcher, coordinator, or worker; omitted uses the graph role or worker. A coordinator\nmay delegate any role; an architect may delegate any work role within its effective\npermission tier (prefer a planner for planned work); a planner may delegate only\nexecutor, reviewer, explorer, tester, writer, researcher, or worker. A lowered profile\nloses delegate.",
           "name": "role",
           "required": false,
           "schema": {
-            "description": "The admitted work role: architect, planner, executor, reviewer, explorer, tester, writer,\nresearcher, coordinator, or worker; omitted uses the graph role or worker.",
+            "description": "The admitted work role: architect, planner, executor, reviewer, explorer, tester, writer,\nresearcher, coordinator, or worker; omitted uses the graph role or worker. A coordinator\nmay delegate any role; an architect may delegate any work role within its effective\npermission tier (prefer a planner for planned work); a planner may delegate only\nexecutor, reviewer, explorer, tester, writer, researcher, or worker. A lowered profile\nloses delegate.",
             "type": [
               "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
               "null"
             ]
           }
@@ -8809,11 +8985,11 @@
           }
         },
         {
-          "description": "Existing workspace id to continue on (successor handover).",
+          "description": "Existing workspace id to continue on (successor handover); coordinator callers only.",
           "name": "workspace_id",
           "required": false,
           "schema": {
-            "description": "Existing workspace id to continue on (successor handover).",
+            "description": "Existing workspace id to continue on (successor handover); coordinator callers only.",
             "type": [
               "string",
               "null"
@@ -9198,6 +9374,28 @@
           }
         },
         {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
           "name": "run_id",
           "required": true,
           "schema": {
@@ -9383,6 +9581,28 @@
           }
         },
         {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
           "name": "run_id",
           "required": true,
           "schema": {
@@ -9470,6 +9690,28 @@
           }
         },
         {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
           "name": "run_id",
           "required": true,
           "schema": {
@@ -9550,6 +9792,28 @@
           }
         },
         {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
           "name": "run_id",
           "required": true,
           "schema": {
@@ -9625,6 +9889,28 @@
           "schema": {
             "type": [
               "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
               "null"
             ]
           }
@@ -9734,6 +10020,28 @@
           "schema": {
             "type": [
               "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
               "null"
             ]
           }
@@ -9970,6 +10278,28 @@
               "null"
             ]
           }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
         }
       ],
       "result": {
@@ -10097,6 +10427,16 @@
           }
         },
         {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
           "name": "coordinator_token",
           "required": false,
           "schema": {
@@ -10133,6 +10473,28 @@
             "description": "Optional role word recorded on the member.",
             "type": [
               "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
               "null"
             ]
           }
@@ -10309,6 +10671,16 @@
           }
         },
         {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
           "name": "coordinator_token",
           "required": false,
           "schema": {
@@ -10325,6 +10697,28 @@
           "schema": {
             "description": "Member name.",
             "type": "string"
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         {
@@ -10438,6 +10832,16 @@
           }
         },
         {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
           "name": "coordinator_token",
           "required": false,
           "schema": {
@@ -10467,6 +10871,28 @@
             "default": false,
             "description": "Persist the message without waking its mention targets.",
             "type": "boolean"
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         {
@@ -10555,11 +10981,43 @@
           }
         },
         {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
           "name": "coordinator_token",
           "required": false,
           "schema": {
             "type": [
               "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
               "null"
             ]
           }
@@ -10671,6 +11129,16 @@
           }
         },
         {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
           "name": "coordinator_token",
           "required": false,
           "schema": {
@@ -10687,6 +11155,28 @@
           "schema": {
             "description": "Registered member name to wait as.",
             "type": "string"
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         {
@@ -10774,6 +11264,16 @@
           }
         },
         {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
           "name": "coordinator_token",
           "required": false,
           "schema": {
@@ -10804,6 +11304,28 @@
             "default": false,
             "description": "Correct declared liveness with the core's terminal registry (read-only).",
             "type": "boolean"
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         {

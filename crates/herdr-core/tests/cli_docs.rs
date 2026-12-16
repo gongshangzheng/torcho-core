@@ -332,6 +332,16 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "torcho role help describes the listing: {}",
         reference["role"]
     );
+    assert!(
+        reference["role"].contains("delegation targets"),
+        "torcho role help names delegation targets: {}",
+        reference["role"]
+    );
+    assert!(
+        reference["delegate"].contains("architect"),
+        "torcho delegate help names architect delegation: {}",
+        reference["delegate"]
+    );
     for path in ["skill install", "skill check"] {
         assert_eq!(flag_value(&reference[path], "--global"), Some(false), "torcho {path} presents --global");
     }
@@ -339,6 +349,16 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
     assert!(
         reference["delegate"].contains("unique id prefix of at least 4 characters"),
         "torcho delegate help names the leaf selector forms: {}",
+        reference["delegate"]
+    );
+    assert!(
+        reference["delegate"].contains("planner") && reference["delegate"].contains("coordinator"),
+        "torcho delegate help names caller role limits: {}",
+        reference["delegate"]
+    );
+    assert!(
+        reference["delegate"].contains("coordinator callers only"),
+        "torcho delegate help marks workspace reuse coordinator-only: {}",
         reference["delegate"]
     );
 

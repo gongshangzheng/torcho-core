@@ -14,9 +14,11 @@ defaults for any role, for example a one-shot planner with
 `--survival ephemeral_parent --reclaim-policy when_done`, or a long-lived
 executor with `--survival independent --reclaim-policy never`. Use an
 explicit override only when the task shape, not the role, decides the
-lifetime. Reclaim policy governs only the run record: no policy deletes a
-physical worktree or branch, and `torcho reap` and `torcho close` never run
-`git worktree remove`.
+lifetime. A read-only `researcher` child uses the one-shot defaults and reports
+through its final trailing output, while a `planner` child is long-lived and
+independent; both record the calling terminal as `parent_terminal`. Reclaim
+policy governs only the run record: no policy deletes a physical worktree or
+branch, and `torcho reap` and `torcho close` never run `git worktree remove`.
 
 A long-lived run needs a program that stays alive between prompts, such as
 interactive `pi` without `-p`. A one-shot program (`pi -p`, a script, a test

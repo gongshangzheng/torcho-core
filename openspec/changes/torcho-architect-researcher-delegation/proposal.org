@@ -1,0 +1,41 @@
+#+TITLE: architect 派发 planner 与只读 researcher 子代理
+
+* Why
+
+主人要求 ~architect~ 至少能派出 ~planner~，并需要 ~researcher~ 这种只读子代理。审计当前角色定义、权限矩阵、delegate admission、租约与 ~torcho role~ 输出后确认：现有 #104（~2827e5f~，planner/architect delegate）把 ~architect~ 与 ~planner~ 都限制在从属工作角色集合，禁止派发 ~planner~、~architect~、~coordinator~；#105（~0b57a79~，角色契约校准）已为十个角色提供内置契约，但把 ~researcher~ 定义为可写 ~docs/research/**~。本变更在不改写 #104 令牌身份门禁与 #105 契约归属的前提下，补齐 architect 的任意角色派发权限与 researcher 的只读子代理契约、派发路径、生命周期与汇报边界。
+
+* What Changes
+
+** 角色权限矩阵与 delegate admission
+
+- ~coordinator~ 可派发全部十个工作角色。
+- ~architect~ 可派发任意工作角色，包括 ~planner~、~architect~、~executor~、~researcher~ 等；目标角色 profile 解析后的生效权限仍不得高于调用者生效权限（~architect~ 默认 ~planner~ 档位，默认 ~coordinator~ 目标因越权被拒绝，降低目标 profile 权限后可派发）。
+- ~planner~ 仍只可派发从属工作角色 ~executor~、~reviewer~、~explorer~、~tester~、~writer~、~researcher~、~worker~，不可派发 ~planner~、~architect~、~coordinator~。
+- ~reviewer~、~explorer~、~researcher~、~executor~、~tester~、~writer~、~worker~ 不可派发；降权到 ~reviewer~ 或 ~worker~ 的 ~architect~/~planner~ 失去 ~delegate~ 与 ~workspace.create~。
+- 只有 ~coordinator~ 可用 ~--workspace~ 复用工作区。
+- ~architect~ 的默认 guidance 建议先派 ~planner~ 或按计划层级推进、避免默认直接派 ~worker~；这是 guidance，不是硬性拒绝，直接派发任意允许角色保持合法。
+
+** researcher 只读子代理
+
+- ~researcher~ 仍为合法可派发工作角色，默认权限封顶与生效权限为 ~reviewer~；不可 ~delegate~、~workspace.create~、~workspace.merge~、~workspace.remove~、~lease.acquire~、~run.decide~ 等写操作。
+- 内置 ~researcher~ 契约改为只读：全仓只读、不写任何文件（取消 ~docs/research/**~ 写域），只做只读调查并带引用/观察日期/置信度汇报；运行时不解析契约或改变验收判定。
+- ~researcher~ 默认一次性生命周期 ~when_done~/~ephemeral_parent~；~architect~/~planner~ 子运行默认 ~never~/~independent~；子运行记录调用终端为 ~parent_terminal~。
+- 汇报仍使用共享 ~Conclusion:/Evidence:/Uncovered:~ 契约；一次性子运行的尾部输出由运行时捕获为报告，父方通过 ~torcho get~ 或 ~torcho wait~ 读取，不向父终端注入文本。
+
+** CLI、文档与测试
+
+- ~torcho role <role>~ 与 ~torcho role --json~/~--json~ 列表新增 ~delegation.may_delegate~、~delegation.targets~，以及 ~architect~ 的 ~delegation.guidance~；帮助文本说明派发目标、researcher 只读与 architect 默认 guidance。
+- 同步 ~supervision.md~、~roles-and-profiles.md~、~lifecycle-and-rounds.md~、~capabilities-and-tokens.md~、~boundaries.org~ 与 ~skills/torcho/SKILL.md~。
+- 同步 ~DelegateParams.role~ 帮助文本与 ~schema/hc.openrpc.json~ 描述；补充角色矩阵、CLI 离线输出、真实 core/PTY 派发、契约文档一致性和 researcher 只读测试。
+
+* Capabilities
+
+** Modified Capabilities
+
+- ~orchestration/roles-and-reports~：补充 architect 全角色派发矩阵、planner 从属边界、researcher 只读子代理权限与生命周期/汇报契约。
+- ~orchestration/role-profiles~：补充 researcher 只读内置契约与 ~torcho role~ 的 delegation 输出。
+- ~orchestration/host-bridge~：补充 ~torcho delegate~ 与 ~torcho role~ 帮助与离线 JSON 的 delegation 信息。
+
+* Impact
+
+本变更基于 #104（~2827e5f~）与 #105（~0b57a79~）的整合分支实现，复用现有运行能力令牌、角色契约与挂载路径，不新增 RPC 方法或请求字段；~schema/hc.openrpc.json~ 只更新 ~DelegateParams.role~ 描述。未触碰 ~MyConf~、真实用户 profile、已安装技能、生产 core 或运行中的租约；未运行 Cargo/rustc。推荐合并顺序为 #104 → #105 → 本变更（在 #104/#105 合入后 rebase 顶层提交，保留本变更的 architect 派发、researcher 只读与 CLI 输出语义）。

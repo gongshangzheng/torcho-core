@@ -69,7 +69,14 @@ pub(in crate::api) async fn run_wait(core: Ctx<'_>, p: RunWaitParams) -> Result<
 }
 
 pub(in crate::api) async fn run_kill(core: Ctx<'_>, p: RunIdParams) -> Result<RunView, RpcError> {
-    gate(core, p.coordinator_token.as_deref(), Operation::RunKill)?;
+    gate(
+        core,
+        p.coordinator_token.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+        p.caller.as_deref(),
+        Operation::RunKill,
+    )?;
     let address = {
         let st = core.lock();
         let record = get_run(&st, &p.run_id, p.attempt)?;
@@ -89,7 +96,14 @@ pub(in crate::api) async fn run_kill(core: Ctx<'_>, p: RunIdParams) -> Result<Ru
 }
 
 pub(in crate::api) async fn run_reap(core: Ctx<'_>, p: RunIdParams) -> Result<RunView, RpcError> {
-    gate(core, p.coordinator_token.as_deref(), Operation::RunReapClose)?;
+    gate(
+        core,
+        p.coordinator_token.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+        p.caller.as_deref(),
+        Operation::RunReapClose,
+    )?;
     let view = {
         let mut st = core.lock();
         let record = get_run(&st, &p.run_id, p.attempt)?;
@@ -145,7 +159,14 @@ pub(in crate::api) async fn run_reap(core: Ctx<'_>, p: RunIdParams) -> Result<Ru
 }
 
 pub(in crate::api) async fn run_close(core: Ctx<'_>, p: RunIdParams) -> Result<RunView, RpcError> {
-    gate(core, p.coordinator_token.as_deref(), Operation::RunReapClose)?;
+    gate(
+        core,
+        p.coordinator_token.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+        p.caller.as_deref(),
+        Operation::RunReapClose,
+    )?;
     let view = {
         let mut st = core.lock();
         let record = get_run(&st, &p.run_id, p.attempt)?;
@@ -173,7 +194,14 @@ pub(in crate::api) async fn run_close(core: Ctx<'_>, p: RunIdParams) -> Result<R
 }
 
 pub(in crate::api) async fn run_resume(core: Ctx<'_>, p: RunIdParams) -> Result<RunView, RpcError> {
-    gate(core, p.coordinator_token.as_deref(), Operation::RunResume)?;
+    gate(
+        core,
+        p.coordinator_token.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+        p.caller.as_deref(),
+        Operation::RunResume,
+    )?;
     let view = {
         let mut st = core.lock();
         let record = get_run(&st, &p.run_id, p.attempt)?;
@@ -212,7 +240,14 @@ pub(in crate::api) async fn run_resume(core: Ctx<'_>, p: RunIdParams) -> Result<
 }
 
 pub(in crate::api) async fn run_decide(core: Ctx<'_>, p: RunDecideParams) -> Result<RunView, RpcError> {
-    gate(core, p.coordinator_token.as_deref(), Operation::RunDecide)?;
+    gate(
+        core,
+        p.coordinator_token.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+        p.caller.as_deref(),
+        Operation::RunDecide,
+    )?;
     let event = match p.decision.as_str() {
         "accept" => Event::DecideAccept,
         "retry" => Event::DecideRetry,
@@ -354,7 +389,14 @@ pub(in crate::api) async fn run_report(core: Ctx<'_>, p: RunReportParams) -> Res
 }
 
 pub(in crate::api) async fn run_recover(core: Ctx<'_>, p: RunRecoverParams) -> Result<RecoverResult, RpcError> {
-    gate(core, p.coordinator_token.as_deref(), Operation::RunRecover)?;
+    gate(
+        core,
+        p.coordinator_token.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+        p.caller.as_deref(),
+        Operation::RunRecover,
+    )?;
     let store = store(core);
     let result = if p.apply {
         let now = now_ms();

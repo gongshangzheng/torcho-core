@@ -1,5 +1,7 @@
 use super::*;
-use crate::orchestration::roles::WorkRole;
+use crate::orchestration::roles::{
+    KIND_ROLE_DENIED, WorkRole, delegation_permission_refusal, delegation_refusal, may_delegate_work_role,
+};
 
 pub(super) async fn plan_target(
     core: &Core,
@@ -225,7 +227,28 @@ fn parse_mode(p: &DelegateParams) -> Result<DelegateMode, RpcError> {
 
 pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Result<DelegateResult, RpcError> {
     use crate::orchestration::run::{Panel, ReclaimPolicy, Survival, TaskRef};
-    gate(core, p.coordinator_token.as_deref(), Operation::Delegate)?;
+    let caller_role = gate(
+        core,
+        p.coordinator_token.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+        p.caller.as_deref(),
+        Operation::Delegate,
+    )?;
+    let caller_work_role = {
+        let st = core.lock();
+        run_work_role_from_capability(&st, p.run_capability.as_deref(), p.run_generation)?
+    };
+    if p.workspace_id.is_some() && caller_role != Role::Coordinator {
+        return Err(RpcError::new(
+            KIND_ROLE_DENIED,
+            format!(
+                "{} may not delegate with --workspace; reusing an existing workspace is coordinator-only",
+                caller_role.name()
+            ),
+            "omit --workspace so delegate creates a fresh isolated workspace, or ask a coordinator to hand over the workspace",
+        ));
+    }
     if p.program.is_empty() {
         return Err(RpcError::invalid_params(
             "delegate needs a program to run in the run terminal: torcho delegate <spec> -- <program...>",
@@ -330,6 +353,25 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
     let work_role = crate::orchestration::roles::resolve_work_role(requested_role, suggestion);
     let roots = crate::orchestration::role_config::Roots::from_env(&checkout);
     let profile = crate::orchestration::role_config::resolve(work_role, &roots)?;
+    let role_source = if requested_role.is_some() {
+        "explicit --role"
+    } else if suggestion == Some(work_role) {
+        "leaf :ROLE: hint"
+    } else {
+        "the default role"
+    };
+    if !may_delegate_work_role(caller_role, caller_work_role, work_role) {
+        return Err(delegation_refusal(caller_role, work_role, role_source));
+    }
+    if profile.permission.rank() > caller_role.rank() {
+        return Err(delegation_permission_refusal(
+            caller_role,
+            caller_work_role,
+            work_role,
+            profile.permission,
+            role_source,
+        ));
+    }
 
     let sample_now = now_ms();
     let live_terminals = {

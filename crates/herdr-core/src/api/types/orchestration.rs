@@ -20,6 +20,10 @@ pub struct WorkspaceCreateParams {
     pub caller: Option<String>,
     #[arg(skip)]
     pub coordinator_token: Option<String>,
+    #[arg(skip)]
+    pub run_capability: Option<String>,
+    #[arg(skip)]
+    pub run_generation: Option<u64>,
 }
 
 #[derive(Serialize, JsonSchema, Clone, Debug)]
@@ -63,6 +67,10 @@ pub struct WorkspacePreflightParams {
     pub caller: Option<String>,
     #[arg(skip)]
     pub coordinator_token: Option<String>,
+    #[arg(skip)]
+    pub run_capability: Option<String>,
+    #[arg(skip)]
+    pub run_generation: Option<u64>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -94,6 +102,10 @@ pub struct WorkspaceMergeParams {
     pub caller: Option<String>,
     #[arg(skip)]
     pub coordinator_token: Option<String>,
+    #[arg(skip)]
+    pub run_capability: Option<String>,
+    #[arg(skip)]
+    pub run_generation: Option<u64>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -113,6 +125,10 @@ pub struct WorkspaceRemoveParams {
     pub caller: Option<String>,
     #[arg(skip)]
     pub coordinator_token: Option<String>,
+    #[arg(skip)]
+    pub run_capability: Option<String>,
+    #[arg(skip)]
+    pub run_generation: Option<u64>,
 }
 
 #[derive(Serialize, JsonSchema, Clone, Debug)]
@@ -147,6 +163,10 @@ pub struct LeaseAcquireParams {
     pub caller: Option<String>,
     #[arg(skip)]
     pub coordinator_token: Option<String>,
+    #[arg(skip)]
+    pub run_capability: Option<String>,
+    #[arg(skip)]
+    pub run_generation: Option<u64>,
 }
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
@@ -190,6 +210,10 @@ pub struct LeaseReleaseParams {
     pub caller: Option<String>,
     #[arg(skip)]
     pub coordinator_token: Option<String>,
+    #[arg(skip)]
+    pub run_capability: Option<String>,
+    #[arg(skip)]
+    pub run_generation: Option<u64>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -205,6 +229,10 @@ pub struct LeaseClearBarrierParams {
     pub caller: Option<String>,
     #[arg(skip)]
     pub coordinator_token: Option<String>,
+    #[arg(skip)]
+    pub run_capability: Option<String>,
+    #[arg(skip)]
+    pub run_generation: Option<u64>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -329,7 +357,11 @@ pub struct DelegateParams {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub resources: Vec<String>,
     /// The admitted work role: architect, planner, executor, reviewer, explorer, tester, writer,
-    /// researcher, coordinator, or worker; omitted uses the graph role or worker.
+    /// researcher, coordinator, or worker; omitted uses the graph role or worker. A coordinator
+    /// may delegate any role; an architect may delegate any work role within its effective
+    /// permission tier (prefer a planner for planned work); a planner may delegate only
+    /// executor, reviewer, explorer, tester, writer, researcher, or worker. A lowered profile
+    /// loses delegate.
     #[arg(long)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
@@ -352,7 +384,7 @@ pub struct DelegateParams {
     #[arg(long)]
     #[serde(default)]
     pub accept: Vec<String>,
-    /// Existing workspace id to continue on (successor handover).
+    /// Existing workspace id to continue on (successor handover); coordinator callers only.
     #[arg(long = "workspace")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_id: Option<String>,
@@ -360,6 +392,10 @@ pub struct DelegateParams {
     pub coordinator_token: Option<String>,
     #[arg(skip)]
     pub caller: Option<String>,
+    #[arg(skip)]
+    pub run_capability: Option<String>,
+    #[arg(skip)]
+    pub run_generation: Option<u64>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -440,6 +476,10 @@ pub struct RunSendParams {
     pub caller: Option<String>,
     #[arg(skip)]
     pub coordinator_token: Option<String>,
+    #[arg(skip)]
+    pub run_capability: Option<String>,
+    #[arg(skip)]
+    pub run_generation: Option<u64>,
 }
 
 fn one_attempt() -> u32 {
@@ -475,6 +515,10 @@ pub struct RunIdParams {
     pub caller: Option<String>,
     #[arg(skip)]
     pub coordinator_token: Option<String>,
+    #[arg(skip)]
+    pub run_capability: Option<String>,
+    #[arg(skip)]
+    pub run_generation: Option<u64>,
 }
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
@@ -495,6 +539,10 @@ pub struct RunDecideParams {
     pub caller: Option<String>,
     #[arg(skip)]
     pub coordinator_token: Option<String>,
+    #[arg(skip)]
+    pub run_capability: Option<String>,
+    #[arg(skip)]
+    pub run_generation: Option<u64>,
 }
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
@@ -538,6 +586,10 @@ pub struct RunRecoverParams {
     pub caller: Option<String>,
     #[arg(skip)]
     pub coordinator_token: Option<String>,
+    #[arg(skip)]
+    pub run_capability: Option<String>,
+    #[arg(skip)]
+    pub run_generation: Option<u64>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -596,6 +648,12 @@ pub struct SwarmJoinParams {
     pub worktree: Option<String>,
     #[arg(skip)]
     pub coordinator_token: Option<String>,
+    #[arg(skip)]
+    pub caller: Option<String>,
+    #[arg(skip)]
+    pub run_capability: Option<String>,
+    #[arg(skip)]
+    pub run_generation: Option<u64>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -641,6 +699,12 @@ pub struct SwarmStateParams {
     pub state: String,
     #[arg(skip)]
     pub coordinator_token: Option<String>,
+    #[arg(skip)]
+    pub caller: Option<String>,
+    #[arg(skip)]
+    pub run_capability: Option<String>,
+    #[arg(skip)]
+    pub run_generation: Option<u64>,
 }
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
@@ -673,6 +737,12 @@ pub struct SwarmPostParams {
     pub no_wake: bool,
     #[arg(skip)]
     pub coordinator_token: Option<String>,
+    #[arg(skip)]
+    pub caller: Option<String>,
+    #[arg(skip)]
+    pub run_capability: Option<String>,
+    #[arg(skip)]
+    pub run_generation: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, JsonSchema)]
@@ -736,6 +806,12 @@ pub struct SwarmWakeParams {
     pub to: Vec<String>,
     #[arg(skip)]
     pub coordinator_token: Option<String>,
+    #[arg(skip)]
+    pub caller: Option<String>,
+    #[arg(skip)]
+    pub run_capability: Option<String>,
+    #[arg(skip)]
+    pub run_generation: Option<u64>,
 }
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
@@ -764,6 +840,12 @@ pub struct SwarmWaitParams {
     pub timeout: Option<f64>,
     #[arg(skip)]
     pub coordinator_token: Option<String>,
+    #[arg(skip)]
+    pub caller: Option<String>,
+    #[arg(skip)]
+    pub run_capability: Option<String>,
+    #[arg(skip)]
+    pub run_generation: Option<u64>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -802,6 +884,12 @@ pub struct SwarmMonitorParams {
     pub worktree: Option<String>,
     #[arg(skip)]
     pub coordinator_token: Option<String>,
+    #[arg(skip)]
+    pub caller: Option<String>,
+    #[arg(skip)]
+    pub run_capability: Option<String>,
+    #[arg(skip)]
+    pub run_generation: Option<u64>,
 }
 
 #[derive(Serialize, JsonSchema)]

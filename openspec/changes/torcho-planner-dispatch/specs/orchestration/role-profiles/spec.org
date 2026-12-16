@@ -1,0 +1,26 @@
+#+TITLE: orchestration/role-profiles Specification
+
+* ADDED Requirements
+
+** Requirement: Lowered profile permission governs in-run operations
+The profile permission stored in ~Run.role~ SHALL govern every in-run role-gated
+operation and ~torcho role~ output, including ~run.delegate~. Lowering a planner or
+architect profile SHALL deny operations above that effective permission while
+leaving the work role and lifecycle defaults unchanged. A child's effective
+permission SHALL NOT exceed its caller's effective permission.
+
+*** Scenario: Lowered planner cannot delegate through RPC
+- *WHEN* a planner-role run is admitted with a profile permission of ~reviewer~ and later uses its valid run capability to call ~run.delegate~
+- *THEN* the daemon refuses with ~role_denied~ and admits no child run
+
+*** Scenario: Lowered planner offline output matches the gate
+- *WHEN* ~torcho role planner --json~ reads a project profile with ~permission: reviewer~
+- *THEN* the output lists ~delegate~ and ~workspace.create~ under denied operations, while lifecycle defaults still report the planner long-lived independent defaults
+
+*** Scenario: Lowered child permission is accepted below the caller ceiling
+- *WHEN* a planner caller delegates an allowed subordinate work role whose profile lowers its permission
+- *THEN* admission accepts the child with the lowered effective permission and the existing profile and skill validation path
+
+*** Scenario: Profile permission cannot be raised by delegation
+- *WHEN* a planner or architect caller requests a role whose profile or ceiling would exceed the caller's effective permission
+- *THEN* the request is refused with ~role_denied~ before any admission, workspace, terminal, or lease record is written

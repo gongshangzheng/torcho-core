@@ -64,6 +64,10 @@ fn the_torcho_stub_is_a_valid_skill_pointing_to_torcho_skill() {
     assert_eq!(lines.next(), Some("---"));
     assert!(stub.contains("torcho --skill"), "the stub points to its own manual");
     assert!(stub.contains("hc --skill"), "the stub points terminal work to hc");
+    assert!(stub.contains("subordinate role"), "the stub names planner delegation");
+    assert!(stub.contains("architect may delegate any work role"), "the stub names architect delegation");
+    assert!(stub.contains("researcher"), "the stub names the read-only researcher");
+    assert!(stub.contains("prefer a planner"), "the stub carries the architect default guidance");
     assert!(!stub.contains("torcho --help"), "the stub must not duplicate the manual");
 }
 
@@ -168,6 +172,9 @@ fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
         "## Swarm boards",
         "torcho swarm",
         "references/swarm.md",
+        "built-in role contract",
+        "## Profile supplement",
+        "unknown frontmatter keys",
         "## Long-lived and one-shot runs",
         "`planner`, `architect`, and",
         "`coordinator` runs are long-lived by default",
@@ -194,6 +201,18 @@ fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
         "`hc wait <terminal>` waits for the terminal to stop working",
         "differs from the round-end back-propagation and next",
         "torcho kill <run_id>",
+        "A coordinator may delegate all ten work roles.",
+        "An architect may delegate any",
+        "direct delegation is permitted",
+        "prefer delegating a planner",
+        "A planner may delegate only",
+        "it cannot delegate `planner`,",
+        "`researcher` is a dispatchable read-only subagent",
+        "cannot delegate, create or merge or remove a workspace",
+        "requires a report through the final trailing output",
+        "parent_terminal",
+        "precedence over a coordinator token",
+        "never reads",
     ] {
         assert!(SKILL.contains(needle), "supervision manual misses {needle:?}");
     }
@@ -217,9 +236,32 @@ fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
         "--checkout <path>",
         "<state>/orchestration/roles/<run_id>.md",
         "template body, role body, task text",
+        "effective permission recorded at admission",
+        "reuse a workspace with `--workspace`",
+        "outranks a valid run capability",
+        "A coordinator may delegate all ten work roles.",
+        "An architect may delegate any",
+        "its default guidance prefers delegating a planner",
+        "while direct delegation stays permitted",
+        "`researcher` is a dispatchable read-only subagent",
+        "cannot delegate, create, merge, or remove a workspace, acquire",
+        "delegation.may_delegate",
+        "delegation.guidance",
         "--append-system-prompt",
         "--no-skills",
         "-ns",
+        "built-in role contract",
+        "## Profile supplement",
+        "unknown frontmatter key",
+        "$XDG_CONFIG_HOME/torcho/roles/<role>.md",
+        "<checkout>/.agents/skills/<name>",
+        "<checkout>/.pi/skills/<name>",
+        "$HOME/.pi/agent/skills/<name>",
+        "$HOME/.agents/skills/<name>",
+        "Conclusion:",
+        "Evidence:",
+        "Uncovered:",
+        "does not parse this contract",
     ] {
         assert!(ROLES_AND_PROFILES.contains(needle), "roles reference misses {needle:?}");
     }
@@ -239,6 +281,8 @@ fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
         "Read the live screen with `torcho read <run_id>`",
         "Observe and remind while a run is executing",
         "torcho kill <run_id>",
+        "A read-only `researcher` child uses the one-shot defaults",
+        "record the calling terminal as `parent_terminal`",
         "OSC 7501",
     ] {
         assert!(LIFECYCLE_AND_ROUNDS.contains(needle), "lifecycle reference misses {needle:?}");
@@ -253,6 +297,12 @@ fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
         "torcho lease heartbeat <lease_id> <generation>",
         "torcho lease release <lease_id> --discretionary --reason 'owner gone'",
         "torcho lease clear-barrier 'checked every stale lease'",
+        "run_capability",
+        "valid run capability takes precedence over any",
+        "Lowered profile permissions govern this check",
+        "read-only `researcher` run resolves to `reviewer`",
+        "not an OS",
+        "TORCHO_RUN_ID",
     ] {
         assert!(CAPABILITIES_AND_TOKENS.contains(needle), "capabilities reference misses {needle:?}");
     }
@@ -309,6 +359,26 @@ fn swarm_reference_documents_native_board_semantics() {
     for needle in ["torcho swarm", "references/swarm.md", "single writer", "killed", "without"] {
         assert!(pointer.contains(needle), "swarm pointer misses {needle:?}");
     }
+}
+
+#[test]
+fn role_reference_skill_search_order_matches_the_code_order() {
+    let reference = ROLES_AND_PROFILES;
+    let ordered = [
+        "<checkout>/.agents/skills/<name>",
+        "<checkout>/.pi/skills/<name>",
+        "$HOME/.pi/agent/skills/<name>",
+        "$HOME/.agents/skills/<name>",
+    ];
+    let mut cursor = 0;
+    for needle in ordered {
+        let found = reference[cursor..]
+            .find(needle)
+            .unwrap_or_else(|| panic!("role reference misses skill search root {needle:?} after byte {cursor}"));
+        cursor += found + needle.len();
+    }
+    assert!(!reference.contains("default body-free role"), "missing profile still has the built-in contract");
+    assert!(reference.contains("always an absolute path for a delegated run"), "role file is always written");
 }
 
 #[test]

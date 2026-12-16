@@ -3,23 +3,70 @@
 Read this reference when configuring role profiles and skills, debugging role mounts, labels, environment variables, or template/pi adaptation.
 
 Role profiles are Markdown files with YAML-style frontmatter delimited by `---`
-and keys `permission` and `skills`; unknown frontmatter keys are ignored. The
-two levels are the user profile at
-`$XDG_CONFIG_HOME/torcho/roles/<role>.md` (falling back to
+and keys `permission` and `skills`. An unknown frontmatter key fails closed as
+`invalid_role_profile` and names the key and the recognized keys; a malformed
+frontmatter, an illegal permission, a permission above the role ceiling, or an
+invalid skill entry fails closed the same way. The two levels are the user
+profile at `$XDG_CONFIG_HOME/torcho/roles/<role>.md` (falling back to
 `$HOME/.config/torcho/roles/<role>.md`) and the project profile at
 `<checkout>/.torcho/roles/<role>.md`; the project file overrides the user file.
-`torcho role <role>` reports the resolved profile for one work role offline
-(no core connection, no token): source path and level, body, skill entries
-with resolved paths, effective permission, lifecycle defaults, and the
-orchestration operations the effective permission permits and denies.
-`torcho role` with no role lists all ten roles; `--checkout <path>` reads the
-profiles of another checkout and `--json` emits the same facts structured.
-A missing profile yields the default body-free role. A bare skill entry resolves
-in order through `<checkout>/.agents/skills/<name>`, `~/.agents/skills/<name>`,
-`<checkout>/.pi/skills/<name>`, and `~/.pi/skills/<name>`; paths must be
-relative without `..` or absolute. A malformed profile fails closed as
-`invalid_role_profile`; a skill without `SKILL.md` fails closed as
-`role_skill_not_found`.
+
+Every one of the ten legal work roles has a core-owned built-in role contract:
+its duty, read/write boundary, prohibitions, and the shared report contract.
+The contract is always present, even when both profile files are absent. A
+project or user profile is a supplement appended as `## Profile supplement`
+after the built-in contract; it cannot replace the contract or remove its
+prohibitions. A missing profile therefore uses the built-in contract and no
+extra skills, with `source: none`. The architect contract keeps the repository
+read-only except `AGENTS.md`, allows delegating any work role within its
+effective permission tier, and recommends preferring a planner for planned
+work as guidance rather than a permission restriction. The planner contract
+owns OpenSpec planning and task-state orchestration and directs business-source
+implementation to delegated worker roles. The researcher contract is read-only
+and writes no files; it reports findings with citations through the shared
+report contract. Roles remain a closed set; undeclared or custom role words are
+refused.
+
+`torcho role <role>` reports the resolved role contract and profile for one
+work role offline (no core connection, no token): source path and level, the
+effective body (built-in contract plus profile supplement), effective
+permission, lifecycle defaults, skill entries with resolved paths, the
+orchestration operations the effective permission permits and denies, and the
+delegation matrix (`delegation.may_delegate`, `delegation.targets`, and the
+architect's `delegation.guidance`). `torcho role` with no role lists all ten
+roles; `--checkout <path>` reads the profiles of another checkout and `--json`
+emits the same facts structured. A missing profile still shows the built-in
+contract body with profile source `none`.
+
+A bare skill entry resolves in the fixed order
+`<checkout>/.agents/skills/<name>`, `<checkout>/.pi/skills/<name>`,
+`$HOME/.pi/agent/skills/<name>`, and `$HOME/.agents/skills/<name>`; the first
+directory containing `SKILL.md` wins. Paths must be relative without `..` or
+absolute. A malformed profile fails closed as `invalid_role_profile`; a skill
+without `SKILL.md` fails closed as `role_skill_not_found`.
+
+A coordinator may delegate all ten work roles. An architect may delegate any
+work role whose resolved effective permission does not exceed the architect's
+effective permission, including `planner`, `architect`, `executor`, and
+`researcher`; its default guidance prefers delegating a planner for planned
+work, while direct delegation stays permitted. A planner may delegate only
+`executor`, `reviewer`, `explorer`, `tester`, `writer`, `researcher`, or
+`worker`; it cannot delegate `planner`, `architect`, or `coordinator`. Only a
+coordinator may reuse a workspace with `--workspace`. The effective permission recorded at admission governs
+both the RPC role gate and `torcho role` output, so lowering a planner or
+architect profile to `reviewer` or `worker` removes
+`delegate` and `workspace.create` while preserving the work role and lifecycle
+defaults.
+
+`researcher` is a dispatchable read-only subagent: it has the `reviewer`
+permission tier, cannot delegate, create, merge, or remove a workspace, acquire
+a write lease, or decide a run, and its built-in contract forbids file writes
+and reports only through the final trailing output. It defaults to one-shot
+`when_done` reclaim with `ephemeral_parent` survival, while `architect`,
+`planner`, and `coordinator` default to long-lived `never`/`independent`. A
+delegated child records the calling terminal as `parent_terminal` and reports
+with the shared `Conclusion:`/`Evidence:`/`Uncovered:` contract; the parent
+reads a one-shot child's captured report with `torcho get` or `torcho wait`.
 
 Each run terminal carries labels `torcho.role`, `torcho.perm`, `torcho.title`,
 and `torcho.run`, and never the retired `orch.role` or bare `run` label. The
@@ -31,15 +78,25 @@ to 80 Unicode characters.
 The shell environment of a delegated program receives `TORCHO_ROLE`,
 `TORCHO_PERM`, `TORCHO_TITLE`, `TORCHO_RUN_ID`, `TORCHO_SKILLS`, and
 `TORCHO_ROLE_FILE`. `TORCHO_SKILLS` is a comma-separated list of resolved skill
-entries and `TORCHO_ROLE_FILE` is an absolute path; each is the empty string when
-no skills or no profile-backed role description exists. A profile-backed role
-description is written atomically with mode `0600` inside a private `0700`
-directory at `<state>/orchestration/roles/<run_id>.md`, outside the Git
-worktree. Startup failure removes the file immediately; a running run keeps it
-for takeover and diagnosis; `torcho close` removes it after termination.
+entries and is the empty string when no skills are declared. `TORCHO_ROLE_FILE`
+is always an absolute path for a delegated run. The role description is written
+atomically with mode `0600` inside a private `0700` directory at
+`<state>/orchestration/roles/<run_id>.md`, outside the Git worktree. It carries
+the role header, skill entries, the built-in role contract and any profile
+supplement, including the shared report contract with `Conclusion:`,
+`Evidence:`, and `Uncovered:` lines. Startup failure removes the file
+immediately; a running run keeps it for takeover and diagnosis; `torcho close`
+removes it after termination. The runtime captures the trailing output as the
+run report; it does not parse this contract or change acceptance and
+verification.
+
+Role-gated requests from a run terminal present its `TORCHO_LEASE_TOKEN` and
+`TORCHO_LEASE_GENERATION` with its recorded role; a coordinator token never
+outranks a valid run capability, and a caller address alone grants nothing.
 
 When the delegated program matches a template, its first message is assembled in
-the order template body, role body, task text, separated by blank lines. A
+the order template body, role body, task text, separated by blank lines. The
+role body is the same effective body as the role description file. A
 non-template program receives no extra terminal input. After template expansion,
 a registered `pi` adapter applies to a template command whose first command word
 is `pi` or an absolute path ending in `/pi`, and to a non-template argv whose
