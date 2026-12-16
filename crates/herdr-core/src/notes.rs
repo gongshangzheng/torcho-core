@@ -41,7 +41,7 @@ fn stuck(t: &Terminal) -> bool {
 
 /// The last lines a plain program wrote, for its exit note: blanks dropped,
 /// long lines cut, no control characters (the note is typed in).
-fn last_lines(text: &str) -> Vec<String> {
+pub(crate) fn last_lines(text: &str) -> Vec<String> {
     const LINES: usize = 20;
     const WIDTH: usize = 300;
     let mut lines: Vec<String> = text
@@ -152,9 +152,49 @@ fn note(t: &Terminal, address: &str, last: &[String], max_bytes: Option<usize>) 
 }
 
 impl Core {
+    /// Undelivered round-end notes for the long-lived run bound to `t`, one
+    /// per round, each carrying that round's captured final lines. Empty
+    /// when the terminal has no long-lived run or every round was delivered.
+    fn round_notes(st: &State, t: &Terminal) -> Vec<String> {
+        let Some(record) = st
+            .orchestration
+            .runs
+            .runs
+            .values()
+            .find(|r| r.is_long_lived() && r.terminal.as_deref() == Some(t.address.as_str()))
+        else {
+            return Vec::new();
+        };
+        record
+            .rounds
+            .iter()
+            .filter(|r| r.delivered_ms.is_none())
+            .map(|r| {
+                let last = r.final_text.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("(no output)");
+                let name = t.name.as_ref().or(t.template.as_ref()).map(|n| format!(" {n}")).unwrap_or_default();
+                format!(
+                    "<hc>{}{} round {} ended ({}). Final: {}\n{}\nRead: hc read {}</hc>",
+                    t.address, name, r.round, r.state, last, r.final_text, t.address
+                )
+            })
+            .collect()
+    }
+
     /// The note about child `id`, called `address` by its parent.
     fn note_for(&self, st: &State, id: u32, address: &str, max_bytes: Option<usize>) -> String {
         let t = &st.reg.terminals[&id];
+        let rounds = Self::round_notes(st, t);
+        if !rounds.is_empty() {
+            let text = rounds.join("\n");
+            return match max_bytes {
+                Some(limit) if text.len() > limit => {
+                    // Keep the newest round whole within the remote cap.
+                    let last = rounds.last().expect("one round");
+                    fit_tail_lines(std::slice::from_ref(last), limit).join("\n")
+                }
+                _ => text,
+            };
+        }
         // Any end the parent hasn't seen is news, a success too: a background
         // build that worked is what it waits to hear. A plain program's shows its last lines.
         let last = match !t.is_live() && !t.reported {
@@ -226,7 +266,9 @@ impl Core {
             .terminals
             .values()
             .filter(|t| t.parent.as_deref() == Some(address.as_str()) && t.notify)
-            .filter(|t| t.news > t.seen.max(t.noted) && (stuck(t) || !t.is_live()))
+            .filter(|t| {
+                t.news > t.seen.max(t.noted) && (stuck(t) || !t.is_live() || !Self::round_notes(st, t).is_empty())
+            })
             .filter(|t| !st.waited_removals.contains(&t.id()) && !st.waiting.contains_key(&(address.clone(), t.id())))
             .map(Terminal::id)
             .collect()
@@ -457,6 +499,26 @@ impl Core {
                 t.noted = t.noted.max(*news);
             }
         }
+        // Rounds typed with this batch are delivered; rounds never typed
+        // (parent busy, gone, or notes off) stay undelivered on the record.
+        let now = now_ms();
+        let told_addresses: Vec<String> =
+            told.iter().filter_map(|(id, _)| st.reg.terminals.get(id)).map(|t| t.address.clone()).collect();
+        let mut rounds_marked = false;
+        for record in st.orchestration.runs.runs.values_mut() {
+            if record.terminal.as_deref().is_some_and(|a| told_addresses.iter().any(|t| t == a)) {
+                for round in &mut record.rounds {
+                    if round.delivered_ms.is_none() {
+                        round.delivered_ms = Some(now);
+                        rounds_marked = true;
+                    }
+                }
+            }
+        }
+        if rounds_marked {
+            st.orchestration.runs.mark_dirty();
+        }
+        st.orchestration.save_dirty();
         self.save(&st);
         Ok(!told.is_empty() || sent_afar)
     }

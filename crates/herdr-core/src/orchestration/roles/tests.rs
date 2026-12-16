@@ -242,9 +242,9 @@ fn a_delegated_worker_dies_with_its_parent_and_starts_panel_less() {
     assert_eq!(admitted.survival, crate::orchestration::run::Survival::EphemeralParent);
     assert!(hooks::spawn_flags(&admitted).die_with_parent);
 
-    // Coordinator, planner, and reviewer are admitted independent and
-    // spawn without the parent-death flag.
-    for role in [Role::Coordinator, Role::Planner, Role::Reviewer] {
+    // Coordinator and planner tiers are admitted independent and spawn
+    // without the parent-death flag; reviewer is one-shot.
+    for role in [Role::Coordinator, Role::Planner] {
         let mut record = sample_record(State::Admitted);
         record.history.clear();
         record.role = role.name().into();
@@ -253,6 +253,14 @@ fn a_delegated_worker_dies_with_its_parent_and_starts_panel_less() {
         assert_eq!(record.survival, crate::orchestration::run::Survival::Independent, "{role:?}");
         assert!(!hooks::spawn_flags(&record).die_with_parent, "{role:?} outlives its parent");
     }
+    let mut reviewer = sample_record(State::Admitted);
+    reviewer.history.clear();
+    reviewer.role = Role::Reviewer.name().into();
+    reviewer.work_role = Some("reviewer".into());
+    crate::orchestration::run::policy::apply_admission_policy(&mut reviewer, None, None)
+        .expect("admission writes the policy pair");
+    assert_eq!(reviewer.survival, crate::orchestration::run::Survival::EphemeralParent);
+    assert!(hooks::spawn_flags(&reviewer).die_with_parent, "a reviewer dies with its parent");
 }
 
 #[test]

@@ -2211,6 +2211,41 @@
         ],
         "type": "object"
       },
+      "RoundView": {
+        "properties": {
+          "delivered_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "ended_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "final_text": {
+            "type": "string"
+          },
+          "round": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "round",
+          "state",
+          "ended_ms",
+          "final_text"
+        ],
+        "type": "object"
+      },
       "RunListResult": {
         "properties": {
           "pending_handover": {
@@ -2571,6 +2606,13 @@
           },
           "role": {
             "type": "string"
+          },
+          "rounds": {
+            "description": "Ended turns of a long-lived run, oldest first: the round number, the\nstatus word that ended it, the captured final lines, and when the\nround note reached the parent terminal (absent while undelivered).",
+            "items": {
+              "$ref": "#/components/schemas/RoundView"
+            },
+            "type": "array"
           },
           "run_id": {
             "type": "string"
@@ -8036,11 +8078,11 @@
           }
         },
         {
-          "description": "`when_done` (worker default) or `never`.",
+          "description": "`when_done` (one-shot role default) or `never` (planner, architect, coordinator default).",
           "name": "reclaim_policy",
           "required": false,
           "schema": {
-            "description": "`when_done` (worker default) or `never`.",
+            "description": "`when_done` (one-shot role default) or `never` (planner, architect, coordinator default).",
             "type": [
               "string",
               "null"
@@ -8072,11 +8114,11 @@
           }
         },
         {
-          "description": "`ephemeral_parent` (worker default) or `independent`.",
+          "description": "`ephemeral_parent` (one-shot role default) or `independent` (planner, architect, coordinator default).",
           "name": "survival",
           "required": false,
           "schema": {
-            "description": "`ephemeral_parent` (worker default) or `independent`.",
+            "description": "`ephemeral_parent` (one-shot role default) or `independent` (planner, architect, coordinator default).",
             "type": [
               "string",
               "null"

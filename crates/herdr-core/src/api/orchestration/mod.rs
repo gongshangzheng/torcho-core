@@ -132,6 +132,17 @@ fn run_view_in_state(st: Option<&crate::runtime::State>, record: &Run) -> RunVie
         parent_terminal: record.parent_terminal.clone(),
         parent_exited_ms: record.parent_exited_ms,
         handover: handover_view(st, record),
+        rounds: record
+            .rounds
+            .iter()
+            .map(|r| RoundView {
+                round: r.round,
+                state: r.state.clone(),
+                ended_ms: r.ended_ms,
+                final_text: r.final_text.clone(),
+                delivered_ms: r.delivered_ms,
+            })
+            .collect(),
     }
 }
 

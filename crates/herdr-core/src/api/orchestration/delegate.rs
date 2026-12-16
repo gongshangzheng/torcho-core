@@ -541,6 +541,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             report: Default::default(),
             last_exit: Default::default(),
             outcome: None,
+            rounds: Vec::new(),
             created_ms: now,
             updated_ms: now,
             history: Vec::new(),

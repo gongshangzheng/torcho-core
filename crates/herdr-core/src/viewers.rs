@@ -331,6 +331,66 @@ impl Core {
         if (change.turn_ended || change.stuck || first_task_finished) && st.reg.terminals[&id].is_live() {
             self.news(st, id);
         }
+        if change.turn_ended {
+            self.record_round_end(st, id, turn);
+        }
+    }
+
+    /// A long-lived (never-reclaim) run whose program ended a turn with
+    /// `done` or `idle` while staying live: capture the turn's terminal tail
+    /// onto its record and wake `torcho wait` readers. The run stays
+    /// `Executing`; acceptance still runs only at settle, so a round end is
+    /// never evidence and never green. Back-propagation to the parent
+    /// terminal rides the existing notes path (`unseen` picks up undelivered
+    /// rounds); with notes off or the parent gone the round stays readable
+    /// on the record via `torcho get`/`wait`.
+    fn record_round_end(&self, st: &mut State, id: u32, turn: u64) {
+        let Some(terminal) = st.reg.terminals.get(&id).cloned() else { return };
+        let Some(state) =
+            terminal.status.as_ref().map(|s| s.state.clone()).filter(|s| matches!(s.as_str(), "done" | "idle"))
+        else {
+            return;
+        };
+        if !terminal.is_live() {
+            return;
+        }
+        let mut recorded;
+        {
+            let Some(record) = st
+                .orchestration
+                .runs
+                .runs
+                .values()
+                .find(|r| r.terminal.as_deref() == Some(terminal.address.as_str()))
+                .cloned()
+            else {
+                return;
+            };
+            if !record.is_long_lived() || record.state != crate::orchestration::run::State::Executing {
+                return;
+            }
+            let tail = crate::notes::last_lines(&self.screen_text(st, id).unwrap_or_default()).join("\n");
+            let mut next = record;
+            recorded = next.record_round(crate::orchestration::run::Round {
+                round: turn,
+                state,
+                ended_ms: crate::runtime::now_ms(),
+                final_text: tail,
+                delivered_ms: None,
+            });
+            if recorded {
+                next.updated_ms = crate::runtime::now_ms();
+                if st.orchestration.runs.put(next).is_ok() {
+                    st.orchestration.save_dirty();
+                    crate::orchestration::docs::publish(self, st);
+                } else {
+                    recorded = false;
+                }
+            }
+        }
+        if recorded {
+            self.changed.notify_waiters();
+        }
     }
 
     fn viewer<'a>(st: &'a mut State, conn: &Arc<Conn>, channel: u32) -> Option<(u32, usize, &'a mut Viewer)> {
