@@ -8,9 +8,9 @@ lowercase alphanumeric words of length >= 3 outside the stopword list,
 matched as whole words so snake_case test names match.
 
 Writes sorted TSV rows (spec, requirement, scenario) to stdout and exits 0
-even when gaps exist:
+even when gaps exist. The report is an on-demand artifact, not tracked:
 
-    scripts/scenario-gaps > openspec/reports/scenario-gaps.tsv
+    scripts/scenario-gaps > /tmp/scenario-gaps.tsv
 """
 
 import re

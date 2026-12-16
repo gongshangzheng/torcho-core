@@ -6,3 +6,6 @@
 /.orch/reports/
 /.orch/archived-reports/
 /.orch/handoff-*.md
+
+packaging/herdr-sidebar/mods/sheet-side-roles/gpui-kit.d.ts
+openspec/reports/
