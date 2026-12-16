@@ -33,7 +33,7 @@ pub struct AuditedReleaseParams {
     pub run_decide: bool,
 }
 
-fn check_release_preconditions(
+pub(crate) fn check_release_preconditions(
     table: &Table,
     store: &Store,
     req: &AuditedReleaseParams,

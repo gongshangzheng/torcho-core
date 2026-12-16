@@ -201,3 +201,49 @@ async fn single_writer_and_concurrent_release_never_collide() {
     drop(core);
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn owner_auth_accepts_only_the_current_generation_and_matching_digest() {
+    let (store, root) = scratch();
+    let record = LeaseRecord {
+        lease_id: "0123456789abcdef01234567".into(),
+        generation: 3,
+        capability_digest: "ab".repeat(32),
+        workspace_id: "ws".into(),
+        path: "/w".into(),
+        terminal: "t7".into(),
+        pid: 42,
+        started_ms: 100,
+        mode: LeaseMode::Write,
+        created_ms: 1000,
+        expires_ms: 2000,
+        verification: Verification::Active,
+        blocked: None,
+    };
+    let mut table = Table::default();
+    table.leases.insert(record.lease_id.clone(), record);
+    let params = |generation: Option<u64>, digest: Option<String>| AuditedReleaseParams {
+        lease_id: "0123456789abcdef01234567".into(),
+        action: "release",
+        discretionary: false,
+        reason: None,
+        now_ms: 1500,
+        owner_auth: Some(OwnerAuth { generation, capability_digest: digest }),
+        run_decide: false,
+    };
+    let good = "ab".repeat(32);
+    for (generation, digest, accepted) in [
+        (Some(3), Some(good.clone()), true),
+        (Some(2), Some(good.clone()), false),
+        (Some(3), Some("cd".repeat(32)), false),
+        (Some(3), None, false),
+        (None, Some(good.clone()), false),
+    ] {
+        let result = super::release::check_release_preconditions(&table, &store, &params(generation, digest), None);
+        assert_eq!(result.is_ok(), accepted, "generation {generation:?} accepted={accepted}: {result:?}");
+        if !accepted {
+            assert_eq!(result.unwrap_err().kind, KIND_FORBIDDEN);
+        }
+    }
+    let _ = std::fs::remove_dir_all(root);
+}
