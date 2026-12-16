@@ -461,3 +461,72 @@ async fn zero_timeout_returns_unavailable_error() {
     let err = parse_read_output(&run).expect_err("timed out run must fail");
     assert_eq!(err.kind, KIND_UNAVAILABLE);
 }
+
+static TEST_CACHE: LazyLock<ContentCache<u32>> = LazyLock::new(ContentCache::new);
+
+#[test]
+fn content_key_tracks_change_and_spec_bytes_and_arguments() {
+    let root = std::env::temp_dir().join(format!("hc-graph-cache-{}", crate::platform::random_hex()));
+    let change = root.join("openspec/changes/demo");
+    std::fs::create_dir_all(&change).unwrap();
+    std::fs::create_dir_all(root.join("openspec/specs/demo")).unwrap();
+    std::fs::write(change.join("tasks.org"), "* TODO a\n").unwrap();
+    std::fs::write(root.join("openspec/specs/demo/spec.org"), "spec one\n").unwrap();
+    let target = Target { checkout: &root, change: "demo" };
+    let args = graph_args("demo");
+    let first = content_key(&target, &args).expect("key");
+    assert_eq!(Some(first.clone()), content_key(&target, &args), "same bytes and args, same key");
+    assert_ne!(Some(first.clone()), content_key(&target, &validate_args("demo")), "args are part of the key");
+    assert_ne!(Some(first.clone()), content_key(&Target { checkout: &root, change: "other" }, &args));
+
+    std::fs::write(change.join("tasks.org"), "* TODO a\n** TODO b\n").unwrap();
+    let edited_change = content_key(&target, &args).expect("key");
+    assert_ne!(first, edited_change, "a change edit invalidates the key");
+    std::fs::write(root.join("openspec/specs/demo/spec.org"), "spec two\n").unwrap();
+    assert_ne!(edited_change, content_key(&target, &args).expect("key"), "a spec edit invalidates the key");
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[tokio::test]
+async fn memoized_caches_successes_but_never_failures() {
+    let key = format!("cache-test-{}", crate::platform::random_hex());
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let run = |key: String, calls: Arc<std::sync::atomic::AtomicUsize>, fail: bool| async move {
+        memoized(&TEST_CACHE, Some(key), async move {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if fail { Err(RpcError::new("x", "first failed", "hint")) } else { Ok(9u32) }
+        })
+        .await
+    };
+    let (a, b) = tokio::join!(
+        memoized(&TEST_CACHE, Some(key.clone()), async {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            Ok::<u32, RpcError>(9)
+        }),
+        memoized(&TEST_CACHE, Some(key.clone()), async {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            Ok::<u32, RpcError>(9)
+        })
+    );
+    assert_eq!((a.expect("a"), b.expect("b")), (9, 9));
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1, "two concurrent misses share one flight");
+
+    let cached_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    assert_eq!(run(key.clone(), cached_calls.clone(), false).await.expect("hit"), 9);
+    assert_eq!(cached_calls.load(std::sync::atomic::Ordering::SeqCst), 0, "a cached answer runs no producer");
+
+    let failing_key = format!("cache-fail-{}", crate::platform::random_hex());
+    let fail_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    for _ in 0..2 {
+        let calls = fail_calls.clone();
+        let result: Result<u32, RpcError> = memoized(&TEST_CACHE, Some(failing_key.clone()), async move {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Err(RpcError::new("x", "first failed", "hint"))
+        })
+        .await;
+        assert!(result.is_err());
+    }
+    assert_eq!(fail_calls.load(std::sync::atomic::Ordering::SeqCst), 2, "failures are never cached");
+}

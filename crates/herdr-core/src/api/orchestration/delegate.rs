@@ -285,7 +285,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
     let (graphs, suggestion, role_title, role_id, resolved_leaf_id) = match &mode {
         DelegateMode::OpenSpec { change, leaf_id } => {
             let target = graph::Target { checkout: &checkout, change };
-            let leaves = graph::read_async(&target).await?;
+            let leaves = graph::read_async_cached(&target).await?;
             let leaf = resolve_leaf(&leaves, leaf_id, change)?;
             if !graph::startable(&leaf) {
                 return Err(RpcError::new(
@@ -301,7 +301,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             }
             let suggestion =
                 leaf.task_role.as_deref().and_then(|r| crate::orchestration::roles::WorkRole::parse(r).ok());
-            let source = Ok(graph::GraphFacts { leaves, accepted: graph::accepted_async(&target).await });
+            let source = Ok(graph::GraphFacts { leaves, accepted: graph::accepted_async_cached(&target).await });
             let mut graphs: crate::orchestration::admission::Graphs = BTreeMap::new();
             graphs.insert(change.clone(), source);
             (graphs, suggestion, leaf.title.clone(), leaf.id.clone(), Some(leaf.id.clone()))

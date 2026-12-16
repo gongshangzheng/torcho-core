@@ -8,8 +8,11 @@ use serde::{Deserialize, Serialize};
 
 pub mod pattern;
 pub use pattern::Pattern;
+use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex};
 
 pub const KIND_UNAVAILABLE: &str = "openspec_unavailable";
 pub const KIND_UNREADABLE: &str = "openspec_unreadable";
@@ -243,6 +246,148 @@ pub async fn read_async(target: &Target<'_>) -> Result<Vec<Leaf>, RpcError> {
     let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
     let run = run_async(target.checkout, &borrowed).await;
     parse_read_output(&run)
+}
+
+/// In-process content-addressed cache for the two OpenSpec queries. Only
+/// successful answers are stored; the key hashes the change directory, the
+/// specs tree, the repository's HEAD and the exact command arguments, so any
+/// edit to either side produces a miss. The cache is bounded and exists per
+/// process: nothing here persists across a restart.
+const CACHE_LIMIT: usize = 64;
+const FLIGHT_LIMIT: usize = 256;
+
+struct ContentCache<T> {
+    entries: Mutex<std::collections::BTreeMap<String, T>>,
+}
+
+impl<T> ContentCache<T> {
+    fn new() -> ContentCache<T> {
+        ContentCache { entries: Mutex::new(std::collections::BTreeMap::new()) }
+    }
+
+    fn get(&self, key: &str) -> Option<T>
+    where
+        T: Clone,
+    {
+        self.entries.lock().unwrap_or_else(|p| p.into_inner()).get(key).cloned()
+    }
+
+    fn insert(&self, key: String, value: T) {
+        let mut entries = self.entries.lock().unwrap_or_else(|p| p.into_inner());
+        if entries.len() >= CACHE_LIMIT && !entries.contains_key(&key) {
+            entries.clear();
+        }
+        entries.insert(key, value);
+    }
+}
+
+static READ_CACHE: LazyLock<ContentCache<Vec<Leaf>>> = LazyLock::new(ContentCache::new);
+static ACCEPTED_CACHE: LazyLock<ContentCache<()>> = LazyLock::new(ContentCache::new);
+static IN_FLIGHT: LazyLock<Mutex<std::collections::BTreeMap<String, Arc<tokio::sync::Mutex<()>>>>> =
+    LazyLock::new(Default::default);
+
+fn flight(key: &str) -> Arc<tokio::sync::Mutex<()>> {
+    let mut flights = IN_FLIGHT.lock().unwrap_or_else(|p| p.into_inner());
+    if flights.len() >= FLIGHT_LIMIT && !flights.contains_key(key) {
+        flights.clear();
+    }
+    flights.entry(key.to_string()).or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))).clone()
+}
+
+fn hash_tree(hasher: &mut Sha256, root: &Path, dir: &Path) -> io::Result<()> {
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)?
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<Result<Vec<PathBuf>, io::Error>>()?;
+    paths.sort();
+    for path in paths {
+        let meta = std::fs::symlink_metadata(&path)?;
+        let rel = path.strip_prefix(root).unwrap_or(&path);
+        hasher.update(rel.to_string_lossy().as_bytes());
+        hasher.update([0]);
+        if meta.is_dir() {
+            hasher.update(b"D");
+            hash_tree(hasher, root, &path)?;
+        } else if meta.is_file() {
+            hasher.update(b"F");
+            let bytes = std::fs::read(&path)?;
+            hasher.update((bytes.len() as u64).to_le_bytes());
+            hasher.update(&bytes);
+        } else if meta.file_type().is_symlink() {
+            hasher.update(b"L");
+            hasher.update(std::fs::read_link(&path)?.to_string_lossy().as_bytes());
+        }
+    }
+    Ok(())
+}
+
+/// Content address of one query: the repository path, the change name, the
+/// exact command arguments, and every byte under that change and the specs
+/// tree, plus the repository's HEAD. Any unreadable input disables the cache
+/// for the call, so the CLI still answers and its error reaches the caller.
+fn content_key(target: &Target<'_>, args: &[String]) -> Option<String> {
+    let openspec = target.checkout.join("openspec");
+    let change_dir = openspec.join("changes").join(target.change);
+    if !change_dir.is_dir() {
+        return None;
+    }
+    let canonical = std::fs::canonicalize(target.checkout).ok()?;
+    let mut hasher = Sha256::new();
+    hasher.update(canonical.to_string_lossy().as_bytes());
+    hasher.update([0]);
+    hasher.update(target.change.as_bytes());
+    hasher.update([0]);
+    for arg in args {
+        hasher.update(arg.as_bytes());
+        hasher.update([0]);
+    }
+    hash_tree(&mut hasher, &openspec, &change_dir).ok()?;
+    let specs = openspec.join("specs");
+    if specs.is_dir() {
+        hash_tree(&mut hasher, &openspec, &specs).ok()?;
+    }
+    if let Ok(config) = std::fs::read(openspec.join("config.yaml")) {
+        hasher.update(config);
+    }
+    if let Ok(head) = std::fs::read(target.checkout.join(".git/HEAD")) {
+        hasher.update(head);
+    }
+    Some(format!("{:x}", hasher.finalize()))
+}
+
+async fn memoized<T, Fut>(cache: &'static ContentCache<T>, key: Option<String>, produce: Fut) -> Result<T, RpcError>
+where
+    T: Clone + Send,
+    Fut: std::future::Future<Output = Result<T, RpcError>>,
+{
+    let Some(key) = key else { return produce.await };
+    if let Some(hit) = cache.get(&key) {
+        return Ok(hit);
+    }
+    let gate = flight(&key);
+    let _guard = gate.lock().await;
+    if let Some(hit) = cache.get(&key) {
+        return Ok(hit);
+    }
+    let result = produce.await;
+    if let Ok(value) = &result {
+        cache.insert(key, value.clone());
+    }
+    result
+}
+
+/// [`read_async`] with an in-process content-addressed cache and one flight
+/// per key. Successes are cached; failures are always re-run and never stored.
+pub async fn read_async_cached(target: &Target<'_>) -> Result<Vec<Leaf>, RpcError> {
+    let args = graph_args(target.change);
+    let key = content_key(target, &args);
+    memoized(&READ_CACHE, key, read_async(target)).await
+}
+
+/// [`accepted_async`] with the same content addressing as [`read_async_cached`].
+pub async fn accepted_async_cached(target: &Target<'_>) -> Result<(), RpcError> {
+    let args = validate_args(target.change);
+    let key = content_key(target, &args);
+    memoized(&ACCEPTED_CACHE, key, accepted_async(target)).await
 }
 
 /// Pure parser for `openspec task graph --change <c> --json` output.

@@ -259,8 +259,9 @@ pub(super) async fn graph_list(core: Ctx<'_>, p: GraphListParams) -> Result<grap
     }
     let checkout = PathBuf::from(&p.checkout);
     let target = graph::Target { checkout: &checkout, change: &p.change };
-    let source = match graph::read_async(&target).await {
-        Ok(leaves) => Ok(graph::GraphFacts { leaves, accepted: graph::accepted_async(&target).await }),
+    let (read, accepted) = tokio::join!(graph::read_async_cached(&target), graph::accepted_async_cached(&target));
+    let source = match read {
+        Ok(leaves) => Ok(graph::GraphFacts { leaves, accepted }),
         Err(e) => Err(e),
     };
     let common = crate::orchestration::git::common_dir(&checkout).await.ok();
