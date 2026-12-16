@@ -1,0 +1,177 @@
+#+TITLE: orchestration/roles-and-reports Specification
+
+* MODIFIED Requirements
+
+** Requirement: Planners may prepare but not write or judge
+A planner SHALL create workspaces, ask preflight, release its own lease, report its
+own attempt, and delegate only subordinate work roles. It SHALL NOT acquire a write
+lease, merge, remove, decide, resume, reap, close, recover, kill, clear the barrier,
+release another run's lease, or reuse a workspace with ~--workspace~. A lowered
+effective permission SHALL govern all of those operations without changing the
+admitted work role or lifecycle defaults.
+
+*** Scenario: Planner blocked by a live lease
+- *WHEN* a planner run is admitted against a workspace with an active write lease
+- *THEN* the run parks in ~Blocked~ naming the lease precondition
+
+*** Scenario: Planner cannot merge or remove
+- *WHEN* a planner run calls ~workspace.merge~ or ~workspace.remove~
+- *THEN* the daemon refuses naming the planner role, the operation, and the coordinator role
+
+*** Scenario: Planner delegates a subordinate role
+- *WHEN* an active planner or architect run presents its bound run capability and calls ~run.delegate~ for ~executor~, ~reviewer~, ~explorer~, ~tester~, ~writer~, ~researcher~, or ~worker~
+- *THEN* the child run is admitted with that work role, its own workspace, branch, lease, terminal, and parent terminal, and no coordinator token is required
+
+*** Scenario: A lowered planner loses delegation
+- *WHEN* a planner or architect run admitted with profile permission ~reviewer~ or ~worker~ presents its bound run capability to ~run.delegate~
+- *THEN* the request is refused with ~role_denied~ and creates no run, workspace, terminal, or lease
+
+*** Scenario: Planner cannot reuse a workspace
+- *WHEN* a non-coordinator caller presents ~run.delegate~ with ~--workspace~
+- *THEN* the request is refused with ~role_denied~ naming the caller role, ~--workspace~, and coordinator authority, with no state change
+
+** Requirement: The trust boundary is stated
+
+The daemon SHALL authorize mutations only through a verified coordinator
+capability or a verified active run capability bound to the run whose recorded
+role is being evaluated. A target-bound run capability presented as
+~capability_token~ SHALL continue to authorize only its own lease release and
+report disposition.
+
+*** Scenario: The coordinator token authorizes the coordinator
+- *WHEN* a request carries ~coordinator_token~ whose digest equals the digest of the boot-time coordinator credential from ~TORCHO_COORDINATOR_TOKEN~ or from the validated persistent token file
+- *THEN* the request is evaluated as the coordinator role, unless the caller is suppressed by run binding rules below
+
+*** Scenario: A wrong coordinator token falls through
+- *WHEN* a request carries a ~coordinator_token~ whose digest does not match
+- *THEN* the field is treated as absent, the caller resolves through its verified run capability if one matches, or holds worker at most, and the refusal names what was checked
+
+*** Scenario: A verified run capability identifies the recorded role
+- *WHEN* a request carries ~run_capability~ and ~run_generation~ matching a non-terminal run's bound lease digest, generation, workspace, and terminal
+- *THEN* the trusted identity is the run's immutable ~Run.role~ parsed without a fallback; an unknown recorded spelling is refused, and every operation is evaluated against that effective role
+
+*** Scenario: A run capability takes precedence over a coordinator token
+- *WHEN* a request carries both a valid active run capability and a valid ~coordinator_token~
+- *THEN* the run's recorded role decides the request, including a planner, reviewer, or worker role that is refused coordinator operations
+
+*** Scenario: Unknown, missing, released, or foreign run capabilities grant no role
+- *WHEN* a request presents a malformed, missing, released-lease, wrong-generation, inactive-run, or other run's ~run_capability~
+- *THEN* no recorded role is resolved, the request falls to the coordinator-token check only outside a non-coordinator binding, and identity-dependent operations are refused without changing records
+
+*** Scenario: A bound non-coordinator caller ignores a coordinator token
+- *WHEN* a request declares a ~caller~ address bound to an active non-coordinator run but carries no valid run capability, even if it also presents a valid coordinator token
+- *THEN* the coordinator token is ignored, the caller is treated as a worker, and the operation is refused with ~role_denied~
+
+*** Scenario: A run token acts only within its own run
+- *WHEN* a request carries ~capability_token~ matching a bound lease's digest and generation for own release or report
+- *THEN* the trusted identity names that lease, run, and attempt, and authorizes only a matching own release or own report within the allowed state window
+
+*** Scenario: A coordinator-role run's token still cannot coordinate
+- *WHEN* a request carries a coordinator-role run's token in ~capability_token~ and asks to merge, remove, decide, or clear the barrier
+- *THEN* the request is refused with ~role_denied~ naming the worker role, the operation, and the coordinator role; that target-bound field grants only the run's own release and report
+
+*** Scenario: A coordinator run's terminal address grants no authority
+- *WHEN* a request with no token states the ~caller~ address of a run whose recorded role is coordinator and asks to merge, remove, decide, or clear the barrier
+- *THEN* the request is refused with ~role_denied~ naming the worker role, the operation, and the coordinator role, and the recorded role of the addressed run is unchanged
+
+*** Scenario: A non-coordinator run token does not grant coordinator operations
+- *WHEN* a request carries a planner, reviewer, or worker run's capability and asks to merge, remove, acquire a write lease, release another lease, decide, kill, clear the barrier, or delegate a forbidden role
+- *THEN* the request is refused with ~role_denied~ naming the caller's effective role, the operation, and the holding role, and no state changes
+
+*** Scenario: The persistent token file authorizes the coordinator
+- *WHEN* the daemon starts without ~TORCHO_COORDINATOR_TOKEN~ and reads a 0600 file at ${XDG_CONFIG_HOME:-$HOME/.config}/torcho/coordinator.token containing one 64-character hexadecimal value with one optional trailing newline
+- *THEN* an ordinary non-run request carrying that token is evaluated as the coordinator role
+
+*** Scenario: The environment places a file-loaded coordinator credential out of reach of child processes
+- *WHEN* the daemon starts with the persistent token file and a worker terminal environment is read
+- *THEN* it carries neither ~TORCHO_COORDINATOR_TOKEN~ nor ~HC_ORCH_COORDINATOR_TOKEN~
+
+*** Scenario: A run's capability is evaluated by its recorded role
+- *WHEN* a request carries the valid active run capability of a coordinator-role run
+- *THEN* the request is evaluated as coordinator; a non-coordinator run capability never grants coordinator-exclusive operations
+
+*** Scenario: A released lease's token authorizes nothing
+- *WHEN* a caller presents a token whose digest matched a lease record that is no longer in the lease table
+- *THEN* the run-capability identity does not resolve and every identity-dependent mutation is refused without a record change
+
+*** Scenario: A caller address without a token is a worker
+- *WHEN* a request carries only a ~caller~ terminal address, bound or unbound, and no valid token
+- *THEN* every identity-dependent mutation is refused without changing records, whatever role the addressed run records; the address only supplies attribution and binding suppression
+
+*** Scenario: A wrong run token cannot be upgraded by its caller address
+- *WHEN* a request presents a ~run_capability~ or ~capability_token~ whose digest matches no live lease and states a ~caller~ address bound to a run with an admitted role
+- *THEN* the request is refused before any write; the caller address supplies no credential or own-run binding
+
+*** Scenario: No statement grants authority
+- *WHEN* a request carries no matching token
+- *THEN* no method except ~run.delegate~ reads a ~role~ request field, and the caller resolves as the caller-address rules above state
+
+*** Scenario: A worker terminal's environment has no coordinator token
+- *WHEN* the daemon delegates a run and the run terminal's environment is read
+- *THEN* it carries no ~TORCHO_COORDINATOR_TOKEN~ or ~HC_ORCH_COORDINATOR_TOKEN~, whatever the daemon's boot environment carried
+
+*** Scenario: An acceptance exec's environment has no coordinator token
+- *WHEN* the verify executor runs a declared acceptance command and the command prints its environment
+- *THEN* the printed environment carries no ~HC_ORCH_COORDINATOR_TOKEN~ and no digest material
+
+*** Scenario: Explicit environment overrides cannot restore the credential
+- *WHEN* terminal.run or machine.exec receives an explicit ~TORCHO_COORDINATOR_TOKEN~ or ~HC_ORCH_COORDINATOR_TOKEN~ override
+- *THEN* the final child environment omits both variables
+
+*** Scenario: A worker process can report, not verify
+- *WHEN* a caller reports its own attempt with the matching capability token and generation while the bound lease exists and the record has not reached Reaped or Terminated, including Settled, Verified, and parked states
+- *THEN* the disposition is recorded for the trusted run and attempt, independently of proven exit or the request's caller address
+
+*** Scenario: Missing or foreign report credentials refuse without changes
+- *WHEN* a report carries no token, a wrong token, a token belonging to another run, or a released lease's token
+- *THEN* the request is refused and the target report is unchanged
+
+*** Scenario: A coordinator completes a report after lease deletion
+- *WHEN* the lease has been deleted and an authorized coordinator submits a legal disposition before Reaped or Terminated
+- *THEN* the disposition is recorded and can satisfy the reclaim gate
+
+*** Scenario: A report after the chain has moved is refused
+- *WHEN* ~run.report~ names a Reaped or Terminated record
+- *THEN* the request is refused, the recorded disposition stands, and no token reopens it
+
+*** Scenario: A worker process cannot merge
+- *WHEN* the worker program inside a run terminal calls ~workspace.merge~
+- *THEN* the daemon refuses with the three-part refusal, exactly as for any other worker caller
+
+*** Scenario: Role never substitutes for the token
+- *WHEN* a coordinator-role caller asks for an operation that requires presenting the lease token it does not hold
+- *THEN* the request is refused for the missing capability, the coordinator token grants no substitute, and a live owner's lease is released only by its own token or a discretionary release with a reason
+
+*** Scenario: The audit records a discretionary release as discretionary
+- *WHEN* a discretionary release succeeds against a live owner
+- *THEN* the audit event carries ~discretionary~ true and the stated ~reason~, under an action distinguishable from a token-owner release
+
+* ADDED Requirements
+
+** Requirement: Planners delegate only subordinate work roles
+A planner or architect caller SHALL delegate only the subordinate work roles
+~executor~, ~reviewer~, ~explorer~, ~tester~, ~writer~, ~researcher~, and ~worker~.
+Requests for ~planner~, ~architect~, or ~coordinator~ SHALL return typed
+~role_denied~ before admission or any workspace, terminal, or lease write, naming
+the caller role, target role, request source, and allowed subordinate roles.
+
+*** Scenario: Subordinate roles are accepted
+- *WHEN* a planner or architect run delegates ~executor~, ~reviewer~, ~explorer~, ~tester~, ~writer~, ~researcher~, or ~worker~ directly or through a leaf hint
+- *THEN* the target work role and its profile are resolved and admitted with the caller's run and parent terminal recorded, and no extra privilege is granted
+
+*** Scenario: Recursive planner and coordinator delegation is refused
+- *WHEN* a planner or architect run requests ~--role planner~, ~--role architect~, or ~--role coordinator~, or a leaf declares ~:ROLE: coordinator~
+- *THEN* the call returns typed ~role_denied~ naming the caller role, requested role, source, and allowed roles, and creates no run, workspace, terminal, or lease
+
+*** Scenario: A lowered profile cannot bypass the ceiling
+- *WHEN* a planner or architect run has a lowered profile permission and requests a role whose effective permission would exceed its own
+- *THEN* the request is refused with ~role_denied~ before admission and no side effects occur
+
+*** Scenario: Coordinator delegation retains all roles
+- *WHEN* a coordinator delegates any of the ten legal work roles, including ~architect~, ~planner~, and ~coordinator~
+- *THEN* the request follows the existing admission and profile validation path
+
+*** Scenario: Rejected delegation leaves no side effects
+- *WHEN* a planner or architect request violates the subordinate-role or ~--workspace~ boundary
+- *THEN* the returned error is typed ~role_denied~ and the run, workspace, lease, terminal, and worktree tables are unchanged
+
