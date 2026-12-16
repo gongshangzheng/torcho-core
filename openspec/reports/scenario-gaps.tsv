@@ -1,0 +1,334 @@
+spec	requirement	scenario
+openspec/specs/distribution/release-channel/spec.org	GitHub Releases is the release channel	Manifest fetch follows the GitHub path rule with an override base
+openspec/specs/distribution/release-channel/spec.org	GitHub Releases is the release channel	Missing signing credentials still complete the tag build
+openspec/specs/distribution/release-channel/spec.org	GitHub Releases is the release channel	Tag build uploads release assets to GitHub Releases
+openspec/specs/distribution/release-channel/spec.org	Network update is disabled and local update stays available	Bare hc update refuses with upgrade routes named
+openspec/specs/distribution/release-channel/spec.org	Network update is disabled and local update stays available	Downloaded bundle verification ignores the release URL
+openspec/specs/distribution/release-channel/spec.org	Network update is disabled and local update stays available	Versioned hc update refuses identically
+openspec/specs/distribution/release-channel/spec.org	One archive per target carries both binaries	Linux archive listing shows both binaries at the top level
+openspec/specs/distribution/release-channel/spec.org	One archive per target carries both binaries	Windows archive carries torcho.exe beside conpty
+openspec/specs/distribution/release-channel/spec.org	One archive per target carries both binaries	macOS archive keeps torcho outside the bundle
+openspec/specs/distribution/release-channel/spec.org	Public install scripts install both binaries and refresh the global skill	Unix script install places torcho beside herdr-core and passes skill check
+openspec/specs/distribution/release-channel/spec.org	Public install scripts install both binaries and refresh the global skill	Windows script install places torcho.exe and refreshes the skill
+openspec/specs/distribution/release-channel/spec.org	Release source naming uses TORCHO_RELEASES_URL	Core input passing carries the new variable name
+openspec/specs/distribution/release-channel/spec.org	Release source naming uses TORCHO_RELEASES_URL	Old variable name no longer selects the release source
+openspec/specs/distribution/release-channel/spec.org	Windows local update swaps torcho.exe when present beside the source	Windows --from update with sibling torcho.exe replaces both
+openspec/specs/distribution/release-channel/spec.org	macOS preinstall packages are unsigned with documented handling	Preinstall documentation names the quarantine command
+openspec/specs/distribution/release-channel/spec.org	macOS preinstall packages are unsigned with documented handling	Unsigned macOS bundle still passes seal verification
+openspec/specs/orchestration/admission-scheduling/spec.org	A batch is an admission unit, never a reap barrier	Reaping ignores the pass
+openspec/specs/orchestration/admission-scheduling/spec.org	A checkout token is both the exclusion and the workspace name	An ambiguous checkout declaration is never guessed
+openspec/specs/orchestration/admission-scheduling/spec.org	A checkout token is both the exclusion and the workspace name	Token members share a checkout but not a round
+openspec/specs/orchestration/admission-scheduling/spec.org	A leaf is ready only when the CLI reports its entry gate open	A cycle blocks its members
+openspec/specs/orchestration/admission-scheduling/spec.org	A leaf is ready only when the CLI reports its entry gate open	Cancelled dependency does not unlock
+openspec/specs/orchestration/admission-scheduling/spec.org	A leaf is ready only when the CLI reports its entry gate open	Done without delivered evidence does not unlock
+openspec/specs/orchestration/admission-scheduling/spec.org	Admission uses frozen claims for both task sources	Graph holder keeps its admitted claim after its document changes
+openspec/specs/orchestration/admission-scheduling/spec.org	Admission uses frozen claims for both task sources	Legacy holder without a claim is protected conservatively
+openspec/specs/orchestration/admission-scheduling/spec.org	An unreadable graph is a refusal, never an empty ready set	A malformed tasks.org refuses the pass
+openspec/specs/orchestration/admission-scheduling/spec.org	An unreadable graph is a refusal, never an empty ready set	A missing CLI refuses the pass
+openspec/specs/orchestration/admission-scheduling/spec.org	An unreadable graph is a refusal, never an empty ready set	No work and cannot tell are different answers
+openspec/specs/orchestration/admission-scheduling/spec.org	Host resources are sampled before admission	A legacy probe answer without the five-minute load still samples
+openspec/specs/orchestration/admission-scheduling/spec.org	Host resources are sampled before admission	A stale sample refuses growth
+openspec/specs/orchestration/admission-scheduling/spec.org	Host resources are sampled before admission	An unsupported platform refuses growth
+openspec/specs/orchestration/admission-scheduling/spec.org	Host resources are sampled before admission	An unusable macOS memory reading refuses growth
+openspec/specs/orchestration/admission-scheduling/spec.org	Host resources are sampled before admission	Local probe timeout refuses admission without blocking the event loop
+openspec/specs/orchestration/admission-scheduling/spec.org	Host resources are sampled before admission	Remote host is sampled remotely
+openspec/specs/orchestration/admission-scheduling/spec.org	Host resources are sampled before admission	Sampling failure refuses rather than assumes capacity
+openspec/specs/orchestration/admission-scheduling/spec.org	Host resources are sampled before admission	macOS available memory comes from the free percentage
+openspec/specs/orchestration/admission-scheduling/spec.org	On-demand admission is atomic and gated by startup reconciliation	Concurrent delegates for the same leaf serialize atomically and only one admits
+openspec/specs/orchestration/admission-scheduling/spec.org	On-demand admission is atomic and gated by startup reconciliation	Stale sample gathered before the lock is refused under the lock
+openspec/specs/orchestration/admission-scheduling/spec.org	On-demand admission is atomic and gated by startup reconciliation	Startup reconcile refusal is never overwritten by graph or sample refusals
+openspec/specs/orchestration/admission-scheduling/spec.org	On-demand admission is deterministic	Repeated on-demand plan calls over identical facts are deterministic
+openspec/specs/orchestration/admission-scheduling/spec.org	On-demand admission writes no state	A slot is a count, not a record
+openspec/specs/orchestration/admission-scheduling/spec.org	On-demand admission writes no state	Plan holds no lease state
+openspec/specs/orchestration/admission-scheduling/spec.org	On-demand admission writes no state	Plan selects without writing records
+openspec/specs/orchestration/admission-scheduling/spec.org	One pass admits at most a bounded number of leaves	A wide-open window still admits only two
+openspec/specs/orchestration/admission-scheduling/spec.org	One pass admits at most a bounded number of leaves	The cap is observable
+openspec/specs/orchestration/admission-scheduling/spec.org	One pass admits at most a bounded number of leaves	The oldest ready leaf goes first
+openspec/specs/orchestration/admission-scheduling/spec.org	Readiness and conflict reporting	Graph refuses with startup_reconcile_pending when startup reconcile failed
+openspec/specs/orchestration/admission-scheduling/spec.org	Readiness and conflict reporting	Graph shows a blocked leaf and its reason
+openspec/specs/orchestration/admission-scheduling/spec.org	Readiness and conflict reporting	Graph shows why a ready leaf is not admitted
+openspec/specs/orchestration/admission-scheduling/spec.org	Readiness and conflict reporting	Graph writes nothing
+openspec/specs/orchestration/admission-scheduling/spec.org	Resource declarations are mutual-exclusion tokens	A shared resource serializes two leaves
+openspec/specs/orchestration/admission-scheduling/spec.org	Task graph facts are read through the OpenSpec CLI	A declaration the CLI does not report is not invented
+openspec/specs/orchestration/admission-scheduling/spec.org	Task graph facts are read through the OpenSpec CLI	Declarations come from the CLI
+openspec/specs/orchestration/admission-scheduling/spec.org	Task graph facts are read through the OpenSpec CLI	Slow OpenSpec CLI does not stall terminal RPCs and times out with typed refusal
+openspec/specs/orchestration/admission-scheduling/spec.org	The window grows only within the resource budget	High effective load leaves one slot
+openspec/specs/orchestration/admission-scheduling/spec.org	The window grows only within the resource budget	Moderate effective load halves the window
+openspec/specs/orchestration/admission-scheduling/spec.org	The window grows only within the resource budget	Pressure holds the window
+openspec/specs/orchestration/admission-scheduling/spec.org	The window grows only within the resource budget	Recorded occupancy below the observed one is not trusted
+openspec/specs/orchestration/admission-scheduling/spec.org	Write-domain arbitration over repository-relative globs	A glob and a path inside it conflict
+openspec/specs/orchestration/admission-scheduling/spec.org	Write-domain arbitration over repository-relative globs	An unprovable scope conflicts with everything
+openspec/specs/orchestration/admission-scheduling/spec.org	Write-domain arbitration over repository-relative globs	Disjoint scopes do not conflict
+openspec/specs/orchestration/admission-scheduling/spec.org	Write-domain arbitration over repository-relative globs	Missing scope conflicts with everything
+openspec/specs/orchestration/admission-scheduling/spec.org	Write-domain arbitration over repository-relative globs	Overlapping scopes conflict
+openspec/specs/orchestration/direct-delegate/spec.org	Direct delegation has an explicit request mode	Invalid request mode or checkout refuses before provisioning
+openspec/specs/orchestration/direct-delegate/spec.org	Direct resources provide mutual exclusion	Checkout-shaped resource serializes without naming a workspace
+openspec/specs/orchestration/direct-delegate/spec.org	Direct task identifiers have a separate namespace	Concurrent duplicate is rejected and a terminated identity is reusable
+openspec/specs/orchestration/direct-delegate/spec.org	Direct write scope is explicitly declared	Missing, conflicting and invalid declarations are rejected
+openspec/specs/orchestration/host-bridge/spec.org	A foreign document write is corrected	Foreign overwrite corrected
+openspec/specs/orchestration/host-bridge/spec.org	Additive changes to released methods	An older client still works
+openspec/specs/orchestration/host-bridge/spec.org	Additive changes to released methods	The regenerated schema carries the new field names
+openspec/specs/orchestration/host-bridge/spec.org	Caller role gates every mutating method	A stated coordinator address is refused without its token
+openspec/specs/orchestration/host-bridge/spec.org	Caller role gates every mutating method	The coordinator token is the wire's coordinator authority
+openspec/specs/orchestration/host-bridge/spec.org	Caller role gates every mutating method	Worker merge refused at the wire
+openspec/specs/orchestration/host-bridge/spec.org	Delegate runs the shipped steps in order	Acceptance commands land on the record
+openspec/specs/orchestration/host-bridge/spec.org	Delegate runs the shipped steps in order	Delegation refuses when worktree_root is unconfigured
+openspec/specs/orchestration/host-bridge/spec.org	Delegate runs the shipped steps in order	Invalid role profile refuses before admission
+openspec/specs/orchestration/host-bridge/spec.org	Delegate runs the shipped steps in order	Role mount lands on the run terminal before execution
+openspec/specs/orchestration/host-bridge/spec.org	Documents publish state, on change only	A subscriber hears the board
+openspec/specs/orchestration/host-bridge/spec.org	Documents publish state, on change only	Output does not rewrite documents
+openspec/specs/orchestration/host-bridge/spec.org	Documents publish state, on change only	Pending-handover runs appear on the board until taken over or removed
+openspec/specs/orchestration/host-bridge/spec.org	Documents publish state, on change only	Plain terminal finish does not publish orchestration documents
+openspec/specs/orchestration/host-bridge/spec.org	Installation prepares the persistent coordinator token	A fresh sandbox install generates a private token
+openspec/specs/orchestration/host-bridge/spec.org	Installation prepares the persistent coordinator token	A second sandbox install keeps the generated token
+openspec/specs/orchestration/host-bridge/spec.org	Installation prepares the persistent coordinator token	Installation migrates the old token file
+openspec/specs/orchestration/host-bridge/spec.org	Installation prepares the persistent coordinator token	Installation refuses a loose old token file before restart
+openspec/specs/orchestration/host-bridge/spec.org	Local packaging, installation, and one-command rollback	HC_INSTALL_NO_SKILL skips the refresh explicitly
+openspec/specs/orchestration/host-bridge/spec.org	Local packaging, installation, and one-command rollback	Install script discovers shared target-dir and stages torcho alongside Herdr Core.app
+openspec/specs/orchestration/host-bridge/spec.org	Local packaging, installation, and one-command rollback	Pre-cutover archive enables one-command rollback to the previous bundle and binaries
+openspec/specs/orchestration/host-bridge/spec.org	No layout concern enters the runtime	Position stays the client's business
+openspec/specs/orchestration/host-bridge/spec.org	Public and remote installs deliver torcho with skill boundaries	Remote machine install delivers torcho and skips the skill write
+openspec/specs/orchestration/host-bridge/spec.org	Public and remote installs deliver torcho with skill boundaries	Upgrade test builds the previous torcho beside the previous core
+openspec/specs/orchestration/host-bridge/spec.org	Recovery is plan by default and apply on request	Dry run changes nothing
+openspec/specs/orchestration/host-bridge/spec.org	Recovery is plan by default and apply on request	Second apply is a no-op
+openspec/specs/orchestration/host-bridge/spec.org	Run listing exposes the pending-handover view	Orphaned and unreaped parent-exited runs appear in handover listing
+openspec/specs/orchestration/host-bridge/spec.org	Run listing exposes the pending-handover view	Successor takeover removes the superseded run from pending handover
+openspec/specs/orchestration/host-bridge/spec.org	Run wait is event-driven	Wait returns an already finished or parked run
+openspec/specs/orchestration/host-bridge/spec.org	Run wait is event-driven	Wait returns when automatic acceptance completes
+openspec/specs/orchestration/host-bridge/spec.org	Successor delegation reuses an existing workspace	Successor delegation clears a stale write lease through the audited path before acquiring
+openspec/specs/orchestration/host-bridge/spec.org	Successor delegation reuses an existing workspace	Successor delegation refuses a workspace holding an active or blocked write lease
+openspec/specs/orchestration/host-bridge/spec.org	Successor delegation reuses an existing workspace	Successor delegation reuses an existing workspace with an incremented lease generation
+openspec/specs/orchestration/host-bridge/spec.org	The additive method inventory	Acquire is reached through dispatch
+openspec/specs/orchestration/host-bridge/spec.org	The additive method inventory	The token never travels over RPC
+openspec/specs/orchestration/host-bridge/spec.org	The flat and grouped verb surface	Lease group has no acquire
+openspec/specs/orchestration/host-bridge/spec.org	The flat and grouped verb surface	Skill group carries install and check with an optional global flag
+openspec/specs/orchestration/host-bridge/spec.org	The flat and grouped verb surface	Sole --skill prints the supervised manual offline
+openspec/specs/orchestration/host-bridge/spec.org	The kill and rm guard reads state and writes none	Plain terminals keep the released behaviour
+openspec/specs/orchestration/host-bridge/spec.org	The manual tracks agent-facing behaviour	Manual review against the surface
+openspec/specs/orchestration/host-bridge/spec.org	The manual tracks agent-facing behaviour	Stubs point to their own binary manual
+openspec/specs/orchestration/host-bridge/spec.org	The manual tracks agent-facing behaviour	The terminal manual carries no lease credential name
+openspec/specs/orchestration/host-bridge/spec.org	The manual tracks agent-facing behaviour	The two manuals divide responsibilities with one cross-reference line each
+openspec/specs/orchestration/host-bridge/spec.org	The method table is the single source	Every method appears exactly once
+openspec/specs/orchestration/host-bridge/spec.org	The method table is the single source	The inventory only grows
+openspec/specs/orchestration/host-bridge/spec.org	The single delegate verb and existing read surfaces expose direct runs	Existing graph clients and method mappings keep working
+openspec/specs/orchestration/host-bridge/spec.org	The single delegate verb and existing read surfaces expose direct runs	Run views retain legacy fields and expose direct metadata
+openspec/specs/orchestration/host-bridge/spec.org	doctor and id report observed facts	Doctor names the missing fact
+openspec/specs/orchestration/host-bridge/spec.org	doctor and id report observed facts	Doctor reads the renamed status fields
+openspec/specs/orchestration/host-bridge/spec.org	doctor and id report observed facts	Doctor reports unreadable orchestration tables and pending startup reconciliation
+openspec/specs/orchestration/host-bridge/spec.org	torcho skill check verifies read-only and reports observed drift	Check passes immediately after install and writes nothing
+openspec/specs/orchestration/host-bridge/spec.org	torcho skill check verifies read-only and reports observed drift	Check succeeds with no core running
+openspec/specs/orchestration/host-bridge/spec.org	torcho skill install materializes a managed verbatim copy	Global install writes only the entity directory with header and manifest
+openspec/specs/orchestration/host-bridge/spec.org	torcho skill install materializes a managed verbatim copy	Windows global install with neither HOME nor USERPROFILE writes nothing
+openspec/specs/orchestration/role-profiles/spec.org	Built-in pi adapter injects skills and role instructions without clobbering user flags	Duplicate skill path is deduplicated
+openspec/specs/orchestration/role-profiles/spec.org	Built-in pi adapter injects skills and role instructions without clobbering user flags	Explicit no-skills skips automatic skill flags
+openspec/specs/orchestration/role-profiles/spec.org	Built-in pi adapter injects skills and role instructions without clobbering user flags	Pi direct argv receives skill and system prompt flags
+openspec/specs/orchestration/role-profiles/spec.org	Built-in pi adapter injects skills and role instructions without clobbering user flags	Pi template command is adapted after expansion
+openspec/specs/orchestration/role-profiles/spec.org	Built-in pi adapter injects skills and role instructions without clobbering user flags	Unknown agent skips the second layer
+openspec/specs/orchestration/role-profiles/spec.org	Declared skills resolve deterministically and fail closed	Bare skill name follows the fixed search order
+openspec/specs/orchestration/role-profiles/spec.org	Declared skills resolve deterministically and fail closed	Explicit skill path is accepted
+openspec/specs/orchestration/role-profiles/spec.org	Declared skills resolve deterministically and fail closed	Isolated tests verify resolution without mocks
+openspec/specs/orchestration/role-profiles/spec.org	Declared skills resolve deterministically and fail closed	Missing skill or SKILL.md refuses at admission
+openspec/specs/orchestration/role-profiles/spec.org	Role profile frontmatter validates permission ceiling and skills	Invalid skill entry or path traversal is refused
+openspec/specs/orchestration/role-profiles/spec.org	Role profile frontmatter validates permission ceiling and skills	Lower permission is accepted
+openspec/specs/orchestration/role-profiles/spec.org	Role profile frontmatter validates permission ceiling and skills	Raising a role above its ceiling is refused
+openspec/specs/orchestration/role-profiles/spec.org	Role profile frontmatter validates permission ceiling and skills	Unknown frontmatter key is ignored
+openspec/specs/orchestration/role-profiles/spec.org	Role profiles resolve from two levels once at admission	Invalid frontmatter refuses before admission
+openspec/specs/orchestration/role-profiles/spec.org	Role profiles resolve from two levels once at admission	Missing profiles use the builtin default
+openspec/specs/orchestration/role-profiles/spec.org	Role profiles resolve from two levels once at admission	Parsed profile is not reread during the run
+openspec/specs/orchestration/role-profiles/spec.org	Run environment and role description file stay outside the git worktree	Environment variables are always present with explicit empty values
+openspec/specs/orchestration/role-profiles/spec.org	Run environment and role description file stay outside the git worktree	Role description file path and mode
+openspec/specs/orchestration/role-profiles/spec.org	Run environment and role description file stay outside the git worktree	Role file cleanup follows run lifecycle
+openspec/specs/orchestration/role-profiles/spec.org	Run environment and role description file stay outside the git worktree	Role file does not pollute git status
+openspec/specs/orchestration/role-profiles/spec.org	Template first message inserts role body between template body and task	Non-template program receives no extra input
+openspec/specs/orchestration/role-profiles/spec.org	Template first message inserts role body between template body and task	Template first message ordering
+openspec/specs/orchestration/role-profiles/spec.org	Terminal labels, names, and parent inheritance use the torcho contract	Labels are written and old keys are absent
+openspec/specs/orchestration/role-profiles/spec.org	Terminal labels, names, and parent inheritance use the torcho contract	Parent terminal is inherited without an explicit flag
+openspec/specs/orchestration/role-profiles/spec.org	Terminal labels, names, and parent inheritance use the torcho contract	Session boundary is documented
+openspec/specs/orchestration/role-profiles/spec.org	Terminal labels, names, and parent inheritance use the torcho contract	Title cleans control characters and truncates safely
+openspec/specs/orchestration/roles-and-reports/spec.org	A delegated sub-agent defaults to ephemeral_parent	A coordinator-class run outlives its parent
+openspec/specs/orchestration/roles-and-reports/spec.org	A delegated sub-agent defaults to ephemeral_parent	A delegated worker dies with its parent
+openspec/specs/orchestration/roles-and-reports/spec.org	Acceptance commands are declared per leaf and run in the workspace	Acceptance runs in the workspace outside the state lock
+openspec/specs/orchestration/roles-and-reports/spec.org	Each run executes in its own terminal in its own workspace	Second run refused on a leased workspace
+openspec/specs/orchestration/roles-and-reports/spec.org	Isolated tests do not read the host coordinator token	An isolated session without a token file stays unauthenticated
+openspec/specs/orchestration/roles-and-reports/spec.org	Panel none is the default and means no viewer at the headless size	A panel-less run has no viewer
+openspec/specs/orchestration/roles-and-reports/spec.org	Panel none is the default and means no viewer at the headless size	Adding a panel changes no record
+openspec/specs/orchestration/roles-and-reports/spec.org	Panel none is the default and means no viewer at the headless size	Delegation records no panel
+openspec/specs/orchestration/roles-and-reports/spec.org	Persistent coordinator token loading fails closed	A loose token file is rejected and panels still start
+openspec/specs/orchestration/roles-and-reports/spec.org	Persistent coordinator token loading fails closed	A rejected file in the CLI leaves the request unauthenticated
+openspec/specs/orchestration/roles-and-reports/spec.org	Persistent coordinator token loading fails closed	A valid persistent token file loads once at startup
+openspec/specs/orchestration/roles-and-reports/spec.org	Persistent coordinator token loading fails closed	An empty override variable never falls back to the file
+openspec/specs/orchestration/roles-and-reports/spec.org	Persistent coordinator token loading fails closed	An invalid token file is rejected and panels still start
+openspec/specs/orchestration/roles-and-reports/spec.org	Persistent coordinator token loading fails closed	CLI reads the persistent token when the environment is absent
+openspec/specs/orchestration/roles-and-reports/spec.org	Planners may prepare but not write or judge	Planner blocked by a live lease
+openspec/specs/orchestration/roles-and-reports/spec.org	Planners may prepare but not write or judge	Planner cannot merge or remove
+openspec/specs/orchestration/roles-and-reports/spec.org	Report disposition is a fact, never an inference	Absent report needs both reasons
+openspec/specs/orchestration/roles-and-reports/spec.org	Reporting changes no state	Reporting cannot verify a settled run
+openspec/specs/orchestration/roles-and-reports/spec.org	Reviewers are read-only	Reviewer cannot take a write lease
+openspec/specs/orchestration/roles-and-reports/spec.org	Role is data stated at admission, never taken from the task hint	A stated role is recorded and immutable
+openspec/specs/orchestration/roles-and-reports/spec.org	Role is data stated at admission, never taken from the task hint	Existing permission words keep same-name tiers
+openspec/specs/orchestration/roles-and-reports/spec.org	Role is data stated at admission, never taken from the task hint	Omni is rejected with the legal set
+openspec/specs/orchestration/roles-and-reports/spec.org	Role is data stated at admission, never taken from the task hint	Profile permission raise is refused at admission
+openspec/specs/orchestration/roles-and-reports/spec.org	Role is data stated at admission, never taken from the task hint	Reviewer-class work roles keep existing provisioning lifecycle
+openspec/specs/orchestration/roles-and-reports/spec.org	Role is data stated at admission, never taken from the task hint	Task hint does not grant a role
+openspec/specs/orchestration/roles-and-reports/spec.org	Role is data stated at admission, never taken from the task hint	Unknown task hint is ignored
+openspec/specs/orchestration/roles-and-reports/spec.org	Role is data stated at admission, never taken from the task hint	Work role words map to permission tiers
+openspec/specs/orchestration/roles-and-reports/spec.org	Success is decided by exit facts and acceptance commands	Passing acceptance with an unconfirmed exit is not success
+openspec/specs/orchestration/roles-and-reports/spec.org	Success is decided by exit facts and acceptance commands	Prose is not judged
+openspec/specs/orchestration/roles-and-reports/spec.org	Success is decided by exit facts and acceptance commands	Zero exit with failing acceptance is not success
+openspec/specs/orchestration/roles-and-reports/spec.org	The coordinator token is never inherited by a child process	Explicit environment overrides cannot restore the credential
+openspec/specs/orchestration/roles-and-reports/spec.org	The report is the worker's trailing output captured at settle	Report is captured without a reporting command
+openspec/specs/orchestration/roles-and-reports/spec.org	The report is the worker's trailing output captured at settle	Silence after the last turn is an absent report
+openspec/specs/orchestration/roles-and-reports/spec.org	The report is the worker's trailing output captured at settle	Tail is taken at settle time
+openspec/specs/orchestration/roles-and-reports/spec.org	The trust boundary is stated	A coordinator completes a report after lease deletion
+openspec/specs/orchestration/roles-and-reports/spec.org	The trust boundary is stated	A coordinator run's terminal address grants no authority
+openspec/specs/orchestration/roles-and-reports/spec.org	The trust boundary is stated	A coordinator-role run's token still cannot coordinate
+openspec/specs/orchestration/roles-and-reports/spec.org	The trust boundary is stated	A released lease's token authorizes nothing
+openspec/specs/orchestration/roles-and-reports/spec.org	The trust boundary is stated	A run token acts only within its own run
+openspec/specs/orchestration/roles-and-reports/spec.org	The trust boundary is stated	A worker process cannot merge
+openspec/specs/orchestration/roles-and-reports/spec.org	The trust boundary is stated	A wrong coordinator token falls through
+openspec/specs/orchestration/roles-and-reports/spec.org	The trust boundary is stated	A wrong run token cannot be upgraded by its caller address
+openspec/specs/orchestration/roles-and-reports/spec.org	The trust boundary is stated	Explicit environment overrides cannot restore the credential
+openspec/specs/orchestration/roles-and-reports/spec.org	The trust boundary is stated	Missing or foreign report credentials refuse without changes
+openspec/specs/orchestration/roles-and-reports/spec.org	The trust boundary is stated	No statement grants authority
+openspec/specs/orchestration/roles-and-reports/spec.org	The trust boundary is stated	The coordinator token authorizes the coordinator
+openspec/specs/orchestration/roles-and-reports/spec.org	The trust boundary is stated	The environment places a file-loaded coordinator credential out of reach of child processes
+openspec/specs/orchestration/roles-and-reports/spec.org	The trust boundary is stated	The persistent token file authorizes the coordinator
+openspec/specs/orchestration/roles-and-reports/spec.org	The worker role may finish and report, and nothing else	Worker cannot decide or admit
+openspec/specs/orchestration/roles-and-reports/spec.org	The worker role may finish and report, and nothing else	Worker cannot merge
+openspec/specs/orchestration/roles-and-reports/spec.org	The worker role may finish and report, and nothing else	Worker cannot release another run's lease
+openspec/specs/orchestration/run-lifecycle/spec.org	A direct handover records each accepted declaration change	A successor changes its claim with durable audit
+openspec/specs/orchestration/run-lifecycle/spec.org	A parked run keeps its lease and leaves the reclaim set	Lease survives automatic pruning
+openspec/specs/orchestration/run-lifecycle/spec.org	A parked run keeps its lease and leaves the reclaim set	No reclaim is attempted
+openspec/specs/orchestration/run-lifecycle/spec.org	A partial gate match names every unmet condition and never forces	A partial match parks and names the blocker
+openspec/specs/orchestration/run-lifecycle/spec.org	A partial gate match names every unmet condition and never forces	Two unmet conditions are both named
+openspec/specs/orchestration/run-lifecycle/spec.org	A sub-agent's terminal dies with its parent through the shipped path	An independent run outlives its parent
+openspec/specs/orchestration/run-lifecycle/spec.org	A sub-agent's terminal dies with its parent through the shipped path	The child ends through the shipped orphan handling
+openspec/specs/orchestration/run-lifecycle/spec.org	A verified run needs both the exit fact and passed acceptance	Passing acceptance with no confirmed exit is not verified
+openspec/specs/orchestration/run-lifecycle/spec.org	A verified run needs both the exit fact and passed acceptance	Reporting cannot verify a settled run
+openspec/specs/orchestration/run-lifecycle/spec.org	A verified run needs both the exit fact and passed acceptance	Zero exit with failing acceptance is not verified
+openspec/specs/orchestration/run-lifecycle/spec.org	Admitted record is durable before workspace creation or terminal spawn	Admitted flush completes before provisioning begins
+openspec/specs/orchestration/run-lifecycle/spec.org	Admitted record is durable before workspace creation or terminal spawn	Failed Admitted flush prevents worktree creation and terminal start
+openspec/specs/orchestration/run-lifecycle/spec.org	An orphaned run converges only on the observed child exit	An unobserved child exit parks and holds the lease
+openspec/specs/orchestration/run-lifecycle/spec.org	An orphaned run converges only on the observed child exit	Orphaned closes after the observed exit
+openspec/specs/orchestration/run-lifecycle/spec.org	An unknown exit fact parks the run and names its cause	A disconnected line parks the run
+openspec/specs/orchestration/run-lifecycle/spec.org	An unknown exit fact parks the run and names its cause	A restart without adoption parks the run
+openspec/specs/orchestration/run-lifecycle/spec.org	An unknown exit fact parks the run and names its cause	A terminal that is gone parks the run
+openspec/specs/orchestration/run-lifecycle/spec.org	Direct runs retain the existing acceptance semantics	Declared acceptance runs in the delegated worktree
+openspec/specs/orchestration/run-lifecycle/spec.org	Each transition is a named event with a checked precondition	A backward step is refused
+openspec/specs/orchestration/run-lifecycle/spec.org	Each transition is a named event with a checked precondition	A satisfied precondition admits the edge
+openspec/specs/orchestration/run-lifecycle/spec.org	Each transition is a named event with a checked precondition	A skip is refused and nothing is written
+openspec/specs/orchestration/run-lifecycle/spec.org	No exit fact is ever synthesized	Parking leaves the exit empty
+openspec/specs/orchestration/run-lifecycle/spec.org	Orphaning keeps the workspace	The workspace survives orphaning
+openspec/specs/orchestration/run-lifecycle/spec.org	Panel is a recorded property and never a dispatch default	Delegation records no panel
+openspec/specs/orchestration/run-lifecycle/spec.org	Panel is a recorded property and never a dispatch default	Panel does not reach the gate
+openspec/specs/orchestration/run-lifecycle/spec.org	Panel is a recorded property and never a dispatch default	There is no panelled default
+openspec/specs/orchestration/run-lifecycle/spec.org	Parent exit propagates to bound child runs	Parent exit timestamp persists before child termination completes
+openspec/specs/orchestration/run-lifecycle/spec.org	Parent exit propagates to bound child runs	Unreaped settled or verified child keeps its chain state and joins handover
+openspec/specs/orchestration/run-lifecycle/spec.org	Policy is admitted once and refused afterwards	A coordinator-class run is admitted as never and independent
+openspec/specs/orchestration/run-lifecycle/spec.org	Policy is admitted once and refused afterwards	Delegation defaults are the sub-agent pair
+openspec/specs/orchestration/run-lifecycle/spec.org	Policy is admitted once and refused afterwards	Neither field can change
+openspec/specs/orchestration/run-lifecycle/spec.org	Reclamation requires the five-conjunct gate in one verdict	A run is reaped without its round
+openspec/specs/orchestration/run-lifecycle/spec.org	Reclamation requires the five-conjunct gate in one verdict	All five hold
+openspec/specs/orchestration/run-lifecycle/spec.org	Reclamation requires the five-conjunct gate in one verdict	Never is never reclaimed
+openspec/specs/orchestration/run-lifecycle/spec.org	Recovery classifies each run into four classes, or defers it	A failed line parks its run naming the machine
+openspec/specs/orchestration/run-lifecycle/spec.org	Recovery classifies each run into four classes, or defers it	A line that has not settled defers its run
+openspec/specs/orchestration/run-lifecycle/spec.org	Recovery classifies each run into four classes, or defers it	A settled line classifies its runs for real
+openspec/specs/orchestration/run-lifecycle/spec.org	Recovery classifies each run into four classes, or defers it	Each class acts as its table says
+openspec/specs/orchestration/run-lifecycle/spec.org	Recovery classifies each run into four classes, or defers it	Pruned parent terminal still classifies child as orphaned via persisted parent_terminal
+openspec/specs/orchestration/run-lifecycle/spec.org	Run is not a verb and this child registers nothing	Registration is not this child's
+openspec/specs/orchestration/run-lifecycle/spec.org	The abort decision is a skip and it is recorded as one	Abort records a skip
+openspec/specs/orchestration/run-lifecycle/spec.org	The daemon verifies a settled run by executing its declared acceptance commands	A command that cannot run or times out is a failure
+openspec/specs/orchestration/run-lifecycle/spec.org	The daemon verifies a settled run by executing its declared acceptance commands	A decide retry clears the recorded failure and re-queues once
+openspec/specs/orchestration/run-lifecycle/spec.org	The daemon verifies a settled run by executing its declared acceptance commands	A failing command is recorded and parked
+openspec/specs/orchestration/run-lifecycle/spec.org	The daemon verifies a settled run by executing its declared acceptance commands	A moved head between capture and write refuses verification
+openspec/specs/orchestration/run-lifecycle/spec.org	The daemon verifies a settled run by executing its declared acceptance commands	A settled run with passing acceptance is verified
+openspec/specs/orchestration/run-lifecycle/spec.org	The daemon verifies a settled run by executing its declared acceptance commands	The commands run outside the state lock
+openspec/specs/orchestration/run-lifecycle/spec.org	The daemon verifies a settled run by executing its declared acceptance commands	Uncommitted tracked changes refuse verification
+openspec/specs/orchestration/run-lifecycle/spec.org	The exit fact comes only from observed terminal fields	Driver success is not exit proof
+openspec/specs/orchestration/run-lifecycle/spec.org	The exit fact comes only from observed terminal fields	The turn counter is evidence only
+openspec/specs/orchestration/run-lifecycle/spec.org	The finish observation enters through one daemon call site	Bound run report body writes outside the state lock
+openspec/specs/orchestration/run-lifecycle/spec.org	The finish observation enters through one daemon call site	Holder loss reaches the run side
+openspec/specs/orchestration/run-lifecycle/spec.org	The finish observation enters through one daemon call site	Plain terminal finish short-circuits with zero orchestration I/O
+openspec/specs/orchestration/run-lifecycle/spec.org	The finish observation enters through one daemon call site	The exit fact and the lease classification come from one observation
+openspec/specs/orchestration/run-lifecycle/spec.org	The once-per-boot guard lives in the orchestration tables	A second pass in one boot is empty
+openspec/specs/orchestration/run-lifecycle/spec.org	The orphaned abandon is the second skip and only it leaves a park	A parked run whose lease release fails stays parked
+openspec/specs/orchestration/run-lifecycle/spec.org	The orphaned abandon is the second skip and only it leaves a park	An orphaned abandon records a skip
+openspec/specs/orchestration/run-lifecycle/spec.org	The record carries the master's field list	Acceptance is written at admission and immutable
+openspec/specs/orchestration/run-lifecycle/spec.org	The record carries the master's field list	An unparked record carries no park reason
+openspec/specs/orchestration/run-lifecycle/spec.org	The record carries the master's field list	Legacy run files fall back to the permission word as work role
+openspec/specs/orchestration/run-lifecycle/spec.org	The record carries the master's field list	Parent relation and handover fields persist with backward compatibility
+openspec/specs/orchestration/run-lifecycle/spec.org	The record stores no capability and no duplicated terminal fact	The record duplicates no terminal fact
+openspec/specs/orchestration/run-lifecycle/spec.org	The record stores no capability and no duplicated terminal fact	The record stores no capability
+openspec/specs/orchestration/run-lifecycle/spec.org	The report body is the trailing terminal output	A report is captured without a reporting command
+openspec/specs/orchestration/run-lifecycle/spec.org	The report body is the trailing terminal output	Orphaned child captures trailing output outside the state lock
+openspec/specs/orchestration/run-lifecycle/spec.org	The report body is the trailing terminal output	The tail is taken at settle time
+openspec/specs/orchestration/run-lifecycle/spec.org	The report disposition is recorded per attempt	An absent report needs both parts
+openspec/specs/orchestration/run-lifecycle/spec.org	The run file holds one record per attempt	The record lives in its own file
+openspec/specs/orchestration/run-lifecycle/spec.org	The run-side reconcile runs once after adoption and before admission	An adopted run keeps its chain state
+openspec/specs/orchestration/run-lifecycle/spec.org	The run-side reconcile runs once after adoption and before admission	No adoption parks the run
+openspec/specs/orchestration/run-lifecycle/spec.org	The run-side reconcile runs once after adoption and before admission	Startup reconcile failure keeps admission gated with startup_reconcile_pending
+openspec/specs/orchestration/run-lifecycle/spec.org	The surface is eleven methods and eleven flat verbs	The mapping is one to one
+openspec/specs/orchestration/run-lifecycle/spec.org	The verify trigger scans at startup and consumes notifications without polling	A finish between scan and wait is not lost
+openspec/specs/orchestration/run-lifecycle/spec.org	The verify trigger scans at startup and consumes notifications without polling	A pass that completes wakes no repeat
+openspec/specs/orchestration/run-lifecycle/spec.org	The verify trigger scans at startup and consumes notifications without polling	A persistence failure suppresses repeated runs for the same revision
+openspec/specs/orchestration/run-lifecycle/spec.org	The verify trigger scans at startup and consumes notifications without polling	A settled record existing at startup is verified
+openspec/specs/orchestration/run-lifecycle/spec.org	The verify trigger scans at startup and consumes notifications without polling	An unfinished pass does not block another record
+openspec/specs/orchestration/run-lifecycle/spec.org	The verify trigger scans at startup and consumes notifications without polling	Daemon stop during acceptance abandons without parking
+openspec/specs/orchestration/run-lifecycle/spec.org	The verify trigger scans at startup and consumes notifications without polling	Draining continues until no executable record remains
+openspec/specs/orchestration/run-lifecycle/spec.org	The verify trigger scans at startup and consumes notifications without polling	Slot exhaustion parks with an explicit recovery condition
+openspec/specs/orchestration/run-lifecycle/spec.org	Transition history is bounded to the last 32 edges	History is bounded
+openspec/specs/orchestration/run-lifecycle/spec.org	Verification evidence is produced once per attempt and never reused across attempts or restarts	A moved head refuses the verify edge
+openspec/specs/orchestration/run-lifecycle/spec.org	Verification evidence is produced once per attempt and never reused across attempts or restarts	A parked run is never verified by a raced write
+openspec/specs/orchestration/run-lifecycle/spec.org	Verification evidence is produced once per attempt and never reused across attempts or restarts	A recorded attempt is not run twice
+openspec/specs/orchestration/run-lifecycle/spec.org	Verification evidence is produced once per attempt and never reused across attempts or restarts	A restart neither reruns nor reuses
+openspec/specs/orchestration/run-lifecycle/spec.org	Verification evidence is produced once per attempt and never reused across attempts or restarts	Completed success and failure snapshots survive restart
+openspec/specs/orchestration/workspace-management/spec.org	An inconclusive scan blocks	Non-zero scanner exit blocks
+openspec/specs/orchestration/workspace-management/spec.org	An inconclusive scan blocks	Permission-limited lsof blocks
+openspec/specs/orchestration/workspace-management/spec.org	An inconclusive scan blocks	Unclassifiable output blocks
+openspec/specs/orchestration/workspace-management/spec.org	Corrupted workspace table fails closed	Malformed workspaces file stays on disk and blocks mutations
+openspec/specs/orchestration/workspace-management/spec.org	Creation from a named base	Existing branch is never reset
+openspec/specs/orchestration/workspace-management/spec.org	Creation from a named base	Fresh creation
+openspec/specs/orchestration/workspace-management/spec.org	Identity never rests on a path	Swapped checkout blocks removal
+openspec/specs/orchestration/workspace-management/spec.org	Merge conflicts are reported, never resolved	Conflict leaves the record alone
+openspec/specs/orchestration/workspace-management/spec.org	Merges are serialized per repository	Second merge waits
+openspec/specs/orchestration/workspace-management/spec.org	Occupancy comes from an external scanner or blocks	No scanner blocks
+openspec/specs/orchestration/workspace-management/spec.org	One fixed worktree root	Creation lands under the root
+openspec/specs/orchestration/workspace-management/spec.org	One fixed worktree root	Environment override takes precedence over config
+openspec/specs/orchestration/workspace-management/spec.org	One fixed worktree root	Isolated tests configure the same root without a bypass
+openspec/specs/orchestration/workspace-management/spec.org	One fixed worktree root	The old worktree-root variable is not consulted
+openspec/specs/orchestration/workspace-management/spec.org	One fixed worktree root	Unconfigured root refuses fail-closed
+openspec/specs/orchestration/workspace-management/spec.org	Preflight blocks on what it cannot evaluate	Barrier stops preflight
+openspec/specs/orchestration/workspace-management/spec.org	Preflight reads six facts and writes nothing	Clean workspace passes all six
+openspec/specs/orchestration/workspace-management/spec.org	Preflight reads six facts and writes nothing	Each blocker names its fact
+openspec/specs/orchestration/workspace-management/spec.org	Removal requires a passing preflight in the same operation	Leased workspace is not removable
+openspec/specs/orchestration/workspace-management/spec.org	Removal requires a passing preflight in the same operation	Merged clean workspace is removed
+openspec/specs/orchestration/workspace-management/spec.org	Removal requires a passing preflight in the same operation	Unmerged branch is kept
+openspec/specs/orchestration/workspace-management/spec.org	Repository registration by resolved git common directory	Registration records the shared directory
+openspec/specs/orchestration/workspace-management/spec.org	Workspace git and occupancy I/O executes asynchronously outside the state lock	Concurrent workspace change invalidates out-of-lock mutation
+openspec/specs/orchestration/workspace-management/spec.org	Workspace git and occupancy I/O executes asynchronously outside the state lock	Occupancy scanner timeout blocks preflight
+openspec/specs/orchestration/workspace-management/spec.org	Workspace git and occupancy I/O executes asynchronously outside the state lock	Slow git or occupancy command does not stall terminal RPCs
+openspec/specs/orchestration/workspace-management/spec.org	Workspace operations need no run context	Removal with no run records
+openspec/specs/orchestration/workspace-management/spec.org	Workspace record fields	Generation rises on change
+openspec/specs/orchestration/workspace-management/spec.org	Workspace record fields	Record shape has no run field
+openspec/specs/orchestration/write-leases/spec.org	A fresh identity per acquisition	A successor terminal receives the new lease variables
+openspec/specs/orchestration/write-leases/spec.org	A fresh identity per acquisition	Re-acquisition after release increments generation across restarts
+openspec/specs/orchestration/write-leases/spec.org	A fresh identity per acquisition	The old lease variables do not authenticate a CLI command
+openspec/specs/orchestration/write-leases/spec.org	An unconfirmable deletion raises the recovery barrier	Failed result write raises the barrier
+openspec/specs/orchestration/write-leases/spec.org	An unconfirmable deletion raises the recovery barrier	Repeated barrier raises preserve earlier entries
+openspec/specs/orchestration/write-leases/spec.org	Audited deletion order	Concurrent lease updates and releases never collide on temp files or resurrect deleted leases
+openspec/specs/orchestration/write-leases/spec.org	Audited deletion order	Order is attempt, delete, result
+openspec/specs/orchestration/write-leases/spec.org	Expiry is not evidence	Expired but live stays active
+openspec/specs/orchestration/write-leases/spec.org	Lease record fields	Digest replaces the token
+openspec/specs/orchestration/write-leases/spec.org	Lease record fields	Record shape has no run field
+openspec/specs/orchestration/write-leases/spec.org	One decision point under the core state lock	Decision asserts the lock
+openspec/specs/orchestration/write-leases/spec.org	One decision point under the core state lock	Facts are collected outside
+openspec/specs/orchestration/write-leases/spec.org	Only a person clears the barrier	Clearing is audited
+openspec/specs/orchestration/write-leases/spec.org	Release has one implementation	Discretionary release uses the same single-writer audited path
+openspec/specs/orchestration/write-leases/spec.org	Release has one implementation	Recovery uses the audited release
+openspec/specs/orchestration/write-leases/spec.org	Release has one implementation	Runtime orphan convergence uses the same single-writer audited path
+openspec/specs/orchestration/write-leases/spec.org	Startup scans the lease audit log for incomplete deletions	Paired attempt and result after barrier clear keep the barrier clear
+openspec/specs/orchestration/write-leases/spec.org	Startup scans the lease audit log for incomplete deletions	Torn audit tail raises the barrier at startup
+openspec/specs/orchestration/write-leases/spec.org	Startup scans the lease audit log for incomplete deletions	Unpaired attempt after latest barrier clear raises the barrier at startup
+openspec/specs/orchestration/write-leases/spec.org	The barrier stops five operations	Barrier blocks acquisition
+openspec/specs/orchestration/write-leases/spec.org	The token is delivered to the terminal only	No daemon-pid owner
+openspec/specs/orchestration/write-leases/spec.org	The token is delivered to the terminal only	Result hides the token

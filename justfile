@@ -52,6 +52,11 @@ fmt:
 notices:
     scripts/notices
 
+# Check the last 5 commits (or a given git range) for conventional subjects and AI co-author lines.
+[unix]
+commit-check *args:
+    sh scripts/commit-check.sh {{args}}
+
 # Build and install this checkout; running terminals are kept.
 [unix]
 install:

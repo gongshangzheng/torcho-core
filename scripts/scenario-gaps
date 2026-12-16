@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""List spec scenarios with no matching test keywords in the test sources.
+
+Reads openspec/specs/**/*.org, pairs each *** Scenario: title with the
+preceding ** Requirement: title, and treats a scenario as covered when one
+test source file contains every keyword of the title. Keywords are the
+lowercase alphanumeric words of length >= 3 outside the stopword list,
+matched as whole words so snake_case test names match.
+
+Writes sorted TSV rows (spec, requirement, scenario) to stdout and exits 0
+even when gaps exist:
+
+    scripts/scenario-gaps > openspec/reports/scenario-gaps.tsv
+"""
+
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+STOPWORDS = set(
+    """the a an and or of to in on for with from that this these those is are was were be been being
+    by as at it its not no does do did has have had will shall may can after before when then
+    every each only than into over under if but so we you they their there here what which who""".split()
+)
+
+
+def test_sources():
+    bases = [base for base in sorted((ROOT / "crates").glob("*/tests")) if base.is_dir()]
+    if (ROOT / "tests").is_dir():
+        bases.append(ROOT / "tests")
+    return sorted(path for base in bases for path in base.rglob("*.rs"))
+
+
+def scenarios():
+    for spec in sorted((ROOT / "openspec/specs").rglob("*.org")):
+        relative = spec.relative_to(ROOT).as_posix()
+        requirement = ""
+        for line in spec.read_text(encoding="utf-8").splitlines():
+            requirement_match = re.match(r"^\*\* Requirement: (.*)$", line)
+            if requirement_match:
+                requirement = requirement_match.group(1)
+                continue
+            scenario_match = re.match(r"^\*\*\* Scenario: (.*)$", line)
+            if scenario_match:
+                yield relative, requirement, scenario_match.group(1)
+
+
+def keywords(title):
+    words = [word for word in re.findall(r"[a-z0-9]+", title.lower()) if len(word) >= 3 and word not in STOPWORDS]
+    return words or re.findall(r"[a-z0-9]+", title.lower())
+
+
+def main():
+    texts = [path.read_text(encoding="utf-8", errors="replace").lower() for path in test_sources()]
+    rows = []
+    total = 0
+    for spec, requirement, scenario in scenarios():
+        total += 1
+        words = keywords(scenario)
+        covered = any(
+            all(re.search(rf"(?<![a-z0-9]){re.escape(word)}(?![a-z0-9])", text) for word in words)
+            for text in texts
+        )
+        if not covered:
+            rows.append((spec, requirement, scenario))
+    rows.sort()
+    print("spec\trequirement\tscenario")
+    for spec, requirement, scenario in rows:
+        print(f"{spec}\t{requirement}\t{scenario}")
+    print(f"scenario-gaps: {len(rows)} gaps of {total} scenarios", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

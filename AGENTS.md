@@ -18,8 +18,7 @@ maintainer about conflicting requirements.
 `crates/herdr-core/src/skill/terminal.md`; `torcho --skill` prints the
 supervision manual in `crates/herdr-core/src/skill/supervision.md`. The
 installable skills are the short stubs in `skills/herdr-core/SKILL.md` and
-`skills/torcho/SKILL.md`: each says when to use its command and points to
-its own manual, so they rarely change.
+`skills/torcho/SKILL.md`.
 Keep the manuals current when changing agent-facing behavior.
 
 ## The rule
@@ -38,9 +37,7 @@ layout or a workspace to return to, it does not belong here.
   no vendor-specific logic. This is the one most likely to be helpfully
   added; don't.
 - Every action reports what was observed, never what was assumed.
-- One API; the CLI is one call per command. The schema is generated from one
-  method table, so params and results in `api/types.rs` are also CLI args and
-  the published schema. Change them and regenerate:
+- One API; the CLI is one call per command. After an API change, regenerate:
   `HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0`.
 - Lean, KISS, always. Fewer lines, fewer files, fewer dependencies. No
   abstraction before a second real caller, no config for things nobody asked
