@@ -302,14 +302,20 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
     let supervision = include_str!("../src/skill/supervision.md");
     let errors = check_torcho_markdown("crates/herdr-core/src/skill/supervision.md", supervision, &reference);
     assert!(errors.is_empty(), "{}", errors.join("\n"));
-    let sidebar = supervision
+    let pointer = supervision
         .split_once("## Deploy and manage the Herdr Desktop sidebar")
-        .expect("supervision manual carries the sidebar chapter")
+        .expect("supervision manual carries the sidebar pointer")
         .1;
+    for needle in ["references/herdr-sidebar.md", "install-sidebar", "HC_INSTALL_NO_SIDEBAR", "rollback"] {
+        assert!(pointer.contains(needle), "sidebar pointer misses {needle:?}");
+    }
+    let sidebar = include_str!("../src/skill/sidebar.md");
     assert!(sidebar.contains("herdr-app check") && sidebar.contains("HC_INSTALL_NO_SIDEBAR=1"));
-    let sidebar_errors =
-        check_torcho_markdown("crates/herdr-core/src/skill/supervision.md sidebar", sidebar, &reference);
+    let sidebar_errors = check_torcho_markdown("crates/herdr-core/src/skill/sidebar.md", sidebar, &reference);
     assert!(sidebar_errors.is_empty(), "{}", sidebar_errors.join("\n"));
+    let pointer_errors =
+        check_torcho_markdown("crates/herdr-core/src/skill/supervision.md sidebar pointer", pointer, &reference);
+    assert!(pointer_errors.is_empty(), "{}", pointer_errors.join("\n"));
     let planning = supervision
         .split_once("## Report deliverables")
         .expect("supervision manual carries the report deliverables chapter")

@@ -8,7 +8,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 const SKILL: &str = include_str!("../src/skill/supervision.md");
 const BOUNDARIES: &str = include_str!("../src/skill/boundaries.org");
-const TARGET_FILES: [&str; 3] = ["SKILL.md", "references/agent-skill-boundaries.org", ".verbatim-manifest.json"];
+const SIDEBAR: &str = include_str!("../src/skill/sidebar.md");
+const TARGET_FILES: [&str; 4] =
+    ["SKILL.md", "references/agent-skill-boundaries.org", "references/herdr-sidebar.md", ".verbatim-manifest.json"];
 
 // The installable skill is the repo's stub; it points agents to `hc --skill`.
 #[test]
@@ -140,7 +142,7 @@ fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
 }
 
 #[test]
-fn supervision_manual_documents_sidebar_deployment_verification_and_rollback() {
+fn sidebar_reference_documents_deployment_verification_and_rollback() {
     for needle in [
         "## Deploy and manage the Herdr Desktop sidebar",
         "packaging/herdr-sidebar/",
@@ -161,8 +163,44 @@ fn supervision_manual_documents_sidebar_deployment_verification_and_rollback() {
         "scripts/install-sidebar.sh --restore",
         "Herdr Desktop",
     ] {
-        assert!(SKILL.contains(needle), "supervision manual misses sidebar text {needle:?}");
+        assert!(SIDEBAR.contains(needle), "sidebar reference misses sidebar text {needle:?}");
     }
+    assert!(SIDEBAR.contains("the four installed skill files"), "sidebar reference counts the sidebar payload");
+    assert!(!SKILL.contains("packaging/herdr-sidebar/"), "supervision manual keeps only the sidebar pointer");
+    assert!(
+        !SKILL.contains("herdr-app do layout.switch"),
+        "supervision manual keeps only the sidebar pointer, not the handbook detail"
+    );
+}
+
+#[test]
+fn supervision_manual_points_to_sidebar_reference_and_install_section_is_conditional() {
+    let managed = herdr_core::skill::managed_files();
+    let sidebar_file = managed.iter().find(|f| f.path == "references/herdr-sidebar.md").expect("managed sidebar");
+    assert_eq!(sidebar_file.bytes, SIDEBAR.as_bytes());
+    let pointer = SKILL.split_once("## Deploy and manage the Herdr Desktop sidebar").expect("sidebar pointer").1;
+    for needle in ["sidebar", "install-sidebar", "HC_INSTALL_NO_SIDEBAR", "rollback", "references/herdr-sidebar.md"] {
+        assert!(pointer.contains(needle), "sidebar pointer misses {needle:?}");
+    }
+    for needle in [
+        "only when this manual came from `torcho --skill`",
+        "needs no repeat",
+        "`.pi/skills/torcho/`",
+        "$HOME/.agents/skills/torcho/",
+        "refuses without writing when `HOME` is unset or",
+        "managed sha256 header",
+        "`references/` files verbatim",
+        "`.verbatim-manifest.json` last",
+        "no symlink",
+        "no deletion of unmanaged files",
+        "strictly read-only",
+        "missing, differing, or unreadable",
+        "neither verb connects to core",
+        "every managed path with its state item by item",
+    ] {
+        assert!(SKILL.contains(needle), "conditional install section misses {needle:?}");
+    }
+    assert!(!SKILL.contains("torcho skill install --global"), "install section is not an unconditional command list");
 }
 
 #[test]
@@ -341,7 +379,7 @@ fn install_and_check_manifests(target: &Path) {
     assert_eq!(manifest["command"], "torcho skill install");
     assert_eq!(manifest["version"], 1);
     let files = manifest["files"].as_object().unwrap();
-    assert_eq!(files.len(), 2);
+    assert_eq!(files.len(), 3);
     assert!(!files.contains_key(".verbatim-manifest.json"));
     for (rel, digest) in files {
         let bytes = fs::read(target.join(rel)).unwrap();
@@ -361,6 +399,7 @@ fn install_and_check_manifests(target: &Path) {
         "installed SKILL.md is the source plus header"
     );
     assert_eq!(fs::read(target.join("references/agent-skill-boundaries.org")).unwrap(), BOUNDARIES.as_bytes());
+    assert_eq!(fs::read(target.join("references/herdr-sidebar.md")).unwrap(), SIDEBAR.as_bytes());
 }
 
 #[test]
@@ -400,6 +439,7 @@ fn torcho_skill_install_global_writes_managed_tree_without_symlinks() {
         ".agents/skills/torcho/SKILL.md".to_string(),
         ".agents/skills/torcho/references/".to_string(),
         ".agents/skills/torcho/references/agent-skill-boundaries.org".to_string(),
+        ".agents/skills/torcho/references/herdr-sidebar.md".to_string(),
     ]);
     assert_eq!(tree_paths(&scratch.home()), expected);
     install_and_check_manifests(&target);
@@ -564,7 +604,10 @@ fn torcho_skill_check_reports_manifest_digest_drift_even_when_payloads_match() {
         "manifest drift is named: {differences:?}"
     );
     for entry in value["files"].as_array().unwrap() {
-        if entry["path"] == "SKILL.md" || entry["path"] == "references/agent-skill-boundaries.org" {
+        if entry["path"] == "SKILL.md"
+            || entry["path"] == "references/agent-skill-boundaries.org"
+            || entry["path"] == "references/herdr-sidebar.md"
+        {
             assert_eq!(entry["state"], "matching", "payload files still match: {entry}");
         }
     }
