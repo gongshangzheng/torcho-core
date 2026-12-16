@@ -1,0 +1,92 @@
+## Swarm boards details
+
+Read this reference when coordinating several agents or terminals on one
+shared board, diagnosing wait or wake behavior, or interpreting stall monitor
+results. Swarm is native to torcho core: rosters and messages persist in
+`<state>/orchestration/swarm.json` through the same ordered single-writer path
+as the workspace, lease, and run tables. There is no external orch process,
+no daemon, no MagicDNS lookup, and no orch compatibility layer.
+
+A member name is 1 to 24 lowercase ASCII characters matching
+`^[a-z0-9][a-z0-9_-]{0,23}$`; `all` is reserved for `@all` broadcasts. The
+member `driver` is `torcho`, the core's own terminal transport; old host
+drivers map to this transport. A member's terminal is addressed by the same
+terminal address `hc` uses (`t7`, a name, or `core-name/t7` on this core).
+A member moves through `working`, `waiting`, `stopped`, and `killed`; `killed`
+is terminal and cannot be rejoined, transitioned, woken, or resurrected by a
+later `join`.
+
+```sh
+torcho swarm join team --name writer-a --terminal t5 --role executor --worktree /repo
+torcho swarm roster team --probe
+torcho swarm state team writer-a stopped
+torcho swarm state team writer-a killed
+```
+
+`swarm.post` validates and appends the message to the board first, flushes it
+to disk, and only then attempts wakeups. Each `@name` or `@all` is parsed
+deterministically from the body: email addresses such as `user@example.com`
+are ignored, names are lowercase and bounded, duplicates keep
+first-appearance order, and a self-mention never wakes its author. `@all`
+expands to every non-killed member except the author, sorted by name. A wake
+notice is sent through `terminal.send` to the member terminal; the result
+always carries `persisted: true`, the message `seq`, each delivery's status
+and reason, and `needs_human`. An explicitly named target that is missing,
+stopped, killed, has no terminal, or whose terminal is gone or refuses the
+send is reported `undelivered` with its reason while the message remains on
+the board; only an undelivered explicit target sets `needs_human: true`. A
+broadcast includes stopped members as non-explicit undelivered deliveries and
+does not set `needs_human`. `--no-wake` persists only.
+
+```sh
+torcho swarm post team --author writer-a --kind report --body '@verifier review #1'
+torcho swarm post team --author writer-a --file report.txt --no-wake
+torcho swarm wake team --seq 3
+torcho swarm wake team --seq 3 --to verifier
+```
+
+`wake` re-sends a directed notice for an already-persisted message and never
+appends a second record; `--to` defaults to the message mentions and rejects
+`all`. `wait` blocks on the core's change notification (registering before
+checking, no polling) until a matching message arrives, the optional timeout
+expires, or the caller disconnects. While blocked the member is `waiting` with
+`wait_cursor` set to `since` and `wait_mentions_only` recorded; every exit
+restores a waiting member to `working` and clears the cursor. With the default
+mentions-only filter, only non-self messages naming `@member` or `@all` wake
+it; `--all-messages` wakes on every non-self message after `since`. A matched
+wait returns every message after `since` plus `matched_seqs`; a timeout returns
+`timed_out: true` with the latest `last_seq`.
+
+```sh
+torcho swarm wait team --member verifier --since 2 --timeout 30
+torcho swarm wait team --member verifier --since 2 --all-messages
+```
+
+`monitor` is a one-shot, stateless inspection. Without `--wake` it only reads
+the roster, messages, and optional terminal probes; it writes no record and
+sends nothing. It classifies the board as `empty_roster`, `active_members`,
+`unread_mention`, `waiting_on_idle_board`, `idle_timeout`, or
+`no_suggested_target`, and returns one deterministic `suggested_target`:
+the waiting member with the earliest unread matching seq, or when the board is
+idle past the threshold, the reachable member whose roster entry updated most
+recently. With `--wake` and a stalled verdict, it appends exactly one reminder
+naming only that single suggested target (never `@all`) and wakes only that
+target. A healthy board stays untouched even with `--wake`. `--probe` observes
+terminal liveness without rewriting the roster: a finished terminal counts as
+stopped, while a missing record stays unknown.
+
+```sh
+torcho swarm monitor team
+torcho swarm monitor team --idle-seconds 120 --probe --wake
+```
+
+Permissions follow the orchestration operation table. Coordinator credentials
+(`TORCHO_COORDINATOR_TOKEN` or the coordinator token file) hold `swarm.join`,
+`swarm.state`, `swarm.wake`, and `swarm.monitor --wake`, in addition to every
+worker row. A worker caller (no coordinator token) may `swarm.post` and
+`swarm.wait` for board participation, and may read `roster` and read-only
+`monitor`. Wrong or absent coordinator credentials resolve as the worker role
+and are refused with typed `role_denied` before any write. `--json` prints the
+same typed result fields as the table above; failures print the typed
+`{error: {kind, message, hint}}` shape and name the next `torcho swarm`
+command.

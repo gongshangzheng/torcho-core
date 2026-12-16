@@ -281,6 +281,27 @@ methods! { Ctx<'_>;
     "graph.list" => orchestration::graph_list, GraphListParams => crate::orchestration::graph::Report,
         "Read one change's readiness and conflict report for this pass.",
         errors ["invalid_params", "unavailable", "internal"];
+    "swarm.join" => orchestration::swarm_join, SwarmJoinParams => SwarmMemberResult,
+        "Register or re-register a board member. killed is terminal and cannot rejoin. Requires coordinator credentials.",
+        errors ["role_denied", "invalid_board", "invalid_member_name", "invalid_member", "member_killed", "unavailable", "internal"];
+    "swarm.roster" => orchestration::swarm_roster, SwarmRosterParams => SwarmRosterResult,
+        "Read one board's roster; probe observes terminal liveness without rewriting the roster.",
+        errors ["invalid_board", "unavailable", "internal"];
+    "swarm.state" => orchestration::swarm_state, SwarmStateParams => SwarmMemberResult,
+        "Transition one member state; killed is terminal. Requires coordinator credentials.",
+        errors ["role_denied", "invalid_board", "invalid_member_name", "invalid_member", "member_not_found", "member_killed", "unavailable", "internal"];
+    "swarm.post" => orchestration::swarm_post, SwarmPostParams => SwarmWakeResult,
+        "Append one message then wake its @name/@all targets; persisted stays true when an explicit target is unreachable (needs_human).",
+        errors ["role_denied", "invalid_board", "invalid_member_name", "invalid_message", "unavailable", "internal"];
+    "swarm.wake" => orchestration::swarm_wake, SwarmWakeParams => SwarmWakeResult,
+        "Re-send a wakeup for an already-persisted message without appending another record. Requires coordinator credentials.",
+        errors ["role_denied", "invalid_board", "invalid_message", "invalid_target", "message_not_found", "unavailable", "internal"];
+    "swarm.wait" => orchestration::swarm_wait, SwarmWaitParams => SwarmWaitResult,
+        "Block on core change events until a matching message arrives; the member is waiting with waitCursor while blocked, and timeout reports timed_out.",
+        errors ["invalid_board", "invalid_member_name", "member_not_found", "member_killed", "invalid_params", "unavailable", "internal"];
+    "swarm.monitor" => orchestration::swarm_monitor, SwarmMonitorParams => SwarmMonitorResult,
+        "One-shot stateless stall inspection; strictly read-only unless --wake appends one reminder for one suggested target (coordinator only).",
+        errors ["role_denied", "invalid_board", "invalid_params", "unavailable", "internal"];
     "rpc.discover" => rpc_discover, Empty => serde_json::Value,
         "The whole API as an OpenRPC document: every method with its params, result and errors in JSON Schema.",
         errors [];

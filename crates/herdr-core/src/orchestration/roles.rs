@@ -173,11 +173,17 @@ pub enum Operation {
     ReportOwnAttempt,
     RunRecover,
     RunKill,
+    SwarmJoin,
+    SwarmState,
+    SwarmPost,
+    SwarmWait,
+    SwarmWake,
+    SwarmMonitorWake,
 }
 
 impl Operation {
     /// Every row of the master's table, in declaration order.
-    pub const ALL: [Operation; 15] = [
+    pub const ALL: [Operation; 21] = [
         Operation::Delegate,
         Operation::WorkspaceCreate,
         Operation::WorkspacePreflight,
@@ -193,6 +199,12 @@ impl Operation {
         Operation::ReportOwnAttempt,
         Operation::RunRecover,
         Operation::RunKill,
+        Operation::SwarmJoin,
+        Operation::SwarmState,
+        Operation::SwarmPost,
+        Operation::SwarmWait,
+        Operation::SwarmWake,
+        Operation::SwarmMonitorWake,
     ];
 
     pub fn name(&self) -> &'static str {
@@ -212,6 +224,12 @@ impl Operation {
             Operation::ReportOwnAttempt => "run.report (own attempt)",
             Operation::RunRecover => "run.recover",
             Operation::RunKill => "run.kill",
+            Operation::SwarmJoin => "swarm.join",
+            Operation::SwarmState => "swarm.state",
+            Operation::SwarmPost => "swarm.post",
+            Operation::SwarmWait => "swarm.wait",
+            Operation::SwarmWake => "swarm.wake",
+            Operation::SwarmMonitorWake => "swarm.monitor --wake",
         }
     }
 
@@ -227,6 +245,7 @@ impl Operation {
             Operation::WorkspaceCreate => Role::Planner,
             Operation::WorkspacePreflight => Role::Reviewer,
             Operation::LeaseReleaseOwn | Operation::ReportOwnAttempt => Role::Worker,
+            Operation::SwarmPost | Operation::SwarmWait => Role::Worker,
             _ => Role::Coordinator,
         }
     }

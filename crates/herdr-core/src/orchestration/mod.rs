@@ -20,6 +20,7 @@ pub mod role_adapters;
 pub mod role_config;
 pub mod roles;
 pub mod run;
+pub mod swarm;
 pub mod types;
 pub mod workspace;
 
@@ -45,6 +46,7 @@ pub struct Tables {
     pub workspaces: workspace::Table,
     pub leases: leases::Table,
     pub runs: run::Table,
+    pub swarm: swarm::Table,
     /// Per-repository merge serialization, shared by every merge call.
     pub merge_locks: std::sync::Arc<workspace::MergeLocks>,
     /// The last value published per document name: a settled document is not
@@ -62,6 +64,7 @@ struct Files {
     workspaces: persistence::Writer,
     leases: persistence::Writer,
     runs: persistence::Writer,
+    swarm: persistence::Writer,
 }
 
 impl Default for Tables {
@@ -72,6 +75,7 @@ impl Default for Tables {
             workspaces: Default::default(),
             leases: Default::default(),
             runs: Default::default(),
+            swarm: Default::default(),
             merge_locks: std::sync::Arc::new(workspace::MergeLocks::new()),
             docs_published: Default::default(),
             reconciled: false,
@@ -89,11 +93,13 @@ impl Tables {
             workspaces: persistence::Writer::new(dir.join(workspace::FILE))?,
             leases: persistence::Writer::new(dir.join(leases::FILE))?,
             runs: persistence::Writer::new(dir.join(run::FILE))?,
+            swarm: persistence::Writer::new(dir.join(swarm::FILE))?,
         };
         Ok(Tables {
             workspaces: workspace::Table::load(&dir.join(workspace::FILE)),
             leases: leases::Table::load(&dir.join(leases::FILE)),
             runs: run::Table::load(&dir.join(run::FILE)),
+            swarm: swarm::Table::load(&dir.join(swarm::FILE)),
             merge_locks: std::sync::Arc::new(workspace::MergeLocks::new()),
             docs_published: Default::default(),
             reconciled: false,
@@ -119,7 +125,7 @@ impl Tables {
     }
 
     pub fn unreadable_tables(&self) -> Vec<String> {
-        [&self.workspaces.unreadable, &self.leases.unreadable, &self.runs.unreadable]
+        [&self.workspaces.unreadable, &self.leases.unreadable, &self.runs.unreadable, &self.swarm.unreadable]
             .into_iter()
             .flatten()
             .cloned()
@@ -147,6 +153,14 @@ impl Tables {
         if self.runs.unreadable.is_none() && self.runs.take_dirty() {
             let snapshot = self.runs.snapshot();
             files.runs.save_deferred(move || serialize(serde_json::to_vec(&snapshot)));
+        }
+        if self.swarm.unreadable.is_none() && self.swarm.take_dirty() {
+            match serde_json::to_vec(&self.swarm.snapshot()) {
+                Ok(bytes) => {
+                    files.swarm.save(bytes);
+                }
+                Err(e) => eprintln!("core: cannot save swarm: {e}"),
+            }
         }
     }
 
@@ -185,7 +199,7 @@ impl Tables {
     /// The writers, cloned so their flush can be awaited without the state lock.
     pub fn writers(&self) -> Vec<persistence::Writer> {
         match &self.files {
-            Some(files) => vec![files.workspaces.clone(), files.leases.clone(), files.runs.clone()],
+            Some(files) => vec![files.workspaces.clone(), files.leases.clone(), files.runs.clone(), files.swarm.clone()],
             None => Vec::new(),
         }
     }

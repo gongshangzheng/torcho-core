@@ -21,6 +21,7 @@ mod role;
 mod run;
 mod server;
 mod skill;
+mod swarm;
 mod update;
 use file::*;
 use machine::*;

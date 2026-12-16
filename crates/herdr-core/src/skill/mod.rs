@@ -13,6 +13,7 @@ pub const ROLES_AND_PROFILES: &str = include_str!("roles-and-profiles.md");
 pub const CAPABILITIES_AND_TOKENS: &str = include_str!("capabilities-and-tokens.md");
 pub const LIFECYCLE_AND_ROUNDS: &str = include_str!("lifecycle-and-rounds.md");
 pub const ADMISSION_AND_GRAPH: &str = include_str!("admission-and-graph.md");
+pub const SWARM: &str = include_str!("swarm.md");
 
 pub const COMMAND: &str = "torcho skill install";
 pub const SKILL_PATH: &str = "SKILL.md";
@@ -23,6 +24,7 @@ pub const ROLES_AND_PROFILES_PATH: &str = "references/roles-and-profiles.md";
 pub const CAPABILITIES_AND_TOKENS_PATH: &str = "references/capabilities-and-tokens.md";
 pub const LIFECYCLE_AND_ROUNDS_PATH: &str = "references/lifecycle-and-rounds.md";
 pub const ADMISSION_AND_GRAPH_PATH: &str = "references/admission-and-graph.md";
+pub const SWARM_PATH: &str = "references/swarm.md";
 pub const MANIFEST_PATH: &str = ".verbatim-manifest.json";
 pub const MANIFEST_VERSION: u32 = 1;
 
@@ -63,6 +65,7 @@ fn payload_files() -> Vec<ManagedFile> {
         ManagedFile { path: CAPABILITIES_AND_TOKENS_PATH, bytes: CAPABILITIES_AND_TOKENS.as_bytes().to_vec() },
         ManagedFile { path: LIFECYCLE_AND_ROUNDS_PATH, bytes: LIFECYCLE_AND_ROUNDS.as_bytes().to_vec() },
         ManagedFile { path: ADMISSION_AND_GRAPH_PATH, bytes: ADMISSION_AND_GRAPH.as_bytes().to_vec() },
+        ManagedFile { path: SWARM_PATH, bytes: SWARM.as_bytes().to_vec() },
     ]
 }
 

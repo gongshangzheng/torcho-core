@@ -38,6 +38,9 @@ Exact flags: `torcho <command> --help`. This manual prints with
   across rounds, reading `rounds[]`/`final_text`/`delivered_ms`, diagnosing
   round-end back-propagation or `notes = false`, choosing interactive versus
   one-shot programs, or running `torcho kill` before `decide abort`.
+- Read `references/swarm.md` when coordinating members on a shared board:
+  `torcho swarm` roster, state, post, wake, event-driven wait, and one-shot
+  stall monitor, including the coordinator-token boundary and kill terminality.
 - Read `references/worked-examples.md` before assembling delegate, acceptance,
   reap/close, direct task, or orphan handover command sequences.
 - Read `references/herdr-sidebar.md` when deploying, repairing, or rolling back
@@ -317,6 +320,20 @@ is also legal from `Admitted` and `Blocked` when no live terminal is bound
 to the run (for example, the program exited before the run executed): it
 terminates the run, releases its lease through the audited path, and removes
 its role file while keeping the run record and its history.
+
+## Swarm boards
+
+`torcho swarm` is torcho's native board surface: `join`, `roster`, `state`,
+`post`, `wake`, `wait`, and `monitor`. A board stores its roster and
+append-only messages in `<state>/orchestration/swarm.json` through the core's
+single writer. `post` persists before waking `@name` or `@all` targets; a
+killed member is terminal; `wait` blocks on core change events without
+polling; `monitor` is read-only unless `--wake` appends one reminder for one
+suggested target and never `@all`. Coordinator credentials hold join, state,
+wake, and monitor `--wake`; workers may post, wait, and read boards.
+
+Read `references/swarm.md` for the member and mention rules, wake delivery
+statuses, persistence layout, and command examples.
 
 ## Report deliverables
 

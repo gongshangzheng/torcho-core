@@ -1,0 +1,896 @@
+//! Swarm boards: persisted rosters and append-only message logs for direct
+//! multi-agent coordination under the core's single writer. Pure state and
+//! decisions live here; the API handlers own IO, persistence flushes, and
+//! terminal delivery.
+
+use crate::rpc::RpcError;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+#[cfg(test)]
+mod tests;
+
+pub const FILE: &str = "swarm.json";
+pub const MENTION_ALL: &str = "all";
+pub const MEMBER_NAME_MAX: usize = 24;
+pub const DEFAULT_DRIVER: &str = "torcho";
+pub const DEFAULT_MONITOR_AUTHOR: &str = "swarm-monitor";
+pub const DEFAULT_IDLE_SECONDS: f64 = 300.0;
+
+pub const KIND_UNREADABLE: &str = "unavailable";
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MemberState {
+    Working,
+    Waiting,
+    Stopped,
+    Killed,
+}
+
+impl MemberState {
+    pub fn name(&self) -> &'static str {
+        match self {
+            MemberState::Working => "working",
+            MemberState::Waiting => "waiting",
+            MemberState::Stopped => "stopped",
+            MemberState::Killed => "killed",
+        }
+    }
+
+    pub fn parse(value: &str) -> Result<MemberState, RpcError> {
+        match value {
+            "working" => Ok(MemberState::Working),
+            "waiting" => Ok(MemberState::Waiting),
+            "stopped" => Ok(MemberState::Stopped),
+            "killed" => Ok(MemberState::Killed),
+            other => Err(RpcError::new(
+                "invalid_member",
+                format!("swarm member state {other:?} must be one of working, waiting, stopped, killed"),
+                "use working, waiting, stopped, or killed; killed is terminal",
+            )),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageKind {
+    Claim,
+    Report,
+    Steer,
+    Drift,
+    Note,
+}
+
+impl MessageKind {
+    pub fn parse(value: &str) -> Result<MessageKind, RpcError> {
+        match value {
+            "claim" => Ok(MessageKind::Claim),
+            "report" => Ok(MessageKind::Report),
+            "steer" => Ok(MessageKind::Steer),
+            "drift" => Ok(MessageKind::Drift),
+            "note" => Ok(MessageKind::Note),
+            other => Err(RpcError::new(
+                "invalid_message",
+                format!("swarm message kind {other:?} must be one of claim, report, steer, drift, note"),
+                "use --kind claim, report, steer, drift, or note",
+            )),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, JsonSchema)]
+pub struct Member {
+    pub name: String,
+    pub driver: String,
+    pub state: MemberState,
+    pub registered_ms: u64,
+    pub updated_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_cursor: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_mentions_only: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_post_seq: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, JsonSchema)]
+pub struct Message {
+    pub seq: u64,
+    pub ts_ms: u64,
+    pub board_id: String,
+    pub author: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<String>,
+    pub kind: MessageKind,
+    pub body: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mentions: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct BoardRecord {
+    pub board_id: String,
+    pub updated_ms: u64,
+    #[serde(default)]
+    pub members: Vec<Member>,
+    #[serde(default)]
+    pub messages: Vec<Message>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct SwarmFile {
+    #[serde(default)]
+    pub boards: BTreeMap<String, BoardRecord>,
+}
+
+/// The swarm table: one file beside the other orchestration tables, written
+/// through the same ordered writer. An unreadable file is remembered and
+/// never overwritten.
+#[derive(Default)]
+pub struct Table {
+    pub boards: BTreeMap<String, BoardRecord>,
+    pub unreadable: Option<String>,
+    dirty: AtomicBool,
+}
+
+impl Table {
+    pub fn load(path: &Path) -> Table {
+        let (boards, unreadable) = match std::fs::read(path) {
+            Ok(bytes) => match serde_json::from_slice::<SwarmFile>(&bytes) {
+                Ok(file) => (file.boards, None),
+                Err(e) => (Default::default(), Some(format!("{}: {e}", path.display()))),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Default::default(), None),
+            Err(e) => (Default::default(), Some(format!("{}: {e}", path.display()))),
+        };
+        Table { boards, unreadable, dirty: AtomicBool::new(false) }
+    }
+
+    pub fn ensure_readable(&self) -> Result<(), RpcError> {
+        if let Some(why) = &self.unreadable {
+            return Err(RpcError::new(
+                KIND_UNREADABLE,
+                format!("swarm records cannot be read: {why}"),
+                "inspect swarm.json and `torcho doctor` before retrying",
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn snapshot(&self) -> SwarmFile {
+        SwarmFile { boards: self.boards.clone() }
+    }
+
+    pub fn take_dirty(&self) -> bool {
+        self.dirty.swap(false, Ordering::SeqCst)
+    }
+
+    pub fn mark_dirty(&self) {
+        self.dirty.store(true, Ordering::SeqCst);
+    }
+
+    pub fn board(&self, board_id: &str) -> Result<Option<&BoardRecord>, RpcError> {
+        validate_board_id(board_id)?;
+        self.ensure_readable()?;
+        Ok(self.boards.get(board_id))
+    }
+
+    pub fn join(&mut self, board_id: &str, input: JoinInput, now_ms: u64) -> Result<Member, RpcError> {
+        validate_board_id(board_id)?;
+        validate_member_name(&input.name)?;
+        validate_driver(&input.driver)?;
+        let state = match input.state.as_deref() {
+            None => MemberState::Working,
+            Some(value) => {
+                let state = MemberState::parse(value)?;
+                if state == MemberState::Killed {
+                    return Err(RpcError::new(
+                        "invalid_member",
+                        "cannot join a swarm member in killed state; killed is terminal",
+                        "join as working, waiting, or stopped",
+                    ));
+                }
+                state
+            }
+        };
+        let role = validate_optional_line("role", input.role)?;
+        let terminal = validate_optional_line("terminal", input.terminal)?;
+        let worktree = validate_optional_line("worktree", input.worktree)?;
+        self.ensure_readable()?;
+        let board = self
+            .boards
+            .entry(board_id.to_string())
+            .or_insert_with(|| BoardRecord { board_id: board_id.to_string(), updated_ms: now_ms, ..Default::default() });
+        let existing = board.members.iter().position(|member| member.name == input.name);
+        let member = if let Some(index) = existing {
+            let previous = board.members[index].clone();
+            if previous.state == MemberState::Killed {
+                return Err(member_killed(&input.name, board_id));
+            }
+            let mut updated = Member {
+                name: previous.name,
+                driver: input.driver,
+                state,
+                registered_ms: previous.registered_ms,
+                updated_ms: now_ms,
+                role: role.or(previous.role),
+                terminal: terminal.or(previous.terminal),
+                worktree: worktree.or(previous.worktree),
+                wait_cursor: if state == MemberState::Waiting { previous.wait_cursor } else { None },
+                wait_mentions_only: if state == MemberState::Waiting { previous.wait_mentions_only } else { None },
+                last_post_seq: previous.last_post_seq,
+            };
+            if state != MemberState::Waiting {
+                updated.wait_cursor = None;
+                updated.wait_mentions_only = None;
+            }
+            board.members[index] = updated.clone();
+            updated
+        } else {
+            let created = Member {
+                name: input.name,
+                driver: input.driver,
+                state,
+                registered_ms: now_ms,
+                updated_ms: now_ms,
+                role,
+                terminal,
+                worktree,
+                wait_cursor: None,
+                wait_mentions_only: None,
+                last_post_seq: None,
+            };
+            board.members.push(created.clone());
+            created
+        };
+        sort_members(&mut board.members);
+        board.updated_ms = now_ms;
+        self.mark_dirty();
+        Ok(member)
+    }
+
+    pub fn set_state(&mut self, board_id: &str, name: &str, next: MemberState, now_ms: u64) -> Result<Member, RpcError> {
+        validate_board_id(board_id)?;
+        validate_member_name(name)?;
+        self.ensure_readable()?;
+        let board = self
+            .boards
+            .get_mut(board_id)
+            .ok_or_else(|| member_not_found(name, board_id))?;
+        let member = board.members.iter_mut().find(|member| member.name == name).ok_or_else(|| {
+            member_not_found(name, board_id)
+        })?;
+        if member.state == MemberState::Killed && next != MemberState::Killed {
+            return Err(member_killed(name, board_id));
+        }
+        member.state = next;
+        member.updated_ms = now_ms;
+        if next != MemberState::Waiting {
+            member.wait_cursor = None;
+            member.wait_mentions_only = None;
+        }
+        let updated = member.clone();
+        board.updated_ms = now_ms;
+        self.mark_dirty();
+        Ok(updated)
+    }
+
+    pub fn post(&mut self, board_id: &str, input: PostInput, now_ms: u64) -> Result<Message, RpcError> {
+        validate_board_id(board_id)?;
+        let author = validate_line("author", &input.author)?;
+        let body = validate_body(&input.body)?;
+        let kind = match input.kind.as_deref() {
+            None => MessageKind::Note,
+            Some(value) => MessageKind::parse(value)?,
+        };
+        let worktree = validate_optional_line("worktree", input.worktree)?;
+        self.ensure_readable()?;
+        let board = self
+            .boards
+            .entry(board_id.to_string())
+            .or_insert_with(|| BoardRecord { board_id: board_id.to_string(), updated_ms: now_ms, ..Default::default() });
+        let seq = board.messages.last().map_or(1, |last| last.seq + 1);
+        let mentions = extract_mentions(&body);
+        let message = Message { seq, ts_ms: now_ms, board_id: board_id.to_string(), author, worktree, kind, body, mentions };
+        board.messages.push(message.clone());
+        board.updated_ms = now_ms;
+        if is_member_name(&message.author)
+            && let Some(member) = board.members.iter_mut().find(|member| member.name == message.author)
+            && member.state != MemberState::Killed
+        {
+            member.last_post_seq = Some(seq);
+            member.updated_ms = now_ms;
+        }
+        self.mark_dirty();
+        Ok(message)
+    }
+
+    pub fn begin_wait(
+        &mut self,
+        board_id: &str,
+        name: &str,
+        cursor: u64,
+        mentions_only: bool,
+        now_ms: u64,
+    ) -> Result<Member, RpcError> {
+        validate_board_id(board_id)?;
+        validate_member_name(name)?;
+        self.ensure_readable()?;
+        let board = self
+            .boards
+            .get_mut(board_id)
+            .ok_or_else(|| member_not_found(name, board_id))?;
+        let member = board
+            .members
+            .iter_mut()
+            .find(|member| member.name == name)
+            .ok_or_else(|| member_not_found(name, board_id))?;
+        if member.state == MemberState::Killed {
+            return Err(member_killed(name, board_id));
+        }
+        member.state = MemberState::Waiting;
+        member.wait_cursor = Some(cursor);
+        member.wait_mentions_only = Some(mentions_only);
+        member.updated_ms = now_ms;
+        let updated = member.clone();
+        board.updated_ms = now_ms;
+        self.mark_dirty();
+        Ok(updated)
+    }
+
+    /// Restore a member left waiting when a wait ends. A member stopped or
+    /// killed while blocked keeps that state; only `waiting` becomes `working`.
+    pub fn finish_wait(&mut self, board_id: &str, name: &str, now_ms: u64) -> Result<Option<Member>, RpcError> {
+        let Some(board) = self.boards.get_mut(board_id) else { return Ok(None) };
+        let Some(member) = board.members.iter_mut().find(|member| member.name == name) else {
+            return Ok(None);
+        };
+        if member.state != MemberState::Waiting {
+            return Ok(Some(member.clone()));
+        }
+        member.state = MemberState::Working;
+        member.wait_cursor = None;
+        member.wait_mentions_only = None;
+        member.updated_ms = now_ms;
+        let updated = member.clone();
+        board.updated_ms = now_ms;
+        self.mark_dirty();
+        Ok(Some(updated))
+    }
+
+    /// An already matching wait wakes without entering `waiting`: the member is
+    /// observed as working again, matching the reference behavior.
+    pub fn mark_working(&mut self, board_id: &str, name: &str, now_ms: u64) -> Result<Member, RpcError> {
+        self.set_state(board_id, name, MemberState::Working, now_ms)
+    }
+
+    pub fn member(&self, board_id: &str, name: &str) -> Result<Option<Member>, RpcError> {
+        validate_board_id(board_id)?;
+        validate_member_name(name)?;
+        self.ensure_readable()?;
+        Ok(self
+            .boards
+            .get(board_id)
+            .and_then(|board| board.members.iter().find(|member| member.name == name))
+            .cloned())
+    }
+}
+
+pub struct JoinInput {
+    pub name: String,
+    pub driver: String,
+    pub state: Option<String>,
+    pub role: Option<String>,
+    pub terminal: Option<String>,
+    pub worktree: Option<String>,
+}
+
+pub struct PostInput {
+    pub author: String,
+    pub body: String,
+    pub kind: Option<String>,
+    pub worktree: Option<String>,
+}
+
+pub fn validate_board_id(board_id: &str) -> Result<(), RpcError> {
+    let bad = |why: String| {
+        RpcError::new(
+            "invalid_board",
+            format!("board id {board_id:?} {why}"),
+            "use a plain board id matching [A-Za-z0-9][A-Za-z0-9._-]* without '..'",
+        )
+    };
+    if board_id.trim().is_empty() {
+        return Err(bad("must not be empty".into()));
+    }
+    if board_id == "." || board_id == ".." || board_id.contains("..") {
+        return Err(bad("must not contain '..'".into()));
+    }
+    let mut bytes = board_id.bytes();
+    if !bytes.next().is_some_and(|b| b.is_ascii_alphanumeric()) {
+        return Err(bad("must start with an ASCII letter or digit".into()));
+    }
+    if !bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-')) {
+        return Err(bad("may contain only ASCII letters, digits, '.', '_' and '-'".into()));
+    }
+    Ok(())
+}
+
+pub fn is_member_name(value: &str) -> bool {
+    if value == MENTION_ALL {
+        return false;
+    }
+    let bytes = value.as_bytes();
+    if bytes.is_empty() || bytes.len() > MEMBER_NAME_MAX {
+        return false;
+    }
+    let first = bytes[0];
+    if !(first.is_ascii_lowercase() || first.is_ascii_digit()) {
+        return false;
+    }
+    bytes[1..].iter().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
+}
+
+pub fn validate_member_name(value: &str) -> Result<(), RpcError> {
+    if is_member_name(value) {
+        return Ok(());
+    }
+    Err(RpcError::new(
+        "invalid_member_name",
+        format!(
+            "swarm member name {value:?} is invalid: use 1-{MEMBER_NAME_MAX} lowercase ASCII characters matching ^[a-z0-9][a-z0-9_-]{{0,23}}$ and excluding reserved '{MENTION_ALL}'"
+        ),
+        "use a short lowercase role name; 'all' is reserved for @all broadcasts",
+    ))
+}
+
+fn validate_driver(driver: &str) -> Result<(), RpcError> {
+    if driver == DEFAULT_DRIVER {
+        return Ok(());
+    }
+    Err(RpcError::new(
+        "invalid_member",
+        format!("swarm member driver {driver:?} must be {DEFAULT_DRIVER:?}"),
+        "torcho core delivers wakeups through its own terminal transport; omit --driver or pass torcho",
+    ))
+}
+
+fn validate_line(field: &str, value: &str) -> Result<String, RpcError> {
+    if value.trim().is_empty() {
+        return Err(RpcError::new(
+            "invalid_member",
+            format!("swarm member field {field:?} must be a non-empty string"),
+            format!("pass a non-empty single-line --{field}"),
+        ));
+    }
+    if value.contains(['\r', '\n']) {
+        return Err(RpcError::new(
+            "invalid_member",
+            format!("swarm member field {field:?} must be a single line"),
+            format!("pass --{field} on one line"),
+        ));
+    }
+    Ok(value.to_string())
+}
+
+fn validate_optional_line(field: &str, value: Option<String>) -> Result<Option<String>, RpcError> {
+    value.map(|value| validate_line(field, &value)).transpose()
+}
+
+fn validate_body(body: &str) -> Result<String, RpcError> {
+    if body.trim().is_empty() {
+        return Err(RpcError::new(
+            "invalid_message",
+            "swarm message body must not be blank",
+            "pass --body <text> or --file <path> with a non-blank message",
+        ));
+    }
+    Ok(body.to_string())
+}
+
+pub fn member_not_found(name: &str, board_id: &str) -> RpcError {
+    RpcError::new(
+        "member_not_found",
+        format!("swarm member {name:?} is not registered on board {board_id:?}"),
+        format!("run `torcho swarm roster {board_id}` or join it with `torcho swarm join {board_id} --name {name}`"),
+    )
+}
+
+pub fn member_killed(name: &str, board_id: &str) -> RpcError {
+    RpcError::new(
+        "member_killed",
+        format!("swarm member {name:?} on board {board_id:?} is killed and cannot be resurrected or changed"),
+        "killed is terminal; wake or join a different member",
+    )
+}
+
+pub fn sort_members(members: &mut [Member]) {
+    members.sort_by(|left, right| (left.registered_ms, left.name.as_str()).cmp(&(right.registered_ms, right.name.as_str())));
+}
+
+fn is_word_or_address_glue(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric()
+        || matches!(
+            byte,
+            b'@' | b'.' | b'_' | b'%' | b'+' | b'-' | b'!' | b'#' | b'$' | b'&' | b'\'' | b'*' | b'/' | b'='
+                | b'?' | b'^' | b'`' | b'{' | b'|' | b'}' | b'~'
+        )
+}
+
+fn is_name_character(byte: u8) -> bool {
+    byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-')
+}
+
+fn is_name_continuation(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'@')
+}
+
+/// Deterministic `@mention` extraction shared by post, wait, and monitor.
+/// `user@example.com` is never a mention; uppercase and over-long names are
+/// ignored; names keep first-appearance order and are deduplicated.
+pub fn extract_mentions(body: &str) -> Vec<String> {
+    let bytes = body.as_bytes();
+    let mut mentions: Vec<String> = Vec::new();
+    let mut index = 0usize;
+    while index < bytes.len() {
+        if bytes[index] != b'@' {
+            index += 1;
+            continue;
+        }
+        if index > 0 && is_word_or_address_glue(bytes[index - 1]) {
+            index += 1;
+            continue;
+        }
+        let mut end = index + 1;
+        while end < bytes.len() && is_name_character(bytes[end]) {
+            end += 1;
+        }
+        let token = &body[index + 1..end];
+        let next = bytes.get(end).copied();
+        if (token != MENTION_ALL && !is_member_name(token)) || next.is_some_and(is_name_continuation) {
+            index += 1;
+            continue;
+        }
+        if !mentions.iter().any(|mention| mention == token) {
+            mentions.push(token.to_string());
+        }
+        index = end;
+    }
+    mentions
+}
+
+pub fn mentions_of(message: &Message) -> Vec<String> {
+    if message.mentions.is_empty() { extract_mentions(&message.body) } else { message.mentions.clone() }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
+pub struct WakeTarget {
+    pub name: String,
+    pub explicit: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WakeTargets {
+    pub broadcast: bool,
+    pub targets: Vec<WakeTarget>,
+}
+
+/// Deterministic wake target set: `@all` expands to every non-killed member
+/// except the author, sorted by name; explicit mentions follow in
+/// first-appearance order, skipping the author and duplicates. Unknown names
+/// stay in the set so delivery reports them instead of dropping them.
+pub fn resolve_wake_targets(mentions: &[String], author: &str, members: &[Member]) -> WakeTargets {
+    let broadcast = mentions.iter().any(|mention| mention == MENTION_ALL);
+    let mut explicit_names: Vec<String> = Vec::new();
+    for mention in mentions {
+        if mention == MENTION_ALL || mention == author {
+            continue;
+        }
+        if !explicit_names.iter().any(|name| name == mention) {
+            explicit_names.push(mention.clone());
+        }
+    }
+    let mut ordered: Vec<String> = Vec::new();
+    let push = |name: String, ordered: &mut Vec<String>| {
+        if !ordered.iter().any(|existing| existing == &name) {
+            ordered.push(name);
+        }
+    };
+    if broadcast {
+        let mut names: Vec<String> = members
+            .iter()
+            .filter(|member| member.name != author && member.state != MemberState::Killed)
+            .map(|member| member.name.clone())
+            .collect();
+        names.sort();
+        for name in names {
+            push(name, &mut ordered);
+        }
+    }
+    for name in &explicit_names {
+        push(name.clone(), &mut ordered);
+    }
+    let targets = ordered
+        .into_iter()
+        .map(|name| WakeTarget { explicit: explicit_names.iter().any(|explicit| explicit == &name), name })
+        .collect();
+    WakeTargets { broadcast, targets }
+}
+
+pub fn wake_notice(board_id: &str, seq: u64, author: &str, member: &str) -> String {
+    format!(
+        "[swarm] board {board_id} #{seq} from {author} for @{member}: run `torcho swarm wait {board_id} --member {member} --since {} --all-messages`",
+        seq.saturating_sub(1)
+    )
+}
+
+pub fn stall_nudge_body(input: &StallNudgeInput) -> String {
+    let idle = input
+        .idle_for_seconds
+        .map(|seconds| format!("{}s", seconds.round() as u64))
+        .unwrap_or_else(|| "an unknown time".into());
+    let catch_up = if input.anchor_seq > 0 {
+        format!(
+            " Run `torcho swarm wait {} --member {} --since {} --all-messages` and move the work forward.",
+            input.board_id,
+            input.target,
+            input.anchor_seq - 1
+        )
+    } else {
+        " Check the board and move the work forward.".into()
+    };
+    format!(
+        "@{} swarm stall on board {}: no member is working (reason {}, idle {idle}, head #{}).{catch_up}",
+        input.target,
+        input.board_id,
+        input.reason.name(),
+        input.head_seq,
+    )
+}
+
+pub struct StallNudgeInput<'a> {
+    pub board_id: &'a str,
+    pub target: &'a str,
+    pub reason: StallReason,
+    pub idle_for_seconds: Option<f64>,
+    pub head_seq: u64,
+    pub anchor_seq: u64,
+}
+
+pub fn is_wake_trigger(message: &Message, member: &str, mentions_only: bool) -> bool {
+    if message.author == member {
+        return false;
+    }
+    if !mentions_only {
+        return true;
+    }
+    let mentions = mentions_of(message);
+    mentions.iter().any(|mention| mention == member || mention == MENTION_ALL)
+}
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct WaitScan {
+    pub messages: Vec<Message>,
+    pub matched_seqs: Vec<u64>,
+    pub last_seq: u64,
+}
+
+pub fn scan_wait(board: Option<&BoardRecord>, member: &str, since: u64, mentions_only: bool) -> WaitScan {
+    let Some(board) = board else { return WaitScan::default() };
+    let messages: Vec<Message> = board.messages.iter().filter(|message| message.seq > since).cloned().collect();
+    let matched_seqs: Vec<u64> = messages
+        .iter()
+        .filter(|message| is_wake_trigger(message, member, mentions_only))
+        .map(|message| message.seq)
+        .collect();
+    WaitScan { messages, matched_seqs, last_seq: board.messages.last().map_or(0, |message| message.seq) }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ObservedStatus {
+    Live,
+    Stopped,
+    Unknown,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StallReason {
+    UnreadMention,
+    IdleTimeout,
+    ActiveMembers,
+    EmptyRoster,
+    WaitingOnIdleBoard,
+    NoSuggestedTarget,
+}
+
+impl StallReason {
+    pub fn name(&self) -> &'static str {
+        match self {
+            StallReason::UnreadMention => "unread_mention",
+            StallReason::IdleTimeout => "idle_timeout",
+            StallReason::ActiveMembers => "active_members",
+            StallReason::EmptyRoster => "empty_roster",
+            StallReason::WaitingOnIdleBoard => "waiting_on_idle_board",
+            StallReason::NoSuggestedTarget => "no_suggested_target",
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, JsonSchema)]
+pub struct MonitorMember {
+    pub name: String,
+    pub driver: String,
+    pub state: MemberState,
+    pub updated_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed: Option<ObservedStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, JsonSchema)]
+pub struct WaitingMember {
+    #[serde(flatten)]
+    pub member: MonitorMember,
+    pub wait_cursor: Option<u64>,
+    pub wait_mentions_only: bool,
+    pub unread_seqs: Vec<u64>,
+    pub unread_mentions: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, JsonSchema)]
+pub struct MonitorFacts {
+    pub board_id: String,
+    pub head_seq: u64,
+    pub last_activity_ms: Option<u64>,
+    pub idle_seconds: f64,
+    pub idle_for_seconds: Option<f64>,
+    pub active_count: usize,
+    pub active_members: Vec<String>,
+    pub waiting_members: Vec<WaitingMember>,
+    pub stopped_members: Vec<MonitorMember>,
+    pub stalled: bool,
+    pub suggested_target: Option<String>,
+    pub reason: StallReason,
+}
+
+fn member_summary(member: &Member, observed: Option<ObservedStatus>) -> MonitorMember {
+    MonitorMember {
+        name: member.name.clone(),
+        driver: member.driver.clone(),
+        state: member.state,
+        updated_ms: member.updated_ms,
+        terminal: member.terminal.clone(),
+        observed,
+        role: member.role.clone(),
+        worktree: member.worktree.clone(),
+    }
+}
+
+fn unread_for(member: &Member, messages: &[Message]) -> (Vec<u64>, bool) {
+    let cursor = member.wait_cursor.unwrap_or(0);
+    let mentions_only = member.wait_mentions_only.unwrap_or(true);
+    let mut unread_seqs = Vec::new();
+    let mut unread_mentions = false;
+    for message in messages {
+        if message.seq <= cursor || message.author == member.name {
+            continue;
+        }
+        let mentions = mentions_of(message);
+        let addressed = mentions.iter().any(|mention| mention == &member.name || mention == MENTION_ALL);
+        if addressed {
+            unread_mentions = true;
+        }
+        if mentions_only && !addressed {
+            continue;
+        }
+        unread_seqs.push(message.seq);
+    }
+    (unread_seqs, unread_mentions)
+}
+
+/// One-shot, stateless stall inspection. Only reads the board and the optional
+/// observation map; no member state is rewritten.
+pub fn inspect(
+    board: Option<&BoardRecord>,
+    now_ms: u64,
+    idle_seconds: f64,
+    observed: &BTreeMap<String, ObservedStatus>,
+) -> MonitorFacts {
+    let members: &[Member] = board.map(|board| board.members.as_slice()).unwrap_or(&[]);
+    let messages: &[Message] = board.map(|board| board.messages.as_slice()).unwrap_or(&[]);
+    let head_seq = messages.last().map_or(0, |message| message.seq);
+    let last_activity_ms = messages.last().map(|message| message.ts_ms).or_else(|| {
+        board.filter(|board| !board.members.is_empty()).map(|board| board.updated_ms)
+    });
+    let idle_for_seconds = last_activity_ms.map(|ts| now_ms.saturating_sub(ts) as f64 / 1000.0);
+
+    let mut active_names = Vec::new();
+    let mut waiting = Vec::new();
+    let mut stopped = Vec::new();
+    for member in members {
+        let status = observed.get(&member.name).copied();
+        let summary = member_summary(member, status);
+        if member.state == MemberState::Killed
+            || member.state == MemberState::Stopped
+            || status == Some(ObservedStatus::Stopped)
+        {
+            stopped.push(summary);
+            continue;
+        }
+        if member.state == MemberState::Working {
+            active_names.push(member.name.clone());
+            continue;
+        }
+        let (unread_seqs, unread_mentions) = unread_for(member, messages);
+        waiting.push(WaitingMember {
+            member: summary,
+            wait_cursor: member.wait_cursor,
+            wait_mentions_only: member.wait_mentions_only.unwrap_or(true),
+            unread_seqs,
+            unread_mentions,
+        });
+    }
+    active_names.sort();
+    waiting.sort_by(|left, right| {
+        let left_first = left.unread_seqs.first().copied().unwrap_or(u64::MAX);
+        let right_first = right.unread_seqs.first().copied().unwrap_or(u64::MAX);
+        (left_first, left.member.name.as_str()).cmp(&(right_first, right.member.name.as_str()))
+    });
+
+    let (reason, suggested_target) = if members.is_empty() {
+        (StallReason::EmptyRoster, None)
+    } else if !active_names.is_empty() {
+        (StallReason::ActiveMembers, None)
+    } else if let Some(candidate) = waiting.iter().find(|member| !member.unread_seqs.is_empty()) {
+        (StallReason::UnreadMention, Some(candidate.member.name.clone()))
+    } else if idle_for_seconds.is_none_or(|idle| idle >= idle_seconds) {
+        let mut candidates: Vec<&Member> = members
+            .iter()
+            .filter(|member| member.state != MemberState::Killed && member.state != MemberState::Stopped)
+            .filter(|member| observed.get(&member.name) != Some(&ObservedStatus::Stopped))
+            .filter(|member| member.terminal.as_deref().is_some_and(|terminal| !terminal.trim().is_empty()))
+            .collect();
+        candidates.sort_by(|left, right| {
+            right.updated_ms.cmp(&left.updated_ms).then_with(|| left.name.cmp(&right.name))
+        });
+        match candidates.first() {
+            Some(candidate) => (StallReason::IdleTimeout, Some(candidate.name.clone())),
+            None => (StallReason::NoSuggestedTarget, None),
+        }
+    } else {
+        (StallReason::WaitingOnIdleBoard, None)
+    };
+    let stalled = matches!(reason, StallReason::UnreadMention | StallReason::IdleTimeout);
+    MonitorFacts {
+        board_id: board.map(|board| board.board_id.clone()).unwrap_or_default(),
+        head_seq,
+        last_activity_ms,
+        idle_seconds,
+        idle_for_seconds,
+        active_count: active_names.len(),
+        active_members: active_names,
+        waiting_members: waiting,
+        stopped_members: stopped,
+        stalled,
+        suggested_target,
+        reason,
+    }
+}

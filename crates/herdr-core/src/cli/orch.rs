@@ -74,6 +74,11 @@ enum Cmd {
     Id,
     /// Show one work role's permissions, lifecycle defaults, and profile. No ROLE lists all ten.
     Role(RoleArgs),
+    /// Swarm boards: roster, messages, directed wakeup, wait, and stall monitor.
+    Swarm {
+        #[command(subcommand)]
+        action: super::swarm::SwarmCmd,
+    },
     /// Print, install, or verify the built-in torcho skill.
     Skill {
         #[command(subcommand)]
@@ -175,7 +180,7 @@ pub fn main() -> i32 {
     }
 }
 
-fn with_caller(paths: &Paths, mut params: Value) -> Value {
+pub(super) fn with_caller(paths: &Paths, mut params: Value) -> Value {
     if let (Some(id), Some(map)) = (client::terminal_id(), params.as_object_mut())
         && map.contains_key("caller")
     {
@@ -320,6 +325,7 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
         Cmd::Graph(p) => one(&paths, "graph.list", to(&p))?,
         Cmd::Doctor(args) => doctor(&paths, args)?,
         Cmd::Id => id(&paths)?,
+        Cmd::Swarm { action } => return super::swarm::run(&paths, action),
         Cmd::Role(_) => unreachable!("role returns before resolving paths"),
         Cmd::Skill { .. } => unreachable!("skill commands return before resolving paths"),
     };
@@ -466,6 +472,13 @@ mod tests {
             ("lease release".into(), "lease.release"),
             ("lease clear-barrier".into(), "lease.clear_barrier"),
             ("graph".into(), "graph.list"),
+            ("swarm join".into(), "swarm.join"),
+            ("swarm roster".into(), "swarm.roster"),
+            ("swarm state".into(), "swarm.state"),
+            ("swarm post".into(), "swarm.post"),
+            ("swarm wake".into(), "swarm.wake"),
+            ("swarm wait".into(), "swarm.wait"),
+            ("swarm monitor".into(), "swarm.monitor"),
         ]
     }
 
@@ -516,7 +529,11 @@ mod tests {
             );
         }
         for method in crate::api::METHOD_NAMES.iter().filter(|m| {
-            m.starts_with("workspace.") || m.starts_with("lease.") || m.starts_with("run.") || *m == &"graph.list"
+            m.starts_with("workspace.")
+                || m.starts_with("lease.")
+                || m.starts_with("run.")
+                || m.starts_with("swarm.")
+                || *m == &"graph.list"
         }) {
             if *method == "lease.acquire" {
                 continue;
@@ -540,6 +557,7 @@ mod tests {
             "decide",
             "report",
             "skill",
+            "swarm",
         ] {
             assert!(!names.iter().any(|n| n == verb), "hc must not gain {verb}: {names:?}");
         }

@@ -131,9 +131,15 @@ fn role_detail_shows_lowered_permission_project_profile_skills_and_lifecycle() {
     assert_eq!(value["profile"]["skills"], json!([skill.display().to_string()]));
     assert_eq!(
         value["operations"]["permitted"],
-        json!(["workspace.preflight", "lease.release (own lease)", "run.report (own attempt)"])
+        json!([
+            "workspace.preflight",
+            "lease.release (own lease)",
+            "run.report (own attempt)",
+            "swarm.post",
+            "swarm.wait"
+        ])
     );
-    assert_eq!(value["operations"]["denied"].as_array().expect("denied").len(), 12);
+    assert_eq!(value["operations"]["denied"].as_array().expect("denied").len(), 16);
     assert!(!root.join("state").exists(), "detail wrote state");
     fs::remove_dir_all(root).expect("clean up");
 }

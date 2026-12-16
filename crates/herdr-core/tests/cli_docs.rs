@@ -291,8 +291,30 @@ fn checker_catches_drift_without_treating_program_arguments_as_hc_flags() {
 fn torcho_skill_help_and_supervision_examples_are_current() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let reference = torcho_reference();
-    for path in ["skill", "skill install", "skill check", "role"] {
+    for path in [
+        "skill",
+        "skill install",
+        "skill check",
+        "role",
+        "swarm",
+        "swarm join",
+        "swarm roster",
+        "swarm state",
+        "swarm post",
+        "swarm wake",
+        "swarm wait",
+        "swarm monitor",
+    ] {
         assert!(reference.contains_key(path), "torcho {path} help is missing");
+    }
+    for (path, flag, takes_value) in [
+        ("swarm wait", "--all-messages", Some(false)),
+        ("swarm wait", "--mentions-only", Some(false)),
+        ("swarm wait", "--timeout", Some(true)),
+        ("swarm monitor", "--wake", Some(false)),
+        ("swarm wake", "--to", Some(true)),
+    ] {
+        assert_eq!(flag_value(&reference[path], flag), takes_value, "torcho {path} {flag}");
     }
     assert_eq!(flag_value(&reference["role"], "--checkout"), Some(true), "torcho role presents --checkout <path>");
     assert!(reference["role"].contains("[ROLE]"), "torcho role takes an optional role: {}", reference["role"]);
@@ -322,6 +344,7 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         ),
         ("crates/herdr-core/src/skill/lifecycle-and-rounds.md", include_str!("../src/skill/lifecycle-and-rounds.md")),
         ("crates/herdr-core/src/skill/admission-and-graph.md", include_str!("../src/skill/admission-and-graph.md")),
+        ("crates/herdr-core/src/skill/swarm.md", include_str!("../src/skill/swarm.md")),
     ];
     let errors: Vec<_> =
         references.iter().flat_map(|(path, text)| check_torcho_markdown(path, text, &reference)).collect();
@@ -354,6 +377,7 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         ("references/capabilities-and-tokens.md", &["coordinator token", "0600", "lease"][..]),
         ("references/admission-and-graph.md", &["resource window", "free CPU", "delegate"][..]),
         ("references/lifecycle-and-rounds.md", &["rounds[]", "final_text", "notes = false"][..]),
+        ("references/swarm.md", &["persisted: true", "needs_human", "swarm.monitor --wake"][..]),
     ] {
         let pointer = supervision
             .split_once(reference_path)
@@ -412,6 +436,10 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "torcho role",
         "torcho role planner --json",
         "torcho role planner --checkout /repo",
+        "torcho swarm join team --name writer-a --terminal t5 --role executor --worktree /repo",
+        "torcho swarm post team --author writer-a --kind report --body '@verifier review #1'",
+        "torcho swarm wait team --member verifier --since 2 --timeout 30",
+        "torcho swarm monitor team --idle-seconds 120 --probe --wake",
         "HC_SESSION=scratch torcho ls",
     ] {
         assert!(check_torcho_span(good, &reference).is_ok(), "{good}");

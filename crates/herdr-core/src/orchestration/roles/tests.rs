@@ -43,6 +43,10 @@ fn worker_cannot_administer() {
         Operation::RunResume,
         Operation::RunReapClose,
         Operation::RunRecover,
+        Operation::SwarmJoin,
+        Operation::SwarmState,
+        Operation::SwarmWake,
+        Operation::SwarmMonitorWake,
     ] {
         let err = decide(Role::Worker, operation).expect_err("administering is coordinator's");
         assert_eq!(err.kind, KIND_ROLE_DENIED, "{operation:?}");
@@ -57,6 +61,23 @@ fn worker_cannot_administer() {
     // succeed while the foreign release is refused below.
     decide(Role::Worker, Operation::LeaseReleaseOwn).expect("releasing its own lease");
     decide(Role::Worker, Operation::ReportOwnAttempt).expect("reporting its own attempt");
+    decide(Role::Worker, Operation::SwarmPost).expect("posting to a swarm board is worker communication");
+    decide(Role::Worker, Operation::SwarmWait).expect("waiting on a swarm board is a worker operation");
+}
+
+#[test]
+fn swarm_administration_is_coordinator_only_and_participation_is_worker_held() {
+    for operation in [Operation::SwarmJoin, Operation::SwarmState, Operation::SwarmWake, Operation::SwarmMonitorWake] {
+        let err = decide(Role::Worker, operation).expect_err("swarm administration is coordinator's");
+        assert_eq!(err.kind, KIND_ROLE_DENIED, "{operation:?}");
+        decide(Role::Coordinator, operation).expect("coordinator holds every swarm row");
+    }
+    for operation in [Operation::SwarmPost, Operation::SwarmWait] {
+        decide(Role::Worker, operation).expect("worker participates on boards");
+        decide(Role::Reviewer, operation).expect("reviewer participates on boards");
+        decide(Role::Planner, operation).expect("planner participates on boards");
+        decide(Role::Coordinator, operation).expect("coordinator participates on boards");
+    }
 }
 
 #[test]
@@ -103,7 +124,7 @@ fn the_hint_does_not_grant_a_role() {
 #[test]
 fn the_operation_table_lists_every_row_once_and_holds_downward() {
     let names: Vec<&str> = Operation::ALL.iter().map(Operation::name).collect();
-    assert_eq!(names.len(), 15);
+    assert_eq!(names.len(), 21);
     let unique: std::collections::BTreeSet<&str> = names.iter().copied().collect();
     assert_eq!(unique.len(), names.len(), "operation names are distinct: {names:?}");
     for operation in Operation::ALL {

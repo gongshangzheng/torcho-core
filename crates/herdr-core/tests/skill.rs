@@ -14,7 +14,8 @@ const ROLES_AND_PROFILES: &str = include_str!("../src/skill/roles-and-profiles.m
 const CAPABILITIES_AND_TOKENS: &str = include_str!("../src/skill/capabilities-and-tokens.md");
 const LIFECYCLE_AND_ROUNDS: &str = include_str!("../src/skill/lifecycle-and-rounds.md");
 const ADMISSION_AND_GRAPH: &str = include_str!("../src/skill/admission-and-graph.md");
-const REFERENCES: [(&str, &str); 7] = [
+const SWARM: &str = include_str!("../src/skill/swarm.md");
+const REFERENCES: [(&str, &str); 8] = [
     ("references/agent-skill-boundaries.org", BOUNDARIES),
     ("references/herdr-sidebar.md", SIDEBAR),
     ("references/worked-examples.md", WORKED_EXAMPLES),
@@ -22,8 +23,9 @@ const REFERENCES: [(&str, &str); 7] = [
     ("references/capabilities-and-tokens.md", CAPABILITIES_AND_TOKENS),
     ("references/lifecycle-and-rounds.md", LIFECYCLE_AND_ROUNDS),
     ("references/admission-and-graph.md", ADMISSION_AND_GRAPH),
+    ("references/swarm.md", SWARM),
 ];
-const TARGET_FILES: [&str; 9] = [
+const TARGET_FILES: [&str; 10] = [
     "SKILL.md",
     "references/agent-skill-boundaries.org",
     "references/herdr-sidebar.md",
@@ -32,6 +34,7 @@ const TARGET_FILES: [&str; 9] = [
     "references/capabilities-and-tokens.md",
     "references/lifecycle-and-rounds.md",
     "references/admission-and-graph.md",
+    "references/swarm.md",
     ".verbatim-manifest.json",
 ];
 
@@ -164,6 +167,9 @@ fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
         "--checkout <path>",
         "invalid_role_profile",
         "role_skill_not_found",
+        "## Swarm boards",
+        "torcho swarm",
+        "references/swarm.md",
         "## Long-lived and one-shot runs",
         "`planner`, `architect`, and",
         "`coordinator` runs are long-lived by default",
@@ -263,9 +269,46 @@ fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
         CAPABILITIES_AND_TOKENS,
         LIFECYCLE_AND_ROUNDS,
         ADMISSION_AND_GRAPH,
+        SWARM,
     ] {
         assert!(!text.contains("HC_ORCH_"), "skill sources use torcho variable names");
         assert!(!text.contains("--parent"), "delegate has no --parent flag");
+    }
+}
+
+#[test]
+fn swarm_reference_documents_native_board_semantics() {
+    for needle in [
+        "## Swarm boards details",
+        "<state>/orchestration/swarm.json",
+        "no orch compatibility layer",
+        "killed",
+        "persisted: true",
+        "explicit target",
+        "needs_human",
+        "@all",
+        "wait` blocks on the core's change notification",
+        "no polling",
+        "monitor",
+        "--wake",
+        "one reminder",
+        "never `@all`",
+        "Coordinator credentials",
+        "swarm.monitor --wake",
+        "role_denied",
+    ] {
+        assert!(SWARM.contains(needle), "swarm reference misses {needle:?}");
+    }
+    assert!(SWARM.len() <= 32_768, "swarm reference bytes: {}", SWARM.len());
+    let pointer = SKILL
+        .split_once("## Swarm boards")
+        .expect("supervision manual carries the swarm section")
+        .1
+        .split_once("## Report deliverables")
+        .expect("swarm section ends before report deliverables")
+        .0;
+    for needle in ["torcho swarm", "references/swarm.md", "single writer", "killed", "without"] {
+        assert!(pointer.contains(needle), "swarm pointer misses {needle:?}");
     }
 }
 
@@ -668,6 +711,7 @@ fn torcho_skill_install_global_writes_managed_tree_without_symlinks() {
         ".agents/skills/torcho/references/capabilities-and-tokens.md".to_string(),
         ".agents/skills/torcho/references/lifecycle-and-rounds.md".to_string(),
         ".agents/skills/torcho/references/admission-and-graph.md".to_string(),
+        ".agents/skills/torcho/references/swarm.md".to_string(),
     ]);
     assert_eq!(tree_paths(&scratch.home()), expected);
     install_and_check_manifests(&target);
