@@ -1,0 +1,116 @@
+#+TITLE: planner/architect 允许派发子代理
+
+* Why
+
+用户明确要求：“planner 应该可以派其它的 subagents 的。” 当前角色模型与实际 RPC 授权存在三层不一致，导致 planner/architect 无法按角色派发子代理，同时保留了凭据旁路。
+
+第一层是角色权限表。~crates/herdr-core/src/orchestration/roles.rs:225-231~ 的 ~Operation::holding_role~ 只有 ~WorkspaceCreate~（planner）、~WorkspacePreflight~（reviewer）、~LeaseReleaseOwn~/~ReportOwnAttempt~（worker）三个显式行，~Operation::Delegate~ 落入缺省 ~Role::Coordinator~。~roles.rs:261-266~ 的 ~holds~ 用 ~rank~ 比较判定，因此 planner 与 architect 都无法持有 ~delegate~。~crates/herdr-core/src/cli/role.rs:67-73~ 的 ~torcho role~ 直接以 ~holds(profile.permission, operation)~ 计算 ~permitted_operations~ 与 ~denied_operations~，所以 ~torcho role planner~ 与 ~torcho role architect~ 把 ~delegate~ 列为 denied。
+
+第二层是 RPC 网关。~crates/herdr-core/src/api/orchestration/mod.rs:153-157~ 的 ~gate(core, token, operation)~ 只判断 coordinator token 摘要是否等于启动时的 ~coordinator_digest~；匹配则是 ~Role::Coordinator~，否则一律是 ~Role::Worker~。它不接收 ~caller~，不解析 ~caller~ 终端绑定到哪个运行，也不读取 ~Run.role~、~work_role~、~TORCHO_ROLE~、~TORCHO_PERM~ 或终端标签。即使只把 ~delegate~ 在 ~roles.rs~ 中改成 planner 持有，planner 终端在网关处仍被归类为 worker，依然会被拒绝。反过来，coordinator token 的持有者可以做任何操作，与调用者所在运行的角色无关。
+
+第三层是角色写入与真实调用身份的断点。准入时 ~crates/herdr-core/src/api/orchestration/delegate.rs:307-318~ 的 ~apply_admission_role~ 把工作角色写入 ~Run.work_role~、把 profile 解析后的权限档位写入 ~Run.role~，且准入后不可更改；~role_config.rs:161-177~ 只允许 profile 把权限降低到工作角色封顶以下。~roles.rs:295-297~ 的 ~recorded_role~ 与 ~roles.rs:285-290~ 的 ~active_run_for_terminal~ 已存在，但前者只在单元测试中使用，后者只在 ~crates/herdr-core/src/api.rs:476-496~ 的 ~hc kill~/~hc rm~ 运行守卫中使用；网关从不读取记录角色。结果 ~role_profiles~ 与 ~roles-and-reports~ 规范中“运行内请求按绑定运行的角色评估”的契约没有落到 RPC 边界。
+
+此外，~delegate~ 当前没有子角色上限检查：~delegate.rs:226-228~ 先过 coordinator token 网关，~delegate.rs:256~ 解析显式 ~--role~，~delegate.rs:302-307~ 从 ~tasks.org~ 的 ~:ROLE:~ 提示得到建议，~delegate.rs:330~ 由 ~resolve_work_role~ 取“显式优先、提示次之、缺省 worker”，随后 ~delegate.rs:331-332~ 解析 profile。任何持有 coordinator token 的调用者都可以给子运行指定 ~--role coordinator~，或让叶子提示提升子运行权限，现有代码没有“子角色不得超过调用者权限”的约束。
+
+凭据现状需要一并说明。coordinator token 只从启动环境 ~TORCHO_COORDINATOR_TOKEN~ 或文件 ~${XDG_CONFIG_HOME:-$HOME/.config}/torcho/coordinator.token~ 读取（~crates/herdr-core/src/runtime.rs:288-290~、~crates/herdr-core/src/orchestration/identity.rs:28-56~）；当前 CLI 没有公开的 ~--coordinator-token~ 参数，只有环境变量与文件两种来源（~crates/herdr-core/src/cli/orch.rs:206-211~）。~cli/orch.rs:178-199~ 的 ~with_caller~ 对任何带 ~coordinator_token~ 字段的请求自动填入该值，并只在参数含 ~capability_token~ 时才有机会填入运行令牌。运行终端和 exec 子进程会过滤继承来的 ~TORCHO_COORDINATOR_TOKEN~ 与 ~HC_ORCH_COORDINATOR_TOKEN~（~crates/herdr-core/src/api/run.rs:320-324~、~crates/herdr-core/src/exec.rs:94-98~），但运行终端的进程与 coordinator 同用户、共享 ~HOME~ 与 ~XDG_CONFIG_HOME~，CLI 仍会自动读取该用户的 token 文件。因此当前 planner 终端能否 ~delegate~ 取决于环境里是否可读到 coordinator token 文件：有文件时绕过角色表以 coordinator 身份成功，没有文件时因角色表与网关被拒。这使角色收紧既不稳定也不安全。
+
+子运行已有基础设施可以直接复用：~delegate.rs:552-575~ 写入独立 ~run_id~、~repo_id~、~claim~ 与 ~parent_terminal = p.caller~；未给 ~--workspace~ 时 ~delegate.rs:628-680~ 创建新的 worktree 与分支，~delegate.rs:698-709~ 铸造该运行独立的写租约令牌并写入 ~TORCHO_LEASE_TOKEN~、~TORCHO_LEASE_GENERATION~ 到终端环境，~delegate.rs:754-780~ 通过 ~Store::apply~ 获取写租约；~role_mount.rs:41-47,75-92~ 写入 ~torcho.role~、~torcho.perm~、~torcho.title~、~torcho.run~ 标签与 ~TORCHO_ROLE~、~TORCHO_PERM~、~TORCHO_TITLE~、~TORCHO_RUN_ID~、~TORCHO_SKILLS~、~TORCHO_ROLE_FILE~ 环境变量；~run/policy.rs:14-18~ 决定 planner/architect 长驻且 ~independent~，worker/reviewer 等一次性且 ~ephemeral_parent~，~run/hooks.rs:23-27~ 将其映射为终端父死亡标志。~delegate.rs:683-695,869~ 与 ~api/orchestration/run.rs:147-165,301-303~ 已有角色说明文件在启动失败、abort、close 时的清理路径。提案只补派发权限与子角色边界，不重建这些生命周期机制。
+
+* What Changes
+
+** 角色权限矩阵
+
+建议保持四级权限档位与 ~holds~ 的秩级判定，只调整操作持有人角色，并让 ~delegate~ 归 ~planner~ 持有：
+
+| 操作 | coordinator | planner/architect | reviewer | worker |
+|---|---|---|---|---|
+| ~delegate~ | 允许 | 允许（新增） | 拒绝 | 拒绝 |
+| ~workspace.create~ | 允许 | 允许（既有） | 拒绝 | 拒绝 |
+| ~workspace.preflight~ | 允许 | 允许 | 允许 | 拒绝 |
+| ~workspace.merge~ | 允许 | 拒绝 | 拒绝 | 拒绝 |
+| ~workspace.remove~ | 允许 | 拒绝 | 拒绝 | 拒绝 |
+| ~lease.acquire~ | 允许 | 拒绝 | 拒绝 | 拒绝 |
+| ~lease.release (own lease)~ | 允许 | 允许 | 允许 | 允许 |
+| ~lease.release (another run's lease)~ | 允许 | 拒绝 | 拒绝 | 拒绝 |
+| ~lease.clear_barrier~ | 允许 | 拒绝 | 拒绝 | 拒绝 |
+| ~run.decide~、~run.resume~ | 允许 | 拒绝 | 拒绝 | 拒绝 |
+| ~run.reap~、~run.close~ | 允许 | 拒绝 | 拒绝 | 拒绝 |
+| ~run.recover~、~run.kill~ | 允许 | 拒绝 | 拒绝 | 拒绝 |
+| ~run.report (own attempt)~ | 允许 | 允许 | 允许 | 允许 |
+
+~coordinator~ 继续独占合并、移除工作区、申请租约、裁量释放他人租约、清恢复屏障、决定/恢复/收割/关闭/恢复核对/杀死运行等会改变证据、工作树或他人运行生命周期的操作。planner/architect 获得 ~delegate~ 后可以为其任务创建新的监督运行，但仍不能合并、删除工作区、杀死或裁定运行、清屏障或释放他人租约。reviewer 与 worker 的既有权限保持不变，二者都不能 ~delegate~。~lease.release (own lease)~ 与 ~run.report (own attempt)~ 仍由目标租约能力令牌与目标运行绑定校验保证，角色只用于操作准入，角色本身不能替代运行令牌。
+
+角色的有效权限按准入时写入 ~Run.role~ 的档位评估。architect 与 planner 的缺省权限同为 planner，因此二者缺省拥有相同操作集；若某个 planner/architect 的 profile 把 ~permission~ 降为 reviewer 或 worker，则它按降低后的有效权限参与所有运行内操作判定，包括失去 ~delegate~ 与 ~workspace.create~，其工作角色与长驻生命周期仍保持 planner/architect 不变。这条规则与现有 ~role-profiles~ 规范“权限收紧作用于运行内操作”一致，并消除 ~torcho role~ 输出与真实网关不一致的问题。
+
+工作项 97 引入的 swarm 操作与工作项 99 引入的 ~run.send~ 需要在各自合入后显式给出持有人角色，不再依赖缺省回退。建议保留工作项 97 的既有分配（~swarm.post~、~swarm.wait~ 为 worker 级；~swarm.join~、~swarm.state~、~swarm.wake~、~swarm.monitor --wake~ 继续由 coordinator 持有），planner 因秩级自然继承 worker 级的发布与等待；工作项 99 的 ~run.send~ 首版继续由 coordinator 独占，除非主人另外批准 planner 向自己的子运行发送提醒或下一轮提示。
+
+** 子运行派发边界
+
+建议 planner/architect 只能派发从属工作角色：~executor~、~reviewer~、~explorer~、~tester~、~writer~、~researcher~、~worker~。禁止 planner/architect 派发 ~coordinator~、~architect~ 与 ~planner~。这条边界同时实现权限封顶与递归阻断：planner 不能创建更高权限的运行，也不能创建同级 planner 形成无限嵌套；被派发的从属角色权限都低于 planner，按新的权限矩阵它们自身也不能继续派发，因此子运行树最多为 coordinator → planner → 一次性 worker/reviewer 子运行两层。若以后需要多级 planner 树，必须另立变更增加不可变的父运行标识、深度上限与对应的拒绝测试，不在本提案中隐式允许。
+
+子角色检查发生在显式 ~--role~ 与任务图 ~:ROLE:~ 建议合并之后、profile 解析之后、任何 ~Admitted~ 记录、工作区、终端或租约写入之前。解析结果仍遵循现有规则：显式 ~--role~ 优先于 ~:ROLE:~ 提示，未知提示忽略并回落 worker。若最终工作角色属于禁止集合、或该角色解析出的有效权限高于调用者有效权限，则 ~run.delegate~ 以类型化拒绝返回，命名调用者有效权限、被请求的工作角色或提示来源、允许的角色集合，并且不产生任何运行、工作区、终端或租约记录。这样 leaves 的 ~:ROLE: coordinator~ 提示不能把 planner 变成 coordinator 派发者，planner 也不能通过 profile 降权后的子配置绕过自己的封顶。
+
+每个子运行仍由现有 ~delegate~ 路径创建独立的 ~run_id~、独立工作区与分支、独立写租约、独立能力令牌与终端。建议同时禁止 planner/architect 调用者使用 ~--workspace~ 复用或接手已有工作区，~--workspace~ 只保留给 coordinator；因此 planner 不能把子运行放进父运行的工作区、不能接管父运行或其他运行的工作区、也不能覆盖其他运行的写域。子运行之间的写域互斥继续由共享准入计划根据 ~claim~ 与 ~resource~ 判定；与活跃父运行或其它运行写域冲突时按现有 ~leaf_held~ / 资源冲突规则拒绝，不因为存在父子关系而放宽。相同 leaf 或 direct task 键已有活跃运行时的拒绝规则保持不变。
+
+子运行的父关系继续使用现有 ~parent_terminal = caller~ 与终端 ~parent~ 字段，不新增 ~parent_run_id~。派发从属角色时子运行默认按工作角色获得 ~reclaim_policy when_done~、~survival ephemeral_parent~（见 ~run/policy.rs:14-18~），终端带 ~die_with_parent~（见 ~run/hooks.rs:23-27~），因此子运行是一次性受监督运行，父 planner 终端结束时按既有 orphan/handover 路径收敛；子运行先结束则按既有完成观察、报告捕获与笔记/轮次通知路径回传给父终端。父 planner 自己仍是长驻 ~never~/~independent~ 运行。子运行的工作区保留、报告、角色说明文件、失败启动清理、abort/close 清理均沿用现有路径；coordinator 保留收割、关闭、交接工作区与杀死子运行的权力。
+
+** 调用身份、令牌与 CLI 行为
+
+建议把 ~gate~ 从“coordinator token 或 worker”改成“解析调用者身份后按记录角色判定”，并在传输层新增运行能力证明，而不是信任可伪造的 ~caller~ 地址或环境标签。推荐解析顺序如下：
+
+1. 请求携带运行能力令牌（复用运行终端已获得的 ~TORCHO_LEASE_TOKEN~ 与 ~TORCHO_LEASE_GENERATION~，或另立的每运行只读角色令牌，见待裁定项）且该令牌摘要与租约记录、代际、工作区、终端、绑定运行匹配时，调用者身份取该运行的记录角色 ~Run.role~（通过 ~recorded_role~ 解析，未知拼写 fail-closed 拒绝）。该身份只能使用其记录角色持有的操作；worker/reviewer 仍不能派发或管理运行，coordinator-role 的运行也只能使用其角色允许的操作，运行令牌从未授予 coordinator 排他操作。
+2. 否则，若请求携带的 coordinator token 摘要匹配启动摘要，并且调用者不是已绑定到非 coordinator 运行终端的上下文，身份为 coordinator。主协调者终端或普通 shell 不在运行绑定内，继续使用环境或 0600 配置文件中的 coordinator token。
+3. 否则调用者没有特殊角色，按 worker 处理或对需要更高角色的操作返回 ~role_denied~。~caller~ 终端地址只用于归因与 ~parent_terminal~，单独声明 ~caller~ 永不授予角色或他人运行的权限；这保持现有“只用 caller 地址不构成凭据”的边界。
+
+为了让运行终端能证明自己是该运行，建议在需要角色判定的 RPC 参数上增加隐藏的运行能力字段，CLI 在运行终端内从 ~TORCHO_LEASE_TOKEN~/~TORCHO_LEASE_GENERATION~ 填入，核心只比较摘要并在内存中解析，不回显令牌。该字段影响请求类型与 OpenRPC Schema，实现后需按既有方法表重新生成 ~schema/hc.openrpc.json~。复用现有租约能力令牌的优点是它已经按每次运行铸造、只注入运行终端环境、带代际与终端绑定、释放后立即失效，且不需要向 ~Run~ 记录新增秘密字段；若主人更希望把“写租约能力”与“角色身份能力”彻底分离，可改为每运行新铸一个角色能力字段与摘要，代价是新增持久化字段、撤销路径、测试与 Schema 字段。
+
+要关闭现有 CLI 旁路，建议明确以下契约：
+
+- 运行终端内（环境存在 ~TORCHO_RUN_ID~ 或 ~TORCHO_LEASE_TOKEN~）的 ~torcho~ CLI 只提交该运行的运行能力，绝不自动从 ~TORCHO_COORDINATOR_TOKEN~ 环境变量或 ~${XDG_CONFIG_HOME:-$HOME/.config}/torcho/coordinator.token~ 文件读取 coordinator token；退出运行上下文后的普通协调者终端保持现有“环境变量优先，其次配置文件”的行为。子终端与 exec 环境继续删除两个 coordinator 令牌变量，任何显式环境覆盖也不能恢复它们。
+- 当请求同时携带有效运行能力与 coordinator token 时，运行能力绑定优先，coordinator token 不能把 worker/planner 运行升级为 coordinator。进一步建议当请求的 ~caller~ 明确绑定到非 coordinator 的活跃运行且未携带有效运行能力时，忽略 coordinator token 并以该绑定运行的角色评估，防止旧客户端或误用把文件令牌自动带进运行内请求；协调者 shell 不在运行绑定内，不受影响。该行为是对现有“coordinator token 无条件作为 wire authority”的收紧，需要主人确认。
+- 当前没有公开的 ~--coordinator-token~ 命令行参数；本提案不新增该参数，也不在运行终端内提供读取配置文件的回退。~torcho role~ 继续保持完全离线、不读任何令牌。若主人认为同用户进程可以主动读取 0600 令牌文件仍构成必须消除的威胁，需要另立 OS 级隔离或独立凭据域，本提案的运行时能力边界无法在同一用户进程模型内阻止主动读文件；提案明确记录这一既有信任边界，避免把角色收紧误称为沙箱。
+- 运行令牌必须与目标运行绑定：用于自身租约释放、心跳与报告时仍校验租约摘要、代际、工作区与终端；用于角色判定时也必须校验运行/租约绑定且运行未终止、令牌未释放。错误、缺失、已释放或属于其他运行的令牌一律拒绝且不改变状态。worker/reviewer/planner 的既有操作拒绝与允许决定在 ~roles.rs~、~gate~ 与集成测试中统一。
+
+** CLI、skill、规格与输出交付
+
+实现阶段需要同步修改的对外行为包括：~roles.rs~ 操作表与拒绝提示（持有角色为 planner 时提示应说明 planner 运行能力或协调者能力，而非只提 coordinator）；~gate~ 与相关请求参数/方法表/Schema；~delegate~ 的子角色上限与 ~--workspace~ 限制；~cli/orch.rs~ 的令牌注入与运行上下文判断；~cli/role.rs~ 的权限输出与测试；以及权威手册 ~supervision.md~、~roles-and-profiles.md~、~capabilities-and-tokens.md~、必要时 ~boundaries.org~ 和 ~skills/torcho/SKILL.md~ 的渐进式说明。~torcho role planner~ 与 ~torcho role architect~ 的 permitted 列表应包含 ~delegate~，降权 profile 的输出不再包含 ~delegate~ 与 ~workspace.create~；若需要可以在帮助文本说明 planner 可派发的从属角色集合，但不必新增结构化字段。~torcho delegate --help~ 应说明角色集合不变、调用者按有效权限受限，planner 不得派发 planner/architect/coordinator。
+
+** 真实集成测试与验收
+
+实现阶段需要在隔离会话、临时 XDG/HOME/state、真实 core 与真实 PTY 中覆盖以下行为，而不是只在 ~roles.rs~ 做纯函数测试：
+
+1. 权限矩阵单元与 CLI 测试：planner/architect 持有 ~delegate~、~workspace.create~、~workspace.preflight~ 与 worker 自身行，拒绝 merge/remove/lease.acquire/foreign release/clear barrier/decide/resume/reap/close/recover/kill；reviewer/worker 仍拒绝 ~delegate~；planner profile 降权到 reviewer/worker 失去 ~delegate~；~role_cli~ 的 JSON 与人类输出、离线不读令牌、token 不泄露断言全部更新。
+2. 真实隔离 core 与终端 E2E：启动临时 core，派发 planner 运行并在其真实终端内执行脚本调用 ~torcho delegate~（以及直接 RPC），覆盖 OpenSpec leaf 与 ~--direct~ 两种来源。断言子运行成功准入到 ~Executing~、拥有独立 run_id、工作区、分支、写租约与终端，~parent_terminal~ 指向 planner 终端；断言无 coordinator 令牌环境变量、planner 运行不能 merge/remove/kill/decide/clear barrier/dispatch coordinator；断言 ~--role coordinator~、~--role planner~、~--role architect~ 与 ~:ROLE: coordinator~ 提示均在写入前被类型化拒绝且无副作用；允许的从属角色成功且子运行自身不能再派发；验证有 profile/技能与无 profile/技能两种子运行路径。
+3. 凭据与旁路测试：在运行终端内设置存在的 coordinator token 文件，确认 CLI 不会自动附加它且 planner 调用仍按 planner 角色判定；确认 coordinator 在运行外仍可执行合并/决定/杀死；确认 worker/reviewer 持运行令牌不能派发/合并；确认错误、已释放、他人令牌与仅声明 ~caller~ 均拒绝；确认运行令牌优先于 coordinator token 的行为与 ~run.report~/租约释放的既有目标绑定测试不回归。
+4. 生命周期与清理测试：确认子运行按从属工作角色默认 ~when_done~/~ephemeral_parent~ 与 ~die_with_parent~，父 planner 终端结束后走既有 orphan/handover 路径，子运行报告/角色说明文件在 close/abort/失败启动路径按现状清理，父运行长驻状态不受子运行结束影响；确认 planner 的 ~--workspace~ 复用被拒绝，冲突写域按现有准入拒绝。
+5. 验证窗口：本轮只写提案，不运行 Cargo、不启动或重启生产 core。实现阶段在宿主负载低且无其他 Cargo 运行时串行执行全量 lint、定向单元测试、真实 core/终端集成测试、Schema 重新生成、docs/skill 契约测试；真实模型 E2E 若需要另行征得主人批准并说明成本。
+
+** 工作项 97、99、103 的冲突与合并顺序
+
+当前工作树中与本提案有交叉的在途项有三项。工作项 97 对应分支 ~gongshangzheng/feat-native-swarm~（工作树 ~conger~，当前提交 ~267be8d~），已新增 ~SwarmJoin/State/Post/Wait/Wake/MonitorWake~ 操作，修改 ~roles.rs~、~api/orchestration/mod.rs~、~cli/orch.rs~、~role_cli.rs~、~supervision.md~ 与 OpenSpec。工作项 99 对应分支 ~gongshangzheng/openspec-torcho-read-send~（工作树 ~wolffish~，当前提交 ~5e817da~），已新增 ~RunSend~ 操作并修改同一组文件、API 方法表与 Schema、skill 与 ~role_cli.rs~。工作项 103 对应工作树 ~candlefish~ 的提案分支 ~gongshangzheng/planner-ui-audit-proposal~，将改动 planner 默认可见面板/界面，其实现会涉及 ~delegate.rs~ 的默认面板、生命周期策略、~roles~ 文档与 ~role_cli~。
+
+建议合并顺序为：先合入工作项 99 与工作项 97 的代码分支（两者若相互冲突，先在它们之间合入 97 与 99 并保留各自新增操作与测试），再把本提案工作项 104 的实现 rebase 到该基线；104 在 ~Operation::ALL~、~holding_role~、~gate~、请求参数、CLI 与 ~role_cli~ 断言中纳入 ~RunSend~ 与六个 swarm 操作，明确 ~RunSend~ 的持有人角色（建议首版 coordinator）并保留 swarm 的既有角色分配，避免计数测试与 Schema 重复改动。随后再实现工作项 103；103 的提案可以独立先合入，但其实现应在 104 之后 rebase，保留 104 的角色/权限/子角色边界并仅叠加按角色的面板默认值，两边的 ~delegate.rs~、~policy.rs~、~role_cli~ 与 skill 修改需在同一波次协调。若 103 实现先落地，104 应 rebase 并保留面板字段与测试，只改派发权限与身份。工作项 105 的角色定义校准应排在这三者之后，统一更新用户 role profile 与文档，避免三处同时改同一批角色说明。
+
+* Capabilities
+
+** Modified Capabilities
+
+- ~orchestration/roles-and-reports~：角色操作表白名单改为 ~delegate~ 归 planner，补全角色身份解析、运行能力证明、拒绝语义与子角色封顶，保持 reviewer/worker 原权限与“角色不替代租约能力”边界。
+- ~orchestration/host-bridge~：RPC 网关从 coordinator/worker 二值改为按运行能力解析记录角色；新增隐藏请求字段、方法表与 OpenRPC Schema 更新、CLI 在运行终端内不自动读取 coordinator token 的行为与文档契约。
+- ~orchestration/role-profiles~：有效权限降权与 ~torcho role~ 权限输出保持一致，planner/architect 降权后失去派发权限；子运行 profile 与技能加载沿用既有路径。
+
+* Impact
+
+这是一种面向用户的行为变更：planner/architect 终端使用自身运行能力即可调用 ~torcho delegate~ 派发从属子代理；~torcho role~ 输出增加 ~delegate~，降权 profile 的输出收缩；运行终端内 CLI 不再把用户的 coordinator token 自动带入派发请求；~run.delegate~ 的请求类型与 OpenRPC Schema 会增加隐藏能力字段。现有存储中的 ~Run~ 记录字段与旧记录兼容策略不需要迁移；若采用新角色令牌替代复用租约令牌，则需要新增每运行字段及其撤销/清理测试。协调者仍在普通终端凭借环境或文件 token 保持全部运维权；同用户进程读取令牌文件这一既有信任边界不在本提案内解决。
+
+* Approval
+
+本阶段只建立 OpenSpec 变更与本提案，不写 ~design.org~、规格增量、~tasks.org~ 或实现代码，不运行 Cargo，不修改已安装 skill、用户 role profile 或生产 core，不推送。等待主人明确批准以下取舍后再进入设计与实现：
+
+1. 是否确认 planner/architect 只能派发从属角色（~executor~、~reviewer~、~explorer~、~tester~、~writer~、~researcher~、~worker~），禁止派发 planner/architect/coordinator；若需要多级 planner 树，请指定是否接受新增父运行身份与深度上限。
+2. 是否确认首个阶段 planner 只获得 ~delegate~，而 kill/decide/abort/reap/close/resume/merge/remove 与 ~--workspace~ 接管继续由 coordinator 独占；若 planner 需要停止或接管自己的子运行，请批准按父子关系限定的新操作范围。
+3. 是否批准复用 ~TORCHO_LEASE_TOKEN~/~TORCHO_LEASE_GENERATION~ 作为运行身份证明，运行令牌优先于 coordinator token，且运行上下文中的 CLI 不再自动读取 coordinator token 文件或环境；或改为新增独立每运行角色令牌。是否接受同用户进程仍可主动读取 0600 文件这一既有边界，或需要另立 OS 级隔离。
+4. 是否确认 planner 的有效权限降权（profile ~permission~ 低于 planner）会失去 ~delegate~；是否确认工作项 99 的 ~run.send~ 首版仍由 coordinator 独占，以及工作项 97 的 swarm 权限按既有表保留、planner 仅继承 worker 级 ~swarm.post~/~swarm.wait~。
+5. 是否需要在 ~torcho role~ 输出中新增“可派发工作角色”字段，还是仅在帮助/手册说明而后保持现有输出形状。
+
+批准后再补写设计、规格增量与任务图，并在低负载窗口按上述隔离测试方案实现与验证。
