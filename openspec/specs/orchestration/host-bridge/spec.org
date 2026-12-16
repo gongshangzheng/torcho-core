@@ -2,9 +2,8 @@
 
 * Purpose
 
-This capability makes the orchestration layer reachable without changing the
-released terminal surface: the additive RPC inventory and its types, wire
-compatibility against the released schema, the second binary ~torcho~ and
+This capability makes the orchestration layer reachable through the additive
+RPC inventory and its types, the second binary ~torcho~ and
 its flat verb surface, the delegate path end to end, the ~hc kill~ and
 ~hc rm~ run-boundary guard, orchestration documents on the existing channel,
 layer-wide recovery as a command, and the manual updates that track
@@ -25,10 +24,6 @@ edited by hand.
 - *WHEN* ~rpc.discover~ is read after the change
 - *THEN* each inventory method appears exactly once with its parameters, result, and errors
 
-*** Scenario: The inventory only grows
-- *WHEN* the compatibility test runs against ~schema/released.openrpc.json~
-- *THEN* every released request is still accepted and every released result field is still produced
-
 ** Requirement: The additive method inventory
 The daemon SHALL expose ~workspace.create~, ~workspace.list~,
 ~workspace.preflight~, ~workspace.merge~, ~workspace.remove~,
@@ -48,10 +43,6 @@ function named for it in the design's method table.
 
 ** Requirement: Additive changes to released methods
 ~server.status~ SHALL keep every released field and SHALL publish its seven orchestration counters only under ~torcho_*~ names.
-
-*** Scenario: An older client still works
-- *WHEN* a client predating the orchestration layer connects and lists terminals
-- *THEN* every call behaves as it did against the released daemon
 
 *** Scenario: Status publishes only the torcho counters
 - *WHEN* server.status is called by an isolated orchestration session with active, parked, held, startup and handover facts
@@ -385,7 +376,7 @@ and check SHALL connect to no core.
 - *THEN* the check completes from the embedded sources and the on-disk tree alone, with no connection attempt and no daemon started
 
 ** Requirement: Installation prepares the persistent coordinator token
-~scripts/install-local.sh~ SHALL prepare the torcho coordinator token before restart, migrate a valid old token, generate a missing token, and stop before restart on failure.
+~scripts/install-local.sh~ SHALL prepare the torcho coordinator token at ~torcho/coordinator.token~ before restart, generate a missing token, and stop before restart on failure. A legacy ~herdr-core~ token file is ignored, never read or migrated.
 
 *** Scenario: A fresh sandbox install generates a private token
 - *WHEN* scripts/install-local.sh runs with HC_INSTALL_NO_RESTART=1 against an isolated HOME and XDG_CONFIG_HOME with no token file in either location
@@ -395,13 +386,9 @@ and check SHALL connect to no core.
 - *WHEN* install-local runs again in the same isolated HOME after a successful generation
 - *THEN* coordinator.token is byte-identical to the first run
 
-*** Scenario: Installation migrates the old token file
-- *WHEN* install-local runs in a sandbox whose herdr-core/coordinator.token has mode 0600 and whose torcho/coordinator.token is absent
-- *THEN* the file appears at torcho/coordinator.token with mode 0600, the old path is absent, and the directory mode is 0700
-
-*** Scenario: Installation refuses a loose old token file before restart
-- *WHEN* the old token file has mode 0644
-- *THEN* install-local exits non-zero, no core restart runs, and the old file stays in place
+*** Scenario: Installation ignores the legacy token path
+- *WHEN* install-local runs in a sandbox whose herdr-core/coordinator.token exists and whose torcho/coordinator.token is absent
+- *THEN* a fresh token is generated at torcho/coordinator.token with mode 0600 in a 0700 directory and the legacy file is left untouched
 
 *** Scenario: Rollback keeps the installed token path
 - *WHEN* rollback-local restores the previous binaries in an isolated home
@@ -409,8 +396,7 @@ and check SHALL connect to no core.
 
 ** Requirement: Public and remote installs deliver torcho with skill boundaries
 ~scripts/install-local.ps1~ SHALL include ~torcho.exe~ in the built zip.
-~scripts/upgrade-test.sh~ SHALL build the previous ~torcho~ beside its
-core. Public install scripts SHALL install ~torcho~ beside
+Public install scripts SHALL install ~torcho~ beside
 ~herdr-core~ and refresh the global skill by default, skipping with a
 printed reason for root, system-directory, zip-handoff, and remote
 installs. Remote installs SHALL deliver ~torcho~ when the payload
@@ -419,10 +405,6 @@ carries it and report the delivered file set.
 *** Scenario: Windows source install zip carries torcho.exe
 - *WHEN* ~scripts/install-local.ps1~ builds its zip in a checkout
 - *THEN* the zip listing names ~herdr-core.exe~, ~torcho.exe~, and ~conpty/~
-
-*** Scenario: Upgrade test builds the previous torcho beside the previous core
-- *WHEN* ~scripts/upgrade-test.sh~ runs against a previous release ref whose build succeeds
-- *THEN* the staged previous-release directory holds both ~herdr-core~ and ~torcho~ from that ref, and the upgrade suite asserts both binaries on the new tree
 
 *** Scenario: Public script install refreshes the global skill by default
 - *WHEN* ~distribution/install.sh~ completes a non-root install into a directory under the user home against a fake release server

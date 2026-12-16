@@ -26,7 +26,8 @@ program's OSC 7501 status leaves `working` for `done` or `idle`.
 At a round end the daemon captures the turn's terminal tail onto the run
 record: the last 20 non-empty lines, each cut to 300 characters with control
 characters removed. `torcho get <run_id>` shows the rounds as `rounds[]`
-with `round`, `state`, `ended_ms`, `final_text`, and `delivered_ms`;
+with `round`, `state`, `ended_ms`, `final_text`, and `delivered_ms`; the
+record keeps the newest 32 rounds, dropping older turn tails like history;
 `torcho wait <run_id>` started before the round end returns with
 `ended: true` when the round is recorded, while the run state stays
 `executing`. Acceptance commands do not run at a round end and no evidence

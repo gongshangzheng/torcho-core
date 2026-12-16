@@ -153,9 +153,9 @@ SHALL be sampled over their machine line.
 - *WHEN* the free percentage is missing, carries a non-numeric value, or falls outside 0 to 100, or the memory total is missing or unparsable
 - *THEN* admission admits nothing for that host in that pass and reports the sampling failure with its reason
 
-*** Scenario: A legacy probe answer without the five-minute load still samples
+*** Scenario: A probe answer without the five-minute load is refused
 - *WHEN* remote probe output carries ~load1~, ~cpus~, and ~available~ with no ~load5~ line
-- *THEN* the sample takes its five-minute load from the one-minute load and admission proceeds under the load bands
+- *THEN* sampling fails naming ~load5~ and admission admits nothing for that host in that pass
 
 *** Scenario: Sampling failure refuses rather than assumes capacity
 - *WHEN* a sample cannot be taken for the target host

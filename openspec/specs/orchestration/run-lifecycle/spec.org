@@ -71,6 +71,18 @@ decision needs them.
 - *WHEN* 调用方派发带验收命令的运行，之后尝试改写验收命令
 - *THEN* 运行保留准入时的命令，后续请求被拒绝并指出字段
 
+*** Scenario: Load refuses park fields that disagree with the state
+- *WHEN* =runs.json= holds a terminated record carrying =parked_from= or =park_reason=, or a parked record missing either
+- *THEN* =Table::load= treats the file as unreadable, =unreadable_tables= reports it, and no write replaces it
+
+*** Scenario: Load refuses two live runs bound to one terminal
+- *WHEN* =runs.json= holds two non-terminal records bound to the same terminal and machine
+- *THEN* =Table::load= treats the file as unreadable rather than picking one
+
+*** Scenario: Rounds are bounded like history
+- *WHEN* a long-lived run records more than 32 ended turns
+- *THEN* the record keeps the 32 newest rounds and the file stays bounded
+
 *** Scenario: Parent relation and handover fields persist with backward compatibility
 - *WHEN* 启动时的 =runs.json= 含无新增字段的有效旧记录及新图、直传记录
 - *THEN* =unreadable_tables= 不报告该表，快照重读保留旧字段、接手记录及两种新声明，重新序列化旧记录时不写入缺省的新增字段
