@@ -424,12 +424,9 @@ fn torcho_manuals_keep_record_reclaim_separate_from_worktree_removal() {
     ] {
         assert!(WORKED_EXAMPLES.contains(needle), "worked examples miss cleanup rule {needle:?}");
     }
-    for needle in [
-        "物理删除工作区只由",
-        "不删除物理 worktree 或分支",
-        "Orca 清理规则不得触碰 ~torcho~ 注册路径",
-        "全部六项门禁",
-    ] {
+    for needle in
+        ["物理删除工作区只由", "不删除物理 worktree 或分支", "Orca 清理规则不得触碰 ~torcho~ 注册路径", "全部六项门禁"]
+    {
         assert!(BOUNDARIES.contains(needle), "boundaries reference misses cleanup rule {needle:?}");
     }
 }
