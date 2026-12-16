@@ -16,23 +16,9 @@ token_file_mode() {
 prepare_coordinator_token() {
   token_dir="${XDG_CONFIG_HOME:-$HOME/.config}/torcho"
   token_file="$token_dir/coordinator.token"
-  old_token="${XDG_CONFIG_HOME:-$HOME/.config}/herdr-core/coordinator.token"
   mkdir -p "$token_dir"
   chmod 700 "$token_dir"
   if [ -e "$token_file" ]; then
-    return 0
-  fi
-  if [ -e "$old_token" ]; then
-    if [ "$(token_file_mode "$old_token")" != "600" ]; then
-      echo "install-local: refusing to migrate $old_token: mode is not 0600" >&2
-      exit 1
-    fi
-    mv "$old_token" "$token_file"
-    chmod 600 "$token_file"
-    if [ "$(token_file_mode "$token_file")" != "600" ]; then
-      echo "install-local: migrated token $token_file is not mode 0600" >&2
-      exit 1
-    fi
     return 0
   fi
   if ! command -v openssl >/dev/null 2>&1; then

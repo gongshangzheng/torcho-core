@@ -95,7 +95,7 @@ fn second_run_leaves_token_bytes_unchanged() {
 }
 
 #[test]
-fn old_mode_0600_token_migrates_to_new_path() {
+fn legacy_herdr_core_token_path_is_ignored_not_migrated() {
     let s = Scratch::new("migrate");
     let old = s.home().join(".config/herdr-core/coordinator.token");
     fs::create_dir_all(old.parent().unwrap()).unwrap();
@@ -105,25 +105,12 @@ fn old_mode_0600_token_migrates_to_new_path() {
     let out = s.prepare();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let new = s.home().join(".config/torcho/coordinator.token");
-    assert_eq!(fs::read_to_string(&new).unwrap(), original);
+    let generated = fs::read_to_string(&new).unwrap();
+    assert_ne!(generated, original, "a fresh token is generated at the current path");
+    assert_eq!(generated.trim_end_matches('\n').len(), 64);
     assert_eq!(mode(&new), 0o600);
     assert_eq!(mode(&s.home().join(".config/torcho")), 0o700);
-    assert!(!old.exists(), "old token moved away");
-}
-
-#[test]
-fn old_mode_0644_token_is_refused_and_left_in_place() {
-    let s = Scratch::new("refuse");
-    let old = s.home().join(".config/herdr-core/coordinator.token");
-    fs::create_dir_all(old.parent().unwrap()).unwrap();
-    fs::write(&old, format!("{}\n", "cd".repeat(32))).unwrap();
-    fs::set_permissions(&old, fs::Permissions::from_mode(0o644)).unwrap();
-    let out = s.prepare();
-    assert!(!out.status.success(), "loose old token must fail");
-    assert!(String::from_utf8_lossy(&out.stderr).contains("mode is not 0600"));
-    assert_eq!(fs::read_to_string(&old).unwrap(), format!("{}\n", "cd".repeat(32)));
-    assert_eq!(mode(&old), 0o644);
-    assert!(!s.home().join(".config/torcho/coordinator.token").exists());
+    assert_eq!(fs::read_to_string(&old).unwrap(), original, "the legacy file is left untouched");
 }
 
 #[test]
