@@ -287,9 +287,16 @@ mod tests {
         assert_eq!(out.json["profile"]["skills"], json!([]));
         assert_eq!(
             out.json["operations"]["permitted"],
-            json!(["workspace.create", "workspace.preflight", "lease.release (own lease)", "run.report (own attempt)"])
+            json!([
+                "workspace.create",
+                "workspace.preflight",
+                "lease.release (own lease)",
+                "run.report (own attempt)",
+                "swarm.post",
+                "swarm.wait"
+            ])
         );
-        assert_eq!(out.json["operations"]["denied"].as_array().expect("denied").len(), 11);
+        assert_eq!(out.json["operations"]["denied"].as_array().expect("denied").len(), 16);
         fs::remove_dir_all(root).expect("clean up");
     }
 

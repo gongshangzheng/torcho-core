@@ -139,7 +139,7 @@ fn role_detail_shows_lowered_permission_project_profile_skills_and_lifecycle() {
             "swarm.wait"
         ])
     );
-    assert_eq!(value["operations"]["denied"].as_array().expect("denied").len(), 16);
+    assert_eq!(value["operations"]["denied"].as_array().expect("denied").len(), 17);
     assert!(!root.join("state").exists(), "detail wrote state");
     fs::remove_dir_all(root).expect("clean up");
 }

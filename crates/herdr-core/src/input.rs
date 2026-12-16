@@ -3,7 +3,7 @@
 
 use crate::holder_proto as proto;
 use crate::rpc::RpcError;
-use crate::runtime::{Core, State};
+use crate::runtime::{Core, State, TerminalCheck};
 use crate::terminals::Terminal;
 use crate::wire::Conn;
 use std::sync::{Arc, Weak};
@@ -389,13 +389,16 @@ pub enum Interrupted {
 struct BusyGuard<'a> {
     core: &'a Core,
     id: u32,
+    check: Option<&'a TerminalCheck>,
 }
 
 impl Drop for BusyGuard<'_> {
     fn drop(&mut self) {
         let mut st = self.core.lock();
         let held = st.gates.entry(self.id).or_default().set_busy(false);
-        if let Some(link) = st.link(self.id) {
+        if self.check.is_none_or(|check| check(&st).is_ok())
+            && let Some(link) = st.link(self.id)
+        {
             link.input(self.id, &held);
         }
     }
@@ -412,6 +415,17 @@ impl Core {
         submits: bool,
         prepare: impl FnOnce(&State, &Terminal) -> Result<(T, Vec<Step>), RpcError>,
     ) -> Result<T, RpcError> {
+        self.type_in_guarded(id, quiet, submits, None, prepare).await
+    }
+
+    async fn type_in_guarded<T>(
+        &self,
+        id: u32,
+        quiet: Duration,
+        submits: bool,
+        check: Option<&TerminalCheck>,
+        prepare: impl FnOnce(&State, &Terminal) -> Result<(T, Vec<Step>), RpcError>,
+    ) -> Result<T, RpcError> {
         let draft = draft_timeout(&self.paths.config);
         let queue = self.lock().queues.entry(id).or_default().clone();
         let sends = self.lock().sends.entry(id).or_default().clone();
@@ -421,8 +435,15 @@ impl Core {
             if submits {
                 loop {
                     crate::server::check_cancelled()?;
-                    let left = self.lock().gates.get(&id).map_or(Duration::ZERO, |g| g.wait(quiet, true, draft));
-                    if left.is_zero() || !self.lock().reg.terminals.get(&id).is_some_and(|t| t.is_live()) {
+                    let (left, live) = {
+                        let st = self.lock();
+                        if let Some(check) = check {
+                            check(&st)?;
+                        }
+                        let left = st.gates.get(&id).map_or(Duration::ZERO, |g| g.wait(quiet, true, draft));
+                        (left, st.reg.terminals.get(&id).is_some_and(|t| t.is_live()))
+                    };
+                    if left.is_zero() || !live {
                         break;
                     }
                     tokio::time::sleep(left.min(Duration::from_millis(25))).await;
@@ -435,6 +456,9 @@ impl Core {
                 }
                 let ready = {
                     let mut st = self.lock();
+                    if let Some(check) = check {
+                        check(&st)?;
+                    }
                     let t = st.reg.terminals.get(&id).filter(|t| t.is_live()).ok_or_else(|| {
                         RpcError::new(
                             "finished",
@@ -456,7 +480,7 @@ impl Core {
                         if ends_draft {
                             gate.draft_ended = true;
                         }
-                        Ok((out, steps, BusyGuard { core: self, id }))
+                        Ok((out, steps, BusyGuard { core: self, id, check }))
                     } else {
                         Err(left)
                     }
@@ -487,7 +511,11 @@ impl Core {
                     }
                 }
                 Step::Write(bytes) | Step::EndDraft(bytes) => {
-                    if let Some(link) = self.lock().link(id) {
+                    let st = self.lock();
+                    if let Some(check) = check {
+                        check(&st)?;
+                    }
+                    if let Some(link) = st.link(id) {
                         link.input(id, &bytes);
                     }
                 }
@@ -501,11 +529,22 @@ impl Core {
     /// Paste + Enter, after a person has paused typing. Refuses a blocked
     /// program (typing would answer its dialog) unless `force`.
     pub async fn send(&self, id: u32, text: &str, force: bool, only_if: Option<&str>) -> Result<Sent, RpcError> {
-        self.send_message(id, text, force, only_if, false).await
+        self.send_message(id, text, force, only_if, false, None).await
+    }
+
+    pub(crate) async fn send_guarded(
+        &self,
+        id: u32,
+        text: &str,
+        force: bool,
+        only_if: Option<&str>,
+        check: &TerminalCheck,
+    ) -> Result<Sent, RpcError> {
+        self.send_message(id, text, force, only_if, false, Some(check)).await
     }
 
     pub(crate) async fn send_first_task(&self, id: u32, text: &str) -> Result<Sent, RpcError> {
-        self.send_message(id, text, false, None, true).await
+        self.send_message(id, text, false, None, true, None).await
     }
 
     async fn send_message(
@@ -515,13 +554,14 @@ impl Core {
         force: bool,
         only_if: Option<&str>,
         first_task: bool,
+        check: Option<&TerminalCheck>,
     ) -> Result<Sent, RpcError> {
         if let Some(t) = self.lock().reg.terminals.get(&id) {
             t.check_program()?;
         }
         self.settle(id).await?;
         let (status, turn, reported) = self
-            .type_in(id, quiet(), true, |st, t| {
+            .type_in_guarded(id, quiet(), true, check, |st, t| {
                 let word = state_word(t);
                 if word.as_deref() == Some("blocked") && !force {
                     return Err(RpcError::new(
@@ -564,8 +604,10 @@ impl Core {
             })
             .await?;
         let started = if reported {
-            let went =
-                |st: &State| st.reg.terminals.get(&id).is_none_or(|t| t.turn > turn || working(t) || !t.is_live());
+            let went = |st: &State| {
+                check.is_some_and(|check| check(st).is_err())
+                    || st.reg.terminals.get(&id).is_none_or(|t| t.turn > turn || working(t) || !t.is_live())
+            };
             self.wait_for(started_window(), went).await;
             let st = self.lock();
             Some(st.reg.terminals.get(&id).is_some_and(|t| t.turn > turn || working(t)))

@@ -296,6 +296,8 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "skill install",
         "skill check",
         "role",
+        "read",
+        "send",
         "swarm",
         "swarm join",
         "swarm roster",
@@ -308,6 +310,13 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         assert!(reference.contains_key(path), "torcho {path} help is missing");
     }
     for (path, flag, takes_value) in [
+        ("read", "--attempt", Some(true)),
+        ("read", "--lines", Some(true)),
+        ("send", "--attempt", Some(true)),
+        ("send", "--if", Some(true)),
+        ("send", "--wait", Some(false)),
+        ("send", "--force", Some(false)),
+        ("send", "--timeout", Some(true)),
         ("swarm wait", "--all-messages", Some(false)),
         ("swarm wait", "--mentions-only", Some(false)),
         ("swarm wait", "--timeout", Some(true)),

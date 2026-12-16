@@ -1,0 +1,37 @@
+#+TITLE: 按运行 ID 访问终端的设计
+
+* Context
+
+用户在工作项 e2364 批准 [[file:proposal.org][提案]]。提案以本地 ~master~ 的 ~bb7bed4~ 为基线；实现 rebase 到已合入原生 Swarm 与 OpenRPC 快照的 ~8c76a9f~。Swarm 的消息板契约保持独立；角色表新增 ~RunSend~，与既有的 worker 消息板权限并存。
+
+* Goals / Non-Goals
+
+一个运行 ID 对应一次既有终端读写。维持 ~hc~ 的 CLI、权限和终端协议，不开放远端运行路由，不引入新的状态文件、消息持久化 或端口。
+
+* Decisions
+
+** 接入与权限
+
+~cli/orch.rs~ 将命令分别映射到 ~run.read~ 与 ~run.send~。参数以运行 ID 和 attempt 取代终端地址，沿用 ~ReadResult~ 和 ~SendResult~；~cli/output.rs~ 共用终端显示格式。终端调用方沿用 ~hc~ 的 ~HC_TERMINAL_ID~ / 父 PID 归因。服务端先拒绝远端 peer 和网络线路，发送再复用协调器凭证与 ~Operation::RunSend~ 权限判定。读取保留本地控制套接字权限，声明的调用方只用于归因。
+
+** 运行身份与终端操作
+
+~api/orchestration/terminal_io.rs~ 按精确 ~（run_id, attempt）~ 查运行，再按规范终端 ID 查本地注册表。检查接手已取代和终态、已退出、未绑定、终端记录丢失以及本地机器边界；进程必须已启动，且终端地址、PID 和终端创建时间与该运行的租约一致。只访问 ~Executing~ 原程序；租约的时间状态本身不决定可读写。无证明即拒绝。旧 ID 不重定向，也不写运行记录。
+
+~api/terminal_io.rs~ 承载现有终端读写实现，由普通终端名解析入口与运行入口共同调用。运行入口提供基于现有状态锁的目标校验：实时读取与拷贝屏幕时检查，历史拼接的滚轮输入前检查；发送在输入排队后及向 holder 发出数据前检查。这样在等人工草稿或粘贴与提交的间隔中发生退出、同地址替换时，剩余输入不会进入替代程序。~server.rs~ 为 ~run.send~ 注册与 ~terminal.send~ 相同的断开取消策略。~input.rs~ 和 ~stitch.rs~ 的已有行为在没有附加校验时保持不变。
+
+** 交付与写域
+
+先写真实 PTY 测试，再写 API/CLI；更新内置手册与渐进披露引用并补契约检查。验证阶段使用共享 target 的独占窗口，按项目命令生成 ~schema/hc.openrpc.json~；不手改快照。实现与文档可以独立编辑，最终帮助、运行时与 OpenRPC 检查均依赖完整变更，按单工作树顺序执行。
+
+* Risks / Trade-offs
+
+应用自己决定是否处理输入；~started~ 可能为 null 或 false。程序在输入开始后退出或调用方随后取消时，已经进入原程序的内容无法撤销。对无可核验原绑定的旧记录以诊断拒绝；普通终端仍可按现行方式访问。
+
+* Migration Plan
+
+无需迁移运行记录。验证后重新核对本地 master 和原生 Swarm 的共有文件，协调合入顺序。使用既有安装流程同步应用、CLI 与全局 skill；任何 core 重启之前先记录活动终端和预期影响，等待协调后再执行。使用同版 ~torcho --help~、~torcho --skill~ 和 ~torcho skill check --global~ 验收；回退沿用既有安装备份。
+
+* Open Questions
+
+无阻塞的设计问题。远端运行解析与队列式消息投递留待独立提案。

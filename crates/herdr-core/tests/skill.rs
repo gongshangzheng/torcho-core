@@ -119,20 +119,18 @@ fn the_two_manuals_split_with_one_cross_reference_line_each() {
         .expect("observe-and-remind section ends before handover")
         .0;
     let outside_observe = supervision.replace(observe, "");
-    for terminal_command in ["hc send", "hc read", "hc wait"] {
-        assert!(observe.contains(terminal_command), "observe-and-remind section names {terminal_command}");
+    for command in ["torcho read <run_id>", "torcho send <run_id> <text>"] {
+        assert!(observe.contains(command), "observe-and-remind section names {command}");
     }
+    assert!(observe.contains("hc wait <terminal>"), "observe-and-remind keeps ordinary hc wait guidance");
+    assert!(observe.contains("For ordinary terminals use `hc read` and\n`hc send`"));
     for terminal_command in ["hc read", "hc wait"] {
         assert!(
             !outside_observe.contains(terminal_command),
             "supervision manual keeps {terminal_command} inside the observe-and-remind section"
         );
     }
-    assert_eq!(
-        outside_observe.matches("hc send").count(),
-        1,
-        "supervision manual mentions hc send outside observe only for the next round"
-    );
+    assert!(!outside_observe.contains("hc send"), "supervision manual does not route supervised sends through hc");
     for supervised in [
         "TORCHO_COORDINATOR_TOKEN",
         "TORCHO_LEASE_TOKEN",
@@ -176,14 +174,14 @@ fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
         "is one-shot by default",
         "including `reviewer`",
         "rounds[]",
-        "the send operation addressed to the run terminal",
-        "(`hc send`), with the next prompt as its text",
         "## Observe and remind while a run is executing",
-        "hc read <run terminal>",
+        "torcho read <run_id>",
         "`--lines <N>` adds history above the screen",
-        "hc send <run terminal> <text>",
-        "there is no torcho send or read command",
-        "the `terminal` field of `torcho get <run_id>` or `torcho ls --json`",
+        "torcho send <run_id> <text>",
+        "coordinator token",
+        "original live binding",
+        "For ordinary terminals use `hc read` and",
+        "recorded round-end `final_text`",
         "adds nothing to `rounds[]`",
         "agent treats input during a turn as steering",
         "delivers it after the current assistant turn finishes its tool calls",
@@ -235,12 +233,10 @@ fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
         "`round`, `state`, `ended_ms`, `final_text`, and `delivered_ms`",
         "last 20 non-empty lines, each cut to 300 characters",
         "notes = false",
-        "the send operation addressed to the run terminal",
-        "hc send",
-        "A reminder sent while the round is still executing also uses `hc send`",
-        "mid-turn input rather than a new round",
+        "torcho send <run_id> <text>",
+        "mid-turn input",
         "nor adds an entry to `rounds[]`",
-        "Read the live screen with\n`hc read`",
+        "Read the live screen with `torcho read <run_id>`",
         "Observe and remind while a run is executing",
         "torcho kill <run_id>",
         "OSC 7501",
@@ -273,6 +269,7 @@ fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
     ] {
         assert!(!text.contains("HC_ORCH_"), "skill sources use torcho variable names");
         assert!(!text.contains("--parent"), "delegate has no --parent flag");
+        assert!(!text.contains("there is no torcho send or read command"), "run terminal I/O is part of torcho");
     }
 }
 

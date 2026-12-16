@@ -406,16 +406,7 @@ fn run(cmd: Option<Cmd>, json: bool, asked: bool) -> Result<Option<Out>, RpcErro
         Cmd::Send(mut p) => {
             p.caller = Some(caller());
             let r = call("terminal.send", to(&p))?;
-            let started = match r["started"].as_bool() {
-                Some(true) => "it started working",
-                Some(false) => "it did not start working",
-                None => "it doesn't report status",
-            };
-            let mut human =
-                format!("sent at turn {} ({}); {started}", r["turn"], r["status"].as_str().unwrap_or("no status"));
-            if !r["wait"].is_null() {
-                human = format!("{human}\n{}", describe_wait(&r["wait"]));
-            }
+            let human = describe_send(&r);
             Out { json: r, human }
         }
         Cmd::Keys(mut p) => {
@@ -508,21 +499,7 @@ fn run(cmd: Option<Cmd>, json: bool, asked: bool) -> Result<Option<Out>, RpcErro
             p.terminal = pick(p.terminal)?;
             p.caller = Some(caller());
             let r = call("terminal.read", to(&p))?;
-            let mut human = r["text"].as_str().unwrap_or_default().to_string();
-            if r["why"] == "working" {
-                human.push_str("\n[hc] only its screen: it is working; read again once it stops for its history");
-            } else if let Some(state @ ("blocked" | "error")) = r["why"].as_str() {
-                human
-                    .push_str(&format!("\n[hc] only its screen: it is {state}; history is not scrolled in this state"));
-            } else if r["why"] == "gap" {
-                human.push_str(
-                    "\n[hc] incomplete: it scrolled past blank rows (like a picture); rows there may be missing",
-                );
-            } else if r["why"] == "unaligned" {
-                human.push_str("\n[hc] incomplete: it lost its place scrolling up; older output is missing");
-            } else if r["complete"] == false {
-                human.push_str("\n[hc] incomplete: older output may be missing");
-            }
+            let human = describe_read(&r);
             // Its output is text: plain even when piped, JSON only when asked.
             if !asked {
                 print(&Out { json: Value::Null, human }, false);

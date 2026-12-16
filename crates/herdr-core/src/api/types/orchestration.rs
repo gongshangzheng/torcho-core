@@ -399,6 +399,49 @@ pub struct RunGetParams {
     pub attempt: u32,
 }
 
+#[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
+pub struct RunReadParams {
+    pub run_id: String,
+    #[arg(long, default_value_t = 1)]
+    #[serde(default = "one_attempt")]
+    pub attempt: u32,
+    /// Lines of history above the screen.
+    #[arg(long, default_value_t = 0)]
+    #[serde(default)]
+    pub lines: usize,
+    #[arg(skip)]
+    pub caller: Option<String>,
+}
+
+#[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
+pub struct RunSendParams {
+    pub run_id: String,
+    /// Pasted, then submitted with the program's submit key.
+    pub text: String,
+    #[arg(long, default_value_t = 1)]
+    #[serde(default = "one_attempt")]
+    pub attempt: u32,
+    /// Type even if the program is blocked (it may answer its dialog).
+    #[arg(long)]
+    #[serde(default)]
+    pub force: bool,
+    /// Only type if the status is exactly this.
+    #[arg(long = "if", value_name = "STATUS")]
+    #[serde(rename = "if")]
+    pub only_if: Option<super::IdleOrWorking>,
+    /// Then wait for the turn this send started.
+    #[arg(long)]
+    #[serde(default)]
+    pub wait: bool,
+    /// With wait: seconds before it checks in (default: config, else 180).
+    #[arg(long, value_parser = cli_seconds)]
+    pub timeout: Option<f64>,
+    #[arg(skip)]
+    pub caller: Option<String>,
+    #[arg(skip)]
+    pub coordinator_token: Option<String>,
+}
+
 fn one_attempt() -> u32 {
     1
 }

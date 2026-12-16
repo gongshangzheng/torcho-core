@@ -193,12 +193,14 @@ mod lease;
 mod role_mount;
 mod run;
 mod swarm;
+mod terminal_io;
 mod workspace;
 
 pub(in crate::api) use delegate::*;
 pub(in crate::api) use lease::*;
 pub(in crate::api) use run::*;
 pub(in crate::api) use swarm::*;
+pub(in crate::api) use terminal_io::*;
 pub(in crate::api) use workspace::*;
 
 pub(super) enum ReservationKind {

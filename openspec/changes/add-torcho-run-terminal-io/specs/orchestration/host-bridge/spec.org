@@ -1,0 +1,26 @@
+#+TITLE: 运行终端入口
+
+* ADDED Requirements
+
+** Requirement: The run terminal commands use the terminal runtime
+~torcho read <run_id>~ 和 ~torcho send <run_id> <text>~ SHALL 各自调用一次 ~run.read~ 或 ~run.send~，支持 ~--attempt~（缺省 1）和 ~torcho~ 的结构化输出约定。新方法 SHALL 仅接受本地控制连接；发送 SHALL 在查找运行前要求协调器凭证，读取 SHALL 沿用本地终端读取权限。现有 ~terminal.read~、~terminal.send~ 及对应 ~hc~ 命令保持兼容。
+
+*** Scenario: Read screen or history by run identifier
+- *WHEN* 本地调用方读取存在有效绑定的运行，可选 ~--lines N~
+- *THEN* 返回该终端的屏幕或屏幕加历史，包含 ~text~、~complete~、~how~ 和适用的 ~why~，语义与 ~hc read~ 一致
+
+*** Scenario: Send reuses guarded terminal input and turn wait
+- *WHEN* 协调器使用运行 ID 发送文本，可选 ~--if idle|working~、~--force~、~--wait~ 和 ~--timeout~
+- *THEN* 终端保护人工草稿，仅在状态匹配时提交；阻塞对话框仅在显式 ~--force~ 时允许，并且返回实际的发送和回合等待结果
+- *AND* 调用方断开后的取消语义与 ~hc send~ 一致
+
+*** Scenario: Run addressing cannot elevate access
+- *WHEN* 调用方从远端线路请求读写，或本地发送者没有有效协调器凭证
+- *THEN* 返回权限拒绝且不读取目标输出或投递文本；~--force~ 和调用方地址不授予权限
+
+** Requirement: The supervised terminal commands ship with matching help and skill
+帮助、内置监督手册和全局安装的 skill SHALL 同步说明运行终端读写，并保留普通终端使用 ~hc~ 的指引。
+
+*** Scenario: Built-in and installed skill describe the same commands
+- *WHEN* 检查同一版本的帮助、~torcho --skill~ 和 ~torcho skill check --global~
+- *THEN* 示例使用运行 ID，解释实时输出与 ~torcho get~ 的区别，并且安装内容匹配内置源

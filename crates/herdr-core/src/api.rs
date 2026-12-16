@@ -37,6 +37,7 @@ mod doc;
 mod orchestration;
 mod put;
 mod run;
+mod terminal_io;
 mod types;
 pub(crate) use doc::set_in_state;
 use doc::*;
@@ -45,6 +46,7 @@ pub use put::{begin_read, forget_puts};
 mod waiting;
 use run::*;
 pub(crate) use run::{child_env, not_stopping, tail, terminal_env, terminal_identity};
+use terminal_io::{terminal_read, terminal_send};
 pub use types::*;
 use waiting::*;
 
@@ -254,6 +256,12 @@ methods! { Ctx<'_>;
     "run.get" => orchestration::run_get, RunGetParams => RunView,
         "Read one run record by id and attempt.",
         errors ["not_found", "invalid_params", "internal"];
+    "run.read" => orchestration::run_read, RunReadParams => ReadResult,
+        "Read the original live local terminal bound to a run attempt.",
+        errors ["denied", "not_found", "run_unbound", "run_not_executing", "binding_lost", "invalid_params", "internal"];
+    "run.send" => orchestration::run_send, RunSendParams => SendResult,
+        "As coordinator, send text to the original live local terminal bound to a run attempt.",
+        errors ["denied", "role_denied", "not_found", "run_unbound", "run_not_executing", "binding_lost", "blocked", "status_mismatch", "cancelled", "unavailable", "invalid_params", "config", "internal"];
     "run.wait" => orchestration::run_wait, RunWaitParams => RunWaitResult,
         "Wait until a run reaches a terminal or parked state; a timeout is a check-in, not an error.",
         errors ["not_found", "invalid_params", "internal"];
@@ -584,63 +592,6 @@ async fn terminal_label(core: Ctx<'_>, p: LabelParams) -> Result<Public, RpcErro
     result
 }
 
-async fn terminal_read(core: Ctx<'_>, p: ReadParams) -> Result<ReadResult, RpcError> {
-    let id = resolve(core, &p.terminal)?;
-    core.saw(p.caller.as_deref(), id);
-    // A full-screen app keeps its history to itself: scroll it to read it.
-    let full_screen = core.lock().screens.get(&id).is_some_and(|s| s.alt_screen());
-    if full_screen && p.lines > 0 {
-        let lines = p.lines.min(FINISHED_LINES);
-        let result = match core.stitch(id, lines).await {
-            Some((text, complete, why)) => {
-                ReadResult { text, complete, how: "stitched".into(), why: why.map(Into::into) }
-            }
-            None => {
-                let st = core.lock();
-                let text = st.screens.get(&id).map(|s| crate::stitch::text(&s.screen_rows())).unwrap_or_default();
-                let why = st
-                    .reg
-                    .terminals
-                    .get(&id)
-                    .and_then(|t| t.status.as_ref())
-                    .filter(|s| matches!(s.state.as_str(), "working" | "blocked" | "error"))
-                    .map(|s| s.state.clone());
-                ReadResult { text, complete: false, how: "screen".into(), why }
-            }
-        };
-        core.flush_observed().await?;
-        return Ok(result);
-    }
-    let result = {
-        let st = core.lock();
-        let t = st.reg.terminals.get(&id).expect("resolved");
-        let lines = if t.is_live() { p.lines } else { p.lines.min(FINISHED_LINES) };
-        let rows = t.rows as usize;
-        let exact = t.screen == "exact";
-        let text = core.screen_text(&st, id);
-        let mut complete = exact && text.is_some();
-        let text = text.unwrap_or_default();
-        let all: Vec<&str> = text.trim_end_matches('\n').lines().collect();
-        let start = all.len().saturating_sub(rows + lines);
-        // Asked for more than is kept, and more was printed than is kept: some is gone.
-        let kept = all.len().saturating_sub(rows).min(lines);
-        if p.lines > kept && t.printed > (kept + rows) as u64 {
-            complete = false;
-        }
-        if p.lines > 0 && !t.is_live() && t.full_screen {
-            complete = false;
-        }
-        ReadResult {
-            text: all[start..].join("\n"),
-            complete,
-            how: if p.lines == 0 { "screen" } else { "history" }.into(),
-            why: None,
-        }
-    };
-    core.flush_observed().await?;
-    Ok(result)
-}
-
 async fn terminal_attach(core: Ctx<'_>, p: AttachParams) -> Result<AttachResult, RpcError> {
     let Some(conn) = core.conn else {
         return Err(RpcError::new(
@@ -677,58 +628,6 @@ async fn terminal_attach(core: Ctx<'_>, p: AttachParams) -> Result<AttachResult,
         size_control: p.size_control,
         automatic_input: true,
     })
-}
-
-async fn terminal_send(core: Ctx<'_>, p: SendParams) -> Result<SendResult, RpcError> {
-    let timeout = wait_timeout(core, p.timeout)?; // checked before anything is typed
-    let id = resolve(core, &p.terminal)?;
-    let text = core.tagged(p.caller.as_deref(), id, &p.text, false);
-    let only_if = p.only_if.map(|w| word(&w));
-    let sent = core.send(id, &text, p.force, only_if.as_deref()).await?;
-    if let Some(child) = p.caller.as_deref().and_then(crate::terminals::parse_id) {
-        let mut st = core.lock();
-        if let Some(c) = st
-            .reg
-            .terminals
-            .get_mut(&child)
-            .filter(|c| c.parent.as_deref() == Some(crate::terminals::address(id).as_str()))
-        {
-            c.told_parent = true;
-        }
-    }
-    if sent.status.as_deref() == Some("working") {
-        let mut st = core.lock();
-        let from = p
-            .caller
-            .as_deref()
-            .and_then(crate::terminals::parse_id)
-            .and_then(|c| st.reg.terminals.get(&c))
-            .map(|t| t.address.clone())
-            .or_else(|| p.caller.clone().filter(|c| c.contains('/')));
-        st.messages.insert(id, from);
-        drop(st);
-        core.changed.notify_waiters();
-    }
-    core.saw(p.caller.as_deref(), id);
-    if core.can_wait
-        && let Some(caller) = &p.caller
-    {
-        core.lock().last_send.insert((caller.clone(), id), sent.turn);
-    }
-    let wait = if p.wait && sent.started == Some(false) {
-        Ok(Some(core.wait_result(id, false, "not_started", None)))
-    } else if p.wait {
-        let spec = WaitSpec { output: None, timeout, after_turn: Some(sent.turn) };
-        tokio::select! {
-            biased;
-            () = crate::server::request_cancelled() => Err(crate::server::cancelled()),
-            result = watched(core, p.caller.clone(), id, spec) => Ok(Some(result)),
-        }
-    } else {
-        Ok(None)
-    };
-    core.flush_observed().await?;
-    Ok(SendResult { status: sent.status, turn: sent.turn, started: sent.started, wait: wait? })
 }
 
 async fn machine_exec(core: Ctx<'_>, p: ExecParams) -> Result<ExecResult, RpcError> {

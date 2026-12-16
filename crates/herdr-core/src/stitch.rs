@@ -1,7 +1,7 @@
 //! Reading a full-screen app's history by scrolling it: glue each page onto
 //! what was already read. Rows are screen rows, each exactly as wide as the screen.
 
-use crate::runtime::Core;
+use crate::runtime::{Core, TerminalCheck};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -256,6 +256,7 @@ struct StitchGuard {
     core: Arc<Core>,
     id: u32,
     disarmed: bool,
+    check: Option<Arc<TerminalCheck>>,
 }
 
 impl StitchGuard {
@@ -268,7 +269,9 @@ impl StitchGuard {
         let mut st = self.core.lock();
         st.stitching.remove(&self.id);
         let held = st.gates.entry(self.id).or_default().set_busy(false);
-        if let Some(link) = st.link(self.id) {
+        if self.check.as_ref().is_none_or(|check| check(&st).is_ok())
+            && let Some(link) = st.link(self.id)
+        {
             link.input(self.id, &held);
         }
         if st.screens.contains_key(&self.id) {
@@ -319,8 +322,20 @@ impl Core {
     /// the wheel and isn't working, blocked or in error. `None`: read the plain
     /// screen instead, marked incomplete (any doubt ends up here).
     pub async fn stitch(self: &Arc<Self>, id: u32, lines: usize) -> Option<Answer> {
+        self.stitch_guarded(id, lines, None).await
+    }
+
+    pub(crate) async fn stitch_guarded(
+        self: &Arc<Self>,
+        id: u32,
+        lines: usize,
+        check: Option<Arc<TerminalCheck>>,
+    ) -> Option<Answer> {
         // Nothing printed since a read that covers this one: answer from memory.
         let ready = |st: &crate::runtime::State| -> Result<Option<Answer>, ()> {
+            if let Some(check) = &check {
+                check(st).map_err(|_| ())?;
+            }
             let t = st.reg.terminals.get(&id).filter(|t| t.is_live()).ok_or(())?;
             let screen = st.screens.get(&id).ok_or(())?;
             let busy = t.status.as_ref().is_some_and(|s| matches!(s.state.as_str(), "working" | "blocked" | "error"));
@@ -347,7 +362,7 @@ impl Core {
             }
             st.gates.entry(id).or_default().set_busy(true);
             st.stitching.insert(id);
-            StitchGuard { core: Arc::clone(self), id, disarmed: false }
+            StitchGuard { core: Arc::clone(self), id, disarmed: false, check: check.clone() }
         };
         // Once scrolling starts, run it under local ownership so cancelling the caller
         // still restores the viewport before releasing queued typing and repainting.
@@ -356,12 +371,16 @@ impl Core {
         let core = Arc::clone(self);
         let handle = tokio::spawn(async move {
             let _turn = turn;
-            let result = core.scroll_and_read(id, lines, &cancelled).await;
+            let result = core.scroll_and_read(id, lines, &cancelled, check.as_deref()).await;
             let (held, seq) = guard.finish();
             let capture = result?;
             let answer = capture.answer(lines);
+            let mut st = core.lock();
+            if let Some(check) = &check {
+                check(&st).ok()?;
+            }
             if held.is_empty() {
-                cache_capture(&mut core.lock(), id, seq, capture);
+                cache_capture(&mut st, id, seq, capture);
             }
             Some(answer)
         });
@@ -370,18 +389,24 @@ impl Core {
         answer
     }
 
-    async fn scroll_and_read(&self, id: u32, lines: usize, cancelled: &AtomicBool) -> Option<Capture> {
+    async fn scroll_and_read(
+        &self,
+        id: u32,
+        lines: usize,
+        cancelled: &AtomicBool,
+        check: Option<&TerminalCheck>,
+    ) -> Option<Capture> {
         let deadline = Instant::now() + limit();
         let mut pace = STEP;
-        let initial = self.settled(id, deadline, cancelled).await?;
+        let initial = self.settled(id, deadline, cancelled, check).await?;
         // Already scrolled up by someone? Then we can't know where "back" is.
         // One notch: a view that close to the bottom still moves all of it,
         // so one notch up puts it back exactly. Judge the last frame of the
         // step: a notch may redraw via in-between frames ("loading...").
-        self.wheel(id, false, 1);
+        self.wheel(id, false, 1, check)?;
         let started = Instant::now();
         let probe = loop {
-            match self.next_page(id, started, &mut pace, deadline, Some(cancelled)).await {
+            match self.next_page(id, started, &mut pace, deadline, Some(cancelled), check).await {
                 Some((page, true)) => break page,
                 Some(_) => {}
                 None => {
@@ -389,15 +414,15 @@ impl Core {
                     // did nothing; above it, it moved the view down: undo only that.
                     // A screen that never settles can't be judged: leave it.
                     let short = Instant::now() + MAX_PACE * 2;
-                    if self.quiet_page(id, short).await.is_some_and(|now| !similar(&now, &initial)) {
-                        self.undo_probe(id).await;
+                    if self.quiet_page(id, short, check).await.is_some_and(|now| !similar(&now, &initial)) {
+                        self.undo_probe(id, check).await;
                     }
                     return None;
                 }
             }
         };
         if !similar(&probe, &initial) {
-            self.undo_probe(id).await;
+            self.undo_probe(id, check).await;
             return None;
         }
         let want = lines + initial.len();
@@ -409,11 +434,12 @@ impl Core {
         let mut blank: Option<usize> = None;
         'scroll: while history.len() < want {
             let before = self.lock().output_seq.get(&id).copied();
-            self.wheel(id, true, NOTCHES);
+            self.wheel(id, true, NOTCHES, check)?;
             ups += NOTCHES;
             let started = Instant::now();
             loop {
-                let Some((next, step_over)) = self.next_page(id, started, &mut pace, deadline, Some(cancelled)).await
+                let Some((next, step_over)) =
+                    self.next_page(id, started, &mut pace, deadline, Some(cancelled), check).await
                 else {
                     valid = false;
                     break 'scroll;
@@ -452,7 +478,7 @@ impl Core {
                     // A slow redraw looks like the top: believe it after two quiet
                     // steps and then a quiet second (wheel events may still be queued).
                     Merge::Unchanged if step_over && still => {
-                        let Some(last) = self.quiet_page(id, deadline).await else {
+                        let Some(last) = self.quiet_page(id, deadline, check).await else {
                             valid = false;
                             break 'scroll;
                         };
@@ -486,26 +512,35 @@ impl Core {
                 }
             }
         }
-        self.wheel(id, false, ups);
-        let restored = self.put_back(id, &initial, &mut pace, ups).await;
+        self.wheel(id, false, ups, check)?;
+        let restored = self.put_back(id, &initial, &mut pace, ups, check).await;
         (valid && restored).then_some(Capture { rows: history, screen: initial.len(), top, exact, stopped })
     }
 
     /// The probe moved a view someone scrolled up: one notch back, then let it draw.
-    async fn undo_probe(&self, id: u32) {
-        self.wheel(id, true, 1);
-        let _ = self.quiet_page(id, Instant::now() + MAX_PACE * 2).await;
-    }
-
-    fn wheel(&self, id: u32, up: bool, notches: usize) {
-        let st = self.lock();
-        if let (Some(screen), Some(link)) = (st.screens.get(&id), st.link(id)) {
-            link.input(id, &screen.wheel(up).repeat(notches));
+    async fn undo_probe(&self, id: u32, check: Option<&TerminalCheck>) {
+        if self.wheel(id, true, 1, check).is_some() {
+            let _ = self.quiet_page(id, Instant::now() + MAX_PACE * 2, check).await;
         }
     }
 
-    fn rows(&self, id: u32) -> Option<Vec<String>> {
-        self.lock().screens.get(&id).map(|s| s.screen_rows())
+    fn wheel(&self, id: u32, up: bool, notches: usize, check: Option<&TerminalCheck>) -> Option<()> {
+        let st = self.lock();
+        if let Some(check) = check {
+            check(&st).ok()?;
+        }
+        if let (Some(screen), Some(link)) = (st.screens.get(&id), st.link(id)) {
+            link.input(id, &screen.wheel(up).repeat(notches));
+        }
+        Some(())
+    }
+
+    fn rows(&self, id: u32, check: Option<&TerminalCheck>) -> Option<Vec<String>> {
+        let st = self.lock();
+        if let Some(check) = check {
+            check(&st).ok()?;
+        }
+        st.screens.get(&id).map(|s| s.screen_rows())
     }
 
     /// A person pressed a key (or the caller cancelled): stop scrolling (any held key
@@ -515,7 +550,13 @@ impl Core {
     }
 
     /// The screen once output has gone quiet.
-    async fn settled(&self, id: u32, deadline: Instant, cancelled: &AtomicBool) -> Option<Vec<String>> {
+    async fn settled(
+        &self,
+        id: u32,
+        deadline: Instant,
+        cancelled: &AtomicBool,
+        check: Option<&TerminalCheck>,
+    ) -> Option<Vec<String>> {
         loop {
             let quiet = {
                 let st = self.lock();
@@ -523,7 +564,7 @@ impl Core {
                 st.last_output.get(&id).is_none_or(|t| t.elapsed() >= SETTLE) && !sync
             };
             if quiet {
-                return self.rows(id);
+                return self.rows(id, check);
             }
             if Instant::now() >= deadline || self.interrupted(id, cancelled) {
                 return None;
@@ -543,6 +584,7 @@ impl Core {
         pace: &mut Duration,
         deadline: Instant,
         stoppable: Option<&AtomicBool>,
+        check: Option<&TerminalCheck>,
     ) -> Option<(Vec<String>, bool)> {
         let seen = self.lock().output_seq.get(&id).copied();
         let mut measured = false;
@@ -563,17 +605,17 @@ impl Core {
             }
             let over = started.elapsed() >= *pace;
             if (printed && quiet) || (!printed && over) {
-                return Some((self.rows(id)?, over));
+                return Some((self.rows(id, check)?, over));
             }
         }
     }
 
     /// The screen once a whole `MAX_PACE` passed with nothing printed: every
     /// queued wheel step has been drawn.
-    async fn quiet_page(&self, id: u32, deadline: Instant) -> Option<Vec<String>> {
+    async fn quiet_page(&self, id: u32, deadline: Instant, check: Option<&TerminalCheck>) -> Option<Vec<String>> {
         loop {
             let mut quiet = MAX_PACE;
-            if let (rows, true) = self.next_page(id, Instant::now(), &mut quiet, deadline, None).await? {
+            if let (rows, true) = self.next_page(id, Instant::now(), &mut quiet, deadline, None, check).await? {
                 return Some(rows);
             }
         }
@@ -581,23 +623,30 @@ impl Core {
 
     /// Scrolls down until the screen matches where it started. A slow app gets
     /// as long as its `steps` queued wheel steps take at its pace.
-    async fn put_back(&self, id: u32, initial: &[String], pace: &mut Duration, steps: usize) -> bool {
+    async fn put_back(
+        &self,
+        id: u32,
+        initial: &[String],
+        pace: &mut Duration,
+        steps: usize,
+        check: Option<&TerminalCheck>,
+    ) -> bool {
         let deadline = Instant::now() + RESTORE_MAX.max(*pace * steps as u32 + MAX_PACE);
         loop {
-            let Some((rows, over)) = self.next_page(id, Instant::now(), pace, deadline, None).await else {
+            let Some((rows, over)) = self.next_page(id, Instant::now(), pace, deadline, None, check).await else {
                 return false;
             };
             if similar(&rows, initial) {
                 // A slow app may still have wheel events queued: believe it once
                 // a whole second passed with nothing printed.
-                match self.quiet_page(id, deadline).await {
+                match self.quiet_page(id, deadline, check).await {
                     Some(rows) if similar(&rows, initial) => return true,
                     Some(_) => continue,
                     None => return false,
                 }
             }
-            if over {
-                self.wheel(id, false, (initial.len() / 2).max(1));
+            if over && self.wheel(id, false, (initial.len() / 2).max(1), check).is_none() {
+                return false;
             }
         }
     }
@@ -908,7 +957,7 @@ mod tests {
             assert!(st.gates.get_mut(&1).unwrap().viewer(b"held", true).is_empty());
         }
         {
-            let _guard = StitchGuard { core: Arc::clone(&core), id: 1, disarmed: false };
+            let _guard = StitchGuard { core: Arc::clone(&core), id: 1, disarmed: false, check: None };
         }
         let mut st = core.lock();
         assert!(!st.stitching.contains(&1), "cancelled stitch must clear st.stitching");

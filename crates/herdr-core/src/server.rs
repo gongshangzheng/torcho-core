@@ -24,7 +24,7 @@ struct Cancellation {
 
 impl Cancellation {
     fn for_request(request: &Value) -> Option<Arc<Self>> {
-        let send = request["method"] == "terminal.send";
+        let send = matches!(request["method"].as_str(), Some("terminal.send" | "run.send"));
         let wait = (request["method"] == "terminal.run" && request["params"]["wait"] == true)
             || request["method"] == "swarm.wait";
         (send || wait).then(|| Arc::new(Self { send, cancelled: tokio::sync::watch::Sender::new(false) }))

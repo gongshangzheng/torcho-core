@@ -1,0 +1,14 @@
+#+TITLE: 运行终端绑定
+
+* ADDED Requirements
+
+** Requirement: Run terminal I/O resolves only the original live program
+按运行 ID 的终端操作 SHALL 仅指向当前 core 中经核实的 ~Executing~ 运行绑定，使用该 run 和 attempt 的确切标识及原终端进程身份。终端的 OSC 7501 ~blocked~ 状态保留读取与显式强制发送语义。操作不更新监督生命周期或直接增加轮次。
+
+*** Scenario: Bindings fail closed
+- *WHEN* 所选运行不存在、没有终端、已退出、已关闭、被取代、终端记录缺失或程序身份无法验证
+- *THEN* 返回类型化原因，不返回其他终端输出或向任何替代终端输入，不替换目标运行，也不恢复运行
+
+*** Scenario: A queued operation does not reach a replacement program
+- *WHEN* 等待输入队列、人工草稿或提交间隔时，原程序退出或同地址终端改由其他程序占用
+- *THEN* 停止后续输入；替代程序不会收到调用的文本或提交键

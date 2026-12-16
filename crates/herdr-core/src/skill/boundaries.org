@@ -79,7 +79,9 @@
 
 终端运行时由 ~hc --skill~ 的终端手册负责：程序在终端中保持存活，支持
 ~hc run~、~hc send~、~hc read~、~hc wait~、~hc put~、~hc kill~、~hc rm~ 与
-远端机器转发。终端的启动、输入输出与清理属于终端面；~hc kill~ 与 ~hc rm~
+远端机器转发。持有运行 ID 时，~torcho read~ 和 ~torcho send~ 分别读取和输入
+当前 core 上原运行绑定的终端；发送需要协调器凭证。普通终端仍使用 ~hc~。
+终端的启动、输入输出与清理属于终端面；~hc kill~ 与 ~hc rm~
 拒绝仍绑定活跃运行的终端并提示改用监督命令，~--force~ 会执行但运行因退出
 事实不可观察而停放。
 

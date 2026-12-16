@@ -2,6 +2,35 @@
 
 use super::*;
 
+pub(super) fn describe_send(r: &Value) -> String {
+    let started = match r["started"].as_bool() {
+        Some(true) => "it started working",
+        Some(false) => "it did not start working",
+        None => "it doesn't report status",
+    };
+    let mut human = format!("sent at turn {} ({}); {started}", r["turn"], r["status"].as_str().unwrap_or("no status"));
+    if !r["wait"].is_null() {
+        human = format!("{human}\n{}", describe_wait(&r["wait"]));
+    }
+    human
+}
+
+pub(super) fn describe_read(r: &Value) -> String {
+    let mut human = r["text"].as_str().unwrap_or_default().to_string();
+    if r["why"] == "working" {
+        human.push_str("\n[hc] only its screen: it is working; read again once it stops for its history");
+    } else if let Some(state @ ("blocked" | "error")) = r["why"].as_str() {
+        human.push_str(&format!("\n[hc] only its screen: it is {state}; history is not scrolled in this state"));
+    } else if r["why"] == "gap" {
+        human.push_str("\n[hc] incomplete: it scrolled past blank rows (like a picture); rows there may be missing");
+    } else if r["why"] == "unaligned" {
+        human.push_str("\n[hc] incomplete: it lost its place scrolling up; older output is missing");
+    } else if r["complete"] == false {
+        human.push_str("\n[hc] incomplete: older output may be missing");
+    }
+    human
+}
+
 /// The program's own status word, else live or how it ended, and its dot.
 pub(super) fn status(t: &Value) -> (String, &'static str) {
     const HOLLOW: &str = "\x1b[2m\u{25cb}\x1b[22m";

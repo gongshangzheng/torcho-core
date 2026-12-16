@@ -147,6 +147,8 @@ pub struct Link {
     bye_rx: Option<mpsc::Receiver<()>>,
 }
 
+pub(crate) type TerminalCheck = dyn Fn(&State) -> Result<(), crate::rpc::RpcError> + Send + Sync;
+
 impl State {
     /// The holder that runs terminal `id`.
     pub fn link(&self, id: u32) -> Option<&Link> {

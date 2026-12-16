@@ -8,8 +8,9 @@ use super::skill::SkillAction;
 use super::{Out, call, fail, print, to};
 use crate::api::{
     DelegateParams, GraphListParams, LeaseClearBarrierParams, LeaseHeartbeatParams, LeaseListParams,
-    LeaseReleaseParams, RunDecideParams, RunGetParams, RunIdParams, RunListParams, RunRecoverParams, RunReportParams,
-    RunWaitParams, WorkspaceCreateParams, WorkspaceMergeParams, WorkspacePreflightParams, WorkspaceRemoveParams,
+    LeaseReleaseParams, RunDecideParams, RunGetParams, RunIdParams, RunListParams, RunReadParams, RunRecoverParams,
+    RunReportParams, RunSendParams, RunWaitParams, WorkspaceCreateParams, WorkspaceMergeParams,
+    WorkspacePreflightParams, WorkspaceRemoveParams,
 };
 use crate::client;
 use crate::paths::Paths;
@@ -35,8 +36,12 @@ enum Cmd {
     Delegate(DelegateParams),
     /// List runs.
     Ls(RunListParams),
-    /// Show one run.
+    /// Show one run's metadata and recorded rounds.
     Get(RunGetParams),
+    /// Read the screen or history of an executing local run's original terminal.
+    Read(RunReadParams),
+    /// As coordinator, send text to an executing local run's original terminal.
+    Send(RunSendParams),
     /// Wait for Verified, Reaped, Terminated, Blocked, or NeedsHuman.
     ///
     /// Waits through Settled while automatic acceptance runs. On timeout, returns
@@ -230,6 +235,16 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
         Cmd::Delegate(p) => one(&paths, "run.delegate", to(&p))?,
         Cmd::Ls(p) => one(&paths, "run.list", to(&p))?,
         Cmd::Get(p) => one(&paths, "run.get", to(&p))?,
+        Cmd::Read(mut p) => {
+            p.caller = Some(super::caller());
+            let r = call(&paths, "run.read", to(&p))?;
+            Out { human: super::output::describe_read(&r), json: r }
+        }
+        Cmd::Send(mut p) => {
+            p.caller = Some(super::caller());
+            let r = call(&paths, "run.send", with_caller(&paths, to(&p)))?;
+            Out { human: super::output::describe_send(&r), json: r }
+        }
         Cmd::Wait(p) => one(&paths, "run.wait", to(&p))?,
         Cmd::Kill(p) => one(&paths, "run.kill", to(&p))?,
         Cmd::Close(p) => one(&paths, "run.close", to(&p))?,
@@ -454,6 +469,8 @@ mod tests {
             ("delegate".into(), "run.delegate"),
             ("ls".into(), "run.list"),
             ("get".into(), "run.get"),
+            ("read".into(), "run.read"),
+            ("send".into(), "run.send"),
             ("wait".into(), "run.wait"),
             ("kill".into(), "run.kill"),
             ("reap".into(), "run.reap"),

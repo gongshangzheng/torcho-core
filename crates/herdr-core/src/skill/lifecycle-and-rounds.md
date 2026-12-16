@@ -54,12 +54,11 @@ on the record until a reader takes it from `torcho get`.
 
 Between rounds the terminal and workspace stay live and retained: nothing is
 reaped or closed at a round end. Upstream sends the next round through the
-ordinary terminal channel described in the terminal manual (`hc send`):
-the send operation addressed to the run terminal, with the next prompt as its text.
-A reminder sent while the round is still executing also uses `hc send` to the
-run terminal, but it is mid-turn input rather than a new round: it neither ends
-the current round nor adds an entry to `rounds[]`. Read the live screen with
-`hc read`; see "Observe and remind while a run is executing" in the supervision manual.
+original live terminal with `torcho send <run_id> <text>`, using the next prompt
+as its text. A reminder sent while the round is still executing uses the same
+command. The reminder is mid-turn input and neither ends the current round
+nor adds an entry to `rounds[]`. Read the live screen with `torcho read <run_id>`;
+see "Observe and remind while a run is executing" in the supervision manual.
 Upstream detaches the planner when its OpenSpec change is complete: `torcho graph
 <change> <checkout>` shows every leaf in a terminal state (`done`,
 `cancelled`, or `aborted`), or the change itself archived. Exit is then two
@@ -72,7 +71,7 @@ run record and its rounds remain as history.
 
 ```sh
 torcho get <run_id>                 # rounds[] shows each ended turn
-# begin the next round with hc send to t5
+torcho send <run_id> 'Update the plan for the remaining tasks'
 torcho kill <run_id>
 torcho decide <run_id> abort --reason 'change complete' --basis 'graph shows all leaves done'
 ```

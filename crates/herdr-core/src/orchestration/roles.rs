@@ -179,11 +179,12 @@ pub enum Operation {
     SwarmWait,
     SwarmWake,
     SwarmMonitorWake,
+    RunSend,
 }
 
 impl Operation {
     /// Every row of the master's table, in declaration order.
-    pub const ALL: [Operation; 21] = [
+    pub const ALL: [Operation; 22] = [
         Operation::Delegate,
         Operation::WorkspaceCreate,
         Operation::WorkspacePreflight,
@@ -205,6 +206,7 @@ impl Operation {
         Operation::SwarmWait,
         Operation::SwarmWake,
         Operation::SwarmMonitorWake,
+        Operation::RunSend,
     ];
 
     pub fn name(&self) -> &'static str {
@@ -230,6 +232,7 @@ impl Operation {
             Operation::SwarmWait => "swarm.wait",
             Operation::SwarmWake => "swarm.wake",
             Operation::SwarmMonitorWake => "swarm.monitor --wake",
+            Operation::RunSend => "run.send",
         }
     }
 

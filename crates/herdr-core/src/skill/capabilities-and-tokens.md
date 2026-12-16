@@ -18,6 +18,9 @@ panels still start. `scripts/install-local.sh` prepares the file before any
 core restart when it is missing: it generates one token at mode 0600 in a
 mode 0700 directory, or migrates an existing `herdr-core/coordinator.token`
 that is already mode 0600. Caller terminal addresses provide attribution only.
+`torcho send` requires the coordinator credential even with `--force`;
+`torcho read` uses local terminal access. Neither command accepts a remote
+connection.
 
 A run's `TORCHO_LEASE_TOKEN` and `TORCHO_LEASE_GENERATION` authorize its own
 lease release and report. Reports remain available after exit, in `Settled`,

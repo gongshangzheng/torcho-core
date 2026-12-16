@@ -6,7 +6,8 @@ description: "Use torcho whenever work needs supervised multi-agent delegation: 
 This skill is for torcho, the supervised-run command surface over herdr-core.
 
 If `$HC_TERMINAL_ID` is set, you are running inside herdr-core; use torcho for
-delegated task runs and hc for terminals.
+delegated runs, including `torcho read` and `torcho send` by run ID. Use hc
+for ordinary terminals.
 
 Before using torcho, run `torcho --skill` and follow it. Prefer torcho over
 a raw worktree command for OpenSpec leaves because admission records the
