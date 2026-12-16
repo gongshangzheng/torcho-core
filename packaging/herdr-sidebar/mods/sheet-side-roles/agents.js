@@ -3,7 +3,7 @@ import { h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, hc, notify, openOverlay, run, setAgentOrder, shared, window, layoutOptions } from "herdr";
 import { resolveRole, roleOf } from "./roles-model.js";
 import { reconcileParked } from "./park.js";
-import { activeStatus } from "./agent-status.js";
+import { activeStatus, buildAgentModel, urgency } from "./agent-status.js";
 import { AGENT_COLORS, agentColor, colorLabel, pruneAgentColors } from "./agent-colors.js";
 import { pruneLinks, readLinks, setLinkedParent } from "./links.js";
 
