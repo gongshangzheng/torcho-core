@@ -383,6 +383,21 @@ fn the_migrated_boundaries_reference_names_torcho_and_openspec_as_authority() {
     assert!(boundaries.starts_with("#+TITLE:"), "org title keyword stays on the first line");
     assert!(boundaries.contains("torcho --skill"));
     assert!(boundaries.contains("openspec"));
+    for needle in [
+        "* 代码无法替代的判断",
+        "本文件不再逐条复述",
+        "任务拆解与验收取舍",
+        "冲突\n解决方式",
+        "人工裁定中的业务理由",
+        "跨仓清理的执行顺序",
+    ] {
+        assert!(boundaries.contains(needle), "boundaries reference misses judgment pointer {needle:?}");
+    }
+    assert!(
+        !boundaries.contains("已由 harness 代码与门禁确定性保证的约束"),
+        "boundaries reference stops restating constraints already enforced by code and specs"
+    );
+    assert!(!boundaries.contains("1. *任务数据源与依赖*"), "implemented-constraint list stays deleted");
     for retired in [
         "orch run",
         "orch workspace",

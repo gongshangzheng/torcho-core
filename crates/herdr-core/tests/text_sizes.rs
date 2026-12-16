@@ -37,7 +37,7 @@ fn files_under(dir: &Path, accept: &dyn Fn(&Path) -> bool) -> Vec<PathBuf> {
 fn agent_facing_text_files_stay_within_size_caps() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     // 32 KB is the soft aim and 48 KB the hard cap read tools still load; only
-    // openspec specs, already above 32 KB, get the hard cap.
+    // openspec specs and Rust source files, which legitimately reach past 32 KB, get the hard cap.
     let categories = [
         ("root *.md", root_markdown(&root), SOFT_CAP),
         ("docs/**", files_under(&root.join("docs"), &|_| true), SOFT_CAP),
@@ -45,6 +45,11 @@ fn agent_facing_text_files_stay_within_size_caps() {
         (
             "openspec/specs/**/*.org",
             files_under(&root.join("openspec/specs"), &|path| path.extension().is_some_and(|ext| ext == "org")),
+            HARD_CAP,
+        ),
+        (
+            "crates/**/*.rs",
+            files_under(&root.join("crates"), &|path| path.extension().is_some_and(|ext| ext == "rs")),
             HARD_CAP,
         ),
     ];

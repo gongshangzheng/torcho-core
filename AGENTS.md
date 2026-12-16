@@ -52,8 +52,8 @@ layout or a workspace to return to, it does not belong here.
   PTYs beat many mocks. The suite runs in seconds; keep it that way.
 - Do not change documented behavior silently. Behavior changes need maintainer
   agreement.
-- Aim for source files under ~32 KB, hard cap 48 KB because read tools stop
-  near 50. Split along a real seam when you next touch one that's over.
+- Aim for source files under ~32 KB. Split along a real seam when you next
+  touch one that's over.
 
 ## Traps
 
@@ -63,11 +63,8 @@ layout or a workspace to return to, it does not belong here.
 - `just install` replaces the installed binary and restarts core. Running terminals are kept. It restarts through `scripts/restart-core.sh`, so a core it has to start inherits only the login variables that script lists, not the rest of your shell's. Never run a bare `hc server start` or an autostarting `hc` command from an agent shell when no core is running: that core, and every terminal it opens, takes your env.
 - Real-agent smokes (Claude Code with haiku, Pi with a cheap model) cost
   money. Ask before running them.
-- A dependency change (crates or Ghostty) needs `just notices`; a test fails
-  if a crate is missing from the notices.
-- `rustfmt.toml` width 120 is the format and CI checks it: `just fmt`.
-  `just lint` is fmt, clippy, and clippy for Windows from Linux. `just check`
-  is lint plus the whole suite. Run it before proposing a commit.
+- After a dependency change, run `just notices`; before proposing a commit,
+  run `just check` (recipes in `justfile`).
 
 ### Shared Cargo target directory & serial builds
 
