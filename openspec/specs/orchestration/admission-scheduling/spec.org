@@ -78,8 +78,11 @@ dependency SHALL be named.
 Each ~:FILES:~ entry SHALL be read as a glob over repository-relative paths, and
 two runs in the same repository SHALL conflict when their declared pattern
 languages intersect. Unprovable disjointness SHALL count as a conflict. A leaf
-that declares no usable ~:FILES:~ SHALL be treated as declaring the whole
-repository and SHALL conflict with every other leaf.
+that declares no ~:FILES:~ entry SHALL be treated as declaring no write scope
+and SHALL NOT conflict with any other write scope. A leaf that declares a
+~:FILES:~ entry that cannot be proven to stay inside the repository SHALL be
+treated as declaring the whole repository and SHALL conflict with every other
+leaf. ~:RESOURCES:~ tokens SHALL remain exclusive regardless of write scope.
 
 *** Scenario: Overlapping scopes conflict
 - *WHEN* a running run declares ~crates/herdr-core/src/api.rs~ and a ready leaf declares the same path
@@ -93,9 +96,9 @@ repository and SHALL conflict with every other leaf.
 - *WHEN* a running run declares ~crates/herdr-core/src/orchestration/graph.rs~ and a ready leaf declares ~crates/herdr-core/src/orchestration/admission.rs~
 - *THEN* the two are reported as disjoint and the leaf is eligible
 
-*** Scenario: Missing scope conflicts with everything
+*** Scenario: Missing scope declares no write domain
 - *WHEN* a ready leaf declares no ~:FILES:~ entries
-- *THEN* it is reported as conflicting with every non-terminal run in the repository and with every other ready leaf of the change
+- *THEN* it is reported with no write-domain conflict against any non-terminal run or other ready leaf, and only its ~:RESOURCES:~ tokens can serialize it
 
 *** Scenario: An unprovable scope conflicts with everything
 - *WHEN* a declared ~:FILES:~ entry is absolute, leaves the repository root, or contains an exclusion marker

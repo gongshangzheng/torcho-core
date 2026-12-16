@@ -489,17 +489,23 @@ pub struct Claim {
 pub enum Scope {
     /// Parsed patterns that stay inside the repository.
     Proven,
-    /// Nothing declared, or something that cannot be proven to be a repository
-    /// path: absolute, escaping, empty-segment, volume-qualified, NUL, or a
-    /// leading exclusion marker.
+    /// No `:FILES:` entry was declared, so the leaf names no write domain.
+    Unscoped,
+    /// Something declared that cannot be proven to be a repository path:
+    /// absolute, escaping, empty-segment, volume-qualified, NUL, or a leading
+    /// exclusion marker.
     WholeRepository,
 }
 
 impl Claim {
     pub fn of(leaf: &Leaf) -> Claim {
-        let (scope, patterns) = match patterns(&leaf.files) {
-            Some(patterns) => (Scope::Proven, patterns),
-            None => (Scope::WholeRepository, Vec::new()),
+        let (scope, patterns) = if leaf.files.is_empty() {
+            (Scope::Unscoped, Vec::new())
+        } else {
+            match patterns(&leaf.files) {
+                Some(patterns) => (Scope::Proven, patterns),
+                None => (Scope::WholeRepository, Vec::new()),
+            }
         };
         Claim {
             leaf: leaf.id.clone(),
@@ -514,9 +520,6 @@ impl Claim {
 /// The seven-bit exclusion prefix the CLI ignores rather than claims: it is not
 /// a claim the daemon can prove, so it makes the whole scope unprovable.
 fn patterns(declared: &[String]) -> Option<Vec<String>> {
-    if declared.is_empty() {
-        return None;
-    }
     let mut parsed = Vec::with_capacity(declared.len());
     for pattern in declared {
         parsed.push(Pattern::parse(pattern)?);
@@ -572,7 +575,7 @@ impl Conflict {
         };
         let crash = match &self.crash {
             Crash::WholeRepository => {
-                "both scopes are the whole repository, because a scope was missing or could not be proven".to_string()
+                "both scopes are the whole repository, because a declared scope could not be proven".to_string()
             }
             Crash::WholeAgainst { pattern } => format!("a whole-repository scope against `{pattern}`"),
             Crash::Patterns { one, other } => format!("pattern `{one}` intersects `{other}`"),
@@ -588,6 +591,7 @@ fn crash(one: &Claim, other: &Claim) -> Option<Crash> {
         return Some(Crash::Resource { token: token.clone() });
     }
     match (&one.scope, &other.scope) {
+        (Scope::Unscoped, _) | (_, Scope::Unscoped) => None,
         (Scope::WholeRepository, Scope::WholeRepository) => Some(Crash::WholeRepository),
         (Scope::WholeRepository, Scope::Proven) => {
             Some(Crash::WholeAgainst { pattern: other.patterns.first().cloned().unwrap_or_default() })

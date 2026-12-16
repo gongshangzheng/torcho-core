@@ -107,6 +107,7 @@
       "ClaimScope": {
         "enum": [
           "proven",
+          "unscoped",
           "whole_repository"
         ],
         "type": "string"

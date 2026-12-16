@@ -126,9 +126,12 @@ a refusal names the failing fact and the command that resolves it.
 `torcho graph <change> <checkout>` reads the change graph through the
 `openspec` CLI and reports readiness, conflicts, resource claims, and live
 runs. A leaf is ready when OpenSpec marks it startable; admission refuses
-candidates whose write scope or resource tokens conflict with live runs.
-OpenSpec owns the task graph, task states, and evidence; torcho never reads Org
-files directly and never writes task state.
+candidates whose write scope or resource tokens conflict with live runs. An
+OpenSpec leaf that declares no `:FILES:` entries declares no write domain and
+conflicts with no other write scope; a declared scope that cannot be proven to
+stay inside the repository counts as the whole repository. `:RESOURCES:` tokens
+remain exclusive in either case. OpenSpec owns the task graph, task states, and
+evidence; torcho never reads Org files directly and never writes task state.
 
 Admission planning runs on demand for `torcho delegate` and `torcho graph`.
 If startup audit scanning, table loading, or reconciliation failed, both
@@ -221,7 +224,9 @@ letters, digits, dots, underscores, or hyphens) and an optional display
 The task must declare its write scope explicitly. Repeat `--files` with a
 repository-relative pattern for each proven path, or pass `--whole-repo` for the
 whole repository. Omitting both, sending an empty `--files` list, and passing
-`--files` together with `--whole-repo` all refuse with `invalid_params`. Repeat
+`--files` together with `--whole-repo` all refuse with `invalid_params`. Unlike
+an OpenSpec leaf, which declares no write domain when it omits `:FILES:`, a
+direct task has no unscoped form. Repeat
 `--resource` for exclusive resource tokens; `worktree/<name>` participates in
 conflict checks as a token and does not name a workspace. Direct tasks carry no
 dependency field; cross-task serialization uses `--resource` tokens. Role,

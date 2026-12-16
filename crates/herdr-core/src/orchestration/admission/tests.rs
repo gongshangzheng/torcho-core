@@ -306,6 +306,55 @@ fn a_write_domain_conflict_holds_the_later_leaf() {
 }
 
 #[test]
+fn two_unscoped_leaves_admit_in_one_plan() {
+    let targets = vec![target("c")];
+    let graphs = BTreeMap::from([("c".to_string(), source(vec![leaf("1.1", &[], &[]), leaf("1.2", &[], &[])]))]);
+    let plan = derive(&targets, &facts_of(Vec::new()), &graphs, &Ok(sample(8_192, 0.1, 0.1, 4, Some(0))));
+    assert_eq!(plan.admitted(), 2, "leaves without :FILES: claim no write domain: {plan:?}");
+    for admission in &plan.targets[0].ready {
+        assert_eq!(admission.claim.scope, ClaimScope::Unscoped);
+        assert!(admission.claim.files.is_empty());
+    }
+}
+
+#[test]
+fn an_unscoped_leaf_conflicts_with_no_proven_scope() {
+    let targets = vec![target("c")];
+    let sampled = Ok(sample(8_192, 0.1, 0.1, 4, Some(0)));
+    let unscoped_then_proven =
+        BTreeMap::from([("c".to_string(), source(vec![leaf("1.1", &[], &[]), leaf("1.2", &["crates/x/**"], &[])]))]);
+    let plan = derive(&targets, &facts_of(Vec::new()), &unscoped_then_proven, &sampled);
+    assert_eq!(plan.admitted(), 2, "an unscoped leaf does not conflict with a later proven leaf: {plan:?}");
+    let proven_then_unscoped =
+        BTreeMap::from([("c".to_string(), source(vec![leaf("1.1", &["crates/x/**"], &[]), leaf("1.2", &[], &[])]))]);
+    let plan = derive(&targets, &facts_of(Vec::new()), &proven_then_unscoped, &sampled);
+    assert_eq!(plan.admitted(), 2, "a proven leaf does not conflict with a later unscoped one: {plan:?}");
+
+    let mut running = run_fact("0123456789abcdef01234567", State::Executing, "c", "id-1.1");
+    running.terminal = Some("t1".into());
+    running.repo_id = Some("repo1".into());
+    running.claim = Some(frozen(&["crates/x/**"], &[], "1.1"));
+    let facts = Facts {
+        live: BTreeMap::from([("t1".to_string(), true)]),
+        repos: BTreeMap::from([("w1".to_string(), "repo1".to_string())]),
+        ..facts_of(vec![running])
+    };
+    let graphs = BTreeMap::from([("c".to_string(), source(vec![leaf("1.7", &[], &[])]))]);
+    let plan = derive(&targets, &facts, &graphs, &sampled);
+    assert_eq!(plan.admitted(), 1, "a running proven run does not hold an unscoped leaf: {plan:?}");
+}
+
+#[test]
+fn an_unscoped_leaf_still_conflicts_on_a_shared_resource() {
+    let targets = vec![target("c")];
+    let graphs =
+        BTreeMap::from([("c".to_string(), source(vec![leaf("1.1", &[], &["gpu"]), leaf("1.2", &[], &["gpu"])]))]);
+    let plan = derive(&targets, &facts_of(Vec::new()), &graphs, &Ok(sample(8_192, 0.1, 0.1, 4, Some(0))));
+    assert_eq!(plan.admitted(), 1, "resource tokens serialize unscoped leaves");
+    assert_eq!(plan.targets[0].not_admitted[0].reason, HeldReason::ResourceConflict);
+}
+
+#[test]
 fn a_resource_conflict_holds_the_later_leaf() {
     let targets = vec![target("c")];
     let graphs = BTreeMap::from([(

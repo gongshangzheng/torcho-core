@@ -8,6 +8,17 @@ If startup audit scanning (`lease-audit.jsonl`), table loading
 commands refuse with `startup_reconcile_pending` until `torcho doctor` resolves
 the cause or clears the recovery barrier with a recorded reason.
 
+Write-domain claims come from the leaf's `:FILES:` entries. A leaf with no
+`:FILES:` entries claims no write domain and conflicts with no other write
+scope, including a proven scope, another unscoped leaf, or the whole repository.
+A leaf whose `:FILES:` entry is absolute, escapes the repository, contains an
+empty segment, a volume prefix, a NUL byte, or a leading `!` exclusion marker
+claims the whole repository and conflicts with every other leaf. `:RESOURCES:`
+tokens are exclusive in every case, so an unscoped leaf still serializes on a
+shared token such as `gpu` or `worktree/<name>`. Direct tasks are the exception
+to the omitted-scope rule: they must declare `--files` or `--whole-repo` and
+have no unscoped form.
+
 Admission also applies a resource window sized by the remaining resources the
 probe observes, not by the number of existing runs. On macOS, available memory
 is the `memory_pressure` System-wide memory free percentage multiplied by

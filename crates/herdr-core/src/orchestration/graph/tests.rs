@@ -210,17 +210,33 @@ fn globs_stay_disjoint() {
 }
 
 #[test]
-fn missing_scope_is_whole_repository() {
+fn missing_scope_claims_nothing() {
     let empty = claim(&leaf("1.1", &[], &[]));
-    assert_eq!(empty.scope, Scope::WholeRepository);
+    assert_eq!(empty.scope, Scope::Unscoped);
     let anything = claim(&leaf("1.2", &["src/lib.rs"], &[]));
-    let blocked = conflict(&anything, &empty, HeldBy::Leaf { leaf: empty.leaf.clone(), position: "1.1".into() })
-        .expect("conflicts with everything");
-    assert!(matches!(blocked.crash, Crash::WholeAgainst { .. } | Crash::WholeRepository));
+    let held = HeldBy::Leaf { leaf: empty.leaf.clone(), position: "1.1".into() };
+    assert!(
+        conflict(&anything, &empty, held.clone()).is_none(),
+        "a leaf without :FILES: conflicts with no proven write scope"
+    );
     let other = claim(&leaf("1.3", &[], &[]));
-    let both = conflict(&empty, &other, HeldBy::Leaf { leaf: other.leaf.clone(), position: "1.3".into() })
-        .expect("two whole-repository scopes conflict");
-    assert_eq!(both.crash, Crash::WholeRepository);
+    assert!(conflict(&empty, &other, held.clone()).is_none(), "two unscoped leaves do not conflict");
+    let whole = Claim { scope: Scope::WholeRepository, patterns: Vec::new(), ..other };
+    assert!(conflict(&empty, &whole, held).is_none(), "an unscoped leaf conflicts with a whole-repository scope too");
+    assert_eq!(
+        crate::orchestration::run::ClaimSnapshot::from_graph(&empty).scope,
+        crate::orchestration::run::ClaimScope::Unscoped,
+        "the frozen snapshot keeps the unscoped reading"
+    );
+}
+
+#[test]
+fn missing_scope_still_shares_resource_exclusions() {
+    let one = claim(&leaf("1.1", &[], &["gpu"]));
+    let two = claim(&leaf("1.2", &[], &["gpu"]));
+    let err = conflict(&two, &one, HeldBy::Leaf { leaf: one.leaf.clone(), position: "1.1".into() })
+        .expect("a shared token serializes unscoped leaves");
+    assert_eq!(err.crash, Crash::Resource { token: "gpu".into() });
 }
 
 #[test]
@@ -229,6 +245,15 @@ fn unprovable_scope_is_whole_repository() {
         let one = claim(&leaf("1.1", &[declared], &[]));
         assert_eq!(one.scope, Scope::WholeRepository, "{declared} is not provable");
     }
+    let blocked = claim(&leaf("1.1", &["/etc/passwd"], &[]));
+    let anything = claim(&leaf("1.2", &["src/lib.rs"], &[]));
+    let err = conflict(&anything, &blocked, HeldBy::Leaf { leaf: blocked.leaf.clone(), position: "1.1".into() })
+        .expect("an unprovable scope conflicts with a proven one");
+    assert_eq!(err.crash, Crash::WholeAgainst { pattern: "src/lib.rs".into() });
+    let other = claim(&leaf("1.3", &["!crates/**"], &[]));
+    let both = conflict(&blocked, &other, HeldBy::Leaf { leaf: other.leaf.clone(), position: "1.3".into() })
+        .expect("two unprovable scopes conflict");
+    assert_eq!(both.crash, Crash::WholeRepository);
 }
 
 #[test]

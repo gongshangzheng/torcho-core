@@ -507,7 +507,7 @@ fn claims_fall_closed_to_whole_repository_and_conflicts_are_symmetric() {
         assert_eq!(claim.scope, Scope::WholeRepository, "{bad:?}");
         assert!(claim.patterns.is_empty(), "{bad:?}");
     }
-    assert_eq!(Claim::of(&leaf_with(&[], &[])).scope, Scope::WholeRepository);
+    assert_eq!(Claim::of(&leaf_with(&[], &[])).scope, Scope::Unscoped, "no declaration claims nothing");
     let mixed = Claim::of(&leaf_with(&["src/**", "../escape"], &[]));
     assert_eq!(mixed.scope, Scope::WholeRepository, "one unprovable pattern falls the whole claim back");
     let good = Claim::of(&leaf_with(&["src/**", "README.md"], &["worktree/a"]));
@@ -522,6 +522,7 @@ fn claims_fall_closed_to_whole_repository_and_conflicts_are_symmetric() {
         Claim::of(&leaf_with(&["other/**"], &["gpu"])),
         Claim::of(&leaf_with(&["a/b/c"], &["worktree/x"])),
         Claim::of(&leaf_with(&[], &[])),
+        Claim::of(&leaf_with(&["../escape"], &[])),
     ];
     let holder = || HeldBy::Leaf { leaf: "other".into(), position: "2".into() };
     for one in &claims {
@@ -538,7 +539,8 @@ fn claims_fall_closed_to_whole_repository_and_conflicts_are_symmetric() {
     assert!(graph::conflict(&claims[0], &claims[1], holder()).is_some(), "src/** hits src/a.rs");
     assert!(graph::conflict(&claims[2], &claims[1], holder()).is_none(), "disjoint domains do not conflict");
     assert!(graph::conflict(&claims[3], &claims[4], holder()).is_some(), "shared resource token conflicts");
-    assert!(graph::conflict(&claims[6], &claims[2], holder()).is_some(), "whole repository hits anything");
+    assert!(graph::conflict(&claims[6], &claims[2], holder()).is_none(), "no declaration hits nothing");
+    assert!(graph::conflict(&claims[7], &claims[2], holder()).is_some(), "unprovable scope hits anything");
 }
 
 #[test]

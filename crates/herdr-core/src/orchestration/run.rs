@@ -333,6 +333,7 @@ impl TaskRef {
 #[serde(rename_all = "snake_case")]
 pub enum ClaimScope {
     Proven,
+    Unscoped,
     WholeRepository,
 }
 
@@ -364,6 +365,11 @@ impl ClaimSnapshot {
                     }
                 }
             }
+            ClaimScope::Unscoped => {
+                if !self.files.is_empty() {
+                    return Err("an unscoped claim carries no file patterns".into());
+                }
+            }
             ClaimScope::WholeRepository => {
                 if !self.files.is_empty() {
                     return Err("a whole_repository claim carries no file patterns".into());
@@ -382,6 +388,7 @@ impl ClaimSnapshot {
         ClaimSnapshot {
             scope: match claim.scope {
                 crate::orchestration::graph::Scope::Proven => ClaimScope::Proven,
+                crate::orchestration::graph::Scope::Unscoped => ClaimScope::Unscoped,
                 crate::orchestration::graph::Scope::WholeRepository => ClaimScope::WholeRepository,
             },
             files: claim.patterns.clone(),
@@ -396,6 +403,7 @@ impl ClaimSnapshot {
             position: self.position.clone().unwrap_or_else(|| leaf.to_string()),
             scope: match self.scope {
                 ClaimScope::Proven => crate::orchestration::graph::Scope::Proven,
+                ClaimScope::Unscoped => crate::orchestration::graph::Scope::Unscoped,
                 ClaimScope::WholeRepository => crate::orchestration::graph::Scope::WholeRepository,
             },
             patterns: self.files.clone(),
