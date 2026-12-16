@@ -173,7 +173,7 @@ fn run_view_in_state(st: Option<&crate::runtime::State>, record: &Run) -> RunVie
         attempt: record.attempt,
         state: wire(&record.state),
         role: record.role.clone(),
-        work_role: record.work_role.clone().unwrap_or_else(|| record.role.clone()),
+        work_role: record.work_role.clone().expect("loaded runs carry a work_role"),
         acceptance: record.acceptance.clone(),
         survival: wire(&record.survival),
         reclaim_policy: wire(&record.reclaim_policy),

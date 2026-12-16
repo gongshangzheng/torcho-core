@@ -84,6 +84,7 @@ fn seed_finished_run(s: &Session, repo: &Path, state: &str, task: Value) -> Stri
         "reclaim_policy": "never",
         "survival": "independent",
         "role": "worker",
+        "work_role": "worker",
         "task": task,
         "terminal": "t1",
         "repo_id": "repo1",
@@ -131,7 +132,7 @@ fn delegate_admits_finished_run_keys_after_verified_and_reaped() {
             assert!(status.success(), "git {args:?}");
         }
         let task = if mode == "openspec" {
-            json!({"change": "demo", "leaf": common::orchestration::LEAF_ID})
+            json!({"change": "demo", "leaf": common::orchestration::LEAF_ID, "source": "openspec"})
         } else {
             json!({"change": "", "leaf": "check-x", "source": "direct"})
         };

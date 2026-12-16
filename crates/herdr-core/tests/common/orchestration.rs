@@ -199,7 +199,9 @@ pub fn seed(s: &Session, state: &str, acceptance: &[String]) -> Value {
     std::fs::create_dir_all(&dir).unwrap();
     let run = json!({
         "run_id":"run1", "attempt":1, "state":state, "reclaim_policy":"when_done", "survival":"independent",
-        "role":"coordinator", "task":{"change":"demo", "leaf":"leaf"},
+        "role":"coordinator", "work_role":"coordinator",
+        "claim":{"scope":"unscoped", "files":[], "resources":[]},
+        "task":{"change":"demo", "leaf":"leaf", "source":"openspec"},
         "terminal":"t1", "workspace_id":"ws1", "lease_id":"lease1", "evidence":{"recorded":false},
         "report":{"status":"preserved", "location":"reports/run1-1.txt", "attempt":1},
         "last_exit":{"code":0,"observed_ms":1}, "acceptance":acceptance, "created_ms":1, "updated_ms":1, "history":[],
@@ -212,10 +214,16 @@ pub fn seed(s: &Session, state: &str, acceptance: &[String]) -> Value {
     std::fs::write(dir.join("runs.json"), json!({"runs":[run, other]}).to_string()).unwrap();
     std::fs::write(
         dir.join("workspaces.json"),
-        json!({"workspaces":{"ws1":{
-            "workspace_id":"ws1", "generation":1, "repo_id":"repo1", "path":repo.display().to_string(),
-            "branch":"main", "created_ms":1, "common_dir":repo.join(".git").display().to_string(), "name":"repo",
-        }}})
+        json!({
+            "repos":{"repo1":{
+                "repo_id":"repo1", "name":"repo", "common_dir":repo.join(".git").display().to_string(),
+                "registered_ms":1,
+            }},
+            "workspaces":{"ws1":{
+                "workspace_id":"ws1", "generation":1, "repo_id":"repo1", "path":repo.display().to_string(),
+                "branch":"main", "created_ms":1, "common_dir":repo.join(".git").display().to_string(), "name":"repo",
+            }},
+        })
         .to_string(),
     )
     .unwrap();

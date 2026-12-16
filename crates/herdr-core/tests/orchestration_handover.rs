@@ -181,7 +181,9 @@ fn pruned_parent_classifies_orphaned_on_recover_and_pre_exit_verified_stays_in_h
         "reclaim_policy": "when_done",
         "survival": "ephemeral_parent",
         "role": "worker",
-        "task": {"change": "demo", "leaf": LEAF_ID},
+        "work_role": "worker",
+        "claim": {"scope": "unscoped", "files": [], "resources": []},
+        "task": {"change": "demo", "leaf": LEAF_ID, "source": "openspec"},
         "terminal": "t1",
         "workspace_id": "ws1",
         "lease_id": "lease1",
@@ -201,7 +203,9 @@ fn pruned_parent_classifies_orphaned_on_recover_and_pre_exit_verified_stays_in_h
         "reclaim_policy": "when_done",
         "survival": "ephemeral_parent",
         "role": "worker",
-        "task": {"change": "demo", "leaf": "33333333-3333-4333-8333-333333333333"},
+        "work_role": "worker",
+        "claim": {"scope": "unscoped", "files": [], "resources": []},
+        "task": {"change": "demo", "leaf": "33333333-3333-4333-8333-333333333333", "source": "openspec"},
         "terminal": "t2",
         "workspace_id": "ws2",
         "lease_id": "lease2",
@@ -225,6 +229,12 @@ fn pruned_parent_classifies_orphaned_on_recover_and_pre_exit_verified_stays_in_h
     std::fs::write(
         orch_dir.join("workspaces.json"),
         json!({
+            "repos": {
+                "repo1": {
+                    "repo_id": "repo1", "name": "repo",
+                    "common_dir": repo.join(".git").display().to_string(), "registered_ms": 1
+                }
+            },
             "workspaces": {
                 "ws1": {
                     "workspace_id": "ws1", "generation": 1, "repo_id": "repo1",
@@ -324,7 +334,9 @@ fn holder_lost_parks_needs_human_with_blocked_lease_and_workspace_delegate_refus
         "reclaim_policy": "when_done",
         "survival": "ephemeral_parent",
         "role": "worker",
-        "task": {"change": "demo", "leaf": "44444444-4444-4444-8444-444444444444"},
+        "work_role": "worker",
+        "claim": {"scope": "unscoped", "files": [], "resources": []},
+        "task": {"change": "demo", "leaf": "44444444-4444-4444-8444-444444444444", "source": "openspec"},
         "terminal": "t1",
         "workspace_id": "ws-blocked",
         "lease_id": "lease-blocked",
@@ -342,6 +354,16 @@ fn holder_lost_parks_needs_human_with_blocked_lease_and_workspace_delegate_refus
     std::fs::write(
         orch_dir.join("workspaces.json"),
         json!({
+            "repos": {
+                "repo1": {
+                    "repo_id": "repo1", "name": "repo",
+                    "common_dir": repo.join(".git").display().to_string(), "registered_ms": 1
+                },
+                "repo2": {
+                    "repo_id": "repo2", "name": "foreign",
+                    "common_dir": foreign_common.display().to_string(), "registered_ms": 1
+                }
+            },
             "workspaces": {
                 "ws-blocked": {
                     "workspace_id": "ws-blocked", "generation": 1, "repo_id": "repo1",

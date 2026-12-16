@@ -196,8 +196,7 @@ pub enum Outcome {
 /// Why a run is parked, stated as a value rather than recovered from prose.
 /// The four unknown-exit causes are the fail-closed set; ~Other~ is a
 /// ~NeedsHuman~ park for a reason outside that set (a failed gate, a barrier);
-/// ~Unspecified~ is only the serde default for a record written before the
-/// field existed, and reading a cause from it is refused.
+/// ~Unspecified~ is a refused sentinel, never interpreted as a cause.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ParkCause {
@@ -297,7 +296,6 @@ pub fn valid_direct_task_id(task_id: &str) -> bool {
 pub struct TaskRef {
     pub change: String,
     pub leaf: String,
-    #[serde(default, skip_serializing_if = "TaskSource::is_openspec")]
     pub source: TaskSource,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
@@ -506,7 +504,6 @@ pub struct Run {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work_role: Option<String>,
     pub task: TaskRef,
-    #[serde(default)]
     pub acceptance: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
@@ -541,7 +538,6 @@ pub struct Run {
     pub outcome: Option<Outcome>,
     pub created_ms: u64,
     pub updated_ms: u64,
-    #[serde(default)]
     pub history: Vec<Edge>,
 }
 
@@ -604,22 +600,6 @@ impl Run {
         true
     }
 
-    /// The claim admission arbitrates with: the frozen snapshot when the
-    /// record carries one, otherwise the conservative whole-repository
-    /// reading of a legacy record with no declaration.
-    pub fn graph_claim(&self) -> crate::orchestration::graph::Claim {
-        match &self.claim {
-            Some(claim) => claim.to_graph_claim(&self.task.leaf),
-            None => crate::orchestration::graph::Claim {
-                leaf: self.task.leaf.clone(),
-                position: self.task.leaf.clone(),
-                scope: crate::orchestration::graph::Scope::WholeRepository,
-                patterns: Vec::new(),
-                resources: Vec::new(),
-            },
-        }
-    }
-
     /// The edge the master table calls a skip, recorded as one: an abort decision
     /// leaving ~NeedsHuman~ for ~Terminated~ without settling, verifying, or reaping.
     pub fn last_edge_was_a_skip(&self) -> bool {
@@ -629,7 +609,6 @@ impl Run {
 
 #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
 pub struct RunFile {
-    #[serde(default)]
     pub runs: Vec<Run>,
 }
 
@@ -653,22 +632,22 @@ impl Table {
             let mut bindings: BTreeMap<(Option<String>, String), (String, u32)> = BTreeMap::new();
             for record in &file.runs {
                 let at = format!("{}: run {} attempt {}", path.display(), record.run_id, record.attempt);
-                let invalid = record
-                    .claim
-                    .as_ref()
-                    .and_then(|claim| claim.validate().err())
-                    .map(|why| format!("{at} carries an invalid claim: {why}"))
-                    .or_else(|| {
-                        record.handover_claim_change.as_ref().and_then(|change| {
-                            change
-                                .claim
-                                .validate()
-                                .err()
-                                .map(|why| format!("{at} carries an invalid handover claim: {why}"))
-                        })
+                let invalid = match record.claim.as_ref() {
+                    None => Some(format!("{at} has no claim snapshot")),
+                    Some(claim) => claim.validate().err().map(|why| format!("{at} carries an invalid claim: {why}")),
+                }
+                .or_else(|| record.work_role.is_none().then(|| format!("{at} has no work_role")))
+                .or_else(|| {
+                    record.handover_claim_change.as_ref().and_then(|change| {
+                        change
+                            .claim
+                            .validate()
+                            .err()
+                            .map(|why| format!("{at} carries an invalid handover claim: {why}"))
                     })
-                    .or_else(|| record_park_inconsistency(record).map(|why| format!("{at} {why}")))
-                    .or_else(|| chain::record_chain_inconsistency(record).map(|why| format!("{at} {why}")));
+                })
+                .or_else(|| record_park_inconsistency(record).map(|why| format!("{at} {why}")))
+                .or_else(|| chain::record_chain_inconsistency(record).map(|why| format!("{at} {why}")));
                 if let Some(invalid) = invalid {
                     return Err(invalid);
                 }
@@ -774,8 +753,11 @@ impl Table {
         }
         trim_history(&mut record.history);
         trim_rounds(&mut record.rounds);
+        let changed = self.runs.get(&key) != Some(&record);
         self.runs.insert(key, record.clone());
-        self.mark_dirty();
+        if changed {
+            self.mark_dirty();
+        }
         Ok(record)
     }
 }
@@ -839,7 +821,7 @@ pub(crate) fn sample_record(state: State) -> Run {
         terminal: Some("t7".into()),
         workspace_id: Some("0123456789abcdef01234568".into()),
         repo_id: None,
-        claim: None,
+        claim: Some(ClaimSnapshot::whole_repository(Vec::new(), Vec::new())),
         handover_claim_change: None,
         lease_id: Some("0123456789abcdef01234569".into()),
         parent_terminal: None,
@@ -980,7 +962,7 @@ mod tests {
     }
 
     #[test]
-    fn legacy_runs_json_deserializes_with_optional_handover_fields_defaulted() {
+    fn runs_json_deserializes_with_optional_handover_fields_omitted() {
         let dir = scratch_dir();
         let path = dir.join(FILE);
         let mut record = sample_record(State::Executing);
@@ -994,7 +976,7 @@ mod tests {
 
         let loaded = Table::load(&path);
         assert!(loaded.unreadable.is_none());
-        let got = loaded.get(&record.run_id, 1).expect("legacy run");
+        let got = loaded.get(&record.run_id, 1).expect("run with optional fields omitted");
         assert!(got.parent_terminal.is_none());
         assert!(got.parent_exited_ms.is_none());
         assert!(got.handover.is_none());
@@ -1045,18 +1027,9 @@ mod tests {
     }
 
     #[test]
-    fn mixed_legacy_graph_and_direct_records_load_and_reserialize_legacy_shape() {
+    fn graph_and_direct_records_load_and_reserialize_current_shape() {
         let dir = scratch_dir();
         let path = dir.join(FILE);
-        let mut legacy = sample_record(State::Executing);
-        legacy.run_id = "0123456789abcdef01234573".into();
-        let mut legacy_json = record_json(&legacy);
-        legacy_json
-            .as_object_mut()
-            .expect("object")
-            .retain(|key, _| !matches!(key.as_str(), "repo_id" | "claim" | "handover_claim_change"));
-        legacy_json["task"].as_object_mut().expect("task").retain(|key, _| !matches!(key.as_str(), "source" | "title"));
-
         let mut graph = sample_record(State::Executing);
         graph.run_id = "0123456789abcdef01234571".into();
         graph.terminal = Some("t8".into());
@@ -1088,13 +1061,10 @@ mod tests {
             resources: Vec::new(),
             position: None,
         });
-        let mixed = serde_json::json!({"runs": [legacy_json, record_json(&graph), record_json(&direct)]});
+        let mixed = serde_json::json!({"runs": [record_json(&graph), record_json(&direct)]});
         std::fs::write(&path, serde_json::to_vec(&mixed).expect("bytes")).expect("write");
         let loaded = Table::load(&path);
         assert!(loaded.unreadable.is_none(), "mixed file reads clean: {:?}", loaded.unreadable);
-        let old = loaded.get(&legacy.run_id, 1).expect("legacy record");
-        assert_eq!(old.task, TaskRef::openspec("torcho-run-lifecycle-state-machine", "82d75a14"));
-        assert!(old.repo_id.is_none() && old.claim.is_none() && old.handover_claim_change.is_none());
         let graph = loaded.get(&graph.run_id, 1).expect("graph record");
         assert_eq!(graph.repo_id.as_deref(), Some("repo1"));
         assert_eq!(graph.claim.as_ref().expect("claim").files, vec!["crates/a/**".to_string()]);
@@ -1108,16 +1078,11 @@ mod tests {
 
         let reserialized = serde_json::to_value(loaded.snapshot()).expect("snapshot");
         let rows: Vec<&Value> = reserialized["runs"].as_array().expect("runs").iter().collect();
-        let old_row = rows.iter().find(|row| row["run_id"] == legacy.run_id).expect("legacy row");
-        for key in ["repo_id", "claim", "handover_claim_change"] {
-            assert!(old_row.get(key).is_none(), "legacy row regains {key}");
-        }
-        for key in ["source", "title"] {
-            assert!(old_row["task"].get(key).is_none(), "legacy task regains {key}");
-        }
         let graph_row = rows.iter().find(|row| row["run_id"] == graph.run_id).expect("graph row");
         assert_eq!(graph_row["claim"]["scope"], "proven");
         assert_eq!(graph_row["claim"]["resources"], serde_json::json!(["worktree/docs"]));
+        assert_eq!(graph_row["task"]["source"], "openspec");
+        assert_eq!(graph_row["work_role"], "worker");
         let direct_row = rows.iter().find(|row| row["run_id"] == direct.run_id).expect("direct row");
         assert_eq!(direct_row["task"]["source"], "direct");
         assert_eq!(direct_row["task"]["change"], "");
@@ -1135,6 +1100,16 @@ mod tests {
         missing_change["task"].as_object_mut().expect("task").remove("change");
         let mut missing_leaf = base();
         missing_leaf["task"].as_object_mut().expect("task").remove("leaf");
+        let mut missing_source = base();
+        missing_source["task"].as_object_mut().expect("task").remove("source");
+        let mut missing_work_role = base();
+        missing_work_role.as_object_mut().expect("run").remove("work_role");
+        let mut missing_claim = base();
+        missing_claim.as_object_mut().expect("run").remove("claim");
+        let mut missing_acceptance = base();
+        missing_acceptance.as_object_mut().expect("run").remove("acceptance");
+        let mut missing_history = base();
+        missing_history.as_object_mut().expect("run").remove("history");
         let mut bad_source = base();
         bad_source["task"]["source"] = json!("bogus");
         let bad_claim = |claim: Value| {
@@ -1145,6 +1120,11 @@ mod tests {
         let cases: Vec<Value> = vec![
             missing_change,
             missing_leaf,
+            missing_source,
+            missing_work_role,
+            missing_claim,
+            missing_acceptance,
+            missing_history,
             bad_source,
             bad_claim(json!({"scope":"proven","files":[],"resources":[]})),
             bad_claim(json!({"scope":"whole_repository","files":["a.rs"],"resources":[]})),

@@ -305,17 +305,17 @@ fn invalid_profiles_fail_closed_without_run_workspace_terminal_or_lease() {
 }
 
 #[test]
-fn legacy_runs_json_falls_back_to_permission_word_and_cli_exposes_fields() {
+fn current_runs_json_reports_work_role_and_cli_exposes_fields() {
     let s = session();
     seed(&s, "executing", &[]);
-    let legacy_file = s.root.join("state/herdr-core/test/orchestration/runs.json");
-    let before: Value = serde_json::from_slice(&std::fs::read(&legacy_file).expect("runs file")).expect("json");
-    assert!(before["runs"][0].get("work_role").is_none(), "legacy file lacks work_role: {}", before["runs"][0]);
+    let runs_file = s.root.join("state/herdr-core/test/orchestration/runs.json");
+    let before: Value = serde_json::from_slice(&std::fs::read(&runs_file).expect("runs file")).expect("json");
+    assert_eq!(before["runs"][0]["work_role"], "coordinator", "stored work_role: {}", before["runs"][0]);
     let mut conn = long_conn(&s);
     let got = conn.call(400, "run.get", json!({"run_id": "run1", "attempt": 1}));
-    assert_eq!(got["result"]["work_role"], "coordinator", "fallback work_role: {got}");
+    assert_eq!(got["result"]["work_role"], "coordinator", "{got}");
     assert_eq!(got["result"]["role"], "coordinator", "recorded permission: {got}");
-    assert_eq!(got["result"]["leaf"], "leaf", "legacy fields intact: {got}");
+    assert_eq!(got["result"]["leaf"], "leaf", "{got}");
 
     let ls = torcho(&s, &["--json", "ls"]);
     assert!(ls.status.success(), "torcho ls failed: {}", String::from_utf8_lossy(&ls.stderr));
@@ -328,7 +328,22 @@ fn legacy_runs_json_falls_back_to_permission_word_and_cli_exposes_fields() {
     let view: Value = serde_json::from_slice(&get.stdout).expect("get json");
     assert_eq!(view["work_role"], "coordinator", "{view}");
     assert_eq!(view["role"], "coordinator", "{view}");
-    let after: Value = serde_json::from_slice(&std::fs::read(&legacy_file).expect("runs file")).expect("json");
-    assert!(after["runs"][0].get("work_role").is_none(), "legacy record was not rewritten: {}", after["runs"][0]);
-    assert_eq!(after["runs"][0]["report"]["location"], "reports/run1-1.txt", "no data loss: {}", after["runs"][0]);
+}
+
+#[test]
+fn runs_json_without_work_role_is_unreadable() {
+    let s = session_stopped();
+    seed(&s, "executing", &[]);
+    let _ = s.json(&["server", "stop"]);
+    let runs_file = s.root.join("state/herdr-core/test/orchestration/runs.json");
+    let mut doc: Value = serde_json::from_slice(&std::fs::read(&runs_file).expect("runs file")).expect("json");
+    doc["runs"][0].as_object_mut().expect("run row").remove("work_role");
+    std::fs::write(&runs_file, doc.to_string()).unwrap();
+    start(&s);
+    let status = s.json(&["server", "status"]);
+    let unreadable = status["torcho_unreadable_tables"].as_array().cloned().unwrap_or_default();
+    assert!(
+        unreadable.iter().any(|why| why.as_str().is_some_and(|why| why.contains("no work_role"))),
+        "missing work_role must reject the file: {status}"
+    );
 }

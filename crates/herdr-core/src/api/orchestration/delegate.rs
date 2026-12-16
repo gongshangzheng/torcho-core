@@ -550,9 +550,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                             "pass the workspace retained by the terminated run for this task id, or omit --workspace",
                         ));
                     };
-                    let old_claim = pred.claim.clone().unwrap_or_else(|| {
-                        crate::orchestration::run::ClaimSnapshot::whole_repository(Vec::new(), Vec::new())
-                    });
+                    let old_claim = pred.claim.clone().expect("loaded runs carry a claim snapshot");
                     if old_claim != admitted_claim {
                         handover_claim_change = Some(crate::orchestration::run::HandoverClaimChange {
                             workspace_id: ws_id.to_string(),

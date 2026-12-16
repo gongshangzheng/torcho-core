@@ -6,7 +6,10 @@ Admission planning runs on demand for `torcho delegate` and `torcho graph`.
 If startup audit scanning (`lease-audit.jsonl`), table loading
 (`workspaces.json`, `leases.json`, `runs.json`), or reconciliation failed, both
 commands refuse with `startup_reconcile_pending` until `torcho doctor` resolves
-the cause or clears the recovery barrier with a recorded reason.
+the cause or clears the recovery barrier with a recorded reason. Run records
+must have the current required fields (`work_role`, `claim`, `task.source`,
+`acceptance`, `history`); a file missing any of them is reported unreadable and
+is never rewritten or defaulted.
 
 Write-domain claims come from the leaf's `:FILES:` entries. A leaf with no
 `:FILES:` entries claims no write domain and conflicts with no other write

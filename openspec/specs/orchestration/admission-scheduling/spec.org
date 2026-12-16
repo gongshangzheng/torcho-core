@@ -77,12 +77,8 @@ dependency SHALL be named.
 ** Requirement: Write-domain arbitration over repository-relative globs
 Each ~:FILES:~ entry SHALL be read as a glob over repository-relative paths, and
 two runs in the same repository SHALL conflict when their declared pattern
-languages intersect. Unprovable disjointness SHALL count as a conflict. A leaf
-that declares no ~:FILES:~ entry SHALL be treated as declaring no write scope
-and SHALL NOT conflict with any other write scope. A leaf that declares a
-~:FILES:~ entry that cannot be proven to stay inside the repository SHALL be
-treated as declaring the whole repository and SHALL conflict with every other
-leaf. ~:RESOURCES:~ tokens SHALL remain exclusive regardless of write scope.
+languages intersect. Unprovable disjointness SHALL count as a conflict.
+~:RESOURCES:~ tokens SHALL remain exclusive regardless of write scope.
 
 *** Scenario: Overlapping scopes conflict
 - *WHEN* a running run declares ~crates/herdr-core/src/api.rs~ and a ready leaf declares the same path
@@ -96,6 +92,17 @@ leaf. ~:RESOURCES:~ tokens SHALL remain exclusive regardless of write scope.
 - *WHEN* a running run declares ~crates/herdr-core/src/orchestration/graph.rs~ and a ready leaf declares ~crates/herdr-core/src/orchestration/admission.rs~
 - *THEN* the two are reported as disjoint and the leaf is eligible
 
+*** Scenario: A conflict names what to wait for
+- *WHEN* a leaf is refused for a write-domain conflict
+- *THEN* the refusal names the holding run, the intersecting pattern pair, and the command that waits for that run
+
+** Requirement: Missing and unprovable write scopes
+A leaf that declares no ~:FILES:~ entry SHALL be treated as declaring no
+write scope and SHALL NOT conflict with any other write scope. A leaf that
+declares a ~:FILES:~ entry that cannot be proven to stay inside the repository
+SHALL be treated as declaring the whole repository and SHALL conflict with
+every other leaf.
+
 *** Scenario: Missing scope declares no write domain
 - *WHEN* a ready leaf declares no ~:FILES:~ entries
 - *THEN* it is reported with no write-domain conflict against any non-terminal run or other ready leaf, and only its ~:RESOURCES:~ tokens can serialize it
@@ -103,10 +110,6 @@ leaf. ~:RESOURCES:~ tokens SHALL remain exclusive regardless of write scope.
 *** Scenario: An unprovable scope conflicts with everything
 - *WHEN* a declared ~:FILES:~ entry is absolute, leaves the repository root, or contains an exclusion marker
 - *THEN* the leaf's whole scope is reported as unprovable and it conflicts with every other leaf
-
-*** Scenario: A conflict names what to wait for
-- *WHEN* a leaf is refused for a write-domain conflict
-- *THEN* the refusal names the holding run, the intersecting pattern pair, and the command that waits for that run
 
 ** Requirement: Resource declarations are mutual-exclusion tokens
 Two leaves SHALL share a dispatch round only when their declared ~:RESOURCES:~
@@ -314,9 +317,9 @@ verdicts and mutate no state (reconciled invariant I23).
 ** Requirement: Admission uses frozen claims for both task sources
 每次派发 SHALL 将准入所用的写域类别、已验证文件模式和资源 token 固化到 =Run=；
 共享计划 SHALL 从非终止 =Run= 获取持有者声明，从已选候选获取同轮声明，并在
-同仓范围应用既有写域与资源冲突规则。旧记录缺少声明时 SHALL 保守地占用整仓；
-仓库无法证明时 SHALL 按可能同仓处理。程序 SHALL 不调用 OpenSpec 来补读任何
-已有运行的声明。
+同仓范围应用既有写域与资源冲突规则。缺少声明快照的旧记录 SHALL 在加载时作为
+不可读表拒绝，不进入准入计划；仓库无法证明时 SHALL 按可能同仓处理。程序 SHALL
+不调用 OpenSpec 来补读任何已有运行的声明。
 
 *** Scenario: Graph holder keeps its admitted claim after its document changes
 - *WHEN* 图叶运行获准后，调用方删除或更改该叶的文件与资源声明，再派发与原声明冲突的直传任务
@@ -326,6 +329,6 @@ verdicts and mutate no state (reconciled invariant I23).
 - *WHEN* 直传运行持有与图候选相交的写域或同名资源，且两者属于同仓
 - *THEN* 图报告的候选原因为写域或资源冲突，持有者含直传运行 id，报告无直传候选行
 
-*** Scenario: Legacy holder without a claim is protected conservatively
-- *WHEN* 已加载的旧格式非终止记录缺少声明，且同仓候选等待准入
-- *THEN* 计划报告整仓冲突，在旧运行终止后取消该冲突
+*** Scenario: A record without a claim is rejected at load
+- *WHEN* =runs.json= 含缺少 =claim= 的非终止记录
+- *THEN* =Table::load= 把该表报告为不可读，启动对账保持未完成，准入以 =startup_reconcile_pending= 拒绝且不写任何记录

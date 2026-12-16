@@ -37,7 +37,7 @@ fn run_fact(id: &str, state: State, change: &str, leaf: &str) -> RunFact {
         leaf: leaf.into(),
         key: TaskKey::OpenSpec(change.into(), leaf.into()),
         repo_id: None,
-        claim: None,
+        claim: ClaimSnapshot::whole_repository(Vec::new(), Vec::new()),
         claims: Vec::new(),
         terminal: Some("t1".into()),
         machine: None,
@@ -262,7 +262,7 @@ fn a_shrinking_window_never_revokes_a_reservation() {
         source(vec![leaf("1.1", &["a.rs"], &[]), leaf("1.2", &["b.rs"], &[]), leaf("1.9", &["z.rs"], &[])]),
     )]);
     let mut holder = run_fact("0123456789abcdef01234567", State::Admitted, "c", "id-1.9");
-    holder.claim = Some(frozen(&["z.rs"], &[], "1.9"));
+    holder.claim = frozen(&["z.rs"], &[], "1.9");
     let facts = facts_of(vec![holder]);
     let shrunk = derive(&targets, &facts, &graphs, &Ok(sample(2_512, 0.1, 0.1, 4, Some(0))));
     assert_eq!(shrunk.admitted(), 0, "a window of zero admits nothing");
@@ -334,7 +334,7 @@ fn an_unscoped_leaf_conflicts_with_no_proven_scope() {
     let mut running = run_fact("0123456789abcdef01234567", State::Executing, "c", "id-1.1");
     running.terminal = Some("t1".into());
     running.repo_id = Some("repo1".into());
-    running.claim = Some(frozen(&["crates/x/**"], &[], "1.1"));
+    running.claim = frozen(&["crates/x/**"], &[], "1.1");
     let facts = Facts {
         live: BTreeMap::from([("t1".to_string(), true)]),
         repos: BTreeMap::from([("w1".to_string(), "repo1".to_string())]),
@@ -379,7 +379,7 @@ fn a_running_run_conflicts_with_a_leaf_in_its_scope() {
     )]);
     let mut running = run_fact("0123456789abcdef01234567", State::Executing, "c", "id-1.1");
     running.terminal = Some("t1".into());
-    running.claim = Some(frozen(&["crates/x/**"], &[], "1.1"));
+    running.claim = frozen(&["crates/x/**"], &[], "1.1");
     let facts = Facts {
         live: BTreeMap::from([("t1".to_string(), true)]),
         repos: BTreeMap::from([("w1".to_string(), "repo1".to_string())]),
@@ -403,24 +403,13 @@ fn finished_runs_hold_neither_the_key_nor_the_write_domain() {
         )]);
         let mut finished = run_fact("finished1", state, "c", "id-1.1");
         finished.repo_id = Some("repo1".into());
-        finished.claim = Some(frozen(&["frontend/src/**"], &[], "1.1"));
+        finished.claim = frozen(&["frontend/src/**"], &[], "1.1");
         let plan = derive(&targets, &facts_of(vec![finished]), &graphs, &Ok(sample(8_192, 0.1, 0.1, 4, Some(0))));
         assert_eq!(plan.admitted(), 2, "{state:?}: both leaves admit");
         assert_eq!(
             plan.targets[0].ready.iter().map(|admission| admission.leaf.as_str()).collect::<Vec<_>>(),
             vec!["id-1.1", "id-1.2"],
             "{state:?}: the finished run neither holds its own key nor conflicts with an overlapping leaf"
-        );
-        assert!(plan.targets[0].not_admitted.is_empty(), "{state:?}: {:?}", plan.targets[0].not_admitted);
-
-        let mut legacy = run_fact("finished2", state, "c", "id-9.9");
-        legacy.repo_id = Some("repo1".into());
-        let single = BTreeMap::from([("c".to_string(), source(vec![leaf("1.1", &["frontend/src/a.ts"], &[])]))]);
-        let plan = derive(&targets, &facts_of(vec![legacy]), &single, &Ok(sample(8_192, 0.1, 0.1, 4, Some(0))));
-        assert_eq!(
-            plan.admitted(),
-            1,
-            "{state:?}: a finished record without a claim no longer holds the whole repository"
         );
         assert!(plan.targets[0].not_admitted.is_empty(), "{state:?}: {:?}", plan.targets[0].not_admitted);
     }
@@ -436,7 +425,7 @@ fn live_and_parked_runs_still_hold_their_key_and_write_domain() {
         )]);
         let mut holder = run_fact("holder1", state, "c", "id-1.1");
         holder.repo_id = Some("repo1".into());
-        holder.claim = Some(frozen(&["other/b.rs"], &[], "1.1"));
+        holder.claim = frozen(&["other/b.rs"], &[], "1.1");
         let plan = derive(&targets, &facts_of(vec![holder]), &graphs, &Ok(sample(8_192, 0.1, 0.1, 4, Some(0))));
         assert_eq!(plan.admitted(), 0, "{state:?}: the holder blocks admission");
         assert_eq!(
@@ -502,7 +491,7 @@ fn a_freed_slot_is_refilled_without_waiting() {
     )]);
     let window_two = Ok(sample(4_096, 0.1, 0.1, 4, Some(1)));
     let mut holder = run_fact("0123456789abcdef01234567", State::Executing, "c", "id-1.9");
-    holder.claim = Some(frozen(&["z.rs"], &[], "1.9"));
+    holder.claim = frozen(&["z.rs"], &[], "1.9");
     let busy = Facts {
         live: BTreeMap::from([("t1".to_string(), true)]),
         repos: BTreeMap::from([("w1".to_string(), "repo1".to_string())]),
@@ -728,12 +717,12 @@ fn sample_run(change: &str, leaf: &str) -> crate::orchestration::run::Run {
         terminal: Some("t1".into()),
         workspace_id: None,
         repo_id: Some("repo1".into()),
-        claim: Some(ClaimSnapshot {
+        claim: ClaimSnapshot {
             scope: ClaimScope::Proven,
             files: vec!["z.rs".into()],
             resources: Vec::new(),
             position: Some("1.9".into()),
-        }),
+        },
         handover_claim_change: None,
         lease_id: None,
         parent_terminal: None,
@@ -836,7 +825,7 @@ fn holders_from_both_sources_arbitrate_against_both_candidate_sources() {
     let mut direct_holder = run_fact("directrun1", State::Executing, "", "check-x");
     direct_holder.key = TaskKey::Direct("check-x".into());
     direct_holder.repo_id = Some("repo1".into());
-    direct_holder.claim = Some(frozen(&["crates/x/**"], &["worktree/docs"], "check-x"));
+    direct_holder.claim = frozen(&["crates/x/**"], &["worktree/docs"], "check-x");
     direct_holder.terminal = Some("t1".into());
     let graphs = BTreeMap::from([(
         "c".to_string(),
@@ -859,7 +848,7 @@ fn holders_from_both_sources_arbitrate_against_both_candidate_sources() {
     // A graph holder blocks a direct candidate.
     let mut graph_holder = run_fact("graphrun1", State::Executing, "c", "id-1.1");
     graph_holder.repo_id = Some("repo1".into());
-    graph_holder.claim = Some(frozen(&["crates/x/**"], &[], "1.1"));
+    graph_holder.claim = frozen(&["crates/x/**"], &[], "1.1");
     let facts = facts_of(vec![graph_holder]);
     let direct = vec![direct_candidate("check-x", &["crates/x/a.rs"], &[], 1_000)];
     let plan = derive_direct(&targets, &facts, &graphs, &direct, &sample_ok);
@@ -871,24 +860,9 @@ fn holders_from_both_sources_arbitrate_against_both_candidate_sources() {
     let mut foreign = run_fact("directrun2", State::Executing, "", "check-x");
     foreign.key = TaskKey::Direct("check-x".into());
     foreign.repo_id = Some("repo2".into());
-    foreign.claim = Some(frozen(&["crates/x/**"], &[], "check-x"));
+    foreign.claim = frozen(&["crates/x/**"], &[], "check-x");
     let plan = derive_direct(&targets, &facts_of(vec![foreign]), &graphs, &direct, &sample_ok);
     assert_eq!(plan.admitted(), 3, "cross-repository claims never meet: {plan:?}");
-}
-
-#[test]
-fn a_legacy_holder_without_a_claim_holds_the_whole_repository() {
-    let targets = vec![target("c")];
-    let graphs = BTreeMap::from([("c".to_string(), source(vec![leaf("1.1", &["a.rs"], &[])]))]);
-    let legacy = run_fact("legacyrun1", State::Executing, "c", "id-9.9");
-    let facts = Facts {
-        live: BTreeMap::from([("t1".to_string(), true)]),
-        repos: BTreeMap::from([("w1".to_string(), "repo1".to_string())]),
-        ..facts_of(vec![legacy])
-    };
-    let plan = derive(&targets, &facts, &graphs, &Ok(sample(8_192, 0.1, 0.1, 4, Some(1))));
-    assert_eq!(plan.admitted(), 0, "a missing claim conservatively holds the whole repository");
-    assert_eq!(plan.targets[0].not_admitted[0].reason, HeldReason::WriteDomainConflict);
 }
 
 #[test]
@@ -897,7 +871,7 @@ fn a_holder_keeps_its_frozen_claim_after_its_document_changes() {
     // The holder was admitted for crates/x/**; the document now says crates/y/**.
     let mut holder = run_fact("graphrun1", State::Executing, "c", "id-1.1");
     holder.repo_id = Some("repo1".into());
-    holder.claim = Some(frozen(&["crates/x/**"], &[], "1.1"));
+    holder.claim = frozen(&["crates/x/**"], &[], "1.1");
     let facts = facts_of(vec![holder]);
     let graphs = BTreeMap::from([(
         "c".to_string(),
@@ -952,19 +926,19 @@ fn chain_conflict_checks_the_whole_claim_union_and_names_the_step() {
         leaf: "other".into(),
         key: TaskKey::Direct("other".into()),
         repo_id: Some("repo1".into()),
-        claim: Some(first.clone()),
+        claim: first.clone(),
         claims: vec![
             RunClaimFact {
                 key: TaskKey::Direct("other".into()),
                 leaf: "other".into(),
                 position: "other".into(),
-                claim: Some(first),
+                claim: first,
             },
             RunClaimFact {
                 key: TaskKey::Direct("holder-two".into()),
                 leaf: "holder-two".into(),
                 position: "holder-two".into(),
-                claim: Some(second),
+                claim: second,
             },
         ],
         terminal: Some("t1".into()),

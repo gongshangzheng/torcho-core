@@ -35,7 +35,7 @@ pub struct RunClaimFact {
     pub key: TaskKey,
     pub leaf: String,
     pub position: String,
-    pub claim: Option<ClaimSnapshot>,
+    pub claim: ClaimSnapshot,
 }
 
 /// One non-terminal run, copied under the state lock. Everything the pass
@@ -49,7 +49,7 @@ pub struct RunFact {
     pub leaf: String,
     pub key: TaskKey,
     pub repo_id: Option<String>,
-    pub claim: Option<ClaimSnapshot>,
+    pub claim: ClaimSnapshot,
     pub claims: Vec<RunClaimFact>,
     pub terminal: Option<String>,
     pub machine: Option<String>,
@@ -123,18 +123,24 @@ impl Facts {
                             key: step.task.key(),
                             leaf: step.task.leaf.clone(),
                             position: step.claim.position.clone().unwrap_or_else(|| step.task.leaf.clone()),
-                            claim: Some(step.claim.clone()),
+                            claim: step.claim.clone(),
                         })
                         .collect();
                     (
                         first.task.change.clone(),
                         first.task.leaf.clone(),
                         first.task.key(),
-                        Some(first.claim.clone()),
+                        first.claim.clone(),
                         claims,
                     )
                 } else {
-                    (run.task.change.clone(), run.task.leaf.clone(), run.task.key(), run.claim.clone(), Vec::new())
+                    (
+                        run.task.change.clone(),
+                        run.task.leaf.clone(),
+                        run.task.key(),
+                        run.claim.clone().expect("loaded runs carry a claim snapshot"),
+                        Vec::new(),
+                    )
                 };
                 RunFact {
                     run_id: run.run_id.clone(),
@@ -658,22 +664,9 @@ fn run_claims(run: &RunFact) -> Vec<RunClaimFact> {
     vec![RunClaimFact {
         key: run.key.clone(),
         leaf: run.leaf.clone(),
-        position: run.claim.as_ref().and_then(|claim| claim.position.clone()).unwrap_or_else(|| run.leaf.clone()),
+        position: run.claim.position.clone().unwrap_or_else(|| run.leaf.clone()),
         claim: run.claim.clone(),
     }]
-}
-
-fn held_claim(claim: Option<&ClaimSnapshot>, leaf: &str, position: &str) -> Claim {
-    match claim {
-        Some(claim) => claim.to_graph_claim(leaf),
-        None => Claim {
-            leaf: leaf.to_string(),
-            position: position.to_string(),
-            scope: graph::Scope::WholeRepository,
-            patterns: Vec::new(),
-            resources: Vec::new(),
-        },
-    }
 }
 
 /// Check one chain's claim union against every active run claim in the same
@@ -688,7 +681,7 @@ pub fn chain_conflict(repo_id: &str, steps: &[ChainClaim], facts: &Facts) -> Opt
             continue;
         }
         for claimed in run_claims(run) {
-            let holder = held_claim(claimed.claim.as_ref(), &claimed.leaf, &claimed.position);
+            let holder = claimed.claim.to_graph_claim(&claimed.leaf);
             let held = HeldBy::Run {
                 run_id: run.run_id.clone(),
                 attempt: run.attempt,
@@ -732,7 +725,7 @@ fn first_conflict(candidate: &Candidate, facts: &Facts, admitted: &[Candidate]) 
             continue;
         }
         for claimed in run_claims(run) {
-            let holder = held_claim(claimed.claim.as_ref(), &claimed.leaf, &claimed.position);
+            let holder = claimed.claim.to_graph_claim(&claimed.leaf);
             let held = HeldBy::Run {
                 run_id: run.run_id.clone(),
                 attempt: run.attempt,

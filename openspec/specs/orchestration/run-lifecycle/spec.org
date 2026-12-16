@@ -53,11 +53,11 @@ decision needs them.
 ** Requirement: The record carries the master's field list
 =Run= SHALL 保留原有字段（包括 =acceptance=、=parent_terminal=、
 =parent_exited_ms= 和 =handover=）与 =park_reason= 只在停放时出现的约束。
-=TaskRef= SHALL 保留必填字符串 =change=、=leaf=，并以缺省为 OpenSpec 的来源字段
-区分直传。所有新准入记录 SHALL 持久化仓库身份和声明快照；直传记录 SHALL 显式
-标记来源，并保存 id 和传入的可选标题。结构化工作角色字段 =work_role= SHALL 带缺省
-反序列化，旧记录缺失该字段时读取回落为既有 =role= 权限词。新增存储字段 SHALL 可缺省，序列化旧记录时
-省略缺省新增字段；图来源旧记录缺少必填任务字段仍按记录错误处理。
+=TaskRef= SHALL 保留必填字符串 =change=、=leaf= 和 =source=，以显式来源区分
+OpenSpec 与直传。所有记录 SHALL 持久化必填 =work_role=、=claim=、=acceptance=
+和 =history=；直传记录 SHALL 保存 id 和传入的可选标题。可选的接手与标题字段在
+缺失时保持省略，读取时按当前可选字段语义加载；缺少任一当前必填字段的记录 SHALL
+被 =Table::load= 拒绝为不可读表，不回落权限词、不补默认声明、不重写旧形状。
 
 *** Scenario: A park reason exists exactly while parked
 - *WHEN* 调用方读取停放的运行记录
@@ -83,13 +83,13 @@ decision needs them.
 - *WHEN* a long-lived run records more than 32 ended turns
 - *THEN* the record keeps the 32 newest rounds and the file stays bounded
 
-*** Scenario: Parent relation and handover fields persist with backward compatibility
-- *WHEN* 启动时的 =runs.json= 含无新增字段的有效旧记录及新图、直传记录
-- *THEN* =unreadable_tables= 不报告该表，快照重读保留旧字段、接手记录及两种新声明，重新序列化旧记录时不写入缺省的新增字段
+*** Scenario: Load refuses records missing current required fields
+- *WHEN* =runs.json= holds a record without =work_role=, =claim=, =task.source=, =acceptance=, or =history=
+- *THEN* =Table::load= treats the file as unreadable, =unreadable_tables= reports it, and no write replaces it
 
-*** Scenario: Legacy run files fall back to the permission word as work role
-- *WHEN* a run record written before this change lacks ~work_role~ and carries ~role: "reviewer"~
-- *THEN* the loaded record and its API view expose work role ~reviewer~ with no rewrite or data loss
+*** Scenario: Optional current fields may be omitted
+- *WHEN* =runs.json= holds a current record with omitted optional handover, title, or claim-position fields
+- *THEN* the record loads clean, the optional fields read as absent, and a rewritten snapshot keeps them omitted
 
 ** Requirement: Transition history is bounded to the last 32 edges
 The record SHALL keep a transition history of at most 32 edges, each edge naming
