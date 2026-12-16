@@ -9,8 +9,31 @@ use std::sync::atomic::{AtomicU32, Ordering};
 const SKILL: &str = include_str!("../src/skill/supervision.md");
 const BOUNDARIES: &str = include_str!("../src/skill/boundaries.org");
 const SIDEBAR: &str = include_str!("../src/skill/sidebar.md");
-const TARGET_FILES: [&str; 4] =
-    ["SKILL.md", "references/agent-skill-boundaries.org", "references/herdr-sidebar.md", ".verbatim-manifest.json"];
+const WORKED_EXAMPLES: &str = include_str!("../src/skill/worked-examples.md");
+const ROLES_AND_PROFILES: &str = include_str!("../src/skill/roles-and-profiles.md");
+const CAPABILITIES_AND_TOKENS: &str = include_str!("../src/skill/capabilities-and-tokens.md");
+const LIFECYCLE_AND_ROUNDS: &str = include_str!("../src/skill/lifecycle-and-rounds.md");
+const ADMISSION_AND_GRAPH: &str = include_str!("../src/skill/admission-and-graph.md");
+const REFERENCES: [(&str, &str); 7] = [
+    ("references/agent-skill-boundaries.org", BOUNDARIES),
+    ("references/herdr-sidebar.md", SIDEBAR),
+    ("references/worked-examples.md", WORKED_EXAMPLES),
+    ("references/roles-and-profiles.md", ROLES_AND_PROFILES),
+    ("references/capabilities-and-tokens.md", CAPABILITIES_AND_TOKENS),
+    ("references/lifecycle-and-rounds.md", LIFECYCLE_AND_ROUNDS),
+    ("references/admission-and-graph.md", ADMISSION_AND_GRAPH),
+];
+const TARGET_FILES: [&str; 9] = [
+    "SKILL.md",
+    "references/agent-skill-boundaries.org",
+    "references/herdr-sidebar.md",
+    "references/worked-examples.md",
+    "references/roles-and-profiles.md",
+    "references/capabilities-and-tokens.md",
+    "references/lifecycle-and-rounds.md",
+    "references/admission-and-graph.md",
+    ".verbatim-manifest.json",
+];
 
 // The installable skill is the repo's stub; it points agents to `hc --skill`.
 #[test]
@@ -109,6 +132,26 @@ fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
         "## Session boundary",
         "HC_SESSION",
         "HC_TERMINAL_SOCKET",
+        "HC_TERMINAL_ID",
+        "TORCHO_LEASE_TOKEN",
+        "TORCHO_LEASE_GENERATION",
+        "TORCHO_COORDINATOR_TOKEN",
+        "TORCHO_WORKTREE_ROOT",
+        "--role",
+        "## Work roles and profiles",
+        "| Work role | Permission ceiling |",
+        "## Long-lived and one-shot runs",
+        "`planner`, `architect`, and",
+        "`coordinator` runs are long-lived by default",
+        "is one-shot by default",
+        "including `reviewer`",
+        "rounds[]",
+        "the send operation addressed to the run terminal",
+        "torcho kill <run_id>",
+    ] {
+        assert!(SKILL.contains(needle), "supervision manual misses {needle:?}");
+    }
+    for needle in [
         "torcho.role",
         "torcho.perm",
         "torcho.title",
@@ -120,10 +163,6 @@ fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
         "TORCHO_RUN_ID",
         "TORCHO_SKILLS",
         "TORCHO_ROLE_FILE",
-        "TORCHO_LEASE_TOKEN",
-        "TORCHO_LEASE_GENERATION",
-        "TORCHO_COORDINATOR_TOKEN",
-        "TORCHO_WORKTREE_ROOT",
         "$XDG_CONFIG_HOME/torcho/roles/<role>.md",
         "<checkout>/.torcho/roles/<role>.md",
         "invalid_role_profile",
@@ -133,20 +172,52 @@ fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
         "--append-system-prompt",
         "--no-skills",
         "-ns",
-        "--role",
-        "## Long-lived and one-shot runs",
+    ] {
+        assert!(ROLES_AND_PROFILES.contains(needle), "roles reference misses {needle:?}");
+    }
+    for needle in [
+        "## Long-lived and one-shot runs details",
         "`planner`, `architect`, and",
         "`coordinator` runs are long-lived by default",
         "is one-shot by default",
         "--survival ephemeral_parent --reclaim-policy when_done",
         "rounds[]",
+        "`round`, `state`, `ended_ms`, `final_text`, and `delivered_ms`",
+        "last 20 non-empty lines, each cut to 300 characters",
+        "notes = false",
         "the send operation addressed to the run terminal",
+        "hc send",
         "torcho kill <run_id>",
+        "OSC 7501",
     ] {
-        assert!(SKILL.contains(needle), "supervision manual misses {needle:?}");
+        assert!(LIFECYCLE_AND_ROUNDS.contains(needle), "lifecycle reference misses {needle:?}");
     }
-    assert!(!SKILL.contains("HC_ORCH_"), "supervision manual uses torcho variable names");
-    assert!(!SKILL.contains("--parent"), "delegate has no --parent flag");
+    for needle in [
+        "## Leases and capabilities details",
+        "TORCHO_COORDINATOR_TOKEN",
+        "${XDG_CONFIG_HOME:-$HOME/.config}/torcho/coordinator.token",
+        "mode 0600",
+        "scripts/install-local.sh",
+        "coordinator_token_rejected",
+        "torcho lease heartbeat <lease_id> <generation>",
+        "torcho lease release <lease_id> --discretionary --reason 'owner gone'",
+        "torcho lease clear-barrier 'checked every stale lease'",
+    ] {
+        assert!(CAPABILITIES_AND_TOKENS.contains(needle), "capabilities reference misses {needle:?}");
+    }
+    for text in [
+        SKILL,
+        BOUNDARIES,
+        SIDEBAR,
+        WORKED_EXAMPLES,
+        ROLES_AND_PROFILES,
+        CAPABILITIES_AND_TOKENS,
+        LIFECYCLE_AND_ROUNDS,
+        ADMISSION_AND_GRAPH,
+    ] {
+        assert!(!text.contains("HC_ORCH_"), "skill sources use torcho variable names");
+        assert!(!text.contains("--parent"), "delegate has no --parent flag");
+    }
 }
 
 #[test]
@@ -173,7 +244,7 @@ fn sidebar_reference_documents_deployment_verification_and_rollback() {
     ] {
         assert!(SIDEBAR.contains(needle), "sidebar reference misses sidebar text {needle:?}");
     }
-    assert!(SIDEBAR.contains("the four installed skill files"), "sidebar reference counts the sidebar payload");
+    assert!(SIDEBAR.contains("all installed skill files"), "sidebar reference counts the current payload");
     assert!(!SKILL.contains("packaging/herdr-sidebar/"), "supervision manual keeps only the sidebar pointer");
     assert!(
         !SKILL.contains("herdr-app do layout.switch"),
@@ -226,6 +297,84 @@ fn supervision_manual_documents_report_deliverable_location_convention() {
     ] {
         assert!(SKILL.contains(needle), "supervision manual misses report deliverable text {needle:?}");
     }
+}
+
+#[test]
+fn supervision_manual_limits_description_pointers_and_reference_details() {
+    let frontmatter = SKILL.split("---\n").nth(1).expect("frontmatter");
+    let line = frontmatter.lines().find_map(|line| line.strip_prefix("description: ")).expect("description");
+    let description: String = serde_json::from_str(line).expect("quoted YAML description");
+    assert!(description.chars().count() < 1024, "description chars: {}", description.chars().count());
+    for needle in [
+        "supervised multi-agent runs",
+        "delegate",
+        "OpenSpec tasks.org leaf",
+        "isolated worktree",
+        "write lease",
+        "readiness and conflicts",
+        "declared acceptance commands",
+        "NeedsHuman decisions",
+        "orphans",
+        "parent terminal exit",
+        "recover, reap, or close",
+        "多代理监督派发",
+        "写租约",
+        "孤儿接手",
+        "验收卡住",
+        "workspace",
+        "lease",
+        "verify",
+        "decide",
+        "ls --handover",
+        "delegate --workspace",
+        "board",
+        "torcho --skill",
+        "torcho skill install/check",
+        "--direct",
+        "no OpenSpec change",
+        "planner",
+        "rounds",
+        "back-propagation",
+        "upstream exit",
+        "sidebar",
+        "install-sidebar",
+        "HC_INSTALL_NO_SIDEBAR",
+        ".torcho/planning",
+        "torcho graph",
+        "openspec task graph",
+        "wave view",
+        "skill-creator work and does not trigger it",
+        "OpenSpec doc edits without delegate/lease/wait/graph admission do not trigger it",
+    ] {
+        assert!(description.contains(needle), "description misses {needle:?}");
+    }
+    let body = SKILL.split("---\n").nth(2).expect("body after frontmatter");
+    assert!(body.lines().count() < 500, "manual body lines: {}", body.lines().count());
+    for needle in [
+        "openspec task graph",
+        "leftmost",
+        "same column",
+        "torcho graph",
+        "unique id prefix of at least 4 characters",
+        "An ambiguous selector is refused",
+        "references/worked-examples.md",
+        "references/roles-and-profiles.md",
+        "references/capabilities-and-tokens.md",
+        "references/admission-and-graph.md",
+        "references/lifecycle-and-rounds.md",
+        "references/herdr-sidebar.md",
+    ] {
+        assert!(SKILL.contains(needle), "manual body misses {needle:?}");
+    }
+    for (path, text) in REFERENCES {
+        assert!(text.len() <= 32_768, "{path} bytes: {}", text.len());
+    }
+    assert!(ADMISSION_AND_GRAPH.contains("memory_pressure") && ADMISSION_AND_GRAPH.contains("hw.memsize"));
+    assert!(ADMISSION_AND_GRAPH.contains("load1") && ADMISSION_AND_GRAPH.contains("load5"));
+    assert!(ADMISSION_AND_GRAPH.contains("startup_reconcile_pending"));
+    assert!(WORKED_EXAMPLES.contains("## Normal delegated run"));
+    assert!(WORKED_EXAMPLES.contains("## Direct task"));
+    assert!(WORKED_EXAMPLES.contains("## Orphan handover"));
 }
 
 #[test]
@@ -387,7 +536,7 @@ fn install_and_check_manifests(target: &Path) {
     assert_eq!(manifest["command"], "torcho skill install");
     assert_eq!(manifest["version"], 1);
     let files = manifest["files"].as_object().unwrap();
-    assert_eq!(files.len(), 3);
+    assert_eq!(files.len(), REFERENCES.len() + 1);
     assert!(!files.contains_key(".verbatim-manifest.json"));
     for (rel, digest) in files {
         let bytes = fs::read(target.join(rel)).unwrap();
@@ -406,8 +555,9 @@ fn install_and_check_manifests(target: &Path) {
         source,
         "installed SKILL.md is the source plus header"
     );
-    assert_eq!(fs::read(target.join("references/agent-skill-boundaries.org")).unwrap(), BOUNDARIES.as_bytes());
-    assert_eq!(fs::read(target.join("references/herdr-sidebar.md")).unwrap(), SIDEBAR.as_bytes());
+    for (rel, text) in REFERENCES {
+        assert_eq!(fs::read(target.join(rel)).unwrap(), text.as_bytes(), "installed bytes for {rel}");
+    }
 }
 
 #[test]
@@ -448,6 +598,11 @@ fn torcho_skill_install_global_writes_managed_tree_without_symlinks() {
         ".agents/skills/torcho/references/".to_string(),
         ".agents/skills/torcho/references/agent-skill-boundaries.org".to_string(),
         ".agents/skills/torcho/references/herdr-sidebar.md".to_string(),
+        ".agents/skills/torcho/references/worked-examples.md".to_string(),
+        ".agents/skills/torcho/references/roles-and-profiles.md".to_string(),
+        ".agents/skills/torcho/references/capabilities-and-tokens.md".to_string(),
+        ".agents/skills/torcho/references/lifecycle-and-rounds.md".to_string(),
+        ".agents/skills/torcho/references/admission-and-graph.md".to_string(),
     ]);
     assert_eq!(tree_paths(&scratch.home()), expected);
     install_and_check_manifests(&target);
@@ -612,10 +767,8 @@ fn torcho_skill_check_reports_manifest_digest_drift_even_when_payloads_match() {
         "manifest drift is named: {differences:?}"
     );
     for entry in value["files"].as_array().unwrap() {
-        if entry["path"] == "SKILL.md"
-            || entry["path"] == "references/agent-skill-boundaries.org"
-            || entry["path"] == "references/herdr-sidebar.md"
-        {
+        let path = entry["path"].as_str().unwrap();
+        if path == "SKILL.md" || REFERENCES.iter().any(|(rel, _)| *rel == path) {
             assert_eq!(entry["state"], "matching", "payload files still match: {entry}");
         }
     }

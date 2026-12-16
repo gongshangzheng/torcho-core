@@ -55,11 +55,10 @@ cmp packaging/herdr-sidebar/layouts/main-roles.json "$root/layouts/main-roles.js
 herdr-app check "$root/mods/sheet-side-roles"
 ```
 
-`torcho skill check --global` only verifies the four installed skill files
-(`SKILL.md`, `references/agent-skill-boundaries.org`,
-`references/herdr-sidebar.md`, and `.verbatim-manifest.json`); it does not
-check or repair the sidebar. Use the
-comparison and `herdr-app check` above for the sidebar.
+`torcho skill check --global` only verifies all installed skill files
+(`SKILL.md`, every file under `references/`, and `.verbatim-manifest.json`);
+it does not check or repair the sidebar. Use the comparison and
+`herdr-app check` above for the sidebar.
 
 To repair the sidebar, rerun `sh scripts/install-sidebar.sh` or
 `sh scripts/install-local.sh`. To roll back, run

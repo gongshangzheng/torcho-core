@@ -305,7 +305,19 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
     );
 
     let supervision = include_str!("../src/skill/supervision.md");
-    let errors = check_torcho_markdown("crates/herdr-core/src/skill/supervision.md", supervision, &reference);
+    let references = [
+        ("crates/herdr-core/src/skill/supervision.md", supervision),
+        ("crates/herdr-core/src/skill/worked-examples.md", include_str!("../src/skill/worked-examples.md")),
+        ("crates/herdr-core/src/skill/roles-and-profiles.md", include_str!("../src/skill/roles-and-profiles.md")),
+        (
+            "crates/herdr-core/src/skill/capabilities-and-tokens.md",
+            include_str!("../src/skill/capabilities-and-tokens.md"),
+        ),
+        ("crates/herdr-core/src/skill/lifecycle-and-rounds.md", include_str!("../src/skill/lifecycle-and-rounds.md")),
+        ("crates/herdr-core/src/skill/admission-and-graph.md", include_str!("../src/skill/admission-and-graph.md")),
+    ];
+    let errors: Vec<_> =
+        references.iter().flat_map(|(path, text)| check_torcho_markdown(path, text, &reference)).collect();
     assert!(errors.is_empty(), "{}", errors.join("\n"));
     for needle in
         ["unique id prefix of at least 4 characters", "An ambiguous selector is refused", "torcho graph` lists every"]
@@ -319,6 +331,21 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
     for needle in ["references/herdr-sidebar.md", "install-sidebar", "HC_INSTALL_NO_SIDEBAR", "rollback"] {
         assert!(pointer.contains(needle), "sidebar pointer misses {needle:?}");
     }
+    for (reference_path, needles) in [
+        ("references/worked-examples.md", &["delegate", "acceptance", "handover"][..]),
+        ("references/roles-and-profiles.md", &["role profiles", "TORCHO_ROLE", "--append-system-prompt"][..]),
+        ("references/capabilities-and-tokens.md", &["coordinator token", "0600", "lease"][..]),
+        ("references/admission-and-graph.md", &["resource window", "load1", "delegate"][..]),
+        ("references/lifecycle-and-rounds.md", &["rounds[]", "final_text", "notes = false"][..]),
+    ] {
+        let pointer = supervision
+            .split_once(reference_path)
+            .unwrap_or_else(|| panic!("supervision manual misses pointer {reference_path}"))
+            .1;
+        for needle in needles {
+            assert!(pointer.contains(needle), "{reference_path} pointer misses {needle:?}");
+        }
+    }
     let sidebar = include_str!("../src/skill/sidebar.md");
     assert!(sidebar.contains("herdr-app check") && sidebar.contains("HC_INSTALL_NO_SIDEBAR=1"));
     let sidebar_errors = check_torcho_markdown("crates/herdr-core/src/skill/sidebar.md", sidebar, &reference);
@@ -330,8 +357,8 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         .split_once("## Report deliverables")
         .expect("supervision manual carries the report deliverables chapter")
         .1
-        .split_once("## Handover, recovery, and reaping")
-        .expect("report deliverables chapter ends before handover")
+        .split_once("## Long-lived and one-shot runs")
+        .expect("report deliverables chapter ends before long-lived runs")
         .0;
     for needle in [
         "<checkout>/.torcho/planning/",
@@ -343,8 +370,15 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
     ] {
         assert!(planning.contains(needle), "report deliverables chapter misses {needle:?}");
     }
-    let examples = supervision.lines().filter(|line| line.trim_start().starts_with("torcho ")).count();
-    assert!(examples >= 20, "supervision manual carries command examples: {examples}");
+    let examples = references
+        .iter()
+        .flat_map(|(_, text)| text.lines())
+        .filter(|line| line.trim_start().starts_with("torcho "))
+        .count();
+    assert!(examples >= 20, "skill sources carry command examples: {examples}");
+    let worked_examples = include_str!("../src/skill/worked-examples.md");
+    let worked = worked_examples.lines().filter(|line| line.trim_start().starts_with("torcho ")).count();
+    assert!(worked >= 10, "worked examples reference carries examples: {worked}");
 
     for good in [
         "torcho --skill",
