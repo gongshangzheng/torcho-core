@@ -1,0 +1,23 @@
+#+TITLE: Native torcho swarm boards
+
+* Why
+
+The retired orch command is no longer available for agents coordinating through shared message boards. Torcho already owns terminal delivery and the serialized writes for each core session, so agents can use the same core for board coordination.
+
+* What Changes
+
+- Add =torcho swarm join=, =roster=, =state=, =post=, =wake=, =wait=, and =monitor=, backed by typed RPC methods.
+- Persist member rosters and append-only message records per core session. Use the existing core lock and ordered atomic writer. Keep =killed= terminal and persist posts before sending wake notices.
+- Gate roster administration, repeat wake and monitor nudges with coordinator credentials. Allow workers to post, wait and inspect boards; board membership labels do not confer permission.
+- Use a non-polling wait with sequence and mention filters. Subscribe to ordered-writer commit events before reading the initial cursor. Flush snapshots before exposing messages and resume from persisted messages after restart. The coordinator approved this core-event equivalence in message =msg_df07cfeb4688=.
+- Document native terminal delivery, read-only monitoring and single-target nudges in the torcho manual and OpenRPC schema. Add isolated process and terminal tests.
+
+* Capabilities
+
+** New Capabilities
+
+- =orchestration/swarm=: member rosters, message boards, directed notifications, filtered waits, and one-shot stall inspection.
+
+* Impact
+
+Torcho and the core RPC gain additive commands. A core session stores boards in =orchestration/swarm.json=. The hc CLI stays unchanged. No orch state, transport or migration path is carried over.
