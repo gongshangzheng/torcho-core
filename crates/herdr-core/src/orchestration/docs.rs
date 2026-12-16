@@ -162,27 +162,23 @@ fn run_document(st: &CoreState, record: &Run) -> Option<Value> {
 /// whose value is unchanged is not rewritten, so terminal output can never
 /// bump a version.
 pub fn publish(core: &Core, st: &mut CoreState) {
-    let mut desired: BTreeMap<String, Option<Value>> = BTreeMap::new();
-    desired.insert(BOARD.to_string(), Some(board(st)));
-    let ids: Vec<String> = st.orchestration.runs.runs.values().map(|r| r.run_id.clone()).collect();
-    for run_id in ids {
-        let name = run_name(&run_id);
-        let record = st.orchestration.runs.runs.values().find(|r| r.run_id == run_id);
-        desired.insert(name, record.and_then(|r| run_document(st, r)));
+    let mut desired: BTreeMap<String, Value> = BTreeMap::new();
+    desired.insert(BOARD.to_string(), board(st));
+    for record in st.orchestration.runs.runs.values() {
+        if let Some(value) = run_document(st, record) {
+            desired.insert(run_name(&record.run_id), value);
+        }
     }
     let mut to_remove: Vec<String> =
         st.orchestration.docs_published.keys().filter(|name| !desired.contains_key(*name)).cloned().collect();
     to_remove.sort();
     for name in to_remove {
         let version = st.docs.get(&name).map_or(0, |d| d.version);
-        if let Ok(result) = crate::api::set_in_state(core, st, &name, Value::Null, version)
-            && result.version > 0
-        {
-            st.orchestration.docs_published.insert(name, Value::Null);
+        if crate::api::set_in_state(core, st, &name, Value::Null, version).is_ok() {
+            st.orchestration.docs_published.remove(&name);
         }
     }
     for (name, value) in desired {
-        let Some(value) = value else { continue };
         if st.orchestration.docs_published.get(&name) == Some(&value) {
             continue;
         }
