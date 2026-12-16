@@ -293,9 +293,8 @@ fn architect_delegates_planner_and_researcher_stays_a_read_only_subagent() {
         );
     }
     let architect_targets = delegation_targets(WorkRole::Architect, Role::Planner);
-    for word in [
-        "architect", "planner", "executor", "reviewer", "explorer", "tester", "writer", "researcher", "worker",
-    ] {
+    for word in ["architect", "planner", "executor", "reviewer", "explorer", "tester", "writer", "researcher", "worker"]
+    {
         assert!(architect_targets.contains(&word), "architect targets miss {word}: {architect_targets:?}");
     }
     assert!(!architect_targets.contains(&"coordinator"), "default coordinator ceiling exceeds planner");

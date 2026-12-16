@@ -56,9 +56,7 @@ fn researcher_is_read_only_and_architect_guidance_prefers_a_planner() {
     assert!(researcher.contains("Do not request or exercise write-lease authority"), "{researcher}");
     assert!(!researcher.contains("docs/research/**"), "researcher must not claim a write path: {researcher}");
     assert!(
-        researcher.contains("Conclusion:")
-            && researcher.contains("Evidence:")
-            && researcher.contains("Uncovered:")
+        researcher.contains("Conclusion:") && researcher.contains("Evidence:") && researcher.contains("Uncovered:")
     );
     assert!(researcher.contains("citations, access dates, and confidence"), "{researcher}");
 

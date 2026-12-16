@@ -393,13 +393,13 @@ fn architect_delegates_planner_researcher_and_worker_and_researcher_stays_read_o
             "files": ["plan.txt"],
             "role": "planner",
             "program": ["sleep", "60"],
+            "caller": &architect_terminal,
             "run_capability": &architect_token,
             "run_generation": architect_generation,
         }),
     );
-    let planner = planner_reply
-        .get("result")
-        .unwrap_or_else(|| panic!("architect planner delegate failed: {planner_reply}"));
+    let planner =
+        planner_reply.get("result").unwrap_or_else(|| panic!("architect planner delegate failed: {planner_reply}"));
     let planner_id = planner["run"]["run_id"].as_str().expect("planner id").to_string();
     assert_eq!(planner["run"]["state"], "executing", "{planner}");
     assert_eq!(planner["run"]["work_role"], "planner", "{planner}");
@@ -423,6 +423,7 @@ fn architect_delegates_planner_researcher_and_worker_and_researcher_stays_read_o
             "files": ["research-notes.md"],
             "role": "researcher",
             "program": ["sh", "-c", researcher_program],
+            "caller": &architect_terminal,
             "run_capability": &architect_token,
             "run_generation": architect_generation,
         }),
@@ -465,13 +466,13 @@ fn architect_delegates_planner_researcher_and_worker_and_researcher_stays_read_o
             "files": ["direct-work.txt"],
             "role": "executor",
             "program": ["sleep", "60"],
+            "caller": &architect_terminal,
             "run_capability": &architect_token,
             "run_generation": architect_generation,
         }),
     );
-    let worker = worker_reply
-        .get("result")
-        .unwrap_or_else(|| panic!("architect direct delegate failed: {worker_reply}"));
+    let worker =
+        worker_reply.get("result").unwrap_or_else(|| panic!("architect direct delegate failed: {worker_reply}"));
     let worker_id = worker["run"]["run_id"].as_str().expect("worker id").to_string();
     assert_eq!(worker["run"]["work_role"], "executor", "{worker}");
     assert_eq!(worker["run"]["role"], "worker", "{worker}");
@@ -488,6 +489,7 @@ fn architect_delegates_planner_researcher_and_worker_and_researcher_stays_read_o
             "files": ["coord.txt"],
             "role": "coordinator",
             "program": ["sleep", "60"],
+            "caller": &architect_terminal,
             "run_capability": &architect_token,
             "run_generation": architect_generation,
         }),

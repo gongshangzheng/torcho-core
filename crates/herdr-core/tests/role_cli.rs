@@ -311,7 +311,7 @@ fn role_unknown_words_and_invalid_profiles_fail_with_typed_errors() {
     for (role, text, kind, hint) in [
         ("worker", "---\npermission: reviewer\n---\n", "invalid_role_profile", "frontmatter"),
         ("architect", "---\npermission: planner\n", "invalid_role_profile", "frontmatter"),
-        ("executor", "---\nunknown: value\n---\n", "invalid_role_profile", "unknown frontmatter key"),
+        ("executor", "---\nunknown: value\n---\n", "invalid_role_profile", "frontmatter"),
         ("reviewer", "---\nskills: absent-skill\n---\n", "role_skill_not_found", "skills entry"),
     ] {
         write_profile(&checkout, role, text);

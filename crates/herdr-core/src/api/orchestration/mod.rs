@@ -150,11 +150,7 @@ fn run_view(record: &Run) -> RunView {
     run_view_in_state(None, record)
 }
 
-fn invoking_run<'a>(
-    st: &'a crate::runtime::State,
-    token: Option<&str>,
-    generation: Option<u64>,
-) -> Option<&'a Run> {
+fn invoking_run<'a>(st: &'a crate::runtime::State, token: Option<&str>, generation: Option<u64>) -> Option<&'a Run> {
     let token = token?;
     st.orchestration.runs.runs.values().find(|record| {
         !record.state.is_terminal()

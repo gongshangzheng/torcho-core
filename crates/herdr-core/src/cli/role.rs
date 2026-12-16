@@ -118,11 +118,7 @@ fn detail(roots: &Roots, work_role: WorkRole) -> Result<(Option<Out>, i32), RpcE
     }
     human.push_str(&format!("permitted_operations: {}\n", join_or_none(&permitted)));
     human.push_str(&format!("denied_operations: {}\n", join_or_none(&denied)));
-    human.push_str(&format!(
-        "delegation: may_delegate={} targets={}\n",
-        may_delegate,
-        join_or_none(&delegate_targets)
-    ));
+    human.push_str(&format!("delegation: may_delegate={} targets={}\n", may_delegate, join_or_none(&delegate_targets)));
     if let Some(guidance) = guidance {
         human.push_str(&format!("delegation_guidance: {guidance}\n"));
     }
@@ -241,8 +237,12 @@ fn list(roots: &Roots) -> Result<(Option<Out>, i32), RpcError> {
     Ok((Some(Out { human: lines.join("\n"), json: value }), if any_invalid { 1 } else { 0 }))
 }
 
-fn join_or_none(names: &[&str]) -> String {
-    if names.is_empty() { "none".to_string() } else { names.join(", ") }
+fn join_or_none<T: AsRef<str>>(names: &[T]) -> String {
+    if names.is_empty() {
+        "none".to_string()
+    } else {
+        names.iter().map(|name| name.as_ref()).collect::<Vec<&str>>().join(", ")
+    }
 }
 
 #[cfg(test)]

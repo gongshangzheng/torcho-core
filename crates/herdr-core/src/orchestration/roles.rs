@@ -366,7 +366,7 @@ pub fn delegation_permission_refusal(
     target_permission: Role,
     source: &str,
 ) -> RpcError {
-    let caller_label = caller_work_role.map(WorkRole::name).unwrap_or(caller.name());
+    let caller_label = caller_work_role.map(|role| role.name()).unwrap_or(caller.name());
     RpcError::new(
         KIND_ROLE_DENIED,
         format!(
