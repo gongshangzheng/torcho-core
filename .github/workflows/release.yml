@@ -136,7 +136,9 @@ jobs:
           Copy-Item crates/herdr-core/THIRD-PARTY-NOTICES stage/THIRD-PARTY-NOTICES/herdr-core.txt
           scripts/fetch-conpty.ps1 -Dest stage
           Copy-Item distribution/windows/* stage/THIRD-PARTY-NOTICES/
-          tar -a -cf dist/herdr-core-${{ matrix.name }}.zip -C stage herdr-core.exe torcho.exe conpty LICENSE THIRD-PARTY-NOTICES
+          Copy-Item scripts/install-sidebar.ps1 stage/
+          Copy-Item -Recurse packaging/herdr-sidebar stage/herdr-sidebar
+          tar -a -cf dist/herdr-core-${{ matrix.name }}.zip -C stage herdr-core.exe torcho.exe conpty LICENSE THIRD-PARTY-NOTICES install-sidebar.ps1 herdr-sidebar
           if ($LASTEXITCODE) { throw "zip failed" }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -8,17 +8,24 @@ paths, the MyConf commit hash, and the commands that resync the bundle from
 `~/MyConf/agents/herdr-app/`. The bundle is the install source; MyConf keeps
 its dotfiles copy but is not the installation path.
 
-Both Unix installers deploy the sidebar by default after the skill step.
+Both installers deploy the sidebar by default after the skill step.
 `sh scripts/install-local.sh` calls `sh scripts/install-sidebar.sh` with the
 install backup directory, and the published `distribution/install.sh` runs the
 `install-sidebar.sh` carried in the release archive beside `herdr-sidebar/`.
-Set `HC_INSTALL_NO_SIDEBAR=1` to skip the sidebar step; root installs skip it
+Windows uses `scripts/install-sidebar.ps1`, the PowerShell mirror of the same
+script: `scripts/install-local.ps1` and the published `distribution/install.ps1`
+run the `install-sidebar.ps1` carried in the Windows archive beside
+`herdr-sidebar/`. Set `HC_INSTALL_NO_SIDEBAR=1` to skip the sidebar step; root installs skip it
 and print the reason because the Herdr Desktop config is user level. Run
-`sh scripts/install-sidebar.sh` by itself to deploy or repair the sidebar
-without rebuilding binaries. On Windows the installers print that the sidebar
-mirror is not implemented in this wave.
+`sh scripts/install-sidebar.sh` on Unix or
+`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-sidebar.ps1`
+on Windows by itself to deploy or repair the sidebar without rebuilding
+binaries.
 
-The deployment target is `${HERDR_APP_CONFIG_DIR:-$HOME/.config/herdr-app}`.
+The deployment target is `${HERDR_APP_CONFIG_DIR:-$HOME/.config/herdr-app}`;
+Windows resolves the default under `%USERPROFILE%\.config\herdr-app` and the
+PowerShell mirror reads the same `HERDR_APP_CONFIG_DIR`, `HC_ROLLBACK_DIR`,
+`HERDR_SIDEBAR_BUNDLE`, and `HC_INSTALL_NO_SIDEBAR` variables.
 The script backs up the prior mods content and symlink target,
 `layouts/main-roles.json`, `settings.json`, `shared.json`, and rollback
 metadata to `~/.local/share/herdr-core/backups/sidebar-<timestamp>` (inside
@@ -42,8 +49,10 @@ then deploys these parts:
 After deployment the script runs
 `herdr-app check "$HOME/.config/herdr-app/mods/sheet-side-roles"` when
 `herdr-app` is on PATH and prints the result; with `HERDR_APP_CONFIG_DIR` set,
-use that root's `mods/sheet-side-roles` path. A failing check rolls the whole
-sidebar deployment back to the backup and exits non-zero.
+use that root's `mods/sheet-side-roles` path. The Windows mirror merges and
+rewrites `settings.json` and `shared.json` with PowerShell's JSON support
+instead of `python3` and behaves the same in every other step. A failing check
+rolls the whole sidebar deployment back to the backup and exits non-zero.
 
 Verify a deployment in two steps. First confirm the deployed files match the
 bundle in the checkout:
@@ -54,6 +63,11 @@ diff -r packaging/herdr-sidebar/mods/sheet-side-roles "$root/mods/sheet-side-rol
 cmp packaging/herdr-sidebar/layouts/main-roles.json "$root/layouts/main-roles.json"
 herdr-app check "$root/mods/sheet-side-roles"
 ```
+
+On Windows compare
+`packaging\herdr-sidebar\mods\sheet-side-roles` against
+`%USERPROFILE%\.config\herdr-app\mods\sheet-side-roles` with `diff -r` from
+Git Bash or `Get-FileHash`, then run `herdr-app check` on that deployed path.
 
 `torcho skill check --global` only verifies all installed skill files
 (`SKILL.md`, every file under `references/`, and `.verbatim-manifest.json`);
@@ -66,8 +80,11 @@ To repair the sidebar, rerun `sh scripts/install-sidebar.sh` or
 `sidebar` snapshot it restores the mods symlink or directory, layout,
 settings, and shared state and verifies the restored content against the
 backup. A standalone sidebar backup is restored with
-`sh scripts/install-sidebar.sh --restore <sidebar-backup>`. The deployment
-script never restarts Herdr Desktop. Herdr Desktop reloads a saved mod in
+`sh scripts/install-sidebar.sh --restore <sidebar-backup>`; on Windows use
+`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-sidebar.ps1 -Restore <sidebar-backup>`
+or pass the install backup as
+`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-sidebar.ps1 <install-backup>`.
+The deployment script never restarts Herdr Desktop. Herdr Desktop reloads a saved mod in
 place; the deployment leaves the running window in place and reports any mod
 load error through `herdr-app status` and `herdr-app check`. Restart Herdr
 Desktop only when an updated sidebar does not appear in the window.

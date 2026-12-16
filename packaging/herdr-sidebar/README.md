@@ -71,7 +71,13 @@ deploy with `sh scripts/install-sidebar.sh` or `sh scripts/install-local.sh`.
 - Runs `herdr-app check <root>/mods/sheet-side-roles` when `herdr-app` is
   available and rolls back the whole sidebar deployment on failure.
 
-`HC_INSTALL_NO_SIDEBAR=1` skips deployment; root installs and Windows installs
-skip it and print the reason. Restore with
-`sh scripts/rollback-local.sh [install backup]` when the backup contains a
-sidebar snapshot, or `sh scripts/install-sidebar.sh --restore <sidebar backup>`.
+`HC_INSTALL_NO_SIDEBAR=1` skips deployment; root installs skip it and print
+the reason. Windows uses `scripts/install-sidebar.ps1`, the PowerShell mirror
+of `install-sidebar.sh`, which reads the same `HERDR_APP_CONFIG_DIR`,
+`HC_ROLLBACK_DIR`, `HERDR_SIDEBAR_BUNDLE`, and `HC_INSTALL_NO_SIDEBAR`
+variables and takes `[<install backup dir>]` or `-Restore <sidebar backup>`.
+`scripts/install-local.ps1` and the published Windows zip carry and run it.
+Restore with `sh scripts/rollback-local.sh [install backup]` when the backup
+contains a sidebar snapshot, or
+`sh scripts/install-sidebar.sh --restore <sidebar backup>` (on Windows,
+`powershell -File scripts/install-sidebar.ps1 -Restore <sidebar backup>`).

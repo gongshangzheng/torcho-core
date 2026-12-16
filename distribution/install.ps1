@@ -8,7 +8,9 @@
 # way (hc update --from): running terminals keep running. No admin needed.
 # After both binaries are in place the installed torcho refreshes the global
 # skill unless HC_INSTALL_NO_SKILL=1, the install directory is outside the
-# user home, or this is a zip handoff.
+# user home, or this is a zip handoff; it then deploys the Herdr Desktop
+# sidebar bundle with install-sidebar.ps1 from the archive unless
+# HC_INSTALL_NO_SIDEBAR=1.
 # HC_VERSION=0.2.0 picks a version; TORCHO_RELEASES_URL points elsewhere
 # (tests); HC_INSTALL_DIR installs elsewhere.
 #
@@ -130,7 +132,16 @@ try {
     if ($env:HC_INSTALL_NO_SIDEBAR -eq "1") {
         Write-Host "install-sidebar: skipping sidebar deployment (HC_INSTALL_NO_SIDEBAR=1)"
     } else {
-        Write-Host "install-sidebar: skipping sidebar deployment (the Windows sidebar mirror is not implemented in this wave; the sidebar bundle and scripts/install-sidebar.sh ship in Unix archives)"
+        $sidebar = Join-Path "$tmp\hc" "install-sidebar.ps1"
+        if (-not (Test-Path $sidebar)) {
+            Write-Host "install-sidebar: skipping sidebar deployment (this archive carries no install-sidebar.ps1)"
+        } else {
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $sidebar
+            if ($LASTEXITCODE) {
+                Write-Host "herdr-core.exe and torcho.exe are installed in $dir, but the Herdr Desktop sidebar deployment did not complete"
+                Fail "sidebar deployment failed"
+            }
+        }
     }
     Write-Host "Agents: hc --skill. People: hc --help."
 } finally {

@@ -777,6 +777,10 @@ fn public_install_scripts_use_github_releases_and_refresh_skills() {
         "install.ps1 carries torcho and skip reasons"
     );
     assert!(ps1.contains("HC_INSTALL_NO_SIDEBAR"), "install.ps1 reports the sidebar skip");
+    assert!(
+        ps1.contains("install-sidebar.ps1") && ps1.contains("sidebar deployment failed"),
+        "install.ps1 runs the PowerShell sidebar mirror from the archive"
+    );
 }
 
 #[test]
@@ -835,6 +839,7 @@ fn release_workflow_publishes_dual_binary_archives_to_github_releases() {
         "scripts/manifest",
         "install.sh",
         "install.ps1",
+        "install-sidebar.ps1",
         "latest.json",
         "gh release",
     ] {

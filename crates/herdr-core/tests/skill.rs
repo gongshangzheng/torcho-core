@@ -317,7 +317,9 @@ fn sidebar_reference_documents_deployment_verification_and_rollback() {
         "## Deploy and manage the Herdr Desktop sidebar",
         "packaging/herdr-sidebar/",
         "scripts/install-sidebar.sh",
+        "scripts/install-sidebar.ps1",
         "distribution/install.sh",
+        "distribution/install.ps1",
         "HC_INSTALL_NO_SIDEBAR=1",
         "root installs skip it",
         "~/MyConf/agents/herdr-app/",
@@ -336,6 +338,7 @@ fn sidebar_reference_documents_deployment_verification_and_rollback() {
         assert!(SIDEBAR.contains(needle), "sidebar reference misses sidebar text {needle:?}");
     }
     assert!(SIDEBAR.contains("all installed skill files"), "sidebar reference counts the current payload");
+    assert!(!SIDEBAR.contains("not implemented in this wave"), "sidebar reference names the Windows mirror");
     assert!(!SKILL.contains("packaging/herdr-sidebar/"), "supervision manual keeps only the sidebar pointer");
     assert!(
         !SKILL.contains("herdr-app do layout.switch"),
