@@ -274,9 +274,11 @@ rebase 104 的实现并补全其角色/权限与子角色边界，最后把 103 
 - `orchestration/host-bridge`：`torcho delegate` 新增 `--window auto|tab|none`
   与对应的桌面空间标签语义，`DelegateParams`/`RunView` 字段与 OpenRPC Schema
   更新，移除旧 `--panel` 表面。
-- `orchestration/role-profiles`（或 `roles-and-reports` 中的角色说明部分）：
-  记录默认可见界面与现有生命周期分类的对应关系，说明 profile 降权不改变默认
-  界面，以及显式覆盖不改变权限与准入。
+- `orchestration/role-profiles`：在终端标签契约中补充可选 `herdr.space` 标签，
+  固定只复制调用者空间、不复制 `herdr.tab`，并保持原有 `torcho.*` 标签与父终端
+  继承。
+- `orchestration/roles-and-reports`：移除重复的旧 `Panel` 要求，记录默认桌面可见性
+  按工作角色长驻分类决定，profile 降权与生命周期显式覆盖不改变默认可见性。
 
 * Impact
 

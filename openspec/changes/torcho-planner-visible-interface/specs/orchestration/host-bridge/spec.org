@@ -1,0 +1,131 @@
+#+TITLE: host-bridge Spec Delta
+
+* MODIFIED Requirements
+
+** Requirement: The method table is the single source
+Each orchestration method SHALL be registered exactly once in the daemon's
+single method table, with its parameter and result types in ~api/types.rs~.
+No method name, parameter name, or result field of a released method SHALL
+change, except the approved ~torcho-planner-visible-interface~ change:
+~run.delegate~ removes ~panel~, adds ~window~, and ~RunView~ removes ~panel~
+without a compatibility alias. The published schema SHALL be regenerated from
+the table, never edited by hand.
+
+*** Scenario: Every method appears exactly once
+- *WHEN* ~rpc.discover~ is read after the change
+- *THEN* each inventory method appears exactly once with its parameters, result, and errors
+
+*** Scenario: Delegate schema carries window and omits panel
+- *WHEN* ~rpc.discover~ is read after the approved change
+- *THEN* ~run.delegate~ parameters declare ~window~ and no ~panel~, and its result views declare no ~panel~ field
+
+** Requirement: Delegate runs the shipped steps in order
+=run.delegate= SHALL 为唯一的派发方法，接受 OpenSpec 和直传两种输入。服务端
+SHALL 强制工作区根目录设置，在 =Core.state= 锁外采样并按来源取得候选（仅图来源
+调用 OpenSpec），原子准入并落盘 =Admitted=，随后创建或复用工作区、生成能力令牌
+及单调 =TORCHO_LEASE_GENERATION=、启动不含协调者凭证的终端、经 =Store::apply=
+获取租约，并按观察到的事实推进到 =Executing=。派发入口 SHALL 在准入前解析两级角色配置并 fail-closed 拒绝非法配置，终端启动 SHALL 写入
+~torcho.*~ 标签、角色环境变量与状态目录角色说明文件。桌面标签选择 SHALL 遵循
+run-lifecycle 的 ~--window auto|tab|none~ 规则并缺省 ~auto~；该选择不写入运行
+记录。worker 生存策略缺省为 =ephemeral_parent=。
+
+*** Scenario: Dispatch creates a provisioned, executing run
+- *WHEN* 协调者派发已通过输入与共同准入校验的图叶或直传任务
+- *THEN* 运行具有独立终端、工作区以及绑定终端的写租约，并达到 =Executing=
+
+*** Scenario: A failed step parks naming the step
+- *WHEN* 派发过程中的工作区创建、终端启动、租约获取，或程序启动观察失败
+- *THEN* 运行进入 =Blocked=，报告失败的步骤与前置条件，后续步骤不再执行
+
+*** Scenario: Acceptance commands land on the record
+- *WHEN* 派发请求提供 =accept= 和显式运行角色，或省略 =accept=
+- *THEN* 记录保存原顺序验收命令或空集合，准入后不可改写；运行角色字段只决定该运行的角色，调用者权限仍由现有凭证判定
+
+*** Scenario: Delegation refuses when worktree_root is unconfigured
+- *WHEN* =HC_ORCH_WORKTREE_ROOT= 和配置中的 =worktree_root= 都未设置
+- *THEN* 派发以 =worktree_root_unconfigured= 拒绝，没有准入或新工作区
+
+*** Scenario: Invalid role profile refuses before admission
+- *WHEN* the resolved role profile has invalid frontmatter, a permission above its ceiling, an invalid skill entry, or a missing declared skill
+- *THEN* ~run.delegate~ refuses with a typed error before admitting a run and creates no workspace, terminal, or lease
+
+*** Scenario: Role mount lands on the run terminal before execution
+- *WHEN* a valid delegation starts its terminal
+- *THEN* the terminal carries the ~torcho.*~ labels and work-role terminal name, its environment carries the ~TORCHO_*~ variables, the role description file exists under the session state directory, the workspace ~git status~ stays clean, and template runs receive template body then role body then task
+
+** Requirement: The manual tracks agent-facing behaviour
+The supervised manual SHALL name the four ~TORCHO_*~ variables, the persistent token path, the 0600 guard, and the environment override; the terminal manual SHALL contain neither lease variable. The supervised manual and references SHALL document the run-lifecycle window contract, label copying, refusal, non-interference, and tab-close termination.
+
+*** Scenario: Manual review against the surface
+- *WHEN* the manual is read against the registered methods and verbs
+- *THEN* every agent-facing behaviour the change adds is documented and no documented command does not exist
+
+*** Scenario: The two manuals divide responsibilities with one cross-reference line each
+- *WHEN* ~hc --skill~ and ~torcho --skill~ outputs are read against the embedded sources
+- *THEN* the terminal manual contains no supervised-run chapter beyond one line pointing to ~torcho --skill~, the supervised manual contains no terminal chapter beyond one line pointing to ~hc --skill~, and neither output contains the other manual's text
+
+*** Scenario: Stubs point to their own binary manual
+- *WHEN* the installable stubs for herdr-core and torcho are read
+- *THEN* the herdr-core stub names ~hc --skill~ and the torcho stub names ~torcho --skill~, each as the source of its full manual
+
+*** Scenario: The terminal manual carries no lease credential name
+- *WHEN* tests/skill.rs reads the embedded terminal manual
+- *THEN* it contains neither ~TORCHO_LEASE_TOKEN~ nor ~TORCHO_LEASE_GENERATION~
+
+*** Scenario: Supervised manuals document the window contract
+- *WHEN* the supervised manual and role and lifecycle references are read
+- *THEN* they name ~--window auto|tab|none~, ~herdr.space~, ~desktop_space_unavailable~, and the non-interference boundary
+
+** Requirement: No layout concern enters the runtime
+No method, document, or command SHALL store a layout, tab, pane, or return
+path. Orchestration state that a client renders SHALL travel as documents
+the client chooses to subscribe to. A run terminal's ~herdr.space~ label is
+presentation metadata copied from the calling terminal for the Desktop client,
+not a stored layout, tab, pane, or return path.
+
+*** Scenario: Position stays the client's business
+- *WHEN* a reviewer asks where a panel's position is stored
+- *THEN* the answer is that the runtime stores only documents
+
+*** Scenario: Desktop space is terminal metadata rather than layout state
+- *WHEN* a run terminal is read after ~--window~ copies the calling ~herdr.space~
+- *THEN* the label is terminal metadata, no layout or pane record is added to orchestration state, and the run record stores no window choice
+
+** Requirement: The single delegate verb and existing read surfaces expose direct runs
+=torcho delegate= SHALL 保留原图语法并增加直传旗标；两种语法各调用一次
+=run.delegate=，现有动词、映射、方法库存与已发布调用保持兼容。发布 schema
+SHALL 由方法表重新生成。=torcho ls= 与 =torcho get= SHALL 在既有字段之外呈现
+直传来源、任务 id、可选标题和固化声明。=torcho graph= SHALL 保持 OpenSpec
+专用。除已批准的 ~window~ 与 ~panel~ 字段变更外，不新增不兼容请求或结果字段，
+不增加操作图的命令；~--window~ 适用于图与直传两种语法。监督手册 SHALL 提供
+图模式、直传模式与直传接手的可校验示例。
+
+*** Scenario: Existing graph clients and method mappings keep working
+- *WHEN* 旧客户端调用 =run.delegate= 或运行既有图语法的 =torcho delegate=，并读取发布方法表
+- *THEN* 图路径的校验、请求与响应字段保持兼容，=delegate= 在方法表仅映射到一次 =run.delegate=
+
+*** Scenario: Run views retain legacy fields and expose direct metadata
+- *WHEN* 用户用 =torcho ls= 和 =torcho get= 读取直传运行及既有图运行
+- *THEN* 直传运行返回 =source=、=task_id=、所给标题与 =claim=，并保留字符串 =change/leaf=；图运行保留原 =change/leaf=，不呈现直传来源字段
+
+* ADDED Requirements
+
+** Requirement: Delegate exposes window and omits legacy panel fields
+~run.delegate~ SHALL expose ~window~ (~--window auto|tab|none~, default ~auto~)
+and omit ~panel~ from parameters, CLI flags, result views, and documents.
+Unknown values SHALL return ~invalid_params~; explicit ~tab~ without caller
+~herdr.space~ SHALL return ~desktop_space_unavailable~ before any record,
+workspace, lease, or terminal write; ~window~ SHALL NOT be stored on the run
+record.
+
+*** Scenario: CLI accepts the window values and rejects the retired panel flag
+- *WHEN* ~torcho delegate~ is parsed with ~--window auto~, ~--window tab~, ~--window none~, or ~--panel none~
+- *THEN* the three ~window~ values parse and are forwarded, and ~--panel~ is rejected by the CLI
+
+*** Scenario: Invalid window value is a typed invalid_params refusal
+- *WHEN* ~run.delegate~ receives a ~window~ value outside ~auto~, ~tab~, and ~none~
+- *THEN* the call returns ~invalid_params~ naming the allowed values and writes no record
+
+*** Scenario: Missing calling space refuses explicit tab before writes
+- *WHEN* ~run.delegate~ receives ~window: "tab"~ from a caller with no ~herdr.space~ label
+- *THEN* the call returns ~desktop_space_unavailable~ naming ~herdr.space~, leaves run, workspace, lease, and terminal lists unchanged, and creates no worktree or terminal

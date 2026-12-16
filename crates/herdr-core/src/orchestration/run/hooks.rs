@@ -8,7 +8,7 @@ use crate::orchestration::leases::{self, TerminalFacts, TerminalState};
 use crate::orchestration::run::parking;
 use crate::orchestration::run::transition::{self, Observed};
 use crate::orchestration::run::verdict::{self, TerminalObservation};
-use crate::orchestration::run::{Event, Panel, ParkCause, ParkKind, Run, State, Survival, Table};
+use crate::orchestration::run::{Event, ParkCause, ParkKind, Run, State, Survival, Table};
 use crate::rpc::RpcError;
 use crate::terminals::Terminal;
 
@@ -17,14 +17,10 @@ use crate::terminals::Terminal;
 /// orphan handling sends the signal, and this module never does.
 pub struct SpawnFlags {
     pub die_with_parent: bool,
-    pub outside_panel: bool,
 }
 
 pub fn spawn_flags(record: &Run) -> SpawnFlags {
-    SpawnFlags {
-        die_with_parent: record.survival == Survival::EphemeralParent,
-        outside_panel: record.panel == Panel::NoPanel,
-    }
+    SpawnFlags { die_with_parent: record.survival == Survival::EphemeralParent }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -266,20 +262,15 @@ mod tests {
     }
 
     #[test]
-    fn spawn_flags_follow_survival_and_panel() {
+    fn spawn_flags_follow_survival() {
         let mut ephemeral = sample_record(State::Admitted);
         ephemeral.survival = Survival::EphemeralParent;
-        ephemeral.panel = Panel::NoPanel;
         let flags = spawn_flags(&ephemeral);
         assert!(flags.die_with_parent, "the delegated sub-agent dies with its parent");
-        assert!(flags.outside_panel);
         let mut independent = sample_record(State::Admitted);
         independent.survival = Survival::Independent;
-        independent.panel = Panel::Observe;
         let flags = spawn_flags(&independent);
         assert!(!flags.die_with_parent, "an independent run outlives its parent");
-        assert!(!flags.outside_panel);
-        assert_eq!(Panel::default(), Panel::NoPanel, "delegate offers no panelled default");
     }
 
     #[test]

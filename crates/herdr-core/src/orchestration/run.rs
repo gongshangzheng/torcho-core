@@ -178,17 +178,6 @@ impl Survival {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Panel {
-    #[serde(rename = "none")]
-    #[default]
-    NoPanel,
-    #[serde(rename = "observe")]
-    Observe,
-    #[serde(rename = "lead")]
-    Lead,
-}
-
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Outcome {
@@ -507,7 +496,6 @@ pub struct Run {
     pub park_reason: Option<ParkReason>,
     pub reclaim_policy: ReclaimPolicy,
     pub survival: Survival,
-    pub panel: Panel,
     pub role: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work_role: Option<String>,
@@ -834,7 +822,6 @@ pub(crate) fn sample_record(state: State) -> Run {
         park_reason: None,
         reclaim_policy: ReclaimPolicy::WhenDone,
         survival: Survival::EphemeralParent,
-        panel: Panel::NoPanel,
         role: "worker".into(),
         work_role: Some("worker".into()),
         task: TaskRef::openspec("torcho-run-lifecycle-state-machine", "82d75a14"),
@@ -929,7 +916,7 @@ mod tests {
             .expect("terminal creates");
         let wire = serde_json::to_value(Public(reg.terminals[&id].clone())).expect("serializes");
         let now = serde_json::to_value(&reg.terminals[&id]).expect("serializes");
-        let forbidden = ["run_id", "run", "role", "reclaim_policy", "survival", "panel", "attempt", "parked_from"];
+        let forbidden = ["run_id", "run", "role", "reclaim_policy", "survival", "window", "attempt", "parked_from"];
         for (what, value) in [("wire", &wire), ("stored", &now)] {
             let Value::Object(fields) = value else { panic!("{what} record is an object") };
             for key in fields.keys() {
@@ -1024,6 +1011,27 @@ mod tests {
 
     fn record_json(record: &Run) -> Value {
         serde_json::to_value(record).expect("serialize")
+    }
+
+    #[test]
+    fn legacy_panel_field_is_ignored_and_not_written_back() {
+        let dir = scratch_dir();
+        let path = dir.join(FILE);
+        let record = sample_record(State::Executing);
+        let mut row = record_json(&record);
+        for value in ["none", "observe", "lead"] {
+            row["panel"] = json!(value);
+            std::fs::write(&path, serde_json::to_vec(&json!({ "runs": [row] })).expect("bytes")).expect("write");
+            let loaded = Table::load(&path);
+            assert!(loaded.unreadable.is_none(), "legacy panel {value} loads");
+            let got = loaded.get(&record.run_id, 1).expect("legacy run");
+            assert_eq!(got, &record, "panel {value} changes nothing in the record");
+            std::fs::write(&path, serde_json::to_vec(&loaded.snapshot()).expect("snapshot")).expect("write");
+            let saved: Value = serde_json::from_slice(&std::fs::read(&path).expect("bytes")).expect("json");
+            row = saved["runs"][0].clone();
+            assert!(row.get("panel").is_none(), "panel {value} is not written back");
+        }
+        std::fs::remove_dir_all(dir).expect("clean up");
     }
 
     #[test]

@@ -1,0 +1,54 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+OPENSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* DOING Planner desktop interface delivery
+:PROPERTIES:
+:ID: 0d35eeeb-6569-44f8-be00-bbaa046d152a
+:END:
+Track the approved window and desktop-label implementation, build verification, and isolated Herdr Desktop acceptance for work item 103. Non-build implementation is complete on this branch; Cargo, schema regeneration, GUI acceptance, and production installation require the later authorizations recorded in design.org.
+** DONE Implement window label contract, remove panel, and update tests and manuals
+:PROPERTIES:
+:ID: b9baad76-783b-41cd-8959-b4bf305e912b
+:FILES: crates/herdr-core/src/api/orchestration/window.rs,crates/herdr-core/src/api/orchestration/window/**,crates/herdr-core/src/api/orchestration/delegate.rs,crates/herdr-core/src/api/orchestration/mod.rs,crates/herdr-core/src/api/types/orchestration.rs,crates/herdr-core/src/api.rs,crates/herdr-core/src/orchestration/run.rs,crates/herdr-core/src/orchestration/run/hooks.rs,crates/herdr-core/src/orchestration/run/policy.rs,crates/herdr-core/src/orchestration/docs.rs,crates/herdr-core/src/orchestration/admission/tests.rs,crates/herdr-core/src/orchestration/roles/tests.rs,crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/skill/supervision.md,crates/herdr-core/src/skill/roles-and-profiles.md,crates/herdr-core/src/skill/lifecycle-and-rounds.md,crates/herdr-core/src/skill/capabilities-and-tokens.md,crates/herdr-core/tests/orchestration_window.rs,crates/herdr-core/tests/skill.rs,crates/herdr-core/tests/cli_docs.rs,crates/herdr-core/tests/common/orchestration.rs,crates/herdr-core/tests/orchestration_delegate.rs,crates/herdr-core/tests/orchestration_direct_delegate.rs,crates/herdr-core/tests/orchestration_handover.rs,openspec/changes/torcho-planner-visible-interface/**
+:END:
+Implement the approved non-build changes: parse ~--window auto|tab|none~ on ~run.delegate~, derive long-lived role visibility from the resolved work role, copy only the calling terminal ~herdr.space~ label, refuse explicit ~tab~ without a calling space before any resource write, remove the legacy ~Panel~ record and ~outside_panel~ flag, and update CLI, skill manuals, fixtures, unit tests, and the real-core integration test ~crates/herdr-core/tests/orchestration_window.rs~. This leaf does not run Cargo, rustc, schema regeneration, or any Desktop GUI, and does not modify the role permission table, gate, role configuration contract, or role mount contract.
+*** Acceptance Criteria
+The window and label behavior is implemented in ~crates/herdr-core/src/api/orchestration/window.rs~ and ~delegate.rs~; ~run.rs~, ~run/hooks.rs~, ~RunView~, document output, and CLI expose no ~panel~ field or ~--panel~ flag; unit and integration tests cover role defaults, explicit overrides, missing calling space refusal before writes, label copying without ~herdr.tab~, and legacy ~panel~ record loading; manuals document the contract. Static verification passes: ~openspec validate torcho-planner-visible-interface --strict~, rustfmt check on changed Rust files, and ~git diff --check~.
+*** Evidence
+**** [PASS] 2026-12-16T13:14:36.163Z Non-build implementation and static checks pass
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: dcd77be462b12667fe7ebb4b499c268a1d5046fcdaf44213bac66bc8ef883393
+:RECORDED_AT: 2026-12-16T13:14:36.163Z
+:END:
+Implemented the approved window option, caller herdr.space label copy, long-lived role defaults, missing-space refusal, legacy Panel removal, CLI/unit/integration tests, and skill manual updates. Static verification observed: openspec validate torcho-planner-visible-interface --strict printed Change is valid; rustfmt --edition 2024 --config-path rustfmt.toml --check over all modified and untracked Rust files exited 0; git diff --check exited 0. No Cargo, rustc, schema regeneration, Desktop GUI, installation, or production core command was run in this phase.
+** TODO Regenerate OpenRPC schema and run the herdr-core Cargo suite
+:PROPERTIES:
+:ID: 127f269e-ce4b-4fca-9f5d-6021ee10d45e
+:DEPENDS_ON: b9baad76-783b-41cd-8959-b4bf305e912b
+:FILES: schema/hc.openrpc.json,crates/herdr-core/**
+:RESOURCES: shared-cargo
+:END:
+In a free shared Cargo target window, regenerate ~schema/hc.openrpc.json~ from the method table, verify the approved ~window~ and ~panel~ field changes, and run the full herdr-core test suite and project checks. Rebase over in-flight items 97, 99, and 104 first if needed, preserving their operations and role logic.
+*** Acceptance Criteria
+~HC_UPDATE_SCHEMA=1 cargo test --locked -p herdr-core --test m0~ exits zero and updates ~schema/hc.openrpc.json~; the schema declares ~window~ and ~desktop_space_unavailable~ for ~run.delegate~ and declares no ~panel~ parameter or result field; ~cargo test --locked -p herdr-core~ and ~just check~ exit zero in a free shared-target window; ~just notices~ is unnecessary because no dependency changed.
+** TODO Validate desktop panes in an isolated Herdr Desktop session
+:PROPERTIES:
+:ID: 167a815d-9b46-477a-b2cb-fb652ee75fa1
+:DEPENDS_ON: 127f269e-ce4b-4fca-9f5d-6021ee10d45e
+:RESOURCES: isolated-herdr-desktop
+:END:
+Using the built binaries from task 1.2 and an isolated Herdr Desktop configuration and session, verify the caller-space label contract end to end without touching production core or the installed desktop application. Record observed pane facts, screenshots, and status output in the task evidence.
+*** Acceptance Criteria
+In an isolated Herdr Desktop session, ~planner~, ~architect~, and ~coordinator~ runs default to an independent pane in a new tab in the calling terminal space; one-shot roles stay as helper rows without panes by default; explicit ~--window tab~ gives a one-shot role a pane; explicit ~--window none~ suppresses a long-lived role pane; a caller without ~herdr.space~ yields headless ~auto~ and a typed ~desktop_space_unavailable~ refusal for explicit ~tab~; labels never copy ~herdr.tab~. Evidence names ~herdr-app ls~, ~herdr-app status~, and screenshots, and confirms no production binary or core was restarted.
+** TODO Install and observe the production desktop build after owner approval
+:PROPERTIES:
+:ID: 9e5f12af-1cd8-44b1-b946-e5f68b9e57d8
+:DEPENDS_ON: 167a815d-9b46-477a-b2cb-fb652ee75fa1
+:RESOURCES: production-desktop
+:END:
+Only after explicit owner authorization and a passing isolated validation, install the accepted binaries using the project install procedure and perform read-only production observation. Do not start a core from an agent shell with ambient environment variables or publish a release without owner action.
+*** Acceptance Criteria
+Owner approval is recorded before installation; the installed ~torcho~ and ~hc~ expose ~--window~ and no ~--panel~; production read-only checks show ~torcho ls --json~ without ~panel~ and new long-lived run terminals with the expected ~herdr.space~ label; ~herdr-app ls~ or window evidence confirms desktop panes as approved; no unrelated production session is altered.

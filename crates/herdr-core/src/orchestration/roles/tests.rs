@@ -1,6 +1,5 @@
 use super::*;
 
-use crate::orchestration::run::Panel;
 use crate::orchestration::run::hooks::{self, SpawnFlags};
 use crate::orchestration::run::{State, sample_record, with_lock};
 use crate::terminals::NewTerminal;
@@ -381,30 +380,19 @@ fn a_role_change_after_admission_is_refused() {
     assert_eq!(underway.role, "worker", "the stated role stands");
 }
 
-#[test]
-fn panel_values_are_the_recorded_three() {
-    // The panel vocabulary this child's isolation leaf proves against.
-    assert_eq!(Panel::default(), Panel::NoPanel);
-    assert_eq!(serde_json::to_string(&Panel::NoPanel).unwrap(), r#""none""#);
-    assert_eq!(serde_json::to_string(&Panel::Observe).unwrap(), r#""observe""#);
-    assert_eq!(serde_json::to_string(&Panel::Lead).unwrap(), r#""lead""#);
-}
-
-fn run_record(survival: crate::orchestration::run::Survival, panel: Panel) -> Run {
+fn run_record(survival: crate::orchestration::run::Survival) -> Run {
     let mut record = sample_record(State::Admitted);
     record.survival = survival;
-    record.panel = panel;
     record
 }
 
 #[test]
-fn a_delegated_worker_dies_with_its_parent_and_starts_panel_less() {
+fn a_delegated_worker_dies_with_its_parent() {
     // The flags come from the one shipped builder; nothing here forks a
-    // second derivation of die_with_parent or the panel flag.
-    let worker = run_record(crate::orchestration::run::Survival::EphemeralParent, Panel::NoPanel);
-    let SpawnFlags { die_with_parent, outside_panel } = hooks::spawn_flags(&worker);
+    // second derivation of die_with_parent.
+    let worker = run_record(crate::orchestration::run::Survival::EphemeralParent);
+    let SpawnFlags { die_with_parent } = hooks::spawn_flags(&worker);
     assert!(die_with_parent, "a delegated worker dies with its parent");
-    assert!(outside_panel, "a panel-none run starts without a viewer");
 
     // The admission default path end to end: a worker is admitted
     // ephemeral_parent by child 2's policy defaults, and the flags follow.
@@ -561,10 +549,10 @@ fn stripped_labels_change_no_lease_decision() {
     assert_eq!(stripped_records, labelled_records, "the records are identical without the labels");
 }
 
-// ---- I27: a panel-none run has no viewer and holds the headless size;
+// ---- I27: a run terminal starts headless and unsized with no viewer;
 // a later attach changes nothing on the record.
 
-fn core_with_run_terminal(panel: Panel, role: Role) -> (std::sync::Arc<crate::runtime::Core>, u32) {
+fn core_with_run_terminal(role: Role) -> (std::sync::Arc<crate::runtime::Core>, u32) {
     use crate::api::CoreInfo;
     use crate::paths::Paths;
     use crate::runtime::Core;
@@ -583,7 +571,6 @@ fn core_with_run_terminal(panel: Panel, role: Role) -> (std::sync::Arc<crate::ru
     let settings = crate::config::load(&core.paths.config).expect("settings");
     let (cols, rows) = settings.headless().expect("headless");
     let mut record = sample_record(crate::orchestration::run::State::Executing);
-    record.panel = panel;
     record.role = role.name().into();
     record.history.clear();
     let mut st = core.lock();
@@ -602,31 +589,22 @@ fn core_with_run_terminal(panel: Panel, role: Role) -> (std::sync::Arc<crate::ru
 }
 
 #[test]
-fn panel_none_has_no_viewer() {
-    let (core, id) = core_with_run_terminal(Panel::NoPanel, Role::Worker);
+fn a_run_terminal_starts_headless_with_no_viewer() {
+    let (core, id) = core_with_run_terminal(Role::Worker);
     {
         let st = core.lock();
         let t = &st.reg.terminals[&id];
         assert!(!t.sized, "born unsized");
         let settings = crate::config::load(&core.paths.config).expect("settings");
         assert_eq!((t.cols, t.rows), settings.headless().expect("headless"), "the headless size");
-        assert!(st.viewers.get(&id).is_none_or(|vs| vs.is_empty()), "no viewer for a panel-none run");
-        // The run record bound to this terminal keeps panel none.
-        let bound = st
-            .orchestration
-            .runs
-            .runs
-            .values()
-            .find(|r| r.terminal.as_deref() == Some(t.address.as_str()))
-            .expect("bound run");
-        assert_eq!(bound.panel, Panel::NoPanel);
+        assert!(st.viewers.get(&id).is_none_or(|vs| vs.is_empty()), "no viewer until attach");
     }
     drop(core);
 }
 
 #[test]
 fn a_later_attach_changes_nothing_in_the_record() {
-    let (core, id) = core_with_run_terminal(Panel::NoPanel, Role::Worker);
+    let (core, id) = core_with_run_terminal(Role::Worker);
     let record_bytes_before = {
         let st = core.lock();
         serde_json::to_vec(&st.orchestration.runs.snapshot()).expect("serializes")

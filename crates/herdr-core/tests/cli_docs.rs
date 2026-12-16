@@ -361,6 +361,16 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "torcho delegate help marks workspace reuse coordinator-only: {}",
         reference["delegate"]
     );
+    assert!(
+        reference["delegate"].contains("--window") && reference["delegate"].contains("auto"),
+        "torcho delegate help names the window option: {}",
+        reference["delegate"]
+    );
+    assert!(
+        !reference["delegate"].contains("--panel"),
+        "torcho delegate help omits the retired panel option: {}",
+        reference["delegate"]
+    );
 
     let supervision = include_str!("../src/skill/supervision.md");
     let references = [

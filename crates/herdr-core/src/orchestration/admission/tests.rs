@@ -719,7 +719,6 @@ fn sample_run(change: &str, leaf: &str) -> crate::orchestration::run::Run {
         park_reason: None,
         reclaim_policy: ReclaimPolicy::WhenDone,
         survival: Survival::EphemeralParent,
-        panel: crate::orchestration::run::Panel::NoPanel,
         role: "worker".into(),
         work_role: Some("worker".into()),
         task: TaskRef::openspec(change, leaf),

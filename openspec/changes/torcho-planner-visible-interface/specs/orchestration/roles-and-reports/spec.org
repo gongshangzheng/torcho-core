@@ -1,0 +1,29 @@
+#+TITLE: roles-and-reports Spec Delta
+
+* REMOVED Requirements
+
+** Requirement: Panel none is the default and means no viewer at the headless size
+Reason: The stored `panel` field never mounted a viewer or Desktop pane; the approved interface contract removes the field and its old values, and uses the caller's `herdr.space` terminal label for desktop visibility.
+
+* ADDED Requirements
+
+** Requirement: Default Desktop visibility follows work-role lifecycle
+~run.delegate~ SHALL choose default Desktop visibility by work role at
+admission: ~planner~, ~architect~, and ~coordinator~ use the visible default,
+while other roles stay headless. Profile permission lowering and ~--survival~
+or ~--reclaim-policy~ overrides SHALL NOT change that default; explicit
+~--window~ overrides visibility without changing permissions, leases,
+lifecycle, acceptance, or report disposition. Visibility SHALL NOT grant
+another role's operations.
+
+*** Scenario: Long-lived work roles default to visible
+- *WHEN* a ~planner~, ~architect~, or ~coordinator~ run is delegated with default ~window~
+- *THEN* the role uses the visible Desktop default from run-lifecycle, regardless of profile permission or survival and reclaim overrides
+
+*** Scenario: Other work roles default to headless
+- *WHEN* an ~executor~, ~reviewer~, ~explorer~, ~tester~, ~writer~, ~researcher~, or ~worker~ run is delegated with default ~window~
+- *THEN* the run starts without a Desktop pane unless the request explicitly asks for one
+
+*** Scenario: Visibility does not change role operations
+- *WHEN* a visible planner run calls a coordinator operation such as ~workspace.merge~
+- *THEN* the daemon refuses with the existing role denial naming the stated role and operation

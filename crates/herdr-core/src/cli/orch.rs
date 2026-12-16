@@ -750,5 +750,20 @@ mod tests {
             }
             _ => panic!("expected delegate"),
         }
+        for window in ["auto", "tab", "none"] {
+            let parsed = Cli::try_parse_from([
+                "torcho", "delegate", "/repo", "demo", "leaf-1", "--window", window, "--", "true",
+            ])
+            .expect("window value parses");
+            match parsed.cmd {
+                Cmd::Delegate(p) => assert_eq!(p.window.as_deref(), Some(window)),
+                _ => panic!("expected delegate"),
+            }
+        }
+        assert!(
+            Cli::try_parse_from(["torcho", "delegate", "/repo", "demo", "leaf-1", "--panel", "none", "--", "true",])
+                .is_err(),
+            "the retired --panel flag is not accepted"
+        );
     }
 }

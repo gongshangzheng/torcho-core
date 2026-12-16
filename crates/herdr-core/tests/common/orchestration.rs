@@ -199,7 +199,7 @@ pub fn seed(s: &Session, state: &str, acceptance: &[String]) -> Value {
     std::fs::create_dir_all(&dir).unwrap();
     let run = json!({
         "run_id":"run1", "attempt":1, "state":state, "reclaim_policy":"when_done", "survival":"independent",
-        "panel":"none", "role":"coordinator", "task":{"change":"demo", "leaf":"leaf"},
+        "role":"coordinator", "task":{"change":"demo", "leaf":"leaf"},
         "terminal":"t1", "workspace_id":"ws1", "lease_id":"lease1", "evidence":{"recorded":false},
         "report":{"status":"preserved", "location":"reports/run1-1.txt", "attempt":1},
         "last_exit":{"code":0,"observed_ms":1}, "acceptance":acceptance, "created_ms":1, "updated_ms":1, "history":[],

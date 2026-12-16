@@ -1,0 +1,90 @@
+#+TITLE: run-lifecycle Spec Delta
+
+* MODIFIED Requirements
+
+** Requirement: The record carries the master's field list
+=Run= SHALL 保留原有字段（包括 =acceptance=、=parent_terminal=、
+=parent_exited_ms= 和 =handover=）与 =park_reason= 只在停放时出现的约束。
+=TaskRef= SHALL 保留必填字符串 =change=、=leaf=，并以缺省为 OpenSpec 的来源字段
+区分直传。所有新准入记录 SHALL 持久化仓库身份和声明快照；直传记录 SHALL 显式
+标记来源，并保存 id 和传入的可选标题。结构化工作角色字段 =work_role= SHALL 带缺省
+反序列化，旧记录缺失该字段时读取回落为既有 =role= 权限词。新增存储字段 SHALL 可缺省，序列化旧记录时
+省略缺省新增字段；图来源旧记录缺少必填任务字段仍按记录错误处理。运行记录 SHALL
+不携带 =panel= 字段；读取旧记录时未知的 =panel= 键 SHALL 被忽略，下次写回不会
+重新出现。
+
+*** Scenario: A park reason exists exactly while parked
+- *WHEN* 调用方读取停放的运行记录
+- *THEN* 记录具有停放类型、具体原因与解除条件
+
+*** Scenario: An unparked record carries no park reason
+- *WHEN* 调用方读取未停放的运行记录
+- *THEN* 记录省略停放原因
+
+*** Scenario: Acceptance is written at admission and immutable
+- *WHEN* 调用方派发带验收命令的运行，之后尝试改写验收命令
+- *THEN* 运行保留准入时的命令，后续请求被拒绝并指出字段
+
+*** Scenario: Load refuses park fields that disagree with the state
+- *WHEN* =runs.json= holds a terminated record carrying =parked_from= or =park_reason=, or a parked record missing either
+- *THEN* =Table::load= treats the file as unreadable, =unreadable_tables= reports it, and no write replaces it
+
+*** Scenario: Load refuses two live runs bound to one terminal
+- *WHEN* =runs.json= holds two non-terminal records bound to the same terminal and machine
+- *THEN* =Table::load= treats the file as unreadable rather than picking one
+
+*** Scenario: Rounds are bounded like history
+- *WHEN* a long-lived run records more than 32 ended turns
+- *THEN* the record keeps the 32 newest rounds and the file stays bounded
+
+*** Scenario: Parent relation and handover fields persist with backward compatibility
+- *WHEN* 启动时的 =runs.json= 含无新增字段的有效旧记录及新图、直传记录
+- *THEN* =unreadable_tables= 不报告该表，快照重读保留旧字段、接手记录及两种新声明，重新序列化旧记录时不写入缺省的新增字段
+
+*** Scenario: Legacy run files fall back to the permission word as work role
+- *WHEN* a run record written before this change lacks ~work_role~ and carries ~role: "reviewer"~
+- *THEN* the loaded record and its API view expose work role ~reviewer~ with no rewrite or data loss
+
+*** Scenario: Legacy panel keys are ignored and not written back
+- *WHEN* ~runs.json~ contains a legacy row carrying ~panel~ with any of its old values
+- *THEN* ~Table::load~ accepts the row, the loaded record behaves identically, and serialization writes no ~panel~ key
+
+* REMOVED Requirements
+
+** Requirement: Panel is a recorded property and never a dispatch default
+Reason: The `panel` values were stored and displayed without mounting any viewer; the approved desktop interface contract replaces them with the caller's `herdr.space` label and the `--window` choice, and removes the old record field and its vocabulary.
+
+* ADDED Requirements
+
+** Requirement: Desktop interface uses the calling terminal's Herdr space label
+~run.delegate~ SHALL choose Desktop visibility through ~--window auto|tab|none~
+(default ~auto~). ~auto~ adds the caller terminal's ~herdr.space~ for ~planner~,
+~architect~, and ~coordinator~; ~tab~ adds it for any role; ~none~ adds none.
+Only ~herdr.space~ is copied, never ~herdr.tab~. Missing caller space keeps
+~auto~ headless and refuses ~tab~ with ~desktop_space_unavailable~ before
+writes. Labels SHALL NOT affect permissions, admission, leases, lifecycle,
+verdicts, or acceptance.
+
+*** Scenario: Long-lived roles copy the calling space without the caller tab
+- *WHEN* a ~planner~, ~architect~, or ~coordinator~ run is delegated with default ~window~ from a calling terminal carrying ~herdr.space~ and ~herdr.tab~
+- *THEN* the run terminal carries the caller's ~herdr.space~ value, carries no ~herdr.tab~, and keeps its ~torcho.*~ labels and parent relation
+
+*** Scenario: One-shot roles stay headless unless overridden
+- *WHEN* an ~executor~, ~reviewer~, ~explorer~, ~tester~, ~writer~, ~researcher~, or ~worker~ run is delegated with default ~window~
+- *THEN* its terminal carries no ~herdr.space~ label unless ~--window tab~ is given
+
+*** Scenario: Explicit window overrides follow the requested visibility
+- *WHEN* ~--window tab~ is given for a one-shot role or ~--window none~ is given for a long-lived role from a caller carrying ~herdr.space~
+- *THEN* ~tab~ adds the caller's ~herdr.space~ and ~none~ adds no ~herdr.space~
+
+*** Scenario: Missing calling space keeps auto headless and refuses explicit tab
+- *WHEN* the calling terminal has no ~herdr.space~ and delegation uses ~auto~ or ~tab~
+- *THEN* ~auto~ starts without a Desktop label, while ~tab~ returns ~desktop_space_unavailable~ before writing any run record, workspace, lease, or terminal
+
+*** Scenario: Desktop tab close uses the existing termination path
+- *WHEN* a person closes a run's Desktop tab
+- *THEN* the terminal ends through the existing terminal termination path and the run follows its normal exit observation
+
+*** Scenario: Desktop labels do not change lifecycle verdicts
+- *WHEN* a run terminal carries the copied ~herdr.space~ label and a matching run terminal has no Desktop label
+- *THEN* both runs keep the stated work role's permissions, lifecycle defaults, lease classification, exit verdict, and acceptance evidence

@@ -270,7 +270,6 @@ pub struct RunView {
     pub work_role: String,
     #[serde(default)]
     pub acceptance: Vec<String>,
-    pub panel: String,
     pub survival: String,
     pub reclaim_policy: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -368,10 +367,10 @@ pub struct DelegateParams {
     /// Program and arguments for the run terminal.
     #[arg(last = true, allow_hyphen_values = true)]
     pub program: Vec<String>,
-    /// `none` (default), `observe`, or `lead`.
+    /// `auto` (default), `tab`, or `none`.
     #[arg(long)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub panel: Option<String>,
+    pub window: Option<String>,
     /// `ephemeral_parent` (one-shot role default) or `independent` (planner, architect, coordinator default).
     #[arg(long)]
     #[serde(default, skip_serializing_if = "Option::is_none")]

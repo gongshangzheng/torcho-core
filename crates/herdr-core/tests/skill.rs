@@ -213,6 +213,9 @@ fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
         "parent_terminal",
         "precedence over a coordinator token",
         "never reads",
+        "--window auto|tab|none",
+        "herdr.space",
+        "desktop_space_unavailable",
     ] {
         assert!(SKILL.contains(needle), "supervision manual misses {needle:?}");
     }
@@ -221,6 +224,8 @@ fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
         "torcho.perm",
         "torcho.title",
         "torcho.run",
+        "herdr.space",
+        "desktop_space_unavailable",
         "<work-role>-<short>",
         "TORCHO_ROLE",
         "TORCHO_PERM",
@@ -277,6 +282,8 @@ fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
         "notes = false",
         "torcho send <run_id> <text>",
         "mid-turn input",
+        "--window auto",
+        "desktop_space_unavailable",
         "nor adds an entry to `rounds[]`",
         "Read the live screen with `torcho read <run_id>`",
         "Observe and remind while a run is executing",

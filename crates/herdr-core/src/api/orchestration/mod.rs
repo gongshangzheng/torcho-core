@@ -112,7 +112,6 @@ fn run_view_in_state(st: Option<&crate::runtime::State>, record: &Run) -> RunVie
         role: record.role.clone(),
         work_role: record.work_role.clone().unwrap_or_else(|| record.role.clone()),
         acceptance: record.acceptance.clone(),
-        panel: wire(&record.panel),
         survival: wire(&record.survival),
         reclaim_policy: wire(&record.reclaim_policy),
         terminal: record.terminal.clone(),
@@ -247,6 +246,7 @@ mod role_mount;
 mod run;
 mod swarm;
 mod terminal_io;
+mod window;
 mod workspace;
 
 pub(in crate::api) use delegate::*;

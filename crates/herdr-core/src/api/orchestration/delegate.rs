@@ -1,3 +1,4 @@
+use super::window;
 use super::*;
 use crate::orchestration::roles::{
     KIND_ROLE_DENIED, WorkRole, delegation_permission_refusal, delegation_refusal, may_delegate_work_role,
@@ -226,7 +227,7 @@ fn parse_mode(p: &DelegateParams) -> Result<DelegateMode, RpcError> {
 }
 
 pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Result<DelegateResult, RpcError> {
-    use crate::orchestration::run::{Panel, ReclaimPolicy, Survival, TaskRef};
+    use crate::orchestration::run::{ReclaimPolicy, Survival, TaskRef};
     let caller_role = gate(
         core,
         p.coordinator_token.as_deref(),
@@ -254,12 +255,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             "delegate needs a program to run in the run terminal: torcho delegate <spec> -- <program...>",
         ));
     }
-    let panel = match p.panel.as_deref() {
-        None | Some("none") => Panel::NoPanel,
-        Some("observe") => Panel::Observe,
-        Some("lead") => Panel::Lead,
-        Some(other) => return Err(RpcError::invalid_params(format!("panel {other:?} is not none, observe, or lead"))),
-    };
+    let window = window::Window::parse(p.window.as_deref())?;
     let survival = match p.survival.as_deref() {
         None => None,
         Some("ephemeral_parent") => Some(Survival::EphemeralParent),
@@ -372,6 +368,8 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             role_source,
         ));
     }
+    let caller_space = window::caller_space(core, p.caller.as_deref());
+    let desktop_space = window::desktop_space(window, work_role, p.caller.as_deref(), caller_space.as_deref())?;
 
     let sample_now = now_ms();
     let live_terminals = {
@@ -599,7 +597,6 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             park_reason: None,
             reclaim_policy: ReclaimPolicy::WhenDone,
             survival: Survival::EphemeralParent,
-            panel,
             role: "worker".into(),
             work_role: None,
             task: match &mode {
@@ -750,6 +747,10 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
     env.insert("TORCHO_LEASE_TOKEN".into(), token_hex);
     env.insert("TORCHO_LEASE_GENERATION".into(), next_generation.to_string());
     role_mount.insert_env(&mut env, work_role, profile.permission, &run_id, &profile);
+    let mut labels = role_mount.labels(work_role, profile.permission, &run_id);
+    if let Some(space) = desktop_space {
+        labels.push(crate::api::types::Label(window::SPACE_LABEL.into(), space));
+    }
     let run_params = RunParams {
         argv: p.program.clone(),
         line: None,
@@ -759,7 +760,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         cwd: Some(workspace.path.clone()),
         on: None,
         env,
-        labels: role_mount.labels(work_role, profile.permission, &run_id),
+        labels,
         parent: p.caller.clone(),
         no_parent: p.caller.is_none(),
         no_notify: false,

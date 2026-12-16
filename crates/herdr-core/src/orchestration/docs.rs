@@ -59,7 +59,6 @@ pub fn entry(st: &CoreState, record: &Run) -> Value {
         "attempt": record.attempt,
         "state": state_name(record.state),
         "role": record.role,
-        "panel": record.panel,
         "survival": record.survival,
         "change": record.task.change,
         "leaf": record.task.leaf,

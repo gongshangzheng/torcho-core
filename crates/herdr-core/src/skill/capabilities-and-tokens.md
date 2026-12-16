@@ -13,8 +13,8 @@ CLI sends the empty value, which the daemon refuses. The
 file must be mode 0600, owned by the current user, and hold one 64-character
 hexadecimal value with at most one trailing newline. A loose, malformed, or
 oversized file is rejected with a `coordinator_token_rejected` diagnostic
-naming the reason and path, the daemon stays unauthenticated, and terminal
-panels still start. `scripts/install-local.sh` prepares the file before any
+naming the reason and path, the daemon stays unauthenticated, and ordinary
+terminals still start. `scripts/install-local.sh` prepares the file before any
 core restart when it is missing: it generates one token at mode 0600 in a
 mode 0700 directory, or migrates an existing `herdr-core/coordinator.token`
 that is already mode 0600. Caller terminal addresses provide attribution only.

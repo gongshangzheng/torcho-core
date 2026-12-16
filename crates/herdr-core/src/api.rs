@@ -249,7 +249,7 @@ methods! { Ctx<'_>;
         errors ["role_denied", "invalid_params", "internal"];
     "run.delegate" => orchestration::run_delegate, DelegateParams => DelegateResult,
         "Delegate one OpenSpec leaf or a direct task: input validation, admission, workspace, terminal start with the lease token in its environment, lease acquisition, then Admitted to Provisioned to Executing.",
-        errors ["role_denied", "invalid_params", "unavailable", "repo_not_registered", "leaf_held", "internal"];
+        errors ["role_denied", "invalid_params", "desktop_space_unavailable", "unavailable", "repo_not_registered", "leaf_held", "internal"];
     "run.list" => orchestration::run_list, RunListParams => RunListResult,
         "List run records, optionally filtered by state or run id.",
         errors ["invalid_params", "internal"];

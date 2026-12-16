@@ -175,12 +175,7 @@ view from `openspec task graph` shows what can run first: runnable leaves are
 leftmost and leaves in the same wave sit in the same column, while admission facts come
 from `torcho graph`.
 
-A run's panel is `none` unless `--panel observe` or `--panel lead` is given; a
-headless run is the normal case. Lifecycle defaults are by work role; see
-"Long-lived and one-shot runs" below. Parent inheritance
-is automatic and has no separate parent-selection flag: when the calling
-terminal environment carries `HC_TERMINAL_ID`, the run terminal inherits that
-calling terminal.
+A run's Desktop pane is chosen by `--window auto|tab|none` (default `auto`). Under `auto`, `planner`, `architect`, and `coordinator` runs add the calling terminal's `herdr.space` label so Herdr Desktop shows the run in a new tab in that space; every other role stays headless unless requested. `--window tab` adds the label for any role and `--window none` suppresses it. The run terminal never copies the caller's `herdr.tab` label. When the calling terminal has no `herdr.space`, `auto` starts the run without a Desktop pane and `--window tab` refuses with `desktop_space_unavailable` before writing the run record, workspace, lease, or terminal. The labels affect only Desktop presentation; role authorization, admission, leases, lifecycle, acceptance, and exit decisions do not read them. Closing the Desktop tab uses the existing terminal termination path. Lifecycle defaults are by work role; see "Long-lived and one-shot runs" below. Parent inheritance is automatic and has no separate parent-selection flag: when the calling terminal environment carries `HC_TERMINAL_ID`, the run terminal inherits that calling terminal.
 
 ## Work roles and profiles
 
@@ -240,7 +235,7 @@ direct task has no unscoped form. Repeat
 `--resource` for exclusive resource tokens; `worktree/<name>` participates in
 conflict checks as a token and does not name a workspace. Direct tasks carry no
 dependency field; cross-task serialization uses `--resource` tokens. Role,
-panel, survival, reclaim policy, and acceptance commands keep their existing
+window, survival, reclaim policy, and acceptance commands keep their existing
 meanings, and direct identifiers use their own namespace separate from OpenSpec
 change and leaf keys. `torcho ls` and `torcho get` show `source`, `task_id`,
 `title`, and the frozen `claim` for direct runs; graph runs keep their change

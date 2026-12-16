@@ -12,10 +12,15 @@ pub const KIND_POLICY_IMMUTABLE: &str = "policy_immutable";
 /// long-lived, while `architect` shares that tier and every other work role
 /// is one-shot.
 pub fn defaults_for(work_role: Option<&str>, _role: &str) -> (ReclaimPolicy, Survival) {
-    match work_role {
-        Some("coordinator" | "planner" | "architect") => (ReclaimPolicy::Never, Survival::Independent),
-        _ => (ReclaimPolicy::WhenDone, Survival::EphemeralParent),
+    if is_long_lived(work_role) {
+        (ReclaimPolicy::Never, Survival::Independent)
+    } else {
+        (ReclaimPolicy::WhenDone, Survival::EphemeralParent)
     }
+}
+
+pub fn is_long_lived(work_role: Option<&str>) -> bool {
+    matches!(work_role, Some("coordinator" | "planner" | "architect"))
 }
 
 /// Write both policy fields on a record that has only just been admitted: in

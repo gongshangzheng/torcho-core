@@ -192,7 +192,7 @@ fn terminate_run(s: &Session, run_id: &str) {
 fn record(run_id: &str, task: Value, extra: Value) -> Value {
     let mut row = json!({
         "run_id": run_id, "attempt": 1, "state": "executing", "reclaim_policy": "when_done",
-        "survival": "independent", "panel": "none", "role": "worker", "task": task,
+        "survival": "independent", "role": "worker", "task": task,
         "evidence": {"recorded": false},
         "report": {"status": "unknown", "attempt": 1},
         "last_exit": {}, "acceptance": [], "created_ms": 1, "updated_ms": 1, "history": [],
@@ -428,7 +428,7 @@ fn direct_rpc_validation_refuses_invalid_modes_identifiers_and_scopes_without_si
         let message = err["message"].as_str().unwrap_or_default();
         assert!(message.contains(needle), "{label}: message names {needle:?}: {message}");
         assert!(
-            !message.contains("panel") && !message.contains("role"),
+            !message.contains("window") && !message.contains("role"),
             "{label} reached mode validation before provisioning: {message}"
         );
     }

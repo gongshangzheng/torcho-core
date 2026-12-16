@@ -1,0 +1,57 @@
+#+TITLE: Design
+
+* Context
+
+本设计承接 ~openspec/changes/torcho-planner-visible-interface/proposal.org~ 中已由主人批准的取舍。第一轮只读审计证明旧 ~panel~ 三值字段只被解析、存盘和展示，未到达任何查看器或 Herdr Desktop 挂载路径；生产 0.1.23 中 ~panel=lead~ 的 planner 终端没有 ~herdr.space~ 标签，只出现在父终端的 helper 子行。主人确认：~planner~、~architect~、~coordinator~ 默认在调用者的 Herdr Desktop 空间新建标签页显示，其它工作角色默认无桌面窗格；删除旧 ~panel~ 机制且不保留兼容映射；显式覆盖采用 ~--window auto|tab|none~；调用者没有 ~herdr.space~ 时 ~auto~ 无窗格启动，显式 ~tab~ 在写任何记录前以类型化错误拒绝。
+
+当前工作阶段只完成非构建侧的实现、测试编写、手册更新和规格文档，运行在隔离工作树分支 ~gongshangzheng/planner-ui-audit-proposal~ 上，基准提案提交为 ~6e5e16d~。本阶段明确不启动 Cargo 或 rustc，不调用模型或生产 core，不安装或重启 Herdr Desktop、~hc~ 或 ~torcho~，不做真实 GUI 验收；只允许 OpenSpec 严格校验、rustfmt 静态检查、~git diff --check~ 和静态检查。OpenRPC Schema 的实际重生成、Cargo 测试与真实隔离桌面验证留待后续已授权阶段。
+
+* Goals / Non-Goals
+
+目标是把“planner 有界面”变成 Herdr Desktop 可验证的终端标签契约，并移除不生效的旧字段。实现覆盖三部分：在派发入口解析 ~--window~ 并按准入工作角色决定是否把调用者终端的 ~herdr.space~ 附加到新运行终端；删除 ~Panel~、~Run.panel~、~DelegateParams.panel~、~RunView.panel~、~outside_panel~、~--panel~ 与旧文档断言；用单元测试、真实核心集成测试和手册更新固定上述行为及边界。
+
+非目标包括：不改变角色权限操作表、~gate~、~role_config~ 角色契约或 ~role_mount~ 的角色契约；不新增核心到 Herdr Desktop 的控制 API，不调用 ~herdr-app do~，不生成伪造空间 id；不修改侧边栏读取的角色标签契约；不在本阶段重生成已提交的 ~schema/hc.openrpc.json~，不运行共享目标目录上的 Cargo 命令，也不安装或观察生产 core。
+
+* Decisions
+
+** 选项与记录字段
+
+~DelegateParams~ 用 ~window: Option<String>~ 表达 ~--window~，只接受 ~auto~、~tab~、~none~，省略等价于 ~auto~；未知值在派发入口返回 ~invalid_params~。旧 ~panel~ 参数和 ~--panel~ 旗标从参数类型与 clap 表面移除，旧 RPC 请求附带的未知 ~panel~ 键按 serde 缺省规则被忽略，不做 ~none~、~observe~、~lead~ 到新值的翻译。~window~ 只影响终端启动标签，不写入 ~Run~ 记录，因此 ~RunView~ 和文档输出不再有 ~panel~ 或 ~window~ 字段。~Run~ 与终端记录上的旧 ~panel~ 键由 serde 忽略，并在下一次快照写回时消失；旧记录加载成功的测试固定这一点。
+
+** 工作角色默认与显式覆盖**
+
+默认可见性依据派发入口解析后的工作角色，而不是原始 role 文本或降低后的 profile 权限。~orchestration/run/policy.rs~ 抽出单一判定 ~is_long_lived(work_role)~，生命周期默认值与窗口默认共同使用它：~planner~、~architect~、~coordinator~ 为长驻角色，默认在 ~auto~ 下复制调用者空间标签；其它七个工作角色在 ~auto~ 下不写入桌面标签。~--window tab~ 对任意角色请求桌面窗格，~--window none~ 对任意角色抑制桌面窗格；~--survival~ 与 ~--reclaim-policy~ 不参与窗口选择，profile 降权也不改变工作角色，因此不改变默认界面。这样保持现有“准入时工作角色决定生命周期”的口径，并避免修改 ~roles.rs~ 的操作权限表。
+
+** 桌面空间标签解析与失败边界**
+
+~api/orchestration/window.rs~ 持有窗口枚举、解析函数、~herdr.space~ 常量与错误类型名 ~desktop_space_unavailable~。~delegate.rs~ 在确认程序非空、解析窗口与角色配置后，读取 ~p.caller~ 对应终端的标签：以 ~addr::local(caller, &core.info.id, &core.info.name)~ 解析本地终端地址，再经核心终端注册表取得标签；调用者缺失、远端地址、解析失败或标签为空都按缺少桌面空间处理，不猜测、不 fallback 到父终端之外的来源。~auto~ 在缺少空间时静默无窗格启动；~tab~ 在写入准入记录、创建工作区、写租约或启动终端之前返回 ~desktop_space_unavailable~，消息命名 ~--window tab~ 与 ~herdr.space~。
+
+选择桌面窗格时，只把调用者终端的 ~herdr.space~ 值追加到 ~role_mount.labels(work_role, profile.permission, run_id)~ 已生成的标签列表末尾，绝不复制 ~herdr.tab~ 或其它调用者标签，也不改变父终端参数、环境变量或角色说明文件。缺少空间或无桌面窗格时不追加任何标签。Herdr Desktop 按既有标签契约在调用者空间创建新标签页和独立窗格；关闭标签页沿用核心现有终端终止路径，核心不增加额外钩子，标签也不进入租约、准入、退出观察或验收判定。
+
+** 旧字段删除与测试分层**
+
+删除 ~Panel~ 枚举、~Run.panel~、~DelegateParams.panel~、~RunView.panel~、~SpawnFlags.outside_panel~、~spawn_flags~ 中的 panel 派生和相应文档标记；保持 ~die_with_parent~ 只由 ~Survival~ 决定。~window/tests.rs~ 覆盖解析、角色矩阵、显式覆盖、缺失空间与空空间；~run.rs~ 覆盖旧 ~panel~ 记录读取和写回消失；~cli/orch.rs~ 覆盖新旗标解析与旧旗标拒绝。真实核心集成测试放在 ~crates/herdr-core/tests/orchestration_window.rs~，用真实终端和隔离目录验证标签复制、不复制 ~herdr.tab~ 与其它标签、一次性角色默认无标签、显式覆盖、~auto~ 无空间 headless、以及显式 ~tab~ 拒绝发生在任何记录、工作区、租约或终端写入之前。测试不通过 mock 替换实现。
+
+** 文件所有权与并行边界**
+
+本变更独占的新文件是 ~api/orchestration/window.rs~、~api/orchestration/window/tests.rs~、~tests/orchestration_window.rs~、四个规格增量和本变更的 OpenSpec 制品。共享文件只做窗口、字段删除和文档同步所需的最小改动：~orchestration/run.rs~、~run/hooks.rs~、~run/policy.rs~、~api/types/orchestration.rs~、~api/orchestration/delegate.rs~、~api/orchestration/mod.rs~、~orchestration/docs.rs~、~api.rs~ 的方法表错误列表、~cli/orch.rs~、监督手册与角色/生命周期参考、相关测试夹具和 skill 测试。明确不触碰 ~roles.rs~ 操作表、~gate~、~role_config~ 与 ~role_mount~ 的角色契约；与在途 97、99、104 共享的文件保持最小 diff，后续按已定顺序合并后 rebase，冲突时保留各在途变更的新增操作与角色逻辑，只叠加本变更的窗口语义。
+
+** OpenRPC 生成配置与验证门槛**
+
+方法表条目已更新 ~run.delegate~ 的错误类型列表与参数/结果类型引用，使后续 ~HC_UPDATE_SCHEMA=1 cargo test --locked -p herdr-core --test m0~ 从代码生成包含 ~window~、不含 ~panel~ 的 Schema；本阶段不直接编辑或提交 ~schema/hc.openrpc.json~。非构建阶段完成后可证明的静态门槛是：~openspec validate torcho-planner-visible-interface --strict~ 通过，改动 Rust 文件的 ~rustfmt --check~ 通过，~git diff --check~ 通过。未运行的门槛必须在交接中明确列出：完整 Cargo 测试、~just check~、Schema 重生成后的 m0 一致性和真实隔离 Herdr Desktop 验收。
+
+* Risks / Trade-offs
+
+缺少调用者 ~herdr.space~ 时 ~--window auto~ 保持无窗格，用户不会看到伪称的新空间界面；显式需要界面时必须从桌面终端启动或显式处理拒绝。~desktop_space_unavailable~ 的拒绝发生在读取待派发工作区和角色配置之后、写任何运行资源之前，因此不会留下半成品记录或工作树。远端调用者当前无法提供本地标签，按缺少空间处理是保守的 fail-closed 边界；若以后需要远端桌面挂载，需要另行设计跨机标签传递。
+
+旧 ~runs.json~ 中的 ~panel~ 值被忽略且写回时消失，无法再从记录中区分历史 ~observe~ 与 ~lead~；这是有意删除失效字段的代价，历史行为本来不因该值改变。旧 RPC 客户端附带 ~panel~ 的未知键会被 serde 忽略而非报错，旧 CLI 的 ~--panel~ 则被 clap 拒绝；两种行为都不提供旧值语义。代码侧已完成但 ~schema/hc.openrpc.json~ 尚未重生成，因此在运行 m0 测试前 Schema 与代码不一致属于已知中间状态；完成合并前必须执行重新生成并检查差异。
+
+桌面窗格的实际出现仍依赖 Herdr Desktop 读取标签和调用者空间仍然存在；核心集成测试只能证明标签和边界，不能证明窗口绘制。关闭标签页结束终端沿用核心现有本地终端终止信任边界，不在本变更新增确认或权限钩子。
+
+* Migration Plan
+
+先应用本分支的代码、测试和文档改动，保留旧记录忽略读取行为；不迁移历史 JSON，不做字段兼容映射。随后在共享 Cargo 目标目录空闲的窗口执行 ~HC_UPDATE_SCHEMA=1 cargo test --locked -p herdr-core --test m0~ 重生成并复核 ~schema/hc.openrpc.json~，再运行 ~cargo test --locked -p herdr-core~ 与 ~just check~（依赖未变，无需 ~just notices~）。之后在隔离 Herdr Desktop 配置与会话中验证长驻角色新标签页、一次性角色 helper、显式 ~window~ 覆盖和无空间拒绝；生产安装与 0.1.23 只读观察只在主人另行批准后进行，必要时回退为恢复旧提交和旧二进制，不保留数据迁移脚本。
+
+* Open Questions
+
+是否有阻塞本阶段的问题：无。后续执行顺序和验证环境仍由主人决定：Cargo 测试与 Schema 重生成在共享目标目录空闲时由后续授权任务执行；真实隔离桌面验收需要可用桌面环境；生产安装和只读观察需要单独授权。

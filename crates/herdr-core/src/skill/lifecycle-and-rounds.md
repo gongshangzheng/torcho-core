@@ -20,6 +20,15 @@ independent; both record the calling terminal as `parent_terminal`. Reclaim
 policy governs only the run record: no policy deletes a physical worktree or
 branch, and `torcho reap` and `torcho close` never run `git worktree remove`.
 
+Desktop visibility follows the same role split independently of a lowered
+profile permission and of explicit `--survival` or `--reclaim-policy` overrides.
+The default `--window auto` gives `planner`, `architect`, and `coordinator` runs
+a Desktop pane in the calling terminal's `herdr.space` and keeps one-shot roles
+headless. `--window tab` requests a pane for any role, and `--window none`
+suppresses it. A missing calling `herdr.space` makes `auto` headless and
+refuses explicit `tab` with `desktop_space_unavailable` before any record, workspace, lease, or terminal is
+created.
+
 A long-lived run needs a program that stays alive between prompts, such as
 interactive `pi` without `-p`. A one-shot program (`pi -p`, a script, a test
 command) exits when its turn ends whatever the policy says, and the run then
