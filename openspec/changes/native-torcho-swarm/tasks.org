@@ -3,7 +3,7 @@
 #+OPENSPEC_TASK_MODEL: leaf-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 
-* TODO Persist and govern swarm membership
+* DOING Persist and govern swarm membership
 :PROPERTIES:
 :ID: 1f05eab7-ca8f-4d32-8c0a-d521a186e205
 :FILES: crates/herdr-core/src/orchestration/swarm.rs,crates/herdr-core/src/orchestration/swarm/**,crates/herdr-core/src/orchestration/roles.rs,crates/herdr-core/src/orchestration/roles/**,crates/herdr-core/src/api/orchestration/swarm.rs,crates/herdr-core/tests/orchestration_swarm.rs

@@ -1,0 +1,202 @@
+#+TITLE: orchestration/swarm Specification
+
+* Purpose
+
+This capability adds native swarm boards to torcho core: persisted rosters,
+append-only message boards, directed wakeups through the core's terminal
+transport, event-driven waiting, and one-shot stall inspection. It replaces
+the retired external orch swarm process with the core's single-writer state,
+role permission model, and terminal send path; no orch compatibility layer,
+extra daemon, or MagicDNS lookup is kept.
+
+* Requirements
+
+** Requirement: Board roster and persistence layout
+The daemon SHALL persist swarm boards in ~<state>/orchestration/swarm.json~ through the same ordered single-writer
+mechanism as the workspace, lease, and run tables. Each board SHALL carry its
+members and append-only messages with monotonic ~seq~.
+
+*** Scenario: Board file is the single persisted source
+- *WHEN* members and messages are written through swarm commands
+- *THEN* ~orchestration/swarm.json~ holds the boards map with their members and ordered messages and no separate swarm lock file or daemon is created
+
+** Requirement: Member and board name constraints
+Member names SHALL be 1 to 24 lowercase ASCII characters matching
+~^[a-z0-9][a-z0-9_-]{0,23}$~, excluding reserved ~all~; board ids SHALL match
+~[A-Za-z0-9][A-Za-z0-9._-]*~ without ~..~. The only member driver SHALL be
+~torcho~, the core's own terminal transport.
+
+*** Scenario: Invalid names and drivers are refused
+- *WHEN* a caller uses a reserved or malformed member name, a malformed board id, or an unsupported driver
+- *THEN* the call fails with typed ~invalid_board~, ~invalid_member_name~, or ~invalid_member~ and no record is written
+
+*** Scenario: Join, rejoin, and validation
+- *WHEN* a coordinator registers a valid member, re-registers it, or submits an invalid name, board, driver, or join state
+- *THEN* valid joins persist with a stable ~registered_ms~ and preserved optional fields, and invalid requests fail with typed ~invalid_board~, ~invalid_member_name~, or ~invalid_member~ without writing a member
+
+*** Scenario: Roster survives restart
+- *WHEN* the core stops and starts again after joins and state transitions
+- *THEN* ~swarm.roster~ returns the same persisted members and board file remains valid JSON
+
+*** Scenario: Concurrent processes serialize through the core
+- *WHEN* several CLI processes join the same board or post messages at the same time
+- *THEN* every join lands once, every post receives a unique contiguous ~seq~, and no lost update appears in ~swarm.json~
+
+** Requirement: Killed is terminal
+A member transitioned to ~killed~ SHALL never return to another state, never be
+rejoined, and never receive a wakeup. Re-joining a killed name and
+transitioning it SHALL fail with ~member_killed~.
+
+*** Scenario: Killed cannot be resurrected
+- *WHEN* a caller transitions a killed member to working, waiting, or stopped or joins the same name again
+- *THEN* each attempt is refused with ~member_killed~ and the member stays killed
+
+** Requirement: Coordinator and worker swarm permissions
+Swarm mutations SHALL follow the orchestration Operation table.
+~swarm.join~, ~swarm.state~, ~swarm.wake~, and ~swarm.monitor --wake~ SHALL be
+held by the coordinator role only and SHALL refuse a worker caller with
+~role_denied~ before any write. ~swarm.post~ and ~swarm.wait~ SHALL be worker
+operations that coordinator callers also hold. Read-only ~swarm.roster~ and
+~swarm.monitor~ SHALL be available to both roles. Wrong coordinator
+credentials SHALL resolve as the worker role.
+
+*** Scenario: Worker participation and administrative refusal
+- *WHEN* a caller without coordinator credentials posts, waits, reads roster or read-only monitor, or asks join, state, wake, or monitor --wake
+- *THEN* participation and read-only calls succeed, and administrative calls return typed ~role_denied~ with the board and member state unchanged
+
+** Requirement: Message append and mention extraction
+~swarm.post~ SHALL validate author, non-blank body, kind, worktree, and member
+mention rules, append one message with the next ~seq~, and compute mentions
+deterministically: ~@name~ and ~@all~ only at valid boundaries, ignoring
+email-local glue, uppercase, over-long tokens, and duplicates, and keeping
+first-appearance order. A registered non-killed author SHALL record
+~last_post_seq~.
+
+*** Scenario: Deterministic mentions and append-only seq
+- *WHEN* messages are posted with email addresses, uppercase names, duplicates, self mentions, or multiple mentions
+- *THEN* only valid lowercase mentions are recorded, every message keeps its ordered ~seq~, and the body is never rewritten
+
+** Requirement: Persist before wake
+~swarm.post~ SHALL commit the appended message before sending terminal wakes.
+A failed commit SHALL return ~unavailable~ without a wake; automatic storage
+retry SHALL NOT replay delivery. ~@all~ expands to
+every non-killed member except the author sorted by name; explicit mentions
+follow in first-appearance order skipping the author and duplicates.
+A wake notice SHALL be sent through the core's terminal send path to the
+member's terminal address.
+
+*** Scenario: Message lands before wake delivery
+- *WHEN* a post mentions a target whose terminal delivery fails or is unreachable
+- *THEN* the appended message is already persisted on disk when delivery is attempted
+
+*** Scenario: A failed write does not send
+- *WHEN* the writer fails to commit a post
+- *THEN* the caller receives ~unavailable~ and the target terminal receives no wakeup from that call or from an automatic write retry
+
+** Requirement: Unreachable wake targets are reported
+Missing, stopped, killed, terminal-less, or unreachable targets SHALL be
+reported as ~undelivered~ with a typed reason while the result keeps
+~persisted: true~ and the message ~seq~. Only an explicit target that is
+undelivered SHALL set ~needs_human: true~; a broadcast target that is stopped
+is non-explicit and SHALL NOT set it.
+
+*** Scenario: Explicit unreachable target keeps the message
+- *WHEN* a post mentions a registered member with no reachable terminal or an unknown name
+- *THEN* the message is persisted, the unreachable target is ~undelivered~ with its reason and ~explicit: true~, and ~needs_human~ is true
+
+*** Scenario: @all excludes author and does not force needs_human
+- *WHEN* a post mentions ~@all~ with an author and a stopped member on the roster
+- *THEN* the author and killed members are absent from targets, the stopped member is undelivered with ~explicit: false~, and ~needs_human~ is false
+
+*** Scenario: --no-wake persists only
+- *WHEN* ~swarm.post --no-wake~ is called
+- *THEN* the message is persisted with empty targets and deliveries and no terminal wake is attempted
+
+** Requirement: Wake re-sends without appending
+~swarm.wake~ SHALL read an existing message by ~seq~ and verify its commit
+before re-sending its wakeup without appending another record. ~--to~ SHALL name explicit member targets
+and reject reserved ~all~ with ~invalid_target~; omitted ~--to~ SHALL use the
+message's mention set. A missing message SHALL fail with ~message_not_found~.
+
+*** Scenario: Re-wake after terminal rebuild
+- *WHEN* a coordinator calls ~swarm.wake --seq~ for a persisted message with default or explicit targets
+- *THEN* deliveries are attempted, ~appended~ is false, ~persisted~ stays true, and the board message count is unchanged
+
+** Requirement: Event-driven wait
+~swarm.wait~ SHALL capture the ordered writer's commit cursor before the first
+board read, wait for subsequent commits without polling, and return only
+committed messages. Carried sequence cursors SHALL remain usable after a core
+restart. While blocked, wait SHALL record ~waiting~ with ~wait_cursor~ and
+~wait_mentions_only~, and exit SHALL clear its waiting state.
+
+*** Scenario: A commit during wait setup is not lost
+- *WHEN* another process commits a matching mention between the wait's initial board read and suspension
+- *THEN* the wait sees the newer commit and returns the matching message without polling
+
+*** Scenario: Failed writes do not wake a blocked wait
+- *WHEN* an already-blocked wait has no matching committed message and another process submits a matching post whose write fails
+- *THEN* the failed write does not wake the wait, and a successful retry can release it with the committed message
+
+*** Scenario: Resume from a sequence cursor after restart
+- *WHEN* the core restarts after persisting messages and a caller waits with a sequence cursor
+- *THEN* the wait finds matching committed messages after that cursor without requiring a new commit
+
+** Requirement: Wait filters and results
+The default mentions-only filter SHALL wake on non-self messages naming
+~@member~ or ~@all~; ~--all-messages~ SHALL wake on every non-self message
+after ~since~. A matched wait SHALL return all messages after ~since~ plus
+~matched_seqs~; a timeout SHALL return ~timed_out: true~ with the latest
+~last_seq~ and no messages. Waiting a missing member SHALL fail with
+~member_not_found~ and waiting a killed member with ~member_killed~.
+
+*** Scenario: Mentions-only blocking wait
+- *WHEN* a member waits with ~--since~ and unrelated or self messages arrive before a matching mention
+- *THEN* the wait stays blocked until the mention arrives, then returns the messages after ~since~, matched seqs, and the member restored to ~working~
+
+*** Scenario: All-messages mode and timeout
+- *WHEN* a member waits with ~--all-messages~ or a bounded ~--timeout~ expires without a match
+- *THEN* all-messages wakes on any non-self message, and timeout reports ~timed_out: true~ with the member restored to ~working~
+
+*** Scenario: Disconnect restores the waiting member
+- *WHEN* a waiting CLI process is terminated or its connection drops
+- *THEN* the daemon cancels the wait and restores the member from ~waiting~ to ~working~ with cursor fields cleared
+
+** Requirement: Stateless monitor classification
+~swarm.monitor~ SHALL be a one-shot, stateless inspection that classifies the
+board as ~empty_roster~, ~active_members~, ~unread_mention~,
+~waiting_on_idle_board~, ~idle_timeout~, or ~no_suggested_target~ and returns
+one deterministic ~suggested_target~ when actionable. ~--probe~ SHALL observe
+terminal liveness read-only, treating finished terminals as stopped and
+missing records as unknown without rewriting the roster.
+
+*** Scenario: Verdicts and suggested target
+- *WHEN* monitor inspects an empty roster, an active board, a waiting member with unread mentions, or a quiet board past the idle threshold
+- *THEN* it reports the corresponding reason and only the two stalled reasons return a deterministic single suggested target
+
+** Requirement: Monitor is read-only unless wake is requested
+Without ~--wake~ ~swarm.monitor~ SHALL write nothing and send nothing. With
+~--wake~ and a stalled verdict it SHALL append exactly one reminder naming
+only the single suggested target, never ~@all~, and wake only that target. A
+healthy board SHALL remain untouched.
+
+*** Scenario: Read-only inspection
+- *WHEN* ~swarm.monitor~ runs without ~--wake~ on a stalled board
+- *THEN* it reports the verdict, waiting unread seqs, and suggested target while the persisted board and terminal screens stay unchanged
+
+*** Scenario: Opt-in nudge wakes only one target
+- *WHEN* a coordinator runs ~swarm.monitor --wake~ on a stalled board
+- *THEN* exactly one message is appended with mentions containing only the suggested target, only that target's terminal is woken, and ~@all~ never appears
+
+*** Scenario: Healthy board with --wake
+- *WHEN* ~swarm.monitor --wake~ runs on a board with an active working member
+- *THEN* the verdict is ~active_members~, no message is appended, and no terminal is woken
+
+** Requirement: Typed errors and JSON output
+Every swarm RPC SHALL return typed ~RpcError~ kinds matching torcho
+conventions and hints naming the next ~torcho swarm~ command. CLI commands
+SHALL print human text on a terminal and one JSON result with ~--json~ or piped
+output; failures print the typed ~{error: {kind, message, hint}}~ shape.
+
+*** Scenario: Typed refusal and JSON result
+- *WHEN* a swarm command succeeds or fails with ~--json~
+- *THEN* success prints the typed result fields and failure prints the typed error kind and hint to stderr with a non-zero exit

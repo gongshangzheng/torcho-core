@@ -396,7 +396,7 @@ pub(in crate::api) async fn swarm_wait(core: Ctx<'_>, p: SwarmWaitParams) -> Res
                 if !scan.matched_seqs.is_empty() {
                     return Ok((scan, false, false));
                 }
-                if !waiting && !deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                if !waiting && deadline.is_none_or(|deadline| Instant::now() < deadline) {
                     let version = {
                         let mut st = core.lock();
                         st.orchestration.swarm.begin_wait(&p.board_id, &p.member, p.since, mentions_only, now_ms())?;
