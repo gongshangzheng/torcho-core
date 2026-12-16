@@ -446,6 +446,46 @@ fn unreadable_records_block_every_decision() {
 }
 
 #[test]
+fn audited_delete_persist_or_directory_failure_raises_barrier_with_only_attempt() {
+    for failure in ["persist", "sync_dir"] {
+        let dir = std::env::temp_dir().join(format!("hc-audit-delete-fault-{}", crate::platform::random_hex()));
+        std::fs::create_dir_all(&dir).expect("scratch");
+        let store = Store::new(&dir);
+        let mut leases = BTreeMap::new();
+        let lease = Acquire::new("ws", "/w", &live_terminal(), 1000).record;
+        let lease_id = lease.lease_id.clone();
+        leases.insert(lease_id.clone(), lease);
+        let err = crate::orchestration::leases::audited_delete(
+            &store.audit,
+            &store.barrier,
+            &mut leases,
+            &lease_id,
+            "release",
+            None,
+            2000,
+            |_| {
+                if failure == "persist" { Err(crate::rpc::RpcError::internal("rewrite failed")) } else { Ok(()) }
+            },
+            &|| {
+                if failure == "sync_dir" {
+                    Err(crate::rpc::RpcError::internal("directory flush failed"))
+                } else {
+                    Ok(())
+                }
+            },
+        )
+        .expect_err("failed deletion raises the barrier");
+        assert_eq!(err.kind, "recovery_required", "{failure}");
+        assert!(store.barrier.is_set(), "{failure}: barrier is raised");
+        assert!(!leases.contains_key(&lease_id), "{failure}: deletion reached the in-memory table");
+        let events = store.audit.read().expect("audit parses");
+        assert_eq!(events.len(), 1, "{failure}: only the attempt is durable");
+        assert!(matches!(&events[0], AuditEvent::Attempt { lease_id: id, .. } if id == &lease_id));
+        std::fs::remove_dir_all(dir).expect("clean up");
+    }
+}
+
+#[test]
 fn the_barrier_hint_names_the_command() {
     assert!(barrier_hint().contains("clear-barrier"));
 }
