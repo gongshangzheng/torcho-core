@@ -513,7 +513,7 @@ fn a_machine_reached_through_any_command_works_like_one_over_ssh() {
     let (_, nameless) = s.err(&["--json", "machine", "add", "--via", &via]);
     assert_eq!(nameless["error"]["kind"], "invalid_params", "{nameless}");
 
-    let added = s.json(&["machine", "add", "--via", &via, "--name", "box", "--temp"]);
+    let added = s.json(&["machine", "add", "--via", &via, "--name", "box", "--hidden"]);
     let reach = |m: &serde_json::Value| (m["target"].clone(), m["via"].clone(), m["temporary"].clone());
     assert_eq!(reach(&added), (json!(via), json!(true), json!(true)), "{added}");
     let out = s.hc(&["exec", "--on", "box", "echo", "hi there"]);

@@ -35,7 +35,7 @@ pub(super) struct InviteArgs {
     #[arg(long, value_name = "DURATION")]
     pub ttl: Option<String>,
     /// Hide the invited device from interactive pickers and client sidebars on this machine.
-    #[arg(long, alias = "temp")]
+    #[arg(long)]
     pub hidden: bool,
     /// List active pending invitations held by this core.
     #[arg(long, conflicts_with_all = ["cancel", "admin", "no_admin", "inbound", "outbound", "ttl", "hidden"])]

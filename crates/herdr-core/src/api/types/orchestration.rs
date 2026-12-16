@@ -294,7 +294,6 @@ pub struct RoundView {
 }
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
-#[command(allow_missing_positional = true)]
 pub struct DelegateParams {
     /// The repository checkout holding the change or the direct task.
     pub checkout: String,
@@ -335,7 +334,7 @@ pub struct DelegateParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
     /// Program and arguments for the run terminal.
-    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    #[arg(last = true, allow_hyphen_values = true)]
     pub program: Vec<String>,
     /// `none` (default), `observe`, or `lead`.
     #[arg(long)]

@@ -595,16 +595,10 @@ mod tests {
             }
             _ => panic!("expected delegate"),
         }
-        let legacy = Cli::try_parse_from(["torcho", "delegate", "/repo", "demo", "leaf-1", "sh", "-c", "echo hi"])
-            .expect("legacy graph tail without -- parses");
-        match legacy.cmd {
-            Cmd::Delegate(p) => {
-                assert_eq!(p.change.as_deref(), Some("demo"));
-                assert_eq!(p.leaf_id.as_deref(), Some("leaf-1"));
-                assert_eq!(p.program, vec!["sh", "-c", "echo hi"]);
-            }
-            _ => panic!("expected delegate"),
-        }
+        assert!(
+            Cli::try_parse_from(["torcho", "delegate", "/repo", "demo", "leaf-1", "sh", "-c", "echo hi"]).is_err(),
+            "a program tail without -- is refused, not guessed"
+        );
         let direct = Cli::try_parse_from([
             "torcho",
             "delegate",

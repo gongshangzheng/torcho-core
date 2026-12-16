@@ -722,7 +722,6 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         no_parent: p.caller.is_none(),
         no_notify: false,
         outlive_parent: !flags.die_with_parent,
-        die_with_parent: flags.die_with_parent,
         rm: false,
         keep: true,
         wait: false,
