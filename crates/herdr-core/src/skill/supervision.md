@@ -384,7 +384,7 @@ at admission as a marked note, when that terminal can take notes:
 ```text
 <hc>t5 planner-0123abcd round 1 ended (done). Final: Plan drafted in proposal.org.
 ...last lines...
-Read: hc read t5</hc>
+Read: the terminal reader for t5</hc>
 ```
 
 The back-propagation rides the ordinary parent-notes channel, so
@@ -396,8 +396,8 @@ on the record until a reader takes it from `torcho get`.
 
 Between rounds the terminal and workspace stay live and retained: nothing is
 reaped or closed at a round end. Upstream sends the next round through the
-ordinary terminal channel, `hc send <terminal> '<next prompt>'`. Upstream
-detaches the planner when its OpenSpec change is complete: `torcho graph
+ordinary terminal channel described in the terminal manual: the send operation addressed to the run terminal, with the next prompt as its text.
+Upstream detaches the planner when its OpenSpec change is complete: `torcho graph
 <change> <checkout>` shows every leaf in a terminal state (`done`,
 `cancelled`, or `aborted`), or the change itself archived. Exit is then two
 commands in order: `torcho kill <run_id>` ends the terminal, and
@@ -409,7 +409,7 @@ run record and its rounds remain as history.
 
 ```sh
 torcho get <run_id>                 # rounds[] shows each ended turn
-hc send t5 'next round prompt'      # begin the next round
+# begin the next round with the terminal manual's send operation for t5
 torcho kill <run_id>
 torcho decide <run_id> abort --reason 'change complete' --basis 'graph shows all leaves done'
 ```
