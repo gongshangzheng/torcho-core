@@ -1,4 +1,5 @@
 use super::*;
+use crate::orchestration::role_defaults;
 
 fn scratch() -> PathBuf {
     let root = crate::test_tmp().join(format!("hc-role-config-{}", crate::platform::random_hex()));
@@ -37,13 +38,15 @@ fn defaults_when_both_levels_are_absent() {
     assert_eq!(profile.work_role, WorkRole::Architect);
     assert!(profile.skills.is_empty());
     assert!(profile.skill_entries.is_empty());
-    assert!(profile.body.is_empty());
+    assert_eq!(profile.body, role_defaults::built_in_body(WorkRole::Architect));
+    assert!(profile.body.contains("AGENTS.md is the only repository file you may write"));
+    assert!(profile.body.contains("## Report contract"));
     assert!(profile.source.is_none());
     std::fs::remove_dir_all(root).expect("clean up");
 }
 
 #[test]
-fn user_profile_parses_permission_body_and_ignores_unknown_keys() {
+fn user_profile_parses_permission_body_as_supplement_over_builtin_contract() {
     let root = scratch();
     std::fs::create_dir_all(root.join("checkout")).expect("checkout");
     let skill = skill_dir(&root, "checkout/.agents/skills", "review-skill");
@@ -51,14 +54,33 @@ fn user_profile_parses_permission_body_and_ignores_unknown_keys() {
         &root,
         "xdg",
         WorkRole::Architect,
-        "---\npermission: reviewer\nskills: review-skill\nunknown: ignored\n\n---\n\n  Role body line  \n\n",
+        "---\npermission: reviewer\nskills: review-skill\n\n---\n\n  Role body line  \n\n",
     );
     let profile = resolve(WorkRole::Architect, &roots(&root, Some("home"), Some("xdg"))).expect("profile");
     assert_eq!(profile.permission, Role::Reviewer);
     assert_eq!(profile.skills, vec![skill]);
     assert_eq!(profile.skill_entries, vec!["review-skill".to_string()]);
-    assert_eq!(profile.body, "Role body line");
+    let baseline = role_defaults::built_in_body(WorkRole::Architect);
+    assert_eq!(profile.body, format!("{baseline}\n\n## Profile supplement\n\nRole body line"));
+    assert!(profile.body.contains("AGENTS.md is the only repository file you may write"));
+    assert_eq!(profile.body.matches("Conclusion:").count(), 1);
     assert_eq!(profile.source.as_deref(), Some(path.as_path()));
+    std::fs::remove_dir_all(root).expect("clean up");
+}
+
+#[test]
+fn unknown_frontmatter_key_is_refused_with_an_explicit_diagnostic() {
+    let root = scratch();
+    std::fs::create_dir_all(root.join("checkout")).expect("checkout");
+    let roots = roots(&root, Some("home"), Some("xdg"));
+    for (role, key) in [(WorkRole::Architect, "permissionn"), (WorkRole::Executor, "lifecycle")] {
+        write_role(&root, "xdg", role, &format!("---\n{key}: value\n---\nbody\n"));
+        let err = resolve(role, &roots).expect_err("unknown key refused");
+        assert_eq!(err.kind, KIND_INVALID_ROLE_PROFILE);
+        assert!(err.message.contains(key), "names the key: {}", err.message);
+        assert!(err.message.contains("unknown frontmatter key"), "{}", err.message);
+        assert!(err.hint.contains("permission") && err.hint.contains("skills"), "{}", err.hint);
+    }
     std::fs::remove_dir_all(root).expect("clean up");
 }
 
@@ -73,7 +95,8 @@ fn project_profile_overrides_user_profile() {
     std::fs::write(&project, "---\npermission: worker\n---\nproject body\n").expect("project profile");
     let profile = resolve(WorkRole::Executor, &roots(&root, Some("home"), Some("xdg"))).expect("profile");
     assert_eq!(profile.permission, Role::Worker);
-    assert_eq!(profile.body, "project body");
+    assert!(profile.body.contains("## Role contract: executor"));
+    assert!(profile.body.ends_with("## Profile supplement\n\nproject body"), "{}", profile.body);
     assert!(profile.skills.is_empty());
     assert_eq!(profile.source.as_deref(), Some(project.as_path()));
     assert_ne!(profile.source.as_deref(), Some(user.as_path()));
@@ -86,7 +109,8 @@ fn xdg_unset_falls_back_to_home_config() {
     std::fs::create_dir_all(root.join("checkout")).expect("checkout");
     write_role(&root, "home/.config", WorkRole::Writer, "---\n---\nwriter body\n");
     let profile = resolve(WorkRole::Writer, &roots(&root, Some("home"), None)).expect("profile");
-    assert_eq!(profile.body, "writer body");
+    assert!(profile.body.contains("## Role contract: writer"));
+    assert!(profile.body.ends_with("## Profile supplement\n\nwriter body"), "{}", profile.body);
     assert_eq!(profile.permission, Role::Worker);
     std::fs::remove_dir_all(root).expect("clean up");
 }
@@ -125,6 +149,7 @@ fn invalid_frontmatter_and_permission_are_typed_refusals() {
         "---\npermission: planner\n",
         "---\nnot a key value line\n---\n",
         "---\npermission: boss\n---\n",
+        "---\nunknown: value\n---\n",
     ] {
         write_role(&root, "xdg", WorkRole::Architect, text);
         let err = resolve(WorkRole::Architect, &roots).expect_err("invalid frontmatter refused");
@@ -204,7 +229,7 @@ fn explicit_absolute_relative_and_symlink_skill_paths_resolve() {
     let profile = resolve(WorkRole::Architect, &roots).expect("explicit paths");
     assert_eq!(profile.skills, vec![abs_dir, rel_dir, file_target, root.join("home/.pi/agent/skills/linked")]);
     assert_eq!(profile.permission, Role::Planner);
-    assert_eq!(profile.body, "body");
+    assert!(profile.body.ends_with("## Profile supplement\n\nbody"), "{}", profile.body);
     std::fs::remove_dir_all(root).expect("clean up");
 }
 

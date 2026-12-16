@@ -152,6 +152,14 @@ OpenSpec 驱动的跨 worktree 任务运行、写作用域与资源仲裁、租�
 环境变量 ~TORCHO_WORKTREE_ROOT~（环境变量优先）；两者都未设置时，创建与委派
 以 ~worktree_root_unconfigured~ 失败关闭，不猜测默认路径。
 
+每个合法工作角色都有 ~torcho-core~ 拥有的内置角色契约：职责、读写边界、禁止
+事项与共享报告契约（~Conclusion~、~Evidence~、~Uncovered~ 三行）。用户与项目
+profile 只作为增量补充，不能替换基线契约或删除禁止事项；无 profile 时仍按内置
+契约派发并生成角色说明文件。角色集合保持封闭，未知或非法 profile 键以
+~invalid_role_profile~ 失败关闭。~architect~ 的契约保持全仓只读且只可写
+~AGENTS.md~；~planner~ 负责 OpenSpec 规划与任务状态编排，业务实现交派发角色。
+角色契约只注入角色说明，不改变报告捕获、验收与验证判定。
+
 ** 沙箱与审批不属于 ~torcho~ 的运行契约
 
 ~torcho~ 自身不定义角色模型池、沙箱策略或审批档位；这些由调用方与宿主配置

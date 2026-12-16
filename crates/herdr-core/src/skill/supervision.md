@@ -202,21 +202,35 @@ or `coordinator`, or reuse a workspace with `--workspace`. A profile lowered to
 `reviewer` or `worker` also loses `delegate` and `workspace.create`; a
 coordinator keeps those operations and may delegate all ten roles.
 
+Every legal work role also carries a built-in role contract owned by
+torcho-core: duty, read/write boundary, prohibitions, and the shared report
+contract (`Conclusion:`, `Evidence:`, `Uncovered:`). Profiles only append a
+`## Profile supplement` after that baseline and cannot replace the contract or
+remove its prohibitions. A missing profile still mounts the built-in contract
+and writes a role description file; unknown frontmatter keys and malformed
+profiles fail closed as `invalid_role_profile`. The injected contract does not
+change report capture, acceptance, or verification.
+
 Admission lifecycle defaults follow the role stated at admission, not a lowered profile permission:
 `planner`, `architect`, and `coordinator` default to `never` reclaim with `independent` survival, and every
 other role defaults to `when_done` reclaim with `ephemeral_parent` survival.
 
-`torcho role` reads a work role's permissions, lifecycle defaults, and resolved profile
-without connecting to core or reading a token. With no role it lists all ten roles, one line each: default
-permission, long-lived or one-shot, profile source (`project`, `user`, or `none`), and effective permission.
-An invalid profile marks that row `invalid` and the listing exits 1 while the other rows still print. With a
-role it prints the detail: effective permission and whether the profile lowered it, the lifecycle defaults
-(decided by the work role; `delegate --survival` and `--reclaim-policy` override them explicitly), the
-profile source path and level (`project` overrides `user`), the full role body, resolved skill paths, and the
-orchestration operations `permitted` and `denied` by the effective permission. `--checkout <path>` selects the
-checkout whose `.torcho/roles` profiles are read instead of the current directory. Invalid profiles fail with
-the existing `invalid_role_profile` or `role_skill_not_found` error; `--json` emits the same facts
-structured.
+`torcho role` reads a work role's permissions, lifecycle defaults, built-in role
+contract, and resolved profile without connecting to core or reading a token.
+With no role it lists all ten roles, one line each: default permission,
+long-lived or one-shot, profile source (`project`, `user`, or `none`), and
+effective permission. An invalid profile marks that row `invalid` and the
+listing exits 1 while the other rows still print. With a role it prints the
+detail: effective permission and whether the profile lowered it, the lifecycle
+defaults (decided by the work role; `delegate --survival` and
+`--reclaim-policy` override them explicitly), the profile source path and level
+(`project` overrides `user`), the effective role body (built-in contract plus
+profile supplement), resolved skill paths, and the orchestration operations
+`permitted` and `denied` by the effective permission. A missing profile shows
+source `none` and still prints the built-in contract body. `--checkout <path>`
+selects the checkout whose `.torcho/roles` profiles are read instead of the
+current directory. Invalid profiles fail with the existing `invalid_role_profile`
+or `role_skill_not_found` error; `--json` emits the same facts structured.
 
 ```sh
 torcho role
@@ -224,8 +238,11 @@ torcho role planner --json
 torcho role planner --checkout /repo
 ```
 
-Read `references/roles-and-profiles.md` when configuring profile `permission`
-and `skills` files, skill resolution, labels, `TORCHO_ROLE`/`TORCHO_PERM`/`TORCHO_TITLE`/`TORCHO_RUN_ID`/`TORCHO_SKILLS`/`TORCHO_ROLE_FILE`, role files, template assembly, or the `pi` adapter (`--append-system-prompt`, `--no-skills`, `-ns`).
+Read `references/roles-and-profiles.md` when configuring role profiles,
+`permission`, `skills`, built-in role contracts, skill resolution, labels,
+`TORCHO_ROLE`/`TORCHO_PERM`/`TORCHO_TITLE`/`TORCHO_RUN_ID`/`TORCHO_SKILLS`/`TORCHO_ROLE_FILE`,
+role files, template assembly, or the `pi` adapter (`--append-system-prompt`,
+`--no-skills`, `-ns`).
 
 ### Direct delegation
 

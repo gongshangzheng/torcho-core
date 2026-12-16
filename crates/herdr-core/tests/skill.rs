@@ -169,6 +169,9 @@ fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
         "## Swarm boards",
         "torcho swarm",
         "references/swarm.md",
+        "built-in role contract",
+        "## Profile supplement",
+        "unknown frontmatter keys",
         "## Long-lived and one-shot runs",
         "`planner`, `architect`, and",
         "`coordinator` runs are long-lived by default",
@@ -228,6 +231,18 @@ fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
         "--append-system-prompt",
         "--no-skills",
         "-ns",
+        "built-in role contract",
+        "## Profile supplement",
+        "unknown frontmatter key",
+        "$XDG_CONFIG_HOME/torcho/roles/<role>.md",
+        "<checkout>/.agents/skills/<name>",
+        "<checkout>/.pi/skills/<name>",
+        "$HOME/.pi/agent/skills/<name>",
+        "$HOME/.agents/skills/<name>",
+        "Conclusion:",
+        "Evidence:",
+        "Uncovered:",
+        "does not parse this contract",
     ] {
         assert!(ROLES_AND_PROFILES.contains(needle), "roles reference misses {needle:?}");
     }
@@ -322,6 +337,26 @@ fn swarm_reference_documents_native_board_semantics() {
     for needle in ["torcho swarm", "references/swarm.md", "single writer", "killed", "without"] {
         assert!(pointer.contains(needle), "swarm pointer misses {needle:?}");
     }
+}
+
+#[test]
+fn role_reference_skill_search_order_matches_the_code_order() {
+    let reference = ROLES_AND_PROFILES;
+    let ordered = [
+        "<checkout>/.agents/skills/<name>",
+        "<checkout>/.pi/skills/<name>",
+        "$HOME/.pi/agent/skills/<name>",
+        "$HOME/.agents/skills/<name>",
+    ];
+    let mut cursor = 0;
+    for needle in ordered {
+        let found = reference[cursor..]
+            .find(needle)
+            .unwrap_or_else(|| panic!("role reference misses skill search root {needle:?} after byte {cursor}"));
+        cursor += found + needle.len();
+    }
+    assert!(!reference.contains("default body-free role"), "missing profile still has the built-in contract");
+    assert!(reference.contains("always an absolute path for a delegated run"), "role file is always written");
 }
 
 #[test]

@@ -1,6 +1,7 @@
 //! Two-level role profiles: user and project markdown files with template-style
 //! frontmatter, deterministic skill resolution and role description rendering.
 
+use crate::orchestration::role_defaults;
 use crate::orchestration::roles::{Role, WorkRole};
 use crate::rpc::RpcError;
 use std::path::{Path, PathBuf};
@@ -45,6 +46,12 @@ fn invalid(path: &Path, detail: impl Into<String>) -> RpcError {
         format!("{}: {}", path.display(), detail.into()),
         "fix the role profile frontmatter or remove the file; recognized keys are permission and skills",
     )
+}
+
+fn compose_body(work_role: WorkRole, supplement: &str) -> String {
+    let baseline = role_defaults::built_in_body(work_role);
+    let supplement = supplement.trim();
+    if supplement.is_empty() { baseline } else { format!("{baseline}\n\n## Profile supplement\n\n{supplement}") }
 }
 
 fn skill_not_found(entry: &str, searched: &[PathBuf]) -> RpcError {
@@ -186,19 +193,25 @@ fn parse_profile(work_role: WorkRole, path: &Path, text: &str, roots: &Roots) ->
                     skill_entries.push(entry.to_string());
                 }
             }
-            _ => {}
+            other => {
+                return Err(invalid(
+                    path,
+                    format!("unknown frontmatter key {other:?}; recognized keys are permission and skills"),
+                ));
+            }
         }
     }
     let mut skills = Vec::with_capacity(skill_entries.len());
     for entry in &skill_entries {
         skills.push(resolve_skill(entry, roots)?);
     }
+    let supplement = body_lines.join("\n");
     Ok(RoleProfile {
         work_role,
         permission,
         skills,
         skill_entries,
-        body: body_lines.join("\n").trim().to_string(),
+        body: compose_body(work_role, &supplement),
         source: Some(path.to_path_buf()),
     })
 }
@@ -226,7 +239,7 @@ pub fn resolve_leveled(work_role: WorkRole, roots: &Roots) -> Result<(RoleProfil
                 permission: work_role.default_permission(),
                 skills: Vec::new(),
                 skill_entries: Vec::new(),
-                body: String::new(),
+                body: role_defaults::built_in_body(work_role),
                 source: None,
             },
             LEVEL_NONE,

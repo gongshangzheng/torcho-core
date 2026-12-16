@@ -1,0 +1,144 @@
+#+TITLE: torcho 角色定义对照审计与校准提案（工作项 105）
+
+* Why
+
+用户指出当前 torcho 的 8 个用户 role profile 只是两三句泛化描述，而旧 orch 的角色体系已经有成熟的权限边界、写作用域、汇报契约、生命周期与可观察界面。本轮只做只读对照审计和 OpenSpec proposal，不修改实现、MyConf/用户 profile、已安装 skill 或生产 core，不运行 Cargo，不推送。
+
+只读审计的结论是：torcho 已经把角色身份、权限档位、写租约、终端标签和角色说明文件接通，但角色定义的真源落在用户配置正文，torcho-core 没有内置角色契约；旧 orch 的 Role Skill/装备档案/汇报契约/命令守卫没有对应物。权限门禁与运行身份证明的缺口由工作项 104 负责（planner/architect 允许派发子代理），panel/UI 默认由工作项 103 负责；本提案只校准角色定义、角色契约归属、profile 合并规则、报告契约与可观察性，避免与 #103/#104 重复或冲突。
+
+** 审计基线与未验证边界
+
+- torcho 当前工作树：分支 ~gongshangzheng/audit-torcho-role-calibration~，基线提交 ~e1e282e~。本地 ~master~ 已到 ~bb7bed4~，并已包含工作项 92 的 ~crates/herdr-core/src/cli/role.rs~；本工作树尚未包含该文件，因此当前基线只有 ~torcho delegate~、~torcho ls/get~ 等入口，~torcho role~ 尚不在当前分支。实现合并时需与工作项 92 对齐。
+- 旧 orch 只读参考：~/Volumes/LEGION_PSSD/code/tangwen-orchestration~ 中的 ~src/roles.ts~、~src/equipment.ts~、~src/role-scope.ts~、~src/role-env.ts~、~src/integrations/pi/templates/role-skills.ts~、~src/drivers/prompt.ts~、~src/panel/roles-source.ts~、~src/panel/types.ts~、~src/drivers/herdr-cli.ts~，以及 ~openspec/specs/{architect-role,planner-handoff,planner-command-guard,role-process-lifecycle,role-scoped-sandbox-and-approvals,worker-role-scope}/spec.org~。旧 orch 的规范与代码快照存在一处漂移：~role-process-lifecycle~ 规范把 ~writer~ 描述为默认 ~sticky~，而 ~src/equipment.ts:1460-1580~ 只在 ~architect~ 与 ~planner~ 显式声明 ~lifecycle: "sticky"~，~writer~ 走未声明时的 ~reclaim-when-done~；本提案按“取角色意图、不逐字段照搬”的原则记录该差异。
+- 当前用户 profile：~/.config/torcho/roles~ 是指向 ~$HOME/MyConf/config/torcho/roles~ 的软链，共 8 个文件（~architect.md~、~planner.md~、~executor.md~、~reviewer.md~、~explorer.md~、~tester.md~、~writer.md~、~researcher.md~），合计 24 行；每个文件 frontmatter 只有空分隔行，正文为 2 至 3 句泛化描述，没有写作用域表、禁止事项、三段式汇报契约或常用命令。MyConf 工作区有与本次无关的既有改动，本提案没有触碰。
+- 工作项 104（planner/architect 派发子代理）的提案已在只读参考工作树找到：~/Volumes/LEGION_PSSD/Developer/worktrees/torcho-core/torcho-core/milkfish/openspec/changes/torcho-planner-dispatch/proposal.org~（分支 ~gongshangzheng/feat-planner-dispatch-openspec~ 的对应提案工作树，提交 ~25cb226~）。本提案已逐条读取并与它划分职责。
+- 工作项 103（panel/planner 默认可见界面）的提案文件未在可访问的 ~candlefish~ 工作树（~bb7bed4~，工作区干净）出现；本提案按任务说明将其视为另行起草的 panel 提案，未对其具体字段作断言，实施前需复核其文本。
+- 本轮未运行 Cargo、未启动或重启生产 core、未修改 ~$HOME/.config/torcho~ 下的真实 profile 或已安装 skill；未验证实现行为，只验证静态源码与文档文本。
+
+* What Changes
+
+** 旧 orch 角色体系基线（只读提取）
+
+旧 orch 把角色定义拆成四层：~src/roles.ts~ 的角色名/preset（内置 7 个：~planner~、~executor~、~tester~、~writer~、~reviewer~、~researcher~、~architect~，其中 ~planner~ 的 ~roleSkill~ 为 ~null~，~architect~ 默认 agent 为 ~agy~；自定义角色由 ~equipment~ 或 ~modelPools~ 声明，未声明角色是配置错误，不能静默回退 ~executor~，缺 Role Skill 的自定义角色回退 ~orch-role-executor~ 并告警）；~src/integrations/pi/templates/role-skills.ts~ 的 6 个受管 Role Skill（每个角色一份边界、读写表、常用命令、禁止事项，共用三段式汇报契约 ~Conclusion/Evidence/Uncovered~ 与报告文件约定）；~src/equipment.ts~ 的角色装备默认（写作用域、模型档位、沙箱、审批档位、严格隔离、技能、扩展白名单、生命周期）；以及 ~src/role-scope.ts~、~src/role-env.ts~、~src/workspace/planner-guard-hook.ts~（通过 ~ORCH_ROLE~ 环境变量区分 ~human/coordinator/worker~，拒绝 worker/architect 的子派发并守卫命令与写入路径）。~src/panel/roles-source.ts~ 把配置档案按同一装备编译器投影到面板，显示生效的隔离级别、工具裁剪、写作用域/规则、模型档位、扩展、技能、MCP、argv 与提示。~src/drivers/prompt.ts~ 在派发简报中把角色、Role Skill、生效写作用域、沙箱、审批和报告路径显式写给 worker。
+
+旧 orch 内置角色表没有 ~explorer~；~explorer~ 是旧文档中的自定义角色示例。~omni~ 是旧 orch 的顶层协调会话名，不进入内置任务派发角色集。旧 orch 的角色模型与模型池/沙箱/审批/扩展白名单耦合在同一套装备编译器里，这部分不能直接搬进 torcho：当前 ~crates/herdr-core/src/skill/boundaries.org:141-146~ 明确声明“torcho 自身不定义角色模型池、沙箱策略或审批档位”，这些由调用方与宿主配置决定。
+
+** 旧 orch 与 torcho 逐角色对照表
+
+| 角色 | 旧 orch 职责与写边界 | 旧 orch 汇报/权限/生命周期/默认 | torcho 现状（基线 e1e282e） | 建议取舍 |
+|---|---|---|---|---|
+| ~architect~ | 顶层协调与架构把关；全仓只读，唯一可写 ~AGENTS.md~；不参与任务派发，可 ~orch launch planner~ 与 ~orch launch omni~；结论走消息/共享板，不写报告目录。 | 独立存活长驻；默认 agent ~agy~，模型档位 ~architect~；挂载 ~orch-role-architect~；终端徽章 ~Architect: <change>~。 | 10 个合法工作角色之一，权限 ceiling 为 ~planner~；长驻 ~never/independent~；当前基线无 ~launch~ 命令，~delegate~ 仍仅 coordinator 持有（#104 拟允许 planner/architect 派发从属角色）；当前用户 profile 只写“设计、拆解、命名文件、交 executor”，没有 ~AGENTS.md~ 唯一可写或全仓只读边界；无内置 Role Skill/汇报契约；有 ~torcho.role~ 等标签和角色说明文件，panel 默认 ~none~。 | 取“顶层架构把关、全仓只读、仅 ~AGENTS.md~ 可写、不实现业务源码”的职责与边界；不恢复 ~orch launch~、~omni~ 和旧默认 agent ~agy~；派发权限以 #104 的裁定为准（见 D1）；面板默认归 #103。 |
+| ~planner~ | 编排者与 OpenSpec 规划真源；旧 guard 只允许写 ~openspec/changes/**~ 与 ~openspec/specs/**~；通过 ~orch run/wave~ 派发 worker；不拉起 ~architect~；不直接实现业务源码；Planner 无 worker Role Skill；负责任务状态、证据与验收。 | 顶层协调角色/独立存活；模型档位 ~planner~；汇报由 Planner 侧写回任务状态。 | 权限 ceiling 为 ~planner~；长驻 ~never/independent~；#104 拟允许派发从属角色；当前用户 profile 只写“把叶子拆成有序步骤与验收命令，不自己实现”；没有声明 OpenSpec 任务状态/证据唯一写者与禁止直接改业务源码；无内置契约；profile 可降低 ~permission~。 | 取“编排、任务状态与证据写者、禁止直接实现业务源码、禁止派发同级/coordinator/architect（按 #104）”作为内置契约；保留 torcho 的单一 ~delegate~ 入口与现有生命周期；不恢复旧命令和旧 ~omni~。 |
+| ~executor~ | 在指定 worktree 实现单个任务并自检；只写任务 ~:FILES:~ 与角色 ~writeScope~ 的交集，其余只读；不写 ~openspec~、不 ~git commit/push~、不装依赖。 | worker 档位，禁止派发子代理；短命随父绑定；模型档位 ~executor~；挂载 ~orch-role-executor~；三段式汇报与报告文件；徽章 ~Executor: <change>/<position>~。 | 权限 ceiling 为 ~worker~；一次性 ~when_done/ephemeral_parent~；当前 profile 一句“实现叶子、守仓库约定、跑声明验收命令”；工作区由 ~torcho~ 租约隔离，但角色文件级写域没有代码强制；无内置汇报契约。 | 取单任务、仅委派写域、不写任务状态、三段式汇报与证据诚实；不复制旧仓库的命令白名单与 ~.orch/report/**~ 路径；文件级写域强制另案评估。 |
+| ~tester~ | 独立验收；业务源码只读、只写 ~test/**~ 与报告；不改实现迁就测试、不放宽断言；在全新上下文短命运行。 | worker 档位，禁止派发；短命；旧装备声明 ~sandbox workspace-write~、~strictIsolation~；模型档位 ~tester~；挂载 ~orch-role-tester~；三段式汇报。 | 权限 ceiling 为 ~worker~；一次性 ~when_done/ephemeral_parent~；当前 profile 一句“复现失败、增改测试、报告观察结果，仅叶子要求时改测试代码”；无内置契约/独立验收细则。 | 取独立验收、仅测试代码与报告可写、不得改写实现；不引入旧沙箱/严格隔离字段（属宿主/调用方策略）；保持一次性生命周期。 |
+| ~writer~ | 按需文档与总结写手；写 ~docs/**~、~README.md~ 与报告，~openspec/**~ 只读；不绑定单个 change 的生死。 | 旧规范意图为按需常驻 ~sticky~，但当前代码快照未显式声明（存在规范/实现漂移）；worker 档位不得派发；模型档位 ~writer~；挂载 ~orch-role-writer~。 | 权限 ceiling 为 ~worker~；一次性 ~when_done/ephemeral_parent~；当前 profile 一句“产出或修订文档、术语与仓库一致、不改运行时行为”；无内置契约。 | 取文档写域、术语一致与只读 ~openspec~ 边界；第一阶段不引入 ~sticky~ writer，因为 torcho 每个 run 有独立 workspace/terminal 且无旧账本认回；若需跨波次复用 writer 另立生命周期提案。 |
+| ~reviewer~ | 高风险边界只读巡检；全仓只读，只写报告目录；只报阻塞项与越权路径，按必改/建议/可忽略分级，不改代码且不写任务状态。 | worker 档位不得派发；短命；模型档位 ~reviewer~；挂载 ~orch-role-reviewer~；三段式汇报。 | 权限 ceiling 为 ~reviewer~（可做 ~workspace.preflight~）；一次性 ~when_done/ephemeral_parent~；当前 profile 一句“只读评审正确性、范围、测试和风险”；无内置契约。 | 取只读巡检、安全/越权聚焦、分级结论与三段式汇报；权限与派发边界按 #104，不复制旧波次门禁触发规则。 |
+| ~explorer~ | 旧内置角色表无此角色；作为自定义角色需在配置中声明，缺 Role Skill 时回退 ~orch-role-executor~ 并告警；没有内置职责/写域/模型模板。 | 自定义角色继承声明配置；worker 档位不得派发；无内置默认。 | torcho 内置工作角色；权限 ceiling 为 ~reviewer~；一次性 ~when_done/ephemeral_parent~；当前 profile 一句“搜索阅读代码、用具体文件引用回答问题、不改文件”；无内置契约。 | 作为 torcho 自有只读探索角色保留，明确只读边界、引用要求与三段式汇报；不引入旧自定义角色声明与缺省回退机制。 |
+| ~researcher~ | 外网与跨库调研；可联网检索，只写 ~docs/research/**~ 与报告，业务源码/测试/~openspec~ 只读；不改正式知识库、不装依赖；结论带来源链接、日期与置信度。 | worker 档位不得派发；短命；旧装备声明网络允许与写沙箱；模型档位 ~researcher~；挂载 ~orch-role-researcher~；三段式汇报。 | 权限 ceiling 为 ~reviewer~；一次性 ~when_done/ephemeral_parent~；当前 profile 一句“从一手来源调研、区分事实与推断、带引用”；无内置契约。 | 取调研写域、来源可复核与三段式汇报；网络/沙箱权限不写入 torcho 运行契约（依 ~boundaries.org:141-146~ 由宿主/调用方约束）；保持一次性生命周期。 |
+
+补充：torcho 的 ~coordinator~ 与 ~worker~ 是合法权限词/工作角色，旧 orch 对应 ~omni~ 顶层协调会话与 worker 档位。旧 ~omni~ 不进入任务派发角色集，torcho 不新增 ~omni~；是否需要为 ~coordinator~、~worker~ 也提供内置最小契约由实现阶段统一处理（见“最小第一阶段交付”）。
+
+** torcho 当前缺口与根因
+
+1. *角色定义被压缩为四级权限档位，角色身份没有进入 RPC 权限判定。* ~crates/herdr-core/src/orchestration/roles.rs:27-40~ 枚举 10 个合法工作角色词；~roles.rs:42-88~ 的 ~Role~ 只有 ~coordinator/planner/reviewer/worker~ 四个权限档位；~roles.rs:137-153~ 的 ~WorkRole::default_permission/ceiling~ 只做映射；~roles.rs:206-212~ 的 ~holding_role~ 只有 ~workspace.create~、~workspace.preflight~、~release own~ 与 ~report own~ 四个显式行，~Operation::Delegate~ 落在缺省 ~Coordinator~；~roles.rs:242-247~ 的 ~holds~ 用秩级比较；~crates/herdr-core/src/api/orchestration/mod.rs:153-157~ 的 ~gate~ 只区分“coordinator token 匹配”与“否则 worker”，不读取 ~Run.work_role~ 或 ~Run.role~。~crates/herdr-core/src/api/orchestration/delegate.rs:228~ 在入口调用该门禁；~delegate.rs:587-588~ 在准入时通过 ~roles.rs:288-298~ 写入 ~work_role~ 与 ~role~，但运行中的请求没有消费这两个字段。根因是权限模型与角色定义分离且门禁缺少运行身份证明；该层由 #104 统一修复，本提案不重复实现权限表与令牌方案。
+2. *角色内容真源完全落在外部 profile，core 没有内置角色契约。* ~crates/herdr-core/src/orchestration/role_config.rs:30-37~ 的 ~RoleProfile~ 只有 ~work_role/permission/skills/skill_entries/body/source~；解析器只识别 ~permission~ 与 ~skills~，其余键静默忽略（~role_config.rs:158-187~）；用户级路径在 ~role_config.rs:56-64~，项目级覆盖用户级在 ~role_config.rs:203-223~；没有任何 profile 时返回空正文、空技能、~source: None~（~role_config.rs:214-221~），~crates/herdr-core/src/api/orchestration/role_mount.rs:68-71~ 因此不写角色说明文件，~roles-and-profiles.md:11~ 也写明“missing profile yields the default body-free role”。实际用户 profile 只有 2 至 3 句话，角色边界、禁止事项、汇报契约均无覆盖；删除或省略 MyConf profile 就失去全部角色提示。根因是 torcho 把角色内容所有权整体留给用户配置，而没有像旧 orch 那样由 core 提供受管 Role Skill/角色基线。
+3. *报告契约缺失，只有报告输出捕获机制。* ~crates/herdr-core/src/orchestration/report.rs:1-5~ 明确“worker reports by finishing; no reporting command exists”，捕获的是落定后的尾部输出；~report.rs:26-28~ 将文件存为 ~reports/<run_id>-<attempt>.txt~。旧 orch 的 ~role-skills.ts:50-79~ 给所有角色统一注入三段式 ~Conclusion/Evidence/Uncovered~ 契约，缺段按 ~blocked~ 处理；torcho 的 ~boundaries.org:25~ 虽提到“三段式报告证据”，但搜索代码与手册没有契约正文；~supervision.md:293-310~ 只写报告落点与处置，~role_mount.rs:75-92~ 只注入 profile 正文与技能列表。根因是捕获侧已存在，契约侧未定义，worker 是否写出可核对的三段式内容完全取决于外部 profile 或技能文本。
+4. *没有内置 Role Skill 或角色基线，单一 profile 与技能体系没有形成角色契约。* ~role_config.rs:106-124~ 解析外部技能路径，~role_mount.rs:75-92~ 通过 ~TORCHO_SKILLS~ 和 ~role_mount.rs~ 环境注入，~role_adapters/pi.rs~ 转成 ~--skill~ 路径；torcho-core 没有类似旧 orch ~ROLE_SKILL_NAMES~ 的内置角色技能模板。当前 MyConf 8 个 profile 都没有 ~skills~ 声明。另有一处文档与代码漂移：~roles-and-profiles.md:11-14~ 写技能搜索顺序为 checkout ~.agents/skills~、~.agents/skills~、checkout ~.pi/skills~、~.pi/skills~，而 ~role_config.rs:114-119~ 的实现顺序是 checkout ~.agents/skills~、checkout ~.pi/skills~、~/.pi/agent/skills~、~/.agents/skills~；实现与文档必须在校准中统一并由测试锁定。根因是角色契约缺少 core 拥有的规范载体，同时技能解析顺序的文档/测试没有单一来源。
+5. *默认角色回退与叶子提示过于安静。* ~roles.rs:280-282~ 的 ~resolve_work_role~ 在显式角色与提示都缺失时回退 ~Worker~；~delegate.rs:302-303~ 把 ~tasks.org~ 的 ~:ROLE:~ 提示交给 ~WorkRole::parse(r).ok()~，非法提示静默丢弃；~delegate.rs:330-332~ 随后按回退角色解析 profile。旧 orch 对未声明角色明确报配置错误并指出在哪里声明（~roles.ts:30-35~、~roles.ts:450-467~），自定义角色缺 Role Skill 也会给出回退告警（~roles.ts:470-492~）。torcho 当前没有“角色存在但没有任何契约正文”的诊断。根因是角色解析把缺省、未知提示和空 profile 都静默归一为 worker。
+6. *profile schema 不包含生命周期、默认 agent/model、panel、tool/sandbox 或汇报契约。* ~role_config.rs:30-37~ 没有这些字段，只有 ~permission~ 可降低档位（~role_config.rs:159-174~）；生命周期按工作角色在 ~crates/herdr-core/src/orchestration/run/policy.rs:25-38~ 推导，~planner/architect/coordinator~ 长驻、其余一次性；panel 只在 ~delegate.rs:234-239~ 解析显式值，缺省 ~Panel::NoPanel~（~crates/herdr-core/src/orchestration/run.rs:141-150~ 与 ~roles/tests.rs:213~）。旧 orch 把写作用域、模型档位、默认 agent、沙箱、审批、严格隔离、扩展白名单、生命周期放入装备档案，并由面板展示。torcho 当前边界文档 ~boundaries.org:141-146~ 明确把模型池、沙箱与审批排除在 torcho 契约之外；因此不能整体移植旧装备档案。真正属于角色定义的缺口是写入边界陈述、禁止事项、三段式汇报契约和角色默认值表；默认 agent/model 与 tool/sandbox 是否引入需要单独裁定。
+7. *可观察界面已具备身份与权限，但缺少“生效角色契约”的统一视图。* torcho 已有终端名 ~<work-role>-<short>~、标签 ~torcho.role/torcho.perm/torcho.title/torcho.run~、环境变量 ~TORCHO_ROLE/TORCHO_PERM/TORCHO_TITLE/TORCHO_RUN_ID/TORCHO_SKILLS/TORCHO_ROLE_FILE~（~role_mount.rs:37-47,75-92~），角色说明文件落在状态目录并有清理路径；MyConf 侧边栏通过 ~torcho.role~ 与 ~torcho.title~ 显示角色徽章与标题。当前工作树基线没有 ~torcho role~；~master~ 中的 ~crates/herdr-core/src/cli/role.rs~（工作项 92）只展示权限、生命周期、profile 来源、技能和 permitted/denied 操作，不展示角色职责/写入边界/汇报契约。旧 orch 的 ~src/panel/roles-source.ts~ 与 ~src/panel/types.ts~ 把生效装备投影成角色表，~src/drivers/herdr-cli.ts:756-780~ 统一终端徽章。根因是角色身份可观察，角色语义不可查询也不可对照；面板默认与角色表呈现由 #103 负责，不在此重复实现。
+
+** 推荐校准方案与范围
+
+总体方案是“core 拥有内置角色基线契约，外部 profile 只做增量补充，权限与面板保持现有分工”。这样既向旧 orch 学习，又不把旧 orch 的装备编译器、模型池、沙箱审批和旧路径整体带入 torcho。
+
+** 采用的旧 orch 设计
+
+- 每个合法工作角色都有一份 core 拥有的角色契约：职责与角色边界、可写/只读范围陈述、禁止事项、共享的三段式汇报契约。内容按 torcho 术语和路径重写，不使用旧仓库命令清单和旧 ~.orch~ 路径。
+- 共享汇报契约固定采用 ~Conclusion: <结论>~、~Evidence: <真实命令与观察或落盘路径>~、~Uncovered: <未覆盖范围或 none>~ 三行，要求只写实际执行过的命令与结果，缺段或空泛陈述由调用方/Planner 处理。详细报告仍走 torcho 现有报告捕获或任务指定的报告落点；不增加新的报告命令，不把旧 ~.orch/report/**~ 路径重新引入。
+- 角色定义以数据表和纯函数呈现，内置角色基线由 ~torcho-core~ 持有，渲染进角色说明文件与环境/标签；角色默认生命周期继续使用现有 ~run/policy.rs~ 的按工作角色规则，不复制旧 ~sticky~ writer。
+- 角色可观察性保留现有标签、终端名、环境变量和角色说明文件，并在实现阶段把生效契约的来源与服务入口说明清楚；若工作项 92 的 ~torcho role~ 已合入，则补充显示内置契约与 profile 来源，不新增 RPC 字段。
+
+** 不采用或需要改造的旧 orch 部分
+
+- 不把旧 orch 的 ~equipment~、~modelPools~、~approvalMode~、~sandbox~、~strictIsolation~、扩展/hooks/MCP 白名单、模型档位路由和默认 agent 搬入 torcho-core。当前 ~boundaries.org:141-146~ 已把模型池、沙箱和审批排除在 torcho 运行契约之外；旧 orch 只有 ~architect~ 默认 ~agy~，也不足以支持增加默认 agent 解析器。
+- 不恢复 ~orch launch~、~omni~、Planner handoff、侧边栏嵌套、旧账本认回和旧 ~ORCH_ROLE~ 命令守卫。torcho 的唯一创建入口是 ~torcho delegate~；角色工具/写入强制如果需要，应基于 torcho 的权限/令牌模型另立提案，不引入环境变量守卫或同用户可读令牌的伪隔离。
+- 不保留旧路径、旧标签和旧环境变量兼容：不读写 ~.orch/report/**~、~ORCH_ROLE~、~orch.role~、裸 ~run~ 标签或旧 Role Skill 名称；按仓库“当前开发阶段不做旧版兼容”的原则，只维护 ~torcho~ 现行契约与迁移记录。
+- 不引入旧 orch 的自定义角色声明与缺 Role Skill 回退机制。torcho 当前合法工作角色集合是封闭的 10 个词（~roles.rs:27-40~），第一实施阶段不开放自定义角色；如果以后需要开放，另立变更处理声明、持久化和错误模型。
+
+** 针对任务提出问题的明确建议
+
+- *内置 role expertise/report contract*：引入，且由 torcho-core 拥有为强制基线。每个合法工作角色都获得角色职责、读写边界陈述、禁止事项与共享三段式汇报契约；用户/项目 profile 只追加项目补充，不得删除内置汇报契约与禁止事项。具体是新增 ~orchestration/role_defaults.rs~ 或同类数据模块并在 ~role_config~ 合并渲染，还是复用内嵌技能模板，留待 design 决定；本提案只确定“core 拥有基线、单一真源、可静态校验”。
+- *profile 内容位置与所有权*：核心基线归 torcho-core；~<checkout>/.torcho/roles/<role>.md~ 与 ~$XDG_CONFIG_HOME/torcho/roles/<role>.md~ 继续保留为用户/项目补充层，维持项目覆盖用户的既有优先级；MyConf 的 8 个 profile 在校准后只保留个人/项目补充、额外技能或降低后的 permission，不再作为角色边界的唯一真源。本提案不修改 MyConf 文件。
+- *默认 agent/model*：第一阶段不引入。~torcho delegate~ 继续由调用方提供程序 argv；旧 orch 只在 ~architect~ 上提供 ~agy~ 默认值，且模型档位解析与旧装备编译器耦合，引入会破坏 torcho 当前“运行契约不管理模型/宿主选择”的边界。若未来需要便捷入口，可由调用方脚本或独立提案处理。
+- *tool/sandbox scope*：第一阶段不新增 profile 字段，也不在 torcho-core 实现文件级写沙箱或工具白名单。角色契约只陈述读写边界与禁止事项；实际写隔离继续由 worktree、写租约、受管跟踪与宿主策略承担。若主人要求硬隔离或路径守卫，应在 #104 的身份/权限模型确定后另立提案，避免重复旧 orch 装备编译器。
+- *panel/UI 默认*：由工作项 103 负责，本提案不新增角色 panel 默认字段，不修改 ~delegate.rs~ 的 panel 解析或 ~Panel::default~。本提案只要求内置角色契约与身份字段可被现有标签/角色文件/可选 ~torcho role~ 查询到，并把“planner 默认可见 panel”作为 #103 的输出在文档与测试中引用。
+- *delegate 权限与子角色限制*：由工作项 104 负责。本提案采用 #104 的最终权限矩阵与子角色边界，不在 ~roles.rs~ 操作表上提出第二套变更；需要在 #104 中裁决本提案指出的 architect/planner 职责冲突（见 D1）。
+- *生命周期*：保持现有按工作角色默认值的实现（~planner/architect/coordinator~ 长驻 ~never/independent~，其余一次性 ~when_done/ephemeral_parent~，~run/policy.rs:10-38~），不引入旧 ~sticky~ writer；校准单位是角色契约文本和测试覆盖，不是改变生命周期规则。
+- *兼容策略*：不增加旧格式双读或兼容分支；旧 orch 术语只出现在审计记录与本提案中，进入实现的规范、手册和代码统一使用 ~torcho~ 当前名称、路径与标签。
+
+** torcho-core、MyConf 与技能的改动归属
+
+- torcho-core 实现阶段（不在本轮）：新增内置角色契约数据与合并渲染；调整 ~role_config.rs~ 的 ~RoleProfile~/渲染、~role_mount.rs~ 在无外部 profile 时也生成有效角色说明文件；更新 ~crates/herdr-core/src/skill/supervision.md~、~roles-and-profiles.md~、~boundaries.org~（如职责变化）与 ~skills/torcho/SKILL.md~ 的引用；补充 ~role_config/tests.rs~、~roles/tests.rs~、~crates/herdr-core/tests/orchestration_role_profiles.rs~、~orchestration_role_admission.rs~、~tests/skill.rs~、~tests/cli_docs.rs~；若工作项 92 已合入，更新 ~crates/herdr-core/src/cli/role.rs~ 的输出与测试。若实现触及 RPC 参数或方法表，才按既有流程重新生成 ~schema/hc.openrpc.json~；本提案推荐不改变 RPC 形状。
+- MyConf（后续、经主人批准）：~config/torcho/roles/*.md~ 缩减为个人/项目补充与技能声明，删除与 core 基线重复或冲突的边界文字；~stow.map~ 与现有 ~config/torcho/roles~ 分发保持不变；不在本次提交中修改 MyConf 或 ~/.config/torcho/roles~。
+- 目前已安装 skill 与生产 core：本轮不修改；实现合并并安装新版本时，由既有 ~torcho skill install~ 更新内置 skill，使用隔离会话与 scratch ~XDG~/~HOME~ 验证，不触碰正在运行的用户 core。
+
+** 与工作项 103/104 及 97/99 的边界、冲突与合并顺序
+
+- 与 #104（~milkfish/openspec/changes/torcho-planner-dispatch/proposal.org~）：#104 负责 ~Operation::Delegate~ 的持有人改为 planner、运行能力令牌/身份门禁、子角色集合（禁止 planner/architect/coordinator 作为子角色）、禁止 planner/architect 通过 ~--workspace~ 接管已有工作区、CLI 令牌旁路关闭及相关 E2E/文档。本提案不重写这些内容。两处需要协调的冲突点是：一是 #104 同时允许 ~architect~ 与 ~planner~ 派发从属工作角色，旧 orch 的 architect 不派发 worker（只拉起 planner/omni），这需要在 D1 明确；二是 #104 的实现测试可能依赖“无 profile 时没有角色说明文件/TORCHO_ROLE_FILE 为空”的现状，而本提案建议无 profile 时也生成内置契约说明文件，实施顺序上应由 #104 先落地权限与身份，再由 #105 修改 profile 合并/角色文件语义并同步调整两者交叉测试，避免两边同时改 ~delegate.rs~、~role_config.rs~、~role_mount.rs~ 和 skill 文档。
+- 与 #103（panel/planner 默认可见界面，提案文本当前工作树未取得）：#103 负责 planner/architect 等角色的默认 panel、界面展示与相关文档/测试；本提案不新增 panel 默认值，不修改 ~Panel~ 枚举、~delegate.rs:234-239~ 或 ~run.rs:141-150~。若 #103 需要展示“生效角色契约”，接口与字段由 #103 决定，本提案只提供可渲染的 core 契约文本与来源信息；两提案共享 ~supervision.md~、~roles-and-profiles.md~、~role_mount.rs~ 时，必须约定单一所有者并在实现时按 #103→#105 或 #105→#103 的同一基线 rebase，避免同时修改同一行为测试。工作项 105 在 #104 提案中也已被安排在三者之后，本提案赞同“#97/#99 先合入，#104 次之，#103 与 #105 再协调”的实施顺序。
+- 与 #97/~#99~：它们新增 ~swarm.*~ 与 ~run.send~ 操作并改 ~roles.rs~、~api/orchestration/mod.rs~、~cli/orch.rs~、~role_cli~ 与 Schema；本提案不改操作表和 CLI 参数，只在内置角色契约中避免写入尚未确定的新操作名。实现 #105 时应在 #97/#99 合入后的基线上 rebase，保持 #104 的操作持有人表不变。
+
+** 验收与测试方案
+
+* 无需 Cargo 可先行（提案/实施前均可做的静态检查）：
+  - 对提案与文档做只读 grep/脚本核对：旧路径与旧标签（~.orch/report/~、~ORCH_ROLE~、~orch.role~、裸 ~run~）不得进入实现文档；内置角色契约覆盖合法角色集合；三段式标签拼写唯一；技能解析顺序在 ~roles-and-profiles.md~ 与 ~role_config.rs~ 一致；~git diff --check~。
+  - 只读核对 ~$HOME/.config/torcho/roles~ 到 ~$HOME/MyConf/config/torcho/roles~ 的软链、8 个 profile 的路径与 frontmatter 当前形状；不修改任何 profile。
+  - OpenSpec 提案结构与路径检查；~git status~ 确认本轮只新增 proposal/metadata。上述检查不能替代实现阶段的 Rust 测试，本轮不运行 Cargo。
+
+* 实现阶段的纯函数/单元测试（需要 Cargo，按仓库隔离会话与共享 target-dir 串行执行）：
+  - 每个合法工作角色都有非空内置契约，包含职责、读写边界陈述、禁止事项和唯一一份三段式汇报契约；重复渲染不产生双份契约。
+  - ~role_config::resolve~ 的层级合并：无 profile 时仍得到内置基线与有效角色文件；用户 profile 追加补充且项目 profile 覆盖用户层；~permission~ 只能降低不能超过角色 ceiling；未知/非法 frontmatter 的行为（保持忽略或改为 fail-closed，按 D4 裁定）被同一测试锁定；技能条目解析顺序与 ~roles-and-profiles.md~ 完全一致，越界路径和缺少 ~SKILL.md~ 继续 fail-closed。
+  - ~render_description~ 的头部事实、正文顺序与空白处理保持现有外部可见形状，除非主人批准变更；~TORCHO_SKILLS~/~TORCHO_ROLE_FILE~ 在有内置基线时的空值语义更新并覆盖。
+  - 若工作项 92 的 ~torcho role~ 已合入：~torcho role <role>~ 的文本/JSON 展示内置契约来源、profile 来源、有效权限、生命周期与技能，不读取令牌、不连接 core、不改变 permitted/denied 计算。
+
+* 实现阶段的真实隔离集成/E2E 测试：
+  - 用真实 core 与真实 PTY 启动确定性 shell 脚本作为 delegate 程序（不调用付费模型），断言每个角色的角色说明文件存在、位于状态目录且不污染 workspace、权限模式正确、内容含唯一三段式契约与 profile 补充、~TORCHO_ROLE/TORCHO_PERM/TORCHO_TITLE/TORCHO_RUN_ID/TORCHO_SKILLS/TORCHO_ROLE_FILE~ 与 ~torcho.*~ 标签/终端名一致；失败启动、parked、abort、close 的清理路径保持现状。
+  - 真实 ~pi~ 适配仍用现有参数适配纯函数测试覆盖 ~--skill~ 与 ~--append-system-prompt~ 注入；若需真实 ~pi~ 或廉价模型验证，按 AGENTS.md 先征得主人批准并说明成本；未批准前用确定性程序与真实终端验证注入文件/环境即可。
+  - 权限/身份/令牌边界以 #104 的 E2E 为主：planner/architect 派发从属角色允许、禁止子角色拒绝、降权 profile 失去派发、无副作用拒绝、运行内不自动继承 coordinator token、worker/reviewer 不能派发/合入/决定；#105 的测试只验证内置角色契约与 profile 合并不会扩大权限，不重复 #104 的令牌实现测试。
+  - 生命周期/面板以 #103 与现有 ~run/policy.rs~、~run/hooks.rs~ 测试为主：长驻与一次性角色默认值不因 profile 降权改变；若 #103 引入 planner 默认 panel，断言其仅影响 #103 指定角色，worker 仍保持 ~none~；孤儿/交接路径沿用现有测试。
+  - 跨平台：角色/profile/技能路径解析在 POSIX 与 Windows 使用同一逻辑；若实现触及平台私有目录/权限写入，分别在 macOS/Linux/Windows 运行对应测试（平台差异留在 ~platform/~ 接口后）；不在实现阶段猜测跨平台行为。测试全部使用隔离 ~HC_SESSION~、scratch ~HOME~/~XDG_CONFIG_HOME~/~XDG_STATE_HOME~ 与临时 checkout，不读取真实当前用户令牌或 profile，不启动/重启生产 core。
+
+** 最小第一阶段交付与需要主人确认的取舍
+
+最小第一阶段交付（提案批准后另写 design/specs/tasks 并实施）：
+
+1. torcho-core 内置合法工作角色契约基线（职责、读写边界、禁止事项、共享三段式汇报契约），覆盖 ~roles.rs:27-40~ 的全部合法工作角色词（含 ~coordinator~、~worker~ 的最小契约），由 ~role_config~ 合并进 ~RoleProfile~，无外部 profile 时仍生成有效角色说明文件。
+2. 保留现有两级 profile 覆盖/降权与技能解析语义，修正文档与代码的技能顺序差异，补齐角色契约/合并/渲染/清理的单元与真实 PTY 集成测试。
+3. 更新 torcho 内置手册与 skill 引用，不修改 MyConf/用户 profile/已安装 skill/生产 core；MyConf 精简作为 core 合入后的独立后续工作。
+4. 不引入默认 agent/model、tool/sandbox 字段、panel 默认值、旧 ~orch~ 兼容路径或旧自定义角色机制。
+
+需要主人确认的取舍：
+
+- D1 *是否对齐旧 orch 的 architect/planner 二层分工*：旧 orch 的 architect 只负责架构把关与拉起 planner/omni，不直接派发 worker；#104 当前提案允许 architect 和 planner 都派发从属工作角色，并禁止 planner/architect 作为子角色。建议保留 torcho 单入口与 #104 的扁平一层派发模型，同时在角色契约中严格区分 architect 的只读架构把关边界与 planner 的编排/OpenSpec 写者职责；若主人要求恢复“architect 仅可拉起 planner”的严格二层链，需要修改 #104 的子角色集合与新增顶层 planner 唯一性/层级约束，列为另案。
+- D2 *内置契约的强制程度*：建议 core 基线始终注入且禁止外部 profile 删除三段式汇报契约与禁止事项，外部 profile 只追加角色相关补充；如果主人希望 profile 能覆盖内置正文，需明确覆盖优先级及冲突诊断。
+- D3 *报告契约是否进入代码判定*：建议第一阶段只注入并观察尾部输出中的三段式契约，不改变 ~report.rs~/~verdict.rs~ 的验证门禁；如果要求缺段阻断或自动解析报告，需另立提案并明确对现有验证状态机的影响。
+- D4 *profile schema 与未知键*：建议第一阶段只保留 ~permission~ 与 ~skills~ 两个可解析键，不新增 lifecycle/agent/model/panel/tool/sandbox 字段；未知键当前静默忽略，是否改为报错/诊断请主人裁定（推荐至少给出显式诊断，避免 MyConf 误写被吞掉）。
+- D5 *writer 常驻与面板默认*：建议第一阶段保持 writer 一次性、不引入 sticky 复用；面板默认与可见角色表由 #103 决定，本提案不抢占。
+- D6 *是否开放自定义角色*：建议保持当前 10 个合法工作角色的封闭集合，不搬运旧 orch 的自定义角色配置与缺省技能回退；若主人需要自定义角色，另立变更处理。
+
+* Capabilities
+
+** Modified Capabilities
+
+- ~orchestration/roles-and-reports~：角色定义补充 core 拥有的内置角色契约与共享三段式汇报契约，角色说明文件在无外部 profile 时仍可生成；操作持有人权限与本提案分离，由 #104 修改。
+- ~orchestration/role-profiles~：明确内置基线、用户/项目 profile 增补、技能解析顺序与错误诊断的契约，保持 profile 不能抬升权限 ceiling；不新增模型池/沙箱/审批字段。
+- ~orchestration/host-bridge~：本提案不新增 RPC 方法或请求字段；若 #103 或 #104 需要展示/证明角色契约，沿用其接口变更与 Schema 流程。
+
+* Impact
+
+本次只新增 OpenSpec proposal 与变更元数据，未修改任何实现、配置、用户 profile、MyConf 文件、已安装 skill 或生产 core，未运行 Cargo，未推送。实现后预期影响：所有合法角色在缺少用户 profile 时也获得统一角色边界与三段式汇报契约；外部 profile 继续用于个人/项目补充与技能声明；不改变权限门禁、令牌边界、生命周期默认、panel 默认或旧 ~orch~ 兼容行为。现有用户 profile 文本会在 core 基线落地后成为冗余内容，需要 MyConf 侧在后续独立改动中精简；在此之前 core 基线与现有 profile 正文并存，需在实现阶段通过合并规则确保不重复渲染汇报契约。
+
+* Approval
+
+本阶段只建立提案，等待主人确认以下事项后再进入设计、规格增量与任务清单：D1 的 architect/planner 层级职责与 #104 的协调结论；D2 内置契约与外部 profile 的合并优先级；D3 是否在核心代码判定报告契约；D4 profile 未知键策略；D5 writer 生命周期与 #103 panel 默认的所有权边界；D6 是否保持角色集合封闭。批准后按 #97/#99 → #104 → #103/#105 协调顺序实现，并在实现阶段运行 Cargo 与隔离集成验证。

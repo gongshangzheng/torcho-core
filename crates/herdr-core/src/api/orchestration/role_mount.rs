@@ -65,10 +65,7 @@ impl RoleMount {
         leaf_id: &str,
     ) -> Result<RoleMount, RpcError> {
         let title = clean_title(leaf_title, leaf_id);
-        let role_file = match &profile.source {
-            None => None,
-            Some(_) => Some(write_role_file(state, run_id, profile, &title)?),
-        };
+        let role_file = Some(write_role_file(state, run_id, profile, &title)?);
         Ok(RoleMount { title, role_file })
     }
 

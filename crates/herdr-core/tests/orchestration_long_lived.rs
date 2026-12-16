@@ -104,7 +104,7 @@ fn planner_rounds_stay_live_backpropagate_and_exit_by_kill_and_abort() {
     start(&s);
     let repo = init_repo(&s.root.join("repo"));
     register_repo(&s, &repo);
-    // A profile-backed planner, so a role file exists to delete at exit.
+    // The planner's role file exists to delete at exit.
     std::fs::create_dir_all(repo.join(".torcho/roles")).unwrap();
     std::fs::write(repo.join(".torcho/roles/planner.md"), "---\n---\nPlan carefully.\n").unwrap();
 
