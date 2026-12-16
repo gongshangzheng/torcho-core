@@ -172,7 +172,6 @@ impl Link {
     }
 }
 
-#[cfg(debug_assertions)]
 thread_local! {
     static STATE_LOCK_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -188,14 +187,7 @@ impl Core {
 }
 
 pub(crate) fn holding_state_lock() -> bool {
-    #[cfg(debug_assertions)]
-    {
-        STATE_LOCK_DEPTH.with(|depth| depth.get() > 0)
-    }
-    #[cfg(not(debug_assertions))]
-    {
-        false
-    }
+    STATE_LOCK_DEPTH.with(|depth| depth.get() > 0)
 }
 
 /// Test-only: take and release the state-lock depth so lease decisions that
@@ -203,13 +195,11 @@ pub(crate) fn holding_state_lock() -> bool {
 /// `#[cfg(test)]`, touches no runtime behavior.
 #[cfg(test)]
 pub(crate) fn take_state_lock_depth_for_tests() {
-    #[cfg(debug_assertions)]
     STATE_LOCK_DEPTH.with(|depth| depth.set(depth.get() + 1));
 }
 
 #[cfg(test)]
 pub(crate) fn release_state_lock_depth_for_tests() {
-    #[cfg(debug_assertions)]
     STATE_LOCK_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
 }
 
@@ -229,7 +219,6 @@ impl std::ops::DerefMut for StateGuard<'_> {
     }
 }
 
-#[cfg(debug_assertions)]
 impl Drop for StateGuard<'_> {
     fn drop(&mut self) {
         STATE_LOCK_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
@@ -565,7 +554,6 @@ impl Core {
     /// Global lock order: `network.view` MUST always be acquired before `core.state`.
     pub fn lock(&self) -> StateGuard<'_> {
         let guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
-        #[cfg(debug_assertions)]
         STATE_LOCK_DEPTH.with(|depth| depth.set(depth.get() + 1));
         StateGuard(guard)
     }
