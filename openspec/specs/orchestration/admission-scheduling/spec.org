@@ -134,27 +134,18 @@ at a time. Admission SHALL ask for the workspace by that name.
 
 ** Requirement: Host resources are sampled before admission
 Before admitting any leaf, the system SHALL sample the target host's
-one-minute and five-minute loads, logical CPUs, available memory, and live
-run terminals outside ~Core.state~ under ~SAMPLE_TIMEOUT_MS~, killing
-timed-out probes. On macOS available memory SHALL be the ~memory_pressure~
-free percentage times ~sysctl -n hw.memsize~. Freshness against
+one-minute and five-minute loads, logical CPUs, free CPU percentage,
+available memory, and live run terminals outside ~Core.state~ under
+~SAMPLE_TIMEOUT_MS~, killing timed-out probes. Freshness against
 ~SAMPLE_MAX_AGE_MS~ SHALL be validated under ~Core.state~. Remote machines
 SHALL be sampled over their machine line.
 
 *** Scenario: Remote host is sampled remotely
 - *WHEN* a leaf targets a machine
-- *THEN* the load and memory figures are read by executing the probe on that machine and the report names that machine
-
-*** Scenario: macOS available memory comes from the free percentage
-- *WHEN* the daemon's host runs macOS and a sample is taken
-- *THEN* the available figure equals the ~memory_pressure~ free percentage times ~hw.memsize~ divided by 100, and the window follows the memory budget from that figure
-
-*** Scenario: An unusable macOS memory reading refuses growth
-- *WHEN* the free percentage is missing, carries a non-numeric value, or falls outside 0 to 100, or the memory total is missing or unparsable
-- *THEN* admission admits nothing for that host in that pass and reports the sampling failure with its reason
+- *THEN* the load, free CPU, and memory figures are read by executing the probe on that machine and the report names that machine
 
 *** Scenario: A probe answer without the five-minute load is refused
-- *WHEN* remote probe output carries ~load1~, ~cpus~, and ~available~ with no ~load5~ line
+- *WHEN* remote probe output carries ~load1~, ~cpus~, ~available~, and ~cpu_free~ with no ~load5~ line
 - *THEN* sampling fails naming ~load5~ and admission admits nothing for that host in that pass
 
 *** Scenario: Sampling failure refuses rather than assumes capacity
@@ -173,52 +164,72 @@ SHALL be sampled over their machine line.
 - *WHEN* the local sampling shell probe exceeds ~SAMPLE_TIMEOUT_MS~
 - *THEN* the probe process is terminated, the daemon event loop stays responsive, and admission refuses with ~resource_sample_unavailable~
 
+** Requirement: macOS resource figures come from memory_pressure and process CPU
+On macOS available memory SHALL be the ~memory_pressure~ free percentage
+times ~sysctl -n hw.memsize~, covering unified memory shared with GPU/VRAM.
+Free CPU percentage SHALL be derived from aggregate process CPU utilization.
+Loads SHALL be recorded for observation only and SHALL NOT gate admission.
+
+*** Scenario: macOS available memory comes from the free percentage
+- *WHEN* the daemon's host runs macOS and a sample is taken
+- *THEN* the available figure equals the ~memory_pressure~ free percentage times ~hw.memsize~ divided by 100, and the window follows the memory budget from that figure
+
+*** Scenario: An unusable macOS memory reading refuses growth
+- *WHEN* the free percentage is missing, carries a non-numeric value, or falls outside 0 to 100, or the memory total is missing or unparsable
+- *THEN* admission admits nothing for that host in that pass and reports the sampling failure with its reason
+
 ** Requirement: The window grows only within the resource budget
-Admission SHALL reserve ~SAFETY_FLOOR_BYTES~ (2 GiB) as its floor and
-~WORKER_RESERVE_BYTES~ (1 GiB) per additional concurrent worker. The
-effective per-CPU load ~(load1 + load5) / 2.0 / cpus~ gates the window: full
-memory window below 1.0, halved rounding up from 1.0 below 1.75, at most one
-slot from 1.75 below 2.5, zero with ~load_limited~ true at 2.5 and above.
-All amounts and band limits SHALL be constants. Occupancy SHALL be the
-larger of recorded slots and sampled live run terminals.
+Admission SHALL keep a ~SAFETY_FLOOR_BYTES~ (2 GiB) memory floor,
+~WORKER_RESERVE_BYTES~ (1 GiB) per worker, a ~CPU_SAFETY_FLOOR_PERCENT~
+percent CPU floor, and ~WORKER_CPU_MILLICORES~ (1000 millicores, one core) per
+worker. The window SHALL be the smaller of memory slots ~(available - floor) /
+reserve~ and CPU slots (free millicores past the floor divided by the worker
+budget), the additional workers that fit now. On macOS unified memory covers
+GPU/VRAM; no separate GPU probe is used.
 
-*** Scenario: Pressure holds the window
+*** Scenario: Memory pressure holds the window
 - *WHEN* the sample shows available memory below the floor plus one worker's reserve
-- *THEN* no new run is admitted in that evaluation and the reason is reported as resource pressure
+- *THEN* no new run is admitted in that evaluation and the reason is reported as resource pressure with the memory floor and reserve named
 
-*** Scenario: Moderate effective load halves the window
-- *WHEN* the effective per-CPU load is at least 1.0 and below 1.75 and the memory window is 6
-- *THEN* the window is 3, admission proceeds while slots remain, and a leaf held by the reduced window is reported as window full
+*** Scenario: CPU at the safety floor holds the window
+- *WHEN* sampled free CPU is below the 10 percent floor plus one 1000 millicore worker budget
+- *THEN* no new run is admitted in that evaluation and the reason is reported as resource pressure with the CPU floor and worker budget named
 
-*** Scenario: High effective load leaves one slot
-- *WHEN* the effective per-CPU load is at least 1.75 and below 2.5
-- *THEN* the window is at most one slot, and ~load_limited~ is false
+** Requirement: Occupancy is reported, not deducted from the window
+~slots_in_use~ SHALL report the larger of recorded slots and sampled live run
+terminals for inspection, and SHALL NOT be deducted from the window because
+sampled remaining resources already reflect existing runs. Load averages SHALL
+NOT limit the window and SHALL be recorded for observation only.
 
-*** Scenario: Load holds the window
-- *WHEN* the effective per-CPU load reaches 2.5
-- *THEN* no new run is admitted in that evaluation, ~load_limited~ is true, and the refusal detail contains the word ceiling
+*** Scenario: High load does not gate admission when resources have room
+- *WHEN* load1 and load5 are large (for example 55 each on 10 CPUs) but memory and free CPU leave room for workers
+- *THEN* the window follows the remaining memory and CPU and ready non-conflicting candidates are admitted
+
+*** Scenario: Existing occupancy is reported, not deducted
+- *WHEN* recorded slots and live run terminals report occupancy and the sampled remaining memory and CPU still fit N additional workers
+- *THEN* the window is N and ~slots_in_use~ reports the larger observed occupancy without reducing N
 
 *** Scenario: Recorded occupancy below the observed one is not trusted
 - *WHEN* the sample counts more live run terminals than the records show
-- *THEN* admission uses the sampled count for the occupancy it enforces
+- *THEN* admission reports the sampled count as ~slots_in_use~ and does not deduct it from the window
 
-** Requirement: One pass admits at most a bounded number of leaves
-单次 =admission::plan= SHALL 按共享窗口及 =MAX_ADMISSIONS_PER_PASS= 上限至多
-准入两个候选，覆盖图叶及直传任务。先就绪先行；同刻 OpenSpec 先于直传，OpenSpec
-按变更名再按叶 id，直传按任务 id 排序。图就绪时间沿用首次观测值；直传采用请求
-到达时刻。窗口有余位而超出轮次上限的候选 SHALL 报 =capped=。
+** Requirement: One pass fills the estimated window with ready candidates
+单次 =admission::plan= SHALL 按共享窗口把就绪且无冲突的候选按顺序填入估算名额，不再
+设单轮固定上限。先就绪先行；同刻 OpenSpec 先于直传，OpenSpec 按变更名再按叶 id，
+直传按任务 id 排序。图就绪时间沿用首次观测值；直传采用请求到达时刻。窗口名额用尽后
+剩余候选 SHALL 报 =window_full=；写域冲突、资源冲突、拒绝与启动对账门仍优先于名额。
 
-*** Scenario: A wide-open window still admits only two
-- *WHEN* 同轮给定五个互不冲突的就绪候选，包含图与直传两种来源，且至少有五个空闲槽位
-- *THEN* 计划按共享顺序选中两项，另外三项报告 =capped=
+*** Scenario: A wide-open window admits every ready candidate
+- *WHEN* 同轮给定五个互不冲突的就绪候选，包含图与直传两种来源，且估算窗口至少有五个名额
+- *THEN* 计划按共享顺序将五项全部列入 ~ready~，无候选被拒绝
 
 *** Scenario: The oldest ready leaf goes first
 - *WHEN* 同轮提供就绪时间不同或相同的图候选和直传候选，输入声明、时间和采样完全一致
 - *THEN* 最早就绪者先行，同刻按来源和身份排序；改变输入枚举顺序时选中的完整任务键与槽位顺序保持一致
 
-*** Scenario: The cap is observable
-- *WHEN* 计划已选中两项且仍有其他互不冲突的就绪候选和槽位
-- *THEN* 计划将超出轮次上限的候选列为 =not_admitted=，原因为 =capped=
+*** Scenario: The window is observable
+- *WHEN* 同轮就绪候选多于估算窗口名额且其余约束均满足
+- *THEN* 计划按顺序填满窗口，超出名额的候选列为 =not_admitted=，原因为 =window_full=
 
 ** Requirement: A batch is an admission unit, never a reap barrier
 Leaves admitted in one pass SHALL be independent of each other afterwards: each
@@ -273,7 +284,7 @@ or lease record. Every write SHALL go through the method that owns it.
 ** Requirement: On-demand admission is atomic and gated by startup reconciliation
 =run.delegate= SHALL 在同一 =Core.state= 临界区核查 =startup_reconciled=、
 各表可读性、采样新鲜性与新鲜运行事实，执行计划、验证任务键和冲突并写入
-=Admitted=。两种来源 SHALL 共用这些门与主机负载、内存及占用窗口。启动对账
+=Admitted=。两种来源 SHALL 共用这些门与主机剩余 CPU、内存及占用窗口。启动对账
 未完成时，=startup_reconcile_pending= SHALL 优先于图和采样拒绝。
 
 *** Scenario: Concurrent delegates for the same leaf serialize atomically and only one admits

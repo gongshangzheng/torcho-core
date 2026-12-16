@@ -125,8 +125,9 @@ fn direct_ok(s: &Session, repo: &Path, extra: Value, program: Value) -> Value {
             return result;
         }
         let message = reply["error"]["message"].as_str().unwrap_or_default();
-        let ceiling = reply["error"]["data"]["kind"] == "leaf_held" && message.contains("ceiling");
-        if !ceiling || std::time::Instant::now() >= deadline {
+        let resource_held = reply["error"]["data"]["kind"] == "leaf_held"
+            && (message.contains("resource_pressure") || message.contains("window") || message.contains("floor"));
+        if !resource_held || std::time::Instant::now() >= deadline {
             panic!("direct delegate failed: {reply}");
         }
         std::thread::sleep(Duration::from_secs(2));
@@ -497,7 +498,9 @@ fn direct_delegate_runs_without_openspec_and_covers_lifecycle_handover_and_audit
             break serde_json::from_slice::<Value>(&out.stdout).expect("direct delegate json");
         }
         let stderr = String::from_utf8_lossy(&out.stderr);
-        if !(stderr.contains("leaf_held") && stderr.contains("ceiling")) || std::time::Instant::now() >= deadline {
+        let resource_held = stderr.contains("leaf_held")
+            && (stderr.contains("resource_pressure") || stderr.contains("window") || stderr.contains("floor"));
+        if !resource_held || std::time::Instant::now() >= deadline {
             panic!("torcho {cli_args:?} failed: {}\n{stderr}", out.status);
         }
         std::thread::sleep(Duration::from_secs(2));
@@ -658,11 +661,13 @@ fn direct_delegate_runs_without_openspec_and_covers_lifecycle_handover_and_audit
             assert!(message.contains("already has an active run"), "{message}");
             winner = Some(succeeded[0]["result"]["run"]["run_id"].as_str().unwrap().to_string());
         } else if succeeded.is_empty()
-            && outcomes
-                .iter()
-                .all(|r| r["error"]["message"].as_str().is_some_and(|m| m.contains("ceiling") || m.contains("window")))
+            && outcomes.iter().all(|r| {
+                r["error"]["message"]
+                    .as_str()
+                    .is_some_and(|m| m.contains("resource_pressure") || m.contains("window") || m.contains("floor"))
+            })
         {
-            assert!(std::time::Instant::now() < deadline, "host load stayed above the admission ceiling");
+            assert!(std::time::Instant::now() < deadline, "host stayed under resource pressure");
             std::thread::sleep(Duration::from_secs(2));
         } else {
             panic!("concurrent duplicate direct delegates must admit exactly one: {outcomes:?}");

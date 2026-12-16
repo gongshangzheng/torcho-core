@@ -288,6 +288,7 @@ fn startup_reconciles_before_admission() {
             load5: 0.1,
             cpus: 4,
             available_bytes: 8 << 30,
+            cpu_free_percent: 100,
             live_run_terminals: Some(terminals),
             sampled_ms: now_ms,
         })

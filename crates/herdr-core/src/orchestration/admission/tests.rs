@@ -65,12 +65,24 @@ fn direct_candidate(task_id: &str, files: &[&str], resources: &[&str], since: u6
 }
 
 fn sample(available_mb: u64, load1: f64, load5: f64, cpus: u32, terminals: Option<u32>) -> Sample {
+    sample_with_cpu(available_mb, load1, load5, cpus, 100, terminals)
+}
+
+fn sample_with_cpu(
+    available_mb: u64,
+    load1: f64,
+    load5: f64,
+    cpus: u32,
+    cpu_free_percent: u8,
+    terminals: Option<u32>,
+) -> Sample {
     Sample {
         host: None,
         load1,
         load5,
         cpus,
         available_bytes: available_mb << 20,
+        cpu_free_percent,
         live_run_terminals: terminals,
         sampled_ms: 1_000,
     }
@@ -106,7 +118,6 @@ fn homes() -> Homes {
 fn window_follows_memory() {
     let plenty = capacity(&sample(8_192, 0.5, 0.5, 8, Some(0)), 0);
     assert_eq!(plenty.window, 6, "8 GiB minus the 2 GiB floor is six 1 GiB workers");
-    assert!(!plenty.load_limited);
     let tight = capacity(&sample(2_512, 0.5, 0.5, 8, Some(0)), 0);
     assert_eq!(tight.window, 0, "below the floor plus one reserve is no room");
     let recorded = capacity(&sample(8_192, 0.5, 0.5, 8, Some(1)), 3);
@@ -114,44 +125,132 @@ fn window_follows_memory() {
 }
 
 #[test]
-fn load_bands_gate_the_window() {
-    for (load, windows) in [
-        (3.999_999, [0, 1, 2, 6]),
-        (4.0, [0, 1, 1, 3]),
-        (6.999_999, [0, 1, 1, 3]),
-        (7.0, [0, 1, 1, 1]),
-        (9.999_999, [0, 1, 1, 1]),
-        (10.0, [0, 0, 0, 0]),
-    ] {
-        for (available_mb, expected) in
-            [(2_048, windows[0]), (3_072, windows[1]), (4_096, windows[2]), (8_192, windows[3])]
-        {
-            let capacity = capacity(&sample(available_mb, load, load, 4, Some(0)), 0);
-            assert_eq!(capacity.window, expected, "load {load} on 4 CPUs with {available_mb} MiB available");
-            assert_eq!(capacity.load_limited, load == 10.0, "load {load} on 4 CPUs");
-        }
+fn window_follows_remaining_cpu() {
+    let full = capacity(&sample_with_cpu(8_192, 0.1, 0.1, 4, 100, Some(0)), 0);
+    assert_eq!(full.window, 3, "4 CPUs at 100% free keep a 10% floor and fit three 1000 millicore workers");
+    let one = capacity(&sample_with_cpu(8_192, 0.1, 0.1, 4, 35, Some(0)), 0);
+    assert_eq!(one.window, 1, "1400 free millicores past the 400 floor leaves one worker");
+    let floor = capacity(&sample_with_cpu(8_192, 0.1, 0.1, 4, 10, Some(0)), 0);
+    assert_eq!(floor.window, 0, "at the 10 percent CPU floor no worker fits");
+    let capped_by_cpu = capacity(&sample_with_cpu(8_192, 0.1, 0.1, 4, 60, Some(0)), 0);
+    assert_eq!(capped_by_cpu.window, 2, "memory has six slots but CPU leaves two workers");
+}
+
+#[test]
+fn high_load_is_observation_only() {
+    for load in [0.1, 10.0, 55.0, 100.0] {
+        let capacity = capacity(&sample(8_192, load, load, 4, Some(0)), 0);
+        assert_eq!(capacity.window, 3, "load {load} on 4 CPUs does not shrink the resource window");
+        assert_eq!(capacity.load1, load);
+        let json = serde_json::to_string(&capacity).expect("serializes");
+        assert!(!json.contains("load_limited"), "{json}");
     }
 }
 
 #[test]
-fn load_bands_gate_the_plan() {
+fn a_high_load_host_with_resource_room_still_admits() {
     let (targets, graphs, _) = homes();
-    let ceiling = derive(&targets, &facts_of(Vec::new()), &graphs, &Ok(sample(8_192, 10.0, 10.0, 4, Some(0))));
-    assert_eq!(ceiling.admitted(), 0);
-    let held = &ceiling.targets[0].not_admitted[0];
-    assert_eq!(held.reason, HeldReason::ResourcePressure);
-    assert_eq!(held.detail, "the effective load is at the ceiling on 4 CPUs");
-    let derated = derive(&targets, &facts_of(Vec::new()), &graphs, &Ok(sample(4_096, 4.0, 4.0, 4, Some(0))));
-    assert_eq!(derated.admitted(), 1, "a memory window of two halved rounding up admits one");
-    assert_eq!(derated.targets[0].not_admitted[0].reason, HeldReason::WindowFull);
+    let plan = derive(&targets, &facts_of(Vec::new()), &graphs, &Ok(sample(8_192, 55.0, 55.0, 4, Some(0))));
+    assert_eq!(plan.admitted(), 3, "load 55 on 4 CPUs does not hold ready leaves with resource room");
+    assert!(plan.targets[0].not_admitted.is_empty(), "{:?}", plan.targets[0].not_admitted);
 }
 
 #[test]
-fn recorded_occupancy_defers_to_the_sample() {
+fn low_memory_holds_with_resource_pressure() {
+    let (targets, graphs, _) = homes();
+    let plan = derive(&targets, &facts_of(Vec::new()), &graphs, &Ok(sample(2_048, 55.0, 55.0, 4, Some(0))));
+    assert_eq!(plan.admitted(), 0);
+    let held = &plan.targets[0].not_admitted;
+    assert_eq!(held.len(), 3);
+    for held in held {
+        assert_eq!(held.reason, HeldReason::ResourcePressure);
+        assert!(
+            held.detail.contains("2048 MiB floor") && held.detail.contains("1024 MiB worker reserve"),
+            "{}",
+            held.detail
+        );
+        assert!(!held.detail.contains("load") && !held.detail.contains("ceiling"), "{}", held.detail);
+    }
+}
+
+#[test]
+fn cpu_at_the_safety_floor_holds_with_resource_pressure() {
+    let (targets, graphs, _) = homes();
+    let plan =
+        derive(&targets, &facts_of(Vec::new()), &graphs, &Ok(sample_with_cpu(8_192, 55.0, 55.0, 4, 10, Some(0))));
+    assert_eq!(plan.admitted(), 0);
+    let held = &plan.targets[0].not_admitted;
+    assert_eq!(held.len(), 3);
+    for held in held {
+        assert_eq!(held.reason, HeldReason::ResourcePressure);
+        assert!(held.detail.contains("CPU floor") && held.detail.contains("1000 millicore"), "{}", held.detail);
+        assert!(!held.detail.contains("load") && !held.detail.contains("ceiling"), "{}", held.detail);
+    }
+}
+
+#[test]
+fn recorded_occupancy_is_reported_but_not_deducted() {
     let recorded = capacity(&sample(8_192, 0.1, 0.1, 8, Some(2)), 1);
-    assert_eq!(recorded.slots_in_use, 2, "a live terminal the records missed still occupies a slot");
+    assert_eq!(recorded.slots_in_use, 2, "a live terminal the records missed is reported");
+    assert_eq!(recorded.window, 6, "the reported occupancy is not deducted from the window");
     let fewer = capacity(&sample(8_192, 0.1, 0.1, 8, Some(0)), 2);
-    assert_eq!(fewer.slots_in_use, 2, "a record the sample cannot see still occupies a slot");
+    assert_eq!(fewer.slots_in_use, 2, "a record the sample cannot see is still reported");
+    assert_eq!(fewer.window, 6, "recorded occupancy neither adds nor removes slots");
+}
+
+#[test]
+fn existing_runs_do_not_reduce_the_window() {
+    let targets = vec![target("c")];
+    let graphs = BTreeMap::from([(
+        "c".to_string(),
+        source(vec![leaf("1.1", &["a.rs"], &[]), leaf("1.2", &["b.rs"], &[]), leaf("1.3", &["c.rs"], &[])]),
+    )]);
+    let runs: Vec<RunFact> = ["a", "b"]
+        .into_iter()
+        .map(|id| {
+            let mut run = run_fact(id, State::Executing, "other", "id-9.9");
+            run.repo_id = Some("repo2".into());
+            run.terminal = Some(format!("t-{id}"));
+            run
+        })
+        .collect();
+    let facts =
+        Facts { live: BTreeMap::from([("t-a".to_string(), true), ("t-b".to_string(), true)]), ..facts_of(runs) };
+    let plan = derive(&targets, &facts, &graphs, &Ok(sample(4_096, 0.1, 0.1, 4, Some(2))));
+    let capacity = plan.targets[0].capacity.as_ref().expect("capacity is reported");
+    assert_eq!(capacity.slots_in_use, 2, "existing runs are reported as occupancy");
+    assert_eq!(capacity.window, 2, "remaining resources estimate two more workers");
+    assert_eq!(plan.admitted(), 2, "both estimated slots are usable beside the two existing runs");
+    assert_eq!(plan.targets[0].not_admitted.len(), 1);
+    assert_eq!(plan.targets[0].not_admitted[0].reason, HeldReason::WindowFull);
+}
+
+#[test]
+fn five_ready_candidates_fill_a_five_slot_window_in_one_pass() {
+    let targets = vec![target("c")];
+    let graphs = BTreeMap::from([(
+        "c".to_string(),
+        source(vec![leaf("1.1", &["a.rs"], &[]), leaf("1.2", &["b.rs"], &[]), leaf("1.3", &["c.rs"], &[])]),
+    )]);
+    let direct =
+        vec![direct_candidate("alpha", &["x.rs"], &[], 1_000), direct_candidate("beta", &["y.rs"], &[], 1_000)];
+    let sampled = Ok(sample(8_192, 0.1, 0.1, 8, Some(0)));
+    let plan = derive_direct(&targets, &facts_of(Vec::new()), &graphs, &direct, &sampled);
+    assert_eq!(plan.targets[0].capacity.as_ref().expect("capacity").window, 6);
+    assert_eq!(plan.admitted(), 5, "all five ready candidates fit the estimated window");
+    assert_eq!(plan.held(), 0, "{plan:?}");
+    assert_eq!(
+        admitted_keys(&plan),
+        vec![
+            (TaskKey::OpenSpec("c".into(), "id-1.1".into()), 0),
+            (TaskKey::OpenSpec("c".into(), "id-1.2".into()), 1),
+            (TaskKey::OpenSpec("c".into(), "id-1.3".into()), 2),
+            (TaskKey::Direct("alpha".into()), 3),
+            (TaskKey::Direct("beta".into()), 4),
+        ]
+    );
+    let json = serde_json::to_string(&plan).expect("serializes");
+    assert!(!json.contains("capped"), "{json}");
 }
 
 #[test]
@@ -175,24 +274,16 @@ fn a_shrinking_window_never_revokes_a_reservation() {
 }
 
 #[test]
-fn a_capped_pass_admits_two_and_names_the_rest() {
-    let (targets, graphs, sampled) = homes();
-    let plan = derive(&targets, &facts_of(Vec::new()), &graphs, &sampled);
-    assert_eq!(plan.admitted(), 2, "the window admits three but the cap is two");
-    assert_eq!(plan.targets[0].ready[0].leaf, "id-1.1", "the earliest leaf goes first");
-    assert_eq!(plan.targets[0].ready[1].slot, 1, "slots are the pass's own reservations");
-    let held = &plan.targets[0].not_admitted;
-    assert_eq!(held.len(), 1);
-    assert_eq!(held[0].reason, HeldReason::Capped);
-    assert!(held[0].detail.contains("at most 2"), "{}", held[0].detail);
-}
-
-#[test]
-fn a_window_full_holds_before_the_cap() {
+fn a_window_full_holds_the_rest_without_a_per_pass_cap() {
     let (targets, graphs, _) = homes();
     let plan = derive(&targets, &facts_of(Vec::new()), &graphs, &Ok(sample(3_072, 0.1, 0.1, 4, Some(0))));
-    assert_eq!(plan.admitted(), 1, "a window of one admits one");
-    assert_eq!(plan.targets[0].not_admitted[0].reason, HeldReason::WindowFull);
+    assert_eq!(plan.admitted(), 1, "a memory window of one admits one");
+    let held = &plan.targets[0].not_admitted;
+    assert_eq!(held.len(), 2);
+    for held in held {
+        assert_eq!(held.reason, HeldReason::WindowFull);
+        assert!(held.detail.contains("window of 1"), "{}", held.detail);
+    }
 }
 
 #[test]
@@ -368,16 +459,20 @@ fn a_freed_slot_is_refilled_without_waiting() {
         ..facts_of(vec![holder])
     };
     let first = derive(&targets, &busy, &graphs, &window_two);
-    assert_eq!(first.admitted(), 1, "a window of two has one slot beside the running worker");
-    assert_eq!(first.targets[0].ready[0].leaf, "id-1.1", "and the slot goes to the next leaf");
+    assert_eq!(first.admitted(), 2, "the window of two admits both candidates while the holder runs");
+    assert_eq!(first.targets[0].capacity.as_ref().expect("capacity").slots_in_use, 1);
+    assert_eq!(
+        first.targets[0].ready.iter().map(|a| a.leaf.as_str()).collect::<Vec<_>>(),
+        vec!["id-1.1", "id-1.2"],
+        "the running holder's occupancy does not shrink the window"
+    );
     let freed = Facts { repos: BTreeMap::from([("w1".to_string(), "repo1".to_string())]), ..facts_of(Vec::new()) };
     let second = derive(&targets, &freed, &graphs, &Ok(sample(4_096, 0.1, 0.1, 4, Some(0))));
-    assert_eq!(second.admitted(), 2, "both slots refill on the next pass, with no wait for any round");
-    assert_eq!(
-        second.targets[0].ready.iter().map(|a| a.leaf.as_str()).collect::<Vec<_>>(),
-        vec!["id-1.1", "id-1.2"],
-        "the freed holder's own leaf is eligible again and waits behind the two refills"
-    );
+    assert_eq!(second.admitted(), 2, "the next pass refills the same two slots with no wait for any round");
+    let held = &second.targets[0].not_admitted;
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].leaf, "id-1.9", "the freed holder's own leaf is eligible again");
+    assert_eq!(held[0].reason, HeldReason::WindowFull);
 }
 
 #[test]
@@ -445,8 +540,12 @@ fn the_order_is_longest_ready_then_change_then_leaf() {
     let order: Vec<(String, String)> = rows.into_iter().map(|(_, change, leaf)| (change, leaf)).collect();
     assert_eq!(
         order,
-        vec![("a".to_string(), "id-1.2".to_string()), ("b".to_string(), "id-1.1".to_string())],
-        "the leaf seen ready longest goes first"
+        vec![
+            ("a".to_string(), "id-1.2".to_string()),
+            ("b".to_string(), "id-1.1".to_string()),
+            ("a".to_string(), "id-1.1".to_string()),
+        ],
+        "every ready leaf is admitted and the one seen ready longest goes first"
     );
     let ties = derive(&targets, &facts_of(Vec::new()), &graphs, &Ok(sample(8_192, 0.1, 0.1, 4, Some(0))));
     let mut tied_rows: Vec<(u32, String, String)> = ties
@@ -460,7 +559,11 @@ fn the_order_is_longest_ready_then_change_then_leaf() {
     let tied: Vec<(String, String)> = tied_rows.into_iter().map(|(_, change, leaf)| (change, leaf)).collect();
     assert_eq!(
         tied,
-        vec![("a".to_string(), "id-1.1".to_string()), ("a".to_string(), "id-1.2".to_string())],
+        vec![
+            ("a".to_string(), "id-1.1".to_string()),
+            ("a".to_string(), "id-1.2".to_string()),
+            ("b".to_string(), "id-1.1".to_string()),
+        ],
         "with every leaf new, change then leaf id decides"
     );
 }
@@ -610,7 +713,7 @@ fn admitted_keys(plan: &Plan) -> Vec<(TaskKey, u32)> {
 }
 
 #[test]
-fn mixed_sources_obey_one_cap_and_source_order_at_the_same_instant() {
+fn mixed_sources_obey_source_order_and_window_full() {
     let targets = vec![target("c")];
     let graphs = BTreeMap::from([(
         "c".to_string(),
@@ -623,22 +726,23 @@ fn mixed_sources_obey_one_cap_and_source_order_at_the_same_instant() {
     ];
     let sampled = Ok(sample(8_192, 0.1, 0.1, 4, Some(0)));
     let plan = derive_direct(&targets, &facts_of(Vec::new()), &graphs, &direct, &sampled);
+    assert_eq!(plan.targets[0].capacity.as_ref().expect("capacity").window, 3);
     assert_eq!(
         admitted_keys(&plan),
-        vec![(TaskKey::OpenSpec("c".into(), "id-1.1".into()), 0), (TaskKey::OpenSpec("c".into(), "id-1.2".into()), 1),],
-        "at the same instant graph leaves go first, by leaf id, and the shared cap admits two"
+        vec![
+            (TaskKey::OpenSpec("c".into(), "id-1.1".into()), 0),
+            (TaskKey::OpenSpec("c".into(), "id-1.2".into()), 1),
+            (TaskKey::OpenSpec("c".into(), "id-1.3".into()), 2),
+        ],
+        "at the same instant graph leaves go first, by leaf id, and fill the whole window"
     );
-    let held_keys: Vec<TaskKey> = plan
-        .targets
-        .iter()
-        .flat_map(|target| target.not_admitted.iter().map(|held| held.key.clone()))
-        .chain(plan.direct_not_admitted.iter().map(|held| held.key.clone()))
-        .collect();
-    assert_eq!(held_keys.len(), 4, "one graph leaf and three direct tasks are held: {held_keys:?}");
+    assert_eq!(plan.direct_not_admitted.len(), 3, "the three direct tasks exceed the window");
     assert!(
-        plan.direct_not_admitted.iter().all(|held| held.reason == HeldReason::Capped),
-        "over-cap direct tasks report capped while the window has room"
+        plan.direct_not_admitted.iter().all(|held| held.reason == HeldReason::WindowFull),
+        "candidates past the estimated window report window_full"
     );
+    let json = serde_json::to_string(&plan).expect("serializes");
+    assert!(!json.contains("capped"), "{json}");
 
     let earlier = vec![direct_candidate("zeta", &["z.rs"], &[], 500)];
     let plan = derive_direct(&targets, &facts_of(Vec::new()), &graphs, &earlier, &sampled);
@@ -719,7 +823,7 @@ fn holders_from_both_sources_arbitrate_against_both_candidate_sources() {
     foreign.repo_id = Some("repo2".into());
     foreign.claim = Some(frozen(&["crates/x/**"], &[], "check-x"));
     let plan = derive_direct(&targets, &facts_of(vec![foreign]), &graphs, &direct, &sample_ok);
-    assert_eq!(plan.admitted(), 2, "cross-repository claims never meet: {plan:?}");
+    assert_eq!(plan.admitted(), 3, "cross-repository claims never meet: {plan:?}");
 }
 
 #[test]

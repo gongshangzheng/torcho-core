@@ -12,10 +12,10 @@ pub const KIND_SAMPLE: &str = "resource_sample_unavailable";
 pub const SAFETY_FLOOR_BYTES: u64 = 2 << 30;
 /// Memory reserved for each additional concurrent worker.
 pub const WORKER_RESERVE_BYTES: u64 = 1 << 30;
-/// Effective load per logical CPU at which the memory window halves.
-pub const LOAD_PER_CPU_HALF: f64 = 1.0;
-pub const LOAD_PER_CPU_SINGLE: f64 = 1.75;
-pub const LOAD_PER_CPU_CEILING: f64 = 2.5;
+/// Percent of total CPU admission keeps free before adding workers.
+pub const CPU_SAFETY_FLOOR_PERCENT: u32 = 10;
+/// CPU reserved for each additional concurrent worker, in millicores (one core).
+pub const WORKER_CPU_MILLICORES: u64 = 1_000;
 /// One probe's deadline, local or remote.
 pub const SAMPLE_TIMEOUT_MS: u64 = 2_000;
 /// A sample older than this is not evidence of anything and refuses growth.
@@ -23,11 +23,18 @@ pub const SAMPLE_MAX_AGE_MS: u64 = 30_000;
 
 /// The probe, in the one text form the local and the remote path both parse:
 /// one `key value` line per fact. It answers on a Linux machine from /proc and
-/// on a macOS machine from `sysctl` and `memory_pressure`.
+/// on a macOS machine from `sysctl`, `memory_pressure`, and aggregate process
+/// CPU from `ps`. Loads are recorded for observation only.
 pub const PROBE: &str = concat!(
     "if [ -r /proc/meminfo ]; then ",
     "set -- $(cut -d' ' -f1,2 /proc/loadavg); cpus=$(nproc); ",
     "available=$(( $(awk '/MemAvailable/{print $2}' /proc/meminfo) * 1024 )); ",
+    "read -r _ u1 n1 s1 i1 w1 q1 r1 t1 _ < /proc/stat; sleep 0.2; ",
+    "read -r _ u2 n2 s2 i2 w2 q2 r2 t2 _ < /proc/stat; ",
+    "dtotal=$(( (u2+n2+s2+i2+w2+q2+r2+t2) - (u1+n1+s1+i1+w1+q1+r1+t1) )); ",
+    "didle=$(( i2 - i1 )); ",
+    "if [ \"$dtotal\" -le 0 ]; then echo '/proc/stat: no CPU time elapsed' >&2; exit 1; fi; ",
+    "cpu_free=$(( didle * 100 / dtotal )); ",
     "else ",
     "pressure=$(memory_pressure -Q) || pressure=; ",
     "percentage=$(printf '%s\\n' \"$pressure\" | awk '/^System-wide memory free percentage:/ {",
@@ -37,7 +44,12 @@ pub const PROBE: &str = concat!(
     "case $total in ''|*[!0-9]*) echo 'sysctl hw.memsize: invalid memory total' >&2; exit 1;; esac; ",
     "available=$(( total * percentage / 100 )); ",
     "set -- $(sysctl -n vm.loadavg | tr -d '{}' | awk '{print $1, $2}'); cpus=$(sysctl -n hw.ncpu); ",
-    "fi; printf 'load1 %s\\nload5 %s\\ncpus %s\\navailable %s\\n' \"$1\" \"$2\" \"$cpus\" \"$available\""
+    "used=$(LC_ALL=C ps -A -o %cpu= | awk '{s+=$1} END {print s}'); ",
+    "case $used in ''|*[!0-9.]*) echo 'ps: invalid CPU usage' >&2; exit 1;; esac; ",
+    "cpu_free=$(awk -v used=\"$used\" -v cpus=\"$cpus\" 'BEGIN {v = 100 - used / cpus; ",
+    "if (v < 0) v = 0; if (v > 100) v = 100; printf \"%d\\n\", int(v + 0.5)}'); ",
+    "case $cpu_free in ''|*[!0-9]*) echo 'cpu_free: invalid percentage' >&2; exit 1;; esac; ",
+    "fi; printf 'load1 %s\\nload5 %s\\ncpus %s\\navailable %s\\ncpu_free %s\\n' \"$1\" \"$2\" \"$cpus\" \"$available\" \"$cpu_free\""
 );
 
 /// One sample. `host` is absent on the daemon's own host.
@@ -48,6 +60,8 @@ pub struct Sample {
     pub load5: f64,
     pub cpus: u32,
     pub available_bytes: u64,
+    /// Free CPU percentage of the host, 0 to 100.
+    pub cpu_free_percent: u8,
     /// Live terminals bound to non-terminal runs, on the daemon's own host only.
     pub live_run_terminals: Option<u32>,
     pub sampled_ms: u64,
@@ -59,8 +73,8 @@ impl Sample {
     }
 }
 
-pub fn parse(text: &str) -> Result<(f64, f64, u32, u64), String> {
-    let (mut load1, mut load5, mut cpus, mut available) = (None, None, None, None);
+pub fn parse(text: &str) -> Result<(f64, f64, u32, u64, u8), String> {
+    let (mut load1, mut load5, mut cpus, mut available, mut cpu_free) = (None, None, None, None, None);
     for line in text.lines() {
         let mut parts = line.split_whitespace();
         let Some(key) = parts.next() else { continue };
@@ -79,6 +93,13 @@ pub fn parse(text: &str) -> Result<(f64, f64, u32, u64), String> {
             }
             "cpus" => cpus = Some(value.parse::<u32>().map_err(|e| format!("cpus {value:?}: {e}"))?),
             "available" => available = Some(value.parse::<u64>().map_err(|e| format!("available {value:?}: {e}"))?),
+            "cpu_free" => {
+                let percent = value.parse::<u8>().map_err(|e| format!("cpu_free {value:?}: {e}"))?;
+                if percent > 100 {
+                    return Err(format!("cpu_free {value:?}: expected 0 to 100"));
+                }
+                cpu_free = Some(percent);
+            }
             _ => continue,
         }
     }
@@ -95,12 +116,17 @@ pub fn parse(text: &str) -> Result<(f64, f64, u32, u64), String> {
     if available.is_none() {
         missing.push("available");
     }
+    if cpu_free.is_none() {
+        missing.push("cpu_free");
+    }
     if !missing.is_empty() {
         return Err(format!("the probe answered no {}", missing.join(", ")));
     }
-    match (load1, load5, cpus, available) {
-        (Some(load1), Some(load5), Some(cpus), Some(available)) if cpus > 0 => Ok((load1, load5, cpus, available)),
-        (_, _, Some(_), Some(_)) => Err("the probe answered a CPU count of zero".to_string()),
+    match (load1, load5, cpus, available, cpu_free) {
+        (Some(load1), Some(load5), Some(cpus), Some(available), Some(cpu_free)) if cpus > 0 => {
+            Ok((load1, load5, cpus, available, cpu_free))
+        }
+        (_, _, Some(_), Some(_), Some(_)) => Err("the probe answered a CPU count of zero".to_string()),
         _ => Err("the probe answered neither a load nor a memory figure".to_string()),
     }
 }
@@ -119,7 +145,7 @@ pub async fn local_async(live_run_terminals: u32, now_ms: u64) -> Result<Sample,
 }
 
 fn sample_from_probe_text(text: &str, live_run_terminals: u32, now_ms: u64) -> Result<Sample, RpcError> {
-    let (load1, load5, cpus, available_bytes) = parse(text)
+    let (load1, load5, cpus, available_bytes, cpu_free_percent) = parse(text)
         .map_err(|e| unavailable(&format!("this host's probe ({}) answered unusably: {e}", platform::NAME)))?;
     Ok(Sample {
         host: None,
@@ -127,6 +153,7 @@ fn sample_from_probe_text(text: &str, live_run_terminals: u32, now_ms: u64) -> R
         load5,
         cpus,
         available_bytes,
+        cpu_free_percent,
         live_run_terminals: Some(live_run_terminals),
         sampled_ms: now_ms,
     })
@@ -178,7 +205,7 @@ pub fn from_exec(machine: &str, result: &Exec, now_ms: u64) -> Result<Sample, Rp
             if stderr.trim().is_empty() { "(no stderr)" } else { stderr.trim() }
         )));
     }
-    let (load1, load5, cpus, available_bytes) = parse(&stdout)
+    let (load1, load5, cpus, available_bytes, cpu_free_percent) = parse(&stdout)
         .map_err(|e| unavailable(&format!("the probe on {machine} answered {stdout:?}, unusably: {e}")))?;
     Ok(Sample {
         host: Some(machine.to_string()),
@@ -186,6 +213,7 @@ pub fn from_exec(machine: &str, result: &Exec, now_ms: u64) -> Result<Sample, Rp
         load5,
         cpus,
         available_bytes,
+        cpu_free_percent,
         live_run_terminals: None,
         sampled_ms: now_ms,
     })
@@ -286,39 +314,59 @@ mod tests {
 
     #[test]
     fn sample_parses_the_probe() {
-        let text = "load5 3.25\nload1 5.78\ncpus 10\navailable 4141875200\nnote ignored\n";
-        assert_eq!(parse(text), Ok((5.78, 3.25, 10, 4_141_875_200)));
+        let text = "load5 3.25\nload1 5.78\ncpus 10\navailable 4141875200\ncpu_free 42\nnote ignored\n";
+        assert_eq!(parse(text), Ok((5.78, 3.25, 10, 4_141_875_200, 42)));
     }
 
     #[test]
     fn an_unusable_probe_is_a_failure_not_a_zero() {
         let empty = parse("").expect_err("nothing printed is not a sample");
-        assert!(empty.contains("no load1, load5, cpus, available"), "{empty}");
-        let partial = parse("load1 1.0\n").expect_err("three facts are missing");
-        assert!(partial.contains("load5") && partial.contains("cpus") && partial.contains("available"), "{partial}");
-        let junk = parse("load1 soon\ncpus 4\navailable 8\n").expect_err("a word is not a number");
+        assert!(empty.contains("no load1, load5, cpus, available, cpu_free"), "{empty}");
+        let partial = parse("load1 1.0\n").expect_err("four facts are missing");
+        assert!(
+            partial.contains("load5")
+                && partial.contains("cpus")
+                && partial.contains("available")
+                && partial.contains("cpu_free"),
+            "{partial}"
+        );
+        let junk =
+            parse("load1 soon\nload5 1.0\ncpus 4\navailable 8\ncpu_free 50\n").expect_err("a word is not a number");
         assert!(junk.contains("load1"), "{junk}");
         for reading in ["load5 soon", "load5", "load5 inf", "load1 NaN"] {
-            let unusable = parse(&format!("load1 1.0\ncpus 4\navailable 8\n{reading}\n"))
+            let unusable = parse(&format!("load1 1.0\ncpus 4\navailable 8\ncpu_free 50\n{reading}\n"))
                 .expect_err("a present load reading must be finite");
             assert!(unusable.contains(&reading[..5]), "{unusable}");
         }
-        let zero = parse("load1 1.0\nload5 1.0\ncpus 0\navailable 8\n").expect_err("zero CPUs is not an answer");
+        for reading in ["cpu_free soon", "cpu_free 101", "cpu_free"] {
+            let unusable = parse(&format!("load1 1.0\nload5 1.0\ncpus 4\navailable 8\n{reading}\n"))
+                .expect_err("cpu_free must be a percentage from zero to 100");
+            assert!(unusable.contains("cpu_free"), "{unusable}");
+        }
+        let zero =
+            parse("load1 1.0\nload5 1.0\ncpus 0\navailable 8\ncpu_free 50\n").expect_err("zero CPUs is not an answer");
         assert!(zero.contains("zero"), "{zero}");
     }
 
     #[test]
     fn a_remote_probe_without_load5_is_refused() {
-        let err = from_exec("buildbox", &exec("load1 2.5\ncpus 8\navailable 8589934592\n", Some(0), ""), 1000)
-            .expect_err("the old probe shape is not a sample");
+        let err =
+            from_exec("buildbox", &exec("load1 2.5\ncpus 8\navailable 8589934592\ncpu_free 37\n", Some(0), ""), 1000)
+                .expect_err("the old probe shape is not a sample");
         assert_eq!(err.kind, KIND_SAMPLE);
         assert!(err.message.contains("load5"), "names the missing field: {}", err.message);
 
-        let sample =
-            from_exec("buildbox", &exec("load1 2.5\nload5 1.5\ncpus 8\navailable 8589934592\n", Some(0), ""), 1000)
-                .expect("the current probe parses");
+        let sample = from_exec(
+            "buildbox",
+            &exec("load1 2.5\nload5 1.5\ncpus 8\navailable 8589934592\ncpu_free 37\n", Some(0), ""),
+            1000,
+        )
+        .expect("the current probe parses");
         assert_eq!(sample.host.as_deref(), Some("buildbox"));
-        assert_eq!((sample.load1, sample.load5, sample.cpus, sample.available_bytes), (2.5, 1.5, 8, 8_589_934_592));
+        assert_eq!(
+            (sample.load1, sample.load5, sample.cpus, sample.available_bytes, sample.cpu_free_percent),
+            (2.5, 1.5, 8, 8_589_934_592, 37)
+        );
         assert_eq!(sample.live_run_terminals, None, "a remote sample carries no local terminal count");
         assert_eq!(sample.sampled_ms, 1000);
     }
@@ -348,6 +396,7 @@ mod tests {
             load5: 1.0,
             cpus: 4,
             available_bytes: 8 << 30,
+            cpu_free_percent: 100,
             live_run_terminals: Some(0),
             sampled_ms: 1_000,
         };
@@ -372,6 +421,7 @@ mod tests {
                     assert!(sample.available_bytes > 0, "a sampled host has memory: {sample:?}");
                 }
                 assert!(sample.load1 >= 0.0 && sample.load5 >= 0.0, "a load average is not negative: {sample:?}");
+                assert!(sample.cpu_free_percent <= 100, "a free CPU percentage is at most 100: {sample:?}");
                 assert_eq!(sample.live_run_terminals, Some(3));
                 assert_eq!(sample.age_ms(1_500), 500);
             }
@@ -386,8 +436,8 @@ mod tests {
     }
 
     #[test]
-    fn the_probe_names_its_four_facts() {
-        for key in ["load1 %s", "load5 %s", "cpus %s", "available %s"] {
+    fn the_probe_names_its_five_facts() {
+        for key in ["load1 %s", "load5 %s", "cpus %s", "available %s", "cpu_free %s"] {
             assert!(PROBE.contains(key), "the probe prints {key}");
         }
     }
