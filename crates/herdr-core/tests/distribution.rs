@@ -787,7 +787,7 @@ fn packaged_archive_carries_the_sidebar_bundle_and_script() {
     let out = Command::new("sh")
         .arg(format!("{ROOT}/../../scripts/package"))
         .arg(test_bin())
-        .arg(&torcho)
+        .arg(torcho)
         .arg(&archive)
         .env("TMPDIR", &s.root)
         .output()
