@@ -89,10 +89,14 @@ pub fn legal_next(state: State) -> Vec<Event> {
 /// Whether a run is parked in NeedsHuman specifically because verification
 /// failed or could not record valid evidence from Settled.
 pub fn is_verification_park(record: &Run) -> bool {
-    record.state == State::NeedsHuman
+    let settled = record.state == State::NeedsHuman
         && record.parked_from == Some(State::Settled)
         && (record.park_reason.as_ref().is_some_and(|park| park.detail.starts_with("evidence_"))
-            || (record.evidence.recorded_ms.is_some() && !record.evidence.recorded))
+            || (record.evidence.recorded_ms.is_some() && !record.evidence.recorded));
+    let chain_step = record.state == State::NeedsHuman
+        && record.parked_from == Some(State::Executing)
+        && record.chain.is_some();
+    settled || chain_step
 }
 
 /// The legal events from one record's state. The orphaned park is the single

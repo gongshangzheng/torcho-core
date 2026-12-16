@@ -6,8 +6,10 @@ description: "Use torcho whenever work needs supervised multi-agent delegation: 
 This skill is for torcho, the supervised-run command surface over herdr-core.
 
 If `$HC_TERMINAL_ID` is set, you are running inside herdr-core; use torcho for
-delegated runs, including `torcho read` and `torcho send` by run ID. Use hc
-for ordinary terminals.
+delegated runs, including `torcho read` and `torcho send` by run ID. Chains of
+ordered steps use the same run, terminal, workspace, lease, and role with
+per-step evidence; finish all steps before an explicit kill and do not reap
+incomplete chains. Use hc for ordinary terminals.
 
 Before using torcho, run `torcho --skill` and follow it. Each legal work
 role carries a built-in contract (duty, read/write boundary, prohibitions,

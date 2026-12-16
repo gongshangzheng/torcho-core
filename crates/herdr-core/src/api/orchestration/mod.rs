@@ -104,6 +104,73 @@ fn handover_view(st: Option<&crate::runtime::State>, record: &Run) -> Option<Han
     })
 }
 
+fn evidence_view(evidence: &crate::orchestration::run::Evidence) -> EvidenceView {
+    EvidenceView {
+        recorded: evidence.recorded,
+        commit: evidence.commit.clone(),
+        recorded_ms: evidence.recorded_ms,
+    }
+}
+
+fn chain_view(record: &Run) -> Option<ChainView> {
+    let chain = record.chain.as_ref()?;
+    let complete = record.chain_complete();
+    let current = (!complete).then_some(chain.current.min(chain.steps.len()));
+    let steps = chain
+        .steps
+        .iter()
+        .enumerate()
+        .map(|(index, step)| {
+            let direct = step.task.is_direct();
+            ChainStepView {
+                index,
+                source: step.task.source.name().to_string(),
+                change: (!direct).then(|| step.task.change.clone()),
+                leaf: (!direct).then(|| step.task.leaf.clone()),
+                task_id: direct.then(|| step.task.leaf.clone()),
+                title: step.task.title.clone(),
+                state: step.state.name().to_string(),
+                claim: step.claim.clone(),
+                acceptance: step.acceptance.clone(),
+                evidence: evidence_view(&step.evidence),
+                outcomes: step
+                    .outcomes
+                    .iter()
+                    .map(|outcome| AcceptanceOutcomeView {
+                        command: outcome.command.clone(),
+                        exit_code: outcome.exit_code,
+                    })
+                    .collect(),
+                final_text: step.final_text.clone(),
+                prompt_sent_ms: step.prompt_sent_ms,
+            }
+        })
+        .collect();
+    Some(ChainView {
+        step_count: chain.steps.len(),
+        verified_count: record.chain_verified_count(),
+        current,
+        complete,
+        completed_ms: chain.completed_ms,
+        steps,
+    })
+}
+
+fn chain_progress_view(record: &Run) -> Option<ChainProgressView> {
+    let chain = record.chain.as_ref()?;
+    let complete = record.chain_complete();
+    let current = (!complete).then_some(chain.current.min(chain.steps.len()));
+    let step = current.and_then(|index| chain.steps.get(index));
+    Some(ChainProgressView {
+        completed: record.chain_verified_count(),
+        total: chain.steps.len(),
+        current,
+        current_state: step.map(|step| step.state.name().to_string()),
+        current_task: step.map(|step| step.task.leaf.clone()),
+        complete,
+    })
+}
+
 fn run_view_in_state(st: Option<&crate::runtime::State>, record: &Run) -> RunView {
     RunView {
         run_id: record.run_id.clone(),
@@ -142,6 +209,7 @@ fn run_view_in_state(st: Option<&crate::runtime::State>, record: &Run) -> RunVie
                 delivered_ms: r.delivered_ms,
             })
             .collect(),
+        chain: chain_view(record),
     }
 }
 

@@ -1,0 +1,43 @@
+#+TITLE: orchestration/admission-scheduling Specification
+
+* Purpose
+
+This delta adds chain-level claim union arbitration and chain dependency
+validation to admission while preserving single-task planning.
+
+* ADDED Requirements
+
+** Requirement: Chain admission validates all step claims and dependency closure once
+Before creating any run, workspace, terminal, or lease, admission SHALL validate OpenSpec leaf selection, dependency order, and every direct step's scope and resources. It SHALL arbitrate all step claims and keys as one union against active runs and candidates, refusing conflicts with the typed kind and conflicted step. Overlaps inside one chain are allowed and the chain takes one slot.
+
+*** Scenario: Conflict on a later chain step refuses before provisioning
+- *WHEN* a live run holds a write domain or resource that intersects the second step of a submitted chain
+- *THEN* admission refuses the chain with `write_domain_conflict` or `resource_conflict`, names step two and the holding run, and creates no run, workspace, terminal, or lease
+
+*** Scenario: Chain-internal overlapping scopes admit
+- *WHEN* two steps of one chain declare intersecting write patterns and no other run conflicts
+- *THEN* admission admits the chain once and persists both step claim snapshots
+
+*** Scenario: An active run claims a later chain task key
+- *WHEN* another active run claims the task key of the chain's second step
+- *THEN* delegation is refused with `leaf_held` naming the step and holding run before any write
+
+*** Scenario: OpenSpec dependency order is validated
+- *WHEN* a chain lists a leaf before a dependency it requires, or a leaf has an external dependency that is not DONE
+- *THEN* delegation fails with `invalid_params` naming the step and dependency and writes no record
+
+** Requirement: Chain role resolution is unified at admission
+An OpenSpec chain SHALL resolve one immutable work role and permission tier for
+the whole chain. When leaf role hints differ and no explicit `--role` is given,
+admission SHALL refuse before provisioning; an explicit role unifies the chain.
+Direct chain steps SHALL use the admission role resolution. Role files and
+profiles SHALL be mounted once for the run, never per step.
+
+*** Scenario: Mixed leaf role hints require explicit role
+- *WHEN* two selected chain leaves carry different role hints and the request omits `role`
+- *THEN* delegation fails with `invalid_params` naming the differing hints and creates nothing
+
+*** Scenario: One role mounts across the whole chain
+- *WHEN* a valid chain admits with a resolved role
+- *THEN* the run records that role once, mounts one role file and profile, and all steps run under that role
+

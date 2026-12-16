@@ -92,3 +92,13 @@ torcho send <run_id> 'Update the plan for the remaining tasks'
 torcho kill <run_id>
 torcho decide <run_id> abort --reason 'change complete' --basis 'graph shows all leaves done'
 ```
+
+An ordered chain reuses the turn model: each step's prompt is sent once when
+the terminal reports OSC 7501 status, its turn end marks that step verifying,
+and its acceptance runs serially before the next step activates. A failed step
+parks in `NeedsHuman`; `decide retry` clears and retries only that step. After
+the final step verifies the run reports chain completion and retains its live
+terminal until `torcho kill`. Only an observed exit plus complete step evidence
+allows `Verified`; an incomplete chain parks on exit or kill and refuses reap,
+close, and `--workspace` adoption. Restart recovery parks an executing
+unfinished chain without replaying prompts or acceptance.

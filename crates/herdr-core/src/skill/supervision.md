@@ -75,11 +75,18 @@ same session as the visible terminal that will own the delegated run.
   work passes. An empty or omitted list never counts as a pass.
 - **Observed facts.** Every action reports what was observed, never what was
   assumed. Unproven exits stay fail-closed in `NeedsHuman`.
+- **Chain.** A chain delegates 2 to 16 ordered steps into one run and one
+  shared terminal, workspace, role, and lease; each step keeps its task, claim,
+  acceptance, prompt, and evidence. Steps run serially after OSC 7501 turn ends;
+  failures park and `retry` reruns only the current step. All verified keeps the
+  terminal until `torcho kill <run_id>`; incomplete chains refuse reap, close,
+  `--workspace`, and takeover.
 
 ## Command surface
 
 ```sh
 torcho delegate <checkout> <change> <leaf_id> --accept 'cargo test' -- sh -c 'claude -p ...'
+torcho delegate <checkout> --direct --chain steps.json -- sh -c 'run-agent'
 torcho delegate <checkout> --direct --task-id check-readme --title 'Check README' --files 'README.md' --resource 'worktree/docs' --accept 'test -f README.md' -- sh -c 'claude -p ...'
 torcho graph <change> <checkout>
 torcho ls
@@ -224,16 +231,14 @@ The checkout must be a registered non-bare Git worktree; it may omit
 `openspec/`, and the path runs no OpenSpec command. The request carries
 `--task-id` (1 to 128 ASCII bytes, starting with a letter or digit, then
 letters, digits, dots, underscores, or hyphens) and an optional display
-`--title`. The program argv follows `--` and is required.
-
-The task must declare its write scope explicitly. Repeat `--files` with a
-repository-relative pattern for each proven path, or pass `--whole-repo` for the
-whole repository. Omitting both, sending an empty `--files` list, and passing
-`--files` together with `--whole-repo` all refuse with `invalid_params`. Unlike
-an OpenSpec leaf, which declares no write domain when it omits `:FILES:`, a
-direct task has no unscoped form. Repeat
-`--resource` for exclusive resource tokens; `worktree/<name>` participates in
-conflict checks as a token and does not name a workspace. Direct tasks carry no
+`--title`. The program argv follows `--` and is required. The task must declare its write
+scope explicitly. Repeat `--files` with a repository-relative pattern for each
+proven path, or pass `--whole-repo` for the whole repository. Omitting both,
+sending an empty `--files` list, and passing `--files` together with
+`--whole-repo` all refuse with `invalid_params`. Unlike an OpenSpec leaf, which
+declares no write domain when it omits `:FILES:`, a direct task has no unscoped
+form. Repeat `--resource` for exclusive resource tokens; `worktree/<name>`
+participates in conflict checks as a token and does not name a workspace. Direct tasks carry no
 dependency field; cross-task serialization uses `--resource` tokens. Role,
 window, survival, reclaim policy, and acceptance commands keep their existing
 meanings, and direct identifiers use their own namespace separate from OpenSpec
@@ -308,9 +313,7 @@ torcho report <run_id> preserved --location <path>
 torcho report <run_id> absent-confirmed --reason 'no report written'
 ```
 
-A run token reports its own report disposition with `--capability-token` and
-`--generation`, or from the run environment. `torcho decide` accepts `accept`,
-`retry`, or `abort`; the reason and basis are recorded in the audit. `abort`
+A run token reports its own report disposition with `--capability-token` and `--generation`, or from the run environment. `torcho decide` accepts `accept`, `retry`, or `abort`; the reason and basis are recorded in the audit. `abort`
 is also legal from `Admitted` and `Blocked` when no live terminal is bound
 to the run (for example, the program exited before the run executed): it
 terminates the run, releases its lease through the audited path, and removes
@@ -348,9 +351,7 @@ to a repository path, following the path in the task text. OpenSpec evidence
 keeps its existing placement in the change directory (`tasks.org` and evidence
 files) and does not follow this local-report default.
 
-Run report disposition, `--location`, and retention after reaping belong to
-torcho's own run lifecycle and remain separate from where a task's research
-report is written.
+Run report disposition, `--location`, and retention after reaping belong to torcho's own run lifecycle and remain separate from where a task's research report is written.
 
 Under the shared `.torcho/` prefix, `<checkout>/.torcho/roles/` is the source
 of truth for role configuration, while `<checkout>/.torcho/planning/` is the

@@ -216,6 +216,9 @@ fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
         "--window auto|tab|none",
         "herdr.space",
         "desktop_space_unavailable",
+        "- **Chain.**",
+        "--chain",
+        "incomplete chains refuse reap, close",
     ] {
         assert!(SKILL.contains(needle), "supervision manual misses {needle:?}");
     }
@@ -291,6 +294,9 @@ fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
         "A read-only `researcher` child uses the one-shot defaults",
         "record the calling terminal as `parent_terminal`",
         "OSC 7501",
+        "ordered chain",
+        "decide retry",
+        "observed exit plus complete step evidence",
     ] {
         assert!(LIFECYCLE_AND_ROUNDS.contains(needle), "lifecycle reference misses {needle:?}");
     }
@@ -582,9 +588,12 @@ fn supervision_manual_limits_description_pointers_and_reference_details() {
     assert!(ADMISSION_AND_GRAPH.contains("cpu_free") && ADMISSION_AND_GRAPH.contains("CPU_SAFETY_FLOOR_PERCENT"));
     assert!(ADMISSION_AND_GRAPH.contains("WORKER_CPU_MILLICORES") && ADMISSION_AND_GRAPH.contains("slots_in_use"));
     assert!(ADMISSION_AND_GRAPH.contains("startup_reconcile_pending"));
+    assert!(ADMISSION_AND_GRAPH.contains("Chain delegation"));
+    assert!(ADMISSION_AND_GRAPH.contains("incomplete chain cannot be adopted"));
     assert!(WORKED_EXAMPLES.contains("## Normal delegated run"));
     assert!(WORKED_EXAMPLES.contains("## Direct task"));
     assert!(WORKED_EXAMPLES.contains("## Orphan handover"));
+    assert!(WORKED_EXAMPLES.contains("### Ordered chain"));
 }
 
 #[test]

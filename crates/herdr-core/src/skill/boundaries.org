@@ -60,6 +60,10 @@
   写入审计。~torcho lease acquire~ 不是命令，运行只能经 ~delegate~ 创建。
 - *~torcho ls~ / ~get~ / ~wait~ / ~decide~ / ~report~ / ~reap~ / ~close~*：
   读取运行状态、等待收敛、记录人工裁定与报告处置、按门禁收割与关闭记录。
+  一次 ~delegate~ 可用有序 ~steps~（或 ~--chain~ JSON 文件）提交 2 至 16 步
+  任务链：整条链共享一个终端、工作区、租约与角色，每步单独声明任务、写域、
+  验收与提示并保存证据；步骤由核心随 OSC 7501 回合推进，失败停放后 ~retry~
+  只重试当前步，全部通过后等待协调者显式 ~kill~，未完成链不进入 ~Verified~。
   ~torcho reap~、~torcho close~ 与 ~when_done~ 回收策略只处理运行记录，
   不删除物理 worktree 或分支。
 - *~torcho recover~ / ~doctor~ / ~id~*：重启后分类并恢复记录（默认只打印计划，

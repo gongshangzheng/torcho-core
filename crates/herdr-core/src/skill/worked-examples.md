@@ -89,3 +89,21 @@ When no successor is needed and the work is merged or abandoned, the
 coordinator still owns physical removal through `torcho workspace preflight`
 and `torcho workspace remove` after all six gates hold; `torcho reap`,
 `torcho close`, and the `when_done` policy never delete the worktree.
+
+### Ordered chain: delegate, wait, kill, reap, close
+
+A chain carries ordered steps in a JSON file passed with `--chain`. Each step
+declares non-empty acceptance; a direct step also declares its own task and
+write scope. The program must report OSC 7501 status across turns and stay
+alive. When the final step verifies, `wait` returns `ended: true` with
+`chain_progress.complete: true` while the terminal is still live. Kill it
+explicitly, wait for the exit and verification path, then reap and close.
+
+```sh
+torcho delegate <checkout> --direct --chain steps.json -- sh -c 'run-agent'
+torcho wait <run_id> --timeout 30
+torcho kill <run_id>
+torcho wait <run_id> --timeout 30
+torcho reap <run_id>
+torcho close <run_id>
+```

@@ -88,3 +88,101 @@ fn prefix_resolution_agrees_with_the_matching_set_for_generated_ids() {
         }
     }
 }
+
+fn params(steps: serde_json::Value, direct: bool) -> DelegateParams {
+    serde_json::from_value(serde_json::json!({
+        "checkout": "/tmp/repo",
+        "direct": direct,
+        "steps": steps,
+        "program": ["true"],
+    }))
+    .expect("delegate params")
+}
+
+fn raw_step(leaf_id: &str) -> RawChainStep {
+    RawChainStep {
+        leaf_id: Some(leaf_id.into()),
+        task_id: None,
+        title: None,
+        claim: None,
+        acceptance: vec!["true".into()],
+        prompt: None,
+    }
+}
+
+#[test]
+fn direct_chain_rejects_duplicate_ids_empty_acceptance_and_top_level_fields() {
+    let duplicate = params(
+        serde_json::json!([
+            {"task_id": "one", "whole_repo": true, "accept": ["true"]},
+            {"task_id": "one", "whole_repo": true, "accept": ["true"]},
+        ]),
+        true,
+    );
+    let err = parse_mode(&duplicate).expect_err("duplicate task id");
+    assert_eq!(err.kind, "invalid_params");
+    assert!(err.message.contains("repeats task_id"), "{}", err.message);
+
+    let empty = params(
+        serde_json::json!([
+            {"task_id": "one", "whole_repo": true, "accept": []},
+            {"task_id": "two", "whole_repo": true, "accept": ["true"]},
+        ]),
+        true,
+    );
+    let err = parse_mode(&empty).expect_err("empty acceptance");
+    assert_eq!(err.kind, "invalid_params");
+    assert!(err.message.contains("acceptance"), "{}", err.message);
+
+    let top = params(
+        serde_json::json!([
+            {"task_id": "one", "whole_repo": true, "accept": ["true"]},
+            {"task_id": "two", "whole_repo": true, "accept": ["true"]},
+        ]),
+        true,
+    );
+    let mut top = top;
+    top.accept = vec!["true".into()];
+    let err = parse_mode(&top).expect_err("top-level accept refused in chain mode");
+    assert_eq!(err.kind, "invalid_params");
+    assert!(err.message.contains("top-level fields accept"), "{}", err.message);
+}
+
+#[test]
+fn openspec_chain_requires_dependency_order_and_unifies_role_hints() {
+    let mut first = leaf("aaaa1111", "1");
+    first.entry.ready = true;
+    first.task_role = Some("executor".into());
+    let mut second = leaf("bbbb2222", "2");
+    second.entry.ready = false;
+    second.dependencies = vec!["aaaa1111".into()];
+    second.entry.blocked_by = vec![crate::orchestration::graph::Blocker {
+        dependency: "aaaa1111".into(),
+        reason: "not_delivered".into(),
+    }];
+    second.task_role = Some("reviewer".into());
+    let leaves = vec![first, second];
+    let raw = vec![raw_step("aaaa1111"), raw_step("bbbb2222")];
+
+    let err = resolve_openspec_chain(&leaves, "demo", raw.clone(), false).expect_err("mixed role hints");
+    assert_eq!(err.kind, "invalid_params");
+    assert!(err.message.contains("different role hints"), "{}", err.message);
+
+    let (steps, suggestion) = resolve_openspec_chain(&leaves, "demo", raw, true).expect("explicit role unifies");
+    assert_eq!(steps.len(), 2);
+    assert!(suggestion.is_none(), "explicit role is applied once at admission");
+    assert_eq!(steps[0].task.leaf, "aaaa1111");
+    assert_eq!(steps[1].task.leaf, "bbbb2222");
+    assert_eq!(steps[0].acceptance, vec!["true".to_string()]);
+    assert!(steps[0].prompt.contains("OpenSpec change demo"), "{}", steps[0].prompt);
+
+    let reversed = resolve_openspec_chain(&leaves, "demo", vec![raw_step("bbbb2222"), raw_step("aaaa1111")], true)
+        .expect_err("dependent step before its dependency");
+    assert_eq!(reversed.kind, "invalid_params");
+    assert!(reversed.message.contains("depends on later chain step"), "{}", reversed.message);
+
+    let duplicate = resolve_openspec_chain(&leaves, "demo", vec![raw_step("aaaa1111"), raw_step("aaaa1111")], true)
+        .expect_err("duplicate chain leaf");
+    assert_eq!(duplicate.kind, "invalid_params");
+    assert!(duplicate.message.contains("repeats leaf"), "{}", duplicate.message);
+}

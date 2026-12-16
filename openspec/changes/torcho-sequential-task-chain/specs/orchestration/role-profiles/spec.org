@@ -1,0 +1,24 @@
+#+TITLE: orchestration/role-profiles Specification
+
+* Purpose
+
+This delta records the single immutable role rule for ordered chains without
+changing the role operation table.
+
+* ADDED Requirements
+
+** Requirement: One resolved role and role file span the whole chain
+An ordered chain SHALL resolve its work role and profile once at admission and
+SHALL use that immutable role, permission ceiling, environment, labels, and
+single role description file for every step. Steps SHALL NOT switch roles or
+rewrite the role file between turns. Mixed OpenSpec leaf role hints without an
+explicit `role` SHALL be refused; an explicit role SHALL unify the chain.
+
+*** Scenario: Mixed hints without explicit role are rejected
+- *WHEN* a chain selects leaves whose role hints differ and no `--role` is supplied
+- *THEN* delegation fails with `invalid_params` before provisioning
+
+*** Scenario: One role file covers multiple steps
+- *WHEN* a chain runs two or more steps with a resolved role
+- *THEN* the same role file and environment remain mounted for the whole run and no per-step role change occurs
+

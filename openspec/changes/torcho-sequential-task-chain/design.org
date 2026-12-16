@@ -1,0 +1,187 @@
+#+TITLE: 单个 subagent 顺序任务链设计（工作项 106）
+
+* 目标与范围
+
+本设计实现提案中被批准的方案 A：一次 =run.delegate= 声明一个有序任务链，
+运行只创建一个 workspace、分支、写租约、终端和不可变角色；同一程序在同一
+终端内跨多个 OSC 7501 回合依次执行各步骤。每个步骤拥有独立的任务身份、
+冻结写域快照、验收命令、提示文本、结果与证据。全部步骤验收通过后运行记录
+显示链完成，终端保留到协调者显式 =run.kill=；只有观察到终端退出事实且链
+证据完整时，运行才可进入 =Verified= 并按既有门禁 =run.reap=、=run.close=。
+未完成链不可被收割、关闭或通过 =--workspace= 接手。方案 B 的 planner 监督
+多个子运行继续作为既有工作流，不在本变更实现。
+
+* 记录模型与不变量
+
+=crates/herdr-core/src/orchestration/run.rs= 扩展持久化记录：
+
+- =Run.chain: Option<TaskChain>=，旧记录缺省 =None=，序列化时省略；单任务
+  运行的既有字段与行为不变。
+- =TaskChain.steps= 非空且限制为 2..=16 步；每步 =ChainStep= 保存
+  =task: TaskRef=、=claim: ClaimSnapshot=、=acceptance: Vec<String>=、
+  =prompt: String=、=state: StepState=、=evidence: Evidence=、=outcomes=
+  （=AcceptanceOutcome=，命令与退出码）、=prompt_sent_ms=、=final_text=；
+  每步验收命令限制为 1..=16 条、提示文本限制 8192 字节。=TaskChain= 保存
+  =current=、=completed_ms=、工作区身份 =workspace_path= 与 =branch=。
+- 步骤状态为 =pending=、=active=、=verifying=、=verified=、=failed=。
+  当前步骤在收到回合结束前为 =active=，观察到回合结束并进入验收时为
+  =verifying=，验收通过为 =verified=，失败为 =failed=；后续步骤只有在前序
+  全部 =verified= 后才变为 =active=。=completed_ms= 仅在所有步骤 =verified=、
+  =current == steps.len()= 时出现。
+- 顶层 =Run.task= 与 =Run.claim= 保留首步身份和首步快照以兼容既有读者；
+  =Run.acceptance= 对链为空，每步验收保存在步骤中；顶层 =Run.evidence=
+  在链未完成时只表达当前失败事实，链完成时携带末步 commit、=recorded=true=
+  等待退出核验的最终记录。
+- =Table::load= 拒绝空链、超限链、重复任务键、非法 claim、空验收、非法
+  current 或与 completed 状态不一致的记录，使 =unreadable_tables= 暴露损坏，
+  且不覆盖文件。旧 =runs.json= 无 =chain= 字段时按单任务记录加载。
+- 所有新增字段可缺省并在旧记录上省略；历史边、=rounds[]=、步数、每步尾部
+  文本均由已有或新增上限约束，链不会无界增长状态文件。
+
+* 准入与写域仲裁
+
+OpenSpec 链请求在 =DelegateParams.steps= 中按顺序给出 =leaf_id=；服务端通过
+已有 OpenSpec CLI 读取一次图并复用选择器规则解析完整 leaf id。每步必须是
+=TODO=、未关闭；重复 leaf 被拒绝；链内依赖必须指向更早的链步骤；不在链内
+的外部依赖必须为终态 =DONE=；=entry.blocked_by= 只允许由更早链步骤产生的
+=not_delivered= 阻塞，其他阻塞或错误原因被拒绝；外部 blocker 被拒绝并指名
+依赖与原因。OpenSpec 任务文件仍由协调者写回，核心不写 Org 文件也不解析正文。
+
+Direct 链步骤各自声明 =task_id=、可选 =title=、写域（=files= 或
+=whole_repo=）和 =resources=，校验规则与单任务直传一致；要求按顺序给出至少
+两步，任务 id 不重复。链模式拒绝顶层的单任务字段，单任务模式仍拒绝链字段。
+
+=admission= 的 =RunFact= 为链运行保留所有步骤的 =RunClaimFact=；单任务运行
+沿用兼容字段。=chain_conflict= 将链的 claim 并集与所有活跃或停放运行的
+claim 逐步骤比较，=first_conflict= 与单候选仲裁也读取链的全部 claim 和任务
+键；返回的冲突命名链步骤、候选写域、持有运行/步骤和冲突类型，错误种类复用
+=write_domain_conflict= 或 =resource_conflict=。任务键已活跃时在任何写入前以
+=leaf_held= 拒绝。容量、采样与窗口复用现有准入计划，链作为一个运行占用一个
+槽位；准入失败发生在任何运行、工作区、终端或租约写入之前。链内步骤可以
+共享写域或资源；链整体在未完成前持续占用 claim 并集，与同仓其他运行或后续
+候选冲突时被阻止。角色只解析一次：OpenSpec 叶子的角色提示不一致且未显式
+给出 =--role= 时拒绝；显式角色统一整条链；单任务角色规则不变。
+
+=--workspace= 接手若指向存在未完成链 pending handover 的工作区，在任何写入
+前以 =workspace_busy= 拒绝并指名前驱运行、尝试次数与已验证步骤数；完整链的
+既有生命周期或新工作区不受影响。工作区在创建或复用时把 =path= 与 =branch=
+记入链身份，后续推进前校验未变化。
+
+* 驱动与回合推进
+
+新增 =crates/herdr-core/src/orchestration/chain.rs=，由 =server= 与验证循环
+一同启动事件驱动循环。服务端不新增 RPC 方法；推进完全由核心观察回合与验收
+结果完成。
+
+第一步在准入记录中为 =active= 且没有 prompt 发送时间。链驱动在状态锁内选择
+处于 =executing= 的链当前步骤：
+
+1. =active= 且 =prompt_sent_ms.is_none()= 时，校验终端仍存活且记录绑定地址
+   一致、写租约仍为 =active= 且绑定同一终端和工作区、工作区路径/分支与链
+   身份一致；条件不成立就停放到 =NeedsHuman= 并指名条件。随后在准备超时内
+   等待程序报告 OSC 7501 状态；超时、终端退出或缺失同样停放并指名。就绪后
+   经现有多行安全的 =Core::send= 向同一终端发送当前步骤提示，记录
+   =prompt_sent_ms=。发送失败停放 =NeedsHuman= 并记录错误种类与消息。
+2. 程序报告状态离开 =working= 到 =done= 或 =idle= 且终端仍存活时，
+   =viewers::record_round_end= 为链记录一个受上限约束的 =Round=，把尾部文本
+   写入当前步骤 =final_text=，并将当前步骤从 =active= 改为 =verifying=、
+   更新记录并唤醒驱动及等待者。链回合结束只表示验收时机，不是证据或绿色。
+3. 驱动选择 =verifying= 步骤，在工作区复用现有验收执行器按声明顺序全部执行，
+   记录每条命令结果；沿用 HEAD 前后一致、执行前后受跟踪文件干净、命令超时
+   与信号失败、空验收失败与容量失败规则。验收成功记录该步骤 commit、全部
+   outcomes 和完成时间，标记 =verified=；若有下一步则推进 =current= 并激活
+   下一步（等待驱动发送提示），顶层证据清空。若为最后一步则将
+   =current= 置为步数、写入 =completed_ms=，顶层证据记录末步 commit 且
+   =recorded=true=、=recorded_ms=None=，运行仍为 =executing= 等待显式 kill。
+4. 验收失败记录当前步骤 =evidence.recorded=false= 与时间、全部 outcomes、
+   状态 =failed=，保留前面步骤证据和提交不变，不发送后续提示；运行从
+   =executing= 停放到 =NeedsHuman=，详情命名步骤序号/身份、验收命令失败或
+   =evidence_dirty_worktree= / =evidence_commit_matches_head= 等事实。
+5. 完成全部步骤后运行一直在 =executing=；核心不自动发送 kill。协调者
+   =run.kill= 后，终端完成观察到的退出事实时，=hooks::observe_finish= 将已完成
+   链按普通 =Settle= 进入 =Settled=；验证循环识别链记录，不在退出后重跑
+   步骤验收，只校验工作区 HEAD 等于末步证据 commit 且无脏跟踪文件，通过后
+   填充顶层证据完成时间并沿既有 =Verify= 进入 =Verified=。退出核验失败时
+   停放 =NeedsHuman= 并保留步骤证据，=decide retry= 恢复末步证据并让验证
+   循环重试退出核验。
+
+* 失败、重试与结束路径
+
+- =decide retry= 对链步骤停放只处理当前步骤：清除当前步骤失败证据与
+  outcomes；失败步骤回到 =verifying= 重新执行当前验收；未成功发出的提示
+  步骤重置 =prompt_sent_ms= 让驱动重发当前提示；已进入回合结束等待验收的
+  步骤保持 =verifying= 重新验收；不重跑前面步骤，不推进后续步骤，不清除或
+  改写已完成步骤证据。链退出核验暂停时重试恢复末步顶层证据并保持 =Settled=
+  等待重新核验。=decide accept= 对链失败停放被拒绝。
+- 链步骤停放或重试要求仍绑定存活终端；终端已退出的未完成链只能先 kill
+  （若仍存活）再执行带理由和依据的 =decide abort=，沿既有审计路径释放租约
+  并记录 =Terminated(aborted)=。未完成链被 kill 或自行退出时不会进入
+  =Settled=：=hooks= 停放 =NeedsHuman=，详情写明完成步骤数和剩余步骤；
+  kill 未完成链沿用被杀停放并附加链未完成事实。已完成链在父终端已退出且
+  =ephemeral_parent= 时沿用既有孤儿收敛/交接路径。
+- 未完成链的 =run.reap= 与 =run.close= 在写入前返回类型化
+  =precondition_unmet=，指名已验证步数与总数；已完成链在未达到 =Verified=
+  前 =run.reap= 同样拒绝而不会把运行停放为回收门禁失败。只有全部步骤
+  =verified=、退出事实已观察、退出核验成功且锁门禁满足时才可 =Reaped=、
+  =Terminated=，角色文件仍由现有 close 路径删除。=never= 策略仍按既有规则
+  排除自动收割，协调者按既有 kill/abort 收尾。
+- 若前驱链未完成即进入孤儿收敛并形成 pending handover，=--workspace= 拒绝
+  接手并指名前驱链与进度。
+
+* 启动核对、等待与观察面
+
+- =recover::plan_reconcile= 遇到启动时仍为 =executing= 且未完成的链，不发送
+  提示、不重放验收、不推进步骤，将其停放 =NeedsHuman= 并说明保留的证据与
+  步骤进度；已完成但等待 kill 的链保持原状态由协调者处理。终端或租约事实
+  分类沿用既有恢复路径；显式重试后才由驱动按当前步骤继续。
+- =RunView.chain= 为新字段：给出步数、已验证数、当前零基索引（完成后缺省）、
+  =complete=、=completed_ms= 和每步的 source、change/leaf 或 task_id/title、
+  state、claim、acceptance、evidence、outcomes、final_text、prompt_sent_ms。
+  旧单任务视图省略该字段。=run.wait= 在链完成（=completed_ms= 出现）或进入
+  终端/停放状态时返回 =ended: true=，不因链内部步骤推进或普通 long-lived
+  回合结束误报结束；=RunWaitResult.chain_progress= 提供已验证数、总数、当前
+  步骤索引/状态/任务与 =complete=。等待超时返回当前进度和 =ended: false=。
+- =orchestration/docs= 的 board 与 run 文档以及 handover 摘要为链记录附加
+  最小 =chain= 对象（current、total、verified、complete），单任务记录形状不变；
+  文档仍在阶段/停放/分类变化时发布，终端输出不触发版本增长。
+
+* CLI、权限、Schema 与文档
+
+- RPC =DelegateParams.steps= 为有序 =ChainStepParams= 数组；=DelegateParams=
+  新增 CLI-only 的 =--chain <PATH>= 读取 JSON 步骤数组，再由客户端发出一次
+  =run.delegate= 调用；不新增推进 RPC。链复用 =Operation::Delegate= 和现有
+  kill/decide/reap/close 权限门，不改操作表，保持工作项 97 的 swarm 操作与
+  测试不变。链字段适配工作项 104 的能力/代次与从属角色网关，以及 103 的
+  窗口字段和 105 的角色契约；本分支基于 97 的 master，不导入未合并分支字段。
+- 共享类型与文档更新包括 =api/types/orchestration.rs=、
+  =api/orchestration/{mod,delegate,run}.rs=、=cli/orch.rs=、=docs.rs=、
+  =skill/{supervision,lifecycle-and-rounds,worked-examples,admission-and-graph}.md=、
+  =skill/boundaries.org= 与 =skills/torcho/SKILL.md=。OpenAPI/OpenRPC 的
+  ~schema/hc.openrpc.json~ 不在本窗口手工编辑，由后续 Cargo 窗口运行
+  =HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0= 重新生成。
+- 合并顺序记录为 =#97（master 8c76a9f）→ #99 → #104 → #103 → #105 → #106=；
+  本实现尽量把链数据/驱动集中在新增模块与独立分支，后续 rebase 时保留 #99
+  的 run.read/send 权限、#104 的 run_capability/run_generation 与角色限制、
+  #103 的 --window/herdr.space 与移除 panel、#105 的角色契约/profile 合并。
+
+* 验证计划与已知边界
+
+单元测试覆盖链记录校验与往返、链级 claim 并集与任务键活跃冲突、单任务旧记录
+兼容、转换与错误闸门。真实 core/PTY 集成测试使用隔离会话、真实 Git 仓库与
+真实终端脚本，覆盖：两步直传链在第二步验收失败停放、详情与每步 outcomes、
+=decide retry= 只重跑第二步并记录新 commit、链完成后终端保持存活、
+=run.wait= 报告完成与进度、未到 Verified 时 reap/close 拒绝、显式 kill 后
+Verified/reap/close；另覆盖空验收/源码冲突/重复键拒绝、角色提示统一、
+重启后保留已完成步骤且不重放验收、未完成链不可被 --workspace 接手以及单任务
+与 long-lived 回归。当前非构建阶段只运行 OpenSpec strict 验证、rustfmt 静态
+检查和 git diff 检查。获批窗口须按共享 target-dir 串行执行：先运行
+~HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0~ 重新生成
+~schema/hc.openrpc.json~，再运行 ~cargo test -p herdr-core --test
+orchestration_chain --test cli_docs --test skill~、~cargo test -p herdr-core
+--test orchestration_direct_delegate --test orchestration_long_lived~、
+~cargo test -p herdr-core --test m1~、~just fmt~、~just lint~ 与
+~just check~，并根据失败修正后再提交。
+
+已知边界：核心不解析或写回 Org 任务状态；不自动杀死已完成 subagent；不自动
+回滚、重置或合并工作区；每步验收命令受现有 60 秒超时约束且所有命令串行；
+方案 B 不新增实现。

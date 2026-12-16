@@ -371,6 +371,11 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "torcho delegate help omits the retired panel option: {}",
         reference["delegate"]
     );
+    assert!(
+        reference["delegate"].contains("--chain"),
+        "torcho delegate help names the ordered chain file input: {}",
+        reference["delegate"]
+    );
 
     let supervision = include_str!("../src/skill/supervision.md");
     let references = [
@@ -411,11 +416,17 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         assert!(pointer.contains(needle), "sidebar pointer misses {needle:?}");
     }
     for (reference_path, needles) in [
-        ("references/worked-examples.md", &["delegate", "acceptance", "handover"][..]),
+        ("references/worked-examples.md", &["delegate", "acceptance", "handover", "Ordered chain"][..]),
         ("references/roles-and-profiles.md", &["role profiles", "TORCHO_ROLE", "--append-system-prompt"][..]),
         ("references/capabilities-and-tokens.md", &["coordinator token", "0600", "lease"][..]),
-        ("references/admission-and-graph.md", &["resource window", "free CPU", "delegate"][..]),
-        ("references/lifecycle-and-rounds.md", &["rounds[]", "final_text", "notes = false"][..]),
+        (
+            "references/admission-and-graph.md",
+            &["resource window", "free CPU", "delegate", "Chain delegation", "--workspace"][..],
+        ),
+        (
+            "references/lifecycle-and-rounds.md",
+            &["rounds[]", "final_text", "notes = false", "ordered chain", "decide retry"][..],
+        ),
         ("references/swarm.md", &["persisted: true", "needs_human", "swarm.monitor --wake"][..]),
     ] {
         let pointer = supervision

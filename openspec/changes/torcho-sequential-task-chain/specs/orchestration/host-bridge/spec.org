@@ -1,0 +1,40 @@
+#+TITLE: orchestration/host-bridge Specification
+
+* Purpose
+
+This delta exposes chain delegation and chain progress through the additive
+existing RPC and CLI surfaces and keeps the operation table unchanged.
+
+* ADDED Requirements
+
+** Requirement: Existing delegate and wait methods carry chain inputs and progress
+`run.delegate` SHALL accept an ordered `steps` array in its existing parameter
+type and `run.get`, `run.list`, and `run.wait` SHALL expose chain views using
+the existing methods; no new progression RPC SHALL be added. `torcho delegate
+--chain <path>` SHALL read a JSON array of step objects and make one
+`run.delegate` call. The operation permission table SHALL remain unchanged and
+chain advancement SHALL be internal to the core.
+
+*** Scenario: One CLI chain delegation is one RPC call
+- *WHEN* a coordinator runs `torcho delegate <checkout> --direct --chain chain.json -- sh -c script`
+- *THEN* the CLI reads the file, sends one `run.delegate` request with the ordered steps, and prints the returned run, terminal, workspace, and lease
+
+*** Scenario: Chain views are read from existing methods
+- *WHEN* a caller reads `run.get`, `run.list`, or `run.wait` for a chain run
+- *THEN* the result includes the chain view or chain progress fields, and single-task results omit them
+
+** Requirement: Chain fields preserve existing role and method contracts
+Chain delegation SHALL reuse the existing delegate permission and identity
+checks without adding an operation-table row or bypassing coordinator/worker
+boundaries. Existing terminal read/send permissions, planner/architect and
+planner-window work-item contracts, and role-profile tests SHALL continue to
+apply when those changes are merged before this chain change.
+
+*** Scenario: Worker cannot delegate a chain
+- *WHEN* a caller without coordinator credentials submits a valid chain to `run.delegate`
+- *THEN* the call is refused with `role_denied` and no run is admitted
+
+*** Scenario: Swarm inventory is not regressed
+- *WHEN* the operation table and swarm methods are inspected after the chain change
+- *THEN* all prior swarm operations remain present and unchanged
+

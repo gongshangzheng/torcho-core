@@ -245,7 +245,23 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
     };
     let paths = Paths::from_env()?;
     let out = match cmd {
-        Cmd::Delegate(p) => one(&paths, "run.delegate", to(&p))?,
+        Cmd::Delegate(mut p) => {
+            if let Some(path) = p.chain.take() {
+                let text = std::fs::read_to_string(&path).map_err(|error| {
+                    RpcError::new(
+                        "invalid_params",
+                        format!("cannot read chain file {path}: {error}"),
+                        "pass a readable JSON array of chain step objects",
+                    )
+                })?;
+                p.steps = serde_json::from_str(&text).map_err(|error| {
+                    RpcError::invalid_params(format!(
+                        "chain file {path} is not a JSON array of chain step objects: {error}"
+                    ))
+                })?;
+            }
+            one(&paths, "run.delegate", to(&p))?
+        }
         Cmd::Ls(p) => one(&paths, "run.list", to(&p))?,
         Cmd::Get(p) => one(&paths, "run.get", to(&p))?,
         Cmd::Read(mut p) => {

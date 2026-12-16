@@ -371,12 +371,14 @@ struct VerificationCandidate {
     revision: (usize, u64),
     acceptance: Vec<DeclaredCommand>,
     workspace_path: Option<String>,
+    chain: bool,
 }
 
 enum VerifyRun {
     Stopped,
     Dirty { when: &'static str, paths: Vec<String> },
     Completed { before: String, after: String, dirty_after: Vec<String>, outcomes: Vec<AcceptanceOutcome> },
+    Chain { expected: String, after: String, dirty: Vec<String> },
     Error(String),
 }
 
@@ -387,12 +389,12 @@ struct VerificationVerdict {
     outcomes: Vec<AcceptanceOutcome>,
 }
 
-fn is_stopping_outcome(outcome: &AcceptanceOutcome) -> bool {
+pub(crate) fn is_stopping_outcome(outcome: &AcceptanceOutcome) -> bool {
     outcome.command.contains("(could not run: unavailable: the core stopped during the exec)")
         || outcome.command.contains("(could not run: unavailable: the core is stopping)")
 }
 
-fn is_capacity_outcome(outcome: &AcceptanceOutcome) -> bool {
+pub(crate) fn is_capacity_outcome(outcome: &AcceptanceOutcome) -> bool {
     outcome.command.contains("(could not run: unavailable: ") && outcome.command.contains("execs are running already")
 }
 
@@ -446,6 +448,29 @@ fn decide_verification(run: VerifyRun) -> Option<VerificationVerdict> {
                 .unwrap_or_else(|| "evidence_not_recorded: no acceptance commands were declared".into());
             Some(VerificationVerdict { success: false, detail, commit: String::new(), outcomes })
         }
+        VerifyRun::Chain { dirty, .. } if !dirty.is_empty() => Some(VerificationVerdict {
+            success: false,
+            detail: format!(
+                "evidence_dirty_worktree: chain workspace has uncommitted tracked changes after exit: {}",
+                dirty.join(", ")
+            ),
+            commit: String::new(),
+            outcomes: Vec::new(),
+        }),
+        VerifyRun::Chain { expected, after, .. } if expected != after => Some(VerificationVerdict {
+            success: false,
+            detail: format!(
+                "evidence_commit_matches_head: chain workspace HEAD changed from {expected} to {after} after all steps were verified"
+            ),
+            commit: expected,
+            outcomes: Vec::new(),
+        }),
+        VerifyRun::Chain { expected, .. } => Some(VerificationVerdict {
+            success: true,
+            detail: String::new(),
+            commit: expected,
+            outcomes: Vec::new(),
+        }),
         VerifyRun::Error(detail) => Some(VerificationVerdict {
             success: false,
             detail: format!("evidence_not_recorded: {detail}"),
@@ -489,6 +514,7 @@ fn candidates(core: &Arc<crate::runtime::Core>) -> Vec<VerificationCandidate> {
                 workspace_path: record.workspace_id.as_deref().and_then(|id| {
                     st.orchestration.workspaces.workspaces.get(id).map(|workspace| workspace.path.clone())
                 }),
+                chain: record.chain.is_some(),
             })
         })
         .collect()
@@ -506,52 +532,89 @@ fn release_candidate(core: &Arc<crate::runtime::Core>, candidate: &VerificationC
     core.changed.notify_waiters();
 }
 
-async fn head_async(path: &str) -> Result<String, RpcError> {
+pub(crate) async fn head_async(path: &str) -> Result<String, RpcError> {
     crate::orchestration::git::verify_commit(Path::new(path), "HEAD").await
 }
 
-async fn tracked_dirty_async(path: &str) -> Result<Vec<String>, RpcError> {
+pub(crate) async fn tracked_dirty_async(path: &str) -> Result<Vec<String>, RpcError> {
     let text = crate::orchestration::git::tracked_status_porcelain(Path::new(path)).await?;
     Ok(text.lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_string).collect())
 }
 
 async fn verify_one(core: Arc<crate::runtime::Core>, candidate: VerificationCandidate) {
-    let run = async {
-        if core.lock().stopping {
-            return VerifyRun::Stopped;
+    let run = if candidate.chain {
+        async {
+            if core.lock().stopping {
+                return VerifyRun::Stopped;
+            }
+            let expected = {
+                let st = core.lock();
+                let Some(record) = st.orchestration.runs.get(&candidate.run_id, candidate.attempt) else {
+                    return VerifyRun::Error("the chain record is missing".to_string());
+                };
+                record.evidence.commit.clone().or_else(|| {
+                    record
+                        .chain
+                        .as_ref()
+                        .and_then(|chain| chain.steps.iter().rev().find(|step| step.evidence.recorded))
+                        .and_then(|step| step.evidence.commit.clone())
+                })
+            };
+            let Some(expected) = expected else {
+                return VerifyRun::Error("chain evidence names no commit".to_string());
+            };
+            let Some(workspace_path) = candidate.workspace_path.as_deref() else {
+                return VerifyRun::Error("workspace path is missing".to_string());
+            };
+            let after = match head_async(workspace_path).await {
+                Ok(after) => after,
+                Err(error) => return VerifyRun::Error(error.message),
+            };
+            let dirty = match tracked_dirty_async(workspace_path).await {
+                Ok(paths) => paths,
+                Err(error) => return VerifyRun::Error(error.message),
+            };
+            VerifyRun::Chain { expected, after, dirty }
         }
-        let Some(workspace_path) = candidate.workspace_path.as_deref() else {
-            return VerifyRun::Error("workspace path is missing".to_string());
-        };
-        let before = match head_async(workspace_path).await {
-            Ok(before) => before,
-            Err(error) => return VerifyRun::Error(error.message),
-        };
-        let dirty_before = match tracked_dirty_async(workspace_path).await {
-            Ok(paths) => paths,
-            Err(error) => return VerifyRun::Error(error.message),
-        };
-        if !dirty_before.is_empty() {
-            return VerifyRun::Dirty { when: "before acceptance", paths: dirty_before };
+        .await
+    } else {
+        async {
+            if core.lock().stopping {
+                return VerifyRun::Stopped;
+            }
+            let Some(workspace_path) = candidate.workspace_path.as_deref() else {
+                return VerifyRun::Error("workspace path is missing".to_string());
+            };
+            let before = match head_async(workspace_path).await {
+                Ok(before) => before,
+                Err(error) => return VerifyRun::Error(error.message),
+            };
+            let dirty_before = match tracked_dirty_async(workspace_path).await {
+                Ok(paths) => paths,
+                Err(error) => return VerifyRun::Error(error.message),
+            };
+            if !dirty_before.is_empty() {
+                return VerifyRun::Dirty { when: "before acceptance", paths: dirty_before };
+            }
+            let outcomes = match run_all(&core, &candidate.acceptance, workspace_path, None).await {
+                Ok(outcomes) => outcomes,
+                Err(error) => return VerifyRun::Error(error.message),
+            };
+            if core.lock().stopping || outcomes.iter().any(is_stopping_outcome) {
+                return VerifyRun::Stopped;
+            }
+            let after = match head_async(workspace_path).await {
+                Ok(after) => after,
+                Err(error) => return VerifyRun::Error(error.message),
+            };
+            let dirty_after = match tracked_dirty_async(workspace_path).await {
+                Ok(paths) => paths,
+                Err(error) => return VerifyRun::Error(error.message),
+            };
+            VerifyRun::Completed { before, after, dirty_after, outcomes }
         }
-        let outcomes = match run_all(&core, &candidate.acceptance, workspace_path, None).await {
-            Ok(outcomes) => outcomes,
-            Err(error) => return VerifyRun::Error(error.message),
-        };
-        if core.lock().stopping || outcomes.iter().any(is_stopping_outcome) {
-            return VerifyRun::Stopped;
-        }
-        let after = match head_async(workspace_path).await {
-            Ok(after) => after,
-            Err(error) => return VerifyRun::Error(error.message),
-        };
-        let dirty_after = match tracked_dirty_async(workspace_path).await {
-            Ok(paths) => paths,
-            Err(error) => return VerifyRun::Error(error.message),
-        };
-        VerifyRun::Completed { before, after, dirty_after, outcomes }
-    }
-    .await;
+        .await
+    };
 
     let mut stored = false;
     {
@@ -582,7 +645,13 @@ async fn verify_one(core: Arc<crate::runtime::Core>, candidate: VerificationCand
         let now = crate::runtime::now_ms();
         let mut next = current;
         if verdict.success {
-            verdict::record_evidence(&mut next, &verdict.commit, &verdict.outcomes, now);
+            if next.chain.is_some() {
+                next.evidence.recorded = true;
+                next.evidence.commit = Some(verdict.commit.clone());
+                next.evidence.recorded_ms = Some(now);
+            } else {
+                verdict::record_evidence(&mut next, &verdict.commit, &verdict.outcomes, now);
+            }
         } else {
             verdict::record_evidence(&mut next, "", &[], now);
         }

@@ -1,0 +1,110 @@
+#+TITLE: orchestration/run-lifecycle Specification
+
+* Purpose
+
+This delta adds the ordered task chain to one run's persisted record,
+lifecycle gates, acceptance evidence, retry, exit verification, recovery, and
+wait observability. Single-task and long-lived run behavior remains unchanged.
+
+* ADDED Requirements
+
+** Requirement: One run persists an ordered bounded step chain
+A delegated chain SHALL persist an ordered `chain` object on one `Run` with 2 to 16 steps, each carrying its task identity, claim, non-empty acceptance, prompt, state, evidence, outcomes, prompt timestamp, and bounded final text. One terminal, workspace, branch, lease, and immutable role serve the whole chain. Legacy records load single-task behavior; malformed chains make `runs.json` unreadable.
+
+*** Scenario: A chain record round-trips with per-step evidence
+- *WHEN* a two-step chain completes both acceptance runs and the core flushes `runs.json`
+- *THEN* the persisted record carries both steps with their task identities, claims, acceptance lists, states, commits, outcomes, and final texts, and all steps share the run's one terminal, workspace, lease, and role
+
+*** Scenario: Malformed chain records are refused on load
+- *WHEN* `runs.json` holds a chain with duplicate task keys, zero acceptance commands, an invalid claim, or a completed marker inconsistent with its step states
+- *THEN* `Table::load` reports the file unreadable and a write does not replace it
+
+*** Scenario: Legacy single-task records are unchanged
+- *WHEN* an old `runs.json` record has no `chain` field
+- *THEN* it loads and runs with the existing single-task lifecycle and omits `chain` from its API view
+
+** Requirement: Chain acceptance is per-step and fail-closed
+Each step's acceptance commands SHALL run only after its turn ends, outside the state lock, all commands recorded. Success needs at least one zero-exit command, unchanged HEAD, and clean tracked files. Failure SHALL preserve earlier verified steps, mark the current step failed with outcomes, send no later prompt, and park `NeedsHuman` naming the step and failure.
+
+*** Scenario: A failed step parks and keeps earlier evidence
+- *WHEN* step two's acceptance command exits non-zero after step one verified
+- *THEN* step two is marked failed with recorded false and its command outcome, step one stays verified with its commit, no later prompt is sent, and the run is parked in `NeedsHuman` naming step two and the command failure
+
+*** Scenario: Empty or missing acceptance is refused at admission
+- *WHEN* a chain step declares no acceptance commands
+- *THEN* delegation fails with `invalid_params` before any run, workspace, terminal, or lease is written
+
+** Requirement: Retry retries only the current step
+`run.decide retry` on a chain step park SHALL clear only the current step's
+failed evidence and outcomes and retry that step's acceptance or prompt
+delivery. It SHALL NOT rerun verified earlier steps, advance later steps, or
+alter their evidence. A chain step park SHALL refuse `decide accept`.
+
+*** Scenario: Retry re-runs only the failed step
+- *WHEN* a parked chain's second step acceptance failed and the coordinator calls `run.decide` with retry after fixing the condition
+- *THEN* the second step's acceptance runs again, the first step's acceptance count and evidence stay unchanged, and passing the second step completes the chain progress without verifying the first step again
+
+** Requirement: Completion waits for explicit kill and exit verification
+After the final step verifies, the run SHALL stay in `Executing` with the
+terminal retained and report the chain complete. The core SHALL NOT kill a
+completed chain automatically. `run.kill` or a normal program exit SHALL supply
+the observed exit; only then may the run reach `Settled` and `Verified` after
+rechecking that HEAD equals the final step commit and tracked files are clean.
+An incomplete chain killed or exiting early SHALL park in `NeedsHuman` and
+SHALL NOT reach `Verified`.
+
+*** Scenario: Chain completion is visible before the kill
+- *WHEN* the final step's acceptance passes while its terminal is still live
+- *THEN* the run remains `Executing`, the chain reports complete with every step verified, and no state transition to `Verified` occurs until an observed exit
+
+*** Scenario: Complete chain verifies after kill
+- *WHEN* the coordinator kills the completed chain's terminal and the observed exit is recorded with complete evidence
+- *THEN* the run settles and verifies through the chain verification path without rerunning step acceptance
+
+*** Scenario: Incomplete chain never verifies
+- *WHEN* the coordinator kills a chain with one unverified step or the program exits early
+- *THEN* the run parks in `NeedsHuman` naming the incomplete chain and remaining step, and stays out of `Verified` and `Reaped`
+
+** Requirement: Incomplete chains refuse reap, close, and workspace takeover
+`run.reap` and `run.close` SHALL refuse a chain whose steps are not all
+verified with a typed `precondition_unmet` error before changing the record.
+A `--workspace` delegation SHALL refuse a workspace carrying a pending
+handover from an incomplete chain, naming the predecessor run and verified
+count.
+
+*** Scenario: Reap and close are refused before completion
+- *WHEN* a caller invokes `run.reap` or `run.close` on a chain with verified steps fewer than total
+- *THEN* the call fails with `precondition_unmet` and the record remains unchanged
+
+*** Scenario: Incomplete chain handover is not adopted
+- *WHEN* an incomplete chain became a pending handover on a retained workspace and a caller supplies that workspace to delegate
+- *THEN* delegation fails with `workspace_busy` naming the predecessor chain and progress before creating any run, terminal, or lease
+
+** Requirement: Startup recovery preserves chain evidence without automatic progress
+On core restart, unfinished chain records SHALL retain all recorded step
+evidence and SHALL be parked in `NeedsHuman` without sending prompts,
+re-running acceptance, or advancing steps. Completed chains awaiting the
+coordinator's kill SHALL remain untouched. Recovery SHALL NOT fabricate exit
+facts or acceptance evidence.
+
+*** Scenario: Restart does not replay acceptance or advance the chain
+- *WHEN* the core restarts while an executing chain is incomplete
+- *THEN* the chain is parked with the verified count preserved and no prompt delivery, acceptance execution, or step advancement occurs
+
+** Requirement: Views and waits expose chain progress and completion
+`RunView.chain` SHALL expose the chain summary and per-step view for chain
+runs and be omitted for legacy runs. `run.wait` SHALL return `ended: true` when
+the chain completes or the run reaches a terminal or parked state, SHALL keep
+waiting through intermediate step progress, and SHALL return
+`chain_progress` with completed and total counts, current zero-based index,
+current state, current task, and `complete`. A timeout SHALL return
+`ended: false` with current progress.
+
+*** Scenario: Wait reports completion while the terminal stays live
+- *WHEN* a caller waits on a chain and the final step verifies before any kill
+- *THEN* the wait returns `ended: true` with chain progress complete and the run still `executing`
+
+*** Scenario: Progress is visible on a timeout
+- *WHEN* a chain wait times out while step two is active
+- *THEN* the result returns `ended: false` and chain progress shows one completed step, two total steps, current index one, and the active current task
+

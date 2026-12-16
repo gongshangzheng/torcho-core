@@ -300,24 +300,57 @@ pub fn plan_reconcile(
         let (class, detail) = classify(&record, facts, leases);
         let (action, changed) = match class {
             Class::Intact => {
-                let mut stamped = false;
-                if matches!(record.state, State::Settled | State::Verified)
-                    && terminal_for(facts, record.terminal.as_deref())
-                        .is_some_and(|t| parent_finished(&record, t, facts))
-                    && (record.parent_exited_ms.is_none() || record.handover.is_none())
+                if record.state == State::Executing
+                    && record.chain.as_ref().is_some_and(|chain| chain.completed_ms.is_none())
                 {
-                    let mut next = record.clone();
-                    if next.parent_exited_ms.is_none() {
-                        next.parent_exited_ms = Some(facts.now_ms);
+                    let verified = record.chain_verified_count();
+                    let total = record.chain.as_ref().map_or(0, |chain| chain.steps.len());
+                    let observed = Observed {
+                        park_kind: Some(ParkKind::NeedsHuman),
+                        park_cause: Some(ParkCause::Other),
+                        park_detail: format!(
+                            "chain_restart: recovery found an unfinished chain with {verified} of {total} steps verified; existing evidence is preserved and no step was advanced or re-verified"
+                        ),
+                        park_release: "decide retry after confirming the terminal and lease, or kill the terminal and abort".into(),
+                        now_ms: facts.now_ms,
+                        ..Observed::default()
+                    };
+                    crate::orchestration::run::transition::apply(
+                        runs,
+                        &record.run_id,
+                        record.attempt,
+                        Event::Park,
+                        &observed,
+                    )?;
+                    (
+                        "parked the unfinished chain for an explicit coordinator decision without advancing or re-verifying steps"
+                            .to_string(),
+                        true,
+                    )
+                } else {
+                    let mut stamped = false;
+                    if matches!(record.state, State::Settled | State::Verified)
+                        && terminal_for(facts, record.terminal.as_deref())
+                            .is_some_and(|t| parent_finished(&record, t, facts))
+                        && (record.parent_exited_ms.is_none() || record.handover.is_none())
+                    {
+                        let mut next = record.clone();
+                        if next.parent_exited_ms.is_none() {
+                            next.parent_exited_ms = Some(facts.now_ms);
+                        }
+                        if next.handover.is_none() {
+                            next.handover = Some(make_handover(
+                                &next,
+                                facts.workspaces,
+                                "parent_exited_unreaped",
+                                facts.now_ms,
+                            ));
+                        }
+                        runs.put(next)?;
+                        stamped = true;
                     }
-                    if next.handover.is_none() {
-                        next.handover =
-                            Some(make_handover(&next, facts.workspaces, "parent_exited_unreaped", facts.now_ms));
-                    }
-                    runs.put(next)?;
-                    stamped = true;
+                    ("rebind and keep the chain state".to_string(), stamped)
                 }
-                ("rebind and keep the chain state".to_string(), stamped)
             }
             Class::Deferred => (
                 format!(
@@ -785,6 +818,82 @@ mod tests {
         assert!(!second.changed, "the second pass changes nothing");
         assert!(second.verdicts.iter().all(|v| !v.changed), "{second:?}");
         assert_eq!(serde_json::to_vec(&runs.snapshot()).expect("serializes"), before, "records are byte-identical");
+        std::fs::remove_dir_all(dir).expect("clean up");
+    }
+
+    #[test]
+    fn restart_parks_an_unfinished_chain_without_advancing_or_replaying() {
+        use crate::orchestration::run::{
+            ChainStep, ClaimSnapshot, Evidence, StepState, TaskChain, TaskRef,
+        };
+        use crate::orchestration::run::verdict::AcceptanceOutcome;
+        let dir = scratch();
+        let worktree = dir.join("worktree");
+        std::fs::create_dir_all(&worktree).expect("worktree");
+        let store = Store::new(&dir);
+        let workspaces = workspaces_at(&worktree);
+        let mut reg = Registry::default();
+        let live = live_terminal(&mut reg);
+        let live_address = reg.terminals[&live].address.clone();
+        let mut record = sample_record(State::Executing);
+        record.workspace_id = Some("0123456789abcdef01234568".into());
+        record.terminal = Some(live_address);
+        let claim = ClaimSnapshot {
+            scope: crate::orchestration::run::ClaimScope::Proven,
+            files: vec!["a.txt".into()],
+            resources: Vec::new(),
+            position: None,
+        };
+        let step_one = ChainStep {
+            task: TaskRef::direct("one", None),
+            claim: claim.clone(),
+            acceptance: vec!["true".into()],
+            prompt: "do one".into(),
+            state: StepState::Verified,
+            evidence: Evidence {
+                recorded: true,
+                commit: Some("1111111111111111111111111111111111111111".into()),
+                recorded_ms: Some(1200),
+            },
+            outcomes: vec![AcceptanceOutcome { command: "true".into(), exit_code: 0 }],
+            prompt_sent_ms: Some(1100),
+            final_text: "FINAL-1".into(),
+        };
+        let step_two = ChainStep {
+            task: TaskRef::direct("two", None),
+            claim,
+            acceptance: vec!["true".into()],
+            prompt: "do two".into(),
+            state: StepState::Active,
+            evidence: Evidence::default(),
+            outcomes: Vec::new(),
+            prompt_sent_ms: Some(1300),
+            final_text: String::new(),
+        };
+        record.chain = Some(TaskChain {
+            steps: vec![step_one, step_two],
+            current: 1,
+            completed_ms: None,
+            workspace_path: Some(worktree.to_string_lossy().into_owned()),
+            branch: Some("topic/alpha".into()),
+        });
+        let mut runs = Table::default();
+        runs.put(record.clone()).expect("stored");
+        let terminals = reg.terminals.clone();
+        let lines = BTreeMap::new();
+        let mut leases = crate::orchestration::leases::Table::default();
+        let facts = Facts { terminals: &terminals, workspaces: &workspaces, lines: &lines, now_ms: 4000 };
+        let report = with_lock(|| reconcile(&mut runs, &mut leases, &facts, &store)).expect("reconcile");
+        assert_eq!(count(&report, Class::Intact), 1);
+        let got = runs.get(&record.run_id, 1).expect("chain record");
+        assert_eq!(got.state, State::NeedsHuman);
+        assert_eq!(got.parked_from, Some(State::Executing));
+        assert_eq!(got.chain_verified_count(), 1, "verified evidence survives restart");
+        assert_eq!(got.chain.as_ref().expect("chain").steps[0].evidence.recorded, true);
+        assert_eq!(got.chain.as_ref().expect("chain").steps[1].evidence.recorded, false);
+        assert!(got.park_reason.as_ref().expect("park").detail.contains("chain_restart"), "{got:?}");
+        assert_eq!(got.chain.as_ref().expect("chain").current, 1, "no step advance on restart");
+        assert_eq!(got.chain.as_ref().expect("chain").completed_ms, None);
         std::fs::remove_dir_all(dir).expect("clean up");
     }
 

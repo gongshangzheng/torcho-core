@@ -27,6 +27,17 @@ pub struct Target {
     pub change: String,
 }
 
+/// One claim a live or parked run holds. A single-task run contributes one;
+/// an ordered chain contributes one per step so the chain's claim union is
+/// arbitrated before admission.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RunClaimFact {
+    pub key: TaskKey,
+    pub leaf: String,
+    pub position: String,
+    pub claim: Option<ClaimSnapshot>,
+}
+
 /// One non-terminal run, copied under the state lock. Everything the pass
 /// needs from a run record, and nothing that a second read would sharpen.
 #[derive(Clone, Debug, PartialEq)]
@@ -39,6 +50,7 @@ pub struct RunFact {
     pub key: TaskKey,
     pub repo_id: Option<String>,
     pub claim: Option<ClaimSnapshot>,
+    pub claims: Vec<RunClaimFact>,
     pub terminal: Option<String>,
     pub machine: Option<String>,
     pub workspace: Option<String>,
@@ -101,19 +113,48 @@ impl Facts {
             .runs
             .values()
             .filter(|run| !run.state.is_terminal())
-            .map(|run| RunFact {
-                run_id: run.run_id.clone(),
-                attempt: run.attempt,
-                state: run.state,
-                change: run.task.change.clone(),
-                leaf: run.task.leaf.clone(),
-                key: run.task.key(),
-                repo_id: run.repo_id.clone(),
-                claim: run.claim.clone(),
-                terminal: run.terminal.clone(),
-                machine: run.machine.clone(),
-                workspace: run.workspace_id.clone(),
-                cause: run.park_reason.as_ref().map(|park| park.cause),
+            .map(|run| {
+                let (change, leaf, key, claim, claims) = if let Some(chain) = &run.chain {
+                    let first = &chain.steps[0];
+                    let claims = chain
+                        .steps
+                        .iter()
+                        .map(|step| RunClaimFact {
+                            key: step.task.key(),
+                            leaf: step.task.leaf.clone(),
+                            position: step
+                                .claim
+                                .position
+                                .clone()
+                                .unwrap_or_else(|| step.task.leaf.clone()),
+                            claim: Some(step.claim.clone()),
+                        })
+                        .collect();
+                    (
+                        first.task.change.clone(),
+                        first.task.leaf.clone(),
+                        first.task.key(),
+                        Some(first.claim.clone()),
+                        claims,
+                    )
+                } else {
+                    (run.task.change.clone(), run.task.leaf.clone(), run.task.key(), run.claim.clone(), Vec::new())
+                };
+                RunFact {
+                    run_id: run.run_id.clone(),
+                    attempt: run.attempt,
+                    state: run.state,
+                    change,
+                    leaf,
+                    key,
+                    repo_id: run.repo_id.clone(),
+                    claim,
+                    claims,
+                    terminal: run.terminal.clone(),
+                    machine: run.machine.clone(),
+                    workspace: run.workspace_id.clone(),
+                    cause: run.park_reason.as_ref().map(|park| park.cause),
+                }
             })
             .collect();
         Facts {
@@ -451,7 +492,16 @@ pub fn plan(
         }
     }
 
-    let active = |key: &TaskKey| facts.runs.iter().any(|run| run.key == *key && run.state.holds_claim());
+    let active = |key: &TaskKey| {
+        facts.runs.iter().any(|run| {
+            run.state.holds_claim()
+                && if run.claims.is_empty() {
+                    run.key == *key
+                } else {
+                    run.claims.iter().any(|claimed| claimed.key == *key)
+                }
+        })
+    };
     let mut candidates: Vec<Candidate> = Vec::new();
     for (index, target) in targets.iter().enumerate() {
         let Some(Ok(source)) = graphs.get(&target.change) else { continue };
@@ -596,6 +646,86 @@ pub fn plan(
     plan
 }
 
+/// One step of a chain being admitted: its task key, graph leaf, and frozen claim.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChainClaim {
+    pub key: TaskKey,
+    pub leaf: String,
+    pub position: String,
+    pub claim: ClaimSnapshot,
+}
+
+fn run_claims(run: &RunFact) -> Vec<RunClaimFact> {
+    if !run.claims.is_empty() {
+        return run.claims.clone();
+    }
+    vec![RunClaimFact {
+        key: run.key.clone(),
+        leaf: run.leaf.clone(),
+        position: run.claim.as_ref().and_then(|claim| claim.position.clone()).unwrap_or_else(|| run.leaf.clone()),
+        claim: run.claim.clone(),
+    }]
+}
+
+fn held_claim(claim: Option<&ClaimSnapshot>, leaf: &str, position: &str) -> Claim {
+    match claim {
+        Some(claim) => claim.to_graph_claim(leaf),
+        None => Claim {
+            leaf: leaf.to_string(),
+            position: position.to_string(),
+            scope: graph::Scope::WholeRepository,
+            patterns: Vec::new(),
+            resources: Vec::new(),
+        },
+    }
+}
+
+/// Check one chain's claim union against every active run claim in the same
+/// repository. The returned index is the chain step that intersects first.
+pub fn chain_conflict(repo_id: &str, steps: &[ChainClaim], facts: &Facts) -> Option<(usize, Conflict)> {
+    for run in &facts.runs {
+        if !run.state.holds_claim() {
+            continue;
+        }
+        let same_repo = facts.repo_of(run).is_none_or(|run_repo| run_repo == repo_id);
+        if !same_repo {
+            continue;
+        }
+        for claimed in run_claims(run) {
+            let holder = held_claim(claimed.claim.as_ref(), &claimed.leaf, &claimed.position);
+            let held = HeldBy::Run {
+                run_id: run.run_id.clone(),
+                attempt: run.attempt,
+                state: run.state.name().to_string(),
+                leaf: claimed.leaf.clone(),
+                position: holder.position.clone(),
+            };
+            for (index, step) in steps.iter().enumerate() {
+                let candidate = step.claim.to_graph_claim(&step.leaf);
+                if let Some(conflict) = graph::conflict(&candidate, &holder, held.clone()) {
+                    return Some((index, conflict));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Check whether any chain step task key is already claimed by an active run.
+pub fn chain_active_key(steps: &[ChainClaim], facts: &Facts) -> Option<(usize, String, u32)> {
+    for run in &facts.runs {
+        if !run.state.holds_claim() {
+            continue;
+        }
+        for claimed in run_claims(run) {
+            if let Some((index, _)) = steps.iter().enumerate().find(|(_, step)| step.key == claimed.key) {
+                return Some((index, run.run_id.clone(), run.attempt));
+            }
+        }
+    }
+    None
+}
+
 fn first_conflict(candidate: &Candidate, facts: &Facts, admitted: &[Candidate]) -> Option<Conflict> {
     for run in &facts.runs {
         if !run.state.holds_claim() {
@@ -605,25 +735,18 @@ fn first_conflict(candidate: &Candidate, facts: &Facts, admitted: &[Candidate]) 
         if !same_repo {
             continue;
         }
-        let holder = match &run.claim {
-            Some(claim) => claim.to_graph_claim(&run.leaf),
-            None => Claim {
-                leaf: run.leaf.clone(),
-                position: run.leaf.clone(),
-                scope: graph::Scope::WholeRepository,
-                patterns: Vec::new(),
-                resources: Vec::new(),
-            },
-        };
-        let held = HeldBy::Run {
-            run_id: run.run_id.clone(),
-            attempt: run.attempt,
-            state: run.state.name().to_string(),
-            leaf: run.leaf.clone(),
-            position: holder.position.clone(),
-        };
-        if let Some(conflict) = graph::conflict(&candidate.claim, &holder, held) {
-            return Some(conflict);
+        for claimed in run_claims(run) {
+            let holder = held_claim(claimed.claim.as_ref(), &claimed.leaf, &claimed.position);
+            let held = HeldBy::Run {
+                run_id: run.run_id.clone(),
+                attempt: run.attempt,
+                state: run.state.name().to_string(),
+                leaf: claimed.leaf.clone(),
+                position: holder.position.clone(),
+            };
+            if let Some(conflict) = graph::conflict(&candidate.claim, &holder, held) {
+                return Some(conflict);
+            }
         }
     }
     for holder in admitted {

@@ -87,6 +87,8 @@ pub struct State {
     /// A message was typed into this agent while it worked (so it sits in its
     /// queue) and no wait of its has returned since: who sent it.
     pub messages: HashMap<u32, Option<String>>,
+    /// Chain runs whose prompt or acceptance task is in flight in this boot.
+    pub chain_inflight: HashSet<(String, u32)>,
     /// Parents with a note delivery running.
     pub note_tasks: HashSet<u32>,
     /// When each terminal last printed anything, and how many times.

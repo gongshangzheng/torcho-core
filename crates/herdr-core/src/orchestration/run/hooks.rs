@@ -93,6 +93,38 @@ pub fn observe_finish(
         if record.state != State::Executing {
             return Ok(Finish::Recorded);
         }
+        if record.chain.is_some() && record.chain_complete() {
+            let observed =
+                Observed { exit_observed: true, lease_held_for_run: true, now_ms, ..Observed::default() };
+            transition::apply(runs, &record.run_id, record.attempt, Event::Settle, &observed)?;
+            return Ok(Finish::Settled);
+        }
+        if let Some(chain) = &record.chain
+            && !record.chain_complete()
+            && observation.reason.as_deref() != Some("killed")
+        {
+            let verified = chain.steps.iter().filter(|step| {
+                step.state == crate::orchestration::run::StepState::Verified
+            }).count();
+            let remaining = chain
+                .steps
+                .get(chain.current)
+                .map(|step| step.task.leaf.clone())
+                .unwrap_or_default();
+            let observed = Observed {
+                park_kind: Some(ParkKind::NeedsHuman),
+                park_cause: Some(ParkCause::Other),
+                park_detail: format!(
+                    "chain_incomplete: program exited after {verified} of {} steps verified; remaining step {remaining}",
+                    chain.steps.len()
+                ),
+                park_release: parking::RELEASE_CONDITION.into(),
+                now_ms,
+                ..Observed::default()
+            };
+            transition::apply(runs, &record.run_id, record.attempt, Event::Park, &observed)?;
+            return Ok(Finish::Parked(ParkCause::Other));
+        }
     }
     if observation.reason.as_deref() == Some("killed") {
         let exit_desc = match (terminal.exit_code, terminal.signal) {
@@ -100,11 +132,20 @@ pub fn observe_finish(
             (_, Some(sig)) => format!("signal {sig}"),
             _ => "no exit code and no signal".to_string(),
         };
+        let chain_detail = match &record.chain {
+            Some(chain) if !record.chain_complete() => {
+                let verified = chain.steps.iter().filter(|step| {
+                    step.state == crate::orchestration::run::StepState::Verified
+                }).count();
+                format!("; chain incomplete: {verified}/{} steps verified", chain.steps.len())
+            }
+            _ => String::new(),
+        };
         let observed = Observed {
             park_kind: Some(ParkKind::NeedsHuman),
             park_cause: Some(ParkCause::Other),
             park_detail: format!(
-                "killed: terminal {} was killed before a normal exit with {exit_desc}",
+                "killed: terminal {} was killed before a normal exit with {exit_desc}{chain_detail}",
                 terminal.address
             ),
             park_release: parking::RELEASE_CONDITION.into(),

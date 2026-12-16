@@ -38,6 +38,7 @@ fn run_fact(id: &str, state: State, change: &str, leaf: &str) -> RunFact {
         key: TaskKey::OpenSpec(change.into(), leaf.into()),
         repo_id: None,
         claim: None,
+        claims: Vec::new(),
         terminal: Some("t1".into()),
         machine: None,
         workspace: Some("w1".into()),
@@ -742,6 +743,7 @@ fn sample_run(change: &str, leaf: &str) -> crate::orchestration::run::Run {
         report: Default::default(),
         last_exit: Default::default(),
         rounds: Vec::new(),
+        chain: None,
         outcome: None,
         created_ms: 1_000,
         updated_ms: 1_000,
@@ -936,4 +938,87 @@ fn startup_and_sample_gates_hold_direct_candidates_too() {
     assert_eq!(plan.admitted(), 0);
     assert_eq!(plan.direct_not_admitted[0].reason, HeldReason::SampleUnavailable);
     assert!(plan.direct_not_admitted[0].detail.contains("probe"), "{}", plan.direct_not_admitted[0].detail);
+}
+
+#[test]
+fn chain_conflict_checks_the_whole_claim_union_and_names_the_step() {
+    let first = frozen(&["src/a.rs"], &[], "one");
+    let second = frozen(&["README.md"], &["shared-res"], "two");
+    let fact = RunFact {
+        run_id: "holderchain".into(),
+        attempt: 1,
+        state: State::Executing,
+        change: String::new(),
+        leaf: "other".into(),
+        key: TaskKey::Direct("other".into()),
+        repo_id: Some("repo1".into()),
+        claim: Some(first.clone()),
+        claims: vec![
+            RunClaimFact {
+                key: TaskKey::Direct("other".into()),
+                leaf: "other".into(),
+                position: "other".into(),
+                claim: Some(first.clone()),
+            },
+            RunClaimFact {
+                key: TaskKey::Direct("holder-two".into()),
+                leaf: "holder-two".into(),
+                position: "holder-two".into(),
+                claim: Some(second.clone()),
+            },
+        ],
+        terminal: Some("t1".into()),
+        machine: None,
+        workspace: Some("w1".into()),
+        cause: None,
+    };
+    let facts = facts_of(vec![fact]);
+    let steps = vec![
+        ChainClaim {
+            key: TaskKey::Direct("chain-one".into()),
+            leaf: "chain-one".into(),
+            position: "chain-one".into(),
+            claim: frozen(&["src/b.rs"], &[], "chain-one"),
+        },
+        ChainClaim {
+            key: TaskKey::Direct("chain-two".into()),
+            leaf: "chain-two".into(),
+            position: "chain-two".into(),
+            claim: frozen(&["README.md"], &["shared-res"], "chain-two"),
+        },
+    ];
+    let (index, conflict) = chain_conflict("repo1", &steps, &facts).expect("union conflict");
+    assert_eq!(index, 1, "the second step intersects the holder's later claim");
+    assert!(matches!(conflict.crash, graph::Crash::Resource { .. }), "{conflict:?}");
+    assert_eq!(
+        chain_active_key(&steps, &facts),
+        None,
+        "the chain's own keys are distinct from the holder's task keys"
+    );
+    let mut colliding = steps.clone();
+    colliding[1].key = TaskKey::Direct("holder-two".into());
+    assert_eq!(
+        chain_active_key(&colliding, &facts),
+        Some((1, "holderchain".into(), 1)),
+        "a later step key already held by an active run is reported by index"
+    );
+    let overlapping = vec![
+        ChainClaim {
+            key: TaskKey::Direct("chain-one".into()),
+            leaf: "chain-one".into(),
+            position: "chain-one".into(),
+            claim: frozen(&["shared.rs"], &[], "chain-one"),
+        },
+        ChainClaim {
+            key: TaskKey::Direct("chain-two".into()),
+            leaf: "chain-two".into(),
+            position: "chain-two".into(),
+            claim: frozen(&["shared.rs"], &[], "chain-two"),
+        },
+    ];
+    assert!(
+        chain_conflict("repo1", &overlapping, &facts_of(Vec::new())).is_none(),
+        "claims overlapping inside one chain are allowed"
+    );
+}
 }

@@ -356,7 +356,7 @@ impl Core {
         }
         let mut recorded;
         {
-            let Some(record) = st
+            let Some(mut next) = st
                 .orchestration
                 .runs
                 .runs
@@ -366,20 +366,43 @@ impl Core {
             else {
                 return;
             };
-            if !record.is_long_lived() || record.state != crate::orchestration::run::State::Executing {
+            if next.state != crate::orchestration::run::State::Executing {
+                return;
+            }
+            let chain_index = next.chain.as_ref().and_then(|chain| {
+                chain.steps.get(chain.current).and_then(|step| {
+                    (step.state == crate::orchestration::run::StepState::Active
+                        && step.prompt_sent_ms.is_some()
+                        && step.evidence.recorded_ms.is_none())
+                    .then_some(chain.current)
+                })
+            });
+            if next.chain.is_some() && chain_index.is_none() {
+                return;
+            }
+            if chain_index.is_none() && !next.is_long_lived() {
                 return;
             }
             let tail = crate::notes::last_lines(&self.screen_text(st, id).unwrap_or_default()).join("\n");
-            let mut next = record;
-            recorded = next.record_round(crate::orchestration::run::Round {
+            let now = crate::runtime::now_ms();
+            let round_added = next.record_round(crate::orchestration::run::Round {
                 round: turn,
                 state,
-                ended_ms: crate::runtime::now_ms(),
-                final_text: tail,
+                ended_ms: now,
+                final_text: tail.clone(),
                 delivered_ms: None,
             });
+            recorded = round_added;
+            if let Some(index) = chain_index {
+                if let Some(chain) = next.chain.as_mut() {
+                    let step = &mut chain.steps[index];
+                    step.final_text = tail;
+                    step.state = crate::orchestration::run::StepState::Verifying;
+                }
+                recorded = true;
+            }
             if recorded {
-                next.updated_ms = crate::runtime::now_ms();
+                next.updated_ms = now;
                 if st.orchestration.runs.put(next).is_ok() {
                     st.orchestration.save_dirty();
                     crate::orchestration::docs::publish(self, st);

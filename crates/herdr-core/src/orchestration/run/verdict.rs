@@ -5,6 +5,7 @@
 
 use crate::orchestration::run::{LastExit, Report, ReportStatus, Run};
 use crate::rpc::RpcError;
+use serde::{Deserialize, Serialize};
 use crate::terminals::Terminal;
 
 /// The terminal facts a run decision reads, gathered from one terminal record.
@@ -91,7 +92,7 @@ pub fn exit_from_decision(
     Ok(())
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct AcceptanceOutcome {
     pub command: String,
     pub exit_code: i32,

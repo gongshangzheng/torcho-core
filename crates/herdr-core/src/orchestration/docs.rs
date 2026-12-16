@@ -24,6 +24,17 @@ fn short(run_id: &str) -> &str {
     &run_id[..run_id.len().min(12)]
 }
 
+fn chain_summary(record: &Run) -> Option<Value> {
+    let chain = record.chain.as_ref()?;
+    let complete = record.chain_complete();
+    Some(json!({
+        "current": (!complete).then_some(chain.current),
+        "total": chain.steps.len(),
+        "verified": record.chain_verified_count(),
+        "complete": complete,
+    }))
+}
+
 fn state_name(state: State) -> &'static str {
     match state {
         State::Admitted => "admitted",
@@ -76,6 +87,9 @@ pub fn entry(st: &CoreState, record: &Run) -> Value {
         value["source"] = json!("direct");
         value["task_id"] = json!(record.task.leaf);
     }
+    if let Some(chain) = chain_summary(record) {
+        value["chain"] = chain;
+    }
     value
 }
 
@@ -114,6 +128,9 @@ fn handover_entry(st: &CoreState, record: &Run) -> Value {
     if record.task.is_direct() {
         value["source"] = json!("direct");
         value["task_id"] = json!(record.task.leaf);
+    }
+    if let Some(chain) = chain_summary(record) {
+        value["chain"] = chain;
     }
     value
 }

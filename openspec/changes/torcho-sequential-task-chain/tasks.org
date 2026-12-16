@@ -1,0 +1,41 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+OPENSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* DONE Persist and validate ordered chain records
+:PROPERTIES:
+:ID: 5a7b0e1c-2d4f-4a6e-9b8c-1d2e3f4a5b6c
+:FILES: crates/herdr-core/src/orchestration/run.rs,crates/herdr-core/src/orchestration/run/verdict.rs,crates/herdr-core/src/orchestration/run/transition.rs,crates/herdr-core/src/api/types/orchestration.rs,crates/herdr-core/src/api/orchestration/mod.rs,crates/herdr-core/src/orchestration/docs.rs
+:RESOURCES: shared-cargo
+:END:
+Add bounded chain/step persisted types, load validation, chain methods, role immutability coverage, run view/chain progress views, and document summaries.
+** Acceptance Criteria
+Chain records round-trip with per-step claims/evidence, malformed chains make the table unreadable, legacy records omit chain, and `RunView`/docs expose minimal chain fields.
+* DONE Implement chain admission, parsing, and CLI chain file input
+:PROPERTIES:
+:ID: 6b8c1f2d-3e5a-4b7f-ac9d-2e3f4a5b6c7d
+:FILES: crates/herdr-core/src/orchestration/admission/mod.rs,crates/herdr-core/src/api/orchestration/delegate.rs,crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/api/types/orchestration.rs
+:RESOURCES: shared-cargo
+:END:
+Implement OpenSpec/direct chain parsing, dependency and role-hint validation, chain-level claim union and active-key conflicts against existing runs/candidates, capacity checks, incomplete-workspace takeover refusal, and CLI `--chain` JSON loading.
+** Acceptance Criteria
+Conflicts on any chain step are refused before writes with kind and step/holder detail; chain-internal overlap admits; both OpenSpec and direct chains resolve once; CLI tests can submit an ordered file.
+* DONE Implement chain driver, step acceptance, retry, and completion verification
+:PROPERTIES:
+:ID: 7c9d2e3f-4f6b-4c8a-bd0e-3f4a5b6c7d8e
+:FILES: crates/herdr-core/src/orchestration/chain.rs,crates/herdr-core/src/orchestration/report.rs,crates/herdr-core/src/orchestration/run/hooks.rs,crates/herdr-core/src/viewers.rs,crates/herdr-core/src/runtime.rs,crates/herdr-core/src/server.rs,crates/herdr-core/src/api/orchestration/run.rs,crates/herdr-core/src/orchestration/run/recover.rs,crates/herdr-core/src/orchestration/mod.rs
+:RESOURCES: shared-cargo
+:END:
+Implement OSC 7501 turn-end capture into step verification, prompt sending and preflight checks, sequential acceptance/evidence, step retry, completion kill/exit verification, incomplete reap/close and workspace guards, startup recovery parking, and event-driven chain loop.
+** Acceptance Criteria
+Every step executes acceptance in order and records evidence; any failure parks NeedsHuman and retry only reruns the current step; completed chains remain live until kill; incomplete chains never verify/reap/close; restart preserves evidence without replay.
+* DONE Add chain tests, manuals, and run the validation window
+:PROPERTIES:
+:ID: 8d0e3f4a-5a7c-4d9b-ce1f-4a5b6c7d8e9f
+:FILES: crates/herdr-core/src/orchestration/admission/tests.rs,crates/herdr-core/src/api/orchestration/delegate/tests.rs,crates/herdr-core/tests/orchestration_chain.rs,crates/herdr-core/src/skill/supervision.md,crates/herdr-core/src/skill/lifecycle-and-rounds.md,crates/herdr-core/src/skill/worked-examples.md,crates/herdr-core/src/skill/admission-and-graph.md,crates/herdr-core/src/skill/boundaries.org,skills/torcho/SKILL.md
+:RESOURCES: shared-cargo
+:END:
+Add unit and real-core/PTY chain tests, update supervision manuals and worked examples for chain behavior, and validate OpenSpec strict and static checks in this window. Run Cargo tests, rustfmt in place, schema regeneration, and installed smoke in the later authorized shared-Cargo window.
+** Acceptance Criteria
+OpenSpec strict validation, static inspection, and git diff checks pass here; prepared tests document the exact later-window Cargo/schema commands and prove lifecycle, retry, admission, restart, and single-task regressions when run.

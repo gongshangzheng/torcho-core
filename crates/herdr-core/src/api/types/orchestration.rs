@@ -308,6 +308,75 @@ pub struct RunView {
     /// round note reached the parent terminal (absent while undelivered).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rounds: Vec<RoundView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chain: Option<ChainView>,
+}
+
+#[derive(Serialize, JsonSchema, Clone, Debug)]
+pub struct EvidenceView {
+    pub recorded: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recorded_ms: Option<u64>,
+}
+
+#[derive(Serialize, JsonSchema, Clone, Debug)]
+pub struct AcceptanceOutcomeView {
+    pub command: String,
+    pub exit_code: i32,
+}
+
+#[derive(Serialize, JsonSchema, Clone, Debug)]
+pub struct ChainStepView {
+    /// Zero-based position in the ordered chain.
+    pub index: usize,
+    pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leaf: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    pub state: String,
+    pub claim: crate::orchestration::run::ClaimSnapshot,
+    pub acceptance: Vec<String>,
+    pub evidence: EvidenceView,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outcomes: Vec<AcceptanceOutcomeView>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub final_text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_sent_ms: Option<u64>,
+}
+
+#[derive(Serialize, JsonSchema, Clone, Debug)]
+pub struct ChainView {
+    pub step_count: usize,
+    pub verified_count: usize,
+    /// Zero-based active step, absent once the chain is complete.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current: Option<usize>,
+    pub complete: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completed_ms: Option<u64>,
+    pub steps: Vec<ChainStepView>,
+}
+
+#[derive(Serialize, JsonSchema, Clone, Debug)]
+pub struct ChainProgressView {
+    pub completed: usize,
+    pub total: usize,
+    /// Zero-based active step, absent once the chain is complete.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_task: Option<String>,
+    pub complete: bool,
 }
 
 #[derive(Serialize, JsonSchema, Clone, Debug)]
@@ -318,6 +387,37 @@ pub struct RoundView {
     pub final_text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivered_ms: Option<u64>,
+}
+
+/// One step in an ordered delegate chain (RPC `steps` array, or a JSON file
+/// passed to `torcho delegate --chain <path>`). OpenSpec chain steps name a
+/// leaf selector; direct chain steps name a direct task and write scope.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct ChainStepParams {
+    /// OpenSpec leaf selector: full id, position, or unique id prefix.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leaf_id: Option<String>,
+    /// Direct task identifier (direct chain only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    /// Optional display title for a direct step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Repository-relative write patterns for a direct step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<Vec<String>>,
+    /// Claim the whole repository for a direct step.
+    #[serde(default)]
+    pub whole_repo: bool,
+    /// Exclusive resource tokens for a direct step.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub resources: Vec<String>,
+    /// Non-empty shell acceptance commands run for this step.
+    #[serde(default)]
+    pub accept: Vec<String>,
+    /// Optional prompt sent for this step; omitted uses a generated task prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
 }
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
@@ -387,6 +487,15 @@ pub struct DelegateParams {
     #[arg(long = "workspace")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_id: Option<String>,
+    /// Ordered chain steps submitted by RPC or passed in the JSON file named by --chain.
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<ChainStepParams>,
+    /// CLI-only JSON file holding the ordered chain steps array.
+    #[arg(long = "chain", value_name = "PATH")]
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub chain: Option<String>,
     #[arg(skip)]
     pub coordinator_token: Option<String>,
     #[arg(skip)]
@@ -502,6 +611,8 @@ pub struct RunWaitParams {
 pub struct RunWaitResult {
     pub run: RunView,
     pub ended: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chain_progress: Option<ChainProgressView>,
 }
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]

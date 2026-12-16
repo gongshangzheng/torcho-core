@@ -55,3 +55,13 @@ torcho delegate <checkout> <change> <leaf_id> --role worker --accept 'cargo test
 torcho delegate <checkout> <change> <leaf_id> --workspace <workspace_id> --accept 'cargo test' -- sh -c 'run-agent'
 torcho delegate <checkout> <change> <leaf_id> --role architect --accept 'cargo test' -- pi --model <model>
 ```
+
+Chain delegation validates the whole ordered request once before provisioning:
+OpenSpec steps must be open TODO leaves in dependency order with external
+dependencies already terminal, and direct steps each declare their own task key
+and write scope. Admission arbitrates every step's claim as one union against
+active runs, candidates, and resource windows; conflicts inside the chain are
+allowed and conflicts with another run refuse with the conflicted step named.
+A chain occupies one slot and one lease. If OpenSpec leaf role hints differ,
+pass an explicit `--role` to unify the chain; otherwise admission refuses.
+An incomplete chain cannot be adopted through `--workspace`.
