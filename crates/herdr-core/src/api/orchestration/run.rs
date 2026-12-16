@@ -45,7 +45,8 @@ pub(in crate::api) async fn run_wait(core: Ctx<'_>, p: RunWaitParams) -> Result<
     let deadline = std::time::Instant::now() + timeout;
     // A long-lived run stays `Executing` across turns; a wait that starts
     // before a turn ends returns when that turn's round is recorded.
-    let start_rounds = { core.lock().orchestration.runs.get(&p.run_id, p.attempt).map_or(0, |r| r.rounds.len()) };
+    let start_round =
+        { core.lock().orchestration.runs.get(&p.run_id, p.attempt).and_then(|r| r.rounds.last().map(|r| r.round)) };
     loop {
         let notified = core.changed.notified();
         tokio::pin!(notified);
@@ -56,7 +57,8 @@ pub(in crate::api) async fn run_wait(core: Ctx<'_>, p: RunWaitParams) -> Result<
             let ended = matches!(
                 record.state,
                 RunState::Verified | RunState::Reaped | RunState::Terminated | RunState::Blocked | RunState::NeedsHuman
-            ) || (record.is_long_lived() && record.rounds.len() > start_rounds);
+            ) || (record.is_long_lived()
+                && record.rounds.last().is_some_and(|r| Some(r.round) != start_round));
             if ended || std::time::Instant::now() >= deadline {
                 return Ok(RunWaitResult { run: run_view(&record), ended });
             }

@@ -9,12 +9,14 @@ pub mod parking;
 pub mod policy;
 pub mod provision;
 pub mod recover;
+#[cfg(test)]
+mod table_invariants;
 pub mod transition;
 pub mod verdict;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
@@ -26,12 +28,25 @@ pub const FILE: &str = "runs.json";
 /// file stays small as runs live long.
 pub const HISTORY_LIMIT: usize = 32;
 
+/// The round records kept on a long-lived run, bounded like its history so a
+/// planner that never stops cannot grow the state file without limit.
+pub const ROUNDS_LIMIT: usize = 32;
+
 /// Trim a history to its newest edges: appending is the only growth, and the
 /// oldest edge is the first to go.
 pub fn trim_history(history: &mut Vec<Edge>) {
     if history.len() > HISTORY_LIMIT {
         let excess = history.len() - HISTORY_LIMIT;
         history.drain(..excess);
+    }
+}
+
+/// Keep the newest rounds: a run that lives long loses its oldest turn tails
+/// rather than its whole file growing without bound.
+pub fn trim_rounds(rounds: &mut Vec<Round>) {
+    if rounds.len() > ROUNDS_LIMIT {
+        let excess = rounds.len() - ROUNDS_LIMIT;
+        rounds.drain(..excess);
     }
 }
 
@@ -230,7 +245,6 @@ impl ParkCause {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct ParkReason {
     pub kind: ParkKind,
-    #[serde(default)]
     pub cause: ParkCause,
     pub detail: String,
     pub release_condition: String,
@@ -582,6 +596,7 @@ impl Run {
             return false;
         }
         self.rounds.push(round);
+        trim_rounds(&mut self.rounds);
         true
     }
 
@@ -630,33 +645,41 @@ impl Table {
     pub fn load(path: &Path) -> Table {
         let parse = |bytes: &[u8]| {
             let file = serde_json::from_slice::<RunFile>(bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+            let mut keys = BTreeSet::new();
+            let mut bindings: BTreeMap<(Option<String>, String), (String, u32)> = BTreeMap::new();
             for record in &file.runs {
+                let at = format!("{}: run {} attempt {}", path.display(), record.run_id, record.attempt);
                 let invalid = record
                     .claim
                     .as_ref()
                     .and_then(|claim| claim.validate().err())
-                    .map(|why| {
-                        format!(
-                            "{}: run {} attempt {} carries an invalid claim: {why}",
-                            path.display(),
-                            record.run_id,
-                            record.attempt
-                        )
-                    })
+                    .map(|why| format!("{at} carries an invalid claim: {why}"))
                     .or_else(|| {
                         record.handover_claim_change.as_ref().and_then(|change| {
-                            change.claim.validate().err().map(|why| {
-                                format!(
-                                    "{}: run {} attempt {} carries an invalid handover claim: {why}",
-                                    path.display(),
-                                    record.run_id,
-                                    record.attempt
-                                )
-                            })
+                            change
+                                .claim
+                                .validate()
+                                .err()
+                                .map(|why| format!("{at} carries an invalid handover claim: {why}"))
                         })
-                    });
+                    })
+                    .or_else(|| record_park_inconsistency(record).map(|why| format!("{at} {why}")));
                 if let Some(invalid) = invalid {
                     return Err(invalid);
+                }
+                if !keys.insert((record.run_id.clone(), record.attempt)) {
+                    return Err(format!("{at} is duplicated in the file"));
+                }
+                if !record.state.is_terminal()
+                    && let Some(terminal) = record.terminal.as_deref()
+                {
+                    let binding = (record.machine.clone(), terminal.to_string());
+                    if let Some((other_id, other_attempt)) = bindings.get(&binding) {
+                        return Err(format!(
+                            "{at} binds terminal {terminal} already bound to live run {other_id} attempt {other_attempt}"
+                        ));
+                    }
+                    bindings.insert(binding, (record.run_id.clone(), record.attempt));
                 }
             }
             Ok(file.runs)
@@ -672,6 +695,7 @@ impl Table {
         let mut runs = BTreeMap::new();
         for mut record in records {
             trim_history(&mut record.history);
+            trim_rounds(&mut record.rounds);
             runs.insert((record.run_id.clone(), record.attempt), record);
         }
         Table { runs, unreadable, dirty: AtomicBool::new(false) }
@@ -682,6 +706,7 @@ impl Table {
         runs.sort_by(|a, b| (a.run_id.as_str(), a.attempt).cmp(&(b.run_id.as_str(), b.attempt)));
         for record in &mut runs {
             trim_history(&mut record.history);
+            trim_rounds(&mut record.rounds);
         }
         RunFile { runs }
     }
@@ -743,10 +768,47 @@ impl Table {
             ));
         }
         trim_history(&mut record.history);
+        trim_rounds(&mut record.rounds);
         self.runs.insert(key, record.clone());
         self.mark_dirty();
         Ok(record)
     }
+}
+
+/// Whether a record's park fields disagree with its state. A parked record
+/// names where it was parked from, why, and a reason whose kind matches the
+/// park state; every other record carries neither field.
+fn record_park_inconsistency(record: &Run) -> Option<String> {
+    let parked = record.state.is_parked();
+    let has_from = record.parked_from.is_some();
+    let has_reason = record.park_reason.is_some();
+    if !parked {
+        if has_from || has_reason {
+            return Some(format!(
+                "has state {} but still carries park fields (parked_from={}, park_reason={})",
+                record.state.name(),
+                has_from,
+                has_reason
+            ));
+        }
+        return None;
+    }
+    if !has_from || !has_reason {
+        return Some(format!("has parked state {} without both park fields", record.state.name()));
+    }
+    let from = record.parked_from.expect("checked");
+    if from.is_terminal() || from.is_parked() {
+        return Some(format!("has parked state {} with invalid parked_from {}", record.state.name(), from.name()));
+    }
+    let reason = record.park_reason.as_ref().expect("checked");
+    let expected = if record.state == State::Blocked { ParkKind::Blocked } else { ParkKind::NeedsHuman };
+    if reason.kind != expected {
+        return Some(format!("has parked state {} with park_reason kind {:?}", record.state.name(), reason.kind));
+    }
+    if reason.kind == ParkKind::NeedsHuman && reason.cause == ParkCause::Unspecified {
+        return Some("is parked in NeedsHuman without a typed park cause".into());
+    }
+    None
 }
 
 #[cfg(test)]
@@ -971,6 +1033,7 @@ mod tests {
 
         let mut graph = sample_record(State::Executing);
         graph.run_id = "0123456789abcdef01234571".into();
+        graph.terminal = Some("t8".into());
         graph.workspace_id = None;
         graph.repo_id = Some("repo1".into());
         graph.claim = Some(ClaimSnapshot {
