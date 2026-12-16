@@ -1,7 +1,14 @@
 use super::*;
 
 pub(in crate::api) async fn lease_acquire(core: Ctx<'_>, p: LeaseAcquireParams) -> Result<LeaseView, RpcError> {
-    gate(core, p.coordinator_token.as_deref(), Operation::LeaseAcquire)?;
+    gate(
+        core,
+        p.coordinator_token.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+        p.caller.as_deref(),
+        Operation::LeaseAcquire,
+    )?;
     let mode = match p.mode.as_str() {
         "write" => LeaseMode::Write,
         "read" => LeaseMode::Read,
@@ -105,7 +112,14 @@ pub(in crate::api) async fn lease_release(
     p: LeaseReleaseParams,
 ) -> Result<LeaseReleaseResult, RpcError> {
     if p.discretionary {
-        gate(core, p.coordinator_token.as_deref(), Operation::LeaseReleaseForeign)?;
+        gate(
+            core,
+            p.coordinator_token.as_deref(),
+            p.run_capability.as_deref(),
+            p.run_generation,
+            p.caller.as_deref(),
+            Operation::LeaseReleaseForeign,
+        )?;
         if p.reason.as_deref().is_none_or(|r| r.trim().is_empty()) {
             return Err(RpcError::invalid_params("a discretionary release requires a non-empty reason"));
         }
@@ -137,7 +151,14 @@ pub(in crate::api) async fn lease_clear_barrier(
     core: Ctx<'_>,
     p: LeaseClearBarrierParams,
 ) -> Result<ClearBarrierResult, RpcError> {
-    gate(core, p.coordinator_token.as_deref(), Operation::BarrierClear)?;
+    gate(
+        core,
+        p.coordinator_token.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+        p.caller.as_deref(),
+        Operation::BarrierClear,
+    )?;
     if p.reason.trim().is_empty() {
         return Err(RpcError::invalid_params(
             "clearing the recovery barrier requires a non-empty --reason recorded in the audit",

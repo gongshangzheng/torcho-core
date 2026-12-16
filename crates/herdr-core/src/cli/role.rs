@@ -269,8 +269,8 @@ mod tests {
             "profile_source: none (no profile file; built-in default has no role description body)",
             "role_body: none",
             "skills: none",
-            "permitted_operations: workspace.create, workspace.preflight, lease.release (own lease), run.report (own attempt)",
-            "denied_operations: delegate, workspace.merge",
+            "permitted_operations: delegate, workspace.create, workspace.preflight, lease.release (own lease), run.report (own attempt), swarm.post, swarm.wait",
+            "denied_operations: workspace.merge, workspace.remove",
         ] {
             assert!(out.human.contains(needle), "missing {needle:?}: {}", out.human);
         }
@@ -288,6 +288,7 @@ mod tests {
         assert_eq!(
             out.json["operations"]["permitted"],
             json!([
+                "delegate",
                 "workspace.create",
                 "workspace.preflight",
                 "lease.release (own lease)",
@@ -296,7 +297,7 @@ mod tests {
                 "swarm.wait"
             ])
         );
-        assert_eq!(out.json["operations"]["denied"].as_array().expect("denied").len(), 16);
+        assert_eq!(out.json["operations"]["denied"].as_array().expect("denied").len(), 15);
         fs::remove_dir_all(root).expect("clean up");
     }
 
@@ -346,6 +347,7 @@ mod tests {
                 "swarm.wait"
             ])
         );
+        assert_eq!(out.json["operations"]["denied"].as_array().expect("denied").len(), 17);
         fs::remove_dir_all(root).expect("clean up");
     }
 

@@ -191,21 +191,34 @@ pub(super) fn with_caller(paths: &Paths, mut params: Value) -> Value {
     {
         map.insert("caller".into(), json!(id));
     }
+    let in_run = in_run_context();
     if let Some(map) = params.as_object_mut() {
         if map.contains_key("coordinator_token") {
-            map.insert("coordinator_token".into(), json!(coordinator_token(paths)));
+            let token = if in_run { None } else { coordinator_token(paths) };
+            map.insert("coordinator_token".into(), json!(token));
+        }
+        if map.contains_key("run_capability") {
+            map.insert("run_capability".into(), json!(env_token()));
+        }
+        if map.contains_key("run_generation") {
+            map.insert("run_generation".into(), json!(env_generation()));
         }
         if map.contains_key("capability_token") && map["capability_token"].is_null() {
             map.insert("capability_token".into(), json!(env_token()));
         }
         if map.contains_key("generation") && map["generation"].is_null() {
-            map.insert(
-                "generation".into(),
-                json!(std::env::var("TORCHO_LEASE_GENERATION").ok().and_then(|v| v.parse::<u64>().ok())),
-            );
+            map.insert("generation".into(), json!(env_generation()));
         }
     }
     params
+}
+
+fn in_run_context() -> bool {
+    ["TORCHO_RUN_ID", "TORCHO_LEASE_TOKEN"].into_iter().any(|key| std::env::var_os(key).is_some())
+}
+
+fn env_generation() -> Option<u64> {
+    std::env::var("TORCHO_LEASE_GENERATION").ok().and_then(|v| v.parse::<u64>().ok())
 }
 
 fn one(paths: &Paths, method: &str, params: Value) -> Result<Out, RpcError> {
@@ -259,6 +272,8 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
                     attempt: args.attempt,
                     caller: args.caller.clone(),
                     coordinator_token: args.coordinator_token.clone(),
+                    run_capability: None,
+                    run_generation: None,
                 };
                 one(&paths, "run.reap", to(&p))?
             } else {
@@ -281,6 +296,8 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
                         attempt,
                         caller: args.caller.clone(),
                         coordinator_token: args.coordinator_token.clone(),
+                        run_capability: None,
+                        run_generation: None,
                     };
                     match call(&paths, "run.reap", with_caller(&paths, to(&p))) {
                         Ok(result) => results.push(result),
@@ -332,6 +349,8 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
                     discretionary: args.discretionary,
                     caller: args.caller,
                     coordinator_token: args.coordinator_token,
+                    run_capability: None,
+                    run_generation: None,
                 };
                 one(&paths, "lease.release", to(&p))?
             }
@@ -404,7 +423,13 @@ fn doctor(paths: &Paths, args: DoctorArgs) -> Result<Out, RpcError> {
     let status = call(paths, "server.status", json!({}))?;
     let holder = status["holder"].clone();
     if let Some(reason) = &args.clear_barrier {
-        let p = LeaseClearBarrierParams { reason: reason.clone(), caller: None, coordinator_token: None };
+        let p = LeaseClearBarrierParams {
+            reason: reason.clone(),
+            caller: None,
+            coordinator_token: None,
+            run_capability: None,
+            run_generation: None,
+        };
         call(paths, "lease.clear_barrier", with_caller(paths, to(&p)))?;
     }
     let orch_dir = paths.state.join(crate::orchestration::DIR);

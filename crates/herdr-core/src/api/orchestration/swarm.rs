@@ -224,7 +224,14 @@ fn wake_result(
 }
 
 pub(in crate::api) async fn swarm_join(core: Ctx<'_>, p: SwarmJoinParams) -> Result<SwarmMemberResult, RpcError> {
-    gate(core, p.coordinator_token.as_deref(), Operation::SwarmJoin)?;
+    gate(
+        core,
+        p.coordinator_token.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+        p.caller.as_deref(),
+        Operation::SwarmJoin,
+    )?;
     let writer = swarm_writer(core)?;
     let (member, version) = {
         let mut st = core.lock();
@@ -259,7 +266,14 @@ pub(in crate::api) async fn swarm_roster(core: Ctx<'_>, p: SwarmRosterParams) ->
 }
 
 pub(in crate::api) async fn swarm_state(core: Ctx<'_>, p: SwarmStateParams) -> Result<SwarmMemberResult, RpcError> {
-    gate(core, p.coordinator_token.as_deref(), Operation::SwarmState)?;
+    gate(
+        core,
+        p.coordinator_token.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+        p.caller.as_deref(),
+        Operation::SwarmState,
+    )?;
     let state = MemberState::parse(&p.state)?;
     let writer = swarm_writer(core)?;
     let (member, version) = {
@@ -273,7 +287,14 @@ pub(in crate::api) async fn swarm_state(core: Ctx<'_>, p: SwarmStateParams) -> R
 }
 
 pub(in crate::api) async fn swarm_post(core: Ctx<'_>, p: SwarmPostParams) -> Result<SwarmWakeResult, RpcError> {
-    gate(core, p.coordinator_token.as_deref(), Operation::SwarmPost)?;
+    gate(
+        core,
+        p.coordinator_token.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+        p.caller.as_deref(),
+        Operation::SwarmPost,
+    )?;
     let body = p.body.ok_or_else(|| RpcError::invalid_params("swarm post needs --body <text> or --file <path>"))?;
     let writer = swarm_writer(core)?;
     let (message, version) = {
@@ -299,7 +320,14 @@ pub(in crate::api) async fn swarm_post(core: Ctx<'_>, p: SwarmPostParams) -> Res
 }
 
 pub(in crate::api) async fn swarm_wake(core: Ctx<'_>, p: SwarmWakeParams) -> Result<SwarmWakeResult, RpcError> {
-    gate(core, p.coordinator_token.as_deref(), Operation::SwarmWake)?;
+    gate(
+        core,
+        p.coordinator_token.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+        p.caller.as_deref(),
+        Operation::SwarmWake,
+    )?;
     if p.seq == 0 {
         return Err(RpcError::new(
             "invalid_message",
@@ -357,7 +385,14 @@ pub(in crate::api) async fn swarm_wake(core: Ctx<'_>, p: SwarmWakeParams) -> Res
 }
 
 pub(in crate::api) async fn swarm_wait(core: Ctx<'_>, p: SwarmWaitParams) -> Result<SwarmWaitResult, RpcError> {
-    gate(core, p.coordinator_token.as_deref(), Operation::SwarmWait)?;
+    gate(
+        core,
+        p.coordinator_token.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+        p.caller.as_deref(),
+        Operation::SwarmWait,
+    )?;
     swarm::validate_member_name(&p.member)?;
     let deadline = crate::api::types::seconds(p.timeout)?
         .map(|duration| {
@@ -452,7 +487,14 @@ pub(in crate::api) async fn swarm_monitor(
     p: SwarmMonitorParams,
 ) -> Result<SwarmMonitorResult, RpcError> {
     if p.wake {
-        gate(core, p.coordinator_token.as_deref(), Operation::SwarmMonitorWake)?;
+        gate(
+            core,
+            p.coordinator_token.as_deref(),
+            p.run_capability.as_deref(),
+            p.run_generation,
+            p.caller.as_deref(),
+            Operation::SwarmMonitorWake,
+        )?;
     }
     let idle_seconds = p.idle_seconds.unwrap_or(swarm::DEFAULT_IDLE_SECONDS);
     if !idle_seconds.is_finite() || idle_seconds < 0.0 {

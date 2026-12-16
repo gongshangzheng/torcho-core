@@ -1,16 +1,16 @@
 //! Role contracts as data: who may ask for which orchestration operation.
 //!
-//! The trust boundary, stated rather than implied. The daemon's socket is
-//! reachable by any process that can open it, and it distinguishes callers by
-//! exactly two things: the `caller` terminal address a client declares
-//! (`HC_TERMINAL_ID` inside a terminal) and, for remote calls, the machine line
-//! the call arrived on. Neither is authentication. Role authority therefore
-//! decides orchestration operations only; the write capability is and stays the
-//! lease token, delivered only into the run terminal's spawn environment, and a
-//! caller without the token writes nothing whatever its role. A process inside
-//! a run terminal can call the RPC and does so under its terminal's bound run's
-//! role — that is necessary for the report path — and gains exactly what its
-//! role grants: the worker program can report, and cannot merge.
+//! The trust boundary, stated rather than implied. Role-gated operations are
+//! authorized by a verified coordinator capability or a verified active run
+//! capability bound to the run's lease, generation, workspace, terminal, and
+//! non-terminal record; the recorded role is then parsed without a default.
+//! A declared `caller` terminal address supplies attribution and suppresses a
+//! coordinator token when bound to a non-coordinator run, but never grants a
+//! role by itself. The write capability remains the lease token delivered only
+//! into the run terminal's spawn environment, and a caller without the token
+//! writes nothing whatever its role. A process inside a run terminal can call
+//! the RPC under its run's recorded role and gains exactly what that role
+//! grants: the worker program can report, and cannot merge.
 //!
 //! The role is established only by the delegate request, recorded on the Run at
 //! admission, and immutable afterwards (the same immutability child 2's
@@ -237,15 +237,13 @@ impl Operation {
     }
 
     /// The role the master's table gives the operation. The table is this
-    /// match: one function, read in one direction, never re-derived. The two
-    /// worker rows — releasing the run's own lease, reporting its own
-    /// attempt — hold the worker role exactly, and the rows above them name
-    /// the lowest role that holds them: the master marks preflight yes for
-    /// reviewer and create yes for planner, and every other row is the
-    /// coordinator's.
+    /// match: one function, read in one direction, never re-derived. Rows name
+    /// the lowest role that holds them: planner holds delegate and create,
+    /// reviewer holds preflight, worker holds own release, own report, and
+    /// swarm post/wait, and every other row is the coordinator's.
     fn holding_role(&self) -> Role {
         match self {
-            Operation::WorkspaceCreate => Role::Planner,
+            Operation::Delegate | Operation::WorkspaceCreate => Role::Planner,
             Operation::WorkspacePreflight => Role::Reviewer,
             Operation::LeaseReleaseOwn | Operation::ReportOwnAttempt => Role::Worker,
             Operation::SwarmPost | Operation::SwarmWait => Role::Worker,
@@ -273,7 +271,15 @@ impl RoleRefusal {
                 self.holding_role.name(),
                 self.caller_role.name()
             ),
-            format!("present the locally configured coordinator capability for {} authority", self.holding_role.name()),
+            match self.holding_role {
+                Role::Coordinator => {
+                    "present the locally configured coordinator capability for coordinator authority".to_string()
+                }
+                holder => format!(
+                    "present a {0}-role run capability, or the locally configured coordinator capability for {0} authority",
+                    holder.name()
+                ),
+            },
         )
     }
 }
@@ -285,6 +291,30 @@ pub fn holds(caller: Role, operation: Operation) -> bool {
     // yes for planner or reviewer are exactly the rows whose holding role is
     // that role or below, and coordinator holds every row.
     caller.rank() >= operation.holding_role().rank()
+}
+
+/// A planner or architect may delegate only roles strictly below its permission
+/// tier; a coordinator may delegate every legal work role.
+pub fn may_delegate(caller: Role, target: WorkRole) -> bool {
+    match caller {
+        Role::Coordinator => true,
+        Role::Planner => target.default_permission().rank() < Role::Planner.rank(),
+        Role::Reviewer | Role::Worker => false,
+    }
+}
+
+/// Typed refusal for a delegation request outside the caller's subordinate set.
+pub fn delegation_refusal(caller: Role, target: WorkRole, source: &str) -> RpcError {
+    RpcError::new(
+        KIND_ROLE_DENIED,
+        format!(
+            "{} may not delegate {} requested by {}; planner and architect callers may delegate only executor, reviewer, explorer, tester, writer, researcher, or worker",
+            caller.name(),
+            target.name(),
+            source
+        ),
+        "omit --role or request one of executor, reviewer, explorer, tester, writer, researcher, or worker; planner, architect, and coordinator roles require a coordinator caller",
+    )
 }
 
 /// Decide (role, operation) and answer a typed refusal naming all three parts.

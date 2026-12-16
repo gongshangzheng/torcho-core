@@ -174,4 +174,3 @@ the caller role, target role, request source, and allowed subordinate roles.
 *** Scenario: Rejected delegation leaves no side effects
 - *WHEN* a planner or architect request violates the subordinate-role or ~--workspace~ boundary
 - *THEN* the returned error is typed ~role_denied~ and the run, workspace, lease, terminal, and worktree tables are unchanged
-

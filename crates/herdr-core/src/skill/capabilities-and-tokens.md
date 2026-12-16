@@ -22,12 +22,25 @@ that is already mode 0600. Caller terminal addresses provide attribution only.
 `torcho read` uses local terminal access. Neither command accepts a remote
 connection.
 
-A run's `TORCHO_LEASE_TOKEN` and `TORCHO_LEASE_GENERATION` authorize its own
-lease release and report. Reports remain available after exit, in `Settled`,
-`Verified`, and parked states while the bound lease exists. Reaped and
-`Terminated` records refuse reports. Deleting the lease revokes its capability;
-a coordinator can then record a legal disposition before `Reaped`. A run token
-grants only its own operations even for a coordinator-role run.
+A run's `TORCHO_LEASE_TOKEN` and `TORCHO_LEASE_GENERATION` serve role identity
+and target-bound ownership. For role-gated RPC requests the CLI submits hidden
+`run_capability` and `run_generation` fields; the daemon verifies the digest,
+generation, workspace, terminal, and non-terminal run binding and evaluates the
+recorded `Run.role`. A valid run capability takes precedence over any
+coordinator token in the same request, and a caller address alone grants nothing.
+Lowered profile permissions govern this check, so a planner or architect run
+loses `delegate`. The same token and generation authorize the run's own lease
+release and report through target-bound fields; reports remain available after
+exit, in `Settled`, `Verified`, and parked states while the bound lease exists.
+Reaped and `Terminated` records refuse reports. Deleting the lease revokes its
+capability; a coordinator can then record a legal disposition before `Reaped`.
+
+Inside a run terminal (`TORCHO_RUN_ID` or `TORCHO_LEASE_TOKEN` present), the
+`torcho` CLI fills the run capability fields and sets `coordinator_token` to
+null without reading `TORCHO_COORDINATOR_TOKEN` or the persistent file; outside
+that context it keeps environment-first then file precedence. The same process
+user can still open a 0600 token file directly; this CLI boundary is not an OS
+sandbox.
 
 ```sh
 torcho lease list

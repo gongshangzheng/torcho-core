@@ -64,6 +64,7 @@ fn the_torcho_stub_is_a_valid_skill_pointing_to_torcho_skill() {
     assert_eq!(lines.next(), Some("---"));
     assert!(stub.contains("torcho --skill"), "the stub points to its own manual");
     assert!(stub.contains("hc --skill"), "the stub points terminal work to hc");
+    assert!(stub.contains("subordinate role"), "the stub names planner delegation");
     assert!(!stub.contains("torcho --help"), "the stub must not duplicate the manual");
 }
 
@@ -194,6 +195,10 @@ fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
         "`hc wait <terminal>` waits for the terminal to stop working",
         "differs from the round-end back-propagation and next",
         "torcho kill <run_id>",
+        "architect run may delegate only",
+        "it cannot delegate `planner`, `architect`",
+        "precedence over a coordinator token",
+        "never reads",
     ] {
         assert!(SKILL.contains(needle), "supervision manual misses {needle:?}");
     }
@@ -217,6 +222,9 @@ fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
         "--checkout <path>",
         "<state>/orchestration/roles/<run_id>.md",
         "template body, role body, task text",
+        "effective permission recorded at admission",
+        "reuse a workspace with `--workspace`",
+        "outranks a valid run capability",
         "--append-system-prompt",
         "--no-skills",
         "-ns",
@@ -253,6 +261,11 @@ fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
         "torcho lease heartbeat <lease_id> <generation>",
         "torcho lease release <lease_id> --discretionary --reason 'owner gone'",
         "torcho lease clear-barrier 'checked every stale lease'",
+        "run_capability",
+        "valid run capability takes precedence over any",
+        "Lowered profile permissions govern this check",
+        "not an OS",
+        "TORCHO_RUN_ID",
     ] {
         assert!(CAPABILITIES_AND_TOKENS.contains(needle), "capabilities reference misses {needle:?}");
     }

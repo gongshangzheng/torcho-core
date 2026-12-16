@@ -1,0 +1,500 @@
+#![cfg(unix)]
+
+mod common;
+
+use common::orchestration::{
+    COORDINATOR, attach_openspec_bin, delegate_call, session_stopped, start, torcho_bin, write_token_file,
+};
+use common::{Conn, Session, wait_until, wait_until_for};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+fn delegate_session() -> Session {
+    let mut s = session_stopped();
+    assert!(attach_openspec_bin(&mut s).is_some(), "openspec and working node must be available on PATH");
+    start(&s);
+    s
+}
+
+fn leaf_id(n: u32) -> String {
+    format!("22222222-2222-4222-8222-{n:012x}")
+}
+
+fn git(repo: &Path, args: &[&str]) {
+    let status = Command::new("git").args(args).current_dir(repo).status().expect("git runs");
+    assert!(status.success(), "git {args:?}");
+}
+
+fn repo_with_leaf(s: &Session, name: &str, n: u32, hint: Option<&str>) -> (PathBuf, String) {
+    let repo = s.root.join(name);
+    std::fs::create_dir_all(&repo).expect("repo dir");
+    git(&repo, &["init", "-q", "-b", "main", "."]);
+    git(&repo, &["config", "user.email", "t@t.t"]);
+    git(&repo, &["config", "user.name", "t"]);
+    std::fs::write(repo.join("f.txt"), "hi\n").expect("file");
+    let change = repo.join("openspec/changes/demo");
+    std::fs::create_dir_all(change.join("specs/demo")).expect("change dirs");
+    std::fs::write(change.join(".openspec.yaml"), "schema: spec-driven-org\ncreated: 2026-12-15\n").expect("yaml");
+    std::fs::write(change.join("proposal.org"), "#+TITLE: Proposal\n\n* Why\n\nBecause tests need it.\n")
+        .expect("proposal");
+    std::fs::write(change.join("design.org"), "#+TITLE: Design\n\nIt works.\n").expect("design");
+    std::fs::write(
+        change.join("specs/demo/spec.org"),
+        "#+TITLE: Spec Delta\n\n* Purpose\n\nDemo capability for tests.\n\n* ADDED Requirements\n\n** Requirement: Demo works\nThe system SHALL work.\n\n*** Scenario: It works\n- *WHEN* asked\n- *THEN* it works\n",
+    )
+    .expect("spec");
+    let id = leaf_id(n);
+    let role_line = hint.map(|value| format!(":ROLE: {value}\n")).unwrap_or_default();
+    std::fs::write(
+        change.join("tasks.org"),
+        format!(
+            "#+TITLE: Tasks\n#+STARTUP: num\n#+OPENSPEC_TASK_MODEL: leaf-v1\n#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED\n\n* TODO Parent\n:PROPERTIES:\n:ID: 11111111-1111-4111-8111-111111111111\n:END:\nParent.\n** TODO Leaf {n}\n:PROPERTIES:\n:ID: {id}\n{role_line}:END:\nDo leaf {n}.\n"
+        ),
+    )
+    .expect("tasks");
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "init"]);
+    (repo, id)
+}
+
+fn long_conn(s: &Session) -> Conn {
+    let stream = std::os::unix::net::UnixStream::connect(s.socket()).expect("core socket");
+    stream.set_read_timeout(Some(Duration::from_secs(60))).expect("read timeout");
+    Conn { reader: std::io::BufReader::new(stream.try_clone().expect("clone")), writer: stream }
+}
+
+fn delegate_leaf(conn: &mut Conn, id: u64, repo: &Path, leaf: &str, role: Option<&str>, program: Value) -> Value {
+    let mut params = json!({
+        "checkout": repo.display().to_string(),
+        "change": "demo",
+        "leaf_id": leaf,
+        "coordinator_token": COORDINATOR,
+        "program": program,
+    });
+    if let Some(role) = role {
+        params["role"] = json!(role);
+    }
+    let reply = delegate_call(conn, id, params);
+    reply.get("result").unwrap_or_else(|| panic!("delegate failed: {reply}")).clone()
+}
+
+fn wait_capability(path: &Path) -> (String, u64) {
+    wait_until("run writes its capability", || std::fs::read_to_string(path).is_ok_and(|text| text.contains('|')));
+    let text = std::fs::read_to_string(path).expect("capability file");
+    let (token, generation) = text.split_once('|').expect("token|generation");
+    assert_eq!(token.len(), 64, "{text}");
+    assert!(token.bytes().all(|b| b.is_ascii_hexdigit()), "{text}");
+    (token.to_string(), generation.parse().expect("generation"))
+}
+
+fn counts(conn: &mut Conn, id: u64) -> (usize, usize, usize) {
+    let runs = conn.call(id, "run.list", json!({}));
+    let workspaces = conn.call(id + 1, "workspace.list", json!({}));
+    let leases = conn.call(id + 2, "lease.list", json!({}));
+    (
+        runs["result"]["runs"].as_array().expect("runs").len(),
+        workspaces["result"]["workspaces"].as_array().expect("workspaces").len(),
+        leases["result"]["leases"].as_array().expect("leases").len(),
+    )
+}
+
+fn kill_as_coordinator(conn: &mut Conn, id: u64, run_id: &str) {
+    let reply = conn.call(id, "run.kill", json!({"run_id": run_id, "attempt": 1, "coordinator_token": COORDINATOR}));
+    assert!(reply.get("result").is_some(), "coordinator kill failed: {reply}");
+}
+
+fn write_profile(s: &Session, role: &str, text: &str) {
+    let path = s.root.join("config/torcho/roles").join(format!("{role}.md"));
+    std::fs::create_dir_all(path.parent().expect("role dir")).expect("role dir");
+    std::fs::write(path, text).expect("role profile");
+}
+
+#[test]
+fn planner_run_capability_delegates_subordinates_and_refuses_escalation_and_workspace_reuse() {
+    let s = delegate_session();
+    let (repo, leaf) = repo_with_leaf(&s, "repo-planner-raw", 1, None);
+    let mut conn = long_conn(&s);
+    let cap_file = s.root.join("planner-cap.txt");
+    let program = format!(
+        "printf '%s|%s' \"$TORCHO_LEASE_TOKEN\" \"$TORCHO_LEASE_GENERATION\" > '{}'; sleep 60",
+        cap_file.display()
+    );
+    let planner = delegate_leaf(&mut conn, 10, &repo, &leaf, Some("planner"), json!(["sh", "-c", program]));
+    let planner_id = planner["run"]["run_id"].as_str().expect("planner id").to_string();
+    let planner_terminal = planner["terminal"].as_str().expect("planner terminal").to_string();
+    let planner_workspace = planner["workspace_id"].as_str().expect("planner workspace").to_string();
+    assert_eq!(planner["run"]["state"], "executing", "{planner}");
+    assert_eq!(planner["run"]["work_role"], "planner", "{planner}");
+    assert_eq!(planner["run"]["role"], "planner", "{planner}");
+    let (planner_token, planner_generation) = wait_capability(&cap_file);
+    assert_eq!(counts(&mut conn, 100), (1, 1, 1));
+
+    let allowed_words = ["executor", "reviewer", "explorer", "tester", "writer", "researcher", "worker"];
+    for (index, forbidden) in ["coordinator", "architect", "planner"].into_iter().enumerate() {
+        let reply = delegate_call(
+            &mut conn,
+            20 + index as u64,
+            json!({
+                "checkout": repo.display().to_string(),
+                "direct": true,
+                "task_id": format!("forbidden-{forbidden}"),
+                "files": ["blocked.txt"],
+                "role": forbidden,
+                "program": ["sleep", "60"],
+                "run_capability": &planner_token,
+                "run_generation": planner_generation,
+                "coordinator_token": COORDINATOR,
+            }),
+        );
+        assert_eq!(reply["error"]["data"]["kind"], "role_denied", "{reply}");
+        let message = reply["error"]["message"].as_str().expect("message");
+        assert!(message.contains("planner") && message.contains(forbidden), "{message}");
+        assert!(message.contains("explicit --role"), "{message}");
+        for word in allowed_words {
+            assert!(message.contains(word), "message misses {word}: {message}");
+        }
+    }
+    assert_eq!(counts(&mut conn, 110), (1, 1, 1), "forbidden explicit roles create no state");
+
+    let (hint_repo, hint_leaf) = repo_with_leaf(&s, "repo-planner-hint", 2, Some("coordinator"));
+    let reply = delegate_call(
+        &mut conn,
+        30,
+        json!({
+            "checkout": hint_repo.display().to_string(),
+            "change": "demo",
+            "leaf_id": &hint_leaf,
+            "program": ["sleep", "60"],
+            "run_capability": &planner_token,
+            "run_generation": planner_generation,
+        }),
+    );
+    assert_eq!(reply["error"]["data"]["kind"], "role_denied", "{reply}");
+    let message = reply["error"]["message"].as_str().expect("message");
+    assert!(message.contains("planner") && message.contains("coordinator"), "{message}");
+    assert!(message.contains(":ROLE: hint"), "{message}");
+    for word in allowed_words {
+        assert!(message.contains(word), "hint refusal misses {word}: {message}");
+    }
+    assert_eq!(counts(&mut conn, 120), (1, 1, 1), "forbidden leaf hint creates no state");
+
+    let reply = delegate_call(
+        &mut conn,
+        40,
+        json!({
+            "checkout": repo.display().to_string(),
+            "direct": true,
+            "task_id": "workspace-reuse",
+            "files": ["reuse.txt"],
+            "role": "worker",
+            "workspace_id": &planner_workspace,
+            "program": ["sleep", "60"],
+            "run_capability": &planner_token,
+            "run_generation": planner_generation,
+        }),
+    );
+    assert_eq!(reply["error"]["data"]["kind"], "role_denied", "{reply}");
+    let message = reply["error"]["message"].as_str().expect("message");
+    assert!(
+        message.contains("planner") && message.contains("--workspace") && message.contains("coordinator"),
+        "{message}"
+    );
+    assert_eq!(counts(&mut conn, 130), (1, 1, 1), "workspace reuse refusal creates no state");
+
+    let merge = conn.call(
+        45,
+        "workspace.merge",
+        json!({
+            "workspace_id": &planner_workspace,
+            "main_checkout": repo.display().to_string(),
+            "run_capability": &planner_token,
+            "run_generation": planner_generation,
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    assert_eq!(merge["error"]["data"]["kind"], "role_denied", "run capability precedes coordinator token: {merge}");
+    let cleared = conn.call(
+        46,
+        "lease.clear_barrier",
+        json!({
+            "reason": "planner cannot clear",
+            "run_capability": &planner_token,
+            "run_generation": planner_generation,
+        }),
+    );
+    assert_eq!(cleared["error"]["data"]["kind"], "role_denied", "{cleared}");
+    let killed = conn.call(
+        47,
+        "run.kill",
+        json!({
+            "run_id": &planner_id,
+            "attempt": 1,
+            "run_capability": &planner_token,
+            "run_generation": planner_generation,
+        }),
+    );
+    assert_eq!(killed["error"]["data"]["kind"], "role_denied", "{killed}");
+    let still = conn.call(48, "run.get", json!({"run_id": &planner_id, "attempt": 1}));
+    assert_eq!(still["result"]["state"], "executing", "{still}");
+    let swarm_state = conn.call(
+        50,
+        "swarm.state",
+        json!({
+            "board_id": "team",
+            "name": "writer-a",
+            "state": "working",
+            "run_capability": &planner_token,
+            "run_generation": planner_generation,
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    assert_eq!(swarm_state["error"]["data"]["kind"], "role_denied", "{swarm_state}");
+    let swarm_join = conn.call(
+        51,
+        "swarm.join",
+        json!({
+            "board_id": "team",
+            "name": "writer-a",
+            "caller": &planner_terminal,
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    assert_eq!(swarm_join["error"]["data"]["kind"], "role_denied", "{swarm_join}");
+
+    let sent = conn.call(
+        52,
+        "run.send",
+        json!({
+            "run_id": &planner_id,
+            "text": "planner cannot send",
+            "run_capability": &planner_token,
+            "run_generation": planner_generation,
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    assert_eq!(sent["error"]["data"]["kind"], "role_denied", "{sent}");
+
+    let suppressed = conn.call(
+        49,
+        "run.delegate",
+        json!({
+            "checkout": repo.display().to_string(),
+            "direct": true,
+            "task_id": "bound-caller",
+            "files": ["bound.txt"],
+            "role": "worker",
+            "program": ["sleep", "60"],
+            "caller": &planner_terminal,
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    assert_eq!(suppressed["error"]["data"]["kind"], "role_denied", "{suppressed}");
+    assert_eq!(counts(&mut conn, 140), (1, 1, 1), "bound caller ignores coordinator token without state change");
+
+    let child_cap_file = s.root.join("planner-child-cap.txt");
+    let child_program = format!(
+        "printf '%s|%s' \"$TORCHO_LEASE_TOKEN\" \"$TORCHO_LEASE_GENERATION\" > '{}'; sleep 60",
+        child_cap_file.display()
+    );
+    let reply = delegate_call(
+        &mut conn,
+        60,
+        json!({
+            "checkout": repo.display().to_string(),
+            "direct": true,
+            "task_id": "planner-child",
+            "title": "Planner child",
+            "files": ["child.txt"],
+            "role": "executor",
+            "program": ["sh", "-c", child_program],
+            "caller": &planner_terminal,
+            "run_capability": &planner_token,
+            "run_generation": planner_generation,
+        }),
+    );
+    let child = reply.get("result").unwrap_or_else(|| panic!("planner delegate failed: {reply}"));
+    let child_id = child["run"]["run_id"].as_str().expect("child id").to_string();
+    assert_eq!(child["run"]["state"], "executing", "{child}");
+    assert_eq!(child["run"]["work_role"], "executor", "{child}");
+    assert_eq!(child["run"]["role"], "worker", "{child}");
+    assert_eq!(child["run"]["parent_terminal"].as_str(), Some(planner_terminal.as_str()), "{child}");
+    assert_ne!(child["workspace_id"].as_str(), Some(planner_workspace.as_str()), "{child}");
+    assert_eq!(counts(&mut conn, 150), (2, 2, 2));
+    let (child_token, child_generation) = wait_capability(&child_cap_file);
+
+    let nested = delegate_call(
+        &mut conn,
+        61,
+        json!({
+            "checkout": repo.display().to_string(),
+            "direct": true,
+            "task_id": "child-tries-delegate",
+            "files": ["nested.txt"],
+            "role": "worker",
+            "program": ["sleep", "60"],
+            "run_capability": &child_token,
+            "run_generation": child_generation,
+        }),
+    );
+    assert_eq!(nested["error"]["data"]["kind"], "role_denied", "{nested}");
+    let message = nested["error"]["message"].as_str().expect("message");
+    assert!(message.contains("worker") && message.contains("delegate") && message.contains("planner"), "{message}");
+    assert_eq!(counts(&mut conn, 160), (2, 2, 2), "child delegation refusal creates no state");
+
+    let killed_child = conn.call(
+        62,
+        "run.kill",
+        json!({
+            "run_id": &child_id,
+            "attempt": 1,
+            "run_capability": &planner_token,
+            "run_generation": planner_generation,
+        }),
+    );
+    assert_eq!(killed_child["error"]["data"]["kind"], "role_denied", "{killed_child}");
+    let still_child = conn.call(63, "run.get", json!({"run_id": &child_id, "attempt": 1}));
+    assert_eq!(still_child["result"]["state"], "executing", "{still_child}");
+
+    kill_as_coordinator(&mut conn, 70, &child_id);
+    kill_as_coordinator(&mut conn, 71, &planner_id);
+}
+
+#[test]
+fn run_context_cli_ignores_coordinator_token_file_and_submits_its_run_capability() {
+    let s = delegate_session();
+    write_token_file(&s, format!("{COORDINATOR}\n").as_bytes(), 0o600);
+    let (repo, leaf) = repo_with_leaf(&s, "repo-planner-cli", 1, None);
+    let mut conn = long_conn(&s);
+    let wrong_token = "f".repeat(64);
+    let torcho = torcho_bin().display().to_string();
+    let repo_arg = repo.display().to_string();
+    let paths = [
+        s.root.join("tampered-out.json"),
+        s.root.join("tampered-err.json"),
+        s.root.join("tampered-code"),
+        s.root.join("role-out.json"),
+        s.root.join("role-err.json"),
+        s.root.join("role-code"),
+        s.root.join("allowed-out.json"),
+        s.root.join("allowed-err.json"),
+        s.root.join("allowed-code"),
+    ];
+    let [
+        tampered_out,
+        tampered_err,
+        tampered_code,
+        role_out,
+        role_err,
+        role_code,
+        allowed_out,
+        allowed_err,
+        allowed_code,
+    ] = paths;
+    let cap_file = s.root.join("cli-planner-cap.txt");
+    let done = s.root.join("cli-planner-done");
+    let script = format!(
+        "( unset HC_TERMINAL_ID; TORCHO_LEASE_TOKEN='{wrong_token}' TORCHO_LEASE_GENERATION=1 '{torcho}' --json delegate '{repo_arg}' --direct --task-id tampered-child --files a.txt --role executor -- sleep 60 ) > '{to}' 2> '{te}'; printf '%s' $? > '{tc}';\n\
+         '{torcho}' --json delegate '{repo_arg}' --direct --task-id role-child --files b.txt --role coordinator -- sleep 60 > '{ro}' 2> '{re}'; printf '%s' $? > '{rc}';\n\
+         '{torcho}' --json delegate '{repo_arg}' --direct --task-id allowed-child --files c.txt --role executor -- sleep 60 > '{ao}' 2> '{ae}'; printf '%s' $? > '{ac}';\n\
+         printf '%s|%s' $TORCHO_LEASE_TOKEN $TORCHO_LEASE_GENERATION > '{cap}'; printf done > '{done}'; sleep 60",
+        to = tampered_out.display(),
+        te = tampered_err.display(),
+        tc = tampered_code.display(),
+        ro = role_out.display(),
+        re = role_err.display(),
+        rc = role_code.display(),
+        ao = allowed_out.display(),
+        ae = allowed_err.display(),
+        ac = allowed_code.display(),
+        cap = cap_file.display(),
+        done = done.display(),
+    );
+    let planner = delegate_leaf(&mut conn, 10, &repo, &leaf, Some("planner"), json!(["sh", "-c", script]));
+    let planner_id = planner["run"]["run_id"].as_str().expect("planner id").to_string();
+    let planner_terminal = planner["terminal"].as_str().expect("planner terminal").to_string();
+    wait_until_for("planner CLI script finished", Duration::from_secs(45), || done.exists());
+    let (planner_token, _) = wait_capability(&cap_file);
+
+    assert_ne!(std::fs::read_to_string(&tampered_code).expect("tampered code"), "0");
+    let tampered: Value = serde_json::from_str(&std::fs::read_to_string(&tampered_err).expect("tampered error"))
+        .expect("tampered JSON error");
+    assert_eq!(tampered["error"]["kind"], "role_denied", "{tampered}");
+    assert_ne!(std::fs::read_to_string(&role_code).expect("role code"), "0");
+    let role_error: Value =
+        serde_json::from_str(&std::fs::read_to_string(&role_err).expect("role error")).expect("role JSON error");
+    assert_eq!(role_error["error"]["kind"], "role_denied", "{role_error}");
+    assert_eq!(std::fs::read_to_string(&allowed_code).expect("allowed code"), "0");
+    let allowed_text = std::fs::read_to_string(&allowed_out).expect("allowed output");
+    let allowed: Value = serde_json::from_str(&allowed_text).expect("allowed JSON");
+    let child = &allowed["run"];
+    let child_id = child["run_id"].as_str().expect("child id").to_string();
+    assert_eq!(child["state"], "executing", "{allowed}");
+    assert_eq!(child["work_role"], "executor", "{allowed}");
+    assert_eq!(child["role"], "worker", "{allowed}");
+    assert_eq!(child["parent_terminal"].as_str(), Some(planner_terminal.as_str()), "{allowed}");
+    assert_eq!(counts(&mut conn, 100), (2, 2, 2));
+    assert!(!allowed_text.contains(&planner_token), "CLI output leaked the run capability");
+    assert!(!tampered.to_string().contains(&planner_token), "CLI error leaked the run capability");
+    assert!(s.root.join("config/torcho/coordinator.token").exists());
+
+    kill_as_coordinator(&mut conn, 110, &child_id);
+    kill_as_coordinator(&mut conn, 111, &planner_id);
+}
+
+#[test]
+fn lowered_planner_profile_loses_delegate_and_workspace_create_but_keeps_lifecycle() {
+    let s = delegate_session();
+    write_profile(&s, "planner", "---\npermission: reviewer\n---\nlowered planner\n");
+    let (repo, leaf) = repo_with_leaf(&s, "repo-planner-lowered", 1, None);
+    let mut conn = long_conn(&s);
+    let cap_file = s.root.join("lowered-planner-cap.txt");
+    let program = format!(
+        "printf '%s|%s' \"$TORCHO_LEASE_TOKEN\" \"$TORCHO_LEASE_GENERATION\" > '{}'; sleep 60",
+        cap_file.display()
+    );
+    let planner = delegate_leaf(&mut conn, 10, &repo, &leaf, Some("planner"), json!(["sh", "-c", program]));
+    let planner_id = planner["run"]["run_id"].as_str().expect("planner id").to_string();
+    assert_eq!(planner["run"]["work_role"], "planner", "{planner}");
+    assert_eq!(planner["run"]["role"], "reviewer", "{planner}");
+    assert_eq!(planner["run"]["reclaim_policy"], "never", "{planner}");
+    assert_eq!(planner["run"]["survival"], "independent", "{planner}");
+    assert_eq!(counts(&mut conn, 100), (1, 1, 1));
+    let (token, generation) = wait_capability(&cap_file);
+
+    let delegated = delegate_call(
+        &mut conn,
+        20,
+        json!({
+            "checkout": repo.display().to_string(),
+            "direct": true,
+            "task_id": "lowered-child",
+            "files": ["lowered.txt"],
+            "role": "worker",
+            "program": ["sleep", "60"],
+            "run_capability": &token,
+            "run_generation": generation,
+        }),
+    );
+    assert_eq!(delegated["error"]["data"]["kind"], "role_denied", "{delegated}");
+    let message = delegated["error"]["message"].as_str().expect("message");
+    assert!(message.contains("reviewer") && message.contains("delegate") && message.contains("planner"), "{message}");
+
+    let created = conn.call(
+        21,
+        "workspace.create",
+        json!({
+            "checkout": repo.display().to_string(),
+            "name": "lowered-ws",
+            "branch": "lowered/branch",
+            "base": "HEAD",
+            "run_capability": &token,
+            "run_generation": generation,
+        }),
+    );
+    assert_eq!(created["error"]["data"]["kind"], "role_denied", "{created}");
+    assert_eq!(counts(&mut conn, 120), (1, 1, 1), "lowered planner creates no run, workspace, or lease");
+
+    kill_as_coordinator(&mut conn, 130, &planner_id);
+}

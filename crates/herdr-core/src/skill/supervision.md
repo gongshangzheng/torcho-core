@@ -178,10 +178,9 @@ calling terminal.
 | `executor`, `tester`, `writer` | `worker` |
 | `reviewer`, `explorer`, `researcher` | `reviewer` |
 
-The same-name permission words `coordinator` and `worker` admit their own
-permission. `omni` and unknown words are refused with the legal set. A `:ROLE:`
-hint in the leaf is only a suggestion; an explicit `--role` wins. A profile may
-lower its permission below the ceiling and may never raise it.
+The same-name permission words `coordinator` and `worker` admit their own permission. `omni` and unknown words are refused with the legal set. A `:ROLE:` hint in the leaf is only a suggestion; an explicit `--role` wins.
+A profile may lower its permission below the ceiling and may never raise it. A planner or architect run may delegate only `executor`, `reviewer`, `explorer`, `tester`, `writer`, `researcher`, or `worker`; it cannot delegate `planner`, `architect`, or `coordinator`, or reuse a workspace with `--workspace`.
+A profile lowered to `reviewer` or `worker` also loses `delegate` and `workspace.create`; a coordinator keeps those operations and may delegate all ten roles.
 
 Admission lifecycle defaults follow the role stated at admission, not a lowered
 profile permission:
@@ -264,14 +263,10 @@ torcho delegate <checkout> --direct --task-id check-readme --workspace <workspac
 
 ## Leases and capabilities
 
-Requests authenticate with capabilities. A run's `TORCHO_LEASE_TOKEN` and
-`TORCHO_LEASE_GENERATION` authorize its own lease release and report, and grant
-only its own operations even for a coordinator-role run. Coordinator operations
-use `TORCHO_COORDINATOR_TOKEN`; discretionary release and clearing the recovery
-barrier require coordinator credentials and a non-empty recorded `--reason`.
-Terminal and exec children never inherit the coordinator token, preserving the
-one-writer guarantee. Deleting a lease revokes its capability; reaped and
-`Terminated` records refuse reports.
+Requests authenticate with capabilities. A run's `TORCHO_LEASE_TOKEN` and `TORCHO_LEASE_GENERATION` resolve its recorded role for role-gated requests and authorize its own lease release and report; a valid run capability takes precedence over a coordinator token, and `--caller` alone grants nothing.
+Inside a run terminal `torcho` submits that run capability and never reads `TORCHO_COORDINATOR_TOKEN` or the coordinator token file; an ordinary coordinator shell keeps environment-first then file precedence.
+Coordinator operations include merge, remove, kill, decide, resume, reap, close, recover, clear barrier, discretionary release, and workspace takeover with `--workspace`.
+Terminal and exec children never inherit the coordinator token, preserving the one-writer guarantee. Deleting a lease revokes its capability; reaped and `Terminated` records refuse reports.
 
 ```sh
 torcho lease list --workspace-id <workspace_id>
@@ -331,8 +326,9 @@ reports `persisted: true`; undelivered explicit targets set `needs_human`; a
 killed member is terminal; `wait` blocks on ordered-writer commit events
 without polling; `monitor` is read-only unless `swarm.monitor --wake` appends
 one reminder for one suggested target and never `@all`. Coordinator
-credentials hold join, state, wake, and monitor `--wake`; workers may post,
-wait, and read boards.
+credentials or a coordinator-role run capability hold join, state, wake, and
+monitor `--wake`; workers and planners may post, wait, and read boards. A valid
+run capability resolves the recorded role before any coordinator token.
 
 Read `references/swarm.md` for the member and mention rules, wake delivery
 statuses, persistence layout, and command examples.
