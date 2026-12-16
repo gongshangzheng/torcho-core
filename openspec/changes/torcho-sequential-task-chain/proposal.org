@@ -1,0 +1,119 @@
+#+TITLE: 单个 subagent 顺序执行多个依赖任务提案（工作项 106）
+
+* Why
+
+用户提问能否给一个 subagent 指定连续多个带前后依赖的 task，并在这个 subagent 完成全部 task 后再将其杀死。核查基线为 ~/Volumes/LEGION_PSSD/code/torcho-core~ 本地 ~master~ 提交 ~8c76a9f~；本轮只读取源码、规格和分支，不运行 Cargo/rustc，不启动模型或 core，不修改生产安装，也不触碰工作项 97、99、103、104、105 的工作树。
+
+核查结论是当前 ~torcho delegate~ 每次只能声明一个 OpenSpec leaf 或一个 ~--direct~ 任务，~Run~ 记录把任务身份、写域、验收命令和证据都绑定在该单一任务上，因此当前无法把多个带依赖的 task 作为一个 subagent 的连续工作计划交给 core 跟踪和验收。长驻运行的 ~rounds[]~ 已经支持同一个程序跨多个回合存活，但每个回合结束只记录终端尾部和回传 note，不更新 claim、不执行验收、不记录逐任务证据，也不参与 ~Verified~ 或收割门禁。本提案比较两种可行方向，并推荐先以单 run 顺序任务链承载该需求，待主人确认范围后再写设计和实现。
+
+** 基线事实（master 8c76a9f）
+
+- ~torcho delegate~ 的请求模式只有两种：OpenSpec 模式的 ~change~ + 单个 ~leaf_id~，或 ~--direct~ 模式的单个 ~task_id~（~crates/herdr-core/src/api/orchestration/delegate.rs~ 的 ~parse_mode~ 与 ~DelegateMode~；~crates/herdr-core/src/orchestration/run.rs~ 的 ~TaskRef~、~TaskKey~）。~--direct~ 没有依赖字段，只能通过 ~--resource~ 做互斥；OpenSpec 的依赖只作为单次准入时的 ~leaf_not_startable~ 检查，进入运行后不会推进后续任务。
+- ~Run~ 记录持有单个 ~task~、单个 ~claim~（~ClaimSnapshot~）、单个 ~acceptance~ 列表、单个 ~evidence~、单个 ~report~、一个 ~workspace_id~、一个 ~lease_id~、一个绑定终端，以及准入后不可变的 ~role~、~work_role~、~reclaim_policy~ 和 ~survival~（~crates/herdr-core/src/orchestration/run.rs~）。准入计划用 ~first_conflict~ 比较当前候选与所有持有 claim 的运行（状态为 ~Admitted~、~Provisioned~、~Executing~、~Blocked~ 或 ~NeedsHuman~ 的记录）以及同批候选，冲突时返回 ~leaf_held~ 并指名持有运行。
+- 单个 run 的生命周期是 ~Admitted~ 到 ~Provisioned~ 到 ~Executing~ 到 ~Settled~ 到 ~Verified~ 到 ~Reaped~ 到 ~Terminated~，中间可停放到 ~Blocked~ 或 ~NeedsHuman~。在工作区结算后，~torcho~ 的验证循环读取已 ~Settled~ 且未记录证据的记录，在工作区外于状态锁外执行声明的验收命令，检查 HEAD 前后一致且被跟踪文件干净；空验收集合按失败处理，失败或脏工作区停放 ~NeedsHuman~，~decide retry~ 只清理验证停放的证据并返回 ~Settled~ 重跑。
+- 写租约按工作区唯一并绑定到运行终端的地址、pid 与创建时间，能力令牌只进入该终端的启动环境；工作区租约在运行存活期间生效，终端的已证实退出将租约分类为 ~Stale~，放弃或孤儿收敛通过审计路径释放租约。工作区与分支只由该运行持有，继任者通过 ~--workspace~ 接手时提高代次并保留前任声明审计。
+- 长驻运行通过 ~ReclaimPolicy::Never~ 获得跨回合存活：~viewers::record_round_end~ 仅在运行处于 ~Executing~、终端仍存活且状态离开 ~working~ 到 ~done~ 或 ~idle~ 时记录 ~Round~（限制最新 32 条），回合结束不执行验收、不写证据、不推进到 ~Verified~。当前退出方式由协调者先 ~run.kill~，再从被杀停放执行 ~decide abort~。~supervision.md~ 和 ~lifecycle-and-rounds.md~ 也把 ~rounds[]~ 定义为元数据与回传，把验收定义为整次运行结算后的一次性步骤。
+- 角色权限在准入时固化到 ~Run.work_role~ 与 ~Run.role~，profile 只能降低权限档位；~torcho role~ 计算的操作集合来自 ~roles.rs~ 的同一张表。当前 ~master~ 已包含工作项 97 的 swarm 操作与 ~swarm.json~ 单写者持久化，~Operation::Delegate~ 仍由 coordinator 持有；工作项 104 的分支将改为 planner 持有并增加运行能力证明与从属角色上限。
+- ~openspec~ 任务图是任务状态、依赖、~:FILES:~ 和 ~:RESOURCES:~ 的事实来源；~torcho~ 只通过 ~openspec~ CLI 读取图，不读取 Org 正文，也不写入任务状态。当前验收命令由 ~--accept~ 在准入时声明，不从任务叶子自动解析。
+
+** 用户目标拆解
+
+目标包含四项独立约束：一个 subagent 进程在多个任务间保持存活；多个任务按依赖顺序推进；每个任务有可核对的写域、验收与证据，且全部任务完成前不能把该运行视为完成或可收割；subagent 只在全部任务完成后由协调者显式杀死并收尾。把多个任务分别委派给多个一次性 subagent 不满足“同一个 subagent 连续执行”，把长驻 planner 的回合当任务完成也不满足逐任务验收与证据。
+
+* What Changes
+
+** 方案 A：单 run 有序任务链（推荐）
+
+一次 ~run.delegate~ 声明一个运行和一个有序任务链，运行只创建一次 workspace、分支、写租约、终端和角色挂载，subagent 程序在同一终端内依次执行各任务。链的每个步骤保留各自的任务身份、写域声明、验收命令、提示文本、进度状态和证据；顶层运行保留一个不可变角色与生命周期策略。
+
+- OpenSpec 链：请求携带一个 ~change~ 和有序的多个 leaf 选择器。准入时通过 ~openspec~ CLI 读取一次图，按现有选择器规则解析每个 leaf，拒绝重复项、未知项、非 ~TODO~ 或已关闭项，以及不在链内或未处于终态的外部依赖。链内相邻任务的依赖由链自身顺序满足，运行推进不依赖外部再次修改 ~tasks.org~；~torcho~ 仍不写 OpenSpec 任务状态，协调者在链完成或逐任务检查后自行写回 OpenSpec 证据与状态。
+- Direct 链：请求携带有序的 direct 步骤，每步声明 ~task_id~、可选 ~title~、写域（~files~ 或 ~whole-repo~）与 ~resources~，顺序由声明给出；步骤间的依赖由顺序和显式资源令牌共同表达，不引入新的依赖图语言。直接链与 OpenSpec 链共用同一链引擎，并保持 direct 任务键与 OpenSpec 任务键的命名空间隔离。
+- 准入时一次校验所有步骤的 claim 并形成链级 claim 并集；链内步骤可以复用或重叠彼此的写域（依赖任务常见共享文件），但链整体与其他活跃运行或同批候选的任一写域或资源冲突时，在写入任何运行、工作区、终端或租约之前按现有 ~write_domain_conflict~ / ~resource_conflict~ 拒绝，并指名冲突步骤和持有者。链级并集在链未完成前持续参与准入仲裁；每个步骤的独立 claim 快照同时持久化，供 ~torcho ls~、~torcho get~ 和逐任务证据展示。也可以设计为逐任务切换 claim 并在边界重新仲裁，但会把冲突推迟到链中段并产生半完成工作区，本提案建议准入时一次仲裁链级并集。
+- 角色与生命周期：整个链使用一个准入时解析的 ~work_role~、权限档位、profile 技能和角色说明文件；若 OpenSpec 叶子提示了不同角色，链请求必须由显式 ~--role~ 统一，无法统一则在准入前拒绝，不按步骤切换角色。链运行建议要求在交互式长驻程序中运行：程序需通过 OSC 7501 报告 ~working~、~done~ 或 ~idle~ 并保持进程存活；一次性程序在链未完成前退出时，剩余任务不能继续，运行停放并保留已观察事实。运行不因“还有下个任务”自动改变 ~survival~ 或 ~reclaim_policy~，父终端退出仍按既有 ~ephemeral_parent~ 或 ~independent~ 规则传播。
+- 任务提示与推进：准入后先向同一终端送入第一个任务提示；提示文本来源需要明确取舍（见未决取舍），可选为调用方逐步骤声明的任务文本，或缺省由 core 按 change、leaf、title 生成最小提示并让程序自行读取任务文件。程序报告一次回合结束且终端仍存活时，core 捕获该步骤的尾部报告，进入该步骤的验收。验收通过并记录该步骤证据后，core 在同一终端送入下一个步骤提示；每一步只有一个任务提示到一次回合结束的对应关系，~blocked~、错误状态或未报告状态都不视为任务完成。全部步骤验收通过后，运行保留终端与工作区，标记链已完成但等待协调者显式 ~run.kill~；core 不自动杀死 subagent。
+- 验收与证据：每个步骤声明自己的验收命令集合；空集合不作为通过证据，建议在链准入时直接拒绝缺少验收命令的步骤，至少保留现有结算后停放的失败关闭语义。步骤验收在工作区中于状态锁外串行执行，沿用现有 HEAD 前后一致、被跟踪文件前后干净、命令超时与信号失败规则；成功时记录该步骤的 commit、命令结果与时间，失败时不记录通过证据，不落下一个步骤提示，并把运行停放到 ~NeedsHuman~，错误详情指名步骤身份、验收命令和失败事实。每个步骤的报告尾部与证据只属于该步骤，顶层运行保留总量受限的摘要与最终报告处置，避免链很长时状态文件无界增长。
+- 租约、工作区与推进条件：整个链只获取一次写租约，租约能力令牌与代次在启动终端时一次性交付；步骤切换不重新铸造令牌、不更换终端，也不允许第二个写者进入工作区。每次推进前检查终端仍存活且绑定一致、租约仍由该运行持有且未被释放或分类为阻塞、工作区和分支身份未变；任一条件不成立就停放并指名该条件，不再向终端输入下一个任务提示。验收命令在链持有租约期间执行，沿用现有状态锁外执行方式。
+- 中间失败、重试与回滚：步骤验收失败、空验收、超时、HEAD 改变或被跟踪文件脏都停放到 ~NeedsHuman~，已通过步骤的证据和提交保持不变，后续步骤未执行且不产生通过证据。~decide retry~ 只作用于当前步骤，清除当前步骤失败证据并重新进入当前步骤的验收或等待修正；不重跑前面的步骤，也不推进后续步骤。放弃链需要协调者先结束终端再沿既有审计路径释放租约并终止记录，或者提供等价的显式结束路径；已通过步骤的提交保留，未完成步骤标记取消，不自动回滚 Git 提交、重置工作区或合并分支。~run.reap~ 与 ~run.close~ 在全部步骤完成且退出事实、租约释放、工作区结算及报告处置都满足前必须拒绝。
+- 完成与显式杀死：最后一个步骤验收通过后，运行在记录中显示链完成，但终端仍存活且退出事实尚未观察到，因此不能进入 ~Verified~ 或 ~Reaped~，也不能被 ~run.close~ 关闭。协调者随后执行 ~run.kill~；终端退出事实被观察后，因为全部步骤证据已记录，运行可按已验证步骤与已证实退出推进到 ~Settled~ / ~Verified~，再经既有 ~run.reap~、~run.close~ 收尾并释放租约。链未完成时被杀死按现有被杀规则停放，详情指名未完成步骤，不进入 ~Verified~。若程序自行正常退出时全部步骤已完成，也按相同的退出与验证规则推进；若尚有待做步骤，则停放并说明剩余任务。
+- 孤儿、恢复与重启：~ephemeral_parent~ 链的子运行在父终端退出后仍走既有孤儿收敛；已完成步骤的证据保留，未完成步骤不推进，终端结束并释放租约后记录交接元数据并保留工作区与分支。~independent~ 链在父终端退出后继续执行。启动核对和恢复只分类既有步骤与租约，不自动推进步骤、不重复已记录步骤的验收、不向终端补发提示；终端或租约事实不足时保持停放。链未完成时通过 ~--workspace~ 接手剩余步骤的建议是首版拒绝，由协调者以原工作区或新链显式处理；若允许继任，必须匹配原链身份和剩余步骤并保留前任逐步骤证据审计。
+
+** 方案 B：长驻 supervisor/planner 在同一终端协调多个任务
+
+方案 B 不新增任务链记录，而是利用已有或即将到来的长驻能力：启动一个 ~planner~、~architect~ 或显式 ~--reclaim-policy never --survival independent~ 的运行，让同一终端保持存活，由协调者或该 planner 在回合之间逐个决定并送入任务。工作项 99 的 ~torcho read/send <run_id>~ 提供按运行 ID 读取和发送的入口，工作项 103 的窗口默认让 planner 在桌面可见，工作项 104 允许 planner 向从属角色派发子运行，工作项 105 为角色提供内置契约与角色说明。
+
+- B 的一种用法是 planner 自己作为监督者，在每个回合根据 ~torcho graph~、~torcho wait~ 和子运行结果决定下一步，再通过 ~torcho delegate~ 为每个叶子创建独立子运行。这种用法能保留监督者并支持多代理并行或串行派发，但每个叶子由不同子运行执行，不是同一个 subagent 连续执行多个依赖任务；每个子运行仍有独立 workspace、分支、租约和一次验收，父 planner 只做外部协调。
+- B 的另一种用法是让同一个长驻 worker 程序在同一个终端接收连续提示，由协调者手工通过 ~torcho send~ 或 ~hc send~ 送入下一任务。当前 core 对这种运行只记录一个 ~task~、一个冻结 ~claim~、一个冻结 ~acceptance~ 集合和一个 ~evidence~；回合结束只写 ~rounds[]~，不运行验收，不更新写域，不解析下一步依赖，~run.wait~ 只报告回合结束，不报告任务通过。协调者只能自行判断回合是否成功、手动运行或核对验收、手动写回 OpenSpec，再决定是否发送下一提示；core 无法在失败后阻止发送下一任务，也无法把“全部完成”作为可收割事实报告。若为 B 补上逐回合任务身份、claim 更新、验收、证据和依赖推进，实际会收敛为方案 A 的记录与判定模型，只是把载体称为长驻运行。
+
+因此方案 B 适合作为当前已有的操作模式保留，尤其是 planner 监督多个子运行或人工推进长驻会话；它不能单独兑现“一个 subagent 连续执行多个依赖任务，且 core 观察并记录每一步验收与完成”的要求。
+
+** 方案比较与推荐
+
+| 维度 | 方案 A：单 run 顺序任务链 | 方案 B：长驻 supervisor/planner 协调 |
+|---|---|---|
+| 同一 subagent 连续执行 | 是，一个终端与进程跨步骤存活 | 作为监督者时每个任务由不同子运行执行；同一 worker 手动连续提示则缺少 core 事实 |
+| 依赖顺序与推进 | 准入时验证依赖闭包并由 core 按步骤推进 | 依赖由协调者人工判断；core 无步骤状态机 |
+| 写域冲突与单写者 | 一个 workspace、一个租约、链级 claim 并集 | 子运行各自工作区时需多套租约与合并；单 worker 时 claim 冻结在首任务 |
+| 逐任务验收与证据 | 每步骤独立验收、提交、证据和失败停放 | 仅在最终整次运行结算时验收一次，回合不验收 |
+| 全部完成再杀死 | 链完成标记后等待协调者显式 kill，未完成不进入 Verified | 需协调者凭外部观察判断，core 不阻止提前结束 |
+| 改动面 | 运行记录、准入、推进、验收、门禁、CLI、Schema、skill 与真实 PTY 测试 | 基本沿用现状与 #99/#103/#104，但无法满足逐任务核验保证 |
+| 角色与权限 | 一个不可变角色贯穿整个链，复用 #104 身份与子角色限制 | 监督者角色与多个子角色分离，适合并行多代理场景 |
+
+推荐方案 A，并把它定位为“长驻运行载体上的单 run 有序任务链”：复用 ~Executing~ 跨回合存活、OSC 7501 回合边界、现有单工作区和单写租约，以及 #99 的终端发送底层；新增的只是链声明、链级准入与逐步骤证据/推进语义。方案 B 的 planner 监督子运行模式继续作为多 subagent 任务图编排的既有能力，不把它与“一个 subagent 执行多个任务”混为一谈。
+
+** CLI、API、权限与 Schema
+
+- API：扩展 ~run.delegate~（~DelegateParams~）以携带有序步骤数组，每个步骤声明任务来源、标识、写域或资源、验收命令与提示文本；返回结果与 ~run.get~/~run.list~ 增加链摘要、当前步骤、每步 claim、验收与证据视图。仍保持“一条 CLI 命令一次 RPC”的约定，不新增会破坏单调用语义的推进 RPC；步骤推进由 core 在观察回合结束与验收结果后内部完成。单个任务的旧请求和旧记录保持原语义，链字段仅对链请求出现。
+- CLI：OpenSpec 链建议用重复的 ~--leaf~ 选择器配合每条命令的步骤分组语法，Direct 链建议用重复的 step 分组或等价的单文件链清单；具体是用重复分组参数还是链清单文件属于待确认项，但必须一次命令提交完整有序链并在任何状态写入前完成全部校验。~--role~ 作用于整条链，~--accept~ 按步骤归属，~--window auto|tab|none~ 沿用工作项 103 的终端可见性规则，~--workspace~ 在链模式下默认拒绝或仅由协调者用于明确的继任。
+- 权限：链复用 ~run.delegate~ 的 ~Operation::Delegate~，不新增绕过角色表的后门。工作项 104 之后，coordinator 可派发全部合法角色，planner/architect 只能派发允许的从属角色且不能使用 ~--workspace~；请求携带的运行能力字段与从属角色检查同样覆盖链请求。步骤推进是守护进程内部行为，不要求调用方额外持有被禁的操作；协调者杀死和收尾仍由现有 ~run.kill~、~run.decide~、~run.reap~、~run.close~ 权限门槛控制。工作项 99 的 ~run.send~ 权限按该工作项结论保持协调者持有；链的人工修正可经协调者发送或既有终端发送完成。
+- Schema 与存储：~runs.json~ 为多任务运行增加可选的链记录与每步有限字段，旧单任务记录缺省加载并保持原行为，不引入迁移脚本；链步骤数、历史边、报告尾部和轮次沿用类似 ~HISTORY_LIMIT~ / ~ROUNDS_LIMIT~ 的有界存储，具体上限在设计中确定。~schema/hc.openrpc.json~ 在方法表与类型合并后由 ~HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0~ 重新生成，不手工编辑。需要更新的规格能力包括 ~orchestration/run-lifecycle~、~orchestration/admission-scheduling~、~orchestration/host-bridge~ 与 ~orchestration/direct-delegate~；角色操作表本身不因本提案改变。
+- Skill 与文档：实现阶段同步更新 ~crates/herdr-core/src/skill/supervision.md~、~lifecycle-and-rounds.md~、~admission-and-graph.md~、~worked-examples.md~、~boundaries.org~ 与 ~skills/torcho/SKILL.md~，并在 ~cli_docs.rs~、~skill.rs~ 增加契约断言。手册必须明确链需要报告 OSC 7501 状态的存活程序、验收逐步骤执行、OpenSpec 任务状态仍由协调者写回、core 不自动杀死已完成链以及未完成链不可收割。
+
+** 真实 core 与终端测试方案
+
+实现阶段使用隔离 ~HC_SESSION~、临时 XDG/HOME/state 与临时 Git/OpenSpec 仓库，启动真实 core 和真实 PTY，不调用付费模型，也不以 mock 替换 core 判定；所有测试在获批的共享 Cargo 窗口按仓库规则串行执行。
+
+1. 正常链：构造 2 至 3 个有依赖的 OpenSpec 叶子（含相互重叠的写域）和一个真实交互脚本，脚本回显提示、报告 ~working~ 后写入并提交文件、报告 ~done~ 或 ~idle~ 并保持进程存活。断言一次 ~delegate~ 只创建一个 run、workspace、分支、租约与终端；第一个步骤提示进入同一终端；每个步骤验收在其回合结束后执行并记录独立 commit 与结果；前一步证据在下一次提示后保持不变；全部步骤通过后运行不可 ~reap~、不可 ~close~ 且未进入 ~Verified~；协调者 ~run.kill~ 后观察退出并进入验证与收尾，工作区保留各步骤提交，租约按既有路径释放。
+2. 失败与重试：让第二个步骤的验收命令失败、为空、超时、留下脏跟踪文件或推进 HEAD，断言运行停放到 ~NeedsHuman~ 且详情指名步骤与失败事实，下一步骤提示从未输入终端；~decide retry~ 只重跑当前步骤验收且不重跑第一步，修正后通过并推进下一步；前一步证据与已执行命令计数不重复；重复拒绝不改变记录。
+3. 准入与权限：让另一活跃运行只与链的第二个步骤写域或资源冲突，断言链在创建任何工作区、终端或租约前以类型化冲突拒绝并指名冲突步骤；验证链内重叠写域允许、与同批候选冲突拒绝、旧运行键复用规则不变；在 #104 基线上验证 planner 只能创建允许从属角色的链、拒绝 planner/architect/coordinator 角色、拒绝 ~--workspace~、运行内不自动携带 coordinator token；验证 #99 的 ~run.send~ 权限与 #97 的 swarm 操作计数未回退。
+4. 中途退出、孤儿与租约冲突：在链未完成时杀死终端，断言记录停放并保留已完成步骤证据、不进入 ~Verified~、剩余步骤未执行；让 ~ephemeral_parent~ 链的父终端先退出，断言沿用孤儿收敛路径释放租约、保留工作区和交接元数据且不推进剩余步骤；模拟租约被裁量释放或分类阻塞后，断言下一回合不输入新提示并停放指名租约事实；重启 core，断言已完成步骤证据保留、未完成步骤不自动推进、验收不重放。
+5. 完成判定与旧行为回归：程序在链中段自行退出或正常退出但仍有剩余步骤时停放并报告剩余任务；程序在全部步骤完成后正常退出或被杀时按已记录证据与已证实退出推进；验证单个任务、直接任务、交接与长驻 planner 的既有真实 PTY 测试保持通过；验证帮助、内置手册、全局 skill 安装/检查、OpenRPC 快照与文本契约测试一致。
+
+** 与在途工作项的交叉和合并顺序
+
+- 工作项 97（native swarm）已包含在 ~master~ ~8c76a9f~：新增 swarm 成员名册、消息板、六个 swarm 操作、~swarm.json~ 单写者与 ~supervision.md~/~swarm.md~ 文档。链不与 swarm 成员状态耦合，也不改变 ~killed~ 成员终态；实现时需要保留操作表计数、swarm RPC 与文本契约测试。
+- 工作项 99（read/send，分支 ~gongshangzheng/openspec-torcho-read-send~，提交 ~8e0f714~）：新增 ~run.read~、~run.send~、~Operation::RunSend~、按运行绑定校验的终端读写与 skill/契约测试。链的用户可见修正与下一提示可复用其终端发送与绑定路径，避免复制输入/粘贴逻辑；若在 99 之前实现，需要先决定是否直接实现绑定检查再由 99 复用。合并时保留 ~RunSend~ 与链推进互不越权。
+- 工作项 104（planner delegate，分支 ~gongshangzheng/feat-planner-dispatch-openspec~，提交 ~51020c9~/~226ee43~/~25cb226~）：新增 ~run_capability~/~run_generation~ 隐藏身份字段、按 ~Run.role~ 的网关、planner/architect 从属角色上限与 ~--workspace~ 限制、运行内 CLI 隔离。链请求必须共用同一网关、字段与从属角色判定，不能自行解析 caller 或扩大派发范围；两者对 ~DelegateParams~、~api/orchestration/mod.rs~、~delegate.rs~、~roles.rs~、CLI 与 Schema 重叠，链应在 104 后 rebase 并把链请求加入同一能力字段。
+- 工作项 103（window/planner 可见界面，分支 ~gongshangzheng/planner-ui-audit-proposal~，提交 ~3634496~/~6e5e16d~）：移除旧 ~Panel~ 字段与 ~--panel~，新增 ~--window auto|tab|none~、调用者 ~herdr.space~ 标签复制及按工作角色默认可见性。链只启动一个终端，应沿用一次窗口解析与标签规则；链字段、~RunView~、~DelegateParams~、手册和 Schema 与 103 重叠，建议链在 103 后实现，避免先写旧 ~panel~ 再删改。
+- 工作项 105（角色契约校准，分支 ~gongshangzheng/audit-torcho-role-calibration~，提交 ~09ef443~/~19fb7f6~）：新增核心内置角色契约、profile 增量合并、无 profile 也生成角色说明文件、未知 frontmatter 键诊断与角色文档测试。链使用单一不可变角色和一个角色说明文件，不按步骤重写角色文件；若 105 先落地，链需在其新的 ~role_config~/~role_mount~ 上实现并补充“一个角色贯穿整条链”的文档断言；若链先落地，105 需同步校准角色文档。
+- 建议顺序：~#97（已在 master）→ #99 → #104 → #103 → #105 → #106~。理由是本提案只新增提案文件，可与任何代码分支并行合入；实现则依赖 99 的终端读写路径、104 的身份/子角色边界，并需要在 103 的窗口字段与 105 的角色/文档契约稳定后统一重新生成 Schema 和更新手册。如果主人要求提前实现，最低基线是 99 与 104 已整合，并且 103/105 的字段和测试在同一次 rebase 中合并；任何顺序下都不改写上述工作项的分支历史。
+
+** 未决取舍
+
+1. 链范围：首阶段是否同时支持 OpenSpec leaf 链与 direct batch，还是先只支持 OpenSpec 链；direct 链的 CLI 步骤分组语法和是否允许显式依赖字段需要主人确认。
+2. 任务提示文本来源：由调用方为每个步骤声明提示文本，还是 core 只发送 change/leaf/title 的最小提示并依赖工作区中的任务文件；core 不读取 Org 正文这一边界保持不变。
+3. 链程序约束：是否明确只支持会报告 OSC 7501 状态并跨回合存活的交互式程序，以及一次性程序在链中退出的统一停放文案和恢复路径。
+4. 角色一致性：是否要求整条链使用单一角色并拒绝混合的叶子角色提示，还是允许除显式 ~--role~ 外对每个步骤分别解析角色（后者会破坏不可变角色和单一角色文件语义，建议拒绝）。
+5. claim 仲裁：建议准入时按链级并集一次仲裁并保存每步快照；是否接受逐步骤重新仲裁并将冲突发现延后到链中段，以及全部步骤通过后是否立即释放链级并集 claim。
+6. 验收声明：是否在链准入时直接拒绝缺少验收命令的步骤，还是保留“到该步骤结算时再停放”的现有语义；每步多个验收命令采用全部执行并记录每条结果，还是遇到首个失败即停止。
+7. 链完成与结束：最后一个步骤通过后，协调者执行 ~run.kill~ 是否自动按“已证实退出 + 全部步骤证据”进入 ~Verified~，还是需要新增显式收尾命令；链完成但终端仍存活时 ~torcho wait~ 的结束标志与记录视图字段需要定义。
+8. 中途结束：链未完成时协调者放弃链是否需要先结束终端、~decide abort~ 对仍存活终端的行为是否收紧；~--workspace~ 接手未完成链首版是否直接拒绝。
+9. 存储上限与可观察性：单条链最多允许多少步骤、每步保留多少报告尾部、链级视图与 ~docs~ 发布内容的最小字段集合，以及是否需要在 ~torcho ls~ 中显示当前步骤。
+10. 方案 B 的定位：是否仅作为 planner 监督多个子运行的既有工作流与文档说明保留，不进入本变更实现；若主人更希望先以人工 ~torcho send~ 驱动单一长驻 worker，需要接受逐任务验收、写域更新和完成判定不由 core 观察的限制。
+
+* Capabilities
+
+** Modified Capabilities
+
+- ~orchestration/run-lifecycle~：定义单 run 有序任务链的步骤状态、多回合边界、逐步骤验收/证据、链完成判定、显式 kill/close 收尾、中途失败/重试/孤儿/重启与不可收割条件。
+- ~orchestration/admission-scheduling~：定义链级写域并集与每步 claim 快照、链依赖闭包校验、链内重叠写域允许及与他运行/同批候选冲突拒绝。
+- ~orchestration/host-bridge~：扩展 ~run.delegate~ 与运行视图的链字段、CLI 禁止早于校验的拒绝、权限与文档/Schema 契约。
+- ~orchestration/direct-delegate~：定义 direct batch 的有序步骤声明、资源互斥与既有单任务兼容。
+- ~orchestration/role-profiles~：明确单一角色与角色说明文件贯穿整条链，链不提供按步骤降低或提升角色权限的路径（具体操作权限仍由工作项 104/105 负责）。
+
+* Impact
+
+本阶段只新增提案与变更元数据，不写 ~design.org~、规格增量、~tasks.org~ 或实现代码，不运行 Cargo/rustc，不启动模型或生产 core，不安装、不推送，也不修改工作项 97、99、103、104、105 的工作树。获批并实现后，~torcho delegate~ 可一次接收有序任务链，在同一个终端、同一个工作区、同一个写租约和一个不可变角色下逐任务运行、验收并记录证据，全部步骤通过后才允许协调者显式结束并进入既有收割/关闭流程；单任务运行和旧 ~runs.json~ 记录保持原行为，OpenSpec 任务状态仍由协调者写回，~torcho~ 不自动杀进程、不自动回滚、不自动合并分支。
+
+* Approval
+
+本阶段只建立 OpenSpec 提案，等待主人确认以下事项后再写设计、规格和任务清单：是否采用方案 A（单 run 有序任务链）以及是否暂不把方案 B 纳入实现；链范围与 CLI 声明形式；任务提示文本来源与交互式程序约束；单一角色与混合角色提示拒绝规则；链级并集 claim 与释放时机；每步验收空集合的处理；链完成后的 kill/wait/Verified 语义与中途放弃路径；未完成链的 ~--workspace~ 接手规则；以及合并顺序是否按 ~#97 → #99 → #104 → #103 → #105 → #106~ 执行。批准前不启动任何构建、模型、安装或生产变更。
