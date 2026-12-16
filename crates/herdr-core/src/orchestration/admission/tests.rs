@@ -527,6 +527,7 @@ fn sample_run(change: &str, leaf: &str) -> crate::orchestration::run::Run {
         evidence: Default::default(),
         report: Default::default(),
         last_exit: Default::default(),
+        rounds: Vec::new(),
         outcome: None,
         created_ms: 1_000,
         updated_ms: 1_000,

@@ -489,6 +489,10 @@ pub struct Run {
     pub handover: Option<Handover>,
     pub evidence: Evidence,
     pub report: Report,
+    /// Ordered round-end records for a long-lived (`never`) run: one per
+    /// turn the program ended while its terminal stayed live.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rounds: Vec<Round>,
     pub last_exit: LastExit,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<Outcome>,
@@ -496,6 +500,20 @@ pub struct Run {
     pub updated_ms: u64,
     #[serde(default)]
     pub history: Vec<Edge>,
+}
+
+/// One ended turn of a long-lived run, observed from OSC 7501 while the
+/// terminal stayed live. `final_text` is the captured terminal tail for the
+/// turn (last non-empty lines, see `notes::last_lines`); `delivered_ms` is
+/// set once the round note was typed into the parent terminal.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Round {
+    pub round: u64,
+    pub state: String,
+    pub ended_ms: u64,
+    pub final_text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivered_ms: Option<u64>,
 }
 
 pub fn make_handover(
@@ -526,6 +544,22 @@ pub fn is_pending_handover(record: &Run, workspaces: &crate::orchestration::work
 }
 
 impl Run {
+    /// A long-lived run: `never` reclaim keeps its terminal and workspace
+    /// after a turn ends instead of reaping the run at settle.
+    pub fn is_long_lived(&self) -> bool {
+        self.reclaim_policy == ReclaimPolicy::Never
+    }
+
+    /// Record one ended turn. Returns false when this turn number is already
+    /// recorded, so a repeated status report changes nothing.
+    pub fn record_round(&mut self, round: Round) -> bool {
+        if self.rounds.iter().any(|r| r.round == round.round) {
+            return false;
+        }
+        self.rounds.push(round);
+        true
+    }
+
     /// The claim admission arbitrates with: the frozen snapshot when the
     /// record carries one, otherwise the conservative whole-repository
     /// reading of a legacy record with no declaration.
@@ -724,6 +758,7 @@ pub(crate) fn sample_record(state: State) -> Run {
         report: Report::default(),
         last_exit: LastExit::default(),
         outcome: None,
+        rounds: Vec::new(),
         created_ms: 1000,
         updated_ms: 1000,
         history: Vec::new(),

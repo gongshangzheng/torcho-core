@@ -276,6 +276,21 @@ pub struct RunView {
     pub parent_exited_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handover: Option<HandoverView>,
+    /// Ended turns of a long-lived run, oldest first: the round number, the
+    /// status word that ended it, the captured final lines, and when the
+    /// round note reached the parent terminal (absent while undelivered).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rounds: Vec<RoundView>,
+}
+
+#[derive(Serialize, JsonSchema, Clone, Debug)]
+pub struct RoundView {
+    pub round: u64,
+    pub state: String,
+    pub ended_ms: u64,
+    pub final_text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivered_ms: Option<u64>,
 }
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
@@ -326,11 +341,11 @@ pub struct DelegateParams {
     #[arg(long)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub panel: Option<String>,
-    /// `ephemeral_parent` (worker default) or `independent`.
+    /// `ephemeral_parent` (one-shot role default) or `independent` (planner, architect, coordinator default).
     #[arg(long)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub survival: Option<String>,
-    /// `when_done` (worker default) or `never`.
+    /// `when_done` (one-shot role default) or `never` (planner, architect, coordinator default).
     #[arg(long)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reclaim_policy: Option<String>,

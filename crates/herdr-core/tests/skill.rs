@@ -132,6 +132,14 @@ fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
         "--no-skills",
         "-ns",
         "--role",
+        "## Long-lived and one-shot runs",
+        "`planner`, `architect`, and",
+        "`coordinator` runs are long-lived by default",
+        "is one-shot by default",
+        "--survival ephemeral_parent --reclaim-policy when_done",
+        "rounds[]",
+        "hc send <terminal> '<next prompt>'",
+        "torcho kill <run_id>",
     ] {
         assert!(SKILL.contains(needle), "supervision manual misses {needle:?}");
     }

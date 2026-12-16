@@ -43,6 +43,9 @@ pub(in crate::api) async fn run_get(core: Ctx<'_>, p: RunGetParams) -> Result<Ru
 pub(in crate::api) async fn run_wait(core: Ctx<'_>, p: RunWaitParams) -> Result<RunWaitResult, RpcError> {
     let timeout = super::waiting::wait_timeout(core, p.timeout).unwrap_or(Duration::from_secs(180));
     let deadline = std::time::Instant::now() + timeout;
+    // A long-lived run stays `Executing` across turns; a wait that starts
+    // before a turn ends returns when that turn's round is recorded.
+    let start_rounds = { core.lock().orchestration.runs.get(&p.run_id, p.attempt).map_or(0, |r| r.rounds.len()) };
     loop {
         let notified = core.changed.notified();
         tokio::pin!(notified);
@@ -53,7 +56,7 @@ pub(in crate::api) async fn run_wait(core: Ctx<'_>, p: RunWaitParams) -> Result<
             let ended = matches!(
                 record.state,
                 RunState::Verified | RunState::Reaped | RunState::Terminated | RunState::Blocked | RunState::NeedsHuman
-            );
+            ) || (record.is_long_lived() && record.rounds.len() > start_rounds);
             if ended || std::time::Instant::now() >= deadline {
                 return Ok(RunWaitResult { run: run_view(&record), ended });
             }
@@ -223,7 +226,7 @@ pub(in crate::api) async fn run_decide(core: Ctx<'_>, p: RunDecideParams) -> Res
     // Facts for the abort cleanup, gathered before any lease release: whether
     // a live terminal is still bound, the lease the run holds, and the
     // terminal facts the audited release is judged against.
-    let (lease_id, terminal_facts, pre_execute_abort) = {
+    let (lease_id, terminal_facts, abort_releases_lease) = {
         let st = core.lock();
         let record = get_run(&st, &p.run_id, p.attempt)?;
         let mut observed = observed.clone();
@@ -242,13 +245,20 @@ pub(in crate::api) async fn run_decide(core: Ctx<'_>, p: RunDecideParams) -> Res
                 signal: t.signal,
             })
         });
-        let pre_execute_abort =
-            event == Event::DecideAbort && matches!(record.state, RunState::Admitted | RunState::Blocked);
-        (record.lease_id, terminal_facts, pre_execute_abort)
+        // An abort with no live terminal and a proven exit (or none) releases
+        // the lease through the audited path before the record terminates:
+        // pre-execution aborts, and the long-lived exit path (kill, then
+        // abort from the killed park). An unproven exit keeps the legacy
+        // fail-closed lease for a person to judge.
+        let exit_proven = terminal_facts.as_ref().is_some_and(|f| f.exit_is_proven());
+        let abort_releases_lease = event == Event::DecideAbort
+            && matches!(record.state, RunState::Admitted | RunState::Blocked | RunState::NeedsHuman)
+            && (record.state != RunState::NeedsHuman || exit_proven || terminal_facts.is_none());
+        (record.lease_id, terminal_facts, abort_releases_lease)
     };
-    // A pre-execution abort releases the run's lease through the audited path
-    // before the record terminates, mirroring the orphaned close.
-    if pre_execute_abort && let Some(lease_id) = &lease_id {
+    // The abort releases the run's lease through the audited path before the
+    // record terminates, mirroring the orphaned close.
+    if abort_releases_lease && let Some(lease_id) = &lease_id {
         let req = crate::orchestration::leases::AuditedReleaseParams {
             lease_id: lease_id.clone(),
             action: "release",
