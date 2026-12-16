@@ -53,24 +53,3 @@ fn kill_guard_reads_and_never_writes() {
     drop(core);
     let _ = std::fs::remove_dir_all(&root);
 }
-
-/// I13: the released Terminal schema keeps exactly its released fields.
-/// The compat test permits additive optional fields elsewhere, so this
-/// pins the Terminal component itself against the released schema.
-#[test]
-fn terminal_schema_unchanged() {
-    fn keys(schema: &serde_json::Value) -> Vec<String> {
-        let mut names: Vec<String> =
-            schema["properties"].as_object().expect("terminal schema has properties").keys().cloned().collect();
-        names.sort();
-        names
-    }
-    let current = openrpc();
-    let current = current["components"]["schemas"]["Terminal"].clone();
-    let released_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schema/released.openrpc.json");
-    let released: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&released_path).expect("released schema reads"))
-            .expect("released schema parses");
-    let released = released["components"]["schemas"]["Terminal"].clone();
-    assert_eq!(keys(&current), keys(&released), "the Terminal schema gains or loses no field");
-}

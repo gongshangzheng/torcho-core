@@ -11,12 +11,11 @@ the attach stream, and event notifications.
 
 Status: preview (protocol generation 1, version 0.x).
 
-The API only grows. `released.openrpc.json` is the API as last released;
-a test fails on any change that would break a client of it: a removed
-method, param or result field, a new required input, an input that accepts
-less, or an answer that can carry a new kind of value or loses its type.
-At each release, copy `hc.openrpc.json` over it. A real break needs a new
-protocol generation, decided on purpose.
+The schema is the current contract only. `hc.openrpc.json` is checked
+against the generated types by `m0`; regenerate it with
+`HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0`. There is no
+released compatibility snapshot: breaking old clients is allowed and is
+done by regenerating the schema on purpose.
 
 ## Connecting
 

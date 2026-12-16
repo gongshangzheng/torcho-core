@@ -95,7 +95,6 @@ release-prepare version:
     sed -i.bak 's/^version = ".*"/version = "{{version}}"/' crates/herdr-core/Cargo.toml && rm -f crates/herdr-core/Cargo.toml.bak
     sed -i.bak '/^name = "herdr-core"$/ { n; s/^version = ".*"$/version = "{{version}}"/; }' Cargo.lock && rm -f Cargo.lock.bak
     HC_UPDATE_SCHEMA=1 cargo test --locked -p herdr-core --test m0
-    cp schema/hc.openrpc.json schema/released.openrpc.json
     just check
     git add Cargo.lock crates/herdr-core/Cargo.toml schema
     git commit -m "chore: release {{version}}"
