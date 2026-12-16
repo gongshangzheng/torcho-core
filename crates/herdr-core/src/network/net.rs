@@ -709,4 +709,23 @@ mod tests {
         assert_eq!(route_prefix("127.0.0.1".parse().unwrap(), Some(8)), 0);
         assert_eq!(route_prefix("0.0.0.0".parse().unwrap(), Some(0)), 0);
     }
+
+    #[test]
+    fn routable_keeps_private_and_public_unicast_and_drops_unusable_addresses() {
+        for accepted in [
+            "10.1.2.3",
+            "172.16.0.1",
+            "192.168.1.20",
+            "100.64.0.1",
+            "198.51.100.10",
+            "fd12::20",
+            "fd7a:115c:a1e0::1",
+            "2001:db8::1",
+        ] {
+            assert!(routable(accepted.parse().unwrap()), "{accepted}");
+        }
+        for refused in ["0.0.0.0", "224.0.0.1", "169.254.1.1", "255.255.255.255", "::", "fe80::1", "ff02::1"] {
+            assert!(!routable(refused.parse().unwrap()), "{refused}");
+        }
+    }
 }

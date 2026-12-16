@@ -18,7 +18,6 @@ pub type PeerRelays = BTreeMap<EndpointId, String>;
 pub enum NetworkMode {
     Hosted {
         cloud_url: String,
-        #[serde(default)]
         relays: Vec<String>,
     },
     SelfHosted {
@@ -216,9 +215,7 @@ fn finish_resolve(query: &str, matches: Vec<EndpointId>) -> Result<EndpointId, S
 
 #[derive(Clone, Default, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Ports {
-    #[serde(default)]
     pub v4: u16,
-    #[serde(default)]
     pub v6: u16,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub by_ip: BTreeMap<IpAddr, u16>,

@@ -525,6 +525,32 @@ mod tests {
     }
 
     #[test]
+    fn colored_output_is_conserved_across_every_byte_split() {
+        let input = "\x1b[31mred \x1b[1;38;5;208morange\x1b[0m blue ✓\r\nplain\x1b[0m\r\n".as_bytes();
+        let complete = {
+            let mut screen = Screen::new(80, 24, 1 << 20);
+            let mut relay = Relay::default();
+            let out = relay.feed(&mut screen, input);
+            (out, screen.plain_text())
+        };
+        for cut in 0..=input.len() {
+            for bytewise in [false, true] {
+                let mut screen = Screen::new(80, 24, 1 << 20);
+                let mut relay = Relay::default();
+                let out = if bytewise {
+                    feed_bytewise(&mut relay, &mut screen, input)
+                } else {
+                    let mut out = relay.feed(&mut screen, &input[..cut]);
+                    out.extend(relay.feed(&mut screen, &input[cut..]));
+                    out
+                };
+                assert_eq!(out, complete.0, "cut={cut} bytewise={bytewise}");
+                assert_eq!(screen.plain_text(), complete.1, "cut={cut} bytewise={bytewise}");
+            }
+        }
+    }
+
+    #[test]
     fn long_strings_pass_through_untouched() {
         let mut screen = Screen::new(80, 24, 1 << 20);
         let mut relay = Relay::default();

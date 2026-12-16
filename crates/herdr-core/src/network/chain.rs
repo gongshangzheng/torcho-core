@@ -76,7 +76,6 @@ impl<'de> Deserialize<'de> for Scope {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
 pub struct Policy {
     pub inbound: Scope,
     pub outbound: Scope,
@@ -146,7 +145,6 @@ pub enum Op {
     },
     SetExpiry {
         target: EndpointId,
-        #[serde(default)]
         expires_at: Option<u64>,
     },
     SetRelays {

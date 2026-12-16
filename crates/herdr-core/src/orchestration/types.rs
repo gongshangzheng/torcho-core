@@ -74,16 +74,13 @@ pub struct LeaseRecord {
 /// The workspace file's on-disk shape.
 #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
 pub struct WorkspaceFile {
-    #[serde(default)]
     pub repos: BTreeMap<String, RepoRecord>,
-    #[serde(default)]
     pub workspaces: BTreeMap<String, WorkspaceRecord>,
 }
 
 /// The lease file's on-disk shape.
 #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
 pub struct LeaseFile {
-    #[serde(default)]
     pub leases: BTreeMap<String, LeaseRecord>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub generations: BTreeMap<String, u64>,

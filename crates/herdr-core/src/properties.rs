@@ -699,3 +699,109 @@ fn the_state_lock_depth_is_tracked_outside_debug_assertions_too() {
     drop(core);
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[tokio::test]
+async fn document_only_snapshot_omits_terminals_and_keeps_full_subscribers() {
+    let root = scratch("snapshot-projection");
+    let paths = crate::paths::Paths {
+        coordinator_token_path: root.join("torcho/coordinator.token"),
+        socket: root.join("run/core.sock"),
+        holder_socket: root.join("run/core.holder.sock"),
+        state: root.join("state"),
+        config: root.join("config.toml"),
+    };
+    paths.create_dirs().expect("dirs");
+    let core =
+        Core::start(paths, crate::api::CoreInfo { id: "test".into(), name: "test".into() }).expect("core starts");
+    {
+        let mut st = core.lock();
+        st.reg
+            .create(NewTerminal { argv: vec!["true".into()], cwd: "/".into(), ..Default::default() }, 1)
+            .expect("terminal creates");
+        let docs_only = crate::events::Filter { docs: vec!["torcho.board".into()], ..Default::default() };
+        let snapshot = core.snapshot(&st, &docs_only);
+        assert_eq!(snapshot["terminals"], json!([]), "a document-only snapshot carries no terminal record");
+        let full = core.snapshot(&st, &crate::events::Filter::default());
+        assert_eq!(full["terminals"].as_array().map(Vec::len), Some(1), "an unfiltered snapshot carries it");
+    }
+    drop(core);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[tokio::test]
+async fn reconcile_run_notice_wakes_waiters() {
+    let root = scratch("reconcile-notify");
+    let paths = crate::paths::Paths {
+        coordinator_token_path: root.join("torcho/coordinator.token"),
+        socket: root.join("run/core.sock"),
+        holder_socket: root.join("run/core.holder.sock"),
+        state: root.join("state"),
+        config: root.join("config.toml"),
+    };
+    paths.create_dirs().expect("dirs");
+    let core =
+        Core::start(paths, crate::api::CoreInfo { id: "test".into(), name: "test".into() }).expect("core starts");
+    let notified = core.changed.notified();
+    tokio::pin!(notified);
+    notified.as_mut().enable();
+    {
+        let mut st = core.lock();
+        core.reconcile_runs(&mut st, None);
+    }
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), notified).await.is_ok(),
+        "reconcile wakes run.wait after saving state"
+    );
+    drop(core);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn equivalent_repository_paths_match_and_escapes_refuse() {
+    use crate::orchestration::workspace::{Table as WorkspaceTable, validate_root_containment, workspace_path};
+    let root = scratch("canonical-path");
+    let real = root.join("real");
+    std::fs::create_dir_all(&real).expect("real dir");
+    let configured = root.join("worktrees");
+    std::fs::create_dir_all(&configured).expect("configured dir");
+    #[cfg(unix)]
+    let alias = {
+        let alias = root.join("alias");
+        std::os::unix::fs::symlink(&real, &alias).expect("alias");
+        alias
+    };
+    #[cfg(not(unix))]
+    let alias = real.clone();
+    let mut table = WorkspaceTable::default();
+    let record = table.register_repository_with_common_dir(&alias, 1).expect("registers");
+    assert_eq!(table.repo_by_common_dir(&real).expect("canonical spelling matches").repo_id, record.repo_id);
+    assert!(validate_root_containment(&configured, &configured.join("inside")).is_ok());
+    assert_eq!(
+        validate_root_containment(&configured, &root.join("outside")).expect_err("outside refuses").kind,
+        crate::orchestration::workspace::KIND_NAME
+    );
+    assert_eq!(
+        validate_root_containment(&configured, &configured.join("..").join("outside"))
+            .expect_err("parent segment refuses")
+            .kind,
+        crate::orchestration::workspace::KIND_NAME
+    );
+    assert!(workspace_path(&configured, "repo", "slot").is_ok());
+    assert!(workspace_path(&configured, "..", "slot").is_err());
+    assert!(workspace_path(&configured, "repo", "../slot").is_err());
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn an_identical_run_write_does_not_dirty_the_table() {
+    let record = sample_record(State::Executing);
+    let mut table = Table::default();
+    table.put(record.clone()).expect("first write");
+    assert!(table.take_dirty(), "a new record dirties the table");
+    table.put(record.clone()).expect("identical rewrite");
+    assert!(!table.take_dirty(), "a byte-identical record queues no new snapshot");
+    let mut changed = record;
+    changed.updated_ms += 1;
+    table.put(changed).expect("changed write");
+    assert!(table.take_dirty(), "a changed record dirties the table");
+}

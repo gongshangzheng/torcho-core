@@ -56,9 +56,7 @@ pub struct Gate {
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct SavedGate {
     last_human_ms: u64,
-    #[serde(default)]
     held: Vec<u8>,
-    #[serde(default)]
     held_human: bool,
     draft: usize,
     pasting: bool,
