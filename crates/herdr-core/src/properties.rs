@@ -789,6 +789,15 @@ fn equivalent_repository_paths_match_and_escapes_refuse() {
     assert!(workspace_path(&configured, "repo", "slot").is_ok());
     assert!(workspace_path(&configured, "..", "slot").is_err());
     assert!(workspace_path(&configured, "repo", "../slot").is_err());
+    assert!(workspace_path(&configured, "repo\0", "slot").is_err(), "NUL in the repository slot is refused");
+    assert!(workspace_path(&configured, "repo", "slot\0").is_err(), "NUL in the workspace name is refused");
+    let nul_root = PathBuf::from(format!("{}\0", configured.display()));
+    assert!(workspace_path(&nul_root, "repo", "slot").is_err(), "NUL in the configured root is refused");
+    let nul_requested = configured.join("in\0side");
+    assert_eq!(
+        validate_root_containment(&configured, &nul_requested).expect_err("NUL path refuses").kind,
+        crate::orchestration::workspace::KIND_NAME
+    );
     let _ = std::fs::remove_dir_all(root);
 }
 

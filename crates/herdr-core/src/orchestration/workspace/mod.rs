@@ -213,6 +213,7 @@ fn validate_single_segment(label: &str, value: &str) -> Result<(), RpcError> {
         || value == ".."
         || value.contains('/')
         || value.contains('\\')
+        || value.contains('\0')
         || Path::new(value).components().count() != 1
     {
         return Err(err(
@@ -234,6 +235,13 @@ pub fn canonical_or_self(path: &Path) -> PathBuf {
 /// Canonicalizes `path` by resolving its deepest existing ancestor and
 /// re-attaching any not-yet-created trailing segments (rejecting `..`).
 pub fn canonicalize_with_ancestor(path: &Path) -> Result<PathBuf, RpcError> {
+    if path.to_string_lossy().contains('\0') {
+        return Err(err(
+            KIND_NAME,
+            format!("path {} must not contain NUL", path.display()),
+            "use a path under an existing directory".into(),
+        ));
+    }
     let mut missing = Vec::new();
     let mut cursor = path;
     loop {
@@ -311,6 +319,13 @@ pub fn validate_root_containment(configured_root: &Path, requested_root: &Path) 
 pub fn workspace_path(root: &Path, repo_name: &str, name: &str) -> Result<PathBuf, RpcError> {
     validate_single_segment("repository slot name", repo_name)?;
     validate_single_segment("workspace name", name)?;
+    if root.to_string_lossy().contains('\0') {
+        return Err(err(
+            KIND_NAME,
+            format!("workspace root {} must not contain NUL", root.display()),
+            "provide a path inside worktree_root".into(),
+        ));
+    }
     if root.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
         return Err(err(
             KIND_NAME,

@@ -46,6 +46,10 @@ unconfigured or outside roots.
 - *WHEN* a requested path or ~root~ parameter resolves outside the configured ~worktree_root~
 - *THEN* the refusal is typed, and neither directories nor a record are created
 
+*** Scenario: NUL in a path or name is refused
+- *WHEN* a repository slot name, workspace name, configured root, or requested root contains a NUL byte
+- *THEN* the operation refuses with a typed refusal and creates no directories or records
+
 *** Scenario: Isolated tests configure the same root without a bypass
 - *WHEN* an integration test sets ~TORCHO_WORKTREE_ROOT~ or test ~config.toml~ ~worktree_root~ to a directory under its ~/var/tmp~ session root
 - *THEN* creation and containment checks execute through the exact production path without any production bypass switch
