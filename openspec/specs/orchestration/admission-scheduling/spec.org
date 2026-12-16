@@ -144,9 +144,9 @@ SHALL be sampled over their machine line.
 - *WHEN* a leaf targets a machine
 - *THEN* the load, free CPU, and memory figures are read by executing the probe on that machine and the report names that machine
 
-*** Scenario: A probe answer without the five-minute load is refused
+*** Scenario: A legacy probe answer without the five-minute load still samples
 - *WHEN* remote probe output carries ~load1~, ~cpus~, ~available~, and ~cpu_free~ with no ~load5~ line
-- *THEN* sampling fails naming ~load5~ and admission admits nothing for that host in that pass
+- *THEN* the sample takes its five-minute load from the one-minute load for observation and admission proceeds under the CPU and memory budget
 
 *** Scenario: Sampling failure refuses rather than assumes capacity
 - *WHEN* a sample cannot be taken for the target host
