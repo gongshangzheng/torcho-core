@@ -419,7 +419,8 @@ fn supervision_manual_limits_description_pointers_and_reference_details() {
         assert!(text.len() <= 32_768, "{path} bytes: {}", text.len());
     }
     assert!(ADMISSION_AND_GRAPH.contains("memory_pressure") && ADMISSION_AND_GRAPH.contains("hw.memsize"));
-    assert!(ADMISSION_AND_GRAPH.contains("load1") && ADMISSION_AND_GRAPH.contains("load5"));
+    assert!(ADMISSION_AND_GRAPH.contains("cpu_free") && ADMISSION_AND_GRAPH.contains("CPU_SAFETY_FLOOR_PERCENT"));
+    assert!(ADMISSION_AND_GRAPH.contains("WORKER_CPU_MILLICORES") && ADMISSION_AND_GRAPH.contains("slots_in_use"));
     assert!(ADMISSION_AND_GRAPH.contains("startup_reconcile_pending"));
     assert!(WORKED_EXAMPLES.contains("## Normal delegated run"));
     assert!(WORKED_EXAMPLES.contains("## Direct task"));

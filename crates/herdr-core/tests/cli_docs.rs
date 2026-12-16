@@ -352,7 +352,7 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         ("references/worked-examples.md", &["delegate", "acceptance", "handover"][..]),
         ("references/roles-and-profiles.md", &["role profiles", "TORCHO_ROLE", "--append-system-prompt"][..]),
         ("references/capabilities-and-tokens.md", &["coordinator token", "0600", "lease"][..]),
-        ("references/admission-and-graph.md", &["resource window", "load1", "delegate"][..]),
+        ("references/admission-and-graph.md", &["resource window", "free CPU", "delegate"][..]),
         ("references/lifecycle-and-rounds.md", &["rounds[]", "final_text", "notes = false"][..]),
     ] {
         let pointer = supervision

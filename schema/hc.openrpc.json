@@ -48,10 +48,16 @@
         "type": "object"
       },
       "Capacity": {
-        "description": "The window this sample allows, and the occupancy it is read against.",
+        "description": "The additional worker slots this sample allows, and the occupancy observed\nbeside them. `slots_in_use` is reported for inspection and is not deducted\nfrom `window`, because the sampled remaining resources already reflect it.",
         "properties": {
           "available_bytes": {
             "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cpu_free_percent": {
+            "format": "uint8",
+            "maximum": 255,
             "minimum": 0,
             "type": "integer"
           },
@@ -70,9 +76,6 @@
             "format": "double",
             "type": "number"
           },
-          "load_limited": {
-            "type": "boolean"
-          },
           "slots_in_use": {
             "format": "uint32",
             "minimum": 0,
@@ -87,9 +90,9 @@
         "required": [
           "window",
           "slots_in_use",
-          "load_limited",
           "load1",
           "cpus",
+          "cpu_free_percent",
           "available_bytes"
         ],
         "type": "object"

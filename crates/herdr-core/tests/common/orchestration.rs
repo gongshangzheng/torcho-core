@@ -243,9 +243,11 @@ pub fn delegate_call(conn: &mut super::Conn, id: u64, params: Value) -> Value {
     let mut req_id = id;
     loop {
         let reply = conn.call(req_id, "run.delegate", params.clone());
-        let ceiling = reply["error"]["data"]["kind"].as_str() == Some("leaf_held")
-            && reply["error"]["message"].as_str().is_some_and(|m| m.contains("ceiling"));
-        if !ceiling || std::time::Instant::now() >= deadline {
+        let resource_held = reply["error"]["data"]["kind"].as_str() == Some("leaf_held")
+            && reply["error"]["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("resource_pressure") || m.contains("window") || m.contains("floor"));
+        if !resource_held || std::time::Instant::now() >= deadline {
             return reply;
         }
         req_id += 1;

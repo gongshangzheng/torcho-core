@@ -31,8 +31,9 @@ Exact flags: `torcho <command> --help`. This manual prints with
   mode `0600`, `install-local` token migration, lease audit/release, or
   `torcho lease clear-barrier` discretionary reasons.
 - Read `references/admission-and-graph.md` when checking the admission resource
-  window/headroom formula (`memory_pressure`, `load1`, `load5`), diagnosing
-  `startup_reconcile_pending`, or reviewing delegate admission examples.
+  window/headroom formula (`memory_pressure`, free CPU, per-worker budgets),
+  diagnosing `startup_reconcile_pending`, or reviewing delegate admission
+  examples.
 - Read `references/lifecycle-and-rounds.md` when running a long-lived planner
   across rounds, reading `rounds[]`/`final_text`/`delivered_ms`, diagnosing
   round-end back-propagation or `notes = false`, choosing interactive versus
@@ -133,9 +134,10 @@ Admission planning runs on demand for `torcho delegate` and `torcho graph`.
 If startup audit scanning, table loading, or reconciliation failed, both
 commands refuse with `startup_reconcile_pending` until `torcho doctor` resolves
 the cause or clears the recovery barrier with a recorded reason. Admission also
-applies a host resource window and headroom cap under memory/load pressure;
-read `references/admission-and-graph.md` for the memory floor, `hw.memsize`
-formula, per-CPU load tiers, and delegate admission examples.
+applies a host resource window sized by remaining memory and free CPU, with
+2 GiB / 1 GiB memory and 10 percent / 1000 millicore CPU budgets; read
+`references/admission-and-graph.md` for the memory_pressure/hw.memsize formula,
+the unified memory note, and delegate admission examples.
 
 `torcho delegate` checks the change graph, atomically admits and flushes the
 `Admitted` record before creating or reusing the workspace, starts the terminal

@@ -24,8 +24,8 @@ fn long_conn(s: &Session) -> Conn {
     Conn { reader: std::io::BufReader::new(stream.try_clone().expect("clone")), writer: stream }
 }
 
-/// Delegate, retrying while admission reports the resource ceiling (the
-/// host-load refusal the direct-delegate suite also waits out).
+/// Delegate, retrying while admission reports resource pressure or a full
+/// window (the host-resource holds this suite and direct-delegate wait out).
 fn delegate_ok(s: &Session, params: Value) -> Value {
     let deadline = Instant::now() + Duration::from_secs(240);
     loop {
@@ -35,9 +35,9 @@ fn delegate_ok(s: &Session, params: Value) -> Value {
             return result;
         }
         let message = reply["error"]["message"].as_str().unwrap_or_default();
-        let ceiling =
-            message.contains("ceiling") || message.contains("resource_pressure") || message.contains("window");
-        if !ceiling || Instant::now() >= deadline {
+        let resource_held =
+            message.contains("resource_pressure") || message.contains("window") || message.contains("floor");
+        if !resource_held || Instant::now() >= deadline {
             panic!("delegate failed: {reply}");
         }
         std::thread::sleep(Duration::from_secs(2));

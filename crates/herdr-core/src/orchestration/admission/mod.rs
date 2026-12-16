@@ -13,12 +13,9 @@ use std::path::PathBuf;
 
 pub mod sample;
 pub use sample::{
-    Exec, KIND_SAMPLE, LOAD_PER_CPU_CEILING, LOAD_PER_CPU_HALF, LOAD_PER_CPU_SINGLE, PROBE, SAFETY_FLOOR_BYTES,
-    SAMPLE_MAX_AGE_MS, SAMPLE_TIMEOUT_MS, Sample, WORKER_RESERVE_BYTES, fresh, local, parse, remote,
+    CPU_SAFETY_FLOOR_PERCENT, Exec, KIND_SAMPLE, PROBE, SAFETY_FLOOR_BYTES, SAMPLE_MAX_AGE_MS, SAMPLE_TIMEOUT_MS,
+    Sample, WORKER_CPU_MILLICORES, WORKER_RESERVE_BYTES, fresh, local, parse, remote,
 };
-
-/// Admissions one pass may make; the window still bounds the concurrent total.
-pub const MAX_ADMISSIONS_PER_PASS: usize = 2;
 
 pub const KIND_STARTUP: &str = "startup_reconcile_pending";
 
@@ -50,7 +47,7 @@ pub struct RunFact {
 
 /// A direct task ready for admission on arrival: its frozen claim and the
 /// repository it was admitted against. No dependency or validation gate
-/// applies; the shared capacity, conflict, and cap rules do.
+/// applies; the shared capacity and conflict rules do.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DirectCandidate {
     pub repo_id: String,
@@ -164,43 +161,41 @@ pub fn slot_occupied(run: &RunFact, live: &BTreeMap<String, bool>) -> bool {
     }
 }
 
-/// The window this sample allows, and the occupancy it is read against.
+/// The additional worker slots this sample allows, and the occupancy observed
+/// beside them. `slots_in_use` is reported for inspection and is not deducted
+/// from `window`, because the sampled remaining resources already reflect it.
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, Default, PartialEq)]
 pub struct Capacity {
     pub host: Option<String>,
     pub window: u32,
     pub slots_in_use: u32,
-    pub load_limited: bool,
     pub load1: f64,
     pub cpus: u32,
+    pub cpu_free_percent: u8,
     pub available_bytes: u64,
 }
 
-/// `capacity` is derived, never counted twice: occupancy is the larger of the
-/// recorded slots and the sampled live terminal count, and the window is the
-/// memory past the floor divided by the per-worker reserve, derated by the
-/// effective per-CPU load.
+/// `capacity` estimates how many more workers fit in the sampled remaining
+/// resources: the smaller of the memory window (past the 2 GiB floor, 1 GiB per
+/// worker) and the CPU window (past the CPU floor percentage, 1000 millicores
+/// per worker). `slots_in_use` reports the larger of the recorded slots and the
+/// sampled live terminal count without subtracting it from the window.
 pub fn capacity(sample: &Sample, recorded_slots: u32) -> Capacity {
     let cpus = sample.cpus.max(1);
-    let effective_load = (sample.load1 + sample.load5) / 2.0 / f64::from(cpus);
     let memory_window = u32::try_from(sample.available_bytes.saturating_sub(SAFETY_FLOOR_BYTES) / WORKER_RESERVE_BYTES)
         .unwrap_or(u32::MAX);
-    let (window, load_limited) = if effective_load >= LOAD_PER_CPU_CEILING {
-        (0, true)
-    } else if effective_load >= LOAD_PER_CPU_SINGLE {
-        (memory_window.min(1), false)
-    } else if effective_load >= LOAD_PER_CPU_HALF {
-        (memory_window / 2 + memory_window % 2, false)
-    } else {
-        (memory_window, false)
-    };
+    let total_millicores = u64::from(cpus) * 1_000;
+    let floor_millicores = total_millicores * u64::from(CPU_SAFETY_FLOOR_PERCENT) / 100;
+    let free_millicores = total_millicores * u64::from(sample.cpu_free_percent) / 100;
+    let cpu_window =
+        u32::try_from(free_millicores.saturating_sub(floor_millicores) / WORKER_CPU_MILLICORES).unwrap_or(u32::MAX);
     Capacity {
         host: sample.host.clone(),
-        window,
+        window: memory_window.min(cpu_window),
         slots_in_use: recorded_slots.max(sample.live_run_terminals.unwrap_or(0)),
-        load_limited,
         load1: sample.load1,
         cpus,
+        cpu_free_percent: sample.cpu_free_percent,
         available_bytes: sample.available_bytes,
     }
 }
@@ -217,7 +212,6 @@ pub enum HeldReason {
     WindowFull,
     WriteDomainConflict,
     ResourceConflict,
-    Capped,
 }
 
 impl HeldReason {
@@ -230,7 +224,6 @@ impl HeldReason {
             HeldReason::WindowFull => "window_full",
             HeldReason::WriteDomainConflict => "write_domain_conflict",
             HeldReason::ResourceConflict => "resource_conflict",
-            HeldReason::Capped => "capped",
         }
     }
 }
@@ -557,35 +550,27 @@ pub fn plan(
             hold(&mut plan, reason, detail, Some(conflict));
             continue;
         }
-        let slot = capacity.slots_in_use.wrapping_add(admitted.len() as u32);
         if capacity.window == 0 {
-            hold(
-                &mut plan,
-                HeldReason::ResourcePressure,
-                if capacity.load_limited {
-                    format!("the effective load is at the ceiling on {} CPUs", capacity.cpus)
-                } else {
-                    format!(
-                        "less than the {} MiB floor plus one {} MiB worker reserve is available",
-                        SAFETY_FLOOR_BYTES >> 20,
-                        WORKER_RESERVE_BYTES >> 20
-                    )
-                },
-                None,
-            );
+            let memory_room = capacity.available_bytes.saturating_sub(SAFETY_FLOOR_BYTES) / WORKER_RESERVE_BYTES;
+            let detail = if memory_room == 0 {
+                format!(
+                    "less than the {} MiB floor plus one {} MiB worker reserve is available",
+                    SAFETY_FLOOR_BYTES >> 20,
+                    WORKER_RESERVE_BYTES >> 20
+                )
+            } else {
+                format!(
+                    "less than the {CPU_SAFETY_FLOOR_PERCENT} percent CPU floor plus one {WORKER_CPU_MILLICORES} \
+                     millicore worker budget is free on {} CPUs",
+                    capacity.cpus
+                )
+            };
+            hold(&mut plan, HeldReason::ResourcePressure, detail, None);
             continue;
         }
+        let slot = admitted.len() as u32;
         if slot >= capacity.window {
-            hold(&mut plan, HeldReason::WindowFull, format!("the window of {} is occupied", capacity.window), None);
-            continue;
-        }
-        if admitted.len() >= MAX_ADMISSIONS_PER_PASS {
-            hold(
-                &mut plan,
-                HeldReason::Capped,
-                format!("this pass admits at most {MAX_ADMISSIONS_PER_PASS}; the window still has room"),
-                None,
-            );
+            hold(&mut plan, HeldReason::WindowFull, format!("the window of {} is full", capacity.window), None);
             continue;
         }
         let admission = Admission {

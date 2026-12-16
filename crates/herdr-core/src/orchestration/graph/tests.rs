@@ -320,8 +320,8 @@ fn held_plan() -> crate::orchestration::admission::TargetResult {
             key: crate::orchestration::run::TaskKey::OpenSpec("c".into(), "id-1.3".into()),
             leaf: "id-1.3".into(),
             position: "1.3".into(),
-            reason: HeldReason::Capped,
-            detail: "this pass admits at most 2".into(),
+            reason: HeldReason::WindowFull,
+            detail: "the window of 2 is full".into(),
             conflict: None,
         }],
         refusal: None,
@@ -344,9 +344,9 @@ fn report_explains_a_held_leaf() {
         },
         ..Default::default()
     };
-    let mut capped = leaf("1.3", &["c.rs"], &["worktree/neomacs"]);
-    capped.id = "id-1.3".into();
-    let source = Ok(GraphFacts { leaves: vec![one, blocked, capped], accepted: Ok(()) });
+    let mut waiting = leaf("1.3", &["c.rs"], &["worktree/neomacs"]);
+    waiting.id = "id-1.3".into();
+    let source = Ok(GraphFacts { leaves: vec![one, blocked, waiting], accepted: Ok(()) });
     let report = report("c", "repo1", &source, &held_plan(), &[], 1_000);
     assert_eq!(report.counts.leaves, 3);
     assert_eq!(report.counts.admitted, 1);
@@ -362,11 +362,11 @@ fn report_explains_a_held_leaf() {
     assert_eq!((blocked.admission.as_str(), blocked.readiness.as_str()), ("not_startable", "blocked"));
     assert_eq!(blocked.blocked_by[0].reason, "not_delivered", "the blocker names the CLI's reason");
     assert_eq!(blocked.blocked_by[0].dependency, "id-1.1");
-    let capped = &report.leaves[2];
-    assert_eq!((capped.admission.as_str(), capped.readiness.as_str()), ("held", "ready"));
-    assert_eq!(capped.reason.as_deref(), Some("capped"));
-    assert_eq!(capped.checkout.as_deref(), Some("neomacs"), "the checkout token is the workspace name");
-    assert_eq!(capped.detail, "this pass admits at most 2");
+    let waiting = &report.leaves[2];
+    assert_eq!((waiting.admission.as_str(), waiting.readiness.as_str()), ("held", "ready"));
+    assert_eq!(waiting.reason.as_deref(), Some("window_full"));
+    assert_eq!(waiting.checkout.as_deref(), Some("neomacs"), "the checkout token is the workspace name");
+    assert_eq!(waiting.detail, "the window of 2 is full");
 }
 
 #[test]

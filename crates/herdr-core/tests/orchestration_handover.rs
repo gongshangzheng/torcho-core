@@ -413,7 +413,7 @@ fn holder_lost_parks_needs_human_with_blocked_lease_and_workspace_delegate_refus
         let kind = reply["error"]["data"]["kind"].as_str().unwrap_or_default();
         assert!(
             kind == "workspace_busy" || kind == "leaf_held",
-            "{ws_id} must refuse fail-closed (workspace_busy, or leaf_held if host load is at ceiling): {reply}"
+            "{ws_id} must refuse fail-closed (workspace_busy, or leaf_held if host is under resource pressure): {reply}"
         );
         if kind == "workspace_busy" {
             assert!(reply["error"]["message"].as_str().is_some_and(|m| m.contains(ws_id)), "{reply}");
