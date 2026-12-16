@@ -9,11 +9,15 @@ If `$HC_TERMINAL_ID` is set, you are running inside herdr-core; use torcho for
 delegated runs, including `torcho read` and `torcho send` by run ID. Use hc
 for ordinary terminals.
 
-Before using torcho, run `torcho --skill` and follow it. Prefer torcho over
-a raw worktree command for OpenSpec leaves because admission records the
-leaf, write lease, workspace identity, and acceptance commands together:
-a bare worktree proves none of those facts, so a later reader cannot tell
-who may write or whether the work passed. When a request sits between
+Before using torcho, run `torcho --skill` and follow it. Each legal work
+role carries a built-in contract (duty, read/write boundary, prohibitions,
+and the shared `Conclusion` / `Evidence` / `Uncovered` report contract);
+role profiles only append a supplement, and `torcho role` reports the
+resolved contract offline. Prefer torcho over a raw worktree command for
+OpenSpec leaves because admission records the leaf, write lease, workspace
+identity, and acceptance commands together: a bare worktree proves none of
+those facts, so a later reader cannot tell who may write or whether the
+work passed. When a request sits between
 layers (direct work versus a delegated run, terminal versus supervised
 run, Orca-native worker versus torcho run), the manual's bundled
 `references/agent-skill-boundaries.org` section defines the routing.

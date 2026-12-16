@@ -18,6 +18,7 @@ pub mod persistence;
 pub mod report;
 pub mod role_adapters;
 pub mod role_config;
+pub mod role_defaults;
 pub mod roles;
 pub mod run;
 pub mod swarm;

@@ -126,7 +126,11 @@ fn role_detail_shows_lowered_permission_project_profile_skills_and_lifecycle() {
     assert_eq!(value["lifecycle"], json!({"reclaim_policy": "never", "survival": "independent"}));
     assert_eq!(value["profile"]["source"], profile.display().to_string());
     assert_eq!(value["profile"]["level"], "project");
-    assert_eq!(value["profile"]["body"], "Plan the change.\nCheck the edges.");
+    let body = value["profile"]["body"].as_str().expect("body");
+    assert!(body.contains("## Role contract: planner"), "{body}");
+    assert!(body.contains("## Report contract"), "{body}");
+    assert!(body.ends_with("## Profile supplement\n\nPlan the change.\nCheck the edges."), "{body}");
+    assert_eq!(body.matches("Conclusion:").count(), 1, "{body}");
     assert_eq!(value["profile"]["skill_entries"], json!(["review-skill"]));
     assert_eq!(value["profile"]["skills"], json!([skill.display().to_string()]));
     assert_eq!(
@@ -145,6 +149,27 @@ fn role_detail_shows_lowered_permission_project_profile_skills_and_lifecycle() {
 }
 
 #[test]
+fn role_detail_without_a_profile_shows_the_builtin_contract() {
+    let root = scratch();
+    let checkout = root.join("checkout");
+    let out = run(&root, &checkout, &["role", "architect", "--json"]);
+    let value = json_stdout(&out);
+    assert_eq!(value["work_role"], "architect");
+    assert_eq!(value["effective_permission"], "planner");
+    assert!(value["profile"]["source"].is_null());
+    assert_eq!(value["profile"]["level"], "none");
+    let body = value["profile"]["body"].as_str().expect("body");
+    assert!(body.contains("## Role contract: architect"), "{body}");
+    assert!(body.contains("AGENTS.md is the only repository file you may write"), "{body}");
+    assert!(body.contains("## Report contract"), "{body}");
+    assert!(body.contains("Conclusion:") && body.contains("Evidence:") && body.contains("Uncovered:"));
+    assert_eq!(body.matches("Conclusion:").count(), 1, "{body}");
+    assert!(!checkout.join(".torcho").exists(), "detail created a profile directory");
+    assert!(!root.join("state").exists(), "detail wrote state");
+    fs::remove_dir_all(root).expect("clean up");
+}
+
+#[test]
 fn role_checkout_flag_reads_profiles_from_another_checkout() {
     let root = scratch();
     let cwd = root.join("checkout");
@@ -158,11 +183,15 @@ fn role_checkout_flag_reads_profiles_from_another_checkout() {
     assert_eq!(value["checkout"], std::path::absolute(&other).expect("abs").display().to_string());
     assert_eq!(value["profile"]["source"], other_profile.display().to_string());
     assert_eq!(value["profile"]["level"], "project");
-    assert_eq!(value["profile"]["body"], "other body");
+    let body = value["profile"]["body"].as_str().expect("other body");
+    assert!(body.contains("## Role contract: planner"));
+    assert!(body.ends_with("## Profile supplement\n\nother body"), "{body}");
     let out = run(&root, &cwd, &["role", "planner", "--json"]);
     let value = json_stdout(&out);
     assert_eq!(value["profile"]["source"], cwd_profile.display().to_string());
-    assert_eq!(value["profile"]["body"], "cwd body");
+    let body = value["profile"]["body"].as_str().expect("cwd body");
+    assert!(body.contains("## Role contract: planner"));
+    assert!(body.ends_with("## Profile supplement\n\ncwd body"), "{body}");
     fs::remove_dir_all(root).expect("clean up");
 }
 
@@ -192,6 +221,7 @@ fn role_unknown_words_and_invalid_profiles_fail_with_typed_errors() {
     for (role, text, kind, hint) in [
         ("worker", "---\npermission: reviewer\n---\n", "invalid_role_profile", "frontmatter"),
         ("architect", "---\npermission: planner\n", "invalid_role_profile", "frontmatter"),
+        ("executor", "---\nunknown: value\n---\n", "invalid_role_profile", "unknown frontmatter key"),
         ("reviewer", "---\nskills: absent-skill\n---\n", "role_skill_not_found", "skills entry"),
     ] {
         write_profile(&checkout, role, text);
@@ -214,6 +244,7 @@ fn role_unknown_words_and_invalid_profiles_fail_with_typed_errors() {
     for (role, kind) in [
         ("worker", "invalid_role_profile"),
         ("architect", "invalid_role_profile"),
+        ("executor", "invalid_role_profile"),
         ("reviewer", "role_skill_not_found"),
     ] {
         let row = rows.iter().find(|row| row["work_role"] == role).expect("role row");

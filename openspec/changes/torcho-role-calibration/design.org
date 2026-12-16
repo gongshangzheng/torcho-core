@@ -1,0 +1,67 @@
+#+TITLE: Design
+
+* Context
+
+本变更在 ~torcho-core~ 仓库中校准工作角色定义与角色配置加载行为。提案分支已 rebase 到本地 ~master~ 的 ~bb7bed4~，保留阶段一提案内容（原提交 ~8bea631~ 在 rebase 后为提案提交）；当前基线已经包含 Item 92 的 ~torcho role~ 命令，以及并发变更 #104 的权限操作持有表与令牌门禁、#103 的面板与窗口逻辑。实现范围是标准工作角色的内置契约、两级 profile 的合并与校验、角色说明文件生成、~torcho role~ 展示字段、技能目录搜索顺序的一致性测试与相关文档。
+
+当前实现的角色配置位于 ~crates/herdr-core/src/orchestration/role_config.rs~。它读取用户级 profile（~$XDG_CONFIG_HOME/torcho/roles/<role>.md~，未设置时回落 ~$HOME/.config/torcho/roles/<role>.md~）和项目级 profile（~<checkout>/.torcho/roles/<role>.md~），项目级覆盖用户级。现有实现把 profile 正文直接作为角色说明正文；两级文件都不存在时正文为空，运行也不会写出角色说明文件。~crates/herdr-core/src/api/orchestration/role_mount.rs~ 当前只在存在外部 profile 时写入 ~<state>/orchestration/roles/<run_id>.md~。~crates/herdr-core/src/cli/role.rs~ 已提供离线查询与列表视图，因此在读取逻辑变化后需要同步展示内置契约与 profile 补充的区别。
+
+~crates/herdr-core/src/skill/roles-and-profiles.md~ 现有文字描述的两级路径、标签、环境变量和模板顺序与代码基本一致，但裸技能名搜索顺序与 ~role_config.rs~ 的实际顺序不一致；文档与测试需要按实际实现固定下来。主人已经批准本变更的方向：十个合法工作角色由核心拥有封闭的内置契约，包含职责、读写边界、禁止事项，以及共享的 ~Conclusion:/Evidence:/Uncovered:~ 三行报告契约；profile 只作为增量补充，不能删除或替换基线契约与禁止事项；D1 保持 #104 的单层派发，同时区分 ~architect~ 的只读架构角色与 ~planner~ 的规划编排角色；D3 只向角色说明注入报告契约，不改变报告捕获、验收或验证判定；D4 对未知 profile frontmatter 键给出显式诊断；D5 保持 ~writer~ 为一次性运行；D6 保持角色集合封闭。
+
+* Goals and Non-Goals
+
+** Goals
+
+- 在 ~crates/herdr-core/src/orchestration/role_defaults.rs~ 建立十个合法角色的核心内置契约，覆盖职责、读写边界、禁止事项和共享的三段报告契约。
+- 在 ~role_config.rs~ 将内置契约与两级 profile 合并：无 profile 时仍得到有效角色正文；存在 profile 时把其正文作为 ~## Profile supplement~ 追加在内置契约之后；未知 frontmatter 键以 ~invalid_role_profile~ 显式拒绝并命名未知键与允许键。
+- 在 ~api/orchestration/role_mount.rs~ 对每个派发运行生成有效的角色说明文件，使 ~TORCHO_ROLE_FILE~ 在无 profile 时也指向存在且可读的契约文件；保持目录与文件权限、失败清理和 ~run.close~ 清理语义。
+- 在 ~cli/role.rs~ 中展示无 profile 时的内置契约、profile 补充与来源，同时保持列表输出、离线行为和既有错误类型。
+- 让技能搜索顺序在实现、~roles-and-profiles.md~ 和测试中一致；同步更新 ~supervision.md~、~boundaries.org~ 和 ~skills/torcho/SKILL.md~。
+- 保持变更可 rebase：不改动 #104 的操作授权表、令牌门禁或 delegate 权限断言，不改动 #103 的面板与窗口行为，不触碰 ~MyConf~、用户 profile、已安装技能或生产核心。
+
+** Non-Goals
+
+- 不改变 #104 的权限档位、操作持有表、令牌校验或审批门禁；profile 的 ~permission~ 仍只能降低、不能越过角色封顶。
+- 不改变 #103 的面板、窗口、终端布局与显示行为。
+- 不增加新的角色词，不开放运行时自定义角色注册；~omni~ 与未声明角色词继续拒绝。
+- 不新增报告解析、验收或验证门禁；报告契约只是角色说明文本中的指令，不改变运行时对尾部输出捕获的处置。
+- 不触达 ~MyConf~ 仓库、~$HOME/.config/torcho/~ 下的真实 profile、已安装技能目录或正在运行的生产核心。
+- 本阶段不执行 Cargo、rustc 或模型调用；构建与完整测试在获批窗口执行。
+
+* Decisions
+
+** 核心拥有的封闭角色契约
+
+在 ~crates/herdr-core/src/orchestration/role_defaults.rs~ 中为十个合法角色定义固定的契约文本。每个角色契约由角色专属的职责、读写边界和禁止事项构成，并共享同一份报告契约。共享报告契约包含且只包含一个 ~## Report contract~ 段，固定使用 ~Conclusion:~、~Evidence:~ 和 ~Uncovered:~ 三个标签；它说明运行时仍通过尾部输出捕获报告，当前契约不解析、不改写验收或验证结果（D3）。~role_defaults::built_in_body(WorkRole)~ 把角色专属段和共享报告段拼成完整的基线正文。角色集合继续由 ~WorkRole~ 的十个合法词封闭管理（D6），不新增角色文件格式或运行时注册入口。
+
+~architect~ 的契约明确其架构角色保持仓库只读，唯一允许写入的仓库文件是 ~AGENTS.md~；~planner~ 的契约负责 OpenSpec 规划、变更范围与任务状态编排，业务源码实现交给被派发的执行角色（D1）。这一区分保留 #104 的单层派发语义，不引入第二层角色委派，也不改变权限操作表。~writer~ 的契约继续保持一次性运行定位，仅承担被指示的文档或文本写入任务（D5）。~role_defaults.rs~ 的单元测试遍历十个合法角色，确认契约非空、角色专属边界存在、报告契约恰好出现一次，并锁定 ~architect~ 与 ~planner~ 的差异。
+
+** 两级 profile 的合并与未知键诊断
+
+~role_config.rs~ 在读取用户级与项目级 profile 后，以项目级覆盖用户级。任何合法角色在没有外部 profile 时都返回内置契约正文，技能列表为空，~source~ 为 ~None~；因此上层不再需要区分「无角色说明」与「有内置契约」两种正文状态。存在某个 profile 时，只解析其 frontmatter 与正文；正文去除首尾空白后若非空，则以 ~## Profile supplement~ 段追加在内置契约之后。profile 正文不能替换、删除或重排内置契约及其禁止事项，不能移除共享报告契约，也不能通过空正文让角色说明变成空文件。
+
+frontmatter 只识别 ~permission~ 与 ~skills~ 两个键。出现其他键时，解析返回类型化错误 ~invalid_role_profile~，错误消息包含未知键名与允许键（~permission~、~skills~），并在提示中给出修正方向。非法 frontmatter 结构、非法权限词、高于角色封顶的权限、非法 ~skills~ 条目、路径穿越与缺失 ~SKILL.md~ 继续以既有 ~invalid_role_profile~ 或 ~role_skill_not_found~ fail-closed 拒绝；错误在创建运行、工作区、终端或租约之前产生。~role_config~ 的单元测试覆盖十个角色的默认正文、profile 补充顺序、项目覆盖用户、权限降低与抬升拒绝、未知键诊断和技能解析；集成测试覆盖无 profile 的离线详情与派发路径。
+
+** 角色说明文件的生成时机与生命周期
+
+~api/orchestration/role_mount.rs~ 的 ~RoleMount::prepare~ 对所有派发运行调用角色说明写入路径，不再以存在外部 profile 为条件。因此每次准入都会得到有效的角色说明文件，~TORCHO_ROLE_FILE~ 始终是绝对路径；文件正文包含角色头、技能条目、内置契约以及存在的 ~## Profile supplement~。文件位置仍是 ~<state>/orchestration/roles/<run_id>.md~，目录保持 ~0700~、文件保持 ~0600~，位于 Git 工作树之外，避免污染工作区的 ~git status~。启动失败时立即清理文件，运行停放、接手与排障期间保留，~run.close~ 后删除；~TORCHO_SKILLS~ 在无技能时仍以空字符串注入。~orchestration_role_profiles.rs~ 的集成测试断言无 profile 与空标题等场景也会产生文件、文件包含契约与唯一报告契约，模板首条消息中的角色正文按「模板正文、内置契约、profile 补充、任务文本」排序。
+
+~role_mount~ 的变更不触碰 #103 的面板或窗口逻辑；派发路径与 #104 的权限验证、令牌生成和操作授权保持原有调用顺序，角色契约解析只提供文本与错误，不修改授权结果。
+
+** ~torcho role~ 的离线展示
+
+~cli/role.rs~ 继续不连接核心、不读取令牌。详情输出在无 profile 时显示 ~profile_source: none (no profile file; built-in role contract applies)~ 与完整的 ~role_body:## Role contract: ...~，有 profile 时显示有效正文（内置契约加 ~## Profile supplement~）及来源路径和级别；JSON 对象继续包含 ~profile.source~、~profile.level~、~profile.body~、~profile.skill_entries~、~effective_permission~ 与操作列表。无 profile 时 ~profile.source~ 为 ~null~、~profile.level~ 为 ~"none"~，但 ~profile.body~ 不是空字符串。列表输出仍逐个展示十个角色，非法 profile 行标记为 ~invalid~ 并使列表命令退出 1，其余行继续输出。~role_cli.rs~ 与 ~cli/role.rs~ 的测试覆盖无 profile 详情、项目覆盖、技能路径、未知键失败与离线无副作用。
+
+** 技能搜索顺序与文档一致性
+
+~role_config.rs~ 的裸技能名搜索顺序保持代码事实：~<checkout>/.agents/skills/<name>~、~<checkout>/.pi/skills/<name>~、~$HOME/.pi/agent/skills/<name>~、~$HOME/.agents/skills/<name>~，取第一个存在且包含 ~SKILL.md~ 的目录。~roles-and-profiles.md~ 改写为这一顺序，并补充内置契约、profile 补充、未知键诊断与始终生成角色说明文件的说明。~supervision.md~ 的角色配置和 ~torcho role~ 段落同步说明核心内置契约与 profile 增量关系；~boundaries.org~ 增加工作角色契约与 profile 补充的边界陈述；~skills/torcho/SKILL.md~ 增加角色契约与离线查询指针。
+
+~tests/skill.rs~ 增加文档一致性断言：按顺序查找四个搜索路径并验证它们在文档中的位置递增，检查手册包含内置契约、profile 补充、未知键诊断与角色文件说明，并确认旧的无正文/忽略未知键表述不再存在；~tests/cli_docs.rs~ 继续验证角色参考文档中的命令示例可被真实 CLI 帮助树接受。文档变更不改变已安装技能或全局用户目录。
+
+** 合并顺序与并行变更边界
+
+本变更按已批准顺序与并发变更组合：~#97/#99 → #104 → #103/#105~。当前分支从包含 Item 92/93/94/95 的本地 ~master~ 基线出发，在合并或 rebase 时保持 #97/#99 的角色配置与就绪基线先入，#104 的权限操作表、令牌门禁与 delegate 权限断言后入且本变更不改写这些断言，#103/#105 的面板窗口与后续变更再入；若出现冲突，保留 #104 的操作授权语义、#103 的面板窗口行为和本变更的契约/合并语义。实现文件集中在 ~role_defaults.rs~、~role_config.rs~、~role_mount.rs~、~cli/role.rs~、相关测试和手册文件，不对 #104 的 ~roles.rs~ 操作授权表或门禁逻辑做修改，不对 #103 的面板/窗口逻辑做修改，从而使分支可继续 rebase。
+
+* Verification
+
+本阶段允许且已经规划的静态检查包括：~openspec validate torcho-role-calibration --strict~、~git diff --check~、针对角色参考文档与技能顺序的静态检索，以及尽可能使用 ~rustfmt --check~；当前环境执行 ~rustfmt --version~ 曾触发 trap，若仍不可用则记录为未执行门禁。构建与运行时验证在获批窗口执行：相关库测试（~orchestration::role_defaults~、~orchestration::role_config~）、集成测试（~role_cli~、~orchestration_role_profiles~、~orchestration_role_admission~、~skill~、~cli_docs~），以及完整 ~cargo fmt --all -- --check~、~cargo clippy --locked --workspace --all-targets -- -D warnings~、~just check~（含 M0 schema 与兼容性测试）。未运行的 Cargo、rustc 和模型调用不得在交付状态中标记为通过。

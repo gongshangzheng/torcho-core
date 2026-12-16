@@ -275,7 +275,14 @@ fn delegate_mounts_labels_name_environment_and_role_file_outside_the_worktree() 
         "title: Mount probe leaf",
         run_line.as_str(),
         "skills: probe-skill",
+        "## Role contract: architect",
+        "AGENTS.md is the only repository file you may write",
+        "## Profile supplement",
         "Architect role body.",
+        "## Report contract",
+        "Conclusion:",
+        "Evidence:",
+        "Uncovered:",
     ] {
         assert!(content.contains(needle), "role file misses {needle:?}: {content}");
     }
@@ -313,9 +320,17 @@ fn empty_environment_values_titles_and_cleanup_are_observable() {
     assert_eq!(observed.env["TORCHO_ROLE"], "writer");
     assert_eq!(observed.env["TORCHO_PERM"], "worker");
     assert_eq!(observed.env["TORCHO_SKILLS"], "", "no skills is an empty string, not unset");
-    assert_eq!(observed.env["TORCHO_ROLE_FILE"], "", "no profile is an empty string, not unset");
+    let long_role_file = role_file(&s, &long_id);
+    assert_eq!(
+        observed.env["TORCHO_ROLE_FILE"],
+        long_role_file.display().to_string(),
+        "built-in contract writes a role file even without a profile"
+    );
     assert_eq!(observed.env["TORCHO_RUN_ID"], long_id);
-    assert!(!role_file(&s, &long_id).exists());
+    let long_content = std::fs::read_to_string(&long_role_file).expect("built-in role file");
+    assert!(long_content.contains("## Role contract: writer"), "{long_content}");
+    assert!(long_content.contains("## Report contract"), "{long_content}");
+    assert!(long_content.contains("Conclusion:") && long_content.contains("Uncovered:"), "{long_content}");
     kill_and_settle(&mut conn, &long_id);
 
     std::fs::remove_file(&obs).expect("reset obs");
@@ -325,6 +340,9 @@ fn empty_environment_values_titles_and_cleanup_are_observable() {
     wait_observed(&obs, "ARG=empty");
     let observed = read_observed(&obs);
     assert_eq!(observed.env["TORCHO_TITLE"], leaf_empty, "empty leaf title falls back to leaf id");
+    assert_eq!(observed.env["TORCHO_ROLE_FILE"], role_file(&s, &empty_id).display().to_string());
+    let empty_content = std::fs::read_to_string(role_file(&s, &empty_id)).expect("empty-title role file");
+    assert!(empty_content.contains("## Role contract: writer"), "{empty_content}");
     let terminal = conn.call(32, "terminal.get", json!({"terminal": empty["terminal"]}));
     assert_eq!(terminal["result"]["labels"]["torcho.title"], leaf_empty, "{terminal}");
     kill_and_settle(&mut conn, &empty_id);
@@ -369,11 +387,16 @@ fn template_order_and_pi_adaptation_are_real() {
     assert_eq!(observed.env["TORCHO_ROLE_FILE"].as_str(), file_arg.as_str());
     let captured = std::fs::read_to_string(&capture).expect("capture");
     let normalized = captured.replace("\r\n", "\n").replace('\r', "\n");
+    let expected = format!(
+        "Template body line.\n\n{}\n\n## Profile supplement\n\nReviewer role body.\n\ntask text",
+        herdr_core::orchestration::role_defaults::built_in_body(herdr_core::orchestration::roles::WorkRole::Reviewer)
+    );
     assert_eq!(
         normalized.trim_end(),
-        "Template body line.\n\nReviewer role body.\n\ntask text",
-        "first message order is template body, role body, task"
+        expected,
+        "first message order is template body, built-in role contract, profile supplement, task"
     );
+    assert_eq!(normalized.matches("Conclusion:").count(), 1, "one shared report contract: {normalized}");
     kill_and_settle(&mut conn, &run_id);
 }
 

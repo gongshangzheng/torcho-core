@@ -93,17 +93,15 @@ fn detail(roots: &Roots, work_role: WorkRole) -> Result<(Option<Out>, i32), RpcE
     match (&profile.source, level) {
         (Some(source), level) => {
             human.push_str(&format!("profile_source: {} ({level})\n", source.display()));
-            if profile.body.is_empty() {
-                human.push_str("role_body: (empty)\n");
-            } else {
-                human.push_str(&format!("role_body:\n{}\n", profile.body));
-            }
         }
         (None, _) => {
-            human.push_str(
-                "profile_source: none (no profile file; built-in default has no role description body)\nrole_body: none\n",
-            );
+            human.push_str("profile_source: none (no profile file; built-in role contract applies)\n");
         }
+    }
+    if profile.body.is_empty() {
+        human.push_str("role_body: (empty)\n");
+    } else {
+        human.push_str(&format!("role_body:\n{}\n", profile.body));
     }
     if profile.skill_entries.is_empty() {
         human.push_str("skills: none\n");
@@ -255,7 +253,7 @@ mod tests {
     }
 
     #[test]
-    fn detail_without_a_profile_reports_defaults_and_no_role_body() {
+    fn detail_without_a_profile_reports_defaults_and_builtin_contract() {
         let root = scratch();
         let (out, code) = detail(&roots(&root), WorkRole::Architect).expect("default detail");
         assert_eq!(code, 0);
@@ -266,8 +264,12 @@ mod tests {
             "ceiling: planner",
             "effective_permission: planner (matches default and ceiling)",
             "lifecycle: reclaim_policy never survival independent (long-lived)",
-            "profile_source: none (no profile file; built-in default has no role description body)",
-            "role_body: none",
+            "profile_source: none (no profile file; built-in role contract applies)",
+            "role_body:\n## Role contract: architect",
+            "## Report contract",
+            "Conclusion:",
+            "Evidence:",
+            "Uncovered:",
             "skills: none",
             "permitted_operations: workspace.create, workspace.preflight, lease.release (own lease), run.report (own attempt)",
             "denied_operations: delegate, workspace.merge",
@@ -282,7 +284,9 @@ mod tests {
         assert_eq!(out.json["lifecycle"], json!({"reclaim_policy": "never", "survival": "independent"}));
         assert_eq!(out.json["profile"]["source"], Value::Null);
         assert_eq!(out.json["profile"]["level"], "none");
-        assert_eq!(out.json["profile"]["body"], "");
+        let body = out.json["profile"]["body"].as_str().expect("body");
+        assert!(body.contains("AGENTS.md is the only repository file you may write"));
+        assert_eq!(body.matches("Conclusion:").count(), 1);
         assert_eq!(out.json["profile"]["skill_entries"], json!([]));
         assert_eq!(out.json["profile"]["skills"], json!([]));
         assert_eq!(
@@ -317,7 +321,7 @@ mod tests {
             "effective_permission: reviewer (lowered from planner to reviewer)".to_string(),
             "lifecycle: reclaim_policy never survival independent (long-lived)".to_string(),
             format!("profile_source: {} (project)", profile.display()),
-            "role_body:\nline one\nline two\n".to_string(),
+            "## Profile supplement\n\nline one\nline two".to_string(),
             format!("  review-skill -> {}", skill.display()),
             "permitted_operations: workspace.preflight, lease.release (own lease), run.report (own attempt), swarm.post, swarm.wait"
                 .to_string(),
@@ -333,7 +337,8 @@ mod tests {
         assert_eq!(out.json["lifecycle"], json!({"reclaim_policy": "never", "survival": "independent"}));
         assert_eq!(out.json["profile"]["source"], profile.display().to_string());
         assert_eq!(out.json["profile"]["level"], "project");
-        assert_eq!(out.json["profile"]["body"], "line one\nline two");
+        assert!(out.json["profile"]["body"].as_str().unwrap().contains("## Role contract: planner"));
+        assert!(out.json["profile"]["body"].as_str().unwrap().ends_with("## Profile supplement\n\nline one\nline two"));
         assert_eq!(out.json["profile"]["skill_entries"], json!(["review-skill"]));
         assert_eq!(out.json["profile"]["skills"], json!([skill.display().to_string()]));
         assert_eq!(
@@ -357,7 +362,9 @@ mod tests {
         let out = out.expect("out");
         assert!(out.human.contains(&format!("profile_source: {} (user)", user.display())), "{}", out.human);
         assert_eq!(out.json["profile"]["level"], "user");
-        assert_eq!(out.json["profile"]["body"], "user body");
+        let body = out.json["profile"]["body"].as_str().expect("user body");
+        assert!(body.contains("## Role contract: executor"));
+        assert!(body.ends_with("## Profile supplement\n\nuser body"), "{body}");
         assert_eq!(out.json["effective_permission"], "worker");
         assert_eq!(out.json["lifecycle"], json!({"reclaim_policy": "when_done", "survival": "ephemeral_parent"}));
         let project = write_profile(&root, "checkout/.torcho", "executor", "---\n---\nproject body\n");
@@ -365,7 +372,9 @@ mod tests {
         let out = out.expect("out");
         assert!(out.human.contains(&format!("profile_source: {} (project)", project.display())), "{}", out.human);
         assert_eq!(out.json["profile"]["level"], "project");
-        assert_eq!(out.json["profile"]["body"], "project body");
+        let body = out.json["profile"]["body"].as_str().expect("project body");
+        assert!(body.contains("## Role contract: executor"));
+        assert!(body.ends_with("## Profile supplement\n\nproject body"), "{body}");
         fs::remove_dir_all(root).expect("clean up");
     }
 
@@ -421,6 +430,7 @@ mod tests {
         for (role, text, kind, needle) in [
             ("worker", "---\npermission: reviewer\n---\n", "invalid_role_profile", "ceiling"),
             ("architect", "---\npermission: planner\n", "invalid_role_profile", "never closes"),
+            ("executor", "---\nunknown: value\n---\n", "invalid_role_profile", "unknown frontmatter key"),
             ("reviewer", "---\nskills: missing-skill\n---\n", "role_skill_not_found", "missing-skill"),
         ] {
             write_profile(&root, "checkout/.torcho", role, text);
