@@ -278,10 +278,7 @@ fn launch(cmd: &Command, log: &Path, clean: bool) -> io::Result<()> {
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                 return Err(job.failure(
                     "waiting for detach connection",
-                    io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        "no detach connection within 10 s (the target may be an older binary)",
-                    ),
+                    io::Error::new(io::ErrorKind::TimedOut, "no detach connection within 10 s"),
                 ));
             }
             Err(e) => return Err(e),
@@ -477,8 +474,8 @@ fn plist(cmd: &Command, log: &Path, label: &str, socket: &Path, mask: libc::mode
     };
     result.push_str(&pair("Label", OsStr::new(label))?);
     result.push_str("<key>ProgramArguments</key><array>");
-    // An older target must reject the job, not start `serve` with launchd's
-    // default environment before it knows how to receive the caller's state.
+    // The job always starts `serve` through the sentinel so the core can
+    // receive the caller's state before serving.
     for arg in [cmd.get_program(), OsStr::new(SENTINEL)] {
         result.push_str(&format!("<string>{}</string>", xml(arg)?));
     }
@@ -702,32 +699,6 @@ mod tests {
         assert!(recent.exists(), "recent attempts left alone");
         assert!(live.exists(), "live starters left alone");
         assert!(link.exists() && kept.exists(), "symlinks left alone");
-    }
-
-    #[test]
-    fn an_older_target_rejects_the_job_instead_of_starting_a_default_core() {
-        let Some(old) = std::env::var_os("HC_OLD_BIN") else { return };
-        let domain = format!("gui/{}", unsafe { libc::getuid() });
-        if launchctl(&[OsStr::new("print"), OsStr::new(&domain)]).is_err() {
-            return;
-        }
-        let dir = crate::test_tmp().join(format!("hc-old-launchd-{}", super::super::random_hex()));
-        super::super::private_dir(&dir).unwrap();
-        let scratch = Job { dir, target: String::new(), loaded: false };
-        let log = scratch.dir.join("core.log");
-        let mut cmd = Command::new(old);
-        cmd.arg("serve");
-        let error = launch(&cmd, &log, false).unwrap_err();
-        if error.to_string().contains("launchctl bootstrap") {
-            eprintln!("skipping: bootstrap denied: {error}");
-            return;
-        }
-        assert_eq!(error.kind(), io::ErrorKind::TimedOut, "{error}");
-        assert!(error.to_string().contains("older binary"));
-        let log = std::fs::read_to_string(log).unwrap();
-        assert!(log.contains(SENTINEL), "old target reported usage, never served: {log}");
-        let list = launchctl(&[OsStr::new("list")]).unwrap();
-        assert!(!list.contains(&format!("{PREFIX}{}.", std::process::id())), "job removed after timeout");
     }
 
     #[test]

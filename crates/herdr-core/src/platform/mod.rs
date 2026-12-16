@@ -229,7 +229,7 @@ pub fn daemon_startup() -> bool {
     }
 }
 
-/// A parsed serve may have come from an older updater's direct spawn.
+/// A parsed serve may have been started directly when launchd was unavailable.
 pub fn prepare_core() {
     #[cfg(target_os = "macos")]
     macos_launchd::prepare_core();
