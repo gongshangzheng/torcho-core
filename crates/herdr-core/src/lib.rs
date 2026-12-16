@@ -21,6 +21,8 @@ pub mod orchestration;
 pub mod paths;
 pub mod picker;
 pub mod platform;
+#[cfg(test)]
+mod properties;
 pub mod put;
 pub mod relay;
 pub mod releases;

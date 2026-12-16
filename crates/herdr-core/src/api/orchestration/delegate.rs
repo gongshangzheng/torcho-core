@@ -875,3 +875,6 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         lease_id: lease.lease_id.clone(),
     })
 }
+
+#[cfg(test)]
+mod tests;
