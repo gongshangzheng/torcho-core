@@ -235,7 +235,7 @@ fn writeln_err(e: &RpcError) -> std::io::Result<()> {
 mod tests {
     use super::*;
     use crate::api::CoreInfo;
-    use crate::orchestration::run::{State as RunState, sample_record};
+    use crate::orchestration::run::{ParkCause, ParkKind, ParkReason, State as RunState, sample_record};
     use crate::paths::Paths;
 
     fn core_for(tag: &str) -> (std::sync::Arc<Core>, std::path::PathBuf) {
@@ -404,6 +404,71 @@ mod tests {
             publish(&core, state);
             let board = &state.docs[BOARD].value;
             assert_eq!(board["pending_handover_count"], 0, "superseded runs leave pending_handover");
+        }
+        drop(core);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn publish_tracks_a_run_sequence_without_rewriting_unchanged_documents() {
+        let (core, root) = core_for("sequence");
+        let mut first = sample_record(RunState::Executing);
+        first.run_id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1".into();
+        first.terminal = Some("t1".into());
+        let mut second = sample_record(RunState::Executing);
+        second.run_id = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2".into();
+        second.terminal = Some("t2".into());
+        let first_name = run_name(&first.run_id);
+        let second_name = run_name(&second.run_id);
+        {
+            let mut st = core.lock();
+            st.orchestration.runs.put(first.clone()).expect("first run");
+            st.orchestration.runs.put(second.clone()).expect("second run");
+            publish(&core, &mut st);
+            assert_eq!(st.docs[BOARD].version, 1);
+            assert_eq!(st.docs[&first_name].version, 1);
+            assert_eq!(st.docs[&second_name].version, 1);
+            assert_eq!(st.docs[BOARD].value["active"], 2);
+            let on_disk: Value =
+                serde_json::from_slice(&std::fs::read(core.paths.state.join("docs.json")).expect("docs persisted"))
+                    .expect("docs parse");
+            assert_eq!(on_disk, serde_json::to_value(&st.docs).expect("docs serialize"));
+        }
+        {
+            let mut st = core.lock();
+            publish(&core, &mut st);
+            assert_eq!(st.docs[BOARD].version, 1, "unchanged board is not bumped");
+            assert_eq!(st.docs[&first_name].version, 1);
+            assert_eq!(st.docs[&second_name].version, 1);
+        }
+        {
+            let mut st = core.lock();
+            let mut parked = first.clone();
+            parked.state = RunState::Blocked;
+            parked.parked_from = Some(RunState::Executing);
+            parked.park_reason = Some(ParkReason {
+                kind: ParkKind::Blocked,
+                cause: ParkCause::HolderLost,
+                detail: "observed".into(),
+                release_condition: "the condition".into(),
+            });
+            st.orchestration.runs.put(parked).expect("parked run");
+            publish(&core, &mut st);
+            assert_eq!(st.docs[BOARD].version, 2, "board follows the change");
+            assert_eq!(st.docs[&first_name].version, 2, "changed run document advances");
+            assert_eq!(st.docs[&second_name].version, 1, "unchanged run document keeps its version");
+        }
+        {
+            let mut st = core.lock();
+            let mut done = first.clone();
+            done.state = RunState::Terminated;
+            st.orchestration.runs.put(done).expect("terminated run");
+            publish(&core, &mut st);
+            assert_eq!(st.docs[&first_name].value, Value::Null, "terminal run document is tombstoned");
+            assert_eq!(st.docs[&first_name].version, 3);
+            assert_eq!(st.docs[&second_name].version, 1, "remaining run document is untouched");
+            assert_eq!(st.docs[BOARD].version, 3);
+            assert_eq!(st.docs[BOARD].value["active"], 1);
         }
         drop(core);
         let _ = std::fs::remove_dir_all(root);
