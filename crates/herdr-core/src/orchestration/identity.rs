@@ -70,7 +70,45 @@ pub fn owns(
 
 #[cfg(test)]
 mod tests {
-    use super::digest_eq;
+    use super::{coordinator_token_from_file, digest, digest_eq};
+
+    #[test]
+    fn digest_requires_exactly_64_hex_characters() {
+        assert!(digest(&"01ab".repeat(16)).is_ok());
+        assert!(digest(&"ABCDEF".repeat(10) + "0123").is_ok(), "uppercase hex is accepted");
+        for bad in [String::new(), "a".repeat(63), "a".repeat(65), format!("{}g", "a".repeat(63)), " ".repeat(64)] {
+            let err = digest(&bad).expect_err("malformed capability token refused");
+            assert_eq!(err.kind, "invalid_capability_digest", "{bad:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn coordinator_token_file_accepts_only_private_exact_format_and_rejects_links_and_oversize() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("hc-coordinator-token-{}", crate::platform::random_hex()));
+        std::fs::create_dir_all(&root).expect("scratch");
+        let path = root.join("coordinator.token");
+        let valid = "ab".repeat(32);
+        std::fs::write(&path, format!("{valid}\r\n")).expect("write");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("0600");
+        assert_eq!(coordinator_token_from_file(&path).as_deref(), Some(valid.as_str()));
+        assert!(coordinator_token_from_file(&root.join("missing")).is_none(), "missing file means no token");
+
+        std::fs::write(&path, "ab".repeat(31)).expect("write");
+        assert!(coordinator_token_from_file(&path).is_none(), "short token rejected");
+        std::fs::write(&path, "a".repeat(129)).expect("write");
+        assert!(coordinator_token_from_file(&path).is_none(), "oversized token rejected");
+
+        std::fs::write(&path, format!("{valid}\n")).expect("write");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("0644");
+        assert!(coordinator_token_from_file(&path).is_none(), "group/other readable token rejected");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("0600");
+        let link = root.join("link");
+        std::os::unix::fs::symlink(&path, &link).expect("symlink");
+        assert!(coordinator_token_from_file(&link).is_none(), "symlink token rejected");
+        std::fs::remove_dir_all(root).expect("clean up");
+    }
 
     #[test]
     fn digest_eq_matches_only_equal_byte_sequences() {
