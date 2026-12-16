@@ -166,6 +166,23 @@ fn supervision_manual_documents_sidebar_deployment_verification_and_rollback() {
 }
 
 #[test]
+fn supervision_manual_documents_report_deliverable_location_convention() {
+    assert!(SKILL.len() < 48_000, "supervision manual stays under 48 KB: {} bytes", SKILL.len());
+    for needle in [
+        "## Report deliverables",
+        "<checkout>/.torcho/planning/",
+        "`.torcho/planning/` to the checkout `.gitignore`",
+        "torcho itself never edits a target repository's `.gitignore`",
+        "explicitly designates as a committed deliverable",
+        "OpenSpec evidence",
+        "Run report disposition",
+        "source\nof truth for role configuration",
+    ] {
+        assert!(SKILL.contains(needle), "supervision manual misses report deliverable text {needle:?}");
+    }
+}
+
+#[test]
 fn the_migrated_boundaries_reference_names_torcho_and_openspec_as_authority() {
     let boundaries = BOUNDARIES;
     assert!(boundaries.starts_with("#+TITLE:"), "org title keyword stays on the first line");

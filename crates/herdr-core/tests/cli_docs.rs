@@ -310,6 +310,23 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
     let sidebar_errors =
         check_torcho_markdown("crates/herdr-core/src/skill/supervision.md sidebar", sidebar, &reference);
     assert!(sidebar_errors.is_empty(), "{}", sidebar_errors.join("\n"));
+    let planning = supervision
+        .split_once("## Report deliverables")
+        .expect("supervision manual carries the report deliverables chapter")
+        .1
+        .split_once("## Handover, recovery, and reaping")
+        .expect("report deliverables chapter ends before handover")
+        .0;
+    for needle in [
+        "<checkout>/.torcho/planning/",
+        "`.torcho/planning/` to the checkout `.gitignore`",
+        "committed deliverable",
+        "OpenSpec evidence",
+        "Run report disposition",
+        "source\nof truth for role configuration",
+    ] {
+        assert!(planning.contains(needle), "report deliverables chapter misses {needle:?}");
+    }
     let examples = supervision.lines().filter(|line| line.trim_start().starts_with("torcho ")).count();
     assert!(examples >= 20, "supervision manual carries command examples: {examples}");
 

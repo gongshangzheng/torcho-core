@@ -322,6 +322,29 @@ to the run (for example, the program exited before the run executed): it
 terminates the run, releases its lease through the audited path, and removes
 its role file while keeping the run record and its history.
 
+## Report deliverables
+
+Local research reports and stage research reports that a task does not assign
+an explicit repository path default to `<checkout>/.torcho/planning/` in the
+target checkout, with a file name chosen by the writer and clear in meaning.
+That directory is excluded by the checkout `.gitignore` and does not enter
+version history. On first use of this convention the executor adds the line
+`.torcho/planning/` to the checkout `.gitignore` and states the change in its
+report; torcho itself never edits a target repository's `.gitignore`.
+
+Only a report the task explicitly designates as a committed deliverable goes
+to a repository path, following the path in the task text. OpenSpec evidence
+keeps its existing placement in the change directory (`tasks.org` and evidence
+files) and does not follow this local-report default.
+
+Run report disposition, `--location`, and retention after reaping belong to
+torcho's own run lifecycle and remain separate from where a task's research
+report is written.
+
+Under the shared `.torcho/` prefix, `<checkout>/.torcho/roles/` is the source
+of truth for role configuration, while `<checkout>/.torcho/planning/` is the
+local report directory; the two directories serve different purposes.
+
 ## Handover, recovery, and reaping
 
 When a parent terminal exits, `ephemeral_parent` children that exit with an
