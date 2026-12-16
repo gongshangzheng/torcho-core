@@ -1405,6 +1405,86 @@
         ],
         "type": "object"
       },
+      "Member": {
+        "properties": {
+          "driver": {
+            "type": "string"
+          },
+          "last_post_seq": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "registered_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/MemberState"
+          },
+          "terminal": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "wait_cursor": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "wait_mentions_only": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "worktree": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "driver",
+          "state",
+          "registered_ms",
+          "updated_ms"
+        ],
+        "type": "object"
+      },
+      "MemberState": {
+        "enum": [
+          "working",
+          "waiting",
+          "stopped",
+          "killed"
+        ],
+        "type": "string"
+      },
       "MergeResult": {
         "properties": {
           "fast_forward": {
@@ -1431,6 +1511,116 @@
           "head_after",
           "fast_forward",
           "generation"
+        ],
+        "type": "object"
+      },
+      "Message": {
+        "properties": {
+          "author": {
+            "type": "string"
+          },
+          "board_id": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MessageKind"
+          },
+          "mentions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "seq": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ts_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "worktree": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "seq",
+          "ts_ms",
+          "board_id",
+          "author",
+          "kind",
+          "body"
+        ],
+        "type": "object"
+      },
+      "MessageKind": {
+        "enum": [
+          "claim",
+          "report",
+          "steer",
+          "drift",
+          "note"
+        ],
+        "type": "string"
+      },
+      "MonitorMember": {
+        "properties": {
+          "driver": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "observed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ObservedStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/MemberState"
+          },
+          "terminal": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "worktree": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "driver",
+          "state",
+          "updated_ms"
         ],
         "type": "object"
       },
@@ -1858,6 +2048,14 @@
           "joined"
         ],
         "type": "object"
+      },
+      "ObservedStatus": {
+        "enum": [
+          "live",
+          "stopped",
+          "unknown"
+        ],
+        "type": "string"
       },
       "PendingInviteSummary": {
         "properties": {
@@ -2730,6 +2928,17 @@
         ],
         "type": "object"
       },
+      "StallReason": {
+        "enum": [
+          "unread_mention",
+          "idle_timeout",
+          "active_members",
+          "empty_roster",
+          "waiting_on_idle_board",
+          "no_suggested_target"
+        ],
+        "type": "string"
+      },
       "Status": {
         "description": "One 7501 record. Words are the program's own; nothing is translated.",
         "properties": {
@@ -2944,6 +3153,374 @@
         "required": [
           "seq",
           "terminals"
+        ],
+        "type": "object"
+      },
+      "SwarmDelivery": {
+        "properties": {
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "explicit": {
+            "type": "boolean"
+          },
+          "member": {
+            "type": "string"
+          },
+          "notice": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "$ref": "#/components/schemas/SwarmDeliveryReason"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SwarmDeliveryStatus"
+          },
+          "terminal": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "member",
+          "status",
+          "reason",
+          "explicit"
+        ],
+        "type": "object"
+      },
+      "SwarmDeliveryReason": {
+        "enum": [
+          "delivered",
+          "member_not_found",
+          "member_stopped",
+          "member_killed",
+          "no_terminal",
+          "terminal_not_found",
+          "terminal_stopped",
+          "send_unacknowledged",
+          "send_failed"
+        ],
+        "type": "string"
+      },
+      "SwarmDeliveryStatus": {
+        "enum": [
+          "delivered",
+          "undelivered"
+        ],
+        "type": "string"
+      },
+      "SwarmMemberResult": {
+        "properties": {
+          "board_id": {
+            "type": "string"
+          },
+          "member": {
+            "$ref": "#/components/schemas/Member"
+          }
+        },
+        "required": [
+          "board_id",
+          "member"
+        ],
+        "type": "object"
+      },
+      "SwarmMonitorNudge": {
+        "properties": {
+          "anchor_seq": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "deliveries": {
+            "items": {
+              "$ref": "#/components/schemas/SwarmDelivery"
+            },
+            "type": "array"
+          },
+          "message": {
+            "$ref": "#/components/schemas/Message"
+          },
+          "needs_human": {
+            "type": "boolean"
+          },
+          "persisted": {
+            "type": "boolean"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "message",
+          "target",
+          "anchor_seq",
+          "persisted",
+          "needs_human",
+          "deliveries"
+        ],
+        "type": "object"
+      },
+      "SwarmMonitorResult": {
+        "properties": {
+          "active_count": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "active_members": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "board_id": {
+            "type": "string"
+          },
+          "head_seq": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "idle_for_seconds": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "idle_seconds": {
+            "format": "double",
+            "type": "number"
+          },
+          "last_activity_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "nudge": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SwarmMonitorNudge"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "$ref": "#/components/schemas/StallReason"
+          },
+          "stalled": {
+            "type": "boolean"
+          },
+          "stopped_members": {
+            "items": {
+              "$ref": "#/components/schemas/MonitorMember"
+            },
+            "type": "array"
+          },
+          "suggested_target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "waiting_members": {
+            "items": {
+              "$ref": "#/components/schemas/WaitingMember"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "board_id",
+          "head_seq",
+          "idle_seconds",
+          "active_count",
+          "active_members",
+          "waiting_members",
+          "stopped_members",
+          "stalled",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "SwarmProbeView": {
+        "properties": {
+          "declared_state": {
+            "$ref": "#/components/schemas/MemberState"
+          },
+          "member": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ObservedStatus"
+          },
+          "terminal": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "member",
+          "terminal",
+          "status",
+          "declared_state"
+        ],
+        "type": "object"
+      },
+      "SwarmRosterResult": {
+        "properties": {
+          "board_id": {
+            "type": "string"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/Member"
+            },
+            "type": "array"
+          },
+          "probed": {
+            "items": {
+              "$ref": "#/components/schemas/SwarmProbeView"
+            },
+            "type": "array"
+          },
+          "updated_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "board_id",
+          "members",
+          "probed"
+        ],
+        "type": "object"
+      },
+      "SwarmWaitResult": {
+        "properties": {
+          "aborted": {
+            "type": "boolean"
+          },
+          "board_id": {
+            "type": "string"
+          },
+          "last_seq": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "matched_seqs": {
+            "items": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "member": {
+            "type": "string"
+          },
+          "member_state": {
+            "$ref": "#/components/schemas/MemberState"
+          },
+          "mentions_only": {
+            "type": "boolean"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/Message"
+            },
+            "type": "array"
+          },
+          "since": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "timed_out": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "board_id",
+          "member",
+          "since",
+          "mentions_only",
+          "timed_out",
+          "aborted",
+          "matched_seqs",
+          "last_seq",
+          "member_state",
+          "messages"
+        ],
+        "type": "object"
+      },
+      "SwarmWakeResult": {
+        "properties": {
+          "appended": {
+            "type": "boolean"
+          },
+          "board_id": {
+            "type": "string"
+          },
+          "broadcast": {
+            "type": "boolean"
+          },
+          "deliveries": {
+            "items": {
+              "$ref": "#/components/schemas/SwarmDelivery"
+            },
+            "type": "array"
+          },
+          "message": {
+            "$ref": "#/components/schemas/Message"
+          },
+          "needs_human": {
+            "type": "boolean"
+          },
+          "persisted": {
+            "type": "boolean"
+          },
+          "targets": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "board_id",
+          "persisted",
+          "appended",
+          "broadcast",
+          "message",
+          "targets",
+          "deliveries",
+          "needs_human",
+          "warnings"
         ],
         "type": "object"
       },
@@ -3278,6 +3855,84 @@
           "reason",
           "turn",
           "children"
+        ],
+        "type": "object"
+      },
+      "WaitingMember": {
+        "properties": {
+          "driver": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "observed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ObservedStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/MemberState"
+          },
+          "terminal": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unread_mentions": {
+            "type": "boolean"
+          },
+          "unread_seqs": {
+            "items": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "updated_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "wait_cursor": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "wait_mentions_only": {
+            "type": "boolean"
+          },
+          "worktree": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "driver",
+          "state",
+          "updated_ms",
+          "wait_mentions_only",
+          "unread_seqs",
+          "unread_mentions"
         ],
         "type": "object"
       },
@@ -9069,6 +9724,811 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/Report"
+        }
+      }
+    },
+    {
+      "description": "Register or re-register a board member. killed is terminal and cannot rejoin. Requires coordinator credentials.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_board"
+          },
+          "message": "invalid_board"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_member_name"
+          },
+          "message": "invalid_member_name"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_member"
+          },
+          "message": "invalid_member"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "member_killed"
+          },
+          "message": "member_killed"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "swarm.join",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Board id: a plain name [A-Za-z0-9][A-Za-z0-9._-]*.",
+          "name": "board_id",
+          "required": true,
+          "schema": {
+            "description": "Board id: a plain name [A-Za-z0-9][A-Za-z0-9._-]*.",
+            "type": "string"
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Member driver; torcho core uses its own terminal transport.",
+          "name": "driver",
+          "required": false,
+          "schema": {
+            "default": "torcho",
+            "description": "Member driver; torcho core uses its own terminal transport.",
+            "type": "string"
+          }
+        },
+        {
+          "description": "Short responsibility name (1-24 lowercase ASCII, excluding `all`).",
+          "name": "name",
+          "required": true,
+          "schema": {
+            "description": "Short responsibility name (1-24 lowercase ASCII, excluding `all`).",
+            "type": "string"
+          }
+        },
+        {
+          "description": "Optional role word recorded on the member.",
+          "name": "role",
+          "required": false,
+          "schema": {
+            "description": "Optional role word recorded on the member.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "working, waiting, or stopped; killed cannot be joined.",
+          "name": "state",
+          "required": false,
+          "schema": {
+            "description": "working, waiting, or stopped; killed cannot be joined.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Terminal address that receives directed wakeups.",
+          "name": "terminal",
+          "required": false,
+          "schema": {
+            "description": "Terminal address that receives directed wakeups.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Optional worktree context recorded on the member.",
+          "name": "worktree",
+          "required": false,
+          "schema": {
+            "description": "Optional worktree context recorded on the member.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/SwarmMemberResult"
+        }
+      }
+    },
+    {
+      "description": "Read one board's roster; probe observes terminal liveness without rewriting the roster.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_board"
+          },
+          "message": "invalid_board"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "swarm.roster",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Board id to read.",
+          "name": "board_id",
+          "required": true,
+          "schema": {
+            "description": "Board id to read.",
+            "type": "string"
+          }
+        },
+        {
+          "description": "Also observe each member's terminal liveness; never rewrites the roster.",
+          "name": "probe",
+          "required": false,
+          "schema": {
+            "default": false,
+            "description": "Also observe each member's terminal liveness; never rewrites the roster.",
+            "type": "boolean"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/SwarmRosterResult"
+        }
+      }
+    },
+    {
+      "description": "Transition one member state; killed is terminal. Requires coordinator credentials.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_board"
+          },
+          "message": "invalid_board"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_member_name"
+          },
+          "message": "invalid_member_name"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_member"
+          },
+          "message": "invalid_member"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "member_not_found"
+          },
+          "message": "member_not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "member_killed"
+          },
+          "message": "member_killed"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "swarm.state",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Board id.",
+          "name": "board_id",
+          "required": true,
+          "schema": {
+            "description": "Board id.",
+            "type": "string"
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Member name.",
+          "name": "name",
+          "required": true,
+          "schema": {
+            "description": "Member name.",
+            "type": "string"
+          }
+        },
+        {
+          "description": "working, waiting, stopped, or killed; killed is terminal.",
+          "name": "state",
+          "required": true,
+          "schema": {
+            "description": "working, waiting, stopped, or killed; killed is terminal.",
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/SwarmMemberResult"
+        }
+      }
+    },
+    {
+      "description": "Append one message then wake its @name/@all targets; persisted stays true when an explicit target is unreachable (needs_human).",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_board"
+          },
+          "message": "invalid_board"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_member_name"
+          },
+          "message": "invalid_member_name"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_member"
+          },
+          "message": "invalid_member"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_message"
+          },
+          "message": "invalid_message"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "swarm.post",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Authoring member name.",
+          "name": "author",
+          "required": true,
+          "schema": {
+            "description": "Authoring member name.",
+            "type": "string"
+          }
+        },
+        {
+          "description": "Board id.",
+          "name": "board_id",
+          "required": true,
+          "schema": {
+            "description": "Board id.",
+            "type": "string"
+          }
+        },
+        {
+          "description": "Message body; its @name and @all tokens direct wakeups.",
+          "name": "body",
+          "required": false,
+          "schema": {
+            "description": "Message body; its @name and @all tokens direct wakeups.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "claim, report, steer, drift, or note (default note).",
+          "name": "kind",
+          "required": false,
+          "schema": {
+            "description": "claim, report, steer, drift, or note (default note).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Persist the message without waking its mention targets.",
+          "name": "no_wake",
+          "required": false,
+          "schema": {
+            "default": false,
+            "description": "Persist the message without waking its mention targets.",
+            "type": "boolean"
+          }
+        },
+        {
+          "description": "Worktree recorded on the message.",
+          "name": "worktree",
+          "required": false,
+          "schema": {
+            "description": "Worktree recorded on the message.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/SwarmWakeResult"
+        }
+      }
+    },
+    {
+      "description": "Re-send a wakeup for an already-persisted message without appending another record. Requires coordinator credentials.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_board"
+          },
+          "message": "invalid_board"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_message"
+          },
+          "message": "invalid_message"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_target"
+          },
+          "message": "invalid_target"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "message_not_found"
+          },
+          "message": "message_not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "swarm.wake",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Board id.",
+          "name": "board_id",
+          "required": true,
+          "schema": {
+            "description": "Board id.",
+            "type": "string"
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Sequence number of an already-persisted message to re-wake.",
+          "name": "seq",
+          "required": true,
+          "schema": {
+            "description": "Sequence number of an already-persisted message to re-wake.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "description": "Explicit target member name (repeatable); defaults to the message mentions.",
+          "name": "to",
+          "required": false,
+          "schema": {
+            "description": "Explicit target member name (repeatable); defaults to the message mentions.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/SwarmWakeResult"
+        }
+      }
+    },
+    {
+      "description": "Wait without polling on ordered-writer commit events. Capture the commit cursor before reading and flush before exposing messages; timeout reports timed_out.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_board"
+          },
+          "message": "invalid_board"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_member_name"
+          },
+          "message": "invalid_member_name"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "member_not_found"
+          },
+          "message": "member_not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "member_killed"
+          },
+          "message": "member_killed"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "swarm.wait",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Wake on every non-self message after --since, not only mentions.",
+          "name": "all_messages",
+          "required": false,
+          "schema": {
+            "default": false,
+            "description": "Wake on every non-self message after --since, not only mentions.",
+            "type": "boolean"
+          }
+        },
+        {
+          "description": "Board id.",
+          "name": "board_id",
+          "required": true,
+          "schema": {
+            "description": "Board id.",
+            "type": "string"
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Registered member name to wait as.",
+          "name": "member",
+          "required": true,
+          "schema": {
+            "description": "Registered member name to wait as.",
+            "type": "string"
+          }
+        },
+        {
+          "description": "Return messages with seq greater than this cursor.",
+          "name": "since",
+          "required": false,
+          "schema": {
+            "default": 0,
+            "description": "Return messages with seq greater than this cursor.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "description": "Seconds before the wait checks in; omitted waits until a match.",
+          "name": "timeout",
+          "required": false,
+          "schema": {
+            "description": "Seconds before the wait checks in; omitted waits until a match.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/SwarmWaitResult"
+        }
+      }
+    },
+    {
+      "description": "One-shot stateless stall inspection; strictly read-only unless --wake appends one reminder for one suggested target (coordinator only).",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_board"
+          },
+          "message": "invalid_board"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "swarm.monitor",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Board id.",
+          "name": "board_id",
+          "required": true,
+          "schema": {
+            "description": "Board id.",
+            "type": "string"
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Idle threshold in seconds (default 300).",
+          "name": "idle_seconds",
+          "required": false,
+          "schema": {
+            "description": "Idle threshold in seconds (default 300).",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Correct declared liveness with the core's terminal registry (read-only).",
+          "name": "probe",
+          "required": false,
+          "schema": {
+            "default": false,
+            "description": "Correct declared liveness with the core's terminal registry (read-only).",
+            "type": "boolean"
+          }
+        },
+        {
+          "description": "Opt in to one reminder appended for at most one suggested target.",
+          "name": "wake",
+          "required": false,
+          "schema": {
+            "default": false,
+            "description": "Opt in to one reminder appended for at most one suggested target.",
+            "type": "boolean"
+          }
+        },
+        {
+          "description": "Worktree recorded on the reminder when --wake appends one.",
+          "name": "worktree",
+          "required": false,
+          "schema": {
+            "description": "Worktree recorded on the reminder when --wake appends one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/SwarmMonitorResult"
         }
       }
     },
