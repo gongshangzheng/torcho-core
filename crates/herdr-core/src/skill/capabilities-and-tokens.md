@@ -16,8 +16,7 @@ oversized file is rejected with a `coordinator_token_rejected` diagnostic
 naming the reason and path, the daemon stays unauthenticated, and ordinary
 terminals still start. `scripts/install-local.sh` prepares the file before any
 core restart when it is missing: it generates one token at mode 0600 in a
-mode 0700 directory, or migrates an existing `herdr-core/coordinator.token`
-that is already mode 0600. Caller terminal addresses provide attribution only.
+mode 0700 directory. A legacy `herdr-core/coordinator.token` is ignored and left untouched. Caller terminal addresses provide attribution only.
 `torcho send` requires the coordinator credential even with `--force`;
 `torcho read` uses local terminal access. Neither command accepts a remote
 connection.

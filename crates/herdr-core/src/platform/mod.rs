@@ -300,21 +300,6 @@ pub fn prefer_release_bundle() -> bool {
     true
 }
 
-pub fn needs_bundle_update() -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        macos_bundle::needs_bundle_update()
-    }
-    #[cfg(not(target_os = "macos"))]
-    false
-}
-
-#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
-pub fn legacy_bundle_notice(state: &std::path::Path) {
-    #[cfg(target_os = "macos")]
-    macos_bundle::legacy_notice(state);
-}
-
 #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
 pub fn verify_release_bundle(path: &std::path::Path) -> std::io::Result<()> {
     #[cfg(target_os = "macos")]

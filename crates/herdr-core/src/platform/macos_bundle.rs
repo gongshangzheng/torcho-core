@@ -290,7 +290,6 @@ pub fn install(source: &Path, dest: &Path, works: impl Fn(&Path) -> bool) -> io:
     }
     let versions = base.join("versions");
     let current = base.join("current");
-    let legacy = base.join("Herdr Core.app");
     std::fs::create_dir_all(&versions)?;
     let active = base.join("active/Herdr Core.app");
     std::fs::create_dir_all(active.parent().unwrap())?;
@@ -306,14 +305,6 @@ pub fn install(source: &Path, dest: &Path, works: impl Fn(&Path) -> bool) -> io:
         }
         Ok(live)
     });
-    if let Ok(live) = &live
-        && legacy.is_dir()
-        && !legacy.is_symlink()
-        && !live.iter().any(|exe| exe.starts_with(&legacy))
-    {
-        verify(&legacy, true)?;
-        std::fs::remove_dir_all(&legacy)?;
-    }
     let _ = reclaim(&versions, live);
     let mut entries = Vec::new();
     if bundle(dest).is_none() {
@@ -324,24 +315,6 @@ pub fn install(source: &Path, dest: &Path, works: impl Fn(&Path) -> bool) -> io:
             std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join("hc").exists()));
         if ours || (hc.symlink_metadata().is_err() && !on_path) {
             entries.push(hc);
-        }
-    } else if dest != active.join(EXECUTABLE) {
-        // Aliases to active survive swaps; only migrate aliases from older layouts.
-        let mut dirs = vec![home.join(".local/bin")];
-        if let Some(dir) = std::env::var_os("HC_INSTALL_DIR") {
-            dirs.push(PathBuf::from(dir));
-        }
-        if let Some(path) = std::env::var_os("PATH") {
-            dirs.extend(std::env::split_paths(&path));
-        }
-        for dir in dirs {
-            for name in ["herdr-core", "hc"] {
-                let entry = dir.join(name);
-                if entry.is_symlink() && entry.canonicalize().ok().as_deref() == Some(dest) && !entries.contains(&entry)
-                {
-                    entries.push(entry);
-                }
-            }
         }
     }
     let slot = versions.join(super::random_hex());
@@ -357,7 +330,6 @@ pub fn install(source: &Path, dest: &Path, works: impl Fn(&Path) -> bool) -> io:
         let mut links = Vec::new();
         for (target, entry) in std::iter::once((active.clone(), current.clone()))
             .chain(entries.into_iter().map(|entry| (current.join(EXECUTABLE), entry)))
-            .chain(legacy.symlink_metadata().is_err().then(|| (current.clone(), legacy.clone())))
         {
             if let Some(link) = Link::stage(&target, &entry)? {
                 links.push(link);
@@ -423,30 +395,6 @@ pub fn installer_startup() -> bool {
     std::process::exit(0)
 }
 
-pub fn needs_bundle_update() -> bool {
-    std::env::current_exe().and_then(|p| p.canonicalize()).is_ok_and(|exe| {
-        bundle(&exe).is_none()
-            && !exe.ancestors().any(|p| p.extension().is_some_and(|e| e == "app"))
-            && bundle_destination(&exe)
-            && crate::client::installed_by().is_none()
-            && verify(&exe, false).is_ok()
-    })
-}
-
-pub fn legacy_notice(state: &Path) {
-    if needs_bundle_update() {
-        legacy_notice_once(state, &mut std::io::stderr());
-    }
-}
-
-fn legacy_notice_once(state: &Path, out: &mut impl std::io::Write) {
-    if super::private_dir(state).is_ok()
-        && std::fs::OpenOptions::new().write(true).create_new(true).open(state.join("bundle-upgrade-notice")).is_ok()
-    {
-        let _ = writeln!(out, "hc: run hc update to finish installing Herdr Core");
-    }
-}
-
 pub fn source_is_bundle(path: &Path) -> bool {
     bundle(path).is_some()
 }
@@ -454,18 +402,6 @@ pub fn source_is_bundle(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn the_legacy_notice_reaches_stderr_once_even_before_the_core_has_started() {
-        let root = std::env::temp_dir().join(format!("hc-notice-{}", super::super::random_hex()));
-        let state = root.join("state");
-        let mut out = Vec::new();
-        legacy_notice_once(&state, &mut out);
-        legacy_notice_once(&state, &mut out);
-        assert_eq!(out, b"hc: run hc update to finish installing Herdr Core\n");
-        assert!(state.join("bundle-upgrade-notice").is_file());
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
     #[test]
     fn only_the_exact_bundle_executable_has_a_bundle_root() {
         assert_eq!(
@@ -544,12 +480,8 @@ mod tests {
     }
 
     #[test]
-    fn bundle_base_is_shared_by_active_retained_and_legacy_paths() {
-        for path in [
-            "/share/core/active/Herdr Core.app",
-            "/share/core/versions/123/Herdr Core.app",
-            "/share/core/Herdr Core.app",
-        ] {
+    fn bundle_base_is_shared_by_active_and_retained_paths() {
+        for path in ["/share/core/active/Herdr Core.app", "/share/core/versions/123/Herdr Core.app"] {
             assert_eq!(base_directory(Path::new(path)), Path::new("/share/core"));
         }
     }

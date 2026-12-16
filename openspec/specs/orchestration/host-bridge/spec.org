@@ -429,3 +429,27 @@ SHALL 由方法表重新生成。=torcho ls= 与 =torcho get= SHALL 在既有字
 *** Scenario: Run views retain legacy fields and expose direct metadata
 - *WHEN* 用户用 =torcho ls= 和 =torcho get= 读取直传运行及既有图运行
 - *THEN* 直传运行返回 =source=、=task_id=、所给标题与 =claim=，并保留字符串 =change/leaf=；图运行保留原 =change/leaf=，不呈现直传来源字段
+
+** Requirement: Peers and holders speak only the current protocol
+远端 peer 的 =hello= SHALL 声明全部当前 ~FEATURES~；缺少任一 feature 的 peer
+SHALL 以 =needs_update= 拒绝，并关闭连接和终止子进程，不进入旧版整包 put、shell、
+方法名翻译、时间戳补齐或 viewer feature 降级路径。holder 协议 SHALL 只接受当前
+=Hello= 形状与当前 8 位十六进制 holder socket 名，不读取旧 =tail_offsets= 或旧
+单 =holder= 回落字段；同 build 的 planned restart 继续使用当前 =DRAIN= 热切换。
+
+*** Scenario: A peer without every current feature is refused
+- *WHEN* 远端 hello 的 =features= 缺少任意当前 feature，或完全没有 =features=
+- *THEN* 连接进入 =needs_update=，不发送 RPC，不采用任何旧协议回退
+
+*** Scenario: A holder uses only the current socket and hello shape
+- *WHEN* core 扫描 holder socket 或连接 holder
+- *THEN* 只匹配当前 8 位十六进制 socket 名称并发送不含 =tail_offsets= 的当前 hello；旧形状被拒绝
+
+** Requirement: macOS installation uses the current bundle layout only
+macOS bundle 安装 SHALL 只维护 ~active/Herdr Core.app~、~versions/~ 与 ~current~ 布局，
+SHALL 不创建 ~Herdr Core.app~ 旧别名、不扫描旧别名迁移、不清理旧布局目录，也不在
+启动时提示旧布局升级。
+
+*** Scenario: Installation leaves the legacy alias absent
+- *WHEN* 隔离安装运行在当前 bundle 布局下
+- *THEN* ~current/Contents/Info.plist~ 存在，安装根下没有 ~Herdr Core.app~ 旧别名或迁移提示文件

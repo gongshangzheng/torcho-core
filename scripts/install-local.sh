@@ -69,8 +69,6 @@ printf '%s\n' "$bin" > "$backup/install_dir.txt"
 if [ "$(uname -s)" = Darwin ]; then
   if [ -d "$share_base/active/Herdr Core.app" ]; then
     /usr/bin/ditto "$share_base/active/Herdr Core.app" "$backup/Herdr Core.app"
-  elif [ -d "$share_base/Herdr Core.app" ] && [ ! -L "$share_base/Herdr Core.app" ]; then
-    /usr/bin/ditto "$share_base/Herdr Core.app" "$backup/Herdr Core.app"
   fi
 fi
 

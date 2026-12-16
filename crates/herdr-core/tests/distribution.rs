@@ -608,7 +608,11 @@ fn an_explicit_bundle_upgrade_restarts_before_its_first_new_holder() {
     // No holder existed before migration: its first spawn must match the new
     // core, not the now-replaced bare executable's inode-based build identity.
     let t = run(&s, &["sh", "-c", "while read l; do echo got-$l; done"]);
-    assert!(s.root.join(".local/share/herdr-core/Herdr Core.app/Contents/Info.plist").is_file());
+    assert!(s.root.join(".local/share/herdr-core/current/Contents/Info.plist").is_file());
+    assert!(
+        s.root.join(".local/share/herdr-core/Herdr Core.app").symlink_metadata().is_err(),
+        "the old layout alias is never created"
+    );
     s.json(&["server", "restart"]);
     s.json(&["send", &t, "migrated"]);
     wait_until("terminal survives migration and later restart", || text(&s, &t).contains("got-migrated"));
