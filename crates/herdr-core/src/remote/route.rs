@@ -173,7 +173,12 @@ pub(crate) fn wire_parent(st: &State, record: &mut Value) {
 
 pub fn from_peer(core: &Core, conn: Option<&Arc<Conn>>, mut params: Value) -> Value {
     let Some(conn) = conn else { return params };
-    let Some(id) = conn.peer_id.get() else { return params };
+    let Some(id) = conn.peer_id.get() else {
+        if conn.network {
+            params["caller"] = Value::Null;
+        }
+        return params;
+    };
     let st = core.lock();
     let active = st.peer_lines.get(id).filter(|(current, _)| Arc::ptr_eq(current, conn));
     // Only the current connection can claim callers belonging to this core.
