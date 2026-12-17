@@ -251,6 +251,10 @@ Use `hc connect` to carry the protocol over stdin and stdout, including through 
 For a quick lookup, run `hc --help` or a command's help, such as `hc run --help`.
 For agents, use `hc --skill`.
 
+## Web frontend
+
+[`web/live-task-graph`](web/live-task-graph/README.md) holds the built-in live task graph frontend workspace: the framework-free graph core, the React Flow component, the OpenSpec and Torcho adapters, and the Torcho graph example. It is a self-contained pnpm workspace (Node.js >= 22.20) with its own MIT [`LICENSE`](web/live-task-graph/LICENSE) and [`THIRD_PARTY_NOTICES.md`](web/live-task-graph/THIRD_PARTY_NOTICES.md) and adds no Cargo build step. Run `pnpm install` and `pnpm check` inside that directory.
+
 ## Build from source
 
 You need Rust, Zig 0.16, and just. CI pins the Rust version in [.github/workflows/ci.yml](.github/workflows/ci.yml).
