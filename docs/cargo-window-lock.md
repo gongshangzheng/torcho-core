@@ -2,8 +2,10 @@
 
 The machine uses one exclusive lock for Cargo builds, Rust compilation, and whole
 evaluation windows that must not overlap with a build. The lock is a local
-`fcntl.flock` on `/Volumes/LEGION_PSSD/toolchain/cargo-window.lock`; the kernel
-releases it when the holder exits, receives a terminating signal, or crashes.
+`fcntl.flock` on `/Volumes/LEGION_PSSD/toolchain/cargo/window/cargo-window.lock`;
+the kernel releases it when the holder exits, receives a terminating signal, or
+crashes. The path sits under the shared Cargo home so sandboxed build workers
+that may write only `/Volumes/LEGION_PSSD/toolchain/cargo` can open and lock it.
 Set `TORCHO_WINDOW_LOCK_PATH` to override the lock file path (tests use this).
 
 ## Installed files
@@ -12,6 +14,10 @@ Set `TORCHO_WINDOW_LOCK_PATH` to override the lock file path (tests use this).
 `/Volumes/LEGION_PSSD/toolchain/cargo/bin`:
 
 - `cargo-window-lock`: the lock helper.
+- Lock directory and file: install creates `/Volumes/LEGION_PSSD/toolchain/cargo/window`
+  and `cargo-window.lock` when missing and makes the directory and file readable
+  and writable by their owner. The `TORCHO_WINDOW_LOCK_PATH` override is resolved
+  during install when set.
 - `cargo`, `rustc`, `rustdoc`, `cargo-clippy`, `clippy-driver`, `cargo-fmt`,
   `cargo-miri`: Python wrappers replacing the rustup proxy symlinks. Each waits
   for the lock, writes owner metadata (`pid`, `command`, `cwd`, `started_at`,
@@ -26,6 +32,12 @@ Set `TORCHO_WINDOW_LOCK_PATH` to override the lock file path (tests use this).
 `sh scripts/cargo-window-lock-install.sh uninstall` restores every
 `<tool>.rustup-proxy` backup and removes the wrappers and helper. No target-dir
 override, Cargo config, shell profile, or Rust binary changes.
+
+The previous lock path `/Volumes/LEGION_PSSD/toolchain/cargo-window.lock` is no
+longer used. Switch only after confirming that no `cargo`, `rustc`, or
+`cargo-window-lock` holder is active, so two lock files never guard builds at
+the same time. The residual old file is removed only when it is not held; if it
+is held, wait and record the holder instead of unlinking it.
 
 ## Usage
 
@@ -64,6 +76,16 @@ The runner and every subprocess inherit `TORCHO_WINDOW_LOCK_BYPASS=1`, so Cargo
 started inside the runner passes through without retrying the lock. Any other
 worker's `cargo` waits and prints the runner as the current holder.
 
+The item-85 formal broker runs host Cargo under its own Seatbelt write rule for
+`/Volumes/LEGION_PSSD/toolchain/cargo`, which covers the new lock path. Its build
+worker environment is a fixed dictionary, however, and does not copy
+`TORCHO_WINDOW_LOCK_BYPASS` from the broker process into the Cargo child. An
+outer `cargo-window-lock hold` therefore leaves the broker's Cargo wrapper
+waiting on the lock held by the runner until the broker timeout. Running a whole
+round under `hold` with that frozen broker requires an explicit environment
+adaptation that forwards the bypass value (or the inherited lock file descriptor)
+to the build child; changing the frozen broker or runner needs owner approval.
+
 ## Limits
 
 Direct execution of a toolchain binary by absolute path under
@@ -77,5 +99,6 @@ lock momentarily like any other wrapped invocation.
 
 `sh scripts/cargo-window-lock-test.sh` uses a scratch lock path under
 `/var/tmp` and checks serialization, waiting output, owner metadata, release
-after `kill -9`, nested bypass, rustup proxy dispatch, and a blocked wrapped
-`cargo --version`.
+after `kill -9`, nested bypass, rustup proxy dispatch, a blocked wrapped
+`cargo --version`, install/uninstall proxy restoration in a scratch bin, and
+opening the new default lock path inside a write-limited Seatbelt profile.

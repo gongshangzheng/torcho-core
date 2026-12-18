@@ -2,6 +2,7 @@
 set -eu
 
 BIN="${TORCHO_CARGO_BIN:-/Volumes/LEGION_PSSD/toolchain/cargo/bin}"
+LOCK_PATH="${TORCHO_WINDOW_LOCK_PATH:-/Volumes/LEGION_PSSD/toolchain/cargo/window/cargo-window.lock}"
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 HELPER="$BIN/cargo-window-lock"
 TOOLS="cargo rustc rustdoc cargo-clippy clippy-driver cargo-fmt cargo-miri"
@@ -75,6 +76,10 @@ case "${1:-}" in
   install)
     command -v python3 >/dev/null 2>&1 || { echo "python3 is required" >&2; exit 1; }
     [ -x "$BIN/rustup" ] || { echo "rustup not found at $BIN/rustup" >&2; exit 1; }
+    mkdir -p "$(dirname "$LOCK_PATH")"
+    chmod u+rwx "$(dirname "$LOCK_PATH")"
+    [ -e "$LOCK_PATH" ] || : > "$LOCK_PATH"
+    chmod u+rw "$LOCK_PATH"
     tmp_helper="$BIN/.cargo-window-lock.$$"
     cp "$REPO/scripts/cargo-window-lock" "$tmp_helper"
     chmod 0755 "$tmp_helper"

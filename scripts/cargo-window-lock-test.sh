@@ -71,4 +71,47 @@ grep -q 'waiting for' "$SCRATCH/cargo.wait.err"
 grep -q 'proxy-blocker' "$SCRATCH/cargo.wait.err"
 wait "$blocker"
 
+echo "5. install and uninstall restore scratch rustup proxies"
+TEST_BIN="$SCRATCH/bin"
+mkdir -p "$TEST_BIN"
+cp "$BIN/rustup" "$TEST_BIN/rustup"
+chmod 0755 "$TEST_BIN/rustup"
+for tool in cargo rustc rustdoc cargo-clippy clippy-driver cargo-fmt cargo-miri; do
+  ln -s rustup "$TEST_BIN/$tool"
+done
+TORCHO_CARGO_BIN="$TEST_BIN" sh "$(dirname "$0")/cargo-window-lock-install.sh" install >/dev/null
+[ -x "$TEST_BIN/cargo-window-lock" ]
+[ -f "$TEST_BIN/cargo" ] && [ ! -L "$TEST_BIN/cargo" ]
+grep -q 'cargo-window-lock proxy' "$TEST_BIN/cargo"
+[ -L "$TEST_BIN/cargo.rustup-proxy" ]
+TORCHO_CARGO_BIN="$TEST_BIN" sh "$(dirname "$0")/cargo-window-lock-install.sh" uninstall >/dev/null
+for tool in cargo rustc rustdoc cargo-clippy clippy-driver cargo-fmt cargo-miri; do
+  [ -L "$TEST_BIN/$tool" ]
+  [ "$(readlink "$TEST_BIN/$tool")" = rustup ]
+  [ ! -e "$TEST_BIN/$tool.rustup-proxy" ] && [ ! -L "$TEST_BIN/$tool.rustup-proxy" ]
+done
+[ ! -e "$TEST_BIN/cargo-window-lock" ]
+
+DEFAULT_LOCK="/Volumes/LEGION_PSSD/toolchain/cargo/window/cargo-window.lock"
+echo "6. default lock path is used and writable inside sandbox"
+default_status="$(env -u TORCHO_WINDOW_LOCK_PATH "$HELPER" status)"
+printf '%s\n' "$default_status"
+printf '%s\n' "$default_status" | grep -q "$DEFAULT_LOCK"
+if [ -x /usr/bin/sandbox-exec ]; then
+  cat > "$SCRATCH/window.sb" <<'EOF'
+(version 1)
+(deny default)
+(allow file-read* file-map-executable (subpath "/"))
+(allow process-exec* (subpath "/"))
+(allow process-fork)
+(allow sysctl-read)
+(allow file-write* (subpath "/Volumes/LEGION_PSSD/toolchain/cargo") (literal "/dev/null"))
+EOF
+  /usr/bin/sandbox-exec -f "$SCRATCH/window.sb" "$HELPER" --lock-file "$DEFAULT_LOCK" status >"$SCRATCH/sandbox-status.txt"
+  cat "$SCRATCH/sandbox-status.txt"
+  grep -q "at $DEFAULT_LOCK" "$SCRATCH/sandbox-status.txt"
+else
+  echo "sandbox-exec unavailable; skipped sandbox write check"
+fi
+
 echo "all cargo-window-lock checks passed"
