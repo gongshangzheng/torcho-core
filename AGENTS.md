@@ -21,6 +21,10 @@ installable skills are the short stubs in `skills/herdr-core/SKILL.md` and
 `skills/torcho/SKILL.md`.
 Keep the manuals current when changing agent-facing behavior.
 
+## State-machine and OpenSpec design
+
+Before writing any proposal, design, spec, or task for state-machine, entity, or OpenSpec work, read `docs/design-principles.org`.
+
 ## The rule
 
 Core is a runtime, not a multiplexer. If a feature only makes sense with a

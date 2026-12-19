@@ -9,6 +9,13 @@ schema: spec-driven-org
 #     Designs and tasks must cover Windows, macOS, and Linux
 #     Write all artifacts in Spanish
 
+context: |
+  Read docs/design-principles.org before state-machine, entity, or OpenSpec design.
+  Every instance and machine definition has a tooling-generated UUID; names are display labels.
+  Read only structured Org input; headline text and body prose are not machine input.
+  Invalid or missing input is an error; add no compatibility translation or fallback defaults.
+  Structured Org input is limited to TODO metadata, tags, headline level, and PROPERTIES drawers.
+
 # Per-artifact rules (optional)
 # Add custom rules for specific artifacts.
 # Example:
