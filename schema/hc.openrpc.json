@@ -2776,9 +2776,6 @@
               "null"
             ]
           },
-          "panel": {
-            "type": "string"
-          },
           "parent_exited_ms": {
             "format": "uint64",
             "minimum": 0,
@@ -2865,7 +2862,6 @@
           "state",
           "role",
           "work_role",
-          "panel",
           "survival",
           "reclaim_policy",
           "change",
@@ -8736,6 +8732,13 @@
         {
           "code": -32000,
           "data": {
+            "kind": "desktop_space_unavailable"
+          },
+          "message": "desktop_space_unavailable"
+        },
+        {
+          "code": -32000,
+          "data": {
             "kind": "unavailable"
           },
           "message": "unavailable"
@@ -8857,18 +8860,6 @@
           }
         },
         {
-          "description": "`none` (default), `observe`, or `lead`.",
-          "name": "panel",
-          "required": false,
-          "schema": {
-            "description": "`none` (default), `observe`, or `lead`.",
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        {
           "description": "Program and arguments for the run terminal.",
           "name": "program",
           "required": true,
@@ -8982,6 +8973,18 @@
             "default": false,
             "description": "Claim the whole repository for a direct run.",
             "type": "boolean"
+          }
+        },
+        {
+          "description": "`auto` (default), `tab`, or `none`.",
+          "name": "window",
+          "required": false,
+          "schema": {
+            "description": "`auto` (default), `tab`, or `none`.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         {
