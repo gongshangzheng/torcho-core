@@ -68,3 +68,11 @@ Isolated core session item103gui and isolated HERDR_APP_HOME under /var/tmp/item
 Only after explicit owner authorization and a passing isolated validation, install the accepted binaries using the project install procedure and perform read-only production observation. Do not start a core from an agent shell with ambient environment variables or publish a release without owner action.
 *** Acceptance Criteria
 Owner approval is recorded before installation; the installed ~torcho~ and ~hc~ expose ~--window~ and no ~--panel~; production read-only checks show ~torcho ls --json~ without ~panel~ and new long-lived run terminals with the expected ~herdr.space~ label; ~herdr-app ls~ or window evidence confirms desktop panes as approved; no unrelated production session is altered.
+*** Evidence
+**** [PASS] 2026-12-19T14:30:42.615Z Production install and read-only verification passed
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: bcb22096270e65b0c79652f4a7572a2d4709893c32b147607aa4f9dfdf7119ba
+:RECORDED_AT: 2026-12-19T14:30:42.615Z
+:END:
+Owner authorization was the resumed item 103 handoff. Local master was fast-forward merged to 692b67e. install-local under cargo-window-lock exited 0 after a 4m32s release build, codesigning, torcho skill install and check with all files matching including references/swarm.md, sidebar backup/deploy with herdr-app check passed, and production core restart to pid 50312 with live terminals preserved and startup reconciled. Post-install read-only checks: torcho 0.1.23 and hc 0.1.23; torcho swarm --help rc=0; torcho read --help rc=0; torcho send --help rc=0; torcho skill check --global ok=true with differences empty; torcho delegate --help shows --window and no --panel; production hc schema run.delegate params include window, exclude panel, and errors include desktop_space_unavailable; production torcho ls JSON contains zero panel keys. No production run data was written by these checks.
