@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+import datetime
+import errno
+import json
+import os
+import socket
+import sys
+import time
+
+DEFAULT_LOCK_PATH = "/Volumes/LEGION_PSSD/toolchain/cargo/window/cargo-window.lock"
+PATH_ENV = "TORCHO_WINDOW_LOCK_PATH"
+BYPASS_ENV = "TORCHO_WINDOW_LOCK_BYPASS"
+
+USAGE = """usage: cargo-window-lock [--lock-file PATH] [--label TEXT] [--argv0 NAME]
+                           [run|hold|status] [--] [COMMAND [ARG...]]
+
+run     acquire the machine window lock, export TORCHO_WINDOW_LOCK_BYPASS=1, then exec COMMAND
+hold    same as run, for a whole evaluation runner invocation
+status  report whether the lock is currently held and by which process
+"""
+
+
+def lock_path(explicit):
+    return explicit or os.environ.get(PATH_ENV) or DEFAULT_LOCK_PATH
+
+
+def read_metadata(fd):
+    try:
+        os.lseek(fd, 0, os.SEEK_SET)
+        data = os.read(fd, 65536).decode("utf-8", "replace").strip()
+    except OSError:
+        return None
+    if not data:
+        return None
+    try:
+        return json.loads(data)
+    except ValueError:
+        return {"raw": data}
+
+
+def format_owner(meta):
+    if not meta:
+        return "owner metadata not written yet"
+    if "raw" in meta:
+        return "raw=" + str(meta["raw"])
+    parts = []
+    for key in ("pid", "command", "cwd", "started_at", "host"):
+        value = meta.get(key)
+        if value not in (None, ""):
+            parts.append(f"{key}={value}")
+    return " ".join(parts) or "owner metadata empty"
+
+
+def import_fcntl():
+    try:
+        import fcntl
+    except ImportError:
+        sys.stderr.write("cargo-window-lock: fcntl is required; this lock supports macOS and Linux only\n")
+        raise SystemExit(2)
+    return fcntl
+
+
+def acquire(path, label, command_argv):
+    fcntl = import_fcntl()
+    try:
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o666)
+    except OSError as exc:
+        sys.stderr.write(f"cargo-window-lock: cannot open lock file {path}: {exc}\n")
+        raise SystemExit(1)
+
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        meta = read_metadata(fd)
+        for _ in range(10):
+            if meta:
+                break
+            time.sleep(0.05)
+            meta = read_metadata(fd)
+        sys.stderr.write(f"cargo-window-lock: waiting for {path}; held by {format_owner(meta)}\n")
+        sys.stderr.flush()
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+                break
+            except OSError as exc:
+                if exc.errno == errno.EINTR:
+                    continue
+                sys.stderr.write(f"cargo-window-lock: cannot lock {path}: {exc}\n")
+                raise SystemExit(1)
+    except OSError as exc:
+        sys.stderr.write(f"cargo-window-lock: cannot lock {path}: {exc}\n")
+        raise SystemExit(1)
+
+    meta = {
+        "pid": os.getpid(),
+        "ppid": os.getppid(),
+        "command": label,
+        "argv": command_argv,
+        "cwd": os.getcwd(),
+        "started_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+        "started_epoch": time.time(),
+        "host": socket.gethostname(),
+        "lock_path": path,
+    }
+    payload = json.dumps(meta, ensure_ascii=False).encode("utf-8") + b"\n"
+    os.lseek(fd, 0, os.SEEK_SET)
+    os.ftruncate(fd, 0)
+    os.write(fd, payload)
+    os.set_inheritable(fd, True)
+    return fd
+
+
+def exec_command(fd, command_argv, argv0):
+    env = os.environ.copy()
+    env[BYPASS_ENV] = "1"
+    if fd is not None:
+        os.set_inheritable(fd, True)
+    try:
+        os.execvpe(command_argv[0], [argv0 or command_argv[0], *command_argv[1:]], env)
+    except OSError as exc:
+        sys.stderr.write(f"cargo-window-lock: cannot execute {command_argv[0]}: {exc}\n")
+        raise SystemExit(127)
+
+
+def status(path):
+    fcntl = import_fcntl()
+    if not os.path.exists(path):
+        print(f"cargo-window-lock: lock is free ({path} does not exist)")
+        return 0
+    try:
+        fd = os.open(path, os.O_RDWR)
+    except OSError as exc:
+        sys.stderr.write(f"cargo-window-lock: cannot open lock file {path}: {exc}\n")
+        return 1
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print(f"cargo-window-lock: lock is held at {path} by {format_owner(read_metadata(fd))}")
+            return 0
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        meta = read_metadata(fd)
+        suffix = f" (last holder: {format_owner(meta)})" if meta else ""
+        print(f"cargo-window-lock: lock is free at {path}{suffix}")
+        return 0
+    finally:
+        os.close(fd)
+
+
+def parse(argv):
+    explicit_lock = None
+    label = None
+    argv0 = None
+    action = None
+    index = 0
+    while index < len(argv):
+        arg = argv[index]
+        if arg == "--":
+            index += 1
+            break
+        if arg in ("-h", "--help"):
+            sys.stdout.write(USAGE)
+            raise SystemExit(0)
+        if arg in ("--lock-file", "--label", "--argv0"):
+            if index + 1 >= len(argv):
+                raise SystemExit(f"cargo-window-lock: {arg} requires a value")
+            value = argv[index + 1]
+            if arg == "--lock-file":
+                explicit_lock = value
+            elif arg == "--label":
+                label = value
+            else:
+                argv0 = value
+            index += 2
+            continue
+        if arg.startswith("--lock-file="):
+            explicit_lock = arg.split("=", 1)[1]
+            index += 1
+            continue
+        if arg.startswith("--label="):
+            label = arg.split("=", 1)[1]
+            index += 1
+            continue
+        if arg.startswith("--argv0="):
+            argv0 = arg.split("=", 1)[1]
+            index += 1
+            continue
+        if arg == "--hold" and action is None:
+            action = "hold"
+            index += 1
+            continue
+        if arg in ("run", "hold", "status") and action is None:
+            action = arg
+            index += 1
+            continue
+        if arg.startswith("-"):
+            raise SystemExit(f"cargo-window-lock: unknown option {arg}\n{USAGE}")
+        break
+    command = argv[index:]
+    if action == "status":
+        if command:
+            raise SystemExit(f"cargo-window-lock: status takes no command\n{USAGE}")
+    else:
+        if action is None:
+            action = "run"
+        if not command:
+            raise SystemExit(f"cargo-window-lock: a command is required\n{USAGE}")
+    return explicit_lock, label, argv0, action, command
+
+
+def main():
+    explicit_lock, label, argv0, action, command = parse(sys.argv[1:])
+    path = lock_path(explicit_lock)
+    if action == "status":
+        raise SystemExit(status(path))
+    label = label or " ".join(command)
+    if os.environ.get(BYPASS_ENV) == "1":
+        exec_command(None, command, argv0)
+    fd = acquire(path, label, command)
+    exec_command(fd, command, argv0)
+
+
+if __name__ == "__main__":
+    main()

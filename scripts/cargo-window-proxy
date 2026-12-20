@@ -1,0 +1,12 @@
+#!/usr/bin/env python3
+# cargo-window-lock proxy
+import os
+import sys
+
+tool = os.path.basename(sys.argv[0])
+here = os.path.dirname(os.path.realpath(__file__))
+rustup = os.path.join(here, "rustup")
+helper = os.path.join(here, "cargo-window-lock")
+args = sys.argv[1:]
+label = " ".join([tool, *args])
+os.execv(helper, [helper, "--label", label, "--argv0", tool, "--", rustup, *args])
