@@ -2,9 +2,11 @@
 //! state lock and written by the registry writer's worker, so no disk IO is
 //! held against the lock that terminals need.
 
+use crate::orchestration::types::{AUTHORITY_FILE, AuthorityFile};
+use crate::rpc::RpcError;
 use crate::runtime::persistence::RegistryWriter;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// One orchestration file. Cloneable so a flush can be awaited after the state
@@ -78,5 +80,109 @@ impl Writer {
 
     pub fn flush_version_blocking(&self, version: u64) -> io::Result<()> {
         self.inner.flush_version_blocking(version)
+    }
+}
+
+/// Ordered persistence wrapper for the durable authority grant table.
+#[derive(Clone)]
+pub struct AuthorityPersistence {
+    path: PathBuf,
+    writer: Writer,
+}
+
+impl AuthorityPersistence {
+    pub fn new(dir: &Path) -> io::Result<Self> {
+        let path = dir.join(AUTHORITY_FILE);
+        let writer = Writer::new(path.clone())?;
+        Ok(AuthorityPersistence { path, writer })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn save_deferred(&self, file: AuthorityFile) -> u64 {
+        self.writer.save_deferred(move || {
+            serde_json::to_vec_pretty(&file).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+        })
+    }
+
+    pub fn flush_blocking(&self) -> io::Result<()> {
+        self.writer.flush_blocking()
+    }
+
+    pub async fn flush(&self) -> io::Result<()> {
+        self.writer.flush().await
+    }
+}
+
+pub fn load_authority(dir: &Path) -> Result<AuthorityFile, RpcError> {
+    let path = dir.join(AUTHORITY_FILE);
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(AuthorityFile::default()),
+        Err(e) => return Err(RpcError::internal(format!("cannot read {}: {e}", path.display()))),
+    };
+    serde_json::from_slice(&bytes).map_err(|e| {
+        RpcError::new(
+            "recovery_required",
+            format!("authority table {} is corrupt: {e}", path.display()),
+            format!("inspect {} before restarting orchestration", path.display()),
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::orchestration::authority::{
+        AuthorityDomain, GrantStatus, PermissionGrant, PermissionRule, PermissionTier, Principal,
+    };
+    use std::collections::BTreeMap;
+
+    fn scratch(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("hc-auth-persist-{tag}-{}", crate::platform::random_hex()));
+        std::fs::create_dir_all(&dir).expect("scratch");
+        dir
+    }
+
+    #[test]
+    fn authority_file_round_trips_via_ordered_writer_and_fails_closed_on_corrupt_json() {
+        let dir = scratch("rt");
+        assert_eq!(load_authority(&dir).expect("missing file defaults"), AuthorityFile::default());
+
+        let grant = PermissionGrant {
+            grant_id: "g-1".into(),
+            parent_grant_id: None,
+            issuer: Principal::Human("owner".into()),
+            grantee: Principal::Agent("arch-1".into()),
+            domain: AuthorityDomain::ProjectAuthority,
+            rules: vec![PermissionRule::new("repo:read", "*", PermissionTier::Allow)],
+            expires_at_ms: Some(9_000),
+            budget_limit: Some(10),
+            revocation_epoch: 1,
+            one_time: false,
+            consumed: false,
+            status: GrantStatus::Active,
+            bound_params_digest: None,
+            preset: Some("Architect".into()),
+            source: Some("builtin".into()),
+            content_digest: None,
+        };
+        let file = AuthorityFile {
+            grants: BTreeMap::from([(grant.grant_id.clone(), grant)]),
+            pending_requests: BTreeMap::new(),
+            node_writers: BTreeMap::from([("node-1".into(), vec!["exec-1".into()])]),
+        };
+
+        let persistence = AuthorityPersistence::new(&dir).expect("writer");
+        persistence.save_deferred(file.clone());
+        persistence.flush_blocking().expect("flush");
+        assert_eq!(load_authority(&dir).expect("load"), file);
+
+        std::fs::write(persistence.path(), b"{broken").expect("corrupt");
+        let err = load_authority(&dir).expect_err("corrupt file must fail closed");
+        assert_eq!(err.kind, "recovery_required");
+        std::fs::remove_dir_all(dir).expect("clean up");
     }
 }

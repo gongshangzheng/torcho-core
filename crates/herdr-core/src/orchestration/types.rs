@@ -6,6 +6,13 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+pub use crate::orchestration::authority::{
+    EffectivePermissionSnapshot, GrantStatus, OneTimeGrantRequest, PermissionGrant, PermissionRule, PermissionTier,
+    Principal, RequestStatus, RevocationOutcome,
+};
+
+pub const AUTHORITY_FILE: &str = "authorities.json";
+
 /// Random ids are 24 hex characters, the length the daemon mints.
 pub const ID_LEN: usize = 24;
 /// A lease outlives a slow heartbeat but not an abandoned one.
@@ -201,6 +208,32 @@ pub struct ProvisioningReceipt {
 impl ProvisioningReceipt {
     pub fn is_exclusively_held_by(&self, holder: &WorktreeHolderKey) -> bool {
         holder.matches_worktree(&self.worktree_uuid, self.generation) && self.exclusive_holder.as_ref() == Some(holder)
+    }
+}
+
+/// The authority table's on-disk shape.
+#[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
+pub struct AuthorityFile {
+    #[serde(default)]
+    pub grants: BTreeMap<String, PermissionGrant>,
+    #[serde(default)]
+    pub pending_requests: BTreeMap<String, OneTimeGrantRequest>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub node_writers: BTreeMap<String, Vec<String>>,
+}
+
+/// Read-only permission projection for downstream consumers such as
+/// `torcho-os-sandbox` (item 84); exposes no mutation path back to the store.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct ReadOnlyPermissionSnapshot(EffectivePermissionSnapshot);
+
+impl ReadOnlyPermissionSnapshot {
+    pub fn new(snapshot: EffectivePermissionSnapshot) -> Self {
+        ReadOnlyPermissionSnapshot(snapshot)
+    }
+
+    pub fn get(&self) -> &EffectivePermissionSnapshot {
+        &self.0
     }
 }
 
