@@ -1,0 +1,21 @@
+stateDiagram-v2
+    [*] --> Pending
+    Pending --> Ready: DependenciesSatisfied
+    Ready --> Active: Activate
+    Ready --> Cancelled: Cancel
+    Active --> Waiting: Block
+    Active --> Verifying: NormalTurnEnd
+    Active --> Verifying: DeterministicCompleted
+    Active --> Failed: Fail
+    Active --> Cancelled: Cancel
+    Active --> Ready: ExecutorLost
+    Waiting --> Active: SignalReady
+    Waiting --> Failed: Fail
+    Waiting --> Cancelled: Cancel
+    Verifying --> Completed: VerificationPassed
+    Verifying --> Ready: VerificationFailed
+    Verifying --> Failed: Fail
+    Verifying --> Cancelled: Cancel
+    Completed --> [*]
+    Failed --> [*]
+    Cancelled --> [*]

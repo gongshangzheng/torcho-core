@@ -1,0 +1,83 @@
+#+TITLE: Spec Delta — orchestration/core-state-machine-impl
+
+* Purpose
+
+定义 ~torcho-core~ 新核心三实体状态机（~Node~、~Agent~、~Group~）、不可变父子关系、默认可见与低 Token 契约、带模式共享协作域、轻量协作选型短提示及硬切旧实现的行为规格。
+
+* ADDED Requirements
+
+** Requirement: Three fixed core entities enforce exhaustive transition matrices
+系统 SHALL 仅持久化 ~Node~（8 态）、含内嵌 ~AgentQueue~ 的 ~Agent~（终态 ~Retired~，~Failed~/~Quarantined~ 非终态）与 ~Group~（3 态）三个核心实体，所有非法 ~(state, event)~ 组合 MUST 返回 ~invalid_transition~，且不提供 ~Node.Retry~、~Node.generation~ 与 ~Group.Resume~。
+
+*** Scenario: Node completes only through Verifying and non-writer VerificationPassed
+- *WHEN* ~Active~ 状态的 ~Node~ 收到 ~DeterministicCompleted~
+- *THEN* ~Node~ 转入 ~Verifying~ 而不直接完成，且仅由非写入者签署的 ~VerificationPassed~ 能将其推进至 ~Completed~
+
+*** Scenario: Illegal transition is rejected without mutating state
+- *WHEN* 对 ~Waiting~ 状态的 ~Node~ 提交 ~DeterministicCompleted~ 或对 ~Group~ 提交 ~Resume~
+- *THEN* 引擎返回 ~invalid_transition~ 且 ~state~ 与 ~revision~ 保持不变
+
+** Requirement: Named backend transactions enforce row-level CAS and outbox idempotency
+系统 SHALL 通过 ~Admission~、~DispatchStart~、~QueueRemoval/HeadEnded~ 与 ~AgentExit~ 四个命名后端事务以行级 ~revision~ CAS 原子提交多行变更与持久化 outbox 意图，任一前置或 CAS 失配 MUST 整事务回滚；过期意图按 token 记录 ~stale_intent~ 且不改状态。
+
+*** Scenario: Conflicting DispatchStart rolls back atomically
+- *WHEN* ~DispatchStart~ 事务提交时目标 ~Node~ 或 ~Agent~ 的 ~revision~ 已变化
+- *THEN* 整个事务回滚，生命周期状态、~revision~ 与队头 token 均不发生变化
+
+*** Scenario: Stale ExecutorLost intent is ignored safely
+- *WHEN* 携带旧 ~(node_uuid, attempt)~ 的 ~ExecutorLost~ 意图到达已推进到 ~attempt + 1~ 的 ~Node~
+- *THEN* 系统记录 ~stale_intent~ 且保持该 ~Node~ 当前状态不变
+
+** Requirement: Agent persists immutable parent_agent_uuid with recovery validation
+~Agent~ 行 SHALL 持久化不可变一等字段 ~parent_agent_uuid: Option<UUID>~，作为父查子（~agent.children [--status <state>]~）、子查父（~agent.parent~）、权限级联撤销与父退出清理的唯一真源。重启对账 MUST 校验无悬空引用与无环。
+
+*** Scenario: Parent lists children filtered by status and child queries parent
+- *WHEN* 父 Agent 派出多个 Subagent 且部分已退出，调用 ~agent.children --status Active~ 与子侧 ~agent.parent~
+- *THEN* 父查子仅返回匹配 ~Active~ 的 Subagent，子查父返回该父 Agent 的 UUID、显示名与当前状态
+
+*** Scenario: Startup reconciliation refuses dangling or cyclic parent pointers
+- *WHEN* 守护进程启动加载的 ~Agent~ 行包含不存在或成环的 ~parent_agent_uuid~
+- *THEN* 启动对账显式报错并进入恢复屏障，不静默修复或删除记录
+
+** Requirement: Agent row CAS commits revocation_epoch and sandbox_state
+系统 SHALL 将 ~authority~ 独立追加审计文件与核心状态分离，同时把 ~revocation_epoch~ 与 OS 沙箱 ~sandbox_state~ 并入 ~Agent~ 行 ~revision~ CAS 提交，消除双文件崩溃窗口。
+
+*** Scenario: Revocation epoch and sandbox state update atomically with Agent row
+- *WHEN* 授权撤销代际递增或终端启动写入沙箱强制状态
+- *THEN* 对应 ~revocation_epoch~ 与 ~sandbox_state~ 随 ~Agent.revision~ CAS 一并提交，失败则不产生部分更新
+
+** Requirement: Legacy storage formats fail closed without compatibility shims
+系统 SHALL 为新核心状态存储声明 ~format_version~，遇到旧版 ~runs.json~ / ~leases.json~ 或不匹配版本时 MUST 显式报错拒绝并进入恢复屏障，不提供静默翻译、双写或回退路径。
+
+*** Scenario: Unrecognized or legacy state file is refused on startup
+- *WHEN* 守护进程启动检测到旧格式运行态文件或版本不匹配的 ~core-state.json~
+- *THEN* 启动返回类型化格式错误并停留在恢复屏障，要求人工备份或显式切换
+
+** Requirement: Subagents default to visible UI and low-token contracts
+所有派出的 Subagent SHALL 默认带界面/面板（~--window none~ 仅作显式可选）。派发上下文 MUST 精简为权限短摘要、~identity_prompt~ 与引用指针；查询与回报默认 MUST 返回精简字段（详情显式 opt-in），并以事件通知替代轮询。
+
+*** Scenario: Default dispatch starts visible while preserving parent cleanup
+- *WHEN* 父 Agent 未传 ~--window~ 派生 Subagent
+- *THEN* 该 Subagent 默认以带界面方式启动，侧边栏按 ~parent_agent_uuid~ 呈现，且父退出时仍清理子资源
+
+*** Scenario: Compact query and report payloads omit verbose logs by default
+- *WHEN* 调用方未传详请 opt-in 参数调用 ~agent.children~
+- *THEN* 响应默认仅含 ~id~、~role~、~state~ 与单行摘要，不包含完整日志或全文 diff
+
+** Requirement: Group operates as a mode-bound collaboration domain with acceptance gate
+~Group~ SHALL 保留唯一 ~owner_agent_uuid~、禁自审、~Waiting~ 不自动唤醒、~joined_seq~ 水位与轻量状态指针消息，并显式声明 ~hierarchical~、~claim_board~ 或 ~best_of_n~ 模式。启用 ~claim_board~ 或 ~best_of_n~ 前 MUST 绑定客观验收标准。
+
+*** Scenario: Claim board refuses creation without objective acceptance gate
+- *WHEN* 调用方请求创建 ~claim_board~ 或 ~best_of_n~ 模式的 ~Group~ 但未提供客观验收标准
+- *THEN* 核心层以类型化错误拒绝创建，不启动并行 Worker
+
+*** Scenario: Waiting Group stores history only and wakes solely by owner
+- *WHEN* ~Waiting~ 态 ~Group~ 收到新消息或非 owner 发起 ~Wake~
+- *THEN* 消息仅写入历史不触发唤醒，非 owner ~Wake~ 被拒绝；仅 ~owner_agent_uuid~ 能单实体提交 ~Wake~
+
+** Requirement: Lightweight collaboration-selection state machine emits contextual CLI hints
+系统 SHALL 依据并行无冲突 ~ready~ 叶子数、客观验收门、依赖强度、探索分歧或跨子代理共享契约等观测信号评估协作选型转移点，并在 ~torcho graph~ / ~delegate~ / ~ls~ 及联动 ~openspec task next~ / ~done~ 命中条件时附带单句短提示词，由 Agent 自主决定转移。
+
+*** Scenario: Ready independent leaves trigger one-line claim_board hint
+- *WHEN* Agent 调用 ~torcho graph~ 且观测到多个无冲突 ~ready~ 叶子并具备客观验收标准
+- *THEN* 返回结果末尾附带一句简短的 ~claim_board~ 建议提示，不倾倒整本协作手册且不强制改变执行模式

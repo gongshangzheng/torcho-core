@@ -1,0 +1,126 @@
+#+TITLE: Design — torcho-core-state-machine-impl
+#+LANGUAGE: zh-CN
+
+* Context and Approved Decisions
+
+本设计在本地 ~master~（~b6c22b9~）与冻结契约 ~gongshangzheng/torcho-state-machine-integrated@2d3a35f~ 之上落盘可执行方案。~item 175~ 已批准全部五项决策：
+
+1. *旧运行态硬切*：不保留旧 ~runs.json~ / ~leases.json~ / ~workspaces.json~ 兼容迁移或双写，升级状态格式版本并对旧格式显式报错拒绝（切换前仅备份现场）。
+2. *两阶段切口*：先合入无生产调用方的 ~core-engine~，再单开 ~core-wiring~ 一次性切换全部调用方并删除旧 9 态 ~Run::State~、~NeedsHuman~、硬编码 ~Coordinator~、~Lease~ 与冗余兼容路径。
+3. *与冻结分支关系*：以本 Change 为唯一现行实施入口，按需吸收 ~2d3a35f~ 的三轮评审规格与测试矩阵，舍弃基于旧快照的 ~473f126~ 骨架。
+4. *单 crate 双二进制*：维持 ~herdr-core~（~hc~）与 ~torcho~ 同一 crate 双二进制结构，靠内部模块边界隔离 HC 底层运行时与 Torcho 上层编排。
+5. *存储收敛*：~authority~ 保留独立追加审计文件，权限撤销代际（~revocation_epoch~）与 OS 沙箱强制状态（~sandbox_state~）并入 ~Agent~ 行 ~revision~ CAS 提交。
+
+* Core Entities and Data Structures
+
+系统仅持久化三个核心状态机实体（~Node~、~Agent~、~Group~），以及由工作树子变更持有、仅以 ~worktreeUUID~ 引用的 1:1 独占绑定。全部实体身份为 tooling 生成的 UUID，名称仅作显示标签。
+
+** ~Node~（8 态）
+
+状态枚举固定为 ~Pending~、~Ready~、~Active~、~Waiting~、~Verifying~、~Completed~、~Failed~、~Cancelled~，终态为 ~Completed~、~Failed~、~Cancelled~。事件枚举固定为 ~DependenciesSatisfied~、~Activate~、~Block~、~SignalReady~、~NormalTurnEnd~、~DeterministicCompleted~、~VerificationPassed~、~VerificationFailed~、~Fail~、~Cancel~、~ExecutorLost~。
+
+关键字段包括：~node_uuid~、~revision~、~state~、~attempt~（单调递增，无 ~generation~ 字段，无 ~Retry~ 事件）、~queue_reservation~（仅由四个命名后端事务修改的 CAS 门栓）、~wait_reason~ / ~wait_owner~ / ~release_event~ / ~return_point~（仅 ~Waiting~ 态填写）、~acceptance_gate~（客观完成标准引用）与 ~code_writers~（禁自审校验集合）。~DeterministicCompleted~ 与 ~NormalTurnEnd~ 只将 ~Node~ 推入 ~Verifying~；只有非写入者签署的 ~VerificationPassed~（从 ~Verifying~）能完成 ~Node~。
+
+** ~Agent~（持久实体，含内嵌 ~AgentQueue~ 与不可变 ~parent_agent_uuid~）
+
+状态枚举固定为 ~Created~、~Ready~、~Idle~、~Active~、~Retiring~、~Retired~、~Failed~、~Quarantined~。终态为 ~Retired~；~Failed~ 与 ~Quarantined~ 保留出向转换故非终态；~Agent~ 无 ~Verifying~ 状态。
+
+关键字段包括：
+
+- ~agent_uuid~、~display_name~、~revision~、~state~；
+- ~parent_agent_uuid: Option<UUID>~：不可变一等持久化字段（根 Agent 为 ~None~，派生 Subagent 在创建事务内原子写入）；父查子列表一律由持久化 ~parent_agent_uuid~ 派生，不维护冗余可变子列表；
+- ~worktree_uuid: Option<UUID>~：不可变创建绑定，配合双向 1:1 独占校验；
+- ~node_queue: Vec<QueueEntry>~：元素为 ~(node_uuid, admission_id, expected_attempt)~，是 ~Node~ 归属的唯一事实源；
+- ~inbox: Vec<MessageRef>~：有序引用列表，退出时保留；
+- ~worktree_retention_intent_key: Option<(agent_uuid, worktree_uuid)>~：跨事件去重的唯一保留意图键；
+- ~revocation_epoch: u64~ 与 ~sandbox_state: EnforcementState~：与 ~Agent~ 行同一 ~revision~ CAS 提交，消除双文件崩溃窗口；
+- ~window_mode~：默认可见（visible by default），仅显式传 ~--window none~ 时设为 headless；
+- ~terminal_address: Option<String>~：由 ~holder~ 观测的受管 PTY 终端句柄引用。
+
+** ~Group~（3 态，带协作模式）
+
+状态枚举固定为 ~Active~、~Waiting~、~Archived~（终态为 ~Archived~）。事件固定为 ~Wait~、~Wake~、~AbandonWait~、~Archive~（无重复 ~Resume~ 事件）。
+
+关键字段包括：~group_uuid~、~revision~、~state~、~mode~（~hierarchical~、~claim_board~ 或 ~best_of_n~）、~owner_agent_uuid~（唯一协调者）、~member_agent_uuids~、~joined_seq~ 水位映射、~acceptance_gate~（~claim_board~ 与 ~best_of_n~ 必填客观完成标准）与 ~history_ref~（仅追加轻量状态指针记录）。
+
+~Waiting~ 期间新消息仅落盘到历史而不自动唤醒 ~Group~ 或投递 ~inbox~。~Wake~ 仅允许 ~owner_agent_uuid~ 通过单实体 ~Group.revision~ CAS 提交。活跃态消息扇出以提交后有序幂等 ~DeliverMessage~ 意图投递至除发送方外的其他成员 ~inbox~。
+
+* Row-Level Revision CAS, Transactions, Outbox, and Recovery
+
+** 存储格式与硬拒绝边界
+
+新核心状态存储位于 ~<state_dir>/orchestration/core-state.json~（附带格式版本字段 ~format_version = 1~）与只追加 ~outbox~ / 意图日志；~authority~ 继续保留独立追加审计文件。启动加载若检测到遗留 ~runs.json~ / ~leases.json~ 或不匹配的 ~format_version~，立即返回类型化错误并进入恢复屏障，不执行静默翻译或双写回退。
+
+** 四个命名后端事务
+
+1. *Admission（准入）*：先执行 ~Worktree~ 1:1 独占校验（~Worktree.BindAgent~ 或校验同一存活持有者），再以 ~Node.revision~ CAS 抢占空 ~queue_reservation~ 并以 ~Agent.revision~ CAS 追加 ~node_queue~ 条目；不改变 ~Node~ 生命周期状态。
+2. *DispatchStart（队头启动）*：要求目标 ~Node~ 为队头且处于 ~Ready~，~Agent~ 为 ~Ready~ 或 ~Idle~；在同一事务内原子提交 ~Node.Activate~（~attempt + 1~）、~Agent.DispatchStart~、双方 ~revision~ 与队头 token。
+3. *QueueRemoval / HeadEnded（出队与队头结束）*：仅在执行 token 匹配时移除队列项并释放对应 ~Node.queue_reservation~；队头结束将 ~Agent~ 置回 ~Idle~，队尾移除保留 ~Agent~ 状态；token 失配记录 ~stale_intent~ 且不改状态。
+4. *AgentExit（退出清理）*：~Retire~、~RuntimeFailed~ 与 ~Quarantine~ 在同一事务内清空 ~node_queue~、释放全部匹配预约、保留 ~inbox~、为执行中的前队头记录带 ~(node_uuid, attempt)~ token 的 ~ExecutorLost~ 意图，并确保唯一 ~(agent_uuid, worktree_uuid)~ 保留意图。
+
+所有其他跨实体影响（~HeadEnded~、~ExecutorLost~、~RemoveQueuedNode~、~DeliverMessage~、Worktree 保留）一律通过持久化 outbox 至少一次幂等投递，并按 ~(node_uuid, attempt)~ 或 ~(group_uuid, message_id, recipient_agent_uuid)~ 拒绝过期意图。
+
+** 启动对账与父子树恢复不变量
+
+守护进程重启或崩溃恢复时，对账器在开放新准入前串行检查：
+
+1. 每条非空 ~Agent.parent_agent_uuid~ 均指向已存在的 ~Agent~ 行，且整棵父子树无环；发现悬空引用或环立即拒绝并停留在恢复屏障。
+2. 对照 ~holder~ 观测结果同步存活 Subagent 终端状态；已退出的存活持有者走 ~AgentExit~ 事务收敛。
+3. 未投递的 outbox 意图按幂等键重放；权限级联撤销与父退出 ~ephemeral_parent~ 清理均基于同一份持久化 ~parent_agent_uuid~ 树继续执行。
+
+* Group Modes and Lightweight Collaboration-Selection State Machine
+
+** 四种协作形态与验收前置门禁
+
+| 任务结构 | 协作形态 | 适用条件与行为约束 |
+| :--- | :--- | :--- |
+| 简单或强前后依赖 | 无 ~Group~（默认） | 保持单代理或直接 ~parent -> child~ 分层委派；强前后依赖默认禁止大规模并行 |
+| 目标明确可拆分 | ~hierarchical~ | 复用 ~parent_agent_uuid~ 与独立 ~Verifier~，规划-执行-验收按层收敛 |
+| 多并行无冲突 ~ready~ 集合 | ~claim_board~ | 绑定 OpenSpec ~newlyReady~ 叶子集；空闲 Worker 原子认领、独立 ~Worktree~ 完成、客观检查验收；消息仅传轻量状态指针 |
+| 方案不确定但可客观检验 | ~best_of_n~ | 并行启动 N 个隔离 ~Worktree~；完成后由 ~owner_agent_uuid~ 结合自动检查择优 |
+
+启用 ~Group~（尤其 ~claim_board~ 与 ~best_of_n~）前，必须先绑定客观验收标准（测试/检查命令或独立 ~Verifier~）；缺失验收门禁直接拒绝创建。
+
+** 轻量协作选型状态机与 CLI 短提示注入
+
+系统不在启动时把整本多智能体协作手册塞进系统提示词。轻量的纯函数选型评估器仅读取当前已观测信号（并行无冲突 ~ready~ 叶子数、是否存在明确客观验收门、是否强前后依赖、是否出现多轮探索分歧或失败重试、是否有跨子代理共享契约），判定是否命中选型转移点。
+
+当 Agent 调用 ~torcho graph~、~torcho delegate~、~torcho ls~ 或联动 ~openspec task next~ / ~openspec task done~ 时，若命中转移点，CLI 在常规输出末尾附带一句简短建议提示（单行、不超过 120 字符），由 Agent 自主决定是否执行状态转移。该提示不替代硬性权限门禁或验收前提。
+
+* Subagent Visibility Default and Low-Token Contracts
+
+所有派出的 Subagent 默认带界面/面板（visible by default），取代 2026-12-14 默认无面板旧约定与 ~torcho-planner-visible-interface~ 中一次性角色默认无面板分支；无界面/headless 仅作为显式可选参数（~--window none~）。桌面侧边栏直接按持久化 ~Agent.parent_agent_uuid~ 树状呈现存活 Subagent，且界面可见性不改变 ~ephemeral_parent~ 退出清理所有权。
+
+低 Token 约束固化为三条运行时契约：
+
+- *精简派发上下文*：启动子代理仅传派生权限短摘要、精简 ~identity_prompt~ 与任务/引用指针，不复制父级全量对话历史或仓内长文档。
+- *精简查询与回报默认载荷*：~agent.children~ 与状态查询默认只返 ~id~ / ~role~ / ~state~ / 单行摘要，详请需显式传 ~--verbose~ 或对应 opt-in 参数；子向父回报仅传结论、变更指针与日志路径。
+- *事件驱动替代轮询*：复用提交后通知与按需唤醒，禁止高频 ~status~ 轮询与冗余广播扇出。
+
+* Legacy Deletion Inventory and HC vs Torcho Layering
+
+在 ~core-wiring~ 波次一次性删除以下旧实现，不保留兼容双路径：
+
+| 删除项 | 目标位置 | 替代机制 |
+| :--- | :--- | :--- |
+| 旧 9 态 ~Run::State~ | ~crates/herdr-core/src/orchestration/run.rs~ | ~Node~ 8 态 + ~Agent~ + ~Group~ |
+| ~NeedsHuman~ / ~needs_human~ | ~crates/herdr-core/src/~ 27 个文件与 ~skill/*.md~ | ~Waiting(needs_authority, waitOwner)~ 与 ~permission_denied~ |
+| 硬编码 ~Coordinator~ 角色判定 | ~roles.rs~ / ~api/orchestration/~ 等 42 处（保留底层 ~coordinator.token~） | ~Principal~ + 活跃 ~PermissionGrant~ + ~Group.owner_agent_uuid~ |
+| ~Lease~ 模块与 5 个 ~lease.*~ RPC | ~orchestration/leases/~、~api/orchestration/lease.rs~、~api.rs~、~torcho lease~ | ~Worktree~ 1:1 独占、~Node.attempt~、~AgentQueue~ 与退出意图 |
+| 业务 ~legacy~ / ~compat~ 胶水 | ~delegate.rs~、~run/authority.rs~、~roles.rs~、~parking.rs~（保留平台与远程协议兼容） | 类型化 schema 边界直接拒绝废弃字段 |
+| 剩余 ~dead_code~ 告警 | ~api/orchestration/role_mount.rs:116~（~append_derived_permission_summary~） | 清理并恢复 lib 零告警基线 |
+| 一次性角色默认无面板分支 | ~api/orchestration/window.rs~ 与技能手册 | 默认带界面，~--window none~ 显式可选 |
+| 分散存储文件与重复 RPC | ~runs.json~ v2、~leases.json~、~sandbox-states.json~、重复 ~run.*~ | 统一单写者 ~core-state.json~（保留独立 ~authority~ 审计日志） |
+
+分层边界上，HC（~herdr-core~）底层持有进程/PTY/~holder~、OS 沙箱包裹、IPC 与 ~coordinator.token~ 校验、实时事件流、跨主机 SSH/RPC 转发以及核心状态机单写者事务（含 ~Agent.parent_agent_uuid~、~claim_board~ 原子认领、~joined_seq~ 水位、~revocation_epoch~ 与 ~sandbox_state~）；Torcho 上层负责 OpenSpec 只读 CLI 调用、四源角色模板与 ~derived_prompt~ 展示渲染、复合命令面及 CLI 单句选型短提示文案。
+
+* Risks and Verification Strategy
+
+主要风险为 ~core-wiring~ 一次性切口涉及大量 API/CLI/测试联动以及旧运行态拒绝升级带来的切换成本。缓解策略是严格先合入无生产调用方的 ~core-engine~（Wave 0–2）并通过全矩阵一致性、并发 CAS、幂等重放、stale token 与崩溃恢复测试，随后在 ~core-wiring~（Wave 3–5）切换前备份生产目录，并跑通端到端验收（~m0~、~cli_docs~、~skill~、隔离 core 与 ~holder~ 恢复测试）。
+
+* Migration Plan
+
+1. *Wave 0–2（~core-engine~）*：纯实现与全矩阵验证，不影响现有生产路径，可独立评审合入。
+2. *Wave 3–4（~core-wiring~）*：切换全部 API/CLI/文档/OpenRPC，一次性删除旧实现并刷新 ~schema/hc.openrpc.json~。
+3. *Wave 5（验收）*：完成隔离 E2E、崩溃重启对账与旧格式拒绝验证；安装前备份现有运行态目录。
+4. 后续独立子变更按序承接 ~core-remote-lines~、~batch-parallel-task-dispatch~ 与 ~torcho-handoff~ / ~torcho-bot-architect~。
