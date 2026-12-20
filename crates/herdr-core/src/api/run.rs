@@ -7,6 +7,24 @@ pub(super) struct RoleCarrier {
     pub body: String,
     pub skills: Vec<std::path::PathBuf>,
     pub role_file: Option<std::path::PathBuf>,
+    pub sandbox_plan: Option<crate::orchestration::sandbox::SandboxPlan>,
+}
+
+pub(super) fn apply_sandbox_plan(
+    argv: &mut Vec<String>,
+    env: &mut BTreeMap<String, String>,
+    plan: Option<&crate::orchestration::sandbox::SandboxPlan>,
+    sandbox_bin: Option<&std::path::Path>,
+) -> Result<(), RpcError> {
+    let Some(plan) = plan else {
+        return Ok(());
+    };
+    let wrapped = crate::platform::sandbox::wrap_command(plan, argv, sandbox_bin)?;
+    *argv = wrapped.argv;
+    for (key, value) in wrapped.env_overrides {
+        env.insert(key, value);
+    }
+    Ok(())
 }
 
 pub(super) async fn terminal_run(core: Ctx<'_>, p: RunParams) -> Result<RunResult, RpcError> {
@@ -65,6 +83,8 @@ pub(super) async fn terminal_run_with_role(
             p.env.insert(pager.into(), "cat".into());
         }
     }
+    // Wrap only the PTY child command after adapter transforms, never core or holder.
+    apply_sandbox_plan(&mut p.argv, &mut p.env, role.sandbox_plan.as_ref(), None)?;
     let (started, removal) = start(core, p, template).await?;
     let id = started.id();
     let first_message = match first.filter(|text| !text.is_empty()) {
@@ -371,5 +391,53 @@ mod tests {
         let cut = super::tail(text, 7);
         assert!(cut.starts_with("[hc] earlier output cut: hc read t7") && cut.ends_with("\nlast line"));
         assert_eq!(super::tail("short".into(), 7), "short");
+    }
+
+    #[test]
+    fn apply_sandbox_plan_passes_none_through_and_fails_closed_when_binary_missing() {
+        use crate::orchestration::authority::{EffectivePermissionSnapshot, PermissionRule, PermissionTier, Principal};
+        use crate::orchestration::sandbox::{
+            KIND_SANDBOX_UNAVAILABLE, SandboxMode, SandboxOptions, SandboxPlan, SandboxRuntimePaths,
+        };
+        use crate::orchestration::types::ReadOnlyPermissionSnapshot;
+        use std::path::{Path, PathBuf};
+
+        let mut argv = vec!["sh".into(), "-c".into(), "true".into()];
+        let mut env = std::collections::BTreeMap::new();
+        super::apply_sandbox_plan(&mut argv, &mut env, None, None).unwrap();
+        assert_eq!(argv, vec!["sh", "-c", "true"]);
+        assert!(env.is_empty());
+
+        let paths = SandboxRuntimePaths {
+            workspace_dir: PathBuf::from("/private/tmp/wt-1"),
+            git_dir: PathBuf::from("/private/tmp/repo/.git/worktrees/wt-1"),
+            git_common_dir: PathBuf::from("/private/tmp/repo/.git"),
+            target_dir: PathBuf::from("/Volumes/LEGION_PSSD/toolchain/target/shared"),
+            rustup_home: PathBuf::from("/Volumes/LEGION_PSSD/toolchain/rustup"),
+            cargo_home: PathBuf::from("/Volumes/LEGION_PSSD/toolchain/cargo"),
+            cargo_registry_dir: None,
+            cargo_window_lock: None,
+            sandbox_tmpdir: PathBuf::from("/private/tmp/run-tmp-1"),
+            state_root: PathBuf::from("/Users/u/.local/state/herdr-core"),
+            coordinator_token: PathBuf::from("/Users/u/.config/torcho/coordinator.token"),
+            role_file: PathBuf::from("/Users/u/.local/state/herdr-core/default/orchestration/roles/r1.md"),
+            user_secret_dirs: Vec::new(),
+        };
+        let snap = ReadOnlyPermissionSnapshot::new(EffectivePermissionSnapshot {
+            principal: Principal::Agent("exec-1".into()),
+            active_grant_ids: vec!["g-1".into()],
+            max_revocation_epoch: 1,
+            effective_rules: vec![PermissionRule::new("code:write", "*", PermissionTier::Allow)],
+        });
+        let plan =
+            SandboxPlan::project(&snap, &SandboxOptions { mode: SandboxMode::ReadOnly, ..Default::default() }, &paths)
+                .unwrap();
+        #[cfg(target_os = "macos")]
+        {
+            let err = super::apply_sandbox_plan(&mut argv, &mut env, Some(&plan), Some(Path::new("/no/sandbox-exec")))
+                .unwrap_err();
+            assert_eq!(err.kind, KIND_SANDBOX_UNAVAILABLE);
+        }
+        assert_eq!(argv, vec!["sh", "-c", "true"], "failed wrap must leave argv untouched");
     }
 }

@@ -28,6 +28,9 @@ use std::sync::atomic::AtomicBool;
 
 /// The file every run record lives in, under the orchestration directory.
 pub const FILE: &str = "runs.json";
+/// Sidecar recording per-attempt OS sandbox enforcement state without altering
+/// the `runs.json` v2 record layout.
+pub const SANDBOX_STATE_FILE: &str = "sandbox-states.json";
 
 /// The history kept on a record: how a run arrived where it is, bounded so the
 /// file stays small as runs live long.
@@ -617,6 +620,31 @@ pub struct RunFile {
     pub runs: Vec<Run>,
 }
 
+pub fn load_sandbox_states(dir: &Path) -> BTreeMap<file::Key, crate::orchestration::sandbox::EnforcementState> {
+    let raw: BTreeMap<String, crate::orchestration::sandbox::EnforcementState> =
+        crate::paths::read_state(&dir.join(SANDBOX_STATE_FILE)).unwrap_or_default();
+    raw.into_iter()
+        .filter_map(|(k, v)| {
+            let (run_id, attempt) = k.rsplit_once(':')?;
+            Some(((run_id.to_string(), attempt.parse().ok()?), v))
+        })
+        .collect()
+}
+
+pub fn save_sandbox_states(
+    dir: &Path,
+    states: &BTreeMap<file::Key, crate::orchestration::sandbox::EnforcementState>,
+) -> std::io::Result<()> {
+    if states.is_empty() {
+        return Ok(());
+    }
+    let encoded: BTreeMap<String, &crate::orchestration::sandbox::EnforcementState> =
+        states.iter().map(|((run_id, attempt), v)| (format!("{run_id}:{attempt}"), v)).collect();
+    let bytes =
+        serde_json::to_vec_pretty(&encoded).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    crate::paths::write_atomic(&dir.join(SANDBOX_STATE_FILE), &bytes)
+}
+
 /// The run table: loaded from its file, remembered as unreadable when the file
 /// cannot be trusted, and marked dirty for the snapshot writer.
 #[derive(Default)]
@@ -630,6 +658,7 @@ pub struct Table {
     source: Option<file::Source>,
     pending: BTreeSet<file::Key>,
     dirty: AtomicBool,
+    sandbox_states: BTreeMap<file::Key, crate::orchestration::sandbox::EnforcementState>,
 }
 
 impl Table {
@@ -653,7 +682,28 @@ impl Table {
             dirty: AtomicBool::new(false),
             source,
             pending: loaded.pending,
+            sandbox_states: BTreeMap::new(),
         }
+    }
+
+    pub fn set_sandbox_state(
+        &mut self,
+        run_id: &str,
+        attempt: u32,
+        state: crate::orchestration::sandbox::EnforcementState,
+    ) {
+        self.sandbox_states.insert((run_id.to_string(), attempt), state);
+    }
+
+    pub fn sandbox_state(&self, run_id: &str, attempt: u32) -> crate::orchestration::sandbox::EnforcementState {
+        self.sandbox_states
+            .get(&(run_id.to_string(), attempt))
+            .cloned()
+            .unwrap_or(crate::orchestration::sandbox::EnforcementState::Disabled)
+    }
+
+    pub fn sandbox_states_snapshot(&self) -> &BTreeMap<file::Key, crate::orchestration::sandbox::EnforcementState> {
+        &self.sandbox_states
     }
 
     pub(crate) fn has_records(&self) -> bool {
@@ -1208,5 +1258,30 @@ mod tests {
             assert!(!valid_direct_task_id(invalid), "{invalid:?} is not a valid direct id");
         }
         assert!(!valid_direct_task_id("é"), "non-ASCII is not a valid direct id");
+    }
+
+    #[test]
+    fn sandbox_states_default_disabled_and_round_trip_through_sidecar() {
+        use crate::orchestration::sandbox::EnforcementState;
+        let dir = scratch_dir();
+        let mut table = Table::default();
+        assert_eq!(table.sandbox_state("r1", 1), EnforcementState::Disabled);
+
+        let enforced = EnforcementState::Enforced {
+            backend: "macos-seatbelt".into(),
+            max_revocation_epoch: 5,
+            active_grant_ids: vec!["g-1".into()],
+        };
+        table.set_sandbox_state("r1", 1, enforced.clone());
+        table.set_sandbox_state("r2", 2, EnforcementState::FailedClosed { reason: "missing sandbox-exec".into() });
+        save_sandbox_states(&dir, table.sandbox_states_snapshot()).expect("save");
+
+        let loaded = load_sandbox_states(&dir);
+        assert_eq!(loaded.get(&("r1".into(), 1)), Some(&enforced));
+        assert_eq!(
+            loaded.get(&("r2".into(), 2)),
+            Some(&EnforcementState::FailedClosed { reason: "missing sandbox-exec".into() })
+        );
+        std::fs::remove_dir_all(dir).expect("clean up");
     }
 }

@@ -640,6 +640,22 @@ pub struct DelegateParams {
     #[arg(long = "identity-prompt")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity_prompt: Option<String>,
+    /// Explicit opt-in OS process sandbox mode (`readonly` or `workspace-write-offline`).
+    #[arg(long = "sandbox")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox: Option<String>,
+    /// D2 opt-in: allow protected git commit writes inside the sandbox when granted.
+    #[arg(long = "sandbox-git-commit")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sandbox_git_commit: bool,
+    /// D4 opt-in: allow single-file cargo-window.lock proxy writes with system Python.
+    #[arg(long = "sandbox-proxy-lock")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sandbox_proxy_lock: bool,
+    /// Opt-in outbound network inside the sandbox (still gated by net:outbound=allow).
+    #[arg(long = "sandbox-network")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sandbox_network: bool,
     #[arg(skip)]
     pub coordinator_token: Option<String>,
     #[arg(skip)]
