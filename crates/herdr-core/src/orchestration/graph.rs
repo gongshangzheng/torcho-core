@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 pub mod pattern;
 pub use pattern::Pattern;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -31,7 +31,8 @@ pub const FALLBACK_PLANNING_DIR: &str = "tspec";
 pub const CHECKOUT_PREFIX: &str = "worktree/";
 
 /// One leaf as the CLI reports it. Every field beyond the identity is optional
-/// so a CLI that stops emitting one degrades to absent.
+/// so a CLI that stops emitting one degrades to absent; the admission fields
+/// are checked once at the document boundary in [`parse_read_output`].
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Leaf {
     pub id: String,
@@ -59,9 +60,8 @@ pub struct Leaf {
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Entry {
-    #[serde(default)]
     pub ready: bool,
-    #[serde(default, rename = "blockedBy")]
+    #[serde(rename = "blockedBy")]
     pub blocked_by: Vec<Blocker>,
 }
 
@@ -83,23 +83,41 @@ pub struct Delivery {
     pub cancelled: bool,
 }
 
-/// The document `tspec task graph --change <change> --json` writes.
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+/// The document `tspec task graph --change <change> --full --json` writes.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
 pub struct Document {
     #[serde(default)]
     pub change: String,
     pub graph: Graph,
 }
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize, Clone, Debug, PartialEq)]
 pub struct Graph {
+    /// The SHA-256 of the `tasks.org` the CLI parsed; it identifies the
+    /// snapshot a batch was planned against.
+    #[serde(rename = "sourceSha256")]
+    pub source_sha256: String,
     #[serde(default)]
     pub nodes: Vec<Node>,
     #[serde(default)]
     pub diagnostics: Vec<Diagnostic>,
 }
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+fn deserialize_present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
+/// One node as `--full` reports it. `entry` carries no default. `tspec`
+/// omits `files` and `resources` when `:FILES:` / `:RESOURCES:` are not
+/// declared, even with `--full`, while always emitting `entry` and
+/// `properties`; `parse_read_output` distinguishes omitted fields from
+/// explicit `null` and rejects omissions unless `properties` proves the
+/// property was absent.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
 pub struct Node {
     #[serde(default)]
     pub id: String,
@@ -115,16 +133,18 @@ pub struct Node {
     pub task_role: Option<String>,
     #[serde(default)]
     pub driver: Option<String>,
-    #[serde(default)]
-    pub files: Vec<String>,
-    #[serde(default)]
-    pub resources: Vec<String>,
+    #[serde(default, deserialize_with = "deserialize_present")]
+    pub files: Option<Option<Vec<String>>>,
+    #[serde(default, deserialize_with = "deserialize_present")]
+    pub resources: Option<Option<Vec<String>>>,
     #[serde(default)]
     pub dependencies: Vec<String>,
     #[serde(default)]
-    pub entry: Entry,
+    pub entry: Option<Entry>,
     #[serde(default)]
     pub delivery: Delivery,
+    #[serde(default, deserialize_with = "deserialize_present")]
+    pub properties: Option<Option<BTreeMap<String, serde_json::Value>>>,
 }
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
@@ -293,15 +313,54 @@ fn call(runner: &Runner<'_>, checkout: &Path, args: &[String]) -> Run {
     runner(checkout, &borrowed)
 }
 
+/// One change's graph as read: its leaves and the `sourceSha256` they were
+/// parsed from.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Snapshot {
+    pub source_sha256: String,
+    pub leaves: Vec<Leaf>,
+}
+
 /// Read one change's leaves, or refuse with a kind and the command it ran.
 pub fn read(target: &Target<'_>, runner: &Runner<'_>) -> Result<Vec<Leaf>, RpcError> {
+    read_snapshot(target, runner).map(|snapshot| snapshot.leaves)
+}
+
+/// [`read`] keeping the `sourceSha256`.
+pub fn read_snapshot(target: &Target<'_>, runner: &Runner<'_>) -> Result<Snapshot, RpcError> {
     let run = call(runner, target.checkout, &graph_args(target.change));
     parse_read_output(&run)
+}
+
+/// Read every change of one checkout, keyed by change name. Each change is its
+/// own CLI call, so one unreadable change refuses only its own entry.
+pub fn read_many<'a>(checkout: &Path, changes: &[&'a str], runner: &Runner<'_>) -> BTreeMap<&'a str, Result<Snapshot, RpcError>> {
+    changes
+        .iter()
+        .map(|change| (*change, read_snapshot(&Target { checkout, change }, runner)))
+        .collect()
+}
+
+/// Async version of [`read_many`]: one bounded subprocess at a time, in order.
+pub async fn read_many_async<'a>(
+    checkout: &Path,
+    changes: &[&'a str],
+) -> BTreeMap<&'a str, Result<Snapshot, RpcError>> {
+    let mut snapshots = BTreeMap::new();
+    for change in changes {
+        snapshots.insert(*change, read_snapshot_async(&Target { checkout, change }).await);
+    }
+    snapshots
 }
 
 /// Async version of [`read`] using bounded-concurrency `tokio::process::Command`
 /// with `TSPEC_TIMEOUT`.
 pub async fn read_async(target: &Target<'_>) -> Result<Vec<Leaf>, RpcError> {
+    read_snapshot_async(target).await.map(|snapshot| snapshot.leaves)
+}
+
+/// Async version of [`read_snapshot`].
+pub async fn read_snapshot_async(target: &Target<'_>) -> Result<Snapshot, RpcError> {
     let args = graph_args(target.change);
     let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
     let run = run_async(target.checkout, &borrowed).await;
@@ -341,7 +400,7 @@ impl<T> ContentCache<T> {
     }
 }
 
-static READ_CACHE: LazyLock<ContentCache<Vec<Leaf>>> = LazyLock::new(ContentCache::new);
+static READ_CACHE: LazyLock<ContentCache<Snapshot>> = LazyLock::new(ContentCache::new);
 static ACCEPTED_CACHE: LazyLock<ContentCache<()>> = LazyLock::new(ContentCache::new);
 static IN_FLIGHT: LazyLock<Mutex<std::collections::BTreeMap<String, Arc<tokio::sync::Mutex<()>>>>> =
     LazyLock::new(Default::default);
@@ -454,9 +513,14 @@ where
 /// [`read_async`] with an in-process content-addressed cache and one flight
 /// per key. Successes are cached; failures are always re-run and never stored.
 pub async fn read_async_cached(target: &Target<'_>) -> Result<Vec<Leaf>, RpcError> {
+    read_snapshot_async_cached(target).await.map(|snapshot| snapshot.leaves)
+}
+
+/// [`read_snapshot_async`] with the same content addressing as [`read_async_cached`].
+pub async fn read_snapshot_async_cached(target: &Target<'_>) -> Result<Snapshot, RpcError> {
     let args = graph_args(target.change);
     let key = content_key(target, &args);
-    memoized(&READ_CACHE, key, read_async(target)).await
+    memoized(&READ_CACHE, key, read_snapshot_async(target)).await
 }
 
 /// [`accepted_async`] with the same content addressing as [`read_async_cached`].
@@ -466,8 +530,14 @@ pub async fn accepted_async_cached(target: &Target<'_>) -> Result<(), RpcError> 
     memoized(&ACCEPTED_CACHE, key, accepted_async(target)).await
 }
 
-/// Pure parser for `tspec task graph --change <c> --json` output.
-pub fn parse_read_output(run: &Run) -> Result<Vec<Leaf>, RpcError> {
+/// Pure parser for `tspec task graph --change <c> --full --json` output.
+/// A leaf without `entry`, with an explicit `null` admission field, with a
+/// missing `files`/`resources` when `properties` is absent, or with a
+/// `properties` map declaring `FILES`/`RESOURCES` without its parsed array is
+/// a typed refusal. Real `tspec` omits `files` and `resources` when those Org
+/// properties are unset, so omissions are accepted only when `properties`
+/// proves the property was not declared.
+pub fn parse_read_output(run: &Run) -> Result<Snapshot, RpcError> {
     let hint = "a change whose graph cannot be read is refused for this pass; it is not a change with no work";
     if run.status != Some(0) {
         let said = !run.stderr.trim().is_empty();
@@ -494,25 +564,69 @@ pub fn parse_read_output(run: &Run) -> Result<Vec<Leaf>, RpcError> {
     let document = serde_json::from_str::<Document>(&run.stdout).map_err(|e| {
         RpcError::new(KIND_UNREADABLE, format!("`{}` answered a document that cannot be read: {e}", run.command), hint)
     })?;
-    Ok(document
-        .graph
-        .nodes
-        .into_iter()
-        .filter(|node| node.role == "leaf")
-        .map(|node| Leaf {
-            id: node.id,
-            position: node.position,
-            title: node.title,
-            state: node.state,
-            task_role: node.task_role,
-            driver: node.driver,
-            files: node.files,
-            resources: node.resources,
-            dependencies: node.dependencies,
-            entry: node.entry,
-            delivery: node.delivery,
-        })
-        .collect())
+    if document.graph.source_sha256.trim().is_empty() {
+        return Err(RpcError::new(
+            KIND_UNREADABLE,
+            format!("`{}` answered a document with an empty `sourceSha256`", run.command),
+            hint,
+        ));
+    }
+    let missing = |node: &Node, field: &str, why: &str| {
+        RpcError::new(
+            KIND_UNREADABLE,
+            format!("`{}` reported node {} ({}) without valid `{field}`; {why}", run.command, node.id, node.position),
+            hint,
+        )
+    };
+    let resolve_claim_list = |node: &Node,
+                              field: &str,
+                              prop_key: &str,
+                              raw: &Option<Option<Vec<String>>>,
+                              properties: Option<&BTreeMap<String, serde_json::Value>>|
+     -> Result<Vec<String>, RpcError> {
+        match raw {
+            Some(Some(values)) => Ok(values.clone()),
+            Some(None) => Err(missing(node, field, "explicit null is not a valid admission field")),
+            None => match properties {
+                Some(props) if !props.keys().any(|k| k.eq_ignore_ascii_case(prop_key)) => Ok(Vec::new()),
+                Some(_) => {
+                    Err(missing(node, field, &format!("`properties` declares {prop_key} without a `{field}` array")))
+                }
+                None => Err(missing(
+                    node,
+                    field,
+                    &format!("the admission fields come only with --full (`properties` is absent)"),
+                )),
+            },
+        }
+    };
+    let mut leaves = Vec::new();
+    for node in document.graph.nodes.iter().filter(|node| node.role == "leaf") {
+        let Some(entry) = &node.entry else {
+            return Err(missing(node, "entry", "the admission fields come only with --full"));
+        };
+        let properties = match &node.properties {
+            Some(Some(props)) => Some(props),
+            Some(None) => return Err(missing(node, "properties", "explicit null is not a valid --full payload")),
+            None => None,
+        };
+        let files = resolve_claim_list(node, "files", "FILES", &node.files, properties)?;
+        let resources = resolve_claim_list(node, "resources", "RESOURCES", &node.resources, properties)?;
+        leaves.push(Leaf {
+            id: node.id.clone(),
+            position: node.position.clone(),
+            title: node.title.clone(),
+            state: node.state.clone(),
+            task_role: node.task_role.clone(),
+            driver: node.driver.clone(),
+            files,
+            resources,
+            dependencies: node.dependencies.clone(),
+            entry: entry.clone(),
+            delivery: node.delivery.clone(),
+        });
+    }
+    Ok(Snapshot { source_sha256: document.graph.source_sha256, leaves })
 }
 
 /// Startable: a leaf whose state is TODO and whose dependency gate the CLI
