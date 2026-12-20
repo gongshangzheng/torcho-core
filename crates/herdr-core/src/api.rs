@@ -218,20 +218,26 @@ methods! { Ctx<'_>;
         "Block or unblock a network device locally on this core.",
         errors ["denied", "invalid_params", "unavailable", "internal"];
     "workspace.create" => orchestration::workspace_create, WorkspaceCreateParams => WorkspaceCreateResult,
-        "Create a repository workspace (worktree) for a branch; registers the repository on first use.",
-        errors ["invalid_workspace_name", "repo_not_registered", "workspace_exists", "branch_held", "bare_repository", "role_denied", "invalid_params", "internal"];
+        "Create and provision a repository workspace (worktree) for a branch with optional checkout shaping and per-task run isolation; registers the repository on first use.",
+        errors ["invalid_workspace_name", "repo_not_registered", "workspace_exists", "branch_held", "bare_repository", "worktree_root_unconfigured", "shared_root_unconfigured", "invalid_provisioning_path", "absolute_path_forbidden_in_repo_config", "unsupported_provisioning_config", "overlapping_provisioning_paths", "path_escape_refused", "copy_conflict", "forbidden_path_present", "per_task_output_conflict", "per_task_base_unprotected", "lockfile_drift", "deps_writeback_refused", "shared_link_conflict", "invalid_provisioning_source", "role_denied", "invalid_params", "unavailable", "internal"];
+    "workspace.provision_plan" => orchestration::workspace_provision_plan, WorkspaceProvisionPlanParams => crate::orchestration::provisioning::ProvisionPlan,
+        "Compute the read-only provisioning plan (checkout scope, env bindings, links, per-task partitions, lockfile checks, and warnings) without mutating disk.",
+        errors ["invalid_workspace_name", "bare_repository", "worktree_root_unconfigured", "shared_root_unconfigured", "invalid_provisioning_path", "absolute_path_forbidden_in_repo_config", "unsupported_provisioning_config", "overlapping_provisioning_paths", "path_escape_refused", "copy_conflict", "forbidden_path_present", "per_task_output_conflict", "per_task_base_unprotected", "lockfile_drift", "deps_writeback_refused", "shared_link_conflict", "invalid_provisioning_source", "role_denied", "invalid_params", "unavailable", "internal"];
     "workspace.list" => orchestration::workspace_list, Empty => WorkspaceListResult,
         "List registered repositories and workspaces with their generations.",
         errors [];
     "workspace.preflight" => orchestration::workspace_preflight, WorkspacePreflightParams => PreflightResult,
-        "Evaluate the six preflight items for a workspace without mutating anything.",
-        errors ["workspace_not_found", "recovery_required", "role_denied", "invalid_params", "internal"];
+        "Evaluate the six preflight items (including ignored-entry whitelist, preserved external links, authoritative occupancy, and advisory diagnostics) without mutating anything.",
+        errors ["workspace_not_found", "recovery_required", "role_denied", "invalid_params", "unavailable", "internal"];
     "workspace.merge" => orchestration::workspace_merge, WorkspaceMergeParams => MergeResult,
         "Merge a workspace branch into the main checkout, serialized per repository; conflicts refuse and leave the checkout unchanged.",
         errors ["workspace_not_found", "merge_target_mismatch", "merge_conflict", "role_denied", "invalid_params", "internal"];
     "workspace.remove" => orchestration::workspace_remove, WorkspaceRemoveParams => WorkspaceView,
-        "Remove a workspace after a passing preflight in the same call; there is no force path around the lease or the barrier.",
-        errors ["workspace_not_found", "recovery_required", "role_denied", "invalid_params", "internal"];
+        "Remove a workspace via `git worktree remove` after a passing preflight in the same call, preserving shared roots and external per-task outputs by default.",
+        errors ["workspace_not_found", "workspace_dirty", "undeclared_ignored_present", "managed_link_target_invalid", "ignored_inspection_failed", "workspace_unmerged", "workspace_locked", "workspace_occupied", "lease_held", "recovery_required", "role_denied", "invalid_params", "unavailable", "internal"];
+    "workspace.cleanup_output" => orchestration::workspace_cleanup_output, WorkspaceCleanupOutputParams => crate::orchestration::workspace::CleanupOutputReceipt,
+        "Explicitly remove one external per-task output directory after confirming zero EvidenceRecord/ArtifactRef holds under CAS, an explicit retention policy, and a signed unexpired DiscardAuthorization (missing or expired authority reports wait_reason=needs_authority).",
+        errors ["output_not_found", "cleanup_target_invalid", "cleanup_cas_conflict", "output_referenced", "retention_policy_denied", "discard_authorization_missing", "discard_authorization_revoked", "discard_authorization_expired", "discard_authorization_mismatch", "discard_authorization_invalid", "output_actively_held", "role_denied", "invalid_params", "unavailable", "internal"];
     "lease.acquire" => orchestration::lease_acquire, LeaseAcquireParams => LeaseView,
         "Acquire a lease bound to a live terminal. The token is never returned; only its digest is stored.",
         errors ["workspace_busy", "terminal_not_live", "invalid_capability_digest", "capability_digest_taken", "recovery_required", "role_denied", "invalid_params", "internal"];
