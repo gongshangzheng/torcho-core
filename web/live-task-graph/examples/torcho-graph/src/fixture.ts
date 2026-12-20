@@ -1,5 +1,6 @@
 import { computeDerived, rebuildEdges } from '@live-task-graph/core';
 import type { GraphDocument, GraphNode, ReplayFrame } from '@live-task-graph/core';
+import { buildSpecGraph, parseStateMachineMmd } from '@live-task-graph/adapter-openspec';
 import { mapTorchoSnapshot } from '@live-task-graph/adapter-torcho';
 import type { TorchoGraphNode, TorchoGraphSnapshot } from '@live-task-graph/adapter-torcho';
 import rawSnapshot from '../fixtures/graph-snapshot.json';
@@ -19,7 +20,16 @@ const metas = replayMeta as ReplayMeta[];
 
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
-export const baseDocument: GraphDocument = mapTorchoSnapshot(clone(baseRaw));
+function hydrateGraphs(raw: TorchoGraphSnapshot): TorchoGraphSnapshot {
+  const artifacts = raw.artifacts;
+  return {
+    ...raw,
+    ...(artifacts?.specs?.length && !raw.specGraph ? { specGraph: buildSpecGraph(artifacts.specs) } : {}),
+    ...(artifacts?.modelMmd && !raw.stateMachineGraph ? { stateMachineGraph: parseStateMachineMmd(artifacts.modelMmd, 'model.mmd') } : {}),
+  };
+}
+
+export const baseDocument: GraphDocument = mapTorchoSnapshot(hydrateGraphs(clone(baseRaw)));
 
 function findRaw(raw: TorchoGraphSnapshot, id: string): TorchoGraphNode | undefined {
   return raw.nodes.find((node) => node.id === id);
@@ -39,7 +49,6 @@ function normalize(raw: TorchoGraphSnapshot): GraphDocument {
 function draftNode(): TorchoGraphNode {
   return {
     id: '2.4',
-    position: '2.4',
     kind: 'leaf',
     parentId: '2',
     managerId: 'M1',
@@ -60,82 +69,71 @@ function draftNode(): TorchoGraphNode {
 
 function tweakFrame(raw: TorchoGraphSnapshot, index: number): TorchoGraphSnapshot {
   const next = clone(raw);
-  const replay = index;
-  if (replay === 0) {
+  if (index === 0) {
     next.managers = {};
     next.conflicts = [];
     for (const node of next.nodes) {
       if (node.id !== 'change') node.state = 'TODO';
-      delete node.run;
+      delete node.coreNode;
       delete node.wait;
       delete node.admission;
     }
   }
-  if (replay === 1) {
+  if (index === 1) {
     next.managers = {};
     next.conflicts = [];
     for (const node of next.nodes) {
-      delete node.run;
+      delete node.coreNode;
       delete node.wait;
       delete node.admission;
       if (node.id === '1.1') node.state = 'DOING';
       else if (node.id !== 'change') node.state = 'TODO';
     }
   }
-  if (replay === 2) {
+  if (index === 2) {
     next.conflicts = [];
-    const run = findRaw(next, '1.1');
-    if (run) {
-      run.state = 'DOING';
-      run.run = {
-        id: 'r-11aa',
+    const target = findRaw(next, '1.1');
+    if (target) {
+      target.state = 'DOING';
+      target.coreNode = {
+        node_uuid: 'n-11aa',
+        revision: 2,
+        state: 'active',
         attempt: 1,
-        state: 'Executing',
+        agent_uuid: 'ag-exec-1',
+        group_uuid: 'grp-impl',
         roleKind: 'Executor',
         workRole: 'writer',
         permission: 'writer',
-        agent: 'executor-1',
         model: 'codex-cli',
         terminal: 't12',
         session: 'sess-11aa',
-        managerId: 'M1',
         currentAction: '实现读取模型骨架',
-        survival: 'ephemeral_parent',
-        reclaimPolicy: 'when_done',
-        panel: 'none',
+        panel: 'visible',
         workspace: {
           name: 'wave-11',
           branch: 'torcho/1.1-read-model',
           pathPublic: '~/worktrees/torcho-core/wave-11',
-          status: 'active · 写租约',
-        },
-        lease: {
-          id: 'l-11aa',
-          generation: 1,
-          mode: 'write',
-          verification: 'active',
-          expiresAt: '17:30',
-          expiresIn: '45m',
+          status: 'active',
         },
         history: [
-          { at: '15:13:04', event: 'delegate', state: 'Admitted', detail: '1.1 · writer · 1 条验收命令' },
-          { at: '15:13:11', event: 'provision', state: 'Provisioned', detail: 'workspace wave-11 · lease l-11aa gen 1' },
-          { at: '15:13:19', event: 'execute', state: 'Executing', detail: '终端 t12 启动 codex-cli' },
+          { at: '15:13:04', event: 'dependencies_satisfied', state: 'ready', detail: '1.1 · writer' },
+          { at: '15:13:19', event: 'activate', state: 'active', detail: '终端 t12 启动 codex-cli' },
         ],
       };
-      run.wait = { type: 'none', reason: '无阻塞，运行中' };
+      target.wait = { type: 'none', reason: '无阻塞，运行中' };
     }
     const pending = findRaw(next, '4.2');
     if (pending) pending.parentId = '3';
   }
-  if (replay === 3) {
+  if (index === 3) {
     next.conflicts = (next.conflicts ?? []).slice(0, 2);
     if (!next.nodes.some((node) => node.id === '2.4')) next.nodes.push(draftNode());
     const first = findRaw(next, '1.1');
-    if (first && first.run) {
+    if (first && first.coreNode) {
       first.state = 'DONE';
-      first.run.state = 'Reaped';
-      first.wait = { type: 'none', reason: '已收割，工作树保留' };
+      first.coreNode.state = 'completed';
+      first.wait = { type: 'none', reason: '已完成，工作树保留' };
     }
     for (const node of next.nodes) {
       if (node.id === '3.2' || node.id === '2.2') {
@@ -152,7 +150,7 @@ function tweakFrame(raw: TorchoGraphSnapshot, index: number): TorchoGraphSnapsho
       }
     }
   }
-  if (replay === 4) {
+  if (index === 4) {
     next.conflicts = (next.conflicts ?? []).slice(0, 2);
     if (!next.nodes.some((node) => node.id === '2.4')) next.nodes.push(draftNode());
     const held = findRaw(next, '4.2');
@@ -161,21 +159,21 @@ function tweakFrame(raw: TorchoGraphSnapshot, index: number): TorchoGraphSnapsho
       if (node.id === '2.4') node.state = 'CANCELLED';
       if (node.id === '3.1') {
         node.state = 'DOING';
-        if (node.run) node.run.state = 'NeedsHuman';
+        if (node.coreNode) node.coreNode.state = 'waiting';
         node.wait = {
-          type: 'approval',
-          reason: '验收失败：graph_evidence 测试 2 项失败（exit 101）',
-          wake: '协调者裁决：torcho decide r-a551 retry 重新验证，或 abort 终止',
-          nextAuto: '等待人工裁决，不自动重跑验收命令',
-          command: "torcho decide r-a551 retry --reason '修复 evidence 比较逻辑后重新验证'",
+          type: 'needs_authority',
+          reason: '验收失败：等待授权裁决',
+          wake: 'SignalReady',
+          nextAuto: '等待授权裁决',
+          command: "torcho decide dec-1 needs_authority --reason 'escalate'",
         };
       }
       if (node.id === '4.1') {
         node.state = 'DOING';
-        if (node.run) node.run.state = 'Verified';
-        node.wait = { type: 'reap', reason: '已验证，等待收割门禁检查', wake: '协调者执行 torcho reap r-c0de' };
+        if (node.coreNode) node.coreNode.state = 'verifying';
+        node.wait = { type: 'approval', reason: '等待非写入者签署 VerificationPassed' };
       }
-      if (node.id === '2.1' && node.run) node.run.state = 'Executing';
+      if (node.id === '2.1' && node.coreNode) node.coreNode.state = 'active';
     }
   }
   return next;

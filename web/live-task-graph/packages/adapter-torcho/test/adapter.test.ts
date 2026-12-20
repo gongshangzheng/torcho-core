@@ -20,9 +20,9 @@ function minimalSnapshot(overrides: Partial<TorchoGraphSnapshot> = {}): TorchoGr
     stateRevision: 10,
     change: { id: 'change-x', title: 'Change X', planSha: 'sha-10' },
     nodes: [
-      { id: 'change', position: 'CHG', kind: 'change', parentId: null, title: 'Change', state: 'DOING' },
-      { id: '1', position: '1', kind: 'scope', parentId: 'change', title: 'Scope', state: 'DOING' },
-      { id: '1.1', position: '1.1', kind: 'leaf', parentId: '1', title: 'A', state: 'TODO' },
+      { id: 'change', kind: 'change', parentId: null, title: 'Change', state: 'DOING' },
+      { id: '1', kind: 'scope', parentId: 'change', title: 'Scope', state: 'DOING' },
+      { id: '1.1', kind: 'leaf', parentId: '1', title: 'A', state: 'TODO' },
     ],
     conflicts: [],
     ...overrides,

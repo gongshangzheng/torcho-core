@@ -40,6 +40,7 @@ import type {
   ConnectionState,
   GraphAdapter,
   GraphDocument,
+  GraphMode,
   GraphNode,
   NodeFilterState,
   ReplayFrame,
@@ -51,6 +52,7 @@ import { DefaultInspector } from './Inspector.js';
 import { TaskNodeView } from './nodes.js';
 import { TaskEdgeView } from './edges.js';
 import { EvolutionPanel, FilterPopover, HelpDialog, ReplayDock, StatusBar } from './parts.js';
+import { SpecGraphView, StateMachineGraphView } from './SpecModelViews.js';
 import type {
   EdgeSlotProps,
   GraphErrorInfo,
@@ -65,6 +67,8 @@ import { useLiveGraph } from './useLiveGraph.js';
 
 export type LiveTaskGraphProps = {
   graph: GraphDocument;
+  graphMode?: GraphMode;
+  onGraphModeChange?: (mode: GraphMode) => void;
   view?: ViewId;
   views?: ViewId[];
   layouts?: Partial<Record<ViewId, ViewLayoutState>>;
@@ -81,6 +85,12 @@ export type LiveTaskGraphProps = {
   initialQuery?: string;
   initialFilters?: NodeFilterState;
   className?: string;
+};
+
+export const GRAPH_MODE_LABELS: Record<GraphMode, string> = {
+  spec: 'Spec 需求图',
+  model: '行为模型',
+  tasks: 'Tasks 依赖图',
 };
 
 export const VIEW_LABELS: Record<ViewId, string> = {
@@ -218,6 +228,15 @@ function LiveTaskGraphInner({ innerRef, ...props }: LiveTaskGraphProps & { inner
   const reactFlow = useReactFlow();
   const viewport = useViewport();
 
+  const [internalGraphMode, setInternalGraphMode] = useState<GraphMode>('tasks');
+  const graphMode = props.graphMode ?? internalGraphMode;
+  const setGraphMode = useCallback(
+    (next: GraphMode) => {
+      if (props.graphMode === undefined) setInternalGraphMode(next);
+      props.onGraphModeChange?.(next);
+    },
+    [props.graphMode, props.onGraphModeChange],
+  );
   const [internalView, setInternalView] = useState<ViewId>('plan');
   const view = props.view ?? internalView;
   const [internalSelected, setInternalSelected] = useState<string | null>(null);
@@ -926,6 +945,7 @@ function LiveTaskGraphInner({ innerRef, ...props }: LiveTaskGraphProps & { inner
       className={`ltg-root ${className ?? ''}`}
       data-ltg-theme={themeMode}
       data-testid="live-task-graph"
+      data-graph-mode={graphMode}
       data-view={view}
     >
       <header className="ltg-topbar">
@@ -986,23 +1006,40 @@ function LiveTaskGraphInner({ innerRef, ...props }: LiveTaskGraphProps & { inner
       </header>
 
       <div className="ltg-viewbar">
-        <div className="ltg-tabs" role="tablist" aria-label="默认视图">
-          {views.map((item, index) => (
+        <div className="ltg-tabs ltg-mode-tabs" role="tablist" aria-label="主图切换">
+          {(['spec', 'model', 'tasks'] as GraphMode[]).map((mode) => (
             <button
-              key={item}
+              key={mode}
               type="button"
               role="tab"
-              className="ltg-tab"
-              aria-selected={view === item}
-              data-testid={`view-tab-${item}`}
-              onClick={() => applyView(item)}
+              className="ltg-tab ltg-tab--mode"
+              aria-selected={graphMode === mode}
+              data-testid={`graph-mode-${mode}`}
+              onClick={() => setGraphMode(mode)}
             >
-              <span className="ltg-tab-key" aria-hidden="true">{index + 1}</span>
-              {VIEW_LABELS[item]}
+              {GRAPH_MODE_LABELS[mode]}
             </button>
           ))}
         </div>
-        {ToolbarSlot ? <ToolbarSlot {...toolbarBase} /> : (
+        {graphMode === 'tasks' && (
+          <div className="ltg-tabs" role="tablist" aria-label="默认视图">
+            {views.map((item, index) => (
+              <button
+                key={item}
+                type="button"
+                role="tab"
+                className="ltg-tab"
+                aria-selected={view === item}
+                data-testid={`view-tab-${item}`}
+                onClick={() => applyView(item)}
+              >
+                <span className="ltg-tab-key" aria-hidden="true">{index + 1}</span>
+                {VIEW_LABELS[item]}
+              </button>
+            ))}
+          </div>
+        )}
+        {graphMode === 'tasks' && (ToolbarSlot ? <ToolbarSlot {...toolbarBase} /> : (
           <div className="ltg-toolbar" role="toolbar" aria-label="视图工具">
             <button
               type="button"
@@ -1095,11 +1132,17 @@ function LiveTaskGraphInner({ innerRef, ...props }: LiveTaskGraphProps & { inner
               {follow ? '跟随中' : '已暂停'}
             </button>
           </div>
-        )}
+        ))}
       </div>
 
       <div className="ltg-workspace">
         <div className="ltg-stage">
+          {graphMode === 'spec' ? (
+            <SpecGraphView graph={displayDocument.specGraph} />
+          ) : graphMode === 'model' ? (
+            <StateMachineGraphView graph={displayDocument.stateMachineGraph} />
+          ) : (
+            <>
           {view === 'deps' && (
             <div className="ltg-stage-layer ltg-scope-chips" aria-label="范围节点">
               <span className="ltg-chip ltg-chip--static">范围</span>
@@ -1113,7 +1156,7 @@ function LiveTaskGraphInner({ innerRef, ...props }: LiveTaskGraphProps & { inner
                     aria-pressed={selectedId === node.id}
                     onClick={() => selectNode(node.id)}
                   >
-                    <span className="ltg-mono">{node.position}</span> {node.title}
+                    <span className="ltg-mono">{node.position ?? node.id}</span> {node.title}
                   </button>
                 ))}
             </div>
@@ -1291,6 +1334,8 @@ function LiveTaskGraphInner({ innerRef, ...props }: LiveTaskGraphProps & { inner
           )}
 
           {toast && <div className="ltg-toast" role="status" aria-live="polite">{toast}</div>}
+            </>
+          )}
         </div>
 
         {inspectorOpen && (

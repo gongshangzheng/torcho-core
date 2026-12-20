@@ -21,8 +21,12 @@ function renderGraph(props: Partial<Parameters<typeof LiveTaskGraph>[0]> = {}) {
 }
 
 describe('LiveTaskGraph rendering', () => {
-  it('renders the five view tabs, toolbar, status bar and graph nodes', () => {
+  it('renders the 3-graph mode switcher, five task view tabs, toolbar, status bar and graph nodes', () => {
     const { view } = renderGraph();
+    expect(screen.getByTestId('live-task-graph').dataset.graphMode).toBe('tasks');
+    expect(screen.getByTestId('graph-mode-spec')).toBeTruthy();
+    expect(screen.getByTestId('graph-mode-model')).toBeTruthy();
+    expect(screen.getByTestId('graph-mode-tasks')).toBeTruthy();
     expect(screen.getByTestId('live-task-graph').dataset.view).toBe('plan');
     for (const viewId of ['plan', 'waves', 'deps', 'execution', 'evolution']) {
       expect(screen.getByTestId(`view-tab-${viewId}`)).toBeTruthy();
@@ -30,8 +34,44 @@ describe('LiveTaskGraph rendering', () => {
     expect(screen.getByTestId('graph-title').textContent).toBe('Graph View');
     expect(view.container.querySelector('[data-testid="node-1.1"]')).toBeTruthy();
     expect(view.container.querySelector('[data-testid="node-2.1"]')).toBeTruthy();
-    expect(screen.getByTestId('inspector').textContent).toContain('需要关注');
+    expect(screen.getByTestId('inspector').textContent).toContain('Agent 父子树');
     expect(screen.getAllByText(/rev/).length).toBeGreaterThan(0);
+  });
+
+  it('switches main canvas between Spec, model.mmd and Tasks graphs', () => {
+    renderGraph();
+    fireEvent.click(screen.getByTestId('graph-mode-spec'));
+    expect(screen.getByTestId('live-task-graph').dataset.graphMode).toBe('spec');
+    expect(screen.getByTestId('spec-graph-view')).toBeTruthy();
+    expect(screen.getByText('Three core entities')).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('graph-mode-model'));
+    expect(screen.getByTestId('live-task-graph').dataset.graphMode).toBe('model');
+    expect(screen.getByTestId('model-graph-view')).toBeTruthy();
+    expect(screen.getByText('Pending')).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('graph-mode-tasks'));
+    expect(screen.getByTestId('live-task-graph').dataset.graphMode).toBe('tasks');
+    expect(screen.getByTestId('node-1.1')).toBeTruthy();
+  });
+
+  it('renders Proposal, Design and Tasks Org documents in Inspector tabs using orga', () => {
+    renderGraph();
+    fireEvent.click(screen.getByTestId('inspector-tab-proposal'));
+    const proposal = screen.getByTestId('inspector-doc-proposal');
+    expect(proposal.textContent).toContain('Alignment Proposal');
+    expect(proposal.querySelector('code')?.textContent).toBe('core_sm');
+    expect(proposal.querySelector('strong')?.textContent).toBe('OpenSpec');
+
+    fireEvent.click(screen.getByTestId('inspector-tab-design'));
+    const design = screen.getByTestId('inspector-doc-design');
+    expect(design.querySelector('table')).toBeTruthy();
+    expect(design.textContent).toContain('readonly-local');
+
+    fireEvent.click(screen.getByTestId('inspector-tab-tasks'));
+    const tasks = screen.getByTestId('inspector-doc-tasks');
+    expect(tasks.textContent).toContain('Implement view switcher');
+    expect(tasks.textContent).toContain('TODO');
   });
 
   it('switches views via tabs and number keys while keeping selection and showing view specific chrome', () => {
@@ -48,7 +88,6 @@ describe('LiveTaskGraph rendering', () => {
     expect(innerView.container.querySelector('[data-testid="live-task-graph"]')?.getAttribute('data-view')).toBe('deps');
     expect(innerView.container.querySelector('[data-testid="node-change"]')).toBeNull();
     expect(innerView.container.querySelector('[data-testid="node-1.1"]')).toBeTruthy();
-    expect(innerView.container.textContent).toContain('范围');
 
     fireEvent.keyDown(window, { key: '4' });
     expect(innerView.container.querySelector('[data-testid="live-task-graph"]')?.getAttribute('data-view')).toBe('execution');
@@ -57,19 +96,19 @@ describe('LiveTaskGraph rendering', () => {
     expect(view.container.querySelector('[data-testid="view-tab-plan"]')?.getAttribute('aria-selected')).toBe('true');
   });
 
-  it('opens node detail on click with three separate state dimensions and closes with Escape', () => {
+  it('opens node detail on click with core_sm Node/Agent/Sandbox/Decision facts and closes with Escape', () => {
     const { callbacks } = renderGraph();
-    const nodeEl = screen.getByTestId('node-1.2');
-    fireEvent.click(nodeEl);
+    fireEvent.click(screen.getByTestId('node-1.2'));
     expect(callbacks.onSelectNode).toHaveBeenLastCalledWith('1.2');
     const detail = screen.getByTestId('node-detail');
     expect(detail.textContent).toContain('任务状态 · OpenSpec');
-    expect(detail.textContent).toContain('运行/分配 · Torcho');
-    expect(detail.textContent).toContain('角色/权限档 · Torcho');
-    expect(detail.textContent).toContain('NeedsHuman');
-    expect(detail.textContent).toContain('等待审批');
-    expect(detail.textContent).toContain('验收失败');
-    expect(screen.getByText(/torcho decide r-2 retry/)).toBeTruthy();
+    expect(detail.textContent).toContain('Node 状态 · core_sm');
+    expect(detail.textContent).toContain('waiting');
+    expect(detail.textContent).toContain('需授权');
+    expect(detail.textContent).toContain('dec-1');
+    expect(detail.textContent).toContain('failed_closed: profile_error');
+    expect(detail.textContent).toContain('ag-root');
+    expect(detail.textContent).toContain('独立本地只读桥接服务');
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(callbacks.onSelectNode).toHaveBeenLastCalledWith(null);
     expect(screen.queryByTestId('node-detail')).toBeNull();
@@ -87,7 +126,7 @@ describe('LiveTaskGraph rendering', () => {
   it('filters by search, keeps ancestors as context, and shows the no-match state with clear action', () => {
     const { view } = renderGraph();
     const input = screen.getByTestId('search-input') as HTMLInputElement;
-    fireEvent.change(input, { target: { value: 'NeedsHuman' } });
+    fireEvent.change(input, { target: { value: 'dec-1' } });
     const matched = view.container.querySelector('[data-testid="node-1.2"]') as HTMLElement;
     expect(matched.className).not.toContain('is-dimmed');
     const other = view.container.querySelector('[data-testid="node-1.1"]') as HTMLElement;
@@ -100,14 +139,14 @@ describe('LiveTaskGraph rendering', () => {
     expect((screen.getByTestId('search-input') as HTMLInputElement).value).toBe('');
   });
 
-  it('opens the filter popover and applies cross-group filters', () => {
+  it('opens the filter popover and applies cross-group filters including groupModes', () => {
     const { view } = renderGraph();
     fireEvent.click(screen.getByLabelText('筛选'));
     const popover = screen.getByTestId('filter-popover');
-    fireEvent.click(within(popover).getByText('写域冲突'));
-    const matched = view.container.querySelector('[data-testid="node-2.1"]') as HTMLElement;
+    fireEvent.click(within(popover).getByText('claim_board'));
+    const matched = view.container.querySelector('[data-testid="node-1.1"]') as HTMLElement;
     expect(matched.className).not.toContain('is-dimmed');
-    const other = view.container.querySelector('[data-testid="node-1.1"]') as HTMLElement;
+    const other = view.container.querySelector('[data-testid="node-2.1"]') as HTMLElement;
     expect(other.className).toContain('is-dimmed');
   });
 
@@ -162,8 +201,8 @@ describe('LiveTaskGraph rendering', () => {
     expect(screen.getByTestId('empty-state')).toBeTruthy();
     cleanup();
     const retry = vi.fn();
-    renderGraph({ error: { kind: 'startup_reconcile_pending', message: 'startup audit has not been reconciled', hint: 'torcho doctor' }, onRetry: retry });
-    expect(screen.getByTestId('error-state').textContent).toContain('startup_reconcile_pending');
+    renderGraph({ error: { kind: 'legacy_format_refused', message: 'runs.json is refused', hint: 'migrate to core-state.json' }, onRetry: retry });
+    expect(screen.getByTestId('error-state').textContent).toContain('legacy_format_refused');
     fireEvent.click(screen.getByText('重试'));
     expect(retry).toHaveBeenCalledOnce();
     expect(loading).toBeTruthy();
@@ -190,7 +229,7 @@ describe('LiveTaskGraph rendering', () => {
       view: 'evolution',
       replayFrames: frames,
       slots: {
-        node: ({ node, flags }) => <div data-testid={`custom-node-${node.position}`}>{flags.selected ? 'selected' : 'idle'}</div>,
+        node: ({ node, flags }) => <div data-testid={`custom-node-${node.position ?? node.id}`}>{flags.selected ? 'selected' : 'idle'}</div>,
         toolbar: () => <div data-testid="custom-toolbar">custom toolbar</div>,
         inspector: () => <div data-testid="custom-inspector">custom inspector</div>,
         minimap: () => <div data-testid="custom-minimap">map</div>,

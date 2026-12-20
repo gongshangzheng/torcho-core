@@ -17,8 +17,23 @@ const doc = makeDoc([
     managerId: 'M1',
     files: ['crates/herdr-core/src/orchestration/graph/derive.rs'],
     resources: ['shared-cargo'],
-    runtime: { runId: 'r-11aa', attempt: 1, state: 'Reaped', agent: 'executor-1', workRole: 'writer', history: [] },
-    assignment: { managerId: 'M1', workspace: { name: 'wave-11', branch: 'torcho/1.1-read-model', pathPublic: '~/w', status: 'active' } },
+    runtime: {
+      runId: 'n-11aa',
+      nodeUuid: 'n-11aa',
+      attempt: 1,
+      state: 'completed',
+      agent: 'executor-1',
+      workRole: 'writer',
+      groupMode: 'claim_board',
+      decisionId: 'dec-1',
+      sandboxState: { state: 'enforced', backend: 'seatbelt', max_revocation_epoch: 1, active_grant_ids: ['g1'] },
+      history: [],
+    },
+    assignment: {
+      managerId: 'M1',
+      groupMode: 'claim_board',
+      workspace: { name: 'wave-11', branch: 'torcho/1.1-read-model', pathPublic: '~/w', status: 'active' },
+    },
     acceptance: [{ id: 'ac-1', text: '派生模型覆盖三类事实', command: 'cargo test graph_read_model', status: 'pass' }],
     evidence: [{ id: 'ev-1', kind: 'acceptance', status: 'pass', label: '验收通过', at: '10:00' }],
     artifacts: ['crates/herdr-core/src/orchestration/graph/derive.rs'],
@@ -34,16 +49,25 @@ const doc = makeDoc([
     taskState: 'TODO',
     domain: 'tests',
     managerId: 'M1',
-    wait: { type: 'approval', reason: '验收失败', wake: '协调者裁决' },
-    runtime: { runId: 'r-13', attempt: 1, state: 'NeedsHuman', terminal: 't31', session: 'sess-13', history: [] },
+    wait: { type: 'needs_authority', reason: '需要授权', wake: '协调者裁决' },
+    runtime: {
+      runId: 'n-13',
+      nodeUuid: 'n-13',
+      attempt: 1,
+      state: 'waiting',
+      needsAuthority: true,
+      terminal: 't31',
+      session: 'sess-13',
+      history: [],
+    },
   }),
 ]);
 
 describe('search', () => {
-  it('searches across identifiers, goal/action, states, runtime, workspace, acceptance and artifacts', () => {
+  it('searches across identifiers, core_sm states, sandbox, groupMode, decision, acceptance and artifacts', () => {
     const target = doc.nodes.find((n) => n.id === '1.1') as (typeof doc.nodes)[number];
     const text = nodeSearchText(target, doc);
-    for (const fragment of ['1.1', 'r-11aa', 'executor-1', 'writer', 'wave-11', 'torcho/1.1-read-model', 'shared-cargo', 'graph_read_model', '验收通过', 'derive.rs']) {
+    for (const fragment of ['1.1', 'n-11aa', 'executor-1', 'writer', 'claim_board', 'dec-1', 'enforced', 'wave-11', 'torcho/1.1-read-model', 'shared-cargo', 'graph_read_model', '验收通过', 'derive.rs']) {
       expect(text).toContain(fragment.toLowerCase());
     }
     expect(nodeMatchesSearch(target, 'EXECUTOR-1', doc)).toBe(true);
@@ -59,7 +83,9 @@ describe('filters', () => {
     expect(nodeMatchesFilters(node, { taskStates: ['TODO'] })).toBe(false);
     expect(nodeMatchesFilters(node, { taskStates: ['DONE'], domains: ['core'] })).toBe(true);
     expect(nodeMatchesFilters(node, { taskStates: ['DONE'], domains: ['ui'] })).toBe(false);
-    expect(nodeMatchesFilters(node, { runStates: ['Reaped'] })).toBe(true);
+    expect(nodeMatchesFilters(node, { nodeStates: ['completed'] })).toBe(true);
+    expect(nodeMatchesFilters(node, { groupModes: ['claim_board'] })).toBe(true);
+    expect(nodeMatchesFilters(node, { groupModes: ['best_of_n'] })).toBe(false);
     expect(nodeMatchesFilters(node, { roleKinds: ['Executor'] })).toBe(false);
     expect(nodeMatchesFilters(node, { managerIds: ['M1'] })).toBe(true);
     expect(nodeMatchesFilters(node, { waitTypes: ['none'] })).toBe(true);

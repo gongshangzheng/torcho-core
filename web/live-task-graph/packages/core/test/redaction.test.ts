@@ -21,19 +21,20 @@ function sensitiveDoc() {
       taskState: 'DOING',
       files: ['/Volumes/LEGION_PSSD/code/project/src/a.ts', 'crates/core/src/lib.rs'],
       runtime: {
-        runId: 'r-1',
+        runId: 'n-1',
+        nodeUuid: 'n-1',
         attempt: 1,
-        state: 'NeedsHuman',
+        state: 'waiting',
+        needsAuthority: true,
         terminal: 't31',
         session: 'sess-abcd1234',
         reportLocation: '/Users/alice/worktrees/wt/report.md',
         history: [],
       },
-      runtime2: { lease_token: 'secret-lease-token', capability_token: 'cap-token-123' },
       wait: {
-        type: 'approval',
-        reason: '验收失败',
-        command: "torcho decide r-1 retry --reason 'x'",
+        type: 'needs_authority',
+        reason: '需要授权',
+        command: "torcho decide dec-1 needs_authority --reason 'x'",
       },
       assignment: {
         workspace: {
@@ -43,17 +44,16 @@ function sensitiveDoc() {
           pathPrivate: '/Volumes/LEGION_PSSD/Developer/worktrees/wt-1',
           status: 'active',
         },
-        lease: { id: 'l-1', generation: 1, mode: 'write', verification: 'active' },
       },
     }),
   ], {
-    source: { adapter: 'torcho', repo: '/Users/alice/code/project', branch: 'main' },
+    source: { adapter: 'torcho', bridge: 'readonly-local', repo: '/Users/alice/code/project', branch: 'main' },
     managers: [{
       id: 'M1',
       name: 'manager-1',
       runId: 'r-m1',
       roleKind: 'Manager',
-      state: 'Executing',
+      state: 'active',
       scope: ['1'],
       terminal: 't1',
       session: 'sess-mgr-9999',
@@ -92,8 +92,6 @@ describe('redactDocument', () => {
     expect(json).not.toContain('t31');
     expect(json).not.toContain('sess-abcd1234');
     expect(json).not.toContain('sess-mgr-9999');
-    expect(json).not.toContain('cap-token-123');
-    expect(json).not.toContain('secret-lease-token');
     expect(json).not.toContain('coord-secret-xyz');
     expect(json).not.toContain('torcho decide');
     const node = redacted.nodes.find((n) => n.id === '1.1');
@@ -101,7 +99,7 @@ describe('redactDocument', () => {
     expect(node?.runtime?.session).toBe('sess-••••');
     expect(node?.files[0]).toBe('~/…/a.ts');
     expect(node?.wait?.command).toBeUndefined();
-    expect(node?.wait?.reason).toBe('验收失败');
+    expect(node?.wait?.reason).toBe('需要授权');
     expect(node?.assignment?.workspace?.pathPublic).toBe('~/worktrees/wt-1');
     expect(redacted.source.repo).toBe('~/…/project');
     expect(redacted.managers[0]?.terminal).toBe('t••');

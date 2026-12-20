@@ -1,5 +1,20 @@
-import type { GraphDocument, GraphNode, TaskState } from '@live-task-graph/core';
+import type {
+  BlockedDownstreamEntry,
+  ChangeArtifacts,
+  GraphDocument,
+  GraphNode,
+  NewlyReadyEntry,
+  SpecOrgDocument,
+  TaskGraphCacheInfo,
+  TaskState,
+} from '@live-task-graph/core';
 import { computeDerived, rebuildEdges } from '@live-task-graph/core';
+import { parseStateMachineMmd } from './model-mmd.js';
+import { buildSpecGraph, parseSpecOrg } from './spec-org.js';
+
+export * from './cache.js';
+export { buildSpecGraph, parseSpecOrg } from './spec-org.js';
+export { parseStateMachineMmd } from './model-mmd.js';
 
 export const SUPPORTED_TASK_DOCUMENT_VERSIONS = [1] as const;
 export const TASK_STATES: TaskState[] = ['TODO', 'DOING', 'WAITING', 'DONE', 'CANCELLED', 'ABORTED'];
@@ -8,7 +23,7 @@ export type TaskDocumentDiagnostic = {
   severity: 'error' | 'warning';
   code: string;
   message: string;
-  positions: string[];
+  taskIds: string[];
 };
 
 export type TaskDocumentAcceptance = {
@@ -17,9 +32,12 @@ export type TaskDocumentAcceptance = {
   command: string;
 };
 
+/**
+ * OpenSpec origin/main (e1f20a08) task document node identified strictly by
+ * a single stable `id`. Legacy `position` selectors are intentionally omitted.
+ */
 export type TaskDocumentNode = {
   id: string;
-  position: string;
   parentId: string | null;
   childIds?: string[];
   kind: 'change' | 'scope' | 'leaf' | 'direct';
@@ -47,8 +65,21 @@ export type TaskDocument = {
     taskModel?: string;
     validator?: string;
   };
+  cache?: TaskGraphCacheInfo;
   nodes: TaskDocumentNode[];
+  newlyReady?: NewlyReadyEntry[];
+  blockedDownstream?: BlockedDownstreamEntry[];
   diagnostics?: TaskDocumentDiagnostic[];
+};
+
+export type OpenSpecChangeBundle = {
+  taskDocument: TaskDocument;
+  proposalOrg?: string;
+  designOrg?: string;
+  tasksOrg?: string;
+  modelMmd?: string;
+  modelMmdPath?: string;
+  specs?: SpecOrgDocument[];
 };
 
 export type TaskDocumentValidation = {
@@ -70,15 +101,18 @@ export class TaskDocumentError extends Error {
 
 export function validateTaskDocument(input: unknown): TaskDocumentValidation {
   const diagnostics: TaskDocumentDiagnostic[] = [];
-  const push = (code: string, message: string, positions: string[] = []) => {
-    diagnostics.push({ severity: 'error', code, message, positions });
+  const push = (code: string, message: string, taskIds: string[] = []) => {
+    diagnostics.push({ severity: 'error', code, message, taskIds });
   };
   if (!input || typeof input !== 'object') {
     push('task_document_invalid', '任务文档必须是对象');
     return { ok: false, diagnostics };
   }
   const doc = input as Partial<TaskDocument>;
-  if (typeof doc.formatVersion !== 'number' || !SUPPORTED_TASK_DOCUMENT_VERSIONS.includes(doc.formatVersion as 1)) {
+  if (
+    typeof doc.formatVersion !== 'number' ||
+    !SUPPORTED_TASK_DOCUMENT_VERSIONS.includes(doc.formatVersion as 1)
+  ) {
     push('unsupported_format_version', `不支持的 formatVersion: ${String(doc.formatVersion)}`);
   }
   if (typeof doc.change !== 'string' || !doc.change) push('task_document_invalid', '缺少 change');
@@ -90,55 +124,65 @@ export function validateTaskDocument(input: unknown): TaskDocumentValidation {
     if (diagnostic.severity === 'error') diagnostics.push(diagnostic);
   }
   const ids = new Set<string>();
-  const positions = new Set<string>();
   for (const node of doc.nodes) {
     if (!node || typeof node.id !== 'string' || !node.id) {
       push('task_document_invalid', '节点缺少稳定 ID');
       continue;
     }
-    if (ids.has(node.id)) push('duplicate_node_id', `重复节点 ID: ${node.id}`, [node.position ?? node.id]);
+    if (ids.has(node.id)) push('duplicate_node_id', `重复节点 ID: ${node.id}`, [node.id]);
     ids.add(node.id);
-    if (typeof node.position !== 'string' || !node.position) {
-      push('task_document_invalid', `节点 ${node.id} 缺少 position`, [node.id]);
-    } else {
-      if (positions.has(node.position)) push('duplicate_position', `重复位置: ${node.position}`, [node.position]);
-      positions.add(node.position);
-    }
     if (!TASK_STATES.includes(node.state)) {
-      push('task_document_invalid', `节点 ${node.id} 状态非法: ${String(node.state)}`, [node.position ?? node.id]);
+      push('task_document_invalid', `节点 ${node.id} 状态非法: ${String(node.state)}`, [node.id]);
     }
     if (node.materializedState && !TASK_STATES.includes(node.materializedState)) {
-      push('task_document_invalid', `节点 ${node.id} materializedState 非法`, [node.position ?? node.id]);
+      push('task_document_invalid', `节点 ${node.id} materializedState 非法`, [node.id]);
     }
   }
-  const byId = new Map(doc.nodes.filter((n) => n && typeof n.id === 'string').map((n) => [n.id, n]));
+  const byId = new Map(
+    doc.nodes.filter((n) => n && typeof n.id === 'string').map((n) => [n.id, n]),
+  );
   for (const node of doc.nodes) {
-    const pos = [node.position ?? node.id];
+    const taskIds = [node.id];
     if (node.parentId) {
-      if (!byId.has(node.parentId)) push('unknown_parent', `节点 ${node.id} 引用未知父节点 ${node.parentId}`, pos);
-      if (node.parentId === node.id) push('parent_cycle', `节点 ${node.id} 指向自身`, pos);
+      if (!byId.has(node.parentId)) {
+        push('unknown_parent', `节点 ${node.id} 引用未知父节点 ${node.parentId}`, taskIds);
+      }
+      if (node.parentId === node.id) push('parent_cycle', `节点 ${node.id} 指向自身`, taskIds);
     }
     if (Array.isArray(node.childIds)) {
       for (const childId of node.childIds) {
         const child = byId.get(childId);
         if (!child) {
-          push('unknown_child', `节点 ${node.id} 的 childIds 引用未知节点 ${childId}`, pos);
+          push('unknown_child', `节点 ${node.id} 的 childIds 引用未知节点 ${childId}`, taskIds);
         } else if (child.parentId !== node.id) {
-          push('parent_child_conflict', `节点 ${node.id} 的 childIds 与 ${childId}.parentId 不一致`, pos);
+          push(
+            'parent_child_conflict',
+            `节点 ${node.id} 的 childIds 与 ${childId}.parentId 不一致`,
+            taskIds,
+          );
         }
       }
       for (const candidate of doc.nodes) {
         if (candidate.parentId === node.id && !node.childIds.includes(candidate.id)) {
-          push('parent_child_conflict', `节点 ${node.id} 的 childIds 缺少 ${candidate.id}`, pos);
+          push(
+            'parent_child_conflict',
+            `节点 ${node.id} 的 childIds 缺少 ${candidate.id}`,
+            taskIds,
+          );
         }
       }
     }
     for (const dep of node.dependsOn ?? []) {
-      if (!byId.has(dep)) push('unknown_dependency', `节点 ${node.id} 依赖未知节点 ${dep}`, pos);
+      if (!byId.has(dep)) push('unknown_dependency', `节点 ${node.id} 依赖未知节点 ${dep}`, taskIds);
     }
     for (const accept of node.acceptance ?? []) {
-      if (!accept || typeof accept.id !== 'string' || typeof accept.text !== 'string' || typeof accept.command !== 'string') {
-        push('task_document_invalid', `节点 ${node.id} 的验收条件结构非法`, pos);
+      if (
+        !accept ||
+        typeof accept.id !== 'string' ||
+        typeof accept.text !== 'string' ||
+        typeof accept.command !== 'string'
+      ) {
+        push('task_document_invalid', `节点 ${node.id} 的验收条件结构非法`, taskIds);
       }
     }
   }
@@ -147,7 +191,7 @@ export function validateTaskDocument(input: unknown): TaskDocumentValidation {
     let current: TaskDocumentNode | undefined = node;
     while (current?.parentId) {
       if (seen.has(current.id)) {
-        push('parent_cycle', `父子关系存在环: ${current.id}`, [node.position ?? node.id]);
+        push('parent_cycle', `父子关系存在环: ${current.id}`, [node.id]);
         break;
       }
       seen.add(current.id);
@@ -160,7 +204,7 @@ export function validateTaskDocument(input: unknown): TaskDocumentValidation {
     while (stack.length) {
       const id = stack.pop() as string;
       if (id === node.id) {
-        push('dependency_cycle', `依赖关系存在环: ${node.id}`, [node.position ?? node.id]);
+        push('dependency_cycle', `依赖关系存在环: ${node.id}`, [node.id]);
         break;
       }
       if (seen.has(id)) continue;
@@ -168,7 +212,10 @@ export function validateTaskDocument(input: unknown): TaskDocumentValidation {
       stack.push(...(byId.get(id)?.dependsOn ?? []));
     }
   }
-  return { ok: diagnostics.every((diagnostic) => diagnostic.severity !== 'error'), diagnostics };
+  return {
+    ok: diagnostics.every((diagnostic) => diagnostic.severity !== 'error'),
+    diagnostics,
+  };
 }
 
 export type OpenSpecAdapterOptions = {
@@ -177,18 +224,23 @@ export type OpenSpecAdapterOptions = {
   planSha?: string;
   stateRevision?: number;
   generatedAt?: string;
+  artifacts?: ChangeArtifacts;
+  modelMmdPath?: string;
 };
 
 export function toGraphDocument(input: unknown, options: OpenSpecAdapterOptions = {}): GraphDocument {
   const validation = validateTaskDocument(input);
   if (!validation.ok) {
     const error = validation.diagnostics.find((diagnostic) => diagnostic.severity === 'error');
-    throw new TaskDocumentError('task_document_invalid', error?.message ?? 'task document invalid', validation.diagnostics);
+    throw new TaskDocumentError(
+      'task_document_invalid',
+      error?.message ?? 'task document invalid',
+      validation.diagnostics,
+    );
   }
   const doc = input as TaskDocument;
   const nodes: GraphNode[] = doc.nodes.map((node) => ({
     id: node.id,
-    position: node.position,
     parentId: node.parentId,
     kind: node.kind,
     title: node.title,
@@ -218,7 +270,17 @@ export function toGraphDocument(input: unknown, options: OpenSpecAdapterOptions 
     roleHint: node.taskRole ?? null,
   }));
   const derived = computeDerived(nodes);
-  const sha = doc.source?.sha256 ?? options.planSha ?? 'openspec-task-document';
+  const sha = doc.cache?.sourceSha256 ?? doc.source?.sha256 ?? options.planSha ?? 'openspec-task-document';
+  const artifacts = options.artifacts;
+  const specGraph = artifacts?.specs?.length
+    ? artifacts.specs.length === 1
+      ? parseSpecOrg(artifacts.specs[0]!)
+      : buildSpecGraph(artifacts.specs)
+    : undefined;
+  const stateMachineGraph = artifacts?.modelMmd
+    ? parseStateMachineMmd(artifacts.modelMmd, options.modelMmdPath)
+    : undefined;
+
   return {
     protocolVersion: 1,
     id: doc.change,
@@ -231,10 +293,17 @@ export function toGraphDocument(input: unknown, options: OpenSpecAdapterOptions 
     redaction: { enabled: false, manifest: [] },
     source: {
       adapter: 'openspec',
+      bridge: 'readonly-local',
       taskModel: doc.source?.taskModel,
       validator: doc.source?.validator ?? 'openspec strict',
       repo: doc.source?.path,
     },
+    ...(doc.cache ? { cache: doc.cache } : {}),
+    ...(doc.newlyReady ? { newlyReady: doc.newlyReady } : {}),
+    ...(doc.blockedDownstream ? { blockedDownstream: doc.blockedDownstream } : {}),
+    ...(specGraph ? { specGraph } : {}),
+    ...(stateMachineGraph ? { stateMachineGraph } : {}),
+    ...(artifacts ? { artifacts } : {}),
     nodes,
     edges: rebuildEdges(nodes, []),
     conflicts: [],
@@ -244,4 +313,21 @@ export function toGraphDocument(input: unknown, options: OpenSpecAdapterOptions 
     evidenceChains: [],
     derived,
   };
+}
+
+export function parseOpenSpecBundle(
+  bundle: OpenSpecChangeBundle,
+  options: Omit<OpenSpecAdapterOptions, 'artifacts' | 'modelMmdPath'> = {},
+): GraphDocument {
+  return toGraphDocument(bundle.taskDocument, {
+    ...options,
+    modelMmdPath: bundle.modelMmdPath,
+    artifacts: {
+      ...(bundle.proposalOrg !== undefined ? { proposalOrg: bundle.proposalOrg } : {}),
+      ...(bundle.designOrg !== undefined ? { designOrg: bundle.designOrg } : {}),
+      ...(bundle.tasksOrg !== undefined ? { tasksOrg: bundle.tasksOrg } : {}),
+      ...(bundle.modelMmd !== undefined ? { modelMmd: bundle.modelMmd } : {}),
+      ...(bundle.specs !== undefined ? { specs: bundle.specs } : {}),
+    },
+  });
 }

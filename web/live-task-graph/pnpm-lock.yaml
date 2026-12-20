@@ -66,6 +66,9 @@ importers:
       '@live-task-graph/core':
         specifier: workspace:*
         version: link:../core
+      orga:
+        specifier: 5.0.0
+        version: 5.0.0
     devDependencies:
       vitest:
         specifier: ^3.2.4
@@ -99,6 +102,9 @@ importers:
       '@xyflow/react':
         specifier: ^12.9.3
         version: 12.12.1(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      orga:
+        specifier: 5.0.0
+        version: 5.0.0
     devDependencies:
       '@testing-library/react':
         specifier: ^16.3.0
@@ -1407,6 +1413,9 @@ packages:
     resolution: {integrity: sha512-6IpQ7mKUxRcZNLIObR0hz7lxsapSSIYNZJwXPGeF0mTVqGKFIXj1DQcMoT22S3ROcLyY/rz0PWaWZ9ayWmad9g==}
     engines: {node: '>= 0.8.0'}
 
+  orga@5.0.0:
+    resolution: {integrity: sha512-+0xLhxNUCmP7+S1ajgj4P05uwR26xgvuEMEAkEJ7KH3c27XvxPEe1vlGSSgMLS257xmwnF66qsLIXGJGEfshgQ==}
+
   p-limit@3.0.2:
     resolution: {integrity: sha512-iwqZSOoWIW+Ew4kAGUlN16J4M7OB3ysMLSZtnhmqx7njIHFPlxWBX8xo3lVTyFVq6mI/lL9qt2IsN1sHwaxJkg==}
     engines: {node: '>=10'}
@@ -1575,6 +1584,9 @@ packages:
 
   symbol-tree@3.2.4:
     resolution: {integrity: sha512-9QNk5KwDF+Bvz+PyObkmSYjI5ksVUYtjW7AU22r2NKcfLJcXp96hkDWU3+XndOsUb+AQ9QhfzfCT2O+CNWT5Tw==}
+
+  text-kit@4.5.1:
+    resolution: {integrity: sha512-f6Q0eXek4NuPh+PX1TnOpXXaFKmQRbvTFPBJsQUIfEoU2O15JajAU7XVNu55yDdSg/uPP89IRNZYA/3XPaPioQ==}
 
   tinybench@2.9.0:
     resolution: {integrity: sha512-0+DUvqWMValLmha6lr4kD8iAMK1HzV0/aKnCtWb9v9641TnP/MFb7Pc2bxoxQjTXAErryXVgUOfv2YqNllqGeg==}
@@ -3048,6 +3060,10 @@ snapshots:
       type-check: 0.4.0
       word-wrap: 1.2.5
 
+  orga@5.0.0:
+    dependencies:
+      text-kit: 4.5.1
+
   p-limit@3.0.2:
     dependencies:
       p-try: 2.2.0
@@ -3210,6 +3226,8 @@ snapshots:
       has-flag: 4.0.0
 
   symbol-tree@3.2.4: {}
+
+  text-kit@4.5.1: {}
 
   tinybench@2.9.0: {}
 

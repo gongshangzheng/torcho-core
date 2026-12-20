@@ -122,7 +122,7 @@ export function computeReadiness(nodes: GraphNode[]): Record<string, Readiness> 
           ? 'blocked_resource'
           : kind === 'write_domain_conflict'
             ? 'blocked_write'
-            : 'blocked_lease';
+            : 'none';
       continue;
     }
     readiness[node.id] = 'ready';
@@ -146,18 +146,32 @@ export function deriveWait(node: GraphNode, nodes: GraphNode[]): WaitFact {
     const missing = node.dependsOn
       .map((dep) => byId.get(dep))
       .filter((dep): dep is GraphNode => !!dep && dep.taskState !== 'DONE' && dep.taskState !== 'CANCELLED');
+    const label = (dep: GraphNode) => dep.position ?? dep.id;
     return {
       type: 'dependency',
-      reason: `等待依赖 ${missing.map((dep) => dep.position).join('、')} 完成`,
-      wake: `${missing.map((dep) => dep.position).join('、')} 任务状态变为 DONE`,
+      reason: `等待依赖 ${missing.map(label).join('、')} 完成`,
+      wake: `${missing.map(label).join('、')} 任务状态变为 DONE`,
       nextAuto: '依赖满足后进入准入规划',
     };
   }
   const runtime = node.runtime;
-  if (runtime?.state === 'NeedsHuman' && runtime.park?.cause === 'acceptance_failed') {
-    return { type: 'approval', reason: runtime.park.detail ?? '验收失败，等待人工裁决' };
+  if (runtime?.needsAuthority || runtime?.waitInfo?.wait_reason === 'needs_authority') {
+    return {
+      type: 'needs_authority',
+      reason: runtime.waitInfo?.wait_reason ?? '需要授权裁决',
+      wake: runtime.waitInfo?.release_event ?? 'SignalReady',
+    };
   }
-  if (runtime?.state === 'Verified') return { type: 'reap', reason: '已验证，等待收割门禁检查' };
+  if (runtime?.state === 'waiting') {
+    return {
+      type: 'approval',
+      reason: runtime.waitInfo?.wait_reason ?? runtime.park?.detail ?? '节点处于 Waiting 状态',
+      wake: runtime.waitInfo?.release_event,
+    };
+  }
+  if (runtime?.state === 'verifying') {
+    return { type: 'approval', reason: '等待非写入者签署 VerificationPassed' };
+  }
   if (node.admission?.blocked) {
     return {
       type: node.admission.kind === 'resource_conflict' ? 'resource' : 'write_conflict',
@@ -193,7 +207,9 @@ export function computeBlockingChain(nodes: GraphNode[]): Set<string> {
     const blocking =
       node.kind === 'leaf' &&
       (node.admission?.blocked === true ||
-        node.runtime?.state === 'NeedsHuman' ||
+        node.runtime?.needsAuthority === true ||
+        node.runtime?.state === 'waiting' ||
+        wait === 'needs_authority' ||
         wait === 'approval' ||
         wait === 'resource' ||
         wait === 'write_conflict');

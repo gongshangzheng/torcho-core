@@ -303,3 +303,49 @@ export function visibleBounds(
 }
 
 export const ALL_VIEWS: ViewId[] = ['plan', 'waves', 'deps', 'execution', 'evolution'];
+
+export type GenericGraphNodeSize = {
+  id: string;
+  width: number;
+  height: number;
+};
+
+export type GenericGraphEdge = {
+  from: string;
+  to: string;
+};
+
+export function layoutDirectedGraph(
+  nodes: GenericGraphNodeSize[],
+  edges: GenericGraphEdge[],
+  options: { rankdir?: 'LR' | 'RL' | 'TB' | 'BT'; nodesep?: number; ranksep?: number } = {},
+): Record<string, { x: number; y: number }> {
+  if (!nodes.length) return {};
+  const graph = new dagre.graphlib.Graph();
+  graph.setGraph({
+    rankdir: options.rankdir ?? 'LR',
+    nodesep: options.nodesep ?? 36,
+    ranksep: options.ranksep ?? 80,
+  });
+  graph.setDefaultEdgeLabel(() => ({}));
+  const ids = new Set<string>();
+  for (const node of nodes) {
+    ids.add(node.id);
+    graph.setNode(node.id, { width: node.width, height: node.height });
+  }
+  for (const edge of edges) {
+    if (ids.has(edge.from) && ids.has(edge.to) && edge.from !== edge.to) {
+      graph.setEdge(edge.from, edge.to);
+    }
+  }
+  dagre.layout(graph);
+  const positions: Record<string, { x: number; y: number }> = {};
+  for (const node of nodes) {
+    const pos = graph.node(node.id) as { x?: number; y?: number } | undefined;
+    positions[node.id] = {
+      x: Math.round((pos?.x ?? 0) - node.width / 2),
+      y: Math.round((pos?.y ?? 0) - node.height / 2),
+    };
+  }
+  return positions;
+}

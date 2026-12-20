@@ -1,6 +1,10 @@
 # Protocol and contracts
 
-This document summarizes the implemented protocol. The normative design documents are [`docs/design/DESIGN.md`](design/DESIGN.md) and [`docs/design/API-AND-ACCEPTANCE.md`](design/API-AND-ACCEPTANCE.md). Where the implementation adds helpers, they are named here.
+> **Architecture boundary**: `web/live-task-graph` is supplied by a standalone lightweight local read-only bridge service that reads headless OpenSpec JSON (OS cache graph, `specs/<cap>/spec.org`, `model.mmd`, and raw `proposal.org` / `design.org` / `tasks.org`) and subscribes to the `torcho core_store` event stream. `herdr-core` does not embed HTTP or HTML endpoints.
+
+This document summarizes the implemented protocol aligned with OpenSpec `origin/main` (`e1f20a08`, single stable `id` without `position`, OS cache graph metadata, `newlyReady` / `blockedDownstream`) and `torcho core_sm` (`format_version = 1`: `Node` 8-state, `Agent` 8-state + `parent_agent_uuid`, `Group` 3-mode, `Decision` `dec-<N>` + two-stage `unknown`, `NeedsAuthority`, and `Sandbox` enforcement state). Legacy `lease`, `lease.changed`, `NeedsHuman`, and 9-state `Run::State` are removed.
+
+The normative design documents are [`docs/design/DESIGN.md`](design/DESIGN.md) and [`docs/design/API-AND-ACCEPTANCE.md`](design/API-AND-ACCEPTANCE.md). Where the implementation adds helpers, they are named here.
 
 ## 1. GraphDocument
 
@@ -24,7 +28,7 @@ Top-level fields:
 | `derived` | `waves`, `criticalPath`, `readiness` computed by `computeDerived` |
 | `redacted`, `redactionManifest`, `change` | Optional sharing and Torcho change metadata |
 
-Each `GraphNode` separates three dimensions with distinct field names: `taskState` / `taskStateSource` (OpenSpec task layer), `runtime` (Torcho run state, role, agent, workspace reference, lease reference, park and history), and `assignment` (manager scope ids, workspace and lease facts). `admission` and `wait` carry derived blocking overlays without overwriting the task state. `files`, `resources`, `dependsOn`, `acceptance`, `evidence` and `artifacts` hold the declared task facts.
+Each `GraphNode` separates independent dimensions with distinct field names: `taskState` / `taskStateSource` (OpenSpec task layer, keyed by single stable `id`), `runtime` (`core_sm` `Node` 8-state, `attempt`, `revision`, `Agent` state/`parent_agent_uuid`/OS sandbox state/`revocation_epoch`, `Group` mode, `Decision` `dec-<N>`/`NeedsAuthority`, and history), and `assignment` (manager scope ids, workspace, worktree, agent, and group references). `admission` and `wait` carry derived blocking overlays without overwriting the task state. `files`, `resources`, `dependsOn`, `acceptance`, `evidence` and `artifacts` hold the declared task facts.
 
 `edges` are rebuilt from nodes and conflicts by `rebuildEdges(nodes, conflicts)`:
 

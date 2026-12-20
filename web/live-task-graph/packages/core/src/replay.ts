@@ -56,7 +56,7 @@ export function computeFrameDiff(prev: GraphDocument | null, curr: GraphDocument
     const before = prevMap.get(node.id);
     if (!before) {
       diff.added.add(node.id);
-      diff.ops.push({ kind: 'add', nodeId: node.id, message: `新增 ${node.position} ${node.title}` });
+      diff.ops.push({ kind: 'add', nodeId: node.id, message: `新增 ${node.position ?? node.id} ${node.title}` });
       continue;
     }
     const changes = changedFields(before, node);
@@ -64,13 +64,13 @@ export function computeFrameDiff(prev: GraphDocument | null, curr: GraphDocument
     diff.changed.add(node.id);
     if (changes.some((text) => text.startsWith('移动'))) diff.moved.add(node.id);
     for (const text of changes) {
-      diff.ops.push({ kind: text.startsWith('移动') ? 'move' : 'change', nodeId: node.id, message: `${node.position} ${text}` });
+      diff.ops.push({ kind: text.startsWith('移动') ? 'move' : 'change', nodeId: node.id, message: `${node.position ?? node.id} ${text}` });
     }
   }
   for (const node of prev.nodes) {
     if (!currMap.has(node.id)) {
       diff.removed.add(node.id);
-      diff.ops.push({ kind: 'remove', nodeId: node.id, message: `移除 ${node.position} ${node.title}` });
+      diff.ops.push({ kind: 'remove', nodeId: node.id, message: `移除 ${node.position ?? node.id} ${node.title}` });
     }
   }
   const prevEdges = edgeKeys(prev);

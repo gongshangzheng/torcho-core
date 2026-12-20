@@ -1,10 +1,13 @@
 import type {
+  AgentRow,
   ConflictFact,
+  DecisionKey,
+  DecisionRecord,
   EvidenceChain,
   GraphDocument,
   GraphNode,
+  GroupRow,
   ManagerScope,
-  RunState,
   MigrationRecord,
   PlanDiff,
   PlanVersion,
@@ -13,11 +16,83 @@ import type {
 } from '@live-task-graph/core';
 import { computeDerived, deriveWait, rebuildEdges } from '@live-task-graph/core';
 import type {
+  AgentTreeNode,
+  AgentTreeValidationResult,
   TorchoConflict,
   TorchoGraphNode,
   TorchoGraphSnapshot,
   TorchoManager,
 } from './types.js';
+
+export function formatDecisionShortId(key: DecisionKey): string {
+  return `dec-${key.seq}`;
+}
+
+export function formatDecisionQualifiedId(agentShort: string, key: DecisionKey): string {
+  return `${agentShort}/dec-${key.seq}`;
+}
+
+/**
+ * Mirrors `core_sm::validate_parent_tree`: validates every non-null
+ * `parent_agent_uuid` resolves without dangling pointers or cycles.
+ */
+export function buildAgentTree(agents: AgentRow[]): AgentTreeValidationResult {
+  const byId = new Map<string, AgentRow>();
+  for (const agent of agents) byId.set(agent.agent_uuid, agent);
+
+  for (const agent of agents) {
+    const visited = new Set<string>([agent.agent_uuid]);
+    let cursor = agent.parent_agent_uuid ?? null;
+    while (cursor) {
+      if (visited.has(cursor)) {
+        return {
+          ok: false,
+          code: 'parent_integrity_error',
+          message: `parent_agent_uuid cycle detected involving agent ${agent.agent_uuid}`,
+        };
+      }
+      if (!byId.has(cursor)) {
+        return {
+          ok: false,
+          code: 'parent_integrity_error',
+          message: `agent ${agent.agent_uuid} references missing parent_agent_uuid ${cursor}`,
+        };
+      }
+      visited.add(cursor);
+      cursor = byId.get(cursor)?.parent_agent_uuid ?? null;
+    }
+  }
+
+  const childrenMap = new Map<string, AgentRow[]>();
+  const roots: AgentRow[] = [];
+  for (const agent of agents) {
+    const parentId = agent.parent_agent_uuid ?? null;
+    if (!parentId) {
+      roots.push(agent);
+      continue;
+    }
+    const list = childrenMap.get(parentId) ?? [];
+    list.push(agent);
+    childrenMap.set(parentId, list);
+  }
+
+  const toTreeNode = (agent: AgentRow): AgentTreeNode => ({
+    agent,
+    children: (childrenMap.get(agent.agent_uuid) ?? []).map(toTreeNode),
+  });
+
+  return { ok: true, roots: roots.map(toTreeNode) };
+}
+
+export function isNeedsAuthorityWait(
+  coreWaitReason?: string | null,
+  decision?: DecisionRecord | null,
+): boolean {
+  return (
+    coreWaitReason === 'needs_authority' ||
+    decision?.state.state === 'suspended_needs_authority'
+  );
+}
 
 function managerList(managers: TorchoGraphSnapshot['managers']): TorchoManager[] {
   if (!managers) return [];
@@ -35,12 +110,23 @@ export function mapConflicts(conflicts: TorchoConflict[] = []): ConflictFact[] {
   }));
 }
 
-export function mapNode(node: TorchoGraphNode, managers: TorchoManager[]): GraphNode {
-  const run = node.run ?? undefined;
-  const manager = managers.find((item) => item.id === (node.managerId ?? run?.managerId));
+export function mapNode(
+  node: TorchoGraphNode,
+  managers: TorchoManager[],
+  agentsById: Map<string, AgentRow> = new Map(),
+  groupsById: Map<string, GroupRow> = new Map(),
+  decisionsByNode: Map<string, DecisionRecord[]> = new Map(),
+): GraphNode {
+  const coreNode = node.coreNode ?? undefined;
+  const agent = coreNode?.agent_uuid ? agentsById.get(coreNode.agent_uuid) : undefined;
+  const group = coreNode?.group_uuid ? groupsById.get(coreNode.group_uuid) : undefined;
+  const nodeDecisions = decisionsByNode.get(node.id) ?? (coreNode ? decisionsByNode.get(coreNode.node_uuid) ?? [] : []);
+  const latestDecision = nodeDecisions.at(-1);
+  const manager = managers.find((item) => item.id === node.managerId);
+  const needsAuthority = isNeedsAuthorityWait(coreNode?.wait?.wait_reason, latestDecision);
+
   const mapped: GraphNode = {
     id: node.id,
-    position: node.position,
     parentId: node.parentId,
     kind: node.kind,
     title: node.title,
@@ -48,55 +134,75 @@ export function mapNode(node: TorchoGraphNode, managers: TorchoManager[]): Graph
     action: node.action,
     taskState: node.state,
     taskStateSource: 'openspec',
-    runtime: run
+    runtime: coreNode
       ? {
-          runId: run.id,
-          attempt: run.attempt,
-          state: run.state as RunState,
-          roleKind: run.roleKind,
-          workRole: run.workRole,
-          permission: run.permission,
-          agent: run.agent,
-          model: run.model,
-          terminal: run.terminal,
-          session: run.session,
-          currentAction: run.currentAction,
-          survival: run.survival,
-          reclaimPolicy: run.reclaimPolicy,
-          panel: run.panel,
-          reportStatus: run.reportStatus,
-          reportLocation: run.reportLocation ?? undefined,
-          park: run.park,
-          history: run.history ?? [],
-          round: run.round,
-          rounds: run.rounds,
-          startedAt: run.startedAt,
+          nodeUuid: coreNode.node_uuid,
+          runId: coreNode.node_uuid,
+          attempt: coreNode.attempt,
+          revision: coreNode.revision,
+          state: coreNode.state,
+          queueReservation: coreNode.queue_reservation ?? undefined,
+          acceptanceGate: coreNode.acceptance_gate ?? undefined,
+          codeWriters: coreNode.code_writers ?? [],
+          deterministicReceipt: coreNode.deterministic_receipt ?? undefined,
+          waitInfo: coreNode.wait ?? undefined,
+          agentUuid: coreNode.agent_uuid ?? undefined,
+          agentState: agent?.state,
+          parentAgentUuid: agent?.parent_agent_uuid ?? null,
+          sandboxState: agent?.sandbox_state,
+          windowMode: agent?.window_mode,
+          revocationEpoch: agent?.revocation_epoch,
+          groupUuid: coreNode.group_uuid ?? undefined,
+          groupMode: group?.mode,
+          decisionId:
+            coreNode.decision_id ??
+            (latestDecision ? latestDecision.short_id ?? formatDecisionShortId(latestDecision.key) : undefined),
+          decisionState: latestDecision?.state.state,
+          needsAuthority,
+          roleKind: coreNode.roleKind,
+          workRole: coreNode.workRole,
+          permission: coreNode.permission,
+          agent: agent?.display_name ?? coreNode.agent_uuid ?? undefined,
+          model: coreNode.model,
+          terminal: coreNode.terminal ?? agent?.terminal_address ?? undefined,
+          session: coreNode.session,
+          currentAction: coreNode.currentAction,
+          panel: agent?.window_mode ?? coreNode.panel,
+          reportStatus: coreNode.reportStatus,
+          reportLocation: coreNode.reportLocation ?? undefined,
+          history: coreNode.history ?? [],
+          startedAt: coreNode.startedAt,
         }
       : undefined,
     admission: node.admission ?? undefined,
-    wait: node.wait,
+    wait:
+      node.wait ??
+      (needsAuthority
+        ? {
+            type: 'needs_authority',
+            reason:
+              latestDecision?.state.state === 'suspended_needs_authority'
+                ? latestDecision.state.reason
+                : coreNode?.wait?.wait_reason ?? '需要授权裁决',
+            wake: coreNode?.wait?.release_event ?? 'SignalReady',
+          }
+        : undefined),
     assignment: {
-      managerId: node.managerId ?? run?.managerId ?? undefined,
+      managerId: node.managerId ?? undefined,
       managerRunId: manager?.runId,
       scopeIds: manager?.scope,
-      workspace: run?.workspace,
-      lease:
-        run?.lease && 'generation' in run.lease && typeof run.lease.generation === 'number'
-          ? {
-              id: String(run.lease.id ?? ''),
-              generation: run.lease.generation,
-              mode: run.lease.mode ?? 'read',
-              verification: run.lease.verification ?? 'released',
-              expiresAt: run.lease.expiresAt,
-              expiresIn: run.lease.expiresIn,
-            }
-          : undefined,
+      workspace: coreNode?.workspace,
+      worktreeUuid: agent?.worktree_uuid ?? undefined,
+      agentUuid: coreNode?.agent_uuid ?? undefined,
+      parentAgentUuid: agent?.parent_agent_uuid ?? null,
+      groupUuid: coreNode?.group_uuid ?? undefined,
+      groupMode: group?.mode,
     },
     files: node.files ?? [],
     resources: node.resources ?? [],
     dependsOn: node.dependsOn ?? [],
     acceptance: (node.acceptance ?? []).map((item, index) => ({
-      id: item.id ?? `ac-${node.position}-${index + 1}`,
+      id: item.id ?? `ac-${node.id}-${index + 1}`,
       text: item.text,
       command: item.command ?? item.cmd ?? '',
       status: item.status ?? 'pending',
@@ -104,7 +210,7 @@ export function mapNode(node: TorchoGraphNode, managers: TorchoManager[]): Graph
     })),
     evidence: node.evidence ?? [],
     artifacts: node.artifacts ?? [],
-    managerId: node.managerId ?? run?.managerId ?? null,
+    managerId: node.managerId ?? null,
     domain: node.domain ?? null,
     roleHint: node.roleHint ?? null,
   };
@@ -113,7 +219,24 @@ export function mapNode(node: TorchoGraphNode, managers: TorchoManager[]): Graph
 
 export function mapTorchoSnapshot(snapshot: TorchoGraphSnapshot): GraphDocument {
   const managers = managerList(snapshot.managers);
-  const nodes = snapshot.nodes.map((node) => mapNode(node, managers));
+  const agents = snapshot.agents ?? [];
+  const groups = snapshot.groups ?? [];
+  const decisions = (snapshot.decisions ?? []).map((decision) => ({
+    ...decision,
+    short_id: decision.short_id ?? formatDecisionShortId(decision.key),
+  }));
+  const agentsById = new Map(agents.map((agent) => [agent.agent_uuid, agent]));
+  const groupsById = new Map(groups.map((group) => [group.group_uuid, group]));
+  const decisionsByNode = new Map<string, DecisionRecord[]>();
+  for (const decision of decisions) {
+    const list = decisionsByNode.get(decision.node_uuid) ?? [];
+    list.push(decision);
+    decisionsByNode.set(decision.node_uuid, list);
+  }
+
+  const nodes = snapshot.nodes.map((node) =>
+    mapNode(node, managers, agentsById, groupsById, decisionsByNode),
+  );
   const withWaits: GraphNode[] = nodes.map((node) => {
     const wait: WaitFact = node.wait ?? deriveWait(node, nodes);
     return { ...node, wait };
@@ -148,11 +271,21 @@ export function mapTorchoSnapshot(snapshot: TorchoGraphSnapshot): GraphDocument 
     },
     source: {
       adapter: 'torcho',
+      bridge: 'readonly-local',
       taskModel: change.taskModel,
       validator: change.validator,
       repo: change.repo,
       branch: change.branch,
     },
+    ...(snapshot.cache ? { cache: snapshot.cache } : {}),
+    ...(snapshot.newlyReady ? { newlyReady: snapshot.newlyReady } : {}),
+    ...(snapshot.blockedDownstream ? { blockedDownstream: snapshot.blockedDownstream } : {}),
+    ...(snapshot.specGraph ? { specGraph: snapshot.specGraph } : {}),
+    ...(snapshot.stateMachineGraph ? { stateMachineGraph: snapshot.stateMachineGraph } : {}),
+    ...(snapshot.artifacts ? { artifacts: snapshot.artifacts } : {}),
+    agents,
+    groups,
+    decisions,
     nodes: withWaits,
     edges,
     conflicts,

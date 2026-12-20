@@ -34,6 +34,11 @@ export type TorchoGraphAdapter = GraphAdapter & {
 export function createTorchoAdapter(options: TorchoAdapterOptions = {}): TorchoGraphAdapter {
   const transport =
     options.transport ??
+    /**
+     * Connects to the standalone local read-only bridge service that joins
+     * headless OpenSpec JSON with the `torcho core_store` event stream.
+     * `herdr-core` does not embed HTTP/HTML endpoints.
+     */
     createHttpTransport({ baseUrl: options.baseUrl ?? 'http://127.0.0.1:7575', fetchImpl: options.fetchImpl });
   const random = options.random ?? Math.random;
   const setTimer = options.setTimer ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));

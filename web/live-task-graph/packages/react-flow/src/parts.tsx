@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
 import type {
+  CoreNodeState,
   GraphDocument,
+  GroupMode,
   NodeFilterState,
   ReplayFrame,
   ReplayOp,
@@ -13,8 +15,9 @@ import { WAIT_META } from './nodes.js';
 
 const TASK_STATES: TaskState[] = ['TODO', 'DOING', 'WAITING', 'DONE', 'CANCELLED', 'ABORTED'];
 const ROLE_KINDS = ['Manager', 'Executor', 'Verifier'];
-const RUN_STATES = ['Executing', 'NeedsHuman', 'Blocked', 'Verified', 'Reaped', 'Settled', 'Admitted', 'Provisioned', 'Terminated'];
-const WAIT_TYPES: (WaitType | 'none')[] = ['approval', 'resource', 'write_conflict', 'dependency', 'reap', 'none'];
+const CORE_NODE_STATES: CoreNodeState[] = ['pending', 'ready', 'active', 'waiting', 'verifying', 'completed', 'failed', 'cancelled'];
+const GROUP_MODES: GroupMode[] = ['hierarchical', 'claim_board', 'best_of_n'];
+const WAIT_TYPES: (WaitType | 'none')[] = ['needs_authority', 'approval', 'resource', 'write_conflict', 'dependency', 'none'];
 
 type FilterGroup = {
   key: keyof NodeFilterState;
@@ -32,13 +35,25 @@ export function buildFilterGroups(document: GraphDocument): FilterGroup[] {
     ...document.managers.map((manager) => manager.id),
     ...document.nodes.map((node) => node.managerId),
   ]);
-  const usedRunStates = uniq(document.nodes.map((node) => node.runtime?.state));
+  const usedNodeStates = uniq(document.nodes.map((node) => node.runtime?.state));
+  const usedGroupModes = uniq([
+    ...(document.groups ?? []).map((group) => group.mode),
+    ...document.nodes.map((node) => node.runtime?.groupMode ?? node.assignment?.groupMode),
+  ]);
   const groups: FilterGroup[] = [
     { key: 'taskStates', label: '任务状态 · OpenSpec', options: TASK_STATES.map((value) => ({ value, label: value })) },
     {
-      key: 'runStates',
-      label: '运行状态 · Torcho',
-      options: (usedRunStates.length ? RUN_STATES.filter((state) => usedRunStates.includes(state)) : RUN_STATES).map((value) => ({
+      key: 'nodeStates',
+      label: 'Node 状态 · core_sm',
+      options: (usedNodeStates.length ? CORE_NODE_STATES.filter((state) => usedNodeStates.includes(state)) : CORE_NODE_STATES).map((value) => ({
+        value,
+        label: value,
+      })),
+    },
+    {
+      key: 'groupModes',
+      label: 'Group 模式',
+      options: (usedGroupModes.length ? GROUP_MODES.filter((mode) => usedGroupModes.includes(mode)) : GROUP_MODES).map((value) => ({
         value,
         label: value,
       })),
@@ -202,7 +217,7 @@ export function EvolutionPanel({
   const frame = frames[frameIndex];
   const nodeLabel = (id: string) => {
     const node = document.nodes.find((item) => item.id === id);
-    return node ? `${node.position} ${node.title}` : id;
+    return node ? `${node.position ?? node.id} ${node.title}` : id;
   };
   return (
     <div className="ltg-evolution-panel" data-testid="evolution-panel">

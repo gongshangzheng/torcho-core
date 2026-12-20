@@ -58,24 +58,38 @@ describe('readiness and wait derivation', () => {
       taskState: 'WAITING',
       admission: { blocked: true, kind: 'write_domain_conflict', short: 'graph/**', holders: ['1.2'] },
     }),
-    leaf('doing-human', {
+    leaf('doing-waiting', {
       taskState: 'DOING',
-      runtime: { runId: 'r1', attempt: 1, state: 'NeedsHuman', history: [], park: { kind: 'NeedsHuman', cause: 'acceptance_failed' } },
+      runtime: {
+        runId: 'n1',
+        nodeUuid: 'n1',
+        attempt: 1,
+        state: 'waiting',
+        needsAuthority: true,
+        waitInfo: {
+          wait_reason: 'needs_authority',
+          wait_owner: 'owner-1',
+          release_event: 'SignalReady',
+          return_point: 'active',
+        },
+        history: [],
+      },
     }),
-    leaf('doing-verified', {
+    leaf('doing-verifying', {
       taskState: 'DOING',
-      runtime: { runId: 'r2', attempt: 1, state: 'Verified', history: [] },
+      runtime: { runId: 'n2', nodeUuid: 'n2', attempt: 1, state: 'verifying', history: [] },
     }),
   ];
 
-  it('keeps task state and runtime state as independent dimensions', () => {
-    const human = nodes.find((n) => n.id === 'doing-human');
-    const verified = nodes.find((n) => n.id === 'doing-verified');
-    expect(human?.taskState).toBe('DOING');
-    expect(human?.runtime?.state).toBe('NeedsHuman');
-    expect(verified?.taskState).toBe('DOING');
-    expect(verified?.runtime?.state).toBe('Verified');
-    expect(human?.taskStateSource).toBe('openspec');
+  it('keeps task state and core_sm node state as independent dimensions', () => {
+    const waiting = nodes.find((n) => n.id === 'doing-waiting');
+    const verifying = nodes.find((n) => n.id === 'doing-verifying');
+    expect(waiting?.taskState).toBe('DOING');
+    expect(waiting?.runtime?.state).toBe('waiting');
+    expect(waiting?.runtime?.needsAuthority).toBe(true);
+    expect(verifying?.taskState).toBe('DOING');
+    expect(verifying?.runtime?.state).toBe('verifying');
+    expect(waiting?.taskStateSource).toBe('openspec');
   });
 
   it('separates dependency readiness from Torcho admission blocking', () => {
@@ -83,17 +97,17 @@ describe('readiness and wait derivation', () => {
     expect(readiness.ready).toBe('ready');
     expect(readiness.dep).toBe('blocked_dependency');
     expect(readiness.blocked).toBe('none');
-    expect(readiness['doing-human']).toBe('none');
+    expect(readiness['doing-waiting']).toBe('none');
   });
 
-  it('maps admission kinds to blocked resource/write/lease readiness for TODO leaves', () => {
+  it('maps admission kinds to blocked resource/write readiness for TODO leaves', () => {
     const base = [scope('change'), scope('1')];
     const cases: [GraphNode['admission'], string][] = [
       [{ blocked: true, kind: 'resource_conflict' }, 'blocked_resource'],
       [{ blocked: true, kind: 'resource_pressure' }, 'blocked_resource'],
       [{ blocked: true, kind: 'window_full' }, 'blocked_resource'],
       [{ blocked: true, kind: 'write_domain_conflict' }, 'blocked_write'],
-      [{ blocked: true, kind: 'stale_view' }, 'blocked_lease'],
+      [{ blocked: true, kind: 'stale_view' }, 'none'],
       [{ blocked: false, kind: 'resource_conflict' }, 'ready'],
     ];
     for (const [admission, expected] of cases) {
@@ -107,16 +121,16 @@ describe('readiness and wait derivation', () => {
     expect(deriveWait(dependency as GraphNode, nodes).type).toBe('dependency');
     const explicit = leaf('e', { wait: { type: 'approval', reason: 'manual' }, dependsOn: ['blocked'] });
     expect(effectiveWait(explicit, nodes)).toEqual({ type: 'approval', reason: 'manual' });
-    expect(deriveWait(nodes.find((n) => n.id === 'doing-verified') as GraphNode, nodes).type).toBe('reap');
-    expect(deriveWait(nodes.find((n) => n.id === 'doing-human') as GraphNode, nodes).type).toBe('approval');
+    expect(deriveWait(nodes.find((n) => n.id === 'doing-verifying') as GraphNode, nodes).type).toBe('approval');
+    expect(deriveWait(nodes.find((n) => n.id === 'doing-waiting') as GraphNode, nodes).type).toBe('needs_authority');
   });
 
   it('builds a blocking chain over upstream and downstream leaf tasks', () => {
     const chain = computeBlockingChain(nodes);
     expect(chain.has('blocked')).toBe(true);
     expect(chain.has('dep')).toBe(true);
-    expect(chain.has('doing-human')).toBe(true);
-    expect(chain.has('doing-verified')).toBe(false);
+    expect(chain.has('doing-waiting')).toBe(true);
+    expect(chain.has('doing-verifying')).toBe(false);
     expect(chain.has('ready')).toBe(false);
   });
 

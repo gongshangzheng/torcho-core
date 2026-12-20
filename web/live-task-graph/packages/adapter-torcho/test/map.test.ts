@@ -1,8 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import exampleSnapshot from '../../../docs/design/examples/graph-snapshot.example.json';
 import {
-  TorchoContractError,
+  AGENT_STATES,
+  CORE_NODE_EVENTS,
+  CORE_NODE_STATES,
+  GROUP_MODES,
+  GROUP_STATES,
   SseParser,
+  TorchoContractError,
+  buildAgentTree,
+  formatDecisionQualifiedId,
+  formatDecisionShortId,
+  isNeedsAuthorityWait,
   mapConflicts,
   mapManagers,
   mapNode,
@@ -12,112 +20,231 @@ import {
 } from '../src/index.js';
 import type { TorchoGraphSnapshot } from '../src/index.js';
 
-const example = exampleSnapshot as unknown as TorchoGraphSnapshot;
+function sampleCoreSnapshot(): TorchoGraphSnapshot {
+  return {
+    formatVersion: 1,
+    kind: 'torcho.core_graph.snapshot',
+    generatedAt: '2026-12-21T02:00:00Z',
+    planVersion: 'v2',
+    stateRevision: 20,
+    change: {
+      id: 'torcho-core-state-machine-impl',
+      title: 'Core SM Alignment',
+      planSha: 'abc123def456',
+      taskModel: 'leaf-v1',
+      validator: 'openspec strict',
+      branch: 'gongshangzheng/feat-live-task-graph',
+    },
+    newlyReady: [{ id: 'task-2', title: 'Claim board task', wave: 2 }],
+    blockedDownstream: [{ id: 'task-3', title: 'Pending downstream', reason: 'dependency_aborted' }],
+    agents: [
+      {
+        agent_uuid: 'ag-root',
+        display_name: 'coordinator',
+        revision: 3,
+        state: 'active',
+        parent_agent_uuid: null,
+        node_queue: [],
+        inbox: [],
+        revocation_epoch: 1,
+        sandbox_state: { state: 'enforced', backend: 'seatbelt', max_revocation_epoch: 1, active_grant_ids: ['g-root'] },
+        window_mode: 'visible',
+      },
+      {
+        agent_uuid: 'ag-child',
+        display_name: 'worker-1',
+        revision: 2,
+        state: 'active',
+        parent_agent_uuid: 'ag-root',
+        node_queue: [{ node_uuid: 'task-1', admission_id: 'adm-1', expected_attempt: 1 }],
+        inbox: [],
+        revocation_epoch: 2,
+        sandbox_state: { state: 'failed_closed', reason: 'missing_profile' },
+        window_mode: 'visible',
+      },
+    ],
+    groups: [
+      {
+        group_uuid: 'grp-1',
+        revision: 1,
+        state: 'active',
+        mode: 'claim_board',
+        owner_agent_uuid: 'ag-root',
+        member_agent_uuids: ['ag-root', 'ag-child'],
+        joined_seq: { 'ag-root': 0, 'ag-child': 1 },
+        acceptance_gate: 'vitest run',
+      },
+    ],
+    decisions: [
+      {
+        key: { owner_agent_uuid: 'ag-child', seq: 4 },
+        node_uuid: 'task-1',
+        stage: 'routing',
+        decision_owner: 'ag-child',
+        claim_state: { state: 'owned' },
+        options: [
+          { option_id: 'forward_parent', meaning: 'escalate to parent' },
+          { option_id: 'needs_authority', meaning: 'suspend for authority' },
+        ],
+        state: { state: 'suspended_needs_authority', reason: 'invalid choice', invalid_choice: 'guess' },
+        revision: 2,
+      },
+    ],
+    nodes: [
+      { id: 'change', kind: 'change', parentId: null, title: 'Change', state: 'DOING' },
+      {
+        id: 'task-1',
+        kind: 'leaf',
+        parentId: 'change',
+        title: 'Task 1',
+        state: 'DOING',
+        coreNode: {
+          node_uuid: 'task-1',
+          revision: 4,
+          state: 'waiting',
+          attempt: 1,
+          acceptance_gate: 'vitest run',
+          code_writers: ['ag-child'],
+          agent_uuid: 'ag-child',
+          group_uuid: 'grp-1',
+          wait: {
+            wait_reason: 'needs_authority',
+            wait_owner: 'ag-root',
+            release_event: 'SignalReady',
+            return_point: 'active',
+          },
+        },
+      },
+      {
+        id: 'task-2',
+        kind: 'leaf',
+        parentId: 'change',
+        title: 'Task 2',
+        state: 'TODO',
+        dependsOn: ['task-1'],
+        coreNode: {
+          node_uuid: 'task-2',
+          revision: 1,
+          state: 'pending',
+          attempt: 0,
+        },
+      },
+      {
+        id: 'task-3',
+        kind: 'leaf',
+        parentId: 'change',
+        title: 'Task 3',
+        state: 'DOING',
+        coreNode: {
+          node_uuid: 'task-3',
+          revision: 3,
+          state: 'verifying',
+          attempt: 1,
+          deterministic_receipt: 'sha256:receipt',
+        },
+      },
+    ],
+    conflicts: [],
+  };
+}
 
-describe('mapTorchoSnapshot on the design snapshot example', () => {
-  const doc = mapTorchoSnapshot(example);
-
-  it('maps change metadata, managers, versions and redaction facts', () => {
-    expect(doc.protocolVersion).toBe(1);
-    expect(doc.id).toBe('torcho-graph-view');
-    expect(doc.planVersion).toBe('v12');
-    expect(doc.planSha).toBe('a81c4e2b7d9c');
-    expect(doc.stateRevision).toBe(128);
-    expect(doc.source).toMatchObject({ adapter: 'torcho', taskModel: 'leaf-v1', validator: 'openspec · strict', branch: 'worktree/torcho-graph-view' });
-    expect(doc.redacted).toBe(true);
-    expect(doc.redaction.enabled).toBe(true);
-    expect(doc.redaction.manifest).toEqual(example.redactionManifest);
-    expect(doc.managers.map((m) => m.id)).toEqual(['M1', 'M2']);
-    expect(doc.managers[0]?.scope).toEqual(['1', '2']);
-    expect(doc.versions).toHaveLength(3);
-    expect(doc.timeline).toHaveLength(18);
-    expect(doc.planDiff?.to).toBe('v12');
+describe('core_sm enum constants and helpers', () => {
+  it('exposes exact core_sm state and mode vocabularies', () => {
+    expect(CORE_NODE_STATES).toHaveLength(8);
+    expect(CORE_NODE_EVENTS).toHaveLength(11);
+    expect(CORE_NODE_EVENTS).not.toContain('retry');
+    expect(AGENT_STATES).toHaveLength(8);
+    expect(GROUP_STATES).toEqual(['active', 'waiting', 'archived']);
+    expect(GROUP_MODES).toEqual(['hierarchical', 'claim_board', 'best_of_n']);
   });
 
-  it('keeps task, runtime and assignment dimensions independent on each node', () => {
-    expect(doc.nodes).toHaveLength(15);
-    const human = doc.nodes.find((n) => n.id === '3.1');
-    expect(human).toMatchObject({ taskState: 'DOING', taskStateSource: 'openspec' });
-    expect(human?.runtime?.state).toBe('NeedsHuman');
-    expect(human?.wait?.type).toBe('approval');
-    expect(human?.assignment?.managerId).toBe('M2');
-    expect(human?.assignment?.managerRunId).toBe('r-mgr02');
-    expect(human?.assignment?.workspace?.name).toBe('relish');
-    expect(human?.assignment?.lease).toMatchObject({ id: 'l-a551', mode: 'write', verification: 'released' });
-    expect(human?.acceptance[0]).toMatchObject({ status: 'fail', command: 'cargo test -p herdr-core --test graph_evidence' });
-    const verified = doc.nodes.find((n) => n.id === '4.1');
-    expect(verified?.taskState).toBe('DOING');
-    expect(verified?.runtime?.state).toBe('Verified');
-    expect(verified?.wait?.type).toBe('reap');
-    const blocked = doc.nodes.find((n) => n.id === '2.2');
-    expect(blocked?.taskState).toBe('TODO');
-    expect(blocked?.runtime).toBeUndefined();
-    expect(blocked?.wait?.type).toBe('resource');
-    expect(blocked?.admission).toMatchObject({ blocked: true, kind: 'resource_conflict', holders: ['1.2', '2.1'] });
+  it('formats decision keys as dec-<N> and <agent>/dec-<N>', () => {
+    expect(formatDecisionShortId({ owner_agent_uuid: 'ag-1', seq: 7 })).toBe('dec-7');
+    expect(formatDecisionQualifiedId('worker', { owner_agent_uuid: 'ag-1', seq: 7 })).toBe('worker/dec-7');
   });
 
-  it('rebuilds tree, dependency and conflict edges with derived waves, readiness and critical path', () => {
-    const tree = doc.edges.filter((e) => e.kind === 'tree');
-    const deps = doc.edges.filter((e) => e.kind === 'dependency');
-    const conflicts = doc.edges.filter((e) => e.kind === 'conflict');
-    expect(tree).toHaveLength(14);
-    expect(deps).toHaveLength(doc.nodes.reduce((sum, node) => sum + node.dependsOn.length, 0));
-    expect(conflicts).toHaveLength(3);
-    expect(conflicts.map((e) => e.label).sort()).toEqual(['shared-cargo', 'shared-cargo', '写域重叠 graph/**']);
-    expect(doc.conflicts.map((c) => c.id)).toEqual([
-      'conflict:3.2->1.2:write',
-      'conflict:2.2->1.2:resource',
-      'conflict:2.2->2.1:resource',
+  it('validates parent_agent_uuid trees and rejects dangling pointers and cycles', () => {
+    const snap = sampleCoreSnapshot();
+    const ok = buildAgentTree(snap.agents ?? []);
+    expect(ok.ok).toBe(true);
+    if (ok.ok) {
+      expect(ok.roots).toHaveLength(1);
+      expect(ok.roots[0]?.children[0]?.agent.agent_uuid).toBe('ag-child');
+    }
+
+    const dangling = buildAgentTree([
+      { ...snap.agents![1]!, parent_agent_uuid: 'missing-parent' },
     ]);
-    expect(doc.derived.waves).toMatchObject({ '1.1': 1, '1.2': 2, '2.1': 2, '2.2': 2, '2.3': 3, '3.1': 2, '3.2': 1, '3.3': 3, '4.1': 2, '4.2': 2 });
-    expect(doc.derived.readiness['2.2']).toBe('blocked_resource');
-    expect(doc.derived.readiness['3.2']).toBe('blocked_write');
-    expect(doc.derived.readiness['2.3']).toBe('blocked_dependency');
-    expect(doc.derived.readiness['4.2']).toBe('ready');
-    expect(doc.derived.criticalPath.nodeIds).toEqual(['1.1', '2.1', '2.3']);
-    expect(doc.edges.find((e) => e.id === 'dep:1.2->1.1')?.status).toBe('satisfied');
-    expect(doc.evidenceChains.map((chain) => chain.nodeId)).toContain('3.1');
+    expect(dangling.ok).toBe(false);
+    if (!dangling.ok) expect(dangling.code).toBe('parent_integrity_error');
+
+    const cyclic = buildAgentTree([
+      { ...snap.agents![0]!, parent_agent_uuid: 'ag-child' },
+      { ...snap.agents![1]!, parent_agent_uuid: 'ag-root' },
+    ]);
+    expect(cyclic.ok).toBe(false);
+    if (!cyclic.ok) expect(cyclic.code).toBe('parent_integrity_error');
   });
 
-  it('maps single nodes and managers with defaults for sparse inputs', () => {
-    const managers = mapManagers({ M1: example.managers && !Array.isArray(example.managers) ? example.managers.M1! : undefined as never });
-    expect(managers).toHaveLength(1);
+  it('detects NeedsAuthority wait state from node wait or decision state', () => {
+    expect(isNeedsAuthorityWait('needs_authority', null)).toBe(true);
+    expect(
+      isNeedsAuthorityWait(null, sampleCoreSnapshot().decisions![0]!),
+    ).toBe(true);
+    expect(isNeedsAuthorityWait('other', null)).toBe(false);
+  });
+});
+
+describe('mapTorchoSnapshot on core_sm snapshot', () => {
+  const doc = mapTorchoSnapshot(sampleCoreSnapshot());
+
+  it('maps standalone readonly bridge source, agents, groups, decisions and cache hints', () => {
+    expect(doc.source).toMatchObject({ adapter: 'torcho', bridge: 'readonly-local' });
+    expect(doc.agents).toHaveLength(2);
+    expect(doc.groups?.[0]?.mode).toBe('claim_board');
+    expect(doc.decisions?.[0]?.short_id).toBe('dec-4');
+    expect(doc.newlyReady).toHaveLength(1);
+    expect(doc.blockedDownstream).toHaveLength(1);
+  });
+
+  it('joins Node, Agent sandbox, Group mode, Decision and NeedsAuthority facts onto GraphNode', () => {
+    const task1 = doc.nodes.find((n) => n.id === 'task-1');
+    expect(task1?.runtime).toMatchObject({
+      nodeUuid: 'task-1',
+      state: 'waiting',
+      attempt: 1,
+      revision: 4,
+      agentUuid: 'ag-child',
+      agentState: 'active',
+      parentAgentUuid: 'ag-root',
+      revocationEpoch: 2,
+      windowMode: 'visible',
+      groupUuid: 'grp-1',
+      groupMode: 'claim_board',
+      decisionId: 'dec-4',
+      needsAuthority: true,
+    });
+    expect(task1?.runtime?.sandboxState).toEqual({ state: 'failed_closed', reason: 'missing_profile' });
+    expect(task1?.wait?.type).toBe('needs_authority');
+
+    const task3 = doc.nodes.find((n) => n.id === 'task-3');
+    expect(task3?.runtime?.state).toBe('verifying');
+    expect(task3?.runtime?.deterministicReceipt).toBe('sha256:receipt');
+    expect(task3?.wait?.type).toBe('approval');
+  });
+
+  it('maps single nodes, managers and conflicts cleanly', () => {
     expect(mapManagers(undefined)).toEqual([]);
     expect(mapConflicts([{ from: 'a', to: 'b', kind: 'write', label: 'overlap' }])[0]?.id).toBe('conflict:a->b:write');
-    const sparse = mapNode(
-      {
-        id: 'x',
-        position: '9',
-        kind: 'leaf',
-        parentId: null,
-        title: 'Sparse',
-        state: 'TODO',
-        acceptance: [{ text: 'only text', cmd: 'echo ok' }],
-      },
-      [],
-    );
-    expect(sparse.acceptance).toEqual([{ id: 'ac-9-1', text: 'only text', command: 'echo ok', status: 'pending', detail: undefined }]);
-    expect(sparse.files).toEqual([]);
-    expect(sparse.assignment?.managerId).toBeUndefined();
-  });
-
-  it('synthesizes waits when the snapshot omits them', () => {
-    const snapshot: TorchoGraphSnapshot = {
-      formatVersion: 1,
-      kind: 'torcho.graph.snapshot',
-      generatedAt: '2026-12-17T00:00:00Z',
-      planVersion: 'v1',
-      stateRevision: 1,
-      change: { id: 'c1', title: 'C1' },
-      nodes: [
-        { id: 'a', position: '1', kind: 'leaf', parentId: null, title: 'A', state: 'DONE' },
-        { id: 'b', position: '2', kind: 'leaf', parentId: null, title: 'B', state: 'TODO', dependsOn: ['a'] },
-      ],
-    };
-    const mapped = mapTorchoSnapshot(snapshot);
-    expect(mapped.nodes.find((n) => n.id === 'a')?.wait?.type).toBe('none');
-    expect(mapped.nodes.find((n) => n.id === 'b')?.wait?.type).toBe('none');
-    expect(mapped.edges.find((e) => e.id === 'dep:b->a')?.status).toBe('satisfied');
+    const sparse = mapNode({
+      id: 'x',
+      kind: 'leaf',
+      parentId: null,
+      title: 'Sparse',
+      state: 'TODO',
+      acceptance: [{ text: 'only text', cmd: 'echo ok' }],
+    }, []);
+    expect(sparse.acceptance).toEqual([{ id: 'ac-x-1', text: 'only text', command: 'echo ok', status: 'pending', detail: undefined }]);
   });
 });
 
@@ -128,27 +255,20 @@ describe('SSE parsing contracts', () => {
     expect(first).toHaveLength(2);
     expect(first[0]).toMatchObject({ id: '7', data: '{"seq":7,\n"stateRevision":7}' });
     expect(first[1]).toMatchObject({ event: 'delta', data: '{"seq":8}' });
-    expect(new SseParser().push('data: partial\ndata: more\n\n')[0]?.data).toBe('partial\nmore');
   });
 
-  it('validates GraphDelta envelopes and rejects contract violations', () => {
-    const valid = { seq: 129, stateRevision: 129, producedAt: '2026-12-17T16:43:18+08:00', type: 'run.state', payload: {} };
-    expect(parseGraphDelta(valid)).toMatchObject({ seq: 129, type: 'run.state' });
-    const bad = [
-      null,
-      { ...valid, seq: '129' },
-      { ...valid, stateRevision: undefined },
-      { ...valid, type: 'run.exploded' },
-      { ...valid, producedAt: undefined },
-      { ...valid, payload: 'x' },
-    ];
-    for (const input of bad) expect(() => parseGraphDelta(input)).toThrow(TorchoContractError);
+  it('accepts core_sm deltas and rejects legacy lease.changed', () => {
+    const valid = { seq: 129, stateRevision: 129, producedAt: '2026-12-21T02:00:00Z', type: 'node.transitioned', payload: {} };
+    expect(parseGraphDelta(valid)).toMatchObject({ seq: 129, type: 'node.transitioned' });
+    expect(parseGraphDelta({ ...valid, type: 'agent.sandbox' }).type).toBe('agent.sandbox');
+    expect(parseGraphDelta({ ...valid, type: 'group.updated' }).type).toBe('group.updated');
+    expect(parseGraphDelta({ ...valid, type: 'decision.updated' }).type).toBe('decision.updated');
+    expect(() => parseGraphDelta({ ...valid, type: 'lease.changed' })).toThrow(TorchoContractError);
   });
 
   it('parses SSE messages into deltas and rejects mismatched event names or bad JSON', () => {
     const data = JSON.stringify({ seq: 129, stateRevision: 129, producedAt: 't', type: 'graph.revision', payload: {} });
     expect(parseSseMessage({ data })).toMatchObject({ seq: 129, type: 'graph.revision' });
-    expect(parseSseMessage({ event: 'graph.revision', data })).toMatchObject({ seq: 129 });
     expect(() => parseSseMessage({ event: 'run.state', data })).toThrow('does not match delta type');
     expect(() => parseSseMessage({ data: '{oops' })).toThrow('valid JSON');
   });

@@ -1,5 +1,14 @@
 import { Handle, Position } from '@xyflow/react';
-import type { GraphDocument, GraphNode, TaskState, WaitType } from '@live-task-graph/core';
+import type {
+  AgentState,
+  CoreNodeState,
+  GraphDocument,
+  GraphNode,
+  GroupMode,
+  SandboxEnforcementState,
+  TaskState,
+  WaitType,
+} from '@live-task-graph/core';
 import type { NodeSlotProps } from './types.js';
 
 export const TASK_STATE_META: Record<TaskState, { glyph: string; label: string }> = {
@@ -11,24 +20,47 @@ export const TASK_STATE_META: Record<TaskState, { glyph: string; label: string }
   ABORTED: { glyph: '⊘', label: 'ABORTED' },
 };
 
-export const RUN_STATE_GLYPH: Record<string, string> = {
-  Admitted: '◇',
-  Provisioned: '◈',
-  Executing: '◉',
-  Settled: '◍',
-  Verified: '✓',
-  Reaped: '▣',
-  Terminated: '⊘',
-  Blocked: '⊘',
-  NeedsHuman: '◆',
+export const NODE_STATE_GLYPH: Record<CoreNodeState, string> = {
+  pending: '○',
+  ready: '◇',
+  active: '◉',
+  waiting: '◷',
+  verifying: '◈',
+  completed: '✓',
+  failed: '✕',
+  cancelled: '⊗',
 };
 
+export const AGENT_STATE_GLYPH: Record<AgentState, string> = {
+  created: '○',
+  ready: '◇',
+  idle: '◌',
+  active: '◉',
+  retiring: '◷',
+  retired: '▣',
+  failed: '✕',
+  quarantined: '⊘',
+};
+
+export const GROUP_MODE_LABEL: Record<GroupMode, string> = {
+  hierarchical: 'hierarchical',
+  claim_board: 'claim_board',
+  best_of_n: 'best_of_n',
+};
+
+export function formatSandboxLabel(sandbox?: SandboxEnforcementState): string {
+  if (!sandbox) return '—';
+  if (sandbox.state === 'enforced') return `enforced (${sandbox.backend})`;
+  if (sandbox.state === 'failed_closed') return `failed_closed: ${sandbox.reason}`;
+  return 'disabled';
+}
+
 export const WAIT_META: Record<WaitType, { glyph: string; label: string }> = {
+  needs_authority: { glyph: '◆', label: '需授权' },
   approval: { glyph: '◈', label: '等待审批' },
   resource: { glyph: '◇', label: '资源冲突' },
   write_conflict: { glyph: '◧', label: '写域冲突' },
   dependency: { glyph: '↳', label: '等待依赖' },
-  reap: { glyph: '▣', label: '待收割' },
   none: { glyph: '·', label: '无等待' },
 };
 
@@ -44,10 +76,16 @@ export function roleGlyph(node: GraphNode): { glyph: string; label: string } | n
   if (!roleKind) return null;
   const normalized = roleKind.toLowerCase();
   if (normalized === 'manager' || node.kind === 'change' || node.kind === 'scope') {
-    if (run?.roleKind === 'Manager' || normalized === 'manager' || normalized === 'planner') return { glyph: '⬢', label: 'M' };
+    if (run?.roleKind === 'Manager' || normalized === 'manager' || normalized === 'planner') {
+      return { glyph: '⬢', label: 'M' };
+    }
   }
-  if (normalized === 'executor' || normalized === 'writer' || normalized === 'tester') return { glyph: '●', label: 'E' };
-  if (normalized === 'verifier' || normalized === 'reviewer') return { glyph: '◆', label: 'V' };
+  if (normalized === 'executor' || normalized === 'writer' || normalized === 'tester') {
+    return { glyph: '●', label: 'E' };
+  }
+  if (normalized === 'verifier' || normalized === 'reviewer') {
+    return { glyph: '◆', label: 'V' };
+  }
   return { glyph: '◌', label: roleKind.slice(0, 1).toUpperCase() };
 }
 
@@ -63,6 +101,10 @@ export function subtreeStats(document: GraphDocument, nodeId: string): { leaves:
   return { leaves: leaves.length, done: leaves.filter((leaf) => leaf.taskState === 'DONE').length };
 }
 
+export function nodeLabelId(node: Pick<GraphNode, 'id' | 'position'>): string {
+  return node.position ?? node.id;
+}
+
 export function TaskNodeView({
   node,
   document,
@@ -72,13 +114,13 @@ export function TaskNodeView({
   onToggleCollapse,
   onCopyCommand,
 }: NodeSlotProps) {
+  const displayId = nodeLabelId(node);
   const state = TASK_STATE_META[node.taskState];
   const runtime = node.runtime;
   const wait = node.wait;
   const waitMeta = wait && wait.type !== 'none' ? WAIT_META[wait.type] : null;
   const role = roleGlyph(node);
   const manager = document.managers.find((item) => item.id === (node.managerId ?? node.assignment?.managerId));
-  const lease = node.assignment?.lease;
   const workspace = node.assignment?.workspace;
   const stats = flags.hasChildren ? subtreeStats(document, node.id) : null;
   const classes = [
@@ -106,8 +148,8 @@ export function TaskNodeView({
       aria-level={1}
       tabIndex={flags.focused ? 0 : -1}
       data-node-id={node.id}
-      data-position={node.position}
-      data-testid={`node-${node.position}`}
+      data-position={displayId}
+      data-testid={`node-${displayId}`}
       onClick={(event) => {
         event.stopPropagation();
         onSelect(node.id);
@@ -120,13 +162,13 @@ export function TaskNodeView({
       <div className="ltg-node-bar" aria-hidden="true" />
       <div className="ltg-node-body">
         <div className="ltg-node-head">
-          <span className="ltg-node-pos">{node.position}</span>
+          <span className="ltg-node-pos">{displayId}</span>
           <span className="ltg-node-title">{node.title}</span>
           {flags.hasChildren && (
             <button
               type="button"
               className="ltg-collapse"
-              aria-label={`${flags.collapsed ? '展开' : '折叠'} ${node.position} 子树`}
+              aria-label={`${flags.collapsed ? '展开' : '折叠'} ${displayId} 子树`}
               aria-expanded={!flags.collapsed}
               onClick={(event) => {
                 event.stopPropagation();
@@ -144,7 +186,7 @@ export function TaskNodeView({
           </span>
           {runtime && (
             <span className={`ltg-badge ltg-badge--run ltg-run-${runtime.state.toLowerCase()}`}>
-              <span className="ltg-glyph" aria-hidden="true">{RUN_STATE_GLYPH[runtime.state] ?? '◇'}</span>
+              <span className="ltg-glyph" aria-hidden="true">{NODE_STATE_GLYPH[runtime.state] ?? '◇'}</span>
               {runtime.state}
             </span>
           )}
@@ -158,6 +200,12 @@ export function TaskNodeView({
               <span className="ltg-glyph" aria-hidden="true">{role.glyph}</span>
               {role.label}
             </span>
+          )}
+          {runtime?.groupMode && (
+            <span className="ltg-badge ltg-badge--group">{GROUP_MODE_LABEL[runtime.groupMode]}</span>
+          )}
+          {runtime?.decisionId && (
+            <span className="ltg-badge ltg-badge--decision">{runtime.decisionId}</span>
           )}
           {waitMeta && (
             <span className={`ltg-badge ltg-badge--wait ltg-wait-${wait?.type}`}>
@@ -180,23 +228,40 @@ export function TaskNodeView({
             {manager && <span><b>M</b> {manager.name} · {manager.currentAction ?? '值守'}</span>}
             {runtime && (
               <span>
-                {runtime.agent ?? '未分配 Agent'} · {runtime.workRole ?? runtime.permission ?? '—'}
+                {runtime.agent ?? '未分配 Agent'}
+                {runtime.agentState ? ` (${runtime.agentState})` : ''}
                 {workspace ? ` · ${workspace.name} (${workspace.branch})` : ''}
               </span>
             )}
-            {runtime?.currentAction && <span className="ltg-line-muted">{runtime.currentAction}</span>}
-            {lease && (
+            {runtime?.sandboxState && (
               <span className="ltg-line-muted">
-                租约 {lease.id} · {lease.verification} · {lease.mode}
+                沙箱 {formatSandboxLabel(runtime.sandboxState)}
+                {runtime.revocationEpoch !== undefined ? ` · epoch ${runtime.revocationEpoch}` : ''}
               </span>
             )}
+            {runtime?.parentAgentUuid && (
+              <span className="ltg-line-muted">父 Agent {runtime.parentAgentUuid}</span>
+            )}
+            {runtime?.currentAction && <span className="ltg-line-muted">{runtime.currentAction}</span>}
             {wait && wait.reason && <span className="ltg-line-wait">{wait.reason}</span>}
           </div>
         ) : view === 'deps' ? (
           <div className="ltg-node-lines">
-            <span>上游：{node.dependsOn.length ? node.dependsOn.map((dep) => document.nodes.find((item) => item.id === dep)?.position ?? dep).join('、') : '无'}</span>
+            <span>
+              上游：
+              {node.dependsOn.length
+                ? node.dependsOn
+                    .map((dep) => {
+                      const target = document.nodes.find((item) => item.id === dep);
+                      return target ? nodeLabelId(target) : dep;
+                    })
+                    .join('、')
+                : '无'}
+            </span>
             {node.admission?.blocked && (
-              <span className="ltg-line-wait">冲突：{node.admission.short ?? node.admission.kind}（持有 {node.admission.holders?.join('、') ?? '—'}）</span>
+              <span className="ltg-line-wait">
+                冲突：{node.admission.short ?? node.admission.kind}（持有 {node.admission.holders?.join('、') ?? '—'}）
+              </span>
             )}
             {waitMeta && <span className="ltg-line-wait">{waitMeta.label}{wait?.reason ? ` · ${wait.reason}` : ''}</span>}
           </div>
@@ -209,11 +274,6 @@ export function TaskNodeView({
           </div>
         )}
       </div>
-      {flags.hasChildren && !flags.collapsed && (
-        <span className="ltg-node-collapse-hint" aria-hidden="true">
-          {flags.collapsed ? '▸' : ''}
-        </span>
-      )}
       {wait?.command && onCopyCommand && (
         <button
           type="button"

@@ -8,10 +8,15 @@
   "types": "./dist/index.d.ts",
   "style": "./dist/theme.css",
   "exports": {
-    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
     "./theme.css": "./dist/theme.css"
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.json && cp src/theme.css dist/theme.css",
     "test": "vitest run",
@@ -19,7 +24,8 @@
   },
   "dependencies": {
     "@live-task-graph/core": "workspace:*",
-    "@xyflow/react": "^12.9.3"
+    "@xyflow/react": "^12.9.3",
+    "orga": "5.0.0"
   },
   "peerDependencies": {
     "react": ">=18",

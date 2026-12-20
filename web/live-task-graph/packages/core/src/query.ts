@@ -17,7 +17,13 @@ export function nodeSearchText(node: GraphNode, document?: GraphDocument): strin
     ...node.resources,
     ...node.dependsOn,
     runtime?.runId,
+    runtime?.nodeUuid,
     runtime?.agent,
+    runtime?.agentUuid,
+    runtime?.parentAgentUuid,
+    runtime?.sandboxState?.state,
+    runtime?.groupMode,
+    runtime?.decisionId,
     runtime?.workRole,
     runtime?.roleKind,
     runtime?.state,
@@ -51,9 +57,13 @@ export function nodeMatchesSearch(node: GraphNode, query: string, document?: Gra
 
 export function nodeMatchesFilters(node: GraphNode, filters: NodeFilterState): boolean {
   if (filters.taskStates?.length && !filters.taskStates.includes(node.taskState)) return false;
-  if (filters.runStates?.length) {
+  if (filters.nodeStates?.length) {
     const state = node.runtime?.state;
-    if (!state || !filters.runStates.includes(state)) return false;
+    if (!state || !filters.nodeStates.includes(state)) return false;
+  }
+  if (filters.groupModes?.length) {
+    const mode = node.runtime?.groupMode ?? node.assignment?.groupMode;
+    if (!mode || !filters.groupModes.includes(mode)) return false;
   }
   if (filters.roleKinds?.length) {
     const role = node.runtime?.roleKind ?? node.roleHint ?? '';

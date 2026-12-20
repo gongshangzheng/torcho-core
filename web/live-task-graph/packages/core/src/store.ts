@@ -1,14 +1,20 @@
 import { computeDerived, rebuildEdges } from './derive.js';
 import type {
   AdmissionFact,
+  AgentState,
   ApplyResult,
   AssignmentFact,
   ConflictFact,
+  CoreNodeState,
+  DecisionRecord,
   EvidenceRecord,
   GraphDelta,
   GraphDocument,
   GraphNode,
+  GroupRow,
+  NodeWaitInfo,
   RuntimeFact,
+  SandboxEnforcementState,
   TaskState,
   WaitFact,
 } from './types.js';
@@ -129,19 +135,188 @@ export function applyDelta(graph: GraphDocument, delta: GraphDelta): ApplyResult
       });
       return { graph: finalize(graph, delta, { nodes }), status: 'applied' };
     }
-    case 'run.state': {
+    case 'node.transitioned': {
       if (!nodeId || typeof payload.to !== 'string' || !hasNode(graph, nodeId)) return { graph, status: 'ignored' };
-      const releasedLeaseIds = new Set(
-        Array.isArray(payload.releasedLeaseIds) ? (payload.releasedLeaseIds as string[]) : [],
-      );
+      const nextState = payload.to as CoreNodeState;
       const resolvedConflictIds = new Set(
         Array.isArray(payload.resolvedConflictIds) ? (payload.resolvedConflictIds as string[]) : [],
       );
       const nodes = updateNode(graph, nodeId, (node) => {
         const runtime: RuntimeFact = node.runtime
           ? clone(node.runtime)
-          : { runId: String(payload.runId ?? ''), attempt: Number(payload.attempt ?? 1), state: payload.to as RuntimeFact['state'], history: [] };
-        runtime.state = payload.to as RuntimeFact['state'];
+          : {
+              runId: String(payload.nodeUuid ?? node.id),
+              nodeUuid: typeof payload.nodeUuid === 'string' ? payload.nodeUuid : node.id,
+              attempt: Number(payload.attempt ?? 1),
+              state: nextState,
+              history: [],
+            };
+        runtime.state = nextState;
+        if (typeof payload.revision === 'number') runtime.revision = payload.revision;
+        if (typeof payload.attempt === 'number') runtime.attempt = payload.attempt;
+        if (typeof payload.deterministicReceipt === 'string') {
+          runtime.deterministicReceipt = payload.deterministicReceipt;
+        }
+        if (payload.waitInfo === null) {
+          delete runtime.waitInfo;
+          delete runtime.needsAuthority;
+        } else if (payload.waitInfo && typeof payload.waitInfo === 'object') {
+          const info = payload.waitInfo as NodeWaitInfo;
+          runtime.waitInfo = info;
+          runtime.needsAuthority = info.wait_reason === 'needs_authority';
+        }
+        runtime.history = [
+          ...(runtime.history ?? []),
+          {
+            at: delta.producedAt,
+            event: typeof payload.event === 'string' ? payload.event : 'node.transitioned',
+            state: nextState,
+            detail:
+              typeof payload.detail === 'string'
+                ? payload.detail
+                : `${String(payload.from ?? '')} → ${nextState}`,
+          },
+        ];
+        if (payload.wait && typeof payload.wait === 'object') {
+          node.wait = payload.wait as WaitFact;
+        } else if (nextState === 'active' || nextState === 'completed' || nextState === 'cancelled') {
+          delete runtime.park;
+          delete runtime.needsAuthority;
+          if (node.wait?.type === 'needs_authority' || node.wait?.type === 'approval') {
+            node.wait = { type: 'none' };
+          }
+        }
+        node.runtime = runtime;
+      });
+      const resolvedFacts = graph.conflicts.filter((conflict) => resolvedConflictIds.has(conflict.id));
+      const conflicts = graph.conflicts.filter((conflict) => !resolvedConflictIds.has(conflict.id));
+      const adjusted = nodes.map((node) => {
+        if (!node.admission || !resolvedFacts.length) return node;
+        const resolved = resolvedFacts.some((fact) => fact.from === node.id || fact.to === node.id);
+        if (!resolved) return node;
+        const stillBlocked = conflicts.some(
+          (fact) => fact.from === node.id || fact.to === node.id || (node.admission?.holders ?? []).includes(fact.to),
+        );
+        if (stillBlocked) return node;
+        const next = { ...node };
+        delete next.admission;
+        if (next.wait?.type === 'resource' || next.wait?.type === 'write_conflict') next.wait = { type: 'none' };
+        return next;
+      });
+      return { graph: finalize(graph, delta, { nodes: adjusted, conflicts }), status: 'applied' };
+    }
+    case 'agent.transitioned': {
+      const agentUuid = typeof payload.agentUuid === 'string' ? payload.agentUuid : '';
+      const to = typeof payload.to === 'string' ? (payload.to as AgentState) : undefined;
+      if (!agentUuid || !to) return { graph, status: 'ignored' };
+      const agents = (graph.agents ?? []).map((agent) =>
+        agent.agent_uuid === agentUuid
+          ? {
+              ...agent,
+              state: to,
+              revision: typeof payload.revision === 'number' ? payload.revision : agent.revision + 1,
+            }
+          : agent,
+      );
+      const nodes = graph.nodes.map((node) =>
+        node.runtime?.agentUuid === agentUuid
+          ? { ...node, runtime: { ...node.runtime, agentState: to } }
+          : node,
+      );
+      return { graph: finalize(graph, delta, { agents, nodes }), status: 'applied' };
+    }
+    case 'agent.sandbox': {
+      const agentUuid = typeof payload.agentUuid === 'string' ? payload.agentUuid : '';
+      const sandboxState = payload.sandboxState as SandboxEnforcementState | undefined;
+      if (!agentUuid || !sandboxState || typeof sandboxState !== 'object') return { graph, status: 'ignored' };
+      const agents = (graph.agents ?? []).map((agent) =>
+        agent.agent_uuid === agentUuid
+          ? {
+              ...agent,
+              sandbox_state: sandboxState,
+              revision: typeof payload.revision === 'number' ? payload.revision : agent.revision + 1,
+            }
+          : agent,
+      );
+      const nodes = graph.nodes.map((node) =>
+        node.runtime?.agentUuid === agentUuid
+          ? { ...node, runtime: { ...node.runtime, sandboxState } }
+          : node,
+      );
+      return { graph: finalize(graph, delta, { agents, nodes }), status: 'applied' };
+    }
+    case 'agent.revocation': {
+      const agentUuid = typeof payload.agentUuid === 'string' ? payload.agentUuid : '';
+      const revocationEpoch = typeof payload.revocationEpoch === 'number' ? payload.revocationEpoch : undefined;
+      if (!agentUuid || revocationEpoch === undefined) return { graph, status: 'ignored' };
+      const agents = (graph.agents ?? []).map((agent) =>
+        agent.agent_uuid === agentUuid
+          ? {
+              ...agent,
+              revocation_epoch: revocationEpoch,
+              revision: typeof payload.revision === 'number' ? payload.revision : agent.revision + 1,
+            }
+          : agent,
+      );
+      const nodes = graph.nodes.map((node) =>
+        node.runtime?.agentUuid === agentUuid
+          ? { ...node, runtime: { ...node.runtime, revocationEpoch } }
+          : node,
+      );
+      return { graph: finalize(graph, delta, { agents, nodes }), status: 'applied' };
+    }
+    case 'group.updated': {
+      const group = payload.group as GroupRow | undefined;
+      if (!group || typeof group.group_uuid !== 'string') return { graph, status: 'ignored' };
+      const existing = graph.groups ?? [];
+      const groups = existing.some((item) => item.group_uuid === group.group_uuid)
+        ? existing.map((item) => (item.group_uuid === group.group_uuid ? group : item))
+        : [...existing, group];
+      return { graph: finalize(graph, delta, { groups }), status: 'applied' };
+    }
+    case 'decision.updated': {
+      const decision = payload.decision as DecisionRecord | undefined;
+      if (!decision || !decision.key) return { graph, status: 'ignored' };
+      const keyOf = (item: DecisionRecord) => `${item.key.owner_agent_uuid}:${item.key.seq}`;
+      const targetKey = keyOf(decision);
+      const existing = graph.decisions ?? [];
+      const decisions = existing.some((item) => keyOf(item) === targetKey)
+        ? existing.map((item) => (keyOf(item) === targetKey ? decision : item))
+        : [...existing, decision];
+      const nodes = graph.nodes.map((node) => {
+        if (node.id !== decision.node_uuid && node.runtime?.nodeUuid !== decision.node_uuid) return node;
+        if (!node.runtime) return node;
+        const needsAuthority = decision.state.state === 'suspended_needs_authority';
+        return {
+          ...node,
+          runtime: {
+            ...node.runtime,
+            decisionId: decision.short_id ?? `dec-${decision.key.seq}`,
+            decisionState: decision.state.state,
+            needsAuthority: needsAuthority || node.runtime.needsAuthority,
+          },
+          ...(needsAuthority
+            ? {
+                wait: {
+                  type: 'needs_authority' as const,
+                  reason: decision.state.state === 'suspended_needs_authority' ? decision.state.reason : '需要授权',
+                },
+              }
+            : {}),
+        };
+      });
+      return { graph: finalize(graph, delta, { decisions, nodes }), status: 'applied' };
+    }
+    case 'run.state': {
+      if (!nodeId || typeof payload.to !== 'string' || !hasNode(graph, nodeId)) return { graph, status: 'ignored' };
+      const resolvedConflictIds = new Set(
+        Array.isArray(payload.resolvedConflictIds) ? (payload.resolvedConflictIds as string[]) : [],
+      );
+      const nodes = updateNode(graph, nodeId, (node) => {
+        const runtime: RuntimeFact = node.runtime
+          ? clone(node.runtime)
+          : { runId: String(payload.runId ?? ''), attempt: Number(payload.attempt ?? 1), state: payload.to as CoreNodeState, history: [] };
+        runtime.state = payload.to as CoreNodeState;
         if (typeof payload.runId === 'string') runtime.runId = payload.runId;
         if (typeof payload.attempt === 'number') runtime.attempt = payload.attempt;
         runtime.history = [
@@ -174,14 +349,11 @@ export function applyDelta(graph: GraphDocument, delta: GraphDelta): ApplyResult
         }
         if (payload.wait && typeof payload.wait === 'object') {
           node.wait = payload.wait as WaitFact;
-        } else if (payload.to === 'Executing' || payload.to === 'Settled' || payload.to === 'Reaped') {
-          delete node.runtime?.park;
+        } else if (payload.to === 'active' || payload.to === 'completed' || payload.to === 'cancelled') {
+          delete runtime.park;
         }
         if (payload.park && typeof payload.park === 'object') runtime.park = payload.park as RuntimeFact['park'];
         node.runtime = runtime;
-        if (node.assignment?.lease && releasedLeaseIds.has(node.assignment.lease.id)) {
-          node.assignment.lease = { ...node.assignment.lease, verification: 'released', expiresAt: '—', expiresIn: '已释放' };
-        }
       });
       const resolvedFacts = graph.conflicts.filter((conflict) => resolvedConflictIds.has(conflict.id));
       const conflicts = graph.conflicts.filter((conflict) => !resolvedConflictIds.has(conflict.id));
@@ -204,7 +376,7 @@ export function applyDelta(graph: GraphDocument, delta: GraphDelta): ApplyResult
       if (!nodeId || !hasNode(graph, nodeId)) return { graph, status: 'ignored' };
       const nodes = updateNode(graph, nodeId, (node) => {
         if (payload.runtime && typeof payload.runtime === 'object') {
-          node.runtime = { ...(node.runtime ?? { runId: '', attempt: 1, state: 'Admitted', history: [] }), ...(payload.runtime as RuntimeFact) };
+          node.runtime = { ...(node.runtime ?? { runId: '', attempt: 1, state: 'pending', history: [] }), ...(payload.runtime as RuntimeFact) };
         }
         if (payload.assignment && typeof payload.assignment === 'object') {
           node.assignment = { ...(node.assignment ?? {}), ...(payload.assignment as AssignmentFact) };
@@ -225,18 +397,6 @@ export function applyDelta(graph: GraphDocument, delta: GraphDelta): ApplyResult
         else if (payload.admission && typeof payload.admission === 'object') {
           node.admission = payload.admission as AdmissionFact;
         }
-      });
-      return { graph: finalize(graph, delta, { nodes }), status: 'applied' };
-    }
-    case 'lease.changed': {
-      const leaseId = String(payload.leaseId ?? '');
-      const verification = payload.state === 'released' ? 'released' : payload.state === 'stale' ? 'stale' : payload.state === 'blocked' ? 'blocked' : 'active';
-      const nodes = graph.nodes.map((node) => {
-        const lease = node.assignment?.lease;
-        if (!lease || lease.id !== leaseId || (nodeId && node.id !== nodeId)) return node;
-        const next = clone(node);
-        if (next.assignment?.lease) next.assignment.lease = { ...lease, verification };
-        return next;
       });
       return { graph: finalize(graph, delta, { nodes }), status: 'applied' };
     }

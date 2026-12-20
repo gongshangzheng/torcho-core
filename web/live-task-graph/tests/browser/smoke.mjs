@@ -253,7 +253,9 @@ async function main() {
     await waitForSelector('[data-testid="live-task-graph"]');
     await waitForNodeCount(15);
     assert.equal(await evaluate(`document.querySelector('[data-testid="live-task-graph"]').getAttribute('data-view')`), 'plan');
-    assert.equal(await evaluate(`document.querySelectorAll('.ltg-viewbar .ltg-tab').length`), 5);
+    assert.equal(await evaluate(`document.querySelector('[data-testid="live-task-graph"]').getAttribute('data-graph-mode')`), 'tasks');
+    assert.equal(await evaluate(`document.querySelectorAll('.ltg-mode-tabs .ltg-tab').length`), 3);
+    assert.equal(await evaluate(`document.querySelectorAll('.ltg-viewbar .ltg-tabs:not(.ltg-mode-tabs) .ltg-tab').length`), 5);
     assert.ok((await text('[data-testid="graph-title"]')).includes('任务图读取模型') || (await text('[data-testid="graph-title"]')).length > 0);
     await sleep(350);
     assert.deepEqual(await nodeOverlaps(), [], 'plan view node cards overlap');
@@ -276,9 +278,25 @@ async function main() {
     await waitForSelector('[data-testid="node-detail"]');
     const detailText = await text('[data-testid="node-detail"]');
     assert.ok(detailText.includes('任务状态 · OpenSpec'));
-    assert.ok(detailText.includes('运行/分配 · Torcho'));
+    assert.ok(detailText.includes('Node 状态 · core_sm'));
     assert.ok(detailText.includes('角色/权限档 · Torcho'));
-    assert.ok(detailText.includes('等待审批'));
+    assert.ok(detailText.includes('需授权'));
+    // Verify Proposal/Design/Tasks Org tabs render and return to detail tab
+    await click('[data-testid="inspector-tab-proposal"]');
+    await waitForSelector('[data-testid="inspector-doc-proposal"] [data-testid="org-renderer"]');
+    await click('[data-testid="inspector-tab-design"]');
+    await waitForSelector('[data-testid="inspector-doc-design"] [data-testid="org-renderer"]');
+    await click('[data-testid="inspector-tab-tasks"]');
+    await waitForSelector('[data-testid="inspector-doc-tasks"] [data-testid="org-renderer"]');
+    await click('[data-testid="inspector-tab-detail"]');
+    await waitForSelector('[data-testid="node-detail"]');
+    // Verify Spec and model.mmd top-level graph switching
+    await click('[data-testid="graph-mode-spec"]');
+    await waitForSelector('[data-testid="spec-graph-view"]');
+    await click('[data-testid="graph-mode-model"]');
+    await waitForSelector('[data-testid="model-graph-view"]');
+    await click('[data-testid="graph-mode-tasks"]');
+    await waitForNodeCount(15);
     await click('[data-testid="view-tab-plan"]');
     await waitFor(async () => (await evaluate(`document.querySelector('[data-testid="node-3.1"]').classList.contains('is-selected')`)) === true, 'selection kept in plan');
 
@@ -306,7 +324,7 @@ async function main() {
     console.log('ok per-view layout isolation and reset');
 
     // Search, ancestor context and no-match empty state.
-    await setInput('[data-testid="search-input"]', 'r-a551');
+    await setInput('[data-testid="search-input"]', 'dec-1');
     await waitFor(async () => (await evaluate(`document.querySelector('[data-testid="node-3.1"]').classList.contains('is-dimmed')`)) === false, 'search match visible');
     assert.ok(await evaluate(`document.querySelector('[data-testid="node-1.1"]').classList.contains('is-dimmed')`));
     await setInput('[data-testid="search-input"]', 'zzz-not-found');
@@ -406,7 +424,7 @@ async function main() {
     await waitFor(async () => (await text('[data-testid="live-log"]')).includes('#129'), 'delta 129');
     await waitFor(async () => (await evaluate(`document.querySelector('[data-testid="node-4.2"]')?.textContent.includes('DOING')`)) === true, 'node 4.2 DOING');
     await click('[data-testid="push-delta"]');
-    await waitFor(async () => (await evaluate(`document.querySelector('[data-testid="node-4.2"]')?.textContent.includes('Executing')`)) === true, 'node 4.2 Executing');
+    await waitFor(async () => (await evaluate(`document.querySelector('[data-testid="node-4.2"]')?.textContent.includes('active')`)) === true, 'node 4.2 active');
     await click('[data-testid="push-delta"]');
     await click('[data-testid="push-delta"]');
     await sleep(200);

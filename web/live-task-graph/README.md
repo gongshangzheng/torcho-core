@@ -4,6 +4,14 @@ Live task graph is a framework-agnostic task-graph core, a React Flow rendering 
 
 The design baseline lives in [`docs/design/`](docs/design/README.md): the high-fidelity prototype `index.html`, screenshots, and the `DESIGN.md` / `API-AND-ACCEPTANCE.md` contracts. The implementation follows those contracts; deviations and gaps are listed under [Known gaps](#known-gaps).
 
+## Data Source Architecture Boundary
+
+`web/live-task-graph` is supplied by a **standalone lightweight local read-only bridge service** that reads headless OpenSpec JSON (OS cache graph data, `specs/<cap>/spec.org`, `model.mmd`, and raw `proposal.org` / `design.org` / `tasks.org`) and subscribes to the `torcho core_store` event stream. `herdr-core` itself does not embed HTTP or HTML endpoints.
+
+- **Three top-level graphs**: `Spec 需求图`, `行为模型` (`model.mmd` `stateDiagram-v2`), and `Tasks 依赖图` (including the five task sub-views: `plan`, `waves`, `deps`, `execution`, `evolution`).
+- **Right Inspector Org tabs**: `详情`, `Proposal`, `Design`, `Tasks`, rendered via `orga` AST (`@live-task-graph/react-flow` `OrgRenderer` with swappable `OrgParser`).
+- **Aligned `core_sm` contract**: legacy `lease`, `NeedsHuman`, `position` selectors, and 9-state `Run::State` are removed; aligned with `Node` 8-state, `Agent` 8-state with immutable `parent_agent_uuid` tree, `Group` 3-mode (`hierarchical` / `claim_board` / `best_of_n`), `Decision` `dec-<N>` with two-stage `unknown` routing, `NeedsAuthority`, and OS sandbox enforcement state (`disabled` / `enforced` / `failed_closed`).
+
 ## Packages
 
 | Package | Purpose |

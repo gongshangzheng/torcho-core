@@ -1,10 +1,54 @@
+import { useState } from 'react';
 import { effectiveWait } from '@live-task-graph/core';
-import type { GraphDocument, GraphNode } from '@live-task-graph/core';
+import type { AgentRow, GraphDocument, GraphNode } from '@live-task-graph/core';
 import type { InspectorSlotProps } from './types.js';
-import { RUN_STATE_GLYPH, TASK_STATE_META, WAIT_META, roleGlyph, subtreeStats } from './nodes.js';
+import {
+  AGENT_STATE_GLYPH,
+  GROUP_MODE_LABEL,
+  NODE_STATE_GLYPH,
+  TASK_STATE_META,
+  WAIT_META,
+  formatSandboxLabel,
+  nodeLabelId,
+  roleGlyph,
+  subtreeStats,
+} from './nodes.js';
+import { OrgRenderer } from './orgRenderer.js';
+
+export type InspectorTab = 'detail' | 'proposal' | 'design' | 'tasks';
 
 function childrenOf(document: GraphDocument, id: string): GraphNode[] {
   return document.nodes.filter((node) => node.parentId === id);
+}
+
+function AgentTreeList({ agents }: { agents: AgentRow[] }) {
+  if (!agents.length) return <p className="ltg-muted">暂无 Agent 状态记录。</p>;
+  const byParent = new Map<string | null, AgentRow[]>();
+  for (const agent of agents) {
+    const parent = agent.parent_agent_uuid ?? null;
+    const list = byParent.get(parent) ?? [];
+    list.push(agent);
+    byParent.set(parent, list);
+  }
+  const roots = byParent.get(null) ?? agents;
+
+  const renderBranch = (agent: AgentRow, depth: number): React.ReactNode => {
+    const kids = byParent.get(agent.agent_uuid) ?? [];
+    return (
+      <li key={agent.agent_uuid} style={{ marginLeft: depth * 12 }}>
+        <span className="ltg-glyph" aria-hidden="true">{AGENT_STATE_GLYPH[agent.state] ?? '○'}</span>{' '}
+        <b>{agent.display_name}</b> <span className="ltg-mono">{agent.state}</span>
+        <span className="ltg-muted">
+          {' '}· 沙箱 {formatSandboxLabel(agent.sandbox_state)} · epoch {agent.revocation_epoch} · {agent.window_mode}
+        </span>
+        {kids.length > 0 && (
+          <ul className="ltg-agent-tree">{kids.map((child) => renderBranch(child, depth + 1))}</ul>
+        )}
+      </li>
+    );
+  };
+
+  return <ul className="ltg-agent-tree">{roots.map((agent) => renderBranch(agent, 0))}</ul>;
 }
 
 function Overview({ document }: { document: GraphDocument; view?: string }) {
@@ -13,32 +57,67 @@ function Overview({ document }: { document: GraphDocument; view?: string }) {
   const attention = document.nodes.filter((node) => {
     const wait = node.wait?.type ?? 'none';
     return (
+      wait === 'needs_authority' ||
       wait === 'approval' ||
       wait === 'resource' ||
       wait === 'write_conflict' ||
       (document.derived.readiness[node.id] ?? 'none') === 'blocked_write'
     );
   });
+  const agents = document.agents ?? [];
+  const groups = document.groups ?? [];
+  const decisions = document.decisions ?? [];
   return (
     <div className="ltg-inspector-overview">
       <h2 className="ltg-inspector-title">{document.title}</h2>
       <p className="ltg-inspector-sub">
         {document.id} · {document.planVersion} · rev {document.stateRevision}
       </p>
+      {document.cache && (
+        <p className="ltg-muted ltg-mono" style={{ fontSize: 11 }}>
+          OS 缓存：{document.cache.source} · {document.cache.sourceSha256.slice(0, 12)}
+        </p>
+      )}
       <div className="ltg-metrics">
         <div className="ltg-metric"><b>{document.nodes.length}</b><span>节点</span></div>
         <div className="ltg-metric"><b>{leaves.length}</b><span>叶子</span></div>
         <div className="ltg-metric"><b>{done}</b><span>已完成</span></div>
         <div className="ltg-metric"><b>{document.conflicts.length}</b><span>冲突</span></div>
       </div>
+      {document.newlyReady?.length ? (
+        <>
+          <h3 className="ltg-section-title">新就绪 newlyReady</h3>
+          <ul className="ltg-attention">
+            {document.newlyReady.map((entry) => (
+              <li key={entry.id}>
+                <span className="ltg-mono">{entry.id}</span> {entry.title}
+                {entry.wave !== undefined ? ` · W${entry.wave}` : ''}
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+      {document.blockedDownstream?.length ? (
+        <>
+          <h3 className="ltg-section-title">下游阻塞 blockedDownstream</h3>
+          <ul className="ltg-attention">
+            {document.blockedDownstream.map((entry) => (
+              <li key={entry.id}>
+                <span className="ltg-mono">{entry.id}</span> {entry.title}
+                {entry.reason ? ` · ${entry.reason}` : ''}
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
       <h3 className="ltg-section-title">需要关注</h3>
       {attention.length === 0 ? (
-        <p className="ltg-muted">当前没有等待人工、资源或写域冲突的节点。</p>
+        <p className="ltg-muted">当前没有等待授权、审批、资源或写域冲突的节点。</p>
       ) : (
         <ul className="ltg-attention">
           {attention.map((node) => (
             <li key={node.id}>
-              <span className="ltg-mono">{node.position}</span> {node.title}
+              <span className="ltg-mono">{nodeLabelId(node)}</span> {node.title}
               <span className="ltg-attention-wait">
                 {WAIT_META[(node.wait?.type ?? 'none') as keyof typeof WAIT_META]?.label ?? '等待'}
               </span>
@@ -46,18 +125,33 @@ function Overview({ document }: { document: GraphDocument; view?: string }) {
           ))}
         </ul>
       )}
-      <h3 className="ltg-section-title">Manager 范围</h3>
-      {document.managers.length === 0 ? (
-        <p className="ltg-muted">没有 Manager 绑定。</p>
-      ) : (
-        <ul className="ltg-manager-list">
-          {document.managers.map((manager) => (
-            <li key={manager.id}>
-              <b>⬢ {manager.id}</b> {manager.name} · {manager.currentAction ?? manager.state}
-              <span className="ltg-muted">范围 {manager.scope.join('、')}</span>
-            </li>
-          ))}
-        </ul>
+      <h3 className="ltg-section-title">Agent 父子树 · core_sm</h3>
+      <AgentTreeList agents={agents} />
+      {groups.length > 0 && (
+        <>
+          <h3 className="ltg-section-title">Group 协作域</h3>
+          <ul className="ltg-manager-list">
+            {groups.map((group) => (
+              <li key={group.group_uuid}>
+                <b className="ltg-mono">{group.group_uuid}</b> · {GROUP_MODE_LABEL[group.mode]} · {group.state}
+                <span className="ltg-muted"> owner {group.owner_agent_uuid} · {group.member_agent_uuids.length} 成员</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {decisions.length > 0 && (
+        <>
+          <h3 className="ltg-section-title">决策 Decision</h3>
+          <ul className="ltg-manager-list">
+            {decisions.map((decision) => (
+              <li key={`${decision.key.owner_agent_uuid}:${decision.key.seq}`}>
+                <b className="ltg-mono">{decision.short_id ?? `dec-${decision.key.seq}`}</b> · {decision.stage} · {decision.state.state}
+                <span className="ltg-muted"> · node {decision.node_uuid} · {decision.claim_state.state}</span>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
       <h3 className="ltg-section-title">最近事件</h3>
       <ul className="ltg-timeline-mini">
@@ -72,7 +166,16 @@ function Overview({ document }: { document: GraphDocument; view?: string }) {
   );
 }
 
-function NodeDetail({ document, node, readonly, onSelect, onCopyCommand, onClose, onFocusPath }: InspectorSlotProps & { node: GraphNode }) {
+function NodeDetail({
+  document,
+  node,
+  readonly,
+  onSelect,
+  onCopyCommand,
+  onClose,
+  onFocusPath,
+}: InspectorSlotProps & { node: GraphNode }) {
+  const displayId = nodeLabelId(node);
   const state = TASK_STATE_META[node.taskState];
   const runtime = node.runtime;
   const wait = effectiveWait(node, document.nodes);
@@ -82,17 +185,26 @@ function NodeDetail({ document, node, readonly, onSelect, onCopyCommand, onClose
   const dependents = document.nodes.filter((item) => item.dependsOn.includes(node.id));
   const role = roleGlyph(node);
   const admission = node.admission?.blocked ? node.admission : null;
+  const nodeDecisions = (document.decisions ?? []).filter(
+    (decision) => decision.node_uuid === node.id || decision.node_uuid === runtime?.nodeUuid,
+  );
+  const group = runtime?.groupUuid
+    ? (document.groups ?? []).find((item) => item.group_uuid === runtime.groupUuid)
+    : undefined;
 
   return (
     <div className="ltg-node-detail" data-testid="node-detail">
       <div className="ltg-detail-head">
-        <span className="ltg-detail-pos ltg-mono">{node.position}</span>
+        <span className="ltg-detail-pos ltg-mono">{displayId}</span>
         <h2 className="ltg-inspector-title">{node.title}</h2>
         <button type="button" className="ltg-icon-btn" aria-label="关闭详情" onClick={onClose}>✕</button>
       </div>
       {node.parentId && (
         <button type="button" className="ltg-link-btn" onClick={() => onSelect(node.parentId as string)}>
-          ↑ 父级 {document.nodes.find((item) => item.id === node.parentId)?.position ?? node.parentId}
+          ↑ 父级 {(() => {
+            const parent = document.nodes.find((item) => item.id === node.parentId);
+            return parent ? nodeLabelId(parent) : node.parentId;
+          })()}
         </button>
       )}
       <div className="ltg-state-grid">
@@ -104,16 +216,16 @@ function NodeDetail({ document, node, readonly, onSelect, onCopyCommand, onClose
           <span className="ltg-source">来源：{node.taskStateSource === 'openspec' ? '任务文档 tasks.org' : '派生规则'}</span>
         </div>
         <div className="ltg-state-cell">
-          <span className="ltg-state-label">运行/分配 · Torcho</span>
+          <span className="ltg-state-label">Node 状态 · core_sm</span>
           {runtime ? (
             <span className={`ltg-badge ltg-badge--run ltg-run-${runtime.state.toLowerCase()}`}>
-              <span className="ltg-glyph" aria-hidden="true">{RUN_STATE_GLYPH[runtime.state] ?? '◇'}</span>{runtime.state}
+              <span className="ltg-glyph" aria-hidden="true">{NODE_STATE_GLYPH[runtime.state] ?? '◇'}</span>{runtime.state}
             </span>
           ) : (
             <span className="ltg-badge ltg-badge--run ltg-run-unassigned">— 未分配</span>
           )}
           <span className="ltg-source">
-            {runtime ? `来源：Run ${runtime.runId} · attempt ${runtime.attempt}` : '来源：Run 记录（无）'}
+            {runtime ? `来源：Node ${runtime.nodeUuid ?? runtime.runId} · attempt ${runtime.attempt}${runtime.revision !== undefined ? ` · rev ${runtime.revision}` : ''}` : '来源：core_store（无）'}
           </span>
         </div>
         <div className="ltg-state-cell">
@@ -170,6 +282,24 @@ function NodeDetail({ document, node, readonly, onSelect, onCopyCommand, onClose
         </section>
       )}
 
+      {nodeDecisions.length > 0 && (
+        <section className="ltg-detail-section">
+          <h3 className="ltg-section-title">决策 · Decision</h3>
+          <ul className="ltg-evidence-list">
+            {nodeDecisions.map((decision) => (
+              <li key={`${decision.key.owner_agent_uuid}:${decision.key.seq}`}>
+                <b className="ltg-mono">{decision.short_id ?? `dec-${decision.key.seq}`}</b>{' '}
+                <span>{decision.stage}</span> · <span>{decision.state.state}</span> ·{' '}
+                <span>{decision.claim_state.state}</span>
+                {decision.state.state === 'suspended_needs_authority' && (
+                  <span className="ltg-line-wait"> · NeedsAuthority: {decision.state.reason}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {children.length > 0 && (
         <section className="ltg-detail-section">
           <h3 className="ltg-section-title">子任务 {stats ? `（${stats.done}/${stats.leaves}）` : ''}</h3>
@@ -177,7 +307,7 @@ function NodeDetail({ document, node, readonly, onSelect, onCopyCommand, onClose
             {children.map((child) => (
               <li key={child.id}>
                 <button type="button" className="ltg-link-btn" onClick={() => onSelect(child.id)}>
-                  <span className="ltg-mono">{child.position}</span> {child.title}
+                  <span className="ltg-mono">{nodeLabelId(child)}</span> {child.title}
                   <span className="ltg-muted"> · {child.taskState}</span>
                 </button>
               </li>
@@ -192,11 +322,14 @@ function NodeDetail({ document, node, readonly, onSelect, onCopyCommand, onClose
         {node.dependsOn.length > 0 && (
           <p>
             前置：
-            {node.dependsOn.map((dep) => (
-              <button key={dep} type="button" className="ltg-link-btn ltg-inline" onClick={() => onSelect(dep)}>
-                {document.nodes.find((item) => item.id === dep)?.position ?? dep}
-              </button>
-            ))}
+            {node.dependsOn.map((dep) => {
+              const target = document.nodes.find((item) => item.id === dep);
+              return (
+                <button key={dep} type="button" className="ltg-link-btn ltg-inline" onClick={() => onSelect(dep)}>
+                  {target ? nodeLabelId(target) : dep}
+                </button>
+              );
+            })}
           </p>
         )}
         {dependents.length > 0 && (
@@ -204,7 +337,7 @@ function NodeDetail({ document, node, readonly, onSelect, onCopyCommand, onClose
             下游：
             {dependents.map((dep) => (
               <button key={dep.id} type="button" className="ltg-link-btn ltg-inline" onClick={() => onSelect(dep.id)}>
-                {dep.position}
+                {nodeLabelId(dep)}
               </button>
             ))}
           </p>
@@ -244,20 +377,51 @@ function NodeDetail({ document, node, readonly, onSelect, onCopyCommand, onClose
 
       {runtime && (
         <section className="ltg-detail-section">
-          <h3 className="ltg-section-title">当前分配、运行、会话</h3>
+          <h3 className="ltg-section-title">Agent、沙箱与协作域</h3>
           <dl className="ltg-kv">
             {manager && (<><dt>Manager 范围</dt><dd>{manager.id} · {manager.name}</dd></>)}
-            <dt>Agent / 模型</dt><dd>{runtime.agent ?? '—'} · {runtime.model ?? '—'}</dd>
-            <dt>终端 / 会话</dt><dd className="ltg-mono">{runtime.terminal ?? '—'} · {runtime.session ?? '—'}</dd>
-            <dt>生命周期</dt><dd>{runtime.survival ?? '—'} · {runtime.reclaimPolicy ?? '—'} · panel {runtime.panel ?? '—'}</dd>
-            <dt>报告处置</dt><dd>{runtime.reportStatus ?? '—'}{runtime.reportLocation ? ` · ${runtime.reportLocation}` : ''}</dd>
-            {runtime.park && (<><dt>停放原因</dt><dd>{runtime.park.cause} · {runtime.park.detail ?? runtime.park.since ?? ''}</dd></>)}
+            <dt>Agent / 状态</dt>
+            <dd>{runtime.agent ?? '—'} · {runtime.agentState ?? '—'}{runtime.model ? ` · ${runtime.model}` : ''}</dd>
+            <dt>父 Agent</dt>
+            <dd className="ltg-mono">{runtime.parentAgentUuid ?? 'root'}</dd>
+            <dt>OS 沙箱</dt>
+            <dd className="ltg-mono">{formatSandboxLabel(runtime.sandboxState)}</dd>
+            <dt>撤销代际 epoch</dt>
+            <dd>{runtime.revocationEpoch ?? 0}</dd>
+            <dt>终端 / 窗口</dt>
+            <dd className="ltg-mono">{runtime.terminal ?? '—'} · {runtime.windowMode ?? runtime.panel ?? 'visible'}</dd>
+            {group && (
+              <>
+                <dt>Group 协作域</dt>
+                <dd>{group.group_uuid} · {GROUP_MODE_LABEL[group.mode]} · {group.state}</dd>
+              </>
+            )}
+            {runtime.acceptanceGate && (
+              <>
+                <dt>验收门</dt>
+                <dd><code>{runtime.acceptanceGate}</code></dd>
+              </>
+            )}
+            {runtime.codeWriters?.length ? (
+              <>
+                <dt>写入者 code_writers</dt>
+                <dd className="ltg-mono">{runtime.codeWriters.join('、')}</dd>
+              </>
+            ) : null}
+            {runtime.deterministicReceipt && (
+              <>
+                <dt>确定性回执</dt>
+                <dd className="ltg-mono">{runtime.deterministicReceipt}</dd>
+              </>
+            )}
+            <dt>报告处置</dt>
+            <dd>{runtime.reportStatus ?? '—'}{runtime.reportLocation ? ` · ${runtime.reportLocation}` : ''}</dd>
           </dl>
         </section>
       )}
 
       <section className="ltg-detail-section">
-        <h3 className="ltg-section-title">写域、工作树与租约</h3>
+        <h3 className="ltg-section-title">写域与工作树</h3>
         <dl className="ltg-kv">
           <dt>写域 :FILES:</dt>
           <dd>{node.files.length ? node.files.map((file) => <code key={file}>{file}</code>) : '未声明'}</dd>
@@ -267,12 +431,6 @@ function NodeDetail({ document, node, readonly, onSelect, onCopyCommand, onClose
             <>
               <dt>工作树</dt>
               <dd>{node.assignment.workspace.name} · {node.assignment.workspace.branch} · {node.assignment.workspace.pathPublic} · {node.assignment.workspace.status}</dd>
-            </>
-          )}
-          {node.assignment?.lease && (
-            <>
-              <dt>租约</dt>
-              <dd>{node.assignment.lease.id} · gen {node.assignment.lease.generation} · {node.assignment.lease.mode} · {node.assignment.lease.verification}{node.assignment.lease.expiresAt ? ` · ${node.assignment.lease.expiresAt}` : ''}</dd>
             </>
           )}
         </dl>
@@ -289,7 +447,7 @@ function NodeDetail({ document, node, readonly, onSelect, onCopyCommand, onClose
             ))}
           </ol>
         ) : (
-          <p className="ltg-muted">{manager?.history ? '范围节点没有独立 Run 事件。' : '没有事件记录。'}</p>
+          <p className="ltg-muted">{manager?.history ? '范围节点没有独立 Node 事件。' : '没有事件记录。'}</p>
         )}
       </section>
 
@@ -311,24 +469,110 @@ function NodeDetail({ document, node, readonly, onSelect, onCopyCommand, onClose
             </button>
           )}
         </div>
-        <p className="ltg-muted">修改任务请通过 OpenSpec 命令；修改运行状态请通过 Torcho 命令、预览与 CAS。图界面只读。</p>
+        <p className="ltg-muted">修改任务请通过 OpenSpec 命令；修改运行状态请通过 Torcho 命令与 core_store CAS。图界面只读，由独立本地只读桥接服务供给。</p>
       </section>
     </div>
   );
 }
 
-export function DefaultInspector({ document, node, view, readonly, onSelect, onClose, onCopyCommand, onFocusPath }: InspectorSlotProps) {
-  if (!node) return <Overview document={document} view={view} />;
+export function DefaultInspector({
+  document,
+  node,
+  view,
+  readonly,
+  onSelect,
+  onClose,
+  onCopyCommand,
+  onFocusPath,
+}: InspectorSlotProps) {
+  const [tab, setTab] = useState<InspectorTab>('detail');
+  const artifacts = document.artifacts;
+
   return (
-    <NodeDetail
-      document={document}
-      node={node}
-      view={view}
-      readonly={readonly}
-      onClose={onClose}
-      onSelect={onSelect}
-      onCopyCommand={onCopyCommand}
-      onFocusPath={onFocusPath}
-    />
+    <div className="ltg-inspector-shell">
+      <div className="ltg-inspector-tabs" role="tablist" aria-label="右侧栏文档">
+        <button
+          type="button"
+          role="tab"
+          className="ltg-tab"
+          aria-selected={tab === 'detail'}
+          data-testid="inspector-tab-detail"
+          onClick={() => setTab('detail')}
+        >
+          详情
+        </button>
+        <button
+          type="button"
+          role="tab"
+          className="ltg-tab"
+          aria-selected={tab === 'proposal'}
+          data-testid="inspector-tab-proposal"
+          onClick={() => setTab('proposal')}
+        >
+          Proposal
+        </button>
+        <button
+          type="button"
+          role="tab"
+          className="ltg-tab"
+          aria-selected={tab === 'design'}
+          data-testid="inspector-tab-design"
+          onClick={() => setTab('design')}
+        >
+          Design
+        </button>
+        <button
+          type="button"
+          role="tab"
+          className="ltg-tab"
+          aria-selected={tab === 'tasks'}
+          data-testid="inspector-tab-tasks"
+          onClick={() => setTab('tasks')}
+        >
+          Tasks
+        </button>
+      </div>
+      <div className="ltg-inspector-body">
+        {tab === 'detail' &&
+          (node ? (
+            <NodeDetail
+              document={document}
+              node={node}
+              view={view}
+              readonly={readonly}
+              onClose={onClose}
+              onSelect={onSelect}
+              onCopyCommand={onCopyCommand}
+              onFocusPath={onFocusPath}
+            />
+          ) : (
+            <Overview document={document} view={view} />
+          ))}
+        {tab === 'proposal' && (
+          <div data-testid="inspector-doc-proposal">
+            <OrgRenderer
+              source={artifacts?.proposalOrg ?? ''}
+              emptyText="当前快照未包含 proposal.org 内容。"
+            />
+          </div>
+        )}
+        {tab === 'design' && (
+          <div data-testid="inspector-doc-design">
+            <OrgRenderer
+              source={artifacts?.designOrg ?? ''}
+              emptyText="当前快照未包含 design.org 内容。"
+            />
+          </div>
+        )}
+        {tab === 'tasks' && (
+          <div data-testid="inspector-doc-tasks">
+            <OrgRenderer
+              source={artifacts?.tasksOrg ?? ''}
+              emptyText="当前快照未包含 tasks.org 内容。"
+            />
+          </div>
+        )}
+      </div>
+    </div>
   );
 }
