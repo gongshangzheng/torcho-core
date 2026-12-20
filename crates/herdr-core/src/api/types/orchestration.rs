@@ -1381,3 +1381,186 @@ pub struct SwarmMonitorResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nudge: Option<SwarmMonitorNudge>,
 }
+
+#[derive(clap::Args, Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct AgentChildrenParams {
+    /// Parent agent UUID whose direct children are listed.
+    pub parent_agent_uuid: String,
+    /// Optional status filter (created, ready, idle, active, retiring, retired, failed, quarantined).
+    #[arg(long)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    /// Opt in to full persisted AgentRow details instead of compact default summary.
+    #[arg(long)]
+    #[serde(default)]
+    pub verbose: bool,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct AgentChildrenResult {
+    pub parent_agent_uuid: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub children: Vec<crate::orchestration::collab::CompactAgentSummary>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub details: Vec<crate::orchestration::core_sm::AgentRow>,
+}
+
+#[derive(clap::Args, Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct AgentParentParams {
+    /// Child agent UUID whose parent pointer is queried.
+    pub agent_uuid: String,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct AgentParentResult {
+    pub agent_uuid: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<crate::orchestration::collab::CompactAgentSummary>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct DecisionOpenOption {
+    pub option_id: String,
+    pub meaning: String,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct DecisionOpenParams {
+    pub owner_agent_uuid: String,
+    pub node_uuid: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_uuid: Option<String>,
+    pub options: Vec<DecisionOpenOption>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator_token: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct DecisionSubmitParams {
+    /// Storage key `<owner>:<seq>` or local short id `dec-<N>` paired with `actor_agent_uuid`.
+    pub decision_id: String,
+    pub actor_agent_uuid: String,
+    pub choice: String,
+    pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator_token: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct DecisionSubmitResult {
+    pub outcome: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub short_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_state: Option<crate::orchestration::core_sm::NodeState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invalid_choice: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routing_decision: Option<crate::orchestration::core_store::DecisionRecord>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct DecisionForwardParams {
+    pub decision_id: String,
+    pub actor_agent_uuid: String,
+    pub target_agent_uuid: String,
+    pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator_token: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct DecisionPostGroupParams {
+    pub decision_id: String,
+    pub actor_agent_uuid: String,
+    pub group_uuid: String,
+    pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator_token: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct DecisionClaimParams {
+    pub decision_id: String,
+    pub claimant_agent_uuid: String,
+    pub expected_revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator_token: Option<String>,
+}
+
+#[derive(clap::Args, Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct DecisionListParams {
+    #[arg(long)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_agent_uuid: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct DecisionListResult {
+    pub decisions: Vec<crate::orchestration::core_store::DecisionRecord>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct DecisionView {
+    pub decision: crate::orchestration::core_store::DecisionRecord,
+    pub short_id: String,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct GroupCreateParams {
+    pub group_uuid: String,
+    pub mode: crate::orchestration::core_sm::GroupMode,
+    pub owner_agent_uuid: String,
+    #[serde(default)]
+    pub initial_members: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acceptance_gate: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator_token: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct GroupClaimParams {
+    pub group_uuid: String,
+    pub node_uuid: String,
+    pub expected_node_revision: u64,
+    pub claimant_agent_uuid: String,
+    pub expected_agent_revision: u64,
+    pub admission_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_uuid: Option<String>,
+    #[serde(default)]
+    pub has_dependency_link: bool,
+    #[serde(default)]
+    pub shared_module_or_file_affinity: bool,
+    #[serde(default)]
+    pub permission_matches: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator_token: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct GroupClaimResult {
+    pub node_revision: u64,
+    pub agent_revision: u64,
+    pub expected_attempt: u32,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct GroupWakeParams {
+    pub group_uuid: String,
+    pub actor_agent_uuid: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator_token: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct GroupView {
+    pub group: crate::orchestration::core_sm::GroupRow,
+}

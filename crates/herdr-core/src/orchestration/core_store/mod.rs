@@ -294,6 +294,14 @@ impl CoreStore {
         Ok(())
     }
 
+    pub fn update_group(&mut self, row: GroupRow) -> Result<(), RpcError> {
+        if !self.state.groups.contains_key(&row.group_uuid) {
+            return Err(not_found("group", &row.group_uuid));
+        }
+        self.state.groups.insert(row.group_uuid.clone(), row);
+        Ok(())
+    }
+
     pub fn update_agent_revocation_epoch(
         &mut self,
         agent_uuid: &str,

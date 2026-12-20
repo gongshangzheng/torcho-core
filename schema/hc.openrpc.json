@@ -38,6 +38,168 @@
         ],
         "type": "object"
       },
+      "AgentChildrenResult": {
+        "properties": {
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/CompactAgentSummary"
+            },
+            "type": "array"
+          },
+          "details": {
+            "items": {
+              "$ref": "#/components/schemas/AgentRow"
+            },
+            "type": "array"
+          },
+          "parent_agent_uuid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "parent_agent_uuid"
+        ],
+        "type": "object"
+      },
+      "AgentParentResult": {
+        "properties": {
+          "agent_uuid": {
+            "type": "string"
+          },
+          "parent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CompactAgentSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "agent_uuid"
+        ],
+        "type": "object"
+      },
+      "AgentRow": {
+        "properties": {
+          "agent_uuid": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "inbox": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "node_queue": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/QueueEntry"
+            },
+            "type": "array"
+          },
+          "parent_agent_uuid": {
+            "description": "Immutable first-class parent pointer; `None` only for root agents.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "revision": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "revocation_epoch": {
+            "default": 0,
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sandbox_state": {
+            "$ref": "#/components/schemas/EnforcementState",
+            "default": {
+              "state": "disabled"
+            }
+          },
+          "state": {
+            "$ref": "#/components/schemas/AgentState"
+          },
+          "terminal_address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "window_mode": {
+            "$ref": "#/components/schemas/AgentWindowMode",
+            "default": "visible"
+          },
+          "worktree_retention_intent_key": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "worktree_uuid": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "agent_uuid",
+          "display_name",
+          "revision",
+          "state"
+        ],
+        "type": "object"
+      },
+      "AgentState": {
+        "enum": [
+          "created",
+          "ready",
+          "idle",
+          "active",
+          "retiring",
+          "retired",
+          "failed",
+          "quarantined"
+        ],
+        "type": "string"
+      },
+      "AgentWindowMode": {
+        "oneOf": [
+          {
+            "enum": [
+              "headless"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "visible",
+            "description": "Replaces the 2026-12-14 default-headless convention: spawned Subagents are visible by default.",
+            "type": "string"
+          }
+        ]
+      },
       "ArtifactRef": {
         "additionalProperties": false,
         "properties": {
@@ -762,6 +924,30 @@
         ],
         "type": "object"
       },
+      "CompactAgentSummary": {
+        "description": "Default low-token payload returned by `agent.children` without `--verbose`.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/AgentState"
+          },
+          "summary": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "role",
+          "state",
+          "summary"
+        ],
+        "type": "object"
+      },
       "Conflict": {
         "description": "A conflict between a candidate claim and a claim already held by a run or by\nanother candidate leaf.",
         "properties": {
@@ -947,6 +1133,350 @@
             "type": "object"
           }
         ]
+      },
+      "DecisionClaimState": {
+        "oneOf": [
+          {
+            "properties": {
+              "state": {
+                "const": "owned",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "state": {
+                "const": "unclaimed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "state": {
+                "const": "claimed",
+                "type": "string"
+              },
+              "winner_agent_uuid": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "winner_agent_uuid"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "DecisionKey": {
+        "properties": {
+          "owner_agent_uuid": {
+            "type": "string"
+          },
+          "seq": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "owner_agent_uuid",
+          "seq"
+        ],
+        "type": "object"
+      },
+      "DecisionListResult": {
+        "properties": {
+          "decisions": {
+            "items": {
+              "$ref": "#/components/schemas/DecisionRecord"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "decisions"
+        ],
+        "type": "object"
+      },
+      "DecisionOpenOption": {
+        "properties": {
+          "meaning": {
+            "type": "string"
+          },
+          "option_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "option_id",
+          "meaning"
+        ],
+        "type": "object"
+      },
+      "DecisionOption": {
+        "properties": {
+          "meaning": {
+            "type": "string"
+          },
+          "option_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "option_id",
+          "meaning"
+        ],
+        "type": "object"
+      },
+      "DecisionRecord": {
+        "properties": {
+          "claim_state": {
+            "$ref": "#/components/schemas/DecisionClaimState"
+          },
+          "decision_owner": {
+            "type": "string"
+          },
+          "group_uuid": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "key": {
+            "$ref": "#/components/schemas/DecisionKey"
+          },
+          "node_uuid": {
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/DecisionOption"
+            },
+            "type": "array"
+          },
+          "parent_decision_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "revision": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "stage": {
+            "$ref": "#/components/schemas/DecisionStage"
+          },
+          "state": {
+            "$ref": "#/components/schemas/DecisionState"
+          }
+        },
+        "required": [
+          "key",
+          "node_uuid",
+          "stage",
+          "decision_owner",
+          "claim_state",
+          "options",
+          "state",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "DecisionStage": {
+        "enum": [
+          "initial",
+          "routing"
+        ],
+        "type": "string"
+      },
+      "DecisionState": {
+        "oneOf": [
+          {
+            "properties": {
+              "state": {
+                "const": "open",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "choice": {
+                "type": "string"
+              },
+              "decided_by": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "state": {
+                "const": "decided",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "choice",
+              "reason",
+              "decided_by"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "invalid_choice": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "reason": {
+                "type": "string"
+              },
+              "state": {
+                "const": "suspended_needs_authority",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "reason"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "new_key": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "state": {
+                "const": "forwarded",
+                "type": "string"
+              },
+              "to_agent_uuid": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "to_agent_uuid",
+              "new_key",
+              "reason"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "group_uuid": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "state": {
+                "const": "routed_to_group",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "group_uuid",
+              "reason"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "DecisionSubmitResult": {
+        "properties": {
+          "decision_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "invalid_choice": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "node_state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NodeState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "routing_decision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DecisionRecord"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "short_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "outcome"
+        ],
+        "type": "object"
+      },
+      "DecisionView": {
+        "properties": {
+          "decision": {
+            "$ref": "#/components/schemas/DecisionRecord"
+          },
+          "short_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision",
+          "short_id"
+        ],
+        "type": "object"
       },
       "DelegateResult": {
         "properties": {
@@ -1169,6 +1699,67 @@
       "Empty": {
         "type": "object"
       },
+      "EnforcementState": {
+        "oneOf": [
+          {
+            "properties": {
+              "state": {
+                "const": "disabled",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "active_grant_ids": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "backend": {
+                "type": "string"
+              },
+              "max_revocation_epoch": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "state": {
+                "const": "enforced",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "backend",
+              "max_revocation_epoch",
+              "active_grant_ids"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "reason": {
+                "type": "string"
+              },
+              "state": {
+                "const": "failed_closed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "reason"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "EvidenceRef": {
         "additionalProperties": false,
         "properties": {
@@ -1382,6 +1973,116 @@
           "consumed"
         ],
         "type": "string"
+      },
+      "GroupClaimResult": {
+        "properties": {
+          "agent_revision": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "expected_attempt": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "node_revision": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "node_revision",
+          "agent_revision",
+          "expected_attempt"
+        ],
+        "type": "object"
+      },
+      "GroupMode": {
+        "enum": [
+          "hierarchical",
+          "claim_board",
+          "best_of_n"
+        ],
+        "type": "string"
+      },
+      "GroupRow": {
+        "properties": {
+          "acceptance_gate": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "group_uuid": {
+            "type": "string"
+          },
+          "history_ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "joined_seq": {
+            "additionalProperties": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "default": {},
+            "type": "object"
+          },
+          "member_agent_uuids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "mode": {
+            "$ref": "#/components/schemas/GroupMode"
+          },
+          "owner_agent_uuid": {
+            "type": "string"
+          },
+          "revision": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/GroupState"
+          }
+        },
+        "required": [
+          "group_uuid",
+          "revision",
+          "state",
+          "mode",
+          "owner_agent_uuid"
+        ],
+        "type": "object"
+      },
+      "GroupState": {
+        "enum": [
+          "active",
+          "waiting",
+          "archived"
+        ],
+        "type": "string"
+      },
+      "GroupView": {
+        "properties": {
+          "group": {
+            "$ref": "#/components/schemas/GroupRow"
+          }
+        },
+        "required": [
+          "group"
+        ],
+        "type": "object"
       },
       "HandoverView": {
         "properties": {
@@ -2930,6 +3631,19 @@
         ],
         "type": "object"
       },
+      "NodeState": {
+        "enum": [
+          "pending",
+          "ready",
+          "active",
+          "waiting",
+          "verifying",
+          "completed",
+          "failed",
+          "cancelled"
+        ],
+        "type": "string"
+      },
       "ObservedStatus": {
         "enum": [
           "live",
@@ -3567,6 +4281,27 @@
         "required": [
           "path",
           "bytes"
+        ],
+        "type": "object"
+      },
+      "QueueEntry": {
+        "properties": {
+          "admission_id": {
+            "type": "string"
+          },
+          "expected_attempt": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "node_uuid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "node_uuid",
+          "admission_id",
+          "expected_attempt"
         ],
         "type": "object"
       },
@@ -14652,6 +15387,1017 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/AuthoritySnapshotResult"
+        }
+      }
+    },
+    {
+      "description": "List persisted direct child Subagents for parent_agent_uuid, optionally filtered by status; compact by default.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "legacy_format_refused"
+          },
+          "message": "legacy_format_refused"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "format_version_mismatch"
+          },
+          "message": "format_version_mismatch"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "recovery_required"
+          },
+          "message": "recovery_required"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "agent.children",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Parent agent UUID whose direct children are listed.",
+          "name": "parent_agent_uuid",
+          "required": true,
+          "schema": {
+            "description": "Parent agent UUID whose direct children are listed.",
+            "type": "string"
+          }
+        },
+        {
+          "description": "Optional status filter (created, ready, idle, active, retiring, retired, failed, quarantined).",
+          "name": "status",
+          "required": false,
+          "schema": {
+            "description": "Optional status filter (created, ready, idle, active, retiring, retired, failed, quarantined).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Opt in to full persisted AgentRow details instead of compact default summary.",
+          "name": "verbose",
+          "required": false,
+          "schema": {
+            "default": false,
+            "description": "Opt in to full persisted AgentRow details instead of compact default summary.",
+            "type": "boolean"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/AgentChildrenResult"
+        }
+      }
+    },
+    {
+      "description": "Query the persisted immutable parent_agent_uuid summary for one Agent.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "legacy_format_refused"
+          },
+          "message": "legacy_format_refused"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "format_version_mismatch"
+          },
+          "message": "format_version_mismatch"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "recovery_required"
+          },
+          "message": "recovery_required"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "agent.parent",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Child agent UUID whose parent pointer is queried.",
+          "name": "agent_uuid",
+          "required": true,
+          "schema": {
+            "description": "Child agent UUID whose parent pointer is queried.",
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/AgentParentResult"
+        }
+      }
+    },
+    {
+      "description": "List selector decisions persisted in core-state.json, optionally filtered by decision_owner.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "legacy_format_refused"
+          },
+          "message": "legacy_format_refused"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "format_version_mismatch"
+          },
+          "message": "format_version_mismatch"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "recovery_required"
+          },
+          "message": "recovery_required"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "decision.list",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "owner_agent_uuid",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/DecisionListResult"
+        }
+      }
+    },
+    {
+      "description": "Open an initial Decision with business options and the single built-in unknown escape. Requires coordinator credentials.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "legacy_format_refused"
+          },
+          "message": "legacy_format_refused"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "decision.open",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "group_uuid",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "node_uuid",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "options",
+          "required": true,
+          "schema": {
+            "items": {
+              "$ref": "#/components/schemas/DecisionOpenOption"
+            },
+            "type": "array"
+          }
+        },
+        {
+          "name": "owner_agent_uuid",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/DecisionView"
+        }
+      }
+    },
+    {
+      "description": "Submit a reasoned decision choice; unknown reveals Stage-2 routing, invalid choices suspend to Waiting(needs_authority). Requires coordinator credentials.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "reason_required"
+          },
+          "message": "reason_required"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "decision_claim_conflict"
+          },
+          "message": "decision_claim_conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_transition"
+          },
+          "message": "invalid_transition"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "decision.submit",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "actor_agent_uuid",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "choice",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Storage key `<owner>:<seq>` or local short id `dec-<N>` paired with `actor_agent_uuid`.",
+          "name": "decision_id",
+          "required": true,
+          "schema": {
+            "description": "Storage key `<owner>:<seq>` or local short id `dec-<N>` paired with `actor_agent_uuid`.",
+            "type": "string"
+          }
+        },
+        {
+          "name": "reason",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/DecisionSubmitResult"
+        }
+      }
+    },
+    {
+      "description": "Atomically forward an open Decision to parent_agent_uuid, a same-Group member, or Group.owner_agent_uuid. Requires coordinator credentials.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "reason_required"
+          },
+          "message": "reason_required"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "self_verification_denied"
+          },
+          "message": "self_verification_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_transition"
+          },
+          "message": "invalid_transition"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "decision.forward",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "actor_agent_uuid",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "decision_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "reason",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "target_agent_uuid",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/DecisionView"
+        }
+      }
+    },
+    {
+      "description": "Post an open Decision into an Active Group as Unclaimed for single-winner CAS claim. Requires coordinator credentials.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "reason_required"
+          },
+          "message": "reason_required"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_transition"
+          },
+          "message": "invalid_transition"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "decision.post_group",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "actor_agent_uuid",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "decision_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "group_uuid",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "reason",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/DecisionView"
+        }
+      }
+    },
+    {
+      "description": "Claim an Unclaimed Group Decision via atomic single-winner CAS. Requires coordinator credentials.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "revision_conflict"
+          },
+          "message": "revision_conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "decision_claim_conflict"
+          },
+          "message": "decision_claim_conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "self_verification_denied"
+          },
+          "message": "self_verification_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_transition"
+          },
+          "message": "invalid_transition"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "decision.claim",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "claimant_agent_uuid",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "decision_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "expected_revision",
+          "required": true,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/DecisionView"
+        }
+      }
+    },
+    {
+      "description": "Create a mode-bound Group; claim_board and best_of_n require an objective acceptance_gate. Requires coordinator credentials.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "owner_required"
+          },
+          "message": "owner_required"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "acceptance_required"
+          },
+          "message": "acceptance_required"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_transition"
+          },
+          "message": "invalid_transition"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "group.create",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "acceptance_gate",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "group_uuid",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "history_ref",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "initial_members",
+          "required": false,
+          "schema": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        {
+          "name": "mode",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/GroupMode"
+          }
+        },
+        {
+          "name": "owner_agent_uuid",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/GroupView"
+        }
+      }
+    },
+    {
+      "description": "Claim a Ready claim_board leaf after affinity and permission checks via atomic Admission CAS. Requires coordinator credentials.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "affinity_mismatch"
+          },
+          "message": "affinity_mismatch"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "acceptance_required"
+          },
+          "message": "acceptance_required"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "reservation_conflict"
+          },
+          "message": "reservation_conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "revision_conflict"
+          },
+          "message": "revision_conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_transition"
+          },
+          "message": "invalid_transition"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "group.claim",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "admission_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "claimant_agent_uuid",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "expected_agent_revision",
+          "required": true,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "expected_node_revision",
+          "required": true,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "group_uuid",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "has_dependency_link",
+          "required": false,
+          "schema": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "node_uuid",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "permission_matches",
+          "required": false,
+          "schema": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "shared_module_or_file_affinity",
+          "required": false,
+          "schema": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "worktree_uuid",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/GroupClaimResult"
+        }
+      }
+    },
+    {
+      "description": "Wake a Waiting Group as owner_agent_uuid only. Requires coordinator credentials.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "owner_required"
+          },
+          "message": "owner_required"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_transition"
+          },
+          "message": "invalid_transition"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "group.wake",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "actor_agent_uuid",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "group_uuid",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/GroupView"
         }
       }
     },

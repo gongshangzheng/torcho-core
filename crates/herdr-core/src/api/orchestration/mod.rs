@@ -312,6 +312,7 @@ fn not_found(what: &str, id: &str) -> RpcError {
     )
 }
 
+mod core_sm_api;
 mod delegate;
 mod lease;
 mod role_mount;
@@ -321,6 +322,10 @@ mod terminal_io;
 mod window;
 mod workspace;
 
+pub(in crate::api) use core_sm_api::{
+    agent_children, agent_parent, decision_claim, decision_forward, decision_list, decision_open, decision_post_group,
+    decision_submit, group_claim, group_create, group_wake,
+};
 pub(in crate::api) use delegate::*;
 pub(in crate::api) use lease::*;
 pub(in crate::api) use run::*;

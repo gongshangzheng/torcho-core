@@ -337,6 +337,39 @@ methods! { Ctx<'_>;
     "authority.snapshot" => orchestration::authority_snapshot, AuthoritySnapshotParams => AuthoritySnapshotResult,
         "Compute a read-only EffectivePermissionSnapshot for a principal.",
         errors ["invalid_params", "internal"];
+    "agent.children" => orchestration::agent_children, AgentChildrenParams => AgentChildrenResult,
+        "List persisted direct child Subagents for parent_agent_uuid, optionally filtered by status; compact by default.",
+        errors ["legacy_format_refused", "format_version_mismatch", "recovery_required", "invalid_params", "internal"];
+    "agent.parent" => orchestration::agent_parent, AgentParentParams => AgentParentResult,
+        "Query the persisted immutable parent_agent_uuid summary for one Agent.",
+        errors ["not_found", "legacy_format_refused", "format_version_mismatch", "recovery_required", "internal"];
+    "decision.list" => orchestration::decision_list, DecisionListParams => DecisionListResult,
+        "List selector decisions persisted in core-state.json, optionally filtered by decision_owner.",
+        errors ["legacy_format_refused", "format_version_mismatch", "recovery_required", "internal"];
+    "decision.open" => orchestration::decision_open, DecisionOpenParams => DecisionView,
+        "Open an initial Decision with business options and the single built-in unknown escape. Requires coordinator credentials.",
+        errors ["role_denied", "not_found", "invalid_params", "legacy_format_refused", "internal"];
+    "decision.submit" => orchestration::decision_submit, DecisionSubmitParams => DecisionSubmitResult,
+        "Submit a reasoned decision choice; unknown reveals Stage-2 routing, invalid choices suspend to Waiting(needs_authority). Requires coordinator credentials.",
+        errors ["role_denied", "not_found", "reason_required", "decision_claim_conflict", "invalid_transition", "internal"];
+    "decision.forward" => orchestration::decision_forward, DecisionForwardParams => DecisionView,
+        "Atomically forward an open Decision to parent_agent_uuid, a same-Group member, or Group.owner_agent_uuid. Requires coordinator credentials.",
+        errors ["role_denied", "not_found", "reason_required", "self_verification_denied", "invalid_transition", "internal"];
+    "decision.post_group" => orchestration::decision_post_group, DecisionPostGroupParams => DecisionView,
+        "Post an open Decision into an Active Group as Unclaimed for single-winner CAS claim. Requires coordinator credentials.",
+        errors ["role_denied", "not_found", "reason_required", "invalid_transition", "internal"];
+    "decision.claim" => orchestration::decision_claim, DecisionClaimParams => DecisionView,
+        "Claim an Unclaimed Group Decision via atomic single-winner CAS. Requires coordinator credentials.",
+        errors ["role_denied", "not_found", "revision_conflict", "decision_claim_conflict", "self_verification_denied", "invalid_transition", "internal"];
+    "group.create" => orchestration::group_create, GroupCreateParams => GroupView,
+        "Create a mode-bound Group; claim_board and best_of_n require an objective acceptance_gate. Requires coordinator credentials.",
+        errors ["role_denied", "owner_required", "acceptance_required", "invalid_transition", "internal"];
+    "group.claim" => orchestration::group_claim, GroupClaimParams => GroupClaimResult,
+        "Claim a Ready claim_board leaf after affinity and permission checks via atomic Admission CAS. Requires coordinator credentials.",
+        errors ["role_denied", "not_found", "affinity_mismatch", "acceptance_required", "reservation_conflict", "revision_conflict", "invalid_transition", "internal"];
+    "group.wake" => orchestration::group_wake, GroupWakeParams => GroupView,
+        "Wake a Waiting Group as owner_agent_uuid only. Requires coordinator credentials.",
+        errors ["role_denied", "not_found", "owner_required", "invalid_transition", "internal"];
     "rpc.discover" => rpc_discover, Empty => serde_json::Value,
         "The whole API as an OpenRPC document: every method with its params, result and errors in JSON Schema.",
         errors [];
