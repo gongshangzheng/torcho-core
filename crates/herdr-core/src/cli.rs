@@ -12,6 +12,7 @@ use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
 use std::io::{IsTerminal, Read};
 
+mod core_sm;
 mod file;
 mod machine;
 mod network;

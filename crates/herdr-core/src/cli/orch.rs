@@ -90,6 +90,21 @@ enum Cmd {
         #[command(subcommand)]
         action: super::swarm::SwarmCmd,
     },
+    /// Query persisted Agent parent-child relationships (compact by default).
+    Agent {
+        #[command(subcommand)]
+        action: super::core_sm::AgentCmd,
+    },
+    /// Selector decisions: dec-<N>, two-stage unknown routing, forward, and CAS claim.
+    Decision {
+        #[command(subcommand)]
+        action: super::core_sm::DecisionCmd,
+    },
+    /// Mode-bound Groups: create, claim_board affinity claim, and owner-only wake.
+    Group {
+        #[command(subcommand)]
+        action: super::core_sm::GroupCmd,
+    },
     /// Print, install, or verify the built-in torcho skill.
     Skill {
         #[command(subcommand)]
@@ -313,7 +328,7 @@ fn env_generation() -> Option<u64> {
     std::env::var("TORCHO_LEASE_GENERATION").ok().and_then(|v| v.parse::<u64>().ok())
 }
 
-fn one(paths: &Paths, method: &str, params: Value) -> Result<Out, RpcError> {
+pub(super) fn one(paths: &Paths, method: &str, params: Value) -> Result<Out, RpcError> {
     let result = call(paths, method, with_caller(paths, params))?;
     Ok(Out { human: serde_json::to_string_pretty(&result).unwrap_or_default(), json: result })
 }
@@ -475,7 +490,14 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
             }
             LeaseCmd::ClearBarrier(p) => one(&paths, "lease.clear_barrier", to(&p))?,
         },
-        Cmd::Graph(p) => one(&paths, "graph.list", to(&p))?,
+        Cmd::Graph(p) => {
+            let out = one(&paths, "graph.list", to(&p))?;
+            let json = out.json.clone();
+            super::core_sm::append_graph_hint(out, &json)
+        }
+        Cmd::Agent { action } => super::core_sm::run_agent(&paths, action)?,
+        Cmd::Decision { action } => super::core_sm::run_decision(&paths, action)?,
+        Cmd::Group { action } => super::core_sm::run_group(&paths, action)?,
         Cmd::Doctor(args) => doctor(&paths, args)?,
         Cmd::Id => id(&paths)?,
         Cmd::Authority { action } => run_authority(&paths, action)?,
@@ -884,6 +906,17 @@ mod tests {
             ("swarm wake".into(), "swarm.wake"),
             ("swarm wait".into(), "swarm.wait"),
             ("swarm monitor".into(), "swarm.monitor"),
+            ("agent children".into(), "agent.children"),
+            ("agent parent".into(), "agent.parent"),
+            ("decision list".into(), "decision.list"),
+            ("decision open".into(), "decision.open"),
+            ("decision submit".into(), "decision.submit"),
+            ("decision forward".into(), "decision.forward"),
+            ("decision post-group".into(), "decision.post_group"),
+            ("decision claim".into(), "decision.claim"),
+            ("group create".into(), "group.create"),
+            ("group claim".into(), "group.claim"),
+            ("group wake".into(), "group.wake"),
         ]
     }
 

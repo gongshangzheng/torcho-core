@@ -161,6 +161,9 @@ fn every_api_method_has_a_command_or_is_api_only() {
             || method.starts_with("run.")
             || method.starts_with("swarm.")
             || method.starts_with("authority.")
+            || method.starts_with("agent.")
+            || method.starts_with("decision.")
+            || method.starts_with("group.")
             || *method == "graph.list";
         assert!(covered, "{method} has no command and is not marked API-only");
     }
