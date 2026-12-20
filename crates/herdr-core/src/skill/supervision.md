@@ -188,7 +188,7 @@ view from `openspec task graph` shows what can run first: runnable leaves are
 leftmost and leaves in the same wave sit in the same column, while admission facts come
 from `torcho graph`.
 
-A run's Desktop pane is chosen by `--window auto|tab|none` (default `auto`). Under `auto`, `planner`, `architect`, and `coordinator` runs add the calling terminal's `herdr.space` label so Herdr Desktop shows the run in a new tab in that space; every other role stays headless unless requested. `--window tab` adds the label for any role and `--window none` suppresses it. The run terminal never copies the caller's `herdr.tab` label. When the calling terminal has no `herdr.space`, `auto` starts the run without a Desktop pane and `--window tab` refuses with `desktop_space_unavailable` before writing the run record, workspace, lease, or terminal. The labels affect only Desktop presentation; role authorization, admission, leases, lifecycle, acceptance, and exit decisions do not read them. Closing the Desktop tab uses the existing terminal termination path. Lifecycle defaults are by work role; see "Long-lived and one-shot runs" below. Parent inheritance is automatic and has no separate parent-selection flag: when the calling terminal environment carries `HC_TERMINAL_ID`, the run terminal inherits that calling terminal.
+A run's Desktop pane is chosen by `--window auto|tab|none` (default `auto`). Under `auto`, all spawned Subagent roles inherit the calling terminal's `herdr.space` label so they start visible by default; pass `--window none` to run headless or `--window tab` to require a calling `herdr.space`. The run terminal never copies the caller's `herdr.tab` label. When the calling terminal has no `herdr.space`, `auto` starts without a Desktop pane and `--window tab` refuses with `desktop_space_unavailable` before writing records or starting a terminal. Closing the Desktop tab uses the existing terminal termination path; parent inheritance is automatic via `HC_TERMINAL_ID`.
 
 ## Work roles and profiles
 
@@ -462,42 +462,16 @@ tables, git locks, and stale or blocked leases as observed; use
 `torcho doctor --clear-barrier 'lease records reconciled'` only with a recorded reason. Name each missing gate
 fact or unreadable path and its observed state item by item instead of summarizing a refusal.
 
-## Worked examples
-
-Read `references/worked-examples.md` before assembling delegate, acceptance,
-reap/close, direct task, or orphan handover command sequences; it carries the
-normal delegated run, direct task, and parent-exit orphan handover flows.
-
-## Board documents
-
-The board is a document, not an event stream: document events carry
-`torcho.board` and `torcho.run.<short>` when a run changes phase or parks.
-Output never rewrites a document; the runtime stores no layout.
-
 ## Install and verify this manual
 
-Run `torcho skill install` or `torcho skill check` (add `--global` for the global
-copy) only when this manual came from `torcho --skill` or a repository copy, not an
-installed skill, or when an upgrade may have drifted the installed copy from this
-binary. An installed skill whose check passes needs no repeat. Without `--global`
-it writes `.pi/skills/torcho/` under the current project; with `--global` it writes
-`$HOME/.agents/skills/torcho/` and refuses without writing when `HOME` is unset or
-empty. It writes `SKILL.md` with a managed sha256 header, `references/` files verbatim,
-and `.verbatim-manifest.json` last, with no symlink and no deletion of unmanaged files.
-Check is strictly read-only, reports each managed path and state, and exits non-zero
-on any missing, differing, or unreadable file; neither verb connects to core. Report
-every managed path with its state item by item, not as one summary statement.
+Run `torcho skill install` or `torcho skill check` (add `--global` for `$HOME/.agents/skills/torcho/`) only when this manual came from `torcho --skill` or a repo copy, not an installed copy whose check passes (needs no repeat). Without `--global` it writes `.pi/skills/torcho/`; `--global` refuses without writing when `HOME` is unset or empty. It writes `SKILL.md` with a managed sha256 header, `references/` files verbatim, and `.verbatim-manifest.json` last, with no symlink and no deletion of unmanaged files. Check is strictly read-only, exits non-zero on any missing, differing, or unreadable file, neither verb connects to core, and reports every managed path with its state item by item.
 
-**Authority and three-tier permissions.** Roles are permission template abstractions; gates check active grants only, prompts are read-only summaries, `ask` uses `needs_authority`, and `deny` (`permission_denied`) cannot be requested. See `references/roles-and-profiles.md`.
+**Authority and permissions.** Roles are permission template abstractions; gates check active grants only, prompts are read-only summaries, `ask` uses `needs_authority`, and `deny` (`permission_denied`) cannot be requested. See `references/roles-and-profiles.md`.
+
+## Core state machine (`agent`, `decision`, `group`)
+
+Use `torcho decide` for choices; collab hints appear only when thresholds trigger. `torcho agent children <parent> [--status <state>] [--verbose]` and `torcho agent parent <agent>` query persisted `parent_agent_uuid` (compact default; details opt-in). `torcho decision` (`dec-<N>` per owner, slug `option_id`, mandatory `--reason`) uses two-stage `unknown` routing (`forward_parent` / `post_group` / `needs_authority`), single-winner Group CAS `claim`, and auto-suspends invalid choices to `Waiting(needs_authority)`. `torcho group` (`hierarchical`/`claim_board`/`best_of_n`) requires `--acceptance-gate` for `claim_board`/`best_of_n` and enforces dependency/affinity matching on `group claim`.
 
 ## Deploy and manage the Herdr Desktop sidebar
 
-The full sidebar handbook lives in `references/herdr-sidebar.md`, outside this
-manual. Read it only when deploying or repairing the Herdr Desktop sidebar: when
-an install or upgrade of torcho should also deploy the sidebar, when the sidebar
-is broken and needs repair, or on rollback. `HC_INSTALL_NO_SIDEBAR=1` skips the
-sidebar step during install.
-
-```sh
-sh scripts/install-sidebar.sh
-```
+Full handbook: `references/herdr-sidebar.md` (install, repair, or rollback). Skip during install with `HC_INSTALL_NO_SIDEBAR=1`. Run `sh scripts/install-sidebar.sh` to install or repair.
