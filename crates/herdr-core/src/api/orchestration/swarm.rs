@@ -413,7 +413,13 @@ pub(in crate::api) async fn swarm_wait(core: Ctx<'_>, p: SwarmWaitParams) -> Res
                 }
                 let effective_since = if p.historical_read_grant { p.since } else { p.since.max(member.joined_seq) };
                 (
-                    swarm::scan_wait(board, &p.member, effective_since, mentions_only),
+                    swarm::scan_wait_with_grant(
+                        board,
+                        &p.member,
+                        effective_since,
+                        mentions_only,
+                        p.historical_read_grant,
+                    ),
                     member.state,
                     writer.submitted_version(),
                 )

@@ -145,6 +145,7 @@ fn roster_join_state_killed_and_restart_persistence() {
     assert_eq!(after["members"][0]["state"], "killed");
     assert_eq!(torcho_error(&s, &["swarm", "join", "team", "--name", "writer-a"])["kind"], "member_killed");
     torcho_json(&s, &["swarm", "join", "team", "--name", "reader"]);
+    torcho_json(&s, &["swarm", "join", "team", "--name", "recipient"]);
     torcho_json(&s, &["swarm", "post", "team", "--author", "reader", "--body", "@all before restart", "--no-wake"]);
     s.json(&["server", "stop"]);
     wait_until("core stops with persisted messages", || !s.connect_ok());
@@ -152,7 +153,6 @@ fn roster_join_state_killed_and_restart_persistence() {
     let continued = torcho_json(&s, &["swarm", "wait", "team", "--member", "reader", "--since", "0", "--timeout", "0"]);
     assert_eq!(continued["last_seq"], 1);
     assert_eq!(continued["timed_out"], true, "self-authored messages do not wake the reader");
-    torcho_json(&s, &["swarm", "join", "team", "--name", "recipient"]);
     let resumed =
         torcho_json(&s, &["swarm", "wait", "team", "--member", "recipient", "--since", "0", "--timeout", "0"]);
     assert_eq!(resumed["matched_seqs"], json!([1]));

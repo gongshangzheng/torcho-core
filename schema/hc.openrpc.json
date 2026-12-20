@@ -34,6 +34,14 @@
         ],
         "type": "object"
       },
+      "AuthorityDomain": {
+        "enum": [
+          "deployment_admin",
+          "project_authority",
+          "scoped_grant"
+        ],
+        "type": "string"
+      },
       "Blocker": {
         "properties": {
           "dependencyId": {
@@ -363,6 +371,13 @@
           "lease_id"
         ],
         "type": "object"
+      },
+      "DispatchTopology": {
+        "enum": [
+          "serial_same_agent",
+          "parallel_disjoint_worktrees"
+        ],
+        "type": "string"
       },
       "Display": {
         "description": "What a viewer's own terminal looks like, reported by the client.",
@@ -1410,6 +1425,12 @@
           "driver": {
             "type": "string"
           },
+          "joined_seq": {
+            "default": 0,
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "last_post_seq": {
             "format": "uint64",
             "minimum": 0,
@@ -1475,6 +1496,66 @@
           "updated_ms"
         ],
         "type": "object"
+      },
+      "MemberSpec": {
+        "oneOf": [
+          {
+            "properties": {
+              "change": {
+                "type": "string"
+              },
+              "claim": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ClaimSnapshot"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "leaf_id": {
+                "type": "string"
+              },
+              "source": {
+                "const": "openspec",
+                "type": "string"
+              }
+            },
+            "required": [
+              "source",
+              "change",
+              "leaf_id"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "claim": {
+                "$ref": "#/components/schemas/ClaimSnapshot"
+              },
+              "source": {
+                "const": "direct",
+                "type": "string"
+              },
+              "task_id": {
+                "type": "string"
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "source",
+              "task_id",
+              "claim"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "MemberState": {
         "enum": [
@@ -3240,6 +3321,16 @@
             "minimum": 0,
             "type": "integer"
           },
+          "authority_domain": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AuthorityDomain"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "deliveries": {
             "items": {
               "$ref": "#/components/schemas/SwarmDelivery"
@@ -3249,7 +3340,7 @@
           "message": {
             "$ref": "#/components/schemas/Message"
           },
-          "needs_human": {
+          "needs_authority": {
             "type": "boolean"
           },
           "persisted": {
@@ -3264,7 +3355,7 @@
           "target",
           "anchor_seq",
           "persisted",
-          "needs_human",
+          "needs_authority",
           "deliveries"
         ],
         "type": "object"
@@ -3477,6 +3568,16 @@
           "appended": {
             "type": "boolean"
           },
+          "authority_domain": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AuthorityDomain"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "board_id": {
             "type": "string"
           },
@@ -3492,7 +3593,7 @@
           "message": {
             "$ref": "#/components/schemas/Message"
           },
-          "needs_human": {
+          "needs_authority": {
             "type": "boolean"
           },
           "persisted": {
@@ -3519,7 +3620,7 @@
           "message",
           "targets",
           "deliveries",
-          "needs_human",
+          "needs_authority",
           "warnings"
         ],
         "type": "object"
@@ -8625,6 +8726,18 @@
           }
         },
         {
+          "description": "Authority domain for high-risk or escalated approval (`deployment_admin`, `project_authority`, `scoped_grant`).",
+          "name": "authority_domain",
+          "required": false,
+          "schema": {
+            "description": "Authority domain for high-risk or escalated approval (`deployment_admin`, `project_authority`, `scoped_grant`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
           "name": "caller",
           "required": false,
           "schema": {
@@ -8666,12 +8779,34 @@
           }
         },
         {
+          "description": "Rejected on single-task direct mode; use `task_set` for ordered members.",
+          "name": "dependencies",
+          "required": false,
+          "schema": {
+            "description": "Rejected on single-task direct mode; use `task_set` for ordered members.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        {
           "description": "Delegate a direct task without an OpenSpec change.",
           "name": "direct",
           "required": false,
           "schema": {
             "default": false,
             "description": "Delegate a direct task without an OpenSpec change.",
+            "type": "boolean"
+          }
+        },
+        {
+          "description": "Whether explicit approval has been recorded for a high-risk scope such as `whole_repo`.",
+          "name": "explicitly_approved",
+          "required": false,
+          "schema": {
+            "default": false,
+            "description": "Whether explicit approval has been recorded for a high-risk scope such as `whole_repo`.",
             "type": "boolean"
           }
         },
@@ -8787,6 +8922,21 @@
           }
         },
         {
+          "description": "RPC-only task_set members for DispatchScope validation.",
+          "name": "task_set",
+          "required": false,
+          "schema": {
+            "description": "RPC-only task_set members for DispatchScope validation.",
+            "items": {
+              "$ref": "#/components/schemas/MemberSpec"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        {
           "description": "Optional display title for a direct run.",
           "name": "title",
           "required": false,
@@ -8796,6 +8946,22 @@
               "string",
               "null"
             ]
+          }
+        },
+        {
+          "description": "RPC-only DispatchTopology (`serial_same_agent` or `parallel_disjoint_worktrees`).",
+          "name": "topology",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DispatchTopology"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "RPC-only DispatchTopology (`serial_same_agent` or `parallel_disjoint_worktrees`)."
           }
         },
         {
@@ -10107,6 +10273,18 @@
           }
         },
         {
+          "description": "Optional display description for the Group.",
+          "name": "description",
+          "required": false,
+          "schema": {
+            "description": "Optional display description for the Group.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
           "description": "Member driver; torcho core uses its own terminal transport.",
           "name": "driver",
           "required": false,
@@ -10123,6 +10301,18 @@
           "schema": {
             "description": "Short responsibility name (1-24 lowercase ASCII, excluding `all`).",
             "type": "string"
+          }
+        },
+        {
+          "description": "Group owner agent UUID (required when creating a new Group).",
+          "name": "owner_agent_uuid",
+          "required": false,
+          "schema": {
+            "description": "Group owner agent UUID (required when creating a new Group).",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         {
@@ -10155,6 +10345,18 @@
           "required": false,
           "schema": {
             "description": "Terminal address that receives directed wakeups.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Non-empty display title (required when creating a new Group).",
+          "name": "title",
+          "required": false,
+          "schema": {
+            "description": "Non-empty display title (required when creating a new Group).",
             "type": [
               "string",
               "null"
@@ -10678,6 +10880,16 @@
               "string",
               "null"
             ]
+          }
+        },
+        {
+          "description": "Explicit audited grant allowing reads at or before the member's `joined_seq`.",
+          "name": "historical_read_grant",
+          "required": false,
+          "schema": {
+            "default": false,
+            "description": "Explicit audited grant allowing reads at or before the member's `joined_seq`.",
+            "type": "boolean"
           }
         },
         {

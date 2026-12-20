@@ -1078,9 +1078,23 @@ pub struct WaitScan {
 }
 
 pub fn scan_wait(board: Option<&BoardRecord>, member: &str, since: u64, mentions_only: bool) -> WaitScan {
+    scan_wait_with_grant(board, member, since, mentions_only, false)
+}
+
+pub fn scan_wait_with_grant(
+    board: Option<&BoardRecord>,
+    member: &str,
+    since: u64,
+    mentions_only: bool,
+    allow_pre_join: bool,
+) -> WaitScan {
     let Some(board) = board else { return WaitScan::default() };
-    let joined_floor = board.members.iter().find(|entry| entry.name == member).map_or(0, |entry| entry.joined_seq);
-    let effective_since = since.max(joined_floor);
+    let effective_since = if allow_pre_join {
+        since
+    } else {
+        let joined_floor = board.members.iter().find(|entry| entry.name == member).map_or(0, |entry| entry.joined_seq);
+        since.max(joined_floor)
+    };
     let messages: Vec<Message> =
         board.messages.iter().filter(|message| message.seq > effective_since).cloned().collect();
     let matched_seqs: Vec<u64> = messages
