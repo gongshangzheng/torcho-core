@@ -2,6 +2,7 @@
 //! its file. The run side holds the reference to a workspace, a lease, and a
 //! terminal; none of those records holds a run side reference.
 
+pub mod authority;
 pub mod gate;
 pub mod hooks;
 pub mod orphan;
