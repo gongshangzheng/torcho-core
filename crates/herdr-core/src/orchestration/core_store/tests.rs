@@ -11,6 +11,7 @@ fn scratch(tag: &str) -> PathBuf {
 fn node(id: &str, state: NodeState) -> NodeRow {
     NodeRow {
         node_uuid: id.into(),
+        handle: format!("node-{id}"),
         revision: 0,
         state,
         attempt: 0,
@@ -25,6 +26,7 @@ fn node(id: &str, state: NodeState) -> NodeRow {
 fn agent(id: &str, state: AgentState, parent: Option<&str>, worktree: Option<&str>) -> AgentRow {
     AgentRow {
         agent_uuid: id.into(),
+        handle: format!("worker-{id}"),
         display_name: id.into(),
         revision: 0,
         state,
@@ -53,10 +55,17 @@ fn load_refuses_legacy_files_and_mismatched_format_version() {
     assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_LEGACY_FORMAT_REFUSED);
     std::fs::remove_file(dir.join("leases.json")).unwrap();
 
-    std::fs::write(dir.join(CORE_STATE_FILE), br#"{"format_version":2}"#).unwrap();
+    std::fs::write(dir.join(CORE_STATE_FILE), br#"{"format_version":1}"#).unwrap();
     assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_FORMAT_VERSION_MISMATCH);
 
-    std::fs::write(dir.join(CORE_STATE_FILE), br#"{"format_version":1,"legacy_field":true}"#).unwrap();
+    std::fs::write(dir.join(CORE_STATE_FILE), br#"{"format_version":2,"legacy_field":true}"#).unwrap();
+    assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_RECOVERY_REQUIRED);
+
+    std::fs::write(
+        dir.join(CORE_STATE_FILE),
+        br#"{"format_version":2,"nodes":{"n1":{"node_uuid":"n1","revision":0,"state":"ready","attempt":0}}}"#,
+    )
+    .unwrap();
     assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_RECOVERY_REQUIRED);
 
     std::fs::remove_dir_all(dir).unwrap();
@@ -363,4 +372,70 @@ fn startup_reconciliation_rejects_dangling_parent_and_fails_dead_holders() {
     let report = store.reconcile_startup(&BTreeSet::new()).unwrap();
     assert_eq!(report.failed_dead_holders, vec!["child"]);
     assert_eq!(store.state().agents["child"].state, AgentState::Failed);
+}
+
+#[test]
+fn handles_allocate_monotonically_without_reuse_and_validate_uniqueness() {
+    let dir = scratch("handles");
+    let mut store = CoreStore::empty();
+
+    assert_eq!(store.agent_uuid_by_handle("worker-1"), Vec::<String>::new());
+    assert_eq!(store.node_uuid_by_handle("node-1"), Vec::<String>::new());
+
+    for bad in ["A", "bad-role", "550e8400-e29b-41d4-a716-446655440000", "0123456789abcdef0123456789abcdef", " worker"]
+    {
+        assert_eq!(store.allocate_agent_handle(bad).unwrap_err().kind, "invalid_params", "expected error for {bad:?}");
+    }
+
+    let w1 = store.allocate_agent_handle("worker").unwrap();
+    let w2 = store.allocate_agent_handle("worker").unwrap();
+    let r1 = store.allocate_agent_handle("reviewer").unwrap();
+    let n1 = store.allocate_node_handle();
+    let n2 = store.allocate_node_handle();
+    let n3 = store.allocate_node_handle();
+    assert_eq!([w1.as_str(), w2.as_str(), r1.as_str()], ["worker-1", "worker-2", "reviewer-1"]);
+    assert_eq!([n1.as_str(), n2.as_str(), n3.as_str()], ["node-1", "node-2", "node-3"]);
+
+    let mut a1 = agent("uuid-a1", AgentState::Retired, None, None);
+    a1.handle = w1.clone();
+    store.insert_agent(a1).unwrap();
+
+    let mut empty_agent = agent("uuid-empty", AgentState::Ready, None, None);
+    empty_agent.handle = "   ".into();
+    assert_eq!(store.insert_agent(empty_agent).unwrap_err().kind, KIND_INVALID_TRANSITION);
+
+    let mut dup_agent = agent("uuid-a2", AgentState::Ready, None, None);
+    dup_agent.handle = w1.clone();
+    assert_eq!(store.insert_agent(dup_agent).unwrap_err().kind, KIND_INVALID_TRANSITION);
+
+    let mut row1 = node("uuid-n1", NodeState::Ready);
+    row1.handle = n1.clone();
+    store.insert_node(row1).unwrap();
+
+    let mut empty_node = node("uuid-n-empty", NodeState::Ready);
+    empty_node.handle = String::new();
+    assert_eq!(store.insert_node(empty_node).unwrap_err().kind, KIND_INVALID_TRANSITION);
+
+    let mut dup_node = node("uuid-n2", NodeState::Ready);
+    dup_node.handle = n1.clone();
+    assert_eq!(store.insert_node(dup_node).unwrap_err().kind, KIND_INVALID_TRANSITION);
+
+    store.save(&dir).unwrap();
+    let mut reloaded = CoreStore::load(&dir).unwrap();
+    assert_eq!(reloaded.allocate_agent_handle("worker").unwrap(), "worker-3");
+    assert_eq!(reloaded.allocate_node_handle(), "node-4");
+    assert_eq!(reloaded.agent_uuid_by_handle("worker-1"), vec!["uuid-a1"]);
+    assert_eq!(reloaded.node_uuid_by_handle("node-1"), vec!["uuid-n1"]);
+
+    let mut dup_loaded_agent = agent("uuid-a1-dup", AgentState::Ready, None, None);
+    dup_loaded_agent.handle = "worker-1".into();
+    reloaded.state_mut().agents.insert(dup_loaded_agent.agent_uuid.clone(), dup_loaded_agent);
+    assert_eq!(reloaded.agent_uuid_by_handle("worker-1"), vec!["uuid-a1", "uuid-a1-dup"]);
+
+    let mut dup_loaded_node = node("uuid-n1-dup", NodeState::Ready);
+    dup_loaded_node.handle = "node-1".into();
+    reloaded.state_mut().nodes.insert(dup_loaded_node.node_uuid.clone(), dup_loaded_node);
+    assert_eq!(reloaded.node_uuid_by_handle("node-1"), vec!["uuid-n1", "uuid-n1-dup"]);
+
+    std::fs::remove_dir_all(dir).unwrap();
 }

@@ -1,4 +1,4 @@
-//! Single-writer CAS store (`core-state.json`, `format_version = 1`), the four
+//! Single-writer CAS store (`core-state.json`, `format_version = 2`), the four
 //! named backend transactions, idempotent outbox replay, legacy format refusal,
 //! and startup reconciliation for `Node`, `Agent`, and `Group`.
 
@@ -24,7 +24,7 @@ pub use decisions::{
 };
 
 pub const CORE_STATE_FILE: &str = "core-state.json";
-pub const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION: u32 = 2;
 pub const LEGACY_FILES: [&str; 2] = ["runs.json", "leases.json"];
 
 pub const KIND_LEGACY_FORMAT_REFUSED: &str = "legacy_format_refused";
@@ -92,6 +92,8 @@ pub struct CoreStateFile {
     pub decisions: BTreeMap<String, DecisionRecord>,
     #[serde(default)]
     pub decision_seq: BTreeMap<String, u64>,
+    #[serde(default)]
+    pub handle_seq: BTreeMap<String, u64>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[schemars(skip)]
     pub executions: BTreeMap<String, crate::orchestration::run::Run>,
@@ -108,6 +110,7 @@ impl Default for CoreStateFile {
             worktree_bindings: BTreeMap::new(),
             decisions: BTreeMap::new(),
             decision_seq: BTreeMap::new(),
+            handle_seq: BTreeMap::new(),
             executions: BTreeMap::new(),
         }
     }
@@ -216,15 +219,12 @@ impl CoreStore {
     }
 
     pub fn sync_executions(&mut self, runs: &BTreeMap<(String, u32), crate::orchestration::run::Run>) {
-        self.state.executions = runs.iter().map(|((id, attempt), r)| (Self::execution_key(id, *attempt), r.clone())).collect();
+        self.state.executions =
+            runs.iter().map(|((id, attempt), r)| (Self::execution_key(id, *attempt), r.clone())).collect();
     }
 
     pub fn executions_by_key(&self) -> BTreeMap<(String, u32), crate::orchestration::run::Run> {
-        self.state
-            .executions
-            .values()
-            .map(|r| ((r.run_id.clone(), r.attempt), r.clone()))
-            .collect()
+        self.state.executions.values().map(|r| ((r.run_id.clone(), r.attempt), r.clone())).collect()
     }
 
     pub fn load(dir: &Path) -> Result<Self, RpcError> {
@@ -234,7 +234,7 @@ impl CoreStore {
                 return Err(RpcError::new(
                     KIND_LEGACY_FORMAT_REFUSED,
                     format!("refusing legacy orchestration state file {}", path.display()),
-                    "back up legacy files and cut over explicitly to core-state.json format_version=1",
+                    "back up legacy files and cut over explicitly to core-state.json format_version=2",
                 ));
             }
         }
@@ -259,7 +259,7 @@ impl CoreStore {
                     path.display(),
                     state.format_version
                 ),
-                "do not auto-migrate; back up and provide format_version=1 state",
+                "do not auto-migrate; back up and provide format_version=2 state",
             ));
         }
         Ok(Self { state })
@@ -278,12 +278,58 @@ impl CoreStore {
         Ok(())
     }
 
+    fn next_handle_seq(&mut self, category: &str) -> u64 {
+        let entry = self.state.handle_seq.entry(category.to_string()).or_insert(0);
+        *entry = entry.saturating_add(1);
+        *entry
+    }
+
+    pub fn allocate_agent_handle(&mut self, role_token: &str) -> Result<String, RpcError> {
+        if role_token.trim() != role_token
+            || validate_option_slug(role_token).is_err()
+            || (role_token.len() == 32 && role_token.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
+            return Err(RpcError::invalid_params(format!("role_token {role_token:?} cannot form an agent handle")));
+        }
+        let seq = self.next_handle_seq(&format!("agent:{role_token}"));
+        Ok(format!("{role_token}-{seq}"))
+    }
+
+    pub fn allocate_node_handle(&mut self) -> String {
+        let seq = self.next_handle_seq("node");
+        format!("node-{seq}")
+    }
+
+    pub fn agent_uuid_by_handle(&self, handle: &str) -> Vec<String> {
+        // shortcut: linear scan is fine at current scale; add a secondary index if entity counts reach 10k+.
+        self.state.agents.values().filter(|a| a.handle == handle).map(|a| a.agent_uuid.clone()).collect()
+    }
+
+    pub fn node_uuid_by_handle(&self, handle: &str) -> Vec<String> {
+        // shortcut: linear scan is fine at current scale; add a secondary index if entity counts reach 10k+.
+        self.state.nodes.values().filter(|n| n.handle == handle).map(|n| n.node_uuid.clone()).collect()
+    }
+
     pub fn insert_node(&mut self, row: NodeRow) -> Result<(), RpcError> {
         if self.state.nodes.contains_key(&row.node_uuid) {
             return Err(RpcError::new(
                 KIND_INVALID_TRANSITION,
                 format!("node {} already exists", row.node_uuid),
                 "use a fresh UUID or update the existing row",
+            ));
+        }
+        if row.handle.trim().is_empty() {
+            return Err(RpcError::new(
+                KIND_INVALID_TRANSITION,
+                format!("node {} handle must not be empty", row.node_uuid),
+                "allocate a node handle before inserting the row",
+            ));
+        }
+        if !self.node_uuid_by_handle(&row.handle).is_empty() {
+            return Err(RpcError::new(
+                KIND_INVALID_TRANSITION,
+                format!("node handle {} is already in use", row.handle),
+                "allocate a fresh handle instead of reusing an existing one",
             ));
         }
         self.state.nodes.insert(row.node_uuid.clone(), row);
@@ -296,6 +342,20 @@ impl CoreStore {
                 KIND_INVALID_TRANSITION,
                 format!("agent {} already exists", row.agent_uuid),
                 "use a fresh UUID or update the existing row",
+            ));
+        }
+        if row.handle.trim().is_empty() {
+            return Err(RpcError::new(
+                KIND_INVALID_TRANSITION,
+                format!("agent {} handle must not be empty", row.agent_uuid),
+                "allocate an agent handle before inserting the row",
+            ));
+        }
+        if !self.agent_uuid_by_handle(&row.handle).is_empty() {
+            return Err(RpcError::new(
+                KIND_INVALID_TRANSITION,
+                format!("agent handle {} is already in use", row.handle),
+                "allocate a fresh handle instead of reusing an existing one",
             ));
         }
         let mut candidate: Vec<AgentRow> = self.state.agents.values().cloned().collect();

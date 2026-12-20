@@ -135,6 +135,7 @@ pub struct NodeWaitInfo {
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
 pub struct NodeRow {
     pub node_uuid: String,
+    pub handle: String,
     pub revision: u64,
     pub state: NodeState,
     pub attempt: u32,
@@ -422,6 +423,7 @@ pub struct QueueEntry {
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
 pub struct AgentRow {
     pub agent_uuid: String,
+    pub handle: String,
     pub display_name: String,
     pub revision: u64,
     pub state: AgentState,

@@ -77,6 +77,7 @@ fn node_matrix_covers_all_pairs_verifying_gate_and_no_self_verification() {
     // DeterministicCompleted moves Active -> Verifying; self-verification is denied.
     let mut row = NodeRow {
         node_uuid: "n-1".into(),
+        handle: "node-1".into(),
         revision: 1,
         state: NodeState::Active,
         attempt: 1,
@@ -189,6 +190,7 @@ fn group_matrix_enforces_owner_wake_and_acceptance_gate() {
 fn sample_agent(id: &str, parent: Option<&str>) -> AgentRow {
     AgentRow {
         agent_uuid: id.into(),
+        handle: id.into(),
         display_name: id.into(),
         revision: 0,
         state: AgentState::Created,
