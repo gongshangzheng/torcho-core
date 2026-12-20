@@ -508,6 +508,17 @@ impl AuthorityStore {
         Ok(())
     }
 
+    /// Rebuilds in-memory store state from durable persistence without re-running
+    /// issuance-time attenuation against already revoked/expired/consumed records.
+    pub fn restore_grant(&mut self, grant: PermissionGrant) -> Result<(), RpcError> {
+        grant.validate_basic()?;
+        if let Some(parent_id) = grant.parent_grant_id.clone() {
+            self.children_by_parent.entry(parent_id).or_default().insert(grant.grant_id.clone());
+        }
+        self.grants.insert(grant.grant_id.clone(), grant);
+        Ok(())
+    }
+
     pub fn issue_derived_grant(&mut self, child: PermissionGrant, now_ms: u64) -> Result<(), RpcError> {
         if self.grants.contains_key(&child.grant_id) {
             return Err(RpcError::invalid_params(format!("grant {:?} already exists", child.grant_id)));
@@ -753,7 +764,7 @@ impl AuthorityStore {
             domain: req.domain,
             rules: vec![PermissionRule::new(req.action, req.scope, PermissionTier::Allow)],
             expires_at_ms: Some(grant_expiry),
-            budget_limit: None,
+            budget_limit: approver_grant.budget_limit,
             revocation_epoch: approver_grant.revocation_epoch,
             one_time: true,
             consumed: false,

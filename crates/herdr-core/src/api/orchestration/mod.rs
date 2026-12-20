@@ -409,31 +409,8 @@ pub(super) async fn graph_list(core: Ctx<'_>, p: GraphListParams) -> Result<grap
 fn load_authority_store(dir: &Path) -> Result<crate::orchestration::authority::AuthorityStore, RpcError> {
     let file = crate::orchestration::persistence::load_authority(dir)?;
     let mut store = crate::orchestration::authority::AuthorityStore::new();
-    let mut roots = Vec::new();
-    let mut children = Vec::new();
     for grant in file.grants.into_values() {
-        if grant.parent_grant_id.is_none() {
-            roots.push(grant);
-        } else {
-            children.push(grant);
-        }
-    }
-    for root in roots {
-        let _ = store.insert_root_grant(root);
-    }
-    let mut remaining = children;
-    while !remaining.is_empty() {
-        let before = remaining.len();
-        let mut next = Vec::new();
-        for child in remaining {
-            if store.issue_derived_grant(child.clone(), 0).is_err() {
-                next.push(child);
-            }
-        }
-        if next.len() == before {
-            break;
-        }
-        remaining = next;
+        store.restore_grant(grant)?;
     }
     for req in file.pending_requests.into_values() {
         let _ = store.submit_request(req);
