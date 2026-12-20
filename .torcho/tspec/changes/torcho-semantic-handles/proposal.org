@@ -5,13 +5,13 @@
 
 现行 ~torcho-core~ 以 UUID 作为 ~Node~、~Agent~、~Group~ 与 ~Worktree~ 的唯一标识，所有面向模型的命令行参数、JSON 输出、事件摘要与监督手册示例都要求调用方转录完整 UUID。完整 UUID 在提示词、派发说明与终端回显中重复出现，占用上下文窗口，并且在模型抄写时容易发生错位；模型每引用一次实体，都要复制一个 36 字符的随机串。
 
-仓库内已经存在两类短标识的既有模式，说明短句柄方向与现有设计一致。第一类是 Decision 的本地短 id：~DecisionKey::short_id~ 返回 ~dec-<N>~，~qualified_id~ 返回 ~<agent_short>/dec-<N>~（~crates/herdr-core/src/orchestration/core_store/decisions.rs~ 第 36-42 行），存储键保持 ~<owner_agent_uuid>:<seq>~（第 34-36 行），解析入口 ~resolve_decision_key~ 在 ~crates/herdr-core/src/api/orchestration/core_sm_api.rs~ 第 48-56 行把 ~dec-<N>~ 与调用方 ~actor_agent_uuid~ 组合成存储键。第二类是 Decision 选项的语义 slug：~validate_option_slug~（~decisions.rs~ 第 45-57 行）在代码中校验 ~[a-z0-9_]+~、长度不小于 2、不含连字符且首尾非下划线（注释同时说明拒绝 UUID；不含连字符已排除 36 字符 UUID，32 位无连字符十六进制串由本变更的 ~role_token~ 补充拒绝）。此外 ~api/orchestration/delegate/modes.rs~ 第 60-98 行的 ~resolve_leaf~ 已经示范了多形式输入并存且歧义时显式报错的解析方式。本提案把这两类既有模式推广到 ~Agent~ 与 ~Node~，不引入第三套标识体系。
+仓库内已经存在两类短标识的既有模式，说明短句柄方向与现有设计一致。第一类是 Decision 的本地短 id：~DecisionKey::short_id~ 返回 ~dec-<N>~，~qualified_id~ 返回 ~<agent_short>/dec-<N>~（~crates/herdr-core/src/orchestration/core_store/decisions.rs~ 第 36-42 行），存储键保持 ~<owner_agent_uuid>:<seq>~（第 32-34 行），解析入口 ~resolve_decision_key~ 在 ~crates/herdr-core/src/api/orchestration/core_sm_api.rs~ 第 48-56 行把 ~dec-<N>~ 与调用方 ~actor_agent_uuid~ 组合成存储键。第二类是 Decision 选项的语义 slug：~validate_option_slug~（~decisions.rs~ 第 45-57 行）在代码中校验 ~[a-z0-9_]+~、长度不小于 2、不含连字符且首尾非下划线（注释同时说明拒绝 UUID；不含连字符已排除 36 字符 UUID，32 位无连字符十六进制串由本变更的 ~role_token~ 补充拒绝）。此外 ~api/orchestration/delegate/modes.rs~ 第 60-98 行的 ~resolve_leaf~ 已经示范了多形式输入并存且歧义时显式报错的解析方式。本提案把这两类既有模式推广到 ~Agent~ 与 ~Node~，不引入第三套标识体系。
 
 * 现有标识核查结论
 
 以下结论来自只读核查，锚点均相对仓库根目录。
 
-- ~Node~：~NodeRow.node_uuid~ 是 ~BTreeMap~ 键（~orchestration/core_sm/mod.rs~ 第 135-137 行，~orchestration/core_store/mod.rs~ 第 81-82 行），~insert_node~ 以 ~node_uuid~ 重复为拒绝条件（~core_store/mod.rs~ 第 281-290 行）。~NodeRow~ 没有任何名称或显示字段。
+- ~Node~：~NodeRow.node_uuid~ 是 ~BTreeMap~ 键（~orchestration/core_sm/mod.rs~ 第 135-137 行，~orchestration/core_store/mod.rs~ 第 81-82 行），~insert_node~ 以 ~node_uuid~ 重复为拒绝条件（~core_store/mod.rs~ 第 281-291 行）。~NodeRow~ 没有任何名称或显示字段。
 - ~Agent~：~AgentRow~ 含 ~agent_uuid~ 与 ~display_name~（~core_sm/mod.rs~ 第 423-426 行）。~display_name~ 当前由 ~api/orchestration/delegate.rs~ 第 893 行生成，格式为 ~<role> (<run_id 前 8 位>)~，例如 ~worker (0123abcd)~；它只在 ~agent.children~ / ~agent.parent~ 的紧凑摘要中作为一行摘要出现（~core_sm_api.rs~ 第 71 与 84 行，~collab/mod.rs~ 第 262-274 行），从未参与解析。~AgentRow.agent_uuid~ 的值直接取自 ~run_id~（~delegate.rs~ 第 501 行调用 ~platform::random_hex()~ 生成 32 位无连字符小写十六进制串，第 891 行用作键）。
 - ~Group~：~GroupRow.group_uuid~ 为键（~core_sm/mod.rs~ 第 594-596 行），含 ~owner_agent_uuid~ 与 ~member_agent_uuids~。~Group~ 的 ~title~ 与 ~description~ 由 item 128（~torcho-dispatch-scope~）定义，属于展示元数据，不是身份。
 - ~Decision~：主键为 ~(owner_agent_uuid, seq)~，持久化于 ~decisions~ 与 ~decision_seq~ 两个 ~BTreeMap~（~core_store/mod.rs~ 第 92-94 行）；短 id ~dec-<N>~ 只在 ~actor~ 上下文内唯一。

@@ -3,12 +3,12 @@
 #+TSPEC_TASK_MODEL: leaf-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 #+DESCRIPTION: item 179 实施任务清单（torcho-semantic-handles）。仅规划文档，与 batch-parallel-task-dispatch（item 126）在 api.rs / core_store/mod.rs / api/orchestration/mod.rs / api/types/orchestration.rs / schema/hc.openrpc.json 上保持清晰边界。
-* TODO Wave 0: 契约核验与前置门禁
+* DONE Wave 0: 契约核验与前置门禁
 :PROPERTIES:
 :ID: 6cef95fd-41d3-4374-8fb9-5fa83f2ae04e
 :END:
 只读核对 proposal.org、design.org 与 spec.org 引用的代码锚点、ID 格式（32-hex / 36-char UUID）、FORMAT_VERSION == 1 与 item 126 写域边界，不修改业务代码。
-** TODO 核验代码锚点、ID 格式与 item 126 写域边界
+** DONE 核验代码锚点、ID 格式与 item 126 写域边界
 :PROPERTIES:
 :ID: 35e886a2-0e1f-4a16-a0df-d8d5b2d6f01c
 :FILES: .torcho/tspec/changes/torcho-semantic-handles/proposal.org,.torcho/tspec/changes/torcho-semantic-handles/design.org,.torcho/tspec/changes/torcho-semantic-handles/specs/orchestration/semantic-handles/spec.org
@@ -16,6 +16,14 @@
 逐项核对 decisions.rs（第 36-42、45-57 行）、core_sm_api.rs（第 48-56 行）、core_sm/mod.rs（第 136、423、595 行）、core_store/mod.rs（第 27、77-94、281-293 行）、delegate.rs（第 501、891-918 行）、platform/mod.rs（第 552 行 random_hex 为 32 位小写十六进制）与 item 126 tasks.org 的共享写域清单，并确认 FORMAT_VERSION 仍为 1。
 *** Acceptance Criteria
 TSPEC_DIR=.torcho/tspec tspec validate torcho-semantic-handles --strict 通过且 0 errors 0 warnings；所有锚点行号与 item 126 边界核验无偏差。
+*** Evidence
+**** [PASS] 2026-12-20T21:04:14.999Z Wave 0 锚点行号、ID 格式、FORMAT_VERSION=1 与 item 126 边界核验通过
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: ad6473a9d64e30d71e54bcabb97b31d65dad2558620b9995a38cac66974e112e
+:RECORDED_AT: 2026-12-20T21:04:14.999Z
+:END:
+只读核对 decisions.rs(32-34,36-42,45-58)、core_sm_api.rs(48-56,71,84)、core_sm/mod.rs(136,423,595)、core_store/mod.rs(27,77-94,281-291,293)、platform/mod.rs(552 random_hex 32-hex)、delegate.rs(501,891-918)、collab/mod.rs(262-275)、api/types/orchestration.rs(1262,1277,1312,1370)、parking.rs(18) 与 batch-parallel-task-dispatch/tasks.org(b1260301,b1260401,b1260402)；修正 proposal.org 中 storage_key 行号(32-34)与 insert_node 结束行(291)，确认 FORMAT_VERSION=1，tspec validate --strict 0 errors 0 warnings。
 * TODO Wave 1: 句柄生成与持久化底座（2 路文件互斥，可并行）
 :PROPERTIES:
 :ID: b7067eb1-b3b3-4d02-ab2e-2c08dc48bd28

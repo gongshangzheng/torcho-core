@@ -110,6 +110,20 @@
 - 线性扫描 ~*_uuid_by_handle~ 在实体达到万级时可能成为热点；当前数百量级无需二级索引，已规划以 ~shortcut:~ 注释标注升级点。
 - 多命中歧义在正常单 core 运行下不会出现，仅会在合并或导入外来状态文件时出现；~insert_*~ 重复句柄校验为第一道防线，解析层多命中报错为第二道防线。
 
+* Wave 0 核验结论
+
+2026-12-21 已在分支 ~gongshangzheng/proposal-179-semantic-handles~ 只读核对全部代码锚点与 item 126 写域边界：
+
+- ~decisions.rs~：~storage_key~ 为第 32-34 行，~short_id~ / ~qualified_id~ 为第 36-42 行，~validate_option_slug~ 为第 45-58 行（注释写 non-UUID；代码校验长度 >= 2、不含连字符、~[a-z0-9_]~、首尾非下划线，32 位纯十六进制串由 ~role_token~ 补充拒绝）。
+- ~core_sm_api.rs~：~resolve_decision_key~ 为第 48-56 行，~project_compact_child~ 调用点为第 71 与 84 行。
+- ~core_sm/mod.rs~：~NodeRow~ 第 136 行，~AgentRow~ 第 423 行，~GroupRow~ 第 595 行。
+- ~core_store/mod.rs~：~FORMAT_VERSION = 1~（第 27 行），~CoreStateFile~ 第 77-94 行（带 ~#[serde(deny_unknown_fields)]~，~decisions~ 第 92 行，~decision_seq~ 第 94 行），~insert_node~ 第 281-291 行，~insert_agent~ 自第 293 行起。
+- ~platform/mod.rs~ 第 552 行 ~random_hex()~ 生成 32 位小写十六进制串；~delegate.rs~ 第 501 行调用 ~random_hex()~ 作为 ~run_id~，第 891-918 行构造并插入 ~AgentRow~ / ~NodeRow~（当前以 ~let _ =~ 忽略错误）。
+- ~collab/mod.rs~：~CompactAgentSummary~ 第 262-267 行，~project_compact_child~ 第 269-275 行。
+- ~api/types/orchestration.rs~：~AgentChildrenResult~ 第 1262 行，~AgentParentResult~ 第 1277 行，~DecisionSubmitResult~ 第 1312 行，~DecisionView~ 第 1370 行。
+- ~orchestration/run/parking.rs~ 第 18 行 ~RELEASE_CONDITION~ 已使用 ~<dec-N>~ 且不含实体 UUID，无需修改。
+- item 126（~batch-parallel-task-dispatch/tasks.org~）共享写域：~b1260301~ 声明 ~orchestration/mod.rs~、~api/orchestration/mod.rs~、~api.rs~、~api/types/orchestration.rs~、~schema/hc.openrpc.json~；~b1260401~ 声明 ~cli/orch.rs~、~cli/tests.rs~；~b1260402~ 声明 ~skill/supervision.md~、~skills/torcho/SKILL.md~、~tests/cli_docs.rs~、~tests/skill.rs~；item 126 未声明 ~core_store/mod.rs~。本变更边界无偏差。
+
 * 验证证据
 
 各 Rust 叶子在 ~*** Acceptance Criteria~ 指定精确测试命令；隔离端到端测试使用 ~HC_SESSION~ 与 ~/var/tmp~ scratch XDG 目录并在结束时清理。所有 Cargo 构建与测试遵守共享 target 目录串行规则，不设置 ~CARGO_TARGET_DIR~，不在工作树创建 ~target~。
