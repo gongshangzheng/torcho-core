@@ -2,6 +2,7 @@
 //! write leases. None of them references a run; the run side keeps that
 //! reference, so a lost run cannot lock a workspace or hide a lease.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -20,6 +21,7 @@ pub struct RepoRecord {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct WorkspaceRecord {
     pub workspace_id: String,
     /// Goes up on every metadata change; identity is id and generation.
@@ -73,6 +75,7 @@ pub struct LeaseRecord {
 
 /// The workspace file's on-disk shape.
 #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct WorkspaceFile {
     #[serde(default)]
     pub repos: BTreeMap<String, RepoRecord>,
@@ -87,6 +90,121 @@ pub struct LeaseFile {
     pub leases: BTreeMap<String, LeaseRecord>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub generations: BTreeMap<String, u64>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum CheckoutMode {
+    #[default]
+    Full,
+    Sparse,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum ManagedLinkKind {
+    Symlink,
+    Junction,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum ManagedLinkMode {
+    Shared,
+    PerTask,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ManagedLinkRecord {
+    pub worktree_rel_path: String,
+    pub target_path: String,
+    pub link_kind: ManagedLinkKind,
+    pub mode: ManagedLinkMode,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PerTaskOutputRecord {
+    pub worktree_rel_path: String,
+    pub logical_root: String,
+    pub base_path: String,
+    pub partition_key: String,
+    pub output_path: String,
+    pub worktree_uuid: String,
+    pub generation: u64,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PreservedLink {
+    pub worktree_rel_path: String,
+    pub target_path: String,
+    pub link_kind: ManagedLinkKind,
+    pub mode: ManagedLinkMode,
+}
+
+/// Sole holder identity enforcing bidirectional one-to-one worktree-to-agent
+/// exclusivity and Git lock holder attribution under the 2d3a35f contract.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(deny_unknown_fields)]
+pub struct WorktreeHolderKey {
+    pub agent_uuid: String,
+    pub worktree_uuid: String,
+    pub generation: u64,
+}
+
+impl WorktreeHolderKey {
+    pub fn matches_worktree(&self, worktree_uuid: &str, generation: u64) -> bool {
+        self.worktree_uuid == worktree_uuid && self.generation == generation
+    }
+}
+
+/// Node waiting reason for privileged intervention; `needs_human` is disallowed
+/// by the 2d3a35f contract so callers must record `needs_authority`.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum WaitReason {
+    NeedsAuthority,
+}
+
+impl WaitReason {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            WaitReason::NeedsAuthority => "needs_authority",
+        }
+    }
+}
+
+/// Backend-authoritative receipt for a provisioned worktree generation; never
+/// written into the worktree root (`.worktree.json` is forbidden).
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ProvisioningReceipt {
+    pub worktree_uuid: String,
+    pub generation: u64,
+    pub provisioned_ms: u64,
+    pub checkout_mode: CheckoutMode,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sparse_rules: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub env: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub managed_links: Vec<ManagedLinkRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub per_task_outputs: Vec<PerTaskOutputRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub copied_files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exclusive_holder: Option<WorktreeHolderKey>,
+}
+
+impl ProvisioningReceipt {
+    pub fn is_exclusively_held_by(&self, holder: &WorktreeHolderKey) -> bool {
+        holder.matches_worktree(&self.worktree_uuid, self.generation) && self.exclusive_holder.as_ref() == Some(holder)
+    }
 }
 
 #[cfg(test)]
