@@ -3,7 +3,7 @@
 mod common;
 
 use common::orchestration::{
-    COORDINATOR, LEAF_ID, attach_openspec_bin, delegate_call, scratch_repo_with_openspec, session_stopped, start,
+    COORDINATOR, LEAF_ID, attach_tspec_bin, delegate_call, scratch_repo_with_tspec, session_stopped, start,
 };
 use common::{Conn, Session};
 use serde_json::{Value, json};
@@ -11,7 +11,7 @@ use std::time::Duration;
 
 fn window_session() -> Session {
     let mut s = session_stopped();
-    assert!(attach_openspec_bin(&mut s).is_some(), "openspec and working node must be available on PATH");
+    assert!(attach_tspec_bin(&mut s).is_some(), "tspec and working node must be available on PATH");
     start(&s);
     s
 }
@@ -83,7 +83,7 @@ fn role_defaults_and_window_overrides_control_the_desktop_space_label() {
             caller_labels["herdr.space"] = json!(space);
         }
         let parent = start_caller(&mut conn, caller_labels);
-        let repo = scratch_repo_with_openspec(&s.root);
+        let repo = scratch_repo_with_tspec(&s.root);
         let mut params = delegate_params(&repo, role, Some(&parent), json!(["sleep", "30"]));
         if let Some(window) = window {
             params["window"] = json!(window);
@@ -121,7 +121,7 @@ fn explicit_tab_without_calling_space_refuses_before_writes_and_auto_stays_headl
     let s = window_session();
     let mut conn = long_conn(&s);
     let parent = start_caller(&mut conn, json!({"herdr.tab": "tab-parent"}));
-    let repo = scratch_repo_with_openspec(&s.root);
+    let repo = scratch_repo_with_tspec(&s.root);
     let runs_before = conn.call(10, "run.list", json!({}))["result"].clone();
     let workspaces_before = conn.call(11, "workspace.list", json!({}))["result"].clone();
     let terminals_before = conn.call(13, "terminal.list", json!({"all": true}))["result"]["terminals"]

@@ -32,8 +32,8 @@ fn architect_and_planner_contracts_keep_distinct_boundaries() {
     let planner = built_in_body(WorkRole::Planner);
     assert!(architect.contains("AGENTS.md is the only repository file you may write"));
     assert!(architect.contains("architecture decisions"));
-    assert!(!architect.contains("openspec/changes/** and openspec/specs/**"));
-    assert!(planner.contains("openspec/changes/** and openspec/specs/**"));
+    assert!(!architect.contains(".torcho/tspec/changes/** and .torcho/tspec/specs/**"));
+    assert!(planner.contains(".torcho/tspec/changes/** and .torcho/tspec/specs/**"));
     assert!(planner.contains("Orchestrate supervised work"));
     assert!(planner.contains("Do not implement business changes yourself"));
     assert!(!planner.contains("AGENTS.md is the only repository file"));

@@ -1,4 +1,4 @@
-//! The change's leaf graph as the OpenSpec CLI reports it: the CLI seam, the
+//! The change's leaf graph as the tspec CLI reports it: the CLI seam, the
 //! parsed leaves, the startable rule, the write-domain and resource claims, and
 //! the glob intersection two claims conflict on. Nothing here reads Org text.
 
@@ -14,11 +14,16 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 
-pub const KIND_UNAVAILABLE: &str = "openspec_unavailable";
-pub const KIND_UNREADABLE: &str = "openspec_unreadable";
+pub const KIND_UNAVAILABLE: &str = "tspec_unavailable";
+pub const KIND_UNREADABLE: &str = "tspec_unreadable";
 pub const KIND_WRITE_DOMAIN: &str = "write_domain_conflict";
 pub const KIND_RESOURCE: &str = "resource_conflict";
 pub const KIND_NOT_REGISTERED: &str = "repository_not_registered";
+
+pub const TSPEC_BIN: &str = "tspec";
+pub const TSPEC_DIR_ENV: &str = "TSPEC_DIR";
+pub const DEFAULT_PLANNING_DIR: &str = ".torcho/tspec";
+pub const FALLBACK_PLANNING_DIR: &str = "tspec";
 
 /// The checkout token prefix: a resource named `worktree/<name>` is both the
 /// mutual exclusion between its leaves and the workspace name admission asks
@@ -78,7 +83,7 @@ pub struct Delivery {
     pub cancelled: bool,
 }
 
-/// The document `openspec task graph --change <change> --json` writes.
+/// The document `tspec task graph --change <change> --json` writes.
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Document {
     #[serde(default)]
@@ -161,11 +166,11 @@ pub struct Run {
 
 /// The CLI seam: every call a test may substitute goes through a function with
 /// this shape, so the rule that the CLI is the source of truth never turns into
-/// a spawned process in a unit test. The slice is the OpenSpec subcommand and
+/// a spawned process in a unit test. The slice is the tspec subcommand and
 /// its arguments, without `-C`.
 pub type Runner<'a> = dyn Fn(&Path, &[&str]) -> Run + 'a;
 
-/// Where the OpenSpec root is resolved from and which change is read.
+/// Where the tspec root is resolved from and which change is read.
 pub struct Target<'a> {
     pub checkout: &'a Path,
     pub change: &'a str,
@@ -174,15 +179,65 @@ pub struct Target<'a> {
 /// The arguments of the two commands this module runs.
 pub const GRAPH_ARGS: &[&str] = &["task", "graph", "--change", "--full", "--json"];
 pub const VALIDATE_ARGS: &[&str] = &["validate", "--strict", "--json"];
-pub const OPENSPEC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+pub const TSPEC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+fn validate_planning_dir_override(raw: &str) -> Option<PathBuf> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('/')
+        || trimmed.starts_with('\\')
+        || (trimmed.len() >= 2 && trimmed.as_bytes()[0].is_ascii_alphabetic() && trimmed.as_bytes()[1] == b':')
+    {
+        return None;
+    }
+    let mut normalized = PathBuf::new();
+    for segment in trimmed.split(['/', '\\']) {
+        match segment {
+            "" | "." => continue,
+            ".." => {
+                if !normalized.pop() {
+                    return None;
+                }
+            }
+            part => normalized.push(part),
+        }
+    }
+    if normalized.as_os_str().is_empty() { None } else { Some(normalized) }
+}
+
+fn resolve_planning_dir_with_override(checkout: &Path, override_dir: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    if let Some(raw) = override_dir {
+        let raw_str = raw.to_str()?;
+        return validate_planning_dir_override(raw_str);
+    }
+    if checkout.join(DEFAULT_PLANNING_DIR).is_dir() {
+        return Some(PathBuf::from(DEFAULT_PLANNING_DIR));
+    }
+    if checkout.join(FALLBACK_PLANNING_DIR).is_dir() {
+        return Some(PathBuf::from(FALLBACK_PLANNING_DIR));
+    }
+    None
+}
+
+fn apply_planning_dir_env(checkout: &Path, override_dir: Option<&std::ffi::OsStr>) -> Option<&'static str> {
+    if override_dir.is_none() && checkout.join(DEFAULT_PLANNING_DIR).is_dir() {
+        Some(DEFAULT_PLANNING_DIR)
+    } else {
+        None
+    }
+}
 
 pub fn command(checkout: &Path, args: &[&str]) -> String {
-    format!("openspec {} -C {}", args.join(" "), checkout.display())
+    format!("{TSPEC_BIN} {} -C {}", args.join(" "), checkout.display())
 }
 
 pub async fn run_async_with_timeout(checkout: &Path, args: &[&str], timeout: std::time::Duration) -> Run {
     let _permit = crate::orchestration::subprocess_permit().await;
-    let mut cmd = tokio::process::Command::new("openspec");
+    let mut cmd = tokio::process::Command::new(TSPEC_BIN);
+    let override_dir = std::env::var_os(TSPEC_DIR_ENV);
+    if let Some(dir) = apply_planning_dir_env(checkout, override_dir.as_deref()) {
+        cmd.env(TSPEC_DIR_ENV, dir);
+    }
     cmd.args(args).arg("-C").arg(checkout).kill_on_drop(true);
     match tokio::time::timeout(timeout, cmd.output()).await {
         Ok(Ok(output)) => Run {
@@ -204,11 +259,16 @@ pub async fn run_async_with_timeout(checkout: &Path, args: &[&str], timeout: std
 }
 
 pub async fn run_async(checkout: &Path, args: &[&str]) -> Run {
-    run_async_with_timeout(checkout, args, OPENSPEC_TIMEOUT).await
+    run_async_with_timeout(checkout, args, TSPEC_TIMEOUT).await
 }
 
 pub fn run(checkout: &Path, args: &[&str]) -> Run {
-    let output = std::process::Command::new("openspec").args(args).arg("-C").arg(checkout).output();
+    let mut cmd = std::process::Command::new(TSPEC_BIN);
+    let override_dir = std::env::var_os(TSPEC_DIR_ENV);
+    if let Some(dir) = apply_planning_dir_env(checkout, override_dir.as_deref()) {
+        cmd.env(TSPEC_DIR_ENV, dir);
+    }
+    let output = cmd.args(args).arg("-C").arg(checkout).output();
     match output {
         Ok(output) => Run {
             command: command(checkout, args),
@@ -240,7 +300,7 @@ pub fn read(target: &Target<'_>, runner: &Runner<'_>) -> Result<Vec<Leaf>, RpcEr
 }
 
 /// Async version of [`read`] using bounded-concurrency `tokio::process::Command`
-/// with `OPENSPEC_TIMEOUT`.
+/// with `TSPEC_TIMEOUT`.
 pub async fn read_async(target: &Target<'_>) -> Result<Vec<Leaf>, RpcError> {
     let args = graph_args(target.change);
     let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -248,7 +308,7 @@ pub async fn read_async(target: &Target<'_>) -> Result<Vec<Leaf>, RpcError> {
     parse_read_output(&run)
 }
 
-/// In-process content-addressed cache for the two OpenSpec queries. Only
+/// In-process content-addressed cache for the two tspec queries. Only
 /// successful answers are stored; the key hashes the change directory, the
 /// specs tree, the repository's HEAD and the exact command arguments, so any
 /// edit to either side produces a miss. The cache is bounded and exists per
@@ -324,9 +384,14 @@ fn hash_tree(hasher: &mut Sha256, root: &Path, dir: &Path) -> io::Result<()> {
 /// exact command arguments, and every byte under that change and the specs
 /// tree, plus the repository's HEAD. Any unreadable input disables the cache
 /// for the call, so the CLI still answers and its error reaches the caller.
-fn content_key(target: &Target<'_>, args: &[String]) -> Option<String> {
-    let openspec = target.checkout.join("openspec");
-    let change_dir = openspec.join("changes").join(target.change);
+fn content_key_with_override(
+    target: &Target<'_>,
+    args: &[String],
+    override_dir: Option<&std::ffi::OsStr>,
+) -> Option<String> {
+    let rel_root = resolve_planning_dir_with_override(target.checkout, override_dir)?;
+    let tspec_root = target.checkout.join(&rel_root);
+    let change_dir = tspec_root.join("changes").join(target.change);
     if !change_dir.is_dir() {
         return None;
     }
@@ -334,24 +399,35 @@ fn content_key(target: &Target<'_>, args: &[String]) -> Option<String> {
     let mut hasher = Sha256::new();
     hasher.update(canonical.to_string_lossy().as_bytes());
     hasher.update([0]);
+    hasher.update(rel_root.to_string_lossy().as_bytes());
+    hasher.update([0]);
     hasher.update(target.change.as_bytes());
     hasher.update([0]);
     for arg in args {
         hasher.update(arg.as_bytes());
         hasher.update([0]);
     }
-    hash_tree(&mut hasher, &openspec, &change_dir).ok()?;
-    let specs = openspec.join("specs");
+    hash_tree(&mut hasher, &tspec_root, &change_dir).ok()?;
+    let specs = tspec_root.join("specs");
     if specs.is_dir() {
-        hash_tree(&mut hasher, &openspec, &specs).ok()?;
+        hash_tree(&mut hasher, &tspec_root, &specs).ok()?;
     }
-    if let Ok(config) = std::fs::read(openspec.join("config.yaml")) {
-        hasher.update(config);
+    for name in ["config.yaml", "config.yml"] {
+        if let Ok(config) = std::fs::read(tspec_root.join(name)) {
+            hasher.update(name.as_bytes());
+            hasher.update([0]);
+            hasher.update(config);
+        }
     }
     if let Ok(head) = std::fs::read(target.checkout.join(".git/HEAD")) {
         hasher.update(head);
     }
     Some(format!("{:x}", hasher.finalize()))
+}
+
+fn content_key(target: &Target<'_>, args: &[String]) -> Option<String> {
+    let override_dir = std::env::var_os(TSPEC_DIR_ENV);
+    content_key_with_override(target, args, override_dir.as_deref())
 }
 
 async fn memoized<T, Fut>(cache: &'static ContentCache<T>, key: Option<String>, produce: Fut) -> Result<T, RpcError>
@@ -390,7 +466,7 @@ pub async fn accepted_async_cached(target: &Target<'_>) -> Result<(), RpcError> 
     memoized(&ACCEPTED_CACHE, key, accepted_async(target)).await
 }
 
-/// Pure parser for `openspec task graph --change <c> --json` output.
+/// Pure parser for `tspec task graph --change <c> --json` output.
 pub fn parse_read_output(run: &Run) -> Result<Vec<Leaf>, RpcError> {
     let hint = "a change whose graph cannot be read is refused for this pass; it is not a change with no work";
     if run.status != Some(0) {
@@ -750,14 +826,14 @@ struct Issue {
 }
 
 /// Whether the change's artifacts are accepted, which every leaf's readiness
-/// depends on. One `openspec validate --strict --json` per change per pass.
+/// depends on. One `tspec validate --strict --json` per change per pass.
 pub fn accepted(target: &Target<'_>, runner: &Runner<'_>) -> Result<(), RpcError> {
     let run = call(runner, target.checkout, &validate_args(target.change));
     parse_accepted_output(target.change, &run)
 }
 
 /// Async version of [`accepted`] using bounded-concurrency `tokio::process::Command`
-/// with `OPENSPEC_TIMEOUT`.
+/// with `TSPEC_TIMEOUT`.
 pub async fn accepted_async(target: &Target<'_>) -> Result<(), RpcError> {
     let args = validate_args(target.change);
     let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -765,7 +841,7 @@ pub async fn accepted_async(target: &Target<'_>) -> Result<(), RpcError> {
     parse_accepted_output(target.change, &run)
 }
 
-/// Pure parser for `openspec validate <c> --strict --json` output.
+/// Pure parser for `tspec validate <c> --strict --json` output.
 pub fn parse_accepted_output(change: &str, run: &Run) -> Result<(), RpcError> {
     let hint = "a leaf is admitted only from an accepted change; fix the artifact the validation report names, then wake admission again";
     if run.status != Some(0) {

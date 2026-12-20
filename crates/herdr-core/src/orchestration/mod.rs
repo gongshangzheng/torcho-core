@@ -36,7 +36,7 @@ use std::path::Path;
 /// The directory every orchestration file lives in, under the session state dir.
 pub const DIR: &str = "orchestration";
 
-/// Maximum concurrent orchestration subprocesses (`git`, `lsof`, `openspec`, probes).
+/// Maximum concurrent orchestration subprocesses (`git`, `lsof`, `tspec`, probes).
 pub const ORCH_SUBPROCESS_LIMIT: usize = 8;
 
 static SUBPROCESS_SEM: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(ORCH_SUBPROCESS_LIMIT);

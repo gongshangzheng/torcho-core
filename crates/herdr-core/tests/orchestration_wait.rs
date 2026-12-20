@@ -3,7 +3,7 @@
 mod common;
 
 use common::orchestration::{
-    COORDINATOR, LEAF_ID, attach_openspec_bin, delegate_call, scratch_repo_with_openspec, session_stopped, start,
+    COORDINATOR, LEAF_ID, attach_tspec_bin, delegate_call, scratch_repo_with_tspec, session_stopped, start,
 };
 use common::{Conn, Session};
 use serde_json::{Value, json};
@@ -11,7 +11,7 @@ use std::io::{BufRead, ErrorKind, Write};
 use std::time::{Duration, Instant};
 
 fn delegate(s: &Session, acceptance: &str) -> Value {
-    let repo = scratch_repo_with_openspec(&s.root);
+    let repo = scratch_repo_with_tspec(&s.root);
     let mut conn = s.connect();
     conn.writer.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
     let reply = delegate_call(
@@ -32,7 +32,7 @@ fn delegate(s: &Session, acceptance: &str) -> Value {
 
 fn session() -> Session {
     let mut s = session_stopped();
-    assert!(attach_openspec_bin(&mut s).is_some(), "openspec and working node must be available on PATH");
+    assert!(attach_tspec_bin(&mut s).is_some(), "tspec and working node must be available on PATH");
     start(&s);
     s
 }

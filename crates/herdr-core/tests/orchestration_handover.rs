@@ -3,7 +3,7 @@
 mod common;
 
 use common::orchestration::{
-    COORDINATOR, LEAF_ID, attach_openspec_bin, scratch_repo_with_openspec, session_stopped, start,
+    COORDINATOR, LEAF_ID, attach_tspec_bin, scratch_repo_with_tspec, session_stopped, start,
     torcho_bin,
 };
 use serde_json::{Value, json};
@@ -18,10 +18,10 @@ fn long_conn(s: &common::Session) -> common::Conn {
 #[test]
 fn runtime_parent_exit_converges_orphan_and_workspace_delegate_continues_with_incremented_generation() {
     let mut s = session_stopped();
-    assert!(attach_openspec_bin(&mut s).is_some(), "openspec and working node required");
+    assert!(attach_tspec_bin(&mut s).is_some(), "tspec and working node required");
     start(&s);
 
-    let repo = scratch_repo_with_openspec(&s.root);
+    let repo = scratch_repo_with_tspec(&s.root);
     let parent_flag = s.root.join("exit-parent");
     let parent_addr = s.json(&[
         "run",
@@ -141,7 +141,7 @@ fn runtime_parent_exit_converges_orphan_and_workspace_delegate_continues_with_in
 #[test]
 fn pruned_parent_classifies_orphaned_on_recover_and_pre_exit_verified_stays_in_handover() {
     let s = session_stopped();
-    let repo = scratch_repo_with_openspec(&s.root);
+    let repo = scratch_repo_with_tspec(&s.root);
     let state_dir = s.root.join("state/herdr-core/test");
     let orch_dir = state_dir.join("orchestration");
     std::fs::create_dir_all(&orch_dir).unwrap();
@@ -272,8 +272,8 @@ fn pruned_parent_classifies_orphaned_on_recover_and_pre_exit_verified_stays_in_h
 #[test]
 fn holder_lost_parks_needs_authority_with_blocked_lease_and_workspace_delegate_refuses_active_or_blocked() {
     let mut s = session_stopped();
-    assert!(attach_openspec_bin(&mut s).is_some(), "openspec and working node required");
-    let repo = scratch_repo_with_openspec(&s.root);
+    assert!(attach_tspec_bin(&mut s).is_some(), "tspec and working node required");
+    let repo = scratch_repo_with_tspec(&s.root);
     let state_dir = s.root.join("state/herdr-core/test");
     let orch_dir = state_dir.join("orchestration");
     std::fs::create_dir_all(&orch_dir).unwrap();

@@ -6,7 +6,7 @@
 mod common;
 
 use common::orchestration::{
-    COORDINATOR, delegate_call, scratch_repo_with_openspec, session_stopped, start, write_token_file,
+    COORDINATOR, delegate_call, scratch_repo_with_tspec, session_stopped, start, write_token_file,
 };
 use herdr_core::orchestration::authority::{
     ACTION_CODE_WRITE, AuthorityDomain, AuthorityStore, GrantStatus, PermissionGrant, PermissionRule, PermissionTier,
@@ -260,7 +260,7 @@ fn delegate_opt_in_default_enforced_and_failed_closed_lifecycle() {
     }
     write_token_file(&s, COORDINATOR.as_bytes(), 0o600);
     start(&s);
-    let repo = scratch_repo_with_openspec(&s.root);
+    let repo = scratch_repo_with_tspec(&s.root);
     let outside_canary = s.root.join("outside-delegate-canary.txt");
     fs::write(&outside_canary, "intact\n").expect("write outside canary");
     let token_path = s.root.join("config/torcho/coordinator.token");

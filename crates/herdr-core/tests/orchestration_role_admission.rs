@@ -3,7 +3,7 @@
 mod common;
 
 use common::orchestration::{
-    COORDINATOR, attach_openspec_bin, delegate_call, seed, session, session_stopped, start, torcho_bin,
+    COORDINATOR, attach_tspec_bin, delegate_call, seed, session, session_stopped, start, torcho_bin,
 };
 use common::{Conn, Session, wait_until};
 use serde_json::{Value, json};
@@ -12,7 +12,7 @@ use std::process::{Command, Output};
 
 fn delegate_session() -> Session {
     let mut s = session_stopped();
-    assert!(attach_openspec_bin(&mut s).is_some(), "openspec and working node must be available on PATH");
+    assert!(attach_tspec_bin(&mut s).is_some(), "tspec and working node must be available on PATH");
     start(&s);
     s
 }
@@ -33,8 +33,10 @@ fn repo_with_leaf(s: &Session, name: &str, n: u32, hint: Option<&str>) -> (PathB
     git(&repo, &["config", "user.email", "t@t.t"]);
     git(&repo, &["config", "user.name", "t"]);
     std::fs::write(repo.join("f.txt"), "hi\n").expect("file");
-    let change = repo.join("openspec/changes/demo");
+    let tspec_root = repo.join(".torcho/tspec");
+    let change = tspec_root.join("changes/demo");
     std::fs::create_dir_all(change.join("specs/demo")).expect("change dirs");
+    std::fs::write(tspec_root.join("config.yaml"), "schema: spec-driven-org\n").expect("config");
     std::fs::write(change.join(".openspec.yaml"), "schema: spec-driven-org\ncreated: 2026-12-15\n").expect("yaml");
     std::fs::write(change.join("proposal.org"), "#+TITLE: Proposal\n\n* Why\n\nBecause tests need it.\n")
         .expect("proposal");
@@ -49,7 +51,7 @@ fn repo_with_leaf(s: &Session, name: &str, n: u32, hint: Option<&str>) -> (PathB
     std::fs::write(
         change.join("tasks.org"),
         format!(
-            "#+TITLE: Tasks\n#+STARTUP: num\n#+OPENSPEC_TASK_MODEL: leaf-v1\n#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED\n\n* TODO Parent\n:PROPERTIES:\n:ID: 11111111-1111-4111-8111-111111111111\n:END:\nParent.\n** TODO Leaf {n}\n:PROPERTIES:\n:ID: {id}\n{role_line}:END:\nDo leaf {n}.\n"
+            "#+TITLE: Tasks\n#+STARTUP: num\n#+TSPEC_TASK_MODEL: leaf-v1\n#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED\n\n* TODO Parent\n:PROPERTIES:\n:ID: 11111111-1111-4111-8111-111111111111\n:END:\nParent.\n** TODO Leaf {n}\n:PROPERTIES:\n:ID: {id}\n{role_line}:END:\nDo leaf {n}.\n"
         ),
     )
     .expect("tasks");

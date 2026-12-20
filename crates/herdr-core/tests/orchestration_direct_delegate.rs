@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::orchestration::{COORDINATOR, attach_openspec_bin, delegate_call, session_stopped, start, torcho_bin};
+use common::orchestration::{COORDINATOR, attach_tspec_bin, delegate_call, session_stopped, start, torcho_bin};
 use common::{Conn, Session};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -60,8 +60,10 @@ fn init_repo(repo: &Path) -> PathBuf {
 }
 
 fn write_tasks_org(repo: &Path, files: &str, resources: &str) {
-    let change = repo.join("openspec/changes/demo");
+    let tspec_root = repo.join(".torcho/tspec");
+    let change = tspec_root.join("changes/demo");
     std::fs::create_dir_all(change.join("specs/demo")).expect("change dirs");
+    std::fs::write(tspec_root.join("config.yaml"), "schema: spec-driven-org\n").expect("config");
     std::fs::write(change.join(".openspec.yaml"), "schema: spec-driven-org\ncreated: 2026-12-12\n").expect("yaml");
     std::fs::write(change.join("proposal.org"), "#+TITLE: Proposal\n\n* Why\n\nBecause tests need it.\n")
         .expect("proposal");
@@ -74,7 +76,7 @@ fn write_tasks_org(repo: &Path, files: &str, resources: &str) {
     std::fs::write(
         change.join("tasks.org"),
         format!(
-            "#+TITLE: Tasks\n#+STARTUP: num\n#+OPENSPEC_TASK_MODEL: leaf-v1\n#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED\n\n* TODO Demo parent\n:PROPERTIES:\n:ID: 11111111-1111-4111-8111-111111111111\n:END:\nParent.\n** TODO Demo leaf\n:PROPERTIES:\n:ID: check-readme\n:FILES: {files}\n:RESOURCES: {resources}\n:END:\nDo the thing.\n"
+            "#+TITLE: Tasks\n#+STARTUP: num\n#+TSPEC_TASK_MODEL: leaf-v1\n#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED\n\n* TODO Demo parent\n:PROPERTIES:\n:ID: 11111111-1111-4111-8111-111111111111\n:END:\nParent.\n** TODO Demo leaf\n:PROPERTIES:\n:ID: check-readme\n:FILES: {files}\n:RESOURCES: {resources}\n:END:\nDo the thing.\n"
         ),
     )
     .expect("tasks");
@@ -875,7 +877,7 @@ fn direct_delegate_runs_without_openspec_and_covers_lifecycle_handover_and_audit
 #[test]
 fn direct_and_openspec_runs_share_admission_conflicts_and_graph_projection() {
     let mut s = direct_session_stopped();
-    assert!(attach_openspec_bin(&mut s).is_some(), "openspec and working node must be available on PATH");
+    assert!(attach_tspec_bin(&mut s).is_some(), "tspec and working node must be available on PATH");
     start(&s);
     let repo = init_graph_repo(&s.root);
     register_repo(&s, &repo);

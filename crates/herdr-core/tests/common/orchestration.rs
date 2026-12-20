@@ -108,9 +108,9 @@ pub fn prepend_path(s: &mut Session, dir: &Path) {
     s.env.push(("PATH".into(), joined));
 }
 
-pub fn attach_openspec_bin(s: &mut Session) -> Option<PathBuf> {
-    let openspec = std::env::var_os("OPENSPEC").map(PathBuf::from).or_else(|| {
-        std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join("openspec")).find(|p| p.exists())
+pub fn attach_tspec_bin(s: &mut Session) -> Option<PathBuf> {
+    let tspec = std::env::var_os("TSPEC").map(PathBuf::from).or_else(|| {
+        std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join("tspec")).find(|p| p.exists())
     })?;
     let node = std::env::var_os("HC_TEST_NODE")
         .map(PathBuf::from)
@@ -125,9 +125,9 @@ pub fn attach_openspec_bin(s: &mut Session) -> Option<PathBuf> {
     if !ok {
         return None;
     }
-    let bin = s.root.join("openspec-bin");
+    let bin = s.root.join("tspec-bin");
     std::fs::create_dir_all(&bin).ok()?;
-    for (name, target) in [("openspec", openspec.as_path()), ("node", node.as_path())] {
+    for (name, target) in [("tspec", tspec.as_path()), ("node", node.as_path())] {
         let link = bin.join(name);
         let _ = std::fs::remove_file(&link);
         #[cfg(unix)]
@@ -137,7 +137,7 @@ pub fn attach_openspec_bin(s: &mut Session) -> Option<PathBuf> {
     Some(bin)
 }
 
-pub fn scratch_repo_with_openspec(root: &Path) -> PathBuf {
+pub fn scratch_repo_with_tspec(root: &Path) -> PathBuf {
     let repo = root.join("repo");
     std::fs::create_dir_all(&repo).expect("repo dir");
     let run = |args: &[&str]| {
@@ -148,8 +148,10 @@ pub fn scratch_repo_with_openspec(root: &Path) -> PathBuf {
     run(&["config", "user.email", "t@t.t"]);
     run(&["config", "user.name", "t"]);
     std::fs::write(repo.join("f.txt"), "hi\n").expect("file");
-    let change = repo.join("openspec/changes/demo");
+    let tspec_root = repo.join(".torcho/tspec");
+    let change = tspec_root.join("changes/demo");
     std::fs::create_dir_all(change.join("specs/demo")).expect("change dirs");
+    std::fs::write(tspec_root.join("config.yaml"), "schema: spec-driven-org\n").expect("config");
     std::fs::write(change.join(".openspec.yaml"), "schema: spec-driven-org\ncreated: 2026-12-12\n").expect("yaml");
     std::fs::write(change.join("proposal.org"), "#+TITLE: Proposal\n\n* Why\n\nBecause tests need it.\n")
         .expect("proposal");
@@ -162,7 +164,7 @@ pub fn scratch_repo_with_openspec(root: &Path) -> PathBuf {
     std::fs::write(
         change.join("tasks.org"),
         format!(
-            "#+TITLE: Tasks\n#+STARTUP: num\n#+OPENSPEC_TASK_MODEL: leaf-v1\n#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED\n\n* TODO Demo parent\n:PROPERTIES:\n:ID: 11111111-1111-4111-8111-111111111111\n:END:\nParent.\n** TODO Demo leaf\n:PROPERTIES:\n:ID: {LEAF_ID}\n:END:\nDo the thing.\n"
+            "#+TITLE: Tasks\n#+STARTUP: num\n#+TSPEC_TASK_MODEL: leaf-v1\n#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED\n\n* TODO Demo parent\n:PROPERTIES:\n:ID: 11111111-1111-4111-8111-111111111111\n:END:\nParent.\n** TODO Demo leaf\n:PROPERTIES:\n:ID: {LEAF_ID}\n:END:\nDo the thing.\n"
         ),
     )
     .expect("tasks");

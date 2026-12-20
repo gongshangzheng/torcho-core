@@ -4,7 +4,7 @@ mod common;
 
 use common::framed::Viewer;
 use common::orchestration::{
-    COORDINATOR, LEAF_ID, attach_openspec_bin, delegate_call, scratch_repo_with_openspec, session_stopped, start,
+    COORDINATOR, LEAF_ID, attach_tspec_bin, delegate_call, scratch_repo_with_tspec, session_stopped, start,
     torcho_bin,
 };
 use herdr_core::wire;
@@ -31,9 +31,9 @@ fn run_terminal_io_uses_the_original_live_terminal_and_requires_send_authority()
     let mut s = session_stopped();
     s.env.push(("HC_DRAFT_MS".into(), "10000".into()));
     s.env.push(("HC_QUIET_MS".into(), "300".into()));
-    assert!(attach_openspec_bin(&mut s).is_some());
+    assert!(attach_tspec_bin(&mut s).is_some());
     start(&s);
-    let repo = scratch_repo_with_openspec(&s.root);
+    let repo = scratch_repo_with_tspec(&s.root);
     let mut conn = s.connect();
     conn.writer.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
     let reply = delegate_call(

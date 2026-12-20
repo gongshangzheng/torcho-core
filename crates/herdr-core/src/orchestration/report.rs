@@ -222,7 +222,7 @@ pub fn bound_to_own_attempt(record: &Run) -> bool {
 // child 2's verdict module reads; this module owns getting the facts to it.
 //
 // The commands are declared per task leaf in the change's tasks.org, read
-// through the OpenSpec CLI's leaf document with a serde-default field — the
+// through the tspec CLI's leaf document with a serde-default field — the
 // daemon never parses Org text. Until the CLI fork reports the `accept` key
 // the leaf model does not yet carry, the declared set is empty, and child
 // 2's shipped `acceptance_passed` refuses an empty set: no acceptance, no

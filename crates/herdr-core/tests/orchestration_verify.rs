@@ -103,12 +103,12 @@ fn acceptance_timeout_parks_with_the_reason() {
 #[test]
 fn delegate_settle_verify_reap_and_close_run_without_a_person() {
     let mut s = common::orchestration::session_stopped();
-    if common::orchestration::attach_openspec_bin(&mut s).is_none() {
-        eprintln!("SKIP orchestration_verify: openspec or working node not found on PATH");
+    if common::orchestration::attach_tspec_bin(&mut s).is_none() {
+        eprintln!("SKIP orchestration_verify: tspec or working node not found on PATH");
         return;
     }
     start(&s);
-    let repo = common::orchestration::scratch_repo_with_openspec(&s.root);
+    let repo = common::orchestration::scratch_repo_with_tspec(&s.root);
 
     let params = json!({
         "checkout": repo.display().to_string(),

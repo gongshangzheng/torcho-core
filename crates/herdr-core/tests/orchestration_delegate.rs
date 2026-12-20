@@ -9,20 +9,20 @@ mod common;
 
 use common::Session;
 use common::orchestration::{
-    COORDINATOR, attach_openspec_bin, scratch_repo_with_openspec, session, session_stopped, start,
+    COORDINATOR, attach_tspec_bin, scratch_repo_with_tspec, session, session_stopped, start,
 };
 use serde_json::{Value, json};
 use std::path::Path;
 
 fn delegate_session() -> Session {
     let mut s = session_stopped();
-    assert!(attach_openspec_bin(&mut s).is_some(), "openspec and working node must be available on PATH");
+    assert!(attach_tspec_bin(&mut s).is_some(), "tspec and working node must be available on PATH");
     start(&s);
     s
 }
 
 /// A connection whose reads wait as long as a delegate may take on a loaded
-/// host (workspace git, openspec graph reads, terminal start).
+/// host (workspace git, tspec graph reads, terminal start).
 fn long_conn(s: &Session) -> common::Conn {
     let stream = std::os::unix::net::UnixStream::connect(s.socket()).expect("core socket");
     stream.set_read_timeout(Some(std::time::Duration::from_secs(60))).expect("read timeout");
@@ -40,17 +40,17 @@ fn delegate_params(repo: &Path, program: Value) -> Value {
 }
 
 fn scratch_repo_with_two_leaves_sharing_a_prefix(root: &Path) -> std::path::PathBuf {
-    let repo = scratch_repo_with_openspec(root);
-    let tasks = repo.join("openspec/changes/demo/tasks.org");
+    let repo = scratch_repo_with_tspec(root);
+    let tasks = repo.join(".torcho/tspec/changes/demo/tasks.org");
     std::fs::write(
         &tasks,
         format!(
-            "#+TITLE: Tasks\n#+STARTUP: num\n#+OPENSPEC_TASK_MODEL: leaf-v1\n#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED\n\n* TODO Demo parent\n:PROPERTIES:\n:ID: 11111111-1111-4111-8111-111111111111\n:END:\nParent.\n** TODO Demo leaf\n:PROPERTIES:\n:ID: {}\n:END:\nDo the thing.\n** TODO Other leaf\n:PROPERTIES:\n:ID: 22222222-3333-4222-8222-222222222222\n:END:\nDo the other thing.\n",
+            "#+TITLE: Tasks\n#+STARTUP: num\n#+TSPEC_TASK_MODEL: leaf-v1\n#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED\n\n* TODO Demo parent\n:PROPERTIES:\n:ID: 11111111-1111-4111-8111-111111111111\n:END:\nParent.\n** TODO Demo leaf\n:PROPERTIES:\n:ID: {}\n:END:\nDo the thing.\n** TODO Other leaf\n:PROPERTIES:\n:ID: 22222222-3333-4222-8222-222222222222\n:END:\nDo the other thing.\n",
             common::orchestration::LEAF_ID
         ),
     )
     .expect("two-leaf tasks");
-    for args in [vec!["add", "openspec/changes/demo/tasks.org"], vec!["commit", "-qm", "second leaf"]] {
+    for args in [vec!["add", ".torcho/tspec/changes/demo/tasks.org"], vec!["commit", "-qm", "second leaf"]] {
         let status = std::process::Command::new("git").args(&args).current_dir(&repo).status().expect("git runs");
         assert!(status.success(), "git {args:?}");
     }
@@ -116,18 +116,18 @@ fn delegate_admits_finished_run_keys_after_verified_and_reaped() {
         [("openspec", "completed"), ("openspec", "failed"), ("direct", "completed"), ("direct", "cancelled")]
     {
         let mut s = session_stopped();
-        assert!(attach_openspec_bin(&mut s).is_some(), "openspec and working node must be available on PATH");
-        let repo = scratch_repo_with_openspec(&s.root);
-        let tasks = repo.join("openspec/changes/demo/tasks.org");
+        assert!(attach_tspec_bin(&mut s).is_some(), "tspec and working node must be available on PATH");
+        let repo = scratch_repo_with_tspec(&s.root);
+        let tasks = repo.join(".torcho/tspec/changes/demo/tasks.org");
         std::fs::write(
             &tasks,
             format!(
-                "#+TITLE: Tasks\n#+STARTUP: num\n#+OPENSPEC_TASK_MODEL: leaf-v1\n#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED\n\n* TODO Demo parent\n:PROPERTIES:\n:ID: 11111111-1111-4111-8111-111111111111\n:END:\nParent.\n** TODO Demo leaf\n:PROPERTIES:\n:ID: {}\n:FILES: frontend/src/a.ts\n:END:\nDo the thing.\n",
+                "#+TITLE: Tasks\n#+STARTUP: num\n#+TSPEC_TASK_MODEL: leaf-v1\n#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED\n\n* TODO Demo parent\n:PROPERTIES:\n:ID: 11111111-1111-4111-8111-111111111111\n:END:\nParent.\n** TODO Demo leaf\n:PROPERTIES:\n:ID: {}\n:FILES: frontend/src/a.ts\n:END:\nDo the thing.\n",
                 common::orchestration::LEAF_ID
             ),
         )
         .unwrap();
-        for args in [vec!["add", "openspec/changes/demo/tasks.org"], vec!["commit", "-qm", "declare files"]] {
+        for args in [vec!["add", ".torcho/tspec/changes/demo/tasks.org"], vec!["commit", "-qm", "declare files"]] {
             let status = std::process::Command::new("git").args(&args).current_dir(&repo).status().expect("git runs");
             assert!(status.success(), "git {args:?}");
         }
@@ -172,7 +172,7 @@ fn delegate_resolves_full_id_position_and_unique_prefix_to_the_same_leaf() {
     for selector in [common::orchestration::LEAF_ID, "2222"] {
         let s = delegate_session();
         let _ = s.json(&["server", "status"]);
-        let repo = scratch_repo_with_openspec(&s.root);
+        let repo = scratch_repo_with_tspec(&s.root);
         let mut conn = long_conn(&s);
         let mut params = delegate_params(&repo, json!(["sh", "-c", "sleep 30"]));
         params["leaf_id"] = json!(selector);
@@ -237,7 +237,7 @@ fn delegate_creates_an_executing_run_with_a_bound_write_lease() {
     ] {
         assert!(status.get(old).is_none(), "old status field {old} must be absent: {status}");
     }
-    let repo = scratch_repo_with_openspec(&s.root);
+    let repo = scratch_repo_with_tspec(&s.root);
     let mut conn = long_conn(&s);
     let lease_env = s.root.join("lease-environment");
     let program = format!(
@@ -275,7 +275,7 @@ fn delegate_creates_an_executing_run_with_a_bound_write_lease() {
 fn a_failed_terminal_start_parks_naming_the_step() {
     let s = delegate_session();
     let _ = s.json(&["server", "status"]);
-    let repo = scratch_repo_with_openspec(&s.root);
+    let repo = scratch_repo_with_tspec(&s.root);
     let mut conn = long_conn(&s);
     let reply =
         common::orchestration::delegate_call(&mut conn, 1, delegate_params(&repo, json!(["/nonexistent-program-xyz"])));
@@ -292,7 +292,7 @@ fn a_failed_terminal_start_parks_naming_the_step() {
 fn the_kill_guard_refuses_an_active_run_and_force_parks_it() {
     let s = delegate_session();
     let _ = s.json(&["server", "status"]);
-    let repo = scratch_repo_with_openspec(&s.root);
+    let repo = scratch_repo_with_tspec(&s.root);
     let mut conn = long_conn(&s);
     let reply =
         common::orchestration::delegate_call(&mut conn, 1, delegate_params(&repo, json!(["sh", "-c", "sleep 60"])));
@@ -336,7 +336,7 @@ fn the_kill_guard_refuses_an_active_run_and_force_parks_it() {
 fn a_document_subscriber_sees_the_board_without_terminal_events() {
     let s = session();
     let _ = s.json(&["server", "status"]);
-    let repo = scratch_repo_with_openspec(&s.root);
+    let repo = scratch_repo_with_tspec(&s.root);
     let mut sub = s.connect();
     let snapshot = sub.call(1, "events.subscribe", json!({"docs": ["torcho.*"]}));
     assert_eq!(

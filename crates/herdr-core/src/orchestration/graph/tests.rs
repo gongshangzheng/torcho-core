@@ -25,7 +25,7 @@ fn document(change: &str, nodes: &str) -> String {
 
 fn ok(stdout: &str) -> Run {
     Run {
-        command: "openspec task graph --change c --json -C /tmp".into(),
+        command: "tspec task graph --change c --json -C /tmp".into(),
         status: Some(0),
         stdout: stdout.to_string(),
         stderr: String::new(),
@@ -92,7 +92,7 @@ fn error_envelope_is_a_refusal() {
     let envelope =
         r#"{"status":[{"severity":"error","code":"task_error","message":"WAITING is only allowed on parent tasks"}]}"#;
     let reader = |_: &Path, _: &[&str]| Run {
-        command: "openspec task graph --change c --json -C /tmp".into(),
+        command: "tspec task graph --change c --json -C /tmp".into(),
         status: Some(0),
         stdout: envelope.to_string(),
         stderr: String::new(),
@@ -100,34 +100,37 @@ fn error_envelope_is_a_refusal() {
     let err =
         read(&Target { checkout: Path::new("/tmp"), change: "c" }, &reader).expect_err("an envelope is not a graph");
     assert_eq!(err.kind, KIND_UNREADABLE);
+    assert_eq!(err.kind, "tspec_unreadable");
     assert!(err.message.contains("task_error"), "names the code: {}", err.message);
     assert!(err.message.contains("WAITING is only allowed"), "names the CLI's message: {}", err.message);
-    assert!(err.message.contains("openspec task graph"), "names the command: {}", err.message);
+    assert!(err.message.contains("tspec task graph"), "names the command: {}", err.message);
 }
 
 #[test]
 fn unparsable_document_is_a_refusal() {
     let reader = |_: &Path, _: &[&str]| Run {
-        command: "openspec task graph --change c --json -C /tmp".into(),
+        command: "tspec task graph --change c --json -C /tmp".into(),
         status: Some(0),
         stdout: "not a document".to_string(),
         stderr: String::new(),
     };
     let err = read(&Target { checkout: Path::new("/tmp"), change: "c" }, &reader).expect_err("garbage is not a graph");
     assert_eq!(err.kind, KIND_UNREADABLE);
+    assert_eq!(err.kind, "tspec_unreadable");
     assert!(err.message.contains("cannot be read"), "{}", err.message);
 }
 
 #[test]
 fn missing_binary_is_a_refusal() {
     let reader = |_: &Path, _: &[&str]| Run {
-        command: "openspec task graph --change c --json -C /tmp".into(),
+        command: "tspec task graph --change c --json -C /tmp".into(),
         status: None,
         stdout: String::new(),
         stderr: "No such file or directory (os error 2)".to_string(),
     };
     let err = read(&Target { checkout: Path::new("/tmp"), change: "c" }, &reader).expect_err("no tool is no answer");
     assert_eq!(err.kind, KIND_UNAVAILABLE);
+    assert_eq!(err.kind, "tspec_unavailable");
     assert!(err.message.contains("no exit status"), "{}", err.message);
     assert!(err.message.contains("No such file"), "names the stderr: {}", err.message);
 }
@@ -135,13 +138,14 @@ fn missing_binary_is_a_refusal() {
 #[test]
 fn a_failing_command_reports_its_exit_status() {
     let reader = |_: &Path, _: &[&str]| Run {
-        command: "openspec task graph --change c --json -C /tmp".into(),
+        command: "tspec task graph --change c --json -C /tmp".into(),
         status: Some(1),
         stdout: String::new(),
         stderr: "Change 'c' not found".to_string(),
     };
     let err = read(&Target { checkout: Path::new("/tmp"), change: "c" }, &reader).expect_err("exit 1 is a refusal");
     assert_eq!(err.kind, KIND_UNAVAILABLE);
+    assert_eq!(err.kind, "tspec_unavailable");
     assert!(err.message.contains("exit status 1"), "{}", err.message);
     assert!(err.message.contains("Change 'c' not found"), "{}", err.message);
 }
@@ -168,14 +172,15 @@ fn accepted_reads_the_validation_report() {
 #[test]
 fn a_validation_that_cannot_run_is_unavailable() {
     let reader = |_: &Path, _: &[&str]| Run {
-        command: "openspec validate c --strict --json -C /tmp".into(),
+        command: "tspec validate c --strict --json -C /tmp".into(),
         status: Some(1),
         stdout: String::new(),
         stderr: "Error: no such command".to_string(),
     };
     let err = accepted(&Target { checkout: Path::new("/tmp"), change: "c" }, &reader).expect_err("exit 1 refuses");
     assert_eq!(err.kind, KIND_UNAVAILABLE);
-    assert!(err.message.contains("openspec validate c --strict --json"), "names the command: {}", err.message);
+    assert_eq!(err.kind, "tspec_unavailable");
+    assert!(err.message.contains("tspec validate c --strict --json"), "names the command: {}", err.message);
     assert!(err.message.contains("exit status 1"), "names the status: {}", err.message);
     assert!(err.message.contains("no such command"), "names the stderr: {}", err.message);
 }
@@ -496,23 +501,68 @@ static TEST_CACHE: LazyLock<ContentCache<u32>> = LazyLock::new(ContentCache::new
 #[test]
 fn content_key_tracks_change_and_spec_bytes_and_arguments() {
     let root = std::env::temp_dir().join(format!("hc-graph-cache-{}", crate::platform::random_hex()));
-    let change = root.join("openspec/changes/demo");
+    let change = root.join(".torcho/tspec/changes/demo");
     std::fs::create_dir_all(&change).unwrap();
-    std::fs::create_dir_all(root.join("openspec/specs/demo")).unwrap();
+    std::fs::create_dir_all(root.join(".torcho/tspec/specs/demo")).unwrap();
     std::fs::write(change.join("tasks.org"), "* TODO a\n").unwrap();
-    std::fs::write(root.join("openspec/specs/demo/spec.org"), "spec one\n").unwrap();
+    std::fs::write(root.join(".torcho/tspec/specs/demo/spec.org"), "spec one\n").unwrap();
     let target = Target { checkout: &root, change: "demo" };
     let args = graph_args("demo");
-    let first = content_key(&target, &args).expect("key");
-    assert_eq!(Some(first.clone()), content_key(&target, &args), "same bytes and args, same key");
-    assert_ne!(Some(first.clone()), content_key(&target, &validate_args("demo")), "args are part of the key");
-    assert_ne!(Some(first.clone()), content_key(&Target { checkout: &root, change: "other" }, &args));
+    let first = content_key_with_override(&target, &args, None).expect("key");
+    assert_eq!(Some(first.clone()), content_key_with_override(&target, &args, None), "same bytes and args, same key");
+    assert_ne!(
+        Some(first.clone()),
+        content_key_with_override(&target, &validate_args("demo"), None),
+        "args are part of the key"
+    );
+    assert_ne!(
+        Some(first.clone()),
+        content_key_with_override(&Target { checkout: &root, change: "other" }, &args, None)
+    );
 
     std::fs::write(change.join("tasks.org"), "* TODO a\n** TODO b\n").unwrap();
-    let edited_change = content_key(&target, &args).expect("key");
+    let edited_change = content_key_with_override(&target, &args, None).expect("key");
     assert_ne!(first, edited_change, "a change edit invalidates the key");
-    std::fs::write(root.join("openspec/specs/demo/spec.org"), "spec two\n").unwrap();
-    assert_ne!(edited_change, content_key(&target, &args).expect("key"), "a spec edit invalidates the key");
+    std::fs::write(root.join(".torcho/tspec/specs/demo/spec.org"), "spec two\n").unwrap();
+    assert_ne!(edited_change, content_key_with_override(&target, &args, None).expect("key"), "a spec edit invalidates the key");
+
+    let custom = root.join("custom/tspec/changes/demo");
+    std::fs::create_dir_all(&custom).unwrap();
+    std::fs::write(custom.join("tasks.org"), "* TODO a\n** TODO b\n").unwrap();
+    let custom_key = content_key_with_override(&target, &args, Some(std::ffi::OsStr::new("custom/tspec")))
+        .expect("override key");
+    assert_ne!(edited_change, custom_key, "planning root override is part of the key");
+    assert_eq!(
+        content_key_with_override(&target, &args, Some(std::ffi::OsStr::new("../escape"))),
+        None,
+        "escaping TSPEC_DIR disables cache"
+    );
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn planning_dir_prefers_override_then_torcho_tspec_then_tspec() {
+    let root = std::env::temp_dir().join(format!("hc-graph-root-{}", crate::platform::random_hex()));
+    std::fs::create_dir_all(&root).unwrap();
+    assert_eq!(resolve_planning_dir_with_override(&root, None), None);
+    assert_eq!(apply_planning_dir_env(&root, None), None);
+
+    std::fs::create_dir_all(root.join("tspec")).unwrap();
+    assert_eq!(resolve_planning_dir_with_override(&root, None), Some(PathBuf::from("tspec")));
+    assert_eq!(apply_planning_dir_env(&root, None), None);
+
+    std::fs::create_dir_all(root.join(".torcho/tspec")).unwrap();
+    assert_eq!(resolve_planning_dir_with_override(&root, None), Some(PathBuf::from(".torcho/tspec")));
+    assert_eq!(apply_planning_dir_env(&root, None), Some(".torcho/tspec"));
+
+    assert_eq!(
+        resolve_planning_dir_with_override(&root, Some(std::ffi::OsStr::new("custom/planning"))),
+        Some(PathBuf::from("custom/planning"))
+    );
+    assert_eq!(apply_planning_dir_env(&root, Some(std::ffi::OsStr::new("custom/planning"))), None);
+    assert_eq!(resolve_planning_dir_with_override(&root, Some(std::ffi::OsStr::new("/abs"))), None);
+    assert_eq!(resolve_planning_dir_with_override(&root, Some(std::ffi::OsStr::new("../up"))), None);
+    assert_eq!(resolve_planning_dir_with_override(&root, Some(std::ffi::OsStr::new(""))), None);
     std::fs::remove_dir_all(&root).unwrap();
 }
 

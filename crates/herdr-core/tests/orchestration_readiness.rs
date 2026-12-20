@@ -3,7 +3,7 @@
 mod common;
 
 use common::orchestration::{
-    COORDINATOR, LEAF_ID, attach_openspec_bin, prepend_path, scratch_repo_with_openspec, session,
+    COORDINATOR, LEAF_ID, attach_tspec_bin, prepend_path, scratch_repo_with_tspec, session,
     session_stopped, session_without_worktree_root, start, torcho_bin,
 };
 use serde_json::{Value, json};
@@ -28,17 +28,17 @@ fn slow_orchestration_subprocess_does_not_block_plain_queries() {
     let mut s = session_stopped();
     let slow_bin = s.root.join("slow-bin");
     std::fs::create_dir_all(&slow_bin).unwrap();
-    let real_openspec = find_exe("openspec");
+    let real_tspec = std::env::var_os("TSPEC").map(PathBuf::from).unwrap_or_else(|| find_exe("tspec"));
     let real_node = std::env::var_os("HC_TEST_NODE").map(PathBuf::from).unwrap_or_else(|| find_exe("node"));
     std::os::unix::fs::symlink(&real_node, slow_bin.join("node")).unwrap();
     write_script(
-        &slow_bin.join("openspec"),
-        &format!("#!/bin/sh\nsleep 2\nexec '{}' \"$@\"\n", real_openspec.display()),
+        &slow_bin.join("tspec"),
+        &format!("#!/bin/sh\nsleep 2\nexec '{}' \"$@\"\n", real_tspec.display()),
     );
     prepend_path(&mut s, &slow_bin);
     start(&s);
 
-    let repo = scratch_repo_with_openspec(&s.root);
+    let repo = scratch_repo_with_tspec(&s.root);
     let socket = s.socket();
     let repo_str = repo.display().to_string();
     let slow_call = std::thread::spawn(move || {
@@ -60,14 +60,14 @@ fn slow_orchestration_subprocess_does_not_block_plain_queries() {
     assert!(list.get("result").is_some(), "terminal.list failed: {list}");
     assert!(
         fast_elapsed < Duration::from_millis(1200),
-        "plain RPCs stalled behind slow openspec subprocess: {fast_elapsed:?}"
+        "plain RPCs stalled behind slow tspec subprocess: {fast_elapsed:?}"
     );
 
     let (graph_reply, graph_elapsed) = slow_call.join().unwrap();
     assert!(graph_reply.get("result").is_some(), "graph.list failed: {graph_reply}");
     assert!(
         graph_elapsed >= Duration::from_millis(1800),
-        "expected slow openspec wrapper to run >=1.8s, got {graph_elapsed:?}"
+        "expected slow tspec wrapper to run >=1.8s, got {graph_elapsed:?}"
     );
 }
 
@@ -93,7 +93,7 @@ fn plain_terminal_finish_writes_no_orchestration_files_or_board() {
 #[test]
 fn unconfigured_worktree_root_and_out_of_root_paths_refuse_fail_closed() {
     let s = session_without_worktree_root();
-    let repo = scratch_repo_with_openspec(&s.root);
+    let repo = scratch_repo_with_tspec(&s.root);
 
     let ws_err = s.connect().call(
         1,
@@ -126,7 +126,7 @@ fn unconfigured_worktree_root_and_out_of_root_paths_refuse_fail_closed() {
     assert!(s.connect().call(5, "workspace.list", json!({})).get("result").is_some());
 
     let s2 = session();
-    let repo2 = scratch_repo_with_openspec(&s2.root);
+    let repo2 = scratch_repo_with_tspec(&s2.root);
     let outside = s2.root.join("outside-root");
     let out_err = s2.connect().call(
         7,
@@ -168,7 +168,7 @@ fn corrupted_workspaces_json_fails_closed_without_bad_rename_and_surfaces_in_doc
         "status must name workspaces.json: {status}"
     );
 
-    let repo = scratch_repo_with_openspec(&s.root);
+    let repo = scratch_repo_with_tspec(&s.root);
     let ws_err = s.connect().call(
         1,
         "workspace.create",
@@ -233,7 +233,7 @@ fn torn_tail_in_recovery_audit_raises_startup_barrier() {
     assert_eq!(doctor["barrier"]["present"], true, "{doctor}");
     assert_eq!(doctor["startup_reconciled"], false, "{doctor}");
 
-    let repo = scratch_repo_with_openspec(&s.root);
+    let repo = scratch_repo_with_tspec(&s.root);
     let graph_err =
         s.connect().call(1, "graph.list", json!({"checkout": repo.display().to_string(), "change": "demo"}));
     assert_eq!(graph_err["error"]["data"]["kind"], "startup_reconcile_pending", "{graph_err}");
@@ -242,7 +242,7 @@ fn torn_tail_in_recovery_audit_raises_startup_barrier() {
 #[test]
 fn admitted_run_flushes_durably_before_worktree_creation_and_concurrent_delegates_serialize() {
     let mut s = session_stopped();
-    assert!(attach_openspec_bin(&mut s).is_some(), "openspec and working node required");
+    assert!(attach_tspec_bin(&mut s).is_some(), "tspec and working node required");
     let probe_bin = s.root.join("probe-bin");
     std::fs::create_dir_all(&probe_bin).unwrap();
     let real_git = find_exe("git");
@@ -261,7 +261,7 @@ fn admitted_run_flushes_durably_before_worktree_creation_and_concurrent_delegate
     prepend_path(&mut s, &probe_bin);
     start(&s);
 
-    let repo = scratch_repo_with_openspec(&s.root);
+    let repo = scratch_repo_with_tspec(&s.root);
     let params = json!({
         "checkout": repo.display().to_string(),
         "change": "demo",

@@ -84,7 +84,7 @@ pub struct SyncArgs {
 enum Kind {
     Skill,
     Sidebar,
-    OpenSpec,
+    Tspec,
     Hooks,
 }
 
@@ -113,11 +113,11 @@ const SPECS: &[Spec] = &[
         kind: Kind::Sidebar,
     },
     Spec {
-        id: "openspec",
-        title: "OpenSpec CLI",
-        summary: "Recommended spec and task-graph CLI; detected on PATH and installed only when selected.",
+        id: "tspec",
+        title: "tspec CLI",
+        summary: "Recommended spec and task-graph CLI; detected on PATH.",
         recommended: true,
-        kind: Kind::OpenSpec,
+        kind: Kind::Tspec,
     },
     Spec {
         id: "agent-hooks",
@@ -353,7 +353,7 @@ fn status(spec: &'static Spec) -> Row {
     match spec.kind {
         Kind::Skill => skill_row(spec),
         Kind::Sidebar => sidebar_row(spec),
-        Kind::OpenSpec => openspec_row(spec),
+        Kind::Tspec => tspec_row(spec),
         Kind::Hooks => hooks_row(spec),
     }
 }
@@ -576,19 +576,19 @@ fn sidebar_present(root: &Path) -> bool {
             .is_some_and(|value| value.get("layouts").and_then(|layouts| layouts.get("main-roles")).is_some())
 }
 
-fn openspec_row(spec: &'static Spec) -> Row {
-    match find_on_path("openspec") {
+fn tspec_row(spec: &'static Spec) -> Row {
+    match find_on_path("tspec") {
         Some(path) => Row {
             spec,
             state: "installed",
             target: Some(path.display().to_string()),
-            detail: "OpenSpec CLI found on PATH; torcho uses it for graph and task commands".into(),
+            detail: "tspec CLI found on PATH; torcho uses it for graph and task commands".into(),
         },
         None => Row {
             spec,
             state: "absent",
             target: None,
-            detail: "recommended; not found on PATH; select it to run the official OpenSpec installer".into(),
+            detail: "recommended; not found on PATH; install torcho-spec (tspec) and rerun `torcho config list`".into(),
         },
     }
 }
@@ -794,8 +794,8 @@ fn apply_one(spec: &'static Spec, enable: bool) -> Outcome {
         (Kind::Skill, false) => disable_skill(),
         (Kind::Sidebar, true) => enable_sidebar(),
         (Kind::Sidebar, false) => disable_sidebar(),
-        (Kind::OpenSpec, true) => enable_openspec(),
-        (Kind::OpenSpec, false) => disable_openspec(),
+        (Kind::Tspec, true) => enable_tspec(),
+        (Kind::Tspec, false) => disable_tspec(),
         (Kind::Hooks, _) => {
             Err("not managed by torcho-core; observed agent configuration is read-only".to_string())
         }
@@ -1044,35 +1044,20 @@ fn latest_sidebar_backup() -> Option<String> {
     found.pop().map(|(_, path)| path)
 }
 
-fn enable_openspec() -> Result<(String, Option<String>), String> {
-    if let Some(path) = find_on_path("openspec") {
+fn enable_tspec() -> Result<(String, Option<String>), String> {
+    if let Some(path) = find_on_path("tspec") {
         return Ok((format!("already installed at {}", path.display()), None));
     }
-    let output = if cfg!(windows) {
-        Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-Command",
-                "irm https://openspec.dev/cli/install.ps1 | iex",
-            ])
-            .output()
-    } else {
-        Command::new("sh").args(["-c", "curl -fsSL https://openspec.dev/cli/install.sh | sh"]).output()
-    }
-    .map_err(|error| format!("cannot run the official OpenSpec installer: {error}"))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("OpenSpec installer failed ({}): {}", output.status, stderr.trim()));
-    }
-    Ok(("ran the official OpenSpec installer; rerun `torcho config list` to verify the CLI on PATH".into(), None))
+    Err(
+        "tspec (torcho-spec) is not on PATH and has no bundled remote installer URL in torcho-core yet; install it from torcho-spec and rerun `torcho config list`"
+            .to_string(),
+    )
 }
 
-fn disable_openspec() -> Result<(String, Option<String>), String> {
-    if find_on_path("openspec").is_some() {
+fn disable_tspec() -> Result<(String, Option<String>), String> {
+    if find_on_path("tspec").is_some() {
         return Err(
-            "OpenSpec is managed by its own installer; uninstall it with the tool or package manager that installed it"
+            "tspec is managed by its own installer; uninstall it with the tool or package manager that installed it"
                 .to_string(),
         );
     }

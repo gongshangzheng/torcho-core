@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-const COMPONENTS: [&str; 4] = ["torcho-skill", "herdr-sidebar", "openspec", "agent-hooks"];
+const COMPONENTS: [&str; 4] = ["torcho-skill", "herdr-sidebar", "tspec", "agent-hooks"];
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -192,9 +192,9 @@ fn config_default_and_list_report_state_without_writing_anywhere() {
     for id in COMPONENTS {
         assert_eq!(component(&value, id)["installed"], false, "{id}");
     }
-    let openspec = component(&value, "openspec");
-    assert_eq!(openspec["recommended"], true, "{openspec}");
-    assert_eq!(openspec["state"], "absent", "{openspec}");
+    let tspec = component(&value, "tspec");
+    assert_eq!(tspec["recommended"], true, "{tspec}");
+    assert_eq!(tspec["state"], "absent", "{tspec}");
     assert_eq!(component(&value, "agent-hooks")["selectable"], false);
     assert_eq!(component(&value, "agent-hooks")["state"], "absent");
     assert_eq!(component(&value, "torcho-skill")["selectable"], true);
@@ -209,15 +209,15 @@ fn config_default_and_list_report_state_without_writing_anywhere() {
 }
 
 #[test]
-fn config_detects_openspec_on_path_as_recommended_without_installing() {
-    let scratch = Scratch::new("openspec");
-    let openspec = scratch.root.join("bin/openspec");
-    fs::write(&openspec, "#!/bin/sh\nexit 0\n").unwrap();
+fn config_detects_tspec_on_path_as_recommended_without_installing() {
+    let scratch = Scratch::new("tspec");
+    let tspec = scratch.root.join("bin/tspec");
+    fs::write(&tspec, "#!/bin/sh\nexit 0\n").unwrap();
     let value = stdout_json(&scratch.run(&["config", "list", "--json"]));
-    let row = component(&value, "openspec");
+    let row = component(&value, "tspec");
     assert_eq!(row["state"], "installed");
     assert_eq!(row["recommended"], true);
-    assert_eq!(row["target"], openspec.display().to_string());
+    assert_eq!(row["target"], tspec.display().to_string());
     assert!(!scratch.home().join(".agents").exists(), "detection writes nothing");
 }
 
