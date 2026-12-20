@@ -3,7 +3,7 @@
 #+OPENSPEC_TASK_MODEL: leaf-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 
-* DOING Incremental run store and generation decisions
+* DONE Incremental run store and generation decisions
 :PROPERTIES:
 :ID: 9ce25b66-67c1-4ccb-a3c6-80059541b0e2
 :END:
@@ -46,7 +46,7 @@ exited 0; openspec validate torcho-run-store-incremental-persistence --strict
 printed Change is valid; git diff --check exited 0. A free shared window ran
 cargo check --locked -p herdr-core --all-targets to exit 0. No installation,
 production core, push, or merge was performed.
-** TODO Run the shared-Cargo tests and the schema/notices gates
+** DONE Run the shared-Cargo tests and the schema/notices gates
 :PROPERTIES:
 :ID: 5ccf920b-cc82-4557-b680-77808653dcad
 :DEPENDS_ON: 429bffd0-ee0c-45c8-b10f-76d5b479aae4
@@ -74,4 +74,24 @@ A later lib run covering the unchanged-file writer test and the final fixture
 edits waited for a shared window held by another worktree and was stopped at
 handoff. Clippy, the full cargo test suite, the plain m0 schema/notices gate,
 and the integration binaries remain to run in the resumed shared window. No
+installation, production core, push, or merge was performed.
+**** [PASS] 2026-12-20T06:32:00.000Z Shared-Cargo verification and schema/notices gates complete
+:PROPERTIES:
+:RESULT: pass
+:RECORDED_AT: 2026-12-20T06:32:00.000Z
+:END:
+Committed redundant-clone Clippy fixes and peer hello feature updates in
+9249ea2, and refreshed schema/hc.openrpc.json via HC_UPDATE_SCHEMA=1 in c076957
+for the required Machine/Terminal fields introduced by 0abcc41 and 1c38b57.
+Verified on c076957: cargo fmt --all -- --check (exit 0), cargo clippy --locked
+--all-targets -- -D warnings (exit 0), cargo deny check (exit 0), plain m0
+(13 passed, 0 failed; OpenRPC and notices checks both passed without
+regenerating notices), herdr-core --lib (628 passed, 0 failed, 1 ignored),
+scripts/docs.sh --check (exit 0), and all 16 orchestration_* integration test
+binaries plus 31 other Unix integration binaries and ghostty-vt (with
+distribution at --test-threads=4, role_cli under canonical TMPDIR, and exec
+with system python3 ahead of external-disk conda in PATH). Only text_sizes
+failed (supervision.md 34248 > 32768 bytes), which is pre-existing on both the
+branch base d4791e3~1 (34022 bytes) and master (34607 bytes). Full report
+written to /Volumes/LEGION_PSSD/tmp/item87-phase2-verify-report.md. No
 installation, production core, push, or merge was performed.
