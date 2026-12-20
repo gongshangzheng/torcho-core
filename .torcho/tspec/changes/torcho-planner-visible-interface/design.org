@@ -2,7 +2,7 @@
 
 * Context
 
-本设计承接 ~openspec/changes/torcho-planner-visible-interface/proposal.org~ 中已由主人批准的取舍。第一轮只读审计证明旧 ~panel~ 三值字段只被解析、存盘和展示，未到达任何查看器或 Herdr Desktop 挂载路径；生产 0.1.23 中 ~panel=lead~ 的 planner 终端没有 ~herdr.space~ 标签，只出现在父终端的 helper 子行。主人确认：~planner~、~architect~、~coordinator~ 默认在调用者的 Herdr Desktop 空间新建标签页显示，其它工作角色默认无桌面窗格；删除旧 ~panel~ 机制且不保留兼容映射；显式覆盖采用 ~--window auto|tab|none~；调用者没有 ~herdr.space~ 时 ~auto~ 无窗格启动，显式 ~tab~ 在写任何记录前以类型化错误拒绝。
+本设计承接 ~.torcho/tspec/changes/torcho-planner-visible-interface/proposal.org~ 中已由主人批准的取舍。第一轮只读审计证明旧 ~panel~ 三值字段只被解析、存盘和展示，未到达任何查看器或 Herdr Desktop 挂载路径；生产 0.1.23 中 ~panel=lead~ 的 planner 终端没有 ~herdr.space~ 标签，只出现在父终端的 helper 子行。主人确认：~planner~、~architect~、~coordinator~ 默认在调用者的 Herdr Desktop 空间新建标签页显示，其它工作角色默认无桌面窗格；删除旧 ~panel~ 机制且不保留兼容映射；显式覆盖采用 ~--window auto|tab|none~；调用者没有 ~herdr.space~ 时 ~auto~ 无窗格启动，显式 ~tab~ 在写任何记录前以类型化错误拒绝。
 
 当前工作阶段只完成非构建侧的实现、测试编写、手册更新和规格文档，运行在隔离工作树分支 ~gongshangzheng/planner-ui-audit-proposal~ 上，基准提案提交为 ~6e5e16d~。本阶段明确不启动 Cargo 或 rustc，不调用模型或生产 core，不安装或重启 Herdr Desktop、~hc~ 或 ~torcho~，不做真实 GUI 验收；只允许 OpenSpec 严格校验、rustfmt 静态检查、~git diff --check~ 和静态检查。OpenRPC Schema 的实际重生成、Cargo 测试与真实隔离桌面验证留待后续已授权阶段。
 

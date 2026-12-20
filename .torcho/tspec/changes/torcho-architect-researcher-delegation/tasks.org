@@ -1,12 +1,12 @@
 #+TITLE: Tasks
 #+STARTUP: num
-#+OPENSPEC_TASK_MODEL: leaf-v1
+#+TSPEC_TASK_MODEL: leaf-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 
 * DONE 整合基线记录
 :PROPERTIES:
 :ID: 7f3d6a20-6f3e-4f53-9e62-3f6c5d7a8b01
-:FILES: openspec/changes/torcho-architect-researcher-delegation/design.org,openspec/changes/torcho-architect-researcher-delegation/proposal.org
+:FILES: .torcho/tspec/changes/torcho-architect-researcher-delegation/design.org,.torcho/tspec/changes/torcho-architect-researcher-delegation/proposal.org
 :RESOURCES: cargo-target
 :END:
 本分支在 ~master~ ~43bb575~ 上合并 #104（~2827e5f~）与 #105（~0b57a79~）作为整合基线，解决 ~supervision.md~ 与 ~role_cli.rs~ 的文本冲突，保留两者现有语义；本变更顶层提交只追加 architect 派发、researcher 只读、CLI delegation 输出、文档与规格。合并顺序记录为 #104 → #105 → 本变更，获批 Cargo 窗口后再 rebase 顶层提交到最新 ~master~；不推送。
@@ -42,7 +42,7 @@ Evidence (backfilled from master): CLI/docs/skills synced in commit ~246231b~.
 * DONE 校验 OpenSpec 与共享 Cargo 窗口待验证命令
 :PROPERTIES:
 :ID: d6f8a2b3-1e2f-4a5b-8c6d-7e8f9a0b1c04
-:FILES: openspec/changes/torcho-architect-researcher-delegation/proposal.org,openspec/changes/torcho-architect-researcher-delegation/design.org,openspec/changes/torcho-architect-researcher-delegation/tasks.org,openspec/changes/torcho-architect-researcher-delegation/specs/orchestration/roles-and-reports/spec.org,openspec/changes/torcho-architect-researcher-delegation/specs/orchestration/role-profiles/spec.org,openspec/changes/torcho-architect-researcher-delegation/specs/orchestration/host-bridge/spec.org
+:FILES: .torcho/tspec/changes/torcho-architect-researcher-delegation/proposal.org,.torcho/tspec/changes/torcho-architect-researcher-delegation/design.org,.torcho/tspec/changes/torcho-architect-researcher-delegation/tasks.org,.torcho/tspec/changes/torcho-architect-researcher-delegation/specs/orchestration/roles-and-reports/spec.org,.torcho/tspec/changes/torcho-architect-researcher-delegation/specs/orchestration/role-profiles/spec.org,.torcho/tspec/changes/torcho-architect-researcher-delegation/specs/orchestration/host-bridge/spec.org
 :RESOURCES: cargo-target
 :END:
 运行静态校验并记录未运行的 Cargo/rustc 命令，供获批共享窗口串行执行。

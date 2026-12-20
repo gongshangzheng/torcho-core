@@ -112,7 +112,7 @@ architect 运行在网关失去 ~delegate~；生命周期默认仍取工作角�
 与 PTY 集成测试覆盖运行令牌解析、planner/architect 派发、禁止角色与原子的无副作用
 拒绝、~--workspace~ 限制、降权 profile、运行内 CLI 忽略文件令牌与既有 report/lease
 测试不回归；文档与帮助契约测试覆盖 supervision 手册、skill stub 和新的 ~delegate~
-帮助说明。允许的静态检查包括 ~rustfmt --check~、~openspec validate --strict~、
+帮助说明。允许的静态检查包括 ~rustfmt --check~、~tspec validate --strict~、
 ~git diff --check~ 与文本断言；完整 Cargo 套件留待获批共享窗口执行。
 
 * Risks / Trade-offs

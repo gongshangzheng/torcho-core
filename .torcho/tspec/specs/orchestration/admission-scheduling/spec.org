@@ -24,7 +24,7 @@ daemon SHALL NOT parse Org text itself.
 
 *** Scenario: Declarations come from the CLI
 - *WHEN* admission evaluates a change's leaves
-- *THEN* each leaf's files, resources, and dependencies are the values ~openspec task graph --change <change> --json~ reports for that change
+- *THEN* each leaf's files, resources, and dependencies are the values ~tspec task graph --change <change> --json~ reports for that change
 
 *** Scenario: A declaration the CLI does not report is not invented
 - *WHEN* a leaf declares a property the CLI's leaf model does not carry

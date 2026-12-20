@@ -14,7 +14,7 @@
 - 写租约按工作区唯一并绑定到运行终端的地址、pid 与创建时间，能力令牌只进入该终端的启动环境；工作区租约在运行存活期间生效，终端的已证实退出将租约分类为 ~Stale~，放弃或孤儿收敛通过审计路径释放租约。工作区与分支只由该运行持有，继任者通过 ~--workspace~ 接手时提高代次并保留前任声明审计。
 - 长驻运行通过 ~ReclaimPolicy::Never~ 获得跨回合存活：~viewers::record_round_end~ 仅在运行处于 ~Executing~、终端仍存活且状态离开 ~working~ 到 ~done~ 或 ~idle~ 时记录 ~Round~（限制最新 32 条），回合结束不执行验收、不写证据、不推进到 ~Verified~。当前退出方式由协调者先 ~run.kill~，再从被杀停放执行 ~decide abort~。~supervision.md~ 和 ~lifecycle-and-rounds.md~ 也把 ~rounds[]~ 定义为元数据与回传，把验收定义为整次运行结算后的一次性步骤。
 - 角色权限在准入时固化到 ~Run.work_role~ 与 ~Run.role~，profile 只能降低权限档位；~torcho role~ 计算的操作集合来自 ~roles.rs~ 的同一张表。当前 ~master~ 已包含工作项 97 的 swarm 操作与 ~swarm.json~ 单写者持久化，~Operation::Delegate~ 仍由 coordinator 持有；工作项 104 的分支将改为 planner 持有并增加运行能力证明与从属角色上限。
-- ~openspec~ 任务图是任务状态、依赖、~:FILES:~ 和 ~:RESOURCES:~ 的事实来源；~torcho~ 只通过 ~openspec~ CLI 读取图，不读取 Org 正文，也不写入任务状态。当前验收命令由 ~--accept~ 在准入时声明，不从任务叶子自动解析。
+- ~openspec~ 任务图是任务状态、依赖、~:FILES:~ 和 ~:RESOURCES:~ 的事实来源；~torcho~ 只通过 ~tspec~ CLI 读取图，不读取 Org 正文，也不写入任务状态。当前验收命令由 ~--accept~ 在准入时声明，不从任务叶子自动解析。
 
 ** 用户目标拆解
 
@@ -26,7 +26,7 @@
 
 一次 ~run.delegate~ 声明一个运行和一个有序任务链，运行只创建一次 workspace、分支、写租约、终端和角色挂载，subagent 程序在同一终端内依次执行各任务。链的每个步骤保留各自的任务身份、写域声明、验收命令、提示文本、进度状态和证据；顶层运行保留一个不可变角色与生命周期策略。
 
-- OpenSpec 链：请求携带一个 ~change~ 和有序的多个 leaf 选择器。准入时通过 ~openspec~ CLI 读取一次图，按现有选择器规则解析每个 leaf，拒绝重复项、未知项、非 ~TODO~ 或已关闭项，以及不在链内或未处于终态的外部依赖。链内相邻任务的依赖由链自身顺序满足，运行推进不依赖外部再次修改 ~tasks.org~；~torcho~ 仍不写 OpenSpec 任务状态，协调者在链完成或逐任务检查后自行写回 OpenSpec 证据与状态。
+- OpenSpec 链：请求携带一个 ~change~ 和有序的多个 leaf 选择器。准入时通过 ~tspec~ CLI 读取一次图，按现有选择器规则解析每个 leaf，拒绝重复项、未知项、非 ~TODO~ 或已关闭项，以及不在链内或未处于终态的外部依赖。链内相邻任务的依赖由链自身顺序满足，运行推进不依赖外部再次修改 ~tasks.org~；~torcho~ 仍不写 OpenSpec 任务状态，协调者在链完成或逐任务检查后自行写回 OpenSpec 证据与状态。
 - Direct 链：请求携带有序的 direct 步骤，每步声明 ~task_id~、可选 ~title~、写域（~files~ 或 ~whole-repo~）与 ~resources~，顺序由声明给出；步骤间的依赖由顺序和显式资源令牌共同表达，不引入新的依赖图语言。直接链与 OpenSpec 链共用同一链引擎，并保持 direct 任务键与 OpenSpec 任务键的命名空间隔离。
 - 准入时一次校验所有步骤的 claim 并形成链级 claim 并集；链内步骤可以复用或重叠彼此的写域（依赖任务常见共享文件），但链整体与其他活跃运行或同批候选的任一写域或资源冲突时，在写入任何运行、工作区、终端或租约之前按现有 ~write_domain_conflict~ / ~resource_conflict~ 拒绝，并指名冲突步骤和持有者。链级并集在链未完成前持续参与准入仲裁；每个步骤的独立 claim 快照同时持久化，供 ~torcho ls~、~torcho get~ 和逐任务证据展示。也可以设计为逐任务切换 claim 并在边界重新仲裁，但会把冲突推迟到链中段并产生半完成工作区，本提案建议准入时一次仲裁链级并集。
 - 角色与生命周期：整个链使用一个准入时解析的 ~work_role~、权限档位、profile 技能和角色说明文件；若 OpenSpec 叶子提示了不同角色，链请求必须由显式 ~--role~ 统一，无法统一则在准入前拒绝，不按步骤切换角色。链运行建议要求在交互式长驻程序中运行：程序需通过 OSC 7501 报告 ~working~、~done~ 或 ~idle~ 并保持进程存活；一次性程序在链未完成前退出时，剩余任务不能继续，运行停放并保留已观察事实。运行不因“还有下个任务”自动改变 ~survival~ 或 ~reclaim_policy~，父终端退出仍按既有 ~ephemeral_parent~ 或 ~independent~ 规则传播。

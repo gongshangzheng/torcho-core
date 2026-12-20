@@ -1,6 +1,6 @@
 #+TITLE: Tasks
 #+STARTUP: num
-#+OPENSPEC_TASK_MODEL: leaf-v1
+#+TSPEC_TASK_MODEL: leaf-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 
 * DONE Incremental run store and generation decisions
@@ -13,7 +13,7 @@ directory.
 ** DONE Implement the v2 run store, migration notes, and generation records
 :PROPERTIES:
 :ID: 429bffd0-ee0c-45c8-b10f-76d5b479aae4
-:FILES: crates/herdr-core/src/orchestration/run.rs,crates/herdr-core/src/orchestration/run/file.rs,crates/herdr-core/src/orchestration/mod.rs,crates/herdr-core/src/orchestration/run/transition.rs,crates/herdr-core/src/orchestration/run/table_invariants.rs,crates/herdr-core/src/api/orchestration/mod.rs,crates/herdr-core/src/api/orchestration/run.rs,crates/herdr-core/src/runtime.rs,crates/herdr-core/src/runtime/tests_orchestration.rs,crates/herdr-core/tests/common/orchestration.rs,crates/herdr-core/tests/orchestration_delegate.rs,crates/herdr-core/tests/orchestration_direct_delegate.rs,crates/herdr-core/tests/orchestration_handover.rs,crates/herdr-core/tests/orchestration_stuck_run.rs,crates/herdr-core/tests/orchestration_verify.rs,crates/herdr-core/tests/orchestration_role_admission.rs,distribution/notices/README.md,openspec/changes/torcho-run-store-incremental-persistence/**,docs/run-store.md
+:FILES: crates/herdr-core/src/orchestration/run.rs,crates/herdr-core/src/orchestration/run/file.rs,crates/herdr-core/src/orchestration/mod.rs,crates/herdr-core/src/orchestration/run/transition.rs,crates/herdr-core/src/orchestration/run/table_invariants.rs,crates/herdr-core/src/api/orchestration/mod.rs,crates/herdr-core/src/api/orchestration/run.rs,crates/herdr-core/src/runtime.rs,crates/herdr-core/src/runtime/tests_orchestration.rs,crates/herdr-core/tests/common/orchestration.rs,crates/herdr-core/tests/orchestration_delegate.rs,crates/herdr-core/tests/orchestration_direct_delegate.rs,crates/herdr-core/tests/orchestration_handover.rs,crates/herdr-core/tests/orchestration_stuck_run.rs,crates/herdr-core/tests/orchestration_verify.rs,crates/herdr-core/tests/orchestration_role_admission.rs,distribution/notices/README.md,.torcho/tspec/changes/torcho-run-store-incremental-persistence/**,docs/run-store.md
 :END:
 Implement the manifest-indexed v2 file, lazy startup parsing, per-record
 hydration, whole-table hydration for list and recovery, raw-body reuse on save,

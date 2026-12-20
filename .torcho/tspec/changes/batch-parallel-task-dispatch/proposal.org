@@ -2,14 +2,14 @@
 
 * Why
 
-编排模型在多任务协作场景下需要先批量读取任务、运行、批次与预检信息，再显式选择多个独立可并行的任务一次派发。现有 ~torcho~ 的读取与执行入口大多只支持单目标调用：~crates/herdr-core/src/cli/orch.rs~ 中除无参 ~reap~ 外均为单项入口，~run.delegate~ 每次只派发一项，而主线 ~crates/herdr-core/src/orchestration/graph.rs~ 调用 ~openspec task graph --change <change> --json~ 时缺少 ~--full~ 参数。
+编排模型在多任务协作场景下需要先批量读取任务、运行、批次与预检信息，再显式选择多个独立可并行的任务一次派发。现有 ~torcho~ 的读取与执行入口大多只支持单目标调用：~crates/herdr-core/src/cli/orch.rs~ 中除无参 ~reap~ 外均为单项入口，~run.delegate~ 每次只派发一项，而主线 ~crates/herdr-core/src/orchestration/graph.rs~ 调用 ~tspec task graph --change <change> --json~ 时缺少 ~--full~ 参数。
 
 同时，两项上游基线已经冻结或落地：~item 168~（~2d3a35f~）冻结了三实体根状态机（~Node~、~Agent~、~Group~）、四个具名后端事务、~core-engine~ 单快照原子提交以及 ~Worktree~ 与 ~Agent~ 的双向一对一独占绑定（统一字段名 ~worktreeUUID~）；~item 156~（~openspec~ 仓 ~volute~ 分支 ~dcc631c8~）已落地 ~openspec task show <task-id...> [--full]~ 批量读取、最小载荷默认值以及基于系统缓存目录和 ~sourceSha256~ 的任务图读取。本变更按上述基线定义统一批量读取与并行派发契约，不在即将被 ~core-wiring~ 删除的旧 ~runs~/~leases~ 层重复造轮子。
 
 * What Changes
 
-- **对齐 ~item 156~ 任务读取与状态批量接口，不重复造第二套格式**：~torcho~ 复用 ~openspec task show <task-id...> --change <id> [--full] [--sections <names>] [--json]~、~openspec task next --runnable --waves [--full] --json~ 与 ~openspec task batch --action start|done --task id:<org-id>~；不解析 Org 文本，不生成仓内 ~task-graph.json~ 或 ~graph.json~。
-- **修复图读取漏字段风险**：~crates/herdr-core/src/orchestration/graph.rs~ 调用 ~openspec task graph --change <c> --full --json~ 时必须显式传入 ~--full~，并解析 ~sourceSha256~；缺少关键准入字段（如 ~files~、~resources~、~entry~）时显式拒绝，避免 ~#[serde(default)]~ 静默置空引发写域冲突漏检。
+- **对齐 ~item 156~ 任务读取与状态批量接口，不重复造第二套格式**：~torcho~ 复用 ~tspec task show <task-id...> --change <id> [--full] [--sections <names>] [--json]~、~tspec task next --runnable --waves [--full] --json~ 与 ~tspec task batch --action start|done --task id:<org-id>~；不解析 Org 文本，不生成仓内 ~task-graph.json~ 或 ~graph.json~。
+- **修复图读取漏字段风险**：~crates/herdr-core/src/orchestration/graph.rs~ 调用 ~tspec task graph --change <c> --full --json~ 时必须显式传入 ~--full~，并解析 ~sourceSha256~；缺少关键准入字段（如 ~files~、~resources~、~entry~）时显式拒绝，避免 ~#[serde(default)]~ 静默置空引发写域冲突漏检。
 - **补齐 ~torcho~ 批量读取与批量控制入口**：新增或扩展 ~torcho get <id...> [--full]~（~run.get_batch~）、~torcho batch <request-id...>~（~batch.get~）、~torcho graph <change...> [--full]~（~graph.list~）、~torcho read <id...> [--tail <n>]~（~run.read_batch~）、~torcho workspace preflight <worktreeUUID...>~（~workspace.preflight_batch~），以及 ~kill~、~close~、~reap~ 的显式多 ID 批量控制和遵循 ~Group~ 约束的多目标 ~send~。旧单项入口保持兼容。
 - **对齐 ~item 168~ 统一批量派发（~batch.dispatch~）**：
   - 要求调用方提供持久化幂等标识 ~request_id~，支持批级默认配置与项级覆盖（覆盖后字段全部纳入服务端计算的 SHA-256 ~content_fingerprint~）；调用方不可提供或覆盖指纹。

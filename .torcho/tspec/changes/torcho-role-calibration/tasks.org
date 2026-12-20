@@ -1,6 +1,6 @@
 #+TITLE: Tasks
 #+STARTUP: num
-#+OPENSPEC_TASK_MODEL: leaf-v1
+#+TSPEC_TASK_MODEL: leaf-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 
 * DONE 本仓 torcho-core 实施
@@ -65,7 +65,7 @@ Evidence (backfilled from master): synced in commit ~0b57a79~ (merge ~d099446~).
 :PROPERTIES:
 :ID: ce707285-bb0c-4900-87fd-076f8bd8b8ab
 :DEPENDS_ON: 7a5ffc3e-1d5a-4b88-991f-eac66bc793c6
-:FILES: openspec/changes/torcho-role-calibration/design.org,openspec/changes/torcho-role-calibration/specs/orchestration/role-profiles/spec.org,openspec/changes/torcho-role-calibration/tasks.org,crates/herdr-core/tests/cli_docs.rs
+:FILES: .torcho/tspec/changes/torcho-role-calibration/design.org,.torcho/tspec/changes/torcho-role-calibration/specs/orchestration/role-profiles/spec.org,.torcho/tspec/changes/torcho-role-calibration/tasks.org,crates/herdr-core/tests/cli_docs.rs
 :RESOURCES: cargo-target
 :END:
 在获批窗口核对合并顺序 97/99 → 104 → 103/105（~#97/#99 → #104 → #103/#105~），确认本变更未修改 #104 的 ~roles.rs~ 操作授权表、令牌门禁或 delegate 权限断言，未修改 #103 的面板窗口逻辑，未触碰 ~MyConf~、真实用户 profile、已安装技能或生产核心。运行 OpenSpec 严格校验与完整构建门禁，完成后在叶内记录证据；本阶段不执行 Cargo、rustc 或模型调用。

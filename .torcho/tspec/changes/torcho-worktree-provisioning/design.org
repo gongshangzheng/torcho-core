@@ -2,7 +2,7 @@
 
 * Context
 
-本设计落实 ~openspec/changes/torcho-worktree-provisioning/proposal.org~ 定义的意图与边界，直接承接冻结核心规划提交 ~2d3a35f~（~torcho-worktree-write-domain-lifecycle~ 与 ~torcho-core-state-machine~）以及历史调研报告 ~/Volumes/LEGION_PSSD/tmp/worktree-provision-history-report.md~ 的结论。
+本设计落实 ~.torcho/tspec/changes/torcho-worktree-provisioning/proposal.org~ 定义的意图与边界，直接承接冻结核心规划提交 ~2d3a35f~（~torcho-worktree-write-domain-lifecycle~ 与 ~torcho-core-state-machine~）以及历史调研报告 ~/Volumes/LEGION_PSSD/tmp/worktree-provision-history-report.md~ 的结论。
 
 ~torcho-core~ 当前在 ~crates/herdr-core/src/orchestration/workspace/~ 仅完成基础 ~git worktree add/remove~、固定 ~TORCHO_WORKTREE_ROOT~ 解析、六项预检（含 macOS ~lsof~ / Linux ~/proc~ 强阻断）与串行合并，尚未实现追踪代码检出裁剪、未追踪大产物供给、跨并行运行输出隔离、依赖锁文件校验及忽略项白名单保护。本设计在不破坏既有架构（实体即类、只保留有读取者的属性、无兼容无回退、OS 差异严格收口于 ~platform/~）的前提下补齐完整供给与回收安全链路。
 

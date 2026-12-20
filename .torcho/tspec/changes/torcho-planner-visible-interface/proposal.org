@@ -32,7 +32,7 @@
 终端没有查看器，并证明之后手动 `core.attach` 只增加一个临时查看器而不改变记录；
 没有测试证明 `observe` 或 `lead` 会挂载任何东西。
 
-现行规格把这一现状固定为契约。`openspec/specs/orchestration/run-lifecycle/spec.org:495-511`
+现行规格把这一现状固定为契约。`.torcho/tspec/specs/orchestration/run-lifecycle/spec.org:495-511`
 的 Requirement “Panel is a recorded property and never a dispatch default” 规定
 每个记录携带三值 `panel`，缺省 `none`，`delegate` 不提供以非 `none` 默认启动面板的
 选项，且字段不进入租约决定、退出裁定或闸门。`crates/herdr-core/src/skill/supervision.md:161-166`

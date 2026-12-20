@@ -1,6 +1,6 @@
 #+TITLE: Tasks
 #+STARTUP: num
-#+OPENSPEC_TASK_MODEL: leaf-v1
+#+TSPEC_TASK_MODEL: leaf-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 #+DESCRIPTION: item 126 实施任务清单。Wave 0 可直接执行；Wave 1 至 Wave 5 的代码实施明确排在 item 168 的 core-engine 与 core-wiring 合入主线并完成验收之后。
 
@@ -13,19 +13,19 @@
 ** TODO 核验 item 156 图字段、退出码 14 与 item 126 契约冻结
 :PROPERTIES:
 :ID: b1260001-0000-4000-8000-000000000001
-:FILES: openspec/changes/batch-parallel-task-dispatch/proposal.org,openspec/changes/batch-parallel-task-dispatch/design.org,openspec/changes/batch-parallel-task-dispatch/specs/orchestration/batch-parallel-dispatch/spec.org,openspec/changes/batch-parallel-task-dispatch/tasks.org
-:ACCEPTANCE: openspec validate batch-parallel-task-dispatch --strict
+:FILES: .torcho/tspec/changes/batch-parallel-task-dispatch/proposal.org,.torcho/tspec/changes/batch-parallel-task-dispatch/design.org,.torcho/tspec/changes/batch-parallel-task-dispatch/specs/orchestration/batch-parallel-dispatch/spec.org,.torcho/tspec/changes/batch-parallel-task-dispatch/tasks.org
+:ACCEPTANCE: tspec validate batch-parallel-task-dispatch --strict
 :END:
 核验 ~openspec~ 仓（~item 156~ ~dcc631c8~）的 ~task graph --full --json~ 是否完整输出 ~entry~ 与 ~delivery~ 字段（否则锁定与 ~task next --runnable --waves --full --json~ 的组合契约），核对退出码 ~14~ 与现有 ~torcho~ CLI 退出码表无冲突，并确认文档无 ~Retry~、Node ~generation~、Group ~Resume~ 与 ~lease.*~ 残留。
 *** Acceptance Criteria
-~openspec validate batch-parallel-task-dispatch --strict~ 通过，两项 Wave 0 核验结论记录完毕。
+~tspec validate batch-parallel-task-dispatch --strict~ 通过，两项 Wave 0 核验结论记录完毕。
 
 ** TODO 确认前置变更 core-engine 与 core-wiring 已合入主线（外部阻塞门禁）
 :PROPERTIES:
 :ID: b1260002-0000-4000-8000-000000000002
 :DEPENDS_ON: b1260001-0000-4000-8000-000000000001
-:FILES: openspec/changes/batch-parallel-task-dispatch/design.org
-:ACCEPTANCE: openspec validate batch-parallel-task-dispatch --strict
+:FILES: .torcho/tspec/changes/batch-parallel-task-dispatch/design.org
+:ACCEPTANCE: tspec validate batch-parallel-task-dispatch --strict
 :END:
 外部实施前置门禁：等待 ~item 168~（~2d3a35f~）子变更 ~core-engine~ 与 ~core-wiring~ 合入主线并通过验收后，再将本节点标记完成并启动 Wave 1–5 编码，避免在将被删除的旧 ~runs~/~leases~ 层重复开发。
 *** Acceptance Criteria
@@ -147,7 +147,7 @@ CLI 测试通过，验证参数解析、保序输出、退出码分类与一次�
 :RESOURCES: shared-cargo
 :ACCEPTANCE: cargo test -p herdr-core --test cli_docs --test skill
 :END:
-指引模型默认采用批量读取（对齐 ~openspec task show <id...> [--full]~ 与 ~torcho get/batch/graph~）与显式批量派发，记录幂等标识、服务端指纹、退出码 ~0/12/13/14~、与 ~item 128~ 范围及 ~item 168~ 双向独占的边界，以及 MCP 能力边界。
+指引模型默认采用批量读取（对齐 ~tspec task show <id...> [--full]~ 与 ~torcho get/batch/graph~）与显式批量派发，记录幂等标识、服务端指纹、退出码 ~0/12/13/14~、与 ~item 128~ 范围及 ~item 168~ 双向独占的边界，以及 MCP 能力边界。
 *** Acceptance Criteria
 ~cli_docs~ 与 ~skill~ 测试通过，手册与实现命令、参数及退出码一致。
 
@@ -165,6 +165,6 @@ CLI 测试通过，验证参数解析、保序输出、退出码分类与一次�
 :RESOURCES: shared-cargo
 :ACCEPTANCE: cargo test -p herdr-core --test batch_dispatch
 :END:
-在隔离 ~HC_SESSION~ 与 ~/var/tmp~ 临时 XDG/state 下运行真实 Core 与 PTY 测试并清理 scratch，覆盖：对接真实 ~openspec task show <id...> --full~ 与 ~task graph --full~ 读取 ~sourceSha256~；未选叶不占槽；依赖/写域/容量/范围越界/重复或非法选择器/跨仓导致整批拒绝（退出码 ~12~、无记录、同键可重试）；两个 ~Agent~ 争夺同一 ~worktreeUUID~ 拒绝；单快照提交与重启后同键同内容返回原结果且不重复启动；同键异内容冲突；跨 Core 不命中；处理中重复命中返回 ~14~；提交后单项失败保留兄弟项、记录审计、返回 ~13~、不自动重派；~batch.get~ / ~run.get_batch~ 批量查询；无令牌泄露。
+在隔离 ~HC_SESSION~ 与 ~/var/tmp~ 临时 XDG/state 下运行真实 Core 与 PTY 测试并清理 scratch，覆盖：对接真实 ~tspec task show <id...> --full~ 与 ~task graph --full~ 读取 ~sourceSha256~；未选叶不占槽；依赖/写域/容量/范围越界/重复或非法选择器/跨仓导致整批拒绝（退出码 ~12~、无记录、同键可重试）；两个 ~Agent~ 争夺同一 ~worktreeUUID~ 拒绝；单快照提交与重启后同键同内容返回原结果且不重复启动；同键异内容冲突；跨 Core 不命中；处理中重复命中返回 ~14~；提交后单项失败保留兄弟项、记录审计、返回 ~13~、不自动重派；~batch.get~ / ~run.get_batch~ 批量查询；无令牌泄露。
 *** Acceptance Criteria
 ~batch_dispatch~ 端到端测试与 ~just check~ 通过，不触碰生产 Core 且不生成 ~<worktree>/target~。

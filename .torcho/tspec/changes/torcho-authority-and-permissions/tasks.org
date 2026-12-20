@@ -1,6 +1,6 @@
 #+TITLE: Tasks — torcho-authority-and-permissions
 #+STARTUP: num
-#+OPENSPEC_TASK_MODEL: leaf-v1
+#+TSPEC_TASK_MODEL: leaf-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 
 * DONE Define Principal, three-tier permission, and grant chain model

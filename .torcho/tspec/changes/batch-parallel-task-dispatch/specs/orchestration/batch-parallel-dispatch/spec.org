@@ -18,7 +18,7 @@
 - *THEN* 系统返回类型化读取错误并拒绝准入，不将缺失 ~files~ 或 ~resources~ 静默置空
 
 ** Requirement: Batch reading reuses item 156 and exposes minimal defaults across torcho
-任务详情批量读取 SHALL 直接复用 ~openspec task show <task-id...> --change <id> [--full] [--sections <names>] [--json]~，不建立第二套任务读取格式。~torcho~ SHALL 提供零副作用的批量读取入口：~get <id...> [--full]~（~run.get_batch~）、~batch <request-id...>~（~batch.get~）、~graph <change...> [--full]~（~graph.list~）、~read <id...> [--tail <n>]~（~run.read_batch~）与 ~workspace preflight <worktreeUUID...>~（~workspace.preflight_batch~）。默认返回最小决策载荷，显式 ~--full~ 按需展开；输出保持输入顺序；存在任一未知 ID 时整批返回错误并列出全部缺失 ID，且不泄露任何凭证或持有者令牌。
+任务详情批量读取 SHALL 直接复用 ~tspec task show <task-id...> --change <id> [--full] [--sections <names>] [--json]~，不建立第二套任务读取格式。~torcho~ SHALL 提供零副作用的批量读取入口：~get <id...> [--full]~（~run.get_batch~）、~batch <request-id...>~（~batch.get~）、~graph <change...> [--full]~（~graph.list~）、~read <id...> [--tail <n>]~（~run.read_batch~）与 ~workspace preflight <worktreeUUID...>~（~workspace.preflight_batch~）。默认返回最小决策载荷，显式 ~--full~ 按需展开；输出保持输入顺序；存在任一未知 ID 时整批返回错误并列出全部缺失 ID，且不泄露任何凭证或持有者令牌。
 
 *** Scenario: Single and multiple IDs preserve order and match item 156 shape
 - *WHEN* 调用方以一个或多个 ID 调用 ~torcho get~ 且部分或全部存在

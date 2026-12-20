@@ -60,7 +60,7 @@
 
 遵循低 Token 原则，系统不在 Agent 启动时把整本多智能体协作手册塞进系统提示词，而是在核心状态机内引入轻量的「协作选型状态机」。该状态机只消费当前已观测信号进行转移点判断，包括可并行且无冲突的 ~ready~ 叶子数量、是否存在明确的客观验收门、任务是否强前后依赖、是否出现多轮探索分歧或失败重试，以及是否存在跨子代理共享契约。
 
-当 Agent 调用 ~torcho graph~、~torcho delegate~、~torcho ls~ 以及联动的 ~openspec task next~ / ~openspec task done~ 等 CLI 命令，且上述信号命中对应选型转移点时，CLI 在常规返回结果末尾附带一句简短提示词，由 Agent 自主决定是否执行协作模式转移（保持单代理、派生单个子代理、创建或加入 ~claim_board~ ~Group~，或创建 ~best_of_n~ ~Group~）。该提示词仅提供建议触发，不替代硬性权限门禁或验收前提。
+当 Agent 调用 ~torcho graph~、~torcho delegate~、~torcho ls~ 以及联动的 ~tspec task next~ / ~tspec task done~ 等 CLI 命令，且上述信号命中对应选型转移点时，CLI 在常规返回结果末尾附带一句简短提示词，由 Agent 自主决定是否执行协作模式转移（保持单代理、派生单个子代理、创建或加入 ~claim_board~ ~Group~，或创建 ~best_of_n~ ~Group~）。该提示词仅提供建议触发，不替代硬性权限门禁或验收前提。
 
 ** 与已合入主干能力的衔接及分阶段实施波次
 
@@ -103,11 +103,11 @@
 | ~Worktree~ 1:1 独占锁与物理目录操作（供给/稀疏检出/清理） | HC（~herdr-core~）底层 | 涉及跨进程互斥、文件系统符号链接与 ~git worktree~ 原子状态保护 |
 | 授权记录硬门禁（~authority.*~）与角色切换后自动通知投递 | HC（~herdr-core~）底层 | 门禁必须位于守护进程侧防止经共享 socket 绕过，且自动通知需直接调用 ~core.send~ 命中存活终端注册表 |
 | 跨主机机器管理、SSH 通道与远程 RPC 转发 | HC（~herdr-core~）底层 | 复用守护进程维护的长连接与特性协商 |
-| OpenSpec Org 解析、~task graph~ / ~validate~ 调用与 ~DispatchScope~ 语义编排 | Torcho 上层 | 只读消费外部 ~openspec~ CLI，不持有进程或跨进程锁状态 |
+| OpenSpec Org 解析、~task graph~ / ~validate~ 调用与 ~DispatchScope~ 语义编排 | Torcho 上层 | 只读消费外部 ~tspec~ CLI，不持有进程或跨进程锁状态 |
 | 四源角色模板合并、~identity_prompt~ 与只读 ~derived_prompt~ 展示渲染 | Torcho 上层 | 纯配置解析与文本派生，不构成运行时权限硬约束 |
 | ~torcho~ 面向人类与代理的复合命令面（~doctor~、~role~、~skill~、~graph~、帮助文案） | Torcho 上层 | 命令组合与离线展示逻辑，无须守护进程状态 |
 | 跨仓协作政策（最小原子任务粒度指导、~openspec-master-plan~ 联动、工作项拆解） | Torcho 上层 / 规划文档 | 属于工作流与人类/主代理决策职责，不属于底层运行时原语 |
-| 协作选型短提示词文案与 CLI 输出拼装（~torcho graph~ / ~delegate~ / ~ls~ 及联动 ~openspec task next/done~） | Torcho 上层（消费 HC 观测信号） | 状态与原子认领在底层判定，单句按需提示词属低 Token CLI 交互展示层，不写入系统提示词 |
+| 协作选型短提示词文案与 CLI 输出拼装（~torcho graph~ / ~delegate~ / ~ls~ 及联动 ~tspec task next/done~） | Torcho 上层（消费 HC 观测信号） | 状态与原子认领在底层判定，单句按需提示词属低 Token CLI 交互展示层，不写入系统提示词 |
 
 * 四、Open Questions（留待所有者确认）
 
