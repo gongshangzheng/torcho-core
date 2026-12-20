@@ -93,7 +93,7 @@ torcho graph <change> <checkout>
 torcho ls
 torcho get <run_id>
 torcho wait <run_id> --timeout 30
-torcho decide dec-1 --actor <agent_uuid> --choice <slug> --reason 'explicit rationale'
+torcho decide dec-1 --actor planner-1 --choice <slug> --reason 'explicit rationale'
 torcho kill <run_id>
 torcho report <run_id> preserved --location <path>
 torcho recover --apply
@@ -299,10 +299,10 @@ A failing or unstartable command, an empty set, a timed-out command, a dirty tra
 (`evidence_dirty_worktree`), or a head that moved during the pass transitions the node to `Failed` naming the
 cause. Failing an empty set matters for the same reason as failing a command: with no declared command there
 is no observed pass, so treating silence as success would report green evidence that was never produced.
-When a model decision is needed, submit it through `torcho decide <dec-N> --actor <agent_uuid> --choice <slug> --reason <reason>` (which routes through `decision.submit` and supports two-stage `unknown` routing and `Waiting(needs_authority)` on invalid choices).
+When a model decision is needed, submit it through `torcho decide <dec-N> --actor <role>-<seq> --choice <slug> --reason <reason>` (which routes through `decision.submit` and supports two-stage `unknown` routing and `Waiting(needs_authority)` on invalid choices).
 
 ```sh
-torcho decide dec-1 --actor <agent_uuid> --choice <slug> --reason 'explicit rationale'
+torcho decide dec-1 --actor planner-1 --choice <slug> --reason 'explicit rationale'
 torcho report <run_id> preserved --location <path>
 torcho report <run_id> absent-confirmed --reason 'no report written'
 ```
@@ -450,6 +450,17 @@ Run `torcho skill install` or `torcho skill check` (add `--global` for `$HOME/.a
 **Authority and permissions.** Roles are permission template abstractions; gates check active grants only, prompts are read-only summaries, `ask` uses `needs_authority`, and `deny` (`permission_denied`) cannot be requested. See `references/roles-and-profiles.md`.
 
 ## Core state machine (`agent`, `decision`, `group`)
+
+Agent handles use `<role>-<seq>` (for example `planner-1` or `worker-1`), and
+node handles use `node-<seq>` (for example `node-1`). Handles have meaning only
+in the current core. The full UUID remains valid wherever a handle is accepted,
+for example `550e8400-e29b-41d4-a716-446655440000`. FORMAT_VERSION 2 does not
+automatically migrate an older `core-state.json`; use a v2 state file.
+
+```sh
+torcho agent children planner-1
+torcho agent parent worker-1
+```
 
 Use `torcho decide` for choices; collab hints appear only when thresholds trigger. `torcho agent children <parent> [--status <state>] [--verbose]` and `torcho agent parent <agent>` query persisted `parent_agent_uuid` (compact default; details opt-in). `torcho decision` (`dec-<N>` per owner, slug `option_id`, mandatory `--reason`) uses two-stage `unknown` routing (`forward_parent` / `post_group` / `needs_authority`), single-winner Group CAS `claim`, and auto-suspends invalid choices to `Waiting(needs_authority)`. `torcho group` (`hierarchical`/`claim_board`/`best_of_n`) requires `--acceptance-gate` for `claim_board`/`best_of_n` and enforces dependency/affinity matching on `group claim`. `torcho graph` outputs a minimalist Mermaid `flowchart LR` plus a 1-line summary (`--json` trims null/empty fields). OS sandbox flags on `torcho delegate`: `--sandbox`, `--sandbox-git-commit`, `--sandbox-proxy-lock`, `--sandbox-network`. High-risk and end-to-end acceptance leaves must be written and signed by an independent `tester` or `verifier`, never the code writer.
 

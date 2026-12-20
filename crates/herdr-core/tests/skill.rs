@@ -67,6 +67,9 @@ fn the_torcho_stub_is_a_valid_skill_pointing_to_torcho_skill() {
     assert_eq!(lines.next(), Some("---"));
     assert!(stub.contains("torcho --skill"), "the stub points to its own manual");
     assert!(stub.contains("hc --skill"), "the stub points terminal work to hc");
+    for needle in ["planner-1", "node-1", "UUID", "current core", "FORMAT_VERSION 2", "core-state.json"] {
+        assert!(stub.contains(needle), "the stub misses {needle:?}");
+    }
     assert!(stub.contains("subordinate role"), "the stub names planner delegation");
     assert!(stub.contains("architect may delegate any work role"), "the stub names architect delegation");
     assert!(stub.contains("researcher"), "the stub names the read-only researcher");
@@ -840,6 +843,19 @@ fn torcho_skill_prints_supervision_source_offline() {
     let out = scratch.run(&["--skill"]);
     assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(out.stdout, SKILL.as_bytes());
+    let manual = std::str::from_utf8(&out.stdout).unwrap();
+    for needle in [
+        "planner-1",
+        "node-1",
+        "550e8400-e29b-41d4-a716-446655440000",
+        "UUID",
+        "current core",
+        "FORMAT_VERSION 2",
+        "core-state.json",
+        "automatically migrate",
+    ] {
+        assert!(manual.contains(needle), "torcho --skill misses {needle:?}");
+    }
     assert!(out.stderr.is_empty());
     scratch.assert_offline();
     assert_eq!(tree_paths(&scratch.home()), BTreeSet::new());

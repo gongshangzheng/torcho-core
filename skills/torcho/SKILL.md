@@ -42,6 +42,12 @@ For worktree provisioning (`TORCHO_SHARED_ROOT`, `.torcho/provisioning.toml`,
 For the Herdr window (spaces, tabs, layouts, mods, what is shown),
 run `herdr-app --skill`.
 
+Agent handles use `<role>-<seq>`, such as `planner-1`; node handles use
+`node-<seq>`, such as `node-1`. Handles have meaning only in the current core;
+the full UUID remains valid wherever a handle is accepted (for example
+`550e8400-e29b-41d4-a716-446655440000`). FORMAT_VERSION 2 does not automatically
+migrate an older `core-state.json`; use a v2 state file.
+
 Roles are composable permission template abstractions: runtime gates check
 active grants only, prompts (including `identity_prompt`) are one-way read-only
 summaries that never grant authority, `ask` suspends with `needs_authority` for
