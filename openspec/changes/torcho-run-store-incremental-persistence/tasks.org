@@ -62,3 +62,16 @@ cargo fmt --all -- --check, cargo clippy --locked --all-targets -- -D warnings,
 and cargo test --locked -p herdr-core exit zero in the shared window; plain m0
 passes the OpenRPC and notices checks; just notices is run only after a
 dependency change; no production core, installation, push, or merge happens.
+*** Evidence
+**** [PARTIAL] 2026-12-20T04:52:00.000Z Shared window partial verification; full gates pending
+:PROPERTIES:
+:RESULT: partial
+:RECORDED_AT: 2026-12-20T04:52:00.000Z
+:END:
+A free window ran cargo check --locked -p herdr-core --all-targets to exit 0 and
+cargo test --locked -p herdr-core --lib to exit 0 with 627 passed and 1 ignored.
+A later lib run covering the unchanged-file writer test and the final fixture
+edits waited for a shared window held by another worktree and was stopped at
+handoff. Clippy, the full cargo test suite, the plain m0 schema/notices gate,
+and the integration binaries remain to run in the resumed shared window. No
+installation, production core, push, or merge was performed.
