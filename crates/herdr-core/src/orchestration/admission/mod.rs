@@ -122,11 +122,7 @@ impl Facts {
                         .map(|step| RunClaimFact {
                             key: step.task.key(),
                             leaf: step.task.leaf.clone(),
-                            position: step
-                                .claim
-                                .position
-                                .clone()
-                                .unwrap_or_else(|| step.task.leaf.clone()),
+                            position: step.claim.position.clone().unwrap_or_else(|| step.task.leaf.clone()),
                             claim: Some(step.claim.clone()),
                         })
                         .collect();

@@ -5,8 +5,8 @@
 
 use crate::orchestration::run::{LastExit, Report, ReportStatus, Run};
 use crate::rpc::RpcError;
-use serde::{Deserialize, Serialize};
 use crate::terminals::Terminal;
+use serde::{Deserialize, Serialize};
 
 /// The terminal facts a run decision reads, gathered from one terminal record.
 /// The record is copied out under the state lock by the caller; these are the

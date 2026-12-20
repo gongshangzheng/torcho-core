@@ -958,13 +958,13 @@ fn chain_conflict_checks_the_whole_claim_union_and_names_the_step() {
                 key: TaskKey::Direct("other".into()),
                 leaf: "other".into(),
                 position: "other".into(),
-                claim: Some(first.clone()),
+                claim: Some(first),
             },
             RunClaimFact {
                 key: TaskKey::Direct("holder-two".into()),
                 leaf: "holder-two".into(),
                 position: "holder-two".into(),
-                claim: Some(second.clone()),
+                claim: Some(second),
             },
         ],
         terminal: Some("t1".into()),
@@ -990,12 +990,8 @@ fn chain_conflict_checks_the_whole_claim_union_and_names_the_step() {
     let (index, conflict) = chain_conflict("repo1", &steps, &facts).expect("union conflict");
     assert_eq!(index, 1, "the second step intersects the holder's later claim");
     assert!(matches!(conflict.crash, graph::Crash::Resource { .. }), "{conflict:?}");
-    assert_eq!(
-        chain_active_key(&steps, &facts),
-        None,
-        "the chain's own keys are distinct from the holder's task keys"
-    );
-    let mut colliding = steps.clone();
+    assert_eq!(chain_active_key(&steps, &facts), None, "the chain's own keys are distinct from the holder's task keys");
+    let mut colliding = steps;
     colliding[1].key = TaskKey::Direct("holder-two".into());
     assert_eq!(
         chain_active_key(&colliding, &facts),
@@ -1020,5 +1016,4 @@ fn chain_conflict_checks_the_whole_claim_union_and_names_the_step() {
         chain_conflict("repo1", &overlapping, &facts_of(Vec::new())).is_none(),
         "claims overlapping inside one chain are allowed"
     );
-}
 }

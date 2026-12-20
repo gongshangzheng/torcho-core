@@ -205,16 +205,17 @@ pub(in crate::api) async fn run_close(core: Ctx<'_>, p: RunIdParams) -> Result<R
     let view = {
         let mut st = core.lock();
         let record = get_run(&st, &p.run_id, p.attempt)?;
-        if record.chain.is_some() && !record.chain_complete() {
+        if record.chain.is_some() && record.state != RunState::Reaped {
             let total = record.chain.as_ref().map_or(0, |chain| chain.steps.len());
             let verified = record.chain_verified_count();
             return Err(RpcError::new(
                 "precondition_unmet",
                 format!(
-                    "chain run {} has {verified} of {total} steps verified; an incomplete chain is not closed",
-                    p.run_id
+                    "chain run {} is {} with {verified} of {total} steps verified; close requires a reaped chain after the observed exit",
+                    p.run_id,
+                    record.state.name()
                 ),
-                format!("finish the remaining steps or kill the terminal and abort before closing {}", p.run_id),
+                format!("finish the chain, kill the terminal, verify, reap, then close {}", p.run_id),
             ));
         }
         let no_live = record
@@ -317,12 +318,18 @@ pub(in crate::api) async fn run_decide(core: Ctx<'_>, p: RunDecideParams) -> Res
             .terminal
             .as_deref()
             .is_some_and(|address| st.reg.terminals.values().any(|t| t.address == address && t.is_live()));
-        if event == Event::DecideAbort && record.chain.is_some() && record.state == RunState::NeedsHuman && terminal_live
+        if event == Event::DecideAbort
+            && record.chain.is_some()
+            && record.state == RunState::NeedsHuman
+            && terminal_live
         {
             return Err(RpcError::new(
                 "precondition_unmet",
                 format!("chain run {} still has a live terminal bound; kill it before aborting", p.run_id),
-                format!("run `torcho kill {}` first, then `torcho decide {} abort --reason ... --basis ...`", p.run_id, p.run_id),
+                format!(
+                    "run `torcho kill {}` first, then `torcho decide {} abort --reason ... --basis ...`",
+                    p.run_id, p.run_id
+                ),
             ));
         }
         if event == Event::DecideRetry
@@ -332,11 +339,11 @@ pub(in crate::api) async fn run_decide(core: Ctx<'_>, p: RunDecideParams) -> Res
         {
             return Err(RpcError::new(
                 "precondition_unmet",
+                format!("chain run {} has no live terminal to continue its current step", p.run_id),
                 format!(
-                    "chain run {} has no live terminal to continue its current step",
+                    "kill and abort the remaining chain, or use `torcho decide {} abort --reason ... --basis ...`",
                     p.run_id
                 ),
-                format!("kill and abort the remaining chain, or use `torcho decide {} abort --reason ... --basis ...`", p.run_id),
             ));
         }
         let mut observed = observed.clone();
@@ -400,11 +407,8 @@ pub(in crate::api) async fn run_decide(core: Ctx<'_>, p: RunDecideParams) -> Res
             next.evidence = Default::default();
             if next.chain.is_some() {
                 if next.parked_from == Some(RunState::Settled) {
-                    if let Some(evidence) = next
-                        .chain
-                        .as_ref()
-                        .and_then(|chain| chain.steps.last())
-                        .map(|step| step.evidence.clone())
+                    if let Some(evidence) =
+                        next.chain.as_ref().and_then(|chain| chain.steps.last()).map(|step| step.evidence.clone())
                     {
                         next.evidence = crate::orchestration::run::Evidence {
                             recorded: true,
@@ -412,25 +416,23 @@ pub(in crate::api) async fn run_decide(core: Ctx<'_>, p: RunDecideParams) -> Res
                             recorded_ms: None,
                         };
                     }
-                } else if let Some(index) = next
-                    .chain
-                    .as_ref()
-                    .and_then(|chain| (chain.current < chain.steps.len()).then_some(chain.current))
-                {
-                    if let Some(step) = next.chain.as_mut().and_then(|chain| chain.steps.get_mut(index)) {
-                        step.evidence = Default::default();
-                        step.outcomes.clear();
-                        match step.state {
-                            crate::orchestration::run::StepState::Failed => {
-                                step.state = crate::orchestration::run::StepState::Verifying;
-                            }
-                            crate::orchestration::run::StepState::Active => {
-                                step.prompt_sent_ms = None;
-                            }
-                            crate::orchestration::run::StepState::Verifying => {}
-                            crate::orchestration::run::StepState::Pending
-                            | crate::orchestration::run::StepState::Verified => {}
+                } else if let Some(step) = next.chain.as_mut().and_then(|chain| {
+                    (chain.current < chain.steps.len())
+                        .then_some(chain.current)
+                        .and_then(|index| chain.steps.get_mut(index))
+                }) {
+                    step.evidence = Default::default();
+                    step.outcomes.clear();
+                    match step.state {
+                        crate::orchestration::run::StepState::Failed => {
+                            step.state = crate::orchestration::run::StepState::Verifying;
                         }
+                        crate::orchestration::run::StepState::Active => {
+                            step.prompt_sent_ms = None;
+                        }
+                        crate::orchestration::run::StepState::Verifying => {}
+                        crate::orchestration::run::StepState::Pending
+                        | crate::orchestration::run::StepState::Verified => {}
                     }
                 }
             }

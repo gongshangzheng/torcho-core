@@ -6,9 +6,7 @@
 use crate::orchestration::report::{self, DeclaredCommand};
 use crate::orchestration::run::transition::{self, Observed};
 use crate::orchestration::run::verdict::AcceptanceOutcome;
-use crate::orchestration::run::{
-    ChainStep, Event, Evidence, ParkCause, ParkKind, Run, State as RunState, StepState,
-};
+use crate::orchestration::run::{ChainStep, Event, Evidence, ParkCause, ParkKind, Run, State as RunState, StepState};
 use crate::orchestration::types::Verification;
 use crate::runtime::{Core, State};
 use std::path::Path;
@@ -59,35 +57,40 @@ fn candidates(core: &Arc<Core>) -> Vec<Candidate> {
         return Vec::new();
     }
     let State { orchestration, chain_inflight, .. } = &mut *st;
-    orchestration.runs.runs.values().filter_map(|record| {
-        let chain = record.chain.as_ref()?;
-        if record.state != RunState::Executing || chain.current >= chain.steps.len() {
-            return None;
-        }
-        let step = &chain.steps[chain.current];
-        if step.evidence.recorded_ms.is_some() {
-            return None;
-        }
-        let phase = match step.state {
-            StepState::Active if step.prompt_sent_ms.is_none() => {
-                let address = record.terminal.clone()?;
-                Phase::Prompt { address, prompt: step.prompt.clone() }
+    orchestration
+        .runs
+        .runs
+        .values()
+        .filter_map(|record| {
+            let chain = record.chain.as_ref()?;
+            if record.state != RunState::Executing || chain.current >= chain.steps.len() {
+                return None;
             }
-            StepState::Verifying => Phase::Verify { acceptance: step.acceptance.clone() },
-            _ => return None,
-        };
-        let key = (record.run_id.clone(), record.attempt);
-        if !chain_inflight.insert(key) {
-            return None;
-        }
-        Some(Candidate {
-            run_id: record.run_id.clone(),
-            attempt: record.attempt,
-            index: chain.current,
-            revision: (record.history.len(), record.updated_ms),
-            phase,
+            let step = &chain.steps[chain.current];
+            if step.evidence.recorded_ms.is_some() {
+                return None;
+            }
+            let phase = match step.state {
+                StepState::Active if step.prompt_sent_ms.is_none() => {
+                    let address = record.terminal.clone()?;
+                    Phase::Prompt { address, prompt: step.prompt.clone() }
+                }
+                StepState::Verifying => Phase::Verify { acceptance: step.acceptance.clone() },
+                _ => return None,
+            };
+            let key = (record.run_id.clone(), record.attempt);
+            if !chain_inflight.insert(key) {
+                return None;
+            }
+            Some(Candidate {
+                run_id: record.run_id.clone(),
+                attempt: record.attempt,
+                index: chain.current,
+                revision: (record.history.len(), record.updated_ms),
+                phase,
+            })
         })
-    }).collect()
+        .collect()
 }
 
 fn release_inflight(core: &Arc<Core>, candidate: &Candidate) {
@@ -109,14 +112,7 @@ fn commit_record(core: &Core, st: &mut State, record: Run) -> bool {
     }
 }
 
-fn park_next(
-    core: &Core,
-    st: &mut State,
-    mut next: Run,
-    detail: String,
-    cause: ParkCause,
-    now_ms: u64,
-) -> bool {
+fn park_next(core: &Core, st: &mut State, mut next: Run, detail: String, cause: ParkCause, now_ms: u64) -> bool {
     let observed = Observed {
         park_kind: Some(ParkKind::NeedsHuman),
         park_cause: Some(cause),
@@ -154,9 +150,10 @@ fn still_verifying(record: &Run, candidate: &Candidate) -> bool {
         && (record.history.len(), record.updated_ms) == candidate.revision
         && record.chain.as_ref().is_some_and(|chain| {
             chain.current == candidate.index
-                && chain.steps.get(candidate.index).is_some_and(|step| {
-                    step.state == StepState::Verifying && step.evidence.recorded_ms.is_none()
-                })
+                && chain
+                    .steps
+                    .get(candidate.index)
+                    .is_some_and(|step| step.state == StepState::Verifying && step.evidence.recorded_ms.is_none())
         })
 }
 
@@ -172,12 +169,8 @@ fn preflight(st: &State, record: &Run, _index: usize) -> Result<(), String> {
         return Err(format!("terminal {address} is not live"));
     }
     let lease_id = record.lease_id.as_deref().ok_or_else(|| "write lease is not recorded".to_string())?;
-    let lease = st
-        .orchestration
-        .leases
-        .leases
-        .get(lease_id)
-        .ok_or_else(|| format!("write lease {lease_id} is absent"))?;
+    let lease =
+        st.orchestration.leases.leases.get(lease_id).ok_or_else(|| format!("write lease {lease_id} is absent"))?;
     match lease.verification {
         Verification::Active => {}
         Verification::Stale => return Err(format!("write lease {lease_id} is stale")),
@@ -188,10 +181,7 @@ fn preflight(st: &State, record: &Run, _index: usize) -> Result<(), String> {
     }
     let workspace_id = record.workspace_id.as_deref().ok_or_else(|| "workspace is not recorded".to_string())?;
     if lease.workspace_id != workspace_id {
-        return Err(format!(
-            "write lease {lease_id} belongs to workspace {}, not {workspace_id}",
-            lease.workspace_id
-        ));
+        return Err(format!("write lease {lease_id} belongs to workspace {}, not {workspace_id}", lease.workspace_id));
     }
     let workspace = st
         .orchestration
@@ -206,18 +196,12 @@ fn preflight(st: &State, record: &Run, _index: usize) -> Result<(), String> {
         if let Some(expected) = chain.workspace_path.as_deref()
             && expected != workspace.path.as_str()
         {
-            return Err(format!(
-                "workspace {workspace_id} path changed from {expected} to {}",
-                workspace.path
-            ));
+            return Err(format!("workspace {workspace_id} path changed from {expected} to {}", workspace.path));
         }
         if let Some(expected) = chain.branch.as_deref()
             && expected != workspace.branch.as_str()
         {
-            return Err(format!(
-                "workspace {workspace_id} branch changed from {expected} to {}",
-                workspace.branch
-            ));
+            return Err(format!("workspace {workspace_id} branch changed from {expected} to {}", workspace.branch));
         }
     }
     Ok(())
@@ -239,14 +223,7 @@ fn park_precondition(
     park_next(core, st, record, detail, ParkCause::Other, now)
 }
 
-fn park_prompt_park(
-    core: &Core,
-    st: &mut State,
-    record: Run,
-    index: usize,
-    detail: String,
-    now: u64,
-) -> bool {
+fn park_prompt_park(core: &Core, st: &mut State, record: Run, index: usize, detail: String, now: u64) -> bool {
     let chain = record.chain.as_ref();
     let total = chain.map_or(0, |c| c.steps.len());
     let label = chain.and_then(|c| c.steps.get(index)).map(step_label).unwrap_or_default();
@@ -276,10 +253,8 @@ async fn prompt_candidate(core: Arc<Core>, candidate: Candidate, address: String
         }
         if let Err(why) = preflight(&st, &record, index) {
             let _ = park_precondition(&core, &mut st, record, index, "prompt", why, now);
+            core.save(&st);
             drop(st);
-            if let Err(error) = core.flush_saved().await {
-                eprintln!("core: cannot persist chain prompt park: {}", error.message);
-            }
             release_inflight(&core, &candidate);
             core.changed.notify_waiters();
             return;
@@ -295,10 +270,8 @@ async fn prompt_candidate(core: Arc<Core>, candidate: Candidate, address: String
                     format!("terminal address {address} is not a local terminal id"),
                     now,
                 );
+                core.save(&st);
                 drop(st);
-                if let Err(error) = core.flush_saved().await {
-                    eprintln!("core: cannot persist chain prompt park: {}", error.message);
-                }
                 release_inflight(&core, &candidate);
                 core.changed.notify_waiters();
                 return;
@@ -306,9 +279,7 @@ async fn prompt_candidate(core: Arc<Core>, candidate: Candidate, address: String
         }
     };
     let timeout = crate::templates::ready_timeout();
-    let _ = core
-        .wait_for(timeout, |st| st.reg.terminals.get(&id).is_none_or(|t| t.reported || !t.is_live()))
-        .await;
+    let _ = core.wait_for(timeout, |st| st.reg.terminals.get(&id).is_none_or(|t| t.reported || !t.is_live())).await;
     let ready_now = crate::runtime::now_ms();
     let ready = {
         let mut st = core.lock();
@@ -329,10 +300,8 @@ async fn prompt_candidate(core: Arc<Core>, candidate: Candidate, address: String
         }
         if let Err(why) = preflight(&st, &record, index) {
             let _ = park_precondition(&core, &mut st, record, index, "prompt", why, ready_now);
+            core.save(&st);
             drop(st);
-            if let Err(error) = core.flush_saved().await {
-                eprintln!("core: cannot persist chain prompt park: {}", error.message);
-            }
             release_inflight(&core, &candidate);
             core.changed.notify_waiters();
             return;
@@ -420,9 +389,7 @@ async fn prompt_candidate(core: Arc<Core>, candidate: Candidate, address: String
             }
         }
     }
-    if stored
-        && let Err(error) = core.flush_saved().await
-    {
+    if stored && let Err(error) = core.flush_saved().await {
         eprintln!("core: cannot persist chain prompt state: {}", error.message);
     }
     release_inflight(&core, &candidate);
@@ -463,12 +430,9 @@ fn decide_chain_verdict(run: ChainRun) -> Option<ChainVerdict> {
             commit: String::new(),
             outcomes,
         }),
-        ChainRun::Completed { before, outcomes, .. } if report::acceptance_passed(&outcomes) => Some(ChainVerdict {
-            success: true,
-            detail: String::new(),
-            commit: before,
-            outcomes,
-        }),
+        ChainRun::Completed { before, outcomes, .. } if report::acceptance_passed(&outcomes) => {
+            Some(ChainVerdict { success: true, detail: String::new(), commit: before, outcomes })
+        }
         ChainRun::Completed { outcomes, .. } => {
             let detail = outcomes
                 .iter()
@@ -514,35 +478,32 @@ async fn verify_candidate(core: Arc<Core>, candidate: Candidate, acceptance: Vec
         }
         if let Err(why) = preflight(&st, &record, index) {
             let _ = park_precondition(&core, &mut st, record, index, "acceptance", why, now);
+            core.save(&st);
             drop(st);
-            if let Err(error) = core.flush_saved().await {
-                eprintln!("core: cannot persist chain acceptance park: {}", error.message);
-            }
             release_inflight(&core, &candidate);
             core.changed.notify_waiters();
             return;
         }
-        let Some(path) = record.workspace_id.as_deref().and_then(|id| {
-            st.orchestration.workspaces.workspaces.get(id).map(|workspace| workspace.path.clone())
-        }) else {
+        let Some(path) = record
+            .workspace_id
+            .as_deref()
+            .and_then(|id| st.orchestration.workspaces.workspaces.get(id).map(|workspace| workspace.path.clone()))
+        else {
             let detail = format!(
                 "chain step {}/{} acceptance precondition unmet: workspace path is missing",
                 index + 1,
                 record.chain.as_ref().map_or(0, |c| c.steps.len())
             );
             let _ = park_next(&core, &mut st, record, detail, ParkCause::Other, now);
+            core.save(&st);
             drop(st);
-            if let Err(error) = core.flush_saved().await {
-                eprintln!("core: cannot persist chain acceptance park: {}", error.message);
-            }
             release_inflight(&core, &candidate);
             core.changed.notify_waiters();
             return;
         };
         path
     };
-    let declared: Vec<DeclaredCommand> =
-        acceptance.into_iter().map(|command| DeclaredCommand { command }).collect();
+    let declared: Vec<DeclaredCommand> = acceptance.into_iter().map(|command| DeclaredCommand { command }).collect();
     let run = async {
         if core.lock().stopping {
             return ChainRun::Stopped;
@@ -577,7 +538,7 @@ async fn verify_candidate(core: Arc<Core>, candidate: Candidate, acceptance: Vec
     }
     .await;
     let now = crate::runtime::now_ms();
-    let mut stored = false;
+    let stored;
     {
         let mut st = core.lock();
         if st.stopping {
@@ -601,18 +562,9 @@ async fn verify_candidate(core: Arc<Core>, candidate: Candidate, acceptance: Vec
             return;
         }
         let total = next.chain.as_ref().map_or(0, |chain| chain.steps.len());
-        let label = next
-            .chain
-            .as_ref()
-            .and_then(|chain| chain.steps.get(index))
-            .map(step_label)
-            .unwrap_or_default();
+        let label = next.chain.as_ref().and_then(|chain| chain.steps.get(index)).map(step_label).unwrap_or_default();
         if verdict.success {
-            let evidence = Evidence {
-                recorded: true,
-                commit: Some(verdict.commit.clone()),
-                recorded_ms: Some(now),
-            };
+            let evidence = Evidence { recorded: true, commit: Some(verdict.commit.clone()), recorded_ms: Some(now) };
             let chain = next.chain.as_mut().expect("chain candidate has a chain");
             chain.steps[index].state = StepState::Verified;
             chain.steps[index].evidence = evidence;
@@ -625,20 +577,12 @@ async fn verify_candidate(core: Arc<Core>, candidate: Candidate, acceptance: Vec
             } else {
                 chain.current = total;
                 chain.completed_ms = Some(now);
-                next.evidence = Evidence {
-                    recorded: true,
-                    commit: Some(verdict.commit),
-                    recorded_ms: None,
-                };
+                next.evidence = Evidence { recorded: true, commit: Some(verdict.commit), recorded_ms: None };
             }
             next.updated_ms = now;
             stored = commit_record(&core, &mut st, next);
         } else {
-            let evidence = Evidence {
-                recorded: false,
-                commit: None,
-                recorded_ms: Some(now),
-            };
+            let evidence = Evidence { recorded: false, commit: None, recorded_ms: Some(now) };
             if let Some(chain) = next.chain.as_mut() {
                 chain.steps[index].state = StepState::Failed;
                 chain.steps[index].evidence = evidence.clone();
@@ -649,9 +593,7 @@ async fn verify_candidate(core: Arc<Core>, candidate: Candidate, acceptance: Vec
             stored = park_next(&core, &mut st, next, detail, ParkCause::Other, now);
         }
     }
-    if stored
-        && let Err(error) = core.flush_saved().await
-    {
+    if stored && let Err(error) = core.flush_saved().await {
         eprintln!("core: cannot persist chain acceptance state: {}", error.message);
     }
     release_inflight(&core, &candidate);

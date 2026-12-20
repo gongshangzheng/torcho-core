@@ -31,6 +31,7 @@ struct Cli {
 }
 
 #[derive(Subcommand)]
+#[allow(clippy::large_enum_variant)]
 enum Cmd {
     /// Delegate one OpenSpec leaf or a direct task: the only way to create a run.
     Delegate(DelegateParams),

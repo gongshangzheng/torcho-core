@@ -94,8 +94,7 @@ pub fn observe_finish(
             return Ok(Finish::Recorded);
         }
         if record.chain.is_some() && record.chain_complete() {
-            let observed =
-                Observed { exit_observed: true, lease_held_for_run: true, now_ms, ..Observed::default() };
+            let observed = Observed { exit_observed: true, lease_held_for_run: true, now_ms, ..Observed::default() };
             transition::apply(runs, &record.run_id, record.attempt, Event::Settle, &observed)?;
             return Ok(Finish::Settled);
         }
@@ -103,14 +102,9 @@ pub fn observe_finish(
             && !record.chain_complete()
             && observation.reason.as_deref() != Some("killed")
         {
-            let verified = chain.steps.iter().filter(|step| {
-                step.state == crate::orchestration::run::StepState::Verified
-            }).count();
-            let remaining = chain
-                .steps
-                .get(chain.current)
-                .map(|step| step.task.leaf.clone())
-                .unwrap_or_default();
+            let verified =
+                chain.steps.iter().filter(|step| step.state == crate::orchestration::run::StepState::Verified).count();
+            let remaining = chain.steps.get(chain.current).map(|step| step.task.leaf.clone()).unwrap_or_default();
             let observed = Observed {
                 park_kind: Some(ParkKind::NeedsHuman),
                 park_cause: Some(ParkCause::Other),
@@ -134,9 +128,11 @@ pub fn observe_finish(
         };
         let chain_detail = match &record.chain {
             Some(chain) if !record.chain_complete() => {
-                let verified = chain.steps.iter().filter(|step| {
-                    step.state == crate::orchestration::run::StepState::Verified
-                }).count();
+                let verified = chain
+                    .steps
+                    .iter()
+                    .filter(|step| step.state == crate::orchestration::run::StepState::Verified)
+                    .count();
                 format!("; chain incomplete: {verified}/{} steps verified", chain.steps.len())
             }
             _ => String::new(),

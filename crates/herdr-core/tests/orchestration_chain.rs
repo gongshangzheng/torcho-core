@@ -130,10 +130,7 @@ fn complete_chain_keeps_terminal_until_kill_then_verifies_reaps_and_closes() {
     let s = session_stopped();
     start(&s);
     let repo = repo(&s);
-    let delegated = delegate_ok(
-        &s,
-        chain_params(&repo, vec!["test -f step1.txt".into(), "test -f step2.txt".into()]),
-    );
+    let delegated = delegate_ok(&s, chain_params(&repo, vec!["test -f step1.txt".into(), "test -f step2.txt".into()]));
     let run_id = delegated["run"]["run_id"].as_str().expect("run id").to_string();
     let terminal = delegated["terminal"].as_str().expect("terminal").to_string();
     assert_eq!(delegated["run"]["chain"]["step_count"], 2, "{delegated}");
@@ -155,43 +152,23 @@ fn complete_chain_keeps_terminal_until_kill_then_verifies_reaps_and_closes() {
     assert_eq!(steps[0]["outcomes"][0]["exit_code"], 0, "{steps:?}");
     assert_eq!(steps[1]["outcomes"][0]["exit_code"], 0, "{steps:?}");
     let mut conn = s.connect();
-    assert_eq!(rpc(&mut conn, "run.get", json!({"run_id": run_id})).is_null(), false);
+    assert!(!rpc(&mut conn, "run.get", json!({"run_id": run_id})).is_null());
     let term = rpc(&mut conn, "terminal.get", json!({"terminal": terminal}));
     assert!(term["result"]["state"].is_string(), "completed chain terminal remains live: {term}");
 
     let mut conn = long_conn(&s);
-    let reap = rpc(
-        &mut conn,
-        "run.reap",
-        json!({"run_id": run_id, "coordinator_token": COORDINATOR}),
-    );
+    let reap = rpc(&mut conn, "run.reap", json!({"run_id": run_id, "coordinator_token": COORDINATOR}));
     assert_eq!(reap["error"]["data"]["kind"], "precondition_unmet", "{reap}");
-    let close = rpc(
-        &mut conn,
-        "run.close",
-        json!({"run_id": run_id, "coordinator_token": COORDINATOR}),
-    );
+    let close = rpc(&mut conn, "run.close", json!({"run_id": run_id, "coordinator_token": COORDINATOR}));
     assert_eq!(close["error"]["data"]["kind"], "precondition_unmet", "{close}");
 
-    let kill = rpc(
-        &mut conn,
-        "run.kill",
-        json!({"run_id": run_id, "coordinator_token": COORDINATOR}),
-    );
+    let kill = rpc(&mut conn, "run.kill", json!({"run_id": run_id, "coordinator_token": COORDINATOR}));
     assert!(kill.get("result").is_some(), "{kill}");
     let verified = wait_state(&s, &run_id, "verified");
     assert_eq!(verified["chain"]["verified_count"], 2, "{verified}");
-    let reaped = rpc(
-        &mut conn,
-        "run.reap",
-        json!({"run_id": run_id, "coordinator_token": COORDINATOR}),
-    );
+    let reaped = rpc(&mut conn, "run.reap", json!({"run_id": run_id, "coordinator_token": COORDINATOR}));
     assert_eq!(reaped["result"]["state"], "reaped", "{reaped}");
-    let closed = rpc(
-        &mut conn,
-        "run.close",
-        json!({"run_id": run_id, "coordinator_token": COORDINATOR}),
-    );
+    let closed = rpc(&mut conn, "run.close", json!({"run_id": run_id, "coordinator_token": COORDINATOR}));
     assert_eq!(closed["result"]["state"], "terminated", "{closed}");
 }
 
@@ -204,11 +181,8 @@ fn failed_step_parks_retries_only_current_step_and_refuses_incomplete_takeover()
     let count_two = s.root.join("step2-count");
     let allow_two = s.root.join("allow-step2");
     let accept_one = format!("test -f step1.txt && printf x >> '{}'", count_one.display());
-    let accept_two = format!(
-        "test -f step2.txt && test -f '{}' && printf x >> '{}'",
-        allow_two.display(),
-        count_two.display()
-    );
+    let accept_two =
+        format!("printf x >> '{}' && test -f step2.txt && test -f '{}'", count_two.display(), allow_two.display());
     let delegated = delegate_ok(&s, chain_params(&repo, vec![accept_one, accept_two]));
     let run_id = delegated["run"]["run_id"].as_str().expect("run id").to_string();
     let workspace_id = delegated["workspace_id"].as_str().expect("workspace id").to_string();
@@ -258,9 +232,10 @@ fn failed_step_parks_retries_only_current_step_and_refuses_incomplete_takeover()
         assert!(pressure && Instant::now() < takeover_deadline, "{reply}");
         std::thread::sleep(Duration::from_secs(2));
     };
+    let takeover_message = takeover["error"]["message"].as_str().unwrap_or_default();
     assert!(
-        takeover["error"]["message"].as_str().unwrap_or_default().contains("incomplete chain"),
-        "{takeover}"
+        takeover_message.contains("incomplete chain") || takeover_message.contains("write lease"),
+        "an incomplete chain's live lease also refuses takeover: {takeover}"
     );
 
     std::fs::write(&allow_two, "ok\n").expect("fix precondition");

@@ -465,12 +465,9 @@ fn decide_verification(run: VerifyRun) -> Option<VerificationVerdict> {
             commit: expected,
             outcomes: Vec::new(),
         }),
-        VerifyRun::Chain { expected, .. } => Some(VerificationVerdict {
-            success: true,
-            detail: String::new(),
-            commit: expected,
-            outcomes: Vec::new(),
-        }),
+        VerifyRun::Chain { expected, .. } => {
+            Some(VerificationVerdict { success: true, detail: String::new(), commit: expected, outcomes: Vec::new() })
+        }
         VerifyRun::Error(detail) => Some(VerificationVerdict {
             success: false,
             detail: format!("evidence_not_recorded: {detail}"),

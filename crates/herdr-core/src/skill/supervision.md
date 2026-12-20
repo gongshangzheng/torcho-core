@@ -33,17 +33,18 @@ Exact flags: `torcho <command> --help`. This manual prints with
   lease audit/release, or `torcho lease clear-barrier` discretionary reasons.
 - Read `references/admission-and-graph.md` when checking the admission resource
   window/headroom formula (`memory_pressure`, free CPU, per-worker budgets),
-  diagnosing `startup_reconcile_pending`, or reviewing delegate admission
-  examples.
+  diagnosing `startup_reconcile_pending`, or reviewing Chain delegation and
+  delegate admission examples.
 - Read `references/lifecycle-and-rounds.md` when running a long-lived planner
   across rounds, reading `rounds[]`/`final_text`/`delivered_ms`, diagnosing
   round-end back-propagation or `notes = false`, choosing interactive versus
-  one-shot programs, or running `torcho kill` before `decide abort`.
+  one-shot programs, running an ordered chain with `decide retry`, or
+  running `torcho kill` before `decide abort`.
 - Read `references/swarm.md` when coordinating members on a shared board:
   `torcho swarm` roster, state, post, wake, event-driven wait, and one-shot
   stall monitor, including the coordinator-token boundary and kill terminality.
 - Read `references/worked-examples.md` before assembling delegate, acceptance,
-  reap/close, direct task, or orphan handover command sequences.
+  reap/close, direct task, Ordered chain, or orphan handover command sequences.
 - Read `references/herdr-sidebar.md` when deploying, repairing, or rolling back
   the Herdr Desktop sidebar (`install-sidebar`, `HC_INSTALL_NO_SIDEBAR`).
 - Turn to the terminal manual linked in the opening paragraph when the job

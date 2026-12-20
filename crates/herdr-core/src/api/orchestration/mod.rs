@@ -105,11 +105,7 @@ fn handover_view(st: Option<&crate::runtime::State>, record: &Run) -> Option<Han
 }
 
 fn evidence_view(evidence: &crate::orchestration::run::Evidence) -> EvidenceView {
-    EvidenceView {
-        recorded: evidence.recorded,
-        commit: evidence.commit.clone(),
-        recorded_ms: evidence.recorded_ms,
-    }
+    EvidenceView { recorded: evidence.recorded, commit: evidence.commit.clone(), recorded_ms: evidence.recorded_ms }
 }
 
 fn chain_view(record: &Run) -> Option<ChainView> {

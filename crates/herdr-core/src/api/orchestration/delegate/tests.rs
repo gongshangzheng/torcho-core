@@ -1,3 +1,4 @@
+use super::modes::RawChainStep;
 use super::*;
 use crate::orchestration::graph::Leaf;
 
@@ -156,10 +157,8 @@ fn openspec_chain_requires_dependency_order_and_unifies_role_hints() {
     let mut second = leaf("bbbb2222", "2");
     second.entry.ready = false;
     second.dependencies = vec!["aaaa1111".into()];
-    second.entry.blocked_by = vec![crate::orchestration::graph::Blocker {
-        dependency: "aaaa1111".into(),
-        reason: "not_delivered".into(),
-    }];
+    second.entry.blocked_by =
+        vec![crate::orchestration::graph::Blocker { dependency: "aaaa1111".into(), reason: "not_delivered".into() }];
     second.task_role = Some("reviewer".into());
     let leaves = vec![first, second];
     let raw = vec![raw_step("aaaa1111"), raw_step("bbbb2222")];
