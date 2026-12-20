@@ -1,6 +1,22 @@
 {
   "components": {
     "schemas": {
+      "AcceptanceOutcomeView": {
+        "properties": {
+          "command": {
+            "type": "string"
+          },
+          "exit_code": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "command",
+          "exit_code"
+        ],
+        "type": "object"
+      },
       "AttachResult": {
         "properties": {
           "automatic_input": {
@@ -94,6 +110,239 @@
           "cpus",
           "cpu_free_percent",
           "available_bytes"
+        ],
+        "type": "object"
+      },
+      "ChainProgressView": {
+        "properties": {
+          "complete": {
+            "type": "boolean"
+          },
+          "completed": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "current": {
+            "description": "Zero-based active step, absent once the chain is complete.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "current_state": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "current_task": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "total": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "completed",
+          "total",
+          "complete"
+        ],
+        "type": "object"
+      },
+      "ChainStepParams": {
+        "description": "One step in an ordered delegate chain (RPC `steps` array, or a JSON file\npassed to `torcho delegate --chain <path>`). OpenSpec chain steps name a\nleaf selector; direct chain steps name a direct task and write scope.",
+        "properties": {
+          "accept": {
+            "default": [],
+            "description": "Non-empty shell acceptance commands run for this step.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "files": {
+            "description": "Repository-relative write patterns for a direct step.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "leaf_id": {
+            "description": "OpenSpec leaf selector: full id, position, or unique id prefix.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "prompt": {
+            "description": "Optional prompt sent for this step; omitted uses a generated task prompt.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resources": {
+            "description": "Exclusive resource tokens for a direct step.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "task_id": {
+            "description": "Direct task identifier (direct chain only).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "Optional display title for a direct step.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "whole_repo": {
+            "default": false,
+            "description": "Claim the whole repository for a direct step.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "ChainStepView": {
+        "properties": {
+          "acceptance": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "change": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "claim": {
+            "$ref": "#/components/schemas/ClaimSnapshot"
+          },
+          "evidence": {
+            "$ref": "#/components/schemas/EvidenceView"
+          },
+          "final_text": {
+            "type": "string"
+          },
+          "index": {
+            "description": "Zero-based position in the ordered chain.",
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "leaf": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "outcomes": {
+            "items": {
+              "$ref": "#/components/schemas/AcceptanceOutcomeView"
+            },
+            "type": "array"
+          },
+          "prompt_sent_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "source": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "task_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "index",
+          "source",
+          "state",
+          "claim",
+          "acceptance",
+          "evidence"
+        ],
+        "type": "object"
+      },
+      "ChainView": {
+        "properties": {
+          "complete": {
+            "type": "boolean"
+          },
+          "completed_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "current": {
+            "description": "Zero-based active step, absent once the chain is complete.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "step_count": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/ChainStepView"
+            },
+            "type": "array"
+          },
+          "verified_count": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "step_count",
+          "verified_count",
+          "complete",
+          "steps"
         ],
         "type": "object"
       },
@@ -451,6 +700,31 @@
         "type": "object"
       },
       "Empty": {
+        "type": "object"
+      },
+      "EvidenceView": {
+        "properties": {
+          "commit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recorded": {
+            "type": "boolean"
+          },
+          "recorded_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "recorded"
+        ],
         "type": "object"
       },
       "ExecResult": {
@@ -2732,6 +3006,16 @@
             "minimum": 0,
             "type": "integer"
           },
+          "chain": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChainView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "change": {
             "type": "string"
           },
@@ -2872,6 +3156,16 @@
       },
       "RunWaitResult": {
         "properties": {
+          "chain_progress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChainProgressView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "ended": {
             "type": "boolean"
           },
@@ -8927,6 +9221,18 @@
               "integer",
               "null"
             ]
+          }
+        },
+        {
+          "description": "Ordered chain steps submitted by RPC or passed in the JSON file named by --chain.",
+          "name": "steps",
+          "required": false,
+          "schema": {
+            "description": "Ordered chain steps submitted by RPC or passed in the JSON file named by --chain.",
+            "items": {
+              "$ref": "#/components/schemas/ChainStepParams"
+            },
+            "type": "array"
           }
         },
         {
