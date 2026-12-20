@@ -90,6 +90,9 @@
           "display_name": {
             "type": "string"
           },
+          "handle": {
+            "type": "string"
+          },
           "inbox": {
             "default": [],
             "items": {
@@ -166,6 +169,7 @@
         },
         "required": [
           "agent_uuid",
+          "handle",
           "display_name",
           "revision",
           "state"
@@ -915,6 +919,9 @@
       "CompactAgentSummary": {
         "description": "Default low-token payload returned by `agent.children` without `--verbose`.",
         "properties": {
+          "handle": {
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },
@@ -930,6 +937,7 @@
         },
         "required": [
           "id",
+          "handle",
           "role",
           "state",
           "summary"
@@ -1423,6 +1431,9 @@
           "outcome": {
             "type": "string"
           },
+          "owner_handle": {
+            "type": "string"
+          },
           "reason": {
             "type": [
               "string",
@@ -1447,7 +1458,8 @@
           }
         },
         "required": [
-          "outcome"
+          "outcome",
+          "owner_handle"
         ],
         "type": "object"
       },
@@ -1456,13 +1468,17 @@
           "decision": {
             "$ref": "#/components/schemas/DecisionRecord"
           },
+          "owner_handle": {
+            "type": "string"
+          },
           "short_id": {
             "type": "string"
           }
         },
         "required": [
           "decision",
-          "short_id"
+          "short_id",
+          "owner_handle"
         ],
         "type": "object"
       },

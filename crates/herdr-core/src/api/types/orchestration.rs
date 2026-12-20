@@ -1311,6 +1311,7 @@ pub struct DecisionSubmitParams {
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
 pub struct DecisionSubmitResult {
     pub outcome: String,
+    pub owner_handle: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1370,6 +1371,7 @@ pub struct DecisionListResult {
 pub struct DecisionView {
     pub decision: crate::orchestration::core_store::DecisionRecord,
     pub short_id: String,
+    pub owner_handle: String,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]

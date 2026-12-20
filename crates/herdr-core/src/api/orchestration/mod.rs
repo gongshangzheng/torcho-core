@@ -282,6 +282,7 @@ fn not_found(what: &str, id: &str) -> RpcError {
 }
 
 mod core_sm_api;
+pub(in crate::api) mod handles;
 mod delegate;
 mod role_mount;
 mod run;
