@@ -3,13 +3,186 @@
 //! writes none; the sampling it depends on lives in `sample` and is re-exported
 //! here so callers see one module.
 
+use crate::orchestration::dispatch_scope::{DispatchScope, ResolvedMember};
 use crate::orchestration::graph::{self, Claim, Conflict, HeldBy, Refusal};
-use crate::orchestration::run::{ClaimSnapshot, ParkCause, State, TaskKey};
+use crate::orchestration::run::authority::{AuthorityDomain, AuthorityHold};
+use crate::orchestration::run::{ClaimScope, ClaimSnapshot, ParkCause, State, TaskKey};
 use crate::rpc::RpcError;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+
+pub const KIND_HOLDER_CONFLICT: &str = "invalid_transition";
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum WorktreeBindingState {
+    Ready,
+    Retained,
+    Leased,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorktreeExclusivityInput<'a> {
+    pub worktree_uuid: &'a str,
+    pub generation: u64,
+    pub state: WorktreeBindingState,
+    pub current_holder_agent_uuid: Option<&'a str>,
+    pub candidate_agent_uuid: &'a str,
+    pub shared_write_domain: bool,
+    pub read_only: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ExclusivityDecision {
+    ReadOnlyNoBinding,
+    BindAgentRequired,
+    SoleHolderMatched,
+}
+
+pub fn check_worktree_exclusivity(input: &WorktreeExclusivityInput<'_>) -> Result<ExclusivityDecision, RpcError> {
+    if input.worktree_uuid.trim().is_empty() || input.candidate_agent_uuid.trim().is_empty() {
+        return Err(RpcError::invalid_params("worktree_uuid and candidate_agent_uuid must be non-blank"));
+    }
+    if input.read_only {
+        return Ok(ExclusivityDecision::ReadOnlyNoBinding);
+    }
+    match input.state {
+        WorktreeBindingState::Ready | WorktreeBindingState::Retained => {
+            if let Some(holder) = input.current_holder_agent_uuid {
+                return Err(RpcError::new(
+                    KIND_HOLDER_CONFLICT,
+                    format!(
+                        "worktree {} generation {} still records active holder {holder}; release binding before re-binding",
+                        input.worktree_uuid, input.generation
+                    ),
+                    "complete Agent exit and ReleaseBinding to Retained before binding a new Agent",
+                ));
+            }
+            Ok(ExclusivityDecision::BindAgentRequired)
+        }
+        WorktreeBindingState::Leased => {
+            if input.current_holder_agent_uuid == Some(input.candidate_agent_uuid) {
+                return Ok(ExclusivityDecision::SoleHolderMatched);
+            }
+            let holder = input.current_holder_agent_uuid.unwrap_or("unknown");
+            let shared_note = if input.shared_write_domain {
+                " (shared write domains never permit a second Agent on a Leased Worktree)"
+            } else {
+                ""
+            };
+            Err(RpcError::new(
+                KIND_HOLDER_CONFLICT,
+                format!(
+                    "worktree {} generation {} is Leased to sole holder {holder}; agent {} cannot bind or write{shared_note}",
+                    input.worktree_uuid, input.generation, input.candidate_agent_uuid
+                ),
+                "use an independent Worktree for parallel writers, or wait for exit and ReleaseBinding to Retained",
+            ))
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScopeMemberPlanInput {
+    pub member: ResolvedMember,
+    pub agent_uuid: String,
+    pub worktree_uuid: String,
+    pub worktree_generation: u64,
+    pub worktree_state: WorktreeBindingState,
+    pub current_holder_agent_uuid: Option<String>,
+    pub shared_write_domain: bool,
+    pub read_only: bool,
+    pub requires_authority_domain: Option<String>,
+    pub explicitly_approved: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScopeAdmissionItem {
+    pub key: TaskKey,
+    pub agent_uuid: String,
+    pub worktree_uuid: String,
+    pub claim: Option<ClaimSnapshot>,
+    pub exclusivity: ExclusivityDecision,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScopeAuthorityEscalation {
+    pub key: TaskKey,
+    pub hold: AuthorityHold,
+}
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct ScopeAdmissionPlan {
+    pub admitted: Vec<ScopeAdmissionItem>,
+    pub escalations: Vec<ScopeAuthorityEscalation>,
+}
+
+pub fn plan_scope_members(
+    scope: &DispatchScope,
+    inputs: &[ScopeMemberPlanInput],
+) -> Result<ScopeAdmissionPlan, RpcError> {
+    let mut plan = ScopeAdmissionPlan::default();
+    let mut parallel_worktrees = BTreeSet::new();
+
+    for input in inputs {
+        if !input.explicitly_approved {
+            if let Some(raw_domain) = input.requires_authority_domain.as_deref() {
+                let domain = AuthorityDomain::resolve(Some(raw_domain))?;
+                plan.escalations.push(ScopeAuthorityEscalation {
+                    key: input.member.key.clone(),
+                    hold: AuthorityHold::new(domain, format!("explicit {} approval required", domain.name())),
+                });
+                continue;
+            }
+            if input.member.claim.as_ref().is_some_and(|claim| claim.scope == ClaimScope::WholeRepository) {
+                plan.escalations.push(ScopeAuthorityEscalation {
+                    key: input.member.key.clone(),
+                    hold: AuthorityHold::new(
+                        AuthorityDomain::ProjectAuthority,
+                        "whole_repository write scope requires explicit approval",
+                    ),
+                });
+                continue;
+            }
+        }
+
+        if scope.requires_distinct_worktrees()
+            && !input.read_only
+            && !parallel_worktrees.insert(input.worktree_uuid.as_str())
+        {
+            return Err(RpcError::new(
+                KIND_HOLDER_CONFLICT,
+                format!(
+                    "parallel dispatch scope assigns multiple unexited writers to worktree {}",
+                    input.worktree_uuid
+                ),
+                "assign each parallel writing Agent an independent worktreeUUID",
+            ));
+        }
+
+        let exclusivity = check_worktree_exclusivity(&WorktreeExclusivityInput {
+            worktree_uuid: &input.worktree_uuid,
+            generation: input.worktree_generation,
+            state: input.worktree_state,
+            current_holder_agent_uuid: input.current_holder_agent_uuid.as_deref(),
+            candidate_agent_uuid: &input.agent_uuid,
+            shared_write_domain: input.shared_write_domain,
+            read_only: input.read_only,
+        })?;
+
+        plan.admitted.push(ScopeAdmissionItem {
+            key: input.member.key.clone(),
+            agent_uuid: input.agent_uuid.clone(),
+            worktree_uuid: input.worktree_uuid.clone(),
+            claim: input.member.claim.clone(),
+            exclusivity,
+        });
+    }
+
+    Ok(plan)
+}
 
 pub mod sample;
 pub use sample::{
