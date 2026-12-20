@@ -15,6 +15,7 @@ pub mod identity;
 pub mod leases;
 pub mod occupancy;
 pub mod persistence;
+pub mod provisioning;
 pub mod report;
 pub mod role_adapters;
 pub mod role_config;
