@@ -1,0 +1,18 @@
+#+TITLE: Spec Delta — orchestration/direct-delegate
+
+* ADDED Requirements
+
+** Requirement: Direct tasks keep no dependency flags and obey bidirectional Worktree exclusivity
+单任务直传（~task~ 范围的 ~Direct(task_id)~ 模式）SHALL 继续保持无前置任务依赖字段与独立命名空间（与 ~OpenSpec(change, leaf)~ 分离），并 MUST 遵守 Worktree 与 Agent 的双向一对一独占约束。需要编排多个直传任务的有序或并行关系时，调用方 SHALL 使用 ~task_set~ 范围，在集合层声明成员引用与可选顺序/依赖边，同时保持每个成员自身的独立 ~task_id~ 与显式写域声明。
+
+*** Scenario: Single-task direct mode rejects dependency fields while task_set accepts set-level ordering
+- *WHEN* 调用方在单任务直传请求中传入前置依赖字段，或在 ~task_set~ 集合层声明两个带各自 ~task_id~ 与写域的直传成员及顺序边
+- *THEN* 单任务直传请求被 ~invalid_params~ 拒绝；~task_set~ 请求保留每个成员的独立命名空间与写域并按顺序入队或并行绑定独立 Worktree
+
+*** Scenario: Equal leaf and direct task identifiers remain distinct inside task_set
+- *WHEN* 同仓库中一个 ~OpenSpec(change, leaf)~ 成员与一个 ~Direct(task_id)~ 成员具有相同标识文本且写域互不冲突
+- *THEN* 二者通过命名空间键保持区分，互不覆盖状态与写域归属
+
+*** Scenario: Second unexited Agent targeting a Leased Worktree is refused before admission
+- *WHEN* 直传单任务或 ~task_set~ 并行成员试图绑定已被另一未退出 ~Agent~ 持有的 ~Leased~ Worktree
+- *THEN* ~Worktree.BindAgent~ 在准入前返回类型化持有者冲突（~invalid_transition~）并报告当前唯一持有者 ~(agentUUID, worktreeUUID, generation)~，不创建运行、终端或第二绑定

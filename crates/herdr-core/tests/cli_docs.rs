@@ -449,7 +449,7 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
             "references/lifecycle-and-rounds.md",
             &["rounds[]", "final_text", "notes = false", "ordered chain", "decide retry"][..],
         ),
-        ("references/swarm.md", &["persisted: true", "needs_human", "swarm.monitor --wake"][..]),
+        ("references/swarm.md", &["persisted: true", "needs_authority", "swarm.monitor --wake"][..]),
         (
             "references/worktree-provisioning.md",
             &["TORCHO_SHARED_ROOT", ".torcho/provisioning.toml", "preserved", "cleanup-output", "needs_authority"][..],

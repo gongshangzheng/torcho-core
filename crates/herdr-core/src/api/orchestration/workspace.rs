@@ -47,7 +47,14 @@ pub(in crate::api) async fn workspace_provision_plan(
 ) -> Result<ProvisionPlan, RpcError> {
     use crate::orchestration::git;
 
-    gate(core, p.coordinator_token.as_deref(), Operation::WorkspacePreflight)?;
+    gate(
+        core,
+        p.coordinator_token.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+        p.caller.as_deref(),
+        Operation::WorkspacePreflight,
+    )?;
     let configured_root = crate::config::resolve_worktree_root(&core.paths.config)?;
     let root = match &p.root {
         Some(root) => crate::orchestration::workspace::validate_root_containment(&configured_root, Path::new(root))?,
@@ -526,7 +533,14 @@ pub(in crate::api) async fn workspace_cleanup_output(
     core: Ctx<'_>,
     p: WorkspaceCleanupOutputParams,
 ) -> Result<CleanupOutputReceipt, RpcError> {
-    gate(core, p.coordinator_token.as_deref(), Operation::WorkspaceRemove)?;
+    gate(
+        core,
+        p.coordinator_token.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+        p.caller.as_deref(),
+        Operation::WorkspaceRemove,
+    )?;
     let host_roots = crate::config::resolve_host_provisioning_roots(&core.paths.config)?;
     let signing_key = resolve_discard_signing_key(core);
     let requested_canonical = canonical_or_self(Path::new(&p.output_path));

@@ -18,6 +18,7 @@
 //! grants nothing: child 3's plan may carry it as a suggestion, and the role
 //! stated at admission wins.
 
+use crate::orchestration::run::authority::{AuthorityDomain, AuthorityHold, KIND_NEEDS_AUTHORITY};
 use crate::orchestration::run::{Run, State, Table};
 use crate::rpc::RpcError;
 use serde::{Deserialize, Serialize};
@@ -452,6 +453,73 @@ pub fn change_role(record: &Run, _work_role: WorkRole) -> Result<(), RpcError> {
         format!("role of run {} is {:?} and cannot change", record.run_id, record.role),
         "the role is stated in the delegate request and immutable after admission",
     ))
+}
+
+pub fn is_legacy_control_field(field: &str) -> bool {
+    matches!(field, "needs_human" | "NeedsHuman" | "panel" | "survival" | "reclaim_policy" | "lease" | "run.delegate")
+        || field.starts_with("lease.")
+}
+
+pub fn reject_legacy_fields(fields: &[&str]) -> Result<(), RpcError> {
+    let refused: Vec<&str> = fields.iter().copied().filter(|field| is_legacy_control_field(field)).collect();
+    if refused.is_empty() {
+        return Ok(());
+    }
+    Err(RpcError::invalid_params(format!(
+        "legacy role/lifecycle/lease fields are refused at this boundary: {}",
+        refused.join(", ")
+    ))
+    .with_hint(format!(
+        "use {KIND_NEEDS_AUTHORITY} with an explicit authority domain and canonical Node/Agent/Worktree contracts"
+    )))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AuthorizationInput<'a> {
+    pub caller_role: Role,
+    pub operation: Operation,
+    pub object_scope: &'a str,
+    pub caller_domain: AuthorityDomain,
+    pub required_domain: Option<&'a str>,
+    pub has_active_grant: bool,
+    pub high_risk: bool,
+    pub explicit_approval: bool,
+    pub is_project_content_access: bool,
+    pub group_membership_only: bool,
+}
+
+pub fn authorize_intersection(input: &AuthorizationInput<'_>) -> Result<(), RpcError> {
+    if input.object_scope.trim().is_empty() {
+        return Err(RpcError::invalid_params("authorization object_scope must be non-blank"));
+    }
+    let required_domain = AuthorityDomain::resolve(input.required_domain)?;
+    if input.is_project_content_access
+        && input.caller_domain == AuthorityDomain::DeploymentAdmin
+        && !input.has_active_grant
+    {
+        return Err(AuthorityHold::new(
+            AuthorityDomain::ProjectAuthority,
+            "deployment_admin authority does not imply project content access",
+        )
+        .to_error());
+    }
+    if input.group_membership_only {
+        return Err(AuthorityHold::new(
+            required_domain,
+            "group membership and group ownership grant no execution or write-domain authority",
+        )
+        .to_error());
+    }
+    if !input.has_active_grant {
+        return Err(AuthorityHold::new(required_domain, "active permission grant is required").to_error());
+    }
+    decide(input.caller_role, input.operation)?;
+    if input.high_risk && !input.explicit_approval {
+        return Err(
+            AuthorityHold::new(required_domain, "explicit approval is required for high-risk action").to_error()
+        );
+    }
+    Ok(())
 }
 
 #[cfg(test)]

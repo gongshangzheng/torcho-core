@@ -21,6 +21,26 @@ pub const DEFAULT_MONITOR_AUTHOR: &str = "swarm-monitor";
 pub const DEFAULT_IDLE_SECONDS: f64 = 300.0;
 
 pub const KIND_UNREADABLE: &str = "unavailable";
+pub const KIND_INVALID_TRANSITION: &str = "invalid_transition";
+pub const KIND_HISTORICAL_READ_DENIED: &str = "historical_read_denied";
+pub const KIND_REVISION_CONFLICT: &str = "revision_conflict";
+pub const KIND_GROUP_ARCHIVED: &str = "group_archived";
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum GroupState {
+    #[default]
+    Active,
+    Waiting,
+    Archived,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
+pub struct DeliverMessageIntent {
+    pub group_uuid: String,
+    pub message_id: u64,
+    pub recipient_agent_uuid: String,
+}
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -102,6 +122,8 @@ pub struct Member {
     pub wait_mentions_only: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_post_seq: Option<u64>,
+    #[serde(default)]
+    pub joined_seq: u64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, JsonSchema)]
@@ -123,7 +145,19 @@ pub struct BoardRecord {
     pub board_id: String,
     pub updated_ms: u64,
     #[serde(default)]
+    pub group_state: GroupState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_agent_uuid: Option<String>,
+    #[serde(default)]
+    pub revision: u64,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
     pub members: Vec<Member>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed_members: Vec<String>,
     #[serde(default)]
     pub messages: Vec<Message>,
 }
@@ -213,7 +247,9 @@ impl Table {
             updated_ms: now_ms,
             ..Default::default()
         });
+        ensure_group_writable(board)?;
         let existing = board.members.iter().position(|member| member.name == input.name);
+        let head_seq = board.messages.last().map_or(0, |last| last.seq);
         let member = if let Some(index) = existing {
             let previous = board.members[index].clone();
             if previous.state == MemberState::Killed {
@@ -231,10 +267,12 @@ impl Table {
                 wait_cursor: if state == MemberState::Waiting { previous.wait_cursor } else { None },
                 wait_mentions_only: if state == MemberState::Waiting { previous.wait_mentions_only } else { None },
                 last_post_seq: previous.last_post_seq,
+                joined_seq: previous.joined_seq,
             };
             board.members[index] = updated.clone();
             updated
         } else {
+            board.removed_members.retain(|removed| removed != &input.name);
             let created = Member {
                 name: input.name,
                 driver: input.driver,
@@ -247,6 +285,7 @@ impl Table {
                 wait_cursor: None,
                 wait_mentions_only: None,
                 last_post_seq: None,
+                joined_seq: head_seq,
             };
             board.members.push(created.clone());
             created
@@ -268,6 +307,7 @@ impl Table {
         validate_member_name(name)?;
         self.ensure_readable()?;
         let board = self.boards.get_mut(board_id).ok_or_else(|| member_not_found(name, board_id))?;
+        ensure_group_writable(board)?;
         let member = board
             .members
             .iter_mut()
@@ -304,6 +344,7 @@ impl Table {
             updated_ms: now_ms,
             ..Default::default()
         });
+        ensure_group_writable(board)?;
         let seq = board.messages.last().map_or(1, |last| last.seq + 1);
         let mentions = extract_mentions(&body);
         let message =
@@ -333,6 +374,7 @@ impl Table {
         validate_member_name(name)?;
         self.ensure_readable()?;
         let board = self.boards.get_mut(board_id).ok_or_else(|| member_not_found(name, board_id))?;
+        ensure_group_writable(board)?;
         let member = board
             .members
             .iter_mut()
@@ -383,6 +425,337 @@ impl Table {
         self.ensure_readable()?;
         Ok(self.boards.get(board_id).and_then(|board| board.members.iter().find(|member| member.name == name)).cloned())
     }
+
+    pub fn create_group(
+        &mut self,
+        board_id: &str,
+        owner_agent_uuid: &str,
+        title: &str,
+        description: Option<&str>,
+        now_ms: u64,
+    ) -> Result<&BoardRecord, RpcError> {
+        validate_board_id(board_id)?;
+        validate_owner_agent_uuid(owner_agent_uuid)?;
+        let title = validate_group_title(title)?;
+        let description = validate_group_description(description)?;
+        self.ensure_readable()?;
+        if self.boards.contains_key(board_id) {
+            return Err(RpcError::invalid_params(format!("group {board_id:?} already exists")));
+        }
+        let record = BoardRecord {
+            board_id: board_id.to_string(),
+            updated_ms: now_ms,
+            group_state: GroupState::Active,
+            owner_agent_uuid: Some(owner_agent_uuid.to_string()),
+            revision: 1,
+            title,
+            description,
+            ..Default::default()
+        };
+        self.boards.insert(board_id.to_string(), record);
+        self.mark_dirty();
+        Ok(&self.boards[board_id])
+    }
+
+    pub fn update_group_metadata(
+        &mut self,
+        board_id: &str,
+        actor_agent_uuid: &str,
+        title: Option<&str>,
+        description: Option<&str>,
+        now_ms: u64,
+    ) -> Result<(String, String, u64), RpcError> {
+        validate_board_id(board_id)?;
+        self.ensure_readable()?;
+        let board = self.boards.get_mut(board_id).ok_or_else(|| group_not_found(board_id))?;
+        ensure_group_writable(board)?;
+        ensure_group_owner(board, actor_agent_uuid)?;
+        if let Some(title) = title {
+            board.title = validate_group_title(title)?;
+        }
+        if let Some(description) = description {
+            board.description = validate_group_description(Some(description))?;
+        }
+        board.revision += 1;
+        board.updated_ms = now_ms;
+        let result = (board.title.clone(), board.description.clone(), board.revision);
+        self.mark_dirty();
+        Ok(result)
+    }
+
+    pub fn group_wait(
+        &mut self,
+        board_id: &str,
+        actor_agent_uuid: &str,
+        expected_revision: u64,
+        now_ms: u64,
+    ) -> Result<u64, RpcError> {
+        validate_board_id(board_id)?;
+        self.ensure_readable()?;
+        let board = self.boards.get_mut(board_id).ok_or_else(|| group_not_found(board_id))?;
+        ensure_group_owner(board, actor_agent_uuid)?;
+        ensure_group_revision(board, expected_revision)?;
+        if board.group_state != GroupState::Active {
+            return Err(RpcError::new(
+                KIND_INVALID_TRANSITION,
+                format!("group {board_id:?} cannot enter Waiting from {:?}", board.group_state),
+                "Wait is accepted only when group is Active",
+            ));
+        }
+        board.group_state = GroupState::Waiting;
+        board.revision += 1;
+        board.updated_ms = now_ms;
+        let revision = board.revision;
+        self.mark_dirty();
+        Ok(revision)
+    }
+
+    pub fn group_wake(
+        &mut self,
+        board_id: &str,
+        actor_agent_uuid: &str,
+        expected_revision: u64,
+        now_ms: u64,
+    ) -> Result<u64, RpcError> {
+        validate_board_id(board_id)?;
+        self.ensure_readable()?;
+        let board = self.boards.get_mut(board_id).ok_or_else(|| group_not_found(board_id))?;
+        ensure_group_owner(board, actor_agent_uuid)?;
+        ensure_group_revision(board, expected_revision)?;
+        if board.group_state != GroupState::Waiting {
+            return Err(RpcError::new(
+                KIND_INVALID_TRANSITION,
+                format!("group {board_id:?} cannot Wake from {:?}", board.group_state),
+                "Wake is accepted only when group is Waiting",
+            ));
+        }
+        board.group_state = GroupState::Active;
+        board.revision += 1;
+        board.updated_ms = now_ms;
+        let revision = board.revision;
+        self.mark_dirty();
+        Ok(revision)
+    }
+
+    pub fn group_abandon_wait(
+        &mut self,
+        board_id: &str,
+        actor_agent_uuid: &str,
+        expected_revision: u64,
+        timeout_observed: bool,
+        now_ms: u64,
+    ) -> Result<(u64, Vec<DeliverMessageIntent>), RpcError> {
+        validate_board_id(board_id)?;
+        self.ensure_readable()?;
+        let board = self.boards.get_mut(board_id).ok_or_else(|| group_not_found(board_id))?;
+        if !timeout_observed {
+            ensure_group_owner(board, actor_agent_uuid)?;
+        }
+        ensure_group_revision(board, expected_revision)?;
+        if board.group_state != GroupState::Waiting {
+            return Err(RpcError::new(
+                KIND_INVALID_TRANSITION,
+                format!("group {board_id:?} cannot AbandonWait from {:?}", board.group_state),
+                "AbandonWait is accepted only when group is Waiting",
+            ));
+        }
+        board.group_state = GroupState::Active;
+        board.revision += 1;
+        board.updated_ms = now_ms;
+        let revision = board.revision;
+        self.mark_dirty();
+        Ok((revision, Vec::new()))
+    }
+
+    pub fn group_archive(
+        &mut self,
+        board_id: &str,
+        actor_agent_uuid: &str,
+        expected_revision: u64,
+        now_ms: u64,
+    ) -> Result<u64, RpcError> {
+        validate_board_id(board_id)?;
+        self.ensure_readable()?;
+        let board = self.boards.get_mut(board_id).ok_or_else(|| group_not_found(board_id))?;
+        ensure_group_owner(board, actor_agent_uuid)?;
+        ensure_group_revision(board, expected_revision)?;
+        if board.group_state == GroupState::Archived {
+            return Err(RpcError::new(
+                KIND_INVALID_TRANSITION,
+                format!("group {board_id:?} is already Archived"),
+                "Archived is terminal",
+            ));
+        }
+        board.group_state = GroupState::Archived;
+        board.revision += 1;
+        board.updated_ms = now_ms;
+        let revision = board.revision;
+        self.mark_dirty();
+        Ok(revision)
+    }
+
+    pub fn remove_member(&mut self, board_id: &str, name: &str, now_ms: u64) -> Result<(), RpcError> {
+        validate_board_id(board_id)?;
+        validate_member_name(name)?;
+        self.ensure_readable()?;
+        let board = self.boards.get_mut(board_id).ok_or_else(|| group_not_found(board_id))?;
+        ensure_group_writable(board)?;
+        let Some(index) = board.members.iter().position(|member| member.name == name) else {
+            return Err(member_not_found(name, board_id));
+        };
+        board.members.remove(index);
+        if !board.removed_members.iter().any(|existing| existing == name) {
+            board.removed_members.push(name.to_string());
+        }
+        board.revision += 1;
+        board.updated_ms = now_ms;
+        self.mark_dirty();
+        Ok(())
+    }
+
+    pub fn post_group_message(
+        &mut self,
+        board_id: &str,
+        sender_agent_uuid: &str,
+        input: PostInput,
+        now_ms: u64,
+    ) -> Result<(Message, Vec<DeliverMessageIntent>), RpcError> {
+        let message = self.post(board_id, input, now_ms)?;
+        let board = &self.boards[board_id];
+        let intents = fanout_intents_for_message(board, &message, sender_agent_uuid);
+        Ok((message, intents))
+    }
+
+    pub fn read_history_for_member(
+        &self,
+        board_id: &str,
+        member_name: &str,
+        requested_since: Option<u64>,
+        has_historical_read_grant: bool,
+    ) -> Result<Vec<Message>, RpcError> {
+        validate_board_id(board_id)?;
+        validate_member_name(member_name)?;
+        self.ensure_readable()?;
+        let board = self.boards.get(board_id).ok_or_else(|| group_not_found(board_id))?;
+        let member = board
+            .members
+            .iter()
+            .find(|member| member.name == member_name)
+            .ok_or_else(|| member_not_found(member_name, board_id))?;
+        if !has_historical_read_grant
+            && let Some(since) = requested_since
+            && since < member.joined_seq
+        {
+            return Err(RpcError::new(
+                KIND_HISTORICAL_READ_DENIED,
+                format!(
+                    "member {member_name:?} cannot read messages before joined_seq {} (requested since {since})",
+                    member.joined_seq
+                ),
+                "omit --since to read from joined_seq or obtain an audited historical-read PermissionGrant",
+            ));
+        }
+        let floor = if has_historical_read_grant {
+            requested_since.unwrap_or(0)
+        } else {
+            requested_since.unwrap_or(member.joined_seq).max(member.joined_seq)
+        };
+        Ok(board.messages.iter().filter(|message| message.seq > floor).cloned().collect())
+    }
+}
+
+pub fn fanout_intents_for_message(
+    board: &BoardRecord,
+    message: &Message,
+    sender_agent_uuid: &str,
+) -> Vec<DeliverMessageIntent> {
+    if board.group_state != GroupState::Active {
+        return Vec::new();
+    }
+    let mut recipients: Vec<String> = board
+        .members
+        .iter()
+        .filter(|member| {
+            member.state != MemberState::Killed && member.name != sender_agent_uuid && member.name != message.author
+        })
+        .map(|member| member.name.clone())
+        .collect();
+    recipients.sort();
+    recipients
+        .into_iter()
+        .map(|recipient_agent_uuid| DeliverMessageIntent {
+            group_uuid: board.board_id.clone(),
+            message_id: message.seq,
+            recipient_agent_uuid,
+        })
+        .collect()
+}
+
+fn ensure_group_writable(board: &BoardRecord) -> Result<(), RpcError> {
+    if board.group_state == GroupState::Archived {
+        return Err(RpcError::new(
+            KIND_GROUP_ARCHIVED,
+            format!("group {:?} is Archived and rejects writes", board.board_id),
+            "read immutable history under authorized historical-read ACL instead",
+        ));
+    }
+    Ok(())
+}
+
+fn ensure_group_owner(board: &BoardRecord, actor_agent_uuid: &str) -> Result<(), RpcError> {
+    match board.owner_agent_uuid.as_deref() {
+        Some(owner) if owner == actor_agent_uuid => Ok(()),
+        _ => Err(RpcError::new(
+            KIND_INVALID_TRANSITION,
+            format!("actor {actor_agent_uuid:?} is not the ownerAgentUUID of group {:?}", board.board_id),
+            "only the single Group ownerAgentUUID may coordinate this transition",
+        )),
+    }
+}
+
+fn ensure_group_revision(board: &BoardRecord, expected_revision: u64) -> Result<(), RpcError> {
+    if board.revision != expected_revision {
+        return Err(RpcError::new(
+            KIND_REVISION_CONFLICT,
+            format!(
+                "group {:?} revision mismatch: expected {expected_revision}, actual {}",
+                board.board_id, board.revision
+            ),
+            "reread the Group record and retry with the current revision",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_owner_agent_uuid(owner_agent_uuid: &str) -> Result<(), RpcError> {
+    if owner_agent_uuid.trim().is_empty() || owner_agent_uuid.contains('\0') {
+        return Err(RpcError::invalid_params("group requires a non-blank ownerAgentUUID without NUL"));
+    }
+    Ok(())
+}
+
+fn validate_group_title(title: &str) -> Result<String, RpcError> {
+    let trimmed = title.trim();
+    if trimmed.is_empty() || title.contains('\0') {
+        return Err(RpcError::invalid_params("group title must be non-empty UTF-8 text without NUL"));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn validate_group_description(description: Option<&str>) -> Result<String, RpcError> {
+    let value = description.unwrap_or_default();
+    if value.contains('\0') {
+        return Err(RpcError::invalid_params("group description must not contain NUL"));
+    }
+    Ok(value.to_string())
+}
+
+fn group_not_found(board_id: &str) -> RpcError {
+    RpcError::new(
+        "not_found",
+        format!("group {board_id:?} was not found"),
+        "create the Group with ownerAgentUUID and title first",
+    )
 }
 
 pub struct JoinInput {
@@ -705,8 +1078,25 @@ pub struct WaitScan {
 }
 
 pub fn scan_wait(board: Option<&BoardRecord>, member: &str, since: u64, mentions_only: bool) -> WaitScan {
+    scan_wait_with_grant(board, member, since, mentions_only, false)
+}
+
+pub fn scan_wait_with_grant(
+    board: Option<&BoardRecord>,
+    member: &str,
+    since: u64,
+    mentions_only: bool,
+    allow_pre_join: bool,
+) -> WaitScan {
     let Some(board) = board else { return WaitScan::default() };
-    let messages: Vec<Message> = board.messages.iter().filter(|message| message.seq > since).cloned().collect();
+    let effective_since = if allow_pre_join {
+        since
+    } else {
+        let joined_floor = board.members.iter().find(|entry| entry.name == member).map_or(0, |entry| entry.joined_seq);
+        since.max(joined_floor)
+    };
+    let messages: Vec<Message> =
+        board.messages.iter().filter(|message| message.seq > effective_since).cloned().collect();
     let matched_seqs: Vec<u64> = messages
         .iter()
         .filter(|message| is_wake_trigger(message, member, mentions_only))

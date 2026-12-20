@@ -636,3 +636,82 @@ fn a_later_attach_changes_nothing_in_the_record() {
     assert_eq!(record_bytes_before, record_bytes_after, "the record is byte-identical across the attach");
     drop(core);
 }
+
+#[test]
+fn rejects_legacy_control_and_lease_fields_at_boundary() {
+    for field in [
+        "needs_human",
+        "NeedsHuman",
+        "panel",
+        "survival",
+        "reclaim_policy",
+        "lease",
+        "lease.acquire",
+        "lease.release",
+        "run.delegate",
+    ] {
+        let err = reject_legacy_fields(&[field]).expect_err("legacy field must be refused");
+        assert_eq!(err.kind, "invalid_params", "{field}");
+        assert!(err.message.contains(field), "{}", err.message);
+    }
+    assert!(reject_legacy_fields(&["needs_authority", "role", "dispatch_scope"]).is_ok());
+}
+
+#[test]
+fn authorization_intersection_enforces_domain_grant_role_and_approval() {
+    let base = AuthorizationInput {
+        caller_role: Role::Coordinator,
+        operation: Operation::Delegate,
+        object_scope: "change:torcho-dispatch-scope",
+        caller_domain: AuthorityDomain::ProjectAuthority,
+        required_domain: Some("project_authority"),
+        has_active_grant: true,
+        high_risk: false,
+        explicit_approval: false,
+        is_project_content_access: false,
+        group_membership_only: false,
+    };
+    assert_eq!(authorize_intersection(&base), Ok(()));
+
+    let missing_domain = AuthorizationInput { required_domain: None, ..base.clone() };
+    assert_eq!(
+        authorize_intersection(&missing_domain).expect_err("missing domain fails closed").kind,
+        KIND_NEEDS_AUTHORITY
+    );
+
+    let unknown_domain = AuthorizationInput { required_domain: Some("human_review"), ..base.clone() };
+    assert_eq!(
+        authorize_intersection(&unknown_domain).expect_err("unknown domain fails closed").kind,
+        KIND_NEEDS_AUTHORITY
+    );
+
+    let deploy_reading_project = AuthorizationInput {
+        caller_domain: AuthorityDomain::DeploymentAdmin,
+        has_active_grant: false,
+        is_project_content_access: true,
+        ..base.clone()
+    };
+    let err =
+        authorize_intersection(&deploy_reading_project).expect_err("deployment admin cannot read project content");
+    assert_eq!(err.kind, KIND_NEEDS_AUTHORITY);
+    assert!(err.message.contains("project_authority"));
+
+    let membership_only = AuthorizationInput { group_membership_only: true, ..base.clone() };
+    let err = authorize_intersection(&membership_only).expect_err("group membership grants no business authority");
+    assert_eq!(err.kind, KIND_NEEDS_AUTHORITY);
+
+    let no_grant = AuthorizationInput { has_active_grant: false, ..base.clone() };
+    assert_eq!(authorize_intersection(&no_grant).expect_err("missing grant escalates").kind, KIND_NEEDS_AUTHORITY);
+
+    let role_too_low = AuthorizationInput { caller_role: Role::Worker, ..base.clone() };
+    assert_eq!(authorize_intersection(&role_too_low).expect_err("role ceiling still applies").kind, KIND_ROLE_DENIED);
+
+    let high_risk_unapproved = AuthorizationInput { high_risk: true, explicit_approval: false, ..base.clone() };
+    assert_eq!(
+        authorize_intersection(&high_risk_unapproved).expect_err("high risk needs explicit approval").kind,
+        KIND_NEEDS_AUTHORITY
+    );
+
+    let high_risk_approved = AuthorizationInput { high_risk: true, explicit_approval: true, ..base };
+    assert_eq!(authorize_intersection(&high_risk_approved), Ok(()));
+}

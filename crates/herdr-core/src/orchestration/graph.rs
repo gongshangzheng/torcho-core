@@ -668,7 +668,7 @@ pub fn report(
         });
         let readiness = match run.map(|run| run.state) {
             Some(crate::orchestration::run::State::Blocked) => "parked",
-            Some(crate::orchestration::run::State::NeedsHuman) => "awaiting_person",
+            Some(crate::orchestration::run::State::NeedsHuman) => "needs_authority",
             Some(state) if !state.is_terminal() => "running",
             _ if startable => "ready",
             _ => match leaf.state.as_str() {
@@ -722,7 +722,7 @@ pub fn report(
         counts.held += usize::from(row.admission == "held");
         counts.blocked += usize::from(row.readiness == "blocked");
         counts.running += usize::from(row.readiness == "running");
-        counts.parked += usize::from(row.readiness == "parked" || row.readiness == "awaiting_person");
+        counts.parked += usize::from(row.readiness == "parked" || row.readiness == "needs_authority");
     }
     report
 }

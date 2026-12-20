@@ -5,6 +5,7 @@ use crate::api::types::{
     SwarmStateParams, SwarmWaitParams, SwarmWaitResult, SwarmWakeParams, SwarmWakeResult,
 };
 use crate::orchestration::roles::Operation;
+use crate::orchestration::run::authority::AuthorityDomain;
 use crate::orchestration::swarm::{
     self, JoinInput, MemberState, Message, ObservedStatus, PostInput, StallNudgeInput, WakeTarget,
 };
@@ -197,8 +198,10 @@ async fn deliver_targets(core: &crate::runtime::Core, message: &Message, targets
     deliveries
 }
 
-fn needs_human(deliveries: &[SwarmDelivery]) -> bool {
-    deliveries.iter().any(|delivery| delivery.explicit && delivery.status == SwarmDeliveryStatus::Undelivered)
+fn needs_authority(deliveries: &[SwarmDelivery]) -> (bool, Option<AuthorityDomain>) {
+    let escalate =
+        deliveries.iter().any(|delivery| delivery.explicit && delivery.status == SwarmDeliveryStatus::Undelivered);
+    if escalate { (true, Some(AuthorityDomain::ProjectAuthority)) } else { (false, None) }
 }
 
 fn wake_result(
@@ -209,7 +212,7 @@ fn wake_result(
     targets: &[WakeTarget],
     deliveries: Vec<SwarmDelivery>,
 ) -> SwarmWakeResult {
-    let needs_human = needs_human(&deliveries);
+    let (needs_authority, authority_domain) = needs_authority(&deliveries);
     SwarmWakeResult {
         board_id: board_id.to_string(),
         persisted: true,
@@ -218,7 +221,8 @@ fn wake_result(
         message,
         targets: targets.iter().map(|target| target.name.clone()).collect(),
         deliveries,
-        needs_human,
+        needs_authority,
+        authority_domain,
         warnings: Vec::new(),
     }
 }
@@ -235,6 +239,18 @@ pub(in crate::api) async fn swarm_join(core: Ctx<'_>, p: SwarmJoinParams) -> Res
     let writer = swarm_writer(core)?;
     let (member, version) = {
         let mut st = core.lock();
+        let now = now_ms();
+        let exists = st.orchestration.swarm.board(&p.board_id)?.is_some();
+        if !exists && (p.owner_agent_uuid.is_some() || p.title.is_some() || p.description.is_some()) {
+            let owner = p.owner_agent_uuid.as_deref().ok_or_else(|| {
+                RpcError::invalid_params("creating a Group requires owner_agent_uuid (--owner-agent-uuid)")
+            })?;
+            let title = p
+                .title
+                .as_deref()
+                .ok_or_else(|| RpcError::invalid_params("creating a Group requires a non-empty title (--title)"))?;
+            st.orchestration.swarm.create_group(&p.board_id, owner, title, p.description.as_deref(), now)?;
+        }
         let input = JoinInput {
             name: p.name,
             driver: p.driver,
@@ -243,7 +259,7 @@ pub(in crate::api) async fn swarm_join(core: Ctx<'_>, p: SwarmJoinParams) -> Res
             terminal: p.terminal,
             worktree: p.worktree,
         };
-        let member = st.orchestration.swarm.join(&p.board_id, input, now_ms())?;
+        let member = st.orchestration.swarm.join(&p.board_id, input, now)?;
         st.orchestration.save_swarm();
         (member, writer.submitted_version())
     };
@@ -420,7 +436,28 @@ pub(in crate::api) async fn swarm_wait(core: Ctx<'_>, p: SwarmWaitParams) -> Res
                 let member = board
                     .and_then(|board| board.members.iter().find(|member| member.name == p.member))
                     .ok_or_else(|| swarm::member_not_found(&p.member, &p.board_id))?;
-                (swarm::scan_wait(board, &p.member, p.since, mentions_only), member.state, writer.submitted_version())
+                if !p.historical_read_grant && p.since > 0 && p.since < member.joined_seq {
+                    return Err(RpcError::new(
+                        swarm::KIND_HISTORICAL_READ_DENIED,
+                        format!(
+                            "member {:?} cannot wait from since {} before joined_seq {}",
+                            p.member, p.since, member.joined_seq
+                        ),
+                        "omit --since to read from joined_seq or obtain an audited historical-read PermissionGrant",
+                    ));
+                }
+                let effective_since = if p.historical_read_grant { p.since } else { p.since.max(member.joined_seq) };
+                (
+                    swarm::scan_wait_with_grant(
+                        board,
+                        &p.member,
+                        effective_since,
+                        mentions_only,
+                        p.historical_read_grant,
+                    ),
+                    member.state,
+                    writer.submitted_version(),
+                )
             };
             if version <= cursor || !waiting {
                 commit(&writer, version).await?;
@@ -548,12 +585,14 @@ pub(in crate::api) async fn swarm_monitor(
         commit(&writer, version).await?;
         let targets = [WakeTarget { name: target.clone(), explicit: true }];
         let deliveries = deliver_targets(core, &message, &targets).await;
+        let (needs_authority, authority_domain) = needs_authority(&deliveries);
         result.nudge = Some(SwarmMonitorNudge {
             message,
             target,
             anchor_seq,
             persisted: true,
-            needs_human: needs_human(&deliveries),
+            needs_authority,
+            authority_domain,
             deliveries,
         });
     }

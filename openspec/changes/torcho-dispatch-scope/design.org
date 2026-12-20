@@ -1,0 +1,77 @@
+#+TITLE: item 128 设计 — 派发范围、权限升级与群协作契约对齐
+
+* Context
+
+本 Change 是对齐 item 168（~2d3a35f~，含前序 ~f02b560~）角色与核心状态机契约的独立子 Change，对应 ~/Volumes/LEGION_PSSD/tmp/item128-design-rev-report.md~ 确认的修订基线。~torcho-core-state-machine~ 已冻结 Worktree 与 Agent 双向一对一独占、~Group~ 唯一群主 ~ownerAgentUUID~ 协调唤醒以及提交后非发信人广播；本 Change 在此基线上补充三项契约增量并落地 ~change~、~task~、~task_set~ 三类派发范围设计。
+
+* Goals / Non-Goals
+
+** Goals
+
+- 定义统一的 ~DispatchScope~ 准入输入模型（~change~、~task~、~task_set~），不引入第二套任务状态机、资源租约或权限真源。
+- 严格执行 Worktree 与 Agent 双向一对一独占，明确串行同工作树队列与并行多独立工作树两种派发拓扑。
+- 落地三项经主人批准的新增契约增量（含 C9 安全默认值）：~needs_authority~ 替代 ~needs_human~、~GroupMember.joined_seq~ 水位禁读加入前历史、~Group.title~ 与 ~Group.description~ 展示属性。
+- 为后续实施提供 ~:FILES:~ 互斥、~:DEPENDS_ON:~ 清晰、带 ~:ACCEPTANCE:~ 的 ~leaf-v1~ 任务图。
+
+** Non-Goals
+
+- 本阶段不修改任何生产 Rust 代码、CLI、OpenRPC 快照或已安装 skill，不执行 Cargo 构建或测试。
+- 不在 Torcho 内复制 OpenSpec Change 生命周期状态机（归设计项 156）。
+- 不允许通过 ~shared~ 写域记录、只读协作成员或群成员身份突破 Worktree 双向一对一独占。
+
+* Decisions
+
+** 1. 三类派发范围模型（DispatchScope）
+
+- ~Task~：单个可执行任务（OpenSpec 叶节点 ~OpenSpec(change, leaf)~ 或显式写域直传单任务 ~Direct(task_id)~），映射到 1 个 ~Node~ 与 1 个 ~Agent.nodeQueue~ 队列项。
+- ~TaskSet~：显式声明的一组任务成员（可附带集合级顺序或独立并行标记），每个成员保留独立任务标识、命名空间与声明写域。禁止将集合压平为无归属的单一黑盒任务；单任务直传模式继续保持无前置依赖字段。
+- ~Change~：从目标 OpenSpec Change 解析得到的候选就绪 ~Node~ 集合，按依赖就绪度与授权范围分批生成 ~Admission~ 请求；~change~ 自身状态仍由 OpenSpec 规划工具拥有。
+
+** 2. Worktree 与 Agent 双向一对一独占拓扑
+
+任意时刻，1 个 ~Worktree~ 当前代际至多绑定 1 个未退出 ~Agent~；该 ~Agent~ 只能写入其不可变创建绑定 ~worktreeUUID~，该 ~Worktree~ 也只能由该绑定 ~Agent~ 写入。
+
+- 串行拓扑：~task_set~ 或 ~change~ 中多个 ~Ready~ 成员依次 ~EnqueueNode~ 到同一已绑定 ~Agent~ 时，复用其 ~worktreeUUID~，仅对已绑定 ~Leased~ 代际执行 sole-holder 身份与代际校验，禁止再次调用 ~Worktree.BindAgent~。
+- 并行拓扑：需要并发写入的多个成员必须各自绑定独立的 ~worktreeUUID~，同时通过仓库级路径写域冲突矩阵仲裁；~shared~ 写域记录绝不允许第二未退出 ~Agent~ 绑定或写入其他未退出 ~Agent~ 持有的 ~Leased~ Worktree。
+- 只读协作访问禁止执行 ~BindAgent~、禁止写入文件、不生成写权记录。
+- 接管前提：旧持有者退出并经核心 Agent-exit 事务提交唯一保留意图 ~(agentUUID, worktreeUUID)~（若退出前持有 ~Active~/~Waiting~/~Verifying~ 队首，同时包含 ~(nodeUUID, attempt)~ 的 ~ExecutorLost~ 收据），再经 ~Worktree.ReleaseBinding~ 转至 ~Retained~ 后，新 ~Agent~ 方可绑定接管。
+- 检查顺序：验证 ~Node~、授权交集与写域 -> ~Worktree.BindAgent~（unbound ~Ready~/~Retained~）或 sole-holder 校验（同 ~Agent~ ~Leased~）-> 根 ~Admission~ 事务验证 ~worktreeExclusiveHolderMatches~ 并原子占用 ~Node.queueReservation~ 与追加 ~Agent.nodeQueue~。
+
+** 3. 授权交集与 needs_authority（C9 默认值）
+
+每次范围派发与子成员 ~Admission~ 按固定顺序执行交集校验，任一适用层拒绝即 fail closed 且零写入：认证主体/部署域 -> 对象范围 -> ~Authority~ 与活跃 ~PermissionGrant~ -> 运行时身份、~Node~ ~attempt~ 与队列槽 -> ~RoleClass~ 上限与校验后的 ~AgentProfile~ -> 通信 ACL（仅消息操作）-> ~worktreeUUID~ 绑定兼容性与写域冲突 -> 高风险/破坏性动作显式批准。
+
+- 用 ~needs_authority~ 全面替代 ~needs_human~，覆盖超级权限挂起、权限升级受阻、高风险批准等待（含 ~whole_repo~）、部分范围授权失败以及显式投递目标不可达需要权威裁决的场景。
+- 权限域枚举采用 C9 安全默认值：~deployment_admin~（部署管理权）、~project_authority~（项目内容与编排权）、~scoped_grant~（作用域化显式 ~PermissionGrant~）。缺失或无法识别权限域时 fail closed。
+- 部分 ~change~ 或 ~task_set~ 成员触发 ~needs_authority~ 时，仅挂起或拒绝受阻成员，不得隐式扩大已批准成员的写域或权限。
+- ~needs_authority~ 及错误信封归后端、审计与协调层消费，不注入 Agent-facing 上下文；历史 ~needs_human~ 字段仅作为显式拒绝/迁移说明保留。
+
+** 4. Group 契约增量（群主唤醒、非发信人广播、joined_seq 与 title/description）
+
+- 唯一群主：~change~ 或 ~task_set~ 创建或关联的每个 ~Group~ 必须有且仅有一个 ~ownerAgentUUID~，禁止创建无群主 Board/Group。
+- 等待语义：~Group~ 处于 ~Waiting~ 时，ACL 合法消息仅写入不可变历史，不生成 ~DeliverMessage~ 意图，不进入任何 ~Agent.inbox~，不自动唤醒，也不调度任何 ~Agent~。
+- 协调唤醒：~Waiting -> Active~（~Wake~）仅允许 ~ownerAgentUUID~ 以单实体 ~Group.revisionCAS~ 提交；非群主或入站消息尝试 ~Wake~ 返回 ~invalid_transition~。~AbandonWait~（群主取消或注册超时）返回 ~Active~ 并记审计，不发出投递意图。
+- 非发信人广播：~Active~ 状态（含 ~Wake~ 后由群主协调发起的分发）通过有序、幂等、提交后持久化的 ~DeliverMessage~ 意图（键 ~(groupUUID, messageId, recipientAgentUUID)~）投递至其他成员的 ~Agent.inbox~，守卫强制 ~groupState is Active~ 且 ~recipientAgentUUID != senderAgentUUID~。
+- 入群水位 ~joined_seq~（C9 默认值）：~GroupMember~ 在入群同一事务内原子捕获当前最新已提交消息序号作为不可变 ~joined_seq~；默认读取、等待游标与同步查询仅可见 ~seq > joined_seq~ 的消息。显式查询 ~seq <= joined_seq~ 且缺少独立有效、经审计的历史读取 ~PermissionGrant~ 时，返回类型化 ~historical_read_denied~。被移除成员重新入群时，~joined_seq~ 重置为新入群水位，不回填历史访问权。
+- 展示元数据 ~title~ 与 ~description~（C9 默认值）：~title~ 为必填非空 UTF-8 文本，~description~ 为可选 UTF-8 文本（允许为空）。二者是非身份展示标签，不作为主键，不进入状态机守卫、ACL 或路由判断，不得镜像任务状态或验收结果。仅 ~ownerAgentUUID~ 可在 ~Active~ 或 ~Waiting~ 状态更新；~Archived~ 状态拒绝所有修改。具名读者为群创建/更新校验器、CLI/UI 展示投影与审计记录。
+
+** 5. Agent-facing 上下文边界与遗留字段拒绝
+
+- Agent-facing 上下文仅包含自然语言任务目标、可读验收引用、可用动作、有效任务范围与真实时间/预算/停止信号。
+- 禁止注入 ~worktreeUUID~、~generation~、~attempt~、~joined_seq~、~needs_authority~ 错误信封或验证探针细节；中途加入 ~Group~ 的新 worker 不得通过读取加入前群聊历史拼凑上下文。
+- ~panel~、~survival~、~reclaim_policy~、~lease.*~、~run.delegate~ 等遗留字段在 schema 边界按未知/遗留字段拒绝，不再作为规范能力。
+
+* Risks / Trade-offs
+
+- 上游快照 ~2d3a35f~ 尚需同步吸收 ~needs_authority~、~joined_seq~ 与 ~Group.title~/~description~ 三项增量，合入前应核对与 ~torcho-role-system-overhaul~、~torcho-core-state-machine~ 的命名一致性。
+- ~tasks.org~ 中所有实施叶子的 ~:FILES:~ 严格互斥，可在无共享文件冲突下并行编辑；运行 Cargo 构建或测试时仍受本机共享 target 锁制约，须通过 ~shared-cargo~ 资源串行调度。
+
+* Migration Plan
+
+1. 本提交仅落盘 OpenSpec 规划文档，并通过 ~openspec validate torcho-dispatch-scope --strict~ 与 ~git diff --check~。
+2. 后续实施按 ~tasks.org~ 的 4 个波次派发（Wave 0：3 叶并行；Wave 1：2 叶并行；Wave 2：1 叶收敛；Wave 3：1 叶端到端验收）。
+3. 实现完成后再同步上游文档、重新生成 ~schema/hc.openrpc.json~ 并执行隔离端到端验收。
+
+* Open Questions
+
+C9 所列三项边界参数已按安全默认值冻结，当前无阻塞本规划变更落盘的未决问题。若主人后续调整 ~title~/~description~ 长度上限或管理员代改权限，可在实施前通过修订 delta spec 调整。

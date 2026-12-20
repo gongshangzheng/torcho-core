@@ -1,0 +1,28 @@
+#+TITLE: item 128 — 代理派发范围支持 change、任务与任务集合
+
+* Why
+
+现行 ~torcho delegate~ 与 ~run.delegate~ 仅覆盖单个 OpenSpec 叶节点或单个直传任务，且底层仍引用写租约、~needs_human~ 和无群主自动唤醒的消息板。依据已冻结的 item 168（~2d3a35f~）角色与状态机契约以及报告 ~/Volumes/LEGION_PSSD/tmp/item128-design-rev-report.md~ 确认的 C9 安全默认值，需要建立独立的子 Change，将派发范围统一扩展至 ~change~、~task~ 与 ~task_set~，同时补齐三项尚未写入上游快照的契约增量：~needs_authority~ 替代 ~needs_human~、新入群成员 ~joined_seq~ 水位禁读加入前历史，以及 ~Group~ 的 ~title~ 与 ~description~ 属性。
+
+* What Changes
+
+- 新增 ~orchestration/dispatch-scope~ 能力：定义 ~DispatchScope~ 三类范围（~change~、~task~、~task_set~），明确逐成员归属、命名空间隔离（~OpenSpec(change, leaf)~ 与 ~Direct(task_id)~ 分离）、串行队列与多独立 Worktree 并行两种拓扑，以及部分范围受阻时 fail closed 升级。
+- 修订 ~orchestration/roles-and-reports~ 增量：引入 ~needs_authority~ 替代 ~needs_human~ 作为超级权限挂起与升级语义；按 C9 默认值区分 ~deployment_admin~、~project_authority~ 与 ~scoped_grant~ 三个权限域；明确授权交集顺序、遗留生命周期与租约字段拒绝边界，以及新入群成员的 Agent-facing 上下文边界。
+- 修订 ~orchestration/swarm~ 增量：对齐唯一群主 ~ownerAgentUUID~ 协调唤醒、~Waiting~ 仅落历史不自动唤醒、提交后非发信人 ~DeliverMessage~ 广播；新增 ~GroupMember.joined_seq~ 不可变入群水位（重入群按新水位重置，默认钳制且显式越界返回 ~historical_read_denied~）；新增 ~Group.title~（必填非空）与 ~Group.description~（可选，仅群主在 ~Active~/~Waiting~ 更新，~Archived~ 拒绝修改，非身份且不进入守卫）。
+- 修订 ~orchestration/direct-delegate~ 增量：保留单任务直传无前置依赖字段边界，将 ~task_set~ 集合编排与单任务直传分层，并强制遵守 Worktree 与 Agent 双向一对一独占约束。
+
+* Capabilities
+
+** New Capabilities
+
+- ~orchestration/dispatch-scope~：~change~、~task~ 与 ~task_set~ 三类派发范围、拓扑约束与部分范围升级。
+
+** Modified Capabilities
+
+- ~orchestration/roles-and-reports~：~needs_authority~ 权威域挂起、有序授权交集与遗留字段拒绝。
+- ~orchestration/swarm~：唯一群主协调唤醒、非发信人广播、~joined_seq~ 入群水位禁读加入前历史，以及 ~Group~ 的 ~title~ 与 ~description~ 展示元数据。
+- ~orchestration/direct-delegate~：双向一对一 Worktree 独占与单任务直传和 ~task_set~ 的命名空间及依赖边界。
+
+* Impact
+
+本阶段为纯 OpenSpec 规划落盘，不修改任何生产代码、OpenRPC 快照、Cargo 构建产物或现有运行状态。实施阶段由 ~tasks.org~ 中文件写域互斥的 7 个叶子按 4 个波次推进；涉及 Rust 构建与测试的验证须遵循共享 target 串行策略。

@@ -43,7 +43,7 @@ enum Cmd {
     Read(RunReadParams),
     /// As coordinator, send text to an executing local run's original terminal.
     Send(RunSendParams),
-    /// Wait for Verified, Reaped, Terminated, Blocked, or NeedsHuman.
+    /// Wait for Verified, Reaped, Terminated, Blocked, or NeedsAuthority.
     ///
     /// Waits through Settled while automatic acceptance runs. On timeout, returns
     /// the current run with ended: false if it has not reached one of those states.
@@ -56,7 +56,7 @@ enum Cmd {
     Close(RunIdParams),
     /// Resume one parked run whose precondition holds again.
     Resume(RunIdParams),
-    /// Decide a run: accept or retry a NeedsHuman run, or abort it.
+    /// Decide a run: accept or retry a NeedsAuthority run, or abort it.
     Decide(RunDecideParams),
     /// Record a report disposition for one attempt. Never verifies.
     Report(RunReportParams),

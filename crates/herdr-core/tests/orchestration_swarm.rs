@@ -145,6 +145,7 @@ fn roster_join_state_killed_and_restart_persistence() {
     assert_eq!(after["members"][0]["state"], "killed");
     assert_eq!(torcho_error(&s, &["swarm", "join", "team", "--name", "writer-a"])["kind"], "member_killed");
     torcho_json(&s, &["swarm", "join", "team", "--name", "reader"]);
+    torcho_json(&s, &["swarm", "join", "team", "--name", "recipient"]);
     torcho_json(&s, &["swarm", "post", "team", "--author", "reader", "--body", "@all before restart", "--no-wake"]);
     s.json(&["server", "stop"]);
     wait_until("core stops with persisted messages", || !s.connect_ok());
@@ -152,7 +153,6 @@ fn roster_join_state_killed_and_restart_persistence() {
     let continued = torcho_json(&s, &["swarm", "wait", "team", "--member", "reader", "--since", "0", "--timeout", "0"]);
     assert_eq!(continued["last_seq"], 1);
     assert_eq!(continued["timed_out"], true, "self-authored messages do not wake the reader");
-    torcho_json(&s, &["swarm", "join", "team", "--name", "recipient"]);
     let resumed =
         torcho_json(&s, &["swarm", "wait", "team", "--member", "recipient", "--since", "0", "--timeout", "0"]);
     assert_eq!(resumed["matched_seqs"], json!([1]));
@@ -160,7 +160,7 @@ fn roster_join_state_killed_and_restart_persistence() {
 }
 
 #[test]
-fn post_persists_first_wakes_mentions_and_keeps_all_off_needs_human() {
+fn post_persists_first_wakes_mentions_and_keeps_all_off_needs_authority() {
     let s = session();
     let terminal = common::run(&s, &["cat"]);
     torcho_json(&s, &["swarm", "join", "team", "--name", "verifier", "--terminal", &terminal]);
@@ -192,7 +192,8 @@ fn post_persists_first_wakes_mentions_and_keeps_all_off_needs_human() {
     assert_eq!(posted["message"]["seq"], 1);
     assert_eq!(posted["message"]["mentions"], json!(["writer-a", "verifier", "ghost"]));
     assert_eq!(posted["targets"], json!(["verifier", "ghost"]));
-    assert_eq!(posted["needs_human"], true);
+    assert_eq!(posted["needs_authority"], true);
+    assert_eq!(posted["authority_domain"], "project_authority");
     let deliveries = posted["deliveries"].as_array().unwrap();
     assert_eq!(deliveries.len(), 2);
     assert_eq!(deliveries[0]["member"], "verifier");
@@ -216,7 +217,7 @@ fn post_persists_first_wakes_mentions_and_keeps_all_off_needs_human() {
     );
     assert_eq!(broadcast["broadcast"], true);
     assert_eq!(broadcast["targets"], json!(["idle", "verifier"]));
-    assert_eq!(broadcast["needs_human"], false);
+    assert_eq!(broadcast["needs_authority"], false);
     let idle =
         broadcast["deliveries"].as_array().unwrap().iter().find(|delivery| delivery["member"] == "idle").unwrap();
     assert_eq!(idle["status"], "undelivered");
@@ -228,7 +229,7 @@ fn post_persists_first_wakes_mentions_and_keeps_all_off_needs_human() {
     assert_eq!(quiet["message"]["seq"], 3);
     assert_eq!(quiet["targets"], json!([]));
     assert_eq!(quiet["deliveries"], json!([]));
-    assert_eq!(quiet["needs_human"], false);
+    assert_eq!(quiet["needs_authority"], false);
 
     let rewoke = torcho_json(&s, &["swarm", "wake", "team", "--seq", "1", "--to", "verifier"]);
     assert_eq!(rewoke["persisted"], true);
@@ -240,7 +241,8 @@ fn post_persists_first_wakes_mentions_and_keeps_all_off_needs_human() {
 
     let ghost = torcho_json(&s, &["swarm", "wake", "team", "--seq", "2", "--to", "ghost"]);
     assert_eq!(ghost["deliveries"][0]["reason"], "member_not_found");
-    assert_eq!(ghost["needs_human"], true);
+    assert_eq!(ghost["needs_authority"], true);
+    assert_eq!(ghost["authority_domain"], "project_authority");
     assert_eq!(torcho_error(&s, &["swarm", "wake", "team", "--seq", "2", "--to", "all"])["kind"], "invalid_target");
     assert_eq!(torcho_error(&s, &["swarm", "wake", "team", "--seq", "99"])["kind"], "message_not_found");
     let out = torcho_worker(&s, &["swarm", "wake", "team", "--seq", "1"]);
@@ -263,7 +265,8 @@ fn post_persists_first_wakes_mentions_and_keeps_all_off_needs_human() {
     assert_eq!(worker_value["message"]["seq"], 4);
     let killed = torcho_json(&s, &["swarm", "wake", "team", "--seq", "4", "--to", "dead"]);
     assert_eq!(killed["deliveries"][0]["reason"], "member_killed");
-    assert_eq!(killed["needs_human"], true);
+    assert_eq!(killed["needs_authority"], true);
+    assert_eq!(killed["authority_domain"], "project_authority");
     assert_eq!(stored_swarm(&s)["boards"]["team"]["messages"].as_array().unwrap().len(), 4);
 }
 
@@ -445,7 +448,7 @@ fn monitor_is_read_only_unless_wake_and_wakes_only_one_target() {
     assert_eq!(nudge["target"], "verifier");
     assert_eq!(nudge["anchor_seq"], 1);
     assert_eq!(nudge["persisted"], true);
-    assert_eq!(nudge["needs_human"], false);
+    assert_eq!(nudge["needs_authority"], false);
     assert_eq!(nudge["message"]["seq"], 2);
     assert_eq!(nudge["message"]["author"], "swarm-monitor");
     assert_eq!(nudge["message"]["mentions"], json!(["verifier"]));
@@ -589,4 +592,70 @@ fn wait_observes_only_commits_and_retry_commit_cannot_be_lost() {
     assert_eq!(result["matched_seqs"], json!([1]));
     assert_eq!(stored_swarm(&s)["boards"]["durable"]["messages"][0]["body"], "@reader durable");
     assert!(!read_text(&s, &terminal).contains("[swarm]"), "retrying storage must not retry terminal delivery");
+}
+
+#[test]
+fn group_metadata_and_joined_seq_enforce_pre_join_history_denial() {
+    let s = session();
+    let missing_owner = torcho_error(&s, &["swarm", "join", "meta", "--name", "lead", "--title", "Item 128"]);
+    assert_eq!(missing_owner["kind"], "invalid_params");
+    let missing_title = torcho_error(&s, &["swarm", "join", "meta", "--name", "lead", "--owner-agent-uuid", "owner-1"]);
+    assert_eq!(missing_title["kind"], "invalid_params");
+
+    let created = torcho_json(
+        &s,
+        &[
+            "swarm",
+            "join",
+            "meta",
+            "--name",
+            "lead",
+            "--owner-agent-uuid",
+            "owner-1",
+            "--title",
+            "Item 128",
+            "--description",
+            "Scope board",
+        ],
+    );
+    assert_eq!(created["member"]["joined_seq"], 0);
+    let stored = stored_swarm(&s);
+    assert_eq!(stored["boards"]["meta"]["owner_agent_uuid"], "owner-1");
+    assert_eq!(stored["boards"]["meta"]["title"], "Item 128");
+    assert_eq!(stored["boards"]["meta"]["description"], "Scope board");
+    assert_eq!(stored["boards"]["meta"]["group_state"], "active");
+
+    for seq in 1..=3 {
+        torcho_json(&s, &["swarm", "post", "meta", "--author", "lead", "--body", &format!("pre-{seq}"), "--no-wake"]);
+    }
+
+    let newcomer = torcho_json(&s, &["swarm", "join", "meta", "--name", "newcomer"]);
+    assert_eq!(newcomer["member"]["joined_seq"], 3);
+
+    let denied = torcho_error(&s, &["swarm", "wait", "meta", "--member", "newcomer", "--since", "1", "--all-messages"]);
+    assert_eq!(denied["kind"], "historical_read_denied");
+
+    let mut conn = s.connect();
+    let granted = conn.call(
+        10,
+        "swarm.wait",
+        json!({
+            "board_id": "meta",
+            "member": "newcomer",
+            "since": 0,
+            "all_messages": true,
+            "timeout": 1.0,
+            "historical_read_grant": true,
+            "coordinator_token": common::orchestration::COORDINATOR,
+        }),
+    );
+    assert_eq!(granted["result"]["matched_seqs"], json!([1, 2, 3]));
+    assert_eq!(granted["result"]["messages"].as_array().unwrap().len(), 3);
+
+    torcho_json(&s, &["swarm", "post", "meta", "--author", "lead", "--body", "post-4", "--no-wake"]);
+    let visible =
+        torcho_json(&s, &["swarm", "wait", "meta", "--member", "newcomer", "--all-messages", "--timeout", "1"]);
+    assert_eq!(visible["matched_seqs"], json!([4]));
+    assert_eq!(visible["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(visible["messages"][0]["body"], "post-4");
 }

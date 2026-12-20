@@ -1,0 +1,65 @@
+#+TITLE: Spec Delta — orchestration/swarm
+
+* ADDED Requirements
+
+** Requirement: Group requires one ownerAgentUUID, owner-coordinated Wake, and non-sender broadcast
+~change~ 或 ~task_set~ 关联的每个 ~Group~ SHALL 有且仅有一个 ~ownerAgentUUID~，禁止无群主 ~Group~ 或 ~Board~。~Waiting~ 时消息仅落不可变历史，不生成 ~DeliverMessage~ 意图，不进入 ~Agent.inbox~，也不自动唤醒。~Wake~ 仅允许 ~ownerAgentUUID~ 以单实体 ~Group.revisionCAS~ 提交；非群主或入站消息返回 ~invalid_transition~。~Active~ 广播以有序幂等 ~DeliverMessage~ 意图发给其他成员且排除 ~senderAgentUUID~；~AbandonWait~ 返回 ~Active~ 且不发投递意图。
+
+*** Scenario: Incoming message during Waiting stays history-only without auto-wake
+- *WHEN* ~Group~ 处于 ~Waiting~ 且收到一条 ACL 合法消息
+- *THEN* 消息仅持久化至不可变历史，~Group~ 维持 ~Waiting~，不产生 ~DeliverMessage~ 意图，没有任何 ~Agent.inbox~ 变化
+
+*** Scenario: Non-owner Wake is rejected and owner Wake uses single-entity CAS
+- *WHEN* 非群主成员或入站消息尝试触发 ~Wake~，随后由 ~ownerAgentUUID~ 触发 ~Wake~
+- *THEN* 非群主与入站消息请求均返回 ~invalid_transition~ 且 ~Group~ 维持 ~Waiting~；群主触发的 ~Wake~ 经单实体 ~Group.revisionCAS~ 提交为 ~Active~
+
+*** Scenario: Active broadcast excludes sender from DeliverMessage fan-out
+- *WHEN* 成员在 ~Active~ 状态的 ~Group~ 发送一条消息
+- *THEN* 其他每个成员按序收到键为 ~(groupUUID, messageId, recipientAgentUUID)~ 的幂等 ~DeliverMessage~ 意图，发信人自身的 ~Agent.inbox~ 不接收该消息
+
+** Requirement: Newly joined Group members cannot read pre-join message history
+~GroupMember~ SHALL 在入群提交的同一事务内原子捕获当前 ~Group~ 最新已提交消息序号作为不可变 ~joined_seq~ 水位。默认的历史读取、游标等待与消息同步查询 SHALL 将下界钳制为严格大于 ~joined_seq~（仅可见入群后提交的消息）。若调用方显式请求 ~seq <= joined_seq~ 的入群前范围且缺少独立有效、经审计的历史读取 ~PermissionGrant~，服务端 SHALL 返回类型化拒绝 ~historical_read_denied~。被移除成员重新入群时，~joined_seq~ SHALL 重置为新入群时的水位，不恢复此前历史消息访问权。
+
+*** Scenario: Default read and wait clamp to joined_seq
+- *WHEN* ~Group~ 已有序号 1 至 5 的消息，新成员入群后捕获 ~joined_seq = 5~ 并执行默认历史读取或等待
+- *THEN* 仅序号 6 及之后提交的消息可见，序号 1 至 5 不出现在返回结果中
+
+*** Scenario: Explicit pre-join query without historical-read grant fails closed
+- *WHEN* ~joined_seq = 5~ 的成员显式请求 ~seq = 3~ 至 ~5~ 的消息且不持有独立有效的历史读取 ~PermissionGrant~
+- *THEN* 服务端返回 ~historical_read_denied~ 且不返回任何入群前消息内容
+
+*** Scenario: Rejoined member resets joined_seq watermark
+- *WHEN* 曾入群的成员被移除后，在 ~Group~ 提交至序号 12 时重新入群
+- *THEN* 其 ~joined_seq~ 重置为 12；在无独立历史读取 ~PermissionGrant~ 前无法读取序号 1 至 12 的消息
+
+*** Scenario: Independent audited historical-read grant permits historical query
+- *WHEN* 成员持有作用域匹配且经审计的独立历史读取 ~PermissionGrant~ 并查询 ~seq <= joined_seq~
+- *THEN* 服务端按授权范围返回对应不可变历史消息并记录主体、范围与决策审计
+
+** Requirement: Group carries non-identity title and description metadata
+~Group~ 持久化记录 SHALL 携带 ~title~（必填非空 UTF-8 字符串）与 ~description~（可选 UTF-8 字符串，允许为空）。~title~ 与 ~description~ SHALL 属于非身份展示元数据，不作为主键或唯一引用，不参与任何状态机守卫、ACL 检查、消息路由或任务完成判定，且不得镜像任务状态、验收结论或运行事实。按 C9 默认值，仅 ~ownerAgentUUID~ 可在 ~Active~ 或 ~Waiting~ 状态更新 ~title~ 与 ~description~；~Archived~ 状态拒绝所有修改。具名读者为群创建/更新校验器、CLI/UI 展示投影与审计记录。
+
+*** Scenario: Creating a Group without title fails validation
+- *WHEN* 创建 ~Group~ 的请求省略 ~title~ 或传入纯空白字符串
+- *THEN* 校验拒绝请求且不创建 ~Group~ 记录；合法非空 ~title~ 与省略或空 ~description~ 可正常创建
+
+*** Scenario: Non-owner or Archived Group rejects metadata updates
+- *WHEN* 非群主成员尝试更新 ~Group~ 的 ~title~ 或 ~description~，或群主在 ~Archived~ 状态下尝试更新
+- *THEN* 请求返回类型化拒绝且原有 ~title~ 与 ~description~ 保持不变
+
+* MODIFIED Requirements
+
+** Requirement: Unreachable wake targets are reported
+不可达的显式或广播投递目标 SHALL 报告为 ~undelivered~ 并附带类型化原因，同时保持 ~persisted: true~ 与消息序号 ~seq~。仅显式目标不可达需要权威介入时 SHALL 设置 ~needs_authority: true~ 并附带所需权限域（~deployment_admin~、~project_authority~ 或 ~scoped_grant~），不再设置或输出 ~needs_human~；广播目标处于停止或不可达属于非显式投递，SHALL NOT 设置 ~needs_authority: true~。
+
+*** Scenario: Explicit unreachable target keeps the message
+- *WHEN* 一条消息显式提及无可达终端的已注册成员或未知成员名
+- *THEN* 消息保持 ~persisted: true~，不可达目标标记 ~undelivered~ 且 ~explicit: true~，结果设置 ~needs_authority: true~ 与权限域（~deployment_admin~、~project_authority~ 或 ~scoped_grant~），不包含 ~needs_human~
+
+*** Scenario: @all excludes author and does not force needs_human
+- *WHEN* ~Active~ 群广播面向全部非发信人成员（~@all~）且其中包含已停止成员
+- *THEN* 发信人与已退役/被移除成员不在目标列表，已停止成员标记 ~undelivered~ 且 ~explicit: false~，结果保持 ~needs_authority: false~ 且不包含 ~needs_human~
+
+*** Scenario: --no-wake persists only
+- *WHEN* 调用方以 ~--no-wake~ 仅持久化消息
+- *THEN* 消息写入不可变历史且 ~targets~ 与 ~deliveries~ 为空，不产生任何投递意图或唤醒，~needs_authority~ 为 ~false~ 且不包含 ~needs_human~

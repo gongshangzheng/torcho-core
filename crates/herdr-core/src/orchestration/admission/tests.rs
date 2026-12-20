@@ -991,3 +991,151 @@ fn chain_conflict_checks_the_whole_claim_union_and_names_the_step() {
         "claims overlapping inside one chain are allowed"
     );
 }
+
+#[test]
+fn worktree_exclusivity_enforces_one_to_one_binding_and_read_only_escape() {
+    let bind = check_worktree_exclusivity(&WorktreeExclusivityInput {
+        worktree_uuid: "wt-1",
+        generation: 1,
+        state: WorktreeBindingState::Ready,
+        current_holder_agent_uuid: None,
+        candidate_agent_uuid: "agent-a",
+        shared_write_domain: false,
+        read_only: false,
+    })
+    .unwrap();
+    assert_eq!(bind, ExclusivityDecision::BindAgentRequired);
+
+    let same_holder = check_worktree_exclusivity(&WorktreeExclusivityInput {
+        worktree_uuid: "wt-1",
+        generation: 1,
+        state: WorktreeBindingState::Leased,
+        current_holder_agent_uuid: Some("agent-a"),
+        candidate_agent_uuid: "agent-a",
+        shared_write_domain: false,
+        read_only: false,
+    })
+    .unwrap();
+    assert_eq!(same_holder, ExclusivityDecision::SoleHolderMatched);
+
+    let shared_conflict = check_worktree_exclusivity(&WorktreeExclusivityInput {
+        worktree_uuid: "wt-1",
+        generation: 2,
+        state: WorktreeBindingState::Leased,
+        current_holder_agent_uuid: Some("agent-a"),
+        candidate_agent_uuid: "agent-b",
+        shared_write_domain: true,
+        read_only: false,
+    })
+    .unwrap_err();
+    assert_eq!(shared_conflict.kind, KIND_HOLDER_CONFLICT);
+    assert!(shared_conflict.message.contains("agent-a"));
+    assert!(shared_conflict.message.contains("shared write domains"));
+
+    let read_only = check_worktree_exclusivity(&WorktreeExclusivityInput {
+        worktree_uuid: "wt-1",
+        generation: 2,
+        state: WorktreeBindingState::Leased,
+        current_holder_agent_uuid: Some("agent-a"),
+        candidate_agent_uuid: "agent-observer",
+        shared_write_domain: false,
+        read_only: true,
+    })
+    .unwrap();
+    assert_eq!(read_only, ExclusivityDecision::ReadOnlyNoBinding);
+}
+
+#[test]
+fn plan_scope_members_separates_parallel_worktrees_and_isolates_needs_authority() {
+    use crate::orchestration::dispatch_scope::{DispatchScope, DispatchTopology, ResolvedMember};
+    use crate::orchestration::run::authority::KIND_NEEDS_AUTHORITY;
+
+    let m_local = ResolvedMember {
+        key: TaskKey::Direct("local-edit".into()),
+        title: None,
+        claim: Some(frozen(&["docs/a.md"], &[], "1")),
+        topology: DispatchTopology::ParallelDisjointWorktrees,
+    };
+    let m_whole = ResolvedMember {
+        key: TaskKey::Direct("whole-edit".into()),
+        title: None,
+        claim: Some(ClaimSnapshot::whole_repository(Vec::new(), Vec::new())),
+        topology: DispatchTopology::ParallelDisjointWorktrees,
+    };
+    let scope = DispatchScope::TaskSet {
+        topology: DispatchTopology::ParallelDisjointWorktrees,
+        members: vec![m_local.clone(), m_whole.clone()],
+        edges: Vec::new(),
+    };
+
+    let plan = plan_scope_members(
+        &scope,
+        &[
+            ScopeMemberPlanInput {
+                member: m_local.clone(),
+                agent_uuid: "agent-1".into(),
+                worktree_uuid: "wt-1".into(),
+                worktree_generation: 1,
+                worktree_state: WorktreeBindingState::Ready,
+                current_holder_agent_uuid: None,
+                shared_write_domain: false,
+                read_only: false,
+                requires_authority_domain: None,
+                explicitly_approved: false,
+            },
+            ScopeMemberPlanInput {
+                member: m_whole,
+                agent_uuid: "agent-2".into(),
+                worktree_uuid: "wt-2".into(),
+                worktree_generation: 1,
+                worktree_state: WorktreeBindingState::Ready,
+                current_holder_agent_uuid: None,
+                shared_write_domain: false,
+                read_only: false,
+                requires_authority_domain: None,
+                explicitly_approved: false,
+            },
+        ],
+    )
+    .unwrap();
+
+    assert_eq!(plan.admitted.len(), 1);
+    assert_eq!(plan.admitted[0].key, TaskKey::Direct("local-edit".into()));
+    assert_eq!(plan.admitted[0].claim, Some(frozen(&["docs/a.md"], &[], "1")));
+    assert_eq!(plan.admitted[0].exclusivity, ExclusivityDecision::BindAgentRequired);
+    assert_eq!(plan.escalations.len(), 1);
+    assert_eq!(plan.escalations[0].key, TaskKey::Direct("whole-edit".into()));
+    assert_eq!(plan.escalations[0].hold.kind, KIND_NEEDS_AUTHORITY);
+
+    let same_wt_err = plan_scope_members(
+        &scope,
+        &[
+            ScopeMemberPlanInput {
+                member: m_local.clone(),
+                agent_uuid: "agent-1".into(),
+                worktree_uuid: "wt-shared".into(),
+                worktree_generation: 1,
+                worktree_state: WorktreeBindingState::Ready,
+                current_holder_agent_uuid: None,
+                shared_write_domain: false,
+                read_only: false,
+                requires_authority_domain: None,
+                explicitly_approved: false,
+            },
+            ScopeMemberPlanInput {
+                member: m_local,
+                agent_uuid: "agent-2".into(),
+                worktree_uuid: "wt-shared".into(),
+                worktree_generation: 1,
+                worktree_state: WorktreeBindingState::Ready,
+                current_holder_agent_uuid: None,
+                shared_write_domain: false,
+                read_only: false,
+                requires_authority_domain: None,
+                explicitly_approved: false,
+            },
+        ],
+    )
+    .unwrap_err();
+    assert_eq!(same_wt_err.kind, KIND_HOLDER_CONFLICT);
+}
