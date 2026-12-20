@@ -356,6 +356,31 @@ pub struct DelegateParams {
     #[arg(long = "workspace")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_id: Option<String>,
+    /// RPC-only task_set members for DispatchScope validation.
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_set: Option<Vec<crate::orchestration::dispatch_scope::MemberSpec>>,
+    /// RPC-only DispatchTopology (`serial_same_agent` or `parallel_disjoint_worktrees`).
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topology: Option<crate::orchestration::dispatch_scope::DispatchTopology>,
+    /// Rejected on single-task direct mode; use `task_set` for ordered members.
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dependencies: Vec<String>,
+    /// Authority domain for high-risk or escalated approval (`deployment_admin`, `project_authority`, `scoped_grant`).
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authority_domain: Option<String>,
+    /// Whether explicit approval has been recorded for a high-risk scope such as `whole_repo`.
+    #[arg(skip)]
+    #[serde(default)]
+    pub explicitly_approved: bool,
+    /// Legacy control field rejected at this boundary; use `needs_authority`.
+    #[arg(skip)]
+    #[schemars(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs_human: Option<serde_json::Value>,
     #[arg(skip)]
     pub coordinator_token: Option<String>,
     #[arg(skip)]
@@ -594,6 +619,18 @@ pub struct SwarmJoinParams {
     #[arg(long)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<String>,
+    /// Group owner agent UUID (required when creating a new Group).
+    #[arg(long = "owner-agent-uuid")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_agent_uuid: Option<String>,
+    /// Non-empty display title (required when creating a new Group).
+    #[arg(long)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Optional display description for the Group.
+    #[arg(long)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     #[arg(skip)]
     pub coordinator_token: Option<String>,
 }
@@ -719,7 +756,9 @@ pub struct SwarmWakeResult {
     pub message: crate::orchestration::swarm::Message,
     pub targets: Vec<String>,
     pub deliveries: Vec<SwarmDelivery>,
-    pub needs_human: bool,
+    pub needs_authority: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authority_domain: Option<crate::orchestration::run::authority::AuthorityDomain>,
     pub warnings: Vec<String>,
 }
 
@@ -762,6 +801,10 @@ pub struct SwarmWaitParams {
     #[arg(long, value_parser = cli_seconds)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout: Option<f64>,
+    /// Explicit audited grant allowing reads at or before the member's `joined_seq`.
+    #[arg(skip)]
+    #[serde(default)]
+    pub historical_read_grant: bool,
     #[arg(skip)]
     pub coordinator_token: Option<String>,
 }
@@ -810,7 +853,9 @@ pub struct SwarmMonitorNudge {
     pub target: String,
     pub anchor_seq: u64,
     pub persisted: bool,
-    pub needs_human: bool,
+    pub needs_authority: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authority_domain: Option<crate::orchestration::run::authority::AuthorityDomain>,
     pub deliveries: Vec<SwarmDelivery>,
 }
 

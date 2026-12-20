@@ -224,8 +224,78 @@ fn parse_mode(p: &DelegateParams) -> Result<DelegateMode, RpcError> {
 }
 
 pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Result<DelegateResult, RpcError> {
-    use crate::orchestration::run::{Panel, ReclaimPolicy, Survival, TaskRef};
+    use crate::orchestration::dispatch_scope::{DispatchScope, DispatchScopeRequest};
+    use crate::orchestration::roles::reject_legacy_fields;
+    use crate::orchestration::run::authority::{AuthorityDomain, AuthorityHold};
+    use crate::orchestration::run::{ClaimScope, ClaimSnapshot, Panel, ReclaimPolicy, Survival, TaskRef};
     gate(core, p.coordinator_token.as_deref(), Operation::Delegate)?;
+
+    let mut legacy_fields = Vec::new();
+    if p.needs_human.is_some() {
+        legacy_fields.push("needs_human");
+    }
+    if p.panel.is_some() {
+        legacy_fields.push("panel");
+    }
+    if p.survival.is_some() {
+        legacy_fields.push("survival");
+    }
+    if p.reclaim_policy.is_some() {
+        legacy_fields.push("reclaim_policy");
+    }
+    reject_legacy_fields(&legacy_fields)?;
+
+    let authority_domain = p.authority_domain.as_deref().map(|raw| AuthorityDomain::resolve(Some(raw))).transpose()?;
+    if p.whole_repo && !p.explicitly_approved {
+        return Err(AuthorityHold::new(
+            authority_domain.unwrap_or(AuthorityDomain::ProjectAuthority),
+            "whole_repository write scope requires explicit approval",
+        )
+        .to_error());
+    }
+
+    if p.task_set.is_some() || !p.dependencies.is_empty() || (p.change.is_some() && p.leaf_id.is_none() && !p.direct) {
+        let claim = if p.whole_repo {
+            Some(ClaimSnapshot::whole_repository(Vec::new(), p.resources.clone()))
+        } else {
+            p.files.as_ref().map(|files| ClaimSnapshot {
+                scope: ClaimScope::Proven,
+                files: files.clone(),
+                resources: p.resources.clone(),
+                position: None,
+            })
+        };
+        let scope = crate::orchestration::dispatch_scope::parse(DispatchScopeRequest {
+            change: p.change.clone(),
+            leaf_id: p.leaf_id.clone(),
+            direct: p.direct,
+            task_id: p.task_id.clone(),
+            title: p.title.clone(),
+            claim,
+            dependencies: p.dependencies.clone(),
+            task_set: p.task_set.clone(),
+            edges: Vec::new(),
+            topology: p.topology,
+        })?;
+        match scope {
+            DispatchScope::TaskSet { .. } => {
+                return Err(RpcError::new(
+                    "invalid_params",
+                    "task_set scope validated; multi-member runtime provisioning awaits core-wiring",
+                    "dispatch individual validated members or wait for core-wiring multi-member execution",
+                ));
+            }
+            DispatchScope::Change { .. } => {
+                return Err(RpcError::new(
+                    "invalid_params",
+                    "change scope validated; whole-change runtime provisioning awaits core-wiring",
+                    "pass a concrete leaf_id for single-leaf execution or wait for core-wiring change expansion",
+                ));
+            }
+            DispatchScope::Task(_) => {}
+        }
+    }
+
     if p.program.is_empty() {
         return Err(RpcError::invalid_params(
             "delegate needs a program to run in the run terminal: torcho delegate <spec> -- <program...>",
