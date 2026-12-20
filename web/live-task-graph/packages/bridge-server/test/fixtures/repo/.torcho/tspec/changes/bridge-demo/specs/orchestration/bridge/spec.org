@@ -1,0 +1,7 @@
+#+TITLE: bridge
+* ADDED Requirements
+** Requirement: Bridge SHALL serve read-only JSON
+The bridge SHALL serve read-only JSON on loopback.
+*** Scenario: Loopback only
+- WHEN a client connects
+- THEN the bridge answers only on 127.0.0.1

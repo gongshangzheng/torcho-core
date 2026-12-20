@@ -1,0 +1,6 @@
+#+TITLE: Bridge demo change
+* Why
+The bridge needs a fixture that tspec accepts.
+* What Changes
+* ADDED Requirements
+- The bridge serves the change.

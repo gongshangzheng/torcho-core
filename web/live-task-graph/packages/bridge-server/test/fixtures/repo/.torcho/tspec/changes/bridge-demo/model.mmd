@@ -1,0 +1,6 @@
+stateDiagram-v2
+    [*] --> Pending
+    Pending --> Ready: DependenciesSatisfied
+    Ready --> Active: Activate
+    Active --> Completed: NormalTurnEnd
+    Completed --> [*]

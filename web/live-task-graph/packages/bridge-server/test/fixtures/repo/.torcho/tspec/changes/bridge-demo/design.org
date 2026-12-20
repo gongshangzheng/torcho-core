@@ -1,0 +1,8 @@
+#+TITLE: Design — bridge-demo
+* Context
+Read-only.
+* Goals / Non-Goals
+** Goals
+Serve JSON.
+** Non-Goals
+Write anything.

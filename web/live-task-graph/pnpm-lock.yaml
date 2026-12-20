@@ -84,6 +84,25 @@ importers:
         specifier: ^3.2.4
         version: 3.2.7(@types/node@26.6.12)(jsdom@27.4.0)
 
+  packages/bridge-server:
+    dependencies:
+      '@live-task-graph/adapter-torcho':
+        specifier: workspace:*
+        version: link:../adapter-torcho
+      '@live-task-graph/adapter-tspec':
+        specifier: workspace:*
+        version: link:../adapter-tspec
+      '@live-task-graph/core':
+        specifier: workspace:*
+        version: link:../core
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.12
+        version: 26.6.12
+      vitest:
+        specifier: ^3.2.4
+        version: 3.2.7(@types/node@26.6.12)(jsdom@27.4.0)
+
   packages/core:
     dependencies:
       '@dagrejs/dagre':

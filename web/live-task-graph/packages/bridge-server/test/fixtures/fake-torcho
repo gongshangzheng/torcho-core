@@ -1,0 +1,3 @@
+#!/bin/sh
+# Stand-in for the torcho CLI in integration tests; see fake-torcho.mjs.
+exec "${FAKE_TORCHO_NODE:-node}" "${FAKE_TORCHO_SCRIPT}" "$@"
