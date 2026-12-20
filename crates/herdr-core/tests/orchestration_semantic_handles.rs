@@ -4,7 +4,7 @@ mod common;
 
 use common::orchestration::{COORDINATOR, session_stopped, start};
 use herdr_core::orchestration::core_sm::{AgentRow, AgentState, AgentWindowMode, NodeRow, NodeState};
-use herdr_core::orchestration::core_store::CoreStore;
+use herdr_core::orchestration::core_store::{CoreStateFile, CoreStore};
 use herdr_core::orchestration::sandbox::EnforcementState;
 use serde_json::json;
 
@@ -118,12 +118,12 @@ fn duplicate_import_reports_all_candidates() {
     let s = session_stopped();
     let dir = s.root.join("state/herdr-core/test/orchestration");
     std::fs::create_dir_all(&dir).unwrap();
-    let mut store = CoreStore::empty();
+    let mut state = CoreStateFile::default();
     for id in [PARENT, CHILD] {
-        store.state_mut().agents.insert(id.into(), agent(id, "worker-1".into(), None, AgentState::Ready));
+        state.agents.insert(id.into(), agent(id, "worker-1".into(), None, AgentState::Ready));
     }
     for id in [PARENT, CHILD] {
-        store.state_mut().nodes.insert(
+        state.nodes.insert(
             id.into(),
             NodeRow {
                 node_uuid: id.into(),
@@ -139,7 +139,7 @@ fn duplicate_import_reports_all_candidates() {
             },
         );
     }
-    store.save(&dir).unwrap();
+    std::fs::write(dir.join("core-state.json"), serde_json::to_vec(&state).unwrap()).unwrap();
     start(&s);
     let result = s.connect().call(1, "agent.parent", json!({"agent_uuid": "worker-1"}));
     assert_eq!(result["error"]["data"]["kind"], "invalid_params", "{result}");
