@@ -17,7 +17,7 @@ is terminal and cannot be rejoined, transitioned, woken, or resurrected by a
 later `join`.
 
 ```sh
-torcho swarm join team --name writer-a --terminal t5 --role executor --worktree /repo
+torcho swarm join team --name writer-a --terminal t5 --role executor --worktree /repo --owner-agent-uuid owner-1 --title 'Team board' --description 'Scope coordination'
 torcho swarm roster team --probe
 torcho swarm state team writer-a stopped
 torcho swarm state team writer-a killed
@@ -31,12 +31,15 @@ first-appearance order, and a self-mention never wakes its author. `@all`
 expands to every non-killed member except the author, sorted by name. A wake
 notice is sent through `terminal.send` to the member terminal; the result
 always carries `persisted: true`, the message `seq`, each delivery's status
-and reason, and `needs_human`. An explicitly named target that is missing,
-stopped, killed, has no terminal, or whose terminal is gone or refuses the
-send is reported `undelivered` with its reason while the message remains on
-the board; only an undelivered explicit target sets `needs_human: true`. A
-broadcast includes stopped members as non-explicit undelivered deliveries and
-does not set `needs_human`. `--no-wake` persists only.
+and reason, and `needs_authority` (with its authority domain when escalated).
+An explicitly named target that is missing, stopped, killed, has no terminal,
+or whose terminal is gone or refuses the send is reported `undelivered` with
+its reason while the message remains on the board; only an undelivered
+explicit target sets `needs_authority: true`. A broadcast excludes the sender
+and includes stopped members as non-explicit undelivered deliveries without
+setting `needs_authority`. `--no-wake` persists only. Newly joined members
+receive only messages posted after they join; reading earlier history requires
+separate historical-read authorization.
 
 ```sh
 torcho swarm post team --author writer-a --kind report --body '@verifier review #1'

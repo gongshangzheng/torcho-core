@@ -1,6 +1,6 @@
 ---
 name: torcho
-description: "Use torcho for supervised multi-agent runs: delegate one OpenSpec tasks.org leaf into isolated worktree under single-writer write lease, check readiness and conflicts, run declared acceptance commands, record NeedsHuman decisions, hand over orphans after a parent terminal exits, recover, reap, or close runs. Use for 多代理监督派发, 写租约, 孤儿接手, 验收卡住, delegate, workspace, lease, verify, decide, ls --handover, delegate --workspace, reap, close, recover, doctor, board, torcho --skill, torcho skill install/check, even when they never name torcho explicitly. Also --direct delegation, no OpenSpec change, long-lived planner rounds/back-propagation/upstream exit, sidebar (install-sidebar, HC_INSTALL_NO_SIDEBAR), .torcho/planning, torcho graph vs openspec task graph wave view. `torcho skill install` or `torcho skill check` triggers it; writing evals, editing skill text, or optimizing descriptions is skill-creator work and does not trigger it. OpenSpec doc edits without delegate/lease/wait/graph admission do not trigger it."
+description: "Use torcho for supervised multi-agent runs: delegate an OpenSpec change, task, or task set into isolated worktrees with single-writer exclusivity, check readiness and conflicts, run declared acceptance commands, record NeedsAuthority decisions, hand over orphans after a parent terminal exits, recover, reap, or close runs. Use for 多代理监督派发, 写租约, 孤儿接手, 验收卡住, delegate, workspace, lease, verify, decide, ls --handover, delegate --workspace, reap, close, recover, doctor, board, torcho --skill, torcho skill install/check, even when they never name torcho explicitly. Also --direct delegation, no OpenSpec change, long-lived planner rounds/back-propagation/upstream exit, sidebar (install-sidebar, HC_INSTALL_NO_SIDEBAR), .torcho/planning, torcho graph vs openspec task graph wave view. `torcho skill install` or `torcho skill check` triggers it; writing evals, editing skill text, or optimizing descriptions is skill-creator work and does not trigger it. OpenSpec doc edits without delegate/lease/wait/graph admission do not trigger it."
 ---
 
 # torcho: delegated runs that stay accountable
@@ -330,7 +330,9 @@ its role file while keeping the run record and its history.
 `post`, `wake`, `wait`, and `monitor`. A board stores its roster and
 append-only messages in `<state>/orchestration/swarm.json` through the core's
 single writer. `post` persists before waking `@name` or `@all` targets and
-reports `persisted: true`; undelivered explicit targets set `needs_human`; a
+reports `persisted: true`; undelivered explicit targets escalate as
+`needs_authority`; broadcasts exclude the sender; newly joined members read
+only messages posted after joining; a
 killed member is terminal; `wait` blocks on ordered-writer commit events
 without polling; `monitor` is read-only unless `swarm.monitor --wake` appends
 one reminder for one suggested target and never `@all`. Coordinator

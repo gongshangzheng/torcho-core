@@ -95,9 +95,10 @@ fn wake_human(result: &Value) -> String {
         }
         lines.push(line);
     }
-    if result["needs_human"] == true {
+    if result["needs_authority"] == true {
+        let domain = result["authority_domain"].as_str().unwrap_or("unspecified");
         lines.push(format!(
-            "  needs human: #{} is persisted; re-send with `torcho swarm wake {board} --seq {} --to <name>`",
+            "  needs authority ({domain}): #{} is persisted; re-send with `torcho swarm wake {board} --seq {} --to <name>`",
             result["message"]["seq"], result["message"]["seq"]
         ));
     }
@@ -277,12 +278,14 @@ mod tests {
                 {"member": "verifier", "status": "delivered", "reason": "delivered", "explicit": true},
                 {"member": "ghost", "status": "undelivered", "reason": "member_not_found", "explicit": true}
             ],
-            "needs_human": true,
+            "needs_authority": true,
+            "authority_domain": "project_authority",
         });
         let text = wake_human(&wake);
         assert!(text.contains("posted #2 on team (persisted)"), "{text}");
         assert!(text.contains("delivered verifier (delivered)"), "{text}");
         assert!(text.contains("undelivered ghost (member_not_found)"), "{text}");
+        assert!(text.contains("needs authority (project_authority)"), "{text}");
         assert!(text.contains("torcho swarm wake team --seq 2 --to"), "{text}");
 
         let waited = json!({
