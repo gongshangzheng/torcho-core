@@ -5,6 +5,7 @@ use crate::orchestration::sandbox::EnforcementState;
 fn sample_node(id: &str, state: NodeState, reserved: bool) -> NodeRow {
     NodeRow {
         node_uuid: id.into(),
+        handle: "node-1".into(),
         revision: 0,
         state,
         attempt: 0,
@@ -19,6 +20,7 @@ fn sample_node(id: &str, state: NodeState, reserved: bool) -> NodeRow {
 fn sample_agent(id: &str, state: AgentState) -> AgentRow {
     AgentRow {
         agent_uuid: id.into(),
+        handle: "worker-1".into(),
         display_name: id.into(),
         revision: 0,
         state,
@@ -163,7 +165,9 @@ fn compact_projections_and_selection_hints_stay_single_line_and_bounded() {
     assert!(!child.summary.contains('\n'));
     assert!(child.summary.chars().count() <= MAX_COMPACT_SUMMARY_CHARS);
     assert_eq!(child.id, "a1");
+    assert_eq!(child.handle, "worker-1");
     assert_eq!(child.role, "worker");
+    assert_eq!(child.state, AgentState::Active);
 
     let report = project_compact_report("n1", NodeState::Verifying, &long, Some("log://w1"));
     assert!(!report.summary.contains('\n'));

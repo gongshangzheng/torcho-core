@@ -261,6 +261,7 @@ fn single_line_truncated(text: &str, max_chars: usize) -> String {
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
 pub struct CompactAgentSummary {
     pub id: String,
+    pub handle: String,
     pub role: String,
     pub state: AgentState,
     pub summary: String,
@@ -269,6 +270,7 @@ pub struct CompactAgentSummary {
 pub fn project_compact_child(agent: &AgentRow, role: &str, one_line_summary: &str) -> CompactAgentSummary {
     CompactAgentSummary {
         id: agent.agent_uuid.clone(),
+        handle: agent.handle.clone(),
         role: role.to_string(),
         state: agent.state,
         summary: single_line_truncated(one_line_summary, MAX_COMPACT_SUMMARY_CHARS),
