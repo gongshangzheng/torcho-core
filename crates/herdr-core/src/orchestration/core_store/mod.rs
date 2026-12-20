@@ -92,6 +92,9 @@ pub struct CoreStateFile {
     pub decisions: BTreeMap<String, DecisionRecord>,
     #[serde(default)]
     pub decision_seq: BTreeMap<String, u64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[schemars(skip)]
+    pub executions: BTreeMap<String, crate::orchestration::run::Run>,
 }
 
 impl Default for CoreStateFile {
@@ -105,6 +108,7 @@ impl Default for CoreStateFile {
             worktree_bindings: BTreeMap::new(),
             decisions: BTreeMap::new(),
             decision_seq: BTreeMap::new(),
+            executions: BTreeMap::new(),
         }
     }
 }
@@ -201,6 +205,26 @@ impl CoreStore {
 
     pub fn state(&self) -> &CoreStateFile {
         &self.state
+    }
+
+    pub(crate) fn state_mut(&mut self) -> &mut CoreStateFile {
+        &mut self.state
+    }
+
+    pub fn execution_key(run_id: &str, attempt: u32) -> String {
+        format!("{run_id}:{attempt}")
+    }
+
+    pub fn sync_executions(&mut self, runs: &BTreeMap<(String, u32), crate::orchestration::run::Run>) {
+        self.state.executions = runs.iter().map(|((id, attempt), r)| (Self::execution_key(id, *attempt), r.clone())).collect();
+    }
+
+    pub fn executions_by_key(&self) -> BTreeMap<(String, u32), crate::orchestration::run::Run> {
+        self.state
+            .executions
+            .values()
+            .map(|r| ((r.run_id.clone(), r.attempt), r.clone()))
+            .collect()
     }
 
     pub fn load(dir: &Path) -> Result<Self, RpcError> {

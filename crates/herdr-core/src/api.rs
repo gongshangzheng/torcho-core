@@ -259,23 +259,11 @@ methods! { Ctx<'_>;
     "run.kill" => orchestration::run_kill, RunIdParams => RunView,
         "Kill the terminal bound to a run; its exit arrives through the finish observation.",
         errors ["not_found", "role_denied", "invalid_params", "unavailable", "internal"];
-    "run.reap" => orchestration::run_reap, RunIdParams => RunView,
-        "Run the reclaim gate for one run: reap when every conjunct holds, park naming the blockers otherwise.",
-        errors ["not_found", "role_denied", "invalid_params", "unavailable", "internal"];
-    "run.close" => orchestration::run_close, RunIdParams => RunView,
-        "Close a reaped run whose report is disposed and no live terminal is bound.",
-        errors ["not_found", "role_denied", "invalid_params", "internal"];
-    "run.resume" => orchestration::run_resume, RunIdParams => RunView,
-        "Resume one parked run whose precondition holds again.",
-        errors ["not_found", "role_denied", "invalid_params", "internal"];
-    "run.decide" => orchestration::run_decide, RunDecideParams => RunView,
-        "Decide a NeedsAuthority run: accept, retry, or abort with a stated reason.",
-        errors ["not_found", "role_denied", "invalid_params", "internal"];
     "run.report" => orchestration::run_report, RunReportParams => RunView,
         "Record a report disposition for one attempt; recording verifies nothing.",
         errors ["not_found", "report_not_disposed", "role_denied", "invalid_params", "internal"];
     "run.recover" => orchestration::run_recover, RunRecoverParams => RecoverResult,
-        "Classify every run record (intact, orphaned, unknown, missing, deferred); apply acts per class, dry-run only plans.",
+        "Classify every execution record (intact, orphaned, unknown, missing, deferred); apply acts per class, dry-run only plans.",
         errors ["role_denied", "invalid_params", "internal"];
     "graph.list" => orchestration::graph_list, GraphListParams => crate::orchestration::graph::Report,
         "Read one change's readiness and conflict report for this pass.",
@@ -434,12 +422,7 @@ async fn server_status(core: Ctx<'_>, _: Empty) -> Result<StatusResult, RpcError
                 .runs
                 .runs
                 .values()
-                .filter(|r| {
-                    matches!(
-                        r.state,
-                        crate::orchestration::run::State::Blocked | crate::orchestration::run::State::NeedsAuthority
-                    )
-                })
+                .filter(|r| r.state == crate::orchestration::core_sm::NodeState::Waiting)
                 .count(),
         ),
         torcho_startup_reconciled: Some(core.startup_reconciled()),
@@ -550,7 +533,7 @@ fn guard_run_bound(core: &Core, id: u32, force: bool, action: &str) -> Result<()
     };
     let Some((run_id, attempt)) = bound else { return Ok(()) };
     let (verb, why) = if action == "rm" {
-        ("torcho close", "removing it would forget a run whose lifecycle is still open")
+        ("torcho ls", "removing it would forget a run whose lifecycle is still open")
     } else {
         ("torcho kill", "killing it would leave the run with an unknown exit fact")
     };

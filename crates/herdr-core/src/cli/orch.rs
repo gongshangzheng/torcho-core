@@ -7,7 +7,7 @@ use super::role::RoleArgs;
 use super::skill::SkillAction;
 use super::{Out, call, fail, print, to};
 use crate::api::{
-    DelegateParams, GraphListParams, RunDecideParams, RunGetParams, RunIdParams, RunListParams, RunReadParams,
+    DelegateParams, GraphListParams, RunGetParams, RunIdParams, RunListParams, RunReadParams,
     RunRecoverParams,
     RunReportParams, RunSendParams, RunWaitParams, WorkspaceCleanupOutputParams, WorkspaceCreateParams,
     WorkspaceMergeParams, WorkspacePreflightParams, WorkspaceProvisionPlanParams, WorkspaceRemoveParams,
@@ -35,29 +35,23 @@ struct Cli {
 enum Cmd {
     /// Delegate one OpenSpec leaf or a direct task: the only way to create a run.
     Delegate(DelegateParams),
-    /// List runs.
+    /// List runs (NodeState: pending, ready, active, waiting, verifying, completed, failed, cancelled).
     Ls(RunListParams),
     /// Show one run's metadata and recorded rounds.
     Get(RunGetParams),
-    /// Read the screen or history of an executing local run's original terminal.
+    /// Read the screen or history of an active local run's original terminal.
     Read(RunReadParams),
-    /// As coordinator, send text to an executing local run's original terminal.
+    /// As coordinator, send text to an active local run's original terminal.
     Send(RunSendParams),
-    /// Wait for Verified, Reaped, Terminated, Blocked, or NeedsAuthority.
+    /// Wait for Completed, Failed, Cancelled, or Waiting.
     ///
-    /// Waits through Settled while automatic acceptance runs. On timeout, returns
-    /// the current run with ended: false if it has not reached one of those states.
+    /// Waits through Verifying while automatic acceptance runs. On timeout, returns
+    /// the current execution with ended: false if it has not reached one of those states.
     Wait(RunWaitParams),
     /// Kill the terminal bound to a run.
     Kill(RunIdParams),
-    /// Reap settled runs: one run, or every settled run when no run is named.
-    Reap(ReapArgs),
-    /// Close a reaped run.
-    Close(RunIdParams),
-    /// Resume one parked run whose precondition holds again.
-    Resume(RunIdParams),
-    /// Decide a run: accept or retry a NeedsAuthority run, or abort it.
-    Decide(RunDecideParams),
+    /// Submit a reasoned decision (`torcho decide <dec-N> --choice <slug> --reason "..."`).
+    Decide(super::core_sm::DecisionSubmitArgs),
     /// Record a report disposition for one attempt. Never verifies.
     Report(RunReportParams),
     /// Reconcile the whole layer: prints a plan by default, --apply acts.
@@ -107,18 +101,6 @@ enum Cmd {
     },
     /// Inspect optional components, check logical policy digests, or sync peers.
     Config(super::config::ConfigArgs),
-}
-
-#[derive(clap::Args)]
-struct ReapArgs {
-    /// One run to reap; omitted reaps every settled run.
-    pub run_id: Option<String>,
-    #[arg(long, default_value_t = 1)]
-    pub attempt: u32,
-    #[arg(skip)]
-    pub caller: Option<String>,
-    #[arg(skip)]
-    pub coordinator_token: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -343,64 +325,9 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
         }
         Cmd::Wait(p) => one(&paths, "run.wait", to(&p))?,
         Cmd::Kill(p) => one(&paths, "run.kill", to(&p))?,
-        Cmd::Close(p) => one(&paths, "run.close", to(&p))?,
-        Cmd::Resume(p) => one(&paths, "run.resume", to(&p))?,
-        Cmd::Decide(p) => one(&paths, "run.decide", to(&p))?,
+        Cmd::Decide(args) => super::core_sm::run_decision_submit(&paths, args)?,
         Cmd::Report(p) => one(&paths, "run.report", to(&p))?,
         Cmd::Recover(p) => one(&paths, "run.recover", to(&p))?,
-        Cmd::Reap(args) => {
-            if let Some(run_id) = &args.run_id {
-                let p = RunIdParams {
-                    run_id: run_id.clone(),
-                    attempt: args.attempt,
-                    caller: args.caller.clone(),
-                    coordinator_token: args.coordinator_token.clone(),
-                    run_capability: None,
-                    run_generation: None,
-                };
-                one(&paths, "run.reap", to(&p))?
-            } else {
-                let mut runs = call(&paths, "run.list", json!({"state": "settled"}))?["runs"]
-                    .as_array()
-                    .cloned()
-                    .unwrap_or_default();
-                runs.extend(
-                    call(&paths, "run.list", json!({"state": "verified"}))?["runs"]
-                        .as_array()
-                        .cloned()
-                        .unwrap_or_default(),
-                );
-                let mut results = Vec::new();
-                let mut first_err: Option<RpcError> = None;
-                for run in runs {
-                    let attempt = run["attempt"].as_u64().unwrap_or(1) as u32;
-                    let p = RunIdParams {
-                        run_id: run["run_id"].as_str().unwrap_or_default().to_string(),
-                        attempt,
-                        caller: args.caller.clone(),
-                        coordinator_token: args.coordinator_token.clone(),
-                        run_capability: None,
-                        run_generation: None,
-                    };
-                    match call(&paths, "run.reap", with_caller(&paths, to(&p))) {
-                        Ok(result) => results.push(result),
-                        Err(err) => {
-                            if first_err.is_none() {
-                                first_err = Some(err);
-                            }
-                        }
-                    }
-                }
-                let value = json!({"reaped": results});
-                if let Some(err) = first_err {
-                    // Results already gathered stay visible on stderr-side
-                    // JSON only when asked; the typed refusal decides.
-                    let _ = value;
-                    return Err(err);
-                }
-                Out { human: serde_json::to_string_pretty(&value).unwrap_or_default(), json: value }
-            }
-        }
         Cmd::Workspace { action } => match action {
             WorkspaceCmd::Create(p) => one(&paths, "workspace.create", to(&p))?,
             WorkspaceCmd::ProvisionPlan(p) => {
@@ -816,10 +743,7 @@ mod tests {
             ("send".into(), "run.send"),
             ("wait".into(), "run.wait"),
             ("kill".into(), "run.kill"),
-            ("reap".into(), "run.reap"),
-            ("close".into(), "run.close"),
-            ("resume".into(), "run.resume"),
-            ("decide".into(), "run.decide"),
+            ("decide".into(), "decision.submit"),
             ("report".into(), "run.report"),
             ("recover".into(), "run.recover"),
             ("workspace create".into(), "workspace.create"),
@@ -841,7 +765,6 @@ mod tests {
             ("agent parent".into(), "agent.parent"),
             ("decision list".into(), "decision.list"),
             ("decision open".into(), "decision.open"),
-            ("decision submit".into(), "decision.submit"),
             ("decision forward".into(), "decision.forward"),
             ("decision post-group".into(), "decision.post_group"),
             ("decision claim".into(), "decision.claim"),

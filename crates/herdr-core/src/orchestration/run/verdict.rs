@@ -92,7 +92,7 @@ pub fn exit_from_decision(
     Ok(())
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct AcceptanceOutcome {
     pub command: String,
     pub exit_code: i32,
@@ -197,7 +197,8 @@ pub fn report_disposed(record: &Run) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::orchestration::run::{Evidence, State, sample_record};
+    use crate::orchestration::core_sm::NodeState;
+    use crate::orchestration::run::{Evidence, sample_record};
     use crate::terminals::{NewTerminal, Registry};
 
     fn terminal_with(pid: Option<u32>, started: bool, keep: bool) -> (Registry, u32) {
@@ -225,10 +226,10 @@ mod tests {
         assert!(!observed.exit_proven, "running is not an exit");
         let driver_says_success = true;
         assert!(driver_says_success, "the driver claim exists to be ignored");
-        let mut record = sample_record(State::Executing);
+        let mut record = sample_record(NodeState::Active);
         assert!(!record_exit_fact(&mut record, &observed, 2000), "no exit fact is recorded");
         assert_eq!(record.last_exit, LastExit::default(), "last_exit stays empty");
-        assert_eq!(record.state, State::Executing, "the run does not settle on a claim");
+        assert_eq!(record.state, NodeState::Active, "the run does not settle on a claim");
 
         let basisless = exit_from_decision(&mut record, Some(0), None, "exited", "  ", 2000);
         assert!(basisless.is_err(), "a decision without a basis establishes nothing");
@@ -253,7 +254,7 @@ mod tests {
             "names the failure: {blocker}"
         );
 
-        let mut record = sample_record(State::Settled);
+        let mut record = sample_record(NodeState::Verifying);
         record_evidence(&mut record, "abc123", &failing, 3000);
         assert!(!record.evidence.recorded, "failing acceptance is not recorded evidence");
 
@@ -272,12 +273,12 @@ mod tests {
 
     #[test]
     fn a_report_is_disposed_per_attempt_and_changes_no_state() {
-        let mut record = sample_record(State::Settled);
+        let mut record = sample_record(NodeState::Verifying);
         assert!(!report_disposed(&record), "no disposition yet");
         record_report(&mut record, 1, ReportStatus::Preserved, Some("tail captured".into()), None, None)
             .expect("preserved records");
         assert!(report_disposed(&record));
-        assert_eq!(record.state, State::Settled, "recording a report moves nothing");
+        assert_eq!(record.state, NodeState::Verifying, "recording a report moves nothing");
 
         record.attempt = 2;
         assert!(!report_disposed(&record), "attempt 1's report cannot satisfy attempt 2");
@@ -294,9 +295,9 @@ mod tests {
         )
         .expect("absent-confirmed records");
         assert!(report_disposed(&record));
-        assert_eq!(record.state, State::Settled, "still no state change");
+        assert_eq!(record.state, NodeState::Verifying, "still no state change");
 
-        let mut half = sample_record(State::Settled);
+        let mut half = sample_record(NodeState::Verifying);
         let refused = record_report(&mut half, 1, ReportStatus::AbsentConfirmed, None, Some("no output".into()), None);
         assert!(refused.is_err(), "half of absent-confirmed is refused, not stored as disposed");
         assert!(!report_disposed(&half));

@@ -122,7 +122,8 @@ fn the_two_manuals_split_with_one_cross_reference_line_each() {
         .split_once("## Observe and remind while a run is executing")
         .expect("supervision manual carries the observe-and-remind section")
         .1
-        .split_once("## Handover, recovery, and reaping")
+        .split_once("## Handover, recovery, and completion")
+        .or_else(|| supervision.split_once("## Handover, recovery, and reaping"))
         .expect("observe-and-remind section ends before handover")
         .0;
     let outside_observe = supervision.replace(observe, "");
@@ -221,7 +222,7 @@ fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
         "desktop_space_unavailable",
         "- **Chain.**",
         "--chain",
-        "incomplete chains refuse reap, close",
+        "torcho decide",
     ] {
         assert!(SKILL.contains(needle), "supervision manual misses {needle:?}");
     }
@@ -298,7 +299,7 @@ fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
         "record the calling terminal as `parent_terminal`",
         "OSC 7501",
         "ordered chain",
-        "decide retry",
+        "torcho decide",
         "observed exit plus complete step evidence",
     ] {
         assert!(LIFECYCLE_AND_ROUNDS.contains(needle), "lifecycle reference misses {needle:?}");
@@ -528,20 +529,18 @@ fn torcho_manuals_keep_record_reclaim_separate_from_worktree_removal() {
         "Only `torcho workspace remove <workspace_id> <target>` deletes a torcho-managed",
         "never use bare `git worktree remove` or `rm -rf`",
         "Orca cleanup must not touch\ntorcho-registered worktrees, and the two metadata sets are never mixed",
-        "touch run records only and never delete a worktree or branch",
+        "Physical worktree removal is always the coordinator's separate",
     ] {
         assert!(SKILL.contains(needle), "supervision manual misses cleanup rule {needle:?}");
     }
     for needle in [
         "Reclaim policy governs only the\nrun record",
-        "No policy or `torcho reap`/`torcho close` command\ndeletes the physical worktree or branch",
         "`torcho workspace preflight <workspace_id> <target>`",
         "`torcho workspace remove <workspace_id> <target>`",
     ] {
         assert!(LIFECYCLE_AND_ROUNDS.contains(needle), "lifecycle reference misses cleanup rule {needle:?}");
     }
     for needle in [
-        "`torcho reap` and `torcho close` settle run records only",
         "torcho workspace preflight <workspace_id> <target>",
         "torcho workspace remove <workspace_id> <target>",
         "never use bare `git worktree remove` or `rm -rf`",
@@ -570,10 +569,9 @@ fn supervision_manual_limits_description_pointers_and_reference_details() {
         "single-writer exclusivity",
         "readiness and conflicts",
         "declared acceptance commands",
-        "NeedsAuthority decisions",
+        "torcho decide",
         "orphans",
         "parent terminal exit",
-        "recover, reap, or close",
         "多代理监督派发",
         "写租约",
         "孤儿接手",

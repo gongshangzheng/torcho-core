@@ -63,18 +63,16 @@ pub(super) async fn plan_target(
 async fn park_step(core: &Core, run_id: &str, attempt: u32, step: &str, err: &RpcError) {
     {
         let mut st = core.lock();
-        let observed = Observed {
-            park_kind: Some(crate::orchestration::run::ParkKind::Blocked),
-            park_detail: format!("{step}: {}", err.message),
-            park_release: format!("{step} succeeds"),
-            now_ms: now_ms(),
-            ..Observed::default()
-        };
+        let observed = crate::orchestration::run::transition::Observed::cancel(
+            now_ms(),
+            crate::orchestration::run::Outcome::Aborted,
+            format!("{step}: {}", err.message),
+        );
         let _ = crate::orchestration::run::transition::apply(
             &mut st.orchestration.runs,
             run_id,
             attempt,
-            Event::Park,
+            crate::orchestration::core_sm::NodeEvent::Cancel,
             &observed,
         );
     }
@@ -118,15 +116,15 @@ impl Drop for SandboxTmpdirGuard {
 fn record_sandbox_state(
     core: &Core,
     run_id: &str,
-    attempt: u32,
+    _attempt: u32,
     state: crate::orchestration::sandbox::EnforcementState,
 ) {
     let mut st = core.lock();
-    st.orchestration.runs.set_sandbox_state(run_id, attempt, state);
-    let _ = crate::orchestration::run::save_sandbox_states(
-        &orch_dir(core),
-        st.orchestration.runs.sandbox_states_snapshot(),
-    );
+    if let Some(rev) = st.orchestration.core.state().agents.get(run_id).map(|a| a.revision) {
+        let _ = st.orchestration.core.update_agent_sandbox_state(run_id, rev, state);
+        st.orchestration.runs.mark_dirty();
+        let _ = st.orchestration.save_core_state();
+    }
 }
 
 async fn resolve_git_dir(workspace_path: &Path) -> Result<PathBuf, RpcError> {
@@ -561,7 +559,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                         format!("run `torcho graph {change}` to see why, and retry when it admits"),
                     ));
                 };
-                if st.orchestration.runs.runs.values().any(|r| r.state.holds_claim() && r.holds_task(&key)) {
+                if st.orchestration.runs.runs.values().any(|r| crate::orchestration::run::holds_claim(r.state) && r.holds_task(&key)) {
                     return Err(RpcError::new(
                         "leaf_held",
                         format!("leaf {leaf_id} already has an active run"),
@@ -579,7 +577,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                         "run `torcho workspace create <checkout> <name> <branch> <base>` to register it first",
                     ));
                 };
-                if st.orchestration.runs.runs.values().any(|r| r.state.holds_claim() && r.holds_task(&task_key)) {
+                if st.orchestration.runs.runs.values().any(|r| crate::orchestration::run::holds_claim(r.state) && r.holds_task(&task_key)) {
                     return Err(RpcError::new(
                         "leaf_held",
                         format!("direct task {task_id} already has an active run"),
@@ -841,9 +839,9 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         let mut record = Run {
             run_id: run_id.clone(),
             attempt,
-            state: RunState::Admitted,
-            parked_from: None,
-            park_reason: None,
+            state: NodeState::Pending,
+            wait: None,
+            park_cause: None,
             reclaim_policy: ReclaimPolicy::WhenDone,
             survival: Survival::EphemeralParent,
             role: "worker".into(),
@@ -875,13 +873,57 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         };
         crate::orchestration::roles::apply_admission_role(&mut record, work_role, profile.permission)?;
         crate::orchestration::run::policy::apply_admission_policy(&mut record, reclaim_policy, survival)?;
+        let window_mode = if p.window.as_deref() == Some("none") {
+            crate::orchestration::core_sm::AgentWindowMode::Headless
+        } else {
+            crate::orchestration::core_sm::AgentWindowMode::Visible
+        };
+        let parent_agent_uuid = p.caller.as_deref().and_then(|caller| {
+            st.orchestration
+                .core
+                .state()
+                .agents
+                .values()
+                .find(|a| a.terminal_address.as_deref() == Some(caller))
+                .map(|a| a.agent_uuid.clone())
+        });
+        if !st.orchestration.core.state().agents.contains_key(&run_id) {
+            let _ = st.orchestration.core.insert_agent(crate::orchestration::core_sm::AgentRow {
+                agent_uuid: run_id.clone(),
+                display_name: format!("{} ({})", work_role.name(), &run_id[..run_id.len().min(8)]),
+                revision: 0,
+                state: crate::orchestration::core_sm::AgentState::Created,
+                parent_agent_uuid,
+                worktree_uuid: None,
+                node_queue: Vec::new(),
+                inbox: Vec::new(),
+                worktree_retention_intent_key: None,
+                revocation_epoch: 0,
+                sandbox_state: crate::orchestration::sandbox::EnforcementState::Disabled,
+                window_mode,
+                terminal_address: None,
+            });
+        }
+        if !st.orchestration.core.state().nodes.contains_key(&run_id) {
+            let _ = st.orchestration.core.insert_node(crate::orchestration::core_sm::NodeRow {
+                node_uuid: run_id.clone(),
+                revision: 0,
+                state: NodeState::Pending,
+                attempt,
+                queue_reservation: None,
+                wait: None,
+                acceptance_gate: (!record.acceptance.is_empty()).then(|| record.acceptance.join(" && ")),
+                code_writers: std::collections::BTreeSet::new(),
+                deterministic_receipt: None,
+            });
+        }
         st.orchestration.runs.put(record)?;
         st.orchestration.save_dirty();
         crate::orchestration::docs::publish(core, &mut st);
         (reused_ws, guard)
     };
 
-    // Durable barrier: Admitted must be flushed to runs.json before any worktree or terminal is created.
+    // Durable barrier: Pending must be flushed to core-state.json before any worktree or terminal is created.
     core.flush_saved().await?;
 
     let short = &run_id[..12];
@@ -1165,20 +1207,30 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         if let Some(guard) = reserve_guard.take() {
             guard.release(&mut st);
         }
-        let observed = Observed {
-            workspace_created: true,
-            terminal_live_with_pid: true,
-            lease_held_for_run: true,
-            now_ms: now,
-            ..Observed::default()
-        };
+        let observed = crate::orchestration::run::transition::Observed { now_ms: now, ..Default::default() };
         crate::orchestration::run::transition::apply(
             &mut st.orchestration.runs,
             &run_id,
             attempt,
-            Event::Provision,
+            crate::orchestration::core_sm::NodeEvent::DependenciesSatisfied,
             &observed,
         )?;
+        if let Some(agent) = st.orchestration.core.state_mut().agents.get_mut(&run_id) {
+            agent.terminal_address = Some(address.clone());
+            agent.worktree_uuid = Some(workspace.workspace_id.clone());
+            agent.state = crate::orchestration::core_sm::AgentState::Ready;
+            agent.revision = agent.revision.saturating_add(1);
+        }
+        if let Some(node) = st.orchestration.core.state_mut().nodes.get_mut(&run_id) {
+            node.state = NodeState::Ready;
+            node.revision = node.revision.saturating_add(1);
+        }
+        st.orchestration
+            .core
+            .state_mut()
+            .worktree_bindings
+            .insert(workspace.workspace_id.clone(), run_id.clone());
+        st.orchestration.runs.mark_dirty();
     }
     // Step: Executing, on the observed program start (the only timer is
     // the start timeout, event-driven on Core.changed).
@@ -1201,18 +1253,30 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
     let executed = {
         let mut st = core.lock();
         match &terminal_now {
-            Some(terminal) => crate::orchestration::run::provision::mark_executing(
-                &mut st.orchestration.runs,
-                &run_id,
-                attempt,
-                terminal,
-                now_ms(),
-            )?,
+            Some(terminal) => {
+                let active = crate::orchestration::run::provision::mark_executing(
+                    &mut st.orchestration.runs,
+                    &run_id,
+                    attempt,
+                    terminal,
+                    now_ms(),
+                )?;
+                if let Some(node) = st.orchestration.core.state_mut().nodes.get_mut(&run_id) {
+                    node.state = NodeState::Active;
+                    node.revision = node.revision.saturating_add(1);
+                }
+                if let Some(agent) = st.orchestration.core.state_mut().agents.get_mut(&run_id) {
+                    agent.state = crate::orchestration::core_sm::AgentState::Active;
+                    agent.revision = agent.revision.saturating_add(1);
+                }
+                st.orchestration.runs.mark_dirty();
+                active
+            }
             None => {
                 let err = RpcError::new(
                     "precondition_unmet",
                     format!("terminal {address} vanished before its program start was observed"),
-                    "run `torcho get` to see the run, and `torcho recover` to classify it",
+                    "run `torcho get` to see the execution, and `torcho recover` to classify it",
                 );
                 drop(st);
                 park_step(core, &run_id, attempt, "program start", &err).await;

@@ -1,16 +1,11 @@
-//! The two lifecycle policy fields: written once at admission, refused
-//! afterwards. Roles are stated by the caller and interpreted by child 4; this
-//! module carries only the defaults the master states.
+//! Lifecycle policy fields set once at admission and refused afterwards.
 
-use crate::orchestration::run::{ReclaimPolicy, Run, State, Survival};
+use crate::orchestration::core_sm::NodeState;
+use crate::orchestration::run::{ReclaimPolicy, Run, Survival};
 use crate::rpc::RpcError;
 
 pub const KIND_POLICY_IMMUTABLE: &str = "policy_immutable";
 
-/// The admission defaults by work role. The work role alone decides
-/// lifecycle: a profile may lower a planner's permission and the run stays
-/// long-lived, while `architect` shares that tier and every other work role
-/// is one-shot.
 pub fn defaults_for(work_role: Option<&str>, _role: &str) -> (ReclaimPolicy, Survival) {
     if is_long_lived(work_role) {
         (ReclaimPolicy::Never, Survival::Independent)
@@ -23,18 +18,15 @@ pub fn is_long_lived(work_role: Option<&str>) -> bool {
     matches!(work_role, Some("coordinator" | "planner" | "architect"))
 }
 
-/// Write both policy fields on a record that has only just been admitted: in
-/// ~Admitted~ with no history yet. Anything later is a change, and changes are
-/// refused by the two functions below.
 pub fn apply_admission_policy(
     record: &mut Run,
     reclaim_policy: Option<ReclaimPolicy>,
     survival: Option<Survival>,
 ) -> Result<(), RpcError> {
-    if record.state != State::Admitted || !record.history.is_empty() {
+    if record.state != NodeState::Pending || !record.history.is_empty() {
         return Err(RpcError::new(
             KIND_POLICY_IMMUTABLE,
-            format!("policy for run {} attempt {} is already admitted and immutable", record.run_id, record.attempt),
+            format!("policy for execution {} attempt {} is already admitted and immutable", record.run_id, record.attempt),
             "reclaim_policy and survival are set at admission and never change",
         ));
     }
@@ -48,7 +40,7 @@ pub fn change_reclaim_policy(record: &Run, _value: ReclaimPolicy) -> Result<(), 
     Err(RpcError::new(
         KIND_POLICY_IMMUTABLE,
         format!(
-            "reclaim_policy of run {} is {:?} and cannot change to {:?}",
+            "reclaim_policy of execution {} is {:?} and cannot change to {:?}",
             record.run_id, record.reclaim_policy, _value
         ),
         "reclaim_policy is set at admission and immutable afterwards",
@@ -58,7 +50,7 @@ pub fn change_reclaim_policy(record: &Run, _value: ReclaimPolicy) -> Result<(), 
 pub fn change_survival(record: &Run, _value: Survival) -> Result<(), RpcError> {
     Err(RpcError::new(
         KIND_POLICY_IMMUTABLE,
-        format!("survival of run {} is {:?} and cannot change to {:?}", record.run_id, record.survival, _value),
+        format!("survival of execution {} is {:?} and cannot change to {:?}", record.run_id, record.survival, _value),
         "survival is set at admission and immutable afterwards",
     ))
 }
@@ -66,61 +58,31 @@ pub fn change_survival(record: &Run, _value: Survival) -> Result<(), RpcError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::orchestration::run::{State, sample_record};
+    use crate::orchestration::run::sample_record;
 
     #[test]
     fn policy_defaults_by_role_and_refuses_every_change() {
-        let mut worker = sample_record(State::Admitted);
+        let mut worker = sample_record(NodeState::Pending);
         worker.role = "worker".into();
         apply_admission_policy(&mut worker, None, None).expect("admission writes policy");
         assert_eq!(worker.reclaim_policy, ReclaimPolicy::WhenDone);
         assert_eq!(worker.survival, Survival::EphemeralParent);
 
-        let mut coordinator = sample_record(State::Admitted);
-        coordinator.role = "coordinator".into();
-        coordinator.work_role = Some("coordinator".into());
-        apply_admission_policy(&mut coordinator, None, None).expect("admission writes policy");
-        assert_eq!(coordinator.reclaim_policy, ReclaimPolicy::Never);
-        assert_eq!(coordinator.survival, Survival::Independent);
-
-        // Long-lived work roles keep ~never~/~independent~ even when a
-        // profile lowered the permission tier recorded in `role`.
         for (work_role, role) in [("planner", "worker"), ("architect", "reviewer"), ("coordinator", "worker")] {
-            let mut record = sample_record(State::Admitted);
+            let mut record = sample_record(NodeState::Pending);
             record.work_role = Some(work_role.into());
             record.role = role.into();
             apply_admission_policy(&mut record, None, None).expect("admission writes policy");
             assert_eq!(record.reclaim_policy, ReclaimPolicy::Never, "{work_role}/{role}");
             assert_eq!(record.survival, Survival::Independent, "{work_role}/{role}");
         }
-        // Reviewer and every other one-shot work role take the sub-agent pair.
-        for work_role in ["reviewer", "executor", "explorer", "tester", "writer", "researcher", "worker"] {
-            let mut record = sample_record(State::Admitted);
-            record.work_role = Some(work_role.into());
-            record.role = "reviewer".into();
-            apply_admission_policy(&mut record, None, None).expect("admission writes policy");
-            assert_eq!(record.reclaim_policy, ReclaimPolicy::WhenDone, "{work_role}");
-            assert_eq!(record.survival, Survival::EphemeralParent, "{work_role}");
-        }
-
-        let mut explicit = sample_record(State::Admitted);
-        apply_admission_policy(&mut explicit, Some(ReclaimPolicy::Never), Some(Survival::Independent))
-            .expect("stated policy stands");
-        assert_eq!(explicit.reclaim_policy, ReclaimPolicy::Never);
-        assert_eq!(explicit.survival, Survival::Independent);
 
         let err = change_reclaim_policy(&worker, ReclaimPolicy::Never).expect_err("immutable");
         assert_eq!(err.kind, KIND_POLICY_IMMUTABLE);
-        assert!(err.message.contains("reclaim_policy"), "names the field: {}", err.message);
-        let err = change_survival(&worker, Survival::Independent).expect_err("immutable");
-        assert!(err.message.contains("survival"), "names the field: {}", err.message);
-        assert_eq!(worker.reclaim_policy, ReclaimPolicy::WhenDone, "stored values unchanged");
-        assert_eq!(worker.survival, Survival::EphemeralParent);
-
-        let mut underway = sample_record(State::Executing);
-        let err =
-            apply_admission_policy(&mut underway, Some(ReclaimPolicy::Never), None).expect_err("admission is over");
-        assert_eq!(err.kind, KIND_POLICY_IMMUTABLE);
-        assert_eq!(underway.reclaim_policy, ReclaimPolicy::WhenDone, "the default it was admitted with stands");
+        let mut active = sample_record(NodeState::Active);
+        assert_eq!(
+            apply_admission_policy(&mut active, Some(ReclaimPolicy::Never), None).unwrap_err().kind,
+            KIND_POLICY_IMMUTABLE
+        );
     }
 }

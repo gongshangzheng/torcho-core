@@ -1,6 +1,6 @@
 ---
 name: torcho
-description: "Use torcho for supervised multi-agent runs: delegate an OpenSpec change, task, or task set into isolated worktrees with single-writer exclusivity, check readiness and conflicts, run declared acceptance commands, record NeedsAuthority decisions, hand over orphans after a parent terminal exit, recover, reap, or close runs. 多代理监督派发, 写租约, 孤儿接手, 验收卡住, delegate, workspace, lease, verify, decide, ls --handover, delegate --workspace, reap, close, recover, doctor, board, torcho --skill, torcho skill install/check. Also --direct, no OpenSpec change, planner rounds/back-propagation/upstream exit, sidebar (install-sidebar, HC_INSTALL_NO_SIDEBAR), .torcho/planning, torcho graph vs openspec task graph wave view. Editing skill text is skill-creator work and does not trigger it. OpenSpec doc edits without delegate/lease/wait/graph admission do not trigger it."
+description: "Use torcho for supervised multi-agent runs: delegate an OpenSpec change, task, or task set into isolated worktrees with single-writer exclusivity, check readiness and conflicts, run declared acceptance commands, record torcho decide decisions, hand over orphans after a parent terminal exit, or recover runs. 多代理监督派发, 写租约, 孤儿接手, 验收卡住, delegate, workspace, lease, verify, decide, ls --handover, delegate --workspace, recover, doctor, board, torcho --skill, torcho skill install/check. Also --direct, no OpenSpec change, planner rounds/back-propagation/upstream exit, sidebar (install-sidebar, HC_INSTALL_NO_SIDEBAR), .torcho/planning, torcho graph vs openspec task graph wave view. Editing skill text is skill-creator work and does not trigger it. OpenSpec doc edits without delegate/lease/wait/graph admission do not trigger it."
 ---
 
 # torcho: delegated runs that stay accountable
@@ -80,9 +80,8 @@ same session as the visible terminal that will own the delegated run.
 - **Chain.** A chain delegates 2 to 16 ordered steps into one run and one
   shared terminal, workspace, and role; each step keeps its task, claim,
   acceptance, prompt, and evidence. Steps run serially after OSC 7501 turn ends;
-  failures park and `retry` reruns only the current step. All verified keeps the
-  terminal until `torcho kill <run_id>`; incomplete chains refuse reap, close,
-  `--workspace`, and takeover.
+  failures move to `Waiting` and `torcho decide` resolves model choices. All verified keeps the
+  terminal until `torcho kill <run_id>`.
 
 ## Command surface
 
@@ -94,11 +93,8 @@ torcho graph <change> <checkout>
 torcho ls
 torcho get <run_id>
 torcho wait <run_id> --timeout 30
-torcho decide <run_id> retry --reason 'flaky acceptance command'
+torcho decide dec-1 --actor <agent_uuid> --choice <slug> --reason 'explicit rationale'
 torcho kill <run_id>
-torcho reap <run_id>
-torcho close <run_id>
-torcho resume <run_id>
 torcho report <run_id> preserved --location <path>
 torcho recover --apply
 torcho doctor
@@ -172,7 +168,7 @@ applies a host resource window sized by remaining memory and free CPU, with
 the unified memory note, and delegate admission examples.
 
 `torcho delegate` checks the change graph, atomically admits and flushes the
-`Admitted` record before creating or reusing the workspace, starts the terminal
+`Pending` record before creating or reusing the workspace, starts the terminal
 with `TORCHO_LEASE_TOKEN` and a monotonically incremented
 `TORCHO_LEASE_GENERATION`, and records the run. If any step fails, the run
 parks naming that step; nothing proceeds on a guess. The delegate role is
@@ -278,8 +274,8 @@ torcho delegate <checkout> --direct --task-id check-readme --workspace <workspac
 
 Requests authenticate with capabilities. A run's `TORCHO_LEASE_TOKEN` and `TORCHO_LEASE_GENERATION` resolve its recorded role for role-gated requests and authorize its own report; a valid run capability takes precedence over a coordinator token, and `--caller` alone grants nothing.
 Inside a run terminal `torcho` submits that run capability and never reads `TORCHO_COORDINATOR_TOKEN` or the coordinator token file; an ordinary coordinator shell keeps environment-first then file precedence.
-Coordinator operations include merge, remove, kill, decide, resume, reap, close, recover, clear barrier, and workspace takeover with `--workspace`.
-Terminal and exec children never inherit the coordinator token. Reaped and `Terminated` records refuse reports.
+Coordinator operations include merge, remove, kill, decide, recover, clear barrier, and workspace takeover with `--workspace`.
+Terminal and exec children never inherit the coordinator token. Terminal (`Completed`, `Failed`, `Cancelled`) records refuse reports.
 
 ```sh
 torcho doctor
@@ -293,34 +289,25 @@ provisioning/migration, clear-barrier audit rules, and the token-isolation ratio
 
 ## Acceptance and human decisions
 
-When a run settles, the daemon checks that tracked files in the workspace are
+When an execution finishes its turn (`Verifying`), the daemon checks that tracked files in the workspace are
 clean (`--untracked-files=no`, ignoring untracked files) and runs its declared
 acceptance commands in the run's workspace, outside the state lock. Passing
 every command with an unchanged workspace head and clean tracked files records
-the evidence and moves the run to `Verified` with no person involved.
+the evidence and automatically moves the node to `Completed` with no manual reap or close.
 
 A failing or unstartable command, an empty set, a timed-out command, a dirty tracked working tree
-(`evidence_dirty_worktree`), or a head that moved during the pass parks the run in `Waiting(needs_authority)` naming the
-cause. Parking an empty set matters for the same reason as parking a failure: with no declared command there
-is no observed pass, so treating silence as success would report green evidence that was never produced. The
-commands do not run again until `torcho decide <run_id> retry --reason <reason>` clears that evidence.
-`torcho decide <run_id> accept` is refused on a verification park; use `retry` or `abort`. The scan runs at
-startup and on every lifecycle notification; a completed result survives a restart, while an interrupted pass
-during daemon stop is abandoned without parking so restart re-verifies it.
+(`evidence_dirty_worktree`), or a head that moved during the pass transitions the node to `Failed` naming the
+cause. Failing an empty set matters for the same reason as failing a command: with no declared command there
+is no observed pass, so treating silence as success would report green evidence that was never produced.
+When a model decision is needed, submit it through `torcho decide <dec-N> --actor <agent_uuid> --choice <slug> --reason <reason>` (which routes through `decision.submit` and supports two-stage `unknown` routing and `Waiting(needs_authority)` on invalid choices).
 
 ```sh
-torcho decide <run_id> accept --reason 'manual review passed'
-torcho decide <run_id> retry --reason 're-run after fixing the build'
-torcho decide <run_id> abort --reason 'change abandoned'
+torcho decide dec-1 --actor <agent_uuid> --choice <slug> --reason 'explicit rationale'
 torcho report <run_id> preserved --location <path>
 torcho report <run_id> absent-confirmed --reason 'no report written'
 ```
 
-A run token reports its own report disposition with `--capability-token` and `--generation`, or from the run environment. `torcho decide` accepts `accept`, `retry`, or `abort`; the reason and basis are recorded in the audit. `abort`
-is also legal from `Admitted` and `Blocked` when no live terminal is bound
-to the run (for example, the program exited before the run executed): it
-terminates the run, releases its lease through the audited path, and removes
-its role file while keeping the run record and its history.
+A run token reports its own report disposition with `--capability-token` and `--generation`, or from the run environment. Legacy `reap`, `close`, and `resume` commands are retired; internal state transitions complete automatically in `core_sm` (`NodeState`: `pending`, `ready`, `active`, `waiting`, `verifying`, `completed`, `failed`, `cancelled`).
 
 ## Swarm boards
 
@@ -386,8 +373,7 @@ starts the next round with `torcho send <run_id> <text>`, using the next
 prompt as its text. Send reminders to an executing run as described under
 "Observe and remind while a run is executing" below.
 When `torcho graph <change> <checkout>` shows every leaf `done`, `cancelled`, or `aborted`, or the change is
-archived, exit with `torcho kill <run_id>` then
-`torcho decide <run_id> abort --reason '<why>' --basis '<change state>'`. Reclaim policy governs only the run
+archived, exit with `torcho kill <run_id>` (and record any decision with `torcho decide`). Reclaim policy governs only the run
 record: no policy deletes the worktree or branch, and the coordinator runs `torcho workspace preflight` and
 `torcho workspace remove` after the change is complete. The record and rounds stay history.
 
@@ -443,18 +429,13 @@ an incremented capability generation, and marks prior handover entries supersede
 current holder: a stale holder from the previous generation cannot pass run ownership checks,
 so the successor's claim cannot be confused with leftover credentials.
 
-Only in a recovery or reap scenario, inspect pending handovers with `torcho ls --handover` and use
+Only in a recovery scenario, inspect pending handovers with `torcho ls --handover` and use
 `torcho recover` (it prints its classification plan by default and acts only with `--apply`, optionally
-`--machine <machine>`) to report each observed run and path state item by item. `torcho reap` moves every
-settled or verified run whose gate holds to `Reaped`: observed exit fact, clean acceptance evidence, settled
-worktree (the recorded path is observed, not deleted), and disposed report;
-`torcho reap <run_id> --attempt 1` targets one attempt. Reclaim policy `when_done` and `torcho reap` and
-`torcho close` touch run records only and never delete a worktree or branch; physical removal is the
-coordinator's separate `torcho workspace preflight` and `torcho workspace remove` sequence after the cleanup
-gates hold. `torcho close <run_id>` terminates a record whose terminal is no longer live and whose report is
-disposed. `torcho resume <run_id>` reopens a parked run only when its recorded workspace and terminal
-precondition still holds. `torcho doctor` reports holder, barrier, startup reconcile state, unreadable
-tables, and git locks as observed; use
+`--machine <machine>`) to report each observed execution and path state item by item. Internal completion is
+automatic in `core_sm` (`Verifying` -> `Completed` or `Failed`); legacy `reap`, `close`, and `resume`
+commands are retired. Physical worktree removal is always the coordinator's separate `torcho workspace preflight`
+and `torcho workspace remove` sequence after the cleanup gates hold. `torcho doctor` reports holder, barrier,
+startup reconcile state, unreadable tables, and git locks as observed; use
 `torcho doctor --clear-barrier 'recovery state reconciled'` only with a recorded reason. Name each missing gate
 fact or unreadable path and its observed state item by item instead of summarizing a refusal.
 

@@ -1,11 +1,12 @@
 use super::*;
 
 use crate::orchestration::run::hooks::{self, SpawnFlags};
-use crate::orchestration::run::{State, sample_record};
+use crate::orchestration::core_sm::NodeState;
+use crate::orchestration::run::sample_record;
 use crate::terminals::NewTerminal;
 
 fn bound_record(role: Role, terminal: &str) -> Run {
-    let mut record = sample_record(State::Executing);
+    let mut record = sample_record(NodeState::Active);
     record.role = role.name().to_string();
     record.terminal = Some(terminal.into());
     record
@@ -107,7 +108,7 @@ fn the_hint_does_not_grant_a_role() {
     // The leaf's :ROLE: hint says planner; the delegate request states
     // worker. The stated role wins and the hint can never grant authority.
     assert_eq!(resolve_work_role(Some(WorkRole::Worker), Some(WorkRole::Planner)), WorkRole::Worker);
-    let mut record = sample_record(State::Admitted);
+    let mut record = sample_record(NodeState::Pending);
     record.history.clear();
     apply_admission_role(&mut record, WorkRole::Worker, Role::Worker).expect("admission writes the role");
     assert_eq!(record.work_role.as_deref(), Some("worker"));
@@ -120,7 +121,7 @@ fn the_hint_does_not_grant_a_role() {
     );
     // A record with no stated role and no suggestion is a worker.
     assert_eq!(resolve_work_role(None, None), WorkRole::Worker);
-    let mut unset = sample_record(State::Admitted);
+    let mut unset = sample_record(NodeState::Pending);
     unset.history.clear();
     let default_role = resolve_work_role(None, None);
     apply_admission_role(&mut unset, default_role, default_role.default_permission()).expect("default");
@@ -347,11 +348,11 @@ fn a_role_change_after_admission_is_refused() {
     assert_eq!(err.kind, KIND_ROLE_IMMUTABLE);
     assert!(err.message.contains("worker"), "names the recorded role: {}", err.message);
     let mut underway = bound_record(Role::Worker, "t7");
-    underway.state = State::Admitted;
+    underway.state = NodeState::Pending;
     underway.history.push(crate::orchestration::run::Edge {
-        event: crate::orchestration::run::Event::Delegate,
+        event: crate::orchestration::core_sm::NodeEvent::DependenciesSatisfied,
         from: None,
-        to: State::Admitted,
+        to: NodeState::Pending,
         skip: false,
         ms: 1000,
         note: String::new(),
@@ -363,7 +364,7 @@ fn a_role_change_after_admission_is_refused() {
 }
 
 fn run_record(survival: crate::orchestration::run::Survival) -> Run {
-    let mut record = sample_record(State::Admitted);
+    let mut record = sample_record(NodeState::Pending);
     record.survival = survival;
     record
 }
@@ -378,7 +379,7 @@ fn a_delegated_worker_dies_with_its_parent() {
 
     // The admission default path end to end: a worker is admitted
     // ephemeral_parent by child 2's policy defaults, and the flags follow.
-    let mut admitted = sample_record(State::Admitted);
+    let mut admitted = sample_record(NodeState::Pending);
     admitted.history.clear();
     admitted.role = "worker".into();
     crate::orchestration::run::policy::apply_admission_policy(&mut admitted, None, None)
@@ -388,7 +389,7 @@ fn a_delegated_worker_dies_with_its_parent() {
 
     // Planner tier is admitted independent and spawns without the parent-death flag.
     for role in [Role::Planner] {
-        let mut record = sample_record(State::Admitted);
+        let mut record = sample_record(NodeState::Pending);
         record.history.clear();
         record.role = role.name().into();
         record.work_role = Some(role.name().into());
@@ -397,7 +398,7 @@ fn a_delegated_worker_dies_with_its_parent() {
         assert_eq!(record.survival, crate::orchestration::run::Survival::Independent, "{role:?}");
         assert!(!hooks::spawn_flags(&record).die_with_parent, "{role:?} outlives its parent");
     }
-    let mut reviewer = sample_record(State::Admitted);
+    let mut reviewer = sample_record(NodeState::Pending);
     reviewer.history.clear();
     reviewer.role = Role::Reviewer.name().into();
     reviewer.work_role = Some("reviewer".into());
@@ -450,7 +451,7 @@ fn core_with_run_terminal(role: Role) -> (std::sync::Arc<crate::runtime::Core>, 
     // api::run::start creates one when no size is asked for.
     let settings = crate::config::load(&core.paths.config).expect("settings");
     let (cols, rows) = settings.headless().expect("headless");
-    let mut record = sample_record(crate::orchestration::run::State::Executing);
+    let mut record = sample_record(NodeState::Active);
     record.role = role.name().into();
     record.history.clear();
     let mut st = core.lock();
@@ -487,7 +488,7 @@ fn a_later_attach_changes_nothing_in_the_record() {
     let (core, id) = core_with_run_terminal(Role::Worker);
     let record_bytes_before = {
         let st = core.lock();
-        serde_json::to_vec(&st.orchestration.runs.snapshot()).expect("serializes")
+        serde_json::to_vec(&st.orchestration.runs.runs.values().collect::<Vec<_>>()).expect("serializes")
     };
     {
         let conn = std::sync::Arc::new(crate::wire::Conn::default());
@@ -511,7 +512,7 @@ fn a_later_attach_changes_nothing_in_the_record() {
     }
     let record_bytes_after = {
         let st = core.lock();
-        serde_json::to_vec(&st.orchestration.runs.snapshot()).expect("serializes")
+        serde_json::to_vec(&st.orchestration.runs.runs.values().collect::<Vec<_>>()).expect("serializes")
     };
     assert_eq!(record_bytes_before, record_bytes_after, "the record is byte-identical across the attach");
     drop(core);
@@ -521,7 +522,7 @@ fn a_later_attach_changes_nothing_in_the_record() {
 fn rejects_legacy_control_and_lease_fields_at_boundary() {
     for field in [
         "needs_human",
-        "NeedsHuman",
+        "needsHuman",
         "panel",
         "survival",
         "reclaim_policy",

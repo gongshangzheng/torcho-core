@@ -77,9 +77,9 @@ fn runtime_parent_exit_converges_orphan_and_workspace_delegate_continues_with_in
 
     std::fs::write(&parent_flag, "go").unwrap();
 
-    common::wait_until_for("orphan run converges to terminated(orphaned)", Duration::from_secs(20), || {
+    common::wait_until_for("orphan run converges to cancelled(orphaned)", Duration::from_secs(20), || {
         let got = s.connect().call(3, "run.get", json!({"run_id": run1_id}));
-        got["result"]["state"] == "terminated" && got["result"]["outcome"] == "orphaned"
+        got["result"]["state"] == "cancelled" && got["result"]["outcome"] == "orphaned"
     });
 
     assert!(!verify_marker.exists(), "verify_loop must be skipped for parent-exited ephemeral_parent child");
@@ -174,7 +174,7 @@ fn pruned_parent_classifies_orphaned_on_recover_and_pre_exit_verified_stays_in_h
     let run1 = json!({
         "run_id": "run-pruned-parent",
         "attempt": 1,
-        "state": "executing",
+        "state": "active",
         "reclaim_policy": "when_done",
         "survival": "ephemeral_parent",
         "role": "worker",
@@ -195,7 +195,7 @@ fn pruned_parent_classifies_orphaned_on_recover_and_pre_exit_verified_stays_in_h
     let run2 = json!({
         "run_id": "run-verified-handover",
         "attempt": 1,
-        "state": "verified",
+        "state": "verifying",
         "reclaim_policy": "when_done",
         "survival": "ephemeral_parent",
         "role": "worker",
@@ -251,12 +251,12 @@ fn pruned_parent_classifies_orphaned_on_recover_and_pre_exit_verified_stays_in_h
     // Startup reconciliation classifies run-pruned-parent as orphaned despite t_parent being pruned,
     // and preserves run-verified-handover in verified state.
     let got1 = s.connect().call(1, "run.get", json!({"run_id": "run-pruned-parent"}));
-    assert_eq!(got1["result"]["state"], "terminated", "{got1}");
+    assert_eq!(got1["result"]["state"], "cancelled", "{got1}");
     assert_eq!(got1["result"]["outcome"], "orphaned", "{got1}");
     assert!(ws1_path.exists(), "ws1 directory must remain intact");
 
     let got2 = s.connect().call(2, "run.get", json!({"run_id": "run-verified-handover"}));
-    assert_eq!(got2["result"]["state"], "verified", "pre-exit verified run must keep chain state: {got2}");
+    assert_eq!(got2["result"]["state"], "verifying", "pre-exit verifying run must keep chain state: {got2}");
 
     let handover_out = s.program(torcho_bin()).args(["ls", "--handover", "--json"]).output().unwrap();
     assert!(handover_out.status.success(), "{}", String::from_utf8_lossy(&handover_out.stderr));
@@ -307,7 +307,7 @@ fn holder_lost_parks_needs_authority_with_blocked_lease_and_workspace_delegate_r
     let run_unknown = json!({
         "run_id": "run-holder-lost",
         "attempt": 1,
-        "state": "executing",
+        "state": "active",
         "reclaim_policy": "when_done",
         "survival": "ephemeral_parent",
         "role": "worker",
@@ -365,7 +365,7 @@ fn holder_lost_parks_needs_authority_with_blocked_lease_and_workspace_delegate_r
 
     // Unproven holder_lost exit parks fail-closed in NeedsAuthority.
     let got = s.connect().call(1, "run.get", json!({"run_id": "run-holder-lost"}));
-    assert_eq!(got["result"]["state"], "needs_authority", "{got}");
+    assert_eq!(got["result"]["state"], "waiting", "{got}");
 
     // Successor --workspace delegation must refuse ws-blocked fail-closed while the run is parked.
     for ws_id in ["ws-blocked"] {

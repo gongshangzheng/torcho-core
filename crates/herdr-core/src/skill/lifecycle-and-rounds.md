@@ -18,7 +18,7 @@ lifetime. A read-only `researcher` child uses the one-shot defaults and reports
 through its final trailing output, while a `planner` child is long-lived and
 independent; both record the calling terminal as `parent_terminal`. Reclaim
 policy governs only the run record: no policy deletes a physical worktree or
-branch, and `torcho reap` and `torcho close` never run `git worktree remove`.
+branch, and internal completion never runs `git worktree remove`.
 
 Desktop visibility defaults to visible for all spawned Subagent roles under
 `--window auto` (inheriting the calling terminal's `herdr.space`), independent
@@ -75,11 +75,11 @@ Upstream detaches the planner when its OpenSpec change is complete: `torcho grap
 <change> <checkout>` shows every leaf in a terminal state (`done`,
 `cancelled`, or `aborted`), or the change itself archived. Exit is then two
 commands in order: `torcho kill <run_id>` ends the terminal, and
-`torcho decide <run_id> abort --reason '<why>' --basis '<change state>'`
+`torcho decide dec-1 --actor <agent_uuid> --choice <slug> --reason '<why>'`
 terminates the record from the killed park, releases the write lease through
 the audited path, and deletes the role file. Reclaim policy governs only the
-run record (`never` keeps it out of `torcho reap`), and the record and its
-rounds remain as history. No policy or `torcho reap`/`torcho close` command
+run record (`never` keeps it out of automatic reclaim), and the record and its
+rounds remain as history. No policy or internal completion
 deletes the physical worktree or branch; after the change is complete the
 coordinator runs `torcho workspace preflight <workspace_id> <target>` and then
 `torcho workspace remove <workspace_id> <target>` once every preflight gate
@@ -89,7 +89,7 @@ holds (including untracked files).
 torcho get <run_id>                 # rounds[] shows each ended turn
 torcho send <run_id> 'Update the plan for the remaining tasks'
 torcho kill <run_id>
-torcho decide <run_id> abort --reason 'change complete' --basis 'graph shows all leaves done'
+torcho decide dec-1 --actor <agent_uuid> --choice <slug> --reason 'change complete'
 ```
 
 An ordered chain reuses the turn model: each step's prompt is sent once when

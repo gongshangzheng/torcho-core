@@ -31,8 +31,8 @@ Lowered profile permissions govern this check, so a planner or architect run
 loses `delegate`; a read-only `researcher` run resolves to `reviewer` and cannot
 delegate or create a workspace. The same token and generation authorize the run's own
 report through target-bound fields; reports remain available after
-exit, in `Settled`, `Verified`, and parked states while the run is active or parked.
-Reaped and `Terminated` records refuse reports.
+exit, in `verifying` and `waiting` states while the execution is active or waiting.
+Terminal (`completed`, `failed`, `cancelled`) records refuse reports.
 
 Inside a run terminal (`TORCHO_RUN_ID` or `TORCHO_LEASE_TOKEN` present), the
 `torcho` CLI fills the run capability fields and sets `coordinator_token` to

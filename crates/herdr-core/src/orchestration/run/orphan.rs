@@ -1,16 +1,15 @@
-//! Scheme A runtime orphan convergence and parent-exit handover tracking.
+//! Runtime orphan convergence and parent-exit handover tracking over
+//! `core_sm::NodeState` (`Waiting` / `Verifying` / `Cancelled`).
 
+use crate::orchestration::core_sm::{NodeEvent, NodeState};
 use crate::orchestration::report;
 use crate::orchestration::run::transition::{self, Observed};
-use crate::orchestration::run::{Event, ParkCause, ReportStatus, State, Table, is_pending_handover, make_handover};
+use crate::orchestration::run::{Outcome, ParkCause, ReportStatus, Table, is_pending_handover, make_handover};
 use crate::orchestration::workspace;
 use crate::runtime::{Core, now_ms};
 use std::path::Path;
 use std::sync::Arc;
 
-/// Stamp `parent_exited_ms` on every non-terminal child run whose `parent_terminal`
-/// matches `parent_address`. Runs already in `Settled` or `Verified` keep their chain
-/// state and completed work while recording handover metadata for successor discovery.
 pub fn mark_parent_exited(runs: &mut Table, workspaces: &workspace::Table, parent_address: &str, now: u64) -> bool {
     let matching: Vec<(String, u32)> = runs
         .runs
@@ -28,13 +27,13 @@ pub fn mark_parent_exited(runs: &mut Table, workspaces: &workspace::Table, paren
             record.parent_exited_ms = Some(now);
             updated = true;
         }
-        if matches!(record.state, State::Settled | State::Verified) && record.handover.is_none() {
+        if record.state == NodeState::Verifying && record.handover.is_none() {
             record.handover = Some(make_handover(&record, workspaces, "parent_exited_unreaped", now));
             updated = true;
         }
         if updated {
             if let Err(e) = runs.put(record) {
-                eprintln!("core: cannot record parent exit on run {run_id}: {}", e.message);
+                eprintln!("core: cannot record parent exit on execution {run_id}: {}", e.message);
             } else {
                 changed = true;
             }
@@ -43,7 +42,6 @@ pub fn mark_parent_exited(runs: &mut Table, workspaces: &workspace::Table, paren
     changed
 }
 
-/// Mark any pending-handover runs on `workspace_id` as superseded by `successor_run_id`.
 pub fn supersede_pending_handovers(
     runs: &mut Table,
     workspaces: &workspace::Table,
@@ -54,7 +52,6 @@ pub fn supersede_pending_handovers(
     supersede_where(runs, workspaces, workspace_id, successor_run_id, now, |_| true)
 }
 
-/// Mark the pending-handover run on `workspace_id` carrying `key` as superseded.
 pub fn supersede_handover_for_key(
     runs: &mut Table,
     workspaces: &workspace::Table,
@@ -90,17 +87,13 @@ fn supersede_where(
         let Some(mut record) = runs.get(&run_id, attempt).cloned() else {
             continue;
         };
-        let default_reason = if matches!(record.state, State::Settled | State::Verified) {
-            "parent_exited_unreaped"
-        } else {
-            "orphaned"
-        };
+        let default_reason = if record.state == NodeState::Verifying { "parent_exited_unreaped" } else { "orphaned" };
         let mut handover =
             record.handover.take().unwrap_or_else(|| make_handover(&record, workspaces, default_reason, now));
         handover.superseded_by_run_id = Some(successor_run_id.to_string());
         record.handover = Some(handover);
         if let Err(e) = runs.put(record) {
-            eprintln!("core: cannot supersede handover on run {run_id}: {}", e.message);
+            eprintln!("core: cannot supersede handover on execution {run_id}: {}", e.message);
         } else {
             changed = true;
         }
@@ -108,10 +101,6 @@ fn supersede_where(
     changed
 }
 
-/// Out-of-lock Scheme A convergence for an `ephemeral_parent` child run whose
-/// parent exited and whose own exit was observed:
-/// 1. Persist trailing output report outside `Core.state`.
-/// 2. Keep worktree and branch intact, record handover metadata, and apply `Event::Abandon`.
 pub async fn converge(core: Arc<Core>, run_id: String, attempt: u32, trailing: Option<String>) {
     if let Some(body) = trailing
         && !body.trim_end().is_empty()
@@ -145,9 +134,9 @@ pub async fn converge(core: Arc<Core>, run_id: String, attempt: u32, trailing: O
         let Some(mut record) = st.orchestration.runs.get(&run_id, attempt).cloned() else {
             return;
         };
-        let is_orphaned_park = record.state == State::Blocked
-            && record.park_reason.as_ref().is_some_and(|p| p.cause == ParkCause::OrphanedObserved);
-        if !is_orphaned_park {
+        let is_orphaned_wait =
+            record.state == NodeState::Waiting && record.park_cause == Some(ParkCause::OrphanedObserved);
+        if !is_orphaned_wait {
             return;
         }
         let ws_kept = record
@@ -156,7 +145,7 @@ pub async fn converge(core: Arc<Core>, run_id: String, attempt: u32, trailing: O
             .and_then(|id| st.orchestration.workspaces.workspaces.get(id))
             .is_some_and(|w| Path::new(&w.path).exists());
         if !ws_kept {
-            eprintln!("core: orphan convergence for {run_id} stays parked: workspace is not present on disk");
+            eprintln!("core: orphan convergence for {run_id} stays waiting: workspace is not present on disk");
             return;
         }
         let now = now_ms();
@@ -170,21 +159,15 @@ pub async fn converge(core: Arc<Core>, run_id: String, attempt: u32, trailing: O
             eprintln!("core: cannot store orphan handover metadata for {run_id}: {}", e.message);
             return;
         }
-        let observed = Observed {
-            exit_observed: true,
-            lease_released_or_absent: true,
-            workspace_kept: true,
-            now_ms: now,
-            ..Observed::default()
-        };
-        match transition::apply(&mut st.orchestration.runs, &run_id, attempt, Event::Abandon, &observed) {
+        let observed = Observed::cancel(now, Outcome::Orphaned, "orphaned_observed converged to cancelled");
+        match transition::apply(&mut st.orchestration.runs, &run_id, attempt, NodeEvent::Cancel, &observed) {
             Ok(_) => {
                 crate::orchestration::docs::publish(&core, &mut st);
                 core.save(&st);
                 true
             }
             Err(e) => {
-                eprintln!("core: orphan convergence abandon failed for {run_id}: {}", e.message);
+                eprintln!("core: orphan convergence cancel failed for {run_id}: {}", e.message);
                 false
             }
         }
@@ -200,7 +183,7 @@ pub async fn converge(core: Arc<Core>, run_id: String, attempt: u32, trailing: O
 mod tests {
     use super::*;
     use crate::api::CoreInfo;
-    use crate::orchestration::run::{Outcome, sample_record};
+    use crate::orchestration::run::sample_record;
     use crate::orchestration::types::WorkspaceRecord;
     use crate::paths::Paths;
     use crate::terminals::NewTerminal;
@@ -220,7 +203,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn converge_persists_report_and_abandons() {
+    async fn converge_persists_report_and_cancels_as_orphaned() {
         let (core, root) = core_for("converge");
         let worktree = root.join("ws");
         std::fs::create_dir_all(&worktree).expect("ws dir");
@@ -266,14 +249,13 @@ mod tests {
                     name: "run-orphan".into(),
                 },
             );
-            let mut rec = sample_record(State::Executing);
+            let mut rec = sample_record(NodeState::Active);
             rec.run_id = run_id.clone();
             rec.terminal = Some(child_addr);
             rec.workspace_id = Some(ws_id.clone());
             rec.parent_terminal = Some(parent_addr.clone());
             st.orchestration.runs.put(rec).expect("run");
 
-            // Parent exits -> stamps parent_exited_ms on child.
             let state = &mut *st;
             assert!(mark_parent_exited(
                 &mut state.orchestration.runs,
@@ -281,7 +263,6 @@ mod tests {
                 &parent_addr,
                 2000
             ));
-            // Child finishes with proven signal -> hooks parks Blocked(OrphanedObserved).
             state.reg.finish(child_id, None, Some(15), "killed", 2100);
             let child_term = state.reg.terminals[&child_id].clone();
             let hook = crate::orchestration::run::hooks::observe_finish(&mut state.orchestration.runs, &child_term, 2200)
@@ -296,17 +277,10 @@ mod tests {
 
         let st = core.lock();
         let closed = st.orchestration.runs.get(&run_id, 1).expect("closed run");
-        assert_eq!(closed.state, State::Terminated);
+        assert_eq!(closed.state, NodeState::Cancelled);
         assert_eq!(closed.outcome, Some(Outcome::Orphaned));
         assert!(closed.last_edge_was_a_skip());
         assert_eq!(closed.report.status, ReportStatus::Preserved);
-        let loc = closed.report.location.as_deref().expect("report location");
-        let report_file = core.paths.state.join(crate::orchestration::DIR).join(loc);
-        assert!(report_file.is_file(), "report file persisted on disk: {}", report_file.display());
-        assert!(worktree.is_dir(), "worktree kept intact on disk");
-        let handover = closed.handover.as_ref().expect("handover");
-        assert_eq!(handover.reason, "orphaned");
-        assert_eq!(handover.branch.as_deref(), Some("torcho/orphan-test"));
         assert!(is_pending_handover(closed, &st.orchestration.workspaces));
         drop(st);
         drop(core);

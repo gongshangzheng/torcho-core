@@ -5,7 +5,8 @@ use super::*;
 /// because `Core::record_finish` hands the observed record to the run side.
 #[test]
 fn a_finish_reaches_its_run_through_record_finish() {
-    use crate::orchestration::run::{State, sample_record};
+    use crate::orchestration::core_sm::NodeState;
+    use crate::orchestration::run::sample_record;
     let (core, root) = test_core();
     let mut st = core.lock();
     let id = st
@@ -17,7 +18,7 @@ fn a_finish_reaches_its_run_through_record_finish() {
         terminal.pid = Some(41);
         terminal.program_started_ms = Some(1500);
     }
-    let mut run = sample_record(State::Executing);
+    let mut run = sample_record(NodeState::Active);
     run.terminal = Some(st.reg.terminals[&id].address.clone());
     st.orchestration.runs.put(run.clone()).expect("run record");
     let schema_before: Vec<String> = serde_json::to_value(&st.reg.terminals[&id])
@@ -29,7 +30,7 @@ fn a_finish_reaches_its_run_through_record_finish() {
         .collect();
     core.record_finish(&mut st, id, Exit { code: Some(0), signal: None }, "exited");
     let recorded = st.orchestration.runs.get(&run.run_id, 1).expect("the run is still recorded");
-    assert_eq!(recorded.state, State::Settled, "the finish moved the run through the hook");
+    assert_eq!(recorded.state, NodeState::Verifying, "the finish moved the run through the hook");
     assert_eq!(recorded.last_exit.code, Some(0), "the observed exit fact is recorded");
     assert!(recorded.last_exit.observed_ms.is_some());
     let schema_after: Vec<String> = serde_json::to_value(&st.reg.terminals[&id])
@@ -54,7 +55,8 @@ fn a_finish_reaches_its_run_through_record_finish() {
 #[tokio::test]
 async fn a_settle_captures_the_report_body_beside_the_record() {
     use crate::orchestration::report::bodies_dir;
-    use crate::orchestration::run::{ReportStatus, State, sample_record};
+    use crate::orchestration::core_sm::NodeState;
+    use crate::orchestration::run::{ReportStatus, sample_record};
     let (core, root) = test_core();
     let jobs_rx = core.jobs_rx.lock().unwrap().take().expect("jobs_rx");
     let jobs_task = tokio::spawn(core.clone().run_jobs(jobs_rx));
@@ -73,12 +75,12 @@ async fn a_settle_captures_the_report_body_beside_the_record() {
         let mut screen = ghostty_vt::Terminal::new(80, 24, settings.history_bytes());
         screen.write(b"build ok\r\nevidence: abc123\r\n");
         st.screens.insert(id, screen);
-        let mut run = sample_record(State::Executing);
+        let mut run = sample_record(NodeState::Active);
         run.terminal = Some(st.reg.terminals[&id].address.clone());
         st.orchestration.runs.put(run.clone()).expect("run record");
         core.record_finish(&mut st, id, Exit { code: Some(0), signal: None }, "exited");
         let settled = st.orchestration.runs.get(&run.run_id, 1).expect("the run settled");
-        assert_eq!(settled.state, State::Settled);
+        assert_eq!(settled.state, NodeState::Verifying);
         (run.run_id, id)
     };
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -147,7 +149,8 @@ fn plain_terminal_finish_short_circuits() {
 /// guard keeps a second call in the same boot from reclassifying.
 #[test]
 fn startup_reconciles_loaded_runs_once() {
-    use crate::orchestration::run::{Outcome, State, Table, sample_record};
+    use crate::orchestration::core_sm::NodeState;
+    use crate::orchestration::run::{Outcome, Table, sample_record};
     let root = std::env::temp_dir().join(format!("hc-startup-reconcile-{}", platform::random_hex()));
     let paths = Paths {
         coordinator_token_path: root.join("torcho/coordinator.token"),
@@ -159,21 +162,19 @@ fn startup_reconciles_loaded_runs_once() {
     paths.create_dirs().unwrap();
     let (loaded, remote) = {
         let mut table = Table::default();
-        let mut run = sample_record(State::Executing);
+        let mut run = sample_record(NodeState::Active);
         run.terminal = Some("t999".into());
         run.workspace_id = None;
         table.put(run.clone()).expect("record");
-        let mut far = sample_record(State::Executing);
+        let mut far = sample_record(NodeState::Active);
         far.run_id = "0123456789abcdef01234570".into();
         far.terminal = Some("rohan/t4".into());
         far.machine = Some("rohan-host".into());
         table.put(far.clone()).expect("remote record");
         std::fs::create_dir_all(paths.state.join(crate::orchestration::DIR)).unwrap();
-        std::fs::write(
-            paths.state.join(crate::orchestration::DIR).join(crate::orchestration::run::FILE),
-            crate::orchestration::run::encode_file(&table.snapshot().runs).unwrap(),
-        )
-        .unwrap();
+        let mut store = crate::orchestration::core_store::CoreStore::empty();
+        store.sync_executions(&table.runs);
+        store.save(&paths.state.join(crate::orchestration::DIR)).unwrap();
         (run, far)
     };
     let core = Core::start(paths, CoreInfo { id: "test".into(), name: "test".into() }).unwrap();
@@ -186,7 +187,7 @@ fn startup_reconciles_loaded_runs_once() {
         Some(Outcome::Missing),
         "Core::start classified the loaded run, so the reconcile ran before the core served anything"
     );
-    assert_eq!(reconciled.state, State::Executing, "recovery marks and names; it never verifies");
+    assert_eq!(reconciled.state, NodeState::Active, "recovery marks and names; it never verifies");
     let waiting = {
         let st = core.lock();
         st.orchestration.runs.get(&remote.run_id, 1).expect("the remote record loaded").clone()
@@ -197,12 +198,12 @@ fn startup_reconciles_loaded_runs_once() {
     );
     let before = {
         let st = core.lock();
-        serde_json::to_vec(&st.orchestration.runs.snapshot()).expect("serializes")
+        serde_json::to_vec(&st.orchestration.runs.runs.values().collect::<Vec<_>>()).expect("serializes")
     };
     core.reconcile_runs(&mut core.lock(), None);
     let after = {
         let st = core.lock();
-        serde_json::to_vec(&st.orchestration.runs.snapshot()).expect("serializes")
+        serde_json::to_vec(&st.orchestration.runs.runs.values().collect::<Vec<_>>()).expect("serializes")
     };
     assert_eq!(after, before, "a second pass in the same boot changes nothing");
     drop(core);
@@ -216,7 +217,8 @@ fn startup_reconciles_loaded_runs_once() {
 fn startup_reconciles_before_admission() {
     use crate::orchestration::admission::{self, Facts, Sample, Target};
     use crate::orchestration::graph;
-    use crate::orchestration::run::{State, Table, sample_record};
+    use crate::orchestration::core_sm::NodeState;
+    use crate::orchestration::run::{Table, sample_record};
     use std::collections::BTreeMap;
 
     let root = std::env::temp_dir().join(format!("hc-startup-admission-{}", platform::random_hex()));
@@ -230,7 +232,7 @@ fn startup_reconciles_before_admission() {
     paths.create_dirs().unwrap();
     let seeded = {
         let mut table = Table::default();
-        let mut run = sample_record(State::Executing);
+        let mut run = sample_record(NodeState::Active);
         run.terminal = Some("t999".into());
         run.task.change = "c".into();
         run.task.leaf = "id-1.9".into();
@@ -243,11 +245,9 @@ fn startup_reconciles_before_admission() {
         });
         table.put(run.clone()).expect("record");
         std::fs::create_dir_all(paths.state.join(crate::orchestration::DIR)).unwrap();
-        std::fs::write(
-            paths.state.join(crate::orchestration::DIR).join(crate::orchestration::run::FILE),
-            crate::orchestration::run::encode_file(&table.snapshot().runs).unwrap(),
-        )
-        .unwrap();
+        let mut store = crate::orchestration::core_store::CoreStore::empty();
+        store.sync_executions(&table.runs);
+        store.save(&paths.state.join(crate::orchestration::DIR)).unwrap();
         run
     };
     let core = Core::start(paths, CoreInfo { id: "test".into(), name: "test".into() }).unwrap();
@@ -337,7 +337,7 @@ fn startup_reconciles_before_admission() {
     assert!(plan.targets[0].refusal.is_none(), "admission resumes after the reconcile: {:?}", plan.targets[0].refusal);
     assert_eq!(plan.admitted(), 1, "the ready leaf is admitted on the first pass after startup");
     assert!(
-        plan.runs.iter().any(|live| live.run_id == seeded.run_id && live.state == State::Executing),
+        plan.runs.iter().any(|live| live.run_id == seeded.run_id && live.state == NodeState::Active),
         "the pass saw the run the startup reconcile classified"
     );
     drop(core);
@@ -523,7 +523,7 @@ async fn run_list_exposes_pending_handover_and_filters_with_handover_flag() {
                 name: "run-handover".into(),
             },
         );
-        let mut orphaned = crate::orchestration::run::sample_record(crate::orchestration::run::State::Terminated);
+        let mut orphaned = crate::orchestration::run::sample_record(crate::orchestration::core_sm::NodeState::Cancelled);
         orphaned.run_id = "0123456789abcdef01234510".into();
         orphaned.outcome = Some(crate::orchestration::run::Outcome::Orphaned);
         orphaned.workspace_id = Some(ws_id.clone());
@@ -536,7 +536,7 @@ async fn run_list_exposes_pending_handover_and_filters_with_handover_flag() {
             branch: Some("torcho/handover".into()),
             superseded_by_run_id: None,
         });
-        let mut normal = crate::orchestration::run::sample_record(crate::orchestration::run::State::Executing);
+        let mut normal = crate::orchestration::run::sample_record(crate::orchestration::core_sm::NodeState::Active);
         normal.run_id = "0123456789abcdef01234511".into();
         normal.terminal = Some("t9".into());
         normal.workspace_id = None;

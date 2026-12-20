@@ -150,7 +150,7 @@ pub struct NodeRow {
     pub deterministic_receipt: Option<String>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NodeTransitionContext {
     pub actor_agent_uuid: Option<String>,
     pub queue_head_matches: bool,

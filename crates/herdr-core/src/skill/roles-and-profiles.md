@@ -90,7 +90,7 @@ atomically with mode `0600` inside a private `0700` directory at
 the role header, skill entries, the built-in role contract and any profile
 supplement, including the shared report contract with `Conclusion:`,
 `Evidence:`, and `Uncovered:` lines. Startup failure removes the file
-immediately; a running run keeps it for takeover and diagnosis; `torcho close`
+immediately; a running execution keeps it for takeover and diagnosis; terminal cleanup
 removes it after termination. The runtime captures the trailing output as the
 run report; it does not parse this contract or change acceptance and
 verification.

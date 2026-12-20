@@ -28,8 +28,6 @@ pub(super) enum DecisionCmd {
     List(DecisionListParams),
     /// Open an initial Decision with business options plus the built-in unknown escape.
     Open(DecisionOpenArgs),
-    /// Submit a reasoned choice; unknown opens Stage-2 routing, invalid choices suspend.
-    Submit(DecisionSubmitArgs),
     /// Atomically forward an open Decision to parent, same-Group member, or Group owner.
     Forward(DecisionForwardArgs),
     /// Post an open Decision into an Active Group as Unclaimed.
@@ -202,6 +200,20 @@ pub(super) fn run_agent(paths: &Paths, action: AgentCmd) -> Result<Out, RpcError
     }
 }
 
+pub(super) fn run_decision_submit(paths: &Paths, args: DecisionSubmitArgs) -> Result<Out, RpcError> {
+    one(
+        paths,
+        "decision.submit",
+        to(&DecisionSubmitParams {
+            decision_id: args.decision_id,
+            actor_agent_uuid: args.actor,
+            choice: args.choice,
+            reason: args.reason,
+            coordinator_token: args.coordinator_token,
+        }),
+    )
+}
+
 pub(super) fn run_decision(paths: &Paths, action: DecisionCmd) -> Result<Out, RpcError> {
     match action {
         DecisionCmd::List(p) => {
@@ -216,17 +228,6 @@ pub(super) fn run_decision(paths: &Paths, action: DecisionCmd) -> Result<Out, Rp
                 node_uuid: args.node,
                 group_uuid: args.group,
                 options: parse_options(args.options)?,
-                coordinator_token: args.coordinator_token,
-            }),
-        ),
-        DecisionCmd::Submit(args) => one(
-            paths,
-            "decision.submit",
-            to(&DecisionSubmitParams {
-                decision_id: args.decision_id,
-                actor_agent_uuid: args.actor,
-                choice: args.choice,
-                reason: args.reason,
                 coordinator_token: args.coordinator_token,
             }),
         ),

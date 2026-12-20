@@ -155,8 +155,11 @@ fn wait_state(s: &Session, run_id: &str, want: &[&str], timeout: Duration) -> Va
 }
 
 fn stored_rows(s: &Session) -> Vec<Value> {
-    let file = std::fs::read(s.root.join("state/herdr-core/test/orchestration/runs.json")).expect("runs.json");
-    serde_json::from_slice::<Value>(&file).expect("runs json")["runs"].as_array().cloned().unwrap_or_default()
+    let file = std::fs::read(s.root.join("state/herdr-core/test/orchestration/core-state.json")).expect("core-state.json");
+    serde_json::from_slice::<Value>(&file).expect("core-state json")["executions"]
+        .as_object()
+        .map(|m| m.values().cloned().collect())
+        .unwrap_or_default()
 }
 
 fn stored_row(s: &Session, run_id: &str) -> Value {
@@ -170,28 +173,12 @@ fn terminate_run(s: &Session, run_id: &str) {
     let mut conn = s.connect();
     let killed = rpc(&mut conn, "run.kill", json!({"run_id": run_id, "coordinator_token": COORDINATOR}));
     assert!(killed.get("result").is_some(), "kill {run_id}: {killed}");
-    let parked = wait_state(s, run_id, &["needs_authority", "terminated"], Duration::from_secs(30));
-    if parked["state"] == "needs_authority" {
-        let mut conn = s.connect();
-        let aborted = rpc(
-            &mut conn,
-            "run.decide",
-            json!({
-                "run_id": run_id,
-                "decision": "abort",
-                "reason": "test cleanup",
-                "basis": "the test ends this holder run",
-                "coordinator_token": COORDINATOR,
-            }),
-        );
-        assert!(aborted.get("result").is_some(), "abort {run_id}: {aborted}");
-    }
-    wait_state(s, run_id, &["terminated"], Duration::from_secs(20));
+    wait_state(s, run_id, &["waiting", "failed", "cancelled"], Duration::from_secs(30));
 }
 
 fn record(run_id: &str, task: Value, extra: Value) -> Value {
     let mut row = json!({
-        "run_id": run_id, "attempt": 1, "state": "executing", "reclaim_policy": "when_done",
+        "run_id": run_id, "attempt": 1, "state": "active", "reclaim_policy": "when_done",
         "survival": "independent", "role": "worker", "work_role": "worker",
         "claim": {"scope": "unscoped", "files": [], "resources": []},
         "task": task,
@@ -258,8 +245,8 @@ fn current_snapshot_starts_clean_and_preserves_every_record() {
     assert_eq!(direct["claim"]["resources"], json!([]));
     assert!(direct["claim"].get("position").is_none(), "an absent position stays absent: {direct}");
 
-    let stored: Value = serde_json::from_slice(&std::fs::read(dir.join("runs.json")).unwrap()).unwrap();
-    let rows = stored["runs"].as_array().expect("runs rows");
+    let stored: Value = serde_json::from_slice(&std::fs::read(dir.join("core-state.json")).unwrap()).unwrap();
+    let rows: Vec<Value> = stored["executions"].as_object().expect("executions").values().cloned().collect();
     let graph_row = rows.iter().find(|row| row["run_id"] == "graphrun00000000000000001").expect("graph row");
     assert_eq!(graph_row["task"]["source"], "openspec");
     let audit = &graph_row["handover_claim_change"];
@@ -292,7 +279,7 @@ fn old_snapshot_missing_work_role_claim_or_task_source_is_unreadable() {
         let status = s.json(&["server", "status"]);
         let unreadable = status["torcho_unreadable_tables"].as_array().cloned().unwrap_or_default();
         assert!(
-            unreadable.iter().any(|why| why.as_str().is_some_and(|why| why.contains("runs.json"))),
+            unreadable.iter().any(|why| why.as_str().is_some_and(|why| why.contains("core-state.json"))),
             "missing {missing} must leave the run table unreadable: {status}"
         );
     }
@@ -526,7 +513,7 @@ fn direct_delegate_runs_without_openspec_and_covers_lifecycle_handover_and_audit
     };
     let run1 = &created["run"];
     let run1_id = run1["run_id"].as_str().expect("run id").to_string();
-    assert_eq!(run1["state"], "executing", "{created}");
+    assert_eq!(run1["state"], "active", "{created}");
     assert_eq!(run1["source"], "direct", "{run1}");
     assert_eq!(run1["task_id"], "check-readme", "{run1}");
     assert_eq!(run1["title"], "Check README", "{run1}");
@@ -559,7 +546,7 @@ fn direct_delegate_runs_without_openspec_and_covers_lifecycle_handover_and_audit
     );
     assert!(ws["branch"].as_str().is_some_and(|b| b.starts_with("torcho/")), "{ws}");
     let run_now = run_state(&s, &run1_id);
-    assert!(run_now == "executing" || run_now == "settled", "first run executes: {run_now}");
+    assert!(run_now == "active" || run_now == "verifying", "first run executes: {run_now}");
 
     let got = torcho_json(&s, &["--json", "get", &run1_id]);
     assert_eq!(got["source"], "direct", "{got}");
@@ -580,25 +567,12 @@ fn direct_delegate_runs_without_openspec_and_covers_lifecycle_handover_and_audit
     assert_eq!(listed_run["claim"]["resources"], json!(["docs"]));
     assert!(worktree_root.is_dir(), "worktree root holds the created worktree");
 
-    wait_state(&s, &run1_id, &["settled", "verified"], Duration::from_secs(30));
-    let verified = wait_state(&s, &run1_id, &["verified"], Duration::from_secs(30));
-    assert_eq!(verified["state"], "verified", "{verified}");
+    wait_state(&s, &run1_id, &["verifying", "completed"], Duration::from_secs(30));
+    let verified = wait_state(&s, &run1_id, &["completed"], Duration::from_secs(30));
+    assert_eq!(verified["state"], "completed", "{verified}");
     assert_eq!(std::fs::read_to_string(ws_path.join("probe.txt")).expect("probe"), "alpha|beta");
-    let reported = rpc(
-        &mut conn,
-        "run.report",
-        json!({
-            "run_id": run1_id, "status": "absent-confirmed", "reason": "acceptance-only probe",
-            "basis": "the test requested no report body", "coordinator_token": COORDINATOR,
-        }),
-    );
-    assert_eq!(reported["result"]["report_status"], "absent_confirmed", "{reported}");
-    let reaped = rpc(&mut conn, "run.reap", json!({"run_id": run1_id, "coordinator_token": COORDINATOR}));
-    assert_eq!(reaped["result"]["state"], "reaped", "{reaped}");
-    let closed = rpc(&mut conn, "run.close", json!({"run_id": run1_id, "coordinator_token": COORDINATOR}));
-    assert_eq!(closed["result"]["state"], "terminated", "{closed}");
 
-    // 2. Empty acceptance parks after settlement; an aborted identity can be reused.
+    // 2. Empty acceptance auto-fails after verifying; a failed identity can be reused.
     let empty = direct_ok(
         &s,
         &repo,
@@ -606,19 +580,8 @@ fn direct_delegate_runs_without_openspec_and_covers_lifecycle_handover_and_audit
         json!(["sh", "-c", "sleep 2"]),
     );
     let empty_id = empty["run"]["run_id"].as_str().unwrap().to_string();
-    let parked = wait_state(&s, &empty_id, &["needs_authority"], Duration::from_secs(30));
-    let detail = parked["park_reason"]["detail"].as_str().unwrap_or_default();
-    assert!(detail.contains("no acceptance commands were declared"), "{parked}");
-    let mut conn = s.connect();
-    let aborted = rpc(
-        &mut conn,
-        "run.decide",
-        json!({
-            "run_id": empty_id, "decision": "abort", "reason": "empty acceptance",
-            "basis": "the direct task declared no acceptance commands", "coordinator_token": COORDINATOR,
-        }),
-    );
-    assert_eq!(aborted["result"]["state"], "terminated", "{aborted}");
+    let failed = wait_state(&s, &empty_id, &["failed"], Duration::from_secs(30));
+    assert_eq!(failed["state"], "failed", "{failed}");
     let reused = direct_ok(
         &s,
         &repo,
@@ -627,9 +590,9 @@ fn direct_delegate_runs_without_openspec_and_covers_lifecycle_handover_and_audit
     );
     let reused_id = reused["run"]["run_id"].as_str().unwrap().to_string();
     let reused_ws = reused["workspace_id"].as_str().unwrap().to_string();
-    assert_ne!(reused_id, empty_id, "a terminated identity creates a new run id");
-    assert_eq!(run_state(&s, &empty_id), "terminated", "the old record is preserved");
-    assert_eq!(run_state(&s, &reused_id), "executing");
+    assert_ne!(reused_id, empty_id, "a failed identity creates a new run id");
+    assert_eq!(run_state(&s, &empty_id), "failed", "the old record is preserved");
+    assert_eq!(run_state(&s, &reused_id), "active");
     let mut conn = s.connect();
     let lease_busy = rpc(
         &mut conn,
@@ -790,7 +753,7 @@ fn direct_delegate_runs_without_openspec_and_covers_lifecycle_handover_and_audit
     assert_eq!(pred["run"]["task_id"], "hand-over");
     common::wait_until("orphan predecessor child started", || child_ready.exists());
     std::fs::write(&parent_flag, "go").unwrap();
-    let pred_done = wait_state(&s, &pred_id, &["terminated"], Duration::from_secs(40));
+    let pred_done = wait_state(&s, &pred_id, &["cancelled"], Duration::from_secs(40));
     assert_eq!(pred_done["outcome"], "orphaned", "{pred_done}");
     let handover_ls = torcho_json(&s, &["--json", "ls", "--handover"]);
     assert!(

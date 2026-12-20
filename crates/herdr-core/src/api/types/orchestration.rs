@@ -860,30 +860,6 @@ pub struct RunIdParams {
 }
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
-pub struct RunDecideParams {
-    pub run_id: String,
-    #[arg(long, default_value_t = 1)]
-    #[serde(default = "one_attempt")]
-    pub attempt: u32,
-    /// `accept`, `retry`, or `abort`.
-    pub decision: String,
-    #[arg(long)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-    #[arg(long)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub basis: Option<String>,
-    #[arg(skip)]
-    pub caller: Option<String>,
-    #[arg(skip)]
-    pub coordinator_token: Option<String>,
-    #[arg(skip)]
-    pub run_capability: Option<String>,
-    #[arg(skip)]
-    pub run_generation: Option<u64>,
-}
-
-#[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
 pub struct RunReportParams {
     pub run_id: String,
     #[arg(long)]

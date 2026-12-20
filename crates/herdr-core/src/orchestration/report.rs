@@ -485,7 +485,7 @@ fn candidates(core: &Arc<crate::runtime::Core>) -> Vec<VerificationCandidate> {
     }
     tracker.suppressed.retain(|(run_id, attempt), revision| {
         st.orchestration.runs.get(run_id, *attempt).is_some_and(|record| {
-            record.state == crate::orchestration::run::State::Settled
+            record.state == crate::orchestration::core_sm::NodeState::Verifying
                 && record.evidence.recorded_ms.is_none()
                 && (record.history.len(), record.updated_ms) == *revision
         })
@@ -495,7 +495,7 @@ fn candidates(core: &Arc<crate::runtime::Core>) -> Vec<VerificationCandidate> {
         .runs
         .values()
         .filter(|record| {
-            record.state == crate::orchestration::run::State::Settled && record.evidence.recorded_ms.is_none()
+            record.state == crate::orchestration::core_sm::NodeState::Verifying && record.evidence.recorded_ms.is_none()
         })
         .filter_map(|record| {
             let key = (record.run_id.clone(), record.attempt);
@@ -631,7 +631,7 @@ async fn verify_one(core: Arc<crate::runtime::Core>, candidate: VerificationCand
             release_candidate(&core, &candidate, false);
             return;
         };
-        if current.state != crate::orchestration::run::State::Settled
+        if current.state != crate::orchestration::core_sm::NodeState::Verifying
             || (current.history.len(), current.updated_ms) != candidate.revision
             || current.evidence.recorded_ms.is_some()
         {
@@ -653,21 +653,25 @@ async fn verify_one(core: Arc<crate::runtime::Core>, candidate: VerificationCand
             verdict::record_evidence(&mut next, "", &[], now);
         }
         let event = if verdict.success {
-            crate::orchestration::run::Event::Verify
+            crate::orchestration::core_sm::NodeEvent::VerificationPassed
         } else {
-            crate::orchestration::run::Event::Park
+            crate::orchestration::core_sm::NodeEvent::Fail
         };
         let observed = crate::orchestration::run::transition::Observed {
-            evidence_recorded: verdict.success,
-            evidence_commit_matches_head: verdict.success,
-            park_kind: (!verdict.success).then_some(crate::orchestration::run::ParkKind::NeedsAuthority),
-            park_cause: (!verdict.success).then_some(crate::orchestration::run::ParkCause::Other),
-            park_detail: verdict.detail,
-            park_release: "a torcho decide retry after the verification condition is addressed".into(),
             now_ms: now,
+            ctx: crate::orchestration::core_sm::NodeTransitionContext {
+                actor_agent_uuid: Some("system:verifier".into()),
+                ..Default::default()
+            },
+            note: verdict.detail,
+            outcome: Some(if verdict.success {
+                crate::orchestration::run::Outcome::Completed
+            } else {
+                crate::orchestration::run::Outcome::Aborted
+            }),
             ..Default::default()
         };
-        match crate::orchestration::run::transition::step(Some(&next), event, &observed) {
+        match crate::orchestration::run::transition::step(&next, event, &observed) {
             Ok(edge) => {
                 crate::orchestration::run::transition::apply_edge(&mut next, event, &edge, &observed);
                 if let Err(error) = st.orchestration.runs.put(next) {

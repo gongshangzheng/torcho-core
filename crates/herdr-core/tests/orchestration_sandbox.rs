@@ -215,12 +215,22 @@ fn run_sandboxed(plan: &SandboxPlan, cwd: &Path, argv: &[&str], extra_env: &[(&s
 }
 
 fn read_sandbox_states(session_root: &Path) -> Value {
-    let path = session_root.join("state/herdr-core/test/orchestration/sandbox-states.json");
+    let path = session_root.join("state/herdr-core/test/orchestration/core-state.json");
     if !path.exists() {
         return json!({});
     }
-    let bytes = fs::read(path).expect("read sandbox-states.json");
-    serde_json::from_slice(&bytes).expect("parse sandbox-states.json")
+    let bytes = fs::read(path).expect("read core-state.json");
+    let parsed: Value = serde_json::from_slice(&bytes).expect("parse core-state.json");
+    let mut out = serde_json::Map::new();
+    if let Some(agents) = parsed["agents"].as_object() {
+        for (id, agent) in agents {
+            let state = &agent["sandbox_state"];
+            if state["state"] != "disabled" {
+                out.insert(format!("{id}:1"), state.clone());
+            }
+        }
+    }
+    Value::Object(out)
 }
 
 fn locked_dep_version(pkg: &str) -> String {

@@ -1,6 +1,7 @@
 use super::*;
 
 use crate::orchestration::graph::{Entry, GraphFacts, Leaf};
+use crate::orchestration::core_sm::NodeState;
 use crate::orchestration::run::{ClaimScope, ClaimSnapshot, TaskKey, with_lock};
 
 fn leaf(position: &str, files: &[&str], resources: &[&str]) -> Leaf {
@@ -28,7 +29,7 @@ fn facts_of(runs: Vec<RunFact>) -> Facts {
     Facts { now_ms: 1_000, startup_reconciled: true, runs, ..Facts::default() }
 }
 
-fn run_fact(id: &str, state: State, change: &str, leaf: &str) -> RunFact {
+fn run_fact(id: &str, state: NodeState, change: &str, leaf: &str) -> RunFact {
     RunFact {
         run_id: id.into(),
         attempt: 1,
@@ -209,7 +210,7 @@ fn existing_runs_do_not_reduce_the_window() {
     let runs: Vec<RunFact> = ["a", "b"]
         .into_iter()
         .map(|id| {
-            let mut run = run_fact(id, State::Executing, "other", "id-9.9");
+            let mut run = run_fact(id, NodeState::Active, "other", "id-9.9");
             run.repo_id = Some("repo2".into());
             run.terminal = Some(format!("t-{id}"));
             run
@@ -261,13 +262,13 @@ fn a_shrinking_window_never_revokes_a_reservation() {
         "c".to_string(),
         source(vec![leaf("1.1", &["a.rs"], &[]), leaf("1.2", &["b.rs"], &[]), leaf("1.9", &["z.rs"], &[])]),
     )]);
-    let mut holder = run_fact("0123456789abcdef01234567", State::Admitted, "c", "id-1.9");
+    let mut holder = run_fact("0123456789abcdef01234567", NodeState::Pending, "c", "id-1.9");
     holder.claim = frozen(&["z.rs"], &[], "1.9");
     let facts = facts_of(vec![holder]);
     let shrunk = derive(&targets, &facts, &graphs, &Ok(sample(2_512, 0.1, 0.1, 4, Some(0))));
     assert_eq!(shrunk.admitted(), 0, "a window of zero admits nothing");
     assert_eq!(shrunk.runs.len(), 1, "and revokes nothing: the admitted run is still recorded in the plan");
-    assert_eq!(shrunk.runs[0].state, State::Admitted);
+    assert_eq!(shrunk.runs[0].state, NodeState::Pending);
     let held = &shrunk.targets[0].not_admitted;
     assert_eq!(held[0].reason, HeldReason::ResourcePressure);
     let grown = derive(&targets, &facts, &graphs, &Ok(sample(8_192, 0.1, 0.1, 4, Some(1))));
@@ -331,7 +332,7 @@ fn an_unscoped_leaf_conflicts_with_no_proven_scope() {
     let plan = derive(&targets, &facts_of(Vec::new()), &proven_then_unscoped, &sampled);
     assert_eq!(plan.admitted(), 2, "a proven leaf does not conflict with a later unscoped one: {plan:?}");
 
-    let mut running = run_fact("0123456789abcdef01234567", State::Executing, "c", "id-1.1");
+    let mut running = run_fact("0123456789abcdef01234567", NodeState::Active, "c", "id-1.1");
     running.terminal = Some("t1".into());
     running.repo_id = Some("repo1".into());
     running.claim = frozen(&["crates/x/**"], &[], "1.1");
@@ -377,7 +378,7 @@ fn a_running_run_conflicts_with_a_leaf_in_its_scope() {
         "c".to_string(),
         source(vec![leaf("1.1", &["crates/x/**"], &[]), leaf("1.7", &["crates/x/a.rs"], &[])]),
     )]);
-    let mut running = run_fact("0123456789abcdef01234567", State::Executing, "c", "id-1.1");
+    let mut running = run_fact("0123456789abcdef01234567", NodeState::Active, "c", "id-1.1");
     running.terminal = Some("t1".into());
     running.claim = frozen(&["crates/x/**"], &[], "1.1");
     let facts = Facts {
@@ -395,7 +396,7 @@ fn a_running_run_conflicts_with_a_leaf_in_its_scope() {
 
 #[test]
 fn finished_runs_hold_neither_the_key_nor_the_write_domain() {
-    for state in [State::Settled, State::Verified, State::Reaped] {
+    for state in [NodeState::Verifying, NodeState::Completed, NodeState::Completed] {
         let targets = vec![target("c")];
         let graphs = BTreeMap::from([(
             "c".to_string(),
@@ -417,7 +418,7 @@ fn finished_runs_hold_neither_the_key_nor_the_write_domain() {
 
 #[test]
 fn live_and_parked_runs_still_hold_their_key_and_write_domain() {
-    for state in [State::Executing, State::Blocked, State::NeedsAuthority] {
+    for state in [NodeState::Active, NodeState::Waiting, NodeState::Waiting] {
         let targets = vec![target("c")];
         let graphs = BTreeMap::from([(
             "c".to_string(),
@@ -490,7 +491,7 @@ fn a_freed_slot_is_refilled_without_waiting() {
         source(vec![leaf("1.1", &["a.rs"], &[]), leaf("1.2", &["b.rs"], &[]), leaf("1.9", &["z.rs"], &[])]),
     )]);
     let window_two = Ok(sample(4_096, 0.1, 0.1, 4, Some(1)));
-    let mut holder = run_fact("0123456789abcdef01234567", State::Executing, "c", "id-1.9");
+    let mut holder = run_fact("0123456789abcdef01234567", NodeState::Active, "c", "id-1.9");
     holder.claim = frozen(&["z.rs"], &[], "1.9");
     let busy = Facts {
         live: BTreeMap::from([("t1".to_string(), true)]),
@@ -517,11 +518,11 @@ fn a_freed_slot_is_refilled_without_waiting() {
 #[test]
 fn reclaim_and_person_sets_are_read_from_the_records() {
     let facts = facts_of(vec![
-        run_fact("a", State::Verified, "c", "id-1.1"),
-        run_fact("b", State::NeedsAuthority, "c", "id-1.2"),
-        run_fact("c", State::Executing, "c", "id-1.3"),
-        run_fact("d", State::Reaped, "c", "id-1.4"),
-        run_fact("e", State::Settled, "c", "id-1.5"),
+        run_fact("a", NodeState::Completed, "c", "id-1.1"),
+        run_fact("b", NodeState::Waiting, "c", "id-1.2"),
+        run_fact("c", NodeState::Active, "c", "id-1.3"),
+        run_fact("d", NodeState::Completed, "c", "id-1.4"),
+        run_fact("e", NodeState::Verifying, "c", "id-1.5"),
     ]);
     let plan = derive(
         &[target("c")],
@@ -531,8 +532,8 @@ fn reclaim_and_person_sets_are_read_from_the_records() {
     );
     assert_eq!(
         plan.reclaim.iter().map(|reap| reap.run_id.as_str()).collect::<Vec<_>>(),
-        vec!["a", "d", "e"],
-        "settled, verified, and reaped records stay listed for reclaim even though they hold no claim"
+        vec!["e"],
+        "verifying records stay listed for automatic completion even though they hold no claim"
     );
     assert_eq!(plan.awaiting_a_person.len(), 1);
     assert_eq!(plan.awaiting_a_person[0].run_id, "b");
@@ -704,9 +705,9 @@ fn sample_run(change: &str, leaf: &str) -> crate::orchestration::run::Run {
     Run {
         run_id: "0123456789abcdef01234567".into(),
         attempt: 1,
-        state: State::Executing,
-        parked_from: None,
-        park_reason: None,
+        state: NodeState::Active,
+        wait: None,
+        park_cause: None,
         reclaim_policy: ReclaimPolicy::WhenDone,
         survival: Survival::EphemeralParent,
         role: "worker".into(),
@@ -825,7 +826,7 @@ fn holders_from_both_sources_arbitrate_against_both_candidate_sources() {
     let sample_ok = Ok(sample(8_192, 0.1, 0.1, 4, Some(1)));
 
     // A direct holder blocks a graph candidate in its scope, and on a shared resource.
-    let mut direct_holder = run_fact("directrun1", State::Executing, "", "check-x");
+    let mut direct_holder = run_fact("directrun1", NodeState::Active, "", "check-x");
     direct_holder.key = TaskKey::Direct("check-x".into());
     direct_holder.repo_id = Some("repo1".into());
     direct_holder.claim = frozen(&["crates/x/**"], &["worktree/docs"], "check-x");
@@ -849,7 +850,7 @@ fn holders_from_both_sources_arbitrate_against_both_candidate_sources() {
     assert!(held[1].detail.contains("worktree/docs"), "{}", held[1].detail);
 
     // A graph holder blocks a direct candidate.
-    let mut graph_holder = run_fact("graphrun1", State::Executing, "c", "id-1.1");
+    let mut graph_holder = run_fact("graphrun1", NodeState::Active, "c", "id-1.1");
     graph_holder.repo_id = Some("repo1".into());
     graph_holder.claim = frozen(&["crates/x/**"], &[], "1.1");
     let facts = facts_of(vec![graph_holder]);
@@ -860,7 +861,7 @@ fn holders_from_both_sources_arbitrate_against_both_candidate_sources() {
     assert!(plan.direct_not_admitted[0].detail.contains("graphrun1"), "{}", plan.direct_not_admitted[0].detail);
 
     // The same holder in another repository blocks nobody.
-    let mut foreign = run_fact("directrun2", State::Executing, "", "check-x");
+    let mut foreign = run_fact("directrun2", NodeState::Active, "", "check-x");
     foreign.key = TaskKey::Direct("check-x".into());
     foreign.repo_id = Some("repo2".into());
     foreign.claim = frozen(&["crates/x/**"], &[], "check-x");
@@ -872,7 +873,7 @@ fn holders_from_both_sources_arbitrate_against_both_candidate_sources() {
 fn a_holder_keeps_its_frozen_claim_after_its_document_changes() {
     let targets = vec![target("c")];
     // The holder was admitted for crates/x/**; the document now says crates/y/**.
-    let mut holder = run_fact("graphrun1", State::Executing, "c", "id-1.1");
+    let mut holder = run_fact("graphrun1", NodeState::Active, "c", "id-1.1");
     holder.repo_id = Some("repo1".into());
     holder.claim = frozen(&["crates/x/**"], &[], "1.1");
     let facts = facts_of(vec![holder]);
@@ -924,7 +925,7 @@ fn chain_conflict_checks_the_whole_claim_union_and_names_the_step() {
     let fact = RunFact {
         run_id: "holderchain".into(),
         attempt: 1,
-        state: State::Executing,
+        state: NodeState::Active,
         change: String::new(),
         leaf: "other".into(),
         key: TaskKey::Direct("other".into()),

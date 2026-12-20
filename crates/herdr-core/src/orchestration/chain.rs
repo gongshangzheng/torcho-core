@@ -3,15 +3,17 @@
 //! recorded evidence. It never skips a failed step and never kills a completed
 //! chain; the coordinator explicitly kills the retained terminal.
 
+use crate::orchestration::core_sm::{NodeEvent, NodeState, NodeWaitInfo};
 use crate::orchestration::report::{self, DeclaredCommand};
 use crate::orchestration::run::transition::{self, Observed};
 use crate::orchestration::run::verdict::AcceptanceOutcome;
-use crate::orchestration::run::{ChainStep, Event, Evidence, ParkCause, ParkKind, Run, State as RunState, StepState};
+use crate::orchestration::run::{ChainStep, Evidence, ParkCause, Run, StepState};
 use crate::runtime::{Core, State};
 use std::path::Path;
 use std::sync::Arc;
 
-const CHAIN_PARK_RELEASE: &str = "address the named chain condition, then `torcho decide <run_id> retry --reason ...` or kill the terminal and abort";
+#[allow(dead_code)]
+const CHAIN_PARK_RELEASE: &str = "address the named chain condition, then `torcho decide <dec-N> --choice <slug> --reason ...`";
 
 #[derive(Clone)]
 enum Phase {
@@ -62,7 +64,7 @@ fn candidates(core: &Arc<Core>) -> Vec<Candidate> {
         .values()
         .filter_map(|record| {
             let chain = record.chain.as_ref()?;
-            if record.state != RunState::Executing || chain.current >= chain.steps.len() {
+            if record.state != NodeState::Active || chain.current >= chain.steps.len() {
                 return None;
             }
             let step = &chain.steps[chain.current];
@@ -112,28 +114,27 @@ fn commit_record(core: &Core, st: &mut State, record: Run) -> bool {
 }
 
 fn park_next(core: &Core, st: &mut State, mut next: Run, detail: String, cause: ParkCause, now_ms: u64) -> bool {
-    let observed = Observed {
-        park_kind: Some(ParkKind::NeedsAuthority),
-        park_cause: Some(cause),
-        park_detail: detail,
-        park_release: CHAIN_PARK_RELEASE.into(),
-        now_ms,
-        ..Observed::default()
+    let wait_info = NodeWaitInfo {
+        wait_reason: format!("needs_authority: {detail}"),
+        wait_owner: next.parent_terminal.clone().unwrap_or_else(|| "authority".into()),
+        release_event: "signal_ready".into(),
+        return_point: "chain".into(),
     };
-    match transition::step(Some(&next), Event::Park, &observed) {
+    let observed = Observed::with_wait(now_ms, wait_info, cause);
+    match transition::step(&next, NodeEvent::Block, &observed) {
         Ok(edge) => {
-            transition::apply_edge(&mut next, Event::Park, &edge, &observed);
+            transition::apply_edge(&mut next, NodeEvent::Block, &edge, &observed);
             commit_record(core, st, next)
         }
         Err(error) => {
-            eprintln!("core: cannot park chain {}: {}", next.run_id, error.message);
+            eprintln!("core: cannot move chain {} to waiting: {}", next.run_id, error.message);
             false
         }
     }
 }
 
 fn still_active(record: &Run, candidate: &Candidate) -> bool {
-    record.state == RunState::Executing
+    record.state == NodeState::Active
         && record.chain.as_ref().is_some_and(|chain| {
             chain.current == candidate.index
                 && chain.steps.get(candidate.index).is_some_and(|step| {
@@ -145,7 +146,7 @@ fn still_active(record: &Run, candidate: &Candidate) -> bool {
 }
 
 fn still_verifying(record: &Run, candidate: &Candidate) -> bool {
-    record.state == RunState::Executing
+    record.state == NodeState::Active
         && (record.history.len(), record.updated_ms) == candidate.revision
         && record.chain.as_ref().is_some_and(|chain| {
             chain.current == candidate.index
@@ -343,7 +344,7 @@ async fn prompt_candidate(core: Arc<Core>, candidate: Candidate, address: String
         };
         match sent {
             Ok(_) => {
-                let same_step = record.state == RunState::Executing
+                let same_step = record.state == NodeState::Active
                     && record.chain.as_ref().is_some_and(|chain| {
                         chain.current == index
                             && chain.steps.get(index).is_some_and(|step| {

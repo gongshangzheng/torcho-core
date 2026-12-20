@@ -414,7 +414,8 @@ fn report_is_read_only() {
 #[test]
 fn report_marks_a_direct_holder_without_a_direct_row() {
     use crate::orchestration::admission::{Held, HeldReason, LiveRun, TargetResult};
-    use crate::orchestration::run::{State as RunState, TaskKey};
+    use crate::orchestration::core_sm::NodeState;
+    use crate::orchestration::run::TaskKey;
 
     let one = leaf("1.1", &["crates/x/a.rs"], &[]);
     let source = Ok(GraphFacts { leaves: vec![one], accepted: Ok(()) });
@@ -450,7 +451,7 @@ fn report_marks_a_direct_holder_without_a_direct_row() {
     let direct_run = LiveRun {
         run_id: "directrun1".into(),
         attempt: 1,
-        state: RunState::Executing,
+        state: NodeState::Active,
         change: String::new(),
         leaf: "check-x".into(),
         key: TaskKey::Direct("check-x".into()),
@@ -461,7 +462,7 @@ fn report_marks_a_direct_holder_without_a_direct_row() {
     let same_text_direct = LiveRun {
         run_id: "directrun2".into(),
         attempt: 1,
-        state: RunState::Executing,
+        state: NodeState::Active,
         change: String::new(),
         leaf: "id-1.1".into(),
         key: TaskKey::Direct("id-1.1".into()),

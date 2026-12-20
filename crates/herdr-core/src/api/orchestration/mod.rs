@@ -7,8 +7,8 @@ use super::*;
 use crate::orchestration::barrier::Barrier;
 use crate::orchestration::graph;
 use crate::orchestration::roles::{Operation, Role, WorkRole};
-use crate::orchestration::run::transition::Observed;
-use crate::orchestration::run::{Event, Run, State as RunState};
+use crate::orchestration::core_sm::NodeState;
+use crate::orchestration::run::Run;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -54,7 +54,7 @@ fn handover_view(st: Option<&crate::runtime::State>, record: &Run) -> Option<Han
     let h = match &record.handover {
         Some(h) => h.clone(),
         None if pending => crate::orchestration::run::Handover {
-            reason: if matches!(record.state, RunState::Settled | RunState::Verified) {
+            reason: if record.state == NodeState::Verifying {
                 "parent_exited_unreaped".into()
             } else {
                 "orphaned".into()
@@ -170,7 +170,15 @@ fn run_view_in_state(st: Option<&crate::runtime::State>, record: &Run) -> RunVie
         task_id: record.task.is_direct().then(|| record.task.leaf.clone()),
         title: record.task.title.clone(),
         claim: record.claim.clone(),
-        park_reason: record.park_reason.as_ref().and_then(|p| serde_json::to_value(p).ok()),
+        park_reason: record.wait.as_ref().map(|w| {
+            serde_json::json!({
+                "wait_reason": w.wait_reason,
+                "wait_owner": w.wait_owner,
+                "release_event": w.release_event,
+                "return_point": w.return_point,
+                "cause": record.park_cause.map(|c| c.name()),
+            })
+        }),
         report_status: wire(&record.report.status),
         report_location: record.report.location.clone(),
         outcome: record.outcome.as_ref().map(wire),
