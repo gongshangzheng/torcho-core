@@ -888,8 +888,11 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                 .map(|a| a.agent_uuid.clone())
         });
         if !st.orchestration.core.state().agents.contains_key(&run_id) {
-            let _ = st.orchestration.core.insert_agent(crate::orchestration::core_sm::AgentRow {
+            let role = crate::orchestration::handles::role_token(work_role.name())?;
+            let handle = st.orchestration.core.allocate_agent_handle(&role)?;
+            st.orchestration.core.insert_agent(crate::orchestration::core_sm::AgentRow {
                 agent_uuid: run_id.clone(),
+                handle,
                 display_name: format!("{} ({})", work_role.name(), &run_id[..run_id.len().min(8)]),
                 revision: 0,
                 state: crate::orchestration::core_sm::AgentState::Created,
@@ -902,11 +905,13 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                 sandbox_state: crate::orchestration::sandbox::EnforcementState::Disabled,
                 window_mode,
                 terminal_address: None,
-            });
+            })?;
         }
         if !st.orchestration.core.state().nodes.contains_key(&run_id) {
-            let _ = st.orchestration.core.insert_node(crate::orchestration::core_sm::NodeRow {
+            let handle = st.orchestration.core.allocate_node_handle();
+            st.orchestration.core.insert_node(crate::orchestration::core_sm::NodeRow {
                 node_uuid: run_id.clone(),
+                handle,
                 revision: 0,
                 state: NodeState::Pending,
                 attempt,
@@ -915,7 +920,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                 acceptance_gate: (!record.acceptance.is_empty()).then(|| record.acceptance.join(" && ")),
                 code_writers: std::collections::BTreeSet::new(),
                 deterministic_receipt: None,
-            });
+            })?;
         }
         st.orchestration.runs.put(record)?;
         st.orchestration.save_dirty();
