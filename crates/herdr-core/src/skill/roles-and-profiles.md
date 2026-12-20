@@ -132,12 +132,11 @@ grant or expand authority. Permissions follow three tiers: `allow` proceeds,
 `ask` suspends with `needs_authority` pointing to a matching `Principal`
 (`human` or explicitly authorized `agent`) and grants only a single-use scoped
 temporary grant upon approval, and `deny` returns `permission_denied`
-immediately and cannot be requested. Use `torcho authority` (`list`, `revoke`,
-`approve`, `role-switch`, `snapshot`) and `torcho role --role-file/--role-json`
-to inspect or manage grants and templates. `.torcho/` is gitignored by default;
+immediately and cannot be requested. Use `torcho authority` (`list`, `revoke`, `approve`, `role-switch`, `snapshot`),
+`torcho role --role-file <path>`, and `torcho role --role-json <json>` to inspect
+or manage grants and templates. `.torcho/` is gitignored by default;
 `.torcho/groups/` holds readable message history only, while runtime cursors,
 locks, inboxes, and credentials stay in `~/.local/state/herdr-core/`.
 Cross-peer commands compare logical digests of `roles.json` and
-`provisioning.toml` across declared `peers` and fail closed with a
-`torcho config sync` hint on drift, never syncing absolute paths or
-`coordinator.token`.
+`provisioning.toml` across declared `peers` and fail closed with a config sync
+hint on drift, never syncing absolute paths or `coordinator.token`.

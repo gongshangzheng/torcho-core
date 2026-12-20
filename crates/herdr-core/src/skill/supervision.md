@@ -490,13 +490,7 @@ every managed path with its state item by item, not as one summary statement.
 
 ## Authority and three-tier permissions
 
-Roles are composable permission template abstractions; runtime gates check
-active grants only, and short prompts (including `identity_prompt`) are one-way
-read-only summaries that never grant authority. Permissions resolve to `allow`
-(proceed), `ask` (suspend with `needs_authority` and grant one-time scoped
-approval), or `deny` (`permission_denied`, never requestable). See
-`references/roles-and-profiles.md` for `torcho authority`, four-source role
-JSON rules, `.torcho/` gitignore isolation, and `torcho config sync`.
+Roles are permission template abstractions; gates check active grants only, prompts are read-only summaries, `ask` uses `needs_authority`, and `deny` (`permission_denied`) cannot be requested. See `references/roles-and-profiles.md`.
 
 ## Deploy and manage the Herdr Desktop sidebar
 

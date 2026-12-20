@@ -484,6 +484,7 @@ fn torcho_cli_authority_and_role_json_end_to_end() {
         r#"{"name":"CliVerifier","permissions":{"base":"Verifier"},"identity_prompt":"cli verifier"}"#,
     )
     .unwrap();
+    let expires = (u64::MAX / 3).to_string();
     let switched = scratch.torcho_json(&[
         "authority",
         "role-switch",
@@ -501,6 +502,8 @@ fn torcho_cli_authority_and_role_json_end_to_end() {
         role_file.to_str().unwrap(),
         "--scope",
         "crates/herdr-core",
+        "--expires-at-ms",
+        &expires,
         "--budget-limit",
         "25",
         "--worktree-uuid",
@@ -514,12 +517,9 @@ fn torcho_cli_authority_and_role_json_end_to_end() {
     assert_eq!(switched["node_attempt_preserved"], 2);
 
     let revoked = scratch.torcho_json(&["authority", "revoke", "g-arch", "--active-effect", "fx-cli-1", "--json"]);
-    assert_eq!(revoked["report"]["uncertain_in_flight"][0]["status"], "unknown_pending_reconciliation");
+    assert_eq!(revoked["uncertain_in_flight"][0]["status"], "unknown_pending_reconciliation");
     assert!(
-        revoked["report"]["revocation"]["revoked_one_time_grants"]
-            .as_array()
-            .unwrap()
-            .contains(&serde_json::json!("g-tmp-cli"))
+        revoked["revocation"]["revoked_one_time_grants"].as_array().unwrap().contains(&serde_json::json!("g-tmp-cli"))
     );
 
     let audit_events = AuthorityAudit::new(&scratch.orch_dir).read().unwrap();
