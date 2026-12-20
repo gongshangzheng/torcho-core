@@ -312,6 +312,23 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
     };
     let work_role = crate::orchestration::roles::resolve_work_role(requested_role, suggestion);
     let roots = crate::orchestration::role_config::Roots::from_env(&checkout);
+    if p.role_file.is_some() && p.role_json.is_some() {
+        return Err(RpcError::invalid_params("pass either --role-file or --role-json, not both"));
+    }
+    if p.role_file.is_some() || p.role_json.is_some() {
+        let dispatch_input = match (p.role_file.as_deref(), p.role_json.as_deref()) {
+            (Some(path), None) => {
+                crate::orchestration::role_config::templates::DispatchRoleInput::RoleFile(Path::new(path))
+            }
+            (None, Some(json)) => crate::orchestration::role_config::templates::DispatchRoleInput::InlineJson(json),
+            _ => unreachable!("checked mutual exclusion above"),
+        };
+        crate::orchestration::role_config::templates::resolve_role_template(
+            work_role.name(),
+            &roots,
+            Some(dispatch_input),
+        )?;
+    }
     let profile = crate::orchestration::role_config::resolve(work_role, &roots)?;
     let role_source = if requested_role.is_some() {
         "explicit --role"

@@ -405,3 +405,620 @@ pub(super) async fn graph_list(core: Ctx<'_>, p: GraphListParams) -> Result<grap
     let (target_result, live_runs) = plan_target(core, &checkout, &p.change, &source).await?;
     Ok(graph::report(&p.change, &repo_id, &source, &target_result, &live_runs, now_ms()))
 }
+
+fn load_authority_store(dir: &Path) -> Result<crate::orchestration::authority::AuthorityStore, RpcError> {
+    let file = crate::orchestration::persistence::load_authority(dir)?;
+    let mut store = crate::orchestration::authority::AuthorityStore::new();
+    let mut roots = Vec::new();
+    let mut children = Vec::new();
+    for grant in file.grants.into_values() {
+        if grant.parent_grant_id.is_none() {
+            roots.push(grant);
+        } else {
+            children.push(grant);
+        }
+    }
+    for root in roots {
+        let _ = store.insert_root_grant(root);
+    }
+    let mut remaining = children;
+    while !remaining.is_empty() {
+        let before = remaining.len();
+        let mut next = Vec::new();
+        for child in remaining {
+            if store.issue_derived_grant(child.clone(), 0).is_err() {
+                next.push(child);
+            }
+        }
+        if next.len() == before {
+            break;
+        }
+        remaining = next;
+    }
+    for req in file.pending_requests.into_values() {
+        let _ = store.submit_request(req);
+    }
+    for (node_id, writers) in file.node_writers {
+        for writer in writers {
+            store.record_code_write(&node_id, &crate::orchestration::authority::Principal::Agent(writer));
+        }
+    }
+    Ok(store)
+}
+
+fn save_authority_file(dir: &Path, file: crate::orchestration::types::AuthorityFile) -> Result<(), RpcError> {
+    let persistence = crate::orchestration::persistence::AuthorityPersistence::new(dir)
+        .map_err(|e| RpcError::internal(format!("cannot open authority writer: {e}")))?;
+    persistence.save_deferred(file);
+    persistence.flush_blocking().map_err(|e| RpcError::internal(format!("cannot flush authority table: {e}")))
+}
+
+fn authority_audit(dir: &Path) -> crate::orchestration::audit::AuthorityAudit {
+    crate::orchestration::audit::AuthorityAudit::new(dir)
+}
+
+fn append_authority_audit(
+    dir: &Path,
+    event: &crate::orchestration::audit::AuthorityAuditEvent,
+) -> Result<(), RpcError> {
+    authority_audit(dir).append(event).map_err(|e| RpcError::internal(format!("cannot write authority audit: {e}")))
+}
+
+pub(super) fn authority_list_at(dir: &Path, p: AuthorityListParams) -> Result<AuthorityListResult, RpcError> {
+    let file = crate::orchestration::persistence::load_authority(dir)?;
+    let store = load_authority_store(dir)?;
+    let now = p.now_ms.unwrap_or_else(now_ms);
+    let grants =
+        file.grants.into_values().filter(|g| p.principal.as_ref().is_none_or(|who| &g.grantee == who)).collect();
+    let snapshot = p.principal.as_ref().map(|who| store.snapshot_for(who, now));
+    Ok(AuthorityListResult { grants, snapshot })
+}
+
+pub(super) fn authority_issue_at(dir: &Path, p: AuthorityIssueParams) -> Result<AuthorityIssueResult, RpcError> {
+    let mut file = crate::orchestration::persistence::load_authority(dir)?;
+    let mut store = load_authority_store(dir)?;
+    let now = p.now_ms.unwrap_or_else(now_ms);
+    let child = p.child;
+    let res = if child.parent_grant_id.is_none() {
+        store.insert_root_grant(child.clone())
+    } else {
+        store.issue_derived_grant(child.clone(), now)
+    };
+    if let Err(err) = res {
+        let _ = append_authority_audit(
+            dir,
+            &crate::orchestration::audit::AuthorityAuditEvent::AttenuationRefused {
+                parent_grant_id: child.parent_grant_id,
+                issuer: child.issuer,
+                grantee: child.grantee,
+                reason: err.message.clone(),
+                ms: now,
+            },
+        );
+        return Err(err);
+    }
+    file.grants.insert(child.grant_id.clone(), child.clone());
+    save_authority_file(dir, file)?;
+    append_authority_audit(
+        dir,
+        &crate::orchestration::audit::AuthorityAuditEvent::GrantIssued {
+            grant_id: child.grant_id.clone(),
+            parent_grant_id: child.parent_grant_id.clone(),
+            issuer: child.issuer.clone(),
+            grantee: child.grantee.clone(),
+            domain: child.domain,
+            preset: child.preset.clone(),
+            source: child.source.clone(),
+            content_digest: child.content_digest.clone(),
+            one_time: child.one_time,
+            ms: now,
+        },
+    )?;
+    Ok(AuthorityIssueResult { grant: child })
+}
+
+pub(super) fn authority_revoke_at(dir: &Path, p: AuthorityRevokeParams) -> Result<AuthorityRevokeResult, RpcError> {
+    let mut file = crate::orchestration::persistence::load_authority(dir)?;
+    let mut store = load_authority_store(dir)?;
+    let effect_refs: Vec<&str> = p.active_effect_ids.iter().map(String::as_str).collect();
+    let report = crate::orchestration::run::authority_gate::revoke_and_record_uncertain_effects(
+        &mut store,
+        &p.grant_id,
+        &effect_refs,
+    )?;
+    for id in &report.revocation.revoked_grants {
+        if let Some(updated) = store.grant(id).cloned() {
+            file.grants.insert(id.clone(), updated);
+        }
+    }
+    for req_id in &report.revocation.revoked_requests {
+        if let Some(updated) = store.request(req_id).cloned() {
+            file.pending_requests.insert(req_id.clone(), updated);
+        }
+    }
+    save_authority_file(dir, file)?;
+    append_authority_audit(
+        dir,
+        &crate::orchestration::audit::AuthorityAuditEvent::CascadeRevoked {
+            root_grant_id: p.grant_id,
+            revoked_grants: report.revocation.revoked_grants.clone(),
+            revoked_one_time_grants: report.revocation.revoked_one_time_grants.clone(),
+            revoked_requests: report.revocation.revoked_requests.clone(),
+            ms: now_ms(),
+        },
+    )?;
+    Ok(AuthorityRevokeResult { report })
+}
+
+pub(super) fn authority_evaluate_at(
+    dir: &Path,
+    p: AuthorityEvaluateParams,
+) -> Result<AuthorityEvaluateResult, RpcError> {
+    use crate::orchestration::run::authority_gate::{GateActionOutcome, GateCheckInput, evaluate_and_park};
+    let mut file = crate::orchestration::persistence::load_authority(dir)?;
+    let mut store = load_authority_store(dir)?;
+    let now = p.now_ms.unwrap_or_else(now_ms);
+    let outcome = evaluate_and_park(
+        &mut store,
+        &GateCheckInput {
+            node_id: &p.node_id,
+            return_point: &p.return_point,
+            requester: &p.requester,
+            action: &p.action,
+            scope: &p.scope,
+            domain: p.domain,
+            params_digest: &p.params_digest,
+            policy_revision: p.policy_revision,
+            request_id: &p.request_id,
+            request_expires_at_ms: p.request_expires_at_ms,
+            parent_grant_id: p.parent_grant_id.as_deref(),
+            now_ms: now,
+        },
+    )?;
+    match outcome {
+        GateActionOutcome::Allowed { grant_id, one_time_consumed } => {
+            if one_time_consumed {
+                if let Some(updated) = store.grant(&grant_id).cloned() {
+                    file.grants.insert(grant_id.clone(), updated);
+                }
+                save_authority_file(dir, file)?;
+                append_authority_audit(
+                    dir,
+                    &crate::orchestration::audit::AuthorityAuditEvent::OneTimeGrantConsumed {
+                        grant_id: grant_id.clone(),
+                        grantee: p.requester,
+                        action: p.action,
+                        scope: p.scope,
+                        params_digest: p.params_digest,
+                        ms: now,
+                    },
+                )?;
+            }
+            Ok(AuthorityEvaluateResult {
+                outcome: "allow".into(),
+                grant_id: Some(grant_id),
+                one_time_consumed,
+                wait: None,
+                error_kind: None,
+                reason: None,
+            })
+        }
+        GateActionOutcome::WaitingAuthority(wait) => {
+            if let Some(req) = store.request(&wait.request_id).cloned() {
+                file.pending_requests.insert(wait.request_id.clone(), req);
+            }
+            save_authority_file(dir, file)?;
+            append_authority_audit(
+                dir,
+                &crate::orchestration::audit::AuthorityAuditEvent::NeedsAuthoritySuspended {
+                    node_id: wait.node_id.clone(),
+                    requester: p.requester,
+                    action: wait.action.clone(),
+                    scope: wait.scope.clone(),
+                    domain: wait.domain,
+                    wait_owner: wait.wait_owner.clone(),
+                    request_id: wait.request_id.clone(),
+                    request_digest: wait.request_digest.clone(),
+                    ms: now,
+                },
+            )?;
+            Ok(AuthorityEvaluateResult {
+                outcome: "ask".into(),
+                grant_id: None,
+                one_time_consumed: false,
+                wait: Some(wait),
+                error_kind: Some(crate::orchestration::authority::KIND_NEEDS_AUTHORITY.into()),
+                reason: None,
+            })
+        }
+        GateActionOutcome::Denied { error } => {
+            append_authority_audit(
+                dir,
+                &crate::orchestration::audit::AuthorityAuditEvent::PermissionDenied {
+                    principal: p.requester,
+                    action: p.action,
+                    scope: p.scope,
+                    domain: p.domain,
+                    reason: error.message.clone(),
+                    requestable: false,
+                    ms: now,
+                },
+            )?;
+            Ok(AuthorityEvaluateResult {
+                outcome: "deny".into(),
+                grant_id: None,
+                one_time_consumed: false,
+                wait: None,
+                error_kind: Some(error.kind),
+                reason: Some(error.message),
+            })
+        }
+    }
+}
+
+pub(super) fn authority_approve_at(dir: &Path, p: AuthorityApproveParams) -> Result<AuthorityApproveResult, RpcError> {
+    let mut file = crate::orchestration::persistence::load_authority(dir)?;
+    let mut store = load_authority_store(dir)?;
+    let now = p.now_ms.unwrap_or_else(now_ms);
+    let grant = store.approve_request(
+        &p.request_id,
+        &p.approver,
+        &p.approver_grant_id,
+        &p.expected_digest,
+        p.new_grant_id,
+        now,
+    )?;
+    if let Some(req) = store.request(&p.request_id).cloned() {
+        file.pending_requests.insert(p.request_id.clone(), req);
+    }
+    file.grants.insert(grant.grant_id.clone(), grant.clone());
+    save_authority_file(dir, file)?;
+    append_authority_audit(
+        dir,
+        &crate::orchestration::audit::AuthorityAuditEvent::OneTimeGrantIssued {
+            request_id: p.request_id,
+            grant_id: grant.grant_id.clone(),
+            approver: p.approver,
+            requester: grant.grantee.clone(),
+            action: grant.rules.first().map(|r| r.action.clone()).unwrap_or_default(),
+            scope: grant.rules.first().map(|r| r.scope.clone()).unwrap_or_default(),
+            params_digest: grant.bound_params_digest.clone().unwrap_or_default(),
+            ms: now,
+        },
+    )?;
+    Ok(AuthorityApproveResult { grant })
+}
+
+pub(super) fn authority_role_switch_at(
+    dir: &Path,
+    p: AuthorityRoleSwitchParams,
+) -> Result<AuthorityRoleSwitchResult, RpcError> {
+    use crate::orchestration::role_config::templates::{DispatchRoleInput, resolve_role_template};
+    if p.role_file.is_some() && p.role_json.is_some() {
+        return Err(RpcError::invalid_params("pass either role_file or role_json, not both"));
+    }
+    let checkout = p.checkout.as_deref().map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    let roots = crate::orchestration::role_config::Roots::from_env(&checkout);
+    let dispatch = match (p.role_file.as_deref(), p.role_json.as_deref()) {
+        (Some(path), None) => Some(DispatchRoleInput::RoleFile(Path::new(path))),
+        (None, Some(json)) => Some(DispatchRoleInput::InlineJson(json)),
+        _ => None,
+    };
+    let template = resolve_role_template(&p.role_name, &roots, dispatch)?;
+    let mut file = crate::orchestration::persistence::load_authority(dir)?;
+    let mut store = load_authority_store(dir)?;
+    let now = p.now_ms.unwrap_or_else(now_ms);
+    let receipt = crate::orchestration::admission::switch_agent_role_atomic(
+        &mut store,
+        &crate::orchestration::admission::RoleSwitchRequest {
+            actor: &p.actor,
+            target_agent: &p.target_agent,
+            parent_grant_id: &p.parent_grant_id,
+            new_grant_id: &p.new_grant_id,
+            template: &template,
+            scope: &p.scope,
+            expires_at_ms: p.expires_at_ms,
+            budget_limit: p.budget_limit,
+            identity_prompt_override: p.identity_prompt.as_deref(),
+            worktree_uuid: p.worktree_uuid.as_deref(),
+            node_attempt: p.node_attempt,
+            now_ms: now,
+        },
+    )?;
+    for id in &receipt.revoked_grants {
+        if let Some(updated) = store.grant(id).cloned() {
+            file.grants.insert(id.clone(), updated);
+        }
+    }
+    if let Some(new_grant) = store.grant(&receipt.new_grant_id).cloned() {
+        file.grants.insert(receipt.new_grant_id.clone(), new_grant);
+    }
+    save_authority_file(dir, file)?;
+    append_authority_audit(
+        dir,
+        &crate::orchestration::audit::AuthorityAuditEvent::RoleSwitched {
+            agent_uuid: p.target_agent.agent_uuid().unwrap_or_default().into(),
+            actor: p.actor,
+            from_preset: None,
+            to_preset: template.preset.clone(),
+            source: template.source.into(),
+            content_digest: Some(template.content_digest),
+            revoked_grants: receipt.revoked_grants.clone(),
+            new_grant_ids: vec![receipt.new_grant_id.clone()],
+            ms: now,
+        },
+    )?;
+    Ok(AuthorityRoleSwitchResult {
+        revoked_grants: receipt.revoked_grants,
+        new_grant_id: receipt.new_grant_id,
+        derived_prompt: receipt.derived_prompt,
+        worktree_uuid_preserved: receipt.worktree_uuid_preserved,
+        node_attempt_preserved: receipt.node_attempt_preserved,
+    })
+}
+
+pub(super) fn authority_snapshot_at(
+    dir: &Path,
+    p: AuthoritySnapshotParams,
+) -> Result<AuthoritySnapshotResult, RpcError> {
+    let store = load_authority_store(dir)?;
+    let now = p.now_ms.unwrap_or_else(now_ms);
+    Ok(AuthoritySnapshotResult { snapshot: store.snapshot_for(&p.principal, now) })
+}
+
+pub(in crate::api) async fn authority_list(
+    core: Ctx<'_>,
+    p: AuthorityListParams,
+) -> Result<AuthorityListResult, RpcError> {
+    authority_list_at(&orch_dir(core), p)
+}
+
+pub(in crate::api) async fn authority_issue(
+    core: Ctx<'_>,
+    p: AuthorityIssueParams,
+) -> Result<AuthorityIssueResult, RpcError> {
+    authority_issue_at(&orch_dir(core), p)
+}
+
+pub(in crate::api) async fn authority_revoke(
+    core: Ctx<'_>,
+    p: AuthorityRevokeParams,
+) -> Result<AuthorityRevokeResult, RpcError> {
+    authority_revoke_at(&orch_dir(core), p)
+}
+
+pub(in crate::api) async fn authority_evaluate(
+    core: Ctx<'_>,
+    p: AuthorityEvaluateParams,
+) -> Result<AuthorityEvaluateResult, RpcError> {
+    authority_evaluate_at(&orch_dir(core), p)
+}
+
+pub(in crate::api) async fn authority_approve(
+    core: Ctx<'_>,
+    p: AuthorityApproveParams,
+) -> Result<AuthorityApproveResult, RpcError> {
+    authority_approve_at(&orch_dir(core), p)
+}
+
+pub(in crate::api) async fn authority_role_switch(
+    core: Ctx<'_>,
+    p: AuthorityRoleSwitchParams,
+) -> Result<AuthorityRoleSwitchResult, RpcError> {
+    authority_role_switch_at(&orch_dir(core), p)
+}
+
+pub(in crate::api) async fn authority_snapshot(
+    core: Ctx<'_>,
+    p: AuthoritySnapshotParams,
+) -> Result<AuthoritySnapshotResult, RpcError> {
+    authority_snapshot_at(&orch_dir(core), p)
+}
+
+#[cfg(test)]
+mod authority_api_tests {
+    use super::*;
+    use crate::orchestration::authority::{
+        AuthorityDomain, GrantStatus, KIND_ATTENUATION_VIOLATION, KIND_NEEDS_AUTHORITY, KIND_PERMISSION_DENIED,
+        PermissionGrant, PermissionRule, Principal,
+    };
+
+    fn scratch(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("hc-auth-api-{tag}-{}", crate::platform::random_hex()));
+        std::fs::create_dir_all(&dir).expect("scratch");
+        dir
+    }
+
+    fn arch_grant() -> PermissionGrant {
+        let builtins = crate::orchestration::role_config::templates::builtin_templates();
+        PermissionGrant {
+            grant_id: "g-arch".into(),
+            parent_grant_id: None,
+            issuer: Principal::Human("owner".into()),
+            grantee: Principal::Agent("arch-1".into()),
+            domain: AuthorityDomain::ProjectAuthority,
+            rules: builtins["Architect"].rules.iter().map(|(a, t)| PermissionRule::new(a.clone(), "*", *t)).collect(),
+            expires_at_ms: Some(10_000),
+            budget_limit: Some(100),
+            revocation_epoch: 0,
+            one_time: false,
+            consumed: false,
+            status: GrantStatus::Active,
+            bound_params_digest: None,
+            preset: Some("Architect".into()),
+            source: Some("builtin".into()),
+            content_digest: None,
+        }
+    }
+
+    #[test]
+    fn authority_rpc_round_trips_attenuation_ask_deny_approval_switch_and_snapshot() {
+        let dir = scratch("e2e");
+        let arch = arch_grant();
+        authority_issue_at(&dir, AuthorityIssueParams { child: arch.clone(), now_ms: Some(1_000) }).unwrap();
+
+        let mut equal = arch.clone();
+        equal.grant_id = "g-equal".into();
+        equal.parent_grant_id = Some("g-arch".into());
+        equal.issuer = Principal::Agent("arch-1".into());
+        equal.grantee = Principal::Agent("clone-1".into());
+        assert_eq!(
+            authority_issue_at(&dir, AuthorityIssueParams { child: equal, now_ms: Some(1_000) }).unwrap_err().kind,
+            KIND_ATTENUATION_VIOLATION
+        );
+
+        let builtins = crate::orchestration::role_config::templates::builtin_templates();
+        let planner = crate::orchestration::role_config::templates::expand_against_parent(
+            &builtins["Planner"],
+            &arch,
+            "g-plan",
+            Principal::Agent("plan-1".into()),
+            "crates/herdr-core",
+            Some(8_000),
+            Some(50),
+            1_000,
+        )
+        .unwrap();
+        authority_issue_at(&dir, AuthorityIssueParams { child: planner, now_ms: Some(1_000) }).unwrap();
+
+        let deny = authority_evaluate_at(
+            &dir,
+            AuthorityEvaluateParams {
+                node_id: "n-1".into(),
+                return_point: "push".into(),
+                requester: Principal::Agent("plan-1".into()),
+                action: "git:push".into(),
+                scope: "crates/herdr-core".into(),
+                domain: AuthorityDomain::ProjectAuthority,
+                params_digest: "p-deny".into(),
+                policy_revision: 1,
+                request_id: "req-deny".into(),
+                request_expires_at_ms: 5_000,
+                parent_grant_id: Some("g-plan".into()),
+                now_ms: Some(1_000),
+            },
+        )
+        .unwrap();
+        assert_eq!(deny.outcome, "deny");
+        assert_eq!(deny.error_kind.as_deref(), Some(KIND_PERMISSION_DENIED));
+        assert!(deny.wait.is_none());
+
+        let ask = authority_evaluate_at(
+            &dir,
+            AuthorityEvaluateParams {
+                node_id: "n-2".into(),
+                return_point: "merge".into(),
+                requester: Principal::Agent("plan-1".into()),
+                action: "worktree:merge_remove".into(),
+                scope: "crates/herdr-core".into(),
+                domain: AuthorityDomain::ProjectAuthority,
+                params_digest: "p-merge".into(),
+                policy_revision: 1,
+                request_id: "req-merge".into(),
+                request_expires_at_ms: 5_000,
+                parent_grant_id: Some("g-plan".into()),
+                now_ms: Some(1_000),
+            },
+        )
+        .unwrap();
+        assert_eq!(ask.outcome, "ask");
+        assert_eq!(ask.error_kind.as_deref(), Some(KIND_NEEDS_AUTHORITY));
+        let wait = ask.wait.unwrap();
+        assert_eq!(wait.wait_owner, Some(Principal::Agent("arch-1".into())));
+
+        assert_eq!(
+            authority_approve_at(
+                &dir,
+                AuthorityApproveParams {
+                    request_id: "req-merge".into(),
+                    approver: Principal::Agent("plan-1".into()),
+                    approver_grant_id: "g-plan".into(),
+                    expected_digest: wait.request_digest.clone(),
+                    new_grant_id: "g-tmp-bad".into(),
+                    now_ms: Some(1_100),
+                },
+            )
+            .unwrap_err()
+            .kind,
+            KIND_PERMISSION_DENIED
+        );
+
+        let approved = authority_approve_at(
+            &dir,
+            AuthorityApproveParams {
+                request_id: "req-merge".into(),
+                approver: Principal::Agent("arch-1".into()),
+                approver_grant_id: "g-arch".into(),
+                expected_digest: wait.request_digest,
+                new_grant_id: "g-tmp-1".into(),
+                now_ms: Some(1_100),
+            },
+        )
+        .unwrap();
+        assert!(approved.grant.one_time);
+
+        let consumed = authority_evaluate_at(
+            &dir,
+            AuthorityEvaluateParams {
+                node_id: "n-2".into(),
+                return_point: "merge".into(),
+                requester: Principal::Agent("plan-1".into()),
+                action: "worktree:merge_remove".into(),
+                scope: "crates/herdr-core".into(),
+                domain: AuthorityDomain::ProjectAuthority,
+                params_digest: "p-merge".into(),
+                policy_revision: 1,
+                request_id: "req-merge-2".into(),
+                request_expires_at_ms: 5_000,
+                parent_grant_id: Some("g-plan".into()),
+                now_ms: Some(1_200),
+            },
+        )
+        .unwrap();
+        assert_eq!(consumed.outcome, "allow");
+        assert!(consumed.one_time_consumed);
+
+        let switched = authority_role_switch_at(
+            &dir,
+            AuthorityRoleSwitchParams {
+                actor: Principal::Agent("arch-1".into()),
+                target_agent: Principal::Agent("plan-1".into()),
+                parent_grant_id: "g-arch".into(),
+                new_grant_id: "g-plan-inline".into(),
+                role_name: "InlineVerifier".into(),
+                role_file: None,
+                role_json: Some(
+                    r#"{"name":"InlineVerifier","permissions":{"base":"Verifier"},"identity_prompt":"inline"}"#.into(),
+                ),
+                scope: "crates/herdr-core".into(),
+                expires_at_ms: Some(7_000),
+                budget_limit: Some(25),
+                identity_prompt: None,
+                worktree_uuid: Some("wt-42".into()),
+                node_attempt: Some(3),
+                checkout: None,
+                now_ms: Some(1_300),
+            },
+        )
+        .unwrap();
+        assert!(switched.revoked_grants.contains(&"g-plan".into()));
+        assert_eq!(switched.worktree_uuid_preserved.as_deref(), Some("wt-42"));
+        assert_eq!(switched.node_attempt_preserved, Some(3));
+        assert!(switched.derived_prompt.contains("inline"));
+
+        let snap = authority_snapshot_at(
+            &dir,
+            AuthoritySnapshotParams { principal: Principal::Agent("plan-1".into()), now_ms: Some(1_400) },
+        )
+        .unwrap();
+        assert_eq!(snap.snapshot.active_grant_ids, vec!["g-plan-inline"]);
+
+        let revoked = authority_revoke_at(
+            &dir,
+            AuthorityRevokeParams { grant_id: "g-arch".into(), active_effect_ids: vec!["fx-1".into()] },
+        )
+        .unwrap();
+        assert_eq!(revoked.report.uncertain_in_flight.len(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

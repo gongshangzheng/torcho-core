@@ -113,6 +113,18 @@ fn role_file_error(path: &Path, error: std::io::Error) -> RpcError {
     )
 }
 
+pub(super) fn append_derived_permission_summary(
+    base: &str,
+    snapshot: Option<&crate::orchestration::authority::EffectivePermissionSnapshot>,
+    identity_prompt: Option<&str>,
+) -> String {
+    let Some(snapshot) = snapshot else {
+        return base.to_string();
+    };
+    let summary = crate::orchestration::role_adapters::render_permission_prompt(snapshot, identity_prompt);
+    if base.trim().is_empty() { summary } else { format!("{base}\n{summary}") }
+}
+
 pub(super) fn remove_role_file(state: &Path, run_id: &str) -> Result<(), RpcError> {
     let path = role_file_path(state, run_id);
     match std::fs::remove_file(&path) {

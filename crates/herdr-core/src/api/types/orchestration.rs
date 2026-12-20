@@ -628,6 +628,18 @@ pub struct DelegateParams {
     #[schemars(skip)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub needs_human: Option<serde_json::Value>,
+    /// Path to a strict allowlist role JSON file (fourth template source).
+    #[arg(long = "role-file")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role_file: Option<String>,
+    /// Inline strict allowlist role JSON payload (fourth template source).
+    #[arg(long = "role-json")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role_json: Option<String>,
+    /// Optional role identity framing prompt (never expands hard permissions).
+    #[arg(long = "identity-prompt")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity_prompt: Option<String>,
     #[arg(skip)]
     pub coordinator_token: Option<String>,
     #[arg(skip)]
@@ -644,6 +656,144 @@ pub struct DelegateResult {
     pub terminal: String,
     pub workspace_id: String,
     pub lease_id: String,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct AuthorityListParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub principal: Option<crate::orchestration::authority::Principal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub now_ms: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct AuthorityListResult {
+    pub grants: Vec<crate::orchestration::authority::PermissionGrant>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<crate::orchestration::authority::EffectivePermissionSnapshot>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct AuthorityIssueParams {
+    pub child: crate::orchestration::authority::PermissionGrant,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub now_ms: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct AuthorityIssueResult {
+    pub grant: crate::orchestration::authority::PermissionGrant,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct AuthorityRevokeParams {
+    pub grant_id: String,
+    #[serde(default)]
+    pub active_effect_ids: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct AuthorityRevokeResult {
+    pub report: crate::orchestration::run::authority_gate::RevocationEffectReport,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct AuthorityEvaluateParams {
+    pub node_id: String,
+    pub return_point: String,
+    pub requester: crate::orchestration::authority::Principal,
+    pub action: String,
+    pub scope: String,
+    pub domain: crate::orchestration::authority::AuthorityDomain,
+    pub params_digest: String,
+    pub policy_revision: u64,
+    pub request_id: String,
+    pub request_expires_at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_grant_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub now_ms: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct AuthorityEvaluateResult {
+    pub outcome: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant_id: Option<String>,
+    pub one_time_consumed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait: Option<crate::orchestration::run::authority_gate::AuthorityWaitState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct AuthorityApproveParams {
+    pub request_id: String,
+    pub approver: crate::orchestration::authority::Principal,
+    pub approver_grant_id: String,
+    pub expected_digest: String,
+    pub new_grant_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub now_ms: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct AuthorityApproveResult {
+    pub grant: crate::orchestration::authority::PermissionGrant,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct AuthorityRoleSwitchParams {
+    pub actor: crate::orchestration::authority::Principal,
+    pub target_agent: crate::orchestration::authority::Principal,
+    pub parent_grant_id: String,
+    pub new_grant_id: String,
+    pub role_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role_json: Option<String>,
+    pub scope: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget_limit: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity_prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_uuid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_attempt: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub now_ms: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct AuthorityRoleSwitchResult {
+    pub revoked_grants: Vec<String>,
+    pub new_grant_id: String,
+    pub derived_prompt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_uuid_preserved: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_attempt_preserved: Option<u32>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct AuthoritySnapshotParams {
+    pub principal: crate::orchestration::authority::Principal,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub now_ms: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct AuthoritySnapshotResult {
+    pub snapshot: crate::orchestration::authority::EffectivePermissionSnapshot,
 }
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
