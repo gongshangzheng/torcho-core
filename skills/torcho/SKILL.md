@@ -19,5 +19,9 @@ run, Orca-native worker versus torcho run), the manual's bundled
 `references/agent-skill-boundaries.org` section defines the routing.
 For terminal work (programs, agents, waiting, reading, other machines),
 run `hc --skill`.
+For worktree provisioning (`TORCHO_SHARED_ROOT`, `.torcho/provisioning.toml`,
+`torcho workspace provision-plan`, `preserved` preflight links, and explicit
+`torcho workspace cleanup-output` with `needs_authority`), read
+`references/worktree-provisioning.md` bundled with `torcho --skill`.
 For the Herdr window (spaces, tabs, layouts, mods, what is shown),
 run `herdr-app --skill`.

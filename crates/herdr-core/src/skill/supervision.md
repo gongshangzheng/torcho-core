@@ -42,6 +42,7 @@ Exact flags: `torcho <command> --help`. This manual prints with
 - Read `references/swarm.md` when coordinating members on a shared board:
   `torcho swarm` roster, state, post, wake, event-driven wait, and one-shot
   stall monitor, including the coordinator-token boundary and kill terminality.
+- Read `references/worktree-provisioning.md` for `TORCHO_SHARED_ROOT`, `.torcho/provisioning.toml`, tracked `full`/`sparse` checkout, `shared`/`per-task` isolation, `preserved` preflight links, `cleanup-output`, and `needs_authority`.
 - Read `references/worked-examples.md` before assembling delegate, acceptance,
   reap/close, direct task, or orphan handover command sequences.
 - Read `references/herdr-sidebar.md` when deploying, repairing, or rolling back
@@ -110,17 +111,18 @@ break the single-writer guarantee the lease is meant to prove. Plain terminal co
 because they create no worktree and claim no lease.
 
 ```sh
+torcho workspace provision-plan <checkout> <name> --checkout-mode sparse --run-id <run_id>
 torcho workspace create <checkout> <name> <branch> <base>
 torcho workspace ls
 torcho workspace preflight <workspace_id> <target>
 torcho workspace merge <workspace_id> <main_checkout>
 torcho workspace remove <workspace_id> <target>
+torcho workspace cleanup-output <output_path> --retention-policy <json> --authorization <json>
 ```
 
 Create registers the repository, validates that the worktree path stays under the configured root and outside
-the main checkout, and reuses an existing workspace only on its recorded identity. Preflight evaluates every
-removal fact without mutating anything. Merge and remove run only after their gates hold; a refusal names the
-failing fact and the command that resolves it.
+the main checkout, applies `.torcho/provisioning.toml` (`TORCHO_SHARED_ROOT`, `shared`/`per-task`, lockfile guards) without `.worktree.json`, and reuses an existing workspace only on its recorded identity. Preflight evaluates every
+removal fact without mutating anything and reports `preserved` external links plus advisory diagnostics. Merge and remove run only after their gates hold (preserving shared and `per-task` outputs by default; explicit `cleanup-output` requires `DiscardAuthorization` or reports `needs_authority`).
 
 ### Workspace cleanup
 

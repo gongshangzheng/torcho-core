@@ -15,7 +15,8 @@ const CAPABILITIES_AND_TOKENS: &str = include_str!("../src/skill/capabilities-an
 const LIFECYCLE_AND_ROUNDS: &str = include_str!("../src/skill/lifecycle-and-rounds.md");
 const ADMISSION_AND_GRAPH: &str = include_str!("../src/skill/admission-and-graph.md");
 const SWARM: &str = include_str!("../src/skill/swarm.md");
-const REFERENCES: [(&str, &str); 8] = [
+const WORKTREE_PROVISIONING: &str = include_str!("../src/skill/worktree-provisioning.md");
+const REFERENCES: [(&str, &str); 9] = [
     ("references/agent-skill-boundaries.org", BOUNDARIES),
     ("references/herdr-sidebar.md", SIDEBAR),
     ("references/worked-examples.md", WORKED_EXAMPLES),
@@ -24,8 +25,9 @@ const REFERENCES: [(&str, &str); 8] = [
     ("references/lifecycle-and-rounds.md", LIFECYCLE_AND_ROUNDS),
     ("references/admission-and-graph.md", ADMISSION_AND_GRAPH),
     ("references/swarm.md", SWARM),
+    ("references/worktree-provisioning.md", WORKTREE_PROVISIONING),
 ];
-const TARGET_FILES: [&str; 10] = [
+const TARGET_FILES: [&str; 11] = [
     "SKILL.md",
     "references/agent-skill-boundaries.org",
     "references/herdr-sidebar.md",
@@ -35,6 +37,7 @@ const TARGET_FILES: [&str; 10] = [
     "references/lifecycle-and-rounds.md",
     "references/admission-and-graph.md",
     "references/swarm.md",
+    "references/worktree-provisioning.md",
     ".verbatim-manifest.json",
 ];
 
@@ -266,11 +269,52 @@ fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
         LIFECYCLE_AND_ROUNDS,
         ADMISSION_AND_GRAPH,
         SWARM,
+        WORKTREE_PROVISIONING,
     ] {
         assert!(!text.contains("HC_ORCH_"), "skill sources use torcho variable names");
         assert!(!text.contains("--parent"), "delegate has no --parent flag");
         assert!(!text.contains("there is no torcho send or read command"), "run terminal I/O is part of torcho");
     }
+}
+
+#[test]
+fn worktree_provisioning_reference_documents_provisioning_and_cleanup_contracts() {
+    for needle in [
+        "## Worktree provisioning and safe cleanup details",
+        "TORCHO_WORKTREE_ROOT",
+        "TORCHO_SHARED_ROOT",
+        "[provisioning.overrides]",
+        ".torcho/provisioning.toml",
+        "absolute_path_forbidden_in_repo_config",
+        "--checkout-mode sparse",
+        "shared",
+        "per-task",
+        "symlink",
+        "junction",
+        "shared_link_not_os_readonly",
+        "lockfile_drift",
+        "PNPM_HOME",
+        "undeclared_ignored_present",
+        "preserved",
+        "advisory_diagnostics",
+        "git worktree remove",
+        "torcho workspace provision-plan",
+        "torcho workspace cleanup-output",
+        "DiscardAuthorization",
+        "needs_authority",
+        "provisioning-receipts.json",
+    ] {
+        assert!(WORKTREE_PROVISIONING.contains(needle), "worktree provisioning reference misses {needle:?}");
+    }
+    assert!(
+        !WORKTREE_PROVISIONING.contains("needs_human"),
+        "worktree provisioning reference must use needs_authority instead of needs_human"
+    );
+    assert!(
+        WORKTREE_PROVISIONING.len() <= 32_768,
+        "worktree provisioning reference bytes: {}",
+        WORKTREE_PROVISIONING.len()
+    );
 }
 
 #[test]
@@ -752,6 +796,7 @@ fn torcho_skill_install_global_writes_managed_tree_without_symlinks() {
         ".agents/skills/torcho/references/lifecycle-and-rounds.md".to_string(),
         ".agents/skills/torcho/references/admission-and-graph.md".to_string(),
         ".agents/skills/torcho/references/swarm.md".to_string(),
+        ".agents/skills/torcho/references/worktree-provisioning.md".to_string(),
     ]);
     assert_eq!(tree_paths(&scratch.home()), expected);
     install_and_check_manifests(&target);

@@ -306,6 +306,14 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "swarm wake",
         "swarm wait",
         "swarm monitor",
+        "workspace",
+        "workspace create",
+        "workspace provision-plan",
+        "workspace ls",
+        "workspace preflight",
+        "workspace merge",
+        "workspace remove",
+        "workspace cleanup-output",
     ] {
         assert!(reference.contains_key(path), "torcho {path} help is missing");
     }
@@ -322,6 +330,16 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         ("swarm wait", "--timeout", Some(true)),
         ("swarm monitor", "--wake", Some(false)),
         ("swarm wake", "--to", Some(true)),
+        ("workspace create", "--checkout-mode", Some(true)),
+        ("workspace create", "--run-id", Some(true)),
+        ("workspace create", "--write-domain", Some(true)),
+        ("workspace provision-plan", "--checkout-mode", Some(true)),
+        ("workspace provision-plan", "--run-id", Some(true)),
+        ("workspace provision-plan", "--write-domain", Some(true)),
+        ("workspace cleanup-output", "--expected-cas-version", Some(true)),
+        ("workspace cleanup-output", "--reference-state", Some(true)),
+        ("workspace cleanup-output", "--retention-policy", Some(true)),
+        ("workspace cleanup-output", "--authorization", Some(true)),
     ] {
         assert_eq!(flag_value(&reference[path], flag), takes_value, "torcho {path} {flag}");
     }
@@ -354,6 +372,10 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         ("crates/herdr-core/src/skill/lifecycle-and-rounds.md", include_str!("../src/skill/lifecycle-and-rounds.md")),
         ("crates/herdr-core/src/skill/admission-and-graph.md", include_str!("../src/skill/admission-and-graph.md")),
         ("crates/herdr-core/src/skill/swarm.md", include_str!("../src/skill/swarm.md")),
+        (
+            "crates/herdr-core/src/skill/worktree-provisioning.md",
+            include_str!("../src/skill/worktree-provisioning.md"),
+        ),
     ];
     let errors: Vec<_> =
         references.iter().flat_map(|(path, text)| check_torcho_markdown(path, text, &reference)).collect();
@@ -387,6 +409,10 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         ("references/admission-and-graph.md", &["resource window", "free CPU", "delegate"][..]),
         ("references/lifecycle-and-rounds.md", &["rounds[]", "final_text", "notes = false"][..]),
         ("references/swarm.md", &["persisted: true", "needs_human", "swarm.monitor --wake"][..]),
+        (
+            "references/worktree-provisioning.md",
+            &["TORCHO_SHARED_ROOT", ".torcho/provisioning.toml", "preserved", "cleanup-output", "needs_authority"][..],
+        ),
     ] {
         let pointer = supervision
             .split_once(reference_path)
@@ -449,6 +475,9 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "torcho swarm post team --author writer-a --kind report --body '@verifier review #1'",
         "torcho swarm wait team --member verifier --since 2 --timeout 30",
         "torcho swarm monitor team --idle-seconds 120 --probe --wake",
+        "torcho workspace provision-plan /repo ws-1 --checkout-mode sparse --run-id run-1 --write-domain src",
+        "torcho workspace create /repo ws-1 feat/a main --checkout-mode sparse --run-id run-1 --write-domain src",
+        "torcho workspace cleanup-output /shared/results/run-1 --retention-policy @policy.json --authorization @auth.json",
         "HC_SESSION=scratch torcho ls",
     ] {
         assert!(check_torcho_span(good, &reference).is_ok(), "{good}");
