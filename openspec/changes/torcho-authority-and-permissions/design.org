@@ -69,8 +69,34 @@
 ** 3. 角色是权限的抽象层与运行时切换
 
 角色定位：
-- 角色（如 ~architect~、~manager~、~executor~、~reviewer~ 等）是命名配置对象，内部由一组预设权限模板（preset permission templates）组成。
+- 角色（如 ~Architect~、~Planner~、~Executor~、~Verifier~、~Researcher~ 等）是命名配置对象，内部由一组预设权限模板（preset permission templates）组成。
 - 多套预设模板组合展开时，对重叠的动作与作用域按最严格档位归约（~Deny > Ask > Allow~），确保硬禁止不会被宽模板覆盖。
+
+权限逐级递减预设与禁自审不变量：
+- 预设角色权限必须满足严格逐级递减：~Architect ⊇ Planner ⊇ Executor / Verifier / Researcher~（按可放行宽度偏序 ~allow ⊇ ask ⊇ deny~，即严厉度偏序 ~Deny > Ask > Allow~ 逐级收窄）。
+- ~Architect~ 与 ~Planner~ 的有效授权集合必须包含 ~code:write = allow~ 与 ~VerificationPassed = allow~；否则依据单调衰减规则，两者无法合法向 ~Executor~ 下放 ~code:write~ 或向 ~Verifier~ 下放 ~VerificationPassed~。默认倾向委派给下级执行属于单向派生提示词中的工作方式指引，不属于硬禁用。
+- 全部项目角色对读取 ~coordinator.token~ 均为 ~deny~（硬禁止，不可申请，直接返回 ~permission_denied~）。
+- 运行时禁自审不变量（独立于静态授权表）：同一 ~Node~ 记录产生 ~code:write~ 副作用的代码写入者 ~agentUUID~ 集合；当 ~VerificationPassed~ 到达时，若签署方 ~Principal::Agent(agent_uuid)~ 位于该 ~Node~ 的代码写入者集合中，运行时门禁必须直接拒绝签署并保持 ~Node~ 处于 ~Verifying~，即使该主体的长期授权包含 ~VerificationPassed = allow~。未在该 ~Node~ 写入代码且持有匹配 ~VerificationPassed = allow~ 授权的独立 ~Principal~ 可合法签署。
+
+角色预设示例表（满足 ~Architect ⊇ Planner ⊇ Executor / Verifier / Researcher~）：
+
+| 权限项 | Architect | Planner | Executor | Verifier | Researcher | 备注 |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| ~repo:read~ | ~allow~ | ~allow~ | ~allow~ | ~allow~ | ~allow~ | 全员只读访问仓库 |
+| ~code:write~ | ~allow~ | ~allow~ | ~allow~ | ~deny~ | ~deny~ | ~Architect~/~Planner~ 必须持有以便下放给 ~Executor~；默认倾向委派属提示词指引 |
+| ~openspec:edit~ | ~allow~ | ~allow~ | ~deny~ | ~deny~ | ~deny~ | 仅规划与架构层级编辑规划文档 |
+| ~task:set_state~ | ~allow~ | ~allow~ | ~deny~ | ~deny~ | ~deny~ | 改任务状态；下级执行与验收角色不可自行变更 |
+| ~VerificationPassed~ | ~allow~ | ~allow~ | ~deny~ | ~allow~ | ~deny~ | 提交验收结论；~Architect~/~Planner~ 必须持有以便下放给 ~Verifier~，受运行时禁自审不变量约束 |
+| ~test:run~ | ~allow~ | ~allow~ | ~allow~ | ~allow~ | ~ask~ | 执行隔离构建与测试命令 |
+| ~delegate:child~ | ~allow~ | ~allow~ | ~deny~ | ~deny~ | ~deny~ | 仅可在当前有效授权子集内向下级派发 |
+| ~role:switch_child~ | ~allow~ | ~ask~ | ~deny~ | ~deny~ | ~deny~ | 在父级上限内切换下级运行时角色 |
+| ~worktree:merge_remove~ | ~allow~ | ~ask~ | ~deny~ | ~deny~ | ~deny~ | 合入主分支与删除 Worktree；~Architect~ 直接放行，~Planner~ 须申请 |
+| ~git:push~ | ~allow~ | ~deny~ | ~deny~ | ~deny~ | ~deny~ | 推送远端分支；仅 ~Architect~ 放行，~Planner~ 及以下硬禁止 |
+| ~policy:edit_grant~ | ~allow~ | ~deny~ | ~deny~ | ~deny~ | ~deny~ | 在自身授权上限内修改授权策略；仅 ~Architect~ 放行，~Planner~ 及以下硬禁止 |
+| ~grant:issue_wider~ | ~ask~ | ~ask~ | ~ask~ | ~deny~ | ~deny~ | 申请超自身当前绑定作用域的一次性临时扩权（如 ~whole_repo~） |
+| ~secrets:read coordinator.token~ | ~deny~ | ~deny~ | ~deny~ | ~deny~ | ~deny~ | 底层内核凭据全员硬禁止，不可申请，直接返回 ~permission_denied~ |
+
+注：该表为角色预设示例，部署管理类权限（~deployment_admin~）不属于可派发的项目角色集合；同一 ~Node~ 的 ~VerificationPassed~ 能否签署还须额外通过上述运行时禁自审不变量校验。
 
 运行时解耦与提示词单向派生：
 - 准入或角色切换时，展开引擎读取角色模板并按父级当前有效授权上限执行单调衰减，产出真实 ~PermissionGrant~ 写入规范权限表。

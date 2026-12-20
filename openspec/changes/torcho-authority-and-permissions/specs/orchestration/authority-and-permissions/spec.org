@@ -43,6 +43,32 @@
 - *WHEN* 某 Agent 的角色名为高权限名称或提示词被描述为“允许执行某动作”，但其当前有效授权记录不包含对应 ~allow~
 - *THEN* 运行时门禁依据授权记录拒绝该动作，不因角色名或提示词放行
 
+** Requirement: Role preset hierarchy decreases monotonically with delegation as guidance
+预设角色授权集合 SHALL 满足严格逐级递减：~Architect ⊇ Planner ⊇ Executor / Verifier / Researcher~。~Architect~ 与 ~Planner~ 的有效授权集合 MUST 包含 ~code:write~ 与 ~VerificationPassed~（以合法下放给 ~Executor~ 与 ~Verifier~）；默认倾向委派 SHALL 仅作为派生提示词的工作方式，MUST NOT 以权限 ~deny~ 硬禁用。全部项目角色 MUST 对读取 ~coordinator.token~ 设为 ~deny~。
+
+*** Scenario: Architect and Planner hold code:write and VerificationPassed for legal attenuation
+- *WHEN* ~Architect~ 或 ~Planner~ 基于自身有效授权向 ~Executor~ 授予 ~code:write~ 或向 ~Verifier~ 授予 ~VerificationPassed~
+- *THEN* 单调衰减校验因父级有效授权已包含对应 ~allow~ 而通过，不触发越权放大拒绝
+
+*** Scenario: All preset roles hard-deny reading coordinator.token
+- *WHEN* 任意项目角色（~Architect~、~Planner~、~Executor~、~Verifier~、~Researcher~）尝试读取 ~coordinator.token~
+- *THEN* 门禁直接返回 ~permission_denied~，拒绝申请，不挂起节点且不唤醒任何 ~Principal~
+
+*** Scenario: Architect holds merge, push, and in-ceiling policy edit while Planner stays attenuated
+- *WHEN* 展开 ~Architect~ 与 ~Planner~ 预设模板
+- *THEN* ~Architect~ 对合入主分支/删 Worktree、~git push~、自身上限内改授权策略、改任务状态与 ~VerificationPassed~ 均为 ~allow~；~Planner~ 对合入主分支/删 Worktree 为 ~ask~，对 ~git push~ 与改授权策略为 ~deny~，改任务状态与 ~VerificationPassed~ 仍为 ~allow~
+
+** Requirement: VerificationPassed forbids self-verification by the node code writer
+同一 ~Node~ 的 ~VerificationPassed~ 事件 SHALL 禁止由曾在该 ~Node~ 上执行 ~code:write~ 的同一 ~agentUUID~ 签署，即使该 ~Principal~ 的有效授权集合包含 ~VerificationPassed = allow~。运行时门禁 MUST 在接收 ~VerificationPassed~ 时核对签署 ~agentUUID~ 与该 ~Node~ 已记录的代码写入者集合，重合即以类型化错误拒绝且不推进 ~Node~ 状态。
+
+*** Scenario: Code writer attempting to sign VerificationPassed on its own Node is rejected
+- *WHEN* 某 ~agentUUID~（例如同时持有 ~code:write~ 与 ~VerificationPassed~ 的 ~Planner~ 或 ~Architect~）已在该 ~Node~ 写入代码，随后尝试对该同一 ~Node~ 签署 ~VerificationPassed~
+- *THEN* 运行时门禁拒绝该事件并记录审计，~Node~ 保持 ~Verifying~，不进入 ~Completed~
+
+*** Scenario: Independent principal with VerificationPassed may sign
+- *WHEN* 未在该 ~Node~ 执行 ~code:write~ 且持有活跃 ~VerificationPassed = allow~ 授权的另一 ~Principal~（如独立 ~Verifier~ 或未写入该 ~Node~ 的 ~Architect~/~Planner~）签署 ~VerificationPassed~
+- *THEN* 禁自审校验通过，~Node~ 按状态机规则推进至 ~Completed~
+
 ** Requirement: Runtime role switching re-expands templates under parent ceiling
 系统 SHALL 支持在 Agent 运行期间切换其角色。角色切换 SHALL 重新展开目标角色组合的全部预设模板，并严格受父 Agent 当前有效权限上限（以及既有不可变约束与机器硬上限）收窄；校验通过后，系统 SHALL 以原子替换语义写入新授权记录并使旧授权记录失效（同步触发依赖旧授权的派生子授权级联失效）。角色切换 SHALL NOT 改变 Agent 的 ~worktreeUUID~ 绑定、Agent 生命周期或 ~Node~ 的 ~attempt~。
 
