@@ -1,0 +1,129 @@
+#+TITLE: 设计 — 统一 Principal、单调衰减权限链、角色抽象与三档权限门禁
+
+* Context
+
+本 Change 落实主人已定稿的四项权限核心决策，作为独立 OpenSpec 子 Change 建立统一且可机械核验的授权底座。仓库内既有规划基线包含：
+- ~torcho-role-system-overhaul~（见 ~2d3a35f~）：定义 ~RoleClass~、~AgentProfile~、技能解析与配置文件规范；
+- ~torcho-dispatch-scope~（~6332c0b~，item 128）：引入 ~DispatchScope~（~change~、~task~、~task_set~）、~needs_authority~ 与三个权限域（~deployment_admin~、~project_authority~、~scoped_grant~），并明确 Worktree 与 Agent 双向一对一独占；
+- 规划中的后续变更 ~torcho-os-sandbox~（~item 84~）：负责将进程、路径与网络边界投影到平台原生 OS 沙箱能力（与 ~2d3a35f~ 中的 ~execution-isolation~ 对齐）。
+
+本设计不引入第二套任务状态机或资源租约，只收口“谁拥有权限、权限如何向下传递与撤销、角色如何映射权限、门禁如何按三档分级裁定，以及下游模块如何只读消费权限表”。
+
+* Goals / Non-Goals
+
+** Goals
+
+- 以统一 ~Principal~ 模型替换所有“硬编码必须是人”的门禁与 ~needs_authority~ 裁定逻辑。
+- 在核心数据模型中强制执行父子单调衰减（只缩不放）与上级撤销级联失效。
+- 将角色严格定位于权限模板组合抽象层，使运行时门禁只认授权记录、短提示词只做单向派生，并支持受控的运行时角色切换。
+- 落地 ~allow~ / ~ask~ / ~deny~ 三档分级，区分可挂起申请的一次性精确作用域临时授权与不可申请的 ~permission_denied~ 硬拒绝。
+- 明确与 ~torcho-role-system-overhaul~、~torcho-dispatch-scope~（~6332c0b~）及 ~torcho-os-sandbox~（~item 84~）的消费边界。
+- 给出 ~:FILES:~ 严格互斥、带 ~:DEPENDS_ON:~ 与 ~:ACCEPTANCE:~ 的 ~leaf-v1~ 可并行实施任务图。
+
+** Non-Goals
+
+- 本阶段不修改任何生产 Rust 代码、CLI、OpenRPC 快照或已安装 skill，不运行 Cargo 构建或测试。
+- 不实现平台原生 OS 沙箱驱动（Seatbelt、Landlock、seccomp、AppContainer），该部分归后续 ~torcho-os-sandbox~（~item 84~）。
+- 不复制 OpenSpec Change 生命周期状态机或 ~DispatchScope~ 展开逻辑。
+- 不提供绕过权限表的“角色名白名单”“提示词授权”或“静默自批”通道。
+
+* Decisions
+
+** 1. 统一 Principal 主体模型
+
+定义规范主体枚举：
+- ~Principal::Human(human_id)~：认证人类主体标识。
+- ~Principal::Agent(agent_uuid)~：具备稳定 ~agentUUID~ 标识的代理主体。
+
+系统内所有 ~Authority~、~PermissionGrant~ 的 ~issuer~ 与 ~grantee~，以及 ~Node~ 挂起字段 ~waitOwner~，均统一使用 ~Principal~ 类型。
+
+裁定规则如下：
+- 任意门禁检查或 ~needs_authority~ 裁定只检索“持有覆盖目标权限域与精确作用域的活跃、未撤销、未过期、未消费 ~PermissionGrant~”的 ~Principal~。
+- 部署初始化时，业务最高授权默认可登记在 ~Principal::Human~ 名下；一旦显式签发给 ~Principal::Agent(agent_uuid)~（且权限域与撤销条件受约束），运行时不再区别对待“人”或“代理”，只验证授权记录有效性。
+- 角色名、自报 ~caller~、终端地址、提示词正文与 ~Group~ 成员/群主身份均不构成认证 ~Principal~ 权限证据。
+
+** 2. 单调衰减与级联撤销（Monotonic Attenuation & Cascade Revocation）
+
+每条 ~PermissionGrant~ 记录包含以下核心字段：
+- ~grant_id~：全局唯一授权标识。
+- ~parent_grant_id: Option<GrantId>~：根授权为 ~None~，派生授权指向直接父授权。
+- ~issuer: Principal~ 与 ~grantee: Principal~：签发者与受授者。
+- ~domain: AuthorityDomain~：对齐 ~torcho-dispatch-scope~ 的 ~deployment_admin~、~project_authority~ 与 ~scoped_grant~。
+- ~rules: Vec<PermissionRule>~：包含动作标识、精确对象/路径作用域、以及三档档位 ~tier: PermissionTier~。
+- ~expires_at~、~budget_limit~：可选有效期与额度上限。
+- ~revocation_epoch: u64~：绑定父链与自身的撤销代际号。
+- ~one_time: bool~ 与 ~consumed: bool~：区分长期授权与一次性临时授权。
+- ~status: GrantStatus~：~Active~、~Revoked~、~Expired~ 或 ~Consumed~。
+
+单调衰减不变量（签发任意派生授权时强制验证）：
+1. 动作与作用域：子授权覆盖的每项动作与对象/路径域必须是父授权当前有效集合的子集。
+2. 权限域：子授权不得从低权限域跃升到无关或更高权限域（如 ~scoped_grant~ 不得派生 ~deployment_admin~）。
+3. 档位偏序：定义 ~Deny > Ask > Allow~；子级档位必须大于等于父级档位（即父级 ~Allow~ 可收窄为 ~Allow/Ask/Deny~，父级 ~Ask~ 可收窄为 ~Ask/Deny~，父级 ~Deny~ 只能保持 ~Deny~）。
+4. 期限与额度：子级有效期不得晚于父级有效期，预算额度不得大于父级剩余可用上限。
+
+级联撤销不变量：
+- 权限表维护 ~parent_grant_id -> Vec<GrantId>~ 反向派生索引。
+- 当任一授权发生撤销、过期或 ~revocation_epoch~ 失配时，核心沿派生索引执行广度或深度遍历，立即将所有后代授权（包括未消费的 ~one_time~ 临时授权）标记为 ~Revoked~ 并递增撤销代际。
+- 撤销立即阻断所有新动作启动；在途动作于下一个安全边界停止，未决外部副作用保持显式可观测状态并等待对账，已提交消息与历史审计不可变。
+
+** 3. 角色是权限的抽象层与运行时切换
+
+角色定位：
+- 角色（如 ~architect~、~manager~、~executor~、~reviewer~ 等）是命名配置对象，内部由一组预设权限模板（preset permission templates）组成。
+- 多套预设模板组合展开时，对重叠的动作与作用域按最严格档位归约（~Deny > Ask > Allow~），确保硬禁止不会被宽模板覆盖。
+
+运行时解耦与提示词单向派生：
+- 准入或角色切换时，展开引擎读取角色模板并按父级当前有效授权上限执行单调衰减，产出真实 ~PermissionGrant~ 写入规范权限表。
+- 运行时所有门禁校验只读取权限表中的活跃 ~PermissionGrant~，不查询角色名、角色等级 ~rank~、~tasks.org~ 的 ~:ROLE:~ 建议值或角色配置文件原文。
+- 面向 Agent 的短提示词（说明当前允许、可申请与禁止的动作摘要）严格由权限表导出的 ~EffectivePermissionSnapshot~ 单向渲染生成；提示词绝不反向解析为权限依据。
+
+运行时角色切换流程：
+1. 接收切换请求（目标 ~agentUUID~、目标角色组合、调用方 ~Principal~）。
+2. 校验调用方是否持有修改该目标 Agent 授权的活跃权限，以及目标角色模板是否合法。
+3. 将目标角色模板展开后，与父 Agent 当前有效权限上限及机器硬上限求交，生成候选新授权集。
+4. 校验失败时直接返回类型化错误，保持原授权与派生提示词不变。
+5. 校验通过后，在单一事务提交内将旧授权标记为 ~Revoked~（并级联失效依赖旧授权的派生子授权），写入新授权集，并从新授权集单向重新渲染短提示词；整个切换不修改 ~worktreeUUID~ 绑定、Agent 生命周期或 ~Node~ 的 ~attempt~。
+
+** 4. 三档权限分级（allow / ask / deny）
+
+| 档位 | 默认行为 | Node 状态迁移 | 是否允许申请 | waitOwner | 获批结果与持久影响 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| ~allow~ | 直接放行（仍需通过身份、作用域与 ~Worktree~ 绑定等正交校验） | 保持 ~Active~ | 不需要 | 无 | 不生成挂起或临时授权 |
+| ~ask~ | 默认拒绝 | 挂起为 ~Waiting~，记录 ~waitReason = needs_authority~、~releaseEvent = SignalReady~、~returnPoint~ | 允许 | 持有匹配活跃权限的 ~Principal~（~human~ 或被显式授权的 ~agent(agentUUID)~） | 仅签发绑定精确作用域与参数摘要的 ~one_time = true~ 临时授权；单次消费后置为 ~consumed~ 并失效，不永久放宽长期权限 |
+| ~deny~ | 直接拒绝并报错 ~permission_denied~ | 不进入 ~Waiting(needs_authority)~ | 严禁申请 | 无（不唤醒、不打扰任何权限主体） | 仅记录拒绝审计事件，无待批请求与临时授权 |
+
+补充约束：
+- ~ask~ 待批请求须持久化绑定精确请求主体、动作、目标作用域、参数摘要、策略修订号与有效期；参数摘要变化、请求超时、被拒或签批者上级权限被撤销时，待批请求立即失效，沉默不视作同意。
+- 同一控制者或受其代理的自批请求不得满足职责分离；签批动作必须校验签批者 ~Principal~ 本身持有覆盖该请求作用域的有效授权。
+- 若权限表中不存在匹配规则，门禁一律 fail closed：不隐式放行；仅在策略显式归类为可申请域且存在合法 ~AuthorityDomain~ 时落入 ~ask~，否则直接返回 ~permission_denied~。
+
+** 5. 与既有及后续变更的只读消费边界
+
+整个权限架构坚持“权限表为唯一硬约束源”，各相邻变更的职责与消费关系如下：
+
+| 相邻变更 | 所有权职责 | 与规范权限表的边界关系 |
+| :--- | :--- | :--- |
+| ~torcho-role-system-overhaul~ | ~RoleClass~ / ~AgentProfile~ 配置解析、两级文件覆盖、技能发现与模板文件格式 | 上游模板供给方与提示词渲染调用方；仅在准入或角色切换时把模板展开为权限申请输入，运行时门禁绝不回读角色名或角色配置文件，不得绕过三档规则与父级上限 |
+| ~torcho-dispatch-scope~（~6332c0b~） | ~DispatchScope~（~change~、~task~、~task_set~）、~Worktree~ 双向一对一独占、~GroupMember.joined_seq~、~Group.title~/~description~、遗留字段拒绝 | 只读消费者；准入阶段与部分范围受阻隔离直接消费权限表裁定。本 Change 将其 ~needs_authority~ 语义收口到统一 ~Principal~（~waitOwner~）与三档分级（~ask~ 挂起 vs ~deny~ 返回 ~permission_denied~） |
+| ~torcho-os-sandbox~（~item 84~，后续） | 平台原生 OS 隔离能力探测与执行投影（Seatbelt、Landlock、seccomp、AppContainer、路径与凭据隔离） | 只读消费者（enforcement projection）；只读取权限表导出的 ~EffectivePermissionSnapshot~ 投影为最小权限沙箱规则，不维护第二套权限表、不读取角色名/提示词、不反向放宽权限；缺失可选原生能力时不得静默伪造已强制隔离 |
+
+* Risks / Trade-offs
+
+- **级联撤销与在途副作用的竞态**：授权撤销虽可立即阻断新动作并失效派生授权，但已发出的外部进程或文件写入可能已完成部分效果。缓解策略是严格维持“安全边界停止、未知结果显式可观测、已提交事实不可变”，不伪造回滚。
+- **单向派生提示词与旧角色文本的迁移期并存**：在实施前，仓库现有 ~role_defaults.rs~ 与 ~roles.rs~ 仍包含静态角色合同文本与四级 ~Role~ 枚举。实施波次 L3 与 L4 必须同步完成切换并补充契约测试，确保运行时不再把旧枚举名作为放行依据。
+- **串行 Cargo 约束**：~tasks.org~ 的 8 个实施叶子在文件写域上严格互斥，支持并发编辑；涉及构建与测试的验收步骤须通过 ~shared-cargo~ 资源串行调度。
+
+* Migration Plan
+
+1. 本提交仅落盘纯 Org 规划文档，并通过 ~openspec validate torcho-authority-and-permissions --strict~ 与 ~git diff --check~。
+2. 实施阶段按 ~tasks.org~ 的 5 个波次推进：
+   - Wave 0（1 叶）：纯权限核心模型与单调衰减/级联撤销/三档评估器；
+   - Wave 1（3 叶并行）：持久化与审计、角色模板展开与单向提示词派生、~roles~/~run~ 门禁与 ~needs_authority~ 接线；
+   - Wave 2（2 叶并行）：~admission~ 准入与运行时角色切换、编排 RPC 接口接线；
+   - Wave 3（1 叶）：CLI、OpenRPC 快照与 skill 文档同步；
+   - Wave 4（1 叶）：隔离端到端集成测试验收。
+3. 实施完成并经评审合入后，再将与 ~roles-and-reports~、~role-profiles~、~dispatch-scope~、~execution-isolation~ 的交叉引用同步归档。
+
+* Open Questions
+
+主人已确认全部四项核心决策（统一 ~Principal~、单调衰减与级联撤销、角色作为权限模板抽象与运行时切换、三档权限分级），当前无阻塞本规划 Change 落盘的未决设计问题。后续若需为 ~one_time~ 临时授权配置默认超时时长上限，或定义具体跨机器远端 ~Principal~ 联邦认证格式，可在对应实施叶启动前通过修订本 delta spec 明确。

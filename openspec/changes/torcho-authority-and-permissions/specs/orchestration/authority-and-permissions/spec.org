@@ -1,0 +1,95 @@
+#+TITLE: Spec Delta — orchestration/authority-and-permissions
+
+* Purpose
+
+建立统一 ~Principal~ 主体模型、单调衰减权限链与级联撤销、作为权限抽象层的角色模板与运行时切换机制，以及 ~allow~/~ask~/~deny~ 三档权限分级契约，使规范权限表成为全系统唯一运行时硬约束源。
+
+* ADDED Requirements
+
+** Requirement: Unified Principal model governs gates and needs_authority adjudication
+系统 SHALL 使用统一的 ~Principal~ 类型标识所有权限主体，覆盖 ~human~ 与被显式授权的 ~agent(agentUUID)~。所有权限门禁校验、签发者校验、撤销权校验以及 ~needs_authority~ 的 ~waitOwner~ 裁定 SHALL 仅依据匹配的活跃授权记录（~PermissionGrant~）进行判定，MUST NOT 在门禁或裁定逻辑中硬编码主体“必须是人”。未认证声明（包括自报 ~caller~、终端地址、角色名、提示词文本或 ~Group~ 成员身份）SHALL NOT 单独构成 ~Principal~ 权限证据。
+
+*** Scenario: Explicitly authorized agent principal passes gate and adjudicates ask
+- *WHEN* 某 ~agent(agentUUID)~ 持有针对目标权限域与精确作用域的活跃且未撤销 ~PermissionGrant~
+- *THEN* 门禁接受该主体作为合法授权者或 ~ask~ 请求的 ~waitOwner~，无需强制转交 ~human~ 主体
+
+*** Scenario: Unauthenticated label or human assumption cannot grant authority
+- *WHEN* 调用方未持有匹配 ~PermissionGrant~，仅声明角色名、~Group~ 成员身份或自报 ~caller~ 请求受保护动作
+- *THEN* 门禁拒绝该动作；需要权限签发或审批时只检索持有匹配活跃授权记录的 ~Principal~
+
+** Requirement: Permission delegation enforces monotonic attenuation and cascade revocation
+子 Agent 获授的每项权限 SHALL 是父 Agent 当前有效权限的子集，包括权限域（~deployment_admin~、~project_authority~、~scoped_grant~）、动作集、对象与路径作用域、期限、预算额度与三档档位。三档档位按严格程度排序满足 ~deny > ask > allow~；子级 MUST NOT 将父级 ~deny~ 放宽为 ~ask~ 或 ~allow~，亦 MUST NOT 将父级 ~ask~ 放宽为 ~allow~。每条派生授权 SHALL 记录签发者、~parent_grant_id~ 与撤销代际（~revocation_epoch~）。一旦上级授权被撤销、过期或代际失配，所有由其直接或间接派生的下级授权（包括长期授权与尚未消费的一次性临时授权）SHALL 立即级联失效。
+
+*** Scenario: Child delegation attempting to widen scope or tier is rejected
+- *WHEN* 父 Agent 当前有效授权对某动作档位为 ~ask~ 或路径限定在子目录，却尝试向子 Agent 授予该动作 ~allow~ 或更大路径范围
+- *THEN* 签发校验以类型化错误拒绝，不写入新授权记录，父子现有授权保持不变
+
+*** Scenario: Parent revocation cascade-invalidates derived and pending one-time grants
+- *WHEN* 上级 ~PermissionGrant~ 被撤销、到期或撤销代际递增
+- *THEN* 权限表立即将全部直接与间接派生的下级长期授权及未消费一次性临时授权标记为失效，阻断一切后续新动作；已发生的独立外部副作用保留可观测状态并待对账
+
+*** Scenario: In-flight execution stops safely without rewriting committed facts
+- *WHEN* 某 Agent 正在执行动作期间其授权或其上级授权被撤销
+- *THEN* 系统立即阻断新动作启动，在途动作在下一个安全边界停止，未知结果保持显式可观测，已提交消息与历史审计保持不可变
+
+** Requirement: Role is a composable permission abstraction with one-way derived prompts
+角色 SHALL 表示为多套预设权限模板（preset permission templates）的组合。多套模板叠加时，同一动作与作用域的合成档位 SHALL 取最严格档位（~deny > ask > allow~）。运行时所有权限门禁 SHALL 仅查询当前有效授权记录表，MUST NOT 查询角色名称、角色等级或 ~tasks.org~ 的 ~:ROLE:~ 建议值。面向 Agent 的短提示词 SHALL 由该 Agent 的当前有效授权清单单向派生；提示词文本 MUST NOT 作为任何权限判定的输入或证据。
+
+*** Scenario: Composed role templates fold using strictest tier
+- *WHEN* 某角色由模板 A（将动作 X 设为 ~allow~）与模板 B（将动作 X 设为 ~deny~）组合而成
+- *THEN* 展开后的授权记录对动作 X 取 ~deny~，模板 A 无法覆盖模板 B 的硬禁止
+
+*** Scenario: Runtime gate ignores role name and prompt edits
+- *WHEN* 某 Agent 的角色名为高权限名称或提示词被描述为“允许执行某动作”，但其当前有效授权记录不包含对应 ~allow~
+- *THEN* 运行时门禁依据授权记录拒绝该动作，不因角色名或提示词放行
+
+** Requirement: Runtime role switching re-expands templates under parent ceiling
+系统 SHALL 支持在 Agent 运行期间切换其角色。角色切换 SHALL 重新展开目标角色组合的全部预设模板，并严格受父 Agent 当前有效权限上限（以及既有不可变约束与机器硬上限）收窄；校验通过后，系统 SHALL 以原子替换语义写入新授权记录并使旧授权记录失效（同步触发依赖旧授权的派生子授权级联失效）。角色切换 SHALL NOT 改变 Agent 的 ~worktreeUUID~ 绑定、Agent 生命周期或 ~Node~ 的 ~attempt~。
+
+*** Scenario: Runtime role switch replaces grants and narrows by parent ceiling
+- *WHEN* 父 Agent 当前仅拥有受限子域权限，并将运行中的子 Agent 切换至包含更宽预设权限的目标角色
+- *THEN* 系统以目标角色模板与父级当前有效权限的交集原子替换子 Agent 的旧授权记录，旧授权及其派生子授权立即失效，~worktreeUUID~ 绑定保持不变，并重新生成单向派生的短提示词
+
+*** Scenario: Role switch exceeding invariants fails atomically
+- *WHEN* 运行时角色切换请求无法解析目标模板、违反不可变边界或未获持有对应权限的 ~Principal~ 批准
+- *THEN* 系统返回类型化错误，保留切换前原有有效授权记录与派生提示词，不产生半更新状态
+
+** Requirement: Three-tier permissions classify actions as allow, ask, or deny
+每条有效授权决议 SHALL 属于 ~allow~、~ask~ 或 ~deny~ 三档之一。~allow~ 在对象范围、运行时身份、~Node~ ~attempt~ 与 ~Worktree~ 绑定兼容时直接放行；~ask~ 默认拒绝并可进入审批挂起；~deny~ 直接拒绝并严禁申请。授权表中无匹配规则时 MUST fail closed，仅在显式可申请域内按 ~ask~ 处理，否则返回 ~permission_denied~。
+
+*** Scenario: Allow permits execution when orthogonal runtime checks pass
+- *WHEN* 动作匹配当前有效授权记录的 ~allow~ 档位且身份、对象范围与 ~Worktree~ 绑定均有效
+- *THEN* 门禁直接放行该动作，不产生挂起等待或临时授权记录
+
+*** Scenario: Missing rule fails closed without widening
+- *WHEN* 请求动作与作用域在有效授权表中没有匹配记录
+- *THEN* 门禁默认拒绝，不得隐式降级为 ~allow~ 或无主体挂起；若策略显式要求走可申请域且存在合法权限域，则按 ~ask~ 处理，否则直接返回 ~permission_denied~
+
+** Requirement: Ask suspends Node and grants only single-use scoped approval
+匹配 ~ask~（可申请）档位时，门禁 SHALL 默认拒绝执行，将对应 ~Node~ 挂起为 ~Waiting~，记录 ~waitReason = needs_authority~、指向持有匹配权限之 ~Principal~ 的 ~waitOwner~、~releaseEvent = SignalReady~、~returnPoint~ 及绑定精确作用域与参数摘要的待批请求。获批后 SHALL 仅签发 ~one_time = true~ 的精确作用域临时授权，消费一次即失效，MUST NOT 永久放宽长期授权。
+
+*** Scenario: Ask suspends Node and issues single-use scoped temporary grant on approval
+- *WHEN* 动作匹配 ~ask~ 档位
+- *THEN* 门禁默认拒绝执行，将对应 ~Node~ 挂起为 ~Waiting~ 并设置 ~waitReason = needs_authority~ 与持有匹配权限的 ~waitOwner~（~Principal~）；获批后系统签发绑定精确动作、目标作用域、参数摘要与有效期的 ~one_time = true~ 临时授权，消费一次后自动标记为 ~consumed~ 并失效，长期授权记录保持原状
+
+*** Scenario: Temporary grant cannot be replayed or reused on altered scope
+- *WHEN* 已消费的一次性临时授权被再次提交，或请求的参数摘要与目标作用域相对获批记录发生变化
+- *THEN* 门禁拒绝执行，要求重新按当前策略评估，不沿用旧批准
+
+** Requirement: Deny rejects immediately with permission_denied and forbids requests
+匹配 ~deny~（硬禁止）档位时，门禁 SHALL 直接拒绝执行并返回类型化错误 ~permission_denied~。系统 MUST NOT 受理针对 ~deny~ 动作的权限申请，MUST NOT 将 ~Node~ 挂起为 ~Waiting(needs_authority)~，且 MUST NOT 唤醒或打扰任何权限主体（~waitOwner~）；拒绝事件仍须写入审计记录。
+
+*** Scenario: Deny rejects immediately with permission_denied and never disturbs owner
+- *WHEN* 动作匹配 ~deny~ 档位，即使调用方附带申请参数或尝试请求升级
+- *THEN* 门禁立即返回 ~permission_denied~ 错误并记录审计事件，~Node~ 不进入 ~Waiting(needs_authority)~，不创建待批请求，也不向任何 ~Principal~ 发送审批唤醒
+
+** Requirement: Permission table is the sole hard constraint source for downstream consumers
+规范权限表 SHALL 是 ~torcho-core~ 中唯一的运行时权限硬约束源。角色系统（~torcho-role-system-overhaul~）、派发范围准入（~torcho-dispatch-scope~）以及后续 OS 沙箱层（~torcho-os-sandbox~，~item 84~）SHALL 仅以只读方式消费权限表产生的裁定或有效授权快照，MUST NOT 维护第二套独立授权真源、放宽权限表结论或以角色名/提示词替代权限表约束。
+
+*** Scenario: Dispatch scope consumes authority outcome read-only
+- *WHEN* ~torcho-dispatch-scope~ 执行 ~change~、~task~ 或 ~task_set~ 准入及部分范围受阻隔离
+- *THEN* 每个成员的权限结果直接取自权限表；~ask~ 成员独立挂起为 ~Waiting(needs_authority)~ 并指向 ~waitOwner~，~deny~ 成员直接返回 ~permission_denied~，均不隐式扩大其余成员作用域
+
+*** Scenario: OS sandbox projects read-only snapshot without adding permissions
+- *WHEN* 后续 ~torcho-os-sandbox~（~item 84~）为目标 Agent 构建原生沙箱策略
+- *THEN* 沙箱只读读取权限表导出的 ~EffectivePermissionSnapshot~ 并投影为最小权限边界；沙箱缺失可选原生能力时如实报告未启用状态，绝不静默伪造为已强制隔离或反向放宽权限表

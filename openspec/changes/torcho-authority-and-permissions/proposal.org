@@ -1,0 +1,30 @@
+#+TITLE: 统一 Principal 主体、单调衰减权限链、角色权限抽象与三档权限门禁
+
+* Why
+
+现行 ~torcho~ 权限实现存在四项结构性缺口：其一，~orchestration/roles.rs~ 以硬编码角色枚举决定操作许可，并把高权限挂起默认指向“人工”，缺乏统一的主体模型；其二，派发与转授路径缺少强制的父子权限衰减与级联撤销索引，难以防止子级权限放大或上游撤销后的残留授权；其三，角色说明、提示词与运行时门禁职责耦合，未明确角色仅是预设权限模板的组合层且提示词只能单向派生；其四，缺少统一的 ~allow~ / ~ask~ / ~deny~ 三档决议，无法区分可挂起申请的一次性授权与严禁申请的硬拒绝。
+
+根据主人已冻结的四项核心决策，需要建立独立的 OpenSpec 子 Change ~torcho-authority-and-permissions~，把权限表确立为全系统唯一的硬约束真源，并清晰定义其与 ~torcho-role-system-overhaul~、~torcho-dispatch-scope~（~6332c0b~）及后续 ~torcho-os-sandbox~（~item 84~）的只读消费边界。
+
+* What Changes
+
+- 新增 ~orchestration/authority-and-permissions~ 能力，统一定义四项核心契约：
+  1. 统一 ~Principal~ 主体模型：覆盖 ~human~ 与被显式授权的 ~agent(agentUUID)~；所有权限门禁校验与 ~needs_authority~ 裁定只认匹配的活跃授权记录，绝不写死“必须是人”。
+  2. 权限传递只缩不放（monotonic attenuation）：子 Agent 的有效权限与作用域必须是父 Agent 当前有效权限的子集；上级授权一旦撤销、过期或代际失配，由其派生的全部下级授权（含未消费的临时授权）立即级联失效。
+  3. 角色是一层对权限的抽象：角色由多套预设权限模板组合而成；运行时所有门禁只查有效授权记录、不查角色名；面向 Agent 的短提示词由当前有效授权清单单向派生，绝不作授权依据；支持运行时切换 Agent 角色（重新展开预设并受父级上限收窄，原子替换旧授权）。
+  4. 权限三档分级：~allow~ 直接放行；~ask~（可申请）默认拒绝并将对应 ~Node~ 挂起为 ~Waiting~（~waitReason = needs_authority~，~waitOwner~ 指向持有匹配权限的 ~Principal~），获批后仅签发绑死精确作用域的一次性临时授权，用完即失效且不永久放宽长期权限；~deny~（硬禁止）直接拒绝并返回 ~permission_denied~，不允许申请、不挂起节点、不打扰权限主体。
+- 明确跨变更只读消费边界：权限表为唯一硬约束源；~torcho-role-system-overhaul~ 负责预设模板与配置文件解析并向权限表提交展开/切换请求；~torcho-dispatch-scope~（~6332c0b~）在准入与部分范围 ~needs_authority~ 挂起路径只读消费权限表裁定；后续 ~torcho-os-sandbox~（~item 84~）只读消费有效授权快照以投影 OS 级隔离策略。
+
+* Capabilities
+
+** New Capabilities
+
+- ~orchestration/authority-and-permissions~：统一 ~Principal~ 模型、单调衰减与级联撤销、角色模板抽象与运行时切换、~allow~/~ask~/~deny~ 三档门禁、一次性临时授权，以及面向角色系统、派发范围与 OS 沙箱的只读消费契约。
+
+** Modified Capabilities
+
+无直接修改既有已发布主规格的 delta；本 Change 为独立增量规划子 Change，后续实施合并时再同步更新 ~orchestration/roles-and-reports~、~orchestration/role-profiles~、~orchestration/dispatch-scope~ 与 ~orchestration/execution-isolation~ 相关引用。
+
+* Impact
+
+本阶段为纯 Org 规划文档落盘，不修改生产代码、OpenRPC 快照、Cargo 构建产物或运行态数据。后续实施阶段由 ~tasks.org~ 中 ~:FILES:~ 严格互斥的 8 个 ~leaf-v1~ 叶子按 5 个波次（Wave 0..4）推进；涉及 Rust 编译与测试的验证须遵守共享 Cargo target 串行执行约定。

@@ -1,0 +1,99 @@
+#+TITLE: Tasks — torcho-authority-and-permissions
+#+STARTUP: num
+#+OPENSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* TODO Define Principal, three-tier permission, and grant chain model
+:PROPERTIES:
+:ID: 29561f30-9d11-4600-840b-c48abdf20240
+:FILES: crates/herdr-core/src/orchestration/mod.rs,crates/herdr-core/src/orchestration/authority.rs,crates/herdr-core/src/orchestration/authority/**
+:RESOURCES: shared-cargo
+:ACCEPTANCE: Pure authority module (no IO) defines Principal::{Human, Agent(agentUUID)}, PermissionTier::{Allow, Ask, Deny} with Deny > Ask > Allow ordering, PermissionGrant with parent_grant_id/issuer/grantee/domain/revocation_epoch/one_time/consumed, monotonic attenuation validator, cascade revocation engine over derived and pending one-time grants, OneTimeGrantRequest digest binding, three-tier evaluator (Allow, Ask -> needs_authority with Principal waitOwner, Deny -> permission_denied non-requestable), and read-only EffectivePermissionSnapshot export; unit tests pass.
+:END:
+在 ~crates/herdr-core/src/orchestration/authority.rs~（及其子模块）中实现纯判定权限核心模型（无 IO）并在 ~orchestration/mod.rs~ 导出 ~pub mod authority;~。完整覆盖统一 ~Principal~、三档档位偏序、授权派生链单调衰减校验、级联失效引擎、一次性临时授权摘要绑定与只读快照导出结构。
+** Acceptance Criteria
+子授权放宽作用域、权限域、期限、额度或三档档位均返回类型化拒绝；父授权撤销或代际变化立即级联失效所有后代长期与未消费临时授权；~Deny~ 返回 ~permission_denied~ 且不产出待批请求；~Ask~ 产出带精确摘要与 ~Principal~ ~waitOwner~ 的挂起结果；单元测试覆盖全部分支。
+
+* TODO Wire authority persistence, audit records, and sandbox snapshot types
+:PROPERTIES:
+:ID: 6d99ea2f-b574-4457-b93e-b48cee10ae2a
+:DEPENDS_ON: 29561f30-9d11-4600-840b-c48abdf20240
+:FILES: crates/herdr-core/src/orchestration/persistence.rs,crates/herdr-core/src/orchestration/audit.rs,crates/herdr-core/src/orchestration/types.rs
+:RESOURCES: shared-cargo
+:ACCEPTANCE: Authority table persists durably through the existing ordered writer; audit events record grant issuance, attenuation refusal, permission_denied rejection, needs_authority suspension, one-time grant issuance/consumption, cascade revocation, and runtime role switches without credential leakage; shared types expose read-only EffectivePermissionSnapshot for downstream torcho-os-sandbox (item 84).
+:END:
+在 ~orchestration/persistence.rs~、~orchestration/audit.rs~ 与 ~orchestration/types.rs~ 中接入权限表持久化、全生命周期审计事件以及供后续 ~torcho-os-sandbox~（~item 84~）只读消费的快照类型。
+** Acceptance Criteria
+重启后可完整恢复有效授权链、撤销代际、待批摘要与已消费状态；~Deny~ 与衰减拒绝均留下审计记录且不含凭据材料；下游快照接口为只读投影，无反向修改授权表入口。
+
+* TODO Refactor role config and adapters into template expansion and derived prompt
+:PROPERTIES:
+:ID: a714ce08-b4dd-4573-8e2b-3d612948de5f
+:DEPENDS_ON: 29561f30-9d11-4600-840b-c48abdf20240
+:FILES: crates/herdr-core/src/orchestration/role_config.rs,crates/herdr-core/src/orchestration/role_config/**,crates/herdr-core/src/orchestration/role_adapters.rs,crates/herdr-core/src/orchestration/role_adapters/**
+:RESOURCES: shared-cargo
+:ACCEPTANCE: Roles compose multiple preset permission templates using strictest-tier folding (Deny > Ask > Allow); expansion strictly narrows against parent effective ceiling; agent-facing short prompts render strictly one-way from EffectivePermissionSnapshot and cannot serve as authorization input; existing role profile tests updated and pass.
+:END:
+在 ~orchestration/role_config.rs~ 与 ~orchestration/role_adapters.rs~（及其子模块）中将角色重塑为预设权限模板组合层，实现最严格档位叠加、按父级上限收窄展开以及从有效授权快照单向生成短提示词。
+** Acceptance Criteria
+模板 A（~allow~）与模板 B（~deny~）组合结果为 ~deny~；展开受父级授权上限封顶；修改或伪造短提示词文本无法影响授权快照或门禁结果；相关单元测试通过。
+
+* TODO Enforce grant-only checks and needs_authority waitOwner in run and roles
+:PROPERTIES:
+:ID: 09214a94-2464-4f9c-ba87-bf0c781063a9
+:DEPENDS_ON: 29561f30-9d11-4600-840b-c48abdf20240
+:FILES: crates/herdr-core/src/orchestration/roles.rs,crates/herdr-core/src/orchestration/roles/**,crates/herdr-core/src/orchestration/run.rs,crates/herdr-core/src/orchestration/run/**
+:RESOURCES: shared-cargo
+:ACCEPTANCE: Runtime gates in roles.rs and run/** check active PermissionGrant records only (never role names or human-only assumptions); Ask suspends Node to Waiting with waitReason=needs_authority, waitOwner=Principal, releaseEvent=SignalReady, returnPoint, and request digest; approved Ask issues single-use scoped temporary grant invalidated after one consumption; Deny returns permission_denied immediately without parking or waking any principal; cascade revocation blocks new actions while keeping uncertain in-flight effects observable.
+:END:
+在 ~orchestration/roles.rs~ 与 ~orchestration/run.rs~（及其子模块）中清除硬编码角色名判定与“必须是人”假设，全面切换为权限表查验、三档决议接线、一次性临时授权单次消费核销与撤销安全边界处理。
+** Acceptance Criteria
+被显式授权的 ~agent(agentUUID)~ 可合法担任审批者与 ~waitOwner~；~Ask~ 获批后临时授权仅能消费一次且不改写长期授权；~Deny~ 绝不挂起节点或产生唤醒事件；撤销在途动作后未知结果保持可观测。
+
+* TODO Wire admission monotonic attenuation and runtime role switching
+:PROPERTIES:
+:ID: 871fe3cc-2e05-41d4-8d84-11f3515bd6f0
+:DEPENDS_ON: 29561f30-9d11-4600-840b-c48abdf20240, 6d99ea2f-b574-4457-b93e-b48cee10ae2a, a714ce08-b4dd-4573-8e2b-3d612948de5f, 09214a94-2464-4f9c-ba87-bf0c781063a9
+:FILES: crates/herdr-core/src/orchestration/admission/mod.rs,crates/herdr-core/src/orchestration/admission/tests.rs,crates/herdr-core/src/orchestration/admission/sample.rs
+:RESOURCES: shared-cargo
+:ACCEPTANCE: Admission validates monotonic attenuation from parent grant, consumes authority table read-only for torcho-dispatch-scope partial-scope holds (Ask parks only blocked members with Principal waitOwner; Deny fails with permission_denied), and executes atomic runtime role switching that re-expands templates under parent ceiling, revokes old grants and derived children, refreshes derived prompt, and preserves worktreeUUID binding and Node attempt; admission tests pass.
+:END:
+在 ~orchestration/admission/~ 中接入准入单调衰减、面向 ~torcho-dispatch-scope~ 的只读权限消费边界以及原子运行时角色切换事务。
+** Acceptance Criteria
+准入无法创建超父级上限的子授权；部分范围受阻时 ~Ask~ 与 ~Deny~ 互不干扰且不放宽其余成员范围；运行时切换角色失败保持原授权不变，成功则旧授权级联失效且 ~worktreeUUID~ 绑定不变。
+
+* TODO Expose authority grants, one-time approval, revocation, and role switch RPCs
+:PROPERTIES:
+:ID: cd9996f6-7e17-4ba4-a3cf-63396d5adb02
+:DEPENDS_ON: 29561f30-9d11-4600-840b-c48abdf20240, 6d99ea2f-b574-4457-b93e-b48cee10ae2a, a714ce08-b4dd-4573-8e2b-3d612948de5f, 09214a94-2464-4f9c-ba87-bf0c781063a9
+:FILES: crates/herdr-core/src/api/orchestration/mod.rs,crates/herdr-core/src/api/orchestration/delegate.rs,crates/herdr-core/src/api/orchestration/run.rs,crates/herdr-core/src/api/orchestration/role_mount.rs,crates/herdr-core/src/api/types/orchestration.rs
+:RESOURCES: shared-cargo
+:ACCEPTANCE: API types and RPC handlers expose Principal-based grant inspection, attenuated issuance, cascade revocation, one-time Ask approval with digest verification, runtime role switching, and read-only EffectivePermissionSnapshot query; self-approval, digest mismatch, role-name bypass, and Deny upgrade requests are rejected with typed errors (permission_denied for Deny).
+:END:
+在 ~api/types/orchestration.rs~ 与 ~api/orchestration/{mod,delegate,run,role_mount}.rs~ 中完成授权查询、衰减签发、级联撤销、一次性审批、运行时角色切换与只读沙箱快照导出的 API/RPC 接线。
+** Acceptance Criteria
+所有审批与签发入口仅校验调用方 ~Principal~ 的匹配授权记录；篡改请求摘要、自批与对 ~Deny~ 动作发起申请均在边界被类型化拒绝。
+
+* TODO Update CLI surfaces, OpenRPC schema, and skill documentation
+:PROPERTIES:
+:ID: d06004d8-a7a1-472d-b9c5-239e811b5fb8
+:DEPENDS_ON: 871fe3cc-2e05-41d4-8d84-11f3515bd6f0, cd9996f6-7e17-4ba4-a3cf-63396d5adb02
+:FILES: crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/cli/role.rs,crates/herdr-core/src/skill/**,skills/torcho/SKILL.md,schema/hc.openrpc.json
+:RESOURCES: shared-cargo
+:ACCEPTANCE: CLI commands expose grant inspection/revocation, one-time Ask approval, runtime role switching, and clear permission_denied vs needs_authority output; schema/hc.openrpc.json is regenerated via HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0; skill docs document that roles are permission template abstractions, prompts are derived read-only summaries, and Deny actions cannot be requested.
+:END:
+同步更新 ~cli/orch.rs~、~cli/role.rs~、内置监督手册、~skills/torcho/SKILL.md~ 与 ~schema/hc.openrpc.json~。
+** Acceptance Criteria
+CLI 帮助与输出语义对齐新契约；OpenRPC 快照经生成命令更新且无手改漂移；面向 Agent 的手册明确提示词仅作说明、不构成授权依据。
+
+* TODO Verify authority, attenuation, role switching, and three-tier gates end-to-end
+:PROPERTIES:
+:ID: b074cda3-82b3-4455-bbb5-3712c64e512c
+:DEPENDS_ON: d06004d8-a7a1-472d-b9c5-239e811b5fb8
+:FILES: crates/herdr-core/tests/orchestration_authority.rs,crates/herdr-core/tests/cli_docs.rs,crates/herdr-core/tests/skill.rs
+:RESOURCES: shared-cargo
+:ACCEPTANCE: Isolated end-to-end integration tests (HC_SESSION + /var/tmp XDG scratch, no mocks) verify human and authorized agent(agentUUID) principals, monotonic attenuation refusal, cascade revocation of derived and unconsumed one-time grants, template composition and runtime role switching (old grants invalidated, binding intact), derived prompt non-authority invariant, allow/ask/deny semantics (ask parks Waiting(needs_authority, waitOwner: Principal) and single-use temporary grant expires after 1 use; deny returns permission_denied with no park or notification), and read-only EffectivePermissionSnapshot parity; cli_docs and skill contract tests pass.
+:END:
+在隔离会话（~HC_SESSION~ 与 ~/var/tmp~ 临时 XDG 路径，无 mock）中编写并执行端到端集成测试以及文档/skill 契约测试，完整验收 ~torcho-authority-and-permissions~ 全部契约。
+** Acceptance Criteria
+新增端到端集成测试及既有 ~cli_docs~、~skill~ 测试在串行 Cargo 窗口全部通过，且 ~openspec validate torcho-authority-and-permissions --strict~ 与 ~git diff --check~ 无错误。
