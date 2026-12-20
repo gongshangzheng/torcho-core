@@ -210,6 +210,69 @@ pub fn is_link(metadata: &std::fs::Metadata) -> bool {
     metadata.file_type().is_symlink()
 }
 
+pub(super) fn default_dir_link_kind() -> super::fs_link::LinkKind {
+    super::fs_link::LinkKind::Symlink
+}
+
+pub(super) fn create_dir_link(
+    canonical_target: &Path,
+    link: &Path,
+) -> Result<super::fs_link::LinkKind, super::fs_link::FsLinkError> {
+    std::os::unix::fs::symlink(canonical_target, link).map_err(|source| super::fs_link::FsLinkError::Io {
+        operation: "create_dir_link",
+        path: link.to_path_buf(),
+        source,
+    })?;
+    Ok(super::fs_link::LinkKind::Symlink)
+}
+
+pub(super) fn create_file_link(
+    canonical_target: &Path,
+    link: &Path,
+) -> Result<super::fs_link::LinkKind, super::fs_link::FsLinkError> {
+    std::os::unix::fs::symlink(canonical_target, link).map_err(|source| super::fs_link::FsLinkError::Io {
+        operation: "create_file_link",
+        path: link.to_path_buf(),
+        source,
+    })?;
+    Ok(super::fs_link::LinkKind::Symlink)
+}
+
+pub(super) fn inspect_entry(path: &Path) -> Result<super::fs_link::EntryKind, super::fs_link::FsLinkError> {
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(super::fs_link::EntryKind::Missing),
+        Err(source) => {
+            return Err(super::fs_link::FsLinkError::Io {
+                operation: "inspect_link",
+                path: path.to_path_buf(),
+                source,
+            });
+        }
+    };
+    let file_type = meta.file_type();
+    if file_type.is_symlink() {
+        Ok(super::fs_link::EntryKind::Link(super::fs_link::LinkKind::Symlink))
+    } else if file_type.is_file() {
+        Ok(super::fs_link::EntryKind::File)
+    } else if file_type.is_dir() {
+        Ok(super::fs_link::EntryKind::Directory)
+    } else {
+        Ok(super::fs_link::EntryKind::Other)
+    }
+}
+
+pub(super) fn remove_link_only(
+    path: &Path,
+    _link_kind: super::fs_link::LinkKind,
+) -> Result<(), super::fs_link::FsLinkError> {
+    std::fs::remove_file(path).map_err(|source| super::fs_link::FsLinkError::Io {
+        operation: "remove_link_only",
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
 pub fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
