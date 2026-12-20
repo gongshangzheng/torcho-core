@@ -106,6 +106,7 @@
 3. *无效选项直接挂起*：提交的 ~--choice~ 不在合法选项集合内时，引擎不返回错误重试循环，直接将该 ~Node~ 自动转为 ~Waiting(needs_authority)~ 挂起并记录提交原因。
 4. *强制审计理由*：所有选项（含 ~needs_authority~）均强制要求非空 ~--reason~，随决策记录一并持久化供审计追溯。
 5. *并入范围*：本契约作为本 Change 的正式组成部分，在 Wave 3 ~core-wiring~ 后端统一实现校验与转移，在 Wave 4 接入 CLI 与 OpenRPC Schema。
+6. *ID 命名约定*：~decision_id~ 在单写者存储内使用短递增唯一 ID（如 ~dec-1~、~dec-42~），严禁要求模型在 CLI 回填 36 位长 UUID；~option_id~ 严禁使用 UUID 或纯 ~A/B/C~，一律使用当前决策内唯一的短小写语义 slug（如 ~stay_solo~、~delegate_child~、~group_claim_board~、~group_best_of_n~ 与内置 ~needs_authority~），兼顾低 Token 与审计日志自解释。
 
 * Legacy Deletion Inventory and HC vs Torcho Layering
 
