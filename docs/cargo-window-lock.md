@@ -57,7 +57,7 @@ Manual inspection and whole-round holds:
 /Volumes/LEGION_PSSD/toolchain/cargo/bin/cargo-window-lock --hold -- python3 runner.py
 ```
 
-`hold`, `run`, and `--hold` do the same thing: acquire the lock, set the bypass
+`hold`, `run`, and `cargo-window-lock --hold` do the same thing: acquire the lock, set the bypass
 variable for the child, and replace the helper process with the command. The
 lock therefore lasts for the command's whole lifetime and disappears when that
 process exits or is killed.

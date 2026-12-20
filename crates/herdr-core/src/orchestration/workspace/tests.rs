@@ -67,7 +67,7 @@ async fn create_fresh_generation1_at_the_root_path() {
     assert!(record.workspace_id.chars().all(|c| c.is_ascii_hexdigit()));
     assert_eq!(record.generation, 1);
     assert_eq!(record.repo_id, repo.repo_id);
-    assert_eq!(record.path, root.join("main").join("main").join("alpha").to_string_lossy());
+    assert_eq!(record.path, root.join("main").join("alpha").to_string_lossy());
     assert_eq!(record.branch, "topic/alpha");
     assert_eq!(record.created_ms, 3000);
     assert_eq!(record.name, "alpha");
@@ -115,7 +115,7 @@ async fn name_escaping_the_root_is_refused_and_creates_nothing() {
 async fn occupied_path_is_refused_and_left_untouched() {
     let s = scratch();
     let (mut table, main, root, _repo) = registered(&s).await;
-    let target = root.join("main").join("main").join("alpha");
+    let target = root.join("main").join("alpha");
     std::fs::create_dir_all(&target).expect("occupy");
     std::fs::write(target.join("sentinel.txt"), "mine\n").expect("sentinel");
     let err = create_workspace(&mut table, &root, &main, "alpha", "topic/alpha", "main", 3000)
@@ -136,7 +136,7 @@ async fn branch_held_by_a_managed_workspace_is_refused() {
         .expect_err("held branch refused");
     assert_eq!(err.kind, KIND_BRANCH_HELD);
     assert!(err.message.contains("topic/alpha"), "names the branch: {}", err.message);
-    assert!(!root.join("main/main/beta").exists(), "the second worktree was never created");
+    assert!(!root.join("main/beta").exists(), "the second worktree was never created");
     assert_eq!(table.workspaces.len(), 1);
 }
 
@@ -194,17 +194,17 @@ async fn unregistered_repository_is_refused() {
         .await
         .expect_err("registration required");
     assert_eq!(err.kind, KIND_NOT_REGISTERED);
-    assert!(!root.join("main/main/alpha").exists());
+    assert!(!root.join("main/alpha").exists());
 }
 
 #[tokio::test]
 async fn unwritable_target_leaves_no_half_created_workspace() {
     let s = scratch();
     let (mut table, main, root, _repo) = registered(&s).await;
-    // The slot the workspace would be created under is a regular file, so
-    // the worktree add cannot write its target.
-    let slot = root.join("main/main");
-    std::fs::create_dir_all(slot.parent().expect("parent")).expect("slot parent");
+    // The repository slot the workspace would be created under is a regular
+    // file, so the worktree add cannot write its target.
+    std::fs::create_dir_all(&root).expect("root");
+    let slot = root.join("main");
     std::fs::write(&slot, "not a directory\n").expect("blocker file");
     let err = create_workspace(&mut table, &root, &main, "alpha", "topic/alpha", "main", 3000)
         .await
@@ -239,8 +239,35 @@ async fn unknown_base_ref_is_refused_before_any_creation() {
         .await
         .expect_err("base must exist");
     assert_eq!(err.kind, crate::orchestration::git::KIND_GIT);
-    assert!(!root.join("main/main/alpha").exists());
+    assert!(!root.join("main/alpha").exists());
     assert!(table.workspaces.is_empty());
+}
+
+#[test]
+fn workspace_path_uses_one_repo_slot_under_an_absolute_root() {
+    let root = Path::new("/var/tmp/worktrees");
+    assert_eq!(
+        workspace_path(root, "torcho-core", "mussel").unwrap(),
+        PathBuf::from("/var/tmp/worktrees/torcho-core/mussel")
+    );
+    assert_eq!(
+        workspace_path(root, "my repo", "my workspace").unwrap(),
+        PathBuf::from("/var/tmp/worktrees/my repo/my workspace")
+    );
+    for (repo_name, name) in [
+        ("..", "ws"),
+        ("repo/slot", "ws"),
+        ("repo\\slot", "ws"),
+        ("repo", "../ws"),
+        ("repo", "ws/bad"),
+        ("repo", "ws\\bad"),
+        (".", "ws"),
+        ("repo", "."),
+    ] {
+        assert_eq!(workspace_path(root, repo_name, name).unwrap_err().kind, KIND_NAME, "{repo_name}/{name}");
+    }
+    assert_eq!(workspace_path(Path::new("relative/root"), "repo", "ws").unwrap_err().kind, KIND_NAME);
+    assert_eq!(workspace_path(Path::new("/var/tmp/../worktrees"), "repo", "ws").unwrap_err().kind, KIND_NAME);
 }
 
 #[tokio::test]
@@ -290,8 +317,8 @@ async fn name_collision_gets_a_suffixed_slot_and_distinct_workspaces() {
         .expect("workspace in second")
         .record;
     assert_ne!(one.path, two.path, "distinct slots, distinct workspaces");
-    assert!(Path::new(&one.path).starts_with(root.join("release/release")));
-    assert!(Path::new(&two.path).starts_with(root.join(&second.name).join(&second.name)));
+    assert_eq!(Path::new(&one.path), root.join("release").join("alpha"));
+    assert_eq!(Path::new(&two.path), root.join(&second.name).join("beta"));
     assert!(Path::new(&one.path).join("file.txt").exists());
     assert!(Path::new(&two.path).join("file.txt").exists());
 }

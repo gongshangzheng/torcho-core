@@ -28,11 +28,14 @@ next command to run.
 ** Requirement: One fixed worktree root
 
 Managed worktrees SHALL resolve the root from ~TORCHO_WORKTREE_ROOT~ before config, and SHALL refuse
-unconfigured or outside roots.
+unconfigured or outside roots. The root names the shared parent directory of
+repository slots (for example ~/worktrees~), and each created workspace path
+SHALL be ~<worktree_root>/<repository slot name>/<workspace name>~ with one
+repository segment.
 
 *** Scenario: Creation lands under the root
 - *WHEN* ~worktree_root~ is configured as ~/worktrees~ and a workspace is created for repository ~torcho-core~ with name ~mussel~
-- *THEN* its path is ~/worktrees/torcho-core/torcho-core/mussel~ inside the configured root
+- *THEN* its path is ~/worktrees/torcho-core/mussel~ inside the configured root, with no repeated repository segment
 
 *** Scenario: Environment override takes precedence over config
 - *WHEN* ~config.toml~ sets ~worktree_root~ and ~TORCHO_WORKTREE_ROOT~ is set to another absolute path
@@ -57,6 +60,10 @@ unconfigured or outside roots.
 *** Scenario: The old worktree-root variable is not consulted
 - *WHEN* only ~HC_ORCH_WORKTREE_ROOT~ is set and no config root exists
 - *THEN* workspace creation refuses with ~worktree_root_unconfigured~ and no directory is created
+
+*** Scenario: Existing records keep their recorded paths
+- *WHEN* a workspace record written before the single-repository-slot layout stores a deeper path
+- *THEN* workspace list, handover, and removal operations use the recorded path unchanged, and no existing worktree is moved or deleted
 
 ** Requirement: Workspace record fields
 A workspace record SHALL carry ~workspace_id~, ~generation~, ~repo_id~, ~path~,

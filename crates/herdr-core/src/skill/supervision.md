@@ -112,7 +112,9 @@ the next command.
 ## Workspaces
 
 Set `worktree_root` in `~/.config/herdr-core/config.toml` or export `TORCHO_WORKTREE_ROOT` (the environment
-variable wins). When neither is set, `torcho workspace create` and `torcho delegate` refuse fail-closed with
+variable wins). The root is the shared parent directory for managed worktrees, such as `~/worktrees`, not a
+per-repository directory: each workspace is created at `<worktree_root>/<repo>/<workspace-name>`. When neither
+is set, `torcho workspace create` and `torcho delegate` refuse fail-closed with
 `worktree_root_unconfigured`; plain terminal commands stay unaffected. Failing closed matters because a
 guessed root could place a branch worktree inside the main checkout or another writer's tree, which would
 break the single-writer guarantee the lease is meant to prove. Plain terminal commands stay unaffected

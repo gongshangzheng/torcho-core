@@ -165,6 +165,7 @@ fn pruned_parent_classifies_orphaned_on_recover_and_pre_exit_verified_stays_in_h
     }
     std::fs::write(state_dir.join("terminals.json"), serde_json::to_vec(&registry).unwrap()).unwrap();
 
+    // Pre-fix records stay at their deeper recorded paths; recovery must not move them.
     let ws1_path = s.root.join("worktrees/repo/repo/ws1");
     let ws2_path = s.root.join("worktrees/repo/repo/ws2");
     std::fs::create_dir_all(&ws1_path).unwrap();
@@ -293,6 +294,7 @@ fn holder_lost_parks_needs_authority_with_blocked_lease_and_workspace_delegate_r
     registry.terminals.get_mut(&id1).unwrap().address = "t1".to_string();
     std::fs::write(state_dir.join("terminals.json"), serde_json::to_vec(&registry).unwrap()).unwrap();
 
+    // Pre-fix records stay at their deeper recorded paths; delegates must read them there.
     let ws_blocked = s.root.join("worktrees/repo/repo/ws-blocked");
     let ws_active = s.root.join("worktrees/repo/repo/ws-active");
     let ws_foreign = s.root.join("worktrees/foreign/foreign/ws-foreign");

@@ -80,7 +80,8 @@ pub struct Config {
     pub machine_timeout: Option<f64>,
     /// Hosted Herdr Cloud control plane URL (default https://cloud.herdr.dev).
     pub cloud_url: Option<String>,
-    /// Managed root directory for `torcho` git worktrees. `TORCHO_WORKTREE_ROOT` wins.
+    /// Shared parent directory for `torcho` git worktrees; each workspace lives
+    /// at `<worktree_root>/<repo>/<workspace>`. `TORCHO_WORKTREE_ROOT` wins.
     pub worktree_root: Option<String>,
     /// Host shared root directory for `torcho` worktree provisioning. `TORCHO_SHARED_ROOT` wins.
     pub shared_root: Option<String>,
@@ -188,7 +189,7 @@ fn worktree_root_unconfigured() -> RpcError {
     RpcError::new(
         KIND_WORKTREE_ROOT_UNCONFIGURED,
         "worktree_root is not configured",
-        "set worktree_root in $HOME/.config/herdr-core/config.toml or set TORCHO_WORKTREE_ROOT",
+        "set worktree_root in $HOME/.config/herdr-core/config.toml to the shared worktrees directory or set TORCHO_WORKTREE_ROOT",
     )
 }
 

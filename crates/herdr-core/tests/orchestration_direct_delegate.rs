@@ -549,7 +549,14 @@ fn direct_delegate_runs_without_openspec_and_covers_lifecycle_handover_and_audit
     let ws_path = PathBuf::from(ws["path"].as_str().expect("workspace path"));
     assert!(ws_path.is_dir(), "worktree exists: {}", ws_path.display());
     assert_ne!(ws_path, repo, "run uses a separate worktree");
-    assert!(ws["name"].as_str().is_some_and(|n| n.starts_with("run-")), "workspace keeps the short id name: {ws}");
+    let ws_name = ws["name"].as_str().expect("workspace name");
+    assert!(ws_name.starts_with("run-"), "workspace keeps the short id name: {ws}");
+    assert_eq!(
+        ws_path.canonicalize().unwrap(),
+        worktree_root.canonicalize().unwrap().join("repo").join(ws_name),
+        "workspace path uses one repository slot: {}",
+        ws_path.display()
+    );
     assert!(ws["branch"].as_str().is_some_and(|b| b.starts_with("torcho/")), "{ws}");
     let run_now = run_state(&s, &run1_id);
     assert!(run_now == "executing" || run_now == "settled", "first run executes: {run_now}");

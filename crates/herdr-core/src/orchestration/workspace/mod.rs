@@ -511,7 +511,7 @@ pub fn validate_root_containment(configured_root: &Path, requested_root: &Path) 
     Ok(canonical_requested)
 }
 
-/// The managed path for a workspace name inside a repository's root slot.
+/// The managed path for a workspace: `<root>/<repository slot name>/<workspace name>`.
 pub fn workspace_path(root: &Path, repo_name: &str, name: &str) -> Result<PathBuf, RpcError> {
     validate_single_segment("repository slot name", repo_name)?;
     validate_single_segment("workspace name", name)?;
@@ -522,6 +522,13 @@ pub fn workspace_path(root: &Path, repo_name: &str, name: &str) -> Result<PathBu
             "provide a path inside worktree_root".into(),
         ));
     }
+    if !root.is_absolute() {
+        return Err(err(
+            KIND_NAME,
+            format!("workspace root {} must be an absolute path", root.display()),
+            "set worktree_root to an absolute shared worktree directory".into(),
+        ));
+    }
     if root.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
         return Err(err(
             KIND_NAME,
@@ -529,7 +536,7 @@ pub fn workspace_path(root: &Path, repo_name: &str, name: &str) -> Result<PathBu
             "provide a direct path inside worktree_root".into(),
         ));
     }
-    let target = root.join(repo_name).join(repo_name).join(name);
+    let target = root.join(repo_name).join(name);
     if !target.starts_with(root) {
         return Err(err(
             KIND_NAME,
