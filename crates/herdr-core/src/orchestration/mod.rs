@@ -7,6 +7,7 @@
 
 pub mod admission;
 pub mod audit;
+pub mod authority;
 pub mod barrier;
 pub mod chain;
 pub mod dispatch_scope;
