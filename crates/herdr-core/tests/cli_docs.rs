@@ -386,7 +386,7 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         ("references/capabilities-and-tokens.md", &["coordinator token", "0600", "lease"][..]),
         ("references/admission-and-graph.md", &["resource window", "free CPU", "delegate"][..]),
         ("references/lifecycle-and-rounds.md", &["rounds[]", "final_text", "notes = false"][..]),
-        ("references/swarm.md", &["persisted: true", "needs_human", "swarm.monitor --wake"][..]),
+        ("references/swarm.md", &["persisted: true", "needs_authority", "swarm.monitor --wake"][..]),
     ] {
         let pointer = supervision
             .split_once(reference_path)
