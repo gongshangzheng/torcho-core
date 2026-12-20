@@ -15,6 +15,7 @@ pub use unix::*;
 use windows as os;
 
 pub mod fs_link;
+pub mod sandbox;
 
 #[cfg(unix)]
 mod unix_resume;
