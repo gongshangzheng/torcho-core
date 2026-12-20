@@ -85,7 +85,7 @@
 
 系统不在启动时把整本多智能体协作手册塞进系统提示词。轻量的纯函数选型评估器仅读取当前已观测信号（并行无冲突 ~ready~ 叶子数、是否存在明确客观验收门、是否强前后依赖、是否出现多轮探索分歧或失败重试、是否有跨子代理共享契约），判定是否命中选型转移点。
 
-当 Agent 调用 ~torcho graph~、~torcho delegate~、~torcho ls~ 或联动 ~openspec task next~ / ~openspec task done~ 时，若命中转移点，CLI 在常规输出末尾附带一句简短建议提示（单行、不超过 120 字符），由 Agent 自主决定是否执行状态转移。该提示不替代硬性权限门禁或验收前提。低 Token 注入严格收敛为 3 处精准时机：（1）Decision 末尾条件提示（不在 ~Group~ 内完全不提 ~Group~）；（2）~graph~ / ~report~ / ~decide~ 命中阈值时附 1 行提示；（3）角色契约仅保留 1 句总入口。
+当 Agent 调用 ~torcho graph~、~torcho delegate~、~torcho ls~ 或联动 ~openspec task next~ / ~openspec task done~ 时，若命中转移点，CLI 在常规输出末尾附带一句简短建议提示（单行、不超过 120 字符），由 Agent 自主决定是否执行状态转移。该提示不替代硬性权限门禁或验收前提。低 Token 注入严格收敛为 3 处精准时机：（1）Decision 渐进披露（初始仅附唯一内置 ~unknown~ 出口，选 ~unknown~ 后再给出当前可用的 ~forward_parent~ / ~post_group~ / ~needs_authority~；不在 ~Group~ 内完全不提 ~Group~）；（2）~graph~ / ~report~ / ~decide~ 命中阈值时附 1 行提示；（3）角色契约仅保留 1 句总入口。
 
 * Subagent Visibility Default and Low-Token Contracts
 
@@ -101,8 +101,8 @@
 
 为消除多选项决策中的默认偏差与重试死循环，本 Change 直接并入 Agent 选择器接口契约（在 Wave 3 ~core-wiring~ 接线，并由 Wave 4 CLI 暴露）：
 
-1. *无默认、无阻塞分类*：选择器不提供默认或推荐选项，不区分阻塞与非阻塞；仅列出全部合法选项及其含义，Agent 必须显式择一，无法决定时直接转入 ~Waiting(needs_authority)~。
-2. *统一提交入口*：所有决策通过 ~torcho decide <decision_id> --choice <option_id> --reason "<简短理由>"~ 提交，选项集合内置 ~needs_authority~。
+1. *无默认、无阻塞分类*：选择器不提供默认或推荐选项，不区分阻塞与非阻塞；初始 Decision 仅列业务合法选项与唯一内置出口 ~unknown~（「不知道」），不再预印 ~forward~/~Group~ 提示行；Agent 必须显式择一。
+2. *统一提交入口与渐进披露*：所有决策通过 ~torcho decide <decision_id> --choice <option_id> --reason "<简短理由>"~ 提交。仅当 Agent 选择 ~unknown~ 后，后端才返回二级转交 Decision，只列出该 Agent 当前实际可用的选项：~forward_parent~（若存在 ~parent_agent_uuid~）、~post_group~（仅当处于 ~Active~ ~Group~ 中，发至 Group 做单赢家原子 CAS 认领）与 ~needs_authority~（升级至具备权限的上级 Principal）。
 3. *无效选项直接挂起*：提交的 ~--choice~ 不在合法选项集合内时，引擎不返回错误重试循环，直接将该 ~Node~ 自动转为 ~Waiting(needs_authority)~ 挂起并记录提交原因。
 4. *强制审计理由*：所有选项（含 ~needs_authority~）均强制要求非空 ~--reason~，随决策记录一并持久化供审计追溯。
 5. *并入范围*：本契约作为本 Change 的正式组成部分，在 Wave 3 ~core-wiring~ 后端统一实现校验与转移，在 Wave 4 接入 CLI 与 OpenRPC Schema。

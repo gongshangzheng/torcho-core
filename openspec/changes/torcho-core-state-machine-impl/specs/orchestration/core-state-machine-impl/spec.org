@@ -76,19 +76,23 @@
 - *THEN* 消息仅写入历史不触发唤醒，非 owner ~Wake~ 被拒绝；仅 ~owner_agent_uuid~ 能单实体提交 ~Wake~
 
 ** Requirement: Lightweight collaboration-selection state machine emits contextual CLI hints
-系统 SHALL 依据并行叶子数、验收门、依赖强度与探索分歧评估选型转移点，仅在 3 处精准时机注入单行短提示：Decision 末尾条件提示（非 ~Group~ 不提 ~Group~）、~graph~/~report~/~decide~ 命中阈值时 1 行提示、角色契约仅留 1 句总入口。
+系统 SHALL 依据并行叶子数、验收门、依赖强度与探索分歧评估选型转移点，仅在 3 处精准时机注入：初始 Decision 仅附 ~unknown~（选后渐进披露，非 ~Group~ 不提 ~Group~）、~graph~/~report~/~decide~ 命中阈值时 1 行提示、角色契约仅留 1 句总入口。
 
 *** Scenario: Ready independent leaves trigger one-line claim_board hint
 - *WHEN* Agent 调用 ~torcho graph~ 且观测到多个无冲突 ~ready~ 叶子并具备客观验收标准
 - *THEN* 返回结果末尾附带一句简短的 ~claim_board~ 建议提示，不倾倒整本协作手册且不强制改变执行模式
 
 ** Requirement: Agent selector enforces explicit reasoned decisions
-Agent 选择器 SHALL 仅列合法选项及含义（无默认/推荐、无阻塞区分，内置 ~needs_authority~），以 ~(owner_agent_uuid, seq)~ 编号（本 Agent 内 ~dec-<N>~，跨 Agent ~<agent_short>/dec-<N>~），~option_id~ 用短语义 slug，支持定向 ~forward~ 与 ~Group~ 单赢家 CAS 认领，强制 ~--reason~；无效选项转 ~Waiting(needs_authority)~。
+Agent 选择器 SHALL 初始仅列业务选项与唯一内置 ~unknown~（无默认/推荐/阻塞分类），选 ~unknown~ 后才返回当前可用的 ~forward_parent~/~post_group~/~needs_authority~ 二级选项；按 ~(owner_agent_uuid, seq)~ 编 ~dec-<N>~，强制 ~--reason~，无效选项转 ~Waiting(needs_authority)~。
 
 *** Scenario: Valid choice commits with mandatory audit reason
 - *WHEN* Agent 以合法 ~--choice~ 与非空 ~--reason~ 提交 ~torcho decide~
 - *THEN* 系统记录该决策理由并提交对应转移；缺失 ~--reason~ 时拒绝提交
 
+*** Scenario: Unknown opens second-stage routing with available exits only
+- *WHEN* Agent 以 ~--choice unknown --reason "..."~ 提交初始决策
+- *THEN* 后端返回二级转交 Decision，仅含当前可用的 ~forward_parent~、~post_group~（单赢家 CAS 认领）与 ~needs_authority~
+
 *** Scenario: Invalid choice suspends directly to Waiting needs_authority
-- *WHEN* Agent 提交不在合法集合内的 ~--choice~ 或主动选择 ~needs_authority~
+- *WHEN* Agent 提交不在合法集合内的 ~--choice~ 或在二级转交中选择 ~needs_authority~
 - *THEN* 目标 ~Node~ 直接自动转入 ~Waiting(needs_authority)~ 挂起并保留审计记录，不返回重试循环错误
