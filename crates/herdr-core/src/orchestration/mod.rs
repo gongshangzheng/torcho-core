@@ -29,6 +29,7 @@ pub mod roles;
 pub mod run;
 pub mod sandbox;
 pub mod swarm;
+pub mod tspec_decision;
 pub mod types;
 pub mod workspace;
 
