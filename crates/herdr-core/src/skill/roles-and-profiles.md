@@ -138,5 +138,9 @@ or manage grants and templates. `.torcho/` is gitignored by default;
 `.torcho/groups/` holds readable message history only, while runtime cursors,
 locks, inboxes, and credentials stay in `~/.local/state/herdr-core/`.
 Cross-peer commands compare logical digests of `roles.json` and
-`provisioning.toml` across declared `peers` and fail closed with a config sync
-hint on drift, never syncing absolute paths or `coordinator.token`.
+`provisioning.toml` across declared `peers` in `~/.config/torcho/config.toml`
+and fail closed with a `torcho config sync` hint on drift, never syncing
+absolute paths or `coordinator.token`. Use `torcho config` (`list`, `enable`,
+`disable`, `digest`, `sync`) to manage optional components (`torcho-skill`,
+`herdr-sidebar`, recommended `openspec`, and read-only observed `agent-hooks`)
+and align policy configs across peers.
