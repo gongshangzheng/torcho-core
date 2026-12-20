@@ -136,3 +136,81 @@ executables, checked by SHA-256 and the bundle check where applicable. Bundles
 downloaded through a manifest verify under the strict signature policy; a
 custom `TORCHO_RELEASES_URL` does not loosen that check. Once hc runs from the
 bundle, a local update refuses to replace it with a bare executable.
+
+## Optional OS process sandbox
+
+`torcho delegate` offers explicit opt-in OS process sandboxing while keeping
+ordinary runs unsandboxed (`disabled`) by default. Role configuration files do
+not declare sandbox policy (D1). When requested, the CLI flags are:
+
+- `torcho delegate --sandbox readonly` or `torcho delegate --sandbox workspace-write-offline`
+- `torcho delegate --sandbox-git-commit` (D2: opt-in `.git` write when `git:commit=allow`)
+- `torcho delegate --sandbox-proxy-lock` (D4: opt-in single-file `cargo-window.lock` write)
+- `torcho delegate --sandbox-network` (opt-in outbound network when `net:outbound=allow`)
+
+The sandbox wraps only the managed PTY child process after role adapters run.
+It never wraps `herdr-core` or `holder`.
+
+### One-way permission projection
+
+Sandbox rules come solely from a read-only `ReadOnlyPermissionSnapshot`
+(`EffectivePermissionSnapshot`) and canonicalized runtime paths:
+
+- `GLOBAL_DENY_ACTIONS` (including `secrets:read coordinator.token`) are always
+  denied and override any conflicting allow rule.
+- `code:write` set to `ask` or `deny` (or omitted) projects to read-only; the
+  sandbox has no interactive approval callback.
+- `code:write` with `scope="*"` is bounded to the run's bound `workspace_dir`
+  and never grants write access to other host directories.
+- Each sandboxed run receives a private mode-0700 `SANDBOX_TMPDIR` under the
+  orchestration state directory. `state_root`, `coordinator.token`, and user
+  secret directories (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh`) are denied
+  read access; only the run's single `role_file` is re-allowed for reading.
+
+### Honest enforcement state
+
+Orchestration persists per-run enforcement state in `sandbox-states.json` with
+three distinct variants:
+
+- `disabled`: no sandbox was requested.
+- `enforced`: the OS sandbox wrapped the PTY child process; records `backend`,
+  `max_revocation_epoch`, and `active_grant_ids`.
+- `failed_closed`: a sandbox was requested but could not be enforced (errors:
+  `sandbox_unsupported_platform`, `sandbox_unavailable`, or
+  `sandbox_policy_invalid`); records `reason` and refuses to spawn an
+  unsandboxed terminal.
+
+OS sandbox policies are fixed when the child executes and cannot be hot-revoked
+in place. When `max_revocation_epoch` advances or a grant is revoked, core
+enforces isolation or terminates affected runs rather than claiming live policy
+downgrades.
+
+### Git, Cargo, and proxy boundaries
+
+- **Shared build cache residual risk**: when `target_dir` points at the shared
+  `/Volumes/LEGION_PSSD/toolchain/target/shared` directory and write access is
+  enabled, a sandboxed worker can overwrite another repository's build
+  artifacts. Serial builds remain mandatory across the shared target directory.
+- **D2 default no `.git` write**: `.git` stays non-writable unless
+  `torcho delegate --sandbox-git-commit` is passed and the snapshot grants `git:commit=allow`.
+  Enabling it allows writes to the linked worktree `git_dir` plus
+  `<git_common_dir>/objects`, `refs`, and `logs` (which carries a residual risk
+  of updating loose refs on other branches). The worktree `.git` pointer file,
+  `hooks/`, `config`, and `config.worktree` remain unconditionally denied.
+- **D3 `packed-refs.lock` denial**: `<git_common_dir>/packed-refs` and
+  `<git_common_dir>/packed-refs.lock` stay denied even with
+  `torcho delegate --sandbox-git-commit`. Git may print
+  `Unable to create '.../packed-refs.lock': Operation not permitted` during
+  commit while exiting `0` with the commit persisted.
+- **D4 proxy lock guidance**: when `torcho delegate --sandbox-proxy-lock` is enabled, the
+  sandbox grants single-file write access only to `cargo-window.lock` and
+  prepends `/usr/bin` to `PATH` so proxy wrapper scripts execute Apple system
+  `/usr/bin/python3` without exposing conda directories.
+
+### Platform support (phase 1)
+
+| Platform | Phase-1 status | Behavior when sandbox is requested |
+| --- | --- | --- |
+| macOS | Supported | Uses `/usr/bin/sandbox-exec` with minimal SBPL (`(literal "/")`, `/private/etc/ssl`, zero default `mach-lookup`, PTY `file-write*`/`file-ioctl`); missing binary returns `sandbox_unavailable` |
+| Linux | Phase-2 planned (`bwrap + seccomp`) | Fails closed with `sandbox_unsupported_platform` in phase 1; never silently downgrades |
+| Windows | Unsupported | Fails closed with `sandbox_unsupported_platform`; use WSL2 or a remote Linux machine |

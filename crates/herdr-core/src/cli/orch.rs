@@ -1226,4 +1226,66 @@ mod tests {
             .expect("authority revoke parses");
         assert!(matches!(revoke.cmd, Cmd::Authority { action: AuthorityCmd::Revoke(_) }));
     }
+
+    #[test]
+    fn sandbox_delegate_flags_parse() {
+        let default_run = Cli::try_parse_from(["torcho", "delegate", "/repo", "demo", "leaf-1", "--", "true"])
+            .expect("default delegate parses");
+        match default_run.cmd {
+            Cmd::Delegate(p) => {
+                assert_eq!(p.sandbox, None);
+                assert!(!p.sandbox_git_commit);
+                assert!(!p.sandbox_proxy_lock);
+                assert!(!p.sandbox_network);
+            }
+            _ => panic!("expected delegate"),
+        }
+
+        let sandboxed = Cli::try_parse_from([
+            "torcho",
+            "delegate",
+            "/repo",
+            "demo",
+            "leaf-1",
+            "--sandbox",
+            "workspace-write-offline",
+            "--sandbox-git-commit",
+            "--sandbox-proxy-lock",
+            "--sandbox-network",
+            "--",
+            "true",
+        ])
+        .expect("sandbox flags parse");
+        match sandboxed.cmd {
+            Cmd::Delegate(p) => {
+                assert_eq!(p.sandbox.as_deref(), Some("workspace-write-offline"));
+                assert!(p.sandbox_git_commit);
+                assert!(p.sandbox_proxy_lock);
+                assert!(p.sandbox_network);
+            }
+            _ => panic!("expected delegate"),
+        }
+
+        let readonly = Cli::try_parse_from([
+            "torcho",
+            "delegate",
+            "/repo",
+            "demo",
+            "leaf-1",
+            "--sandbox",
+            "readonly",
+            "--",
+            "true",
+        ])
+        .expect("readonly sandbox flag parses");
+        match readonly.cmd {
+            Cmd::Delegate(p) => {
+                assert_eq!(p.sandbox.as_deref(), Some("readonly"));
+                assert!(!p.sandbox_git_commit);
+                assert!(!p.sandbox_proxy_lock);
+                assert!(!p.sandbox_network);
+            }
+            _ => panic!("expected delegate"),
+        }
+    }
 }

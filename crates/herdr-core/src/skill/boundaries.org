@@ -167,12 +167,38 @@ profile 只作为增量补充，不能替换基线契约或删除禁止事项；
 代理，无 delegate、创建/合入/移除工作区或写租约权限，经尾部输出汇报。
 角色契约只注入角色说明，不改变报告捕获、验收与验证判定。
 
-** 沙箱与审批不属于 ~torcho~ 的运行契约
+** 沙箱与审批边界
 
-~torcho~ 自身不定义角色模型池、沙箱策略或审批档位；这些由调用方与宿主配置
-决定。~torcho~ 只保证它声明的事实：准入、租约、工作区身份、验收命令、退出与
-报告处置。运行在该层之上如何裁剪上下文、如何选择模型或如何处理审批，不写进
-~torcho~ 的运行记录，也不作为 ~torcho~ 行为解释的依据。
+~torcho~ 的默认运行与 ~role_config.rs~ 不声明沙箱策略（D1），审批 UI 也不属于
+~torcho~ 契约。调用方若显式传入 ~torcho delegate~ 的 opt-in 沙箱开关
+（~--sandbox~ 取 ~readonly~ 或 ~workspace-write-offline~，以及可选的
+~--sandbox-git-commit~、~--sandbox-proxy-lock~、~--sandbox-network~），OS 沙箱
+只包裹角色适配之后的 PTY 子进程，不包裹 ~herdr-core~ 或 ~holder~。
+
+策略来自 ~ReadOnlyPermissionSnapshot~ 的只读单向投影：~GLOBAL_DENY_ACTIONS~
+（含 ~secrets:read coordinator.token~）始终硬拒绝；~code:write~ 为 ~ask~ 或
+~deny~ 时投影为只读；~scope="*"~ 仍封顶在绑定的 ~workspace_dir~。每轮运行使用
+独立的 ~0700~ 私有 ~SANDBOX_TMPDIR~，硬拒绝读取 ~state_root~、
+~coordinator.token~ 与用户密钥目录，仅单文件特例放行当前运行的 ~role_file~。
+强制状态如实记录在 ~sandbox-states.json~ 中，区分 ~disabled~、~enforced~
+（含后端名、~max_revocation_epoch~ 与 ~active_grant_ids~）和 ~failed_closed~
+（含原因且拒绝启动无沙箱终端），禁止静默降级。策略在子进程 ~exec~ 时固化，
+不宣称运行期热撤销。
+
+已知边界与平台状态：
+- 共享 ~/Volumes/LEGION_PSSD/toolchain/target/shared~ 残余风险：放开可写后，
+  沙箱内 worker 理论上可覆写其他仓库的构建产物，仍须遵守全局串行构建约束。
+- D2/D3 Git 保护：默认拒绝写入 ~.git~；即使开启 ~--sandbox-git-commit~ 且快照
+  允许 ~git:commit=allow~，仍无条件拒绝工作区 ~.git~ 指针、~hooks/~、~config~、
+  ~config.worktree~ 以及公共目录的 ~packed-refs~ 与 ~packed-refs.lock~。提交时
+  git 可能打印 ~packed-refs.lock~ 无权限告警，但退出码仍为 ~0~ 且提交已落盘。
+- D4 代理锁指导：开启 ~--sandbox-proxy-lock~ 时仅单文件放行
+  ~cargo-window.lock~ 写入，并将 ~/usr/bin~ 置于 ~PATH~ 前部以调用系统
+  ~/usr/bin/python3~，避免暴露 conda 目录。
+- 一期平台支持：macOS 使用 ~/usr/bin/sandbox-exec~ 最小 SBPL（零默认
+  ~mach-lookup~、保留 PTY ~file-ioctl~，缺失二进制返回 ~sandbox_unavailable~）；
+  Linux 二期规划（~bwrap + seccomp~）与 Windows 一期不支持，显式请求时均以
+  ~sandbox_unsupported_platform~ 失败关闭，Windows 用户应改用 WSL2 或远端 Linux。
 
 * 代码无法替代的判断
 

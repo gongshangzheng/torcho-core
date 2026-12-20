@@ -10759,6 +10759,45 @@
           }
         },
         {
+          "description": "Explicit opt-in OS process sandbox mode (`readonly` or `workspace-write-offline`).",
+          "name": "sandbox",
+          "required": false,
+          "schema": {
+            "description": "Explicit opt-in OS process sandbox mode (`readonly` or `workspace-write-offline`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "D2 opt-in: allow protected git commit writes inside the sandbox when granted.",
+          "name": "sandbox_git_commit",
+          "required": false,
+          "schema": {
+            "description": "D2 opt-in: allow protected git commit writes inside the sandbox when granted.",
+            "type": "boolean"
+          }
+        },
+        {
+          "description": "Opt-in outbound network inside the sandbox (still gated by net:outbound=allow).",
+          "name": "sandbox_network",
+          "required": false,
+          "schema": {
+            "description": "Opt-in outbound network inside the sandbox (still gated by net:outbound=allow).",
+            "type": "boolean"
+          }
+        },
+        {
+          "description": "D4 opt-in: allow single-file cargo-window.lock proxy writes with system Python.",
+          "name": "sandbox_proxy_lock",
+          "required": false,
+          "schema": {
+            "description": "D4 opt-in: allow single-file cargo-window.lock proxy writes with system Python.",
+            "type": "boolean"
+          }
+        },
+        {
           "description": "Ordered chain steps submitted by RPC or passed in the JSON file named by --chain.",
           "name": "steps",
           "required": false,
