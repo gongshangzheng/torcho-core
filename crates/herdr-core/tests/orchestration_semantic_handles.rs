@@ -1,0 +1,157 @@
+#![cfg(unix)]
+
+mod common;
+
+use common::orchestration::{COORDINATOR, session_stopped, start};
+use herdr_core::orchestration::core_sm::{AgentRow, AgentState, AgentWindowMode, NodeRow, NodeState};
+use herdr_core::orchestration::core_store::CoreStore;
+use herdr_core::orchestration::sandbox::EnforcementState;
+use serde_json::json;
+
+const PARENT: &str = "11111111-1111-4111-8111-111111111111";
+const CHILD: &str = "22222222-2222-4222-8222-222222222222";
+const NODE: &str = "33333333-3333-4333-8333-333333333333";
+const MISSING: &str = "44444444-4444-4444-8444-444444444444";
+
+fn agent(id: &str, handle: String, parent: Option<&str>, state: AgentState) -> AgentRow {
+    AgentRow {
+        agent_uuid: id.into(),
+        handle,
+        display_name: id.into(),
+        revision: 0,
+        state,
+        parent_agent_uuid: parent.map(str::to_string),
+        worktree_uuid: None,
+        node_queue: vec![],
+        inbox: vec![],
+        worktree_retention_intent_key: None,
+        revocation_epoch: 0,
+        sandbox_state: EnforcementState::Disabled,
+        window_mode: AgentWindowMode::Visible,
+        terminal_address: None,
+    }
+}
+
+#[test]
+fn handles_resolve_and_survive_restart() {
+    let s = session_stopped();
+    let dir = s.root.join("state/herdr-core/test/orchestration");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut store = CoreStore::empty();
+    let parent = store.allocate_agent_handle("planner").unwrap();
+    let child = store.allocate_agent_handle("worker").unwrap();
+    let retired = store.allocate_agent_handle("worker").unwrap();
+    assert_eq!((&*parent, &*child, &*retired), ("planner-1", "worker-1", "worker-2"));
+    store.insert_agent(agent(PARENT, parent, None, AgentState::Ready)).unwrap();
+    store.insert_agent(agent(CHILD, child, Some(PARENT), AgentState::Active)).unwrap();
+    store.insert_agent(agent(MISSING, retired, Some(PARENT), AgentState::Failed)).unwrap();
+    let node = store.allocate_node_handle();
+    assert_eq!(node, "node-1");
+    store
+        .insert_node(NodeRow {
+            node_uuid: NODE.into(),
+            handle: node,
+            revision: 0,
+            state: NodeState::Active,
+            attempt: 1,
+            queue_reservation: None,
+            wait: None,
+            acceptance_gate: None,
+            code_writers: Default::default(),
+            deterministic_receipt: None,
+        })
+        .unwrap();
+    store.save(&dir).unwrap();
+    let mut reloaded = CoreStore::load(&dir).unwrap();
+    assert_eq!(reloaded.allocate_agent_handle("worker").unwrap(), "worker-3");
+    assert_eq!(reloaded.allocate_agent_handle("planner").unwrap(), "planner-2");
+    assert_eq!(reloaded.allocate_node_handle(), "node-2");
+    start(&s);
+    let mut conn = s.connect();
+    for id in [PARENT, "planner-1"] {
+        let result = conn.call(1, "agent.children", json!({"parent_agent_uuid": id}));
+        let children = result["result"]["children"].as_array().unwrap();
+        assert!(children.iter().any(|a| a["id"] == CHILD && a["handle"] == "worker-1"), "{result}");
+    }
+    for id in [CHILD, "worker-1"] {
+        let result = conn.call(2, "agent.parent", json!({"agent_uuid": id}));
+        assert_eq!(result["result"]["parent"]["id"], PARENT, "{result}");
+        assert_eq!(result["result"]["parent"]["handle"], "planner-1", "{result}");
+    }
+    for id in ["99999999-9999-4999-8999-999999999999", "unknown-99"] {
+        let result = conn.call(3, "agent.parent", json!({"agent_uuid": id}));
+        assert_eq!(result["error"]["data"]["kind"], "not_found", "{result}");
+    }
+    for id in ["99999999-9999-4999-8999-999999999999", "node-99"] {
+        let result = conn.call(
+            3,
+            "decision.open",
+            json!({"owner_agent_uuid": CHILD, "node_uuid": id,
+            "options": [{"option_id": "yes", "meaning": "proceed"}], "coordinator_token": COORDINATOR}),
+        );
+        assert_eq!(result["error"]["data"]["kind"], "not_found", "{result}");
+    }
+    let opened = conn.call(
+        4,
+        "decision.open",
+        json!({"owner_agent_uuid": "worker-1", "node_uuid": "node-1",
+        "options": [{"option_id": "yes", "meaning": "proceed"}], "coordinator_token": COORDINATOR}),
+    );
+    assert_eq!(opened["result"]["owner_handle"], "worker-1", "{opened}");
+    let submitted = conn.call(
+        5,
+        "decision.submit",
+        json!({"decision_id": "dec-1", "actor_agent_uuid": CHILD,
+        "choice": "yes", "reason": "proceed", "coordinator_token": COORDINATOR}),
+    );
+    assert_eq!(submitted["result"]["owner_handle"], "worker-1", "{submitted}");
+    assert_eq!(submitted["result"]["decision_id"], format!("{CHILD}:1"), "{submitted}");
+    drop(conn);
+    s.json(&["server", "stop"]);
+    start(&s);
+    let result = s.connect().call(6, "agent.parent", json!({"agent_uuid": "worker-1"}));
+    assert_eq!(result["result"]["parent"]["id"], PARENT, "{result}");
+}
+
+#[test]
+fn duplicate_import_reports_all_candidates() {
+    let s = session_stopped();
+    let dir = s.root.join("state/herdr-core/test/orchestration");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut store = CoreStore::empty();
+    for id in [PARENT, CHILD] {
+        store.state_mut().agents.insert(id.into(), agent(id, "worker-1".into(), None, AgentState::Ready));
+    }
+    for id in [PARENT, CHILD] {
+        store.state_mut().nodes.insert(
+            id.into(),
+            NodeRow {
+                node_uuid: id.into(),
+                handle: "node-1".into(),
+                revision: 0,
+                state: NodeState::Active,
+                attempt: 1,
+                queue_reservation: None,
+                wait: None,
+                acceptance_gate: None,
+                code_writers: Default::default(),
+                deterministic_receipt: None,
+            },
+        );
+    }
+    store.save(&dir).unwrap();
+    start(&s);
+    let result = s.connect().call(1, "agent.parent", json!({"agent_uuid": "worker-1"}));
+    assert_eq!(result["error"]["data"]["kind"], "invalid_params", "{result}");
+    let message = result["error"]["message"].as_str().unwrap();
+    assert!(message.contains(PARENT) && message.contains(CHILD), "{result}");
+    let result = s.connect().call(
+        2,
+        "decision.open",
+        json!({"owner_agent_uuid": PARENT, "node_uuid": "node-1",
+        "options": [{"option_id": "yes", "meaning": "proceed"}], "coordinator_token": COORDINATOR}),
+    );
+    assert_eq!(result["error"]["data"]["kind"], "invalid_params", "{result}");
+    let message = result["error"]["message"].as_str().unwrap();
+    assert!(message.contains(PARENT) && message.contains(CHILD), "{result}");
+}

@@ -50,6 +50,7 @@ impl Drop for ScratchDir {
 fn node(id: &str, state: NodeState) -> NodeRow {
     NodeRow {
         node_uuid: id.into(),
+        handle: id.into(),
         revision: 0,
         state,
         attempt: 0,
@@ -64,6 +65,7 @@ fn node(id: &str, state: NodeState) -> NodeRow {
 fn agent(id: &str, state: AgentState, parent: Option<&str>, worktree: Option<&str>) -> AgentRow {
     AgentRow {
         agent_uuid: id.into(),
+        handle: id.into(),
         display_name: id.into(),
         revision: 0,
         state,

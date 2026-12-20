@@ -23,6 +23,7 @@ fn seed_core_state(s: &Session) {
     let mut store = CoreStore::empty();
     let mk_agent = |id: &str, state: AgentState, parent: Option<&str>| herdr_core::orchestration::core_sm::AgentRow {
         agent_uuid: id.into(),
+        handle: id.into(),
         display_name: format!("{id} summary"),
         revision: 0,
         state,
@@ -42,6 +43,7 @@ fn seed_core_state(s: &Session) {
     store
         .insert_node(NodeRow {
             node_uuid: "node-1".into(),
+            handle: "node-1".into(),
             revision: 0,
             state: NodeState::Active,
             attempt: 1,
@@ -55,6 +57,7 @@ fn seed_core_state(s: &Session) {
     store
         .insert_node(NodeRow {
             node_uuid: "node-ready".into(),
+            handle: "node-ready".into(),
             revision: 0,
             state: NodeState::Ready,
             attempt: 0,

@@ -16,7 +16,7 @@ pub fn encode_core_state(rows: &[Value]) -> Vec<u8> {
         executions.insert(format!("{id}:{attempt}"), row.clone());
     }
     serde_json::to_vec_pretty(&json!({
-        "format_version": 1,
+        "format_version": 2,
         "executions": executions,
     }))
     .expect("encode core-state.json")
@@ -109,9 +109,9 @@ pub fn prepend_path(s: &mut Session, dir: &Path) {
 }
 
 pub fn attach_tspec_bin(s: &mut Session) -> Option<PathBuf> {
-    let tspec = std::env::var_os("TSPEC").map(PathBuf::from).or_else(|| {
-        std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join("tspec")).find(|p| p.exists())
-    })?;
+    let tspec = std::env::var_os("TSPEC")
+        .map(PathBuf::from)
+        .or_else(|| std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join("tspec")).find(|p| p.exists()))?;
     let node = std::env::var_os("HC_TEST_NODE")
         .map(PathBuf::from)
         .filter(|p| p.exists())
