@@ -488,6 +488,16 @@ Check is strictly read-only, reports each managed path and state, and exits non-
 on any missing, differing, or unreadable file; neither verb connects to core. Report
 every managed path with its state item by item, not as one summary statement.
 
+## Authority and three-tier permissions
+
+Roles are composable permission template abstractions; runtime gates check
+active grants only, and short prompts (including `identity_prompt`) are one-way
+read-only summaries that never grant authority. Permissions resolve to `allow`
+(proceed), `ask` (suspend with `needs_authority` and grant one-time scoped
+approval), or `deny` (`permission_denied`, never requestable). See
+`references/roles-and-profiles.md` for `torcho authority`, four-source role
+JSON rules, `.torcho/` gitignore isolation, and `torcho config sync`.
+
 ## Deploy and manage the Herdr Desktop sidebar
 
 The full sidebar handbook lives in `references/herdr-sidebar.md`, outside this

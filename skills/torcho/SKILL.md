@@ -39,3 +39,9 @@ For worktree provisioning (`TORCHO_SHARED_ROOT`, `.torcho/provisioning.toml`,
 `references/worktree-provisioning.md` bundled with `torcho --skill`.
 For the Herdr window (spaces, tabs, layouts, mods, what is shown),
 run `herdr-app --skill`.
+
+Roles are composable permission template abstractions: runtime gates check
+active grants only, prompts (including `identity_prompt`) are one-way read-only
+summaries that never grant authority, `ask` suspends with `needs_authority` for
+a single-use scoped approval, and `deny` returns `permission_denied` and cannot
+be requested.

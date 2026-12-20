@@ -18,14 +18,50 @@ use std::path::PathBuf;
 pub struct RoleArgs {
     /// Work role to describe; omitted lists all ten, exits 1 when any profile is invalid.
     pub role: Option<String>,
-    /// Checkout whose .torcho/roles profiles are read; defaults to the current directory.
+    /// Checkout whose .torcho/roles and .torcho/config/roles.json profiles are read; defaults to the current directory.
     #[arg(long)]
     pub checkout: Option<PathBuf>,
+    /// Inspect a fourth-source role JSON file offline under strict allowlist validation.
+    #[arg(long = "role-file")]
+    pub role_file: Option<PathBuf>,
+    /// Inspect an inline fourth-source role JSON payload offline under strict allowlist validation.
+    #[arg(long = "role-json")]
+    pub role_json: Option<String>,
 }
 
 pub fn run(args: RoleArgs, _json: bool) -> Result<(Option<Out>, i32), RpcError> {
     let checkout = checkout(args.checkout)?;
     let roots = Roots::from_env(&checkout);
+    if args.role_file.is_some() && args.role_json.is_some() {
+        return Err(RpcError::invalid_params("pass either --role-file or --role-json, not both"));
+    }
+    if args.role_file.is_some() || args.role_json.is_some() {
+        let input = match (args.role_file.as_deref(), args.role_json.as_deref()) {
+            (Some(path), None) => role_config::templates::DispatchRoleInput::RoleFile(path),
+            (None, Some(text)) => role_config::templates::DispatchRoleInput::InlineJson(text),
+            _ => unreachable!("checked mutual exclusion above"),
+        };
+        let tpl =
+            role_config::templates::resolve_role_template(args.role.as_deref().unwrap_or(""), &roots, Some(input))?;
+        let preset = tpl.preset.as_deref().unwrap_or("none");
+        let mut human = format!(
+            "name: {}\nsource: {}\npreset: {}\ncontent_digest: {}\n",
+            tpl.name, tpl.source, preset, tpl.content_digest
+        );
+        for (action, tier) in &tpl.rules {
+            human.push_str(&format!("  {action}: {tier:?}\n"));
+        }
+        human.push_str("note: identity_prompt and derived summaries are read-only and never grant authority; deny cannot be requested (permission_denied); ask suspends with needs_authority\n");
+        let value = json!({
+            "name": tpl.name,
+            "source": tpl.source,
+            "preset": preset,
+            "content_digest": tpl.content_digest,
+            "rules": tpl.rules,
+            "identity_prompt": tpl.identity_prompt,
+        });
+        return Ok((Some(Out { human, json: value }), 0));
+    }
     match args.role {
         Some(word) => detail(&roots, WorkRole::parse(&word)?),
         None => list(&roots),

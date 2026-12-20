@@ -80,6 +80,11 @@ enum Cmd {
     Id,
     /// Show one work role's permissions, lifecycle defaults, delegation targets, and profile. No ROLE lists all ten.
     Role(RoleArgs),
+    /// Inspect grants, revoke chains, approve one-time Ask requests, or switch agent roles.
+    Authority {
+        #[command(subcommand)]
+        action: AuthorityCmd,
+    },
     /// Swarm boards: roster, messages, directed wakeup, wait, and stall monitor.
     Swarm {
         #[command(subcommand)]
@@ -158,6 +163,88 @@ struct LeasedReleaseArgs {
     pub caller: Option<String>,
     #[arg(skip)]
     pub coordinator_token: Option<String>,
+}
+
+#[derive(Subcommand)]
+enum AuthorityCmd {
+    /// List active and historical permission grants and optional read-only snapshot.
+    List(AuthorityListArgs),
+    /// Cascade-revoke a grant and derived grants, preserving uncertain in-flight effects.
+    Revoke(AuthorityRevokeArgs),
+    /// Approve a pending needs_authority request and issue a single-use scoped grant.
+    Approve(AuthorityApproveArgs),
+    /// Atomically switch a running agent's role under parent strict proper subset ceiling.
+    RoleSwitch(AuthorityRoleSwitchArgs),
+    /// Export a read-only EffectivePermissionSnapshot for prompt rendering or OS sandbox.
+    Snapshot(AuthoritySnapshotArgs),
+}
+
+#[derive(clap::Args)]
+struct AuthorityListArgs {
+    /// Principal selector as `human:<id>` or `agent:<uuid>`.
+    #[arg(long)]
+    pub principal: Option<String>,
+}
+
+#[derive(clap::Args)]
+struct AuthorityRevokeArgs {
+    pub grant_id: String,
+    /// In-flight effect ids to keep observable as unknown pending reconciliation.
+    #[arg(long = "active-effect")]
+    pub active_effects: Vec<String>,
+}
+
+#[derive(clap::Args)]
+struct AuthorityApproveArgs {
+    #[arg(long)]
+    pub request_id: String,
+    /// Approving principal as `human:<id>` or `agent:<uuid>`.
+    #[arg(long)]
+    pub approver: String,
+    #[arg(long)]
+    pub approver_grant_id: String,
+    #[arg(long)]
+    pub expected_digest: String,
+    #[arg(long)]
+    pub new_grant_id: String,
+}
+
+#[derive(clap::Args)]
+struct AuthorityRoleSwitchArgs {
+    #[arg(long)]
+    pub actor: String,
+    #[arg(long)]
+    pub target_agent: String,
+    #[arg(long)]
+    pub parent_grant_id: String,
+    #[arg(long)]
+    pub new_grant_id: String,
+    #[arg(long)]
+    pub role_name: String,
+    #[arg(long = "role-file")]
+    pub role_file: Option<String>,
+    #[arg(long = "role-json")]
+    pub role_json: Option<String>,
+    #[arg(long)]
+    pub scope: String,
+    #[arg(long)]
+    pub expires_at_ms: Option<u64>,
+    #[arg(long)]
+    pub budget_limit: Option<u64>,
+    #[arg(long = "identity-prompt")]
+    pub identity_prompt: Option<String>,
+    #[arg(long)]
+    pub worktree_uuid: Option<String>,
+    #[arg(long)]
+    pub node_attempt: Option<u32>,
+    #[arg(long)]
+    pub checkout: Option<PathBuf>,
+}
+
+#[derive(clap::Args)]
+struct AuthoritySnapshotArgs {
+    /// Principal selector as `human:<id>` or `agent:<uuid>`.
+    pub principal: String,
 }
 
 #[derive(clap::Args)]
@@ -391,12 +478,225 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
         Cmd::Graph(p) => one(&paths, "graph.list", to(&p))?,
         Cmd::Doctor(args) => doctor(&paths, args)?,
         Cmd::Id => id(&paths)?,
+        Cmd::Authority { action } => run_authority(&paths, action)?,
         Cmd::Swarm { action } => return super::swarm::run(&paths, action),
         Cmd::Role(_) => unreachable!("role returns before resolving paths"),
         Cmd::Skill { .. } => unreachable!("skill commands return before resolving paths"),
     };
     let _ = json;
     Ok((Some(out), 0))
+}
+
+fn parse_principal(raw: &str) -> Result<crate::orchestration::authority::Principal, RpcError> {
+    use crate::orchestration::authority::Principal;
+    let p = if let Some(id) = raw.strip_prefix("human:") {
+        Principal::Human(id.into())
+    } else if let Some(id) = raw.strip_prefix("agent:") {
+        Principal::Agent(id.into())
+    } else {
+        return Err(RpcError::invalid_params(format!("principal {raw:?} must use `human:<id>` or `agent:<uuid>`")));
+    };
+    p.validate()?;
+    Ok(p)
+}
+
+fn load_local_authority_store(
+    dir: &Path,
+) -> Result<(crate::orchestration::types::AuthorityFile, crate::orchestration::authority::AuthorityStore), RpcError> {
+    let file = crate::orchestration::persistence::load_authority(dir)?;
+    let mut store = crate::orchestration::authority::AuthorityStore::new();
+    for grant in file.grants.values().cloned() {
+        store.restore_grant(grant)?;
+    }
+    for req in file.pending_requests.values().cloned() {
+        let _ = store.submit_request(req);
+    }
+    for (node_id, writers) in &file.node_writers {
+        for writer in writers {
+            store.record_code_write(node_id, &crate::orchestration::authority::Principal::Agent(writer.clone()));
+        }
+    }
+    Ok((file, store))
+}
+
+fn run_authority(paths: &Paths, action: AuthorityCmd) -> Result<Out, RpcError> {
+    let dir = paths.state.join(crate::orchestration::DIR);
+    let now = crate::runtime::now_ms();
+    match action {
+        AuthorityCmd::List(args) => {
+            let principal = args.principal.as_deref().map(parse_principal).transpose()?;
+            let (file, store) = load_local_authority_store(&dir)?;
+            let grants: Vec<_> =
+                file.grants.into_values().filter(|g| principal.as_ref().is_none_or(|who| &g.grantee == who)).collect();
+            let snapshot = principal.as_ref().map(|who| store.snapshot_for(who, now));
+            let value = json!({"grants": grants, "snapshot": snapshot});
+            let human = format!(
+                "{} grant(s); deny actions return permission_denied (not requestable), ask actions suspend with needs_authority",
+                grants.len()
+            );
+            Ok(Out { human, json: value })
+        }
+        AuthorityCmd::Revoke(args) => {
+            let (mut file, mut store) = load_local_authority_store(&dir)?;
+            let refs: Vec<&str> = args.active_effects.iter().map(String::as_str).collect();
+            let report = crate::orchestration::run::authority_gate::revoke_and_record_uncertain_effects(
+                &mut store,
+                &args.grant_id,
+                &refs,
+            )?;
+            for id in &report.revocation.revoked_grants {
+                if let Some(updated) = store.grant(id).cloned() {
+                    file.grants.insert(id.clone(), updated);
+                }
+            }
+            for req_id in &report.revocation.revoked_requests {
+                if let Some(updated) = store.request(req_id).cloned() {
+                    file.pending_requests.insert(req_id.clone(), updated);
+                }
+            }
+            let persistence = crate::orchestration::persistence::AuthorityPersistence::new(&dir)
+                .map_err(|e| RpcError::internal(format!("cannot open authority writer: {e}")))?;
+            persistence.save_deferred(file);
+            persistence
+                .flush_blocking()
+                .map_err(|e| RpcError::internal(format!("cannot flush authority table: {e}")))?;
+            let _ = crate::orchestration::audit::AuthorityAudit::new(&dir).append(
+                &crate::orchestration::audit::AuthorityAuditEvent::CascadeRevoked {
+                    root_grant_id: args.grant_id,
+                    revoked_grants: report.revocation.revoked_grants.clone(),
+                    revoked_one_time_grants: report.revocation.revoked_one_time_grants.clone(),
+                    revoked_requests: report.revocation.revoked_requests.clone(),
+                    ms: now,
+                },
+            );
+            let human = format!(
+                "revoked {} grant(s), {} one-time grant(s), {} pending request(s); {} uncertain in-flight effect(s)",
+                report.revocation.revoked_grants.len(),
+                report.revocation.revoked_one_time_grants.len(),
+                report.revocation.revoked_requests.len(),
+                report.uncertain_in_flight.len()
+            );
+            Ok(Out { human, json: serde_json::to_value(report).unwrap_or_default() })
+        }
+        AuthorityCmd::Approve(args) => {
+            let approver = parse_principal(&args.approver)?;
+            let (mut file, mut store) = load_local_authority_store(&dir)?;
+            let grant = store.approve_request(
+                &args.request_id,
+                &approver,
+                &args.approver_grant_id,
+                &args.expected_digest,
+                args.new_grant_id,
+                now,
+            )?;
+            if let Some(req) = store.request(&args.request_id).cloned() {
+                file.pending_requests.insert(args.request_id.clone(), req);
+            }
+            file.grants.insert(grant.grant_id.clone(), grant.clone());
+            let persistence = crate::orchestration::persistence::AuthorityPersistence::new(&dir)
+                .map_err(|e| RpcError::internal(format!("cannot open authority writer: {e}")))?;
+            persistence.save_deferred(file);
+            persistence
+                .flush_blocking()
+                .map_err(|e| RpcError::internal(format!("cannot flush authority table: {e}")))?;
+            let _ = crate::orchestration::audit::AuthorityAudit::new(&dir).append(
+                &crate::orchestration::audit::AuthorityAuditEvent::OneTimeGrantIssued {
+                    request_id: args.request_id,
+                    grant_id: grant.grant_id.clone(),
+                    approver,
+                    requester: grant.grantee.clone(),
+                    action: grant.rules.first().map(|r| r.action.clone()).unwrap_or_default(),
+                    scope: grant.rules.first().map(|r| r.scope.clone()).unwrap_or_default(),
+                    params_digest: grant.bound_params_digest.clone().unwrap_or_default(),
+                    ms: now,
+                },
+            );
+            let human = format!("issued one-time grant {} (single use, long-term unchanged)", grant.grant_id);
+            Ok(Out { human, json: json!({"grant": grant}) })
+        }
+        AuthorityCmd::RoleSwitch(args) => {
+            use crate::orchestration::role_config::templates::{DispatchRoleInput, resolve_role_template};
+            if args.role_file.is_some() && args.role_json.is_some() {
+                return Err(RpcError::invalid_params("pass either --role-file or --role-json, not both"));
+            }
+            let actor = parse_principal(&args.actor)?;
+            let target_agent = parse_principal(&args.target_agent)?;
+            let checkout = args.checkout.unwrap_or_else(|| PathBuf::from("."));
+            let roots = crate::orchestration::role_config::Roots::from_env(&checkout);
+            let dispatch = match (args.role_file.as_deref(), args.role_json.as_deref()) {
+                (Some(path), None) => Some(DispatchRoleInput::RoleFile(Path::new(path))),
+                (None, Some(json)) => Some(DispatchRoleInput::InlineJson(json)),
+                _ => None,
+            };
+            let template = resolve_role_template(&args.role_name, &roots, dispatch)?;
+            let (mut file, mut store) = load_local_authority_store(&dir)?;
+            let receipt = crate::orchestration::admission::switch_agent_role_atomic(
+                &mut store,
+                &crate::orchestration::admission::RoleSwitchRequest {
+                    actor: &actor,
+                    target_agent: &target_agent,
+                    parent_grant_id: &args.parent_grant_id,
+                    new_grant_id: &args.new_grant_id,
+                    template: &template,
+                    scope: &args.scope,
+                    expires_at_ms: args.expires_at_ms,
+                    budget_limit: args.budget_limit,
+                    identity_prompt_override: args.identity_prompt.as_deref(),
+                    worktree_uuid: args.worktree_uuid.as_deref(),
+                    node_attempt: args.node_attempt,
+                    now_ms: now,
+                },
+            )?;
+            for id in &receipt.revoked_grants {
+                if let Some(updated) = store.grant(id).cloned() {
+                    file.grants.insert(id.clone(), updated);
+                }
+            }
+            if let Some(new_grant) = store.grant(&receipt.new_grant_id).cloned() {
+                file.grants.insert(receipt.new_grant_id.clone(), new_grant);
+            }
+            let persistence = crate::orchestration::persistence::AuthorityPersistence::new(&dir)
+                .map_err(|e| RpcError::internal(format!("cannot open authority writer: {e}")))?;
+            persistence.save_deferred(file);
+            persistence
+                .flush_blocking()
+                .map_err(|e| RpcError::internal(format!("cannot flush authority table: {e}")))?;
+            let _ = crate::orchestration::audit::AuthorityAudit::new(&dir).append(
+                &crate::orchestration::audit::AuthorityAuditEvent::RoleSwitched {
+                    agent_uuid: target_agent.agent_uuid().unwrap_or_default().into(),
+                    actor,
+                    from_preset: None,
+                    to_preset: template.preset.clone(),
+                    source: template.source.into(),
+                    content_digest: Some(template.content_digest),
+                    revoked_grants: receipt.revoked_grants.clone(),
+                    new_grant_ids: vec![receipt.new_grant_id.clone()],
+                    ms: now,
+                },
+            );
+            let value = json!({
+                "revoked_grants": receipt.revoked_grants,
+                "new_grant_id": receipt.new_grant_id,
+                "derived_prompt": receipt.derived_prompt,
+                "worktree_uuid_preserved": receipt.worktree_uuid_preserved,
+                "node_attempt_preserved": receipt.node_attempt_preserved,
+            });
+            let human = format!(
+                "switched role to {} (new grant {}, revoked {} old grant(s)); derived prompt is read-only",
+                args.role_name,
+                receipt.new_grant_id,
+                receipt.revoked_grants.len()
+            );
+            Ok(Out { human, json: value })
+        }
+        AuthorityCmd::Snapshot(args) => {
+            let principal = parse_principal(&args.principal)?;
+            let (_, store) = load_local_authority_store(&dir)?;
+            let snapshot = store.snapshot_for(&principal, now);
+            let human = crate::orchestration::role_adapters::render_permission_prompt(&snapshot, None);
+            Ok(Out { human, json: json!({"snapshot": snapshot}) })
+        }
+    }
 }
 
 fn id(paths: &Paths) -> Result<Out, RpcError> {
@@ -589,7 +889,19 @@ mod tests {
             assert!(crate::api::METHOD_NAMES.contains(method), "method {method} for verb {verb} is not registered");
         }
         for verb in &verbs {
-            if matches!(verb.as_str(), "doctor" | "id" | "role" | "skill install" | "skill check") {
+            if matches!(
+                verb.as_str(),
+                "doctor"
+                    | "id"
+                    | "role"
+                    | "skill install"
+                    | "skill check"
+                    | "authority list"
+                    | "authority revoke"
+                    | "authority approve"
+                    | "authority role-switch"
+                    | "authority snapshot"
+            ) {
                 continue;
             }
             assert_eq!(map.iter().filter(|(v, _)| v == verb).count(), 1, "verb {verb} maps to exactly one method");
@@ -872,5 +1184,46 @@ mod tests {
             }
             _ => panic!("expected workspace cleanup-output"),
         }
+    }
+
+    #[test]
+    fn authority_subcommands_and_role_json_flags_parse() {
+        let delegate = Cli::try_parse_from([
+            "torcho",
+            "delegate",
+            "/repo",
+            "demo",
+            "leaf-1",
+            "--role-json",
+            r#"{"name":"AdHoc","permissions":{"rules":{"repo:read":"allow"}}}"#,
+            "--identity-prompt",
+            "read only",
+            "--",
+            "true",
+        ])
+        .expect("delegate parses role-json flags");
+        assert!(matches!(delegate.cmd, Cmd::Delegate(p) if p.role_json.is_some() && p.identity_prompt.is_some()));
+
+        let approve = Cli::try_parse_from([
+            "torcho",
+            "authority",
+            "approve",
+            "--request-id",
+            "r1",
+            "--approver",
+            "agent:arch-1",
+            "--approver-grant-id",
+            "g-arch",
+            "--expected-digest",
+            "abc",
+            "--new-grant-id",
+            "g-tmp-1",
+        ])
+        .expect("authority approve parses");
+        assert!(matches!(approve.cmd, Cmd::Authority { action: AuthorityCmd::Approve(_) }));
+
+        let revoke = Cli::try_parse_from(["torcho", "authority", "revoke", "g-arch", "--active-effect", "fx-1"])
+            .expect("authority revoke parses");
+        assert!(matches!(revoke.cmd, Cmd::Authority { action: AuthorityCmd::Revoke(_) }));
     }
 }

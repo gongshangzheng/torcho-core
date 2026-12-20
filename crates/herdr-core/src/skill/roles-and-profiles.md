@@ -109,3 +109,35 @@ program is `pi` or such a path. The adapter inserts deduplicated `--skill`
 arguments and `--append-system-prompt <role_file>` before `--` or positional
 arguments; `--no-skills` and `-ns` skip skill injection. Unknown agents and
 wrapper scripts are left unchanged by the adapter.
+
+### Authority table, four-source role JSON, and derived prompts
+
+Roles are composable abstractions over preset permission templates rather than
+runtime authorization checks. Runtime gates check active grant records only,
+never role names or prompt text. Role templates resolve in four layers (later
+layers override matching names): built-in presets (`Architect`, `Planner`,
+`Executor`, `Verifier`, `Researcher`), user
+`$XDG_CONFIG_HOME/torcho/roles.json` (falling back to
+`~/.config/torcho/roles.json`), optional repo `<checkout>/.torcho/config/roles.json`,
+and dispatch-time `--role-file <path>` or `--role-json <json>`. Every JSON
+entry uses `deny_unknown_fields` and permits only `name`, `permissions`, and
+optional `identity_prompt`. Delegation enforces strict proper subset attenuation
+(`child ⊂ parent`), global `deny` redlines (`secrets:read coordinator.token`)
+cannot be overridden, and `VerificationPassed` forbids self-verification by the
+node's code writer.
+
+Short permission prompts and custom `identity_prompt` framing are strictly
+one-way read-only summaries derived from the effective grant snapshot and never
+grant or expand authority. Permissions follow three tiers: `allow` proceeds,
+`ask` suspends with `needs_authority` pointing to a matching `Principal`
+(`human` or explicitly authorized `agent`) and grants only a single-use scoped
+temporary grant upon approval, and `deny` returns `permission_denied`
+immediately and cannot be requested. Use `torcho authority` (`list`, `revoke`,
+`approve`, `role-switch`, `snapshot`) and `torcho role --role-file/--role-json`
+to inspect or manage grants and templates. `.torcho/` is gitignored by default;
+`.torcho/groups/` holds readable message history only, while runtime cursors,
+locks, inboxes, and credentials stay in `~/.local/state/herdr-core/`.
+Cross-peer commands compare logical digests of `roles.json` and
+`provisioning.toml` across declared `peers` and fail closed with a
+`torcho config sync` hint on drift, never syncing absolute paths or
+`coordinator.token`.
