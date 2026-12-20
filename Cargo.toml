@@ -13,6 +13,14 @@ lto = "fat"
 codegen-units = 1
 strip = true
 
+# Local installs skip fat LTO and enable incremental codegen for faster rebuilds.
+[profile.release-local]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+strip = false
+
 # On top of clippy's defaults (CI denies warnings).
 [workspace.lints.clippy]
 dbg_macro = "warn"

@@ -54,7 +54,7 @@ if [ -z "$target_dir" ]; then
   exit 1
 fi
 
-nice -n 10 cargo build --locked --release --bins
+nice -n 10 cargo build --locked --profile release-local --bins
 
 bin="${HC_INSTALL_DIR:-$HOME/.local/bin}"
 share_base="$HOME/.local/share/herdr-core"
@@ -90,19 +90,19 @@ archive_entry torcho
 ln -sfn "$backup" "$rollback_root/latest"
 
 if [ "$(uname -s)" = Darwin ]; then
-  app="$target_dir/release/Herdr Core.app"
+  app="$target_dir/release-local/Herdr Core.app"
   rm -rf "$app"
-  sh scripts/mac-bundle "$target_dir/release/herdr-core" "$app"
+  sh scripts/mac-bundle "$target_dir/release-local/herdr-core" "$app"
   bash scripts/mac-sign "$app"
   codesign --verify --strict "$app"
   "$app/Contents/MacOS/herdr-core" --hc-install-bundle "$app/Contents/MacOS/herdr-core" "$bin/herdr-core"
 else
-  install -m 755 "$target_dir/release/herdr-core" "$bin/herdr-core.new"
+  install -m 755 "$target_dir/release-local/herdr-core" "$bin/herdr-core.new"
   mv -f "$bin/herdr-core.new" "$bin/herdr-core"
 fi
 
 [ -e "$bin/hc" ] || [ -L "$bin/hc" ] || ln -s herdr-core "$bin/hc"
-install -m 755 "$target_dir/release/torcho" "$bin/torcho.new"
+install -m 755 "$target_dir/release-local/torcho" "$bin/torcho.new"
 if [ "$(uname -s)" = Darwin ]; then
   bash scripts/mac-sign "$bin/torcho.new" dev.herdr.torcho
 fi
