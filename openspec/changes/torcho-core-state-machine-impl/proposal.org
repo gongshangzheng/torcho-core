@@ -1,0 +1,98 @@
+#+TITLE: 新核心状态机实施规划与旧实现清理（torcho-core-state-machine-impl）
+#+LANGUAGE: zh-CN
+
+* 背景与规划门禁
+
+本地 ~master~（~b6c22b9~）已合入并本机安装四项关键前置能力：~torcho-os-sandbox~（~5481adf~）、~torcho-authority-and-permissions~（~955607b~ / ~9de4c0d~ / ~b6c22b9~）、~torcho-dispatch-scope~（~e99532f~）与 ~torcho-worktree-provisioning~（~a5f302c~）。与此同时，旧的 9 态 ~Run::State~、~NeedsHuman~ / ~Coordinator~ 残留、~Lease~ 接口以及多份分散持久化文件仍在仓库内并存。
+
+本 Change 专门用于讨论并收敛新核心状态机的实施路线、旧实现一次性清理清单，以及 ~herdr-core~（HC）底层与 Torcho 上层的职责分层。本阶段严格遵守规划门禁，仅创建 ~.openspec.yaml~（~skip_specs: true~）与本 ~proposal.org~，在所有者确认 Open Questions 前不编写 ~design.org~、~specs/~、~tasks.org~ 或任何生产代码。
+
+* 一、为何之前未启动实现，以及如何分阶段实现新核心状态机
+
+** 之前未启动实现的直接原因
+
+冻结分支 ~gongshangzheng/torcho-state-machine-integrated~（~2d3a35f~）停留在合同冻结与多轮评审修正阶段，没有在主干启动正式切换，原因有三点。第一，~2d3a35f~ 完成三轮评审（含 ~Group~ 单一 ~ownerAgentUUID~ 协调唤醒、非发送方广播与 ~Worktree~ 双向一对一独占）时，主干尚未落地 ~torcho-worktree-provisioning~、~torcho-dispatch-scope~、~torcho-authority-and-permissions~ 与 ~torcho-os-sandbox~ 四项基础能力。第二，该分支中的早期引擎原型提交 ~473f126~ 基于更旧的仓库快照，未对接当前主干的 ~runs.json~ v2 增量存储（~3a2413f~）、四源角色模板、~authority.*~ 鉴权网关与 OS 沙箱投影。第三，~core-engine~ 的提案明确规定在该阶段不得包含生产调用方，也不得删除旧状态层与 ~lease~ 接口，真正切换被推迟到 ~core-wiring~。当前四项前置已全部合入并安装，启动实现的技术阻塞已经解除。
+
+** 新旧状态模型对比与四条简化公理
+
+| 维度 | 当前主干旧实现（~b6c22b9~） | 新核心状态机（对齐 ~2d3a35f~ 根契约） |
+| :--- | :--- | :--- |
+| 核心实体 | 以 ~Run~ 为中心的单体记录，外挂 ~Lease~、~Workspace~ 与 ~Swarm~ 看板 | 三个持久核心实体：~Node~、含内嵌 ~AgentQueue~ 与 ~parent_agent_uuid~ 的 ~Agent~、~Group~；~Worktree~ 由生命周期子变更持有并仅以 ~worktreeUUID~ 引用 |
+| 生命周期状态 | ~Run::State~ 共 9 态：~Admitted~、~Provisioned~、~Executing~、~Settled~、~Verified~、~Reaped~、~Terminated~、~Blocked~、~NeedsHuman~ | ~Node~ 8 态（~Pending~ / ~Ready~ / ~Active~ / ~Waiting~ / ~Verifying~ / ~Completed~ / ~Failed~ / ~Cancelled~）；~Agent~ 以 ~Retired~ 为终态（~Failed~ / ~Quarantined~ 非终态）；~Group~ 3 态（~Active~ / ~Waiting~ / ~Archived~） |
+| 单写者独占 | ~Lease~ 租约表（~leases.json~）与 5 个 ~lease.*~ RPC | ~Worktree~ 与未退出 ~Agent~ 双向 1:1 独占（~worktreeUUID~ 绑定）加上 ~Node.attempt~ 与 ~AgentQueue~ |
+| 完成与验证 | ~Settled~ -> ~Verified~，依赖多个 ~run.*~ 命令串联 | ~DeterministicCompleted~ 仅将 ~Node~ 推入 ~Verifying~，仅 ~VerificationPassed~（且禁自审）能完成 ~Node~；~Agent~ 与 ~Group~ 无 ~Verifying~ |
+| 协作与唤醒 | ~Swarm~ 看板混用协调者角色与成员唤醒 | 每个 ~Group~ 唯一 ~ownerAgentUUID~；~Waiting~ 期间消息仅入历史不自动唤醒；仅 owner 可触发单实体 ~Wake~，活跃期按提交后幂等 ~DeliverMessage~ 排除发送方广播 |
+| Agent 父子关系 | 分散在终端 ~parent~ 标签与临时记录中，无统一可查询树 | ~Agent.parent_agent_uuid~ 一等持久化字段（不可变单一真源），支撑父按状态查子、子查父、权限级联撤销与父退出清理 |
+| Subagent 界面默认行为 | 按 2026-12-14 旧约定与 ~torcho-planner-visible-interface~，一次性角色默认无界面/无面板（headless） | 所有派出的 Subagent 默认带界面/面板（visible by default），方便直接观察执行过程；无界面仅作显式可选模式 |
+
+本实现继续严格遵守四条简化公理。第一，核心实体从历史六实体（~torcho-unified-state-machine~）收敛为三实体（~Node~、~Agent~、~Group~），不再保留 ~AgentAssignment~ 与 ~Lease~ 作为核心实体。第二，所有产完成品的路径必须先经 ~Verifying~，再由非写入者签署 ~VerificationPassed~ 终结。第三，已删除声明保持缺席：核心 ~Node~ 不提供 ~Retry~ 事件，不携带 ~Node.generation~，~Group~ 不提供重复的 ~Resume~ 事件。第四，状态转移先于副作用提交，以行级 ~revision~ CAS、单写者、持久化 outbox、意图回执与崩溃恢复保证四个命名后端事务的原子性。
+
+** 持久化 ~Agent~ 父子关系（一等字段、查询接口与崩溃恢复）
+
+遵循 ~docs/design-principles.org~「只保留必需信息、不复制可变状态」的原则，新核心状态机将 ~parent_agent_uuid: Option<UUID>~ 作为 ~Agent~ 实体的一等不可变持久化字段写入 HC 底层单写者存储（根 Agent 为 ~None~，派生的 Subagent 在准入创建时原子写入其父 Agent UUID）。父查子列表一律由持久化 ~parent_agent_uuid~ 关系索引或扫描派生，不另存易漂移的冗余子列表；该父子树同时作为 ~Agent~ 生命周期观测、~PermissionGrant~ 级联撤销以及父退出后 ~ephemeral_parent~ 资源清理的同一事实源，不再依赖外部终端标签或临时文件拼凑。
+
+所需最小查询接口限定为两项只读操作（CLI 与 RPC 一一对应）：第一，父查子接口（拟定 ~agent.children~ / ~torcho agent children [--status <state>]~），返回指定父 Agent 派出的全部 Subagent（含 UUID、显示名、生命周期与存活状态、绑定 ~worktreeUUID~），并支持按 ~Agent~ 状态精确过滤；第二，子查父接口（拟定 ~agent.parent~ / ~torcho agent parent~），返回指定 Subagent 的直接父 Agent UUID、显示名与当前状态（根 Agent 返回 ~None~）。
+
+在守护进程崩溃或重启后的启动对账阶段，核心层须校验三项恢复一致性不变量：所有非空 ~parent_agent_uuid~ 均指向已持久化的合法 ~Agent~ 行且无环（发现悬空引用或环立即显式报错进入恢复屏障，不静默修复）；子 Subagent 的存活与执行状态按 ~holder~ 观测重新对齐；权限级联撤销与父退出清理在重启后仍基于同一份持久化 ~parent_agent_uuid~ 树继续收敛。
+
+** 派出的 Subagent 默认带界面（取代 2026-12-14 默认无面板旧约定）
+
+所有者已明确更新默认行为：所有派出的 Subagent 默认应带界面/面板（visible by default），方便人类与主代理直接查看其工作过程；无界面/headless 仅作为显式可选模式（例如显式传 ~--window none~）。该默认调整取代 2026-12-14 默认无面板约定以及 ~torcho-planner-visible-interface~ 中「一次性角色默认无面板」的分支，将在 ~core-wiring~ 阶段同步更新 ~api/orchestration/window.rs~ 与技能手册。
+
+该默认变化与两项核心机制完全兼容：其一，与持久化 ~Agent.parent_agent_uuid~ 父子关系结合后，桌面侧边栏可直接按真实父子树状呈现所有存活 Subagent 的状态；其二，界面默认可见不改变生命周期所有权，父 Agent 退出时仍按既定 ~ephemeral_parent~ 清理子资源。
+
+** 与已合入主干能力的衔接及分阶段实施波次
+
+新核心状态机不推翻已合入主干的四项能力，而是以只读消费或绑定方式直接复用它们。~torcho-authority-and-permissions~ 继续作为唯一运行时权限硬约束源，为 ~Node~ 动作门禁与 ~Waiting(needs_authority, waitOwner)~ 提供 ~Principal~ 与活跃 ~PermissionGrant~ 判定；~torcho-os-sandbox~ 继续只读消费 ~ReadOnlyPermissionSnapshot~ 并在 PTY 子进程外层强制隔离；~torcho-worktree-provisioning~ 继续持有工作树供给、稀疏检出、安全清理与 1:1 独占绑定记录；~torcho-dispatch-scope~ 继续承担 ~change~ / ~task~ / ~task_set~ 范围解析与准入前置校验。
+
+推荐按四个波次推进实施。第一波为 ~core-engine~：在 ~crates/herdr-core/src/orchestration/~ 内实现纯三实体状态机、行级 ~revision~ CAS、单写者持久化、outbox 与全矩阵一致性测试，本波不切换生产调用方、不改 RPC/CLI/Schema。第二波为 ~core-wiring~：将 ~api/orchestration/~、~cli/~、~admission/~ 与 ~swarm~ 迁移至 ~Node~ / ~Agent~ / ~Group~ 与 ~Worktree~ 1:1 独占门禁，同时一次性删除下文列出的旧状态层、~Lease~ 接口与冗余兼容路径，并刷新 OpenRPC Schema 与技能手册。第三波为 ~core-remote-lines~ 与 ~batch-parallel-task-dispatch~（工作项 126）：在新核心状态机之上落地跨机传输线状态与批量并行任务派发。第四波为上层协作扩展（~torcho-handoff~ 与 ~torcho-bot-architect~）。
+
+* 二、旧实现里直接删除的多余部分（不保留兼容双路径）
+
+遵循 ~docs/design-principles.org~ 的「不做兼容与回退」原则，以下清单基于 ~master~（~b6c22b9~）源码实测盘点，拟在 ~core-wiring~ 阶段一次性删除，不保留新旧双写或迁移 shim。
+
+| 待删除类别 | 源码位置与实测规模（~b6c22b9~） | 替代去向 | 清理风险与处理方式 |
+| :--- | :--- | :--- | :--- |
+| 旧 9 态 ~Run::State~ | ~crates/herdr-core/src/orchestration/run.rs:109-119~（~Admitted~ / ~Provisioned~ / ~Executing~ / ~Settled~ / ~Verified~ / ~Reaped~ / ~Terminated~ / ~Blocked~ / ~NeedsHuman~） | ~Node~（8 态）+ ~Agent~ + ~Group~ | 影响全部 ~run.*~ 状态断言与 ~runs.json~；通过全新存储版本切口拒绝旧格式，避免静默翻译 |
+| ~NeedsHuman~ / ~needs_human~ 残留 | ~crates/herdr-core/src/~ 下 27 个文件命中（含 ~run/transition.rs~ 30 处、~run/parking.rs~ 18 处、~run.rs~ 10 处、~run/authority.rs~ 6 处、~run/recover.rs~ 6 处、~run/table_invariants.rs~ 5 处、~properties.rs~ 5 处、~api.rs~ 3 处、~api/orchestration/run.rs~ 4 处、~delegate.rs~ 2 处及 ~skill/*.md~ 7 处） | 统一使用 ~Waiting(waitReason = needs_authority, waitOwner = Principal)~ 与 ~permission_denied~ | 涉及 CLI/RPC 错误码与技能文档；同步刷新 ~schema/hc.openrpc.json~ 与 ~cli_docs~ / ~skill~ 测试 |
+| 硬编码 ~Coordinator~ 角色残留 | ~Role::Coordinator~ / ~WorkRole::Coordinator~ 在 ~crates/herdr-core/src/~ 命中 42 处（主要在 ~roles.rs~ 10 处、~roles/tests.rs~ 26 处、~api/orchestration/mod.rs~ 2 处、~delegate.rs~ / ~run.rs~ / ~role_defaults.rs~ 各 1 处） | 权限判定改查 ~Principal~ + 活跃 ~PermissionGrant~；~Group~ 唤醒改查 ~ownerAgentUUID~ | 注意保留 ~coordinator.token~ 作为本机最高管理凭据的底层验证能力，仅去除业务状态机对角色名的硬编码依赖 |
+| ~Lease~ 模块、~leases.json~ 与 5 个 ~lease.*~ RPC | ~orchestration/leases/~、~api/orchestration/lease.rs~、~api.rs:241-255~（~lease.acquire~、~lease.list~、~lease.heartbeat~、~lease.release~、~lease.clear_barrier~）与 ~torcho lease~ CLI | ~Worktree~ 与 ~Agent~ 双向 1:1 独占、~Node.attempt~、~AgentQueue~ 与核心退出意图；崩溃屏障收敛到 core 恢复对账 | 须先在 ~core-engine~ 证明 1:1 独占与退出意图不变量，再在 ~core-wiring~ 删除 ~lease.*~ 接口与文档 |
+| 旧领域兼容别名与拒绝遗留字段的胶水 | ~api/orchestration/delegate.rs~（7 处）、~orchestration/run/authority.rs~（7 处）、~orchestration/roles.rs~（5 处）、~orchestration/run/parking.rs~（2 处）、~api.rs~（1 处）中的 ~legacy~ / ~compat~ 标记 | 由类型化 schema 边界直接拒绝未知或废弃字段 | 严格区分业务旧兼容胶水与合理平台兼容（保留 ~platform/systemd.rs~、~platform/windows_pty.rs~ 与 ~remote.rs~ 协议兼容项） |
+| 最后遗留 ~dead_code~ 告警 | ~crates/herdr-core/src/api/orchestration/role_mount.rs:116~（~append_derived_permission_summary~，当前 lib 唯一剩余告警） | 接入 ~role_mount~ 派生摘要渲染或直接删除无调用辅助函数 | 零运行时风险，清理后可恢复 lib 零告警基线 |
+| 分散持久化路径与重复 RPC | ~runs.json~ v2、~leases.json~、~workspaces.json~、~sandbox-states.json~ sidecar；5 个 ~lease.*~ RPC 及与 ~Node~ / ~Agent~ 重叠的 ~run.reap~ / ~run.close~ / ~run.resume~ / ~run.decide~ / ~run.recover~ | 统一单写者 core 状态存储（含 outbox 与意图回执）；评估将沙箱强制状态并入 ~Agent~ 运行记录，~authority.json~ 保留追加审计语义 | 避免双写；切换前先导出或备份既有生产运行态目录，新版本启动时对旧格式明确报错拒绝 |
+| 一次性角色默认无面板旧分支 | ~api/orchestration/window.rs~ 及相关技能手册中按 2026-12-14 旧约定硬编码的「一次性角色默认无界面」分支 | 改为所有派出 Subagent 默认带界面/面板，无界面仅显式可选（~--window none~） | 注意在无 ~herdr.space~ 调用环境下明确是回落为无界面提示还是显式拒绝 |
+
+* 三、什么直接打到 HC（~herdr-core~）底层，什么留在 Torcho 上层
+
+** 分层判据
+
+判断是否需要下沉到 HC（~herdr-core~）底层，遵循五条判据。凡是涉及（一）操作系统进程、PTY 与 ~holder~ 生命周期所有权，（二）跨进程原子持久性、单写者锁、outbox 与崩溃恢复，（三）OS 级沙箱包裹、Unix socket / 命名管道权限与凭据隔离，（四）低延迟实时事件流与终端字节中继，或（五）跨主机 SSH/网络传输线与远程 RPC 转发的能力，必须直接落在 HC 底层。凡是只涉及规划语义、OpenSpec Org 文档解析、角色模板与展示文案、用户命令组合或审批提示词渲染的能力，应留在 Torcho 上层，通过清晰的 RPC 契约消费 HC 底层原语。
+
+需要说明的是，当前仓库中 ~herdr-core~（~hc~）与 ~torcho~ 仍位于同一 Rust crate 的双二进制结构内，因此本节首先划分运行时与模块职责边界；是否物理拆分独立 crate 作为 Open Question 留待所有者裁定。
+
+** 归属清单
+
+| 能力项 | 归属层级 | 判定理由 |
+| :--- | :--- | :--- |
+| 终端、PTY 与 ~holder~ 保活/重连/退出观测 | HC（~herdr-core~）底层 | 需要持有 OS 子进程与 PTY 句柄，确保 core 重启时不中断运行中终端并观测真实退出码 |
+| OS 进程沙箱包裹（macOS Seatbelt 等）与私有 ~0700~ ~TMPDIR~ | HC（~herdr-core~）底层 | 必须在 ~holder~ 拉起 PTY 子进程外层执行，且绝不能包裹 ~herdr-core~ 或 ~holder~ 本身 |
+| 本地 IPC（Unix socket / named pipe）、~coordinator.token~ 校验与状态目录 ~0700~ 隔离 | HC（~herdr-core~）底层 | 决定本机账户级信任边界与跨进程鉴权门禁 |
+| 持久事件流（~events.subscribe~）、字节中继、终端 ~read~/~send~/~wait~ | HC（~herdr-core~）底层 | 依赖实时流状态与进程内句柄注册表 |
+| 核心状态机单写者事务（~Node~ / ~Agent~ / ~Group~ 行级 CAS、~Agent.parent_agent_uuid~ 父子树、outbox、意图回执、崩溃恢复） | HC（~herdr-core~）底层（引擎服务） | 多 CLI / 多代理并发访问同一运行态文件，必须由唯一守护进程串行提交并做启动对账；父子树与生命周期、权限级联撤销、父退出清理同源 |
+| ~Worktree~ 1:1 独占锁与物理目录操作（供给/稀疏检出/清理） | HC（~herdr-core~）底层 | 涉及跨进程互斥、文件系统符号链接与 ~git worktree~ 原子状态保护 |
+| 授权记录硬门禁（~authority.*~）与角色切换后自动通知投递 | HC（~herdr-core~）底层 | 门禁必须位于守护进程侧防止经共享 socket 绕过，且自动通知需直接调用 ~core.send~ 命中存活终端注册表 |
+| 跨主机机器管理、SSH 通道与远程 RPC 转发 | HC（~herdr-core~）底层 | 复用守护进程维护的长连接与特性协商 |
+| OpenSpec Org 解析、~task graph~ / ~validate~ 调用与 ~DispatchScope~ 语义编排 | Torcho 上层 | 只读消费外部 ~openspec~ CLI，不持有进程或跨进程锁状态 |
+| 四源角色模板合并、~identity_prompt~ 与只读 ~derived_prompt~ 展示渲染 | Torcho 上层 | 纯配置解析与文本派生，不构成运行时权限硬约束 |
+| ~torcho~ 面向人类与代理的复合命令面（~doctor~、~role~、~skill~、~graph~、帮助文案） | Torcho 上层 | 命令组合与离线展示逻辑，无须守护进程状态 |
+| 跨仓协作政策（最小原子任务粒度指导、~openspec-master-plan~ 联动、工作项拆解） | Torcho 上层 / 规划文档 | 属于工作流与人类/主代理决策职责，不属于底层运行时原语 |
+
+* 四、Open Questions（留待所有者确认）
+
+以下五项取舍直接影响 ~design.org~、~specs/~ 与 ~tasks.org~ 的拆分，请所有者确认后再进入设计与编码阶段：
+
+1. *旧持久化文件（~runs.json~ / ~leases.json~ / ~workspaces.json~）是否完全不做兼容迁移？* 按 ~docs/design-principles.org~ 应直接升级状态格式版本并对旧格式报错拒绝（切换前人工或脚本只读备份现场），还是需要提供一次性离线只读导出/转换工具？
+2. *~core-wiring~ 的切换切口如何划分？* 推荐先合入无生产调用方的 ~core-engine~（低风险、纯新增），再另开独立 ~core-wiring~ 分支一次性切换全部调用方并删除旧 ~Run::State~ 与 ~lease.*~；还是希望直接在单个大型分支内连同引擎与清理一并完成？
+3. *与冻结分支 ~gongshangzheng/torcho-state-machine-integrated@2d3a35f~（含原型提交 ~473f126~）如何衔接？* 是以本 Change 作为唯一现行实施入口并在最新 ~master~ 上按需吸收 ~2d3a35f~ 的三轮评审规格与测试矩阵（舍弃过时的 ~473f126~ 骨架），还是直接变基复用 ~473f126~？
+4. *~herdr-core~ 与 ~torcho~ 是否需要物理拆分 crate？* 保持当前单 crate 双二进制（通过内部模块边界隔离 HC 底层与 Torcho 上层），还是借 ~core-wiring~ 之机把编排上层拆分为独立 crate 以减少编译与耦合？
+5. *~authority.json~ 与 ~sandbox-states.json~ 是否并入统一单写者事务日志？* 保留 ~authority.json~ 的独立追加审计文件并仅把撤销代际/沙箱强制状态并入 ~Agent~ 行 CAS 提交，还是全部并入同一持久化存储以消除双文件崩溃窗口？
