@@ -25,6 +25,7 @@ pub mod role_config;
 pub mod role_defaults;
 pub mod roles;
 pub mod run;
+pub mod sandbox;
 pub mod swarm;
 pub mod types;
 pub mod workspace;

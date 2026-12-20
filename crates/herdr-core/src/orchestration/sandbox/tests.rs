@@ -1,0 +1,183 @@
+use super::*;
+use crate::orchestration::authority::{EffectivePermissionSnapshot, PermissionRule, Principal};
+
+fn runtime_paths() -> SandboxRuntimePaths {
+    SandboxRuntimePaths {
+        workspace_dir: PathBuf::from("/private/tmp/wt-1"),
+        git_dir: PathBuf::from("/private/tmp/repo/.git/worktrees/wt-1"),
+        git_common_dir: PathBuf::from("/private/tmp/repo/.git"),
+        target_dir: PathBuf::from("/Volumes/LEGION_PSSD/toolchain/target/shared"),
+        rustup_home: PathBuf::from("/Volumes/LEGION_PSSD/toolchain/rustup"),
+        cargo_home: PathBuf::from("/Volumes/LEGION_PSSD/toolchain/cargo"),
+        cargo_registry_dir: Some(PathBuf::from("/Volumes/LEGION_PSSD/toolchain/registry")),
+        cargo_window_lock: Some(PathBuf::from("/Volumes/LEGION_PSSD/toolchain/cargo/window/cargo-window.lock")),
+        sandbox_tmpdir: PathBuf::from("/private/tmp/run-tmp-1"),
+        state_root: PathBuf::from("/Users/u/.local/state/herdr-core"),
+        coordinator_token: PathBuf::from("/Users/u/.config/torcho/coordinator.token"),
+        role_file: PathBuf::from("/Users/u/.local/state/herdr-core/default/orchestration/roles/r1.md"),
+        user_secret_dirs: vec![PathBuf::from("/Users/u/.ssh"), PathBuf::from("/Users/u/.aws")],
+    }
+}
+
+fn snapshot(grant_ids: Vec<&str>, epoch: u64, rules: Vec<PermissionRule>) -> ReadOnlyPermissionSnapshot {
+    ReadOnlyPermissionSnapshot::new(EffectivePermissionSnapshot {
+        principal: Principal::Agent("exec-1".into()),
+        active_grant_ids: grant_ids.into_iter().map(String::from).collect(),
+        max_revocation_epoch: epoch,
+        effective_rules: rules,
+    })
+}
+
+#[test]
+fn workspace_write_projects_bounded_scope_denies_git_and_packed_refs_and_enforces_global_redlines() {
+    let paths = runtime_paths();
+    let snap = snapshot(
+        vec!["g-exec"],
+        7,
+        vec![
+            PermissionRule::new(ACTION_CODE_WRITE, "*", PermissionTier::Allow),
+            PermissionRule::new("secrets:read coordinator.token", "*", PermissionTier::Allow),
+        ],
+    );
+    let plan = SandboxPlan::project(
+        &snap,
+        &SandboxOptions {
+            mode: SandboxMode::WorkspaceWriteOffline,
+            git_commit: false,
+            allow_cargo_window_lock_proxy: false,
+            allow_outbound_network: false,
+        },
+        &paths,
+    )
+    .unwrap();
+
+    assert_eq!(plan.effective_mode, SandboxMode::WorkspaceWriteOffline);
+    assert_eq!(plan.max_revocation_epoch, 7);
+    assert_eq!(plan.active_grant_ids, vec!["g-exec"]);
+    assert!(plan.allow_write.contains(&paths.workspace_dir));
+    assert!(plan.allow_write.contains(&paths.target_dir));
+    assert!(!plan.allow_write.contains(&paths.git_dir));
+    assert!(!plan.allow_write.contains(&paths.git_common_dir.join("objects")));
+    assert!(!plan.allow_write.contains(paths.cargo_window_lock.as_ref().unwrap()));
+    assert!(!plan.git_commit_enabled);
+    assert!(plan.packed_refs_denied);
+    assert!(!plan.allow_outbound_network);
+    assert!(plan.deny_read.contains(&paths.coordinator_token));
+    assert!(plan.deny_read.contains(&paths.state_root));
+    assert_eq!(plan.reallow_read_files, vec![paths.role_file]);
+    assert!(plan.deny_write.contains(&paths.workspace_dir.join(".git")));
+    assert!(plan.deny_write.contains(&paths.git_common_dir.join("packed-refs")));
+    assert!(plan.deny_write.contains(&paths.git_common_dir.join("packed-refs.lock")));
+    assert!(plan.global_deny_enforced.contains(&"secrets:read coordinator.token".to_string()));
+}
+
+#[test]
+fn ask_deny_or_empty_grants_project_strictly_to_readonly() {
+    let paths = runtime_paths();
+    let opts = SandboxOptions { mode: SandboxMode::WorkspaceWriteOffline, git_commit: true, ..Default::default() };
+
+    for snap in [
+        snapshot(vec!["g-1"], 1, vec![PermissionRule::new(ACTION_CODE_WRITE, "*", PermissionTier::Ask)]),
+        snapshot(vec!["g-1"], 1, vec![PermissionRule::new(ACTION_CODE_WRITE, "*", PermissionTier::Deny)]),
+        snapshot(
+            vec!["g-1"],
+            1,
+            vec![
+                PermissionRule::new(ACTION_CODE_WRITE, "*", PermissionTier::Allow),
+                PermissionRule::new(ACTION_CODE_WRITE, "*", PermissionTier::Deny),
+            ],
+        ),
+        snapshot(vec![], 1, vec![PermissionRule::new(ACTION_CODE_WRITE, "*", PermissionTier::Allow)]),
+    ] {
+        let plan = SandboxPlan::project(&snap, &opts, &paths).unwrap();
+        assert_eq!(plan.effective_mode, SandboxMode::ReadOnly);
+        assert!(!plan.allow_write.contains(&paths.workspace_dir));
+        assert!(!plan.allow_write.contains(&paths.target_dir));
+        assert!(!plan.git_commit_enabled);
+        assert!(plan.allow_write.contains(&PathBuf::from("/dev/null")));
+        assert!(plan.allow_write.contains(&paths.sandbox_tmpdir));
+    }
+}
+
+#[test]
+fn git_commit_and_proxy_lock_and_outbound_require_explicit_opt_in_and_grant() {
+    let paths = runtime_paths();
+    let snap = snapshot(
+        vec!["g-exec"],
+        3,
+        vec![
+            PermissionRule::new(ACTION_CODE_WRITE, "crates/herdr-core", PermissionTier::Allow),
+            PermissionRule::new(ACTION_GIT_COMMIT, "*", PermissionTier::Allow),
+            PermissionRule::new(ACTION_NET_OUTBOUND, "*", PermissionTier::Allow),
+        ],
+    );
+    let plan = SandboxPlan::project(
+        &snap,
+        &SandboxOptions {
+            mode: SandboxMode::WorkspaceWriteOffline,
+            git_commit: true,
+            allow_cargo_window_lock_proxy: true,
+            allow_outbound_network: true,
+        },
+        &paths,
+    )
+    .unwrap();
+
+    assert!(plan.allow_write.contains(&paths.workspace_dir.join("crates/herdr-core")));
+    assert!(!plan.allow_write.contains(&paths.workspace_dir));
+    assert!(plan.git_commit_enabled);
+    assert!(plan.packed_refs_denied);
+    assert!(plan.allow_write.contains(&paths.git_dir));
+    assert!(plan.allow_write.contains(&paths.git_common_dir.join("objects")));
+    assert!(plan.allow_write.contains(&paths.git_common_dir.join("refs")));
+    assert!(plan.allow_write.contains(&paths.git_common_dir.join("logs")));
+    assert!(plan.allow_write.contains(paths.cargo_window_lock.as_ref().unwrap()));
+    assert!(plan.allow_outbound_network);
+}
+
+#[test]
+fn disabled_mode_adds_no_write_grants_and_invalid_paths_fail_closed() {
+    let mut paths = runtime_paths();
+    let snap = snapshot(vec!["g-1"], 0, vec![PermissionRule::new(ACTION_CODE_WRITE, "*", PermissionTier::Allow)]);
+
+    let disabled = SandboxPlan::project(&snap, &SandboxOptions::default(), &paths).unwrap();
+    assert_eq!(disabled.effective_mode, SandboxMode::Disabled);
+    assert!(disabled.allow_write.is_empty());
+
+    paths.workspace_dir = PathBuf::from("/private/tmp/wt-1\nbad");
+    let err =
+        SandboxPlan::project(&snap, &SandboxOptions { mode: SandboxMode::ReadOnly, ..Default::default() }, &paths)
+            .unwrap_err();
+    assert_eq!(err.kind, KIND_SANDBOX_POLICY_INVALID);
+
+    let mut escaped = runtime_paths();
+    escaped.cargo_window_lock = None;
+    let err = SandboxPlan::project(
+        &snap,
+        &SandboxOptions {
+            mode: SandboxMode::WorkspaceWriteOffline,
+            allow_cargo_window_lock_proxy: true,
+            ..Default::default()
+        },
+        &escaped,
+    )
+    .unwrap_err();
+    assert_eq!(err.kind, KIND_SANDBOX_POLICY_INVALID);
+
+    let outside_snap =
+        snapshot(vec!["g-1"], 0, vec![PermissionRule::new(ACTION_CODE_WRITE, "/etc", PermissionTier::Allow)]);
+    let err = SandboxPlan::project(
+        &outside_snap,
+        &SandboxOptions { mode: SandboxMode::WorkspaceWriteOffline, ..Default::default() },
+        &runtime_paths(),
+    )
+    .unwrap_err();
+    assert_eq!(err.kind, KIND_SANDBOX_POLICY_INVALID);
+}
+
+#[test]
+fn typed_error_kinds_match_contract() {
+    assert_eq!(sandbox_unsupported_platform("windows").kind, KIND_SANDBOX_UNSUPPORTED_PLATFORM);
+    assert_eq!(sandbox_unavailable("missing sandbox-exec").kind, KIND_SANDBOX_UNAVAILABLE);
+    assert_eq!(sandbox_policy_invalid("bad").kind, KIND_SANDBOX_POLICY_INVALID);
+}
