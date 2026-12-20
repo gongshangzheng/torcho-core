@@ -18,6 +18,7 @@
 //! grants nothing: child 3's plan may carry it as a suggestion, and the role
 //! stated at admission wins.
 
+use crate::orchestration::authority::{AuthorityStore, GateDecision, Principal, permission_denied_error};
 use crate::orchestration::run::authority::{AuthorityDomain, AuthorityHold, KIND_NEEDS_AUTHORITY};
 use crate::orchestration::run::{Run, State, Table};
 use crate::rpc::RpcError;
@@ -520,6 +521,61 @@ pub fn authorize_intersection(input: &AuthorizationInput<'_>) -> Result<(), RpcE
         );
     }
     Ok(())
+}
+
+/// Grant-only gate check: inspects active `PermissionGrant` records in
+/// `AuthorityStore` without reading role names or assuming a human principal.
+pub fn decide_with_grants(
+    store: &AuthorityStore,
+    principal: &Principal,
+    action: &str,
+    scope: &str,
+    domain: crate::orchestration::authority::AuthorityDomain,
+    params_digest: Option<&str>,
+    now_ms: u64,
+) -> GateDecision {
+    store.evaluate(principal, action, scope, domain, params_digest, now_ms)
+}
+
+/// Grant-only gate check that atomically consumes a matched one-time grant on
+/// single use without relaxing long-term grants.
+#[allow(clippy::too_many_arguments)]
+pub fn authorize_with_one_time_grant(
+    store: &mut AuthorityStore,
+    principal: &Principal,
+    action: &str,
+    scope: &str,
+    domain: crate::orchestration::authority::AuthorityDomain,
+    params_digest: Option<&str>,
+    now_ms: u64,
+) -> Result<(String, bool), RpcError> {
+    match store.evaluate(principal, action, scope, domain, params_digest, now_ms) {
+        GateDecision::Allow { grant_id, one_time: true } => {
+            let digest = params_digest
+                .ok_or_else(|| permission_denied_error("one-time grant execution requires matching params_digest"))?;
+            store.consume_one_time_grant(&grant_id, action, scope, digest, now_ms)?;
+            Ok((grant_id, true))
+        }
+        GateDecision::Allow { grant_id, one_time: false } => Ok((grant_id, false)),
+        GateDecision::Ask { wait_owner, .. } => Err(RpcError::new(
+            crate::orchestration::authority::KIND_NEEDS_AUTHORITY,
+            format!("action {action:?} in scope {scope:?} requires approval (wait_owner={wait_owner:?})"),
+            "suspend the Node in Waiting(needs_authority) until approved by a matching principal",
+        )),
+        GateDecision::Deny { reason, .. } => Err(permission_denied_error(reason)),
+    }
+}
+
+/// Enforces the runtime no-self-verification invariant plus grant lookup for `VerificationPassed`.
+pub fn decide_verification_passed(
+    store: &AuthorityStore,
+    node_id: &str,
+    signer: &Principal,
+    scope: &str,
+    domain: crate::orchestration::authority::AuthorityDomain,
+    now_ms: u64,
+) -> Result<(), RpcError> {
+    store.check_verification_passed(node_id, signer, scope, domain, now_ms)
 }
 
 #[cfg(test)]

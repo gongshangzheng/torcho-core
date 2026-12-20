@@ -3,6 +3,7 @@
 //! terminal; none of those records holds a run side reference.
 
 pub mod authority;
+pub mod authority_gate;
 mod chain;
 mod file;
 pub mod gate;

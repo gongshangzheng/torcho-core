@@ -715,3 +715,88 @@ fn authorization_intersection_enforces_domain_grant_role_and_approval() {
     let high_risk_approved = AuthorizationInput { high_risk: true, explicit_approval: true, ..base };
     assert_eq!(authorize_intersection(&high_risk_approved), Ok(()));
 }
+
+#[test]
+fn grant_only_gates_ignore_role_names_and_enforce_no_self_verification() {
+    use crate::orchestration::authority::{
+        ACTION_CODE_WRITE, ACTION_VERIFICATION_PASSED, AuthorityDomain, GrantStatus, KIND_SELF_VERIFICATION_DENIED,
+        PermissionGrant, PermissionRule, PermissionTier,
+    };
+    let mut store = AuthorityStore::new();
+    let arch = Principal::Agent("arch-1".into());
+    let plan = Principal::Agent("plan-1".into());
+    store
+        .insert_root_grant(PermissionGrant {
+            grant_id: "g-arch".into(),
+            parent_grant_id: None,
+            issuer: Principal::Human("owner".into()),
+            grantee: arch.clone(),
+            domain: AuthorityDomain::ProjectAuthority,
+            rules: vec![
+                PermissionRule::new(ACTION_CODE_WRITE, "crates", PermissionTier::Allow),
+                PermissionRule::new(ACTION_VERIFICATION_PASSED, "crates", PermissionTier::Allow),
+            ],
+            expires_at_ms: None,
+            budget_limit: None,
+            revocation_epoch: 0,
+            one_time: false,
+            consumed: false,
+            status: GrantStatus::Active,
+            bound_params_digest: None,
+            preset: Some("Architect".into()),
+            source: Some("builtin".into()),
+            content_digest: None,
+        })
+        .unwrap();
+    store
+        .issue_derived_grant(
+            PermissionGrant {
+                grant_id: "g-plan".into(),
+                parent_grant_id: Some("g-arch".into()),
+                issuer: arch.clone(),
+                grantee: plan.clone(),
+                domain: AuthorityDomain::ProjectAuthority,
+                rules: vec![
+                    PermissionRule::new(ACTION_CODE_WRITE, "crates/herdr-core", PermissionTier::Allow),
+                    PermissionRule::new(ACTION_VERIFICATION_PASSED, "crates/herdr-core", PermissionTier::Allow),
+                ],
+                expires_at_ms: None,
+                budget_limit: None,
+                revocation_epoch: 0,
+                one_time: false,
+                consumed: false,
+                status: GrantStatus::Active,
+                bound_params_digest: None,
+                preset: Some("Planner".into()),
+                source: Some("builtin".into()),
+                content_digest: None,
+            },
+            1_000,
+        )
+        .unwrap();
+
+    let decision = decide_with_grants(
+        &store,
+        &plan,
+        ACTION_CODE_WRITE,
+        "crates/herdr-core",
+        AuthorityDomain::ProjectAuthority,
+        None,
+        1_000,
+    );
+    assert_eq!(decision, GateDecision::Allow { grant_id: "g-plan".into(), one_time: false });
+
+    store.record_code_write("node-1", &plan);
+    let err = decide_verification_passed(
+        &store,
+        "node-1",
+        &plan,
+        "crates/herdr-core",
+        AuthorityDomain::ProjectAuthority,
+        1_000,
+    )
+    .unwrap_err();
+    assert_eq!(err.kind, KIND_SELF_VERIFICATION_DENIED);
+    decide_verification_passed(&store, "node-1", &arch, "crates/herdr-core", AuthorityDomain::ProjectAuthority, 1_000)
+        .unwrap();
+}
