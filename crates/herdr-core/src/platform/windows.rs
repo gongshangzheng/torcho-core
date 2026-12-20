@@ -575,6 +575,239 @@ pub fn is_link(metadata: &std::fs::Metadata) -> bool {
     metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
 }
 
+const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xA000_0003;
+const IO_REPARSE_TAG_SYMLINK: u32 = 0xA000_000C;
+const FSCTL_SET_REPARSE_POINT: u32 = 0x0009_00A4;
+const MAXIMUM_REPARSE_DATA_BUFFER_SIZE: usize = 16 * 1024;
+
+pub(super) fn default_dir_link_kind() -> super::fs_link::LinkKind {
+    super::fs_link::LinkKind::Junction
+}
+
+fn encode_mount_point_reparse_data(canonical_target: &Path) -> Result<Vec<u8>, super::fs_link::FsLinkError> {
+    use std::os::windows::ffi::OsStrExt;
+    const VERBATIM_PREFIX: [u16; 4] = [b'\\' as u16, b'\\' as u16, b'?' as u16, b'\\' as u16];
+    const VERBATIM_UNC_PREFIX: [u16; 8] =
+        [b'\\' as u16, b'\\' as u16, b'?' as u16, b'\\' as u16, b'U' as u16, b'N' as u16, b'C' as u16, b'\\' as u16];
+    const NT_PREFIX: [u16; 4] = [b'\\' as u16, b'?' as u16, b'?' as u16, b'\\' as u16];
+
+    let raw: Vec<u16> = canonical_target.as_os_str().encode_wide().collect();
+    if raw.starts_with(&VERBATIM_UNC_PREFIX) {
+        return Err(super::fs_link::FsLinkError::InvalidTarget {
+            path: canonical_target.to_path_buf(),
+            reason: "Windows directory junctions require a local volume target, not a UNC path".into(),
+        });
+    }
+    let print_u16 = raw.strip_prefix(&VERBATIM_PREFIX).unwrap_or(&raw);
+    let mut sub_u16 = Vec::with_capacity(NT_PREFIX.len() + print_u16.len());
+    sub_u16.extend_from_slice(&NT_PREFIX);
+    sub_u16.extend_from_slice(print_u16);
+
+    let sub_byte_len = sub_u16.len().checked_mul(2);
+    let print_byte_len = print_u16.len().checked_mul(2);
+    let reparse_data_len = sub_byte_len
+        .zip(print_byte_len)
+        .and_then(|(s, p)| 8usize.checked_add(s)?.checked_add(2)?.checked_add(p)?.checked_add(2));
+    let (Some(sub_byte_len), Some(print_byte_len), Some(reparse_data_len)) =
+        (sub_byte_len, print_byte_len, reparse_data_len)
+    else {
+        return Err(super::fs_link::FsLinkError::InvalidTarget {
+            path: canonical_target.to_path_buf(),
+            reason: "junction target path exceeds NTFS reparse buffer limit".into(),
+        });
+    };
+    let total_len = 8 + reparse_data_len;
+    if total_len > MAXIMUM_REPARSE_DATA_BUFFER_SIZE
+        || reparse_data_len > u16::MAX as usize
+        || sub_byte_len + 2 > u16::MAX as usize
+        || print_byte_len > u16::MAX as usize
+    {
+        return Err(super::fs_link::FsLinkError::InvalidTarget {
+            path: canonical_target.to_path_buf(),
+            reason: "junction target path exceeds NTFS reparse buffer limit".into(),
+        });
+    }
+
+    let mut buf = Vec::with_capacity(total_len);
+    buf.extend_from_slice(&IO_REPARSE_TAG_MOUNT_POINT.to_le_bytes());
+    buf.extend_from_slice(&(reparse_data_len as u16).to_le_bytes());
+    buf.extend_from_slice(&0u16.to_le_bytes());
+    buf.extend_from_slice(&0u16.to_le_bytes());
+    buf.extend_from_slice(&(sub_byte_len as u16).to_le_bytes());
+    buf.extend_from_slice(&((sub_byte_len + 2) as u16).to_le_bytes());
+    buf.extend_from_slice(&(print_byte_len as u16).to_le_bytes());
+    for unit in &sub_u16 {
+        buf.extend_from_slice(&unit.to_le_bytes());
+    }
+    buf.extend_from_slice(&0u16.to_le_bytes());
+    for unit in print_u16 {
+        buf.extend_from_slice(&unit.to_le_bytes());
+    }
+    buf.extend_from_slice(&0u16.to_le_bytes());
+    Ok(buf)
+}
+
+fn reparse_tag(path: &Path) -> io::Result<Option<u32>> {
+    let name = wide(path.as_os_str());
+    let handle = unsafe {
+        CreateFileW(
+            name.as_ptr(),
+            FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            null(),
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            null_mut(),
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    let handle = unsafe { OwnedHandle::from_raw_handle(handle as RawHandle) };
+    let mut info = FILE_ATTRIBUTE_TAG_INFO::default();
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            handle.as_raw_handle() as HANDLE,
+            FileAttributeTagInfo,
+            (&raw mut info).cast(),
+            size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
+        )
+    };
+    check(ok)?;
+    Ok((info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0).then_some(info.ReparseTag))
+}
+
+pub(super) fn create_dir_link(
+    canonical_target: &Path,
+    link: &Path,
+) -> Result<super::fs_link::LinkKind, super::fs_link::FsLinkError> {
+    let reparse_buf = encode_mount_point_reparse_data(canonical_target)?;
+    let link_wide = wide(link.as_os_str());
+    if unsafe { CreateDirectoryW(link_wide.as_ptr(), null()) } == 0 {
+        return Err(super::fs_link::FsLinkError::Io {
+            operation: "create_dir_link",
+            path: link.to_path_buf(),
+            source: io::Error::last_os_error(),
+        });
+    }
+    let set_result = (|| -> io::Result<()> {
+        let handle = unsafe {
+            CreateFileW(
+                link_wide.as_ptr(),
+                GENERIC_WRITE,
+                0,
+                null(),
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+                null_mut(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        let handle = unsafe { OwnedHandle::from_raw_handle(handle as RawHandle) };
+        let mut returned = 0u32;
+        check(unsafe {
+            DeviceIoControl(
+                handle.as_raw_handle() as HANDLE,
+                FSCTL_SET_REPARSE_POINT,
+                reparse_buf.as_ptr().cast(),
+                reparse_buf.len() as u32,
+                null_mut(),
+                0,
+                &mut returned,
+                null_mut(),
+            )
+        })
+    })();
+    if let Err(source) = set_result {
+        let _ = std::fs::remove_dir(link);
+        return Err(super::fs_link::FsLinkError::Io { operation: "create_dir_link", path: link.to_path_buf(), source });
+    }
+    Ok(super::fs_link::LinkKind::Junction)
+}
+
+pub(super) fn create_file_link(
+    canonical_target: &Path,
+    link: &Path,
+) -> Result<super::fs_link::LinkKind, super::fs_link::FsLinkError> {
+    match std::os::windows::fs::symlink_file(canonical_target, link) {
+        Ok(()) => Ok(super::fs_link::LinkKind::Symlink),
+        Err(source) if source.raw_os_error() == Some(ERROR_PRIVILEGE_NOT_HELD as i32) => {
+            Err(super::fs_link::FsLinkError::CapabilityUnsupported {
+                operation: "create_file_link",
+                path: link.to_path_buf(),
+                reason: "Windows file symlinks require Developer Mode or SeCreateSymbolicLinkPrivilege".into(),
+            })
+        }
+        Err(source) => {
+            Err(super::fs_link::FsLinkError::Io { operation: "create_file_link", path: link.to_path_buf(), source })
+        }
+    }
+}
+
+pub(super) fn inspect_entry(path: &Path) -> Result<super::fs_link::EntryKind, super::fs_link::FsLinkError> {
+    use std::os::windows::fs::MetadataExt;
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(super::fs_link::EntryKind::Missing),
+        Err(source) => {
+            return Err(super::fs_link::FsLinkError::Io {
+                operation: "inspect_link",
+                path: path.to_path_buf(),
+                source,
+            });
+        }
+    };
+    if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        let tag = reparse_tag(path).map_err(|source| super::fs_link::FsLinkError::Io {
+            operation: "inspect_link",
+            path: path.to_path_buf(),
+            source,
+        })?;
+        match tag {
+            Some(IO_REPARSE_TAG_MOUNT_POINT) => {
+                return Ok(super::fs_link::EntryKind::Link(super::fs_link::LinkKind::Junction));
+            }
+            Some(IO_REPARSE_TAG_SYMLINK) => {
+                return Ok(super::fs_link::EntryKind::Link(super::fs_link::LinkKind::Symlink));
+            }
+            _ => {}
+        }
+    }
+    if meta.is_file() {
+        Ok(super::fs_link::EntryKind::File)
+    } else if meta.is_dir() {
+        Ok(super::fs_link::EntryKind::Directory)
+    } else {
+        Ok(super::fs_link::EntryKind::Other)
+    }
+}
+
+pub(super) fn remove_link_only(
+    path: &Path,
+    link_kind: super::fs_link::LinkKind,
+) -> Result<(), super::fs_link::FsLinkError> {
+    use std::os::windows::fs::MetadataExt;
+    let remove_as_dir = match link_kind {
+        super::fs_link::LinkKind::Junction => true,
+        super::fs_link::LinkKind::Symlink => {
+            let meta = std::fs::symlink_metadata(path).map_err(|source| super::fs_link::FsLinkError::Io {
+                operation: "remove_link_only",
+                path: path.to_path_buf(),
+                source,
+            })?;
+            meta.file_attributes() & FILE_ATTRIBUTE_DIRECTORY != 0
+        }
+    };
+    let result = if remove_as_dir { std::fs::remove_dir(path) } else { std::fs::remove_file(path) };
+    result.map_err(|source| super::fs_link::FsLinkError::Io {
+        operation: "remove_link_only",
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
 pub fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
     fn full_name(path: &Path) -> io::Result<Vec<u16>> {
         let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
