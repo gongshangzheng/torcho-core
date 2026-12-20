@@ -78,7 +78,7 @@ enum Cmd {
     Doctor(DoctorArgs),
     /// Host and environment identity.
     Id,
-    /// Show one work role's permissions, lifecycle defaults, delegation targets, and profile. No ROLE lists all ten.
+    /// Show one work role's permissions, lifecycle defaults, delegation targets, and profile. No ROLE lists all nine.
     Role(RoleArgs),
     /// Inspect grants, revoke chains, approve one-time Ask requests, or switch agent roles.
     Authority {

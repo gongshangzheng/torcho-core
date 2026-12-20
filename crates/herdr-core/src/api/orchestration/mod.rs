@@ -247,14 +247,11 @@ fn run_work_role_from_capability(
 
 fn caller_suppresses_coordinator(st: &crate::runtime::State, caller: Option<&str>) -> Result<bool, RpcError> {
     let Some(caller) = caller else { return Ok(false) };
-    let Some((run_id, attempt)) = crate::orchestration::roles::active_run_for_terminal(&st.orchestration.runs, caller)
-    else {
-        return Ok(false);
-    };
-    let Some(record) = st.orchestration.runs.get(&run_id, attempt) else { return Ok(false) };
-    Ok(crate::orchestration::roles::recorded_role(record)? != Role::Coordinator)
+    Ok(crate::orchestration::roles::active_run_for_terminal(&st.orchestration.runs, caller).is_some())
 }
 
+/// Returns `Ok(None)` when authorized via verified `coordinator.token`, or
+/// `Ok(Some(role))` when authorized via a work-role run capability.
 fn gate(
     core: &Core,
     coordinator_token: Option<&str>,
@@ -262,22 +259,24 @@ fn gate(
     run_generation: Option<u64>,
     caller: Option<&str>,
     operation: Operation,
-) -> Result<Role, RpcError> {
-    let bound_role = {
+) -> Result<Option<Role>, RpcError> {
+    let (bound_role, suppressed) = {
         let st = core.lock();
-        match run_role_from_capability(&st, run_capability, run_generation)? {
-            Some(role) => Some(role),
-            None if caller_suppresses_coordinator(&st, caller)? => Some(Role::Worker),
-            None => None,
-        }
+        let bound = run_role_from_capability(&st, run_capability, run_generation)?;
+        let suppressed = bound.is_none() && caller_suppresses_coordinator(&st, caller)?;
+        (bound, suppressed)
     };
-    let role = match bound_role {
-        Some(role) => role,
-        None if crate::orchestration::identity::coordinator(core, coordinator_token) => Role::Coordinator,
-        None => Role::Worker,
+    let (coordinator_authorized, effective_role) = if let Some(role) = bound_role {
+        (false, Some(role))
+    } else if suppressed {
+        (false, Some(Role::Worker))
+    } else if crate::orchestration::identity::coordinator(core, coordinator_token) {
+        (true, None)
+    } else {
+        (false, Some(Role::Worker))
     };
-    crate::orchestration::roles::decide(role, operation)?;
-    Ok(role)
+    crate::orchestration::roles::decide_with_credential(coordinator_authorized, effective_role, operation)?;
+    Ok(effective_role)
 }
 
 /// Persist what the handler changed and publish the documents for it: the

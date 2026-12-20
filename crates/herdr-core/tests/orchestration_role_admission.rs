@@ -153,7 +153,6 @@ fn ten_legal_roles_admit_with_work_role_and_permission() {
         ("tester", "worker"),
         ("writer", "worker"),
         ("researcher", "reviewer"),
-        ("coordinator", "coordinator"),
         ("worker", "worker"),
     ];
     for (index, (role_word, permission)) in cases.into_iter().enumerate() {

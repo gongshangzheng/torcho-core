@@ -60,7 +60,11 @@ pub(in crate::api) async fn run_wait(core: Ctx<'_>, p: RunWaitParams) -> Result<
             let chain_complete = record.chain.as_ref().is_some_and(|chain| chain.completed_ms.is_some());
             let ended = matches!(
                 record.state,
-                RunState::Verified | RunState::Reaped | RunState::Terminated | RunState::Blocked | RunState::NeedsAuthority
+                RunState::Verified
+                    | RunState::Reaped
+                    | RunState::Terminated
+                    | RunState::Blocked
+                    | RunState::NeedsAuthority
             ) || chain_complete
                 || (record.chain.is_none()
                     && record.is_long_lived()
@@ -486,7 +490,7 @@ pub(in crate::api) async fn run_report(core: Ctx<'_>, p: RunReportParams) -> Res
             return Err(crate::orchestration::roles::RoleRefusal {
                 caller_role: Role::Worker,
                 operation: Operation::ReportOwnAttempt.name(),
-                holding_role: Role::Coordinator,
+                holding_role: None,
             }
             .error());
         }

@@ -45,7 +45,6 @@ fn runtime_parent_exit_converges_orphan_and_workspace_delegate_continues_with_in
             "change": "demo",
             "leaf_id": LEAF_ID,
             "caller": parent_addr,
-            "survival": "ephemeral_parent",
             "accept": [format!("echo ran >> '{}'", verify_marker.display())],
             "coordinator_token": COORDINATOR,
             "program": [

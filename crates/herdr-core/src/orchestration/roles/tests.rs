@@ -25,8 +25,8 @@ fn a_refusal_names_the_three_parts() {
     };
     assert_eq!(refusal.caller_role, Role::Worker);
     assert_eq!(refusal.operation, "workspace.merge");
-    assert_eq!(refusal.holding_role, Role::Coordinator);
-    assert_eq!(decide(Role::Coordinator, Operation::WorkspaceMerge), Ok(()));
+    assert_eq!(refusal.holding_role, None);
+    assert_eq!(decide_with_credential(true, None, Operation::WorkspaceMerge), Ok(()));
 }
 
 #[test]
@@ -35,9 +35,13 @@ fn worker_cannot_administer() {
     assert_eq!(delegate.kind, KIND_ROLE_DENIED);
     assert_eq!(
         delegate.message,
-        RoleRefusal { caller_role: Role::Worker, operation: Operation::Delegate.name(), holding_role: Role::Planner }
-            .error()
-            .message
+        RoleRefusal {
+            caller_role: Role::Worker,
+            operation: Operation::Delegate.name(),
+            holding_role: Some(Role::Planner)
+        }
+        .error()
+        .message
     );
     assert!(delegate.hint.contains("planner-role"), "{}", delegate.hint);
     for operation in [
@@ -65,9 +69,7 @@ fn worker_cannot_administer() {
         assert_eq!(err.kind, KIND_ROLE_DENIED, "{operation:?}");
         assert_eq!(
             err.message,
-            RoleRefusal { caller_role: Role::Worker, operation: operation.name(), holding_role: Role::Coordinator }
-                .error()
-                .message
+            RoleRefusal { caller_role: Role::Worker, operation: operation.name(), holding_role: None }.error().message
         );
     }
     // Rows the table grants a worker; its own release must succeed while
@@ -81,15 +83,15 @@ fn worker_cannot_administer() {
 #[test]
 fn swarm_administration_is_coordinator_only_and_participation_is_worker_held() {
     for operation in [Operation::SwarmJoin, Operation::SwarmState, Operation::SwarmWake, Operation::SwarmMonitorWake] {
-        let err = decide(Role::Worker, operation).expect_err("swarm administration is coordinator's");
+        let err = decide(Role::Worker, operation).expect_err("swarm administration requires coordinator.token");
         assert_eq!(err.kind, KIND_ROLE_DENIED, "{operation:?}");
-        decide(Role::Coordinator, operation).expect("coordinator holds every swarm row");
+        decide_with_credential(true, None, operation).expect("coordinator.token holds every swarm row");
     }
     for operation in [Operation::SwarmPost, Operation::SwarmWait] {
         decide(Role::Worker, operation).expect("worker participates on boards");
         decide(Role::Reviewer, operation).expect("reviewer participates on boards");
         decide(Role::Planner, operation).expect("planner participates on boards");
-        decide(Role::Coordinator, operation).expect("coordinator participates on boards");
+        decide_with_credential(true, None, operation).expect("coordinator.token participates on boards");
     }
 }
 
@@ -97,11 +99,8 @@ fn swarm_administration_is_coordinator_only_and_participation_is_worker_held() {
 fn reviewer_cannot_take_a_write_lease() {
     let err = decide(Role::Reviewer, Operation::LeaseAcquire).expect_err("reviewer is read-only");
     assert_eq!(err.kind, KIND_ROLE_DENIED);
-    let refusal = RoleRefusal {
-        caller_role: Role::Reviewer,
-        operation: Operation::LeaseAcquire.name(),
-        holding_role: Role::Coordinator,
-    };
+    let refusal =
+        RoleRefusal { caller_role: Role::Reviewer, operation: Operation::LeaseAcquire.name(), holding_role: None };
     assert_eq!(err.message, refusal.error().message);
     // The rows a reviewer does hold: reading the workspace and reporting.
     decide(Role::Reviewer, Operation::WorkspacePreflight).expect("preflight is read access");
@@ -110,9 +109,9 @@ fn reviewer_cannot_take_a_write_lease() {
 
 #[test]
 fn the_hint_does_not_grant_a_role() {
-    // The leaf's :ROLE: hint says coordinator; the delegate request states
+    // The leaf's :ROLE: hint says planner; the delegate request states
     // worker. The stated role wins and the hint can never grant authority.
-    assert_eq!(resolve_work_role(Some(WorkRole::Worker), Some(WorkRole::Coordinator)), WorkRole::Worker);
+    assert_eq!(resolve_work_role(Some(WorkRole::Worker), Some(WorkRole::Planner)), WorkRole::Worker);
     let mut record = sample_record(State::Admitted);
     record.history.clear();
     apply_admission_role(&mut record, WorkRole::Worker, Role::Worker).expect("admission writes the role");
@@ -141,10 +140,13 @@ fn the_operation_table_lists_every_row_once_and_holds_downward() {
     let unique: std::collections::BTreeSet<&str> = names.iter().copied().collect();
     assert_eq!(unique.len(), names.len(), "operation names are distinct: {names:?}");
     for operation in Operation::ALL {
-        let holder = operation.holding_role();
+        let Some(holder) = operation.holding_role() else {
+            assert!(!holds(Role::Planner, operation), "planner cannot hold {}", operation.name());
+            assert_eq!(decide_with_credential(true, None, operation), Ok(()));
+            continue;
+        };
         assert!(holds(holder, operation), "{} holds its own row", holder.name());
         let lower = match holder {
-            Role::Coordinator => Role::Planner,
             Role::Planner => Role::Reviewer,
             Role::Reviewer => Role::Worker,
             Role::Worker => continue,
@@ -158,7 +160,7 @@ fn ten_dispatch_roles_parse_and_rejections_list_the_legal_set() {
     for word in LEGAL_ROLES {
         assert_eq!(WorkRole::parse(word).expect("legal role").name(), word);
     }
-    assert_eq!(LEGAL_ROLES.len(), 10);
+    assert_eq!(LEGAL_ROLES.len(), 9);
     for bad in ["omni", "architect2", ""] {
         let err = WorkRole::parse(bad).expect_err("unknown role is refused");
         assert_eq!(err.kind, "invalid_params");
@@ -180,7 +182,6 @@ fn work_roles_map_to_permission_tiers_and_ceilings() {
         (WorkRole::Tester, Role::Worker),
         (WorkRole::Writer, Role::Worker),
         (WorkRole::Researcher, Role::Reviewer),
-        (WorkRole::Coordinator, Role::Coordinator),
         (WorkRole::Worker, Role::Worker),
     ];
     for (work_role, permission) in cases {
@@ -189,15 +190,12 @@ fn work_roles_map_to_permission_tiers_and_ceilings() {
         assert!(work_role.permits(permission), "{}", work_role.name());
     }
     assert!(WorkRole::Architect.permits(Role::Reviewer));
-    assert!(!WorkRole::Architect.permits(Role::Coordinator));
     for work_role in [WorkRole::Reviewer, WorkRole::Explorer, WorkRole::Researcher] {
         assert!(work_role.permits(Role::Worker));
         assert!(work_role.permits(Role::Reviewer));
         assert!(!work_role.permits(Role::Planner));
-        assert!(!work_role.permits(Role::Coordinator));
     }
     assert!(!WorkRole::Worker.permits(Role::Reviewer));
-    assert!(WorkRole::Coordinator.permits(Role::Coordinator));
 }
 
 #[test]
@@ -205,11 +203,8 @@ fn a_worker_releases_only_its_own_lease() {
     decide(Role::Worker, Operation::LeaseReleaseOwn).expect("own release is worker's row");
     let err = decide(Role::Worker, Operation::LeaseReleaseForeign).expect_err("foreign release refused");
     assert_eq!(err.kind, KIND_ROLE_DENIED);
-    let refusal = RoleRefusal {
-        caller_role: Role::Worker,
-        operation: Operation::LeaseReleaseForeign.name(),
-        holding_role: Role::Coordinator,
-    };
+    let refusal =
+        RoleRefusal { caller_role: Role::Worker, operation: Operation::LeaseReleaseForeign.name(), holding_role: None };
     assert_eq!(err.message, refusal.error().message);
 }
 
@@ -219,11 +214,8 @@ fn a_planner_creates_but_cannot_merge() {
     decide(Role::Planner, Operation::WorkspaceCreate).expect("the planner row is create");
     let err = decide(Role::Planner, Operation::WorkspaceMerge).expect_err("merge is coordinator's");
     assert_eq!(err.kind, KIND_ROLE_DENIED);
-    let refusal = RoleRefusal {
-        caller_role: Role::Planner,
-        operation: Operation::WorkspaceMerge.name(),
-        holding_role: Role::Coordinator,
-    };
+    let refusal =
+        RoleRefusal { caller_role: Role::Planner, operation: Operation::WorkspaceMerge.name(), holding_role: None };
     assert_eq!(err.message, refusal.error().message);
     decide(Role::Planner, Operation::WorkspacePreflight).expect("a planner may ask for preflight");
     for operation in [
@@ -267,7 +259,7 @@ fn delegation_allows_only_subordinate_work_roles() {
     for work_role in allowed {
         assert!(may_delegate(Role::Planner, work_role), "planner delegates {}", work_role.name());
     }
-    for work_role in [WorkRole::Architect, WorkRole::Planner, WorkRole::Coordinator] {
+    for work_role in [WorkRole::Architect, WorkRole::Planner] {
         assert!(!may_delegate(Role::Planner, work_role), "planner cannot delegate {}", work_role.name());
         let err = delegation_refusal(Role::Planner, work_role, "explicit --role");
         assert_eq!(err.kind, KIND_ROLE_DENIED);
@@ -279,7 +271,7 @@ fn delegation_allows_only_subordinate_work_roles() {
     }
     for work_role in LEGAL_ROLES {
         let parsed = WorkRole::parse(work_role).expect("legal work role");
-        assert!(may_delegate(Role::Coordinator, parsed), "coordinator delegates {work_role}");
+        assert!(may_delegate(Role::Planner, parsed) || matches!(parsed, WorkRole::Architect | WorkRole::Planner));
     }
     for caller in [Role::Reviewer, Role::Worker] {
         for work_role in allowed {
@@ -294,7 +286,7 @@ fn architect_delegates_planner_and_researcher_stays_a_read_only_subagent() {
         let target = WorkRole::parse(word).expect("legal role");
         assert!(may_delegate_work_role(Role::Planner, Some(WorkRole::Architect), target), "architect delegates {word}");
     }
-    for forbidden in [WorkRole::Architect, WorkRole::Planner, WorkRole::Coordinator] {
+    for forbidden in [WorkRole::Architect, WorkRole::Planner] {
         assert!(
             !may_delegate_work_role(Role::Planner, Some(WorkRole::Planner), forbidden),
             "planner still cannot delegate {}",
@@ -336,16 +328,16 @@ fn architect_delegates_planner_and_researcher_stays_a_read_only_subagent() {
     assert!(holds(researcher, Operation::ReportOwnAttempt));
 
     let err = delegation_permission_refusal(
+        Role::Reviewer,
+        Some(WorkRole::Reviewer),
+        WorkRole::Planner,
         Role::Planner,
-        Some(WorkRole::Architect),
-        WorkRole::Coordinator,
-        Role::Coordinator,
         "explicit --role",
     );
     assert_eq!(err.kind, KIND_ROLE_DENIED);
     assert!(
-        err.message.contains("architect")
-            && err.message.contains("coordinator")
+        err.message.contains("reviewer")
+            && err.message.contains("planner")
             && err.message.contains("effective permission"),
         "{}",
         err.message
@@ -354,12 +346,12 @@ fn architect_delegates_planner_and_researcher_stays_a_read_only_subagent() {
 
 #[test]
 fn the_recorded_role_is_parsed_once_at_the_boundary() {
-    let mut record = bound_record(Role::Coordinator, "t7");
-    assert_eq!(recorded_role(&record), Ok(Role::Coordinator));
+    let mut record = bound_record(Role::Planner, "t7");
+    assert_eq!(recorded_role(&record), Ok(Role::Planner));
     record.work_role = Some("architect".into());
     assert_eq!(recorded_work_role(&record), Ok(WorkRole::Architect));
     record.work_role = None;
-    assert_eq!(recorded_work_role(&record), Ok(WorkRole::Coordinator));
+    assert_eq!(recorded_work_role(&record), Ok(WorkRole::Planner));
     record.role = "coordinatr".into();
     let err = recorded_role(&record).expect_err("an unknown spelling is refused, not defaulted");
     assert_eq!(err.kind, "invalid_params");
@@ -370,7 +362,7 @@ fn the_recorded_role_is_parsed_once_at_the_boundary() {
 #[test]
 fn a_role_change_after_admission_is_refused() {
     let record = bound_record(Role::Worker, "t7");
-    let err = change_role(&record, WorkRole::Coordinator).expect_err("immutable");
+    let err = change_role(&record, WorkRole::Planner).expect_err("immutable");
     assert_eq!(err.kind, KIND_ROLE_IMMUTABLE);
     assert!(err.message.contains("worker"), "names the recorded role: {}", err.message);
     let mut underway = bound_record(Role::Worker, "t7");
@@ -384,8 +376,7 @@ fn a_role_change_after_admission_is_refused() {
         note: String::new(),
         basis: String::new(),
     });
-    let err =
-        apply_admission_role(&mut underway, WorkRole::Coordinator, Role::Coordinator).expect_err("admission is over");
+    let err = apply_admission_role(&mut underway, WorkRole::Planner, Role::Planner).expect_err("admission is over");
     assert_eq!(err.kind, KIND_ROLE_IMMUTABLE);
     assert_eq!(underway.role, "worker", "the stated role stands");
 }
@@ -414,9 +405,8 @@ fn a_delegated_worker_dies_with_its_parent() {
     assert_eq!(admitted.survival, crate::orchestration::run::Survival::EphemeralParent);
     assert!(hooks::spawn_flags(&admitted).die_with_parent);
 
-    // Coordinator and planner tiers are admitted independent and spawn
-    // without the parent-death flag; reviewer is one-shot.
-    for role in [Role::Coordinator, Role::Planner] {
+    // Planner tier is admitted independent and spawns without the parent-death flag.
+    for role in [Role::Planner] {
         let mut record = sample_record(State::Admitted);
         record.history.clear();
         record.role = role.name().into();
@@ -670,7 +660,7 @@ fn rejects_legacy_control_and_lease_fields_at_boundary() {
 #[test]
 fn authorization_intersection_enforces_domain_grant_role_and_approval() {
     let base = AuthorizationInput {
-        caller_role: Role::Coordinator,
+        caller_role: Role::Planner,
         operation: Operation::Delegate,
         object_scope: "change:torcho-dispatch-scope",
         caller_domain: AuthorityDomain::ProjectAuthority,

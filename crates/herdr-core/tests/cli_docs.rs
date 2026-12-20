@@ -346,7 +346,7 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
     assert_eq!(flag_value(&reference["role"], "--checkout"), Some(true), "torcho role presents --checkout <path>");
     assert!(reference["role"].contains("[ROLE]"), "torcho role takes an optional role: {}", reference["role"]);
     assert!(
-        reference["role"].contains("No ROLE lists all ten"),
+        reference["role"].contains("No ROLE lists all nine"),
         "torcho role help describes the listing: {}",
         reference["role"]
     );
@@ -407,10 +407,7 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         ("crates/herdr-core/src/skill/lifecycle-and-rounds.md", include_str!("../src/skill/lifecycle-and-rounds.md")),
         ("crates/herdr-core/src/skill/admission-and-graph.md", include_str!("../src/skill/admission-and-graph.md")),
         ("crates/herdr-core/src/skill/swarm.md", include_str!("../src/skill/swarm.md")),
-        (
-            "crates/herdr-core/src/skill/worktree-provisioning.md",
-            include_str!("../src/skill/worktree-provisioning.md"),
-        ),
+        ("crates/herdr-core/src/skill/worktree-provisioning.md", include_str!("../src/skill/worktree-provisioning.md")),
     ];
     let errors: Vec<_> =
         references.iter().flat_map(|(path, text)| check_torcho_markdown(path, text, &reference)).collect();

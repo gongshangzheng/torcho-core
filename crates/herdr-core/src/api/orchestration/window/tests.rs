@@ -17,7 +17,6 @@ fn all_roles_default_to_visible_in_the_calling_space() {
     for role in [
         WorkRole::Planner,
         WorkRole::Architect,
-        WorkRole::Coordinator,
         WorkRole::Executor,
         WorkRole::Reviewer,
         WorkRole::Explorer,

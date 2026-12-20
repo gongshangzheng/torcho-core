@@ -16,7 +16,7 @@ use std::path::PathBuf;
 
 #[derive(Args)]
 pub struct RoleArgs {
-    /// Work role to describe; omitted lists all ten, exits 1 when any profile is invalid.
+    /// Work role to describe; omitted lists all nine, exits 1 when any profile is invalid.
     pub role: Option<String>,
     /// Checkout whose .torcho/roles and .torcho/config/roles.json profiles are read; defaults to the current directory.
     #[arg(long)]
@@ -515,13 +515,13 @@ mod tests {
         assert_eq!(code, 1, "an invalid profile makes the listing exit 1");
         let out = out.expect("out");
         let lines: Vec<&str> = out.human.lines().collect();
-        assert_eq!(lines.len(), 10, "{}", out.human);
+        assert_eq!(lines.len(), 9, "{}", out.human);
         for word in LEGAL_ROLES {
             let line = lines.iter().find(|line| line.starts_with(&format!("{word}: "))).expect("row present");
             assert!(line.contains("default_permission="), "{line}");
             assert!(line.contains("effective_permission="), "{line}");
         }
-        let long_lived = ["architect", "planner", "coordinator"];
+        let long_lived = ["architect", "planner"];
         for word in LEGAL_ROLES {
             let line = lines.iter().find(|line| line.starts_with(&format!("{word}: "))).unwrap();
             let kind = if long_lived.contains(&word) { "lifecycle=long-lived" } else { "lifecycle=one-shot" };
@@ -535,7 +535,7 @@ mod tests {
         assert!(architect_line.contains("profile=none"), "{architect_line}");
         assert!(architect_line.contains("effective_permission=planner"), "{architect_line}");
         let rows = out.json["roles"].as_array().expect("rows");
-        assert_eq!(rows.len(), 10);
+        assert_eq!(rows.len(), 9);
         assert_eq!(out.json["checkout"], roots.checkout.display().to_string());
         let worker = rows.iter().find(|row| row["work_role"] == "worker").expect("worker row");
         assert!(worker["effective_permission"].is_null());

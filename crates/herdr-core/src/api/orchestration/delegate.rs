@@ -235,14 +235,14 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         let st = core.lock();
         run_work_role_from_capability(&st, p.run_capability.as_deref(), p.run_generation)?
     };
-    if p.workspace_id.is_some() && caller_role != Role::Coordinator {
+    if let (Some(_), Some(role)) = (p.workspace_id.as_ref(), caller_role) {
         return Err(RpcError::new(
             KIND_ROLE_DENIED,
             format!(
-                "{} may not delegate with --workspace; reusing an existing workspace is coordinator-only",
-                caller_role.name()
+                "{} may not delegate with --workspace; reusing an existing workspace requires coordinator.token",
+                role.name()
             ),
-            "omit --workspace so delegate creates a fresh isolated workspace, or ask a coordinator to hand over the workspace",
+            "omit --workspace so delegate creates a fresh isolated workspace, or present coordinator.token",
         ));
     }
 
@@ -474,17 +474,19 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
     } else {
         "the default role"
     };
-    if !may_delegate_work_role(caller_role, caller_work_role, work_role) {
-        return Err(delegation_refusal(caller_role, work_role, role_source));
-    }
-    if profile.permission.rank() > caller_role.rank() {
-        return Err(delegation_permission_refusal(
-            caller_role,
-            caller_work_role,
-            work_role,
-            profile.permission,
-            role_source,
-        ));
+    if let Some(role) = caller_role {
+        if !may_delegate_work_role(role, caller_work_role, work_role) {
+            return Err(delegation_refusal(role, work_role, role_source));
+        }
+        if profile.permission.rank() > role.rank() {
+            return Err(delegation_permission_refusal(
+                role,
+                caller_work_role,
+                work_role,
+                profile.permission,
+                role_source,
+            ));
+        }
     }
     let caller_space = window::caller_space(core, p.caller.as_deref());
     let desktop_space = window::desktop_space(window, work_role, p.caller.as_deref(), caller_space.as_deref())?;

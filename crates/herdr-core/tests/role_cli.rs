@@ -75,22 +75,11 @@ fn role_list_is_offline_lists_ten_roles_and_writes_nothing() {
     let value = json_stdout(&out);
     assert_eq!(value["checkout"], std::path::absolute(&checkout).expect("abs").display().to_string());
     let roles = value["roles"].as_array().expect("roles");
-    assert_eq!(roles.len(), 10);
+    assert_eq!(roles.len(), 9);
     let names: Vec<&str> = roles.iter().map(|row| row["work_role"].as_str().expect("work_role")).collect();
     assert_eq!(
         names,
-        [
-            "architect",
-            "planner",
-            "executor",
-            "reviewer",
-            "explorer",
-            "tester",
-            "writer",
-            "researcher",
-            "coordinator",
-            "worker"
-        ]
+        ["architect", "planner", "executor", "reviewer", "explorer", "tester", "writer", "researcher", "worker"]
     );
     for row in roles {
         assert_eq!(row["profile"]["level"], "none");
@@ -143,7 +132,7 @@ fn role_detail_shows_lowered_permission_project_profile_skills_and_lifecycle() {
             "swarm.wait"
         ])
     );
-    assert_eq!(value["operations"]["denied"].as_array().expect("denied").len(), 17);
+    assert_eq!(value["operations"]["denied"].as_array().expect("denied").len(), 22);
     assert!(!root.join("state").exists(), "detail wrote state");
     fs::remove_dir_all(root).expect("clean up");
 }
@@ -171,7 +160,7 @@ fn role_default_planner_and_architect_permit_delegate() {
             "{role}: {value}"
         );
         let denied = value["operations"]["denied"].as_array().expect("denied");
-        assert_eq!(denied.len(), 15, "{role}: {value}");
+        assert_eq!(denied.len(), 20, "{role}: {value}");
         assert!(!denied.iter().any(|operation| operation.as_str() == Some("delegate")), "{role}: {value}");
         let targets: Vec<&str> = value["delegation"]["targets"]
             .as_array()
@@ -294,18 +283,8 @@ fn role_unknown_words_and_invalid_profiles_fail_with_typed_errors() {
     let error = json_stderr(&out)["error"].clone();
     assert_eq!(error["kind"], "invalid_params");
     assert!(error["message"].as_str().unwrap().contains("supervisor"), "{error}");
-    for word in [
-        "architect",
-        "planner",
-        "executor",
-        "reviewer",
-        "explorer",
-        "tester",
-        "writer",
-        "researcher",
-        "coordinator",
-        "worker",
-    ] {
+    for word in ["architect", "planner", "executor", "reviewer", "explorer", "tester", "writer", "researcher", "worker"]
+    {
         assert!(error["hint"].as_str().unwrap().contains(word), "hint misses {word}: {error}");
     }
     for (role, text, kind, hint) in [
@@ -330,7 +309,7 @@ fn role_unknown_words_and_invalid_profiles_fail_with_typed_errors() {
     );
     let value: Value = serde_json::from_slice(&out.stdout).expect("json stdout");
     let rows = value["roles"].as_array().expect("roles");
-    assert_eq!(rows.len(), 10);
+    assert_eq!(rows.len(), 9);
     for (role, kind) in [
         ("worker", "invalid_role_profile"),
         ("architect", "invalid_role_profile"),

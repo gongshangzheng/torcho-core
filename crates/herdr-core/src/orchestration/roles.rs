@@ -26,27 +26,16 @@ use serde::{Deserialize, Serialize};
 
 pub const KIND_ROLE_DENIED: &str = "role_denied";
 pub const KIND_ROLE_IMMUTABLE: &str = "role_immutable";
-pub const LEGAL_ROLES: [&str; 10] = [
-    "architect",
-    "planner",
-    "executor",
-    "reviewer",
-    "explorer",
-    "tester",
-    "writer",
-    "researcher",
-    "coordinator",
-    "worker",
-];
+pub const LEGAL_ROLES: [&str; 9] =
+    ["architect", "planner", "executor", "reviewer", "explorer", "tester", "writer", "researcher", "worker"];
 pub const LEGAL_ROLES_TEXT: &str =
-    "architect, planner, executor, reviewer, explorer, tester, writer, researcher, coordinator, worker";
+    "architect, planner, executor, reviewer, explorer, tester, writer, researcher, worker";
 
-/// The four roles. Serialized lowercase, exactly as the delegate request and
-/// the record's `role` field spell them.
+/// The three work-role permission tiers; privileged operations require
+/// verified `coordinator.token` credentials or an explicit `PermissionGrant`.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
-    Coordinator,
     Planner,
     Reviewer,
     #[default]
@@ -56,7 +45,6 @@ pub enum Role {
 impl Role {
     pub fn name(&self) -> &'static str {
         match self {
-            Role::Coordinator => "coordinator",
             Role::Planner => "planner",
             Role::Reviewer => "reviewer",
             Role::Worker => "worker",
@@ -65,26 +53,18 @@ impl Role {
 
     pub fn rank(&self) -> u8 {
         match self {
-            Role::Coordinator => 3,
             Role::Planner => 2,
             Role::Reviewer => 1,
             Role::Worker => 0,
         }
     }
 
-    /// The record's role string, read once at the boundary and refused if it is
-    /// not one of the four. An unknown spelling is a refusal, not a default:
-    /// silently upgrading to worker would let a typo'd "coordinatr" pass as a
-    /// worker where its author meant authority.
     pub fn parse(value: &str) -> Result<Role, RpcError> {
         match value {
-            "coordinator" => Ok(Role::Coordinator),
             "planner" => Ok(Role::Planner),
             "reviewer" => Ok(Role::Reviewer),
             "worker" => Ok(Role::Worker),
-            other => Err(RpcError::invalid_params(format!(
-                "role {other:?} is not one of coordinator, planner, reviewer, worker"
-            ))),
+            other => Err(RpcError::invalid_params(format!("role {other:?} is not one of planner, reviewer, worker"))),
         }
     }
 }
@@ -99,7 +79,6 @@ pub enum WorkRole {
     Tester,
     Writer,
     Researcher,
-    Coordinator,
     Worker,
 }
 
@@ -114,7 +93,6 @@ impl WorkRole {
             WorkRole::Tester => "tester",
             WorkRole::Writer => "writer",
             WorkRole::Researcher => "researcher",
-            WorkRole::Coordinator => "coordinator",
             WorkRole::Worker => "worker",
         }
     }
@@ -129,10 +107,9 @@ impl WorkRole {
             "tester" => Ok(WorkRole::Tester),
             "writer" => Ok(WorkRole::Writer),
             "researcher" => Ok(WorkRole::Researcher),
-            "coordinator" => Ok(WorkRole::Coordinator),
             "worker" => Ok(WorkRole::Worker),
             other => Err(RpcError::invalid_params(format!("role {other:?} is not one of {LEGAL_ROLES_TEXT}"))
-                .with_hint(format!("use one of the ten delegate roles: {LEGAL_ROLES_TEXT}"))),
+                .with_hint(format!("use one of the nine delegate roles: {LEGAL_ROLES_TEXT}"))),
         }
     }
 
@@ -141,7 +118,6 @@ impl WorkRole {
             WorkRole::Architect | WorkRole::Planner => Role::Planner,
             WorkRole::Executor | WorkRole::Tester | WorkRole::Writer => Role::Worker,
             WorkRole::Reviewer | WorkRole::Explorer | WorkRole::Researcher => Role::Reviewer,
-            WorkRole::Coordinator => Role::Coordinator,
             WorkRole::Worker => Role::Worker,
         }
     }
@@ -253,47 +229,38 @@ impl Operation {
         }
     }
 
-    /// The role the master's table gives the operation. The table is this
-    /// match: one function, read in one direction, never re-derived. Rows name
-    /// the lowest role that holds them: planner holds delegate and create,
-    /// reviewer holds preflight, worker holds own release, own report, and
-    /// swarm post/wait, and every other row is the coordinator's.
-    fn holding_role(&self) -> Role {
+    /// Lowest work role that holds the operation, or `None` when verified
+    /// `coordinator.token` credentials (or matching grant) are required.
+    fn holding_role(&self) -> Option<Role> {
         match self {
-            Operation::Delegate | Operation::WorkspaceCreate => Role::Planner,
-            Operation::WorkspacePreflight => Role::Reviewer,
-            Operation::LeaseReleaseOwn | Operation::ReportOwnAttempt => Role::Worker,
-            Operation::SwarmPost | Operation::SwarmWait => Role::Worker,
-            _ => Role::Coordinator,
+            Operation::Delegate | Operation::WorkspaceCreate => Some(Role::Planner),
+            Operation::WorkspacePreflight => Some(Role::Reviewer),
+            Operation::LeaseReleaseOwn | Operation::ReportOwnAttempt => Some(Role::Worker),
+            Operation::SwarmPost | Operation::SwarmWait => Some(Role::Worker),
+            _ => None,
         }
     }
 }
 
-/// The typed refusal: caller role, operation, and the role that holds it, as
-/// fields the tests assert on — never prose to parse.
+/// The typed refusal: caller role, operation, and required holder tier
+/// (`None` means `coordinator.token` credentials or a matching grant).
 #[derive(Clone, Debug, PartialEq)]
 pub struct RoleRefusal {
     pub caller_role: Role,
     pub operation: &'static str,
-    pub holding_role: Role,
+    pub holding_role: Option<Role>,
 }
 
 impl RoleRefusal {
     pub fn error(&self) -> RpcError {
+        let holder_label = self.holding_role.map(|r| r.name()).unwrap_or("coordinator.token");
         RpcError::new(
             KIND_ROLE_DENIED,
-            format!(
-                "{} holds {}; {} may ask for it",
-                self.operation,
-                self.holding_role.name(),
-                self.caller_role.name()
-            ),
+            format!("{} holds {}; {} may ask for it", self.operation, holder_label, self.caller_role.name()),
             match self.holding_role {
-                Role::Coordinator => {
-                    "present the locally configured coordinator capability for coordinator authority".to_string()
-                }
-                holder => format!(
-                    "present a {0}-role run capability, or the locally configured coordinator capability for {0} authority",
+                None => "present the locally configured coordinator.token capability or a matching grant".to_string(),
+                Some(holder) => format!(
+                    "present a {0}-role run capability, or the locally configured coordinator.token capability",
                     holder.name()
                 ),
             },
@@ -301,34 +268,22 @@ impl RoleRefusal {
     }
 }
 
-/// Whether the caller's role holds the operation. The one decision the table
-/// answers; everything else here is resolution and refusal shape.
+/// Whether the caller's work role holds the operation.
 pub fn holds(caller: Role, operation: Operation) -> bool {
-    // Above the holding role in the master's table: the rows the master marks
-    // yes for planner or reviewer are exactly the rows whose holding role is
-    // that role or below, and coordinator holds every row.
-    caller.rank() >= operation.holding_role().rank()
+    operation.holding_role().is_some_and(|req| caller.rank() >= req.rank())
 }
 
-/// A planner may delegate only roles strictly below its permission tier; a
-/// coordinator may delegate every legal work role. An architect is checked
-/// through `may_delegate_work_role` because it may delegate same-tier roles.
+/// A planner may delegate only roles strictly below its permission tier.
 pub fn may_delegate(caller: Role, target: WorkRole) -> bool {
     match caller {
-        Role::Coordinator => true,
         Role::Planner => target.default_permission().rank() < Role::Planner.rank(),
         Role::Reviewer | Role::Worker => false,
     }
 }
 
-/// Delegation matrix by caller work role and effective permission: a
-/// coordinator may delegate every legal work role, an architect may delegate
-/// any work role in the matrix, a planner may delegate only subordinate roles,
-/// and every other caller cannot delegate. The resolved target permission cap
-/// is checked separately at admission.
+/// Delegation matrix by caller work role and effective permission.
 pub fn may_delegate_work_role(caller: Role, caller_work_role: Option<WorkRole>, target: WorkRole) -> bool {
     match (caller, caller_work_role) {
-        (Role::Coordinator, _) => true,
         (Role::Planner, Some(WorkRole::Architect)) => true,
         _ => may_delegate(caller, target),
     }
@@ -401,10 +356,18 @@ pub fn delegation_permission_refusal(
     )
 }
 
-/// Decide (role, operation) and answer a typed refusal naming all three parts.
-/// `target` names the operation in the refusal for readability; it changes no
-/// outcome, because the table has no target axis beyond own-versus-foreign
-/// release and own-attempt reporting, which are distinct operations.
+/// Decide `(coordinator_token | work_role, operation)` and return a typed refusal.
+pub fn decide_with_credential(
+    coordinator_authorized: bool,
+    caller: Option<Role>,
+    operation: Operation,
+) -> Result<(), RpcError> {
+    if coordinator_authorized {
+        return Ok(());
+    }
+    decide(caller.unwrap_or(Role::Worker), operation)
+}
+
 pub fn decide(caller: Role, operation: Operation) -> Result<(), RpcError> {
     if holds(caller, operation) {
         return Ok(());
