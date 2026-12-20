@@ -1,0 +1,247 @@
+import type { GraphDocument, GraphNode, TaskState } from '@live-task-graph/core';
+import { computeDerived, rebuildEdges } from '@live-task-graph/core';
+
+export const SUPPORTED_TASK_DOCUMENT_VERSIONS = [1] as const;
+export const TASK_STATES: TaskState[] = ['TODO', 'DOING', 'WAITING', 'DONE', 'CANCELLED', 'ABORTED'];
+
+export type TaskDocumentDiagnostic = {
+  severity: 'error' | 'warning';
+  code: string;
+  message: string;
+  positions: string[];
+};
+
+export type TaskDocumentAcceptance = {
+  id: string;
+  text: string;
+  command: string;
+};
+
+export type TaskDocumentNode = {
+  id: string;
+  position: string;
+  parentId: string | null;
+  childIds?: string[];
+  kind: 'change' | 'scope' | 'leaf' | 'direct';
+  title: string;
+  goal?: string;
+  action?: string;
+  state: TaskState;
+  materializedState?: TaskState;
+  taskRole?: string | null;
+  driver?: string | null;
+  files?: string[];
+  resources?: string[];
+  dependsOn?: string[];
+  acceptance?: TaskDocumentAcceptance[];
+  evidenceRefs?: string[];
+  artifactRefs?: string[];
+};
+
+export type TaskDocument = {
+  formatVersion: number;
+  change: string;
+  source?: {
+    path?: string;
+    sha256?: string;
+    taskModel?: string;
+    validator?: string;
+  };
+  nodes: TaskDocumentNode[];
+  diagnostics?: TaskDocumentDiagnostic[];
+};
+
+export type TaskDocumentValidation = {
+  ok: boolean;
+  diagnostics: TaskDocumentDiagnostic[];
+};
+
+export class TaskDocumentError extends Error {
+  readonly code: string;
+  readonly diagnostics: TaskDocumentDiagnostic[];
+
+  constructor(code: string, message: string, diagnostics: TaskDocumentDiagnostic[]) {
+    super(message);
+    this.name = 'TaskDocumentError';
+    this.code = code;
+    this.diagnostics = diagnostics;
+  }
+}
+
+export function validateTaskDocument(input: unknown): TaskDocumentValidation {
+  const diagnostics: TaskDocumentDiagnostic[] = [];
+  const push = (code: string, message: string, positions: string[] = []) => {
+    diagnostics.push({ severity: 'error', code, message, positions });
+  };
+  if (!input || typeof input !== 'object') {
+    push('task_document_invalid', '任务文档必须是对象');
+    return { ok: false, diagnostics };
+  }
+  const doc = input as Partial<TaskDocument>;
+  if (typeof doc.formatVersion !== 'number' || !SUPPORTED_TASK_DOCUMENT_VERSIONS.includes(doc.formatVersion as 1)) {
+    push('unsupported_format_version', `不支持的 formatVersion: ${String(doc.formatVersion)}`);
+  }
+  if (typeof doc.change !== 'string' || !doc.change) push('task_document_invalid', '缺少 change');
+  if (!Array.isArray(doc.nodes)) {
+    push('task_document_invalid', '缺少 nodes 数组');
+    return { ok: false, diagnostics };
+  }
+  for (const diagnostic of doc.diagnostics ?? []) {
+    if (diagnostic.severity === 'error') diagnostics.push(diagnostic);
+  }
+  const ids = new Set<string>();
+  const positions = new Set<string>();
+  for (const node of doc.nodes) {
+    if (!node || typeof node.id !== 'string' || !node.id) {
+      push('task_document_invalid', '节点缺少稳定 ID');
+      continue;
+    }
+    if (ids.has(node.id)) push('duplicate_node_id', `重复节点 ID: ${node.id}`, [node.position ?? node.id]);
+    ids.add(node.id);
+    if (typeof node.position !== 'string' || !node.position) {
+      push('task_document_invalid', `节点 ${node.id} 缺少 position`, [node.id]);
+    } else {
+      if (positions.has(node.position)) push('duplicate_position', `重复位置: ${node.position}`, [node.position]);
+      positions.add(node.position);
+    }
+    if (!TASK_STATES.includes(node.state)) {
+      push('task_document_invalid', `节点 ${node.id} 状态非法: ${String(node.state)}`, [node.position ?? node.id]);
+    }
+    if (node.materializedState && !TASK_STATES.includes(node.materializedState)) {
+      push('task_document_invalid', `节点 ${node.id} materializedState 非法`, [node.position ?? node.id]);
+    }
+  }
+  const byId = new Map(doc.nodes.filter((n) => n && typeof n.id === 'string').map((n) => [n.id, n]));
+  for (const node of doc.nodes) {
+    const pos = [node.position ?? node.id];
+    if (node.parentId) {
+      if (!byId.has(node.parentId)) push('unknown_parent', `节点 ${node.id} 引用未知父节点 ${node.parentId}`, pos);
+      if (node.parentId === node.id) push('parent_cycle', `节点 ${node.id} 指向自身`, pos);
+    }
+    if (Array.isArray(node.childIds)) {
+      for (const childId of node.childIds) {
+        const child = byId.get(childId);
+        if (!child) {
+          push('unknown_child', `节点 ${node.id} 的 childIds 引用未知节点 ${childId}`, pos);
+        } else if (child.parentId !== node.id) {
+          push('parent_child_conflict', `节点 ${node.id} 的 childIds 与 ${childId}.parentId 不一致`, pos);
+        }
+      }
+      for (const candidate of doc.nodes) {
+        if (candidate.parentId === node.id && !node.childIds.includes(candidate.id)) {
+          push('parent_child_conflict', `节点 ${node.id} 的 childIds 缺少 ${candidate.id}`, pos);
+        }
+      }
+    }
+    for (const dep of node.dependsOn ?? []) {
+      if (!byId.has(dep)) push('unknown_dependency', `节点 ${node.id} 依赖未知节点 ${dep}`, pos);
+    }
+    for (const accept of node.acceptance ?? []) {
+      if (!accept || typeof accept.id !== 'string' || typeof accept.text !== 'string' || typeof accept.command !== 'string') {
+        push('task_document_invalid', `节点 ${node.id} 的验收条件结构非法`, pos);
+      }
+    }
+  }
+  for (const node of doc.nodes) {
+    const seen = new Set<string>();
+    let current: TaskDocumentNode | undefined = node;
+    while (current?.parentId) {
+      if (seen.has(current.id)) {
+        push('parent_cycle', `父子关系存在环: ${current.id}`, [node.position ?? node.id]);
+        break;
+      }
+      seen.add(current.id);
+      current = byId.get(current.parentId);
+    }
+  }
+  for (const node of doc.nodes) {
+    const seen = new Set<string>();
+    const stack = [...(node.dependsOn ?? [])];
+    while (stack.length) {
+      const id = stack.pop() as string;
+      if (id === node.id) {
+        push('dependency_cycle', `依赖关系存在环: ${node.id}`, [node.position ?? node.id]);
+        break;
+      }
+      if (seen.has(id)) continue;
+      seen.add(id);
+      stack.push(...(byId.get(id)?.dependsOn ?? []));
+    }
+  }
+  return { ok: diagnostics.every((diagnostic) => diagnostic.severity !== 'error'), diagnostics };
+}
+
+export type OpenSpecAdapterOptions = {
+  title?: string;
+  planVersion?: string;
+  planSha?: string;
+  stateRevision?: number;
+  generatedAt?: string;
+};
+
+export function toGraphDocument(input: unknown, options: OpenSpecAdapterOptions = {}): GraphDocument {
+  const validation = validateTaskDocument(input);
+  if (!validation.ok) {
+    const error = validation.diagnostics.find((diagnostic) => diagnostic.severity === 'error');
+    throw new TaskDocumentError('task_document_invalid', error?.message ?? 'task document invalid', validation.diagnostics);
+  }
+  const doc = input as TaskDocument;
+  const nodes: GraphNode[] = doc.nodes.map((node) => ({
+    id: node.id,
+    position: node.position,
+    parentId: node.parentId,
+    kind: node.kind,
+    title: node.title,
+    goal: node.goal,
+    action: node.action,
+    taskState: node.materializedState ?? node.state,
+    taskStateSource: 'openspec',
+    files: node.files ?? [],
+    resources: node.resources ?? [],
+    dependsOn: node.dependsOn ?? [],
+    acceptance: (node.acceptance ?? []).map((item) => ({
+      id: item.id,
+      text: item.text,
+      command: item.command,
+      status: 'pending' as const,
+    })),
+    evidence: (node.evidenceRefs ?? []).map((ref) => ({
+      id: ref,
+      kind: 'reference',
+      status: 'referenced',
+      label: 'OpenSpec 证据引用',
+      at: '',
+    })),
+    artifacts: node.artifactRefs ?? [],
+    managerId: null,
+    domain: null,
+    roleHint: node.taskRole ?? null,
+  }));
+  const derived = computeDerived(nodes);
+  const sha = doc.source?.sha256 ?? options.planSha ?? 'openspec-task-document';
+  return {
+    protocolVersion: 1,
+    id: doc.change,
+    title: options.title ?? doc.change,
+    revision: options.stateRevision ?? 0,
+    planVersion: options.planVersion ?? 'v1',
+    planSha: options.planSha ?? sha.slice(0, 12),
+    stateRevision: options.stateRevision ?? 0,
+    generatedAt: options.generatedAt ?? new Date(0).toISOString(),
+    redaction: { enabled: false, manifest: [] },
+    source: {
+      adapter: 'openspec',
+      taskModel: doc.source?.taskModel,
+      validator: doc.source?.validator ?? 'openspec strict',
+      repo: doc.source?.path,
+    },
+    nodes,
+    edges: rebuildEdges(nodes, []),
+    conflicts: [],
+    managers: [],
+    timeline: [],
+    versions: [],
+    evidenceChains: [],
+    derived,
+  };
+}

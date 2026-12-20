@@ -9,3 +9,12 @@
 
 packaging/herdr-sidebar/mods/sheet-side-roles/gpui-kit.d.ts
 openspec/reports/
+
+/web/live-task-graph/node_modules/
+/web/live-task-graph/**/node_modules/
+/web/live-task-graph/**/dist/
+/web/live-task-graph/**/coverage/
+/web/live-task-graph/**/test-results/
+/web/live-task-graph/**/playwright-report/
+/web/live-task-graph/**/*.log
+/web/live-task-graph/**/.DS_Store
