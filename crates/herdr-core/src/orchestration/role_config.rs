@@ -1,6 +1,8 @@
 //! Two-level role profiles: user and project markdown files with template-style
 //! frontmatter, deterministic skill resolution and role description rendering.
 
+pub mod templates;
+
 use crate::orchestration::role_defaults;
 use crate::orchestration::roles::{Role, WorkRole};
 use crate::rpc::RpcError;
