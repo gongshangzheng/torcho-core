@@ -3,20 +3,22 @@
 #+OPENSPEC_TASK_MODEL: leaf-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 
-* TODO 按有效运行绑定访问原终端
+* DONE 按有效运行绑定访问原终端
 :PROPERTIES:
 :ID: eb90abdd-bee4-4d0b-9e49-5b1a055ba66a
 :FILES: crates/herdr-core/src/api.rs,crates/herdr-core/src/api/terminal_io.rs,crates/herdr-core/src/api/orchestration/{mod,terminal_io}.rs,crates/herdr-core/src/api/types/orchestration.rs,crates/herdr-core/src/input.rs,crates/herdr-core/src/runtime.rs,crates/herdr-core/src/stitch.rs,crates/herdr-core/src/server.rs,crates/herdr-core/src/orchestration/roles.rs,crates/herdr-core/src/orchestration/roles/tests.rs,crates/herdr-core/src/cli.rs,crates/herdr-core/src/cli/{orch,output,role}.rs,crates/herdr-core/tests/{orchestration_terminal_io,role_cli}.rs,schema/hc.openrpc.json
 :END:
 先在真实 PTY 集成测试中覆盖运行寻址、拒绝和终端输入语义，再实现单次 RPC 与 CLI。
+Evidence (backfilled from master): implemented in commit ~aae770f~.
 ** Acceptance Criteria
 隔离会话中运行 ~cargo test -p herdr-core --test orchestration_terminal_io~；验证显示、回合等待、输入保护、运行绑定和调用方权限。按项目流程重新生成并验证 ~schema/hc.openrpc.json~。
-* TODO 帮助与监督 skill 同步交付
+* DONE 帮助与监督 skill 同步交付
 :PROPERTIES:
 :ID: 0c13c186-06c3-42e6-9d71-888c624812e6
 :DEPENDS_ON: eb90abdd-bee4-4d0b-9e49-5b1a055ba66a
 :FILES: crates/herdr-core/src/skill/**,skills/torcho/SKILL.md,crates/herdr-core/tests/{cli_docs,skill}.rs
 :END:
 更新内置监督手册、渐进披露引用和示例，保留普通终端的 hc 用法。
+Evidence (backfilled from master): synced and verified in commit ~0f76e7c~.
 ** Acceptance Criteria
 运行 ~cargo test -p herdr-core --test cli_docs --test skill~；命令帮助、内置手册和临时 HOME 的全局安装内容相符。发布前核对 master 和 Swarm 交叉文件，报告 core 重启影响后按既有流程刷新生产。

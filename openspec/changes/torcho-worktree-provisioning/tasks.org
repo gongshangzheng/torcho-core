@@ -3,51 +3,55 @@
 #+OPENSPEC_TASK_MODEL: leaf-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 
-* TODO 实现宿主机根目录与局部例外目录覆盖配置
+* DONE 实现宿主机根目录与局部例外目录覆盖配置
 :PROPERTIES:
 :ID: prov.host-config
 :FILES: crates/herdr-core/src/config.rs,crates/herdr-core/tests/config_provisioning.rs
 :ACCEPTANCE: cargo test -p herdr-core --test config_provisioning
 :END:
 在 ~crates/herdr-core/src/config.rs~ 中新增 ~TORCHO_SHARED_ROOT~ 优先于 ~config.toml~ ~shared_root~ 的宿主机共享根解析，以及按逻辑引用名索引的 ~[provisioning.overrides]~ 本机例外目录覆盖解析；保持 ~TORCHO_WORKTREE_ROOT~ 既有语义，拒绝相对路径与旧变量 ~HC_ORCH_WORKTREE_ROOT~，并按真实隔离测试覆盖所有边界。
+Evidence (backfilled from master): implemented in commit ~b209d58~ (merge ~a5f302c~).
 
 ** Acceptance Criteria
 运行 ~cargo test -p herdr-core --test config_provisioning~ 全部通过：环境变量 ~TORCHO_SHARED_ROOT~ 覆盖 ~config.toml~ ~shared_root~，均未配置且规则引用共享根时闭失败返回 ~shared_root_unconfigured~，~[provisioning.overrides]~ 仅接受绝对路径并正确覆盖指定逻辑引用名，旧变量 ~HC_ORCH_WORKTREE_ROOT~ 不被读取。
 
-* TODO 实现跨平台目录链接与不跟随探测抽象
+* DONE 实现跨平台目录链接与不跟随探测抽象
 :PROPERTIES:
 :ID: prov.platform-link
 :FILES: crates/herdr-core/src/platform/mod.rs,crates/herdr-core/src/platform/unix.rs,crates/herdr-core/src/platform/windows.rs,crates/herdr-core/src/platform/fs_link.rs,crates/herdr-core/tests/platform_fs_link.rs
 :ACCEPTANCE: cargo test -p herdr-core --test platform_fs_link
 :END:
 在 ~crates/herdr-core/src/platform/fs_link.rs~ 暴露统一跨平台接口（~create_dir_link~、~create_file_link~、~remove_link_only~、~inspect_link~、~is_link_no_follow~），于 ~platform/unix.rs~ 实现 POSIX ~symlink~，于 ~platform/windows.rs~ 实现 Windows 目录 ~junction~（缺乏文件符号链接权限时返回类型化能力拒绝而非静默复制），确保 ~platform/~ 之外零条件编译。
+Evidence (backfilled from master): implemented in commit ~0524f9c~ (merge ~a5f302c~).
 
 ** Acceptance Criteria
 运行 ~cargo test -p herdr-core --test platform_fs_link~ 全部通过：目录链接创建后可解析规范化目标路径，~remove_link_only~ 仅移除链接入口而不删除目标目录内任何文件，~inspect_link~ 不跟随链接即可识别链接与普通文件/目录。
 
-* TODO 扩展异步 Git 稀疏检出与忽略项探测原语
+* DONE 扩展异步 Git 稀疏检出与忽略项探测原语
 :PROPERTIES:
 :ID: prov.git-ops
 :FILES: crates/herdr-core/src/orchestration/git.rs,crates/herdr-core/tests/git_provisioning_ops.rs
 :ACCEPTANCE: cargo test -p herdr-core --test git_provisioning_ops
 :END:
 在 ~crates/herdr-core/src/orchestration/git.rs~ 中新增 ~worktree_add_no_checkout~、~sparse_checkout_init_non_cone~、~sparse_checkout_set~、~ls_ignored_untracked~（~git ls-files --others --ignored --exclude-standard -z~）、~ls_tracked_under~（~git ls-files -- <path>~）、~check_ignore~（~git check-ignore -q -- <path>~）与 ~ls_hidden_index_flags~（~git ls-files -v -z~），统一受 ~ORCH_SUBPROCESS_LIMIT~ 与显式超时约束。
+Evidence (backfilled from master): implemented in commit ~dd987f5~ (merge ~a5f302c~).
 
 ** Acceptance Criteria
 运行 ~cargo test -p herdr-core --test git_provisioning_ops~ 全部通过：在真实临时 Git 仓库中验证 ~--no-checkout~ 叠加排除与白名单稀疏检出、忽略条目 NUL 分隔枚举、主检出目录追踪/忽略判定及 ~skip-worktree~/~assume-unchanged~ 隐藏标记检出，超时返回类型化 ~git_failed~。
 
-* TODO 定义后台供给凭据、外部链接与权威等待类型
+* DONE 定义后台供给凭据、外部链接与权威等待类型
 :PROPERTIES:
 :ID: prov.state-types
 :FILES: crates/herdr-core/src/orchestration/types.rs,crates/herdr-core/tests/orchestration_provisioning_types.rs
 :ACCEPTANCE: cargo test -p herdr-core --test orchestration_provisioning_types
 :END:
 在 ~crates/herdr-core/src/orchestration/types.rs~ 中定义持久化于后台权威状态层的 ~ProvisioningReceipt~、~CheckoutMode~、~ManagedLinkRecord~、~PerTaskOutputRecord~、~PreservedLink~、~WorktreeHolderKey~（~(agent_uuid, worktree_uuid, generation)~）与 ~WaitReason::NeedsAuthority~（序列化精确为 ~needs_authority~，严禁 ~needs_human~）；全部类型启用 ~#[serde(deny_unknown_fields)]~，拒绝未知与历史遗留字段，不在工作树根目录落盘 ~.worktree.json~。
+Evidence (backfilled from master): implemented in commit ~7d0c46d~ (merge ~a5f302c~).
 
 ** Acceptance Criteria
 运行 ~cargo test -p herdr-core --test orchestration_provisioning_types~ 全部通过：所有新结构序列化/反序列化往返一致，~WaitReason::NeedsAuthority~ 精确序列化为 ~needs_authority~，未知或旧格式字段闭失败拒绝，且 ~WorkspaceRecord~ 不含运行上下文或双写摘要字段。
 
-* TODO 实现窄仓库配置、只读规划、检出裁剪、回滚应用与依赖锁核验引擎
+* DONE 实现窄仓库配置、只读规划、检出裁剪、回滚应用与依赖锁核验引擎
 :PROPERTIES:
 :ID: prov.engine
 :DEPENDS_ON: prov.host-config, prov.platform-link, prov.git-ops, prov.state-types
@@ -55,11 +59,12 @@
 :ACCEPTANCE: cargo test -p herdr-core --test provisioning_engine
 :END:
 在 ~crates/herdr-core/src/orchestration/provisioning/~ 实现窄契约 ~.torcho/provisioning.toml~ 解析器（~deny_unknown_fields~，仅允许相对路径与逻辑根引用，拒绝绝对路径、通配符、~..~、~.git~、父子路径重叠及历史配置文件）、追踪检出范围应用（~full~ 默认、~exclude~ 排除、显式 ~sparse~ 写域加必需只读路径白名单）、纯只读规划器 ~plan_provision~（含物理祖先防软链逃逸、~per-task~ 主检出未追踪与已忽略校验、非只读共享告警）、带 ~ProvisionUndoStack~ LIFO 回滚的 ~apply_provision~（~env~ 优先、平台目录链接兜底、~COPYFILE_EXCL~ 与 ~copy_conflict~、按 ~run-id~ 排他创建 ~per-task~ 子目录）以及 ~deps_guard~（lockfile 逐字节核验、~lockfile_drift~ 阻断、包管理器隔离环境变量与 Python 可编辑安装边界检查）。
+Evidence (backfilled from master): implemented in commit ~8b8bcb8~ (merge ~a5f302c~).
 
 ** Acceptance Criteria
 运行 ~cargo test -p herdr-core --test provisioning_engine~ 全部通过：真实仓库端到端验证默认全量/排除/稀疏检出、绝对路径与父子重叠与未知字段拒绝、物理祖先逃逸拦截、~env~ 零建链与目录链接兜底、并行 ~run-id~ ~per-task~ 隔离与冲突拒绝、中途失败 ~undo~ 栈仅撤销本次新建项、以及 lockfile 字节漂移阻断与隔离环境变量生成。
 
-* TODO 实现预检忽略项白名单、外部保留链接清单与跨平台权威占用门禁
+* DONE 实现预检忽略项白名单、外部保留链接清单与跨平台权威占用门禁
 :PROPERTIES:
 :ID: prov.preflight-guard
 :DEPENDS_ON: prov.platform-link, prov.git-ops, prov.state-types
@@ -67,11 +72,12 @@
 :ACCEPTANCE: cargo test -p herdr-core --test workspace_preflight_provisioning
 :END:
 更新 ~crates/herdr-core/src/orchestration/workspace/preflight.rs~ 与 ~crates/herdr-core/src/orchestration/occupancy.rs~：拾回第 2 代忽略项逐条白名单校验（放行 ~ProvisioningReceipt~ 中已登记且规范化目标严格位于工作树外部的受管链接，汇总至 ~PreflightReport.preserved~；存在未声明忽略文件或目录时返回 ~undeclared_ignored_present~），增加 ~skip-worktree~/~assume-unchanged~ 隐藏索引阻断，并将跨平台删除占用门禁改由后台权威事实（未退出 Agent 绑定、Git 锁持有者 ~(agentUUID, worktreeUUID, generation)~ 与待决保留意图）裁决，~lsof~/~/proc~ 外部进程扫描降级为可选诊断项。
+Evidence (backfilled from master): implemented in commit ~29a36f5~ (merge ~a5f302c~).
 
 ** Acceptance Criteria
 运行 ~cargo test -p herdr-core --test workspace_preflight_provisioning~ 全部通过：仅含受管外部链接的干净工作树通过预检并输出完整 ~preserved~ 清单，未声明忽略实体文件、指向工作树内部的无效链接或隐藏索引标记均阻断预检；权威绑定与锁持有者在全平台阻断删除，~lsof~ 权限告警或无扫描器平台仅记录诊断而不阻塞删除。
 
-* TODO 集成工作树创建供给与防误删产出回收链路
+* DONE 集成工作树创建供给与防误删产出回收链路
 :PROPERTIES:
 :ID: prov.workspace-lifecycle
 :DEPENDS_ON: prov.engine, prov.preflight-guard
@@ -79,11 +85,12 @@
 :ACCEPTANCE: cargo test -p herdr-core --test workspace_provisioning_lifecycle
 :END:
 在 ~crates/herdr-core/src/orchestration/workspace/mod.rs~ 将 ~plan_provision~ 与 ~apply_provision~ 接入创建流程（~Provisioning -> Ready~ 并在后台持久化 ~ProvisioningReceipt~，失败先回滚再报错，绝不向工作树根写 ~.worktree.json~）；确保 ~workspace.remove~ 物理删除仅委托 ~git worktree remove~ 且默认完整保留共享根目录与 ~results/<run-id>/~ 等 ~per-task~ 产出；在 ~crates/herdr-core/src/orchestration/workspace/cleanup.rs~ 实现显式 ~cleanup_per_task_output~，仅在版本化 CAS 复核零 ~EvidenceRecord~/~ArtifactRef~ 引用、具备显式保留策略与未过期签名 ~DiscardAuthorization~ 时删除指定任务产出。
+Evidence (backfilled from master): implemented in commit ~59a1d7a~ (merge ~a5f302c~).
 
 ** Acceptance Criteria
 运行 ~cargo test -p herdr-core --test workspace_provisioning_lifecycle~ 全部通过：工作树创建自动完成供给并记录后台凭据，删除工作树后外部共享目录与 ~results/<run-id>/~ 保持完好，未授权或仍有证据引用的显式产出清理被拒绝且零误删，合规授权清理仅删除目标 ~<run-id>~ 子目录。
 
-* TODO 集成运行期环境变量注入、任务隔离与 needs_authority 挂起对齐
+* DONE 集成运行期环境变量注入、任务隔离与 needs_authority 挂起对齐
 :PROPERTIES:
 :ID: prov.run-integration
 :DEPENDS_ON: prov.engine, prov.preflight-guard
@@ -91,11 +98,12 @@
 :ACCEPTANCE: cargo test -p herdr-core --test orchestration_run_provisioning
 :END:
 更新 ~crates/herdr-core/src/orchestration/run/provision.rs~ 与 ~crates/herdr-core/src/orchestration/run/parking.rs~：在运行派发时传入 ~run_id~ 与任务写域，将 ~ProvisioningReceipt~ 解析出的环境变量（共享根、~per-task~ 输出路径、包管理器隔离变量）注入唯一绑定 Agent 终端；严格遵守 Worktree 与 Agent 双向一对一独占约束；将需要超级权限者介入审批的供给冲突或清理拒绝统一映射为 ~Node.Waiting.waitReason = "needs_authority"~（禁止出现 ~needs_human~）。
+Evidence (backfilled from master): implemented in commit ~f210ef1~ (merge ~a5f302c~).
 
 ** Acceptance Criteria
 运行 ~cargo test -p herdr-core --test orchestration_run_provisioning~ 全部通过：并行运行的两个独立 Worktree 终端分别获得隔离的 ~results/<run-id>/~ 与依赖保护环境变量，第二 Agent 绑定已 ~Leased~ Worktree 被拒绝，需权限审批的挂起状态精确记录 ~waitReason = "needs_authority"~。
 
-* TODO 暴露 OpenRPC 与 CLI 供给接口并同步 Schema
+* DONE 暴露 OpenRPC 与 CLI 供给接口并同步 Schema
 :PROPERTIES:
 :ID: prov.rpc-and-cli
 :DEPENDS_ON: prov.workspace-lifecycle, prov.run-integration
@@ -103,11 +111,12 @@
 :ACCEPTANCE: HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0 && cargo test -p herdr-core --test orchestration_workspace_cli
 :END:
 在 OpenRPC API 与 ~torcho workspace~ CLI 中暴露 ~workspace provision-plan~（只读规划）、~workspace create~ 的 ~--checkout-mode~ / ~--run-id~ 选项、~workspace preflight~ 的 ~preserved~ 外部链接清单与诊断输出、以及显式 ~workspace cleanup-output~（携带 ~--authorization~）；重新生成并校验 ~schema/hc.openrpc.json~，保持 ~hc~ 普通终端命令集合不变。
+Evidence (backfilled from master): implemented in commit ~b15eb9b~ (merge ~a5f302c~).
 
 ** Acceptance Criteria
 运行 ~HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0~ 与 ~cargo test -p herdr-core --test orchestration_workspace_cli~ 全部通过：OpenRPC Schema 与代码注册方法一一对应，CLI 帮助与 JSON 输出完整呈现供给计划、~preserved~ 清单、~needs_authority~ 提示与显式清理结果。
 
-* TODO 同步监督手册、可安装 Skill 与命令文档
+* DONE 同步监督手册、可安装 Skill 与命令文档
 :PROPERTIES:
 :ID: prov.docs-and-skill
 :DEPENDS_ON: prov.rpc-and-cli
@@ -115,6 +124,7 @@
 :ACCEPTANCE: cargo test -p herdr-core --test cli_docs --test skill
 :END:
 更新 ~crates/herdr-core/src/skill/~ 内置监督手册、~skills/torcho/SKILL.md~ 与 ~docs/commands.md~，记录 ~TORCHO_SHARED_ROOT~、~.torcho/provisioning.toml~ 窄配置、追踪检出模式、~shared~/~per-task~ 并发隔离、~preserved~ 预检输出、显式产出清理及 ~needs_authority~ 术语，确保与 CLI 帮助和 ~torcho --skill~ 一致。
+Evidence (backfilled from master): implemented in commit ~9a97f9f~ (merge ~a5f302c~).
 
 ** Acceptance Criteria
 运行 ~cargo test -p herdr-core --test cli_docs --test skill~ 全部通过：命令帮助、内置手册、~skills/torcho/SKILL.md~ 与 ~docs/commands.md~ 内容同步且无失效术语或旧配置引用。

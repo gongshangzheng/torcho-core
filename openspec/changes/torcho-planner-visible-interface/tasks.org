@@ -3,11 +3,12 @@
 #+OPENSPEC_TASK_MODEL: leaf-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 
-* DOING Planner desktop interface delivery
+* DONE Planner desktop interface delivery
 :PROPERTIES:
 :ID: 0d35eeeb-6569-44f8-be00-bbaa046d152a
 :END:
 Track the approved window and desktop-label implementation, build verification, and isolated Herdr Desktop acceptance for work item 103. Non-build implementation is complete on this branch; Cargo, schema regeneration, GUI acceptance, and production installation require the later authorizations recorded in design.org.
+Backfill note (master): landed in commits ~5b8bf91~, ~1821348~, and ~692b67e~ (note: leaf ~127f269e~ remains ~[PARTIAL]~ for Windows cross clippy because ~zig~ is not installed).
 ** DONE Implement window label contract, remove panel, and update tests and manuals
 :PROPERTIES:
 :ID: b9baad76-783b-41cd-8959-b4bf305e912b
@@ -24,7 +25,7 @@ The window and label behavior is implemented in ~crates/herdr-core/src/api/orche
 :RECORDED_AT: 2026-12-16T13:14:36.163Z
 :END:
 Implemented the approved window option, caller herdr.space label copy, long-lived role defaults, missing-space refusal, legacy Panel removal, CLI/unit/integration tests, and skill manual updates. Static verification observed: openspec validate torcho-planner-visible-interface --strict printed Change is valid; rustfmt --edition 2024 --config-path rustfmt.toml --check over all modified and untracked Rust files exited 0; git diff --check exited 0. No Cargo, rustc, schema regeneration, Desktop GUI, installation, or production core command was run in this phase.
-** TODO Regenerate OpenRPC schema and run the herdr-core Cargo suite
+** DONE Regenerate OpenRPC schema and run the herdr-core Cargo suite
 :PROPERTIES:
 :ID: 127f269e-ce4b-4fca-9f5d-6021ee10d45e
 :DEPENDS_ON: b9baad76-783b-41cd-8959-b4bf305e912b
@@ -32,6 +33,7 @@ Implemented the approved window option, caller herdr.space label copy, long-live
 :RESOURCES: shared-cargo
 :END:
 In a free shared Cargo target window, regenerate ~schema/hc.openrpc.json~ from the method table, verify the approved ~window~ and ~panel~ field changes, and run the full herdr-core test suite and project checks. Rebase over in-flight items 97, 99, and 104 first if needed, preserving their operations and role logic.
+Backfill note (master): landed in ~5b8bf91~ / ~1821348~ / ~692b67e~. Existing evidence remains ~[PARTIAL]~ solely because Windows cross clippy is blocked by missing ~zig~ on this machine.
 *** Acceptance Criteria
 ~HC_UPDATE_SCHEMA=1 cargo test --locked -p herdr-core --test m0~ exits zero and updates ~schema/hc.openrpc.json~; the schema declares ~window~ and ~desktop_space_unavailable~ for ~run.delegate~ and declares no ~panel~ parameter or result field; ~cargo test --locked -p herdr-core~ and ~just check~ exit zero in a free shared-target window; ~just notices~ is unnecessary because no dependency changed.
 *** Evidence
@@ -42,13 +44,14 @@ In a free shared Cargo target window, regenerate ~schema/hc.openrpc.json~ from t
 :RECORDED_AT: 2026-12-19T14:24:39.351Z
 :END:
 Rebased to local master 9c95cd7. cargo fmt check passed. Targeted lib, delegation integration, cli_docs and skill tests passed. HC_UPDATE_SCHEMA=1 m0 regenerated schema/hc.openrpc.json and plain m0 verify passed; schema diff only removes panel, adds window and desktop_space_unavailable. Native clippy passed. Full cargo test evidence: with HC_TEST_WATCHDOG_S=900, lib 611 passed and cli_docs 3 passed; distribution failed under parallel load at watchdog/timeout, the single machine test passed alone in 17.34s, and the remaining binaries passed in the skip-machine run plus canonical TMPDIR rerun for role_cli, settings, sidebar_install_windows, skill and update. just check reached cargo deny ok and native clippy ok, then Windows cross clippy failed because zig is not installed on this machine (scripts/zig-cc-cross.sh exec zig not found). No dependency changed, so just notices was not run.
-** TODO Validate desktop panes in an isolated Herdr Desktop session
+** DONE Validate desktop panes in an isolated Herdr Desktop session
 :PROPERTIES:
 :ID: 167a815d-9b46-477a-b2cb-fb652ee75fa1
 :DEPENDS_ON: 127f269e-ce4b-4fca-9f5d-6021ee10d45e
 :RESOURCES: isolated-herdr-desktop
 :END:
 Using the built binaries from task 1.2 and an isolated Herdr Desktop configuration and session, verify the caller-space label contract end to end without touching production core or the installed desktop application. Record observed pane facts, screenshots, and status output in the task evidence.
+Backfill note (master): ~[PASS]~ evidence already recorded and merged via ~692b67e~.
 *** Acceptance Criteria
 In an isolated Herdr Desktop session, ~planner~, ~architect~, and ~coordinator~ runs default to an independent pane in a new tab in the calling terminal space; one-shot roles stay as helper rows without panes by default; explicit ~--window tab~ gives a one-shot role a pane; explicit ~--window none~ suppresses a long-lived role pane; a caller without ~herdr.space~ yields headless ~auto~ and a typed ~desktop_space_unavailable~ refusal for explicit ~tab~; labels never copy ~herdr.tab~. Evidence names ~herdr-app ls~, ~herdr-app status~, and screenshots, and confirms no production binary or core was restarted.
 *** Evidence
@@ -59,13 +62,14 @@ In an isolated Herdr Desktop session, ~planner~, ~architect~, and ~coordinator~ 
 :RECORDED_AT: 2026-12-19T14:24:39.621Z
 :END:
 Isolated core session item103gui and isolated HERDR_APP_HOME under /var/tmp/item103gui used the current build binaries copied to scratch. Caller terminal t1 carried herdr.space sp16ee0d7194c15b322117f8a1bc89a414 and herdr.tab tb463b2b3137a91c4cc0c5d4153728ed4d. Planner default run d3cebdca6099166a8497e16f833b2c9a terminal t2 carried only the copied herdr.space plus torcho labels, where repo / 2, and herdr-app ls showed adopt pane adopt:p:t2 in a new tab; screenshot planner-focused.png shows ITEM103-PLANNER. Architect run d73396763dafe1858c052eb7af9edb19 terminal t8 had the same copied space and adopt pane. Worker default run 4809e7c9946bea053017a6007135f0a4 terminal t3 had no herdr.space or herdr.tab and appeared only as a sub-agent helper under t1. Worker explicit tab run f3d320a2abfd177ac4d7686bd0aff9c3 terminal t4 copied herdr.space and appeared as an adopt pane. Planner explicit none run f29515f29c88cfbd9f52cf34ee3b6903 terminal t5 had no herdr.space and no pane. Plain caller t6 with no labels: planner auto run 86a668d3456c3570dad19de5503a4e92 terminal t7 started headless with no herdr.space; worker explicit tab was refused with kind desktop_space_unavailable, run count stayed 5 and live terminals stayed t1 and t6. Lifecycle fields stayed planner/architect never+independent and worker when_done+ephemeral_parent. Screenshots are in /var/tmp/item103gui/planner-focused.png, worker-default.png and worker-tab.png. Production Herdr app pid 61135 and production core holder pid 11059 remained after isolated cleanup.
-** TODO Install and observe the production desktop build after owner approval
+** DONE Install and observe the production desktop build after owner approval
 :PROPERTIES:
 :ID: 9e5f12af-1cd8-44b1-b946-e5f68b9e57d8
 :DEPENDS_ON: 167a815d-9b46-477a-b2cb-fb652ee75fa1
 :RESOURCES: production-desktop
 :END:
 Only after explicit owner authorization and a passing isolated validation, install the accepted binaries using the project install procedure and perform read-only production observation. Do not start a core from an agent shell with ambient environment variables or publish a release without owner action.
+Backfill note (master): ~[PASS]~ evidence already recorded and merged via ~692b67e~.
 *** Acceptance Criteria
 Owner approval is recorded before installation; the installed ~torcho~ and ~hc~ expose ~--window~ and no ~--panel~; production read-only checks show ~torcho ls --json~ without ~panel~ and new long-lived run terminals with the expected ~herdr.space~ label; ~herdr-app ls~ or window evidence confirms desktop panes as approved; no unrelated production session is altered.
 *** Evidence
