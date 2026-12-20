@@ -83,7 +83,7 @@
 - *THEN* 返回结果末尾附带一句简短的 ~claim_board~ 建议提示，不倾倒整本协作手册且不强制改变执行模式
 
 ** Requirement: Agent selector enforces explicit reasoned decisions
-Agent 选择器 SHALL 仅列合法选项及含义（无默认/推荐选项、无阻塞区分，内置 ~needs_authority~），使用短递增 ~decision_id~（~dec-<N>~）与短小写语义 slug ~option_id~（禁 UUID 与 ~A/B/C~），经 ~torcho decide~ 提交且强制非空理由；无效选项 MUST 直接转入 ~Waiting(needs_authority)~。
+Agent 选择器 SHALL 仅列合法选项及含义（无默认/推荐、无阻塞区分，内置 ~needs_authority~），按 ~decision_owner~ 以 ~(owner_agent_uuid, seq)~ 编号（本 Agent 内 ~dec-<N>~，跨 Agent ~<agent_short>/dec-<N>~），~option_id~ 用短语义 slug，支持定向原子 ~forward~ 且禁无主群聊抢答，强制 ~--reason~；无效选项转 ~Waiting(needs_authority)~。
 
 *** Scenario: Valid choice commits with mandatory audit reason
 - *WHEN* Agent 以合法 ~--choice~ 与非空 ~--reason~ 提交 ~torcho decide~

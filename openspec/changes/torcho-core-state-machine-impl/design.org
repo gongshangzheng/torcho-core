@@ -106,7 +106,7 @@
 3. *无效选项直接挂起*：提交的 ~--choice~ 不在合法选项集合内时，引擎不返回错误重试循环，直接将该 ~Node~ 自动转为 ~Waiting(needs_authority)~ 挂起并记录提交原因。
 4. *强制审计理由*：所有选项（含 ~needs_authority~）均强制要求非空 ~--reason~，随决策记录一并持久化供审计追溯。
 5. *并入范围*：本契约作为本 Change 的正式组成部分，在 Wave 3 ~core-wiring~ 后端统一实现校验与转移，在 Wave 4 接入 CLI 与 OpenRPC Schema。
-6. *ID 命名约定*：~decision_id~ 在单写者存储内使用短递增唯一 ID（如 ~dec-1~、~dec-42~），严禁要求模型在 CLI 回填 36 位长 UUID；~option_id~ 严禁使用 UUID 或纯 ~A/B/C~，一律使用当前决策内唯一的短小写语义 slug（如 ~stay_solo~、~delegate_child~、~group_claim_board~、~group_best_of_n~ 与内置 ~needs_authority~），兼顾低 Token 与审计日志自解释。
+6. *决策域、编号与定向转交*：每个 Decision 显式绑定 ~decision_owner~（默认发起/所属 Agent），内部键为 ~(owner_agent_uuid, seq)~；本 Agent 内使用短号 ~dec-1~、~dec-2~，跨 Agent 展示/转交/审计带归属前缀 ~<agent_short>/dec-2~，严禁要求模型回填 36 位 UUID。~option_id~ 严禁使用 UUID 或纯 ~A/B/C~，一律使用当前决策内唯一的短小写语义 slug（如 ~stay_solo~、~delegate_child~、~group_claim_board~、~group_best_of_n~ 与内置 ~needs_authority~）。允许原子移交 ~decision_owner~（~forward~）给上游 ~parent_agent_uuid~、同一 ~Group~ 内指定的具备权限的单个成员，或不确定接收方时转给 ~Group.owner_agent_uuid~ 由中心协调者拍板/指派；严禁广播式无主群聊抢答（不提供「丢进 Group 谁都能答」认领），且转交不得绕过权限或禁自审公理。
 
 * Legacy Deletion Inventory and HC vs Torcho Layering
 
