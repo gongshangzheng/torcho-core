@@ -838,6 +838,10 @@ pub struct AuthorityRoleSwitchResult {
     pub worktree_uuid_preserved: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node_attempt_preserved: Option<u32>,
+    pub notification_delivered: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notification_error: Option<String>,
+    pub message: String,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]

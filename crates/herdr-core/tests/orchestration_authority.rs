@@ -515,6 +515,9 @@ fn torcho_cli_authority_and_role_json_end_to_end() {
     assert_eq!(switched["new_grant_id"], "g-plan-switched");
     assert_eq!(switched["worktree_uuid_preserved"], "wt-cli");
     assert_eq!(switched["node_attempt_preserved"], 2);
+    assert_eq!(switched["notification_delivered"], false);
+    assert!(switched["notification_error"].as_str().is_some_and(|e| e.contains("no running core daemon")));
+    assert!(switched["message"].as_str().is_some_and(|m| m.contains("not delivered")));
 
     let revoked = scratch.torcho_json(&["authority", "revoke", "g-arch", "--active-effect", "fx-cli-1", "--json"]);
     assert_eq!(revoked["uncertain_in_flight"][0]["status"], "unknown_pending_reconciliation");
@@ -608,5 +611,158 @@ fn authority_rpc_gates_mutating_calls_and_allows_reads() {
     assert!(
         revoked["result"]["report"]["revocation"]["revoked_grants"].as_array().unwrap().contains(&json!("g-arch")),
         "{revoked}"
+    );
+}
+
+#[test]
+fn authority_role_switch_notifies_live_target_and_handles_refusal_and_unreachable() {
+    use common::orchestration::{COORDINATOR, session_stopped, start, write_token_file};
+    use serde_json::json;
+
+    let s = session_stopped();
+    write_token_file(&s, COORDINATOR.as_bytes(), 0o600);
+    start(&s);
+    let mut conn = s.connect();
+
+    // Start a real live terminal that echoes received notifications while preserving context.
+    let started = conn.call(1, "terminal.run", json!({"argv": ["cat"], "bg": true, "keep": true}));
+    let target_term = started["result"]["address"]
+        .as_str()
+        .or_else(|| started["result"]["terminal"]["address"].as_str())
+        .unwrap_or_else(|| panic!("expected live terminal address in {started}"))
+        .to_string();
+
+    let arch = root_architect(Principal::Agent("arch-1".into()));
+    let issued = conn.call(2, "authority.issue", json!({"child": arch, "coordinator_token": COORDINATOR}));
+    assert_eq!(issued["result"]["grant"]["grant_id"], "g-arch", "{issued}");
+
+    // 1. Rejected switch (unknown field in role_json) must not send any notification.
+    let expires = u64::MAX / 3;
+    let rejected = conn.call(
+        3,
+        "authority.role_switch",
+        json!({
+            "actor": {"kind": "agent", "id": "arch-1"},
+            "target_agent": {"kind": "agent", "id": target_term},
+            "parent_grant_id": "g-arch",
+            "new_grant_id": "g-bad",
+            "role_name": "BadRole",
+            "role_json": r#"{"name":"BadRole","permissions":{"base":"Verifier"},"unknown_field":true}"#,
+            "scope": "crates/herdr-core",
+            "expires_at_ms": expires,
+            "budget_limit": 20,
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    assert!(rejected.get("error").is_some(), "unknown role_json field must fail: {rejected}");
+    let before_read = conn.call(4, "terminal.read", json!({"terminal": target_term}));
+    let before_text =
+        before_read["result"]["text"].as_str().or_else(|| before_read["result"]["output"].as_str()).unwrap_or_default();
+    assert!(!before_text.contains("[torcho] role switched"), "refused switch must not notify target: {before_text}");
+
+    // 2. Successful switch against a live target delivers notification + derived_prompt and confirms to caller.
+    let switched = conn.call(
+        5,
+        "authority.role_switch",
+        json!({
+            "actor": {"kind": "agent", "id": "arch-1"},
+            "target_agent": {"kind": "agent", "id": target_term},
+            "parent_grant_id": "g-arch",
+            "new_grant_id": "g-live-verifier",
+            "role_name": "LiveVerifier",
+            "role_json": r#"{"name":"LiveVerifier","permissions":{"base":"Verifier"},"identity_prompt":"stay concise"}"#,
+            "scope": "crates/herdr-core",
+            "expires_at_ms": expires,
+            "budget_limit": 20,
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    let res = switched.get("result").unwrap_or_else(|| panic!("live switch failed: {switched}"));
+    assert_eq!(res["notification_delivered"], true, "{res}");
+    assert!(res["notification_error"].is_null(), "{res}");
+    assert!(
+        res["message"].as_str().is_some_and(|m| m.contains("sent to") && m.contains(&target_term)),
+        "expected confirmation message: {res}"
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let mut saw_notice = false;
+    while std::time::Instant::now() < deadline {
+        let read = conn.call(6, "terminal.read", json!({"terminal": target_term}));
+        let text = read["result"]["text"].as_str().or_else(|| read["result"]["output"].as_str()).unwrap_or_default();
+        if text.contains("[torcho] role switched to LiveVerifier") && text.contains("stay concise") {
+            saw_notice = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(saw_notice, "live target terminal never received role-switch notification and derived_prompt");
+
+    // 3. Unreachable target keeps committed switch active and reports undelivered reason in RPC and CLI.
+    let unreachable_id = "ghost-subagent-999";
+    let ghost = conn.call(
+        7,
+        "authority.role_switch",
+        json!({
+            "actor": {"kind": "agent", "id": "arch-1"},
+            "target_agent": {"kind": "agent", "id": unreachable_id},
+            "parent_grant_id": "g-arch",
+            "new_grant_id": "g-ghost-1",
+            "role_name": "GhostVerifier",
+            "role_json": r#"{"name":"GhostVerifier","permissions":{"base":"Verifier"},"identity_prompt":"ghost"}"#,
+            "scope": "crates/herdr-core",
+            "expires_at_ms": expires,
+            "budget_limit": 20,
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    let ghost_res = ghost.get("result").unwrap_or_else(|| panic!("ghost switch must still commit: {ghost}"));
+    assert_eq!(ghost_res["notification_delivered"], false, "{ghost_res}");
+    assert!(ghost_res["notification_error"].as_str().is_some_and(|e| e.contains("no live terminal")), "{ghost_res}");
+    assert!(
+        ghost_res["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("permissions are active") && m.contains("not delivered")),
+        "{ghost_res}"
+    );
+    let snap = conn.call(8, "authority.snapshot", json!({"principal": {"kind": "agent", "id": unreachable_id}}));
+    assert_eq!(snap["result"]["snapshot"]["active_grant_ids"], json!(["g-ghost-1"]), "{snap}");
+
+    let expires_s = expires.to_string();
+    let cli_out = s
+        .program(common::binary::torcho_test_bin())
+        .args([
+            "authority",
+            "role-switch",
+            "--actor",
+            "agent:arch-1",
+            "--target-agent",
+            "agent:ghost-subagent-999",
+            "--parent-grant-id",
+            "g-arch",
+            "--new-grant-id",
+            "g-ghost-2",
+            "--role-name",
+            "GhostVerifier2",
+            "--role-json",
+            r#"{"name":"GhostVerifier2","permissions":{"base":"Verifier"},"identity_prompt":"ghost2"}"#,
+            "--scope",
+            "crates/herdr-core",
+            "--expires-at-ms",
+            &expires_s,
+            "--budget-limit",
+            "15",
+        ])
+        .output()
+        .expect("run torcho authority role-switch");
+    assert!(
+        cli_out.status.success(),
+        "cli role-switch failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&cli_out.stdout),
+        String::from_utf8_lossy(&cli_out.stderr)
+    );
+    let cli_stdout = String::from_utf8_lossy(&cli_out.stdout);
+    assert!(
+        cli_stdout.contains("permissions are active") && cli_stdout.contains("not delivered"),
+        "CLI human output must explain undelivered notification: {cli_stdout}"
     );
 }

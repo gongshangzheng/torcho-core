@@ -725,12 +725,25 @@ pub(super) fn authority_role_switch_at(
             ms: now,
         },
     )?;
+    let target_label = match &p.target_agent {
+        crate::orchestration::authority::Principal::Agent(id) => format!("agent:{id}"),
+        crate::orchestration::authority::Principal::Human(id) => format!("human:{id}"),
+    };
+    let message = crate::orchestration::admission::role_switch_confirmation(
+        &target_label,
+        &p.role_name,
+        false,
+        Some("notification pending runtime delivery"),
+    );
     Ok(AuthorityRoleSwitchResult {
         revoked_grants: receipt.revoked_grants,
         new_grant_id: receipt.new_grant_id,
         derived_prompt: receipt.derived_prompt,
         worktree_uuid_preserved: receipt.worktree_uuid_preserved,
         node_attempt_preserved: receipt.node_attempt_preserved,
+        notification_delivered: false,
+        notification_error: None,
+        message,
     })
 }
 
@@ -810,6 +823,60 @@ pub(in crate::api) async fn authority_approve(
     authority_approve_at(&orch_dir(core), p)
 }
 
+async fn deliver_role_switch_notification(
+    core: &Core,
+    target_agent: &crate::orchestration::authority::Principal,
+    role_name: &str,
+    new_grant_id: &str,
+    revoked_count: usize,
+    derived_prompt: &str,
+) -> (bool, Option<String>) {
+    let crate::orchestration::authority::Principal::Agent(target_id) = target_agent else {
+        return (false, Some("target principal is human, not a running subagent".into()));
+    };
+    let resolved = {
+        let st = core.lock();
+        let run_terminal = st
+            .orchestration
+            .runs
+            .runs
+            .values()
+            .filter(|r| r.run_id == *target_id && !r.state.is_terminal())
+            .max_by_key(|r| r.attempt)
+            .and_then(|r| r.terminal.as_deref());
+        let addr_candidate = run_terminal.unwrap_or(target_id.as_str());
+        let id =
+            crate::addr::local(addr_candidate, &core.info.id, &core.info.name).and_then(|local| st.reg.resolve(local));
+        match id {
+            Ok(id) => {
+                if st.reg.terminals.get(&id).is_some_and(|t| t.is_live()) {
+                    Ok(id)
+                } else {
+                    Err(format!("target subagent {target_id} terminal is not live"))
+                }
+            }
+            Err(_) => Err(format!("target subagent {target_id} has no live terminal")),
+        }
+    };
+    let id = match resolved {
+        Ok(id) => id,
+        Err(reason) => return (false, Some(reason)),
+    };
+    let notice = crate::orchestration::admission::role_switch_notification(
+        role_name,
+        new_grant_id,
+        revoked_count,
+        derived_prompt,
+    );
+    match core.send(id, &notice, false, None).await {
+        Ok(sent) if sent.started == Some(false) => {
+            (false, Some("the send landed but the terminal did not report a new turn or working status".into()))
+        }
+        Ok(_) => (true, None),
+        Err(err) => (false, Some(err.message)),
+    }
+}
+
 pub(in crate::api) async fn authority_role_switch(
     core: Ctx<'_>,
     p: AuthorityRoleSwitchParams,
@@ -822,7 +889,31 @@ pub(in crate::api) async fn authority_role_switch(
         p.caller.as_deref(),
         Operation::AuthorityRoleSwitch,
     )?;
-    authority_role_switch_at(&orch_dir(core), p)
+    let target_agent = p.target_agent.clone();
+    let role_name = p.role_name.clone();
+    let mut res = authority_role_switch_at(&orch_dir(core), p)?;
+    let (delivered, error) = deliver_role_switch_notification(
+        core,
+        &target_agent,
+        &role_name,
+        &res.new_grant_id,
+        res.revoked_grants.len(),
+        &res.derived_prompt,
+    )
+    .await;
+    let target_label = match &target_agent {
+        crate::orchestration::authority::Principal::Agent(id) => format!("agent:{id}"),
+        crate::orchestration::authority::Principal::Human(id) => format!("human:{id}"),
+    };
+    res.notification_delivered = delivered;
+    res.notification_error = error.clone();
+    res.message = crate::orchestration::admission::role_switch_confirmation(
+        &target_label,
+        &role_name,
+        delivered,
+        error.as_deref(),
+    );
+    Ok(res)
 }
 
 pub(in crate::api) async fn authority_snapshot(

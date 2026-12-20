@@ -1088,5 +1088,27 @@ pub fn switch_agent_role_atomic(
     })
 }
 
+pub fn role_switch_notification(
+    role_name: &str,
+    new_grant_id: &str,
+    revoked_count: usize,
+    derived_prompt: &str,
+) -> String {
+    format!(
+        "[torcho] role switched to {role_name} (new grant {new_grant_id}, revoked {revoked_count} old grant(s)). Keep your existing context and follow the updated role prompt and permissions:\n{derived_prompt}"
+    )
+}
+
+pub fn role_switch_confirmation(target: &str, role_name: &str, delivered: bool, error: Option<&str>) -> String {
+    if delivered {
+        format!("Role switched to {role_name}; new role prompt and role-switch notification sent to {target}.")
+    } else {
+        let reason = error.unwrap_or("unknown delivery error");
+        format!(
+            "Role switched to {role_name}, permissions are active, but role-switch notification was not delivered to {target}: {reason}."
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests;

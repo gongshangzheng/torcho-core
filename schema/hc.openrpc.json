@@ -208,6 +208,9 @@
           "derived_prompt": {
             "type": "string"
           },
+          "message": {
+            "type": "string"
+          },
           "new_grant_id": {
             "type": "string"
           },
@@ -216,6 +219,15 @@
             "minimum": 0,
             "type": [
               "integer",
+              "null"
+            ]
+          },
+          "notification_delivered": {
+            "type": "boolean"
+          },
+          "notification_error": {
+            "type": [
+              "string",
               "null"
             ]
           },
@@ -235,7 +247,9 @@
         "required": [
           "revoked_grants",
           "new_grant_id",
-          "derived_prompt"
+          "derived_prompt",
+          "notification_delivered",
+          "message"
         ],
         "type": "object"
       },

@@ -141,7 +141,15 @@
 
 *** Scenario: Role switch exceeding invariants fails atomically
 - *WHEN* 运行时角色切换请求无法解析目标模板、违反不可变边界或未获持有对应权限的 ~Principal~ 批准
-- *THEN* 系统返回类型化错误，保留切换前原有有效授权记录与派生提示词，不产生半更新状态
+- *THEN* 系统返回类型化错误，保留切换前原有有效授权记录与派生提示词，不产生半更新状态，也不发送角色切换通知
+
+*** Scenario: Committed role switch notifies live target and confirms to caller
+- *WHEN* 运行时角色切换事务提交成功且目标 Subagent 当前处于运行可达状态
+- *THEN* 系统自动向目标 Subagent 发送包含新渲染 ~derived_prompt~ 的简洁切换通知并保留其原有上下文，同时在 RPC（~authority.role_switch~）与 CLI（~torcho authority role-switch~）回执中显式返回 ~notification_delivered = true~ 与一句确认 ~message~
+
+*** Scenario: Unreachable target preserves committed switch and reports failure reason
+- *WHEN* 运行时角色切换事务提交成功，但目标 Subagent 不可达、已退出或无运行中核心守护进程
+- *THEN* 系统不回滚已提交的权限替换，在回执中如实记录 ~notification_delivered = false~ 与具体 ~notification_error~，并在 RPC 与 CLI 输出中显式向调用者说明权限已切换但通知未送达及原因
 
 ** Requirement: Three-tier permissions classify actions as allow, ask, or deny
 每条有效授权决议 SHALL 属于 ~allow~、~ask~ 或 ~deny~ 三档之一。~allow~ 在对象范围、运行时身份、~Node~ ~attempt~ 与 ~Worktree~ 绑定兼容时直接放行；~ask~ 默认拒绝并可进入审批挂起；~deny~ 直接拒绝并严禁申请。授权表中无匹配规则时 MUST fail closed，仅在显式可申请域内按 ~ask~ 处理，否则返回 ~permission_denied~。

@@ -622,6 +622,31 @@ fn run_authority(paths: &Paths, action: AuthorityCmd) -> Result<Out, RpcError> {
             let actor = parse_principal(&args.actor)?;
             let target_agent = parse_principal(&args.target_agent)?;
             let checkout = args.checkout.unwrap_or_else(|| PathBuf::from("."));
+            if paths.socket.exists() {
+                let mut params = json!({
+                    "actor": actor,
+                    "target_agent": target_agent,
+                    "parent_grant_id": args.parent_grant_id,
+                    "new_grant_id": args.new_grant_id,
+                    "role_name": args.role_name,
+                    "role_file": args.role_file,
+                    "role_json": args.role_json,
+                    "scope": args.scope,
+                    "expires_at_ms": args.expires_at_ms,
+                    "budget_limit": args.budget_limit,
+                    "identity_prompt": args.identity_prompt,
+                    "worktree_uuid": args.worktree_uuid,
+                    "node_attempt": args.node_attempt,
+                    "checkout": checkout.display().to_string(),
+                    "caller": super::caller(),
+                });
+                if let Some(token) = coordinator_token(paths) {
+                    params["coordinator_token"] = json!(token);
+                }
+                let value = call(paths, "authority.role_switch", params)?;
+                let human = value["message"].as_str().unwrap_or_default().to_string();
+                return Ok(Out { human, json: value });
+            }
             let roots = crate::orchestration::role_config::Roots::from_env(&checkout);
             let dispatch = match (args.role_file.as_deref(), args.role_json.as_deref()) {
                 (Some(path), None) => Some(DispatchRoleInput::RoleFile(Path::new(path))),
@@ -674,20 +699,24 @@ fn run_authority(paths: &Paths, action: AuthorityCmd) -> Result<Out, RpcError> {
                     ms: now,
                 },
             );
+            let error = "no running core daemon; cannot deliver role-switch notification";
+            let message = crate::orchestration::admission::role_switch_confirmation(
+                &args.target_agent,
+                &args.role_name,
+                false,
+                Some(error),
+            );
             let value = json!({
                 "revoked_grants": receipt.revoked_grants,
                 "new_grant_id": receipt.new_grant_id,
                 "derived_prompt": receipt.derived_prompt,
                 "worktree_uuid_preserved": receipt.worktree_uuid_preserved,
                 "node_attempt_preserved": receipt.node_attempt_preserved,
+                "notification_delivered": false,
+                "notification_error": error,
+                "message": message,
             });
-            let human = format!(
-                "switched role to {} (new grant {}, revoked {} old grant(s)); derived prompt is read-only",
-                args.role_name,
-                receipt.new_grant_id,
-                receipt.revoked_grants.len()
-            );
-            Ok(Out { human, json: value })
+            Ok(Out { human: message, json: value })
         }
         AuthorityCmd::Snapshot(args) => {
             let principal = parse_principal(&args.principal)?;
