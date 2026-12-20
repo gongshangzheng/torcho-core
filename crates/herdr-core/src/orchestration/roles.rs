@@ -182,11 +182,16 @@ pub enum Operation {
     SwarmWake,
     SwarmMonitorWake,
     RunSend,
+    AuthorityIssue,
+    AuthorityRevoke,
+    AuthorityEvaluate,
+    AuthorityApprove,
+    AuthorityRoleSwitch,
 }
 
 impl Operation {
     /// Every row of the master's table, in declaration order.
-    pub const ALL: [Operation; 22] = [
+    pub const ALL: [Operation; 27] = [
         Operation::Delegate,
         Operation::WorkspaceCreate,
         Operation::WorkspacePreflight,
@@ -209,6 +214,11 @@ impl Operation {
         Operation::SwarmWake,
         Operation::SwarmMonitorWake,
         Operation::RunSend,
+        Operation::AuthorityIssue,
+        Operation::AuthorityRevoke,
+        Operation::AuthorityEvaluate,
+        Operation::AuthorityApprove,
+        Operation::AuthorityRoleSwitch,
     ];
 
     pub fn name(&self) -> &'static str {
@@ -235,6 +245,11 @@ impl Operation {
             Operation::SwarmWake => "swarm.wake",
             Operation::SwarmMonitorWake => "swarm.monitor --wake",
             Operation::RunSend => "run.send",
+            Operation::AuthorityIssue => "authority.issue",
+            Operation::AuthorityRevoke => "authority.revoke",
+            Operation::AuthorityEvaluate => "authority.evaluate",
+            Operation::AuthorityApprove => "authority.approve",
+            Operation::AuthorityRoleSwitch => "authority.role_switch",
         }
     }
 

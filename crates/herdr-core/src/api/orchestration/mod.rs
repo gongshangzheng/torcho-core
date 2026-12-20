@@ -754,6 +754,14 @@ pub(in crate::api) async fn authority_issue(
     core: Ctx<'_>,
     p: AuthorityIssueParams,
 ) -> Result<AuthorityIssueResult, RpcError> {
+    gate(
+        core,
+        p.coordinator_token.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+        p.caller.as_deref(),
+        Operation::AuthorityIssue,
+    )?;
     authority_issue_at(&orch_dir(core), p)
 }
 
@@ -761,6 +769,14 @@ pub(in crate::api) async fn authority_revoke(
     core: Ctx<'_>,
     p: AuthorityRevokeParams,
 ) -> Result<AuthorityRevokeResult, RpcError> {
+    gate(
+        core,
+        p.coordinator_token.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+        p.caller.as_deref(),
+        Operation::AuthorityRevoke,
+    )?;
     authority_revoke_at(&orch_dir(core), p)
 }
 
@@ -768,6 +784,14 @@ pub(in crate::api) async fn authority_evaluate(
     core: Ctx<'_>,
     p: AuthorityEvaluateParams,
 ) -> Result<AuthorityEvaluateResult, RpcError> {
+    gate(
+        core,
+        p.coordinator_token.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+        p.caller.as_deref(),
+        Operation::AuthorityEvaluate,
+    )?;
     authority_evaluate_at(&orch_dir(core), p)
 }
 
@@ -775,6 +799,14 @@ pub(in crate::api) async fn authority_approve(
     core: Ctx<'_>,
     p: AuthorityApproveParams,
 ) -> Result<AuthorityApproveResult, RpcError> {
+    gate(
+        core,
+        p.coordinator_token.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+        p.caller.as_deref(),
+        Operation::AuthorityApprove,
+    )?;
     authority_approve_at(&orch_dir(core), p)
 }
 
@@ -782,6 +814,14 @@ pub(in crate::api) async fn authority_role_switch(
     core: Ctx<'_>,
     p: AuthorityRoleSwitchParams,
 ) -> Result<AuthorityRoleSwitchResult, RpcError> {
+    gate(
+        core,
+        p.coordinator_token.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+        p.caller.as_deref(),
+        Operation::AuthorityRoleSwitch,
+    )?;
     authority_role_switch_at(&orch_dir(core), p)
 }
 
@@ -832,7 +872,18 @@ mod authority_api_tests {
     fn authority_rpc_round_trips_attenuation_ask_deny_approval_switch_and_snapshot() {
         let dir = scratch("e2e");
         let arch = arch_grant();
-        authority_issue_at(&dir, AuthorityIssueParams { child: arch.clone(), now_ms: Some(1_000) }).unwrap();
+        authority_issue_at(
+            &dir,
+            AuthorityIssueParams {
+                child: arch.clone(),
+                now_ms: Some(1_000),
+                caller: None,
+                coordinator_token: None,
+                run_capability: None,
+                run_generation: None,
+            },
+        )
+        .unwrap();
 
         let mut equal = arch.clone();
         equal.grant_id = "g-equal".into();
@@ -840,7 +891,19 @@ mod authority_api_tests {
         equal.issuer = Principal::Agent("arch-1".into());
         equal.grantee = Principal::Agent("clone-1".into());
         assert_eq!(
-            authority_issue_at(&dir, AuthorityIssueParams { child: equal, now_ms: Some(1_000) }).unwrap_err().kind,
+            authority_issue_at(
+                &dir,
+                AuthorityIssueParams {
+                    child: equal,
+                    now_ms: Some(1_000),
+                    caller: None,
+                    coordinator_token: None,
+                    run_capability: None,
+                    run_generation: None,
+                },
+            )
+            .unwrap_err()
+            .kind,
             KIND_ATTENUATION_VIOLATION
         );
 
@@ -856,7 +919,18 @@ mod authority_api_tests {
             1_000,
         )
         .unwrap();
-        authority_issue_at(&dir, AuthorityIssueParams { child: planner, now_ms: Some(1_000) }).unwrap();
+        authority_issue_at(
+            &dir,
+            AuthorityIssueParams {
+                child: planner,
+                now_ms: Some(1_000),
+                caller: None,
+                coordinator_token: None,
+                run_capability: None,
+                run_generation: None,
+            },
+        )
+        .unwrap();
 
         let deny = authority_evaluate_at(
             &dir,
@@ -873,6 +947,10 @@ mod authority_api_tests {
                 request_expires_at_ms: 5_000,
                 parent_grant_id: Some("g-plan".into()),
                 now_ms: Some(1_000),
+                caller: None,
+                coordinator_token: None,
+                run_capability: None,
+                run_generation: None,
             },
         )
         .unwrap();
@@ -895,6 +973,10 @@ mod authority_api_tests {
                 request_expires_at_ms: 5_000,
                 parent_grant_id: Some("g-plan".into()),
                 now_ms: Some(1_000),
+                caller: None,
+                coordinator_token: None,
+                run_capability: None,
+                run_generation: None,
             },
         )
         .unwrap();
@@ -913,6 +995,10 @@ mod authority_api_tests {
                     expected_digest: wait.request_digest.clone(),
                     new_grant_id: "g-tmp-bad".into(),
                     now_ms: Some(1_100),
+                    caller: None,
+                    coordinator_token: None,
+                    run_capability: None,
+                    run_generation: None,
                 },
             )
             .unwrap_err()
@@ -929,6 +1015,10 @@ mod authority_api_tests {
                 expected_digest: wait.request_digest,
                 new_grant_id: "g-tmp-1".into(),
                 now_ms: Some(1_100),
+                caller: None,
+                coordinator_token: None,
+                run_capability: None,
+                run_generation: None,
             },
         )
         .unwrap();
@@ -949,6 +1039,10 @@ mod authority_api_tests {
                 request_expires_at_ms: 5_000,
                 parent_grant_id: Some("g-plan".into()),
                 now_ms: Some(1_200),
+                caller: None,
+                coordinator_token: None,
+                run_capability: None,
+                run_generation: None,
             },
         )
         .unwrap();
@@ -975,6 +1069,10 @@ mod authority_api_tests {
                 node_attempt: Some(3),
                 checkout: None,
                 now_ms: Some(1_300),
+                caller: None,
+                coordinator_token: None,
+                run_capability: None,
+                run_generation: None,
             },
         )
         .unwrap();
@@ -992,7 +1090,14 @@ mod authority_api_tests {
 
         let revoked = authority_revoke_at(
             &dir,
-            AuthorityRevokeParams { grant_id: "g-arch".into(), active_effect_ids: vec!["fx-1".into()] },
+            AuthorityRevokeParams {
+                grant_id: "g-arch".into(),
+                active_effect_ids: vec!["fx-1".into()],
+                caller: None,
+                coordinator_token: None,
+                run_capability: None,
+                run_generation: None,
+            },
         )
         .unwrap();
         assert_eq!(revoked.report.uncertain_in_flight.len(), 1);

@@ -29,8 +29,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-#[path = "common/binary.rs"]
-mod binary;
+#[allow(dead_code)]
+mod common;
 
 struct Scratch {
     root: PathBuf,
@@ -61,7 +61,7 @@ impl Scratch {
     }
 
     fn torcho(&self, args: &[&str]) -> Output {
-        Command::new(binary::torcho_test_bin())
+        Command::new(common::binary::torcho_test_bin())
             .args(args)
             .env("HC_SESSION", &self.session)
             .env("XDG_STATE_HOME", &self.state_home)
@@ -526,4 +526,87 @@ fn torcho_cli_authority_and_role_json_end_to_end() {
     assert!(audit_events.iter().any(|e| matches!(e, AuthorityAuditEvent::OneTimeGrantIssued { .. })));
     assert!(audit_events.iter().any(|e| matches!(e, AuthorityAuditEvent::RoleSwitched { .. })));
     assert!(audit_events.iter().any(|e| matches!(e, AuthorityAuditEvent::CascadeRevoked { .. })));
+}
+
+#[test]
+fn authority_rpc_gates_mutating_calls_and_allows_reads() {
+    use common::orchestration::{COORDINATOR, session_stopped, start, write_token_file};
+    use serde_json::json;
+
+    let s = session_stopped();
+    write_token_file(&s, COORDINATOR.as_bytes(), 0o600);
+    start(&s);
+    let mut conn = s.connect();
+
+    // Read-only RPCs work without coordinator credentials.
+    let list_empty = conn.call(1, "authority.list", json!({}));
+    assert_eq!(list_empty["result"]["grants"], json!([]), "{list_empty}");
+    let snap_empty = conn.call(2, "authority.snapshot", json!({"principal": {"kind": "agent", "id": "arch-1"}}));
+    assert_eq!(snap_empty["result"]["snapshot"]["active_grant_ids"], json!([]), "{snap_empty}");
+
+    let root = root_architect(Principal::Agent("arch-1".into()));
+    let mut bad_calls = vec![
+        ("authority.issue", json!({"child": root})),
+        ("authority.revoke", json!({"grant_id": "g-arch"})),
+        (
+            "authority.evaluate",
+            json!({
+                "node_id": "n-1",
+                "return_point": "r",
+                "requester": {"kind": "agent", "id": "arch-1"},
+                "action": "git:push",
+                "scope": "*",
+                "domain": "project_authority",
+                "params_digest": "d",
+                "policy_revision": 1,
+                "request_id": "req-1",
+                "request_expires_at_ms": 9999999999999_u64,
+            }),
+        ),
+        (
+            "authority.approve",
+            json!({
+                "request_id": "req-1",
+                "approver": {"kind": "agent", "id": "arch-1"},
+                "approver_grant_id": "g-arch",
+                "expected_digest": "d",
+                "new_grant_id": "g-tmp",
+            }),
+        ),
+        (
+            "authority.role_switch",
+            json!({
+                "actor": {"kind": "agent", "id": "arch-1"},
+                "target_agent": {"kind": "agent", "id": "exec-1"},
+                "parent_grant_id": "g-arch",
+                "new_grant_id": "g-exec",
+                "role_name": "Executor",
+                "scope": "crates",
+            }),
+        ),
+    ];
+    for (i, (method, params)) in bad_calls.iter_mut().enumerate() {
+        let reply = conn.call(10 + i as u64, method, params.clone());
+        assert_eq!(
+            reply["error"]["data"]["kind"].as_str(),
+            Some("role_denied"),
+            "ungated {method} must fail closed: {reply}"
+        );
+    }
+    let still_empty = conn.call(20, "authority.list", json!({}));
+    assert_eq!(still_empty["result"]["grants"], json!([]), "refused calls must not mutate store: {still_empty}");
+
+    // Valid coordinator credentials allow root grant issuance and cascade revocation.
+    let issued = conn.call(21, "authority.issue", json!({"child": root, "coordinator_token": COORDINATOR}));
+    assert_eq!(issued["result"]["grant"]["grant_id"], "g-arch", "{issued}");
+    let listed = conn.call(22, "authority.list", json!({"principal": {"kind": "agent", "id": "arch-1"}}));
+    assert_eq!(listed["result"]["grants"].as_array().unwrap().len(), 1, "{listed}");
+    let snap = conn.call(23, "authority.snapshot", json!({"principal": {"kind": "agent", "id": "arch-1"}}));
+    assert_eq!(snap["result"]["snapshot"]["active_grant_ids"], json!(["g-arch"]), "{snap}");
+
+    let revoked = conn.call(24, "authority.revoke", json!({"grant_id": "g-arch", "coordinator_token": COORDINATOR}));
+    assert!(
+        revoked["result"]["report"]["revocation"]["revoked_grants"].as_array().unwrap().contains(&json!("g-arch")),
+        "{revoked}"
+    );
 }

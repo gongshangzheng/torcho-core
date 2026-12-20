@@ -694,6 +694,14 @@ pub struct AuthorityIssueParams {
     pub child: crate::orchestration::authority::PermissionGrant,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub now_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator_token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_capability: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_generation: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
@@ -706,6 +714,14 @@ pub struct AuthorityRevokeParams {
     pub grant_id: String,
     #[serde(default)]
     pub active_effect_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator_token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_capability: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_generation: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
@@ -729,6 +745,14 @@ pub struct AuthorityEvaluateParams {
     pub parent_grant_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub now_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator_token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_capability: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_generation: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
@@ -754,6 +778,14 @@ pub struct AuthorityApproveParams {
     pub new_grant_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub now_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator_token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_capability: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_generation: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
@@ -787,6 +819,14 @@ pub struct AuthorityRoleSwitchParams {
     pub checkout: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub now_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator_token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_capability: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_generation: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]

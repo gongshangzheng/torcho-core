@@ -87,6 +87,17 @@
         ],
         "type": "object"
       },
+      "AuthorityApproveResult": {
+        "properties": {
+          "grant": {
+            "$ref": "#/components/schemas/PermissionGrant"
+          }
+        },
+        "required": [
+          "grant"
+        ],
+        "type": "object"
+      },
       "AuthorityDomain": {
         "enum": [
           "deployment_admin",
@@ -94,6 +105,203 @@
           "scoped_grant"
         ],
         "type": "string"
+      },
+      "AuthorityDomain2": {
+        "enum": [
+          "scoped_grant",
+          "project_authority",
+          "deployment_admin"
+        ],
+        "type": "string"
+      },
+      "AuthorityEvaluateResult": {
+        "properties": {
+          "error_kind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "grant_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "one_time_consumed": {
+            "type": "boolean"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "wait": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AuthorityWaitState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "outcome",
+          "one_time_consumed"
+        ],
+        "type": "object"
+      },
+      "AuthorityIssueResult": {
+        "properties": {
+          "grant": {
+            "$ref": "#/components/schemas/PermissionGrant"
+          }
+        },
+        "required": [
+          "grant"
+        ],
+        "type": "object"
+      },
+      "AuthorityListResult": {
+        "properties": {
+          "grants": {
+            "items": {
+              "$ref": "#/components/schemas/PermissionGrant"
+            },
+            "type": "array"
+          },
+          "snapshot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EffectivePermissionSnapshot"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "grants"
+        ],
+        "type": "object"
+      },
+      "AuthorityRevokeResult": {
+        "properties": {
+          "report": {
+            "$ref": "#/components/schemas/RevocationEffectReport"
+          }
+        },
+        "required": [
+          "report"
+        ],
+        "type": "object"
+      },
+      "AuthorityRoleSwitchResult": {
+        "properties": {
+          "derived_prompt": {
+            "type": "string"
+          },
+          "new_grant_id": {
+            "type": "string"
+          },
+          "node_attempt_preserved": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "revoked_grants": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "worktree_uuid_preserved": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "revoked_grants",
+          "new_grant_id",
+          "derived_prompt"
+        ],
+        "type": "object"
+      },
+      "AuthoritySnapshotResult": {
+        "properties": {
+          "snapshot": {
+            "$ref": "#/components/schemas/EffectivePermissionSnapshot"
+          }
+        },
+        "required": [
+          "snapshot"
+        ],
+        "type": "object"
+      },
+      "AuthorityWaitState": {
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "domain": {
+            "$ref": "#/components/schemas/AuthorityDomain2"
+          },
+          "node_id": {
+            "type": "string"
+          },
+          "release_event": {
+            "type": "string"
+          },
+          "request_digest": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "return_point": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "wait_owner": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Principal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "wait_reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "node_id",
+          "wait_reason",
+          "release_event",
+          "return_point",
+          "request_id",
+          "request_digest",
+          "domain",
+          "action",
+          "scope"
+        ],
+        "type": "object"
       },
       "Blocker": {
         "properties": {
@@ -912,6 +1120,38 @@
         ],
         "type": "object"
       },
+      "EffectivePermissionSnapshot": {
+        "description": "Read-only projection consumed by prompt rendering and `torcho-os-sandbox` (item 84).",
+        "properties": {
+          "active_grant_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "effective_rules": {
+            "items": {
+              "$ref": "#/components/schemas/PermissionRule"
+            },
+            "type": "array"
+          },
+          "max_revocation_epoch": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "principal": {
+            "$ref": "#/components/schemas/Principal"
+          }
+        },
+        "required": [
+          "principal",
+          "active_grant_ids",
+          "max_revocation_epoch",
+          "effective_rules"
+        ],
+        "type": "object"
+      },
       "Empty": {
         "type": "object"
       },
@@ -1119,6 +1359,15 @@
           "cwd"
         ],
         "type": "object"
+      },
+      "GrantStatus": {
+        "enum": [
+          "active",
+          "revoked",
+          "expired",
+          "consumed"
+        ],
+        "type": "string"
       },
       "HandoverView": {
         "properties": {
@@ -1370,6 +1619,21 @@
           "working"
         ],
         "type": "string"
+      },
+      "InFlightObservation": {
+        "properties": {
+          "effect_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "effect_id",
+          "status"
+        ],
+        "type": "object"
       },
       "InitialSize": {
         "properties": {
@@ -2767,6 +3031,128 @@
         ],
         "type": "object"
       },
+      "PermissionGrant": {
+        "properties": {
+          "bound_params_digest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "budget_limit": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "consumed": {
+            "type": "boolean"
+          },
+          "content_digest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "domain": {
+            "$ref": "#/components/schemas/AuthorityDomain2"
+          },
+          "expires_at_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "grant_id": {
+            "type": "string"
+          },
+          "grantee": {
+            "$ref": "#/components/schemas/Principal"
+          },
+          "issuer": {
+            "$ref": "#/components/schemas/Principal"
+          },
+          "one_time": {
+            "type": "boolean"
+          },
+          "parent_grant_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "preset": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "revocation_epoch": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/PermissionRule"
+            },
+            "type": "array"
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/GrantStatus"
+          }
+        },
+        "required": [
+          "grant_id",
+          "issuer",
+          "grantee",
+          "domain",
+          "rules",
+          "revocation_epoch",
+          "one_time",
+          "consumed",
+          "status"
+        ],
+        "type": "object"
+      },
+      "PermissionRule": {
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "tier": {
+            "$ref": "#/components/schemas/PermissionTier"
+          }
+        },
+        "required": [
+          "action",
+          "scope",
+          "tier"
+        ],
+        "type": "object"
+      },
+      "PermissionTier": {
+        "description": "Strictness ordering: `Deny > Ask > Allow`.",
+        "enum": [
+          "allow",
+          "ask",
+          "deny"
+        ],
+        "type": "string"
+      },
       "PreflightItemView": {
         "properties": {
           "blocked": {
@@ -2847,6 +3233,42 @@
           "mode"
         ],
         "type": "object"
+      },
+      "Principal": {
+        "oneOf": [
+          {
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "human",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "agent",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "ProvisionAction": {
         "oneOf": [
@@ -3377,6 +3799,52 @@
           "version",
           "allow_explicit_discard",
           "label"
+        ],
+        "type": "object"
+      },
+      "RevocationEffectReport": {
+        "properties": {
+          "revocation": {
+            "$ref": "#/components/schemas/RevocationOutcome"
+          },
+          "uncertain_in_flight": {
+            "items": {
+              "$ref": "#/components/schemas/InFlightObservation"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "revocation",
+          "uncertain_in_flight"
+        ],
+        "type": "object"
+      },
+      "RevocationOutcome": {
+        "properties": {
+          "revoked_grants": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "revoked_one_time_grants": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "revoked_requests": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "revoked_grants",
+          "revoked_one_time_grants",
+          "revoked_requests"
         ],
         "type": "object"
       },
@@ -13315,6 +13783,861 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/SwarmMonitorResult"
+        }
+      }
+    },
+    {
+      "description": "List persisted authority grants and optionally compute an effective permission snapshot for a principal.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "authority.list",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "now_ms",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "principal",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Principal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/AuthorityListResult"
+        }
+      }
+    },
+    {
+      "description": "Insert a root grant or issue a strictly attenuated derived grant. Requires coordinator credentials.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "attenuation_violation"
+          },
+          "message": "attenuation_violation"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "authority.issue",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "child",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/PermissionGrant"
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "now_ms",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/AuthorityIssueResult"
+        }
+      }
+    },
+    {
+      "description": "Cascade-revoke a grant tree and record uncertain in-flight effects. Requires coordinator credentials.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "authority.revoke",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "active_effect_ids",
+          "required": false,
+          "schema": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "grant_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/AuthorityRevokeResult"
+        }
+      }
+    },
+    {
+      "description": "Evaluate an action through grant-only gates, consuming a one-time grant or parking with needs_authority. Requires coordinator credentials.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "needs_authority"
+          },
+          "message": "needs_authority"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "permission_denied"
+          },
+          "message": "permission_denied"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "authority.evaluate",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "action",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "domain",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/AuthorityDomain2"
+          }
+        },
+        {
+          "name": "node_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "now_ms",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "params_digest",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "parent_grant_id",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "policy_revision",
+          "required": true,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "request_expires_at_ms",
+          "required": true,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "request_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "requester",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Principal"
+          }
+        },
+        {
+          "name": "return_point",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "scope",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/AuthorityEvaluateResult"
+        }
+      }
+    },
+    {
+      "description": "Approve a pending needs_authority request with digest verification, issuing a single-use grant. Requires coordinator credentials.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "permission_denied"
+          },
+          "message": "permission_denied"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "authority.approve",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "approver",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Principal"
+          }
+        },
+        {
+          "name": "approver_grant_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "expected_digest",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "new_grant_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "now_ms",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "request_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/AuthorityApproveResult"
+        }
+      }
+    },
+    {
+      "description": "Atomically revoke old role grants and issue a new role grant from the four-source template resolver. Requires coordinator credentials.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "attenuation_violation"
+          },
+          "message": "attenuation_violation"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "permission_denied"
+          },
+          "message": "permission_denied"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "authority.role_switch",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "actor",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Principal"
+          }
+        },
+        {
+          "name": "budget_limit",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "checkout",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "expires_at_ms",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "identity_prompt",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "new_grant_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "node_attempt",
+          "required": false,
+          "schema": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "now_ms",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "parent_grant_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "role_file",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "role_json",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "role_name",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "scope",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "target_agent",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Principal"
+          }
+        },
+        {
+          "name": "worktree_uuid",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/AuthorityRoleSwitchResult"
+        }
+      }
+    },
+    {
+      "description": "Compute a read-only EffectivePermissionSnapshot for a principal.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "authority.snapshot",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "now_ms",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "principal",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Principal"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/AuthoritySnapshotResult"
         }
       }
     },

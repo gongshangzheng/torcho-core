@@ -316,6 +316,27 @@ methods! { Ctx<'_>;
     "swarm.monitor" => orchestration::swarm_monitor, SwarmMonitorParams => SwarmMonitorResult,
         "One-shot stateless stall inspection; strictly read-only unless --wake appends one reminder for one suggested target (coordinator only).",
         errors ["role_denied", "invalid_board", "invalid_params", "unavailable", "internal"];
+    "authority.list" => orchestration::authority_list, AuthorityListParams => AuthorityListResult,
+        "List persisted authority grants and optionally compute an effective permission snapshot for a principal.",
+        errors ["invalid_params", "internal"];
+    "authority.issue" => orchestration::authority_issue, AuthorityIssueParams => AuthorityIssueResult,
+        "Insert a root grant or issue a strictly attenuated derived grant. Requires coordinator credentials.",
+        errors ["role_denied", "attenuation_violation", "invalid_params", "internal"];
+    "authority.revoke" => orchestration::authority_revoke, AuthorityRevokeParams => AuthorityRevokeResult,
+        "Cascade-revoke a grant tree and record uncertain in-flight effects. Requires coordinator credentials.",
+        errors ["role_denied", "invalid_params", "internal"];
+    "authority.evaluate" => orchestration::authority_evaluate, AuthorityEvaluateParams => AuthorityEvaluateResult,
+        "Evaluate an action through grant-only gates, consuming a one-time grant or parking with needs_authority. Requires coordinator credentials.",
+        errors ["role_denied", "needs_authority", "permission_denied", "invalid_params", "internal"];
+    "authority.approve" => orchestration::authority_approve, AuthorityApproveParams => AuthorityApproveResult,
+        "Approve a pending needs_authority request with digest verification, issuing a single-use grant. Requires coordinator credentials.",
+        errors ["role_denied", "permission_denied", "invalid_params", "internal"];
+    "authority.role_switch" => orchestration::authority_role_switch, AuthorityRoleSwitchParams => AuthorityRoleSwitchResult,
+        "Atomically revoke old role grants and issue a new role grant from the four-source template resolver. Requires coordinator credentials.",
+        errors ["role_denied", "attenuation_violation", "permission_denied", "invalid_params", "internal"];
+    "authority.snapshot" => orchestration::authority_snapshot, AuthoritySnapshotParams => AuthoritySnapshotResult,
+        "Compute a read-only EffectivePermissionSnapshot for a principal.",
+        errors ["invalid_params", "internal"];
     "rpc.discover" => rpc_discover, Empty => serde_json::Value,
         "The whole API as an OpenRPC document: every method with its params, result and errors in JSON Schema.",
         errors [];
