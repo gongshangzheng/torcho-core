@@ -1,0 +1,35 @@
+#+TITLE: torcho 受管终端可选 OS 级进程沙箱（torcho-os-sandbox）
+
+* Why
+
+现行 ~torcho-core~ 通过 ~torcho delegate~ 启动的受管 PTY 终端以宿主当前用户的完整 OS 权限运行，~docs/security.md~ 也明确声明 Core 自身不提供进程沙箱。同用户权限意味着失控 shell 命令、提示词注入或误操作路径可以直接读取 ~$XDG_CONFIG_HOME/torcho/coordinator.token~、~$HOME/.ssh~ 等敏感文件，修改当前 worktree 之外的仓库与宿主文件，或发起未授权出站网络请求。
+
+根据已批准的 D1–D5 默认决策与 macOS ~26.6.2~ 实测结果（含 16 包多依赖 Rust crate、~build.rs~、proc-macro、~cargo-window-lock~ 代理链与 PTY 交互终端实测），本变更建立独立子 Change ~torcho-os-sandbox~，新增 Capability ~orchestration/process-sandbox~。它作为 ~torcho-authority-and-permissions~（提交 ~8642405~）的*只读下游执行投影（enforcement projection）*：仅只读消费 ~ReadOnlyPermissionSnapshot~ / ~EffectivePermissionSnapshot~，绝不维护第二套权限表、不读取角色名或提示词、不反向放宽权限；未启用可选原生能力或平台不支持时显式失败关闭或如实报告，绝不静默伪造已强制隔离。
+
+* What Changes
+
+- 新增独立子 Change ~torcho-os-sandbox~ 与 Capability ~orchestration/process-sandbox~，在终端启动层（~holder~ 启动受管 PTY 子进程外层，而非包裹 ~herdr-core~ 或 ~holder~）增加显式 opt-in 的 OS 级进程沙箱投影。
+- 严格对齐 ~torcho-authority-and-permissions~（~8642405~）的只读快照契约：以 ~EffectivePermissionSnapshot~（~principal~、~active_grant_ids~、~max_revocation_epoch~、~effective_rules~）及 ~GLOBAL_DENY_ACTIONS~ 为唯一授权依据，单向投影为最小权限 OS 沙箱规则。
+- 固化已批准的 D1–D5 默认决策：
+  - *D1（边界）*：独立子 Change 立项，不修改 ~role_config.rs~；在 ~torcho delegate~ / ~hc run~ 增加显式 opt-in 开关，默认保持现有未沙箱行为。
+  - *D2（~.git~ 写权限）*：~workspace-write-offline~ 默认完全禁止写 ~.git~（含 worktree 指针文件、~hooks/~、~config~、~config.worktree~）；需要 worker 提交时须显式传参开启受保护的 ~git-commit~ 能力。
+  - *D3（~packed-refs.lock~）*：即使开启 ~git-commit~，默认也不放行主仓 ~packed-refs~ 及其锁文件，接受无害报错提示以规避跨分支 ref 篡改风险。
+  - *D4（~cargo-window-lock~ 代理链）*：实测确认沙箱内使用 ~/usr/bin/python3~ + 单文件 ~cargo-window.lock~ 写权限即可零额外目录暴露地通过代理（免放行整个 conda 目录），或在直连 toolchain 模式下绕开代理。
+  - *D5（实现方式）*：一期优先自研最小 SBPL 生成模块（约 150–250 行纯 Rust、零新增依赖），而非引入 ~nono~ crate，以精确表达 linked worktree ~.git~ 指针保护、单文件 ~ROLE_FILE~ 特例与 PTY ~file-ioctl~ 最小集；设计文档保留两者量化对比。
+- 平台范围：一期实现 macOS ~/usr/bin/sandbox-exec~（SBPL）；二期规划 Linux ~bubblewrap + seccomp~（及可选无 ~userns~ 的 ~landlock~ 显式后端）；一期 Windows 明确不支持 OS 级进程沙箱，显式请求沙箱时立即失败关闭（~sandbox_unsupported_platform~）。
+
+* Capabilities
+
+** New Capabilities
+
+- ~orchestration/process-sandbox~：基于 ~EffectivePermissionSnapshot~ 的只读执行投影、平台能力探测、macOS SBPL 最小权限模板（含多依赖 Cargo/PTY/worktree 保护）、失败关闭错误语义、Linux 二期边界与 Windows 一期明确不支持契约。
+
+** Modified Capabilities
+
+无直接修改既有已发布主规格的 delta；实施合并后同步对齐 ~docs/security.md~ 与 ~crates/herdr-core/src/skill/boundaries.org~ 中关于沙箱执行边界的陈述。
+
+* Impact
+
+- 本草案为纯 Org 文档，不修改生产代码、不修改共享 Cargo target、不运行 ~push~。
+- 未来实施改动限定于纯策略模块（~crates/herdr-core/src/orchestration/sandbox.rs~）、平台执行层（~crates/herdr-core/src/platform/sandbox*.rs~）、终端启动接线（~crates/herdr-core/src/api/run.rs~ 与 ~delegate.rs~）、CLI/RPC 可选字段与 OpenRPC/skill 文档。
+- 所有未显式开启沙箱的既有调用路径行为不变；任何显式请求沙箱但无法强制实施的调用一律失败关闭。

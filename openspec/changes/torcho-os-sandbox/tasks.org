@@ -1,0 +1,63 @@
+#+TITLE: Tasks — torcho-os-sandbox
+#+STARTUP: num
+#+OPENSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* TODO Define pure sandbox policy model and snapshot projector
+:PROPERTIES:
+:ID: d9f0f30e-03a5-4fc1-be2c-1ff30e7055c4
+:FILES: crates/herdr-core/src/orchestration/mod.rs,crates/herdr-core/src/orchestration/sandbox.rs,crates/herdr-core/src/orchestration/sandbox/**
+:RESOURCES: shared-cargo
+:ACCEPTANCE: Pure module (no IO beyond explicit path canonicalize helper boundary) defines SandboxMode, SandboxOptions, SandboxRuntimePaths, SandboxPlan, EnforcementState, typed errors (sandbox_unsupported_platform, sandbox_unavailable, sandbox_policy_invalid), and SandboxPlan::project(&ReadOnlyPermissionSnapshot, &SandboxOptions, &SandboxRuntimePaths); enforces GLOBAL_DENY_ACTIONS, Ask/Deny -> readonly, bounded workspace scope, D2 default no .git write, D3 default no packed-refs.lock write; unit tests pass.
+:END:
+在 ~crates/herdr-core/src/orchestration/sandbox.rs~（及其子模块）实现纯沙箱策略模型与 ~ReadOnlyPermissionSnapshot~（~8642405~）单向投影器，并在 ~orchestration/mod.rs~ 导出。
+** Acceptance Criteria
+无反向修改 ~AuthorityStore~ 的接口；不读取角色名或提示词；~code:write=Ask/Deny~ 投影为只读；~GLOBAL_DENY_ACTIONS~ 始终最高优先级硬拒绝；~scope="*"~ 仍被限制在绑定 ~workspace_dir~；单元测试覆盖全部分支。
+
+* TODO Implement macOS SBPL renderer and platform capability backend
+:PROPERTIES:
+:ID: 20599276-165e-4ae3-9a35-a70749cde1a9
+:DEPENDS_ON: d9f0f30e-03a5-4fc1-be2c-1ff30e7055c4
+:FILES: crates/herdr-core/src/platform/mod.rs,crates/herdr-core/src/platform/sandbox.rs,crates/herdr-core/src/platform/sandbox_macos.rs,crates/herdr-core/src/platform/sandbox_windows.rs,crates/herdr-core/src/platform/sandbox_linux.rs
+:RESOURCES: shared-cargo
+:ACCEPTANCE: macOS backend renders the M1-M6 converged minimal SBPL profile with strict string escaping, canonicalized paths (/tmp -> /private/tmp, symlinked registry), (literal "/"), /private/etc/ssl, CommandLineTools, PTY /dev/(tty|ttys[0-9]+|ptmx) file-write*/file-ioctl, zero default mach-lookup, single-file ROLE_FILE re-allow after STATE_ROOT deny, worktree .git pointer/hooks/config/config.worktree deny, and D4 system-python cargo-window-lock helper; Linux and Windows phase-1 backends fail closed with sandbox_unsupported_platform when requested.
+:END:
+在 ~crates/herdr-core/src/platform/sandbox*.rs~ 实现跨平台沙箱执行边界：一期完成 macOS ~sandbox-exec~ SBPL 生成与长度上界校验（<65535），Linux 与 Windows 在显式请求时返回 ~sandbox_unsupported_platform~。
+** Acceptance Criteria
+非法控制字符路径与超长 SBPL 被拒绝；缺失 ~/usr/bin/sandbox-exec~ 返回 ~sandbox_unavailable~；Windows/Linux 显式请求返回类型化错误且不静默回退；单元测试验证 SBPL 规则顺序与转义。
+
+* TODO Wire opt-in sandbox wrapping into PTY terminal spawn and run metadata
+:PROPERTIES:
+:ID: 7e6abd74-76f7-4ff5-b9de-d23856294cb3
+:DEPENDS_ON: d9f0f30e-03a5-4fc1-be2c-1ff30e7055c4, 20599276-165e-4ae3-9a35-a70749cde1a9
+:FILES: crates/herdr-core/src/api/run.rs,crates/herdr-core/src/api/orchestration/delegate.rs,crates/herdr-core/src/api/types/orchestration.rs,crates/herdr-core/src/orchestration/run.rs
+:RESOURCES: shared-cargo
+:ACCEPTANCE: Optional sandbox parameters pass from delegate/run into holder PTY child spawn (never wrapping herdr-core or holder); creates per-run 0700 SANDBOX_TMPDIR; reads ReadOnlyPermissionSnapshot from authority store; records EnforcementState (disabled/enforced/failed_closed) and max_revocation_epoch faithfully; fails closed before spawning when unsupported or invalid.
+:END:
+在 ~api/run.rs~、~api/orchestration/delegate.rs~、~api/types/orchestration.rs~ 与 ~orchestration/run.rs~ 接入显式 opt-in 沙箱参数、私有临时目录准备、~ReadOnlyPermissionSnapshot~ 投影及运行记录强制状态写入。
+** Acceptance Criteria
+未传沙箱参数时现有行为与记录不变；显式请求失败时不创建无沙箱终端并按启动失败路径停放；启动记录包含实际后端与快照 ~max_revocation_epoch~。
+
+* TODO Update CLI flags, OpenRPC schema, security docs, and boundaries
+:PROPERTIES:
+:ID: 387514c7-9ac7-4546-b86e-0ca8670a8358
+:DEPENDS_ON: 7e6abd74-76f7-4ff5-b9de-d23856294cb3
+:FILES: crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/cli/run.rs,schema/hc.openrpc.json,docs/security.md,crates/herdr-core/src/skill/boundaries.org
+:RESOURCES: shared-cargo
+:ACCEPTANCE: CLI surfaces expose explicit opt-in sandbox mode and optional git-commit flag (no role_config.rs changes per D1); OpenRPC schema regenerated cleanly; docs/security.md and boundaries.org document sandbox boundaries, shared target/shared residual risk, D3 packed-refs.lock behavior, D4 proxy guidance, and Windows phase-1 unsupported fail-closed behavior; cli_docs and skill tests pass.
+:END:
+同步 CLI 参数、OpenRPC Schema 快照与安全/边界文档，确保不修改工作项 105 的 ~role_config.rs~。
+** Acceptance Criteria
+~schema/hc.openrpc.json~ 与 API 类型一致；文档明确区分 ~disabled~ / ~enforced~ / ~failed_closed~ 与共享 ~target/shared~ 残余风险；相关文档测试通过。
+
+* TODO Run isolated macOS Seatbelt E2E and real Cargo verification suite
+:PROPERTIES:
+:ID: dd564c78-f9a5-4cd2-9cfa-1cdc08d500c5
+:DEPENDS_ON: 387514c7-9ac7-4546-b86e-0ca8670a8358
+:FILES: crates/herdr-core/tests/orchestration_sandbox.rs
+:RESOURCES: shared-cargo
+:ACCEPTANCE: Isolated E2E test suite (real sandbox-exec, temporary linked worktree, fake coordinator.token, per-run private TMPDIR) verifies multi-dependency offline cargo check/test (build.rs + proc-macro + doctest), PTY stty size roundtrip, direct/symlink token deny, role_file allow, worktree .git pointer/hooks/config/config.worktree deny, outside/main-repo/network/loopback-7890 deny, default no-.git-write vs explicit git-commit mode, D4 /usr/bin/python3 cargo-window-lock proxy, and fail-closed on missing sandbox binary; plus one serial real torcho-core cargo check verification.
+:END:
+新增隔离集成测试 ~crates/herdr-core/tests/orchestration_sandbox.rs~，并在共享 Cargo 锁空闲时串行验证真实 ~torcho-core~ 构建兼容项（如 ~build.rs~、系统库及是否需补充最小只读/缓存写规则）。
+** Acceptance Criteria
+所有正负用例与失败关闭用例通过；测试结束后无残留临时文件与泄漏 holder 进程；如真实 ~torcho-core~ 触发新系统路径，必须先更新 ~design.org~ 与最小策略规则并复测通过。

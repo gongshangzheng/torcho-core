@@ -1,0 +1,73 @@
+#+TITLE: Delta Specification — orchestration/process-sandbox
+
+* ADDED Requirements
+
+** Requirement: Sandbox is an explicit opt-in, read-only enforcement projection
+~torcho-os-sandbox~ SHALL 仅在调用方显式请求沙箱参数时启用，且 MUST 仅以只读方式消费 ~torcho-authority-and-permissions~ 导出的 ~ReadOnlyPermissionSnapshot~（~EffectivePermissionSnapshot~）。沙箱投影器 MUST NOT 维护第二套授权表、MUST NOT 读取角色名/等级/~tasks.org~ ~:ROLE:~ 或短提示词原文，且 MUST NOT 反向放宽权限表裁定。
+
+*** Scenario: Permission snapshot denies or asks for code:write
+- *WHEN* ~EffectivePermissionSnapshot~ 中 ~code:write~ 为 ~Ask~、~Deny~ 或缺失
+- *THEN* 投影出的 ~SandboxPlan~ 将工作区限定为只读，不写入 ~allow_write~，且不发起运行时交互式审批弹窗
+
+*** Scenario: Global deny redline overrides conflicting rules
+- *WHEN* ~EffectivePermissionSnapshot~ 或系统规则涉及 ~GLOBAL_DENY_ACTIONS~（如 ~secrets:read coordinator.token~）
+- *THEN* 沙箱策略无条件硬拒绝读取对应敏感路径，即使前序规则包含宽泛放行
+
+*** Scenario: Unrequested sandbox leaves existing execution unchanged
+- *WHEN* 调用方未显式传入沙箱开关
+- *THEN* 终端按既有路径启动，运行状态如实记录沙箱为未启用（~disabled~），绝不伪报为已强制隔离
+
+** Requirement: Fail closed on unsupported platforms, missing binaries, or invalid policies
+当调用方显式请求 OS 级进程沙箱，但当前平台不支持（如一期 Windows）、必需沙箱工具缺失（如 macOS 缺少 ~/usr/bin/sandbox-exec~）、路径规范化失败或策略生成/校验失败时，系统 MUST 在创建目标子进程之前立即失败关闭并返回类型化错误（如 ~sandbox_unsupported_platform~、~sandbox_unavailable~、~sandbox_policy_invalid~）。系统 MUST NOT 静默降级为无沙箱运行，也 MUST NOT 伪造已隔离状态。
+
+*** Scenario: Explicit sandbox request on Windows fails closed
+- *WHEN* 在 Windows 上执行显式带有沙箱参数的 ~torcho delegate~ 或 ~hc run~
+- *THEN* 启动前立即返回 ~sandbox_unsupported_platform~ 错误并说明一期不支持 Windows OS 沙箱，目标子进程不被启动
+
+*** Scenario: Missing sandbox-exec on macOS fails closed
+- *WHEN* 在 macOS 上显式请求沙箱但 ~/usr/bin/sandbox-exec~ 不可执行
+- *THEN* 启动前立即返回 ~sandbox_unavailable~ 错误，目标子进程不被启动
+
+** Requirement: Sandbox wraps only the managed PTY child process
+OS 沙箱 SHALL 仅包裹 ~holder~ 启动的目标 PTY 子进程外层，MUST NOT 包裹 ~herdr-core~ 主进程或 ~holder~ 进程，且 MUST NOT 将已使用 Entitlements 初始化 App Sandbox 的 GUI 子应用置于嵌套 ~sandbox-exec~ 内。
+
+*** Scenario: Managed worker runs isolated without restricting core or holder
+- *WHEN* 通过 ~torcho delegate~ 启动带沙箱参数的 worker 终端
+- *THEN* worker 及其派生子进程受沙箱限制，而 ~herdr-core~ 与 ~holder~ 仍保有正常状态落盘与跨运行管理能力
+
+** Requirement: macOS Seatbelt enforces canonical minimal paths and protects git metadata and secrets
+macOS 沙箱后端 SHALL 对所有路径执行规范化（如 ~/tmp~ 展开为 ~/private/tmp~），使用默认拒绝（~(deny default)~）SBPL 策略，最小化包含 ~(literal "/")~、系统只读与 ~file-map-executable~ 目录、~/private/etc/ssl~、~/Library/Developer/CommandLineTools~、交互式 PTY 必需的 ~/dev/(tty|ttys[0-9]+|ptmx)~ ~file-write*~ 与 ~file-ioctl~、当前运行绑定工作区与目标目录、按运行创建的 ~0700~ 私有临时目录；MUST 显式硬拒绝读取 ~state_root~、~coordinator.token~ 与用户凭据目录，并以单文件特例放行当前运行的 ~role_file~；MUST 默认禁用网络（含公网与 loopback 代理端口）与 ~mach-lookup~。
+
+*** Scenario: Direct and symlink reads of coordinator.token are blocked while role_file remains readable
+- *WHEN* 沙箱内进程尝试直接读取或经由工作区内符号链接读取 ~coordinator.token~ 或其他运行日志
+- *THEN* 内核返回 ~Operation not permitted~，同时读取当前运行绑定的单文件 ~role_file~ 正常成功
+
+*** Scenario: Worktree .git pointer, hooks, and config writes are always denied
+- *WHEN* 沙箱内进程在任意模式（含显式 ~git-commit~ 模式）下尝试修改 ~<workspace_dir>/.git~ 指针文件、~hooks/~、~config~ 或 ~config.worktree~
+- *THEN* 内核返回 ~Operation not permitted~，防止通过篡改 ~gitdir:~ 或钩子劫持宿主侧 git 操作
+
+*** Scenario: Default workspace-write-offline denies .git writes and outbound network
+- *WHEN* 调用方选择默认 ~workspace-write-offline~（未显式开启 ~git-commit~ 与联网）
+- *THEN* 写入 ~.git~ 任意位置以及连接公网（如 ~1.1.1.1:443~）或本地代理（如 ~127.0.0.1:7890~）均被内核阻断
+
+*** Scenario: Explicit git-commit mode allows scoped commit without packed-refs.lock write
+- *WHEN* 调用方显式开启 ~git-commit~ 且权限快照允许
+- *THEN* 仅额外放行 ~git_dir~、~git_common_dir/objects~、~git_common_dir/refs~ 与 ~git_common_dir/logs~ 写入，默认不放行 ~packed-refs~ 与 ~packed-refs.lock~，且 ~git status/add/commit~ 可完成提交
+
+*** Scenario: Multi-dependency Rust build and interactive PTY succeed under minimal policy
+- *WHEN* 沙箱内执行离线多依赖 ~cargo check/test~（含 ~build.rs~ 与 proc-macro）或运行交互式 PTY 程序调用 ~stty size~
+- *THEN* 构建与测试通过且不触发 ~mach-lookup~ 或默认 ~CARGO_HOME~ 写入，~stty size~ 正确返回终端行列数
+
+** Requirement: cargo-window-lock proxy compatibility avoids broad runtime exposure
+当本机 ~cargo~/~rustc~ 经由 ~cargo-window-lock~ 包装脚本运行时，沙箱兼容路径 SHALL 采用以下两种方案之一：直连真实 toolchain 二进制绕开代理，或使用系统 ~/usr/bin/python3~ 仅单文件放行 ~cargo-window.lock~ 写入；MUST NOT 为执行代理而默认放行整个外部 Conda/用户环境目录。
+
+*** Scenario: Proxy runs with system python and single-file lock write
+- *WHEN* 代理模式启用且环境使用 ~/usr/bin/python3~ 与单文件 ~cargo-window.lock~ 写权限
+- *THEN* ~cargo-window-lock~ 正常加锁并透传执行 ~cargo~，且无法读写其他未授权路径
+
+** Requirement: Enforcement state and snapshot epoch are faithfully observable
+每次带沙箱参数启动的运行记录 SHALL 忠实记录实际生效的沙箱后端标识、模式、来源快照的 ~max_revocation_epoch~ 与强制状态（~disabled~ / ~enforced~ / ~failed_closed~）；当 ~max_revocation_epoch~ 在运行后前进导致授权失效时，系统 MUST 显式保持运行撤销边界可观测，不伪造已对在途进程完成原地热撤权。
+
+*** Scenario: Startup metadata reflects enforced snapshot epoch
+- *WHEN* macOS 沙箱成功启动受管终端
+- *THEN* 运行记录中的沙箱状态为 ~enforced~，记录后端 ~macos-seatbelt~ 以及投影所依据的 ~max_revocation_epoch~
