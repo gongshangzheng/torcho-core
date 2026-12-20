@@ -1,0 +1,114 @@
+#+TITLE: torcho-core 总体改进计划（torcho-master-plan）
+#+LANGUAGE: zh-CN
+
+* 背景与目的
+
+~torcho-core~ 的近期演进分散在多个已合入主干的子变更、若干冻结或分支等待前置的草案，以及五项尚无对应主干 OpenSpec 变更的 Planned 改进之中。缺少一份统一的总索引会导致后续规划、任务派发与跨仓协同需要反复翻阅 ~git log~、历史分支与待办记录。
+
+本主变更 ~torcho-master-plan~ 作为 ~torcho-core~ 侧的顶层规划入口，将全部相关改进集中登记并具名指向对应的子变更、分支、提交 SHA 或后续建议拆分的子变更。本阶段遵守规划门禁，仅创建 ~.openspec.yaml~ 与本 ~proposal.org~，不编写 ~design.org~、~specs/~ 或 ~tasks.org~，也不修改任何生产代码。
+
+* 变更层级与治理边界
+
+遵循 ~docs/design-principles.org~ 的层级原则，本主变更只承担全局索引、依赖收敛与边界指向职责，不重复抄录各子变更的详细设计或状态机转移表。每个具体能力仍由其独立的子变更持有，主干已合入项保留各自的 ~openspec/changes/<id>/~ 归档源，未立项的 Planned 改进在进入实施前分别拆分独立子变更并经所有者确认后再推进设计文档与代码。
+
+* 已合入主干并完成本机安装的子变更
+
+截至本地 ~master~ 提交 ~b6c22b9~（~origin/master~ 仍为 ~465b85d~，本机尚未推送远端），以下十二项子变更均已实现并合入主干，其中多项已完成 ~scripts/install-local.sh~ 本机安装与在线核验。纯文档回填提交 ~4cd30d9~ 已将前期九项遗留未勾选的 ~tasks.org~ 同步标为 ~DONE~。
+
+** ~torcho-os-sandbox~（~5481adf~）
+
+该子变更实现可选 OS 级进程沙箱投影（默认 ~disabled~，仅包裹受管 PTY 子进程而不包裹 ~herdr-core~ 或 ~holder~），一期落地 macOS ~/usr/bin/sandbox-exec~ 最小 SBPL 策略并支持多依赖离线 Cargo 与 D4 ~/usr/bin/python3~ 代理锁；Linux 二期规划与 Windows 一期明确不支持并在显式请求时以 ~sandbox_unsupported_platform~ 失败关闭。Wave 0–4 五个叶子与本机安装均已完成。
+
+** ~torcho-authority-and-permissions~（~955607b~ / ~9de4c0d~ / ~b6c22b9~）
+
+该子变更建立统一 ~Principal~ 主体、单调衰减权限链、级联撤销、三档权限（~allow~ / ~ask~ / ~deny~）、四源角色模板与运行时角色切换。提交 ~955607b~ 合入核心实现与 ~torcho authority~ CLI；提交 ~9de4c0d~（含 ~80f19da~）补齐 5 个可变 ~authority.*~ RPC 的 ~coordinator~ 门禁并将全部 7 个 ~authority.*~ RPC 挂载到 ~api.rs~；提交 ~b6c22b9~ 补充角色切换事务提交后自动通知存活 Subagent、不可达不回滚及向调用者显式返回确认句，并完成本机安装。
+
+** ~torcho-worktree-provisioning~（~a5f302c~）
+
+该子变更落地工作树按需供给引擎、稀疏检出与忽略项白名单探测、跨平台目录链接抽象、外部按任务产出目录隔离及基于签名凭据的防误删清理接口，全部十个叶子已合入并完成 ~tasks.org~ 回填。
+
+** ~torcho-dispatch-scope~（~e99532f~）
+
+该子变更实现 ~DispatchScope~（~change~ / ~task~ / ~task_set~）解析、~Worktree~ 双向一对一独占准入、~needs_authority~ 领域语义替代遗留字段以及 ~Group~ owner 唤醒、~joined_seq~ 水位线与元数据，全部七个叶子已合入并完成 ~tasks.org~ 回填。
+
+** ~torcho-run-store-incremental-persistence~（~3a2413f~ / ~1b20755~ / ~e62ae4a~）
+
+该子变更落地 v2 增量式运行记录存储（延迟加载与单记录持久化），并同步了相关测试编码与阶段验证记录。
+
+** ~torcho-sequential-task-chain~（~1a991b2~ / ~755249d~）
+
+该子变更支持在单次运行内按依赖顺序执行多步任务链，完成链模块拆分、门禁收口与 OpenRPC Schema 刷新。
+
+** ~native-torcho-swarm~（~8c76a9f~ / ~f144434~）
+
+该子变更实现原生蜂群协作看板（成员持久化、基于序列游标的阻塞等待、已提交消息唤醒、无状态停滞巡检与定向提醒），后续在 ~f144434~ 对齐了历史读授权、Schema 与监督手册，五个叶子已合入并完成 ~tasks.org~ 回填。
+
+** ~add-torcho-run-terminal-io~（~aae770f~ / ~0f76e7c~）
+
+该子变更支持按有效运行绑定读取与向原本地受管终端发送文本（~run.read~ / ~run.send~），并在 ~0f76e7c~ 同步了 Schema 与角色测试，两个叶子已合入并完成 ~tasks.org~ 回填。
+
+** ~torcho-architect-researcher-delegation~（~246231b~）
+
+该子变更放开 ~architect~ 在其生效权限上限内委派任意工作角色，并将 ~researcher~ 收敛为只读子代理，四个叶子已合入并完成 ~tasks.org~ 回填。
+
+** ~torcho-planner-dispatch~（~2827e5f~ / ~5ca53fa~）
+
+该子变更实现 ~planner~ 对下级工作角色的受控派发、运行能力网关与角色表更新，五个叶子已合入并完成 ~tasks.org~ 回填。
+
+** ~torcho-planner-visible-interface~（~5b8bf91~ / ~692b67e~）
+
+该子变更以 ~--window auto|tab|none~ 替代遗留 ~panel~ 接口，实现仅复制调用终端 ~herdr.space~ 标签与隔离 Desktop 验收。隔离 GUI 验收（~167a815d~）与生产安装观察（~9e5f12af~）均已通过；叶子 ~127f269e~ 的既有证据因本机缺少 ~zig~ 导致 Windows 交叉 clippy 未完成而保留 ~[PARTIAL]~ 标注。
+
+** ~torcho-role-calibration~（~0b57a79~ / ~d099446~）
+
+该子变更确立十个合法工作角色的内置契约、用户与项目 profile 增量合并诊断、运行时角色说明文件挂载与技能搜索顺序对齐，六个叶子已合入并完成 ~tasks.org~ 回填。
+
+* 已冻结或分支中等待前置的子变更
+
+以下子变更已有分支设计草案或阶段性提交，但因前置决策、跨仓依赖或评审门禁尚未合入本地 ~master~。
+
+** 核心状态机规划（~gongshangzheng/torcho-state-machine-integrated~，~2d3a35f~）
+
+该分支整合了核心状态机模型及多轮评审修正（包含 ~core-engine~ / ~core-wiring~ 与 IR/OpenSpec 投影清理），用于收敛 ~Node~ / ~Agent~ / ~Group~ 的闭合状态转移表。后续需等待与当前主干权威权限模型、~openspec~ 状态机检查器及冗余清理范围对齐后再拆分实施。
+
+** ~batch-parallel-task-dispatch~（~gongshangzheng/item-168-impl~，~1d8bbc7~）
+
+该分支登记了工作项 126 的批量并行任务派发变更草案，需结合 ~torcho-dispatch-scope~ 已落地的互斥与准入边界以及 ~torcho-worktree-provisioning~ 的工作树隔离能力复核前置条件后再决定启动波次。
+
+** ~torcho-handoff~ 与 ~torcho-bot-architect~（~gongshangzheng/research-alma-handoff-bot~，~55e64f9~）
+
+该分支包含跨代理交接（~torcho-handoff~）与常驻 Bot 架构师（~torcho-bot-architect~）两份调研提案。两者依赖当前授权主体模型、运行时角色切换通知及宿主协作约定稳定后再进入正式设计与拆叶。
+
+* 尚未建立主干 Change 的五项 Planned 改进
+
+以下五项改进仍停留在 Planned 待办或历史分支阶段，尚未在主干 ~openspec/changes/~ 下建立正式 OpenSpec 子变更。每项列出范围、当前状态与建议后续拆分的子变更。
+
+** ~torcho config~ 统一可选组件安装与基础帮助
+
+范围覆盖将可选组件配置、安装、状态查询与基础帮助统一到 ~torcho config~ 命令面，并纳入跨机配置逻辑摘要一致性检查与 ~torcho config sync~ 同步规则（排除本机绝对路径与 ~coordinator.token~）。当前历史分支 ~gongshangzheng/feat-torcho-config~ 已有早期实现提交（~e34a590~ 与 ~191b1cb~），但尚未对齐最新 ~master~ 与四源角色配置路径 ~.torcho/config/roles.json~。建议后续新建子变更 ~torcho-config-unified~，独立承接 CLI 命令面、只读探测与跨机同步契约。
+
+** ~torcho~ 状态机整理与冗余实现清理
+
+范围覆盖按 ~docs/design-principles.org~ 与无兼容原则清理仓库内遗留旧路径，包括废弃的旧角色枚举/兼容字段、冗余 Coordinator 逻辑、遗留 MCP 胶水与死状态代码（同时评估并消除 ~role_mount.rs::append_derived_permission_summary~ 等最后遗留的 ~dead_code~）。当前主干虽已通过权限表与 ~needs_authority~ 推进了一部分收口，但仍需以 ~torcho-state-machine-integrated~ 的评审结论为准绳完成系统性删除。建议后续在核心状态机分支定案后新建子变更 ~torcho-state-machine-cleanup~。
+
+** ~torcho~ 生产恢复后续收尾
+
+范围覆盖处置历史遗留的运行记录、定位并修复 ~distribution~ 测试中曾出现的 ~SIGABRT~ 缺口、在本机补齐 ~zig~ 工具链或明确 CI 边界以完成 Windows 交叉 clippy 验证，以及确认并清理四个临时恢复目录。当前 ~torcho-planner-visible-interface~ 的 ~127f269e~ 仍因缺少 ~zig~ 保持 ~[PARTIAL]~ 标注，其余生产遗留项尚无专门变更跟踪。建议后续新建子变更 ~torcho-recovery-followup~，将测试稳定性、跨平台 lint 与现场清理逐叶验收。
+
+** 测试看门狗与 ~just check~ Windows lint 配方适配共享 target
+
+范围覆盖调整测试看门狗超时与隔离清理策略，并将 ~just check~ 中的 Windows 交叉 lint 配方适配共享 Cargo target 目录 ~/Volumes/LEGION_PSSD/toolchain/target/shared~（遵守禁止局部 ~target-dir~、禁止全量 ~cargo clean~ 与全局串行构建约束）。当前开发者与 worker 仍依赖人工规避并发与手动传参。建议后续新建子变更 ~torcho-test-and-lint-shared-target~。
+
+** 最小原子任务原则落地
+
+范围覆盖在 ~torcho delegate~ 等真实开工入口强制触发任务粒度与写域原子性检查，避免不可控的大任务或跨模块混合写入直接进入执行。该改进需要与 ~openspec~ 仓库的叶子任务定义、图检查器与创建校验契约保持一致。建议后续新建子变更 ~torcho-atomic-task-gate~，并在设计前与 ~openspec~ 侧先行对齐检查接口。
+
+* 跨仓协作边界与已解决未跟踪目录
+
+本主变更仅覆盖 ~torcho-core~ 仓库内的规划、执行、权限、沙箱与运维工具链，与 ~openspec~ 仓库（~/Volumes/LEGION_PSSD/code/openspec~）的总体计划 ~openspec-master-plan~ 通过只读 CLI 契约协同。~torcho-core~ 只消费 ~openspec~ 的任务图与校验输出，不自行维护第二套 OpenSpec 解析器或固定上游版本号。跨仓联动事项（如最小原子任务粒度检查、状态机 IR 投影与模型校验）由两个主变更各自登记本仓职责并相互引用。
+
+此外，主检出中现存的未跟踪目录 ~openspec/changes/torcho-openspec-org/~（叶子 ~4e9a48fc-3b67-4573-9b64-7fec61d8a479~）已核查完毕：根因在于旧版 ~openspec~ fork 的内置默认 schema，现已由 ~openspec~ 主干 ~fac47499~（含在 ~36fc73be~ 与 ~c30199c1~）修复并经隔离实测确认，~torcho-core~ 自身 ~config.yaml~ 与全部 12 个 ~.openspec.yaml~ 均已为 ~spec-driven-org~。该未跟踪目录已无独立修复工作，建议在确认历史报告 ~/Users/zhengxinyu/.config/romacs/torcho-openspec.md~ 保留后予以归档或清理。
+
+* 风险与后续推进顺序
+
+本阶段仅落盘总体提案文档，不改变任何运行时行为。两项前期已回填 ~DONE~ 的历史子变更（~torcho-worktree-provisioning~ 与 ~torcho-planner-visible-interface~）存在既有 ~spec.org~ delta 相对最新主规格的场景漂移，后续执行正式归档前需先补齐对应场景或记录归档理由。建议后续推进顺序为：先由所有者审阅本 ~proposal.org~ 确认五项 Planned 改进的子变更拆分与优先级，再优先收口 ~torcho-config-unified~ 与 ~torcho-test-and-lint-shared-target~，并同步推进跨仓的 ~torcho-atomic-task-gate~ 与核心状态机分支收敛。
