@@ -65,7 +65,7 @@
 - *THEN* 响应默认仅含 ~id~、~role~、~state~ 与单行摘要，不包含完整日志或全文 diff
 
 ** Requirement: Group operates as a mode-bound collaboration domain with acceptance gate
-~Group~ SHALL 保留唯一 ~owner_agent_uuid~、禁自审、~Waiting~ 不自动唤醒、~joined_seq~ 水位与轻量状态指针消息，并显式声明 ~hierarchical~、~claim_board~ 或 ~best_of_n~ 模式。启用 ~claim_board~ 或 ~best_of_n~ 前 MUST 绑定客观验收标准。
+~Group~ SHALL 保留唯一 ~owner_agent_uuid~、禁自审、~Waiting~ 不自动唤醒、~joined_seq~ 水位与轻量状态指针，声明 ~hierarchical~ / ~claim_board~ / ~best_of_n~；后两者创建前 MUST 绑定客观验收标准，且 ~claim_board~ 认领按依赖/上下文亲和度与权限匹配过滤。
 
 *** Scenario: Claim board refuses creation without objective acceptance gate
 - *WHEN* 调用方请求创建 ~claim_board~ 或 ~best_of_n~ 模式的 ~Group~ 但未提供客观验收标准
@@ -76,7 +76,7 @@
 - *THEN* 消息仅写入历史不触发唤醒，非 owner ~Wake~ 被拒绝；仅 ~owner_agent_uuid~ 能单实体提交 ~Wake~
 
 ** Requirement: Lightweight collaboration-selection state machine emits contextual CLI hints
-系统 SHALL 依据并行无冲突 ~ready~ 叶子数、客观验收门、依赖强度、探索分歧或跨子代理共享契约等观测信号评估协作选型转移点，并在 ~torcho graph~ / ~delegate~ / ~ls~ 及联动 ~openspec task next~ / ~done~ 命中条件时附带单句短提示词，由 Agent 自主决定转移。
+系统 SHALL 依据并行叶子数、验收门、依赖强度与探索分歧评估选型转移点，仅在 3 处精准时机注入单行短提示：Decision 末尾条件提示（非 ~Group~ 不提 ~Group~）、~graph~/~report~/~decide~ 命中阈值时 1 行提示、角色契约仅留 1 句总入口。
 
 *** Scenario: Ready independent leaves trigger one-line claim_board hint
 - *WHEN* Agent 调用 ~torcho graph~ 且观测到多个无冲突 ~ready~ 叶子并具备客观验收标准
