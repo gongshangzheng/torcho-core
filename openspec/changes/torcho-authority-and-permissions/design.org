@@ -55,11 +55,12 @@
 - ~one_time: bool~ 与 ~consumed: bool~：区分长期授权与一次性临时授权。
 - ~status: GrantStatus~：~Active~、~Revoked~、~Expired~ 或 ~Consumed~。
 
-单调衰减不变量（签发任意派生授权时强制验证）：
-1. 动作与作用域：子授权覆盖的每项动作与对象/路径域必须是父授权当前有效集合的子集。
+单调衰减不变量（严格真子集 ~child ⊂ parent~，派遣或签发任意派生授权时强制验证）：
+1. 动作与作用域：子授权覆盖的每项动作与对象/路径域不得超过父授权当前有效集合。
 2. 权限域：子授权不得从低权限域跃升到无关或更高权限域（如 ~scoped_grant~ 不得派生 ~deployment_admin~）。
-3. 档位偏序：定义 ~Deny > Ask > Allow~；子级档位必须大于等于父级档位（即父级 ~Allow~ 可收窄为 ~Allow/Ask/Deny~，父级 ~Ask~ 可收窄为 ~Ask/Deny~，父级 ~Deny~ 只能保持 ~Deny~）。
+3. 档位偏序：定义严厉度偏序 ~Deny > Ask > Allow~；子级档位必须大于等于父级档位（即父级 ~Allow~ 可收窄为 ~Allow/Ask/Deny~，父级 ~Ask~ 可收窄为 ~Ask/Deny~，父级 ~Deny~ 只能保持 ~Deny~）。
 4. 期限与额度：子级有效期不得晚于父级有效期，预算额度不得大于父级剩余可用上限。
+5. 严格收窄（禁止等权）：在上述 4 个维度均不放宽的基础上，至少有一个维度必须严格收窄（动作集严格更小、对象/路径作用域严格更窄、至少一项档位严格更严如 ~allow -> ask/deny~ 或 ~ask -> deny~、有效期严格更早或预算额度严格更小）。若请求的权限集合等于（~child == parent~）或大于/不可比于父 Agent 当前有效权限，派发与授权签发必须拒绝。
 
 级联撤销不变量：
 - 权限表维护 ~parent_grant_id -> Vec<GrantId>~ 反向派生索引。
@@ -73,12 +74,12 @@
 - 多套预设模板组合展开时，对重叠的动作与作用域按最严格档位归约（~Deny > Ask > Allow~），确保硬禁止不会被宽模板覆盖。
 
 权限逐级递减预设与禁自审不变量：
-- 预设角色权限必须满足严格逐级递减：~Architect ⊇ Planner ⊇ Executor / Verifier / Researcher~（按可放行宽度偏序 ~allow ⊇ ask ⊇ deny~，即严厉度偏序 ~Deny > Ask > Allow~ 逐级收窄）。
+- 预设角色权限必须满足严格逐级真子集递减：~Architect ⊃ Planner ⊃ Executor / Verifier / Researcher~（按可放行宽度偏序 ~allow > ask > deny~，即严厉度偏序 ~Deny > Ask > Allow~ 逐级收窄，任一下级与直接上级之间至少存在一项权限严格收窄）。
 - ~Architect~ 与 ~Planner~ 的有效授权集合必须包含 ~code:write = allow~ 与 ~VerificationPassed = allow~；否则依据单调衰减规则，两者无法合法向 ~Executor~ 下放 ~code:write~ 或向 ~Verifier~ 下放 ~VerificationPassed~。默认倾向委派给下级执行属于单向派生提示词中的工作方式指引，不属于硬禁用。
 - 全部项目角色对读取 ~coordinator.token~ 均为 ~deny~（硬禁止，不可申请，直接返回 ~permission_denied~）。
 - 运行时禁自审不变量（独立于静态授权表）：同一 ~Node~ 记录产生 ~code:write~ 副作用的代码写入者 ~agentUUID~ 集合；当 ~VerificationPassed~ 到达时，若签署方 ~Principal::Agent(agent_uuid)~ 位于该 ~Node~ 的代码写入者集合中，运行时门禁必须直接拒绝签署并保持 ~Node~ 处于 ~Verifying~，即使该主体的长期授权包含 ~VerificationPassed = allow~。未在该 ~Node~ 写入代码且持有匹配 ~VerificationPassed = allow~ 授权的独立 ~Principal~ 可合法签署。
 
-角色预设示例表（满足 ~Architect ⊇ Planner ⊇ Executor / Verifier / Researcher~）：
+角色预设示例表（满足严格真子集 ~Architect ⊃ Planner ⊃ Executor / Verifier / Researcher~）：
 
 | 权限项 | Architect | Planner | Executor | Verifier | Researcher | 备注 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -106,7 +107,7 @@
 运行时角色切换流程：
 1. 接收切换请求（目标 ~agentUUID~、目标角色组合、调用方 ~Principal~）。
 2. 校验调用方是否持有修改该目标 Agent 授权的活跃权限，以及目标角色模板是否合法。
-3. 将目标角色模板展开后，与父 Agent 当前有效权限上限及机器硬上限求交，生成候选新授权集。
+3. 将目标角色模板展开后，与父 Agent 当前有效权限上限及机器硬上限求交，并校验候选新授权集满足严格真子集（~child ⊂ parent~），若等权或越权则直接拒绝。
 4. 校验失败时直接返回类型化错误，保持原授权与派生提示词不变。
 5. 校验通过后，在单一事务提交内将旧授权标记为 ~Revoked~（并级联失效依赖旧授权的派生子授权），写入新授权集，并从新授权集单向重新渲染短提示词；整个切换不修改 ~worktreeUUID~ 绑定、Agent 生命周期或 ~Node~ 的 ~attempt~。
 

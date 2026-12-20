@@ -18,11 +18,15 @@
 - *THEN* 门禁拒绝该动作；需要权限签发或审批时只检索持有匹配活跃授权记录的 ~Principal~
 
 ** Requirement: Permission delegation enforces monotonic attenuation and cascade revocation
-子 Agent 获授的每项权限 SHALL 是父 Agent 当前有效权限的子集，包括权限域（~deployment_admin~、~project_authority~、~scoped_grant~）、动作集、对象与路径作用域、期限、预算额度与三档档位。三档档位按严格程度排序满足 ~deny > ask > allow~；子级 MUST NOT 将父级 ~deny~ 放宽为 ~ask~ 或 ~allow~，亦 MUST NOT 将父级 ~ask~ 放宽为 ~allow~。每条派生授权 SHALL 记录签发者、~parent_grant_id~ 与撤销代际（~revocation_epoch~）。一旦上级授权被撤销、过期或代际失配，所有由其直接或间接派生的下级授权（包括长期授权与尚未消费的一次性临时授权）SHALL 立即级联失效。
+派遣或转授子 Agent 时，其有效权限 SHALL 是父 Agent 当前有效权限的严格真子集（~child ⊂ parent~）：子级在权限域（~deployment_admin~、~project_authority~、~scoped_grant~）、动作集、对象与路径作用域、期限、预算额度与三档档位（严厉度 ~deny > ask > allow~）上均不得放宽，且至少有一个维度严格收窄；等权或越权请求 MUST 拒绝。每条派生授权 SHALL 记录签发者、~parent_grant_id~ 与撤销代际（~revocation_epoch~）。一旦上级授权撤销、过期或代际失配，全部派生下级授权（含未消费临时授权）SHALL 立即级联失效。
 
 *** Scenario: Child delegation attempting to widen scope or tier is rejected
 - *WHEN* 父 Agent 当前有效授权对某动作档位为 ~ask~ 或路径限定在子目录，却尝试向子 Agent 授予该动作 ~allow~ 或更大路径范围
 - *THEN* 签发校验以类型化错误拒绝，不写入新授权记录，父子现有授权保持不变
+
+*** Scenario: Child delegation with equal authority as parent is rejected
+- *WHEN* 父 Agent 尝试以与自身当前有效权限完全相等的授权集合（相同动作、作用域、档位、期限与额度）派遣或转授子 Agent
+- *THEN* 派发校验因违反严格真子集公理（~child ⊂ parent~）而以类型化错误拒绝，不创建子 Agent 或新授权记录
 
 *** Scenario: Parent revocation cascade-invalidates derived and pending one-time grants
 - *WHEN* 上级 ~PermissionGrant~ 被撤销、到期或撤销代际递增
@@ -44,7 +48,7 @@
 - *THEN* 运行时门禁依据授权记录拒绝该动作，不因角色名或提示词放行
 
 ** Requirement: Role preset hierarchy decreases monotonically with delegation as guidance
-预设角色授权集合 SHALL 满足严格逐级递减：~Architect ⊇ Planner ⊇ Executor / Verifier / Researcher~。~Architect~ 与 ~Planner~ 的有效授权集合 MUST 包含 ~code:write~ 与 ~VerificationPassed~（以合法下放给 ~Executor~ 与 ~Verifier~）；默认倾向委派 SHALL 仅作为派生提示词的工作方式，MUST NOT 以权限 ~deny~ 硬禁用。全部项目角色 MUST 对读取 ~coordinator.token~ 设为 ~deny~。
+预设角色授权集合 SHALL 满足严格逐级真子集递减：~Architect ⊃ Planner ⊃ Executor / Verifier / Researcher~。~Architect~ 与 ~Planner~ 的有效授权集合 MUST 包含 ~code:write~ 与 ~VerificationPassed~（以合法下放给 ~Executor~ 与 ~Verifier~）；默认倾向委派 SHALL 仅作为派生提示词的工作方式，MUST NOT 以权限 ~deny~ 硬禁用。全部项目角色 MUST 对读取 ~coordinator.token~ 设为 ~deny~。
 
 *** Scenario: Architect and Planner hold code:write and VerificationPassed for legal attenuation
 - *WHEN* ~Architect~ 或 ~Planner~ 基于自身有效授权向 ~Executor~ 授予 ~code:write~ 或向 ~Verifier~ 授予 ~VerificationPassed~
@@ -70,7 +74,7 @@
 - *THEN* 禁自审校验通过，~Node~ 按状态机规则推进至 ~Completed~
 
 ** Requirement: Runtime role switching re-expands templates under parent ceiling
-系统 SHALL 支持在 Agent 运行期间切换其角色。角色切换 SHALL 重新展开目标角色组合的全部预设模板，并严格受父 Agent 当前有效权限上限（以及既有不可变约束与机器硬上限）收窄；校验通过后，系统 SHALL 以原子替换语义写入新授权记录并使旧授权记录失效（同步触发依赖旧授权的派生子授权级联失效）。角色切换 SHALL NOT 改变 Agent 的 ~worktreeUUID~ 绑定、Agent 生命周期或 ~Node~ 的 ~attempt~。
+系统 SHALL 支持在 Agent 运行期间切换其角色。角色切换 SHALL 重新展开目标角色组合的全部预设模板，并严格受父 Agent 当前有效权限严格真子集（~child ⊂ parent~）及不可变约束与机器硬上限收窄；等权或越权 MUST 拒绝。校验通过后，系统 SHALL 以原子替换语义写入新授权记录并使旧授权记录失效（同步级联失效派生子授权）。角色切换 SHALL NOT 改变 Agent 的 ~worktreeUUID~ 绑定、Agent 生命周期或 ~Node~ 的 ~attempt~。
 
 *** Scenario: Runtime role switch replaces grants and narrows by parent ceiling
 - *WHEN* 父 Agent 当前仅拥有受限子域权限，并将运行中的子 Agent 切换至包含更宽预设权限的目标角色
