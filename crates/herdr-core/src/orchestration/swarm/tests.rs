@@ -319,3 +319,128 @@ fn nudge_body_targets_exactly_one_member_and_never_all() {
     assert!(notice.contains("board team #5 from writer for @verifier"));
     assert!(notice.contains("--since 4 --all-messages"));
 }
+
+#[test]
+fn group_requires_owner_title_and_gates_metadata_updates() {
+    let mut table = Table::default();
+    assert_eq!(table.create_group("g1", "   ", "Scope", None, 1).unwrap_err().kind, "invalid_params");
+    assert_eq!(table.create_group("g1", "owner-a", "   ", None, 1).unwrap_err().kind, "invalid_params");
+
+    let created = table.create_group("g1", "owner-a", "Item 128", Some("Dispatch scope board"), 10).unwrap();
+    assert_eq!(created.group_state, GroupState::Active);
+    assert_eq!(created.owner_agent_uuid.as_deref(), Some("owner-a"));
+    assert_eq!(created.revision, 1);
+    assert_eq!(created.title, "Item 128");
+    assert_eq!(created.description, "Dispatch scope board");
+
+    let non_owner = table.update_group_metadata("g1", "worker-b", Some("Hijack"), None, 11).unwrap_err();
+    assert_eq!(non_owner.kind, KIND_INVALID_TRANSITION);
+
+    let (title, desc, rev) = table.update_group_metadata("g1", "owner-a", Some("Item 128 v2"), Some(""), 12).unwrap();
+    assert_eq!((title.as_str(), desc.as_str(), rev), ("Item 128 v2", "", 2));
+
+    let archived_rev = table.group_archive("g1", "owner-a", 2, 13).unwrap();
+    assert_eq!(archived_rev, 3);
+    let err = table.update_group_metadata("g1", "owner-a", Some("Frozen"), None, 14).unwrap_err();
+    assert_eq!(err.kind, KIND_GROUP_ARCHIVED);
+    assert_eq!(table.board("g1").unwrap().unwrap().title, "Item 128 v2");
+    assert_eq!(
+        table
+            .post("g1", PostInput { author: "owner-a".into(), body: "late".into(), kind: None, worktree: None }, 15)
+            .unwrap_err()
+            .kind,
+        KIND_GROUP_ARCHIVED
+    );
+}
+
+#[test]
+fn group_waiting_is_history_only_and_owner_wake_with_non_sender_broadcast() {
+    let mut table = Table::default();
+    table.create_group("g2", "owner", "Coord", None, 1).unwrap();
+    join(&mut table, "g2", "owner", Some("t1"), 2);
+    join(&mut table, "g2", "alpha", Some("t2"), 3);
+    join(&mut table, "g2", "beta", Some("t3"), 4);
+
+    let (msg1, intents1) = table
+        .post_group_message(
+            "g2",
+            "alpha",
+            PostInput { author: "alpha".into(), body: "@all start".into(), kind: None, worktree: None },
+            5,
+        )
+        .unwrap();
+    assert_eq!(msg1.seq, 1);
+    assert_eq!(intents1.iter().map(|i| i.recipient_agent_uuid.as_str()).collect::<Vec<_>>(), vec!["beta", "owner"]);
+
+    let rev_wait = table.group_wait("g2", "owner", 1, 6).unwrap();
+    assert_eq!(rev_wait, 2);
+
+    let (msg2, intents2) = table
+        .post_group_message(
+            "g2",
+            "beta",
+            PostInput { author: "beta".into(), body: "while waiting".into(), kind: None, worktree: None },
+            7,
+        )
+        .unwrap();
+    assert_eq!(msg2.seq, 2);
+    assert!(intents2.is_empty(), "messages during Waiting must stay history-only");
+    assert_eq!(table.board("g2").unwrap().unwrap().group_state, GroupState::Waiting);
+
+    assert_eq!(table.group_wake("g2", "alpha", 2, 8).unwrap_err().kind, KIND_INVALID_TRANSITION);
+    assert_eq!(table.group_wake("g2", "owner", 99, 9).unwrap_err().kind, KIND_REVISION_CONFLICT);
+
+    let rev_wake = table.group_wake("g2", "owner", 2, 10).unwrap();
+    assert_eq!(rev_wake, 3);
+    assert_eq!(table.board("g2").unwrap().unwrap().group_state, GroupState::Active);
+
+    let rev_wait2 = table.group_wait("g2", "owner", 3, 11).unwrap();
+    let (rev_abandoned, abandon_intents) = table.group_abandon_wait("g2", "timeout", rev_wait2, true, 12).unwrap();
+    assert_eq!(rev_abandoned, 5);
+    assert!(abandon_intents.is_empty());
+    assert_eq!(table.board("g2").unwrap().unwrap().group_state, GroupState::Active);
+}
+
+#[test]
+fn joined_seq_blocks_pre_join_history_and_resets_on_rejoin() {
+    let mut table = Table::default();
+    table.create_group("g3", "owner", "History Guard", None, 1).unwrap();
+    join(&mut table, "g3", "owner", None, 2);
+    for seq in 1..=5 {
+        post(&mut table, "g3", "owner", &format!("pre-{seq}"), 10 + seq);
+    }
+
+    let newcomer = join(&mut table, "g3", "newcomer", None, 20);
+    assert_eq!(newcomer.joined_seq, 5);
+    assert!(table.read_history_for_member("g3", "newcomer", None, false).unwrap().is_empty());
+    assert_eq!(
+        table.read_history_for_member("g3", "newcomer", Some(3), false).unwrap_err().kind,
+        KIND_HISTORICAL_READ_DENIED
+    );
+
+    let granted = table.read_history_for_member("g3", "newcomer", Some(0), true).unwrap();
+    assert_eq!(granted.len(), 5);
+
+    post(&mut table, "g3", "owner", "post-6", 25);
+    let visible = table.read_history_for_member("g3", "newcomer", None, false).unwrap();
+    assert_eq!(visible.iter().map(|m| m.seq).collect::<Vec<_>>(), vec![6]);
+    let scan = scan_wait(table.board("g3").unwrap(), "newcomer", 0, false);
+    assert_eq!(scan.messages.iter().map(|m| m.seq).collect::<Vec<_>>(), vec![6]);
+
+    // Re-registering while still active keeps joined_seq immutable.
+    let updated = join(&mut table, "g3", "newcomer", Some("t-new"), 26);
+    assert_eq!(updated.joined_seq, 5);
+
+    // Removing and rejoining resets joined_seq to current head (12).
+    table.remove_member("g3", "newcomer", 27).unwrap();
+    for seq in 7..=12 {
+        post(&mut table, "g3", "owner", &format!("mid-{seq}"), 30 + seq);
+    }
+    let rejoined = join(&mut table, "g3", "newcomer", None, 50);
+    assert_eq!(rejoined.joined_seq, 12);
+    assert_eq!(
+        table.read_history_for_member("g3", "newcomer", Some(6), false).unwrap_err().kind,
+        KIND_HISTORICAL_READ_DENIED
+    );
+    assert!(table.read_history_for_member("g3", "newcomer", None, false).unwrap().is_empty());
+}
