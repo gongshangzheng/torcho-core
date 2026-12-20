@@ -113,6 +113,13 @@
 - 审计溯源：授权与派发审计记录必须标明角色定义来源（如 ~builtin~、~user_roles_json~、~repo_roles_json~、~dispatch_role_file~、~dispatch_inline_json~）及规范化内容摘要；使用非预设自定义权限集（ad-hoc）时额外标注 ~preset: none~。
 - 硬约束不变：无论来源为哪一层，自定义角色均不得覆盖全员 ~deny~ 红线（如 ~secrets:read coordinator.token~）；运行时所有门禁仍只查展开后的 ~PermissionGrant~ 记录；提示词绝不放大硬权限；派发与角色切换仍受严格真子集（~child ⊂ parent~）与运行时禁自审两条公理强制约束。
 
+~.torcho/~ 忽略规则与跨机配置一致性：
+- ~.torcho/~ 默认整体写入仓库 ~.gitignore~；其中 ~.torcho/groups/~ 仅保存可查阅的消息历史。
+- 运行态游标、锁、~inbox~ 与凭据继续严格存放在 ~~/.local/state/herdr-core/~，绝不落盘到 ~.torcho/~ 或纳入 git 追踪。
+- 在 ~~/.config/torcho/config.toml~ 中声明 ~peers~（直接复用 Herdr/Orca host 名称，不新建第二套主机名簿）。
+- 需要相关策略配置的命令在跨机执行前自动比对本机与目标远程机器的逻辑策略配置（~roles.json~、~provisioning.toml~）摘要；若检测到摘要不一致，立即 fail closed 报错并提示用户执行 ~torcho config sync~。
+- 跨机摘要计算与 ~torcho config sync~ 绝不包含或同步本机绝对路径与 ~coordinator.token~。
+
 简洁 ~roles.json~ 示例：
 
 #+begin_src json

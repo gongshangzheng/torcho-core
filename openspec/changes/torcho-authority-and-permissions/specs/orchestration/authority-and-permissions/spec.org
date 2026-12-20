@@ -103,6 +103,24 @@
 - *WHEN* 自定义角色 JSON 条目尝试将 ~secrets:read coordinator.token~ 等全员 ~deny~ 红线设为 ~ask~/~allow~，或展开结果在派发时违反 ~child ⊂ parent~ 或禁自审不变量
 - *THEN* 准入或运行时门禁直接拒绝（触碰红线返回 ~permission_denied~）；运行时仍仅查验展开后的 ~PermissionGrant~ 记录
 
+** Requirement: Repository .torcho directory is gitignored with runtime state isolated
+~.torcho/~ SHALL 默认整体写入仓库 ~.gitignore~。~.torcho/groups/~ SHALL 仅保存可查阅的消息历史，运行态游标、锁、~inbox~ 与凭据 MUST 仍存放在 ~~/.local/state/herdr-core/~，不得写入仓库目录或随 git 提交。
+
+*** Scenario: Runtime cursors, locks, inbox, and credentials stay outside .torcho
+- *WHEN* 编排运行写入消息历史、游标、锁、~inbox~ 或凭据
+- *THEN* 可查阅消息历史位于被 ~.gitignore~ 忽略的 ~.torcho/groups/~，而游标、锁、~inbox~ 与凭据均位于 ~~/.local/state/herdr-core/~
+
+** Requirement: Cross-machine policy config digests fail closed on drift
+~~/.config/torcho/config.toml~ SHALL 声明 ~peers~（复用 Herdr/Orca host 名称）。需要相关策略配置的命令在跨机执行前 SHALL 自动比对本机与目标远程机器的逻辑策略配置（~roles.json~、~provisioning.toml~）摘要；发现差异时 MUST fail closed 报错并提示运行 ~torcho config sync~。同步与比对 MUST 排除本机绝对路径与 ~coordinator.token~。
+
+*** Scenario: Digest drift across peers fails closed with sync hint
+- *WHEN* 命令涉及远程 peer 且本机与目标机器的 ~roles.json~ 或 ~provisioning.toml~ 逻辑摘要不一致
+- *THEN* 命令在执行受保护动作前以类型化错误拒绝并提示 ~torcho config sync~，不继续执行也不静默覆盖
+
+*** Scenario: Absolute paths and coordinator.token are excluded from sync
+- *WHEN* 执行 ~torcho config sync~ 或计算跨机配置摘要
+- *THEN* 本机绝对路径与 ~coordinator.token~ 均被排除，绝不跨机传输或写入目标机器
+
 ** Requirement: VerificationPassed forbids self-verification by the node code writer
 同一 ~Node~ 的 ~VerificationPassed~ 事件 SHALL 禁止由曾在该 ~Node~ 上执行 ~code:write~ 的同一 ~agentUUID~ 签署，即使该 ~Principal~ 的有效授权集合包含 ~VerificationPassed = allow~。运行时门禁 MUST 在接收 ~VerificationPassed~ 时核对签署 ~agentUUID~ 与该 ~Node~ 已记录的代码写入者集合，重合即以类型化错误拒绝且不推进 ~Node~ 状态。
 
