@@ -8,6 +8,7 @@
 pub mod admission;
 pub mod audit;
 pub mod barrier;
+pub mod dispatch_scope;
 pub mod docs;
 pub mod git;
 pub mod graph;
