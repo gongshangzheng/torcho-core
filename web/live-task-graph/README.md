@@ -1,12 +1,12 @@
 # live-task-graph
 
-Live task graph is a framework-agnostic task-graph core, a React Flow rendering package, and two read-only adapters (OpenSpec task documents and the Torcho graph read model). It lives in the torcho-core repository under `web/live-task-graph` as Torcho's built-in frontend workspace, distributed under the MIT license in [`LICENSE`](LICENSE); the Torcho backend is not required to build, test or run the example. The workspace was imported from the former standalone `live-task-graph` repository at commit `a4a1b87`.
+Live task graph is a framework-agnostic task-graph core, a React Flow rendering package, and two read-only adapters (tspec task documents and the Torcho graph read model). It lives in the torcho-core repository under `web/live-task-graph` as Torcho's built-in frontend workspace, distributed under the MIT license in [`LICENSE`](LICENSE); the Torcho backend is not required to build, test or run the example. The workspace was imported from the former standalone `live-task-graph` repository at commit `a4a1b87`.
 
 The design baseline lives in [`docs/design/`](docs/design/README.md): the high-fidelity prototype `index.html`, screenshots, and the `DESIGN.md` / `API-AND-ACCEPTANCE.md` contracts. The implementation follows those contracts; deviations and gaps are listed under [Known gaps](#known-gaps).
 
 ## Data Source Architecture Boundary
 
-`web/live-task-graph` is supplied by a **standalone lightweight local read-only bridge service** that reads headless OpenSpec JSON (OS cache graph data, `specs/<cap>/spec.org`, `model.mmd`, and raw `proposal.org` / `design.org` / `tasks.org`) and subscribes to the `torcho core_store` event stream. `herdr-core` itself does not embed HTTP or HTML endpoints.
+`web/live-task-graph` is supplied by a **standalone lightweight local read-only bridge service** that reads headless tspec JSON (OS cache graph data, `specs/<cap>/spec.org`, `model.mmd`, and raw `proposal.org` / `design.org` / `tasks.org`) and subscribes to the `torcho core_store` event stream. `herdr-core` itself does not embed HTTP or HTML endpoints.
 
 - **Three top-level graphs**: `Spec 需求图`, `行为模型` (`model.mmd` `stateDiagram-v2`), and `Tasks 依赖图` (including the five task sub-views: `plan`, `waves`, `deps`, `execution`, `evolution`).
 - **Right Inspector Org tabs**: `详情`, `Proposal`, `Design`, `Tasks`, rendered via `orga` AST (`@live-task-graph/react-flow` `OrgRenderer` with swappable `OrgParser`).
@@ -18,7 +18,7 @@ The design baseline lives in [`docs/design/`](docs/design/README.md): the high-f
 | --- | --- |
 | [`@live-task-graph/core`](packages/core) | Framework-free `GraphDocument`, `GraphSnapshot` / `GraphDelta` types, incremental store and reducer, derived facts (waves, critical path, readiness, waits), layout engine (five default views, per-view coordinates, pinning, incremental node placement), replay helpers, redaction and read-only share payloads |
 | [`@live-task-graph/react-flow`](packages/react-flow) | `LiveTaskGraph` React component built on `@xyflow/react`: five views, custom nodes and edges, drag-to-pin, reset layout, shared selection, search and filters, minimap, zoom, inspector/drawer, replay dock and evolution panel, live status banner, dark/light themes, keyboard navigation, slots |
-| [`@live-task-graph/adapter-openspec`](packages/adapter-openspec) | Validates an OpenSpec v1 task document (`validateTaskDocument`) and converts it to a `GraphDocument` (`toGraphDocument`) without runtime facts or view state |
+| [`@live-task-graph/adapter-tspec`](packages/adapter-tspec) | Validates a tspec v1 task document (`validateTaskDocument`) and converts it to a `GraphDocument` (`toGraphDocument`) without runtime facts or view state |
 | [`@live-task-graph/adapter-torcho`](packages/adapter-torcho) | Torcho graph read-model contract types, snapshot mapping (`mapTorchoSnapshot`), SSE parser and GraphDelta validation, HTTP and in-memory transports, reconnect/backoff adapter |
 | [`examples/torcho-graph`](examples/torcho-graph) | Vite + React example running all five views, live-growth replay, SSE contract simulation, demo states and the redacted share modal on the real component |
 
@@ -53,7 +53,7 @@ The browser smoke test launches a locally installed Chromium/Chrome headless bin
 
 ```sh
 pnpm --filter @live-task-graph/core test
-pnpm --filter @live-task-graph/adapter-openspec test
+pnpm --filter @live-task-graph/adapter-tspec test
 pnpm --filter @live-task-graph/adapter-torcho test
 pnpm --filter @live-task-graph/react-flow test
 ```
@@ -122,7 +122,7 @@ Every view keeps its own `ViewLayoutState` (`coords`, `pinned`, `zoom`, `initial
 
 ## Read-only boundary
 
-The front end has no write API. `GraphDocument` is produced by adapters; task or run changes happen outside this library through OpenSpec commands and Torcho commands, previews and CAS. Copied commands are text only. Public share payloads are redacted by default (`redactDocument`, `buildSharePayload`): absolute local paths become `~/…/<basename>`, terminal and session identifiers are masked, token/digest keys are removed recursively, and wait commands are stripped unless `stripCommands: false` is passed for a private preview.
+The front end has no write API. `GraphDocument` is produced by adapters; task or run changes happen outside this library through tspec commands and Torcho commands, previews and CAS. Copied commands are text only. Public share payloads are redacted by default (`redactDocument`, `buildSharePayload`): absolute local paths become `~/…/<basename>`, terminal and session identifiers are masked, token/digest keys are removed recursively, and wait commands are stripped unless `stripCommands: false` is passed for a private preview.
 
 ## Documentation
 

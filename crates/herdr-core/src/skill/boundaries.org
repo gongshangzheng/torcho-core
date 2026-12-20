@@ -1,11 +1,11 @@
 #+TITLE: Agent Skill 与工具分工边界
 #+STATUS: active
 
-本文档是 torcho skill 内嵌的边界参考，界定 ~direct~、~torcho~、~openspec~、
+本文档是 torcho skill 内嵌的边界参考，界定 ~direct~、~torcho~、~tspec~、
 ~hc~、~herdr-app~、~orca-cli~、~orchestration~ 各自的职责。编排流程的现行
-权威是 ~torcho --skill~ 所打印的监督手册加上 ~openspec~ 的任务图与证据记录；
+权威是 ~torcho --skill~ 所打印的监督手册加上 ~tspec~ 的任务图与证据记录；
 本文档只说明谁负责哪一层，不复制监督手册的流程章节，也不复述已由 harness
-代码、测试与 ~openspec/specs/~ 规格保证的约束。
+代码、测试与 ~.torcho/tspec/specs/~ 规格保证的约束。
 
 早期独立的编排器仓库与生成的项目级扩展、项目级 skill 已退役并只读归档。
 当前维护的唯一现行边界文档源在本仓库
@@ -20,9 +20,9 @@
 
 | 任务类型 | 首选工具 | 辅助或下游工具 | 禁用或不应替代的路径 | 产出边界 |
 |---+---+---+---+---|
-| 同工作区只读探索 | ~direct~ | 用 ~hc --skill~ 了解终端操作，按需用 ~openspec~ 读取变更规划 | 不调用 ~torcho delegate~；不创建 worktree；不另起跨区 worker | 不改工作树，不写 OpenSpec 证据 |
-| 同工作区写任务 | ~direct~（单写者串行） | ~openspec~ 写规划与证据；需要隔离工作区检查时用 ~torcho workspace ls~ | 同一目录不并发多个写者；不绕过 ~torcho workspace~ 执行裸 ~git worktree~ 变更 | 单写者完成改动；写前确认不在受保护主分支或他人写租约内 |
-| 跨 worktree 并行写 | ~torcho delegate~（每次委派一个 OpenSpec 叶子） | ~openspec~ CLI 提供任务图、状态与证据；~torcho graph~ 预检 Ready 与冲突 | 不用会话内口头委派替代任务图仲裁与证据写回；不手写运行状态或伪造租约 | 每个运行绑定一个叶子、独立 worktree 与三段式报告证据 |
+| 同工作区只读探索 | ~direct~ | 用 ~hc --skill~ 了解终端操作，按需用 ~tspec~ 读取变更规划 | 不调用 ~torcho delegate~；不创建 worktree；不另起跨区 worker | 不改工作树，不写 tspec 证据 |
+| 同工作区写任务 | ~direct~（单写者串行） | ~tspec~ 写规划与证据；需要隔离工作区检查时用 ~torcho workspace ls~ | 同一目录不并发多个写者；不绕过 ~torcho workspace~ 执行裸 ~git worktree~ 变更 | 单写者完成改动；写前确认不在受保护主分支或他人写租约内 |
+| 跨 worktree 并行写 | ~torcho delegate~（每次委派一个 tspec 叶子） | ~tspec~ CLI 提供任务图、状态与证据；~torcho graph~ 预检 Ready 与冲突 | 不用会话内口头委派替代任务图仲裁与证据写回；不手写运行状态或伪造租约 | 每个运行绑定一个叶子、独立 worktree 与三段式报告证据 |
 | 远端执行 | 宿主原生通道：~hc exec --on~、~hc file --on~、~orca-cli~ 的远端通道 | 远端主机上的 torcho 运行由对应宿主终端承载 | 不自研 SSH 包装脚本或远端 Python helper；缺失通道即报不可用 | 只走当前会话携带环境变量对应的原生通道，不扫描 ~PATH~ 猜测能力 |
 | torcho 运行面切换 | ~torcho skill install~ / ~torcho skill check~ | 安装脚本刷新与自查 | 不手工维护第二份可编辑副本；不创建多端目录软链 | 全局只写 ~$HOME/.agents/skills/torcho/~ 实体目录 |
 
@@ -34,7 +34,7 @@
 ** ~direct~（当前主控直接执行）
 
 当前会话主代理直接读写文件并执行本地检查，是未明确授权委派时的默认路径。
-主代理在所有场景下保有任务拆解、最终验收、OpenSpec 状态写回与 Git 提交权限。
+主代理在所有场景下保有任务拆解、最终验收、tspec 状态写回与 Git 提交权限。
 同工作区的只读探索与单写者改动由 ~direct~ 完成；需要并行隔离或证据回写时，
 交给 ~torcho delegate~ 对应的监督运行。
 
@@ -42,10 +42,10 @@
 
 ~torcho~ 负责一次被委派并被验收的任务运行，命令面覆盖：
 
-- *~torcho delegate~*：唯一的创建运行入口。图模式通过 ~openspec~ CLI 读取叶子与
+- *~torcho delegate~*：唯一的创建运行入口。图模式通过 ~tspec~ CLI 读取叶子与
   依赖事实；直传模式以 ~--direct~、~--task-id~、~--files~ 或 ~--whole-repo~ 与
   ~--resource~ 直接声明任务，状态表固化写作用域与资源声明，路径不调用
-  ~openspec~ CLI。两种来源共用写作用域与资源互斥准入、原子 ~Pending~ 记录、
+  ~tspec~ CLI。两种来源共用写作用域与资源互斥准入、原子 ~Pending~ 记录、
   worktree 创建或复用、写租约分配与独立终端启动；任一步失败即停放并点名失败
   步骤。直传接手在声明变化时于后继记录写入 ~handover_claim_change~ 审计。
 - *~torcho workspace~*：创建、列出、预检、合入与移除工作区。所有受管 worktree
@@ -69,16 +69,17 @@
 - *~torcho --skill~ / ~torcho skill install|check~*：离线打印监督手册、物化或
   只读校验本 skill 的安装副本。这三个路径不连接 core、不启动守护进程。
 
-~torcho~ 不拥有 OpenSpec 规格与任务状态，不读取 Org 正文，不提供波次命令，也不
+~torcho~ 不拥有 tspec 规格与任务状态，不读取 Org 正文，不提供波次命令，也不
 自动合入冲突。直传任务的声明由命令行参数提供，运行记录与视图标识其来源；
-~torcho graph~ 保持 OpenSpec 专用。
+~torcho graph~ 保持 tspec 专用。
 
-** ~openspec~（规格、任务图与证据真源）
+** ~tspec~（规格、任务图与证据真源）
 
-~openspec~ 拥有 ~openspec/specs/~、~openspec/changes/<id>/~ 以及任务状态机和
+~tspec~ 拥有 ~.torcho/tspec/specs/~、~.torcho/tspec/changes/<id>/~ 以及任务状态机和
 证据记录（~task next~、~task show~、~task graph~、~task evidence~、~task done~、
-~task abort~、~archive~）。规划阶段在 ~tasks.org~ 叶子属性抽屉写清 ~:FILES:~、
-~:RESOURCES:~ 与 ~:DRIVER:~。~openspec~ 不创建或清理 worktree，不持有租约，
+~task abort~、~archive~）。若仓库 `.gitignore` 忽略了 ~.torcho/~ 且需提交规格，
+用户可自行添加 ~!.torcho/tspec/~；~torcho~ 不会自动修改 ~.gitignore~。规划阶段在 ~tasks.org~ 叶子属性抽屉写清 ~:FILES:~、
+~:RESOURCES:~ 与 ~:DRIVER:~。~tspec~ 不创建或清理 worktree，不持有租约，
 不派发进程；与 ~torcho~ 的耦合只限于 CLI 与 JSON 契约，不导入源码，也不直接
 读取内部状态文件。
 
@@ -110,8 +111,8 @@ Orca 的预览与移除命令收尾，Orca 清理规则不得触碰 ~torcho~ 注
 
 ~orchestration~ 负责 Orca 自身的多 worker 监督循环：Orca 内部任务 DAG、~ask~ /
 ~reply~ 决策门、~worker_done~，以及在 Orca 内明确要求的跨 agent 协作。
-OpenSpec 驱动的跨 worktree 任务运行、写作用域与资源仲裁、租约与证据流程归
-~torcho~ 与 ~openspec~；~orchestration~ 不替代 ~torcho~ 消费任务图，也不接管
+tspec 驱动的跨 worktree 任务运行、写作用域与资源仲裁、租约与证据流程归
+~torcho~ 与 ~tspec~；~orchestration~ 不替代 ~torcho~ 消费任务图，也不接管
 其 worktree 与租约契约。
 
 ** 职责边界对照表
@@ -119,23 +120,23 @@ OpenSpec 驱动的跨 worktree 任务运行、写作用域与资源仲裁、租�
 | 工具或 Skill | 所属层级 | 核心负责范围 | 明确不负责（边界与转向） |
 |---+---+---+---|
 | ~direct~ | 主控会话层 | 单工作区读写、本地小改、任务拆解与最终验收 | 不为多任务并行做冲突仲裁，不跳过 worktree 与租约门禁 |
-| ~torcho~ | 监督运行与工作区层 | 运行准入与记录、worktree 生命周期、写租约、验收命令、人工裁定、交接、恢复与收割、skill 安装自查 | 不存 OpenSpec 规格正文，不写任务状态，不提供波次命令，不自动解冲突 |
-| ~openspec~ | 规格与任务真源层 | 规格与变更文档、~tasks.org~ 任务树、依赖、状态与证据 CLI | 不拥有 worktree 生命周期、租约与 worker 进程启动 |
+| ~torcho~ | 监督运行与工作区层 | 运行准入与记录、worktree 生命周期、写租约、验收命令、人工裁定、交接、恢复与收割、skill 安装自查 | 不存 tspec 规格正文，不写任务状态，不提供波次命令，不自动解冲突 |
+| ~tspec~ | 规格与任务真源层 | 规格与变更文档、~tasks.org~ 任务树、依赖、状态与证据 CLI | 不拥有 worktree 生命周期、租约与 worker 进程启动 |
 | ~hc~ / ~herdr~ | 终端与桌面宿主层 | 终端的启动、对话、等待、读取、清理与远端执行；Herdr 窗口与布局由 ~herdr-app~ 负责 | 不替代 ~torcho workspace~ 管理 worktree，不替代 ~torcho delegate~ 做任务图准入 |
 | ~orca-cli~ | Orca 宿主资源层 | Orca 终端、文件夹上下文、worktree 评论、内置浏览器、远端环境通道 | 不绕过 ~torcho workspace~ 与租约混用裸 ~git worktree~ 或另一套元数据 |
-| ~orchestration~ | Orca 原生监督层 | Orca 多 worker 监督循环、~ask~ / ~reply~ 门与跨 agent 召唤 | 不直接消费 ~tasks.org~ 取代 ~torcho~，不写 OpenSpec 证据 |
+| ~orchestration~ | Orca 原生监督层 | Orca 多 worker 监督循环、~ask~ / ~reply~ 门与跨 agent 召唤 | 不直接消费 ~tasks.org~ 取代 ~torcho~，不写 tspec 证据 |
 
 * 波次编排的边界
 
 波次编排不是 ~torcho~ 命令：~torcho~ 没有 ~wave~ 子命令，也不持有波次状态。
-波次划分、叶子就绪判定与坚持顺序由协调者依据 ~openspec~ 任务图与依赖决定：
-~openspec task next~ / ~openspec task graph~ 是就绪与依赖事实的来源，
-~openspec task evidence~ 与 ~task done~ 是任务状态与证据的唯一写入口。
+波次划分、叶子就绪判定与坚持顺序由协调者依据 ~tspec~ 任务图与依赖决定：
+~tspec task next~ / ~tspec task graph~ 是就绪与依赖事实的来源，
+~tspec task evidence~ 与 ~task done~ 是任务状态与证据的唯一写入口。
 
-协调者按波执行时，每一步都落回现有的两条命令面：用 ~openspec~ 选出叶子并
+协调者按波执行时，每一步都落回现有的两条命令面：用 ~tspec~ 选出叶子并
 在写回前校验证据，用 ~torcho graph~ 检查就绪与冲突，用 ~torcho delegate~ 委派
 互斥叶子，用 ~torcho wait~ / ~ls~ 等待收敛，用 ~torcho decide~ 记录人工裁定，
-再用 ~core_sm~ 自动收尾已满足门禁的运行记录，最后才用 ~openspec~
+再用 ~core_sm~ 自动收尾已满足门禁的运行记录，最后才用 ~tspec~
 写回证据与推进下一波。内部状态收尾不删除物理 worktree；需要
 移除工作区时，由协调者先确认分支已合入或已记录放弃且产物已移出工作区、终端与进程
 已退出、写租约已释放，再通过 ~torcho workspace preflight~ 全部六项门禁后执行
@@ -159,7 +160,7 @@ OpenSpec 驱动的跨 worktree 任务运行、写作用域与资源仲裁、租�
 profile 只作为增量补充，不能替换基线契约或删除禁止事项；无 profile 时仍按内置
 契约派发并生成角色说明文件。角色集合保持封闭，未知或非法 profile 键以
 ~invalid_role_profile~ 失败关闭。~architect~ 的契约保持全仓只读且只可写
-~AGENTS.md~；~planner~ 负责 OpenSpec 规划与任务状态编排，业务实现交派发角色。
+~AGENTS.md~；~planner~ 负责 tspec 规划（~.torcho/tspec/~）与任务状态编排，业务实现交派发角色。
 ~architect~ 可派发其生效权限内的任意工作角色，默认建议先派 ~planner~ 或按计划
 层级推进，避免直接派 worker，但这是指导而非硬性禁止；~researcher~ 为只读子
 代理，无 delegate、创建/合入/移除工作区或写租约权限，经尾部输出汇报。
@@ -202,7 +203,7 @@ profile 只作为增量补充，不能替换基线契约或删除禁止事项；
 
 写作用域与资源互斥、工作区选址与身份、单写者租约、屏障与启动核对、验收判定、
 失败关闭与人工裁定、收割门禁、离线 skill 面、终端与运行的隔离都由 harness
-代码、测试与 ~openspec/specs/~ 规格直接判定；本文件不再逐条复述。
+代码、测试与 ~.torcho/tspec/specs/~ 规格直接判定；本文件不再逐条复述。
 
 仍需模型或协调者判断、无法由代码替代的部分只有：任务拆解与验收取舍、冲突
 解决方式、人工裁定中的业务理由、以及跨仓清理的执行顺序。

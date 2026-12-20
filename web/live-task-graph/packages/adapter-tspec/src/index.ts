@@ -33,8 +33,8 @@ export type TaskDocumentAcceptance = {
 };
 
 /**
- * OpenSpec origin/main (e1f20a08) task document node identified strictly by
- * a single stable `id`. Legacy `position` selectors are intentionally omitted.
+ * tspec task document node identified strictly by a single stable `id`.
+ * Legacy `position` selectors are intentionally omitted.
  */
 export type TaskDocumentNode = {
   id: string;
@@ -72,7 +72,7 @@ export type TaskDocument = {
   diagnostics?: TaskDocumentDiagnostic[];
 };
 
-export type OpenSpecChangeBundle = {
+export type TspecChangeBundle = {
   taskDocument: TaskDocument;
   proposalOrg?: string;
   designOrg?: string;
@@ -218,7 +218,7 @@ export function validateTaskDocument(input: unknown): TaskDocumentValidation {
   };
 }
 
-export type OpenSpecAdapterOptions = {
+export type TspecAdapterOptions = {
   title?: string;
   planVersion?: string;
   planSha?: string;
@@ -228,7 +228,7 @@ export type OpenSpecAdapterOptions = {
   modelMmdPath?: string;
 };
 
-export function toGraphDocument(input: unknown, options: OpenSpecAdapterOptions = {}): GraphDocument {
+export function toGraphDocument(input: unknown, options: TspecAdapterOptions = {}): GraphDocument {
   const validation = validateTaskDocument(input);
   if (!validation.ok) {
     const error = validation.diagnostics.find((diagnostic) => diagnostic.severity === 'error');
@@ -261,7 +261,7 @@ export function toGraphDocument(input: unknown, options: OpenSpecAdapterOptions 
       id: ref,
       kind: 'reference',
       status: 'referenced',
-      label: 'OpenSpec 证据引用',
+      label: 'tspec 证据引用',
       at: '',
     })),
     artifacts: node.artifactRefs ?? [],
@@ -270,7 +270,7 @@ export function toGraphDocument(input: unknown, options: OpenSpecAdapterOptions 
     roleHint: node.taskRole ?? null,
   }));
   const derived = computeDerived(nodes);
-  const sha = doc.cache?.sourceSha256 ?? doc.source?.sha256 ?? options.planSha ?? 'openspec-task-document';
+  const sha = doc.cache?.sourceSha256 ?? doc.source?.sha256 ?? options.planSha ?? 'tspec-task-document';
   const artifacts = options.artifacts;
   const specGraph = artifacts?.specs?.length
     ? artifacts.specs.length === 1
@@ -292,10 +292,10 @@ export function toGraphDocument(input: unknown, options: OpenSpecAdapterOptions 
     generatedAt: options.generatedAt ?? new Date(0).toISOString(),
     redaction: { enabled: false, manifest: [] },
     source: {
-      adapter: 'openspec',
+      adapter: 'tspec',
       bridge: 'readonly-local',
       taskModel: doc.source?.taskModel,
-      validator: doc.source?.validator ?? 'openspec strict',
+      validator: doc.source?.validator ?? 'tspec strict',
       repo: doc.source?.path,
     },
     ...(doc.cache ? { cache: doc.cache } : {}),
@@ -315,9 +315,9 @@ export function toGraphDocument(input: unknown, options: OpenSpecAdapterOptions 
   };
 }
 
-export function parseOpenSpecBundle(
-  bundle: OpenSpecChangeBundle,
-  options: Omit<OpenSpecAdapterOptions, 'artifacts' | 'modelMmdPath'> = {},
+export function parseTspecBundle(
+  bundle: TspecChangeBundle,
+  options: Omit<TspecAdapterOptions, 'artifacts' | 'modelMmdPath'> = {},
 ): GraphDocument {
   return toGraphDocument(bundle.taskDocument, {
     ...options,

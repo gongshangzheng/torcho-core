@@ -1,11 +1,11 @@
 ---
 name: torcho
-description: "Use torcho for supervised multi-agent runs: delegate an OpenSpec change, task, or task set into isolated worktrees with single-writer exclusivity, check readiness and conflicts, run declared acceptance commands, record torcho decide decisions, hand over orphans after a parent terminal exit, or recover runs. 多代理监督派发, 写租约, 孤儿接手, 验收卡住, delegate, workspace, lease, verify, decide, ls --handover, delegate --workspace, recover, doctor, board, torcho --skill, torcho skill install/check. Also --direct, no OpenSpec change, planner rounds/back-propagation/upstream exit, sidebar (install-sidebar, HC_INSTALL_NO_SIDEBAR), .torcho/planning, torcho graph vs openspec task graph wave view. Editing skill text is skill-creator work and does not trigger it. OpenSpec doc edits without delegate/lease/wait/graph admission do not trigger it."
+description: "Use torcho for supervised multi-agent runs: delegate a tspec change, task, or task set into isolated worktrees with single-writer exclusivity, check readiness and conflicts, run declared acceptance commands, record torcho decide decisions, hand over orphans after a parent terminal exit, or recover runs. 多代理监督派发, 写租约, 孤儿接手, 验收卡住, delegate, workspace, lease, verify, decide, ls --handover, delegate --workspace, recover, doctor, board, torcho --skill, torcho skill install/check. Also --direct, no tspec change, planner rounds/back-propagation/upstream exit, sidebar (install-sidebar, HC_INSTALL_NO_SIDEBAR), .torcho/planning, .torcho/tspec, torcho graph vs tspec task graph wave view. Editing skill text is skill-creator work and does not trigger it. tspec doc edits without delegate/lease/wait/graph admission do not trigger it."
 ---
 
 # torcho: delegated runs that stay accountable
 
-The torcho command delegates one OpenSpec task leaf or one direct task to an agent or program in its own
+The torcho command delegates one tspec task leaf or one direct task to an agent or program in its own
 worktree, keeps the run record and its write lease, verifies the declared acceptance commands when the run
 settles, and reclaims the run record only when every gate fact holds; physical worktree removal is a
 separate coordinator operation after `torcho workspace preflight`. One command is one API call.
@@ -149,14 +149,14 @@ torcho-registered worktrees, and the two metadata sets are never mixed.
 ## Admission and graph
 
 `torcho graph <change> <checkout>` reads the change graph through the
-`openspec` CLI and reports readiness, conflicts, resource claims, and live
-runs. A leaf is ready when OpenSpec marks it startable; admission refuses
-candidates whose write scope or resource tokens conflict with live runs. An
-OpenSpec leaf that declares no `:FILES:` entries declares no write domain and
+`tspec` CLI and reports readiness, conflicts, resource claims, and live
+runs. A leaf is ready when tspec marks it startable; admission refuses
+candidates whose write scope or resource tokens conflict with live runs. A
+tspec leaf that declares no `:FILES:` entries declares no write domain and
 conflicts with no other write scope; a declared scope that cannot be proven to
 stay inside the repository counts as the whole repository. `:RESOURCES:` tokens
-remain exclusive in either case. OpenSpec owns the task graph, task states, and
-evidence; torcho never reads Org files directly and never writes task state.
+remain exclusive in either case. tspec owns the task graph, task states, and
+evidence under `.torcho/tspec/`; torcho never reads Org files directly and never writes task state.
 
 Admission planning runs on demand for `torcho delegate` and `torcho graph`.
 If startup audit scanning, table loading, or reconciliation failed, both
@@ -174,12 +174,12 @@ with `TORCHO_LEASE_TOKEN` and a monotonically incremented
 parks naming that step; nothing proceeds on a guess. The delegate role is
 immutable admitted-run data. `--accept` stores the acceptance commands at
 admission and they never change afterwards; repeat `--accept` once per command.
-The OpenSpec `<leaf_id>` argument accepts three selector forms, tried in
+The tspec `<leaf_id>` argument accepts three selector forms, tried in
 order: a full leaf id, the leaf's graph position (for example `1.1`), or a
 unique id prefix of at least 4 characters. An ambiguous selector is refused
 with the candidate full ids and positions listed; `torcho graph` lists every
 leaf with its full id and position. For a coordination wave, the dependency wave
-view from `openspec task graph` shows what can run first: runnable leaves are
+view from `tspec task graph` shows what can run first: runnable leaves are
 leftmost and leaves in the same wave sit in the same column, while admission facts come
 from `torcho graph`.
 
@@ -227,22 +227,22 @@ role files, template assembly, or the `pi` adapter (`--append-system-prompt`,
 
 ### Direct delegation
 
-`torcho delegate --direct` admits a supervised run without an OpenSpec change.
+`torcho delegate --direct` admits a supervised run without a tspec change.
 The checkout must be a registered non-bare Git worktree; it may omit
-`openspec/`, and the path runs no OpenSpec command. The request carries
+`.torcho/tspec/`, and the path runs no tspec command. The request carries
 `--task-id` (1 to 128 ASCII bytes, starting with a letter or digit, then
 letters, digits, dots, underscores, or hyphens) and an optional display
 `--title`. The program argv follows `--` and is required. The task must declare its write
 scope explicitly. Repeat `--files` with a repository-relative pattern for each
 proven path, or pass `--whole-repo` for the whole repository. Omitting both,
 sending an empty `--files` list, and passing `--files` together with
-`--whole-repo` all refuse with `invalid_params`. Unlike an OpenSpec leaf, which
+`--whole-repo` all refuse with `invalid_params`. Unlike a tspec leaf, which
 declares no write domain when it omits `:FILES:`, a direct task has no unscoped
 form. Repeat `--resource` for exclusive resource tokens; `worktree/<name>`
 participates in conflict checks as a token and does not name a workspace. Direct tasks carry no
 dependency field; cross-task serialization uses `--resource` tokens. Role,
 window, survival, reclaim policy, and acceptance commands keep their existing
-meanings, and direct identifiers use their own namespace separate from OpenSpec
+meanings, and direct identifiers use their own namespace separate from tspec
 change and leaf keys. `torcho ls` and `torcho get` show `source`, `task_id`,
 `title`, and the frozen `claim` for direct runs; graph runs keep their change
 and leaf fields.
@@ -339,15 +339,19 @@ version history. On first use of this convention the executor adds the line
 report; torcho itself never edits a target repository's `.gitignore`.
 
 Only a report the task explicitly designates as a committed deliverable goes
-to a repository path, following the path in the task text. OpenSpec evidence
-keeps its existing placement in the change directory (`tasks.org` and evidence
-files) and does not follow this local-report default.
+to a repository path, following the path in the task text. tspec evidence
+keeps its existing placement in the change directory (`.torcho/tspec/changes/<id>/`,
+`tasks.org` and evidence files) and does not follow this local-report default.
+If a repository ignores `.torcho/`, users who want to commit planning specs
+may add `!.torcho/tspec/` to their own `.gitignore`; torcho itself never edits
+a repository's `.gitignore`.
 
 Run report disposition, `--location`, and retention after reaping belong to torcho's own run lifecycle and remain separate from where a task's research report is written.
 
 Under the shared `.torcho/` prefix, `<checkout>/.torcho/roles/` is the source
-of truth for role configuration, while `<checkout>/.torcho/planning/` is the
-local report directory; the two directories serve different purposes.
+of truth for role configuration, `<checkout>/.torcho/tspec/` is the planning
+root for tspec specs and changes, and `<checkout>/.torcho/planning/` is the
+local report directory; the three directories serve different purposes.
 
 ## Long-lived and one-shot runs
 

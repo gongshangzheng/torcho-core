@@ -71,7 +71,7 @@ as its text. A reminder sent while the round is still executing uses the same
 command. The reminder is mid-turn input and neither ends the current round
 nor adds an entry to `rounds[]`. Read the live screen with `torcho read <run_id>`;
 see "Observe and remind while a run is executing" in the supervision manual.
-Upstream detaches the planner when its OpenSpec change is complete: `torcho graph
+Upstream detaches the planner when its tspec change is complete: `torcho graph
 <change> <checkout>` shows every leaf in a terminal state (`done`,
 `cancelled`, or `aborted`), or the change itself archived. Exit is then two
 commands in order: `torcho kill <run_id>` ends the terminal, and

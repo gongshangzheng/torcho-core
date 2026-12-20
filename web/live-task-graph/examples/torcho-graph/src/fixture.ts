@@ -1,6 +1,6 @@
 import { computeDerived, rebuildEdges } from '@live-task-graph/core';
 import type { GraphDocument, GraphNode, ReplayFrame } from '@live-task-graph/core';
-import { buildSpecGraph, parseStateMachineMmd } from '@live-task-graph/adapter-openspec';
+import { buildSpecGraph, parseStateMachineMmd } from '@live-task-graph/adapter-tspec';
 import { mapTorchoSnapshot } from '@live-task-graph/adapter-torcho';
 import type { TorchoGraphNode, TorchoGraphSnapshot } from '@live-task-graph/adapter-torcho';
 import rawSnapshot from '../fixtures/graph-snapshot.json';
