@@ -1,0 +1,119 @@
+#+TITLE: Design
+
+* Context
+
+This design implements the approved decisions for work item 87 phase 2. The
+branch is based on local master after item 103 and keeps the phase-1 record
+shape, role, lease, and terminal contracts. The run file is the only persistence
+format this change alters.
+
+The current store is =RunFile { runs: Vec<Run> }= written through the ordered
+=orchestration::persistence::Writer=. =Table::load= deserializes every record,
+validates claims, park facts, and terminal bindings, then trims history and
+rounds. That model couples startup cost and startup trust to the whole history.
+
+* Goals / Non-Goals
+
+The goal is a single-file incremental store whose manifest tells startup which
+bodies a decision needs, whose unparsed bodies survive saves byte-for-byte, and
+whose corrupt or truncated state is a typed refusal that preserves the file.
+Per-record reads hydrate one body; whole-table readers hydrate all bodies.
+
+The change leaves the Run transition table, claims, leases, roles, dispatch,
+terminal records, the ordered writer contract, RPC types, notice contents, and
+the OpenRPC method inventory unchanged. It also keeps the single writer and
+atomic replacement, and adds no log, second file, or background compactor.
+
+* Decisions
+
+** File layout
+
+=runs.json= holds one JSON object:
+
+#+begin_src json
+{"format":"hc-runs-v2","index":[<entry>,...],"runs":[<record>,...]}
+#+end_src
+
+The manifest is the prefix ending immediately before =,"runs":[=; the =runs=
+array remains a normal JSON array so a body can be copied unchanged. Each entry
+carries =run_id=, =attempt=, =state=, =handover=, =outcome=, =offset=, =length=,
+and =sha256=. Decimal offsets and lengths are fixed-width strings so the header
+length is independent of the values, which lets the encoder compute the final
+header after laying out the bodies.
+
+Every manifest field has a reader: =run_id= and =attempt= form the key;
+=state=, =handover=, and =outcome= decide whether startup parses the body;
+=offset= and =length= locate the body; =sha256= verifies the body bytes at load
+and detects corruption without a JSON parse. When a body is parsed, its state,
+handover fact, and outcome are checked against the index again.
+
+** Startup and access phases
+
+=Tables::load= uses =Table::load_lazy=. It reads the file once, parses the
+manifest, verifies every body range and digest, then parses only records with
+=: !state.is_terminal() || handover || outcome == orphaned=. Those are the
+records startup reconciliation, the board, pending-handover counters, and
+admission can act on. Other terminated records stay in the =pending= set with
+their raw bytes and index entries.
+
+Single-run RPC handlers (=run.get=, =run.wait=, =run.kill=, =run.reap=,
+=run.close=, =run.resume=, =run.decide=, =run.report=) hydrate only the named
+attempt. =run.list= and =run.recover= read every record and hydrate the whole
+table. Hydration parses one or all pending bodies, validates them, and removes
+them from =pending=. A parse or validation failure marks the table unreadable,
+drops every trusted record, and returns a typed =unavailable= error; no later
+write may replace the file. A successful hydration drops the source bytes once
+no pending record remains.
+
+** Persistence
+
+=Table::put= trims, compares the new record with the current one, and marks the
+table dirty only when the content differs. =save_dirty= captures the typed
+records plus the pending keys and source bytes under the state lock and queues
+the snapshot on the existing ordered writer. The writer serializes only loaded
+records, copies each pending body from its recorded range unchanged, sorts by
+key, and writes the new file through a unique temporary file, fsync, and atomic
+rename. The run writer leaves the file in place when the produced bytes equal
+the bytes already on disk. A crash leaves either the previous complete file or
+the new complete file; a missing file loads as an empty store.
+
+** Errors and recovery
+
+The loader reports the file path and the failing fact for a missing marker, an
+unknown format, a duplicate key, a non-contiguous range, a range beyond the
+file, a digest mismatch, trailing bytes, or an index/body disagreement. Those
+failures produce an unreadable table, surface through
+=torcho_unreadable_tables= and =torcho doctor=, and leave the file unchanged.
+Recovery is deliberate: stop the core, inspect and preserve the rejected file,
+move it aside, and restart with an empty store; then admit runs under the v2
+format. Startup reconciliation and the ordered writer need no repair pass.
+
+** Migration
+
+The old ={"runs":[...]}= file is not parsed, translated, or rewritten. Startup
+reports it as an unreadable run table. The operator preserves it outside the
+store and starts a new file under the v2 strategy. Old history is not imported;
+a record that must be kept is recreated through the current RPC/CLI surface
+while the old file stays as an audit artifact.
+
+** Approved generation decisions
+
+License notices stay a repository step: =scripts/notices= generates them,
+=just notices= is the documented command, the =m0= test checks every
+=Cargo.lock= registry package and every checked-in non-Cargo text against
+=hc --licenses=, and the result ships in the binary and archives. The OpenRPC
+schema stays a repository step: =HC_UPDATE_SCHEMA=1 cargo test --locked -p
+herdr-core --test m0= regenerates =schema/hc.openrpc.json= from the runtime
+document, and a plain =m0= run fails when the checked-in file is stale. A
+=build.rs= step is excluded because a normal target build does not fetch license
+sources for targeted dependencies of every platform in =Cargo.lock=.
+
+* Risks
+
+A deferred body is trusted only by its digest at load and by full parsing when
+first read. A record that startup never needs can stay unparsed for the daemon's
+lifetime, so a later read of that record is when its schema failure appears;
+that refusal fails the whole table closed rather than one record. The pending set
+and source bytes must not outlive their file generation: a successful save
+rewrites the file, and the snapshot's pending bodies come from the same locked
+snapshot, so no stale raw body is persisted.

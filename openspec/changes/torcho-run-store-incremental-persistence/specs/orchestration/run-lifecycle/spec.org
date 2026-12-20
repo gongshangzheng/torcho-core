@@ -1,0 +1,107 @@
+#+TITLE: run-lifecycle Spec Delta
+
+* ADDED Requirements
+
+** Requirement: The run file carries a v2 manifest index
+The daemon SHALL persist run records in ~orchestration/runs.json~ as one JSON
+object whose prefix is a manifest with ~format: hc-runs-v2~ and an ~index~ of
+entries, followed by the ~runs~ array of record bodies. Each entry SHALL carry
+the record key, state, handover fact, outcome, body offset, body length, and
+body SHA-256. Offsets and lengths SHALL use a fixed decimal width.
+
+*** Scenario: Startup reads the index and verifies ranges
+- *WHEN* the daemon starts with a v2 run file
+- *THEN* it parses the manifest, verifies every entry range and SHA-256, and parses only bodies its startup decisions read
+
+*** Scenario: A duplicate key is unreadable
+- *WHEN* two index entries name the same run and attempt
+- *THEN* the run table is unreadable, the reason names the file and duplicate key, and no write replaces the file
+
+** Requirement: Every manifest field has a reader
+The key SHALL identify the record. State, handover, and outcome SHALL decide
+whether startup parses the body. Offset and length SHALL locate the body, and
+SHA-256 SHALL verify its bytes. A parsed body SHALL agree with its index state,
+handover fact, and outcome or the file SHALL be unreadable.
+
+*** Scenario: A body that disagrees with its index is unreadable
+- *WHEN* a parsed body names a different key, state, handover fact, or outcome than its index entry
+- *THEN* the run table is unreadable, the reason names the file and record, and no write replaces the file
+
+** Requirement: Startup parses only records its decisions read
+Startup SHALL parse every non-terminated record and every terminated record that
+carries a handover or an orphaned outcome. Other terminated records SHALL remain
+deferred with their raw bytes and index entries. Single-run methods SHALL hydrate
+the named attempt before reading it. ~run.list~ and ~run.recover~ SHALL hydrate
+the whole table before reading every record.
+
+*** Scenario: A deferred terminal body is not parsed at startup
+- *WHEN* a v2 file holds a terminated record without a handover or orphaned outcome whose body cannot deserialize as a Run
+- *THEN* the daemon starts, startup reconciliation completes, and the unparsable body is parsed only when a single-run method reads that record or a whole-table method runs
+
+*** Scenario: A single-run method hydrates one record
+- *WHEN* ~run.get~ names one attempt and another terminated record stays deferred
+- *THEN* only the named attempt is parsed and the other record stays deferred
+
+** Requirement: Hydration failures fail closed
+A hydration parse or validation failure SHALL mark the run table unreadable,
+drop every trusted record, return a typed ~unavailable~ error naming the file
+and record, and prevent every later write. A successful hydration of the last
+deferred record SHALL release the source bytes.
+
+*** Scenario: Reading a corrupt deferred record fails the table
+- *WHEN* ~run.get~ names a deferred record whose body is not a current Run
+- *THEN* the call returns ~unavailable~, the table reports unreadable, and no admitted, transition, or report write succeeds afterwards
+
+** Requirement: Saving is incremental and skips unchanged content
+A save SHALL serialize loaded records, copy each deferred body byte-for-byte
+from its recorded range, and write the complete file through the ordered single
+writer and atomic replacement. An identical record SHALL NOT mark the table
+dirty. A pending body SHALL be copied unchanged when another record changes.
+
+*** Scenario: A deferred body survives a save unchanged
+- *WHEN* one loaded record changes and a deferred record is not read
+- *THEN* the saved file carries the deferred body's original bytes, offset-consistent index, and unchanged SHA-256
+
+*** Scenario: An identical put does not mark dirty
+- *WHEN* a caller puts a record whose content equals the stored record
+- *THEN* the table is not marked dirty and no save is queued for that call
+
+** Requirement: An unchanged run file is not replaced
+The ordered run writer SHALL leave the file in place when a save produces the
+same bytes as the file already on disk.
+
+*** Scenario: An unchanged complete file keeps its inode
+- *WHEN* a save produces exactly the bytes already on disk
+- *THEN* the file's bytes and inode stay in place and no temporary replacement occurs
+
+** Requirement: Corruption and truncation fail closed and preserve the file
+A missing marker, unknown format, duplicate key, non-contiguous range, range
+beyond the file, SHA-256 mismatch, trailing bytes after the record array, or
+truncated record array SHALL mark the run table unreadable and name the file and
+failing fact. The loader SHALL NOT rewrite or delete the rejected file, and
+~torcho_unreadable_tables~ and ~torcho doctor~ SHALL report it. The ordered
+writer SHALL leave the previous complete file in place when it cannot produce
+new bytes.
+
+*** Scenario: A truncated file is reported and left in place
+- *WHEN* the run file is truncated inside a record or the record array
+- *THEN* the run table is unreadable, the reason names the file and the range or array failure, and the file bytes are unchanged
+
+*** Scenario: A digest mismatch is reported and left in place
+- *WHEN* a record body no longer matches the SHA-256 in its index entry
+- *THEN* the run table is unreadable, the reason names the file and the SHA-256 check, and the file bytes are unchanged
+
+** Requirement: The old run file is rebuilt without a fallback
+The daemon SHALL reject a ~{"runs":[...]}~ run file as unreadable with a reason
+naming the required ~hc-runs-v2~ format. The daemon SHALL NOT parse, translate,
+or rewrite the old shape. Recovery SHALL stop the core, preserve the rejected
+file outside the store, remove it from the store path, restart, and admit
+records under the v2 strategy.
+
+*** Scenario: Startup rejects the old shape
+- *WHEN* the run file is the pre-change ~{"runs":[...]}~ object
+- *THEN* the run table reports unreadable naming ~hc-runs-v2~, the file is not rewritten, and no record is read as present
+
+*** Scenario: A rebuilt store starts clean
+- *WHEN* the operator removes the rejected file and restarts
+- *THEN* the run table starts empty, a newly admitted record is saved in the v2 format, and the restarted daemon reads it back

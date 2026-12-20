@@ -1,0 +1,48 @@
+#+TITLE: Proposal
+
+* Why
+
+The run store in =orchestration/runs.json= currently deserializes every stored
+attempt at startup. Agent runs accumulate a long terminated history, so a daemon
+start pays for records that no startup decision reads, and a single malformed
+terminal body makes the whole store unreadable before the first RPC call can
+fetch any active run. Long-lived work also rewrites the whole record set on every
+save, including unchanged records and records whose bytes the daemon never
+parsed.
+
+Two generation decisions approved by the owner also need a durable record in the
+repository: license notices and the OpenRPC schema stay checked-in artifacts
+produced by explicit repository commands, with the =m0= test as the gate; they
+do not move into =build.rs=.
+
+* What Changes
+
+The run store moves to one self-describing, versioned single-file format with a
+manifest index followed by the record bodies. Startup parses the manifest and
+only the records a startup decision reads; it leaves other terminal bodies as
+raw index-addressed bytes. Single-run APIs hydrate the one record they read,
+while list and recovery hydrate the whole table. The ordered single-writer path
+and atomic replacement stay unchanged, and a save copies unparsed bodies
+byte-for-byte instead of serializing them again.
+
+Integrity failures are reported once, fail closed, and preserve the file for
+inspection. The old ={"runs":[...]}= shape is rejected as unreadable with no
+compatibility parser; operators rebuild the file under the new strategy.
+
+The notices and schema decisions are written into the release-channel
+specification and the existing notices documentation. The commands remain
+=scripts/notices= plus =just notices= and =HC_UPDATE_SCHEMA=1= on the =m0=
+test; a plain =m0= run verifies the checked-in outputs.
+
+* Impact
+
+Runtime state changes shape, so this is a breaking change to the on-disk run
+file. No RPC method, parameter, or result changes. Startup becomes bounded by
+the records a decision reads instead of by the full history. API behavior for
+records that are read stays the same, and deferred records become available on
+first access or fail the table closed with a typed unreadable error.
+
+* Out of Scope
+
+The change leaves the run state machine, the RPC method table, and the notice
+contents unchanged, and it adds no migration shim for the old run file.

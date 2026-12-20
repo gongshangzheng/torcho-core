@@ -1,0 +1,64 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+OPENSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* DOING Incremental run store and generation decisions
+:PROPERTIES:
+:ID: 9ce25b66-67c1-4ccb-a3c6-80059541b0e2
+:END:
+Track the approved v2 run-store implementation, static verification, and the
+shared-Cargo verification that remains blocked while item 106 holds the target
+directory.
+** DONE Implement the v2 run store, migration notes, and generation records
+:PROPERTIES:
+:ID: 429bffd0-ee0c-45c8-b10f-76d5b479aae4
+:FILES: crates/herdr-core/src/orchestration/run.rs,crates/herdr-core/src/orchestration/run/file.rs,crates/herdr-core/src/orchestration/mod.rs,crates/herdr-core/src/orchestration/run/transition.rs,crates/herdr-core/src/orchestration/run/table_invariants.rs,crates/herdr-core/src/api/orchestration/mod.rs,crates/herdr-core/src/api/orchestration/run.rs,crates/herdr-core/src/runtime.rs,crates/herdr-core/src/runtime/tests_orchestration.rs,crates/herdr-core/tests/common/orchestration.rs,crates/herdr-core/tests/orchestration_delegate.rs,crates/herdr-core/tests/orchestration_direct_delegate.rs,crates/herdr-core/tests/orchestration_handover.rs,crates/herdr-core/tests/orchestration_stuck_run.rs,crates/herdr-core/tests/orchestration_verify.rs,crates/herdr-core/tests/orchestration_role_admission.rs,distribution/notices/README.md,openspec/changes/torcho-run-store-incremental-persistence/**,docs/run-store.md
+:END:
+Implement the manifest-indexed v2 file, lazy startup parsing, per-record
+hydration, whole-table hydration for list and recovery, raw-body reuse on save,
+fail-closed integrity errors, fixture updates, migration notes, and the records
+for the approved notices/schema generation decision. This leaf runs no Cargo,
+rustc, schema regeneration, installation, or production command.
+*** Acceptance Criteria
+The v2 encoder and loader are implemented with an index whose fields all have
+actual readers; startup parses only records whose state, handover fact, or
+outcome requires a decision; single-run APIs hydrate one key; list and recovery
+hydrate all keys; a save copies unparsed bodies byte-for-byte and an identical
+record marks nothing dirty; truncation, digest mismatch, format mismatch, old
+shape, and index/body disagreement produce typed unreadable errors that preserve
+the file; migration notes state the rebuild procedure and no fallback; notices
+and schema generation decisions are recorded in the change specs and docs;
+rustfmt check on changed Rust files, openspec validate --strict, and git diff
+--check pass.
+*** Evidence
+**** [PASS] 2026-12-20T04:48:00.000Z Non-build implementation and static checks pass
+:PROPERTIES:
+:RESULT: pass
+:RECORDED_AT: 2026-12-20T04:48:00.000Z
+:END:
+Implemented the manifest-indexed v2 run file, lazy startup parsing, per-record
+and whole-table hydration, raw-body reuse, the unchanged-file writer skip,
+fail-closed integrity errors, fixture updates, the migration note, and the
+records for the approved notices/schema generation decisions. Static
+verification observed: rustfmt check over the modified and untracked Rust files
+exited 0; openspec validate torcho-run-store-incremental-persistence --strict
+printed Change is valid; git diff --check exited 0. A free shared window ran
+cargo check --locked -p herdr-core --all-targets to exit 0. No installation,
+production core, push, or merge was performed.
+** TODO Run the shared-Cargo tests and the schema/notices gates
+:PROPERTIES:
+:ID: 5ccf920b-cc82-4557-b680-77808653dcad
+:DEPENDS_ON: 429bffd0-ee0c-45c8-b10f-76d5b479aae4
+:FILES: crates/herdr-core/**,schema/hc.openrpc.json,distribution/notices/**
+:RESOURCES: shared-cargo
+:END:
+After item 106 releases the shared Cargo target directory, run the herdr-core
+suite serially, run a plain m0 schema and notices verification, and regenerate
+only if the API or dependency set changed. Record the observed commands and
+results. Do not install, push, merge, or touch production from this leaf.
+*** Acceptance Criteria
+cargo fmt --all -- --check, cargo clippy --locked --all-targets -- -D warnings,
+and cargo test --locked -p herdr-core exit zero in the shared window; plain m0
+passes the OpenRPC and notices checks; just notices is run only after a
+dependency change; no production core, installation, push, or merge happens.
