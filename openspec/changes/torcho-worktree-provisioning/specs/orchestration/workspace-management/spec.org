@@ -1,0 +1,126 @@
+#+TITLE: Spec Delta — orchestration/workspace-management
+
+* ADDED Requirements
+
+** Requirement: Provisioning integrates into Worktree creation and preserves bidirectional one-to-one exclusivity
+Worktree 创建 SHALL 在 ~Provisioning~ 阶段执行只读规划、检出裁剪与带 ~undo~ 回滚的物料供给，观测完成并持久化后台 ~ProvisioningReceipt~ 后经 ~ProvisionObserved~ 进入 ~Ready~。进入 ~Ready~/~Retained~ 后 MUST 严格遵守 Worktree 与 Agent 双向一对一独占约束（~Leased~ 拒绝第二 Agent 的 ~BindAgent~，须退出并经 ~ReleaseBinding~ 返回 ~Retained~ 后方可交接）。
+
+*** Scenario: Failed provisioning rolls back and never enters Ready
+- *WHEN* Worktree 在 ~Provisioning~ 阶段因路径冲突、lockfile 漂移或目录链接失败中止
+- *THEN* ~undo~ 栈逆序清理本次新建的链接与文件，Worktree 不进入 ~Ready~ 且后台记录失败证据
+
+*** Scenario: Provisioned Worktree rejects a second concurrent Agent binding
+- *WHEN* 已完成供给且处于 ~Leased~ 状态的 Worktree 收到第二个未退出 Agent 的 ~BindAgent~ 请求
+- *THEN* 状态机返回 ~invalid_transition~（持有者冲突，列明唯一持有者 ~(agentUUID, worktreeUUID, generation)~），原有供给环境与绑定保持不变
+
+** Requirement: Authoritative occupancy governs cross-platform removal while external process scans are advisory
+跨平台删除占用门禁 SHALL 由 ~torcho~ 后台权威事实裁决：任一未退出 Agent 绑定、Git 锁持有者 ~(agentUUID, worktreeUUID, generation)~ 或待决保留意图 ~(agentUUID, worktreeUUID)~ 均阻断删除。外部进程扫描（macOS ~lsof~ 或 Linux ~/proc~）SHALL 仅作为可选诊断证据附着于预检结果，其权限警告、超时或无扫描器平台 MUST NOT 阻断合规删除；而权威状态不可读或 Git 探测失败仍闭失败阻断。
+
+*** Scenario: Active Agent binding blocks removal on every platform
+- *WHEN* an unexited Agent holds the Worktree binding ~(agentUUID, worktreeUUID, generation)~ on macOS, Linux, or Windows
+- *THEN* the authoritative occupancy item blocks naming that holder and removal is refused
+
+*** Scenario: Platform without external process scanner still permits clean removal
+- *WHEN* preflight runs on Windows or a restricted environment without ~lsof~ and all authoritative binding, lock, retention, cleanliness, ignored-whitelist, and barrier checks pass
+- *THEN* preflight records the scanner unavailability as an advisory diagnostic note only and reports the workspace removable
+
+*** Scenario: Permission-limited lsof records diagnostic warning without hard blocking
+- *WHEN* optional ~lsof~ prints a stderr warning or times out while authoritative Agent binding, Git lock, retention intent, cleanliness, and ignored-whitelist checks all pass
+- *THEN* preflight records the ~lsof~ diagnostic warning in advisory output and does not block removal
+
+*** Scenario: Failed git ignore inspection blocks fail-closed
+- *WHEN* ~git ls-files --others --ignored --exclude-standard -z~ fails or times out
+- *THEN* the ignored-whitelist item blocks with the git error and removal is refused
+
+* MODIFIED Requirements
+
+** Requirement: One fixed worktree root
+Managed worktrees SHALL resolve the fixed worktree root from ~TORCHO_WORKTREE_ROOT~ before ~config.toml~ ~worktree_root~, and SHALL resolve the host shared root from ~TORCHO_SHARED_ROOT~ before ~config.toml~ ~shared_root~ when provisioning rules reference logical shared roots. Unconfigured required roots or outside paths SHALL fail closed, and host-local directory overrides SHALL be read only from host ~config.toml~ ~[provisioning.overrides]~.
+
+*** Scenario: Creation lands under the root
+- *WHEN* ~worktree_root~ is configured as ~/worktrees~ and a workspace is created for repository ~torcho-core~ with name ~mussel~
+- *THEN* its path is ~/worktrees/torcho-core/torcho-core/mussel~ inside the configured root
+
+*** Scenario: Environment override takes precedence over config
+- *WHEN* ~config.toml~ sets ~worktree_root~ or ~shared_root~ and ~TORCHO_WORKTREE_ROOT~ or ~TORCHO_SHARED_ROOT~ is set to another absolute path
+- *THEN* workspace creation and provisioning resolve the roots from the environment variables first
+
+*** Scenario: Unconfigured root refuses fail-closed
+- *WHEN* neither ~TORCHO_WORKTREE_ROOT~ nor ~worktree_root~ in ~config.toml~ is configured
+- *THEN* ~workspace.create~ and ~run.delegate~ refuse with ~worktree_root_unconfigured~ without creating directories or records, while plain ~hc~ terminal commands and read operations succeed
+
+*** Scenario: Unconfigured shared root refuses when repo rules require shared root
+- *WHEN* repository provisioning rules reference the logical ~shared~ root and neither ~TORCHO_SHARED_ROOT~ nor ~shared_root~ in ~config.toml~ is configured
+- *THEN* provisioning planning refuses fail-closed with ~shared_root_unconfigured~ without creating the worktree or any links
+
+*** Scenario: Outside path refused
+- *WHEN* a requested path or ~root~ parameter resolves outside the configured ~worktree_root~
+- *THEN* the refusal is typed, and neither directories nor a record are created
+
+*** Scenario: Isolated tests configure the same root without a bypass
+- *WHEN* an integration test sets ~TORCHO_WORKTREE_ROOT~ and ~TORCHO_SHARED_ROOT~ (or test ~config.toml~) to directories under its ~/var/tmp~ session root
+- *THEN* creation, provisioning, and containment checks execute through the exact production path without any production bypass switch
+
+*** Scenario: The old worktree-root variable is not consulted
+- *WHEN* only ~HC_ORCH_WORKTREE_ROOT~ is set and no config root exists
+- *THEN* workspace creation refuses with ~worktree_root_unconfigured~ and no directory is created
+
+** Requirement: Preflight reads six facts and writes nothing
+~workspace.preflight~ SHALL evaluate without writing disk: uncommitted and hidden index flags (~git status --porcelain~ and ~git ls-files -v -z~), ignored-entry whitelist against managed links (listing verified external targets in ~preserved~), unmerged commits, shared ~.git/*.lock~ and Git lock holders, authoritative occupancy/holding facts, and the recovery barrier, plus optional advisory diagnostics.
+
+*** Scenario: Clean workspace passes all six
+- *WHEN* preflight runs on a clean, merged, unbound workspace whose only ignored entries are declared managed links pointing outside the worktree
+- *THEN* all preflight items pass, the report says removable, and ~preserved~ lists every verified external link target path
+
+*** Scenario: Undeclared ignored file or directory blocks preflight
+- *WHEN* the worktree contains an ignored regular file or real directory not declared in the Worktree ~ProvisioningReceipt~
+- *THEN* the ignored-whitelist item blocks with ~undeclared_ignored_present~ naming the path, and removal is refused
+
+*** Scenario: Hidden skip-worktree or assume-unchanged index flag blocks preflight
+- *WHEN* ~git ls-files -v -z~ reports a tracked file marked ~skip-worktree~ or ~assume-unchanged~
+- *THEN* the uncommitted-changes item blocks with the flagged path, and removal is refused
+
+*** Scenario: Managed link pointing inside the worktree blocks preflight
+- *WHEN* a declared managed link resolves canonically inside the worktree boundary instead of an external target
+- *THEN* the ignored-whitelist item blocks with ~managed_link_target_invalid~ and removal is refused
+
+*** Scenario: Each blocker names its fact
+- *WHEN* one item fails
+- *THEN* the report names that item and the fact behind it, and the other items still report
+
+** Requirement: Removal requires a passing preflight in the same operation
+~workspace.remove~ SHALL run preflight and refuse unless every mandatory item passes. Physical deletion SHALL delegate strictly to ~git worktree remove~ (never custom recursive deletion) and preserve shared roots and external ~per-task~ outputs by default. Explicit ~per-task~ cleanup SHALL require zero ~EvidenceRecord~/~ArtifactRef~ holds, an explicit retention policy, and valid ~DiscardAuthorization~ (recording ~needs_authority~ when missing).
+
+*** Scenario: Leased workspace is not removable
+- *WHEN* removal names a workspace with an active Agent binding, active write lease, pending retention intent, or recovery barrier
+- *THEN* it refuses, reports the blocked item, and deletes nothing
+
+*** Scenario: Removing a Worktree preserves shared roots and per-task outputs by default
+- *WHEN* preflight passes and ~workspace.remove~ runs ~git worktree remove~ on a Worktree linked to shared ~datasets~ and external ~results/<run-id>/~
+- *THEN* the Worktree directory and links inside it are removed while the external ~datasets~ directory and ~results/<run-id>/~ contents remain intact on disk
+
+*** Scenario: Explicit per-task output cleanup requires zero evidence references and valid DiscardAuthorization
+- *WHEN* explicit ~workspace cleanup-output~ runs for ~results/<run-id>/~ while an ~EvidenceRecord~ or ~ArtifactRef~ still references it or ~DiscardAuthorization~ is absent or expired
+- *THEN* cleanup refuses without deleting any output bytes, reports the blocking hold or missing authorization, and any waiting Node records ~waitReason = "needs_authority"~
+
+*** Scenario: Explicit per-task output cleanup succeeds when unreferenced and authorized
+- *WHEN* explicit ~workspace cleanup-output~ confirms zero ~EvidenceRecord~ and ~ArtifactRef~ references, a valid retention policy, and a signed unexpired ~DiscardAuthorization~
+- *THEN* the named ~results/<run-id>/~ directory is removed and the receipt is audited while sibling runs and shared roots remain untouched
+
+*** Scenario: Merged clean workspace is removed
+- *WHEN* preflight passes and the branch is merged
+- *THEN* the worktree and record are gone, ~preserved~ external targets stay intact, and the merged branch is deleted
+
+*** Scenario: Unmerged branch is kept
+- *WHEN* the worktree is removed while its branch is not proven merged
+- *THEN* the directory and record are gone and the branch still exists
+
+* REMOVED Requirements
+
+** Requirement: Occupancy comes from an external scanner or blocks
+*Reason:* macOS ~lsof +D~ 与操作系统外部进程扫描在 Windows 及受限权限环境下不可移植，不再作为跨平台 Worktree 删除硬门禁。
+*Migration:* 迁移至本规格新增要求 ~Authoritative occupancy governs cross-platform removal while external process scans are advisory~，跨平台删除占用由后台权威 Agent 绑定、Git 锁持有者与待决保留意图裁决，~lsof~/~/proc~ 保留为可选诊断项。
+
+** Requirement: An inconclusive scan blocks
+*Reason:* 与上条一致，外部进程扫描器的非零退出、权限告警或无扫描器平台不再硬阻断跨平台删除，避免在 Windows 或普通用户 macOS 环境下误阻塞合法回收。
+*Migration:* 迁移至本规格新增要求 ~Authoritative occupancy governs cross-platform removal while external process scans are advisory~：权威检查（状态表、Git 查询、~lstat~ 元数据、远端观测）失败仍闭失败阻断，而可选 ~lsof~/~/proc~ 异常仅写入预检诊断告警。

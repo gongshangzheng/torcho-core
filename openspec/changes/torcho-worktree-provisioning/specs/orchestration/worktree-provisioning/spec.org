@@ -1,0 +1,116 @@
+#+TITLE: Spec Delta — orchestration/worktree-provisioning
+
+* Purpose
+
+定义 ~torcho~ 受管 Worktree 在 ~Provisioning~ 阶段的追踪代码检出范围、未追踪大产物与共享目录接入、并发写入隔离、宿主机与仓库配置归属、只读规划与失败回滚、共享依赖防写穿核验以及回收后外置产物的保护契约，在 Worktree 与 Agent 双向一对一独占约束下实现跨平台、零工作树侵入的确定性供给。
+
+* ADDED Requirements
+
+** Requirement: Tracked checkout defaults to full with repo excludes and opt-in sparse mode
+Worktree 创建 SHALL 默认完整检出 Git 追踪代码（~checkout.mode = "full"~），并支持仓库配置 ~checkout.exclude~ 排除指定大型追踪目录而不修改主检出或 ~.gitignore~。仅当显式开启 ~checkout.mode = "sparse"~ 时，供给引擎 SHALL 按写域与声明的必需只读路径（~checkout.read_only_paths~）白名单裁剪检出；无法证明边界的路径 MUST 闭失败拒绝。
+
+*** Scenario: Default mode performs full tracked checkout
+- *WHEN* 仓库未配置 ~checkout.exclude~ 且未显式开启 ~sparse~ 模式时创建 Worktree
+- *THEN* Worktree 检出目标提交下的全部 Git 追踪文件，并在后台 ~ProvisioningReceipt~ 中记录 ~checkout_mode = "full"~
+
+*** Scenario: Repo exclude list omits declared large tracked directories
+- *WHEN* 仓库配置在默认检出模式下声明 ~checkout.exclude = ["vendor/large-assets", "testdata/blobs"]~
+- *THEN* Worktree 使用 ~git worktree add --no-checkout~ 配合非锥形稀疏排除规则跳过被排除目录，主检出与 ~.gitignore~ 保持不变
+
+*** Scenario: Explicit sparse mode restricts checkout to write domain and read-only whitelist
+- *WHEN* 显式开启 ~checkout.mode = "sparse"~ 且任务写域为 ~crates/herdr-core/src/orchestration~、必需只读路径包含 ~Cargo.toml~ 与 ~Cargo.lock~
+- *THEN* Worktree 仅检出写域与声明的必需只读路径并集，并在 ~ProvisioningReceipt~ 中记录实际稀疏规则摘要
+
+*** Scenario: Unprovable sparse rule fails closed
+- *WHEN* ~sparse~ 模式或 ~checkout.exclude~ 包含绝对路径、~..~ 穿越段、~.git~ 段或通配符逃逸
+- *THEN* 供给规划返回类型化拒绝 ~invalid_provisioning_path~，不执行磁盘写入也不创建 Worktree
+
+** Requirement: Untracked assets prefer env or config bindings before platform directory links
+对未追踪大产物与共享目录，供给引擎 SHALL 优先通过环境变量或项目配置指向共享根目录（零文件系统链接）。仅当不支持配置覆盖时，经 ~platform::fs_link~ 创建目录链接（POSIX ~symlink~ / Windows ~junction~），业务层 MUST NOT 包含平台条件编译。普通文件 ~copy~ 模式 SHALL 采用 ~COPYFILE_EXCL~ 独占复制并拒绝链接或目录源。
+
+*** Scenario: Env binding attaches shared root without creating filesystem links
+- *WHEN* 规则声明 ~env~ 绑定将 ~TORCHO_DATASET_DIR~ 指向逻辑根 ~shared~ 下的 ~datasets~
+- *THEN* 供给凭据记录解析后的环境变量供绑定 Agent 终端注入，工作树目录内不创建任何符号链接或副本
+
+*** Scenario: Directory link uses symlink on POSIX and junction on Windows
+- *WHEN* 目录规则声明无法通过配置覆盖的共享目录 ~datasets~
+- *THEN* POSIX 节点通过 ~platform::fs_link~ 创建指向目标的目录 ~symlink~，Windows 节点创建目录 ~junction~，且 ~ProvisioningReceipt~ 记录链接类型、工作树相对路径与规范化外部目标路径
+
+*** Scenario: Copy mode enforces exclusive copy and detects content drift
+- *WHEN* ~mode = "copy"~ 的目标文件在工作树内已存在但内容字节与源文件不同
+- *THEN* 供给规划返回 ~copy_conflict~ 拒绝覆盖，原有文件保持不变
+
+*** Scenario: Writable shared link surfaces non-readonly warning
+- *WHEN* ~mode = "shared"~ 创建目录链接且目标目录在文件系统上可写
+- *THEN* 供给计划与凭据明确记录告警，说明符号链接或 ~junction~ 不提供操作系统级只读保护
+
+** Requirement: Writable shared directories are partitioned per run for concurrent write isolation
+供给契约 SHALL 显式区分只读共享（~shared~）与可写共享（~per-task~）。所有可写共享目录 MUST 在运行期按 ~run-id~ 或任务标识切分独立子目录（如 ~results/<run-id>/~）并排他创建后接入 Worktree，避免并行 Agent 互相覆盖。混合父目录（如 ~checkpoints~）MUST 拆分为独立子路径规则，且主检出内 ~per-task~ 基础目录须未追踪、已忽略且无路径重叠。
+
+*** Scenario: Parallel runs receive isolated writable subdirectories
+- *WHEN* 两个绑定独立 Worktree 的运行 ~run-a~ 与 ~run-b~ 均声明 ~results~ 为 ~per-task~
+- *THEN* 供给引擎在共享输出根下分别排他创建 ~results/run-a/~ 与 ~results/run-b/~，各自接入对应 Worktree，互不重叠
+
+*** Scenario: Mixed parent directory is split into shared and per-task subpaths
+- *WHEN* 仓库将 ~checkpoints/pretrained~ 声明为 ~shared~ 并将 ~checkpoints/runs~ 声明为 ~per-task~
+- *THEN* 规划器分别挂载只读预训练权重与运行级隔离产出目录，不对父目录 ~checkpoints~ 整体建链
+
+*** Scenario: Unclaimed pre-existing per-task directory is refused
+- *WHEN* 目标 ~per-task~ 子目录 ~results/run-a/~ 已存在且不属于当前 ~worktreeUUID~ 与代际
+- *THEN* 供给规划拒绝认领并返回 ~per_task_output_conflict~，不覆盖或修改已有目录内容
+
+*** Scenario: Main-checkout per-task base must be untracked and git-ignored
+- *WHEN* 规则将 ~per-task~ 的 ~base~ 指向主检出内未被 ~.gitignore~ 忽略或仍含 Git 追踪文件的目录
+- *THEN* 供给规划返回 ~per_task_base_unprotected~ 并拒绝供给，不修改 ~.gitignore~
+
+** Requirement: Configuration ownership separates host roots from relative repo rules
+宿主机通过环境变量（~TORCHO_WORKTREE_ROOT~、~TORCHO_SHARED_ROOT~）及本机 ~config.toml~ 统一指定固定根目录与 ~[provisioning.overrides]~ 局部例外覆盖。仓库内窄配置（~.torcho/provisioning.toml~）SHALL 严格拒绝未知字段与任何绝对路径，仅允许相对路径或逻辑根引用，不混入模型池、装备、集成命令或历史兼容字段。
+
+*** Scenario: Absolute path in repository provisioning config is rejected
+- *WHEN* ~.torcho/provisioning.toml~ 中任一规则包含 POSIX 绝对路径、Windows 盘符路径或 UNC 路径
+- *THEN* 配置加载返回 ~absolute_path_forbidden_in_repo_config~，拒绝规划与供给
+
+*** Scenario: Host override redirects an exceptional logical reference locally
+- *WHEN* 仓库配置引用逻辑根 ~datasets_nvme~ 且本机 ~config.toml~ 的 ~[provisioning.overrides]~ 为其映射本机绝对路径
+- *THEN* 供给规划在宿主机上将该逻辑引用解析至本机覆盖路径，仓库配置文件不暴露任何个人绝对路径
+
+*** Scenario: Monolithic or legacy config fields fail closed
+- *WHEN* ~.torcho/provisioning.toml~ 包含未知字段（如 ~modelPools~、~equipment~、~integration~）或尝试加载 ~.worktree.json~、~.worktree-share.json~、~pi-worktree.json~
+- *THEN* 加载器以类型化错误 ~unsupported_provisioning_config~ 闭失败拒绝，不提供兼容回退
+
+** Requirement: Explicit path classification, read-only planning, ancestor containment, and undo rollback are mandatory
+路径分类 SHALL 仅接受显式 ~shared~、~per-task~、~copy~、~forbidden~ 四类，禁止通配符、~..~、~.git~ 与父子路径重叠。写入前 MUST 执行只读规划（~plan_provision~）与物理祖先防逃逸检查；应用阶段（~apply_provision~）MUST 维护 ~undo~ 栈，单步失败时逆序撤销本次新建的链接、文件与空目录，不破坏原有对象。
+
+*** Scenario: Overlapping parent and child path rules are refused during planning
+- *WHEN* 仓库配置同时声明父路径 ~checkpoints~ 与子路径 ~checkpoints/runs~
+- *THEN* 只读规划返回 ~overlapping_provisioning_paths~，不产生任何文件系统副作用
+
+*** Scenario: Symlink ancestor escape is blocked before any write
+- *WHEN* 工作树内某中间祖先目录为指向工作树外部的符号链接，且供给规则试图在其下写入链接或复制文件
+- *THEN* 物理祖先 containment 检查在写入前返回 ~path_escape_refused~ 并中止供给
+
+*** Scenario: Mid-apply failure rolls back only newly created resources via undo stack
+- *WHEN* 供给依次新建目录链接 A、复制文件 B 后在创建 ~per-task~ 目录 C 时失败，且路径 D 在本次供给前已存在并满足幂等条件
+- *THEN* ~undo~ 栈逆序移除文件 B 与目录链接 A，原有满足条件的路径 D 保持原状，Worktree 不进入 ~Ready~
+
+** Requirement: Shared dependency linking verifies lockfiles byte-for-byte and injects guard environment
+当策略允许共享依赖目录（如 ~node_modules~ 或 Python ~.venv~）时，供给引擎 SHALL 逐字节核验主检出与目标 Worktree 间全部声明的 lockfile 一致（Python 同时校验可编辑安装模块边界），漂移即返回 ~lockfile_drift~ 阻断建链。无论共享或独立策略，供给凭据 SHALL 注入包管理器隔离环境变量以防止回写主检出存储。
+
+*** Scenario: Lockfile byte drift blocks shared dependency link
+- *WHEN* 策略要求共享 ~node_modules~ 但 Worktree 中的 ~pnpm-lock.yaml~ 与主检出存在单字节差异
+- *THEN* 供给规划返回 ~lockfile_drift~ 阻断建链，不创建指向主检出的依赖软链或 ~junction~
+
+*** Scenario: Guard environment isolates package manager caches per worktree
+- *WHEN* 供给完成并生成绑定 Agent 终端的环境变量集合
+- *THEN* 环境变量集合包含指向工作树隔离目录的 ~PNPM_HOME~、~npm_config_store_dir~、~npm_config_cache~ 与 ~npm_config_prefer_offline=true~
+
+** Requirement: Provisioning aligns with backend authority, bidirectional exclusivity, and needs_authority wait reason
+受管供给凭据 SHALL 仅持久化于 ~torcho~ 后台状态层，禁止在工作树根目录写 ~.worktree.json~、修改 ~info/exclude~ 或双写 ~syncedConfigDigest~。跨机供给复用 Herdr/Orca 原生通道，严禁自研 SSH 或内联 Python 脚本。全程遵守 Worktree 与 Agent 双向一对一独占约束；需要超级权限者介入时，节点挂起原因 MUST 为 ~Node.Waiting.waitReason = "needs_authority"~（不用 ~needs_human~）。
+
+*** Scenario: Provisioning leaves zero metadata files inside the worktree root
+- *WHEN* Worktree 完成物料供给并经 ~ProvisionObserved~ 进入 ~Ready~
+- *THEN* 供给凭据持久化于 ~torcho~ 后台状态层，工作树根目录不存在 ~.worktree.json~ 且 ~<git-common-dir>/info/exclude~ 未被改写
+
+*** Scenario: Privileged intervention uses needs_authority wait reason
+- *WHEN* Worktree 供给或高风险产出销毁因需要部署管理员或授权所有者审批而使运行节点挂起
+- *THEN* 节点进入 ~Waiting~ 状态且 ~waitReason~ 精确记录为 ~needs_authority~，不出现 ~needs_human~

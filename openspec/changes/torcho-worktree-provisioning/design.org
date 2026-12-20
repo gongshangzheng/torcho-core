@@ -1,0 +1,180 @@
+#+TITLE: Design: Torcho Worktree 物料供给与安全回收架构
+
+* Context
+
+本设计落实 ~openspec/changes/torcho-worktree-provisioning/proposal.org~ 定义的意图与边界，直接承接冻结核心规划提交 ~2d3a35f~（~torcho-worktree-write-domain-lifecycle~ 与 ~torcho-core-state-machine~）以及历史调研报告 ~/Volumes/LEGION_PSSD/tmp/worktree-provision-history-report.md~ 的结论。
+
+~torcho-core~ 当前在 ~crates/herdr-core/src/orchestration/workspace/~ 仅完成基础 ~git worktree add/remove~、固定 ~TORCHO_WORKTREE_ROOT~ 解析、六项预检（含 macOS ~lsof~ / Linux ~/proc~ 强阻断）与串行合并，尚未实现追踪代码检出裁剪、未追踪大产物供给、跨并行运行输出隔离、依赖锁文件校验及忽略项白名单保护。本设计在不破坏既有架构（实体即类、只保留有读取者的属性、无兼容无回退、OS 差异严格收口于 ~platform/~）的前提下补齐完整供给与回收安全链路。
+
+* Goals / Non-Goals
+
+** Goals
+
+- 在 ~Provisioning -> Ready~ 阶段提供确定性的只读规划（~plan_provision~）、追踪检出裁剪、未追踪大产物接入、失败可逆 ~undo~ 栈回滚与后台 ~ProvisioningReceipt~ 持久化。
+- 严格区分只读共享（~shared~）与可写共享（~per-task~），按 ~run-id~ 切分运行期输出子目录，防止并行 Agent 互相覆盖。
+- 划清宿主机配置（环境变量与本机 ~config.toml~）与仓库配置（~.torcho/provisioning.toml~）归属，仓库内零绝对路径、零无关调度字段。
+- 在 ~workspace preflight~ 与 ~workspace remove~ 阶段确保物理删除仅委托 ~git worktree remove~，拾回忽略项白名单与 ~preserved~ 外部链接清单，默认保护共享目录与 ~per-task~ 产出，并在跨平台场景下以权威绑定与锁事实替代 macOS ~lsof +D~ 硬门禁。
+- 严格遵守 ~2d3a35f~ 的 Worktree 与 Agent 双向一对一独占约束，并与 ~Node.Waiting.waitReason = "needs_authority"~ 对齐。
+
+** Non-Goals
+
+- 不在 Worktree 根目录写入 ~.worktree.json~，不修改 ~<git-common-dir>/info/exclude~，不维护跨机 ~syncedConfigDigest~ 双写副本。
+- 不自研 SSH 封装、免安装内联 Python 远端脚本（~remote-resources.py~）或独立服务器指纹库；跨机供给统一复用 Herdr（~hc --on~）与 Orca 原生通道及 ~core-remote-lines~ 观测契约。
+- 不以 macOS 专属 ~lsof +D~ 作为跨平台删除硬门禁。
+- 不将物料规则与模型池（~modelPools~）、装备（~equipment~）、沙箱策略或集成命令塞入单一巨型配置 JSON。
+- 不保留历史配置格式（~.worktree.json~、~.worktree-share.json~、~pi-worktree.json~、~remote.helper~、~HC_ORCH_WORKTREE_ROOT~）的兼容读取或静默回退路径。
+- 不引入第二套 Worktree 状态机或替代 ~torcho-worktree-write-domain-lifecycle~ 的九态转移矩阵。
+
+* Decisions
+
+** 1. Git 追踪代码检出范围：默认全量、支持排除、显式稀疏白名单
+
+- 默认模式为 ~checkout.mode = "full"~：无 ~checkout.exclude~ 时沿用标准 ~git worktree add~，保证与日常仓库体验一致。
+- 当仓库配置声明 ~checkout.exclude~（例如大型二进制或测试样本目录）时，采用两步原子流程：先执行 ~git worktree add --no-checkout~，再于新工作树内执行 ~git sparse-checkout init --no-cone~ 与 ~git sparse-checkout set "/*" "!/<dir1>/" "!/<dir2>/"~，最后检出目标提交。全程不修改主检出与 ~.gitignore~。
+- 仅当仓库配置或创建参数显式指定 ~checkout.mode = "sparse"~ 时，按“当前任务写域目录/模式 + 显式声明的 ~checkout.read_only_paths~”并集生成白名单稀疏规则，并通过 ~git sparse-checkout set --no-cone~ 应用。写域展开复用 ~orchestration/write-domains~ 的仓库相对路径校验；任何含 ~..~、绝对路径、~.git~ 或无法证明边界的规则直接闭失败拒绝（~invalid_provisioning_path~）。
+
+** 2. 未追踪大产物与共享目录接入：环境/配置优先，平台目录链接兜底
+
+- 优先级 1（默认推荐）：通过 ~.torcho/provisioning.toml~ 中的 ~[[env]]~ 绑定将宿主机解析后的共享根目录或子路径注入绑定 Agent 终端环境变量（例如 ~TORCHO_DATASET_DIR~、~HF_HOME~、~TORCHO_OUTPUT_DIR~），或写入项目允许的局部配置覆盖，不在工作树中创建文件系统链接。
+- 优先级 2（仅当目标工具或框架不支持环境变量或配置覆盖时）：通过 ~crates/herdr-core/src/platform/fs_link.rs~ 统一入口创建目录链接。POSIX（~platform/unix.rs~）调用 ~std::os::unix::fs::symlink~；Windows（~platform/windows.rs~）对目录创建 NTFS ~junction~（免开发者模式或管理员权限），对单文件符号链接在缺乏系统权限时显式返回类型化能力拒绝而非静默退化。业务层（~orchestration/~）严禁出现 ~#[cfg(windows)]~ 或 ~#[cfg(unix)]~。
+- ~mode = "copy"~ 仅接受常规文件源（经 ~symlink_metadata~ 拒绝符号链接与目录），通过 ~OpenOptions::create_new(true)~ 实现 ~COPYFILE_EXCL~ 独占复制；若目标已存在，逐字节比对一致则幂等跳过，不一致则返回 ~copy_conflict~。
+- 对可写的 ~mode = "shared"~ 目录链接，在 ~ProvisionPlan~ 与 ~ProvisioningReceipt~ 中附带显式非只读告警（~shared_link_not_os_readonly~）。
+
+** 3. 并发写入隔离：显式区分只读共享与 ~per-task~ 运行级子目录
+
+- 禁止按目录名猜测用途。所有路径条目必须显式声明为 ~shared~、~per-task~、~copy~ 或 ~forbidden~ 之一。
+- 混合用途父目录（如 ~checkpoints~）不得整体建链，必须拆分为独立子路径条目，例如 ~checkpoints/pretrained~ 设为 ~shared~、~checkpoints/runs~ 设为 ~per-task~；配置校验直接拒绝任何父子路径重叠（~overlapping_provisioning_paths~）。
+- 每个 ~per-task~ 条目在运行期使用稳定 ~run-id~（或经合法字符集 ~^[A-Za-z0-9][A-Za-z0-9._-]*$~ 校验的任务标识）在共享输出根或主检出外置基础目录下排他创建 ~<base>/<run-id>/~（~create_dir~ 原子判定）。若目标子目录已存在且不属于当前 ~worktreeUUID~ 与代际，直接返回 ~per_task_output_conflict~ 拒绝认领。
+- 若 ~per-task~ 的 ~base~ 落在主检出内，只读规划阶段必须调用 ~git ls-files -- <base>~ 确认无追踪文件，并调用 ~git check-ignore -q -- <base>~ 确认已被 ~.gitignore~ 忽略，同时核验其与主检出根、任意 sibling worktree、~.git~、所有 ~shared~ 源及其他 ~per-task~ 输出根无父子重叠。
+
+** 4. 配置归属与窄契约：宿主机管绝对根，仓库管相对与逻辑引用
+
+- 宿主机层（不入仓库）：
+  - ~TORCHO_WORKTREE_ROOT~ 优先于 ~~/.config/herdr-core/config.toml~ 中的 ~worktree_root~。
+  - ~TORCHO_SHARED_ROOT~ 优先于 ~~/.config/herdr-core/config.toml~ 中的 ~shared_root~，统一指向本机主数据/共享资产根目录。
+  - ~~/.config/herdr-core/config.toml~ 新增可选 ~[provisioning.overrides]~ 表（~BTreeMap<String, String>~），仅用于本机把仓库中的例外逻辑引用名映射到特定绝对目录；所有宿主机根路径与覆盖路径均须为绝对路径。
+- 仓库层（入库窄契约 ~.torcho/provisioning.toml~）：
+  - 使用 ~#[serde(deny_unknown_fields)]~ 严格校验键集，严禁混入模型池、装备、沙箱或集成命令。
+  - 所有 ~path~、~source~、~base~ 与 ~exclude~ 字段仅允许仓库相对路径或逻辑根引用（~root = "shared" | "main_checkout" | "<override_key>"~），检测到大写/小写盘符、UNC 或 ~/~ 开头绝对路径时立即返回 ~absolute_path_forbidden_in_repo_config~。
+
+仓库窄配置示例：
+
+#+BEGIN_SRC toml
+version = 1
+
+[checkout]
+mode = "full"
+exclude = ["testdata/large-fixtures"]
+read_only_paths = ["Cargo.toml", "Cargo.lock"]
+
+[[env]]
+name = "TORCHO_DATASET_DIR"
+root = "shared"
+source = "datasets/imagenet"
+
+[[paths]]
+path = "checkpoints/pretrained"
+mode = "shared"
+root = "shared"
+source = "checkpoints/pretrained"
+
+[[paths]]
+path = "checkpoints/runs"
+mode = "per-task"
+root = "shared"
+base = "checkpoints/runs"
+
+[[paths]]
+path = "results"
+mode = "per-task"
+root = "shared"
+base = "results"
+
+[[paths]]
+path = ".env.local"
+mode = "copy"
+root = "main_checkout"
+source = ".env.local"
+
+[[paths]]
+path = "secrets"
+mode = "forbidden"
+
+[deps.node]
+strategy = "isolated"
+lockfiles = ["package.json", "pnpm-lock.yaml"]
+forbid_main_store_link_writeback = true
+#+END_SRC
+
+** 5. 只读规划、物理祖先防逃逸、失败回滚栈与依赖锁文件核验
+
+- 只读规划（~plan_provision~）：在任何文件系统写入前执行完整校验，包括路径合法性（禁通配符 ~*?[]~、禁 ~..~、禁 ~.git~、禁父子重叠）、目标物理祖先解析（~canonicalize_with_ancestor~ 确认父目录链严格位于工作树内部，防软链逃逸）、~forbidden~ 存在性断言、~copy~ 字节比对、~per-task~ 边界核验与共享依赖 lockfile 核验，输出确定性的 ~ProvisionPlan~（含动作序列、计划注入环境变量与告警）。
+- 应用与回滚（~apply_provision~）：顺序执行 ~ProvisionPlan~ 并将每个实际新建的副作用压入 ~ProvisionUndoStack~（~CreatedLink(PathBuf)~、~CopiedFile(PathBuf)~、~CreatedPerTaskDir(PathBuf)~）。任一步骤失败时，按 LIFO 逆序调用 ~platform::fs_link::remove_link_only~、~remove_file~ 或 ~remove_dir~（仅删除空新建目录），已有且原本满足条件的条目绝不误删。
+- 共享依赖防写穿（~deps_guard~）：
+  - 当策略为 ~shared~（如 ~node_modules~ 或 Python ~.venv~）时，逐字节读取并比对主检出与目标 Worktree 的全部声明 ~lockfiles~；任意差异或缺失立即以 ~lockfile_drift~ 阻断共享建链。Python 共享环境额外检查 ~pyvenv.cfg~/~conda-meta~ 及可编辑安装模块解析边界，确认项目模块指向当前 Worktree 而非主检出。
+  - 无论 ~isolated~ 还是 ~shared~，均向绑定终端注入工作树局部隔离变量（~PNPM_HOME~、~npm_config_store_dir~、~npm_config_cache~ 指向 ~<worktree>/.torcho-deps/...~，以及 ~npm_config_prefer_offline=true~），且 ~isolated~ 策略下检测 ~node_modules~ 是否为指向主检出的链接并阻断回写。
+
+** 6. 回收清理防误删与跨平台权威占用门禁
+
+- 物理删除委托：~workspace.remove~ 坚持仅通过 ~git::worktree_remove~ 调用 ~git worktree remove~，绝不自写 ~remove_dir_all~ 递归删工作树目录。POSIX ~symlink~ 与 Windows ~junction~ 仅移除链接入口本身，绝不穿透至共享根目录或 ~per-task~ 输出目录。
+- 预检升级（拾回第 2 代忽略项白名单与 ~preserved~ 清单）：
+  1. 未提交与隐藏索引检查：~git status --porcelain~ 叠加 ~git ls-files -v -z~ 拦截 ~skip-worktree~（~S~）与 ~assume-unchanged~（小写状态字符）隐藏修改。
+  2. 忽略项逐条白名单：运行 ~git ls-files --others --ignored --exclude-standard -z~，逐条使用不跟随符号链接的 ~platform::fs_link::inspect_link~ 核验。仅允许在后台 ~ProvisioningReceipt~ 中已登记的受管链接（且其规范化目标严格位于当前 Worktree 外部）存在，并将全部外部真实目标收集到 ~PreflightReport.preserved~；发现任何未声明的忽略常规文件或实体目录时，立即以 ~undeclared_ignored_present~ 阻断删除。
+  3. 未合并提交检查与共享 ~.git/*.lock~ 及过期代际 Git 锁持有者 ~(agentUUID, worktreeUUID, generation)~ 检查。
+  4. 权威占用检查（跨平台硬门禁）：基于 ~torcho~ 后台权威状态检查是否存在未退出 Agent 绑定、待决保留意图 ~(agentUUID, worktreeUUID)~ 或未释放写租约。原有 macOS ~lsof~ / Linux ~/proc~ 扫描器降级为可选诊断项（~PreflightReport.advisory_diagnostics~），其超时、权限警告或 Windows 缺失均仅记录诊断告警，不再构成跨平台删除硬阻断。
+  5. 恢复屏障检查。
+- 产出保留与显式清理：删除 Worktree 默认完整保留共享根目录与所有 ~per-task~ 任务产出（如 ~results/<run-id>/~）。新增显式 ~workspace cleanup-output~ 动作，仅在确认（a）版本化 CAS 复核零 ~EvidenceRecord~/~ArtifactRef~ 引用、（b）存在显式版本化保留策略、（c）持有未过期且未撤销的签名 ~DiscardAuthorization~ 后，才移除指定 ~<base>/<run-id>/~ 目录并写审计；缺少授权或授权过期时拒绝删除，关联等待节点记录 ~Node.Waiting.waitReason = "needs_authority"~。
+
+** 7. 与 ~2d3a35f~ 冻结状态机和命名契约对齐
+
+- 后台权威存储：~ProvisioningReceipt~ 挂载在后台 ~WorkspaceRecord~（及目标架构的 Worktree 绑定记录）中，随 ~workspaces.json~ / 后台持久化层原子落盘，工作树根目录零元数据文件。
+- 双向一对一独占：~ProvisioningReceipt~ 与 ~per-task~ 目录的归属键绑定 ~(worktreeUUID, generation)~；进入 ~Leased~ 后仅允许唯一未退出 Agent 在该 Worktree 写入，~Leased~ 状态拒绝第二 Agent 的 ~BindAgent~，须待原 Agent 退出并经 ~ReleaseBinding~ 转为 ~Retained~ 后方可交接。
+- 超级权限等待原因：所有需要部署管理员或授权所有者批准的场景（高风险 ~per-task~ 产出清理、异常覆盖放行、隔离恢复）统一写入 ~Node.Waiting.waitReason = "needs_authority"~，代码、类型、OpenRPC Schema 与手册均不得使用 ~needs_human~。
+
+* Architecture and File Placement
+
+以下表格列出本次实施的新增与修改文件路径及其单一职责（遵循 ~AGENTS.md~ 单文件 ~<= 32 KB~ 与 OS 逻辑收口于 ~platform/~ 的约束）：
+
+| 文件路径 | 职责说明 |
+|---|---|
+| ~crates/herdr-core/src/config.rs~ | 宿主机配置解析：~TORCHO_SHARED_ROOT~ > ~config.toml~ ~shared_root~、~[provisioning.overrides]~ 局部覆盖、绝对路径校验与零旧变量回退 |
+| ~crates/herdr-core/src/platform/fs_link.rs~、~platform/{mod,unix,windows}.rs~ | 跨平台链接抽象（POSIX ~symlink~、Windows ~junction~）、不跟随元数据探测与仅移除链接入口 |
+| ~crates/herdr-core/src/orchestration/git.rs~ | 异步 Git 子进程原语：~--no-checkout~、非锥形 ~sparse-checkout~、~ls-files --ignored~、~ls-files -- <path>~、~check-ignore~、~ls-files -v -z~ 隐藏标记检查 |
+| ~crates/herdr-core/src/orchestration/types.rs~ | 后台权威状态类型：~ProvisioningReceipt~、~CheckoutMode~、~ManagedLinkRecord~、~PerTaskOutputRecord~、~PreservedLink~、~WorktreeHolderKey~、~WaitReason::NeedsAuthority~ |
+| ~crates/herdr-core/src/orchestration/provisioning/{mod,config,rules,checkout,planner,apply,deps_guard}.rs~ | 窄配置解析、路径分类与防重叠校验、追踪检出裁剪、纯只读规划与物理祖先防逃逸、~ProvisionUndoStack~ 逆序回滚、依赖锁文件逐字节核验与隔离环境变量 |
+| ~crates/herdr-core/src/orchestration/workspace/preflight.rs~、~occupancy.rs~ | 忽略项白名单与 ~preserved~ 外部链接清单、隐藏索引阻断、跨平台权威占用门禁与可选 ~lsof~/~/proc~ 诊断降级 |
+| ~crates/herdr-core/src/orchestration/workspace/{mod,cleanup,tests}.rs~ | ~Provisioning -> Ready~ 供给集成、失败回滚、~git worktree remove~ 保护共享与 ~per-task~ 产出、显式授权 ~cleanup_per_task_output~ |
+| ~crates/herdr-core/src/orchestration/run/{provision,parking}.rs~ | 将 ~ProvisioningReceipt~ 环境变量与 ~per-task~ ~<run-id>~ 隔离路径注入绑定终端、双向独占守卫、~needs_authority~ 挂起原因对齐 |
+| ~crates/herdr-core/src/api.rs~、~api/orchestration/workspace.rs~、~api/types/orchestration.rs~、~cli/{orch,output}.rs~、~schema/hc.openrpc.json~ | OpenRPC 与 CLI 暴露 ~provision-plan~、~--checkout-mode~、~preflight~ ~preserved~/诊断输出、~cleanup-output~ 与 Schema 同步 |
+| ~crates/herdr-core/src/skill/**~、~skills/torcho/SKILL.md~、~docs/commands.md~ | 内置监督手册、可安装 skill 与命令文档同步及文档一致性测试 |
+
+* Parallel Execution Waves and Exclusive File Ownership
+
+为支持下一阶段按无冲突波次并行派发多个 worker，~tasks.org~ 将全部实施拆分为 10 个原子叶子任务与 5 个严格有序波次。所有 10 个叶子的 ~:FILES:~ 集合在全局范围内两两互斥（无任何文件重叠）：
+
+- Wave 1（4 个并行基础叶子，无前置依赖）：~prov.host-config~、~prov.platform-link~、~prov.git-ops~、~prov.state-types~。各自修改独立模块并附带独立集成测试，可由 4 个 worker 在独立工作树同步开发。
+- Wave 2（2 个并行核心引擎叶子，依赖 Wave 1）：~prov.engine~（独占 ~orchestration/mod.rs~ 与 ~orchestration/provisioning/**~）与 ~prov.preflight-guard~（独占 ~workspace/preflight.rs~ 与 ~occupancy.rs~）。
+- Wave 3（2 个并行集成叶子，依赖 Wave 2）：~prov.workspace-lifecycle~（独占 ~workspace/{mod,cleanup,tests}.rs~）与 ~prov.run-integration~（独占 ~run/{provision,parking}.rs~）。
+- Wave 4（1 个接口收敛叶子，依赖 Wave 3）：~prov.rpc-and-cli~（独占 ~api~、~cli~ 与 ~schema/hc.openrpc.json~）。
+- Wave 5（1 个文档与技能同步叶子，依赖 Wave 4）：~prov.docs-and-skill~（独占 ~skill/**~、~skills/torcho/SKILL.md~、~docs/commands.md~ 及文档测试）。
+
+并行编排注意事项：本机所有 Rust 工作树共享同一 Cargo target 目录（~/Volumes/LEGION_PSSD/toolchain/target/shared~），同波次多个 worker 可并行完成代码编写与静态审查，但运行 ~cargo test~ 验收命令时须由协调者或锁门控串行调度，避免争抢共享 Cargo 目录锁与 16 GB 内存预算。
+
+* Risks / Trade-offs
+
+- 非锥形 ~git sparse-checkout~ 性能与兼容性：启用 ~checkout.exclude~ 或 ~sparse~ 模式时使用 ~--no-cone~ 规则以支持任意目录排除与写域精确匹配；对超大仓库可后续评估纯目录前缀下的 ~cone~ 优化，当前优先保证语义精确与防越界。
+- Windows 目录 ~junction~ 与文件符号链接差异：NTFS ~junction~ 支持免特权创建目录链接，但不适用于单文件链接。对普通单文件（如 ~.env.local~）默认使用 ~copy~ 模式；若显式请求单文件 ~shared~ 链接且 Windows 宿主机未启用开发者模式，返回明确的能力缺失错误而非静默复制。
+- 软链非操作系统级只读：~mode = "shared"~ 在工作树内创建的链接仍受底层目录权限约束，无法阻止恶意进程写穿。本设计通过显式告警、写域工具边界拦截（~worktree_out_of_scope~）以及依赖隔离环境变量（~guardEnv~）形成纵深防护，但不宣称软链提供 OS 只读保证。
+- 外部进程扫描降级后的残留句柄风险：在 Windows 上若有外部进程打开了工作树文件句柄，~git worktree remove~ 本身会失败并返回错误，结合 ~2d3a35f~ 的 ~PartialRemovalObserved~/~RemovalUnknown -> Quarantined~ 保护机制，不会造成静默丢数或误删共享目录。
+
+* Migration Plan
+
+1. 阶段一（当前）：冻结本变更规划文档并通过 ~openspec validate torcho-worktree-provisioning --strict~ 与 ~git diff --check~。
+2. 阶段二（按波次实施）：依次合入 Wave 1 -> Wave 2 -> Wave 3 -> Wave 4 -> Wave 5；每波次完成后串行运行受影响集成测试与 ~just check~，在 Wave 4 末执行 ~HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0~ 刷新 OpenRPC Schema。
+3. 阶段三（上线与文档校验）：核对 ~torcho --skill~、~just docs-check~ 与隔离会话端到端测试（覆盖全量/排除/稀疏检出、env 优先与 symlink/junction 兜底、~per-task~ ~<run-id>~ 隔离、lockfile 漂移阻断、~undo~ 回滚、忽略项白名单与 ~preserved~ 清单、共享与产出保留）。
+4. 无旧格式兼容迁移：不读取旧版 ~.worktree.json~ 或 ~.worktree-share.json~；如仓库仍残留旧文件，由维护者显式改写为 ~.torcho/provisioning.toml~ 后启用。
+
+* Open Questions
+
+- 跨机节点上若远端宿主机尚未配置 ~TORCHO_SHARED_ROOT~ 但主控机已配置，是否在 ~core-remote-lines~ 观测握手阶段提前上报能力摘要（当前契约遵循“归属宿主机独立解析、缺失即闭失败”，不影响本变更在单机与现有远端通道下的落地）。
+- Python 可编辑安装探针在无 ~python3~ 可执行文件或非 venv 场景下的白名单策略（当前仅在配置显式启用 ~deps.python~ 共享环境时触发探针，缺省项目不受影响）。
