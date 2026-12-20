@@ -24,6 +24,7 @@
 | 协作与唤醒 | ~Swarm~ 看板混用协调者角色与成员唤醒 | 每个 ~Group~ 唯一 ~ownerAgentUUID~；~Waiting~ 期间消息仅入历史不自动唤醒；仅 owner 可触发单实体 ~Wake~，活跃期按提交后幂等 ~DeliverMessage~ 排除发送方广播 |
 | Agent 父子关系 | 分散在终端 ~parent~ 标签与临时记录中，无统一可查询树 | ~Agent.parent_agent_uuid~ 一等持久化字段（不可变单一真源），支撑父按状态查子、子查父、权限级联撤销与父退出清理 |
 | Subagent 界面默认行为 | 按 2026-12-14 旧约定与 ~torcho-planner-visible-interface~，一次性角色默认无界面/无面板（headless） | 所有派出的 Subagent 默认带界面/面板（visible by default），方便直接观察执行过程；无界面仅作显式可选模式 |
+| 派发与交互 Token 开销 | 无显式载荷精简约束，易复制全量上下文、回灌长日志或高频轮询 | 精简派发上下文、默认精简查询/回报载荷，并以提交后事件通知替代轮询与闲聊 |
 
 本实现继续严格遵守四条简化公理。第一，核心实体从历史六实体（~torcho-unified-state-machine~）收敛为三实体（~Node~、~Agent~、~Group~），不再保留 ~AgentAssignment~ 与 ~Lease~ 作为核心实体。第二，所有产完成品的路径必须先经 ~Verifying~，再由非写入者签署 ~VerificationPassed~ 终结。第三，已删除声明保持缺席：核心 ~Node~ 不提供 ~Retry~ 事件，不携带 ~Node.generation~，~Group~ 不提供重复的 ~Resume~ 事件。第四，状态转移先于副作用提交，以行级 ~revision~ CAS、单写者、持久化 outbox、意图回执与崩溃恢复保证四个命名后端事务的原子性。
 
@@ -40,6 +41,14 @@
 所有者已明确更新默认行为：所有派出的 Subagent 默认应带界面/面板（visible by default），方便人类与主代理直接查看其工作过程；无界面/headless 仅作为显式可选模式（例如显式传 ~--window none~）。该默认调整取代 2026-12-14 默认无面板约定以及 ~torcho-planner-visible-interface~ 中「一次性角色默认无面板」的分支，将在 ~core-wiring~ 阶段同步更新 ~api/orchestration/window.rs~ 与技能手册。
 
 该默认变化与两项核心机制完全兼容：其一，与持久化 ~Agent.parent_agent_uuid~ 父子关系结合后，桌面侧边栏可直接按真实父子树状呈现所有存活 Subagent 的状态；其二，界面默认可见不改变生命周期所有权，父 Agent 退出时仍按既定 ~ephemeral_parent~ 清理子资源。
+
+** 低 Token 的 Subagent 派发与交互原则
+
+为降低多层 Subagent 派生（Subagent 派 Subagent）与协作交互的 Token 消耗，新核心状态机与编排接口须落实三项约束：
+
+1. *精简派发上下文*：启动子代理时仅传递单向派生的权限短摘要、精简 ~identity_prompt~ 以及任务与引用指针（文件路径、叶子 ID、分支或提交 SHA），不复制父级全量对话历史，也不重复内联仓内长文档。
+2. *精简回报与查询默认载荷*：父查子（~agent.children~）与状态查询默认仅返回 ~id~ / ~role~ / ~state~ / 单行摘要，完整详情需显式按需 opt-in；子向父回报仅传递结论、关键变更指针与日志路径，不回灌整段 raw 日志或全文 diff。
+3. *事件驱动而非轮询或闲聊*：复用提交后事件通知与按需唤醒（含 ~Group.Waiting~ 不自动唤醒、提交后按序排除发送方投递、以及角色切换单条通知），避免高频 ~status~ 往返与冗余消息扇出消耗上下文。
 
 ** 与已合入主干能力的衔接及分阶段实施波次
 
