@@ -1,0 +1,727 @@
+//! Pure three-entity core state machine (`Node`, `Agent`, `Group`), immutable
+//! `parent_agent_uuid` tree validator, and collaboration-selection signal
+//! evaluator. Contains no IO, clocks, process spawning, or production callers.
+
+use crate::orchestration::sandbox::EnforcementState;
+use crate::rpc::RpcError;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub const KIND_INVALID_TRANSITION: &str = "invalid_transition";
+pub const KIND_REVISION_CONFLICT: &str = "revision_conflict";
+pub const KIND_RESERVATION_CONFLICT: &str = "reservation_conflict";
+pub const KIND_STALE_INTENT: &str = "stale_intent";
+pub const KIND_ACCEPTANCE_REQUIRED: &str = "acceptance_required";
+pub const KIND_OWNER_REQUIRED: &str = "owner_required";
+pub const KIND_PARENT_INTEGRITY: &str = "parent_integrity_error";
+pub const KIND_SELF_VERIFICATION_DENIED: &str = crate::orchestration::authority::KIND_SELF_VERIFICATION_DENIED;
+
+fn invalid_transition(entity: &str, state: &str, event: &str) -> RpcError {
+    RpcError::new(
+        KIND_INVALID_TRANSITION,
+        format!("{entity} cannot apply event {event} in state {state}"),
+        "inspect current state and revision before submitting a legal event",
+    )
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum NodeState {
+    Pending,
+    Ready,
+    Active,
+    Waiting,
+    Verifying,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+impl NodeState {
+    pub const ALL: [NodeState; 8] = [
+        NodeState::Pending,
+        NodeState::Ready,
+        NodeState::Active,
+        NodeState::Waiting,
+        NodeState::Verifying,
+        NodeState::Completed,
+        NodeState::Failed,
+        NodeState::Cancelled,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            NodeState::Pending => "pending",
+            NodeState::Ready => "ready",
+            NodeState::Active => "active",
+            NodeState::Waiting => "waiting",
+            NodeState::Verifying => "verifying",
+            NodeState::Completed => "completed",
+            NodeState::Failed => "failed",
+            NodeState::Cancelled => "cancelled",
+        }
+    }
+
+    pub fn is_terminal(self) -> bool {
+        matches!(self, NodeState::Completed | NodeState::Failed | NodeState::Cancelled)
+    }
+}
+
+/// Core `Node` events. `Retry` is intentionally absent from this contract.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum NodeEvent {
+    DependenciesSatisfied,
+    Activate,
+    Block,
+    SignalReady,
+    NormalTurnEnd,
+    DeterministicCompleted,
+    VerificationPassed,
+    VerificationFailed,
+    Fail,
+    Cancel,
+    ExecutorLost,
+}
+
+impl NodeEvent {
+    pub const ALL: [NodeEvent; 11] = [
+        NodeEvent::DependenciesSatisfied,
+        NodeEvent::Activate,
+        NodeEvent::Block,
+        NodeEvent::SignalReady,
+        NodeEvent::NormalTurnEnd,
+        NodeEvent::DeterministicCompleted,
+        NodeEvent::VerificationPassed,
+        NodeEvent::VerificationFailed,
+        NodeEvent::Fail,
+        NodeEvent::Cancel,
+        NodeEvent::ExecutorLost,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            NodeEvent::DependenciesSatisfied => "dependencies_satisfied",
+            NodeEvent::Activate => "activate",
+            NodeEvent::Block => "block",
+            NodeEvent::SignalReady => "signal_ready",
+            NodeEvent::NormalTurnEnd => "normal_turn_end",
+            NodeEvent::DeterministicCompleted => "deterministic_completed",
+            NodeEvent::VerificationPassed => "verification_passed",
+            NodeEvent::VerificationFailed => "verification_failed",
+            NodeEvent::Fail => "fail",
+            NodeEvent::Cancel => "cancel",
+            NodeEvent::ExecutorLost => "executor_lost",
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+pub struct QueueReservation {
+    pub agent_uuid: String,
+    pub admission_id: String,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+pub struct NodeWaitInfo {
+    pub wait_reason: String,
+    pub wait_owner: String,
+    pub release_event: String,
+    pub return_point: String,
+}
+
+/// Core `Node` row. Carries `attempt`, intentionally omitting `generation`.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+pub struct NodeRow {
+    pub node_uuid: String,
+    pub revision: u64,
+    pub state: NodeState,
+    pub attempt: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue_reservation: Option<QueueReservation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait: Option<NodeWaitInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acceptance_gate: Option<String>,
+    #[serde(default)]
+    pub code_writers: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deterministic_receipt: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct NodeTransitionContext {
+    pub actor_agent_uuid: Option<String>,
+    pub queue_head_matches: bool,
+    pub queue_entry_token_matches: bool,
+    pub agent_ready_or_idle: bool,
+    pub queue_membership_count: usize,
+    pub wait_info: Option<NodeWaitInfo>,
+    pub release_condition_revalidated: bool,
+    pub deterministic_receipt: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NodeTransition {
+    pub next_state: NodeState,
+    pub increment_attempt: bool,
+    pub emit_head_ended: bool,
+    pub emit_remove_queued_node: bool,
+    pub clear_wait: bool,
+    pub record_receipt: bool,
+}
+
+pub fn transition_node(
+    state: NodeState,
+    event: NodeEvent,
+    ctx: &NodeTransitionContext,
+) -> Result<NodeTransition, RpcError> {
+    let stay = |next_state| NodeTransition {
+        next_state,
+        increment_attempt: false,
+        emit_head_ended: false,
+        emit_remove_queued_node: false,
+        clear_wait: false,
+        record_receipt: false,
+    };
+    match (state, event) {
+        (NodeState::Pending, NodeEvent::DependenciesSatisfied) => Ok(stay(NodeState::Ready)),
+        (NodeState::Pending, NodeEvent::Cancel) => Ok(stay(NodeState::Cancelled)),
+        (NodeState::Ready, NodeEvent::Activate) => {
+            if !ctx.queue_head_matches
+                || !ctx.queue_entry_token_matches
+                || !ctx.agent_ready_or_idle
+                || ctx.queue_membership_count != 1
+            {
+                return Err(invalid_transition("node", state.name(), event.name()));
+            }
+            Ok(NodeTransition { next_state: NodeState::Active, increment_attempt: true, ..stay(NodeState::Active) })
+        }
+        (NodeState::Ready, NodeEvent::Cancel) => {
+            if ctx.queue_membership_count > 1 {
+                return Err(invalid_transition("node", state.name(), event.name()));
+            }
+            Ok(NodeTransition {
+                next_state: NodeState::Cancelled,
+                emit_remove_queued_node: ctx.queue_membership_count == 1,
+                ..stay(NodeState::Cancelled)
+            })
+        }
+        (NodeState::Active, NodeEvent::Block) => {
+            if ctx.wait_info.is_none() {
+                return Err(invalid_transition("node", state.name(), event.name()));
+            }
+            Ok(stay(NodeState::Waiting))
+        }
+        (NodeState::Active, NodeEvent::NormalTurnEnd) => Ok(stay(NodeState::Verifying)),
+        (NodeState::Active, NodeEvent::DeterministicCompleted) => {
+            if ctx.deterministic_receipt.as_deref().is_none_or(|s| s.trim().is_empty()) {
+                return Err(invalid_transition("node", state.name(), event.name()));
+            }
+            Ok(NodeTransition { next_state: NodeState::Verifying, record_receipt: true, ..stay(NodeState::Verifying) })
+        }
+        (NodeState::Active, NodeEvent::Fail) => {
+            Ok(NodeTransition { next_state: NodeState::Failed, emit_head_ended: true, ..stay(NodeState::Failed) })
+        }
+        (NodeState::Active, NodeEvent::Cancel) => {
+            Ok(NodeTransition { next_state: NodeState::Cancelled, emit_head_ended: true, ..stay(NodeState::Cancelled) })
+        }
+        (NodeState::Active, NodeEvent::ExecutorLost) => {
+            if !ctx.queue_entry_token_matches {
+                return Err(RpcError::new(
+                    KIND_STALE_INTENT,
+                    "ExecutorLost intent token does not match current Node execution",
+                    "ignore stale intent without mutating Node state",
+                ));
+            }
+            Ok(NodeTransition { next_state: NodeState::Ready, increment_attempt: true, ..stay(NodeState::Ready) })
+        }
+        (NodeState::Waiting, NodeEvent::SignalReady) => {
+            if !ctx.release_condition_revalidated {
+                return Err(invalid_transition("node", state.name(), event.name()));
+            }
+            Ok(NodeTransition { next_state: NodeState::Active, clear_wait: true, ..stay(NodeState::Active) })
+        }
+        (NodeState::Waiting, NodeEvent::Fail) => Ok(NodeTransition {
+            next_state: NodeState::Failed,
+            emit_head_ended: true,
+            clear_wait: true,
+            ..stay(NodeState::Failed)
+        }),
+        (NodeState::Waiting, NodeEvent::Cancel) => Ok(NodeTransition {
+            next_state: NodeState::Cancelled,
+            emit_head_ended: true,
+            clear_wait: true,
+            ..stay(NodeState::Cancelled)
+        }),
+        (NodeState::Verifying, NodeEvent::VerificationPassed) => {
+            if ctx.actor_agent_uuid.as_deref().is_none_or(|s| s.trim().is_empty()) {
+                return Err(invalid_transition("node", state.name(), event.name()));
+            }
+            Ok(NodeTransition { next_state: NodeState::Completed, emit_head_ended: true, ..stay(NodeState::Completed) })
+        }
+        (NodeState::Verifying, NodeEvent::VerificationFailed) => {
+            Ok(NodeTransition { next_state: NodeState::Ready, emit_head_ended: true, ..stay(NodeState::Ready) })
+        }
+        (NodeState::Verifying, NodeEvent::Fail) => {
+            Ok(NodeTransition { next_state: NodeState::Failed, emit_head_ended: true, ..stay(NodeState::Failed) })
+        }
+        (NodeState::Verifying, NodeEvent::Cancel) => {
+            Ok(NodeTransition { next_state: NodeState::Cancelled, emit_head_ended: true, ..stay(NodeState::Cancelled) })
+        }
+        _ => Err(invalid_transition("node", state.name(), event.name())),
+    }
+}
+
+/// Applies `transition_node` with no-self-verification enforced against `row.code_writers`.
+pub fn apply_node_event(
+    row: &mut NodeRow,
+    event: NodeEvent,
+    ctx: &NodeTransitionContext,
+) -> Result<NodeTransition, RpcError> {
+    if event == NodeEvent::VerificationPassed
+        && row.state == NodeState::Verifying
+        && let Some(actor) = ctx.actor_agent_uuid.as_deref()
+        && row.code_writers.contains(actor)
+    {
+        return Err(RpcError::new(
+            KIND_SELF_VERIFICATION_DENIED,
+            format!("agent {actor} wrote code for node {} and cannot sign VerificationPassed", row.node_uuid),
+            "route VerificationPassed to an independent principal with matching grant",
+        ));
+    }
+    let tr = transition_node(row.state, event, ctx)?;
+    row.state = tr.next_state;
+    if tr.increment_attempt {
+        row.attempt = row.attempt.saturating_add(1);
+    }
+    if event == NodeEvent::Block {
+        row.wait = ctx.wait_info.clone();
+    } else if tr.clear_wait {
+        row.wait = None;
+    }
+    if tr.record_receipt {
+        row.deterministic_receipt = ctx.deterministic_receipt.clone();
+    }
+    row.revision = row.revision.saturating_add(1);
+    Ok(tr)
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentState {
+    Created,
+    Ready,
+    Idle,
+    Active,
+    Retiring,
+    Retired,
+    Failed,
+    Quarantined,
+}
+
+impl AgentState {
+    pub const ALL: [AgentState; 8] = [
+        AgentState::Created,
+        AgentState::Ready,
+        AgentState::Idle,
+        AgentState::Active,
+        AgentState::Retiring,
+        AgentState::Retired,
+        AgentState::Failed,
+        AgentState::Quarantined,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            AgentState::Created => "created",
+            AgentState::Ready => "ready",
+            AgentState::Idle => "idle",
+            AgentState::Active => "active",
+            AgentState::Retiring => "retiring",
+            AgentState::Retired => "retired",
+            AgentState::Failed => "failed",
+            AgentState::Quarantined => "quarantined",
+        }
+    }
+
+    /// `Retired` is the sole terminal state; `Failed` and `Quarantined` keep outgoing exits.
+    pub fn is_terminal(self) -> bool {
+        self == AgentState::Retired
+    }
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentEvent {
+    ProvisionSucceeded,
+    EnqueueNode,
+    RemoveQueuedNode,
+    DispatchStart,
+    HeadEnded,
+    DeliverMessage,
+    ConsumeMessage,
+    Retire,
+    RetireDrained,
+    RuntimeFailed,
+    Quarantine,
+    ResolveQuarantine,
+}
+
+impl AgentEvent {
+    pub const ALL: [AgentEvent; 12] = [
+        AgentEvent::ProvisionSucceeded,
+        AgentEvent::EnqueueNode,
+        AgentEvent::RemoveQueuedNode,
+        AgentEvent::DispatchStart,
+        AgentEvent::HeadEnded,
+        AgentEvent::DeliverMessage,
+        AgentEvent::ConsumeMessage,
+        AgentEvent::Retire,
+        AgentEvent::RetireDrained,
+        AgentEvent::RuntimeFailed,
+        AgentEvent::Quarantine,
+        AgentEvent::ResolveQuarantine,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            AgentEvent::ProvisionSucceeded => "provision_succeeded",
+            AgentEvent::EnqueueNode => "enqueue_node",
+            AgentEvent::RemoveQueuedNode => "remove_queued_node",
+            AgentEvent::DispatchStart => "dispatch_start",
+            AgentEvent::HeadEnded => "head_ended",
+            AgentEvent::DeliverMessage => "deliver_message",
+            AgentEvent::ConsumeMessage => "consume_message",
+            AgentEvent::Retire => "retire",
+            AgentEvent::RetireDrained => "retire_drained",
+            AgentEvent::RuntimeFailed => "runtime_failed",
+            AgentEvent::Quarantine => "quarantine",
+            AgentEvent::ResolveQuarantine => "resolve_quarantine",
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentWindowMode {
+    /// Replaces the 2026-12-14 default-headless convention: spawned Subagents are visible by default.
+    #[default]
+    Visible,
+    Headless,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+pub struct QueueEntry {
+    pub node_uuid: String,
+    pub admission_id: String,
+    pub expected_attempt: u32,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+pub struct AgentRow {
+    pub agent_uuid: String,
+    pub display_name: String,
+    pub revision: u64,
+    pub state: AgentState,
+    /// Immutable first-class parent pointer; `None` only for root agents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_agent_uuid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_uuid: Option<String>,
+    #[serde(default)]
+    pub node_queue: Vec<QueueEntry>,
+    #[serde(default)]
+    pub inbox: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_retention_intent_key: Option<(String, String)>,
+    #[serde(default)]
+    pub revocation_epoch: u64,
+    #[serde(default = "default_enforcement_state")]
+    pub sandbox_state: EnforcementState,
+    #[serde(default)]
+    pub window_mode: AgentWindowMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_address: Option<String>,
+}
+
+fn default_enforcement_state() -> EnforcementState {
+    EnforcementState::Disabled
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct AgentTransitionContext {
+    pub queue_empty: bool,
+    pub queue_entry_token_matches: bool,
+    pub removing_head: bool,
+    pub worktree_exclusive_holder_matches: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentTransition {
+    pub next_state: AgentState,
+    pub clear_queue: bool,
+    pub ensure_retention_intent: bool,
+    pub emit_executor_lost_for_head: bool,
+}
+
+pub fn transition_agent(
+    state: AgentState,
+    event: AgentEvent,
+    ctx: &AgentTransitionContext,
+) -> Result<AgentTransition, RpcError> {
+    let stay = |next_state| AgentTransition {
+        next_state,
+        clear_queue: false,
+        ensure_retention_intent: false,
+        emit_executor_lost_for_head: false,
+    };
+    let exit_to = |next_state| AgentTransition {
+        next_state,
+        clear_queue: true,
+        ensure_retention_intent: true,
+        emit_executor_lost_for_head: state == AgentState::Active,
+    };
+    if state == AgentState::Retired {
+        return Err(invalid_transition("agent", state.name(), event.name()));
+    }
+    match (state, event) {
+        (AgentState::Created, AgentEvent::ProvisionSucceeded) => Ok(stay(AgentState::Ready)),
+        (AgentState::Ready | AgentState::Idle | AgentState::Active, AgentEvent::EnqueueNode) => {
+            if !ctx.worktree_exclusive_holder_matches {
+                return Err(invalid_transition("agent", state.name(), event.name()));
+            }
+            Ok(stay(state))
+        }
+        (AgentState::Ready | AgentState::Idle | AgentState::Active, AgentEvent::RemoveQueuedNode) => {
+            if !ctx.queue_entry_token_matches {
+                return Err(RpcError::new(
+                    KIND_STALE_INTENT,
+                    "RemoveQueuedNode token does not match queue entry",
+                    "ignore stale intent without changing Agent queue",
+                ));
+            }
+            let next = if ctx.removing_head && state == AgentState::Active { AgentState::Idle } else { state };
+            Ok(stay(next))
+        }
+        (AgentState::Ready | AgentState::Idle, AgentEvent::DispatchStart) => {
+            if !ctx.queue_entry_token_matches {
+                return Err(invalid_transition("agent", state.name(), event.name()));
+            }
+            Ok(stay(AgentState::Active))
+        }
+        (AgentState::Active, AgentEvent::HeadEnded) => {
+            if !ctx.queue_entry_token_matches {
+                return Err(RpcError::new(
+                    KIND_STALE_INTENT,
+                    "HeadEnded token does not match active head entry",
+                    "ignore stale intent without changing Agent state",
+                ));
+            }
+            Ok(stay(AgentState::Idle))
+        }
+        (_, AgentEvent::DeliverMessage) | (_, AgentEvent::ConsumeMessage) => Ok(stay(state)),
+        (AgentState::Retiring, AgentEvent::RetireDrained) => {
+            if !ctx.queue_empty {
+                return Err(invalid_transition("agent", state.name(), event.name()));
+            }
+            Ok(stay(AgentState::Retired))
+        }
+        (_, AgentEvent::Retire) => Ok(exit_to(AgentState::Retiring)),
+        (_, AgentEvent::RuntimeFailed) => Ok(exit_to(AgentState::Failed)),
+        (_, AgentEvent::Quarantine) => Ok(exit_to(AgentState::Quarantined)),
+        (AgentState::Quarantined, AgentEvent::ResolveQuarantine) => Ok(stay(AgentState::Idle)),
+        _ => Err(invalid_transition("agent", state.name(), event.name())),
+    }
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum GroupState {
+    Active,
+    Waiting,
+    Archived,
+}
+
+impl GroupState {
+    pub const ALL: [GroupState; 3] = [GroupState::Active, GroupState::Waiting, GroupState::Archived];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            GroupState::Active => "active",
+            GroupState::Waiting => "waiting",
+            GroupState::Archived => "archived",
+        }
+    }
+
+    pub fn is_terminal(self) -> bool {
+        self == GroupState::Archived
+    }
+}
+
+/// Core `Group` events. Duplicate `Resume` is intentionally absent.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum GroupEvent {
+    Wait,
+    Wake,
+    AbandonWait,
+    Archive,
+}
+
+impl GroupEvent {
+    pub const ALL: [GroupEvent; 4] = [GroupEvent::Wait, GroupEvent::Wake, GroupEvent::AbandonWait, GroupEvent::Archive];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            GroupEvent::Wait => "wait",
+            GroupEvent::Wake => "wake",
+            GroupEvent::AbandonWait => "abandon_wait",
+            GroupEvent::Archive => "archive",
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum GroupMode {
+    Hierarchical,
+    ClaimBoard,
+    BestOfN,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+pub struct GroupRow {
+    pub group_uuid: String,
+    pub revision: u64,
+    pub state: GroupState,
+    pub mode: GroupMode,
+    pub owner_agent_uuid: String,
+    #[serde(default)]
+    pub member_agent_uuids: BTreeSet<String>,
+    #[serde(default)]
+    pub joined_seq: BTreeMap<String, u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acceptance_gate: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_ref: Option<String>,
+}
+
+pub fn validate_group_creation(
+    mode: GroupMode,
+    owner_agent_uuid: &str,
+    acceptance_gate: Option<&str>,
+) -> Result<(), RpcError> {
+    if owner_agent_uuid.trim().is_empty() {
+        return Err(RpcError::new(
+            KIND_OWNER_REQUIRED,
+            "every Group must declare a non-empty owner_agent_uuid",
+            "pass the coordinating agent UUID as owner_agent_uuid",
+        ));
+    }
+    if matches!(mode, GroupMode::ClaimBoard | GroupMode::BestOfN) && acceptance_gate.is_none_or(|g| g.trim().is_empty())
+    {
+        return Err(RpcError::new(
+            KIND_ACCEPTANCE_REQUIRED,
+            format!("Group mode {mode:?} requires an objective acceptance_gate before creation"),
+            "bind a test, check command, or independent Verifier acceptance gate",
+        ));
+    }
+    Ok(())
+}
+
+pub fn transition_group(
+    state: GroupState,
+    event: GroupEvent,
+    actor_agent_uuid: &str,
+    owner_agent_uuid: &str,
+) -> Result<GroupState, RpcError> {
+    match (state, event) {
+        (GroupState::Active, GroupEvent::Wait) => Ok(GroupState::Waiting),
+        (GroupState::Waiting, GroupEvent::Wake) => {
+            if actor_agent_uuid != owner_agent_uuid {
+                return Err(RpcError::new(
+                    KIND_OWNER_REQUIRED,
+                    format!("only group owner {owner_agent_uuid} may wake a Waiting Group"),
+                    "trigger Wake from owner_agent_uuid instead of incoming messages or non-owner members",
+                ));
+            }
+            Ok(GroupState::Active)
+        }
+        (GroupState::Waiting, GroupEvent::AbandonWait) => Ok(GroupState::Archived),
+        (GroupState::Active, GroupEvent::Archive) => Ok(GroupState::Archived),
+        _ => Err(invalid_transition("group", state.name(), event.name())),
+    }
+}
+
+/// Validates that every non-null `parent_agent_uuid` resolves to a known Agent and forms no cycle.
+pub fn validate_parent_tree(agents: &[AgentRow]) -> Result<(), RpcError> {
+    let by_id: BTreeMap<&str, Option<&str>> =
+        agents.iter().map(|a| (a.agent_uuid.as_str(), a.parent_agent_uuid.as_deref())).collect();
+    for (&id, &parent) in &by_id {
+        let mut cursor = parent;
+        let mut visited = BTreeSet::new();
+        visited.insert(id);
+        while let Some(p) = cursor {
+            if !visited.insert(p) {
+                return Err(RpcError::new(
+                    KIND_PARENT_INTEGRITY,
+                    format!("parent_agent_uuid cycle detected involving agent {id}"),
+                    "stop startup reconciliation and inspect persisted parent pointers",
+                ));
+            }
+            let Some(&next) = by_id.get(p) else {
+                return Err(RpcError::new(
+                    KIND_PARENT_INTEGRITY,
+                    format!("agent {id} references missing parent_agent_uuid {p}"),
+                    "stop startup reconciliation and inspect persisted parent pointers",
+                ));
+            };
+            cursor = next;
+        }
+    }
+    Ok(())
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, Default, PartialEq, Eq)]
+pub struct CollaborationSignals {
+    pub parallel_ready_leaves: usize,
+    pub has_objective_acceptance_gate: bool,
+    pub strongly_dependent: bool,
+    pub uncertain_approach_or_retries: bool,
+    pub shared_cross_subagent_contract: bool,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SelectionRecommendation {
+    SingleAgent,
+    SingleSubagent,
+    Hierarchical,
+    ClaimBoard,
+    BestOfN,
+}
+
+/// Pure signal evaluator for the lightweight collaboration-selection state machine.
+pub fn evaluate_collaboration_selection(signals: &CollaborationSignals) -> SelectionRecommendation {
+    if signals.strongly_dependent {
+        if signals.shared_cross_subagent_contract {
+            return SelectionRecommendation::SingleSubagent;
+        }
+        return SelectionRecommendation::SingleAgent;
+    }
+    if signals.uncertain_approach_or_retries && signals.has_objective_acceptance_gate {
+        return SelectionRecommendation::BestOfN;
+    }
+    if signals.parallel_ready_leaves >= 2 && signals.has_objective_acceptance_gate {
+        return SelectionRecommendation::ClaimBoard;
+    }
+    if signals.shared_cross_subagent_contract {
+        return SelectionRecommendation::Hierarchical;
+    }
+    SelectionRecommendation::SingleAgent
+}
+
+#[cfg(test)]
+mod tests;
