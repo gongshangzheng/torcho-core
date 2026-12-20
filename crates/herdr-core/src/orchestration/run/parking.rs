@@ -2,13 +2,121 @@
 //! ~NeedsHuman~ naming the cause it read, keeps its lease, and stops
 //! contributing to reclaim. Nothing here writes to a terminal record.
 
+use crate::orchestration::provisioning;
 use crate::orchestration::run::transition::Observed;
 use crate::orchestration::run::verdict::TerminalObservation;
 use crate::orchestration::run::{Event, ParkKind, Run, Table};
+use crate::orchestration::types::WaitReason;
+use crate::orchestration::workspace::PreflightItem;
 use crate::rpc::RpcError;
 use crate::terminals::Terminal;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
 pub const RELEASE_CONDITION: &str = "a torcho decide decision with a non-empty reason and its basis";
+pub const AUTHORITY_RELEASE_CONDITION: &str =
+    "a valid authority approval (waitReason = needs_authority) with a non-empty reason and basis";
+
+pub const KIND_AUTHORITY_REQUIRED: &str = "authority_required";
+pub const KIND_DISCARD_AUTH_REQUIRED: &str = "discard_authorization_required";
+pub const KIND_DISCARD_AUTH_EXPIRED: &str = "discard_authorization_expired";
+pub const KIND_DISCARD_AUTH_REVOKED: &str = "discard_authorization_revoked";
+pub const KIND_DISCARD_AUTH_INVALID: &str = "discard_authorization_invalid";
+pub const KIND_RETENTION_POLICY_REQUIRED: &str = "retention_policy_required";
+pub const KIND_EVIDENCE_REFERENCED: &str = "evidence_referenced";
+pub const KIND_ARTIFACT_REFERENCED: &str = "artifact_referenced";
+
+const AUTHORITY_WAIT_MARKER: &str = "waitReason=needs_authority";
+
+/// Typed waiting payload aligned with the 2d3a35f `Node.Waiting.waitReason`
+/// contract (`"needs_authority"`, never `"needs_human"`).
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct AuthorityWait {
+    #[serde(rename = "waitReason")]
+    pub wait_reason: WaitReason,
+    pub error_kind: String,
+    pub detail: String,
+    pub release_condition: String,
+}
+
+/// Maps provisioning, preflight, and output-cleanup refusal kinds that require
+/// privileged administrator or authorization-owner intervention to
+/// `WaitReason::NeedsAuthority`. Returns `None` for ordinary operational errors.
+pub fn authority_wait_reason_for_error(error_kind: &str) -> Option<WaitReason> {
+    match error_kind {
+        provisioning::KIND_PATH_ESCAPE
+        | provisioning::KIND_FORBIDDEN_PRESENT
+        | provisioning::KIND_PER_TASK_CONFLICT
+        | provisioning::KIND_PER_TASK_UNPROTECTED
+        | provisioning::KIND_COPY_CONFLICT
+        | provisioning::KIND_SHARED_LINK_CONFLICT
+        | provisioning::KIND_LOCKFILE_DRIFT
+        | provisioning::KIND_DEPS_WRITEBACK
+        | PreflightItem::KIND_UNDECLARED_IGNORED
+        | PreflightItem::KIND_MANAGED_LINK_INVALID
+        | PreflightItem::KIND_RECOVERY_REQUIRED
+        | KIND_AUTHORITY_REQUIRED
+        | KIND_DISCARD_AUTH_REQUIRED
+        | KIND_DISCARD_AUTH_EXPIRED
+        | KIND_DISCARD_AUTH_REVOKED
+        | KIND_DISCARD_AUTH_INVALID
+        | KIND_RETENTION_POLICY_REQUIRED
+        | KIND_EVIDENCE_REFERENCED
+        | KIND_ARTIFACT_REFERENCED
+        | "link_capability_unsupported" => Some(WaitReason::NeedsAuthority),
+        _ => None,
+    }
+}
+
+/// Builds an [`AuthorityWait`] when `err` requires privileged approval.
+pub fn classify_authority_wait(stage: &str, err: &RpcError) -> Option<AuthorityWait> {
+    let wait_reason = authority_wait_reason_for_error(&err.kind)?;
+    Some(AuthorityWait {
+        wait_reason,
+        error_kind: err.kind.clone(),
+        detail: format!("{AUTHORITY_WAIT_MARKER}: {stage} refused ({}): {}", err.kind, err.message),
+        release_condition: AUTHORITY_RELEASE_CONDITION.into(),
+    })
+}
+
+/// Parks a run for privileged authority approval, recording
+/// `waitReason=needs_authority` in the park detail and release condition.
+/// Returns `precondition_unmet` without mutating `table` when `err` does not
+/// require authority intervention.
+pub fn park_for_authority(
+    table: &mut Table,
+    run_id: &str,
+    attempt: u32,
+    stage: &str,
+    err: &RpcError,
+    now_ms: u64,
+) -> Result<(Run, AuthorityWait), RpcError> {
+    let wait = classify_authority_wait(stage, err).ok_or_else(|| {
+        RpcError::new(
+            "precondition_unmet",
+            format!("error kind {:?} at {stage} does not require needs_authority approval", err.kind),
+            "park ordinary refusals as Blocked instead of needs_authority",
+        )
+    })?;
+    let observed = Observed {
+        park_kind: Some(ParkKind::NeedsHuman),
+        park_cause: Some(ParkCause::Other),
+        park_detail: wait.detail.clone(),
+        park_release: wait.release_condition.clone(),
+        now_ms,
+        ..Observed::default()
+    };
+    let parked = crate::orchestration::run::transition::apply(table, run_id, attempt, Event::Park, &observed)?;
+    Ok((parked, wait))
+}
+
+/// Reads the contract `WaitReason` from a parked run when it is waiting for
+/// privileged authority approval (`waitReason=needs_authority`).
+pub fn park_wait_reason(record: &Run) -> Option<WaitReason> {
+    let park = record.park_reason.as_ref()?;
+    park.detail.contains(AUTHORITY_WAIT_MARKER).then_some(WaitReason::NeedsAuthority)
+}
 
 pub use crate::orchestration::run::ParkCause;
 

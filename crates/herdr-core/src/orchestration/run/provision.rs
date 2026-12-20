@@ -2,16 +2,29 @@
 //! terminal, then lease. Each stage's effect is visible before the next begins,
 //! and a refusal at any stage parks the run naming that stage.
 
-use crate::orchestration::leases::{ApplyOutcome, Facts, Request, Store, TerminalFacts, TerminalState};
+use crate::config::HostProvisioningRoots;
+use crate::orchestration::git;
+use crate::orchestration::leases::{ApplyOutcome, Facts, KIND_HELD, Request, Store, TerminalFacts, TerminalState};
+use crate::orchestration::provisioning::{
+    self, ProvisionPlanRequest, RepoProvisioningConfig, apply_checkout, apply_provision, load_repo_config,
+    plan_checkout, plan_provision, validate_partition_key,
+};
+use crate::orchestration::run::parking::{self, AuthorityWait};
 use crate::orchestration::run::transition::Observed;
 use crate::orchestration::run::verdict::TerminalObservation;
 use crate::orchestration::run::{Event, ParkKind, Run};
-use crate::orchestration::types::LeaseRecord;
-use crate::orchestration::types::WorkspaceRecord;
-use crate::orchestration::workspace::create_workspace;
+use crate::orchestration::types::{
+    CheckoutMode, LeaseMode, LeaseRecord, PerTaskOutputRecord, ProvisioningReceipt, Verification, WorkspaceRecord,
+    WorktreeHolderKey,
+};
+use crate::orchestration::workspace::{self, CreatePlan, create_workspace, prepare_create, rollback_worktree_git};
 use crate::rpc::RpcError;
 use crate::terminals::Terminal;
+use std::collections::BTreeMap;
 use std::path::Path;
+
+pub const ENV_TORCHO_SHARED_ROOT: &str = "TORCHO_SHARED_ROOT";
+pub const ENV_TORCHO_RUN_ID: &str = "TORCHO_RUN_ID";
 
 pub struct ProvisionParams<'a> {
     pub root: &'a Path,
@@ -21,10 +34,170 @@ pub struct ProvisionParams<'a> {
     pub base: &'a str,
 }
 
+/// Parameters for provisioning a run together with repository asset rules,
+/// task write domains, per-task `run_id` isolation, and bidirectional
+/// worktree-to-agent exclusivity.
+pub struct RunProvisionParams<'a> {
+    pub workspace: ProvisionParams<'a>,
+    pub agent_uuid: &'a str,
+    pub host_roots: &'a HostProvisioningRoots,
+    pub config: Option<&'a RepoProvisioningConfig>,
+    pub checkout_mode_override: Option<CheckoutMode>,
+    pub write_domains: &'a [String],
+    pub existing_per_task_claims: &'a [PerTaskOutputRecord],
+    pub existing_holders: &'a [WorktreeHolderKey],
+    pub sibling_worktrees: &'a [std::path::PathBuf],
+    pub supplied_digest: Option<String>,
+}
+
+/// Full result of [`provision_run_with_assets`], including the backend
+/// `ProvisioningReceipt`, the resolved environment injected into the bound
+/// terminal, and the exclusive `(agent_uuid, worktree_uuid, generation)` holder key.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RunProvisionOutcome {
+    pub run: Run,
+    pub workspace: WorkspaceRecord,
+    pub lease: LeaseRecord,
+    pub token: Vec<u8>,
+    pub receipt: ProvisioningReceipt,
+    pub env: BTreeMap<String, String>,
+    pub holder: WorktreeHolderKey,
+}
+
 pub struct ProvisionContext<'a> {
     pub workspaces: &'a mut crate::orchestration::workspace::Table,
     pub leases: &'a mut crate::orchestration::leases::Table,
     pub store: &'a Store,
+}
+
+/// Enforces bidirectional one-to-one exclusivity between worktree and agent:
+/// refuses a second agent binding an already-held or actively leased worktree,
+/// refuses one agent holding a second worktree, and rejects stale generations.
+pub fn ensure_bidirectional_exclusivity(
+    candidate: &WorktreeHolderKey,
+    existing_holders: &[WorktreeHolderKey],
+    leases: &crate::orchestration::leases::Table,
+) -> Result<(), RpcError> {
+    for held in existing_holders {
+        if held.worktree_uuid == candidate.worktree_uuid {
+            if held.agent_uuid != candidate.agent_uuid {
+                return Err(RpcError::new(
+                    KIND_HELD,
+                    format!(
+                        "worktree {} is already exclusively bound to agent {} (generation {}); refusing agent {}",
+                        candidate.worktree_uuid, held.agent_uuid, held.generation, candidate.agent_uuid
+                    ),
+                    "wait for the holding agent to exit and release its binding before rebinding",
+                ));
+            }
+            if held.generation != candidate.generation {
+                return Err(RpcError::new(
+                    KIND_HELD,
+                    format!(
+                        "worktree {} generation mismatch for agent {}: held generation {}, requested {}",
+                        candidate.worktree_uuid, candidate.agent_uuid, held.generation, candidate.generation
+                    ),
+                    "refresh the worktree record generation before retrying",
+                ));
+            }
+        } else if held.agent_uuid == candidate.agent_uuid {
+            return Err(RpcError::new(
+                KIND_HELD,
+                format!(
+                    "agent {} is already exclusively bound to worktree {} (generation {}); refusing worktree {}",
+                    candidate.agent_uuid, held.worktree_uuid, held.generation, candidate.worktree_uuid
+                ),
+                "release the agent's existing worktree binding before binding another worktree",
+            ));
+        }
+    }
+    if let Some(active) = leases.leases.values().find(|lease| {
+        lease.workspace_id == candidate.worktree_uuid
+            && lease.mode == LeaseMode::Write
+            && lease.verification != Verification::Stale
+    }) {
+        return Err(RpcError::new(
+            KIND_HELD,
+            format!(
+                "worktree {} already holds active write lease {} on terminal {}",
+                candidate.worktree_uuid, active.lease_id, active.terminal
+            ),
+            "release the active write lease before binding another agent",
+        ));
+    }
+    Ok(())
+}
+
+/// Builds the complete terminal environment map from a backend
+/// [`ProvisioningReceipt`] (shared bindings, per-task outputs, and package
+/// manager guard variables), optionally attaching `TORCHO_SHARED_ROOT` and
+/// `TORCHO_RUN_ID`.
+pub fn terminal_env_from_receipt(
+    receipt: &ProvisioningReceipt,
+    run_id: &str,
+    shared_root: Option<&Path>,
+) -> BTreeMap<String, String> {
+    let mut env = receipt.env.clone();
+    if let Some(root) = shared_root {
+        env.entry(ENV_TORCHO_SHARED_ROOT.to_string()).or_insert_with(|| root.to_string_lossy().into_owned());
+    }
+    env.entry(ENV_TORCHO_RUN_ID.to_string()).or_insert_with(|| run_id.to_string());
+    env
+}
+
+/// Injects resolved provisioning environment variables into the uniquely bound
+/// agent terminal's `restart_env`. Refuses without mutating `terminal` if the
+/// receipt is exclusively held by a different `agent_uuid`.
+pub fn inject_receipt_env(
+    terminal: &mut Terminal,
+    receipt: &ProvisioningReceipt,
+    agent_uuid: &str,
+    run_id: &str,
+    shared_root: Option<&Path>,
+) -> Result<BTreeMap<String, String>, RpcError> {
+    if let Some(holder) = &receipt.exclusive_holder
+        && holder.agent_uuid != agent_uuid
+    {
+        return Err(RpcError::new(
+            KIND_HELD,
+            format!(
+                "refusing to inject provisioning env for worktree {} into agent {}: exclusively held by agent {}",
+                receipt.worktree_uuid, agent_uuid, holder.agent_uuid
+            ),
+            "inject provisioning env only into the uniquely bound agent terminal",
+        ));
+    }
+    let env = terminal_env_from_receipt(receipt, run_id, shared_root);
+    for (key, value) in &env {
+        terminal.restart_env.insert(key.clone(), value.clone());
+    }
+    Ok(env)
+}
+
+/// Parks a run on a provisioning refusal, mapping privileged conflicts and
+/// authorization failures to `waitReason = "needs_authority"` via
+/// [`parking::park_for_authority`] and ordinary refusals to `Blocked`.
+pub fn park_provisioning_refusal(
+    runs: &mut crate::orchestration::run::Table,
+    run_id: &str,
+    attempt: u32,
+    stage: &str,
+    err: &RpcError,
+    now_ms: u64,
+) -> Result<Option<AuthorityWait>, RpcError> {
+    if parking::classify_authority_wait(stage, err).is_some() {
+        let (_parked, wait) = parking::park_for_authority(runs, run_id, attempt, stage, err, now_ms)?;
+        return Ok(Some(wait));
+    }
+    park_blocked(
+        runs,
+        run_id,
+        attempt,
+        format!("{stage} refused: {}", err.message),
+        &format!("{stage} succeeds"),
+        now_ms,
+    )?;
+    Ok(None)
 }
 
 /// Stage one: create (or reuse) the run's workspace through the shipped
@@ -193,6 +366,219 @@ pub async fn provision_run(
     };
     let provisioned = crate::orchestration::run::transition::apply(runs, run_id, attempt, Event::Provision, &observed)?;
     Ok((provisioned, token))
+}
+
+/// Full run provisioning edge: validates `run_id` and repository provisioning
+/// rules, enforces bidirectional worktree-to-agent exclusivity, creates or
+/// reuses the workspace (supporting `full`, `exclude`, and `sparse` checkout),
+/// plans and applies assets with `run_id` `per-task` isolation, acquires the
+/// write lease, and injects the resolved environment into the bound terminal.
+/// Privileged conflicts park with `waitReason = "needs_authority"`.
+pub async fn provision_run_with_assets(
+    runs: &mut crate::orchestration::run::Table,
+    context: &mut ProvisionContext<'_>,
+    params: &RunProvisionParams<'_>,
+    run_id: &str,
+    attempt: u32,
+    terminal: &mut Terminal,
+    now_ms: u64,
+) -> Result<RunProvisionOutcome, RpcError> {
+    if runs.get(run_id, attempt).is_none() {
+        return Err(crate::orchestration::run::transition::not_found(run_id, attempt));
+    }
+    if let Err(err) = validate_partition_key(run_id) {
+        park_provisioning_refusal(runs, run_id, attempt, "run partition key", &err, now_ms)?;
+        return Err(err);
+    }
+    let config = match params.config {
+        Some(cfg) => {
+            if let Err(err) = cfg.validate() {
+                park_provisioning_refusal(runs, run_id, attempt, "provisioning config", &err, now_ms)?;
+                return Err(err);
+            }
+            cfg.clone()
+        }
+        None => match load_repo_config(params.workspace.checkout) {
+            Ok(Some(cfg)) => cfg,
+            Ok(None) => RepoProvisioningConfig::default(),
+            Err(err) => {
+                park_provisioning_refusal(runs, run_id, attempt, "provisioning config", &err, now_ms)?;
+                return Err(err);
+            }
+        },
+    };
+    let checkout_plan = match plan_checkout(&config.checkout, params.checkout_mode_override, params.write_domains) {
+        Ok(plan) => plan,
+        Err(err) => {
+            park_provisioning_refusal(runs, run_id, attempt, "checkout planning", &err, now_ms)?;
+            return Err(err);
+        }
+    };
+    let observed_terminal = TerminalObservation::from_terminal(terminal);
+    if !observed_terminal.live_with_pid {
+        let err = RpcError::new(
+            crate::orchestration::leases::KIND_NOT_LIVE,
+            format!("terminal {} is not live with a pid", terminal.address),
+            "a lease binds a live terminal; start the run terminal first",
+        );
+        park_blocked(
+            runs,
+            run_id,
+            attempt,
+            format!(
+                "terminal {} is not live with a pid (state, pid, and reason read from its record)",
+                terminal.address
+            ),
+            "a live run terminal with a pid",
+            now_ms,
+        )?;
+        return Err(err);
+    }
+
+    let workspace =
+        match create_or_reuse_with_checkout(context.workspaces, &params.workspace, &checkout_plan, now_ms).await {
+            Ok(record) => record,
+            Err(err) => {
+                park_provisioning_refusal(runs, run_id, attempt, "workspace creation", &err, now_ms)?;
+                return Err(err);
+            }
+        };
+
+    let holder = WorktreeHolderKey {
+        agent_uuid: params.agent_uuid.to_string(),
+        worktree_uuid: workspace.workspace_id.clone(),
+        generation: workspace.generation,
+    };
+    if let Err(err) = ensure_bidirectional_exclusivity(&holder, params.existing_holders, context.leases) {
+        park_provisioning_refusal(runs, run_id, attempt, "worktree exclusivity", &err, now_ms)?;
+        return Err(err);
+    }
+
+    let plan_req = ProvisionPlanRequest {
+        main_checkout: params.workspace.checkout.to_path_buf(),
+        worktree_path: std::path::PathBuf::from(&workspace.path),
+        worktree_uuid: workspace.workspace_id.clone(),
+        generation: workspace.generation,
+        partition_key: Some(run_id.to_string()),
+        host_roots: params.host_roots.clone(),
+        config,
+        checkout_mode_override: params.checkout_mode_override,
+        write_domains: params.write_domains.to_vec(),
+        sibling_worktrees: params.sibling_worktrees.to_vec(),
+        existing_per_task_claims: params.existing_per_task_claims.to_vec(),
+        exclusive_holder: Some(holder.clone()),
+    };
+    let plan = match plan_provision(&plan_req).await {
+        Ok(plan) => plan,
+        Err(err) => {
+            park_provisioning_refusal(runs, run_id, attempt, "worktree provisioning", &err, now_ms)?;
+            return Err(err);
+        }
+    };
+    let receipt = match apply_provision(&plan, now_ms) {
+        Ok(receipt) => receipt,
+        Err(err) => {
+            park_provisioning_refusal(runs, run_id, attempt, "worktree provisioning", &err, now_ms)?;
+            return Err(err);
+        }
+    };
+
+    let (lease, token) = match acquire_for_run(
+        context.leases,
+        context.store,
+        &workspace,
+        terminal,
+        now_ms,
+        params.supplied_digest.clone(),
+    ) {
+        Ok(pair) => pair,
+        Err(err) => {
+            park_provisioning_refusal(runs, run_id, attempt, "lease acquisition", &err, now_ms)?;
+            return Err(err);
+        }
+    };
+
+    let env =
+        inject_receipt_env(terminal, &receipt, params.agent_uuid, run_id, params.host_roots.shared_root.as_deref())?;
+
+    let mut record = runs
+        .get(run_id, attempt)
+        .cloned()
+        .ok_or_else(|| crate::orchestration::run::transition::not_found(run_id, attempt))?;
+    record.workspace_id = Some(workspace.workspace_id.clone());
+    record.terminal = Some(terminal.address.clone());
+    record.lease_id = Some(lease.lease_id.clone());
+    runs.put(record)?;
+    let observed = Observed {
+        workspace_created: true,
+        terminal_live_with_pid: true,
+        lease_held_for_run: true,
+        now_ms,
+        ..Observed::default()
+    };
+    let run = crate::orchestration::run::transition::apply(runs, run_id, attempt, Event::Provision, &observed)?;
+    Ok(RunProvisionOutcome { run, workspace, lease, token, receipt, env, holder })
+}
+
+async fn create_or_reuse_with_checkout(
+    workspaces: &mut workspace::Table,
+    params: &ProvisionParams<'_>,
+    checkout_plan: &provisioning::CheckoutPlan,
+    now_ms: u64,
+) -> Result<WorkspaceRecord, RpcError> {
+    if !checkout_plan.uses_sparse_checkout {
+        return provision_workspace(workspaces, params, now_ms).await;
+    }
+    let repo = workspaces.repo_for(params.checkout).await?;
+    let (target, target_text) =
+        match prepare_create(workspaces, params.root, &repo, params.name, params.branch, params.base)? {
+            CreatePlan::Reused(record) => return Ok(record),
+            CreatePlan::Create { target, target_text } => (target, target_text),
+        };
+    if target.symlink_metadata().is_ok() {
+        return Err(RpcError::new(
+            workspace::KIND_EXISTS,
+            format!("{} already exists and is not a managed workspace; it will not be adopted", target.display()),
+            format!("inspect `ls {}` yourself, then remove it or choose another name", target.display()),
+        ));
+    }
+    git::verify_commit(params.checkout, params.base).await?;
+    let branch_base = if git::branch_exists(params.checkout, params.branch).await { None } else { Some(params.base) };
+    apply_checkout(params.checkout, &target, params.branch, branch_base, checkout_plan).await?;
+    let listed = match git::worktree_list(params.checkout).await {
+        Ok(listed) => listed,
+        Err(err) => {
+            rollback_worktree_git(params.checkout, &target).await;
+            return Err(err);
+        }
+    };
+    let canonical_target = target.canonicalize().unwrap_or_else(|_| target.clone());
+    let expected_ref = format!("refs/heads/{}", params.branch);
+    if !listed.iter().any(|entry| {
+        entry.path.canonicalize().unwrap_or_else(|_| entry.path.clone()) == canonical_target
+            && entry.branch.as_deref() == Some(expected_ref.as_str())
+    }) {
+        rollback_worktree_git(params.checkout, &target).await;
+        return Err(RpcError::new(
+            workspace::KIND_MISMATCH,
+            format!("worktree at {} is not registered on branch {}", target.display(), params.branch),
+            format!("inspect `git -C {} worktree list --porcelain`", params.checkout.display()),
+        ));
+    }
+    let common = match git::common_dir(params.checkout).await {
+        Ok(common) => common,
+        Err(err) => {
+            rollback_worktree_git(params.checkout, &target).await;
+            return Err(err);
+        }
+    };
+    match workspace::commit_create(workspaces, &repo, target_text, params.name, params.branch, &common, now_ms) {
+        Ok(outcome) => Ok(outcome.record),
+        Err(err) => {
+            rollback_worktree_git(params.checkout, &target).await;
+            Err(err)
+        }
+    }
 }
 
 /// Admit a provisioned run to ~Executing~ when its program start is observed.
