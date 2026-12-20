@@ -1139,3 +1139,153 @@ fn plan_scope_members_separates_parallel_worktrees_and_isolates_needs_authority(
     .unwrap_err();
     assert_eq!(same_wt_err.kind, KIND_HOLDER_CONFLICT);
 }
+
+#[test]
+fn partial_scope_authority_isolates_allow_ask_and_deny_and_switches_roles_atomically() {
+    use crate::orchestration::authority::{
+        AuthorityDomain, AuthorityStore, GrantStatus, KIND_ATTENUATION_VIOLATION, KIND_NEEDS_AUTHORITY,
+        KIND_PERMISSION_DENIED, PermissionGrant, PermissionRule, Principal,
+    };
+    use crate::orchestration::role_config::templates::builtin_templates;
+
+    let arch = Principal::Agent("arch-1".into());
+    let plan = Principal::Agent("plan-1".into());
+    let exec = Principal::Agent("exec-1".into());
+    let builtins = builtin_templates();
+
+    let mut store = AuthorityStore::new();
+    let arch_grant = PermissionGrant {
+        grant_id: "g-arch".into(),
+        parent_grant_id: None,
+        issuer: Principal::Human("owner".into()),
+        grantee: arch.clone(),
+        domain: AuthorityDomain::ProjectAuthority,
+        rules: builtins["Architect"].rules.iter().map(|(a, t)| PermissionRule::new(a.clone(), "*", *t)).collect(),
+        expires_at_ms: Some(10_000),
+        budget_limit: Some(100),
+        revocation_epoch: 0,
+        one_time: false,
+        consumed: false,
+        status: GrantStatus::Active,
+        bound_params_digest: None,
+        preset: Some("Architect".into()),
+        source: Some("builtin".into()),
+        content_digest: None,
+    };
+    store.insert_root_grant(arch_grant).unwrap();
+
+    let plan_grant = crate::orchestration::role_config::templates::expand_against_parent(
+        &builtins["Planner"],
+        store.grant("g-arch").unwrap(),
+        "g-plan",
+        plan.clone(),
+        "crates",
+        Some(8_000),
+        Some(60),
+        1_000,
+    )
+    .unwrap();
+    store.issue_derived_grant(plan_grant, 1_000).unwrap();
+
+    let exec_grant = crate::orchestration::role_config::templates::expand_against_parent(
+        &builtins["Executor"],
+        store.grant("g-plan").unwrap(),
+        "g-exec",
+        exec.clone(),
+        "crates/herdr-core",
+        Some(6_000),
+        Some(20),
+        1_000,
+    )
+    .unwrap();
+    validate_admission_attenuation(&store, "g-plan", &exec_grant, 1_000).unwrap();
+    store.issue_derived_grant(exec_grant, 1_000).unwrap();
+
+    let outcomes = evaluate_partial_scope_authority(
+        &store,
+        &[
+            PartialScopeMember {
+                member_id: "m-allow",
+                grantee: &plan,
+                action: "code:write",
+                scope: "crates/herdr-core",
+                domain: AuthorityDomain::ProjectAuthority,
+            },
+            PartialScopeMember {
+                member_id: "m-ask",
+                grantee: &plan,
+                action: "worktree:merge_remove",
+                scope: "crates/herdr-core",
+                domain: AuthorityDomain::ProjectAuthority,
+            },
+            PartialScopeMember {
+                member_id: "m-deny",
+                grantee: &plan,
+                action: "git:push",
+                scope: "crates/herdr-core",
+                domain: AuthorityDomain::ProjectAuthority,
+            },
+        ],
+        1_000,
+    );
+    assert!(matches!(&outcomes[0], MemberAuthorityOutcome::Admitted { member_id, .. } if member_id == "m-allow"));
+    assert!(matches!(
+        &outcomes[1],
+        MemberAuthorityOutcome::AskHold { member_id, wait_reason, wait_owner, .. }
+            if member_id == "m-ask" && wait_reason == KIND_NEEDS_AUTHORITY && *wait_owner == Some(arch.clone())
+    ));
+    assert!(matches!(
+        &outcomes[2],
+        MemberAuthorityOutcome::Denied { member_id, error_kind, .. }
+            if member_id == "m-deny" && error_kind == KIND_PERMISSION_DENIED
+    ));
+
+    let bad_switch = switch_agent_role_atomic(
+        &mut store,
+        &RoleSwitchRequest {
+            actor: &arch,
+            target_agent: &plan,
+            parent_grant_id: "g-arch",
+            new_grant_id: "g-plan-bad",
+            template: &builtins["Architect"],
+            scope: "*",
+            expires_at_ms: Some(10_000),
+            budget_limit: Some(100),
+            identity_prompt_override: None,
+            worktree_uuid: Some("wt-1"),
+            node_attempt: Some(2),
+            now_ms: 1_100,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(bad_switch.kind, KIND_ATTENUATION_VIOLATION);
+    assert_eq!(store.grant("g-plan").unwrap().status, GrantStatus::Active);
+
+    let receipt = switch_agent_role_atomic(
+        &mut store,
+        &RoleSwitchRequest {
+            actor: &arch,
+            target_agent: &plan,
+            parent_grant_id: "g-arch",
+            new_grant_id: "g-plan-verifier",
+            template: &builtins["Verifier"],
+            scope: "crates/herdr-core",
+            expires_at_ms: Some(7_000),
+            budget_limit: Some(30),
+            identity_prompt_override: Some("切换到验收角色"),
+            worktree_uuid: Some("wt-1"),
+            node_attempt: Some(2),
+            now_ms: 1_200,
+        },
+    )
+    .unwrap();
+    assert!(receipt.revoked_grants.contains(&"g-plan".into()));
+    assert!(receipt.revoked_grants.contains(&"g-exec".into()));
+    assert_eq!(store.grant("g-plan").unwrap().status, GrantStatus::Revoked);
+    assert_eq!(store.grant("g-exec").unwrap().status, GrantStatus::Revoked);
+    assert_eq!(store.grant("g-plan-verifier").unwrap().status, GrantStatus::Active);
+    assert_eq!(receipt.worktree_uuid_preserved.as_deref(), Some("wt-1"));
+    assert_eq!(receipt.node_attempt_preserved, Some(2));
+    assert!(receipt.derived_prompt.contains("切换到验收角色"));
+    assert!(receipt.derived_prompt.contains("VerificationPassed (crates/herdr-core)"));
+}

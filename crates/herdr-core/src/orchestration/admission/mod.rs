@@ -3,8 +3,13 @@
 //! writes none; the sampling it depends on lives in `sample` and is re-exported
 //! here so callers see one module.
 
+use crate::orchestration::authority::{
+    AuthorityStore, GateDecision, PermissionGrant, Principal, permission_denied_error, validate_attenuation,
+};
 use crate::orchestration::dispatch_scope::{DispatchScope, ResolvedMember};
 use crate::orchestration::graph::{self, Claim, Conflict, HeldBy, Refusal};
+use crate::orchestration::role_adapters::render_permission_prompt;
+use crate::orchestration::role_config::templates::{ResolvedRoleTemplate, expand_against_parent};
 use crate::orchestration::run::authority::{AuthorityDomain, AuthorityHold};
 use crate::orchestration::run::{ClaimScope, ClaimSnapshot, ParkCause, State, TaskKey};
 use crate::rpc::RpcError;
@@ -918,6 +923,169 @@ fn first_conflict(candidate: &Candidate, facts: &Facts, admitted: &[Candidate]) 
         }
     }
     None
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PartialScopeMember<'a> {
+    pub member_id: &'a str,
+    pub grantee: &'a Principal,
+    pub action: &'a str,
+    pub scope: &'a str,
+    pub domain: crate::orchestration::authority::AuthorityDomain,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum MemberAuthorityOutcome {
+    Admitted {
+        member_id: String,
+        grant_id: String,
+    },
+    AskHold {
+        member_id: String,
+        wait_reason: String,
+        wait_owner: Option<Principal>,
+        domain: crate::orchestration::authority::AuthorityDomain,
+        action: String,
+        scope: String,
+    },
+    Denied {
+        member_id: String,
+        error_kind: String,
+        reason: String,
+    },
+}
+
+/// Read-only authority evaluation for `torcho-dispatch-scope` partial-scope holds.
+/// Only blocked `Ask` members park with `needs_authority`; `Deny` members fail
+/// with `permission_denied`; neither widens any other member's scope.
+pub fn evaluate_partial_scope_authority(
+    store: &AuthorityStore,
+    members: &[PartialScopeMember<'_>],
+    now_ms: u64,
+) -> Vec<MemberAuthorityOutcome> {
+    members
+        .iter()
+        .map(|member| match store.evaluate(member.grantee, member.action, member.scope, member.domain, None, now_ms) {
+            GateDecision::Allow { grant_id, .. } => {
+                MemberAuthorityOutcome::Admitted { member_id: member.member_id.into(), grant_id }
+            }
+            GateDecision::Ask { wait_reason, wait_owner, domain, action, scope } => MemberAuthorityOutcome::AskHold {
+                member_id: member.member_id.into(),
+                wait_reason,
+                wait_owner,
+                domain,
+                action,
+                scope,
+            },
+            GateDecision::Deny { error_kind, reason, .. } => {
+                MemberAuthorityOutcome::Denied { member_id: member.member_id.into(), error_kind, reason }
+            }
+        })
+        .collect()
+}
+
+/// Validates strict-proper-subset (`child ⊂ parent`) attenuation at admission.
+pub fn validate_admission_attenuation(
+    store: &AuthorityStore,
+    parent_grant_id: &str,
+    child_grant: &PermissionGrant,
+    now_ms: u64,
+) -> Result<(), RpcError> {
+    let Some(parent) = store.grant(parent_grant_id) else {
+        return Err(RpcError::new(
+            crate::orchestration::authority::KIND_ATTENUATION_VIOLATION,
+            format!("parent grant {parent_grant_id:?} not found"),
+            "admit child grants only from an active parent grant",
+        ));
+    };
+    validate_attenuation(parent, child_grant, now_ms)
+}
+
+#[derive(Clone, Debug)]
+pub struct RoleSwitchRequest<'a> {
+    pub actor: &'a Principal,
+    pub target_agent: &'a Principal,
+    pub parent_grant_id: &'a str,
+    pub new_grant_id: &'a str,
+    pub template: &'a ResolvedRoleTemplate,
+    pub scope: &'a str,
+    pub expires_at_ms: Option<u64>,
+    pub budget_limit: Option<u64>,
+    pub identity_prompt_override: Option<&'a str>,
+    pub worktree_uuid: Option<&'a str>,
+    pub node_attempt: Option<u32>,
+    pub now_ms: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoleSwitchReceipt {
+    pub revoked_grants: Vec<String>,
+    pub new_grant_id: String,
+    pub derived_prompt: String,
+    pub worktree_uuid_preserved: Option<String>,
+    pub node_attempt_preserved: Option<u32>,
+}
+
+/// Atomically switches a running agent's role: validates actor authority and
+/// strict-proper-subset expansion (`child ⊂ parent`) before mutating state,
+/// cascade-revokes previous grants and their derived children, inserts the new
+/// grant, refreshes the one-way derived prompt, and preserves `worktreeUUID`
+/// and `Node` `attempt`.
+pub fn switch_agent_role_atomic(
+    store: &mut AuthorityStore,
+    req: &RoleSwitchRequest<'_>,
+) -> Result<RoleSwitchReceipt, RpcError> {
+    let Some(parent) = store.grant(req.parent_grant_id).cloned() else {
+        return Err(permission_denied_error(format!("parent grant {:?} not found", req.parent_grant_id)));
+    };
+    match store.evaluate(req.actor, "role:switch_child", req.scope, parent.domain, None, req.now_ms) {
+        GateDecision::Allow { .. } => {}
+        GateDecision::Ask { wait_owner, .. } => {
+            return Err(RpcError::new(
+                crate::orchestration::authority::KIND_NEEDS_AUTHORITY,
+                format!("role:switch_child requires approval (wait_owner={wait_owner:?})"),
+                "obtain approval from a principal holding role:switch_child=allow",
+            ));
+        }
+        GateDecision::Deny { reason, .. } => return Err(permission_denied_error(reason)),
+    }
+
+    let new_grant = expand_against_parent(
+        req.template,
+        &parent,
+        req.new_grant_id,
+        req.target_agent.clone(),
+        req.scope,
+        req.expires_at_ms,
+        req.budget_limit,
+        req.now_ms,
+    )?;
+
+    let old_grant_ids: Vec<String> = store.snapshot_for(req.target_agent, req.now_ms).active_grant_ids;
+    let mut revoked_grants = Vec::new();
+    for old_id in old_grant_ids {
+        if let Ok(outcome) = store.revoke_grant(&old_id) {
+            for id in outcome.revoked_grants {
+                if !revoked_grants.contains(&id) {
+                    revoked_grants.push(id);
+                }
+            }
+        }
+    }
+
+    store.issue_derived_grant(new_grant, req.now_ms)?;
+    let snapshot = store.snapshot_for(req.target_agent, req.now_ms);
+    let prompt_framing = req.identity_prompt_override.or(req.template.identity_prompt.as_deref());
+    let derived_prompt = render_permission_prompt(&snapshot, prompt_framing);
+
+    Ok(RoleSwitchReceipt {
+        revoked_grants,
+        new_grant_id: req.new_grant_id.into(),
+        derived_prompt,
+        worktree_uuid_preserved: req.worktree_uuid.map(str::to_string),
+        node_attempt_preserved: req.node_attempt,
+    })
 }
 
 #[cfg(test)]
