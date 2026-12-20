@@ -48,6 +48,7 @@ export async function readBaseSnapshot(options: BridgeStoreOptions): Promise<Tor
     ...(document.cache ? { cache: document.cache } : {}),
     ...(document.specGraph ? { specGraph: document.specGraph } : {}),
     ...(document.stateMachineGraph ? { stateMachineGraph: document.stateMachineGraph } : {}),
+    ...(document.stateMachineGraphs ? { stateMachineGraphs: document.stateMachineGraphs } : {}),
     ...(document.artifacts ? { artifacts: document.artifacts } : {}),
     nodes: document.nodes.map((node) => ({
       id: node.id,

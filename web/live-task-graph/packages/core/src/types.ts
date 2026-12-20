@@ -361,6 +361,7 @@ export type ChangeArtifacts = {
   designOrg?: string;
   tasksOrg?: string;
   modelMmd?: string;
+  fsms?: { name: string; path: string; content: string }[];
   specs?: SpecOrgDocument[];
 };
 
@@ -536,6 +537,7 @@ export type GraphDocument = {
   blockedDownstream?: BlockedDownstreamEntry[];
   specGraph?: SpecGraph;
   stateMachineGraph?: StateMachineGraph;
+  stateMachineGraphs?: { name: string; graph: StateMachineGraph; mode?: string }[];
   artifacts?: ChangeArtifacts;
   agents?: AgentRow[];
   groups?: GroupRow[];

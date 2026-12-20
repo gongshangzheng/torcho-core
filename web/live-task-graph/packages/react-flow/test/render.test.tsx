@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { LiveTaskGraph } from '../src/index.js';
+import { LiveTaskGraph, StateMachineGraphView } from '../src/index.js';
 import type { LiveTaskGraphRef } from '../src/index.js';
 import { act, createRef } from 'react';
 import { makeDocument, makeReplayFrames } from './fixture.js';
@@ -19,6 +19,43 @@ function renderGraph(props: Partial<Parameters<typeof LiveTaskGraph>[0]> = {}) {
   const view = render(<LiveTaskGraph ref={ref} graph={makeDocument()} callbacks={callbacks} {...props} />);
   return { view, callbacks, ref };
 }
+
+describe('FSM symbol details', () => {
+  it('joins edge symbols to full spec sections and warns about missing symbols', async () => {
+    const graph = { nodes: [{ id: 'A', label: 'A', line: 1 }, { id: 'B', label: 'B', line: 2 }], edges: [{ id: 'edge', from: 'A', to: 'B', event: 'start', guard: 'allowed', effect: 'missing', line: 3 }], notes: [] };
+    const specs = [{ capability: 'core', path: 'tspec/specs/core/spec.org', content: '** Requirement: ~allowed~\nThe guard checks authority and returns E_DENIED.\n*** Scenario: Start\n- *WHEN* ~allowed~ is checked\n- *THEN* the action starts.' }];
+    const { container } = render(<StateMachineGraphView graph={graph} specs={specs} />);
+    expect(screen.queryByText(/E_DENIED/)).toBeNull();
+    const edge = await screen.findByLabelText(/start/);
+    fireEvent.mouseEnter(edge);
+    expect(screen.getByText(/E_DENIED/)).toBeTruthy();
+    expect(screen.getByText(/未在 spec.org 中找到对应条目.*missing/)).toBeTruthy();
+    expect(container.textContent).toContain('tspec/specs/core/spec.org:1');
+    fireEvent.mouseLeave(edge);
+    fireEvent.click(edge);
+    expect(screen.getByText(/E_DENIED/)).toBeTruthy();
+  });
+
+  it('selects FSMs and matches whole symbols in change specs before main specs', async () => {
+    const graph = { nodes: [{ id: 'A', label: 'A', line: 1 }, { id: 'B', label: 'B', line: 2 }], edges: [{ id: 'edge', from: 'A', to: 'B', event: 'start', guard: 'can.run', effect: 'save', line: 3 }], notes: [] };
+    const other = { ...graph, edges: [{ ...graph.edges[0]!, id: 'other', event: 'finish' }] };
+    const specs = [
+      { capability: 'core', path: 'tspec/specs/core/spec.org', content: '** Requirement: can.run\nMain definition' },
+      { capability: 'core', path: 'tspec/changes/x/specs/core/spec.org', content: '** Requirement: can.run\nChange E_DENIED\n*** Scenario: Denied\n- *WHEN* checked\n- *THEN* rejected\n** Requirement: Other\nThe `save` effect follows start. canXrun should not match.' },
+    ];
+    render(<StateMachineGraphView graphs={[{ name: 'first', graph }, { name: 'second', graph: other, mode: 'delta' }]} specs={specs} />);
+    const edge = await screen.findByLabelText(/start/);
+    fireEvent.click(edge);
+    const details = screen.getByTestId('fsm-symbol-details');
+    expect(details.textContent).toContain('Change E_DENIED');
+    expect(details.textContent).toContain('*THEN* rejected');
+    expect(details.textContent).toContain('`save` effect');
+    expect(details.textContent).not.toContain('Main definition');
+    fireEvent.change(screen.getByLabelText('状态机'), { target: { value: 'second' } });
+    expect(screen.queryByTestId('fsm-symbol-details')).toBeNull();
+    expect(await screen.findByLabelText(/finish/)).toBeTruthy();
+  });
+});
 
 describe('LiveTaskGraph rendering', () => {
   it('renders the 3-graph mode switcher, five task view tabs, toolbar, status bar and graph nodes', () => {

@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Background,
   Handle,
@@ -12,6 +12,7 @@ import { layoutDirectedGraph } from '@live-task-graph/core';
 import type {
   SpecGraph,
   SpecGraphNode,
+  SpecOrgDocument,
   StateMachineGraph,
   StateMachineGraphNode,
 } from '@live-task-graph/core';
@@ -126,7 +127,52 @@ export function SpecGraphView({ graph }: { graph?: SpecGraph }) {
   );
 }
 
-export function StateMachineGraphView({ graph }: { graph?: StateMachineGraph }) {
+export function StateMachineGraphView({ graph: initialGraph, graphs, specs = [] }: {
+  graph?: StateMachineGraph;
+  graphs?: { name: string; graph: StateMachineGraph; mode?: string }[];
+  specs?: SpecOrgDocument[];
+}) {
+  const [selected, setSelected] = useState('');
+  const [hovered, setHovered] = useState<string | null>(null);
+  const [clicked, setClicked] = useState<string | null>(null);
+  const graph = graphs?.find((item) => item.name === selected)?.graph ?? graphs?.[0]?.graph ?? initialGraph;
+  const activeEdge = graph?.edges.find((edge) => edge.id === (hovered ?? clicked));
+  const details = useMemo(() => {
+    if (!activeEdge) return [];
+    const sections = specs.flatMap((spec) => {
+      type Section = { path: string; line: number; text: string; level: number; parent?: Section };
+      const sections: Section[] = [];
+      const stack: number[] = [];
+      for (const [index, line] of spec.content.replace(/\r\n?/g, '\n').split('\n').entries()) {
+        const heading = line.match(/^(\*+)\s+/);
+        if (heading) {
+          const level = heading[1]!.length;
+          while (stack.length && sections[stack[stack.length - 1]!]!.level >= level) stack.pop();
+          sections.push({ path: spec.path ?? spec.capability, line: index + 1, text: line, level, parent: sections[stack[stack.length - 1]!] });
+          stack.push(sections.length - 1);
+        } else if (stack.length) sections[stack[stack.length - 1]!]!.text += '\n' + line;
+        else if (line.trim()) sections.push({ path: spec.path ?? spec.capability, line: index + 1, text: line, level: 0 });
+      }
+      return sections;
+    });
+    return [...new Set([activeEdge.from, activeEdge.to, activeEdge.event, activeEdge.guard, activeEdge.effect].filter((symbol): symbol is string => Boolean(symbol) && symbol !== '[*]'))].map((symbol) => {
+      const escaped = symbol.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const pattern = new RegExp('(^|[^A-Za-z0-9_-])' + escaped + '(?=$|[^A-Za-z0-9_-])');
+      const matches = sections.filter((section) => {
+        if (pattern.test(section.text)) return true;
+        if (!/^\*+\s+Scenario:/i.test(section.text)) return false;
+        let parent = section.parent;
+        while (parent !== undefined) {
+          const ancestor = parent;
+          if (/^\*+\s+Requirement:/i.test(ancestor.text)) return pattern.test(ancestor.text);
+          parent = ancestor.parent;
+        }
+        return false;
+      });
+      const changeMatches = matches.filter((section) => /(?:^|\/)changes\//.test(section.path));
+      return { symbol, matches: changeMatches.length ? changeMatches : matches };
+    });
+  }, [activeEdge, specs]);
   const { nodes, edges } = useMemo(() => {
     if (!graph || !graph.nodes.length) return { nodes: [] as Node[], edges: [] as Edge[] };
     const sized = graph.nodes.map((node) => ({
@@ -157,6 +203,7 @@ export function StateMachineGraphView({ graph }: { graph?: StateMachineGraph }) 
         : edge.rawLabel,
       markerEnd: { type: MarkerType.ArrowClosed },
       className: 'ltg-sm-edge',
+      ariaLabel: edge.rawLabel ?? [edge.event, edge.guard, edge.effect].filter(Boolean).join(' '),
     }));
     return { nodes: rfNodes, edges: rfEdges };
   }, [graph]);
@@ -165,17 +212,32 @@ export function StateMachineGraphView({ graph }: { graph?: StateMachineGraph }) 
     return (
       <div className="ltg-empty-panel" data-testid="model-empty-state">
         <h3>暂无行为模型图</h3>
-        <p>在快照中提供 model.mmd（stateDiagram-v2）后可渲染状态机转移图。</p>
+        <p>在规划目录或变更目录中提供 fsms/&lt;name&gt;.mmd 后可渲染状态机转移图。</p>
       </div>
     );
   }
 
   return (
     <div className="ltg-alt-canvas" data-testid="model-graph-view">
+      {graphs && graphs.length > 1 && (
+        <label className="ltg-fsm-selector">状态机 <select value={graphs.find((item) => item.name === selected)?.name ?? graphs[0]!.name} onChange={(event) => { setSelected(event.target.value); setHovered(null); setClicked(null); }}>
+          {graphs.map((item) => <option key={item.name} value={item.name}>{item.name}{item.mode === 'delta' ? ' (delta)' : ''}</option>)}
+        </select></label>
+      )}
+      {activeEdge && <div className="ltg-fsm-popover" role="status" data-testid="fsm-symbol-details">
+        {details.map(({ symbol, matches }) => <div key={symbol}>
+          <strong>{symbol}</strong>
+          {matches.length ? matches.map((match) => <div key={`${match.path}:${match.line}`}><small>{match.path}:{match.line}</small><pre>{match.text}</pre></div>) : <p>未在 spec.org 中找到对应条目：{symbol}</p>}
+        </div>)}
+      </div>}
       <ReactFlow
         nodes={nodes}
         edges={edges}
         nodeTypes={SM_NODE_TYPES}
+        onEdgeMouseEnter={(_event, edge) => setHovered(edge.id)}
+        onEdgeMouseLeave={() => setHovered(null)}
+        onEdgeClick={(_event, edge) => setClicked((current) => current === edge.id ? null : edge.id)}
+        onPaneClick={() => setClicked(null)}
         fitView
         fitViewOptions={{ padding: 0.16, maxZoom: 1 }}
         nodesConnectable={false}

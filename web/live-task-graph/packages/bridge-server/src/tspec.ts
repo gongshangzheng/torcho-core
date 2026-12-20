@@ -17,7 +17,7 @@ const execFileAsync = promisify(execFile);
 export const TSPEC_BIN = 'tspec';
 export const DEFAULT_PLANNING_DIR = '.torcho/tspec';
 export const FALLBACK_PLANNING_DIR = 'tspec';
-export const ARTIFACT_NAMES = ['proposal.org', 'design.org', 'tasks.org', 'model.mmd'] as const;
+export const ARTIFACT_NAMES = ['proposal.org', 'design.org', 'tasks.org'] as const;
 export type ArtifactName = (typeof ARTIFACT_NAMES)[number];
 
 export type TspecRunOptions = {
@@ -279,8 +279,7 @@ export type TspecArtifacts = {
   proposalOrg?: string;
   designOrg?: string;
   tasksOrg?: string;
-  modelMmd?: string;
-  modelMmdPath?: string;
+  fsms?: { name: string; path: string; content: string }[];
   specs?: Array<{ capability: string; path: string; content: string }>;
 };
 
@@ -338,9 +337,8 @@ async function listSpecFiles(
     const specPath = path.join(childDir, 'spec.org');
     if ((await readTextIfPresent(specPath, rootReal)) !== undefined) {
       out.push({ capability, path: `${relative}/${entry.name}/spec.org` });
-    } else {
-      out.push(...(await listSpecFiles(childDir, `${relative}/${entry.name}`, capability, rootReal)));
     }
+    out.push(...(await listSpecFiles(childDir, `${relative}/${entry.name}`, capability, rootReal)));
   }
   return out;
 }
@@ -356,21 +354,36 @@ export async function readTspecArtifacts(repoRoot: string, changeId: string, pla
     if (name === 'proposal.org') artifacts.proposalOrg = text;
     else if (name === 'design.org') artifacts.designOrg = text;
     else if (name === 'tasks.org') artifacts.tasksOrg = text;
-    else {
-      artifacts.modelMmd = text;
-      artifacts.modelMmdPath = `${relative}/model.mmd`;
-    }
   }
-  const specFiles = await listSpecFiles(path.join(dir, 'specs'), `${relative}/specs`, '', rootReal);
-  if (specFiles.length) {
-    artifacts.specs = [];
-    for (const spec of specFiles) {
-      const content = await readTextIfPresent(path.join(dir, 'specs', `${spec.capability}/spec.org`), rootReal);
+  const fsms = new Map<string, { name: string; path: string; content: string }>();
+  for (const base of [planningDir, relative]) {
+    const fsmDir = path.join(repoRoot, base, 'fsms');
+    let entries;
+    try {
+      entries = await readdir(await assertWithinRepo(rootReal, fsmDir), { withFileTypes: true });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      throw error;
+    }
+    for (const entry of entries) {
+      if (!entry.name.endsWith('.mmd') || (!entry.isFile() && !entry.isSymbolicLink())) continue;
+      const content = await readTextIfPresent(path.join(fsmDir, entry.name), rootReal);
       if (content !== undefined) {
-        artifacts.specs.push({ capability: spec.capability, path: spec.path, content });
+        const name = entry.name.slice(0, -4);
+        fsms.set(name, { name, path: `${base}/fsms/${entry.name}`, content });
       }
     }
   }
+  if (fsms.size) artifacts.fsms = [...fsms.values()].sort((a, b) => a.name.localeCompare(b.name));
+  const specs = [];
+  for (const base of [planningDir, relative]) {
+    const specFiles = await listSpecFiles(path.join(repoRoot, base, 'specs'), `${base}/specs`, '', rootReal);
+    for (const spec of specFiles) {
+      const content = await readTextIfPresent(path.join(repoRoot, base, 'specs', ...spec.capability.split('/'), 'spec.org'), rootReal);
+      if (content !== undefined) specs.push({ capability: spec.capability, path: spec.path, content });
+    }
+  }
+  if (specs.length) artifacts.specs = specs;
   return artifacts;
 }
 
@@ -380,8 +393,7 @@ export function toChangeBundle(taskDocument: TaskDocument, artifacts: TspecArtif
     ...(artifacts.proposalOrg !== undefined ? { proposalOrg: artifacts.proposalOrg } : {}),
     ...(artifacts.designOrg !== undefined ? { designOrg: artifacts.designOrg } : {}),
     ...(artifacts.tasksOrg !== undefined ? { tasksOrg: artifacts.tasksOrg } : {}),
-    ...(artifacts.modelMmd !== undefined ? { modelMmd: artifacts.modelMmd } : {}),
-    ...(artifacts.modelMmdPath !== undefined ? { modelMmdPath: artifacts.modelMmdPath } : {}),
+    ...(artifacts.fsms !== undefined ? { fsms: artifacts.fsms } : {}),
     ...(artifacts.specs !== undefined ? { specs: artifacts.specs } : {}),
   };
 }
@@ -395,6 +407,6 @@ export function buildSpecViews(bundle: TspecChangeBundle): {
     ...(specs.length
       ? { specGraph: specs.length === 1 ? parseSpecOrg(specs[0]!) : buildSpecGraph(specs) }
       : {}),
-    ...(bundle.modelMmd ? { stateMachineGraph: parseStateMachineMmd(bundle.modelMmd, bundle.modelMmdPath) } : {}),
+    ...(bundle.fsms?.[0] ? { stateMachineGraph: parseStateMachineMmd(bundle.fsms[0].content, bundle.fsms[0].path) } : {}),
   };
 }

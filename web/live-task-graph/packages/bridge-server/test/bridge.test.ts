@@ -1,4 +1,4 @@
-import { cp, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -33,6 +33,30 @@ beforeAll(async () => {
 afterAll(async () => {
   await bridge?.close();
   await rm(scratch, { recursive: true, force: true });
+});
+
+describe('FSM artifacts', () => {
+  it('loads all FSMs with change versions taking precedence and includes main specs', async () => {
+    const root = path.join(scratch, 'fsm-repo');
+    const planning = path.join(root, 'tspec');
+    const change = path.join(planning, 'changes', 'example');
+    await Promise.all([mkdir(path.join(planning, 'fsms'), { recursive: true }), mkdir(path.join(change, 'fsms'), { recursive: true }), mkdir(path.join(planning, 'specs', 'core'), { recursive: true })]);
+    await writeFile(path.join(planning, 'fsms', 'node.mmd'), 'global');
+    await writeFile(path.join(planning, 'fsms', 'agent.mmd'), 'agent');
+    await writeFile(path.join(change, 'fsms', 'node.mmd'), 'change');
+    await writeFile(path.join(planning, 'specs', 'core', 'spec.org'), '* Requirement: guard\n');
+    await mkdir(path.join(planning, 'specs', 'core', 'nested'), { recursive: true });
+    await writeFile(path.join(planning, 'specs', 'core', 'nested', 'spec.org'), '* Requirement: nested\n');
+    const artifacts = await readTspecArtifacts(root, 'example', 'tspec');
+    expect(artifacts.fsms).toEqual([
+      expect.objectContaining({ name: 'agent', content: 'agent' }),
+      expect.objectContaining({ name: 'node', content: 'change', path: 'tspec/changes/example/fsms/node.mmd' }),
+    ]);
+    expect(artifacts.specs).toEqual([
+      expect.objectContaining({ path: 'tspec/specs/core/spec.org' }),
+      expect.objectContaining({ path: 'tspec/specs/core/nested/spec.org' }),
+    ]);
+  });
 });
 
 describe('listener boundary', () => {
@@ -121,7 +145,7 @@ describe('snapshot', () => {
       change: { id: string; title: string; repo: string; planSha: string; sourceSha?: string };
       specGraph?: { nodes: unknown[] };
       stateMachineGraph?: { nodes: unknown[] };
-      artifacts?: { proposalOrg?: string; designOrg?: string; tasksOrg?: string; modelMmd?: string; specs?: unknown[] };
+      artifacts?: { proposalOrg?: string; designOrg?: string; tasksOrg?: string; fsms?: unknown[]; specs?: unknown[] };
       nodes: Array<{ id: string; kind: string; parentId: string | null; title: string; state: string; dependsOn?: string[]; files?: string[]; coreNode: unknown }>;
       conflicts: unknown[];
     };
@@ -146,7 +170,7 @@ describe('snapshot', () => {
       proposalOrg: expect.stringContaining('Bridge demo change'),
       designOrg: expect.stringContaining('Read-only'),
       tasksOrg: expect.stringContaining('TSPEC_TASK_MODEL: leaf-v1'),
-      modelMmd: expect.stringContaining('stateDiagram-v2'),
+      fsms: [expect.objectContaining({ name: 'bridge', content: expect.stringContaining('stateDiagram-v2') })],
       specs: [expect.objectContaining({ capability: 'orchestration/bridge' })],
     });
     expect(snapshot.conflicts).toEqual([]);
@@ -261,6 +285,7 @@ describe('client contract', () => {
     expect(document.derived.waves['a0000000-0000-4000-8000-000000000020']).toBe(1);
     expect(document.specGraph).toBeDefined();
     expect(document.stateMachineGraph).toBeDefined();
+    expect(document.stateMachineGraphs?.map((item) => item.name)).toEqual(['bridge']);
     expect(document.artifacts?.proposalOrg).toContain('Bridge demo change');
   });
 

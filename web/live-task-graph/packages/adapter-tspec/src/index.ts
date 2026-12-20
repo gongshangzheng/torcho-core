@@ -79,6 +79,7 @@ export type TspecChangeBundle = {
   tasksOrg?: string;
   modelMmd?: string;
   modelMmdPath?: string;
+  fsms?: ChangeArtifacts['fsms'];
   specs?: SpecOrgDocument[];
 };
 
@@ -277,9 +278,12 @@ export function toGraphDocument(input: unknown, options: TspecAdapterOptions = {
       ? parseSpecOrg(artifacts.specs[0]!)
       : buildSpecGraph(artifacts.specs)
     : undefined;
-  const stateMachineGraph = artifacts?.modelMmd
-    ? parseStateMachineMmd(artifacts.modelMmd, options.modelMmdPath)
-    : undefined;
+  const fsm = artifacts?.fsms?.[0];
+  const stateMachineGraph = fsm
+    ? parseStateMachineMmd(fsm.content, fsm.path)
+    : artifacts?.modelMmd
+      ? parseStateMachineMmd(artifacts.modelMmd, options.modelMmdPath)
+      : undefined;
 
   return {
     protocolVersion: 1,
@@ -303,6 +307,7 @@ export function toGraphDocument(input: unknown, options: TspecAdapterOptions = {
     ...(doc.blockedDownstream ? { blockedDownstream: doc.blockedDownstream } : {}),
     ...(specGraph ? { specGraph } : {}),
     ...(stateMachineGraph ? { stateMachineGraph } : {}),
+    ...(artifacts?.fsms?.length ? { stateMachineGraphs: artifacts.fsms.map((item) => ({ name: item.name, graph: parseStateMachineMmd(item.content, item.path), mode: item.content.match(/^%%\s*tspec-fsm:\s*mode=(delta|full)\b/m)?.[1] })) } : {}),
     ...(artifacts ? { artifacts } : {}),
     nodes,
     edges: rebuildEdges(nodes, []),
@@ -327,6 +332,7 @@ export function parseTspecBundle(
       ...(bundle.designOrg !== undefined ? { designOrg: bundle.designOrg } : {}),
       ...(bundle.tasksOrg !== undefined ? { tasksOrg: bundle.tasksOrg } : {}),
       ...(bundle.modelMmd !== undefined ? { modelMmd: bundle.modelMmd } : {}),
+      ...(bundle.fsms !== undefined ? { fsms: bundle.fsms } : {}),
       ...(bundle.specs !== undefined ? { specs: bundle.specs } : {}),
     },
   });

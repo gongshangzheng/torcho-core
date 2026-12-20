@@ -1140,7 +1140,7 @@ function LiveTaskGraphInner({ innerRef, ...props }: LiveTaskGraphProps & { inner
           {graphMode === 'spec' ? (
             <SpecGraphView graph={displayDocument.specGraph} />
           ) : graphMode === 'model' ? (
-            <StateMachineGraphView graph={displayDocument.stateMachineGraph} />
+            <StateMachineGraphView graph={displayDocument.stateMachineGraph} graphs={displayDocument.stateMachineGraphs} specs={displayDocument.artifacts?.specs} />
           ) : (
             <>
           {view === 'deps' && (

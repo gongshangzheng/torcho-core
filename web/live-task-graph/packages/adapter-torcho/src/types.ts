@@ -260,6 +260,7 @@ export type TorchoGraphSnapshot = {
   blockedDownstream?: BlockedDownstreamEntry[];
   specGraph?: SpecGraph;
   stateMachineGraph?: StateMachineGraph;
+  stateMachineGraphs?: { name: string; graph: StateMachineGraph; mode?: string }[];
   artifacts?: ChangeArtifacts;
   agents?: AgentRow[];
   groups?: GroupRow[];

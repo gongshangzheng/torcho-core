@@ -282,6 +282,7 @@ export function mapTorchoSnapshot(snapshot: TorchoGraphSnapshot): GraphDocument 
     ...(snapshot.blockedDownstream ? { blockedDownstream: snapshot.blockedDownstream } : {}),
     ...(snapshot.specGraph ? { specGraph: snapshot.specGraph } : {}),
     ...(snapshot.stateMachineGraph ? { stateMachineGraph: snapshot.stateMachineGraph } : {}),
+    ...(snapshot.stateMachineGraphs ? { stateMachineGraphs: snapshot.stateMachineGraphs } : {}),
     ...(snapshot.artifacts ? { artifacts: snapshot.artifacts } : {}),
     agents,
     groups,

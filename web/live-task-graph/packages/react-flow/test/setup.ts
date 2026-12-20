@@ -1,7 +1,10 @@
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 class ResizeObserverStub {
-  observe() {}
+  constructor(private callback: ResizeObserverCallback) {}
+  observe(target: Element) {
+    queueMicrotask(() => this.callback([{ target, contentRect: target.getBoundingClientRect() } as ResizeObserverEntry], this as unknown as ResizeObserver));
+  }
   unobserve() {}
   disconnect() {}
 }
@@ -37,4 +40,5 @@ if (typeof window !== 'undefined') {
   Object.defineProperty(window.HTMLElement.prototype, 'offsetHeight', { configurable: true, get() { return 86; } });
   window.HTMLElement.prototype.getBoundingClientRect = function getRect() { return rect(264, 86); };
   window.SVGElement.prototype.getBoundingClientRect = function getRect() { return rect(264, 86); };
+  window.SVGElement.prototype.getBBox = function getBBox() { return rect(100, 20); };
 }
