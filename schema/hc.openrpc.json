@@ -1477,7 +1477,6 @@
             "type": "string"
           },
           "keeps_running_after_logout": {
-            "default": null,
             "description": "Last observed systemd logout protection; null for old or unsupported cores.",
             "type": [
               "boolean",
@@ -1485,7 +1484,6 @@
             ]
           },
           "logout_linger_user": {
-            "default": null,
             "description": "Remote account for loginctl enable-linger, when applicable.",
             "type": [
               "string",
@@ -1508,7 +1506,6 @@
             "type": "string"
           },
           "temporary": {
-            "default": false,
             "description": "Short-lived (a sandbox for a task): clients may show it apart from the\nmachines that stay. hc treats it like any other.",
             "type": "boolean"
           },
@@ -1517,7 +1514,6 @@
             "type": "string"
           },
           "via": {
-            "default": false,
             "description": "`target` is a command that runs a shell line there, given as its last\nargument, like ssh (a provider's own CLI, ssh with its options).",
             "type": "boolean"
           }
@@ -1525,6 +1521,8 @@
         "required": [
           "name",
           "target",
+          "via",
+          "temporary",
           "id",
           "host",
           "version"
@@ -1580,7 +1578,6 @@
             ]
           },
           "keeps_running_after_logout": {
-            "default": null,
             "description": "Last observed systemd logout protection; null for old or unsupported cores.",
             "type": [
               "boolean",
@@ -1595,7 +1592,6 @@
             ]
           },
           "logout_linger_user": {
-            "default": null,
             "description": "Remote account for loginctl enable-linger, when applicable.",
             "type": [
               "string",
@@ -1649,7 +1645,6 @@
             "type": "string"
           },
           "temporary": {
-            "default": false,
             "description": "Short-lived (a sandbox for a task): clients may show it apart from the\nmachines that stay. hc treats it like any other.",
             "type": "boolean"
           },
@@ -1658,7 +1653,6 @@
             "type": "string"
           },
           "via": {
-            "default": false,
             "description": "`target` is a command that runs a shell line there, given as its last\nargument, like ssh (a provider's own CLI, ssh with its options).",
             "type": "boolean"
           },
@@ -1672,6 +1666,8 @@
         "required": [
           "name",
           "target",
+          "via",
+          "temporary",
           "id",
           "host",
           "version",
@@ -2770,7 +2766,6 @@
             "type": "string"
           },
           "die_with_parent": {
-            "default": false,
             "type": "boolean"
           },
           "exit_code": {
@@ -2811,12 +2806,10 @@
             "description": "What runs in it right now and where (null once it has finished)."
           },
           "identity": {
-            "default": "",
             "description": "Which terminal the program believes it runs in (TERM_PROGRAM and\nversion), fixed at start; XTVERSION answers with it.",
             "type": "string"
           },
           "keep": {
-            "default": false,
             "description": "Recover a lost terminal in place using its OSC 7577 resume command or a shell. Ordinary exits and kills are final.",
             "type": "boolean"
           },
@@ -2833,7 +2826,6 @@
             ]
           },
           "notify": {
-            "default": false,
             "description": "Its parent gets notes about it (see `--no-notify`).",
             "type": "boolean"
           },
@@ -2845,7 +2837,6 @@
             ]
           },
           "parent": {
-            "default": null,
             "description": "The terminal that started it (`t3`), set once at start.",
             "type": [
               "string",
@@ -2883,12 +2874,10 @@
             "type": "object"
           },
           "reported": {
-            "default": false,
             "description": "Whether the program ever sent a 7501 report.",
             "type": "boolean"
           },
           "rm": {
-            "default": false,
             "description": "Removed right after it exits (once a waiting parent has the exit code).",
             "type": "boolean"
           },
@@ -2922,11 +2911,9 @@
                 "type": "null"
               }
             ],
-            "default": null,
             "description": "The program's own word for what it's doing (OSC 7501 root record);\nnull if it never said, or after it exited."
           },
           "status_ms": {
-            "default": null,
             "description": "When that word last changed, ms since the epoch; null if it never said.",
             "format": "uint64",
             "minimum": 0,
@@ -2949,7 +2936,6 @@
             ]
           },
           "template": {
-            "default": null,
             "description": "The template that started it.",
             "type": [
               "string",
@@ -2957,11 +2943,9 @@
             ]
           },
           "title": {
-            "default": "",
             "type": "string"
           },
           "turn": {
-            "default": 0,
             "description": "Goes up each time the status leaves `working`.",
             "format": "uint64",
             "minimum": 0,
@@ -2984,11 +2968,19 @@
           "labels",
           "argv",
           "cwd",
+          "keep",
           "state",
           "created_ms",
           "screen",
           "cols",
-          "rows"
+          "rows",
+          "identity",
+          "turn",
+          "reported",
+          "title",
+          "notify",
+          "die_with_parent",
+          "rm"
         ],
         "type": "object"
       },
@@ -3881,7 +3873,6 @@
             "type": "string"
           },
           "die_with_parent": {
-            "default": false,
             "type": "boolean"
           },
           "exit_code": {
@@ -3922,12 +3913,10 @@
             "description": "What runs in it right now and where (null once it has finished)."
           },
           "identity": {
-            "default": "",
             "description": "Which terminal the program believes it runs in (TERM_PROGRAM and\nversion), fixed at start; XTVERSION answers with it.",
             "type": "string"
           },
           "keep": {
-            "default": false,
             "description": "Recover a lost terminal in place using its OSC 7577 resume command or a shell. Ordinary exits and kills are final.",
             "type": "boolean"
           },
@@ -3944,12 +3933,10 @@
             ]
           },
           "notify": {
-            "default": false,
             "description": "Its parent gets notes about it (see `--no-notify`).",
             "type": "boolean"
           },
           "parent": {
-            "default": null,
             "description": "The terminal that started it (`t3`), set once at start.",
             "type": [
               "string",
@@ -3987,12 +3974,10 @@
             "type": "object"
           },
           "reported": {
-            "default": false,
             "description": "Whether the program ever sent a 7501 report.",
             "type": "boolean"
           },
           "rm": {
-            "default": false,
             "description": "Removed right after it exits (once a waiting parent has the exit code).",
             "type": "boolean"
           },
@@ -4026,11 +4011,9 @@
                 "type": "null"
               }
             ],
-            "default": null,
             "description": "The program's own word for what it's doing (OSC 7501 root record);\nnull if it never said, or after it exited."
           },
           "status_ms": {
-            "default": null,
             "description": "When that word last changed, ms since the epoch; null if it never said.",
             "format": "uint64",
             "minimum": 0,
@@ -4053,7 +4036,6 @@
             ]
           },
           "template": {
-            "default": null,
             "description": "The template that started it.",
             "type": [
               "string",
@@ -4061,11 +4043,9 @@
             ]
           },
           "title": {
-            "default": "",
             "type": "string"
           },
           "turn": {
-            "default": 0,
             "description": "Goes up each time the status leaves `working`.",
             "format": "uint64",
             "minimum": 0,
@@ -4077,11 +4057,19 @@
           "labels",
           "argv",
           "cwd",
+          "keep",
           "state",
           "created_ms",
           "screen",
           "cols",
-          "rows"
+          "rows",
+          "identity",
+          "turn",
+          "reported",
+          "title",
+          "notify",
+          "die_with_parent",
+          "rm"
         ],
         "type": "object"
       },
