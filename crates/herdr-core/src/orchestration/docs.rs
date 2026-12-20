@@ -423,7 +423,7 @@ mod tests {
         {
             let mut st = core.lock();
             st.orchestration.runs.put(first.clone()).expect("first run");
-            st.orchestration.runs.put(second.clone()).expect("second run");
+            st.orchestration.runs.put(second).expect("second run");
             publish(&core, &mut st);
             assert_eq!(st.docs[BOARD].version, 1);
             assert_eq!(st.docs[&first_name].version, 1);
@@ -460,7 +460,7 @@ mod tests {
         }
         {
             let mut st = core.lock();
-            let mut done = first.clone();
+            let mut done = first;
             done.state = RunState::Terminated;
             st.orchestration.runs.put(done).expect("terminated run");
             publish(&core, &mut st);

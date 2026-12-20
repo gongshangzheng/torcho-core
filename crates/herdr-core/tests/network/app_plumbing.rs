@@ -91,7 +91,11 @@ fn a_peer_connection_cannot_manage_login() {
     let session = Session::new();
     session.json(&["server", "status"]);
     let mut conn = session.connect();
-    let hello = conn.call(1, "hello", json!({"framed": true, "core": {"id": "peer-id", "name": "peer"}}));
+    let hello = conn.call(
+        1,
+        "hello",
+        json!({"framed": true, "core": {"id": "peer-id", "name": "peer"}, "features": herdr_core::api::FEATURES}),
+    );
     assert_eq!(hello["result"]["framed"], true);
 
     for method in ["network.login.start", "network.login.wait", "network.login.cancel"] {

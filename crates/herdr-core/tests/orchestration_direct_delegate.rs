@@ -229,7 +229,7 @@ fn current_snapshot_starts_clean_and_preserves_every_record() {
             "claim": {"scope": "proven", "files": ["README.md"], "resources": []},
         }),
     );
-    common::orchestration::write_runs(&dir.join("runs.json"), &[graph.clone(), direct.clone()]).unwrap();
+    common::orchestration::write_runs(&dir.join("runs.json"), &[graph, direct]).unwrap();
     start(&s);
 
     let status = s.json(&["server", "status"]);

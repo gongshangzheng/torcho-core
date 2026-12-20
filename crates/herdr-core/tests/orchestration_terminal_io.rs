@@ -67,7 +67,11 @@ fn run_terminal_io_uses_the_original_live_terminal_and_requires_send_authority()
 
     let call = |conn: &mut common::Conn, method, params| conn.call(2, method, params);
     let mut peer = s.connect();
-    let hello = call(&mut peer, "hello", json!({"framed": true, "core": {"id": "other-core", "name": "other-core"}}));
+    let hello = call(
+        &mut peer,
+        "hello",
+        json!({"framed": true, "core": {"id": "other-core", "name": "other-core"}, "features": herdr_core::api::FEATURES}),
+    );
     assert_eq!(hello["result"]["framed"], true, "{hello}");
     for (method, params) in [
         ("run.read", json!({"run_id": run_id})),

@@ -541,11 +541,12 @@ mod tests {
         assert!(table.pending.contains(&(terminal.run_id.clone(), terminal.attempt)));
         assert!(!table.take_dirty(), "load marks nothing dirty");
 
-        let mut updated = active.clone();
+        let mut updated = active;
         updated.updated_ms = 5000;
         table.put(updated.clone()).expect("update active record");
         assert!(table.take_dirty(), "a changed record marks dirty");
         assert!(!table.take_dirty());
+        let updated_run_id = updated.run_id.clone();
         table.put(updated.clone()).expect("identical put");
         assert!(!table.take_dirty(), "same content does not mark dirty");
 
@@ -558,7 +559,7 @@ mod tests {
 
         let mut reloaded = Table::load_lazy(&path);
         assert!(reloaded.unreadable.is_none(), "{:?}", reloaded.unreadable);
-        assert_eq!(reloaded.get(&updated.run_id, 1), Some(&updated), "changed record persisted");
+        assert_eq!(reloaded.get(&updated_run_id, 1), Some(&updated), "changed record persisted");
         assert!(
             reloaded.pending.contains(&(terminal.run_id.clone(), terminal.attempt)),
             "deferred record still deferred"
