@@ -1,6 +1,7 @@
 stateDiagram-v2
     [*] --> Pending
     Pending --> Ready: DependenciesSatisfied
+    Pending --> Cancelled: Cancel
     Ready --> Active: Activate
     Ready --> Cancelled: Cancel
     Active --> Waiting: Block

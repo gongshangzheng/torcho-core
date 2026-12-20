@@ -97,6 +97,16 @@
 - *精简查询与回报默认载荷*：~agent.children~ 与状态查询默认只返 ~id~ / ~role~ / ~state~ / 单行摘要，详请需显式传 ~--verbose~ 或对应 opt-in 参数；子向父回报仅传结论、变更指针与日志路径。
 - *事件驱动替代轮询*：复用提交后通知与按需唤醒，禁止高频 ~status~ 轮询与冗余广播扇出。
 
+* Agent Selector Interface
+
+为消除多选项决策中的默认偏差与重试死循环，本 Change 直接并入 Agent 选择器接口契约（在 Wave 3 ~core-wiring~ 接线，并由 Wave 4 CLI 暴露）：
+
+1. *无默认、无阻塞分类*：选择器不提供默认或推荐选项，不区分阻塞与非阻塞；仅列出全部合法选项及其含义，Agent 必须显式择一，无法决定时直接转入 ~Waiting(needs_authority)~。
+2. *统一提交入口*：所有决策通过 ~torcho decide <decision_id> --choice <option_id> --reason "<简短理由>"~ 提交，选项集合内置 ~needs_authority~。
+3. *无效选项直接挂起*：提交的 ~--choice~ 不在合法选项集合内时，引擎不返回错误重试循环，直接将该 ~Node~ 自动转为 ~Waiting(needs_authority)~ 挂起并记录提交原因。
+4. *强制审计理由*：所有选项（含 ~needs_authority~）均强制要求非空 ~--reason~，随决策记录一并持久化供审计追溯。
+5. *并入范围*：本契约作为本 Change 的正式组成部分，在 Wave 3 ~core-wiring~ 后端统一实现校验与转移，在 Wave 4 接入 CLI 与 OpenRPC Schema。
+
 * Legacy Deletion Inventory and HC vs Torcho Layering
 
 在 ~core-wiring~ 波次一次性删除以下旧实现，不保留兼容双路径：
