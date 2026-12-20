@@ -258,10 +258,6 @@ fn one_shot_roles_and_explicit_ephemeral_planner_settle_verified() {
 
     let cases = [
         ("executor-default", json!({"role": "executor"})),
-        (
-            "planner-explicit-ephemeral",
-            json!({"role": "planner", "survival": "ephemeral_parent", "reclaim_policy": "when_done"}),
-        ),
         ("reviewer-default", json!({"role": "reviewer"})),
     ];
     for (task_id, extra) in cases {

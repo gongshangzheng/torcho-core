@@ -363,14 +363,18 @@ fn direct_rpc_validation_refuses_invalid_modes_identifiers_and_scopes_without_si
             "files and whole_repo together",
             direct_params(
                 &repo,
-                json!({"task_id": "ok-id", "files": ["README.md"], "whole_repo": true}),
+                json!({"task_id": "ok-id", "files": ["README.md"], "whole_repo": true, "explicitly_approved": true}),
                 valid_program.clone(),
             ),
             "mutually exclusive",
         ),
         (
             "empty files with whole_repo",
-            direct_params(&repo, json!({"task_id": "ok-id", "files": [], "whole_repo": true}), valid_program.clone()),
+            direct_params(
+                &repo,
+                json!({"task_id": "ok-id", "files": [], "whole_repo": true, "explicitly_approved": true}),
+                valid_program.clone(),
+            ),
             "mutually exclusive",
         ),
         (
@@ -415,7 +419,7 @@ fn direct_rpc_validation_refuses_invalid_modes_identifiers_and_scopes_without_si
             "graph with direct fields",
             json!({
                 "checkout": repo.display().to_string(), "change": "demo", "leaf_id": "leaf-1",
-                "files": ["README.md"], "whole_repo": true, "task_id": "ok-id", "title": "T",
+                "files": ["README.md"], "task_id": "ok-id", "title": "T",
                 "resources": ["r"], "coordinator_token": COORDINATOR, "program": ["true"],
             }),
             "direct fields",
@@ -426,7 +430,7 @@ fn direct_rpc_validation_refuses_invalid_modes_identifiers_and_scopes_without_si
                 "checkout": repo.display().to_string(), "change": "demo",
                 "coordinator_token": COORDINATOR, "program": ["true"],
             }),
-            "leaf_id",
+            "change scope",
         ),
         (
             "graph missing change",
@@ -726,7 +730,7 @@ fn direct_delegate_runs_without_openspec_and_covers_lifecycle_handover_and_audit
     let whole = direct_ok(
         &s,
         &repo,
-        json!({"task_id": "whole-holder", "whole_repo": true, "resources": ["whole-token"]}),
+        json!({"task_id": "whole-holder", "whole_repo": true, "explicitly_approved": true, "resources": ["whole-token"]}),
         json!(["sh", "-c", "sleep 60"]),
     );
     let whole_id = whole["run"]["run_id"].as_str().unwrap().to_string();
@@ -768,7 +772,6 @@ fn direct_delegate_runs_without_openspec_and_covers_lifecycle_handover_and_audit
         "files": ["src/a.txt"],
         "resources": ["res-old"],
         "caller": parent_addr,
-        "survival": "ephemeral_parent",
         "coordinator_token": COORDINATOR,
         "program": ["sh", "-c", format!("echo ready > '{}'; trap 'exit 0' TERM INT; sleep 60", child_ready.display())],
     });
@@ -919,7 +922,7 @@ fn direct_and_openspec_runs_share_admission_conflicts_and_graph_projection() {
     let report = torcho_json(&s, &["--json", "graph", "demo", &repo_text]);
     assert_eq!(report["leaves"].as_array().unwrap().len(), 1, "graph stays OpenSpec-only: {report}");
     let leaf = &report["leaves"][0];
-    assert_eq!(leaf["leaf"], "check-readme", "{leaf}");
+    assert_eq!(leaf["id"], "check-readme", "{leaf}");
     assert_eq!(leaf["admission"], "held", "{leaf}");
     assert_eq!(leaf["reason"], "write_domain_conflict", "{leaf}");
     assert_eq!(leaf["conflicts"][0]["holder"]["Run"]["run_id"], holder1_id, "{leaf}");
@@ -1019,9 +1022,12 @@ fn direct_and_openspec_runs_share_admission_conflicts_and_graph_projection() {
     let report = torcho_json(&s, &["--json", "graph", "demo", &repo_text]);
     let leaves = report["leaves"].as_array().unwrap();
     assert_eq!(leaves.len(), 1, "no direct candidate row enters the graph report: {report}");
-    assert_eq!(leaves[0]["leaf"], "check-readme");
+    assert_eq!(leaves[0]["id"], "check-readme");
     assert!(leaves[0]["run"].is_null(), "the direct run with the same text is a different task key: {report}");
-    assert!(leaves[0]["conflicts"].as_array().is_some_and(|rows| rows.is_empty()), "{report}");
+    assert!(
+        leaves[0].get("conflicts").is_none_or(|v| v.as_array().is_some_and(|rows| rows.is_empty())),
+        "{report}"
+    );
     assert!(
         leaves[0].get("task_id").is_none() && leaves[0].get("source").is_none(),
         "direct metadata stays outside the graph row: {report}"

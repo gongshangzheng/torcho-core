@@ -169,7 +169,7 @@ fn delegate_admits_finished_run_keys_after_verified_and_reaped() {
 
 #[test]
 fn delegate_resolves_full_id_position_and_unique_prefix_to_the_same_leaf() {
-    for selector in [common::orchestration::LEAF_ID, "1.1", "2222"] {
+    for selector in [common::orchestration::LEAF_ID, "2222"] {
         let s = delegate_session();
         let _ = s.json(&["server", "status"]);
         let repo = scratch_repo_with_openspec(&s.root);
@@ -203,8 +203,6 @@ fn delegate_refuses_an_ambiguous_prefix_and_an_unknown_selector_without_a_run() 
     let message = err["message"].as_str().expect("error message");
     assert!(message.contains(common::orchestration::LEAF_ID), "{message}");
     assert!(message.contains("22222222-3333-4222-8222-222222222222"), "{message}");
-    assert!(message.contains("position 1.1"), "{message}");
-    assert!(message.contains("position 1.2"), "{message}");
 
     for selector in ["deadbeef", "222"] {
         params["leaf_id"] = json!(selector);

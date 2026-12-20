@@ -130,7 +130,23 @@ fn planner_run_capability_delegates_subordinates_and_refuses_escalation_and_work
     assert_eq!(counts(&mut conn, 100), (1, 1));
 
     let allowed_words = ["executor", "reviewer", "explorer", "tester", "writer", "researcher", "worker"];
-    for (index, forbidden) in ["coordinator", "architect", "planner"].into_iter().enumerate() {
+    let removed_coordinator = delegate_call(
+        &mut conn,
+        19,
+        json!({
+            "checkout": repo.display().to_string(),
+            "direct": true,
+            "task_id": "forbidden-coordinator",
+            "files": ["blocked.txt"],
+            "role": "coordinator",
+            "program": ["sleep", "60"],
+            "run_capability": &planner_token,
+            "run_generation": planner_generation,
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    assert_eq!(removed_coordinator["error"]["data"]["kind"], "invalid_params", "{removed_coordinator}");
+    for (index, forbidden) in ["architect", "planner"].into_iter().enumerate() {
         let reply = delegate_call(
             &mut conn,
             20 + index as u64,
@@ -156,7 +172,7 @@ fn planner_run_capability_delegates_subordinates_and_refuses_escalation_and_work
     }
     assert_eq!(counts(&mut conn, 110), (1, 1), "forbidden explicit roles create no state");
 
-    let (hint_repo, hint_leaf) = repo_with_leaf(&s, "repo-planner-hint", 2, Some("coordinator"));
+    let (hint_repo, hint_leaf) = repo_with_leaf(&s, "repo-planner-hint", 2, Some("architect"));
     let reply = delegate_call(
         &mut conn,
         30,
@@ -171,7 +187,7 @@ fn planner_run_capability_delegates_subordinates_and_refuses_escalation_and_work
     );
     assert_eq!(reply["error"]["data"]["kind"], "role_denied", "{reply}");
     let message = reply["error"]["message"].as_str().expect("message");
-    assert!(message.contains("planner") && message.contains("coordinator"), "{message}");
+    assert!(message.contains("planner") && message.contains("architect"), "{message}");
     assert!(message.contains(":ROLE: hint"), "{message}");
     for word in allowed_words {
         assert!(message.contains(word), "hint refusal misses {word}: {message}");
@@ -492,11 +508,10 @@ fn architect_delegates_planner_researcher_and_worker_and_researcher_stays_read_o
             "run_generation": architect_generation,
         }),
     );
-    assert_eq!(coordinator_reply["error"]["data"]["kind"], "role_denied", "{coordinator_reply}");
+    assert_eq!(coordinator_reply["error"]["data"]["kind"], "invalid_params", "{coordinator_reply}");
     let message = coordinator_reply["error"]["message"].as_str().expect("message");
-    assert!(message.contains("architect") && message.contains("coordinator"), "{message}");
-    assert!(message.contains("effective permission") && message.contains("explicit --role"), "{message}");
-    assert_eq!(counts(&mut conn, 130), (4, 4), "permission-cap refusal creates no state");
+    assert!(message.contains("coordinator"), "{message}");
+    assert_eq!(counts(&mut conn, 130), (4, 4), "removed-role refusal creates no state");
 
     let researcher_created = conn.call(
         24,
@@ -571,7 +586,7 @@ fn run_context_cli_ignores_coordinator_token_file_and_submits_its_run_capability
     let done = s.root.join("cli-planner-done");
     let script = format!(
         "( unset HC_TERMINAL_ID; TORCHO_LEASE_TOKEN='{wrong_token}' TORCHO_LEASE_GENERATION=1 '{torcho}' --json delegate '{repo_arg}' --direct --task-id tampered-child --files a.txt --role executor -- sleep 60 ) > '{to}' 2> '{te}'; printf '%s' $? > '{tc}';\n\
-         '{torcho}' --json delegate '{repo_arg}' --direct --task-id role-child --files b.txt --role coordinator -- sleep 60 > '{ro}' 2> '{re}'; printf '%s' $? > '{rc}';\n\
+         '{torcho}' --json delegate '{repo_arg}' --direct --task-id role-child --files b.txt --role architect -- sleep 60 > '{ro}' 2> '{re}'; printf '%s' $? > '{rc}';\n\
          '{torcho}' --json delegate '{repo_arg}' --direct --task-id allowed-child --files c.txt --role executor -- sleep 60 > '{ao}' 2> '{ae}'; printf '%s' $? > '{ac}';\n\
          printf '%s|%s' $TORCHO_LEASE_TOKEN $TORCHO_LEASE_GENERATION > '{cap}'; printf done > '{done}'; sleep 60",
         to = tampered_out.display(),
