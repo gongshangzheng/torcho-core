@@ -58,7 +58,7 @@ fn reads_the_cli_document() {
     let leaves = read(&Target { checkout: Path::new("/tmp"), change: "c" }, reader).expect("the CLI answered");
     assert_eq!(
         captured.into_inner(),
-        vec![("/tmp".to_string(), "task graph --change c --json".to_string())],
+        vec![("/tmp".to_string(), "task graph --change c --full --json".to_string())],
         "the seam got the graph command for the checkout"
     );
     assert_eq!(leaves.len(), 1, "a parent node is not a leaf");

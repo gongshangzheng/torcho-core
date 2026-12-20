@@ -172,7 +172,7 @@ pub struct Target<'a> {
 }
 
 /// The arguments of the two commands this module runs.
-pub const GRAPH_ARGS: &[&str] = &["task", "graph", "--change", "--json"];
+pub const GRAPH_ARGS: &[&str] = &["task", "graph", "--change", "--full", "--json"];
 pub const VALIDATE_ARGS: &[&str] = &["validate", "--strict", "--json"];
 pub const OPENSPEC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
@@ -221,7 +221,7 @@ pub fn run(checkout: &Path, args: &[&str]) -> Run {
 }
 
 fn graph_args(change: &str) -> Vec<String> {
-    vec!["task".into(), "graph".into(), "--change".into(), change.into(), "--json".into()]
+    vec!["task".into(), "graph".into(), "--change".into(), change.into(), "--full".into(), "--json".into()]
 }
 
 fn validate_args(change: &str) -> Vec<String> {
