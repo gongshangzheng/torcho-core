@@ -60,7 +60,7 @@ pub(in crate::api) async fn run_wait(core: Ctx<'_>, p: RunWaitParams) -> Result<
             let chain_complete = record.chain.as_ref().is_some_and(|chain| chain.completed_ms.is_some());
             let ended = matches!(
                 record.state,
-                RunState::Verified | RunState::Reaped | RunState::Terminated | RunState::Blocked | RunState::NeedsHuman
+                RunState::Verified | RunState::Reaped | RunState::Terminated | RunState::Blocked | RunState::NeedsAuthority
             ) || chain_complete
                 || (record.chain.is_none()
                     && record.is_long_lived()
@@ -328,7 +328,7 @@ pub(in crate::api) async fn run_decide(core: Ctx<'_>, p: RunDecideParams) -> Res
             .is_some_and(|address| st.reg.terminals.values().any(|t| t.address == address && t.is_live()));
         if event == Event::DecideAbort
             && record.chain.is_some()
-            && record.state == RunState::NeedsHuman
+            && record.state == RunState::NeedsAuthority
             && terminal_live
         {
             return Err(RpcError::new(
@@ -374,8 +374,8 @@ pub(in crate::api) async fn run_decide(core: Ctx<'_>, p: RunDecideParams) -> Res
         // fail-closed lease for a person to judge.
         let exit_proven = terminal_facts.as_ref().is_some_and(|f| f.exit_is_proven());
         let abort_releases_lease = event == Event::DecideAbort
-            && matches!(record.state, RunState::Admitted | RunState::Blocked | RunState::NeedsHuman)
-            && (record.state != RunState::NeedsHuman || exit_proven || terminal_facts.is_none());
+            && matches!(record.state, RunState::Admitted | RunState::Blocked | RunState::NeedsAuthority)
+            && (record.state != RunState::NeedsAuthority || exit_proven || terminal_facts.is_none());
         (record.lease_id, terminal_facts, abort_releases_lease)
     };
     // The abort releases the run's lease through the audited path before the

@@ -93,7 +93,7 @@ fn wait_returns_when_acceptance_failure_parks_the_run() {
     s.json(&["keys", delegated["terminal"].as_str().unwrap(), "enter"]);
     let reply = common::next_event(&mut waiting, |msg| msg["id"] == 1);
     let run = &reply["result"]["run"];
-    assert_eq!(run["state"], "needs_human", "{reply}");
+    assert_eq!(run["state"], "needs_authority", "{reply}");
     assert_eq!(reply["result"]["ended"], true, "{reply}");
     assert!(run["park_reason"]["detail"].as_str().is_some_and(|detail| detail.contains("exit code 7")), "{reply}");
 }

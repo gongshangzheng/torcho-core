@@ -223,7 +223,7 @@ fn planner_rounds_stay_live_backpropagate_and_exit_by_kill_and_abort() {
     let mut conn = s.connect();
     let killed = rpc(&mut conn, 1, "run.kill", json!({"run_id": run_id, "coordinator_token": COORDINATOR}));
     assert!(killed.get("result").is_some(), "run.kill: {killed}");
-    common::wait_until_for("killed park", Duration::from_secs(30), || run_json(&s, &run_id)["state"] == "needs_human");
+    common::wait_until_for("killed park", Duration::from_secs(30), || run_json(&s, &run_id)["state"] == "needs_authority");
     let mut conn = s.connect();
     let aborted = rpc(
         &mut conn,

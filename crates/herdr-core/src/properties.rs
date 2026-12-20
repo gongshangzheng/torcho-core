@@ -28,7 +28,7 @@ const STATES: [State; 9] = [
     State::Reaped,
     State::Terminated,
     State::Blocked,
-    State::NeedsHuman,
+    State::NeedsAuthority,
 ];
 
 const EVENTS: [Event; 13] = [
@@ -58,7 +58,7 @@ fn valid_record(state: State) -> Run {
     if state.is_parked() {
         record.parked_from = Some(State::Executing);
         record.park_reason = Some(ParkReason {
-            kind: if state == State::Blocked { ParkKind::Blocked } else { ParkKind::NeedsHuman },
+            kind: if state == State::Blocked { ParkKind::Blocked } else { ParkKind::NeedsAuthority },
             cause: ParkCause::HolderLost,
             detail: "observed".into(),
             release_condition: "the condition".into(),
@@ -116,7 +116,7 @@ fn transition_table_admits_only_its_named_edges_and_never_mutates_on_refusal() {
         State::Reaped => vec![Event::Terminate, Event::Park],
         State::Terminated => Vec::new(),
         State::Blocked => vec![Event::Resume, Event::DecideAbort],
-        State::NeedsHuman => vec![Event::DecideAccept, Event::DecideRetry, Event::DecideAbort],
+        State::NeedsAuthority => vec![Event::DecideAccept, Event::DecideRetry, Event::DecideAbort],
     };
     let observed = all_observed();
     for state in STATES {
@@ -187,12 +187,12 @@ fn abort_and_abandon_skip_need_their_named_conditions() {
     assert_eq!(err.kind, transition::KIND_ILLEGAL);
     let mut no_basis = all_observed();
     no_basis.decide_basis = "   ".into();
-    let err = step_locked(Some(&valid_record(State::NeedsHuman)), Event::DecideAbort, &no_basis)
+    let err = step_locked(Some(&valid_record(State::NeedsAuthority)), Event::DecideAbort, &no_basis)
         .expect_err("abort needs a stated basis");
     assert_eq!(err.kind, transition::KIND_PRECONDITION);
     let mut no_reason = all_observed();
     no_reason.decide_reason.clear();
-    assert!(step_locked(Some(&valid_record(State::NeedsHuman)), Event::DecideAccept, &no_reason).is_err());
+    assert!(step_locked(Some(&valid_record(State::NeedsAuthority)), Event::DecideAccept, &no_reason).is_err());
 }
 
 #[test]

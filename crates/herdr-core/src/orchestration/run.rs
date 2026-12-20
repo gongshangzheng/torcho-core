@@ -116,7 +116,7 @@ pub enum State {
     Reaped,
     Terminated,
     Blocked,
-    NeedsHuman,
+    NeedsAuthority,
 }
 
 impl State {
@@ -125,14 +125,14 @@ impl State {
     }
 
     pub fn is_parked(&self) -> bool {
-        matches!(self, State::Blocked | State::NeedsHuman)
+        matches!(self, State::Blocked | State::NeedsAuthority)
     }
 
     /// Whether a record in this state still claims its task key and write
     /// domain. Settled, verified, and reaped workers have exited, so only a
     /// live or parked record holds a claim.
     pub fn holds_claim(&self) -> bool {
-        matches!(self, State::Admitted | State::Provisioned | State::Executing | State::Blocked | State::NeedsHuman)
+        matches!(self, State::Admitted | State::Provisioned | State::Executing | State::Blocked | State::NeedsAuthority)
     }
 
     pub fn name(&self) -> &'static str {
@@ -145,7 +145,7 @@ impl State {
             State::Reaped => "Reaped",
             State::Terminated => "Terminated",
             State::Blocked => "Blocked",
-            State::NeedsHuman => "NeedsHuman",
+            State::NeedsAuthority => "NeedsAuthority",
         }
     }
 }
@@ -154,7 +154,7 @@ impl State {
 #[serde(rename_all = "snake_case")]
 pub enum ParkKind {
     Blocked,
-    NeedsHuman,
+    NeedsAuthority,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -202,7 +202,7 @@ pub enum Outcome {
 
 /// Why a run is parked, stated as a value rather than recovered from prose.
 /// The four unknown-exit causes are the fail-closed set; ~Other~ is a
-/// ~NeedsHuman~ park for a reason outside that set (a failed gate, a barrier);
+/// ~NeedsAuthority~ park for a reason outside that set (a failed gate, a barrier);
 /// ~Unspecified~ is a refused sentinel, never interpreted as a cause.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -609,7 +609,7 @@ impl Run {
     }
 
     /// The edge the master table calls a skip, recorded as one: an abort decision
-    /// leaving ~NeedsHuman~ for ~Terminated~ without settling, verifying, or reaping.
+    /// leaving ~NeedsAuthority~ for ~Terminated~ without settling, verifying, or reaping.
     pub fn last_edge_was_a_skip(&self) -> bool {
         self.history.last().is_some_and(|edge| edge.skip)
     }
@@ -891,12 +891,12 @@ fn record_park_inconsistency(record: &Run) -> Option<String> {
         return Some(format!("has parked state {} with invalid parked_from {}", record.state.name(), from.name()));
     }
     let reason = record.park_reason.as_ref().expect("checked");
-    let expected = if record.state == State::Blocked { ParkKind::Blocked } else { ParkKind::NeedsHuman };
+    let expected = if record.state == State::Blocked { ParkKind::Blocked } else { ParkKind::NeedsAuthority };
     if reason.kind != expected {
         return Some(format!("has parked state {} with park_reason kind {:?}", record.state.name(), reason.kind));
     }
-    if reason.kind == ParkKind::NeedsHuman && reason.cause == ParkCause::Unspecified {
-        return Some("is parked in NeedsHuman without a typed park cause".into());
+    if reason.kind == ParkKind::NeedsAuthority && reason.cause == ParkCause::Unspecified {
+        return Some("is parked in NeedsAuthority without a typed park cause".into());
     }
     None
 }

@@ -185,7 +185,7 @@ fn restart_parks_an_unfinished_chain_without_advancing_or_replaying() {
     let report = with_lock(|| reconcile(&mut runs, &mut leases, &facts, &store)).expect("reconcile");
     assert_eq!(count(&report, Class::Intact), 1);
     let got = runs.get(&record.run_id, 1).expect("chain record");
-    assert_eq!(got.state, State::NeedsHuman);
+    assert_eq!(got.state, State::NeedsAuthority);
     assert_eq!(got.parked_from, Some(State::Executing));
     assert_eq!(got.chain_verified_count(), 1, "verified evidence survives restart");
     assert!(got.chain.as_ref().expect("chain").steps[0].evidence.recorded);
@@ -232,7 +232,7 @@ fn a_line_settles_before_its_runs_are_judged() {
         assert_eq!(count(&report, expected), 1, "{state:?} classifies as {expected:?}");
         let after = runs.get(&record.run_id, 1).expect("record").clone();
         if parked {
-            assert_eq!(after.state, State::NeedsHuman, "a failed line parks the run");
+            assert_eq!(after.state, State::NeedsAuthority, "a failed line parks the run");
             let park = after.park_reason.as_ref().expect("named");
             assert_eq!(park.cause, ParkCause::LineDisconnected);
             assert!(park.detail.contains("rohan"), "the diagnostic names the machine: {}", park.detail);

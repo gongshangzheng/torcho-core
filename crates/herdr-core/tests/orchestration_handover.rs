@@ -294,7 +294,7 @@ fn pruned_parent_classifies_orphaned_on_recover_and_pre_exit_verified_stays_in_h
 }
 
 #[test]
-fn holder_lost_parks_needs_human_with_blocked_lease_and_workspace_delegate_refuses_active_or_blocked() {
+fn holder_lost_parks_needs_authority_with_blocked_lease_and_workspace_delegate_refuses_active_or_blocked() {
     let mut s = session_stopped();
     assert!(attach_openspec_bin(&mut s).is_some(), "openspec and working node required");
     let repo = scratch_repo_with_openspec(&s.root);
@@ -409,9 +409,9 @@ fn holder_lost_parks_needs_human_with_blocked_lease_and_workspace_delegate_refus
 
     start(&s);
 
-    // Unproven holder_lost exit parks fail-closed in NeedsHuman and keeps its Blocked lease.
+    // Unproven holder_lost exit parks fail-closed in NeedsAuthority and keeps its Blocked lease.
     let got = s.connect().call(1, "run.get", json!({"run_id": "run-holder-lost"}));
-    assert_eq!(got["result"]["state"], "needs_human", "{got}");
+    assert_eq!(got["result"]["state"], "needs_authority", "{got}");
     let blocked_leases = s.connect().call(2, "lease.list", json!({"workspace_id": "ws-blocked"}));
     assert_eq!(blocked_leases["result"]["leases"][0]["verification"], "blocked", "{blocked_leases}");
 

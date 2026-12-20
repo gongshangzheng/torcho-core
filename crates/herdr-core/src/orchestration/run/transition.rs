@@ -82,19 +82,19 @@ pub fn legal_next(state: State) -> Vec<Event> {
         State::Reaped => vec![Event::Terminate, Event::Park],
         State::Terminated => Vec::new(),
         State::Blocked => vec![Event::Resume, Event::Park, Event::Abandon, Event::DecideAbort],
-        State::NeedsHuman => vec![Event::DecideAccept, Event::DecideRetry, Event::DecideAbort],
+        State::NeedsAuthority => vec![Event::DecideAccept, Event::DecideRetry, Event::DecideAbort],
     }
 }
 
-/// Whether a run is parked in NeedsHuman specifically because verification
+/// Whether a run is parked in NeedsAuthority specifically because verification
 /// failed or could not record valid evidence from Settled.
 pub fn is_verification_park(record: &Run) -> bool {
-    let settled = record.state == State::NeedsHuman
+    let settled = record.state == State::NeedsAuthority
         && record.parked_from == Some(State::Settled)
         && (record.park_reason.as_ref().is_some_and(|park| park.detail.starts_with("evidence_"))
             || (record.evidence.recorded_ms.is_some() && !record.evidence.recorded));
     let chain_step =
-        record.state == State::NeedsHuman && record.parked_from == Some(State::Executing) && record.chain.is_some();
+        record.state == State::NeedsAuthority && record.parked_from == Some(State::Executing) && record.chain.is_some();
     settled || chain_step
 }
 
@@ -203,13 +203,13 @@ pub fn step(record: Option<&Run>, event: Event, observed: &Observed) -> Result<E
             EdgeDraft { to: State::Terminated, skip: false }
         }
         Event::Park => {
-            if from.is_terminal() || from == State::NeedsHuman {
+            if from.is_terminal() || from == State::NeedsAuthority {
                 return Err(illegal(Some(record), event));
             }
             let Some(kind) = observed.park_kind else {
                 return Err(unmet(event, "a named park kind and the condition that releases it"));
             };
-            if kind == ParkKind::NeedsHuman && observed.park_cause.is_none_or(|cause| cause == ParkCause::Unspecified) {
+            if kind == ParkKind::NeedsAuthority && observed.park_cause.is_none_or(|cause| cause == ParkCause::Unspecified) {
                 return Err(unmet(event, "a typed park cause"));
             }
             if from == State::Blocked && kind == ParkKind::Blocked {
@@ -223,7 +223,7 @@ pub fn step(record: Option<&Run>, event: Event, observed: &Observed) -> Result<E
             EdgeDraft {
                 to: match kind {
                     ParkKind::Blocked => State::Blocked,
-                    ParkKind::NeedsHuman => State::NeedsHuman,
+                    ParkKind::NeedsAuthority => State::NeedsAuthority,
                 },
                 skip: false,
             }
@@ -276,7 +276,7 @@ pub fn step(record: Option<&Run>, event: Event, observed: &Observed) -> Result<E
                 && record.park_reason.as_ref().is_some_and(|park| park.cause == ParkCause::OrphanedObserved);
             let abortable =
                 event == Event::DecideAbort && matches!(from, State::Admitted | State::Blocked) && !orphaned;
-            if from != State::NeedsHuman && !abortable {
+            if from != State::NeedsAuthority && !abortable {
                 return Err(illegal(Some(record), event));
             }
             if abortable && !observed.no_live_terminal_bound {
@@ -368,7 +368,7 @@ pub fn apply_edge(record: &mut Run, event: Event, draft: &EdgeDraft, observed: &
         record.park_reason = Some(ParkReason {
             kind: match draft.to {
                 State::Blocked => ParkKind::Blocked,
-                _ => ParkKind::NeedsHuman,
+                _ => ParkKind::NeedsAuthority,
             },
             cause: observed.park_cause.unwrap_or_default(),
             detail: observed.park_detail.clone(),
@@ -406,7 +406,7 @@ mod tests {
         let ok = |extra: Observed| Observed { precondition_satisfied: true, now_ms: 2000, ..extra };
         let parked = |from: State, kind: ParkKind| {
             let mut r = sample_record(from);
-            r.state = if matches!(kind, ParkKind::Blocked) { State::Blocked } else { State::NeedsHuman };
+            r.state = if matches!(kind, ParkKind::Blocked) { State::Blocked } else { State::NeedsAuthority };
             r.parked_from = Some(from);
             r.park_reason = Some(ParkReason {
                 cause: ParkCause::HolderLost,
@@ -514,14 +514,14 @@ mod tests {
                 Some(sample_record(State::Executing)),
                 Event::Park,
                 Observed {
-                    park_kind: Some(ParkKind::NeedsHuman),
+                    park_kind: Some(ParkKind::NeedsAuthority),
                     park_cause: Some(ParkCause::HolderLost),
                     park_detail: "exit unknown".into(),
                     park_release: "a decide".into(),
                     now_ms: 2000,
                     ..Observed::default()
                 },
-                State::NeedsHuman,
+                State::NeedsAuthority,
                 false,
             ),
             (
@@ -532,7 +532,7 @@ mod tests {
                 false,
             ),
             (
-                Some(parked(State::Settled, ParkKind::NeedsHuman)),
+                Some(parked(State::Settled, ParkKind::NeedsAuthority)),
                 Event::DecideAccept,
                 Observed {
                     decide_reason: "accept".into(),
@@ -544,7 +544,7 @@ mod tests {
                 false,
             ),
             (
-                Some(parked(State::Settled, ParkKind::NeedsHuman)),
+                Some(parked(State::Settled, ParkKind::NeedsAuthority)),
                 Event::DecideRetry,
                 Observed {
                     decide_reason: "again".into(),
@@ -569,7 +569,7 @@ mod tests {
                 true,
             ),
             (
-                Some(parked(State::Settled, ParkKind::NeedsHuman)),
+                Some(parked(State::Settled, ParkKind::NeedsAuthority)),
                 Event::DecideAbort,
                 Observed {
                     decide_reason: "stop".into(),
@@ -718,15 +718,15 @@ mod tests {
             release_condition: "the abandon edge".into(),
         });
         shapes.push((State::Blocked, Some(orphaned)));
-        let mut human = sample_record(State::NeedsHuman);
+        let mut human = sample_record(State::NeedsAuthority);
         human.parked_from = Some(State::Settled);
         human.park_reason = Some(ParkReason {
             cause: ParkCause::HolderLost,
-            kind: ParkKind::NeedsHuman,
+            kind: ParkKind::NeedsAuthority,
             detail: "holder_lost".into(),
             release_condition: "a decide".into(),
         });
-        shapes.push((State::NeedsHuman, Some(human)));
+        shapes.push((State::NeedsAuthority, Some(human)));
         shapes
     }
 
@@ -808,9 +808,9 @@ mod tests {
                 (State::Admitted, Event::DecideAbort, State::Terminated),
                 (State::Blocked, Event::DecideAbort, State::Terminated),
                 (State::Blocked, Event::Abandon, State::Terminated),
-                (State::NeedsHuman, Event::DecideAbort, State::Terminated),
+                (State::NeedsAuthority, Event::DecideAbort, State::Terminated),
             ],
-            "skip-capable pairs: abort from Admitted, Blocked, or NeedsHuman by a person, and the orphaned abandon by the daemon"
+            "skip-capable pairs: abort from Admitted, Blocked, or NeedsAuthority by a person, and the orphaned abandon by the daemon"
         );
     }
 
@@ -835,8 +835,8 @@ mod tests {
             (State::Terminated, Event::Execute),
             (State::Terminated, Event::Abandon),
             (State::Blocked, Event::Execute),
-            (State::NeedsHuman, Event::Resume),
-            (State::NeedsHuman, Event::Abandon),
+            (State::NeedsAuthority, Event::Resume),
+            (State::NeedsAuthority, Event::Abandon),
             (State::Executing, Event::Resume),
         ];
         let observed = everything_observed();
@@ -846,7 +846,7 @@ mod tests {
                 record.parked_from = Some(State::Executing);
                 record.park_reason = Some(ParkReason {
                     cause: ParkCause::HolderLost,
-                    kind: if state == State::Blocked { ParkKind::Blocked } else { ParkKind::NeedsHuman },
+                    kind: if state == State::Blocked { ParkKind::Blocked } else { ParkKind::NeedsAuthority },
                     detail: "observed".into(),
                     release_condition: "the condition".into(),
                 });
@@ -948,11 +948,11 @@ mod tests {
 
     #[test]
     fn an_abort_skip_is_recorded_as_a_skip() {
-        let mut record = sample_record(State::NeedsHuman);
+        let mut record = sample_record(State::NeedsAuthority);
         record.parked_from = Some(State::Executing);
         record.park_reason = Some(ParkReason {
             cause: ParkCause::HolderLost,
-            kind: ParkKind::NeedsHuman,
+            kind: ParkKind::NeedsAuthority,
             detail: "exit unknown".into(),
             release_condition: "a decide".into(),
         });
@@ -976,7 +976,7 @@ mod tests {
         assert!(ended.last_edge_was_a_skip(), "the history marks the skip");
         let edge = ended.history.last().expect("edge recorded");
         assert_eq!(edge.event, Event::DecideAbort);
-        assert_eq!(edge.from, Some(State::NeedsHuman));
+        assert_eq!(edge.from, Some(State::NeedsAuthority));
         assert_eq!(edge.note, "abandoned");
         assert_eq!(edge.basis, "the workspace is stale");
         assert!(ended.parked_from.is_none() && ended.park_reason.is_none(), "the park is discharged");
@@ -989,12 +989,12 @@ mod tests {
             "evidence_commit_matches_head: moved",
             "evidence_dirty_worktree: uncommitted",
         ] {
-            let mut record = sample_record(State::NeedsHuman);
+            let mut record = sample_record(State::NeedsAuthority);
             record.parked_from = Some(State::Settled);
             record.evidence.recorded = false;
             record.evidence.recorded_ms = Some(1500);
             record.park_reason = Some(ParkReason {
-                kind: ParkKind::NeedsHuman,
+                kind: ParkKind::NeedsAuthority,
                 cause: ParkCause::Other,
                 detail: detail.into(),
                 release_condition: "a torcho decide retry".into(),
@@ -1023,10 +1023,10 @@ mod tests {
             });
         }
 
-        let mut holder_park = sample_record(State::NeedsHuman);
+        let mut holder_park = sample_record(State::NeedsAuthority);
         holder_park.parked_from = Some(State::Settled);
         holder_park.park_reason = Some(ParkReason {
-            kind: ParkKind::NeedsHuman,
+            kind: ParkKind::NeedsAuthority,
             cause: ParkCause::HolderLost,
             detail: "holder_lost".into(),
             release_condition: "a decide".into(),

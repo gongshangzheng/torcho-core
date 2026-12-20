@@ -417,7 +417,7 @@ fn finished_runs_hold_neither_the_key_nor_the_write_domain() {
 
 #[test]
 fn live_and_parked_runs_still_hold_their_key_and_write_domain() {
-    for state in [State::Executing, State::Blocked, State::NeedsHuman] {
+    for state in [State::Executing, State::Blocked, State::NeedsAuthority] {
         let targets = vec![target("c")];
         let graphs = BTreeMap::from([(
             "c".to_string(),
@@ -518,7 +518,7 @@ fn a_freed_slot_is_refilled_without_waiting() {
 fn reclaim_and_person_sets_are_read_from_the_records() {
     let facts = facts_of(vec![
         run_fact("a", State::Verified, "c", "id-1.1"),
-        run_fact("b", State::NeedsHuman, "c", "id-1.2"),
+        run_fact("b", State::NeedsAuthority, "c", "id-1.2"),
         run_fact("c", State::Executing, "c", "id-1.3"),
         run_fact("d", State::Reaped, "c", "id-1.4"),
         run_fact("e", State::Settled, "c", "id-1.5"),

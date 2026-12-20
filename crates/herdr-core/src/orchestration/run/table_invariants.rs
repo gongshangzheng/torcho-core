@@ -33,10 +33,10 @@ fn load_rejects_park_fields_that_disagree_with_the_state() {
         State::Reaped,
         State::Terminated,
         State::Blocked,
-        State::NeedsHuman,
+        State::NeedsAuthority,
     ] {
         if state.is_parked() {
-            let kind = if state == State::Blocked { ParkKind::Blocked } else { ParkKind::NeedsHuman };
+            let kind = if state == State::Blocked { ParkKind::Blocked } else { ParkKind::NeedsAuthority };
             let mut valid = sample_record(state);
             valid.parked_from = Some(State::Admitted);
             valid.park_reason = Some(parked_reason(kind, ParkCause::HolderLost));
@@ -52,7 +52,7 @@ fn load_rejects_park_fields_that_disagree_with_the_state() {
 
             let mut wrong_kind = valid.clone();
             wrong_kind.park_reason = Some(parked_reason(
-                if kind == ParkKind::Blocked { ParkKind::NeedsHuman } else { ParkKind::Blocked },
+                if kind == ParkKind::Blocked { ParkKind::NeedsAuthority } else { ParkKind::Blocked },
                 ParkCause::HolderLost,
             ));
             assert!(write_and_load(&wrong_kind).unreadable.is_some(), "{state:?} wrong park kind rejected");
@@ -61,10 +61,10 @@ fn load_rejects_park_fields_that_disagree_with_the_state() {
             terminal_from.parked_from = Some(State::Terminated);
             assert!(write_and_load(&terminal_from).unreadable.is_some(), "{state:?} terminal parked_from rejected");
 
-            if kind == ParkKind::NeedsHuman {
+            if kind == ParkKind::NeedsAuthority {
                 let mut unspecified = valid.clone();
                 unspecified.park_reason = Some(parked_reason(kind, ParkCause::Unspecified));
-                assert!(write_and_load(&unspecified).unreadable.is_some(), "NeedsHuman needs a typed cause");
+                assert!(write_and_load(&unspecified).unreadable.is_some(), "NeedsAuthority needs a typed cause");
             }
         } else {
             let bare = sample_record(state);

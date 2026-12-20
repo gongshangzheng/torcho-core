@@ -5242,7 +5242,7 @@
             ]
           },
           "torcho_parked_runs": {
-            "description": "Orchestration counters: parked runs (Blocked or NeedsHuman).",
+            "description": "Orchestration counters: parked runs (Blocked or NeedsAuthority).",
             "format": "uint",
             "minimum": 0,
             "type": [
@@ -13052,7 +13052,7 @@
       }
     },
     {
-      "description": "Decide a NeedsHuman run: accept, retry, or abort with a stated reason.",
+      "description": "Decide a NeedsAuthority run: accept, retry, or abort with a stated reason.",
       "errors": [
         {
           "code": -32000,
@@ -13896,7 +13896,7 @@
       }
     },
     {
-      "description": "Append one message then wake its @name/@all targets; persisted stays true when an explicit target is unreachable (needs_human).",
+      "description": "Append one message then wake its @name/@all targets; persisted stays true when an explicit target is unreachable (needs_authority).",
       "errors": [
         {
           "code": -32000,

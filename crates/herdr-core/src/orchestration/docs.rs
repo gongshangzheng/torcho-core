@@ -45,7 +45,7 @@ fn state_name(state: State) -> &'static str {
         State::Reaped => "reaped",
         State::Terminated => "terminated",
         State::Blocked => "blocked",
-        State::NeedsHuman => "needs_human",
+        State::NeedsAuthority => "needs_authority",
     }
 }
 

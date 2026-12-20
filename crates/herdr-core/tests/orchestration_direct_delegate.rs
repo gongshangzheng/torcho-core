@@ -170,8 +170,8 @@ fn terminate_run(s: &Session, run_id: &str) {
     let mut conn = s.connect();
     let killed = rpc(&mut conn, "run.kill", json!({"run_id": run_id, "coordinator_token": COORDINATOR}));
     assert!(killed.get("result").is_some(), "kill {run_id}: {killed}");
-    let parked = wait_state(s, run_id, &["needs_human", "terminated"], Duration::from_secs(30));
-    if parked["state"] == "needs_human" {
+    let parked = wait_state(s, run_id, &["needs_authority", "terminated"], Duration::from_secs(30));
+    if parked["state"] == "needs_authority" {
         let mut conn = s.connect();
         let aborted = rpc(
             &mut conn,
@@ -604,7 +604,7 @@ fn direct_delegate_runs_without_openspec_and_covers_lifecycle_handover_and_audit
         json!(["sh", "-c", "sleep 2"]),
     );
     let empty_id = empty["run"]["run_id"].as_str().unwrap().to_string();
-    let parked = wait_state(&s, &empty_id, &["needs_human"], Duration::from_secs(30));
+    let parked = wait_state(&s, &empty_id, &["needs_authority"], Duration::from_secs(30));
     let detail = parked["park_reason"]["detail"].as_str().unwrap_or_default();
     assert!(detail.contains("no acceptance commands were declared"), "{parked}");
     let mut conn = s.connect();

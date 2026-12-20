@@ -104,7 +104,7 @@ pub fn evaluate_facts(
 }
 
 /// Act on a gate verdict. A hold reaps the run through the transition table. A
-/// partial match parks it in ~NeedsHuman~ naming every blocker. A ~never~ run
+/// partial match parks it in ~NeedsAuthority~ naming every blocker. A ~never~ run
 /// is left exactly as it stands.
 pub fn reclaim(
     runs: &mut Table,
@@ -131,7 +131,7 @@ pub fn reclaim(
     }
     let names = report.blocker_names().join(", ");
     let observed = Observed {
-        park_kind: Some(ParkKind::NeedsHuman),
+        park_kind: Some(ParkKind::NeedsAuthority),
         park_cause: Some(ParkCause::Other),
         park_detail: format!("reclaim gate blocked: {names}"),
         park_release: "a torcho decide decision with a non-empty reason and its basis".into(),
@@ -202,7 +202,7 @@ mod tests {
         let parked = reclaim(&mut table, &record.run_id, 1, &report, 3000)
             .expect("a partial match is handled")
             .expect("the run is parked, not dropped");
-        assert_eq!(parked.state, State::NeedsHuman, "never reaped on a partial match");
+        assert_eq!(parked.state, State::NeedsAuthority, "never reaped on a partial match");
         assert_eq!(report.blockers, vec![Blocker::WriteLeaseNotVerifiedReleased]);
         let park = parked.park_reason.expect("named");
         assert!(park.detail.contains("write_lease_not_verified_released"), "{}", park.detail);

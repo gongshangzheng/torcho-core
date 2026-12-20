@@ -187,7 +187,7 @@ fn failed_step_parks_retries_only_current_step_and_refuses_incomplete_takeover()
     let run_id = delegated["run"]["run_id"].as_str().expect("run id").to_string();
     let workspace_id = delegated["workspace_id"].as_str().expect("workspace id").to_string();
 
-    let parked = wait_state(&s, &run_id, "needs_human");
+    let parked = wait_state(&s, &run_id, "needs_authority");
     assert_eq!(parked["chain"]["verified_count"], 1, "{parked}");
     assert_eq!(parked["chain"]["current"], 1, "{parked}");
     assert_eq!(parked["chain"]["complete"], false, "{parked}");

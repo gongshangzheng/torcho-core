@@ -114,7 +114,7 @@ fn commit_record(core: &Core, st: &mut State, record: Run) -> bool {
 
 fn park_next(core: &Core, st: &mut State, mut next: Run, detail: String, cause: ParkCause, now_ms: u64) -> bool {
     let observed = Observed {
-        park_kind: Some(ParkKind::NeedsHuman),
+        park_kind: Some(ParkKind::NeedsAuthority),
         park_cause: Some(cause),
         park_detail: detail,
         park_release: CHAIN_PARK_RELEASE.into(),

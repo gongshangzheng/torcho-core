@@ -371,7 +371,7 @@ pub fn slot_occupied(run: &RunFact, live: &BTreeMap<String, bool>) -> bool {
         |address: &Option<String>| address.as_ref().and_then(|address| live.get(address)).copied().unwrap_or(false);
     match run.state {
         State::Admitted | State::Provisioned | State::Executing => true,
-        State::Blocked | State::NeedsHuman => running(&run.terminal),
+        State::Blocked | State::NeedsAuthority => running(&run.terminal),
         _ => false,
     }
 }
@@ -618,7 +618,7 @@ pub fn plan(
         awaiting_a_person: facts
             .runs
             .iter()
-            .filter(|run| run.state == State::NeedsHuman)
+            .filter(|run| run.state == State::NeedsAuthority)
             .map(|run| Person {
                 run_id: run.run_id.clone(),
                 attempt: run.attempt,

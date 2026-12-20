@@ -660,7 +660,7 @@ async fn verify_one(core: Arc<crate::runtime::Core>, candidate: VerificationCand
         let observed = crate::orchestration::run::transition::Observed {
             evidence_recorded: verdict.success,
             evidence_commit_matches_head: verdict.success,
-            park_kind: (!verdict.success).then_some(crate::orchestration::run::ParkKind::NeedsHuman),
+            park_kind: (!verdict.success).then_some(crate::orchestration::run::ParkKind::NeedsAuthority),
             park_cause: (!verdict.success).then_some(crate::orchestration::run::ParkCause::Other),
             park_detail: verdict.detail,
             park_release: "a torcho decide retry after the verification condition is addressed".into(),

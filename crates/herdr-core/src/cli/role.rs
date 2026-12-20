@@ -366,7 +366,7 @@ mod tests {
                 "swarm.wait"
             ])
         );
-        assert_eq!(out.json["operations"]["denied"].as_array().expect("denied").len(), 15);
+        assert_eq!(out.json["operations"]["denied"].as_array().expect("denied").len(), 20);
         assert_eq!(out.json["delegation"]["may_delegate"], true);
         assert_eq!(
             out.json["delegation"]["targets"],
@@ -437,7 +437,7 @@ mod tests {
                 "swarm.wait"
             ])
         );
-        assert_eq!(out.json["operations"]["denied"].as_array().expect("denied").len(), 17);
+        assert_eq!(out.json["operations"]["denied"].as_array().expect("denied").len(), 22);
         assert_eq!(out.json["delegation"]["may_delegate"], false);
         assert_eq!(out.json["delegation"]["targets"], json!([]));
         assert_eq!(out.json["delegation"]["guidance"], Value::Null);

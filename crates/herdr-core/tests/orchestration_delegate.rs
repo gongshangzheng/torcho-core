@@ -327,7 +327,7 @@ fn the_kill_guard_refuses_an_active_run_and_force_parks_it() {
     loop {
         let got = conn.call(103, "run.get", json!({"run_id": run_id, "attempt": 1}));
         let state = got["result"]["state"].as_str().unwrap_or_default().to_string();
-        if state == "blocked" || state == "needs_human" {
+        if state == "blocked" || state == "needs_authority" {
             break;
         }
         assert!(std::time::Instant::now() < deadline, "run did not park after the forced kill: {got}");

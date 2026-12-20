@@ -227,9 +227,9 @@ fn stuck_terminal_aborts(shape: &str) {
         assert!(killed.get("result").is_some(), "kill second failed: {killed}");
     }
     common::wait_until_for("second run parks or ends", Duration::from_secs(30), || {
-        matches!(run_json(&s, &second_id)["state"].as_str(), Some("needs_human" | "terminated"))
+        matches!(run_json(&s, &second_id)["state"].as_str(), Some("needs_authority" | "terminated"))
     });
-    if run_json(&s, &second_id)["state"] == "needs_human" {
+    if run_json(&s, &second_id)["state"] == "needs_authority" {
         let mut conn = s.connect();
         let done = rpc(
             &mut conn,

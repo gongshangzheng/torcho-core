@@ -235,7 +235,7 @@ pub struct StatusResult {
     /// Orchestration counters: active runs. Absent when unreadable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub torcho_active_runs: Option<usize>,
-    /// Orchestration counters: parked runs (Blocked or NeedsHuman).
+    /// Orchestration counters: parked runs (Blocked or NeedsAuthority).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub torcho_parked_runs: Option<usize>,
     /// Orchestration counters: held write leases (active or blocked).

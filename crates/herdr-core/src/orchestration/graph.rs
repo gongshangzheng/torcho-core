@@ -668,7 +668,7 @@ pub fn report(
         });
         let readiness = match run.map(|run| run.state) {
             Some(crate::orchestration::run::State::Blocked) => "parked",
-            Some(crate::orchestration::run::State::NeedsHuman) => "needs_authority",
+            Some(crate::orchestration::run::State::NeedsAuthority) => "needs_authority",
             Some(state) if !state.is_terminal() => "running",
             _ if startable => "ready",
             _ => match leaf.state.as_str() {

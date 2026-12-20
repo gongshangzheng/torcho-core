@@ -284,7 +284,7 @@ methods! { Ctx<'_>;
         "Resume one parked run whose precondition holds again.",
         errors ["not_found", "role_denied", "invalid_params", "internal"];
     "run.decide" => orchestration::run_decide, RunDecideParams => RunView,
-        "Decide a NeedsHuman run: accept, retry, or abort with a stated reason.",
+        "Decide a NeedsAuthority run: accept, retry, or abort with a stated reason.",
         errors ["not_found", "role_denied", "invalid_params", "internal"];
     "run.report" => orchestration::run_report, RunReportParams => RunView,
         "Record a report disposition for one attempt; recording verifies nothing.",
@@ -305,7 +305,7 @@ methods! { Ctx<'_>;
         "Transition one member state; killed is terminal. Requires coordinator credentials.",
         errors ["role_denied", "invalid_board", "invalid_member_name", "invalid_member", "member_not_found", "member_killed", "unavailable", "internal"];
     "swarm.post" => orchestration::swarm_post, SwarmPostParams => SwarmWakeResult,
-        "Append one message then wake its @name/@all targets; persisted stays true when an explicit target is unreachable (needs_human).",
+        "Append one message then wake its @name/@all targets; persisted stays true when an explicit target is unreachable (needs_authority).",
         errors ["role_denied", "invalid_board", "invalid_member_name", "invalid_member", "invalid_message", "invalid_params", "unavailable", "internal"];
     "swarm.wake" => orchestration::swarm_wake, SwarmWakeParams => SwarmWakeResult,
         "Re-send a wakeup for an already-persisted message without appending another record. Requires coordinator credentials.",
@@ -452,7 +452,7 @@ async fn server_status(core: Ctx<'_>, _: Empty) -> Result<StatusResult, RpcError
                 .filter(|r| {
                     matches!(
                         r.state,
-                        crate::orchestration::run::State::Blocked | crate::orchestration::run::State::NeedsHuman
+                        crate::orchestration::run::State::Blocked | crate::orchestration::run::State::NeedsAuthority
                     )
                 })
                 .count(),

@@ -53,8 +53,8 @@ fn failed_empty_and_changed_head_passes_park_until_explicit_retry() {
     ] {
         let s = session();
         seed(&s, "settled", &command.map(str::to_string).into_iter().collect::<Vec<_>>());
-        await_state(&s, "needs_human");
-        await_persisted(&s, "needs_human");
+        await_state(&s, "needs_authority");
+        await_persisted(&s, "needs_authority");
         let before = stored(&s);
         assert_eq!(before["evidence"]["recorded"], false);
         assert!(before["evidence"]["recorded_ms"].is_number());
@@ -77,8 +77,8 @@ fn failed_empty_and_changed_head_passes_park_until_explicit_retry() {
                 "reason":"retry acceptance", "coordinator_token":COORDINATOR}),
             );
             assert!(reply.get("result").is_some(), "{reply}");
-            await_state(&s, "needs_human");
-            await_persisted(&s, "needs_human");
+            await_state(&s, "needs_authority");
+            await_persisted(&s, "needs_authority");
             common::wait_until("the acceptance ran twice", || {
                 std::fs::read_to_string(s.root.join("attempts")).unwrap_or_default() == "failed\nfailed\n"
             });
@@ -90,10 +90,10 @@ fn failed_empty_and_changed_head_passes_park_until_explicit_retry() {
 fn acceptance_timeout_parks_with_the_reason() {
     let s = session();
     seed(&s, "settled", &["sleep 120".to_string()]);
-    common::wait_until_for("run reaches needs_human", std::time::Duration::from_secs(90), || {
-        s.connect().call(1, "run.get", json!({"run_id":"run1"}))["result"]["state"] == "needs_human"
+    common::wait_until_for("run reaches needs_authority", std::time::Duration::from_secs(90), || {
+        s.connect().call(1, "run.get", json!({"run_id":"run1"}))["result"]["state"] == "needs_authority"
     });
-    await_persisted(&s, "needs_human");
+    await_persisted(&s, "needs_authority");
     let detail = stored(&s)["park_reason"]["detail"].as_str().unwrap().to_string();
     assert!(detail.contains("timed out"), "{detail}");
 }
@@ -140,8 +140,8 @@ fn decide_accept_on_verification_park_is_refused_and_never_strands_settled() {
     for accept in [&["exit 7".to_string()][..], &[]] {
         let s = session();
         seed(&s, "settled", accept);
-        await_state(&s, "needs_human");
-        await_persisted(&s, "needs_human");
+        await_state(&s, "needs_authority");
+        await_persisted(&s, "needs_authority");
         let before = stored(&s);
         let refused = s.connect().call(
             2,
@@ -159,7 +159,7 @@ fn decide_accept_on_verification_park_is_refused_and_never_strands_settled() {
             "{refused}"
         );
         assert_eq!(stored(&s), before, "refused accept leaves record untouched");
-        assert_eq!(s.connect().call(3, "run.get", json!({"run_id": "run1"}))["result"]["state"], "needs_human");
+        assert_eq!(s.connect().call(3, "run.get", json!({"run_id": "run1"}))["result"]["state"], "needs_authority");
         if !accept.is_empty() {
             let aborted = s.connect().call(
                 4,
@@ -205,8 +205,8 @@ fn dirty_tracked_worktree_before_and_after_acceptance_parks_while_untracked_pass
     mark_seeded_settled(&s);
     start(&s);
 
-    await_state(&s, "needs_human");
-    await_persisted(&s, "needs_human");
+    await_state(&s, "needs_authority");
+    await_persisted(&s, "needs_authority");
     let parked = stored(&s);
     assert_eq!(parked["evidence"]["recorded"], false, "{parked}");
     assert!(parked["evidence"]["recorded_ms"].is_number(), "{parked}");
@@ -250,8 +250,8 @@ fn dirty_tracked_worktree_before_and_after_acceptance_parks_while_untracked_pass
     mark_seeded_settled(&s2);
     start(&s2);
 
-    await_state(&s2, "needs_human");
-    await_persisted(&s2, "needs_human");
+    await_state(&s2, "needs_authority");
+    await_persisted(&s2, "needs_authority");
     let parked2 = stored(&s2);
     assert_eq!(parked2["evidence"]["recorded"], false, "{parked2}");
     assert!(parked2["evidence"]["recorded_ms"].is_number(), "{parked2}");

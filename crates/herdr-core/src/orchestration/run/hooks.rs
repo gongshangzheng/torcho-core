@@ -106,7 +106,7 @@ pub fn observe_finish(
                 chain.steps.iter().filter(|step| step.state == crate::orchestration::run::StepState::Verified).count();
             let remaining = chain.steps.get(chain.current).map(|step| step.task.leaf.clone()).unwrap_or_default();
             let observed = Observed {
-                park_kind: Some(ParkKind::NeedsHuman),
+                park_kind: Some(ParkKind::NeedsAuthority),
                 park_cause: Some(ParkCause::Other),
                 park_detail: format!(
                     "chain_incomplete: program exited after {verified} of {} steps verified; remaining step {remaining}",
@@ -138,7 +138,7 @@ pub fn observe_finish(
             _ => String::new(),
         };
         let observed = Observed {
-            park_kind: Some(ParkKind::NeedsHuman),
+            park_kind: Some(ParkKind::NeedsAuthority),
             park_cause: Some(ParkCause::Other),
             park_detail: format!(
                 "killed: terminal {} was killed before a normal exit with {exit_desc}{chain_detail}",
@@ -242,7 +242,7 @@ mod tests {
         let hook = with_lock(|| observe_finish(&mut runs, &mut leases, &terminal, 3000)).expect("hook runs");
         assert_eq!(hook, Finish::Parked(ParkCause::HolderLost));
         let parked = runs.get(&record_run_id(), 1).expect("record");
-        assert_eq!(parked.state, State::NeedsHuman);
+        assert_eq!(parked.state, State::NeedsAuthority);
         assert_eq!(parked.park_reason.as_ref().expect("named").cause, ParkCause::HolderLost);
         assert_eq!(parked.last_exit.code, None, "no exit code is synthesized");
         assert_eq!(parked.last_exit.signal, None, "no signal is synthesized");
@@ -276,7 +276,7 @@ mod tests {
         let hook = with_lock(|| observe_finish(&mut runs, &mut leases, &terminal, 3000)).expect("hook runs");
         assert_eq!(hook, Finish::Parked(ParkCause::Other), "a killed terminal parks instead of settling");
         let parked = runs.get(&record_run_id(), 1).expect("record");
-        assert_eq!(parked.state, State::NeedsHuman, "a killed terminal never settles");
+        assert_eq!(parked.state, State::NeedsAuthority, "a killed terminal never settles");
         assert_eq!(parked.parked_from, Some(State::Executing));
         assert_eq!(parked.last_exit.signal, Some(15), "the observed signal is recorded, never synthesized");
         assert!(!parked.evidence.recorded, "no acceptance pass ever ran");
@@ -339,7 +339,7 @@ mod tests {
     }
 
     #[test]
-    fn parent_exited_holder_lost_stays_needs_human_with_blocked_lease() {
+    fn parent_exited_holder_lost_stays_needs_authority_with_blocked_lease() {
         let mut address = String::new();
         let (mut reg, id) = registry_with(&mut address);
         let mut record = sample_record(State::Executing);
@@ -357,7 +357,7 @@ mod tests {
         let hook = with_lock(|| observe_finish(&mut runs, &mut leases, &terminal, 2100)).expect("hook");
         assert_eq!(hook, Finish::Parked(ParkCause::HolderLost));
         let parked = runs.get(&record.run_id, 1).expect("parked");
-        assert_eq!(parked.state, State::NeedsHuman);
+        assert_eq!(parked.state, State::NeedsAuthority);
         assert_eq!(
             leases.leases["0123456789abcdef01234567"].verification,
             crate::orchestration::types::Verification::Blocked

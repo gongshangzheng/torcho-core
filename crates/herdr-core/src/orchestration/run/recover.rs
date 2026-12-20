@@ -220,7 +220,7 @@ fn park_unknown(runs: &mut Table, record: &Run, facts: &Facts<'_>, detail: &str)
     let cause =
         terminal.and_then(|t| park_cause(record, Some(t), line_connected(facts, record))).unwrap_or(ParkCause::Other);
     let observed = Observed {
-        park_kind: Some(ParkKind::NeedsHuman),
+        park_kind: Some(ParkKind::NeedsAuthority),
         park_cause: Some(cause),
         park_detail: format!("recovery classified the run unknown: {detail}"),
         park_release: RELEASE_CONDITION.into(),
@@ -286,7 +286,7 @@ fn park_unfinished_chain(runs: &mut Table, record: &Run, facts: &Facts<'_>) -> R
     let verified = record.chain_verified_count();
     let total = record.chain.as_ref().map_or(0, |chain| chain.steps.len());
     let observed = Observed {
-        park_kind: Some(ParkKind::NeedsHuman),
+        park_kind: Some(ParkKind::NeedsAuthority),
         park_cause: Some(ParkCause::Other),
         park_detail: format!(
             "chain_restart: recovery found an unfinished chain with {verified} of {total} steps verified; existing evidence is preserved and no step was advanced or re-verified"
@@ -399,11 +399,11 @@ pub fn plan_reconcile(
                 }
             }
             Class::Unknown => {
-                if record.state == State::NeedsHuman {
+                if record.state == State::NeedsAuthority {
                     ("already parked holding its lease".to_string(), false)
                 } else {
                     park_unknown(runs, &record, facts, &detail)?;
-                    ("parked in NeedsHuman holding its lease".to_string(), true)
+                    ("parked in NeedsAuthority holding its lease".to_string(), true)
                 }
             }
             Class::Missing => {
@@ -664,11 +664,11 @@ fn reconcile_where(
                 }
             }
             Class::Unknown => {
-                if record.state == State::NeedsHuman {
+                if record.state == State::NeedsAuthority {
                     ("already parked holding its lease".to_string(), false)
                 } else {
                     park_unknown(runs, &record, facts, &detail)?;
-                    ("parked in NeedsHuman holding its lease".to_string(), true)
+                    ("parked in NeedsAuthority holding its lease".to_string(), true)
                 }
             }
             Class::Missing => {

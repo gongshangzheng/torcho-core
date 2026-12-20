@@ -1,5 +1,5 @@
 //! Fail-closed parking: when the exit fact is unknown, the run parks in
-//! ~NeedsHuman~ naming the cause it read, keeps its lease, and stops
+//! ~NeedsAuthority~ naming the cause it read, keeps its lease, and stops
 //! contributing to reclaim. Nothing here writes to a terminal record.
 
 use crate::orchestration::provisioning;
@@ -100,7 +100,7 @@ pub fn park_for_authority(
         )
     })?;
     let observed = Observed {
-        park_kind: Some(ParkKind::NeedsHuman),
+        park_kind: Some(ParkKind::NeedsAuthority),
         park_cause: Some(ParkCause::Other),
         park_detail: wait.detail.clone(),
         park_release: wait.release_condition.clone(),
@@ -198,7 +198,7 @@ pub fn park_run(
         )
     })?;
     let observed = Observed {
-        park_kind: Some(ParkKind::NeedsHuman),
+        park_kind: Some(ParkKind::NeedsAuthority),
         park_cause: Some(cause),
         park_detail: diagnostic(&current, cause, terminal.map(|t| t.address.as_str())),
         park_release: RELEASE_CONDITION.into(),
@@ -209,11 +209,11 @@ pub fn park_run(
 }
 
 /// The unknown-exit cause a parked record carries, read from the typed field.
-/// A ~NeedsHuman~ record whose cause is the serde default is a schema state
+/// A ~NeedsAuthority~ record whose cause is the serde default is a schema state
 /// this code refuses rather than interprets: it cannot tell why no cause was
 /// recorded, so it says so instead of guessing.
 pub fn unknown_exit_cause(record: &Run) -> Result<Option<ParkCause>, RpcError> {
-    if record.state != crate::orchestration::run::State::NeedsHuman {
+    if record.state != crate::orchestration::run::State::NeedsAuthority {
         return Ok(None);
     }
     let park = record.park_reason.as_ref().ok_or_else(|| {
@@ -223,13 +223,13 @@ pub fn unknown_exit_cause(record: &Run) -> Result<Option<ParkCause>, RpcError> {
             "inspect the record; a parked run names its cause",
         )
     })?;
-    if park.kind != ParkKind::NeedsHuman {
+    if park.kind != ParkKind::NeedsAuthority {
         return Ok(None);
     }
     match park.cause {
         ParkCause::Unspecified => Err(RpcError::new(
             "precondition_unmet",
-            format!("run {} is parked in NeedsHuman with no typed cause", record.run_id),
+            format!("run {} is parked in NeedsAuthority with no typed cause", record.run_id),
             "inspect the record; a park reason written before the cause field existed cannot be interpreted",
         )),
         cause if cause.is_unknown_exit() => Ok(Some(cause)),
@@ -311,10 +311,10 @@ mod tests {
 
         let parked =
             park_run(&mut table, "0123456789abcdef01234567", 1, Some(terminal), None, 3000).expect("holder_lost parks");
-        assert_eq!(parked.state, State::NeedsHuman);
+        assert_eq!(parked.state, State::NeedsAuthority);
         assert_eq!(parked.parked_from, Some(State::Executing));
         let park = parked.park_reason.as_ref().expect("the park is named");
-        assert_eq!(park.kind, ParkKind::NeedsHuman);
+        assert_eq!(park.kind, ParkKind::NeedsAuthority);
         assert_eq!(park.cause, ParkCause::HolderLost, "the cause is a value, not prose");
         assert!(park.detail.contains("holder_lost"), "names the reason: {}", park.detail);
         assert!(
@@ -352,9 +352,9 @@ mod tests {
             Event::Resume,
             &observed,
         )
-        .expect_err("resume cannot touch NeedsHuman");
+        .expect_err("resume cannot touch NeedsAuthority");
         assert_eq!(resumed.kind, crate::orchestration::run::transition::KIND_ILLEGAL);
-        assert_eq!(table.get("0123456789abcdef01234567", 1).expect("still parked").state, State::NeedsHuman);
+        assert_eq!(table.get("0123456789abcdef01234567", 1).expect("still parked").state, State::NeedsAuthority);
     }
 
     #[test]
@@ -368,7 +368,7 @@ mod tests {
         let mut table = parked_table(record);
         let parked = park_run(&mut table, "0123456789abcdef01234567", 1, Some(terminal), None, 3000)
             .expect("an unadopted terminal parks");
-        assert_eq!(parked.state, State::NeedsHuman);
+        assert_eq!(parked.state, State::NeedsAuthority);
         let park = parked.park_reason.as_ref().expect("named");
         assert!(park.detail.contains("stopped_by_restart"), "names the restart: {}", park.detail);
         assert!(
@@ -383,7 +383,7 @@ mod tests {
         let mut table = parked_table(sample_record(State::Executing));
         let parked =
             park_run(&mut table, "0123456789abcdef01234567", 1, None, None, 3000).expect("nothing to adopt parks");
-        assert_eq!(parked.state, State::NeedsHuman);
+        assert_eq!(parked.state, State::NeedsAuthority);
         let park = parked.park_reason.as_ref().expect("named");
         assert!(park.detail.contains("absent from the registry"), "names the absence: {}", park.detail);
         assert!(park.detail.contains("t7"), "names the address: {}", park.detail);
@@ -410,7 +410,7 @@ mod tests {
         let mut table = parked_table(record);
         let parked = park_run(&mut table, "0123456789abcdef01234567", 1, Some(&reg.terminals[&id]), Some(false), 3000)
             .expect("a down line parks");
-        assert_eq!(parked.state, State::NeedsHuman);
+        assert_eq!(parked.state, State::NeedsAuthority);
         let park = parked.park_reason.as_ref().expect("named");
         assert!(park.detail.contains("laptop"), "names the machine: {}", park.detail);
         assert!(park.detail.contains("not connected"), "names the line: {}", park.detail);
@@ -424,9 +424,9 @@ mod tests {
         // current record: it fails to parse instead of defaulting the cause.
         let legacy = r#"{"kind":"needs_human","detail":"holder_lost: terminal t7 has reason holder_lost","release_condition":"a decide"}"#;
         assert!(serde_json::from_str::<crate::orchestration::run::ParkReason>(legacy).is_err());
-        let mut record = sample_record(State::NeedsHuman);
+        let mut record = sample_record(State::NeedsAuthority);
         record.park_reason = Some(crate::orchestration::run::ParkReason {
-            kind: ParkKind::NeedsHuman,
+            kind: ParkKind::NeedsAuthority,
             cause: ParkCause::Unspecified,
             detail: "observed".into(),
             release_condition: "a decide".into(),

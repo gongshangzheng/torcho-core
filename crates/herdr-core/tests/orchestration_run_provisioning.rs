@@ -568,7 +568,7 @@ mode = "forbidden"
     assert_eq!(err.kind, KIND_PATH_ESCAPE);
 
     let parked = runs.get("run-escape", 1).expect("parked run");
-    assert_eq!(parked.state, State::NeedsHuman);
+    assert_eq!(parked.state, State::NeedsAuthority);
     assert_eq!(park_wait_reason(parked), Some(WaitReason::NeedsAuthority));
     let reason = parked.park_reason.as_ref().expect("park reason");
     assert!(reason.detail.contains("waitReason=needs_authority"), "{}", reason.detail);

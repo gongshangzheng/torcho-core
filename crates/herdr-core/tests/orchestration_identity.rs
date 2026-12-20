@@ -69,7 +69,7 @@ fn terminal_and_exec_filter_inherited_and_explicit_coordinator_credentials() {
 fn report_capabilities_are_target_bound_and_survive_exit_and_verification() {
     use common::orchestration::{TOKEN, seed, stored};
     for (state, acceptance, settled_state) in [
-        ("settled", &[][..], Some("needs_human")),
+        ("settled", &[][..], Some("needs_authority")),
         ("settled", &["true"][..], Some("verified")),
         ("reaped", &[][..], None),
         ("terminated", &[][..], None),
@@ -216,7 +216,7 @@ fn wrong_coordinator_token_refuses_merge_remove_and_decide_without_state_change(
 
     let s2 = common::orchestration::session();
     common::orchestration::seed(&s2, "settled", &[]);
-    common::wait_until("run reaches needs_human", || common::orchestration::stored(&s2)["state"] == "needs_human");
+    common::wait_until("run reaches needs_authority", || common::orchestration::stored(&s2)["state"] == "needs_authority");
     let before = common::orchestration::stored(&s2);
     for decision in ["accept", "retry", "abort"] {
         let reply = s2.connect().call(
