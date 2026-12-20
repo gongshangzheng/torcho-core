@@ -1,0 +1,139 @@
+#+TITLE: 多任务批量读取与并行派发详细设计
+
+* Context
+
+本设计作为 ~item 168~（~2d3a35f~，只读参考 ~torcho-state-machine-astra/~）的独立子 Change，按主人批准的默认策略落地，并在实施顺序上排在 ~core-engine~ 与 ~core-wiring~ 之后。
+
+既有基线存在四项已核实的冲突：
+
+- 主线 ~crates/herdr-core/src/orchestration/graph.rs~（第 175、224 行）调用 ~openspec task graph --change <change> --json~ 时缺少 ~--full~；对接 ~item 156~（~volute~ ~dcc631c8~）后，最小载荷省略 ~files~、~resources~、~driver~、~taskRole~、~effort~ 与层级属性抽屉，而 ~#[serde(default)]~ 会将其静默反序列化为空值，导致写域冲突漏检。
+- 旧草案（~cichlid/openspec/changes/batch-parallel-task-dispatch/~）仍以 ~Run~、~Lease~ 及多文件异步 ~flush_saved~ 为前提，与 ~item 168~ 冻结的三实体根状态机、四个具名后端事务、~core-engine~ 单快照原子提交和双向一对一 ~Worktree~-~Agent~ 独占契约冲突。
+- 旧草案 ~NormalizedRequest~ 使用 128 位 FNV-1a，缺少 ~worktreeUUID~、~sourceSha256~、~scope~、项级独立配置以及多 ~change~ 字段。
+- 旧草案排除了批量读取，主线 ~crates/herdr-core/src/cli/orch.rs~ 除无参 ~reap~ 外多为单目标命令，不利于模型自然并行。
+
+* Goals / Non-Goals
+
+** Goals
+
+- 直接复用 ~item 156~ 批量任务读取与状态流转接口，消除第二套任务读取格式和仓内图文件。
+- 将 ~torcho~ 核心读取与控制入口扩展为原生支持多目标批量调用（单项为长度 1 的特例），同时保留既有单项接口兼容。
+- 基于 ~item 168~ 的 ~core-engine~ 单快照事务、四个具名后端事务与双向一对一 ~Worktree~-~Agent~ 独占模型实现整批全有或全无准入、幂等审计与提交后故障隔离。
+- 明确与 ~item 128~ 范围模型、~item 106~ 有序任务链以及 ~Group~ 协作契约的组合边界。
+
+** Non-Goals
+
+- 不在 ~torcho~ 仓实现 Org 解析或第二套任务读取/图持久化文件。
+- 不实现自动派发未选中任务、跨波次自动补派、自动合并或自动完成任务。
+- 不在根状态机引入 ~NeedsHuman~ / ~needs_authority~，不保留 ~Retry~、Node ~generation~、Group ~Resume~ 或 ~lease.*~。
+
+* Decisions
+
+** 实施前置依赖与排期门禁
+
+本变更 Wave 1–5 明确排在 ~item 168~ 的两项底座变更之后实施：
+
+- ~core-engine~：提供单 writer、单快照文件、原子 rename + 目录 fsync 的持久化引擎，统一提交实体行 revisionCAS、事件幂等回执与意图 outbox。
+- ~core-wiring~：将派发、退出门、预检与角色词汇迁移至 ~Node~、~Agent~、~Group~、~Worktree~ 新实体面，并删除旧 ~orchestration/state/~ 与五个 ~lease.*~ RPC。
+
+在 ~core-engine~ 与 ~core-wiring~ 合入主线前，本变更仅推进 Wave 0 的 OpenSpec 契约冻结与 ~item 156~ 接口字段核验；不得提前在即将被删除的旧 ~runs~/~leases~ 层编写批量派发实现。
+
+** 统一批量读取层（对齐 ~item 156~）
+
+OpenSpec 任务层直接复用 ~item 156~（~dcc631c8~），不重复实现：
+
+- 批量详情：~openspec task show <task-id...> --change <id> [--full] [--sections <names>] [--json]~。保持输入顺序；单选择器 JSON 返回 ~{ change, task, ... }~，多选择器返回 ~{ change, tasks: [...], ... }~；任一选择器缺失即整批原子失败（退出码 ~1~，JSON 不含 ~task~/~tasks~）。默认仅输出最小决策字段；需要 ~files~、~resources~、~driver~、~taskRole~、~effort~、~parent~、~children~、~dependencyTasks~ 与 ~properties~ 时显式传入 ~--full~。
+- 就绪叶与波次：~openspec task next --runnable --waves --change <id> [--full] --json~。
+- 准入全图快照：~torcho~ 的 ~graph.rs~ 必须显式调用 ~openspec task graph --change <c> --full --json~，读取并记录 ~sourceSha256~（与 ~item 156~ OS 临时缓存机制兼容，禁止写入仓内 ~task-graph.json~ / ~graph.json~）。若反序列化发现缺失准入必需字段（如 ~files~、~resources~、~entry~），必须返回类型化错误而不是以 ~#[serde(default)]~ 静默填为空值。
+- 跨仓对齐门禁：~volute/src/commands/task.ts~ 的最小载荷未输出 ~entry~（~ready~/~blockedBy~）与 ~delivery~（~delivered~/~closed~/~cancelled~），Wave 0 须锁定 ~task graph --full~ 是否完整输出二者，或改为组合调用 ~task graph --full --json~ 与 ~task next --runnable --waves --full --json~。
+
+Torcho 侧批量读取入口全部保持零副作用与默认最小载荷：
+
+- ~torcho get <id...> [--full]~（RPC ~run.get_batch~，保留单项 ~run.get~）：按输入顺序返回 ~nodeUUID~、~agentUUID~、~worktreeUUID~、~attempt~、状态、revision 与 ~Verifying~/阻塞/终态摘要；~--full~ 展开完整属性、验收证据与回合记录。CLI 单 ID JSON 返回对象、多 ID 返回数组（对齐 ~task show~）；RPC 层统一返回 ~items~ 数组；存在任一未知 ID 时整批原子报错并列出全部缺失 ID。
+- ~torcho batch <request-id...>~（RPC ~batch.get~）：支持一个或多个 ~request_id~，按输入顺序返回批次状态、服务端 ~fingerprint~、~sourceSha256~、逐项结果与绑定实体身份。跨 Core 或不存在的 ~request_id~ 返回类型化 ~not_found~，不泄露凭证或持有者令牌。
+- ~torcho graph <change...> [--full]~（RPC ~graph.list~）：支持多 ~change~ 一次读取；底层逐 ~change~ 调用 ~openspec task graph --change <c> --full --json~。默认返回轻量汇总与波次，~--full~ 展开逐叶写域、独占资源与冲突持有者。
+- ~torcho read <id...> [--tail <n>]~（RPC ~run.read_batch~）：并行读取多个活跃 ~Agent~ 终端尾部，每项带独立长度上限与截断标记。
+- ~torcho workspace preflight <worktreeUUID...>~（RPC ~workspace.preflight_batch~）：批量执行六门预检，按 ~item 168~ 以 ~Worktree~ 状态、唯一键 ~(agentUUID, worktreeUUID)~ 的 retention 意图状态及活跃 ~Agent~ 绑定替代原 ~lease~ 门。
+
+** 统一批量派发两段式提交（对齐 ~item 168~）
+
+OpenSpec 任务状态批量变更复用 ~openspec task batch --action start|done --task id:<org-id> [--task ...] --change <id> [--preview] [--preview-hash <hash>] [--json]~；~torcho~ 不将 ~task batch --action start~ 当作准入或启动证明。
+
+~torcho~ 批量派发入口（RPC ~batch.dispatch~，CLI 映射批量派发命令，保留既有单项 ~run.delegate~ 兼容）执行三阶段流程：
+
+*** 阶段 0：提交前只读准备（零副作用）
+
+- 校验必填的持久化幂等标识 ~request_id~；缺失直接拒绝。
+- 首版支持同仓跨 ~change~ 与 OpenSpec/direct 混合来源（对齐 ~item 128~），拒绝跨仓。每个条目支持批级默认配置与项级覆盖（覆盖项包含 ~role~、~program~、~accept~、~worktreeUUID~ 等）。
+- 稳定身份归一化：OpenSpec 任务以 ~orgId~ 为持久身份（位置选择器仅在入口解析），direct 任务以 direct 任务键为持久身份，两类命名空间分离。若存在任意重复、非法或缺失选择器，整批提交前原子拒绝（退出码 ~12~），JSON 列出全部问题选择器。
+- 服务端指纹：由服务端对规范化 JSON 计算 SHA-256 ~content_fingerprint~，覆盖 ~core_id~、存储身份、仓库身份、~change~ 列表、稳定任务 ID、各条目最终生效的启动配置与 ~worktreeUUID~、~sourceSha256~ 以及调用方 ~scope~ 摘要。调用方不能提供或覆盖该指纹。
+- 逐 ~change~ 调用 ~openspec task graph --change <c> --full --json~ 读取完整图快照（保留未选中叶的依赖上下文，记录 ~sourceSha256~）。
+- 调用 ~RoleClass~/~Profile~ 校验器核验能力上限（不写运行时实体，不维持并行冲突表）。
+- 若调用方携带 ~item 128~ 冻结 ~scope~，逐项执行包含检查；任一项越界或无法判定则整批拒绝。
+- 核验启动对账完成状态与主机资源采样新鲜度。任一项失败即整批拒绝，不写入幂等记录，不创建任何实体或副作用。
+
+*** 阶段 1：~core-engine~ 单快照原子准入提交（全有或全无）
+
+- 在 ~core-engine~ 单 writer 锁内先于准入按 ~(core_id, store_id, request_id)~ 查找已提交记录：
+  - 已提交且 ~content_fingerprint~ 一致：返回原批次记录及各 ~Node~/~Agent~ 当前最新状态，零新增副作用。
+  - 已提交且 ~content_fingerprint~ 不一致：返回类型化 ~idempotency_conflict~ 拒绝，零副作用。
+  - 处理中（~in_progress~）：返回进行中状态与原批次引用，CLI 以独立非成功退出码 ~14~ 退出，零副作用。
+  - 未命中：进入整批准入判定。
+- 双向一对一 ~Worktree~-~Agent~ 独占校验（先于 ~Admission~ 事务）：
+  - 每个并行启动的新执行 ~Agent~ 必须拥有独立且全局唯一的 ~worktreeUUID~。
+  - 批内两项若试图将不同 ~Agent~ 绑定到同一 ~worktreeUUID~，或某项指向已被其他未退出 ~Agent~ 持有的 ~Leased~ ~Worktree~，整批拒绝并报告持有者冲突。
+  - 绑定 ~Ready~/~Retained~ ~Worktree~ 时执行 ~Worktree.BindAgent~；仅当向同一已绑定 ~Agent~ 的 ~nodeQueue~ 尾部排队时，才在 ~Leased~ 状态执行 sole-holder 校验。
+- 容量与冲突仲裁：沿用现有 ~torcho~ 准入容量配置与内存/CPU 窗口规则，不新增绕过开关；窗口须同时容纳整批全部待执行项，不足则整批拒绝并报告所需与可用名额，不排队、不启动子集。同时仲裁批内各项之间以及与其他活跃 ~Node~/~Agent~/~Worktree~ 的写域与独占资源冲突。任一项不满足即回滚，不写入已拒绝的幂等记录，允许条件满足后以同一 ~request_id~ 重试。
+- 单快照原子提交屏障：全部通过后，在 ~core-engine~ 同一次单快照提交（原子 rename + 目录 fsync）中落盘：批次审计记录（~request_id~、~core_id~、~store_id~、~content_fingerprint~、~sourceSha256~、初始逐项绑定与状态）、全部获准 ~Node~ 的 ~queueReservation~、全部 ~Agent.nodeQueue~ 追加条目（~Admission~ 事务）、事件幂等回执与意图 outbox。取消旧草案中跨多文件异步 ~flush_saved~ 的伪屏障做法。
+
+*** 阶段 2：提交后 ~DispatchStart~、外部启动与故障隔离
+
+- 整批提交落盘后，逐项执行 ~DispatchStart~ 后端事务（原子提交 ~Node.Activate~、~Agent.DispatchStart~、双方 revision 与队头执行令牌 ~(nodeUUID, attempt)~ 更新），随后启动终端并绑定 ~SessionHandle~。
+- 逐项区分四种状态：~refused~（提交前整批拒绝）、~started~（已观察到真实启动）、~failed~（提交后已知启动失败）、~unknown~（连接中断或进程状态不明）。
+- 故障隔离：提交后某项失败或进入 ~unknown~ 时，已启动的兄弟项不自动终止或回滚，保留并逐项报告；失败项留存审计记录（~nodeUUID~、~agentUUID~、~worktreeUUID~、~attempt~、阶段与原因），顶层状态不报告 ~started~，不自动重派。~unknown~ 项保留 ~worktreeUUID~ 绑定与 ~Node~ 占用，等待 ~ExecutorLost~ 意图（携带 ~(nodeUUID, attempt)~）与恢复流程核查。
+- 完成门：各 ~Node~ 的 ~NormalTurnEnd~ 或 ~DeterministicCompleted~ 仅推进至 ~Verifying~，只有 ~VerificationPassed~ 进入 ~Completed~。
+
+** 幂等作用域与生命周期清理
+
+幂等映射与批次审计记录共享同一生命周期，不单独设置缓存过期时间。批内存在任一非终态 ~Node~（不在 ~Completed~、~Failed~、~Cancelled~）或任一未退出 ~Agent~ 绑定时，禁止清理该批次记录。清理时必须在同一次 ~core-engine~ 单快照提交中一并删除 ~request_id~ 映射与审计记录，不留半态；清理后相同 ~request_id~ 按新请求处理，不触发自动重派。记录不得包含任何凭证或持有者令牌。
+
+** 其他核心执行入口的批量控制
+
+- ~torcho kill <id...>~：逐项执行 ~Cancel~ / ~Agent exit~ 事务，保留唯一键 ~(agentUUID, worktreeUUID)~ 的 retention 意图与 ~(nodeUUID, attempt)~ 的 ~ExecutorLost~ 回执，逐项返回观测结果。
+- ~torcho close <id...>~：仅关闭已收割/终态条目，不删除物理 worktree，逐项报告结果。
+- ~torcho reap [id...]~：保留无参收割全部 ~Settled~ 行为，增加指定 ID 列表模式。
+- ~torcho send~ 多目标投递：若投递目标为 ~Group~，严格遵守 ~item 168~（~Waiting~ 期间仅落历史不自动唤醒、~Wake~ 仅由唯一群主 ~ownerAgentUUID~ 触发且为单实体提交、~Active~ 广播经有序幂等 ~DeliverMessage~ 意图投递并排除发信人）。
+
+** CLI 退出码与 JSON 输出
+
+- ~0~：全批均已观察到启动（顶层 ~started~）。
+- ~12~：提交前整批拒绝（顶层 ~refused~，零记录、零副作用、可同键重试）。
+- ~13~：提交后部分或单项启动失败，含 ~unknown~（顶层 ~partial~ 或 ~failed~，保留兄弟项、不自动重派）。
+- ~14~：同 ~request_id~ 并发重复请求命中处理中原批次（顶层 ~in_progress~，零副作用）。
+
+无论成功或拒绝，JSON 均包含顶层 ~status~、~request_id~、~sourceSha256~（已读图时）及逐项 ~items~（含稳定任务身份、~nodeUUID~、~agentUUID~、~worktreeUUID~、~attempt~、~state~、~kind~、~reason~）。单次 CLI 调用对应一次 API 调用，不在客户端循环伪装批量。
+
+** 与 ~item 128~ 范围模型及 ~item 106~ 的边界对齐
+
+- ~item 128~ 拥有 ~change~、~task~、~task_set~ 三种冻结范围、不可变性、旧运行兼容及子派发包含检查；~item 126~ 拥有批量读取、幂等批量派发、容量仲裁与故障隔离。
+- ~scope~ 本身不触发批量派发；受限协调者调用批量派发时，批内每一项须包含于其已冻结 ~scope~ 内，越界即退出码 ~12~ 整批拒绝。
+- 若批次同时包含 Planner 与执行 worker，Planner 的协调身份不占用执行任务键与实现写域，但其实际规划产物写域仍参与批内互斥仲裁。
+- ~item 106~ 管理单 ~Agent~ 顺次执行多个任务并逐步验收；本变更管理多个独立 ~(Agent, worktreeUUID)~ 并行执行。
+- 术语差异说明：~item 168~ 根矩阵无 ~needs_human~ 或 ~needs_authority~ 状态。本变更不新增该类根状态；如上游授权变更后续引入，再同步本变更的结果视图映射。
+
+* Risks / Trade-offs
+
+- 外部 OpenSpec 图与本地 ~core-engine~ 单快照无法处于同一内存锁；通过记录 ~sourceSha256~ 明确快照边界，而非宣称跨仓原子事务。
+- 实施必须等待 ~core-engine~ 与 ~core-wiring~ 合入主线；若提前开工，会产生对即将删除的旧 ~runs~/~leases~ 层的返工。
+- ~volute~（~item 156~）的 ~task graph --full~ 是否返回 ~entry~ 与 ~delivery~ 须在 Wave 0 锁定，否则 ~graph.rs~ 无法仅靠单一命令完成就绪判定。
+- 退出码 ~14~ 须在 Wave 0 与既有 CLI 退出码表核对无冲突。
+
+* Migration Plan
+
+本变更仅在 Wave 0 冻结 OpenSpec 契约；旧单项 ~run.delegate~、~run.get~ 等入口在实施后保持兼容。Wave 1–5 必须在 ~core-engine~ 与 ~core-wiring~ 合入主线并验收通过后启动。隔离端到端验证通过前不安装或重启生产 core。
+
+* Open Questions
+
+已按主人批准的默认策略收敛全部设计决策。仅留两项实现前核验项归入 Wave 0：
+
+- 核验 ~openspec~ 仓（~item 156~）~task graph --full --json~ 是否输出 ~entry~ 与 ~delivery~ 字段（或确定与 ~task next --runnable --waves --full --json~ 的组合契约）。
+- 核对退出码 ~14~ 与现有 ~torcho~ CLI 退出码表无冲突。

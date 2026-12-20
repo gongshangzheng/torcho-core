@@ -1,0 +1,170 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+OPENSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+#+DESCRIPTION: item 126 实施任务清单。Wave 0 可直接执行；Wave 1 至 Wave 5 的代码实施明确排在 item 168 的 core-engine 与 core-wiring 合入主线并完成验收之后。
+
+* TODO Wave 0：契约核验与前置依赖门禁
+:PROPERTIES:
+:ID: b1260000-0000-4000-8000-000000000000
+:END:
+在启动任何生产代码实施之前，完成跨仓契约字段核验并确认 ~core-engine~ 与 ~core-wiring~ 已合入主线。
+
+** TODO 核验 item 156 图字段、退出码 14 与 item 126 契约冻结
+:PROPERTIES:
+:ID: b1260001-0000-4000-8000-000000000001
+:FILES: openspec/changes/batch-parallel-task-dispatch/proposal.org,openspec/changes/batch-parallel-task-dispatch/design.org,openspec/changes/batch-parallel-task-dispatch/specs/orchestration/batch-parallel-dispatch/spec.org,openspec/changes/batch-parallel-task-dispatch/tasks.org
+:ACCEPTANCE: openspec validate batch-parallel-task-dispatch --strict
+:END:
+核验 ~openspec~ 仓（~item 156~ ~dcc631c8~）的 ~task graph --full --json~ 是否完整输出 ~entry~ 与 ~delivery~ 字段（否则锁定与 ~task next --runnable --waves --full --json~ 的组合契约），核对退出码 ~14~ 与现有 ~torcho~ CLI 退出码表无冲突，并确认文档无 ~Retry~、Node ~generation~、Group ~Resume~ 与 ~lease.*~ 残留。
+*** Acceptance Criteria
+~openspec validate batch-parallel-task-dispatch --strict~ 通过，两项 Wave 0 核验结论记录完毕。
+
+** TODO 确认前置变更 core-engine 与 core-wiring 已合入主线（外部阻塞门禁）
+:PROPERTIES:
+:ID: b1260002-0000-4000-8000-000000000002
+:DEPENDS_ON: b1260001-0000-4000-8000-000000000001
+:FILES: openspec/changes/batch-parallel-task-dispatch/design.org
+:ACCEPTANCE: openspec validate batch-parallel-task-dispatch --strict
+:END:
+外部实施前置门禁：等待 ~item 168~（~2d3a35f~）子变更 ~core-engine~ 与 ~core-wiring~ 合入主线并通过验收后，再将本节点标记完成并启动 Wave 1–5 编码，避免在将被删除的旧 ~runs~/~leases~ 层重复开发。
+*** Acceptance Criteria
+主线已存在 ~core-engine~ 单快照提交与 ~core-wiring~ 新实体面（~Node~、~Agent~、~Group~、~Worktree~），且旧 ~lease.*~ 替代契约已生效。
+
+* TODO Wave 1：核心底座并行实施（3 路文件互斥）
+:PROPERTIES:
+:ID: b1260100-0000-4000-8000-000000000100
+:END:
+在 ~core-engine~ 与 ~core-wiring~ 合入后，并行完成图快照适配、单快照批次审计幂等记录及全有或全无准入规划。
+
+** TODO 升级 graph.rs 显式传递 --full 与解析 sourceSha256
+:PROPERTIES:
+:ID: b1260101-0000-4000-8000-000000000101
+:DEPENDS_ON: b1260002-0000-4000-8000-000000000002
+:FILES: crates/herdr-core/src/orchestration/graph.rs,crates/herdr-core/src/orchestration/graph/tests.rs
+:RESOURCES: shared-cargo
+:ACCEPTANCE: cargo test -p herdr-core --lib orchestration::graph
+:END:
+将图读取调用参数改为显式包含 ~--full~ 与 ~--json~，解析并暴露 ~sourceSha256~；缺失 ~files~、~resources~ 或 ~entry~ 等关键准入字段时显式报错（禁止 ~#[serde(default)]~ 静默置空）；支持同仓多 ~change~ 快照读取且不写仓内 ~task-graph.json~。
+*** Acceptance Criteria
+隔离单元测试验证 ~--full~ 参数、缺失声明字段报错、~sourceSha256~ 解析与同仓多 ~change~ 读取。
+
+** TODO 实现单快照原子提交的批次审计与 SHA-256 幂等记录
+:PROPERTIES:
+:ID: b1260102-0000-4000-8000-000000000102
+:DEPENDS_ON: b1260002-0000-4000-8000-000000000002
+:FILES: crates/herdr-core/src/orchestration/batch.rs,crates/herdr-core/src/orchestration/batch/tests.rs
+:RESOURCES: shared-cargo
+:ACCEPTANCE: cargo test -p herdr-core --lib orchestration::batch
+:END:
+实现 ~BatchRecord~、~BatchItem~ 与服务端 SHA-256 ~content_fingerprint~（覆盖 ~core_id~、~store_id~、稳定 ~orgId~/direct 键、批级默认与项级覆盖配置、~worktreeUUID~、~sourceSha256~ 与 ~scope~ 摘要）；提供 ~(core_id, store_id, request_id)~ 判定（未命中、同内容命中、异内容冲突、~in_progress~）及受非终态 ~Node~/活跃 ~Agent~ 绑定保护的同事务清理函数；严禁保存凭证或持有者令牌。
+*** Acceptance Criteria
+隔离单元测试验证指纹稳定性与不可覆盖、提交前无拒绝记录、跨 Core 不命中、非终态禁清理与清理无半态。
+
+** TODO 实现选中集合全有或全无准入与双向 Worktree 独占校验
+:PROPERTIES:
+:ID: b1260103-0000-4000-8000-000000000103
+:DEPENDS_ON: b1260002-0000-4000-8000-000000000002
+:FILES: crates/herdr-core/src/orchestration/admission/mod.rs,crates/herdr-core/src/orchestration/admission/tests.rs
+:RESOURCES: shared-cargo
+:ACCEPTANCE: cargo test -p herdr-core --lib orchestration::admission
+:END:
+以显式选中集合为候选同时保留完整图依赖；沿用现有容量配置与窗口规则（整批同时容纳、无绕过开关、不排队、不启子集）；新增批内与跨活跃实体的写域及独占资源仲裁、双向一对一 ~Worktree~-~Agent~ 独占校验钩子（区分 ~BindAgent~ 与同 ~Agent~ ~Leased~ sole-holder 排队），以及 ~item 128~ 冻结 ~scope~ 逐项包含校验和 Planner 分层写域接口。
+*** Acceptance Criteria
+隔离准入测试验证未选叶不占槽、任一项依赖/写域/容量/独占/越界失败导致整批零保留并给出逐项原因。
+
+* TODO Wave 2：批量读写与派发处理器并行实施（2 路文件互斥）
+:PROPERTIES:
+:ID: b1260200-0000-4000-8000-000000000200
+:END:
+并行实现独立的批量读取与批量派发 API 处理器模块，不触碰共享接线文件。
+
+** TODO 实现批量读取处理器模块（get/batch/graph/read/preflight）
+:PROPERTIES:
+:ID: b1260201-0000-4000-8000-000000000201
+:DEPENDS_ON: b1260101-0000-4000-8000-000000000101, b1260102-0000-4000-8000-000000000102
+:FILES: crates/herdr-core/src/api/orchestration/batch_read.rs,crates/herdr-core/src/api/orchestration/batch_read/tests.rs
+:RESOURCES: shared-cargo
+:ACCEPTANCE: cargo test -p herdr-core --lib api::orchestration::batch_read
+:END:
+实现 ~run.get_batch~（默认最小载荷、~--full~ 展开）、多键 ~batch.get~、多 ~change~ ~graph.list~、~run.read_batch~（每项独立长度上限）与多 ~worktreeUUID~ ~workspace.preflight_batch~（读取 ~Worktree~ 状态、retention 意图与活跃绑定）；按输入顺序返回，任一 ID 缺失时整批原子报错并列出全部缺失 ID，零副作用、无令牌泄露。
+*** Acceptance Criteria
+隔离测试验证保序、最小与 ~--full~ 载荷差异、缺失 ID 原子报错、跨 Core ~batch.get~ 隔离与零副作用。
+
+** TODO 实现批量派发处理器与提交后 DispatchStart 故障隔离
+:PROPERTIES:
+:ID: b1260202-0000-4000-8000-000000000202
+:DEPENDS_ON: b1260101-0000-4000-8000-000000000101, b1260102-0000-4000-8000-000000000102, b1260103-0000-4000-8000-000000000103
+:FILES: crates/herdr-core/src/api/orchestration/batch_dispatch.rs,crates/herdr-core/src/api/orchestration/batch_dispatch/tests.rs
+:RESOURCES: shared-cargo
+:ACCEPTANCE: cargo test -p herdr-core --lib api::orchestration::batch_dispatch
+:END:
+串联阶段 0（图快照、角色上限、~item 128~ 范围包含检查、重复/非法/跨仓选择器整批拒绝、SHA-256 指纹）、阶段 1（锁内幂等判定、~Worktree.BindAgent~ / sole-holder 门禁、~core-engine~ 单快照原子提交屏障）与阶段 2（逐项 ~DispatchStart~ 事务与外部启动、兄弟项保留、失败审计、~unknown~ 占用保留、不自动重派）；遵循 ~Group~ 唯一群主与非发信人广播边界。
+*** Acceptance Criteria
+隔离测试验证提交前拒绝零记录零副作用、同键并发仅一次提交、~in_progress~ 状态、提交后单项失败保留兄弟项并记录审计、无 ~unknown~ 自动重派。
+
+* TODO Wave 3：共享 API 接线与 Schema 再生
+:PROPERTIES:
+:ID: b1260300-0000-4000-8000-000000000300
+:END:
+单叶子集中修改共享模块导出、方法表、类型定义与 OpenRPC Schema，避免并行冲突。
+
+** TODO 接线批量 RPC 方法表并重新生成 OpenRPC Schema
+:PROPERTIES:
+:ID: b1260301-0000-4000-8000-000000000301
+:DEPENDS_ON: b1260201-0000-4000-8000-000000000201, b1260202-0000-4000-8000-000000000202
+:FILES: crates/herdr-core/src/orchestration/mod.rs,crates/herdr-core/src/api/orchestration/mod.rs,crates/herdr-core/src/api.rs,crates/herdr-core/src/api/types/orchestration.rs,schema/hc.openrpc.json
+:RESOURCES: shared-cargo
+:ACCEPTANCE: HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0
+:END:
+导出 ~batch~、~batch_read~、~batch_dispatch~ 模块与类型，注册批量 RPC 方法并保持既有单项接口兼容；使用 ~HC_UPDATE_SCHEMA=1~ 重新生成 ~schema/hc.openrpc.json~。
+*** Acceptance Criteria
+方法表与 ~schema/hc.openrpc.json~ 一致，~m0~ 校验通过且既有单项接口无回归。
+
+* TODO Wave 4：CLI、文档与技能并行同步（2 路文件互斥）
+:PROPERTIES:
+:ID: b1260400-0000-4000-8000-000000000400
+:END:
+并行更新 CLI 批量参数与退出码以及监督手册和技能文档测试。
+
+** TODO 接入批量读取/控制/派发 CLI 与退出码 0/12/13/14
+:PROPERTIES:
+:ID: b1260401-0000-4000-8000-000000000401
+:DEPENDS_ON: b1260301-0000-4000-8000-000000000301
+:FILES: crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/cli/tests.rs
+:RESOURCES: shared-cargo
+:ACCEPTANCE: cargo test -p herdr-core --lib cli::tests
+:END:
+扩展 ~get~、~batch~、~graph~、~read~、~workspace preflight~、~kill~、~close~、~reap~、~send~（遵循 ~Group~ 规则）与批量派发命令；实现单 ID JSON 返回对象、多 ID 返回数组（对齐 ~item 156~）与退出码 ~0/12/13/14~ 映射；保证单次 CLI 调用对应一次 API 调用。
+*** Acceptance Criteria
+CLI 测试通过，验证参数解析、保序输出、退出码分类与一次调用语义。
+
+** TODO 同步监督手册、技能入口与契约文档测试
+:PROPERTIES:
+:ID: b1260402-0000-4000-8000-000000000402
+:DEPENDS_ON: b1260301-0000-4000-8000-000000000301
+:FILES: crates/herdr-core/src/skill/supervision.md,skills/torcho/SKILL.md,crates/herdr-core/tests/cli_docs.rs,crates/herdr-core/tests/skill.rs
+:RESOURCES: shared-cargo
+:ACCEPTANCE: cargo test -p herdr-core --test cli_docs --test skill
+:END:
+指引模型默认采用批量读取（对齐 ~openspec task show <id...> [--full]~ 与 ~torcho get/batch/graph~）与显式批量派发，记录幂等标识、服务端指纹、退出码 ~0/12/13/14~、与 ~item 128~ 范围及 ~item 168~ 双向独占的边界，以及 MCP 能力边界。
+*** Acceptance Criteria
+~cli_docs~ 与 ~skill~ 测试通过，手册与实现命令、参数及退出码一致。
+
+* TODO Wave 5：隔离真实 Core 与 PTY 端到端验收
+:PROPERTIES:
+:ID: b1260500-0000-4000-8000-000000000500
+:END:
+在隔离会话与临时目录中完成全链路验收。
+
+** TODO 运行隔离真实 Core 与 PTY 的批量读写及并行派发 E2E 测试
+:PROPERTIES:
+:ID: b1260501-0000-4000-8000-000000000501
+:DEPENDS_ON: b1260401-0000-4000-8000-000000000401, b1260402-0000-4000-8000-000000000402
+:FILES: crates/herdr-core/tests/batch_dispatch.rs
+:RESOURCES: shared-cargo
+:ACCEPTANCE: cargo test -p herdr-core --test batch_dispatch
+:END:
+在隔离 ~HC_SESSION~ 与 ~/var/tmp~ 临时 XDG/state 下运行真实 Core 与 PTY 测试并清理 scratch，覆盖：对接真实 ~openspec task show <id...> --full~ 与 ~task graph --full~ 读取 ~sourceSha256~；未选叶不占槽；依赖/写域/容量/范围越界/重复或非法选择器/跨仓导致整批拒绝（退出码 ~12~、无记录、同键可重试）；两个 ~Agent~ 争夺同一 ~worktreeUUID~ 拒绝；单快照提交与重启后同键同内容返回原结果且不重复启动；同键异内容冲突；跨 Core 不命中；处理中重复命中返回 ~14~；提交后单项失败保留兄弟项、记录审计、返回 ~13~、不自动重派；~batch.get~ / ~run.get_batch~ 批量查询；无令牌泄露。
+*** Acceptance Criteria
+~batch_dispatch~ 端到端测试与 ~just check~ 通过，不触碰生产 Core 且不生成 ~<worktree>/target~。

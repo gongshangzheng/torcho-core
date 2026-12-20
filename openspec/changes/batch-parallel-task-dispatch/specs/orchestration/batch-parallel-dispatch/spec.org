@@ -1,0 +1,118 @@
+#+TITLE: 多任务批量读取与并行派发规格
+
+* Purpose
+
+定义对齐 ~item 156~（OpenSpec 批量读取与最小载荷默认）和 ~item 168~（~Node~、~Agent~、~Group~ 三实体、四个具名后端事务、单快照提交及双向一对一 ~Worktree~-~Agent~ 独占）的 ~torcho~ 批量读取、批量派发与批量控制契约。代码实施（Wave 1–5）的前置依赖为 ~core-engine~ 与 ~core-wiring~ 合入主线。
+
+* ADDED Requirements
+
+** Requirement: Graph reads MUST pass --full and refuse missing admission fields
+~torcho~ 通过 OpenSpec CLI 读取任务图用于准入判定时，SHALL 显式传入 ~--full~ 并记录快照 ~sourceSha256~；SHALL NOT 写入仓内 ~task-graph.json~ 或 ~graph.json~。若返回的图载荷缺失写域、独占资源或就绪判定必需字段，系统 SHALL 返回类型化错误，SHALL NOT 依赖 ~#[serde(default)]~ 将缺失字段静默视为为空或未就绪。
+
+*** Scenario: Graph invocation passes --full and captures sourceSha256
+- *WHEN* ~torcho~ 为准入或 ~graph.list~ 读取 OpenSpec 任务图
+- *THEN* 调用参数包含 ~--full~ 与 ~--json~，并保存返回的 ~sourceSha256~ 作为快照标识
+
+*** Scenario: Missing admission declaration fails loudly
+- *WHEN* OpenSpec 图响应缺少关键准入字段
+- *THEN* 系统返回类型化读取错误并拒绝准入，不将缺失 ~files~ 或 ~resources~ 静默置空
+
+** Requirement: Batch reading reuses item 156 and exposes minimal defaults across torcho
+任务详情批量读取 SHALL 直接复用 ~openspec task show <task-id...> --change <id> [--full] [--sections <names>] [--json]~，不建立第二套任务读取格式。~torcho~ SHALL 提供零副作用的批量读取入口：~get <id...> [--full]~（~run.get_batch~）、~batch <request-id...>~（~batch.get~）、~graph <change...> [--full]~（~graph.list~）、~read <id...> [--tail <n>]~（~run.read_batch~）与 ~workspace preflight <worktreeUUID...>~（~workspace.preflight_batch~）。默认返回最小决策载荷，显式 ~--full~ 按需展开；输出保持输入顺序；存在任一未知 ID 时整批返回错误并列出全部缺失 ID，且不泄露任何凭证或持有者令牌。
+
+*** Scenario: Single and multiple IDs preserve order and match item 156 shape
+- *WHEN* 调用方以一个或多个 ID 调用 ~torcho get~ 且部分或全部存在
+- *THEN* 单 ID CLI JSON 返回对象、多 ID 返回数组（RPC 统一返回 ~items~），严格保持输入顺序；任一 ID 缺失时整批失败并列出全部缺失 ID
+
+*** Scenario: Preflight batch replaces retired lease gate
+- *WHEN* 调用方对多个 ~worktreeUUID~ 调用 ~workspace.preflight_batch~
+- *THEN* 每项返回 ~Worktree~ 状态、唯一键 ~(agentUUID, worktreeUUID)~ 的 retention 意图状态及活跃 ~Agent~ 绑定状态，不读取已退休的 ~lease.*~ 表
+
+*** Scenario: Batch query isolates across cores
+- *WHEN* 调用方查询不存在或属于其他 Core 身份的 ~request_id~
+- *THEN* 系统返回类型化 ~not_found~，不返回其他 Core 的批次记录
+
+** Requirement: Batch dispatch requires explicit selection, stable identities, and caller request_id
+批量派发入口（~batch.dispatch~）SHALL 要求调用方提供持久化 ~request_id~ 与显式任务选择。首版 SHALL 支持同仓跨 ~change~ 与 OpenSpec/direct 混合来源，拒绝跨仓。持久身份 SHALL 使用 OpenSpec ~orgId~ 与 direct 任务键（命名空间分离）；位置选择器仅作入口解析。任意重复、非法或缺失选择器 SHALL 导致提交前整批原子拒绝（退出码 ~12~），并在 JSON 中列出全部问题选择器。支持批级默认配置与项级覆盖，既有单项 ~run.delegate~ SHALL 保持原契约不变。
+
+*** Scenario: Missing request_id is refused without side effects
+- *WHEN* 调用方调用 ~batch.dispatch~ 而未提供 ~request_id~
+- *THEN* 请求在提交前拒绝，不写幂等记录，不创建任何 ~Node~、~Agent~、~Worktree~ 或终端
+
+*** Scenario: Duplicate or invalid selector refuses the whole batch
+- *WHEN* 批量派发请求包含重复、非法或不存在的任务选择器
+- *THEN* 整批在提交前以退出码 ~12~ 拒绝，JSON 列出全部问题选择器，无记录且无副作用
+
+*** Scenario: Cross-repository selection is refused
+- *WHEN* 同一次批量派发请求包含分属两个仓库的任务
+- *THEN* 整批在提交前以退出码 ~12~ 拒绝，零副作用
+
+** Requirement: Batch admission enforces scope, Worktree exclusivity, and capacity as one unit
+提交前全部检查（图快照、依赖与就绪、角色能力上限、调用方 ~item 128~ 冻结 ~scope~ 逐项包含、写域与独占资源冲突、双向一对一 ~Worktree~-~Agent~ 独占、启动对账、采样新鲜度与容量窗口）SHALL 作为单一准入单元。每个并行启动的新执行 ~Agent~ SHALL 绑定独立且全局唯一的 ~worktreeUUID~；先执行 ~Worktree.BindAgent~（或在 ~Leased~ 上验证同一已绑定 ~Agent~ 的 sole-holder 身份），再在 ~core-engine~ 单快照事务内提交 ~Admission~。容量沿用现有配置与内存/CPU 窗口规则，不新增绕过开关。任一项失败即整批拒绝（退出码 ~12~），零保留、不写幂等记录、零副作用，允许条件满足后以同一 ~request_id~ 重试。
+
+*** Scenario: Two parallel Agents cannot share one worktreeUUID
+- *WHEN* 批内两项尝试将不同 ~Agent~ 绑定到同一 ~worktreeUUID~，或指向已被其他未退出 ~Agent~ 持有的 ~Leased~ ~Worktree~
+- *THEN* 整批在提交前拒绝并报告持有者冲突，不保留任何 ~Node~ ~queueReservation~
+
+*** Scenario: One out-of-scope item refuses the whole batch
+- *WHEN* 带 ~item 128~ 冻结 ~scope~ 的协调者发起批量派发，且批内有一项超出该范围
+- *THEN* 整批以退出码 ~12~ 拒绝，不写幂等记录，无任何副作用
+
+*** Scenario: Insufficient capacity refuses the whole batch without queueing
+- *WHEN* 当前资源窗口不足以同时容纳整批选中项
+- *THEN* 整批以退出码 ~12~ 拒绝并报告所需与可用名额，不启动子集、不排队
+
+*** Scenario: Planner coordination identity does not block child implementation write domains
+- *WHEN* 批内包含 Planner 及其协调的执行 worker
+- *THEN* Planner 的协调身份不占用执行任务键与实现写域，但其实际规划产物写域仍参与批内互斥仲裁
+
+** Requirement: Single-snapshot commit provides atomic durability and fingerprint integrity
+整批准入通过后，系统 SHALL 在 ~core-engine~ 同一次单快照提交（原子 rename + 目录 fsync）中持久化批次审计记录（~request_id~、~core_id~、~store_id~、服务端 SHA-256 ~content_fingerprint~、~sourceSha256~ 与逐项绑定）、全部 ~Node~ ~queueReservation~、全部 ~Agent.nodeQueue~ 追加条目、事件幂等回执与意图 outbox。~content_fingerprint~ SHALL 由服务端计算且不可覆盖。
+
+*** Scenario: Pre-commit refusal leaves no idempotency record
+- *WHEN* 请求在阶段 0 或阶段 1 被整批拒绝
+- *THEN* 不持久化拒绝记录；条件满足后使用相同 ~request_id~ 与内容可重新评估并提交
+
+*** Scenario: Same request_id with different content is refused
+- *WHEN* 调用方以已提交的 ~request_id~ 提交不同的任务、配置、~worktreeUUID~ 或 ~scope~
+- *THEN* 返回类型化 ~idempotency_conflict~，零副作用
+
+** Requirement: Scoped idempotency replays committed outcomes and shares audit lifetime
+幂等记录作用域为 ~(core_id, store_id, request_id)~；同键同内容重试 SHALL 返回原批次与当前状态且不重复启动；并发命中处理中批次 SHALL 返回 ~in_progress~（退出码 ~14~）。存在任一非终态 ~Node~ 或未退出 ~Agent~ 绑定时 SHALL NOT 清理批次记录；清理时 SHALL 在同一次单快照提交中一并删除幂等映射与审计记录。
+
+*** Scenario: Retry after restart returns original batch without re-dispatch
+- *WHEN* core 重启后，调用方以相同 ~core_id~、~store_id~、~request_id~ 与规范化内容重试
+- *THEN* 返回原批次及各 ~Node~/~Agent~ 当前状态，不创建新实体或终端
+
+*** Scenario: Concurrent duplicate while processing returns in_progress
+- *WHEN* 两个相同 ~request_id~ 与内容的请求并发到达且原批仍在处理
+- *THEN* 最多一个请求执行派发，另一个返回 ~in_progress~ 与原批次引用（退出码 ~14~）
+
+*** Scenario: Cleanup removes mapping and audit atomically only after terminal convergence
+- *WHEN* 批内仍有非终态 ~Node~ 或未退出 ~Agent~ 绑定时请求清理
+- *THEN* 拒绝清理；仅在全部进入终态并退出绑定后，于同一次单快照提交中移除映射与审计记录
+
+** Requirement: Post-commit DispatchStart isolates failures and preserves started siblings
+整批提交后，系统 SHALL 逐项执行 ~DispatchStart~ 后端事务（原子提交 ~Node.Activate~、~Agent.DispatchStart~、双方 revision 与队头 ~(nodeUUID, attempt)~ 令牌更新）并绑定 ~SessionHandle~。结果 SHALL 区分 ~refused~、~started~、~failed~ 与 ~unknown~。提交后任一项失败或进入 ~unknown~ 时，已启动兄弟项 SHALL NOT 被自动终止或回滚，SHALL 保留并逐项报告；失败项留存审计记录，顶层状态 SHALL NOT 声称 ~started~，且系统 SHALL NOT 自动重派。~unknown~ 项保留 ~worktreeUUID~ 绑定与 ~Node~ 占用，等待 ~ExecutorLost~ 意图与恢复核查。各 ~Node~ 执行结束后须进入 ~Verifying~，仅 ~VerificationPassed~ 进入 ~Completed~。
+
+*** Scenario: Post-commit failure keeps started siblings running
+- *WHEN* 整批提交后有一项在 ~DispatchStart~ 或终端启动阶段失败，其余兄弟项已启动
+- *THEN* 已启动兄弟项保持运行不被终止或回滚，失败项记录审计信息，CLI 以退出码 ~13~ 退出且 JSON 不声称整批成功
+
+*** Scenario: Unknown startup outcome preserves reservation and does not retry
+- *WHEN* 终端启动阶段连接中断导致启动结果不明
+- *THEN* 该项标记为 ~unknown~ 并保留 ~worktreeUUID~ 绑定与 ~Node~ 占用，不自动重派
+
+** Requirement: Batch control operations respect root state machine and Group contracts
+~torcho~ SHALL 扩展 ~kill <id...>~、~close <id...>~ 与 ~reap [id...]~ 支持显式多目标批量控制（保留无参 ~reap~ 收割全部 ~Settled~ 行为）。对 ~Group~ 的批量或广播消息投递 SHALL 遵守 ~item 168~ 契约：~Waiting~ 期间消息仅落历史不自动唤醒、~Wake~ 仅由唯一群主 ~ownerAgentUUID~ 触发、~Active~ 广播经有序幂等 ~DeliverMessage~ 意图投递并排除发信人（~recipientAgentUUID != senderAgentUUID~）。
+
+*** Scenario: Group broadcast excludes sender and never auto-wakes Waiting Group
+- *WHEN* 成员向 ~Group~ 发送消息
+- *THEN* 若 ~Group~ 为 ~Waiting~ 则仅落历史不投递不唤醒；若为 ~Active~ 则投递至除发信人外的其他成员 ~inbox~
+
+** Requirement: CLI exit codes and JSON output classify batch dispatch outcomes
+批量派发 CLI SHALL 使用以下退出码：~0~ 表示全批 ~started~；~12~ 表示提交前整批拒绝（无记录、零副作用）；~13~ 表示提交后部分或单项失败（含 ~unknown~）；~14~ 表示同 ~request_id~ 并发命中 ~in_progress~。无论成败，JSON SHALL 包含顶层 ~status~、~request_id~ 及逐项原因与已知实体身份。单次 CLI 调用对应一次 API 调用。
+
+*** Scenario: Exit codes match the four outcome classes
+- *WHEN* 批量派发分别得到全批启动成功、提交前整批拒绝、提交后部分失败、处理中重复命中
+- *THEN* CLI 分别以 ~0~、~12~、~13~、~14~ 退出，且 JSON 给出对应顶层状态与逐项信息
