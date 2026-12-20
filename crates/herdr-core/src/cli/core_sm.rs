@@ -19,13 +19,13 @@ pub(super) enum AgentCmd {
     /// List direct child Subagents for parent_agent_uuid (compact by default).
     Children(AgentChildrenParams),
     /// Show the persisted immutable parent_agent_uuid summary for an Agent.
-    Parent(AgentParentParams),
+    Parent(AgentParentArgs),
 }
 
 #[derive(Subcommand)]
 pub(super) enum DecisionCmd {
     /// List selector decisions persisted in core-state.json.
-    List(DecisionListParams),
+    List(DecisionListArgs),
     /// Open an initial Decision with business options plus the built-in unknown escape.
     Open(DecisionOpenArgs),
     /// Atomically forward an open Decision to parent, same-Group member, or Group owner.
@@ -34,6 +34,22 @@ pub(super) enum DecisionCmd {
     PostGroup(DecisionPostGroupArgs),
     /// Claim an Unclaimed Group Decision via atomic single-winner CAS.
     Claim(DecisionClaimArgs),
+}
+
+#[derive(Args)]
+pub(super) struct AgentParentArgs {
+    #[command(flatten)]
+    params: AgentParentParams,
+    #[arg(long)]
+    verbose: bool,
+}
+
+#[derive(Args)]
+pub(super) struct DecisionListArgs {
+    #[command(flatten)]
+    params: DecisionListParams,
+    #[arg(long)]
+    verbose: bool,
 }
 
 #[derive(Args)]
@@ -47,6 +63,8 @@ pub(super) struct DecisionOpenArgs {
     /// Option spec as `<slug>=<meaning>`; repeat per business option.
     #[arg(long = "option", required = true)]
     pub options: Vec<String>,
+    #[arg(long)]
+    pub verbose: bool,
     #[arg(skip)]
     pub coordinator_token: Option<String>,
 }
@@ -61,6 +79,8 @@ pub(super) struct DecisionSubmitArgs {
     pub choice: String,
     #[arg(long)]
     pub reason: String,
+    #[arg(long)]
+    pub verbose: bool,
     #[arg(skip)]
     pub coordinator_token: Option<String>,
 }
@@ -73,6 +93,8 @@ pub(super) struct DecisionForwardArgs {
     #[arg(long)]
     pub target: String,
     #[arg(long)]
+    pub verbose: bool,
+    #[arg(long)]
     pub reason: String,
     #[arg(skip)]
     pub coordinator_token: Option<String>,
@@ -80,6 +102,8 @@ pub(super) struct DecisionForwardArgs {
 
 #[derive(Args)]
 pub(super) struct DecisionPostGroupArgs {
+    #[arg(long)]
+    pub verbose: bool,
     pub decision_id: String,
     #[arg(long)]
     pub actor: String,
@@ -93,6 +117,8 @@ pub(super) struct DecisionPostGroupArgs {
 
 #[derive(Args)]
 pub(super) struct DecisionClaimArgs {
+    #[arg(long)]
+    pub verbose: bool,
     pub decision_id: String,
     #[arg(long)]
     pub claimant: String,
@@ -115,6 +141,8 @@ pub(super) enum GroupCmd {
 #[derive(Args)]
 pub(super) struct GroupCreateArgs {
     #[arg(long)]
+    pub verbose: bool,
+    #[arg(long)]
     pub group: String,
     /// `hierarchical`, `claim_board`, or `best_of_n`.
     #[arg(long)]
@@ -133,6 +161,8 @@ pub(super) struct GroupCreateArgs {
 
 #[derive(Args)]
 pub(super) struct GroupClaimArgs {
+    #[arg(long)]
+    pub verbose: bool,
     #[arg(long)]
     pub group: String,
     #[arg(long)]
@@ -159,6 +189,8 @@ pub(super) struct GroupClaimArgs {
 
 #[derive(Args)]
 pub(super) struct GroupWakeArgs {
+    #[arg(long)]
+    pub verbose: bool,
     #[arg(long)]
     pub group: String,
     #[arg(long)]
@@ -187,21 +219,63 @@ fn parse_options(raw: Vec<String>) -> Result<Vec<DecisionOpenOption>, RpcError> 
         .collect()
 }
 
+fn render(value: Value, verbose: bool) -> Out {
+    fn human(value: &Value, verbose: bool) -> Value {
+        match value {
+            Value::Array(items) => Value::Array(items.iter().map(|item| human(item, verbose)).collect()),
+            Value::Object(fields) => {
+                let mut result: serde_json::Map<String, Value> =
+                    fields.iter().map(|(key, value)| (key.clone(), human(value, verbose))).collect();
+                for (handle_key, id_keys) in [
+                    ("handle", &["id", "agent_uuid", "node_uuid"][..]),
+                    ("owner_handle", &["owner_agent_uuid", "decision_owner"][..]),
+                ] {
+                    if fields.get(handle_key).and_then(Value::as_str).is_some_and(|s| !s.is_empty()) {
+                        if !verbose {
+                            for id in id_keys {
+                                result.remove(*id);
+                            }
+                            if handle_key == "owner_handle" {
+                                if let Some(decision) = result.get_mut("decision").and_then(Value::as_object_mut) {
+                                    decision.remove("decision_owner");
+                                    if let Some(key) = decision.get_mut("key").and_then(Value::as_object_mut) {
+                                        key.remove("owner_agent_uuid");
+                                    }
+                                }
+                                if fields.get("short_id").and_then(Value::as_str).is_some() {
+                                    result.remove("decision_id");
+                                }
+                            }
+                        }
+                    }
+                }
+                Value::Object(result)
+            }
+            _ => value.clone(),
+        }
+    }
+    Out { human: serde_json::to_string_pretty(&human(&value, verbose)).unwrap_or_default(), json: value }
+}
+
+fn semantic_one(paths: &Paths, method: &str, params: Value, verbose: bool) -> Result<Out, RpcError> {
+    Ok(render(one(paths, method, params)?.json, verbose))
+}
+
 pub(super) fn run_agent(paths: &Paths, action: AgentCmd) -> Result<Out, RpcError> {
     match action {
         AgentCmd::Children(p) => {
             let r = call(paths, "agent.children", to(&p))?;
-            Ok(Out { human: serde_json::to_string_pretty(&r).unwrap_or_default(), json: r })
+            Ok(render(r, p.verbose))
         }
         AgentCmd::Parent(p) => {
-            let r = call(paths, "agent.parent", to(&p))?;
-            Ok(Out { human: serde_json::to_string_pretty(&r).unwrap_or_default(), json: r })
+            let r = call(paths, "agent.parent", to(&p.params))?;
+            Ok(render(r, p.verbose))
         }
     }
 }
 
 pub(super) fn run_decision_submit(paths: &Paths, args: DecisionSubmitArgs) -> Result<Out, RpcError> {
-    one(
+    semantic_one(
         paths,
         "decision.submit",
         to(&DecisionSubmitParams {
@@ -211,16 +285,17 @@ pub(super) fn run_decision_submit(paths: &Paths, args: DecisionSubmitArgs) -> Re
             reason: args.reason,
             coordinator_token: args.coordinator_token,
         }),
+        args.verbose,
     )
 }
 
 pub(super) fn run_decision(paths: &Paths, action: DecisionCmd) -> Result<Out, RpcError> {
     match action {
         DecisionCmd::List(p) => {
-            let r = call(paths, "decision.list", to(&p))?;
-            Ok(Out { human: serde_json::to_string_pretty(&r).unwrap_or_default(), json: r })
+            let r = call(paths, "decision.list", to(&p.params))?;
+            Ok(render(r, p.verbose))
         }
-        DecisionCmd::Open(args) => one(
+        DecisionCmd::Open(args) => semantic_one(
             paths,
             "decision.open",
             to(&DecisionOpenParams {
@@ -230,8 +305,9 @@ pub(super) fn run_decision(paths: &Paths, action: DecisionCmd) -> Result<Out, Rp
                 options: parse_options(args.options)?,
                 coordinator_token: args.coordinator_token,
             }),
+            args.verbose,
         ),
-        DecisionCmd::Forward(args) => one(
+        DecisionCmd::Forward(args) => semantic_one(
             paths,
             "decision.forward",
             to(&DecisionForwardParams {
@@ -241,8 +317,9 @@ pub(super) fn run_decision(paths: &Paths, action: DecisionCmd) -> Result<Out, Rp
                 reason: args.reason,
                 coordinator_token: args.coordinator_token,
             }),
+            args.verbose,
         ),
-        DecisionCmd::PostGroup(args) => one(
+        DecisionCmd::PostGroup(args) => semantic_one(
             paths,
             "decision.post_group",
             to(&DecisionPostGroupParams {
@@ -252,8 +329,9 @@ pub(super) fn run_decision(paths: &Paths, action: DecisionCmd) -> Result<Out, Rp
                 reason: args.reason,
                 coordinator_token: args.coordinator_token,
             }),
+            args.verbose,
         ),
-        DecisionCmd::Claim(args) => one(
+        DecisionCmd::Claim(args) => semantic_one(
             paths,
             "decision.claim",
             to(&DecisionClaimParams {
@@ -262,13 +340,14 @@ pub(super) fn run_decision(paths: &Paths, action: DecisionCmd) -> Result<Out, Rp
                 expected_revision: args.expected_revision,
                 coordinator_token: args.coordinator_token,
             }),
+            args.verbose,
         ),
     }
 }
 
 pub(super) fn run_group(paths: &Paths, action: GroupCmd) -> Result<Out, RpcError> {
     match action {
-        GroupCmd::Create(args) => one(
+        GroupCmd::Create(args) => semantic_one(
             paths,
             "group.create",
             to(&GroupCreateParams {
@@ -280,8 +359,9 @@ pub(super) fn run_group(paths: &Paths, action: GroupCmd) -> Result<Out, RpcError
                 history_ref: args.history_ref,
                 coordinator_token: args.coordinator_token,
             }),
+            args.verbose,
         ),
-        GroupCmd::Claim(args) => one(
+        GroupCmd::Claim(args) => semantic_one(
             paths,
             "group.claim",
             to(&GroupClaimParams {
@@ -297,6 +377,7 @@ pub(super) fn run_group(paths: &Paths, action: GroupCmd) -> Result<Out, RpcError
                 permission_matches: args.permission_matches,
                 coordinator_token: args.coordinator_token,
             }),
+            args.verbose,
         ),
         GroupCmd::Wake(args) => {
             let r = call(
@@ -311,8 +392,73 @@ pub(super) fn run_group(paths: &Paths, action: GroupCmd) -> Result<Out, RpcError
                     }),
                 ),
             )?;
-            Ok(Out { human: serde_json::to_string_pretty(&r).unwrap_or_default(), json: r })
+            Ok(render(r, args.verbose))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+    use serde_json::json;
+
+    #[test]
+    fn handles_render_compact_and_verbose_without_changing_json() {
+        let id = "0123456789abcdef0123456789abcdef";
+        let value =
+            json!({"parent_agent_uuid": "parent", "children": [{"id": id, "handle": "worker-1", "state": "ready"}]});
+        let compact = render(value.clone(), false);
+        assert!(compact.human.contains("worker-1"));
+        assert!(!compact.human.contains(id));
+        assert_eq!(compact.json, value);
+        let verbose = render(value.clone(), true);
+        assert!(verbose.human.contains("worker-1"));
+        assert!(verbose.human.contains(id));
+        assert_eq!(verbose.json, value);
+
+        let value = json!({"owner_handle": "worker-1", "decision_id": format!("{id}:1"), "short_id": "dec-1"});
+        let compact = render(value.clone(), false);
+        assert!(compact.human.contains("worker-1"));
+        assert!(!compact.human.contains(id));
+        assert_eq!(compact.json, value);
+        assert!(render(value, true).human.contains(id));
+        let fallback = json!({"group": {"owner_agent_uuid": id}});
+        assert!(render(fallback.clone(), false).human.contains(id));
+        assert_eq!(render(fallback.clone(), false).json, fallback);
+    }
+
+    #[test]
+    fn verbose_flags_parse_for_agent_decision_and_group_commands() {
+        #[derive(Parser)]
+        struct Agent {
+            #[command(subcommand)]
+            action: AgentCmd,
+        }
+        #[derive(Parser)]
+        struct Decision {
+            #[command(subcommand)]
+            action: DecisionCmd,
+        }
+        #[derive(Parser)]
+        struct Group {
+            #[command(subcommand)]
+            action: GroupCmd,
+        }
+        assert!(matches!(
+            Agent::try_parse_from(["agent", "parent", "worker-1", "--verbose"]).unwrap().action,
+            AgentCmd::Parent(AgentParentArgs { verbose: true, .. })
+        ));
+        assert!(matches!(
+            Decision::try_parse_from(["decision", "list", "--verbose"]).unwrap().action,
+            DecisionCmd::List(DecisionListArgs { verbose: true, .. })
+        ));
+        assert!(matches!(
+            Group::try_parse_from(["group", "wake", "--group", "g", "--actor", "worker-1", "--verbose"])
+                .unwrap()
+                .action,
+            GroupCmd::Wake(GroupWakeArgs { verbose: true, .. })
+        ));
     }
 }
 
