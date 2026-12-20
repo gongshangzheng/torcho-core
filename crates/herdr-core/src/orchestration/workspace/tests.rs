@@ -433,7 +433,7 @@ async fn preflight_git_lock_blocks_naming_the_lock_file() {
 }
 
 #[tokio::test]
-async fn preflight_occupied_blocks_naming_the_pid() {
+async fn preflight_external_process_is_advisory_not_hard_block() {
     let s = scratch();
     let (table, _main, record) = preflight_setup(&s).await;
     let ws = Path::new(&record.path);
@@ -455,25 +455,42 @@ async fn preflight_occupied_blocks_naming_the_pid() {
     sleeper.kill().expect("kill sleeper by exact pid");
     let _ = sleeper.wait();
     let occupancy = item(&report, "occupancy");
-    assert!(occupancy.blocked, "{occupancy:?}");
-    assert!(occupancy.fact.contains(&pid.to_string()), "names the pid: {}", occupancy.fact);
+    assert!(report.passed(), "external process without authoritative holding must not hard-block: {occupancy:?}");
+    assert!(!occupancy.blocked, "{occupancy:?}");
+    #[cfg(unix)]
+    assert!(
+        report
+            .advisory_diagnostics
+            .iter()
+            .any(|d| d.code == "external_processes_observed" && d.message.contains(&pid.to_string())),
+        "records advisory pid {pid}: {:?}",
+        report.advisory_diagnostics
+    );
+    #[cfg(not(unix))]
+    let _ = pid;
 }
 
 #[tokio::test]
 async fn preflight_active_write_lease_blocks_and_stale_does_not() {
     let s = scratch();
     let (table, _main, record) = preflight_setup(&s).await;
-    let store = crate::orchestration::leases::Store::new(&s.0);
     let mut leases = crate::orchestration::leases::Table::default();
-    let live = crate::orchestration::leases::TerminalFacts {
-        address: "t7".into(),
-        state: crate::orchestration::leases::TerminalState::Live,
+    let held = crate::orchestration::types::LeaseRecord {
+        lease_id: "0123456789abcdef01234569".into(),
+        generation: 1,
+        capability_digest: "aa".repeat(32),
+        workspace_id: record.workspace_id.clone(),
+        path: record.path.clone(),
+        terminal: "t7".into(),
         pid: 42,
         started_ms: 100,
-        exit_code: None,
-        signal: None,
+        mode: crate::orchestration::types::LeaseMode::Write,
+        created_ms: 1000,
+        expires_ms: 901_000,
+        verification: crate::orchestration::types::Verification::Active,
+        blocked: None,
     };
-    let held = store.try_acquire(&mut leases, &record.workspace_id, &record.path, &live, 1000).expect("acquire");
+    leases.leases.insert(held.lease_id.clone(), held.clone());
     let report = preflight(
         &table,
         &leases,
@@ -484,15 +501,19 @@ async fn preflight_active_write_lease_blocks_and_stale_does_not() {
     )
     .await
     .expect("runs");
-    let lease_item = item(&report, "lease");
+    let lease_item = item(&report, "occupancy");
     assert!(lease_item.blocked, "{lease_item:?}");
+    assert_eq!(lease_item.kind, "lease_held");
     assert!(lease_item.fact.contains(&held.lease_id), "names the lease: {}", lease_item.fact);
     assert!(lease_item.fact.contains("t7"), "names the owner terminal: {}", lease_item.fact);
 
     let finished = crate::orchestration::leases::TerminalFacts {
+        address: "t7".into(),
         state: crate::orchestration::leases::TerminalState::Finished,
+        pid: 42,
+        started_ms: 100,
         exit_code: Some(0),
-        ..live
+        signal: None,
     };
     crate::orchestration::leases::classify_on_finish(&mut leases, &finished, 2000);
     let report = preflight(
@@ -505,7 +526,7 @@ async fn preflight_active_write_lease_blocks_and_stale_does_not() {
     )
     .await
     .expect("runs");
-    assert!(!item(&report, "lease").blocked, "a proven-dead owner does not hold the workspace");
+    assert!(!item(&report, "occupancy").blocked, "a proven-dead owner does not hold the workspace");
 }
 
 #[tokio::test]
@@ -524,8 +545,9 @@ async fn preflight_unreadable_lease_table_blocks_the_lease_item() {
     )
     .await
     .expect("runs");
-    let lease_item = item(&report, "lease");
+    let lease_item = item(&report, "occupancy");
     assert!(lease_item.blocked, "unreadable is blocked, never pass: {lease_item:?}");
+    assert_eq!(lease_item.kind, "lease_held");
     assert!(lease_item.fact.contains("permission denied"));
 }
 
@@ -776,17 +798,23 @@ async fn remove_refuses_on_an_unmerged_branch() {
 async fn remove_refuses_on_an_active_lease() {
     let s = scratch();
     let (mut table, main, record) = preflight_setup(&s).await;
-    let store = crate::orchestration::leases::Store::new(&s.0);
     let mut leases = crate::orchestration::leases::Table::default();
-    let live = crate::orchestration::leases::TerminalFacts {
-        address: "t7".into(),
-        state: crate::orchestration::leases::TerminalState::Live,
+    let held = crate::orchestration::types::LeaseRecord {
+        lease_id: "0123456789abcdef01234570".into(),
+        generation: 1,
+        capability_digest: "bb".repeat(32),
+        workspace_id: record.workspace_id.clone(),
+        path: record.path.clone(),
+        terminal: "t7".into(),
         pid: 42,
         started_ms: 100,
-        exit_code: None,
-        signal: None,
+        mode: crate::orchestration::types::LeaseMode::Write,
+        created_ms: 1000,
+        expires_ms: 901_000,
+        verification: crate::orchestration::types::Verification::Active,
+        blocked: None,
     };
-    store.try_acquire(&mut leases, &record.workspace_id, &record.path, &live, 1000).expect("acquire");
+    leases.leases.insert(held.lease_id.clone(), held);
     let err = remove_workspace(
         &mut table,
         &leases,

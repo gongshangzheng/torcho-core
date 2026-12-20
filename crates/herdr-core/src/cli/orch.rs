@@ -9,8 +9,8 @@ use super::{Out, call, fail, print, to};
 use crate::api::{
     DelegateParams, GraphListParams, LeaseClearBarrierParams, LeaseHeartbeatParams, LeaseListParams,
     LeaseReleaseParams, RunDecideParams, RunGetParams, RunIdParams, RunListParams, RunReadParams, RunRecoverParams,
-    RunReportParams, RunSendParams, RunWaitParams, WorkspaceCreateParams, WorkspaceMergeParams,
-    WorkspacePreflightParams, WorkspaceRemoveParams,
+    RunReportParams, RunSendParams, RunWaitParams, WorkspaceCleanupOutputParams, WorkspaceCreateParams,
+    WorkspaceMergeParams, WorkspacePreflightParams, WorkspaceProvisionPlanParams, WorkspaceRemoveParams,
 };
 use crate::client;
 use crate::paths::Paths;
@@ -108,6 +108,8 @@ struct ReapArgs {
 enum WorkspaceCmd {
     /// Register a repository and create a workspace branch worktree.
     Create(WorkspaceCreateParams),
+    /// Compute the read-only provisioning plan for a candidate workspace without mutating disk.
+    ProvisionPlan(WorkspaceProvisionPlanParams),
     /// List registered repositories and workspaces.
     Ls,
     /// Evaluate the six preflight items without mutating anything.
@@ -116,6 +118,8 @@ enum WorkspaceCmd {
     Merge(WorkspaceMergeParams),
     /// Remove a workspace after a passing preflight in the same call.
     Remove(WorkspaceRemoveParams),
+    /// Explicitly clean up an unreferenced external `per-task` output directory with DiscardAuthorization.
+    CleanupOutput(WorkspaceCleanupOutputParams),
 }
 
 #[derive(Subcommand)]
@@ -337,10 +341,21 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
         }
         Cmd::Workspace { action } => match action {
             WorkspaceCmd::Create(p) => one(&paths, "workspace.create", to(&p))?,
+            WorkspaceCmd::ProvisionPlan(p) => {
+                let r = call(&paths, "workspace.provision_plan", with_caller(&paths, to(&p)))?;
+                Out { human: super::output::describe_provision_plan(&r), json: r }
+            }
             WorkspaceCmd::Ls => one(&paths, "workspace.list", json!({}))?,
-            WorkspaceCmd::Preflight(p) => one(&paths, "workspace.preflight", to(&p))?,
+            WorkspaceCmd::Preflight(p) => {
+                let r = call(&paths, "workspace.preflight", with_caller(&paths, to(&p)))?;
+                Out { human: super::output::describe_preflight(&r), json: r }
+            }
             WorkspaceCmd::Merge(p) => one(&paths, "workspace.merge", to(&p))?,
             WorkspaceCmd::Remove(p) => one(&paths, "workspace.remove", to(&p))?,
+            WorkspaceCmd::CleanupOutput(p) => {
+                let r = call(&paths, "workspace.cleanup_output", with_caller(&paths, to(&p)))?;
+                Out { human: super::output::describe_cleanup_output(&r), json: r }
+            }
         },
         Cmd::Lease { action } => match action {
             LeaseCmd::List(p) => one(&paths, "lease.list", to(&p))?,
@@ -522,10 +537,12 @@ mod tests {
             ("report".into(), "run.report"),
             ("recover".into(), "run.recover"),
             ("workspace create".into(), "workspace.create"),
+            ("workspace provision-plan".into(), "workspace.provision_plan"),
             ("workspace ls".into(), "workspace.list"),
             ("workspace preflight".into(), "workspace.preflight"),
             ("workspace merge".into(), "workspace.merge"),
             ("workspace remove".into(), "workspace.remove"),
+            ("workspace cleanup-output".into(), "workspace.cleanup_output"),
             ("lease list".into(), "lease.list"),
             ("lease heartbeat".into(), "lease.heartbeat"),
             ("lease release".into(), "lease.release"),
@@ -782,5 +799,78 @@ mod tests {
                 .is_err(),
             "the retired --panel flag is not accepted"
         );
+    }
+
+    #[test]
+    fn workspace_provisioning_flags_and_subcommands_parse() {
+        let create = Cli::try_parse_from([
+            "torcho",
+            "workspace",
+            "create",
+            "/repo",
+            "mussel",
+            "feat/x",
+            "main",
+            "--checkout-mode",
+            "sparse",
+            "--run-id",
+            "run-42",
+            "--write-domain",
+            "crates/herdr-core/src/api",
+        ])
+        .expect("workspace create provisioning flags parse");
+        match create.cmd {
+            Cmd::Workspace { action: WorkspaceCmd::Create(p) } => {
+                assert_eq!(p.checkout_mode, Some(crate::orchestration::types::CheckoutMode::Sparse));
+                assert_eq!(p.run_id.as_deref(), Some("run-42"));
+                assert_eq!(p.write_domains, vec!["crates/herdr-core/src/api".to_string()]);
+            }
+            _ => panic!("expected workspace create"),
+        }
+
+        let plan = Cli::try_parse_from([
+            "torcho",
+            "workspace",
+            "provision-plan",
+            "/repo",
+            "mussel",
+            "--checkout-mode",
+            "full",
+            "--run-id",
+            "run-42",
+        ])
+        .expect("workspace provision-plan parses");
+        match plan.cmd {
+            Cmd::Workspace { action: WorkspaceCmd::ProvisionPlan(p) } => {
+                assert_eq!(p.checkout, "/repo");
+                assert_eq!(p.name, "mussel");
+                assert_eq!(p.checkout_mode, Some(crate::orchestration::types::CheckoutMode::Full));
+                assert_eq!(p.run_id.as_deref(), Some("run-42"));
+            }
+            _ => panic!("expected workspace provision-plan"),
+        }
+
+        let cleanup = Cli::try_parse_from([
+            "torcho",
+            "workspace",
+            "cleanup-output",
+            "/shared/results/run-42",
+            "--expected-cas-version",
+            "3",
+            "--retention-policy",
+            r#"{"version":1,"allow_explicit_discard":true,"label":"ephemeral"}"#,
+            "--authorization",
+            r#"{"authorization_id":"auth-1","output_path":"/shared/results/run-42","base_path":"/shared/results","partition_key":"run-42","worktree_uuid":"wt1","generation":1,"policy_version":1,"cas_version":3,"issued_by":"admin","issued_ms":1,"expires_ms":9999999999999,"revoked":false,"signature_hex":"00"}"#,
+        ])
+        .expect("workspace cleanup-output parses");
+        match cleanup.cmd {
+            Cmd::Workspace { action: WorkspaceCmd::CleanupOutput(p) } => {
+                assert_eq!(p.output_path, "/shared/results/run-42");
+                assert_eq!(p.expected_cas_version, 3);
+                assert!(p.retention_policy.is_some());
+                assert!(p.authorization.is_some());
+            }
+            _ => panic!("expected workspace cleanup-output"),
+        }
     }
 }

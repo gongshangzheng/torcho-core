@@ -1,0 +1,34 @@
+#+TITLE: Proposal: Torcho Worktree 物料供给与安全回收契约
+
+* Why
+
+~torcho-worktree-write-domain-lifecycle~（冻结提交 ~2d3a35f~）已确立 Worktree 的九态生命周期、全局唯一 ~worktreeUUID~、不可变代际、写域隔离以及 Worktree 与 Agent 双向一对一独占约束，但尚未定义工作树创建后的代码检出裁剪、未追踪大产物与共享目录接入、跨并行运行写入隔离、宿主机与仓库两层配置边界、共享依赖防写穿核验以及回收防误删守卫。
+
+历史演进（~worktree-share.mjs~、~pi-worktree-lifecycle~、~tangwen-workflow~ 与 ~tangwen-orchestration~）已经验证了显式路径分类、只读规划防逃逸、失败回滚栈、依赖锁文件字节核验以及 ~git worktree remove~ 叠加忽略项白名单的有效性，同时也暴露了在工作树根目录写 ~.worktree.json~ 双写漂移、自研 SSH/内联 Python 远端脚本、macOS 专属 ~lsof +D~ 阻塞跨平台删除、巨型配置 JSON 耦合以及忽略 Windows ~junction~ 等反模式。本变更基于冻结架构与历史调研结论，在 ~torcho-core~ 中确立窄契约、跨平台、零工作树侵入的 Worktree 物料供给与回收安全规范。
+
+* What Changes
+
+- 定义追踪代码检出范围策略：默认完整检出（~full~），支持仓库配置排除指定大型追踪目录（~exclude~）；仅在显式开启 ~sparse~ 模式时，按任务写域与声明的必需只读路径白名单执行稀疏检出。
+- 定义未追踪大产物与共享目录接入优先级：优先通过环境变量或项目配置指向宿主机共享根目录；仅当目标工具或目录不支持配置覆盖时，经平台抽象层创建目录链接（POSIX 使用 ~symlink~，Windows 使用 ~junction~）；常规文件通过独占复制（~COPYFILE_EXCL~）落盘。
+- 强制并发写入隔离：显式区分只读共享（~shared~）与可写共享（~per-task~）；所有可写共享目录在运行期按 ~run-id~ 或任务标识切分独立子目录（例如 ~results/<run-id>/~、~checkpoints/runs/<run-id>/~），禁止多个并行 Agent 写入同一未切分目录。
+- 划清宿主机与仓库配置归属：本机通过环境变量（~TORCHO_WORKTREE_ROOT~、~TORCHO_SHARED_ROOT~）及本机配置（~~/.config/herdr-core/config.toml~）统一指定固定 Worktree 根目录、共享根目录与局部例外目录覆盖；仓库内窄配置（~.torcho/provisioning.toml~）仅允许相对路径或逻辑根引用，严格拒绝绝对路径与未知字段。
+- 吸收四项历史验证机制：显式路径分类（~shared~、~per-task~、~copy~、~forbidden~，禁用通配符、~..~、~.git~ 与父子路径重叠）、只读规划与物理祖先防逃逸、失败 ~undo~ 栈逆序回滚、共享依赖 lockfile 逐字节核验与隔离环境变量。
+- 强化回收清理与防误删守卫：物理删除统一委托 ~git worktree remove~（禁止自写递归删除目录）；在 ~workspace preflight~ 拾回忽略项逐条白名单与 ~preserved~ 外部链接清单；删除工作树时默认保留共享目录本体及 ~results/<run-id>/~ 等 ~per-task~ 任务产出，仅在显式清理/归档且确认无 ~EvidenceRecord~/~ArtifactRef~ 引用并持有有效 ~DiscardAuthorization~ 时移除；将 macOS ~lsof~ / Linux ~/proc~ 外部进程扫描降级为可选诊断证据，以权威 Agent 绑定、Git 锁持有者与待决保留意图作为跨平台删除硬门禁。
+- 严格对齐 ~2d3a35f~ 冻结语义：保持 Worktree 与 Agent 双向一对一独占前提，物料供给受管凭据仅存入后台权威状态层（绝不在工作树根目录写 ~.worktree.json~ 或修改 ~info/exclude~），需要超级权限者介入审批时统一使用 ~Node.Waiting.waitReason = "needs_authority"~（不使用 ~needs_human~）。
+- 明确排除反模式：不引入 ~syncedConfigDigest~ 跨机双写、不自研 SSH/内联 Python 远端脚本（复用 Herdr/Orca 原生通道与 ~core-remote-lines~ 契约）、不将物料规则与模型池/装备/集成命令塞入巨型配置 JSON、不保留任何历史配置文件或旧字段兼容回退。
+
+* Capabilities
+
+** New Capabilities
+
+- orchestration/worktree-provisioning
+
+** Modified Capabilities
+
+- orchestration/workspace-management
+
+* Impact
+
+- 本变更为 ~torcho-core~ 的 Worktree 创建、运行期环境注入、预检与回收链路新增独立物料供给子系统，影响模块位于 ~crates/herdr-core/src/config.rs~、~crates/herdr-core/src/platform/~、~crates/herdr-core/src/orchestration/git.rs~、~crates/herdr-core/src/orchestration/types.rs~、~crates/herdr-core/src/orchestration/provisioning/~、~crates/herdr-core/src/orchestration/workspace/~、~crates/herdr-core/src/orchestration/run/~、~crates/herdr-core/src/api/orchestration/workspace.rs~、~crates/herdr-core/src/cli/orch.rs~、~schema/hc.openrpc.json~ 以及 ~crates/herdr-core/src/skill/~。
+- 对外行为变化体现在 ~orchestration/workspace-management~ 的根路径配置（新增 ~TORCHO_SHARED_ROOT~）、预检输出（新增忽略项白名单检查与 ~preserved~ 外部链接清单，跨平台占用门禁改由权威绑定与锁事实主导）、以及显式 ~per-task~ 产物清理入口。
+- 本阶段仅冻结 OpenSpec 规划文档（~proposal.org~、~specs/~、~design.org~、~tasks.org~），不修改生产代码；~tasks.org~ 按互斥文件集合拆分为可并行派发的原子叶子任务。

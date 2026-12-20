@@ -1,6 +1,28 @@
 use super::cli_seconds;
+use crate::orchestration::occupancy::AdvisoryDiagnostic;
+use crate::orchestration::types::{CheckoutMode, PreservedLink, ProvisioningReceipt};
+use crate::orchestration::workspace::{DiscardAuthorization, OutputReferenceState, RetentionPolicy};
 use schemars::JsonSchema;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+
+fn parse_checkout_mode(raw: &str) -> Result<CheckoutMode, String> {
+    match raw.trim() {
+        "full" => Ok(CheckoutMode::Full),
+        "sparse" => Ok(CheckoutMode::Sparse),
+        other => Err(format!("invalid checkout mode {other:?}: expected \"full\" or \"sparse\"")),
+    }
+}
+
+fn parse_json_arg<T: DeserializeOwned>(raw: &str) -> Result<T, String> {
+    let trimmed = raw.trim();
+    let payload = if let Some(path) = trimmed.strip_prefix('@') {
+        std::fs::read_to_string(path).map_err(|e| format!("cannot read {path:?}: {e}"))?
+    } else {
+        trimmed.to_string()
+    };
+    serde_json::from_str(&payload).map_err(|e| format!("invalid JSON argument: {e}"))
+}
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
 pub struct WorkspaceCreateParams {
@@ -16,6 +38,46 @@ pub struct WorkspaceCreateParams {
     #[arg(long)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub root: Option<String>,
+    /// Override tracked checkout mode (`full` or `sparse`).
+    #[arg(long, value_parser = parse_checkout_mode)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout_mode: Option<CheckoutMode>,
+    /// Stable run or task partition key for `per-task` writable shared outputs.
+    #[arg(long)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+    /// Repository-relative write-domain path or glob (repeatable; used in `sparse` checkout mode).
+    #[arg(long = "write-domain")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub write_domains: Vec<String>,
+    #[arg(skip)]
+    pub caller: Option<String>,
+    #[arg(skip)]
+    pub coordinator_token: Option<String>,
+}
+
+#[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
+pub struct WorkspaceProvisionPlanParams {
+    /// The repository checkout to inspect without mutating disk.
+    pub checkout: String,
+    /// Candidate workspace name under the root.
+    pub name: String,
+    /// Optional worktrees root override inside the configured `worktree_root`.
+    #[arg(long)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root: Option<String>,
+    /// Override tracked checkout mode (`full` or `sparse`).
+    #[arg(long, value_parser = parse_checkout_mode)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout_mode: Option<CheckoutMode>,
+    /// Stable run or task partition key for `per-task` writable shared outputs.
+    #[arg(long)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+    /// Repository-relative write-domain path or glob (repeatable; used in `sparse` checkout mode).
+    #[arg(long = "write-domain")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub write_domains: Vec<String>,
     #[arg(skip)]
     pub caller: Option<String>,
     #[arg(skip)]
@@ -51,6 +113,8 @@ pub struct WorkspaceCreateResult {
     #[serde(flatten)]
     pub record: WorkspaceView,
     pub reused: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provisioning: Option<ProvisioningReceipt>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -86,6 +150,10 @@ pub struct PreflightItemView {
 pub struct PreflightResult {
     pub workspace_id: String,
     pub items: Vec<PreflightItemView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub preserved: Vec<PreservedLink>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub advisory_diagnostics: Vec<AdvisoryDiagnostic>,
 }
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
@@ -129,6 +197,32 @@ pub struct WorkspaceRemoveParams {
     pub run_capability: Option<String>,
     #[arg(skip)]
     pub run_generation: Option<u64>,
+}
+
+#[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
+pub struct WorkspaceCleanupOutputParams {
+    /// Canonical or recorded path of the external `per-task` output directory to clean up.
+    pub output_path: String,
+    /// Expected reference CAS version (defaults to 0).
+    #[arg(long, default_value_t = 0)]
+    #[serde(default)]
+    pub expected_cas_version: u64,
+    /// Reference state snapshot as JSON or `@<file>` for CAS verification (defaults to empty state at version 0).
+    #[arg(long = "reference-state", value_parser = parse_json_arg::<OutputReferenceState>)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference_state: Option<OutputReferenceState>,
+    /// Explicit versioned retention policy as JSON or `@<file>`.
+    #[arg(long = "retention-policy", value_parser = parse_json_arg::<RetentionPolicy>)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retention_policy: Option<RetentionPolicy>,
+    /// Signed unexpired `DiscardAuthorization` as JSON or `@<file>`.
+    #[arg(long, value_parser = parse_json_arg::<DiscardAuthorization>)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authorization: Option<DiscardAuthorization>,
+    #[arg(skip)]
+    pub caller: Option<String>,
+    #[arg(skip)]
+    pub coordinator_token: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema, Clone, Debug)]

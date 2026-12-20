@@ -8,7 +8,13 @@ pub use session::{LoginSession, holder_current};
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
+use unix as os;
+#[cfg(unix)]
 pub use unix::*;
+#[cfg(windows)]
+use windows as os;
+
+pub mod fs_link;
 
 #[cfg(unix)]
 mod unix_resume;

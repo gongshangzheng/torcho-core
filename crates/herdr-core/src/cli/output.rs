@@ -313,6 +313,114 @@ pub(super) fn describe(t: &Value) -> String {
     description
 }
 
+pub(super) fn describe_provision_plan(r: &Value) -> String {
+    let mut lines = Vec::new();
+    let mode = r["checkout"]["mode"].as_str().unwrap_or("full");
+    let sparse = r["checkout"]["uses_sparse_checkout"].as_bool().unwrap_or(false);
+    lines.push(format!("worktree: {}", r["worktree_path"].as_str().unwrap_or_default()));
+    lines.push(format!("checkout: mode={mode} sparse={sparse}"));
+    if let Some(rules) = r["checkout"]["sparse_rules"].as_array()
+        && !rules.is_empty()
+    {
+        let joined: Vec<&str> = rules.iter().filter_map(Value::as_str).collect();
+        lines.push(format!("sparse_rules: {}", joined.join(", ")));
+    }
+    let actions = r["actions"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    lines.push(format!("actions: {}", actions.len()));
+    for action in actions {
+        let kind = action["kind"].as_str().unwrap_or("unknown");
+        let rel = action["worktree_rel_path"].as_str().unwrap_or_default();
+        let target = action["output_path"]
+            .as_str()
+            .or_else(|| action["target"].as_str())
+            .or_else(|| action["source"].as_str())
+            .unwrap_or_default();
+        lines.push(format!("  - {kind}: {rel} -> {target}"));
+    }
+    if let Some(env) = r["env"].as_object()
+        && !env.is_empty()
+    {
+        let keys: Vec<&str> = env.keys().map(String::as_str).collect();
+        lines.push(format!("env: {}", keys.join(", ")));
+    }
+    if let Some(warnings) = r["warnings"].as_array() {
+        for warn in warnings.iter().filter_map(Value::as_str) {
+            lines.push(format!("warning: {warn}"));
+        }
+    }
+    lines.join("\n")
+}
+
+pub(super) fn describe_preflight(r: &Value) -> String {
+    let mut lines = Vec::new();
+    let items = r["items"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let passed = items.iter().all(|item| item["blocked"] != true);
+    let status = if passed { "removable" } else { "blocked" };
+    lines.push(format!("workspace {}: {status}", r["workspace_id"].as_str().unwrap_or_default()));
+    for item in items {
+        let state = if item["blocked"] == true { "blocked" } else { "pass" };
+        let name = item["name"].as_str().unwrap_or_default();
+        let fact = item["fact"].as_str().unwrap_or_default();
+        lines.push(format!("  [{state}] {name}: {fact}"));
+        if item["blocked"] == true
+            && let Some(hint) = item["hint"].as_str().filter(|h| !h.is_empty())
+        {
+            lines.push(format!("    hint: {hint}"));
+        }
+    }
+    if let Some(preserved) = r["preserved"].as_array()
+        && !preserved.is_empty()
+    {
+        lines.push(format!("preserved external links ({}):", preserved.len()));
+        for link in preserved {
+            lines.push(format!(
+                "  - {} -> {} ({}, {})",
+                link["worktree_rel_path"].as_str().unwrap_or_default(),
+                link["target_path"].as_str().unwrap_or_default(),
+                link["link_kind"].as_str().unwrap_or_default(),
+                link["mode"].as_str().unwrap_or_default()
+            ));
+        }
+    }
+    if let Some(diags) = r["advisory_diagnostics"].as_array()
+        && !diags.is_empty()
+    {
+        lines.push("advisory diagnostics:".into());
+        for diag in diags {
+            lines.push(format!(
+                "  - [{}] {}: {}",
+                diag["source"].as_str().unwrap_or_default(),
+                diag["code"].as_str().unwrap_or_default(),
+                diag["message"].as_str().unwrap_or_default()
+            ));
+        }
+    }
+    lines.join("\n")
+}
+
+pub(super) fn describe_cleanup_output(r: &Value) -> String {
+    let mut lines = vec![
+        format!("cleaned per-task output: {}", r["output_path"].as_str().unwrap_or_default()),
+        format!(
+            "authorization: {} (issued_by={}, policy_version={}, cas_version={})",
+            r["authorization_id"].as_str().unwrap_or_default(),
+            r["issued_by"].as_str().unwrap_or_default(),
+            r["policy_version"],
+            r["cas_version"]
+        ),
+        format!(
+            "worktree: {} generation={} partition={}",
+            r["worktree_uuid"].as_str().unwrap_or_default(),
+            r["generation"],
+            r["partition_key"].as_str().unwrap_or_default()
+        ),
+    ];
+    if let Some(audit) = r["audit_path"].as_str().filter(|p| !p.is_empty()) {
+        lines.push(format!("audit: {audit}"));
+    }
+    lines.join("\n")
+}
+
 /// An exec's output as the program wrote it, then its exit code as ours.
 pub(super) fn exec_out(r: &Value) -> ! {
     use std::io::Write;

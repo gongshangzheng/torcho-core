@@ -1,0 +1,603 @@
+{
+  "formatVersion": 1,
+  "taskModel": "leaf-v1",
+  "sourcePath": "tasks.org",
+  "sourceSha256": "30f53469d647cb4fac7d51573a99cea19daf6b85969cb8f9912d664d9231f426",
+  "nodes": [
+    {
+      "taskId": "prov.host-config",
+      "position": "1",
+      "line": 6,
+      "state": "TODO",
+      "materializedState": "TODO",
+      "role": "leaf",
+      "ancestorIds": [],
+      "childIds": [],
+      "descendantLeafIds": [],
+      "entry": {
+        "ready": true,
+        "ownDependencies": [],
+        "effectiveDependencies": [],
+        "blockedBy": []
+      },
+      "delivery": {
+        "delivered": false,
+        "closed": false,
+        "cancelled": false,
+        "reason": "incomplete_state",
+        "undeliveredChildIds": [],
+        "evidence": {
+          "criteriaSha256": "e66a72845ff323f4b513afa3b864620108d28cdb19c54941e8b25b65ab197d9e",
+          "status": "missing_evidence",
+          "validPass": false,
+          "recordCount": 0
+        }
+      },
+      "summary": {
+        "leafCount": 1,
+        "deliveredLeafCount": 0,
+        "cancelledLeafCount": 0,
+        "closedLeafCount": 0,
+        "incompleteLeafCount": 1
+      }
+    },
+    {
+      "taskId": "prov.platform-link",
+      "position": "2",
+      "line": 17,
+      "state": "TODO",
+      "materializedState": "TODO",
+      "role": "leaf",
+      "ancestorIds": [],
+      "childIds": [],
+      "descendantLeafIds": [],
+      "entry": {
+        "ready": true,
+        "ownDependencies": [],
+        "effectiveDependencies": [],
+        "blockedBy": []
+      },
+      "delivery": {
+        "delivered": false,
+        "closed": false,
+        "cancelled": false,
+        "reason": "incomplete_state",
+        "undeliveredChildIds": [],
+        "evidence": {
+          "criteriaSha256": "37fdcddc04d3770bf950c6a96ddabc9e723a183f00662cf5cf69d923e68c345c",
+          "status": "missing_evidence",
+          "validPass": false,
+          "recordCount": 0
+        }
+      },
+      "summary": {
+        "leafCount": 1,
+        "deliveredLeafCount": 0,
+        "cancelledLeafCount": 0,
+        "closedLeafCount": 0,
+        "incompleteLeafCount": 1
+      }
+    },
+    {
+      "taskId": "prov.git-ops",
+      "position": "3",
+      "line": 28,
+      "state": "TODO",
+      "materializedState": "TODO",
+      "role": "leaf",
+      "ancestorIds": [],
+      "childIds": [],
+      "descendantLeafIds": [],
+      "entry": {
+        "ready": true,
+        "ownDependencies": [],
+        "effectiveDependencies": [],
+        "blockedBy": []
+      },
+      "delivery": {
+        "delivered": false,
+        "closed": false,
+        "cancelled": false,
+        "reason": "incomplete_state",
+        "undeliveredChildIds": [],
+        "evidence": {
+          "criteriaSha256": "f725ce095d0026c7cc64e329b2d109c895320a898d0a3110e2357c1c18e0f109",
+          "status": "missing_evidence",
+          "validPass": false,
+          "recordCount": 0
+        }
+      },
+      "summary": {
+        "leafCount": 1,
+        "deliveredLeafCount": 0,
+        "cancelledLeafCount": 0,
+        "closedLeafCount": 0,
+        "incompleteLeafCount": 1
+      }
+    },
+    {
+      "taskId": "prov.state-types",
+      "position": "4",
+      "line": 39,
+      "state": "TODO",
+      "materializedState": "TODO",
+      "role": "leaf",
+      "ancestorIds": [],
+      "childIds": [],
+      "descendantLeafIds": [],
+      "entry": {
+        "ready": true,
+        "ownDependencies": [],
+        "effectiveDependencies": [],
+        "blockedBy": []
+      },
+      "delivery": {
+        "delivered": false,
+        "closed": false,
+        "cancelled": false,
+        "reason": "incomplete_state",
+        "undeliveredChildIds": [],
+        "evidence": {
+          "criteriaSha256": "755b1562914ca16a742797c4b39085d45505f7c4f4f1f9cd0d475fe7c70a3354",
+          "status": "missing_evidence",
+          "validPass": false,
+          "recordCount": 0
+        }
+      },
+      "summary": {
+        "leafCount": 1,
+        "deliveredLeafCount": 0,
+        "cancelledLeafCount": 0,
+        "closedLeafCount": 0,
+        "incompleteLeafCount": 1
+      }
+    },
+    {
+      "taskId": "prov.engine",
+      "position": "5",
+      "line": 50,
+      "state": "TODO",
+      "materializedState": "TODO",
+      "role": "leaf",
+      "ancestorIds": [],
+      "childIds": [],
+      "descendantLeafIds": [],
+      "entry": {
+        "ready": false,
+        "ownDependencies": [
+          "prov.host-config",
+          "prov.platform-link",
+          "prov.git-ops",
+          "prov.state-types"
+        ],
+        "effectiveDependencies": [
+          "prov.host-config",
+          "prov.platform-link",
+          "prov.git-ops",
+          "prov.state-types"
+        ],
+        "blockedBy": [
+          {
+            "dependencyId": "prov.host-config",
+            "sourceTaskId": "prov.engine",
+            "inherited": false,
+            "reason": "not_delivered"
+          },
+          {
+            "dependencyId": "prov.platform-link",
+            "sourceTaskId": "prov.engine",
+            "inherited": false,
+            "reason": "not_delivered"
+          },
+          {
+            "dependencyId": "prov.git-ops",
+            "sourceTaskId": "prov.engine",
+            "inherited": false,
+            "reason": "not_delivered"
+          },
+          {
+            "dependencyId": "prov.state-types",
+            "sourceTaskId": "prov.engine",
+            "inherited": false,
+            "reason": "not_delivered"
+          }
+        ]
+      },
+      "delivery": {
+        "delivered": false,
+        "closed": false,
+        "cancelled": false,
+        "reason": "entry_blocked",
+        "undeliveredChildIds": [],
+        "evidence": {
+          "criteriaSha256": "cd03940c95e693080c1174fbca4206ab7a18dd9204c9b49606fe418967983ca3",
+          "status": "missing_evidence",
+          "validPass": false,
+          "recordCount": 0
+        }
+      },
+      "summary": {
+        "leafCount": 1,
+        "deliveredLeafCount": 0,
+        "cancelledLeafCount": 0,
+        "closedLeafCount": 0,
+        "incompleteLeafCount": 1
+      }
+    },
+    {
+      "taskId": "prov.preflight-guard",
+      "position": "6",
+      "line": 62,
+      "state": "TODO",
+      "materializedState": "TODO",
+      "role": "leaf",
+      "ancestorIds": [],
+      "childIds": [],
+      "descendantLeafIds": [],
+      "entry": {
+        "ready": false,
+        "ownDependencies": [
+          "prov.platform-link",
+          "prov.git-ops",
+          "prov.state-types"
+        ],
+        "effectiveDependencies": [
+          "prov.platform-link",
+          "prov.git-ops",
+          "prov.state-types"
+        ],
+        "blockedBy": [
+          {
+            "dependencyId": "prov.platform-link",
+            "sourceTaskId": "prov.preflight-guard",
+            "inherited": false,
+            "reason": "not_delivered"
+          },
+          {
+            "dependencyId": "prov.git-ops",
+            "sourceTaskId": "prov.preflight-guard",
+            "inherited": false,
+            "reason": "not_delivered"
+          },
+          {
+            "dependencyId": "prov.state-types",
+            "sourceTaskId": "prov.preflight-guard",
+            "inherited": false,
+            "reason": "not_delivered"
+          }
+        ]
+      },
+      "delivery": {
+        "delivered": false,
+        "closed": false,
+        "cancelled": false,
+        "reason": "entry_blocked",
+        "undeliveredChildIds": [],
+        "evidence": {
+          "criteriaSha256": "63a5d683bf92cf9e0ed19729e28249554f2986fecb81b084878c5652178450dd",
+          "status": "missing_evidence",
+          "validPass": false,
+          "recordCount": 0
+        }
+      },
+      "summary": {
+        "leafCount": 1,
+        "deliveredLeafCount": 0,
+        "cancelledLeafCount": 0,
+        "closedLeafCount": 0,
+        "incompleteLeafCount": 1
+      }
+    },
+    {
+      "taskId": "prov.workspace-lifecycle",
+      "position": "7",
+      "line": 74,
+      "state": "TODO",
+      "materializedState": "TODO",
+      "role": "leaf",
+      "ancestorIds": [],
+      "childIds": [],
+      "descendantLeafIds": [],
+      "entry": {
+        "ready": false,
+        "ownDependencies": [
+          "prov.engine",
+          "prov.preflight-guard"
+        ],
+        "effectiveDependencies": [
+          "prov.engine",
+          "prov.preflight-guard"
+        ],
+        "blockedBy": [
+          {
+            "dependencyId": "prov.engine",
+            "sourceTaskId": "prov.workspace-lifecycle",
+            "inherited": false,
+            "reason": "not_delivered"
+          },
+          {
+            "dependencyId": "prov.preflight-guard",
+            "sourceTaskId": "prov.workspace-lifecycle",
+            "inherited": false,
+            "reason": "not_delivered"
+          }
+        ]
+      },
+      "delivery": {
+        "delivered": false,
+        "closed": false,
+        "cancelled": false,
+        "reason": "entry_blocked",
+        "undeliveredChildIds": [],
+        "evidence": {
+          "criteriaSha256": "7e9f5f37ffb1c8ab0b68b28b7967a65a6ad1d805be8a120799407703bb464573",
+          "status": "missing_evidence",
+          "validPass": false,
+          "recordCount": 0
+        }
+      },
+      "summary": {
+        "leafCount": 1,
+        "deliveredLeafCount": 0,
+        "cancelledLeafCount": 0,
+        "closedLeafCount": 0,
+        "incompleteLeafCount": 1
+      }
+    },
+    {
+      "taskId": "prov.run-integration",
+      "position": "8",
+      "line": 86,
+      "state": "TODO",
+      "materializedState": "TODO",
+      "role": "leaf",
+      "ancestorIds": [],
+      "childIds": [],
+      "descendantLeafIds": [],
+      "entry": {
+        "ready": false,
+        "ownDependencies": [
+          "prov.engine",
+          "prov.preflight-guard"
+        ],
+        "effectiveDependencies": [
+          "prov.engine",
+          "prov.preflight-guard"
+        ],
+        "blockedBy": [
+          {
+            "dependencyId": "prov.engine",
+            "sourceTaskId": "prov.run-integration",
+            "inherited": false,
+            "reason": "not_delivered"
+          },
+          {
+            "dependencyId": "prov.preflight-guard",
+            "sourceTaskId": "prov.run-integration",
+            "inherited": false,
+            "reason": "not_delivered"
+          }
+        ]
+      },
+      "delivery": {
+        "delivered": false,
+        "closed": false,
+        "cancelled": false,
+        "reason": "entry_blocked",
+        "undeliveredChildIds": [],
+        "evidence": {
+          "criteriaSha256": "fdc7e59d28ad6f88b860c9c874a1bdd3eb6fac6093d3c3359c54f6dd8299e915",
+          "status": "missing_evidence",
+          "validPass": false,
+          "recordCount": 0
+        }
+      },
+      "summary": {
+        "leafCount": 1,
+        "deliveredLeafCount": 0,
+        "cancelledLeafCount": 0,
+        "closedLeafCount": 0,
+        "incompleteLeafCount": 1
+      }
+    },
+    {
+      "taskId": "prov.rpc-and-cli",
+      "position": "9",
+      "line": 98,
+      "state": "TODO",
+      "materializedState": "TODO",
+      "role": "leaf",
+      "ancestorIds": [],
+      "childIds": [],
+      "descendantLeafIds": [],
+      "entry": {
+        "ready": false,
+        "ownDependencies": [
+          "prov.workspace-lifecycle",
+          "prov.run-integration"
+        ],
+        "effectiveDependencies": [
+          "prov.workspace-lifecycle",
+          "prov.run-integration"
+        ],
+        "blockedBy": [
+          {
+            "dependencyId": "prov.workspace-lifecycle",
+            "sourceTaskId": "prov.rpc-and-cli",
+            "inherited": false,
+            "reason": "not_delivered"
+          },
+          {
+            "dependencyId": "prov.run-integration",
+            "sourceTaskId": "prov.rpc-and-cli",
+            "inherited": false,
+            "reason": "not_delivered"
+          }
+        ]
+      },
+      "delivery": {
+        "delivered": false,
+        "closed": false,
+        "cancelled": false,
+        "reason": "entry_blocked",
+        "undeliveredChildIds": [],
+        "evidence": {
+          "criteriaSha256": "ccc9219d70ef6b12aed9998d3e44bfc587f46ff8b43406987d2315906666a119",
+          "status": "missing_evidence",
+          "validPass": false,
+          "recordCount": 0
+        }
+      },
+      "summary": {
+        "leafCount": 1,
+        "deliveredLeafCount": 0,
+        "cancelledLeafCount": 0,
+        "closedLeafCount": 0,
+        "incompleteLeafCount": 1
+      }
+    },
+    {
+      "taskId": "prov.docs-and-skill",
+      "position": "10",
+      "line": 110,
+      "state": "TODO",
+      "materializedState": "TODO",
+      "role": "leaf",
+      "ancestorIds": [],
+      "childIds": [],
+      "descendantLeafIds": [],
+      "entry": {
+        "ready": false,
+        "ownDependencies": [
+          "prov.rpc-and-cli"
+        ],
+        "effectiveDependencies": [
+          "prov.rpc-and-cli"
+        ],
+        "blockedBy": [
+          {
+            "dependencyId": "prov.rpc-and-cli",
+            "sourceTaskId": "prov.docs-and-skill",
+            "inherited": false,
+            "reason": "not_delivered"
+          }
+        ]
+      },
+      "delivery": {
+        "delivered": false,
+        "closed": false,
+        "cancelled": false,
+        "reason": "entry_blocked",
+        "undeliveredChildIds": [],
+        "evidence": {
+          "criteriaSha256": "c6ecca22e2551c4386eae8716592600d5bec905c31aa460d495f664ee9483c6f",
+          "status": "missing_evidence",
+          "validPass": false,
+          "recordCount": 0
+        }
+      },
+      "summary": {
+        "leafCount": 1,
+        "deliveredLeafCount": 0,
+        "cancelledLeafCount": 0,
+        "closedLeafCount": 0,
+        "incompleteLeafCount": 1
+      }
+    }
+  ],
+  "edges": [
+    {
+      "fromTaskId": "prov.engine",
+      "toTaskId": "prov.host-config",
+      "kind": "depends_on",
+      "resolved": true
+    },
+    {
+      "fromTaskId": "prov.engine",
+      "toTaskId": "prov.platform-link",
+      "kind": "depends_on",
+      "resolved": true
+    },
+    {
+      "fromTaskId": "prov.engine",
+      "toTaskId": "prov.git-ops",
+      "kind": "depends_on",
+      "resolved": true
+    },
+    {
+      "fromTaskId": "prov.engine",
+      "toTaskId": "prov.state-types",
+      "kind": "depends_on",
+      "resolved": true
+    },
+    {
+      "fromTaskId": "prov.preflight-guard",
+      "toTaskId": "prov.platform-link",
+      "kind": "depends_on",
+      "resolved": true
+    },
+    {
+      "fromTaskId": "prov.preflight-guard",
+      "toTaskId": "prov.git-ops",
+      "kind": "depends_on",
+      "resolved": true
+    },
+    {
+      "fromTaskId": "prov.preflight-guard",
+      "toTaskId": "prov.state-types",
+      "kind": "depends_on",
+      "resolved": true
+    },
+    {
+      "fromTaskId": "prov.workspace-lifecycle",
+      "toTaskId": "prov.engine",
+      "kind": "depends_on",
+      "resolved": true
+    },
+    {
+      "fromTaskId": "prov.workspace-lifecycle",
+      "toTaskId": "prov.preflight-guard",
+      "kind": "depends_on",
+      "resolved": true
+    },
+    {
+      "fromTaskId": "prov.run-integration",
+      "toTaskId": "prov.engine",
+      "kind": "depends_on",
+      "resolved": true
+    },
+    {
+      "fromTaskId": "prov.run-integration",
+      "toTaskId": "prov.preflight-guard",
+      "kind": "depends_on",
+      "resolved": true
+    },
+    {
+      "fromTaskId": "prov.rpc-and-cli",
+      "toTaskId": "prov.workspace-lifecycle",
+      "kind": "depends_on",
+      "resolved": true
+    },
+    {
+      "fromTaskId": "prov.rpc-and-cli",
+      "toTaskId": "prov.run-integration",
+      "kind": "depends_on",
+      "resolved": true
+    },
+    {
+      "fromTaskId": "prov.docs-and-skill",
+      "toTaskId": "prov.rpc-and-cli",
+      "kind": "depends_on",
+      "resolved": true
+    }
+  ],
+  "summary": {
+    "leafCount": 10,
+    "deliveredLeafCount": 0,
+    "cancelledLeafCount": 0,
+    "closedLeafCount": 0,
+    "incompleteLeafCount": 10
+  },
+  "cycleEdges": [],
+  "diagnostics": []
+}
