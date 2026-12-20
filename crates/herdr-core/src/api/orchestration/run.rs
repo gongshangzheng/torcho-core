@@ -20,7 +20,7 @@ pub(in crate::api) async fn run_list(core: Ctx<'_>, p: RunListParams) -> Result<
         .runs
         .runs
         .values()
-        .filter(|r| state.is_none_or(|s| wire(&r.state) == s))
+        .filter(|r| state.is_none_or(|s| r.state.name() == s))
         .filter(|r| run_id.is_none_or(|id| r.run_id == id))
         .filter(|r| !p.handover || crate::orchestration::run::is_pending_handover(r, &st.orchestration.workspaces))
         .collect();
@@ -46,8 +46,6 @@ pub(in crate::api) async fn run_wait(core: Ctx<'_>, p: RunWaitParams) -> Result<
     hydrate_run(core, &p.run_id, p.attempt)?;
     let timeout = super::waiting::wait_timeout(core, p.timeout).unwrap_or(Duration::from_secs(180));
     let deadline = std::time::Instant::now() + timeout;
-    // A long-lived run stays `Executing` across turns; a wait that starts
-    // before a turn ends returns when that turn's round is recorded.
     let start_round =
         { core.lock().orchestration.runs.get(&p.run_id, p.attempt).and_then(|r| r.rounds.last().map(|r| r.round)) };
     loop {
@@ -60,11 +58,7 @@ pub(in crate::api) async fn run_wait(core: Ctx<'_>, p: RunWaitParams) -> Result<
             let chain_complete = record.chain.as_ref().is_some_and(|chain| chain.completed_ms.is_some());
             let ended = matches!(
                 record.state,
-                RunState::Verified
-                    | RunState::Reaped
-                    | RunState::Terminated
-                    | RunState::Blocked
-                    | RunState::NeedsAuthority
+                NodeState::Completed | NodeState::Failed | NodeState::Cancelled | NodeState::Waiting
             ) || chain_complete
                 || (record.chain.is_none()
                     && record.is_long_lived()
@@ -105,307 +99,39 @@ pub(in crate::api) async fn run_kill(core: Ctx<'_>, p: RunIdParams) -> Result<Ru
         }
     }
     core.kill(&[id]).await;
-    core.flush_saved().await?;
+    {
+        let mut st = core.lock();
+        if let Ok(record) = get_run(&st, &p.run_id, p.attempt)
+            && !record.state.is_terminal()
+            && !record.is_chain()
+        {
+            let observed = crate::orchestration::run::transition::Observed::cancel(
+                now_ms(),
+                crate::orchestration::run::Outcome::Aborted,
+                "cancelled by coordinator run.kill",
+            );
+            let _ = crate::orchestration::run::transition::apply(
+                &mut st.orchestration.runs,
+                &p.run_id,
+                p.attempt,
+                crate::orchestration::core_sm::NodeEvent::Cancel,
+                &observed,
+            );
+            if let Some(node) = st.orchestration.core.state_mut().nodes.get_mut(&p.run_id) {
+                node.state = NodeState::Cancelled;
+                node.revision = node.revision.saturating_add(1);
+            }
+            if let Some(agent) = st.orchestration.core.state_mut().agents.get_mut(&p.run_id) {
+                agent.state = crate::orchestration::core_sm::AgentState::Retired;
+                agent.revision = agent.revision.saturating_add(1);
+            }
+            st.orchestration.runs.mark_dirty();
+        }
+    }
+    save(core).await?;
+    core.changed.notify_waiters();
     let st = core.lock();
     Ok(run_view(&get_run(&st, &p.run_id, p.attempt)?))
-}
-
-pub(in crate::api) async fn run_reap(core: Ctx<'_>, p: RunIdParams) -> Result<RunView, RpcError> {
-    hydrate_run(core, &p.run_id, p.attempt)?;
-    gate(
-        core,
-        p.coordinator_token.as_deref(),
-        p.run_capability.as_deref(),
-        p.run_generation,
-        p.caller.as_deref(),
-        Operation::RunReapClose,
-    )?;
-    let view = {
-        let mut st = core.lock();
-        let record = get_run(&st, &p.run_id, p.attempt)?;
-        if record.chain.is_some() {
-            let total = record.chain.as_ref().map_or(0, |chain| chain.steps.len());
-            let verified = record.chain_verified_count();
-            if !record.chain_complete() {
-                return Err(RpcError::new(
-                    "precondition_unmet",
-                    format!(
-                        "chain run {} has {verified} of {total} steps verified; an incomplete chain is not reaped",
-                        p.run_id
-                    ),
-                    format!(
-                        "wait for `torcho wait {}` to report chain completion, then kill the terminal and reap after Verified",
-                        p.run_id
-                    ),
-                ));
-            }
-            if !matches!(record.state, RunState::Verified | RunState::Reaped) {
-                return Err(RpcError::new(
-                    "precondition_unmet",
-                    format!(
-                        "chain run {} is {}; reap requires Verified after the observed exit and complete step evidence",
-                        p.run_id,
-                        record.state.name()
-                    ),
-                    format!("inspect `torcho get {}` and finish the kill/verify path before reaping", p.run_id),
-                ));
-            }
-        }
-        let terminal = record
-            .terminal
-            .as_deref()
-            .and_then(|address| st.reg.terminals.values().find(|t| t.address == address).cloned())
-            .ok_or_else(|| {
-                RpcError::new(
-                    "unavailable",
-                    format!("run {} has no terminal record to judge", p.run_id),
-                    "run `torcho get` to see the run, and `torcho recover` to classify it",
-                )
-            })?;
-        let observed = crate::orchestration::run::verdict::TerminalObservation::from_terminal(&terminal);
-        let exit_recorded = record.last_exit.observed_ms.is_some()
-            && (record.last_exit.code.is_some() || record.last_exit.signal.is_some());
-        let worktree_settled = !terminal.is_live()
-            && record
-                .workspace_id
-                .as_deref()
-                .and_then(|id| st.orchestration.workspaces.workspaces.get(id))
-                .is_some_and(|w| Path::new(&w.path).exists());
-        let report = crate::orchestration::run::gate::evaluate(
-            &record,
-            crate::orchestration::run::gate::GateInputs {
-                acceptance_passed: record.evidence.recorded,
-                exit_confirmed: observed.exit_proven || exit_recorded,
-                worktree_settled,
-                lease_released_or_absent: true,
-                report_preserved: crate::orchestration::run::verdict::report_disposed(&record),
-            },
-        );
-        match crate::orchestration::run::gate::reclaim(
-            &mut st.orchestration.runs,
-            &p.run_id,
-            p.attempt,
-            &report,
-            now_ms(),
-        )? {
-            Some(reaped) => run_view(&reaped),
-            None => run_view(&get_run(&st, &p.run_id, p.attempt)?),
-        }
-    };
-    save(core).await?;
-    Ok(view)
-}
-
-pub(in crate::api) async fn run_close(core: Ctx<'_>, p: RunIdParams) -> Result<RunView, RpcError> {
-    hydrate_run(core, &p.run_id, p.attempt)?;
-    gate(
-        core,
-        p.coordinator_token.as_deref(),
-        p.run_capability.as_deref(),
-        p.run_generation,
-        p.caller.as_deref(),
-        Operation::RunReapClose,
-    )?;
-    let view = {
-        let mut st = core.lock();
-        let record = get_run(&st, &p.run_id, p.attempt)?;
-        if record.chain.is_some() && record.state != RunState::Reaped {
-            let total = record.chain.as_ref().map_or(0, |chain| chain.steps.len());
-            let verified = record.chain_verified_count();
-            return Err(RpcError::new(
-                "precondition_unmet",
-                format!(
-                    "chain run {} is {} with {verified} of {total} steps verified; close requires a reaped chain after the observed exit",
-                    p.run_id,
-                    record.state.name()
-                ),
-                format!("finish the chain, kill the terminal, verify, reap, then close {}", p.run_id),
-            ));
-        }
-        let no_live = record
-            .terminal
-            .as_deref()
-            .is_none_or(|address| !st.reg.terminals.values().any(|t| t.address == address && t.is_live()));
-        let observed = Observed {
-            report_disposed: crate::orchestration::run::verdict::report_disposed(&record),
-            no_live_terminal_bound: no_live,
-            now_ms: now_ms(),
-            ..Observed::default()
-        };
-        run_view(&crate::orchestration::run::transition::apply(
-            &mut st.orchestration.runs,
-            &p.run_id,
-            p.attempt,
-            Event::Terminate,
-            &observed,
-        )?)
-    };
-    save(core).await?;
-    super::role_mount::remove_role_file(&core.paths.state, &p.run_id)?;
-    Ok(view)
-}
-
-pub(in crate::api) async fn run_resume(core: Ctx<'_>, p: RunIdParams) -> Result<RunView, RpcError> {
-    hydrate_run(core, &p.run_id, p.attempt)?;
-    gate(
-        core,
-        p.coordinator_token.as_deref(),
-        p.run_capability.as_deref(),
-        p.run_generation,
-        p.caller.as_deref(),
-        Operation::RunResume,
-    )?;
-    let view = {
-        let mut st = core.lock();
-        let record = get_run(&st, &p.run_id, p.attempt)?;
-        let terminal = record
-            .terminal
-            .as_deref()
-            .and_then(|address| st.reg.terminals.values().find(|t| t.address == address).cloned());
-        let observed = terminal.as_ref().map(crate::orchestration::run::verdict::TerminalObservation::from_terminal);
-        let mut facts = Observed {
-            precondition_satisfied: true,
-            workspace_created: record.workspace_id.is_some(),
-            terminal_live_with_pid: observed.as_ref().is_some_and(|o| o.live_with_pid),
-            program_started: observed.as_ref().is_some_and(|o| o.program_started),
-            lease_held_for_run: record.capability_digest.is_some(),
-            now_ms: now_ms(),
-            ..Observed::default()
-        };
-        // A resume is refused when the parked precondition no longer holds:
-        // a bound terminal that is gone or not live, or a missing workspace.
-        if record.workspace_id.is_none() {
-            facts.precondition_satisfied = false;
-        }
-        if record.terminal.is_some() && !observed.as_ref().is_some_and(|o| o.live_with_pid || o.exit_proven) {
-            facts.precondition_satisfied = false;
-        }
-        run_view(&crate::orchestration::run::transition::apply(
-            &mut st.orchestration.runs,
-            &p.run_id,
-            p.attempt,
-            Event::Resume,
-            &facts,
-        )?)
-    };
-    save(core).await?;
-    Ok(view)
-}
-
-pub(in crate::api) async fn run_decide(core: Ctx<'_>, p: RunDecideParams) -> Result<RunView, RpcError> {
-    hydrate_run(core, &p.run_id, p.attempt)?;
-    gate(
-        core,
-        p.coordinator_token.as_deref(),
-        p.run_capability.as_deref(),
-        p.run_generation,
-        p.caller.as_deref(),
-        Operation::RunDecide,
-    )?;
-    let event = match p.decision.as_str() {
-        "accept" => Event::DecideAccept,
-        "retry" => Event::DecideRetry,
-        "abort" => Event::DecideAbort,
-        other => return Err(RpcError::invalid_params(format!("decision {other:?} is not accept, retry, or abort"))),
-    };
-    let observed = Observed {
-        decide_reason: p.reason.clone().unwrap_or_default(),
-        decide_basis: p.basis.clone().unwrap_or_default(),
-        now_ms: now_ms(),
-        ..Observed::default()
-    };
-    {
-        let st = core.lock();
-        let record = get_run(&st, &p.run_id, p.attempt)?;
-        let terminal_live = record
-            .terminal
-            .as_deref()
-            .is_some_and(|address| st.reg.terminals.values().any(|t| t.address == address && t.is_live()));
-        if event == Event::DecideAbort
-            && record.chain.is_some()
-            && record.state == RunState::NeedsAuthority
-            && terminal_live
-        {
-            return Err(RpcError::new(
-                "precondition_unmet",
-                format!("chain run {} still has a live terminal bound; kill it before aborting", p.run_id),
-                format!(
-                    "run `torcho kill {}` first, then `torcho decide {} abort --reason ... --basis ...`",
-                    p.run_id, p.run_id
-                ),
-            ));
-        }
-        if event == Event::DecideRetry
-            && record.chain.is_some()
-            && record.parked_from == Some(RunState::Executing)
-            && !terminal_live
-        {
-            return Err(RpcError::new(
-                "precondition_unmet",
-                format!("chain run {} has no live terminal to continue its current step", p.run_id),
-                format!(
-                    "kill and abort the remaining chain, or use `torcho decide {} abort --reason ... --basis ...`",
-                    p.run_id
-                ),
-            ));
-        }
-        let mut observed = observed.clone();
-        observed.no_live_terminal_bound = !terminal_live;
-        crate::orchestration::run::transition::step(Some(&record), event, &observed)?;
-    }
-    let view = {
-        let mut st = core.lock();
-        let record = get_run(&st, &p.run_id, p.attempt)?;
-        let mut observed = observed.clone();
-        observed.no_live_terminal_bound = record
-            .terminal
-            .as_deref()
-            .is_none_or(|address| !st.reg.terminals.values().any(|t| t.address == address && t.is_live()));
-        let draft = crate::orchestration::run::transition::step(Some(&record), event, &observed)?;
-        let mut next = record;
-        if event == Event::DecideRetry && crate::orchestration::run::transition::is_verification_park(&next) {
-            next.evidence = Default::default();
-            if next.chain.is_some() {
-                if next.parked_from == Some(RunState::Settled) {
-                    if let Some(evidence) =
-                        next.chain.as_ref().and_then(|chain| chain.steps.last()).map(|step| step.evidence.clone())
-                    {
-                        next.evidence = crate::orchestration::run::Evidence {
-                            recorded: true,
-                            commit: evidence.commit,
-                            recorded_ms: None,
-                        };
-                    }
-                } else if let Some(step) = next.chain.as_mut().and_then(|chain| {
-                    (chain.current < chain.steps.len())
-                        .then_some(chain.current)
-                        .and_then(|index| chain.steps.get_mut(index))
-                }) {
-                    step.evidence = Default::default();
-                    step.outcomes.clear();
-                    match step.state {
-                        crate::orchestration::run::StepState::Failed => {
-                            step.state = crate::orchestration::run::StepState::Verifying;
-                        }
-                        crate::orchestration::run::StepState::Active => {
-                            step.prompt_sent_ms = None;
-                        }
-                        crate::orchestration::run::StepState::Verifying => {}
-                        crate::orchestration::run::StepState::Pending
-                        | crate::orchestration::run::StepState::Verified => {}
-                    }
-                }
-            }
-        }
-        crate::orchestration::run::transition::apply_edge(&mut next, event, &draft, &observed);
-        run_view(&st.orchestration.runs.put(next)?)
-    };
-    save(core).await?;
-    if event == Event::DecideAbort {
-        super::role_mount::remove_role_file(&core.paths.state, &p.run_id)?;
-    }
-    core.changed.notify_waiters();
-    Ok(view)
 }
 
 pub(in crate::api) async fn run_report(core: Ctx<'_>, p: RunReportParams) -> Result<RunView, RpcError> {
@@ -420,10 +146,10 @@ pub(in crate::api) async fn run_report(core: Ctx<'_>, p: RunReportParams) -> Res
     let view = {
         let mut st = core.lock();
         let mut record = get_run(&st, &p.run_id, p.attempt)?;
-        if matches!(record.state, RunState::Reaped | RunState::Terminated) {
+        if record.state.is_terminal() {
             return Err(RpcError::new(
                 "report_not_disposed",
-                "this run has finished its report window",
+                "this execution has finished its report window",
                 "read the recorded disposition with torcho get",
             ));
         }

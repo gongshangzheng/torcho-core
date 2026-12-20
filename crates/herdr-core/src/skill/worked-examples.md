@@ -1,28 +1,26 @@
 ## Worked examples
 
-### Normal delegated run: delegate, wait, reap, close
+### Normal delegated run: delegate, wait
 
 Check readiness first, then delegate one leaf with its acceptance commands.
-`torcho wait` waits through `Settled` while automatic acceptance runs. It
-returns with `ended: true` as soon as the run is `Verified`, `Reaped`,
-`Terminated`, `Blocked`, or `Waiting(needs_authority)`, including if the run is already
-in one of those states. A timeout with the run still in progress returns
-`ended: false` and the current run record.
+`torcho wait` waits through `verifying` while automatic acceptance runs. It
+returns with `ended: true` as soon as the execution is `completed`, `failed`,
+`cancelled`, or `waiting`, including if it is already in one of those states.
+A timeout with the execution still in progress returns `ended: false` and the
+current record.
 
-After `Verified`, reap and close once their gates hold. If the run parks
-in `Waiting(needs_authority)` after a verification failure, use `retry` or `abort` with
-a recorded reason.
+Internal completion happens automatically in `core_sm` once acceptance passes
+(`verifying` -> `completed`); legacy `reap`, `close`, and `resume` commands are
+retired. When a model decision is needed, submit it with `torcho decide`.
 
 ```sh
 torcho graph <change> <checkout>
 torcho delegate <checkout> <change> <leaf_id> --role worker --accept 'cargo test' -- sh -c 'run-agent'
 torcho wait <run_id> --timeout 30
 torcho get <run_id>
-torcho reap <run_id>
-torcho close <run_id>
 ```
 
-`torcho reap` and `torcho close` settle run records only; they do not delete
+Internal state transitions settle execution records only; they do not delete
 the physical worktree, branch, or Orca workspace metadata. The worker reports
 its branch, commit, changed files, report location, and unfinished items and
 never removes its own worktree. The coordinator who dispatched the run owns
@@ -44,23 +42,20 @@ worktree; never use bare `git worktree remove` or `rm -rf`. Orca-owned
 worktrees use Orca's own removal after its preview, and Orca cleanup must not
 touch torcho-registered worktrees or mix metadata.
 
-### Direct task: delegate, wait, verify, reap
+### Direct task: delegate, wait, verify
 
 Publish a direct task with its write scope and acceptance commands, then check
-the recorded claim through `ls` and `get` and wait for settlement. Reap and
-close after the acceptance evidence records a pass; a run without acceptance
-commands parks in `Waiting(needs_authority)` after settlement.
+the recorded claim through `ls` and `get` and wait for completion. Automatic
+acceptance moves the execution from `verifying` to `completed` (or `failed`).
 
 ```sh
 torcho delegate <checkout> --direct --task-id check-readme --title 'Check README' --files 'README.md' --resource 'worktree/docs' --accept 'test -f README.md' -- sh -c 'run-agent'
 torcho ls
 torcho get <run_id>
 torcho wait <run_id> --timeout 30
-torcho reap <run_id>
-torcho close <run_id>
 ```
 
-As in the normal flow, `torcho reap` and `torcho close` touch only run records.
+As in the normal flow, internal completion touches only execution records.
 The coordinator removes the torcho-managed worktree through
 `torcho workspace preflight` and `torcho workspace remove` once every gate
 holds after merge or recorded abandonment; the worker only reports and never
@@ -85,25 +80,23 @@ a second writer onto the same tree.
 An orphan handover retains the worktree and branch intact for its successor.
 When no successor is needed and the work is merged or abandoned, the
 coordinator still owns physical removal through `torcho workspace preflight`
-and `torcho workspace remove` after all six gates hold; `torcho reap`,
-`torcho close`, and the `when_done` policy never delete the worktree.
+and `torcho workspace remove` after all six gates hold; the `when_done` policy
+never deletes the worktree.
 
-### Ordered chain: delegate, wait, kill, reap, close
+### Ordered chain: delegate, wait, kill
 
 A chain carries ordered steps in a JSON file passed with `--chain`. Each step
 declares non-empty acceptance; a direct step also declares its own task and
 write scope. The program must report OSC 7501 status across turns and stay
 alive. When the final step verifies, `wait` returns `ended: true` with
 `chain_progress.complete: true` while the terminal is still live. Kill it
-explicitly, wait for the exit and verification path, then reap and close.
+explicitly and wait for automatic completion.
 
 ```sh
 torcho delegate <checkout> --direct --chain steps.json -- sh -c 'run-agent'
 torcho wait <run_id> --timeout 30
 torcho kill <run_id>
 torcho wait <run_id> --timeout 30
-torcho reap <run_id>
-torcho close <run_id>
 ```
 
 ### Provisioned workspace: plan, create, preflight, remove, cleanup-output

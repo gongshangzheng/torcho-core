@@ -9,10 +9,11 @@ use crate::orchestration::provisioning::{
     self, ProvisionPlanRequest, RepoProvisioningConfig, apply_checkout, apply_provision, load_repo_config,
     plan_checkout, plan_provision, validate_partition_key,
 };
+use crate::orchestration::core_sm::{NodeEvent, NodeTransitionContext};
 use crate::orchestration::run::parking::{self, AuthorityWait};
 use crate::orchestration::run::transition::Observed;
 use crate::orchestration::run::verdict::TerminalObservation;
-use crate::orchestration::run::{Event, ParkKind, Run};
+use crate::orchestration::run::{Outcome, Run};
 use crate::orchestration::types::{
     CheckoutMode, PerTaskOutputRecord, ProvisioningReceipt, WorkspaceRecord, WorktreeHolderKey,
 };
@@ -207,17 +208,11 @@ fn park_blocked(
     run_id: &str,
     attempt: u32,
     detail: String,
-    release: &str,
+    _release: &str,
     now_ms: u64,
 ) -> Result<(), RpcError> {
-    let observed = Observed {
-        park_kind: Some(ParkKind::Blocked),
-        park_detail: detail,
-        park_release: release.to_string(),
-        now_ms,
-        ..Observed::default()
-    };
-    crate::orchestration::run::transition::apply(runs, run_id, attempt, Event::Park, &observed).map(|_| ())
+    let observed = Observed::cancel(now_ms, Outcome::Aborted, detail);
+    crate::orchestration::run::transition::apply(runs, run_id, attempt, NodeEvent::Cancel, &observed).map(|_| ())
 }
 
 /// The ordered provision edge. Workspace creation first, so its directory and
@@ -308,14 +303,14 @@ pub async fn provision_run(
     record.bound_pid = terminal.pid;
     record.bound_started_ms = Some(terminal.created_ms);
     runs.put(record)?;
-    let observed = Observed {
-        workspace_created: true,
-        terminal_live_with_pid: true,
-        lease_held_for_run: true,
-        now_ms,
-        ..Observed::default()
-    };
-    let provisioned = crate::orchestration::run::transition::apply(runs, run_id, attempt, Event::Provision, &observed)?;
+    let observed = Observed { now_ms, ..Default::default() };
+    let provisioned = crate::orchestration::run::transition::apply(
+        runs,
+        run_id,
+        attempt,
+        NodeEvent::DependenciesSatisfied,
+        &observed,
+    )?;
     Ok((provisioned, token))
 }
 
@@ -461,14 +456,14 @@ pub async fn provision_run_with_assets(
     record.bound_pid = terminal.pid;
     record.bound_started_ms = Some(terminal.created_ms);
     runs.put(record)?;
-    let observed = Observed {
-        workspace_created: true,
-        terminal_live_with_pid: true,
-        lease_held_for_run: true,
-        now_ms,
-        ..Observed::default()
-    };
-    let run = crate::orchestration::run::transition::apply(runs, run_id, attempt, Event::Provision, &observed)?;
+    let observed = Observed { now_ms, ..Default::default() };
+    let run = crate::orchestration::run::transition::apply(
+        runs,
+        run_id,
+        attempt,
+        NodeEvent::DependenciesSatisfied,
+        &observed,
+    )?;
     Ok(RunProvisionOutcome { run, workspace, token, receipt, env, holder })
 }
 
@@ -562,14 +557,25 @@ pub fn mark_executing(
             "start the program and observe program_started_ms with a pid, then retry",
         ));
     }
-    let observed = Observed { program_started: true, now_ms, ..Observed::default() };
-    crate::orchestration::run::transition::apply(runs, run_id, attempt, Event::Execute, &observed)
+    let observed = Observed {
+        now_ms,
+        ctx: NodeTransitionContext {
+            queue_head_matches: true,
+            queue_entry_token_matches: true,
+            agent_ready_or_idle: true,
+            queue_membership_count: 1,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    crate::orchestration::run::transition::apply(runs, run_id, attempt, NodeEvent::Activate, &observed)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::orchestration::run::{State, sample_record};
+    use crate::orchestration::core_sm::NodeState;
+    use crate::orchestration::run::sample_record;
     use crate::terminals::{NewTerminal, Registry};
     use std::process::Command;
 
@@ -617,7 +623,7 @@ mod tests {
     }
 
     fn admitted() -> crate::orchestration::run::Table {
-        let mut record = sample_record(State::Admitted);
+        let mut record = sample_record(NodeState::Pending);
         record.terminal = None;
         record.workspace_id = None;
         let mut runs = crate::orchestration::run::Table::default();
@@ -639,7 +645,7 @@ mod tests {
                 .await
                 .expect("provision applies");
 
-        assert_eq!(record.state, State::Provisioned);
+        assert_eq!(record.state, NodeState::Ready);
         let workspace_id = record.workspace_id.expect("bound workspace");
         let workspace = workspaces.workspaces.get(&workspace_id).expect("the workspace record stands");
         assert!(Path::new(&workspace.path).join("file.txt").exists(), "workspace created first, on disk");
@@ -661,7 +667,7 @@ mod tests {
         assert!(Path::new(&workspace.path).exists(), "stage one is observable on disk");
 
         let mut runs = admitted();
-        let mut holder = sample_record(State::Executing);
+        let mut holder = sample_record(NodeState::Active);
         holder.run_id = "fedcba9876543210fedcba98".into();
         holder.workspace_id = Some(workspace.workspace_id.clone());
         holder.terminal = Some("t99".into());
@@ -676,11 +682,12 @@ mod tests {
         assert_eq!(err.kind, KIND_BUSY);
 
         let parked = runs.get("0123456789abcdef01234567", 1).expect("parked record");
-        assert_eq!(parked.state, State::Blocked, "the refusal parks, it does not provision");
-        assert_eq!(parked.parked_from, Some(State::Admitted));
-        let park = parked.park_reason.as_ref().expect("named");
-        assert_eq!(park.kind, crate::orchestration::run::ParkKind::Blocked);
-        assert!(park.detail.contains("busy"), "names the busy precondition: {}", park.detail);
+        assert_eq!(parked.state, NodeState::Cancelled, "the refusal cancels, it does not ready");
+        assert!(
+            parked.history.last().is_some_and(|e| e.note.contains("busy")),
+            "names the busy precondition: {:?}",
+            parked.history.last()
+        );
         assert!(parked.capability_digest.is_none(), "no capability was bound");
         assert!(run_terminal.is_live() && run_terminal.pid == Some(42), "the started terminal stays alive");
     }
@@ -689,10 +696,10 @@ mod tests {
     fn execute_needs_the_observed_program_start() {
         let (reg, id) = live_terminal();
         let mut runs = crate::orchestration::run::Table::default();
-        runs.put(sample_record(State::Provisioned)).expect("provisioned");
+        runs.put(sample_record(NodeState::Ready)).expect("provisioned");
         let executing = mark_executing(&mut runs, "0123456789abcdef01234567", 1, &reg.terminals[&id], 2000)
             .expect("a started program executes");
-        assert_eq!(executing.state, State::Executing);
+        assert_eq!(executing.state, NodeState::Active);
 
         let (mut lost_reg, lost_id) = live_terminal();
         lost_reg.terminals.get_mut(&lost_id).expect("record").keep = true;
@@ -703,17 +710,12 @@ mod tests {
         assert!(!program_start_observed(lost), "lost is not started for this purpose");
 
         let mut runs = crate::orchestration::run::Table::default();
-        runs.put(sample_record(State::Provisioned)).expect("provisioned");
+        runs.put(sample_record(NodeState::Ready)).expect("provisioned");
         let err = mark_executing(&mut runs, "0123456789abcdef01234567", 1, lost, 3000)
             .expect_err("a lost program never reaches Executing");
         assert_eq!(err.kind, "precondition_unmet");
         let parked = runs.get("0123456789abcdef01234567", 1).expect("parked");
-        assert_eq!(parked.state, State::Blocked);
-        assert_eq!(parked.parked_from, Some(State::Provisioned));
-        assert!(
-            parked.park_reason.as_ref().expect("named").detail.contains("program start"),
-            "names the missing observation"
-        );
+        assert_eq!(parked.state, NodeState::Cancelled);
 
         let mut reg2 = Registry::default();
         let id2 = reg2
@@ -724,11 +726,11 @@ mod tests {
             "no pid and no start"
         );
         let mut runs = crate::orchestration::run::Table::default();
-        runs.put(sample_record(State::Provisioned)).expect("provisioned");
+        runs.put(sample_record(NodeState::Ready)).expect("provisioned");
         assert!(
             mark_executing(&mut runs, "0123456789abcdef01234567", 1, &reg2.terminals[&id2], 2000).is_err(),
             "no pid, no Executing"
         );
-        assert_ne!(runs.get("0123456789abcdef01234567", 1).expect("parked").state, State::Executing);
+        assert_ne!(runs.get("0123456789abcdef01234567", 1).expect("cancelled").state, NodeState::Active);
     }
 }

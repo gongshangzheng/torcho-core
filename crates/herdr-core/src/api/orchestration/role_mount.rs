@@ -113,19 +113,6 @@ fn role_file_error(path: &Path, error: std::io::Error) -> RpcError {
     )
 }
 
-pub(super) fn remove_role_file(state: &Path, run_id: &str) -> Result<(), RpcError> {
-    let path = role_file_path(state, run_id);
-    match std::fs::remove_file(&path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(RpcError::new(
-            "unavailable",
-            format!("cannot remove role description file {}: {error}", path.display()),
-            "check the session state directory",
-        )),
-    }
-}
-
 pub(super) struct RoleFileGuard {
     path: Option<PathBuf>,
 }

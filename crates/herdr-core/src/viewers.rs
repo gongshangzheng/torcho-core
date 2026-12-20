@@ -366,7 +366,7 @@ impl Core {
             else {
                 return;
             };
-            if next.state != crate::orchestration::run::State::Executing {
+            if next.state != crate::orchestration::core_sm::NodeState::Active {
                 return;
             }
             let chain_index = next.chain.as_ref().and_then(|chain| {

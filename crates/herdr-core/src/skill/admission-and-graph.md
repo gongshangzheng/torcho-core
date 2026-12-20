@@ -4,7 +4,7 @@ Read this reference when tuning the admission resource window or headroom checks
 
 Admission planning runs on demand for `torcho delegate` and `torcho graph`.
 If startup audit scanning (`recovery-audit.jsonl`, `authority-audit.jsonl`),
-table loading (`workspaces.json`, `runs.json`), or reconciliation failed, both
+table loading (`workspaces.json`, `core-state.json`), or reconciliation failed, both
 commands refuse with `startup_reconcile_pending` until `torcho doctor` resolves
 the cause or clears the recovery barrier with a recorded reason. Run records
 must have the current required fields (`work_role`, `claim`, `task.source`,
@@ -46,7 +46,7 @@ is full; there is no per-pass admission cap, and candidates past the window
 report `window_full`.
 
 `torcho delegate` checks the change graph, atomically admits and flushes the
-`Admitted` record before creating or reusing the workspace, starts the terminal
+`Pending` record before creating or reusing the workspace, starts the terminal
 with `TORCHO_LEASE_TOKEN` and a monotonically incremented
 `TORCHO_LEASE_GENERATION`, and records the run. If any step fails, the run
 parks naming that step; nothing proceeds on a guess. The delegate role is

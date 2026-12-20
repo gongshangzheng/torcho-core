@@ -19,8 +19,9 @@
 //! stated at admission wins.
 
 use crate::orchestration::authority::{AuthorityStore, GateDecision, Principal, permission_denied_error};
+use crate::orchestration::core_sm::NodeState;
 use crate::orchestration::run::authority::{AuthorityDomain, AuthorityHold, KIND_NEEDS_AUTHORITY};
-use crate::orchestration::run::{Run, State, Table};
+use crate::orchestration::run::{Run, Table};
 use crate::rpc::RpcError;
 use serde::{Deserialize, Serialize};
 
@@ -399,7 +400,7 @@ pub fn resolve_work_role(stated: Option<WorkRole>, suggestion: Option<WorkRole>)
 /// window child 2's admission policy uses. A `:ROLE:` hint in the change's
 /// tasks.org never reaches this function, so it cannot grant anything.
 pub fn apply_admission_role(record: &mut Run, work_role: WorkRole, permission: Role) -> Result<(), RpcError> {
-    if record.state != State::Admitted || !record.history.is_empty() {
+    if record.state != NodeState::Pending || !record.history.is_empty() {
         return Err(RpcError::new(
             KIND_ROLE_IMMUTABLE,
             format!("role of run {} attempt {} is already admitted and immutable", record.run_id, record.attempt),
@@ -423,7 +424,8 @@ pub fn change_role(record: &Run, _work_role: WorkRole) -> Result<(), RpcError> {
 }
 
 pub fn is_legacy_control_field(field: &str) -> bool {
-    matches!(field, "needs_human" | "NeedsHuman" | "panel" | "survival" | "reclaim_policy" | "lease" | "run.delegate")
+    field.eq_ignore_ascii_case("needs_human")
+        || matches!(field, "needsHuman" | "panel" | "survival" | "reclaim_policy" | "lease" | "run.delegate")
         || field.starts_with("lease.")
 }
 

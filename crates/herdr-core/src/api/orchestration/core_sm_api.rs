@@ -1,8 +1,9 @@
-//! RPC handlers for the new `core-engine` surface (`agent.*`, `decision.*`,
-//! and `group.*`) backed directly by `CoreStore` (`core-state.json`,
-//! `format_version = 1`). Mutating methods verify `coordinator.token`.
+//! RPC handlers for the `core-engine` surface (`agent.*`, `decision.*`,
+//! and `group.*`) backed directly by the daemon's single-writer `CoreStore`
+//! (`core-state.json`, `format_version = 1`). Mutating methods verify
+//! `coordinator.token`.
 
-use super::{Ctx, orch_dir};
+use super::Ctx;
 use crate::api::types::{
     AgentChildrenParams, AgentChildrenResult, AgentParentParams, AgentParentResult, DecisionClaimParams,
     DecisionForwardParams, DecisionListParams, DecisionListResult, DecisionOpenParams, DecisionPostGroupParams,
@@ -13,12 +14,11 @@ use crate::orchestration::collab::{
     ClaimAffinityInput, CreateGroupSpec, check_claim_board_affinity, create_group, project_compact_child,
     validate_claim_board_claim, wake_group,
 };
-use crate::orchestration::core_sm::AgentState;
+use crate::orchestration::core_sm::{AgentState, NodeState, NodeWaitInfo};
 use crate::orchestration::core_store::{AdmissionTx, CoreStore, DecisionOption, DecisionOutcome};
 use crate::orchestration::identity;
 use crate::rpc::RpcError;
 use std::collections::BTreeSet;
-use std::path::Path;
 
 fn require_coordinator(core: Ctx<'_>, token: Option<&str>) -> Result<(), RpcError> {
     if identity::coordinator(core, token) {
@@ -55,8 +55,7 @@ fn resolve_decision_key(id: &str, actor: &str) -> String {
     id.to_string()
 }
 
-pub(super) fn agent_children_at(dir: &Path, p: AgentChildrenParams) -> Result<AgentChildrenResult, RpcError> {
-    let store = CoreStore::load(dir)?;
+fn agent_children_in(store: &CoreStore, p: AgentChildrenParams) -> Result<AgentChildrenResult, RpcError> {
     let filter = p.status.as_deref().map(parse_agent_state).transpose()?;
     let rows: Vec<_> = store
         .state()
@@ -73,8 +72,7 @@ pub(super) fn agent_children_at(dir: &Path, p: AgentChildrenParams) -> Result<Ag
     Ok(AgentChildrenResult { parent_agent_uuid: p.parent_agent_uuid, children, details: Vec::new() })
 }
 
-pub(super) fn agent_parent_at(dir: &Path, p: AgentParentParams) -> Result<AgentParentResult, RpcError> {
-    let store = CoreStore::load(dir)?;
+fn agent_parent_in(store: &CoreStore, p: AgentParentParams) -> Result<AgentParentResult, RpcError> {
     let child =
         store.state().agents.get(&p.agent_uuid).ok_or_else(|| {
             RpcError::new("not_found", format!("agent {} not found", p.agent_uuid), "check agent_uuid")
@@ -87,23 +85,37 @@ pub(super) fn agent_parent_at(dir: &Path, p: AgentParentParams) -> Result<AgentP
     Ok(AgentParentResult { agent_uuid: p.agent_uuid, parent })
 }
 
+fn check_core_ready(st: &crate::runtime::State) -> Result<(), RpcError> {
+    if let Some(err) = st.orchestration.core_error() {
+        return Err(err.clone());
+    }
+    Ok(())
+}
+
 pub(in crate::api) async fn agent_children(
     core: Ctx<'_>,
     p: AgentChildrenParams,
 ) -> Result<AgentChildrenResult, RpcError> {
-    agent_children_at(&orch_dir(core), p)
+    let st = core.lock();
+    check_core_ready(&st)?;
+    agent_children_in(&st.orchestration.core, p)
 }
 
 pub(in crate::api) async fn agent_parent(core: Ctx<'_>, p: AgentParentParams) -> Result<AgentParentResult, RpcError> {
-    agent_parent_at(&orch_dir(core), p)
+    let st = core.lock();
+    check_core_ready(&st)?;
+    agent_parent_in(&st.orchestration.core, p)
 }
 
 pub(in crate::api) async fn decision_list(
     core: Ctx<'_>,
     p: DecisionListParams,
 ) -> Result<DecisionListResult, RpcError> {
-    let store = CoreStore::load(&orch_dir(core))?;
-    let decisions = store
+    let st = core.lock();
+    check_core_ready(&st)?;
+    let decisions = st
+        .orchestration
+        .core
         .state()
         .decisions
         .values()
@@ -115,11 +127,11 @@ pub(in crate::api) async fn decision_list(
 
 pub(in crate::api) async fn decision_open(core: Ctx<'_>, p: DecisionOpenParams) -> Result<DecisionView, RpcError> {
     require_coordinator(core, p.coordinator_token.as_deref())?;
-    let dir = orch_dir(core);
-    let mut store = CoreStore::load(&dir)?;
+    let mut st = core.lock();
+    check_core_ready(&st)?;
     let opts = p.options.into_iter().map(|o| DecisionOption { option_id: o.option_id, meaning: o.meaning }).collect();
-    let decision = store.open_decision(&p.owner_agent_uuid, &p.node_uuid, p.group_uuid, opts)?;
-    store.save(&dir)?;
+    let decision = st.orchestration.core.open_decision(&p.owner_agent_uuid, &p.node_uuid, p.group_uuid, opts)?;
+    st.orchestration.save_core_state()?;
     let short_id = decision.key.short_id();
     Ok(DecisionView { decision, short_id })
 }
@@ -129,11 +141,27 @@ pub(in crate::api) async fn decision_submit(
     p: DecisionSubmitParams,
 ) -> Result<DecisionSubmitResult, RpcError> {
     require_coordinator(core, p.coordinator_token.as_deref())?;
-    let dir = orch_dir(core);
-    let mut store = CoreStore::load(&dir)?;
+    let mut st = core.lock();
+    check_core_ready(&st)?;
     let key = resolve_decision_key(&p.decision_id, &p.actor_agent_uuid);
-    let outcome = store.submit_decision(&key, &p.actor_agent_uuid, &p.choice, &p.reason)?;
-    store.save(&dir)?;
+    let node_uuid = st.orchestration.core.state().decisions.get(&key).map(|d| d.node_uuid.clone());
+    let outcome = st.orchestration.core.submit_decision(&key, &p.actor_agent_uuid, &p.choice, &p.reason)?;
+    if let DecisionOutcome::SuspendedNeedsAuthority { node_state: NodeState::Waiting, ref reason, .. } = outcome
+        && let Some(node_uuid) = node_uuid
+        && let Some(exec) = st.orchestration.runs.runs.values().find(|r| r.run_id == node_uuid).cloned()
+        && exec.state == NodeState::Active
+    {
+        let mut next = exec;
+        next.state = NodeState::Waiting;
+        next.wait = Some(NodeWaitInfo {
+            wait_reason: format!("needs_authority: {reason}"),
+            wait_owner: p.actor_agent_uuid.clone(),
+            release_event: "signal_ready".into(),
+            return_point: "decide".into(),
+        });
+        let _ = st.orchestration.runs.put(next);
+    }
+    st.orchestration.save_core_state()?;
     Ok(match outcome {
         DecisionOutcome::Committed { key, choice: _, reason } => DecisionSubmitResult {
             outcome: "committed".into(),
@@ -170,11 +198,11 @@ pub(in crate::api) async fn decision_forward(
     p: DecisionForwardParams,
 ) -> Result<DecisionView, RpcError> {
     require_coordinator(core, p.coordinator_token.as_deref())?;
-    let dir = orch_dir(core);
-    let mut store = CoreStore::load(&dir)?;
+    let mut st = core.lock();
+    check_core_ready(&st)?;
     let key = resolve_decision_key(&p.decision_id, &p.actor_agent_uuid);
-    let decision = store.forward_decision(&key, &p.actor_agent_uuid, &p.target_agent_uuid, &p.reason)?;
-    store.save(&dir)?;
+    let decision = st.orchestration.core.forward_decision(&key, &p.actor_agent_uuid, &p.target_agent_uuid, &p.reason)?;
+    st.orchestration.save_core_state()?;
     let short_id = decision.key.short_id();
     Ok(DecisionView { decision, short_id })
 }
@@ -184,29 +212,30 @@ pub(in crate::api) async fn decision_post_group(
     p: DecisionPostGroupParams,
 ) -> Result<DecisionView, RpcError> {
     require_coordinator(core, p.coordinator_token.as_deref())?;
-    let dir = orch_dir(core);
-    let mut store = CoreStore::load(&dir)?;
+    let mut st = core.lock();
+    check_core_ready(&st)?;
     let key = resolve_decision_key(&p.decision_id, &p.actor_agent_uuid);
-    let decision = store.post_decision_to_group(&key, &p.actor_agent_uuid, &p.group_uuid, &p.reason)?;
-    store.save(&dir)?;
+    let decision = st.orchestration.core.post_decision_to_group(&key, &p.actor_agent_uuid, &p.group_uuid, &p.reason)?;
+    st.orchestration.save_core_state()?;
     let short_id = decision.key.short_id();
     Ok(DecisionView { decision, short_id })
 }
 
 pub(in crate::api) async fn decision_claim(core: Ctx<'_>, p: DecisionClaimParams) -> Result<DecisionView, RpcError> {
     require_coordinator(core, p.coordinator_token.as_deref())?;
-    let dir = orch_dir(core);
-    let mut store = CoreStore::load(&dir)?;
-    let decision = store.claim_group_decision(&p.decision_id, &p.claimant_agent_uuid, p.expected_revision)?;
-    store.save(&dir)?;
+    let mut st = core.lock();
+    check_core_ready(&st)?;
+    let decision =
+        st.orchestration.core.claim_group_decision(&p.decision_id, &p.claimant_agent_uuid, p.expected_revision)?;
+    st.orchestration.save_core_state()?;
     let short_id = decision.key.short_id();
     Ok(DecisionView { decision, short_id })
 }
 
 pub(in crate::api) async fn group_create(core: Ctx<'_>, p: GroupCreateParams) -> Result<GroupView, RpcError> {
     require_coordinator(core, p.coordinator_token.as_deref())?;
-    let dir = orch_dir(core);
-    let mut store = CoreStore::load(&dir)?;
+    let mut st = core.lock();
+    check_core_ready(&st)?;
     let initial_members: BTreeSet<String> = p.initial_members.into_iter().collect();
     let group = create_group(CreateGroupSpec {
         group_uuid: p.group_uuid,
@@ -216,20 +245,25 @@ pub(in crate::api) async fn group_create(core: Ctx<'_>, p: GroupCreateParams) ->
         acceptance_gate: p.acceptance_gate,
         history_ref: p.history_ref,
     })?;
-    store.insert_group(group.clone())?;
-    store.save(&dir)?;
+    st.orchestration.core.insert_group(group.clone())?;
+    st.orchestration.save_core_state()?;
     Ok(GroupView { group })
 }
 
 pub(in crate::api) async fn group_claim(core: Ctx<'_>, p: GroupClaimParams) -> Result<GroupClaimResult, RpcError> {
     require_coordinator(core, p.coordinator_token.as_deref())?;
-    let dir = orch_dir(core);
-    let mut store = CoreStore::load(&dir)?;
-    let group =
-        store.state().groups.get(&p.group_uuid).ok_or_else(|| {
-            RpcError::new("not_found", format!("group {} not found", p.group_uuid), "check group_uuid")
-        })?;
-    let node = store
+    let mut st = core.lock();
+    check_core_ready(&st)?;
+    let group = st
+        .orchestration
+        .core
+        .state()
+        .groups
+        .get(&p.group_uuid)
+        .ok_or_else(|| RpcError::new("not_found", format!("group {} not found", p.group_uuid), "check group_uuid"))?;
+    let node = st
+        .orchestration
+        .core
         .state()
         .nodes
         .get(&p.node_uuid)
@@ -240,7 +274,7 @@ pub(in crate::api) async fn group_claim(core: Ctx<'_>, p: GroupClaimParams) -> R
         shared_module_or_file_affinity: p.shared_module_or_file_affinity,
         permission_matches: p.permission_matches,
     })?;
-    let receipt = store.tx_admission(AdmissionTx {
+    let receipt = st.orchestration.core.tx_admission(AdmissionTx {
         node_uuid: p.node_uuid,
         expected_node_revision: p.expected_node_revision,
         agent_uuid: p.claimant_agent_uuid,
@@ -248,7 +282,7 @@ pub(in crate::api) async fn group_claim(core: Ctx<'_>, p: GroupClaimParams) -> R
         admission_id: p.admission_id,
         worktree_uuid: p.worktree_uuid,
     })?;
-    store.save(&dir)?;
+    st.orchestration.save_core_state()?;
     Ok(GroupClaimResult {
         node_revision: receipt.node_revision,
         agent_revision: receipt.agent_revision,
@@ -258,16 +292,18 @@ pub(in crate::api) async fn group_claim(core: Ctx<'_>, p: GroupClaimParams) -> R
 
 pub(in crate::api) async fn group_wake(core: Ctx<'_>, p: GroupWakeParams) -> Result<GroupView, RpcError> {
     require_coordinator(core, p.coordinator_token.as_deref())?;
-    let dir = orch_dir(core);
-    let mut store = CoreStore::load(&dir)?;
-    let mut group = store
+    let mut st = core.lock();
+    check_core_ready(&st)?;
+    let mut group = st
+        .orchestration
+        .core
         .state()
         .groups
         .get(&p.group_uuid)
         .ok_or_else(|| RpcError::new("not_found", format!("group {} not found", p.group_uuid), "check group_uuid"))?
         .clone();
     wake_group(&mut group, &p.actor_agent_uuid)?;
-    store.update_group(group.clone())?;
-    store.save(&dir)?;
+    st.orchestration.core.update_group(group.clone())?;
+    st.orchestration.save_core_state()?;
     Ok(GroupView { group })
 }

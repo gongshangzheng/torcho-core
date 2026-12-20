@@ -1,6 +1,6 @@
 ---
 name: torcho
-description: "Use torcho whenever work needs supervised multi-agent delegation: delegate an OpenSpec change, task, or task set into isolated worktrees with single-writer exclusivity, verify declared acceptance commands and record needs_authority decisions, query agent children/parent, run two-stage unknown decisions, manage mode-bound groups, take over orphans after a parent terminal exits (ls --handover, delegate --workspace), or recover, reap, close, doctor, and board runs; also for offline torcho --skill and torcho skill install/check."
+description: "Use torcho whenever work needs supervised multi-agent delegation: delegate an OpenSpec change, task, or task set into isolated worktrees with single-writer exclusivity, verify declared acceptance commands and record needs_authority decisions, query agent children/parent, submit two-stage unknown decisions with torcho decide, manage mode-bound groups, take over orphans after a parent terminal exits (ls --handover, delegate --workspace), or recover, doctor, and board runs; also for offline torcho --skill and torcho skill install/check."
 ---
 
 This skill is for torcho, the supervised-run command surface over herdr-core.
@@ -8,8 +8,7 @@ This skill is for torcho, the supervised-run command surface over herdr-core.
 If `$HC_TERMINAL_ID` is set, you are running inside herdr-core; use torcho for
 delegated runs, including `torcho read` and `torcho send` by run ID. Chains of
 ordered steps keep the same run, terminal, workspace, and role with per-step
-evidence; finish all steps before an explicit kill and do not reap incomplete
-chains. Spawned Subagents start visible by default (`--window none` opts into
+evidence; finish all steps before an explicit kill. Spawned Subagents start visible by default (`--window none` opts into
 headless). High-risk and end-to-end acceptance leaves must be written and
 signed by an independent `tester` or `verifier`, never the code writer. Use
 `hc` for ordinary terminals.
@@ -48,9 +47,9 @@ active grants only, prompts (including `identity_prompt`) are one-way read-only
 summaries that never grant authority, `ask` suspends with `needs_authority` for
 a single-use scoped approval, and `deny` returns `permission_denied` and cannot
 be requested. Core state-machine commands expose `torcho agent children/parent`
-(compact by default), `torcho decision` (per-owner `dec-<N>`, two-stage
-`unknown` routing, mandatory `--reason`, invalid choice -> `Waiting(needs_authority)`,
-single-winner Group CAS claim), and `torcho group` (`hierarchical`/`claim_board`/`best_of_n`
+(compact by default), `torcho decide` (per-owner `dec-<N>`, two-stage
+`unknown` routing, mandatory `--reason`, invalid choice -> `Waiting(needs_authority)`),
+`torcho decision` (`list`/`open`/`forward`/`post-group`/`claim` with single-winner Group CAS claim), and `torcho group` (`hierarchical`/`claim_board`/`best_of_n`
 with affinity checks). OS sandbox flags on `torcho delegate` are `--sandbox`
 (`readonly` | `workspace-write-offline`), `--sandbox-git-commit`,
 `--sandbox-proxy-lock`, and `--sandbox-network`. `torcho graph` prints a

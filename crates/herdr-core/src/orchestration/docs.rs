@@ -3,7 +3,8 @@
 //! only, never on terminal output. A foreign overwrite is corrected by
 //! re-reading the version and rewriting the layer's own value, once.
 
-use crate::orchestration::run::{Run, State};
+use crate::orchestration::core_sm::NodeState;
+use crate::orchestration::run::Run;
 use crate::rpc::RpcError;
 use crate::runtime::{Core, State as CoreState};
 use serde_json::{Value, json};
@@ -34,18 +35,8 @@ fn chain_summary(record: &Run) -> Option<Value> {
     }))
 }
 
-fn state_name(state: State) -> &'static str {
-    match state {
-        State::Admitted => "admitted",
-        State::Provisioned => "provisioned",
-        State::Executing => "executing",
-        State::Settled => "settled",
-        State::Verified => "verified",
-        State::Reaped => "reaped",
-        State::Terminated => "terminated",
-        State::Blocked => "blocked",
-        State::NeedsAuthority => "needs_authority",
-    }
+fn state_name(state: NodeState) -> &'static str {
+    state.name()
 }
 
 /// One run's entry: what a client renders, and nothing that only a record read
@@ -67,10 +58,12 @@ pub fn entry(st: &CoreState, record: &Run) -> Value {
         "leaf": record.task.leaf,
         "terminal": record.terminal,
         "workspace": workspace,
-        "park": record.park_reason.as_ref().map(|p| json!({
-            "kind": p.kind,
-            "cause": p.cause.name(),
-            "detail": p.detail,
+        "wait": record.wait.as_ref().map(|w| json!({
+            "wait_reason": w.wait_reason,
+            "wait_owner": w.wait_owner,
+            "release_event": w.release_event,
+            "return_point": w.return_point,
+            "cause": record.park_cause.map(|c| c.name()),
         })),
         "report": record.report.status,
     });
@@ -87,7 +80,7 @@ pub fn entry(st: &CoreState, record: &Run) -> Value {
 fn handover_entry(st: &CoreState, record: &Run) -> Value {
     let ws = record.workspace_id.as_deref().and_then(|id| st.orchestration.workspaces.workspaces.get(id));
     let reason = record.handover.as_ref().map(|h| h.reason.as_str()).unwrap_or_else(|| {
-        if matches!(record.state, State::Settled | State::Verified) { "parent_exited_unreaped" } else { "orphaned" }
+        if record.state == NodeState::Verifying { "parent_exited_unreaped" } else { "orphaned" }
     });
     let mut value = json!({
         "run_id": record.run_id,
@@ -124,8 +117,8 @@ pub fn board(st: &CoreState) -> Value {
     let mut runs: Vec<&Run> = st.orchestration.runs.runs.values().filter(|r| !r.state.is_terminal()).collect();
     runs.sort_by(|a, b| (a.run_id.as_str(), a.attempt).cmp(&(b.run_id.as_str(), b.attempt)));
     let entries: Vec<Value> = runs.iter().map(|r| entry(st, r)).collect();
-    let active = runs.iter().filter(|r| !r.state.is_parked()).count();
-    let parked = runs.iter().filter(|r| r.state.is_parked()).count();
+    let active = runs.iter().filter(|r| !r.is_waiting()).count();
+    let parked = runs.iter().filter(|r| r.is_waiting()).count();
     let mut handovers: Vec<&Run> = st
         .orchestration
         .runs
@@ -215,7 +208,8 @@ fn writeln_err(e: &RpcError) -> std::io::Result<()> {
 mod tests {
     use super::*;
     use crate::api::CoreInfo;
-    use crate::orchestration::run::{ParkCause, ParkKind, ParkReason, State as RunState, sample_record};
+    use crate::orchestration::core_sm::NodeWaitInfo;
+    use crate::orchestration::run::{ParkCause, sample_record};
     use crate::paths::Paths;
 
     fn core_for(tag: &str) -> (std::sync::Arc<Core>, std::path::PathBuf) {
@@ -235,7 +229,7 @@ mod tests {
     #[test]
     fn the_board_carries_active_runs_only_and_output_advances_no_version() {
         let (core, root) = core_for("board");
-        let mut record = sample_record(RunState::Executing);
+        let mut record = sample_record(NodeState::Active);
         record.terminal = Some("t7".into());
         {
             let mut st = core.lock();
@@ -263,7 +257,7 @@ mod tests {
     #[test]
     fn a_terminal_run_leaves_the_board_and_its_document_is_removed() {
         let (core, root) = core_for("terminal");
-        let mut record = sample_record(RunState::Executing);
+        let mut record = sample_record(NodeState::Active);
         record.terminal = Some("t7".into());
         let name = run_name(&record.run_id);
         {
@@ -273,7 +267,7 @@ mod tests {
             assert!(st.docs.contains_key(&name), "executing run has its document");
         }
         let mut done = record;
-        done.state = RunState::Terminated;
+        done.state = NodeState::Cancelled;
         {
             let mut st = core.lock();
             st.orchestration.runs.put(done).expect("terminal run");
@@ -289,7 +283,7 @@ mod tests {
     #[test]
     fn a_foreign_write_is_corrected_on_the_next_change() {
         let (core, root) = core_for("foreign");
-        let mut record = sample_record(RunState::Executing);
+        let mut record = sample_record(NodeState::Active);
         record.terminal = Some("t7".into());
         {
             let mut st = core.lock();
@@ -307,7 +301,13 @@ mod tests {
         {
             let mut st = core.lock();
             let mut parked = record;
-            parked.state = RunState::Blocked;
+            parked.state = NodeState::Waiting;
+            parked.wait = Some(NodeWaitInfo {
+                wait_reason: "needs_authority: observed".into(),
+                wait_owner: "owner".into(),
+                release_event: "signal_ready".into(),
+                return_point: "decide".into(),
+            });
             st.orchestration.runs.put(parked).expect("parked run");
             publish(&core, &mut st);
             let board = &st.docs[BOARD];
@@ -322,7 +322,7 @@ mod tests {
     fn board_exposes_pending_handover_until_superseded_or_removed() {
         let (core, root) = core_for("handover");
         let ws_id = "0123456789abcdef01234568".to_string();
-        let mut orphaned = sample_record(RunState::Terminated);
+        let mut orphaned = sample_record(NodeState::Cancelled);
         orphaned.run_id = "0123456789abcdef01234501".into();
         orphaned.outcome = Some(crate::orchestration::run::Outcome::Orphaned);
         orphaned.workspace_id = Some(ws_id.clone());
@@ -335,7 +335,7 @@ mod tests {
             branch: Some("torcho/abc".into()),
             superseded_by_run_id: None,
         });
-        let mut settled = sample_record(RunState::Settled);
+        let mut settled = sample_record(NodeState::Verifying);
         settled.run_id = "0123456789abcdef01234502".into();
         settled.terminal = Some("t8".into());
         settled.workspace_id = Some(ws_id.clone());
@@ -392,10 +392,10 @@ mod tests {
     #[test]
     fn publish_tracks_a_run_sequence_without_rewriting_unchanged_documents() {
         let (core, root) = core_for("sequence");
-        let mut first = sample_record(RunState::Executing);
+        let mut first = sample_record(NodeState::Active);
         first.run_id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1".into();
         first.terminal = Some("t1".into());
-        let mut second = sample_record(RunState::Executing);
+        let mut second = sample_record(NodeState::Active);
         second.run_id = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2".into();
         second.terminal = Some("t2".into());
         let first_name = run_name(&first.run_id);
@@ -424,14 +424,14 @@ mod tests {
         {
             let mut st = core.lock();
             let mut parked = first.clone();
-            parked.state = RunState::Blocked;
-            parked.parked_from = Some(RunState::Executing);
-            parked.park_reason = Some(ParkReason {
-                kind: ParkKind::Blocked,
-                cause: ParkCause::HolderLost,
-                detail: "observed".into(),
-                release_condition: "the condition".into(),
+            parked.state = NodeState::Waiting;
+            parked.wait = Some(NodeWaitInfo {
+                wait_reason: "needs_authority: observed".into(),
+                wait_owner: "owner".into(),
+                release_event: "signal_ready".into(),
+                return_point: "decide".into(),
             });
+            parked.park_cause = Some(ParkCause::HolderLost);
             st.orchestration.runs.put(parked).expect("parked run");
             publish(&core, &mut st);
             assert_eq!(st.docs[BOARD].version, 2, "board follows the change");
@@ -441,7 +441,7 @@ mod tests {
         {
             let mut st = core.lock();
             let mut done = first;
-            done.state = RunState::Terminated;
+            done.state = NodeState::Cancelled;
             st.orchestration.runs.put(done).expect("terminated run");
             publish(&core, &mut st);
             assert_eq!(st.docs[&first_name].value, Value::Null, "terminal run document is tombstoned");

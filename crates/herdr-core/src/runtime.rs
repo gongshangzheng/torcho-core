@@ -467,7 +467,7 @@ impl Core {
         match recorded {
             Ok(crate::orchestration::run::hooks::Finish::Ignored)
             | Ok(crate::orchestration::run::hooks::Finish::AlreadyObserved) => return,
-            Ok(crate::orchestration::run::hooks::Finish::Settled)
+            Ok(crate::orchestration::run::hooks::Finish::Verifying)
             | Ok(crate::orchestration::run::hooks::Finish::Recorded) => {
                 if let Some(record) = st.orchestration.runs.runs.values().find(|r| {
                     r.terminal.as_deref() == Some(terminal.address.as_str())
@@ -489,7 +489,7 @@ impl Core {
                 let _ =
                     self.jobs.send(crate::notes::Job::ConvergeOrphan { run_id, attempt, trailing: captured.trailing });
             }
-            Ok(crate::orchestration::run::hooks::Finish::Parked(_)) => {}
+            Ok(crate::orchestration::run::hooks::Finish::Waiting(_)) => {}
             Err(e) => {
                 let _ = writeln!(io::stderr(), "core: cannot record a run finish: {}", e.message);
             }

@@ -47,6 +47,7 @@ pub(crate) async fn subprocess_permit() -> tokio::sync::SemaphorePermit<'static>
 pub struct Tables {
     pub workspaces: workspace::Table,
     pub runs: run::Table,
+    pub core: core_store::CoreStore,
     pub swarm: swarm::Table,
     /// Per-repository merge serialization, shared by every merge call.
     pub merge_locks: std::sync::Arc<workspace::MergeLocks>,
@@ -58,12 +59,13 @@ pub struct Tables {
     /// to `Core::state`.
     reconciled: bool,
     startup_error: Option<String>,
+    core_error: Option<crate::rpc::RpcError>,
     files: Option<Files>,
+    dir: Option<std::path::PathBuf>,
 }
 
 struct Files {
     workspaces: persistence::Writer,
-    runs: persistence::Writer,
     swarm: persistence::Writer,
 }
 
@@ -74,12 +76,15 @@ impl Default for Tables {
         Tables {
             workspaces: Default::default(),
             runs: Default::default(),
+            core: core_store::CoreStore::empty(),
             swarm: Default::default(),
             merge_locks: std::sync::Arc::new(workspace::MergeLocks::new()),
             docs_published: Default::default(),
             reconciled: false,
             startup_error: None,
+            core_error: None,
             files: None,
+            dir: None,
         }
     }
 }
@@ -90,19 +95,60 @@ impl Tables {
         std::fs::create_dir_all(&dir)?;
         let files = Files {
             workspaces: persistence::Writer::new(dir.join(workspace::FILE))?,
-            runs: persistence::Writer::new_skipping_unchanged(dir.join(run::FILE))?,
             swarm: persistence::Writer::new(dir.join(swarm::FILE))?,
         };
+        let (core, runs, core_error) = match core_store::CoreStore::load(&dir) {
+            Ok(store) => match run::Table::from_executions(store.executions_by_key()) {
+                Ok(table) => (store, table, None),
+                Err(why) => {
+                    let err = crate::rpc::RpcError::new(
+                        core_store::KIND_RECOVERY_REQUIRED,
+                        format!("core-state.json executions invalid: {why}"),
+                        "stop startup in recovery barrier and inspect core-state.json",
+                    );
+                    (store, run::Table::unreadable_with(format!("core-state.json: {why}")), Some(err))
+                }
+            },
+            Err(err) => {
+                let table = run::Table::unreadable_with(err.message.clone());
+                (core_store::CoreStore::empty(), table, Some(err))
+            }
+        };
+        let startup_error = core_error.as_ref().map(|e| e.message.clone());
         Ok(Tables {
             workspaces: workspace::Table::load(&dir.join(workspace::FILE)),
-            runs: run::Table::load_lazy(&dir.join(run::FILE)),
+            runs,
+            core,
             swarm: swarm::Table::load(&dir.join(swarm::FILE)),
             merge_locks: std::sync::Arc::new(workspace::MergeLocks::new()),
             docs_published: Default::default(),
             reconciled: false,
-            startup_error: None,
+            startup_error,
+            core_error,
             files: Some(files),
+            dir: Some(dir),
         })
+    }
+
+    pub fn core_error(&self) -> Option<&crate::rpc::RpcError> {
+        self.core_error.as_ref()
+    }
+
+    pub fn dir(&self) -> Option<&Path> {
+        self.dir.as_deref()
+    }
+
+    pub fn save_core_state(&mut self) -> Result<(), crate::rpc::RpcError> {
+        if let Some(err) = &self.core_error {
+            return Err(err.clone());
+        }
+        let Some(dir) = self.dir.clone() else {
+            return Ok(());
+        };
+        if self.runs.unreadable.is_none() {
+            self.core.sync_executions(&self.runs.runs);
+        }
+        self.core.save(&dir)
     }
 
     pub fn startup_error(&self) -> Option<&str> {
@@ -129,23 +175,26 @@ impl Tables {
             .collect()
     }
 
-    /// Parse the terminal history that startup deferred. Listing and recovery
-    /// read every record, so they hydrate the whole table first.
     pub(crate) fn hydrate_runs(&mut self) -> Result<(), crate::rpc::RpcError> {
-        self.runs.hydrate_all()
+        if let Some(err) = &self.core_error {
+            return Err(err.clone());
+        }
+        Ok(())
     }
 
-    /// Parse one deferred record before a single-run API reads it.
-    pub(crate) fn hydrate_run(&mut self, run_id: &str, attempt: u32) -> Result<(), crate::rpc::RpcError> {
-        self.runs.hydrate_one(run_id, attempt)
+    pub(crate) fn hydrate_run(&mut self, _run_id: &str, _attempt: u32) -> Result<(), crate::rpc::RpcError> {
+        if let Some(err) = &self.core_error {
+            return Err(err.clone());
+        }
+        Ok(())
     }
 
     pub fn swarm_writer(&self) -> Option<persistence::Writer> {
         self.files.as_ref().map(|files| files.swarm.clone())
     }
 
-    /// Called with the state lock held: clones the changed snapshots into the
-    /// ordered writer queue, which serializes and writes them off the lock.
+    /// Called with the state lock held: clones changed workspace/swarm snapshots
+    /// into the ordered writer queue and persists `core-state.json` atomically.
     pub fn save_dirty(&self) {
         let Some(files) = &self.files else { return };
         let serialize =
@@ -154,9 +203,16 @@ impl Tables {
             let snapshot = self.workspaces.snapshot();
             files.workspaces.save_deferred(move || serialize(serde_json::to_vec(&snapshot)));
         }
-        if self.runs.unreadable.is_none() && self.runs.take_dirty() {
-            let snapshot = self.runs.file_snapshot();
-            files.runs.save_deferred(move || snapshot.to_bytes());
+        if self.core_error.is_none()
+            && self.runs.unreadable.is_none()
+            && self.runs.take_dirty()
+            && let Some(dir) = &self.dir
+        {
+            let mut store = self.core.clone();
+            store.sync_executions(&self.runs.runs);
+            if let Err(e) = store.save(dir) {
+                eprintln!("core: cannot persist core-state.json: {}", e.message);
+            }
         }
         self.save_swarm();
     }
@@ -183,6 +239,9 @@ impl Tables {
         if self.reconciled {
             return Ok(None);
         }
+        if let Some(err) = &self.core_error {
+            return Err(err.clone());
+        }
         let facts = run::recover::Facts { terminals, workspaces: &self.workspaces, lines, now_ms };
         let report = run::recover::reconcile(&mut self.runs, &facts, barrier)?;
         self.reconciled = true;
@@ -197,6 +256,9 @@ impl Tables {
         barrier: &barrier::Barrier,
         now_ms: u64,
     ) -> Result<run::recover::Report, crate::rpc::RpcError> {
+        if let Some(err) = &self.core_error {
+            return Err(err.clone());
+        }
         let facts = run::recover::Facts { terminals, workspaces: &self.workspaces, lines, now_ms };
         run::recover::reconcile_machine(&mut self.runs, &facts, barrier, machine)
     }
@@ -204,7 +266,7 @@ impl Tables {
     /// The writers, cloned so their flush can be awaited without the state lock.
     pub fn writers(&self) -> Vec<persistence::Writer> {
         match &self.files {
-            Some(files) => vec![files.workspaces.clone(), files.runs.clone(), files.swarm.clone()],
+            Some(files) => vec![files.workspaces.clone(), files.swarm.clone()],
             None => Vec::new(),
         }
     }

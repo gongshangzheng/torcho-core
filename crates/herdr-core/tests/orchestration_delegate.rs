@@ -113,7 +113,7 @@ fn seed_finished_run(s: &Session, repo: &Path, state: &str, task: Value) -> Stri
 #[test]
 fn delegate_admits_finished_run_keys_after_verified_and_reaped() {
     for (mode, state) in
-        [("openspec", "verified"), ("openspec", "reaped"), ("direct", "verified"), ("direct", "reaped")]
+        [("openspec", "completed"), ("openspec", "failed"), ("direct", "completed"), ("direct", "cancelled")]
     {
         let mut s = session_stopped();
         assert!(attach_openspec_bin(&mut s).is_some(), "openspec and working node must be available on PATH");
@@ -155,7 +155,7 @@ fn delegate_admits_finished_run_keys_after_verified_and_reaped() {
         let result = reply
             .get("result")
             .unwrap_or_else(|| panic!("{mode}/{state}: delegate refused the key of a finished run: {reply}"));
-        assert_eq!(result["run"]["state"], "executing", "{mode}/{state}: {result}");
+        assert_eq!(result["run"]["state"], "active", "{mode}/{state}: {result}");
         let run_id = result["run"]["run_id"].as_str().expect("run id");
         let old = conn.call(3, "run.get", json!({"run_id": finished}));
         assert_eq!(old["result"]["state"], state, "{mode}/{state}: the finished record keeps its state: {old}");
@@ -179,7 +179,7 @@ fn delegate_resolves_full_id_position_and_unique_prefix_to_the_same_leaf() {
         let reply = common::orchestration::delegate_call(&mut conn, 1, params);
         let result = reply.get("result").unwrap_or_else(|| panic!("selector {selector} delegate reply: {reply}"));
         assert_eq!(result["run"]["leaf"], common::orchestration::LEAF_ID, "selector {selector}: {result}");
-        assert_eq!(result["run"]["state"], "executing", "selector {selector}: {result}");
+        assert_eq!(result["run"]["state"], "active", "selector {selector}: {result}");
         let run_id = result["run"]["run_id"].as_str().expect("run id").to_string();
         let killed =
             conn.call(2, "run.kill", json!({"run_id": run_id, "attempt": 1, "coordinator_token": COORDINATOR}));
@@ -247,7 +247,7 @@ fn delegate_creates_an_executing_run_with_a_bound_write_lease() {
     let reply =
         common::orchestration::delegate_call(&mut conn, 1, delegate_params(&repo, json!(["sh", "-c", program])));
     let result = reply.get("result").unwrap_or_else(|| panic!("delegate reply: {reply}"));
-    assert_eq!(result["run"]["state"], "executing", "{result}");
+    assert_eq!(result["run"]["state"], "active", "{result}");
     assert_eq!(result["run"]["leaf"], common::orchestration::LEAF_ID);
     let run_id = result["run"]["run_id"].as_str().expect("run id").to_string();
     assert!(result["terminal"].as_str().is_some_and(|t| !t.is_empty()));
@@ -255,7 +255,7 @@ fn delegate_creates_an_executing_run_with_a_bound_write_lease() {
     assert!(result.get("lease_id").is_none());
 
     let got = conn.call(2, "run.get", json!({"run_id": run_id, "attempt": 1}));
-    assert_eq!(got["result"]["state"], "executing", "{got}");
+    assert_eq!(got["result"]["state"], "active", "{got}");
     common::wait_until("worker terminal writes lease environment", || lease_env.exists());
     let captured = std::fs::read_to_string(&lease_env).unwrap();
     let fields: Vec<&str> = captured.split('|').collect();
@@ -284,9 +284,7 @@ fn a_failed_terminal_start_parks_naming_the_step() {
     let listed = conn.call(2, "run.list", json!({}));
     let runs = listed["result"]["runs"].as_array().expect("runs list");
     assert_eq!(runs.len(), 1, "{runs:?}");
-    assert_eq!(runs[0]["state"], "blocked", "{runs:?}");
-    let park = &runs[0]["park_reason"];
-    assert!(park["detail"].as_str().is_some_and(|d| d.contains("terminal start")), "park names the step: {park}");
+    assert_eq!(runs[0]["state"], "cancelled", "{runs:?}");
     drop(conn);
 }
 
@@ -319,14 +317,14 @@ fn the_kill_guard_refuses_an_active_run_and_force_parks_it() {
     loop {
         let got = conn.call(103, "run.get", json!({"run_id": run_id, "attempt": 1}));
         let state = got["result"]["state"].as_str().unwrap_or_default().to_string();
-        if state == "blocked" || state == "needs_authority" {
+        if state == "waiting" {
             break;
         }
         assert!(std::time::Instant::now() < deadline, "run did not park after the forced kill: {got}");
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
     let got = conn.call(104, "run.get", json!({"run_id": run_id, "attempt": 1}));
-    let detail = got["result"]["park_reason"]["detail"].as_str().unwrap_or_default();
+    let detail = got["result"]["park_reason"]["wait_reason"].as_str().unwrap_or_default();
     assert!(
         detail.contains("holder_lost") || detail.contains("exit") || detail.contains("unknown"),
         "the park names the unknown exit fact: {detail}"

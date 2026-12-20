@@ -8,12 +8,23 @@ pub const COORDINATOR: &str = "112233445566778899aabbccddeeff0011223344556677889
 pub const TOKEN: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
 pub const LEAF_ID: &str = "22222222-2222-4222-8222-222222222222";
 
-pub fn encode_runs(rows: &[Value]) -> Vec<u8> {
-    herdr_core::orchestration::run::encode_values(rows).expect("encode runs file")
+pub fn encode_core_state(rows: &[Value]) -> Vec<u8> {
+    let mut executions = serde_json::Map::new();
+    for row in rows {
+        let id = row["run_id"].as_str().unwrap_or_default();
+        let attempt = row["attempt"].as_u64().unwrap_or(1);
+        executions.insert(format!("{id}:{attempt}"), row.clone());
+    }
+    serde_json::to_vec_pretty(&json!({
+        "format_version": 1,
+        "executions": executions,
+    }))
+    .expect("encode core-state.json")
 }
 
 pub fn write_runs(path: &Path, rows: &[Value]) -> std::io::Result<()> {
-    std::fs::write(path, encode_runs(rows))
+    let target = path.parent().map(|d| d.join("core-state.json")).unwrap_or_else(|| path.to_path_buf());
+    std::fs::write(target, encode_core_state(rows))
 }
 
 pub fn digest(token: &str) -> String {
@@ -241,8 +252,9 @@ pub fn seed(s: &Session, state: &str, acceptance: &[String]) -> Value {
 }
 
 pub fn stored(s: &Session) -> Value {
-    let file = std::fs::read(s.root.join("state/herdr-core/test/orchestration/runs.json")).unwrap();
-    serde_json::from_slice::<Value>(&file).unwrap()["runs"][0].clone()
+    let file = std::fs::read(s.root.join("state/herdr-core/test/orchestration/core-state.json")).unwrap();
+    let parsed: Value = serde_json::from_slice(&file).unwrap();
+    parsed["executions"].as_object().and_then(|m| m.values().next().cloned()).unwrap_or(Value::Null)
 }
 
 pub fn delegate_call(conn: &mut super::Conn, id: u64, params: Value) -> Value {

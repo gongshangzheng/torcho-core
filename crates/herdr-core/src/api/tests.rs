@@ -26,7 +26,7 @@ fn kill_guard_reads_and_never_writes() {
             .create(NewTerminal { argv: vec!["sh".into()], cwd: "/".into(), ..Default::default() }, 1001)
             .expect("free terminal");
         let address = st.reg.terminals[&bound].address.clone();
-        let mut record = crate::orchestration::run::sample_record(crate::orchestration::run::State::Executing);
+        let mut record = crate::orchestration::run::sample_record(crate::orchestration::core_sm::NodeState::Active);
         record.terminal = Some(address.clone());
         st.orchestration.runs.put(record).expect("run record");
         (bound, free, address)
@@ -34,7 +34,7 @@ fn kill_guard_reads_and_never_writes() {
     let snapshot = || {
         let st = core.lock();
         (
-            serde_json::to_vec(&st.orchestration.runs.snapshot()).expect("runs serialize"),
+            serde_json::to_vec(&st.orchestration.runs.runs.values().collect::<Vec<_>>()).expect("runs serialize"),
             serde_json::to_vec(&st.orchestration.workspaces.snapshot()).expect("workspaces serialize"),
         )
     };
@@ -44,7 +44,7 @@ fn kill_guard_reads_and_never_writes() {
     assert!(refused.message.contains(&address), "names the terminal: {}", refused.message);
     assert!(refused.hint.contains("torcho kill"), "names the next command: {}", refused.hint);
     let rm_refused = guard_run_bound(&core, bound_id, false, "rm").expect_err("rm refused too");
-    assert!(rm_refused.hint.contains("torcho close"), "{}", rm_refused.hint);
+    assert!(rm_refused.hint.contains("torcho ls"), "{}", rm_refused.hint);
     guard_run_bound(&core, bound_id, true, "kill").expect("forced proceeds");
     guard_run_bound(&core, free_id, false, "kill").expect("unbound proceeds");
     let after = snapshot();

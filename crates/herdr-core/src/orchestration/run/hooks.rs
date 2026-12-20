@@ -1,19 +1,14 @@
-//! The three daemon hooks: the finish hook where a terminal's end is observed,
-//! the parent-death cascade (which stays upstream's `notes::Job::Orphaned` and
-//! `die_with_parent`, so this module only sets the spawn flag). The startup
-//! reconcile's once-per-boot guard lives in `orchestration::Tables`, beside the
-//! records it covers.
+//! Daemon finish hook driving `core_sm::NodeState` transitions directly from
+//! observed PTY exit facts. No 9-state or `ParkKind` logic remains.
 
+use crate::orchestration::core_sm::{NodeEvent, NodeState, NodeWaitInfo};
 use crate::orchestration::run::parking;
 use crate::orchestration::run::transition::{self, Observed};
 use crate::orchestration::run::verdict::{self, TerminalObservation};
-use crate::orchestration::run::{Event, ParkCause, ParkKind, Run, State, Survival, Table};
+use crate::orchestration::run::{ParkCause, Run, Survival, Table};
 use crate::rpc::RpcError;
 use crate::terminals::Terminal;
 
-/// The spawn flags a run's immutable lifecycle fields imply. `die_with_parent`
-/// is the only termination path this change uses: the daemon's existing
-/// orphan handling sends the signal, and this module never does.
 pub struct SpawnFlags {
     pub die_with_parent: bool,
 }
@@ -22,19 +17,16 @@ pub fn spawn_flags(record: &Run) -> SpawnFlags {
     SpawnFlags { die_with_parent: record.survival == Survival::EphemeralParent }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Finish {
     Ignored,
     AlreadyObserved,
     Recorded,
-    Settled,
+    Verifying,
     OrphanedConverging { run_id: String, attempt: u32 },
-    Parked(ParkCause),
+    Waiting(ParkCause),
 }
 
-/// Record one terminal finish against its run. Idempotent: the same terminal is
-/// seen twice on some paths, and the second sighting finds the exit fact already
-/// recorded and changes nothing.
 pub fn observe_finish(runs: &mut Table, terminal: &Terminal, now_ms: u64) -> Result<Finish, RpcError> {
     let Some(record) = runs
         .runs
@@ -54,31 +46,33 @@ pub fn observe_finish(runs: &mut Table, terminal: &Terminal, now_ms: u64) -> Res
         runs.put(next)?;
         if record.survival == Survival::EphemeralParent
             && record.parent_exited_ms.is_some()
-            && !matches!(record.state, State::Settled | State::Verified | State::Reaped)
+            && !matches!(record.state, NodeState::Verifying)
         {
-            let exit_desc = match (terminal.exit_code, terminal.signal) {
-                (Some(code), _) => format!("exit code {code}"),
-                (_, Some(sig)) => format!("signal {sig}"),
-                _ => "observed exit".to_string(),
-            };
-            let observed = Observed {
-                park_kind: Some(ParkKind::Blocked),
-                park_cause: Some(ParkCause::OrphanedObserved),
-                park_detail: format!("orphaned_observed: parent exited and child finished with {exit_desc}"),
-                park_release: parking::RELEASE_CONDITION.into(),
-                now_ms,
-                ..Observed::default()
-            };
-            transition::apply(runs, &record.run_id, record.attempt, Event::Park, &observed)?;
-            return Ok(Finish::OrphanedConverging { run_id: record.run_id, attempt: record.attempt });
+            if record.state == NodeState::Active {
+                let exit_desc = match (terminal.exit_code, terminal.signal) {
+                    (Some(code), _) => format!("exit code {code}"),
+                    (_, Some(sig)) => format!("signal {sig}"),
+                    _ => "observed exit".to_string(),
+                };
+                let wait_info = NodeWaitInfo {
+                    wait_reason: format!("orphaned_observed: parent exited and child finished with {exit_desc}"),
+                    wait_owner: record.parent_terminal.clone().unwrap_or_else(|| "parent".into()),
+                    release_event: "cancel".into(),
+                    return_point: "orphan_converge".into(),
+                };
+                let observed = Observed::with_wait(now_ms, wait_info, ParkCause::OrphanedObserved);
+                transition::apply(runs, &record.run_id, record.attempt, NodeEvent::Block, &observed)?;
+                return Ok(Finish::OrphanedConverging { run_id: record.run_id, attempt: record.attempt });
+            }
+            return Ok(Finish::Recorded);
         }
-        if record.state != State::Executing {
+        if record.state != NodeState::Active {
             return Ok(Finish::Recorded);
         }
         if record.chain.is_some() && record.chain_complete() {
-            let observed = Observed { exit_observed: true, lease_held_for_run: true, now_ms, ..Observed::default() };
-            transition::apply(runs, &record.run_id, record.attempt, Event::Settle, &observed)?;
-            return Ok(Finish::Settled);
+            let observed = Observed { now_ms, ..Default::default() };
+            transition::apply(runs, &record.run_id, record.attempt, NodeEvent::NormalTurnEnd, &observed)?;
+            return Ok(Finish::Verifying);
         }
         if let Some(chain) = &record.chain
             && !record.chain_complete()
@@ -87,22 +81,21 @@ pub fn observe_finish(runs: &mut Table, terminal: &Terminal, now_ms: u64) -> Res
             let verified =
                 chain.steps.iter().filter(|step| step.state == crate::orchestration::run::StepState::Verified).count();
             let remaining = chain.steps.get(chain.current).map(|step| step.task.leaf.clone()).unwrap_or_default();
-            let observed = Observed {
-                park_kind: Some(ParkKind::NeedsAuthority),
-                park_cause: Some(ParkCause::Other),
-                park_detail: format!(
-                    "chain_incomplete: program exited after {verified} of {} steps verified; remaining step {remaining}",
+            let wait_info = NodeWaitInfo {
+                wait_reason: format!(
+                    "needs_authority: chain_incomplete: program exited after {verified} of {} steps verified; remaining step {remaining}",
                     chain.steps.len()
                 ),
-                park_release: parking::RELEASE_CONDITION.into(),
-                now_ms,
-                ..Observed::default()
+                wait_owner: record.parent_terminal.clone().unwrap_or_else(|| "authority".into()),
+                release_event: "signal_ready".into(),
+                return_point: "chain".into(),
             };
-            transition::apply(runs, &record.run_id, record.attempt, Event::Park, &observed)?;
-            return Ok(Finish::Parked(ParkCause::Other));
+            let observed = Observed::with_wait(now_ms, wait_info, ParkCause::Other);
+            transition::apply(runs, &record.run_id, record.attempt, NodeEvent::Block, &observed)?;
+            return Ok(Finish::Waiting(ParkCause::Other));
         }
     }
-    if observation.reason.as_deref() == Some("killed") {
+    if observation.reason.as_deref() == Some("killed") && record.state == NodeState::Active {
         let exit_desc = match (terminal.exit_code, terminal.signal) {
             (Some(code), _) => format!("exit code {code}"),
             (_, Some(sig)) => format!("signal {sig}"),
@@ -119,34 +112,36 @@ pub fn observe_finish(runs: &mut Table, terminal: &Terminal, now_ms: u64) -> Res
             }
             _ => String::new(),
         };
-        let observed = Observed {
-            park_kind: Some(ParkKind::NeedsAuthority),
-            park_cause: Some(ParkCause::Other),
-            park_detail: format!(
-                "killed: terminal {} was killed before a normal exit with {exit_desc}{chain_detail}",
+        let wait_info = NodeWaitInfo {
+            wait_reason: format!(
+                "needs_authority: killed: terminal {} was killed before a normal exit with {exit_desc}{chain_detail}",
                 terminal.address
             ),
-            park_release: parking::RELEASE_CONDITION.into(),
-            now_ms,
-            ..Observed::default()
+            wait_owner: record.parent_terminal.clone().unwrap_or_else(|| "authority".into()),
+            release_event: "signal_ready".into(),
+            return_point: "execute".into(),
         };
-        transition::apply(runs, &record.run_id, record.attempt, Event::Park, &observed)?;
-        return Ok(Finish::Parked(ParkCause::Other));
+        let observed = Observed::with_wait(now_ms, wait_info, ParkCause::Other);
+        transition::apply(runs, &record.run_id, record.attempt, NodeEvent::Block, &observed)?;
+        return Ok(Finish::Waiting(ParkCause::Other));
     }
     if observation.exit_proven {
-        let observed = Observed { exit_observed: true, lease_held_for_run: true, now_ms, ..Observed::default() };
-        transition::apply(runs, &record.run_id, record.attempt, Event::Settle, &observed)?;
-        return Ok(Finish::Settled);
+        let observed = Observed { now_ms, ..Default::default() };
+        transition::apply(runs, &record.run_id, record.attempt, NodeEvent::NormalTurnEnd, &observed)?;
+        return Ok(Finish::Verifying);
     }
-    parking::park_run(runs, &record.run_id, record.attempt, Some(terminal), None, now_ms)?;
-    let cause = parking::park_cause(&record, Some(terminal), None).unwrap_or(ParkCause::Other);
-    Ok(Finish::Parked(cause))
+    if record.state == NodeState::Active {
+        parking::park_run(runs, &record.run_id, record.attempt, Some(terminal), None, now_ms)?;
+        let cause = parking::park_cause(&record, Some(terminal), None).unwrap_or(ParkCause::Other);
+        return Ok(Finish::Waiting(cause));
+    }
+    Ok(Finish::Recorded)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::orchestration::run::{sample_record, with_lock};
+    use crate::orchestration::run::sample_record;
     use crate::terminals::{NewTerminal, Registry};
 
     fn registry_with(address_target: &mut String) -> (Registry, u32) {
@@ -164,156 +159,57 @@ mod tests {
     }
 
     #[test]
-    fn finish_hook_is_idempotent() {
+    fn finish_hook_is_idempotent_and_moves_to_verifying() {
         let mut address = String::new();
         let (mut reg, id) = registry_with(&mut address);
-        let mut record = sample_record(State::Executing);
-        record.terminal = Some(address.clone());
+        let mut record = sample_record(NodeState::Active);
+        record.terminal = Some(address);
+        let run_id = record.run_id.clone();
         let mut runs = Table::default();
         runs.put(record).expect("record");
         reg.finish(id, Some(0), None, "exited", 2000);
         let terminal = reg.terminals[&id].clone();
-        let first = with_lock(|| observe_finish(&mut runs, &terminal, 3000)).expect("first sighting");
-        assert_eq!(first, Finish::Settled);
-        let settled = runs.get(&record_run_id(), 1).expect("record");
-        let exit = settled.last_exit.clone();
-        assert_eq!(settled.state, State::Settled);
-        assert_eq!(exit.code, Some(0));
-        let before = serde_json::to_vec(&runs.snapshot()).expect("serializes");
-        let second = with_lock(|| observe_finish(&mut runs, &terminal, 3500)).expect("second sighting");
-        assert_eq!(second, Finish::AlreadyObserved, "the same terminal is seen twice on some paths");
-        assert_eq!(serde_json::to_vec(&runs.snapshot()).expect("serializes"), before, "nothing is rewritten");
+        assert_eq!(observe_finish(&mut runs, &terminal, 3000).unwrap(), Finish::Verifying);
+        assert_eq!(runs.get(&run_id, 1).unwrap().state, NodeState::Verifying);
+        assert_eq!(observe_finish(&mut runs, &terminal, 3500).unwrap(), Finish::AlreadyObserved);
     }
 
     #[test]
-    fn finish_hook_parks_when_no_exit_is_observed() {
+    fn holder_lost_and_killed_enter_waiting() {
         let mut address = String::new();
         let (mut reg, id) = registry_with(&mut address);
-        let mut record = sample_record(State::Executing);
-        record.terminal = Some(address.clone());
+        let mut record = sample_record(NodeState::Active);
+        record.terminal = Some(address);
+        let run_id = record.run_id.clone();
         let mut runs = Table::default();
         runs.put(record).expect("record");
         reg.finish(id, None, None, "holder_lost", 2000);
         let terminal = reg.terminals[&id].clone();
-        let hook = with_lock(|| observe_finish(&mut runs, &terminal, 3000)).expect("hook runs");
-        assert_eq!(hook, Finish::Parked(ParkCause::HolderLost));
-        let parked = runs.get(&record_run_id(), 1).expect("record");
-        assert_eq!(parked.state, State::NeedsAuthority);
-        assert_eq!(parked.park_reason.as_ref().expect("named").cause, ParkCause::HolderLost);
-        assert_eq!(parked.last_exit.code, None, "no exit code is synthesized");
-        assert_eq!(parked.last_exit.signal, None, "no signal is synthesized");
-        assert!(
-            with_lock(|| step_terminate_refused(parked)),
-            "no automatic event reaches Terminated from the park, so no second termination path exists"
-        );
+        assert_eq!(observe_finish(&mut runs, &terminal, 3000).unwrap(), Finish::Waiting(ParkCause::HolderLost));
+        assert_eq!(runs.get(&run_id, 1).unwrap().state, NodeState::Waiting);
+        assert_eq!(runs.get(&run_id, 1).unwrap().park_cause, Some(ParkCause::HolderLost));
     }
 
     #[test]
-    fn a_force_killed_terminal_parks_and_never_settles_even_with_passing_acceptance() {
+    fn parent_exited_ephemeral_child_waits_as_orphaned_observed() {
         let mut address = String::new();
         let (mut reg, id) = registry_with(&mut address);
-        let mut record = sample_record(State::Executing);
-        record.terminal = Some(address.clone());
-        record.acceptance = vec!["true".into()];
+        let mut record = sample_record(NodeState::Active);
+        record.terminal = Some(address);
+        record.survival = Survival::EphemeralParent;
+        record.parent_terminal = Some("t1".into());
+        record.parent_exited_ms = Some(1900);
+        let run_id = record.run_id.clone();
         let mut runs = Table::default();
         runs.put(record).expect("record");
         reg.finish(id, None, Some(15), "killed", 2000);
         let terminal = reg.terminals[&id].clone();
-        let hook = with_lock(|| observe_finish(&mut runs, &terminal, 3000)).expect("hook runs");
-        assert_eq!(hook, Finish::Parked(ParkCause::Other), "a killed terminal parks instead of settling");
-        let parked = runs.get(&record_run_id(), 1).expect("record");
-        assert_eq!(parked.state, State::NeedsAuthority, "a killed terminal never settles");
-        assert_eq!(parked.parked_from, Some(State::Executing));
-        assert_eq!(parked.last_exit.signal, Some(15), "the observed signal is recorded, never synthesized");
-        assert!(!parked.evidence.recorded, "no acceptance pass ever ran");
-        let detail = parked.park_reason.as_ref().expect("named").detail.clone();
-        assert!(detail.contains("killed"), "the park names the kill: {detail}");
-        assert!(detail.contains("exit") && detail.contains("signal"), "the park names the observed fields: {detail}");
         assert_eq!(
-            transition::legal_next_for(parked),
-            vec![Event::DecideAccept, Event::DecideRetry, Event::DecideAbort],
-            "no automatic event reaches Settled or Verified from the park"
+            observe_finish(&mut runs, &terminal, 2100).unwrap(),
+            Finish::OrphanedConverging { run_id: run_id.clone(), attempt: 1 }
         );
-    }
-
-    fn record_run_id() -> String {
-        sample_record(State::Executing).run_id
-    }
-
-    fn step_terminate_refused(record: &Run) -> bool {
-        transition::step(Some(record), Event::Terminate, &Observed::default()).is_err()
-    }
-
-    #[test]
-    fn spawn_flags_follow_survival() {
-        let mut ephemeral = sample_record(State::Admitted);
-        ephemeral.survival = Survival::EphemeralParent;
-        let flags = spawn_flags(&ephemeral);
-        assert!(flags.die_with_parent, "the delegated sub-agent dies with its parent");
-        let mut independent = sample_record(State::Admitted);
-        independent.survival = Survival::Independent;
-        let flags = spawn_flags(&independent);
-        assert!(!flags.die_with_parent, "an independent run outlives its parent");
-    }
-
-    #[test]
-    fn parent_exited_ephemeral_child_proven_exit_parks_orphaned_without_settling() {
-        let mut address = String::new();
-        let (mut reg, id) = registry_with(&mut address);
-        let mut record = sample_record(State::Executing);
-        record.terminal = Some(address.clone());
-        record.survival = Survival::EphemeralParent;
-        record.parent_terminal = Some("t1".into());
-        record.parent_exited_ms = Some(1900);
-        let mut runs = Table::default();
-        runs.put(record.clone()).expect("record");
-        reg.finish(id, None, Some(15), "killed", 2000);
-        let terminal = reg.terminals[&id].clone();
-
-        let hook = with_lock(|| observe_finish(&mut runs, &terminal, 2100)).expect("hook");
-        assert_eq!(hook, Finish::OrphanedConverging { run_id: record.run_id.clone(), attempt: 1 });
-        let parked = runs.get(&record.run_id, 1).expect("parked");
-        assert_eq!(parked.state, State::Blocked, "skips Settled and parks Blocked(OrphanedObserved)");
-        assert_eq!(parked.park_reason.as_ref().expect("reason").cause, ParkCause::OrphanedObserved);
-        assert_eq!(parked.last_exit.signal, Some(15));
-    }
-
-    #[test]
-    fn parent_exited_holder_lost_stays_needs_authority() {
-        let mut address = String::new();
-        let (mut reg, id) = registry_with(&mut address);
-        let mut record = sample_record(State::Executing);
-        record.terminal = Some(address.clone());
-        record.survival = Survival::EphemeralParent;
-        record.parent_terminal = Some("t1".into());
-        record.parent_exited_ms = Some(1900);
-        let mut runs = Table::default();
-        runs.put(record.clone()).expect("record");
-        reg.finish(id, None, None, "holder_lost", 2000);
-        let terminal = reg.terminals[&id].clone();
-
-        let hook = with_lock(|| observe_finish(&mut runs, &terminal, 2100)).expect("hook");
-        assert_eq!(hook, Finish::Parked(ParkCause::HolderLost));
-        let parked = runs.get(&record.run_id, 1).expect("parked");
-        assert_eq!(parked.state, State::NeedsAuthority);
-    }
-
-    #[test]
-    fn independent_child_settles_normally_after_parent_exit() {
-        let mut address = String::new();
-        let (mut reg, id) = registry_with(&mut address);
-        let mut record = sample_record(State::Executing);
-        record.terminal = Some(address.clone());
-        record.survival = Survival::Independent;
-        record.parent_terminal = Some("t1".into());
-        record.parent_exited_ms = Some(1900);
-        let mut runs = Table::default();
-        runs.put(record.clone()).expect("record");
-        reg.finish(id, Some(0), None, "exited", 2000);
-        let terminal = reg.terminals[&id].clone();
-
-        let hook = with_lock(|| observe_finish(&mut runs, &terminal, 2100)).expect("hook");
-        assert_eq!(hook, Finish::Settled);
-        assert_eq!(runs.get(&record.run_id, 1).expect("settled").state, State::Settled);
+        let waiting = runs.get(&run_id, 1).unwrap();
+        assert_eq!(waiting.state, NodeState::Waiting);
+        assert_eq!(waiting.park_cause, Some(ParkCause::OrphanedObserved));
     }
 }

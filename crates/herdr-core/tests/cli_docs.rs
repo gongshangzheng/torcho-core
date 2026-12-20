@@ -444,7 +444,7 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         ),
         (
             "references/lifecycle-and-rounds.md",
-            &["rounds[]", "final_text", "notes = false", "ordered chain", "decide retry"][..],
+            &["rounds[]", "final_text", "notes = false", "ordered chain"][..],
         ),
         ("references/swarm.md", &["persisted: true", "needs_authority", "swarm.monitor --wake"][..]),
         (

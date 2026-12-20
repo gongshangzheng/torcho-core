@@ -1,7 +1,8 @@
 use super::*;
 use crate::api::CoreInfo;
 use crate::orchestration::run::verdict::TerminalObservation;
-use crate::orchestration::run::{State, sample_record};
+use crate::orchestration::core_sm::NodeState;
+use crate::orchestration::run::sample_record;
 use crate::paths::Paths;
 use crate::runtime::Core;
 use crate::terminals::{NewTerminal, Registry};
@@ -17,7 +18,8 @@ mod acceptance_tests {
     use super::with_lock;
     use crate::api::CoreInfo;
     use crate::orchestration::run::verdict::TerminalObservation;
-    use crate::orchestration::run::{State, sample_record};
+    use crate::orchestration::core_sm::NodeState;
+use crate::orchestration::run::sample_record;
     use crate::paths::Paths;
     use crate::runtime::Core;
     use crate::terminals::{NewTerminal, Registry};
@@ -50,7 +52,7 @@ mod acceptance_tests {
     }
 
     fn runs_with_terminal(terminal: &Terminal) -> Table {
-        let mut record = sample_record(State::Settled);
+        let mut record = sample_record(NodeState::Verifying);
         record.terminal = Some(terminal.address.clone());
         let mut runs = Table::default();
         runs.put(record).expect("record");
@@ -89,12 +91,12 @@ mod acceptance_tests {
         let mut runs = runs_with_terminal(&terminal);
         let outcome = with_lock(|| capture_at_settle(&core, &mut runs, &terminal, &captured)).expect("capture");
         assert_eq!(outcome, CaptureOutcome::Empty(1));
-        let (status, _) = disposition_of(&runs, &sample_record(State::Settled).run_id, 1).expect("record");
+        let (status, _) = disposition_of(&runs, &sample_record(NodeState::Verifying).run_id, 1).expect("record");
         assert_eq!(status, ReportStatus::Unknown);
         assert!(!crate::orchestration::run::verdict::report_disposed(
-            runs.get(&sample_record(State::Settled).run_id, 1).expect("record")
+            runs.get(&sample_record(NodeState::Verifying).run_id, 1).expect("record")
         ));
-        let mut record = runs.get(&sample_record(State::Settled).run_id, 1).expect("record").clone();
+        let mut record = runs.get(&sample_record(NodeState::Verifying).run_id, 1).expect("record").clone();
         record_absent_from_capture(&mut record, &captured, "the settle-time screen read returned empty")
             .expect("absent records");
         assert_eq!(record.report.status, ReportStatus::AbsentConfirmed);
@@ -266,7 +268,7 @@ fn declared(commands: &[&str]) -> Vec<DeclaredCommand> {
 }
 
 fn seed_settled_run(core: &Core, workspace_dir: &Path, acceptance: Vec<String>) -> String {
-    let mut record = sample_record(State::Settled);
+    let mut record = sample_record(NodeState::Verifying);
     record.workspace_id = Some("ws1".into());
     record.acceptance = acceptance;
     let run_id = record.run_id.clone();
@@ -377,7 +379,7 @@ fn exit_zero_with_failing_acceptance_is_not_verified() {
     ];
     let blocker = acceptance_verdict(&observed, &outcomes).expect_err("failing acceptance blocks");
     assert!(blocker.contains("cargo test --features slow") && blocker.contains("exit code 1"), "{blocker}");
-    let mut record = sample_record(State::Settled);
+    let mut record = sample_record(NodeState::Verifying);
     record_acceptance(&mut record, "abc123", &outcomes, 3000);
     assert!(!record.evidence.recorded, "failing acceptance is not recorded evidence");
 }
@@ -405,7 +407,7 @@ async fn passing_acceptance_with_an_unconfirmed_exit_is_not_verified() {
     assert!(!observed.exit_proven, "holder loss is not an exit");
     let blocker = acceptance_verdict(&observed, &outcomes).expect_err("the exit half does not stand");
     assert!(blocker.contains("exit_not_proven"), "{blocker}");
-    let mut record = sample_record(State::Settled);
+    let mut record = sample_record(NodeState::Verifying);
     record_acceptance(&mut record, "abc123", &outcomes, 3000);
     assert!(record.evidence.recorded, "the acceptance half records");
     let blocker = verdict::verification_blocker(&observed, &outcomes).expect("the pair still refuses");
@@ -427,7 +429,7 @@ fn the_recorded_evidence_needs_both_facts() {
     let observed = TerminalObservation::from_terminal(&reg.terminals[&id]);
     let outcomes = vec![AcceptanceOutcome { command: "true".into(), exit_code: 0 }];
     assert_eq!(acceptance_verdict(&observed, &outcomes), Ok(()), "both facts hold");
-    let mut record = sample_record(State::Settled);
+    let mut record = sample_record(NodeState::Verifying);
     record_acceptance(&mut record, "abc123", &outcomes, 3000);
     assert!(record.evidence.recorded);
     assert_eq!(record.evidence.commit.as_deref(), Some("abc123"));
@@ -513,10 +515,10 @@ async fn stopping_during_verify_abandons_without_parking() {
 
     let st = core.lock();
     let record = st.orchestration.runs.get(&run_id, 1).expect("record exists");
-    assert_eq!(record.state, State::Settled);
+    assert_eq!(record.state, NodeState::Verifying);
     assert!(!record.evidence.recorded);
     assert_eq!(record.evidence.recorded_ms, None);
-    assert_eq!(record.park_reason, None);
+    assert_eq!(record.wait, None);
     drop(st);
     drop(core);
     let _ = std::fs::remove_dir_all(root);
@@ -563,7 +565,7 @@ async fn persistence_failure_suppresses_repeat_until_revision_changes() {
     loop {
         let verified = {
             let st = core.lock();
-            st.orchestration.runs.get(&run_id, 1).is_some_and(|r| r.state == State::Verified)
+            st.orchestration.runs.get(&run_id, 1).is_some_and(|r| r.state == NodeState::Completed)
         };
         if verified {
             break;

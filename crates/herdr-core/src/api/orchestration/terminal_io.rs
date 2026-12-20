@@ -26,8 +26,8 @@ fn binding(st: &State, run_id: &str, attempt: u32) -> Result<u32, RpcError> {
         return Err(refusal("denied", "its binding is not local"));
     }
     let address = run.terminal.as_deref().ok_or_else(|| refusal("run_unbound", "no terminal is bound"))?;
-    if run.state != RunState::Executing || run.handover.as_ref().is_some_and(|h| h.superseded_by_run_id.is_some()) {
-        return Err(refusal("run_not_executing", "the original run is no longer executing"));
+    if run.state != NodeState::Active || run.handover.as_ref().is_some_and(|h| h.superseded_by_run_id.is_some()) {
+        return Err(refusal("run_not_executing", "the original run is no longer active"));
     }
     let id = crate::terminals::parse_id(address)
         .filter(|id| crate::terminals::address(*id) == address)

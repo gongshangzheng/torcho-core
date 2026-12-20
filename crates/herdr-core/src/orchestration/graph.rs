@@ -667,8 +667,8 @@ pub fn report(
                 && run.repo_id.as_ref().is_none_or(|known| repo_id.is_empty() || known == repo_id)
         });
         let readiness = match run.map(|run| run.state) {
-            Some(crate::orchestration::run::State::Blocked) => "parked",
-            Some(crate::orchestration::run::State::NeedsAuthority) => "needs_authority",
+            Some(crate::orchestration::core_sm::NodeState::Waiting) => "waiting",
+            Some(crate::orchestration::core_sm::NodeState::Verifying) => "verifying",
             Some(state) if !state.is_terminal() => "running",
             _ if startable => "ready",
             _ => match leaf.state.as_str() {

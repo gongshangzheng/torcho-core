@@ -37,7 +37,7 @@ impl StepState {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct ChainStep {
     pub task: TaskRef,
     pub claim: ClaimSnapshot,
@@ -57,7 +57,7 @@ pub struct ChainStep {
 
 /// One run's ordered chain. `current` is the active step index while
 /// incomplete and equals `steps.len()` once every step is verified.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct TaskChain {
     pub steps: Vec<ChainStep>,
     pub current: usize,
@@ -151,9 +151,9 @@ impl Run {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::orchestration::run::{
-        ClaimScope, ClaimSnapshot, Evidence, FILE, Run, State, Table, TaskRef, sample_record,
-    };
+    use crate::orchestration::core_sm::NodeState;
+    use crate::orchestration::core_store::CoreStore;
+    use crate::orchestration::run::{ClaimScope, ClaimSnapshot, Evidence, Run, Table, TaskRef, sample_record};
     use serde_json::{Value, json};
 
     fn table_with(record: Run) -> Table {
@@ -170,7 +170,7 @@ mod tests {
 
     fn chained_record() -> Run {
         use crate::orchestration::run::verdict::AcceptanceOutcome;
-        let mut record = sample_record(State::Executing);
+        let mut record = sample_record(NodeState::Active);
         record.acceptance.clear();
         record.claim = Some(ClaimSnapshot {
             scope: ClaimScope::Proven,
@@ -228,21 +228,18 @@ mod tests {
     #[test]
     fn chain_records_round_trip_and_keep_per_step_evidence() {
         let dir = scratch_dir();
-        let path = dir.join(FILE);
         let record = chained_record();
         let table = table_with(record.clone());
-        std::fs::write(&path, encode_file(&table.snapshot().runs).expect("v2 bytes")).expect("write");
-        let loaded = Table::load(&path);
-        assert!(loaded.unreadable.is_none(), "{:?}", loaded.unreadable);
+        let mut store = CoreStore::empty();
+        store.sync_executions(&table.runs);
+        store.save(&dir).expect("save");
+        let reloaded = CoreStore::load(&dir).expect("reload");
+        let loaded = Table::from_executions(reloaded.executions_by_key()).expect("validate");
         let again = loaded.get(&record.run_id, 1).expect("record");
         assert_eq!(again, &record);
         assert!(!again.chain_complete());
         assert_eq!(again.chain_verified_count(), 1);
         assert_eq!(again.chain.as_ref().expect("chain").steps[0].outcomes[0].exit_code, 0);
-        let view = serde_json::to_value(table.snapshot()).expect("snapshot");
-        assert_eq!(view["runs"][0]["chain"]["steps"].as_array().map(Vec::len), Some(2));
-        assert_eq!(view["runs"][0]["chain"]["steps"][0]["evidence"]["recorded"], true);
-        assert_eq!(view["runs"][0]["chain"]["steps"][1]["claim"]["resources"], json!(["res-one"]));
         std::fs::remove_dir_all(dir).expect("clean up");
     }
 
@@ -263,16 +260,11 @@ mod tests {
         let mut backwards = base();
         backwards["chain"]["steps"][1]["state"] = json!("verified");
         backwards["chain"]["steps"][1]["evidence"]["recorded"] = json!(true);
-        let cases = [duplicate, empty_acceptance, bad_claim, false_complete, false_current, backwards];
-        for (index, row) in cases.into_iter().enumerate() {
-            let dir = scratch_dir();
-            let path = dir.join(FILE);
-            std::fs::write(&path, encode_values(&[row]).expect("v2 bytes")).expect("write");
-            let loaded = Table::load(&path);
-            let why = loaded.unreadable.as_deref().expect("case must be unreadable");
-            assert!(!why.contains("hc-runs-v2"), "case {index} failed on format instead of chain invariant: {why}");
-            assert!(loaded.runs.is_empty(), "case {index} reads no record");
-            std::fs::remove_dir_all(dir).expect("clean up");
+        for (index, row) in [duplicate, empty_acceptance, bad_claim, false_complete, false_current, backwards].into_iter().enumerate() {
+            let parsed: Run = serde_json::from_value(row).expect("json");
+            let mut map = std::collections::BTreeMap::new();
+            map.insert((parsed.run_id.clone(), parsed.attempt), parsed);
+            assert!(Table::from_executions(map).is_err(), "case {index} must fail chain invariant");
         }
     }
 }

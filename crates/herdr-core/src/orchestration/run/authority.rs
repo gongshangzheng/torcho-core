@@ -71,7 +71,7 @@ impl AuthorityHold {
 }
 
 pub fn reject_legacy_suspension_field(field: &str) -> Result<(), RpcError> {
-    if matches!(field, "needs_human" | "NeedsHuman") {
+    if field.eq_ignore_ascii_case("needs_human") || field == "needsHuman" {
         return Err(RpcError::invalid_params(format!(
             "legacy suspension field {field:?} is refused at this boundary; use {KIND_NEEDS_AUTHORITY}"
         ))
@@ -112,7 +112,7 @@ mod tests {
 
     #[test]
     fn rejects_legacy_needs_human_field() {
-        for legacy in ["needs_human", "NeedsHuman"] {
+        for legacy in ["needs_human", "needsHuman"] {
             let err = reject_legacy_suspension_field(legacy).expect_err("legacy field must be refused");
             assert_eq!(err.kind, "invalid_params");
             assert!(err.message.contains(KIND_NEEDS_AUTHORITY));

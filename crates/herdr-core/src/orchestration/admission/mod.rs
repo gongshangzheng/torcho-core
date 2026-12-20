@@ -10,8 +10,9 @@ use crate::orchestration::dispatch_scope::{DispatchScope, ResolvedMember};
 use crate::orchestration::graph::{self, Claim, Conflict, HeldBy, Refusal};
 use crate::orchestration::role_adapters::render_permission_prompt;
 use crate::orchestration::role_config::templates::{ResolvedRoleTemplate, expand_against_parent};
+use crate::orchestration::core_sm::NodeState;
 use crate::orchestration::run::authority::{AuthorityDomain, AuthorityHold};
-use crate::orchestration::run::{ClaimScope, ClaimSnapshot, ParkCause, State, TaskKey};
+use crate::orchestration::run::{ClaimScope, ClaimSnapshot, ParkCause, TaskKey, holds_claim};
 use crate::rpc::RpcError;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -222,7 +223,7 @@ pub struct RunClaimFact {
 pub struct RunFact {
     pub run_id: String,
     pub attempt: u32,
-    pub state: State,
+    pub state: NodeState,
     pub change: String,
     pub leaf: String,
     pub key: TaskKey,
@@ -327,7 +328,7 @@ impl Facts {
                     terminal: run.terminal.clone(),
                     machine: run.machine.clone(),
                     workspace: run.workspace_id.clone(),
-                    cause: run.park_reason.as_ref().map(|park| park.cause),
+                    cause: run.park_cause,
                 }
             })
             .collect();
@@ -370,8 +371,8 @@ pub fn slot_occupied(run: &RunFact, live: &BTreeMap<String, bool>) -> bool {
     let running =
         |address: &Option<String>| address.as_ref().and_then(|address| live.get(address)).copied().unwrap_or(false);
     match run.state {
-        State::Admitted | State::Provisioned | State::Executing => true,
-        State::Blocked | State::NeedsAuthority => running(&run.terminal),
+        NodeState::Pending | NodeState::Ready | NodeState::Active => true,
+        NodeState::Waiting => running(&run.terminal),
         _ => false,
     }
 }
@@ -477,7 +478,7 @@ pub struct Admission {
 pub struct LiveRun {
     pub run_id: String,
     pub attempt: u32,
-    pub state: State,
+    pub state: NodeState,
     pub change: String,
     pub leaf: String,
     pub key: TaskKey,
@@ -489,7 +490,7 @@ pub struct LiveRun {
 pub struct Reclaim {
     pub run_id: String,
     pub attempt: u32,
-    pub state: State,
+    pub state: NodeState,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -612,13 +613,13 @@ pub fn plan(
         reclaim: facts
             .runs
             .iter()
-            .filter(|run| matches!(run.state, State::Settled | State::Verified | State::Reaped))
+            .filter(|run| run.state == NodeState::Verifying)
             .map(|run| Reclaim { run_id: run.run_id.clone(), attempt: run.attempt, state: run.state })
             .collect(),
         awaiting_a_person: facts
             .runs
             .iter()
-            .filter(|run| run.state == State::NeedsAuthority)
+            .filter(|run| run.state == NodeState::Waiting)
             .map(|run| Person {
                 run_id: run.run_id.clone(),
                 attempt: run.attempt,
@@ -668,7 +669,7 @@ pub fn plan(
 
     let active = |key: &TaskKey| {
         facts.runs.iter().any(|run| {
-            run.state.holds_claim()
+            holds_claim(run.state)
                 && if run.claims.is_empty() {
                     run.key == *key
                 } else {
@@ -845,7 +846,7 @@ fn run_claims(run: &RunFact) -> Vec<RunClaimFact> {
 /// repository. The returned index is the chain step that intersects first.
 pub fn chain_conflict(repo_id: &str, steps: &[ChainClaim], facts: &Facts) -> Option<(usize, Conflict)> {
     for run in &facts.runs {
-        if !run.state.holds_claim() {
+        if !holds_claim(run.state) {
             continue;
         }
         let same_repo = facts.repo_of(run).is_none_or(|run_repo| run_repo == repo_id);
@@ -875,7 +876,7 @@ pub fn chain_conflict(repo_id: &str, steps: &[ChainClaim], facts: &Facts) -> Opt
 /// Check whether any chain step task key is already claimed by an active run.
 pub fn chain_active_key(steps: &[ChainClaim], facts: &Facts) -> Option<(usize, String, u32)> {
     for run in &facts.runs {
-        if !run.state.holds_claim() {
+        if !holds_claim(run.state) {
             continue;
         }
         for claimed in run_claims(run) {
@@ -889,7 +890,7 @@ pub fn chain_active_key(steps: &[ChainClaim], facts: &Facts) -> Option<(usize, S
 
 fn first_conflict(candidate: &Candidate, facts: &Facts, admitted: &[Candidate]) -> Option<Conflict> {
     for run in &facts.runs {
-        if !run.state.holds_claim() {
+        if !holds_claim(run.state) {
             continue;
         }
         let same_repo = facts.repo_of(run).is_none_or(|run_repo| run_repo == &candidate.repo_id);

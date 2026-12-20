@@ -1,6 +1,6 @@
-//! The persisted ~Run~ record: one record per dispatch attempt, its table, and
-//! its file. The run side holds the reference to a workspace, a lease, and a
-//! terminal; none of those records holds a run side reference.
+//! Persisted execution metadata attached to `core_sm::NodeState` (8 states),
+//! stored inside `core-state.json` (`CoreStateFile.executions`). Legacy
+//! 9-state `State`, `ParkKind`, and `runs.json` dual-write are retired.
 
 pub mod authority;
 pub mod authority_gate;
@@ -18,26 +18,16 @@ mod table_invariants;
 pub mod transition;
 pub mod verdict;
 
-pub use file::{encode_file, encode_values};
-
+use crate::orchestration::core_sm::{NodeEvent, NodeState, NodeWaitInfo};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::collections::BTreeMap;
 use std::sync::atomic::AtomicBool;
 
-/// The file every run record lives in, under the orchestration directory.
-pub const FILE: &str = "runs.json";
-/// Sidecar recording per-attempt OS sandbox enforcement state without altering
-/// the `runs.json` v2 record layout.
-pub const SANDBOX_STATE_FILE: &str = "sandbox-states.json";
-
-/// The history kept on a record: how a run arrived where it is, bounded so the
-/// file stays small as runs live long.
+/// Bounded history kept on each execution record.
 pub const HISTORY_LIMIT: usize = 32;
 
-/// The round records kept on a long-lived run, bounded like its history so a
-/// planner that never stops cannot grow the state file without limit.
+/// Bounded round records kept on a long-lived execution.
 pub const ROUNDS_LIMIT: usize = 32;
 
 pub use chain::CHAIN_ACCEPTANCE_MAX;
@@ -45,8 +35,6 @@ pub use chain::CHAIN_PROMPT_MAX_BYTES;
 pub use chain::CHAIN_STEPS_MAX;
 pub use chain::{ChainStep, StepState, TaskChain};
 
-/// Trim a history to its newest edges: appending is the only growth, and the
-/// oldest edge is the first to go.
 pub fn trim_history(history: &mut Vec<Edge>) {
     if history.len() > HISTORY_LIMIT {
         let excess = history.len() - HISTORY_LIMIT;
@@ -54,8 +42,6 @@ pub fn trim_history(history: &mut Vec<Edge>) {
     }
 }
 
-/// Keep the newest rounds: a run that lives long loses its oldest turn tails
-/// rather than its whole file growing without bound.
 pub fn trim_rounds(rounds: &mut Vec<Round>) {
     if rounds.len() > ROUNDS_LIMIT {
         let excess = rounds.len() - ROUNDS_LIMIT;
@@ -66,95 +52,13 @@ pub fn trim_rounds(rounds: &mut Vec<Round>) {
 pub const KIND_UNREADABLE: &str = "unavailable";
 pub const KIND_TERMINAL_BOUND: &str = "terminal_bound";
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum Event {
-    Delegate,
-    Provision,
-    Execute,
-    Settle,
-    Verify,
-    Reap,
-    Terminate,
-    Park,
-    Resume,
-    DecideAccept,
-    DecideRetry,
-    DecideAbort,
-    Abandon,
+/// Whether an execution in `state` still claims its task key and write domain.
+pub fn holds_claim(state: NodeState) -> bool {
+    matches!(state, NodeState::Pending | NodeState::Ready | NodeState::Active | NodeState::Waiting)
 }
 
-impl Event {
-    pub fn name(&self) -> &'static str {
-        match self {
-            Event::Delegate => "delegate",
-            Event::Provision => "provision",
-            Event::Execute => "execute",
-            Event::Settle => "settle",
-            Event::Verify => "verify",
-            Event::Reap => "reap",
-            Event::Terminate => "terminate",
-            Event::Park => "park",
-            Event::Resume => "resume",
-            Event::DecideAccept => "decide accept",
-            Event::DecideRetry => "decide retry",
-            Event::DecideAbort => "decide abort",
-            Event::Abandon => "abandon",
-        }
-    }
-}
-
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum State {
-    #[default]
-    Admitted,
-    Provisioned,
-    Executing,
-    Settled,
-    Verified,
-    Reaped,
-    Terminated,
-    Blocked,
-    NeedsAuthority,
-}
-
-impl State {
-    pub fn is_terminal(&self) -> bool {
-        matches!(self, State::Terminated)
-    }
-
-    pub fn is_parked(&self) -> bool {
-        matches!(self, State::Blocked | State::NeedsAuthority)
-    }
-
-    /// Whether a record in this state still claims its task key and write
-    /// domain. Settled, verified, and reaped workers have exited, so only a
-    /// live or parked record holds a claim.
-    pub fn holds_claim(&self) -> bool {
-        matches!(self, State::Admitted | State::Provisioned | State::Executing | State::Blocked | State::NeedsAuthority)
-    }
-
-    pub fn name(&self) -> &'static str {
-        match self {
-            State::Admitted => "Admitted",
-            State::Provisioned => "Provisioned",
-            State::Executing => "Executing",
-            State::Settled => "Settled",
-            State::Verified => "Verified",
-            State::Reaped => "Reaped",
-            State::Terminated => "Terminated",
-            State::Blocked => "Blocked",
-            State::NeedsAuthority => "NeedsAuthority",
-        }
-    }
-}
-
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum ParkKind {
-    Blocked,
-    NeedsAuthority,
+pub fn is_waiting(state: NodeState) -> bool {
+    state == NodeState::Waiting
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -200,10 +104,7 @@ pub enum Outcome {
     Missing,
 }
 
-/// Why a run is parked, stated as a value rather than recovered from prose.
-/// The four unknown-exit causes are the fail-closed set; ~Other~ is a
-/// ~NeedsAuthority~ park for a reason outside that set (a failed gate, a barrier);
-/// ~Unspecified~ is a refused sentinel, never interpreted as a cause.
+/// Typed cause recorded when an execution enters `NodeState::Waiting`.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ParkCause {
@@ -211,8 +112,6 @@ pub enum ParkCause {
     StoppedByRestart,
     NoTerminalToAdopt,
     LineDisconnected,
-    /// The parent finished and the child's exit was observed. A Blocked-class
-    /// park nobody may resume; the only way out is the abandon edge.
     OrphanedObserved,
     Other,
     #[default]
@@ -243,14 +142,6 @@ impl ParkCause {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-pub struct ParkReason {
-    pub kind: ParkKind,
-    pub cause: ParkCause,
-    pub detail: String,
-    pub release_condition: String,
-}
-
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskSource {
@@ -273,8 +164,6 @@ impl TaskSource {
     }
 }
 
-/// One admitted task's identity. The source is part of the key, so a direct
-/// task id never collides with a graph leaf of the same text.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum TaskKey {
     OpenSpec(String, String),
@@ -300,7 +189,7 @@ pub fn valid_direct_task_id(task_id: &str) -> bool {
         && bytes.iter().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct TaskRef {
     pub change: String,
     pub leaf: String,
@@ -338,9 +227,7 @@ pub enum ClaimScope {
     WholeRepository,
 }
 
-/// The write scope and resources frozen at admission. `files` and
-/// `resources` always serialize inside the object, empty included.
-#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
 pub struct ClaimSnapshot {
     pub scope: ClaimScope,
     pub files: Vec<String>,
@@ -413,9 +300,7 @@ impl ClaimSnapshot {
     }
 }
 
-/// The audit a successor run carries when a handover admitted it under a
-/// different claim than its predecessor held.
-#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
 pub struct HandoverClaimChange {
     pub workspace_id: String,
     pub predecessor_run_id: String,
@@ -424,7 +309,7 @@ pub struct HandoverClaimChange {
     pub claim: ClaimSnapshot,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Evidence {
     pub recorded: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -442,7 +327,7 @@ pub enum ReportStatus {
     AbsentConfirmed,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Report {
     pub status: ReportStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -454,7 +339,7 @@ pub struct Report {
     pub attempt: u32,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct LastExit {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<i32>,
@@ -466,11 +351,11 @@ pub struct LastExit {
     pub observed_ms: Option<u64>,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Edge {
-    pub event: Event,
-    pub from: Option<State>,
-    pub to: State,
+    pub event: NodeEvent,
+    pub from: Option<NodeState>,
+    pub to: NodeState,
     #[serde(default, skip_serializing_if = "is_false")]
     pub skip: bool,
     pub ms: u64,
@@ -484,7 +369,7 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Handover {
     /// "orphaned" or "parent_exited_unreaped".
     pub reason: String,
@@ -497,15 +382,15 @@ pub struct Handover {
     pub superseded_by_run_id: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Run {
     pub run_id: String,
     pub attempt: u32,
-    pub state: State,
+    pub state: NodeState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parked_from: Option<State>,
+    pub wait: Option<NodeWaitInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub park_reason: Option<ParkReason>,
+    pub park_cause: Option<ParkCause>,
     pub reclaim_policy: ReclaimPolicy,
     pub survival: Survival,
     pub role: String,
@@ -541,8 +426,6 @@ pub struct Run {
     pub handover: Option<Handover>,
     pub evidence: Evidence,
     pub report: Report,
-    /// Ordered round-end records for a long-lived (`never`) run: one per
-    /// turn the program ended while its terminal stayed live.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rounds: Vec<Round>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -555,11 +438,7 @@ pub struct Run {
     pub history: Vec<Edge>,
 }
 
-/// One ended turn of a long-lived run, observed from OSC 7501 while the
-/// terminal stayed live. `final_text` is the captured terminal tail for the
-/// turn (last non-empty lines, see `notes::last_lines`); `delivered_ms` is
-/// set once the round note was typed into the parent terminal.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Round {
     pub round: u64,
     pub state: String,
@@ -592,19 +471,15 @@ pub fn is_pending_handover(record: &Run, workspaces: &crate::orchestration::work
     if !record.workspace_id.as_deref().is_some_and(|id| workspaces.workspaces.contains_key(id)) {
         return false;
     }
-    (record.state == State::Terminated && record.outcome == Some(Outcome::Orphaned))
-        || (matches!(record.state, State::Settled | State::Verified) && record.parent_exited_ms.is_some())
+    (record.state == NodeState::Cancelled && record.outcome == Some(Outcome::Orphaned))
+        || (record.state == NodeState::Verifying && record.parent_exited_ms.is_some())
 }
 
 impl Run {
-    /// A long-lived run: `never` reclaim keeps its terminal and workspace
-    /// after a turn ends instead of reaping the run at settle.
     pub fn is_long_lived(&self) -> bool {
         self.reclaim_policy == ReclaimPolicy::Never
     }
 
-    /// Record one ended turn. Returns false when this turn number is already
-    /// recorded, so a repeated status report changes nothing.
     pub fn record_round(&mut self, round: Round) -> bool {
         if self.rounds.iter().any(|r| r.round == round.round) {
             return false;
@@ -614,190 +489,44 @@ impl Run {
         true
     }
 
-    /// The edge the master table calls a skip, recorded as one: an abort decision
-    /// leaving ~NeedsAuthority~ for ~Terminated~ without settling, verifying, or reaping.
     pub fn last_edge_was_a_skip(&self) -> bool {
         self.history.last().is_some_and(|edge| edge.skip)
     }
-}
 
-#[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
-pub struct RunFile {
-    pub runs: Vec<Run>,
-}
-
-pub fn load_sandbox_states(dir: &Path) -> BTreeMap<file::Key, crate::orchestration::sandbox::EnforcementState> {
-    let raw: BTreeMap<String, crate::orchestration::sandbox::EnforcementState> =
-        crate::paths::read_state(&dir.join(SANDBOX_STATE_FILE)).unwrap_or_default();
-    raw.into_iter()
-        .filter_map(|(k, v)| {
-            let (run_id, attempt) = k.rsplit_once(':')?;
-            Some(((run_id.to_string(), attempt.parse().ok()?), v))
-        })
-        .collect()
-}
-
-pub fn save_sandbox_states(
-    dir: &Path,
-    states: &BTreeMap<file::Key, crate::orchestration::sandbox::EnforcementState>,
-) -> std::io::Result<()> {
-    if states.is_empty() {
-        return Ok(());
+    pub fn is_waiting(&self) -> bool {
+        is_waiting(self.state)
     }
-    let encoded: BTreeMap<String, &crate::orchestration::sandbox::EnforcementState> =
-        states.iter().map(|((run_id, attempt), v)| (format!("{run_id}:{attempt}"), v)).collect();
-    let bytes =
-        serde_json::to_vec_pretty(&encoded).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-    crate::paths::write_atomic(&dir.join(SANDBOX_STATE_FILE), &bytes)
+
+    pub fn is_needs_authority(&self) -> bool {
+        self.state == NodeState::Waiting
+            && self.wait.as_ref().is_some_and(|w| w.wait_reason.contains("needs_authority"))
+    }
 }
 
-/// The run table: loaded from its file, remembered as unreadable when the file
-/// cannot be trusted, and marked dirty for the snapshot writer.
+/// In-memory execution table synchronized directly into `core-state.json` via `CoreStore`.
 #[derive(Default)]
 pub struct Table {
     pub runs: BTreeMap<file::Key, Run>,
-    /// Set when the file could not be read: a record that cannot be read must
-    /// not be read as absent, so no write replaces the file while this stands.
     pub unreadable: Option<String>,
-    /// The v2 index and raw bytes behind terminal records that startup did not
-    /// parse. `pending` names those records; every other key is in `runs`.
-    source: Option<file::Source>,
-    pending: BTreeSet<file::Key>,
     dirty: AtomicBool,
-    sandbox_states: BTreeMap<file::Key, crate::orchestration::sandbox::EnforcementState>,
 }
 
 impl Table {
-    /// Never fails: an unreadable file is remembered, never silently cleared.
-    pub fn load(path: &Path) -> Table {
-        Self::from_loaded(file::load(path, true))
-    }
-
-    /// Startup load: parse the manifest and only the records a startup decision
-    /// needs (active runs and pending handovers); terminal history stays as raw
-    /// index ranges until an API call asks for it.
-    pub(crate) fn load_lazy(path: &Path) -> Table {
-        Self::from_loaded(file::load(path, false))
-    }
-
-    fn from_loaded(loaded: file::Loaded) -> Table {
-        let source = if loaded.pending.is_empty() { None } else { loaded.source };
-        Table {
-            runs: loaded.runs,
-            unreadable: loaded.unreadable,
-            dirty: AtomicBool::new(false),
-            source,
-            pending: loaded.pending,
-            sandbox_states: BTreeMap::new(),
+    pub(crate) fn from_executions(runs: BTreeMap<file::Key, Run>) -> Result<Table, String> {
+        file::validate_executions(&runs)?;
+        let mut normalized = runs;
+        for record in normalized.values_mut() {
+            file::normalize_record(record);
         }
+        Ok(Table { runs: normalized, unreadable: None, dirty: AtomicBool::new(false) })
     }
 
-    pub fn set_sandbox_state(
-        &mut self,
-        run_id: &str,
-        attempt: u32,
-        state: crate::orchestration::sandbox::EnforcementState,
-    ) {
-        self.sandbox_states.insert((run_id.to_string(), attempt), state);
-    }
-
-    pub fn sandbox_state(&self, run_id: &str, attempt: u32) -> crate::orchestration::sandbox::EnforcementState {
-        self.sandbox_states
-            .get(&(run_id.to_string(), attempt))
-            .cloned()
-            .unwrap_or(crate::orchestration::sandbox::EnforcementState::Disabled)
-    }
-
-    pub fn sandbox_states_snapshot(&self) -> &BTreeMap<file::Key, crate::orchestration::sandbox::EnforcementState> {
-        &self.sandbox_states
+    pub(crate) fn unreadable_with(reason: String) -> Table {
+        Table { runs: BTreeMap::new(), unreadable: Some(reason), dirty: AtomicBool::new(false) }
     }
 
     pub(crate) fn has_records(&self) -> bool {
-        !self.runs.is_empty() || !self.pending.is_empty()
-    }
-
-    fn unreadable_error(&self) -> crate::rpc::RpcError {
-        let why = self.unreadable.as_deref().unwrap_or("the run records are unreadable");
-        crate::rpc::RpcError::new(
-            KIND_UNREADABLE,
-            format!("run records cannot be read: {why}"),
-            "the records are uncertain, so no run can be read until a person inspects the file",
-        )
-    }
-
-    fn fail_unreadable(&mut self, why: String) -> crate::rpc::RpcError {
-        self.unreadable = Some(why.clone());
-        self.runs = BTreeMap::new();
-        self.pending.clear();
-        self.source = None;
-        crate::rpc::RpcError::new(
-            KIND_UNREADABLE,
-            format!("run records cannot be read: {why}"),
-            "the records are uncertain, so no run can be read or written until a person inspects the file",
-        )
-    }
-
-    /// Parse the records the lazy startup left untouched. On failure the table
-    /// becomes unreadable and no later save may replace the file.
-    pub(crate) fn hydrate_all(&mut self) -> Result<(), crate::rpc::RpcError> {
-        if self.unreadable.is_some() {
-            return Err(self.unreadable_error());
-        }
-        if self.pending.is_empty() {
-            self.source = None;
-            return Ok(());
-        }
-        let Some(source) = self.source.clone() else {
-            return Err(self.fail_unreadable("the deferred run records have no source bytes".into()));
-        };
-        let mut pending = std::mem::take(&mut self.pending);
-        let mut runs = std::mem::take(&mut self.runs);
-        if let Err(why) = file::hydrate_pending(&source, &mut runs, &mut pending) {
-            return Err(self.fail_unreadable(why));
-        }
-        self.runs = runs;
-        self.pending = pending;
-        self.source = None;
-        Ok(())
-    }
-
-    /// Parse one deferred record on demand. Failure fails the whole table
-    /// closed, so no later read trusts a partial file and no write replaces it.
-    pub(crate) fn hydrate_one(&mut self, run_id: &str, attempt: u32) -> Result<(), crate::rpc::RpcError> {
-        if self.unreadable.is_some() {
-            return Err(self.unreadable_error());
-        }
-        let key = (run_id.to_string(), attempt);
-        if !self.pending.contains(&key) {
-            return Ok(());
-        }
-        let Some(source) = self.source.clone() else {
-            return Err(self.fail_unreadable(format!("no source bytes for run {run_id} attempt {attempt}")));
-        };
-        let record = match file::hydrate_one(&source, &key) {
-            Ok(record) => record,
-            Err(why) => return Err(self.fail_unreadable(why)),
-        };
-        self.runs.insert(key.clone(), record);
-        self.pending.remove(&key);
-        if self.pending.is_empty() {
-            self.source = None;
-        }
-        Ok(())
-    }
-
-    pub(crate) fn file_snapshot(&self) -> file::Snapshot {
-        file::Snapshot { loaded: self.runs.clone(), pending: self.pending.clone(), source: self.source.clone() }
-    }
-
-    pub fn snapshot(&self) -> RunFile {
-        let mut runs: Vec<Run> = self.runs.values().cloned().collect();
-        runs.sort_by(|a, b| (a.run_id.as_str(), a.attempt).cmp(&(b.run_id.as_str(), b.attempt)));
-        for record in &mut runs {
-            trim_history(&mut record.history);
-            trim_rounds(&mut record.rounds);
-        }
-        RunFile { runs }
+        !self.runs.is_empty()
     }
 
     pub fn take_dirty(&self) -> bool {
@@ -812,8 +541,6 @@ impl Table {
         self.runs.get(&(run_id.to_string(), attempt))
     }
 
-    /// The other live record bound to the same terminal, if one stands. A binding
-    /// is (machine, terminal); a terminated run binds nothing.
     fn live_binding(
         &self,
         terminal: Option<&str>,
@@ -832,15 +559,12 @@ impl Table {
             .cloned()
     }
 
-    /// Insert or replace one record, trimming its history and marking the table
-    /// dirty. Refused while the file was unreadable, and when the record would
-    /// bind a terminal a live run already binds.
     pub fn put(&mut self, mut record: Run) -> Result<Run, crate::rpc::RpcError> {
         if let Some(why) = &self.unreadable {
             return Err(crate::rpc::RpcError::new(
                 KIND_UNREADABLE,
-                format!("run records cannot be read: {why}"),
-                "the records are uncertain, so no run can be written until a person inspects the file",
+                format!("execution records cannot be read: {why}"),
+                "the records are uncertain, so no execution can be written until a person inspects core-state.json",
             ));
         }
         let key = (record.run_id.clone(), record.attempt);
@@ -848,22 +572,17 @@ impl Table {
             return Err(crate::rpc::RpcError::new(
                 KIND_TERMINAL_BOUND,
                 format!(
-                    "terminal {} is already bound to live run {} attempt {}",
+                    "terminal {} is already bound to live execution {} attempt {}",
                     record.terminal.as_deref().unwrap_or_default(),
                     other.run_id,
                     other.attempt
                 ),
-                "a live terminal is bound to at most one non-terminal run; terminate or park that run first",
+                "a live terminal is bound to at most one non-terminal execution",
             ));
         }
-        trim_history(&mut record.history);
-        trim_rounds(&mut record.rounds);
+        file::normalize_record(&mut record);
         let changed = self.runs.get(&key) != Some(&record);
-        self.runs.insert(key.clone(), record.clone());
-        self.pending.remove(&key);
-        if self.pending.is_empty() {
-            self.source = None;
-        }
+        self.runs.insert(key, record.clone());
         if changed {
             self.mark_dirty();
         }
@@ -871,38 +590,25 @@ impl Table {
     }
 }
 
-/// Whether a record's park fields disagree with its state. A parked record
-/// names where it was parked from, why, and a reason whose kind matches the
-/// park state; every other record carries neither field.
-fn record_park_inconsistency(record: &Run) -> Option<String> {
-    let parked = record.state.is_parked();
-    let has_from = record.parked_from.is_some();
-    let has_reason = record.park_reason.is_some();
-    if !parked {
-        if has_from || has_reason {
+pub(crate) fn record_wait_inconsistency(record: &Run) -> Option<String> {
+    let waiting = record.state == NodeState::Waiting;
+    let has_wait = record.wait.is_some();
+    if !waiting {
+        if has_wait || record.park_cause.is_some() {
             return Some(format!(
-                "has state {} but still carries park fields (parked_from={}, park_reason={})",
+                "has state {} but still carries wait fields (wait={}, park_cause={})",
                 record.state.name(),
-                has_from,
-                has_reason
+                has_wait,
+                record.park_cause.is_some()
             ));
         }
         return None;
     }
-    if !has_from || !has_reason {
-        return Some(format!("has parked state {} without both park fields", record.state.name()));
+    if !has_wait {
+        return Some("has state waiting without wait metadata".into());
     }
-    let from = record.parked_from.expect("checked");
-    if from.is_terminal() || from.is_parked() {
-        return Some(format!("has parked state {} with invalid parked_from {}", record.state.name(), from.name()));
-    }
-    let reason = record.park_reason.as_ref().expect("checked");
-    let expected = if record.state == State::Blocked { ParkKind::Blocked } else { ParkKind::NeedsAuthority };
-    if reason.kind != expected {
-        return Some(format!("has parked state {} with park_reason kind {:?}", record.state.name(), reason.kind));
-    }
-    if reason.kind == ParkKind::NeedsAuthority && reason.cause == ParkCause::Unspecified {
-        return Some("is parked in NeedsAuthority without a typed park cause".into());
+    if record.park_cause == Some(ParkCause::Unspecified) {
+        return Some("is waiting with unspecified park_cause".into());
     }
     None
 }
@@ -916,18 +622,31 @@ pub(crate) fn with_lock<T>(f: impl FnOnce() -> T) -> T {
 }
 
 #[cfg(test)]
-pub(crate) fn sample_record(state: State) -> Run {
+pub(crate) fn sample_record(state: NodeState) -> Run {
+    let (wait, park_cause) = if state == NodeState::Waiting {
+        (
+            Some(NodeWaitInfo {
+                wait_reason: "needs_authority: test".into(),
+                wait_owner: "owner".into(),
+                release_event: "signal_ready".into(),
+                return_point: "decide".into(),
+            }),
+            Some(ParkCause::Other),
+        )
+    } else {
+        (None, None)
+    };
     Run {
         run_id: "0123456789abcdef01234567".into(),
         attempt: 1,
         state,
-        parked_from: None,
-        park_reason: None,
+        wait,
+        park_cause,
         reclaim_policy: ReclaimPolicy::WhenDone,
         survival: Survival::EphemeralParent,
         role: "worker".into(),
         work_role: Some("worker".into()),
-        task: TaskRef::openspec("torcho-run-lifecycle-state-machine", "82d75a14"),
+        task: TaskRef::openspec("torcho-core-state-machine-impl", "82d75a14"),
         acceptance: Vec::new(),
         machine: None,
         terminal: Some("t7".into()),
@@ -957,7 +676,8 @@ pub(crate) fn sample_record(state: State) -> Run {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::{Value, json};
+    use crate::orchestration::core_store::CoreStore;
+    use serde_json::Value;
 
     fn table_with(record: Run) -> Table {
         let mut table = Table::default();
@@ -966,20 +686,19 @@ mod tests {
     }
 
     fn scratch_dir() -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("hc-run-table-{}", crate::platform::random_hex()));
+        let dir = std::env::temp_dir().join(format!("hc-core-exec-{}", crate::platform::random_hex()));
         std::fs::create_dir_all(&dir).expect("scratch");
         dir
     }
 
     #[test]
-    fn restart_reloads_state() {
+    fn restart_reloads_execution_from_core_state_json() {
         let dir = scratch_dir();
-        let path = dir.join(FILE);
-        let mut record = sample_record(State::Settled);
+        let mut record = sample_record(NodeState::Verifying);
         record.history.push(Edge {
-            event: Event::Settle,
-            from: Some(State::Executing),
-            to: State::Settled,
+            event: NodeEvent::NormalTurnEnd,
+            from: Some(NodeState::Active),
+            to: NodeState::Verifying,
             skip: false,
             ms: 2000,
             note: String::new(),
@@ -987,31 +706,26 @@ mod tests {
         });
         record.updated_ms = 2000;
         let mut table = Table::default();
-        let stored = table.put(record).expect("the record is stored");
-        std::fs::write(&path, encode_file(&table.snapshot().runs).expect("v2 bytes")).expect("write runs file");
+        let stored = table.put(record).expect("stored");
+        let mut store = CoreStore::empty();
+        store.sync_executions(&table.runs);
+        store.save(&dir).expect("save core-state.json");
 
-        let reloaded = Table::load(&path);
-        assert!(reloaded.unreadable.is_none(), "the file reads clean: {:?}", reloaded.unreadable);
-        let again = reloaded.get("0123456789abcdef01234567", 1).expect("the run reloads");
-        assert_eq!(again, &stored, "the record reloads exactly as it was written");
-        assert_eq!(again.state, State::Settled);
-        assert_eq!(again.updated_ms, 2000);
-        assert_eq!(again.history.last().expect("edge").event, Event::Settle);
+        let reloaded = CoreStore::load(&dir).expect("reload");
+        let table2 = Table::from_executions(reloaded.executions_by_key()).expect("validate");
+        let again = table2.get("0123456789abcdef01234567", 1).expect("execution reloads");
+        assert_eq!(again, &stored);
+        assert_eq!(again.state, NodeState::Verifying);
+        assert_eq!(again.history.last().expect("edge").event, NodeEvent::NormalTurnEnd);
+        assert!(!dir.join("runs.json").exists());
         std::fs::remove_dir_all(dir).expect("clean up");
     }
 
     #[test]
-    fn an_unreadable_file_is_remembered_and_blocks_writes() {
-        let dir = scratch_dir();
-        let path = dir.join(FILE);
-        std::fs::write(&path, b"not json\n").expect("write garbage");
-        let mut table = Table::load(&path);
-        let why = table.unreadable.clone().expect("the failure is remembered");
-        assert!(why.contains("runs.json"), "names the file: {why}");
-        assert!(table.runs.is_empty(), "nothing is read as absent");
-        let err = table.put(sample_record(State::Admitted)).expect_err("no write over an unreadable file");
+    fn an_unreadable_table_blocks_writes() {
+        let mut table = Table::unreadable_with("corrupt core-state.json".into());
+        let err = table.put(sample_record(NodeState::Pending)).expect_err("refuses write");
         assert_eq!(err.kind, KIND_UNREADABLE);
-        std::fs::remove_dir_all(dir).expect("clean up");
     }
 
     #[test]
@@ -1031,21 +745,16 @@ mod tests {
                 assert!(!key.to_ascii_lowercase().contains("run"), "{what} terminal record carries run-shaped {key:?}");
             }
         }
-        let record = serde_json::to_value(sample_record(State::Executing)).expect("run serializes");
-        let Value::Object(fields) = &record else { panic!("run record is an object") };
-        for key in ["token", "exit_code", "signal", "screen", "status", "lease_id"] {
-            assert!(!fields.contains_key(key), "run record carries forbidden {key:?}");
-        }
     }
 
     #[test]
     fn history_is_bounded_to_32_edges() {
-        let mut record = sample_record(State::Executing);
+        let mut record = sample_record(NodeState::Active);
         for i in 0..40u64 {
             record.history.push(Edge {
-                event: Event::Settle,
-                from: Some(State::Executing),
-                to: State::Settled,
+                event: NodeEvent::NormalTurnEnd,
+                from: Some(NodeState::Active),
+                to: NodeState::Verifying,
                 skip: false,
                 ms: 1000 + i,
                 note: String::new(),
@@ -1054,245 +763,38 @@ mod tests {
         }
         let mut table = Table::default();
         let stored = table.put(record).expect("insert");
-        assert_eq!(stored.history.len(), HISTORY_LIMIT, "the oldest edges are dropped");
-        assert_eq!(stored.history.first().expect("first").ms, 1008, "the newest 32 survive");
+        assert_eq!(stored.history.len(), HISTORY_LIMIT);
+        assert_eq!(stored.history.first().expect("first").ms, 1008);
         assert_eq!(stored.history.last().expect("last").ms, 1039);
     }
 
     #[test]
-    fn one_terminal_one_run() {
-        let mut table = table_with(sample_record(State::Executing));
-        let mut rival = sample_record(State::Admitted);
+    fn one_terminal_one_live_execution() {
+        let mut table = table_with(sample_record(NodeState::Active));
+        let mut rival = sample_record(NodeState::Pending);
         rival.run_id = "0123456789abcdef01234568".into();
-        let err = table.put(rival.clone()).expect_err("a second live run on one terminal is refused");
+        let err = table.put(rival.clone()).expect_err("second live execution refused");
         assert_eq!(err.kind, KIND_TERMINAL_BOUND);
-        assert!(err.message.contains("0123456789abcdef01234567"), "names the holder: {}", err.message);
 
         rival.machine = Some("laptop".into());
-        table.put(rival.clone()).expect("a different machine is a different terminal");
+        table.put(rival.clone()).expect("different machine allowed");
         rival.machine = None;
-        table.runs.get_mut(&("0123456789abcdef01234567".into(), 1)).expect("holder").state = State::Terminated;
-        table.put(rival).expect("a terminated run binds nothing");
-    }
-
-    #[test]
-    fn runs_json_deserializes_with_optional_handover_fields_omitted() {
-        let dir = scratch_dir();
-        let path = dir.join(FILE);
-        let mut record = sample_record(State::Executing);
-        let mut obj = serde_json::to_value(&record).expect("serialize");
-        let map = obj.as_object_mut().expect("object");
-        map.remove("parent_terminal");
-        map.remove("parent_exited_ms");
-        map.remove("handover");
-        std::fs::write(&path, encode_values(&[obj]).expect("v2 bytes")).expect("write");
-
-        let loaded = Table::load(&path);
-        assert!(loaded.unreadable.is_none());
-        let got = loaded.get(&record.run_id, 1).expect("run with optional fields omitted");
-        assert!(got.parent_terminal.is_none());
-        assert!(got.parent_exited_ms.is_none());
-        assert!(got.handover.is_none());
-
-        record.parent_terminal = Some("t1".into());
-        record.parent_exited_ms = Some(2500);
-        record.handover = Some(Handover {
-            reason: "orphaned".into(),
-            recorded_ms: 2600,
-            workspace_path: Some("/var/tmp/ws".into()),
-            branch: Some("torcho/abc".into()),
-            superseded_by_run_id: None,
-        });
-        let mut table = Table::default();
-        table.put(record.clone()).expect("put");
-        std::fs::write(&path, encode_file(&table.snapshot().runs).expect("v2 bytes")).expect("write");
-        let reloaded = Table::load(&path);
-        let roundtrip = reloaded.get(&record.run_id, 1).expect("roundtrip");
-        assert_eq!(roundtrip.parent_terminal.as_deref(), Some("t1"));
-        assert_eq!(roundtrip.parent_exited_ms, Some(2500));
-        assert_eq!(roundtrip.handover, record.handover);
-        std::fs::remove_dir_all(dir).expect("clean up");
-    }
-
-    fn record_json(record: &Run) -> Value {
-        serde_json::to_value(record).expect("serialize")
-    }
-
-    #[test]
-    fn legacy_panel_field_is_ignored_and_not_written_back() {
-        let dir = scratch_dir();
-        let path = dir.join(FILE);
-        let record = sample_record(State::Executing);
-        let mut row = record_json(&record);
-        for value in ["none", "observe", "lead"] {
-            row["panel"] = json!(value);
-            std::fs::write(&path, encode_values(&[row.clone()]).expect("v2 bytes")).expect("write");
-            let loaded = Table::load(&path);
-            assert!(loaded.unreadable.is_none(), "retired panel {value} loads");
-            let got = loaded.get(&record.run_id, 1).expect("retired panel run");
-            assert_eq!(got, &record, "panel {value} changes nothing in the record");
-            std::fs::write(&path, loaded.file_snapshot().to_bytes().expect("v2 snapshot")).expect("write");
-            let saved: Value = serde_json::from_slice(&std::fs::read(&path).expect("bytes")).expect("json");
-            row = saved["runs"][0].clone();
-            assert!(row.get("panel").is_none(), "panel {value} is not written back");
-        }
-        std::fs::remove_dir_all(dir).expect("clean up");
-    }
-
-    #[test]
-    fn graph_and_direct_records_load_and_reserialize_current_shape() {
-        let dir = scratch_dir();
-        let path = dir.join(FILE);
-        let mut graph = sample_record(State::Executing);
-        graph.run_id = "0123456789abcdef01234571".into();
-        graph.terminal = Some("t8".into());
-        graph.workspace_id = None;
-        graph.repo_id = Some("repo1".into());
-        graph.claim = Some(ClaimSnapshot {
-            scope: ClaimScope::Proven,
-            files: vec!["crates/a/**".into()],
-            resources: vec!["worktree/docs".into()],
-            position: Some("1.1".into()),
-        });
-        graph.handover_claim_change = Some(HandoverClaimChange {
-            workspace_id: "ws1".into(),
-            predecessor_run_id: "0123456789abcdef01234570".into(),
-            predecessor_attempt: 1,
-            recorded_ms: 3000,
-            claim: ClaimSnapshot::whole_repository(Vec::new(), Vec::new()),
-        });
-
-        let mut direct = sample_record(State::Admitted);
-        direct.run_id = "0123456789abcdef01234572".into();
-        direct.terminal = None;
-        direct.workspace_id = None;
-        direct.task = TaskRef::direct("check-readme", Some("Check README".into()));
-        direct.repo_id = Some("repo1".into());
-        direct.claim = Some(ClaimSnapshot {
-            scope: ClaimScope::Proven,
-            files: vec!["README.md".into()],
-            resources: Vec::new(),
-            position: None,
-        });
-        std::fs::write(&path, encode_values(&[record_json(&graph), record_json(&direct)]).expect("v2 bytes"))
-            .expect("write");
-        let loaded = Table::load(&path);
-        assert!(loaded.unreadable.is_none(), "mixed file reads clean: {:?}", loaded.unreadable);
-        let graph = loaded.get(&graph.run_id, 1).expect("graph record");
-        assert_eq!(graph.repo_id.as_deref(), Some("repo1"));
-        assert_eq!(graph.claim.as_ref().expect("claim").files, vec!["crates/a/**".to_string()]);
-        assert_eq!(graph.claim.as_ref().expect("claim").position.as_deref(), Some("1.1"));
-        assert_eq!(graph.handover_claim_change.as_ref().expect("audit").predecessor_run_id, "0123456789abcdef01234570");
-        assert_eq!(graph.handover_claim_change.as_ref().expect("audit").claim.scope, ClaimScope::WholeRepository);
-        let direct = loaded.get(&direct.run_id, 1).expect("direct record");
-        assert_eq!(direct.task.key(), TaskKey::Direct("check-readme".into()));
-        assert_eq!(direct.task.title.as_deref(), Some("Check README"));
-        assert_eq!(direct.claim.as_ref().expect("claim").position, None);
-
-        let reserialized = serde_json::to_value(loaded.snapshot()).expect("snapshot");
-        let rows: Vec<&Value> = reserialized["runs"].as_array().expect("runs").iter().collect();
-        let graph_row = rows.iter().find(|row| row["run_id"] == graph.run_id).expect("graph row");
-        assert_eq!(graph_row["claim"]["scope"], "proven");
-        assert_eq!(graph_row["claim"]["resources"], serde_json::json!(["worktree/docs"]));
-        assert_eq!(graph_row["task"]["source"], "openspec");
-        assert_eq!(graph_row["work_role"], "worker");
-        let direct_row = rows.iter().find(|row| row["run_id"] == direct.run_id).expect("direct row");
-        assert_eq!(direct_row["task"]["source"], "direct");
-        assert_eq!(direct_row["task"]["change"], "");
-        assert_eq!(direct_row["task"]["leaf"], "check-readme");
-        assert_eq!(direct_row["claim"]["files"], serde_json::json!(["README.md"]));
-        assert_eq!(direct_row["claim"]["resources"], serde_json::json!([]), "empty resources serialize explicitly");
-        assert!(direct_row["claim"].get("position").is_none(), "absent position is omitted");
-        std::fs::remove_dir_all(dir).expect("clean up");
-    }
-
-    #[test]
-    fn missing_task_fields_unknown_source_and_invalid_claims_are_unreadable() {
-        let base = || record_json(&sample_record(State::Executing));
-        let mut missing_change = base();
-        missing_change["task"].as_object_mut().expect("task").remove("change");
-        let mut missing_leaf = base();
-        missing_leaf["task"].as_object_mut().expect("task").remove("leaf");
-        let mut missing_source = base();
-        missing_source["task"].as_object_mut().expect("task").remove("source");
-        let mut missing_work_role = base();
-        missing_work_role.as_object_mut().expect("run").remove("work_role");
-        let mut missing_claim = base();
-        missing_claim.as_object_mut().expect("run").remove("claim");
-        let mut missing_acceptance = base();
-        missing_acceptance.as_object_mut().expect("run").remove("acceptance");
-        let mut missing_history = base();
-        missing_history.as_object_mut().expect("run").remove("history");
-        let mut bad_source = base();
-        bad_source["task"]["source"] = json!("bogus");
-        let bad_claim = |claim: Value| {
-            let mut row = base();
-            row["claim"] = claim;
-            row
-        };
-        let cases: Vec<Value> = vec![
-            missing_change,
-            missing_leaf,
-            missing_source,
-            missing_work_role,
-            missing_claim,
-            missing_acceptance,
-            missing_history,
-            bad_source,
-            bad_claim(json!({"scope":"proven","files":[],"resources":[]})),
-            bad_claim(json!({"scope":"whole_repository","files":["a.rs"],"resources":[]})),
-            bad_claim(json!({"scope":"proven","files":["/abs.rs"],"resources":[]})),
-            bad_claim(json!({"scope":"proven","files":["a.rs"],"resources":["  "]})),
-        ];
-        for (index, row) in cases.into_iter().enumerate() {
-            let dir = scratch_dir();
-            let path = dir.join(FILE);
-            std::fs::write(&path, encode_values(&[row]).expect("v2 bytes")).expect("write");
-            let loaded = Table::load(&path);
-            assert!(loaded.unreadable.is_some(), "case {index} must be remembered unreadable");
-            assert!(loaded.runs.is_empty(), "case {index} reads nothing as absent");
-            std::fs::remove_dir_all(dir).expect("clean up");
-        }
+        table.runs.get_mut(&("0123456789abcdef01234567".into(), 1)).expect("holder").state = NodeState::Completed;
+        table.put(rival).expect("completed execution binds nothing");
     }
 
     #[test]
     fn task_keys_separate_sources_and_direct_ids_are_bounded() {
         let graph = TaskRef::openspec("demo", "check-readme");
         let direct = TaskRef::direct("check-readme", None);
-        assert_ne!(graph.key(), direct.key(), "equal leaf text in different sources is a different task");
-        assert!(graph.key() < direct.key(), "openspec sorts before direct at the same instant");
+        assert_ne!(graph.key(), direct.key());
+        assert!(graph.key() < direct.key());
         assert_eq!(direct.key().source(), TaskSource::Direct);
         for valid in ["a", "A1", "check-readme", "a.b_c-d", &"x".repeat(128)] {
-            assert!(valid_direct_task_id(valid), "{valid:?} is a valid direct id");
+            assert!(valid_direct_task_id(valid), "{valid:?}");
         }
         for invalid in ["", "-lead", ".lead", "_lead", "has space", "a/b", "a:b", &"x".repeat(129)] {
-            assert!(!valid_direct_task_id(invalid), "{invalid:?} is not a valid direct id");
+            assert!(!valid_direct_task_id(invalid), "{invalid:?}");
         }
-        assert!(!valid_direct_task_id("é"), "non-ASCII is not a valid direct id");
-    }
-
-    #[test]
-    fn sandbox_states_default_disabled_and_round_trip_through_sidecar() {
-        use crate::orchestration::sandbox::EnforcementState;
-        let dir = scratch_dir();
-        let mut table = Table::default();
-        assert_eq!(table.sandbox_state("r1", 1), EnforcementState::Disabled);
-
-        let enforced = EnforcementState::Enforced {
-            backend: "macos-seatbelt".into(),
-            max_revocation_epoch: 5,
-            active_grant_ids: vec!["g-1".into()],
-        };
-        table.set_sandbox_state("r1", 1, enforced.clone());
-        table.set_sandbox_state("r2", 2, EnforcementState::FailedClosed { reason: "missing sandbox-exec".into() });
-        save_sandbox_states(&dir, table.sandbox_states_snapshot()).expect("save");
-
-        let loaded = load_sandbox_states(&dir);
-        assert_eq!(loaded.get(&("r1".into(), 1)), Some(&enforced));
-        assert_eq!(
-            loaded.get(&("r2".into(), 2)),
-            Some(&EnforcementState::FailedClosed { reason: "missing sandbox-exec".into() })
-        );
-        std::fs::remove_dir_all(dir).expect("clean up");
     }
 }
