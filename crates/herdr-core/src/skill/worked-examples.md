@@ -5,12 +5,12 @@
 Check readiness first, then delegate one leaf with its acceptance commands.
 `torcho wait` waits through `Settled` while automatic acceptance runs. It
 returns with `ended: true` as soon as the run is `Verified`, `Reaped`,
-`Terminated`, `Blocked`, or `NeedsHuman`, including if the run is already
+`Terminated`, `Blocked`, or `Waiting(needs_authority)`, including if the run is already
 in one of those states. A timeout with the run still in progress returns
 `ended: false` and the current run record.
 
 After `Verified`, reap and close once their gates hold. If the run parks
-in `NeedsHuman` after a verification failure, use `retry` or `abort` with
+in `Waiting(needs_authority)` after a verification failure, use `retry` or `abort` with
 a recorded reason.
 
 ```sh
@@ -49,7 +49,7 @@ touch torcho-registered worktrees or mix metadata.
 Publish a direct task with its write scope and acceptance commands, then check
 the recorded claim through `ls` and `get` and wait for settlement. Reap and
 close after the acceptance evidence records a pass; a run without acceptance
-commands parks in `NeedsHuman` after settlement.
+commands parks in `Waiting(needs_authority)` after settlement.
 
 ```sh
 torcho delegate <checkout> --direct --task-id check-readme --title 'Check README' --files 'README.md' --resource 'worktree/docs' --accept 'test -f README.md' -- sh -c 'run-agent'

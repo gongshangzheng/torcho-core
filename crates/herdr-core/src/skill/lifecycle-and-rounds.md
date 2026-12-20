@@ -20,14 +20,13 @@ independent; both record the calling terminal as `parent_terminal`. Reclaim
 policy governs only the run record: no policy deletes a physical worktree or
 branch, and `torcho reap` and `torcho close` never run `git worktree remove`.
 
-Desktop visibility follows the same role split independently of a lowered
-profile permission and of explicit `--survival` or `--reclaim-policy` overrides.
-The default `--window auto` gives `planner`, `architect`, and `coordinator` runs
-a Desktop pane in the calling terminal's `herdr.space` and keeps one-shot roles
-headless. `--window tab` requests a pane for any role, and `--window none`
-suppresses it. A missing calling `herdr.space` makes `auto` headless and
-refuses explicit `tab` with `desktop_space_unavailable` before any record, workspace, lease, or terminal is
-created.
+Desktop visibility defaults to visible for all spawned Subagent roles under
+`--window auto` (inheriting the calling terminal's `herdr.space`), independent
+of lowered profile permissions or `--survival`/`--reclaim-policy` overrides.
+`--window tab` requires a calling `herdr.space`, and `--window none` opts into
+headless. A missing calling `herdr.space` makes `auto` start without a Desktop
+pane and refuses explicit `tab` with `desktop_space_unavailable` before creating
+records or terminals.
 
 A long-lived run needs a program that stays alive between prompts, such as
 interactive `pi` without `-p`. A one-shot program (`pi -p`, a script, a test
@@ -96,7 +95,7 @@ torcho decide <run_id> abort --reason 'change complete' --basis 'graph shows all
 An ordered chain reuses the turn model: each step's prompt is sent once when
 the terminal reports OSC 7501 status, its turn end marks that step verifying,
 and its acceptance runs serially before the next step activates. A failed step
-parks in `NeedsHuman`; `decide retry` clears and retries only that step. After
+parks in `Waiting(needs_authority)`; `decide retry` clears and retries only that step. After
 the final step verifies the run reports chain completion and retains its live
 terminal until `torcho kill`. Only an observed exit plus complete step evidence
 allows `Verified`; an incomplete chain parks on exit or kill and refuses reap,

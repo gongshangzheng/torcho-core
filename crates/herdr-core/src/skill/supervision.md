@@ -76,7 +76,7 @@ same session as the visible terminal that will own the delegated run.
 - **Acceptance.** Shell commands declared at admission that decide whether the
   work passes. An empty or omitted list never counts as a pass.
 - **Observed facts.** Every action reports what was observed, never what was
-  assumed. Unproven exits stay fail-closed in `NeedsHuman`. Peers and holders
+  assumed. Unproven exits stay fail-closed in `Waiting(needs_authority)`. Peers and holders
   must speak the current protocol: an older hc is refused with `needs_update`
   rather than receiving partial fallback behavior, and old record shapes are
   rejected as unreadable instead of being defaulted.
@@ -303,7 +303,7 @@ every command with an unchanged workspace head and clean tracked files records
 the evidence and moves the run to `Verified` with no person involved.
 
 A failing or unstartable command, an empty set, a timed-out command, a dirty tracked working tree
-(`evidence_dirty_worktree`), or a head that moved during the pass parks the run in `NeedsHuman` naming the
+(`evidence_dirty_worktree`), or a head that moved during the pass parks the run in `Waiting(needs_authority)` naming the
 cause. Parking an empty set matters for the same reason as parking a failure: with no declared command there
 is no observed pass, so treating silence as success would report green evidence that was never produced. The
 commands do not run again until `torcho decide <run_id> retry --reason <reason>` clears that evidence.
@@ -437,7 +437,7 @@ persist their trailing output report outside the state lock, release their
 write lease through the audited single-writer path, keep their worktree and
 branch intact, and close `Terminated(orphaned)` with handover metadata.
 
-Unproven child exits (`holder_lost`) stay fail-closed in `NeedsHuman` holding a `Blocked` write lease. Child
+Unproven child exits (`holder_lost`) stay fail-closed in `Waiting(needs_authority)` holding a `Blocked` write lease. Child
 runs already in `Settled` or `Verified` before parent exit keep their chain state and join `pending_handover`
 in `torcho ls`. A successor continues on a retained workspace with
 `torcho delegate --workspace <workspace_id>`, which refuses `Active` or `Blocked` write leases
@@ -470,7 +470,7 @@ Run `torcho skill install` or `torcho skill check` (add `--global` for `$HOME/.a
 
 ## Core state machine (`agent`, `decision`, `group`)
 
-Use `torcho decide` for choices; collab hints appear only when thresholds trigger. `torcho agent children <parent> [--status <state>] [--verbose]` and `torcho agent parent <agent>` query persisted `parent_agent_uuid` (compact default; details opt-in). `torcho decision` (`dec-<N>` per owner, slug `option_id`, mandatory `--reason`) uses two-stage `unknown` routing (`forward_parent` / `post_group` / `needs_authority`), single-winner Group CAS `claim`, and auto-suspends invalid choices to `Waiting(needs_authority)`. `torcho group` (`hierarchical`/`claim_board`/`best_of_n`) requires `--acceptance-gate` for `claim_board`/`best_of_n` and enforces dependency/affinity matching on `group claim`.
+Use `torcho decide` for choices; collab hints appear only when thresholds trigger. `torcho agent children <parent> [--status <state>] [--verbose]` and `torcho agent parent <agent>` query persisted `parent_agent_uuid` (compact default; details opt-in). `torcho decision` (`dec-<N>` per owner, slug `option_id`, mandatory `--reason`) uses two-stage `unknown` routing (`forward_parent` / `post_group` / `needs_authority`), single-winner Group CAS `claim`, and auto-suspends invalid choices to `Waiting(needs_authority)`. `torcho group` (`hierarchical`/`claim_board`/`best_of_n`) requires `--acceptance-gate` for `claim_board`/`best_of_n` and enforces dependency/affinity matching on `group claim`. `torcho graph` outputs a minimalist Mermaid `flowchart LR` plus a 1-line summary (`--json` trims null/empty fields). OS sandbox flags on `torcho delegate`: `--sandbox`, `--sandbox-git-commit`, `--sandbox-proxy-lock`, `--sandbox-network`. High-risk and end-to-end acceptance leaves must be written and signed by an independent `tester` or `verifier`, never the code writer.
 
 ## Deploy and manage the Herdr Desktop sidebar
 

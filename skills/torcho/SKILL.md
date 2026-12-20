@@ -1,15 +1,18 @@
 ---
 name: torcho
-description: "Use torcho whenever work needs supervised multi-agent delegation: delegate an OpenSpec change, task, or task set into isolated worktrees with single-writer exclusivity, verify declared acceptance commands and record NeedsAuthority decisions (verify/decide), take over orphans after a parent terminal exits (ls --handover, delegate --workspace), or recover, reap, close, doctor, and board runs; also for offline torcho --skill and torcho skill install/check. Use it for 多代理监督派发, 写租约, 孤儿接手, and 验收卡住 even when torcho is not named; prefer it over raw git worktree or ad-hoc supervision for OpenSpec task runs."
+description: "Use torcho whenever work needs supervised multi-agent delegation: delegate an OpenSpec change, task, or task set into isolated worktrees with single-writer exclusivity, verify declared acceptance commands and record needs_authority decisions, query agent children/parent, run two-stage unknown decisions, manage mode-bound groups, take over orphans after a parent terminal exits (ls --handover, delegate --workspace), or recover, reap, close, doctor, and board runs; also for offline torcho --skill and torcho skill install/check."
 ---
 
 This skill is for torcho, the supervised-run command surface over herdr-core.
 
 If `$HC_TERMINAL_ID` is set, you are running inside herdr-core; use torcho for
 delegated runs, including `torcho read` and `torcho send` by run ID. Chains of
-ordered steps use the same run, terminal, workspace, lease, and role with
-per-step evidence; finish all steps before an explicit kill and do not reap
-incomplete chains. Use hc for ordinary terminals.
+ordered steps keep the same run, terminal, workspace, and role with per-step
+evidence; finish all steps before an explicit kill and do not reap incomplete
+chains. Spawned Subagents start visible by default (`--window none` opts into
+headless). High-risk and end-to-end acceptance leaves must be written and
+signed by an independent `tester` or `verifier`, never the code writer. Use
+`hc` for ordinary terminals.
 
 Before using torcho, run `torcho --skill` and follow it. Each legal work
 role carries a built-in contract (duty, read/write boundary, prohibitions,
@@ -44,4 +47,12 @@ Roles are composable permission template abstractions: runtime gates check
 active grants only, prompts (including `identity_prompt`) are one-way read-only
 summaries that never grant authority, `ask` suspends with `needs_authority` for
 a single-use scoped approval, and `deny` returns `permission_denied` and cannot
-be requested.
+be requested. Core state-machine commands expose `torcho agent children/parent`
+(compact by default), `torcho decision` (per-owner `dec-<N>`, two-stage
+`unknown` routing, mandatory `--reason`, invalid choice -> `Waiting(needs_authority)`,
+single-winner Group CAS claim), and `torcho group` (`hierarchical`/`claim_board`/`best_of_n`
+with affinity checks). OS sandbox flags on `torcho delegate` are `--sandbox`
+(`readonly` | `workspace-write-offline`), `--sandbox-git-commit`,
+`--sandbox-proxy-lock`, and `--sandbox-network`. `torcho graph` prints a
+minimalist Mermaid `flowchart LR` + 1-line summary by default (`--json` emits
+trimmed JSON without null/empty fields).
