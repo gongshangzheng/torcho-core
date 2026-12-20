@@ -1,0 +1,32 @@
+#+TITLE: Spec Delta — orchestration/roles-and-reports
+
+* ADDED Requirements
+
+** Requirement: Super-authority suspension uses needs_authority instead of needs_human
+凡超级权限者挂起、权限升级受阻、高风险动作等待批准、跨范围写权裁决以及显式投递目标不可达需要权威介入的场景，系统 SHALL 使用 ~needs_authority~ 作为规范挂起与结果语义，并附带类型化权限域：~deployment_admin~、~project_authority~ 或 ~scoped_grant~。权限域缺失或无法识别时 MUST fail closed。新契约与接口 SHALL NOT 新增或输出 ~needs_human~；历史 ~needs_human~ 仅允许作为显式拒绝或迁移映射说明保留。
+
+*** Scenario: High-risk approval hold reports needs_authority with typed domain
+- *WHEN* 派发或范围操作因缺少部署管理批准、项目级授权或作用域化 ~PermissionGrant~ 而挂起
+- *THEN* 运行结果与审计记录标注 ~needs_authority~ 及对应权限域（~deployment_admin~、~project_authority~ 或 ~scoped_grant~），不出现 ~needs_human~
+
+*** Scenario: Unknown authority domain fails closed
+- *WHEN* 挂起或升级决策缺少可识别的权限域声明
+- *THEN* 系统拒绝执行并维持 ~needs_authority~ fail-closed 状态，不默认降级为普通人工提示或放行操作
+
+*** Scenario: Legacy needs_human field is rejected at new boundaries
+- *WHEN* 请求向本能力定义的新接口传入遗留 ~needs_human~ 作为授权或挂起控制字段
+- *THEN* 边界校验返回类型化拒绝并提示改用 ~needs_authority~，不产生任何状态或资源写入
+
+** Requirement: Ordered authorization intersection rejects legacy lifecycle and lease fields
+每次范围派发与子成员 ~Admission~ SHALL 依次校验认证主体/部署域、对象范围、~Authority~ 与活跃 ~PermissionGrant~、运行时身份与 ~Node~ ~attempt~/队列槽、~RoleClass~ 上限与经校验的 ~AgentProfile~、通信 ACL（仅消息操作）、~worktreeUUID~ 绑定兼容性与写域冲突、以及高风险显式批准。部署管理权不隐含项目内容访问权；~Group~ 成员与群主身份不授予任务执行或写域权。遗留生命周期与租约字段（~panel~、~survival~、~reclaim_policy~、~lease.*~、~run.delegate~）SHALL 在 schema 边界拒绝。
+
+*** Scenario: Legacy lifecycle or lease field fails closed before provisioning
+- *WHEN* 范围派发请求携带 ~panel~、~survival~、~reclaim_policy~ 或 ~lease.*~ 字段作为权威输入
+- *THEN* schema 校验返回类型化未知或遗留字段拒绝，不创建 ~Node~、~Agent~、~Worktree~ 绑定或进程
+
+** Requirement: Agent-facing context excludes runtime envelopes and pre-join history
+渲染给 Agent 的上下文 SHALL 仅包含自然语言任务目标、可读验收引用、可用动作、有效任务范围以及真实时间、预算与停止信号。上下文 MUST NOT 包含 ~worktreeUUID~、~generation~、~attempt~、~joined_seq~、~needs_authority~ 信封、内部对象名或验证探针命令。对于中途加入既有 ~Group~ 的新 worker，harness MUST NOT 注入加入前的 ~Group~ 历史消息。
+
+*** Scenario: Mid-scope worker context omits engineering fields and pre-join chat
+- *WHEN* 新 worker 在 ~change~ 或 ~task_set~ 执行途中加入既有 ~Group~ 并接收任务上下文
+- *THEN* 渲染内容仅含当前任务目标、可读验收引用、可用动作、有效范围与真实停止信号，不包含 ~worktreeUUID~、~attempt~、~joined_seq~、~needs_authority~ 信封或入群前群历史消息

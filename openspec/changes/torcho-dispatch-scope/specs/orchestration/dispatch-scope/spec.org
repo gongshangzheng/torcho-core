@@ -1,0 +1,44 @@
+#+TITLE: Spec Delta — orchestration/dispatch-scope
+
+* Purpose
+
+定义 ~change~、~task~ 与 ~task_set~ 三类代理派发范围的输入模型、逐成员归属、串行与并行 Worktree 拓扑以及部分范围授权升级规则。
+
+* ADDED Requirements
+
+** Requirement: Dispatch scope supports change, task, and task_set without duplicating runtime state machines
+准入与编排入口 SHALL 接受类型化的 ~DispatchScope~，覆盖 ~task~（单个 OpenSpec 叶节点或单个直传任务）、~task_set~（显式声明的一组任务成员）与 ~change~（由 OpenSpec Change 解析得到的候选就绪任务集合）。每个范围成员 SHALL 映射到独立的规范 ~Node~ 与 ~Agent.nodeQueue~ 队列项，保留原有任务标识与声明写域。本能力 SHALL NOT 在 Torcho 内复制 OpenSpec Change 生命周期状态机或引入第二套任务真源。
+
+*** Scenario: Single task dispatches one Node with preserved namespace
+- *WHEN* 调用方以 ~task~ 范围派发一个 ~OpenSpec(change, leaf)~ 或 ~Direct(task_id)~ 任务且授权交集通过
+- *THEN* 准入层生成 1 个对应 ~Node~ 候选并保留原命名空间与声明写域
+
+*** Scenario: Task set preserves per-member identity and write scope
+- *WHEN* 调用方以 ~task_set~ 范围派发多个成员并附带可选集合级顺序或并行标记
+- *THEN* 每个成员保留独立任务标识、命名空间与写域归属；空集合、重复成员或混用单任务与集合参数的请求在创建任何实体前返回类型化 ~invalid_params~
+
+*** Scenario: Change scope expands ready candidates without owning Change lifecycle
+- *WHEN* 调用方以 ~change~ 范围请求派发整个 OpenSpec Change
+- *THEN* 派发层仅展开当前依赖就绪且获授权的 ~Node~ 候选，不写入 OpenSpec 任务状态，也不建立独立的 Change 状态机
+
+** Requirement: Dispatch topologies strictly obey bidirectional one-to-one Worktree exclusivity
+任意时刻，1 个 ~Worktree~ 当前代际至多绑定 1 个未退出 ~Agent~，且 1 个 ~Agent~ 只能写入其不可变创建绑定 ~worktreeUUID~。~change~ 与 ~task_set~ 中的串行成员可在同一已绑定 ~Agent~ 队列上顺序执行；并行写入成员 SHALL 各自绑定独立 ~worktreeUUID~ 并接受仓库级 ~write-domains~ 冲突仲裁。~shared~ 写域记录 MUST NOT 允许第二未退出 ~Agent~ 绑定或写入其他未退出 ~Agent~ 持有的 ~Leased~ Worktree。
+
+*** Scenario: Serial task set reuses one bound Agent without re-binding Worktree
+- *WHEN* ~task_set~ 将多个 ~Ready~ 成员以串行方式追加到同一已绑定 ~Agent~ 的 ~nodeQueue~
+- *THEN* 准入前仅对已持有的 ~Leased~ 代际校验 sole-holder 身份与代际匹配，不重复调用 ~Worktree.BindAgent~，后续成员以队列项顺序入队
+
+*** Scenario: Parallel task set writers require disjoint Worktrees
+- *WHEN* ~task_set~ 或 ~change~ 中两个并行写入成员试图绑定同一个 ~Leased~ Worktree，或通过 ~shared~ 写域进入已被他人持有的 Worktree
+- *THEN* 准入在占用 ~Node.queueReservation~ 前以类型化持有者冲突（~invalid_transition~）拒绝第二绑定，并行成员改用各自独立的 ~worktreeUUID~ 后方可准入
+
+*** Scenario: Read-only collaboration acquires no binding or write domain
+- *WHEN* 协作成员仅请求对已有 Worktree 进行只读查看
+- *THEN* 系统不调用 ~Worktree.BindAgent~、不创建写权记录、不写入文件，原唯一持有者绑定保持不变
+
+** Requirement: Partial scope authorization failure escalates via needs_authority without scope expansion
+当 ~change~ 或 ~task_set~ 中部分成员缺少有效授权、需要高风险显式批准（包括 ~whole_repo~ 写域）或存在未决权限升级时，系统 SHALL 仅对受阻成员返回或挂起为 ~needs_authority~ 并附带目标权限域（~deployment_admin~、~project_authority~ 或 ~scoped_grant~）。已独立获批且无写域冲突的成员 SHALL NOT 被隐式扩大写域或权限。
+
+*** Scenario: Partial task set escalation isolates the blocked member
+- *WHEN* ~task_set~ 包含两个无写域冲突的成员，其中一个申请 ~whole_repo~ 且未获显式批准，另一个已具合法授权与局部写域
+- *THEN* 申请 ~whole_repo~ 的成员被拒绝或挂起并标注 ~needs_authority~ 与所需权限域，另一成员的授权范围不被扩张
