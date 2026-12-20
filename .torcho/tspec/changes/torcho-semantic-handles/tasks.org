@@ -1,0 +1,118 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+#+DESCRIPTION: item 179 实施任务清单（torcho-semantic-handles）。仅规划文档，与 batch-parallel-task-dispatch（item 126）在 api.rs / core_store/mod.rs / api/orchestration/mod.rs / api/types/orchestration.rs / schema/hc.openrpc.json 上保持清晰边界。
+* TODO Wave 0: 契约核验与前置门禁
+:PROPERTIES:
+:ID: 6cef95fd-41d3-4374-8fb9-5fa83f2ae04e
+:END:
+只读核对 proposal.org、design.org 与 spec.org 引用的代码锚点、ID 格式（32-hex / 36-char UUID）、FORMAT_VERSION == 1 与 item 126 写域边界，不修改业务代码。
+** TODO 核验代码锚点、ID 格式与 item 126 写域边界
+:PROPERTIES:
+:ID: 35e886a2-0e1f-4a16-a0df-d8d5b2d6f01c
+:FILES: .torcho/tspec/changes/torcho-semantic-handles/proposal.org,.torcho/tspec/changes/torcho-semantic-handles/design.org,.torcho/tspec/changes/torcho-semantic-handles/specs/orchestration/semantic-handles/spec.org
+:END:
+逐项核对 decisions.rs（第 36-42、45-57 行）、core_sm_api.rs（第 48-56 行）、core_sm/mod.rs（第 136、423、595 行）、core_store/mod.rs（第 27、77-94、281-293 行）、delegate.rs（第 501、891-918 行）、platform/mod.rs（第 552 行 random_hex 为 32 位小写十六进制）与 item 126 tasks.org 的共享写域清单，并确认 FORMAT_VERSION 仍为 1。
+*** Acceptance Criteria
+TSPEC_DIR=.torcho/tspec tspec validate torcho-semantic-handles --strict 通过且 0 errors 0 warnings；所有锚点行号与 item 126 边界核验无偏差。
+* TODO Wave 1: 句柄生成与持久化底座（2 路文件互斥，可并行）
+:PROPERTIES:
+:ID: b7067eb1-b3b3-4d02-ab2e-2c08dc48bd28
+:END:
+2.1 实现纯判定句柄模块，2.2 实现 AgentRow/NodeRow handle 字段与 CoreStore schema v2。两叶子写域完全不相交且互不依赖；Rust 构建遵守 shared-cargo 串行约束。
+** TODO 实现纯判定句柄模块 orchestration/handles.rs
+:PROPERTIES:
+:ID: 01a9e265-074c-41fa-8f53-977550d354aa
+:DEPENDS_ON: 35e886a2-0e1f-4a16-a0df-d8d5b2d6f01c
+:FILES: crates/herdr-core/src/orchestration/handles.rs,crates/herdr-core/src/orchestration/handles/tests.rs,crates/herdr-core/src/orchestration/mod.rs
+:RESOURCES: shared-cargo
+:END:
+在 crates/herdr-core/src/orchestration/handles.rs 实现 HandleSeq（BTreeMap<String, u64> 按 agent:<role> 与 node 独立单调递增且不回收）、role_token（复用 validate_option_slug 并补充拒绝 32 位纯十六进制串，失败返回 invalid_params 并命名角色名）、agent_handle、node_handle、is_canonical_id（识别 36 字符 RFC 4122 UUID 与 32 位小写十六进制 random_hex）以及 HandleRef；在 orchestration/mod.rs 仅新增一行 pub mod handles;（注：与 item 126 b1260301 的 pub mod batch; 行不冲突，但勿在同一工作树并行执行）。
+*** Acceptance Criteria
+cargo test -p herdr-core --lib orchestration::handles 全部通过：agent:worker、agent:reviewer 与 node 三类独立单调递增且不回收；role_token 拒绝 A、含连字符值、36 字符 UUID 与 32 位纯十六进制串并在消息中包含角色名，对 worker 返回 worker；node_handle(3) 为 node-3；is_canonical_id 准确区分 36 字符 UUID、32-hex 与句柄。
+** TODO 为 AgentRow/NodeRow 增加 handle 字段并升级 CoreStore 到 schema v2
+:PROPERTIES:
+:ID: d2a409cf-0ece-463f-83ad-41bf543f330a
+:DEPENDS_ON: 35e886a2-0e1f-4a16-a0df-d8d5b2d6f01c
+:FILES: crates/herdr-core/src/orchestration/core_sm/mod.rs,crates/herdr-core/src/orchestration/core_sm/tests.rs,crates/herdr-core/src/orchestration/core_store/mod.rs,crates/herdr-core/src/orchestration/core_store/tests.rs
+:RESOURCES: shared-cargo
+:END:
+在 NodeRow 与 AgentRow 各增加必填 pub handle: String（无 #[serde(default)]）；CoreStateFile 新增 handle_seq: BTreeMap<String, u64> 并把 FORMAT_VERSION 由 1 提升为 2（同步更新拒绝提示文案）；新增 allocate_agent_handle(role_token) 与 allocate_node_handle 显式取号方法；insert_node 与 insert_agent 校验 handle 非空且类别内未占用，重复 handle 与重复主键均以 KIND_INVALID_TRANSITION 拒绝；新增线性扫描查询 agent_uuid_by_handle 与 node_uuid_by_handle（附 shortcut: 注释记录万级实体升级二级索引）；同步更新 core_sm/tests.rs 与 core_store/tests.rs 夹具。注：本叶子不触碰 BatchRecord、outbox、executions 或 worktree_bindings。
+*** Acceptance Criteria
+cargo test -p herdr-core --lib orchestration::core_sm && cargo test -p herdr-core --lib orchestration::core_store 全部通过：连续分配得到 worker-1/worker-2 与 node-1/node-2/node-3 且跨重启不回收；空句柄与重复句柄以 invalid_transition 拒绝；format_version=1 旧状态文件以 format_version_mismatch 拒绝加载；*_uuid_by_handle 返回全部命中且未分配返回空。
+* TODO Wave 2: 摘要投影与派发分配（2 路文件互斥，可并行）
+:PROPERTIES:
+:ID: b50be345-ab33-4db1-b893-cf3ffd8b280f
+:END:
+3.1 更新 CompactAgentSummary，3.2 编写 api 层解析模块并接入 delegate.rs 句柄分配。两叶子写域完全不相交，均不触碰 item 126 的 api/types/schema 共享写域。
+** TODO 在 CompactAgentSummary 并列输出 handle
+:PROPERTIES:
+:ID: 9623381e-a491-44ff-8032-56b5b5f78583
+:DEPENDS_ON: d2a409cf-0ece-463f-83ad-41bf543f330a
+:FILES: crates/herdr-core/src/orchestration/collab/mod.rs,crates/herdr-core/src/orchestration/collab/tests.rs
+:RESOURCES: shared-cargo
+:END:
+在 crates/herdr-core/src/orchestration/collab/mod.rs 为 CompactAgentSummary 新增 pub handle: String，project_compact_child 从 agent.handle 填充，保留既有 id/role/state/summary 字段不变；同步更新 collab/tests.rs 夹具。不修改 orchestration/run/parking.rs（RELEASE_CONDITION 已使用 <dec-N> 且不含实体 UUID）。
+*** Acceptance Criteria
+cargo test -p herdr-core --lib orchestration::collab 全部通过：project_compact_child 同时输出 id（主键）与 handle，既有字段名与取值不变，长摘要截断行为不变。
+** TODO 实现 api 层句柄解析模块并接入 delegate.rs 句柄分配
+:PROPERTIES:
+:ID: 52939722-58a7-4807-be31-9393ec9a9cd9
+:DEPENDS_ON: 01a9e265-074c-41fa-8f53-977550d354aa, d2a409cf-0ece-463f-83ad-41bf543f330a
+:FILES: crates/herdr-core/src/api/orchestration/handles.rs,crates/herdr-core/src/api/orchestration/delegate.rs
+:RESOURCES: shared-cargo
+:END:
+新建 crates/herdr-core/src/api/orchestration/handles.rs 实现 resolve_agent 与 resolve_node（三步顺序：规范 ID 仅查主键且绝不当作句柄；句柄查 *_uuid_by_handle 零命中/单命中/多命中显式列出全部候选 <handle> (<uuid>)；零命中时仅回查同名测试键否则 not_found）并附单元测试；在 api/orchestration/delegate.rs 第 891-918 行构造 AgentRow/NodeRow 时调用 role_token(work_role.name())? 与 allocate_agent_handle/allocate_node_handle，将原有 let _ = insert_* 改为 ? 显式传播错误。
+*** Acceptance Criteria
+模块在 Wave 3 叶子 4.1 通过 api/orchestration/mod.rs 导出后，cargo test -p herdr-core --lib api::orchestration::handles 全部通过：规范 32-hex/36-char ID 不命中返回 not_found 且不走句柄；句柄单命中返回主键；未知句柄返回 not_found；多命中返回 invalid_params 并列出全部候选；delegate.rs 角色名非法时显式报错且不写入 AgentRow。
+* TODO Wave 3: 共享 API 接线与 OpenRPC 再生（单叶子）
+:PROPERTIES:
+:ID: 1136432c-b6c8-4176-8659-9870106aed99
+:END:
+本变更唯一触碰 item 126 API/类型/Schema 共享写域的叶子；api.rs 与 cli/orch.rs 保持零改动。
+** TODO 接线 api/orchestration/handles.rs、core_sm_api.rs 与再生 OpenRPC Schema
+:PROPERTIES:
+:ID: b97aa876-231b-40a0-8b30-9a6c76bdc55c
+:DEPENDS_ON: 9623381e-a491-44ff-8032-56b5b5f78583, 52939722-58a7-4807-be31-9393ec9a9cd9
+:FILES: crates/herdr-core/src/api/orchestration/mod.rs,crates/herdr-core/src/api/orchestration/core_sm_api.rs,crates/herdr-core/src/api/types/orchestration.rs,schema/hc.openrpc.json
+:RESOURCES: shared-cargo
+:END:
+在 api/orchestration/mod.rs 导出 pub(in crate::api) mod handles;；在 api/types/orchestration.rs 为 DecisionView 与 DecisionSubmitResult 新增 pub owner_handle: String（既有字段不变）；在 api/orchestration/core_sm_api.rs 各 agent.*/decision.*/group.* 入口边界调用一次 resolve_agent/resolve_node（resolve_decision_key 逻辑保持不变，仅传入已解析的 actor），并为 DecisionView/DecisionSubmitResult 填充 owner_handle；运行 HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0 再生 schema/hc.openrpc.json 并再无环境变量校验一次。
+*** Acceptance Criteria
+cargo test -p herdr-core --lib api::orchestration::handles && HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0 && cargo test -p herdr-core --test m0 全部通过；schema/hc.openrpc.json 与类型一致；api.rs 零改动。
+* TODO Wave 4: CLI 输出、文档与隔离端到端验收（3 路文件互斥，可并行）
+:PROPERTIES:
+:ID: 6a4d429d-8d8a-4d42-bcb3-4aae83764b86
+:END:
+三个叶子写域完全不相交，均依赖 Wave 3 接线完成；Rust 构建遵守 shared-cargo 串行约束。
+** TODO 调整 cli/core_sm.rs 默认显示句柄且 --verbose 追加 UUID
+:PROPERTIES:
+:ID: 6c75b84a-6f3d-4b47-9bab-ad64c1eb0110
+:DEPENDS_ON: b97aa876-231b-40a0-8b30-9a6c76bdc55c
+:FILES: crates/herdr-core/src/cli/core_sm.rs
+:RESOURCES: shared-cargo
+:END:
+在 crates/herdr-core/src/cli/core_sm.rs 更新 agent/decision/group/decide 的 human 渲染：默认表格/摘要列显示短句柄，--verbose 时追加 UUID；json 输出保留既有全部字段并并列句柄字段。在 cli/core_sm.rs 内补充单元测试，不触碰 item 126 的 cli/orch.rs 或 cli/tests.rs。
+*** Acceptance Criteria
+cargo test -p herdr-core --lib cli::core_sm 全部通过：默认 human 输出包含短句柄且不含冗余完整 UUID，--verbose 输出同时包含短句柄与 UUID，json 输出同时包含既有 UUID 字段与新增句柄字段。
+** TODO 更新监督手册与技能文档示例并校验文档测试
+:PROPERTIES:
+:ID: 2f0c5c41-e52f-4e08-9a7f-5751068acbc3
+:DEPENDS_ON: b97aa876-231b-40a0-8b30-9a6c76bdc55c
+:FILES: crates/herdr-core/src/skill/supervision.md,skills/torcho/SKILL.md,crates/herdr-core/tests/cli_docs.rs,crates/herdr-core/tests/skill.rs
+:RESOURCES: shared-cargo
+:END:
+在 crates/herdr-core/src/skill/supervision.md 与 skills/torcho/SKILL.md 将面向模型的示例改为 <role>-<seq> 与 node-<seq> 句柄形式，保留至少一处完整 UUID/32-hex ID 示例并说明 UUID 永远合法、句柄只在当前 core 内有意义，同时提示 FORMAT_VERSION 2 不自动迁移旧 core-state.json；同步调整 tests/cli_docs.rs 与 tests/skill.rs 断言（注：与 item 126 b1260402 共享写域）。
+*** Acceptance Criteria
+cargo test -p herdr-core --test cli_docs --test skill 全部通过；torcho --skill 输出包含句柄示例、一处 UUID 示例及作用域与 v2 状态前提说明。
+** TODO 升级 v2 测试夹具并新增隔离 Core 句柄端到端验收
+:PROPERTIES:
+:ID: 015d1998-baba-4e1e-96c9-0eb7b47f5b74
+:DEPENDS_ON: b97aa876-231b-40a0-8b30-9a6c76bdc55c
+:FILES: crates/herdr-core/tests/common/orchestration.rs,crates/herdr-core/tests/core_sm_engine.rs,crates/herdr-core/tests/orchestration_core_sm_e2e.rs,crates/herdr-core/tests/orchestration_semantic_handles.rs
+:RESOURCES: shared-cargo
+:END:
+将 tests/common/orchestration.rs 的 format_version 更新为 2，更新 tests/core_sm_engine.rs 与 tests/orchestration_core_sm_e2e.rs 的 AgentRow/NodeRow 夹具补齐 handle 字段；新增 tests/orchestration_semantic_handles.rs 在隔离 HC_SESSION 与 /var/tmp scratch XDG 下完成端到端验收并清理 scratch，覆盖：句柄创建与独立单调递增、终止/失败后不回收、重启持久化、句柄与规范 ID 双形式解析、不存在规范 ID 返回 not_found、未知句柄返回 not_found、导入重复句柄触发 invalid_params 并列出全部候选、agent.children/parent 与 decision.submit 并列输出句柄与 UUID。
+*** Acceptance Criteria
+cargo test -p herdr-core --test core_sm_engine --test orchestration_core_sm_e2e --test orchestration_semantic_handles 全部通过，且不触碰生产 core、不在工作树生成 target 目录。

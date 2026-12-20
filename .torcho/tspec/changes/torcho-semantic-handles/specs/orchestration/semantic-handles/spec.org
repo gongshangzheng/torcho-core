@@ -1,0 +1,90 @@
+#+TITLE: orchestration/semantic-handles Specification
+
+* Purpose
+
+为 ~Agent~ 与 ~Node~ 提供作用域内唯一的短语义句柄，使模型与人可以用短句柄引用实体；内部主键保持不可变 UUID，句柄只是显示与输入的别名。句柄不是身份，不进入任何 guard、invariant 或 CAS 比较。
+
+* ADDED Requirements
+
+** Requirement: Internal primary keys stay immutable UUIDs
+~AgentRow~ 与 ~NodeRow~ 的主键（以及 ~group_uuid~、~worktree_uuid~ 和 Decision 的 ~(owner_agent_uuid, seq)~）SHALL 继续作为唯一主键；当前运行时由 ~platform::random_hex()~ 生成的 32 位小写十六进制 ID 与标准 36 字符 RFC 4122 UUID 均属于规范主键。持久化文件中的映射键、~revision~ CAS 比较、~insert_node~ 与 ~insert_agent~ 的去重判定、跨实体引用字段（~parent_agent_uuid~、~worktree_uuid~、~node_queue~、~code_writers~、~member_agent_uuids~、~owner_agent_uuid~）以及审计记录（~decided_by~、~winner_agent_uuid~）SHALL 全部保持主键 ID。任何以句柄为键的持久化结构 SHALL NOT 出现。
+
+*** Scenario: Renaming or regenerating a handle leaves references untouched
+- *WHEN* 某 ~Agent~ 或 ~Node~ 的句柄被重新生成（例如序号重排或角色改名）
+- *THEN* 该实体的 UUID 不变，所有引用它的 ~BTreeMap~ 键、队列、集合与审计记录无需迁移，~revision~ CAS 语义不受影响
+
+*** Scenario: Existing UUID callers are unaffected
+- *WHEN* 调用方以完整 UUID 调用任一 ~agent.*~、~decision.*~、~group.*~ 或 ~node~ 相关接口
+- *THEN* 行为与本变更之前逐字节一致，返回值中的 UUID 字段名与取值不变
+
+** Requirement: Agents and Nodes receive a core-scoped semantic handle at creation
+~AgentRow~ 与 ~NodeRow~ SHALL 各携带一个句柄属性。~Agent~ 句柄格式为 ~<role>-<seq>~，其中 ~<role>~ 为创建时生效的工作角色名（与 ~display_name~ 前缀同源），~<seq>~ 为正十进制整数；~Node~ 句柄格式为 ~node-<seq>~。序号 SHALL 由与 ~decision_seq~ 同构的按类别计数器分配，持久化且单调递增，已删除或已终止实体占用的序号 SHALL NOT 被回收。句柄在一台 core 的持久化状态内唯一。
+
+*** Scenario: Two workers created in sequence receive distinct handles
+- *WHEN* 同一 core 内先后创建两个 ~worker~ 角色的 ~Agent~ 与两个 ~Node~
+- *THEN* 两个 ~Agent~ 分别获得 ~worker-1~ 与 ~worker-2~，两个 ~Node~ 分别获得 ~node-1~ 与 ~node-2~，且四个句柄在后续重启后仍能从持久化状态读回
+
+*** Scenario: A terminated or failed entity keeps its sequence number
+- *WHEN* ~worker-1~ 对应的 ~Agent~ 进入 ~Retired~（唯一终态）或 ~Failed~ 后再创建一个新的 ~worker~
+- *THEN* 新 ~Agent~ 获得下一个未被占用的序号，~worker-1~ 不会被重新分配
+
+*** Scenario: Agent and Node sequences are independent
+- *WHEN* 已创建三个 ~Node~ 与一个 ~Agent~ 后再创建一个 ~Agent~
+- *THEN* 新 ~Agent~ 获得序号 ~2~，与 ~Node~ 的序号计数互不影响
+
+** Requirement: Role names that cannot form a handle are rejected at the boundary
+句柄中的 ~<role>~ 部分 SHALL 满足与 Decision 选项 slug 相同的字符集（小写字母、数字、下划线，长度不小于 2，不含连字符，首尾非下划线），且 SHALL NOT 形如 32 位纯十六进制 ~random_hex~ ID 或 36 字符 UUID。若创建 ~Agent~ 时生效的角色名无法映射到该字符集，创建 SHALL 以 ~invalid_params~ 失败并命名该角色名，SHALL NOT 退回到 UUID 前缀或随机后缀。
+
+*** Scenario: An unusable role name fails creation explicitly
+- *WHEN* 以角色名 ~A~、~550e8400-e29b-41d4-a716-446655440000~ 或 ~0123456789abcdef0123456789abcdef~ 创建 ~Agent~
+- *THEN* 创建返回 ~invalid_params~ 并在消息中包含该角色名，不写入任何 ~AgentRow~
+
+** Requirement: Resolution accepts handles and UUIDs and reports ambiguity explicitly
+所有面向模型的 ~agent_uuid~ 与 ~node_uuid~ 输入参数（包括 CLI 的位置参数与 ~--actor~、~--owner~、~--node~ 选项，以及对应 RPC 字段）SHALL 在输入边界统一解析：形如完整 UUID 的值 SHALL 按原路径精确查找；形如句柄的值 SHALL 在句柄索引中查找。命中唯一实体时 SHALL 返回该实体的 UUID 并继续既有逻辑；命中零个时 SHALL 返回 ~not_found~；命中多个时 SHALL 返回 ~invalid_params~，消息中列出全部候选句柄及其 UUID。解析 SHALL NOT 进行前缀匹配、模糊匹配或静默择一。
+
+*** Scenario: A handle resolves to its UUID
+- *WHEN* 调用 ~torcho agent parent worker-2~
+- *THEN* 服务端把 ~worker-2~ 解析为对应 ~AgentRow.agent_uuid~ 并返回与传入该 UUID 时相同的结果
+
+*** Scenario: An unknown handle is not found
+- *WHEN* 调用方传入 ~worker-99~ 而该句柄从未分配
+- *THEN* 返回 ~not_found~，消息中包含 ~worker-99~
+
+*** Scenario: An ambiguous handle lists every candidate
+- *WHEN* 句柄索引中存在多个同名句柄（例如从另一 core 导入的状态文件）
+- *THEN* 以该句柄调用任一接口返回 ~invalid_params~，消息列出每个候选的句柄与 UUID，调用方改用任一 UUID 即可成功
+
+*** Scenario: A canonical ID is never treated as a handle
+- *WHEN* 调用方传入一个不存在但形如 36 字符 RFC 4122 UUID 或 32 位小写十六进制 ~random_hex~ ID 的值
+- *THEN* 返回 ~not_found~，不尝试把它当作句柄解析
+
+** Requirement: Resolution happens once at the input boundary
+句柄到 UUID 的解析 SHALL 只发生在 ~api~ 层的输入边界。~core_sm~ 的状态转换、守卫与 invariant、~core_store~ 的全部方法、~authority~ 记录与审计写入 SHALL 只见 UUID。解析后的值 SHALL 以 UUID 形式向内传递，内部 SHALL NOT 重复解析或重新校验。
+
+*** Scenario: Core store methods never see a handle
+- *WHEN* 以句柄 ~node-1~ 调用任一会触发 ~Node~ 状态转换的接口
+- *THEN* 进入 ~apply_node_event~ 与 ~CoreStore~ 方法的 ~node_uuid~ 参数为完整 UUID，写入的 ~code_writers~、~queue_reservation~ 与审计记录均为 UUID
+
+** Requirement: Model-facing output lists handles next to UUIDs
+~agent.children~ 与 ~agent.parent~ 的紧凑摘要（~CompactAgentSummary~）、~DecisionView~、~DecisionSubmitResult~ 与派发回执等面向模型的输出 SHALL 在保留既有 UUID 字段的同时并列输出句柄字段。新增字段 SHALL 使用独立键名，既有键名与取值 SHALL NOT 改变。~cli/core_sm.rs~ 中面向人的输出 SHALL 默认显示句柄，~--verbose~ 时同时显示 UUID。
+
+*** Scenario: Compact child summary carries both forms
+- *WHEN* 调用 ~torcho agent children <parent>~ 且 ~--verbose~ 未开启
+- *THEN* 每个子项同时包含 ~id~（UUID）与句柄字段，模型可以任选其一在后续调用中引用
+
+*** Scenario: Decision view keeps short_id and adds owner handle
+- *WHEN* 以句柄或 UUID 调用 ~decision.submit~ 并成功
+- *THEN* 返回的 ~short_id~ 仍为 ~dec-<N>~，并新增 ~owner_handle~ 字段为决策所有者的 ~Agent~ 句柄
+
+** Requirement: The supervision manual shows handles and keeps one UUID example
+~crates/herdr-core/src/skill/supervision.md~ 与 ~skills/torcho/SKILL.md~ 中面向模型的示例 SHALL 以句柄形式书写，并至少保留一处完整 UUID 示例与一句说明：UUID 永远是合法输入，句柄只在当前 core 内有意义。
+
+*** Scenario: Manual examples use handles
+- *WHEN* 运行 ~torcho --skill~
+- *THEN* 打印的监督手册示例使用 ~<role>-<seq>~ 与 ~node-<seq>~ 引用实体，并含一句说明 UUID 始终可用、句柄不跨 core
+
+* Boundaries
+
+- 句柄不覆盖 ~Group~ 与 ~Worktree~；二者继续只以 UUID 引用。
+- 不提供句柄的列表、搜索或前缀匹配命令；句柄随实体输出一并出现。
+- 不为句柄建立跨机器或跨 core 的命名空间。

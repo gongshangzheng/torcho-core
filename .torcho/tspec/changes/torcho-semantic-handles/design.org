@@ -1,0 +1,115 @@
+#+TITLE: torcho-semantic-handles 设计（item 179）
+#+LANGUAGE: zh-CN
+
+本设计承接 ~proposal.org~ 已固化的决策与 ~specs/orchestration/semantic-handles/spec.org~ 的行为要求。所有路径相对仓库根目录。
+
+* 已批准决策
+
+- 句柄格式：~Agent~ 为 ~<role>-<seq>~，~Node~ 为 ~node-<seq>~；~<role>~ 与 ~display_name~ 前缀同源（~WorkRole::name()~）。
+- 作用域：一台 core 的持久化状态；序号按类别单调递增且不回收。
+- 覆盖范围：仅 ~Agent~ 与 ~Node~；~Group~ 与 ~Worktree~ 保持 UUID。
+- 显示策略：默认显示短句柄，保留内部不可变 UUID 主键；面向模型的输出并列两种形式，既有键不变。
+- 解析：同时接受短句柄与规范 ID（36 字符 RFC 4122 UUID 或 32 位小写十六进制 ~random_hex~）；零命中 ~not_found~，多命中 ~invalid_params~ 并列出候选；无前缀与模糊匹配。
+- 不做兼容与回退：~core-state.json~ 新增字段按 ~docs/design-principles.org~ 的“无效或旧格式立即报错”处理，不写 migration shim。
+
+* 模块职责与文件布局
+
+** 句柄生成与识别：~orchestration/handles.rs~（新文件）
+
+纯判定模块，无 IO。职责：
+
+- ~pub struct HandleSeq~：~BTreeMap<String, u64>~ 的薄封装（与 ~CoreStateFile.decision_seq~ 同构，可直接 ~serde~ 持久化），键为类别（~agent:<role>~ 与 ~node~），提供 ~next(&mut self, category: &str) -> u64~。
+- ~pub fn role_token(role: &str) -> Result<String, RpcError>~：把工作角色名映射为句柄的 ~<role>~ 段；复用 ~core_store::decisions::validate_option_slug~（长度不小于 2、不含连字符、~[a-z0-9_]~、首尾非下划线），并补充拒绝 32 位纯十六进制串（~platform::random_hex()~ 形态）。失败时返回 ~invalid_params~ 并命名角色名。
+- ~pub fn agent_handle(role_token: &str, seq: u64) -> String~ 与 ~pub fn node_handle(seq: u64) -> String~：仅做格式化（~<role_token>-<seq>~ 与 ~node-<seq>~）。
+- ~pub fn is_canonical_id(raw: &str) -> bool~：识别 36 字符 RFC 4122 连字符 UUID（~8-4-4-4-12~ 十六进制）或 32 位小写十六进制 ~platform::random_hex()~（~delegate.rs~ 第 501 行生成的 ~run_id~）。
+- ~pub enum HandleRef~：~Agent(String)~ 或 ~Node(String)~，由解析入口产生，携带已解析的主键 ID。
+
+该模块不依赖 ~core_sm~ 或 ~core_store~（仅复用 ~validate_option_slug~ 的纯校验逻辑）；~orchestration/mod.rs~ 只增加一行 ~pub mod handles;~。
+
+** 行结构与持久化：~orchestration/core_sm/mod.rs~ 与 ~orchestration/core_store/mod.rs~
+
+- ~NodeRow~（~core_sm/mod.rs~ 第 136 行）新增必填 ~pub handle: String~；~AgentRow~（第 423 行）新增必填 ~pub handle: String~。两者均无 ~#[serde(default)]~，使旧状态文件按 ~deny_unknown_fields~ 与缺字段双重路径拒绝。
+- ~CoreStateFile~（~core_store/mod.rs~ 第 79 行）新增 ~pub handle_seq: BTreeMap<String, u64>~，与 ~decision_seq~（第 94 行）并列；~FORMAT_VERSION~（第 27 行）由 ~1~ 提升为 ~2~，并同步更新 ~load~ 中的拒绝提示文案。
+- ~CoreStore~ 新增两个显式分配方法：~allocate_agent_handle(&mut self, role_token: &str) -> Result<String, RpcError>~ 与 ~allocate_node_handle(&mut self) -> String~，均通过 ~handle_seq~ 按类别单调递增取号且不回收。分配与校验分离，避免隐藏隐式取号副作用。
+- ~CoreStore::insert_node~（第 281 行）与 ~insert_agent~（第 293 行）在写入前校验 ~row.handle~ 非空且在对应集合内未被占用；重复句柄与重复主键同样以 ~KIND_INVALID_TRANSITION~ 拒绝。
+- ~CoreStore~ 新增两个只读查询：~agent_uuid_by_handle(&str) -> Vec<String>~ 与 ~node_uuid_by_handle(&str) -> Vec<String>~，返回全部命中以支撑歧义报错。实现为线性扫描；代码处留一条 ~shortcut:~ 注释记录达到万级实体时升级为二级索引。
+
+** 输入解析：~api/orchestration/handles.rs~（新文件）
+
+- ~pub(in crate::api) fn resolve_agent(store: &CoreStore, raw: &str) -> Result<String, RpcError>~ 与 ~resolve_node~ 按三步固定顺序解析：
+  1. 若 ~is_canonical_id(raw)~ 为真：仅在主键映射中精确查找，不存在返回 ~not_found~，绝不尝试当作句柄解析。
+  2. 否则调用 ~*_uuid_by_handle(raw)~：命中 1 个返回该主键；命中多个返回 ~invalid_params~，消息逐个列出 ~<handle> (<uuid>)~。
+  3. 句柄零命中时：若主键映射中恰存在同名测试键（如 ~orchestration_core_sm_e2e.rs~ 中的 ~parent-1~ / ~child-1~）则原样返回；否则返回 ~not_found~ 并包含 ~raw~。
+- ~api/orchestration/delegate.rs~ 第 891-918 行构造 ~AgentRow~ 与 ~NodeRow~ 时，先调用 ~role_token(work_role.name())?~ 与 ~allocate_agent_handle~ / ~allocate_node_handle~ 生成句柄，并将原有的 ~let _ = insert_*~ 改为 ~?~ 显式传播错误。
+- ~api/orchestration/core_sm_api.rs~ 在 ~agent_children~、~agent_parent~、~decision_list~、~decision_open~、~decision_submit~、~decision_forward~、~decision_post_group~、~decision_claim~、~group_create~、~group_claim~ 与 ~group_wake~ 入口处对 Agent/Node 参数调用一次 ~resolve_agent~ / ~resolve_node~；内部 ~core_store~ 与状态机只接收解析后的主键。
+- ~resolve_decision_key~（~core_sm_api.rs~ 第 48-56 行）保持不变；其 ~actor~ 参数先经 ~resolve_agent~ 再传入。
+
+** 输出投影：~orchestration/collab/mod.rs~、~api/types/orchestration.rs~、~cli/core_sm.rs~
+
+- ~CompactAgentSummary~（~collab/mod.rs~ 第 262 行）新增 ~pub handle: String~；~project_compact_child~ 从 ~agent.handle~ 填充。~AgentChildrenResult.children~ 与 ~AgentParentResult.parent~ 复用该结构体，自动携带 ~handle~。
+- ~DecisionView~（~api/types/orchestration.rs~ 第 1370 行）与 ~DecisionSubmitResult~（第 1312 行）新增 ~pub owner_handle: String~，由 ~core_sm_api.rs~ 从 ~store.state().agents.get(owner_uuid)~ 读取填充。
+- ~orchestration/run/parking.rs~ 的 ~RELEASE_CONDITION~ 已是 ~"a torcho decide <dec-N> --choice <slug> --reason ... decision"~，不含实体 UUID，本变更不修改。
+- ~cli/core_sm.rs~（~agent~、~decision~、~group~、~decide~ 命令）的 ~human~ 输出默认展示句柄，~--verbose~ 时追加 UUID；~json~ 输出保留既有全部字段并并列新增句柄字段。~cli/output.rs~ 不含实体标识渲染，本变更不修改。
+
+** 共享接线：~api/orchestration/mod.rs~、~api/types/orchestration.rs~、~schema/hc.openrpc.json~
+
+本变更不新增 RPC 方法，~crates/herdr-core/src/api.rs~ 零改动。由于 ~AgentRow~、~CompactAgentSummary~、~DecisionView~ 与 ~DecisionSubmitResult~ 字段变化，需在单一接线叶子以 ~HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0~ 再生 ~schema/hc.openrpc.json~，随后不带该环境变量重跑确认一致。
+
+** 文档与测试：~skill/supervision.md~、~skills/torcho/SKILL.md~ 与集成测试
+
+手册示例改用句柄形式，保留一处完整 UUID/32-hex ID 示例并说明 UUID 永远合法、句柄只在当前 core 内有意义。
+
+* 与 batch-parallel-task-dispatch（item 126）的边界
+
+对照 ~.torcho/tspec/changes/batch-parallel-task-dispatch/tasks.org~ 的声明写域：
+
+- ~crates/herdr-core/src/api.rs~：本变更零改动（无新方法）。
+- ~crates/herdr-core/src/cli/orch.rs~ 与 ~crates/herdr-core/src/cli/tests.rs~：本变更零改动（Agent/Decision/Group CLI 在 ~cli/core_sm.rs~）。
+- ~crates/herdr-core/src/orchestration/core_store/mod.rs~：item 126 当前 ~tasks.org~ 未声明该文件。本变更仅新增 ~handle_seq~、提升 ~FORMAT_VERSION~ 到 ~2~、增加 ~allocate_*_handle~ / ~*_uuid_by_handle~ 与 ~insert_*~ 句柄校验，不触及 ~BatchRecord~、~outbox~、~executions~ 或 ~worktree_bindings~；若 item 126 后续也需改动 ~core-state.json~ schema，应在 rebase 时合并字段并只提升一次版本号。
+- ~crates/herdr-core/src/orchestration/mod.rs~：本变更在 Wave 1 叶子 ~2.1~ 仅新增 ~pub mod handles;~ 一行（item 126 ~b1260301~ 新增 ~pub mod batch;~）。两行互不冲突，但两变更的对应叶子不得并行运行于同一工作树。
+- ~crates/herdr-core/src/api/orchestration/mod.rs~、~crates/herdr-core/src/api/types/orchestration.rs~、~schema/hc.openrpc.json~：全部收敛于本变更 Wave 3 单一接线叶子 ~4.1~。
+- ~crates/herdr-core/src/skill/supervision.md~、~skills/torcho/SKILL.md~、~crates/herdr-core/tests/cli_docs.rs~、~crates/herdr-core/tests/skill.rs~：与 item 126 ~b1260402~ 共享，归入本变更 Wave 4 文档叶子 ~5.2~。
+
+两变更合并顺序不限；任一先合入 master 后，另一变更的接线叶子在 rebase 时重新再生 ~schema/hc.openrpc.json~。
+
+* 波次与文件互斥
+
+所有 ~tasks.org~ 叶子的 ~:FILES:~ 均使用精确仓库相对路径（无通配符）。Rust 叶子均标注 ~:RESOURCES: shared-cargo~，以遵守机器级共享 Cargo target 目录的串行构建约束。
+
+** Wave 0：契约核验与前置门禁（单叶子）
+
+- ~1.1~ 核验代码锚点、ID 格式（32-hex / 36-char UUID）、~FORMAT_VERSION == 1~ 与 item 126 写域边界；仅涉及规划文档。
+
+** Wave 1：纯判定与持久化底座（2 路文件互斥）
+
+- ~2.1~ ~orchestration/handles.rs~、~orchestration/handles/tests.rs~、~orchestration/mod.rs~（仅加 ~pub mod handles;~）。
+- ~2.2~ ~orchestration/core_sm/mod.rs~、~orchestration/core_sm/tests.rs~、~orchestration/core_store/mod.rs~、~orchestration/core_store/tests.rs~。
+
+两者写域完全不相交且互不依赖。
+
+** Wave 2：摘要投影与派发分配（2 路文件互斥）
+
+- ~3.1~ ~orchestration/collab/mod.rs~、~orchestration/collab/tests.rs~（依赖 ~2.2~）。
+- ~3.2~ ~api/orchestration/handles.rs~、~api/orchestration/delegate.rs~（依赖 ~2.1~、~2.2~）。
+
+两者写域完全不相交。注意：~api/orchestration/handles.rs~ 由 Wave 3 的 ~4.1~ 在 ~api/orchestration/mod.rs~ 中正式导出并完成编译验收，以维持 item 126 共享接线文件的单叶子边界。
+
+** Wave 3：共享 API 接线与 OpenRPC 再生（单叶子）
+
+- ~4.1~ ~api/orchestration/mod.rs~、~api/orchestration/core_sm_api.rs~、~api/types/orchestration.rs~、~schema/hc.openrpc.json~（依赖 ~3.1~、~3.2~）。本叶子是本变更唯一触碰 item 126 API/类型/Schema 共享写域的叶子。
+
+** Wave 4：CLI 输出、手册与端到端验收（3 路文件互斥）
+
+- ~5.1~ ~cli/core_sm.rs~（依赖 ~4.1~；含模块内单元测试，不触碰 item 126 的 ~cli/tests.rs~）。
+- ~5.2~ ~skill/supervision.md~、~skills/torcho/SKILL.md~、~tests/cli_docs.rs~、~tests/skill.rs~（依赖 ~4.1~）。
+- ~5.3~ ~tests/common/orchestration.rs~、~tests/core_sm_engine.rs~、~tests/orchestration_core_sm_e2e.rs~、~tests/orchestration_semantic_handles.rs~（依赖 ~4.1~；更新 ~format_version: 2~ 与 ~handle~ 测试夹具，并新增隔离 core 端到端验收）。
+
+* 风险
+
+- ~FORMAT_VERSION~ 从 ~1~ 提升为 ~2~ 后，升级前写入的 ~core-state.json~ 将被拒绝加载；按“不做兼容与回退”原则这是预期行为，~just install~ 首次启动前需清理旧状态或重新初始化。文档叶子 ~5.2~ 需说明该前提。
+- 线性扫描 ~*_uuid_by_handle~ 在实体达到万级时可能成为热点；当前数百量级无需二级索引，已规划以 ~shortcut:~ 注释标注升级点。
+- 多命中歧义在正常单 core 运行下不会出现，仅会在合并或导入外来状态文件时出现；~insert_*~ 重复句柄校验为第一道防线，解析层多命中报错为第二道防线。
+
+* 验证证据
+
+各 Rust 叶子在 ~*** Acceptance Criteria~ 指定精确测试命令；隔离端到端测试使用 ~HC_SESSION~ 与 ~/var/tmp~ scratch XDG 目录并在结束时清理。所有 Cargo 构建与测试遵守共享 target 目录串行规则，不设置 ~CARGO_TARGET_DIR~，不在工作树创建 ~target~。
