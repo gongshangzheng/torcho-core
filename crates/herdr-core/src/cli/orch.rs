@@ -105,6 +105,8 @@ enum Cmd {
         #[command(subcommand)]
         action: SkillAction,
     },
+    /// Inspect optional components, check logical policy digests, or sync peers.
+    Config(super::config::ConfigArgs),
 }
 
 #[derive(clap::Args)]
@@ -305,6 +307,7 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
     let cmd = match cmd {
         Cmd::Skill { action } => return super::skill::run(action, json),
         Cmd::Role(args) => return super::role::run(args, json),
+        Cmd::Config(args) => return super::config::run(args, json),
         other => other,
     };
     let paths = Paths::from_env()?;
@@ -426,6 +429,7 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
         Cmd::Swarm { action } => return super::swarm::run(&paths, action),
         Cmd::Role(_) => unreachable!("role returns before resolving paths"),
         Cmd::Skill { .. } => unreachable!("skill commands return before resolving paths"),
+        Cmd::Config(_) => unreachable!("config commands return before resolving paths"),
     };
     let _ = json;
     Ok((Some(out), 0))
@@ -854,7 +858,11 @@ mod tests {
             if sub.get_name() == "help" {
                 continue;
             }
-            let subs: Vec<_> = sub.get_subcommands().map(|s| s.get_name().to_string()).collect();
+            let subs: Vec<_> = sub
+                .get_subcommands()
+                .filter(|s| !s.is_hide_set())
+                .map(|s| s.get_name().to_string())
+                .collect();
             if subs.is_empty() {
                 verbs.push(sub.get_name().to_string());
             } else {
@@ -885,6 +893,11 @@ mod tests {
                     | "role"
                     | "skill install"
                     | "skill check"
+                    | "config list"
+                    | "config enable"
+                    | "config disable"
+                    | "config digest"
+                    | "config sync"
                     | "authority list"
                     | "authority revoke"
                     | "authority approve"
@@ -903,6 +916,13 @@ mod tests {
             assert!(
                 !crate::api::METHOD_NAMES.iter().any(|method| method.starts_with("skill.")),
                 "skill verbs are not RPC methods"
+            );
+        }
+        for offline in ["config list", "config enable", "config disable", "config digest", "config sync"] {
+            assert!(verbs.iter().any(|v| v == offline), "offline verb {offline} missing: {verbs:?}");
+            assert!(
+                !crate::api::METHOD_NAMES.iter().any(|method| method.starts_with("config.")),
+                "config verbs are not RPC methods"
             );
         }
         for method in crate::api::METHOD_NAMES.iter().filter(|m| {
@@ -931,6 +951,7 @@ mod tests {
             "report",
             "skill",
             "swarm",
+            "config",
         ] {
             assert!(!names.iter().any(|n| n == verb), "hc must not gain {verb}: {names:?}");
         }
@@ -1272,5 +1293,33 @@ mod tests {
             }
             _ => panic!("expected delegate"),
         }
+    }
+
+    #[test]
+    fn config_clap_parses_list_enable_disable_digest_and_sync() {
+        let bare = Cli::try_parse_from(["torcho", "config"]).expect("bare config parses");
+        assert!(matches!(bare.cmd, Cmd::Config(args) if args.action.is_none()));
+        let list = Cli::try_parse_from(["torcho", "config", "list"]).expect("config list parses");
+        assert!(matches!(
+            list.cmd,
+            Cmd::Config(args) if matches!(args.action, Some(super::super::config::ConfigAction::List))
+        ));
+        assert!(Cli::try_parse_from(["torcho", "config", "enable"]).is_err(), "enable requires a component");
+        let sync = Cli::try_parse_from([
+            "torcho",
+            "config",
+            "sync",
+            "--check",
+            "--checkout",
+            "/local/repo",
+            "--remote-checkout",
+            "/remote/repo",
+            "rohan",
+        ])
+        .expect("config sync parses");
+        assert!(matches!(
+            sync.cmd,
+            Cmd::Config(args) if matches!(args.action, Some(super::super::config::ConfigAction::Sync(_)))
+        ));
     }
 }

@@ -8,6 +8,7 @@ pub mod authority;
 pub mod barrier;
 pub mod chain;
 pub mod collab;
+pub mod config;
 pub mod core_sm;
 pub mod core_store;
 pub mod dispatch_scope;
