@@ -15,7 +15,7 @@ use herdr_core::orchestration::run::provision::{
     inject_receipt_env, provision_run_with_assets,
 };
 use herdr_core::orchestration::run::{
-    Evidence, LastExit, Panel, ReclaimPolicy, Report, Run, State, Survival, Table as RunTable, TaskRef,
+    Evidence, LastExit, ReclaimPolicy, Report, Run, State, Survival, Table as RunTable, TaskRef,
 };
 use herdr_core::orchestration::types::{CheckoutMode, WaitReason};
 use herdr_core::orchestration::workspace::{PreflightItem, Table as WorkspaceTable};
@@ -97,7 +97,6 @@ fn admitted_run(runs: &mut RunTable, run_id: &str) {
         park_reason: None,
         reclaim_policy: ReclaimPolicy::WhenDone,
         survival: Survival::EphemeralParent,
-        panel: Panel::NoPanel,
         role: "worker".into(),
         work_role: Some("worker".into()),
         task: TaskRef::openspec("torcho-worktree-provisioning", "prov.run-integration"),
@@ -117,6 +116,7 @@ fn admitted_run(runs: &mut RunTable, run_id: &str) {
         last_exit: LastExit::default(),
         outcome: None,
         rounds: Vec::new(),
+        chain: None,
         created_ms: 1000,
         updated_ms: 1000,
         history: Vec::new(),

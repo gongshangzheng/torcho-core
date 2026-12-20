@@ -17,6 +17,43 @@
         ],
         "type": "object"
       },
+      "AdvisoryDiagnostic": {
+        "additionalProperties": false,
+        "description": "One non-blocking advisory diagnostic attached to a preflight report.",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "code",
+          "message"
+        ],
+        "type": "object"
+      },
+      "ArtifactRef": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "output_path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "output_path"
+        ],
+        "type": "object"
+      },
       "AttachResult": {
         "properties": {
           "automatic_input": {
@@ -354,6 +391,35 @@
         ],
         "type": "object"
       },
+      "CheckoutMode": {
+        "enum": [
+          "full",
+          "sparse"
+        ],
+        "type": "string"
+      },
+      "CheckoutPlan": {
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/CheckoutMode"
+          },
+          "sparse_rules": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "uses_sparse_checkout": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "mode",
+          "uses_sparse_checkout"
+        ],
+        "type": "object"
+      },
       "Children": {
         "enum": [
           "any",
@@ -398,6 +464,68 @@
           "scope",
           "files",
           "resources"
+        ],
+        "type": "object"
+      },
+      "CleanupOutputReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "audit_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "authorization_id": {
+            "type": "string"
+          },
+          "base_path": {
+            "type": "string"
+          },
+          "cas_version": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "generation": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "issued_by": {
+            "type": "string"
+          },
+          "output_path": {
+            "type": "string"
+          },
+          "partition_key": {
+            "type": "string"
+          },
+          "policy_version": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "removed_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "worktree_uuid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "authorization_id",
+          "output_path",
+          "base_path",
+          "partition_key",
+          "worktree_uuid",
+          "generation",
+          "policy_version",
+          "cas_version",
+          "issued_by",
+          "removed_ms"
         ],
         "type": "object"
       },
@@ -621,6 +749,76 @@
         ],
         "type": "object"
       },
+      "DiscardAuthorization": {
+        "additionalProperties": false,
+        "properties": {
+          "authorization_id": {
+            "type": "string"
+          },
+          "base_path": {
+            "type": "string"
+          },
+          "cas_version": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "expires_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "generation": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "issued_by": {
+            "type": "string"
+          },
+          "issued_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "output_path": {
+            "type": "string"
+          },
+          "partition_key": {
+            "type": "string"
+          },
+          "policy_version": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "revoked": {
+            "default": false,
+            "type": "boolean"
+          },
+          "signature_hex": {
+            "type": "string"
+          },
+          "worktree_uuid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "authorization_id",
+          "output_path",
+          "base_path",
+          "partition_key",
+          "worktree_uuid",
+          "generation",
+          "policy_version",
+          "cas_version",
+          "issued_by",
+          "issued_ms",
+          "expires_ms",
+          "signature_hex"
+        ],
+        "type": "object"
+      },
       "DispatchTopology": {
         "enum": [
           "serial_same_agent",
@@ -715,6 +913,22 @@
         "type": "object"
       },
       "Empty": {
+        "type": "object"
+      },
+      "EvidenceRef": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "output_path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "output_path"
+        ],
         "type": "object"
       },
       "EvidenceView": {
@@ -1690,6 +1904,44 @@
         ],
         "type": "object"
       },
+      "ManagedLinkKind": {
+        "enum": [
+          "symlink",
+          "junction"
+        ],
+        "type": "string"
+      },
+      "ManagedLinkMode": {
+        "enum": [
+          "shared",
+          "per_task"
+        ],
+        "type": "string"
+      },
+      "ManagedLinkRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "link_kind": {
+            "$ref": "#/components/schemas/ManagedLinkKind"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/ManagedLinkMode"
+          },
+          "target_path": {
+            "type": "string"
+          },
+          "worktree_rel_path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "worktree_rel_path",
+          "target_path",
+          "link_kind",
+          "mode"
+        ],
+        "type": "object"
+      },
       "Member": {
         "properties": {
           "driver": {
@@ -2408,6 +2660,32 @@
         ],
         "type": "string"
       },
+      "OutputReferenceState": {
+        "additionalProperties": false,
+        "properties": {
+          "artifact_refs": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactRef"
+            },
+            "type": "array"
+          },
+          "cas_version": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "evidence_refs": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenceRef"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "cas_version"
+        ],
+        "type": "object"
+      },
       "PendingInviteSummary": {
         "properties": {
           "admin": {
@@ -2451,6 +2729,44 @@
         ],
         "type": "object"
       },
+      "PerTaskOutputRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "base_path": {
+            "type": "string"
+          },
+          "generation": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "logical_root": {
+            "type": "string"
+          },
+          "output_path": {
+            "type": "string"
+          },
+          "partition_key": {
+            "type": "string"
+          },
+          "worktree_rel_path": {
+            "type": "string"
+          },
+          "worktree_uuid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "worktree_rel_path",
+          "logical_root",
+          "base_path",
+          "partition_key",
+          "output_path",
+          "worktree_uuid",
+          "generation"
+        ],
+        "type": "object"
+      },
       "PreflightItemView": {
         "properties": {
           "blocked": {
@@ -2480,9 +2796,21 @@
       },
       "PreflightResult": {
         "properties": {
+          "advisory_diagnostics": {
+            "items": {
+              "$ref": "#/components/schemas/AdvisoryDiagnostic"
+            },
+            "type": "array"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/PreflightItemView"
+            },
+            "type": "array"
+          },
+          "preserved": {
+            "items": {
+              "$ref": "#/components/schemas/PreservedLink"
             },
             "type": "array"
           },
@@ -2493,6 +2821,272 @@
         "required": [
           "workspace_id",
           "items"
+        ],
+        "type": "object"
+      },
+      "PreservedLink": {
+        "additionalProperties": false,
+        "properties": {
+          "link_kind": {
+            "$ref": "#/components/schemas/ManagedLinkKind"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/ManagedLinkMode"
+          },
+          "target_path": {
+            "type": "string"
+          },
+          "worktree_rel_path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "worktree_rel_path",
+          "target_path",
+          "link_kind",
+          "mode"
+        ],
+        "type": "object"
+      },
+      "ProvisionAction": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "base_path": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "create_per_task_dir",
+                "type": "string"
+              },
+              "logical_root": {
+                "type": "string"
+              },
+              "output_path": {
+                "type": "string"
+              },
+              "partition_key": {
+                "type": "string"
+              },
+              "worktree_rel_path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "worktree_rel_path",
+              "logical_root",
+              "base_path",
+              "partition_key",
+              "output_path"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "dest": {
+                "type": "string"
+              },
+              "is_dir": {
+                "type": "boolean"
+              },
+              "kind": {
+                "const": "create_link",
+                "type": "string"
+              },
+              "mode": {
+                "$ref": "#/components/schemas/ManagedLinkMode"
+              },
+              "target": {
+                "type": "string"
+              },
+              "worktree_rel_path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "worktree_rel_path",
+              "dest",
+              "target",
+              "is_dir",
+              "mode"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "dest": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "copy_file",
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              },
+              "worktree_rel_path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "worktree_rel_path",
+              "source",
+              "dest"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "ProvisionPlan": {
+        "additionalProperties": false,
+        "properties": {
+          "actions": {
+            "items": {
+              "$ref": "#/components/schemas/ProvisionAction"
+            },
+            "type": "array"
+          },
+          "checkout": {
+            "$ref": "#/components/schemas/CheckoutPlan"
+          },
+          "copied_files": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "env": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "exclusive_holder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorktreeHolderKey"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "generation": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "managed_links": {
+            "items": {
+              "$ref": "#/components/schemas/ManagedLinkRecord"
+            },
+            "type": "array"
+          },
+          "per_task_outputs": {
+            "items": {
+              "$ref": "#/components/schemas/PerTaskOutputRecord"
+            },
+            "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "worktree_path": {
+            "type": "string"
+          },
+          "worktree_uuid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "worktree_uuid",
+          "generation",
+          "worktree_path",
+          "checkout"
+        ],
+        "type": "object"
+      },
+      "ProvisioningReceipt": {
+        "additionalProperties": false,
+        "description": "Backend-authoritative receipt for a provisioned worktree generation; never\nwritten into the worktree root (`.worktree.json` is forbidden).",
+        "properties": {
+          "checkout_mode": {
+            "$ref": "#/components/schemas/CheckoutMode"
+          },
+          "copied_files": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "env": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "exclusive_holder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorktreeHolderKey"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "generation": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "managed_links": {
+            "items": {
+              "$ref": "#/components/schemas/ManagedLinkRecord"
+            },
+            "type": "array"
+          },
+          "per_task_outputs": {
+            "items": {
+              "$ref": "#/components/schemas/PerTaskOutputRecord"
+            },
+            "type": "array"
+          },
+          "provisioned_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sparse_rules": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "worktree_uuid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "worktree_uuid",
+          "generation",
+          "provisioned_ms",
+          "checkout_mode"
         ],
         "type": "object"
       },
@@ -2761,6 +3355,28 @@
           "evaluated_ms",
           "leaves",
           "counts"
+        ],
+        "type": "object"
+      },
+      "RetentionPolicy": {
+        "additionalProperties": false,
+        "properties": {
+          "allow_explicit_discard": {
+            "type": "boolean"
+          },
+          "label": {
+            "type": "string"
+          },
+          "version": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "allow_explicit_discard",
+          "label"
         ],
         "type": "object"
       },
@@ -4339,6 +4955,16 @@
           "path": {
             "type": "string"
           },
+          "provisioning": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProvisioningReceipt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "repo_id": {
             "type": "string"
           },
@@ -4423,6 +5049,29 @@
           "created_ms",
           "common_dir",
           "name"
+        ],
+        "type": "object"
+      },
+      "WorktreeHolderKey": {
+        "additionalProperties": false,
+        "description": "Sole holder identity enforcing bidirectional one-to-one worktree-to-agent\nexclusivity and Git lock holder attribution under the 2d3a35f contract.",
+        "properties": {
+          "agent_uuid": {
+            "type": "string"
+          },
+          "generation": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "worktree_uuid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_uuid",
+          "worktree_uuid",
+          "generation"
         ],
         "type": "object"
       }
@@ -8063,7 +8712,7 @@
       }
     },
     {
-      "description": "Create a repository workspace (worktree) for a branch; registers the repository on first use.",
+      "description": "Create and provision a repository workspace (worktree) for a branch with optional checkout shaping and per-task run isolation; registers the repository on first use.",
       "errors": [
         {
           "code": -32000,
@@ -8103,6 +8752,111 @@
         {
           "code": -32000,
           "data": {
+            "kind": "worktree_root_unconfigured"
+          },
+          "message": "worktree_root_unconfigured"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "shared_root_unconfigured"
+          },
+          "message": "shared_root_unconfigured"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_provisioning_path"
+          },
+          "message": "invalid_provisioning_path"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "absolute_path_forbidden_in_repo_config"
+          },
+          "message": "absolute_path_forbidden_in_repo_config"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unsupported_provisioning_config"
+          },
+          "message": "unsupported_provisioning_config"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "overlapping_provisioning_paths"
+          },
+          "message": "overlapping_provisioning_paths"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "path_escape_refused"
+          },
+          "message": "path_escape_refused"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "copy_conflict"
+          },
+          "message": "copy_conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "forbidden_path_present"
+          },
+          "message": "forbidden_path_present"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "per_task_output_conflict"
+          },
+          "message": "per_task_output_conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "per_task_base_unprotected"
+          },
+          "message": "per_task_base_unprotected"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "lockfile_drift"
+          },
+          "message": "lockfile_drift"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "deps_writeback_refused"
+          },
+          "message": "deps_writeback_refused"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "shared_link_conflict"
+          },
+          "message": "shared_link_conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_provisioning_source"
+          },
+          "message": "invalid_provisioning_source"
+        },
+        {
+          "code": -32000,
+          "data": {
             "kind": "role_denied"
           },
           "message": "role_denied"
@@ -8113,6 +8867,13 @@
             "kind": "invalid_params"
           },
           "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
         },
         {
           "code": -32603,
@@ -8160,6 +8921,22 @@
           "schema": {
             "description": "The repository checkout to register and branch worktrees from.",
             "type": "string"
+          }
+        },
+        {
+          "description": "Override tracked checkout mode (`full` or `sparse`).",
+          "name": "checkout_mode",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CheckoutMode"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Override tracked checkout mode (`full` or `sparse`)."
           }
         },
         {
@@ -8214,12 +8991,310 @@
               "null"
             ]
           }
+        },
+        {
+          "description": "Stable run or task partition key for `per-task` writable shared outputs.",
+          "name": "run_id",
+          "required": false,
+          "schema": {
+            "description": "Stable run or task partition key for `per-task` writable shared outputs.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Repository-relative write-domain path or glob (repeatable; used in `sparse` checkout mode).",
+          "name": "write_domains",
+          "required": false,
+          "schema": {
+            "description": "Repository-relative write-domain path or glob (repeatable; used in `sparse` checkout mode).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
         }
       ],
       "result": {
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/WorkspaceCreateResult"
+        }
+      }
+    },
+    {
+      "description": "Compute the read-only provisioning plan (checkout scope, env bindings, links, per-task partitions, lockfile checks, and warnings) without mutating disk.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_workspace_name"
+          },
+          "message": "invalid_workspace_name"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "bare_repository"
+          },
+          "message": "bare_repository"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "worktree_root_unconfigured"
+          },
+          "message": "worktree_root_unconfigured"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "shared_root_unconfigured"
+          },
+          "message": "shared_root_unconfigured"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_provisioning_path"
+          },
+          "message": "invalid_provisioning_path"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "absolute_path_forbidden_in_repo_config"
+          },
+          "message": "absolute_path_forbidden_in_repo_config"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unsupported_provisioning_config"
+          },
+          "message": "unsupported_provisioning_config"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "overlapping_provisioning_paths"
+          },
+          "message": "overlapping_provisioning_paths"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "path_escape_refused"
+          },
+          "message": "path_escape_refused"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "copy_conflict"
+          },
+          "message": "copy_conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "forbidden_path_present"
+          },
+          "message": "forbidden_path_present"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "per_task_output_conflict"
+          },
+          "message": "per_task_output_conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "per_task_base_unprotected"
+          },
+          "message": "per_task_base_unprotected"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "lockfile_drift"
+          },
+          "message": "lockfile_drift"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "deps_writeback_refused"
+          },
+          "message": "deps_writeback_refused"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "shared_link_conflict"
+          },
+          "message": "shared_link_conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_provisioning_source"
+          },
+          "message": "invalid_provisioning_source"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "workspace.provision_plan",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "The repository checkout to inspect without mutating disk.",
+          "name": "checkout",
+          "required": true,
+          "schema": {
+            "description": "The repository checkout to inspect without mutating disk.",
+            "type": "string"
+          }
+        },
+        {
+          "description": "Override tracked checkout mode (`full` or `sparse`).",
+          "name": "checkout_mode",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CheckoutMode"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Override tracked checkout mode (`full` or `sparse`)."
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Candidate workspace name under the root.",
+          "name": "name",
+          "required": true,
+          "schema": {
+            "description": "Candidate workspace name under the root.",
+            "type": "string"
+          }
+        },
+        {
+          "description": "Optional worktrees root override inside the configured `worktree_root`.",
+          "name": "root",
+          "required": false,
+          "schema": {
+            "description": "Optional worktrees root override inside the configured `worktree_root`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Stable run or task partition key for `per-task` writable shared outputs.",
+          "name": "run_id",
+          "required": false,
+          "schema": {
+            "description": "Stable run or task partition key for `per-task` writable shared outputs.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Repository-relative write-domain path or glob (repeatable; used in `sparse` checkout mode).",
+          "name": "write_domains",
+          "required": false,
+          "schema": {
+            "description": "Repository-relative write-domain path or glob (repeatable; used in `sparse` checkout mode).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ProvisionPlan"
         }
       }
     },
@@ -8237,7 +9312,7 @@
       }
     },
     {
-      "description": "Evaluate the six preflight items for a workspace without mutating anything.",
+      "description": "Evaluate the six preflight items (including ignored-entry whitelist, preserved external links, authoritative occupancy, and advisory diagnostics) without mutating anything.",
       "errors": [
         {
           "code": -32000,
@@ -8266,6 +9341,13 @@
             "kind": "invalid_params"
           },
           "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
         },
         {
           "code": -32603,
@@ -8470,7 +9552,7 @@
       }
     },
     {
-      "description": "Remove a workspace after a passing preflight in the same call; there is no force path around the lease or the barrier.",
+      "description": "Remove a workspace via `git worktree remove` after a passing preflight in the same call, preserving shared roots and external per-task outputs by default.",
       "errors": [
         {
           "code": -32000,
@@ -8478,6 +9560,62 @@
             "kind": "workspace_not_found"
           },
           "message": "workspace_not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "workspace_dirty"
+          },
+          "message": "workspace_dirty"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "undeclared_ignored_present"
+          },
+          "message": "undeclared_ignored_present"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "managed_link_target_invalid"
+          },
+          "message": "managed_link_target_invalid"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "ignored_inspection_failed"
+          },
+          "message": "ignored_inspection_failed"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "workspace_unmerged"
+          },
+          "message": "workspace_unmerged"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "workspace_locked"
+          },
+          "message": "workspace_locked"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "workspace_occupied"
+          },
+          "message": "workspace_occupied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "lease_held"
+          },
+          "message": "lease_held"
         },
         {
           "code": -32000,
@@ -8499,6 +9637,13 @@
             "kind": "invalid_params"
           },
           "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
         },
         {
           "code": -32603,
@@ -8572,6 +9717,237 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/WorkspaceView"
+        }
+      }
+    },
+    {
+      "description": "Explicitly remove one external per-task output directory after confirming zero EvidenceRecord/ArtifactRef holds under CAS, an explicit retention policy, and a signed unexpired DiscardAuthorization (missing or expired authority reports wait_reason=needs_authority).",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "output_not_found"
+          },
+          "message": "output_not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "cleanup_target_invalid"
+          },
+          "message": "cleanup_target_invalid"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "cleanup_cas_conflict"
+          },
+          "message": "cleanup_cas_conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "output_referenced"
+          },
+          "message": "output_referenced"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "retention_policy_denied"
+          },
+          "message": "retention_policy_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "discard_authorization_missing"
+          },
+          "message": "discard_authorization_missing"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "discard_authorization_revoked"
+          },
+          "message": "discard_authorization_revoked"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "discard_authorization_expired"
+          },
+          "message": "discard_authorization_expired"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "discard_authorization_mismatch"
+          },
+          "message": "discard_authorization_mismatch"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "discard_authorization_invalid"
+          },
+          "message": "discard_authorization_invalid"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "output_actively_held"
+          },
+          "message": "output_actively_held"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "workspace.cleanup_output",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Signed unexpired `DiscardAuthorization` as JSON or `@<file>`.",
+          "name": "authorization",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DiscardAuthorization"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Signed unexpired `DiscardAuthorization` as JSON or `@<file>`."
+          }
+        },
+        {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Expected reference CAS version (defaults to 0).",
+          "name": "expected_cas_version",
+          "required": false,
+          "schema": {
+            "default": 0,
+            "description": "Expected reference CAS version (defaults to 0).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "description": "Canonical or recorded path of the external `per-task` output directory to clean up.",
+          "name": "output_path",
+          "required": true,
+          "schema": {
+            "description": "Canonical or recorded path of the external `per-task` output directory to clean up.",
+            "type": "string"
+          }
+        },
+        {
+          "description": "Reference state snapshot as JSON or `@<file>` for CAS verification (defaults to empty state at version 0).",
+          "name": "reference_state",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OutputReferenceState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Reference state snapshot as JSON or `@<file>` for CAS verification (defaults to empty state at version 0)."
+          }
+        },
+        {
+          "description": "Explicit versioned retention policy as JSON or `@<file>`.",
+          "name": "retention_policy",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RetentionPolicy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Explicit versioned retention policy as JSON or `@<file>`."
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/CleanupOutputReceipt"
         }
       }
     },
