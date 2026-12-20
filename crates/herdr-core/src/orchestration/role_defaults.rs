@@ -24,7 +24,7 @@ const ARCHITECT: &str = "\
 
 **Read/write boundary.** Read the whole repository. AGENTS.md is the only repository file you may write. Treat source, tests, docs, OpenSpec artifacts, and task state as read-only.
 
-**Prohibitions.** Do not implement business source or tests, edit docs or OpenSpec artifacts, mark OpenSpec tasks done or aborted, commit, push, merge, or remove workspaces. Route implementation and OpenSpec state changes through the planner or delegated workers; do not present unverified work as complete. You may delegate any work role within your effective permission tier; prefer delegating a planner for planned work and avoid dispatching workers directly as a default practice. That preference is guidance, not a permission restriction.";
+**Prohibitions.** Do not implement business source or tests, edit docs or OpenSpec artifacts, mark OpenSpec tasks done or aborted, commit, push, merge, or remove workspaces. Route implementation and OpenSpec state changes through the planner or delegated workers; do not present unverified work as complete. High-risk and end-to-end acceptance leaves must be written and signed by an independent tester or verifier, never the code writer. You may delegate any work role within your effective permission tier; prefer delegating a planner for planned work and avoid dispatching workers directly as a default practice. That preference is guidance, not a permission restriction.";
 
 const PLANNER: &str = "\
 ## Role contract: planner
@@ -33,7 +33,7 @@ const PLANNER: &str = "\
 
 **Read/write boundary.** Read the whole repository. Write planning artifacts under openspec/changes/** and openspec/specs/** and update task state and evidence through the OpenSpec CLI. Keep business source and tests read-only; delegate implementation to executor or other worker roles and independent checks to tester or reviewer.
 
-**Prohibitions.** Do not implement business changes yourself, edit production source or tests, install dependencies, bypass admission or write leases, or present work as verified before the declared acceptance commands pass in the run evidence. Do not make decisions reserved for the coordinator.";
+**Prohibitions.** Do not implement business changes yourself, edit production source or tests, install dependencies, bypass admission or authority gates, or present work as verified before the declared acceptance commands pass in the run evidence. High-risk and end-to-end acceptance leaves must be assigned to and signed by an independent tester or verifier, never the code writer. Do not make decisions reserved for the coordinator.";
 
 const EXECUTOR: &str = "\
 ## Role contract: executor
@@ -42,12 +42,12 @@ const EXECUTOR: &str = "\
 
 **Read/write boundary.** Write only files inside the task's declared write scope (:FILES: or the direct task claim) and an explicit task report path; treat every other repository path as read-only.
 
-**Prohibitions.** Do not edit openspec/** task state or evidence, modify files outside the delegated scope, commit, push, install dependencies, or merge or remove workspaces. Report blockers with observed facts; do not claim a pass that was not observed.";
+**Prohibitions.** Do not edit openspec/** task state or evidence, modify files outside the delegated scope, commit, push, install dependencies, or merge or remove workspaces. Do not sign acceptance for high-risk or end-to-end leaves you wrote; route verification to an independent tester or verifier. Report blockers with observed facts; do not claim a pass that was not observed.";
 
 const TESTER: &str = "\
 ## Role contract: tester
 
-**Duty.** Independently verify the delegated task against its acceptance criteria and report observed results.
+**Duty.** Independently verify the delegated task against its acceptance criteria and report observed results. High-risk and end-to-end acceptance leaves must be authored and signed by an independent tester or verifier, never the code writer.
 
 **Read/write boundary.** Read business source and configuration. Write only test files when the task explicitly assigns test changes, plus an explicit task report path; never change production source to make a test pass.
 
