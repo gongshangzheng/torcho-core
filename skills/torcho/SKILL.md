@@ -1,6 +1,6 @@
 ---
 name: torcho
-description: "Use torcho whenever work needs supervised multi-agent delegation: delegate an OpenSpec change, task, or task set into isolated worktrees with single-writer exclusivity, verify declared acceptance commands and record needs_authority decisions, query agent children/parent, submit two-stage unknown decisions with torcho decide, manage mode-bound groups, take over orphans after a parent terminal exits (ls --handover, delegate --workspace), or recover, doctor, and board runs; also for offline torcho --skill and torcho skill install/check."
+description: "Use torcho whenever work needs supervised multi-agent delegation: delegate a tspec change, task, or task set into isolated worktrees with single-writer exclusivity, verify declared acceptance commands and record needs_authority decisions, query agent children/parent, submit two-stage unknown decisions with torcho decide, manage mode-bound groups, take over orphans after a parent terminal exits (ls --handover, delegate --workspace), or recover, doctor, and board runs; also for offline torcho --skill and torcho skill install/check."
 ---
 
 This skill is for torcho, the supervised-run command surface over herdr-core.
@@ -18,7 +18,7 @@ role carries a built-in contract (duty, read/write boundary, prohibitions,
 and the shared `Conclusion` / `Evidence` / `Uncovered` report contract);
 role profiles only append a supplement, and `torcho role` reports the
 resolved contract offline. Prefer torcho over a raw worktree command for
-OpenSpec leaves because admission records the leaf, write lease, workspace
+tspec leaves because admission records the leaf, write lease, workspace
 identity, and acceptance commands together: a bare worktree proves none of
 those facts, so a later reader cannot tell who may write or whether the
 work passed. When a request sits between

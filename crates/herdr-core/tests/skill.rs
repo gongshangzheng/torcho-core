@@ -511,7 +511,7 @@ fn supervision_manual_documents_report_deliverable_location_convention() {
         "`.torcho/planning/` to the checkout `.gitignore`",
         "torcho itself never edits a target repository's `.gitignore`",
         "explicitly designates as a committed deliverable",
-        "OpenSpec evidence",
+        "tspec evidence",
         "Run report disposition",
         "source\nof truth for role configuration",
     ] {
@@ -564,7 +564,7 @@ fn supervision_manual_limits_description_pointers_and_reference_details() {
     for needle in [
         "supervised multi-agent runs",
         "delegate",
-        "OpenSpec change, task, or task set",
+        "tspec change, task, or task set",
         "isolated worktrees",
         "single-writer exclusivity",
         "readiness and conflicts",
@@ -586,7 +586,7 @@ fn supervision_manual_limits_description_pointers_and_reference_details() {
         "torcho --skill",
         "torcho skill install/check",
         "--direct",
-        "no OpenSpec change",
+        "no tspec change",
         "planner",
         "rounds",
         "back-propagation",
@@ -596,17 +596,17 @@ fn supervision_manual_limits_description_pointers_and_reference_details() {
         "HC_INSTALL_NO_SIDEBAR",
         ".torcho/planning",
         "torcho graph",
-        "openspec task graph",
+        "tspec task graph",
         "wave view",
         "skill-creator work and does not trigger it",
-        "OpenSpec doc edits without delegate/lease/wait/graph admission do not trigger it",
+        "tspec doc edits without delegate/lease/wait/graph admission do not trigger it",
     ] {
         assert!(description.contains(needle), "description misses {needle:?}");
     }
     let body = SKILL.split("---\n").nth(2).expect("body after frontmatter");
     assert!(body.lines().count() < 500, "manual body lines: {}", body.lines().count());
     for needle in [
-        "openspec task graph",
+        "tspec task graph",
         "leftmost",
         "same column",
         "torcho graph",
@@ -637,11 +637,11 @@ fn supervision_manual_limits_description_pointers_and_reference_details() {
 }
 
 #[test]
-fn the_migrated_boundaries_reference_names_torcho_and_openspec_as_authority() {
+fn the_migrated_boundaries_reference_names_torcho_and_tspec_as_authority() {
     let boundaries = BOUNDARIES;
     assert!(boundaries.starts_with("#+TITLE:"), "org title keyword stays on the first line");
     assert!(boundaries.contains("torcho --skill"));
-    assert!(boundaries.contains("openspec"));
+    assert!(boundaries.contains("tspec"));
     for needle in [
         "* 代码无法替代的判断",
         "本文件不再逐条复述",

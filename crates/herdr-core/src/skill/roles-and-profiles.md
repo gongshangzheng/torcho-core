@@ -21,7 +21,7 @@ extra skills, with `source: none`. The architect contract keeps the repository
 read-only except `AGENTS.md`, allows delegating any work role within its
 effective permission tier, and recommends preferring a planner for planned
 work as guidance rather than a permission restriction. The planner contract
-owns OpenSpec planning and task-state orchestration and directs business-source
+owns tspec planning (`.torcho/tspec/`) and task-state orchestration and directs business-source
 implementation to delegated worker roles. The researcher contract is read-only
 and writes no files; it reports findings with citations through the shared
 report contract. Roles remain a closed set; undeclared or custom role words are
@@ -134,7 +134,7 @@ grant or expand authority. Permissions follow three tiers: `allow` proceeds,
 temporary grant upon approval, and `deny` returns `permission_denied`
 immediately and cannot be requested. Use `torcho authority` (`list`, `revoke`, `approve`, `role-switch`, `snapshot`),
 `torcho role --role-file <path>`, and `torcho role --role-json <json>` to inspect
-or manage grants and templates. `.torcho/` is gitignored by default;
+or manage grants and templates. `.torcho/` is gitignored by default (users who track planning specs may add `!.torcho/tspec/` to their own `.gitignore`; torcho itself never edits `.gitignore`);
 `.torcho/groups/` holds readable message history only, while runtime cursors,
 locks, inboxes, and credentials stay in `~/.local/state/herdr-core/`.
 Cross-peer commands compare logical digests of `roles.json` and
@@ -142,5 +142,5 @@ Cross-peer commands compare logical digests of `roles.json` and
 and fail closed with a `torcho config sync` hint on drift, never syncing
 absolute paths or `coordinator.token`. Use `torcho config` (`list`, `enable`,
 `disable`, `digest`, `sync`) to manage optional components (`torcho-skill`,
-`herdr-sidebar`, recommended `openspec`, and read-only observed `agent-hooks`)
+`herdr-sidebar`, recommended `tspec`, and read-only observed `agent-hooks`)
 and align policy configs across peers.

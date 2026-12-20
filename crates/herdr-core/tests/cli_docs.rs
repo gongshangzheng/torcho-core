@@ -488,7 +488,7 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "<checkout>/.torcho/planning/",
         "`.torcho/planning/` to the checkout `.gitignore`",
         "committed deliverable",
-        "OpenSpec evidence",
+        "tspec evidence",
         "Run report disposition",
         "source\nof truth for role configuration",
     ] {

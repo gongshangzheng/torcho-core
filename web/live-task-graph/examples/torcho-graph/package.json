@@ -11,7 +11,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@live-task-graph/adapter-openspec": "workspace:*",
+    "@live-task-graph/adapter-tspec": "workspace:*",
     "@live-task-graph/adapter-torcho": "workspace:*",
     "@live-task-graph/core": "workspace:*",
     "@live-task-graph/react-flow": "workspace:*",

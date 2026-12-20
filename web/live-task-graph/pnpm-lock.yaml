@@ -26,12 +26,12 @@ importers:
 
   examples/torcho-graph:
     dependencies:
-      '@live-task-graph/adapter-openspec':
-        specifier: workspace:*
-        version: link:../../packages/adapter-openspec
       '@live-task-graph/adapter-torcho':
         specifier: workspace:*
         version: link:../../packages/adapter-torcho
+      '@live-task-graph/adapter-tspec':
+        specifier: workspace:*
+        version: link:../../packages/adapter-tspec
       '@live-task-graph/core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -61,7 +61,17 @@ importers:
         specifier: ^7.1.9
         version: 7.3.8(@types/node@26.6.12)
 
-  packages/adapter-openspec:
+  packages/adapter-torcho:
+    dependencies:
+      '@live-task-graph/core':
+        specifier: workspace:*
+        version: link:../core
+    devDependencies:
+      vitest:
+        specifier: ^3.2.4
+        version: 3.2.7(@types/node@26.6.12)(jsdom@27.4.0)
+
+  packages/adapter-tspec:
     dependencies:
       '@live-task-graph/core':
         specifier: workspace:*
@@ -69,16 +79,6 @@ importers:
       orga:
         specifier: 5.0.0
         version: 5.0.0
-    devDependencies:
-      vitest:
-        specifier: ^3.2.4
-        version: 3.2.7(@types/node@26.6.12)(jsdom@27.4.0)
-
-  packages/adapter-torcho:
-    dependencies:
-      '@live-task-graph/core':
-        specifier: workspace:*
-        version: link:../core
     devDependencies:
       vitest:
         specifier: ^3.2.4

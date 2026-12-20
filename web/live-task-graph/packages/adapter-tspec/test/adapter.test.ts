@@ -4,10 +4,10 @@ import {
   TASK_STATES,
   TaskDocumentError,
   buildSpecGraph,
-  parseOpenSpecBundle,
+  parseTspecBundle,
   parseSpecOrg,
   parseStateMachineMmd,
-  resolveOpenSpecCacheRoot,
+  resolveTspecCacheRoot,
   resolveOrgTaskGraphCachePath,
   resolveOrgTaskGraphCacheRoot,
   toGraphDocument,
@@ -22,13 +22,13 @@ function validDocument(): TaskDocument {
     formatVersion: 1,
     change: 'torcho-graph-view',
     source: {
-      path: 'openspec/changes/torcho-graph-view/tasks.org',
+      path: '.torcho/tspec/changes/torcho-graph-view/tasks.org',
       sha256: SAMPLE_SHA,
       taskModel: 'leaf-v1',
-      validator: 'openspec strict',
+      validator: 'tspec strict',
     },
     cache: {
-      graphPath: `/tmp/openspec-cache/task-graph/abcd1234/${SAMPLE_SHA}.json`,
+      graphPath: `/tmp/tspec-cache/task-graph/abcd1234/${SAMPLE_SHA}.json`,
       sourceRelativePath: 'tasks.org',
       sourceSha256: SAMPLE_SHA,
       scopeHash: 'abcd1234',
@@ -121,13 +121,13 @@ describe('validateTaskDocument (single stable id, no position)', () => {
 });
 
 describe('OS cache path helpers', () => {
-  it('mirrors OpenSpec cache root resolution on unix and win32', () => {
-    expect(resolveOpenSpecCacheRoot({ env: { OPENSPEC_CACHE_DIR: '/custom/cache' } })).toBe('/custom/cache');
-    expect(resolveOpenSpecCacheRoot({ env: { XDG_CACHE_HOME: '/xdg' }, platform: 'linux' })).toBe('/xdg/openspec');
-    expect(resolveOpenSpecCacheRoot({ env: {}, platform: 'darwin', tmpdir: '/var/tmp' })).toBe('/var/tmp/openspec-cache');
-    expect(resolveOpenSpecCacheRoot({ env: { LOCALAPPDATA: 'C:\\Users\\a\\AppData\\Local' }, platform: 'win32' })).toBe('C:\\Users\\a\\AppData\\Local\\openspec\\cache');
-    expect(resolveOrgTaskGraphCacheRoot({ env: { XDG_CACHE_HOME: '/xdg' }, platform: 'linux' })).toBe('/xdg/openspec/task-graph');
-    expect(resolveOrgTaskGraphCachePath('/xdg/openspec/task-graph/s1', SAMPLE_SHA, 'linux')).toBe(`/xdg/openspec/task-graph/s1/${SAMPLE_SHA}.json`);
+  it('mirrors tspec cache root resolution on unix and win32', () => {
+    expect(resolveTspecCacheRoot({ env: { TSPEC_CACHE_DIR: '/custom/cache' } })).toBe('/custom/cache');
+    expect(resolveTspecCacheRoot({ env: { XDG_CACHE_HOME: '/xdg' }, platform: 'linux' })).toBe('/xdg/tspec');
+    expect(resolveTspecCacheRoot({ env: {}, platform: 'darwin', tmpdir: '/var/tmp' })).toBe('/var/tmp/tspec-cache');
+    expect(resolveTspecCacheRoot({ env: { LOCALAPPDATA: 'C:\\Users\\a\\AppData\\Local' }, platform: 'win32' })).toBe('C:\\Users\\a\\AppData\\Local\\tspec\\cache');
+    expect(resolveOrgTaskGraphCacheRoot({ env: { XDG_CACHE_HOME: '/xdg' }, platform: 'linux' })).toBe('/xdg/tspec/task-graph');
+    expect(resolveOrgTaskGraphCachePath('/xdg/tspec/task-graph/s1', SAMPLE_SHA, 'linux')).toBe(`/xdg/tspec/task-graph/s1/${SAMPLE_SHA}.json`);
     expect(() => resolveOrgTaskGraphCachePath('/cache', 'bad-sha')).toThrow('Invalid Org task source SHA-256');
   });
 });
@@ -202,14 +202,14 @@ describe('spec.org and model.mmd parsers', () => {
   });
 });
 
-describe('toGraphDocument and parseOpenSpecBundle', () => {
+describe('toGraphDocument and parseTspecBundle', () => {
   it('maps stable ids, cache metadata, newlyReady, blockedDownstream and readonly bridge source', () => {
     const graph = toGraphDocument(validDocument(), { stateRevision: 7, planVersion: 'v3' });
     expect(graph.source).toMatchObject({
-      adapter: 'openspec',
+      adapter: 'tspec',
       bridge: 'readonly-local',
       taskModel: 'leaf-v1',
-      validator: 'openspec strict',
+      validator: 'tspec strict',
     });
     expect(graph.cache?.source).toBe('cache');
     expect(graph.newlyReady).toEqual([{ id: 'task-1-2', title: '生成增量事件', wave: 2 }]);
@@ -221,7 +221,7 @@ describe('toGraphDocument and parseOpenSpecBundle', () => {
   });
 
   it('bundles proposal.org, design.org, tasks.org, model.mmd and specs', () => {
-    const graph = parseOpenSpecBundle({
+    const graph = parseTspecBundle({
       taskDocument: validDocument(),
       proposalOrg: '#+TITLE: Proposal\n* Why\nAlign frontend.\n',
       designOrg: '#+TITLE: Design\n* Architecture\nStandalone readonly bridge.\n',

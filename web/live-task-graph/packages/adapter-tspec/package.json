@@ -1,7 +1,7 @@
 {
-  "name": "@live-task-graph/adapter-openspec",
+  "name": "@live-task-graph/adapter-tspec",
   "version": "0.1.0",
-  "description": "OpenSpec validated task document v1 to GraphDocument adapter",
+  "description": "tspec validated task document v1 to GraphDocument adapter",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",

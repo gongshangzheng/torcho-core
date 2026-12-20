@@ -21,29 +21,29 @@ function joinPath(platform: string, ...parts: string[]): string {
 }
 
 /**
- * Pure mirror of OpenSpec origin/main `resolveOpenSpecCacheRoot` so the browser
+ * Pure mirror of tspec `resolveTspecCacheRoot` so the browser
  * adapter can display and verify OS cache graph paths without Node `fs`/`os`.
  */
-export function resolveOpenSpecCacheRoot(options: CacheRootOptions = {}): string {
+export function resolveTspecCacheRoot(options: CacheRootOptions = {}): string {
   const env = options.env ?? {};
   const platform = options.platform ?? 'darwin';
   const tmpdir = options.tmpdir ?? '/tmp';
 
-  const explicit = env.OPENSPEC_CACHE_DIR?.trim();
+  const explicit = env.TSPEC_CACHE_DIR?.trim();
   if (explicit) return explicit;
   if (platform === 'win32') {
     const localAppData = env.LOCALAPPDATA?.trim();
-    if (localAppData) return joinPath(platform, localAppData, 'openspec', 'cache');
-    return joinPath(platform, tmpdir, 'openspec-cache');
+    if (localAppData) return joinPath(platform, localAppData, 'tspec', 'cache');
+    return joinPath(platform, tmpdir, 'tspec-cache');
   }
   const xdgCacheHome = env.XDG_CACHE_HOME?.trim();
-  if (xdgCacheHome) return joinPath(platform, xdgCacheHome, 'openspec');
-  return joinPath(platform, tmpdir, 'openspec-cache');
+  if (xdgCacheHome) return joinPath(platform, xdgCacheHome, 'tspec');
+  return joinPath(platform, tmpdir, 'tspec-cache');
 }
 
 export function resolveOrgTaskGraphCacheRoot(options: CacheRootOptions = {}): string {
   const platform = options.platform ?? 'darwin';
-  return joinPath(platform, resolveOpenSpecCacheRoot(options), 'task-graph');
+  return joinPath(platform, resolveTspecCacheRoot(options), 'task-graph');
 }
 
 export function resolveOrgTaskGraphCachePath(
