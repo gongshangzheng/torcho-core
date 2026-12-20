@@ -488,9 +488,7 @@ Check is strictly read-only, reports each managed path and state, and exits non-
 on any missing, differing, or unreadable file; neither verb connects to core. Report
 every managed path with its state item by item, not as one summary statement.
 
-## Authority and three-tier permissions
-
-Roles are permission template abstractions; gates check active grants only, prompts are read-only summaries, `ask` uses `needs_authority`, and `deny` (`permission_denied`) cannot be requested. See `references/roles-and-profiles.md`.
+**Authority and three-tier permissions.** Roles are permission template abstractions; gates check active grants only, prompts are read-only summaries, `ask` uses `needs_authority`, and `deny` (`permission_denied`) cannot be requested. See `references/roles-and-profiles.md`.
 
 ## Deploy and manage the Herdr Desktop sidebar
 

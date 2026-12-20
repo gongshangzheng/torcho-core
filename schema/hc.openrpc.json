@@ -10641,6 +10641,18 @@
           }
         },
         {
+          "description": "Optional role identity framing prompt (never expands hard permissions).",
+          "name": "identity_prompt",
+          "required": false,
+          "schema": {
+            "description": "Optional role identity framing prompt (never expands hard permissions).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
           "description": "The leaf to delegate (OpenSpec mode): a full leaf id, its position, or a unique id prefix of at least 4 characters.",
           "name": "leaf_id",
           "required": false,
@@ -10694,6 +10706,30 @@
           "required": false,
           "schema": {
             "description": "The admitted work role: architect, planner, executor, reviewer, explorer, tester, writer,\nresearcher, coordinator, or worker; omitted uses the graph role or worker. A coordinator\nmay delegate any role; an architect may delegate any work role within its effective\npermission tier (prefer a planner for planned work); a planner may delegate only\nexecutor, reviewer, explorer, tester, writer, researcher, or worker. A lowered profile\nloses delegate.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Path to a strict allowlist role JSON file (fourth template source).",
+          "name": "role_file",
+          "required": false,
+          "schema": {
+            "description": "Path to a strict allowlist role JSON file (fourth template source).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Inline strict allowlist role JSON payload (fourth template source).",
+          "name": "role_json",
+          "required": false,
+          "schema": {
+            "description": "Inline strict allowlist role JSON payload (fourth template source).",
             "type": [
               "string",
               "null"
