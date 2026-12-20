@@ -99,8 +99,10 @@
 
 注：该表为角色预设示例，部署管理类权限（~deployment_admin~）不属于可派发的项目角色集合；同一 ~Node~ 的 ~VerificationPassed~ 能否签署还须额外通过上述运行时禁自审不变量校验。
 
-运行时解耦与提示词单向派生：
-- 准入或角色切换时，展开引擎读取角色模板并按父级当前有效授权上限执行单调衰减，产出真实 ~PermissionGrant~ 写入规范权限表。
+运行时解耦、自定义权限集（ad-hoc）、~identity_prompt~ 与提示词单向派生：
+- 准入或角色切换时，展开引擎读取角色模板并按父级当前有效授权上限执行严格真子集衰减（~child ⊂ parent~），产出真实 ~PermissionGrant~ 写入规范权限表。
+- 非预设自定义权限集（ad-hoc）：父代理可直接提交不绑定预设角色模板的自定义权限规则集派遣 subagent。ad-hoc 派发走与预设角色完全相同的核心门禁，必须满足严格真子集（~child ⊂ parent~，禁止等权或越权）并严禁触碰或放宽全员 ~deny~ 红线（如 ~secrets:read coordinator.token~）；派发与授权审计记录显式标注 ~preset: none~，便于事后溯源。
+- 角色身份定义提示词（~identity_prompt~）：派发请求支持可选传入 ~identity_prompt~ 字段，可沿用预设模板，也可由上级代理按具体任务重写（仅负责身份定位、工作方式与委派倾向说明）。后端保持权限边界摘要由有效 ~PermissionGrant~ 清单单向派生，与 ~identity_prompt~ 严格解耦；所有运行时门禁只查询规范权限表，自定义 ~identity_prompt~ 绝不能扩大、替代或覆盖实际权限。
 - 运行时所有门禁校验只读取权限表中的活跃 ~PermissionGrant~，不查询角色名、角色等级 ~rank~、~tasks.org~ 的 ~:ROLE:~ 建议值或角色配置文件原文。
 - 面向 Agent 的短提示词（说明当前允许、可申请与禁止的动作摘要）严格由权限表导出的 ~EffectivePermissionSnapshot~ 单向渲染生成；提示词绝不反向解析为权限依据。
 

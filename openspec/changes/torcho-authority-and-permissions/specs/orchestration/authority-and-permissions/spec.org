@@ -62,6 +62,28 @@
 - *WHEN* 展开 ~Architect~ 与 ~Planner~ 预设模板
 - *THEN* ~Architect~ 对合入主分支/删 Worktree、~git push~、自身上限内改授权策略、改任务状态与 ~VerificationPassed~ 均为 ~allow~；~Planner~ 对合入主分支/删 Worktree 为 ~ask~，对 ~git push~ 与改授权策略为 ~deny~，改任务状态与 ~VerificationPassed~ 仍为 ~allow~
 
+** Requirement: Ad-hoc custom permission sets are allowed under strict proper subset and deny redlines
+父代理 SHALL 可派发不绑定预设角色模板的自定义权限集（~ad-hoc~）subagent。此类派发 MUST 仍满足严格真子集（~child ⊂ parent~，禁止等权或越权）且 MUST NOT 触碰或放宽任何全员 ~deny~ 红线（如读取 ~coordinator.token~）。对应授权与派发审计记录 MUST 显式标注 ~preset: none~。
+
+*** Scenario: Valid ad-hoc subagent passes checks and records preset none
+- *WHEN* 父代理提交自定义权限集（不引用预设角色名），各项权限均满足 ~child ⊂ parent~ 且未触碰全员 ~deny~ 红线
+- *THEN* 派发通过并写入实际 ~PermissionGrant~，审计记录显式标注 ~preset: none~
+
+*** Scenario: Ad-hoc subagent violating subset or global deny redline is rejected
+- *WHEN* 父代理提交的自定义权限集与父级等权、越权，或试图将全员 ~deny~ 红线（如 ~secrets:read coordinator.token~）设为 ~ask~ 或 ~allow~
+- *THEN* 派发在准入边界以类型化错误拒绝（触碰 ~deny~ 红线返回 ~permission_denied~），不创建 subagent 或新授权记录
+
+** Requirement: Custom identity_prompt may override role framing without affecting permissions
+派发请求 SHALL 支持可选的 ~identity_prompt~ 字段用于定义角色身份与工作方式，可使用预设模板，也可由上级代理重写。有效权限边界 SHALL 仍由活跃 ~PermissionGrant~ 记录单向派生并由后端硬门禁强制执行；自定义 ~identity_prompt~ MUST NOT 扩大、替代或覆盖任何权限裁定。
+
+*** Scenario: Rewritten identity_prompt cannot widen or override backend gate
+- *WHEN* 上级代理在派发时重写 ~identity_prompt~ 并声明“拥有更高权限或可直接执行某动作”，但实际 ~PermissionGrant~ 将该动作设为 ~ask~ 或 ~deny~
+- *THEN* 后端门禁仅依据 ~PermissionGrant~ 裁定（挂起为 ~Waiting(needs_authority)~ 或返回 ~permission_denied~），忽略 ~identity_prompt~ 中的权限声明
+
+*** Scenario: Default identity_prompt uses preset template with one-way derived boundary
+- *WHEN* 派发请求未重写 ~identity_prompt~
+- *THEN* 系统使用对应预设身份模板作为工作方式说明，有效权限摘要仍严格由当前 ~PermissionGrant~ 单向派生
+
 ** Requirement: VerificationPassed forbids self-verification by the node code writer
 同一 ~Node~ 的 ~VerificationPassed~ 事件 SHALL 禁止由曾在该 ~Node~ 上执行 ~code:write~ 的同一 ~agentUUID~ 签署，即使该 ~Principal~ 的有效授权集合包含 ~VerificationPassed = allow~。运行时门禁 MUST 在接收 ~VerificationPassed~ 时核对签署 ~agentUUID~ 与该 ~Node~ 已记录的代码写入者集合，重合即以类型化错误拒绝且不推进 ~Node~ 状态。
 
