@@ -1,0 +1,188 @@
+use super::*;
+use crate::orchestration::core_sm::{AgentWindowMode, KIND_OWNER_REQUIRED, QueueReservation};
+use crate::orchestration::sandbox::EnforcementState;
+
+fn sample_node(id: &str, state: NodeState, reserved: bool) -> NodeRow {
+    NodeRow {
+        node_uuid: id.into(),
+        revision: 0,
+        state,
+        attempt: 0,
+        queue_reservation: reserved.then(|| QueueReservation { agent_uuid: "a1".into(), admission_id: "adm-1".into() }),
+        wait: None,
+        acceptance_gate: Some("cargo test".into()),
+        code_writers: BTreeSet::new(),
+        deterministic_receipt: None,
+    }
+}
+
+fn sample_agent(id: &str, state: AgentState) -> AgentRow {
+    AgentRow {
+        agent_uuid: id.into(),
+        display_name: id.into(),
+        revision: 0,
+        state,
+        parent_agent_uuid: None,
+        worktree_uuid: None,
+        node_queue: Vec::new(),
+        inbox: Vec::new(),
+        worktree_retention_intent_key: None,
+        revocation_epoch: 0,
+        sandbox_state: EnforcementState::Disabled,
+        window_mode: AgentWindowMode::Visible,
+        terminal_address: None,
+    }
+}
+
+#[test]
+fn group_creation_requires_acceptance_gate_for_claim_board_and_best_of_n() {
+    assert_eq!(
+        create_group(CreateGroupSpec {
+            group_uuid: "g1".into(),
+            mode: GroupMode::ClaimBoard,
+            owner_agent_uuid: "owner".into(),
+            initial_members: BTreeSet::new(),
+            acceptance_gate: None,
+            history_ref: None,
+        })
+        .unwrap_err()
+        .kind,
+        KIND_ACCEPTANCE_REQUIRED
+    );
+    assert_eq!(
+        create_group(CreateGroupSpec {
+            group_uuid: "g2".into(),
+            mode: GroupMode::BestOfN,
+            owner_agent_uuid: "owner".into(),
+            initial_members: BTreeSet::new(),
+            acceptance_gate: Some("   ".into()),
+            history_ref: None,
+        })
+        .unwrap_err()
+        .kind,
+        KIND_ACCEPTANCE_REQUIRED
+    );
+    let hier = create_group(CreateGroupSpec {
+        group_uuid: "g3".into(),
+        mode: GroupMode::Hierarchical,
+        owner_agent_uuid: "owner".into(),
+        initial_members: BTreeSet::new(),
+        acceptance_gate: None,
+        history_ref: None,
+    })
+    .unwrap();
+    assert!(hier.member_agent_uuids.contains("owner"));
+    assert_eq!(hier.joined_seq.get("owner"), Some(&0));
+}
+
+#[test]
+fn waiting_group_never_wakes_and_active_delivery_respects_joined_seq_and_sender() {
+    let mut group = create_group(CreateGroupSpec {
+        group_uuid: "g1".into(),
+        mode: GroupMode::ClaimBoard,
+        owner_agent_uuid: "owner".into(),
+        initial_members: ["w1".to_string()].into_iter().collect(),
+        acceptance_gate: Some("cargo test".into()),
+        history_ref: None,
+    })
+    .unwrap();
+    join_member(&mut group, "late", 5).unwrap();
+
+    let active_plan = plan_group_message(
+        &group,
+        &GroupMessage { message_id: "m1".into(), sender_agent_uuid: "owner".into(), seq: 5, pointer: "log://1".into() },
+    )
+    .unwrap();
+    assert!(!active_plan.wake_group);
+    assert_eq!(active_plan.deliveries.len(), 1);
+    assert_eq!(active_plan.deliveries[0].recipient_agent_uuid, "w1");
+
+    let later_plan = plan_group_message(
+        &group,
+        &GroupMessage { message_id: "m2".into(), sender_agent_uuid: "owner".into(), seq: 6, pointer: "log://2".into() },
+    )
+    .unwrap();
+    assert_eq!(later_plan.deliveries.len(), 2);
+
+    group.state = GroupState::Waiting;
+    let waiting_plan = plan_group_message(
+        &group,
+        &GroupMessage { message_id: "m3".into(), sender_agent_uuid: "w1".into(), seq: 7, pointer: "log://3".into() },
+    )
+    .unwrap();
+    assert!(!waiting_plan.wake_group);
+    assert!(waiting_plan.deliveries.is_empty());
+
+    assert_eq!(wake_group(&mut group, "w1").unwrap_err().kind, KIND_OWNER_REQUIRED);
+    wake_group(&mut group, "owner").unwrap();
+    assert_eq!(group.state, GroupState::Active);
+}
+
+#[test]
+fn claim_board_and_best_of_n_mode_guards_reject_conflicts_and_invalid_candidates() {
+    let cb = create_group(CreateGroupSpec {
+        group_uuid: "g-cb".into(),
+        mode: GroupMode::ClaimBoard,
+        owner_agent_uuid: "owner".into(),
+        initial_members: ["w1".to_string()].into_iter().collect(),
+        acceptance_gate: Some("cargo test".into()),
+        history_ref: None,
+    })
+    .unwrap();
+    validate_claim_board_claim(&cb, &sample_node("n1", NodeState::Ready, false), "w1").unwrap();
+    assert_eq!(
+        validate_claim_board_claim(&cb, &sample_node("n2", NodeState::Ready, true), "w1").unwrap_err().kind,
+        KIND_RESERVATION_CONFLICT
+    );
+    assert_eq!(
+        validate_claim_board_claim(&cb, &sample_node("n1", NodeState::Ready, false), "outsider").unwrap_err().kind,
+        KIND_INVALID_TRANSITION
+    );
+
+    let bon = create_group(CreateGroupSpec {
+        group_uuid: "g-bon".into(),
+        mode: GroupMode::BestOfN,
+        owner_agent_uuid: "owner".into(),
+        initial_members: BTreeSet::new(),
+        acceptance_gate: Some("just check".into()),
+        history_ref: None,
+    })
+    .unwrap();
+    validate_best_of_n_launch(&bon, &["wt-1".into(), "wt-2".into()]).unwrap();
+    assert_eq!(validate_best_of_n_launch(&bon, &["wt-1".into()]).unwrap_err().kind, KIND_INVALID_TRANSITION);
+    assert_eq!(
+        validate_best_of_n_launch(&bon, &["wt-1".into(), "wt-1".into()]).unwrap_err().kind,
+        KIND_INVALID_TRANSITION
+    );
+}
+
+#[test]
+fn compact_projections_and_selection_hints_stay_single_line_and_bounded() {
+    let long = format!("line1\n{}", "x".repeat(200));
+    let child = project_compact_child(&sample_agent("a1", AgentState::Active), "worker", &long);
+    assert!(!child.summary.contains('\n'));
+    assert!(child.summary.chars().count() <= MAX_COMPACT_SUMMARY_CHARS);
+    assert_eq!(child.id, "a1");
+    assert_eq!(child.role, "worker");
+
+    let report = project_compact_report("n1", NodeState::Verifying, &long, Some("log://w1"));
+    assert!(!report.summary.contains('\n'));
+    assert!(report.summary.chars().count() <= MAX_COMPACT_SUMMARY_CHARS);
+
+    assert_eq!(format_selection_hint(&CollaborationSignals::default()), None);
+    let cases = [
+        CollaborationSignals { strongly_dependent: true, shared_cross_subagent_contract: true, ..Default::default() },
+        CollaborationSignals { shared_cross_subagent_contract: true, ..Default::default() },
+        CollaborationSignals { parallel_ready_leaves: 3, has_objective_acceptance_gate: true, ..Default::default() },
+        CollaborationSignals {
+            uncertain_approach_or_retries: true,
+            has_objective_acceptance_gate: true,
+            ..Default::default()
+        },
+    ];
+    for signals in cases {
+        let hint = format_selection_hint(&signals).expect("expected hint");
+        assert!(!hint.contains('\n') && !hint.contains('\r'));
+        assert!(hint.chars().count() <= MAX_SELECTION_HINT_CHARS, "hint too long: {hint}");
+    }
+}

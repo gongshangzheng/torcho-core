@@ -1,0 +1,275 @@
+//! Pure `Group` mode invariants (`hierarchical`, `claim_board`, `best_of_n`),
+//! owner-only `Wake` enforcement, non-sender `DeliverMessage` planning with
+//! `joined_seq` watermarks, compact default query/report projections, and the
+//! single-line (`<= 120` chars) contextual CLI selection prompt formatter.
+
+use crate::orchestration::core_sm::{
+    AgentRow, AgentState, CollaborationSignals, GroupEvent, GroupMode, GroupRow, GroupState, KIND_ACCEPTANCE_REQUIRED,
+    KIND_INVALID_TRANSITION, KIND_RESERVATION_CONFLICT, NodeRow, NodeState, SelectionRecommendation,
+    evaluate_collaboration_selection, transition_group, validate_group_creation,
+};
+use crate::rpc::RpcError;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub const MAX_SELECTION_HINT_CHARS: usize = 120;
+pub const MAX_COMPACT_SUMMARY_CHARS: usize = 120;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CreateGroupSpec {
+    pub group_uuid: String,
+    pub mode: GroupMode,
+    pub owner_agent_uuid: String,
+    pub initial_members: BTreeSet<String>,
+    pub acceptance_gate: Option<String>,
+    pub history_ref: Option<String>,
+}
+
+pub fn create_group(spec: CreateGroupSpec) -> Result<GroupRow, RpcError> {
+    validate_group_creation(spec.mode, &spec.owner_agent_uuid, spec.acceptance_gate.as_deref())?;
+    let mut member_agent_uuids = spec.initial_members;
+    member_agent_uuids.insert(spec.owner_agent_uuid.clone());
+    let joined_seq: BTreeMap<String, u64> = member_agent_uuids.iter().map(|id| (id.clone(), 0)).collect();
+    Ok(GroupRow {
+        group_uuid: spec.group_uuid,
+        revision: 0,
+        state: GroupState::Active,
+        mode: spec.mode,
+        owner_agent_uuid: spec.owner_agent_uuid,
+        member_agent_uuids,
+        joined_seq,
+        acceptance_gate: spec.acceptance_gate,
+        history_ref: spec.history_ref,
+    })
+}
+
+pub fn join_member(group: &mut GroupRow, agent_uuid: &str, current_seq: u64) -> Result<(), RpcError> {
+    if group.state == GroupState::Archived {
+        return Err(RpcError::new(
+            KIND_INVALID_TRANSITION,
+            format!("archived group {} cannot accept new members", group.group_uuid),
+            "create a new Active group before joining members",
+        ));
+    }
+    group.member_agent_uuids.insert(agent_uuid.to_string());
+    group.joined_seq.entry(agent_uuid.to_string()).or_insert(current_seq);
+    group.revision = group.revision.saturating_add(1);
+    Ok(())
+}
+
+pub fn wake_group(group: &mut GroupRow, actor_agent_uuid: &str) -> Result<(), RpcError> {
+    let next = transition_group(group.state, GroupEvent::Wake, actor_agent_uuid, &group.owner_agent_uuid)?;
+    group.state = next;
+    group.revision = group.revision.saturating_add(1);
+    Ok(())
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GroupMessage {
+    pub message_id: String,
+    pub sender_agent_uuid: String,
+    pub seq: u64,
+    pub pointer: String,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+pub struct PlannedDelivery {
+    pub idempotency_key: String,
+    pub group_uuid: String,
+    pub message_id: String,
+    pub recipient_agent_uuid: String,
+    pub history_ref: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GroupMessagePlan {
+    pub history_entry: String,
+    pub wake_group: bool,
+    pub deliveries: Vec<PlannedDelivery>,
+}
+
+/// Plans post-commit `DeliverMessage` intents while keeping `Waiting` Groups silent.
+pub fn plan_group_message(group: &GroupRow, msg: &GroupMessage) -> Result<GroupMessagePlan, RpcError> {
+    if group.state == GroupState::Archived {
+        return Err(RpcError::new(
+            KIND_INVALID_TRANSITION,
+            format!("archived group {} rejects new messages", group.group_uuid),
+            "inspect archived history instead of appending new messages",
+        ));
+    }
+    let history_entry = format!("{}:{}:{}", group.group_uuid, msg.seq, msg.pointer);
+    if group.state == GroupState::Waiting {
+        return Ok(GroupMessagePlan { history_entry, wake_group: false, deliveries: Vec::new() });
+    }
+    let deliveries = group
+        .member_agent_uuids
+        .iter()
+        .filter(|member| member.as_str() != msg.sender_agent_uuid)
+        .filter(|member| msg.seq > group.joined_seq.get(*member).copied().unwrap_or(0))
+        .map(|member| PlannedDelivery {
+            idempotency_key: format!("deliver:{}:{}:{member}", group.group_uuid, msg.message_id),
+            group_uuid: group.group_uuid.clone(),
+            message_id: msg.message_id.clone(),
+            recipient_agent_uuid: member.clone(),
+            history_ref: history_entry.clone(),
+        })
+        .collect();
+    Ok(GroupMessagePlan { history_entry, wake_group: false, deliveries })
+}
+
+pub fn validate_claim_board_claim(group: &GroupRow, node: &NodeRow, claimant_agent_uuid: &str) -> Result<(), RpcError> {
+    if group.mode != GroupMode::ClaimBoard {
+        return Err(RpcError::new(
+            KIND_INVALID_TRANSITION,
+            format!("group {} uses mode {:?}, not claim_board", group.group_uuid, group.mode),
+            "use a claim_board Group for atomic leaf claiming",
+        ));
+    }
+    if group.state != GroupState::Active {
+        return Err(RpcError::new(
+            KIND_INVALID_TRANSITION,
+            format!("claim_board group {} is {:?}, not Active", group.group_uuid, group.state),
+            "ensure the owner wakes or activates the Group before claiming",
+        ));
+    }
+    if group.acceptance_gate.as_deref().is_none_or(|g| g.trim().is_empty()) {
+        return Err(RpcError::new(
+            KIND_ACCEPTANCE_REQUIRED,
+            format!("claim_board group {} lacks an objective acceptance_gate", group.group_uuid),
+            "bind a test, check command, or independent Verifier acceptance gate",
+        ));
+    }
+    if !group.member_agent_uuids.contains(claimant_agent_uuid) {
+        return Err(RpcError::new(
+            KIND_INVALID_TRANSITION,
+            format!("agent {claimant_agent_uuid} is not a member of group {}", group.group_uuid),
+            "join the Group before claiming a leaf Node",
+        ));
+    }
+    if node.state != NodeState::Ready {
+        return Err(RpcError::new(
+            KIND_INVALID_TRANSITION,
+            format!("node {} is {:?}, only Ready nodes can be claimed", node.node_uuid, node.state),
+            "wait until dependencies are satisfied before claiming",
+        ));
+    }
+    if node.queue_reservation.is_some() {
+        return Err(RpcError::new(
+            KIND_RESERVATION_CONFLICT,
+            format!("node {} is already reserved", node.node_uuid),
+            "claim an unclaimed Ready leaf instead",
+        ));
+    }
+    Ok(())
+}
+
+pub fn validate_best_of_n_launch(group: &GroupRow, candidate_worktrees: &[String]) -> Result<(), RpcError> {
+    if group.mode != GroupMode::BestOfN {
+        return Err(RpcError::new(
+            KIND_INVALID_TRANSITION,
+            format!("group {} uses mode {:?}, not best_of_n", group.group_uuid, group.mode),
+            "use a best_of_n Group for parallel exploratory candidates",
+        ));
+    }
+    if group.state != GroupState::Active {
+        return Err(RpcError::new(
+            KIND_INVALID_TRANSITION,
+            format!("best_of_n group {} is {:?}, not Active", group.group_uuid, group.state),
+            "ensure the Group is Active before launching candidates",
+        ));
+    }
+    if group.acceptance_gate.as_deref().is_none_or(|g| g.trim().is_empty()) {
+        return Err(RpcError::new(
+            KIND_ACCEPTANCE_REQUIRED,
+            format!("best_of_n group {} lacks an objective acceptance_gate", group.group_uuid),
+            "bind an objective check before launching parallel candidates",
+        ));
+    }
+    let unique: BTreeSet<&str> = candidate_worktrees.iter().map(String::as_str).collect();
+    if unique.len() < 2 || candidate_worktrees.len() != unique.len() {
+        return Err(RpcError::new(
+            KIND_INVALID_TRANSITION,
+            "best_of_n requires at least 2 distinct isolated candidate worktrees",
+            "assign a unique worktree UUID to each candidate",
+        ));
+    }
+    Ok(())
+}
+
+fn single_line_truncated(text: &str, max_chars: usize) -> String {
+    let cleaned: String = text.chars().map(|c| if c == '\n' || c == '\r' { ' ' } else { c }).collect();
+    let trimmed = cleaned.trim();
+    if trimmed.chars().count() <= max_chars {
+        return trimmed.to_string();
+    }
+    let keep = max_chars.saturating_sub(3);
+    let mut out: String = trimmed.chars().take(keep).collect();
+    out.push_str("...");
+    out
+}
+
+/// Default low-token payload returned by `agent.children` without `--verbose`.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+pub struct CompactAgentSummary {
+    pub id: String,
+    pub role: String,
+    pub state: AgentState,
+    pub summary: String,
+}
+
+pub fn project_compact_child(agent: &AgentRow, role: &str, one_line_summary: &str) -> CompactAgentSummary {
+    CompactAgentSummary {
+        id: agent.agent_uuid.clone(),
+        role: role.to_string(),
+        state: agent.state,
+        summary: single_line_truncated(one_line_summary, MAX_COMPACT_SUMMARY_CHARS),
+    }
+}
+
+/// Default low-token report payload omitting raw logs and full diffs.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+pub struct CompactNodeReport {
+    pub node_uuid: String,
+    pub state: NodeState,
+    pub summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pointer: Option<String>,
+}
+
+pub fn project_compact_report(
+    node_uuid: &str,
+    state: NodeState,
+    summary: &str,
+    pointer: Option<&str>,
+) -> CompactNodeReport {
+    CompactNodeReport {
+        node_uuid: node_uuid.to_string(),
+        state,
+        summary: single_line_truncated(summary, MAX_COMPACT_SUMMARY_CHARS),
+        pointer: pointer.map(|p| single_line_truncated(p, MAX_COMPACT_SUMMARY_CHARS)),
+    }
+}
+
+/// Returns at most one line (`<= 120` chars) suggesting a collaboration mode transition.
+pub fn format_selection_hint(signals: &CollaborationSignals) -> Option<String> {
+    let hint = match evaluate_collaboration_selection(signals) {
+        SelectionRecommendation::SingleAgent => return None,
+        SelectionRecommendation::SingleSubagent => {
+            "Hint: shared contract with tight coupling; consider one delegate_child subagent."
+        }
+        SelectionRecommendation::Hierarchical => "Hint: shared cross-subagent contract; consider a hierarchical Group.",
+        SelectionRecommendation::ClaimBoard => {
+            "Hint: multiple ready leaves with acceptance gate; consider a claim_board Group."
+        }
+        SelectionRecommendation::BestOfN => {
+            "Hint: uncertain approach with acceptance gate; consider a best_of_n Group."
+        }
+    };
+    debug_assert!(!hint.contains('\n') && !hint.contains('\r'));
+    debug_assert!(hint.chars().count() <= MAX_SELECTION_HINT_CHARS);
+    Some(hint.to_string())
+}
+
+#[cfg(test)]
+mod tests;
