@@ -686,8 +686,7 @@ pub fn report(
             _ => "not_startable",
         };
         report.leaves.push(LeafReport {
-            leaf: leaf.id.clone(),
-            position: leaf.position.clone(),
+            id: leaf.id.clone(),
             title: leaf.title.clone(),
             state: leaf.state.clone(),
             readiness: readiness.to_string(),
@@ -822,24 +821,35 @@ impl Refusal {
 /// pass's plan. Every field is a value a client asserts on; none is prose.
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, Default, PartialEq)]
 pub struct LeafReport {
-    pub leaf: String,
-    pub position: String,
+    pub id: String,
     pub title: String,
     pub state: String,
     pub readiness: String,
     pub startable: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocked_by: Vec<Blocker>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub resources: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checkout: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub conflicts: Vec<Conflict>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_state: Option<String>,
     pub admission: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub detail: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slot: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub driver: Option<String>,
 }
 
@@ -862,10 +872,14 @@ pub struct Report {
     pub change: String,
     pub repo_id: String,
     pub evaluated_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capacity: Option<crate::orchestration::admission::Capacity>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub leaves: Vec<LeafReport>,
     pub counts: Counts,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refusal: Option<Refusal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sample_failure: Option<Refusal>,
 }
 

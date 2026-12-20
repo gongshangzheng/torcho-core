@@ -490,11 +490,7 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
             }
             LeaseCmd::ClearBarrier(p) => one(&paths, "lease.clear_barrier", to(&p))?,
         },
-        Cmd::Graph(p) => {
-            let out = one(&paths, "graph.list", to(&p))?;
-            let json = out.json.clone();
-            super::core_sm::append_graph_hint(out, &json)
-        }
+        Cmd::Graph(p) => super::core_sm::render_graph_output(call(&paths, "graph.list", to(&p))?),
         Cmd::Agent { action } => super::core_sm::run_agent(&paths, action)?,
         Cmd::Decision { action } => super::core_sm::run_decision(&paths, action)?,
         Cmd::Group { action } => super::core_sm::run_group(&paths, action)?,

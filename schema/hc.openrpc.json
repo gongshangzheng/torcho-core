@@ -2448,10 +2448,7 @@
             },
             "type": "array"
           },
-          "leaf": {
-            "type": "string"
-          },
-          "position": {
+          "id": {
             "type": "string"
           },
           "readiness": {
@@ -2506,18 +2503,12 @@
           }
         },
         "required": [
-          "leaf",
-          "position",
+          "id",
           "title",
           "state",
           "readiness",
           "startable",
-          "blocked_by",
-          "files",
-          "resources",
-          "conflicts",
-          "admission",
-          "detail"
+          "admission"
         ],
         "type": "object"
       },
@@ -4524,7 +4515,6 @@
           "change",
           "repo_id",
           "evaluated_ms",
-          "leaves",
           "counts"
         ],
         "type": "object"

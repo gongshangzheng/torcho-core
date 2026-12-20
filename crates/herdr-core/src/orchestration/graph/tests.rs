@@ -401,11 +401,14 @@ fn report_is_read_only() {
     let first = report("c", "repo1", &source, &held_plan(), &[], 1_000);
     let second = report("c", "repo1", &source, &held_plan(), &[], 1_000);
     assert_eq!(first, second, "the report is a function of its inputs");
-    assert_eq!(
-        serde_json::to_vec(&first).expect("serializes"),
-        serde_json::to_vec(&second).expect("serializes"),
-        "byte for byte, including the order"
-    );
+    let encoded = serde_json::to_vec(&first).expect("serializes");
+    assert_eq!(encoded, serde_json::to_vec(&second).expect("serializes"), "byte for byte, including the order");
+    let json: serde_json::Value = serde_json::from_slice(&encoded).expect("json");
+    assert!(json.get("capacity").is_some() && json.get("refusal").is_none() && json.get("sample_failure").is_none());
+    let leaf_json = &json["leaves"][0];
+    assert_eq!(leaf_json["id"], "id-1.1");
+    assert!(leaf_json.get("leaf").is_none() && leaf_json.get("position").is_none());
+    assert!(leaf_json.get("blocked_by").is_none() && leaf_json.get("run").is_none());
 }
 
 #[test]

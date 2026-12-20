@@ -315,6 +315,44 @@ pub(super) fn run_group(paths: &Paths, action: GroupCmd) -> Result<Out, RpcError
     }
 }
 
+fn mermaid_id(raw: &str) -> String {
+    let cleaned: String = raw.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' }).collect();
+    if cleaned.is_empty() { "node".into() } else { format!("n_{cleaned}") }
+}
+
+pub(super) fn render_graph_output(graph: Value) -> Out {
+    let mut lines = vec!["flowchart LR".to_string()];
+    if let Some(leaves) = graph["leaves"].as_array() {
+        for leaf in leaves {
+            let id = leaf["id"].as_str().unwrap_or("?");
+            let node = mermaid_id(id);
+            let title = leaf["title"].as_str().unwrap_or(id).replace('"', "'");
+            let readiness = leaf["readiness"].as_str().unwrap_or("?");
+            lines.push(format!("  {node}[\"{title} ({readiness})\"]"));
+            if let Some(blockers) = leaf["blocked_by"].as_array() {
+                for b in blockers {
+                    if let Some(dep) = b["dependency"].as_str() {
+                        lines.push(format!("  {} --> {node}", mermaid_id(dep)));
+                    }
+                }
+            }
+        }
+    }
+    let c = &graph["counts"];
+    let summary = format!(
+        "leaves={} startable={} ready={} blocked={} running={} parked={}",
+        c["leaves"].as_u64().unwrap_or(0),
+        c["startable"].as_u64().unwrap_or(0),
+        c["ready"].as_u64().unwrap_or(0),
+        c["blocked"].as_u64().unwrap_or(0),
+        c["running"].as_u64().unwrap_or(0),
+        c["parked"].as_u64().unwrap_or(0),
+    );
+    lines.push(summary);
+    let out = Out { human: lines.join("\n"), json: graph.clone() };
+    append_graph_hint(out, &graph)
+}
+
 pub(super) fn append_graph_hint(mut out: Out, graph: &Value) -> Out {
     let ready = graph.pointer("/counts/ready").and_then(Value::as_u64).unwrap_or(0) as usize;
     let signals = crate::orchestration::core_sm::CollaborationSignals {
