@@ -1,0 +1,72 @@
+#+TITLE: item 179 — 面向模型的 Agent/Node 短语义句柄（torcho-semantic-handles）
+#+LANGUAGE: zh-CN
+
+* Why
+
+现行 ~torcho-core~ 以 UUID 作为 ~Node~、~Agent~、~Group~ 与 ~Worktree~ 的唯一标识，所有面向模型的命令行参数、JSON 输出、事件摘要与监督手册示例都要求调用方转录完整 UUID。完整 UUID 在提示词、派发说明与终端回显中重复出现，占用上下文窗口，并且在模型抄写时容易发生错位；模型每引用一次实体，都要复制一个 36 字符的随机串。
+
+仓库内已经存在两类短标识的既有模式，说明短句柄方向与现有设计一致。第一类是 Decision 的本地短 id：~DecisionKey::short_id~ 返回 ~dec-<N>~，~qualified_id~ 返回 ~<agent_short>/dec-<N>~（~crates/herdr-core/src/orchestration/core_store/decisions.rs~ 第 36-42 行），存储键保持 ~<owner_agent_uuid>:<seq>~（第 34-36 行），解析入口 ~resolve_decision_key~ 在 ~crates/herdr-core/src/api/orchestration/core_sm_api.rs~ 第 48-56 行把 ~dec-<N>~ 与调用方 ~actor_agent_uuid~ 组合成存储键。第二类是 Decision 选项的语义 slug：~validate_option_slug~（~decisions.rs~ 第 45-57 行）要求 ~[a-z0-9_]+~、长度不小于 2、不含连字符、不形如 UUID，并以 ~invalid_params~ 拒绝违规值。此外 ~api/orchestration/delegate/modes.rs~ 第 60-98 行的 ~resolve_leaf~ 已经示范了“完整 id、位置、唯一前缀”三种输入并存且歧义时显式报错的解析方式。本提案把这两类既有模式推广到 ~Agent~ 与 ~Node~，不引入第三套标识体系。
+
+* 现有标识核查结论
+
+以下结论来自只读核查，锚点均相对仓库根目录。
+
+- ~Node~：~NodeRow.node_uuid~ 是 ~BTreeMap~ 键（~orchestration/core_sm/mod.rs~ 第 135-137 行，~orchestration/core_store/mod.rs~ 第 81-82 行），~insert_node~ 以 ~node_uuid~ 重复为拒绝条件（~core_store/mod.rs~ 第 281-290 行）。~NodeRow~ 没有任何名称或显示字段。
+- ~Agent~：~AgentRow~ 含 ~agent_uuid~ 与 ~display_name~（~core_sm/mod.rs~ 第 423-426 行）。~display_name~ 当前由 ~api/orchestration/delegate.rs~ 第 893 行生成，格式为 ~<role> (<run_id 前 8 位>)~，例如 ~worker (0123abcd)~；它只在 ~agent.children~ / ~agent.parent~ 的紧凑摘要中作为一行摘要出现（~core_sm_api.rs~ 第 71 与 84 行，~collab/mod.rs~ 第 262-274 行），从未参与解析。~AgentRow.agent_uuid~ 的值直接取自 ~run_id~（~delegate.rs~ 第 501 行生成 ~random_hex~，第 891 行用作键）。
+- ~Group~：~GroupRow.group_uuid~ 为键（~core_sm/mod.rs~ 第 594-596 行），含 ~owner_agent_uuid~ 与 ~member_agent_uuids~。~Group~ 的 ~title~ 与 ~description~ 由 item 128（~torcho-dispatch-scope~）定义，属于展示元数据，不是身份。
+- ~Decision~：主键为 ~(owner_agent_uuid, seq)~，持久化于 ~decisions~ 与 ~decision_seq~ 两个 ~BTreeMap~（~core_store/mod.rs~ 第 92-94 行）；短 id ~dec-<N>~ 只在 ~actor~ 上下文内唯一。
+- ~Worktree~：核心状态中没有独立实体行，只有 ~worktree_bindings: BTreeMap<worktree_uuid, agent_uuid>~（~core_store/mod.rs~ 第 89-90 行）以及 ~AgentRow.worktree_uuid~ 指针；~workspace_id~ 即 ~worktree_uuid~（~workspace/mod.rs~ 第 836-861 行）。
+- 持久化文件 ~CoreStateFile~ 带 ~#[serde(deny_unknown_fields)]~（~core_store/mod.rs~ 第 77-78 行），新增字段必须提升 ~format_version~ 并按“不做兼容与回退”原则处理旧文件。
+
+* What Changes
+
+本变更属于纯规划阶段：只创建 ~.openspec.yaml~（临时 ~skip_specs: true~）与本 ~proposal.org~，不修改业务代码、不执行 Cargo 构建、不编写 ~design.org~、~specs/~ 与 ~tasks.org~。
+
+** 内部主键保持不可变 UUID
+
+~agent_uuid~、~node_uuid~、~group_uuid~、~worktree_uuid~ 与 ~(owner_agent_uuid, seq)~ 继续作为唯一主键。持久化文件、~revision~ CAS 比较、~insert_*~ 去重、~code_writers~ 与 ~node_queue~ 等跨实体引用字段、审计记录中的 ~decided_by~ 与 ~winner_agent_uuid~ 全部保持 UUID，不新增任何以短句柄为键的持久化结构。实体重命名只改句柄属性，不触及任何引用。
+
+** 新增作用域内唯一的短语义句柄
+
+为 ~AgentRow~ 与 ~NodeRow~ 各增加一个句柄属性，由机器在实体创建时生成并持久化，格式沿用 Decision 的 ~dec-<N>~ 模式：~<role>-<seq>~ 与 ~node-<seq>~，其中 ~<role>~ 取自创建时的工作角色名（与 ~display_name~ 前缀同源），~<seq>~ 由与 ~decision_seq~ 同构的按作用域计数器分配，计数器持久化且单调递增，不回收已删除实体的序号。句柄在作用域内唯一；作用域默认为一台 core 的持久化状态，跨 core 或跨机器引用仍使用 UUID。可选的自定义 slug 若被采纳，必须通过 ~validate_option_slug~ 的同一校验，并在作用域内唯一，冲突时以 ~invalid_params~ 拒绝，不做自动加后缀。
+
+** 解析入口同时接受短句柄与完整 UUID
+
+面向模型的 CLI 参数与 RPC 参数（~agent_uuid~、~node_uuid~、~--actor~、~--owner~、~--node~ 等）在入口处统一解析：形如完整 UUID 的值按原路径精确查找；形如句柄的值在作用域索引中查找；命中唯一实体则返回其 UUID 并继续既有逻辑，命中零个则 ~not_found~，命中多个则 ~invalid_params~ 并列出全部候选及其 UUID。解析只发生在输入边界，状态机、守卫与 ~core_store~ 内部一律只见 UUID，与 ~docs/design-principles.org~ 的“在拥有数据的边界校验一次，向内传递类型化值”一致。
+
+** 输出与事件摘要附带句柄
+
+~torcho agent children~ / ~agent parent~ 的紧凑摘要、Decision 的 ~DecisionView.short_id~、派发回执与停车提示等面向模型的输出，在保留 UUID 字段的同时并列输出句柄，让模型在下一次调用时可以直接抄写短句柄。监督手册（~crates/herdr-core/src/skill/supervision.md~）中的示例同步改为句柄形式并保留一处 UUID 示例。
+
+* 预期收益与边界
+
+句柄长度目标为 6 到 16 个字符，相对 36 字符的 UUID 每次引用节省约 20 到 30 个字符；在一次含十余次实体引用的派发或决策往返中，节省量在数百字符量级。该数字是按字符计的估算，实际 token 节省取决于分词器，设计阶段需要以真实输出样本测量后再写入 ~design.org~。
+
+边界如下：
+
+- 已有脚本中以 UUID 调用 ~torcho~ 的路径行为不变，UUID 永远是合法输入且优先级最高；本变更不删除、不缩写任何现有输出中的 UUID 字段。
+- 句柄只在作用域内有意义，跨机器、跨 core、写入审计与权威记录的引用保持 UUID。
+- 句柄不是身份：两个历史实体先后持有相同句柄的情况由序号不回收规则排除，但句柄不进入任何 guard、invariant 或 CAS 比较。
+- 不为句柄提供前缀匹配或模糊匹配；唯一前缀匹配仍只属于既有 ~leaf_id~ 解析。
+- 不覆盖 ~Group~ 与 ~Worktree~ 的默认行为留待 Open Questions 决定，本提案默认只为 ~Agent~ 与 ~Node~ 生成句柄。
+
+* Capabilities
+
+** New Capabilities
+
+- ~orchestration/semantic-handles~：Agent 与 Node 的作用域内唯一短句柄生成、持久化、双形式解析与歧义显式报错，以及面向模型输出的句柄并列输出。
+
+** Modified Capabilities
+
+待设计阶段确认；预计 ~orchestration/roles-and-reports~ 的紧凑摘要与 ~orchestration/direct-delegate~ 的输入解析需要增量修订。
+
+* Impact
+
+本阶段只落盘规划文档，不改变运行时行为。实施阶段的影响面为 ~core_sm~ 的行结构、~core_store~ 的持久化 schema（含 ~format_version~）、~api~ 层输入解析、~cli~ 输出投影与监督手册；OpenRPC 快照需按 ~HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0~ 再生成。
+
+* Open Questions
+
+- 命名格式：采用 ~<role>-<seq>~（与 ~display_name~ 前缀同源）还是统一前缀 ~agt-<seq>~ / ~node-<seq>~？是否允许创建时传入自定义 slug？
+- 作用域：句柄默认按一台 core 的持久化状态唯一，还是按父 Agent 子树唯一（类似 ~dec-<N>~ 只在 owner 内唯一）？前者命令更短且无歧义，后者与 Decision 既有模式一致但需要限定上下文。
+- 覆盖范围：是否同时为 ~Group~ 与 ~Worktree~ 生成句柄？~Group~ 已有 ~title~ 展示元数据，~Worktree~ 在核心状态中没有独立实体行，二者都需要先决定是否补建实体属性。
+- 输出策略：句柄是并列追加到现有输出，还是在非 ~--verbose~ 模式下替代 UUID 字段？替代会改变现有 JSON 消费方的契约。
