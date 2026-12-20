@@ -15,6 +15,7 @@ pub mod dispatch_scope;
 pub mod docs;
 pub mod git;
 pub mod graph;
+pub mod handles;
 pub mod identity;
 pub mod occupancy;
 pub mod persistence;

@@ -1,0 +1,85 @@
+use super::*;
+
+#[test]
+fn handle_seq_allocates_independently_and_monotonically() {
+    let mut seq = HandleSeq::new();
+    let worker_cat = agent_category("worker");
+    let reviewer_cat = agent_category("reviewer");
+
+    assert_eq!(seq.current(&worker_cat), 0);
+    assert_eq!(seq.next(&worker_cat), 1);
+    assert_eq!(seq.next(NODE_CATEGORY), 1);
+    assert_eq!(seq.next(NODE_CATEGORY), 2);
+    assert_eq!(seq.next(&reviewer_cat), 1);
+    assert_eq!(seq.next(&worker_cat), 2);
+    assert_eq!(seq.next(NODE_CATEGORY), 3);
+
+    assert_eq!(seq.current(&worker_cat), 2);
+    assert_eq!(seq.current(&reviewer_cat), 1);
+    assert_eq!(seq.current(NODE_CATEGORY), 3);
+
+    let json = serde_json::to_value(&seq).expect("serialize HandleSeq");
+    assert_eq!(
+        json,
+        serde_json::json!({
+            "agent:reviewer": 1,
+            "agent:worker": 2,
+            "node": 3,
+        })
+    );
+    let roundtrip: HandleSeq = serde_json::from_value(json).expect("deserialize HandleSeq");
+    assert_eq!(roundtrip, seq);
+    assert_eq!(roundtrip.as_map().len(), 3);
+}
+
+#[test]
+fn role_token_validates_and_names_rejected_role() {
+    assert_eq!(role_token("worker").unwrap(), "worker");
+    assert_eq!(role_token(" worker ").unwrap(), "worker");
+    assert_eq!(role_token("role_2").unwrap(), "role_2");
+
+    for bad in [
+        "A",
+        "foo-bar",
+        "_worker",
+        "worker_",
+        "550e8400-e29b-41d4-a716-446655440000",
+        "0123456789abcdef0123456789abcdef",
+    ] {
+        let err = role_token(bad).expect_err(&format!("expected rejection for {bad}"));
+        assert_eq!(err.kind, "invalid_params", "{bad}: {err:?}");
+        assert!(err.message.contains(bad), "error message must name role {bad:?}: {}", err.message);
+    }
+}
+
+#[test]
+fn formatting_and_handle_ref_match_contract() {
+    assert_eq!(agent_handle("worker", 1), "worker-1");
+    assert_eq!(agent_handle("reviewer", 12), "reviewer-12");
+    assert_eq!(node_handle(3), "node-3");
+
+    assert_eq!(HandleRef::Agent("abc".into()), HandleRef::Agent("abc".into()));
+    assert_ne!(HandleRef::Agent("abc".into()), HandleRef::Node("abc".into()));
+}
+
+#[test]
+fn is_canonical_id_distinguishes_uuids_random_hex_and_handles() {
+    assert!(is_canonical_id("550e8400-e29b-41d4-a716-446655440000"));
+    assert!(is_canonical_id("550E8400-E29B-41D4-A716-446655440000"));
+    assert!(is_canonical_id("0123456789abcdef0123456789abcdef"));
+
+    for non_canonical in [
+        "worker-1",
+        "node-3",
+        "worker-99",
+        "0123456789abcdef0123456789abcde",
+        "0123456789abcdef0123456789abcdef0",
+        "0123456789ABCDEF0123456789ABCDEF",
+        "550e8400-e29b-41d4-a716-44665544000",
+        "550e8400e29b-41d4-a716-446655440000",
+        "550e8400-e29b-41d4-a716-44665544000g",
+        "",
+    ] {
+        assert!(!is_canonical_id(non_canonical), "expected false for {non_canonical:?}");
+    }
+}
