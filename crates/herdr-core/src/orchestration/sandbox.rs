@@ -172,6 +172,8 @@ pub struct SandboxPlan {
     pub allow_read: Vec<PathBuf>,
     pub deny_read: Vec<PathBuf>,
     pub reallow_read_files: Vec<PathBuf>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reallow_read_dirs: Vec<PathBuf>,
     pub allow_write: Vec<PathBuf>,
     pub deny_write: Vec<PathBuf>,
     pub deny_write_regexes: Vec<String>,
@@ -306,6 +308,7 @@ impl SandboxPlan {
                 allow_read: Vec::new(),
                 deny_read,
                 reallow_read_files: Vec::new(),
+                reallow_read_dirs: Vec::new(),
                 allow_write: Vec::new(),
                 deny_write,
                 deny_write_regexes,
@@ -372,11 +375,23 @@ impl SandboxPlan {
         let mut seen = BTreeSet::new();
         allow_write.retain(|p| seen.insert(p.clone()));
 
+        let mut reallow_read_dirs = Vec::new();
+        if deny_read.iter().any(|d| d != &paths.coordinator_token && paths.sandbox_tmpdir.starts_with(d)) {
+            if paths.coordinator_token.starts_with(&paths.sandbox_tmpdir) {
+                return Err(sandbox_policy_invalid("sandbox_tmpdir must not contain coordinator_token"));
+            }
+            if paths.user_secret_dirs.iter().any(|d| d.starts_with(&paths.sandbox_tmpdir)) {
+                return Err(sandbox_policy_invalid("sandbox_tmpdir must not contain user_secret_dirs"));
+            }
+            reallow_read_dirs.push(paths.sandbox_tmpdir.clone());
+        }
+
         Ok(SandboxPlan {
             effective_mode,
             allow_read,
             deny_read,
             reallow_read_files: vec![paths.role_file.clone()],
+            reallow_read_dirs,
             allow_write,
             deny_write,
             deny_write_regexes,

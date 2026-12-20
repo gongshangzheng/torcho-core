@@ -112,11 +112,15 @@ pub fn render_sbpl(plan: &SandboxPlan) -> Result<String, RpcError> {
         }
         let _ = writeln!(out, ")");
     }
-    if !plan.reallow_read_files.is_empty() {
+    if !plan.reallow_read_files.is_empty() || !plan.reallow_read_dirs.is_empty() {
         let _ = writeln!(out, "(allow file-read*");
         for path in &plan.reallow_read_files {
             let escaped = escape_sbpl_literal(path)?;
             let _ = writeln!(out, "  (literal \"{escaped}\")");
+        }
+        for path in &plan.reallow_read_dirs {
+            let escaped = escape_sbpl_literal(path)?;
+            let _ = writeln!(out, "  (subpath \"{escaped}\")");
         }
         let _ = writeln!(out, ")");
     }
