@@ -1,0 +1,376 @@
+use super::*;
+use crate::orchestration::core_sm::{AgentRow, AgentState, AgentWindowMode, NodeRow, NodeState};
+use crate::orchestration::sandbox::EnforcementState;
+use std::path::PathBuf;
+
+fn scratch(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("hc-batch-{tag}-{}", crate::platform::random_hex()));
+    std::fs::create_dir_all(&dir).expect("scratch dir");
+    dir
+}
+
+fn scope(core_id: &str, store_id: &str, request_id: &str) -> BatchScopeKey {
+    BatchScopeKey::new(core_id, store_id, request_id)
+}
+
+fn sample_commit_input(batch_id: &str, core_id: &str, store_id: &str, request_id: &str) -> BatchCommitInput {
+    BatchCommitInput {
+        batch_id: batch_id.into(),
+        scope: scope(core_id, store_id, request_id),
+        repo_id: "repo-1".into(),
+        changes: vec!["change-a".into()],
+        defaults: BatchDefaults {
+            role: Some("worker".into()),
+            program: Some("claude".into()),
+            accept: Some("cargo test".into()),
+            worktree_uuid: None,
+        },
+        items: vec![
+            BatchCommitItem {
+                task: BatchTaskIdentity::OpenSpec { change: "change-a".into(), org_id: "org-1".into() },
+                overrides: BatchItemOverride { worktree_uuid: Some("wt-1".into()), ..Default::default() },
+                node_uuid: Some("n1".into()),
+                agent_uuid: Some("a1".into()),
+                attempt: Some(1),
+            },
+            BatchCommitItem {
+                task: BatchTaskIdentity::Direct { task_key: "direct_2".into() },
+                overrides: BatchItemOverride {
+                    role: Some("reviewer".into()),
+                    worktree_uuid: Some("wt-2".into()),
+                    ..Default::default()
+                },
+                node_uuid: Some("n2".into()),
+                agent_uuid: Some("a2".into()),
+                attempt: Some(1),
+            },
+        ],
+        source_sha256: BTreeMap::from([("change-a".into(), "abcdef012345".into())]),
+        scope_digest: Some("deadbeef".into()),
+        now_ms: 1000,
+    }
+}
+
+fn node(id: &str, state: NodeState) -> NodeRow {
+    NodeRow {
+        node_uuid: id.into(),
+        revision: 0,
+        state,
+        attempt: 1,
+        queue_reservation: None,
+        wait: None,
+        acceptance_gate: Some("cargo test".into()),
+        code_writers: BTreeSet::new(),
+        deterministic_receipt: None,
+    }
+}
+
+fn agent(id: &str, state: AgentState, worktree: Option<&str>) -> AgentRow {
+    AgentRow {
+        agent_uuid: id.into(),
+        display_name: id.into(),
+        revision: 0,
+        state,
+        parent_agent_uuid: None,
+        worktree_uuid: worktree.map(str::to_string),
+        node_queue: Vec::new(),
+        inbox: Vec::new(),
+        worktree_retention_intent_key: None,
+        revocation_epoch: 0,
+        sandbox_state: EnforcementState::Disabled,
+        window_mode: AgentWindowMode::Visible,
+        terminal_address: None,
+    }
+}
+
+fn terminal_core() -> CoreStore {
+    let mut core = CoreStore::empty();
+    core.insert_node(node("n1", NodeState::Completed)).unwrap();
+    core.insert_node(node("n2", NodeState::Cancelled)).unwrap();
+    core.insert_agent(agent("a1", AgentState::Retired, Some("wt-1"))).unwrap();
+    core.insert_agent(agent("a2", AgentState::Retired, Some("wt-2"))).unwrap();
+    core
+}
+
+#[test]
+fn fingerprint_is_stable_sensitive_and_cannot_be_overridden() {
+    let base = sample_commit_input("b1", "core-1", "store-1", "req-1").fingerprint_input();
+    let fp = compute_content_fingerprint(&base).unwrap();
+    assert_eq!(fp.content_fingerprint().len(), 64);
+
+    // Reordering items and normalizing whitespace/role casing yields the exact same digest.
+    let mut reordered = base.clone();
+    reordered.items.reverse();
+    reordered.defaults.role = Some("  WORKER ".into());
+    reordered.source_sha256.insert("change-a".into(), "ABCDEF012345".into());
+    assert_eq!(compute_content_fingerprint(&reordered).unwrap().content_fingerprint(), fp.content_fingerprint());
+
+    // Every covered field changes the SHA-256 fingerprint.
+    let mut diff_core = base.clone();
+    diff_core.scope.core_id = "core-2".into();
+    assert_ne!(compute_content_fingerprint(&diff_core).unwrap().content_fingerprint(), fp.content_fingerprint());
+
+    let mut diff_store = base.clone();
+    diff_store.scope.store_id = "store-2".into();
+    assert_ne!(compute_content_fingerprint(&diff_store).unwrap().content_fingerprint(), fp.content_fingerprint());
+
+    let mut diff_repo = base.clone();
+    diff_repo.repo_id = "repo-2".into();
+    assert_ne!(compute_content_fingerprint(&diff_repo).unwrap().content_fingerprint(), fp.content_fingerprint());
+
+    let mut diff_default = base.clone();
+    diff_default.defaults.program = Some("codex".into());
+    assert_ne!(compute_content_fingerprint(&diff_default).unwrap().content_fingerprint(), fp.content_fingerprint());
+
+    let mut diff_override = base.clone();
+    diff_override.items[0].overrides.accept = Some("cargo check".into());
+    assert_ne!(compute_content_fingerprint(&diff_override).unwrap().content_fingerprint(), fp.content_fingerprint());
+
+    let mut diff_wt = base.clone();
+    diff_wt.items[0].overrides.worktree_uuid = Some("wt-9".into());
+    assert_ne!(compute_content_fingerprint(&diff_wt).unwrap().content_fingerprint(), fp.content_fingerprint());
+
+    let mut diff_sha = base.clone();
+    diff_sha.source_sha256.insert("change-a".into(), "000000".into());
+    assert_ne!(compute_content_fingerprint(&diff_sha).unwrap().content_fingerprint(), fp.content_fingerprint());
+
+    let mut diff_scope = base.clone();
+    diff_scope.scope_digest = Some("cafebabe".into());
+    assert_ne!(compute_content_fingerprint(&diff_scope).unwrap().content_fingerprint(), fp.content_fingerprint());
+
+    let mut diff_change = base.clone();
+    diff_change.changes.push("change-b".into());
+    assert_ne!(compute_content_fingerprint(&diff_change).unwrap().content_fingerprint(), fp.content_fingerprint());
+
+    // OpenSpec org_id and Direct task_key namespaces never collide.
+    let openspec_only = BatchFingerprintInput {
+        scope: scope("core-1", "store-1", "req-ns"),
+        repo_id: "repo-1".into(),
+        changes: vec!["c".into()],
+        defaults: BatchDefaults::default(),
+        items: vec![BatchFingerprintItem {
+            task: BatchTaskIdentity::OpenSpec { change: "c".into(), org_id: "same_id".into() },
+            overrides: BatchItemOverride::default(),
+        }],
+        source_sha256: BTreeMap::new(),
+        scope_digest: None,
+    };
+    let direct_only = BatchFingerprintInput {
+        items: vec![BatchFingerprintItem {
+            task: BatchTaskIdentity::Direct { task_key: "same_id".into() },
+            overrides: BatchItemOverride::default(),
+        }],
+        changes: vec!["c".into()],
+        ..openspec_only.clone()
+    };
+    assert_ne!(
+        compute_content_fingerprint(&openspec_only).unwrap().content_fingerprint(),
+        compute_content_fingerprint(&direct_only).unwrap().content_fingerprint()
+    );
+
+    // Caller cannot supply or override content_fingerprint or inject credentials.
+    let injected = serde_json::json!({
+        "scope": { "core_id": "core-1", "store_id": "store-1", "request_id": "req-1" },
+        "repo_id": "repo-1",
+        "items": [{ "task": { "source": "direct", "task_key": "t1" } }],
+        "content_fingerprint": "00".repeat(32)
+    });
+    assert!(serde_json::from_value::<BatchFingerprintInput>(injected).is_err());
+
+    let injected_commit = serde_json::json!({
+        "batch_id": "b1",
+        "scope": { "core_id": "core-1", "store_id": "store-1", "request_id": "req-1" },
+        "repo_id": "repo-1",
+        "items": [{ "task": { "source": "direct", "task_key": "t1" } }],
+        "now_ms": 1,
+        "content_fingerprint": "00".repeat(32)
+    });
+    assert!(serde_json::from_value::<BatchCommitInput>(injected_commit).is_err());
+
+    let injected_token = serde_json::json!({
+        "scope": { "core_id": "core-1", "store_id": "store-1", "request_id": "req-1" },
+        "repo_id": "repo-1",
+        "items": [{ "task": { "source": "direct", "task_key": "t1" }, "overrides": { "bearer_token": "secret" } }]
+    });
+    assert!(serde_json::from_value::<BatchFingerprintInput>(injected_token).is_err());
+}
+
+#[test]
+fn pre_commit_refusals_leave_no_record_and_allow_retry() {
+    let mut table = BatchTable::empty();
+
+    let mut missing_req = sample_commit_input("b1", "core-1", "store-1", "  ");
+    assert!(table.commit(&missing_req).is_err());
+    assert!(table.is_empty());
+
+    missing_req.scope.request_id = "req-1".into();
+    missing_req.items.push(missing_req.items[0].clone());
+    assert!(table.commit(&missing_req).is_err());
+    assert!(table.is_empty());
+
+    let mut bad_role = sample_commit_input("b1", "core-1", "store-1", "req-1");
+    bad_role.defaults.role = Some("admin".into());
+    assert!(table.commit(&bad_role).is_err());
+    assert!(table.is_empty());
+
+    let mut bad_direct = sample_commit_input("b1", "core-1", "store-1", "req-1");
+    bad_direct.items[1].task = BatchTaskIdentity::Direct { task_key: "-invalid".into() };
+    assert!(table.commit(&bad_direct).is_err());
+    assert!(table.is_empty());
+
+    // Retrying with the same request_id once valid succeeds cleanly.
+    let valid = sample_commit_input("b1", "core-1", "store-1", "req-1");
+    assert!(matches!(table.commit(&valid).unwrap(), CommitOutcome::Committed(_)));
+    assert_eq!(table.records.len(), 1);
+    assert_eq!(table.idempotency.len(), 1);
+}
+
+#[test]
+fn lookup_distinguishes_miss_in_progress_hit_and_conflict() {
+    let mut table = BatchTable::empty();
+    let input = sample_commit_input("b1", "core-1", "store-1", "req-1");
+    let fp = compute_content_fingerprint(&input.fingerprint_input()).unwrap();
+
+    assert_eq!(table.lookup(&input.scope, fp.content_fingerprint()).unwrap(), IdempotencyLookup::Miss);
+
+    let CommitOutcome::Committed(rec) = table.commit(&input).unwrap() else {
+        panic!("expected committed");
+    };
+    assert_eq!(rec.status, BatchStatus::InProgress);
+
+    // Same content while still processing returns InProgress.
+    assert!(matches!(table.lookup(&input.scope, fp.content_fingerprint()).unwrap(), IdempotencyLookup::InProgress(_)));
+    assert!(matches!(table.commit(&input).unwrap(), CommitOutcome::InProgress(_)));
+
+    // Different content while processing returns Conflict (idempotency_conflict on commit).
+    let mut modified = input.clone();
+    modified.batch_id = "b2".into();
+    modified.defaults.accept = Some("cargo clippy".into());
+    let mod_fp = compute_content_fingerprint(&modified.fingerprint_input()).unwrap();
+    assert!(matches!(
+        table.lookup(&input.scope, mod_fp.content_fingerprint()).unwrap(),
+        IdempotencyLookup::Conflict { .. }
+    ));
+    assert_eq!(table.commit(&modified).unwrap_err().kind, KIND_IDEMPOTENCY_CONFLICT);
+    assert_eq!(table.records.len(), 1);
+
+    // Mark both items started -> BatchStatus::Started -> same content returns Hit/Replayed.
+    let t1 = input.items[0].task.clone();
+    let t2 = input.items[1].task.clone();
+    let rec_mut = table.get_mut(&input.scope).unwrap();
+    rec_mut
+        .record_item_outcome(&t1, BatchItemState::Started, Some(1), Some("dispatch_start".into()), None, 1010)
+        .unwrap();
+    rec_mut
+        .record_item_outcome(&t2, BatchItemState::Started, Some(1), Some("dispatch_start".into()), None, 1020)
+        .unwrap();
+    assert_eq!(rec_mut.status, BatchStatus::Started);
+
+    assert!(matches!(table.lookup(&input.scope, fp.content_fingerprint()).unwrap(), IdempotencyLookup::Hit(_)));
+    assert!(matches!(table.commit(&input).unwrap(), CommitOutcome::Replayed(_)));
+    assert_eq!(table.commit(&modified).unwrap_err().kind, KIND_IDEMPOTENCY_CONFLICT);
+}
+
+#[test]
+fn cross_core_and_cross_store_isolation() {
+    let mut table = BatchTable::empty();
+    let input = sample_commit_input("b1", "core-a", "store-1", "req-shared");
+    let fp_a = compute_content_fingerprint(&input.fingerprint_input()).unwrap();
+    table.commit(&input).unwrap();
+
+    let other_core = scope("core-b", "store-1", "req-shared");
+    let other_store = scope("core-a", "store-2", "req-shared");
+    assert_eq!(table.lookup(&other_core, fp_a.content_fingerprint()).unwrap(), IdempotencyLookup::Miss);
+    assert_eq!(table.lookup(&other_store, fp_a.content_fingerprint()).unwrap(), IdempotencyLookup::Miss);
+    assert_eq!(table.get(&other_core).unwrap_err().kind, KIND_BATCH_NOT_FOUND);
+    assert_eq!(table.get(&other_store).unwrap_err().kind, KIND_BATCH_NOT_FOUND);
+
+    // Length-prefixed storage_key cannot collide across colon boundaries.
+    let k1 = scope("a:b", "c", "r").storage_key();
+    let k2 = scope("a", "b:c", "r").storage_key();
+    assert_ne!(k1, k2);
+}
+
+#[test]
+fn cleanup_blocks_non_terminal_and_commits_without_half_state() {
+    let dir = scratch("cleanup");
+    let mut table = BatchTable::empty();
+    let input = sample_commit_input("b1", "core-1", "store-1", "req-1");
+    table.commit(&input).unwrap();
+
+    let t1 = input.items[0].task.clone();
+    let t2 = input.items[1].task.clone();
+    let core_terminal = terminal_core();
+
+    // Still InProgress blocks cleanup even if store rows are terminal.
+    assert_eq!(table.cleanup(&input.scope, &core_terminal).unwrap_err().kind, KIND_BATCH_CLEANUP_BLOCKED);
+
+    let rec = table.get_mut(&input.scope).unwrap();
+    rec.record_item_outcome(&t1, BatchItemState::Started, Some(1), None, None, 1001).unwrap();
+    rec.record_item_outcome(&t2, BatchItemState::Failed, Some(1), Some("spawn".into()), Some("boom".into()), 1002)
+        .unwrap();
+    assert_eq!(rec.status, BatchStatus::Partial);
+
+    // Non-terminal Node blocks cleanup.
+    for state in [NodeState::Pending, NodeState::Ready, NodeState::Active, NodeState::Waiting, NodeState::Verifying] {
+        let mut core = terminal_core();
+        core.state_mut().nodes.get_mut("n1").unwrap().state = state;
+        assert_eq!(table.cleanup(&input.scope, &core).unwrap_err().kind, KIND_BATCH_CLEANUP_BLOCKED);
+    }
+
+    // Active / non-Retired Agent blocks cleanup.
+    for state in [
+        AgentState::Created,
+        AgentState::Ready,
+        AgentState::Idle,
+        AgentState::Active,
+        AgentState::Retiring,
+        AgentState::Failed,
+        AgentState::Quarantined,
+    ] {
+        let mut core = terminal_core();
+        core.state_mut().agents.get_mut("a2").unwrap().state = state;
+        assert_eq!(table.cleanup(&input.scope, &core).unwrap_err().kind, KIND_BATCH_CLEANUP_BLOCKED);
+    }
+
+    // Remaining worktree binding blocks cleanup.
+    let mut core_bound = terminal_core();
+    core_bound.state_mut().worktree_bindings.insert("wt-1".into(), "a1".into());
+    assert_eq!(table.cleanup(&input.scope, &core_bound).unwrap_err().kind, KIND_BATCH_CLEANUP_BLOCKED);
+
+    // Missing referenced Node blocks cleanup.
+    let mut core_missing = terminal_core();
+    core_missing.state_mut().nodes.remove("n1");
+    assert_eq!(table.cleanup(&input.scope, &core_missing).unwrap_err().kind, KIND_BATCH_CLEANUP_BLOCKED);
+
+    // Failed persistence leaves both idempotency and records intact (no half-state).
+    table.save(&dir).unwrap();
+    let err = table
+        .cleanup_in_snapshot(&input.scope, &core_terminal, |_| Err(RpcError::internal("simulated write failure")))
+        .unwrap_err();
+    assert_eq!(err.kind, "internal");
+    assert_eq!(table.records.len(), 1);
+    assert_eq!(table.idempotency.len(), 1);
+    table.check_integrity().unwrap();
+
+    // Successful snapshot cleanup removes mapping and audit record atomically.
+    let removed = table.cleanup_in_snapshot(&input.scope, &core_terminal, |next| next.save(&dir)).unwrap();
+    assert_eq!(removed.batch_id, "b1");
+    assert!(table.is_empty());
+
+    let reloaded = BatchTable::load(&dir).unwrap();
+    assert!(reloaded.is_empty());
+    reloaded.check_integrity().unwrap();
+
+    // After cleanup, the same request_id is treated as a fresh Miss.
+    let fp = compute_content_fingerprint(&input.fingerprint_input()).unwrap();
+    assert_eq!(reloaded.lookup(&input.scope, fp.content_fingerprint()).unwrap(), IdempotencyLookup::Miss);
+
+    // Serialized record contains no credential or token keys.
+    let json = serde_json::to_string(&removed).unwrap().to_ascii_lowercase();
+    for forbidden in ["token", "credential", "capability", "secret", "password", "authorization"] {
+        assert!(!json.contains(forbidden), "unexpected forbidden key {forbidden:?} in {json}");
+    }
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}
