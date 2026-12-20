@@ -231,7 +231,7 @@ mod tests {
         let path = dir.join(FILE);
         let record = chained_record();
         let table = table_with(record.clone());
-        std::fs::write(&path, serde_json::to_vec(&table.snapshot()).expect("bytes")).expect("write");
+        std::fs::write(&path, encode_file(&table.snapshot().runs).expect("v2 bytes")).expect("write");
         let loaded = Table::load(&path);
         assert!(loaded.unreadable.is_none(), "{:?}", loaded.unreadable);
         let again = loaded.get(&record.run_id, 1).expect("record");
@@ -267,9 +267,10 @@ mod tests {
         for (index, row) in cases.into_iter().enumerate() {
             let dir = scratch_dir();
             let path = dir.join(FILE);
-            std::fs::write(&path, serde_json::to_vec(&json!({"runs": [row]})).expect("bytes")).expect("write");
+            std::fs::write(&path, encode_values(&[row]).expect("v2 bytes")).expect("write");
             let loaded = Table::load(&path);
-            assert!(loaded.unreadable.is_some(), "case {index} must be unreadable");
+            let why = loaded.unreadable.as_deref().expect("case must be unreadable");
+            assert!(!why.contains("hc-runs-v2"), "case {index} failed on format instead of chain invariant: {why}");
             assert!(loaded.runs.is_empty(), "case {index} reads no record");
             std::fs::remove_dir_all(dir).expect("clean up");
         }

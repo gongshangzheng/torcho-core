@@ -126,13 +126,7 @@ impl Facts {
                             claim: step.claim.clone(),
                         })
                         .collect();
-                    (
-                        first.task.change.clone(),
-                        first.task.leaf.clone(),
-                        first.task.key(),
-                        first.claim.clone(),
-                        claims,
-                    )
+                    (first.task.change.clone(), first.task.leaf.clone(), first.task.key(), first.claim.clone(), claims)
                 } else {
                     (
                         run.task.change.clone(),
