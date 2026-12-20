@@ -94,6 +94,8 @@ pub struct CoreStateFile {
     pub decision_seq: BTreeMap<String, u64>,
     #[serde(default)]
     pub handle_seq: BTreeMap<String, u64>,
+    #[serde(default)]
+    pub batches: crate::orchestration::batch::BatchTable,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[schemars(skip)]
     pub executions: BTreeMap<String, crate::orchestration::run::Run>,
@@ -111,6 +113,7 @@ impl Default for CoreStateFile {
             decisions: BTreeMap::new(),
             decision_seq: BTreeMap::new(),
             handle_seq: BTreeMap::new(),
+            batches: crate::orchestration::batch::BatchTable::default(),
             executions: BTreeMap::new(),
         }
     }
@@ -262,10 +265,12 @@ impl CoreStore {
                 "do not auto-migrate; back up and provide format_version=2 state",
             ));
         }
+        state.batches.check_integrity()?;
         Ok(Self { state })
     }
 
     pub fn save(&self, dir: &Path) -> Result<(), RpcError> {
+        self.state.batches.check_integrity()?;
         std::fs::create_dir_all(dir)
             .map_err(|e| RpcError::internal(format!("cannot create {}: {e}", dir.display())))?;
         let path = dir.join(CORE_STATE_FILE);

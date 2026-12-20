@@ -656,12 +656,12 @@ async fn plan_writes_nothing() {
     let before: Vec<Option<Vec<u8>>> = files.iter().map(|(_, path)| std::fs::read(path).ok()).collect();
     let document = serde_json::json!({
         "change": "c",
-        "graph": {"nodes": [
+        "graph": {"sourceSha256": "fixture-sha256", "nodes": [
             {"id": "id-1.1", "position": "1.1", "title": "A", "role": "leaf", "state": "TODO",
-             "files": ["a.rs"], "entry": {"ready": true, "blockedBy": []},
+             "files": ["a.rs"], "resources": [], "entry": {"ready": true, "blockedBy": []},
              "delivery": {"delivered": false, "closed": false, "cancelled": false}},
             {"id": "id-1.9", "position": "1.9", "title": "Z", "role": "leaf", "state": "TODO",
-             "files": ["z.rs"], "entry": {"ready": true, "blockedBy": []},
+             "files": ["z.rs"], "resources": [], "entry": {"ready": true, "blockedBy": []},
              "delivery": {"delivered": false, "closed": false, "cancelled": false}}
         ], "diagnostics": []}
     })

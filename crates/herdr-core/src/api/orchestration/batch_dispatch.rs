@@ -3,7 +3,7 @@ use std::path::Path;
 
 use crate::orchestration::admission::{self, BatchScope, Facts, Graphs, Sample, Target, WorktreeHolding};
 use crate::orchestration::batch::{
-    self, BatchCommitInput, BatchItemState, BatchRecord, BatchScopeKey, BatchTable, BatchTaskIdentity, CommitOutcome,
+    self, BatchCommitInput, BatchItemState, BatchRecord, BatchScopeKey, BatchTaskIdentity, CommitOutcome,
     IdempotencyLookup,
 };
 use crate::orchestration::core_store::{AdmissionTx, CoreStore, DispatchStartTx};
@@ -16,7 +16,6 @@ use crate::rpc::RpcError;
 #[derive(Clone, Debug, Default)]
 pub(super) struct DispatchSnapshot {
     pub core: CoreStore,
-    pub batches: BatchTable,
 }
 
 pub(super) struct PreparedBatch {
@@ -106,7 +105,7 @@ pub(super) fn admit(
     persist: impl FnOnce(&DispatchSnapshot) -> Result<(), RpcError>,
 ) -> Result<CommitOutcome, RpcError> {
     let normalized = batch::compute_content_fingerprint(&prepared.input.fingerprint_input())?;
-    match snapshot.batches.lookup(&normalized.scope, normalized.content_fingerprint())? {
+    match snapshot.core.state().batches.lookup(&normalized.scope, normalized.content_fingerprint())? {
         IdempotencyLookup::Hit(record) => return Ok(CommitOutcome::Replayed(record.clone())),
         IdempotencyLookup::InProgress(record) => return Ok(CommitOutcome::InProgress(record.clone())),
         IdempotencyLookup::Conflict { .. } => {
@@ -207,7 +206,7 @@ pub(super) fn admit(
             return Err(RpcError::invalid_params("admission attempt does not match node"));
         }
     }
-    let outcome = next.batches.commit(&prepared.input)?;
+    let outcome = next.core.state_mut().batches.commit(&prepared.input)?;
     persist(&next)?;
     *snapshot = next;
     Ok(outcome)
@@ -228,7 +227,7 @@ pub(super) fn start_item(
     persist: impl Fn(&DispatchSnapshot) -> Result<(), RpcError>,
     start: impl FnOnce(u32) -> Result<(), StartFailure>,
 ) -> Result<BatchRecord, RpcError> {
-    let record = snapshot.batches.get(scope)?;
+    let record = snapshot.core.state().batches.get(scope)?;
     let item = record
         .items
         .iter()
@@ -246,7 +245,7 @@ pub(super) fn start_item(
     let receipt = match next.core.tx_dispatch_start(tx) {
         Ok(receipt) => receipt,
         Err(error) => {
-            next.batches.get_mut(scope)?.record_item_outcome(
+            next.core.state_mut().batches.get_mut(scope)?.record_item_outcome(
                 task,
                 BatchItemState::Failed,
                 None,
@@ -256,10 +255,10 @@ pub(super) fn start_item(
             )?;
             persist(&next)?;
             *snapshot = next;
-            return Ok(snapshot.batches.get(scope)?.clone());
+            return Ok(snapshot.core.state().batches.get(scope)?.clone());
         }
     };
-    next.batches.get_mut(scope)?.record_item_outcome(
+    next.core.state_mut().batches.get_mut(scope)?.record_item_outcome(
         task,
         BatchItemState::Unknown,
         Some(receipt.attempt),
@@ -267,7 +266,7 @@ pub(super) fn start_item(
         Some("external start outcome pending reconciliation".into()),
         now_ms,
     )?;
-    next.batches.get_mut(scope)?.status = batch::BatchStatus::InProgress;
+    next.core.state_mut().batches.get_mut(scope)?.status = batch::BatchStatus::InProgress;
     persist(&next)?;
     *snapshot = next;
     let (state, reason) = match start(receipt.attempt) {
@@ -276,7 +275,7 @@ pub(super) fn start_item(
         Err(StartFailure::Unknown(reason)) => (BatchItemState::Unknown, Some(reason)),
     };
     let mut next = snapshot.clone();
-    next.batches.get_mut(scope)?.record_item_outcome(
+    next.core.state_mut().batches.get_mut(scope)?.record_item_outcome(
         task,
         state,
         Some(receipt.attempt),
@@ -286,7 +285,7 @@ pub(super) fn start_item(
     )?;
     persist(&next)?;
     *snapshot = next;
-    Ok(snapshot.batches.get(scope)?.clone())
+    Ok(snapshot.core.state().batches.get(scope)?.clone())
 }
 
 #[cfg(test)]

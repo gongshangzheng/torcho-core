@@ -3,6 +3,7 @@
 //! the same ordered writer so no disk IO is held against the state lock.
 
 pub mod admission;
+pub mod batch;
 pub mod audit;
 pub mod authority;
 pub mod barrier;

@@ -281,6 +281,8 @@ fn not_found(what: &str, id: &str) -> RpcError {
     )
 }
 
+pub(in crate::api) mod batch_dispatch;
+pub(in crate::api) mod batch_read;
 mod core_sm_api;
 pub(in crate::api) mod handles;
 mod delegate;
@@ -361,11 +363,9 @@ pub(super) async fn graph_list(core: Ctx<'_>, p: GraphListParams) -> Result<grap
     }
     let checkout = PathBuf::from(&p.checkout);
     let target = graph::Target { checkout: &checkout, change: &p.change };
-    let (read, accepted) = tokio::join!(graph::read_async_cached(&target), graph::accepted_async_cached(&target));
-    let source = match read {
-        Ok(leaves) => Ok(graph::GraphFacts { leaves, accepted }),
-        Err(e) => Err(e),
-    };
+    let (read, accepted) = tokio::join!(graph::read_snapshot_async_cached(&target), graph::accepted_async_cached(&target));
+    let source_sha256 = read.as_ref().ok().map(|snapshot| snapshot.source_sha256.clone());
+    let source = read.map(|snapshot| graph::GraphFacts { leaves: snapshot.leaves, accepted });
     let common = crate::orchestration::git::common_dir(&checkout).await.ok();
     let repo_id = {
         let st = core.lock();
@@ -376,7 +376,9 @@ pub(super) async fn graph_list(core: Ctx<'_>, p: GraphListParams) -> Result<grap
             .unwrap_or_default()
     };
     let (target_result, live_runs) = plan_target(core, &checkout, &p.change, &source).await?;
-    Ok(graph::report(&p.change, &repo_id, &source, &target_result, &live_runs, now_ms()))
+    let mut report = graph::report(&p.change, &repo_id, &source, &target_result, &live_runs, now_ms());
+    report.source_sha256 = source_sha256;
+    Ok(report)
 }
 
 fn load_authority_store(dir: &Path) -> Result<crate::orchestration::authority::AuthorityStore, RpcError> {

@@ -79,10 +79,8 @@ fn reads_the_cli_document() {
 #[test]
 fn a_node_without_admission_fields_is_a_typed_refusal() {
     // The minimal payload (no `--full`) omits entry, properties, files and resources.
-    let minimal = document(
-        "c",
-        r#"{"id":"a","position":"1.1","title":"A","role":"leaf","state":"TODO","dependencies":[]}"#,
-    );
+    let minimal =
+        document("c", r#"{"id":"a","position":"1.1","title":"A","role":"leaf","state":"TODO","dependencies":[]}"#);
     let reader = |_: &Path, _: &[&str]| ok(&minimal);
     let err = read(&Target { checkout: Path::new("/tmp"), change: "c" }, &reader)
         .expect_err("a leaf without the admission fields cannot be read as claiming nothing");
@@ -96,15 +94,32 @@ fn a_node_without_admission_fields_is_a_typed_refusal() {
         ("files", r#"{"id":"a","role":"leaf","resources":[],"entry":{"ready":true,"blockedBy":[]}}"#),
         ("resources", r#"{"id":"a","role":"leaf","files":[],"entry":{"ready":true,"blockedBy":[]}}"#),
         ("entry", r#"{"id":"a","role":"leaf","files":[],"resources":[]}"#),
-        ("files", r#"{"id":"a","role":"leaf","resources":[],"entry":{"ready":true,"blockedBy":[]},"properties":{"ID":"a","FILES":"src/a.rs"}}"#),
-        ("resources", r#"{"id":"a","role":"leaf","files":[],"entry":{"ready":true,"blockedBy":[]},"properties":{"ID":"a","RESOURCES":"gpu"}}"#),
-        ("files", r#"{"id":"a","role":"leaf","files":null,"resources":[],"entry":{"ready":true,"blockedBy":[]},"properties":{"ID":"a"}}"#),
-        ("resources", r#"{"id":"a","role":"leaf","files":[],"resources":null,"entry":{"ready":true,"blockedBy":[]},"properties":{"ID":"a"}}"#),
+        (
+            "files",
+            r#"{"id":"a","role":"leaf","resources":[],"entry":{"ready":true,"blockedBy":[]},"properties":{"ID":"a","FILES":"src/a.rs"}}"#,
+        ),
+        (
+            "resources",
+            r#"{"id":"a","role":"leaf","files":[],"entry":{"ready":true,"blockedBy":[]},"properties":{"ID":"a","RESOURCES":"gpu"}}"#,
+        ),
+        (
+            "files",
+            r#"{"id":"a","role":"leaf","files":null,"resources":[],"entry":{"ready":true,"blockedBy":[]},"properties":{"ID":"a"}}"#,
+        ),
+        (
+            "resources",
+            r#"{"id":"a","role":"leaf","files":[],"resources":null,"entry":{"ready":true,"blockedBy":[]},"properties":{"ID":"a"}}"#,
+        ),
         ("entry", r#"{"id":"a","role":"leaf","files":[],"resources":[],"entry":null,"properties":{"ID":"a"}}"#),
-        ("properties", r#"{"id":"a","role":"leaf","files":[],"resources":[],"entry":{"ready":true,"blockedBy":[]},"properties":null}"#),
+        (
+            "properties",
+            r#"{"id":"a","role":"leaf","files":[],"resources":[],"entry":{"ready":true,"blockedBy":[]},"properties":null}"#,
+        ),
     ] {
-        let err = read(&Target { checkout: Path::new("/tmp"), change: "c" }, &|_: &Path, _: &[&str]| ok(&document("c", node)))
-            .expect_err("a missing or null admission field refuses");
+        let err = read(&Target { checkout: Path::new("/tmp"), change: "c" }, &|_: &Path, _: &[&str]| {
+            ok(&document("c", node))
+        })
+        .expect_err("a missing or null admission field refuses");
         assert_eq!(err.kind, KIND_UNREADABLE, "{field}: {}", err.message);
         assert!(err.message.contains(&format!("`{field}`")), "{field}: {}", err.message);
     }
@@ -122,8 +137,9 @@ fn a_node_without_admission_fields_is_a_typed_refusal() {
         r#"{"id":"l0","position":"1.1","role":"leaf","state":"TODO","entry":{"ready":true,"blockedBy":[]},"properties":{"ID":"l0"}},
            {"id":"l1","position":"1.2","role":"leaf","state":"TODO","files":["src/a.rs"],"entry":{"ready":true,"blockedBy":[]},"properties":{"ID":"l1","FILES":"src/a.rs"}}"#,
     );
-    let leaves = read(&Target { checkout: Path::new("/tmp"), change: "c" }, &|_: &Path, _: &[&str]| ok(&real_bare_and_partial))
-        .expect("omitted unset files/resources are accepted when properties proves them absent");
+    let leaves =
+        read(&Target { checkout: Path::new("/tmp"), change: "c" }, &|_: &Path, _: &[&str]| ok(&real_bare_and_partial))
+            .expect("omitted unset files/resources are accepted when properties proves them absent");
     assert_eq!(leaves.len(), 2);
     assert!(leaves[0].files.is_empty() && leaves[0].resources.is_empty());
     assert_eq!(leaves[1].files, vec!["src/a.rs".to_string()]);
@@ -177,10 +193,14 @@ fn one_checkout_reads_many_changes_without_writing_into_the_repository() {
         ok(&doc)
     };
     let snapshots = read_many(&root, &["alpha", "beta"], reader);
-    assert_eq!(captured.into_inner(), vec![
-        (root.display().to_string(), "task graph --change alpha --full --json".to_string()),
-        (root.display().to_string(), "task graph --change beta --full --json".to_string()),
-    ], "one --full --json call per change, all against the same checkout");
+    assert_eq!(
+        captured.into_inner(),
+        vec![
+            (root.display().to_string(), "task graph --change alpha --full --json".to_string()),
+            (root.display().to_string(), "task graph --change beta --full --json".to_string()),
+        ],
+        "one --full --json call per change, all against the same checkout"
+    );
     let alpha = snapshots["alpha"].as_ref().expect("alpha read");
     assert_eq!(alpha.source_sha256, SHA);
     assert_eq!(alpha.leaves[0].id, "leaf-alpha");
@@ -218,7 +238,10 @@ fn one_unreadable_change_refuses_only_its_own_entry() {
         if *change == "broken" {
             Run { status: Some(1), stderr: "Change 'broken' not found".into(), ..ok("") }
         } else {
-            ok(&document(change, r#"{"id":"a","role":"leaf","files":[],"resources":[],"entry":{"ready":true,"blockedBy":[]}}"#))
+            ok(&document(
+                change,
+                r#"{"id":"a","role":"leaf","files":[],"resources":[],"entry":{"ready":true,"blockedBy":[]}}"#,
+            ))
         }
     };
     let snapshots = read_many(Path::new("/tmp"), &["fine", "broken"], &reader);
@@ -679,13 +702,17 @@ fn content_key_tracks_change_and_spec_bytes_and_arguments() {
     let edited_change = content_key_with_override(&target, &args, None).expect("key");
     assert_ne!(first, edited_change, "a change edit invalidates the key");
     std::fs::write(root.join(".torcho/tspec/specs/demo/spec.org"), "spec two\n").unwrap();
-    assert_ne!(edited_change, content_key_with_override(&target, &args, None).expect("key"), "a spec edit invalidates the key");
+    assert_ne!(
+        edited_change,
+        content_key_with_override(&target, &args, None).expect("key"),
+        "a spec edit invalidates the key"
+    );
 
     let custom = root.join("custom/tspec/changes/demo");
     std::fs::create_dir_all(&custom).unwrap();
     std::fs::write(custom.join("tasks.org"), "* TODO a\n** TODO b\n").unwrap();
-    let custom_key = content_key_with_override(&target, &args, Some(std::ffi::OsStr::new("custom/tspec")))
-        .expect("override key");
+    let custom_key =
+        content_key_with_override(&target, &args, Some(std::ffi::OsStr::new("custom/tspec"))).expect("override key");
     assert_ne!(edited_change, custom_key, "planning root override is part of the key");
     assert_eq!(
         content_key_with_override(&target, &args, Some(std::ffi::OsStr::new("../escape"))),

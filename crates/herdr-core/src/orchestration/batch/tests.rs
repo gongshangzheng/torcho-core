@@ -54,6 +54,7 @@ fn sample_commit_input(batch_id: &str, core_id: &str, store_id: &str, request_id
 fn node(id: &str, state: NodeState) -> NodeRow {
     NodeRow {
         node_uuid: id.into(),
+        handle: format!("node-{id}"),
         revision: 0,
         state,
         attempt: 1,
@@ -68,6 +69,7 @@ fn node(id: &str, state: NodeState) -> NodeRow {
 fn agent(id: &str, state: AgentState, worktree: Option<&str>) -> AgentRow {
     AgentRow {
         agent_uuid: id.into(),
+        handle: format!("worker-{id}"),
         display_name: id.into(),
         revision: 0,
         state,
@@ -344,7 +346,15 @@ fn cleanup_blocks_non_terminal_and_commits_without_half_state() {
     assert_eq!(table.cleanup(&input.scope, &core_missing).unwrap_err().kind, KIND_BATCH_CLEANUP_BLOCKED);
 
     // Failed persistence leaves both idempotency and records intact (no half-state).
-    table.save(&dir).unwrap();
+    let mut snapshot = core_terminal.clone();
+    assert_eq!(snapshot.allocate_agent_handle("worker").unwrap(), "worker-1");
+    snapshot.state_mut().batches = table.clone();
+    let handle_seq = snapshot.state().handle_seq.clone();
+    snapshot.save(&dir).unwrap();
+    let loaded = CoreStore::load(&dir).unwrap();
+    assert_eq!(loaded.state(), snapshot.state());
+    assert_eq!(loaded.state().handle_seq, handle_seq);
+    assert!(!dir.join("batches.json").exists());
     let err = table
         .cleanup_in_snapshot(&input.scope, &core_terminal, |_| Err(RpcError::internal("simulated write failure")))
         .unwrap_err();
@@ -354,11 +364,17 @@ fn cleanup_blocks_non_terminal_and_commits_without_half_state() {
     table.check_integrity().unwrap();
 
     // Successful snapshot cleanup removes mapping and audit record atomically.
-    let removed = table.cleanup_in_snapshot(&input.scope, &core_terminal, |next| next.save(&dir)).unwrap();
+    let removed = table
+        .cleanup_in_snapshot(&input.scope, &core_terminal, |next| {
+            snapshot.state_mut().batches = next.clone();
+            snapshot.save(&dir)
+        })
+        .unwrap();
     assert_eq!(removed.batch_id, "b1");
     assert!(table.is_empty());
 
-    let reloaded = BatchTable::load(&dir).unwrap();
+    let reloaded_core = CoreStore::load(&dir).unwrap();
+    let reloaded = &reloaded_core.state().batches;
     assert!(reloaded.is_empty());
     reloaded.check_integrity().unwrap();
 

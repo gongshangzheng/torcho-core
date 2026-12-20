@@ -28,6 +28,7 @@ fn fixture() -> (
         store
             .insert_node(NodeRow {
                 node_uuid: node.clone(),
+                handle: format!("node-{i}"),
                 revision: 0,
                 state: NodeState::Ready,
                 attempt: 0,
@@ -41,6 +42,7 @@ fn fixture() -> (
         store
             .insert_agent(AgentRow {
                 agent_uuid: agent.clone(),
+                handle: format!("worker-{i}"),
                 display_name: agent.clone(),
                 revision: 0,
                 state: AgentState::Ready,
@@ -120,15 +122,7 @@ fn fixture() -> (
         live_run_terminals: Some(0),
         sampled_ms: 1000,
     });
-    (
-        prepared,
-        DispatchSnapshot { core: store, batches: BatchTable::empty() },
-        items,
-        transactions,
-        targets,
-        facts,
-        sample,
-    )
+    (prepared, DispatchSnapshot { core: store }, items, transactions, targets, facts, sample)
 }
 
 #[test]
@@ -147,7 +141,7 @@ fn refusal_and_persist_failure_leave_snapshot_unchanged() {
     };
     assert!(with_lock(|| admit(&mut snapshot, &prepared, &context, |_| panic!("refusal must not persist"))).is_err());
     assert_eq!(snapshot.core.state(), &before);
-    assert!(snapshot.batches.is_empty());
+    assert!(snapshot.core.state().batches.is_empty());
     facts.startup_reconciled = true;
     let context = AdmissionContext {
         targets: &targets,
@@ -160,7 +154,7 @@ fn refusal_and_persist_failure_leave_snapshot_unchanged() {
     };
     assert!(with_lock(|| admit(&mut snapshot, &prepared, &context, |_| Err(RpcError::internal("disk")))).is_err());
     assert_eq!(snapshot.core.state(), &before);
-    assert!(snapshot.batches.is_empty());
+    assert!(snapshot.core.state().batches.is_empty());
 }
 
 #[test]
@@ -189,7 +183,10 @@ fn concurrent_same_key_commits_once_and_reports_in_progress() {
         }
     });
     assert_eq!(commits.load(std::sync::atomic::Ordering::SeqCst), 1);
-    assert_eq!(snapshot.lock().unwrap().batches.get(&prepared.input.scope).unwrap().status, BatchStatus::InProgress);
+    assert_eq!(
+        snapshot.lock().unwrap().core.state().batches.get(&prepared.input.scope).unwrap().status,
+        BatchStatus::InProgress
+    );
     let context = AdmissionContext {
         targets: &targets,
         facts: &facts,

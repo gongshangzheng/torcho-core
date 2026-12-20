@@ -10,10 +10,6 @@ use crate::rpc::RpcError;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::io;
-use std::path::Path;
-
-pub const BATCH_STATE_FILE: &str = "batches.json";
 pub const BATCH_FORMAT_VERSION: u32 = 1;
 
 pub const KIND_IDEMPOTENCY_CONFLICT: &str = "idempotency_conflict";
@@ -610,38 +606,6 @@ impl BatchTable {
                 ));
             }
         }
-        Ok(())
-    }
-
-    pub fn load(dir: &Path) -> Result<Self, RpcError> {
-        let path = dir.join(BATCH_STATE_FILE);
-        let bytes = match std::fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Self::empty()),
-            Err(e) => return Err(RpcError::internal(format!("cannot read {}: {e}", path.display()))),
-        };
-        let table: Self = serde_json::from_slice(&bytes).map_err(|e| {
-            RpcError::new(
-                KIND_RECOVERY_REQUIRED,
-                format!("{} is corrupt or has unsupported fields: {e}", path.display()),
-                "stop and inspect batch state file",
-            )
-        })?;
-        table.check_integrity()?;
-        Ok(table)
-    }
-
-    pub fn save(&self, dir: &Path) -> Result<(), RpcError> {
-        self.check_integrity()?;
-        std::fs::create_dir_all(dir)
-            .map_err(|e| RpcError::internal(format!("cannot create {}: {e}", dir.display())))?;
-        let path = dir.join(BATCH_STATE_FILE);
-        let bytes = serde_json::to_vec_pretty(self)
-            .map_err(|e| RpcError::internal(format!("cannot serialize batch state: {e}")))?;
-        crate::paths::write_atomic(&path, &bytes)
-            .map_err(|e| RpcError::internal(format!("cannot write {}: {e}", path.display())))?;
-        crate::paths::sync_dir(Some(dir))
-            .map_err(|e| RpcError::internal(format!("cannot sync {}: {e}", dir.display())))?;
         Ok(())
     }
 

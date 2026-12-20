@@ -334,11 +334,12 @@ pub fn read_snapshot(target: &Target<'_>, runner: &Runner<'_>) -> Result<Snapsho
 
 /// Read every change of one checkout, keyed by change name. Each change is its
 /// own CLI call, so one unreadable change refuses only its own entry.
-pub fn read_many<'a>(checkout: &Path, changes: &[&'a str], runner: &Runner<'_>) -> BTreeMap<&'a str, Result<Snapshot, RpcError>> {
-    changes
-        .iter()
-        .map(|change| (*change, read_snapshot(&Target { checkout, change }, runner)))
-        .collect()
+pub fn read_many<'a>(
+    checkout: &Path,
+    changes: &[&'a str],
+    runner: &Runner<'_>,
+) -> BTreeMap<&'a str, Result<Snapshot, RpcError>> {
+    changes.iter().map(|change| (*change, read_snapshot(&Target { checkout, change }, runner))).collect()
 }
 
 /// Async version of [`read_many`]: one bounded subprocess at a time, in order.
@@ -838,6 +839,7 @@ pub fn report(
         change: change.to_string(),
         repo_id: repo_id.to_string(),
         evaluated_ms: now_ms,
+        source_sha256: None,
         capacity: result.capacity.clone(),
         leaves: Vec::new(),
         counts: Counts::default(),
@@ -1062,6 +1064,8 @@ pub struct Report {
     pub change: String,
     pub repo_id: String,
     pub evaluated_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "sourceSha256")]
+    pub source_sha256: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capacity: Option<crate::orchestration::admission::Capacity>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
