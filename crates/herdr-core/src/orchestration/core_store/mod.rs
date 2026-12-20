@@ -1,0 +1,723 @@
+//! Single-writer CAS store (`core-state.json`, `format_version = 1`), the four
+//! named backend transactions, idempotent outbox replay, legacy format refusal,
+//! and startup reconciliation for `Node`, `Agent`, and `Group`.
+
+use crate::orchestration::core_sm::{
+    AgentEvent, AgentRow, AgentState, AgentTransitionContext, GroupRow, KIND_INVALID_TRANSITION,
+    KIND_RESERVATION_CONFLICT, KIND_STALE_INTENT, NodeEvent, NodeRow, NodeState, NodeTransitionContext, QueueEntry,
+    QueueReservation, transition_agent, transition_node, validate_group_creation, validate_parent_tree,
+};
+use crate::orchestration::sandbox::EnforcementState;
+use crate::rpc::RpcError;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
+use std::path::Path;
+
+pub const CORE_STATE_FILE: &str = "core-state.json";
+pub const FORMAT_VERSION: u32 = 1;
+pub const LEGACY_FILES: [&str; 2] = ["runs.json", "leases.json"];
+
+pub const KIND_LEGACY_FORMAT_REFUSED: &str = "legacy_format_refused";
+pub const KIND_FORMAT_VERSION_MISMATCH: &str = "format_version_mismatch";
+pub const KIND_RECOVERY_REQUIRED: &str = "recovery_required";
+pub const KIND_NOT_FOUND: &str = "not_found";
+pub const KIND_REVISION_CONFLICT: &str = crate::orchestration::core_sm::KIND_REVISION_CONFLICT;
+
+fn revision_conflict(entity: &str, id: &str, expected: u64, actual: u64) -> RpcError {
+    RpcError::new(
+        KIND_REVISION_CONFLICT,
+        format!("{entity} {id} revision mismatch: expected {expected}, found {actual}"),
+        "reload the row and retry against the latest revision",
+    )
+}
+
+fn not_found(entity: &str, id: &str) -> RpcError {
+    RpcError::new(KIND_NOT_FOUND, format!("{entity} {id} not found"), "check the UUID and reload core state")
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum OutboxIntentKind {
+    HeadEnded { agent_uuid: String, node_uuid: String, admission_id: String, expected_attempt: u32 },
+    ExecutorLost { node_uuid: String, expected_attempt: u32 },
+    RemoveQueuedNode { agent_uuid: String, node_uuid: String, admission_id: String, expected_attempt: u32 },
+    DeliverMessage { group_uuid: String, message_id: String, recipient_agent_uuid: String, history_ref: String },
+    WorktreeRetain { agent_uuid: String, worktree_uuid: String },
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum OutboxStatus {
+    Pending,
+    Applied,
+    Stale,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+pub struct OutboxIntent {
+    pub idempotency_key: String,
+    pub kind: OutboxIntentKind,
+    pub status: OutboxStatus,
+    pub attempts: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
+}
+
+/// On-disk schema for `core-state.json`. `authority` stays in its own append-only file.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct CoreStateFile {
+    pub format_version: u32,
+    #[serde(default)]
+    pub nodes: BTreeMap<String, NodeRow>,
+    #[serde(default)]
+    pub agents: BTreeMap<String, AgentRow>,
+    #[serde(default)]
+    pub groups: BTreeMap<String, GroupRow>,
+    #[serde(default)]
+    pub outbox: BTreeMap<String, OutboxIntent>,
+    #[serde(default)]
+    pub worktree_bindings: BTreeMap<String, String>,
+}
+
+impl Default for CoreStateFile {
+    fn default() -> Self {
+        Self {
+            format_version: FORMAT_VERSION,
+            nodes: BTreeMap::new(),
+            agents: BTreeMap::new(),
+            groups: BTreeMap::new(),
+            outbox: BTreeMap::new(),
+            worktree_bindings: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AdmissionTx {
+    pub node_uuid: String,
+    pub expected_node_revision: u64,
+    pub agent_uuid: String,
+    pub expected_agent_revision: u64,
+    pub admission_id: String,
+    pub worktree_uuid: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AdmissionReceipt {
+    pub node_revision: u64,
+    pub agent_revision: u64,
+    pub expected_attempt: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DispatchStartTx {
+    pub node_uuid: String,
+    pub expected_node_revision: u64,
+    pub agent_uuid: String,
+    pub expected_agent_revision: u64,
+    pub admission_id: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DispatchStartReceipt {
+    pub node_revision: u64,
+    pub agent_revision: u64,
+    pub attempt: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QueueRemovalTx {
+    pub node_uuid: String,
+    pub expected_node_revision: u64,
+    pub agent_uuid: String,
+    pub expected_agent_revision: u64,
+    pub admission_id: String,
+    pub expected_attempt: u32,
+    pub head_ended: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QueueRemovalReceipt {
+    pub node_revision: u64,
+    pub agent_revision: u64,
+    pub agent_state: AgentState,
+    pub removed_head: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentExitTx {
+    pub agent_uuid: String,
+    pub expected_agent_revision: u64,
+    pub event: AgentEvent,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentExitReceipt {
+    pub agent_revision: u64,
+    pub agent_state: AgentState,
+    pub released_nodes: Vec<String>,
+    pub executor_lost_key: Option<String>,
+    pub retention_intent_key: Option<(String, String)>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OutboxReplayReport {
+    pub applied: usize,
+    pub stale: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReconciliationReport {
+    pub failed_dead_holders: Vec<String>,
+    pub outbox: OutboxReplayReport,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct CoreStore {
+    state: CoreStateFile,
+}
+
+impl CoreStore {
+    pub fn empty() -> Self {
+        Self { state: CoreStateFile::default() }
+    }
+
+    pub fn state(&self) -> &CoreStateFile {
+        &self.state
+    }
+
+    pub fn load(dir: &Path) -> Result<Self, RpcError> {
+        for legacy in LEGACY_FILES {
+            let path = dir.join(legacy);
+            if path.exists() {
+                return Err(RpcError::new(
+                    KIND_LEGACY_FORMAT_REFUSED,
+                    format!("refusing legacy orchestration state file {}", path.display()),
+                    "back up legacy files and cut over explicitly to core-state.json format_version=1",
+                ));
+            }
+        }
+        let path = dir.join(CORE_STATE_FILE);
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Self::empty()),
+            Err(e) => return Err(RpcError::internal(format!("cannot read {}: {e}", path.display()))),
+        };
+        let state: CoreStateFile = serde_json::from_slice(&bytes).map_err(|e| {
+            RpcError::new(
+                KIND_RECOVERY_REQUIRED,
+                format!("{} is corrupt or has unsupported fields: {e}", path.display()),
+                "stop startup in recovery barrier and inspect core-state.json",
+            )
+        })?;
+        if state.format_version != FORMAT_VERSION {
+            return Err(RpcError::new(
+                KIND_FORMAT_VERSION_MISMATCH,
+                format!(
+                    "{} format_version {} does not match expected {FORMAT_VERSION}",
+                    path.display(),
+                    state.format_version
+                ),
+                "do not auto-migrate; back up and provide format_version=1 state",
+            ));
+        }
+        Ok(Self { state })
+    }
+
+    pub fn save(&self, dir: &Path) -> Result<(), RpcError> {
+        std::fs::create_dir_all(dir)
+            .map_err(|e| RpcError::internal(format!("cannot create {}: {e}", dir.display())))?;
+        let path = dir.join(CORE_STATE_FILE);
+        let bytes = serde_json::to_vec_pretty(&self.state)
+            .map_err(|e| RpcError::internal(format!("cannot serialize core state: {e}")))?;
+        crate::paths::write_atomic(&path, &bytes)
+            .map_err(|e| RpcError::internal(format!("cannot write {}: {e}", path.display())))?;
+        crate::paths::sync_dir(Some(dir))
+            .map_err(|e| RpcError::internal(format!("cannot sync {}: {e}", dir.display())))?;
+        Ok(())
+    }
+
+    pub fn insert_node(&mut self, row: NodeRow) -> Result<(), RpcError> {
+        if self.state.nodes.contains_key(&row.node_uuid) {
+            return Err(RpcError::new(
+                KIND_INVALID_TRANSITION,
+                format!("node {} already exists", row.node_uuid),
+                "use a fresh UUID or update the existing row",
+            ));
+        }
+        self.state.nodes.insert(row.node_uuid.clone(), row);
+        Ok(())
+    }
+
+    pub fn insert_agent(&mut self, row: AgentRow) -> Result<(), RpcError> {
+        if self.state.agents.contains_key(&row.agent_uuid) {
+            return Err(RpcError::new(
+                KIND_INVALID_TRANSITION,
+                format!("agent {} already exists", row.agent_uuid),
+                "use a fresh UUID or update the existing row",
+            ));
+        }
+        let mut candidate: Vec<AgentRow> = self.state.agents.values().cloned().collect();
+        candidate.push(row.clone());
+        validate_parent_tree(&candidate)?;
+        self.state.agents.insert(row.agent_uuid.clone(), row);
+        Ok(())
+    }
+
+    pub fn insert_group(&mut self, row: GroupRow) -> Result<(), RpcError> {
+        validate_group_creation(row.mode, &row.owner_agent_uuid, row.acceptance_gate.as_deref())?;
+        if self.state.groups.contains_key(&row.group_uuid) {
+            return Err(RpcError::new(
+                KIND_INVALID_TRANSITION,
+                format!("group {} already exists", row.group_uuid),
+                "use a fresh UUID or update the existing row",
+            ));
+        }
+        self.state.groups.insert(row.group_uuid.clone(), row);
+        Ok(())
+    }
+
+    pub fn update_agent_revocation_epoch(
+        &mut self,
+        agent_uuid: &str,
+        expected_revision: u64,
+        next_epoch: u64,
+    ) -> Result<u64, RpcError> {
+        let agent = self.state.agents.get_mut(agent_uuid).ok_or_else(|| not_found("agent", agent_uuid))?;
+        if agent.revision != expected_revision {
+            return Err(revision_conflict("agent", agent_uuid, expected_revision, agent.revision));
+        }
+        if next_epoch < agent.revocation_epoch {
+            return Err(RpcError::new(
+                KIND_INVALID_TRANSITION,
+                format!("revocation_epoch cannot move backward from {} to {next_epoch}", agent.revocation_epoch),
+                "pass a monotonic revocation_epoch",
+            ));
+        }
+        agent.revocation_epoch = next_epoch;
+        agent.revision = agent.revision.saturating_add(1);
+        Ok(agent.revision)
+    }
+
+    pub fn update_agent_sandbox_state(
+        &mut self,
+        agent_uuid: &str,
+        expected_revision: u64,
+        next_state: EnforcementState,
+    ) -> Result<u64, RpcError> {
+        let agent = self.state.agents.get_mut(agent_uuid).ok_or_else(|| not_found("agent", agent_uuid))?;
+        if agent.revision != expected_revision {
+            return Err(revision_conflict("agent", agent_uuid, expected_revision, agent.revision));
+        }
+        agent.sandbox_state = next_state;
+        agent.revision = agent.revision.saturating_add(1);
+        Ok(agent.revision)
+    }
+
+    pub fn tx_admission(&mut self, req: AdmissionTx) -> Result<AdmissionReceipt, RpcError> {
+        let mut node = self.state.nodes.get(&req.node_uuid).ok_or_else(|| not_found("node", &req.node_uuid))?.clone();
+        let mut agent =
+            self.state.agents.get(&req.agent_uuid).ok_or_else(|| not_found("agent", &req.agent_uuid))?.clone();
+        if node.revision != req.expected_node_revision {
+            return Err(revision_conflict("node", &node.node_uuid, req.expected_node_revision, node.revision));
+        }
+        if agent.revision != req.expected_agent_revision {
+            return Err(revision_conflict("agent", &agent.agent_uuid, req.expected_agent_revision, agent.revision));
+        }
+        if node.queue_reservation.is_some() {
+            return Err(RpcError::new(
+                KIND_RESERVATION_CONFLICT,
+                format!("node {} already holds a queue_reservation", node.node_uuid),
+                "release the existing reservation before admitting again",
+            ));
+        }
+        let target_wt = req.worktree_uuid.clone().or_else(|| agent.worktree_uuid.clone());
+        let holder_ok = match (agent.worktree_uuid.as_deref(), target_wt.as_deref()) {
+            (Some(bound), Some(req_wt)) if bound != req_wt => false,
+            (_, Some(req_wt)) => match self.state.worktree_bindings.get(req_wt) {
+                Some(holder) => holder == &agent.agent_uuid,
+                None => true,
+            },
+            _ => true,
+        };
+        transition_agent(
+            agent.state,
+            AgentEvent::EnqueueNode,
+            &AgentTransitionContext { worktree_exclusive_holder_matches: holder_ok, ..Default::default() },
+        )?;
+        let expected_attempt = node.attempt;
+        node.queue_reservation =
+            Some(QueueReservation { agent_uuid: agent.agent_uuid.clone(), admission_id: req.admission_id.clone() });
+        node.revision = node.revision.saturating_add(1);
+        agent.node_queue.push(QueueEntry {
+            node_uuid: node.node_uuid.clone(),
+            admission_id: req.admission_id,
+            expected_attempt,
+        });
+        if let Some(wt) = target_wt {
+            agent.worktree_uuid = Some(wt.clone());
+            self.state.worktree_bindings.insert(wt, agent.agent_uuid.clone());
+        }
+        agent.revision = agent.revision.saturating_add(1);
+        let receipt =
+            AdmissionReceipt { node_revision: node.revision, agent_revision: agent.revision, expected_attempt };
+        self.state.nodes.insert(node.node_uuid.clone(), node);
+        self.state.agents.insert(agent.agent_uuid.clone(), agent);
+        Ok(receipt)
+    }
+
+    pub fn tx_dispatch_start(&mut self, req: DispatchStartTx) -> Result<DispatchStartReceipt, RpcError> {
+        let mut node = self.state.nodes.get(&req.node_uuid).ok_or_else(|| not_found("node", &req.node_uuid))?.clone();
+        let mut agent =
+            self.state.agents.get(&req.agent_uuid).ok_or_else(|| not_found("agent", &req.agent_uuid))?.clone();
+        if node.revision != req.expected_node_revision {
+            return Err(revision_conflict("node", &node.node_uuid, req.expected_node_revision, node.revision));
+        }
+        if agent.revision != req.expected_agent_revision {
+            return Err(revision_conflict("agent", &agent.agent_uuid, req.expected_agent_revision, agent.revision));
+        }
+        let membership = agent.node_queue.iter().filter(|e| e.node_uuid == node.node_uuid).count();
+        let head_ok = agent.node_queue.first().is_some_and(|e| {
+            e.node_uuid == node.node_uuid && e.admission_id == req.admission_id && e.expected_attempt == node.attempt
+        });
+        let reservation_ok = node
+            .queue_reservation
+            .as_ref()
+            .is_some_and(|r| r.agent_uuid == agent.agent_uuid && r.admission_id == req.admission_id);
+        let node_tr = transition_node(
+            node.state,
+            NodeEvent::Activate,
+            &NodeTransitionContext {
+                queue_head_matches: head_ok,
+                queue_entry_token_matches: head_ok && reservation_ok,
+                agent_ready_or_idle: matches!(agent.state, AgentState::Ready | AgentState::Idle),
+                queue_membership_count: membership,
+                ..Default::default()
+            },
+        )?;
+        let agent_tr = transition_agent(
+            agent.state,
+            AgentEvent::DispatchStart,
+            &AgentTransitionContext { queue_entry_token_matches: head_ok && reservation_ok, ..Default::default() },
+        )?;
+        node.state = node_tr.next_state;
+        if node_tr.increment_attempt {
+            node.attempt = node.attempt.saturating_add(1);
+        }
+        node.revision = node.revision.saturating_add(1);
+        agent.state = agent_tr.next_state;
+        if let Some(head) = agent.node_queue.first_mut() {
+            head.expected_attempt = node.attempt;
+        }
+        agent.revision = agent.revision.saturating_add(1);
+        let receipt = DispatchStartReceipt {
+            node_revision: node.revision,
+            agent_revision: agent.revision,
+            attempt: node.attempt,
+        };
+        self.state.nodes.insert(node.node_uuid.clone(), node);
+        self.state.agents.insert(agent.agent_uuid.clone(), agent);
+        Ok(receipt)
+    }
+
+    pub fn tx_queue_removal_or_head_ended(&mut self, req: QueueRemovalTx) -> Result<QueueRemovalReceipt, RpcError> {
+        let mut node = self.state.nodes.get(&req.node_uuid).ok_or_else(|| not_found("node", &req.node_uuid))?.clone();
+        let mut agent =
+            self.state.agents.get(&req.agent_uuid).ok_or_else(|| not_found("agent", &req.agent_uuid))?.clone();
+        if node.revision != req.expected_node_revision {
+            return Err(revision_conflict("node", &node.node_uuid, req.expected_node_revision, node.revision));
+        }
+        if agent.revision != req.expected_agent_revision {
+            return Err(revision_conflict("agent", &agent.agent_uuid, req.expected_agent_revision, agent.revision));
+        }
+        let pos = agent.node_queue.iter().position(|e| {
+            e.node_uuid == req.node_uuid
+                && e.admission_id == req.admission_id
+                && e.expected_attempt == req.expected_attempt
+        });
+        let Some(index) = pos else {
+            return Err(RpcError::new(
+                KIND_STALE_INTENT,
+                "queue removal token does not match any entry on Agent queue",
+                "ignore stale intent without mutating Node or Agent",
+            ));
+        };
+        let reservation_ok = node
+            .queue_reservation
+            .as_ref()
+            .is_some_and(|r| r.agent_uuid == agent.agent_uuid && r.admission_id == req.admission_id);
+        if !reservation_ok {
+            return Err(RpcError::new(
+                KIND_STALE_INTENT,
+                "Node queue_reservation does not match queue entry token",
+                "ignore stale intent without mutating Node or Agent",
+            ));
+        }
+        let removing_head = index == 0;
+        let event = if req.head_ended && removing_head { AgentEvent::HeadEnded } else { AgentEvent::RemoveQueuedNode };
+        let agent_tr = transition_agent(
+            agent.state,
+            event,
+            &AgentTransitionContext { queue_entry_token_matches: true, removing_head, ..Default::default() },
+        )?;
+        agent.node_queue.remove(index);
+        agent.state = agent_tr.next_state;
+        agent.revision = agent.revision.saturating_add(1);
+        node.queue_reservation = None;
+        node.revision = node.revision.saturating_add(1);
+        let receipt = QueueRemovalReceipt {
+            node_revision: node.revision,
+            agent_revision: agent.revision,
+            agent_state: agent.state,
+            removed_head: removing_head,
+        };
+        self.state.nodes.insert(node.node_uuid.clone(), node);
+        self.state.agents.insert(agent.agent_uuid.clone(), agent);
+        Ok(receipt)
+    }
+
+    pub fn tx_agent_exit(&mut self, req: AgentExitTx) -> Result<AgentExitReceipt, RpcError> {
+        if !matches!(req.event, AgentEvent::Retire | AgentEvent::RuntimeFailed | AgentEvent::Quarantine) {
+            return Err(RpcError::new(
+                KIND_INVALID_TRANSITION,
+                format!("tx_agent_exit does not accept event {}", req.event.name()),
+                "use Retire, RuntimeFailed, or Quarantine",
+            ));
+        }
+        let mut agent =
+            self.state.agents.get(&req.agent_uuid).ok_or_else(|| not_found("agent", &req.agent_uuid))?.clone();
+        if agent.revision != req.expected_agent_revision {
+            return Err(revision_conflict("agent", &agent.agent_uuid, req.expected_agent_revision, agent.revision));
+        }
+        let agent_tr = transition_agent(agent.state, req.event, &AgentTransitionContext::default())?;
+        let head = agent.node_queue.first().cloned();
+        let mut updated_nodes = Vec::new();
+        let mut released_nodes = Vec::new();
+        for entry in &agent.node_queue {
+            let Some(existing) = self.state.nodes.get(&entry.node_uuid) else { continue };
+            if existing
+                .queue_reservation
+                .as_ref()
+                .is_some_and(|r| r.agent_uuid == agent.agent_uuid && r.admission_id == entry.admission_id)
+            {
+                let mut node = existing.clone();
+                node.queue_reservation = None;
+                node.revision = node.revision.saturating_add(1);
+                released_nodes.push(node.node_uuid.clone());
+                updated_nodes.push(node);
+            }
+        }
+        let executor_lost_key = if agent_tr.emit_executor_lost_for_head
+            && let Some(h) = head
+        {
+            let key = format!("executor_lost:{}:{}:{}", h.node_uuid, h.expected_attempt, agent.agent_uuid);
+            self.enqueue_intent(
+                key.clone(),
+                OutboxIntentKind::ExecutorLost { node_uuid: h.node_uuid, expected_attempt: h.expected_attempt },
+            );
+            Some(key)
+        } else {
+            None
+        };
+        let retention_intent_key = if agent_tr.ensure_retention_intent
+            && let Some(wt) = agent.worktree_uuid.clone()
+        {
+            let pair = (agent.agent_uuid.clone(), wt.clone());
+            agent.worktree_retention_intent_key = Some(pair.clone());
+            let key = format!("worktree_retain:{}:{wt}", agent.agent_uuid);
+            self.enqueue_intent(
+                key,
+                OutboxIntentKind::WorktreeRetain { agent_uuid: agent.agent_uuid.clone(), worktree_uuid: wt },
+            );
+            Some(pair)
+        } else {
+            None
+        };
+        if let Some(wt) = agent.worktree_uuid.as_deref()
+            && self.state.worktree_bindings.get(wt).is_some_and(|h| h == &agent.agent_uuid)
+        {
+            self.state.worktree_bindings.remove(wt);
+        }
+        agent.node_queue.clear();
+        agent.state = agent_tr.next_state;
+        agent.revision = agent.revision.saturating_add(1);
+        for node in updated_nodes {
+            self.state.nodes.insert(node.node_uuid.clone(), node);
+        }
+        let receipt = AgentExitReceipt {
+            agent_revision: agent.revision,
+            agent_state: agent.state,
+            released_nodes,
+            executor_lost_key,
+            retention_intent_key,
+        };
+        self.state.agents.insert(agent.agent_uuid.clone(), agent);
+        Ok(receipt)
+    }
+
+    pub fn enqueue_intent(&mut self, idempotency_key: String, kind: OutboxIntentKind) -> bool {
+        if self.state.outbox.contains_key(&idempotency_key) {
+            return false;
+        }
+        self.state.outbox.insert(
+            idempotency_key.clone(),
+            OutboxIntent { idempotency_key, kind, status: OutboxStatus::Pending, attempts: 0, last_error: None },
+        );
+        true
+    }
+
+    pub fn apply_pending_outbox(&mut self) -> OutboxReplayReport {
+        let keys: Vec<String> = self
+            .state
+            .outbox
+            .iter()
+            .filter(|(_, i)| i.status == OutboxStatus::Pending)
+            .map(|(k, _)| k.clone())
+            .collect();
+        let mut report = OutboxReplayReport::default();
+        for key in keys {
+            let kind = self.state.outbox[&key].kind.clone();
+            let outcome = match kind {
+                OutboxIntentKind::ExecutorLost { node_uuid, expected_attempt } => {
+                    match self.state.nodes.get_mut(&node_uuid) {
+                        Some(node) if node.state == NodeState::Active && node.attempt == expected_attempt => {
+                            let tr = transition_node(
+                                node.state,
+                                NodeEvent::ExecutorLost,
+                                &NodeTransitionContext { queue_entry_token_matches: true, ..Default::default() },
+                            )
+                            .expect("Active + matching token permits ExecutorLost");
+                            node.state = tr.next_state;
+                            if tr.increment_attempt {
+                                node.attempt = node.attempt.saturating_add(1);
+                            }
+                            node.queue_reservation = None;
+                            node.revision = node.revision.saturating_add(1);
+                            Ok(OutboxStatus::Applied)
+                        }
+                        _ => Err(KIND_STALE_INTENT.to_string()),
+                    }
+                }
+                OutboxIntentKind::RemoveQueuedNode { agent_uuid, node_uuid, admission_id, expected_attempt } => {
+                    let (Some(node_rev), Some(agent_rev)) = (
+                        self.state.nodes.get(&node_uuid).map(|n| n.revision),
+                        self.state.agents.get(&agent_uuid).map(|a| a.revision),
+                    ) else {
+                        self.mark_intent(&key, OutboxStatus::Stale, Some(KIND_STALE_INTENT.to_string()));
+                        report.stale += 1;
+                        continue;
+                    };
+                    match self.tx_queue_removal_or_head_ended(QueueRemovalTx {
+                        node_uuid,
+                        expected_node_revision: node_rev,
+                        agent_uuid,
+                        expected_agent_revision: agent_rev,
+                        admission_id,
+                        expected_attempt,
+                        head_ended: false,
+                    }) {
+                        Ok(_) => Ok(OutboxStatus::Applied),
+                        Err(e) => Err(e.kind),
+                    }
+                }
+                OutboxIntentKind::HeadEnded { agent_uuid, node_uuid, admission_id, expected_attempt } => {
+                    let (Some(node_rev), Some(agent_rev)) = (
+                        self.state.nodes.get(&node_uuid).map(|n| n.revision),
+                        self.state.agents.get(&agent_uuid).map(|a| a.revision),
+                    ) else {
+                        self.mark_intent(&key, OutboxStatus::Stale, Some(KIND_STALE_INTENT.to_string()));
+                        report.stale += 1;
+                        continue;
+                    };
+                    match self.tx_queue_removal_or_head_ended(QueueRemovalTx {
+                        node_uuid,
+                        expected_node_revision: node_rev,
+                        agent_uuid,
+                        expected_agent_revision: agent_rev,
+                        admission_id,
+                        expected_attempt,
+                        head_ended: true,
+                    }) {
+                        Ok(_) => Ok(OutboxStatus::Applied),
+                        Err(e) => Err(e.kind),
+                    }
+                }
+                OutboxIntentKind::DeliverMessage { group_uuid, message_id, recipient_agent_uuid, history_ref: _ } => {
+                    match self.state.agents.get_mut(&recipient_agent_uuid) {
+                        Some(agent) => {
+                            let entry = format!("{group_uuid}:{message_id}");
+                            if !agent.inbox.contains(&entry) {
+                                agent.inbox.push(entry);
+                                agent.revision = agent.revision.saturating_add(1);
+                            }
+                            Ok(OutboxStatus::Applied)
+                        }
+                        None => Err(KIND_STALE_INTENT.to_string()),
+                    }
+                }
+                OutboxIntentKind::WorktreeRetain { .. } => Ok(OutboxStatus::Applied),
+            };
+            match outcome {
+                Ok(status) => {
+                    self.mark_intent(&key, status, None);
+                    report.applied += 1;
+                }
+                Err(reason) => {
+                    self.mark_intent(&key, OutboxStatus::Stale, Some(reason));
+                    report.stale += 1;
+                }
+            }
+        }
+        report
+    }
+
+    fn mark_intent(&mut self, key: &str, status: OutboxStatus, last_error: Option<String>) {
+        if let Some(intent) = self.state.outbox.get_mut(key) {
+            intent.attempts = intent.attempts.saturating_add(1);
+            intent.status = status;
+            intent.last_error = last_error;
+        }
+    }
+
+    pub fn reconcile_startup(&mut self, live_agent_uuids: &BTreeSet<String>) -> Result<ReconciliationReport, RpcError> {
+        let agents: Vec<AgentRow> = self.state.agents.values().cloned().collect();
+        validate_parent_tree(&agents)?;
+        for (wt, holder) in &self.state.worktree_bindings {
+            if !self.state.agents.contains_key(holder) {
+                return Err(RpcError::new(
+                    KIND_RECOVERY_REQUIRED,
+                    format!("worktree {wt} references missing holder agent {holder}"),
+                    "stop startup reconciliation in recovery barrier and inspect core-state.json",
+                ));
+            }
+        }
+        let dead_holders: Vec<(String, u64)> = self
+            .state
+            .agents
+            .values()
+            .filter(|a| {
+                matches!(a.state, AgentState::Ready | AgentState::Idle | AgentState::Active)
+                    && a.terminal_address.is_some()
+                    && !live_agent_uuids.contains(&a.agent_uuid)
+            })
+            .map(|a| (a.agent_uuid.clone(), a.revision))
+            .collect();
+        let mut failed_dead_holders = Vec::new();
+        for (agent_uuid, revision) in dead_holders {
+            self.tx_agent_exit(AgentExitTx {
+                agent_uuid: agent_uuid.clone(),
+                expected_agent_revision: revision,
+                event: AgentEvent::RuntimeFailed,
+            })?;
+            failed_dead_holders.push(agent_uuid);
+        }
+        let outbox = self.apply_pending_outbox();
+        Ok(ReconciliationReport { failed_dead_holders, outbox })
+    }
+}
+
+#[cfg(test)]
+mod tests;

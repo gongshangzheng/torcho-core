@@ -11,6 +11,7 @@ pub mod authority;
 pub mod barrier;
 pub mod chain;
 pub mod core_sm;
+pub mod core_store;
 pub mod dispatch_scope;
 pub mod docs;
 pub mod git;
