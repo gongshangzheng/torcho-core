@@ -1,7 +1,7 @@
 use super::*;
 
-use crate::orchestration::graph::{Entry, GraphFacts, Leaf};
 use crate::orchestration::core_sm::NodeState;
+use crate::orchestration::graph::{Entry, GraphFacts, Leaf};
 use crate::orchestration::run::{ClaimScope, ClaimSnapshot, TaskKey, with_lock};
 
 fn leaf(position: &str, files: &[&str], resources: &[&str]) -> Leaf {
@@ -1292,4 +1292,459 @@ fn partial_scope_authority_isolates_allow_ask_and_deny_and_switches_roles_atomic
     assert_eq!(receipt.node_attempt_preserved, Some(2));
     assert!(receipt.derived_prompt.contains("切换到验收角色"));
     assert!(receipt.derived_prompt.contains("VerificationPassed (crates/herdr-core)"));
+}
+
+// ---- batch admission (item 126, b1260103) ----
+
+fn item(change: &str, leaf: &str, agent: &str, worktree: &str) -> BatchItem {
+    BatchItem {
+        key: TaskKey::OpenSpec(change.into(), leaf.into()),
+        agent_uuid: agent.into(),
+        worktree_uuid: worktree.into(),
+        read_only: false,
+        planner: false,
+        claim: None,
+    }
+}
+
+fn direct_item(task_id: &str, agent: &str, worktree: &str) -> BatchItem {
+    BatchItem {
+        key: TaskKey::Direct(task_id.into()),
+        agent_uuid: agent.into(),
+        worktree_uuid: worktree.into(),
+        read_only: false,
+        planner: false,
+        claim: Some(frozen(&[&format!("{task_id}.rs")], &[], task_id)),
+    }
+}
+
+fn holding(worktree: &str, state: WorktreeBindingState, holder: &str) -> WorktreeHolding {
+    WorktreeHolding { worktree_uuid: worktree.into(), generation: 1, state, holder_agent_uuid: holder.into() }
+}
+
+fn derive_batch(
+    items: &[BatchItem],
+    graphs: &Graphs,
+    facts: &Facts,
+    holdings: &[WorktreeHolding],
+    sampled: &Result<Sample, RpcError>,
+) -> BatchPlan {
+    with_lock(|| plan_batch(items, &[target("c")], facts, graphs, holdings, None, sampled))
+}
+
+fn batch_homes() -> Graphs {
+    BTreeMap::from([(
+        "c".to_string(),
+        source(vec![
+            leaf("1.1", &["a.rs"], &[]),
+            leaf("1.2", &["b.rs"], &[]),
+            leaf("1.3", &["c.rs"], &[]),
+            leaf("1.4", &["d.rs"], &[]),
+        ]),
+    )])
+}
+
+fn roomy() -> Result<Sample, RpcError> {
+    Ok(sample(8_192, 0.1, 0.1, 4, Some(0)))
+}
+
+#[test]
+fn a_whole_batch_admits_with_slots_and_unselected_leaves_take_none() {
+    let graphs = batch_homes();
+    let items = vec![item("c", "id-1.1", "agent-a", "wt-a"), item("c", "id-1.3", "agent-c", "wt-c")];
+    let plan = derive_batch(&items, &graphs, &facts_of(Vec::new()), &[], &roomy());
+    assert!(plan.admitted(), "{plan:?}");
+    assert_eq!(plan.admitted.len(), 2);
+    assert_eq!(plan.admitted[0].admission.key, TaskKey::OpenSpec("c".into(), "id-1.1".into()));
+    assert_eq!(plan.admitted[0].admission.slot, 0);
+    assert_eq!(plan.admitted[1].admission.key, TaskKey::OpenSpec("c".into(), "id-1.3".into()));
+    assert_eq!(plan.admitted[1].admission.slot, 1);
+    for admitted in &plan.admitted {
+        assert_eq!(admitted.exclusivity, ExclusivityDecision::BindAgentRequired);
+    }
+    // 1.2 and 1.4 are startable in the graph but unselected: no slot, no admission.
+    assert!(
+        plan.admitted.iter().all(|admitted| admitted.admission.leaf != "id-1.2" && admitted.admission.leaf != "id-1.4")
+    );
+}
+
+#[test]
+fn a_blocked_or_closed_or_missing_leaf_refuses_the_whole_batch_with_its_own_reason() {
+    let mut graphs = batch_homes();
+    let GraphFacts { leaves, .. } = graphs.get_mut("c").unwrap().as_mut().unwrap();
+    leaves[1].entry.ready = false;
+    leaves[1].entry.blocked_by =
+        vec![crate::orchestration::graph::Blocker { dependency: "id-1.1".into(), reason: "must finish first".into() }];
+    leaves[2].delivery.closed = true;
+
+    let items = vec![
+        item("c", "id-1.1", "agent-a", "wt-a"),
+        item("c", "id-1.2", "agent-b", "wt-b"),
+        item("c", "id-1.3", "agent-c", "wt-c"),
+        item("c", "id-9.9", "agent-z", "wt-z"),
+    ];
+    let plan = derive_batch(&items, &graphs, &facts_of(Vec::new()), &[], &roomy());
+    assert!(!plan.admitted(), "{plan:?}");
+    assert!(plan.admitted.is_empty(), "a refused batch reserves nothing: {plan:?}");
+    let reason_of =
+        |key: &TaskKey| plan.held.iter().find(|held| held.key == *key).map(|held| (held.reason, held.detail.clone()));
+    assert_eq!(reason_of(&TaskKey::OpenSpec("c".into(), "id-1.1".into())), None, "the ready leaf itself is not blamed");
+    let blocked = reason_of(&TaskKey::OpenSpec("c".into(), "id-1.2".into())).expect("blocked leaf reported");
+    assert_eq!(blocked.0, HeldReason::DependencyNotReady);
+    assert!(blocked.1.contains("id-1.1"), "{}", blocked.1);
+    let closed = reason_of(&TaskKey::OpenSpec("c".into(), "id-1.3".into())).expect("closed leaf reported");
+    assert_eq!(closed.0, HeldReason::DependencyNotReady);
+    assert!(closed.1.contains("closed"), "{}", closed.1);
+    let missing = reason_of(&TaskKey::OpenSpec("c".into(), "id-9.9".into())).expect("missing leaf reported");
+    assert_eq!(missing.0, HeldReason::DependencyNotReady);
+    assert!(missing.1.contains("not in the graph"), "{}", missing.1);
+}
+
+#[test]
+fn batch_write_domain_conflicts_name_the_sibling_holder_and_reserve_nothing() {
+    let graphs = BTreeMap::from([(
+        "c".to_string(),
+        source(vec![leaf("1.1", &["crates/x/**"], &[]), leaf("1.2", &["crates/x/a.rs"], &[])]),
+    )]);
+    let items = vec![item("c", "id-1.1", "agent-a", "wt-a"), item("c", "id-1.2", "agent-b", "wt-b")];
+    let plan = derive_batch(&items, &graphs, &facts_of(Vec::new()), &[], &roomy());
+    assert!(!plan.admitted());
+    assert!(plan.admitted.is_empty());
+    assert_eq!(plan.held.len(), 1);
+    assert_eq!(plan.held[0].key, TaskKey::OpenSpec("c".into(), "id-1.2".into()));
+    assert_eq!(plan.held[0].reason, HeldReason::WriteDomainConflict);
+    let conflict = plan.held[0].conflict.as_ref().expect("conflict carried");
+    assert_eq!(
+        conflict.holder,
+        crate::orchestration::graph::HeldBy::Leaf { leaf: "id-1.1".into(), position: "1.1".into() }
+    );
+    assert_eq!(plan.held[0].detail, conflict.detail());
+
+    let holdings = vec![holding("wt-leased", WorktreeBindingState::Leased, "agent-owner")];
+    let both = vec![item("c", "id-1.1", "agent-new", "wt-leased"), item("c", "id-1.2", "agent-b", "wt-free")];
+    let plan = derive_batch(&both, &graphs, &facts_of(Vec::new()), &holdings, &roomy());
+    assert!(!plan.admitted());
+    assert!(plan.admitted.is_empty());
+    let by_key: BTreeMap<TaskKey, HeldReason> = plan.held.iter().map(|held| (held.key.clone(), held.reason)).collect();
+    assert_eq!(by_key[&TaskKey::OpenSpec("c".into(), "id-1.1".into())], HeldReason::WorktreeExclusivity);
+    assert_eq!(by_key[&TaskKey::OpenSpec("c".into(), "id-1.2".into())], HeldReason::WriteDomainConflict);
+}
+
+#[test]
+fn batch_arbitrates_against_active_runs_for_write_domain_and_resource() {
+    let graphs = BTreeMap::from([(
+        "c".to_string(),
+        source(vec![leaf("1.1", &["a.rs"], &["shared-cargo"]), leaf("1.2", &["crates/y/**"], &[])]),
+    )]);
+    let mut writer = run_fact("run-writer", NodeState::Active, "c", "id-old");
+    writer.repo_id = Some("repo1".into());
+    writer.claim = frozen(&["crates/y/**"], &[], "old");
+    let mut cargo_holder = run_fact("run-cargo", NodeState::Pending, "c", "id-cargo");
+    cargo_holder.repo_id = Some("repo1".into());
+    cargo_holder.claim = frozen(&["zz.rs"], &["shared-cargo"], "cargo");
+    let facts = facts_of(vec![writer, cargo_holder]);
+    let items = vec![item("c", "id-1.1", "agent-a", "wt-a"), item("c", "id-1.2", "agent-b", "wt-b")];
+    let plan = derive_batch(&items, &graphs, &facts, &[], &roomy());
+    assert!(!plan.admitted());
+    assert!(plan.admitted.is_empty());
+    let by_key: BTreeMap<TaskKey, &Held> = plan.held.iter().map(|held| (held.key.clone(), held)).collect();
+    assert_eq!(by_key[&TaskKey::OpenSpec("c".into(), "id-1.1".into())].reason, HeldReason::ResourceConflict);
+    assert!(by_key[&TaskKey::OpenSpec("c".into(), "id-1.1".into())].detail.contains("shared-cargo"));
+    assert_eq!(by_key[&TaskKey::OpenSpec("c".into(), "id-1.2".into())].reason, HeldReason::WriteDomainConflict);
+    assert!(by_key[&TaskKey::OpenSpec("c".into(), "id-1.2".into())].detail.contains("run-writer"));
+}
+
+#[test]
+fn a_task_key_already_held_by_an_active_run_is_refused() {
+    let graphs = batch_homes();
+    let mut holder = run_fact("run-holder", NodeState::Pending, "c", "id-1.1");
+    holder.repo_id = Some("repo1".into());
+    holder.claim = frozen(&["a.rs"], &[], "1.1");
+    let facts = facts_of(vec![holder]);
+    let items = vec![item("c", "id-1.1", "agent-a", "wt-a")];
+    let plan = derive_batch(&items, &graphs, &facts, &[], &roomy());
+    assert!(!plan.admitted());
+    assert_eq!(plan.held[0].reason, HeldReason::TaskKeyHeld);
+    assert!(plan.held[0].detail.contains("run-holder"));
+}
+
+#[test]
+fn a_task_selected_twice_is_refused_as_held_by_its_sibling() {
+    let graphs = batch_homes();
+    let items = vec![item("c", "id-1.1", "agent-a", "wt-a"), item("c", "id-1.1", "agent-b", "wt-b")];
+    let plan = derive_batch(&items, &graphs, &facts_of(Vec::new()), &[], &roomy());
+    assert!(!plan.admitted());
+    assert!(plan.admitted.is_empty());
+    assert_eq!(plan.held.len(), 1);
+    assert_eq!(plan.held[0].reason, HeldReason::TaskKeyHeld);
+    assert!(plan.held[0].detail.contains("selected twice"), "{}", plan.held[0].detail);
+}
+
+#[test]
+fn the_whole_batch_must_fit_the_window_or_nothing_starts() {
+    let graphs = batch_homes();
+    let items = vec![
+        item("c", "id-1.1", "agent-a", "wt-a"),
+        item("c", "id-1.2", "agent-b", "wt-b"),
+        item("c", "id-1.3", "agent-c", "wt-c"),
+    ];
+    let window_of_two = Ok(sample(4_096, 0.1, 0.1, 4, Some(0)));
+    let plan = derive_batch(&items, &graphs, &facts_of(Vec::new()), &[], &window_of_two);
+    assert_eq!(plan.capacity.as_ref().unwrap().window, 2);
+    assert!(!plan.admitted());
+    assert!(plan.admitted.is_empty(), "no subset of two starts: {plan:?}");
+    assert_eq!(plan.held.len(), 3, "every item is reported");
+    for held in &plan.held {
+        assert_eq!(held.reason, HeldReason::WindowFull);
+        assert!(held.detail.contains("needs 3 slots"), "{}", held.detail);
+        assert!(held.detail.contains("holds 2"), "{}", held.detail);
+    }
+    let shrunk = derive_batch(&items, &graphs, &facts_of(Vec::new()), &[], &Ok(sample(512, 0.1, 0.1, 4, Some(0))));
+    assert!(!shrunk.admitted());
+    assert!(shrunk.admitted.is_empty(), "resource pressure must leave zero reservations: {shrunk:?}");
+    assert_eq!(shrunk.held.len(), 3);
+    assert!(shrunk.held.iter().all(|held| held.reason == HeldReason::ResourcePressure));
+
+    let cpu_floor = derive_batch(
+        &items,
+        &graphs,
+        &facts_of(Vec::new()),
+        &[],
+        &Ok(sample_with_cpu(8_192, 0.1, 0.1, 4, 10, Some(0))),
+    );
+    assert!(!cpu_floor.admitted());
+    assert!(cpu_floor.admitted.is_empty(), "CPU pressure must leave zero reservations: {cpu_floor:?}");
+    assert_eq!(cpu_floor.held.len(), 3);
+    assert!(cpu_floor.held.iter().all(|held| held.reason == HeldReason::ResourcePressure));
+}
+
+#[test]
+fn worktree_exclusivity_is_bidirectional_across_siblings_and_active_agents() {
+    let graphs = batch_homes();
+
+    // Two siblings, different agents, one worktree.
+    let dup = vec![item("c", "id-1.1", "agent-a", "wt-same"), item("c", "id-1.2", "agent-b", "wt-same")];
+    let plan = derive_batch(&dup, &graphs, &facts_of(Vec::new()), &[], &roomy());
+    assert!(!plan.admitted());
+    let held = &plan.held[0];
+    assert_eq!(held.reason, HeldReason::WorktreeExclusivity);
+    assert!(held.detail.contains("agent-a") && held.detail.contains("agent-b"), "{}", held.detail);
+
+    // One agent, two worktrees.
+    let split = vec![item("c", "id-1.1", "agent-a", "wt-1"), item("c", "id-1.2", "agent-a", "wt-2")];
+    let plan = derive_batch(&split, &graphs, &facts_of(Vec::new()), &[], &roomy());
+    assert!(!plan.admitted());
+    assert!(plan.admitted.is_empty());
+    assert!(
+        plan.held
+            .iter()
+            .any(|held| held.reason == HeldReason::WorktreeExclusivity && held.detail.contains("two worktrees"))
+    );
+
+    // Same agent, same worktree across two batch items refuses with an explicit message.
+    let same_pair = vec![item("c", "id-1.1", "agent-a", "wt-1"), item("c", "id-1.2", "agent-a", "wt-1")];
+    let plan = derive_batch(&same_pair, &graphs, &facts_of(Vec::new()), &[], &roomy());
+    assert!(!plan.admitted());
+    assert!(plan.admitted.is_empty());
+    assert!(
+        plan.held
+            .iter()
+            .any(|held| held.reason == HeldReason::WorktreeExclusivity && held.detail.contains("same agent"))
+    );
+
+    // An active agent already holding a Leased worktree cannot bind a second worktree.
+    let leased_owner = vec![holding("wt-leased", WorktreeBindingState::Leased, "agent-owner")];
+    let rebind = vec![item("c", "id-1.1", "agent-owner", "wt-other")];
+    let plan = derive_batch(&rebind, &graphs, &facts_of(Vec::new()), &leased_owner, &roomy());
+    assert!(!plan.admitted());
+    assert!(plan.admitted.is_empty());
+    assert_eq!(plan.held[0].reason, HeldReason::WorktreeExclusivity);
+    assert!(plan.held[0].detail.contains("wt-leased"), "{}", plan.held[0].detail);
+
+    // A Leased worktree held by a different active agent refuses; the same agent passes as sole holder.
+    let holdings = vec![holding("wt-leased", WorktreeBindingState::Leased, "agent-owner")];
+    let against = vec![item("c", "id-1.1", "agent-new", "wt-leased"), item("c", "id-1.2", "agent-a", "wt-free")];
+    let plan = derive_batch(&against, &graphs, &facts_of(Vec::new()), &holdings, &roomy());
+    assert!(!plan.admitted());
+    assert!(plan.admitted.is_empty(), "the sibling on the free worktree is not started alone");
+    let refused = plan.held.iter().find(|held| held.key == TaskKey::OpenSpec("c".into(), "id-1.1".into())).unwrap();
+    assert_eq!(refused.reason, HeldReason::WorktreeExclusivity);
+    assert!(refused.detail.contains("agent-owner"), "{}", refused.detail);
+
+    let sole = vec![item("c", "id-1.1", "agent-owner", "wt-leased")];
+    let plan = derive_batch(&sole, &graphs, &facts_of(Vec::new()), &holdings, &roomy());
+    assert!(plan.admitted(), "{plan:?}");
+    assert_eq!(plan.admitted[0].exclusivity, ExclusivityDecision::SoleHolderMatched);
+
+    // A Retained worktree still recording a holder requires BindAgent after release.
+    let stale_holdings = vec![holding("wt-retained", WorktreeBindingState::Retained, "agent-stale")];
+    let stale = vec![item("c", "id-1.2", "agent-b", "wt-retained")];
+    let plan = derive_batch(&stale, &graphs, &facts_of(Vec::new()), &stale_holdings, &roomy());
+    assert!(!plan.admitted());
+    assert!(plan.held[0].detail.contains("agent-stale"), "{}", plan.held[0].detail);
+    let released = vec![holding("wt-retained", WorktreeBindingState::Retained, "")];
+    let plan = derive_batch(&stale, &graphs, &facts_of(Vec::new()), &released, &roomy());
+    assert!(plan.admitted(), "an empty holder on Retained means released: {plan:?}");
+    assert_eq!(plan.admitted[0].exclusivity, ExclusivityDecision::BindAgentRequired);
+
+    // Read-only items do not bind and never trip the sibling check.
+    let mut observer = item("c", "id-1.2", "agent-observer", "wt-1");
+    observer.read_only = true;
+    let ro = vec![item("c", "id-1.1", "agent-a", "wt-1"), observer];
+    let plan = derive_batch(&ro, &graphs, &facts_of(Vec::new()), &[], &roomy());
+    assert!(plan.admitted(), "{plan:?}");
+    assert_eq!(plan.admitted[1].exclusivity, ExclusivityDecision::ReadOnlyNoBinding);
+}
+
+#[test]
+fn a_frozen_scope_refuses_every_item_outside_it() {
+    use crate::orchestration::dispatch_scope::{DispatchScope, DispatchTopology, ResolvedMember};
+    let graphs = batch_homes();
+    let inside = TaskKey::OpenSpec("c".into(), "id-1.1".into());
+    let scope = DispatchScope::TaskSet {
+        topology: DispatchTopology::ParallelDisjointWorktrees,
+        members: vec![ResolvedMember {
+            key: inside.clone(),
+            title: None,
+            claim: None,
+            topology: DispatchTopology::ParallelDisjointWorktrees,
+        }],
+        edges: Vec::new(),
+    };
+    let batch_scope = BatchScope { scope: &scope, change_members: BTreeSet::new() };
+    let items = vec![
+        item("c", "id-1.1", "agent-a", "wt-a"),
+        item("c", "id-1.2", "agent-b", "wt-b"),
+        direct_item("adhoc", "agent-d", "wt-d"),
+    ];
+    let plan = with_lock(|| {
+        plan_batch(&items, &[target("c")], &facts_of(Vec::new()), &graphs, &[], Some(&batch_scope), &roomy())
+    });
+    assert!(!plan.admitted());
+    assert!(plan.admitted.is_empty());
+    let by_key: BTreeMap<TaskKey, &Held> = plan.held.iter().map(|held| (held.key.clone(), held)).collect();
+    assert!(!by_key.contains_key(&inside));
+    assert_eq!(by_key[&TaskKey::OpenSpec("c".into(), "id-1.2".into())].reason, HeldReason::ScopeViolation);
+    assert_eq!(by_key[&TaskKey::Direct("adhoc".into())].reason, HeldReason::ScopeViolation);
+    assert_eq!(by_key[&TaskKey::Direct("adhoc".into())].leaf, "adhoc");
+
+    let change_scope =
+        DispatchScope::Change { change: "c".into(), topology: DispatchTopology::ParallelDisjointWorktrees };
+    let wrong_change = TaskKey::OpenSpec("other".into(), "id-1.1".into());
+    let direct_key = TaskKey::Direct("adhoc".into());
+    let batch_scope = BatchScope {
+        scope: &change_scope,
+        change_members: BTreeSet::from([inside.clone(), wrong_change.clone(), direct_key.clone()]),
+    };
+    let mut mixed_graphs = graphs;
+    mixed_graphs.insert("other".into(), source(vec![leaf("1.1", &["o.rs"], &[])]));
+    let mixed_items = vec![
+        item("c", "id-1.1", "agent-a", "wt-a"),
+        item("other", "id-1.1", "agent-o", "wt-o"),
+        direct_item("adhoc", "agent-d", "wt-d"),
+    ];
+    let plan = with_lock(|| {
+        plan_batch(
+            &mixed_items,
+            &[target("c"), target("other")],
+            &facts_of(Vec::new()),
+            &mixed_graphs,
+            &[],
+            Some(&batch_scope),
+            &roomy(),
+        )
+    });
+    assert!(!plan.admitted());
+    assert!(plan.admitted.is_empty());
+    let by_key: BTreeMap<TaskKey, &Held> = plan.held.iter().map(|held| (held.key.clone(), held)).collect();
+    assert!(!by_key.contains_key(&inside));
+    assert_eq!(by_key[&wrong_change].reason, HeldReason::ScopeViolation);
+    assert_eq!(by_key[&direct_key].reason, HeldReason::ScopeViolation);
+}
+
+#[test]
+fn a_planner_takes_no_slot_but_its_write_domain_still_arbitrates() {
+    let graphs = batch_homes();
+    let mut planner = direct_item("plan-docs", "agent-planner", "wt-plan");
+    planner.planner = true;
+    let workers = vec![planner, item("c", "id-1.1", "agent-a", "wt-a"), item("c", "id-1.2", "agent-b", "wt-b")];
+    let window_of_two = Ok(sample(4_096, 0.1, 0.1, 4, Some(0)));
+    let plan = derive_batch(&workers, &graphs, &facts_of(Vec::new()), &[], &window_of_two);
+    assert_eq!(plan.capacity.as_ref().unwrap().window, 2);
+    assert!(plan.admitted(), "{plan:?}");
+    assert_eq!(plan.admitted.len(), 3);
+    let planner_admission =
+        plan.admitted.iter().find(|admitted| admitted.admission.key == TaskKey::Direct("plan-docs".into())).unwrap();
+    assert_eq!(planner_admission.admission.slot, 0, "a planner occupies no execution slot");
+    let slots: Vec<u32> = plan
+        .admitted
+        .iter()
+        .filter(|admitted| admitted.admission.key != TaskKey::Direct("plan-docs".into()))
+        .map(|admitted| admitted.admission.slot)
+        .collect();
+    assert_eq!(slots, vec![0, 1], "only the two workers consume the window of two");
+
+    // A planner whose planning output intersects a worker's write domain is a conflict.
+    let mut overlapping = direct_item("plan-docs", "agent-planner", "wt-plan");
+    overlapping.planner = true;
+    overlapping.claim = Some(frozen(&["a.rs"], &[], "plan-docs"));
+    let conflict = vec![overlapping, item("c", "id-1.1", "agent-a", "wt-a")];
+    let plan = derive_batch(&conflict, &graphs, &facts_of(Vec::new()), &[], &roomy());
+    assert!(!plan.admitted());
+    assert!(plan.held.iter().any(|held| held.reason == HeldReason::WriteDomainConflict));
+}
+
+#[test]
+fn a_planner_key_held_by_an_active_run_does_not_block_the_batch() {
+    let graphs = batch_homes();
+    let mut holder = run_fact("run-planner", NodeState::Active, "c", "id-1.1");
+    holder.repo_id = Some("repo1".into());
+    holder.claim = frozen(&["plan/**"], &[], "1.1");
+    let facts = facts_of(vec![holder]);
+    let mut planner = item("c", "id-1.1", "agent-planner", "wt-plan");
+    planner.planner = true;
+    let plan = derive_batch(&[planner], &graphs, &facts, &[], &roomy());
+    assert!(plan.admitted(), "{plan:?}");
+}
+
+#[test]
+fn startup_sample_and_unaccepted_change_gates_apply_to_the_whole_batch() {
+    let graphs = batch_homes();
+    let items = vec![item("c", "id-1.1", "agent-a", "wt-a"), item("c", "id-1.2", "agent-b", "wt-b")];
+
+    let unreconciled = Facts { startup_reconciled: false, ..facts_of(Vec::new()) };
+    let plan = derive_batch(&items, &graphs, &unreconciled, &[], &roomy());
+    assert!(plan.held.len() == 2 && plan.held.iter().all(|held| held.reason == HeldReason::StartupReconcilePending));
+
+    let plan = derive_batch(
+        &items,
+        &graphs,
+        &facts_of(Vec::new()),
+        &[],
+        &Err(RpcError::new(KIND_SAMPLE, "no sample", "retry")),
+    );
+    assert!(plan.held.len() == 2 && plan.held.iter().all(|held| held.reason == HeldReason::SampleUnavailable));
+
+    let unaccepted = BTreeMap::from([(
+        "c".to_string(),
+        Ok(GraphFacts {
+            leaves: graphs["c"].as_ref().unwrap().leaves.clone(),
+            accepted: Err(RpcError::new(graph::KIND_UNACCEPTED, "artifacts not accepted", "accept first")),
+        }),
+    )]);
+    let plan = derive_batch(&items, &unaccepted, &facts_of(Vec::new()), &[], &roomy());
+    assert!(plan.held.len() == 2 && plan.held.iter().all(|held| held.reason == HeldReason::ArtifactsNotAccepted));
+}
+
+#[test]
+fn mixed_openspec_and_direct_items_admit_together_in_input_order() {
+    let graphs = batch_homes();
+    let items = vec![direct_item("alpha", "agent-x", "wt-x"), item("c", "id-1.1", "agent-a", "wt-a")];
+    let plan = derive_batch(&items, &graphs, &facts_of(Vec::new()), &[], &roomy());
+    assert!(plan.admitted(), "{plan:?}");
+    assert_eq!(plan.admitted[0].admission.key, TaskKey::Direct("alpha".into()));
+    assert_eq!(plan.admitted[0].admission.slot, 0);
+    assert_eq!(plan.admitted[1].admission.key, TaskKey::OpenSpec("c".into(), "id-1.1".into()));
+    assert_eq!(plan.admitted[1].admission.slot, 1);
+    assert_eq!(plan.admitted[0].admission.claim, frozen(&["alpha.rs"], &[], "alpha"));
 }
