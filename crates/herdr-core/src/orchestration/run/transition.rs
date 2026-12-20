@@ -935,7 +935,8 @@ mod tests {
         };
         let reported = apply(&mut table, id, 1, Event::Provision, &observed).expect("provision applies");
         assert_eq!(reported.state, State::Provisioned);
-        std::fs::write(&path, serde_json::to_vec(&table.snapshot()).expect("snapshot")).expect("write");
+        std::fs::write(&path, crate::orchestration::run::encode_file(&table.snapshot().runs).expect("v2 bytes"))
+            .expect("write");
 
         let reloaded = Table::load(&path);
         let again = reloaded.get(id, 1).expect("the run reloads");

@@ -144,7 +144,8 @@ fn stuck_terminal_aborts(shape: &str) {
             }
         }
     }
-    std::fs::write(&runs_path, serde_json::to_vec(&doc).expect("runs serialize")).expect("rewrite runs");
+    let rows = doc["runs"].as_array().expect("runs");
+    common::orchestration::write_runs(&runs_path, rows).expect("rewrite runs");
     if shape == "blocked" {
         let leases_path = s.root.join("state/herdr-core/test/orchestration/leases.json");
         let mut leases: Value =

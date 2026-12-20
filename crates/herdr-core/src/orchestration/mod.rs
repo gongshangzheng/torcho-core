@@ -94,13 +94,13 @@ impl Tables {
         let files = Files {
             workspaces: persistence::Writer::new(dir.join(workspace::FILE))?,
             leases: persistence::Writer::new(dir.join(leases::FILE))?,
-            runs: persistence::Writer::new(dir.join(run::FILE))?,
+            runs: persistence::Writer::new_skipping_unchanged(dir.join(run::FILE))?,
             swarm: persistence::Writer::new(dir.join(swarm::FILE))?,
         };
         Ok(Tables {
             workspaces: workspace::Table::load(&dir.join(workspace::FILE)),
             leases: leases::Table::load(&dir.join(leases::FILE)),
-            runs: run::Table::load(&dir.join(run::FILE)),
+            runs: run::Table::load_lazy(&dir.join(run::FILE)),
             swarm: swarm::Table::load(&dir.join(swarm::FILE)),
             merge_locks: std::sync::Arc::new(workspace::MergeLocks::new()),
             docs_published: Default::default(),
@@ -138,6 +138,17 @@ impl Tables {
         self.files.as_ref().map(|f| f.leases.clone())
     }
 
+    /// Parse the terminal history that startup deferred. Listing and recovery
+    /// read every record, so they hydrate the whole table first.
+    pub(crate) fn hydrate_runs(&mut self) -> Result<(), crate::rpc::RpcError> {
+        self.runs.hydrate_all()
+    }
+
+    /// Parse one deferred record before a single-run API reads it.
+    pub(crate) fn hydrate_run(&mut self, run_id: &str, attempt: u32) -> Result<(), crate::rpc::RpcError> {
+        self.runs.hydrate_one(run_id, attempt)
+    }
+
     pub fn swarm_writer(&self) -> Option<persistence::Writer> {
         self.files.as_ref().map(|files| files.swarm.clone())
     }
@@ -157,8 +168,8 @@ impl Tables {
             files.leases.save_deferred(move || serialize(serde_json::to_vec(&snapshot)));
         }
         if self.runs.unreadable.is_none() && self.runs.take_dirty() {
-            let snapshot = self.runs.snapshot();
-            files.runs.save_deferred(move || serialize(serde_json::to_vec(&snapshot)));
+            let snapshot = self.runs.file_snapshot();
+            files.runs.save_deferred(move || snapshot.to_bytes());
         }
         self.save_swarm();
     }

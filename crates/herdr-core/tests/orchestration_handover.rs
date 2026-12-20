@@ -225,7 +225,7 @@ fn pruned_parent_classifies_orphaned_on_recover_and_pre_exit_verified_stays_in_h
         "updated_ms": 1,
         "history": [],
     });
-    std::fs::write(orch_dir.join("runs.json"), json!({"runs": [run1, run2]}).to_string()).unwrap();
+    common::orchestration::write_runs(&orch_dir.join("runs.json"), &[run1.clone(), run2.clone()]).unwrap();
     std::fs::write(
         orch_dir.join("workspaces.json"),
         json!({
@@ -350,7 +350,7 @@ fn holder_lost_parks_needs_human_with_blocked_lease_and_workspace_delegate_refus
         "updated_ms": 1,
         "history": [],
     });
-    std::fs::write(orch_dir.join("runs.json"), json!({"runs": [run_unknown]}).to_string()).unwrap();
+    common::orchestration::write_runs(&orch_dir.join("runs.json"), &[run_unknown.clone()]).unwrap();
     std::fs::write(
         orch_dir.join("workspaces.json"),
         json!({

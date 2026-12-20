@@ -717,12 +717,12 @@ fn sample_run(change: &str, leaf: &str) -> crate::orchestration::run::Run {
         terminal: Some("t1".into()),
         workspace_id: None,
         repo_id: Some("repo1".into()),
-        claim: ClaimSnapshot {
+        claim: Some(ClaimSnapshot {
             scope: ClaimScope::Proven,
             files: vec!["z.rs".into()],
             resources: Vec::new(),
             position: Some("1.9".into()),
-        },
+        }),
         handover_claim_change: None,
         lease_id: None,
         parent_terminal: None,

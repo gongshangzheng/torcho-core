@@ -3,6 +3,7 @@
 //! terminal; none of those records holds a run side reference.
 
 mod chain;
+mod file;
 pub mod gate;
 pub mod hooks;
 pub mod orphan;
@@ -15,10 +16,11 @@ mod table_invariants;
 pub mod transition;
 pub mod verdict;
 
+pub use file::{encode_file, encode_values};
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::io;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
@@ -248,6 +250,7 @@ pub struct ParkReason {
 #[serde(rename_all = "snake_case")]
 pub enum TaskSource {
     #[default]
+    #[serde(rename = "openspec")]
     OpenSpec,
     Direct,
 }
@@ -616,73 +619,117 @@ pub struct RunFile {
 /// cannot be trusted, and marked dirty for the snapshot writer.
 #[derive(Default)]
 pub struct Table {
-    pub runs: BTreeMap<(String, u32), Run>,
+    pub runs: BTreeMap<file::Key, Run>,
     /// Set when the file could not be read: a record that cannot be read must
     /// not be read as absent, so no write replaces the file while this stands.
     pub unreadable: Option<String>,
+    /// The v2 index and raw bytes behind terminal records that startup did not
+    /// parse. `pending` names those records; every other key is in `runs`.
+    source: Option<file::Source>,
+    pending: BTreeSet<file::Key>,
     dirty: AtomicBool,
 }
 
 impl Table {
     /// Never fails: an unreadable file is remembered, never silently cleared.
     pub fn load(path: &Path) -> Table {
-        let parse = |bytes: &[u8]| {
-            let file = serde_json::from_slice::<RunFile>(bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-            let mut keys = BTreeSet::new();
-            let mut bindings: BTreeMap<(Option<String>, String), (String, u32)> = BTreeMap::new();
-            for record in &file.runs {
-                let at = format!("{}: run {} attempt {}", path.display(), record.run_id, record.attempt);
-                let invalid = match record.claim.as_ref() {
-                    None => Some(format!("{at} has no claim snapshot")),
-                    Some(claim) => claim.validate().err().map(|why| format!("{at} carries an invalid claim: {why}")),
-                }
-                .or_else(|| record.work_role.is_none().then(|| format!("{at} has no work_role")))
-                .or_else(|| {
-                    record.handover_claim_change.as_ref().and_then(|change| {
-                        change
-                            .claim
-                            .validate()
-                            .err()
-                            .map(|why| format!("{at} carries an invalid handover claim: {why}"))
-                    })
-                })
-                .or_else(|| record_park_inconsistency(record).map(|why| format!("{at} {why}")))
-                .or_else(|| chain::record_chain_inconsistency(record).map(|why| format!("{at} {why}")));
-                if let Some(invalid) = invalid {
-                    return Err(invalid);
-                }
-                if !keys.insert((record.run_id.clone(), record.attempt)) {
-                    return Err(format!("{at} is duplicated in the file"));
-                }
-                if !record.state.is_terminal()
-                    && let Some(terminal) = record.terminal.as_deref()
-                {
-                    let binding = (record.machine.clone(), terminal.to_string());
-                    if let Some((other_id, other_attempt)) = bindings.get(&binding) {
-                        return Err(format!(
-                            "{at} binds terminal {terminal} already bound to live run {other_id} attempt {other_attempt}"
-                        ));
-                    }
-                    bindings.insert(binding, (record.run_id.clone(), record.attempt));
-                }
-            }
-            Ok(file.runs)
-        };
-        let (records, unreadable) = match std::fs::read(path) {
-            Ok(bytes) => match parse(&bytes) {
-                Ok(records) => (records, None),
-                Err(e) => (Vec::new(), Some(e)),
-            },
-            Err(e) if e.kind() == io::ErrorKind::NotFound => (Vec::new(), None),
-            Err(e) => (Vec::new(), Some(format!("{}: {e}", path.display()))),
-        };
-        let mut runs = BTreeMap::new();
-        for mut record in records {
-            trim_history(&mut record.history);
-            trim_rounds(&mut record.rounds);
-            runs.insert((record.run_id.clone(), record.attempt), record);
+        Self::from_loaded(file::load(path, true))
+    }
+
+    /// Startup load: parse the manifest and only the records a startup decision
+    /// needs (active runs and pending handovers); terminal history stays as raw
+    /// index ranges until an API call asks for it.
+    pub(crate) fn load_lazy(path: &Path) -> Table {
+        Self::from_loaded(file::load(path, false))
+    }
+
+    fn from_loaded(loaded: file::Loaded) -> Table {
+        let source = if loaded.pending.is_empty() { None } else { loaded.source };
+        Table {
+            runs: loaded.runs,
+            unreadable: loaded.unreadable,
+            dirty: AtomicBool::new(false),
+            source,
+            pending: loaded.pending,
         }
-        Table { runs, unreadable, dirty: AtomicBool::new(false) }
+    }
+
+    pub(crate) fn has_records(&self) -> bool {
+        !self.runs.is_empty() || !self.pending.is_empty()
+    }
+
+    fn unreadable_error(&self) -> crate::rpc::RpcError {
+        let why = self.unreadable.as_deref().unwrap_or("the run records are unreadable");
+        crate::rpc::RpcError::new(
+            KIND_UNREADABLE,
+            format!("run records cannot be read: {why}"),
+            "the records are uncertain, so no run can be read until a person inspects the file",
+        )
+    }
+
+    fn fail_unreadable(&mut self, why: String) -> crate::rpc::RpcError {
+        self.unreadable = Some(why.clone());
+        self.runs = BTreeMap::new();
+        self.pending.clear();
+        self.source = None;
+        crate::rpc::RpcError::new(
+            KIND_UNREADABLE,
+            format!("run records cannot be read: {why}"),
+            "the records are uncertain, so no run can be read or written until a person inspects the file",
+        )
+    }
+
+    /// Parse the records the lazy startup left untouched. On failure the table
+    /// becomes unreadable and no later save may replace the file.
+    pub(crate) fn hydrate_all(&mut self) -> Result<(), crate::rpc::RpcError> {
+        if self.unreadable.is_some() {
+            return Err(self.unreadable_error());
+        }
+        if self.pending.is_empty() {
+            self.source = None;
+            return Ok(());
+        }
+        let Some(source) = self.source.clone() else {
+            return Err(self.fail_unreadable("the deferred run records have no source bytes".into()));
+        };
+        let mut pending = std::mem::take(&mut self.pending);
+        let mut runs = std::mem::take(&mut self.runs);
+        if let Err(why) = file::hydrate_pending(&source, &mut runs, &mut pending) {
+            return Err(self.fail_unreadable(why));
+        }
+        self.runs = runs;
+        self.pending = pending;
+        self.source = None;
+        Ok(())
+    }
+
+    /// Parse one deferred record on demand. Failure fails the whole table
+    /// closed, so no later read trusts a partial file and no write replaces it.
+    pub(crate) fn hydrate_one(&mut self, run_id: &str, attempt: u32) -> Result<(), crate::rpc::RpcError> {
+        if self.unreadable.is_some() {
+            return Err(self.unreadable_error());
+        }
+        let key = (run_id.to_string(), attempt);
+        if !self.pending.contains(&key) {
+            return Ok(());
+        }
+        let Some(source) = self.source.clone() else {
+            return Err(self.fail_unreadable(format!("no source bytes for run {run_id} attempt {attempt}")));
+        };
+        let record = match file::hydrate_one(&source, &key) {
+            Ok(record) => record,
+            Err(why) => return Err(self.fail_unreadable(why)),
+        };
+        self.runs.insert(key.clone(), record);
+        self.pending.remove(&key);
+        if self.pending.is_empty() {
+            self.source = None;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn file_snapshot(&self) -> file::Snapshot {
+        file::Snapshot { loaded: self.runs.clone(), pending: self.pending.clone(), source: self.source.clone() }
     }
 
     pub fn snapshot(&self) -> RunFile {
@@ -754,7 +801,11 @@ impl Table {
         trim_history(&mut record.history);
         trim_rounds(&mut record.rounds);
         let changed = self.runs.get(&key) != Some(&record);
-        self.runs.insert(key, record.clone());
+        self.runs.insert(key.clone(), record.clone());
+        self.pending.remove(&key);
+        if self.pending.is_empty() {
+            self.source = None;
+        }
         if changed {
             self.mark_dirty();
         }
@@ -873,7 +924,7 @@ mod tests {
         record.updated_ms = 2000;
         let mut table = Table::default();
         let stored = table.put(record).expect("the record is stored");
-        std::fs::write(&path, serde_json::to_vec(&table.snapshot()).expect("snapshot")).expect("write runs file");
+        std::fs::write(&path, encode_file(&table.snapshot().runs).expect("v2 bytes")).expect("write runs file");
 
         let reloaded = Table::load(&path);
         assert!(reloaded.unreadable.is_none(), "the file reads clean: {:?}", reloaded.unreadable);
@@ -971,8 +1022,7 @@ mod tests {
         map.remove("parent_terminal");
         map.remove("parent_exited_ms");
         map.remove("handover");
-        let legacy_file = serde_json::json!({ "runs": [obj] });
-        std::fs::write(&path, serde_json::to_vec(&legacy_file).expect("bytes")).expect("write");
+        std::fs::write(&path, encode_values(&[obj]).expect("v2 bytes")).expect("write");
 
         let loaded = Table::load(&path);
         assert!(loaded.unreadable.is_none());
@@ -992,7 +1042,7 @@ mod tests {
         });
         let mut table = Table::default();
         table.put(record.clone()).expect("put");
-        std::fs::write(&path, serde_json::to_vec(&table.snapshot()).expect("snapshot")).expect("write");
+        std::fs::write(&path, encode_file(&table.snapshot().runs).expect("v2 bytes")).expect("write");
         let reloaded = Table::load(&path);
         let roundtrip = reloaded.get(&record.run_id, 1).expect("roundtrip");
         assert_eq!(roundtrip.parent_terminal.as_deref(), Some("t1"));
@@ -1013,12 +1063,12 @@ mod tests {
         let mut row = record_json(&record);
         for value in ["none", "observe", "lead"] {
             row["panel"] = json!(value);
-            std::fs::write(&path, serde_json::to_vec(&json!({ "runs": [row] })).expect("bytes")).expect("write");
+            std::fs::write(&path, encode_values(&[row.clone()]).expect("v2 bytes")).expect("write");
             let loaded = Table::load(&path);
-            assert!(loaded.unreadable.is_none(), "legacy panel {value} loads");
-            let got = loaded.get(&record.run_id, 1).expect("legacy run");
+            assert!(loaded.unreadable.is_none(), "retired panel {value} loads");
+            let got = loaded.get(&record.run_id, 1).expect("retired panel run");
             assert_eq!(got, &record, "panel {value} changes nothing in the record");
-            std::fs::write(&path, serde_json::to_vec(&loaded.snapshot()).expect("snapshot")).expect("write");
+            std::fs::write(&path, loaded.file_snapshot().to_bytes().expect("v2 snapshot")).expect("write");
             let saved: Value = serde_json::from_slice(&std::fs::read(&path).expect("bytes")).expect("json");
             row = saved["runs"][0].clone();
             assert!(row.get("panel").is_none(), "panel {value} is not written back");
@@ -1061,8 +1111,8 @@ mod tests {
             resources: Vec::new(),
             position: None,
         });
-        let mixed = serde_json::json!({"runs": [record_json(&graph), record_json(&direct)]});
-        std::fs::write(&path, serde_json::to_vec(&mixed).expect("bytes")).expect("write");
+        std::fs::write(&path, encode_values(&[record_json(&graph), record_json(&direct)]).expect("v2 bytes"))
+            .expect("write");
         let loaded = Table::load(&path);
         assert!(loaded.unreadable.is_none(), "mixed file reads clean: {:?}", loaded.unreadable);
         let graph = loaded.get(&graph.run_id, 1).expect("graph record");
@@ -1134,7 +1184,7 @@ mod tests {
         for (index, row) in cases.into_iter().enumerate() {
             let dir = scratch_dir();
             let path = dir.join(FILE);
-            std::fs::write(&path, serde_json::to_vec(&json!({"runs":[row]})).expect("bytes")).expect("write");
+            std::fs::write(&path, encode_values(&[row]).expect("v2 bytes")).expect("write");
             let loaded = Table::load(&path);
             assert!(loaded.unreadable.is_some(), "case {index} must be remembered unreadable");
             assert!(loaded.runs.is_empty(), "case {index} reads nothing as absent");

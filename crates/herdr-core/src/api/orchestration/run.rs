@@ -1,6 +1,7 @@
 use super::*;
 
 pub(in crate::api) async fn run_list(core: Ctx<'_>, p: RunListParams) -> Result<RunListResult, RpcError> {
+    hydrate_runs(core)?;
     let st = core.lock();
     let state = p.state.as_deref();
     let run_id = p.run_id.as_deref();
@@ -36,11 +37,13 @@ pub(super) fn get_run(st: &crate::runtime::State, run_id: &str, attempt: u32) ->
 }
 
 pub(in crate::api) async fn run_get(core: Ctx<'_>, p: RunGetParams) -> Result<RunView, RpcError> {
+    hydrate_run(core, &p.run_id, p.attempt)?;
     let st = core.lock();
     Ok(run_view_in_state(Some(&st), &get_run(&st, &p.run_id, p.attempt)?))
 }
 
 pub(in crate::api) async fn run_wait(core: Ctx<'_>, p: RunWaitParams) -> Result<RunWaitResult, RpcError> {
+    hydrate_run(core, &p.run_id, p.attempt)?;
     let timeout = super::waiting::wait_timeout(core, p.timeout).unwrap_or(Duration::from_secs(180));
     let deadline = std::time::Instant::now() + timeout;
     // A long-lived run stays `Executing` across turns; a wait that starts
@@ -76,6 +79,7 @@ pub(in crate::api) async fn run_wait(core: Ctx<'_>, p: RunWaitParams) -> Result<
 }
 
 pub(in crate::api) async fn run_kill(core: Ctx<'_>, p: RunIdParams) -> Result<RunView, RpcError> {
+    hydrate_run(core, &p.run_id, p.attempt)?;
     gate(
         core,
         p.coordinator_token.as_deref(),
@@ -103,6 +107,7 @@ pub(in crate::api) async fn run_kill(core: Ctx<'_>, p: RunIdParams) -> Result<Ru
 }
 
 pub(in crate::api) async fn run_reap(core: Ctx<'_>, p: RunIdParams) -> Result<RunView, RpcError> {
+    hydrate_run(core, &p.run_id, p.attempt)?;
     gate(
         core,
         p.coordinator_token.as_deref(),
@@ -194,6 +199,7 @@ pub(in crate::api) async fn run_reap(core: Ctx<'_>, p: RunIdParams) -> Result<Ru
 }
 
 pub(in crate::api) async fn run_close(core: Ctx<'_>, p: RunIdParams) -> Result<RunView, RpcError> {
+    hydrate_run(core, &p.run_id, p.attempt)?;
     gate(
         core,
         p.coordinator_token.as_deref(),
@@ -242,6 +248,7 @@ pub(in crate::api) async fn run_close(core: Ctx<'_>, p: RunIdParams) -> Result<R
 }
 
 pub(in crate::api) async fn run_resume(core: Ctx<'_>, p: RunIdParams) -> Result<RunView, RpcError> {
+    hydrate_run(core, &p.run_id, p.attempt)?;
     gate(
         core,
         p.coordinator_token.as_deref(),
@@ -288,6 +295,7 @@ pub(in crate::api) async fn run_resume(core: Ctx<'_>, p: RunIdParams) -> Result<
 }
 
 pub(in crate::api) async fn run_decide(core: Ctx<'_>, p: RunDecideParams) -> Result<RunView, RpcError> {
+    hydrate_run(core, &p.run_id, p.attempt)?;
     gate(
         core,
         p.coordinator_token.as_deref(),
@@ -449,6 +457,7 @@ pub(in crate::api) async fn run_decide(core: Ctx<'_>, p: RunDecideParams) -> Res
 }
 
 pub(in crate::api) async fn run_report(core: Ctx<'_>, p: RunReportParams) -> Result<RunView, RpcError> {
+    hydrate_run(core, &p.run_id, p.attempt)?;
     let status = match p.status.as_str() {
         "preserved" => crate::orchestration::run::ReportStatus::Preserved,
         "absent-confirmed" => crate::orchestration::run::ReportStatus::AbsentConfirmed,
@@ -497,6 +506,7 @@ pub(in crate::api) async fn run_report(core: Ctx<'_>, p: RunReportParams) -> Res
 }
 
 pub(in crate::api) async fn run_recover(core: Ctx<'_>, p: RunRecoverParams) -> Result<RecoverResult, RpcError> {
+    hydrate_runs(core)?;
     gate(
         core,
         p.coordinator_token.as_deref(),

@@ -229,7 +229,7 @@ fn current_snapshot_starts_clean_and_preserves_every_record() {
             "claim": {"scope": "proven", "files": ["README.md"], "resources": []},
         }),
     );
-    std::fs::write(dir.join("runs.json"), json!({"runs": [graph, direct]}).to_string()).unwrap();
+    common::orchestration::write_runs(&dir.join("runs.json"), &[graph.clone(), direct.clone()]).unwrap();
     start(&s);
 
     let status = s.json(&["server", "status"]);
@@ -287,7 +287,7 @@ fn old_snapshot_missing_work_role_claim_or_task_source_is_unreadable() {
         } else {
             row.as_object_mut().unwrap().remove(missing);
         }
-        std::fs::write(dir.join("runs.json"), json!({"runs": [row]}).to_string()).unwrap();
+        common::orchestration::write_runs(&dir.join("runs.json"), &[row]).unwrap();
         start(&s);
         let status = s.json(&["server", "status"]);
         let unreadable = status["torcho_unreadable_tables"].as_array().cloned().unwrap_or_default();

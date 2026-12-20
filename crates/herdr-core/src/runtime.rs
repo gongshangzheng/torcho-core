@@ -423,7 +423,7 @@ impl Core {
         let writers = {
             let mut st = self.lock();
             st.orchestration.set_reconciled(true);
-            if !st.orchestration.runs.runs.is_empty() {
+            if st.orchestration.runs.has_records() {
                 crate::orchestration::docs::publish(self, &mut st);
             }
             st.orchestration.save_dirty();

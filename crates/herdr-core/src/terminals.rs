@@ -10,6 +10,10 @@ pub const RETAIN_MS: u64 = 24 * 60 * 60 * 1000;
 pub const MAX_FINISHED: usize = 500;
 pub const KEEP_RETRY_MS: u64 = 1500;
 
+fn sized_by_default() -> bool {
+    true
+}
+
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
 pub struct Terminal {
     /// `t7`: this terminal forever on this core.
@@ -47,6 +51,7 @@ pub struct Terminal {
     pub cols: u16,
     pub rows: u16,
     /// A launch size or viewer has set the grid at least once.
+    #[serde(default = "sized_by_default")]
     pub(crate) sized: bool,
     /// Which terminal the program believes it runs in (TERM_PROGRAM and
     /// version), fixed at start; XTVERSION answers with it.

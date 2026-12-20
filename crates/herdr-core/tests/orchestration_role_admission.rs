@@ -338,7 +338,7 @@ fn runs_json_without_work_role_is_unreadable() {
     let runs_file = s.root.join("state/herdr-core/test/orchestration/runs.json");
     let mut doc: Value = serde_json::from_slice(&std::fs::read(&runs_file).expect("runs file")).expect("json");
     doc["runs"][0].as_object_mut().expect("run row").remove("work_role");
-    std::fs::write(&runs_file, doc.to_string()).unwrap();
+    common::orchestration::write_runs(&runs_file, doc["runs"].as_array().unwrap()).unwrap();
     start(&s);
     let status = s.json(&["server", "status"]);
     let unreadable = status["torcho_unreadable_tables"].as_array().cloned().unwrap_or_default();

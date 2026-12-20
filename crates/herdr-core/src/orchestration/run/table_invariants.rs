@@ -1,7 +1,6 @@
 use crate::orchestration::run::{
-    FILE, ParkCause, ParkKind, ParkReason, ROUNDS_LIMIT, Round, Run, RunFile, State, Table, sample_record,
+    FILE, ParkCause, ParkKind, ParkReason, ROUNDS_LIMIT, Round, Run, State, Table, encode_file, sample_record,
 };
-use serde_json::json;
 
 fn scratch_dir() -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("hc-run-table-{}", crate::platform::random_hex()));
@@ -20,7 +19,7 @@ fn load_rejects_park_fields_that_disagree_with_the_state() {
     let write_and_load = |record: &Run| {
         let dir = scratch_dir();
         let path = dir.join(FILE);
-        std::fs::write(&path, serde_json::to_vec(&json!({"runs": [record]})).expect("bytes")).expect("write");
+        std::fs::write(&path, encode_file(std::slice::from_ref(record)).expect("v2 bytes")).expect("write");
         let loaded = Table::load(&path);
         std::fs::remove_dir_all(&dir).expect("clean up");
         loaded
@@ -88,7 +87,7 @@ fn load_rejects_two_live_runs_bound_to_one_terminal_and_duplicate_keys() {
     let write_and_load = |records: Vec<Run>| {
         let dir = scratch_dir();
         let path = dir.join(FILE);
-        std::fs::write(&path, serde_json::to_vec(&json!({"runs": records})).expect("bytes")).expect("write");
+        std::fs::write(&path, encode_file(&records).expect("v2 bytes")).expect("write");
         let loaded = Table::load(&path);
         std::fs::remove_dir_all(&dir).expect("clean up");
         loaded
@@ -154,8 +153,7 @@ fn rounds_are_bounded_like_history_and_keep_the_newest() {
             delivered_ms: None,
         });
     }
-    let snapshot = RunFile { runs: vec![over] };
-    std::fs::write(&path, serde_json::to_vec(&snapshot).expect("bytes")).expect("write");
+    std::fs::write(&path, encode_file(&[over]).expect("v2 bytes")).expect("write");
     let loaded = Table::load(&path);
     assert!(loaded.unreadable.is_none(), "{:?}", loaded.unreadable);
     let got = loaded.get(&record.run_id, 1).expect("loaded");

@@ -97,7 +97,7 @@ fn seed_finished_run(s: &Session, repo: &Path, state: &str, task: Value) -> Stri
         "updated_ms": 1,
         "history": [],
     });
-    std::fs::write(orch_dir.join("runs.json"), json!({"runs": [run]}).to_string()).unwrap();
+    common::orchestration::write_runs(&orch_dir.join("runs.json"), &[run]).unwrap();
     std::fs::write(
         orch_dir.join("workspaces.json"),
         json!({

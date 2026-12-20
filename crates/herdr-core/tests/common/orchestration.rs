@@ -8,6 +8,14 @@ pub const COORDINATOR: &str = "112233445566778899aabbccddeeff0011223344556677889
 pub const TOKEN: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
 pub const LEAF_ID: &str = "22222222-2222-4222-8222-222222222222";
 
+pub fn encode_runs(rows: &[Value]) -> Vec<u8> {
+    herdr_core::orchestration::run::encode_values(rows).expect("encode runs file")
+}
+
+pub fn write_runs(path: &Path, rows: &[Value]) -> std::io::Result<()> {
+    std::fs::write(path, encode_runs(rows))
+}
+
 pub fn digest(token: &str) -> String {
     let bytes: Vec<u8> =
         (0..token.len()).step_by(2).map(|i| u8::from_str_radix(&token[i..i + 2], 16).unwrap()).collect();
@@ -211,7 +219,7 @@ pub fn seed(s: &Session, state: &str, acceptance: &[String]) -> Value {
     other["terminal"] = json!("t2");
     other["lease_id"] = json!("lease2");
     other["state"] = json!("verified");
-    std::fs::write(dir.join("runs.json"), json!({"runs":[run, other]}).to_string()).unwrap();
+    write_runs(&dir.join("runs.json"), &[run.clone(), other]).unwrap();
     std::fs::write(
         dir.join("workspaces.json"),
         json!({

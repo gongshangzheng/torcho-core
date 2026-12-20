@@ -75,7 +75,7 @@ mod tests {
     #[test]
     fn digest_requires_exactly_64_hex_characters() {
         assert!(digest(&"01ab".repeat(16)).is_ok());
-        assert!(digest(&"ABCDEF".repeat(10) + "0123").is_ok(), "uppercase hex is accepted");
+        assert!(digest(&("ABCDEF".repeat(10) + "0123")).is_ok(), "uppercase hex is accepted");
         for bad in [String::new(), "a".repeat(63), "a".repeat(65), format!("{}g", "a".repeat(63)), " ".repeat(64)] {
             let err = digest(&bad).expect_err("malformed capability token refused");
             assert_eq!(err.kind, "invalid_capability_digest", "{bad:?}");

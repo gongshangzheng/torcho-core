@@ -653,6 +653,33 @@ fn an_unreadable_orchestration_table_is_never_overwritten_by_save_dirty() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
+#[cfg(unix)]
+#[test]
+fn identical_run_content_is_not_rewritten_on_save() {
+    use std::os::unix::fs::MetadataExt;
+    let root = scratch("run-identical");
+    let state = root.join("state");
+    let mut tables = crate::orchestration::Tables::load(&state).expect("loads");
+    tables.runs.put(sample_record(State::Admitted)).expect("record");
+    tables.save_dirty();
+    for writer in tables.writers() {
+        writer.flush_blocking().expect("writers flush");
+    }
+    let path = state.join(crate::orchestration::DIR).join(crate::orchestration::run::FILE);
+    let inode = std::fs::metadata(&path).expect("runs file").ino();
+    tables.runs.mark_dirty();
+    tables.save_dirty();
+    for writer in tables.writers() {
+        writer.flush_blocking().expect("writers flush");
+    }
+    assert_eq!(
+        std::fs::metadata(&path).expect("runs file").ino(),
+        inode,
+        "identical run content keeps the file in place"
+    );
+    std::fs::remove_dir_all(root).expect("clean up");
+}
+
 #[test]
 fn an_unsettled_machine_line_defers_runs_byte_identically() {
     let terminals = BTreeMap::new();
@@ -741,17 +768,19 @@ async fn reconcile_run_notice_wakes_waiters() {
     paths.create_dirs().expect("dirs");
     let core =
         Core::start(paths, crate::api::CoreInfo { id: "test".into(), name: "test".into() }).expect("core starts");
-    let notified = core.changed.notified();
-    tokio::pin!(notified);
-    notified.as_mut().enable();
     {
-        let mut st = core.lock();
-        core.reconcile_runs(&mut st, None);
+        let notified = core.changed.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        {
+            let mut st = core.lock();
+            core.reconcile_runs(&mut st, None);
+        }
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(100), notified).await.is_ok(),
+            "reconcile wakes run.wait after saving state"
+        );
     }
-    assert!(
-        tokio::time::timeout(std::time::Duration::from_millis(100), notified).await.is_ok(),
-        "reconcile wakes run.wait after saving state"
-    );
     drop(core);
     let _ = std::fs::remove_dir_all(root);
 }

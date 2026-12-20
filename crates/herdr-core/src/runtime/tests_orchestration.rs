@@ -171,7 +171,7 @@ fn startup_reconciles_loaded_runs_once() {
         std::fs::create_dir_all(paths.state.join(crate::orchestration::DIR)).unwrap();
         std::fs::write(
             paths.state.join(crate::orchestration::DIR).join(crate::orchestration::run::FILE),
-            serde_json::to_vec(&table.snapshot()).unwrap(),
+            crate::orchestration::run::encode_file(&table.snapshot().runs).unwrap(),
         )
         .unwrap();
         (run, far)
@@ -245,7 +245,7 @@ fn startup_reconciles_before_admission() {
         std::fs::create_dir_all(paths.state.join(crate::orchestration::DIR)).unwrap();
         std::fs::write(
             paths.state.join(crate::orchestration::DIR).join(crate::orchestration::run::FILE),
-            serde_json::to_vec(&table.snapshot()).unwrap(),
+            crate::orchestration::run::encode_file(&table.snapshot().runs).unwrap(),
         )
         .unwrap();
         run

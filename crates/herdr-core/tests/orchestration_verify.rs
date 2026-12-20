@@ -187,7 +187,7 @@ fn mark_seeded_settled(s: &common::Session) {
     let runs_path = s.root.join("state/herdr-core/test/orchestration/runs.json");
     let mut doc: serde_json::Value = serde_json::from_slice(&std::fs::read(&runs_path).unwrap()).unwrap();
     doc["runs"][0]["state"] = json!("settled");
-    std::fs::write(&runs_path, serde_json::to_vec(&doc).unwrap()).unwrap();
+    common::orchestration::write_runs(&runs_path, doc["runs"].as_array().unwrap()).unwrap();
 }
 
 #[test]

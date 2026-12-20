@@ -23,6 +23,14 @@ fn store(core: &Core) -> Store {
     Store::new(&orch_dir(core))
 }
 
+fn hydrate_runs(core: &Core) -> Result<(), RpcError> {
+    core.lock().orchestration.hydrate_runs()
+}
+
+fn hydrate_run(core: &Core, run_id: &str, attempt: u32) -> Result<(), RpcError> {
+    core.lock().orchestration.hydrate_run(run_id, attempt)
+}
+
 fn wire<T: serde::Serialize>(value: &T) -> String {
     serde_json::to_value(value).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
 }

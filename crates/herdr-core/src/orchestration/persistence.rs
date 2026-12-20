@@ -19,6 +19,23 @@ impl Writer {
         Ok(Writer { inner: Arc::new(RegistryWriter::new(path)?) })
     }
 
+    /// A writer that leaves the file in place when the produced bytes equal the
+    /// bytes already on disk: an unchanged run store is not rewritten.
+    pub fn new_skipping_unchanged(path: PathBuf) -> io::Result<Writer> {
+        let target = path.clone();
+        let inner = RegistryWriter::start_with_sync(move |bytes, sync| {
+            if std::fs::read(&target).is_ok_and(|current| current == bytes) {
+                return Ok(());
+            }
+            crate::paths::write_atomic(&target, bytes)?;
+            if sync {
+                crate::paths::sync_dir(target.parent())?;
+            }
+            Ok(())
+        })?;
+        Ok(Writer { inner: Arc::new(inner) })
+    }
+
     /// Called with the state lock held: only queues.
     pub fn save(&self, bytes: Vec<u8>) -> u64 {
         self.inner.save(bytes)
