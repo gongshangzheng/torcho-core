@@ -1,7 +1,6 @@
 //! The caller-facing Herdr Desktop window choice and its terminal label.
 
 use crate::orchestration::roles::WorkRole;
-use crate::orchestration::run::policy;
 use crate::rpc::RpcError;
 use crate::runtime::Core;
 
@@ -25,10 +24,9 @@ impl Window {
         }
     }
 
-    fn visible(self, work_role: WorkRole) -> bool {
+    fn visible(self, _work_role: WorkRole) -> bool {
         match self {
-            Self::Auto => policy::is_long_lived(Some(work_role.name())),
-            Self::Tab => true,
+            Self::Auto | Self::Tab => true,
             Self::Hidden => false,
         }
     }

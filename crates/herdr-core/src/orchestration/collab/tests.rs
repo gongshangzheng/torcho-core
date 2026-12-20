@@ -185,4 +185,40 @@ fn compact_projections_and_selection_hints_stay_single_line_and_bounded() {
         assert!(!hint.contains('\n') && !hint.contains('\r'));
         assert!(hint.chars().count() <= MAX_SELECTION_HINT_CHARS, "hint too long: {hint}");
     }
+    assert!(!ROLE_COLLAB_ENTRY_HINT.contains('\n'));
+    assert!(ROLE_COLLAB_ENTRY_HINT.chars().count() <= MAX_SELECTION_HINT_CHARS);
+
+    let ready_signals =
+        CollaborationSignals { parallel_ready_leaves: 3, has_objective_acceptance_gate: true, ..Default::default() };
+    assert_eq!(format_contextual_cli_hint(HintSurface::Decide, false, &ready_signals), None);
+    assert!(format_contextual_cli_hint(HintSurface::Decide, true, &ready_signals).is_some());
+    assert!(format_contextual_cli_hint(HintSurface::Graph, false, &ready_signals).is_some());
+    assert!(format_contextual_cli_hint(HintSurface::Report, false, &ready_signals).is_some());
+
+    assert_eq!(
+        check_claim_board_affinity(&ClaimAffinityInput {
+            has_dependency_link: false,
+            shared_module_or_file_affinity: false,
+            permission_matches: true,
+        })
+        .unwrap_err()
+        .kind,
+        KIND_AFFINITY_MISMATCH
+    );
+    assert_eq!(
+        check_claim_board_affinity(&ClaimAffinityInput {
+            has_dependency_link: true,
+            shared_module_or_file_affinity: false,
+            permission_matches: false,
+        })
+        .unwrap_err()
+        .kind,
+        KIND_AFFINITY_MISMATCH
+    );
+    check_claim_board_affinity(&ClaimAffinityInput {
+        has_dependency_link: true,
+        shared_module_or_file_affinity: false,
+        permission_matches: true,
+    })
+    .unwrap();
 }

@@ -13,15 +13,11 @@ fn window_values_parse_and_invalid_values_are_refused() {
 }
 
 #[test]
-fn long_lived_roles_default_to_the_calling_space() {
-    for role in [WorkRole::Planner, WorkRole::Architect, WorkRole::Coordinator] {
-        assert_eq!(
-            desktop_space(Window::Auto, role, Some("t1"), Some("sp-parent")).expect("visible"),
-            Some("sp-parent".to_string()),
-            "{role:?}"
-        );
-    }
+fn all_roles_default_to_visible_in_the_calling_space() {
     for role in [
+        WorkRole::Planner,
+        WorkRole::Architect,
+        WorkRole::Coordinator,
         WorkRole::Executor,
         WorkRole::Reviewer,
         WorkRole::Explorer,
@@ -31,8 +27,8 @@ fn long_lived_roles_default_to_the_calling_space() {
         WorkRole::Worker,
     ] {
         assert_eq!(
-            desktop_space(Window::Auto, role, Some("t1"), Some("sp-parent")).expect("headless"),
-            None,
+            desktop_space(Window::Auto, role, Some("t1"), Some("sp-parent")).expect("visible"),
+            Some("sp-parent".to_string()),
             "{role:?}"
         );
     }

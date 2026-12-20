@@ -15,6 +15,54 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const MAX_SELECTION_HINT_CHARS: usize = 120;
 pub const MAX_COMPACT_SUMMARY_CHARS: usize = 120;
+pub const KIND_AFFINITY_MISMATCH: &str = "affinity_mismatch";
+pub const ROLE_COLLAB_ENTRY_HINT: &str =
+    "Use torcho decide for choices; collab hints appear only when thresholds trigger.";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HintSurface {
+    Graph,
+    Report,
+    Decide,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClaimAffinityInput {
+    pub has_dependency_link: bool,
+    pub shared_module_or_file_affinity: bool,
+    pub permission_matches: bool,
+}
+
+pub fn check_claim_board_affinity(input: &ClaimAffinityInput) -> Result<(), RpcError> {
+    if !input.permission_matches {
+        return Err(RpcError::new(
+            KIND_AFFINITY_MISMATCH,
+            "claimant permissions do not cover the target Ready leaf",
+            "pick a Ready leaf inside the claimant's granted scope",
+        ));
+    }
+    if !input.has_dependency_link && !input.shared_module_or_file_affinity {
+        return Err(RpcError::new(
+            KIND_AFFINITY_MISMATCH,
+            "claim_board leaf lacks dependency link or module/file affinity with current task",
+            "claim only a newlyReady dependent or high-affinity Ready leaf, never an unrelated idle task",
+        ));
+    }
+    Ok(())
+}
+
+/// Emits at most one line (`<= 120` chars) only on the 3 allowed low-token surfaces.
+/// When `in_group` is `false` on `Decide`, never mentions `Group`.
+pub fn format_contextual_cli_hint(
+    surface: HintSurface,
+    in_group: bool,
+    signals: &CollaborationSignals,
+) -> Option<String> {
+    if surface == HintSurface::Decide && !in_group {
+        return None;
+    }
+    format_selection_hint(signals)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CreateGroupSpec {

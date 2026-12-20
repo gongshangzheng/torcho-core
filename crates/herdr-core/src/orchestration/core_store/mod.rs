@@ -15,6 +15,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::Path;
 
+pub mod decisions;
+
+pub use decisions::{
+    DecisionClaimState, DecisionKey, DecisionOption, DecisionOutcome, DecisionRecord, DecisionStage, DecisionState,
+    KIND_DECISION_CLAIM_CONFLICT, KIND_REASON_REQUIRED, OPTION_FORWARD_PARENT, OPTION_NEEDS_AUTHORITY,
+    OPTION_POST_GROUP, OPTION_UNKNOWN, validate_option_slug,
+};
+
 pub const CORE_STATE_FILE: &str = "core-state.json";
 pub const FORMAT_VERSION: u32 = 1;
 pub const LEGACY_FILES: [&str; 2] = ["runs.json", "leases.json"];
@@ -80,6 +88,10 @@ pub struct CoreStateFile {
     pub outbox: BTreeMap<String, OutboxIntent>,
     #[serde(default)]
     pub worktree_bindings: BTreeMap<String, String>,
+    #[serde(default)]
+    pub decisions: BTreeMap<String, DecisionRecord>,
+    #[serde(default)]
+    pub decision_seq: BTreeMap<String, u64>,
 }
 
 impl Default for CoreStateFile {
@@ -91,6 +103,8 @@ impl Default for CoreStateFile {
             groups: BTreeMap::new(),
             outbox: BTreeMap::new(),
             worktree_bindings: BTreeMap::new(),
+            decisions: BTreeMap::new(),
+            decision_seq: BTreeMap::new(),
         }
     }
 }

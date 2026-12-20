@@ -70,7 +70,7 @@ fn role_defaults_and_window_overrides_control_the_desktop_space_label() {
     }
     let cases = [
         Case { role: "planner", window: None, parent_space: Some("sp-parent"), expected: Some("sp-parent") },
-        Case { role: "worker", window: None, parent_space: Some("sp-parent"), expected: None },
+        Case { role: "worker", window: None, parent_space: Some("sp-parent"), expected: Some("sp-parent") },
         Case { role: "worker", window: Some("tab"), parent_space: Some("sp-parent"), expected: Some("sp-parent") },
         Case { role: "planner", window: Some("none"), parent_space: Some("sp-parent"), expected: None },
         Case { role: "planner", window: None, parent_space: None, expected: None },

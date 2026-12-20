@@ -235,6 +235,103 @@ fn agent_row_cas_commits_revocation_epoch_and_sandbox_state_and_persists_round_t
 }
 
 #[test]
+fn selector_progressive_disclosure_forward_and_single_winner_group_claim() {
+    let mut store = CoreStore::empty();
+    store.insert_agent(agent("parent", AgentState::Ready, None, None)).unwrap();
+    store.insert_agent(agent("child", AgentState::Active, Some("parent"), None)).unwrap();
+    store.insert_agent(agent("peer", AgentState::Ready, Some("parent"), None)).unwrap();
+    store.insert_node(node("n1", NodeState::Active)).unwrap();
+    store
+        .insert_group(crate::orchestration::core_sm::GroupRow {
+            group_uuid: "g1".into(),
+            revision: 0,
+            state: crate::orchestration::core_sm::GroupState::Active,
+            mode: crate::orchestration::core_sm::GroupMode::ClaimBoard,
+            owner_agent_uuid: "parent".into(),
+            member_agent_uuids: ["parent".into(), "child".into(), "peer".into()].into_iter().collect(),
+            joined_seq: BTreeMap::new(),
+            acceptance_gate: Some("cargo test".into()),
+            history_ref: None,
+        })
+        .unwrap();
+
+    assert!(validate_option_slug("a").is_err());
+    assert!(validate_option_slug("550e8400-e29b-41d4-a716-446655440000").is_err());
+    validate_option_slug("stay_solo").unwrap();
+
+    let d1 = store
+        .open_decision(
+            "child",
+            "n1",
+            Some("g1".into()),
+            vec![DecisionOption { option_id: "stay_solo".into(), meaning: "keep working solo".into() }],
+        )
+        .unwrap();
+    assert_eq!(d1.key.short_id(), "dec-1");
+    assert_eq!(d1.key.qualified_id("child"), "child/dec-1");
+    assert_eq!(d1.options.iter().map(|o| o.option_id.as_str()).collect::<Vec<_>>(), vec!["stay_solo", OPTION_UNKNOWN]);
+
+    assert_eq!(
+        store.submit_decision(&d1.key.storage_key(), "child", "stay_solo", "   ").unwrap_err().kind,
+        KIND_REASON_REQUIRED
+    );
+
+    let routing = match store.submit_decision(&d1.key.storage_key(), "child", OPTION_UNKNOWN, "need input").unwrap() {
+        DecisionOutcome::RoutingRequired { routing_decision, .. } => routing_decision,
+        other => panic!("expected RoutingRequired, got {other:?}"),
+    };
+    assert_eq!(
+        routing.options.iter().map(|o| o.option_id.as_str()).collect::<Vec<_>>(),
+        vec![OPTION_FORWARD_PARENT, OPTION_POST_GROUP, OPTION_NEEDS_AUTHORITY]
+    );
+
+    let posted = store.post_decision_to_group(&routing.key.storage_key(), "child", "g1", "ask group").unwrap();
+    assert_eq!(posted.claim_state, DecisionClaimState::Unclaimed);
+    let claimed = store.claim_group_decision(&posted.key.storage_key(), "peer", 0).unwrap();
+    assert_eq!(claimed.decision_owner, "peer");
+    assert_eq!(
+        store.claim_group_decision(&posted.key.storage_key(), "child", 1).unwrap_err().kind,
+        KIND_DECISION_CLAIM_CONFLICT
+    );
+
+    let d2 = store
+        .open_decision(
+            "child",
+            "n1",
+            None,
+            vec![DecisionOption { option_id: "keep_going".into(), meaning: "continue".into() }],
+        )
+        .unwrap();
+    assert_eq!(d2.key.short_id(), "dec-3");
+    let invalid_outcome = store.submit_decision(&d2.key.storage_key(), "child", "bogus_option", "typo").unwrap();
+    assert!(matches!(
+        invalid_outcome,
+        DecisionOutcome::SuspendedNeedsAuthority { node_state: NodeState::Waiting, invalid_choice: Some(_), .. }
+    ));
+    assert_eq!(store.state().nodes["n1"].state, NodeState::Waiting);
+
+    let mut solo = CoreStore::empty();
+    solo.insert_agent(agent("solo", AgentState::Active, None, None)).unwrap();
+    solo.insert_node(node("ns", NodeState::Active)).unwrap();
+    let ds = solo
+        .open_decision(
+            "solo",
+            "ns",
+            None,
+            vec![DecisionOption { option_id: "ship_it".into(), meaning: "ship change".into() }],
+        )
+        .unwrap();
+    let solo_routing = match solo.submit_decision(&ds.key.storage_key(), "solo", OPTION_UNKNOWN, "unsure").unwrap() {
+        DecisionOutcome::RoutingRequired { routing_decision, .. } => routing_decision,
+        other => panic!("expected RoutingRequired, got {other:?}"),
+    };
+    assert_eq!(
+        solo_routing.options.iter().map(|o| o.option_id.as_str()).collect::<Vec<_>>(),
+        vec![OPTION_NEEDS_AUTHORITY]
+    );
+}
+
+#[test]
 fn startup_reconciliation_rejects_dangling_parent_and_fails_dead_holders() {
     let dir = scratch("reconcile");
     let corrupt_json = serde_json::to_vec_pretty(&CoreStateFile {
