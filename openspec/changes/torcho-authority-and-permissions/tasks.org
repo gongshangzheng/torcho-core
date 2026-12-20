@@ -76,7 +76,7 @@ Evidence (backfilled from master): implemented in commit ~9ce4117~ (merged via ~
 :ACCEPTANCE: API types and RPC handlers expose Principal-based grant inspection, attenuated issuance, cascade revocation, one-time Ask approval with digest verification, runtime role switching, and read-only EffectivePermissionSnapshot query; self-approval, digest mismatch, role-name bypass, and Deny upgrade requests are rejected with typed errors (permission_denied for Deny).
 :END:
 在 ~api/types/orchestration.rs~ 与 ~api/orchestration/{mod,delegate,run,role_mount}.rs~ 中完成授权查询、衰减签发、级联撤销、一次性审批、运行时角色切换与只读沙箱快照导出的 API/RPC 接线。
-Evidence (backfilled from master): implemented in commit ~8470ee0~ (fix ~030d2fd~, merged via ~955607b~). Note: 7 async ~authority_*~ RPC wrappers in ~crates/herdr-core/src/api/orchestration/mod.rs~ are not yet mounted in ~crates/herdr-core/src/api.rs~; ~torcho authority~ CLI accesses local persistence directly.
+Evidence (backfilled from master): implemented in commit ~8470ee0~ (fix ~030d2fd~, merged via ~955607b~); all 7 async ~authority_*~ RPC wrappers in ~crates/herdr-core/src/api/orchestration/mod.rs~ are now mounted in ~crates/herdr-core/src/api.rs~ by commit ~80f19da~ (with coordinator-only ~gate(...)~ checks on the 5 mutating methods and ungated read-only ~authority.list~/~authority.snapshot~).
 ** Acceptance Criteria
 所有审批与签发入口仅校验调用方 ~Principal~ 的匹配授权记录；篡改请求摘要、自批与对 ~Deny~ 动作发起申请均在边界被类型化拒绝。
 
