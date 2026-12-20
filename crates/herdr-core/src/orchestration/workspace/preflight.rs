@@ -22,7 +22,6 @@ impl PreflightItem {
     pub const KIND_WORKSPACE_UNMERGED: &'static str = "workspace_unmerged";
     pub const KIND_WORKSPACE_LOCKED: &'static str = "workspace_locked";
     pub const KIND_WORKSPACE_OCCUPIED: &'static str = "workspace_occupied";
-    pub const KIND_LEASE_HELD: &'static str = "lease_held";
     pub const KIND_RECOVERY_REQUIRED: &'static str = "recovery_required";
 }
 
@@ -66,7 +65,6 @@ impl PreflightReport {
     /// attaching optional live external process diagnostics.
     pub async fn evaluate(
         record: &WorkspaceRecord,
-        leases: &crate::orchestration::leases::Table,
         receipt: Option<&ProvisioningReceipt>,
         authoritative: &AuthoritativeFacts,
         barrier_path: &Path,
@@ -75,7 +73,6 @@ impl PreflightReport {
     ) -> Result<PreflightReport, RpcError> {
         Self::evaluate_with_advisory(
             record,
-            leases,
             receipt,
             authoritative,
             barrier_path,
@@ -89,7 +86,6 @@ impl PreflightReport {
     /// optional external process advisory probe.
     pub async fn evaluate_with_advisory(
         record: &WorkspaceRecord,
-        leases: &crate::orchestration::leases::Table,
         receipt: Option<&ProvisioningReceipt>,
         authoritative: &AuthoritativeFacts,
         barrier_path: &Path,
@@ -106,12 +102,12 @@ impl PreflightReport {
         let unmerged = check_unmerged(record, path, target).await;
         let locks = check_git_locks(record, path, authoritative).await;
         let (occupancy, advisory_diagnostics) =
-            check_occupancy_and_advisory(record, path, leases, receipt, authoritative, advisory).await;
+            check_occupancy_and_advisory(record, path, receipt, authoritative, advisory).await;
 
         let barrier = PreflightItem {
             name: "barrier",
             kind: PreflightItem::KIND_RECOVERY_REQUIRED,
-            hint: "a person must inspect the audit log beside it, then run `torcho lease clear-barrier --reason ...`"
+            hint: "a person must inspect the audit log beside it, then run `torcho doctor --clear-barrier ...`"
                 .into(),
             blocked: false,
             fact: format!("no recovery barrier at {}", barrier_path.display()),
@@ -126,24 +122,20 @@ impl PreflightReport {
     }
 }
 
-/// Runs the six-item preflight over one workspace and reports each item's
-/// fact. Safe to call after snapshotting `record` and `leases` out of `Core.state`.
+/// Runs the six-item preflight over one workspace and reports each item's fact.
 pub async fn preflight_facts(
     record: &WorkspaceRecord,
-    leases: &crate::orchestration::leases::Table,
     barrier_path: &Path,
     target: &str,
     exclude_pids: &[u32],
 ) -> Result<PreflightReport, RpcError> {
-    PreflightReport::evaluate(record, leases, None, &AuthoritativeFacts::default(), barrier_path, target, exclude_pids)
-        .await
+    PreflightReport::evaluate(record, None, &AuthoritativeFacts::default(), barrier_path, target, exclude_pids).await
 }
 
 /// Runs the six-item preflight over one workspace and reports each item's
 /// fact.
 pub async fn preflight(
     table: &Table,
-    leases: &crate::orchestration::leases::Table,
     barrier_path: &Path,
     workspace_id: &str,
     target: &str,
@@ -156,7 +148,7 @@ pub async fn preflight(
             "run `torcho workspace ls` to see registered workspaces".into(),
         )
     })?;
-    preflight_facts(record, leases, barrier_path, target, exclude_pids).await
+    preflight_facts(record, barrier_path, target, exclude_pids).await
 }
 
 fn receipt_matches_record(receipt: &ProvisioningReceipt, record: &WorkspaceRecord) -> bool {
@@ -686,13 +678,11 @@ async fn check_git_locks(record: &WorkspaceRecord, path: &Path, authoritative: &
 async fn check_occupancy_and_advisory(
     record: &WorkspaceRecord,
     path: &Path,
-    leases: &crate::orchestration::leases::Table,
     receipt: Option<&ProvisioningReceipt>,
     authoritative: &AuthoritativeFacts,
     advisory: AdvisoryProbe<'_>,
 ) -> (PreflightItem, Vec<AdvisoryDiagnostic>) {
-    let verdict =
-        crate::orchestration::occupancy::evaluate_authoritative_occupancy(record, leases, receipt, authoritative);
+    let verdict = crate::orchestration::occupancy::evaluate_authoritative_occupancy(record, receipt, authoritative);
 
     let scan = match advisory {
         AdvisoryProbe::Live { exclude_pids } => {
@@ -712,24 +702,19 @@ async fn check_occupancy_and_advisory(
         AuthoritativeVerdict::Clear => PreflightItem {
             name: "occupancy",
             kind: PreflightItem::KIND_WORKSPACE_OCCUPIED,
-            hint: "release active agent bindings, retention intents, or write leases, then run `torcho workspace preflight` again"
+            hint: "release active agent bindings or retention intents, then run `torcho workspace preflight` again"
                 .into(),
             blocked: false,
-            fact: format!(
-                "no active agent binding, pending retention intent, or active write lease for workspace {}",
-                record.workspace_id
-            ),
+            fact: format!("no active agent binding or pending retention intent for workspace {}", record.workspace_id),
         },
-        AuthoritativeVerdict::Blocked { kind, reasons } => {
-            let hint = if kind == PreflightItem::KIND_LEASE_HELD {
-                "release it first: `torcho lease release` with the owner's capability or a discretionary reason"
-                    .to_string()
-            } else {
-                "wait for the bound agent to exit and release its binding or retention intent, then run `torcho workspace preflight` again"
-                    .to_string()
-            };
-            PreflightItem { name: "occupancy", kind, hint, blocked: true, fact: reasons.join("; ") }
-        }
+        AuthoritativeVerdict::Blocked { kind, reasons } => PreflightItem {
+            name: "occupancy",
+            kind,
+            hint: "wait for the bound agent to exit and release its binding or retention intent, then run `torcho workspace preflight` again"
+                .to_string(),
+            blocked: true,
+            fact: reasons.join("; "),
+        },
     };
 
     (item, diagnostics)

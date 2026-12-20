@@ -1,16 +1,14 @@
 //! Orchestration method handlers: the wire boundary for the workspace,
-//! lease, run, and graph methods. Each handler resolves the caller's role
-//! (child 4), checks it, and calls the shipped function named in the child
-//! design's method table. Decisions stay in the orchestration modules;
-//! this file only gathers facts, calls, and persists.
+//! run, graph, swarm, and core_sm methods. Each handler resolves the caller's
+//! role, checks it, and calls the shipped function. Decisions stay in the
+//! orchestration modules; this file only gathers facts, calls, and persists.
 
 use super::*;
+use crate::orchestration::barrier::Barrier;
 use crate::orchestration::graph;
-use crate::orchestration::leases::{ApplyOutcome, Facts as LeaseFacts, Request, Store, TerminalFacts, TerminalState};
 use crate::orchestration::roles::{Operation, Role, WorkRole};
 use crate::orchestration::run::transition::Observed;
 use crate::orchestration::run::{Event, Run, State as RunState};
-use crate::orchestration::types::{LeaseMode, Verification};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -19,8 +17,8 @@ fn orch_dir(core: &Core) -> PathBuf {
     core.paths.state.join(crate::orchestration::DIR)
 }
 
-fn store(core: &Core) -> Store {
-    Store::new(&orch_dir(core))
+fn barrier(core: &Core) -> Barrier {
+    Barrier::new(&orch_dir(core))
 }
 
 fn hydrate_runs(core: &Core) -> Result<(), RpcError> {
@@ -33,24 +31,6 @@ fn hydrate_run(core: &Core, run_id: &str, attempt: u32) -> Result<(), RpcError> 
 
 fn wire<T: serde::Serialize>(value: &T) -> String {
     serde_json::to_value(value).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
-}
-
-fn lease_view(record: &crate::orchestration::types::LeaseRecord) -> LeaseView {
-    LeaseView {
-        lease_id: record.lease_id.clone(),
-        generation: record.generation,
-        capability_digest: record.capability_digest.clone(),
-        workspace_id: record.workspace_id.clone(),
-        path: record.path.clone(),
-        terminal: record.terminal.clone(),
-        pid: record.pid,
-        started_ms: record.started_ms,
-        mode: wire(&record.mode),
-        created_ms: record.created_ms,
-        expires_ms: record.expires_ms,
-        verification: wire(&record.verification),
-        blocked: record.blocked.clone(),
-    }
 }
 
 fn workspace_view(record: &crate::orchestration::types::WorkspaceRecord) -> WorkspaceView {
@@ -69,9 +49,6 @@ fn workspace_view(record: &crate::orchestration::types::WorkspaceRecord) -> Work
 fn handover_view(st: Option<&crate::runtime::State>, record: &Run) -> Option<HandoverView> {
     let ws =
         st.and_then(|s| record.workspace_id.as_deref().and_then(|id| s.orchestration.workspaces.workspaces.get(id)));
-    let lease_status = st.and_then(|s| {
-        record.lease_id.as_deref().and_then(|id| s.orchestration.leases.leases.get(id)).map(|l| wire(&l.verification))
-    });
     let pending =
         st.is_some_and(|s| crate::orchestration::run::is_pending_handover(record, &s.orchestration.workspaces));
     let h = match &record.handover {
@@ -107,7 +84,6 @@ fn handover_view(st: Option<&crate::runtime::State>, record: &Run) -> Option<Han
         last_exit,
         report_status: wire(&record.report.status),
         report_location: record.report.location.clone(),
-        lease_status,
         superseded_by_run_id: h.superseded_by_run_id,
     })
 }
@@ -187,7 +163,6 @@ fn run_view_in_state(st: Option<&crate::runtime::State>, record: &Run) -> RunVie
         reclaim_policy: wire(&record.reclaim_policy),
         terminal: record.terminal.clone(),
         workspace_id: record.workspace_id.clone(),
-        lease_id: record.lease_id.clone(),
         machine: record.machine.clone(),
         change: record.task.change.clone(),
         leaf: record.task.leaf.clone(),
@@ -224,8 +199,7 @@ fn run_view(record: &Run) -> RunView {
 fn invoking_run<'a>(st: &'a crate::runtime::State, token: Option<&str>, generation: Option<u64>) -> Option<&'a Run> {
     let token = token?;
     st.orchestration.runs.runs.values().find(|record| {
-        !record.state.is_terminal()
-            && crate::orchestration::identity::owns(&st.orchestration.leases, record, Some(token), generation)
+        !record.state.is_terminal() && crate::orchestration::identity::owns(record, Some(token), generation)
     })
 }
 
@@ -291,18 +265,6 @@ async fn save(core: &Core) -> Result<(), RpcError> {
     core.flush_saved().await
 }
 
-fn terminal_facts(st: &crate::runtime::State, address: &str) -> Option<TerminalFacts> {
-    let terminal = st.reg.terminals.values().find(|t| t.address == address)?;
-    Some(TerminalFacts {
-        address: terminal.address.clone(),
-        state: if terminal.is_live() { TerminalState::Live } else { TerminalState::Finished },
-        pid: terminal.pid.unwrap_or(0),
-        started_ms: terminal.created_ms,
-        exit_code: terminal.exit_code,
-        signal: terminal.signal,
-    })
-}
-
 fn not_found(what: &str, id: &str) -> RpcError {
     RpcError::new(
         "not_found",
@@ -313,7 +275,6 @@ fn not_found(what: &str, id: &str) -> RpcError {
 
 mod core_sm_api;
 mod delegate;
-mod lease;
 mod role_mount;
 mod run;
 mod swarm;
@@ -326,7 +287,6 @@ pub(in crate::api) use core_sm_api::{
     decision_submit, group_claim, group_create, group_wake,
 };
 pub(in crate::api) use delegate::*;
-pub(in crate::api) use lease::*;
 pub(in crate::api) use run::*;
 pub(in crate::api) use swarm::*;
 pub(in crate::api) use terminal_io::*;

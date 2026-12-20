@@ -377,7 +377,7 @@ async fn slow_subprocess_does_not_block_plain_terminal() {
 
 #[test]
 fn startup_failure_withholds_reconcile_gate() {
-    use crate::orchestration::audit::{Audit, AuditEvent};
+    use crate::orchestration::audit::Audit;
     use crate::orchestration::barrier::Barrier;
 
     let root = std::env::temp_dir().join(format!("hc-startup-fail-{}", platform::random_hex()));
@@ -392,24 +392,14 @@ fn startup_failure_withholds_reconcile_gate() {
     let orch = paths.state.join(crate::orchestration::DIR);
     std::fs::create_dir_all(&orch).unwrap();
     let audit = Audit::new(&orch);
-    audit
-        .append(&AuditEvent::Attempt {
-            operation_id: "op-unpaired".into(),
-            lease_id: "l1".into(),
-            workspace_id: "w1".into(),
-            action: "release".into(),
-            discretionary: false,
-            reason: None,
-            ms: 1,
-        })
-        .unwrap();
+    std::fs::write(audit.path(), b"{\"event\":\"barrier_cleared\"").unwrap();
 
     let core = Core::start(paths, CoreInfo { id: "test".into(), name: "test".into() }).unwrap();
-    assert!(!core.startup_reconciled(), "unpaired audit attempt withholds startup_reconciled");
+    assert!(!core.startup_reconciled(), "torn audit log withholds startup_reconciled");
     assert!(Barrier::new(&orch).is_set(), "barrier raised at startup");
     let st = core.lock();
     assert!(
-        st.orchestration.startup_error().is_some_and(|e| e.contains("op-unpaired")),
+        st.orchestration.startup_error().is_some_and(|e| e.contains(crate::orchestration::audit::FILE)),
         "startup_error retained: {:?}",
         st.orchestration.startup_error()
     );
@@ -420,7 +410,7 @@ fn startup_failure_withholds_reconcile_gate() {
 
 #[tokio::test]
 async fn startup_reconcile_pending_dominates_graph_and_delegate_errors() {
-    use crate::orchestration::audit::{Audit, AuditEvent};
+    use crate::orchestration::audit::Audit;
     let root = std::env::temp_dir().join(format!("hc-startup-dom-{}", platform::random_hex()));
     let paths = Paths {
         coordinator_token_path: root.join("torcho/coordinator.token"),
@@ -432,17 +422,7 @@ async fn startup_reconcile_pending_dominates_graph_and_delegate_errors() {
     paths.create_dirs().unwrap();
     let orch = paths.state.join(crate::orchestration::DIR);
     std::fs::create_dir_all(&orch).unwrap();
-    Audit::new(&orch)
-        .append(&AuditEvent::Attempt {
-            operation_id: "op-dom".into(),
-            lease_id: "l1".into(),
-            workspace_id: "w1".into(),
-            action: "release".into(),
-            discretionary: false,
-            reason: None,
-            ms: 1,
-        })
-        .unwrap();
+    std::fs::write(Audit::new(&orch).path(), b"{\"event\":\"barrier_cleared\"").unwrap();
 
     let mut core = Core::start(paths, CoreInfo { id: "test".into(), name: "test".into() }).unwrap();
     let tok = "11".repeat(32);
@@ -457,7 +437,7 @@ async fn startup_reconcile_pending_dominates_graph_and_delegate_errors() {
     .await
     .unwrap_err();
     assert_eq!(graph_err.kind, "startup_reconcile_pending");
-    assert!(graph_err.message.contains("op-dom"), "{}", graph_err.message);
+    assert!(graph_err.message.contains("recovery-audit.jsonl"), "{}", graph_err.message);
 
     let delegate_err = crate::api::dispatch(
         &call,
@@ -473,7 +453,7 @@ async fn startup_reconcile_pending_dominates_graph_and_delegate_errors() {
     .await
     .unwrap_err();
     assert_eq!(delegate_err.kind, "startup_reconcile_pending");
-    assert!(delegate_err.message.contains("op-dom"), "{}", delegate_err.message);
+    assert!(delegate_err.message.contains("recovery-audit.jsonl"), "{}", delegate_err.message);
 
     drop(core);
     remove_root(&root);

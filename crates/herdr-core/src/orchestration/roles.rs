@@ -140,10 +140,6 @@ pub enum Operation {
     WorkspacePreflight,
     WorkspaceMerge,
     WorkspaceRemove,
-    LeaseAcquire,
-    LeaseReleaseOwn,
-    LeaseReleaseForeign,
-    BarrierClear,
     RunDecide,
     RunResume,
     RunReapClose,
@@ -167,16 +163,12 @@ pub enum Operation {
 
 impl Operation {
     /// Every row of the master's table, in declaration order.
-    pub const ALL: [Operation; 27] = [
+    pub const ALL: [Operation; 23] = [
         Operation::Delegate,
         Operation::WorkspaceCreate,
         Operation::WorkspacePreflight,
         Operation::WorkspaceMerge,
         Operation::WorkspaceRemove,
-        Operation::LeaseAcquire,
-        Operation::LeaseReleaseOwn,
-        Operation::LeaseReleaseForeign,
-        Operation::BarrierClear,
         Operation::RunDecide,
         Operation::RunResume,
         Operation::RunReapClose,
@@ -204,10 +196,6 @@ impl Operation {
             Operation::WorkspacePreflight => "workspace.preflight",
             Operation::WorkspaceMerge => "workspace.merge",
             Operation::WorkspaceRemove => "workspace.remove",
-            Operation::LeaseAcquire => "lease.acquire",
-            Operation::LeaseReleaseOwn => "lease.release (own lease)",
-            Operation::LeaseReleaseForeign => "lease.release (another run's lease)",
-            Operation::BarrierClear => "lease.clear_barrier",
             Operation::RunDecide => "run.decide",
             Operation::RunResume => "run.resume",
             Operation::RunReapClose => "run.reap and run.close",
@@ -235,7 +223,7 @@ impl Operation {
         match self {
             Operation::Delegate | Operation::WorkspaceCreate => Some(Role::Planner),
             Operation::WorkspacePreflight => Some(Role::Reviewer),
-            Operation::LeaseReleaseOwn | Operation::ReportOwnAttempt => Some(Role::Worker),
+            Operation::ReportOwnAttempt => Some(Role::Worker),
             Operation::SwarmPost | Operation::SwarmWait => Some(Role::Worker),
             _ => None,
         }

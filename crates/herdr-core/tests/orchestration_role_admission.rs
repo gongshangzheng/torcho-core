@@ -132,8 +132,6 @@ fn assert_no_side_effects(s: &Session, conn: &mut Conn) {
         Some(0),
         "workspaces created: {workspaces}"
     );
-    let leases = conn.call(502, "lease.list", json!({}));
-    assert_eq!(leases["result"]["leases"].as_array().map(Vec::len), Some(0), "leases created: {leases}");
     let terminals = conn.call(503, "terminal.list", json!({"all": true}));
     assert_eq!(terminals["result"]["terminals"].as_array().map(Vec::len), Some(0), "terminals created: {terminals}");
     let worktrees: Vec<_> = std::fs::read_dir(s.root.join("worktrees")).expect("worktrees dir").collect();

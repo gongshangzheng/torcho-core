@@ -35,7 +35,6 @@ fn kill_guard_reads_and_never_writes() {
         let st = core.lock();
         (
             serde_json::to_vec(&st.orchestration.runs.snapshot()).expect("runs serialize"),
-            serde_json::to_vec(&st.orchestration.leases.snapshot()).expect("leases serialize"),
             serde_json::to_vec(&st.orchestration.workspaces.snapshot()).expect("workspaces serialize"),
         )
     };

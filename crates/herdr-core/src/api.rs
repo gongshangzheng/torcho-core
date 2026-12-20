@@ -234,27 +234,12 @@ methods! { Ctx<'_>;
         errors ["workspace_not_found", "merge_target_mismatch", "merge_conflict", "role_denied", "invalid_params", "internal"];
     "workspace.remove" => orchestration::workspace_remove, WorkspaceRemoveParams => WorkspaceView,
         "Remove a workspace via `git worktree remove` after a passing preflight in the same call, preserving shared roots and external per-task outputs by default.",
-        errors ["workspace_not_found", "workspace_dirty", "undeclared_ignored_present", "managed_link_target_invalid", "ignored_inspection_failed", "workspace_unmerged", "workspace_locked", "workspace_occupied", "lease_held", "recovery_required", "role_denied", "invalid_params", "unavailable", "internal"];
+        errors ["workspace_not_found", "workspace_dirty", "undeclared_ignored_present", "managed_link_target_invalid", "ignored_inspection_failed", "workspace_unmerged", "workspace_locked", "workspace_occupied", "recovery_required", "role_denied", "invalid_params", "unavailable", "internal"];
     "workspace.cleanup_output" => orchestration::workspace_cleanup_output, WorkspaceCleanupOutputParams => crate::orchestration::workspace::CleanupOutputReceipt,
         "Explicitly remove one external per-task output directory after confirming zero EvidenceRecord/ArtifactRef holds under CAS, an explicit retention policy, and a signed unexpired DiscardAuthorization (missing or expired authority reports wait_reason=needs_authority).",
         errors ["output_not_found", "cleanup_target_invalid", "cleanup_cas_conflict", "output_referenced", "retention_policy_denied", "discard_authorization_missing", "discard_authorization_revoked", "discard_authorization_expired", "discard_authorization_mismatch", "discard_authorization_invalid", "output_actively_held", "role_denied", "invalid_params", "unavailable", "internal"];
-    "lease.acquire" => orchestration::lease_acquire, LeaseAcquireParams => LeaseView,
-        "Acquire a lease bound to a live terminal. The token is never returned; only its digest is stored.",
-        errors ["workspace_busy", "terminal_not_live", "invalid_capability_digest", "capability_digest_taken", "recovery_required", "role_denied", "invalid_params", "internal"];
-    "lease.list" => orchestration::lease_list, LeaseListParams => LeaseListResult,
-        "List leases with their current classification (active, stale, blocked).",
-        errors ["invalid_params", "internal"];
-    "lease.heartbeat" => orchestration::lease_heartbeat, LeaseHeartbeatParams => LeaseView,
-        "Extend a lease by presenting its generation and capability token.",
-        errors ["lease_not_found", "capability_mismatch", "invalid_capability_digest", "recovery_required", "invalid_params", "internal"];
-    "lease.release" => orchestration::lease_release, LeaseReleaseParams => LeaseReleaseResult,
-        "Release a lease through the audited deletion: proven-exit, owner, or discretionary with a reason.",
-        errors ["lease_not_found", "capability_mismatch", "discretion_release", "not_released", "recovery_required", "role_denied", "invalid_params", "internal"];
-    "lease.clear_barrier" => orchestration::lease_clear_barrier, LeaseClearBarrierParams => ClearBarrierResult,
-        "Clear the recovery barrier after inspecting the audit log; the reason is recorded.",
-        errors ["role_denied", "invalid_params", "internal"];
     "run.delegate" => orchestration::run_delegate, DelegateParams => DelegateResult,
-        "Delegate one OpenSpec leaf or a direct task: input validation, admission, workspace, terminal start with the lease token in its environment, lease acquisition, then Admitted to Provisioned to Executing.",
+        "Delegate one OpenSpec leaf or a direct task: input validation, admission, workspace, terminal start with its capability token in the environment, then Admitted to Provisioned to Executing.",
         errors ["role_denied", "invalid_params", "desktop_space_unavailable", "unavailable", "repo_not_registered", "leaf_held", "internal"];
     "run.list" => orchestration::run_list, RunListParams => RunListResult,
         "List run records, optionally filtered by state or run id.",
@@ -455,14 +440,6 @@ async fn server_status(core: Ctx<'_>, _: Empty) -> Result<StatusResult, RpcError
                         crate::orchestration::run::State::Blocked | crate::orchestration::run::State::NeedsAuthority
                     )
                 })
-                .count(),
-        ),
-        torcho_held_leases: Some(
-            st.orchestration
-                .leases
-                .leases
-                .values()
-                .filter(|l| l.verification != crate::orchestration::types::Verification::Stale)
                 .count(),
         ),
         torcho_startup_reconciled: Some(core.startup_reconciled()),

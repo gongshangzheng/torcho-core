@@ -1,6 +1,7 @@
 use herdr_core::api::CoreInfo;
 use herdr_core::config::HostProvisioningRoots;
-use herdr_core::orchestration::leases::{KIND_HELD, KIND_NOT_LIVE, Store};
+const KIND_HELD: &str = "workspace_busy";
+const KIND_NOT_LIVE: &str = "terminal_not_live";
 use herdr_core::orchestration::provisioning::{
     ENV_NPM_CACHE, ENV_NPM_PREFER_OFFLINE, ENV_NPM_STORE_DIR, ENV_PNPM_HOME, KIND_FORBIDDEN_PRESENT, KIND_INVALID_PATH,
     KIND_LOCKFILE_DRIFT, KIND_PATH_ESCAPE, KIND_UNSUPPORTED_CONFIG, REPO_CONFIG_REL_PATH,
@@ -107,7 +108,10 @@ fn admitted_run(runs: &mut RunTable, run_id: &str) {
         repo_id: None,
         claim: None,
         handover_claim_change: None,
-        lease_id: None,
+        capability_digest: None,
+        capability_generation: None,
+        bound_pid: None,
+        bound_started_ms: None,
         parent_terminal: None,
         parent_exited_ms: None,
         handover: None,
@@ -175,10 +179,9 @@ source = "checkpoints/pretrained"
     let exclude_file = main.join(".git/info/exclude");
     let exclude_before = std::fs::read(&exclude_file).expect("info/exclude");
 
-    let store = Store::new(&state);
+    let _ = &state;
     let mut workspaces = WorkspaceTable::default();
     workspaces.register_repository(&main, 1000).await.expect("register repo");
-    let mut leases = herdr_core::orchestration::leases::Table::default();
     let mut runs = RunTable::default();
     admitted_run(&mut runs, "run-alpha");
     admitted_run(&mut runs, "run-beta");
@@ -202,7 +205,7 @@ source = "checkpoints/pretrained"
     };
     let outcome_a = {
         let term_a = reg.terminals.get_mut(&term_a_id).expect("term a");
-        let mut ctx = ProvisionContext { workspaces: &mut workspaces, leases: &mut leases, store: &store };
+        let mut ctx = ProvisionContext { workspaces: &mut workspaces };
         provision_run_with_assets(&mut runs, &mut ctx, &params_a, "run-alpha", 1, term_a, 2000)
             .await
             .expect("provision run-alpha")
@@ -222,7 +225,7 @@ source = "checkpoints/pretrained"
     };
     let outcome_b = {
         let term_b = reg.terminals.get_mut(&term_b_id).expect("term b");
-        let mut ctx = ProvisionContext { workspaces: &mut workspaces, leases: &mut leases, store: &store };
+        let mut ctx = ProvisionContext { workspaces: &mut workspaces };
         provision_run_with_assets(&mut runs, &mut ctx, &params_b, "run-beta", 1, term_b, 2100)
             .await
             .expect("provision run-beta")
@@ -231,7 +234,7 @@ source = "checkpoints/pretrained"
     assert_eq!(outcome_a.run.state, State::Provisioned);
     assert_eq!(outcome_b.run.state, State::Provisioned);
     assert_ne!(outcome_a.workspace.workspace_id, outcome_b.workspace.workspace_id);
-    assert_ne!(outcome_a.lease.lease_id, outcome_b.lease.lease_id);
+    assert_ne!(outcome_a.run.capability_digest, outcome_b.run.capability_digest);
 
     let wt_a = PathBuf::from(&outcome_a.workspace.path);
     let wt_b = PathBuf::from(&outcome_b.workspace.path);
@@ -294,10 +297,9 @@ mode = "sparse"
 read_only_paths = ["Cargo.toml"]
 "#;
     let (main, root, state) = seed_repo(&s.0, Some(cfg));
-    let store = Store::new(&state);
+    let _ = &state;
     let mut workspaces = WorkspaceTable::default();
     workspaces.register_repository(&main, 1000).await.expect("register repo");
-    let mut leases = herdr_core::orchestration::leases::Table::default();
     let mut runs = RunTable::default();
     admitted_run(&mut runs, "run-sparse-bad");
     admitted_run(&mut runs, "run-sparse-ok");
@@ -328,7 +330,7 @@ read_only_paths = ["Cargo.toml"]
     };
     let err = {
         let term = reg.terminals.get_mut(&term_bad).expect("term bad");
-        let mut ctx = ProvisionContext { workspaces: &mut workspaces, leases: &mut leases, store: &store };
+        let mut ctx = ProvisionContext { workspaces: &mut workspaces };
         provision_run_with_assets(&mut runs, &mut ctx, &bad_params, "run-sparse-bad", 1, term, 2000)
             .await
             .expect_err("escape write domain must fail closed")
@@ -358,7 +360,7 @@ read_only_paths = ["Cargo.toml"]
     };
     let outcome = {
         let term = reg.terminals.get_mut(&term_ok).expect("term ok");
-        let mut ctx = ProvisionContext { workspaces: &mut workspaces, leases: &mut leases, store: &store };
+        let mut ctx = ProvisionContext { workspaces: &mut workspaces };
         provision_run_with_assets(&mut runs, &mut ctx, &ok_params, "run-sparse-ok", 1, term, 2100)
             .await
             .expect("sparse dispatch succeeds")
@@ -388,10 +390,9 @@ root = "shared"
 base = "results"
 "#;
     let (main, root, state) = seed_repo(&s.0, Some(cfg));
-    let store = Store::new(&state);
+    let _ = &state;
     let mut workspaces = WorkspaceTable::default();
     workspaces.register_repository(&main, 1000).await.expect("register repo");
-    let mut leases = herdr_core::orchestration::leases::Table::default();
     let mut runs = RunTable::default();
     admitted_run(&mut runs, "run-first");
     admitted_run(&mut runs, "run-second-agent");
@@ -423,7 +424,7 @@ base = "results"
     };
     let outcome_1 = {
         let term = reg.terminals.get_mut(&term_1).expect("term 1");
-        let mut ctx = ProvisionContext { workspaces: &mut workspaces, leases: &mut leases, store: &store };
+        let mut ctx = ProvisionContext { workspaces: &mut workspaces };
         provision_run_with_assets(&mut runs, &mut ctx, &params_1, "run-first", 1, term, 2000)
             .await
             .expect("first agent binds worktree")
@@ -450,7 +451,7 @@ base = "results"
     };
     let err_wt = {
         let term = reg.terminals.get_mut(&term_2).expect("term 2");
-        let mut ctx = ProvisionContext { workspaces: &mut workspaces, leases: &mut leases, store: &store };
+        let mut ctx = ProvisionContext { workspaces: &mut workspaces };
         provision_run_with_assets(&mut runs, &mut ctx, &params_2, "run-second-agent", 1, term, 2100)
             .await
             .expect_err("second agent must be rejected on leased worktree")
@@ -458,7 +459,6 @@ base = "results"
     assert_eq!(err_wt.kind, KIND_HELD);
     assert_eq!(runs.get("run-second-agent", 1).expect("parked").state, State::Blocked);
     assert!(reg.terminals[&term_2].restart_env.is_empty(), "rejected agent receives no env");
-    assert_eq!(leases.leases.len(), 1);
     assert!(!shared.join("results/run-second-agent").exists(), "rejected agent creates no per-task dir");
 
     // Same agent attempting to bind a second distinct worktree is also rejected
@@ -482,7 +482,7 @@ base = "results"
     };
     let err_agent = {
         let term = reg.terminals.get_mut(&term_3).expect("term 3");
-        let mut ctx = ProvisionContext { workspaces: &mut workspaces, leases: &mut leases, store: &store };
+        let mut ctx = ProvisionContext { workspaces: &mut workspaces };
         provision_run_with_assets(&mut runs, &mut ctx, &params_3, "run-second-wt", 1, term, 2200)
             .await
             .expect_err("same agent cannot hold two worktrees")
@@ -527,10 +527,9 @@ path = "secrets"
 mode = "forbidden"
 "#;
     let (main, root, state) = seed_repo(&s.0, Some(cfg));
-    let store = Store::new(&state);
+    let _ = &state;
     let mut workspaces = WorkspaceTable::default();
     workspaces.register_repository(&main, 1000).await.expect("register repo");
-    let mut leases = herdr_core::orchestration::leases::Table::default();
     let mut runs = RunTable::default();
     admitted_run(&mut runs, "run-escape");
 
@@ -560,7 +559,7 @@ mode = "forbidden"
     };
     let err = {
         let term = reg.terminals.get_mut(&term_id).expect("term");
-        let mut ctx = ProvisionContext { workspaces: &mut workspaces, leases: &mut leases, store: &store };
+        let mut ctx = ProvisionContext { workspaces: &mut workspaces };
         provision_run_with_assets(&mut runs, &mut ctx, &escape_params, "run-escape", 1, term, 2000)
             .await
             .expect_err("path escape must fail")
@@ -620,10 +619,9 @@ async fn non_live_terminal_legacy_config_and_unknown_run_fail_closed() {
     let shared = s.0.join("shared");
     std::fs::create_dir_all(&shared).expect("shared");
     let (main, root, state) = seed_repo(&s.0, None);
-    let store = Store::new(&state);
+    let _ = &state;
     let mut workspaces = WorkspaceTable::default();
     workspaces.register_repository(&main, 1000).await.expect("register repo");
-    let mut leases = herdr_core::orchestration::leases::Table::default();
     let mut runs = RunTable::default();
     admitted_run(&mut runs, "run-dead-term");
     admitted_run(&mut runs, "run-legacy");
@@ -651,7 +649,7 @@ async fn non_live_terminal_legacy_config_and_unknown_run_fail_closed() {
     // Unknown run returns not_found without creating a workspace
     let missing_err = {
         let term = reg.terminals.get_mut(&live_id).expect("live");
-        let mut ctx = ProvisionContext { workspaces: &mut workspaces, leases: &mut leases, store: &store };
+        let mut ctx = ProvisionContext { workspaces: &mut workspaces };
         provision_run_with_assets(&mut runs, &mut ctx, &params, "run-missing", 1, term, 2000)
             .await
             .expect_err("unknown run refused")
@@ -662,7 +660,7 @@ async fn non_live_terminal_legacy_config_and_unknown_run_fail_closed() {
     // Non-live terminal parks Blocked before creating workspace
     let dead_err = {
         let term = reg.terminals.get_mut(&dead_id).expect("dead");
-        let mut ctx = ProvisionContext { workspaces: &mut workspaces, leases: &mut leases, store: &store };
+        let mut ctx = ProvisionContext { workspaces: &mut workspaces };
         provision_run_with_assets(&mut runs, &mut ctx, &params, "run-dead-term", 1, term, 2000)
             .await
             .expect_err("non-live terminal refused")
@@ -675,7 +673,7 @@ async fn non_live_terminal_legacy_config_and_unknown_run_fail_closed() {
     std::fs::write(main.join(".worktree.json"), "{}\n").expect("legacy file");
     let legacy_err = {
         let term = reg.terminals.get_mut(&live_id).expect("live");
-        let mut ctx = ProvisionContext { workspaces: &mut workspaces, leases: &mut leases, store: &store };
+        let mut ctx = ProvisionContext { workspaces: &mut workspaces };
         provision_run_with_assets(&mut runs, &mut ctx, &params, "run-legacy", 1, term, 2100)
             .await
             .expect_err("legacy config refused")

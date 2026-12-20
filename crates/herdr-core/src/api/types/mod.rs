@@ -238,9 +238,6 @@ pub struct StatusResult {
     /// Orchestration counters: parked runs (Blocked or NeedsAuthority).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub torcho_parked_runs: Option<usize>,
-    /// Orchestration counters: held write leases (active or blocked).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub torcho_held_leases: Option<usize>,
     /// Whether startup orchestration audit scan, table load, and reconcile succeeded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub torcho_startup_reconciled: Option<bool>,

@@ -124,10 +124,8 @@ fn lowering_permission_is_accepted_and_raising_is_refused() {
     assert_eq!(resolve(WorkRole::Reviewer, &roots).expect("lowered").permission, Role::Worker);
     for (role, permission) in [
         (WorkRole::Reviewer, "planner"),
-        (WorkRole::Reviewer, "coordinator"),
         (WorkRole::Explorer, "planner"),
-        (WorkRole::Researcher, "coordinator"),
-        (WorkRole::Architect, "coordinator"),
+        (WorkRole::Researcher, "planner"),
         (WorkRole::Worker, "reviewer"),
     ] {
         write_role(&root, "xdg", role, &format!("---\npermission: {permission}\n---\n"));

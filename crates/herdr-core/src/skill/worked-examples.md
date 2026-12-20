@@ -68,21 +68,19 @@ deletes the worktree.
 
 ### Orphan handover: parent terminal exited
 
-List runs awaiting a successor, confirm no active or blocked write lease
-remains on the retained workspace, then delegate the next attempt onto that
+List runs awaiting a successor, then delegate the next attempt onto that
 same workspace. The successor reuses the worktree and branch and receives an
-incremented lease generation.
+incremented capability generation.
 
 ```sh
 torcho ls --handover
-torcho lease list --workspace-id <workspace_id>
 torcho delegate <checkout> <change> <leaf_id> --workspace <workspace_id> --accept 'cargo test' -- sh -c 'run-agent'
 torcho wait <run_id> --timeout 30
 ```
 
-If `torcho delegate --workspace` refuses with `workspace_busy`, an active or
-blocked lease still holds the workspace; resolve that lease by its observed
-state first instead of forcing a second writer onto the same tree.
+If `torcho delegate --workspace` refuses with `workspace_busy`, an active run
+still holds the workspace; wait for that run to finish first instead of forcing
+a second writer onto the same tree.
 
 An orphan handover retains the worktree and branch intact for its successor.
 When no successor is needed and the work is merged or abandoned, the

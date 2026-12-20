@@ -7,7 +7,6 @@ use crate::orchestration::report::{self, DeclaredCommand};
 use crate::orchestration::run::transition::{self, Observed};
 use crate::orchestration::run::verdict::AcceptanceOutcome;
 use crate::orchestration::run::{ChainStep, Event, Evidence, ParkCause, ParkKind, Run, State as RunState, StepState};
-use crate::orchestration::types::Verification;
 use crate::runtime::{Core, State};
 use std::path::Path;
 use std::sync::Arc;
@@ -168,21 +167,7 @@ fn preflight(st: &State, record: &Run, _index: usize) -> Result<(), String> {
     if !terminal.is_live() {
         return Err(format!("terminal {address} is not live"));
     }
-    let lease_id = record.lease_id.as_deref().ok_or_else(|| "write lease is not recorded".to_string())?;
-    let lease =
-        st.orchestration.leases.leases.get(lease_id).ok_or_else(|| format!("write lease {lease_id} is absent"))?;
-    match lease.verification {
-        Verification::Active => {}
-        Verification::Stale => return Err(format!("write lease {lease_id} is stale")),
-        Verification::Blocked => return Err(format!("write lease {lease_id} is blocked")),
-    }
-    if lease.terminal.as_str() != address {
-        return Err(format!("write lease {lease_id} is bound to terminal {}, not {address}", lease.terminal));
-    }
     let workspace_id = record.workspace_id.as_deref().ok_or_else(|| "workspace is not recorded".to_string())?;
-    if lease.workspace_id != workspace_id {
-        return Err(format!("write lease {lease_id} belongs to workspace {}, not {workspace_id}", lease.workspace_id));
-    }
     let workspace = st
         .orchestration
         .workspaces

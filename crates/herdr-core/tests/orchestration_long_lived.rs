@@ -239,9 +239,6 @@ fn planner_rounds_stay_live_backpropagate_and_exit_by_kill_and_abort() {
     assert_eq!(aborted["result"]["state"], "terminated", "{aborted}");
     assert_ne!(get(&s, &child)["state"], "live", "the terminal is dead after exit");
     assert!(!role_file.exists(), "the role file is deleted at exit");
-    let mut conn = s.connect();
-    let leases = rpc(&mut conn, 1, "lease.list", json!({"workspace_id": workspace_id}));
-    assert_eq!(leases["result"]["leases"].as_array().map(Vec::len), Some(0), "the lease is released: {leases}");
     let stored = stored_row(&s, &run_id);
     assert_eq!(stored["state"], "terminated", "{stored}");
     let rounds = stored["rounds"].as_array().expect("stored rounds");

@@ -1,6 +1,5 @@
 //! Scheme A runtime orphan convergence and parent-exit handover tracking.
 
-use crate::orchestration::leases::{self, AuditedReleaseParams, ReleaseOutcome, TerminalFacts, TerminalState};
 use crate::orchestration::report;
 use crate::orchestration::run::transition::{self, Observed};
 use crate::orchestration::run::{Event, ParkCause, ReportStatus, State, Table, is_pending_handover, make_handover};
@@ -112,10 +111,7 @@ fn supersede_where(
 /// Out-of-lock Scheme A convergence for an `ephemeral_parent` child run whose
 /// parent exited and whose own exit was observed:
 /// 1. Persist trailing output report outside `Core.state`.
-/// 2. Release bound write lease via the unified single-writer audited path.
-/// 3. Keep worktree and branch intact, record handover metadata, and apply `Event::Abandon`.
-///
-/// On audited lease release failure or barrier, the run remains parked in `Blocked(OrphanedObserved)`.
+/// 2. Keep worktree and branch intact, record handover metadata, and apply `Event::Abandon`.
 pub async fn converge(core: Arc<Core>, run_id: String, attempt: u32, trailing: Option<String>) {
     if let Some(body) = trailing
         && !body.trim_end().is_empty()
@@ -141,55 +137,6 @@ pub async fn converge(core: Arc<Core>, run_id: String, attempt: u32, trailing: O
             Ok(Ok(None)) => {}
             Ok(Err(e)) => eprintln!("core: cannot persist orphan report body for {run_id}: {}", e.message),
             Err(e) => eprintln!("core: orphan report persistence task failed for {run_id}: {e}"),
-        }
-    }
-
-    let lease_to_release: Option<(String, Option<TerminalFacts>)> = {
-        let st = core.lock();
-        let Some(record) = st.orchestration.runs.get(&run_id, attempt) else {
-            return;
-        };
-        let is_orphaned_park = record.state == State::Blocked
-            && record.park_reason.as_ref().is_some_and(|p| p.cause == ParkCause::OrphanedObserved);
-        if !is_orphaned_park {
-            return;
-        }
-        record.lease_id.as_ref().and_then(|lease_id| {
-            st.orchestration.leases.leases.get(lease_id)?;
-            let tf = record.terminal.as_deref().and_then(|addr| {
-                st.reg.terminals.values().find(|t| t.address == addr).map(|t| TerminalFacts {
-                    address: t.address.clone(),
-                    state: if t.is_live() { TerminalState::Live } else { TerminalState::Finished },
-                    pid: t.pid.unwrap_or(0),
-                    started_ms: t.created_ms,
-                    exit_code: t.exit_code,
-                    signal: t.signal,
-                })
-            });
-            Some((lease_id.clone(), tf))
-        })
-    };
-
-    if let Some((lease_id, tf)) = lease_to_release {
-        let req = AuditedReleaseParams {
-            lease_id: lease_id.clone(),
-            action: "release",
-            discretionary: false,
-            reason: None,
-            now_ms: now_ms(),
-            owner_auth: None,
-            run_decide: true,
-        };
-        match leases::release_audited_async(&core, req, tf).await {
-            Ok(ReleaseOutcome::Released) => {}
-            Ok(ReleaseOutcome::Kept(reason)) => {
-                eprintln!("core: orphan convergence kept lease {lease_id} for {run_id}: {reason}");
-                return;
-            }
-            Err(err) => {
-                eprintln!("core: orphan convergence lease release failed for {run_id}: {}", err.message);
-                return;
-            }
         }
     }
 
@@ -253,9 +200,8 @@ pub async fn converge(core: Arc<Core>, run_id: String, attempt: u32, trailing: O
 mod tests {
     use super::*;
     use crate::api::CoreInfo;
-    use crate::orchestration::audit::AuditEvent;
     use crate::orchestration::run::{Outcome, sample_record};
-    use crate::orchestration::types::{LeaseMode, LeaseRecord, Verification, WorkspaceRecord};
+    use crate::orchestration::types::WorkspaceRecord;
     use crate::paths::Paths;
     use crate::terminals::NewTerminal;
 
@@ -274,12 +220,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn converge_persists_report_releases_lease_in_audit_order_and_abandons() {
+    async fn converge_persists_report_and_abandons() {
         let (core, root) = core_for("converge");
         let worktree = root.join("ws");
         std::fs::create_dir_all(&worktree).expect("ws dir");
         let ws_id = "0123456789abcdef01234568".to_string();
-        let lease_id = "0123456789abcdef01234569".to_string();
         let run_id = "0123456789abcdef01234567".to_string();
 
         {
@@ -321,29 +266,10 @@ mod tests {
                     name: "run-orphan".into(),
                 },
             );
-            st.orchestration.leases.leases.insert(
-                lease_id.clone(),
-                LeaseRecord {
-                    lease_id: lease_id.clone(),
-                    generation: 1,
-                    capability_digest: "00".repeat(32),
-                    workspace_id: ws_id.clone(),
-                    path: worktree.to_string_lossy().into_owned(),
-                    terminal: child_addr.clone(),
-                    pid: 99,
-                    started_ms: 1000,
-                    mode: LeaseMode::Write,
-                    created_ms: 1000,
-                    expires_ms: 99_000,
-                    verification: Verification::Active,
-                    blocked: None,
-                },
-            );
             let mut rec = sample_record(State::Executing);
             rec.run_id = run_id.clone();
             rec.terminal = Some(child_addr);
             rec.workspace_id = Some(ws_id.clone());
-            rec.lease_id = Some(lease_id.clone());
             rec.parent_terminal = Some(parent_addr.clone());
             st.orchestration.runs.put(rec).expect("run");
 
@@ -358,13 +284,8 @@ mod tests {
             // Child finishes with proven signal -> hooks parks Blocked(OrphanedObserved).
             state.reg.finish(child_id, None, Some(15), "killed", 2100);
             let child_term = state.reg.terminals[&child_id].clone();
-            let hook = crate::orchestration::run::hooks::observe_finish(
-                &mut state.orchestration.runs,
-                &mut state.orchestration.leases,
-                &child_term,
-                2200,
-            )
-            .expect("hook");
+            let hook = crate::orchestration::run::hooks::observe_finish(&mut state.orchestration.runs, &child_term, 2200)
+                .expect("hook");
             assert_eq!(
                 hook,
                 crate::orchestration::run::hooks::Finish::OrphanedConverging { run_id: run_id.clone(), attempt: 1 }
@@ -382,19 +303,12 @@ mod tests {
         let loc = closed.report.location.as_deref().expect("report location");
         let report_file = core.paths.state.join(crate::orchestration::DIR).join(loc);
         assert!(report_file.is_file(), "report file persisted on disk: {}", report_file.display());
-        assert!(!st.orchestration.leases.leases.contains_key(&lease_id), "write lease released");
         assert!(worktree.is_dir(), "worktree kept intact on disk");
         let handover = closed.handover.as_ref().expect("handover");
         assert_eq!(handover.reason, "orphaned");
         assert_eq!(handover.branch.as_deref(), Some("torcho/orphan-test"));
         assert!(is_pending_handover(closed, &st.orchestration.workspaces));
         drop(st);
-
-        let store = leases::Store::new(&core.paths.state.join(crate::orchestration::DIR));
-        let audit = store.audit.read().expect("audit");
-        assert!(audit.iter().any(|e| matches!(e, AuditEvent::Attempt { .. })));
-        assert!(audit.iter().any(|e| matches!(e, AuditEvent::Result { ok: true, .. })));
-
         drop(core);
         let _ = std::fs::remove_dir_all(root);
     }

@@ -4,7 +4,7 @@
 
 use crate::config::HostProvisioningRoots;
 use crate::orchestration::git;
-use crate::orchestration::leases::{ApplyOutcome, Facts, KIND_HELD, Request, Store, TerminalFacts, TerminalState};
+use crate::orchestration::identity;
 use crate::orchestration::provisioning::{
     self, ProvisionPlanRequest, RepoProvisioningConfig, apply_checkout, apply_provision, load_repo_config,
     plan_checkout, plan_provision, validate_partition_key,
@@ -14,8 +14,7 @@ use crate::orchestration::run::transition::Observed;
 use crate::orchestration::run::verdict::TerminalObservation;
 use crate::orchestration::run::{Event, ParkKind, Run};
 use crate::orchestration::types::{
-    CheckoutMode, LeaseMode, LeaseRecord, PerTaskOutputRecord, ProvisioningReceipt, Verification, WorkspaceRecord,
-    WorktreeHolderKey,
+    CheckoutMode, PerTaskOutputRecord, ProvisioningReceipt, WorkspaceRecord, WorktreeHolderKey,
 };
 use crate::orchestration::workspace::{self, CreatePlan, create_workspace, prepare_create, rollback_worktree_git};
 use crate::rpc::RpcError;
@@ -25,6 +24,8 @@ use std::path::Path;
 
 pub const ENV_TORCHO_SHARED_ROOT: &str = "TORCHO_SHARED_ROOT";
 pub const ENV_TORCHO_RUN_ID: &str = "TORCHO_RUN_ID";
+const KIND_BUSY: &str = "workspace_busy";
+const KIND_NOT_LIVE: &str = "terminal_not_live";
 
 pub struct ProvisionParams<'a> {
     pub root: &'a Path,
@@ -57,7 +58,6 @@ pub struct RunProvisionParams<'a> {
 pub struct RunProvisionOutcome {
     pub run: Run,
     pub workspace: WorkspaceRecord,
-    pub lease: LeaseRecord,
     pub token: Vec<u8>,
     pub receipt: ProvisioningReceipt,
     pub env: BTreeMap<String, String>,
@@ -66,23 +66,20 @@ pub struct RunProvisionOutcome {
 
 pub struct ProvisionContext<'a> {
     pub workspaces: &'a mut crate::orchestration::workspace::Table,
-    pub leases: &'a mut crate::orchestration::leases::Table,
-    pub store: &'a Store,
 }
 
 /// Enforces bidirectional one-to-one exclusivity between worktree and agent:
-/// refuses a second agent binding an already-held or actively leased worktree,
-/// refuses one agent holding a second worktree, and rejects stale generations.
+/// refuses a second agent binding an already-held worktree, refuses one agent
+/// holding a second worktree, and rejects stale generations.
 pub fn ensure_bidirectional_exclusivity(
     candidate: &WorktreeHolderKey,
     existing_holders: &[WorktreeHolderKey],
-    leases: &crate::orchestration::leases::Table,
 ) -> Result<(), RpcError> {
     for held in existing_holders {
         if held.worktree_uuid == candidate.worktree_uuid {
             if held.agent_uuid != candidate.agent_uuid {
                 return Err(RpcError::new(
-                    KIND_HELD,
+                    KIND_BUSY,
                     format!(
                         "worktree {} is already exclusively bound to agent {} (generation {}); refusing agent {}",
                         candidate.worktree_uuid, held.agent_uuid, held.generation, candidate.agent_uuid
@@ -92,7 +89,7 @@ pub fn ensure_bidirectional_exclusivity(
             }
             if held.generation != candidate.generation {
                 return Err(RpcError::new(
-                    KIND_HELD,
+                    KIND_BUSY,
                     format!(
                         "worktree {} generation mismatch for agent {}: held generation {}, requested {}",
                         candidate.worktree_uuid, candidate.agent_uuid, held.generation, candidate.generation
@@ -102,7 +99,7 @@ pub fn ensure_bidirectional_exclusivity(
             }
         } else if held.agent_uuid == candidate.agent_uuid {
             return Err(RpcError::new(
-                KIND_HELD,
+                KIND_BUSY,
                 format!(
                     "agent {} is already exclusively bound to worktree {} (generation {}); refusing worktree {}",
                     candidate.agent_uuid, held.worktree_uuid, held.generation, candidate.worktree_uuid
@@ -110,20 +107,6 @@ pub fn ensure_bidirectional_exclusivity(
                 "release the agent's existing worktree binding before binding another worktree",
             ));
         }
-    }
-    if let Some(active) = leases.leases.values().find(|lease| {
-        lease.workspace_id == candidate.worktree_uuid
-            && lease.mode == LeaseMode::Write
-            && lease.verification != Verification::Stale
-    }) {
-        return Err(RpcError::new(
-            KIND_HELD,
-            format!(
-                "worktree {} already holds active write lease {} on terminal {}",
-                candidate.worktree_uuid, active.lease_id, active.terminal
-            ),
-            "release the active write lease before binding another agent",
-        ));
     }
     Ok(())
 }
@@ -159,7 +142,7 @@ pub fn inject_receipt_env(
         && holder.agent_uuid != agent_uuid
     {
         return Err(RpcError::new(
-            KIND_HELD,
+            KIND_BUSY,
             format!(
                 "refusing to inject provisioning env for worktree {} into agent {}: exclusively held by agent {}",
                 receipt.worktree_uuid, agent_uuid, holder.agent_uuid
@@ -211,56 +194,6 @@ pub async fn provision_workspace(
         create_workspace(workspaces, params.root, params.checkout, params.name, params.branch, params.base, now_ms)
             .await?;
     Ok(outcome.record)
-}
-
-fn lease_facts(terminal: &Terminal) -> Result<TerminalFacts, RpcError> {
-    let observed = TerminalObservation::from_terminal(terminal);
-    let pid = observed.pid.filter(|_| observed.live_with_pid).ok_or_else(|| {
-        RpcError::new(
-            crate::orchestration::leases::KIND_NOT_LIVE,
-            format!("terminal {} is not live with a pid", terminal.address),
-            "a lease binds a live terminal; start the run terminal first",
-        )
-    })?;
-    Ok(TerminalFacts {
-        address: terminal.address.clone(),
-        state: TerminalState::Live,
-        pid,
-        started_ms: terminal.created_ms,
-        exit_code: None,
-        signal: None,
-    })
-}
-
-/// Stage three: acquire the run's write lease against its live terminal through
-/// the shipped decision point. The returned token is the capability for the
-/// terminal's spawn environment; only its digest is stored on the record.
-pub fn acquire_for_run(
-    leases: &mut crate::orchestration::leases::Table,
-    store: &Store,
-    workspace: &WorkspaceRecord,
-    terminal: &Terminal,
-    now_ms: u64,
-    supplied_digest: Option<String>,
-) -> Result<(LeaseRecord, Vec<u8>), RpcError> {
-    let facts = lease_facts(terminal)?;
-    leases.workspace_paths.insert(workspace.workspace_id.clone(), workspace.path.clone());
-    let request = Request {
-        action: "acquire",
-        workspace_id: workspace.workspace_id.clone(),
-        lease_id: None,
-        generation: None,
-        capability_supplied: supplied_digest.is_some(),
-        capability_digest: supplied_digest,
-        terminal: Some(terminal.address.clone()),
-        mode: Some(crate::orchestration::types::LeaseMode::Write),
-        now_ms,
-    };
-    let gathered = Facts { barrier: store.barrier.is_set(), unreadable: leases.unreadable.clone() };
-    match store.apply(leases, &request, &gathered, Some(&facts))? {
-        ApplyOutcome::Granted { lease, token } => Ok((lease, token)),
-        _ => Err(RpcError::internal("acquire produced an unexpected verdict")),
-    }
 }
 
 /// The execute precondition, read from the terminal record: the program start
@@ -318,9 +251,9 @@ pub async fn provision_run(
     let observed_terminal = TerminalObservation::from_terminal(terminal);
     if !observed_terminal.live_with_pid {
         let err = RpcError::new(
-            crate::orchestration::leases::KIND_NOT_LIVE,
+            KIND_NOT_LIVE,
             format!("terminal {} is not live with a pid", terminal.address),
-            "a lease binds a live terminal; start the run terminal first",
+            "start the run terminal first",
         );
         park_blocked(
             runs,
@@ -335,27 +268,45 @@ pub async fn provision_run(
         )?;
         return Err(err);
     }
-    let (lease, token) = match acquire_for_run(context.leases, context.store, &workspace, terminal, now_ms, None) {
-        Ok(pair) => pair,
-        Err(err) => {
-            park_blocked(
-                runs,
-                run_id,
-                attempt,
-                format!("lease acquisition refused: {}", err.message),
-                "lease acquisition succeeds for this run",
-                now_ms,
-            )?;
-            return Err(err);
-        }
-    };
+    let (token, digest) = identity::mint_capability();
     let mut record = runs
         .get(run_id, attempt)
         .cloned()
         .ok_or_else(|| crate::orchestration::run::transition::not_found(run_id, attempt))?;
+    if let Some(holder) = runs.runs.values().find(|r| {
+        r.run_id != run_id
+            && !r.state.is_terminal()
+            && r.workspace_id.as_deref() == Some(workspace.workspace_id.as_str())
+    }) {
+        let err = RpcError::new(
+            KIND_BUSY,
+            format!("workspace {} is already bound to active run {}", workspace.workspace_id, holder.run_id),
+            "wait for the active run on this workspace to finish before provisioning another",
+        );
+        park_blocked(
+            runs,
+            run_id,
+            attempt,
+            format!("workspace {} is busy: {}", workspace.workspace_id, err.message),
+            "no other active run holds this workspace",
+            now_ms,
+        )?;
+        return Err(err);
+    }
+    let generation = runs
+        .runs
+        .values()
+        .filter(|r| r.workspace_id.as_deref() == Some(workspace.workspace_id.as_str()))
+        .filter_map(|r| r.capability_generation)
+        .max()
+        .unwrap_or(0)
+        + 1;
     record.workspace_id = Some(workspace.workspace_id);
     record.terminal = Some(terminal.address.clone());
-    record.lease_id = Some(lease.lease_id);
+    record.capability_digest = Some(digest);
+    record.capability_generation = Some(generation);
+    record.bound_pid = terminal.pid;
+    record.bound_started_ms = Some(terminal.created_ms);
     runs.put(record)?;
     let observed = Observed {
         workspace_created: true,
@@ -417,9 +368,9 @@ pub async fn provision_run_with_assets(
     let observed_terminal = TerminalObservation::from_terminal(terminal);
     if !observed_terminal.live_with_pid {
         let err = RpcError::new(
-            crate::orchestration::leases::KIND_NOT_LIVE,
+            KIND_NOT_LIVE,
             format!("terminal {} is not live with a pid", terminal.address),
-            "a lease binds a live terminal; start the run terminal first",
+            "start the run terminal first",
         );
         park_blocked(
             runs,
@@ -449,7 +400,7 @@ pub async fn provision_run_with_assets(
         worktree_uuid: workspace.workspace_id.clone(),
         generation: workspace.generation,
     };
-    if let Err(err) = ensure_bidirectional_exclusivity(&holder, params.existing_holders, context.leases) {
+    if let Err(err) = ensure_bidirectional_exclusivity(&holder, params.existing_holders) {
         park_provisioning_refusal(runs, run_id, attempt, "worktree exclusivity", &err, now_ms)?;
         return Err(err);
     }
@@ -483,20 +434,18 @@ pub async fn provision_run_with_assets(
         }
     };
 
-    let (lease, token) = match acquire_for_run(
-        context.leases,
-        context.store,
-        &workspace,
-        terminal,
-        now_ms,
-        params.supplied_digest.clone(),
-    ) {
-        Ok(pair) => pair,
-        Err(err) => {
-            park_provisioning_refusal(runs, run_id, attempt, "lease acquisition", &err, now_ms)?;
-            return Err(err);
-        }
+    let (token, digest) = match &params.supplied_digest {
+        Some(d) => (Vec::new(), d.clone()),
+        None => identity::mint_capability(),
     };
+    let generation = runs
+        .runs
+        .values()
+        .filter(|r| r.workspace_id.as_deref() == Some(workspace.workspace_id.as_str()))
+        .filter_map(|r| r.capability_generation)
+        .max()
+        .unwrap_or(0)
+        + 1;
 
     let env =
         inject_receipt_env(terminal, &receipt, params.agent_uuid, run_id, params.host_roots.shared_root.as_deref())?;
@@ -507,7 +456,10 @@ pub async fn provision_run_with_assets(
         .ok_or_else(|| crate::orchestration::run::transition::not_found(run_id, attempt))?;
     record.workspace_id = Some(workspace.workspace_id.clone());
     record.terminal = Some(terminal.address.clone());
-    record.lease_id = Some(lease.lease_id.clone());
+    record.capability_digest = Some(digest);
+    record.capability_generation = Some(generation);
+    record.bound_pid = terminal.pid;
+    record.bound_started_ms = Some(terminal.created_ms);
     runs.put(record)?;
     let observed = Observed {
         workspace_created: true,
@@ -517,7 +469,7 @@ pub async fn provision_run_with_assets(
         ..Observed::default()
     };
     let run = crate::orchestration::run::transition::apply(runs, run_id, attempt, Event::Provision, &observed)?;
-    Ok(RunProvisionOutcome { run, workspace, lease, token, receipt, env, holder })
+    Ok(RunProvisionOutcome { run, workspace, token, receipt, env, holder })
 }
 
 async fn create_or_reuse_with_checkout(
@@ -668,25 +620,20 @@ mod tests {
         let mut record = sample_record(State::Admitted);
         record.terminal = None;
         record.workspace_id = None;
-        record.lease_id = None;
         let mut runs = crate::orchestration::run::Table::default();
         runs.put(record).expect("admitted record");
         runs
     }
 
     #[tokio::test]
-    async fn provision_runs_workspace_then_terminal_then_lease() {
-        let (scratch, mut workspaces, main, root) = setup().await;
-        let state = scratch.0.join("state");
-        std::fs::create_dir_all(&state).expect("state");
-        let store = Store::new(&state);
-        let mut leases = crate::orchestration::leases::Table::default();
+    async fn provision_runs_workspace_then_terminal_then_capability() {
+        let (_scratch, mut workspaces, main, root) = setup().await;
         let mut runs = admitted();
         let (reg, id) = live_terminal();
         let terminal = &reg.terminals[&id];
         let params =
             ProvisionParams { root: &root, checkout: &main, name: "alpha", branch: "topic/alpha", base: "main" };
-        let mut context = ProvisionContext { workspaces: &mut workspaces, leases: &mut leases, store: &store };
+        let mut context = ProvisionContext { workspaces: &mut workspaces };
         let (record, token) =
             provision_run(&mut runs, &mut context, &params, "0123456789abcdef01234567", 1, terminal, 2000)
                 .await
@@ -696,55 +643,46 @@ mod tests {
         let workspace_id = record.workspace_id.expect("bound workspace");
         let workspace = workspaces.workspaces.get(&workspace_id).expect("the workspace record stands");
         assert!(Path::new(&workspace.path).join("file.txt").exists(), "workspace created first, on disk");
-        let lease_id = record.lease_id.expect("bound lease");
-        let lease = leases.leases.get(&lease_id).expect("the lease record stands");
-        assert_eq!(lease.terminal, terminal.address, "the lease binds the started terminal");
-        assert_eq!(lease.pid, 42);
+        assert_eq!(record.terminal.as_deref(), Some(terminal.address.as_str()));
+        assert_eq!(record.bound_pid, Some(42));
         assert_eq!(token.len(), 32, "the capability is handed to the dispatch path");
-        let lease_json = serde_json::to_string(lease).expect("serializes");
+        let digest = record.capability_digest.as_deref().expect("digest stored");
         let token_hex: String = token.iter().map(|b| format!("{b:02x}")).collect();
-        assert!(!lease_json.contains(&token_hex) && !lease_json.contains("token"), "only the digest is stored");
+        assert_ne!(digest, token_hex, "only the digest is stored");
         assert!(program_start_observed(terminal), "the started terminal satisfies execute's precondition");
     }
 
     #[tokio::test]
-    async fn a_lease_refusal_parks_blocked_and_leaves_the_terminal_alive() {
-        let (scratch, mut workspaces, main, root) = setup().await;
-        let state = scratch.0.join("state");
-        std::fs::create_dir_all(&state).expect("state");
-        let store = Store::new(&state);
-        let mut leases = crate::orchestration::leases::Table::default();
+    async fn a_busy_workspace_refusal_parks_blocked_and_leaves_the_terminal_alive() {
+        let (_scratch, mut workspaces, main, root) = setup().await;
         let params =
             ProvisionParams { root: &root, checkout: &main, name: "alpha", branch: "topic/alpha", base: "main" };
         let workspace = provision_workspace(&mut workspaces, &params, 1000).await.expect("workspace first");
         assert!(Path::new(&workspace.path).exists(), "stage one is observable on disk");
 
-        let (reg, holder_id) = live_terminal();
-        let holder = &reg.terminals[&holder_id];
-        let (held, _token) = acquire_for_run(&mut leases, &store, &workspace, holder, 1100, None)
-            .expect("another writer holds it first");
-        assert_eq!(leases.leases.len(), 1);
+        let mut runs = admitted();
+        let mut holder = sample_record(State::Executing);
+        holder.run_id = "fedcba9876543210fedcba98".into();
+        holder.workspace_id = Some(workspace.workspace_id.clone());
+        holder.terminal = Some("t99".into());
+        runs.put(holder).expect("holder");
 
         let (run_reg, run_id_num) = live_terminal();
         let run_terminal = &run_reg.terminals[&run_id_num];
-        let mut runs = admitted();
-        let mut context = ProvisionContext { workspaces: &mut workspaces, leases: &mut leases, store: &store };
+        let mut context = ProvisionContext { workspaces: &mut workspaces };
         let err = provision_run(&mut runs, &mut context, &params, "0123456789abcdef01234567", 1, run_terminal, 2000)
             .await
             .expect_err("the workspace is held");
-        assert_eq!(err.kind, crate::orchestration::leases::KIND_HELD);
+        assert_eq!(err.kind, KIND_BUSY);
 
         let parked = runs.get("0123456789abcdef01234567", 1).expect("parked record");
         assert_eq!(parked.state, State::Blocked, "the refusal parks, it does not provision");
         assert_eq!(parked.parked_from, Some(State::Admitted));
         let park = parked.park_reason.as_ref().expect("named");
         assert_eq!(park.kind, crate::orchestration::run::ParkKind::Blocked);
-        assert!(park.detail.contains("lease"), "names the lease precondition: {}", park.detail);
-        assert!(park.release_condition.contains("lease"), "names the release: {}", park.release_condition);
-        assert!(parked.lease_id.is_none(), "no lease was bound");
+        assert!(park.detail.contains("busy"), "names the busy precondition: {}", park.detail);
+        assert!(parked.capability_digest.is_none(), "no capability was bound");
         assert!(run_terminal.is_live() && run_terminal.pid == Some(42), "the started terminal stays alive");
-        assert_eq!(leases.leases.len(), 1, "no second lease was written");
-        assert!(leases.leases.contains_key(&held.lease_id), "the holder's lease stands");
     }
 
     #[test]

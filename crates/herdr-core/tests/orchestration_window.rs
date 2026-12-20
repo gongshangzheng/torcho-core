@@ -124,7 +124,6 @@ fn explicit_tab_without_calling_space_refuses_before_writes_and_auto_stays_headl
     let repo = scratch_repo_with_openspec(&s.root);
     let runs_before = conn.call(10, "run.list", json!({}))["result"].clone();
     let workspaces_before = conn.call(11, "workspace.list", json!({}))["result"].clone();
-    let leases_before = conn.call(12, "lease.list", json!({}))["result"].clone();
     let terminals_before = conn.call(13, "terminal.list", json!({"all": true}))["result"]["terminals"]
         .as_array()
         .expect("terminals")
@@ -145,8 +144,6 @@ fn explicit_tab_without_calling_space_refuses_before_writes_and_auto_stays_headl
     assert_eq!(runs_after, runs_before, "a refused tab writes no run record");
     let workspaces_after = conn.call(41, "workspace.list", json!({}))["result"].clone();
     assert_eq!(workspaces_after, workspaces_before, "a refused tab writes no workspace");
-    let leases_after = conn.call(42, "lease.list", json!({}))["result"].clone();
-    assert_eq!(leases_after, leases_before, "a refused tab writes no lease");
     let terminals_after = conn.call(43, "terminal.list", json!({"all": true}))["result"]["terminals"]
         .as_array()
         .expect("terminals")

@@ -157,7 +157,6 @@ fn every_api_method_has_a_command_or_is_api_only() {
         let covered = COMMANDS.iter().any(|(_, m)| m == method)
             || API_ONLY.contains(method)
             || method.starts_with("workspace.")
-            || method.starts_with("lease.")
             || method.starts_with("run.")
             || method.starts_with("swarm.")
             || method.starts_with("authority.")

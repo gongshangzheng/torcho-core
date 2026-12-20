@@ -2,14 +2,13 @@
 //! process diagnostics.
 //!
 //! Cross-platform removal is governed strictly by backend-authoritative facts
-//! (unexited Agent bindings, Git lock holders, pending retention intents, and
-//! active write leases) and fails closed if authoritative state is unreadable.
+//! (unexited Agent bindings, Git lock holders, and pending retention intents)
+//! and fails closed if authoritative state is unreadable.
 //! External process scanners (`lsof` on macOS, `/proc` on Linux) are advisory
 //! only: permission warnings, timeouts, observed external PIDs, or platforms
 //! without a scanner are recorded as diagnostics and never hard-block removal.
 
-use crate::orchestration::leases;
-use crate::orchestration::types::{LeaseMode, ProvisioningReceipt, Verification, WorkspaceRecord, WorktreeHolderKey};
+use crate::orchestration::types::{ProvisioningReceipt, WorkspaceRecord, WorktreeHolderKey};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -19,7 +18,6 @@ use std::time::Duration;
 pub const OCCUPANCY_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub const KIND_OCCUPIED: &str = "workspace_occupied";
-pub const KIND_LEASE_HELD: &str = "lease_held";
 
 /// A pending retention intent `(agent_uuid, worktree_uuid)` that blocks
 /// worktree removal until explicitly cleared.
@@ -128,12 +126,10 @@ pub fn git_lock_holder_blockers(record: &WorkspaceRecord, facts: &AuthoritativeF
 /// Evaluates cross-platform authoritative occupancy facts without performing IO.
 pub fn evaluate_authoritative_occupancy(
     record: &WorkspaceRecord,
-    leases: &leases::Table,
     receipt: Option<&ProvisioningReceipt>,
     facts: &AuthoritativeFacts,
 ) -> AuthoritativeVerdict {
     let mut occupancy_reasons = Vec::new();
-    let mut lease_reasons = Vec::new();
 
     if let Some(unreadable) = &facts.unreadable {
         occupancy_reasons.push(format!("authoritative occupancy state cannot be read: {unreadable}"));
@@ -162,28 +158,11 @@ pub fn evaluate_authoritative_occupancy(
         }
     }
 
-    if let Some(unreadable) = &leases.unreadable {
-        lease_reasons.push(format!("the lease table cannot be read: {unreadable}"));
-    } else {
-        for held in leases.leases.values().filter(|lease| {
-            lease.workspace_id == record.workspace_id
-                && lease.mode == LeaseMode::Write
-                && lease.verification != Verification::Stale
-        }) {
-            lease_reasons.push(format!(
-                "write lease {} held by terminal {} ({:?})",
-                held.lease_id, held.terminal, held.verification
-            ));
-        }
-    }
-
-    if occupancy_reasons.is_empty() && lease_reasons.is_empty() {
+    if occupancy_reasons.is_empty() {
         return AuthoritativeVerdict::Clear;
     }
 
-    let kind = if occupancy_reasons.is_empty() { KIND_LEASE_HELD } else { KIND_OCCUPIED };
-    occupancy_reasons.extend(lease_reasons);
-    AuthoritativeVerdict::Blocked { kind, reasons: occupancy_reasons }
+    AuthoritativeVerdict::Blocked { kind: KIND_OCCUPIED, reasons: occupancy_reasons }
 }
 
 /// Whether `cwd` is `tree` itself or inside it. Both sides are canonical

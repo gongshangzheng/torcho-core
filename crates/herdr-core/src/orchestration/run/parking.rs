@@ -249,7 +249,6 @@ mod tests {
     use crate::orchestration::run::State;
     use crate::orchestration::run::sample_record;
     use crate::terminals::{NewTerminal, Registry};
-    use std::collections::BTreeMap;
 
     fn kept_terminal(reason: &str) -> (Registry, u32) {
         let mut reg = Registry::default();
@@ -271,28 +270,6 @@ mod tests {
         table
     }
 
-    fn held_lease() -> (crate::orchestration::leases::Table, String) {
-        let mut leases = crate::orchestration::leases::Table::default();
-        let record = crate::orchestration::types::LeaseRecord {
-            lease_id: "0123456789abcdef01234567".into(),
-            generation: 1,
-            capability_digest: "00".repeat(32),
-            workspace_id: "0123456789abcdef01234568".into(),
-            path: "/w".into(),
-            terminal: "t7".into(),
-            pid: 42,
-            started_ms: 1000,
-            mode: crate::orchestration::types::LeaseMode::Write,
-            created_ms: 1000,
-            expires_ms: 2000,
-            verification: crate::orchestration::types::Verification::Active,
-            blocked: None,
-        };
-        let id = record.lease_id.clone();
-        leases.leases = BTreeMap::from([(id.clone(), record)]);
-        (leases, id)
-    }
-
     #[test]
     fn holder_lost_parks_and_blocks_reclaim() {
         let (reg, id) = kept_terminal("holder_lost");
@@ -303,10 +280,6 @@ mod tests {
 
         let mut record = sample_record(State::Executing);
         record.terminal = Some(terminal.address.clone());
-        record.lease_id = Some("0123456789abcdef01234567".into());
-        let (leases_before, lease_id) = held_lease();
-        let leases_snapshot = serde_json::to_vec(&leases_before.snapshot()).expect("serializes");
-        let leases = leases_before;
         let mut table = parked_table(record);
 
         let parked =
@@ -326,13 +299,6 @@ mod tests {
         assert!(park.release_condition.contains("decide"), "names the release: {}", park.release_condition);
         assert_eq!(parked_for_unknown_exit(&parked), Ok(true));
         assert_eq!(unknown_exit_cause(&parked), Ok(Some(ParkCause::HolderLost)));
-
-        assert_eq!(
-            serde_json::to_vec(&leases.snapshot()).expect("serializes"),
-            leases_snapshot,
-            "the lease is untouched: still {}",
-            leases.leases[&lease_id].lease_id
-        );
 
         let observed =
             Observed { exit_observed: true, precondition_satisfied: true, now_ms: 4000, ..Observed::default() };

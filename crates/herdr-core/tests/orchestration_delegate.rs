@@ -254,16 +254,10 @@ fn delegate_creates_an_executing_run_with_a_bound_write_lease() {
     let run_id = result["run"]["run_id"].as_str().expect("run id").to_string();
     assert!(result["terminal"].as_str().is_some_and(|t| !t.is_empty()));
     assert!(result["workspace_id"].as_str().is_some_and(|w| !w.is_empty()));
-    assert!(result["lease_id"].as_str().is_some_and(|l| !l.is_empty()));
+    assert!(result.get("lease_id").is_none());
 
     let got = conn.call(2, "run.get", json!({"run_id": run_id, "attempt": 1}));
     assert_eq!(got["result"]["state"], "executing", "{got}");
-    let leases = conn.call(3, "lease.list", json!({}));
-    let leases = leases["result"]["leases"].as_array().expect("leases list");
-    assert_eq!(leases.len(), 1, "{leases:?}");
-    assert_eq!(leases[0]["lease_id"], result["lease_id"]);
-    assert_eq!(leases[0]["capability_digest"].as_str().map(str::len), Some(64), "digest stored, token never returned");
-    assert!(leases[0].get("token").is_none());
     common::wait_until("worker terminal writes lease environment", || lease_env.exists());
     let captured = std::fs::read_to_string(&lease_env).unwrap();
     let fields: Vec<&str> = captured.split('|').collect();

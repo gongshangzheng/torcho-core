@@ -32,17 +32,14 @@ fn binding(st: &State, run_id: &str, attempt: u32) -> Result<u32, RpcError> {
     let id = crate::terminals::parse_id(address)
         .filter(|id| crate::terminals::address(*id) == address)
         .ok_or_else(|| refusal("binding_lost", "the terminal address is not a local terminal ID"))?;
-    let lease = run
-        .lease_id
-        .as_ref()
-        .and_then(|id| st.orchestration.leases.leases.get(id))
-        .ok_or_else(|| refusal("binding_lost", "no lease identifies the original program"))?;
+    let (Some(bound_pid), Some(bound_started_ms)) = (run.bound_pid, run.bound_started_ms) else {
+        return Err(refusal("binding_lost", "no program binding identifies the original terminal"));
+    };
     let original = st.reg.terminals.get(&id).is_some_and(|t| {
         t.is_live()
             && t.address == address
-            && lease.terminal == address
-            && t.pid == Some(lease.pid)
-            && t.created_ms == lease.started_ms
+            && t.pid == Some(bound_pid)
+            && t.created_ms == bound_started_ms
             && t.program_started_ms.is_some()
             // Kept recovery preserves created_ms even if the OS reuses the PID.
             && t.restart_delay_ms == 0

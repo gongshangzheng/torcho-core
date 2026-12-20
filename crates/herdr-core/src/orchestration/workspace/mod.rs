@@ -1009,7 +1009,6 @@ pub use preflight::{PreflightItem, PreflightReport, preflight, preflight_facts};
 /// `ProvisioningReceipt` (if any) and backend-authoritative occupancy facts.
 pub async fn preflight_with_facts(
     table: &Table,
-    leases: &crate::orchestration::leases::Table,
     authoritative: &AuthoritativeFacts,
     barrier_path: &Path,
     workspace_id: &str,
@@ -1026,7 +1025,7 @@ pub async fn preflight_with_facts(
         )
     })?;
     let receipt = table.receipts.get(workspace_id);
-    PreflightReport::evaluate(record, leases, receipt, authoritative, barrier_path, target, exclude_pids).await
+    PreflightReport::evaluate(record, receipt, authoritative, barrier_path, target, exclude_pids).await
 }
 
 /// Phase 2 (outside `Core.state`): remove the git worktree and merged branch.
@@ -1055,7 +1054,6 @@ pub async fn remove_worktree_git(record: &WorkspaceRecord) -> Result<(), RpcErro
 /// into `table.retained_outputs` so external outputs stay protected.
 pub async fn remove_workspace_with_facts(
     table: &mut Table,
-    leases: &crate::orchestration::leases::Table,
     authoritative: &AuthoritativeFacts,
     barrier_path: &Path,
     workspace_id: &str,
@@ -1072,8 +1070,7 @@ pub async fn remove_workspace_with_facts(
         )
     })?;
     let receipt = table.receipts.get(workspace_id);
-    let report =
-        PreflightReport::evaluate(&record, leases, receipt, authoritative, barrier_path, target, exclude_pids).await?;
+    let report = PreflightReport::evaluate(&record, receipt, authoritative, barrier_path, target, exclude_pids).await?;
     if let Some(refusal) = report.refusal() {
         return Err(refusal);
     }
@@ -1093,7 +1090,6 @@ pub async fn remove_workspace_with_facts(
 /// Removes a workspace: worktree, branch and record, in that order.
 pub async fn remove_workspace(
     table: &mut Table,
-    leases: &crate::orchestration::leases::Table,
     barrier_path: &Path,
     workspace_id: &str,
     target: &str,
@@ -1101,7 +1097,6 @@ pub async fn remove_workspace(
 ) -> Result<WorkspaceRecord, RpcError> {
     remove_workspace_with_facts(
         table,
-        leases,
         &AuthoritativeFacts::default(),
         barrier_path,
         workspace_id,

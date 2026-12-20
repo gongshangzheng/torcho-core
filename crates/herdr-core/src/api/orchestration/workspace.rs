@@ -78,10 +78,8 @@ pub(in crate::api) async fn workspace_provision_plan(
         st.orchestration.workspaces.ensure_readable()?;
         st.orchestration.workspaces.ensure_receipts_readable()?;
         let existing_repo = st.orchestration.workspaces.repo_by_common_dir(&common);
-        let repo_name = existing_repo
-            .as_ref()
-            .map(|r| r.name.clone())
-            .unwrap_or_else(|| preview_repo_name(&common, &checkout));
+        let repo_name =
+            existing_repo.as_ref().map(|r| r.name.clone()).unwrap_or_else(|| preview_repo_name(&common, &checkout));
         let siblings: Vec<PathBuf> = match &existing_repo {
             Some(repo) => st
                 .orchestration
@@ -183,14 +181,7 @@ pub(in crate::api) async fn workspace_create(
                 st.orchestration.workspaces.creating_workspaces.insert(target_text.clone());
                 let guard =
                     WorkspaceReservation::new(core.core.clone(), ReservationKind::Creating, target_text.clone());
-                PreparedCreate::Create {
-                    repo,
-                    target,
-                    target_text,
-                    sibling_worktrees,
-                    existing_per_task_claims,
-                    guard,
-                }
+                PreparedCreate::Create { repo, target, target_text, sibling_worktrees, existing_per_task_claims, guard }
             }
         }
     };
@@ -199,14 +190,9 @@ pub(in crate::api) async fn workspace_create(
             save(core).await?;
             return Ok(WorkspaceCreateResult { record: workspace_view(&record), reused: true, provisioning });
         }
-        PreparedCreate::Create {
-            repo,
-            target,
-            target_text,
-            sibling_worktrees,
-            existing_per_task_claims,
-            guard,
-        } => (repo, target, target_text, sibling_worktrees, existing_per_task_claims, guard),
+        PreparedCreate::Create { repo, target, target_text, sibling_worktrees, existing_per_task_claims, guard } => {
+            (repo, target, target_text, sibling_worktrees, existing_per_task_claims, guard)
+        }
     };
 
     let (created_common, created_branch) =
@@ -366,8 +352,8 @@ pub(in crate::api) async fn workspace_preflight(
         p.caller.as_deref(),
         Operation::WorkspacePreflight,
     )?;
-    let barrier_path = store(core).barrier.path().to_path_buf();
-    let (record, receipt, leases, exclude_pids) = {
+    let barrier_path = barrier(core).path().to_path_buf();
+    let (record, receipt, exclude_pids) = {
         let st = core.lock();
         st.orchestration.workspaces.ensure_receipts_readable()?;
         let record = st
@@ -378,21 +364,13 @@ pub(in crate::api) async fn workspace_preflight(
             .cloned()
             .ok_or_else(|| not_found("workspace", &p.workspace_id))?;
         let receipt = st.orchestration.workspaces.receipt_for(&p.workspace_id).cloned();
-        let leases = st.orchestration.leases.clone_for_read();
         let exclude: Vec<u32> = std::iter::once(std::process::id()).chain(st.holders.iter().map(|h| h.pid)).collect();
-        (record, receipt, leases, exclude)
+        (record, receipt, exclude)
     };
     let authoritative = AuthoritativeFacts::default();
-    let report = PreflightReport::evaluate(
-        &record,
-        &leases,
-        receipt.as_ref(),
-        &authoritative,
-        &barrier_path,
-        &p.target,
-        &exclude_pids,
-    )
-    .await?;
+    let report =
+        PreflightReport::evaluate(&record, receipt.as_ref(), &authoritative, &barrier_path, &p.target, &exclude_pids)
+            .await?;
     Ok(PreflightResult {
         workspace_id: report.workspace_id,
         items: report
@@ -466,8 +444,8 @@ pub(in crate::api) async fn workspace_remove(
         p.caller.as_deref(),
         Operation::WorkspaceRemove,
     )?;
-    let barrier_path = store(core).barrier.path().to_path_buf();
-    let (record, receipt, leases, exclude_pids, guard) = {
+    let barrier_path = barrier(core).path().to_path_buf();
+    let (record, receipt, exclude_pids, guard) = {
         let mut st = core.lock();
         st.orchestration.workspaces.ensure_receipts_readable()?;
         if st.orchestration.workspaces.removing_workspaces.contains(&p.workspace_id) {
@@ -485,23 +463,15 @@ pub(in crate::api) async fn workspace_remove(
             .cloned()
             .ok_or_else(|| not_found("workspace", &p.workspace_id))?;
         let receipt = st.orchestration.workspaces.receipt_for(&p.workspace_id).cloned();
-        let leases = st.orchestration.leases.clone_for_read();
         let exclude: Vec<u32> = std::iter::once(std::process::id()).chain(st.holders.iter().map(|h| h.pid)).collect();
         st.orchestration.workspaces.removing_workspaces.insert(p.workspace_id.clone());
         let guard = WorkspaceReservation::new(core.core.clone(), ReservationKind::Removing, p.workspace_id.clone());
-        (record, receipt, leases, exclude, guard)
+        (record, receipt, exclude, guard)
     };
     let authoritative = AuthoritativeFacts::default();
-    let report = PreflightReport::evaluate(
-        &record,
-        &leases,
-        receipt.as_ref(),
-        &authoritative,
-        &barrier_path,
-        &p.target,
-        &exclude_pids,
-    )
-    .await?;
+    let report =
+        PreflightReport::evaluate(&record, receipt.as_ref(), &authoritative, &barrier_path, &p.target, &exclude_pids)
+            .await?;
     if let Some(refusal) = report.refusal() {
         return Err(refusal);
     }

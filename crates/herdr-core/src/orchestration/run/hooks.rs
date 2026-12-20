@@ -4,7 +4,6 @@
 //! reconcile's once-per-boot guard lives in `orchestration::Tables`, beside the
 //! records it covers.
 
-use crate::orchestration::leases::{self, TerminalFacts, TerminalState};
 use crate::orchestration::run::parking;
 use crate::orchestration::run::transition::{self, Observed};
 use crate::orchestration::run::verdict::{self, TerminalObservation};
@@ -33,26 +32,10 @@ pub enum Finish {
     Parked(ParkCause),
 }
 
-fn lease_facts(terminal: &Terminal) -> TerminalFacts {
-    TerminalFacts {
-        address: terminal.address.clone(),
-        state: if terminal.is_live() { TerminalState::Live } else { TerminalState::Finished },
-        pid: terminal.pid.unwrap_or(0),
-        started_ms: terminal.created_ms,
-        exit_code: terminal.exit_code,
-        signal: terminal.signal,
-    }
-}
-
 /// Record one terminal finish against its run. Idempotent: the same terminal is
 /// seen twice on some paths, and the second sighting finds the exit fact already
 /// recorded and changes nothing.
-pub fn observe_finish(
-    runs: &mut Table,
-    leases: &mut leases::Table,
-    terminal: &Terminal,
-    now_ms: u64,
-) -> Result<Finish, RpcError> {
+pub fn observe_finish(runs: &mut Table, terminal: &Terminal, now_ms: u64) -> Result<Finish, RpcError> {
     let Some(record) = runs
         .runs
         .values()
@@ -64,7 +47,6 @@ pub fn observe_finish(
     if record.last_exit.observed_ms.is_some() {
         return Ok(Finish::AlreadyObserved);
     }
-    leases::classify_on_finish(leases, &lease_facts(terminal), now_ms);
     let observation = TerminalObservation::from_terminal(terminal);
     if observation.exit_proven {
         let mut next = record.clone();
@@ -181,29 +163,6 @@ mod tests {
         (reg, id)
     }
 
-    fn held_lease(address: &str, id: &str) -> leases::Table {
-        let mut table = leases::Table::default();
-        table.leases.insert(
-            id.to_string(),
-            crate::orchestration::types::LeaseRecord {
-                lease_id: id.into(),
-                generation: 1,
-                capability_digest: "00".repeat(32),
-                workspace_id: "0123456789abcdef01234568".into(),
-                path: "/tmp/worktree".into(),
-                terminal: address.into(),
-                pid: 41,
-                started_ms: 1000,
-                mode: crate::orchestration::types::LeaseMode::Write,
-                created_ms: 1000,
-                expires_ms: 8000,
-                verification: crate::orchestration::types::Verification::Active,
-                blocked: None,
-            },
-        );
-        table
-    }
-
     #[test]
     fn finish_hook_is_idempotent() {
         let mut address = String::new();
@@ -212,48 +171,37 @@ mod tests {
         record.terminal = Some(address.clone());
         let mut runs = Table::default();
         runs.put(record).expect("record");
-        let mut leases = held_lease(&address, "0123456789abcdef01234567");
         reg.finish(id, Some(0), None, "exited", 2000);
         let terminal = reg.terminals[&id].clone();
-        let first = with_lock(|| observe_finish(&mut runs, &mut leases, &terminal, 3000)).expect("first sighting");
+        let first = with_lock(|| observe_finish(&mut runs, &terminal, 3000)).expect("first sighting");
         assert_eq!(first, Finish::Settled);
         let settled = runs.get(&record_run_id(), 1).expect("record");
         let exit = settled.last_exit.clone();
         assert_eq!(settled.state, State::Settled);
         assert_eq!(exit.code, Some(0));
         let before = serde_json::to_vec(&runs.snapshot()).expect("serializes");
-        let second = with_lock(|| observe_finish(&mut runs, &mut leases, &terminal, 3500)).expect("second sighting");
+        let second = with_lock(|| observe_finish(&mut runs, &terminal, 3500)).expect("second sighting");
         assert_eq!(second, Finish::AlreadyObserved, "the same terminal is seen twice on some paths");
         assert_eq!(serde_json::to_vec(&runs.snapshot()).expect("serializes"), before, "nothing is rewritten");
     }
 
     #[test]
-    fn finish_hook_parks_and_keeps_the_lease_when_no_exit_is_observed() {
+    fn finish_hook_parks_when_no_exit_is_observed() {
         let mut address = String::new();
         let (mut reg, id) = registry_with(&mut address);
         let mut record = sample_record(State::Executing);
         record.terminal = Some(address.clone());
-        record.lease_id = Some("0123456789abcdef01234567".into());
         let mut runs = Table::default();
         runs.put(record).expect("record");
-        let mut leases = held_lease(&address, "0123456789abcdef01234567");
         reg.finish(id, None, None, "holder_lost", 2000);
         let terminal = reg.terminals[&id].clone();
-        let hook = with_lock(|| observe_finish(&mut runs, &mut leases, &terminal, 3000)).expect("hook runs");
+        let hook = with_lock(|| observe_finish(&mut runs, &terminal, 3000)).expect("hook runs");
         assert_eq!(hook, Finish::Parked(ParkCause::HolderLost));
         let parked = runs.get(&record_run_id(), 1).expect("record");
         assert_eq!(parked.state, State::NeedsAuthority);
         assert_eq!(parked.park_reason.as_ref().expect("named").cause, ParkCause::HolderLost);
         assert_eq!(parked.last_exit.code, None, "no exit code is synthesized");
         assert_eq!(parked.last_exit.signal, None, "no signal is synthesized");
-        let kept = leases.leases.get("0123456789abcdef01234567").expect("the lease is kept");
-        assert_eq!(parked.lease_id.as_deref(), Some("0123456789abcdef01234567"));
-        assert_eq!(
-            kept.verification,
-            crate::orchestration::types::Verification::Blocked,
-            "the finish classified the lease and kept it"
-        );
-        assert!(kept.blocked.is_some(), "the lease names why it is blocked");
         assert!(
             with_lock(|| step_terminate_refused(parked)),
             "no automatic event reaches Terminated from the park, so no second termination path exists"
@@ -266,14 +214,12 @@ mod tests {
         let (mut reg, id) = registry_with(&mut address);
         let mut record = sample_record(State::Executing);
         record.terminal = Some(address.clone());
-        record.lease_id = Some("0123456789abcdef01234567".into());
         record.acceptance = vec!["true".into()];
         let mut runs = Table::default();
         runs.put(record).expect("record");
-        let mut leases = held_lease(&address, "0123456789abcdef01234567");
         reg.finish(id, None, Some(15), "killed", 2000);
         let terminal = reg.terminals[&id].clone();
-        let hook = with_lock(|| observe_finish(&mut runs, &mut leases, &terminal, 3000)).expect("hook runs");
+        let hook = with_lock(|| observe_finish(&mut runs, &terminal, 3000)).expect("hook runs");
         assert_eq!(hook, Finish::Parked(ParkCause::Other), "a killed terminal parks instead of settling");
         let parked = runs.get(&record_run_id(), 1).expect("record");
         assert_eq!(parked.state, State::NeedsAuthority, "a killed terminal never settles");
@@ -319,27 +265,21 @@ mod tests {
         record.survival = Survival::EphemeralParent;
         record.parent_terminal = Some("t1".into());
         record.parent_exited_ms = Some(1900);
-        record.lease_id = Some("0123456789abcdef01234567".into());
         let mut runs = Table::default();
         runs.put(record.clone()).expect("record");
-        let mut leases = held_lease(&address, "0123456789abcdef01234567");
         reg.finish(id, None, Some(15), "killed", 2000);
         let terminal = reg.terminals[&id].clone();
 
-        let hook = with_lock(|| observe_finish(&mut runs, &mut leases, &terminal, 2100)).expect("hook");
+        let hook = with_lock(|| observe_finish(&mut runs, &terminal, 2100)).expect("hook");
         assert_eq!(hook, Finish::OrphanedConverging { run_id: record.run_id.clone(), attempt: 1 });
         let parked = runs.get(&record.run_id, 1).expect("parked");
         assert_eq!(parked.state, State::Blocked, "skips Settled and parks Blocked(OrphanedObserved)");
         assert_eq!(parked.park_reason.as_ref().expect("reason").cause, ParkCause::OrphanedObserved);
         assert_eq!(parked.last_exit.signal, Some(15));
-        assert_eq!(
-            leases.leases["0123456789abcdef01234567"].verification,
-            crate::orchestration::types::Verification::Stale
-        );
     }
 
     #[test]
-    fn parent_exited_holder_lost_stays_needs_authority_with_blocked_lease() {
+    fn parent_exited_holder_lost_stays_needs_authority() {
         let mut address = String::new();
         let (mut reg, id) = registry_with(&mut address);
         let mut record = sample_record(State::Executing);
@@ -347,21 +287,15 @@ mod tests {
         record.survival = Survival::EphemeralParent;
         record.parent_terminal = Some("t1".into());
         record.parent_exited_ms = Some(1900);
-        record.lease_id = Some("0123456789abcdef01234567".into());
         let mut runs = Table::default();
         runs.put(record.clone()).expect("record");
-        let mut leases = held_lease(&address, "0123456789abcdef01234567");
         reg.finish(id, None, None, "holder_lost", 2000);
         let terminal = reg.terminals[&id].clone();
 
-        let hook = with_lock(|| observe_finish(&mut runs, &mut leases, &terminal, 2100)).expect("hook");
+        let hook = with_lock(|| observe_finish(&mut runs, &terminal, 2100)).expect("hook");
         assert_eq!(hook, Finish::Parked(ParkCause::HolderLost));
         let parked = runs.get(&record.run_id, 1).expect("parked");
         assert_eq!(parked.state, State::NeedsAuthority);
-        assert_eq!(
-            leases.leases["0123456789abcdef01234567"].verification,
-            crate::orchestration::types::Verification::Blocked
-        );
     }
 
     #[test]
@@ -375,11 +309,10 @@ mod tests {
         record.parent_exited_ms = Some(1900);
         let mut runs = Table::default();
         runs.put(record.clone()).expect("record");
-        let mut leases = held_lease(&address, "0123456789abcdef01234567");
         reg.finish(id, Some(0), None, "exited", 2000);
         let terminal = reg.terminals[&id].clone();
 
-        let hook = with_lock(|| observe_finish(&mut runs, &mut leases, &terminal, 2100)).expect("hook");
+        let hook = with_lock(|| observe_finish(&mut runs, &terminal, 2100)).expect("hook");
         assert_eq!(hook, Finish::Settled);
         assert_eq!(runs.get(&record.run_id, 1).expect("settled").state, State::Settled);
     }

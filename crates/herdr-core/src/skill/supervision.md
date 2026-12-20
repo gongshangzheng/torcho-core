@@ -30,7 +30,7 @@ Exact flags: `torcho <command> --help`. This manual prints with
 - Read `references/capabilities-and-tokens.md` when preparing
   `TORCHO_COORDINATOR_TOKEN`, diagnosing `coordinator_token_rejected`, file
   mode `0600`, `install-local` token migration, `torcho send` permission,
-  lease audit/release, or `torcho lease clear-barrier` discretionary reasons.
+  or `torcho doctor --clear-barrier` discretionary reasons.
 - Read `references/admission-and-graph.md` when checking the admission resource
   window/headroom formula (`memory_pressure`, free CPU, per-worker budgets),
   diagnosing `startup_reconcile_pending`, or reviewing Chain delegation and
@@ -52,7 +52,7 @@ Exact flags: `torcho <command> --help`. This manual prints with
   is starting, talking to, reading, or waiting for an interactive program
   rather than admitting a supervised run. A supervised run is admitted by
   `torcho delegate` alone; interactive terminal work stays with that
-  manual because it carries no leaf, lease, or acceptance record.
+  manual because it carries no leaf, workspace binding, or acceptance record.
 
 ## Session boundary
 
@@ -66,13 +66,10 @@ same session as the visible terminal that will own the delegated run.
 ## Ideas
 
 - **Run.** A delegated task attempt bound to a change leaf, a role, a
-  workspace, a lease, and a terminal. `torcho delegate` is the only way to
-  create a run; `torcho lease` has no `acquire` subcommand.
+  workspace, and a terminal. `torcho delegate` is the only way to create a run.
 - **Workspace.** A branch worktree outside the main checkout, created from a
-  registered repository. Workspaces are reused only by successor handover,
-  never shared by two active writers.
-- **Lease.** A write or read claim on a workspace. A write lease is held by
-  one run and requires its capability token for heartbeat and owner release.
+  registered repository. Workspaces enforce 1:1 exclusivity and are reused only
+  by successor handover, never shared by two active writers.
 - **Acceptance.** Shell commands declared at admission that decide whether the
   work passes. An empty or omitted list never counts as a pass.
 - **Observed facts.** Every action reports what was observed, never what was
@@ -81,7 +78,7 @@ same session as the visible terminal that will own the delegated run.
   rather than receiving partial fallback behavior, and old record shapes are
   rejected as unreadable instead of being defaulted.
 - **Chain.** A chain delegates 2 to 16 ordered steps into one run and one
-  shared terminal, workspace, role, and lease; each step keeps its task, claim,
+  shared terminal, workspace, and role; each step keeps its task, claim,
   acceptance, prompt, and evidence. Steps run serially after OSC 7501 turn ends;
   failures park and `retry` reruns only the current step. All verified keeps the
   terminal until `torcho kill <run_id>`; incomplete chains refuse reap, close,
@@ -119,7 +116,7 @@ variable wins). When neither is set, `torcho workspace create` and `torcho deleg
 `worktree_root_unconfigured`; plain terminal commands stay unaffected. Failing closed matters because a
 guessed root could place a branch worktree inside the main checkout or another writer's tree, which would
 break the single-writer guarantee the lease is meant to prove. Plain terminal commands stay unaffected
-because they create no worktree and claim no lease.
+because they create no worktree and hold no active binding.
 
 ```sh
 torcho workspace provision-plan <checkout> <name> --checkout-mode sparse --run-id <run_id>
@@ -275,24 +272,22 @@ torcho ls --handover
 torcho delegate <checkout> --direct --task-id check-readme --workspace <workspace_id> --files 'README.md' --resource 'worktree/docs' --accept 'test -f README.md' -- sh -c 'run-agent'
 ```
 
-## Leases and capabilities
+## Capabilities and tokens
 
-Requests authenticate with capabilities. A run's `TORCHO_LEASE_TOKEN` and `TORCHO_LEASE_GENERATION` resolve its recorded role for role-gated requests and authorize its own lease release and report; a valid run capability takes precedence over a coordinator token, and `--caller` alone grants nothing.
+Requests authenticate with capabilities. A run's `TORCHO_LEASE_TOKEN` and `TORCHO_LEASE_GENERATION` resolve its recorded role for role-gated requests and authorize its own report; a valid run capability takes precedence over a coordinator token, and `--caller` alone grants nothing.
 Inside a run terminal `torcho` submits that run capability and never reads `TORCHO_COORDINATOR_TOKEN` or the coordinator token file; an ordinary coordinator shell keeps environment-first then file precedence.
-Coordinator operations include merge, remove, kill, decide, resume, reap, close, recover, clear barrier, discretionary release, and workspace takeover with `--workspace`.
-Terminal and exec children never inherit the coordinator token, preserving the one-writer guarantee. Deleting a lease revokes its capability; reaped and `Terminated` records refuse reports.
+Coordinator operations include merge, remove, kill, decide, resume, reap, close, recover, clear barrier, and workspace takeover with `--workspace`.
+Terminal and exec children never inherit the coordinator token. Reaped and `Terminated` records refuse reports.
 
 ```sh
-torcho lease list --workspace-id <workspace_id>
-torcho lease heartbeat <lease_id> <generation>
-torcho lease release <lease_id> --capability-token <token>
+torcho doctor
+torcho doctor --clear-barrier 'checked recovery state'
 ```
 
 Read `references/capabilities-and-tokens.md` for the coordinator token file
 path `${XDG_CONFIG_HOME:-$HOME/.config}/torcho/coordinator.token`, mode `0600`
 and startup diagnostics (`coordinator_token_rejected`), `install-local` token
-provisioning/migration, the full lease command list, discretionary release and
-clear-barrier audit rules, and the token-isolation rationale.
+provisioning/migration, clear-barrier audit rules, and the token-isolation rationale.
 
 ## Acceptance and human decisions
 
@@ -433,33 +428,32 @@ round start in `references/lifecycle-and-rounds.md`.
 
 When a parent terminal exits, `ephemeral_parent` children that exit with an
 observed exit code or signal skip `Settled` and acceptance verification,
-persist their trailing output report outside the state lock, release their
-write lease through the audited single-writer path, keep their worktree and
-branch intact, and close `Terminated(orphaned)` with handover metadata.
+persist their trailing output report outside the state lock, keep their worktree
+and branch intact, and close `Terminated(orphaned)` with handover metadata.
 
-Unproven child exits (`holder_lost`) stay fail-closed in `Waiting(needs_authority)` holding a `Blocked` write lease. Child
+Unproven child exits (`holder_lost`) stay fail-closed in `Waiting(needs_authority)`. Child
 runs already in `Settled` or `Verified` before parent exit keep their chain state and join `pending_handover`
 in `torcho ls`. A successor continues on a retained workspace with
-`torcho delegate --workspace <workspace_id>`, which refuses `Active` or `Blocked` write leases
-(`workspace_busy`), clears any `Stale` lease in audit order, reuses the worktree and branch unmodified with
-an incremented lease generation, and marks prior handover entries superseded. Incrementing
+`torcho delegate --workspace <workspace_id>`, which refuses active runs
+(`workspace_busy`), reuses the worktree and branch unmodified with
+an incremented capability generation, and marks prior handover entries superseded. Incrementing
 `TORCHO_LEASE_GENERATION` on successor handover matters because the token and generation pair identifies the
-current holder: a stale holder from the previous generation cannot heartbeat or release under the new lease,
-so the successor's claim cannot be revoked by leftover credentials.
+current holder: a stale holder from the previous generation cannot pass run ownership checks,
+so the successor's claim cannot be confused with leftover credentials.
 
 Only in a recovery or reap scenario, inspect pending handovers with `torcho ls --handover` and use
 `torcho recover` (it prints its classification plan by default and acts only with `--apply`, optionally
 `--machine <machine>`) to report each observed run and path state item by item. `torcho reap` moves every
 settled or verified run whose gate holds to `Reaped`: observed exit fact, clean acceptance evidence, settled
-worktree (the recorded path is observed, not deleted), released or absent lease, and disposed report;
+worktree (the recorded path is observed, not deleted), and disposed report;
 `torcho reap <run_id> --attempt 1` targets one attempt. Reclaim policy `when_done` and `torcho reap` and
 `torcho close` touch run records only and never delete a worktree or branch; physical removal is the
 coordinator's separate `torcho workspace preflight` and `torcho workspace remove` sequence after the cleanup
 gates hold. `torcho close <run_id>` terminates a record whose terminal is no longer live and whose report is
 disposed. `torcho resume <run_id>` reopens a parked run only when its recorded workspace and terminal
 precondition still holds. `torcho doctor` reports holder, barrier, startup reconcile state, unreadable
-tables, git locks, and stale or blocked leases as observed; use
-`torcho doctor --clear-barrier 'lease records reconciled'` only with a recorded reason. Name each missing gate
+tables, and git locks as observed; use
+`torcho doctor --clear-barrier 'recovery state reconciled'` only with a recorded reason. Name each missing gate
 fact or unreadable path and its observed state item by item instead of summarizing a refusal.
 
 ## Install and verify this manual

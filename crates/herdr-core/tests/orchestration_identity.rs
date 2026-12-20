@@ -14,7 +14,7 @@ fn session() -> Session {
 }
 
 #[test]
-fn self_reported_identity_cannot_clear_the_barrier() {
+fn self_reported_identity_cannot_run_coordinator_operations() {
     let s = session();
     for credentials in [
         json!({"role": "coordinator"}),
@@ -22,17 +22,11 @@ fn self_reported_identity_cannot_clear_the_barrier() {
         json!({"coordinator_token": "ff".repeat(32)}),
     ] {
         let mut p = credentials;
-        p["reason"] = json!("authorization regression");
-        let reply = s.connect().call(1, "lease.clear_barrier", p);
+        p["apply"] = json!(false);
+        let reply = s.connect().call(1, "run.recover", p);
         assert_eq!(reply["error"]["data"]["kind"], "role_denied", "{reply}");
     }
-    let reply = s.connect().call(
-        2,
-        "lease.clear_barrier",
-        json!({
-            "reason": "authorized regression", "coordinator_token": COORDINATOR,
-        }),
-    );
+    let reply = s.connect().call(2, "run.recover", json!({"apply": false, "coordinator_token": COORDINATOR}));
     assert!(reply.get("result").is_some(), "{reply}");
 }
 
@@ -107,22 +101,10 @@ fn report_capabilities_are_target_bound_and_survive_exit_and_verification() {
         assert_eq!(reply["result"]["report_location"], "captured", "{reply}");
         let refused = s.connect().call(
             3,
-            "lease.clear_barrier",
-            json!({
-                "reason":"run token cannot coordinate", "capability_token":TOKEN, "generation":1, "caller":"t1",
-            }),
+            "run.recover",
+            json!({"apply": false, "capability_token": TOKEN, "generation": 1, "caller": "t1"}),
         );
         assert_eq!(refused["error"]["data"]["kind"], "role_denied", "{refused}");
-        let released = s.connect().call(
-            4,
-            "lease.release",
-            json!({"lease_id":"lease1", "capability_token":TOKEN, "generation":1}),
-        );
-        assert!(released.get("result").is_some(), "{released}");
-        let before = stored(&s);
-        let refused = s.connect().call(5, "run.report", report);
-        assert_eq!(refused["error"]["data"]["kind"], "role_denied", "{refused}");
-        assert_eq!(stored(&s), before);
         let coordinator = s.connect().call(
             6,
             "run.report",
@@ -134,17 +116,13 @@ fn report_capabilities_are_target_bound_and_survive_exit_and_verification() {
 }
 
 #[test]
-fn old_audit_lines_remain_readable() {
+fn barrier_cleared_audit_event_round_trips() {
     use herdr_core::orchestration::audit::AuditEvent;
-    for line in [
-        json!({"event":"attempt", "operation_id":"op", "lease_id":"l", "workspace_id":"w", "action":"release", "ms":1}),
-        json!({"event":"result", "operation_id":"op", "lease_id":"l", "ms":2, "ok":true}),
-    ] {
-        let event: AuditEvent = serde_json::from_value(line).unwrap();
-        let value: Value = serde_json::to_value(event).unwrap();
-        assert_eq!(value["discretionary"], false);
-        assert!(value["reason"].is_null());
-    }
+    let line = json!({"event":"barrier_cleared", "operation_id":"op", "reason":"checked", "ms":1});
+    let event: AuditEvent = serde_json::from_value(line).unwrap();
+    let value: Value = serde_json::to_value(event).unwrap();
+    assert_eq!(value["event"], "barrier_cleared");
+    assert_eq!(value["reason"], "checked");
 }
 
 #[test]
@@ -242,7 +220,7 @@ fn write_barrier(s: &Session) {
 }
 
 fn clear_barrier(s: &Session, token: &str) -> Value {
-    s.connect().call(1, "lease.clear_barrier", json!({"reason": "token file regression", "coordinator_token": token}))
+    s.connect().call(1, "run.recover", json!({"apply": false, "coordinator_token": token}))
 }
 
 fn panel_starts(s: &Session) {

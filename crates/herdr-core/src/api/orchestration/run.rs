@@ -171,19 +171,13 @@ pub(in crate::api) async fn run_reap(core: Ctx<'_>, p: RunIdParams) -> Result<Ru
                 .as_deref()
                 .and_then(|id| st.orchestration.workspaces.workspaces.get(id))
                 .is_some_and(|w| Path::new(&w.path).exists());
-        let lease_released = match &record.lease_id {
-            None => true,
-            Some(lease_id) => {
-                st.orchestration.leases.leases.get(lease_id).is_none_or(|l| l.verification == Verification::Stale)
-            }
-        };
         let report = crate::orchestration::run::gate::evaluate(
             &record,
             crate::orchestration::run::gate::GateInputs {
                 acceptance_passed: record.evidence.recorded,
                 exit_confirmed: observed.exit_proven || exit_recorded,
                 worktree_settled,
-                lease_released_or_absent: lease_released,
+                lease_released_or_absent: true,
                 report_preserved: crate::orchestration::run::verdict::report_disposed(&record),
             },
         );
@@ -274,7 +268,7 @@ pub(in crate::api) async fn run_resume(core: Ctx<'_>, p: RunIdParams) -> Result<
             workspace_created: record.workspace_id.is_some(),
             terminal_live_with_pid: observed.as_ref().is_some_and(|o| o.live_with_pid),
             program_started: observed.as_ref().is_some_and(|o| o.program_started),
-            lease_held_for_run: record.lease_id.is_some(),
+            lease_held_for_run: record.capability_digest.is_some(),
             now_ms: now_ms(),
             ..Observed::default()
         };
@@ -320,10 +314,7 @@ pub(in crate::api) async fn run_decide(core: Ctx<'_>, p: RunDecideParams) -> Res
         now_ms: now_ms(),
         ..Observed::default()
     };
-    // Facts for the abort cleanup, gathered before any lease release: whether
-    // a live terminal is still bound, the lease the run holds, and the
-    // terminal facts the audited release is judged against.
-    let (lease_id, terminal_facts, abort_releases_lease) = {
+    {
         let st = core.lock();
         let record = get_run(&st, &p.run_id, p.attempt)?;
         let terminal_live = record
@@ -361,49 +352,6 @@ pub(in crate::api) async fn run_decide(core: Ctx<'_>, p: RunDecideParams) -> Res
         let mut observed = observed.clone();
         observed.no_live_terminal_bound = !terminal_live;
         crate::orchestration::run::transition::step(Some(&record), event, &observed)?;
-        let terminal_facts = record.terminal.as_deref().and_then(|address| {
-            st.reg.terminals.values().find(|t| t.address == address).map(|t| TerminalFacts {
-                address: t.address.clone(),
-                state: if t.is_live() { TerminalState::Live } else { TerminalState::Finished },
-                pid: t.pid.unwrap_or(0),
-                started_ms: t.created_ms,
-                exit_code: t.exit_code,
-                signal: t.signal,
-            })
-        });
-        // An abort with no live terminal and a proven exit (or none) releases
-        // the lease through the audited path before the record terminates:
-        // pre-execution aborts, and the long-lived exit path (kill, then
-        // abort from the killed park). An unproven exit keeps the legacy
-        // fail-closed lease for a person to judge.
-        let exit_proven = terminal_facts.as_ref().is_some_and(|f| f.exit_is_proven());
-        let abort_releases_lease = event == Event::DecideAbort
-            && matches!(record.state, RunState::Admitted | RunState::Blocked | RunState::NeedsAuthority)
-            && (record.state != RunState::NeedsAuthority || exit_proven || terminal_facts.is_none());
-        (record.lease_id, terminal_facts, abort_releases_lease)
-    };
-    // The abort releases the run's lease through the audited path before the
-    // record terminates, mirroring the orphaned close.
-    if abort_releases_lease && let Some(lease_id) = &lease_id {
-        let req = crate::orchestration::leases::AuditedReleaseParams {
-            lease_id: lease_id.clone(),
-            action: "release",
-            discretionary: false,
-            reason: None,
-            now_ms: now_ms(),
-            owner_auth: None,
-            run_decide: true,
-        };
-        match crate::orchestration::leases::release_audited_async(core, req, terminal_facts).await? {
-            crate::orchestration::leases::ReleaseOutcome::Released => {}
-            crate::orchestration::leases::ReleaseOutcome::Kept(reason) => {
-                return Err(RpcError::new(
-                    "write_lease_not_verified_released",
-                    format!("lease for run {} was not released: {reason}", p.run_id),
-                    "inspect `torcho lease list`",
-                ));
-            }
-        }
     }
     let view = {
         let mut st = core.lock();
@@ -480,12 +428,7 @@ pub(in crate::api) async fn run_report(core: Ctx<'_>, p: RunReportParams) -> Res
             ));
         }
         if !crate::orchestration::identity::coordinator(core, p.coordinator_token.as_deref())
-            && !crate::orchestration::identity::owns(
-                &st.orchestration.leases,
-                &record,
-                p.capability_token.as_deref(),
-                p.generation,
-            )
+            && !crate::orchestration::identity::owns(&record, p.capability_token.as_deref(), p.generation)
         {
             return Err(crate::orchestration::roles::RoleRefusal {
                 caller_role: Role::Worker,
@@ -519,7 +462,7 @@ pub(in crate::api) async fn run_recover(core: Ctx<'_>, p: RunRecoverParams) -> R
         p.caller.as_deref(),
         Operation::RunRecover,
     )?;
-    let store = store(core);
+    let barrier = barrier(core);
     let result = if p.apply {
         let now = now_ms();
         let (mut report, pending) = {
@@ -534,37 +477,12 @@ pub(in crate::api) async fn run_recover(core: Ctx<'_>, p: RunRecoverParams) -> R
             };
             crate::orchestration::run::recover::plan_reconcile(
                 &mut state.orchestration.runs,
-                &state.orchestration.leases,
                 &facts,
-                &store,
+                &barrier,
                 p.machine.as_deref(),
             )?
         };
         for item in pending {
-            let release_result = match &item.lease_id {
-                Some(lease_id) => {
-                    let req = crate::orchestration::leases::AuditedReleaseParams {
-                        lease_id: lease_id.clone(),
-                        action: "release",
-                        discretionary: false,
-                        reason: None,
-                        now_ms: now,
-                        owner_auth: None,
-                        run_decide: true,
-                    };
-                    crate::orchestration::leases::release_audited_async(core, req, item.terminal.clone())
-                        .await
-                        .and_then(|outcome| match outcome {
-                            crate::orchestration::leases::ReleaseOutcome::Released => Ok(()),
-                            crate::orchestration::leases::ReleaseOutcome::Kept(reason) => Err(RpcError::new(
-                                "write_lease_not_verified_released",
-                                format!("lease for run {} was not released: {reason}", item.run_id),
-                                "inspect `torcho lease list`",
-                            )),
-                        })
-                }
-                None => Ok(()),
-            };
             let mut st = core.lock();
             let state = &mut *st;
             crate::orchestration::run::recover::finish_orphaned(
@@ -572,7 +490,6 @@ pub(in crate::api) async fn run_recover(core: Ctx<'_>, p: RunRecoverParams) -> R
                 &state.orchestration.workspaces,
                 &mut report,
                 item,
-                release_result,
                 now,
             )?;
         }
@@ -591,8 +508,7 @@ pub(in crate::api) async fn run_recover(core: Ctx<'_>, p: RunRecoverParams) -> R
             if p.machine.as_deref().is_some_and(|m| record.machine.as_deref() != Some(m)) {
                 continue;
             }
-            let (class, detail) =
-                crate::orchestration::run::recover::classify(record, &facts, &st.orchestration.leases);
+            let (class, detail) = crate::orchestration::run::recover::classify(record, &facts);
             report.verdicts.push(crate::orchestration::run::recover::Verdict {
                 run_id: record.run_id.clone(),
                 attempt: record.attempt,

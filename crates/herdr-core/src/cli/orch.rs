@@ -7,8 +7,8 @@ use super::role::RoleArgs;
 use super::skill::SkillAction;
 use super::{Out, call, fail, print, to};
 use crate::api::{
-    DelegateParams, GraphListParams, LeaseClearBarrierParams, LeaseHeartbeatParams, LeaseListParams,
-    LeaseReleaseParams, RunDecideParams, RunGetParams, RunIdParams, RunListParams, RunReadParams, RunRecoverParams,
+    DelegateParams, GraphListParams, RunDecideParams, RunGetParams, RunIdParams, RunListParams, RunReadParams,
+    RunRecoverParams,
     RunReportParams, RunSendParams, RunWaitParams, WorkspaceCleanupOutputParams, WorkspaceCreateParams,
     WorkspaceMergeParams, WorkspacePreflightParams, WorkspaceProvisionPlanParams, WorkspaceRemoveParams,
 };
@@ -67,14 +67,9 @@ enum Cmd {
         #[command(subcommand)]
         action: WorkspaceCmd,
     },
-    /// Write leases.
-    Lease {
-        #[command(subcommand)]
-        action: LeaseCmd,
-    },
     /// Readiness and conflict report for one change.
     Graph(GraphListParams),
-    /// Holder, barrier, git locks, and stale or blocked leases, as observed.
+    /// Holder, barrier, startup status, and git locks, as observed.
     Doctor(DoctorArgs),
     /// Host and environment identity.
     Id,
@@ -140,44 +135,6 @@ enum WorkspaceCmd {
     Remove(WorkspaceRemoveParams),
     /// Explicitly clean up an unreferenced external `per-task` output directory with DiscardAuthorization.
     CleanupOutput(WorkspaceCleanupOutputParams),
-}
-
-#[derive(Subcommand)]
-enum LeaseCmd {
-    /// List leases with their classification.
-    List(LeaseListParams),
-    /// Extend a lease. The token comes from $TORCHO_LEASE_TOKEN unless --capability-token is given.
-    Heartbeat(HeartbeatArgs),
-    /// Release a lease: owner, proven-exit, or discretionary with --reason.
-    Release(LeasedReleaseArgs),
-    /// Clear the recovery barrier with a recorded reason.
-    ClearBarrier(LeaseClearBarrierParams),
-}
-
-#[derive(clap::Args)]
-struct HeartbeatArgs {
-    pub lease_id: String,
-    pub generation: u64,
-    /// Capability token hex; omitted reads $TORCHO_LEASE_TOKEN.
-    #[arg(long)]
-    pub capability_token: Option<String>,
-}
-
-#[derive(clap::Args)]
-struct LeasedReleaseArgs {
-    pub lease_id: String,
-    #[arg(long)]
-    pub generation: Option<u64>,
-    #[arg(long)]
-    pub capability_token: Option<String>,
-    #[arg(long)]
-    pub reason: Option<String>,
-    #[arg(long)]
-    pub discretionary: bool,
-    #[arg(skip)]
-    pub caller: Option<String>,
-    #[arg(skip)]
-    pub coordinator_token: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -458,37 +415,6 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
                 let r = call(&paths, "workspace.cleanup_output", with_caller(&paths, to(&p)))?;
                 Out { human: super::output::describe_cleanup_output(&r), json: r }
             }
-        },
-        Cmd::Lease { action } => match action {
-            LeaseCmd::List(p) => one(&paths, "lease.list", to(&p))?,
-            LeaseCmd::Heartbeat(args) => {
-                let token = args.capability_token.clone().or_else(env_token).ok_or_else(|| {
-                    RpcError::invalid_params(
-                        "no capability token: run inside the run terminal, or pass --capability-token",
-                    )
-                })?;
-                let p = LeaseHeartbeatParams {
-                    lease_id: args.lease_id,
-                    generation: args.generation,
-                    capability_token: token,
-                };
-                one(&paths, "lease.heartbeat", to(&p))?
-            }
-            LeaseCmd::Release(args) => {
-                let p = LeaseReleaseParams {
-                    lease_id: args.lease_id,
-                    generation: args.generation.or_else(|| std::env::var("TORCHO_LEASE_GENERATION").ok()?.parse().ok()),
-                    capability_token: args.capability_token.clone().or_else(env_token),
-                    reason: args.reason,
-                    discretionary: args.discretionary,
-                    caller: args.caller,
-                    coordinator_token: args.coordinator_token,
-                    run_capability: None,
-                    run_generation: None,
-                };
-                one(&paths, "lease.release", to(&p))?
-            }
-            LeaseCmd::ClearBarrier(p) => one(&paths, "lease.clear_barrier", to(&p))?,
         },
         Cmd::Graph(p) => super::core_sm::render_graph_output(call(&paths, "graph.list", to(&p))?),
         Cmd::Agent { action } => super::core_sm::run_agent(&paths, action)?,
@@ -801,19 +727,44 @@ fn lock_files(workspace: &Path, common_dir: Option<&str>) -> Vec<String> {
 fn doctor(paths: &Paths, args: DoctorArgs) -> Result<Out, RpcError> {
     let status = call(paths, "server.status", json!({}))?;
     let holder = status["holder"].clone();
-    if let Some(reason) = &args.clear_barrier {
-        let p = LeaseClearBarrierParams {
-            reason: reason.clone(),
-            caller: None,
-            coordinator_token: None,
-            run_capability: None,
-            run_generation: None,
-        };
-        call(paths, "lease.clear_barrier", with_caller(paths, to(&p)))?;
-    }
     let orch_dir = paths.state.join(crate::orchestration::DIR);
+    if let Some(reason) = &args.clear_barrier {
+        if in_run_context() {
+            return Err(RpcError::new(
+                "role_denied",
+                "clearing the recovery barrier requires coordinator credentials outside a run terminal",
+                "run `torcho doctor --clear-barrier <reason>` from the operator shell",
+            ));
+        }
+        let presented = coordinator_token(paths);
+        let expected = match crate::orchestration::identity::coordinator_digest_from_env_and_file(
+            &paths.coordinator_token_path,
+        ) {
+            Ok(Some(exp)) => exp,
+            Ok(None) | Err(_) => {
+                return Err(RpcError::new(
+                    "role_denied",
+                    "clearing the recovery barrier requires valid coordinator.token credentials",
+                    "configure TORCHO_COORDINATOR_TOKEN or coordinator.token before retrying",
+                ));
+            }
+        };
+        let authorized = presented
+            .as_deref()
+            .and_then(|tok| crate::orchestration::identity::digest(tok).ok())
+            .is_some_and(|got| crate::orchestration::identity::digest_eq(&got, &expected));
+        if !authorized {
+            return Err(RpcError::new(
+                "role_denied",
+                "clearing the recovery barrier requires valid coordinator.token credentials",
+                "configure TORCHO_COORDINATOR_TOKEN or coordinator.token before retrying",
+            ));
+        }
+        let barrier = crate::orchestration::barrier::Barrier::new(&orch_dir);
+        let audit = crate::orchestration::audit::Audit::new(&orch_dir);
+        barrier.clear(&audit, reason)?;
+    }
     let barrier_present = orch_dir.join(crate::orchestration::barrier::FILE).exists();
-    let leases = call(paths, "lease.list", json!({}))?;
     let workspaces = call(paths, "workspace.list", json!({}))?;
     let mut git_locks = Vec::new();
     for workspace in workspaces["workspaces"].as_array().cloned().unwrap_or_default() {
@@ -821,13 +772,6 @@ fn doctor(paths: &Paths, args: DoctorArgs) -> Result<Out, RpcError> {
             git_locks.extend(lock_files(Path::new(path), workspace["common_dir"].as_str()));
         }
     }
-    let stale: Vec<Value> = leases["leases"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|l| l["verification"] == "stale" || l["verification"] == "blocked")
-        .collect();
     let startup_reconciled = status["torcho_startup_reconciled"].as_bool().unwrap_or(true);
     let startup_error = status["torcho_startup_error"].clone();
     let unreadable_tables = status["torcho_unreadable_tables"].as_array().cloned().unwrap_or_default();
@@ -838,23 +782,14 @@ fn doctor(paths: &Paths, args: DoctorArgs) -> Result<Out, RpcError> {
         "startup_error": startup_error,
         "unreadable_tables": unreadable_tables,
         "git_locks": git_locks,
-        "stale_or_blocked_leases": stale.iter().map(|l| json!({
-            "lease_id": l["lease_id"],
-            "workspace_id": l["workspace_id"],
-            "terminal": l["terminal"],
-            "verification": l["verification"],
-            "blocked": l["blocked"],
-            "missing_evidence": if l["verification"] == "blocked" { json!("exit fact for the bound terminal") } else { Value::Null },
-        })).collect::<Vec<_>>(),
     });
     let human = format!(
-        "holder {} barrier {} startup_reconciled {} unreadable_tables {} git_locks {} stale_or_blocked {}{}",
+        "holder {} barrier {} startup_reconciled {} unreadable_tables {} git_locks {}{}",
         if value["holder"].is_null() { "none".to_string() } else { value["holder"]["pid"].to_string() },
         if barrier_present { "present" } else { "absent" },
         startup_reconciled,
         unreadable_tables.len(),
         git_locks.len(),
-        stale.len(),
         startup_error.as_str().map(|e| format!(" startup_error=\"{e}\"")).unwrap_or_default()
     );
     Ok(Out { human, json: value })
@@ -890,10 +825,6 @@ mod tests {
             ("workspace merge".into(), "workspace.merge"),
             ("workspace remove".into(), "workspace.remove"),
             ("workspace cleanup-output".into(), "workspace.cleanup_output"),
-            ("lease list".into(), "lease.list"),
-            ("lease heartbeat".into(), "lease.heartbeat"),
-            ("lease release".into(), "lease.release"),
-            ("lease clear-barrier".into(), "lease.clear_barrier"),
             ("graph".into(), "graph.list"),
             ("swarm join".into(), "swarm.join"),
             ("swarm roster".into(), "swarm.roster"),
@@ -976,14 +907,10 @@ mod tests {
         }
         for method in crate::api::METHOD_NAMES.iter().filter(|m| {
             m.starts_with("workspace.")
-                || m.starts_with("lease.")
                 || m.starts_with("run.")
                 || m.starts_with("swarm.")
                 || *m == &"graph.list"
         }) {
-            if *method == "lease.acquire" {
-                continue;
-            }
             assert!(mapped.contains(method), "method {method} has no verb");
         }
     }

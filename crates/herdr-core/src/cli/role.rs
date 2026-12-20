@@ -334,7 +334,7 @@ mod tests {
             "Evidence:",
             "Uncovered:",
             "skills: none",
-            "permitted_operations: delegate, workspace.create, workspace.preflight, lease.release (own lease), run.report (own attempt), swarm.post, swarm.wait",
+            "permitted_operations: delegate, workspace.create, workspace.preflight, run.report (own attempt), swarm.post, swarm.wait",
             "denied_operations: workspace.merge, workspace.remove",
             "delegation: may_delegate=true targets=architect, planner, executor, reviewer, explorer, tester, writer, researcher, worker",
             "delegation_guidance: prefer delegating a planner for planned work; direct delegation of any allowed role is permitted",
@@ -360,13 +360,12 @@ mod tests {
                 "delegate",
                 "workspace.create",
                 "workspace.preflight",
-                "lease.release (own lease)",
                 "run.report (own attempt)",
                 "swarm.post",
                 "swarm.wait"
             ])
         );
-        assert_eq!(out.json["operations"]["denied"].as_array().expect("denied").len(), 20);
+        assert_eq!(out.json["operations"]["denied"].as_array().expect("denied").len(), 17);
         assert_eq!(out.json["delegation"]["may_delegate"], true);
         assert_eq!(
             out.json["delegation"]["targets"],
@@ -408,7 +407,7 @@ mod tests {
             format!("profile_source: {} (project)", profile.display()),
             "## Profile supplement\n\nline one\nline two".to_string(),
             format!("  review-skill -> {}", skill.display()),
-            "permitted_operations: workspace.preflight, lease.release (own lease), run.report (own attempt), swarm.post, swarm.wait"
+            "permitted_operations: workspace.preflight, run.report (own attempt), swarm.post, swarm.wait"
                 .to_string(),
             "delegation: may_delegate=false targets=none".to_string(),
         ] {
@@ -431,13 +430,12 @@ mod tests {
             out.json["operations"]["permitted"],
             json!([
                 "workspace.preflight",
-                "lease.release (own lease)",
                 "run.report (own attempt)",
                 "swarm.post",
                 "swarm.wait"
             ])
         );
-        assert_eq!(out.json["operations"]["denied"].as_array().expect("denied").len(), 22);
+        assert_eq!(out.json["operations"]["denied"].as_array().expect("denied").len(), 19);
         assert_eq!(out.json["delegation"]["may_delegate"], false);
         assert_eq!(out.json["delegation"]["targets"], json!([]));
         assert_eq!(out.json["delegation"]["guidance"], Value::Null);
@@ -461,7 +459,7 @@ mod tests {
             "Conclusion:",
             "Evidence:",
             "Uncovered:",
-            "permitted_operations: workspace.preflight, lease.release (own lease), run.report (own attempt), swarm.post, swarm.wait",
+            "permitted_operations: workspace.preflight, run.report (own attempt), swarm.post, swarm.wait",
             "denied_operations: delegate, workspace.create",
             "delegation: may_delegate=false targets=none",
         ] {
@@ -469,7 +467,7 @@ mod tests {
         }
         let permitted = out.json["operations"]["permitted"].as_array().expect("permitted");
         let denied = out.json["operations"]["denied"].as_array().expect("denied");
-        for operation in ["delegate", "workspace.create", "workspace.merge", "workspace.remove", "lease.acquire"] {
+        for operation in ["delegate", "workspace.create", "workspace.merge", "workspace.remove"] {
             assert!(
                 denied.iter().any(|value| value.as_str() == Some(operation)),
                 "researcher denied misses {operation}"

@@ -89,14 +89,12 @@ fn wait_capability(path: &Path) -> (String, u64) {
     (token.to_string(), generation.parse().expect("generation"))
 }
 
-fn counts(conn: &mut Conn, id: u64) -> (usize, usize, usize) {
+fn counts(conn: &mut Conn, id: u64) -> (usize, usize) {
     let runs = conn.call(id, "run.list", json!({}));
     let workspaces = conn.call(id + 1, "workspace.list", json!({}));
-    let leases = conn.call(id + 2, "lease.list", json!({}));
     (
         runs["result"]["runs"].as_array().expect("runs").len(),
         workspaces["result"]["workspaces"].as_array().expect("workspaces").len(),
-        leases["result"]["leases"].as_array().expect("leases").len(),
     )
 }
 
@@ -129,7 +127,7 @@ fn planner_run_capability_delegates_subordinates_and_refuses_escalation_and_work
     assert_eq!(planner["run"]["work_role"], "planner", "{planner}");
     assert_eq!(planner["run"]["role"], "planner", "{planner}");
     let (planner_token, planner_generation) = wait_capability(&cap_file);
-    assert_eq!(counts(&mut conn, 100), (1, 1, 1));
+    assert_eq!(counts(&mut conn, 100), (1, 1));
 
     let allowed_words = ["executor", "reviewer", "explorer", "tester", "writer", "researcher", "worker"];
     for (index, forbidden) in ["coordinator", "architect", "planner"].into_iter().enumerate() {
@@ -156,7 +154,7 @@ fn planner_run_capability_delegates_subordinates_and_refuses_escalation_and_work
             assert!(message.contains(word), "message misses {word}: {message}");
         }
     }
-    assert_eq!(counts(&mut conn, 110), (1, 1, 1), "forbidden explicit roles create no state");
+    assert_eq!(counts(&mut conn, 110), (1, 1), "forbidden explicit roles create no state");
 
     let (hint_repo, hint_leaf) = repo_with_leaf(&s, "repo-planner-hint", 2, Some("coordinator"));
     let reply = delegate_call(
@@ -178,7 +176,7 @@ fn planner_run_capability_delegates_subordinates_and_refuses_escalation_and_work
     for word in allowed_words {
         assert!(message.contains(word), "hint refusal misses {word}: {message}");
     }
-    assert_eq!(counts(&mut conn, 120), (1, 1, 1), "forbidden leaf hint creates no state");
+    assert_eq!(counts(&mut conn, 120), (1, 1), "forbidden leaf hint creates no state");
 
     let reply = delegate_call(
         &mut conn,
@@ -201,7 +199,7 @@ fn planner_run_capability_delegates_subordinates_and_refuses_escalation_and_work
         message.contains("planner") && message.contains("--workspace") && message.contains("coordinator"),
         "{message}"
     );
-    assert_eq!(counts(&mut conn, 130), (1, 1, 1), "workspace reuse refusal creates no state");
+    assert_eq!(counts(&mut conn, 130), (1, 1), "workspace reuse refusal creates no state");
 
     let merge = conn.call(
         45,
@@ -217,9 +215,9 @@ fn planner_run_capability_delegates_subordinates_and_refuses_escalation_and_work
     assert_eq!(merge["error"]["data"]["kind"], "role_denied", "run capability precedes coordinator token: {merge}");
     let cleared = conn.call(
         46,
-        "lease.clear_barrier",
+        "run.recover",
         json!({
-            "reason": "planner cannot clear",
+            "apply": false,
             "run_capability": &planner_token,
             "run_generation": planner_generation,
         }),
@@ -291,7 +289,7 @@ fn planner_run_capability_delegates_subordinates_and_refuses_escalation_and_work
         }),
     );
     assert_eq!(suppressed["error"]["data"]["kind"], "role_denied", "{suppressed}");
-    assert_eq!(counts(&mut conn, 140), (1, 1, 1), "bound caller ignores coordinator token without state change");
+    assert_eq!(counts(&mut conn, 140), (1, 1), "bound caller ignores coordinator token without state change");
 
     let child_cap_file = s.root.join("planner-child-cap.txt");
     let child_program = format!(
@@ -321,7 +319,7 @@ fn planner_run_capability_delegates_subordinates_and_refuses_escalation_and_work
     assert_eq!(child["run"]["role"], "worker", "{child}");
     assert_eq!(child["run"]["parent_terminal"].as_str(), Some(planner_terminal.as_str()), "{child}");
     assert_ne!(child["workspace_id"].as_str(), Some(planner_workspace.as_str()), "{child}");
-    assert_eq!(counts(&mut conn, 150), (2, 2, 2));
+    assert_eq!(counts(&mut conn, 150), (2, 2));
     let (child_token, child_generation) = wait_capability(&child_cap_file);
 
     let nested = delegate_call(
@@ -341,7 +339,7 @@ fn planner_run_capability_delegates_subordinates_and_refuses_escalation_and_work
     assert_eq!(nested["error"]["data"]["kind"], "role_denied", "{nested}");
     let message = nested["error"]["message"].as_str().expect("message");
     assert!(message.contains("worker") && message.contains("delegate") && message.contains("planner"), "{message}");
-    assert_eq!(counts(&mut conn, 160), (2, 2, 2), "child delegation refusal creates no state");
+    assert_eq!(counts(&mut conn, 160), (2, 2), "child delegation refusal creates no state");
 
     let killed_child = conn.call(
         62,
@@ -381,7 +379,7 @@ fn architect_delegates_planner_researcher_and_worker_and_researcher_stays_read_o
     assert_eq!(architect["run"]["reclaim_policy"], "never", "{architect}");
     assert_eq!(architect["run"]["survival"], "independent", "{architect}");
     let (architect_token, architect_generation) = wait_capability(&cap_file);
-    assert_eq!(counts(&mut conn, 100), (1, 1, 1));
+    assert_eq!(counts(&mut conn, 100), (1, 1));
 
     let planner_reply = delegate_call(
         &mut conn,
@@ -477,7 +475,7 @@ fn architect_delegates_planner_researcher_and_worker_and_researcher_stays_read_o
     assert_eq!(worker["run"]["work_role"], "executor", "{worker}");
     assert_eq!(worker["run"]["role"], "worker", "{worker}");
     assert_eq!(worker["run"]["parent_terminal"].as_str(), Some(architect_terminal.as_str()), "{worker}");
-    assert_eq!(counts(&mut conn, 120), (4, 4, 4));
+    assert_eq!(counts(&mut conn, 120), (4, 4));
 
     let coordinator_reply = delegate_call(
         &mut conn,
@@ -498,7 +496,7 @@ fn architect_delegates_planner_researcher_and_worker_and_researcher_stays_read_o
     let message = coordinator_reply["error"]["message"].as_str().expect("message");
     assert!(message.contains("architect") && message.contains("coordinator"), "{message}");
     assert!(message.contains("effective permission") && message.contains("explicit --role"), "{message}");
-    assert_eq!(counts(&mut conn, 130), (4, 4, 4), "permission-cap refusal creates no state");
+    assert_eq!(counts(&mut conn, 130), (4, 4), "permission-cap refusal creates no state");
 
     let researcher_created = conn.call(
         24,
@@ -530,7 +528,7 @@ fn architect_delegates_planner_researcher_and_worker_and_researcher_stays_read_o
     assert_eq!(researcher_delegated["error"]["data"]["kind"], "role_denied", "{researcher_delegated}");
     let message = researcher_delegated["error"]["message"].as_str().expect("message");
     assert!(message.contains("reviewer") && message.contains("delegate") && message.contains("planner"), "{message}");
-    assert_eq!(counts(&mut conn, 140), (4, 4, 4), "researcher refusals create no state");
+    assert_eq!(counts(&mut conn, 140), (4, 4), "researcher refusals create no state");
 
     kill_as_coordinator(&mut conn, 90, &worker_id);
     kill_as_coordinator(&mut conn, 91, &researcher_id);
@@ -611,7 +609,7 @@ fn run_context_cli_ignores_coordinator_token_file_and_submits_its_run_capability
     assert_eq!(child["work_role"], "executor", "{allowed}");
     assert_eq!(child["role"], "worker", "{allowed}");
     assert_eq!(child["parent_terminal"].as_str(), Some(planner_terminal.as_str()), "{allowed}");
-    assert_eq!(counts(&mut conn, 100), (2, 2, 2));
+    assert_eq!(counts(&mut conn, 100), (2, 2));
     assert!(!allowed_text.contains(&planner_token), "CLI output leaked the run capability");
     assert!(!tampered.to_string().contains(&planner_token), "CLI error leaked the run capability");
     assert!(s.root.join("config/torcho/coordinator.token").exists());
@@ -637,7 +635,7 @@ fn lowered_planner_profile_loses_delegate_and_workspace_create_but_keeps_lifecyc
     assert_eq!(planner["run"]["role"], "reviewer", "{planner}");
     assert_eq!(planner["run"]["reclaim_policy"], "never", "{planner}");
     assert_eq!(planner["run"]["survival"], "independent", "{planner}");
-    assert_eq!(counts(&mut conn, 100), (1, 1, 1));
+    assert_eq!(counts(&mut conn, 100), (1, 1));
     let (token, generation) = wait_capability(&cap_file);
 
     let delegated = delegate_call(
@@ -671,7 +669,7 @@ fn lowered_planner_profile_loses_delegate_and_workspace_create_but_keeps_lifecyc
         }),
     );
     assert_eq!(created["error"]["data"]["kind"], "role_denied", "{created}");
-    assert_eq!(counts(&mut conn, 120), (1, 1, 1), "lowered planner creates no run, workspace, or lease");
+    assert_eq!(counts(&mut conn, 120), (1, 1), "lowered planner creates no run, workspace, or lease");
 
     kill_as_coordinator(&mut conn, 130, &planner_id);
 }

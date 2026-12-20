@@ -1,13 +1,12 @@
 use herdr_core::orchestration::git::{
     self, KIND_GIT, checkout_head, sparse_checkout_init_non_cone, sparse_checkout_set, worktree_add_no_checkout,
 };
-use herdr_core::orchestration::leases::{Table as LeaseTable, TerminalFacts, TerminalState};
 use herdr_core::orchestration::occupancy::{
     AdvisoryProbe, AdvisoryScan, AuthoritativeFacts, RetentionIntent, interpret_lsof_output,
 };
 use herdr_core::orchestration::types::{
-    CheckoutMode, LeaseMode, LeaseRecord, ManagedLinkKind, ManagedLinkMode, ManagedLinkRecord, PreservedLink,
-    ProvisioningReceipt, Verification, WorkspaceRecord, WorktreeHolderKey,
+    CheckoutMode, ManagedLinkKind, ManagedLinkMode, ManagedLinkRecord, PreservedLink,
+    ProvisioningReceipt, WorkspaceRecord, WorktreeHolderKey,
 };
 use herdr_core::orchestration::workspace::{
     KIND_MISMATCH, PreflightItem, PreflightReport, Table as WorkspaceTable, create_workspace,
@@ -145,10 +144,8 @@ async fn clean_workspace_with_declared_external_links_passes_and_lists_preserved
     ];
     receipt.copied_files = vec![".env.local".into()];
 
-    let leases = LeaseTable::default();
     let report = PreflightReport::evaluate(
         &record,
-        &leases,
         Some(&receipt),
         &AuthoritativeFacts::default(),
         &s.0.join(".recovery-barrier.json"),
@@ -196,14 +193,12 @@ async fn undeclared_ignored_regular_file_directory_and_symlink_block_preflight()
     let s = scratch("undeclared-ignored");
     let (_main, record) = setup_workspace(&s).await;
     let ws = Path::new(&record.path);
-    let leases = LeaseTable::default();
     let barrier = s.0.join(".recovery-barrier.json");
 
     // 1. Undeclared ignored regular file.
     std::fs::write(ws.join("scratch.tmp"), "temp\n").expect("write ignored tmp");
     let report = PreflightReport::evaluate(
         &record,
-        &leases,
         None,
         &AuthoritativeFacts::default(),
         &barrier,
@@ -227,7 +222,6 @@ async fn undeclared_ignored_regular_file_directory_and_symlink_block_preflight()
     std::fs::write(ws.join("ignored_dir/sub/cache.bin"), "cache").expect("write ignored dir file");
     let report = PreflightReport::evaluate(
         &record,
-        &leases,
         None,
         &AuthoritativeFacts::default(),
         &barrier,
@@ -248,7 +242,6 @@ async fn undeclared_ignored_regular_file_directory_and_symlink_block_preflight()
     create_dir_link(&external, &ws.join("rogue_link")).expect("create rogue link");
     let report = PreflightReport::evaluate(
         &record,
-        &leases,
         None,
         &AuthoritativeFacts::default(),
         &barrier,
@@ -280,7 +273,6 @@ async fn undeclared_ignored_regular_file_directory_and_symlink_block_preflight()
     });
     let report = PreflightReport::evaluate(
         &record,
-        &leases,
         Some(&receipt),
         &AuthoritativeFacts::default(),
         &barrier,
@@ -302,7 +294,6 @@ async fn invalid_managed_links_and_mismatched_receipt_block_preflight() {
     let s = scratch("invalid-links");
     let (_main, record) = setup_workspace(&s).await;
     let ws = Path::new(&record.path);
-    let leases = LeaseTable::default();
     let barrier = s.0.join(".recovery-barrier.json");
     let link_kind = managed_link_kind(default_dir_link_kind());
 
@@ -318,7 +309,6 @@ async fn invalid_managed_links_and_mismatched_receipt_block_preflight() {
     });
     let report = PreflightReport::evaluate(
         &record,
-        &leases,
         Some(&receipt),
         &AuthoritativeFacts::default(),
         &barrier,
@@ -339,7 +329,6 @@ async fn invalid_managed_links_and_mismatched_receipt_block_preflight() {
     receipt.managed_links[0].target_path = enclosing.to_string_lossy().into_owned();
     let report = PreflightReport::evaluate(
         &record,
-        &leases,
         Some(&receipt),
         &AuthoritativeFacts::default(),
         &barrier,
@@ -362,7 +351,6 @@ async fn invalid_managed_links_and_mismatched_receipt_block_preflight() {
     receipt.managed_links[0].target_path = declared_ext.to_string_lossy().into_owned();
     let report = PreflightReport::evaluate(
         &record,
-        &leases,
         Some(&receipt),
         &AuthoritativeFacts::default(),
         &barrier,
@@ -385,7 +373,6 @@ async fn invalid_managed_links_and_mismatched_receipt_block_preflight() {
     receipt.managed_links[0].target_path = ephemeral.to_string_lossy().into_owned();
     let report = PreflightReport::evaluate(
         &record,
-        &leases,
         Some(&receipt),
         &AuthoritativeFacts::default(),
         &barrier,
@@ -405,7 +392,6 @@ async fn invalid_managed_links_and_mismatched_receipt_block_preflight() {
     receipt.managed_links[0].target_path = declared_ext.to_string_lossy().into_owned();
     let report = PreflightReport::evaluate(
         &record,
-        &leases,
         Some(&receipt),
         &AuthoritativeFacts::default(),
         &barrier,
@@ -433,7 +419,6 @@ async fn invalid_managed_links_and_mismatched_receipt_block_preflight() {
     });
     let report = PreflightReport::evaluate(
         &record,
-        &leases,
         Some(&escape_receipt),
         &AuthoritativeFacts::default(),
         &barrier,
@@ -452,7 +437,6 @@ async fn invalid_managed_links_and_mismatched_receipt_block_preflight() {
     stale_receipt.generation = record.generation + 1;
     let report = PreflightReport::evaluate(
         &record,
-        &leases,
         Some(&stale_receipt),
         &AuthoritativeFacts::default(),
         &barrier,
@@ -471,7 +455,6 @@ async fn hidden_index_flags_block_uncommitted_even_when_porcelain_is_clean() {
     let s = scratch("hidden-flags");
     let (_main, record) = setup_workspace(&s).await;
     let ws = Path::new(&record.path);
-    let leases = LeaseTable::default();
     let barrier = s.0.join(".recovery-barrier.json");
 
     git_cmd(ws, &["update-index", "--skip-worktree", "file.txt"]);
@@ -480,7 +463,6 @@ async fn hidden_index_flags_block_uncommitted_even_when_porcelain_is_clean() {
 
     let report = PreflightReport::evaluate(
         &record,
-        &leases,
         None,
         &AuthoritativeFacts::default(),
         &barrier,
@@ -505,7 +487,6 @@ async fn hidden_index_flags_block_uncommitted_even_when_porcelain_is_clean() {
 
     let report = PreflightReport::evaluate(
         &record,
-        &leases,
         None,
         &AuthoritativeFacts::default(),
         &barrier,
@@ -524,7 +505,6 @@ async fn hidden_index_flags_block_uncommitted_even_when_porcelain_is_clean() {
     git_cmd(ws, &["checkout", "--", "other.txt"]);
     let clean = PreflightReport::evaluate(
         &record,
-        &leases,
         None,
         &AuthoritativeFacts::default(),
         &barrier,
@@ -563,13 +543,11 @@ async fn sparse_checkout_omissions_pass_while_manual_hidden_flags_still_block() 
     let mut receipt = base_receipt(&record);
     receipt.sparse_rules = rules;
 
-    let leases = LeaseTable::default();
     let barrier = s.0.join(".recovery-barrier.json");
 
     // Clean sparse worktree passes even though git sets skip-worktree on excluded absent paths.
     let report = PreflightReport::evaluate(
         &record,
-        &leases,
         Some(&receipt),
         &AuthoritativeFacts::default(),
         &barrier,
@@ -584,7 +562,6 @@ async fn sparse_checkout_omissions_pass_while_manual_hidden_flags_still_block() 
     git_cmd(&wt_path, &["update-index", "--assume-unchanged", "file.txt"]);
     let blocked = PreflightReport::evaluate(
         &record,
-        &leases,
         Some(&receipt),
         &AuthoritativeFacts::default(),
         &barrier,
@@ -604,7 +581,6 @@ async fn sparse_checkout_omissions_pass_while_manual_hidden_flags_still_block() 
     std::fs::write(wt_path.join("vendor/large-assets/blob.bin"), "injected\n").expect("write excluded file");
     let blocked = PreflightReport::evaluate(
         &record,
-        &leases,
         Some(&receipt),
         &AuthoritativeFacts::default(),
         &barrier,
@@ -626,10 +602,8 @@ async fn failed_git_ignore_inspection_blocks_fail_closed() {
     std::fs::write(Path::new(&record.path).join(".git"), "gitdir: /nonexistent/torcho-missing-gitdir\n")
         .expect("corrupt .git");
 
-    let leases = LeaseTable::default();
     let report = PreflightReport::evaluate(
         &record,
-        &leases,
         None,
         &AuthoritativeFacts::default(),
         &s.0.join(".recovery-barrier.json"),
@@ -650,7 +624,6 @@ async fn failed_git_ignore_inspection_blocks_fail_closed() {
 async fn authoritative_bindings_retention_leases_and_git_lock_holders_block_cross_platform() {
     let s = scratch("authoritative-occupancy");
     let (_main, record) = setup_workspace(&s).await;
-    let leases = LeaseTable::default();
     let barrier = s.0.join(".recovery-barrier.json");
 
     // 1. Active Agent binding in AuthoritativeFacts blocks occupancy naming the holder.
@@ -660,7 +633,7 @@ async fn authoritative_bindings_retention_leases_and_git_lock_holders_block_cros
         generation: record.generation,
     };
     let facts = AuthoritativeFacts { agent_bindings: vec![holder.clone()], ..Default::default() };
-    let report = PreflightReport::evaluate(&record, &leases, None, &facts, &barrier, "main", &[std::process::id()])
+    let report = PreflightReport::evaluate(&record, None, &facts, &barrier, "main", &[std::process::id()])
         .await
         .expect("preflight runs");
     assert!(!report.passed());
@@ -676,7 +649,6 @@ async fn authoritative_bindings_retention_leases_and_git_lock_holders_block_cros
     receipt.exclusive_holder = Some(holder.clone());
     let report = PreflightReport::evaluate(
         &record,
-        &leases,
         Some(&receipt),
         &AuthoritativeFacts::default(),
         &barrier,
@@ -698,7 +670,7 @@ async fn authoritative_bindings_retention_leases_and_git_lock_holders_block_cros
         ..Default::default()
     };
     let report =
-        PreflightReport::evaluate(&record, &leases, None, &retention_facts, &barrier, "main", &[std::process::id()])
+        PreflightReport::evaluate(&record, None, &retention_facts, &barrier, "main", &[std::process::id()])
             .await
             .expect("preflight runs");
     let occ = report.item("occupancy").expect("occupancy");
@@ -707,67 +679,10 @@ async fn authoritative_bindings_retention_leases_and_git_lock_holders_block_cros
     assert!(occ.fact.contains("agent-retain-99"), "{}", occ.fact);
     assert!(occ.fact.contains(&record.workspace_id), "{}", occ.fact);
 
-    // 4. Active write lease blocks with lease_held; stale write lease passes.
-    let mut active_leases = LeaseTable::default();
-    let held = LeaseRecord {
-        lease_id: "0123456789abcdef01234569".into(),
-        generation: 1,
-        capability_digest: "aa".repeat(32),
-        workspace_id: record.workspace_id.clone(),
-        path: record.path.clone(),
-        terminal: "t9".into(),
-        pid: 9999,
-        started_ms: 100,
-        mode: LeaseMode::Write,
-        created_ms: 1000,
-        expires_ms: 901_000,
-        verification: Verification::Active,
-        blocked: None,
-    };
-    active_leases.leases.insert(held.lease_id.clone(), held.clone());
-    let report = PreflightReport::evaluate(
-        &record,
-        &active_leases,
-        None,
-        &AuthoritativeFacts::default(),
-        &barrier,
-        "main",
-        &[std::process::id()],
-    )
-    .await
-    .expect("preflight runs");
-    let occ = report.item("occupancy").expect("occupancy");
-    assert!(occ.blocked);
-    assert_eq!(occ.kind, PreflightItem::KIND_LEASE_HELD);
-    assert!(occ.fact.contains(&held.lease_id), "{}", occ.fact);
-    assert!(occ.fact.contains("t9"), "{}", occ.fact);
-
-    let finished = TerminalFacts {
-        address: "t9".into(),
-        state: TerminalState::Finished,
-        pid: 9999,
-        started_ms: 100,
-        exit_code: Some(0),
-        signal: None,
-    };
-    herdr_core::orchestration::leases::classify_on_finish(&mut active_leases, &finished, 2000);
-    let report = PreflightReport::evaluate(
-        &record,
-        &active_leases,
-        None,
-        &AuthoritativeFacts::default(),
-        &barrier,
-        "main",
-        &[std::process::id()],
-    )
-    .await
-    .expect("preflight runs");
-    assert!(report.passed(), "stale lease must not block: {:?}", report.first_blocked());
-
-    // 5. Unreadable authoritative state fails closed.
+    // 4. Unreadable authoritative state fails closed.
     let unreadable_facts = AuthoritativeFacts { unreadable: Some("state db corrupt".into()), ..Default::default() };
     let report =
-        PreflightReport::evaluate(&record, &leases, None, &unreadable_facts, &barrier, "main", &[std::process::id()])
+        PreflightReport::evaluate(&record, None, &unreadable_facts, &barrier, "main", &[std::process::id()])
             .await
             .expect("preflight runs");
     let occ = report.item("occupancy").expect("occupancy");
@@ -782,7 +697,7 @@ async fn authoritative_bindings_retention_leases_and_git_lock_holders_block_cros
     };
     let lock_facts = AuthoritativeFacts { git_lock_holders: vec![stale_lock_holder], ..Default::default() };
     let report =
-        PreflightReport::evaluate(&record, &leases, None, &lock_facts, &barrier, "main", &[std::process::id()])
+        PreflightReport::evaluate(&record, None, &lock_facts, &barrier, "main", &[std::process::id()])
             .await
             .expect("preflight runs");
     let lock_item = report.item("git lock").expect("git lock");
@@ -810,7 +725,7 @@ async fn authoritative_bindings_retention_leases_and_git_lock_holders_block_cros
         }],
         unreadable: None,
     };
-    let report = PreflightReport::evaluate(&record, &leases, None, &unrelated, &barrier, "main", &[std::process::id()])
+    let report = PreflightReport::evaluate(&record, None, &unrelated, &barrier, "main", &[std::process::id()])
         .await
         .expect("preflight runs");
     assert!(report.passed(), "other workspace holdings must not block: {:?}", report.first_blocked());
@@ -821,14 +736,12 @@ async fn advisory_scanner_warnings_unavailability_timeout_and_external_pids_neve
     let s = scratch("advisory-diagnostics");
     let (_main, record) = setup_workspace(&s).await;
     let ws = Path::new(&record.path);
-    let leases = LeaseTable::default();
     let barrier = s.0.join(".recovery-barrier.json");
 
     // 1. Platform without external scanner permits clean removal and records advisory note.
     let unavailable = AdvisoryScan::Unavailable("no external process scanner on this platform".into());
     let report = PreflightReport::evaluate_with_advisory(
         &record,
-        &leases,
         None,
         &AuthoritativeFacts::default(),
         &barrier,
@@ -852,7 +765,6 @@ async fn advisory_scanner_warnings_unavailability_timeout_and_external_pids_neve
     assert!(matches!(lsof_warn, AdvisoryScan::Warning(ref msg) if msg.contains("WARNING")));
     let report = PreflightReport::evaluate_with_advisory(
         &record,
-        &leases,
         None,
         &AuthoritativeFacts::default(),
         &barrier,
@@ -873,7 +785,6 @@ async fn advisory_scanner_warnings_unavailability_timeout_and_external_pids_neve
     // 4. Real live scanner timeout degrades to advisory diagnostic without blocking.
     let report = PreflightReport::evaluate_with_advisory(
         &record,
-        &leases,
         None,
         &AuthoritativeFacts::default(),
         &barrier,
@@ -896,8 +807,7 @@ async fn advisory_scanner_warnings_unavailability_timeout_and_external_pids_neve
         let pid = sleeper.id();
         let report = PreflightReport::evaluate(
             &record,
-            &leases,
-            None,
+                None,
             &AuthoritativeFacts::default(),
             &barrier,
             "main",
@@ -923,7 +833,6 @@ async fn advisory_scanner_warnings_unavailability_timeout_and_external_pids_neve
     std::fs::write(&barrier, "{}").expect("plant barrier");
     let err = PreflightReport::evaluate(
         &record,
-        &leases,
         None,
         &AuthoritativeFacts::default(),
         &barrier,

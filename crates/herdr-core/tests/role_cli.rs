@@ -126,13 +126,12 @@ fn role_detail_shows_lowered_permission_project_profile_skills_and_lifecycle() {
         value["operations"]["permitted"],
         json!([
             "workspace.preflight",
-            "lease.release (own lease)",
             "run.report (own attempt)",
             "swarm.post",
             "swarm.wait"
         ])
     );
-    assert_eq!(value["operations"]["denied"].as_array().expect("denied").len(), 22);
+    assert_eq!(value["operations"]["denied"].as_array().expect("denied").len(), 19);
     assert!(!root.join("state").exists(), "detail wrote state");
     fs::remove_dir_all(root).expect("clean up");
 }
@@ -152,7 +151,6 @@ fn role_default_planner_and_architect_permit_delegate() {
                 "delegate",
                 "workspace.create",
                 "workspace.preflight",
-                "lease.release (own lease)",
                 "run.report (own attempt)",
                 "swarm.post",
                 "swarm.wait"
@@ -160,7 +158,7 @@ fn role_default_planner_and_architect_permit_delegate() {
             "{role}: {value}"
         );
         let denied = value["operations"]["denied"].as_array().expect("denied");
-        assert_eq!(denied.len(), 20, "{role}: {value}");
+        assert_eq!(denied.len(), 17, "{role}: {value}");
         assert!(!denied.iter().any(|operation| operation.as_str() == Some("delegate")), "{role}: {value}");
         let targets: Vec<&str> = value["delegation"]["targets"]
             .as_array()
@@ -218,7 +216,7 @@ fn researcher_role_is_a_read_only_subagent_with_no_delegate_or_write_lease_path(
     assert!(body.contains("Conclusion:") && body.contains("Evidence:") && body.contains("Uncovered:"));
     let permitted = value["operations"]["permitted"].as_array().expect("permitted");
     let denied = value["operations"]["denied"].as_array().expect("denied");
-    for operation in ["delegate", "workspace.create", "workspace.merge", "workspace.remove", "lease.acquire"] {
+    for operation in ["delegate", "workspace.create", "workspace.merge", "workspace.remove"] {
         assert!(denied.iter().any(|value| value.as_str() == Some(operation)), "researcher denied misses {operation}");
         assert!(!permitted.iter().any(|value| value.as_str() == Some(operation)), "researcher permits {operation}");
     }

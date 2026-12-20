@@ -3,7 +3,6 @@
 //! seeded xorshift, and every check runs against the real decision functions.
 
 use crate::orchestration::graph::{self, Claim, HeldBy, Leaf, Pattern, Scope};
-use crate::orchestration::leases::{self, Facts as LeaseFacts, Request, TerminalFacts, TerminalState, Verdict};
 use crate::orchestration::run::gate::{self, GateInputs};
 use crate::orchestration::run::recover::{self, Facts as RecoverFacts, Line};
 use crate::orchestration::run::transition::{self, Observed};
@@ -11,7 +10,6 @@ use crate::orchestration::run::verdict::{self, AcceptanceOutcome, TerminalObserv
 use crate::orchestration::run::{
     Event, ParkCause, ParkKind, ParkReason, ReclaimPolicy, Run, State, Table, sample_record,
 };
-use crate::orchestration::types::{LeaseMode, LeaseRecord, Verification};
 use crate::rpc::RpcError;
 use crate::runtime::{Core, holding_state_lock};
 use crate::terminals::{NewTerminal, Registry};
@@ -253,211 +251,6 @@ fn a_killed_terminal_without_exit_evidence_can_never_verify() {
     assert!(report.blocker_names().contains(&"exit_not_proven"), "{:?}", report.blocker_names());
 }
 
-fn lease_record(verification: Verification, mode: LeaseMode) -> LeaseRecord {
-    LeaseRecord {
-        lease_id: "0123456789abcdef01234567".into(),
-        generation: 3,
-        capability_digest: "ab".repeat(32),
-        workspace_id: "w1".into(),
-        path: "/w".into(),
-        terminal: "t7".into(),
-        pid: 42,
-        started_ms: 1000,
-        mode,
-        created_ms: 1000,
-        expires_ms: 2000,
-        verification,
-        blocked: None,
-    }
-}
-
-fn live_terminal(address: &str) -> TerminalFacts {
-    TerminalFacts {
-        address: address.into(),
-        state: TerminalState::Live,
-        pid: 42,
-        started_ms: 1000,
-        exit_code: None,
-        signal: None,
-    }
-}
-
-fn finished_terminal(address: &str, code: Option<i32>) -> TerminalFacts {
-    TerminalFacts {
-        address: address.into(),
-        state: TerminalState::Finished,
-        pid: 42,
-        started_ms: 1000,
-        exit_code: code,
-        signal: None,
-    }
-}
-
-fn request(action: &'static str) -> Request {
-    Request {
-        action,
-        workspace_id: "w1".into(),
-        lease_id: Some("0123456789abcdef01234567".into()),
-        generation: Some(3),
-        capability_digest: Some("ab".repeat(32)),
-        capability_supplied: false,
-        terminal: None,
-        mode: None,
-        now_ms: 1500,
-    }
-}
-
-fn decide_locked(
-    table: &BTreeMap<String, LeaseRecord>,
-    req: &Request,
-    facts: &LeaseFacts,
-    terminal: Option<&TerminalFacts>,
-) -> Result<Verdict, RpcError> {
-    crate::runtime::take_state_lock_depth_for_tests();
-    let result = leases::decide(table, req, facts, terminal);
-    crate::runtime::release_state_lock_depth_for_tests();
-    result
-}
-
-fn lease_table(lease: LeaseRecord) -> BTreeMap<String, LeaseRecord> {
-    BTreeMap::from([(lease.lease_id.clone(), lease)])
-}
-
-#[test]
-fn lease_decisions_hold_single_writer_prune_expiry_and_barrier_rules() {
-    for barrier in [false, true] {
-        for unreadable in [None, Some("broken".to_string())] {
-            let facts = LeaseFacts { barrier, unreadable: unreadable.clone() };
-            let table = lease_table(lease_record(Verification::Active, LeaseMode::Write));
-            for action in ["acquire", "heartbeat", "release", "prune", "list"] {
-                let req = request(action);
-                let result = decide_locked(&table, &req, &facts, Some(&live_terminal("t7")));
-                if barrier {
-                    assert_eq!(result.expect_err("barrier blocks").kind, leases::KIND_BARRIER);
-                } else if unreadable.is_some() {
-                    assert_eq!(result.expect_err("unreadable blocks").kind, leases::KIND_UNREADABLE);
-                } else {
-                    assert!(
-                        !matches!(
-                            result.as_ref().err().map(|e| e.kind.as_str()),
-                            Some(leases::KIND_BARRIER | leases::KIND_UNREADABLE)
-                        ),
-                        "{action} with a readable table is not blocked"
-                    );
-                }
-            }
-        }
-    }
-
-    // I-01: a workspace holds at most one non-stale write lease.
-    let clean = LeaseFacts::default();
-    let mut req = request("acquire");
-    req.lease_id = None;
-    req.generation = None;
-    req.mode = Some(LeaseMode::Write);
-    req.capability_digest = None;
-    let empty = BTreeMap::new();
-    let granted = decide_locked(&empty, &req, &clean, Some(&live_terminal("t7"))).expect("empty grants");
-    let Verdict::Grant { record } = granted else { panic!("acquire grants") };
-    let serialized = serde_json::to_value(&record).expect("serializes");
-    let text = serialized.to_string();
-    assert!(!text.contains("capability_token") && !text.contains("lease_token"), "no token in the grant record");
-    for verification in [Verification::Active, Verification::Blocked, Verification::Stale] {
-        let table = lease_table(lease_record(verification, LeaseMode::Write));
-        let result = decide_locked(&table, &req, &clean, Some(&live_terminal("t8")));
-        if verification == Verification::Stale {
-            assert!(matches!(result, Ok(Verdict::Grant { .. })), "a stale write lease is collectable");
-        } else {
-            assert_eq!(result.expect_err("single writer").kind, leases::KIND_HELD);
-        }
-    }
-    let read_table = lease_table(lease_record(Verification::Active, LeaseMode::Read));
-    assert!(matches!(decide_locked(&read_table, &req, &clean, Some(&live_terminal("t8"))), Ok(Verdict::Grant { .. })));
-
-    // I-02/I-03/I-04: prune only stale; expiry alone is never evidence; live/blocked keep.
-    for verification in [Verification::Active, Verification::Stale, Verification::Blocked] {
-        let lease = lease_record(verification, LeaseMode::Write);
-        let prune = request("prune");
-        let result = decide_locked(&lease_table(lease.clone()), &prune, &clean, None).expect("prune decides");
-        if verification == Verification::Stale {
-            assert!(matches!(result, Verdict::Release { .. }), "stale prunes");
-        } else {
-            assert!(matches!(result, Verdict::Keep { .. }), "{verification:?} never prunes");
-        }
-        let release = request("release");
-        let verdicts: Vec<String> = [0u64, 1999, 2000, u64::MAX]
-            .into_iter()
-            .map(|expires| {
-                let mut changed = lease.clone();
-                changed.expires_ms = expires;
-                format!(
-                    "{:?}",
-                    decide_locked(&lease_table(changed), &release, &clean, Some(&finished_terminal("t7", None)))
-                )
-            })
-            .collect();
-        assert!(verdicts.windows(2).all(|w| w[0] == w[1]), "expiry never changes a release verdict: {verdicts:?}");
-    }
-    let release = request("release");
-    let active_live = decide_locked(
-        &lease_table(lease_record(Verification::Active, LeaseMode::Write)),
-        &release,
-        &clean,
-        Some(&live_terminal("t7")),
-    )
-    .expect_err("a live owner is not released automatically");
-    assert_eq!(active_live.kind, "discretion_release");
-    let blocked_unknown = decide_locked(
-        &lease_table(lease_record(Verification::Blocked, LeaseMode::Write)),
-        &release,
-        &clean,
-        Some(&finished_terminal("t7", None)),
-    )
-    .expect("blocked keeps");
-    assert!(matches!(blocked_unknown, Verdict::Keep { .. }));
-    let proven = decide_locked(
-        &lease_table(lease_record(Verification::Active, LeaseMode::Write)),
-        &release,
-        &clean,
-        Some(&finished_terminal("t7", Some(0))),
-    )
-    .expect("proven exit releases");
-    assert!(matches!(proven, Verdict::Release { .. }));
-    let keep_unknown = decide_locked(
-        &lease_table(lease_record(Verification::Active, LeaseMode::Write)),
-        &release,
-        &clean,
-        Some(&finished_terminal("t7", None)),
-    )
-    .expect("unknown exit keeps");
-    assert!(matches!(keep_unknown, Verdict::Keep { .. }));
-}
-
-#[test]
-fn heartbeat_requires_the_current_generation_and_matching_digest() {
-    let table = lease_table(lease_record(Verification::Active, LeaseMode::Write));
-    let clean = LeaseFacts::default();
-    let ok = request("heartbeat");
-    assert!(matches!(decide_locked(&table, &ok, &clean, None), Ok(Verdict::Extend { .. })));
-    for (generation, digest) in [
-        (Some(2), Some("ab".repeat(32))),
-        (Some(3), Some("cd".repeat(32))),
-        (Some(3), Some("ab".repeat(31))),
-        (Some(3), None),
-        (None, Some("ab".repeat(32))),
-    ] {
-        let mut bad = ok.clone();
-        bad.generation = generation;
-        bad.capability_digest = digest;
-        let err = decide_locked(&table, &bad, &clean, None).expect_err("capability refused");
-        assert_eq!(err.kind, leases::KIND_FORBIDDEN, "{generation:?}");
-    }
-    assert!(crate::orchestration::identity::digest_eq("ab", "ab"));
-    assert!(!crate::orchestration::identity::digest_eq("ab", "ac"));
-    assert!(!crate::orchestration::identity::digest_eq("ab", "abab"));
-    assert!(!crate::orchestration::identity::digest_eq("ab", "AB"));
-}
-
 fn leaf_with(files: &[&str], resources: &[&str]) -> Leaf {
     Leaf {
         id: "id-1".into(),
@@ -691,14 +484,13 @@ fn an_unsettled_machine_line_defers_runs_byte_identically() {
     let before = serde_json::to_vec(&table.snapshot()).expect("serializes");
     let empty_lines = BTreeMap::new();
     let facts = RecoverFacts { terminals: &terminals, workspaces: &workspaces, lines: &empty_lines, now_ms: 2000 };
-    let leases = crate::orchestration::leases::Table::default();
-    let (class, detail) = recover::classify(&record, &facts, &leases);
+    let (class, detail) = recover::classify(&record, &facts);
     assert_eq!(class, recover::Class::Deferred, "{detail}");
     assert_eq!(serde_json::to_vec(&table.snapshot()).expect("serializes"), before);
 
     let failed_lines = BTreeMap::from([("m1".to_string(), Line::Failed)]);
     let facts = RecoverFacts { terminals: &terminals, workspaces: &workspaces, lines: &failed_lines, now_ms: 2000 };
-    let (class, detail) = recover::classify(&record, &facts, &leases);
+    let (class, detail) = recover::classify(&record, &facts);
     assert_eq!(class, recover::Class::Unknown, "a failed line classifies unknown: {detail}");
     let rows = serde_json::to_value(table.snapshot()).expect("serializes");
     assert_eq!(rows["runs"][0]["state"], json!("executing"));

@@ -1,9 +1,6 @@
-//! The orchestration layer's state: repository, workspace, and lease records in
-//! their own files beside the terminal registry, written through the same
-//! ordered writer so no disk IO is held against the state lock.
-//!
-//! Nothing here references a run. The run side holds the reference, so a run
-//! record lost with a crashed client cannot lock a workspace or hide a lease.
+//! The orchestration layer's state: repository, workspace, run, and swarm
+//! records in their own files beside the terminal registry, written through
+//! the same ordered writer so no disk IO is held against the state lock.
 
 pub mod admission;
 pub mod audit;
@@ -18,7 +15,6 @@ pub mod docs;
 pub mod git;
 pub mod graph;
 pub mod identity;
-pub mod leases;
 pub mod occupancy;
 pub mod persistence;
 pub mod provisioning;
@@ -32,9 +28,6 @@ pub mod sandbox;
 pub mod swarm;
 pub mod types;
 pub mod workspace;
-
-#[cfg(test)]
-mod tests;
 
 use std::io;
 use std::path::Path;
@@ -53,7 +46,6 @@ pub(crate) async fn subprocess_permit() -> tokio::sync::SemaphorePermit<'static>
 
 pub struct Tables {
     pub workspaces: workspace::Table,
-    pub leases: leases::Table,
     pub runs: run::Table,
     pub swarm: swarm::Table,
     /// Per-repository merge serialization, shared by every merge call.
@@ -71,7 +63,6 @@ pub struct Tables {
 
 struct Files {
     workspaces: persistence::Writer,
-    leases: persistence::Writer,
     runs: persistence::Writer,
     swarm: persistence::Writer,
 }
@@ -82,7 +73,6 @@ impl Default for Tables {
     fn default() -> Tables {
         Tables {
             workspaces: Default::default(),
-            leases: Default::default(),
             runs: Default::default(),
             swarm: Default::default(),
             merge_locks: std::sync::Arc::new(workspace::MergeLocks::new()),
@@ -100,13 +90,11 @@ impl Tables {
         std::fs::create_dir_all(&dir)?;
         let files = Files {
             workspaces: persistence::Writer::new(dir.join(workspace::FILE))?,
-            leases: persistence::Writer::new(dir.join(leases::FILE))?,
             runs: persistence::Writer::new_skipping_unchanged(dir.join(run::FILE))?,
             swarm: persistence::Writer::new(dir.join(swarm::FILE))?,
         };
         Ok(Tables {
             workspaces: workspace::Table::load(&dir.join(workspace::FILE)),
-            leases: leases::Table::load(&dir.join(leases::FILE)),
             runs: run::Table::load_lazy(&dir.join(run::FILE)),
             swarm: swarm::Table::load(&dir.join(swarm::FILE)),
             merge_locks: std::sync::Arc::new(workspace::MergeLocks::new()),
@@ -134,15 +122,11 @@ impl Tables {
     }
 
     pub fn unreadable_tables(&self) -> Vec<String> {
-        [&self.workspaces.unreadable, &self.leases.unreadable, &self.runs.unreadable, &self.swarm.unreadable]
+        [&self.workspaces.unreadable, &self.runs.unreadable, &self.swarm.unreadable]
             .into_iter()
             .flatten()
             .cloned()
             .collect()
-    }
-
-    pub fn leases_writer(&self) -> Option<persistence::Writer> {
-        self.files.as_ref().map(|f| f.leases.clone())
     }
 
     /// Parse the terminal history that startup deferred. Listing and recovery
@@ -170,10 +154,6 @@ impl Tables {
             let snapshot = self.workspaces.snapshot();
             files.workspaces.save_deferred(move || serialize(serde_json::to_vec(&snapshot)));
         }
-        if self.leases.unreadable.is_none() && self.leases.take_dirty() {
-            let snapshot = self.leases.snapshot();
-            files.leases.save_deferred(move || serialize(serde_json::to_vec(&snapshot)));
-        }
         if self.runs.unreadable.is_none() && self.runs.take_dirty() {
             let snapshot = self.runs.file_snapshot();
             files.runs.save_deferred(move || snapshot.to_bytes());
@@ -197,38 +177,34 @@ impl Tables {
         &mut self,
         terminals: &std::collections::BTreeMap<u32, crate::terminals::Terminal>,
         lines: &std::collections::BTreeMap<String, run::recover::Line>,
-        store: &leases::Store,
+        barrier: &barrier::Barrier,
         now_ms: u64,
     ) -> Result<Option<run::recover::Report>, crate::rpc::RpcError> {
         if self.reconciled {
             return Ok(None);
         }
         let facts = run::recover::Facts { terminals, workspaces: &self.workspaces, lines, now_ms };
-        let report = run::recover::reconcile(&mut self.runs, &mut self.leases, &facts, store)?;
+        let report = run::recover::reconcile(&mut self.runs, &facts, barrier)?;
         self.reconciled = true;
         Ok(Some(report))
     }
 
-    /// Re-classify one machine's runs when its line settles. No guard: a line
-    /// settles rarely, and the pass is idempotent.
     pub fn reconcile_runs_on(
         &mut self,
         machine: &str,
         terminals: &std::collections::BTreeMap<u32, crate::terminals::Terminal>,
         lines: &std::collections::BTreeMap<String, run::recover::Line>,
-        store: &leases::Store,
+        barrier: &barrier::Barrier,
         now_ms: u64,
     ) -> Result<run::recover::Report, crate::rpc::RpcError> {
         let facts = run::recover::Facts { terminals, workspaces: &self.workspaces, lines, now_ms };
-        run::recover::reconcile_machine(&mut self.runs, &mut self.leases, &facts, store, machine)
+        run::recover::reconcile_machine(&mut self.runs, &facts, barrier, machine)
     }
 
     /// The writers, cloned so their flush can be awaited without the state lock.
     pub fn writers(&self) -> Vec<persistence::Writer> {
         match &self.files {
-            Some(files) => {
-                vec![files.workspaces.clone(), files.leases.clone(), files.runs.clone(), files.swarm.clone()]
-            }
+            Some(files) => vec![files.workspaces.clone(), files.runs.clone(), files.swarm.clone()],
             None => Vec::new(),
         }
     }

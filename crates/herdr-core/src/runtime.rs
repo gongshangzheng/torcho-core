@@ -55,7 +55,6 @@ pub struct Core {
     /// own once-per-boot guard stays in `orchestration::Tables`; this is the
     /// published observation of it, not a second guard.
     startup_reconciled: std::sync::atomic::AtomicBool,
-    pub(crate) lease_release_gate: tokio::sync::Mutex<()>,
     verification: Mutex<crate::orchestration::report::VerificationTracker>,
     registry_writer: RegistryWriter,
 }
@@ -315,7 +314,6 @@ impl Core {
             save_due: Notify::new(),
             image_due: Notify::new(),
             startup_reconciled: std::sync::atomic::AtomicBool::new(false),
-            lease_release_gate: Default::default(),
             verification: Mutex::new(crate::orchestration::report::VerificationTracker::default()),
         });
         core.attach_all()?;
@@ -325,13 +323,30 @@ impl Core {
 
     fn run_startup_reconcile_gate(&self) {
         let orch_dir = self.paths.state.join(crate::orchestration::DIR);
-        let store = crate::orchestration::leases::Store::new(&orch_dir);
-        if let Err(err) = crate::orchestration::audit::scan_incomplete(&store.audit) {
-            let msg = match store.barrier.raise(&err.message) {
+        let barrier = crate::orchestration::barrier::Barrier::new(&orch_dir);
+        let authority_audit = crate::orchestration::audit::AuthorityAudit::new(&orch_dir);
+        if let Err(err) = authority_audit.read() {
+            let msg = match barrier.raise(&err.message) {
                 Ok(()) => err.message,
                 Err(io_err) => format!("{}; also failed to raise barrier: {io_err}", err.message),
             };
             let _ = writeln!(io::stderr(), "core: startup audit scan failed: {msg}");
+            self.lock().orchestration.set_startup_error(Some(msg));
+            return;
+        }
+        let recovery_audit = crate::orchestration::audit::Audit::new(&orch_dir);
+        if let Err(err) = recovery_audit.read() {
+            let msg = match barrier.raise(&err.message) {
+                Ok(()) => err.message,
+                Err(io_err) => format!("{}; also failed to raise barrier: {io_err}", err.message),
+            };
+            let _ = writeln!(io::stderr(), "core: startup audit scan failed: {msg}");
+            self.lock().orchestration.set_startup_error(Some(msg));
+            return;
+        }
+        if barrier.is_set() {
+            let msg = format!("recovery barrier stands at {}", barrier.path().display());
+            let _ = writeln!(io::stderr(), "core: {msg}");
             self.lock().orchestration.set_startup_error(Some(msg));
             return;
         }
@@ -358,9 +373,8 @@ impl Core {
                 };
                 crate::orchestration::run::recover::plan_reconcile(
                     &mut state.orchestration.runs,
-                    &state.orchestration.leases,
                     &facts,
-                    &store,
+                    &barrier,
                     None,
                 )
                 .map(Some)
@@ -379,32 +393,6 @@ impl Core {
             }
         };
         for item in pending {
-            let release_res = match &item.lease_id {
-                Some(lease_id) => {
-                    let req = crate::orchestration::leases::AuditedReleaseParams {
-                        lease_id: lease_id.clone(),
-                        action: "release",
-                        discretionary: false,
-                        reason: None,
-                        now_ms: now,
-                        owner_auth: None,
-                        run_decide: true,
-                    };
-                    crate::orchestration::leases::release_audited_blocking(self, req, item.terminal.as_ref()).and_then(
-                        |outcome| match outcome {
-                            crate::orchestration::leases::ReleaseOutcome::Released => Ok(()),
-                            crate::orchestration::leases::ReleaseOutcome::Kept(reason) => {
-                                Err(crate::rpc::RpcError::new(
-                                    "write_lease_not_verified_released",
-                                    format!("lease for run {} was not released: {reason}", item.run_id),
-                                    "inspect `torcho lease list`",
-                                ))
-                            }
-                        },
-                    )
-                }
-                None => Ok(()),
-            };
             let mut st = self.lock();
             let state = &mut *st;
             if let Err(err) = crate::orchestration::run::recover::finish_orphaned(
@@ -412,7 +400,6 @@ impl Core {
                 &state.orchestration.workspaces,
                 &mut report,
                 item,
-                release_res,
                 now,
             ) {
                 let _ = writeln!(io::stderr(), "core: startup reconcile finish failed: {}", err.message);
@@ -474,7 +461,6 @@ impl Core {
         let Some(terminal) = st.reg.terminals.get(&id).cloned() else { return };
         let recorded = crate::orchestration::run::hooks::observe_finish(
             &mut st.orchestration.runs,
-            &mut st.orchestration.leases,
             &terminal,
             now_ms(),
         );
@@ -517,16 +503,16 @@ impl Core {
     pub(crate) fn reconcile_runs(&self, st: &mut State, machine: Option<&str>) {
         let terminals = st.reg.terminals.clone();
         let lines = line_states(st);
-        let store = crate::orchestration::leases::Store::new(&self.paths.state.join(crate::orchestration::DIR));
+        let barrier = crate::orchestration::barrier::Barrier::new(&self.paths.state.join(crate::orchestration::DIR));
         let now = now_ms();
         let reconciled = match machine {
             None => st
                 .orchestration
-                .reconcile_runs_once(&terminals, &lines, &store, now)
+                .reconcile_runs_once(&terminals, &lines, &barrier, now)
                 .map(|report| report.map(|r| r.verdicts.len())),
             Some(machine) => st
                 .orchestration
-                .reconcile_runs_on(machine, &terminals, &lines, &store, now)
+                .reconcile_runs_on(machine, &terminals, &lines, &barrier, now)
                 .map(|report| Some(report.verdicts.len())),
         };
         match reconciled {

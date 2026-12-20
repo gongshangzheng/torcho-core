@@ -347,10 +347,8 @@ fn item<'a>(report: &'a PreflightReport, name: &str) -> &'a PreflightItem {
 async fn preflight_clean_workspace_passes_all_six() {
     let s = scratch();
     let (table, _main, record) = preflight_setup(&s).await;
-    let leases = crate::orchestration::leases::Table::default();
     let report = preflight(
         &table,
-        &leases,
         &s.0.join(".recovery-barrier.json"),
         &record.workspace_id,
         "main",
@@ -369,10 +367,8 @@ async fn preflight_dirty_blocks_with_the_changed_paths() {
     let s = scratch();
     let (table, _main, record) = preflight_setup(&s).await;
     std::fs::write(Path::new(&record.path).join("file.txt"), "changed\n").expect("dirty the tree");
-    let leases = crate::orchestration::leases::Table::default();
     let report = preflight(
         &table,
-        &leases,
         &s.0.join(".recovery-barrier.json"),
         &record.workspace_id,
         "main",
@@ -394,10 +390,8 @@ async fn preflight_unmerged_blocks_with_the_commit_count() {
     let ws = Path::new(&record.path);
     std::fs::write(ws.join("file.txt"), "two\n").expect("change");
     git(ws, &["commit", "-am", "two"]);
-    let leases = crate::orchestration::leases::Table::default();
     let report = preflight(
         &table,
-        &leases,
         &s.0.join(".recovery-barrier.json"),
         &record.workspace_id,
         "main",
@@ -416,10 +410,8 @@ async fn preflight_git_lock_blocks_naming_the_lock_file() {
     let s = scratch();
     let (table, main, record) = preflight_setup(&s).await;
     std::fs::write(main.join(".git/index.lock"), "").expect("plant lock");
-    let leases = crate::orchestration::leases::Table::default();
     let report = preflight(
         &table,
-        &leases,
         &s.0.join(".recovery-barrier.json"),
         &record.workspace_id,
         "main",
@@ -441,10 +433,8 @@ async fn preflight_external_process_is_advisory_not_hard_block() {
     let mut sleeper =
         Command::new("sleep").arg("60").current_dir(ws.join("sub")).spawn().expect("spawn sleeper in tree");
     let pid = sleeper.id();
-    let leases = crate::orchestration::leases::Table::default();
     let report = preflight(
         &table,
-        &leases,
         &s.0.join(".recovery-barrier.json"),
         &record.workspace_id,
         "main",
@@ -471,87 +461,6 @@ async fn preflight_external_process_is_advisory_not_hard_block() {
 }
 
 #[tokio::test]
-async fn preflight_active_write_lease_blocks_and_stale_does_not() {
-    let s = scratch();
-    let (table, _main, record) = preflight_setup(&s).await;
-    let mut leases = crate::orchestration::leases::Table::default();
-    let held = crate::orchestration::types::LeaseRecord {
-        lease_id: "0123456789abcdef01234569".into(),
-        generation: 1,
-        capability_digest: "aa".repeat(32),
-        workspace_id: record.workspace_id.clone(),
-        path: record.path.clone(),
-        terminal: "t7".into(),
-        pid: 42,
-        started_ms: 100,
-        mode: crate::orchestration::types::LeaseMode::Write,
-        created_ms: 1000,
-        expires_ms: 901_000,
-        verification: crate::orchestration::types::Verification::Active,
-        blocked: None,
-    };
-    leases.leases.insert(held.lease_id.clone(), held.clone());
-    let report = preflight(
-        &table,
-        &leases,
-        &s.0.join(".recovery-barrier.json"),
-        &record.workspace_id,
-        "main",
-        &[std::process::id()],
-    )
-    .await
-    .expect("runs");
-    let lease_item = item(&report, "occupancy");
-    assert!(lease_item.blocked, "{lease_item:?}");
-    assert_eq!(lease_item.kind, "lease_held");
-    assert!(lease_item.fact.contains(&held.lease_id), "names the lease: {}", lease_item.fact);
-    assert!(lease_item.fact.contains("t7"), "names the owner terminal: {}", lease_item.fact);
-
-    let finished = crate::orchestration::leases::TerminalFacts {
-        address: "t7".into(),
-        state: crate::orchestration::leases::TerminalState::Finished,
-        pid: 42,
-        started_ms: 100,
-        exit_code: Some(0),
-        signal: None,
-    };
-    crate::orchestration::leases::classify_on_finish(&mut leases, &finished, 2000);
-    let report = preflight(
-        &table,
-        &leases,
-        &s.0.join(".recovery-barrier.json"),
-        &record.workspace_id,
-        "main",
-        &[std::process::id()],
-    )
-    .await
-    .expect("runs");
-    assert!(!item(&report, "occupancy").blocked, "a proven-dead owner does not hold the workspace");
-}
-
-#[tokio::test]
-async fn preflight_unreadable_lease_table_blocks_the_lease_item() {
-    let s = scratch();
-    let (table, _main, record) = preflight_setup(&s).await;
-    let mut leases = crate::orchestration::leases::Table::default();
-    leases.unreadable = Some(format!("{}: permission denied", s.0.join("leases.json").display()));
-    let report = preflight(
-        &table,
-        &leases,
-        &s.0.join(".recovery-barrier.json"),
-        &record.workspace_id,
-        "main",
-        &[std::process::id()],
-    )
-    .await
-    .expect("runs");
-    let lease_item = item(&report, "occupancy");
-    assert!(lease_item.blocked, "unreadable is blocked, never pass: {lease_item:?}");
-    assert_eq!(lease_item.kind, "lease_held");
-    assert!(lease_item.fact.contains("permission denied"));
-}
-
-#[tokio::test]
 async fn preflight_barrier_refuses_the_whole_preflight_first() {
     let s = scratch();
     let (table, _main, record) = preflight_setup(&s).await;
@@ -559,8 +468,7 @@ async fn preflight_barrier_refuses_the_whole_preflight_first() {
     std::fs::write(Path::new(&record.path).join("file.txt"), "changed\n").expect("dirty");
     let barrier_path = s.0.join(".recovery-barrier.json");
     std::fs::write(&barrier_path, "{}").expect("barrier");
-    let leases = crate::orchestration::leases::Table::default();
-    let err = preflight(&table, &leases, &barrier_path, &record.workspace_id, "main", &[std::process::id()])
+    let err = preflight(&table, &barrier_path, &record.workspace_id, "main", &[std::process::id()])
         .await
         .expect_err("barrier refuses outright");
     assert_eq!(err.kind, "recovery_required");
@@ -572,10 +480,8 @@ async fn preflight_missing_worktree_blocks_rather_than_passes() {
     let s = scratch();
     let (table, _main, record) = preflight_setup(&s).await;
     std::fs::remove_dir_all(&record.path).expect("remove the worktree dir");
-    let leases = crate::orchestration::leases::Table::default();
     let report = preflight(
         &table,
-        &leases,
         &s.0.join(".recovery-barrier.json"),
         &record.workspace_id,
         "main",
@@ -725,10 +631,8 @@ async fn concurrent_merges_of_one_repo_do_not_interleave() {
 async fn remove_success_leaves_no_directory_branch_or_record() {
     let s = scratch();
     let (mut table, main, record) = preflight_setup(&s).await;
-    let leases = crate::orchestration::leases::Table::default();
     let removed = remove_workspace(
         &mut table,
-        &leases,
         &s.0.join(".recovery-barrier.json"),
         &record.workspace_id,
         "main",
@@ -749,10 +653,8 @@ async fn remove_refuses_on_a_dirty_tree() {
     let s = scratch();
     let (mut table, main, record) = preflight_setup(&s).await;
     std::fs::write(Path::new(&record.path).join("file.txt"), "changed\n").expect("dirty");
-    let leases = crate::orchestration::leases::Table::default();
     let err = remove_workspace(
         &mut table,
-        &leases,
         &s.0.join(".recovery-barrier.json"),
         &record.workspace_id,
         "main",
@@ -774,10 +676,8 @@ async fn remove_refuses_on_an_unmerged_branch() {
     let s = scratch();
     let (mut table, main, record) = preflight_setup(&s).await;
     commit_in(Path::new(&record.path), "file.txt", "two\n", "two");
-    let leases = crate::orchestration::leases::Table::default();
     let err = remove_workspace(
         &mut table,
-        &leases,
         &s.0.join(".recovery-barrier.json"),
         &record.workspace_id,
         "main",
@@ -795,53 +695,12 @@ async fn remove_refuses_on_an_unmerged_branch() {
 }
 
 #[tokio::test]
-async fn remove_refuses_on_an_active_lease() {
-    let s = scratch();
-    let (mut table, main, record) = preflight_setup(&s).await;
-    let mut leases = crate::orchestration::leases::Table::default();
-    let held = crate::orchestration::types::LeaseRecord {
-        lease_id: "0123456789abcdef01234570".into(),
-        generation: 1,
-        capability_digest: "bb".repeat(32),
-        workspace_id: record.workspace_id.clone(),
-        path: record.path.clone(),
-        terminal: "t7".into(),
-        pid: 42,
-        started_ms: 100,
-        mode: crate::orchestration::types::LeaseMode::Write,
-        created_ms: 1000,
-        expires_ms: 901_000,
-        verification: crate::orchestration::types::Verification::Active,
-        blocked: None,
-    };
-    leases.leases.insert(held.lease_id.clone(), held);
-    let err = remove_workspace(
-        &mut table,
-        &leases,
-        &s.0.join(".recovery-barrier.json"),
-        &record.workspace_id,
-        "main",
-        &[std::process::id()],
-    )
-    .await
-    .expect_err("leased refused");
-    assert_eq!(err.kind, "lease_held");
-    assert!(
-        Path::new(&record.path).exists()
-            && table.workspaces.contains_key(&record.workspace_id)
-            && git::branch_exists(&main, &record.branch).await,
-        "nothing changed"
-    );
-}
-
-#[tokio::test]
 async fn remove_refuses_on_a_set_barrier() {
     let s = scratch();
     let (mut table, main, record) = preflight_setup(&s).await;
     let barrier_path = s.0.join(".recovery-barrier.json");
     std::fs::write(&barrier_path, "{}").expect("barrier");
-    let leases = crate::orchestration::leases::Table::default();
-    let err = remove_workspace(&mut table, &leases, &barrier_path, &record.workspace_id, "main", &[std::process::id()])
+    let err = remove_workspace(&mut table, &barrier_path, &record.workspace_id, "main", &[std::process::id()])
         .await
         .expect_err("barrier refused");
     assert_eq!(err.kind, "recovery_required");

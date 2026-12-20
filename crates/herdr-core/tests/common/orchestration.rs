@@ -210,14 +210,15 @@ pub fn seed(s: &Session, state: &str, acceptance: &[String]) -> Value {
         "role":"coordinator", "work_role":"coordinator",
         "claim":{"scope":"unscoped", "files":[], "resources":[]},
         "task":{"change":"demo", "leaf":"leaf", "source":"openspec"},
-        "terminal":"t1", "workspace_id":"ws1", "lease_id":"lease1", "evidence":{"recorded":false},
+        "terminal":"t1", "workspace_id":"ws1", "capability_digest":digest(TOKEN), "capability_generation":1,
+        "evidence":{"recorded":false},
         "report":{"status":"preserved", "location":"reports/run1-1.txt", "attempt":1},
         "last_exit":{"code":0,"observed_ms":1}, "acceptance":acceptance, "created_ms":1, "updated_ms":1, "history":[],
     });
     let mut other = run.clone();
     other["run_id"] = json!("run2");
     other["terminal"] = json!("t2");
-    other["lease_id"] = json!("lease2");
+    other["capability_digest"] = json!(digest("bb".repeat(32).as_str()));
     other["state"] = json!("verified");
     write_runs(&dir.join("runs.json"), &[run.clone(), other]).unwrap();
     std::fs::write(
@@ -232,16 +233,6 @@ pub fn seed(s: &Session, state: &str, acceptance: &[String]) -> Value {
                 "branch":"main", "created_ms":1, "common_dir":repo.join(".git").display().to_string(), "name":"repo",
             }},
         })
-        .to_string(),
-    )
-    .unwrap();
-    std::fs::write(
-        dir.join("leases.json"),
-        json!({"leases":{"lease1":{
-            "lease_id":"lease1", "generation":1, "capability_digest":digest(TOKEN), "workspace_id":"ws1",
-            "path":repo.display().to_string(), "terminal":"t1", "pid":1, "started_ms":1,
-            "mode":"write", "created_ms":1, "expires_ms":9999999999999_u64, "verification":"stale",
-        }}})
         .to_string(),
     )
     .unwrap();

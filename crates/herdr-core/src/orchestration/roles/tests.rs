@@ -1,7 +1,7 @@
 use super::*;
 
 use crate::orchestration::run::hooks::{self, SpawnFlags};
-use crate::orchestration::run::{State, sample_record, with_lock};
+use crate::orchestration::run::{State, sample_record};
 use crate::terminals::NewTerminal;
 
 fn bound_record(role: Role, terminal: &str) -> Run {
@@ -47,9 +47,6 @@ fn worker_cannot_administer() {
     for operation in [
         Operation::WorkspaceMerge,
         Operation::WorkspaceRemove,
-        Operation::LeaseAcquire,
-        Operation::LeaseReleaseForeign,
-        Operation::BarrierClear,
         Operation::RunDecide,
         Operation::RunResume,
         Operation::RunReapClose,
@@ -72,9 +69,7 @@ fn worker_cannot_administer() {
             RoleRefusal { caller_role: Role::Worker, operation: operation.name(), holding_role: None }.error().message
         );
     }
-    // Rows the table grants a worker; its own release must succeed while
-    // the foreign release is refused below.
-    decide(Role::Worker, Operation::LeaseReleaseOwn).expect("releasing its own lease");
+    // Rows the table grants a worker.
     decide(Role::Worker, Operation::ReportOwnAttempt).expect("reporting its own attempt");
     decide(Role::Worker, Operation::SwarmPost).expect("posting to a swarm board is worker communication");
     decide(Role::Worker, Operation::SwarmWait).expect("waiting on a swarm board is a worker operation");
@@ -96,11 +91,11 @@ fn swarm_administration_is_coordinator_only_and_participation_is_worker_held() {
 }
 
 #[test]
-fn reviewer_cannot_take_a_write_lease() {
-    let err = decide(Role::Reviewer, Operation::LeaseAcquire).expect_err("reviewer is read-only");
+fn reviewer_is_read_only() {
+    let err = decide(Role::Reviewer, Operation::RunDecide).expect_err("reviewer is read-only");
     assert_eq!(err.kind, KIND_ROLE_DENIED);
     let refusal =
-        RoleRefusal { caller_role: Role::Reviewer, operation: Operation::LeaseAcquire.name(), holding_role: None };
+        RoleRefusal { caller_role: Role::Reviewer, operation: Operation::RunDecide.name(), holding_role: None };
     assert_eq!(err.message, refusal.error().message);
     // The rows a reviewer does hold: reading the workspace and reporting.
     decide(Role::Reviewer, Operation::WorkspacePreflight).expect("preflight is read access");
@@ -136,7 +131,7 @@ fn the_hint_does_not_grant_a_role() {
 #[test]
 fn the_operation_table_lists_every_row_once_and_holds_downward() {
     let names: Vec<&str> = Operation::ALL.iter().map(Operation::name).collect();
-    assert_eq!(names.len(), 27);
+    assert_eq!(names.len(), 23);
     let unique: std::collections::BTreeSet<&str> = names.iter().copied().collect();
     assert_eq!(unique.len(), names.len(), "operation names are distinct: {names:?}");
     for operation in Operation::ALL {
@@ -199,16 +194,6 @@ fn work_roles_map_to_permission_tiers_and_ceilings() {
 }
 
 #[test]
-fn a_worker_releases_only_its_own_lease() {
-    decide(Role::Worker, Operation::LeaseReleaseOwn).expect("own release is worker's row");
-    let err = decide(Role::Worker, Operation::LeaseReleaseForeign).expect_err("foreign release refused");
-    assert_eq!(err.kind, KIND_ROLE_DENIED);
-    let refusal =
-        RoleRefusal { caller_role: Role::Worker, operation: Operation::LeaseReleaseForeign.name(), holding_role: None };
-    assert_eq!(err.message, refusal.error().message);
-}
-
-#[test]
 fn a_planner_creates_but_cannot_merge() {
     decide(Role::Planner, Operation::Delegate).expect("a planner holds delegate");
     decide(Role::Planner, Operation::WorkspaceCreate).expect("the planner row is create");
@@ -220,9 +205,6 @@ fn a_planner_creates_but_cannot_merge() {
     decide(Role::Planner, Operation::WorkspacePreflight).expect("a planner may ask for preflight");
     for operation in [
         Operation::WorkspaceRemove,
-        Operation::LeaseAcquire,
-        Operation::LeaseReleaseForeign,
-        Operation::BarrierClear,
         Operation::RunDecide,
         Operation::RunResume,
         Operation::RunReapClose,
@@ -319,7 +301,6 @@ fn architect_delegates_planner_and_researcher_stays_a_read_only_subagent() {
         Operation::WorkspaceCreate,
         Operation::WorkspaceMerge,
         Operation::WorkspaceRemove,
-        Operation::LeaseAcquire,
         Operation::RunDecide,
     ] {
         assert!(!holds(researcher, denied), "researcher must not hold {}", denied.name());
@@ -446,107 +427,6 @@ fn concurrent_runs_hold_distinct_terminals() {
     second.terminal = Some("t8".into());
     let bound = runs.put(second).expect("t8 is free");
     assert_ne!(bound.terminal, first.terminal);
-}
-
-#[test]
-fn stripped_labels_change_no_lease_decision() {
-    use crate::orchestration::leases::{self, Request, TerminalFacts, TerminalState, Verdict};
-    use crate::orchestration::types::{LeaseMode, LeaseRecord, Verification};
-    use crate::terminals::Registry;
-
-    let mut reg = Registry::default();
-    let id = reg
-        .create(
-            NewTerminal {
-                argv: vec!["true".into()],
-                cwd: "/".into(),
-                labels: [
-                    ("torcho_run".into(), "0123456789abcdef01234567".into()),
-                    ("torcho_role".into(), "worker".into()),
-                ]
-                .into_iter()
-                .collect(),
-                ..Default::default()
-            },
-            1000,
-        )
-        .expect("terminal creates");
-    let owner_address = reg.terminals[&id].address.clone();
-    let lease = LeaseRecord {
-        lease_id: "0123456789abcdef01234567".into(),
-        generation: 1,
-        capability_digest: "11".repeat(32),
-        workspace_id: "0123456789abcdef01234568".into(),
-        path: "/tmp/worktree".into(),
-        terminal: owner_address.clone(),
-        pid: 41,
-        started_ms: 1000,
-        mode: LeaseMode::Write,
-        created_ms: 1000,
-        expires_ms: 9000,
-        verification: Verification::Active,
-        blocked: None,
-    };
-    let request = || Request {
-        action: "release",
-        workspace_id: "0123456789abcdef01234568".into(),
-        lease_id: Some("0123456789abcdef01234567".into()),
-        generation: Some(1),
-        capability_digest: None,
-        capability_supplied: false,
-        terminal: Some(owner_address.clone()),
-        mode: None,
-        now_ms: 5000,
-    };
-    let mut facts = |labels_stripped: bool| {
-        if labels_stripped {
-            reg.label(
-                id,
-                &[("torcho_run".to_string(), "".to_string()), ("torcho_role".to_string(), "".to_string())]
-                    .into_iter()
-                    .collect(),
-            )
-            .expect("labels stripped");
-        }
-        let t = &reg.terminals[&id];
-        if labels_stripped {
-            assert!(t.labels.is_empty(), "the labels are really gone");
-        } else {
-            assert!(!t.labels.is_empty());
-        }
-        TerminalFacts {
-            address: t.address.clone(),
-            state: if t.is_live() { TerminalState::Live } else { TerminalState::Finished },
-            pid: t.pid.unwrap_or(0),
-            started_ms: t.created_ms,
-            exit_code: t.exit_code,
-            signal: t.signal,
-        }
-    };
-
-    // The decision reads the lease record and the terminal facts only;
-    // nothing in it can see Terminal.labels. Running the shipped release
-    // decision twice, once labelled and once stripped, must answer
-    // identically, records included.
-    let mut verdict_for = |labels_stripped: bool| {
-        let facts = facts(labels_stripped);
-        let request = request();
-        with_lock(|| {
-            let mut table = leases::Table::default();
-            table.leases.insert(lease.lease_id.clone(), lease.clone());
-            let gathered = leases::Facts { barrier: false, unreadable: None };
-            let outcome = leases::decide(&table.leases, &request, &gathered, Some(&facts));
-            (outcome, serde_json::to_vec(&table.leases).expect("serializes"))
-        })
-    };
-    let (labelled_outcome, labelled_records) = verdict_for(false);
-    let (stripped_outcome, stripped_records) = verdict_for(true);
-    let say = |outcome: &Result<Verdict, crate::rpc::RpcError>| match outcome {
-        Ok(verdict) => format!("{verdict:?}"),
-        Err(err) => format!("{err:?}"),
-    };
-    assert_eq!(say(&stripped_outcome), say(&labelled_outcome), "the verdict is identical without the labels");
-    assert_eq!(stripped_records, labelled_records, "the records are identical without the labels");
 }
 
 // ---- I27: a run terminal starts headless and unsized with no viewer;

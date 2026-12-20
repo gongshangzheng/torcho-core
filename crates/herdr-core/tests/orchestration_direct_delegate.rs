@@ -466,8 +466,6 @@ fn direct_rpc_validation_refuses_invalid_modes_identifiers_and_scopes_without_si
 
     let runs = rpc(&mut conn, "run.list", json!({}));
     assert!(runs["result"]["runs"].as_array().unwrap().is_empty(), "no run was created: {runs}");
-    let leases = rpc(&mut conn, "lease.list", json!({}));
-    assert!(leases["result"]["leases"].as_array().unwrap().is_empty(), "no lease was created: {leases}");
     let workspaces_after = rpc(&mut conn, "workspace.list", json!({}));
     assert_eq!(workspaces_before["result"], workspaces_after["result"], "no workspace was provisioned");
 }
@@ -549,15 +547,8 @@ fn direct_delegate_runs_without_openspec_and_covers_lifecycle_handover_and_audit
     assert_ne!(ws_path, repo, "run uses a separate worktree");
     assert!(ws["name"].as_str().is_some_and(|n| n.starts_with("run-")), "workspace keeps the short id name: {ws}");
     assert!(ws["branch"].as_str().is_some_and(|b| b.starts_with("torcho/")), "{ws}");
-    let leases = rpc(&mut conn, "lease.list", json!({"workspace_id": created["workspace_id"]}));
-    let lease = &leases["result"]["leases"][0];
-    assert_eq!(lease["lease_id"], created["lease_id"], "{leases}");
-    assert_eq!(lease["mode"], "write", "{leases}");
-    assert_eq!(lease["workspace_id"], created["workspace_id"], "{leases}");
-    assert_eq!(lease["terminal"], created["terminal"], "{leases}");
-    assert_eq!(lease["capability_digest"].as_str().map(str::len), Some(64), "{leases}");
-    let lease_state = run_state(&s, &run1_id);
-    assert!(lease_state == "executing" || lease_state == "settled", "first run executes: {lease_state}");
+    let run_now = run_state(&s, &run1_id);
+    assert!(run_now == "executing" || run_now == "settled", "first run executes: {run_now}");
 
     let got = torcho_json(&s, &["--json", "get", &run1_id]);
     assert_eq!(got["source"], "direct", "{got}");

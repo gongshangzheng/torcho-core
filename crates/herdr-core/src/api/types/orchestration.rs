@@ -234,115 +234,6 @@ pub struct WorkspaceCleanupOutputParams {
 }
 
 #[derive(Serialize, JsonSchema, Clone, Debug)]
-pub struct LeaseView {
-    pub lease_id: String,
-    pub generation: u64,
-    pub capability_digest: String,
-    pub workspace_id: String,
-    pub path: String,
-    pub terminal: String,
-    pub pid: u32,
-    pub started_ms: u64,
-    pub mode: String,
-    pub created_ms: u64,
-    pub expires_ms: u64,
-    pub verification: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub blocked: Option<String>,
-}
-
-#[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
-pub struct LeaseAcquireParams {
-    pub workspace_id: String,
-    pub terminal: String,
-    /// `write` or `read`.
-    pub mode: String,
-    /// Pre-minted capability digest (delegate only); omitted mints here.
-    #[arg(long)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub capability_digest: Option<String>,
-    #[arg(skip)]
-    pub caller: Option<String>,
-    #[arg(skip)]
-    pub coordinator_token: Option<String>,
-    #[arg(skip)]
-    pub run_capability: Option<String>,
-    #[arg(skip)]
-    pub run_generation: Option<u64>,
-}
-
-#[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
-pub struct LeaseListParams {
-    #[arg(long)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub workspace_id: Option<String>,
-}
-
-#[derive(Serialize, JsonSchema)]
-pub struct LeaseListResult {
-    pub leases: Vec<LeaseView>,
-}
-
-#[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
-pub struct LeaseHeartbeatParams {
-    pub lease_id: String,
-    pub generation: u64,
-    /// The capability token (hex) from the spawn environment.
-    pub capability_token: String,
-}
-
-#[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
-pub struct LeaseReleaseParams {
-    pub lease_id: String,
-    #[arg(long)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub generation: Option<u64>,
-    /// The capability token (hex) for an owner release.
-    #[arg(long)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub capability_token: Option<String>,
-    /// Required for a discretionary release by a non-owner.
-    #[arg(long)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-    #[arg(long)]
-    #[serde(default)]
-    pub discretionary: bool,
-    #[arg(skip)]
-    pub caller: Option<String>,
-    #[arg(skip)]
-    pub coordinator_token: Option<String>,
-    #[arg(skip)]
-    pub run_capability: Option<String>,
-    #[arg(skip)]
-    pub run_generation: Option<u64>,
-}
-
-#[derive(Serialize, JsonSchema)]
-pub struct LeaseReleaseResult {
-    pub released: String,
-}
-
-#[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
-pub struct LeaseClearBarrierParams {
-    /// Non-empty reason, recorded in the audit.
-    pub reason: String,
-    #[arg(skip)]
-    pub caller: Option<String>,
-    #[arg(skip)]
-    pub coordinator_token: Option<String>,
-    #[arg(skip)]
-    pub run_capability: Option<String>,
-    #[arg(skip)]
-    pub run_generation: Option<u64>,
-}
-
-#[derive(Serialize, JsonSchema)]
-pub struct ClearBarrierResult {
-    pub cleared: bool,
-}
-
-#[derive(Serialize, JsonSchema, Clone, Debug)]
 pub struct HandoverView {
     pub reason: String,
     pub recorded_ms: u64,
@@ -357,8 +248,6 @@ pub struct HandoverView {
     pub report_status: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub report_location: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lease_status: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub superseded_by_run_id: Option<String>,
 }
@@ -378,8 +267,6 @@ pub struct RunView {
     pub terminal: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lease_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
     pub change: String,
@@ -671,7 +558,6 @@ pub struct DelegateResult {
     pub run: RunView,
     pub terminal: String,
     pub workspace_id: String,
-    pub lease_id: String,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]

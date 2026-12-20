@@ -105,7 +105,6 @@ fn stuck_terminal_aborts(shape: &str) {
     };
     let run_id = admitted["run"]["run_id"].as_str().expect("run id").to_string();
     let terminal = admitted["terminal"].as_str().expect("terminal").to_string();
-    let lease_id = admitted["lease_id"].as_str().expect("lease id").to_string();
     assert_eq!(run_json(&s, &run_id)["state"], "executing");
     let role_file = s.root.join("state/herdr-core/test/orchestration/roles").join(format!("{run_id}.md"));
     assert!(role_file.is_file(), "role file exists during the run");
@@ -133,10 +132,10 @@ fn stuck_terminal_aborts(shape: &str) {
                 row["park_reason"] = json!({
                     "kind": "blocked",
                     "cause": "unspecified",
-                    "detail": format!("lease acquisition: terminal {terminal} is not live with a pid"),
-                    "release_condition": "lease acquisition succeeds",
+                    "detail": format!("capability binding: terminal {terminal} is not live with a pid"),
+                    "release_condition": "capability binding succeeds",
                 });
-                row["lease_id"] = Value::Null;
+                row["capability_digest"] = Value::Null;
             } else {
                 row["state"] = json!("admitted");
                 row["parked_from"] = Value::Null;
@@ -146,15 +145,6 @@ fn stuck_terminal_aborts(shape: &str) {
     }
     let rows = doc["runs"].as_array().expect("runs");
     common::orchestration::write_runs(&runs_path, rows).expect("rewrite runs");
-    if shape == "blocked" {
-        let leases_path = s.root.join("state/herdr-core/test/orchestration/leases.json");
-        let mut leases: Value =
-            serde_json::from_slice(&std::fs::read(&leases_path).expect("leases.json")).expect("leases json");
-        if let Some(map) = leases["leases"].as_object_mut() {
-            map.remove(&lease_id);
-        }
-        std::fs::write(&leases_path, serde_json::to_vec(&leases).expect("leases serialize")).expect("rewrite leases");
-    }
     start(&s);
     assert_eq!(run_json(&s, &run_id)["state"], shape, "the stuck run stays {shape} after restart");
 
@@ -184,14 +174,6 @@ fn stuck_terminal_aborts(shape: &str) {
     assert!(history.len() > history_before, "history retained and extended: {stored}");
     assert_eq!(history.last().expect("abort edge")["event"], "decide_abort", "{stored}");
     assert!(!role_file.exists(), "abort removes the role file");
-    let leases: Value = serde_json::from_slice(
-        &std::fs::read(s.root.join("state/herdr-core/test/orchestration/leases.json")).expect("leases.json"),
-    )
-    .expect("leases json");
-    assert!(
-        leases["leases"].as_object().is_some_and(|leases| !leases.contains_key(&lease_id)),
-        "abort releases the write lease: {leases}"
-    );
     assert_eq!(s.json(&["get", &terminal])["state"], "finished", "no live process remains bound");
 
     // The task key is free: the same direct task admits a fresh run.

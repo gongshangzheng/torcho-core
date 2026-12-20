@@ -1,6 +1,6 @@
-//! Record shapes for the orchestration layer: repositories, workspaces, and
-//! write leases. None of them references a run; the run side keeps that
-//! reference, so a lost run cannot lock a workspace or hide a lease.
+//! Record shapes for the orchestration layer: repositories and workspaces.
+//! None of them references a run; the run side keeps that reference, so a
+//! lost run cannot lock a workspace.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -15,8 +15,6 @@ pub const AUTHORITY_FILE: &str = "authorities.json";
 
 /// Random ids are 24 hex characters, the length the daemon mints.
 pub const ID_LEN: usize = 24;
-/// A lease outlives a slow heartbeat but not an abandoned one.
-pub const LEASE_HEARTBEAT_MS: u64 = 15 * 60 * 1000;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct RepoRecord {
@@ -42,58 +40,12 @@ pub struct WorkspaceRecord {
     pub name: String,
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum LeaseMode {
-    Read,
-    Write,
-}
-
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum Verification {
-    Active,
-    Stale,
-    Blocked,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-pub struct LeaseRecord {
-    pub lease_id: String,
-    /// New on every acquisition of the same workspace; a superseded one is refused.
-    pub generation: u64,
-    /// Hex SHA-256 of the write token. The token itself is never stored.
-    pub capability_digest: String,
-    pub workspace_id: String,
-    pub path: String,
-    pub terminal: String,
-    pub pid: u32,
-    /// The bound terminal's creation time, so a reused pid cannot pass for it.
-    pub started_ms: u64,
-    pub mode: LeaseMode,
-    pub created_ms: u64,
-    /// Renewal horizon: evidence for a person, never a verdict.
-    pub expires_ms: u64,
-    pub verification: Verification,
-    /// Why it classifies as blocked, when it does.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub blocked: Option<String>,
-}
-
 /// The workspace file's on-disk shape.
 #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct WorkspaceFile {
     pub repos: BTreeMap<String, RepoRecord>,
     pub workspaces: BTreeMap<String, WorkspaceRecord>,
-}
-
-/// The lease file's on-disk shape.
-#[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
-pub struct LeaseFile {
-    pub leases: BTreeMap<String, LeaseRecord>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub generations: BTreeMap<String, u64>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -261,24 +213,6 @@ mod tests {
         keys
     }
 
-    fn sample_lease() -> LeaseRecord {
-        LeaseRecord {
-            lease_id: "0123456789abcdef01234567".into(),
-            generation: 1,
-            capability_digest: "00".repeat(32),
-            workspace_id: "0123456789abcdef01234568".into(),
-            path: "/w/mussel".into(),
-            terminal: "t7".into(),
-            pid: 42,
-            started_ms: 1,
-            mode: LeaseMode::Write,
-            created_ms: 2,
-            expires_ms: 3,
-            verification: Verification::Blocked,
-            blocked: Some("its holder is gone".into()),
-        }
-    }
-
     #[test]
     fn no_run_field_outside_runs() {
         let repo = RepoRecord {
@@ -297,24 +231,15 @@ mod tests {
             common_dir: repo.common_dir.clone(),
             name: "mussel".into(),
         };
-        let lease = sample_lease();
 
         for (what, keys) in [
             ("repo", keys(&repo)),
             ("workspace", keys(&workspace)),
-            ("lease", keys(&lease)),
             (
                 "workspace file",
                 keys(&WorkspaceFile {
                     repos: BTreeMap::from([(repo.repo_id.clone(), repo.clone())]),
                     workspaces: BTreeMap::from([(workspace.workspace_id.clone(), workspace.clone())]),
-                }),
-            ),
-            (
-                "lease file",
-                keys(&LeaseFile {
-                    leases: BTreeMap::from([(lease.lease_id.clone(), lease.clone())]),
-                    generations: BTreeMap::new(),
                 }),
             ),
         ] {
@@ -325,13 +250,5 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn a_record_round_trips_through_json() {
-        let lease = sample_lease();
-        let text = serde_json::to_vec(&lease).expect("serializes");
-        assert_eq!(serde_json::from_slice::<LeaseRecord>(&text).expect("parses"), lease);
-        assert!(!String::from_utf8_lossy(&text).contains("run"));
     }
 }

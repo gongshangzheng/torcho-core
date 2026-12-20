@@ -437,7 +437,7 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
     for (reference_path, needles) in [
         ("references/worked-examples.md", &["delegate", "acceptance", "handover", "Ordered chain"][..]),
         ("references/roles-and-profiles.md", &["role profiles", "TORCHO_ROLE", "--append-system-prompt"][..]),
-        ("references/capabilities-and-tokens.md", &["coordinator token", "0600", "lease"][..]),
+        ("references/capabilities-and-tokens.md", &["coordinator token", "0600", "capability"][..]),
         (
             "references/admission-and-graph.md",
             &["resource window", "free CPU", "delegate", "Chain delegation", "--workspace"][..],

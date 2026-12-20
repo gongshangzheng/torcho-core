@@ -171,7 +171,7 @@ fn parse_profile(work_role: WorkRole, path: &Path, text: &str, roots: &Roots) ->
             "permission" => {
                 let value = value.trim();
                 let parsed = Role::parse(value).map_err(|_| {
-                    invalid(path, format!("permission {value:?} is not one of coordinator, planner, reviewer, worker"))
+                    invalid(path, format!("permission {value:?} is not one of planner, reviewer, worker"))
                 })?;
                 if !work_role.permits(parsed) {
                     return Err(invalid(

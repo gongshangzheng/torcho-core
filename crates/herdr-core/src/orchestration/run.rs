@@ -526,7 +526,13 @@ pub struct Run {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handover_claim_change: Option<HandoverClaimChange>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lease_id: Option<String>,
+    pub capability_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capability_generation: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bound_pid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bound_started_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_terminal: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -903,7 +909,10 @@ fn record_park_inconsistency(record: &Run) -> Option<String> {
 
 #[cfg(test)]
 pub(crate) fn with_lock<T>(f: impl FnOnce() -> T) -> T {
-    crate::orchestration::leases::under_state_lock_for_tests(f)
+    crate::runtime::take_state_lock_depth_for_tests();
+    let out = f();
+    crate::runtime::release_state_lock_depth_for_tests();
+    out
 }
 
 #[cfg(test)]
@@ -926,7 +935,10 @@ pub(crate) fn sample_record(state: State) -> Run {
         repo_id: None,
         claim: Some(ClaimSnapshot::whole_repository(Vec::new(), Vec::new())),
         handover_claim_change: None,
-        lease_id: Some("0123456789abcdef01234569".into()),
+        capability_digest: None,
+        capability_generation: None,
+        bound_pid: None,
+        bound_started_ms: None,
         parent_terminal: None,
         parent_exited_ms: None,
         handover: None,
@@ -1021,10 +1033,9 @@ mod tests {
         }
         let record = serde_json::to_value(sample_record(State::Executing)).expect("run serializes");
         let Value::Object(fields) = &record else { panic!("run record is an object") };
-        for key in ["token", "capability_digest", "pid", "exit_code", "signal", "screen", "status"] {
-            assert!(!fields.contains_key(key), "run record duplicates {key:?}; the lease and terminal records hold it");
+        for key in ["token", "exit_code", "signal", "screen", "status", "lease_id"] {
+            assert!(!fields.contains_key(key), "run record carries forbidden {key:?}");
         }
-        assert!(fields.contains_key("lease_id"), "the run names the lease it holds");
     }
 
     #[test]

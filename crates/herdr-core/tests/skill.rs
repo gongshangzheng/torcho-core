@@ -304,15 +304,13 @@ fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
         assert!(LIFECYCLE_AND_ROUNDS.contains(needle), "lifecycle reference misses {needle:?}");
     }
     for needle in [
-        "## Leases and capabilities details",
+        "## Capabilities and tokens details",
         "TORCHO_COORDINATOR_TOKEN",
         "${XDG_CONFIG_HOME:-$HOME/.config}/torcho/coordinator.token",
         "mode 0600",
         "scripts/install-local.sh",
         "coordinator_token_rejected",
-        "torcho lease heartbeat <lease_id> <generation>",
-        "torcho lease release <lease_id> --discretionary --reason 'owner gone'",
-        "torcho lease clear-barrier 'checked every stale lease'",
+        "torcho doctor --clear-barrier 'checked recovery state'",
         "run_capability",
         "valid run capability takes precedence over any",
         "Lowered profile permissions govern this check",

@@ -4,7 +4,6 @@
 //! re-reading the version and rewriting the layer's own value, once.
 
 use crate::orchestration::run::{Run, State};
-use crate::orchestration::types::Verification;
 use crate::rpc::RpcError;
 use crate::runtime::{Core, State as CoreState};
 use serde_json::{Value, json};
@@ -52,13 +51,6 @@ fn state_name(state: State) -> &'static str {
 /// One run's entry: what a client renders, and nothing that only a record read
 /// needs.
 pub fn entry(st: &CoreState, record: &Run) -> Value {
-    let lease = record.lease_id.as_ref().and_then(|id| st.orchestration.leases.leases.get(id)).map(|lease| match lease
-        .verification
-    {
-        Verification::Active => "active",
-        Verification::Stale => "stale",
-        Verification::Blocked => "blocked",
-    });
     let workspace = record
         .workspace_id
         .as_ref()
@@ -75,7 +67,6 @@ pub fn entry(st: &CoreState, record: &Run) -> Value {
         "leaf": record.task.leaf,
         "terminal": record.terminal,
         "workspace": workspace,
-        "lease": lease,
         "park": record.park_reason.as_ref().map(|p| json!({
             "kind": p.kind,
             "cause": p.cause.name(),
@@ -95,14 +86,6 @@ pub fn entry(st: &CoreState, record: &Run) -> Value {
 
 fn handover_entry(st: &CoreState, record: &Run) -> Value {
     let ws = record.workspace_id.as_deref().and_then(|id| st.orchestration.workspaces.workspaces.get(id));
-    let lease_status =
-        record.lease_id.as_deref().and_then(|id| st.orchestration.leases.leases.get(id)).map(|l| {
-            match l.verification {
-                Verification::Active => "active",
-                Verification::Stale => "stale",
-                Verification::Blocked => "blocked",
-            }
-        });
     let reason = record.handover.as_ref().map(|h| h.reason.as_str()).unwrap_or_else(|| {
         if matches!(record.state, State::Settled | State::Verified) { "parent_exited_unreaped" } else { "orphaned" }
     });
@@ -123,7 +106,6 @@ fn handover_entry(st: &CoreState, record: &Run) -> Value {
         "last_exit": record.last_exit,
         "report_status": record.report.status,
         "report_location": record.report.location,
-        "lease_status": lease_status,
     });
     if record.task.is_direct() {
         value["source"] = json!("direct");
@@ -144,7 +126,6 @@ pub fn board(st: &CoreState) -> Value {
     let entries: Vec<Value> = runs.iter().map(|r| entry(st, r)).collect();
     let active = runs.iter().filter(|r| !r.state.is_parked()).count();
     let parked = runs.iter().filter(|r| r.state.is_parked()).count();
-    let held = st.orchestration.leases.leases.values().filter(|l| l.verification != Verification::Stale).count();
     let mut handovers: Vec<&Run> = st
         .orchestration
         .runs
@@ -157,7 +138,6 @@ pub fn board(st: &CoreState) -> Value {
     json!({
         "active": active,
         "parked": parked,
-        "held_leases": held,
         "runs": entries,
         "pending_handover_count": pending_handover.len(),
         "pending_handover": pending_handover,

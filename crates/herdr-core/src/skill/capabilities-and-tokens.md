@@ -1,6 +1,6 @@
-## Leases and capabilities details
+## Capabilities and tokens details
 
-Read this reference when preparing coordinator credentials, diagnosing token rejection, auditing lease release or barriers, or inheriting environment into delegated programs.
+Read this reference when preparing coordinator credentials, diagnosing token rejection, auditing barriers, or inheriting environment into delegated programs.
 
 Requests authenticate with capabilities. Export `TORCHO_COORDINATOR_TOKEN` as
 64 hexadecimal characters before starting core and in the coordinating shell
@@ -29,11 +29,10 @@ recorded `Run.role`. A valid run capability takes precedence over any
 coordinator token in the same request, and a caller address alone grants nothing.
 Lowered profile permissions govern this check, so a planner or architect run
 loses `delegate`; a read-only `researcher` run resolves to `reviewer` and cannot
-delegate or create a workspace. The same token and generation authorize the run's own lease
-release and report through target-bound fields; reports remain available after
-exit, in `Settled`, `Verified`, and parked states while the bound lease exists.
-Reaped and `Terminated` records refuse reports. Deleting the lease revokes its
-capability; a coordinator can then record a legal disposition before `Reaped`.
+delegate or create a workspace. The same token and generation authorize the run's own
+report through target-bound fields; reports remain available after
+exit, in `Settled`, `Verified`, and parked states while the run is active or parked.
+Reaped and `Terminated` records refuse reports.
 
 Inside a run terminal (`TORCHO_RUN_ID` or `TORCHO_LEASE_TOKEN` present), the
 `torcho` CLI fills the run capability fields and sets `coordinator_token` to
@@ -43,20 +42,15 @@ user can still open a 0600 token file directly; this CLI boundary is not an OS
 sandbox.
 
 ```sh
-torcho lease list
-torcho lease list --workspace-id <workspace_id>
-torcho lease heartbeat <lease_id> <generation>
-torcho lease release <lease_id> --capability-token <token>
-torcho lease release <lease_id> --discretionary --reason 'owner gone'
-torcho lease clear-barrier 'checked every stale lease'
+torcho doctor
+torcho doctor --clear-barrier 'checked recovery state'
 ```
 
-Discretionary release requires coordinator credentials and a non-empty
-`--reason`; both are recorded in the audit. Clearing the recovery barrier also
-requires a non-empty recorded reason. Terminal and exec children never inherit
+Clearing the recovery barrier requires coordinator credentials outside a run
+terminal and a non-empty recorded reason. Terminal and exec children never inherit
 `TORCHO_COORDINATOR_TOKEN`: both environment builders delete it after explicit
 environment overrides merge, so an explicit override cannot restore it; the
 daemon retains its boot environment. Filtering matters because a delegated
-program holds only its own lease capability: if it also inherited the
-coordinator token, it could discretionarily release another run's lease and
-break the one-writer guarantee from inside the run it was meant to confine.
+program holds only its own run capability: if it also inherited the
+coordinator token, it could perform coordinator-gated operations from inside
+the run it was meant to confine.

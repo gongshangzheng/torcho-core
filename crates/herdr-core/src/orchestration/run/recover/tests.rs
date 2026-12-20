@@ -68,7 +68,7 @@ fn recover_is_idempotent_and_classified() {
     let dir = scratch();
     let worktree = dir.join("worktree");
     std::fs::create_dir_all(&worktree).expect("worktree");
-    let store = Store::new(&dir);
+    let barrier = Barrier::new(&dir);
     let workspaces = workspaces_at(&worktree);
 
     let (mut reg, parent, child) = parent_and_child();
@@ -99,9 +99,8 @@ fn recover_is_idempotent_and_classified() {
     let terminals = reg.terminals.clone();
     let lines = BTreeMap::new();
     let facts = Facts { terminals: &terminals, workspaces: &workspaces, lines: &lines, now_ms: 4000 };
-    let mut leases = crate::orchestration::leases::Table::default();
 
-    let first = with_lock(|| reconcile(&mut runs, &mut leases, &facts, &store)).expect("reconcile runs");
+    let first = with_lock(|| reconcile(&mut runs, &facts, &barrier)).expect("reconcile runs");
     assert_eq!(first.verdicts.len(), 4, "every loaded run is classified");
     assert_eq!(count(&first, Class::Intact), 1);
     assert_eq!(count(&first, Class::Orphaned), 1);
@@ -115,7 +114,7 @@ fn recover_is_idempotent_and_classified() {
     assert_eq!(runs.get("0123456789abcdef01234563", 1).expect("missing").outcome, Some(Outcome::Missing));
 
     let before = serde_json::to_vec(&runs.snapshot()).expect("serializes");
-    let second = with_lock(|| reconcile(&mut runs, &mut leases, &facts, &store)).expect("reconcile runs again");
+    let second = with_lock(|| reconcile(&mut runs, &facts, &barrier)).expect("reconcile runs again");
     assert!(!second.changed, "the second pass changes nothing");
     assert!(second.verdicts.iter().all(|v| !v.changed), "{second:?}");
     assert_eq!(serde_json::to_vec(&runs.snapshot()).expect("serializes"), before, "records are byte-identical");
@@ -129,7 +128,7 @@ fn restart_parks_an_unfinished_chain_without_advancing_or_replaying() {
     let dir = scratch();
     let worktree = dir.join("worktree");
     std::fs::create_dir_all(&worktree).expect("worktree");
-    let store = Store::new(&dir);
+    let barrier = Barrier::new(&dir);
     let workspaces = workspaces_at(&worktree);
     let mut reg = Registry::default();
     let live = live_terminal(&mut reg);
@@ -180,9 +179,8 @@ fn restart_parks_an_unfinished_chain_without_advancing_or_replaying() {
     runs.put(record.clone()).expect("stored");
     let terminals = reg.terminals.clone();
     let lines = BTreeMap::new();
-    let mut leases = crate::orchestration::leases::Table::default();
     let facts = Facts { terminals: &terminals, workspaces: &workspaces, lines: &lines, now_ms: 4000 };
-    let report = with_lock(|| reconcile(&mut runs, &mut leases, &facts, &store)).expect("reconcile");
+    let report = with_lock(|| reconcile(&mut runs, &facts, &barrier)).expect("reconcile");
     assert_eq!(count(&report, Class::Intact), 1);
     let got = runs.get(&record.run_id, 1).expect("chain record");
     assert_eq!(got.state, State::NeedsAuthority);
@@ -208,7 +206,7 @@ fn a_line_settles_before_its_runs_are_judged() {
     let dir = scratch();
     let worktree = dir.join("worktree");
     std::fs::create_dir_all(&worktree).expect("worktree");
-    let store = Store::new(&dir);
+    let barrier = Barrier::new(&dir);
     let workspaces = workspaces_at(&worktree);
     let mut reg = Registry::default();
     let live = live_terminal(&mut reg);
@@ -224,11 +222,10 @@ fn a_line_settles_before_its_runs_are_judged() {
         let mut runs = Table::default();
         let record = remote_run(&address);
         runs.put(record.clone()).expect("record");
-        let mut leases = crate::orchestration::leases::Table::default();
         let mut lines = BTreeMap::new();
         lines.insert("rohan".to_string(), state);
         let facts = Facts { terminals: &terminals, workspaces: &workspaces, lines: &lines, now_ms: 4000 };
-        let report = with_lock(|| reconcile(&mut runs, &mut leases, &facts, &store)).expect("reconcile runs");
+        let report = with_lock(|| reconcile(&mut runs, &facts, &barrier)).expect("reconcile runs");
         assert_eq!(count(&report, expected), 1, "{state:?} classifies as {expected:?}");
         let after = runs.get(&record.run_id, 1).expect("record").clone();
         if parked {
@@ -252,17 +249,16 @@ fn a_line_settles_before_its_runs_are_judged() {
     let mut runs = Table::default();
     let record = remote_run(&address);
     runs.put(record.clone()).expect("record");
-    let mut leases = crate::orchestration::leases::Table::default();
     let unknown = BTreeMap::new();
     let waiting = Facts { terminals: &terminals, workspaces: &workspaces, lines: &unknown, now_ms: 4000 };
-    let first = with_lock(|| reconcile(&mut runs, &mut leases, &waiting, &store)).expect("boot pass");
+    let first = with_lock(|| reconcile(&mut runs, &waiting, &barrier)).expect("boot pass");
     assert_eq!(count(&first, Class::Deferred), 1, "a machine with no line at all has not settled either");
     assert_eq!(runs.get(&record.run_id, 1).expect("record"), &record);
 
     let mut lines = BTreeMap::new();
     lines.insert("rohan".to_string(), Line::Connected);
     let facts = Facts { terminals: &terminals, workspaces: &workspaces, lines: &lines, now_ms: 5000 };
-    let settled = with_lock(|| reconcile_machine(&mut runs, &mut leases, &facts, &store, "rohan"))
+    let settled = with_lock(|| reconcile_machine(&mut runs, &facts, &barrier, "rohan"))
         .expect("line settle re-runs the pass");
     assert_eq!(count(&settled, Class::Intact), 1, "the run is classified once the line connects");
     assert_eq!(runs.get(&record.run_id, 1).expect("record").state, State::Executing);
@@ -274,7 +270,7 @@ fn recovery_is_never_verification() {
     let dir = scratch();
     let worktree = dir.join("worktree");
     std::fs::create_dir_all(&worktree).expect("worktree");
-    let store = Store::new(&dir);
+    let barrier = Barrier::new(&dir);
     let workspaces = workspaces_at(&worktree);
     let mut reg = Registry::default();
     let live = live_terminal(&mut reg);
@@ -286,8 +282,7 @@ fn recovery_is_never_verification() {
     let terminals = reg.terminals.clone();
     let lines = BTreeMap::new();
     let facts = Facts { terminals: &terminals, workspaces: &workspaces, lines: &lines, now_ms: 4000 };
-    let mut leases = crate::orchestration::leases::Table::default();
-    let report = with_lock(|| reconcile(&mut runs, &mut leases, &facts, &store)).expect("reconcile runs");
+    let report = with_lock(|| reconcile(&mut runs, &facts, &barrier)).expect("reconcile runs");
     assert!(report.verdicts.iter().all(|v| v.class == Class::Intact));
     let after = runs.get(&record.run_id, 1).expect("record stands");
     assert_eq!(after.state, State::Settled, "recovery never advances a run");
@@ -298,12 +293,12 @@ fn recovery_is_never_verification() {
 }
 
 #[test]
-fn a_kept_workspace_with_an_unreleased_lease_stays_parked() {
+fn a_kept_workspace_under_a_barrier_stays_parked() {
     let dir = scratch();
     let worktree = dir.join("worktree");
     std::fs::create_dir_all(&worktree).expect("worktree");
-    let store = Store::new(&dir);
-    store.barrier.raise("directory flush failed").expect("raise barrier");
+    let barrier = Barrier::new(&dir);
+    barrier.raise("directory flush failed").expect("raise barrier");
     let workspaces = workspaces_at(&worktree);
 
     let (mut reg, parent, child) = parent_and_child();
@@ -312,52 +307,29 @@ fn a_kept_workspace_with_an_unreleased_lease_stays_parked() {
     reg.finish(child, Some(137), None, "killed", 2500);
 
     let mut record = sample_record(State::Executing);
-    record.terminal = Some(address.clone());
-    record.lease_id = Some("0123456789abcdef01234567".into());
+    record.terminal = Some(address);
     let mut runs = Table::default();
     runs.put(record.clone()).expect("record");
-    let mut leases = crate::orchestration::leases::Table::default();
-    leases.leases.insert(
-        "0123456789abcdef01234567".into(),
-        crate::orchestration::types::LeaseRecord {
-            lease_id: "0123456789abcdef01234567".into(),
-            generation: 1,
-            capability_digest: "00".repeat(32),
-            workspace_id: "0123456789abcdef01234568".into(),
-            path: worktree.to_string_lossy().into_owned(),
-            terminal: address,
-            pid: 43,
-            started_ms: 1000,
-            mode: crate::orchestration::types::LeaseMode::Write,
-            created_ms: 1000,
-            expires_ms: 9000,
-            verification: crate::orchestration::types::Verification::Stale,
-            blocked: None,
-        },
-    );
     let terminals = reg.terminals.clone();
     let lines = BTreeMap::new();
     let facts = Facts { terminals: &terminals, workspaces: &workspaces, lines: &lines, now_ms: 4000 };
 
-    with_lock(|| reconcile(&mut runs, &mut leases, &facts, &store)).expect("reconcile runs");
+    with_lock(|| reconcile(&mut runs, &facts, &barrier)).expect("reconcile runs");
     let after = runs.get(&record.run_id, 1).expect("record");
-    assert_ne!(after.state, State::Terminated, "a kept workspace with an unreleased lease never reaches Terminated");
+    assert_ne!(after.state, State::Terminated, "a kept workspace under a barrier never reaches Terminated");
     assert_eq!(after.state, State::Blocked);
     let park = after.park_reason.as_ref().expect("named");
     assert_eq!(park.cause, ParkCause::OrphanedObserved);
     assert!(park.detail.contains("orphaned_observed"), "{}", park.detail);
     let verdict = &serde_json::to_value(&after.history).expect("serializes")[0];
     assert!(verdict["event"].as_str().is_some());
-    assert!(
-        store.barrier.is_set(),
-        "the audited release raised the barrier, which is the durable signal that the delete may have run"
-    );
+    assert!(barrier.is_set(), "barrier stays raised until cleared");
 
-    let action = with_lock(|| reconcile(&mut runs, &mut leases, &facts, &store)).expect("second pass");
+    let action = with_lock(|| reconcile(&mut runs, &facts, &barrier)).expect("second pass");
     let orphan = action.verdicts.iter().find(|v| v.class == Class::Orphaned).expect("classified");
     assert!(
-        orphan.action.contains("audited release"),
-        "the diagnostic names the audited release as the blocker: {}",
+        orphan.action.contains("recovery barrier"),
+        "the diagnostic names the barrier as the blocker: {}",
         orphan.action
     );
     assert_eq!(
@@ -374,7 +346,7 @@ fn pruned_parent_still_classifies_orphaned() {
     let dir = scratch();
     let worktree = dir.join("worktree");
     std::fs::create_dir_all(&worktree).expect("worktree");
-    let store = Store::new(&dir);
+    let barrier = Barrier::new(&dir);
     let workspaces = workspaces_at(&worktree);
 
     let (mut reg, parent, child) = parent_and_child();
@@ -394,9 +366,8 @@ fn pruned_parent_still_classifies_orphaned() {
     let terminals = reg.terminals.clone();
     let lines = BTreeMap::new();
     let facts = Facts { terminals: &terminals, workspaces: &workspaces, lines: &lines, now_ms: 4000 };
-    let mut leases = crate::orchestration::leases::Table::default();
 
-    let report = with_lock(|| reconcile(&mut runs, &mut leases, &facts, &store)).expect("reconcile");
+    let report = with_lock(|| reconcile(&mut runs, &facts, &barrier)).expect("reconcile");
     assert_eq!(count(&report, Class::Orphaned), 1, "pruned local parent still classifies child as orphaned");
     let closed = runs.get(&orphaned.run_id, 1).expect("closed");
     assert_eq!(closed.state, State::Terminated);
@@ -410,7 +381,7 @@ fn settled_child_after_parent_exit_stays_intact_with_handover() {
     let dir = scratch();
     let worktree = dir.join("worktree");
     std::fs::create_dir_all(&worktree).expect("worktree");
-    let store = Store::new(&dir);
+    let barrier = Barrier::new(&dir);
     let workspaces = workspaces_at(&worktree);
 
     let (mut reg, parent, child) = parent_and_child();
@@ -429,9 +400,8 @@ fn settled_child_after_parent_exit_stays_intact_with_handover() {
     let terminals = reg.terminals.clone();
     let lines = BTreeMap::new();
     let facts = Facts { terminals: &terminals, workspaces: &workspaces, lines: &lines, now_ms: 4000 };
-    let mut leases = crate::orchestration::leases::Table::default();
 
-    let report = with_lock(|| reconcile(&mut runs, &mut leases, &facts, &store)).expect("reconcile");
+    let report = with_lock(|| reconcile(&mut runs, &facts, &barrier)).expect("reconcile");
     assert_eq!(count(&report, Class::Intact), 1, "pre-exit Settled child stays Intact");
     let after = runs.get(&settled.run_id, 1).expect("record");
     assert_eq!(after.state, State::Settled, "completed work is not abandoned");

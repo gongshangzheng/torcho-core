@@ -3,7 +3,7 @@
 mod common;
 
 use common::orchestration::{
-    COORDINATOR, LEAF_ID, TOKEN, attach_openspec_bin, digest, scratch_repo_with_openspec, session_stopped, start,
+    COORDINATOR, LEAF_ID, attach_openspec_bin, scratch_repo_with_openspec, session_stopped, start,
     torcho_bin,
 };
 use serde_json::{Value, json};
@@ -91,9 +91,6 @@ fn runtime_parent_exit_converges_orphan_and_workspace_delegate_continues_with_in
     let report_path = s.root.join("state/herdr-core/test/orchestration").join(report_rel);
     let report_body = std::fs::read_to_string(&report_path).unwrap();
     assert!(report_body.contains("orphan-tail-evidence"), "trailing report body: {report_body}");
-
-    let leases = conn.call(5, "lease.list", json!({"workspace_id": ws_id}));
-    assert!(leases["result"]["leases"].as_array().unwrap().is_empty(), "write lease must be released: {leases}");
 
     let handover_out = s.program(torcho_bin()).args(["ls", "--handover", "--json"]).output().unwrap();
     assert!(handover_out.status.success(), "{}", String::from_utf8_lossy(&handover_out.stderr));
@@ -185,7 +182,6 @@ fn pruned_parent_classifies_orphaned_on_recover_and_pre_exit_verified_stays_in_h
         "task": {"change": "demo", "leaf": LEAF_ID, "source": "openspec"},
         "terminal": "t1",
         "workspace_id": "ws1",
-        "lease_id": "lease1",
         "evidence": {"recorded": false},
         "report": {"status": "preserved", "location": "reports/run1-1.txt", "attempt": 1},
         "last_exit": {"code": 0, "observed_ms": 100},
@@ -207,7 +203,6 @@ fn pruned_parent_classifies_orphaned_on_recover_and_pre_exit_verified_stays_in_h
         "task": {"change": "demo", "leaf": "33333333-3333-4333-8333-333333333333", "source": "openspec"},
         "terminal": "t2",
         "workspace_id": "ws2",
-        "lease_id": "lease2",
         "evidence": {"recorded": true, "commit": "0000000000000000000000000000000000000000", "recorded_ms": 90},
         "report": {"status": "preserved", "location": "reports/run2-1.txt", "attempt": 1},
         "last_exit": {"code": 0, "observed_ms": 80},
@@ -250,26 +245,10 @@ fn pruned_parent_classifies_orphaned_on_recover_and_pre_exit_verified_stays_in_h
         .to_string(),
     )
     .unwrap();
-    std::fs::write(
-        orch_dir.join("leases.json"),
-        json!({
-            "leases": {
-                "lease1": {
-                    "lease_id": "lease1", "generation": 1, "capability_digest": digest(TOKEN),
-                    "workspace_id": "ws1", "path": ws1_path.display().to_string(), "terminal": "t1",
-                    "pid": 1, "started_ms": 1, "mode": "write", "created_ms": 1,
-                    "expires_ms": 9999999999999_u64, "verification": "stale"
-                }
-            }
-        })
-        .to_string(),
-    )
-    .unwrap();
-
     start(&s);
 
     // Startup reconciliation classifies run-pruned-parent as orphaned despite t_parent being pruned,
-    // releases lease1 via audited path, and preserves run-verified-handover in verified state.
+    // and preserves run-verified-handover in verified state.
     let got1 = s.connect().call(1, "run.get", json!({"run_id": "run-pruned-parent"}));
     assert_eq!(got1["result"]["state"], "terminated", "{got1}");
     assert_eq!(got1["result"]["outcome"], "orphaned", "{got1}");
@@ -277,9 +256,6 @@ fn pruned_parent_classifies_orphaned_on_recover_and_pre_exit_verified_stays_in_h
 
     let got2 = s.connect().call(2, "run.get", json!({"run_id": "run-verified-handover"}));
     assert_eq!(got2["result"]["state"], "verified", "pre-exit verified run must keep chain state: {got2}");
-
-    let leases = s.connect().call(3, "lease.list", json!({}));
-    assert!(leases["result"]["leases"].as_array().unwrap().is_empty(), "orphaned lease1 must be released: {leases}");
 
     let handover_out = s.program(torcho_bin()).args(["ls", "--handover", "--json"]).output().unwrap();
     assert!(handover_out.status.success(), "{}", String::from_utf8_lossy(&handover_out.stderr));
@@ -338,7 +314,6 @@ fn holder_lost_parks_needs_authority_with_blocked_lease_and_workspace_delegate_r
         "task": {"change": "demo", "leaf": "44444444-4444-4444-8444-444444444444", "source": "openspec"},
         "terminal": "t1",
         "workspace_id": "ws-blocked",
-        "lease_id": "lease-blocked",
         "evidence": {"recorded": false},
         "report": {"status": "unknown", "attempt": 1},
         "last_exit": {},
@@ -384,38 +359,14 @@ fn holder_lost_parks_needs_authority_with_blocked_lease_and_workspace_delegate_r
         .to_string(),
     )
     .unwrap();
-    std::fs::write(
-        orch_dir.join("leases.json"),
-        json!({
-            "leases": {
-                "lease-blocked": {
-                    "lease_id": "lease-blocked", "generation": 1, "capability_digest": digest(TOKEN),
-                    "workspace_id": "ws-blocked", "path": ws_blocked.display().to_string(), "terminal": "t1",
-                    "pid": 1, "started_ms": 1, "mode": "write", "created_ms": 1,
-                    "expires_ms": 9999999999999_u64, "verification": "blocked", "blocked": "holder_lost"
-                },
-                "lease-active": {
-                    "lease_id": "lease-active", "generation": 1, "capability_digest": digest(TOKEN),
-                    "workspace_id": "ws-active", "path": ws_active.display().to_string(), "terminal": "t_live",
-                    "pid": 1, "started_ms": 1, "mode": "write", "created_ms": 1,
-                    "expires_ms": 9999999999999_u64, "verification": "active"
-                }
-            }
-        })
-        .to_string(),
-    )
-    .unwrap();
-
     start(&s);
 
-    // Unproven holder_lost exit parks fail-closed in NeedsAuthority and keeps its Blocked lease.
+    // Unproven holder_lost exit parks fail-closed in NeedsAuthority.
     let got = s.connect().call(1, "run.get", json!({"run_id": "run-holder-lost"}));
     assert_eq!(got["result"]["state"], "needs_authority", "{got}");
-    let blocked_leases = s.connect().call(2, "lease.list", json!({"workspace_id": "ws-blocked"}));
-    assert_eq!(blocked_leases["result"]["leases"][0]["verification"], "blocked", "{blocked_leases}");
 
-    // Successor --workspace delegation must refuse both Blocked and Active write leases fail-closed.
-    for ws_id in ["ws-blocked", "ws-active"] {
+    // Successor --workspace delegation must refuse ws-blocked fail-closed while the run is parked.
+    for ws_id in ["ws-blocked"] {
         let reply = long_conn(&s).call(
             3,
             "run.delegate",
