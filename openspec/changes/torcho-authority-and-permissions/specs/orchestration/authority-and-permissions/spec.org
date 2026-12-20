@@ -84,6 +84,25 @@
 - *WHEN* 派发请求未重写 ~identity_prompt~
 - *THEN* 系统使用对应预设身份模板作为工作方式说明，有效权限摘要仍严格由当前 ~PermissionGrant~ 单向派生
 
+** Requirement: Custom roles resolve from four sources with strict JSON allowlist
+角色模板 SHALL 按由内置到局部的四层来源解析并逐层覆盖同名定义：内置默认模板（~Architect~、~Planner~、~Executor~、~Verifier~、~Researcher~，打包在二进制内，含默认权限集合与默认 ~identity_prompt~）→ 用户级 ~roles.json~（~$XDG_CONFIG_HOME/torcho/roles.json~，未设置时回落 ~~/.config/torcho/roles.json~）→ 可选仓库级 ~.torcho/roles.json~ → 派发接口直传角色 JSON（~--role-file <path>~ 或内联 JSON）。全部 JSON 输入 MUST 经 ~deny_unknown_fields~ 严格白名单校验（仅 ~name~、~permissions~、可选 ~identity_prompt~），未知字段或非法档位 MUST fail closed 拒绝；审计记录 MUST 标明来源与内容摘要。
+
+*** Scenario: Repository roles.json overrides user and builtin role definitions
+- *WHEN* 同一角色名同时存在于内置默认模板、用户级 ~roles.json~ 与仓库级 ~.torcho/roles.json~
+- *THEN* 模板解析采用仓库级 ~.torcho/roles.json~ 的定义作为输入，并仍须通过红线、严格真子集与禁自审校验
+
+*** Scenario: Dispatch-time role file or inline JSON enters same validation and audit
+- *WHEN* Agent 调用派发接口并通过 ~--role-file <path>~ 或内联 JSON 直接传入角色定义（仅含 ~name~、~permissions~、可选 ~identity_prompt~）
+- *THEN* 入口执行同一套 ~deny_unknown_fields~、全员 ~deny~ 红线、~child ⊂ parent~、禁自审与提示词不放大权限校验，并在审计记录中标明输入来源与内容摘要
+
+*** Scenario: Unknown JSON field fails closed before admission
+- *WHEN* 任意来源（用户级、仓库级或派发直传）的角色 JSON 条目包含 ~name~、~permissions~、~identity_prompt~ 之外的未知字段
+- *THEN* 解析器因 ~deny_unknown_fields~ 以类型化错误拒绝加载，不生成授权记录或启动派发
+
+*** Scenario: Custom roles.json cannot override global deny redlines or bypass axioms
+- *WHEN* 自定义角色 JSON 条目尝试将 ~secrets:read coordinator.token~ 等全员 ~deny~ 红线设为 ~ask~/~allow~，或展开结果在派发时违反 ~child ⊂ parent~ 或禁自审不变量
+- *THEN* 准入或运行时门禁直接拒绝（触碰红线返回 ~permission_denied~）；运行时仍仅查验展开后的 ~PermissionGrant~ 记录
+
 ** Requirement: VerificationPassed forbids self-verification by the node code writer
 同一 ~Node~ 的 ~VerificationPassed~ 事件 SHALL 禁止由曾在该 ~Node~ 上执行 ~code:write~ 的同一 ~agentUUID~ 签署，即使该 ~Principal~ 的有效授权集合包含 ~VerificationPassed = allow~。运行时门禁 MUST 在接收 ~VerificationPassed~ 时核对签署 ~agentUUID~ 与该 ~Node~ 已记录的代码写入者集合，重合即以类型化错误拒绝且不推进 ~Node~ 状态。
 

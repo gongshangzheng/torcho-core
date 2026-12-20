@@ -99,6 +99,39 @@
 
 注：该表为角色预设示例，部署管理类权限（~deployment_admin~）不属于可派发的项目角色集合；同一 ~Node~ 的 ~VerificationPassed~ 能否签署还须额外通过上述运行时禁自审不变量校验。
 
+四层角色模板来源与角色 JSON 严格白名单规则：
+- 来源顺序（由内置到局部，同名定义后者覆盖前者，仅作模板展开输入）：
+  1. 内置默认模板：打包在二进制内的 ~Architect~、~Planner~、~Executor~、~Verifier~、~Researcher~，含默认权限集合与默认 ~identity_prompt~；
+  2. 用户级自定义 ~roles.json~：~$XDG_CONFIG_HOME/torcho/roles.json~（未设置 ~XDG_CONFIG_HOME~ 时回落 ~~/.config/torcho/roles.json~）；
+  3. 可选仓库级 ~.torcho/roles.json~：位于目标检出根 ~<checkout>/.torcho/roles.json~；
+  4. 派发接口直传角色 JSON：Agent 调用派发接口时通过 ~--role-file <path>~ 或内联 JSON 一次性传入单个角色定义（同 schema），仅作用于该次派发，不改写用户级或仓库级文件。
+- JSON 条目 schema 采用严格白名单校验（~deny_unknown_fields~），每个角色条目仅允许以下三个字段：
+  - ~name~（必填）：角色名称；
+  - ~permissions~（必填）：可引用基础预设模板（如 ~base~ / 预设名引用），也可直接声明权限项及其 ~allow~ / ~ask~ / ~deny~ 档位，叠加时仍按最严格档位 ~Deny > Ask > Allow~ 归约；
+  - ~identity_prompt~（可选）：该角色的默认身份定义提示词，派发时可被上级代理重写，绝不放大或替代硬权限。
+- 未知字段、非法档位或无法解析的基础预设均在准入前 fail closed 拒绝加载。
+- 审计溯源：授权与派发审计记录必须标明角色定义来源（如 ~builtin~、~user_roles_json~、~repo_roles_json~、~dispatch_role_file~、~dispatch_inline_json~）及规范化内容摘要；使用非预设自定义权限集（ad-hoc）时额外标注 ~preset: none~。
+- 硬约束不变：无论来源为哪一层，自定义角色均不得覆盖全员 ~deny~ 红线（如 ~secrets:read coordinator.token~）；运行时所有门禁仍只查展开后的 ~PermissionGrant~ 记录；提示词绝不放大硬权限；派发与角色切换仍受严格真子集（~child ⊂ parent~）与运行时禁自审两条公理强制约束。
+
+简洁 ~roles.json~ 示例：
+
+#+begin_src json
+[
+  {
+    "name": "DocReviewer",
+    "permissions": {
+      "base": "Verifier",
+      "rules": {
+        "openspec:edit": "ask",
+        "code:write": "deny",
+        "test:run": "allow"
+      }
+    },
+    "identity_prompt": "专注于文档一致性与规格边界审查，发现问题时给出具体修改建议。"
+  }
+]
+#+end_src
+
 运行时解耦、自定义权限集（ad-hoc）、~identity_prompt~ 与提示词单向派生：
 - 准入或角色切换时，展开引擎读取角色模板并按父级当前有效授权上限执行严格真子集衰减（~child ⊂ parent~），产出真实 ~PermissionGrant~ 写入规范权限表。
 - 非预设自定义权限集（ad-hoc）：父代理可直接提交不绑定预设角色模板的自定义权限规则集派遣 subagent。ad-hoc 派发走与预设角色完全相同的核心门禁，必须满足严格真子集（~child ⊂ parent~，禁止等权或越权）并严禁触碰或放宽全员 ~deny~ 红线（如 ~secrets:read coordinator.token~）；派发与授权审计记录显式标注 ~preset: none~，便于事后溯源。
