@@ -1,0 +1,62 @@
+#+TITLE: 常驻 Bot 作为顶层 Architect 载体：权限复用、Group 语义与外部宿主边界
+
+* Why
+
+现行 ~torcho-core~ 的编排主体多与单次派发或临时终端会话绑定，缺少一种跨任务、跨 ~Group~ 持续存在的顶层 ~Architect~ 载体。若将顶层协调身份留给外部宿主随意拼装，会出现三项问题：其一，顶层协调者缺少稳定的 ~Principal::Agent(agent_uuid)~ 标识，难以作为持久化 ~PermissionGrant~ 的受授者、签发者或 ~needs_authority~ 裁定方；其二，~Group~ 唯一群主（~owner_agent_uuid~）与协调唤醒缺乏可长周期存活的运行时实体承接，导致会话退出后群主职责悬空；其三，外部宿主（如 Orca、Alma）的 GUI、渠道接入与人格记忆功能容易渗入核心运行时，破坏 ~torcho-core~ “只做运行时、不做多路复用器或个人助手”的边界。
+
+因此，需要建立独立 OpenSpec 子 Change ~torcho-bot-architect~，在 ~torcho-core~ 引入最小且可审计的常驻 ~Bot~ 运行时契约，复用 ~torcho-authority-and-permissions~（~955607b~）与既有 ~Group~（~9fb778d~ / ~f02b560~）语义，并明确与外部宿主的分层边界。
+
+* What Changes
+
+- 新增 ~orchestration/bot-architect~ 能力，定义四项核心契约：
+  1. 最小常驻 ~Bot~ 运行时实体：为每个 ~Bot~ 分配不可变标识与唯一绑定的 ~Principal::Agent(agent_uuid)~，记录显示元数据、启用/停用/归档生命周期、可选模板来源、关联 ~Group~ 与审计引用。~Bot~ 是顶层 ~Architect~ 的运行时载体，不与单个终端进程或单次会话生命周期耦合；运行载体可按需挂载、重连或切换底层执行器，但 ~agentUUID~ 与授权归属保持连续。
+  2. 复用 ~torcho-authority-and-permissions~（~955607b~）权限模型：不建立独立于权限表的“Bot 特权”或“Architect 豁免”。常驻 ~Bot~ 的顶层能力仅来自显式签发给其 ~Principal::Agent(agent_uuid)~ 的活跃 ~PermissionGrant~（例如限定于特定项目的 ~AuthorityDomain::ProjectAuthority~ 或 ~ScopedGrant~）。派发子 Agent 时仍强制执行严格真子集衰减（~child ⊂ parent~）与级联撤销；可作为 ~ask~ 档位请求的 ~waitOwner~ 接收并裁定其授权范围内的申请，严禁触碰或覆盖 ~GLOBAL_DENY_ACTIONS~ 硬禁止红线（如 ~secrets:read coordinator.token~）；面向模型的权限摘要提示词仍由 ~EffectivePermissionSnapshot~ 单向派生；严守运行时禁自审（~self_verification_denied~）。
+  3. 复用既有 ~Group~ 协调语义（~9fb778d~ / ~f02b560~）：常驻 ~Bot~ 可作为 ~Group~ 的唯一群主与协调者（~owner_agent_uuid~）。只有该群主可协调并触发 ~Waiting -> Active~ 的 ~group_wake~ 与 ~group_abandon_wait~，~Waiting~ 期间到达的消息仅写入不可变历史而不自动唤醒任何 Agent；~Active~ 状态下通过 ~fanout_intents_for_message~ 派发有序幂等 ~DeliverMessageIntent(group_uuid, message_id, recipient_agent_uuid)~，广播严格排除发信人自身；新成员受 ~joined_seq~ 水位约束，历史读取需显式授权否则返回 ~historical_read_denied~；群元数据 ~title~ 与 ~description~ 更新受 ~revision~ CAS 保护，归档状态（~GroupState::Archived~）拒绝写入并返回 ~group_archived~。群主身份仅赋予通信与协调权，不替代执行、写域、预算或资源 ~PermissionGrant~。
+  4. 与外部宿主的明确边界：~torcho-core~ 仅承担常驻 ~Bot~ 身份、授权引用、生命周期、~Group~ 群主绑定、异步委派/咨询入口原语与审计记录。Orca、Alma 等外部宿主负责桌面/移动端 UI、头像主题、个人记忆/人格（如 ~SOUL.md~）、第三方 IM 渠道（Telegram、Discord、Feishu、WeChat）、Webhook、Cron 调度界面、供应商 API 密钥托管、语音图像生成及跨设备远程中继（如 ~yetone/alma-relay~）。外部宿主通过公开 RPC/CLI 与 ~torcho-core~ 交互，不得绕过权限表写入核心状态。
+
+* Alma 调研参考与边界
+
+** 开源与许可证核对
+
+本次调研核查了本机 Alma 托管技能（~~/.agents/skills/alma-lead/SKILL.md~、~~/.agents/skills/alma-legion/SKILL.md~、~~/.agents/skills/alma-send-file/SKILL.md~）、本机 CLI 帮助输出（~alma bot~、~alma room~、~alma legion~、~alma lead~、~alma swarm~）及公开 GitHub 仓库信息。结论如下：
+- Alma 主应用（~alma.now~，发布与 issue 仓库 ~github.com/yetone/alma-releases~）为闭源专有免费软件（proprietary freeware），未公开 ~Bot~、~Room~ 或 ~Legion~ 的核心源码，无法验证其内部状态机与存储实现。
+- ~yetone~ 公开的配套仓库（~yetone/alma-relay~ 与 ~yetone/alma-plugin-api~）使用 MIT License，与主应用核心实现分离。
+- 与之重名的第三方开源项目（~zksha/alma~、~legioncode.dev~ 等）已在调研报告中区分排除。
+- 合规边界：本 Change 仅借鉴 Alma 公开 CLI 与技能文档呈现的交互概念做净室设计，不复制闭源实现或托管技能文本。
+
+** 值得直接借鉴的设计
+
+- 稳定常驻身份与模板派生：借鉴 ~alma bot~ 的持久化 slug/id 与 ~from-template~ 机制，使顶层 ~Architect~ 具备跨会话连续标识。
+- 委派与咨询语义分离：借鉴 ~alma bot ask~（异步任务委派）与 ~alma bot consult~（单轮只读咨询）的区分，避免每次咨询都触发完整的写域准入或状态机任务创建。
+- 提议确认机制：借鉴 ~alma bot propose~，当普通 Agent 认为需要新常驻 ~Bot~ 时只能提交提议，由持有对应授权的 ~Principal~（如 ~Human~ 或授权管理员）确认创建。
+- 显式启停、预算字段与关联视图：借鉴 ~alma bot update --enabled/--budget~ 与只读关联列表（关联 ~Group~、关联例程），方便运维与配额审计。
+- 群聊响应策略提示：~alma bot join-group --mode on_mention|active|silent~ 的思路可供外部宿主或 ~Group~ 订阅策略参考，但须与硬权限隔离。
+
+** 不适合直接照搬的部分
+
+- ~SOUL.md~ 人格驱动控制：Alma 以 ~SOUL.md~ 与个人记忆作为 ~Bot~ 行为核心，直接照搬会违背 ~torcho-core~ “提示词由 ~EffectivePermissionSnapshot~ 单向派生、绝不作授权依据”的原则。
+- 个人助手与生活化状态：~alma~ 的私有记忆库、~travel~/~fatigue~/~sleep~、活动截图 OCR 及多平台 IM 网关属于个人应用宿主职责，不应进入 ~torcho-core~。
+- ~alma room~ 第二套角色与任务真源：~alma room~ 内建独立的 ~lead|member|reviewer~ 角色与 ~todo|running|review|done~ 任务列表，照搬会与 ~torcho-core~ 的权限表、~Node~ 状态机及 ~Group~ 语义形成双真源冲突。
+- ~alma legion~ 战绩与军衔晋升：以胜率/军衔驱动派发优先级与 ~torcho-core~ 基于确定性权限与准入约束的调度模型正交，仅适合作为外部宿主视图统计。
+- 闭源实现细节不可复用，且群组成员身份不能等价于执行授权。
+
+* Capabilities
+
+** New Capabilities
+
+- ~orchestration/bot-architect~：常驻 ~Bot~ 顶层 ~Architect~ 载体定义、~Principal::Agent~ 绑定、~PermissionGrant~ 授权与衰减复用、~Group~ 唯一群主（~owner_agent_uuid~）协调语义复用，以及与外部宿主（Orca/Alma）的分层边界契约。
+
+** Modified Capabilities
+
+无直接修改既有已发布主规格的 delta；本 Change 为独立规划文档，实施阶段再同步核对 ~orchestration/authority-and-permissions~、~orchestration/swarm~ 与 ~orchestration/role-profiles~ 的交叉引用。
+
+* Impact
+
+本阶段为纯 Org 规划文档，不修改生产代码、OpenRPC 快照、Cargo 构建产物或已安装 skill，不执行 Cargo 构建。后续实施阶段需在 ~design.org~ 与 ~specs/~ 中明确常驻 ~Bot~ 的持久化文件位置、与 ~torcho-handoff~ 的群主交接衔接、单机/跨机运行载体重连协议与 RPC 接口，并在 ~tasks.org~ 拆解实施叶子；涉及 Rust 验证时遵守共享 Cargo target 串行执行约定。
+
+* Open Questions
+
+- 常驻 ~Bot~ 更换底层执行器或模型（例如由一个 Agent 运行时切换到另一个）时，是否要求走 ~torcho-handoff~ 记录交接审计，还是仅在 ~Bot~ 实体上追加载体绑定变更记录？
+- 一个常驻 ~Bot~ 在同一时刻允许担任多少个 ~Group~ 的 ~owner_agent_uuid~，是否需要为并发唤醒与预算消耗设置核心级限流，还是交由外部宿主与授权额度约束？
+- 新建常驻 ~Bot~ 的默认权限域应限定为空授权（创建后由授权主体显式签发 ~PermissionGrant~），还是允许从预设模板自动展开为 ~Principal::Human~ 签发上限内的严格真子集？
+- ~Group.owner_agent_uuid~ 是否允许在常驻 ~Bot~ 被归档（~Archived~）前强制要求先转移群主或归档关联 ~Group~？
