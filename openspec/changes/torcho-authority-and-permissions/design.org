@@ -103,7 +103,7 @@
 - 来源顺序（由内置到局部，同名定义后者覆盖前者，仅作模板展开输入）：
   1. 内置默认模板：打包在二进制内的 ~Architect~、~Planner~、~Executor~、~Verifier~、~Researcher~，含默认权限集合与默认 ~identity_prompt~；
   2. 用户级自定义 ~roles.json~：~$XDG_CONFIG_HOME/torcho/roles.json~（未设置 ~XDG_CONFIG_HOME~ 时回落 ~~/.config/torcho/roles.json~）；
-  3. 可选仓库级 ~.torcho/roles.json~：位于目标检出根 ~<checkout>/.torcho/roles.json~；
+  3. 可选仓库级 ~.torcho/config/roles.json~：位于目标检出根 ~<checkout>/.torcho/config/roles.json~；
   4. 派发接口直传角色 JSON：Agent 调用派发接口时通过 ~--role-file <path>~ 或内联 JSON 一次性传入单个角色定义（同 schema），仅作用于该次派发，不改写用户级或仓库级文件。
 - JSON 条目 schema 采用严格白名单校验（~deny_unknown_fields~），每个角色条目仅允许以下三个字段：
   - ~name~（必填）：角色名称；
