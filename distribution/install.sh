@@ -149,12 +149,6 @@ else
   fi
 fi
 
-if [ -f "$tmp/install-sidebar.sh" ]; then
-  sh "$tmp/install-sidebar.sh" || fail "sidebar deployment failed"
-else
-  say "skipping sidebar deployment (this archive carries no sidebar bundle)"
-fi
-
 case ":$PATH:" in
   *":$bin:"*) ;;
   *) say "Add $bin to your PATH to use hc." ;;

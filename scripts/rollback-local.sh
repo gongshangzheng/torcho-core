@@ -54,14 +54,6 @@ else
   restore_entry torcho
 fi
 
-if [ -f "$backup/sidebar/meta.txt" ]; then
-  sh scripts/install-sidebar.sh --restore "$backup/sidebar"
-elif [ -f "$backup/meta.txt" ]; then
-  sh scripts/install-sidebar.sh --restore "$backup"
-elif [ -f "$rollback_root/latest-sidebar/meta.txt" ]; then
-  sh scripts/install-sidebar.sh --restore "$rollback_root/latest-sidebar"
-fi
-
 if [ "${HC_INSTALL_NO_RESTART:-0}" != "1" ]; then
   sh scripts/restart-core.sh "$bin/herdr-core"
 fi

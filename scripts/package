@@ -18,12 +18,10 @@ else
     cp "$1" "$work/herdr-core"
 fi
 cp "$2" "$work/torcho"
-cp "$root/scripts/install-sidebar.sh" "$work/install-sidebar.sh"
-cp -R "$root/packaging/herdr-sidebar" "$work/herdr-sidebar"
 cp "$root/LICENSE" "$work/LICENSE"
 cp "$root/crates/herdr-core/THIRD-PARTY-NOTICES" "$work/THIRD-PARTY-NOTICES"
 if [ -d "$work/Herdr Core.app" ]; then
-    tar -czf "$3" -C "$work" herdr-core torcho 'Herdr Core.app' LICENSE THIRD-PARTY-NOTICES install-sidebar.sh herdr-sidebar
+    tar -czf "$3" -C "$work" herdr-core torcho 'Herdr Core.app' LICENSE THIRD-PARTY-NOTICES
 else
-    tar -czf "$3" -C "$work" herdr-core torcho LICENSE THIRD-PARTY-NOTICES install-sidebar.sh herdr-sidebar
+    tar -czf "$3" -C "$work" herdr-core torcho LICENSE THIRD-PARTY-NOTICES
 fi
