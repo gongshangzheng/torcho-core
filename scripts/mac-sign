@@ -9,8 +9,17 @@ options=(--options runtime --identifier "$identifier")
 if [[ $identifier != dev.herdr.torcho ]]; then
   options+=(--entitlements "$root/distribution/macos-entitlements.plist")
 fi
+torcho_identifier=dev.herdr.torcho
+case "$identifier" in
+  *.core) torcho_identifier="${identifier%.core}.torcho" ;;
+  *.core.test) torcho_identifier="${identifier%.core.test}.torcho.test" ;;
+esac
+options_torcho=(--options runtime --identifier "$torcho_identifier")
 sign_target() {
   if [[ -d $bin/Contents/MacOS ]]; then
+    if [[ -f $bin/Contents/MacOS/torcho ]]; then
+      codesign --force "${options_torcho[@]}" "$@" "$bin/Contents/MacOS/torcho"
+    fi
     codesign --force "${options[@]}" "$@" "$bin/Contents/MacOS/herdr-core"
   fi
   codesign --force "${options[@]}" "$@" "$bin"
@@ -25,17 +34,26 @@ SIGN_TIMEOUT_SECONDS=30
 LOCAL_IDENTITY="${TORCHO_CODESIGN_IDENTITY:-${TORCHO_LOCAL_SIGN_IDENTITY:-${HERDR_MAC_SIGN_IDENTITY:-Torcho Local Dev}}}"
 sign_identity="-"
 sign_target_local() {
-  local targets=("$bin")
+  local targets=()
   if [[ -d $bin/Contents/MacOS ]]; then
-    targets=("$bin/Contents/MacOS/herdr-core" "$bin")
+    if [[ -f $bin/Contents/MacOS/torcho ]]; then
+      targets+=("$bin/Contents/MacOS/torcho")
+    fi
+    targets+=("$bin/Contents/MacOS/herdr-core" "$bin")
+  else
+    targets=("$bin")
   fi
   local target pid waited status
   for target in "${targets[@]}"; do
+    local target_options=("${options[@]}")
+    if [[ $target == "$bin/Contents/MacOS/torcho" ]]; then
+      target_options=("${options_torcho[@]}")
+    fi
     if [[ $sign_identity == "-" ]]; then
-      codesign --force "${options[@]}" --sign - "$target"
+      codesign --force "${target_options[@]}" --sign - "$target"
       continue
     fi
-    codesign --force "${options[@]}" --timestamp=none --sign "$sign_identity" "$target" &
+    codesign --force "${target_options[@]}" --timestamp=none --sign "$sign_identity" "$target" &
     pid=$!
     waited=0
     status=0
@@ -49,7 +67,7 @@ sign_target_local() {
         echo "  Run scripts/setup-codesign-cert.sh once, click the prompt if one is shown," >&2
         echo "  unlock the login keychain, then rerun to get the local identity back." >&2
         sign_identity="-"
-        codesign --force "${options[@]}" --sign - "$target"
+        codesign --force "${target_options[@]}" --sign - "$target"
         status=0
         break
       fi
@@ -63,7 +81,7 @@ sign_target_local() {
         echo "  Run scripts/setup-codesign-cert.sh once and verify:" >&2
         echo "    security find-identity -v -p codesigning | grep -F '\"$sign_identity\"'" >&2
         sign_identity="-"
-        codesign --force "${options[@]}" --sign - "$target"
+        codesign --force "${target_options[@]}" --sign - "$target"
       fi
     fi
   done

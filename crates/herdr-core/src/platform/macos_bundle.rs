@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub const EXECUTABLE: &str = "Contents/MacOS/herdr-core";
+pub const TORCHO_EXECUTABLE: &str = "Contents/MacOS/torcho";
+const BUNDLE_NAME: &str = "Torcho Core.app";
 const REQUIREMENT: &str =
     "=identifier \"dev.herdr.core\" and anchor apple generic and certificate leaf[subject.OU] = \"2W9652Q7QR\"";
 const BUNDLE_ID: &str = "dev.herdr.core";
@@ -16,7 +18,7 @@ const LSREGISTER: &str =
 
 fn bundle(exe: &Path) -> Option<&Path> {
     let root = exe.parent()?.parent()?.parent()?;
-    (exe.strip_prefix(root).ok()? == Path::new(EXECUTABLE) && root.file_name()? == "Herdr Core.app").then_some(root)
+    (exe.strip_prefix(root).ok()? == Path::new(EXECUTABLE) && root.file_name()? == BUNDLE_NAME).then_some(root)
 }
 
 fn checked(program: &str, args: &[&std::ffi::OsStr]) -> io::Result<()> {
@@ -121,7 +123,7 @@ pub fn verify(path: &Path, local: bool) -> io::Result<()> {
             return verify(&format!("=identifier \"{BUNDLE_ID}\""));
         }
     }
-    Err(io::Error::other("expected Herdr's Developer ID signature (dev.herdr.core, team 2W9652Q7QR)"))
+    Err(io::Error::other("expected Torcho Core's Developer ID signature (dev.herdr.core, team 2W9652Q7QR)"))
 }
 
 struct Link {
@@ -256,9 +258,11 @@ fn activate(staged: &Path, active: &Path) -> io::Result<()> {
 /// reachable after an atomic rename into retained storage.
 pub fn install(source: &Path, dest: &Path, works: impl Fn(&Path) -> bool) -> io::Result<()> {
     if unsafe { libc::geteuid() } == 0 {
-        return Err(io::Error::other("install Herdr Core as your user, not with sudo"));
+        return Err(io::Error::other("install Torcho Core as your user, not with sudo"));
     }
+    let dest_is_symlink = dest.symlink_metadata().is_ok_and(|meta| meta.file_type().is_symlink());
     if dest.exists()
+        && !(dest.file_name() == Some(std::ffi::OsStr::new("hc")) && dest_is_symlink)
         && let Some(manager) = crate::client::installed_by_path(dest)
     {
         return Err(io::Error::other(format!(
@@ -280,7 +284,7 @@ pub fn install(source: &Path, dest: &Path, works: impl Fn(&Path) -> bool) -> io:
     let base = if let Some(root) = bundle(dest) {
         base_directory(root).to_path_buf()
     } else {
-        home.join(".local/share/herdr-core")
+        home.join(".local/share/torcho-core")
     };
     std::fs::create_dir_all(&base)?;
     let base = base.canonicalize()?;
@@ -291,7 +295,7 @@ pub fn install(source: &Path, dest: &Path, works: impl Fn(&Path) -> bool) -> io:
     let versions = base.join("versions");
     let current = base.join("current");
     std::fs::create_dir_all(&versions)?;
-    let active = base.join("active/Herdr Core.app");
+    let active = base.join("active").join(BUNDLE_NAME);
     std::fs::create_dir_all(active.parent().unwrap())?;
     // Keep the installed version even when no core is running. An unreadable
     // process means nothing is reclaimed, rather than risking a live bundle.
@@ -306,20 +310,31 @@ pub fn install(source: &Path, dest: &Path, works: impl Fn(&Path) -> bool) -> io:
         Ok(live)
     });
     let _ = reclaim(&versions, live);
-    let mut entries = Vec::new();
+    let mut entries: Vec<(PathBuf, &'static str)> = Vec::new();
     if bundle(dest).is_none() {
-        entries.push(dest.to_path_buf());
-        let hc = dest.with_file_name("hc");
-        let ours = hc.canonicalize().ok().is_some_and(|p| dest.canonicalize().ok().as_ref() == Some(&p));
-        let on_path =
-            std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join("hc").exists()));
-        if ours || (hc.symlink_metadata().is_err() && !on_path) {
-            entries.push(hc);
+        let entry = if dest.file_name() == Some(std::ffi::OsStr::new("herdr-core")) {
+            dest.with_file_name("hc")
+        } else {
+            dest.to_path_buf()
+        };
+        let ours = std::fs::read_link(&entry).ok().map_or_else(
+            || entry.canonicalize().ok().is_some_and(|path| path.starts_with(&base)),
+            |target| {
+                let absolute =
+                    if target.is_absolute() { target } else { entry.parent().unwrap_or(Path::new("")).join(target) };
+                absolute.starts_with(&base) || absolute.to_string_lossy().contains("Contents/MacOS/herdr-core")
+            },
+        );
+        if entry.symlink_metadata().is_err() || ours {
+            entries.push((entry.clone(), EXECUTABLE));
+        }
+        if source.join(TORCHO_EXECUTABLE).is_file() {
+            entries.push((entry.with_file_name("torcho"), TORCHO_EXECUTABLE));
         }
     }
     let slot = versions.join(super::random_hex());
     std::fs::create_dir(&slot)?;
-    let staged = slot.join("Herdr Core.app");
+    let staged = slot.join(BUNDLE_NAME);
     let mut activated = false;
     let result = (|| {
         checked("/usr/bin/ditto", &[source.as_os_str(), staged.as_os_str()])?;
@@ -327,9 +342,17 @@ pub fn install(source: &Path, dest: &Path, works: impl Fn(&Path) -> bool) -> io:
         if !works(&staged.join(EXECUTABLE)) {
             return Err(io::ErrorKind::InvalidData.into());
         }
+        if staged.join(TORCHO_EXECUTABLE).is_file()
+            && !Command::new(staged.join(TORCHO_EXECUTABLE))
+                .arg("--version")
+                .output()
+                .is_ok_and(|output| output.status.success())
+        {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
         let mut links = Vec::new();
         for (target, entry) in std::iter::once((active.clone(), current.clone()))
-            .chain(entries.into_iter().map(|entry| (current.join(EXECUTABLE), entry)))
+            .chain(entries.into_iter().map(|(entry, relative)| (current.join(relative), entry)))
         {
             if let Some(link) = Link::stage(&target, &entry)? {
                 links.push(link);
@@ -383,7 +406,7 @@ pub fn installer_startup() -> bool {
     let args: Vec<_> = std::env::args_os().skip(2).collect();
     let result = if args.len() == 2 {
         install(Path::new(&args[0]), Path::new(&args[1]), |exe| {
-            Command::new(exe).arg("--version").status().is_ok_and(|s| s.success())
+            Command::new(exe).arg("--version").output().is_ok_and(|out| out.status.success())
         })
     } else {
         Err(io::Error::other("expected source executable and destination entry point"))
@@ -405,14 +428,14 @@ mod tests {
     #[test]
     fn only_the_exact_bundle_executable_has_a_bundle_root() {
         assert_eq!(
-            bundle(Path::new("/share/Herdr Core.app/Contents/MacOS/herdr-core")),
-            Some(Path::new("/share/Herdr Core.app"))
+            bundle(Path::new("/share/Torcho Core.app/Contents/MacOS/herdr-core")),
+            Some(Path::new("/share/Torcho Core.app"))
         );
         for path in [
             "/bin/herdr-core",
             "/x.app/Contents/MacOS/herdr-core",
             "/x/Contents/MacOS/herdr-core",
-            "/Herdr Core.app/Contents/MacOS/hc",
+            "/Torcho Core.app/Contents/MacOS/hc",
         ] {
             assert!(bundle(Path::new(path)).is_none(), "{path}");
         }
@@ -481,7 +504,7 @@ mod tests {
 
     #[test]
     fn bundle_base_is_shared_by_active_and_retained_paths() {
-        for path in ["/share/core/active/Herdr Core.app", "/share/core/versions/123/Herdr Core.app"] {
+        for path in ["/share/core/active/Torcho Core.app", "/share/core/versions/123/Torcho Core.app"] {
             assert_eq!(base_directory(Path::new(path)), Path::new("/share/core"));
         }
     }
@@ -490,15 +513,15 @@ mod tests {
     fn atomic_activation_preserves_old_inodes_and_recovers_interrupted_slots() {
         use std::os::unix::fs::MetadataExt;
         let root = std::env::temp_dir().join(format!("hc-activation-{}", super::super::random_hex()));
-        let active = root.join("active/Herdr Core.app");
+        let active = root.join("active/Torcho Core.app");
         let versions = root.join("versions");
-        let first = versions.join("first/Herdr Core.app");
+        let first = versions.join("first/Torcho Core.app");
         std::fs::create_dir_all(&first).unwrap();
         std::fs::create_dir_all(active.parent().unwrap()).unwrap();
         std::fs::write(first.join("image"), "A").unwrap();
         activate(&first, &active).unwrap();
         let inode = std::fs::metadata(active.join("image")).unwrap().ino();
-        let second = versions.join("second/Herdr Core.app");
+        let second = versions.join("second/Torcho Core.app");
         std::fs::create_dir_all(&second).unwrap();
         std::fs::write(second.join("image"), "B").unwrap();
         activate(&second, &active).unwrap();
@@ -521,9 +544,9 @@ mod tests {
     #[test]
     fn reclaim_keeps_live_bundles_and_removes_unused_ones() {
         let root = std::env::temp_dir().join(format!("hc-previous-{}", super::super::random_hex()));
-        let active = root.join("active/Herdr Core.app/Contents/MacOS");
+        let active = root.join("active/Torcho Core.app/Contents/MacOS");
         std::fs::create_dir_all(&active).unwrap();
-        std::fs::create_dir_all(root.join("unused/Herdr Core.app")).unwrap();
+        std::fs::create_dir_all(root.join("unused/Torcho Core.app")).unwrap();
         reclaim(&root, Ok(vec![active.join("herdr-core")])).unwrap();
         assert!(active.exists());
         assert!(!root.join("unused").exists());

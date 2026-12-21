@@ -360,14 +360,14 @@ pub fn torcho_swap_note(from: &std::path::Path, dest: &std::path::Path) -> Optio
 
 pub fn bundle_update_hint() -> Option<&'static str> {
     cfg!(target_os = "macos")
-        .then_some("use hc update, or --from 'Herdr Core.app' (its Contents/MacOS/herdr-core also works)")
+        .then_some("use hc update, or --from 'Torcho Core.app' (its Contents/MacOS/herdr-core also works)")
 }
 
 #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
 pub fn privacy_upgrade_notice(previous_exe: &std::path::Path) -> &'static str {
     #[cfg(target_os = "macos")]
     if !macos_bundle::source_is_bundle(previous_exe) {
-        return "; recreate terminals started before the Herdr Core.app upgrade if macOS privacy access is broken (they were not stopped)";
+        return "; recreate terminals started before the Torcho Core.app upgrade if macOS privacy access is broken (they were not stopped)";
     }
     ""
 }

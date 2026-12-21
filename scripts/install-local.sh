@@ -57,7 +57,7 @@ fi
 nice -n 10 cargo build --locked --profile release-local --bins
 
 bin="${HC_INSTALL_DIR:-$HOME/.local/bin}"
-share_base="$HOME/.local/share/herdr-core"
+share_base="$HOME/.local/share/torcho-core"
 rollback_root="${HC_ROLLBACK_DIR:-$share_base/backups}"
 mkdir -p "$bin" "$rollback_root"
 
@@ -67,8 +67,8 @@ mkdir -p "$backup"
 printf '%s\n' "$bin" > "$backup/install_dir.txt"
 
 if [ "$(uname -s)" = Darwin ]; then
-  if [ -d "$share_base/active/Herdr Core.app" ]; then
-    /usr/bin/ditto "$share_base/active/Herdr Core.app" "$backup/Herdr Core.app"
+  if [ -d "$share_base/active/Torcho Core.app" ]; then
+    /usr/bin/ditto "$share_base/active/Torcho Core.app" "$backup/Torcho Core.app"
   fi
 fi
 
@@ -90,23 +90,22 @@ archive_entry torcho
 ln -sfn "$backup" "$rollback_root/latest"
 
 if [ "$(uname -s)" = Darwin ]; then
-  app="$target_dir/release-local/Herdr Core.app"
+  app="$target_dir/release-local/Torcho Core.app"
   rm -rf "$app"
-  sh scripts/mac-bundle "$target_dir/release-local/herdr-core" "$app"
+  sh scripts/mac-bundle "$target_dir/release-local/herdr-core" "$app" dev.herdr.core "$target_dir/release-local/torcho"
   bash scripts/mac-sign "$app"
   codesign --verify --strict "$app"
-  "$app/Contents/MacOS/herdr-core" --hc-install-bundle "$app/Contents/MacOS/herdr-core" "$bin/herdr-core"
+  "$app/Contents/MacOS/herdr-core" --hc-install-bundle "$app/Contents/MacOS/herdr-core" "$bin/hc"
+  if [ -L "$bin/herdr-core" ]; then
+    rm -f "$bin/herdr-core"
+  fi
 else
   install -m 755 "$target_dir/release-local/herdr-core" "$bin/herdr-core.new"
   mv -f "$bin/herdr-core.new" "$bin/herdr-core"
+  install -m 755 "$target_dir/release-local/torcho" "$bin/torcho.new"
+  mv -f "$bin/torcho.new" "$bin/torcho"
+  [ -e "$bin/hc" ] || [ -L "$bin/hc" ] || ln -s herdr-core "$bin/hc"
 fi
-
-[ -e "$bin/hc" ] || [ -L "$bin/hc" ] || ln -s herdr-core "$bin/hc"
-install -m 755 "$target_dir/release-local/torcho" "$bin/torcho.new"
-if [ "$(uname -s)" = Darwin ]; then
-  bash scripts/mac-sign "$bin/torcho.new" dev.herdr.torcho
-fi
-mv -f "$bin/torcho.new" "$bin/torcho"
 
 # Skill steps run through the installed copy only: executing the build output
 # directly can raise a macOS TCC prompt on the external volume.
@@ -124,5 +123,9 @@ else
 fi
 
 if [ "${HC_INSTALL_NO_RESTART:-0}" != "1" ]; then
-  sh scripts/restart-core.sh "$bin/herdr-core"
+  if [ "$(uname -s)" = Darwin ]; then
+    sh scripts/restart-core.sh "$bin/hc"
+  else
+    sh scripts/restart-core.sh "$bin/herdr-core"
+  fi
 fi

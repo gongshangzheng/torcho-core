@@ -119,7 +119,7 @@ enum Cmd {
     /// Network update is disabled: without --from the command refuses, downloads
     /// nothing, and must be upgraded through the GitHub install script or a source build.
     Update {
-        /// A local herdr-core binary or Herdr Core.app bundle to swap in.
+        /// A local herdr-core binary or Torcho Core.app bundle to swap in.
         #[arg(long, value_name = "FILE", conflicts_with = "version")]
         from: Option<std::path::PathBuf>,
         /// Refused while network update is disabled.

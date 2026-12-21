@@ -535,7 +535,7 @@ fn tspec_row(spec: &'static Spec) -> Row {
 }
 
 fn share_base() -> Option<PathBuf> {
-    home_dir().map(|home| home.join(".local/share/herdr-core"))
+    home_dir().map(|home| home.join(".local/share/torcho-core"))
 }
 
 fn find_on_path(name: &str) -> Option<PathBuf> {

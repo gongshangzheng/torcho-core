@@ -3,11 +3,12 @@
 #
 #   curl -fsSL https://github.com/gongshangzheng/torcho-core/releases/latest/download/install.sh | sh
 #
-# Into ~/.local/bin/herdr-core and ~/.local/bin/torcho, with `hc` beside it only
-# if no `hc` exists (some window managers ship one). An hc that is already
-# there is swapped the planned way (hc update --from): running terminals keep
-# running. One from a package manager is left to it. After both binaries are in
-# place the installed torcho refreshes the global skill unless HC_INSTALL_NO_SKILL=1,
+# On macOS as Torcho Core.app with `hc` and `torcho` links; elsewhere into
+# ~/.local/bin/herdr-core and ~/.local/bin/torcho, with `hc` beside it only if
+# no `hc` exists (some window managers ship one). An hc that is already there is
+# swapped the planned way (hc update --from): running terminals keep running.
+# One from a package manager is left to it. After both binaries are in place the
+# installed torcho refreshes the global skill unless HC_INSTALL_NO_SKILL=1,
 # the install is run as root, the install directory is outside HOME, or a zip or
 # remote handoff set HC_INSTALL_NO_SKILL=1. HC_VERSION=0.2.0 picks a version;
 # TORCHO_RELEASES_URL points elsewhere (tests).
@@ -80,7 +81,7 @@ if ! "$core" --version >/dev/null 2>&1; then
   "$core" --version >/dev/null 2>&1 || fail "the downloaded hc does not run on this machine"
 fi
 # App completion must converge even before the first bundled release exists.
-if [ "${HC_BUNDLE_ONLY:-0}" = 1 ] && [ ! -x "$tmp/Herdr Core.app/Contents/MacOS/herdr-core" ]; then
+if [ "${HC_BUNDLE_ONLY:-0}" = 1 ] && [ ! -x "$tmp/Torcho Core.app/Contents/MacOS/herdr-core" ]; then
   exit 0
 fi
 mkdir -p "$bin"
@@ -89,12 +90,14 @@ bundle=0
 if [ "$os" = macos ] && [ "$uid" != 0 ]; then
   case "$bin" in "$HOME"/*) bundle=1 ;; esac
 fi
-if [ "$bundle" = 1 ] && [ -x "$tmp/Herdr Core.app/Contents/MacOS/herdr-core" ]; then
+torcho_bundled=0
+if [ "$bundle" = 1 ] && [ -x "$tmp/Torcho Core.app/Contents/MacOS/herdr-core" ]; then
+  current="$HOME/.local/share/torcho-core/current/Contents/MacOS/herdr-core"
   action=installed
-  [ ! -x "$bin/herdr-core" ] || action=updated
-  bundled="$tmp/Herdr Core.app/Contents/MacOS/herdr-core"
+  [ ! -x "$current" ] || action=updated
+  bundled="$tmp/Torcho Core.app/Contents/MacOS/herdr-core"
   if [ "$action" = updated ]; then
-    installed=$("$bin/herdr-core" --version)
+    installed=$("$current" --version)
     candidate=$("$bundled" --version)
     awk -v old="$installed" -v new="$candidate" 'BEGIN {
       sub(/^hc /, "", old); sub(/^hc /, "", new)
@@ -102,13 +105,19 @@ if [ "$bundle" = 1 ] && [ -x "$tmp/Herdr Core.app/Contents/MacOS/herdr-core" ]; 
       for (i=1; i<=3; i++) { if (a[i]+0 > b[i]+0) exit 1; if (a[i]+0 < b[i]+0) exit 0 }
     }' || fail "$candidate is older than $installed; update with the install script or rebuild from source to downgrade"
   fi
-  /usr/bin/codesign --verify --strict -R '=identifier "dev.herdr.core"' "$tmp/Herdr Core.app" || fail "not a signed Herdr Core bundle"
-  "$bundled" --hc-install-bundle "$bundled" "$bin/herdr-core" || fail "installing Herdr Core.app failed"
+  /usr/bin/codesign --verify --strict -R '=identifier "dev.herdr.core"' "$tmp/Torcho Core.app" || fail "not a signed Torcho Core bundle"
+  "$bundled" --hc-install-bundle "$bundled" "$bin/hc" || fail "installing Torcho Core.app failed"
+  if [ -L "$bin/herdr-core" ]; then
+    rm -f "$bin/herdr-core"
+  fi
+  if [ -f "$tmp/Torcho Core.app/Contents/MacOS/torcho" ]; then
+    torcho_bundled=1
+  fi
   # A fresh install must not start a core (especially not a system/root core).
   if [ "$action" = updated ]; then
-    "$bin/herdr-core" server restart >/dev/null || fail "restarting the core failed"
+    "$current" server restart >/dev/null || fail "restarting the core failed"
   fi
-  say "hc $version $action as Herdr Core.app. Recreate pre-update terminals if macOS privacy access is broken; running terminals were kept."
+  say "hc $version $action as Torcho Core.app. Recreate pre-update terminals if macOS privacy access is broken; running terminals were kept."
 elif [ -x "$bin/herdr-core" ]; then
   # Swapped the planned way, so its terminals keep running.
   "$bin/herdr-core" update --from "$core" >/dev/null || fail "updating $bin/herdr-core failed (see above)"
@@ -119,10 +128,14 @@ else
   mv -f "$bin/herdr-core.new" "$bin/herdr-core"
   say "hc $version installed into $bin/herdr-core."
 fi
-cp "$tmp/torcho" "$bin/torcho.new"
-chmod 755 "$bin/torcho.new"
-mv -f "$bin/torcho.new" "$bin/torcho"
-say "torcho $version installed into $bin/torcho."
+if [ "$torcho_bundled" = 1 ]; then
+  say "torcho $version installed with Torcho Core.app."
+else
+  cp "$tmp/torcho" "$bin/torcho.new"
+  chmod 755 "$bin/torcho.new"
+  mv -f "$bin/torcho.new" "$bin/torcho"
+  say "torcho $version installed into $bin/torcho."
+fi
 if ! command -v hc >/dev/null 2>&1 && [ ! -e "$bin/hc" ]; then
   ln -s herdr-core "$bin/hc"
 fi

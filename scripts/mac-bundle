@@ -1,14 +1,19 @@
 #!/bin/sh
 # Assemble before signing; the same metadata is embedded in the executable.
 set -eu
-bin=${1:?usage: mac-bundle herdr-core output.app}
-app=${2:?usage: mac-bundle herdr-core output.app}
+bin=${1:?usage: mac-bundle herdr-core output.app [identifier] [torcho]}
+app=${2:?usage: mac-bundle herdr-core output.app [identifier] [torcho]}
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 identifier=${3:-dev.herdr.core}
+torcho=${4:-$(dirname "$bin")/torcho}
 version=$("$bin" --version)
 version=${version#hc }
 mkdir -p "$app/Contents/MacOS"
 cp "$bin" "$app/Contents/MacOS/herdr-core"
 chmod 755 "$app/Contents/MacOS/herdr-core"
+if [ -f "$torcho" ]; then
+  cp "$torcho" "$app/Contents/MacOS/torcho"
+  chmod 755 "$app/Contents/MacOS/torcho"
+fi
 sed "s/@VERSION@/$version/g; s|<string>dev.herdr.core</string>|<string>$identifier</string>|" \
   "$root/distribution/macos-Info.plist" > "$app/Contents/Info.plist"

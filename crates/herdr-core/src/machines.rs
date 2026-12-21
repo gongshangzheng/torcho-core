@@ -265,7 +265,7 @@ fn pipe(
     } else {
         let session = session.map(|s| format!("HC_SESSION={s} ")).unwrap_or_default();
         format!(
-            "sh -c 'p=$(command -v herdr-core) || p=$HOME/.local/bin/herdr-core; [ -x \"$p\" ] || {{ echo \"{NOT_HERE}\" >&2; exit 127; }}; {session}exec \"$p\" connect'"
+            "sh -c 'p=$(command -v hc) || p=$HOME/.local/bin/hc; [ -x \"$p\" ] || {{ p=$(command -v herdr-core) || p=$HOME/.local/bin/herdr-core; [ -x \"$p\" ] || {{ echo \"{NOT_HERE}\" >&2; exit 127; }}; }}; {session}exec \"$p\" connect'"
         )
     };
     let options = ["BatchMode=yes", "ConnectTimeout=10", "ServerAliveInterval=15", "ServerAliveCountMax=4"];
@@ -486,9 +486,9 @@ fn run_raw(
     Ok(out)
 }
 
-/// Copies this very hc to `target` (same OS and CPU only), swaps it in at
-/// ~/.local/bin/herdr-core (adding `hc` beside it only if there is none),
-/// and restarts hc there in `session`, so terminals there keep running.
+/// Copies this very hc to `target` (same OS and CPU only), swaps it in as
+/// Torcho Core.app on macOS or ~/.local/bin/herdr-core elsewhere, and restarts
+/// hc there in `session`, so terminals there keep running.
 /// Returns what the installed one says it is.
 pub fn install(paths: &crate::paths::Paths, to: Reach, session: Option<&str>) -> Result<String, RpcError> {
     check_target(to)?;
@@ -526,7 +526,9 @@ pub fn install(paths: &crate::paths::Paths, to: Reach, session: Option<&str>) ->
     let current = std::env::current_exe()
         .and_then(|path| path.canonicalize())
         .map_err(|e| RpcError::internal(format!("cannot find this hc: {e}")))?;
-    let bin = if there == here && (bundle || !current.ends_with("Herdr Core.app/Contents/MacOS/herdr-core")) {
+    let in_bundle = current.ends_with("Torcho Core.app/Contents/MacOS/herdr-core")
+        || current.ends_with("Herdr Core.app/Contents/MacOS/herdr-core");
+    let bin = if there == here && (bundle || !in_bundle) {
         current
     } else {
         let version = env!("CARGO_PKG_VERSION");
@@ -548,16 +550,17 @@ pub fn install(paths: &crate::paths::Paths, to: Reach, session: Option<&str>) ->
         let script = format!(
             "set -e; d=$HOME/.local/bin; mkdir -p \"$d\"; t=$(mktemp -d); trap \"rm -rf \\\"$t\\\"\" EXIT; \
              head -c {n} > \"$t/core.tar\"; [ $(wc -c < \"$t/core.tar\") -eq {n} ]; \
-             tar -xf \"$t/core.tar\" -C \"$t\"; b=\"$t/Herdr Core.app/Contents/MacOS/herdr-core\"; \
-             \"$b\" --hc-install-bundle \"$b\" \"$d/herdr-core\"; \
-             {session}\"$d/herdr-core\" server restart > /dev/null; \
-             printf \"%s (files: {file_list})\\n\" \"$(\"$d/herdr-core\" --version)\""
+             tar -xf \"$t/core.tar\" -C \"$t\"; b=\"$t/Torcho Core.app/Contents/MacOS/herdr-core\"; \
+             \"$b\" --hc-install-bundle \"$b\" \"$d/hc\"; \
+             [ -L \"$d/herdr-core\" ] && rm -f \"$d/herdr-core\" || true; \
+             {session}\"$d/hc\" server restart > /dev/null; \
+             printf \"%s (files: {file_list})\\n\" \"$(\"$d/hc\" --version)\""
         );
         return run_there(paths, to, &format!("sh -c '{script}'"), &payload);
     }
     let guard = if macos {
-        "case $(readlink \"$d/herdr-core\" || true) in */Contents/MacOS/herdr-core) \
-         echo \"a bundled remote core needs a complete bundle; run hc update on that machine\" >&2; exit 5;; esac; "
+        "for l in \"$d/hc\" \"$d/herdr-core\"; do case $(readlink \"$l\" || true) in */Contents/MacOS/herdr-core) \
+         echo \"a bundled remote core needs a complete bundle; run hc update on that machine\" >&2; exit 5;; esac; done; "
     } else {
         ""
     };
@@ -583,8 +586,14 @@ pub fn install(paths: &crate::paths::Paths, to: Reach, session: Option<&str>) ->
 }
 
 fn install_payload(bin: &Path, scratch: &Path) -> Result<(Vec<u8>, bool, Vec<&'static str>), RpcError> {
-    let bundled = bin.ends_with("Herdr Core.app/Contents/MacOS/herdr-core");
+    let bundled = bin.ends_with("Torcho Core.app/Contents/MacOS/herdr-core")
+        || bin.ends_with("Herdr Core.app/Contents/MacOS/herdr-core");
     let (archive, files) = if bundled {
+        let bundle = if bin.ends_with("Torcho Core.app/Contents/MacOS/herdr-core") {
+            "Torcho Core.app"
+        } else {
+            "Herdr Core.app"
+        };
         let root = bin.parent().unwrap().parent().unwrap().parent().unwrap();
         let archive = scratch.join("core-bundle.tar");
         let status = std::process::Command::new("tar")
@@ -592,14 +601,14 @@ fn install_payload(bin: &Path, scratch: &Path) -> Result<(Vec<u8>, bool, Vec<&'s
             .arg(&archive)
             .arg("-C")
             .arg(root.parent().unwrap())
-            .arg("Herdr Core.app")
+            .arg(bundle)
             .env("COPYFILE_DISABLE", "1")
             .status()
             .map_err(|e| RpcError::internal(e.to_string()))?;
         if !status.success() {
             return Err(RpcError::internal("cannot pack the core bundle"));
         }
-        (archive, vec!["Herdr Core.app"])
+        (archive, vec![bundle])
     } else {
         let archive = scratch.join("core-payload.tar");
         let dir = bin.parent().unwrap();

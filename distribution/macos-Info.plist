@@ -2,8 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
     <key>CFBundleIdentifier</key><string>dev.herdr.core</string>
-    <key>CFBundleName</key><string>Herdr Core</string>
-    <key>CFBundleDisplayName</key><string>Herdr Core</string>
+    <key>CFBundleName</key><string>Torcho Core</string>
+    <key>CFBundleDisplayName</key><string>Torcho Core</string>
     <key>CFBundleExecutable</key><string>herdr-core</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>LSUIElement</key><true/>

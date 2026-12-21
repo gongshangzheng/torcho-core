@@ -5,7 +5,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-share_base="$HOME/.local/share/herdr-core"
+share_base="$HOME/.local/share/torcho-core"
 rollback_root="${HC_ROLLBACK_DIR:-$share_base/backups}"
 backup="${1:-$rollback_root/latest}"
 
@@ -38,16 +38,19 @@ restore_entry() {
 }
 
 if [ "$(uname -s)" = Darwin ]; then
-  if [ ! -d "$backup/Herdr Core.app" ]; then
-    echo "rollback-local: archived Herdr Core.app not found in $backup" >&2
+  if [ ! -d "$backup/Torcho Core.app" ]; then
+    echo "rollback-local: archived Torcho Core.app not found in $backup" >&2
     exit 1
   fi
-  codesign --verify --strict "$backup/Herdr Core.app"
-  "$backup/Herdr Core.app/Contents/MacOS/herdr-core" --hc-install-bundle \
-    "$backup/Herdr Core.app/Contents/MacOS/herdr-core" \
-    "$bin/herdr-core"
+  codesign --verify --strict "$backup/Torcho Core.app"
+  "$backup/Torcho Core.app/Contents/MacOS/herdr-core" --hc-install-bundle \
+    "$backup/Torcho Core.app/Contents/MacOS/herdr-core" \
+    "$bin/hc"
   restore_entry hc
   restore_entry torcho
+  if [ -L "$bin/herdr-core" ]; then
+    rm -f "$bin/herdr-core"
+  fi
 else
   restore_entry herdr-core
   restore_entry hc
@@ -55,5 +58,9 @@ else
 fi
 
 if [ "${HC_INSTALL_NO_RESTART:-0}" != "1" ]; then
-  sh scripts/restart-core.sh "$bin/herdr-core"
+  if [ "$(uname -s)" = Darwin ]; then
+    sh scripts/restart-core.sh "$bin/hc"
+  else
+    sh scripts/restart-core.sh "$bin/herdr-core"
+  fi
 fi

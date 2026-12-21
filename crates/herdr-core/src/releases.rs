@@ -95,7 +95,7 @@ pub fn download(m: &Manifest, target: &str, scratch: &Path, bundle: bool) -> Res
         Command::new(tar_program()).arg("-xf").arg(&tar).arg("-C").arg(scratch).status().is_ok_and(|s| s.success());
     // Root executable remains in macOS archives for old updaters. New ones
     // carry the entire signed bundle through installation instead.
-    let bundled = scratch.join("Herdr Core.app/Contents/MacOS/herdr-core");
+    let bundled = scratch.join("Torcho Core.app/Contents/MacOS/herdr-core");
     let bin = if bundle && target.starts_with("macos-") && bundled.is_file() { bundled } else { scratch.join(exe) };
     if !ok || !bin.is_file() {
         return Err(RpcError::new(

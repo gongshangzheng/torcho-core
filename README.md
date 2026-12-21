@@ -23,8 +23,8 @@ bash scripts/install-local.sh
 
 `scripts/setup-codesign-cert.sh` creates and trusts the local `Torcho Local Dev`
 identity; set `TORCHO_CODESIGN_IDENTITY` to use another name.
-`scripts/install-local.sh` builds `herdr-core`, `hc`, and `torcho`, assembles and
-signs `Herdr Core.app`, installs the binaries into `~/.local/bin`, and refreshes
+`scripts/install-local.sh` builds `herdr-core` and `torcho`, assembles and
+signs `Torcho Core.app`, links `hc` and `torcho` into `~/.local/bin`, and refreshes
 the global `torcho` skill.
 On Windows `scripts/install-local.ps1` builds the same binaries and installs
 them with `distribution/install.ps1`.
@@ -61,7 +61,7 @@ is not notarized. A browser download carries the quarantine attribute; remove it
 before launching:
 
 ```sh
-xattr -dr com.apple.quarantine "/path/to/Herdr Core.app"
+xattr -dr com.apple.quarantine "/path/to/Torcho Core.app"
 ```
 
 For a stable privacy identity, either use the source build above or extract the

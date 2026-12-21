@@ -168,7 +168,7 @@ fn release_archive_binaries_verify_independently() {
     let s = Scratch::new();
     let bin = s.root.join("herdr-core");
     let torcho = s.root.join("torcho");
-    let app = s.root.join("Herdr Core.app");
+    let app = s.root.join("Torcho Core.app");
     std::fs::copy(common::test_bin(), &bin).unwrap();
     std::fs::copy(common::binary::torcho_test_bin(), &torcho).unwrap();
     std::fs::set_permissions(&torcho, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -203,7 +203,7 @@ fn release_archive_binaries_verify_independently() {
     let standalone = s.root.join("bare-herdr-core");
     std::fs::rename(extracted.join("herdr-core"), &standalone).unwrap();
     assert!(extracted.join("torcho").is_file(), "archive extracts torcho beside herdr-core");
-    for path in [extracted.join("Herdr Core.app"), standalone, extracted.join("torcho")] {
+    for path in [extracted.join("Torcho Core.app"), standalone, extracted.join("torcho")] {
         let out = Command::new("codesign")
             .args(["--verify", "--strict"])
             .arg(&path)
@@ -219,7 +219,7 @@ fn release_archive_binaries_verify_independently() {
 fn release_workflow_packages_dual_binaries_and_guards_missing_signing_secrets() {
     let workflow = std::fs::read_to_string(format!("{ROOT}/.github/workflows/release.yml")).unwrap();
     assert!(workflow.contains("contents: write"), "publish job can write the GitHub Release");
-    for (target, identifier) in [("Herdr Core.app", ""), ("herdr-core", ""), ("torcho", " dev.herdr.torcho")] {
+    for (target, identifier) in [("Torcho Core.app", ""), ("herdr-core", ""), ("torcho", " dev.herdr.torcho")] {
         let call = format!("scripts/mac-sign 'target/${{{{ matrix.target }}}}/release/{target}'{identifier}");
         assert!(workflow.contains(&call), "workflow signs {target} with mac-sign: missing {call}");
     }

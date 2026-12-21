@@ -56,7 +56,7 @@ fn assert_brand_only_in_artifact_names(label: &str, text: &str) {
     let mut rest = text;
     while let Some(at) = rest.find("Herdr") {
         let after = &rest[at + "Herdr".len()..];
-        assert!(after.starts_with(" Core"), "{label} carries product-brand Herdr outside the Herdr Core artifact name");
+        assert!(after.starts_with(" Core"), "{label} carries product-brand Herdr outside the Torcho Core artifact name");
         rest = after;
     }
 }
@@ -78,7 +78,7 @@ fn readme_presents_torcho_as_outer_orchestration_and_keeps_fork_acknowledgment()
         "`herdr-core`",
         "`hc`",
         "`torcho`",
-        "`Herdr Core.app`",
+        "`Torcho Core.app`",
         "`dev.herdr.core`",
         "`~/.local/bin`",
         "`~/.config/herdr-core/config.toml`",
@@ -96,8 +96,8 @@ fn info_plist_keeps_bundle_identity_and_uses_torcho_terminal_purposes() {
     let plist = read("distribution/macos-Info.plist");
     for kept in [
         "<key>CFBundleIdentifier</key><string>dev.herdr.core</string>",
-        "<key>CFBundleName</key><string>Herdr Core</string>",
-        "<key>CFBundleDisplayName</key><string>Herdr Core</string>",
+        "<key>CFBundleName</key><string>Torcho Core</string>",
+        "<key>CFBundleDisplayName</key><string>Torcho Core</string>",
         "<key>CFBundleExecutable</key><string>herdr-core</string>",
     ] {
         assert_contains("macos-Info.plist", &plist, kept);
@@ -148,7 +148,7 @@ fn outer_docs_use_torcho_copy_and_keep_artifact_and_provenance() {
     assert_contains("docs/machines.md", &machines, "hc machine add");
     assert_brand_only_in_artifact_names("docs/machines.md", &machines);
     let signing = read("distribution/macos-signing.md");
-    for needle in ["Herdr Core.app", "dev.herdr.core", "herdr-core", "Torcho"] {
+    for needle in ["Torcho Core.app", "dev.herdr.core", "herdr-core", "Torcho"] {
         assert_contains("macos-signing.md", &signing, needle);
     }
     assert!(!signing.contains("Herdr.app"), "macos-signing.md still names the retired Herdr.app grants");
@@ -215,7 +215,7 @@ fn user_visible_source_copy_uses_torcho_and_preserves_contracts() {
             "crates/herdr-core/src/cli.rs",
             &[
                 "Sign in to Torcho Cloud",
-                "Herdr Core.app",
+                "Torcho Core.app",
                 "herdr-core",
                 r#"#[command(name = "hc""#,
                 r#"picker::pick("herdr-core""#,
@@ -278,11 +278,11 @@ fn inner_core_identity_paths_protocols_and_labels_stay_unchanged() {
 
     let bundle = read("crates/herdr-core/src/platform/macos_bundle.rs");
     for needle in [
-        "Herdr Core.app",
+        "Torcho Core.app",
         "Contents/MacOS/herdr-core",
         "dev.herdr.core",
         "dev.herdr.core.test",
-        ".local/share/herdr-core",
+        ".local/share/torcho-core",
     ] {
         assert_contains("platform/macos_bundle.rs", &bundle, needle);
     }
@@ -323,7 +323,7 @@ fn inner_core_identity_paths_protocols_and_labels_stay_unchanged() {
         assert_contains("config.rs", &config, needle);
     }
     let cli_config = read("crates/herdr-core/src/cli/config.rs");
-    assert_contains("cli/config.rs", &cli_config, ".local/share/herdr-core");
+    assert_contains("cli/config.rs", &cli_config, ".local/share/torcho-core");
     let server = read("crates/herdr-core/src/cli/server.rs");
     assert_contains("cli/server.rs", &server, "HC_TERMINAL_ID");
     let binary = read("crates/herdr-core/tests/common/binary.rs");

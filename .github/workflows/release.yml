@@ -72,7 +72,7 @@ jobs:
           CC_aarch64_unknown_linux_musl: ${{ github.workspace }}/scripts/zig-cc-cross.sh
       - name: Assemble macOS bundle
         if: runner.os == 'macOS'
-        run: sh scripts/mac-bundle target/${{ matrix.target }}/release/herdr-core 'target/${{ matrix.target }}/release/Herdr Core.app'
+        run: sh scripts/mac-bundle target/${{ matrix.target }}/release/herdr-core 'target/${{ matrix.target }}/release/Torcho Core.app'
       # Developer ID signing is optional: without APPLE_CERTIFICATE_P12 the
       # scripts/mac-sign call sites below fall back to ad-hoc signing and the
       # build still succeeds. To re-enable Developer ID signing and
@@ -88,7 +88,7 @@ jobs:
           if [ -z "$APPLE_CERTIFICATE_P12" ] || [ -z "$APPLE_CERTIFICATE_PASSWORD" ]; then
             echo "skipping Developer ID signing: Apple certificate secrets not set; producing ad-hoc signed archives"
           fi
-          scripts/mac-sign 'target/${{ matrix.target }}/release/Herdr Core.app'
+          scripts/mac-sign 'target/${{ matrix.target }}/release/Torcho Core.app'
           scripts/mac-sign 'target/${{ matrix.target }}/release/herdr-core'
           scripts/mac-sign 'target/${{ matrix.target }}/release/torcho' dev.herdr.torcho
       - name: Notarize macOS bundle and standalone executables
@@ -102,7 +102,7 @@ jobs:
             echo "skipping notarization: Apple notary secrets not set"
             exit 0
           fi
-          bash scripts/mac-notarize 'target/${{ matrix.target }}/release/Herdr Core.app'
+          bash scripts/mac-notarize 'target/${{ matrix.target }}/release/Torcho Core.app'
           bash scripts/mac-notarize 'target/${{ matrix.target }}/release/herdr-core'
           bash scripts/mac-notarize 'target/${{ matrix.target }}/release/torcho'
       - name: Pack
@@ -113,7 +113,7 @@ jobs:
           "$bin" --version # it runs on its own platform
           if [ "${{ runner.os }}" = Linux ]; then file "$bin" | grep -q 'static' || { file "$bin"; echo "not static"; exit 1; }; fi
           mkdir -p dist
-          if [ "${{ runner.os }}" = macOS ]; then bin="$(dirname "$bin")/Herdr Core.app"; fi
+          if [ "${{ runner.os }}" = macOS ]; then bin="$(dirname "$bin")/Torcho Core.app"; fi
           sh scripts/package "$bin" "$torcho" dist/herdr-core-${{ matrix.name }}.tar.gz
       # Windows: a zip of the exes, Microsoft's ConPTY (Windows' own swallows
       # answers to programs) and its notices. Zipped by Windows' tar, which

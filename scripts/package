@@ -10,7 +10,7 @@ root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d "${TMPDIR:-/var/tmp}/hc-package.XXXXXX")
 trap 'rm -rf "$work"' EXIT HUP INT TERM
 if [ -d "$1/Contents/MacOS" ]; then
-    cp -R "$1" "$work/Herdr Core.app"
+    cp -R "$1" "$work/Torcho Core.app"
     # Old updaters install only this standalone signature. The bundle executable
     # is resource-sealed and cannot be copied out without invalidating it.
     cp "$(dirname "$1")/herdr-core" "$work/herdr-core"
@@ -20,8 +20,8 @@ fi
 cp "$2" "$work/torcho"
 cp "$root/LICENSE" "$work/LICENSE"
 cp "$root/crates/herdr-core/THIRD-PARTY-NOTICES" "$work/THIRD-PARTY-NOTICES"
-if [ -d "$work/Herdr Core.app" ]; then
-    tar -czf "$3" -C "$work" herdr-core torcho 'Herdr Core.app' LICENSE THIRD-PARTY-NOTICES
+if [ -d "$work/Torcho Core.app" ]; then
+    tar -czf "$3" -C "$work" herdr-core torcho 'Torcho Core.app' LICENSE THIRD-PARTY-NOTICES
 else
     tar -czf "$3" -C "$work" herdr-core torcho LICENSE THIRD-PARTY-NOTICES
 fi

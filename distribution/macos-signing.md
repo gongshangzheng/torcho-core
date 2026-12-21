@@ -22,10 +22,10 @@ to another name when needed. The script reuses an identity that already exists
 without importing or trusting a new certificate.
 
 `scripts/install-local.sh` builds `herdr-core` and `torcho`, assembles
-`Herdr Core.app` with `scripts/mac-bundle`, signs the bundle and executables with
-`scripts/mac-sign`, archives the previous installation for rollback, installs
-`herdr-core`, `hc`, and `torcho` into `~/.local/bin` (or `HC_INSTALL_DIR`), and
-restarts the core unless `HC_INSTALL_NO_RESTART=1` is set. The script runs the
+`Torcho Core.app` with `scripts/mac-bundle`, signs the bundle and executables with
+`scripts/mac-sign`, archives the previous installation for rollback, links `hc`
+and `torcho` into `~/.local/bin` (or `HC_INSTALL_DIR`), and restarts the core
+unless `HC_INSTALL_NO_RESTART=1` is set. The script runs the
 installed `torcho config skill install --global` and `torcho config skill check --global`
 against `$HOME/.agents/skills/torcho`; `HC_INSTALL_NO_SKILL=1` skips both calls
 and prints a notice. Skill steps execute the installed copy, which avoids
@@ -36,7 +36,7 @@ Source-installed files carry no quarantine attribute.
 
 ## Prebuilt archives from GitHub Releases
 
-Each macOS archive holds `Herdr Core.app`, the root standalone `herdr-core`
+Each macOS archive holds `Torcho Core.app`, the root standalone `herdr-core`
 kept for older updaters, top-level `torcho`, `LICENSE`, and
 `THIRD-PARTY-NOTICES`. The workflow signs the bundle and both executables with
 ad-hoc signing (`scripts/mac-sign` without Apple credentials) and skips
@@ -48,7 +48,7 @@ A browser download carries the quarantine attribute. Remove it before launching
 the extracted bundle:
 
 ```sh
-xattr -dr com.apple.quarantine "/path/to/Herdr Core.app"
+xattr -dr com.apple.quarantine "/path/to/Torcho Core.app"
 xattr -dr com.apple.quarantine "/path/to/herdr-core"
 xattr -dr com.apple.quarantine "/path/to/torcho"
 ```
@@ -56,15 +56,15 @@ xattr -dr com.apple.quarantine "/path/to/torcho"
 Pass each path that exists for the archive you downloaded. The public install
 script (`distribution/install.sh`) verifies the bundle seal and identifier
 `dev.herdr.core` with the system `codesign` before installing the bundle under
-`$HOME/.local/share/herdr-core/active/Herdr Core.app`, and places `torcho`
-beside the entry in `~/.local/bin`.
+`$HOME/.local/share/torcho-core/active/Torcho Core.app`, and links `hc` and
+`torcho` into `~/.local/bin`.
 
 Ad-hoc signatures change with each release, so macOS may ask for privacy access
 again after an upgrade. To keep grants stable, use the source build route above,
 or extract the archive and re-sign locally with your own identity:
 
 ```sh
-bash scripts/mac-sign "/path/to/Herdr Core.app"
+bash scripts/mac-sign "/path/to/Torcho Core.app"
 bash scripts/mac-sign "/path/to/herdr-core"
 bash scripts/mac-sign "/path/to/torcho"
 ```
@@ -77,7 +77,7 @@ grants under System Settings, Privacy & Security.
 ## Bundle identity and behavior
 
 The signature uses the stable identifier `dev.herdr.core`. The executable has a
-bound Info.plist naming **Herdr Core** and explaining privacy requests made by
+bound Info.plist naming **Torcho Core** and explaining privacy requests made by
 terminal programs. Existing grants on the previous desktop application do not transfer. Grants to ad-hoc
 builds may need to be granted again after an upgrade. Keep the signing identity
 and identifier stable across updates. This does not guarantee that macOS's
@@ -91,8 +91,8 @@ debugging, or unsigned-memory exceptions. Camera, audio-input, and Apple Events
 entitlements permit user-approved terminal workloads; they do not grant access
 without consent. There is no App Sandbox.
 
-`scripts/mac-bundle` assembles **Herdr Core.app** with the same Info.plist as
-its executable. `scripts/mac-sign` signs the executable and then the bundle.
+`scripts/mac-bundle` assembles **Torcho Core.app** with the same Info.plist as
+its executable. `scripts/mac-sign` signs the executables and then the bundle.
 `scripts/mac-notarize` submits the bundle zip, waits for acceptance, and staples
 and validates its ticket when Apple notary credentials are provided.
 
@@ -100,7 +100,7 @@ The installer stages and verifies the complete bundle, checks that it runs, then
 atomically exchanges it with the installed bundle. It does not re-sign, strip,
 or add quarantine. Entry points in `HC_INSTALL_DIR` (default `~/.local/bin`)
 resolve to the newest bundle at the fixed physical path
-`~/.local/share/herdr-core/active/Herdr Core.app`, via the `current` symlink.
+`~/.local/share/torcho-core/active/Torcho Core.app`, via the `current` symlink.
 Previous bundles are kept aside while their cores or holders run; later installs
 reclaim unused previous bundles.
 

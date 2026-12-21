@@ -89,7 +89,7 @@ impl Scratch {
     }
 
     fn backup_dirs(&self) -> Vec<PathBuf> {
-        let base = self.home().join(".local/share/herdr-core/backups/config");
+        let base = self.home().join(".local/share/torcho-core/backups/config");
         let mut dirs: Vec<PathBuf> = fs::read_dir(base)
             .into_iter()
             .flatten()
@@ -345,7 +345,7 @@ fn config_reports_observed_agent_hooks_read_only() {
         assert!(hooks_detail.contains(needle), "hook detail misses {needle}: {hooks}");
     }
     assert_eq!(hooks["target"], home.join(".pi/agent/settings.json").display().to_string());
-    assert!(!home.join(".local/share/herdr-core").exists(), "detection writes no component state");
+    assert!(!home.join(".local/share/torcho-core").exists(), "detection writes no component state");
     for (rel, text) in files {
         assert_eq!(fs::read_to_string(home.join(rel)).unwrap(), text, "detection leaves {rel} byte-identical");
     }

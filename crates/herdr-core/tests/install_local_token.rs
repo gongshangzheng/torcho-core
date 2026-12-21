@@ -128,7 +128,7 @@ fn rollback_keeps_the_installed_token() {
         fs::write(backup.join(format!("{name}.absent")), "").unwrap();
     }
     if cfg!(target_os = "macos") {
-        let app = backup.join("Herdr Core.app");
+        let app = backup.join("Torcho Core.app");
         let macos = app.join("Contents/MacOS");
         fs::create_dir_all(&macos).unwrap();
         fs::write(
