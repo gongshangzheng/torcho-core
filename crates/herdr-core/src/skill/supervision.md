@@ -1,6 +1,6 @@
 ---
 name: torcho
-description: "Use torcho for supervised multi-agent runs: delegate a tspec change, task, or task set into isolated worktrees with single-writer exclusivity, check readiness and conflicts, run declared acceptance commands, record torcho decide decisions, hand over orphans after a parent terminal exit, or recover runs. 多代理监督派发, 写租约, 孤儿接手, 验收卡住, delegate, workspace, lease, verify, decide, ls --handover, delegate --workspace, recover, doctor, board, torcho --skill, torcho skill install/check. Also --direct, no tspec change, planner rounds/back-propagation/upstream exit, .torcho/planning, .torcho/tspec, torcho graph vs tspec task graph wave view. Editing skill text is skill-creator work and does not trigger it. tspec doc edits without delegate/lease/wait/graph admission do not trigger it."
+description: "Use torcho for supervised multi-agent runs: delegate a tspec change, task, or task set into isolated worktrees with single-writer exclusivity, check readiness and conflicts, run declared acceptance commands, walk static decision trees with torcho decision, hand over orphans after a parent terminal exit, or recover runs. 多代理监督派发, 写租约, 孤儿接手, 验收卡住, delegate, workspace, lease, verify, decision, decide, ls --handover, delegate --workspace, recover, doctor, board, torcho --skill, torcho skill install/check. Also --direct, no tspec change, planner rounds/back-propagation/upstream exit, .torcho/planning, .torcho/tspec, torcho graph vs tspec task graph wave view. Editing skill text is skill-creator work and does not trigger it. tspec doc edits without delegate/lease/wait/graph admission do not trigger it."
 ---
 
 # torcho: delegated runs that stay accountable
@@ -80,7 +80,7 @@ same session as the visible terminal that will own the delegated run.
 - **Chain.** A chain delegates 2 to 16 ordered steps into one run and one
   shared terminal, workspace, and role; each step keeps its task, claim,
   acceptance, prompt, and evidence. Steps run serially after OSC 7501 turn ends;
-  failures move to `Waiting` and `torcho decide` resolves model choices. All verified keeps the
+  failures move to `Waiting` and `torcho decision answer` resolves model choices. All verified keeps the
   terminal until `torcho kill <run_id>`.
 
 ## Command surface
@@ -97,7 +97,7 @@ torcho read <id...> [--tail <bytes>]
 torcho workspace preflight <worktreeUUID...>
 torcho dispatch <checkout> <request-id> --task openspec:<change>:<orgId> --default-worktree <worktreeUUID>
 torcho wait <run_id> --timeout 30
-torcho decide dec-1 --actor planner-1 --choice <slug> --reason 'explicit rationale'
+torcho decision answer --node <run_id> --slug <slug>
 torcho kill <run_id>
 torcho report <run_id> preserved --location <path>
 torcho recover --apply
@@ -331,10 +331,10 @@ A failing or unstartable command, an empty set, a timed-out command, a dirty tra
 (`evidence_dirty_worktree`), or a head that moved during the pass transitions the node to `Failed` naming the
 cause. Failing an empty set matters for the same reason as failing a command: with no declared command there
 is no observed pass, so treating silence as success would report green evidence that was never produced.
-When a model decision is needed, submit it through `torcho decide <dec-N> --actor <role>-<seq> --choice <slug> --reason <reason>` (which routes through `decision.submit` and supports two-stage `unknown` routing and `Waiting(needs_authority)` on invalid choices).
+When a model decision is needed, register the static tree with `torcho decision tree-put --file tree.json`, suspend the node with `torcho decision start --node <node> --tree <tree_id> --owner human:<id>`, and answer with `torcho decision answer --node <node> --slug <declared_slug>`. A pending question keeps the node in `Waiting(decision_pending)` and every status or transition output carries one `decision pending:` hint line until a leaf, an explicit escalate, or the timeout converges the cursor.
 
 ```sh
-torcho decide dec-1 --actor planner-1 --choice <slug> --reason 'explicit rationale'
+torcho decision answer --node node-1 --slug <slug>
 torcho report <run_id> preserved --location <path>
 torcho report <run_id> absent-confirmed --reason 'no report written'
 ```
@@ -409,7 +409,7 @@ starts the next round with `torcho send <run_id> <text>`, using the next
 prompt as its text. Send reminders to an executing run as described under
 "Observe and remind while a run is executing" below.
 When `torcho graph <change...> --full` shows every leaf `done`, `cancelled`, or `aborted`, or the change is
-archived, exit with `torcho kill <run_id>` (and record any decision with `torcho decide`). Reclaim policy governs only the run
+archived, exit with `torcho kill <run_id>` (and converge any pending question with `torcho decision tick`). Reclaim policy governs only the run
 record: no policy deletes the worktree or branch, and the coordinator runs `torcho workspace preflight` and
 `torcho workspace remove` after the change is complete. The record and rounds stay history.
 
@@ -486,12 +486,16 @@ Run `torcho skill install` or `torcho skill check` (add `--global` for `$HOME/.a
 Agent handles use `<role>-<seq>` (for example `planner-1` or `worker-1`), and
 node handles use `node-<seq>` (for example `node-1`). Handles have meaning only
 in the current core. The full UUID remains valid wherever a handle is accepted,
-for example `550e8400-e29b-41d4-a716-446655440000`. FORMAT_VERSION 2 does not
-automatically migrate an older `core-state.json`; use a v2 state file.
+for example `550e8400-e29b-41d4-a716-446655440000`. FORMAT_VERSION 3 does not
+automatically migrate an older `core-state.json`; a v2 file is refused with `format_version_mismatch`.
 
 ```sh
 torcho agent children planner-1
 torcho agent parent worker-1
+torcho decision tree-put --file triage.json
+torcho decision start --node node-1 --tree triage --owner human:can
+torcho decision answer --node node-1 --slug keep-shape
+torcho decision status --node node-1
 ```
 
-Use `torcho decide` for choices; collab hints appear only when thresholds trigger. `torcho agent children <parent> [--status <state>] [--verbose]` and `torcho agent parent <agent>` query persisted `parent_agent_uuid` (compact default; details opt-in). `torcho decision` (`dec-<N>` per owner, slug `option_id`, mandatory `--reason`) uses two-stage `unknown` routing (`forward_parent` / `post_group` / `needs_authority`), single-winner Group CAS `claim`, and auto-suspends invalid choices to `Waiting(needs_authority)`. `torcho group` (`hierarchical`/`claim_board`/`best_of_n`) requires `--acceptance-gate` for `claim_board`/`best_of_n` and enforces dependency/affinity matching on `group claim`. `torcho graph` outputs a minimalist Mermaid `flowchart LR` plus a 1-line summary and, when at least one leaf is ready, a closing `Next:` line naming claim scope (`--json` trims null/empty fields). OS sandbox flags on `torcho delegate`: `--sandbox`, `--sandbox-git-commit`, `--sandbox-proxy-lock`, `--sandbox-network`. High-risk and end-to-end acceptance leaves must be written and signed by an independent `tester` or `verifier`, never the code writer.
+A `DecisionTree` is a static table of questions (depth at most 3, acyclic, every option a `continue`/`replan`/`cancel`/`escalate` leaf or the next question). `torcho decision start` suspends an Active node at the first question as `Waiting(decision_pending)`, every answer carries one `decision pending:` line until a leaf is reached, and the node cannot advance until one of the three exits fires: a leaf (`continue` resumes Active, `replan` returns Ready, `cancel` ends Cancelled, `escalate` parks in `needs_authority`), `torcho decision escalate`, or the `expires_at` timeout (default `escalate`). Slugs are lowercase `[a-z0-9_-]`, so external tspec slugs such as `keep-shape` pass unchanged. Collab hints appear only when thresholds trigger. `torcho agent children <parent> [--status <state>] [--verbose]` and `torcho agent parent <agent>` query persisted `parent_agent_uuid` (compact default; details opt-in). `torcho group` (`hierarchical`/`claim_board`/`best_of_n`) requires `--acceptance-gate` for `claim_board`/`best_of_n` and enforces dependency/affinity matching on `group claim`. `torcho graph` outputs a minimalist Mermaid `flowchart LR` plus a 1-line summary and, when at least one leaf is ready, a closing `Next:` line naming claim scope (`--json` trims null/empty fields). OS sandbox flags on `torcho delegate`: `--sandbox`, `--sandbox-git-commit`, `--sandbox-proxy-lock`, `--sandbox-network`. High-risk and end-to-end acceptance leaves must be written and signed by an independent `tester` or `verifier`, never the code writer.

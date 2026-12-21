@@ -1483,98 +1483,106 @@ pub struct AgentParentResult {
     pub parent: Option<crate::orchestration::collab::CompactAgentSummary>,
 }
 
-#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
-pub struct DecisionOpenOption {
-    pub option_id: String,
-    pub meaning: String,
+fn default_decision_ttl_seconds() -> u64 {
+    3600
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
-pub struct DecisionOpenParams {
-    pub owner_agent_uuid: String,
+pub struct DecisionTreePutParams {
+    pub tree: crate::orchestration::decision_tree::DecisionTree,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator_token: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct DecisionStartParams {
+    /// Node UUID or handle of the Active node that must stop at the choice point.
     pub node_uuid: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub group_uuid: Option<String>,
-    pub options: Vec<DecisionOpenOption>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub coordinator_token: Option<String>,
-}
-
-#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
-pub struct DecisionSubmitParams {
-    /// Storage key `<owner>:<seq>` or local short id `dec-<N>` paired with `actor_agent_uuid`.
-    pub decision_id: String,
-    pub actor_agent_uuid: String,
-    pub choice: String,
-    pub reason: String,
+    pub tree_id: String,
+    /// Principal recorded as `wait_owner`, as `human:<id>` or `agent:<uuid>`.
+    pub wait_owner: String,
+    /// Seconds the first question stays answerable; the same deadline covers every later question. Default 3600.
+    #[serde(default = "default_decision_ttl_seconds")]
+    pub ttl_seconds: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coordinator_token: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
-pub struct DecisionSubmitResult {
-    pub outcome: String,
-    pub owner_handle: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub decision_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub short_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub node_state: Option<crate::orchestration::core_sm::NodeState>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub invalid_choice: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+pub struct DecisionAnswerParams {
+    pub node_uuid: String,
+    /// Option slug declared by the current question.
+    pub slug: String,
+    /// Audit reason kept by the answer path; required when the slug lands on an escalate leaf.
+    #[serde(default)]
     pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub routing_decision: Option<crate::orchestration::core_store::DecisionRecord>,
+    pub coordinator_token: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
-pub struct DecisionForwardParams {
-    pub decision_id: String,
-    pub actor_agent_uuid: String,
-    pub target_agent_uuid: String,
+pub struct DecisionEscalateParams {
+    pub node_uuid: String,
+    pub wait_owner: String,
     pub reason: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coordinator_token: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
-pub struct DecisionPostGroupParams {
-    pub decision_id: String,
-    pub actor_agent_uuid: String,
-    pub group_uuid: String,
-    pub reason: String,
+pub struct DecisionTickParams {
+    /// Only cursors whose `expires_at` is at or before this instant converge; default is now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub now_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coordinator_token: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
-pub struct DecisionClaimParams {
-    pub decision_id: String,
-    pub claimant_agent_uuid: String,
-    pub expected_revision: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub coordinator_token: Option<String>,
-}
-
-#[derive(clap::Args, Serialize, Deserialize, JsonSchema, Clone, Debug)]
-pub struct DecisionListParams {
-    #[arg(long)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub owner_agent_uuid: Option<String>,
+pub struct DecisionStatusParams {
+    pub node_uuid: String,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
-pub struct DecisionListResult {
-    pub decisions: Vec<crate::orchestration::core_store::DecisionRecord>,
+pub struct DecisionTreePutResult {
+    pub tree_id: String,
+    pub root_id: String,
+    pub max_depth: u8,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
-pub struct DecisionView {
-    pub decision: crate::orchestration::core_store::DecisionRecord,
-    pub short_id: String,
-    pub owner_handle: String,
+pub struct DecisionAnswerResult {
+    pub node_uuid: String,
+    pub node_state: crate::orchestration::core_sm::NodeState,
+    pub chosen_path: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leaf_action: Option<crate::orchestration::decision_tree::LeafAction>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<crate::orchestration::decision_tree::DecisionCursor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_hint: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct DecisionTickItem {
+    pub node_uuid: String,
+    pub action: crate::orchestration::decision_tree::LeafAction,
+    pub chosen_path: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct DecisionTickResult {
+    pub converged: Vec<DecisionTickItem>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct DecisionStatusResult {
+    pub node_uuid: String,
+    pub node_state: crate::orchestration::core_sm::NodeState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<crate::orchestration::decision_tree::DecisionCursor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_hint: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]

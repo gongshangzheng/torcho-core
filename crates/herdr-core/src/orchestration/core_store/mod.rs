@@ -17,14 +17,8 @@ use std::io;
 use std::path::Path;
 
 pub mod decision_tree;
-pub mod decisions;
 pub mod handoff;
 
-pub use decisions::{
-    DecisionClaimState, DecisionKey, DecisionOption, DecisionOutcome, DecisionRecord, DecisionStage, DecisionState,
-    KIND_DECISION_CLAIM_CONFLICT, KIND_REASON_REQUIRED, OPTION_FORWARD_PARENT, OPTION_NEEDS_AUTHORITY,
-    OPTION_POST_GROUP, OPTION_UNKNOWN, validate_option_slug,
-};
 pub use handoff::{
     HandoffLaunchObservation, HandoffLaunchRecovery, HandoffLaunchState, HandoffTargetInit, HandoffTargetSpec,
     HandoffTransaction,
@@ -52,9 +46,17 @@ fn not_found(entity: &str, id: &str) -> RpcError {
     RpcError::new(KIND_NOT_FOUND, format!("{entity} {id} not found"), "check the UUID and reload core state")
 }
 
+fn is_handle_slug(slug: &str) -> bool {
+    slug.len() >= 2
+        && !slug.contains('-')
+        && !slug.starts_with('_')
+        && !slug.ends_with('_')
+        && slug.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
 pub(super) fn validate_role_token(role_token: &str) -> Result<(), RpcError> {
     if role_token.trim() != role_token
-        || validate_option_slug(role_token).is_err()
+        || !is_handle_slug(role_token)
         || (role_token.len() == 32 && role_token.bytes().all(|b| b.is_ascii_hexdigit()))
     {
         return Err(RpcError::invalid_params(format!("role_token {role_token:?} cannot form an agent handle")));
@@ -111,10 +113,7 @@ pub struct CoreStateFile {
     pub handoff_audit: Vec<crate::orchestration::handoff::HandoffAuditIntent>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub decision_trees: BTreeMap<String, crate::orchestration::decision_tree::DecisionTree>,
-    #[serde(default)]
-    pub decisions: BTreeMap<String, DecisionRecord>,
-    #[serde(default)]
-    pub decision_seq: BTreeMap<String, u64>,
+
     #[serde(default)]
     pub handle_seq: BTreeMap<String, u64>,
     #[serde(default)]
@@ -136,8 +135,6 @@ impl Default for CoreStateFile {
             handoffs: BTreeMap::new(),
             handoff_audit: Vec::new(),
             decision_trees: BTreeMap::new(),
-            decisions: BTreeMap::new(),
-            decision_seq: BTreeMap::new(),
             handle_seq: BTreeMap::new(),
             batches: crate::orchestration::batch::BatchTable::default(),
             executions: BTreeMap::new(),

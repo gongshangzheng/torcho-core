@@ -17,7 +17,7 @@ pub const MAX_SELECTION_HINT_CHARS: usize = 120;
 pub const MAX_COMPACT_SUMMARY_CHARS: usize = 120;
 pub const KIND_AFFINITY_MISMATCH: &str = "affinity_mismatch";
 pub const ROLE_COLLAB_ENTRY_HINT: &str =
-    "Use torcho decide for choices; collab hints appear only when thresholds trigger.";
+    "Use torcho decision answer for pending choice questions; collab hints appear only when thresholds trigger.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HintSurface {

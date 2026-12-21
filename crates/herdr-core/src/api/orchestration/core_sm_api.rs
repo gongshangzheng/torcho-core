@@ -1,22 +1,22 @@
 //! RPC handlers for the `core-engine` surface (`agent.*`, `decision.*`,
 //! and `group.*`) backed directly by the daemon's single-writer `CoreStore`
-//! (`core-state.json`, `format_version = 1`). Mutating methods verify
+//! (`core-state.json`, `format_version = 3`). Mutating methods verify
 //! `coordinator.token`.
 
 use super::Ctx;
 use super::handles::{resolve_agent, resolve_node};
 use crate::api::types::{
-    AgentChildrenParams, AgentChildrenResult, AgentParentParams, AgentParentResult, DecisionClaimParams,
-    DecisionForwardParams, DecisionListParams, DecisionListResult, DecisionOpenParams, DecisionPostGroupParams,
-    DecisionSubmitParams, DecisionSubmitResult, DecisionView, GroupClaimParams, GroupClaimResult, GroupCreateParams,
-    GroupView, GroupWakeParams,
+    AgentChildrenParams, AgentChildrenResult, AgentParentParams, AgentParentResult, DecisionAnswerParams,
+    DecisionAnswerResult, DecisionEscalateParams, DecisionStartParams, DecisionStatusParams, DecisionStatusResult,
+    DecisionTickItem, DecisionTickParams, DecisionTickResult, DecisionTreePutParams, DecisionTreePutResult,
+    GroupClaimParams, GroupClaimResult, GroupCreateParams, GroupView, GroupWakeParams,
 };
 use crate::orchestration::collab::{
     ClaimAffinityInput, CreateGroupSpec, check_claim_board_affinity, create_group, project_compact_child,
     validate_claim_board_claim, wake_group,
 };
-use crate::orchestration::core_sm::{AgentState, NodeState, NodeWaitInfo};
-use crate::orchestration::core_store::{AdmissionTx, CoreStore, DecisionOption, DecisionOutcome};
+use crate::orchestration::core_sm::AgentState;
+use crate::orchestration::core_store::{AdmissionTx, CoreStore};
 use crate::orchestration::identity;
 use crate::rpc::RpcError;
 use std::collections::BTreeSet;
@@ -46,115 +46,17 @@ fn parse_agent_state(raw: &str) -> Result<AgentState, RpcError> {
     }
 }
 
-fn resolve_decision_key(id: &str, actor: &str) -> String {
-    if id.contains(':') {
-        return id.to_string();
-    }
-    if let Some(seq) = id.strip_prefix("dec-") {
-        return format!("{actor}:{seq}");
-    }
-    id.to_string()
-}
-
-fn decision_owner_handle(
-    store: &CoreStore,
-    decision: &crate::orchestration::core_store::DecisionRecord,
-) -> Result<String, RpcError> {
-    let owner = if matches!(decision.claim_state, crate::orchestration::core_store::DecisionClaimState::Unclaimed) {
-        &store
-            .state()
-            .groups
-            .get(&decision.decision_owner)
-            .ok_or_else(|| {
-                RpcError::new(
-                    "not_found",
-                    format!("group {} not found", decision.decision_owner),
-                    "check decision group",
-                )
-            })?
-            .owner_agent_uuid
-    } else {
-        &decision.decision_owner
+fn parse_principal(raw: &str) -> Result<crate::orchestration::authority::Principal, RpcError> {
+    let (kind, id) = raw
+        .split_once(':')
+        .ok_or_else(|| RpcError::invalid_params(format!("wait_owner {raw:?} must be human:<id> or agent:<uuid>")))?;
+    let principal = match kind {
+        "human" => crate::orchestration::authority::Principal::Human(id.to_string()),
+        "agent" => crate::orchestration::authority::Principal::Agent(id.to_string()),
+        other => return Err(RpcError::invalid_params(format!("wait_owner kind {other:?} must be human or agent"))),
     };
-    store
-        .state()
-        .agents
-        .get(owner)
-        .map(|agent| agent.handle.clone())
-        .ok_or_else(|| RpcError::new("not_found", format!("agent {owner} not found"), "check decision owner"))
-}
-
-fn decision_view(
-    store: &CoreStore,
-    decision: crate::orchestration::core_store::DecisionRecord,
-) -> Result<DecisionView, RpcError> {
-    let short_id = decision.key.short_id();
-    let owner_handle = decision_owner_handle(store, &decision)?;
-    Ok(DecisionView { decision, short_id, owner_handle })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::orchestration::core_sm::{AgentRow, AgentWindowMode, GroupMode};
-    use crate::orchestration::core_store::{
-        DecisionClaimState, DecisionKey, DecisionRecord, DecisionStage, DecisionState,
-    };
-    use crate::orchestration::sandbox::EnforcementState;
-
-    #[test]
-    fn decision_owner_handle_tracks_group_owner_and_claimant() {
-        let mut store = CoreStore::empty();
-        for (id, handle) in [("owner", "planner-1"), ("claimant", "worker-1")] {
-            store
-                .insert_agent(AgentRow {
-                    agent_uuid: id.into(),
-                    handle: handle.into(),
-                    display_name: id.into(),
-                    revision: 0,
-                    state: AgentState::Created,
-                    parent_agent_uuid: None,
-                    worktree_uuid: None,
-                    node_queue: vec![],
-                    inbox: vec![],
-                    worktree_retention_intent_key: None,
-                    revocation_epoch: 0,
-                    sandbox_state: EnforcementState::Disabled,
-                    window_mode: AgentWindowMode::Headless,
-                    terminal_address: None,
-                })
-                .unwrap();
-        }
-        store
-            .insert_group(
-                create_group(CreateGroupSpec {
-                    group_uuid: "group".into(),
-                    mode: GroupMode::Hierarchical,
-                    owner_agent_uuid: "owner".into(),
-                    initial_members: BTreeSet::new(),
-                    acceptance_gate: None,
-                    history_ref: None,
-                })
-                .unwrap(),
-            )
-            .unwrap();
-        let mut decision = DecisionRecord {
-            key: DecisionKey { owner_agent_uuid: "group".into(), seq: 1 },
-            node_uuid: "node".into(),
-            stage: DecisionStage::Initial,
-            decision_owner: "group".into(),
-            group_uuid: Some("group".into()),
-            claim_state: DecisionClaimState::Unclaimed,
-            options: vec![],
-            state: DecisionState::Open,
-            revision: 0,
-            parent_decision_key: None,
-        };
-        assert_eq!(decision_owner_handle(&store, &decision).unwrap(), "planner-1");
-        decision.decision_owner = "claimant".into();
-        decision.claim_state = DecisionClaimState::Claimed { winner_agent_uuid: "claimant".into() };
-        assert_eq!(decision_owner_handle(&store, &decision).unwrap(), "worker-1");
-    }
+    principal.validate()?;
+    Ok(principal)
 }
 
 fn agent_children_in(store: &CoreStore, p: AgentChildrenParams) -> Result<AgentChildrenResult, RpcError> {
@@ -211,147 +113,110 @@ pub(in crate::api) async fn agent_parent(core: Ctx<'_>, p: AgentParentParams) ->
     agent_parent_in(&st.orchestration.core, AgentParentParams { agent_uuid, ..p })
 }
 
-pub(in crate::api) async fn decision_list(
+pub(in crate::api) async fn decision_tree_put(
     core: Ctx<'_>,
-    p: DecisionListParams,
-) -> Result<DecisionListResult, RpcError> {
-    let st = core.lock();
-    check_core_ready(&st)?;
-    let owner = p.owner_agent_uuid.as_deref().map(|id| resolve_agent(&st.orchestration.core, id)).transpose()?;
-    let decisions = st
-        .orchestration
-        .core
-        .state()
-        .decisions
-        .values()
-        .filter(|d| owner.as_deref().is_none_or(|o| d.decision_owner == o))
-        .cloned()
-        .collect();
-    Ok(DecisionListResult { decisions })
-}
-
-pub(in crate::api) async fn decision_open(core: Ctx<'_>, p: DecisionOpenParams) -> Result<DecisionView, RpcError> {
+    p: DecisionTreePutParams,
+) -> Result<DecisionTreePutResult, RpcError> {
     require_coordinator(core, p.coordinator_token.as_deref())?;
     let mut st = core.lock();
     check_core_ready(&st)?;
-    let owner = resolve_agent(&st.orchestration.core, &p.owner_agent_uuid)?;
-    let node = resolve_node(&st.orchestration.core, &p.node_uuid)?;
-    let opts = p.options.into_iter().map(|o| DecisionOption { option_id: o.option_id, meaning: o.meaning }).collect();
-    let decision = st.orchestration.core.open_decision(&owner, &node, p.group_uuid, opts)?;
-    let view = decision_view(&st.orchestration.core, decision)?;
+    st.orchestration.core.put_decision_tree(p.tree.clone())?;
     st.orchestration.save_core_state()?;
-    Ok(view)
+    Ok(DecisionTreePutResult { tree_id: p.tree.tree_id, root_id: p.tree.root_id, max_depth: p.tree.max_depth })
 }
 
-pub(in crate::api) async fn decision_submit(
+pub(in crate::api) async fn decision_start(
     core: Ctx<'_>,
-    p: DecisionSubmitParams,
-) -> Result<DecisionSubmitResult, RpcError> {
+    p: DecisionStartParams,
+) -> Result<DecisionAnswerResult, RpcError> {
     require_coordinator(core, p.coordinator_token.as_deref())?;
+    let owner = parse_principal(&p.wait_owner)?;
     let mut st = core.lock();
     check_core_ready(&st)?;
-    let actor = resolve_agent(&st.orchestration.core, &p.actor_agent_uuid)?;
-    let key = resolve_decision_key(&p.decision_id, &actor);
-    let node_uuid = st.orchestration.core.state().decisions.get(&key).map(|d| d.node_uuid.clone());
-    let decision = st
-        .orchestration
-        .core
-        .state()
-        .decisions
-        .get(&key)
-        .ok_or_else(|| RpcError::new("not_found", format!("decision {key} not found"), "check decision_id"))?;
-    let owner_handle = decision_owner_handle(&st.orchestration.core, decision)?;
-    let outcome = st.orchestration.core.submit_decision(&key, &actor, &p.choice, &p.reason)?;
-    if let DecisionOutcome::SuspendedNeedsAuthority { node_state: NodeState::Waiting, ref reason, .. } = outcome
-        && let Some(node_uuid) = node_uuid
-        && let Some(exec) = st.orchestration.runs.runs.values().find(|r| r.run_id == node_uuid).cloned()
-        && exec.state == NodeState::Active
-    {
-        let mut next = exec;
-        next.state = NodeState::Waiting;
-        next.wait = Some(NodeWaitInfo {
-            wait_reason: format!("needs_authority: {reason}"),
-            wait_owner: actor.clone(),
-            release_event: "signal_ready".into(),
-            return_point: "decide".into(),
-        });
-        let _ = st.orchestration.runs.put(next);
-    }
+    let node_uuid = resolve_node(&st.orchestration.core, &p.node_uuid)?;
+    let now = crate::runtime::now_ms();
+    let cursor = st.orchestration.core.start_decision(&node_uuid, &p.tree_id, &owner, now, p.ttl_seconds.saturating_mul(1000))?;
+    let hint = st.orchestration.core.decision_status(&node_uuid)?.pending_hint;
     st.orchestration.save_core_state()?;
-    Ok(match outcome {
-        DecisionOutcome::Committed { key, choice: _, reason } => DecisionSubmitResult {
-            outcome: "committed".into(),
-            owner_handle,
-            decision_id: Some(key.storage_key()),
-            short_id: Some(key.short_id()),
-            node_state: None,
-            invalid_choice: None,
-            reason: Some(reason),
-            routing_decision: None,
-        },
-        DecisionOutcome::RoutingRequired { parent_key, routing_decision } => DecisionSubmitResult {
-            outcome: "routing_required".into(),
-            owner_handle,
-            decision_id: Some(parent_key.storage_key()),
-            short_id: Some(routing_decision.key.short_id()),
-            node_state: None,
-            invalid_choice: None,
-            reason: None,
-            routing_decision: Some(routing_decision),
-        },
-        DecisionOutcome::SuspendedNeedsAuthority { key, node_state, invalid_choice, reason } => DecisionSubmitResult {
-            outcome: "suspended_needs_authority".into(),
-            owner_handle,
-            decision_id: Some(key.storage_key()),
-            short_id: Some(key.short_id()),
-            node_state: Some(node_state),
-            invalid_choice,
-            reason: Some(reason),
-            routing_decision: None,
-        },
+    let node_state = st.orchestration.core.state().nodes[&node_uuid].state;
+    Ok(DecisionAnswerResult {
+        node_uuid,
+        node_state,
+        chosen_path: cursor.chosen_path.clone(),
+        leaf_action: None,
+        cursor: Some(cursor),
+        pending_hint: hint,
     })
 }
 
-pub(in crate::api) async fn decision_forward(
+pub(in crate::api) async fn decision_answer(
     core: Ctx<'_>,
-    p: DecisionForwardParams,
-) -> Result<DecisionView, RpcError> {
+    p: DecisionAnswerParams,
+) -> Result<DecisionAnswerResult, RpcError> {
     require_coordinator(core, p.coordinator_token.as_deref())?;
     let mut st = core.lock();
     check_core_ready(&st)?;
-    let actor = resolve_agent(&st.orchestration.core, &p.actor_agent_uuid)?;
-    let target = resolve_agent(&st.orchestration.core, &p.target_agent_uuid)?;
-    let key = resolve_decision_key(&p.decision_id, &actor);
-    let decision = st.orchestration.core.forward_decision(&key, &actor, &target, &p.reason)?;
-    let view = decision_view(&st.orchestration.core, decision)?;
+    let node_uuid = resolve_node(&st.orchestration.core, &p.node_uuid)?;
+    let receipt = st.orchestration.core.answer_decision(&node_uuid, &p.slug, p.reason.as_deref(), crate::runtime::now_ms())?;
     st.orchestration.save_core_state()?;
-    Ok(view)
+    let node_state = st.orchestration.core.state().nodes[&node_uuid].state;
+    Ok(DecisionAnswerResult {
+        node_uuid,
+        node_state,
+        chosen_path: receipt.chosen_path,
+        leaf_action: receipt.leaf_action,
+        cursor: receipt.cursor,
+        pending_hint: receipt.pending_hint,
+    })
 }
 
-pub(in crate::api) async fn decision_post_group(
+pub(in crate::api) async fn decision_escalate(
     core: Ctx<'_>,
-    p: DecisionPostGroupParams,
-) -> Result<DecisionView, RpcError> {
+    p: DecisionEscalateParams,
+) -> Result<DecisionStatusResult, RpcError> {
     require_coordinator(core, p.coordinator_token.as_deref())?;
+    let owner = parse_principal(&p.wait_owner)?;
     let mut st = core.lock();
     check_core_ready(&st)?;
-    let actor = resolve_agent(&st.orchestration.core, &p.actor_agent_uuid)?;
-    let key = resolve_decision_key(&p.decision_id, &actor);
-    let decision = st.orchestration.core.post_decision_to_group(&key, &actor, &p.group_uuid, &p.reason)?;
-    let view = decision_view(&st.orchestration.core, decision)?;
+    let node_uuid = resolve_node(&st.orchestration.core, &p.node_uuid)?;
+    st.orchestration.core.escalate_decision(&node_uuid, &owner, &p.reason)?;
     st.orchestration.save_core_state()?;
-    Ok(view)
+    decision_status_in(&st, &node_uuid)
 }
 
-pub(in crate::api) async fn decision_claim(core: Ctx<'_>, p: DecisionClaimParams) -> Result<DecisionView, RpcError> {
+pub(in crate::api) async fn decision_tick(
+    core: Ctx<'_>,
+    p: DecisionTickParams,
+) -> Result<DecisionTickResult, RpcError> {
     require_coordinator(core, p.coordinator_token.as_deref())?;
     let mut st = core.lock();
     check_core_ready(&st)?;
-    let claimant = resolve_agent(&st.orchestration.core, &p.claimant_agent_uuid)?;
-    let decision = st.orchestration.core.claim_group_decision(&p.decision_id, &claimant, p.expected_revision)?;
-    let view = decision_view(&st.orchestration.core, decision)?;
+    let now = p.now_ms.unwrap_or_else(crate::runtime::now_ms);
+    let converged = st
+        .orchestration
+        .core
+        .tick_decision(now)?
+        .into_iter()
+        .map(|o| DecisionTickItem { node_uuid: o.node_uuid, action: o.action, chosen_path: o.chosen_path })
+        .collect();
     st.orchestration.save_core_state()?;
-    Ok(view)
+    Ok(DecisionTickResult { converged })
+}
+
+fn decision_status_in(st: &crate::runtime::State, node_uuid: &str) -> Result<DecisionStatusResult, RpcError> {
+    let node_uuid = resolve_node(&st.orchestration.core, node_uuid)?;
+    let status = st.orchestration.core.decision_status(&node_uuid)?;
+    let node_state = st.orchestration.core.state().nodes[&node_uuid].state;
+    Ok(DecisionStatusResult { node_uuid, node_state, cursor: status.cursor, pending_hint: status.pending_hint })
+}
+
+pub(in crate::api) async fn decision_status(
+    core: Ctx<'_>,
+    p: DecisionStatusParams,
+) -> Result<DecisionStatusResult, RpcError> {
+    let st = core.lock();
+    check_core_ready(&st)?;
+    decision_status_in(&st, &p.node_uuid)
 }
 
 pub(in crate::api) async fn group_create(core: Ctx<'_>, p: GroupCreateParams) -> Result<GroupView, RpcError> {

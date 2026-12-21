@@ -11,7 +11,7 @@ current record.
 
 Internal completion happens automatically in `core_sm` once acceptance passes
 (`verifying` -> `completed`); legacy `reap`, `close`, and `resume` commands are
-retired. When a model decision is needed, submit it with `torcho decide`.
+retired. When a model decision is needed, start a decision tree on the node and answer it with `torcho decision answer`.
 
 ```sh
 torcho graph <change> <checkout>

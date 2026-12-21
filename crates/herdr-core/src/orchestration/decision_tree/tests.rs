@@ -165,15 +165,15 @@ fn validate_rejects_malformed_definitions() {
 }
 
 #[test]
-fn validate_option_slug_accepts_semantic_snake_case_only() {
-    for slug in ["use_cache", "retry_3_times", "ab"] {
+fn validate_option_slug_accepts_semantic_snake_case_and_kebab_case() {
+    for slug in ["use_cache", "retry_3_times", "keep-shape", "break-shape", "ab"] {
         assert!(validate_option_slug(slug).is_ok(), "{slug}");
     }
     for slug in [
         "a",
         "",
         "UseCache",
-        "use-cache",
+        "Use-Cache",
         "q1",
         "12_34",
         "x_1",

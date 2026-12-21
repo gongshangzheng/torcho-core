@@ -4,15 +4,16 @@
 use super::orch::{one, with_caller};
 use super::{Out, call, to};
 use crate::api::{
-    AgentChildrenParams, AgentParentParams, DecisionClaimParams, DecisionForwardParams, DecisionListParams,
-    DecisionOpenOption, DecisionOpenParams, DecisionPostGroupParams, DecisionSubmitParams, GroupClaimParams,
-    GroupCreateParams, GroupWakeParams,
+    AgentChildrenParams, AgentParentParams, DecisionAnswerParams, DecisionEscalateParams, DecisionStartParams,
+    DecisionStatusParams, DecisionTickParams, DecisionTreePutParams, GroupClaimParams, GroupCreateParams,
+    GroupWakeParams,
 };
 use crate::orchestration::core_sm::GroupMode;
 use crate::paths::Paths;
 use crate::rpc::RpcError;
 use clap::{Args, Subcommand};
 use serde_json::Value;
+use std::path::PathBuf;
 
 #[derive(Subcommand)]
 pub(super) enum AgentCmd {
@@ -24,16 +25,18 @@ pub(super) enum AgentCmd {
 
 #[derive(Subcommand)]
 pub(super) enum DecisionCmd {
-    /// List selector decisions persisted in core-state.json.
-    List(DecisionListArgs),
-    /// Open an initial Decision with business options plus the built-in unknown escape.
-    Open(DecisionOpenArgs),
-    /// Atomically forward an open Decision to parent, same-Group member, or Group owner.
-    Forward(DecisionForwardArgs),
-    /// Post an open Decision into an Active Group as Unclaimed.
-    PostGroup(DecisionPostGroupArgs),
-    /// Claim an Unclaimed Group Decision via atomic single-winner CAS.
-    Claim(DecisionClaimArgs),
+    /// Register a static decision tree from a JSON file after validation.
+    TreePut(DecisionTreePutArgs),
+    /// Start a decision cursor on an Active node and suspend it at the first question.
+    Start(DecisionStartArgs),
+    /// Answer the current question with one of its declared slugs.
+    Answer(DecisionAnswerArgs),
+    /// Hand the unresolved cursor to Waiting(needs_authority).
+    Escalate(DecisionEscalateArgs),
+    /// Converge expired cursors to their timeout action.
+    Tick(DecisionTickArgs),
+    /// Show the node's cursor and the one-line pending hint.
+    Status(DecisionStatusArgs),
 }
 
 #[derive(Args)]
@@ -45,24 +48,28 @@ pub(super) struct AgentParentArgs {
 }
 
 #[derive(Args)]
-pub(super) struct DecisionListArgs {
-    #[command(flatten)]
-    params: DecisionListParams,
+pub(super) struct DecisionTreePutArgs {
+    /// Path to a JSON file holding the DecisionTree definition.
     #[arg(long)]
-    verbose: bool,
+    pub file: PathBuf,
+    #[arg(long)]
+    pub verbose: bool,
+    #[arg(skip)]
+    pub coordinator_token: Option<String>,
 }
 
 #[derive(Args)]
-pub(super) struct DecisionOpenArgs {
-    #[arg(long)]
-    pub owner: String,
+pub(super) struct DecisionStartArgs {
     #[arg(long)]
     pub node: String,
     #[arg(long)]
-    pub group: Option<String>,
-    /// Option spec as `<slug>=<meaning>`; repeat per business option.
-    #[arg(long = "option", required = true)]
-    pub options: Vec<String>,
+    pub tree: String,
+    /// Principal recorded as wait_owner: human:<id> or agent:<uuid>.
+    #[arg(long)]
+    pub owner: String,
+    /// Seconds the questions stay answerable; default 3600.
+    #[arg(long, default_value = "3600")]
+    pub ttl: u64,
     #[arg(long)]
     pub verbose: bool,
     #[arg(skip)]
@@ -70,13 +77,25 @@ pub(super) struct DecisionOpenArgs {
 }
 
 #[derive(Args)]
-pub(super) struct DecisionSubmitArgs {
-    /// Short local id (`dec-<N>`) or storage key (`<owner>:<seq>`).
-    pub decision_id: String,
+pub(super) struct DecisionAnswerArgs {
     #[arg(long)]
-    pub actor: String,
+    pub node: String,
     #[arg(long)]
-    pub choice: String,
+    pub slug: String,
+    #[arg(long)]
+    pub reason: Option<String>,
+    #[arg(long)]
+    pub verbose: bool,
+    #[arg(skip)]
+    pub coordinator_token: Option<String>,
+}
+
+#[derive(Args)]
+pub(super) struct DecisionEscalateArgs {
+    #[arg(long)]
+    pub node: String,
+    #[arg(long)]
+    pub owner: String,
     #[arg(long)]
     pub reason: String,
     #[arg(long)]
@@ -86,46 +105,22 @@ pub(super) struct DecisionSubmitArgs {
 }
 
 #[derive(Args)]
-pub(super) struct DecisionForwardArgs {
-    pub decision_id: String,
+pub(super) struct DecisionTickArgs {
+    /// Converge only cursors expired at this epoch-millisecond instant; default now.
     #[arg(long)]
-    pub actor: String,
-    #[arg(long)]
-    pub target: String,
+    pub now_ms: Option<u64>,
     #[arg(long)]
     pub verbose: bool,
-    #[arg(long)]
-    pub reason: String,
     #[arg(skip)]
     pub coordinator_token: Option<String>,
 }
 
 #[derive(Args)]
-pub(super) struct DecisionPostGroupArgs {
+pub(super) struct DecisionStatusArgs {
+    #[arg(long)]
+    pub node: String,
     #[arg(long)]
     pub verbose: bool,
-    pub decision_id: String,
-    #[arg(long)]
-    pub actor: String,
-    #[arg(long)]
-    pub group: String,
-    #[arg(long)]
-    pub reason: String,
-    #[arg(skip)]
-    pub coordinator_token: Option<String>,
-}
-
-#[derive(Args)]
-pub(super) struct DecisionClaimArgs {
-    #[arg(long)]
-    pub verbose: bool,
-    pub decision_id: String,
-    #[arg(long)]
-    pub claimant: String,
-    #[arg(long)]
-    pub expected_revision: u64,
-    #[arg(skip)]
-    pub coordinator_token: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -208,17 +203,6 @@ fn parse_group_mode(raw: &str) -> Result<GroupMode, RpcError> {
     }
 }
 
-fn parse_options(raw: Vec<String>) -> Result<Vec<DecisionOpenOption>, RpcError> {
-    raw.into_iter()
-        .map(|entry| {
-            let (id, meaning) = entry
-                .split_once('=')
-                .ok_or_else(|| RpcError::invalid_params(format!("--option {entry:?} must be <slug>=<meaning>")))?;
-            Ok(DecisionOpenOption { option_id: id.trim().to_string(), meaning: meaning.trim().to_string() })
-        })
-        .collect()
-}
-
 fn render(value: Value, verbose: bool) -> Out {
     fn human(value: &Value, verbose: bool) -> Value {
         match value {
@@ -226,26 +210,10 @@ fn render(value: Value, verbose: bool) -> Out {
             Value::Object(fields) => {
                 let mut result: serde_json::Map<String, Value> =
                     fields.iter().map(|(key, value)| (key.clone(), human(value, verbose))).collect();
-                for (handle_key, id_keys) in [
-                    ("handle", &["id", "agent_uuid", "node_uuid"][..]),
-                    ("owner_handle", &["owner_agent_uuid", "decision_owner"][..]),
-                ] {
-                    if fields.get(handle_key).and_then(Value::as_str).is_some_and(|s| !s.is_empty()) {
-                        if !verbose {
-                            for id in id_keys {
-                                result.remove(*id);
-                            }
-                            if handle_key == "owner_handle" {
-                                if let Some(decision) = result.get_mut("decision").and_then(Value::as_object_mut) {
-                                    decision.remove("decision_owner");
-                                    if let Some(key) = decision.get_mut("key").and_then(Value::as_object_mut) {
-                                        key.remove("owner_agent_uuid");
-                                    }
-                                }
-                                if fields.get("short_id").and_then(Value::as_str).is_some() {
-                                    result.remove("decision_id");
-                                }
-                            }
+                for (handle_key, id_keys) in [("handle", &["id", "agent_uuid", "node_uuid"][..])] {
+                    if fields.get(handle_key).and_then(Value::as_str).is_some_and(|s| !s.is_empty()) && !verbose {
+                        for id in id_keys {
+                            result.remove(*id);
                         }
                     }
                 }
@@ -274,74 +242,65 @@ pub(super) fn run_agent(paths: &Paths, action: AgentCmd) -> Result<Out, RpcError
     }
 }
 
-pub(super) fn run_decision_submit(paths: &Paths, args: DecisionSubmitArgs) -> Result<Out, RpcError> {
-    semantic_one(
-        paths,
-        "decision.submit",
-        to(&DecisionSubmitParams {
-            decision_id: args.decision_id,
-            actor_agent_uuid: args.actor,
-            choice: args.choice,
-            reason: args.reason,
-            coordinator_token: args.coordinator_token,
-        }),
-        args.verbose,
-    )
-}
-
 pub(super) fn run_decision(paths: &Paths, action: DecisionCmd) -> Result<Out, RpcError> {
     match action {
-        DecisionCmd::List(p) => {
-            let r = call(paths, "decision.list", to(&p.params))?;
-            Ok(render(r, p.verbose))
+        DecisionCmd::TreePut(args) => {
+            let raw = std::fs::read_to_string(&args.file).map_err(|e| {
+                RpcError::invalid_params(format!("cannot read tree file {}: {e}", args.file.display()))
+            })?;
+            let tree: crate::orchestration::decision_tree::DecisionTree = serde_json::from_str(&raw)
+                .map_err(|e| RpcError::invalid_params(format!("tree file {} is not a DecisionTree: {e}", args.file.display())))?;
+            semantic_one(
+                paths,
+                "decision.tree_put",
+                to(&DecisionTreePutParams { tree, coordinator_token: args.coordinator_token }),
+                args.verbose,
+            )
         }
-        DecisionCmd::Open(args) => semantic_one(
+        DecisionCmd::Start(args) => semantic_one(
             paths,
-            "decision.open",
-            to(&DecisionOpenParams {
-                owner_agent_uuid: args.owner,
+            "decision.start",
+            to(&DecisionStartParams {
                 node_uuid: args.node,
-                group_uuid: args.group,
-                options: parse_options(args.options)?,
+                tree_id: args.tree,
+                wait_owner: args.owner,
+                ttl_seconds: args.ttl,
                 coordinator_token: args.coordinator_token,
             }),
             args.verbose,
         ),
-        DecisionCmd::Forward(args) => semantic_one(
+        DecisionCmd::Answer(args) => semantic_one(
             paths,
-            "decision.forward",
-            to(&DecisionForwardParams {
-                decision_id: args.decision_id,
-                actor_agent_uuid: args.actor,
-                target_agent_uuid: args.target,
+            "decision.answer",
+            to(&DecisionAnswerParams {
+                node_uuid: args.node,
+                slug: args.slug,
                 reason: args.reason,
                 coordinator_token: args.coordinator_token,
             }),
             args.verbose,
         ),
-        DecisionCmd::PostGroup(args) => semantic_one(
+        DecisionCmd::Escalate(args) => semantic_one(
             paths,
-            "decision.post_group",
-            to(&DecisionPostGroupParams {
-                decision_id: args.decision_id,
-                actor_agent_uuid: args.actor,
-                group_uuid: args.group,
+            "decision.escalate",
+            to(&DecisionEscalateParams {
+                node_uuid: args.node,
+                wait_owner: args.owner,
                 reason: args.reason,
                 coordinator_token: args.coordinator_token,
             }),
             args.verbose,
         ),
-        DecisionCmd::Claim(args) => semantic_one(
+        DecisionCmd::Tick(args) => semantic_one(
             paths,
-            "decision.claim",
-            to(&DecisionClaimParams {
-                decision_id: args.decision_id,
-                claimant_agent_uuid: args.claimant,
-                expected_revision: args.expected_revision,
-                coordinator_token: args.coordinator_token,
-            }),
+            "decision.tick",
+            to(&DecisionTickParams { now_ms: args.now_ms, coordinator_token: args.coordinator_token }),
             args.verbose,
         ),
+        DecisionCmd::Status(args) => {
+            let r = call(paths, "decision.status", to(&DecisionStatusParams { node_uuid: args.node }))?;
+            Ok(render(r, args.verbose))
+        }
     }
 }
 
@@ -417,12 +376,6 @@ mod tests {
         assert!(verbose.human.contains(id));
         assert_eq!(verbose.json, value);
 
-        let value = json!({"owner_handle": "worker-1", "decision_id": format!("{id}:1"), "short_id": "dec-1"});
-        let compact = render(value.clone(), false);
-        assert!(compact.human.contains("worker-1"));
-        assert!(!compact.human.contains(id));
-        assert_eq!(compact.json, value);
-        assert!(render(value, true).human.contains(id));
         let fallback = json!({"group": {"owner_agent_uuid": id}});
         assert!(render(fallback.clone(), false).human.contains(id));
         assert_eq!(render(fallback.clone(), false).json, fallback);
@@ -465,8 +418,8 @@ mod tests {
             AgentCmd::Parent(AgentParentArgs { verbose: true, .. })
         ));
         assert!(matches!(
-            Decision::try_parse_from(["decision", "list", "--verbose"]).unwrap().action,
-            DecisionCmd::List(DecisionListArgs { verbose: true, .. })
+            Decision::try_parse_from(["decision", "status", "--node", "node-1", "--verbose"]).unwrap().action,
+            DecisionCmd::Status(DecisionStatusArgs { verbose: true, .. })
         ));
         assert!(matches!(
             Group::try_parse_from(["group", "wake", "--group", "g", "--actor", "worker-1", "--verbose"])

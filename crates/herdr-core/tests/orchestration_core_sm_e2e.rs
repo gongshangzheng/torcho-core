@@ -17,6 +17,25 @@ fn long_conn(s: &Session) -> Conn {
     Conn { reader: std::io::BufReader::new(stream.try_clone().expect("clone")), writer: stream }
 }
 
+fn triage_tree() -> serde_json::Value {
+    json!({
+    "tree_id": "triage",
+    "root_id": "q1",
+    "max_depth": 2,
+    "timeout_action": "escalate",
+    "questions": {
+        "q1": {
+            "id": "q1",
+            "prompt": "Keep the API shape?",
+            "options": {
+                "keep-shape": {"kind": "leaf", "action": "continue"},
+                "break-shape": {"kind": "leaf", "action": "escalate"}
+            }
+        }
+    }
+    })
+}
+
 fn seed_core_state(s: &Session) {
     let dir = s.root.join("state/herdr-core/test/orchestration");
     std::fs::create_dir_all(&dir).expect("orchestration dir");
@@ -74,7 +93,7 @@ fn seed_core_state(s: &Session) {
 }
 
 #[test]
-fn core_sm_rpcs_enforce_compact_queries_two_stage_decisions_affinity_and_cas_claim() {
+fn core_sm_rpcs_enforce_compact_queries_decision_tree_exits_affinity_and_cas_claim() {
     let s = session_stopped();
     seed_core_state(&s);
     start(&s);
@@ -156,132 +175,60 @@ fn core_sm_rpcs_enforce_compact_queries_two_stage_decisions_affinity_and_cas_cla
 
     let denied = conn.call(
         8,
-        "decision.open",
+        "decision.tree_put",
         json!({
-            "owner_agent_uuid": "child-1",
-            "node_uuid": "node-1",
-            "group_uuid": "g-1",
-            "options": [{"option_id": "stay_solo", "meaning": "continue solo"}],
+            "tree": triage_tree(),
         }),
     );
     assert_eq!(denied["error"]["data"]["kind"], "role_denied", "{denied}");
 
-    let opened = conn.call(
+    let put = conn.call(
         9,
-        "decision.open",
-        json!({
-            "owner_agent_uuid": "child-1",
-            "node_uuid": "node-1",
-            "group_uuid": "g-1",
-            "options": [{"option_id": "stay_solo", "meaning": "continue solo"}],
-            "coordinator_token": COORDINATOR,
-        }),
+        "decision.tree_put",
+        json!({ "tree": triage_tree(), "coordinator_token": COORDINATOR }),
     );
-    let dec_short = opened["result"]["short_id"].as_str().expect("short_id").to_string();
-    assert_eq!(dec_short, "dec-1", "{opened}");
-    let opts: Vec<&str> = opened["result"]["decision"]["options"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|o| o["option_id"].as_str().unwrap())
-        .collect();
-    assert_eq!(opts, vec!["stay_solo", "unknown"]);
+    assert_eq!(put["result"]["tree_id"], "triage", "{put}");
 
-    let no_reason = conn.call(
+    let started = conn.call(
         10,
-        "decision.submit",
+        "decision.start",
         json!({
-            "decision_id": dec_short,
-            "actor_agent_uuid": "child-1",
-            "choice": "unknown",
-            "reason": "  ",
-            "coordinator_token": COORDINATOR,
-        }),
-    );
-    assert_eq!(no_reason["error"]["data"]["kind"], "reason_required", "{no_reason}");
-
-    let stage2 = conn.call(
-        11,
-        "decision.submit",
-        json!({
-            "decision_id": "dec-1",
-            "actor_agent_uuid": "child-1",
-            "choice": "unknown",
-            "reason": "need guidance",
-            "coordinator_token": COORDINATOR,
-        }),
-    );
-    assert_eq!(stage2["result"]["outcome"], "routing_required", "{stage2}");
-    let routing_id = stage2["result"]["short_id"].as_str().unwrap().to_string();
-    let routing_opts: Vec<&str> = stage2["result"]["routing_decision"]["options"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|o| o["option_id"].as_str().unwrap())
-        .collect();
-    assert_eq!(routing_opts, vec!["forward_parent", "post_group", "needs_authority"]);
-
-    let posted = conn.call(
-        12,
-        "decision.post_group",
-        json!({
-            "decision_id": routing_id,
-            "actor_agent_uuid": "child-1",
-            "group_uuid": "g-1",
-            "reason": "group triage",
-            "coordinator_token": COORDINATOR,
-        }),
-    );
-    let posted_key = posted["result"]["decision"]["key"]["owner_agent_uuid"].as_str().unwrap();
-    let posted_seq = posted["result"]["decision"]["key"]["seq"].as_u64().unwrap();
-    let posted_storage = format!("{posted_key}:{posted_seq}");
-    let winner = conn.call(
-        13,
-        "decision.claim",
-        json!({
-            "decision_id": posted_storage,
-            "claimant_agent_uuid": "peer-1",
-            "expected_revision": 0,
-            "coordinator_token": COORDINATOR,
-        }),
-    );
-    assert_eq!(winner["result"]["decision"]["decision_owner"], "peer-1", "{winner}");
-    let loser = conn.call(
-        14,
-        "decision.claim",
-        json!({
-            "decision_id": posted_storage,
-            "claimant_agent_uuid": "child-1",
-            "expected_revision": 1,
-            "coordinator_token": COORDINATOR,
-        }),
-    );
-    assert_eq!(loser["error"]["data"]["kind"], "decision_claim_conflict", "{loser}");
-
-    let opened2 = conn.call(
-        15,
-        "decision.open",
-        json!({
-            "owner_agent_uuid": "child-1",
             "node_uuid": "node-1",
-            "options": [{"option_id": "keep_working", "meaning": "keep going"}],
+            "tree_id": "triage",
+            "wait_owner": "human:owner-1",
+            "ttl_seconds": 3600,
             "coordinator_token": COORDINATOR,
         }),
     );
-    let dec2 = opened2["result"]["short_id"].as_str().unwrap().to_string();
-    let suspended = conn.call(
-        16,
-        "decision.submit",
-        json!({
-            "decision_id": dec2,
-            "actor_agent_uuid": "child-1",
-            "choice": "not_a_real_choice",
-            "reason": "misread menu",
-            "coordinator_token": COORDINATOR,
-        }),
+    assert_eq!(started["result"]["node_state"], "waiting", "{started}");
+    assert!(
+        started["result"]["pending_hint"]
+            .as_str()
+            .unwrap()
+            .starts_with("decision pending: triage/q1 (1/2) | Keep the API shape? | options: break-shape, keep-shape | expires_at="),
+        "{}",
+        started
     );
-    assert_eq!(suspended["result"]["outcome"], "suspended_needs_authority", "{suspended}");
-    assert_eq!(suspended["result"]["node_state"], "waiting", "{suspended}");
+
+    let unknown = conn.call(
+        11,
+        "decision.answer",
+        json!({ "node_uuid": "node-1", "slug": "not_a_real_choice", "coordinator_token": COORDINATOR }),
+    );
+    assert_eq!(unknown["error"]["data"]["kind"], "unknown_decision_option", "{unknown}");
+
+    let answered = conn.call(
+        12,
+        "decision.answer",
+        json!({ "node_uuid": "node-1", "slug": "break-shape", "coordinator_token": COORDINATOR }),
+    );
+    assert_eq!(answered["result"]["leaf_action"], "escalate", "{answered}");
+    assert_eq!(answered["result"]["node_state"], "waiting", "{answered}");
+    assert_eq!(answered["result"]["pending_hint"], json!(null), "{answered}");
+
+    let status = conn.call(13, "decision.status", json!({"node_uuid": "node-1"}));
+    assert_eq!(status["result"]["cursor"], json!(null), "{status}");
+    assert_eq!(status["result"]["pending_hint"], json!(null), "{status}");
 
     let state_path = s.root.join("state/herdr-core/test/orchestration").join(CORE_STATE_FILE);
     assert!(state_path.exists());

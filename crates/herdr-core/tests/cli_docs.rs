@@ -294,7 +294,7 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
     for example in [
         "torcho agent children planner-1",
         "torcho agent parent worker-1",
-        "torcho decide dec-1 --actor planner-1 --choice proceed --reason explicit",
+        "torcho decision answer --node node-1 --slug proceed",
     ] {
         assert!(check_torcho_span(example, &reference).is_ok(), "{example}");
     }

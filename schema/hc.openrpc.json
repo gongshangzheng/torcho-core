@@ -1286,327 +1286,103 @@
         ],
         "type": "object"
       },
-      "DecisionClaimState": {
-        "oneOf": [
-          {
-            "properties": {
-              "state": {
-                "const": "owned",
-                "type": "string"
-              }
-            },
-            "required": [
-              "state"
-            ],
-            "type": "object"
-          },
-          {
-            "properties": {
-              "state": {
-                "const": "unclaimed",
-                "type": "string"
-              }
-            },
-            "required": [
-              "state"
-            ],
-            "type": "object"
-          },
-          {
-            "properties": {
-              "state": {
-                "const": "claimed",
-                "type": "string"
-              },
-              "winner_agent_uuid": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "state",
-              "winner_agent_uuid"
-            ],
-            "type": "object"
-          }
-        ]
-      },
-      "DecisionKey": {
+      "DecisionAnswerResult": {
         "properties": {
-          "owner_agent_uuid": {
-            "type": "string"
-          },
-          "seq": {
-            "format": "uint64",
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "owner_agent_uuid",
-          "seq"
-        ],
-        "type": "object"
-      },
-      "DecisionListResult": {
-        "properties": {
-          "decisions": {
+          "chosen_path": {
             "items": {
-              "$ref": "#/components/schemas/DecisionRecord"
+              "type": "string"
             },
             "type": "array"
-          }
-        },
-        "required": [
-          "decisions"
-        ],
-        "type": "object"
-      },
-      "DecisionOpenOption": {
-        "properties": {
-          "meaning": {
-            "type": "string"
           },
-          "option_id": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "option_id",
-          "meaning"
-        ],
-        "type": "object"
-      },
-      "DecisionOption": {
-        "properties": {
-          "meaning": {
-            "type": "string"
-          },
-          "option_id": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "option_id",
-          "meaning"
-        ],
-        "type": "object"
-      },
-      "DecisionRecord": {
-        "properties": {
-          "claim_state": {
-            "$ref": "#/components/schemas/DecisionClaimState"
-          },
-          "decision_owner": {
-            "type": "string"
-          },
-          "group_uuid": {
-            "type": [
-              "string",
-              "null"
+          "cursor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DecisionCursor"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
-          "key": {
-            "$ref": "#/components/schemas/DecisionKey"
+          "leaf_action": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LeafAction"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "node_state": {
+            "$ref": "#/components/schemas/NodeState"
           },
           "node_uuid": {
             "type": "string"
           },
-          "options": {
-            "items": {
-              "$ref": "#/components/schemas/DecisionOption"
-            },
-            "type": "array"
-          },
-          "parent_decision_key": {
+          "pending_hint": {
             "type": [
               "string",
               "null"
             ]
+          }
+        },
+        "required": [
+          "node_uuid",
+          "node_state",
+          "chosen_path"
+        ],
+        "type": "object"
+      },
+      "DecisionCursor": {
+        "additionalProperties": false,
+        "properties": {
+          "chosen_path": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
-          "revision": {
+          "current_question_id": {
+            "type": "string"
+          },
+          "expires_at": {
+            "description": "Unix epoch milliseconds, supplied by the caller on start.",
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
-          "stage": {
-            "$ref": "#/components/schemas/DecisionStage"
-          },
-          "state": {
-            "$ref": "#/components/schemas/DecisionState"
+          "tree_id": {
+            "type": "string"
           }
         },
         "required": [
-          "key",
-          "node_uuid",
-          "stage",
-          "decision_owner",
-          "claim_state",
-          "options",
-          "state",
-          "revision"
+          "tree_id",
+          "current_question_id",
+          "chosen_path",
+          "expires_at"
         ],
         "type": "object"
       },
-      "DecisionStage": {
-        "enum": [
-          "initial",
-          "routing"
-        ],
-        "type": "string"
-      },
-      "DecisionState": {
-        "oneOf": [
-          {
-            "properties": {
-              "state": {
-                "const": "open",
-                "type": "string"
-              }
-            },
-            "required": [
-              "state"
-            ],
-            "type": "object"
-          },
-          {
-            "properties": {
-              "choice": {
-                "type": "string"
-              },
-              "decided_by": {
-                "type": "string"
-              },
-              "reason": {
-                "type": "string"
-              },
-              "state": {
-                "const": "decided",
-                "type": "string"
-              }
-            },
-            "required": [
-              "state",
-              "choice",
-              "reason",
-              "decided_by"
-            ],
-            "type": "object"
-          },
-          {
-            "properties": {
-              "invalid_choice": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "reason": {
-                "type": "string"
-              },
-              "state": {
-                "const": "suspended_needs_authority",
-                "type": "string"
-              }
-            },
-            "required": [
-              "state",
-              "reason"
-            ],
-            "type": "object"
-          },
-          {
-            "properties": {
-              "new_key": {
-                "type": "string"
-              },
-              "reason": {
-                "type": "string"
-              },
-              "state": {
-                "const": "forwarded",
-                "type": "string"
-              },
-              "to_agent_uuid": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "state",
-              "to_agent_uuid",
-              "new_key",
-              "reason"
-            ],
-            "type": "object"
-          },
-          {
-            "properties": {
-              "group_uuid": {
-                "type": "string"
-              },
-              "reason": {
-                "type": "string"
-              },
-              "state": {
-                "const": "routed_to_group",
-                "type": "string"
-              }
-            },
-            "required": [
-              "state",
-              "group_uuid",
-              "reason"
-            ],
-            "type": "object"
-          }
-        ]
-      },
-      "DecisionSubmitResult": {
+      "DecisionStatusResult": {
         "properties": {
-          "decision_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "invalid_choice": {
-            "type": [
-              "string",
-              "null"
+          "cursor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DecisionCursor"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "node_state": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/NodeState"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/NodeState"
           },
-          "outcome": {
+          "node_uuid": {
             "type": "string"
           },
-          "owner_handle": {
-            "type": "string"
-          },
-          "reason": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "routing_decision": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/DecisionRecord"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "short_id": {
+          "pending_hint": {
             "type": [
               "string",
               "null"
@@ -1614,27 +1390,100 @@
           }
         },
         "required": [
-          "outcome",
-          "owner_handle"
+          "node_uuid",
+          "node_state"
         ],
         "type": "object"
       },
-      "DecisionView": {
+      "DecisionTickItem": {
         "properties": {
-          "decision": {
-            "$ref": "#/components/schemas/DecisionRecord"
+          "action": {
+            "$ref": "#/components/schemas/LeafAction"
           },
-          "owner_handle": {
-            "type": "string"
+          "chosen_path": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
-          "short_id": {
+          "node_uuid": {
             "type": "string"
           }
         },
         "required": [
-          "decision",
-          "short_id",
-          "owner_handle"
+          "node_uuid",
+          "action",
+          "chosen_path"
+        ],
+        "type": "object"
+      },
+      "DecisionTickResult": {
+        "properties": {
+          "converged": {
+            "items": {
+              "$ref": "#/components/schemas/DecisionTickItem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "converged"
+        ],
+        "type": "object"
+      },
+      "DecisionTree": {
+        "additionalProperties": false,
+        "properties": {
+          "max_depth": {
+            "default": 3,
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "questions": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/QuestionNode"
+            },
+            "type": "object"
+          },
+          "root_id": {
+            "type": "string"
+          },
+          "timeout_action": {
+            "$ref": "#/components/schemas/LeafAction",
+            "default": "escalate"
+          },
+          "tree_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "tree_id",
+          "root_id",
+          "questions"
+        ],
+        "type": "object"
+      },
+      "DecisionTreePutResult": {
+        "properties": {
+          "max_depth": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "root_id": {
+            "type": "string"
+          },
+          "tree_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "tree_id",
+          "root_id",
+          "max_depth"
         ],
         "type": "object"
       },
@@ -2796,6 +2645,15 @@
         ],
         "type": "object"
       },
+      "LeafAction": {
+        "enum": [
+          "continue",
+          "replan",
+          "cancel",
+          "escalate"
+        ],
+        "type": "string"
+      },
       "ListResult": {
         "properties": {
           "hidden_finished": {
@@ -3810,6 +3668,44 @@
         ],
         "type": "object"
       },
+      "NextTarget": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "question",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "$ref": "#/components/schemas/LeafAction"
+              },
+              "kind": {
+                "const": "leaf",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "action"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "NodeState": {
         "enum": [
           "pending",
@@ -4479,6 +4375,29 @@
         "required": [
           "path",
           "bytes"
+        ],
+        "type": "object"
+      },
+      "QuestionNode": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "options": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/NextTarget"
+            },
+            "type": "object"
+          },
+          "prompt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "prompt",
+          "options"
         ],
         "type": "object"
       },
@@ -15327,28 +15246,56 @@
       }
     },
     {
-      "description": "List selector decisions persisted in core-state.json, optionally filtered by decision_owner.",
+      "description": "Register a static DecisionTree after the four validation rules (acyclic, max_depth <= 3, no dangling references, leaf action whitelist). Requires coordinator credentials.",
       "errors": [
         {
           "code": -32000,
           "data": {
-            "kind": "legacy_format_refused"
+            "kind": "role_denied"
           },
-          "message": "legacy_format_refused"
+          "message": "role_denied"
         },
         {
           "code": -32000,
           "data": {
-            "kind": "format_version_mismatch"
+            "kind": "decision_tree_cycle"
           },
-          "message": "format_version_mismatch"
+          "message": "decision_tree_cycle"
         },
         {
           "code": -32000,
           "data": {
-            "kind": "recovery_required"
+            "kind": "decision_tree_depth_exceeded"
           },
-          "message": "recovery_required"
+          "message": "decision_tree_depth_exceeded"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "decision_tree_dangling_ref"
+          },
+          "message": "decision_tree_dangling_ref"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "decision_tree_invalid_definition"
+          },
+          "message": "decision_tree_invalid_definition"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "decision_tree_invalid_action"
+          },
+          "message": "decision_tree_invalid_action"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
         },
         {
           "code": -32603,
@@ -15358,11 +15305,11 @@
           "message": "internal"
         }
       ],
-      "name": "decision.list",
+      "name": "decision.tree_put",
       "paramStructure": "by-name",
       "params": [
         {
-          "name": "owner_agent_uuid",
+          "name": "coordinator_token",
           "required": false,
           "schema": {
             "type": [
@@ -15370,17 +15317,24 @@
               "null"
             ]
           }
+        },
+        {
+          "name": "tree",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/DecisionTree"
+          }
         }
       ],
       "result": {
         "name": "result",
         "schema": {
-          "$ref": "#/components/schemas/DecisionListResult"
+          "$ref": "#/components/schemas/DecisionTreePutResult"
         }
       }
     },
     {
-      "description": "Open an initial Decision with business options and the single built-in unknown escape. Requires coordinator credentials.",
+      "description": "Start a DecisionCursor on an Active node and suspend it to Waiting(decision_pending); returns the one-line pending_hint. Requires coordinator credentials.",
       "errors": [
         {
           "code": -32000,
@@ -15406,9 +15360,16 @@
         {
           "code": -32000,
           "data": {
-            "kind": "legacy_format_refused"
+            "kind": "invalid_transition"
           },
-          "message": "legacy_format_refused"
+          "message": "invalid_transition"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "recovery_required"
+          },
+          "message": "recovery_required"
         },
         {
           "code": -32603,
@@ -15418,7 +15379,7 @@
           "message": "internal"
         }
       ],
-      "name": "decision.open",
+      "name": "decision.start",
       "paramStructure": "by-name",
       "params": [
         {
@@ -15432,7 +15393,115 @@
           }
         },
         {
-          "name": "group_uuid",
+          "description": "Node UUID or handle of the Active node that must stop at the choice point.",
+          "name": "node_uuid",
+          "required": true,
+          "schema": {
+            "description": "Node UUID or handle of the Active node that must stop at the choice point.",
+            "type": "string"
+          }
+        },
+        {
+          "name": "tree_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "description": "Seconds the first question stays answerable; the same deadline covers every later question. Default 3600.",
+          "name": "ttl_seconds",
+          "required": false,
+          "schema": {
+            "default": 3600,
+            "description": "Seconds the first question stays answerable; the same deadline covers every later question. Default 3600.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "description": "Principal recorded as `wait_owner`, as `human:<id>` or `agent:<uuid>`.",
+          "name": "wait_owner",
+          "required": true,
+          "schema": {
+            "description": "Principal recorded as `wait_owner`, as `human:<id>` or `agent:<uuid>`.",
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/DecisionAnswerResult"
+        }
+      }
+    },
+    {
+      "description": "Answer the current question with a declared slug: advance the cursor or execute the leaf exit (continue, replan, cancel, escalate). Requires coordinator credentials.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unknown_decision_option"
+          },
+          "message": "unknown_decision_option"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "decision_cursor_expired"
+          },
+          "message": "decision_cursor_expired"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_transition"
+          },
+          "message": "invalid_transition"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "recovery_required"
+          },
+          "message": "recovery_required"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "decision.answer",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "coordinator_token",
           "required": false,
           "schema": {
             "type": [
@@ -15449,116 +15518,24 @@
           }
         },
         {
-          "name": "options",
-          "required": true,
-          "schema": {
-            "items": {
-              "$ref": "#/components/schemas/DecisionOpenOption"
-            },
-            "type": "array"
-          }
-        },
-        {
-          "name": "owner_agent_uuid",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/DecisionView"
-        }
-      }
-    },
-    {
-      "description": "Submit a reasoned decision choice; unknown reveals Stage-2 routing, invalid choices suspend to Waiting(needs_authority). Requires coordinator credentials.",
-      "errors": [
-        {
-          "code": -32000,
-          "data": {
-            "kind": "role_denied"
-          },
-          "message": "role_denied"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "not_found"
-          },
-          "message": "not_found"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "reason_required"
-          },
-          "message": "reason_required"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "decision_claim_conflict"
-          },
-          "message": "decision_claim_conflict"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "invalid_transition"
-          },
-          "message": "invalid_transition"
-        },
-        {
-          "code": -32603,
-          "data": {
-            "kind": "internal"
-          },
-          "message": "internal"
-        }
-      ],
-      "name": "decision.submit",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "name": "actor_agent_uuid",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        },
-        {
-          "name": "choice",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        },
-        {
-          "name": "coordinator_token",
-          "required": false,
-          "schema": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        {
-          "description": "Storage key `<owner>:<seq>` or local short id `dec-<N>` paired with `actor_agent_uuid`.",
-          "name": "decision_id",
-          "required": true,
-          "schema": {
-            "description": "Storage key `<owner>:<seq>` or local short id `dec-<N>` paired with `actor_agent_uuid`.",
-            "type": "string"
-          }
-        },
-        {
+          "description": "Audit reason kept by the answer path; required when the slug lands on an escalate leaf.",
           "name": "reason",
+          "required": false,
+          "schema": {
+            "default": null,
+            "description": "Audit reason kept by the answer path; required when the slug lands on an escalate leaf.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Option slug declared by the current question.",
+          "name": "slug",
           "required": true,
           "schema": {
+            "description": "Option slug declared by the current question.",
             "type": "string"
           }
         }
@@ -15566,12 +15543,12 @@
       "result": {
         "name": "result",
         "schema": {
-          "$ref": "#/components/schemas/DecisionSubmitResult"
+          "$ref": "#/components/schemas/DecisionAnswerResult"
         }
       }
     },
     {
-      "description": "Atomically forward an open Decision to parent_agent_uuid, a same-Group member, or Group.owner_agent_uuid. Requires coordinator credentials.",
+      "description": "Hand the unresolved cursor to Waiting(needs_authority, Principal), keeping tree_id and chosen_path in return_point. Requires coordinator credentials.",
       "errors": [
         {
           "code": -32000,
@@ -15588,25 +15565,18 @@
           "message": "not_found"
         },
         {
-          "code": -32000,
+          "code": -32602,
           "data": {
-            "kind": "reason_required"
+            "kind": "invalid_params"
           },
-          "message": "reason_required"
+          "message": "invalid_params"
         },
         {
           "code": -32000,
           "data": {
-            "kind": "self_verification_denied"
+            "kind": "recovery_required"
           },
-          "message": "self_verification_denied"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "invalid_transition"
-          },
-          "message": "invalid_transition"
+          "message": "recovery_required"
         },
         {
           "code": -32603,
@@ -15616,16 +15586,9 @@
           "message": "internal"
         }
       ],
-      "name": "decision.forward",
+      "name": "decision.escalate",
       "paramStructure": "by-name",
       "params": [
-        {
-          "name": "actor_agent_uuid",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        },
         {
           "name": "coordinator_token",
           "required": false,
@@ -15637,7 +15600,7 @@
           }
         },
         {
-          "name": "decision_id",
+          "name": "node_uuid",
           "required": true,
           "schema": {
             "type": "string"
@@ -15651,7 +15614,7 @@
           }
         },
         {
-          "name": "target_agent_uuid",
+          "name": "wait_owner",
           "required": true,
           "schema": {
             "type": "string"
@@ -15661,12 +15624,12 @@
       "result": {
         "name": "result",
         "schema": {
-          "$ref": "#/components/schemas/DecisionView"
+          "$ref": "#/components/schemas/DecisionStatusResult"
         }
       }
     },
     {
-      "description": "Post an open Decision into an Active Group as Unclaimed for single-winner CAS claim. Requires coordinator credentials.",
+      "description": "Converge every cursor whose expires_at has passed to its timeout_action (default escalate) in node order. Requires coordinator credentials.",
       "errors": [
         {
           "code": -32000,
@@ -15678,23 +15641,9 @@
         {
           "code": -32000,
           "data": {
-            "kind": "not_found"
+            "kind": "recovery_required"
           },
-          "message": "not_found"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "reason_required"
-          },
-          "message": "reason_required"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "invalid_transition"
-          },
-          "message": "invalid_transition"
+          "message": "recovery_required"
         },
         {
           "code": -32603,
@@ -15704,16 +15653,9 @@
           "message": "internal"
         }
       ],
-      "name": "decision.post_group",
+      "name": "decision.tick",
       "paramStructure": "by-name",
       "params": [
-        {
-          "name": "actor_agent_uuid",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        },
         {
           "name": "coordinator_token",
           "required": false,
@@ -15725,128 +15667,67 @@
           }
         },
         {
-          "name": "decision_id",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        },
-        {
-          "name": "group_uuid",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        },
-        {
-          "name": "reason",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/DecisionView"
-        }
-      }
-    },
-    {
-      "description": "Claim an Unclaimed Group Decision via atomic single-winner CAS. Requires coordinator credentials.",
-      "errors": [
-        {
-          "code": -32000,
-          "data": {
-            "kind": "role_denied"
-          },
-          "message": "role_denied"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "not_found"
-          },
-          "message": "not_found"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "revision_conflict"
-          },
-          "message": "revision_conflict"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "decision_claim_conflict"
-          },
-          "message": "decision_claim_conflict"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "self_verification_denied"
-          },
-          "message": "self_verification_denied"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "invalid_transition"
-          },
-          "message": "invalid_transition"
-        },
-        {
-          "code": -32603,
-          "data": {
-            "kind": "internal"
-          },
-          "message": "internal"
-        }
-      ],
-      "name": "decision.claim",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "name": "claimant_agent_uuid",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        },
-        {
-          "name": "coordinator_token",
+          "description": "Only cursors whose `expires_at` is at or before this instant converge; default is now.",
+          "name": "now_ms",
           "required": false,
           "schema": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        {
-          "name": "decision_id",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        },
-        {
-          "name": "expected_revision",
-          "required": true,
-          "schema": {
+            "description": "Only cursors whose `expires_at` is at or before this instant converge; default is now.",
             "format": "uint64",
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         }
       ],
       "result": {
         "name": "result",
         "schema": {
-          "$ref": "#/components/schemas/DecisionView"
+          "$ref": "#/components/schemas/DecisionTickResult"
+        }
+      }
+    },
+    {
+      "description": "Return the node's cursor and the single-line pending_hint, or neither once the cursor has converged.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "recovery_required"
+          },
+          "message": "recovery_required"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "decision.status",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "node_uuid",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/DecisionStatusResult"
         }
       }
     },

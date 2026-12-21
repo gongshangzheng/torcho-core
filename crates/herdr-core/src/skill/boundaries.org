@@ -55,7 +55,7 @@
   ~torcho workspace remove~；合入与移除都不自动解决冲突。物理删除工作区只由
   派发该运行的协调者或会话所有者在收尾时负责，工作者只提交与报告，不删除自己
   的工作区。
-- *~torcho ls~ / ~get~ / ~wait~ / ~decide~ / ~report~*：
+- *~torcho ls~ / ~get~ / ~wait~ / ~decision~ / ~report~*：
   读取运行状态、等待收敛、记录人工裁定与报告处置、按门禁收割与关闭记录。
   一次 ~delegate~ 可用有序 ~steps~（或 ~--chain~ JSON 文件）提交 2 至 16 步
   任务链：整条链共享一个终端、工作区与角色，每步单独声明任务、写域、
@@ -135,7 +135,7 @@ tspec 驱动的跨 worktree 任务运行、写作用域与资源仲裁、租约�
 
 协调者按波执行时，每一步都落回现有的两条命令面：用 ~tspec~ 选出叶子并
 在写回前校验证据，用 ~torcho graph~ 检查就绪与冲突，用 ~torcho delegate~ 委派
-互斥叶子，用 ~torcho wait~ / ~ls~ 等待收敛，用 ~torcho decide~ 记录人工裁定，
+互斥叶子，用 ~torcho wait~ / ~ls~ 等待收敛，用 ~torcho decision answer~ 记录人工裁定，
 再用 ~core_sm~ 自动收尾已满足门禁的运行记录，最后才用 ~tspec~
 写回证据与推进下一波。内部状态收尾不删除物理 worktree；需要
 移除工作区时，由协调者先确认分支已合入或已记录放弃且产物已移出工作区、终端与进程

@@ -331,24 +331,24 @@ methods! { Ctx<'_>;
     "agent.parent" => orchestration::agent_parent, AgentParentParams => AgentParentResult,
         "Query the persisted immutable parent_agent_uuid summary for one Agent.",
         errors ["not_found", "legacy_format_refused", "format_version_mismatch", "recovery_required", "internal"];
-    "decision.list" => orchestration::decision_list, DecisionListParams => DecisionListResult,
-        "List selector decisions persisted in core-state.json, optionally filtered by decision_owner.",
-        errors ["legacy_format_refused", "format_version_mismatch", "recovery_required", "internal"];
-    "decision.open" => orchestration::decision_open, DecisionOpenParams => DecisionView,
-        "Open an initial Decision with business options and the single built-in unknown escape. Requires coordinator credentials.",
-        errors ["role_denied", "not_found", "invalid_params", "legacy_format_refused", "internal"];
-    "decision.submit" => orchestration::decision_submit, DecisionSubmitParams => DecisionSubmitResult,
-        "Submit a reasoned decision choice; unknown reveals Stage-2 routing, invalid choices suspend to Waiting(needs_authority). Requires coordinator credentials.",
-        errors ["role_denied", "not_found", "reason_required", "decision_claim_conflict", "invalid_transition", "internal"];
-    "decision.forward" => orchestration::decision_forward, DecisionForwardParams => DecisionView,
-        "Atomically forward an open Decision to parent_agent_uuid, a same-Group member, or Group.owner_agent_uuid. Requires coordinator credentials.",
-        errors ["role_denied", "not_found", "reason_required", "self_verification_denied", "invalid_transition", "internal"];
-    "decision.post_group" => orchestration::decision_post_group, DecisionPostGroupParams => DecisionView,
-        "Post an open Decision into an Active Group as Unclaimed for single-winner CAS claim. Requires coordinator credentials.",
-        errors ["role_denied", "not_found", "reason_required", "invalid_transition", "internal"];
-    "decision.claim" => orchestration::decision_claim, DecisionClaimParams => DecisionView,
-        "Claim an Unclaimed Group Decision via atomic single-winner CAS. Requires coordinator credentials.",
-        errors ["role_denied", "not_found", "revision_conflict", "decision_claim_conflict", "self_verification_denied", "invalid_transition", "internal"];
+    "decision.tree_put" => orchestration::decision_tree_put, DecisionTreePutParams => DecisionTreePutResult,
+        "Register a static DecisionTree after the four validation rules (acyclic, max_depth <= 3, no dangling references, leaf action whitelist). Requires coordinator credentials.",
+        errors ["role_denied", "decision_tree_cycle", "decision_tree_depth_exceeded", "decision_tree_dangling_ref", "decision_tree_invalid_definition", "decision_tree_invalid_action", "invalid_params", "internal"];
+    "decision.start" => orchestration::decision_start, DecisionStartParams => DecisionAnswerResult,
+        "Start a DecisionCursor on an Active node and suspend it to Waiting(decision_pending); returns the one-line pending_hint. Requires coordinator credentials.",
+        errors ["role_denied", "not_found", "invalid_params", "invalid_transition", "recovery_required", "internal"];
+    "decision.answer" => orchestration::decision_answer, DecisionAnswerParams => DecisionAnswerResult,
+        "Answer the current question with a declared slug: advance the cursor or execute the leaf exit (continue, replan, cancel, escalate). Requires coordinator credentials.",
+        errors ["role_denied", "not_found", "unknown_decision_option", "decision_cursor_expired", "invalid_params", "invalid_transition", "recovery_required", "internal"];
+    "decision.escalate" => orchestration::decision_escalate, DecisionEscalateParams => DecisionStatusResult,
+        "Hand the unresolved cursor to Waiting(needs_authority, Principal), keeping tree_id and chosen_path in return_point. Requires coordinator credentials.",
+        errors ["role_denied", "not_found", "invalid_params", "recovery_required", "internal"];
+    "decision.tick" => orchestration::decision_tick, DecisionTickParams => DecisionTickResult,
+        "Converge every cursor whose expires_at has passed to its timeout_action (default escalate) in node order. Requires coordinator credentials.",
+        errors ["role_denied", "recovery_required", "internal"];
+    "decision.status" => orchestration::decision_status, DecisionStatusParams => DecisionStatusResult,
+        "Return the node's cursor and the single-line pending_hint, or neither once the cursor has converged.",
+        errors ["not_found", "recovery_required", "internal"];
     "group.create" => orchestration::group_create, GroupCreateParams => GroupView,
         "Create a mode-bound Group; claim_board and best_of_n require an objective acceptance_gate. Requires coordinator credentials.",
         errors ["role_denied", "owner_required", "acceptance_required", "invalid_transition", "internal"];

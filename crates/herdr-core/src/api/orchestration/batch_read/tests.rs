@@ -202,6 +202,7 @@ fn run_snapshots_come_from_latest_attempt_and_new_entity_rows() {
             acceptance_gate: None,
             code_writers: Default::default(),
             deterministic_receipt: None,
+            decision_cursor: None,
         })
         .unwrap();
     let mut worker = agent("renamed-agent", AgentState::Active, Some("wt-1"));

@@ -83,35 +83,40 @@ fn handles_resolve_and_survive_restart() {
         let result = conn.call(3, "agent.parent", json!({"agent_uuid": id}));
         assert_eq!(result["error"]["data"]["kind"], "not_found", "{result}");
     }
+    let tree = json!({
+        "tree_id": "triage", "root_id": "q1", "max_depth": 1, "timeout_action": "escalate",
+        "questions": {"q1": {"id": "q1", "prompt": "Proceed?", "options": {"yes": {"kind": "leaf", "action": "continue"}}}}
+    });
+    let put = conn.call(3, "decision.tree_put", json!({"tree": tree, "coordinator_token": COORDINATOR}));
+    assert_eq!(put["result"]["tree_id"], "triage", "{put}");
     for id in ["99999999-9999-4999-8999-999999999999", "node-99"] {
         let result = conn.call(
-            3,
-            "decision.open",
-            json!({"owner_agent_uuid": CHILD, "node_uuid": id,
-            "options": [{"option_id": "yes", "meaning": "proceed"}], "coordinator_token": COORDINATOR}),
+            4,
+            "decision.start",
+            json!({"node_uuid": id, "tree_id": "triage", "wait_owner": "human:owner-1", "coordinator_token": COORDINATOR}),
         );
         assert_eq!(result["error"]["data"]["kind"], "not_found", "{result}");
     }
-    let opened = conn.call(
-        4,
-        "decision.open",
-        json!({"owner_agent_uuid": "worker-1", "node_uuid": "node-1",
-        "options": [{"option_id": "yes", "meaning": "proceed"}], "coordinator_token": COORDINATOR}),
-    );
-    assert_eq!(opened["result"]["owner_handle"], "worker-1", "{opened}");
-    let submitted = conn.call(
+    let started = conn.call(
         5,
-        "decision.submit",
-        json!({"decision_id": "dec-1", "actor_agent_uuid": CHILD,
-        "choice": "yes", "reason": "proceed", "coordinator_token": COORDINATOR}),
+        "decision.start",
+        json!({"node_uuid": "node-1", "tree_id": "triage", "wait_owner": "human:owner-1", "coordinator_token": COORDINATOR}),
     );
-    assert_eq!(submitted["result"]["owner_handle"], "worker-1", "{submitted}");
-    assert_eq!(submitted["result"]["decision_id"], format!("{CHILD}:1"), "{submitted}");
+    assert_eq!(started["result"]["node_state"], "waiting", "{started}");
+    assert!(
+        started["result"]["pending_hint"]
+            .as_str()
+            .unwrap()
+            .starts_with("decision pending: triage/q1 (1/1) | Proceed? | options: yes | expires_at="),
+        "{started}"
+    );
     drop(conn);
     s.json(&["server", "stop"]);
     start(&s);
     let result = s.connect().call(6, "agent.parent", json!({"agent_uuid": "worker-1"}));
     assert_eq!(result["result"]["parent"]["id"], PARENT, "{result}");
+    let status = s.connect().call(7, "decision.status", json!({"node_uuid": "node-1"}));
+    assert_eq!(status["result"]["cursor"]["current_question_id"], "q1", "{status}");
 }
 
 #[test]
@@ -149,9 +154,9 @@ fn duplicate_import_reports_all_candidates() {
     assert!(message.contains(PARENT) && message.contains(CHILD), "{result}");
     let result = s.connect().call(
         2,
-        "decision.open",
-        json!({"owner_agent_uuid": PARENT, "node_uuid": "node-1",
-        "options": [{"option_id": "yes", "meaning": "proceed"}], "coordinator_token": COORDINATOR}),
+        "decision.start",
+        json!({"node_uuid": "node-1", "tree_id": "triage", "wait_owner": "human:owner-1",
+        "coordinator_token": COORDINATOR}),
     );
     assert_eq!(result["error"]["data"]["kind"], "invalid_params", "{result}");
     let message = result["error"]["message"].as_str().unwrap();

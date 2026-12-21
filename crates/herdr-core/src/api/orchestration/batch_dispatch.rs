@@ -318,6 +318,7 @@ fn stage_entities(
             acceptance_gate: config.accept.clone(),
             code_writers: BTreeSet::new(),
             deterministic_receipt: None,
+            decision_cursor: None,
         })?;
         snapshot.core.insert_agent(AgentRow {
             agent_uuid: agent_uuid.clone(),

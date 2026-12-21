@@ -1,4 +1,3 @@
-use crate::orchestration::core_store::validate_option_slug;
 use crate::rpc::RpcError;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -53,13 +52,21 @@ pub fn is_canonical_id(raw: &str) -> bool {
     is_hyphenated_uuid(raw) || is_random_hex_id(raw)
 }
 
+fn is_handle_slug(slug: &str) -> bool {
+    slug.len() >= 2
+        && !slug.contains('-')
+        && !slug.starts_with('_')
+        && !slug.ends_with('_')
+        && slug.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
 pub fn role_token(role: &str) -> Result<String, RpcError> {
     let trimmed = role.trim();
-    validate_option_slug(trimmed).map_err(|_| {
-        RpcError::invalid_params(format!(
+    if !is_handle_slug(trimmed) {
+        return Err(RpcError::invalid_params(format!(
             "role {role:?} cannot form a semantic handle (must match [a-z0-9_], length >= 2, no hyphens or edge underscores)"
-        ))
-    })?;
+        )));
+    }
     if is_random_hex_id(trimmed) {
         return Err(RpcError::invalid_params(format!(
             "role {role:?} cannot form a semantic handle because it looks like a canonical hex id"

@@ -75,8 +75,8 @@ Upstream detaches the planner when its tspec change is complete: `torcho graph
 <change> <checkout>` shows every leaf in a terminal state (`done`,
 `cancelled`, or `aborted`), or the change itself archived. Exit is then two
 commands in order: `torcho kill <run_id>` ends the terminal, and
-`torcho decide dec-1 --actor <agent_uuid> --choice <slug> --reason '<why>'`
-terminates the record from the killed park, releases the write lease through
+`torcho decision answer --node <run_id> --slug <option>` (after
+`torcho decision start --node <run_id> --tree <tree_id> --owner human:<id>`) terminates the record from the killed park, releases the write lease through
 the audited path, and deletes the role file. Reclaim policy governs only the
 run record (`never` keeps it out of automatic reclaim), and the record and its
 rounds remain as history. No policy or internal completion
@@ -89,13 +89,13 @@ holds (including untracked files).
 torcho get <run_id>                 # rounds[] shows each ended turn
 torcho send <run_id> 'Update the plan for the remaining tasks'
 torcho kill <run_id>
-torcho decide dec-1 --actor <agent_uuid> --choice <slug> --reason 'change complete'
+torcho decision answer --node <run_id> --slug change_complete
 ```
 
 An ordered chain reuses the turn model: each step's prompt is sent once when
 the terminal reports OSC 7501 status, its turn end marks that step verifying,
 and its acceptance runs serially before the next step activates. A failed step
-parks in `Waiting(needs_authority)`; `decide retry` clears and retries only that step. After
+parks in `Waiting(needs_authority)`; `torcho decision answer --slug retry_step` clears and retries only that step. After
 the final step verifies the run reports chain completion and retains its live
 terminal until `torcho kill`. Only an observed exit plus complete step evidence
 allows `Verified`; an incomplete chain parks on exit or kill and refuses reap,

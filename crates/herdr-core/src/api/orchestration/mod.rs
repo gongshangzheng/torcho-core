@@ -296,8 +296,8 @@ mod window;
 mod workspace;
 
 pub(in crate::api) use core_sm_api::{
-    agent_children, agent_parent, decision_claim, decision_forward, decision_list, decision_open, decision_post_group,
-    decision_submit, group_claim, group_create, group_wake,
+    agent_children, agent_parent, decision_answer, decision_escalate, decision_start, decision_status,
+    decision_tick, decision_tree_put, group_claim, group_create, group_wake,
 };
 pub(in crate::api) use delegate::*;
 pub(in crate::api) use handoff::*;

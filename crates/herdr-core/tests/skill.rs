@@ -64,7 +64,7 @@ fn the_torcho_stub_is_a_valid_skill_pointing_to_torcho_skill() {
     assert_eq!(lines.next(), Some("---"));
     assert!(stub.contains("torcho --skill"), "the stub points to its own manual");
     assert!(stub.contains("hc --skill"), "the stub points terminal work to hc");
-    for needle in ["planner-1", "node-1", "UUID", "current core", "FORMAT_VERSION 2", "core-state.json"] {
+    for needle in ["planner-1", "node-1", "UUID", "current core", "FORMAT_VERSION 3", "core-state.json"] {
         assert!(stub.contains(needle), "the stub misses {needle:?}");
     }
     assert!(stub.contains("subordinate role"), "the stub names planner delegation");
@@ -223,7 +223,8 @@ fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
         "desktop_space_unavailable",
         "- **Chain.**",
         "--chain",
-        "torcho decide",
+        "torcho decision answer",
+        "decision pending:",
     ] {
         assert!(SKILL.contains(needle), "supervision manual misses {needle:?}");
     }
@@ -300,7 +301,7 @@ fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
         "record the calling terminal as `parent_terminal`",
         "OSC 7501",
         "ordered chain",
-        "torcho decide",
+        "torcho decision answer",
         "observed exit plus complete step evidence",
     ] {
         assert!(LIFECYCLE_AND_ROUNDS.contains(needle), "lifecycle reference misses {needle:?}");
@@ -577,7 +578,7 @@ fn supervision_manual_limits_description_pointers_and_reference_details() {
         "single-writer exclusivity",
         "readiness and conflicts",
         "declared acceptance commands",
-        "torcho decide",
+        "torcho decision",
         "orphans",
         "parent terminal exit",
         "多代理监督派发",
@@ -851,7 +852,7 @@ fn torcho_skill_prints_supervision_source_offline() {
         "550e8400-e29b-41d4-a716-446655440000",
         "UUID",
         "current core",
-        "FORMAT_VERSION 2",
+        "FORMAT_VERSION 3",
         "core-state.json",
         "automatically migrate",
     ] {

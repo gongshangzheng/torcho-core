@@ -94,8 +94,9 @@ fn definition_error(kind: &str, message: impl Into<String>) -> RpcError {
     RpcError::new(kind, message, "fix the decision tree definition and re-register it with `decision.tree_put`")
 }
 
-/// Option slugs are semantic snake_case names: lowercase letters, digits, and
-/// underscores, at least two characters, not a UUID, with a semantic word.
+/// Option slugs are semantic names: lowercase letters, digits, underscores and
+/// hyphens (snake_case or kebab-case), at least two characters, not a UUID,
+/// with a semantic word. External tspec slugs such as `keep-shape` pass as-is.
 pub fn validate_option_slug(slug: &str) -> Result<(), RpcError> {
     if slug.len() < MIN_OPTION_SLUG_LEN {
         return Err(definition_error(
@@ -109,10 +110,10 @@ pub fn validate_option_slug(slug: &str) -> Result<(), RpcError> {
             format!("decision option slug {slug:?} must be a semantic name, not a UUID"),
         ));
     }
-    if !slug.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') {
+    if !slug.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-') {
         return Err(definition_error(
             KIND_DECISION_TREE_INVALID_DEFINITION,
-            format!("decision option slug {slug:?} must use lowercase letters, digits, and underscores only"),
+            format!("decision option slug {slug:?} must use lowercase letters, digits, underscores, and hyphens only"),
         ));
     }
     if !slug.as_bytes().windows(2).any(|w| w[0].is_ascii_lowercase() && w[1].is_ascii_lowercase()) {

@@ -13,7 +13,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 #[allow(dead_code)]
-const CHAIN_PARK_RELEASE: &str = "address the named chain condition, then `torcho decide <dec-N> --choice <slug> --reason ...`";
+const CHAIN_PARK_RELEASE: &str = "address the named chain condition, then answer the pending question with `torcho decision answer --node <node> --slug <slug>`";
 
 #[derive(Clone)]
 enum Phase {

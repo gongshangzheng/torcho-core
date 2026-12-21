@@ -15,7 +15,7 @@ use crate::terminals::Terminal;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-pub const RELEASE_CONDITION: &str = "a torcho decide <dec-N> --choice <slug> --reason ... decision";
+pub const RELEASE_CONDITION: &str = "a torcho decision answer --node <node> --slug <slug> decision";
 pub const AUTHORITY_RELEASE_CONDITION: &str =
     "a valid authority approval (waitReason = needs_authority) with a non-empty reason and basis";
 

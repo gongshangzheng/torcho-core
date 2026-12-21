@@ -1,6 +1,6 @@
 ---
 name: torcho
-description: "Use torcho whenever work needs supervised multi-agent delegation: delegate a tspec change, task, or task set into isolated worktrees with single-writer exclusivity, verify declared acceptance commands and record needs_authority decisions, query agent children/parent, submit two-stage unknown decisions with torcho decide, manage mode-bound groups, take over orphans after a parent terminal exits (ls --handover, delegate --workspace), or recover, doctor, and board runs; also for offline torcho --skill and torcho skill install/check."
+description: "Use torcho whenever work needs supervised multi-agent delegation: delegate a tspec change, task, or task set into isolated worktrees with single-writer exclusivity, verify declared acceptance commands and record needs_authority decisions, query agent children/parent, walk static decision trees with torcho decision (tree-put/start/answer/escalate/tick/status), manage mode-bound groups, take over orphans after a parent terminal exits (ls --handover, delegate --workspace), or recover, doctor, and board runs; also for offline torcho --skill and torcho skill install/check."
 ---
 
 This skill is for torcho, the supervised-run command surface over herdr-core.
@@ -57,18 +57,21 @@ For the Herdr window (spaces, tabs, layouts, mods, what is shown), use
 Agent handles use `<role>-<seq>`, such as `planner-1`; node handles use
 `node-<seq>`, such as `node-1`. Handles have meaning only in the current core;
 the full UUID remains valid wherever a handle is accepted (for example
-`550e8400-e29b-41d4-a716-446655440000`). FORMAT_VERSION 2 does not automatically
-migrate an older `core-state.json`; use a v2 state file.
+`550e8400-e29b-41d4-a716-446655440000`). FORMAT_VERSION 3 does not automatically
+migrate an older `core-state.json`; a v2 state file is refused with
+`format_version_mismatch`.
 
 Roles are composable permission template abstractions: runtime gates check
 active grants only, prompts (including `identity_prompt`) are one-way read-only
 summaries that never grant authority, `ask` suspends with `needs_authority` for
 a single-use scoped approval, and `deny` returns `permission_denied` and cannot
 be requested. Core state-machine commands expose `torcho agent children/parent`
-(compact by default), `torcho decide` (per-owner `dec-<N>`, two-stage
-`unknown` routing, mandatory `--reason`, invalid choice -> `Waiting(needs_authority)`),
-`torcho decision` (`list`/`open`/`forward`/`post-group`/`claim` with single-winner Group CAS claim), and `torcho group` (`hierarchical`/`claim_board`/`best_of_n`
-with affinity checks). OS sandbox flags on `torcho delegate` are `--sandbox`
+(compact by default), `torcho decision` (`tree-put --file`, `start --node --tree --owner`,
+`answer --node --slug`, `escalate --node --owner --reason`, `tick`, `status --node`) driven by
+static `DecisionTree` definitions (acyclic, depth <= 3, leaf actions `continue`/`replan`/`cancel`/`escalate`,
+default timeout `escalate` to `Waiting(needs_authority)`), and `torcho group` (`hierarchical`/`claim_board`/`best_of_n`
+with affinity checks). While a question is pending every answer or status response carries exactly one
+`decision pending: <tree>/<question> (<depth>/<max>) | <prompt> | options: ... | expires_at=<ms>` line. OS sandbox flags on `torcho delegate` are `--sandbox`
 (`readonly` | `workspace-write-offline`), `--sandbox-git-commit`,
 `--sandbox-proxy-lock`, and `--sandbox-network`. `torcho graph` prints a
 minimalist Mermaid `flowchart LR` + 1-line summary by default (`--json` emits

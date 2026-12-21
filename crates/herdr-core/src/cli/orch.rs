@@ -53,8 +53,6 @@ enum Cmd {
     Wait(RunWaitParams),
     /// Kill the terminal bound to a run.
     Kill(RunIdParams),
-    /// Submit a reasoned decision (`torcho decide <dec-N> --choice <slug> --reason "..."`).
-    Decide(super::core_sm::DecisionSubmitArgs),
     /// Record a report disposition for one attempt. Never verifies.
     Report(RunReportParams),
     /// Reconcile the whole layer: prints a plan by default, --apply acts.
@@ -87,7 +85,7 @@ enum Cmd {
         #[command(subcommand)]
         action: super::core_sm::AgentCmd,
     },
-    /// Selector decisions: dec-<N>, two-stage unknown routing, forward, and CAS claim.
+    /// Static decision trees: register, start a cursor on a node, answer, escalate, tick timeouts, status.
     Decision {
         #[command(subcommand)]
         action: super::core_sm::DecisionCmd,
@@ -554,7 +552,6 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
         }
         Cmd::Wait(p) => one(&paths, "run.wait", to(&p))?,
         Cmd::Kill(p) => one(&paths, "run.kill", to(&p))?,
-        Cmd::Decide(args) => super::core_sm::run_decision_submit(&paths, args)?,
         Cmd::Report(p) => one(&paths, "run.report", to(&p))?,
         Cmd::Recover(p) => one(&paths, "run.recover", to(&p))?,
         Cmd::Workspace { action } => match action {
@@ -1363,7 +1360,6 @@ mod tests {
             ("send".into(), "run.send"),
             ("wait".into(), "run.wait"),
             ("kill".into(), "run.kill"),
-            ("decide".into(), "decision.submit"),
             ("report".into(), "run.report"),
             ("recover".into(), "run.recover"),
             ("workspace create".into(), "workspace.create"),
@@ -1383,11 +1379,12 @@ mod tests {
             ("swarm monitor".into(), "swarm.monitor"),
             ("agent children".into(), "agent.children"),
             ("agent parent".into(), "agent.parent"),
-            ("decision list".into(), "decision.list"),
-            ("decision open".into(), "decision.open"),
-            ("decision forward".into(), "decision.forward"),
-            ("decision post-group".into(), "decision.post_group"),
-            ("decision claim".into(), "decision.claim"),
+            ("decision tree-put".into(), "decision.tree_put"),
+            ("decision start".into(), "decision.start"),
+            ("decision answer".into(), "decision.answer"),
+            ("decision escalate".into(), "decision.escalate"),
+            ("decision tick".into(), "decision.tick"),
+            ("decision status".into(), "decision.status"),
             ("group create".into(), "group.create"),
             ("group claim".into(), "group.claim"),
             ("group wake".into(), "group.wake"),
@@ -1548,6 +1545,7 @@ mod tests {
             "reap",
             "resume",
             "decide",
+            "decision",
             "report",
             "skill",
             "swarm",

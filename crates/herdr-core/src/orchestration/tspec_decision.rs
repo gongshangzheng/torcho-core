@@ -3,7 +3,6 @@
 //! the `tspec` CLI boundary and this module only builds arguments, parses
 //! output, and validates the pending decision payload.
 
-use crate::orchestration::core_store::KIND_REASON_REQUIRED;
 use crate::orchestration::decision_tree::{
     DecisionCursor, DecisionTree, LeafAction, NextTarget, QuestionNode,
 };
@@ -14,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 const MIN_SLUG_LEN: usize = 3;
+pub const KIND_REASON_REQUIRED: &str = "reason_required";
 const READ_HINT: &str =
     "a change whose pending decision state cannot be read is refused; inspect tspec output before retrying";
 const DECIDE_HINT: &str = "fix the validation error or inspect tspec decide stderr before retrying";
