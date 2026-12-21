@@ -1,0 +1,52 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
+
+* TODO Rename torcho-core host directory, package and entry to torcho-viewer
+:PROPERTIES:
+:ID: 78b5fcd7-b0ae-441a-8cb7-5e8362114649
+:END:
+把 ~torcho-core~ 的 ~web/task-graph-host~ 一次性改名为 ~web/torcho-viewer~，包名、启动入口与文档说明统一为 ~torcho-viewer~，宿主路由前缀切换为 ~/api/viewer/v1~；删除旧目录、旧包名、旧入口与旧路由别名，并同步更新根 README、忽略规则、测试与所有引用。
+** Acceptance Criteria
+工作区不再存在 ~web/task-graph-host~、~torcho-task-graph-host~、~task-graph-host~ 入口或 ~/api/graph/v1~ 别名；~web/torcho-viewer~ 的测试、类型检查与启动说明使用新名称并通过；文档引用全部指向 ~web/torcho-viewer~。
+* TODO Extend torcho-viewer host with multi-view snapshots, runtime overlay and Roles endpoints
+:PROPERTIES:
+:ID: 79dbff0b-77a0-4f14-9a76-1718ece3d3dd
+:DEPENDS_ON: 78b5fcd7-b0ae-441a-8cb7-5e8362114649
+:END:
+在 ~torcho-core~ 的 ~web/torcho-viewer~ 扩展只读多视图数据端点：Change 列表与切换上下文、全局基线 Spec/FSM、单 Change delta Spec/FSM/Task、运行时实体叠加层（Node 含确定性 ~--cmd~ 的 ~success~ / ~failure~ / ~timeout~ / ~cancelled~ 与可空 ~exit_code~、Agent、Worktree、Group、DecisionTree 引用、Terminal/Machine）以及 SSE 刷新；新增 Roles 读写端点，限定写入 ~/.config/torcho-core/roles/<role>.md 并按核心 profile 语法校验与原子替换，同时把核心用户角色解析路径与之一致化且不保留旧路径回退。
+** Acceptance Criteria
+宿主测试覆盖全局与 Change 快照隔离、叠加层修订不匹配显式报错、九个合法角色 profile 的读取与校验保存、非法内容不覆盖原文件、路径穿越拒绝，以及写操作仅落在 ~/.config/torcho-core/roles/；不存在 ~BatchRecord~ 或 ~PermissionGrant~ 图端点与模型。
+* TODO Build WebView torcho-viewer multi-view surfaces and Roles editor
+:PROPERTIES:
+:ID: de7ea836-80bf-40b8-b981-d1c2b8bc7dda
+:DEPENDS_ON: 79dbff0b-77a0-4f14-9a76-1718ece3d3dd
+:END:
+在 ~torcho-spec~ 的 ~spec-viz~ 与 ~torcho-viewer~ 前端实现全部 WebView 多视图：侧栏 Change 切换、全局基线 Spec 视图、全局 FSM 视图、单 Change delta Spec/FSM/Task 图、运行时 Node 图（含确定性 ~--cmd~ 结果）、Agent 组织架构图、Worktree 拓扑图、Group 视图、DecisionTree 引用展示、Terminal/Machine 拓扑，以及读写 ~/.config/torcho-core/roles/ 的 Roles 管理界面；全局与 Change 上下文分区，图视图只读，不实现 ~BatchRecord~ 图与 ~PermissionGrant~ 图。
+** Acceptance Criteria
+组件与端到端测试覆盖上述全部视图、侧栏上下文切换、Node 命令结果状态与退出码展示、HandoffRecord 关联与 Group 独立关系、DecisionTree 仅引用展示、Roles 校验保存与非法输入错误态；视图集合与快照映射中不存在 ~BatchRecord~ 图或 ~PermissionGrant~ 图。
+* TODO Switch torcho-app WebView host integration to torcho_viewer entry
+:PROPERTIES:
+:ID: 2d647e4d-f63c-4c88-ba24-1745c14add53
+:DEPENDS_ON: 79dbff0b-77a0-4f14-9a76-1718ece3d3dd
+:END:
+在 ~torcho-app~ 把 WebView 宿主模块与命令入口一次性改为 ~src/extensions/torcho_viewer.rs~ 的 ~torcho_viewer.open~、~torcho_viewer.close~、~torcho_viewer.status~，由新入口启动 ~torcho-viewer~ 宿主并保留本地网络许可与 DOM 状态探针；删除 ~task_graph_host~ 与 ~task_graph.*~ 旧文件、旧命令和别名，更新打包与命令文档。
+** Acceptance Criteria
+~torcho-app~ 中打开、关闭与状态查询经 ~torcho_viewer.*~ 正常工作并连接 ~web/torcho-viewer~ 宿主；不存在 ~task_graph_host~、~task_graph.open~、~task_graph.close~ 或 ~task_graph.status~ 引用；旧内联模板与旧入口删除且无兼容转发。
+* TODO Implement GPUI native panel first version for persistent topology and quick jump
+:PROPERTIES:
+:ID: 26399b5a-0154-49b4-8e3d-3429dc1e1a22
+:DEPENDS_ON: 2d647e4d-f63c-4c88-ba24-1745c14add53
+:END:
+在 ~torcho-app~ 实现 GPUI 原生面板首版，入口为 ~torcho_viewer.native_open~、~torcho_viewer.native_close~、~torcho_viewer.native_status~；使用共享快照与运行时叠加层绘制有界常驻拓扑（活跃 Node、Agent 父子、Worktree 绑定、Group 成员、Terminal/Machine 归属），支持实体搜索与跳转到 ~torcho-viewer~ 对应视图或终端查看器；面板只读，不编辑 Roles，不绘制基线/Change 规划图与 ~BatchRecord~ / ~PermissionGrant~ 图。
+** Acceptance Criteria
+原生面板测试覆盖快照/叠加层共享语义、空态与缺失原因、实体容量折叠聚合、快速跳转传递稳定标识到 ~torcho_viewer.open~ 或终端查看器、无核心状态写入；面板实体与边集合不含 ~BatchRecord~ 或 ~PermissionGrant~ 图，深度视图只提供跳转入口。
+* TODO Verify torcho-viewer end to end, cleanup and documentation
+:PROPERTIES:
+:ID: 1858b2c0-f9d9-4f29-953a-a7b5dd09927f
+:DEPENDS_ON: de7ea836-80bf-40b8-b981-d1c2b8bc7dda, 2d647e4d-f63c-4c88-ba24-1745c14add53, 26399b5a-0154-49b4-8e3d-3429dc1e1a22
+:END:
+完成三仓库端到端验证与收口：验证 ~torcho-viewer~ WebView 全部多视图与 Roles 读写、GPUI 原生面板常驻拓扑与快速跳转、共享快照/叠加层一致性；检查旧名与旧路由零残留、~BatchRecord~ 与 ~PermissionGrant~ 图缺席、Roles 非法输入不覆盖原文件；更新使用文档、角色说明与技能手册。
+** Acceptance Criteria
+端到端测试覆盖侧栏 Change 切换、全局与 Change 视图隔离、确定性 ~--cmd~ 结果、Agent/Worktree/Group/DecisionTree 引用/Terminal/Machine 关系、Roles 合法保存与非法拒绝、原生面板快速跳转；词面检查确认无旧名别名与 ~/api/graph/v1~ 残留，文档与实现一致。

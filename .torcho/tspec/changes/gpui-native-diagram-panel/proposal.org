@@ -1,76 +1,62 @@
-#+TITLE: GPUI 原生 Diagram 面板（gpui-native-diagram-panel）
+#+TITLE: torcho-viewer 与 GPUI 原生面板（gpui-native-diagram-panel）
 #+LANGUAGE: zh-CN
 
 * Why
 
-~torcho-app~ 已在 ~torcho-app-webview-mvp~ 中以内嵌 ~WKWebView~ 承载 ~spec-viz~ 任务图，并继续保留系统浏览器打开路径。这条路径适合深度图交互与 Mermaid / ELK 布局，但需要本地只读主机、WebView 与前端 bundle 同时在线；在 ~torcho-app~ 窗口内做结构总览、状态巡检和实体关系导航时，用户需要一种不依赖 Web 引擎、随应用启动即可渲染、与 GPUI 主题和布局一致的原生面板。
+~torcho-app~ 已在 ~torcho-app-webview-mvp~ 中以内嵌 ~WKWebView~ 承载 ~spec-viz~ 任务图，~torcho-core~ 则以 ~web/task-graph-host~ 提供只读快照与运行时叠加层。现有命名把宿主、目录和入口都限定为任务图，功能边界也停留在单个 Change 的任务图；实际使用还需要全局基线 Spec、全局 FSM、运行时实体关系与用户角色配置的统一查看入口。GPUI 原生面板则适合在不启动 Web 引擎时提供轻量、常驻的拓扑总览与快速跳转。
 
-本变更按 ~task-graph-ui-package~ 阶段 3 的方向起草 ~torcho-app~ 内 GPUI 原生 Diagram 面板提案。目标是提供只读的结构与状态总览：面板消费与内嵌 WebView、~spec-viz~ 相同的图快照 JSON 与可选运行时叠加层语义，不另造图数据模型，不读取私有文件路径，不调用 ~tspec~ 或 ~torcho~ CLI，也不从终端屏幕推断状态。面板是独立于 Agent 所在面板的查看界面，不把 Agent 终端内容并入图画布。
+本变更按主人通过 /grill-me 拍板的方案，把宿主、目录与入口一次性统一为 ~torcho-viewer~，并明确双层渐进分工：WebView（~torcho-viewer~）先承接全部多视图与 Roles 角色管理，GPUI 原生面板首版只做轻量常驻拓扑与快速跳转。两层共享同一份只读图快照 JSON 与运行时叠加层语义，不新增第二套图数据模型，不从终端屏幕推断状态。
 
 * What Changes
 
-** 数据契约与只读边界
+** 统一命名与一次性切换
 
-- GPUI 原生 Diagram 面板只作为消费者，输入沿用 ~task-graph-ui-package~ 定义的布局无关图快照 JSON 与可选运行时叠加层：静态事实由 ~tspec~ 产出，运行时事实由 ~torcho-core~ 按公开实体与观察状态附加，宿主经数据源适配器注入。
-- 面板与内嵌 WebView / ~spec-viz~ 共享同一份只读快照语义：节点、边、分组、状态、时间戳与观察结果使用同一标识和含义；原生布局只是同一快照的另一种渲染，不生成、不缓存第二套基础图模型。
-- 所有视图只读：不提供派发、取消、重试、唤醒、验收、合并、删除、清理或状态写回入口；需要操作时只显示对应实体身份与跳转到已有 CLI 或控制界面的线索。
-- 刷新来自现有只读主机或核心状态订阅；观察不到的事实保持缺失并显式标注，不填充默认状态、不把未知渲染为成功。
+- 宿主、目录与入口统一改名为 ~torcho-viewer~：~torcho-core~ 的 ~web/task-graph-host~ 改名为 ~web/torcho-viewer~，包名与可执行入口改为 ~torcho-viewer~，~torcho-app~ 的宿主扩展与命令入口改名为 ~torcho_viewer~。
+- 一次性切换且不留旧名别名：旧目录、旧包名、旧命令、旧 API 前缀与旧文档入口直接删除或改写，不保留转发、兼容层或别名。
 
-** 静态规划视图
+** WebView（torcho-viewer）先承接全部多视图
 
-- Task 图：展示任务依赖、波次、关键路径与叶子状态，支持按状态、角色和写域筛选，选中节点查看任务属性与验收要求。
-- Spec 图：展示能力与需求节点及其关联关系，保留需求文本与来源标识，支持定位到对应 ~spec.org~ 条目。
-- FSM：展示状态机状态与转换边，区分基础定义与 ~(delta)~ 模式，边的 ~from~ / ~to~ / ~event~ / ~guard~ / ~effect~ 以快照提供的内容呈现；符号 JOIN 到需求文本的深度预览留给 WebView 视图。
+- 侧栏 Change 切换：枚举规划目录中的 Change，切换当前 Change 上下文。
+- 全局基线 Spec 视图与全局 FSM 视图：展示基线规格与基线状态机，不混入单 Change delta。
+- 单 Change delta Spec/FSM/Task 图：展示当前 Change 的 delta 规格、delta 状态机与任务依赖图。
+- 运行时 Node 图：呈现 ~NodeRow~ 生命周期状态、等待与验收信息，以及确定性 ~--cmd~ 终端命令的成功、失败、退出码、超时与取消结果。
+- Agent 组织架构图：按 ~AgentRow.parent_agent_uuid~ 展示父子组织树，~Group~ 成员关系独立呈现；~HandoffRecord~ 作为 Agent/Node 之间的关联元数据展示。
+- Worktree 拓扑图：展示仓库、worktree、分支与 Agent 的绑定关系，以及 retention 意图与 preflight 门禁摘要。
+- Group 视图：展示 Group 模式、生命周期状态、群主、成员与验收门禁。
+- DecisionTree 引用展示：以引用卡片展示 Tree 标识、当前问题、已选路径与到期时间，不提供回答、推进或树形编辑。
+- Terminal/Machine 拓扑：以摘要卡片与归属边展示终端生命周期与 Machine 关系，不重复渲染完整终端屏幕。
+- Roles 角色管理界面：读取并写入 ~/.config/torcho-core/roles/ 下的用户角色配置，提供合法角色列表、权限档位、技能条目与补充正文的编辑与校验保存。
+- 不画 ~BatchRecord~ 图与 ~PermissionGrant~ 图；两者不进入任何图视图、节点集合或边集合。
 
-** 运行时实体视图与边界
+** GPUI 原生面板首版
 
-- 运行时 Node 图：以 ~Node~ / ~NodeRow~ 为节点，呈现 ~pending~、~ready~、~active~、~waiting~、~verifying~、~completed~、~failed~、~cancelled~ 八态，显示 ~attempt~、等待信息、~acceptance_gate~ 与 ~deterministic_receipt~。确定性 ~--cmd~ 终端命令节点同时显示命令执行结果：成功、失败、退出码、超时与取消状态；执行结果与 Node 生命周期状态分开呈现，均只取观察记录，不把退出码为零等同于验收通过。
-- Agent 组织架构图：以 ~AgentRow.parent_agent_uuid~ 构成的无环父子树展示 Agent 组织关系，显示 ~handle~、~display_name~、~state~、~node_queue~、终端地址与绑定 worktree；~Group~ 成员关系不并入组织树，另以分组视图叠加。
-- Worktree 拓扑图：展示仓库、worktree、分支与 Agent 的绑定关系，呈现 ~worktree_uuid~、边界状态、~active_agents~、~retention_intents~ 与 ~preflight~ 门禁结果；双向一对一独占绑定用一条边表达，不复制为多套租约节点。
-- BatchRecord 视图：以批次为容器展示 ~batch_id~、~scope~、~changes~、~status~（~in_progress~ / ~started~ / ~partial~ / ~failed~）及逐项 ~BatchItemState~、~content_fingerprint~ 与创建更新时间；只展示已提交批次，不推测提交前拒绝的批次。
-- Group 视图：展示 ~group_uuid~、~mode~（~hierarchical~ / ~claim_board~ / ~best_of_n~）、~state~（~active~ / ~waiting~ / ~archived~）、~owner_agent_uuid~、成员集合与 ~acceptance_gate~；与 Agent 组织图共享 Agent 身份但不合并两种关系。
-- DecisionTree / QuestionNode 视图：展示 ~tree_id~、~root_id~、~max_depth~、~timeout_action~ 与问题节点、选项及 ~NextTarget~ / ~LeafAction~ 分支；若存在 ~DecisionCursor~，高亮当前问题与已选路径，并显示到期时间，不在图中回答或推进。
-- HandoffRecord 视图：展示 ~HandoffTransaction~ 与 ~HandoffAuditRecord~ 的源 Agent、目标 Agent、Node、worktree、~mode~（~full_session~ / ~compact~）、启动状态、尝试次数、引用与取消记录；以有向边连接源与继任者，并与当前 Agent 绑定关系交叉定位。
-- Terminal / Machine 视图：以摘要卡片呈现 ~Terminal~ 的存活状态、~pid~、~exit_code~、~signal~、~reason~、OSC 7501 状态与所在 ~Machine~；Machine 显示名称、目标、~via~、临时标记、会话与版本。图中只展示终端身份、生命周期与归属边，完整屏幕内容仍在终端查看器或深度视图中读取。
-
-** 渲染与交互取舍
-
-- GPUI 原生面板负责结构总览与状态巡检：使用 GPUI 矢量图元、文本与卡片布局绘制节点和边，支持平移缩放、框选、折叠展开、筛选、搜索、详情侧栏与键盘导航；主题、字体与交互遵循 ~torcho-app~ 现有 GPUI 约定，不引入 WebView 渲染热路径。
-- 原生渲染以布局无关快照为输入，只保存宿主侧界面状态（视图选择、展开折叠、平移缩放与选中项）；不把布局状态写回核心或图快照。
-- 内嵌 WebView / ~spec-viz~ 继续承担深度视图：大图自动布局（ELK / Mermaid）、FSM 符号 JOIN 到 ~spec.org~ 的 ~path:line~ 预览、minimap、回放台以及复杂边编辑式交互（仍只读）。原生面板提供从选中实体打开同一快照深度视图的入口，两者共享节点身份与只读语义。
-- 原生面板与 WebView 的职责按视图和复杂度划分，不并行维护两套快照生产者；不可用或数据缺失时显示明确的缺失状态，不静默切换到另一渲染器冒充同一视图。
+- 首版专注轻量常驻拓扑与快速跳转：用 GPUI 矢量与卡片绘制有界的运行时拓扑摘要，覆盖活跃 Node、Agent 父子关系、Worktree 绑定、Group 成员关系与 Terminal/Machine 归属，并支持从实体快速跳转到 ~torcho-viewer~ 对应视图或终端查看器。
+- 原生面板只读，不承担 Roles 编辑、完整规划图深度交互或重型自动布局；输入与 ~torcho-viewer~ 共享同一图快照 JSON 与运行时叠加层，只保存宿主侧视图状态。
 
 * Non-Goals
 
-- 不修改 ~torcho-core~ 的状态机、实体语义、RPC 或 CLI 契约，不新增快照生产者或第二套图数据模型。
-- 不替换、废弃或删除内嵌 WebView 与 ~spec-viz~，不把 Web 前端源码并入 ~torcho-app~。
-- 不提供任何状态写操作、控制命令或自动修复；Diagram 面板保持严格只读。
-- 不通过屏幕抓取、进程猜测或供应商规则推导状态；状态只来自公开快照与观察记录。
-- 不在本阶段编写 ~design.org~、~specs/~、~tasks.org~ 或任何实现代码，不执行 Cargo 构建，不修改 ~torcho-app~ 或 ~torcho-spec~ 仓库。
-- 不在图面板内流式渲染完整终端屏幕或音频日志，不承诺用原生图替代终端仿真器。
+- 不保留 ~task-graph-host~、~task_graph.*~ 或 ~/api/graph/v1~ 等旧名别名、转发或兼容层。
+- 不绘制 ~BatchRecord~ 图与 ~PermissionGrant~ 图。
+- 不让 GPUI 原生面板首版承担全部多视图或 Roles 角色编辑。
+- 不修改 ~torcho-core~ 的实体语义与状态机规则，不新增第二套图数据模型或状态生产者。
+- 不通过屏幕抓取、进程猜测或供应商规则推导状态。
+- 不在本阶段修改业务源码或执行 Cargo 构建；本阶段只补齐规划工件。
 
 * Capabilities
 
 ** New Capabilities
 
-- ~ui/gpui-diagram-panel~：~torcho-app~ 内独立于 Agent 面板的 GPUI 原生只读 Diagram 面板，覆盖 Task 图、Spec 图、FSM 与运行时实体视图，遵循共享快照契约与 GPUI 主题交互。
-- ~ui/runtime-entity-graphs~：Node（含确定性 ~--cmd~ 终端命令结果）、Agent 组织架构、Worktree 拓扑、BatchRecord、Group、DecisionTree / QuestionNode、HandoffRecord 与 Terminal / Machine 的只读视图和关系边界。
+- ~ui/torcho-viewer~：统一命名的宿主、目录与入口，WebView 多视图覆盖（含侧栏 Change 切换、全局基线 Spec/FSM、单 Change delta Spec/FSM/Task 图、运行时 Node、Agent 组织架构、Worktree 拓扑、Group、DecisionTree 引用、Terminal/Machine 拓扑）与 ~/.config/torcho-core/roles/ 的 Roles 读写管理。
+- ~ui/gpui-diagram-panel~：~torcho-app~ 内 GPUI 原生面板首版的轻量常驻运行时拓扑、快速跳转与共享快照消费边界。
 
 ** Modified Capabilities
 
-- ~ui/spec-viz~：与 GPUI 原生面板共享布局无关图快照 JSON、可选运行时叠加层与节点身份，深度视图职责保持在 WebView 侧；快照生产与消费边界不变。
+无已发布主规格 delta；与 ~ui/spec-viz~ 的共享快照契约在 ~ui/torcho-viewer~ 中定义。
 
 * Impact
 
-本阶段只新增 ~.torcho/tspec/changes/gpui-native-diagram-panel/~ 下的 ~.openspec.yaml~ 与 ~proposal.org~，不修改业务代码、脚本或测试，不执行 Cargo，不触碰其他分支。批准并实现后主要落在独立 ~torcho-app~ 仓库的 GPUI 面板、数据源适配与视图状态；~torcho-core~ 侧仅在需要补齐运行时叠加层字段或稳定标识契约时更新公开快照接口与文档，~torcho-spec~ 侧确认宿主中性的快照与图元接口；终端与状态语义仍以 ~herdr-core~ 现有公开契约为准。
+本阶段只写入 ~.torcho/tspec/changes/gpui-native-diagram-panel/~ 下的规划文档，不修改业务代码、脚本或测试，不执行 Cargo，不 merge 或 push。实施阶段跨 ~torcho-core~（重命名并扩展 ~web/torcho-viewer~ 宿主、用户角色路径与运行时叠加层）、~torcho-spec~（~spec-viz~ 多视图与 Roles 界面）与 ~torcho-app~（WebView 宿主入口与 GPUI 原生面板）三个仓库。
 
 * Open Questions
 
-- 首期原生面板必须覆盖哪些视图：Task 图与运行时 Node 图优先，还是静态图与实体总览同时交付；各视图的完成度验收标准需要在设计阶段确定。
-- 原生面板与 WebView 的分流阈值：节点数、边数或交互复杂度达到什么上限时建议改用 WebView，是否由用户显式选择视图而非自动跳转。
-- 数据刷新通道：直接复用 ~torcho-core~ 只读主机的 SSE 更新，还是由 ~torcho-app~ 经核心订阅推送；推送不可用时是否允许手动刷新。
-- 确定性 ~--cmd~ 终端命令结果的契约来源：成功、失败、退出码、超时与取消状态由哪个公开字段或叠加层承载，取消与信号终止、holder 丢失如何区分，需要在实施前与 ~torcho-core~ 的快照字段对齐。
-- Worktree 拓扑的范围：只展示当前仓库的 worktree 与绑定，还是聚合多仓库与历史 worktree；~preflight~ 六个门禁是否全部作为图上的门禁节点。
-- 原生布局策略：由 GPUI 面板按快照内容计算确定性分层布局，还是消费快照或宿主提供的布局提示；是否需要在 GPUI 侧实现 ELK 级布局。
-- 原生面板与 WebView 的选中与导航联动：是否共享当前选中实体、筛选条件与打开入口，以及两个界面同时打开时如何避免状态分叉。
-- 历史记录视图的保留窗口：BatchRecord、HandoffRecord、Group 与 DecisionTree 的归档或终止记录展示多久，是否需要时间回溯控件。
+无未决问题；主人已通过 /grill-me 拍板命名、分工、视图集合与排除项，实施细节在 ~design.org~ 中固定。

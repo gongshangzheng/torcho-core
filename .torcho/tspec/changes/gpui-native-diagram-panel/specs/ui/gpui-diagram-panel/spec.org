@@ -1,0 +1,48 @@
+#+TITLE: Spec Delta — ui/gpui-diagram-panel
+#+LANGUAGE: zh-CN
+
+* Purpose
+
+定义 ~torcho-app~ 内 GPUI 原生面板首版的轻量常驻运行时拓扑、快速跳转、共享快照消费边界与明确排除项。
+
+* ADDED Requirements
+
+** Requirement: Native panel first version provides lightweight persistent runtime topology
+GPUI 原生面板首版 SHALL 用 GPUI 矢量与卡片绘制有界的常驻运行时拓扑摘要，覆盖活跃 Node、Agent 父子关系、Worktree 绑定、Group 成员关系与 Terminal/Machine 归属；面板 MUST 支持折叠或聚合与实体数量上限，并 MUST 在观察不到实体时显式显示空态或缺失原因。
+
+*** Scenario: Persistent topology renders active runtime entities
+- *WHEN* 用户打开 GPUI 原生面板且运行时叠加层包含 Node、Agent、Worktree、Group 与 Terminal/Machine
+- *THEN* 面板以矢量卡片与边显示这些实体的稳定身份、状态与归属关系，并保持常驻低开销布局
+
+*** Scenario: Missing and oversized topology handled explicitly
+- *WHEN* 运行时叠加层缺失或实体数量超过首版容量上限
+- *THEN* 面板显示明确缺失原因或按折叠/聚合规则展示有界摘要，不伪造默认实体或状态
+
+** Requirement: Native panel provides quick jump to torcho-viewer and terminals
+GPUI 原生面板 SHALL 支持按稳定身份与显示名搜索实体，并从选中实体快速跳转到 ~torcho-viewer~ 对应视图中的同一实体或终端查看器；跳转 MUST 传递稳定标识与目标视图，不复制图模型。
+
+*** Scenario: Quick jump opens same entity in torcho-viewer
+- *WHEN* 用户在原生面板选择一个 Node、Agent、Worktree 或 Group 并执行快速跳转
+- *THEN* ~torcho_viewer.open~ 打开包含同一稳定标识实体的对应视图
+
+*** Scenario: Quick jump opens terminal viewer
+- *WHEN* 用户在原生面板对 Terminal 执行跳转
+- *THEN* 打开该终端的查看器，原生面板不把完整屏幕内容绘制进拓扑
+
+** Requirement: Native panel consumes the same snapshot and overlay contract
+GPUI 原生面板 MUST 只消费与 ~torcho-viewer~ 相同的图快照 JSON 与运行时叠加层，MUST NOT 生成第二套基础图模型，且 MUST 保持只读；面板只保存视图选择、折叠、平移缩放与选中项等宿主侧状态。
+
+*** Scenario: Shared contract and read-only surface
+- *WHEN* 原生面板渲染与 ~torcho-viewer~ 相同的快照与叠加层
+- *THEN* 实体身份、状态与观察结果含义一致，原生面板不产生核心状态或文件写入
+
+** Requirement: Native panel first version excludes depth views and excluded graphs
+GPUI 原生面板首版 MUST NOT 承担 Roles 编辑、基线 Spec/FSM、单 Change delta 图、DecisionTree 完整问题树或重型自动布局，且 MUST NOT 绘制 ~BatchRecord~ 图与 ~PermissionGrant~ 图；这些深度视图由 ~torcho-viewer~ WebView 承载。
+
+*** Scenario: Depth views stay in torcho-viewer
+- *WHEN* 用户需要编辑 Roles、查看基线 Spec/FSM、单 Change delta 图或完整 DecisionTree 引用上下文
+- *THEN* 原生面板只提供快速跳转入口，实际深度界面由 ~torcho-viewer~ 提供
+
+*** Scenario: Excluded graphs absent from native panel
+- *WHEN* 检查原生面板的实体类型与边类型
+- *THEN* 不存在 ~BatchRecord~ 图或 ~PermissionGrant~ 图的节点、边或视图

@@ -1,0 +1,89 @@
+#+TITLE: Design — torcho-viewer 与 GPUI 原生面板
+#+LANGUAGE: zh-CN
+
+* Context
+
+本设计落实主人通过 /grill-me 拍板的方案：宿主、目录与入口统一改名 ~torcho-viewer~ 并一次性切换；WebView（~torcho-viewer~）先承接全部多视图与 Roles 角色管理；GPUI 原生面板首版只做轻量常驻拓扑与快速跳转。设计遵循 ~docs/design-principles.org~ 的单源事实与显式失败原则，不新增第二套图数据模型。
+
+* Goals / Non-Goals
+
+** Goals
+
+- 以 ~torcho-viewer~ 一个名字收口 ~torcho-core~ 宿主目录、宿主入口与 ~torcho-app~ 入口，删除全部旧名且不留别名。
+- 让 WebView ~torcho-viewer~ 基于同一份布局无关图快照 JSON 与运行时叠加层提供全部多视图。
+- 让 GPUI 原生面板首版提供轻量、常驻、只读的运行时拓扑与快速跳转。
+- 明确 Roles 管理界面是唯一写入界面：只读写 ~/.config/torcho-core/roles/ 下的用户角色配置，图视图保持只读。
+- 明确排除 ~BatchRecord~ 图与 ~PermissionGrant~ 图。
+
+** Non-Goals
+
+- 不在 GPUI 原生面板首版实现完整规划图、FSM 交互布局或 Roles 编辑。
+- 不保留 ~task-graph-host~、~task_graph.*~、~torcho-task-graph-host~ 或 ~/api/graph/v1~ 的任何别名与转发。
+- 不修改 ~torcho-core~ 的实体状态机语义，不从屏幕或进程猜测状态。
+- 不新增快照生产者；~tspec~ 与 ~torcho-core~ 的既有生产边界不变。
+
+* Decisions
+
+** 1. 统一命名与一次性切换
+
+- ~torcho-core~ 目录 ~web/task-graph-host~ 重命名为 ~web/torcho-viewer~；包名改为 ~torcho-viewer~，使用说明与启动命令统一为 ~torcho-viewer~，旧 ~torcho-task-graph-host~ 与 ~task-graph-host~ 名称删除。
+- 宿主 HTTP 路由前缀由 ~/api/graph/v1~ 切换为 ~/api/viewer/v1~，SSE 端点为 ~/api/viewer/v1/events~；旧前缀不保留别名或转发。
+- ~torcho-app~ 扩展模块统一为 ~src/extensions/torcho_viewer.rs~：WebView 入口命令为 ~torcho_viewer.open~、~torcho_viewer.close~、~torcho_viewer.status~，GPUI 原生面板入口命令为 ~torcho_viewer.native_open~、~torcho_viewer.native_close~、~torcho_viewer.native_status~。旧 ~task_graph.open~、~task_graph.close~、~task_graph.status~ 与旧文件路径直接删除。
+- README、测试夹具、打包脚本与文档中的旧目录、旧包名、旧入口一次改完；验收用词面检查确认工作区不再出现旧入口与旧目录别名。
+
+** 2. 共享数据契约与运行时叠加层
+
+- 静态事实只由 ~tspec~ 产出为布局无关图快照 JSON；~torcho-viewer~ 宿主只执行 ~tspec~ 并包装快照信封，不重新计算节点、边或状态。~spec-viz~ 与 GPUI 原生面板都只消费该快照。
+- 运行时事实只由 ~torcho-core~ 附加为独立叠加快照文档，并以 ~baseRevision~ 绑定基础快照；叠加层不重写基础快照，版本或基础修订不匹配时显式报错。
+- 统一稳定身份：Change 使用 change id，任务使用 task id，运行时实体使用 ~node_uuid~、~agent_uuid~、~worktree_uuid~、~group_uuid~、~tree_id~、终端 id 与 machine name；渲染与跳转只依赖这些稳定标识，不依赖显示名。
+- 运行时 Node 叠加层新增确定性 ~--cmd~ 终端命令的结果字段：~outcome~ 取 ~success~、~failure~、~timeout~、~cancelled~，并带可空 ~exit_code~ 与观察时间；结果字段与 ~NodeState~ 生命周期状态分开呈现。只有观察到的事实才填充，超时与取消不得伪造退出码，~completed~ 不自动等同于命令成功或验收通过。
+- 缺失、未观察或读取失败的事实显示明确缺失原因，不填充默认状态，不把未知显示为成功。
+
+** 3. 双层渐进分工
+
+** WebView（torcho-viewer）先承接全部多视图
+
+- 侧栏 Change 切换：列出规划目录内全部 Change，切换当前 Change 上下文，并区分全局区域与单 Change 区域。
+- 全局基线 Spec 视图与全局 FSM 视图：分别展示基线能力/需求与基线状态机，不与 Change delta 混合。
+- 单 Change delta Spec/FSM/Task 图：展示当前 Change 的 delta 规格、delta 状态机与任务依赖/波次图。
+- 运行时 Node 图：展示 ~NodeRow~ 的八种生命周期状态、~attempt~、等待信息、~acceptance_gate~ 与 ~deterministic_receipt~，并显示确定性 ~--cmd~ 命令的 ~outcome~ 与退出码。
+- Agent 组织架构图：以 ~AgentRow.parent_agent_uuid~ 构成无环父子树，显示句柄、显示名、状态、节点队列、终端与 worktree 绑定；~Group~ 成员关系不并入组织树；~HandoffRecord~ 以 Agent/Node 关联元数据展示，不单独绘制图。
+- Worktree 拓扑图：展示仓库、worktree、分支与 Agent 的双向一对一绑定，显示 ~active_agents~、~retention_intents~ 与 preflight 门禁摘要，门禁详情在选中卡片中列出。
+- Group 视图：展示 ~mode~、~state~、~owner_agent_uuid~、成员集合与 ~acceptance_gate~，成员边与 Agent 父子边分开表达。
+- DecisionTree 引用展示：在相关 Node 上以引用卡片展示 ~tree_id~、当前问题、~chosen_path~、到期时间与叶子动作；不提供回答、推进、编辑或完整问题树自动布局。
+- Terminal/Machine 拓扑：展示终端身份、存活状态、~pid~、~exit_code~、~signal~、~reason~、OSC 7501 状态与所属 Machine 的摘要及归属边；完整终端屏幕仍在终端查看器读取。
+- Roles 角色管理界面：读取并写入 ~/.config/torcho-core/roles/ 下的用户角色 profile，提供合法角色列表、权限档位、技能条目与补充正文的查看、编辑与校验保存。
+
+** 明确排除
+
+- ~BatchRecord~ 图与 ~PermissionGrant~ 图不在 ~torcho-viewer~ 或 GPUI 原生面板中绘制，不提供对应图视图、节点、边或导航入口。
+
+** GPUI 原生面板首版
+
+- 常驻面板以 GPUI 矢量图元与卡片绘制有界运行时拓扑：活跃 Node 摘要、Agent 父子关系、Worktree 绑定、Group 成员关系与 Terminal/Machine 归属。拓扑按实体数量做折叠/聚合与容量上限，保持低开销常驻。
+- 快速跳转：按稳定身份与显示名搜索实体，选中后跳转到 ~torcho-viewer~ 对应视图中的同一实体，或跳转到终端查看器；跳转只传递稳定标识与目标视图，不复制快照模型。
+- 原生面板只读，不提供 Roles 编辑，不承载基线 Spec/FSM、delta 规划图、DecisionTree 问题树或重型自动布局；这些深度视图继续由 ~torcho-viewer~ WebView 承担。
+- 渐进边界：后续如要把某个视图提升为原生渲染，必须先有同一份快照契约与 ~torcho-viewer~ 既有视图作为行为基线；该演进不属于首版。
+
+** 4. Roles 读写边界
+
+- 用户角色配置根固定为 ~/.config/torcho-core/roles/~，每个合法角色对应 ~<role>.md~；~torcho-core~ 的用户角色解析与 ~torcho-viewer~ 的读写使用同一路径，不保留旧目录回退。
+- 合法角色固定为九个：~architect~、~planner~、~executor~、~reviewer~、~explorer~、~tester~、~writer~、~researcher~、~worker~。界面只允许这九个标识，未知角色在边界拒绝。
+- 保存前按 ~torcho-core~ 的角色 profile 语法校验 frontmatter 的 ~permission~ 与 ~skills~、技能条目形状与角色正文；非法内容拒绝保存并显示具体错误，不覆盖原文件。
+- 写入仅限固定角色目录中的目标文件，使用临时文件加原子重命名；不写项目 ~.torcho/roles/~、核心状态、审计记录或权限授予，也不接受任意路径输入。
+- 图视图全部只读；只有 Roles 管理界面在用户显式保存动作下产生文件写入。
+
+** 5. 模块与任务切分
+
+实施按依赖推进：先完成 ~torcho-core~ 目录、入口与 API 前缀一次性改名（任务 1），再扩展共享快照/叠加层与 Roles 读写端点（任务 2）；随后 ~torcho-spec~ 实现 WebView 全部多视图与 Roles 界面（任务 3），~torcho-app~ 切换 WebView 宿主入口（任务 4）并实现 GPUI 原生面板首版（任务 5），最后由端到端验证收口旧名清理、排除项与双层一致性（任务 6）。
+
+* Risks
+
+- 跨仓库一次性改名会影响 ~torcho-core~、~torcho-app~ 与 ~torcho-spec~ 的入口、路由和文档；任务 1、4、6 使用词面与端点检查确保无旧别名残留。
+- Roles 写文件是唯一写入路径，若校验或原子写不严会破坏用户配置；任务 2、3 的验收必须覆盖非法输入不覆盖原文件与路径边界。
+- 运行时实体数量增长会让常驻原生面板变重；首版使用有界折叠与聚合，并在任务 5 验收中检查大实体集的渲染开销边界。
+- 用户角色目录切换到 ~/.config/torcho-core/roles/ 后若无回退，旧路径配置不会被读取；这是无兼容切换的直接代价，需在任务 2、6 中验证核心与界面路径一致。
+
+* Open Questions
+
+无。命名、分工、视图集合、排除项与 Roles 写入边界均已由主人拍板。

@@ -1,0 +1,78 @@
+#+TITLE: Spec Delta — ui/torcho-viewer
+#+LANGUAGE: zh-CN
+
+* Purpose
+
+定义统一命名 ~torcho-viewer~ 的宿主、目录与入口，以及 WebView ~torcho-viewer~ 对全部多视图和用户 Roles 管理的只读与写入边界。
+
+* ADDED Requirements
+
+** Requirement: torcho-viewer is the single name for host, directory and entry
+宿主、目录与入口 SHALL 统一命名为 ~torcho-viewer~；~torcho-core~ 的 ~web/task-graph-host~ MUST 改名为 ~web/torcho-viewer~，包名与命令行入口 MUST 改为 ~torcho-viewer~，~torcho-app~ 扩展 MUST 统一为 ~torcho_viewer~，旧目录、旧包名、旧命令、旧 API 前缀与旧文档入口 MUST 删除且不保留别名或转发。
+
+*** Scenario: Host directory, package and entry renamed
+- *WHEN* 实施完成后检查 ~torcho-core~ 的 ~web/torcho-viewer~、包定义与启动说明
+- *THEN* 目录、包名和入口均为 ~torcho-viewer~，宿主 API 使用 ~/api/viewer/v1~ 前缀
+
+*** Scenario: Old task-graph names removed without aliases
+- *WHEN* 搜索工作区与文档中的 ~task-graph-host~、~torcho-task-graph-host~、~task_graph.open~ 与 ~/api/graph/v1~
+- *THEN* 不存在旧目录、旧命令别名、旧路由转发或兼容入口
+
+*** Scenario: torcho-app entry commands renamed once
+- *WHEN* ~torcho-app~ 列出 torcho 视图相关命令
+- *THEN* WebView 入口为 ~torcho_viewer.open~ / ~torcho_viewer.close~ / ~torcho_viewer.status~，原生面板入口为 ~torcho_viewer.native_open~ / ~torcho_viewer.native_close~ / ~torcho_viewer.native_status~，旧 ~task_graph.*~ 命令不存在
+
+** Requirement: torcho-viewer serves shared snapshot and runtime overlay semantics
+~torcho-viewer~ 宿主 SHALL 只消费 ~tspec~ 产出的布局无关图快照 JSON 与 ~torcho-core~ 附加的独立运行时叠加层；快照 MUST NOT 重新计算节点或状态，叠加层版本或 ~baseRevision~ 不匹配时 MUST 显式报错，缺失事实 MUST 显示缺失原因而不填充默认状态。
+
+*** Scenario: Snapshot passed through unchanged
+- *WHEN* 宿主加载一个 Change 的图快照
+- *THEN* 节点、边、修订与状态与 ~tspec~ 输出一致，宿主不派生第二套节点或边
+
+*** Scenario: Overlay revision mismatch rejected
+- *WHEN* 运行时叠加层的 ~baseRevision~ 与当前快照修订不一致
+- *THEN* 宿主返回显式不匹配错误，不把叠加层合并进快照或显示为当前状态
+
+** Requirement: WebView torcho-viewer covers all multi-view surfaces
+WebView ~torcho-viewer~ SHALL 提供侧栏 Change 切换、全局基线 Spec 视图、全局 FSM 视图、单 Change delta Spec/FSM/Task 图、运行时 Node 图、Agent 组织架构图、Worktree 拓扑图、Group 视图、DecisionTree 引用展示与 Terminal/Machine 拓扑；全局视图与单 Change delta 视图 MUST 明确分区，不得混用事实。
+
+*** Scenario: Sidebar switches between global and change contexts
+- *WHEN* 用户在侧栏选择一个 Change 或全局区域
+- *THEN* 侧栏切换当前上下文，单 Change 视图只显示该 Change 的 delta Spec、delta FSM 与 Task 图，全局视图只显示基线 Spec 与基线 FSM
+
+*** Scenario: Runtime Node graph shows lifecycle and deterministic command outcome
+- *WHEN* 运行时叠加层包含 ~NodeRow~ 与确定性 ~--cmd~ 终端命令结果
+- *THEN* Node 图显示生命周期状态、~attempt~、等待与验收信息，并将命令 ~outcome~（~success~ / ~failure~ / ~timeout~ / ~cancelled~）与可空 ~exit_code~ 独立展示
+
+*** Scenario: Entity relationship views preserve boundaries
+- *WHEN* 用户打开 Agent、Worktree、Group、DecisionTree 引用或 Terminal/Machine 视图
+- *THEN* Agent 父子树由 ~parent_agent_uuid~ 表达，Group 成员边独立，Worktree 显示与 Agent 的一对一绑定及 retention/preflight 摘要，DecisionTree 仅以引用卡片显示标识与当前问题，Terminal/Machine 仅显示摘要与归属边
+
+** Requirement: BatchRecord and PermissionGrant graphs are excluded
+~torcho-viewer~ MUST NOT 绘制 ~BatchRecord~ 图与 ~PermissionGrant~ 图，也 MUST NOT 为两者提供专门图视图、节点、边或导航入口。
+
+*** Scenario: Excluded entities are absent from graph views
+- *WHEN* 检查 ~torcho-viewer~ 的视图列表与快照到画布的映射
+- *THEN* 不存在 ~BatchRecord~ 图或 ~PermissionGrant~ 图，不生成对应节点或边
+
+** Requirement: Roles view manages user role profiles under ~/.config/torcho-core/roles/
+Roles 角色管理界面 SHALL 读取并写入 ~/.config/torcho-core/roles/<role>.md 的九个合法用户角色 profile，提供权限档位、技能条目与补充正文的编辑；保存前 MUST 按核心 profile 语法校验，非法内容 MUST 拒绝且不覆盖原文件，写入 MUST 限定在固定角色目录并使用原子替换。
+
+*** Scenario: Valid role profile saved atomically
+- *WHEN* 用户在 Roles 界面修改合法角色的权限、技能条目或正文并保存
+- *THEN* 校验通过后以原子替换写入 ~/.config/torcho-core/roles/<role>.md，核心下一次解析读取同一文件
+
+*** Scenario: Invalid role profile refused without overwrite
+- *WHEN* 保存内容包含未知角色、非法权限、非法技能条目或路径穿越
+- *THEN* 保存被拒绝并显示具体错误，原有文件内容保持不变
+
+*** Scenario: Roles write stays inside the user role root
+- *WHEN* Roles 界面执行保存
+- *THEN* 只写入 ~/.config/torcho-core/roles/ 下的目标角色文件，不写项目 ~.torcho/roles/~、核心状态或任意外部路径
+
+** Requirement: Graph views remain read-only
+除 Roles 管理界面的显式保存外，~torcho-viewer~ 的图视图与快照端点 MUST 保持只读，MUST NOT 提供派发、取消、重试、唤醒、验收、合并、删除或权限授予写入。
+
+*** Scenario: Only Roles save mutates files
+- *WHEN* 用户浏览或交互 Task、Spec、FSM、Node、Agent、Worktree、Group 或 Terminal/Machine 视图
+- *THEN* 不产生核心状态或文件写入，只有 Roles 界面的显式保存会写用户角色文件
