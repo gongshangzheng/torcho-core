@@ -1,0 +1,5 @@
+#+TITLE: Design — Demo
+
+## Goals
+
+Keep the fixture minimal.

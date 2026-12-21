@@ -1,0 +1,17 @@
+{
+  "name": "torcho-task-graph-host",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Read-only host bridge: serves the tspec graph snapshot, an optional runtime overlay, and the prebuilt spec-viz dist over loopback HTTP/SSE",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": { "node": ">=22.20" },
+  "scripts": {
+    "start": "node src/server.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test 'test/*.test.ts'"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5"
+  }
+}

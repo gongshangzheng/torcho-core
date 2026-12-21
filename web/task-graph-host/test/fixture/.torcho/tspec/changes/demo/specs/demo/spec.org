@@ -1,0 +1,10 @@
+#+TITLE: Spec Delta — demo
+
+* ADDED Requirements
+
+** Requirement: demo renders
+The demo SHALL render.
+
+*** Scenario: renders
+- *WHEN* the host serves the change
+- *THEN* the viewer renders it

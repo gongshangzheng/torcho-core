@@ -225,9 +225,9 @@ Use `hc connect` to carry the protocol over stdin and stdout, including through 
 For a quick lookup, run `hc --help` or a command's help, such as `hc run --help`.
 For agents, use `hc --skill`.
 
-## Web frontend
+## Task graph host
 
-[`web/live-task-graph`](web/live-task-graph/README.md) holds the built-in live task graph frontend workspace: the framework-free graph core, the React Flow component, the OpenSpec and Torcho adapters, and the Torcho graph example. It is a self-contained pnpm workspace (Node.js >= 22.20) with its own MIT [`LICENSE`](web/live-task-graph/LICENSE) and [`THIRD_PARTY_NOTICES.md`](web/live-task-graph/THIRD_PARTY_NOTICES.md) and adds no Cargo build step. Run `pnpm install` and `pnpm check` inside that directory.
+[`web/task-graph-host`](web/task-graph-host/README.md) is the read-only host bridge for the task graph. It runs `tspec task graph --json`, serves that snapshot and an optional runtime overlay over loopback HTTP and SSE, and hosts the prebuilt `spec-viz` `dist/` from a pinned `torcho-spec` tag. The frontend source lives in `torcho-spec` (`packages/spec-viz`); this repository keeps no copy of it.
 
 ## Build from source
 
