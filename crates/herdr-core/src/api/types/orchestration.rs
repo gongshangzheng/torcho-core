@@ -1512,6 +1512,9 @@ pub struct DecisionStartParams {
     /// Seconds the first question stays answerable; the same deadline covers every later question. Default 3600.
     #[serde(default = "default_decision_ttl_seconds")]
     pub ttl_seconds: u64,
+    /// Explicit `question_id=option_slug,...` path from root_id; a complete valid path executes the leaf action immediately.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coordinator_token: Option<String>,
 }

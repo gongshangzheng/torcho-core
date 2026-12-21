@@ -940,6 +940,97 @@ fn decision_start_suspends_the_active_node_and_rejects_bad_starts() {
 }
 
 #[test]
+fn decision_start_with_complete_path_executes_the_leaf_action_immediately() {
+    let make = || {
+        let mut store = CoreStore::empty();
+        store.insert_node(node("n1", NodeState::Active)).unwrap();
+        store.put_decision_tree(decision_tree_fixture()).unwrap();
+        store
+    };
+    let owner = Principal::Human("owner-1".into());
+
+    for (path, action, chosen_path, state, revision) in [
+        ("q1=finish_here", LeafAction::Continue, vec!["finish_here"], NodeState::Active, 2),
+        ("q1=go_deeper,q2=keep_going", LeafAction::Continue, vec!["go_deeper", "keep_going"], NodeState::Active, 3),
+        ("q1=go_deeper,q2=replan_now", LeafAction::Replan, vec!["go_deeper", "replan_now"], NodeState::Ready, 4),
+        ("q1=go_deeper,q2=cancel_now", LeafAction::Cancel, vec!["go_deeper", "cancel_now"], NodeState::Cancelled, 3),
+    ] {
+        let mut store = make();
+        let receipt = store.start_decision_with_path("n1", "triage", &owner, Some(path), 1_000, 30_000).unwrap();
+        assert_eq!(receipt.leaf_action, Some(action), "{path}");
+        assert_eq!(receipt.chosen_path, chosen_path);
+        assert_eq!(receipt.cursor, None, "{path}");
+        assert_eq!(receipt.pending_hint, None, "{path}");
+        let row = &store.state().nodes["n1"];
+        assert_eq!(row.state, state, "{path}");
+        assert!(row.wait.is_none(), "{path}");
+        assert!(row.decision_cursor.is_none(), "{path}");
+        assert_eq!(row.revision, revision, "{path}");
+    }
+
+    let mut store = make();
+    let receipt = store
+        .start_decision_with_path("n1", "triage", &owner, Some("q1=go_deeper,q2=ask_owner"), 1_000, 30_000)
+        .unwrap();
+    assert_eq!(receipt.leaf_action, Some(LeafAction::Escalate));
+    assert_eq!(receipt.chosen_path, vec!["go_deeper".to_string(), "ask_owner".to_string()]);
+    assert_eq!(receipt.cursor, None);
+    assert_eq!(receipt.pending_hint, None);
+    let row = &store.state().nodes["n1"];
+    assert_eq!(row.state, NodeState::Waiting);
+    assert!(row.decision_cursor.is_none());
+    let wait = row.wait.as_ref().unwrap();
+    assert_eq!(wait.wait_reason, "needs_authority: escalate");
+    assert_eq!(wait.wait_owner, "human:owner-1");
+    assert_eq!(wait.return_point, "decision_tree:triage:go_deeper/ask_owner");
+}
+
+#[test]
+fn decision_start_with_invalid_or_partial_path_parks_at_the_first_unresolved_node() {
+    let make = || {
+        let mut store = CoreStore::empty();
+        store.insert_node(node("n1", NodeState::Active)).unwrap();
+        store.put_decision_tree(decision_tree_fixture()).unwrap();
+        store
+    };
+    let owner = Principal::Human("owner-1".into());
+
+    for (path, question_id, chosen_path) in [
+        ("q2=finish_here", "q1", vec![]),
+        ("q1=missing_slug", "q1", vec![]),
+        ("q1=Keep_going", "q1", vec![]),
+        ("q1=go_deeper", "q2", vec!["go_deeper"]),
+        ("q1=go_deeper,q2=missing_slug", "q2", vec!["go_deeper"]),
+        ("q1=go_deeper,q2=keep_going,extra", "q2", vec!["go_deeper"]),
+    ] {
+        let mut store = make();
+        let receipt = store.start_decision_with_path("n1", "triage", &owner, Some(path), 1_000, 30_000).unwrap();
+        assert_eq!(receipt.leaf_action, None, "{path}");
+        assert_eq!(receipt.chosen_path, chosen_path, "{path}");
+        let cursor = receipt.cursor.expect("pending cursor");
+        assert_eq!(cursor.current_question_id, question_id, "{path}");
+        assert_eq!(cursor.chosen_path, chosen_path, "{path}");
+        let hint = receipt.pending_hint.expect("pending hint");
+        assert_eq!(hint.lines().count(), 1, "{path}: {hint}");
+        assert!(hint.starts_with(&format!("decision pending: triage/{question_id}")), "{path}: {hint}");
+        let row = &store.state().nodes["n1"];
+        assert_eq!(row.state, NodeState::Waiting, "{path}");
+        assert_eq!(row.revision, 1 + chosen_path.len() as u64, "{path}");
+        assert_eq!(row.decision_cursor, Some(cursor), "{path}");
+        let wait = row.wait.as_ref().unwrap();
+        assert_eq!(wait.wait_reason, format!("decision_pending: triage/{question_id}"), "{path}");
+        assert_eq!(wait.wait_owner, "human:owner-1", "{path}");
+        assert_eq!(wait.return_point, "decision_tree", "{path}");
+    }
+
+    let mut store = make();
+    store.start_decision_with_path("n1", "triage", &owner, Some("q1=go_deeper"), 1_000, 30_000).unwrap();
+    let answered = store.answer_decision("n1", "keep_going", None, 2_000).unwrap();
+    assert_eq!(answered.leaf_action, Some(LeafAction::Continue));
+    assert_eq!(store.state().nodes["n1"].state, NodeState::Active);
+}
+
+#[test]
 fn decision_answer_advances_the_question_and_keeps_the_node_waiting() {
     let (mut store, _) = store_with_started_decision();
 

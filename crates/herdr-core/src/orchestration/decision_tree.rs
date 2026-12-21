@@ -86,6 +86,15 @@ pub enum AdvanceOutcome {
     Leaf(LeafAction),
 }
 
+/// Result of validating an explicit `question_id=option_slug,...` path from
+/// the root. A complete path ends on a leaf; anything missing, malformed,
+/// out of order, or ending before a leaf stops at the first unresolved node.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DecisionPathOutcome {
+    Pending { cursor: DecisionCursor },
+    Leaf { cursor: DecisionCursor, action: LeafAction },
+}
+
 fn default_max_depth() -> u8 {
     DEFAULT_MAX_DEPTH
 }
@@ -268,6 +277,49 @@ impl DecisionTree {
             chosen_path: Vec::new(),
             expires_at: now_ms.saturating_add(ttl_ms),
         }
+    }
+
+    pub fn follow_decision_path(&self, now_ms: u64, ttl_ms: u64, path: Option<&str>) -> DecisionPathOutcome {
+        let mut cursor = self.start_cursor(now_ms, ttl_ms);
+        let Some(path) = path.filter(|path| !path.is_empty()) else {
+            return DecisionPathOutcome::Pending { cursor };
+        };
+        let segments: Vec<&str> = path.split(',').collect();
+        for (index, segment) in segments.iter().enumerate() {
+            let Some((question_id, slug)) = segment.split_once('=') else {
+                return DecisionPathOutcome::Pending { cursor };
+            };
+            if question_id.is_empty()
+                || slug.is_empty()
+                || slug.contains('=')
+                || question_id != cursor.current_question_id
+                || validate_option_slug(slug).is_err()
+            {
+                return DecisionPathOutcome::Pending { cursor };
+            }
+            let Some(target) = self
+                .questions
+                .get(&cursor.current_question_id)
+                .and_then(|question| question.options.get(slug))
+            else {
+                return DecisionPathOutcome::Pending { cursor };
+            };
+            match target {
+                NextTarget::Question { id } if self.questions.contains_key(id) => {
+                    cursor.chosen_path.push(slug.to_string());
+                    cursor.current_question_id = id.clone();
+                }
+                NextTarget::Question { .. } => return DecisionPathOutcome::Pending { cursor },
+                NextTarget::Leaf { action } => {
+                    if index + 1 != segments.len() {
+                        return DecisionPathOutcome::Pending { cursor };
+                    }
+                    cursor.chosen_path.push(slug.to_string());
+                    return DecisionPathOutcome::Leaf { cursor, action: *action };
+                }
+            }
+        }
+        DecisionPathOutcome::Pending { cursor }
     }
 
     /// Advances the cursor by one selected slug. Rejections leave the cursor

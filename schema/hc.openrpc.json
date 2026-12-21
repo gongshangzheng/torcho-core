@@ -15500,6 +15500,18 @@
           }
         },
         {
+          "description": "Explicit `question_id=option_slug,...` path from root_id; a complete valid path executes the leaf action immediately.",
+          "name": "decision_path",
+          "required": false,
+          "schema": {
+            "description": "Explicit `question_id=option_slug,...` path from root_id; a complete valid path executes the leaf action immediately.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
           "description": "Node UUID or handle of the Active node that must stop at the choice point.",
           "name": "node_uuid",
           "required": true,

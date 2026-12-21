@@ -135,17 +135,23 @@ pub(in crate::api) async fn decision_start(
     check_core_ready(&st)?;
     let node_uuid = resolve_node(&st.orchestration.core, &p.node_uuid)?;
     let now = crate::runtime::now_ms();
-    let cursor = st.orchestration.core.start_decision(&node_uuid, &p.tree_id, &owner, now, p.ttl_seconds.saturating_mul(1000))?;
-    let hint = st.orchestration.core.decision_status(&node_uuid)?.pending_hint;
+    let receipt = st.orchestration.core.start_decision_with_path(
+        &node_uuid,
+        &p.tree_id,
+        &owner,
+        p.decision_path.as_deref(),
+        now,
+        p.ttl_seconds.saturating_mul(1000),
+    )?;
     st.orchestration.save_core_state()?;
     let node_state = st.orchestration.core.state().nodes[&node_uuid].state;
     Ok(DecisionAnswerResult {
         node_uuid,
         node_state,
-        chosen_path: cursor.chosen_path.clone(),
-        leaf_action: None,
-        cursor: Some(cursor),
-        pending_hint: hint,
+        chosen_path: receipt.chosen_path,
+        leaf_action: receipt.leaf_action,
+        cursor: receipt.cursor,
+        pending_hint: receipt.pending_hint,
     })
 }
 
@@ -157,7 +163,8 @@ pub(in crate::api) async fn decision_answer(
     let mut st = core.lock();
     check_core_ready(&st)?;
     let node_uuid = resolve_node(&st.orchestration.core, &p.node_uuid)?;
-    let receipt = st.orchestration.core.answer_decision(&node_uuid, &p.slug, p.reason.as_deref(), crate::runtime::now_ms())?;
+    let receipt =
+        st.orchestration.core.answer_decision(&node_uuid, &p.slug, p.reason.as_deref(), crate::runtime::now_ms())?;
     st.orchestration.save_core_state()?;
     let node_state = st.orchestration.core.state().nodes[&node_uuid].state;
     Ok(DecisionAnswerResult {

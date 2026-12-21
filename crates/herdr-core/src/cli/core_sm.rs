@@ -71,6 +71,9 @@ pub(super) struct DecisionStartArgs {
     /// Seconds the questions stay answerable; default 3600.
     #[arg(long, default_value = "3600")]
     pub ttl: u64,
+    /// Explicit question_id=option_slug,... path from root_id; executes the leaf action when complete.
+    #[arg(long)]
+    pub decision_path: Option<String>,
     #[arg(long)]
     pub verbose: bool,
     #[arg(skip)]
@@ -278,6 +281,7 @@ pub(super) fn run_decision(paths: &Paths, action: DecisionCmd) -> Result<Out, Rp
                 tree_id: args.tree,
                 wait_owner: args.owner,
                 ttl_seconds: args.ttl,
+                decision_path: args.decision_path,
                 coordinator_token: args.coordinator_token,
             }),
             args.verbose,
@@ -440,6 +444,24 @@ mod tests {
             Decision::try_parse_from(["decision", "status", "--node", "node-1", "--verbose"]).unwrap().action,
             DecisionCmd::Status(DecisionStatusArgs { verbose: true, .. })
         ));
+        let DecisionCmd::Start(start) = Decision::try_parse_from([
+            "decision",
+            "start",
+            "--node",
+            "node-1",
+            "--tree",
+            "triage",
+            "--owner",
+            "human:can",
+            "--decision-path",
+            "q1=keep-shape,q2=proceed",
+        ])
+        .unwrap()
+        .action
+        else {
+            panic!("decision start parses");
+        };
+        assert_eq!(start.decision_path.as_deref(), Some("q1=keep-shape,q2=proceed"));
         assert!(matches!(
             Group::try_parse_from(["group", "wake", "--group", "g", "--actor", "worker-1", "--verbose"])
                 .unwrap()

@@ -283,6 +283,124 @@ fn explicit_escalate_clears_the_cursor_and_keeps_recovery_data() {
 }
 
 #[test]
+fn decision_start_with_complete_path_executes_the_leaf_immediately() {
+    let s = session_stopped();
+    seed(&s, None);
+    start(&s);
+    let mut conn = s.connect();
+    conn.call(1, "decision.tree_put", json!({"tree": triage(), "coordinator_token": COORDINATOR}));
+    let started = conn.call(
+        2,
+        "decision.start",
+        json!({
+            "node_uuid": "node-1",
+            "tree_id": "triage",
+            "wait_owner": "human:can",
+            "decision_path": "q1=keep-shape,q2=proceed",
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    assert_eq!(started["result"]["node_state"], "active", "{started}");
+    assert_eq!(started["result"]["leaf_action"], "continue", "{started}");
+    assert_eq!(started["result"]["chosen_path"], json!(["keep-shape", "proceed"]), "{started}");
+    assert_eq!(started["result"]["cursor"], json!(null), "{started}");
+    assert_eq!(started["result"]["pending_hint"], json!(null), "{started}");
+    let on_disk = read_node(&s);
+    assert_eq!(on_disk["state"], "active", "{on_disk}");
+    assert_eq!(on_disk["wait"], json!(null), "{on_disk}");
+    assert_eq!(on_disk["decision_cursor"], json!(null), "{on_disk}");
+
+    let s = session_stopped();
+    seed(&s, None);
+    start(&s);
+    let mut conn = s.connect();
+    conn.call(1, "decision.tree_put", json!({"tree": triage(), "coordinator_token": COORDINATOR}));
+    let started = conn.call(
+        2,
+        "decision.start",
+        json!({
+            "node_uuid": "node-1",
+            "tree_id": "triage",
+            "wait_owner": "human:can",
+            "decision_path": "q1=keep-shape,q2=ask_can",
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    assert_eq!(started["result"]["node_state"], "waiting", "{started}");
+    assert_eq!(started["result"]["leaf_action"], "escalate", "{started}");
+    assert_eq!(started["result"]["cursor"], json!(null), "{started}");
+    let on_disk = read_node(&s);
+    assert_eq!(on_disk["wait"]["wait_reason"], "needs_authority: escalate", "{on_disk}");
+    assert_eq!(on_disk["wait"]["wait_owner"], "human:can", "{on_disk}");
+    assert_eq!(on_disk["wait"]["return_point"], "decision_tree:triage:keep-shape/ask_can", "{on_disk}");
+}
+
+#[test]
+fn decision_start_with_missing_invalid_or_partial_path_parks_at_the_first_unresolved_question() {
+    for (path, question_id, chosen_path) in [
+        ("q2=proceed", "q1", json!([])),
+        ("q1=Keep-Shape", "q1", json!([])),
+        ("q1=keep-shape", "q2", json!(["keep-shape"])),
+        ("q1=keep-shape,q2=missing", "q2", json!(["keep-shape"])),
+        ("q1=keep-shape,q2=proceed,q3=extra", "q2", json!(["keep-shape"])),
+    ] {
+        let s = session_stopped();
+        seed(&s, None);
+        start(&s);
+        let mut conn = s.connect();
+        conn.call(1, "decision.tree_put", json!({"tree": triage(), "coordinator_token": COORDINATOR}));
+        let started = conn.call(
+            2,
+            "decision.start",
+            json!({
+                "node_uuid": "node-1",
+                "tree_id": "triage",
+                "wait_owner": "human:can",
+                "decision_path": path,
+                "coordinator_token": COORDINATOR,
+            }),
+        );
+        assert_eq!(started["result"]["node_state"], "waiting", "{path}: {started}");
+        assert_eq!(started["result"]["leaf_action"], json!(null), "{path}: {started}");
+        assert_eq!(started["result"]["chosen_path"], chosen_path, "{path}: {started}");
+        assert_eq!(started["result"]["cursor"]["current_question_id"], question_id, "{path}: {started}");
+        let hint = started["result"]["pending_hint"].as_str().expect("pending hint");
+        assert_eq!(hint.lines().count(), 1, "{path}: {hint}");
+        assert!(hint.starts_with(&format!("decision pending: triage/{question_id}")), "{path}: {hint}");
+        let on_disk = read_node(&s);
+        assert_eq!(on_disk["state"], "waiting", "{path}: {on_disk}");
+        assert_eq!(on_disk["wait"]["wait_reason"], format!("decision_pending: triage/{question_id}"), "{path}");
+        assert_eq!(on_disk["decision_cursor"]["current_question_id"], question_id, "{path}");
+        assert_eq!(on_disk["decision_cursor"]["chosen_path"], chosen_path, "{path}");
+    }
+
+    let s = session_stopped();
+    seed(&s, None);
+    start(&s);
+    let mut conn = s.connect();
+    conn.call(1, "decision.tree_put", json!({"tree": triage(), "coordinator_token": COORDINATOR}));
+    conn.call(
+        2,
+        "decision.start",
+        json!({
+            "node_uuid": "node-1",
+            "tree_id": "triage",
+            "wait_owner": "human:can",
+            "decision_path": "q1=keep-shape",
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    let answered = conn.call(
+        3,
+        "decision.answer",
+        json!({"node_uuid": "node-1", "slug": "proceed", "coordinator_token": COORDINATOR}),
+    );
+    assert_eq!(answered["result"]["leaf_action"], "continue", "{answered}");
+    assert_eq!(answered["result"]["chosen_path"], json!(["keep-shape", "proceed"]), "{answered}");
+    assert_eq!(answered["result"]["node_state"], "active", "{answered}");
+}
+
+#[test]
 fn format_version_2_and_legacy_decision_fields_are_refused_on_startup() {
     let s = session_stopped();
     seed(&s, Some(json!({"format_version": 2, "nodes": {}})));

@@ -285,3 +285,96 @@ fn pending_hint_is_single_line_with_collapsed_prompt_and_sorted_options() {
         "decision pending: triage/q2 (2/3) | Confirm the retry | options: finish_here | expires_at=31000"
     );
 }
+
+#[test]
+fn follow_decision_path_accepts_complete_kebab_case_leaf_paths() {
+    let plan = tree(
+        3,
+        vec![
+            node("q1", "first", &[("go-deeper", question("q2")), ("stop-now", leaf(LeafAction::Cancel))]),
+            node("q2", "second", &[("finish-now", leaf(LeafAction::Replan)), ("ask-owner", leaf(LeafAction::Escalate))]),
+        ],
+    );
+    let leaf_cursor = DecisionCursor {
+        tree_id: "triage".into(),
+        current_question_id: "q2".into(),
+        chosen_path: vec!["go-deeper".into(), "finish-now".into()],
+        expires_at: 31_000,
+    };
+    assert_eq!(
+        plan.follow_decision_path(1_000, 30_000, Some("q1=go-deeper,q2=finish-now")),
+        DecisionPathOutcome::Leaf { cursor: leaf_cursor, action: LeafAction::Replan }
+    );
+    assert_eq!(
+        plan.follow_decision_path(1_000, 30_000, Some("q1=stop-now")),
+        DecisionPathOutcome::Leaf {
+            cursor: DecisionCursor {
+                tree_id: "triage".into(),
+                current_question_id: "q1".into(),
+                chosen_path: vec!["stop-now".into()],
+                expires_at: 31_000,
+            },
+            action: LeafAction::Cancel,
+        }
+    );
+}
+
+#[test]
+fn follow_decision_path_stops_at_the_first_invalid_or_unresolved_question() {
+    let plan = tree(
+        3,
+        vec![
+            node("q1", "first", &[("go_deeper", question("q2"))]),
+            node("q2", "second", &[("finish_here", leaf(LeafAction::Continue))]),
+        ],
+    );
+    let root = plan.start_cursor(1_000, 30_000);
+    let at_q2 = DecisionCursor {
+        tree_id: "triage".into(),
+        current_question_id: "q2".into(),
+        chosen_path: vec!["go_deeper".into()],
+        expires_at: 31_000,
+    };
+
+    for missing in [None, Some("")] {
+        assert_eq!(
+            plan.follow_decision_path(1_000, 30_000, missing),
+            DecisionPathOutcome::Pending { cursor: root.clone() },
+            "missing path starts at the root"
+        );
+    }
+    for invalid_root in [
+        "q2=finish_here",
+        "q1=missing_slug",
+        "q1=Go_deeper",
+        "q1",
+        "q1=",
+        "=go_deeper",
+        "q1=go_deeper=extra",
+    ] {
+        assert_eq!(
+            plan.follow_decision_path(1_000, 30_000, Some(invalid_root)),
+            DecisionPathOutcome::Pending { cursor: root.clone() },
+            "{invalid_root:?} stops at root"
+        );
+    }
+    for stopped_at_q2 in ["q1=go_deeper", "q1=go_deeper,", "q1=go_deeper,q2=missing", "q1=go_deeper,q3=finish_here"] {
+        assert_eq!(
+            plan.follow_decision_path(1_000, 30_000, Some(stopped_at_q2)),
+            DecisionPathOutcome::Pending { cursor: at_q2.clone() },
+            "{stopped_at_q2:?} stops at q2"
+        );
+    }
+    let extra_after_leaf = "q1=go_deeper,q2=finish_here,q3=finish_here";
+    assert_eq!(
+        plan.follow_decision_path(1_000, 30_000, Some(extra_after_leaf)),
+        DecisionPathOutcome::Pending { cursor: at_q2.clone() },
+        "a path continuing past a leaf stops at the question before that leaf"
+    );
+    let DecisionPathOutcome::Pending { cursor } = plan.follow_decision_path(1_000, 30_000, Some("q1=go_deeper")) else {
+        panic!("partial path stays pending");
+    };
+    let hint = plan.pending_hint(&cursor);
+    assert_eq!(hint.lines().count(), 1);
+    assert!(hint.starts_with("decision pending: triage/q2 (2/3) | second |"), "{hint}");
+}

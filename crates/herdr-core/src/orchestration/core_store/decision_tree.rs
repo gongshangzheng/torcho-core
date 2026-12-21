@@ -8,7 +8,9 @@ use crate::orchestration::core_sm::{
     KIND_INVALID_TRANSITION, NodeEvent, NodeRow, NodeState, NodeTransitionContext, NodeWaitInfo, apply_node_event,
     transition_handoff_release,
 };
-use crate::orchestration::decision_tree::{AdvanceOutcome, DecisionCursor, DecisionTree, LeafAction};
+use crate::orchestration::decision_tree::{
+    AdvanceOutcome, DecisionCursor, DecisionPathOutcome, DecisionTree, LeafAction,
+};
 use crate::rpc::RpcError;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,6 +90,22 @@ impl CoreStore {
         now_ms: u64,
         ttl_ms: u64,
     ) -> Result<DecisionCursor, RpcError> {
+        let receipt = self.start_decision_with_path(node_uuid, tree_id, wait_owner, None, now_ms, ttl_ms)?;
+        Ok(receipt.cursor.expect("a start without a decision path always suspends pending"))
+    }
+
+    /// Validates an optional explicit `question_id=option_slug,...` path from
+    /// the root. A complete path executes its leaf action immediately; any
+    /// missing or invalid step suspends at the first unresolved question.
+    pub fn start_decision_with_path(
+        &mut self,
+        node_uuid: &str,
+        tree_id: &str,
+        wait_owner: &Principal,
+        decision_path: Option<&str>,
+        now_ms: u64,
+        ttl_ms: u64,
+    ) -> Result<DecisionAnswerReceipt, RpcError> {
         wait_owner.validate()?;
         let tree = self.state.decision_trees.get(tree_id).cloned().ok_or_else(|| not_found("decision tree", tree_id))?;
         let mut node = self.state.nodes.get(node_uuid).cloned().ok_or_else(|| not_found("node", node_uuid))?;
@@ -100,7 +118,10 @@ impl CoreStore {
                 node.state.name()
             )));
         }
-        let cursor = tree.start_cursor(now_ms, ttl_ms);
+        let outcome = tree.follow_decision_path(now_ms, ttl_ms, decision_path);
+        let cursor = match &outcome {
+            DecisionPathOutcome::Pending { cursor } | DecisionPathOutcome::Leaf { cursor, .. } => cursor.clone(),
+        };
         let wait = NodeWaitInfo {
             wait_reason: pending_reason(&cursor.tree_id, &cursor.current_question_id),
             wait_owner: principal_label(wait_owner),
@@ -112,9 +133,28 @@ impl CoreStore {
             NodeEvent::Block,
             &NodeTransitionContext { wait_info: Some(wait), ..Default::default() },
         )?;
-        node.decision_cursor = Some(cursor.clone());
+        let receipt = match outcome {
+            DecisionPathOutcome::Pending { cursor } => {
+                node.revision = node.revision.saturating_add(cursor.chosen_path.len() as u64);
+                let chosen_path = cursor.chosen_path.clone();
+                let pending_hint = Some(tree.pending_hint(&cursor));
+                node.decision_cursor = Some(cursor.clone());
+                DecisionAnswerReceipt { cursor: Some(cursor), chosen_path, leaf_action: None, pending_hint }
+            }
+            DecisionPathOutcome::Leaf { cursor, action } => {
+                node.revision = node.revision.saturating_add(cursor.chosen_path.len().saturating_sub(1) as u64);
+                node.decision_cursor = Some(cursor.clone());
+                self.apply_decision_exit(&mut node, &cursor, action, "escalate")?;
+                DecisionAnswerReceipt {
+                    cursor: None,
+                    chosen_path: cursor.chosen_path,
+                    leaf_action: Some(action),
+                    pending_hint: None,
+                }
+            }
+        };
         self.state.nodes.insert(node.node_uuid.clone(), node);
-        Ok(cursor)
+        Ok(receipt)
     }
 
     pub fn answer_decision(
