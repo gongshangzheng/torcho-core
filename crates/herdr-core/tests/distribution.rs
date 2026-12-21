@@ -384,7 +384,7 @@ fn the_install_script_installs_when_the_temp_dir_cannot_execute() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn machine_installs_keep_the_complete_bundle_and_both_aliases() {
+fn machine_installs_keep_the_complete_bundle_and_aliases() {
     for cross_arch in [false, true] {
         use std::os::unix::fs::PermissionsExt;
         let mut remote = Session::new();
@@ -431,15 +431,19 @@ fn machine_installs_keep_the_complete_bundle_and_both_aliases() {
         assert!(current.join("Contents/Info.plist").is_file());
         let hc = remote.root.join(".local/bin/hc");
         let torcho = remote.root.join(".local/bin/torcho");
+        let herdr = remote.root.join(".local/bin/herdr-core");
+        let herdr_target = remote.root.join(".local/share/torcho-core/current/Contents/MacOS/herdr-core");
         assert_eq!(hc.canonicalize().unwrap(), current.join("Contents/MacOS/herdr-core").canonicalize().unwrap());
         assert_eq!(torcho.canonicalize().unwrap(), current.join("Contents/MacOS/torcho").canonicalize().unwrap());
-        assert!(
-            remote.root.join(".local/bin/herdr-core").symlink_metadata().is_err(),
-            "no legacy herdr-core link is installed"
+        assert_eq!(
+            std::fs::read_link(&herdr).unwrap(),
+            herdr_target,
+            "a fresh remote install creates the herdr-core link"
         );
         local.json(&["machine", "update", "bare"]);
         assert_eq!(hc.canonicalize().unwrap(), current.join("Contents/MacOS/herdr-core").canonicalize().unwrap());
         assert_eq!(torcho.canonicalize().unwrap(), current.join("Contents/MacOS/torcho").canonicalize().unwrap());
+        assert_eq!(std::fs::read_link(&herdr).unwrap(), herdr_target, "an update keeps the herdr-core link");
         if !cross_arch {
             let bundled = hc.canonicalize().unwrap();
             let before = std::fs::read(&bundled).unwrap();
@@ -449,6 +453,49 @@ fn machine_installs_keep_the_complete_bundle_and_both_aliases() {
             assert!(error["error"]["message"].as_str().unwrap().contains("complete bundle"), "{error}");
             assert_eq!(hc.canonicalize().unwrap(), bundled);
             assert_eq!(std::fs::read(&bundled).unwrap(), before);
+        }
+        local.json(&["machine", "rm", "bare"]);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn machine_bundle_install_keeps_an_existing_herdr_core() {
+    for kind in ["file", "symlink"] {
+        let mut remote = Session::new();
+        remote.bin = remote.root.join(".local/bin/hc");
+        let mut local = Session::new();
+        let r = Releases::new(&local, THIS, &[&here()]);
+        let source = local.root.join("Torcho Core.app/Contents/MacOS/herdr-core");
+        let installed = local.root.join(".local/bin/hc");
+        std::fs::create_dir_all(installed.parent().unwrap()).unwrap();
+        let out = local
+            .program(&source)
+            .arg("--hc-install-bundle")
+            .arg(&source)
+            .arg(&installed)
+            .env("PATH", "/usr/bin:/bin")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "local bundle install: {out:?}");
+        local.bin = installed.with_file_name("hc");
+        let bin = remote.root.join(".local/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let entry = bin.join("herdr-core");
+        if kind == "file" {
+            std::fs::write(&entry, "user herdr-core\n").unwrap();
+        } else {
+            std::os::unix::fs::symlink("/usr/bin/true", &entry).unwrap();
+        }
+        local.env.push(("TORCHO_RELEASES_URL".into(), r.url.clone()));
+        local.env.push(fake_ssh(&local, &[("bare", &remote)]));
+        let added = local.json(&["machine", "add", "bare", "--install"]);
+        assert_eq!(added["name"], "bare");
+        if kind == "file" {
+            assert!(entry.is_file() && !entry.is_symlink());
+            assert_eq!(std::fs::read_to_string(&entry).unwrap(), "user herdr-core\n");
+        } else {
+            assert_eq!(std::fs::read_link(&entry).unwrap(), Path::new("/usr/bin/true"));
         }
         local.json(&["machine", "rm", "bare"]);
     }

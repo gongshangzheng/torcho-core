@@ -547,12 +547,17 @@ pub fn install(paths: &crate::paths::Paths, to: Reach, session: Option<&str>) ->
     let file_list = files.join(" ");
     let session = session.map(|s| format!("HC_SESSION={s} ")).unwrap_or_default();
     if bundled {
+        let herdr_core_link = concat!(
+            "if [ -e \"$d/herdr-core\" ] || [ -L \"$d/herdr-core\" ]; then ",
+            "echo \"keeping existing $d/herdr-core; not overwriting it\" >&2; ",
+            "else ln -s \"$HOME/.local/share/torcho-core/current/Contents/MacOS/herdr-core\" \"$d/herdr-core\"; fi;"
+        );
         let script = format!(
             "set -e; d=$HOME/.local/bin; mkdir -p \"$d\"; t=$(mktemp -d); trap \"rm -rf \\\"$t\\\"\" EXIT; \
              head -c {n} > \"$t/core.tar\"; [ $(wc -c < \"$t/core.tar\") -eq {n} ]; \
              tar -xf \"$t/core.tar\" -C \"$t\"; b=\"$t/Torcho Core.app/Contents/MacOS/herdr-core\"; \
              \"$b\" --hc-install-bundle \"$b\" \"$d/hc\"; \
-             [ -L \"$d/herdr-core\" ] && rm -f \"$d/herdr-core\" || true; \
+             {herdr_core_link} \
              {session}\"$d/hc\" server restart > /dev/null; \
              printf \"%s (files: {file_list})\\n\" \"$(\"$d/hc\" --version)\""
         );
