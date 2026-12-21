@@ -640,3 +640,21 @@ async fn acceptance_leaving_untracked_file_fails_verification() {
     drop(core);
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[tokio::test]
+async fn an_independent_verifier_signs_a_clean_worktree() {
+    let (core, root) = core_for("clean-signoff");
+    let dir = workspace("ws", &root);
+    let run_id = seed_settled_run(&core, &dir, vec!["true".into()]);
+    let selected = candidates(&core);
+    assert_eq!(selected.len(), 1);
+    verify_one(core.clone(), selected.into_iter().next().unwrap()).await;
+
+    let st = core.lock();
+    let record = st.orchestration.runs.get(&run_id, 1).expect("record");
+    assert_eq!(record.state, NodeState::Completed, "the independent verifier signs a clean worktree");
+    assert!(record.evidence.recorded, "the entry commit is recorded as evidence");
+    drop(st);
+    drop(core);
+    let _ = std::fs::remove_dir_all(root);
+}

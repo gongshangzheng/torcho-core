@@ -346,3 +346,63 @@ fn runs_json_without_work_role_is_unreadable() {
         "missing work_role must reject the file: {status}"
     );
 }
+
+fn core_node(s: &Session, node_uuid: &str) -> Value {
+    let bytes =
+        std::fs::read(s.root.join("state/herdr-core/test/orchestration/core-state.json")).expect("core-state.json");
+    let doc: Value = serde_json::from_slice(&bytes).expect("core-state json");
+    doc["nodes"][node_uuid].clone()
+}
+
+#[test]
+fn delegated_nodes_record_code_writers_and_refuse_self_signoff() {
+    use herdr_core::orchestration::authority::KIND_SELF_VERIFICATION_DENIED;
+    use herdr_core::orchestration::core_sm::{NodeEvent, NodeRow, NodeState, NodeTransitionContext, apply_node_event};
+    let s = delegate_session();
+    let mut conn = long_conn(&s);
+    let cases = [
+        ("architect", false),
+        ("planner", false),
+        ("executor", true),
+        ("reviewer", false),
+        ("explorer", false),
+        ("tester", true),
+        ("writer", true),
+        ("researcher", false),
+        ("worker", true),
+    ];
+    for (index, (role_word, writes_code)) in cases.into_iter().enumerate() {
+        let (repo, leaf) = repo_with_leaf(&s, &format!("repo-writers-{index}"), index as u32 + 1, None);
+        let result = delegate_ok(&mut conn, 700 + index as u64, &repo, &leaf, Some(role_word));
+        let run_id = result["run"]["run_id"].as_str().expect("run id");
+        let node = core_node(&s, run_id);
+        let writers: Vec<&str> = node["code_writers"]
+            .as_array()
+            .map(|set| set.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        let expected: Vec<&str> = if writes_code { vec![run_id] } else { Vec::new() };
+        assert_eq!(writers, expected, "role {role_word} code writers: {node}");
+
+        let mut row: NodeRow = serde_json::from_value(node).expect("node row");
+        row.state = NodeState::Verifying;
+        let signed = apply_node_event(
+            &mut row,
+            NodeEvent::VerificationPassed,
+            &NodeTransitionContext { actor_agent_uuid: Some(run_id.to_string()), ..Default::default() },
+        );
+        if writes_code {
+            let denied = signed.expect_err("the recorded code writer cannot sign its own node");
+            assert_eq!(denied.kind, KIND_SELF_VERIFICATION_DENIED, "role {role_word} self signoff");
+            apply_node_event(
+                &mut row,
+                NodeEvent::VerificationPassed,
+                &NodeTransitionContext { actor_agent_uuid: Some("independent-verifier".into()), ..Default::default() },
+            )
+            .expect("an independent verifier signs the node");
+        } else {
+            signed.expect("a read-only role wrote no code and may sign");
+        }
+        assert_eq!(row.state, NodeState::Completed, "role {role_word}");
+        kill_and_settle(&mut conn, run_id);
+    }
+}

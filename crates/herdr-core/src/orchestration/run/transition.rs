@@ -19,6 +19,7 @@ pub struct Observed {
     pub note: String,
     pub basis: String,
     pub outcome: Option<Outcome>,
+    pub dirty_paths: Vec<String>,
 }
 
 impl Observed {
@@ -58,7 +59,7 @@ pub fn step(record: &Run, event: NodeEvent, observed: &Observed) -> Result<EdgeD
         && event == NodeEvent::VerificationPassed
         && let Some(actor) = observed.ctx.actor_agent_uuid.as_deref().filter(|actor| !actor.trim().is_empty())
     {
-        crate::orchestration::verify_state::check_independent_verifier(&record.run_id, actor)?;
+        crate::orchestration::verify_state::guard_signoff(&record.run_id, actor, &observed.dirty_paths)?;
     }
     let tr = transition_node(record.state, event, &observed.ctx)?;
     Ok(EdgeDraft { to: tr.next_state, skip: observed.skip, clear_wait: tr.clear_wait })
@@ -144,6 +145,21 @@ mod tests {
         )
         .expect_err("the driver cannot sign its own verification");
         assert_eq!(denied.kind, crate::orchestration::authority::KIND_SELF_VERIFICATION_DENIED);
+
+        let dirty = apply(
+            &mut table,
+            &id,
+            1,
+            NodeEvent::VerificationPassed,
+            &Observed {
+                now_ms: 2160,
+                ctx: NodeTransitionContext { actor_agent_uuid: Some("system:verifier".into()), ..Default::default() },
+                dirty_paths: vec!["M src/lib.rs".into()],
+                ..Default::default()
+            },
+        )
+        .expect_err("a dirty worktree blocks signoff even for an independent verifier");
+        assert_eq!(dirty.kind, crate::orchestration::verify_state::KIND_DIRTY_WORKTREE);
 
         let completed = apply(
             &mut table,

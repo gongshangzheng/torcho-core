@@ -1219,7 +1219,11 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                 queue_reservation: None,
                 wait: None,
                 acceptance_gate: (!record.acceptance.is_empty()).then(|| record.acceptance.join(" && ")),
-                code_writers: std::collections::BTreeSet::new(),
+                code_writers: if work_role.writes_code() {
+                    std::collections::BTreeSet::from([run_id.clone()])
+                } else {
+                    std::collections::BTreeSet::new()
+                },
                 deterministic_receipt: None,
                 decision_cursor: None,
             })?;

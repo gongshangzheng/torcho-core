@@ -618,6 +618,12 @@ async fn verify_one(core: Arc<crate::runtime::Core>, candidate: VerificationCand
         }
         .await
     };
+    let dirty = match &run {
+        VerifyRun::Dirty { paths, .. } => paths.clone(),
+        VerifyRun::Completed { dirty_after, .. } => dirty_after.clone(),
+        VerifyRun::Chain { dirty, .. } => dirty.clone(),
+        VerifyRun::Stopped | VerifyRun::Error(_) => Vec::new(),
+    };
 
     let mut stored = false;
     {
@@ -675,6 +681,7 @@ async fn verify_one(core: Arc<crate::runtime::Core>, candidate: VerificationCand
             } else {
                 crate::orchestration::run::Outcome::Aborted
             }),
+            dirty_paths: dirty,
             ..Default::default()
         };
         match crate::orchestration::run::transition::step(&next, event, &observed) {

@@ -232,6 +232,12 @@ fn batch_replay_is_idempotent_and_restart_does_not_redispatch() {
     let core_before_replay = core_state(&s);
     let first_ids: Vec<(Value, Value)> =
         items_first.iter().map(|item| (item["node_uuid"].clone(), item["agent_uuid"].clone())).collect();
+    let nodes = core_state(&s)["nodes"].clone();
+    for item in &items_first {
+        let node_uuid = item["node_uuid"].as_str().expect("node uuid");
+        let writers = nodes[node_uuid]["code_writers"].clone();
+        assert_eq!(writers, json!([item["agent_uuid"].clone()]), "node {node_uuid} records its code writer: {nodes}");
+    }
 
     let second = dispatch_raw(&s, &repo, "req-replay", &items, "sleep 60");
     assert_eq!(

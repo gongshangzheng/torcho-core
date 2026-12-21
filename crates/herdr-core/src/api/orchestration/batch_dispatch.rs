@@ -339,7 +339,7 @@ fn stage_entities(
             queue_reservation: None,
             wait: None,
             acceptance_gate: config.accept.clone(),
-            code_writers: BTreeSet::new(),
+            code_writers: if work_role.writes_code() { BTreeSet::from([agent_uuid.clone()]) } else { BTreeSet::new() },
             deterministic_receipt: None,
             decision_cursor: None,
         })?;
