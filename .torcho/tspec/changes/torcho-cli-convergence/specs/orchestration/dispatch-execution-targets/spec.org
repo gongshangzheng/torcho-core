@@ -1,0 +1,78 @@
+#+TITLE: orchestration/dispatch-execution-targets Spec Delta
+
+* Purpose
+
+定义每个派发项独立的互斥执行目标：省略目标新建 Agent 与 worktree，~to~ 复用已有 Agent 与 worktree，~fork~ 派生新 Agent 与 worktree，~cmd~ 通过底层 ~hc~ 运行确定性命令终端。
+
+* ADDED Requirements
+
+** Requirement: Each dispatch item selects at most one execution target
+每个派发项 SHALL 至多选择一种执行目标：省略目标、~to~、~fork~ 或 ~cmd~；同一项同时出现任意两个及以上目标 SHALL 在准入前按参数冲突拒绝（退出码 ~12~），不创建节点、Agent、worktree、终端或幂等记录。不同项 MAY 各自选择不同目标，逐项结果与失败原因 SHALL 独立记录。
+
+*** Scenario: Omitted target creates a new Agent and worktree
+- *WHEN* 调用方提交未提供 ~to~、~fork~ 或 ~cmd~ 的项且通过准入
+- *THEN* 系统为该节点创建新的 ~Agent~ 与新 ~worktree~，沿用既有角色、写域、终端与验收规则
+
+*** Scenario: Multiple target selectors are rejected atomically
+- *WHEN* 同一项同时提供 ~to~ 与 ~fork~，或同时提供 ~to~ 与 ~cmd~，或 ~fork~ 与 ~cmd~
+- *THEN* 整批在提交前以退出码 ~12~ 拒绝并指明冲突目标，零副作用
+
+*** Scenario: Items in one batch may choose different targets
+- *WHEN* 一次派发包含分别省略目标、~to~、~fork~ 与 ~cmd~ 的多个项
+- *THEN* 各项按自己的目标准入并在 ~items~ 结果中分别报告实体身份与状态，不互相改写目标选择
+
+** Requirement: to reuses an existing Agent and worktree with queue reservation serialization
+携带 ~to: "<handle>"~ 或顶层 ~--to <handle>~ 的项 SHALL 通过现有句柄解析规则解析已有 ~Agent~ 并复用其绑定 ~worktree~，MUST NOT 新建 Agent 或 worktree。多个项指向同一 ~to~ 时 SHALL 按输入顺序使用 ~queue_reservation~ 排队，任意时刻至多一个节点占用该 Agent 与 worktree，前一节点终态并释放后才能推进下一节点。未知、歧义、非唯一持有者、写域冲突或权限不足时 SHALL 失败关闭并记录逐项原因，不回退到新建目标。
+
+*** Scenario: to reuses the existing Agent and worktree
+- *WHEN* 调用方以空闲且可用的现有 Agent 句柄作为 ~to~ 提交派发项
+- *THEN* 系统复用该 Agent 与 worktree，仅创建新节点与验收绑定，Agent 与 worktree 记录不新增，旧节点审计保留
+
+*** Scenario: Multiple items targeting one to serialize through queue_reservation
+- *WHEN* 同一批次两个或更多项指向同一个 ~to~ 句柄
+- *THEN* 仅首个节点进入活动执行，其余节点按输入顺序持有同一 Agent 的 ~queue_reservation~ 等待，任何时刻没有两个节点并发写入该 worktree
+
+*** Scenario: Unknown or conflicting to target fails closed
+- *WHEN* ~to~ 句柄未知或歧义，或其 worktree 被其他活跃持有者占用，或写域冲突
+- *THEN* 请求失败关闭并给出逐项原因，不新建 Agent、worktree 或回退目标
+
+** Requirement: fork derives a new Agent and worktree with attenuated permission
+携带 ~fork: "<handle>"~ 或顶层 ~--fork <handle>~ 的项 SHALL 解析源 ~Agent~ 并派生新 ~Agent~ 与新 ~worktree~，保留源会话上下文与父链接，并使用源 worktree 的可复用起点。新 Agent 的生效权限、写域与资源 SHALL 是源 Agent 的收窄子集，MUST NOT 扩大；源句柄未知、歧义、不支持分叉、会话不可用或权限收窄校验失败时 SHALL 失败关闭且不退回新建目标。
+
+*** Scenario: fork creates a detached Agent and worktree with retained context
+- *WHEN* 调用方以支持分叉的现有 Agent 句柄作为 ~fork~ 提交派发项且权限收窄成立
+- *THEN* 系统创建新 Agent 与新 worktree，保留源上下文并按源父链接记录，源 Agent 与 worktree 不被修改
+
+*** Scenario: Privilege expansion under fork is rejected
+- *WHEN* ~fork~ 请求声明的角色权限、写域或资源超出源 Agent 的生效范围
+- *THEN* 请求在准入前拒绝并指明越界范围，不创建新 Agent、worktree 或节点
+
+*** Scenario: Unsupported or unknown fork source does not fall back
+- *WHEN* ~fork~ 句柄未知、歧义，或源 Agent 的适配器不支持会话分叉
+- *THEN* 请求失败关闭并记录原因，不创建新的独立 Agent 或 worktree
+
+** Requirement: cmd runs a deterministic command terminal without an Agent and completes through Verifying
+携带 ~cmd: "<shell>"~ 或顶层 ~--cmd <shell>~ 的项 SHALL NOT 创建 ~Agent~，而是复用底层 ~hc~ 的终端启动路径执行确定性命令终端。命令以观察到的退出码 ~0~ 结束时 SHALL 记录非空 ~deterministic_receipt~ 并应用 ~NodeEvent::DeterministicCompleted~ 使节点进入 ~NodeState::Verifying~，随后沿用既有验收流程；非零退出、超时、启动失败或终端丢失 SHALL 不产生 ~DeterministicCompleted~ 并记录失败原因，取消 SHALL 进入既有 ~Cancelled~ 路径，且 SHALL 持久化可在 ~get~ 与 ~get --batch~ 查看的结束结果、退出码、耗时与输出摘要。
+
+*** Scenario: Zero exit command advances to Verifying
+- *WHEN* ~cmd~ 项启动的 shell 命令在终端中以退出码 ~0~ 结束
+- *THEN* 系统记录确定性回执，节点从 ~Active~ 经 ~DeterministicCompleted~ 进入 ~Verifying~，并通过详情视图暴露成功结果、退出码、耗时与输出摘要
+
+*** Scenario: Non-zero exit or timeout does not fabricate deterministic completion
+- *WHEN* ~cmd~ 项启动的 shell 命令以非零退出码结束、超时或无法启动
+- *THEN* 节点不被标记为确定性完成，按失败记录原因与可观察的退出事实，后续 ~get~ 与 ~get --batch~ 视图呈现失败分类
+
+*** Scenario: cmd creates no Agent
+- *WHEN* 调用方提交有效的 ~cmd~ 项
+- *THEN* 运行与批次审计中该节点没有新增 ~Agent~ 绑定，终端由底层 ~hc~ 路径启动
+
+** Requirement: Execution target choice participates in admission ordering and fingerprint
+派发项的互斥目标选择、目标句柄或命令文本 SHALL 纳入规范化 ~content_fingerprint~ 与批次审计；目标顺序和同一 ~to~ 的排队次序 SHALL 由输入数组顺序确定并保持确定性。任何目标参数冲突或不可满足的准入条件 SHALL 按既有规则在提交前整批拒绝（退出码 ~12~），同键异内容请求 SHALL 返回幂等冲突。
+
+*** Scenario: Same request id with changed target conflicts
+- *WHEN* 调用方用已提交的 ~request_id~ 再次提交但改变了某项目的 ~to~、~fork~、~cmd~ 或目标参数
+- *THEN* 系统返回幂等冲突且零副作用，不重放旧目标也不启动新目标
+
+*** Scenario: Queue order follows input array order
+- *WHEN* 同一批次多项指向同一个 ~to~ 且输入数组顺序确定
+- *THEN* 各节点的排队顺序与输入数组顺序一致，相同输入重试得到相同顺序

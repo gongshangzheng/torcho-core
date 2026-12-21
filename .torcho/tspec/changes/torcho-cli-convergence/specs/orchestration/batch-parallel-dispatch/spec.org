@@ -1,0 +1,18 @@
+#+TITLE: orchestration/batch-parallel-dispatch Spec Delta
+
+* ADDED Requirements
+
+** Requirement: Batch dispatch extends to per-item targets and optional task identity
+~batch.dispatch~ 的每个项 SHALL 支持可选的 ~task~ 身份与互斥执行目标 ~to~、~fork~、~cmd~，并把目标选择、可选 ~prompt~、~cmd~ 与输入顺序纳入规范化 ~content_fingerprint~ 与单快照审计记录。批级 ~request_id~ 幂等、~(core_id, store_id, request_id)~ 作用域、提交前整批拒绝（~12~）、提交后逐项失败（~13~）与并发重复 ~in_progress~（~14~）SHALL 保持不变；创建运行期 ~Node~ MUST NOT 必然要求 ~Task~，可仅传 ~prompt~ 或 ~cmd~。同一 ~to~ 多个项 SHALL 按输入顺序通过 ~queue_reservation~ 串行化，不得并发占用同一 worktree。
+
+*** Scenario: Single-item batch and multi-item batch share fingerprint and audit rules
+- *WHEN* 调用方使用同一 ~request_id~ 提交单元素或多元素 ~batch.dispatch~，随后更改任一项目标、~prompt~、~cmd~ 或顺序并以同键重试
+- *THEN* 相同内容重放原批次且不重复启动，变更内容返回幂等冲突；提交前冲突整批拒绝为退出码 ~12~，提交后逐项失败为 ~13~，处理中重复为 ~14~
+
+*** Scenario: Runtime item without task or with target is admitted per target rules
+- *WHEN* 批次项省略 ~task~ 且提供 ~prompt~ 或 ~cmd~，或提供 ~to~ / ~fork~ 目标且不违反互斥
+- *THEN* 该项进入对应目标路径，审计记录保留目标与节点绑定，批次不因缺少 ~Task~ 而拒绝
+
+*** Scenario: Shared to target reservations serialize within the batch commit
+- *WHEN* 同批次多个项指向同一 ~to~ 句柄
+- *THEN* 单快照提交写入逐项绑定与同一 Agent 上的有序 ~queue_reservation~，仅队首节点可启动，其余等待

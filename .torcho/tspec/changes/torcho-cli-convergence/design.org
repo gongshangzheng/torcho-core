@@ -1,0 +1,94 @@
+#+TITLE: torcho CLI 收敛设计 — dispatch 唯一派发、get 唯一详情查询与逐项执行目标
+#+LANGUAGE: zh-CN
+
+* Context
+
+本设计落实已批准的 ~torcho-cli-convergence~ 提案。当前 ~torcho~ 同时存在 ~delegate~ 与 ~dispatch~ 两个派发入口，以及顶层 ~batch~ 与 ~get~ 两个详情查询入口；批量派发项也只能默认新建 Agent 与 worktree，缺少逐项复用、分叉和确定性命令目标。本变更按主人决定收敛为唯一派发命令 ~torcho dispatch~、唯一详情查询命令 ~torcho get~，并为每个派发项增加互斥的 ~to~ / ~fork~ / ~cmd~ 执行目标。
+
+约束边界：
+
+- 不修改业务源码、不执行 Cargo、不新增兼容别名或旧命令回退；本阶段只落盘文档。
+- 不引入新的状态或事件；~cmd~ 退出码为 ~0~ 时复用既有 ~NodeEvent::DeterministicCompleted~ 进入 ~NodeState::Verifying~。
+- 创建运行期 ~Node~ 不必然需要 ~Task~：派发项可以没有 OpenSpec 或 direct 任务身份，仅凭 ~prompt~ 或 ~cmd~ 创建运行期节点。
+- 单任务旗标、~--items~ 与 ~--items-file~ 三种输入形式严格互斥；全局 ~--json~ 只控制输出，不作为输入形式。
+- ~:FILES:~ 仅是可选提示；本设计不逐文件枚举单任务范围，串行任务省略该属性，并行时才使用粗粒度目录或模块范围。
+
+* Architecture & Module Breakdown
+
+** CLI 命令面与输入解析（~crates/herdr-core/src/cli/orch.rs~）
+
+- 从 ~Cmd~ 枚举与帮助输出删除 ~Delegate~ 与顶层 ~Batch~，不注册别名或隐藏子命令。运行 ~torcho delegate~ 或 ~torcho batch~ 时由 clap 报未知子命令，不发出 RPC、不产生状态。
+- ~Cmd::Dispatch(DispatchArgs)~ 成为唯一派发命令，单任务与多任务都走一次 ~batch.dispatch~ RPC：
+  - 单任务 CLI 旗标形式保留 ~checkout~、~request_id~、~store_id~、~--task~ 选择器与既有默认配置选项，并增加顶层 ~--to <handle>~、~--fork <handle>~、~--cmd <shell>~；
+  - 内联 JSON 数组形式为 ~--items '<json>'~，内容与 ~--items-file~ 的数组结构相同，不需要临时文件；
+  - 文件形式为 ~--items-file <path|->~，路径为 ~-~ 时从 stdin 读取；
+  - 三种输入形式由纯校验函数在调用 RPC 前判定，任意两种或多种同时出现、全部缺失、JSON 无法解析、元素字段冲突或空数组均返回结构性拒绝并映射到退出码 ~12~；
+  - 全局 ~--json~ 仍只控制输出格式，不参与输入选项解析。
+- ~Cmd::Get(RunGetArgs)~ 同时承载运行详情与批次详情：
+  - ~torcho get <id...>~ 继续调用 ~run.get_batch~，单 ID 输出对象、多 ID 输出数组；
+  - ~torcho get --batch <batch_id>~ 调用一次 ~batch.get~ 读取单个批次记录，可选 ~--store-id~，不接受多个批次 ID；
+  - ~--batch~ 与运行 ID 位置参数互斥，混合调用在 RPC 前拒绝；批次缺失沿用类型化 ~not_found~。
+- 输出帮助、人类可读摘要与 JSON 均不再出现 ~delegate~ 或顶层 ~batch~ 指令；错误路径不打印凭证。
+
+** 派发项模型、指纹与准入（~crates/herdr-core/src/api/types/orchestration.rs~、~crates/herdr-core/src/orchestration/batch.rs~、~crates/herdr-core/src/api/orchestration/batch_dispatch.rs~）
+
+- ~BatchDispatchItemParams~ 的任务身份改为可选：存在 ~task~ 时继续使用 OpenSpec ~(change, org_id)~ 与 ~Direct(task_key)~ 两个隔离命名空间；缺失 ~task~ 时允许仅以 ~prompt~、~cmd~ 或 ~to~ / ~fork~ 目标创建运行期 ~Node~。若 ~task~、~prompt~ 与 ~cmd~ 全部缺失则拒绝，不虚构任务键、不调用 OpenSpec CLI、不生成假的 Task 记录。
+- 派发项目标解析为单一枚举，语义为省略（新建）、~To(handle)~、~Fork(handle)~、~Cmd(shell)~。JSON 项字段和单任务 CLI 标志同名校验：同一项出现任意两个及以上目标即返回 ~invalid_params~，在准入前整批拒绝（退出码 ~12~），无副作用。
+- ~content_fingerprint~ 的规范化输入纳入派发项顺序、可选任务身份、目标变体及参数（~to~ / ~fork~ / ~cmd~）、提示词、验收命令与既有默认配置；保持 ~(core_id, store_id, request_id)~ 幂等作用域。同键同内容重放原批次并保持退出码分类，同键异内容冲突拒绝，处理中重复返回 ~in_progress~（~14~），提交前整批拒绝（~12~），提交后部分失败（~13~），全批启动（~0~）。
+- 准入决策保持与 IO 分离：纯决策函数负责输入互斥、目标句柄前置校验、分叉权限衰减、同一 ~to~ 目标的排队顺序和确定性命令参数校验；~batch_dispatch.rs~ 负责句柄解析、状态观察、单快照事务与提交。服务端仍以一次提交原子写入批次记录、逐项绑定、Node 与队列预留。
+
+** 执行目标与运行期 Node（~crates/herdr-core/src/api/orchestration/batch_dispatch.rs~、~launch.rs~、~handles.rs~、~orchestration/run/provision.rs~、~orchestration/core_sm~）
+
+- 省略目标：沿用既有新建 Agent 与独立 worktree 路径，角色配置、写域声明、终端启动与验收命令保持现有准入规则。
+- ~to~ 复用目标：
+  - 用现有 ~handles::resolve_agent~ 解析句柄或规范 UUID；未知、歧义或非唯一匹配按既有类型化错误拒绝；
+  - 复用该 Agent 已绑定的 ~agent_uuid~、~worktree_uuid~ 与写域，不新建 Agent、不新建 worktree；为新任务创建新的 ~Node~、~attempt~ 与验收集合；
+  - 多个 item 指向同一个 ~to~ 时按输入顺序为后续节点写入该 Agent 的 ~queue_reservation~；仅队首节点可进入活动执行，其余等待，前一节点进入终态并释放绑定后才推进，保证同一 worktree 不被并发写入；
+  - 目标 worktree 被其他唯一持有者占用、写域冲突或权限越界时失败关闭并记录逐项原因，不回退到新建目标。
+- ~fork~ 分叉目标：
+  - 解析源 Agent 句柄，派生新 ~Agent~ 与新 ~worktree~，沿用现有从源 HEAD 建树、保留会话上下文与父链接的分叉语义；
+  - 纯校验函数确认新 Agent 的角色权限、写域与资源不得超过源 Agent 的生效范围，只允许收窄；源不支持分叉、会话不可用或权限扩大时拒绝，不回退到新建模式；
+  - 分叉项与同批其他项遵守同样的单快照准入与逐项失败隔离。
+- ~cmd~ 确定性命令目标：
+  - 不创建 ~Agent~，不经过角色配置与 Agent 绑定；复用底层 ~hc~ 的终端启动路径在目标工作区启动单条 shell 命令；
+  - 必须走完整 ~Node~ 生命周期，从准入后的 ~Pending~/~Ready~/~Active~ 进入 ~Verifying~ 或终态，不得旁路记录；~cmd~ 项可以没有 ~Task~ 身份，也不需要委托 Agent；其运行期 ~Node~ 仍受队列、写域与租约边界约束；
+  - 观察到的退出码为 ~0~ 时写入非空 ~deterministic_receipt~ 并应用既有 ~NodeEvent::DeterministicCompleted~，节点进入 ~Verifying~ 后按现有验收流程结算为 ~Completed~ 或失败；
+  - 非零退出码、执行超时、启动失败或终端丢失不产生 ~DeterministicCompleted~，按 ~Failed~ 记录原因，不自动重试或伪造成功；显式取消按既有取消转换进入 ~Cancelled~；
+  - 在命令结束观察到达时，将可查询结果持久化到该节点对应的运行记录：~ended~（是否已结束）、~outcome~（~succeeded~、~failed~、~cancelled~ 或未结束时的运行中状态）、观察到的 ~exit_code~、~duration_ms~、受限且脱敏的 ~output_summary~，以及失败时的 ~failure_reason~（非零退出、~timeout~、启动失败或取消）；
+  - 该结果 SHALL 通过 ~torcho get <id>~、~torcho get --batch <batch_id>~ 以及 ~ls~ / 派发项等后续视图返回，不能只存在于一次性终端输出；未观察到的字段保持缺失并附原因，不从文本猜测退出码、耗时或成功状态；输出摘要仅截取有限尾部且不得包含令牌。
+- 运行期 ~Node~ 与既有生命周期的衔接：新节点仍以 ~node_uuid~ 和语义句柄标识，进入既定 ~Pending~/~Ready~/~Active~/~Verifying~ 等状态；~to~ / ~fork~ / 新建目标各自创建新的 ~Node~ 与 ~attempt~，旧节点、旧证据和旧绑定的审计保持原状；不新增状态机定义或 ~model.mmd~。
+
+** 模块职责与文件布局
+
+| 文件 | 职责 |
+|---|---|
+| ~crates/herdr-core/src/cli/orch.rs~ | 删除 ~Delegate~ / ~Batch~ 命令；~DispatchArgs~ 的三种互斥输入、顶层目标旗标、~Get~ 的 ~--batch~ 模式、退出码映射与人类输出 |
+| ~crates/herdr-core/src/api/types/orchestration.rs~、~crates/herdr-core/src/api/orchestration/batch_read.rs~ | 可选任务身份、逐项互斥执行目标参数、~RunGet~ 批次读取参数与 ~cmd~ 节点可查询结果字段（~ended~、~outcome~、~exit_code~、~duration_ms~、~output_summary~、~failure_reason~） |
+| ~crates/herdr-core/src/orchestration/batch.rs~ | 规范化指纹纳入目标与可选任务、运行期节点无任务校验 |
+| ~crates/herdr-core/src/orchestration/（纯决策辅助）~ | 输入互斥、目标句柄前置检查、~to~ 排队顺序、分叉权限衰减与 ~cmd~ 参数校验 |
+| ~crates/herdr-core/src/api/orchestration/batch_dispatch.rs~ | 派发准入装配、~to~ / ~fork~ / ~cmd~ 分支、单快照提交与逐项结果 |
+| ~crates/herdr-core/src/api/orchestration/handles.rs~ | 目标与源 Agent 句柄解析，复用既有类型化拒绝 |
+| ~crates/herdr-core/src/api/orchestration/launch.rs~、~crates/herdr-core/src/orchestration/core_store~ | 队列推进、~queue_reservation~、~cmd~ 终端观测、~DeterministicCompleted~ 与 ~Verifying~ 提交 |
+| ~crates/herdr-core/src/skill/supervision.md~、~skills/torcho/SKILL.md~ | 只记录 ~dispatch~ / ~get --batch~、三种输入形式、逐项目标与退出码 |
+| ~crates/herdr-core/tests/~ 与 ~schema/hc.openrpc.json~ | CLI/文档/集成测试与经 ~HC_UPDATE_SCHEMA=1~ 重新生成的 schema |
+
+** 任务依赖与验证安排
+
+任务按依赖串行推进：先收敛命令面与输入解析，再扩展派发项模型与指纹，随后落地三种执行目标和队列语义，最后收口手册、schema 与隔离端到端验证。任务清单不逐文件写 ~:FILES:~，所有当前任务均为串行单 worker 范围；若后续拆分并行任务，只使用粗粒度目录或模块范围，并保持每个任务拥有独立可观察的验收证据。每个任务的 ~Acceptance Criteria~ 在其自身测试范围内产生证据，最终端到端任务在隔离 ~HC_SESSION~ 与 ~/var/tmp~ 下验证完整链路。
+
+* Technical Trade-offs
+
+- 选择单一派发 ~batch.dispatch~ 路径并让单任务走单元素批次，而不是保留两套派发实现：代价是单任务也必须提供 ~request_id~ 并接受批次审计结构，收益是幂等、指纹、退出码和单快照提交只有一套语义。
+- 选择在 CLI 边界做输入形式互斥并在准入前整批拒绝，而不是在服务端择一合并：避免同一请求出现两个解释、避免部分副作用，并让错误行为可测试。
+- 选择把执行目标作为项级字段而不是拆成多个命令：一个派发请求可混合不同目标，且每项结果共享同一退出码与审计记录。代价是类型需要承载可选任务身份和无 Agent 的 ~cmd~ 节点，因此由纯决策层集中验证互斥与权限衰减。
+- ~cmd~ 直接使用底层 ~hc~ 终端路径而不创建 Agent：确定性命令不需要角色、会话与分叉上下文，但必须进入既有 Node 生命周期与验收，因此用既有 ~DeterministicCompleted~ 事件而不是旁路完成。
+- 复用既有 ~Node~ 与 ~DeterministicCompleted~ 状态机而不新增 ~model.mmd~：本变更没有新的实体或状态转换，只改变入口、目标和队列推进方式。
+
+* Risks & Boundaries
+
+- 同一 ~to~ 的队列串行若未与写域/租约状态一起提交，可能出现两个节点同时写同一 worktree；实现必须把队列位置、工作区绑定和节点准入放在同一次原子提交中，并以并发测试覆盖。
+- ~fork~ 若只复制角色文本而不验证生效权限，可能扩大源 Agent 权限；权限衰减必须在纯决策层计算并在准入前失败关闭。
+- ~cmd~ 的退出观测发生在终端层，必须只以实际观察到的退出码为 ~DeterministicCompleted~ 依据，不能从输出文本推断或补造退出事实；结束结果、退出码、耗时与脱敏输出摘要必须在一次观察到达时随节点状态持久化，使 ~torcho get~ 与 ~torcho get --batch~ 以及后续视图对成功、非零退出、超时、取消和已结束状态给出一致事实。
+- 删除 ~torcho delegate~ 与 ~torcho batch~ 会破坏仍调用旧命令的脚本；本变更明确不做兼容别名，调用方必须迁移到 ~torcho dispatch~ 与 ~torcho get --batch~。
+- 无任务身份的运行期 ~Node~ 不应出现在 OpenSpec 任务图或 direct 任务键索引中；只在运行记录和批次审计中以节点 UUID 与来源标识出现，避免污染任务身份命名空间。
+- 未决实现细节在 Open Questions 中记录，不在本提案阶段扩张范围：具体句柄规范化复用现有实现；单任务 CLI 位置参数的最终拼写以仓库现有 clap 参数约定为准，但必须服从三种输入形式互斥与无旧命令别名。

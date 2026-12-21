@@ -1,0 +1,63 @@
+#+TITLE: orchestration/cli-convergence Spec Delta
+
+* Purpose
+
+收敛 ~torcho~ 的命令行动词与输入形式：~dispatch~ 成为唯一派发入口，~get~ 成为唯一详情查询入口，三种派发输入形式严格互斥且 ~--json~ 只控制输出，运行期 ~Node~ 可以没有 ~Task~ 身份。
+
+* ADDED Requirements
+
+** Requirement: torcho dispatch is the sole dispatch verb and preserves idempotent batch semantics
+~torcho delegate~ SHALL 被彻底删除且不提供兼容别名或隐藏子命令；单任务与多任务派发 SHALL 统一通过 ~torcho dispatch~ 表达，每次调用 SHALL 只发出一笔 ~batch.dispatch~ 请求。~torcho dispatch~ SHALL 要求非空 ~request_id~，保留 ~(core_id, store_id, request_id)~ 幂等作用域、服务端 ~content_fingerprint~ 校验与既有退出码：~0~ 表示全批启动成功，~12~ 表示提交前整批拒绝且无记录与副作用，~13~ 表示提交后部分或单项失败，~14~ 表示同 ~request_id~ 并发重复命中 ~in_progress~。
+
+*** Scenario: Legacy delegate verb is absent
+- *WHEN* 调用方运行 ~torcho delegate~ 或读取 ~torcho --help~
+- *THEN* CLI 报未知子命令且帮助不列出 ~delegate~，不发出 RPC，也不创建或修改任何运行记录
+
+*** Scenario: Single and multi item dispatch share idempotency and exit codes
+- *WHEN* 调用方以同一 ~request_id~ 重试内容相同的单任务或多任务 ~torcho dispatch~，或以同一 ~request_id~ 提交不同内容，或并发重复请求命中处理中批次
+- *THEN* 相同内容返回原批次且不重复启动，不同内容按幂等冲突拒绝，处理中请求返回 ~in_progress~，退出码按 ~0/12/13/14~ 分类且 JSON 含顶层状态与逐项原因
+
+** Requirement: torcho get is the sole detail query verb with explicit batch mode
+顶层 ~torcho batch~ SHALL 被彻底删除且不提供兼容别名；读取持久化批次审计记录 SHALL 通过 ~torcho get --batch <batch_id>~ 完成并调用一次 ~batch.get~，普通运行详情继续通过 ~torcho get <id...>~ 读取。~--batch~ SHALL 与运行 ID 位置参数互斥，批次记录不存在或跨 Core 时 SHALL 返回类型化 ~not_found~ 且不泄露凭证或持有者令牌。
+
+*** Scenario: Batch audit record is read through get --batch
+- *WHEN* 调用方执行 ~torcho get --batch <batch_id>~
+- *THEN* CLI 只调用一次 ~batch.get~，返回该批次的状态、指纹、逐项结果与实体身份，且 ~torcho --help~ 不列出顶层 ~batch~ 命令
+
+*** Scenario: Top-level batch and mixed get inputs are rejected
+- *WHEN* 调用方运行 ~torcho batch <request_id>~，或同时传入运行 ID 与 ~--batch~
+- *THEN* CLI 拒绝旧命令或冲突输入，不发出跨类别查询，也不返回部分结果
+
+*** Scenario: Unknown batch id fails closed
+- *WHEN* 调用方读取不存在或属于其他 Core 的 ~batch_id~
+- *THEN* 系统返回类型化 ~not_found~，不返回空对象或其他 Core 的记录
+
+** Requirement: Dispatch input forms are mutually exclusive and --json is output-only
+~torcho dispatch~ SHALL 仅接受三种互斥输入形式：单任务 CLI 旗标（含位置参数、选择器与顶层 ~--to~ / ~--fork~ / ~--cmd~）、内联 JSON 数组 ~--items '<json>'~、以及文件或标准输入 ~--items-file <path|->~。任一组合混用、全部缺失、空数组、JSON 无法解析或元素不满足项结构时 SHALL 在提交前以退出码 ~12~ 拒绝且不发出 RPC。全局 ~--json~ SHALL 仅选择输出格式，MUST NOT 作为输入 JSON 的替代名。
+
+*** Scenario: Inline JSON array dispatches without temporary file
+- *WHEN* 调用方执行 ~torcho dispatch --items '[{"task":{"source":"direct","task_key":"check-readme"},"prompt":"inspect README"}]' --json~
+- *THEN* CLI 直接解析内联 JSON 数组并发出一次 ~batch.dispatch~，输出为 JSON 格式
+
+*** Scenario: Items file and stdin share the array input contract
+- *WHEN* 调用方以 ~--items-file /tmp/items.json~ 或 ~--items-file -~ 并通过 stdin 提供 JSON 数组
+- *THEN* CLI 读取同一数组结构并发出一次 ~batch.dispatch~，行为与内联 ~--items~ 一致
+
+*** Scenario: Mixing input forms refuses before any RPC
+- *WHEN* 调用方同时传入单任务旗标与 ~--items~、同时传入 ~--items~ 与 ~--items-file~，或提供无法解析的 JSON
+- *THEN* 请求在提交前以退出码 ~12~ 拒绝，不创建批次记录、运行、工作区或终端
+
+** Requirement: Runtime Nodes do not require a Task identity
+派发项 SHALL 允许省略 ~task~ 身份，创建运行期 ~Node~ 不必然需要 ~Task~；仅提供 ~prompt~ 或 ~cmd~ 的项 SHALL 被接受并按运行期节点处理，不调用 OpenSpec CLI、不生成虚假 ~Task~ 或任务键。同时缺少 ~task~、~prompt~ 与 ~cmd~ 的空项 SHALL 在提交前拒绝；提供 ~task~ 的项继续使用现有 OpenSpec 与 direct 命名空间隔离。
+
+*** Scenario: Prompt-only item creates a runtime Node without Task
+- *WHEN* 调用方向 ~torcho dispatch~ 提交仅含 ~prompt~ 的项且准入条件满足
+- *THEN* 系统创建带新 ~node_uuid~ 的运行期 ~Node~，不创建或查询 OpenSpec 任务，也不占用 direct 任务键
+
+*** Scenario: Command-only item creates a runtime Node without Task
+- *WHEN* 调用方提交仅含 ~cmd~ 的项且准入条件满足
+- *THEN* 系统按确定性命令目标创建运行期 ~Node~，不要求 ~task~、~Agent~ 或 OpenSpec 叶子
+
+*** Scenario: Empty item is refused before admission
+- *WHEN* 调用方提交既无 ~task~ 也无 ~prompt~ 与 ~cmd~ 的项
+- *THEN* 整批在提交前以 ~invalid_params~ 拒绝且退出码为 ~12~，不创建任何记录或副作用

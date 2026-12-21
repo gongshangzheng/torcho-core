@@ -1,0 +1,48 @@
+#+TITLE: orchestration/run-lifecycle Spec Delta
+
+* ADDED Requirements
+
+** Requirement: Dispatch runtime Nodes use the existing Node lifecycle
+通过 ~torcho dispatch~ 创建的运行期 ~Node~ SHALL 使用既有 ~node_uuid~、~attempt~ 与状态转换，不要求存在 ~Task~ 记录；缺失 ~task~ 时节点可以仅凭 ~prompt~ 或 ~cmd~ 创建。~to~ 复用项 SHALL 在已有 Agent 上创建新的节点与尝试并沿用既有 ~queue_reservation~ 等待与释放语义；~fork~ 项 SHALL 在新 Agent 与新 worktree 上创建新节点；旧节点、旧尝试与旧验收证据 SHALL 保持原状不被覆盖。新节点的验收证据 SHALL 归属于新节点自身的尝试，不复用旧尝试证据。
+
+*** Scenario: New attempt receives its own verification evidence
+- *WHEN* ~to~ 复用项在既有 Agent 与 worktree 上创建新节点并完成结算
+- *THEN* 新节点拥有独立 ~node_uuid~ 与 ~attempt~，验收证据写入新尝试，旧节点的记录与证据保持不变
+
+*** Scenario: Queue-reserved node activates after predecessor ends
+- *WHEN* 同一 ~to~ 目标按 ~queue_reservation~ 排队了多个节点，前一个节点进入终态并释放占用
+- *THEN* 只有队首节点可进入活动执行，后继节点保持等待直到轮到自己，过程中同一 worktree 不存在并发写节点
+
+*** Scenario: Runtime node without Task still reaches terminal states
+- *WHEN* 仅携带 ~prompt~ 的运行期节点通过准入并正常结束
+- *THEN* 节点沿既有生命周期进入 ~Verifying~ 或其后续终态，批次审计可按 ~node_uuid~ 追踪且不要求 Task 记录
+
+** Requirement: Deterministic command Nodes complete only on observed zero exit
+~cmd~ 目标的运行期节点 SHALL 由底层 ~hc~ 终端路径执行，不创建 ~Agent~，并沿完整 ~Node~ 生命周期推进。仅当观察到退出码为 ~0~ 且记录非空 ~deterministic_receipt~ 时，系统 SHALL 应用 ~NodeEvent::DeterministicCompleted~ 使节点从 ~Active~ 进入 ~Verifying~。非零退出、超时、启动失败或终端丢失 MUST NOT 产生 ~DeterministicCompleted~，SHALL 按 ~Failed~ 记录原因；显式取消 SHALL 按既有取消转换进入 ~Cancelled~，不自动重试或伪造成功。
+
+*** Scenario: Zero exit command enters Verifying with receipt
+- *WHEN* ~cmd~ 项的终端命令退出码为 ~0~
+- *THEN* 节点记录确定性回执并从 ~Active~ 进入 ~Verifying~，随后由既有验收判定为 ~Completed~ 或失败
+
+*** Scenario: Non-zero exit fails without deterministic completion
+- *WHEN* ~cmd~ 项的命令以非零退出码结束或终端无法启动
+- *THEN* 节点不被赋予 ~DeterministicCompleted~ 回执，按 ~Failed~ 记录失败原因，后续验收不将该项视为成功
+
+*** Scenario: Timeout and cancellation follow existing lifecycle transitions
+- *WHEN* ~cmd~ 项的执行观察到超时，或协调者显式取消该项
+- *THEN* 超时按 ~Failed~ 记录 ~timeout~ 原因，取消进入 ~Cancelled~，两者都不产生确定性成功回执
+
+** Requirement: Deterministic command results are durable and visible in every detail view
+每个 ~cmd~ 运行期节点 SHALL 持久化可查询的结束结果：~ended~、~outcome~、观察到的 ~exit_code~、~duration_ms~、受限且脱敏的 ~output_summary~，以及失败时的 ~failure_reason~。该结果 SHALL 通过 ~torcho get <id>~、~torcho get --batch <batch_id>~ 与后续列表或派发项视图返回，MUST NOT 仅存在于一次性终端输出；未观察到的字段保持缺失并给出原因，不得从输出文本猜测。
+
+*** Scenario: Success and failure are visible through get and get --batch
+- *WHEN* 调用方在 ~cmd~ 节点结束后运行 ~torcho get <id>~ 或读取包含该节点的 ~torcho get --batch <batch_id>~
+- *THEN* 两类视图都返回一致的 ~ended~、~outcome~、~exit_code~、~duration_ms~ 与 ~output_summary~，失败时还包含 ~failure_reason~
+
+*** Scenario: Timeout and cancel are distinguishable in stored result
+- *WHEN* ~cmd~ 节点因超时失败或因取消进入 ~Cancelled~
+- *THEN* 后续详情视图分别呈现失败原因 ~timeout~ 与取消结果，~ended~ 为真且退出码按观察事实缺失或保留
+
+*** Scenario: Output summary is bounded and never leaks credentials
+- *WHEN* 长输出或包含凭证文本的 ~cmd~ 运行结束后读取其详情视图
+- *THEN* ~output_summary~ 只含有限截断的脱敏尾部，不包含协调者令牌、租约令牌或超过上限的原始输出
