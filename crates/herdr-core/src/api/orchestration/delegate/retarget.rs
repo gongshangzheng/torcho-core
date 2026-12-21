@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::orchestration::core_sm::{
-    AgentState, NodeEvent, NodeRow, NodeState, NodeTransitionContext, QueueReservation,
+    AgentRow, AgentState, NodeEvent, NodeRow, NodeState, NodeTransitionContext, QueueReservation,
 };
 use crate::orchestration::retarget as decision;
 use crate::orchestration::roles::WorkRole;
@@ -22,24 +22,44 @@ struct RetargetPlan {
     attempt: u32,
     state_dir: PathBuf,
     previous_lease: Option<Vec<u8>>,
+    previous_agent: Option<AgentRow>,
 }
 
-async fn rollback_retarget(core: &Core, plan: &RetargetPlan) {
+async fn rollback_retarget(core: &Core, plan: &RetargetPlan) -> Result<(), RpcError> {
     {
         let mut st = core.lock();
         st.orchestration.core.state_mut().nodes.remove(&plan.node_uuid);
         st.orchestration.runs.runs.remove(&(plan.agent_uuid.clone(), plan.attempt));
+        match &plan.previous_agent {
+            Some(agent) => {
+                st.orchestration.core.state_mut().agents.insert(plan.agent_uuid.clone(), agent.clone());
+            }
+            None => {
+                st.orchestration.core.state_mut().agents.remove(&plan.agent_uuid);
+            }
+        }
         st.orchestration.runs.mark_dirty();
         st.orchestration.save_dirty();
     }
-    if let Err(error) = decision::restore_lease_credential(
+    let lease_restore = decision::restore_lease_credential(
         &plan.state_dir,
         &plan.agent_uuid,
         plan.previous_lease.as_deref(),
-    ) {
-        eprintln!("core: cannot restore lease credential for {}: {}", plan.agent_uuid, error.message);
+    );
+    let saved = save(core).await;
+    lease_restore.and(saved)
+}
+
+fn with_rollback_error(error: RpcError, rollback: Result<(), RpcError>) -> RpcError {
+    match rollback {
+        Ok(()) => error,
+        Err(rollback_error) => RpcError {
+            code: error.code,
+            kind: error.kind,
+            message: format!("{}; rollback also failed: {}", error.message, rollback_error.message),
+            hint: error.hint,
+        },
     }
-    let _ = save(core).await;
 }
 
 pub(in crate::api) async fn run_retarget(
@@ -354,6 +374,7 @@ pub(in crate::api) async fn run_retarget(
         RetargetPlan {
             state_dir: core.paths.state.clone(),
             previous_lease,
+            previous_agent: st.orchestration.core.state().agents.get(&agent_uuid).cloned(),
             agent_uuid,
             agent_handle: agent.handle,
             node_uuid,
@@ -365,8 +386,8 @@ pub(in crate::api) async fn run_retarget(
         }
     };
     if let Err(error) = core.flush_saved().await {
-        rollback_retarget(core, &plan).await;
-        return Err(error);
+        let rollback = rollback_retarget(core, &plan).await;
+        return Err(with_rollback_error(error, rollback));
     }
 
     let sent = crate::api::terminal_io::send(
@@ -386,8 +407,8 @@ pub(in crate::api) async fn run_retarget(
     )
     .await;
     if let Err(error) = sent {
-        rollback_retarget(core, &plan).await;
-        return Err(error);
+        let rollback = rollback_retarget(core, &plan).await;
+        return Err(with_rollback_error(error, rollback));
     }
     let activated = {
         let mut st = core.lock();
@@ -438,12 +459,12 @@ pub(in crate::api) async fn run_retarget(
         }
     };
     if let Err(error) = activated {
-        rollback_retarget(core, &plan).await;
-        return Err(error);
+        let rollback = rollback_retarget(core, &plan).await;
+        return Err(with_rollback_error(error, rollback));
     }
     if let Err(error) = save(core).await {
-        rollback_retarget(core, &plan).await;
-        return Err(error);
+        let rollback = rollback_retarget(core, &plan).await;
+        return Err(with_rollback_error(error, rollback));
     }
     let view = {
         let st = core.lock();
