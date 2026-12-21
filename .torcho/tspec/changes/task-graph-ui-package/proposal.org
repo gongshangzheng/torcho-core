@@ -1,102 +1,79 @@
-#+TITLE: 任务图独立核心包 task-graph-ui 拆分包（task-graph-ui-package）
+#+TITLE: 任务图可视化可选子包 spec-viz 归口与拆分包（task-graph-ui-package）
 #+LANGUAGE: zh-CN
 
 * 背景与规划门禁
 
-~web/live-task-graph~ 目前作为 ~torcho-core~ 仓内的自包含 pnpm 工作区（基线 ~master~ ~7fd6209~）承载任务图前端。它已被 ~torcho-spec~ 与 ~torcho-core~ 各自需要的任务图界面复用，但源码、图标映射、宿主文案与只读桥接服务仍混在 ~torcho-core~ 仓内，无法作为单一真相源被多个宿主独立消费。本 Change 定义把任务图前端拆为独立公开仓库核心包 ~task-graph-ui~ 的边界、三阶段路线与不兼容策略。
+~web/live-task-graph~ 目前作为 ~torcho-core~ 仓内的自包含 pnpm 工作区（基线 ~master~ ~7fd6209~）承载任务图前端。它把图快照协议、渲染层、tspec 适配器、Torcho 适配器、只读桥接服务、宿主文案与示例混在同一工作区中，导致 ~torcho-spec~ 与 ~torcho-core~ 各自作为宿主复用时出现重复源码与职责混淆。本 Change 将可视化层归口为 ~torcho-spec~ 仓内的可选子包 ~packages/spec-viz~，不新建仓库，并固化图快照的生产者与消费者边界。
 
-本阶段严格遵守规划门禁：仅创建 ~.openspec.yaml~（~skip_specs: true~）与本 ~proposal.org~，在主人确认 Open Questions 前不编写 ~design.org~、~specs/~、~tasks.org~，不修改任何业务代码、脚本或配置，不执行 Cargo 构建或 ~npm install~。
+本阶段遵守规划门禁：落盘 ~.openspec.yaml~、~proposal.org~、~design.org~、~specs/~ delta 与 ~tasks.org~；不修改业务代码、不执行 Cargo 构建或 ~npm install~，不推送也不修改 ~master~。
 
-* 只读盘点：web/live-task-graph 现有结构
+* 单一职责边界（主人已批准，硬约束）
+
+- ~tspec~ 是图快照 JSON 的唯一生产者：任务依赖、波次、关键路径、FSM、spec 需求等图数据的静态事实只由 ~tspec~ 产出为一份布局无关的图快照 JSON。
+- ~torcho-core~ 只是消费方：读取 ~tspec~ 产出的图快照 JSON，并可按需附加独立的运行时状态叠加层；不得再生成或维护第二套基础图快照模型。
+- ~spec-viz~ 可视化子包也只是消费方：只提供渲染、交互、主题与图标映射、扩展插槽与数据源适配能力，绝不依赖或硬编码 ~tspec~ CLI、~torcho~ CLI、~.torcho/tspec~ 路径、只读桥接服务或任何具体后端实现方案。
+- 生产与消费之间只通过公开的图快照 JSON 契约与可选运行时状态叠加层连接，不通过共享进程、私有文件路径或宿主 CLI 参数耦合。
+
+* 只读盘点：web/live-task-graph 现状
 
 ** 工作区与包边界
 
-工作区根目录为独立 pnpm workspace（~pnpm-workspace.yaml~ 收录 ~packages/*~、~examples/*~、~tests/*~），要求 Node.js ~>=22.20~ 与 pnpm 11，采用 MIT 许可并自带 ~LICENSE~ 与 ~THIRD_PARTY_NOTICES.md~，不引入 Cargo 构建步骤；README 记录该工作区由原独立仓库 ~live-task-graph~ 的提交 ~a4a1b87~ 导入。现有包如下：
-
-- ~@live-task-graph/core~：框架无关的 ~GraphDocument~ / ~GraphSnapshot~ / ~GraphDelta~ 类型、增量 store 与 reducer、派生事实（波次、关键路径、就绪与等待）、布局引擎（tidy tree 与 ~@dagrejs/dagre~，五个默认视图与逐视图坐标、固定节点）、回放、脱敏与只读分享载荷。
-- ~@live-task-graph/adapter-tspec~：校验 tspec v1 任务文档并转换为 ~GraphDocument~；依赖 ~orga@5.0.0~，包含 ~parseSpecOrg~ / ~buildSpecGraph~（~spec.org~ Org AST 到 ~SpecGraph~）、~parseStateMachineMmd~（~stateDiagram-v2~ 到 ~StateMachineGraph~，识别 ~%% tspec-fsm: mode=delta|full~）以及读取规划目录的缓存辅助。
-- ~@live-task-graph/adapter-torcho~：Torcho 图读取模型快照与 SSE delta 契约类型、~mapTorchoSnapshot~、SSE 解析、HTTP 与内存传输、断线重连适配。
-- ~@live-task-graph/react-flow~：基于 ~@xyflow/react~ 的 ~LiveTaskGraph~ 组件（1399 行），包含五个任务子视图、自定义节点与边、拖动固定、搜索筛选、Minimap、Inspector 抽屉、回放坞、演进面板、深浅主题、键盘导航与插槽；依赖 ~core~、~@xyflow/react~ 与 ~orga@5.0.0~，~react~ / ~react-dom~ 为 peer 依赖。
-- ~@live-task-graph/bridge-server~：独立本地只读桥接服务，通过 loopback HTTP 与 SSE 提供快照和增量。
-- ~examples/torcho-graph~ 与 ~tests/browser~：Vite + React 示例（含演示状态、实时推演模拟与分享弹层）与浏览器冒烟测试。
+工作区要求 Node.js ~>=22.20~ 与 pnpm 11，采用 MIT 许可并自带 ~LICENSE~ 与 ~THIRD_PARTY_NOTICES.md~，不引入 Cargo 构建步骤；README 记录其由原独立 ~live-task-graph~ 仓库提交 ~a4a1b87~ 导入。现有包包括框架无关的 ~@live-task-graph/core~、~@live-task-graph/adapter-tspec~、~@live-task-graph/adapter-torcho~、~@live-task-graph/react-flow~、~@live-task-graph/bridge-server~，以及 ~examples/torcho-graph~ 与 ~tests/browser~。
 
 ** 宿主耦合点
 
-~bridge-server~ 通过子进程调用宿主 CLI 并硬编码宿主约定：执行 ~tspec task graph --change <id> --full --json~，读取 ~specs/<capability>/spec.org~、~fsms/*.mmd~ 与 ~proposal.org~ / ~design.org~ / ~tasks.org~；轮询 ~torcho~ CLI 读取运行事实与事件流。它把 ~TSPEC_BIN=tspec~、~TORCHO_BIN=torcho~、默认规划目录 ~.torcho/tspec~（并回退到 ~tspec~ 与 ~TSPEC_DIR~）写死在源码中，同时包含 loopback CORS 校验、ETag 与 SSE 心跳等宿主服务职责。
+~bridge-server~ 通过子进程调用 ~tspec task graph --change <id> --full --json~ 与 ~torcho~ CLI，读取 ~specs/<capability>/spec.org~、~fsms/*.mmd~ 与 ~proposal.org~ / ~design.org~ / ~tasks.org~，并在源码中写死 ~TSPEC_BIN=tspec~、~TORCHO_BIN=torcho~、默认规划目录 ~.torcho/tspec~（含 ~tspec~ 回退与 ~TSPEC_DIR~）以及 loopback CORS、ETag 与 SSE 心跳。~adapter-tspec~ 与 ~adapter-torcho~ 分别绑定 tspec 规划目录布局与 Torcho 读取模型；~react-flow~ 内嵌 OpenSpec/Torcho/fsms 文案与状态字形映射。
 
-~adapter-tspec~ 与 ~adapter-torcho~ 分别绑定 tspec 规划目录格式与 Torcho 读取模型契约；~core~ 本身不含宿主依赖，只定义通用图协议。~react-flow~ 内的 UI 文案与空态提示直接写出 OpenSpec、Torcho、~fsms/<name>.mmd~ 等宿主概念。
+** FSM 选择器、spec.org 符号 JOIN、图标与宿主配置写死点
 
-** FSM 选择器与 spec.org 符号 JOIN
+~StateMachineGraphView~ 为多个 ~fsms/*.mmd~ 渲染状态机选择器并标注 ~(delta)~ 模式，在悬停或点击边时把 ~from~ / ~to~ / ~event~ / ~guard~ / ~effect~ 符号按词边界正则 JOIN 到 ~spec.org~ 章节文本并弹出 ~path:line~ 预览。~nodes.tsx~ 写死 ~TASK_STATE_META~、~NODE_STATE_GLYPH~、~AGENT_STATE_GLYPH~、~WAIT_META~、~ROLE_GLYPH~ 与分组模式标签；~parts.tsx~ 与 ~LiveTaskGraph.tsx~ 直接使用 ~⟲~、~◀~、~▶~、~☾~、~☀~、~⌕~、~?~、~✕~ 等按钮字形；品牌副标题、只读说明、帮助与快捷键页、行为模型空态指引以及示例演示配置栏均为宿主专属内容。~theme.css~ 以 ~.ltg-root~ 与 ~--ltg-*~ 变量支持深浅主题，组件已有 ~GraphSlots~（~node~、~edge~、~toolbar~、~inspector~、~minimap~、~replayDock~），但缺少图标映射与宿主配置页插槽契约。
 
-~StateMachineGraphView~ 在存在多个 ~fsms/*.mmd~ 时渲染“状态机”下拉选择器，并标注 ~(delta)~ 模式；当悬停或点击状态机边时，它把边上的 ~from~、~to~、~event~、~guard~、~effect~ 符号按词边界正则匹配到 ~spec.org~ 的章节文本，优先选择位于 ~changes/~ 路径下的匹配，并以弹出层显示 ~path:line~ 与章节正文。该 JOIN 目前在视图组件内直接解析原始 ~spec.org~ 文本；~parseSpecOrg~ 另行使用 ~orga~ 解析需求与场景，并在多 capability 间按摘要文本生成 ~references~ 边。
+* 单一真相源与消费方式（主人已敲定）
 
-** 图标映射与宿主专属配置页写死点
-
-~react-flow~ 内写死的图标与标签映射包括：~nodes.tsx~ 的 ~TASK_STATE_META~、~NODE_STATE_GLYPH~、~AGENT_STATE_GLYPH~、~WAIT_META~、~ROLE_GLYPH~ 与 ~roleGlyph~、~GROUP_MODE_LABEL~、~formatSandboxLabel~；~Inspector.tsx~ 复用上述映射并带 ~○~ / ~◇~ / ~◌~ 回退字形；~parts.tsx~ 与 ~LiveTaskGraph.tsx~ 的按钮直接使用 ~⟲~、~◀~、~▶~、~☾~、~☀~、~⌕~、~?~、~✕~、~−~、~+~ 等字符以及中文 ~aria-label~；~GRAPH_MODE_LABELS~、~VIEW_LABELS~ 与 ~CONNECTION_LABEL~ 固定为中文标签。宿主专属配置与说明内容同样内嵌在包内：标题副文案“Torcho · 只读派生视图”、Inspector 的“角色/权限档 · Torcho”与只读说明、~HelpDialog~ 的操作与快捷键说明及 OpenSpec/Torcho 命令指引、行为模型空态对 ~fsms/<name>.mmd~ 的指引，以及示例应用中的演示配置栏。这些都应外置给宿主，而不是作为核心包默认内容。
-
-** 主题与插槽现状
-
-~theme.css~ 全部作用于 ~.ltg-root~，通过 ~--ltg-*~ CSS 自定义属性定义深浅两套配色（~[data-ltg-theme='light']~ 切换浅色），宿主目前只能自行覆写 CSS 变量。组件已暴露 ~GraphSlots~（~node~、~edge~、~toolbar~、~inspector~、~minimap~、~replayDock~）与 ~LiveTaskGraphCallbacks~（含 ~onThemeChange~、~onShare~ 等），但没有图标映射、品牌/标题区、帮助页或宿主配置页的插槽与类型化契约。
-
-* 单一真相源（主人已敲定）
-
-任务图前端必须只有一个真相源：拆为独立的公开 Git 仓库（例如 ~gongshangzheng/task-graph-ui~），由 ~torcho-spec~ 与 ~torcho-core~ 各自作为宿主按固定的 Git tag 或预编译静态 ~dist/~ 消费。两个宿主不在各自仓库内保存副本、不使用 ~git subtree~、不在 ~torcho-core~ 内继续维护第二份源码，现阶段也不发布 npm 包。宿主升级只通过切换消费的 tag 或 ~dist/~ 版本完成，任何宿主专属差异都必须走公开的宿主接口外置，不允许在宿主仓库内就地改写核心包源码。
+- 不新建独立仓库；~torcho-spec~ 仓是图快照协议与可视化子包的唯一真相源。
+- 可视化层作为 ~torcho-spec~ 的可选子包落在 ~packages/spec-viz~（推荐路径；最终包名沿用 torcho-spec 仓约定），不打进 ~torcho-spec~ 核心 CLI 的安装或运行依赖。
+- 底层直接复用公开开源包 ~@xyflow/react~ 与 ~mermaid~ / ~elkjs~ 等，不引入与具体后端实现耦合的私有组件。
+- ~torcho-core~ 与 ~torcho-app~ 作为消费方按固定 ~torcho-spec~ tag 或预编译静态 ~dist/~ 消费同一可视化子包与同一图快照 JSON；不使用 ~git subtree~、不保存双份源码、现阶段不发布 npm 包。
 
 * 三阶段路线（主人已定型）
 
-** 阶段 1（当前）：抽离 task-graph-ui 独立核心包
+** 阶段 1（当前）：归口 torcho-spec 可选子包 spec-viz
 
-在独立公开仓库建立核心包，保留框架无关的图核心与可复用渲染层，解耦图标映射与宿主专属配置页，形成明确的宿主接口；~torcho-spec~ 与 ~torcho-core~ 改为按 tag 或预编译 ~dist/~ 消费同一核心包。阶段 1 完成后，直接删除 ~torcho-core~ 中已被替代的重复前端源码与相关构建引用，不保留历史兼容。
+把现有 ~web/live-task-graph~ 的薄映射与渲染层迁入 ~torcho-spec~ 的 ~packages/spec-viz~，保留布局无关图快照消费协议与宿主接口，移除宿主专属 CLI 调用、路径与品牌内容；迁移完成后删除 ~torcho-core~ 内重复的 ~web/live-task-graph~ 源码，不保留历史兼容。
 
 ** 阶段 2（下一阶段）：torcho-app 独立 WebView 窗口
 
-在 ~torcho-app~ 中新增独立 WebView 窗口承载同一核心包，不嵌入 Agent 所在面板，与 GPUI 布局解耦；同时保留在系统浏览器直接打开任务图的路径。
+在 ~torcho-app~ 中新增独立 WebView 窗口承载同一可视化能力与图快照 JSON，不嵌入 Agent 所在面板，与 GPUI 布局解耦；同时保留系统浏览器直接打开任务图的路径。
 
-** 阶段 3（再下一阶段）：torcho-app 原生 diagram 支持与专门 GPUI 面板
+** 阶段 3（再下一阶段）：torcho-app 原生 diagram 与独立 GPUI 面板
 
-在 ~torcho-app~ 中引入原生 diagram 支持与专门的 GPUI 面板，用于展示状态机、车道、波次等视图；该面板同样独立于 Agent 所在面板，不与阶段 2 的 WebView 窗口相互替代。
+在 ~torcho-app~ 中引入原生 diagram 支持与专门的 GPUI 面板，用于展示状态机、车道、波次等视图；该面板同样独立于 Agent 所在面板，并消费同一图快照 JSON 契约。
 
-* 宿主接口外置（阶段 1 必须交付）
+* What Changes
 
-** 图标映射 icon map
-
-核心包导出类型化图标映射接口，覆盖任务状态、节点状态、Agent 状态、等待类型、角色、分组模式、视图标签、工具栏与通用操作按钮；默认提供中性字形集合，宿主可整体替换或按项覆写。宿主品牌字形、Torcho 专有用语标签与固定中文文案从核心包移除，由宿主通过映射与文案参数注入。
-
-** 主题变量
-
-~--ltg-*~ CSS 自定义属性继续作为主题契约，深浅主题与对比度语义保留，宿主可在 ~.ltg-root~ 上覆写变量或传入主题预设。主题不得只靠颜色编码状态的语义保持不变。
-
-** 扩展插槽 slots
-
-保留现有 ~GraphSlots~，并补充宿主自有界面的插槽：品牌与标题区、帮助与宿主专属配置页、加载/空/错误状态及其操作入口。插槽只向宿主传入图数据与回调，不得从核心包导入宿主模块；未提供插槽时核心包只渲染与宿主无关的通用内容。
-
-** 数据源适配器
-
-核心包只依赖通用 ~GraphDocument~ / ~GraphDelta~ / ~GraphAdapter~ 与传输契约，由宿主注入数据源适配器或桥接地址。~adapter-tspec~、~adapter-torcho~ 若进入独立仓库须保持为不反向依赖宿主仓库的包；~bridge-server~、~tspec~ / ~torcho~ CLI 调用、~.torcho/tspec~ 默认路径与 loopback 服务属于宿主职责，不打包进核心包。数据缺失或不符合契约时按 ~docs/design-principles.org~ 显式报错，不补默认值、不翻译旧格式。
-
-* 不做历史兼容
-
-拆分完成后，~torcho-core~ 直接删除 ~web/live-task-graph~ 中被替代的重复前端源码，以及 ~README.md~、~.gitignore~ 和相关脚本中对它的引用；不保留 ~git subtree~、双份拷贝、过渡期转发路径或从旧目录再导出的兼容层。宿主专属配置页与文案迁入宿主后不保留包内旧实现。旧路径下的构建与测试入口同步移除，消费方只通过固定 tag 或预编译 ~dist/~ 使用独立仓库。
+- 在 ~torcho-spec~ 仓新增可选子包 ~packages/spec-viz~：定义布局无关的图快照 JSON 消费协议与可选运行时状态叠加层契约，提供 ~icon map~、主题变量、扩展插槽与数据源适配器，并以公开开源渲染库实现任务图、FSM、波次与车道等通用视图。
+- 子包不调用 ~tspec~ 或 ~torcho~ CLI，不读取 ~.torcho/tspec~ 或任何私有路径，不捆绑只读桥接服务；数据只经宿主注入的数据源适配器进入。
+- ~torcho-core~ 在迁移完成后删除 ~web/live-task-graph~ 重复前端源码及文档与忽略规则引用，仅保留消费方的只读运行时宿主桥接（读取图快照 JSON、附加可选运行时叠加层、提供只读 HTTP/SSE 端点）。
+- 不保留历史兼容：不保留旧目录转出、不保留双份源码与 ~git subtree~，旧路径构建与测试入口同步移除。
 
 * Capabilities
 
 ** New Capabilities
 
-- ~ui/task-graph-ui-package~：任务图独立核心包 ~task-graph-ui~ 的单一真相源、Git tag 与预编译静态 ~dist/~ 消费方式、图标映射、主题变量、扩展插槽与数据源适配器四类宿主接口、三阶段路线，以及拆分后删除 ~torcho-core~ 重复前端源码的不兼容策略。
+- ~ui/spec-viz~：~torcho-spec~ 可选子包 ~spec-viz~ 的单源归口、可选依赖边界、布局无关图快照 JSON 与可选运行时叠加层消费契约、~icon map~ / 主题变量 / 扩展插槽 / 数据源适配器宿主接口、三阶段宿主分层，以及 ~torcho-core~ 重复前端源码的无兼容删除。
 
 ** Modified Capabilities
 
-本 Change 设置 ~skip_specs: true~，不产出主规格 delta；实施阶段再更新 ~torcho-core~ 与 ~torcho-spec~ 相关能力及文档引用。
+无已发布主规格的 delta；实施阶段更新 ~torcho-core~ 与 ~torcho-spec~ 的 README、构建与测试引用。
 
 * Impact
 
-本阶段仅新增 ~.torcho/tspec/changes/task-graph-ui-package/.openspec.yaml~ 与本 ~proposal.org~，不修改业务代码、打包配置、~README.md~、~.gitignore~ 或运行态数据，不执行 Cargo 构建与 ~npm install~。后续实施阶段将创建独立公开仓库、迁移前端源码并改写 ~torcho-spec~ 与 ~torcho-core~ 两个宿主的消费方式；涉及 Rust 构建与测试时遵守共享 Cargo target 串行约定。
+本阶段仅写入 ~.torcho/tspec/changes/task-graph-ui-package/~ 下的规划工件，不修改任何业务代码、打包配置、~README.md~、~.gitignore~ 或运行态数据，不执行 Cargo 构建与 ~npm install~。实施阶段分别修改 ~torcho-spec~ 独立仓与 ~torcho-core~，涉及 Rust 构建与测试时遵守共享 Cargo target 串行约定；~task-graph-ui-package~ Change 目录名保留历史标识，不再代表独立仓库或独立 npm 包。
 
 * Open Questions
 
-- 独立仓库归属与历史：是否新建 ~gongshangzheng/task-graph-ui~，还是复用原独立仓库 ~live-task-graph~ 的历史？仓库创建与公开权限由谁执行？
-- 包范围与命名：独立仓库内保留哪些包（建议 ~core~ 与 ~react-flow~，~adapter-tspec~ / ~adapter-torcho~ 作为可选包还是迁入各自宿主）？包名是否从 ~@live-task-graph/*~ 改为 ~@task-graph-ui/*~，是否保留原 MIT 许可与 ~THIRD_PARTY_NOTICES.md~？
-- 消费方式：~torcho-spec~ 与 ~torcho-core~ 各自采用 Git tag 直接依赖，还是消费随 tag 发布的预编译静态 ~dist/~？预编译 ~dist/~ 是提交进仓库还是作为 GitHub Release 资产？
-- 图标契约：核心包默认中性字形是否允许宿主零配置渲染，还是要求宿主显式提供完整图标映射并在缺失时报错？
-- 宿主专属配置页落点：当前包内的品牌副文案、只读说明、帮助与快捷键页、行为模型空态指引以及示例演示配置栏，各自迁入 ~torcho-core~ 还是 ~torcho-spec~ 的哪一层界面？
-- 桥接服务归属：~bridge-server~ 与 ~tspec~ / ~torcho~ CLI 调用留在 ~torcho-core~，还是随各自宿主的适配层拆分？阶段 2 的 WebView 使用哪套桥接地址配置？
+- 子包最终目录与包名：默认 ~torcho-spec/packages/spec-viz~，是否改用 ~packages/viewer~ 或特定的 scope 名称？
+- 消费产物形式：~torcho-core~ 与 ~torcho-app~ 各自消费 ~torcho-spec~ tag 对应的预编译静态 ~dist/~，还是直接按 tag 引用子包源码构建？是否约定统一版本号字段？
+- 图标默认策略：子包提供宿主中性的默认字形并允许按项覆写，还是要求宿主显式提供完整映射并在缺失时报错？
+- 宿主专属配置页与帮助内容的落点：原包内的品牌副文案、只读说明、帮助/快捷键页与行为模型空态指引，分别由 ~torcho-core~ 还是 ~torcho-spec~ 的哪一层界面提供？
+- 阶段 2 与阶段 3 的宿主细节：~torcho-app~ WebView 的打包方式与桥接地址配置、阶段 3 原生 diagram 的面板布局与数据消费方式在对应阶段确认。

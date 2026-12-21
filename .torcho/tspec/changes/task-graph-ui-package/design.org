@@ -1,0 +1,94 @@
+#+TITLE: Design — task-graph-ui-package（torcho-spec 可选子包 spec-viz）
+#+LANGUAGE: zh-CN
+
+本设计承接 ~proposal.org~ 的已批准边界与 ~specs/ui/spec-viz/spec.org~ 的 delta 规格。所有 ~torcho-spec/~ 开头的路径位于独立的 ~torcho-spec~ 仓库，实施前按该仓现有目录结构校正；其余路径相对 ~torcho-core~ 仓库根目录（基线 ~master~ ~7fd6209~）。
+
+* 已批准决定与硬约束
+
+- 不新建仓库：可视化层归口 ~torcho-spec~ 仓内的可选子包 ~packages/spec-viz~，不打进核心 CLI 的依赖与安装路径。
+- 单一职责：~tspec~ 是图快照 JSON 的唯一生产者；~torcho-core~ 与 ~spec-viz~ 都只是消费方；~spec-viz~ 只提供渲染、交互、主题与图标映射、扩展插槽与数据源适配能力。
+- 底层直接复用公开开源包 ~@xyflow/react~ 与 ~mermaid~ / ~elkjs~，不把任何具体后端 CLI、私有路径或宿主服务方案写入子包。
+- 无历史兼容：迁移完成后删除 ~torcho-core~ 内重复的 ~web/live-task-graph~ 源码与引用，不保留 ~git subtree~、双份拷贝或过渡兼容层。
+- 三阶段路线：阶段 1 归口 ~torcho-spec~ 可选子包 ~spec-viz~；阶段 2 在 ~torcho-app~ 新增独立 WebView 窗口（不嵌入 Agent 面板，保留系统浏览器直开）；阶段 3 在 ~torcho-app~ 新增独立 GPUI 面板（FSM/车道/波次，同样独立于 Agent 面板并消费同一图快照 JSON）。
+
+* 布局无关的图快照消费协议
+
+** 生产者与消费者边界
+
+~tspec~ 负责把规划与静态模型事实编译成且仅编译成一份布局无关的图快照 JSON（下称快照）。~torcho-core~ 读取快照并可按需附加独立的运行时状态叠加层（下称叠加层）；~spec-viz~ 只读取快照与叠加层。任何一方都不得依赖对方的 CLI、可执行文件、环境变量或私有目录布局。
+
+** 快照数据契约
+
+快照使用显式版本号（当前 ~schemaVersion: 1~）并满足以下结构约束：
+
+- ~change~：稳定的变更标识与显示标题；不包含本地绝对路径。
+- ~nodes~：任务/范围/变更节点数组，字段限于稳定 ~id~、~parentId~、~kind~、~title~、~status~ 与数据属性（如依赖列表、文件域、资源、验收条目等静态事实）。
+- ~edges~：由 ~id~、~from~、~to~、~kind~ 与可选 ~label~ / ~status~ 组成的关系边（树、依赖、冲突等），引用必须指向已存在的节点标识。
+- ~graphs~（可选）：~spec~ 需求图、FSM 状态机图等数据载荷，只含节点、边与文本内容；不要求也不携带原始文件路径语义。
+- 快照 MUST NOT 包含任何布局与视图状态：节点坐标、缩放、视口、固定标记、折叠集合、筛选、选中项与主题选择都不属于快照。
+
+** 可选运行时状态叠加层
+
+叠加层是独立文档，字段为 ~schemaVersion~、~change~、~baseRevision~、~producedAt~ 与按节点 ~id~ 索引的运行态事实（节点运行状态、等待原因、准入阻塞、分配、证据、时间线事件、冲突）。叠加层只由运行时侧生成并作为可选输入提供；不存在叠加层时静态快照仍必须完整可渲染。合并叠加层时必须校验 ~change~ 与基础 ~revision~ 匹配，缺失或不匹配时显式报错拒绝，不静默忽略、不补默认值。
+
+** 校验与错误语义
+
+~spec-viz~ 在进入渲染前校验快照与叠加层：未知 ~schemaVersion~、缺少必填字段、悬空引用或非法类型立即返回类型化错误并呈现错误态；不提供旧格式翻译、迁移或回退默认值。布局状态由子包与宿主各自持有：每个视图独立保存坐标、固定与缩放，通过回调或序列化接口交由宿主持久化。
+
+* 核心包接口
+
+** 图标映射 icon map
+
+子包导出类型化 ~IconMap~，覆盖任务状态、节点状态、Agent 状态、等待类型、角色、分组模式、视图与模式标签以及工具栏/通用操作按钮。默认映射为宿主中性字形与通用标签，不包含 OpenSpec、Torcho、tspec 品牌字样；宿主通过属性注入部分或完整映射，缺失条目回落到中性默认值（若 Open Questions 改判为严格模式，则缺失条目显式报错）。
+
+** 主题变量
+
+主题契约保持 ~--ltg-*~ CSS 自定义属性作用在根容器（~.ltg-root~）上，通过 ~data-ltg-theme~ 切换深色、浅色与跟随系统三种模式；宿主可覆写任意变量或传入主题模式。状态语义不得只靠颜色编码，形状与文字标记保持不变。
+
+** 扩展插槽 slots
+
+保留现有 ~node~、~edge~、~toolbar~、~inspector~、~minimap~、~replayDock~ 插槽，并新增宿主界面插槽：~header~（品牌与标题区）、~help~ / ~settings~（宿主专属说明与配置页）、~empty~ / ~loading~ / ~error~（含操作入口）。插槽只接收图数据、视图状态与回调，不导入宿主模块；未提供插槽时只渲染与宿主无关的通用内容，不在子包内写死宿主专属页面。
+
+** 数据源适配器 data source adapter
+
+子包定义与后端无关的 ~GraphDataSource~ 契约：~loadSnapshot()~ 返回快照，可选 ~subscribeOverlay()~ 订阅叠加层增量与连接状态变化，错误通过类型化结果返回；另提供基于 ~fetch~ / ~EventSource~ 的通用传输辅助作为可选实现。数据源实例由宿主构造并注入；子包内不得出现子进程调用、文件系统读取、CLI 名称、~.torcho/tspec~ 之类私有路径或桥接服务实现。
+
+* 宿主分层
+
+** 阶段 1 宿主 A：tspec 静态宿主
+
+~torcho-spec~ 核心 CLI 负责产出快照 JSON，并保持对 ~spec-viz~ 零安装依赖。静态宿主（可选查看页面）加载快照 JSON（本地文件或静态服务）通过 ~GraphDataSource~ 注入子包，渲染任务树、波次、依赖、执行与演进视图以及 FSM、spec 图；不需要 ~torcho-core~ 进程即可查看静态规划。
+
+** 阶段 1 宿主 B：torcho-core 运行时消费与桥接
+
+~torcho-core~ 消费 ~tspec~ 产出的快照 JSON，不重新派生第二套基础图快照；它可附加运行时状态叠加层，并由宿主侧的只读 HTTP/SSE 桥接（新路径 ~web/task-graph-host/~）向浏览器或内嵌视图提供快照与叠加层增量。该桥接属于宿主实现，不在 ~spec-viz~ 内；前端静态资源消费按固定 ~torcho-spec~ tag 构建的预编译 ~dist/~。原 ~web/live-task-graph~ 中属于通用可视化的源码迁入 ~torcho-spec/packages/spec-viz~，迁移完成后整目录删除。
+
+** 阶段 2：torcho-app 独立 WebView 窗口
+
+~torcho-app~ 新增独立 WebView 窗口承载同一 ~spec-viz~ 构建产物与图快照 JSON + 叠加层契约；窗口不嵌入 Agent 所在面板，与 GPUI 布局解耦，并保留系统浏览器直接打开同一视图地址的能力。WebView 只通过宿主提供的 HTTP/SSE 快照端点或静态快照加载数据，不内嵌 tspec/torcho CLI 与私有路径。
+
+** 阶段 3：torcho-app 原生 diagram 与专属 GPUI 面板
+
+~torcho-app~ 引入原生 diagram 渲染与专门的 GPUI 面板，展示状态机、车道与波次等视图；面板同样独立于 Agent 所在面板，直接消费同一份布局无关图快照 JSON 与可选叠加层契约，不依赖 ~spec-viz~ 内部实现。阶段 2 与阶段 3 均不改变 ~tspec~ 的唯一生产者职责。
+
+* 拆包与无历史兼容
+
+迁移完成后，~torcho-core~ 删除 ~web/live-task-graph~ 整目录及 ~README.md~、~.gitignore~ 与相关测试脚本中的引用；不再通过 ~git subtree~、双份源码或兼容转发路径维护旧前端。~torcho-spec~ 核心 CLI 的发布与安装清单不得包含 ~spec-viz~；~torcho-core~ 与 ~torcho-app~ 仅通过固定 tag 的预编译 ~dist/~ 或快照 JSON 契约消费。旧路径的 ~pnpm~ 工作区配置随目录一并移除，不保留别名命令。
+
+* Risks / Trade-offs
+
+- *子包进入 torcho-spec 仓*：需确保核心 CLI 的打包与安装清单排除可选子包，避免前端依赖进入 CLI 运行时；通过包级依赖清单与打包断言防止回退。
+- *迁移期的双份源码*：实施阶段在 ~torcho-spec/packages/spec-viz~ 建立新包并验证后删除 ~torcho-core/web/live-task-graph~，不留长期并存；叶任务按文件互斥划分以减少冲突。
+- *开源渲染库选型*：子包复用 ~@xyflow/react~、~mermaid~ 与 ~elkjs~，需保留各自许可证与第三方声明，不引入不可再分发的私有实现。
+- *无关布局契约*：快照协议不携带坐标，现有示例中的默认布局与固定节点数据必须迁出快照并以视图状态或宿主存储承载，避免把布局重新耦合进快照生产者。
+
+* Migration Plan
+
+本 Change 只落盘规划工件，不修改业务代码。实施按 ~tasks.org~ 三波推进：Wave 0 在 ~torcho-spec~ 建立可选子包骨架与依赖边界；Wave 1 并行实现布局无关快照/叠加层契约与通用宿主接口；Wave 2 并行完成通用视图薄映射、静态宿主接入与 ~torcho-core~ 重复源码删除及宿主桥接替换。涉及 Rust 构建的验收遵守共享 Cargo target 串行执行约定；涉及前端命令的实施阶段按隔离工作区执行。
+
+* Open Questions
+
+- 子包最终目录与包名（默认 ~torcho-spec/packages/spec-viz~）以及是否使用特定 scope。
+- 预编译 ~dist/~ 的发布形式与版本锁定字段；是否与 ~torcho-spec~ tag 一一对应。
+- 图标映射缺失时的行为：回落中性默认还是严格报错。
+- 宿主专属配置页与帮助文案在 ~torcho-core~ 与 ~torcho-spec~ 之间的具体归属层。

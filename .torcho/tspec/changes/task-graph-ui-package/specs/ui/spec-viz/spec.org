@@ -1,0 +1,92 @@
+#+TITLE: Spec Delta — ui/spec-viz
+
+* Purpose
+
+把现有 ~web/live-task-graph~ 的通用可视化能力归口为 ~torcho-spec~ 仓的可选子包 ~packages/spec-viz~，固化 ~tspec~ 作为图快照 JSON 唯一生产者、~torcho-core~ 与可视化子包只是消费方的边界，并规定布局无关的快照与可选运行时叠加层契约、图标映射/主题变量/扩展插槽/数据源适配器四类宿主接口、三阶段宿主分层，以及迁移完成后删除 ~torcho-core~ 重复前端源码的无兼容策略。
+
+* ADDED Requirements
+
+** Requirement: tspec is the sole producer of the graph snapshot JSON
+~tspec~ SHALL be the only producer of the base graph snapshot JSON. ~torcho-core~ and ~spec-viz~ SHALL only consume that snapshot; neither SHALL derive or maintain a second base graph snapshot model.
+
+*** Scenario: tspec emits a standalone snapshot
+- *WHEN* ~tspec~ renders or exports the graph for a change
+- *THEN* it emits one layout-agnostic graph snapshot JSON containing nodes, edges and optional model graph data, and the snapshot is valid without ~torcho-core~ or ~spec-viz~ present
+
+*** Scenario: consumers do not synthesize a second base snapshot
+- *WHEN* ~torcho-core~ or ~spec-viz~ needs task graph data
+- *THEN* it consumes the snapshot supplied by ~tspec~ rather than regenerating the base graph from another source
+
+** Requirement: spec-viz is an optional subpackage of torcho-spec
+~spec-viz~ SHALL live as an optional subpackage in the ~torcho-spec~ repository (default path ~packages/spec-viz~) and SHALL NOT be a dependency of the ~torcho-spec~ core CLI install, build or runtime.
+
+*** Scenario: core CLI installs without the optional viewer package
+- *WHEN* the ~torcho-spec~ core CLI package, build or release manifest is inspected
+- *THEN* it contains no ~spec-viz~ dependency and building the CLI does not require building ~spec-viz~
+
+** Requirement: spec-viz stays backend-agnostic
+~spec-viz~ SHALL provide rendering, interaction, theme, icon mapping, extension slots and data source adapter capabilities only. It MUST NOT depend on or hardcode the ~tspec~ CLI, ~torcho~ CLI, ~.torcho/tspec~ paths, any bridge server or any concrete backend, and SHALL use public open-source libraries such as ~@xyflow/react~, ~mermaid~ and ~elkjs~.
+
+*** Scenario: package manifest and sources contain no backend coupling
+- *WHEN* the ~spec-viz~ dependency manifest and sources are scanned
+- *THEN* no child process invocation, ~tspec~ or ~torcho~ CLI call, ~.torcho/tspec~ path, bridge server implementation or backend-specific package is present
+
+** Requirement: Graph snapshot contract is layout-agnostic
+The graph snapshot JSON SHALL carry an explicit schema version, change identity, revision, nodes, edges and optional model graph data, and MUST NOT carry layout or view state such as coordinates, zoom, viewport, pinned set, collapsed set, filters, selection or theme.
+
+*** Scenario: Static snapshot renders without overlay
+- *WHEN* a valid snapshot JSON without a runtime overlay is loaded through a data source adapter
+- *THEN* the viewer renders the task, wave, dependency, FSM and spec views and keeps layout state only in its own per-view state
+
+** Requirement: Runtime state is a separate optional overlay
+Runtime state SHALL be supplied only as a separate optional overlay keyed by node identity with a base revision. Merging an overlay SHALL require matching change and base revision, and a static snapshot without an overlay SHALL remain fully renderable.
+
+*** Scenario: Matching overlay enriches a snapshot
+- *WHEN* an overlay whose change and base revision match the loaded snapshot is supplied
+- *THEN* runtime facts are merged by node identity on top of the snapshot without mutating or replacing the base snapshot
+
+** Requirement: Invalid snapshot or overlay fails explicitly
+Unknown schema versions, missing required fields, dangling edge references and overlays whose change or base revision does not match MUST fail explicitly. ~spec-viz~ MUST NOT translate legacy formats or fill fallback defaults for invalid input.
+
+*** Scenario: Mismatched overlay or invalid schema is rejected
+- *WHEN* an overlay names a different change or base revision, or a snapshot declares an unknown schema version or dangling edge
+- *THEN* validation fails with an explicit error state and no partial merge, translation or default backfill occurs
+
+** Requirement: Host interfaces externalize icons, theme, slots and data source
+~spec-viz~ SHALL expose typed contracts for an icon map, CSS variable theme tokens, extension slots and a data source adapter. Defaults MUST be host-neutral and free of ~tspec~, ~torcho~ or OpenSpec branding, CLI names and private paths; hosts SHALL inject icons, theme overrides, slot content and data source implementations.
+
+*** Scenario: Host overrides icons, theme and slots
+- *WHEN* a host injects a partial icon map, overrides ~--ltg-*~ variables and supplies header, settings or help slot components
+- *THEN* the rendered output uses the host values and slot content while untouched entries keep neutral defaults
+
+*** Scenario: Host injects a data source adapter
+- *WHEN* a host provides a static fetch adapter or a streaming overlay adapter
+- *THEN* the package loads snapshot and overlay data exclusively through that adapter
+
+** Requirement: tspec static host renders snapshots without torcho-core
+~tspec~ SHALL act as the static snapshot producer and may render a snapshot through the optional viewer without ~torcho-core~. The optional viewer and the core CLI SHALL remain separable so the static host requires no runtime bridge.
+
+*** Scenario: Static host works without torcho-core
+- *WHEN* the static tspec host loads a snapshot JSON
+- *THEN* the visualization renders without starting ~torcho-core~ or any runtime bridge
+
+** Requirement: torcho-core consumes snapshot and overlay through a host bridge
+~torcho-core~ SHALL only consume the ~tspec~ snapshot JSON and may add an optional runtime overlay. Any read-only HTTP/SSE bridge SHALL be host-owned outside ~spec-viz~, and ~torcho-core~ MUST NOT re-derive the base graph snapshot.
+
+*** Scenario: Runtime consumer serves snapshot plus overlay outside the package
+- *WHEN* ~torcho-core~ exposes graph data to a viewer
+- *THEN* its host-owned bridge serves the ~tspec~ snapshot and optional overlay over read-only HTTP/SSE, and no bridge code exists in ~spec-viz~
+
+** Requirement: torcho-app phases stay independent of the Agent panel
+~torcho-app~ phase 2 SHALL mount the same visualization in an independent WebView window not embedded in the Agent panel and decoupled from GPUI layout, while keeping system browser opening. Phase 3 SHALL add native diagram support and a dedicated GPUI panel independent of the Agent panel for state machines, lanes and waves, consuming the same snapshot and overlay contract.
+
+*** Scenario: torcho-app phases are independent of the Agent panel
+- *WHEN* the phase 2 WebView window or the phase 3 GPUI diagram panel is opened in ~torcho-app~
+- *THEN* it occupies its own window or panel independent of the Agent panel, and both consume the same snapshot and overlay JSON contract
+
+** Requirement: Split removes duplicated frontend source without compatibility
+After the optional viewer lives in ~torcho-spec~, ~torcho-core~ SHALL delete the duplicated ~web/live-task-graph~ frontend source and its README, ignore-rule and script references. ~torcho-core~ MUST NOT retain a ~git subtree~, a second copy, a transitional re-export path or any compatibility layer for the old directory.
+
+*** Scenario: Duplicated frontend source is gone after migration
+- *WHEN* the migration leaf completes
+- *THEN* ~web/live-task-graph~ no longer exists in ~torcho-core~, references to it are removed, and consumers use a pinned ~torcho-spec~ tag or prebuilt static ~dist/~ with the snapshot JSON contract
