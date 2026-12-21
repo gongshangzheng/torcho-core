@@ -1,15 +1,17 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
+import { watch, type FSWatcher } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { SnapshotReadError, isChangeId, loadSnapshot, type Snapshot } from './snapshotSource.ts';
+import { DEFAULT_PLANNING_DIR, SnapshotReadError, isChangeId, loadSnapshot, type Snapshot } from './snapshotSource.ts';
 import { checkOverlay, type Overlay } from './overlay.ts';
 
 export const API_PREFIX = '/api/graph/v1';
 const LOOPBACK_HOST = '127.0.0.1';
 const LOOPBACK_ORIGIN = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
+const WATCH_DEBOUNCE_MS = 75;
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -49,12 +51,16 @@ export function matchRoute(method: string, pathname: string): Route | { kind: 'm
   return { kind: 'static' };
 }
 
-export type ChangeState = { snapshot: Snapshot; listeners: Set<() => void> };
+export type SseEvent = { event: 'snapshot'; data: Snapshot } | { event: 'overlay'; data: Overlay };
+
+export type ChangeState = { snapshot: Snapshot; listeners: Set<(update: SseEvent) => void> };
 
 export type Host = { server: Server; url: string; states: Map<string, ChangeState>; close(): Promise<void> };
 
 export async function startHost(options: HostOptions): Promise<Host> {
   const states = new Map<string, ChangeState>();
+  const watchers: FSWatcher[] = [];
+  const cancels: Array<() => void> = [];
   const server = createServer((request, response) => {
     void handle(request, response, options, states).catch((error: unknown) => {
       sendError(response, error instanceof SnapshotReadError ? error.status : 500, error instanceof Error ? error.message : String(error));
@@ -66,15 +72,73 @@ export async function startHost(options: HostOptions): Promise<Host> {
     server.once('error', reject);
   });
   for (const changeId of options.changeIds) states.set(changeId, { snapshot: await loadSnapshot({ cwd: options.cwd, changeId }), listeners: new Set() });
+  const snapshotRefresh = debounce(async () => {
+    await Promise.allSettled([...states.keys()].map((changeId) => refreshSnapshot(states, options, changeId)));
+  });
+  cancels.push(snapshotRefresh.cancel);
+  const changesDir = path.join(path.resolve(options.cwd, process.env.TSPEC_DIR ?? DEFAULT_PLANNING_DIR), 'changes');
+  const changesWatcher = watch(changesDir, { recursive: true }, () => snapshotRefresh.trigger());
+  changesWatcher.on('error', () => {});
+  watchers.push(changesWatcher);
+  if (options.overlayFile) {
+    const overlayPath = path.resolve(options.cwd, options.overlayFile);
+    const overlayRefresh = debounce(() => refreshOverlay(states, overlayPath));
+    cancels.push(overlayRefresh.cancel);
+    const overlayWatcher = watch(path.dirname(overlayPath), (_event, filename) => {
+      if (filename && filename.toString() !== path.basename(overlayPath)) return;
+      overlayRefresh.trigger();
+    });
+    overlayWatcher.on('error', () => {});
+    watchers.push(overlayWatcher);
+  }
   return {
     server,
     url: `http://${LOOPBACK_HOST}:${(server.address() as AddressInfo).port}`,
     states,
     close: async () => {
+      for (const watcher of watchers) watcher.close();
+      for (const cancel of cancels) cancel();
       server.closeAllConnections?.();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     },
   };
+}
+
+function debounce(run: () => Promise<void>): { trigger(): void; cancel(): void } {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return {
+    trigger() {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = undefined;
+        void run().catch(() => {
+          // Invalid watched files stay observable through the HTTP endpoints; the next write retries.
+        });
+      }, WATCH_DEBOUNCE_MS);
+    },
+    cancel() {
+      if (timer) clearTimeout(timer);
+      timer = undefined;
+    },
+  };
+}
+
+async function readOverlayFile(file: string): Promise<Overlay> {
+  return JSON.parse(await readFile(file, 'utf8')) as Overlay;
+}
+
+async function refreshOverlay(states: Map<string, ChangeState>, overlayPath: string): Promise<void> {
+  const overlay = await readOverlayFile(overlayPath);
+  for (const state of states.values()) {
+    let checked: Overlay;
+    try {
+      checked = checkOverlay(overlay, state.snapshot);
+    } catch (error) {
+      if (!(error instanceof SnapshotReadError)) throw error;
+      continue;
+    }
+    for (const listener of state.listeners) listener({ event: 'overlay', data: checked });
+  }
 }
 
 /** Re-reads the base snapshot for one change and wakes every SSE listener. */
@@ -82,7 +146,7 @@ export async function refreshSnapshot(states: Map<string, ChangeState>, options:
   const state = states.get(changeId);
   if (!state) throw new SnapshotReadError(404, `unknown change: ${changeId}`);
   state.snapshot = await loadSnapshot({ cwd: options.cwd, changeId });
-  for (const wake of state.listeners) wake();
+  for (const listener of state.listeners) listener({ event: 'snapshot', data: state.snapshot });
   return state.snapshot;
 }
 
@@ -111,7 +175,7 @@ async function handle(request: IncomingMessage, response: ServerResponse, option
       return sendJson(response, 200, state.snapshot, { ...cors, ETag: `"${state.snapshot.revision}"` });
     case 'overlay': {
       if (!options.overlayFile) return sendError(response, 404, 'no overlay configured', cors);
-      const overlay = JSON.parse(await readFile(path.resolve(options.cwd, options.overlayFile), 'utf8')) as Overlay;
+      const overlay = await readOverlayFile(path.resolve(options.cwd, options.overlayFile));
       return sendJson(response, 200, checkOverlay(overlay, state.snapshot), { ...cors, ETag: `"${overlay.baseRevision}:${overlay.producedAt}"` });
     }
     case 'events': {
@@ -124,13 +188,13 @@ async function handle(request: IncomingMessage, response: ServerResponse, option
       response.write(`: connected\n\n`);
       let seq = 1;
       writeEvent(response, 'snapshot', state.snapshot, seq);
-      const wake = () => writeEvent(response, 'snapshot', state.snapshot, ++seq);
-      state.listeners.add(wake);
+      const listener = (update: SseEvent) => writeEvent(response, update.event, update.data, ++seq);
+      state.listeners.add(listener);
       const heartbeat = setInterval(() => response.write(': ping\n\n'), 15_000);
       heartbeat.unref?.();
       request.on('close', () => {
         clearInterval(heartbeat);
-        state.listeners.delete(wake);
+        state.listeners.delete(listener);
       });
       return;
     }

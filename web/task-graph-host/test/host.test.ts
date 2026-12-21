@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -27,6 +27,109 @@ async function withHost(options: Partial<HostOptions>, run: (host: Host) => Prom
     await host.close();
     await rm(scratch, { recursive: true, force: true });
   }
+}
+
+async function withCopiedFixture(options: Partial<HostOptions>, run: (host: Host, fixture: string) => Promise<void>): Promise<void> {
+  const scratch = await mkdtemp(path.join(os.tmpdir(), 'task-graph-host-'));
+  const fixture = path.join(scratch, 'fixture');
+  const dist = path.join(scratch, 'dist');
+  await cp(FIXTURE, fixture, { recursive: true });
+  await mkdir(dist);
+  await writeFile(path.join(dist, 'index.html'), '<!doctype html><title>viewer</title>');
+  const host = await startHost({ cwd: fixture, changeIds: [CHANGE], distDir: dist, ...options });
+  try {
+    await run(host, fixture);
+  } finally {
+    await host.close();
+    await rm(scratch, { recursive: true, force: true });
+  }
+}
+
+type SseRecord = { id: number; event: string; data: unknown };
+
+function parseSseBlock(block: string): SseRecord | undefined {
+  let id = 0;
+  let event = 'message';
+  const data: string[] = [];
+  for (const line of block.split('\n')) {
+    if (line.startsWith(':')) continue;
+    const colon = line.indexOf(':');
+    const field = colon === -1 ? line : line.slice(0, colon);
+    const value = colon === -1 ? '' : line.slice(colon + 1).replace(/^ /, '');
+    if (field === 'id') id = Number(value);
+    else if (field === 'event') event = value;
+    else if (field === 'data') data.push(value);
+  }
+  if (data.length === 0) return undefined;
+  return { id, event, data: JSON.parse(data.join('\n')) as unknown };
+}
+
+function openSse(response: Response) {
+  const reader = response.body!.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let cursor = 0;
+  let closed = false;
+  const events: SseRecord[] = [];
+  const waiters = new Set<() => void>();
+  const pump = (async () => {
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let boundary: number;
+        while ((boundary = buffer.indexOf('\n\n')) !== -1) {
+          const block = buffer.slice(0, boundary);
+          buffer = buffer.slice(boundary + 2);
+          const event = parseSseBlock(block);
+          if (event) {
+            events.push(event);
+            for (const wake of [...waiters]) wake();
+          }
+        }
+      }
+    } finally {
+      closed = true;
+      for (const wake of [...waiters]) wake();
+    }
+  })();
+  const next = async (name: string, predicate: (data: unknown) => boolean = () => true, timeoutMs = 10_000): Promise<SseRecord> => {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      while (cursor < events.length) {
+        const event = events[cursor]!;
+        cursor += 1;
+        if (event.event === name && predicate(event.data)) return event;
+      }
+      if (closed) throw new Error(`SSE stream closed before ${name}`);
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw new Error(`timed out waiting for SSE ${name}`);
+      await new Promise<void>((resolve) => {
+        let wake: () => void;
+        const timer = setTimeout(() => {
+          waiters.delete(wake);
+          resolve();
+        }, remaining);
+        wake = () => {
+          clearTimeout(timer);
+          waiters.delete(wake);
+          resolve();
+        };
+        waiters.add(wake);
+      });
+    }
+  };
+  return {
+    next,
+    count(name: string): number {
+      return events.filter((event) => event.event === name).length;
+    },
+    async close(): Promise<void> {
+      await reader.cancel();
+      await pump.catch(() => {});
+    },
+  };
 }
 
 test('wrapSnapshot passes tspec graph facts through without deriving any', () => {
@@ -143,6 +246,95 @@ test('an overlay file is served as a separate document and a mismatched one is r
       assert.match(((await stale.json()) as { error: { message: string } }).error.message, /does not match snapshot/);
     } finally {
       await rm(overlayFile, { force: true });
+    }
+  });
+});
+
+test('a real planning file change refreshes the snapshot and broadcasts a named snapshot event', { timeout: 60_000 }, async () => {
+  await withCopiedFixture({}, async (host, fixture) => {
+    const events = openSse(await fetch(`${host.url}${API_PREFIX}/changes/${CHANGE}/events`));
+    try {
+      const initial = await events.next('snapshot');
+      assert.equal(initial.id, 1);
+      const initialSnapshot = initial.data as Snapshot;
+      const tasksFile = path.join(fixture, '.torcho/tspec/changes/demo/tasks.org');
+      const original = await readFile(tasksFile, 'utf8');
+      await writeFile(tasksFile, original.replace('** TODO first leaf', '** DONE first leaf'));
+      const updated = await events.next('snapshot', (data) => (data as Snapshot).revision !== initialSnapshot.revision);
+      const updatedSnapshot = updated.data as Snapshot;
+      assert.notEqual(updatedSnapshot.revision, initialSnapshot.revision);
+      assert.equal(updatedSnapshot.nodes.find((node) => node.id === LEAF_A)?.status, 'DONE');
+      const served = (await (await fetch(`${host.url}${API_PREFIX}/changes/${CHANGE}/snapshot`)).json()) as Snapshot;
+      assert.equal(served.revision, updatedSnapshot.revision);
+    } finally {
+      await events.close();
+    }
+  });
+});
+
+test('overlay file changes broadcast overlay events, while invalid and mismatched overlays are not broadcast', { timeout: 60_000 }, async () => {
+  await withCopiedFixture({ overlayFile: 'overlay.json' }, async (host, fixture) => {
+    const overlayFile = path.join(fixture, 'overlay.json');
+    const events = openSse(await fetch(`${host.url}${API_PREFIX}/changes/${CHANGE}/events`));
+    try {
+      const initial = await events.next('snapshot');
+      const snapshot = initial.data as Snapshot;
+      const first: Overlay = {
+        schemaVersion: 1,
+        change: snapshot.change,
+        baseRevision: snapshot.revision,
+        producedAt: '2026-01-01T00:00:00.000Z',
+        nodes: { [LEAF_A]: { state: 'active', assignment: 'worker-1' } },
+      };
+      await writeFile(overlayFile, JSON.stringify(first));
+      const firstEvent = await events.next('overlay');
+      assert.equal(firstEvent.id, 2);
+      assert.deepEqual(firstEvent.data, first);
+
+      await writeFile(overlayFile, '{not json');
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      assert.equal((await fetch(`${host.url}${API_PREFIX}/changes/${CHANGE}/overlay`)).status, 500);
+      assert.equal(events.count('overlay'), 1);
+
+      await writeFile(overlayFile, JSON.stringify({ ...first, baseRevision: 'stale', producedAt: '2026-01-01T00:00:01.000Z' }));
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      assert.equal((await fetch(`${host.url}${API_PREFIX}/changes/${CHANGE}/overlay`)).status, 409);
+      assert.equal(events.count('overlay'), 1);
+
+      const second: Overlay = {
+        ...first,
+        producedAt: '2026-01-01T00:00:02.000Z',
+        nodes: { [LEAF_A]: { state: 'done', assignment: 'worker-2' } },
+      };
+      await writeFile(overlayFile, JSON.stringify(second));
+      const recovered = await events.next('overlay', (data) => (data as Overlay).producedAt === second.producedAt);
+      assert.equal(recovered.id, 3);
+      assert.deepEqual(recovered.data, second);
+    } finally {
+      await events.close();
+    }
+  });
+});
+
+test('a broken planning file keeps the last snapshot and the watcher recovers on the next valid change', { timeout: 60_000 }, async () => {
+  await withCopiedFixture({}, async (host, fixture) => {
+    const events = openSse(await fetch(`${host.url}${API_PREFIX}/changes/${CHANGE}/events`));
+    try {
+      const initial = await events.next('snapshot');
+      const initialSnapshot = initial.data as Snapshot;
+      const tasksFile = path.join(fixture, '.torcho/tspec/changes/demo/tasks.org');
+      const original = await readFile(tasksFile, 'utf8');
+      await writeFile(tasksFile, 'not an org task file\n');
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      assert.equal(events.count('snapshot'), 1);
+      const served = (await (await fetch(`${host.url}${API_PREFIX}/changes/${CHANGE}/snapshot`)).json()) as Snapshot;
+      assert.equal(served.revision, initialSnapshot.revision);
+
+      await writeFile(tasksFile, original.replace('** TODO first leaf', '** DONE first leaf'));
+      const updated = await events.next('snapshot', (data) => (data as Snapshot).revision !== initialSnapshot.revision);
+      assert.equal((updated.data as Snapshot).nodes.find((node) => node.id === LEAF_A)?.status, 'DONE');
+    } finally {
+      await events.close();
     }
   });
 });
