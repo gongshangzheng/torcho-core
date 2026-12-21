@@ -78,7 +78,7 @@ grants under System Settings, Privacy & Security.
 
 The signature uses the stable identifier `dev.herdr.core`. The executable has a
 bound Info.plist naming **Herdr Core** and explaining privacy requests made by
-terminal programs. Existing Herdr.app grants do not transfer. Grants to ad-hoc
+terminal programs. Existing grants on the previous desktop application do not transfer. Grants to ad-hoc
 builds may need to be granted again after an upgrade. Keep the signing identity
 and identifier stable across updates. This does not guarantee that macOS's
 session-scoped permissions stop prompting.

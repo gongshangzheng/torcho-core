@@ -35,16 +35,16 @@
 ## [0.1.21] - 2026-11-12
 
 ### New
-- **Remote Linux machines warn when their programs would stop at logout.** Where the machine's login settings end your programs once your last SSH login closes, `hc machine add`, `hc server status` and Herdr's machine list say so, with the one command that fixes it.
+- **Remote Linux machines warn when their programs would stop at logout.** Where the machine's login settings end your programs once your last SSH login closes, `hc machine add`, `hc server status` and Torcho's machine list say so, with the one command that fixes it.
 - After a reboot, a kept terminal can show its program's last screen above the new shell, so you can see where you were. Turn it on with `restore_screen = true` in config.toml; it's off by default. (#260, thanks @sundarshahi)
 
 ### Fixed
-- **On Windows, Herdr sees the program running in a PowerShell or cmd terminal,** so agents started from a shell show their name and status, and Ctrl+C on a plain program reports that it stopped. (#70, #72, thanks @yetone)
+- **On Windows, Torcho sees the program running in a PowerShell or cmd terminal,** so agents started from a shell show their name and status, and Ctrl+C on a plain program reports that it stopped. (#70, #72, thanks @yetone)
 - **On Windows, terminals start when PowerShell 7 is installed but its folder isn't on PATH.** Before, every new terminal failed. (herdr-app#967)
 - **A machine whose SSH login fails, like a passphrase key that isn't in an agent, no longer retries every few seconds.** It shows that it needs a login and retries after 2, 5, then every 10 minutes, so servers with fail2ban or CrowdSec don't ban you. A locked ssh-agent that unlocks later still reconnects by itself, and `hc machine login` reconnects at once.
 - Remote Linux cores started over SSH get your login profile's environment, so tools in `~/.local/bin` and the like are found in terminals there. (herdr-app#873)
-- Programs that ask whether the terminal can show images get the answer from the Herdr window showing them. (#241, thanks @factory-ain3sh)
-- After restarting Herdr while vim or less is open, the pane shows the right screen when the program exits.
+- Programs that ask whether the terminal can show images get the answer from the Torcho window showing them. (#241, thanks @factory-ain3sh)
+- After restarting Torcho while vim or less is open, the pane shows the right screen when the program exits.
 - `hc wait` on an agent that crashes or exits says `exit` with its code, as documented. (#221, thanks @connorburgess)
 - Calling `hc wait` many times no longer grows the core's memory. (#230, thanks @CMU02)
 - Watching a terminal with `hc attach --observe` no longer resizes it. (#199, thanks @deepcoldy)
@@ -56,13 +56,13 @@
 ## [0.1.20] - 2026-11-10
 
 ### New
-- `hc server restart --fresh` takes your current shell's environment for new terminals without ending running programs. Run it from a terminal outside Herdr if an agent started Herdr with unwanted settings.
+- `hc server restart --fresh` takes your current shell's environment for new terminals without ending running programs. Run it from a terminal outside Torcho if an agent started Torcho with unwanted settings.
 - On Windows, `hc machine add --via` works: it takes a program and its arguments, so WSL can be a machine with `hc machine add --via 'wsl.exe -d Ubuntu -e sh -c' --name wsl`. (#128)
 
 ### Fixed
 - **On macOS, quitting an app you started from a terminal no longer leaves a "running in background" entry that ends every terminal when you stop it.** Terminals opened before this update keep the old behavior until you close them: stopping such an entry can still end those older terminals, and on macOS 27 an app that left an entry before the update can leave one more. (#140)
 - **On macOS, terminals opened after you log out and back in work again:** they find your user, ssh works, and they use the new login's ssh agent. Terminals from before the logout keep running. (#210)
-- **On macOS, the core starts separately from the Herdr app, also right after login or a reboot.** Before, it often ended up running inside the app then, so force quitting Herdr ended those terminals.
+- **On macOS, the core starts separately from the Torcho app, also right after login or a reboot.** Before, it often ended up running inside the app then, so force quitting Torcho ended those terminals.
 - Every terminal gets a real terminal type (`TERM=xterm-256color`), also when the command that started it ran in a shell with `TERM=dumb`, like an agent's, so tmux, vim and htop start. (#205)
 - `hc machine add` accepts a host whose name looks like a terminal id (`t440s` becomes the machine `t440s-2`), and `hc machine add user@host:2222` typed in a terminal works. (#206)
 - On Linux and macOS, when an agent exits back to your shell (bash, zsh, fish), its terminal stops showing the agent's last status. (#166, thanks @jorgeacortes)
@@ -90,7 +90,7 @@
 ### New
 - **On macOS, the core is now its own app, Herdr Core.** macOS asks once to let Herdr Core reach your local network (the prompt may say herdr-core) and once for the microphone. After that, programs in your terminals can reach machines on your network (like a model server) and use the mic. Terminals opened before the update need to be reopened once to get this. (#100)
 - On macOS, after a later core update, macOS may ask once more about the local network, or terminals opened before that update may need reopening.
-- On macOS, if you update with `hc update` in a terminal, run it again when hc asks you to. Herdr's own updates do this for you.
+- On macOS, if you update with `hc update` in a terminal, run it again when hc asks you to. Torcho's own updates do this for you.
 - `hc wait --children` waits for a helper that was given a task when it started until that task is done. (#94)
 - Apps can start a terminal at the size and colors of the pane it will show in. (#88, thanks @tajchert)
 
@@ -105,7 +105,7 @@
 ## [0.1.17] - 2026-11-02
 
 ### Fixed
-- On macOS, quitting Herdr no longer stops your agents, even when Herdr isn't allowed to run in the background. The core now runs apart from the app. Agents that were already running before the update pick this up the next time they start. (herdr-app#294)
+- On macOS, quitting Torcho no longer stops your agents, even when Torcho isn't allowed to run in the background. The core now runs apart from the app. Agents that were already running before the update pick this up the next time they start. (herdr-app#294)
 - The core no longer freezes every terminal while it saves to disk.
 - On Linux machines without polkit, terminals start right away instead of after 25 seconds. (#62)
 - Reading a full-screen agent that waits at a prompt answers at once instead of after 25 seconds, and never scrolls the prompt. (#60)
@@ -116,7 +116,7 @@
 ### New
 - Add machine takes a port: `hc machine add can@server:2222`. (#66, thanks @sundarshahi)
 - Watching a terminal without controlling it (`observe`) can ask to be told when its size changes. (#53)
-- The macOS core is signed with Herdr's Developer ID, so permissions you give it stay across updates.
+- The macOS core is signed with Torcho's Developer ID, so permissions you give it stay across updates.
 - `hc --skill` shows agents how to run slow commands without blocking themselves.
 
 ## [0.1.16] - 2026-10-31

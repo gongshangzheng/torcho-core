@@ -1,10 +1,10 @@
-# herdr-core (`hc`)
+# Torcho
 
-`hc` runs programs and coding agents in terminals that stay alive after you leave.
+Torcho is the outer orchestration system wrapping `herdr-core` (`hc`), the inner terminal runtime that runs programs and coding agents in terminals that stay alive after you leave.
 Agents can start other agents, send them work, and hear back; you can attach to any terminal and take over.
 
-Core draws nothing. Use it from your shell, an agent, or your own app.
-Herdr Desktop window and layout work belongs to `herdr-app`, an independent external tool (`herdr-app --skill`).
+The `herdr-core` runtime draws nothing. Use it from your shell, an agent, or your own app.
+Torcho Desktop window and layout work belongs to `herdr-app`, an independent external tool (`herdr-app --skill`).
 
 ## Install
 
@@ -84,7 +84,7 @@ use the user and system environment, including PATH.
 
 Upgrades and `hc server restart` keep the running core's environment.
 Use `hc server start` for a stopped core or `hc server restart --fresh` to
-adopt the environment of a shell outside Herdr.
+adopt the environment of a shell outside Torcho.
 A restart that starts the replacement implicitly without a saved environment
 uses the platform defaults.
 
@@ -245,5 +245,11 @@ just check
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for contributor setup and checks.
 
-License: [Apache-2.0](LICENSE). `hc --licenses` prints the included third-party licenses.
+## Fork acknowledgment
+
+Torcho's inner terminal runtime, `herdr-core` (`hc`), is forked from [herdrdev/herdr](https://github.com/herdrdev/herdr). We thank the original authors and keep the upstream source attribution together with [LICENSE](LICENSE) and the third-party notices. Torcho adds the outer orchestration layer described in this repository while retaining the `herdr-core` and `hc` technical names.
+
+## License
+
+[Apache-2.0](LICENSE). `hc --licenses` prints the included third-party licenses.
 After a dependency change, regenerate them with `just notices`.
