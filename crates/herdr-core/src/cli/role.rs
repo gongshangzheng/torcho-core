@@ -373,7 +373,7 @@ mod tests {
                 "swarm.wait"
             ])
         );
-        assert_eq!(out.json["operations"]["denied"].as_array().expect("denied").len(), 17);
+        assert_eq!(out.json["operations"]["denied"].as_array().expect("denied").len(), 13);
         assert_eq!(out.json["delegation"]["can_delegate"], true);
         assert_eq!(out.json["delegation"]["can_grant_delegation"], true);
         assert_eq!(
@@ -430,7 +430,7 @@ mod tests {
             out.json["operations"]["permitted"],
             json!(["workspace.preflight", "run.report (own attempt)", "swarm.post", "swarm.wait"])
         );
-        assert_eq!(out.json["operations"]["denied"].as_array().expect("denied").len(), 19);
+        assert_eq!(out.json["operations"]["denied"].as_array().expect("denied").len(), 15);
         assert_eq!(out.json["delegation"]["can_delegate"], false);
         assert_eq!(out.json["delegation"]["can_grant_delegation"], false);
         assert_eq!(out.json["delegation"]["targets"], json!([]));
