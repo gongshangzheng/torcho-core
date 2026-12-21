@@ -1,0 +1,43 @@
+#+TITLE: Spec Delta — orchestration/handoff
+
+* Purpose
+
+定义运行中的 Node 和 Worktree 从 Agent A 到 Agent B 的可恢复独占交接。
+
+* ADDED Requirements
+
+** Requirement: Handoff preserves identity and context
+系统 SHALL 在同一 Node、attempt、Worktree 与 Group 关系上续接，保留验收门、全部 code_writers、工作区内容与已有 handle；系统 MUST 从权威状态装配 UUID 和 revision，并提供摘要、下一步及权限内的只读轨迹与证据引用。
+
+*** Scenario: Rate limit or model switch requests a successor
+- *WHEN* 协调者因 429 或模型切换请求交接并提供摘要和目标 Agent
+- *THEN* 目标可读取交接包与授权引用，原 Node 身份、工作树未提交内容及写入者记录保持不变
+
+** Requirement: Handoff enforces exclusive release and admission
+系统 SHALL 先观察源进程退出，再以 revision CAS 释放旧预约和 Worktree 绑定，随后校验目标授权并原子准入新持有人；系统 MUST 在目标绑定前阻止其可写进程启动。
+
+*** Scenario: Source still running
+- *WHEN* 源进程尚未被观察到退出或存活状态未知
+- *THEN* 交接等待或拒绝且目标不得取得绑定或写入权限
+
+*** Scenario: Concurrent handoffs conflict
+- *WHEN* 两个目标尝试以同一 revision 接管同一 Node 和 Worktree
+- *THEN* 最多一个目标成功准入，其余请求返回冲突且不产生部分状态变更
+
+** Requirement: Graceful handoff differs from executor loss
+系统 SHALL 为正常交接提供专用转换，保持 Node 非终态并避免普通 AgentExit 对该 Node 的 ExecutorLost 失败路径；普通异常退出语义 MUST 保持不变。
+
+*** Scenario: Graceful release resumes the same node
+- *WHEN* 源进程退出已确认且交接事务成功
+- *THEN* 目标可重新准入同一 Node，旧 ExecutorLost 意图不得使续接后的 Node 失败
+
+** Requirement: Handoff is recoverable and auditable
+系统 SHALL 持久化阶段、身份、revision、授权依据和结果，并以幂等意图恢复外部动作；重启时 MUST 核实源进程和绑定，无法确认安全时保持屏障。交接不得扩大权限或清除禁自审记录。
+
+*** Scenario: Restart after release before target admission
+- *WHEN* 释放已提交但目标准入前进程重启
+- *THEN* Worktree 保持无写者，协调者可检查并重试，重复意图不会启动第二个写者
+
+*** Scenario: Grant revoked before target admission
+- *WHEN* 目标授权被撤销或超过源授权上限
+- *THEN* 目标准入被拒绝，状态和审计记录显示拒绝原因

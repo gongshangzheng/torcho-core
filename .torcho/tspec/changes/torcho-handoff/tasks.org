@@ -1,0 +1,53 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* TODO Implementation
+:PROPERTIES:
+:ID: 1a6bdf65-c775-45f4-9b17-349fba052c27
+:END:
+
+** TODO Implement handoff transition decisions
+:PROPERTIES:
+:ID: 1ff9fe38-3fd6-4178-8219-ccb809b17683
+:FILES: crates/herdr-core/src/orchestration/core_sm/mod.rs,crates/herdr-core/src/orchestration/core_sm/tests.rs
+:END:
+Define dedicated graceful Node transition and stale intent checks.
+*** Acceptance Criteria
+Tests cover continuation, preserved attempt and writers, and ordinary executor loss.
+** TODO Implement handoff context and audit record
+:PROPERTIES:
+:ID: db2d0942-1548-41d3-9116-d1ae5974d605
+:FILES: crates/herdr-core/src/orchestration/handoff.rs
+:END:
+Define payload, authoritative references, authorization and durable audit.
+*** Acceptance Criteria
+Tests cover identity, reference access, authorization rejection and audit replay.
+** TODO Implement atomic handoff store transactions
+:PROPERTIES:
+:ID: 0b86f14b-18aa-4394-bf89-6da50987f0c5
+:DEPENDS_ON: 1ff9fe38-3fd6-4178-8219-ccb809b17683, db2d0942-1548-41d3-9116-d1ae5974d605
+:FILES: crates/herdr-core/src/orchestration/core_store/**
+:END:
+Implement CAS release and admission, durable intent and recovery.
+*** Acceptance Criteria
+Tests cover atomicity, stale intents, restarts and exclusive binding.
+** TODO Integrate process lifecycle and public interface
+:PROPERTIES:
+:ID: d8a88642-e647-4f94-8023-1fe260b827d3
+:DEPENDS_ON: 0b86f14b-18aa-4394-bf89-6da50987f0c5
+:FILES: crates/herdr-core/src/orchestration/mod.rs,crates/herdr-core/src/orchestration/run/**,crates/herdr-core/src/rpc/**,crates/herdr-core/src/skill/**,crates/herdr-core/src/bin/**,crates/herdr-core/tests/m0.rs
+:END:
+Wire process stop and start, RPC and CLI, schema and manuals to the protocol.
+*** Acceptance Criteria
+Tests confirm observed exit before successor start, authorization and documented behavior.
+** TODO Verify handoff end to end
+:PROPERTIES:
+:ID: 7b980a19-b7aa-4876-979d-aac47edf79be
+:DEPENDS_ON: d8a88642-e647-4f94-8023-1fe260b827d3
+:FILES: crates/herdr-core/tests/orchestration_handoff.rs
+:END:
+Add real process tests for rate limits, model switching and failure recovery.
+*** Acceptance Criteria
+Integration tests cover preserved workspace, exclusivity, conflicts, revocation and restart.

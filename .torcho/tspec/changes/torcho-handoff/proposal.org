@@ -1,61 +1,26 @@
-#+TITLE: 安全任务交接（Handoff）：上下文摘要、Worktree 独占接管、权限不放大与可审计记录
+#+TITLE: Torcho Agent handoff
 
 * Why
 
-当长周期任务因上下文耗尽、Agent 故障、模型/工具切换或职责转移需要由另一名 Agent 接手时，现行 ~torcho-core~ 缺少原生的、事务可核验的任务交接协议。人工拼接终端输出或直接重启新 Agent 容易引发三类风险：其一，原 Agent 尚未退出或未释放绑定时，新 Agent 进入同一 ~Worktree~ 导致并发写入与状态分叉；其二，交接请求夹带口头授权或超范围权限，在转交过程中放大子级权限或绕过撤销链；其三，交接缺少不可变记录，无法追溯上下文摘要、未完结 ~Node~、证据引用与接管时点的权限依据。
-
-结合对 Alma ~alma lead handoff~ 等公开接口的只读调研，需要建立独立 OpenSpec 子 Change ~torcho-handoff~，在复用既有 ~Worktree~ 双向一对一独占约束与 ~torcho-authority-and-permissions~（~955607b~）授权底座的前提下，定义安全、确定、可审计的 Agent 间交接契约。
+当执行中的 Agent A 遭遇 429 限流、需要切换模型或正常交接时，用户需要让 Agent B 在保留任务上下文和工作区内容的情况下继续同一个 Node。交接必须保持 Worktree 单写者独占，并对中断、冲突和重启给出可观察的结果。
 
 * What Changes
 
-- 新增 ~orchestration/handoff~ 能力，定义四项核心契约：
-  1. 结构化交接载荷：由源 Agent 或协调者提交任务上下文摘要（不透明文本）与交接说明，基础设施按权威记录装配未完结 ~Node~ 引用列表、证据 ~ArtifactRef~ 引用列表、关联 ~Group~ / 会话引用与内容摘要，禁止 Agent 伪造 ~worktreeUUID~、~revision~、哈希、权限记录或目标状态。接收方可通过显式只读接口回读源执行轨迹与历史引用，避免在交接包中堆砌全量原文。
-  2. 严格 ~Worktree~ 双向一对一独占接管：涉及写域接管时，交接状态机严格执行顺序“源 Agent 退出并完成 ~Worktree.ReleaseBinding~（~Leased -> Retained~） -> 目标 Agent 对 ~Ready~/~Retained~ ~Worktree~ 执行 ~Worktree.BindAgent~ -> 进入准入校验 ~worktreeExclusiveHolderMatches~ 并申领 ~Node.queueReservation~”。任何尝试在源 Agent 未退出或绑定未释放时抢占同一 ~Worktree~ 的交接请求，一律以持有人冲突（~invalid_transition~）拒绝，禁止双写与热接管。
-  3. 权限严格真子集与不放大：复用 ~torcho-authority-and-permissions~（~955607b~）的 ~Principal~、~PermissionGrant~、~validate_attenuation~ 与级联撤销机制。交接本身不创设或转移高于原授权上限的权限；目标 Agent 必须基于授权主体签发的新 ~PermissionGrant~（受父级当前活跃授权上限约束并满足严格真子集 ~child ⊂ parent~），或由既有不超出原授权上限的有效授权覆盖。若源授权已撤销、过期或 ~revocation_epoch~ 失配，交接立即拒绝或失效；全局硬禁止红线（如 ~secrets:read coordinator.token~）不可覆盖；交接前后保留原 ~Node~ 写入者记录，以维持运行时禁自审（~self_verification_denied~）核验。
-  4. 可审计交接记录：每笔交接落盘为追加式不可变审计记录，字段涵盖 ~handoff_id~、源/目标 ~Principal~、源/目标 ~agentUUID~、~worktreeUUID~、交接前后 ~Worktree~ 与 ~Node~ 的 ~revision~、未完结 ~Node~ 与证据 ~ArtifactRef~ 集合、上下文摘要与规范化哈希、关联 ~grant_id~ 与 ~revocation_epoch~、发起原因、状态迁移（发起、等待释放、已接管、拒绝、取消、失效）及失败原因。
-- 明确跨变更边界：不新增第二套资源租约、任务状态机或权限表；~Worktree~ 绑定与释放复用 ~torcho-core-state-machine~ 与 ~torcho-worktree-isolation-and-leases~；权限校验、衰减与审计复用 ~torcho-authority-and-permissions~（~955607b~）；本 Change 仅负责交接包结构、释放-绑定编排前置门禁、权限不放大核验与交接记录持久化。
-- 提供面向独立评审或对抗审查场景的可选上下文隔离标记（类似盲审模式），仅投递显式交接包与任务约束，不自动注入源 Agent 私有记忆或先验结论。
-
-* Alma 调研参考与边界
-
-** 开源与许可证核对
-
-本次调研检索了本机安装的 Alma 托管技能（~~/.agents/skills/alma-lead/SKILL.md~、~~/.agents/skills/alma-legion/SKILL.md~、~~/.agents/skills/alma-send-file/SKILL.md~）、本机 CLI 帮助输出（~alma lead help~ 等）及公开 GitHub 信息。结论如下：
-- Alma 桌面/移动主应用（~alma.now~，分发与 issue 仓库 ~github.com/yetone/alma-releases~）为闭源专有免费软件（proprietary freeware），未检索到公开的核心应用源码仓库，无法核查 ~alma lead handoff~ 的内部实现细节。
-- ~yetone~ 名下公开的配套仓库（如远程中继 ~yetone/alma-relay~ 与插件接口 ~yetone/alma-plugin-api~）标注为 MIT License，但均不包含主应用 ~handoff~ / ~Bot~ 核心源码。
-- 与 Alma 重名或相邻的第三方开源项目（如内存元学习研究框架 ~zksha/alma~、开源工作区 ~legioncode.dev~、Herdr 社区插件 ~devops-fj/herdr-handoff~ 与 ~sanirudh17/herdr-agent-handoff~）并非 Alma 主体，调研中已严格区分。
-- 合规边界：本设计仅基于 Alma 公开 CLI 文档与技能语义做净室（clean-room）概念借鉴，不复制任何闭源实现、托管技能文本或专有提示词。
-
-** 值得直接借鉴的设计
-
-- 显式续接语义：Alma ~alma lead handoff --to <agent>~ 明确要求原会话结束当前工作、由新会话承接并告知用户续接位置，减少双头继续推进。
-- 摘要加按引用回读：交接时先投递任务摘要与下一步说明，允许新会话按引用（类比 ~alma lead read <ref>~）按需回读原会话历史，控制上下文膨胀。
-- 隔离评审选项：借鉴 ~alma lead spawn --isolated~ 的思路，在交接或转交审查时支持显式关闭隐式历史上下文注入，减少先验偏差。
-- 跨执行器目标声明：交接接口支持显式指定目标执行器/模型/工作区参数，并由宿主核验目标可达性后再切换。
-
-** 不适合直接照搬的部分
-
-- 无约束自由文本交接：Alma 通过模型摘要与说明文本直接拉起新会话，缺少强类型的未完结 ~Node~ 列表、证据 ~ArtifactRef~ 与内容摘要校验。
-- 缺失 ~Worktree~ 独占释放-绑定门禁：Alma 公开接口未体现“原 Agent 退出并执行 ~ReleaseBinding~ -> 新 Agent 执行 ~BindAgent~”的双向一对一独占约束，无法防止并发写同一个 Git 工作树。
-- 缺失权限单调衰减与禁自审：Alma ~handoff~ 未定义 ~Principal~ / ~PermissionGrant~ 严格真子集核验、撤销代际检查及交接前后写入者禁自审追踪。
-- 缺乏不可变交接审计记录与 ~hc~/~torcho~ 宿主边界分离：Alma 将 GUI 卡片状态、远程计算机路由与会话管理耦合在一起，不应下沉到 ~torcho-core~ 运行时。
+- 定义显式交接包，包含摘要、下一步、只读轨迹与证据引用；宿主从权威状态绑定 Node、Agent、Group、Worktree UUID 和 revision，短语义 handle 只用于展示和选择。
+- 定义停写、确认源进程退出、释放绑定、目标准入和恢复执行的顺序；任一阶段失败停在可恢复状态，不允许两个 Agent 同时持有同一 Worktree。
+- 复用 core_sm、CoreStateFile v2、handle_seq、现有权限与审计机制；保留 Node UUID、attempt、验收门和全部 code_writers，不重置 Group 或复制工作区。
+- 为 429 和模型切换提供同一交接路径；上下文由摘要和可读引用组成，不承诺跨模型恢复供应商私有会话。
 
 * Capabilities
 
 ** New Capabilities
 
-- ~orchestration/handoff~：结构化交接包、~Worktree~ 释放-绑定独占接管顺序门禁、基于 ~torcho-authority-and-permissions~ 的权限不放大核验、可选盲审上下文隔离、按引用只读回读及不可变交接审计记录。
+- ~orchestration/handoff~：上下文交接、独占接管、授权检查、故障恢复与可审计结果。
 
 ** Modified Capabilities
 
-无直接修改既有已发布主规格的 delta；本 Change 为独立规划文档，实施阶段再同步核对 ~orchestration/run-lifecycle~、~orchestration/direct-delegate~ 与 ~orchestration/workspace-management~ 的交叉引用。
+无；实施时核对既有运行生命周期与工作区契约。
 
 * Impact
 
-本阶段为纯 Org 规划文档，不修改任何生产代码、OpenRPC 快照、Cargo 构建产物或已安装 skill，不执行 Cargo 构建。后续实施阶段需在 ~design.org~ 与 ~specs/~ 中细化交接状态机、RPC 接口、并发冲突错误码及跨 ~Worktree~ / 跨机器交接边界，并在 ~tasks.org~ 拆解为独立可测试的实施单元；涉及 Rust 验证时遵守共享 Cargo target 串行执行约定。
-
-* Open Questions
-
-- 交接涉及源 Agent 已挂起在 ~Waiting~（例如 ~waitReason = needs_authority~）的 ~Node~ 时，未消费的一次性授权请求（~OneTimeGrantRequest~）是否随交接自动作废并要求新 ~agentUUID~ 重新发起，还是保留待审请求并仅绑定新执行身份？
-- 源 Agent 异常崩溃且心跳失联（~ExecutorLost~）后的“强制接管交接”需要由哪一权限域（如 ~project_authority~ 或 ~deployment_admin~）的 ~Principal~ 触发确认，超时阈值如何设定？
-- 跨机器交接时，未提交工作区变更是否强制要求先经 git 分支/补丁外置留存并校验摘要一致，或允许仅交接已提交引用？
+本变更仅规划文档。后续实现影响 orchestration 状态存储、进程生命周期、RPC/CLI、手册及集成测试；涉及 API 变更时需更新 schema。跨机器迁移、强制接管失联进程、自动检测 429 与自动模型选型不在本次范围。

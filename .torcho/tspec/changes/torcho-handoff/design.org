@@ -1,0 +1,23 @@
+#+TITLE: Agent handoff design
+
+* Baseline and scope
+
+现有 ~core_sm~ 定义 Node、Agent、Group；Agent 记录 ~worktree_uuid~，~CoreStateFile~ v2 的 ~worktree_bindings~ 记录 Worktree 到 Agent 的绑定，~handle_seq~ 分类别持久递增。Worktree 是工作区资源而非第四个 core_sm 行；实现必须保持 Agent、Node 预约与 Worktree 的独占关系，不将 Group 成员关系误作写权限。
+
+~tx_agent_exit~ 清理预约和绑定，并通过 outbox 投递 ~ExecutorLost~ 与保留意图；Active Node 的 ~ExecutorLost~ 路径会失败，因此不能把现有退出事务直接当作平滑续接。现有 ~orchestration_handover.rs~ 测试的是父进程退出后的 orphan handover 与 workspace fail-closed，不是 Agent 到 Agent 的热交接。
+
+* Protocol
+
+协调者显式请求交接，指定源、目标、Node、Worktree UUID 与预期 revision，提交摘要、下一步和原因（包括 429 或模型切换）；宿主补全关联 Group、证据和只读轨迹引用。摘要不替代工作树文件，也不自动包含私有记忆或供应商会话；目标按权限读取引用。不得将 handle 当成身份、重分配已有 handle 或重置 ~handle_seq~。
+
+源进程必须先停止写入并被宿主观察到退出；停止请求或 429 本身不是退出证明。宿主以单写者事务和 revision CAS 解除旧预约与绑定，并将同一 Node 安全置于可再次准入的非终态，避免对该 Node 投递旧 ~ExecutorLost~；相关意图以 Node UUID、attempt 和交接令牌判定过期。此处需新增专用交接转换与事务，不改变普通 AgentExit 的故障语义。取消或终止发生在释放之前时保持原持有人；释放后失败则保持无持有人并阻止新进程写入，允许协调者检查后重试。
+
+目标 Agent 经权限、状态、工作区身份与排他校验后，在原 Node 上重新预约并绑定原 Worktree，再启动执行。启动失败不报告完成，保留可恢复的无写者状态；目标获得绑定之前不能启动可写进程。保留 Node UUID、attempt、验收门、~code_writers~、Group 关系与工作区未提交内容；验收仍禁止原写入者自审。若授权不存在、失效、撤销或权限超过原授权上限，拒绝接管。
+
+* Persistence and recovery
+
+持久记录交接 ID、阶段、源/目标 UUID、Node/Worktree UUID、预期与实际 revision、上下文引用、授权依据和结果；不记录密钥。阶段推进和状态更新同事务提交，外部停止/启动通过持久意图与幂等观察恢复。重启时先核实进程存活和绑定，不能证明源已退出时保留屏障；重复请求或意图不能产生第二个写者。记录应可审计，日志追加与核心状态写入之间的崩溃窗口必须由可重放意图解决。
+
+* Boundaries
+
+失联源进程不能仅凭超时被认定退出；跨机器迁移与强制接管不在范围。目标模型选择由调用方提供，交接不自动处理 429，也不保证外部模型上下文可恢复。用户提供的摘要可能遗漏信息，接收方通过权限内引用核查。
