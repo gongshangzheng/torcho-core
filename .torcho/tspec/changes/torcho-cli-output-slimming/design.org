@@ -22,7 +22,7 @@
 | ~crates/herdr-core/src/api/orchestration/delegate.rs~ | 第 606、822 行的拒绝提示改为直接命名阻塞叶子与冲突持有者，不再指示 ~torcho graph~。 |
 | ~crates/herdr-core/src/api/orchestration/delegate/modes.rs~ | 第 70、97 行的叶子选择错误提示改为指向存在命令或直接列出候选，不再指示 ~torcho graph~。 |
 | ~crates/herdr-core/src/api/orchestration/batch_dispatch.rs~ | 派发准入拒绝提示不指示 ~torcho graph~，保持既有类型化错误字段。 |
-| ~crates/herdr-core/src/orchestration/collab.rs~ | 若 ~HintSurface::Graph~ 在 graph CLI 删除后无调用方，删除该变体与对应分支，不保留死代码。 |
+| ~crates/herdr-core/src/orchestration/collab/mod.rs~ | 若 ~HintSurface::Graph~ 在 graph CLI 删除后无调用方，删除该变体与对应分支，不保留死代码。 |
 | ~crates/herdr-core/src/skill/supervision.md~ | 删除 ~torcho graph~ 用法，改为记录 ~ls~ 默认关注过滤与 ~--all~、~read~ 的 ~--lines~ / ~--max-width~、~doctor~ / ~authority~ / ~config~ 的默认摘要与 ~--full~。 |
 | ~crates/herdr-core/src/skill/admission-and-graph.md~、~lifecycle-and-rounds.md~、~worked-examples.md~、~boundaries.org~ | 删除 ~torcho graph~ 示例与指引，保留准入与就绪概念说明并指向当前命令或 ~graph.list~ 消费方。 |
 | ~skills/torcho/SKILL.md~ | 命令清单删除 ~torcho graph~，补充 ~--all~ 与 ~--full~ 的默认/展开语义。 |

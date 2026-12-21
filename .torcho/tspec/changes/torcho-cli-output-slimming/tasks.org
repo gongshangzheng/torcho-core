@@ -16,7 +16,7 @@
 :FILES: crates/herdr-core/src/cli,crates/herdr-core/src/orchestration/collab
 :RESOURCES: shared-cargo
 :END:
-在 ~crates/herdr-core/src/cli/orch.rs~ 删除 ~Graph(GraphArgs)~ 变体、~graph_request~、~render_graph_output~、~graph_node_id~ 与 ~graph_leaf_label~，在 ~cli/core_sm.rs~ 删除只被 graph 输出调用的 ~append_graph_hint~ 与 ~CLAIM_SCOPE_NEXT_HINT~；若 ~orchestration/collab.rs~ 的 ~HintSurface::Graph~ 不再有调用方则一并删除。保留 ~graph.list~ 的 RPC 注册、~orchestration/graph.rs~ 计算与 ~api/orchestration/batch_dispatch.rs~ 的准入调用路径。同步删除或改写 ~cli/orch.rs~ 与 ~cli/tests.rs~ 中 graph 解析测试为未知子命令断言，~tests/orchestration_readiness.rs~ 直接调用 ~graph.list~ 的测试保持通过。
+在 ~crates/herdr-core/src/cli/orch.rs~ 删除 ~Graph(GraphArgs)~ 变体、~graph_request~、~render_graph_output~、~graph_node_id~ 与 ~graph_leaf_label~，在 ~cli/core_sm.rs~ 删除只被 graph 输出调用的 ~append_graph_hint~ 与 ~CLAIM_SCOPE_NEXT_HINT~；若 ~orchestration/collab/mod.rs~ 的 ~HintSurface::Graph~ 不再有调用方则一并删除。保留 ~graph.list~ 的 RPC 注册、~orchestration/graph.rs~ 计算与 ~api/orchestration/batch_dispatch.rs~ 的准入调用路径。同步删除或改写 ~cli/orch.rs~ 与 ~cli/tests.rs~ 中 graph 解析测试为未知子命令断言，~tests/orchestration_readiness.rs~ 直接调用 ~graph.list~ 的测试保持通过。
 *** Acceptance Criteria
 ~torcho graph demo~ 与 ~torcho graph --help~ 以未知子命令失败且不发出 ~graph.list~ 请求；~torcho --help~ 不列出 ~graph~；~tests/orchestration_readiness.rs~ 经由真实 RPC 的 ~graph.list~ 调用仍返回原字段与错误，覆盖 ~cli-output-slimming~ 的 graph is not a CLI verb 与 graph.list remains available to its consumers 场景。
 
