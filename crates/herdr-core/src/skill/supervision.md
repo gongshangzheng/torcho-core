@@ -1,6 +1,6 @@
 ---
 name: torcho
-description: "Use torcho for supervised multi-agent state-machine actions: delegate tasks into isolated worktrees, track runs with ls/get/read/send/wait/kill/report, query agent parent-child relations, walk static decision trees, manage groups and group messages, and read graph readiness."
+description: "Use torcho for supervised multi-agent state-machine actions: delegate tasks into isolated worktrees, track runs with ls/get/read/send/wait/kill/report, walk static decision trees, manage groups and group messages, and read graph readiness."
 ---
 
 # torcho: model-facing state-machine actions
@@ -17,8 +17,7 @@ this guide.
 - A node moves through `pending`, `ready`, `active`, `waiting`,
   `verifying`, `completed`, `failed`, and `cancelled`.
 - An agent records its role, work role, terminal, workspace, and immutable
-  parent link. `torcho agent children <parent>` and `torcho agent parent <agent>`
-  read those links.
+  parent link.
 - A group is a mode-bound collaboration domain: `hierarchical`, `claim_board`,
   or `best_of_n`. `claim_board` and `best_of_n` require an objective
   `--acceptance-gate`; only the owner may wake a waiting group, and claiming a
@@ -63,10 +62,8 @@ this guide.
   registered worktrees; exit codes are `0` started, `12` pre-commit refusal,
   `13` post-commit partial or total failure, and `14` in-progress duplicate.
 
-## Agent, decision, and group actions
+## Decision and group actions
 
-- `torcho agent children <parent> [--status <state>] [--verbose]` and
-  `torcho agent parent <agent>` query persisted parent links.
 - `torcho decision tree-put --file <json>`, `torcho decision start --node <node>
   --tree <tree> --owner human:<id>`, `torcho decision answer --node <node>
   --slug <slug>`, `torcho decision escalate --node <node> --owner <owner>

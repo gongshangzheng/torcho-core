@@ -468,8 +468,6 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "torcho batch",
         "torcho graph",
         "torcho dispatch",
-        "torcho agent children",
-        "torcho agent parent",
         "torcho decision tree-put",
         "torcho decision answer",
         "torcho group create",
@@ -490,15 +488,20 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "torcho recover",
         "torcho config",
         "torcho authority",
+        "torcho agent",
         "torcho id",
         "torcho swarm",
+        "torcho role",
+        "torcho decide",
         "torcho board",
+        "torcho skill",
+        "herdr-sidebar",
         "cleanup-output",
     ] {
         assert!(!supervision.contains(forbidden), "model-facing supervision manual leaks {forbidden:?}");
         assert!(!stub.contains(forbidden), "torcho stub leaks {forbidden:?}");
     }
-    for needle in ["torcho --skill", "torcho group send", "torcho decision tree-put", "torcho agent children"] {
+    for needle in ["torcho --skill", "torcho group send", "torcho decision tree-put"] {
         assert!(stub.contains(needle), "torcho stub misses {needle:?}");
     }
     let roles_reference = include_str!("../src/skill/roles-and-profiles.md");
