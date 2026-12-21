@@ -12,6 +12,7 @@ pub mod collab;
 pub mod config;
 pub mod core_sm;
 pub mod core_store;
+pub mod decision_tree;
 pub mod dispatch_scope;
 pub mod docs;
 pub mod git;
