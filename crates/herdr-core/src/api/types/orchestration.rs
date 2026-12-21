@@ -480,6 +480,14 @@ pub struct DelegateParams {
     #[arg(long = "workspace")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_id: Option<String>,
+    /// Fork from this source Agent (handle or UUID) instead of a cold start.
+    #[arg(long, value_name = "SOURCE")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fork: Option<String>,
+    /// Optional fork cut point (a settled turn or item id passed to the adapter).
+    #[arg(long = "fork-through", value_name = "ITEM")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fork_through: Option<String>,
     /// Ordered chain steps submitted by RPC or passed in the JSON file named by --chain.
     #[arg(skip)]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

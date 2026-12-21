@@ -60,8 +60,8 @@ pub(super) fn prepare(
     let roots = Roots::from_env(checkout);
     for (_, _, config) in &normalized.items {
         let role = WorkRole::parse(&config.role)?;
-        if !roles::may_delegate_work_role(caller, caller_work_role, role) {
-            return Err(roles::delegation_refusal(caller, role, "batch.dispatch"));
+        if let roles::DelegationVerdict::Denied { key } = roles::delegation_verdict(caller, caller_work_role, role) {
+            return Err(roles::delegation_denied_refusal(key, role, "batch.dispatch"));
         }
         let profile = role_config::resolve(role, &roots)?;
         if !role.permits(profile.permission) || profile.permission.rank() > caller.rank() {
@@ -461,6 +461,7 @@ fn launch_for_item(
         skills: profile.skills.clone(),
         role_file: mount.role_file.clone(),
         sandbox_plan: None,
+        fork: None,
     };
     Ok((run_params, role, guard))
 }

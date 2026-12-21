@@ -1,7 +1,8 @@
 use super::window;
 use super::*;
 use crate::orchestration::roles::{
-    KIND_ROLE_DENIED, WorkRole, delegation_permission_refusal, delegation_refusal, may_delegate_work_role,
+    DelegationVerdict, KIND_ROLE_DENIED, WorkRole, delegation_denied_refusal, delegation_permission_refusal,
+    delegation_verdict,
 };
 mod modes;
 
@@ -132,6 +133,75 @@ fn record_sandbox_state(
         st.orchestration.runs.mark_dirty();
         let _ = st.orchestration.save_core_state();
     }
+}
+
+struct ForkContext {
+    source_agent_uuid: String,
+    session: crate::orchestration::role_adapters::SessionRef,
+    launch: crate::orchestration::role_adapters::ForkLaunch,
+    checkout: PathBuf,
+    head: String,
+}
+
+fn fork_unsupported(raw: &str, why: &str) -> RpcError {
+    RpcError::new(
+        "fork_unsupported",
+        format!("cannot fork from {raw}: {why}"),
+        "fork from an Active or Idle agent whose kind supports fork and that carries a recorded session",
+    )
+}
+
+async fn resolve_fork(
+    core: &Core,
+    raw: Option<&str>,
+    through: Option<&str>,
+    checkout: &Path,
+) -> Result<Option<ForkContext>, RpcError> {
+    let Some(raw) = raw else { return Ok(None) };
+    let (source_agent_uuid, session, worktree_uuid) = {
+        let st = core.lock();
+        let source_agent_uuid = super::handles::resolve_agent(&st.orchestration.core, raw)?;
+        let source = st
+            .orchestration
+            .core
+            .state()
+            .agents
+            .get(&source_agent_uuid)
+            .cloned()
+            .ok_or_else(|| RpcError::new("not_found", format!("agent {raw} not found"), "check the agent handle or UUID"))?;
+        if !matches!(
+            source.state,
+            crate::orchestration::core_sm::AgentState::Active | crate::orchestration::core_sm::AgentState::Idle
+        ) {
+            return Err(fork_unsupported(raw, "the source agent is not Active or Idle"));
+        }
+        let Some(session) = source.session.clone() else {
+            return Err(fork_unsupported(raw, "the source agent has no recorded session"));
+        };
+        (source_agent_uuid, session, source.worktree_uuid.clone())
+    };
+    let launch = crate::orchestration::role_adapters::ForkLaunch {
+        source: session.clone(),
+        through: through.map(str::to_string),
+    };
+    crate::orchestration::role_adapters::fork_args(&session.agent, &launch)?;
+    let source_checkout = worktree_uuid
+        .as_deref()
+        .and_then(|worktree| {
+            let st = core.lock();
+            st.orchestration.workspaces.workspaces.get(worktree).map(|workspace| PathBuf::from(&workspace.path))
+        })
+        .unwrap_or_else(|| checkout.to_path_buf());
+    let head = tokio::process::Command::new("git")
+        .args(["-C", &source_checkout.display().to_string(), "rev-parse", "HEAD"])
+        .output()
+        .await
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+        .filter(|head| !head.is_empty())
+        .ok_or_else(|| fork_unsupported(raw, "the source worktree has no readable HEAD"))?;
+    Ok(Some(ForkContext { source_agent_uuid, session, launch, checkout: source_checkout, head }))
 }
 
 async fn resolve_git_dir(workspace_path: &Path) -> Result<PathBuf, RpcError> {
@@ -369,6 +439,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         ));
     }
     let common = crate::orchestration::git::common_dir(&checkout).await?;
+    let fork = resolve_fork(core, p.fork.as_deref(), p.fork_through.as_deref(), &checkout).await?;
 
     let (mode, graphs, suggestion, role_title, role_id) = match parsed {
         ParsedMode::OpenSpec { change, leaf_id } => {
@@ -480,8 +551,8 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         "the default role"
     };
     if let Some(role) = caller_role {
-        if !may_delegate_work_role(role, caller_work_role, work_role) {
-            return Err(delegation_refusal(role, work_role, role_source));
+        if let DelegationVerdict::Denied { key } = delegation_verdict(role, caller_work_role, work_role) {
+            return Err(delegation_denied_refusal(key, work_role, role_source));
         }
         if profile.permission.rank() > role.rank() {
             return Err(delegation_permission_refusal(
@@ -814,10 +885,10 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
 
         let (record_task, record_acceptance, record_claim, record_chain) = match &mode {
             DelegateMode::OpenSpec { change, leaf_id } => {
-                (TaskRef::openspec(change, leaf_id), p.accept.clone(), Some(admitted_claim), None)
+                (TaskRef::openspec(change, leaf_id), p.accept.clone(), Some(admitted_claim.clone()), None)
             }
             DelegateMode::Direct { task_id, title, .. } => {
-                (TaskRef::direct(task_id, title.clone()), p.accept.clone(), Some(admitted_claim), None)
+                (TaskRef::direct(task_id, title.clone()), p.accept.clone(), Some(admitted_claim.clone()), None)
             }
             DelegateMode::Chain { steps, .. } => {
                 use crate::orchestration::run::{ChainStep, StepState, TaskChain};
@@ -893,15 +964,44 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         } else {
             crate::orchestration::core_sm::AgentWindowMode::Visible
         };
-        let parent_agent_uuid = p.caller.as_deref().and_then(|caller| {
-            st.orchestration
-                .core
-                .state()
-                .agents
-                .values()
-                .find(|a| a.terminal_address.as_deref() == Some(caller))
-                .map(|a| a.agent_uuid.clone())
-        });
+        let parent_agent_uuid = match &fork {
+            Some(fork) => Some(fork.source_agent_uuid.clone()),
+            None => p.caller.as_deref().and_then(|caller| {
+                st.orchestration
+                    .core
+                    .state()
+                    .agents
+                    .values()
+                    .find(|a| a.terminal_address.as_deref() == Some(caller))
+                    .map(|a| a.agent_uuid.clone())
+            }),
+        };
+        let caller_agent_uuid = p
+            .caller
+            .as_deref()
+            .and_then(|caller| {
+                st.orchestration
+                    .core
+                    .state()
+                    .agents
+                    .values()
+                    .find(|agent| agent.terminal_address.as_deref() == Some(caller))
+                    .map(|agent| agent.agent_uuid.clone())
+            })
+            .unwrap_or_else(|| run_id.clone());
+        let caller_scope = crate::orchestration::authority::write_scope(&authority.snapshot_for(
+            &crate::orchestration::authority::Principal::Agent(caller_agent_uuid),
+            now_ms(),
+        ));
+        if !matches!(caller_scope, crate::orchestration::authority::WriteScope::Empty)
+            && let Err(violation) = crate::orchestration::dispatch_scope::write_scope_covers(&caller_scope, &admitted_claim)
+        {
+            return Err(RpcError::new(
+                violation.kind(),
+                violation.to_string(),
+                "widen the agent write scope or pick a task inside it",
+            ));
+        }
         if !st.orchestration.core.state().agents.contains_key(&run_id) {
             let role = crate::orchestration::handles::role_token(work_role.name())?;
             let handle = st.orchestration.core.allocate_agent_handle(&role)?;
@@ -920,7 +1020,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                 sandbox_state: crate::orchestration::sandbox::EnforcementState::Disabled,
                 window_mode,
                 terminal_address: None,
-                session: None,
+                session: fork.as_ref().map(|fork| fork.session.clone()),
             })?;
         }
         if !st.orchestration.core.state().nodes.contains_key(&run_id) {
@@ -958,10 +1058,14 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             use crate::orchestration::workspace::{
                 CreatePlan, commit_create, create_worktree_git, prepare_create, rollback_worktree_git,
             };
+            let (base, worktree_checkout) = match &fork {
+                Some(fork) => (fork.head.as_str(), fork.checkout.as_path()),
+                None => ("HEAD", checkout.as_path()),
+            };
             let (repo, target_path, target_text, guard) = {
                 let mut st = core.lock();
                 let repo = st.orchestration.workspaces.register_repository_with_common_dir(&common, now_ms())?;
-                match prepare_create(&st.orchestration.workspaces, &root, &repo, &ws_name, &ws_branch, "HEAD")? {
+                match prepare_create(&st.orchestration.workspaces, &root, &repo, &ws_name, &ws_branch, base)? {
                     CreatePlan::Reused(record) => return Ok(record),
                     CreatePlan::Create { target, target_text } => {
                         st.orchestration.workspaces.creating_workspaces.insert(target_text.clone());
@@ -974,7 +1078,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                     }
                 }
             };
-            let created_common = create_worktree_git(&checkout, &target_path, &ws_branch, "HEAD").await?;
+            let created_common = create_worktree_git(worktree_checkout, &target_path, &ws_branch, base).await?;
             let committed = {
                 let mut st = core.lock();
                 let res = commit_create(
@@ -1128,6 +1232,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         skills: profile.skills.clone(),
         role_file: role_mount.role_file.clone(),
         sandbox_plan: sandbox_plan.clone(),
+        fork: fork.as_ref().map(|fork| fork.launch.clone()),
     };
     let started = match crate::api::run::terminal_run_with_role(core, run_params, role).await {
         Ok(result) => result.terminal.0,

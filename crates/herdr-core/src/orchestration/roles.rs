@@ -316,12 +316,6 @@ fn legacy_work_role(permission: Role) -> WorkRole {
     }
 }
 
-// shortcut: bool shim for the delegate and batch.dispatch call sites owned by
-// tasks 9953dd60 and 74f80aa0; delete once they consume DelegationVerdict.
-pub fn may_delegate_work_role(caller: Role, caller_work_role: Option<WorkRole>, target: WorkRole) -> bool {
-    delegation_verdict(caller, caller_work_role, target) == DelegationVerdict::Allowed
-}
-
 /// Typed refusal for a denied verdict: `permission_denied` naming the missing
 /// key and the target work role, never a suspension.
 pub fn delegation_denied_refusal(key: &'static str, target: WorkRole, source: &str) -> RpcError {

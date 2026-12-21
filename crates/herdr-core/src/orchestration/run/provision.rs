@@ -571,6 +571,64 @@ pub fn mark_executing(
     crate::orchestration::run::transition::apply(runs, run_id, attempt, NodeEvent::Activate, &observed)
 }
 
+/// One agent the experimental reuse switch may pick up: it is Idle, holds a
+/// Leased worktree as the sole holder, and its write scope is known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IdleReuseCandidate<'a> {
+    pub agent_uuid: &'a str,
+    pub worktree_uuid: &'a str,
+    pub holder_agent_uuid: Option<&'a str>,
+    pub idle: bool,
+    pub write_scope: &'a crate::orchestration::authority::WriteScope,
+}
+
+/// Whether admission reuses an Idle agent or falls back to a new one, and why
+/// the reuse was refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum IdleReuseDecision {
+    Reuse { agent_uuid: String, worktree_uuid: String },
+    ReuseRefused { reason: String },
+}
+
+/// The experimental `[experimental].reuse_idle_agent_by_write_scope` switch:
+/// off means the new-agent path unchanged; on means the first Idle agent whose
+/// Leased worktree it holds and whose write scope covers the task may be
+/// reused, unless its write domain conflicts with a non-terminal run, in which
+/// case it falls back with `reuse_refused`.
+pub fn decide_idle_agent_reuse(
+    switch: bool,
+    candidates: &[IdleReuseCandidate<'_>],
+    task: &crate::orchestration::run::ClaimSnapshot,
+    conflicting_agents: &[String],
+) -> IdleReuseDecision {
+    if !switch {
+        return IdleReuseDecision::ReuseRefused { reason: "switch_off".into() };
+    }
+    let mut refusal = None;
+    for candidate in candidates {
+        if !candidate.idle {
+            continue;
+        }
+        if candidate.holder_agent_uuid != Some(candidate.agent_uuid) {
+            refusal.get_or_insert_with(|| "not_sole_holder".to_string());
+            continue;
+        }
+        if crate::orchestration::dispatch_scope::write_scope_covers(candidate.write_scope, task).is_err() {
+            refusal.get_or_insert_with(|| "write_scope_out_of_scope".to_string());
+            continue;
+        }
+        if conflicting_agents.iter().any(|agent| agent == candidate.agent_uuid) {
+            refusal.get_or_insert_with(|| "write_domain_conflict".to_string());
+            continue;
+        }
+        return IdleReuseDecision::Reuse {
+            agent_uuid: candidate.agent_uuid.to_string(),
+            worktree_uuid: candidate.worktree_uuid.to_string(),
+        };
+    }
+    IdleReuseDecision::ReuseRefused { reason: refusal.unwrap_or_else(|| "no_idle_agent".into()) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -733,4 +791,54 @@ mod tests {
         );
         assert_ne!(runs.get("0123456789abcdef01234567", 1).expect("cancelled").state, NodeState::Active);
     }
+}
+
+#[test]
+fn idle_agent_reuse_switch_respects_scope_holder_and_conflicts() {
+    use crate::orchestration::authority::WriteScope;
+    use crate::orchestration::run::{ClaimScope, ClaimSnapshot};
+    let task = ClaimSnapshot {
+        scope: ClaimScope::Proven,
+        files: vec!["crates/a.rs".into()],
+        resources: Vec::new(),
+        position: None,
+    };
+    let scoped = WriteScope::Patterns(vec!["crates/**".into()]);
+    let candidate = IdleReuseCandidate {
+        agent_uuid: "agent-idle",
+        worktree_uuid: "wt-idle",
+        holder_agent_uuid: Some("agent-idle"),
+        idle: true,
+        write_scope: &scoped,
+    };
+    assert_eq!(
+        decide_idle_agent_reuse(false, &[candidate], &task, &[]),
+        IdleReuseDecision::ReuseRefused { reason: "switch_off".into() },
+        "the switch is off by default and keeps the new-agent path"
+    );
+    assert_eq!(
+        decide_idle_agent_reuse(true, &[candidate], &task, &[]),
+        IdleReuseDecision::Reuse { agent_uuid: "agent-idle".into(), worktree_uuid: "wt-idle".into() }
+    );
+    assert_eq!(
+        decide_idle_agent_reuse(true, &[candidate], &task, &["agent-idle".into()]),
+        IdleReuseDecision::ReuseRefused { reason: "write_domain_conflict".into() },
+        "a conflicting write domain falls back to a new agent and records the reason"
+    );
+    let narrow = WriteScope::Patterns(vec!["docs/**".into()]);
+    let uncovered = IdleReuseCandidate { write_scope: &narrow, ..candidate };
+    assert_eq!(
+        decide_idle_agent_reuse(true, &[uncovered], &task, &[]),
+        IdleReuseDecision::ReuseRefused { reason: "write_scope_out_of_scope".into() }
+    );
+    let busy = IdleReuseCandidate { idle: false, ..candidate };
+    assert_eq!(
+        decide_idle_agent_reuse(true, &[busy], &task, &[]),
+        IdleReuseDecision::ReuseRefused { reason: "no_idle_agent".into() }
+    );
+    let shared = IdleReuseCandidate { holder_agent_uuid: Some("other-agent"), ..candidate };
+    assert_eq!(
+        decide_idle_agent_reuse(true, &[shared], &task, &[]),
+        IdleReuseDecision::ReuseRefused { reason: "not_sole_holder".into() }
+    );
 }

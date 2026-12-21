@@ -8,6 +8,8 @@ pub(super) struct RoleCarrier {
     pub skills: Vec<std::path::PathBuf>,
     pub role_file: Option<std::path::PathBuf>,
     pub sandbox_plan: Option<crate::orchestration::sandbox::SandboxPlan>,
+    /// Fork launch arguments the adapter appends to argv at launch.
+    pub fork: Option<crate::orchestration::role_adapters::ForkLaunch>,
 }
 
 pub(super) fn apply_sandbox_plan(
@@ -148,6 +150,7 @@ async fn terminal_run_inner(
     let adapter_input = crate::orchestration::role_adapters::AdapterInput {
         role_file: role.role_file.as_deref(),
         skills: &role.skills,
+        fork: role.fork.clone(),
     };
     match (&template, p.line.take(), p.argv.is_empty()) {
         // A shell line (VAR=value prefixes, quotes, ~); sh replaces itself with a single command.

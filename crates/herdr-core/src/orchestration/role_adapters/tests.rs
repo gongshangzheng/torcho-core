@@ -13,14 +13,14 @@ fn argv(values: &[&str]) -> Vec<String> {
 }
 
 fn adapt_argv(values: &[&str], role_file: Option<&Path>, skills: &[PathBuf]) -> Vec<String> {
-    match adapt(Invocation::Argv(&argv(values)), &AdapterInput { role_file, skills }) {
+    match adapt(Invocation::Argv(&argv(values)), &AdapterInput { role_file, skills, fork: None }) {
         AdaptedProgram::Argv(argv) => argv,
         other => panic!("expected argv, got {other:?}"),
     }
 }
 
 fn adapt_command(command: &str, role_file: Option<&Path>, skills: &[PathBuf]) -> String {
-    match adapt(Invocation::Command(command), &AdapterInput { role_file, skills }) {
+    match adapt(Invocation::Command(command), &AdapterInput { role_file, skills, fork: None }) {
         AdaptedProgram::Command(command) => command,
         other => panic!("expected command, got {other:?}"),
     }
@@ -57,10 +57,10 @@ fn pi_argv_recognizes_bare_and_absolute_program_and_inserts_before_separator() {
 fn unknown_agent_and_wrapper_commands_are_unchanged() {
     let skills = vec![PathBuf::from("/abs/skill")];
     let argv_in = argv(&["codex", "--model", "x"]);
-    let adapted = adapt(Invocation::Argv(&argv_in), &AdapterInput { role_file: None, skills: &skills });
+    let adapted = adapt(Invocation::Argv(&argv_in), &AdapterInput { role_file: None, skills: &skills, fork: None });
     assert_eq!(adapted, AdaptedProgram::Argv(argv_in));
     let wrapped = argv(&["sh", "-c", "pi --model x"]);
-    let adapted = adapt(Invocation::Argv(&wrapped), &AdapterInput { role_file: None, skills: &skills });
+    let adapted = adapt(Invocation::Argv(&wrapped), &AdapterInput { role_file: None, skills: &skills, fork: None });
     assert_eq!(adapted, AdaptedProgram::Argv(wrapped));
     assert_eq!(adapt_command("sh -c 'pi --model x'", None, &skills), "sh -c 'pi --model x'");
     assert_eq!(adapt_command("env FOO=1 pi --model x", None, &skills), "env FOO=1 pi --model x");
@@ -225,6 +225,33 @@ fn fork_args_for_pi_passes_only_the_session_file() {
     let args = fork_args("pi", &launch).expect("pi fork");
     assert_eq!(args, vec!["--fork", "/var/tmp/pi/sessions/pi-1.jsonl"]);
     assert!(!args.iter().any(|arg| arg == "--model" || arg == "--provider"));
+}
+
+#[test]
+fn adapt_appends_fork_arguments_for_claude_and_pi_without_model_flags() {
+    let claude = ForkLaunch { source: session_ref("claude", "sess-123"), through: Some("turn-7".into()) };
+    let claude_in = argv(&["claude", "--model", "claude-opus-4-1"]);
+    let adapted = adapt(
+        Invocation::Argv(&claude_in),
+        &AdapterInput { role_file: None, skills: &[], fork: Some(claude) },
+    );
+    assert_eq!(
+        adapted,
+        AdaptedProgram::Argv(argv(&[
+            "claude",
+            "--resume",
+            "sess-123",
+            "--fork-session",
+            "--resume-session-at",
+            "turn-7",
+            "--model",
+            "claude-opus-4-1",
+        ]))
+    );
+    let pi = ForkLaunch { source: session_ref("pi", "/tmp/pi-session.jsonl"), through: None };
+    let pi_in = argv(&["pi", "--model", "gpt-5.5"]);
+    let adapted = adapt(Invocation::Argv(&pi_in), &AdapterInput { role_file: None, skills: &[], fork: Some(pi) });
+    assert_eq!(adapted, AdaptedProgram::Argv(argv(&["pi", "--fork", "/tmp/pi-session.jsonl", "--model", "gpt-5.5"])));
 }
 
 #[test]

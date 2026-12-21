@@ -30,6 +30,18 @@ pub struct TorchoConfig {
     /// Peer host names reusing Herdr/Orca machine identifiers.
     #[serde(default)]
     pub peers: Vec<String>,
+    /// Experimental switches, all off by default.
+    #[serde(default)]
+    pub experimental: ExperimentalConfig,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentalConfig {
+    /// Reuse an Idle agent holding a Leased worktree when its write scope
+    /// covers the task; off means every dispatch creates a new agent.
+    #[serde(default)]
+    pub reuse_idle_agent_by_write_scope: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,7 +115,7 @@ pub fn parse_torcho_config(toml_text: &str) -> Result<TorchoConfig, RpcError> {
         RpcError::new(
             KIND_INVALID_CONFIG,
             format!("invalid torcho {CONFIG_FILE_NAME}: {error}"),
-            "only `peers = [\"host-a\", ...]` is allowed in ~/.config/torcho/config.toml",
+            "only `peers` and `[experimental]` switches are allowed in ~/.config/torcho/config.toml",
         )
     })?;
     let mut seen = BTreeSet::new();
@@ -373,6 +385,17 @@ mod tests {
         assert!(parse_torcho_config("peers = [\"-bad\"]\n").is_err());
         assert!(parse_torcho_config("peers = [\"a/b\"]\n").is_err());
         assert!(parse_torcho_config("peers = [\"rohan\", \"rohan\"]\n").is_err());
+    }
+
+    #[test]
+    fn experimental_switch_defaults_off_and_loads_under_deny_unknown_fields() {
+        let default = parse_torcho_config("peers = []\n").unwrap();
+        assert!(!default.experimental.reuse_idle_agent_by_write_scope);
+        let enabled = parse_torcho_config("[experimental]\nreuse_idle_agent_by_write_scope = true\n").unwrap();
+        assert!(enabled.experimental.reuse_idle_agent_by_write_scope);
+        let disabled = parse_torcho_config("[experimental]\nreuse_idle_agent_by_write_scope = false\n").unwrap();
+        assert!(!disabled.experimental.reuse_idle_agent_by_write_scope);
+        assert!(parse_torcho_config("[experimental]\nunknown_switch = true\n").is_err());
     }
 
     #[test]

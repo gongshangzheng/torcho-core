@@ -55,12 +55,17 @@ pub enum AdaptedProgram {
 pub struct AdapterInput<'a> {
     pub role_file: Option<&'a Path>,
     pub skills: &'a [PathBuf],
+    pub fork: Option<ForkLaunch>,
 }
 
 pub fn adapt(invocation: Invocation<'_>, input: &AdapterInput<'_>) -> AdaptedProgram {
     match invocation {
         Invocation::Argv(argv) => {
-            AdaptedProgram::Argv(pi::adapt_argv(argv, input.role_file, input.skills).unwrap_or_else(|| argv.to_vec()))
+            let base = pi::adapt_argv(argv, input.role_file, input.skills).unwrap_or_else(|| argv.to_vec());
+            match &input.fork {
+                Some(launch) => AdaptedProgram::Argv(fork_argv(&base, launch).unwrap_or(base)),
+                None => AdaptedProgram::Argv(base),
+            }
         }
         Invocation::Command(command) => AdaptedProgram::Command(
             pi::adapt_command(command, input.role_file, input.skills).unwrap_or_else(|| command.to_string()),
@@ -94,6 +99,23 @@ pub fn render_permission_prompt(snapshot: &EffectivePermissionSnapshot, identity
     out.push_str(&format!("- 可申请（ask）：{}\n", join_or_none(&ask)));
     out.push_str(&format!("- 禁止（deny，不可申请）：{}\n", join_or_none(&deny)));
     out
+}
+
+/// Inserts the fork arguments `fork_args` computes for the program's agent
+/// kind right after the program name; returns None when the agent forks
+/// without argv additions or is unknown.
+fn fork_argv(argv: &[String], launch: &ForkLaunch) -> Option<Vec<String>> {
+    let program = argv.first()?;
+    let agent = Path::new(program).file_name()?.to_str()?;
+    let extra = fork_args(agent, launch).ok()?;
+    if extra.is_empty() {
+        return None;
+    }
+    let mut out = Vec::with_capacity(argv.len() + extra.len());
+    out.push(program.clone());
+    out.extend(extra);
+    out.extend(argv[1..].iter().cloned());
+    Some(out)
 }
 
 /// Fork arguments appended to the launch argv for the agents whose fork is
