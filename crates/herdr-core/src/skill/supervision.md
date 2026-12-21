@@ -39,6 +39,12 @@ this guide.
   source as parent; `--fork-through <item>` passes a cut point to the adapter.
   `--prompt <text>` types the first message once the run terminal is ready,
   including for non-template programs such as `pi`.
+  `--to <handle> --prompt <text>` retargets an existing Idle subagent (handle
+  or UUID): it reuses that agent's worktree, branch and live terminal session,
+  binds a new Node attempt with its own acceptance commands, and never creates a
+  worktree, branch, terminal or agent; `--to` refuses `--fork`, non-idle
+  agents, non-sole write lease holders, cross-repository targets and write
+  domain conflicts without falling back to a new run.
 - `torcho handoff request <handoff_id> <source> <target> <node> <worktree>
   --expected-revision <n> --summary <text> --next-steps <text> --reason <text>
   --source-grant <id> --target-grant <id> --mode full_session|compact
@@ -47,8 +53,15 @@ this guide.
   compacts the source session privately (falling back to a bounded offline
   summary) before the source exits. Successors see `TORCHO_HANDOFF_MODE` and,
   in Mode A only, `TORCHO_HANDOFF_SESSION`.
-- `torcho ls` lists runs; `torcho get <id...> [--full]` reads one id as an
-  object and many ids as an array.
+- `torcho ls` lists runs compactly, one line per idle subagent with identity,
+  state, latest commit short hash and subject, and git-observed hot directories;
+  `--json` or `--full` prints the full structure. `--path <path>` and
+  `--prompt <text>` add deterministic reuse candidates ranked by path overlap
+  with git-observed recent changes, and `--independent-acceptance` marks every
+  candidate must-new; reuse always requires an explicit `--to`, and tasks that
+  need independent acceptance, blind review, a different repository or a fresh
+  context must open a new agent instead of retargeting. `torcho get <id...>
+  [--full]` reads one id as an object and many ids as an array.
 - `torcho read <id...> [--tail <bytes>]` reads run terminal tails, and
   `torcho send <run_id> <text>` steers an active run. `torcho wait <run_id>`
   waits for `completed`, `failed`, `cancelled`, or `waiting`;

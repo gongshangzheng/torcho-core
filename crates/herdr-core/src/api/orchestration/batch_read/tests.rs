@@ -46,6 +46,9 @@ fn run(id: &str) -> RunSnapshot {
             handover: None,
             rounds: vec![],
             chain: None,
+            latest_commit: None,
+            hot_dirs: Vec::new(),
+            hot_info_error: None,
         },
     }
 }

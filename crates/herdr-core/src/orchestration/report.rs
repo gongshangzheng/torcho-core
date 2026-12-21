@@ -711,6 +711,14 @@ async fn verify_one(core: Arc<crate::runtime::Core>, candidate: VerificationCand
                 if let Err(error) = st.orchestration.runs.put(next) {
                     eprintln!("core: cannot store verification for {}: {}", candidate.run_id, error.message);
                 } else {
+                    if verdict.success
+                        && let Some(agent) = st.orchestration.core.state_mut().agents.get_mut(&candidate.run_id)
+                        && agent.state == crate::orchestration::core_sm::AgentState::Active
+                        && agent.node_queue.is_empty()
+                    {
+                        agent.state = crate::orchestration::core_sm::AgentState::Idle;
+                        agent.revision = agent.revision.saturating_add(1);
+                    }
                     core.save(&st);
                     stored = true;
                 }

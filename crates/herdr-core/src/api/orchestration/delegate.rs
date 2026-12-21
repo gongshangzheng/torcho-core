@@ -5,6 +5,7 @@ use crate::orchestration::roles::{
     delegation_verdict,
 };
 mod modes;
+mod retarget;
 
 use modes::{DelegateMode, ParsedMode, parse_mode, resolve_direct_chain, resolve_leaf, resolve_openspec_chain};
 
@@ -534,7 +535,15 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             DispatchScope::Task(_) => {}
         }
     }
-    if p.program.is_empty() {
+    if p.to.is_some() && p.fork.is_some() {
+        return Err(RpcError::invalid_params(
+            "--to cannot be combined with --fork: retarget reuses the same agent and worktree, while --fork creates a new one",
+        ));
+    }
+    if p.to.is_some() && p.prompt.as_deref().is_none_or(|prompt| prompt.trim().is_empty()) {
+        return Err(RpcError::invalid_params("--to requires --prompt with the new task text"));
+    }
+    if p.to.is_none() && p.program.is_empty() {
         return Err(RpcError::invalid_params(
             "delegate needs a program to run in the run terminal: torcho delegate <spec> -- <program...>",
         ));
@@ -562,6 +571,9 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         return Err(RpcError::invalid_params("delegate prompt must not be blank"));
     }
     let parsed = parse_mode(&p)?;
+    if p.to.is_some() {
+        return retarget::run_retarget(core, p, parsed, requested_role, caller_role, caller_work_role).await;
+    }
     let request_ms = now_ms();
     let mode_label = parsed.label();
 

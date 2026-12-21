@@ -229,6 +229,21 @@ pub struct RunView {
     pub rounds: Vec<RoundView>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chain: Option<ChainView>,
+    /// Latest commit observed from the bound worktree when read (idle subagents).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest_commit: Option<LatestCommitView>,
+    /// Hot directories aggregated from recent commits' changed paths when read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hot_dirs: Vec<String>,
+    /// Why the git observation could not produce hot info, when it failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hot_info_error: Option<String>,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
+pub struct LatestCommitView {
+    pub short: String,
+    pub subject: String,
 }
 
 #[derive(Serialize, JsonSchema, Clone, Debug)]
@@ -410,6 +425,10 @@ pub struct DelegateParams {
     #[arg(long = "workspace")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_id: Option<String>,
+    /// Retarget an existing idle subagent (handle or UUID) instead of creating a new agent; requires --prompt.
+    #[arg(long, value_name = "AGENT")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
     /// Fork from this source Agent (handle or UUID) instead of a cold start.
     #[arg(long, value_name = "SOURCE")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -698,6 +717,26 @@ pub struct RunListParams {
     #[arg(long)]
     #[serde(default)]
     pub handover: bool,
+    /// Target task paths or patterns to rank reusable idle subagents against (repeatable).
+    #[arg(long = "path", value_name = "PATH")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<String>,
+    /// Task prompt whose path tokens join the reuse ranking target.
+    #[arg(long)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+    /// Restrict reuse candidates to subagents whose worktree belongs to this checkout's repository.
+    #[arg(long)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<String>,
+    /// The task needs independent acceptance or blind review, so reuse is marked must-new.
+    #[arg(long)]
+    #[serde(default)]
+    pub independent_acceptance: bool,
+    /// Print the full structure instead of the compact one-line listing.
+    #[arg(long)]
+    #[serde(default)]
+    pub full: bool,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -705,6 +744,21 @@ pub struct RunListResult {
     pub runs: Vec<RunView>,
     #[serde(default)]
     pub pending_handover: Vec<RunView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reuse_candidates: Vec<ReuseCandidateView>,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
+pub struct ReuseCandidateView {
+    pub run_id: String,
+    pub attempt: u32,
+    pub score: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub matched_paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hot_dirs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub must_new: Option<String>,
 }
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]

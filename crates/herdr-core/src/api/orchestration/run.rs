@@ -1,31 +1,129 @@
 use super::*;
 
+struct IdleRun {
+    run_id: String,
+    attempt: u32,
+    workspace_path: String,
+    common_dir: String,
+    rounds: usize,
+}
+
 pub(in crate::api) async fn run_list(core: Ctx<'_>, p: RunListParams) -> Result<RunListResult, RpcError> {
     hydrate_runs(core)?;
-    let st = core.lock();
     let state = p.state.as_deref();
     let run_id = p.run_id.as_deref();
-    let mut pending_runs: Vec<&Run> = st
-        .orchestration
-        .runs
-        .runs
-        .values()
-        .filter(|r| crate::orchestration::run::is_pending_handover(r, &st.orchestration.workspaces))
-        .collect();
-    pending_runs.sort_by(|a, b| (a.run_id.as_str(), a.attempt).cmp(&(b.run_id.as_str(), b.attempt)));
-    let pending_handover: Vec<RunView> = pending_runs.iter().map(|r| run_view_in_state(Some(&st), r)).collect();
+    let (pending_handover, mut runs, idle_runs) = {
+        let st = core.lock();
+        let mut pending_runs: Vec<&Run> = st
+            .orchestration
+            .runs
+            .runs
+            .values()
+            .filter(|r| crate::orchestration::run::is_pending_handover(r, &st.orchestration.workspaces))
+            .collect();
+        pending_runs.sort_by(|a, b| (a.run_id.as_str(), b.attempt).cmp(&(b.run_id.as_str(), b.attempt)));
+        let pending_handover: Vec<RunView> = pending_runs.iter().map(|r| run_view_in_state(Some(&st), r)).collect();
 
-    let mut runs: Vec<&Run> = st
-        .orchestration
-        .runs
-        .runs
-        .values()
-        .filter(|r| state.is_none_or(|s| r.state.name() == s))
-        .filter(|r| run_id.is_none_or(|id| r.run_id == id))
-        .filter(|r| !p.handover || crate::orchestration::run::is_pending_handover(r, &st.orchestration.workspaces))
-        .collect();
-    runs.sort_by(|a, b| (a.run_id.as_str(), a.attempt).cmp(&(b.run_id.as_str(), b.attempt)));
-    Ok(RunListResult { runs: runs.iter().map(|r| run_view_in_state(Some(&st), r)).collect(), pending_handover })
+        let mut selected: Vec<&Run> = st
+            .orchestration
+            .runs
+            .runs
+            .values()
+            .filter(|r| state.is_none_or(|s| r.state.name() == s))
+            .filter(|r| run_id.is_none_or(|id| r.run_id == id))
+            .filter(|r| !p.handover || crate::orchestration::run::is_pending_handover(r, &st.orchestration.workspaces))
+            .collect();
+        selected.sort_by(|a, b| (a.run_id.as_str(), a.attempt).cmp(&(b.run_id.as_str(), b.attempt)));
+        let views: Vec<RunView> = selected.iter().map(|r| run_view_in_state(Some(&st), r)).collect();
+
+        let mut idle_runs = Vec::new();
+        for record in st.orchestration.runs.runs.values() {
+            let idle = st
+                .orchestration
+                .core
+                .state()
+                .agents
+                .get(&record.run_id)
+                .is_some_and(|agent| agent.state == crate::orchestration::core_sm::AgentState::Idle);
+            if !idle || !record.state.is_terminal() {
+                continue;
+            }
+            let Some(workspace) =
+                record.workspace_id.as_deref().and_then(|id| st.orchestration.workspaces.workspaces.get(id))
+            else {
+                continue;
+            };
+            idle_runs.push(IdleRun {
+                run_id: record.run_id.clone(),
+                attempt: record.attempt,
+                workspace_path: workspace.path.clone(),
+                common_dir: workspace.common_dir.clone(),
+                rounds: record.rounds.len(),
+            });
+        }
+        (pending_handover, views, idle_runs)
+    };
+
+    let mut observed = Vec::with_capacity(idle_runs.len());
+    for candidate in idle_runs {
+        let observation = crate::orchestration::retarget::observe_worktree(&candidate.workspace_path).await;
+        observed.push((candidate, observation));
+    }
+    for view in &mut runs {
+        if let Some((_, observation)) =
+            observed.iter().find(|(candidate, _)| candidate.run_id == view.run_id && candidate.attempt == view.attempt)
+        {
+            view.latest_commit = observation.latest_commit.as_ref().map(|commit| {
+                crate::api::types::LatestCommitView { short: commit.short.clone(), subject: commit.subject.clone() }
+            });
+            view.hot_dirs = observation.hot_dirs.clone();
+            view.hot_info_error = observation.error.clone();
+        }
+    }
+
+    let mut target_paths = p.paths.clone();
+    if let Some(prompt) = p.prompt.as_deref() {
+        target_paths.extend(crate::orchestration::retarget::extract_prompt_paths(prompt));
+    }
+    let mut target_paths: Vec<String> =
+        target_paths.into_iter().collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+    let mut reuse_candidates = Vec::new();
+    if !target_paths.is_empty() || p.independent_acceptance || p.checkout.is_some() {
+        let checkout_common = match p.checkout.as_deref() {
+            Some(path) => crate::orchestration::git::common_dir(Path::new(path)).await.ok(),
+            None => None,
+        };
+        let facts: Vec<crate::orchestration::retarget::CandidateFacts> = observed
+            .iter()
+            .filter(|(_, observation)| observation.error.is_none())
+            .filter(|(candidate, _)| {
+                checkout_common.as_ref().is_none_or(|common| {
+                    crate::orchestration::workspace::canonical_or_self(Path::new(&candidate.common_dir))
+                        == crate::orchestration::workspace::canonical_or_self(common)
+                })
+            })
+            .map(|(candidate, observation)| crate::orchestration::retarget::CandidateFacts {
+                run_id: candidate.run_id.clone(),
+                attempt: candidate.attempt,
+                changed_paths: observation.changed_paths.clone(),
+                hot_dirs: observation.hot_dirs.clone(),
+                rounds: candidate.rounds,
+            })
+            .collect();
+        let task_must_new = p.independent_acceptance.then_some("independent_acceptance");
+        reuse_candidates = crate::orchestration::retarget::rank_reuse_candidates(&target_paths, &facts, task_must_new)
+            .into_iter()
+            .map(|candidate| crate::api::types::ReuseCandidateView {
+                run_id: candidate.run_id,
+                attempt: candidate.attempt,
+                score: candidate.score,
+                matched_paths: candidate.matched_paths,
+                hot_dirs: candidate.hot_dirs,
+                must_new: candidate.must_new.map(str::to_string),
+            })
+            .collect();
+    }
+    Ok(RunListResult { runs, pending_handover, reuse_candidates })
 }
 
 pub(super) fn get_run(st: &crate::runtime::State, run_id: &str, attempt: u32) -> Result<Run, RpcError> {

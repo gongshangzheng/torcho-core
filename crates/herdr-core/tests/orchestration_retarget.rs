@@ -1,0 +1,320 @@
+#![cfg(unix)]
+
+mod common;
+
+use common::orchestration::{COORDINATOR, start, session_stopped, torcho_bin};
+use common::{Conn, Session};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::time::{Duration, Instant};
+
+const AGENT_ID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const AGENT_HANDLE: &str = "executor-1";
+const SEED_NODE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+fn long_conn(s: &Session) -> Conn {
+    let stream = std::os::unix::net::UnixStream::connect(s.socket()).expect("core socket");
+    stream.set_read_timeout(Some(Duration::from_secs(60))).expect("read timeout");
+    Conn { reader: std::io::BufReader::new(stream.try_clone().expect("clone")), writer: stream }
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git").args(args).current_dir(dir).output().expect("git runs");
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn init_repo(root: &Path, name: &str) -> PathBuf {
+    let repo = root.join(name);
+    std::fs::create_dir_all(repo.join("crates/a/src")).expect("repo dirs");
+    git(&repo, &["init", "-q", "-b", "main", "."]);
+    git(&repo, &["config", "user.email", "t@t.t"]);
+    git(&repo, &["config", "user.name", "t"]);
+    std::fs::write(repo.join("crates/a/src/lib.rs"), "one\n").expect("seed");
+    std::fs::write(repo.join("docs.txt"), "docs\n").expect("docs");
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "seed commit"]);
+    std::fs::write(repo.join("crates/a/src/lib.rs"), "two\n").expect("change");
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "touch crates/a"]);
+    repo
+}
+
+fn torcho(s: &Session, args: &[&str]) -> Output {
+    s.program(torcho_bin()).args(args).output().expect("torcho runs")
+}
+
+fn core_state(s: &Session) -> Value {
+    let path = s.root.join("state/herdr-core/test/orchestration/core-state.json");
+    serde_json::from_slice(&std::fs::read(path).expect("core-state")).expect("core-state json")
+}
+
+fn edit_core_state(s: &Session, edit: impl FnOnce(&mut Value)) {
+    let path = s.root.join("state/herdr-core/test/orchestration/core-state.json");
+    let mut doc: Value = std::fs::read(&path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_else(|| json!({"format_version": 3}));
+    edit(&mut doc);
+    std::fs::create_dir_all(path.parent().expect("state dir")).expect("state dir");
+    std::fs::write(&path, serde_json::to_vec_pretty(&doc).expect("encode")).expect("write core-state");
+}
+
+fn retarget(conn: &mut Conn, request_id: u64, checkout: &Path, to: &str, prompt: &str) -> Value {
+    conn.call(
+        request_id,
+        "run.delegate",
+        json!({
+            "checkout": checkout.display().to_string(),
+            "direct": true,
+            "task_id": "retarget-task",
+            "files": ["crates/a/**"],
+            "to": to,
+            "prompt": prompt,
+            "program": [],
+            "accept": ["true"],
+            "coordinator_token": COORDINATOR,
+        }),
+    )
+}
+
+#[test]
+fn idle_subagent_retarget_reuses_worktree_and_records_new_attempt_evidence() {
+    let s = session_stopped();
+    start(&s);
+    let repo = init_repo(&s.root, "repo");
+    let other = init_repo(&s.root, "other");
+    let repo_s = repo.display().to_string();
+    let created = torcho(&s, &["--json", "workspace", "create", &repo_s, "seed-ws", "seed/branch", "HEAD"]);
+    assert!(created.status.success(), "workspace create: {}", String::from_utf8_lossy(&created.stderr));
+    let ws: Value = serde_json::from_slice(&created.stdout).expect("workspace json");
+    let workspace_id = ws["workspace_id"].as_str().expect("workspace id").to_string();
+    let workspace_path = PathBuf::from(ws["path"].as_str().expect("workspace path"));
+    let repo_id = ws["repo_id"].as_str().expect("repo id").to_string();
+    let branch_before = git(&workspace_path, &["branch", "--show-current"]);
+    let stop = s.hc(&["server", "stop"]);
+    assert!(stop.status.success(), "server stop: {}", String::from_utf8_lossy(&stop.stderr));
+
+    edit_core_state(&s, |doc| {
+        doc["agents"][AGENT_ID] = json!({
+            "agent_uuid": AGENT_ID,
+            "handle": AGENT_HANDLE,
+            "display_name": "executor seed",
+            "revision": 0,
+            "state": "idle",
+            "worktree_uuid": workspace_id,
+            "node_queue": [],
+            "inbox": [],
+            "revocation_epoch": 0,
+            "sandbox_state": {"state": "disabled"},
+            "window_mode": "visible",
+            "terminal_address": "t1",
+        });
+        doc["nodes"][SEED_NODE] = json!({
+            "node_uuid": SEED_NODE,
+            "handle": "node-1",
+            "revision": 1,
+            "state": "completed",
+            "attempt": 1,
+            "acceptance_gate": "true",
+            "code_writers": [AGENT_ID],
+        });
+        doc["executions"][format!("{AGENT_ID}:1")] = json!({
+            "run_id": AGENT_ID,
+            "attempt": 1,
+            "state": "completed",
+            "reclaim_policy": "when_done",
+            "survival": "ephemeral_parent",
+            "role": "worker",
+            "work_role": "executor",
+            "task": {"change": "", "leaf": "seed-task", "source": "direct"},
+            "acceptance": ["true"],
+            "claim": {"scope": "proven", "files": ["crates/a/**"], "resources": [], "position": null},
+            "terminal": "t1",
+            "workspace_id": workspace_id,
+            "repo_id": repo_id,
+            "evidence": {"recorded": false},
+            "report": {"status": "unknown", "attempt": 0},
+            "last_exit": {},
+            "created_ms": 1,
+            "updated_ms": 1,
+            "history": [],
+        });
+        doc["worktree_bindings"][&workspace_id] = json!(AGENT_ID);
+        doc["handle_seq"]["node"] = json!(1);
+    });
+    start(&s);
+    let mut conn = long_conn(&s);
+
+    let launched = conn.call(
+        1,
+        "terminal.run",
+        json!({
+            "argv": ["sh", "-c", "read line; echo \"GOT-$line\"; exit 0"],
+            "cwd": workspace_path.display().to_string(),
+            "name": "retarget-session",
+            "keep": true,
+        }),
+    );
+    let launched = launched.get("result").unwrap_or_else(|| panic!("terminal.run failed: {launched}")).clone();
+    assert_eq!(launched["address"], "t1", "{launched}");
+    std::thread::sleep(Duration::from_millis(800));
+
+    // Refusals before any mutation: --to with --fork, missing prompt, unknown handle,
+    // cross-repository checkout and a missing worktree on the agent.
+    let fork_combo = conn.call(
+        2,
+        "run.delegate",
+        json!({
+            "checkout": repo_s,
+            "direct": true,
+            "task_id": "combo",
+            "to": AGENT_HANDLE,
+            "prompt": "hello",
+            "program": [],
+            "fork": AGENT_ID,
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    assert_eq!(fork_combo["error"]["data"]["kind"], "invalid_params", "{fork_combo}");
+    let missing_prompt = conn.call(
+        3,
+        "run.delegate",
+        json!({
+            "checkout": repo_s,
+            "direct": true,
+            "task_id": "promptless",
+            "to": AGENT_HANDLE,
+            "program": [],
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    let missing_prompt_kind = missing_prompt["error"]["data"]["kind"].as_str().unwrap_or_default();
+    assert_eq!(missing_prompt_kind, "invalid_params", "{missing_prompt}");
+    assert!(missing_prompt["error"]["message"].as_str().unwrap().contains("--prompt"), "{missing_prompt}");
+    let unknown = retarget(&mut conn, 4, &repo, "no-such-handle", "hello");
+    assert_eq!(unknown["error"]["data"]["kind"], "not_found", "{unknown}");
+    let cross_repo = retarget(&mut conn, 5, &other, AGENT_HANDLE, "hello");
+    assert_eq!(cross_repo["error"]["data"]["kind"], "workspace_mismatch", "{cross_repo}");
+    assert_eq!(core_state(&s)["nodes"].as_object().map(|nodes| nodes.len()), Some(1));
+
+    // Idle listing shows git-observed hot info without any :FILES: on the run.
+    let listed = conn.call(10, "run.list", json!({}));
+    let idle_row = listed["result"]["runs"]
+        .as_array()
+        .expect("runs")
+        .iter()
+        .find(|run| run["run_id"] == AGENT_ID)
+        .unwrap_or_else(|| panic!("idle run missing: {listed}"))
+        .clone();
+    assert_eq!(idle_row["latest_commit"]["short"].as_str().map(str::len), Some(7), "{idle_row}");
+    assert_eq!(idle_row["latest_commit"]["subject"], "touch crates/a", "{idle_row}");
+    let hot_dirs: Vec<&str> =
+        idle_row["hot_dirs"].as_array().expect("hot dirs").iter().filter_map(Value::as_str).collect();
+    assert!(hot_dirs.contains(&"crates/a"), "hot dirs from git: {hot_dirs:?}");
+
+    let ranked = conn.call(
+        11,
+        "run.list",
+        json!({"paths": ["crates/a/src/lib.rs"], "prompt": "update crates/a/src/lib.rs now"}),
+    );
+    let candidate = ranked["result"]["reuse_candidates"]
+        .as_array()
+        .expect("candidates")
+        .iter()
+        .find(|row| row["run_id"] == AGENT_ID)
+        .expect("idle candidate")
+        .clone();
+    assert!(candidate["score"].as_u64().unwrap_or(0) > 0, "{candidate}");
+    assert_eq!(candidate["matched_paths"], json!(["crates/a/src/lib.rs"]), "{candidate}");
+    let marked = conn.call(12, "run.list", json!({"paths": ["crates/a/src/lib.rs"], "independent_acceptance": true}));
+    let marked_candidate = marked["result"]["reuse_candidates"]
+        .as_array()
+        .expect("candidates")
+        .iter()
+        .find(|row| row["run_id"] == AGENT_ID)
+        .expect("candidate")
+        .clone();
+    assert_eq!(marked_candidate["must_new"], "independent_acceptance", "{marked_candidate}");
+    assert_eq!(core_state(&s)["nodes"].as_object().map(|nodes| nodes.len()), Some(1), "ranking creates nothing");
+
+    let cli_ls = torcho(&s, &["--json", "ls", "--path", "crates/a/src/lib.rs"]);
+    assert!(cli_ls.status.success(), "cli ls failed: {}", String::from_utf8_lossy(&cli_ls.stderr));
+    let cli_listed: Value = serde_json::from_slice(&cli_ls.stdout).expect("ls json");
+    assert_eq!(cli_listed["runs"][0]["latest_commit"]["short"].as_str().map(str::len), Some(7), "{cli_listed}");
+    assert_eq!(cli_listed["runs"][0]["hot_dirs"][0], "crates/a", "{cli_listed}");
+    assert_eq!(
+        cli_listed["reuse_candidates"][0]["matched_paths"],
+        json!(["crates/a/src/lib.rs"]),
+        "{cli_listed}"
+    );
+
+    let workspaces_before =
+        conn.call(13, "workspace.list", json!({}))["result"]["workspaces"].as_array().unwrap().len();
+    let terminals_before =
+        conn.call(14, "terminal.list", json!({"all": true}))["result"]["terminals"].as_array().unwrap().len();
+    let branches_before = git(&repo, &["branch", "--list"]);
+
+    let reply = retarget(&mut conn, 20, &repo, AGENT_HANDLE, "next task");
+    let accepted = reply.get("result").unwrap_or_else(|| panic!("retarget failed: {reply}")).clone();
+    assert_eq!(accepted["run"]["run_id"], AGENT_ID, "{accepted}");
+    assert_eq!(accepted["run"]["attempt"], 2, "{accepted}");
+    assert_eq!(accepted["run"]["workspace_id"], workspace_id.as_str(), "{accepted}");
+    assert_eq!(accepted["run"]["task_id"], "retarget-task", "{accepted}");
+    assert_eq!(accepted["run"]["state"], "active", "{accepted}");
+    assert_eq!(accepted["terminal"], "t1", "{accepted}");
+    assert_eq!(accepted["agent_handle"], AGENT_HANDLE, "{accepted}");
+    assert_eq!(accepted["node_handle"], "node-2", "{accepted}");
+    assert_eq!(
+        conn.call(21, "workspace.list", json!({}))["result"]["workspaces"].as_array().unwrap().len(),
+        workspaces_before,
+        "retarget creates no workspace"
+    );
+    assert_eq!(
+        conn.call(22, "terminal.list", json!({"all": true}))["result"]["terminals"].as_array().unwrap().len(),
+        terminals_before,
+        "retarget opens no new terminal"
+    );
+    assert_eq!(git(&repo, &["branch", "--list"]), branches_before, "retarget creates no branch");
+    assert_eq!(git(&workspace_path, &["branch", "--show-current"]), branch_before);
+
+    let state_after = core_state(&s);
+    assert_eq!(state_after["agents"].as_object().map(|agents| agents.len()), Some(1), "no new agent");
+    assert_eq!(state_after["nodes"].as_object().map(|nodes| nodes.len()), Some(2), "new node added");
+    assert_eq!(state_after["executions"][format!("{AGENT_ID}:1")]["state"], "completed", "old attempt kept");
+    let new_node = state_after["nodes"]
+        .as_object()
+        .unwrap()
+        .values()
+        .find(|node| node["node_uuid"].as_str() != Some(SEED_NODE))
+        .expect("new node")
+        .clone();
+    assert_eq!(new_node["attempt"], 2, "{new_node}");
+    assert_eq!(new_node["acceptance_gate"], "true", "{new_node}");
+    assert_eq!(new_node["state"], "active", "{new_node}");
+
+    let expected_head = git(&workspace_path, &["rev-parse", "HEAD"]).trim().to_string();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let verified = loop {
+        let got = conn.call(30, "run.get", json!({"run_id": AGENT_ID, "attempt": 2}));
+        if got["result"]["state"] == "completed" {
+            break got;
+        }
+        if Instant::now() >= deadline {
+            let state = core_state(&s);
+            panic!("attempt 2 did not complete: {got}\nexecutions={}\nagents={}", state["executions"], state["agents"]);
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    assert_eq!(verified["result"]["state"], "completed", "{verified}");
+    let settled = core_state(&s);
+    let attempt2 = &settled["executions"][format!("{AGENT_ID}:2")];
+    assert_eq!(attempt2["evidence"]["recorded"], true, "{attempt2}");
+    assert_eq!(attempt2["evidence"]["commit"], expected_head.as_str(), "evidence belongs to the new attempt");
+    let attempt1 = &settled["executions"][format!("{AGENT_ID}:1")];
+    assert_eq!(attempt1["state"], "completed", "{attempt1}");
+    assert_ne!(attempt1["evidence"]["recorded"], true, "old attempt evidence untouched: {attempt1}");
+    assert_eq!(settled["agents"][AGENT_ID]["state"], "idle", "agent returns to idle after verification");
+    let _ = s.hc(&["server", "stop"]);
+}

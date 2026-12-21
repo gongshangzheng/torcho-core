@@ -1,0 +1,418 @@
+//! Pure decisions for retargeting an idle subagent, git-observed hot info,
+//! and deterministic path-overlap similarity for reuse recommendations.
+
+use crate::orchestration::core_sm::AgentState;
+use crate::orchestration::graph::KIND_WRITE_DOMAIN;
+use crate::orchestration::workspace::KIND_MISMATCH;
+use crate::rpc::RpcError;
+use std::collections::BTreeMap;
+
+pub const KIND_PRECONDITION: &str = "precondition_unmet";
+pub const HOT_COMMIT_WINDOW: usize = 10;
+pub const HOT_DIR_DEPTH: usize = 2;
+pub const HOT_DIR_LIMIT: usize = 6;
+pub const SIMILARITY_CANDIDATE_LIMIT: usize = 5;
+pub const CONTEXT_ROUND_LIMIT: usize = 8;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LatestCommit {
+    pub short: String,
+    pub subject: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ObservedWorktree {
+    pub latest_commit: Option<LatestCommit>,
+    pub hot_dirs: Vec<String>,
+    pub changed_paths: Vec<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RetargetFacts<'a> {
+    pub agent_uuid: &'a str,
+    pub agent_state: AgentState,
+    pub worktree_uuid: Option<&'a str>,
+    pub lease_holder: Option<&'a str>,
+    pub other_holders: &'a [String],
+    pub repo_matches: bool,
+    pub conflicting_agents: &'a [String],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RetargetTarget {
+    pub agent_uuid: String,
+    pub worktree_uuid: String,
+}
+
+/// Decide whether an existing subagent can take a retargeted task. Every
+/// refusal names the observed blocker and never falls back to a new agent.
+pub fn decide_retarget(facts: &RetargetFacts<'_>) -> Result<RetargetTarget, RpcError> {
+    if facts.agent_state != AgentState::Idle {
+        return Err(RpcError::new(
+            KIND_PRECONDITION,
+            format!(
+                "agent {} is {} and cannot accept a retarget; only an idle subagent is reusable",
+                facts.agent_uuid,
+                facts.agent_state.name()
+            ),
+            "wait for the subagent to settle to idle, or delegate a new run without --to",
+        ));
+    }
+    let Some(worktree_uuid) = facts.worktree_uuid else {
+        return Err(RpcError::new(
+            KIND_PRECONDITION,
+            format!("agent {} has no bound worktree to reuse", facts.agent_uuid),
+            "delegate a new run for this agent instead of retargeting it",
+        ));
+    };
+    if facts.lease_holder != Some(facts.agent_uuid) {
+        return Err(RpcError::new(
+            KIND_PRECONDITION,
+            format!(
+                "write lease of worktree {worktree_uuid} is held by {:?}, not agent {}",
+                facts.lease_holder, facts.agent_uuid
+            ),
+            "retarget needs the agent itself as the sole write lease holder",
+        ));
+    }
+    if !facts.other_holders.is_empty() {
+        return Err(RpcError::new(
+            KIND_PRECONDITION,
+            format!(
+                "write lease of worktree {worktree_uuid} has other active holders: {}",
+                facts.other_holders.join(", ")
+            ),
+            "wait until the worktree lease is held only by the retargeted agent",
+        ));
+    }
+    if !facts.repo_matches {
+        return Err(RpcError::new(
+            KIND_MISMATCH,
+            format!(
+                "agent {} worktree {worktree_uuid} belongs to another repository than the requested checkout",
+                facts.agent_uuid
+            ),
+            "retarget an idle subagent of the same repository, or delegate a new run for this checkout",
+        ));
+    }
+    if facts.conflicting_agents.iter().any(|holder| holder == facts.agent_uuid) {
+        return Err(RpcError::new(
+            KIND_WRITE_DOMAIN,
+            format!(
+                "retargeted task write domain conflicts with active holders: {}",
+                facts.conflicting_agents.join(", ")
+            ),
+            "narrow the task write scope or wait until the conflicting runs settle",
+        ));
+    }
+    Ok(RetargetTarget { agent_uuid: facts.agent_uuid.to_string(), worktree_uuid: worktree_uuid.to_string() })
+}
+
+/// Parse `git log -1 --format=%h%x00%s`: the short hash and the subject.
+pub fn parse_latest_commit(stdout: &str) -> Option<LatestCommit> {
+    let line = stdout.lines().next()?;
+    let (short, subject) = line.split_once('\u{0}').or_else(|| line.split_once(' '))?;
+    let short = short.trim();
+    if short.is_empty() {
+        return None;
+    }
+    Some(LatestCommit { short: short.to_string(), subject: subject.trim().to_string() })
+}
+
+/// Aggregate changed file paths from `git log --name-only` into hot directories:
+/// each path contributes its leading directory up to `depth` segments, counted
+/// and ordered by hits then name.
+pub fn hot_dirs_from_log(log: &str, depth: usize, limit: usize) -> Vec<String> {
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for line in log.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        let segments: Vec<&str> = line.split('/').filter(|segment| !segment.is_empty()).collect();
+        if segments.is_empty() {
+            continue;
+        }
+        let directory = if segments.len() <= 1 {
+            ".".to_string()
+        } else {
+            segments[..(segments.len() - 1).min(depth.max(1))].join("/")
+        };
+        *counts.entry(directory).or_default() += 1;
+    }
+    let mut rows: Vec<(String, usize)> = counts.into_iter().collect();
+    rows.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    rows.into_iter().take(limit).map(|(dir, _)| dir).collect()
+}
+
+pub fn changed_paths_from_log(log: &str) -> Vec<String> {
+    let mut paths: Vec<String> = log
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with("commit "))
+        .map(str::to_string)
+        .collect();
+    paths.sort();
+    paths.dedup();
+    paths
+}
+
+/// Path-like tokens in a task prompt: anything carrying a separator or a short
+/// file extension, with surrounding punctuation stripped.
+pub fn extract_prompt_paths(prompt: &str) -> Vec<String> {
+    let mut paths: Vec<String> = prompt
+        .split_whitespace()
+        .map(|token| {
+            let token = token.trim_matches(|c: char| !(c.is_ascii_alphanumeric() || "/._-*".contains(c)));
+            token.trim_end_matches('.')
+        })
+        .filter(|token| !token.is_empty() && looks_like_path(token))
+        .map(str::to_string)
+        .collect();
+    paths.sort();
+    paths.dedup();
+    paths
+}
+
+fn looks_like_path(token: &str) -> bool {
+    if token.contains('/') {
+        return true;
+    }
+    match token.rsplit_once('.') {
+        Some((stem, ext)) => !stem.is_empty() && (1..=8).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphanumeric()),
+        None => false,
+    }
+}
+
+fn normalize_pattern(pattern: &str) -> String {
+    let trimmed = pattern.trim().trim_start_matches("./").trim_end_matches('/');
+    let trimmed = trimmed.strip_suffix("/**").or_else(|| trimmed.strip_suffix("/*")).unwrap_or(trimmed);
+    trimmed.to_string()
+}
+
+fn overlaps(pattern: &str, changed: &str) -> bool {
+    if pattern.is_empty() || changed.is_empty() {
+        return false;
+    }
+    let changed = changed.trim_start_matches("./");
+    changed == pattern
+        || changed.starts_with(&format!("{pattern}/"))
+        || pattern.starts_with(&format!("{changed}/"))
+}
+
+/// Deterministic overlap score between target paths/patterns and the changed
+/// paths of one candidate worktree, with the target paths that contributed.
+pub fn path_overlap(target_paths: &[String], changed_paths: &[String]) -> (u32, Vec<String>) {
+    let mut score = 0u32;
+    let mut matched = Vec::new();
+    for target in target_paths {
+        let pattern = normalize_pattern(target);
+        if pattern.is_empty() {
+            continue;
+        }
+        let hits = changed_paths.iter().filter(|changed| overlaps(&pattern, changed)).count() as u32;
+        if hits > 0 {
+            let depth = pattern.split('/').count() as u32;
+            score += hits * (1 + depth);
+            matched.push(target.clone());
+        }
+    }
+    (score, matched)
+}
+
+/// Whether two task path sets collide by exact path or directory overlap.
+pub fn claims_overlap(left: &[String], right: &[String]) -> bool {
+    left.iter().any(|a| {
+        let a = normalize_pattern(a);
+        right.iter().any(|b| {
+            let b = normalize_pattern(b);
+            overlaps(&a, &b) || overlaps(&b, &a)
+        })
+    })
+}
+
+/// One eligible idle candidate with its git-observed changed paths.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CandidateFacts {
+    pub run_id: String,
+    pub attempt: u32,
+    pub changed_paths: Vec<String>,
+    pub hot_dirs: Vec<String>,
+    pub rounds: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReuseCandidate {
+    pub run_id: String,
+    pub attempt: u32,
+    pub score: u32,
+    pub matched_paths: Vec<String>,
+    pub hot_dirs: Vec<String>,
+    pub must_new: Option<&'static str>,
+}
+
+/// Rank reusable idle subagents by git-change overlap. Higher scores first,
+/// stable by run id and attempt; candidates are never auto-selected.
+pub fn rank_reuse_candidates(
+    target_paths: &[String],
+    candidates: &[CandidateFacts],
+    task_must_new: Option<&'static str>,
+) -> Vec<ReuseCandidate> {
+    let mut ranked: Vec<ReuseCandidate> = candidates
+        .iter()
+        .map(|candidate| {
+            let (score, matched_paths) = path_overlap(target_paths, &candidate.changed_paths);
+            let must_new = task_must_new.or((candidate.rounds >= CONTEXT_ROUND_LIMIT).then_some("context_full"));
+            ReuseCandidate {
+                run_id: candidate.run_id.clone(),
+                attempt: candidate.attempt,
+                score,
+                matched_paths,
+                hot_dirs: candidate.hot_dirs.clone(),
+                must_new,
+            }
+        })
+        .collect();
+    ranked.sort_by(|a, b| {
+        b.score
+            .cmp(&a.score)
+            .then_with(|| a.run_id.cmp(&b.run_id))
+            .then_with(|| a.attempt.cmp(&b.attempt))
+    });
+    ranked.truncate(SIMILARITY_CANDIDATE_LIMIT);
+    ranked
+}
+
+/// Observe a worktree's latest commit and recent changed paths through git.
+/// Failures degrade to an explicit reason instead of guessing values.
+pub async fn observe_worktree(path: &str) -> ObservedWorktree {
+    let cwd = std::path::Path::new(path);
+    if !cwd.is_dir() {
+        return ObservedWorktree { error: Some(format!("worktree path {path} does not exist")), ..Default::default() };
+    }
+    let latest_commit = match crate::orchestration::git::run_git(cwd, &["log", "-1", "--format=%h%x00%s"]).await {
+        Ok(stdout) => parse_latest_commit(&stdout),
+        Err(error) => return ObservedWorktree { error: Some(error.message), ..Default::default() },
+    };
+    let window = HOT_COMMIT_WINDOW.to_string();
+    let log = match crate::orchestration::git::run_git(cwd, &["log", "-n", &window, "--name-only", "--format="]).await {
+        Ok(stdout) => stdout,
+        Err(error) => {
+            return ObservedWorktree { latest_commit, error: Some(error.message), ..Default::default() };
+        }
+    };
+    ObservedWorktree {
+        latest_commit,
+        hot_dirs: hot_dirs_from_log(&log, HOT_DIR_DEPTH, HOT_DIR_LIMIT),
+        changed_paths: changed_paths_from_log(&log),
+        error: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn facts<'a>() -> RetargetFacts<'a> {
+        RetargetFacts {
+            agent_uuid: "agent-idle",
+            agent_state: AgentState::Idle,
+            worktree_uuid: Some("wt-1"),
+            lease_holder: Some("agent-idle"),
+            other_holders: &[],
+            repo_matches: true,
+            conflicting_agents: &[],
+        }
+    }
+
+    #[test]
+    fn retarget_accepts_only_an_idle_sole_holder_of_a_matching_repository() {
+        let target = decide_retarget(&facts()).expect("idle sole holder is reusable");
+        assert_eq!(target.agent_uuid, "agent-idle");
+        assert_eq!(target.worktree_uuid, "wt-1");
+
+        let busy = RetargetFacts { agent_state: AgentState::Active, ..facts() };
+        let err = decide_retarget(&busy).expect_err("non-idle refused");
+        assert_eq!(err.kind, KIND_PRECONDITION);
+        assert!(err.message.contains("active"), "{}", err.message);
+
+        let detached = RetargetFacts { worktree_uuid: None, ..facts() };
+        assert!(decide_retarget(&detached).expect_err("no worktree").message.contains("worktree"));
+
+        let other = RetargetFacts { lease_holder: Some("agent-other"), ..facts() };
+        let err = decide_retarget(&other).expect_err("foreign holder refused");
+        assert_eq!(err.kind, KIND_PRECONDITION);
+        assert!(err.message.contains("agent-other"), "{}", err.message);
+
+        let shared = ["agent-two".to_string()];
+        let err = decide_retarget(&RetargetFacts { other_holders: &shared, ..facts() }).expect_err("shared lease");
+        assert!(err.message.contains("agent-two"), "{}", err.message);
+
+        let cross = RetargetFacts { repo_matches: false, ..facts() };
+        let err = decide_retarget(&cross).expect_err("cross repository refused");
+        assert_eq!(err.kind, KIND_MISMATCH);
+        assert!(err.message.contains("repository"), "{}", err.message);
+
+        let conflict = ["agent-idle".to_string()];
+        let err = decide_retarget(&RetargetFacts { conflicting_agents: &conflict, ..facts() })
+            .expect_err("write domain conflict refused");
+        assert_eq!(err.kind, KIND_WRITE_DOMAIN);
+        assert!(err.message.contains("agent-idle"), "{}", err.message);
+    }
+
+    #[test]
+    fn latest_commit_and_hot_dirs_come_from_git_output() {
+        let commit = parse_latest_commit("abc1234\0seed commit\n").expect("parsed");
+        assert_eq!((commit.short.as_str(), commit.subject.as_str()), ("abc1234", "seed commit"));
+        assert!(parse_latest_commit("").is_none());
+
+        let log = "crates/a/src/lib.rs\ncrates/a/src/other.rs\ndocs/readme.md\nREADME.md\n";
+        assert_eq!(hot_dirs_from_log(log, HOT_DIR_DEPTH, HOT_DIR_LIMIT), vec!["crates/a", ".", "docs"]);
+        assert_eq!(hot_dirs_from_log(log, HOT_DIR_DEPTH, 1), vec!["crates/a"]);
+        assert_eq!(
+            changed_paths_from_log(log),
+            vec!["README.md", "crates/a/src/lib.rs", "crates/a/src/other.rs", "docs/readme.md"]
+        );
+    }
+
+    #[test]
+    fn similarity_ranks_overlapping_paths_and_marks_must_new() {
+        let target = vec!["crates/herdr-core/src/**".to_string(), "README.md".to_string()];
+        let candidates = vec![
+            CandidateFacts {
+                run_id: "far".into(),
+                attempt: 1,
+                changed_paths: vec!["docs/guide.md".into()],
+                hot_dirs: vec!["docs".into()],
+                rounds: 0,
+            },
+            CandidateFacts {
+                run_id: "near".into(),
+                attempt: 1,
+                changed_paths: vec!["crates/herdr-core/src/lib.rs".into(), "README.md".into()],
+                hot_dirs: vec!["crates/herdr-core".into(), ".".into()],
+                rounds: 0,
+            },
+        ];
+        let ranked = rank_reuse_candidates(&target, &candidates, None);
+        assert_eq!(ranked[0].run_id, "near", "{ranked:?}");
+        assert!(ranked[0].score > ranked[1].score);
+        assert_eq!(ranked[0].matched_paths, target);
+        assert!(ranked[1].matched_paths.is_empty());
+
+        let marked = rank_reuse_candidates(&target, &candidates, Some("independent_acceptance"));
+        assert!(marked.iter().all(|candidate| candidate.must_new == Some("independent_acceptance")));
+
+        let mut heavy = candidates.clone();
+        heavy[0].rounds = CONTEXT_ROUND_LIMIT;
+        let ranked = rank_reuse_candidates(&target, &heavy, None);
+        assert_eq!(ranked.iter().find(|c| c.run_id == "far").expect("far").must_new, Some("context_full"));
+        assert_eq!(ranked.iter().find(|c| c.run_id == "near").expect("near").must_new, None);
+    }
+
+    #[test]
+    fn prompt_paths_are_extracted_deterministically() {
+        let paths = extract_prompt_paths("fix src/lib.rs and ./docs/guide.md, see tests/a.rs. watch crates/b/** ok");
+        assert_eq!(paths, vec!["./docs/guide.md", "crates/b/**", "src/lib.rs", "tests/a.rs"]);
+        assert!(extract_prompt_paths("plain words only").is_empty());
+        assert!(claims_overlap(&["crates/a/**".into()], &["crates/a/src/lib.rs".into()]));
+        assert!(!claims_overlap(&["crates/a/**".into()], &["crates/b/src/lib.rs".into()]));
+    }
+}

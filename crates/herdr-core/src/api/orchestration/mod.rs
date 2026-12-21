@@ -197,6 +197,9 @@ fn run_view_in_state(st: Option<&crate::runtime::State>, record: &Run) -> RunVie
             })
             .collect(),
         chain: chain_view(record),
+        latest_commit: None,
+        hot_dirs: Vec::new(),
+        hot_info_error: None,
     }
 }
 

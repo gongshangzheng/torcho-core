@@ -558,7 +558,13 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
                 json: result,
             }
         }
-        Cmd::Ls(p) => one(&paths, "run.list", to(&p))?,
+        Cmd::Ls(p) => {
+            let full = p.full;
+            let result = call(&paths, "run.list", with_caller(&paths, to(&p)))?;
+            let human =
+                if full { serde_json::to_string_pretty(&result).unwrap_or_default() } else { describe_ls(&result) };
+            Out { human, json: result }
+        }
         Cmd::Get(p) => {
             let single = p.ids.len() == 1;
             let r = call(&paths, "run.get_batch", json!({"ids": p.ids, "full": p.full}))?;
@@ -975,6 +981,42 @@ fn task_label(task: &Value) -> String {
         Some("direct") => format!("direct:{}", task["task_key"].as_str().unwrap_or("?")),
         _ => task.to_string(),
     }
+}
+
+fn describe_ls(result: &Value) -> String {
+    let mut lines = Vec::new();
+    for run in result["runs"].as_array().into_iter().flatten() {
+        let run_id = run["run_id"].as_str().unwrap_or("?");
+        let attempt = run["attempt"].as_u64().unwrap_or(1);
+        let state = run["state"].as_str().unwrap_or("?");
+        let commit = match run["latest_commit"].as_object() {
+            Some(commit) => {
+                format!("{} {}", commit["short"].as_str().unwrap_or("?"), commit["subject"].as_str().unwrap_or(""))
+            }
+            None => run["hot_info_error"]
+                .as_str()
+                .filter(|why| !why.is_empty())
+                .map(|why| format!("- ({why})"))
+                .unwrap_or_else(|| "-".into()),
+        };
+        let dirs = run["hot_dirs"]
+            .as_array()
+            .map(|dirs| dirs.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "))
+            .unwrap_or_default();
+        lines.push(format!("{run_id} #{attempt} {state} {commit} {dirs}").trim_end().to_string());
+    }
+    for candidate in result["reuse_candidates"].as_array().into_iter().flatten() {
+        let run_id = candidate["run_id"].as_str().unwrap_or("?");
+        let attempt = candidate["attempt"].as_u64().unwrap_or(1);
+        let score = candidate["score"].as_u64().unwrap_or(0);
+        let matched = candidate["matched_paths"]
+            .as_array()
+            .map(|paths| paths.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "))
+            .unwrap_or_default();
+        let must_new = candidate["must_new"].as_str().map(|why| format!(" must-new={why}")).unwrap_or_default();
+        lines.push(format!("reuse {run_id} #{attempt} score={score} matches=[{matched}]{must_new}"));
+    }
+    lines.join("\n")
 }
 
 fn describe_delegate_result(result: &Value) -> String {
@@ -1491,6 +1533,41 @@ fn doctor(paths: &Paths, args: DoctorArgs) -> Result<Out, RpcError> {
 mod tests {
     use super::*;
     use clap::CommandFactory;
+
+    #[test]
+    fn compact_ls_prints_one_line_per_idle_subagent_with_git_hot_info_and_reuse_candidates() {
+        let result = json!({
+            "runs": [{
+                "run_id": "abc123",
+                "attempt": 2,
+                "state": "completed",
+                "latest_commit": {"short": "0d0ae58", "subject": "touch crates/a"},
+                "hot_dirs": ["crates/a", "docs"],
+            }, {
+                "run_id": "def456",
+                "attempt": 1,
+                "state": "completed",
+                "hot_info_error": "worktree path /gone does not exist",
+            }],
+            "pending_handover": [],
+            "reuse_candidates": [{
+                "run_id": "abc123",
+                "attempt": 2,
+                "score": 5,
+                "matched_paths": ["crates/a/src/lib.rs"],
+                "must_new": "independent_acceptance",
+            }],
+        });
+        let text = describe_ls(&result);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 3, "{text}");
+        assert_eq!(lines[0], "abc123 #2 completed 0d0ae58 touch crates/a crates/a, docs");
+        assert!(lines[1].contains("def456 #1 completed - (worktree path /gone does not exist)"), "{}", lines[1]);
+        assert_eq!(
+            lines[2],
+            "reuse abc123 #2 score=5 matches=[crates/a/src/lib.rs] must-new=independent_acceptance"
+        );
+    }
 
     /// The verb-to-method map the acceptance check proves: every verb names
     /// exactly one method from the api table; aggregate RPCs without their own

@@ -2314,6 +2314,21 @@
         ],
         "type": "object"
       },
+      "LatestCommitView": {
+        "properties": {
+          "short": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "short",
+          "subject"
+        ],
+        "type": "object"
+      },
       "LeafAction": {
         "enum": [
           "continue",
@@ -4018,6 +4033,47 @@
         ],
         "type": "object"
       },
+      "ReuseCandidateView": {
+        "properties": {
+          "attempt": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "hot_dirs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "matched_paths": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "must_new": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "score": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "run_id",
+          "attempt",
+          "score"
+        ],
+        "type": "object"
+      },
       "RevocationEffectReport": {
         "properties": {
           "revocation": {
@@ -4172,6 +4228,12 @@
             "default": [],
             "items": {
               "$ref": "#/components/schemas/RunView"
+            },
+            "type": "array"
+          },
+          "reuse_candidates": {
+            "items": {
+              "$ref": "#/components/schemas/ReuseCandidateView"
             },
             "type": "array"
           },
@@ -4511,6 +4573,31 @@
                 "type": "null"
               }
             ]
+          },
+          "hot_dirs": {
+            "description": "Hot directories aggregated from recent commits' changed paths when read.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "hot_info_error": {
+            "description": "Why the git observation could not produce hot info, when it failed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "latest_commit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LatestCommitView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Latest commit observed from the bound worktree when read (idle subagents)."
           },
           "leaf": {
             "type": "string"
@@ -10845,6 +10932,18 @@
           }
         },
         {
+          "description": "Retarget an existing idle subagent (handle or UUID) instead of creating a new agent; requires --prompt.",
+          "name": "to",
+          "required": false,
+          "schema": {
+            "description": "Retarget an existing idle subagent (handle or UUID) instead of creating a new agent; requires --prompt.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
           "description": "RPC-only DispatchTopology (`serial_same_agent` or `parallel_disjoint_worktrees`).",
           "name": "topology",
           "required": false,
@@ -11123,6 +11222,28 @@
       "paramStructure": "by-name",
       "params": [
         {
+          "description": "Restrict reuse candidates to subagents whose worktree belongs to this checkout's repository.",
+          "name": "checkout",
+          "required": false,
+          "schema": {
+            "description": "Restrict reuse candidates to subagents whose worktree belongs to this checkout's repository.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Print the full structure instead of the compact one-line listing.",
+          "name": "full",
+          "required": false,
+          "schema": {
+            "default": false,
+            "description": "Print the full structure instead of the compact one-line listing.",
+            "type": "boolean"
+          }
+        },
+        {
           "description": "Filter to runs awaiting successor handover.",
           "name": "handover",
           "required": false,
@@ -11130,6 +11251,40 @@
             "default": false,
             "description": "Filter to runs awaiting successor handover.",
             "type": "boolean"
+          }
+        },
+        {
+          "description": "The task needs independent acceptance or blind review, so reuse is marked must-new.",
+          "name": "independent_acceptance",
+          "required": false,
+          "schema": {
+            "default": false,
+            "description": "The task needs independent acceptance or blind review, so reuse is marked must-new.",
+            "type": "boolean"
+          }
+        },
+        {
+          "description": "Target task paths or patterns to rank reusable idle subagents against (repeatable).",
+          "name": "paths",
+          "required": false,
+          "schema": {
+            "description": "Target task paths or patterns to rank reusable idle subagents against (repeatable).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        {
+          "description": "Task prompt whose path tokens join the reuse ranking target.",
+          "name": "prompt",
+          "required": false,
+          "schema": {
+            "description": "Task prompt whose path tokens join the reuse ranking target.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         {
