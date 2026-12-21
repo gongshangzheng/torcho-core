@@ -1,17 +1,10 @@
-//! One-way mapping from `tspec` change-level decision nodes to runtime
-//! `NodeState::Waiting` (`waitReason = needs_authority`, `waitOwner = Principal`),
-//! and writeback through `tspec decide`. `tspec` retains zero dependency on
-//! `torcho`; every read and write crosses the `tspec` CLI boundary.
+//! Pure external CLI boundary for `tspec` change-level pending decisions.
+//! `tspec` retains zero dependency on `torcho`; every read and write crosses
+//! the `tspec` CLI boundary and this module only builds arguments, parses
+//! output, and validates the pending decision payload.
 
-use crate::orchestration::authority::Principal;
-use crate::orchestration::core_sm::{
-    NodeEvent, NodeRow, NodeState, NodeTransition, NodeTransitionContext, NodeWaitInfo, apply_node_event,
-};
 use crate::orchestration::core_store::KIND_REASON_REQUIRED;
-use crate::orchestration::graph::{
-    KIND_UNAVAILABLE, KIND_UNREADABLE, Run, Runner, Target, run_async,
-};
-use crate::orchestration::types::WaitReason;
+use crate::orchestration::graph::{KIND_UNAVAILABLE, KIND_UNREADABLE, Run};
 use crate::rpc::RpcError;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -50,56 +43,6 @@ pub struct TspecDecisionSnapshot {
     pub pending: Option<TspecPendingDecision>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next: Option<String>,
-}
-
-#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
-pub struct TspecDecisionWait {
-    pub change: String,
-    pub node_state: NodeState,
-    #[serde(rename = "waitReason")]
-    pub wait_reason: WaitReason,
-    #[serde(rename = "waitOwner")]
-    pub wait_owner: Principal,
-    pub pending: TspecPendingDecision,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub next: Option<String>,
-    pub release_command: String,
-}
-
-impl TspecDecisionWait {
-    pub fn node_wait_info(&self) -> NodeWaitInfo {
-        let owner = match &self.wait_owner {
-            Principal::Human(id) => format!("human:{id}"),
-            Principal::Agent(id) => format!("agent:{id}"),
-        };
-        let detail = match self.pending.reason.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            Some(reason) => format!("{}: {} ({reason})", self.wait_reason.as_str(), self.pending.question),
-            None => format!("{}: {}", self.wait_reason.as_str(), self.pending.question),
-        };
-        let return_point = self
-            .pending
-            .resume_state
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or("decide")
-            .to_string();
-        NodeWaitInfo {
-            wait_reason: detail,
-            wait_owner: owner,
-            release_event: "signal_ready".to_string(),
-            return_point,
-        }
-    }
-}
-
-#[derive(Clone)]
-pub struct TspecDecisionRequest<'a> {
-    pub target: &'a Target<'a>,
-    pub slug: &'a str,
-    pub reason: &'a str,
-    pub store_id: Option<&'a str>,
-    pub allowed_slugs: Option<&'a [String]>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
@@ -317,14 +260,6 @@ pub fn build_decide_args(
     Ok(args)
 }
 
-pub fn format_release_command(change: &str, pending: &TspecPendingDecision, store_id: Option<&str>) -> String {
-    let store_flag = store_id.map(|id| format!(" --store {id}")).unwrap_or_default();
-    match pending.options.first() {
-        Some(option) => format!("tspec decide {} --change \"{change}\"{store_flag} --reason \"<why>\"", option.slug),
-        None => format!("tspec decide --change \"{change}\"{store_flag} --pending"),
-    }
-}
-
 pub fn parse_status_output(fallback_change: &str, run: &Run) -> Result<TspecDecisionSnapshot, RpcError> {
     fail_if_non_zero(run, READ_HINT)?;
     let document: StatusDocument = serde_json::from_str(&run.stdout).map_err(|e| {
@@ -366,94 +301,6 @@ pub fn parse_decide_output(
         resume_state,
         next,
     })
-}
-
-pub fn map_pending_decision(
-    snapshot: &TspecDecisionSnapshot,
-    store_id: Option<&str>,
-    wait_owner: Principal,
-) -> Result<Option<TspecDecisionWait>, RpcError> {
-    wait_owner.validate()?;
-    let Some(pending) = snapshot.pending.clone() else {
-        return Ok(None);
-    };
-    let release_command = format_release_command(&snapshot.change, &pending, store_id);
-    Ok(Some(TspecDecisionWait {
-        change: snapshot.change.clone(),
-        node_state: NodeState::Waiting,
-        wait_reason: WaitReason::NeedsAuthority,
-        wait_owner,
-        pending,
-        next: snapshot.next.clone(),
-        release_command,
-    }))
-}
-
-pub fn suspend_node(node: &mut NodeRow, wait: &TspecDecisionWait) -> Result<NodeTransition, RpcError> {
-    apply_node_event(
-        node,
-        NodeEvent::Block,
-        &NodeTransitionContext { wait_info: Some(wait.node_wait_info()), ..Default::default() },
-    )
-}
-
-pub fn read_pending_decision(
-    target: &Target<'_>,
-    store_id: Option<&str>,
-    runner: &Runner<'_>,
-) -> Result<TspecDecisionSnapshot, RpcError> {
-    let args = build_status_args(target.change, store_id)?;
-    let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
-    let run = runner(target.checkout, &borrowed);
-    parse_status_output(target.change, &run)
-}
-
-pub async fn read_pending_decision_async(
-    target: &Target<'_>,
-    store_id: Option<&str>,
-) -> Result<TspecDecisionSnapshot, RpcError> {
-    let args = build_status_args(target.change, store_id)?;
-    let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
-    let run = run_async(target.checkout, &borrowed).await;
-    parse_status_output(target.change, &run)
-}
-
-pub fn inspect_pending_wait(
-    target: &Target<'_>,
-    store_id: Option<&str>,
-    wait_owner: Principal,
-    runner: &Runner<'_>,
-) -> Result<Option<TspecDecisionWait>, RpcError> {
-    wait_owner.validate()?;
-    let snapshot = read_pending_decision(target, store_id, runner)?;
-    map_pending_decision(&snapshot, store_id, wait_owner)
-}
-
-pub async fn inspect_pending_wait_async(
-    target: &Target<'_>,
-    store_id: Option<&str>,
-    wait_owner: Principal,
-) -> Result<Option<TspecDecisionWait>, RpcError> {
-    wait_owner.validate()?;
-    let snapshot = read_pending_decision_async(target, store_id).await?;
-    map_pending_decision(&snapshot, store_id, wait_owner)
-}
-
-pub fn write_decision(
-    req: &TspecDecisionRequest<'_>,
-    runner: &Runner<'_>,
-) -> Result<TspecDecideResult, RpcError> {
-    let args = build_decide_args(req.target.change, req.slug, req.reason, req.store_id, req.allowed_slugs)?;
-    let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
-    let run = runner(req.target.checkout, &borrowed);
-    parse_decide_output(req.target.change, &args[1], req.reason.trim(), &run)
-}
-
-pub async fn write_decision_async(req: &TspecDecisionRequest<'_>) -> Result<TspecDecideResult, RpcError> {
-    let args = build_decide_args(req.target.change, req.slug, req.reason, req.store_id, req.allowed_slugs)?;
-    let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
-    let run = run_async(req.target.checkout, &borrowed).await;
-    parse_decide_output(req.target.change, &args[1], req.reason.trim(), &run)
 }
 
 #[cfg(test)]
