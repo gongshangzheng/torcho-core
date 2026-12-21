@@ -14,7 +14,7 @@ pub const JOIN_POP_DOMAIN: &[u8] = b"herdr-net/1 join-pop\0";
 pub const BOOTSTRAP_DOMAIN: &[u8] = b"herdr-net/1 bootstrap\0";
 
 pub const INVITE_PREFIX: &str = "herdr-invite/2:";
-pub const VERSION_MISMATCH: &str = "this needs a newer Herdr, run hc update";
+pub const VERSION_MISMATCH: &str = "this needs a newer Torcho, run hc update";
 
 const INVITE_FLAG_SELF_HOSTED: u8 = 0x01;
 const INVITE_FLAG_CUSTOM_CLOUD: u8 = 0x02;

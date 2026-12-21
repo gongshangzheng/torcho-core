@@ -215,7 +215,7 @@ impl ServerCertVerifier for HostTlsVerifier {
         _: &CertificateDer<'_>,
         _: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        Err(rustls::Error::General("Herdr requires TLS 1.3".into()))
+        Err(rustls::Error::General("Torcho requires TLS 1.3".into()))
     }
 
     fn verify_tls13_signature(

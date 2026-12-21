@@ -711,7 +711,7 @@ fn client_rpc_error(err: client::ClientError) -> RpcError {
             RpcError::new("denied", msg, "")
         }
         client::ClientError::PlanLimit(msg) | client::ClientError::Cut(msg) => {
-            RpcError::new("denied", msg, "check your Herdr Cloud account")
+            RpcError::new("denied", msg, "check your Torcho Cloud account")
         }
         client::ClientError::Conflict(msg) => RpcError::new("conflict", msg, ""),
         other => RpcError::new("unavailable", other.to_string(), ""),

@@ -13,7 +13,7 @@ pub(super) enum ServerCmd {
     /// If the core is stopped, it starts with the platform's default environment.
     /// Use --fresh to take this shell's environment.
     Restart {
-        /// Take this shell's environment for new terminals; run from a terminal outside Herdr.
+        /// Take this shell's environment for new terminals; run from a terminal outside Torcho.
         #[arg(long)]
         fresh: bool,
     },
@@ -22,7 +22,7 @@ pub(super) enum ServerCmd {
 pub(super) fn restart(paths: &Paths, fresh: bool) -> Result<(), RpcError> {
     if fresh && std::env::var_os("HC_TERMINAL_ID").is_some() {
         eprintln!(
-            "hc: this shell carries Herdr's environment; run --fresh from a terminal outside Herdr or unset unwanted variables first"
+            "hc: this shell carries Torcho's environment; run --fresh from a terminal outside Torcho or unset unwanted variables first"
         );
     }
     let environment: std::collections::BTreeMap<_, _> =

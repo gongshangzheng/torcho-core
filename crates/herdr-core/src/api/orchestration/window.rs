@@ -1,4 +1,4 @@
-//! The caller-facing Herdr Desktop window choice and its terminal label.
+//! The caller-facing Torcho Desktop window choice and its terminal label.
 
 use crate::orchestration::roles::WorkRole;
 use crate::rpc::RpcError;
@@ -65,7 +65,7 @@ pub(super) fn desktop_space(
         return Err(RpcError::new(
             KIND_DESKTOP_SPACE,
             format!("--window tab needs the calling terminal's {SPACE_LABEL} label; {who} has none"),
-            "run from a Herdr Desktop pane, pass --window none, or omit --window",
+            "run from a Torcho Desktop pane, pass --window none, or omit --window",
         ));
     }
     Ok(None)

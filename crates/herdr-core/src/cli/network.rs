@@ -9,7 +9,7 @@ use std::io::Write;
 
 #[derive(clap::Args)]
 pub(super) struct LoginArgs {
-    /// Hosted Herdr Cloud URL (default: config `cloud_url`, else https://cloud.herdr.dev).
+    /// Hosted Torcho Cloud URL (default: config `cloud_url`, else https://cloud.herdr.dev).
     #[arg(long, value_name = "URL")]
     pub cloud: Option<String>,
     /// Name for this device in the network.

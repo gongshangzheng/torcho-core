@@ -27,7 +27,7 @@ const ALLOWED_SLOTS: &[&str] = &[SLOT_USER_ROLES_JSON, SLOT_REPO_ROLES_JSON, SLO
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TorchoConfig {
-    /// Peer host names reusing Herdr/Orca machine identifiers.
+    /// Peer host names reusing Torcho/Orca machine identifiers.
     #[serde(default)]
     pub peers: Vec<String>,
     /// Experimental switches, all off by default.
@@ -104,7 +104,7 @@ pub fn validate_peer_name(name: &str) -> Result<(), RpcError> {
         return Err(RpcError::new(
             KIND_INVALID_CONFIG,
             format!("invalid peer name {name:?}"),
-            "use a plain Herdr/Orca host identifier with no whitespace, slashes, or leading '-'",
+            "use a plain Torcho/Orca host identifier with no whitespace, slashes, or leading '-'",
         ));
     }
     Ok(())

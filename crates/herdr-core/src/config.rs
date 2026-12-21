@@ -78,7 +78,7 @@ pub struct Config {
     /// timeout on top), and to send anything at all before its line is
     /// given up and dialed again (default 30).
     pub machine_timeout: Option<f64>,
-    /// Hosted Herdr Cloud control plane URL (default https://cloud.herdr.dev).
+    /// Hosted Torcho Cloud control plane URL (default https://cloud.herdr.dev).
     pub cloud_url: Option<String>,
     /// Shared parent directory for `torcho` git worktrees; each workspace lives
     /// at `<worktree_root>/<repo>/<workspace>`. `TORCHO_WORKTREE_ROOT` wins.

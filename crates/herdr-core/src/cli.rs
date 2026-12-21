@@ -96,7 +96,7 @@ enum Cmd {
         #[command(subcommand)]
         action: MachineCmd,
     },
-    /// Sign in to Herdr Cloud to start or attach your encrypted device network.
+    /// Sign in to Torcho Cloud to start or attach your encrypted device network.
     #[command(hide = true)]
     Login(LoginArgs),
     /// Invite another device to join your network (or list/cancel pending invites).
