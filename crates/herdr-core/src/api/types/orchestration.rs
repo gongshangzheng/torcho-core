@@ -338,8 +338,8 @@ pub struct RoundView {
     pub delivered_ms: Option<u64>,
 }
 
-/// One step in an ordered delegate chain (RPC `steps` array, or a JSON file
-/// passed to `torcho delegate --chain <path>`). OpenSpec chain steps name a
+/// One step in an ordered delegation chain (RPC `steps` array). OpenSpec
+/// chain steps name a
 /// leaf selector; direct chain steps name a direct task and write scope.
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
 pub struct ChainStepParams {

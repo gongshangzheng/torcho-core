@@ -840,6 +840,19 @@ impl CoreStore {
                             let node = self.state.nodes.get_mut(&node_uuid).expect("node checked above");
                             node.state = NodeState::Failed;
                             node.revision = node.revision.saturating_add(1);
+                            self.state.deterministic_results.insert(
+                                node_uuid.clone(),
+                                crate::orchestration::run::DeterministicResult {
+                                    ended: true,
+                                    outcome: "failed".into(),
+                                    exit_code: None,
+                                    duration_ms: None,
+                                    output_summary: None,
+                                    failure_reason: Some(
+                                        reason.clone().unwrap_or_else(|| "start_failed".into()),
+                                    ),
+                                },
+                            );
                         }
                     }
                     state => {

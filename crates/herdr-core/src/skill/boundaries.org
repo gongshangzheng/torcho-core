@@ -20,9 +20,9 @@
 
 | 任务类型 | 首选工具 | 辅助或下游工具 | 禁用或不应替代的路径 | 产出边界 |
 |---+---+---+---+---|
-| 同工作区只读探索 | ~direct~ | 用 ~hc --skill~ 了解终端操作，按需用 ~tspec~ 读取变更规划 | 不调用 ~torcho delegate~；不创建 worktree；不另起跨区 worker | 不改工作树，不写 tspec 证据 |
+| 同工作区只读探索 | ~direct~ | 用 ~hc --skill~ 了解终端操作，按需用 ~tspec~ 读取变更规划 | 不调用 ~torcho dispatch~；不创建 worktree；不另起跨区 worker | 不改工作树，不写 tspec 证据 |
 | 同工作区写任务 | ~direct~（单写者串行） | ~tspec~ 写规划与证据；需要隔离工作区检查时用 ~torcho workspace ls~ | 同一目录不并发多个写者；不绕过 ~torcho workspace~ 执行裸 ~git worktree~ 变更 | 单写者完成改动；写前确认不在受保护主分支或他人写租约内 |
-| 跨 worktree 并行写 | ~torcho delegate~（每次委派一个 tspec 叶子） | ~tspec~ CLI 提供任务图、状态与证据；~torcho graph~ 预检 Ready 与冲突 | 不用会话内口头委派替代任务图仲裁与证据写回；不手写运行状态或伪造租约 | 每个运行绑定一个叶子、独立 worktree 与三段式报告证据 |
+| 跨 worktree 并行写 | ~torcho dispatch~（每次派发一个 tspec 叶子） | ~tspec~ CLI 提供任务图、状态与证据；~torcho graph~ 预检 Ready 与冲突 | 不用会话内口头委派替代任务图仲裁与证据写回；不手写运行状态或伪造租约 | 每个运行绑定一个叶子、独立 worktree 与三段式报告证据 |
 | 远端执行 | 宿主原生通道：~hc exec --on~、~hc file --on~、~orca-cli~ 的远端通道 | 远端主机上的 torcho 运行由对应宿主终端承载 | 不自研 SSH 包装脚本或远端 Python helper；缺失通道即报不可用 | 只走当前会话携带环境变量对应的原生通道，不扫描 ~PATH~ 猜测能力 |
 | torcho 运行面切换 | ~torcho config skill install~ / ~torcho config skill check~ | 安装脚本刷新与自查 | 不手工维护第二份可编辑副本；不创建多端目录软链 | 全局只写 ~$HOME/.agents/skills/torcho/~ 实体目录 |
 
@@ -36,13 +36,13 @@
 当前会话主代理直接读写文件并执行本地检查，是未明确授权委派时的默认路径。
 主代理在所有场景下保有任务拆解、最终验收、tspec 状态写回与 Git 提交权限。
 同工作区的只读探索与单写者改动由 ~direct~ 完成；需要并行隔离或证据回写时，
-交给 ~torcho delegate~ 对应的监督运行。
+交给 ~torcho dispatch~ 创建对应的监督运行。
 
 ** ~torcho~（监督运行与工作区生命周期单一事实源）
 
 ~torcho~ 负责一次被委派并被验收的任务运行，命令面覆盖：
 
-- *~torcho delegate~*：唯一的创建运行入口。图模式通过 ~tspec~ CLI 读取叶子与
+- *~torcho dispatch~*：唯一的派发入口。图模式通过 ~tspec~ CLI 读取叶子与
   依赖事实；直传模式以 ~--direct~、~--task-id~、~--files~ 或 ~--whole-repo~ 与
   ~--resource~ 直接声明任务，状态表固化写作用域与资源声明，路径不调用
   ~tspec~ CLI。两种来源共用写作用域与资源互斥准入、原子 ~Pending~ 记录、
@@ -57,7 +57,7 @@
   的工作区。
 - *~torcho ls~ / ~get~ / ~wait~ / ~decision~ / ~report~*：
   读取运行状态、等待收敛、记录人工裁定与报告处置、按门禁收割与关闭记录。
-  一次 ~delegate~ 可用有序 ~steps~（或 ~--chain~ JSON 文件）提交 2 至 16 步
+  一次委派 RPC 可用有序 ~steps~ 提交 2 至 16 步
   任务链：整条链共享一个终端、工作区与角色，每步单独声明任务、写域、
   验收与提示并保存证据；步骤由核心随 OSC 7501 回合推进，失败停放后 ~retry~
   只重试当前步，全部通过后等待协调者显式 ~kill~，未完成链不进入 ~Verified~。
@@ -122,7 +122,7 @@ tspec 驱动的跨 worktree 任务运行、写作用域与资源仲裁、租约�
 | ~direct~ | 主控会话层 | 单工作区读写、本地小改、任务拆解与最终验收 | 不为多任务并行做冲突仲裁，不跳过 worktree 与租约门禁 |
 | ~torcho~ | 监督运行与工作区层 | 运行准入与记录、worktree 生命周期、写租约、验收命令、人工裁定、交接、恢复与收割、skill 安装自查 | 不存 tspec 规格正文，不写任务状态，不提供波次命令，不自动解冲突 |
 | ~tspec~ | 规格与任务真源层 | 规格与变更文档、~tasks.org~ 任务树、依赖、状态与证据 CLI | 不拥有 worktree 生命周期、租约与 worker 进程启动 |
-| ~hc~ / ~torcho~ | 终端与桌面宿主层 | 终端的启动、对话、等待、读取、清理与远端执行；Torcho 窗口与布局由 ~herdr-app~ 负责 | 不替代 ~torcho workspace~ 管理 worktree，不替代 ~torcho delegate~ 做任务图准入 |
+| ~hc~ / ~torcho~ | 终端与桌面宿主层 | 终端的启动、对话、等待、读取、清理与远端执行；Torcho 窗口与布局由 ~herdr-app~ 负责 | 不替代 ~torcho workspace~ 管理 worktree，不替代 ~torcho dispatch~ 做任务图准入 |
 | ~orca-cli~ | Orca 宿主资源层 | Orca 终端、文件夹上下文、worktree 评论、内置浏览器、远端环境通道 | 不绕过 ~torcho workspace~ 与租约混用裸 ~git worktree~ 或另一套元数据 |
 | ~orchestration~ | Orca 原生监督层 | Orca 多 worker 监督循环、~ask~ / ~reply~ 门与跨 agent 召唤 | 不直接消费 ~tasks.org~ 取代 ~torcho~，不写 tspec 证据 |
 
@@ -134,7 +134,7 @@ tspec 驱动的跨 worktree 任务运行、写作用域与资源仲裁、租约�
 ~tspec task evidence~ 与 ~task done~ 是任务状态与证据的唯一写入口。
 
 协调者按波执行时，每一步都落回现有的两条命令面：用 ~tspec~ 选出叶子并
-在写回前校验证据，用 ~torcho graph~ 检查就绪与冲突，用 ~torcho delegate~ 委派
+在写回前校验证据，用 ~torcho graph~ 检查就绪与冲突，用 ~torcho dispatch~ 派发
 互斥叶子，用 ~torcho wait~ / ~ls~ 等待收敛，用 ~torcho decision answer~ 记录人工裁定，
 再用 ~core_sm~ 自动收尾已满足门禁的运行记录，最后才用 ~tspec~
 写回证据与推进下一波。内部状态收尾不删除物理 worktree；需要
@@ -147,7 +147,7 @@ tspec 驱动的跨 worktree 任务运行、写作用域与资源仲裁、租约�
 
 ** 角色与配置属于准入数据
 
-~torcho delegate~ 可将 ~--role~ 记录为不可变的准入数据；未声明时取任务图角色
+~torcho dispatch~ 可将 ~--role~ 记录为不可变的准入数据；未声明时取任务图角色
 或默认 executor。运行的角色、验收命令与工作区身份在准入后不因后续命令改变。
 工作区根目录只来自 ~$HOME/.config/herdr-core/config.toml~ 的 ~worktree_root~ 或
 环境变量 ~TORCHO_WORKTREE_ROOT~（环境变量优先）。根目录是各仓库工作树的公共
@@ -163,13 +163,13 @@ profile 只作为增量补充，不能替换基线契约或删除禁止事项；
 ~AGENTS.md~；~planner~ 负责 tspec 规划（~.torcho/tspec/~）与任务状态编排，业务实现交派发角色。
 ~architect~ 可派发其生效权限内的任意工作角色，默认建议先派 ~planner~ 或按计划
 层级推进，避免直接派 worker，但这是指导而非硬性禁止；~researcher~ 为只读子
-代理，无 delegate、创建/合入/移除工作区或写租约权限，经尾部输出汇报。
+代理，无派发、创建/合入/移除工作区或写租约权限，经尾部输出汇报。
 角色契约只注入角色说明，不改变报告捕获、验收与验证判定。
 
 ** 沙箱与审批边界
 
 ~torcho~ 的默认运行与 ~role_config.rs~ 不声明沙箱策略（D1），审批 UI 也不属于
-~torcho~ 契约。调用方若显式传入 ~torcho delegate~ 的 opt-in 沙箱开关
+~torcho~ 契约。调用方若显式传入 ~run.delegate~ 的 opt-in 沙箱参数
 （~--sandbox~ 取 ~readonly~ 或 ~workspace-write-offline~，以及可选的
 ~--sandbox-git-commit~、~--sandbox-proxy-lock~、~--sandbox-network~），OS 沙箱
 只包裹角色适配之后的 PTY 子进程，不包裹 ~herdr-core~ 或 ~holder~。

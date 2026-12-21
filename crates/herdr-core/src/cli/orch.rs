@@ -862,19 +862,34 @@ fn validate_dispatch_items(items: Vec<Value>, label: &str) -> Result<Vec<Value>,
                 return Err(RpcError::invalid_params(format!("dispatch item {key} must be a non-empty string")));
             }
         }
-        if let Some(overrides) = map.get("overrides")
-            && !overrides.is_object()
-        {
-            return Err(RpcError::invalid_params("dispatch item overrides must be a JSON object"));
+        let parsed: crate::api::BatchDispatchItemParams = serde_json::from_value(item.clone())
+            .map_err(|error| RpcError::invalid_params(format!("invalid dispatch item: {error}")))?;
+        let label_for_item = parsed
+            .task
+            .as_ref()
+            .map(|task| task.display_key())
+            .unwrap_or_else(|| "dispatch item".to_string());
+        if let Some(task) = &parsed.task {
+            task.normalize().map_err(|error| RpcError::invalid_params(format!("invalid dispatch task: {}", error.message)))?;
         }
-        let has_task = map.get("task").is_some_and(|value| !value.is_null());
-        let has_prompt = map.get("prompt").and_then(Value::as_str).is_some_and(|text| !text.trim().is_empty())
-            || map
-                .get("overrides")
-                .and_then(|overrides| overrides.get("prompt"))
-                .and_then(Value::as_str)
-                .is_some_and(|text| !text.trim().is_empty());
-        let has_cmd = map.get("cmd").and_then(Value::as_str).is_some_and(|text| !text.trim().is_empty());
+        parsed
+            .overrides
+            .normalize(&label_for_item)
+            .map_err(|error| RpcError::invalid_params(format!("invalid dispatch overrides: {}", error.message)))?;
+        if let Some(prompt) = parsed.prompt.as_deref()
+            && prompt.trim().is_empty()
+        {
+            return Err(RpcError::invalid_params("dispatch item prompt must not be blank"));
+        }
+        if let Some(claim) = &parsed.claim {
+            claim
+                .validate()
+                .map_err(|why| RpcError::invalid_params(format!("invalid dispatch item claim: {why}")))?;
+        }
+        let has_task = parsed.task.is_some();
+        let has_prompt = parsed.prompt.as_deref().is_some_and(|text| !text.trim().is_empty())
+            || parsed.overrides.prompt.as_deref().is_some_and(|text| !text.trim().is_empty());
+        let has_cmd = parsed.cmd.as_deref().is_some_and(|text| !text.trim().is_empty());
         if !has_task && !has_prompt && !has_cmd {
             return Err(RpcError::invalid_params("dispatch item requires task, prompt or cmd"));
         }
@@ -2268,5 +2283,19 @@ mod tests {
             .expect("cmd single item parses");
         assert_eq!(cmd_single["items"][0]["cmd"], json!("echo ok"));
         assert!(cmd_single["items"][0].get("task").is_none());
+        for bad_item in [
+            r#"[{"cmd":"true","unknown_field":1}]"#,
+            r#"[{"task":{"source":"bogus","change":"c","org_id":"o"},"cmd":"true"}]"#,
+            r#"[{"task":{"source":"openspec","change":"c","org_id":"o","extra":1},"cmd":"true"}]"#,
+            r#"[{"cmd":"true","overrides":{"bogus":true}}]"#,
+            r#"[{"cmd":"true","overrides":{"role":"  "}}]"#,
+            r#"[{"task":{"source":"direct","task_key":"t"},"claim":{"scope":"proven","files":["a"],"extra":1}}]"#,
+            r#"[{"task":{"source":"direct","task_key":"t"},"claim":{"scope":"bogus","files":[],"resources":[]}}]"#,
+        ] {
+            assert!(
+                parse(&["dispatch", "/repo", "req-strict", "--items", bad_item]).is_err(),
+                "strict item validation must reject before RPC: {bad_item}"
+            );
+        }
     }
 }

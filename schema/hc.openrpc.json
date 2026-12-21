@@ -967,7 +967,7 @@
         "type": "object"
       },
       "ChainStepParams": {
-        "description": "One step in an ordered delegate chain (RPC `steps` array, or a JSON file\npassed to `torcho delegate --chain <path>`). OpenSpec chain steps name a\nleaf selector; direct chain steps name a direct task and write scope.",
+        "description": "One step in an ordered delegation chain (RPC `steps` array). OpenSpec\nchain steps name a\nleaf selector; direct chain steps name a direct task and write scope.",
         "properties": {
           "accept": {
             "default": [],
@@ -1178,6 +1178,7 @@
         "type": "string"
       },
       "ClaimSnapshot": {
+        "additionalProperties": false,
         "properties": {
           "files": {
             "items": {

@@ -223,7 +223,7 @@ pub struct BatchItemOverride {
 }
 
 impl BatchItemOverride {
-    fn normalize(&self, label: &str) -> Result<Self, RpcError> {
+    pub(crate) fn normalize(&self, label: &str) -> Result<Self, RpcError> {
         Ok(Self {
             role: normalize_role(&format!("{label}.role"), self.role.as_deref())?,
             program: normalize_opt(&format!("{label}.program"), self.program.as_deref())?,

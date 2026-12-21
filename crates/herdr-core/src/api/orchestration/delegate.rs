@@ -545,7 +545,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
     }
     if p.to.is_none() && p.program.is_empty() {
         return Err(RpcError::invalid_params(
-            "delegate needs a program to run in the run terminal: torcho delegate <spec> -- <program...>",
+            "delegate needs a program to run in the run terminal: run.delegate <spec> -- <program...>",
         ));
     }
     let window = window::Window::parse(p.window.as_deref())?;

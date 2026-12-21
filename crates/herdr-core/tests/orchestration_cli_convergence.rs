@@ -159,6 +159,14 @@ fn dispatch_cmd_results_and_failures_are_durable_in_get_and_get_batch() {
     assert_eq!(timeout_detail["outcome"], "failed", "{timeout_detail}");
     assert_eq!(timeout_detail["ended"], true, "{timeout_detail}");
 
+    let shared_cmds = json!([
+        {"cmd": "true", "overrides": {"worktree_uuid": ws, "accept": "true"}},
+        {"cmd": "true", "overrides": {"worktree_uuid": ws, "accept": "true"}}
+    ]);
+    let shared = torcho(&s, &["--json", "dispatch", &repo_s, "req-cmd-shared", "--items", &shared_cmds.to_string()]);
+    assert_eq!(shared.status.code(), Some(12), "two cmd items on one worktree are refused before commit");
+    assert_eq!(torcho(&s, &["--json", "get", "--batch", "req-cmd-shared"]).status.code(), Some(3));
+
     let cancel_items = json!([{
         "cmd": "sleep 30",
         "overrides": {"worktree_uuid": ws, "accept": "true"}
@@ -287,7 +295,12 @@ fn dispatch_input_forms_stdin_runtime_nodes_and_legacy_verbs() {
         &s,
         &["--json", "dispatch", &repo_s, "req-stdin", "--items", &stdin_items],
     );
-    assert!(replay.status.success(), "same request id and content replays: {}", String::from_utf8_lossy(&replay.stdout));
+    assert!(
+        replay.status.success(),
+        "same request id and content replays: stdout={} stderr={}",
+        String::from_utf8_lossy(&replay.stdout),
+        String::from_utf8_lossy(&replay.stderr)
+    );
     let replay_json: Value = serde_json::from_slice(&replay.stdout).expect("replay json");
     assert_eq!(replay_json["outcome"], "replayed", "{replay_json}");
     // Same request id with changed content is an idempotency conflict refusal.
@@ -420,4 +433,27 @@ fn dispatch_to_reuses_agent_and_serializes_and_fork_creates_child_worktree() {
     assert_eq!(state["agents"][&child_agent]["session"]["native_session_id"], "session-123", "{state}");
     let source = state["agents"]["source-agent-0000000000000000000"].clone();
     assert_eq!(source["worktree_uuid"], w2.as_str(), "fork leaves the source agent worktree unchanged");
+
+    let workspaces_before_failure =
+        torcho_ok(&s, &["--json", "workspace", "ls"])["workspaces"].as_array().map(|list| list.len()).unwrap_or(0);
+    let failing_fork = json!([
+        {
+            "task": {"source": "direct", "task_key": "fork-cleanup"},
+            "claim": {"scope": "whole_repository", "files": [], "resources": []},
+            "fork": "executor-source",
+            "overrides": {"program": "sh -c 'exit 0'", "accept": "true"}
+        },
+        {
+            "task": {"source": "direct", "task_key": "bad-new"},
+            "claim": {"scope": "whole_repository", "files": [], "resources": []},
+            "overrides": {"worktree_uuid": w1}
+        }
+    ]);
+    let failed = torcho(&s, &["--json", "dispatch", &repo_s, "req-fork-cleanup", "--items", &failing_fork.to_string()]);
+    assert_eq!(failed.status.code(), Some(12), "later invalid item refuses the batch: {}", String::from_utf8_lossy(&failed.stderr));
+    wait_until("fork worktree cleanup", 10, || {
+        torcho_ok(&s, &["--json", "workspace", "ls"])["workspaces"].as_array().map(|list| list.len()).unwrap_or(0)
+            == workspaces_before_failure
+    });
+    assert_eq!(torcho(&s, &["--json", "get", "--batch", "req-fork-cleanup"]).status.code(), Some(3));
 }

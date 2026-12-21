@@ -275,6 +275,12 @@ pub(super) fn admit(
     Ok(outcome)
 }
 
+struct ForkCreated {
+    worktree_uuid: String,
+    checkout: PathBuf,
+    target: PathBuf,
+}
+
 pub(in crate::api) struct ForkPrepared {
     pub source_agent_uuid: String,
     pub session: crate::orchestration::role_adapters::SessionRef,
@@ -294,10 +300,25 @@ pub(in crate::api) struct BatchDispatchRequest {
     pub forks: BTreeMap<usize, ForkPrepared>,
 }
 
+async fn cleanup_fork_worktrees(core: Ctx<'_>, created: Vec<ForkCreated>) {
+    for fork in created.into_iter().rev() {
+        crate::orchestration::workspace::rollback_worktree_git(&fork.checkout, &fork.target).await;
+        let mut st = core.lock();
+        if st.orchestration.workspaces.workspaces.remove(&fork.worktree_uuid).is_some() {
+            st.orchestration.workspaces.mark_dirty();
+        }
+    }
+    {
+        let st = core.lock();
+        st.orchestration.save_dirty();
+    }
+    let _ = core.flush_saved().await;
+}
+
 async fn prepare_fork_targets(
     core: Ctx<'_>,
     request: &mut BatchDispatchRequest,
-) -> Result<(), RpcError> {
+) -> Result<Vec<ForkCreated>, RpcError> {
     let normalized = batch::compute_content_fingerprint(&request.input.fingerprint_input())?;
     {
         let st = core.lock();
@@ -305,7 +326,7 @@ async fn prepare_fork_targets(
             st.orchestration.core.state().batches.lookup(&normalized.scope, normalized.content_fingerprint()),
             Ok(IdempotencyLookup::Miss)
         ) {
-            return Ok(());
+            return Ok(Vec::new());
         }
     }
     let fork_items: Vec<(usize, String)> = request
@@ -319,13 +340,13 @@ async fn prepare_fork_targets(
         })
         .collect();
     if fork_items.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let configured_root = crate::config::resolve_worktree_root(&core.paths.config)?;
     let root = crate::orchestration::workspace::canonicalize_with_ancestor(&configured_root)?;
     let common = crate::orchestration::git::common_dir(&request.checkout).await?;
     let authority = super::load_authority_store(&super::orch_dir(core))?;
-    let mut created: Vec<(PathBuf, PathBuf, String)> = Vec::new();
+    let mut created: Vec<(PathBuf, PathBuf, String, String)> = Vec::new();
     let result: Result<(), RpcError> = async {
         for (index, handle) in fork_items {
             let fork = super::delegate::resolve_fork(core, Some(&handle), None, &request.checkout)
@@ -364,7 +385,7 @@ async fn prepare_fork_targets(
                 &fork.head,
             )
             .await?;
-            created.push((fork.checkout.clone(), target.clone(), ws_name.clone()));
+            created.push((fork.checkout.clone(), target.clone(), ws_name.clone(), String::new()));
             let workspace = {
                 let mut st = core.lock();
                 let res = crate::orchestration::workspace::commit_create(
@@ -387,6 +408,9 @@ async fn prepare_fork_targets(
                 Path::new(&workspace.path),
                 now,
             )?;
+            if let Some(last) = created.last_mut() {
+                last.3 = workspace.workspace_id.clone();
+            }
             request.input.items[index].worktree_uuid = Some(workspace.workspace_id.clone());
             request.forks.insert(
                 index,
@@ -403,24 +427,36 @@ async fn prepare_fork_targets(
     }
     .await;
     if let Err(error) = result {
-        for (checkout, target, name) in created.into_iter().rev() {
+        for (checkout, target, name, worktree_uuid) in created.into_iter().rev() {
             crate::orchestration::workspace::rollback_worktree_git(&checkout, &target).await;
             let mut st = core.lock();
-            if let Some((id, _)) = st
-                .orchestration
-                .workspaces
-                .workspaces
-                .iter()
-                .find(|(_, ws)| ws.name == name)
-                .map(|(id, ws)| (id.clone(), ws.clone()))
+            let id = if worktree_uuid.is_empty() {
+                st.orchestration
+                    .workspaces
+                    .workspaces
+                    .iter()
+                    .find(|(_, ws)| ws.name == name)
+                    .map(|(id, _)| id.clone())
+            } else {
+                Some(worktree_uuid)
+            };
+            if let Some(id) = id
+                && st.orchestration.workspaces.workspaces.remove(&id).is_some()
             {
-                st.orchestration.workspaces.workspaces.remove(&id);
                 st.orchestration.workspaces.mark_dirty();
             }
         }
+        {
+            let st = core.lock();
+            st.orchestration.save_dirty();
+        }
+        let _ = core.flush_saved().await;
         return Err(error);
     }
-    Ok(())
+    Ok(created
+        .into_iter()
+        .map(|(checkout, target, _name, worktree_uuid)| ForkCreated { worktree_uuid, checkout, target })
+        .collect())
 }
 
 fn batch_item_claim(item: &admission::BatchItem, graphs: &Graphs) -> Option<ClaimSnapshot> {
@@ -434,6 +470,7 @@ fn batch_item_claim(item: &admission::BatchItem, graphs: &Graphs) -> Option<Clai
 
 fn validate_batch_configs(st: &crate::runtime::State, prepared: &PreparedBatch) -> Result<(), RpcError> {
     let normalized = batch::compute_content_fingerprint(&prepared.input.fingerprint_input())?;
+    let mut used_worktrees: BTreeMap<String, (String, bool)> = BTreeMap::new();
     for (index, item) in normalized.items.iter().enumerate() {
         let label = item.display_key(index);
         let (worktree, is_cmd) = match &item.target {
@@ -483,6 +520,45 @@ fn validate_batch_configs(st: &crate::runtime::State, prepared: &PreparedBatch) 
                     record.repo_id, prepared.input.repo_id
                 )));
             }
+            if let Some((other, other_cmd)) = used_worktrees.get(worktree)
+                && (is_cmd || *other_cmd)
+            {
+                return Err(RpcError::new(
+                    "precondition_unmet",
+                    format!(
+                        "batch items {other} and {label} target the same worktree {worktree} and one is a cmd item; \
+                         one worktree admits one writer at a time"
+                    ),
+                    "serialize the commands in separate requests or choose another worktree",
+                ));
+            }
+            used_worktrees.insert(worktree.to_string(), (label.clone(), is_cmd));
+            if matches!(item.target, batch::BatchExecutionTarget::New) && item.task.is_none() {
+                let state = st.orchestration.core.state();
+                if let Some(holder) = state.worktree_bindings.get(worktree).filter(|holder| !holder.is_empty())
+                    && !state.agents.get(holder).is_some_and(|agent| agent.state.is_terminal())
+                {
+                    return Err(RpcError::new(
+                        "precondition_unmet",
+                        format!("runtime node {label} worktree {worktree} is held by agent {holder}"),
+                        "wait until the worktree lease is free or use a to target",
+                    ));
+                }
+                if item.claim.is_some()
+                    && state.batches.records.values().flat_map(|record| record.items.iter()).any(|row| {
+                        row.node_uuid.as_deref().is_some_and(|node| {
+                            state.nodes.get(node).is_some_and(|node| !node.state.is_terminal())
+                                && row.worktree_uuid.as_deref() == Some(worktree)
+                        })
+                    })
+                {
+                    return Err(RpcError::new(
+                        "precondition_unmet",
+                        format!("runtime node {label} worktree {worktree} has an active batch item"),
+                        "wait until the worktree is free",
+                    ));
+                }
+            }
         }
         if !is_cmd && item.effective.program.as_deref().is_none_or(|program| program.trim().is_empty()) {
             return Err(RpcError::invalid_params(format!("batch item {label} requires a non-blank program")));
@@ -508,6 +584,15 @@ fn validate_target_write_domains(
                     .or_else(|| item.effective.worktree_uuid.clone())
             }
             batch::BatchExecutionTarget::Cmd { .. } => item.effective.worktree_uuid.clone(),
+            batch::BatchExecutionTarget::New if item.task.is_none() => {
+                if item.claim.as_ref().is_some_and(|claim| claim.files.is_empty() && claim.resources.is_empty()) {
+                    return Err(RpcError::invalid_params(format!(
+                        "runtime node {} claim must declare files or resources",
+                        item.display_key(index)
+                    )));
+                }
+                item.effective.worktree_uuid.clone()
+            }
             _ => continue,
         };
         let label = item.display_key(index);
@@ -811,20 +896,21 @@ fn validate_cmd_target(
             ));
         }
     }
-    if let Some(claim) = claim {
-        let conflict = state.batches.records.values().flat_map(|record| record.items.iter()).any(|item| {
-            item.node_uuid.as_deref().is_some_and(|node| {
-                state.nodes.get(node).is_some_and(|node| !node.state.is_terminal())
-                    && item.worktree_uuid.as_deref() == Some(worktree_uuid)
-            })
-        });
-        if conflict {
-            return Err(RpcError::new(
-                "precondition_unmet",
-                format!("cmd item {admission_id} conflicts with an active batch item in its write domain: {claim:?}"),
-                "narrow the write scope or wait until active items settle",
-            ));
-        }
+    let conflict = state.batches.records.values().flat_map(|record| record.items.iter()).any(|item| {
+        item.node_uuid.as_deref().is_some_and(|node| {
+            state.nodes.get(node).is_some_and(|node| !node.state.is_terminal())
+                && item.worktree_uuid.as_deref() == Some(worktree_uuid)
+        })
+    });
+    if conflict {
+        return Err(RpcError::new(
+            "precondition_unmet",
+            format!(
+                "cmd item {admission_id} conflicts with an active batch item in worktree {worktree_uuid}{}",
+                claim.map(|claim| format!(" (claim {claim:?})")).unwrap_or_default()
+            ),
+            "wait until active items in this worktree settle",
+        ));
     }
     Ok(())
 }
@@ -1068,20 +1154,38 @@ pub(in crate::api) async fn dispatch_batch(
             "run `torcho doctor` to inspect startup errors or clear the recovery barrier",
         ));
     }
-    prepare_fork_targets(core, &mut request).await?;
-    let mut prepared = prepare_from_checkout(
-        request.input.clone(),
-        &request.checkout,
-        scope,
-        request.caller,
-        request.caller_work_role,
-    )
-    .await?;
-    {
-        let st = core.lock();
-        validate_batch_configs(&st, &prepared)?;
+    let created_forks = prepare_fork_targets(core, &mut request).await?;
+    let result = async {
+        let mut prepared = prepare_from_checkout(
+            request.input.clone(),
+            &request.checkout,
+            scope,
+            request.caller,
+            request.caller_work_role,
+        )
+        .await?;
+        dispatch_prepared(core, &mut prepared, &request, scope).await
     }
-    dispatch_prepared(core, &mut prepared, &request, scope).await
+    .await;
+    match result {
+        Ok(outcome) => Ok(outcome),
+        Err(error) => {
+            let committed = {
+                let st = core.lock();
+                st.orchestration
+                    .core
+                    .state()
+                    .batches
+                    .records
+                    .values()
+                    .any(|record| record.scope == request.input.scope && record.batch_id == request.input.batch_id)
+            };
+            if !committed {
+                cleanup_fork_worktrees(core, created_forks).await;
+            }
+            Err(error)
+        }
+    }
 }
 
 #[allow(dead_code)]
@@ -1126,8 +1230,18 @@ async fn dispatch_prepared_with_sample(
     let reuse_switch = super::delegate::load_reuse_idle_switch(core)?;
     let (facts, holdings) = {
         let st = core.lock();
-        validate_batch_configs(&st, prepared)?;
-        validate_target_write_domains(&st, &normalized)?;
+        let replay = matches!(
+            st.orchestration
+                .core
+                .state()
+                .batches
+                .lookup(&normalized.scope, normalized.content_fingerprint()),
+            Ok(IdempotencyLookup::Hit(_))
+        );
+        if !replay {
+            validate_batch_configs(&st, prepared)?;
+            validate_target_write_domains(&st, &normalized)?;
+        }
         let mut facts = Facts::gather(&st, core.startup_reconciled(), now, BTreeMap::new(), &authority);
         super::delegate::apply_reuse_idle_switch(&mut facts, reuse_switch);
         let holdings = worktree_holdings(&st);

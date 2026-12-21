@@ -139,14 +139,14 @@ bundle, a local update refuses to replace it with a bare executable.
 
 ## Optional OS process sandbox
 
-`torcho delegate` offers explicit opt-in OS process sandboxing while keeping
-ordinary runs unsandboxed (`disabled`) by default. Role configuration files do
-not declare sandbox policy (D1). When requested, the CLI flags are:
+The `run.delegate` RPC offers explicit opt-in OS process sandboxing while
+keeping ordinary runs unsandboxed (`disabled`) by default. Role configuration
+files do not declare sandbox policy (D1). When requested, the RPC parameters are:
 
-- `torcho delegate --sandbox readonly` or `torcho delegate --sandbox workspace-write-offline`
-- `torcho delegate --sandbox-git-commit` (D2: opt-in `.git` write when `git:commit=allow`)
-- `torcho delegate --sandbox-proxy-lock` (D4: opt-in single-file `cargo-window.lock` write)
-- `torcho delegate --sandbox-network` (opt-in outbound network when `net:outbound=allow`)
+- `sandbox: "readonly"` or `sandbox: "workspace-write-offline"`
+- `sandbox_git_commit: true` (D2: opt-in `.git` write when `git:commit=allow`)
+- `sandbox_proxy_lock: true` (D4: opt-in single-file `cargo-window.lock` write)
+- `sandbox_network: true` (opt-in outbound network when `net:outbound=allow`)
 
 The sandbox wraps only the managed PTY child process after role adapters run.
 It never wraps `herdr-core` or `holder`.
@@ -192,17 +192,17 @@ downgrades.
   enabled, a sandboxed worker can overwrite another repository's build
   artifacts. Serial builds remain mandatory across the shared target directory.
 - **D2 default no `.git` write**: `.git` stays non-writable unless
-  `torcho delegate --sandbox-git-commit` is passed and the snapshot grants `git:commit=allow`.
+  `sandbox_git_commit: true` is passed and the snapshot grants `git:commit=allow`.
   Enabling it allows writes to the linked worktree `git_dir` plus
   `<git_common_dir>/objects`, `refs`, and `logs` (which carries a residual risk
   of updating loose refs on other branches). The worktree `.git` pointer file,
   `hooks/`, `config`, and `config.worktree` remain unconditionally denied.
 - **D3 `packed-refs.lock` denial**: `<git_common_dir>/packed-refs` and
   `<git_common_dir>/packed-refs.lock` stay denied even with
-  `torcho delegate --sandbox-git-commit`. Git may print
+  `sandbox_git_commit: true`. Git may print
   `Unable to create '.../packed-refs.lock': Operation not permitted` during
   commit while exiting `0` with the commit persisted.
-- **D4 proxy lock guidance**: when `torcho delegate --sandbox-proxy-lock` is enabled, the
+- **D4 proxy lock guidance**: when `sandbox_proxy_lock: true` is set, the
   sandbox grants single-file write access only to `cargo-window.lock` and
   prepends `/usr/bin` to `PATH` so proxy wrapper scripts execute Apple system
   `/usr/bin/python3` without exposing conda directories.

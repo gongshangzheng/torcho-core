@@ -1403,3 +1403,49 @@ fn batch_launch_transactions_persist_intent_and_apply_outcomes() {
     assert!(store.state().agents["a1"].terminal_address.is_none());
     assert!(!store.state().worktree_bindings.contains_key("wt-1"));
 }
+
+#[test]
+fn failed_cmd_launch_records_failed_deterministic_result() {
+    use crate::orchestration::batch::{
+        BatchCommitInput, BatchCommitItem, BatchDefaults, BatchExecutionTarget, BatchItemOverride, BatchScopeKey,
+    };
+    let mut store = CoreStore::empty();
+    store.insert_node(node("n1", NodeState::Ready)).unwrap();
+    let scope = BatchScopeKey::new("core", "store", "req-cmd");
+    store
+        .state_mut()
+        .batches
+        .commit(&BatchCommitInput {
+            batch_id: "batch-cmd".into(),
+            scope: scope.clone(),
+            repo_id: "repo-1".into(),
+            changes: vec![],
+            defaults: BatchDefaults::default(),
+            items: vec![BatchCommitItem {
+                task: None,
+                overrides: BatchItemOverride { worktree_uuid: Some("wt-1".into()), ..Default::default() },
+                claim: None,
+                target: BatchExecutionTarget::Cmd { shell: "false".into() },
+                node_uuid: Some("n1".into()),
+                agent_uuid: None,
+                worktree_uuid: Some("wt-1".into()),
+                attempt: Some(0),
+            }],
+            source_sha256: Default::default(),
+            scope_digest: None,
+            now_ms: 1000,
+        })
+        .unwrap();
+    store.tx_batch_launch_intent(&scope, "n1", None, 0, "t4", 1001).unwrap();
+    let failed = store
+        .tx_batch_launch_finish(&scope, "n1", BatchItemState::Failed, Some(0), Some("spawn failed".into()), 1002)
+        .unwrap();
+    assert_eq!(failed.items[0].state, BatchItemState::Failed);
+    assert_eq!(store.state().nodes["n1"].state, NodeState::Failed);
+    let result = &store.state().deterministic_results["n1"];
+    assert!(result.ended);
+    assert_eq!(result.outcome, "failed");
+    assert_eq!(result.failure_reason.as_deref(), Some("spawn failed"));
+    assert!(result.exit_code.is_none());
+    assert_eq!(result.duration_ms, None);
+}

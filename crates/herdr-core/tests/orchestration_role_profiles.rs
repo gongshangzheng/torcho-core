@@ -520,9 +520,25 @@ fn caller_terminal_environment_inherits_parent_without_a_parent_flag() {
     let parent_address = parent["result"]["address"].as_str().expect("parent address").to_string();
     let (repo, leaf) = repo_with_leaf_title(&s, "repo-parent", 1, "Parent leaf");
 
-    let help = s.program(torcho_bin()).args(["delegate", "--help"]).output().expect("torcho help");
+    let help = s.program(torcho_bin()).args(["dispatch", "--help"]).output().expect("torcho help");
     assert!(help.status.success(), "help failed: {}", String::from_utf8_lossy(&help.stderr));
-    assert!(!String::from_utf8_lossy(&help.stdout).contains("--parent"), "delegate must not expose --parent");
+    assert!(!String::from_utf8_lossy(&help.stdout).contains("--parent"), "dispatch must not expose --parent");
+    let created = s
+        .program(torcho_bin())
+        .args([
+            "--json",
+            "workspace",
+            "create",
+            &repo.display().to_string(),
+            "ws-parent",
+            "branch/ws-parent",
+            "HEAD",
+        ])
+        .output()
+        .expect("workspace create");
+    assert!(created.status.success(), "workspace create failed: {}", String::from_utf8_lossy(&created.stderr));
+    let workspace: Value = serde_json::from_slice(&created.stdout).expect("workspace json");
+    let workspace_id = workspace["workspace_id"].as_str().expect("workspace id").to_string();
 
     let out = s
         .program(torcho_bin())
@@ -530,25 +546,27 @@ fn caller_terminal_environment_inherits_parent_without_a_parent_flag() {
         .env("HC_TERMINAL_SOCKET", s.socket())
         .args([
             "--json",
-            "delegate",
+            "dispatch",
             &repo.display().to_string(),
-            "demo",
-            &leaf,
+            "req-parent",
+            "--task",
+            &format!("openspec:demo:{leaf}"),
             "--role",
             "executor",
+            "--default-worktree",
+            &workspace_id,
             "--",
             "sh",
             "-c",
             "sleep 30",
         ])
         .output()
-        .expect("torcho delegate");
-    assert!(out.status.success(), "delegate failed: {}", String::from_utf8_lossy(&out.stderr));
-    let result: Value = serde_json::from_slice(&out.stdout).expect("delegate json");
-    let run_id = result["run"]["run_id"].as_str().expect("run id").to_string();
-    assert_eq!(result["run"]["parent_terminal"].as_str(), Some(parent_address.as_str()), "{result}");
-    let terminal = conn.call(71, "terminal.get", json!({"terminal": result["terminal"]}));
+        .expect("torcho dispatch");
+    assert!(out.status.success(), "dispatch failed: {}", String::from_utf8_lossy(&out.stderr));
+    let result: Value = serde_json::from_slice(&out.stdout).expect("dispatch json");
+    let dispatch_terminal = result["items"][0]["terminal"].as_str().expect("dispatch terminal");
+    let terminal = conn.call(71, "terminal.get", json!({"terminal": dispatch_terminal}));
     assert_eq!(terminal["result"]["parent"].as_str(), Some(parent_address.as_str()), "{terminal}");
-    kill_and_settle(&mut conn, &run_id);
-    let _ = conn.call(72, "terminal.kill", json!({"terminal": parent_address, "force": true}));
+    let _ = conn.call(72, "terminal.kill", json!({"terminal": dispatch_terminal, "force": true}));
+    let _ = conn.call(73, "terminal.kill", json!({"terminal": parent_address, "force": true}));
 }

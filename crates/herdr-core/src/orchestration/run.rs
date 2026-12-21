@@ -244,6 +244,7 @@ pub enum ClaimScope {
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct ClaimSnapshot {
     pub scope: ClaimScope,
     pub files: Vec<String>,
