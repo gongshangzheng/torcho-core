@@ -1,0 +1,73 @@
+#+TITLE: orchestration/decision-tree Spec Delta
+
+* Purpose
+
+以静态定义的问题树 ~DecisionTree~ 与挂在既有 ~Node~ 上的单快照游标 ~DecisionCursor~ 取代运行期临时决策记录，固化四个类型、四条静态校验规则、未决节点停留约束、可打断的一行未决重提格式与三个确定出口。
+
+* ADDED Requirements
+
+** Requirement: DecisionTree static definition is validated by four rules
+系统 SHALL 提供静态 ~DecisionTree~、~QuestionNode~、~NextTarget~ 与挂在 ~Node~ 上的 ~DecisionCursor~ 四类型，并在写入或载入时执行四条校验：无环、深度不超硬上限 3、无悬空引用、叶子动作属 ~continue~/~replan~/~cancel~/~escalate~。失败 MUST 返回对应类型化错误并拒绝定义，不自动修补；缺失 ~max_depth~ 取 3，值域 ~1..=3~；选项 slug 为语义化小写词。~DecisionCursor~ MUST 仅存于 ~NodeRow~ 与 ~decision_trees~ 单快照中。
+
+*** Scenario: Acyclic depth-bounded tree with valid leaf actions is accepted
+- *WHEN* 提交的 ~DecisionTree~ 从 ~root_id~ 出发无环、最大问题深度不超过声明的 ~max_depth~（~1..=3~）、所有引用均指向已存在问题节点且所有叶子动作属于四项白名单
+- *THEN* 静态校验通过，树定义写入 ~CoreStore~ 单快照的 ~decision_trees~，且 ~DecisionCursor~ 只存在于目标 ~NodeRow~ 的游标字段
+
+*** Scenario: Cycle, excessive depth, dangling reference, or invalid leaf action is rejected
+- *WHEN* 树定义包含环、~max_depth~ 大于 3 或实际深度超过 ~max_depth~、~root_id~ 或问题引用指向不存在节点，或叶子动作不在白名单
+- *THEN* 校验以对应的类型化错误拒绝该定义，单快照保持不变
+
+*** Scenario: Non-semantic option slug is refused
+- *WHEN* 选项 slug 为单字符、含大写或空格，或形如 UUID 或 32 位纯十六进制 ID
+- *THEN* 定义以 ~decision_tree_invalid_definition~ 拒绝且不写入任何树
+
+** Requirement: Node stays at the choice point while the cursor is unresolved
+只要 ~DecisionCursor~ 当前目标仍是 ~QuestionNode~，对应 ~Node~ SHALL 保持在选择阶段的 ~Waiting~ 状态，任何把该 ~Node~ 推进到 ~Active~、~Ready~、~Verifying~、~Completed~ 等后续执行状态的事件 MUST 被 ~decision_pending~ 拒绝。回答推进到下一 ~QuestionNode~ 时 SHALL 只更新当前问题与 ~chosen_path~，不得改变节点停留约束；只有三个确定出口之一发生时才允许解除该约束。
+
+*** Scenario: Execution transition is refused while a question is pending
+- *WHEN* ~Node~ 存在未决 ~DecisionCursor~ 时调用方提交 ~SignalReady~、~NormalTurnEnd~、~DeterministicCompleted~ 或其他进入执行态的转换
+- *THEN* 状态机以 ~decision_pending~ 拒绝该转换，节点与游标保持不变
+
+*** Scenario: Answering an intermediate question advances only the cursor
+- *WHEN* 调用方用当前问题声明过的 slug 回答且目标指向另一个问题节点
+- *THEN* ~chosen_path~ 追加该 slug，当前问题更新为下一问题，节点仍保持选择阶段等待状态
+
+** Requirement: Three deterministic exits converge the cursor
+系统 MUST 只通过三个确定出口解除选择阶段：(1) 到达叶子动作并在同一事务清理游标后执行白名单动作；(2) 主动上报 ~escalate~ 转入 ~Waiting(needs_authority)~ 并保留 ~Principal~ 所有者；(3) ~expires_at~ 到期后按 ~timeout_action~ 收敛，缺省为 ~escalate~。~escalate~ 出口 SHALL 在清理游标前保留 ~tree_id~ 与 ~chosen_path~ 作为恢复依据；动作映射固定为 ~continue~ 恢复 ~Active~、~replan~ 转 ~Ready~、~cancel~ 转 ~Cancelled~。~answer~ 在游标过期时 MUST 返回 ~decision_cursor_expired~ 且不推进，在 slug 未声明时 MUST 返回 ~unknown_decision_option~ 且不修改游标。
+
+*** Scenario: Leaf continue releases the node and clears the cursor
+- *WHEN* 回答落入叶子动作 ~continue~
+- *THEN* 节点离开 ~Waiting~ 并恢复执行，等待原因、游标与决策路径被清理，本次决策只产生这一确定结果
+
+*** Scenario: Explicit escalate and default timeout enter needs_authority
+- *WHEN* 调用方主动提交 ~escalate~，或 ~tick~ 在 ~now_ms >= expires_at~ 时发现树未声明其他超时动作
+- *THEN* 节点保持 ~Waiting~ 且等待原因变为需要权限，保留 ~tree_id~ 与 ~chosen_path~，游标清理后重复 ~tick~ 不再命中该节点
+
+*** Scenario: Expired cursor or unknown option is refused without advancing
+- *WHEN* 调用方对过期游标提交合法 slug，或对未过期游标提交未声明的 slug
+- *THEN* 分别返回 ~decision_cursor_expired~ 或 ~unknown_decision_option~，节点与游标保持不变
+
+** Requirement: Interruptions and tool checks keep the cursor while model can answer anytime
+等待回答期间用户消息、外部消息与模型工具查证 SHALL 不改变 ~DecisionCursor~，也不推进节点或清空问题；打断结束后模型 SHALL 可以在任意时刻提交当前问题声明过的 slug，无需等待独占回答者。
+
+*** Scenario: Tool check followed by model answer advances the cursor
+- *WHEN* 等待期间模型调用工具查证并收到外部打断消息，随后模型提交当前问题声明的合法 slug 且未超过 ~expires_at~
+- *THEN* 打断与查证不修改游标，随后提交的回答按树推进游标或触发叶子出口
+
+** Requirement: Machine re-prompts with exactly one pending-question line
+只要 ~DecisionCursor~ 仍指向未决问题，底层机器在后续流转输出与状态输出中 SHALL 只附加 1 行格式固定的未决问题提示：~decision pending: <tree_id>/<question_id> (<depth>/<max_depth>) | <prompt> | options: <slug1>, <slug2> | expires_at=<epoch_ms>~。该行 MUST 折叠 ~prompt~ 空白、按确定顺序列出选项且不包含历史问题或整棵树；未决状态消失后 MUST 不再出现。
+
+*** Scenario: Hint is one deterministic line without history
+- *WHEN* 当前游标位于深度 2 的问题节点且节点带有多行空白 prompt 与三个选项
+- *THEN* 后续流转与状态输出只出现一条单行提示，包含 ~tree_id~、~question_id~、深度、折叠后的 ~prompt~、按确定顺序排列的选项与 ~expires_at~，不重放历史问题或 ~chosen_path~
+
+** Requirement: Old decision path and tspec bridge are replaced without compatibility
+旧 ~DecisionRecord~ 系列类型、旧 ~core-state.json~ 的 ~decisions~ / ~decision_seq~ 表与 ~format_version~ 2 状态 MUST 被一步替换：~FORMAT_VERSION~ 升为 3，旧状态与旧字段 MUST 显式报错拒绝且不迁移。外部 ~tspec~ 边界适配 SHALL 只保留 CLI 解析，并把外部 pending decision 编译为深度 1、~tree_id = "tspec:<change>"~、~root_id = "tspec_pending"~、~timeout_action = escalate~ 的单问题树，全部外部 slug 映射为叶子动作 ~continue~；旧专用等待结构与直接改写 ~NodeRow~ 的路径 MUST 删除，不保留旧参数别名或兼容回退。
+
+*** Scenario: Legacy core state and legacy decision payloads are refused
+- *WHEN* 启动时 ~core-state.json~ 的 ~format_version~ 不为 3 或仍包含旧 ~decisions~ / ~decision_seq~ 字段
+- *THEN* 载入以 ~format_version_mismatch~ 或 ~recovery_required~ 显式拒绝，不执行迁移、翻译或默认值回填
+
+*** Scenario: External tspec pending decision compiles into a depth-one tree
+- *WHEN* ~tspec status~ 返回带合法 slug 选项的 pending decision
+- *THEN* 生成 ~tree_id = "tspec:<change>"~ 的深度 1 ~DecisionTree~，每个外部 slug 映射到叶子动作 ~continue~，无选项或非法 slug 按严格校验失败

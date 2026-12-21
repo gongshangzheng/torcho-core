@@ -1,0 +1,111 @@
+#+TITLE: orchestration/role-profiles Spec Delta
+
+* MODIFIED Requirements
+
+** Requirement: Role profiles resolve from two levels once at admission
+派发准入阶段 SHALL 解析工作角色的两级角色配置：用户级位于 ~$XDG_CONFIG_HOME/torcho/roles/<角色词>.md~，未设置 ~XDG_CONFIG_HOME~ 时回落 ~$HOME/.config/torcho/roles/<角色词>.md~；项目级位于 ~<checkout>/.torcho/roles/<角色词>.md~，存在时覆盖用户级同名文件。两级均缺失时 SHALL 使用核心拥有的内置角色契约作为有效角色正文，不加载技能并继续派发，运行仍写出角色说明文件。存在画像时 SHALL 把画像正文作为 ~## Profile supplement~ 追加在内置契约之后，不得替换或删除内置契约与禁止事项。文件存在但 frontmatter 格式非法或包含未知键时 SHALL 在准入阶段以 ~invalid_role_profile~ fail-closed 拒绝派发。解析结果 SHALL 在准入时固化，运行期间不回读。
+
+*** Scenario: Project profile overrides user profile
+- *WHEN* 同一个工作角色在用户级与项目级都存在配置文件
+- *THEN* 派发使用项目级画像作为补充，有效正文包含内置契约与项目级补充，项目级权限与技能清单覆盖用户级事实
+
+*** Scenario: Missing profiles use the builtin contract
+- *WHEN* 用户级与项目级角色配置文件都不存在
+- *THEN* 派发按内置契约成功继续，不加载技能，~TORCHO_ROLE_FILE~ 指向写出内置契约的角色说明文件，~TORCHO_SKILLS~ 为空字符串
+
+*** Scenario: Invalid frontmatter refuses before admission
+- *WHEN* 角色配置文件缺少 frontmatter、frontmatter 行无法解析或包含未知键
+- *THEN* 派发在准入阶段以 ~invalid_role_profile~ 拒绝并命名问题或未知键，未创建运行、工作区、终端或写域绑定
+
+*** Scenario: Parsed profile is not reread during the run
+- *WHEN* 运行启动后角色配置文件被修改或删除
+- *THEN* 该运行继续使用准入时固化的角色正文、权限与技能清单
+
+*** Scenario: Missing profiles use the builtin default
+- *WHEN* 用户级与项目级角色配置文件都不存在
+- *THEN* 派发按内置映射成功继续，不加载技能与角色说明，~TORCHO_ROLE_FILE~ 为空字符串
+
+** Requirement: Role profile frontmatter validates permission ceiling and skills
+角色配置文件 frontmatter SHALL 只识别 ~permission~ 与 ~skills~；未知键以 ~invalid_role_profile~ 拒绝并命名未知键与允许键。~permission~ SHALL 取三档 ~planner~、~reviewer~、~worker~ 且不得高于工作角色缺省封顶。八个合法工作角色为 ~architect~、~planner~、~executor~、~reviewer~、~explorer~、~verifier~、~writer~、~researcher~，封顶依次为 ~planner~、~planner~、~worker~、~reviewer~、~reviewer~、~worker~、~worker~、~reviewer~。越封顶、非法档位、非法技能名、含穿越段或控制字符的条目 MUST 在准入边界 fail-closed 拒绝；~coordinator~ 不是合法档位。
+
+*** Scenario: Lower permission is accepted
+- *WHEN* ~architect~ 的角色配置把 ~permission~ 设为 ~reviewer~
+- *THEN* 派发接受该配置，运行权限档位为 ~reviewer~ 且工作角色为 ~architect~
+
+*** Scenario: Raising a role above its ceiling is refused
+- *WHEN* ~reviewer~ 的角色配置把 ~permission~ 设为 ~planner~，或任意角色配置写 ~permission: coordinator~
+- *THEN* 派发以 ~invalid_role_profile~ 拒绝并命名该角色封顶或合法三档，未创建运行
+
+*** Scenario: Invalid skill entry or path traversal is refused
+- *WHEN* ~skills~ 条目包含 ~..~ 路径穿越段、NUL 或控制字符，或裸技能名不符合允许字符集
+- *THEN* 派发以 ~invalid_role_profile~ 拒绝并命名违规条目，未创建运行
+
+*** Scenario: Unknown frontmatter key is refused
+- *WHEN* 角色配置包含 ~permission~ 与 ~skills~ 之外的 frontmatter 键
+- *THEN* 派发以 ~invalid_role_profile~ fail-closed 拒绝并命名未知键与允许键，未创建运行
+
+*** Scenario: Unknown frontmatter key is ignored
+- *WHEN* 角色配置包含未识别的 frontmatter 键
+- *THEN* 该键被忽略，派发按已识别键继续
+
+** Requirement: Terminal labels, names, and parent inheritance use the torcho contract
+派发终端 SHALL 写入四个标签：~torcho.role=<工作角色词>~、~torcho.perm=<权限档位>~、~torcho.title=<标题>~、~torcho.run=<run_id>~，不写入旧键 ~orch.role~ 与裸键 ~run~。~torcho.title~ 取叶子任务标题，缺失时回退叶子 id，清理换行与控制字符并按字符安全截断至 80 字符以内。终端名 SHALL 为 ~<工作角色词>-<short>~，~short~ 取 run id 前 12 位。派发入口 ~torcho dispatch~ 与 ~run.delegate~ 参数 SHALL 不提供显式父终端参数，父终端仅经 ~$HC_TERMINAL_ID~ 自动继承。
+
+*** Scenario: Labels are written and old keys are absent
+- *WHEN* 运行终端启动后被读取标签
+- *THEN* 终端携带 ~torcho.role~、~torcho.perm~、~torcho.title~、~torcho.run~，不含 ~orch.role~ 与裸键 ~run~
+
+*** Scenario: Title cleans control characters and truncates safely
+- *WHEN* 叶子任务标题包含换行、控制字符或超过 80 个字符
+- *THEN* ~torcho.title~ 清除换行与控制字符并按字符边界截断到 80 字符以内；标题缺失时使用叶子 id
+
+*** Scenario: Terminal name carries work role and short id
+- *WHEN* 一个工作角色为 ~executor~ 的运行启动
+- *THEN* 终端名为 ~executor-<short>~，其中 ~short~ 为 run id 前 12 位
+
+*** Scenario: Parent terminal is inherited without an explicit flag
+- *WHEN* 协调者在终端环境中携带 ~$HC_TERMINAL_ID~ 执行 ~torcho dispatch~
+- *THEN* 运行终端的 ~parent~ 指向该调用方终端，~torcho dispatch~ 与 ~run.delegate~ 参数中不存在 ~--parent~ 字段
+
+*** Scenario: Session boundary is documented
+- *WHEN* 代理阅读监督手册的会话边界章节
+- *THEN* 手册声明日常编排使用主核心 ~default~ 会话，并禁止另起旁路 ~HC_SESSION~，侧边栏无孤儿分组
+
+* ADDED Requirements
+
+** Requirement: Built-in role contracts are core-owned and profiles supplement them
+八个合法工作角色 SHALL 各自拥有 ~torcho-core~ 内置契约，覆盖职责、读写边界、禁止事项与唯一的共享报告契约；共享报告契约固定使用 ~Conclusion:~、~Evidence:~ 与 ~Uncovered:~ 标签且只注入说明，不改变输出捕获、验收或验证。角色集合保持封闭；画像正文只能作为 ~## Profile supplement~ 追加，不能删除或替换内置契约；未知 frontmatter 键以 ~invalid_role_profile~ 显式拒绝。~architect~ 契约保持仓库只读且仅允许写 ~AGENTS.md~，~planner~ 负责 ~.torcho/tspec/~ 规划与任务状态编排，~researcher~ 只读且不写文件；~verifier~ 承担独立验收且不作为自己的驱动者签核。
+
+*** Scenario: Missing profile still provides the full contract
+- *WHEN* 一个合法角色既没有用户级画像也没有项目级画像，执行派发
+- *THEN* 有效角色正文包含该角色的职责、读写边界、禁止事项与唯一的共享报告契约，运行仍写出角色说明文件
+
+*** Scenario: Profile supplement is additive
+- *WHEN* 用户级或项目级画像提供角色正文
+- *THEN* 有效角色正文先包含内置契约与共享报告契约，再以 ~## Profile supplement~ 包含画像正文；内置禁止事项与唯一报告契约保持不变
+
+*** Scenario: Architect and planner boundaries remain distinct
+- *WHEN* 读取 ~architect~ 与 ~planner~ 的内置契约
+- *THEN* ~architect~ 保持仓库只读且仅允许写 ~AGENTS.md~，~planner~ 负责规划与任务状态编排，报告契约不改变任何验收或验证结果
+
+** Requirement: Lowered profile permission governs in-run operations
+准入时固化的有效权限 SHALL 治理该运行的 RPC 角色门禁与离线 ~torcho authority roles~ 输出，而不改变工作角色与生命周期缺省。把 ~planner~ 或 ~architect~ 画像下调到 ~reviewer~ 或 ~worker~ SHALL 移除 ~delegate~ 与 ~workspace.create~ 权限；有效权限低于目标工作角色预设时委托 SHALL 被拒绝。委托采用双钥匙：调用方必须持有 ~can_delegate~，目标预设含 ~can_delegate = Allow~ 时还必须持有 ~can_grant_delegation~。
+
+*** Scenario: Lowered permission removes operations
+- *WHEN* 一个 ~planner~ 运行以画像 ~permission: reviewer~ 获准
+- *THEN* 该运行不能调用 ~run.delegate~ 或 ~workspace.create~，拒绝为 ~role_denied~，工作角色仍为 ~planner~
+
+*** Scenario: Target above caller permission is refused
+- *WHEN* 有效权限为 ~reviewer~ 的调用方委托有效权限为 ~planner~ 的目标角色
+- *THEN* 委托被拒绝并命名目标工作角色与超出调用方有效权限的原因
+
+** Requirement: Offline role output reports the delegation matrix
+~torcho authority roles <role>~ SHALL 在不连接守护进程、不需要令牌的情况下输出该工作角色的已解析契约与画像：来源路径与级别、由内置契约与剖面补充构成的有效正文、有效权限、生命周期缺省、解析后的技能路径、权限允许与拒绝的操作，以及委托矩阵（~delegation.can_delegate~、~delegation.can_grant_delegation~、~delegation.targets~、~delegation.delegation_targets~ 与 ~architect~ 的建议 ~delegation.guidance~）。无角色参数时列出全部合法工作角色；~--checkout <path>~ 读取另一检出目录的画像；~--json~ 输出同一结构化事实；缺失画像仍显示内置契约与 ~source: none~。
+
+*** Scenario: Offline report includes delegation keys and targets
+- *WHEN* 用户运行 ~torcho authority roles planner --json~ 且没有运行中的核心
+- *THEN* 命令离线返回内置契约、有效权限 ~planner~、允许与拒绝的操作以及仅含下级工作角色的委托矩阵，不发起 RPC
+
+*** Scenario: Missing profile still reports a full contract
+- *WHEN* 某工作角色没有用户级或项目级画像
+- *THEN* 输出显示内置契约正文、画像来源 ~none~ 与缺省权限封顶

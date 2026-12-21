@@ -1,0 +1,99 @@
+#+TITLE: orchestration/group-collaboration Spec Delta
+
+* Purpose
+
+定义 ~Group~ 作为模式绑定的共享协作域：三种闭集模式、创建前客观验收门禁、~claim_board~ 的亲和度与原子 CAS 认领、~best_of_n~ 的并行隔离 Worktree 择优、~joined_seq~ 水位、~Waiting~ 不自动唤醒、唯一群主与轻量状态指针。
+
+* ADDED Requirements
+
+** Requirement: Group modes are a closed set with one owner and a mandatory acceptance gate
+每个 ~Group~ SHALL 持久化唯一非空 ~owner_agent_uuid~、必填非空 ~title~、可选 ~description~ 与闭集模式 ~hierarchical~、~claim_board~、~best_of_n~，状态闭集为 ~Active~、~Waiting~、~Archived~。~claim_board~ 与 ~best_of_n~ 在创建前 MUST 绑定非空客观验收标准 ~acceptance_gate~（测试、检查命令或独立验证者），缺少或空白时以 ~acceptance_required~ 拒绝创建且零副作用；~owner_agent_uuid~ 为空以 ~owner_required~ 拒绝。~title~ 与 ~description~ 只在 ~Active~ 或 ~Waiting~ 由群主更新，~Archived~ 拒绝任何更新。未知模式或未声明状态转换 MUST 返回 ~invalid_transition~。
+
+*** Scenario: claim_board or best_of_n without an objective gate is refused
+- *WHEN* 调用方创建 ~claim_board~ 或 ~best_of_n~ 的 ~Group~ 且未提供非空 ~acceptance_gate~
+- *THEN* 创建以 ~acceptance_required~ 拒绝，不写入 Group、不启动 Worker
+
+*** Scenario: Hierarchical group requires only an owner and title
+- *WHEN* 调用方创建 ~hierarchical~ 的 ~Group~ 并给出非空群主与标题且省略验收门禁
+- *THEN* 创建成功并持久化模式、群主、标题与成员集合
+
+*** Scenario: Missing owner or archived update is refused
+- *WHEN* 创建请求省略群主，或对 ~Archived~ 的 Group 修改标题或描述
+- *THEN* 分别返回 ~owner_required~ 或 ~invalid_transition~，持久化状态不变
+
+** Requirement: Hierarchical mode coordinates through owner and persistent parent tree
+~hierarchical~ 模式 SHALL 复用持久化 ~parent_agent_uuid~ 与独立验证者完成规划-执行-验收分层协作，由唯一 ~owner_agent_uuid~ 协调成员与唤醒。~Agent~ 的 ~parent_agent_uuid~ SHALL 不可变；重启对账 MUST 校验每个非空父引用存在且无环，悬空或成环引用以 ~parent_integrity_error~ 拒绝启动并进入恢复屏障，不静默修复或重挂父节点。
+
+*** Scenario: Parent lists children and child reports its parent
+- *WHEN* 父 Agent 派出多个子 Agent 且部分已退出，调用父查子与子查父
+- *THEN* 父查子按可选状态过滤返回子 Agent UUID、句柄与状态，子查父返回父 Agent 的 UUID 与状态
+
+*** Scenario: Dangling or cyclic parent pointers fail startup
+- *WHEN* 持久化状态中的 ~parent_agent_uuid~ 指向不存在的 Agent 或形成环
+- *THEN* 启动对账以 ~parent_integrity_error~ 拒绝并保持恢复屏障，不重挂、不删除
+
+** Requirement: claim_board claims Ready leaves atomically through Admission CAS
+~claim_board~ 认领 SHALL 校验 Group 为 ~claim_board~ 且 ~Active~、有非空 ~acceptance_gate~、认领者为成员、目标为未预留的 ~Ready~ 节点。亲和度 MUST 要求 ~permission_matches~ 且存在 ~newlyReady~ 依赖或共享模块/文件亲和度，否则 ~affinity_mismatch~。通过后以单一 ~AdmissionTx~ 携带 ~expected_node_revision~、~expected_agent_revision~、~admission_id~ 与 ~worktree_uuid~ 提交行级 CAS；失配 MUST 返回 ~revision_conflict~ 或 ~reservation_conflict~ 并回滚，仅一个认领者成功；其他模式以 ~invalid_transition~ 拒绝。
+
+*** Scenario: newlyReady dependent or module-affinity leaf is claimed
+- *WHEN* ~Active~ ~claim_board~ 成员以匹配权限、未预留的 ~Ready~ 叶子及有效依赖链接或文件亲和度提交认领，且 revision 与预期一致
+- *THEN* ~AdmissionTx~ 原子提交节点与代理 revision 并返回新 revision 与预期 attempt，其他成员不能再认领同一叶子
+
+*** Scenario: Unrelated leaf fails affinity
+- *WHEN* 认领者与目标叶子既无依赖链接也无共享模块或文件亲和度，或权限不匹配
+- *THEN* 认领以 ~affinity_mismatch~ 拒绝且不改变节点、代理或队列
+
+*** Scenario: Concurrent claims of one leaf admit only one winner
+- *WHEN* 两个成员用相同的预期 revision 并发认领同一个未预留叶子
+- *THEN* 至多一个 ~AdmissionTx~ 成功，另一个返回 revision 或预留冲突并回滚
+
+** Requirement: best_of_n launches parallel isolated worktrees and converges on the gate
+~best_of_n~ 启动 SHALL 要求 Group 为 ~Active~、模式为 ~best_of_n~、存在非空 ~acceptance_gate~，并至少提供两个互异、无重复的候选 Worktree UUID；否则以 ~invalid_transition~ 或 ~acceptance_required~ 拒绝且不启动候选。通过后每个候选 SHALL 在各自隔离 Worktree 中并行运行同一目标，不得共享未提交工作树；收敛时群主 SHALL 依据客观验收结果选择胜者，不凭主观叙述改写候选事实，落选候选的 Worktree 销毁或保留遵循既有清理规则，不覆盖胜者结果。
+
+*** Scenario: Fewer than two distinct candidate worktrees is refused
+- *WHEN* ~best_of_n~ 启动只给一个候选 Worktree 或重复的同一 Worktree UUID
+- *THEN* 启动以 ~invalid_transition~ 拒绝，不创建并行候选
+
+*** Scenario: Parallel candidates converge by objective gate
+- *WHEN* 三个隔离候选在各自 Worktree 中运行并产生不同结果
+- *THEN* 每个候选保留各自的验收证据，群主按客观门禁选择唯一胜者，落选证据仍可查证
+
+** Requirement: Waiting never auto-wakes and only the owner may wake
+~Waiting~ 状态的 ~Group~ 收到新消息时 SHALL 只把消息写入历史，MUST NOT 生成任何投递或唤醒意图。只有 ~owner_agent_uuid~ 能通过 ~Wake~ 事件把 ~Waiting~ 组恢复为 ~Active~；非群主或由入站消息触发的唤醒 MUST 以 ~owner_required~ 拒绝。~Archived~ 组拒绝新成员与新消息并保持终态。
+
+*** Scenario: Waiting group stores history only
+- *WHEN* ~Waiting~ 组的成员向看板发送消息
+- *THEN* 消息按序追加到历史，但没有任何成员收到投递或终端唤醒
+
+*** Scenario: Only the owner wakes a waiting group
+- *WHEN* 非群主成员尝试唤醒 ~Waiting~ 组，随后群主提交 ~Wake~
+- *THEN* 非群主请求以 ~owner_required~ 拒绝且组保持 ~Waiting~，群主的 ~Wake~ 将组转为 ~Active~ 并递增 revision
+
+** Requirement: joined_seq watermark limits default reads and waits
+每个组成员 SHALL 记录不可变加入水位 ~joined_seq~，记录其加入时的当前消息序号；重入群 SHALL 记录新水位而不是沿用旧值。默认读取与等待 SHALL 从 ~joined_seq~ 起算，请求早于该水位的 ~since~ MUST 以 ~historical_read_denied~ 拒绝，除非调用方提供经审计的 ~historical_read_grant~ 授权放行。消息投递 MUST 排除发信人自己，并且只投递给 ~joined_seq~ 小于消息序号的成员。
+
+*** Scenario: Pre-join history is refused without an audited grant
+- *WHEN* 成员请求从早于其 ~joined_seq~ 的 ~since~ 读取或等待且没有审计授权
+- *THEN* 请求以 ~historical_read_denied~ 拒绝并提示省略 ~--since~ 或申请授权
+
+*** Scenario: Default reads and broadcasts clamp to the watermark
+- *WHEN* 成员省略 ~since~ 读取，随后另一成员发送消息
+- *THEN* 读取只返回从该成员 ~joined_seq~ 起的消息，发送者不收自己的投递，加入前的成员水位也不会收到其加入前消息
+
+** Requirement: Waiting groups and boards expose lightweight state pointers
+默认查询与回报 SHALL 返回轻量状态指针而非完整日志或 diff：~CompactAgentSummary~ 与 ~CompactNodeReport~ 包含实体 UUID、状态、单行摘要与可选 ~pointer~，摘要与指针为单行且按字符截断到不超过 120 字符，超出部分以省略号标注。详情仅在调用方显式请求时展开；组内看板只传递消息指针与序号，不在默认结果中内联完整历史。
+
+*** Scenario: Default projection is one bounded line
+- *WHEN* 调用方以默认参数读取代理或节点回报且正文超过 120 字符并包含换行
+- *THEN* 响应只含单行不超过 120 字符的摘要与可选指针，换行折叠，不内联完整日志
+
+** Requirement: Collaboration selection hints are one line on three surfaces
+协作选型评估 SHALL 依据并行可做叶子数、是否存在客观验收门禁、强依赖、探索不确定性与共享跨子代理契约给出 ~single_agent~、~single_subagent~、~hierarchical~、~claim_board~ 或 ~best_of_n~ 建议。只有 ~graph~、~report~ 与 ~decide~ 三个表面可输出提示，提示为单行且不超过 120 字符；在 ~decide~ 表面且不在任何 Group 内时 MUST NOT 提及 ~Group~。提示只是建议，不替代权限门禁或验收前提。
+
+*** Scenario: Multiple ready leaves with an acceptance gate suggest claim_board
+- *WHEN* 调用方在两个以上并行可做叶子且存在客观验收门禁时读取 ~torcho graph~ 结果
+- *THEN* 输出末尾附带一行不超过 120 字符的 ~claim_board~ 建议，不改变执行模式
+
+*** Scenario: Decide outside a group never mentions Group
+- *WHEN* 调用方不在任何 Group 内读取 ~decide~ 表面提示
+- *THEN* 不返回任何提及 ~Group~ 的行

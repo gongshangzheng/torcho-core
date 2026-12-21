@@ -1,0 +1,31 @@
+#+TITLE: orchestration/direct-delegate Spec Delta
+
+* MODIFIED Requirements
+
+** Requirement: Direct delegation has an explicit request mode
+~torcho dispatch~ SHALL 通过 direct 任务选择器或显式 direct 项接受直传任务，取代已删除的 ~torcho delegate~ 命令；~run.delegate~ RPC 保持等义 direct 字段。直传项 SHALL 要求非空程序 argv（仅 ~prompt~ 或 ~cmd~ 的运行期项除外），允许可选 ~--title~、重复 ~--resource~ 与既有 ~--role~、~--accept~ 和生命周期选项；直传 SHALL 拒绝 ~change~ 或 ~leaf_id~ 的图模式字段，图模式 SHALL 拒绝直传专用字段，直传 SHALL NOT 调用规格 CLI。~checkout~ SHALL 解析到已登记仓库的非裸 Git 工作区，该工作区可不含 ~openspec/~。
+
+*** Scenario: Registered checkout works without OpenSpec
+- *WHEN* 调用方对已登记且不含 ~openspec/~ 的 Git 工作区通过 ~torcho dispatch~ 提交直传项，core 的 ~PATH= 中也无 OpenSpec，且准入条件满足
+- *THEN* 程序按所给 argv 在独立工作区启动，返回新运行、终端、工作区与写域绑定，记录保留可选标题
+
+*** Scenario: Invalid request mode or checkout refuses before provisioning
+- *WHEN* CLI 或直接 RPC 混用图参数与直传参数、省略必要的标识或程序，或者直传使用未登记的非裸 Git 工作区
+- *THEN* 请求拒绝并命名问题；未登记仓库返回 ~repo_not_registered~，上述拒绝均不创建运行、工作区、终端或写域绑定
+
+*** Scenario: Legacy torcho delegate command is gone
+- *WHEN* 用户运行 ~torcho delegate~
+- *THEN* CLI 报告未知子命令，直传只通过 ~torcho dispatch~ 提交，不提供兼容别名或静默回退
+
+* ADDED Requirements
+
+** Requirement: Runtime Nodes without a task identity stay outside the direct task namespace
+省略任务标识且仅携带 ~prompt~ 或 ~cmd~ 的派发项 SHALL 创建运行期 ~Node~，MUST NOT 构造假的直传任务键，也不得占用直传任务标识命名空间；运行期节点只通过 ~node_uuid~ 与批次项结果标识。包含直传任务键的项 SHALL 继续使用直传命名空间、显式写域声明与重复活跃标识拒绝规则。
+
+*** Scenario: Prompt-only runtime node consumes no direct task key
+- *WHEN* 调用方提交只有 ~prompt~ 且无任务标识的项，同时另一项使用相同假想文本作为直传任务键
+- *THEN* 二者不冲突，运行期节点不出现在直传任务键索引中
+
+*** Scenario: cmd-only runtime node needs no direct task identity
+- *WHEN* 调用方提交只有 ~cmd~ 的项且省略任务标识
+- *THEN* 请求按确定性命令目标处理，不要求任务 id，不生成直传任务身份或图叶绑定

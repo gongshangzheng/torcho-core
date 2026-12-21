@@ -1,0 +1,36 @@
+#+TITLE: orchestration/single-core-daemon Spec Delta
+
+* Purpose
+
+固化单一 ~torcho~ 核心守护进程与单一写者 CAS 存储模型：~core-state.json~（~format_version = 3~）是核心实体的唯一事实来源，不启动第二个编排守护进程，旧表文件与旧格式失败关闭。
+
+* ADDED Requirements
+
+** Requirement: One torcho core daemon owns the single-writer CAS store
+一个 ~torcho~ 核心守护进程 SHALL 独占唯一单写者 CAS 存储 ~core-state.json~（~format_version = 3~），持久化 ~nodes~、~agents~、~groups~、~outbox~、~worktree_bindings~、~handoffs~、~decision_trees~、~handle_seq~、~batches~ 与内嵌运行记录。所有变更 SHALL 通过 ~Admission~、~DispatchStart~、~QueueRemoval/HeadEnded~ 与 ~AgentExit~ 四个命名后端事务以行级 ~revision~ CAS 提交多行变更与持久化 outbox 意图，任一前置或 CAS 失配 MUST 整事务回滚；过期意图按 token 记录 ~stale_intent~ 且不改状态。系统 MUST NOT 启动第二个编排守护进程、外部 ~swarm~ 进程或独立看板锁文件。
+
+*** Scenario: Conflicting transaction rolls back atomically
+- *WHEN* 一个命名事务提交时目标节点或代理的 ~revision~ 已变化
+- *THEN* 整个事务回滚，状态、~revision~ 与队头 token 均不发生变化
+
+*** Scenario: Single daemon serves all entities
+- *WHEN* 同时操作节点、代理、组、决策树与看板
+- *THEN* 所有记录都在同一个守护进程的同一个 ~core-state.json~ 快照中提交与读取，没有第二个守护进程或旁路状态文件
+
+** Requirement: Outbox replay is idempotent and never duplicates side effects
+后端事务持久化的 outbox 意图 SHALL 以幂等键标识，重放在已应用时保持已应用状态，不得重复投递、重复唤醒或重复删除；对已过期的意图 SHALL 记录为过期而不是重新执行。
+
+*** Scenario: Replayed delivery intent is not duplicated
+- *WHEN* 一个已应用的 ~DeliverMessage~ 意图在重启后再次被处理
+- *THEN* 它保持已应用状态，不产生第二次消息投递或唤醒
+
+** Requirement: Legacy table files and format mismatches fail closed
+~runs.json~、~leases.json~、~workspaces.json~ 代表的旧多表布局 SHALL 从基线契约中退役，不再作为核心事实来源。加载状态时检测到旧格式表文件或 ~core-state.json~ 的 ~format_version~ 不等于 3 或含旧 ~decisions~ / ~decision_seq~ 字段 MUST 以 ~legacy_format_refused~、~format_version_mismatch~ 或 ~recovery_required~ 拒绝并进入恢复屏障，不提供静默翻译、默认值回填、双写或兼容回退。
+
+*** Scenario: Legacy state files are refused on startup
+- *WHEN* 守护进程启动检测到旧格式运行态表文件或版本不匹配的 ~core-state.json~
+- *THEN* 启动返回类型化格式错误并停留在恢复屏障，要求人工备份或显式切换
+
+*** Scenario: Missing core state starts empty
+- *WHEN* 守护进程启动且没有任何核心状态文件
+- *THEN* 以 ~format_version = 3~ 的空状态启动，读取旧表名不构成契约要求

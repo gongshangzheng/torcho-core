@@ -1,0 +1,63 @@
+#+TITLE: orchestration/workspace-management Spec Delta
+
+* MODIFIED Requirements
+
+** Requirement: One fixed worktree root
+工作区根目录 SHALL 只从配置 ~config.toml~ 的 ~worktree_root~ 或环境变量 ~TORCHO_WORKTREE_ROOT~ 解析，环境变量优先；两者都未设置时 ~workspace.create~ 与派发（~run.delegate~ / ~torcho dispatch~）SHALL 以 ~worktree_root_unconfigured~ 拒绝且不创建目录或记录，普通终端与只读操作继续可用。退役变量 ~HC_ORCH_WORKTREE_ROOT~ SHALL NOT 被读取为配置来源，也不提供兼容别名；仅设置旧变量时按未配置处理。
+
+*** Scenario: Environment override takes precedence over config
+- *WHEN* ~config.toml~ sets ~worktree_root~ and ~TORCHO_WORKTREE_ROOT~ is set to another absolute path
+- *THEN* ~workspace.create~ and dispatch resolve ~worktree_root~ from ~TORCHO_WORKTREE_ROOT~
+
+*** Scenario: Unconfigured root refuses fail-closed
+- *WHEN* neither ~TORCHO_WORKTREE_ROOT~ nor ~worktree_root~ in ~config.toml~ is configured
+- *THEN* ~workspace.create~ and dispatch refuse with ~worktree_root_unconfigured~ without creating directories or records
+
+*** Scenario: The retired worktree-root variable is not consulted
+- *WHEN* only ~HC_ORCH_WORKTREE_ROOT~ is set and no config root exists
+- *THEN* workspace creation and dispatch refuse with ~worktree_root_unconfigured~
+
+
+*** Scenario: Creation lands under the root
+- *WHEN* ~worktree_root~ is configured as ~/worktrees~ and a workspace is created for repository ~torcho-core~ with name ~mussel~
+- *THEN* its path is ~/worktrees/torcho-core/mussel~ inside the configured root, with no repeated repository segment
+
+*** Scenario: Outside path refused
+- *WHEN* a requested path or ~root~ parameter resolves outside the configured ~worktree_root~
+- *THEN* the refusal is typed, and neither directories nor a record are created
+
+*** Scenario: NUL in a path or name is refused
+- *WHEN* a repository slot name, workspace name, configured root, or requested root contains a NUL byte
+- *THEN* the operation refuses with a typed refusal and creates no directories or records
+
+*** Scenario: Isolated tests configure the same root without a bypass
+- *WHEN* an integration test sets ~TORCHO_WORKTREE_ROOT~ or test ~config.toml~ ~worktree_root~ to a directory under its ~/var/tmp~ session root
+- *THEN* creation and containment checks execute through the exact production path without any production bypass switch
+
+*** Scenario: The old worktree-root variable is not consulted
+- *WHEN* only the retired worktree-root environment variable is set and no config root exists
+- *THEN* workspace creation refuses with ~worktree_root_unconfigured~ and no directory is created
+
+*** Scenario: Existing records keep their recorded paths
+- *WHEN* a workspace record written before the single-repository-slot layout stores a deeper path
+- *THEN* workspace list, handover, and removal operations use the recorded path unchanged, and no existing worktree is moved or deleted
+
+** Requirement: Corrupted workspace table fails closed
+当守护进程的工作区表不能读取或解析时，守护进程 SHALL 保留损坏数据在磁盘上不重命名，不创建备份别名，且 ~workspace.create~ 与派发 SHALL 以 ~unavailable~ fail-closed 拒绝并命名不可读的工作区表，~torcho doctor~ 报告该表不可读。只有缺失工作区表 SHALL 以空表启动。基线不再指定旧 ~workspaces.json~ 表文件名作为契约。
+
+*** Scenario: Malformed workspace table stays on disk and blocks mutations
+- *WHEN* the daemon starts with an unreadable or malformed workspace table
+- *THEN* the corrupted data remains un-renamed on disk, ~workspace.create~ and dispatch refuse fail-closed with ~unavailable~, and ~torcho doctor~ reports the unreadable table
+
+*** Scenario: Missing workspace table starts empty
+- *WHEN* the daemon starts with no persisted workspace table
+- *THEN* the workspace table starts empty and ready for repository registration
+
+
+*** Scenario: Malformed workspaces file stays on disk and blocks mutations
+- *WHEN* the daemon starts with a malformed workspace table
+- *THEN* the corrupted data remains un-renamed on disk with no backup alias, ~workspace.create~ and dispatch refuse fail-closed with ~unavailable~ naming the unreadable table, and ~torcho doctor~ reports it
+
+*** Scenario: Missing workspaces file starts empty
+- *WHEN* the daemon starts with no persisted workspace table
+- *THEN* the workspace table starts empty and ready for repository registration

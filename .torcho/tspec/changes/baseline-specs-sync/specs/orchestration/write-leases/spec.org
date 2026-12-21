@@ -1,0 +1,58 @@
+#+TITLE: orchestration/write-leases Spec Delta
+
+* REMOVED Requirements
+
+** Requirement: Lease record fields
+Reason: The separate lease table and its record fields are retired; write exclusion is carried by the single-writer core state's Worktree binding and admission write-scope conflict rules.
+
+** Requirement: Acquisition binds a live terminal
+Reason: There is no separate lease acquisition step or lease table; admission binds an Agent to a Worktree through CAS and terminal ownership.
+
+** Requirement: The token is delivered to the terminal only
+Reason: Lease tokens are retired from the contract; run capabilities and TORCHO_* variables carry the per-run identity.
+
+** Requirement: A fresh identity per acquisition
+Reason: Lease generations are retired; Worktree binding, Agent identity, and monotonic run attempts carry exclusive identity.
+
+** Requirement: One decision point under the core state lock
+Reason: Lease decisions are replaced by the named backend transactions and row-level revision CAS in ~core-state.json~.
+
+** Requirement: Three classification buckets
+Reason: Lease state buckets no longer exist; Worktree binding and Node/Agent state transitions own exclusivity and recovery.
+
+** Requirement: Expiry is not evidence
+Reason: Lease expiry is retired with the lease table.
+
+** Requirement: Audited deletion order
+Reason: Audited deletion of the lease record and its ~leases.json~ atomic replacement are retired with the lease table.
+
+** Requirement: An unconfirmable deletion raises the recovery barrier
+Reason: Lease deletion no longer exists; format or state corruption in ~core-state.json~ raises the recovery barrier instead.
+
+** Requirement: The barrier stops five operations
+Reason: The lease-specific five-operation barrier is retired; the single store's recovery barrier blocks mutations.
+
+** Requirement: Only a person clears the barrier
+Reason: Superseded by the single core store's recovery barrier policy; no lease-specific barrier applies.
+
+** Requirement: Human-discretion release
+Reason: Discretionary lease release is retired with the lease table.
+
+** Requirement: Release has one implementation
+Reason: Lease release paths are retired; no lease release implementation remains in the baseline contract.
+
+** Requirement: Startup scans the lease audit log for incomplete deletions
+Reason: The lease audit log and ~leases.json~ file are retired; startup reconciles the single-writer core state and outbox instead.
+
+* ADDED Requirements
+
+** Requirement: Write exclusion is owned by worktree binding and admission CAS
+写域互斥 SHALL 由单一写者核心状态中的 Worktree 一对一绑定与准入写域冲突规则承担，不再存在独立的写租约表、~leases.json~ 文件、租约令牌或租约代次契约。同一未退出 Agent 不得绑定已被另一 Agent 持有的 Leased Worktree；冲突 SHALL 在准入前以类型化持有者冲突拒绝并报告当前唯一持有者，不创建运行、终端或第二绑定。写域覆盖检查与资源互斥在准入时按冻结声明执行。
+
+*** Scenario: Second unexited agent targeting a leased worktree is refused
+- *WHEN* 另一个 Agent 试图绑定已由未退出 Agent 持有的 Worktree
+- *THEN* 准入以类型化 ~invalid_transition~ 拒绝并报告当前唯一持有者，不创建运行或终端
+
+*** Scenario: No lease table is required
+- *WHEN* 运行被准入并绑定 Worktree
+- *THEN* 排他事实只出现在单一核心状态的 Worktree 绑定与代理记录中，不存在独立的租约表文件

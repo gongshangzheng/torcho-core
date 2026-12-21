@@ -1,0 +1,67 @@
+#+TITLE: orchestration/admission-scheduling Spec Delta
+
+* MODIFIED Requirements
+
+** Requirement: Write-domain arbitration over repository-relative globs
+写域声明 SHALL 来自图叶的 ~:FILES:~ 条目、直传项的 ~files~ 模式列表或显式整仓声明 ~whole_repository~；每个声明条目按仓库相对 glob 读取，同仓两个运行 SHALL 在声明模式语言相交时冲突，无法证明不相交 SHALL 计为冲突。~:RESOURCES:~ token 无论写域如何 SHALL 保持互斥。~:FILES:~ 不再要求出现在每个叶子属性中。
+
+*** Scenario: Overlapping scopes conflict
+- *WHEN* a running run declares ~crates/herdr-core/src/api.rs~ and a ready leaf or direct item declares the same path
+- *THEN* the candidate is reported in conflict with that run and is not admitted
+
+*** Scenario: A glob and a path inside it conflict
+- *WHEN* a running run declares ~crates/herdr-core/src/orchestration/**~ and a ready leaf declares ~crates/herdr-core/src/orchestration/graph.rs~
+- *THEN* the candidate is reported in conflict with that run and is not admitted
+
+*** Scenario: Disjoint scopes do not conflict
+- *WHEN* a running run declares ~crates/herdr-core/src/orchestration/graph.rs~ and a ready leaf declares ~crates/herdr-core/src/orchestration/admission.rs~
+- *THEN* the two are reported as disjoint and the leaf is eligible
+
+
+*** Scenario: A conflict names what to wait for
+- *WHEN* a leaf is refused for a write-domain conflict
+- *THEN* the refusal names the holding run, the intersecting pattern pair, and the command that waits for that run
+
+** Requirement: Missing and unprovable write scopes
+图叶在没有 ~:FILES:~ 条目时 SHALL 视为不声明写域且不与任何写域冲突，~:FILES:~ 不是强制属性。声明了无法证明留在仓库内的 ~:FILES:~ 条目的叶子 SHALL 视为声明整仓并与所有其他叶子冲突。直传项（含 ~prompt~ 或 ~cmd~ 运行期节点之外的直传任务）SHALL 必须显式声明恰好一种写域：一个或多个证明过的 ~files~ 模式，或 ~whole_repository~；两者都缺、同时出现、显式空 ~files~ 或无法证明的模式 MUST 在准入前以 ~invalid_params~ 拒绝。
+
+*** Scenario: Missing leaf scope declares no write domain
+- *WHEN* a ready leaf declares no ~:FILES:~ entries
+- *THEN* it is reported with no write-domain conflict against any non-terminal run or other ready leaf, and only its ~:RESOURCES:~ tokens can serialize it
+
+*** Scenario: An unprovable leaf scope conflicts with everything
+- *WHEN* a declared ~:FILES:~ entry is absolute, leaves the repository root, or contains an exclusion marker
+- *THEN* the leaf's whole scope is reported as unprovable and it conflicts with every other leaf
+
+*** Scenario: Direct task without write scope is refused
+- *WHEN* a direct selection declares neither ~files~ nor ~whole_repository~, or declares both
+- *THEN* admission refuses with ~invalid_params~ before creating any run, worktree, or reservation
+
+
+*** Scenario: Missing scope declares no write domain
+- *WHEN* a ready leaf declares no ~:FILES:~ entries
+- *THEN* it is reported with no write-domain conflict against any non-terminal run or other ready leaf, and only its ~:RESOURCES:~ tokens can serialize it
+
+*** Scenario: An unprovable scope conflicts with everything
+- *WHEN* a declared ~:FILES:~ entry is absolute, leaves the repository root, or contains an exclusion marker
+- *THEN* the leaf's whole scope is reported as unprovable and it conflicts with every other leaf
+
+** Requirement: Admission uses frozen claims for both task sources
+每次派发 SHALL 将准入所用的写域类别、已验证文件模式和资源 token 固化到运行记录；共享计划 SHALL 从非终止运行记录获取持有者声明，并在同仓范围应用写域与资源冲突规则。缺少声明快照的记录 SHALL 在加载时作为不可读表拒绝，不进入准入计划；仓库无法证明时 SHALL 按可能同仓处理。程序 SHALL 不调用外部规格 CLI 来补读任何已有运行的声明。
+
+*** Scenario: Graph holder keeps its admitted claim after its document changes
+- *WHEN* 图叶运行获准后，调用方删除或更改该叶的文件与资源声明，再派发与原声明冲突的直传任务
+- *THEN* 计划拒绝直传候选并命名已有运行与原冲突项；更改后的图只为图候选提供输入
+
+*** Scenario: A record without a claim snapshot is rejected at load
+- *WHEN* ~core-state.json~ 的内嵌运行记录中存在缺少冻结声明快照的非终止记录
+- *THEN* 加载把该表报告为不可读，启动对账保持未完成，准入以 ~startup_reconcile_pending~ 拒绝且不写任何记录
+
+
+*** Scenario: A direct holder competes with a graph candidate
+- *WHEN* 直传运行持有与图候选相交的写域或同名资源，且两者属于同仓
+- *THEN* 图报告的候选原因为写域或资源冲突，持有者含直传运行 id，报告无直传候选行
+
+*** Scenario: A record without a claim is rejected at load
+- *WHEN* ~core-state.json~ 的内嵌运行记录中存在缺少冻结声明快照的非终止记录
+- *THEN* 加载把该表报告为不可读，启动对账保持未完成，准入以 ~startup_reconcile_pending~ 拒绝且不写任何记录

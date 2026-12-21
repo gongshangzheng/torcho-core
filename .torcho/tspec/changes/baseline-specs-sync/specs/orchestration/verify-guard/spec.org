@@ -1,0 +1,51 @@
+#+TITLE: orchestration/verify-guard Spec Delta
+
+* Purpose
+
+定义 ~VERIFY~ 验证入口与签核守卫：绑定 Worktree 必须干净、入口提交与主题摘要持久化、标题行固定格式、验证者 principal 必须与驱动者不同。
+
+* ADDED Requirements
+
+** Requirement: Entering verify and signing off require a clean bound worktree
+进入验证状态与提交签核时，守护进程 SHALL 读取绑定 Worktree 的 ~git status --porcelain~；存在未提交的跟踪修改或未跟踪文件时 MUST 以 ~worktree_dirty~ 拒绝并列出全部脏路径与修复提示，不得忽略未跟踪文件或仅以索引状态判断。命令与事件进入 ~Verifying~ 或签核前必须通过同一干净检查。
+
+*** Scenario: Untracked or modified files block verify entry
+- *WHEN* 绑定 Worktree 存在未跟踪文件或已修改的跟踪文件，运行尝试进入验证或签核
+- *THEN* 守卫以 ~worktree_dirty~ 拒绝并在消息中列出这些路径，状态不变
+
+*** Scenario: Clean worktree passes the guard
+- *WHEN* 绑定 Worktree 的 ~git status --porcelain~ 为空
+- *THEN* 守卫通过并继续记录入口提交
+
+** Requirement: Verify entry records the full commit and summary
+通过干净检查后，验证入口 SHALL 记录完整 40 位提交哈希 ~commit~ 与主题摘要 ~summary~；~summary~ 必须以该提交的短哈希（前 7 位）开头并以提交主题结尾。未绑定 Worktree 的运行 SHALL 返回空入口而不是伪造提交记录；读取提交或状态失败 MUST 以类型化错误拒绝，不填充默认哈希。
+
+*** Scenario: Entry records full hash and short-hash summary
+- *WHEN* 干净仓库进入验证
+- *THEN* 入口记录的 ~commit~ 为完整 40 位哈希，~summary~ 以 7 位短哈希开头并包含提交主题
+
+*** Scenario: Unbound run has no entry
+- *WHEN* 运行没有绑定 Worktree 或链式 Worktree 路径
+- *THEN* 入口读取返回缺失，不臆造提交或摘要
+
+** Requirement: Verify header is one deterministic line
+验证提示标题 SHALL 格式化为 ~[VERIFY] <handle> · <summary> · Ready for independent verifier.~，其中 ~handle~ 为节点句柄，~summary~ 为上述入口摘要；标题为单行且不包含额外状态字段。
+
+*** Scenario: Header names handle, short commit subject and ready reminder
+- *WHEN* 节点句柄为 ~node-1~ 且入口摘要为 ~abc1234 seed commit~
+- *THEN* 标题为 ~[VERIFY] node-1 · abc1234 seed commit · Ready for independent verifier.~
+
+** Requirement: Verifier principal must differ from driver
+签核与验证通过 SHALL 要求驱动者与验证者两个 principal 均去除首尾空白后非空，且二者不相等；任一为空 MUST 返回 ~invalid_params~，相等 MUST 以 ~self_verification_denied~ 拒绝并提示改由独立 principal 验证。该不变量与干净 Worktree 检查共同组成签核守卫 ~guard_signoff~，且覆盖事件签核路径，不以角色名称代替 principal 比较。
+
+*** Scenario: Self verification is denied
+- *WHEN* principal ~agent-1~ 对由 ~agent-1~ 驱动的任务签核
+- *THEN* 返回 ~self_verification_denied~，任务不进入 ~Completed~
+
+*** Scenario: Independent verifier passes when the worktree is clean
+- *WHEN* principal ~reviewer-2~ 对由 ~agent-1~ 驱动且 Worktree 干净的任务签核
+- *THEN* 签核守卫通过
+
+*** Scenario: Missing principal is rejected as invalid parameters
+- *WHEN* 驱动者或验证者 principal 为空或仅空白
+- *THEN* 守卫返回 ~invalid_params~，不写入验证证据

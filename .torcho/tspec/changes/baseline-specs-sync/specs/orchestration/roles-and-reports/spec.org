@@ -1,0 +1,234 @@
+#+TITLE: orchestration/roles-and-reports Spec Delta
+
+* REMOVED Requirements
+
+** Requirement: Role is data stated at admission, never taken from the task hint
+Reason: Replaced by "Admission records one of eight work roles and one of three permission tiers"; the old wording admitted ~coordinator~ as a fourth tier/role word and ten work roles.
+
+** Requirement: Missing role defaults to worker
+Reason: Replaced by "Default permission tier is worker"; the old wording mixed the worker permission tier with a worker work role.
+
+** Requirement: The worker role may finish and report, and nothing else
+Reason: Replaced by "Worker permission tier may finish and report only"; the old scenarios referenced the retired lease table and a separate worker role word.
+
+** Requirement: Planners may prepare but not write or judge
+Reason: Replaced by "Planner permission tier may prepare but not write or judge"; the old wording named a coordinator role as holder and delegated to the retired worker work role.
+
+** Requirement: Reviewers are read-only
+Reason: Replaced by "Reviewer permission tier is read-only"; the old scenario referenced taking a write lease, which is retired.
+
+** Requirement: Coordinators hold the full surface
+Reason: ~coordinator~ is a verified capability, not a permission tier or role word. Replaced by "Coordinator capability holds the full surface".
+
+** Requirement: The trust boundary is stated
+Reason: Replaced by "Coordinator token capability is the authorization boundary"; the old scenarios described a coordinator role, ~HC_ORCH_*~ variables, lease tables, and ~run.decide~.
+
+** Requirement: The report is the worker's trailing output captured at settle
+Reason: Replaced by "Report body is captured from trailing output into the core state"; the old wording stored report fields in ~runs.json~.
+
+** Requirement: The coordinator token is never inherited by a child process
+Reason: Replaced by "Coordinator credentials never reach child environments"; the contract now names only ~TORCHO_*~ variables and strips retired ~HC_ORCH_*~ names defensively.
+
+
+** Requirement: Persistent coordinator token loading fails closed
+Reason: Replaced by "Persistent coordinator token file is validated fail-closed at startup" so the requirement retains all scenarios without restating the old panel and coordinator-role wording.
+
+* ADDED Requirements
+
+** Requirement: Admission records one of eight work roles and one of three permission tiers
+派发准入 SHALL 接受八个工作角色词 ~architect~、~planner~、~executor~、~reviewer~、~explorer~、~verifier~、~writer~、~researcher~，映射到三档权限：~architect|planner~→~planner~，~executor|verifier|writer~→~worker~（~verifier~ 沿用原 ~tester~ 档位），~reviewer|explorer|researcher~→~reviewer~。~coordinator~、~omni~ 与未知词以类型化错误拒绝并列出八个合法词。工作角色与档位写入准入后不可变的 ~work_role~ 与 ~role~；~:ROLE:~ 仅是建议；审阅类三角色封顶 ~reviewer~；~coordinator~ 仅由 ~coordinator.token~ 或匹配 grant 授予。
+
+*** Scenario: Task hint does not grant a role
+- *WHEN* a leaf declares ~:ROLE: planner~ and the admission call states an executor work role
+- *THEN* the run keeps the stated executor work role and planner operations are not available to it
+
+*** Scenario: A stated role is recorded and immutable
+- *WHEN* a run is admitted stating reviewer and any later request carries a different role
+- *THEN* the record still carries work role reviewer and permission tier reviewer and the later request is evaluated as reviewer
+
+*** Scenario: Work role words map to three permission tiers
+- *WHEN* a run is admitted with each of ~architect~, ~planner~, ~executor~, ~reviewer~, ~explorer~, ~verifier~, ~writer~, ~researcher~
+- *THEN* the record stores the stated work role and the permission tier ~planner~ for architect and planner, ~worker~ for executor and verifier and writer, ~reviewer~ for reviewer and explorer and researcher
+
+*** Scenario: Coordinator and omni are rejected with the legal set
+- *WHEN* a dispatch request states ~--role coordinator~, ~--role omni~, or another unknown word
+- *THEN* the refusal is typed, lists the eight legal work role words, and no run is admitted
+
+*** Scenario: Unknown task hint is ignored
+- *WHEN* a leaf declares an unknown ~:ROLE:~ hint and the admission request states no role
+- *THEN* the hint is ignored and the run's permission tier defaults to worker
+
+*** Scenario: Profile permission raise is refused at admission
+- *WHEN* an admitted role has a profile file whose ~permission~ is above its default ceiling
+- *THEN* admission refuses with ~invalid_role_profile~ before creating any run, terminal, or workspace
+
+*** Scenario: Reviewer-class work roles keep existing provisioning lifecycle
+- *WHEN* a run is admitted with ~reviewer~, ~explorer~, or ~researcher~
+- *THEN* workspace and worktree provisioning follow the existing lifecycle, while in-run orchestration operations are capped at the reviewer tier
+
+** Requirement: Default permission tier is worker
+未声明角色或角色词为空的运行 SHALL 持有 ~worker~ 权限档位，该档位只允许本运行尝试的报告处置与看板参与操作，不允许合并、移除、委托或预检。
+
+*** Scenario: Missing role defaults to worker
+- *WHEN* an admission request names no role
+- *THEN* the persisted run carries the worker permission tier and cannot merge, remove, delegate, or preflight
+
+** Requirement: Worker permission tier may finish and report only
+~worker~ 权限档位 SHALL 只允许对本运行尝试记录报告处置以及参与看板发送与等待。它 SHALL NOT 合并或移除工作区、取得写所有权、委托、决策或准入运行；拒绝 MUST 返回 ~role_denied~ 并命名调用方档位、操作与持有者（更高档位或 ~coordinator.token~）。
+
+*** Scenario: Worker cannot merge
+- *WHEN* a worker-tier run calls ~workspace.merge~
+- *THEN* the daemon refuses with ~role_denied~ naming the worker tier, the operation, and ~coordinator.token~
+
+*** Scenario: Worker cannot remove
+- *WHEN* a worker-tier run calls ~workspace.remove~
+- *THEN* the daemon refuses with the same ~role_denied~ naming ~coordinator.token~
+
+*** Scenario: Worker cannot delegate or preflight
+- *WHEN* a worker-tier run calls ~run.delegate~ or ~workspace.preflight~
+- *THEN* the daemon refuses naming the planner or reviewer tier that holds the operation
+
+*** Scenario: Worker cannot decide or admit
+- *WHEN* a worker-tier run asks to decide a parked run or admit a new one
+- *THEN* the refusal names the worker tier, the operation, and ~coordinator.token~, and no record changes
+
+*** Scenario: Worker cannot report another run
+- *WHEN* a worker-tier run asks to record a report disposition for another run's attempt
+- *THEN* the daemon refuses naming the operation and the required capability
+
+** Requirement: Planner permission tier may prepare but not write or judge
+~planner~ 权限档位 SHALL 允许创建工作区与委托下级工作角色，并 SHALL NOT 合并、移除、决策或清除授权，也不得取得写所有权或复用他人工作区。委托 SHALL 要求调用方持有 ~can_delegate~，目标预设含 ~can_delegate = Allow~ 时还须持有 ~can_grant_delegation~；画像下调后的有效权限治理这些操作而不改变已准入工作角色。~planner~ 工作角色只能委托 ~executor~、~reviewer~、~explorer~、~verifier~、~writer~、~researcher~；~architect~ 在持有两把钥匙时可委托其有效权限内的任意工作角色。
+
+*** Scenario: Planner can create a workspace and delegate a subordinate
+- *WHEN* a planner-tier caller creates a workspace or delegates an executor, reviewer, explorer, verifier, writer, or researcher
+- *THEN* the operation succeeds under the planner tier without a coordinator token
+
+*** Scenario: Planner cannot merge or remove
+- *WHEN* a planner-tier run calls ~workspace.merge~ or ~workspace.remove~
+- *THEN* the daemon refuses naming the planner tier, the operation, and ~coordinator.token~
+
+*** Scenario: Lowered planner profile loses delegation
+- *WHEN* an architect or planner run admitted with profile permission ~reviewer~ or ~worker~ asks to delegate
+- *THEN* the request is refused with ~role_denied~ and creates no run, workspace, or terminal
+
+*** Scenario: Delegation above the caller keys is refused
+- *WHEN* a planner-tier caller without ~can_grant_delegation~ delegates a role whose preset carries ~can_delegate = Allow~
+- *THEN* the refusal names the missing ~can_grant_delegation~ key, returns ~permission_denied~, and creates no run
+
+** Requirement: Reviewer permission tier is read-only
+~reviewer~ 权限档位 SHALL 持有工作区只读访问与预检权限，MUST NOT 取得写所有权、合并、移除或委托。
+
+*** Scenario: Reviewer cannot merge or delegate
+- *WHEN* a reviewer-tier run calls ~workspace.merge~ or ~run.delegate~
+- *THEN* the request is refused with ~role_denied~ and read access remains available
+
+*** Scenario: Reviewer can preflight
+- *WHEN* a reviewer-tier run calls ~workspace.preflight~
+- *THEN* the read-only preflight succeeds without acquiring write ownership
+
+** Requirement: Coordinator capability holds the full surface
+校验过的 ~coordinator.token~ 凭证或匹配显式 ~PermissionGrant~ SHALL 持有全部编排操作，包括 ~workspace.merge~、~workspace.remove~、~decision.*~、~group.*~ 管理调用与授权操作。运行不得以 ~coordinator~ 角色或档位准入，只能携带八个工作角色之一与三档权限之一。拒绝 SHALL 命名调用方档位、被拒操作与持有者（~planner~、~reviewer~、~worker~ 或 ~coordinator.token~）。
+
+*** Scenario: Refusal names the holder capability
+- *WHEN* a worker-tier caller attempts a merge, delegate, or group administrative operation
+- *THEN* the error names the worker tier, the operation, and ~coordinator.token~ or the higher tier that holds it
+
+*** Scenario: No run is admitted as coordinator
+- *WHEN* an admission request names ~coordinator~ as its role
+- *THEN* the typed refusal lists the eight legal work role words and creates no run
+
+** Requirement: Coordinator token capability is the authorization boundary
+守护进程 SHALL 仅经校验过的 ~coordinator.token~ 能力或绑定运行记录的权限档位的活跃运行能力授权变更。协调者凭证授权完整操作面而不产生 ~coordinator~ 角色或档位。目标绑定运行能力只授权本运行尝试的报告或释放，与其记录的档位无关。声明的 ~caller~ 终端地址只提供归属、从不授予权限；绑定非协调运行的调用方 SHALL 抑制协调者令牌；除 ~run.delegate~ 与 ~batch.dispatch~ 外不得读取 ~role~ 请求字段。
+
+*** Scenario: The coordinator token authorizes the full surface
+- *WHEN* a request carries ~coordinator_token~ whose digest equals the digest of the boot-time coordinator credential from ~TORCHO_COORDINATOR_TOKEN~ or from the validated persistent token file
+- *THEN* the request is authorized for the operation without assigning any coordinator role or tier to a run
+
+*** Scenario: A wrong coordinator token falls through
+- *WHEN* a request carries a ~coordinator_token~ whose digest does not match
+- *THEN* the field is treated as absent, the caller resolves through its run capability if one matches, or holds the worker tier at most, and the refusal names what was checked
+
+*** Scenario: A run capability acts under its recorded tier
+- *WHEN* a request carries ~capability_token~ matching a live run capability and generation
+- *THEN* the trusted identity names that run and attempt, and every operation is evaluated against the run's recorded planner, reviewer, or worker tier
+
+*** Scenario: The persistent token file authorizes coordinator operations
+- *WHEN* the daemon starts without ~TORCHO_COORDINATOR_TOKEN~ and reads a 0600 file at ${XDG_CONFIG_HOME:-$HOME/.config}/torcho/coordinator.token containing one 64-character hexadecimal value with one optional trailing newline
+- *THEN* a request carrying that token is authorized for the full operation surface
+
+*** Scenario: A bound non-coordinator caller ignores a coordinator token
+- *WHEN* a request declares a ~caller~ address bound to an active non-coordinator run without a valid run capability, even if it also presents a valid coordinator token
+- *THEN* the coordinator token is ignored, the caller holds the worker tier, and the operation is refused with ~role_denied~
+
+*** Scenario: A run capability cannot coordinate
+- *WHEN* a request carries a run's ~capability_token~ and asks to merge, remove, delegate, or preflight
+- *THEN* the request is refused with ~role_denied~ naming the run's tier, the operation, and the holder; the run-token path grants only its own report
+
+*** Scenario: A caller address without a token grants nothing
+- *WHEN* a request carries only a ~caller~ terminal address, bound or unbound, and no matching token
+- *THEN* every identity-dependent mutation is refused without changing records; the address only supplies attribution
+
+*** Scenario: No statement grants authority
+- *WHEN* a request carries no matching token
+- *THEN* no method except ~run.delegate~ and ~batch.dispatch~ reads a ~role~ request field, and the caller resolves as the caller-address rules above state
+
+** Requirement: Report body is captured from trailing output into the core state
+报告正文 SHALL 在运行结算时由编排层按 ~terminal.read~ 语义从工作终端尾部输出捕获，不要求 Worker 调用任何报告命令。正文按大小上限完整存入单一写者核心状态中运行记录旁，核心状态只为报告处置携带处置字段；达到上限截断时记录实际上限。旧 ~runs.json~ 表已退役，不得用于报告存储。
+
+*** Scenario: Report is captured without a reporting command
+- *WHEN* a worker finishes without calling any reporting command
+- *THEN* the run stores the trailing output as its report body in the core state and the gate sees the report as preserved
+
+*** Scenario: Tail is taken at settle time
+- *WHEN* the run settles
+- *THEN* the captured tail is the terminal output after its last turn ended, not an earlier read
+
+*** Scenario: Silence after the last turn is an absent report
+- *WHEN* the worker printed nothing after its last turn ended and the run settles
+- *THEN* no body is stored, and the disposition stays unknown until an ~absent-confirmed~ disposition records why
+
+** Requirement: Coordinator credentials never reach child environments
+守护进程 SHALL 在启动时把协调者凭证约简为内存中的摘要。终端与 exec 环境构造器 SHALL 在合并所有显式覆盖后按平台键比较移除 ~TORCHO_COORDINATOR_TOKEN~，并防御性清除退役旧名 ~HC_ORCH_COORDINATOR_TOKEN~ 而不把它写成任何契约；不得把摘要加入子进程环境或输出，也不得多线程修改全局进程环境。
+
+*** Scenario: A worker terminal's environment has no coordinator token
+- *WHEN* the daemon delegates a run and the run terminal's environment is read
+- *THEN* it carries no ~TORCHO_COORDINATOR_TOKEN~, whatever the daemon's boot environment carried
+
+*** Scenario: An acceptance exec's environment has no coordinator token
+- *WHEN* the verify executor runs a declared acceptance command and the command prints its environment
+- *THEN* the printed environment carries no ~TORCHO_COORDINATOR_TOKEN~, no retired variable, and no digest material
+
+*** Scenario: Explicit environment overrides cannot restore the credential
+- *WHEN* terminal.run or machine.exec receives an explicit ~TORCHO_COORDINATOR_TOKEN~ override
+- *THEN* the final child environment omits that variable
+
+*** Scenario: Retired legacy name is stripped defensively
+- *WHEN* terminal.run or machine.exec receives an explicit ~HC_ORCH_COORDINATOR_TOKEN~ override
+- *THEN* the final child environment omits that retired variable, and no other contract uses ~HC_ORCH_*~ names
+
+** Requirement: Persistent coordinator token file is validated fail-closed at startup
+守护进程 SHALL 在启动使用前校验持久化协调者令牌文件，拒绝非法文件且不输出秘密，并继续终端启动。合法文件为模式 0600、属主为当前有效 uid、内容为 64 个十六进制字符加一个可选换行；权限过宽、内容为空、含内部换行、非十六进制或超长时按原因拒绝，CLI 在环境变量缺失时读取该会话令牌文件并在被拒时保持未认证。
+
+*** Scenario: A valid persistent token file loads once at startup
+- *WHEN* no override variable is present, the file has mode 0600 and owner equal to the effective uid, and its content is 64 hexadecimal characters plus one newline
+- *THEN* coordinator operations carrying that token succeed and no file is created
+
+*** Scenario: A loose token file is rejected and terminals still start
+- *WHEN* no override variable is present and the file mode allows group or other access
+- *THEN* stderr records reason=permission, coordinator operations are refused, and a terminal still starts
+
+*** Scenario: An invalid token file is rejected and terminals still start
+- *WHEN* no override variable is present and the file contains an empty value, an interior newline or a non-hexadecimal character
+- *THEN* stderr records reason=format, coordinator operations are refused, and a terminal still starts
+
+*** Scenario: An oversized token file is rejected
+- *WHEN* no override variable is present and the token file exceeds the accepted length
+- *THEN* stderr records reason=format, coordinator operations are refused, and a terminal still starts
+
+*** Scenario: CLI reads the persistent token when the environment is absent
+- *WHEN* a torcho coordinator operation runs without ~TORCHO_COORDINATOR_TOKEN~ and the session token file is valid
+- *THEN* the CLI sends that token and the operation lands
+
+*** Scenario: A rejected file in the CLI leaves the request unauthenticated
+- *WHEN* a torcho coordinator operation runs without the override and the session token file has loose permissions
+- *THEN* stderr records reason=permission, the request carries no valid coordinator token, and the coordinator operation is refused

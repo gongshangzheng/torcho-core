@@ -1,0 +1,91 @@
+#+TITLE: orchestration/swarm Spec Delta
+
+* MODIFIED Requirements
+
+** Requirement: Board roster and persistence layout
+Group 看板 SHALL 由唯一的 ~torcho~ 核心守护进程持久化，与核心实体共享同一个单写者状态路径；每个看板 SHALL 携带成员与仅追加消息及单调递增 ~seq~。基线不再使用 ~swarm~ 作为用户命令或第二个守护进程名称：CLI 只通过 ~torcho group send|join|roster|state|wait|monitor~ 访问看板，不创建独立看板锁文件或第二个守护进程；已退役的外部 ~orch swarm~ 进程不保留兼容层。
+
+*** Scenario: Board state is owned by the single daemon
+- *WHEN* 成员与消息通过 ~torcho group~ 命令写入
+- *THEN* 看板只存在于单一核心守护进程的单写者存储中，没有第二个守护进程或独立锁文件被创建
+
+*** Scenario: No legacy swarm command surface remains
+- *WHEN* 用户运行 ~torcho swarm~ 或搜索 CLI 帮助
+- *THEN* CLI 报告不存在该子命令，看板操作只出现在 ~torcho group~ 子命令下
+
+
+*** Scenario: Board file is the single persisted source
+- *WHEN* members and messages are written through swarm commands
+- *THEN* ~orchestration/swarm.json~ holds the boards map with their members and ordered messages and no separate swarm lock file or daemon is created
+
+** Requirement: Message append and mention extraction
+~torcho group send~（底层看板消息追加方法）SHALL 校验 author、非空 body、kind、worktree 与成员提及规则，追加一条带下一个 ~seq~ 的消息，并确定性计算提及：~@name~ 与 ~@all~ 只在合法边界识别，忽略邮件局部粘连、大写、过长 token 与重复项，保持首次出现顺序。已登记未 ~killed~ 的 author SHALL 记录 ~last_post_seq~。
+
+*** Scenario: Deterministic mentions and append-only seq
+- *WHEN* messages are posted with email addresses, uppercase names, duplicates, self mentions, or multiple mentions
+- *THEN* only valid lowercase mentions are recorded, every message keeps its ordered ~seq~, and the body is never rewritten
+
+** Requirement: Persist before wake
+~torcho group send~ SHALL 先提交追加的消息，再为符合条件的成员生成投递意图并发送终端唤醒。提交失败 SHALL 返回 ~unavailable~ 且不发送唤醒；自动重试 MUST NOT 重放投递。~Group~ 处于 ~Waiting~ 时新消息只写入历史，不产生投递、不自动唤醒；~Active~ 组内 ~@all~ 展开为除作者外所有未 ~killed~ 且 ~joined_seq~ 小于该消息序号的成员，显式提及按首次出现顺序跳过作者与重复项。唤醒通过核心终端发送路径投递到成员终端地址。
+
+*** Scenario: Message lands before wake delivery
+- *WHEN* a message is posted while the terminal send fails
+- *THEN* the appended message remains in history and the failure is reported without fabricating delivery or replaying it later
+
+*** Scenario: Waiting group queues history without delivery
+- *WHEN* a message is posted to a ~Waiting~ group
+- *THEN* the message is persisted in history and no member terminal is woken
+
+
+*** Scenario: A failed write does not send
+- *WHEN* the writer fails to commit a post
+- *THEN* the caller receives ~unavailable~ and the target terminal receives no wakeup from that call or from an automatic write retry
+
+** Requirement: Event-driven wait
+~torcho group wait~ SHALL 在第一次等待前记录有序写者的提交游标，然后阻塞等待新提交，不使用轮询。等待默认从成员的 ~joined_seq~ 水位起算；请求更早的 ~since~ 且没有审计过的 ~historical_read_grant~ 时 MUST 返回 ~historical_read_denied~。
+
+*** Scenario: Wait returns on commit without polling
+- *WHEN* a member waits on a board with no matching unread messages and another member later posts a matching message
+- *THEN* the wait returns that message after the commit without polling disk or running a timer loop
+
+*** Scenario: Wait before the join watermark is refused
+- *WHEN* a member calls wait with ~since~ below its ~joined_seq~ and no historical-read grant
+- *THEN* the call fails with ~historical_read_denied~ and does not read pre-join history
+
+
+*** Scenario: A commit during wait setup is not lost
+- *WHEN* another process commits a matching mention between the wait's initial board read and suspension
+- *THEN* the wait sees the newer commit and returns the matching message without polling
+
+*** Scenario: Failed writes do not wake a blocked wait
+- *WHEN* an already-blocked wait has no matching committed message and another process submits a matching post whose write fails
+- *THEN* the failed write does not wake the wait, and a successful retry can release it with the committed message
+
+*** Scenario: Resume from a sequence cursor after restart
+- *WHEN* the core restarts after persisting messages and a caller waits with a sequence cursor
+- *THEN* the wait finds matching committed messages after that cursor without requiring a new commit
+
+** Requirement: Typed errors and JSON output
+每个看板 RPC SHALL 返回与 torcho 约定一致的 ~RpcError~ 类型，提示命名下一条 ~torcho group~ 命令。CLI 命令 SHALL 在终端打印人类可读文本，并在 ~--json~ 或管道输出时打印单个 JSON 结果；失败时打印类型化 ~{error: {kind, message, hint}}~ 形状并以非零退出。
+
+*** Scenario: Typed refusal and JSON result
+- *WHEN* a ~torcho group~ command succeeds or fails with ~--json~
+- *THEN* success prints the typed result fields and failure prints the typed error kind and hint to stderr with a non-zero exit
+
+* REMOVED Requirements
+
+** Requirement: Coordinator and worker swarm permissions
+Reason: ~coordinator~ is a verified capability, not a permission tier; the three tiers are ~planner~, ~reviewer~, and ~worker~, and the user-facing surface is ~torcho group~. Replaced by "Group board permissions follow the three permission tiers".
+
+* ADDED Requirements
+
+** Requirement: Group board permissions follow the three permission tiers
+看板变更 SHALL 遵循编排操作表与三档权限档位（~planner~、~reviewer~、~worker~）以及 ~coordinator.token~ 凭证。~group join~、~group state~ 与 ~group monitor --wake~ SHALL 只有校验过的 ~coordinator.token~ 凭证或匹配显式 grant 才可执行，其他调用方以 ~role_denied~ 在写入前拒绝。~swarm.post~ 与 ~swarm.wait~（由 ~torcho group send~ 与 ~torcho group wait~ 调用）SHALL 是 ~worker~ 档位操作，~planner~ 与 ~reviewer~ 档位因秩级自然继承。只读 ~roster~ 与只读 ~monitor~ SHALL 对参与者开放。错误或缺失的凭证按无权限解析；被绑定到非协调运行终端的调用方即使携带 ~coordinator_token~ 也不得提升权限。
+
+*** Scenario: Participant can post and wait but cannot administer
+- *WHEN* a caller without a coordinator credential posts, waits, reads roster or runs read-only monitor, or asks join, state, or monitor --wake
+- *THEN* participation and read-only calls succeed, and administrative calls return typed ~role_denied~ with the board and member state unchanged
+
+*** Scenario: Coordinator credential administers boards
+- *WHEN* a caller presents a valid ~coordinator_token~ and asks to join a member, update a member state, or run ~monitor --wake~
+- *THEN* the administrative operation is authorized without creating a coordinator role tier

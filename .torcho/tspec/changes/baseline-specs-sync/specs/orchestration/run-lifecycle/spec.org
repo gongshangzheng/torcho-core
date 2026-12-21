@@ -1,0 +1,66 @@
+#+TITLE: orchestration/run-lifecycle Spec Delta
+
+* MODIFIED Requirements
+
+** Requirement: The run file holds one record per attempt
+守护进程 SHALL 把运行记录持久化在单一写者存储 ~core-state.json~（~format_version = 3~）的内嵌 executions 映射中，每次派发尝试一条记录，以 ~run_id~ 为键并携带 ~attempt~ 号。持久化 SHALL 通过核心单写者 CAS 路径在状态锁外排队与刷新，不在持有状态锁时做磁盘 IO。基线的旧 ~orchestration/runs.json~ 表文件 SHALL 退役，不再作为运行记录的事实来源。
+
+*** Scenario: The record lives in the single core state
+- *WHEN* a run is admitted and the daemon saves
+- *THEN* ~core-state.json~ contains the record and no separate ~runs.json~ table is written as the source of truth
+
+*** Scenario: One attempt is one record
+- *WHEN* a run is retried after a park
+- *THEN* the new attempt is a record of its own with its own ~attempt~ number, and the earlier attempt's record is not rewritten
+
+*** Scenario: The record lives in its own file
+- *WHEN* a run is admitted and the daemon saves
+- *THEN* ~core-state.json~ contains the record in its embedded executions map and no separate run table write is required
+
+** Requirement: Admitted record is durable before workspace creation or terminal spawn
+During ~run.delegate~ / ~torcho dispatch~, the daemon SHALL durably commit the ~Admitted~ run record in the single-writer core state strictly before creating any git worktree or starting any terminal. A failure to flush ~Admitted~ SHALL abort delegation before any workspace or terminal side effect occurs.
+
+*** Scenario: Admitted flush completes before provisioning begins
+- *WHEN* a leaf is admitted during ~torcho dispatch~
+- *THEN* ~core-state.json~ on disk already contains the ~Admitted~ record before ~git worktree add~ or ~terminal.run~ begins
+
+*** Scenario: Failed Admitted flush prevents worktree creation and terminal start
+- *WHEN* flushing the newly inserted ~Admitted~ record fails
+- *THEN* dispatch returns ~unavailable~ without creating a worktree directory or spawning a terminal
+
+** Requirement: A verified run needs both the exit fact and passed acceptance
+验证 SHALL 要求该尝试已确认退出事实且验收命令通过。进入验证与签核还 SHALL 要求绑定 Worktree 干净（脏文件返回 ~worktree_dirty~）且验证者 principal 不同于驱动者（~self_verification_denied~）。失败命令与退出码、缺失退出事实或守卫拒绝 SHALL 被报告；报告处置不改变状态。
+
+*** Scenario: Zero exit with failing acceptance is not verified
+- *WHEN* the worker exits zero and a declared acceptance command exits non-zero
+- *THEN* the run is not verified and the failing command and its code are reported
+
+*** Scenario: Passing acceptance with no confirmed exit is not verified
+- *WHEN* acceptance commands pass while the terminal record carries no confirmed exit
+- *THEN* the run is not verified and the missing exit fact is named
+
+*** Scenario: Dirty worktree or self verification blocks the transition
+- *WHEN* a run with uncommitted files or an identical driver/verifier principal attempts to enter verified
+- *THEN* the guard refuses with ~worktree_dirty~ or ~self_verification_denied~ and the run does not complete
+
+*** Scenario: Reporting cannot verify a settled run
+- *WHEN* a preserved report is recorded for a settled run whose acceptance has not passed
+- *THEN* the run stays out of ~Verified~ and the acceptance blocker is still reported
+
+* REMOVED Requirements
+
+** Requirement: The surface is eleven methods and eleven flat verbs
+Reason: The fixed eleven-method/eleven-verb surface was superseded by the converged CLI and method table (~torcho dispatch~, ~torcho get~, ~torcho group~, ~torcho decision~, ~torcho workspace~, ~torcho handoff~, ~torcho authority~) described in ~orchestration/host-bridge~.
+
+* ADDED Requirements
+
+** Requirement: Dispatch runtime Nodes and commands use the existing Node lifecycle
+~torcho dispatch~ 的单任务与批量项 SHALL 在既有 ~Node~ 生命周期（~pending~、~ready~、~active~、~waiting~、~verifying~、~completed~、~failed~、~cancelled~）中运行。确定性命令目标 SHALL NOT 创建 ~Agent~；观察到退出码 ~0~ 时写入非空确定性回执并应用 ~DeterministicCompleted~ 进入 ~Verifying~，非零退出、启动失败、超时或取消沿既有失败或取消转换进入 ~Failed~ 或 ~Cancelled~，不伪造成功或退出码。
+
+*** Scenario: Zero-exit command node enters Verifying
+- *WHEN* a command dispatch target is observed exiting with code zero
+- *THEN* the node records a non-empty deterministic receipt and enters ~Verifying~ without creating an Agent
+
+*** Scenario: Non-zero or canceled command node takes its terminal path
+- *WHEN* a command dispatch target exits non-zero or is canceled
+- *THEN* the node enters ~Failed~ or ~Cancelled~ with the observed exit fact or cancellation reason, never ~Completed~
