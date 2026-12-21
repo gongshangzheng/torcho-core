@@ -455,7 +455,10 @@ fn platform(uname: &str) -> String {
 fn run_there(paths: &crate::paths::Paths, to: Reach, command: &str, input: &[u8]) -> Result<String, RpcError> {
     let out = run_raw(paths, to, command, input)?;
     match out.status.success() {
-        true => Ok(last_line(&out.stdout)),
+        true => {
+            eprint!("{}", String::from_utf8_lossy(&out.stderr));
+            Ok(last_line(&out.stdout))
+        }
         false => Err(RpcError::new(
             "install_failed",
             format!("on {}: {}", to.target, last_line(&out.stderr)),

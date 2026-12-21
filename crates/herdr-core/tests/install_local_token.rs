@@ -54,6 +54,17 @@ impl Scratch {
             .output()
             .unwrap()
     }
+
+    fn link_herdr_core(&self, bin: &Path, share: &Path) -> Output {
+        self.command("-c")
+            .arg(". \"$1/scripts/install-local.sh\"; link_herdr_core \"$2\" \"$3\"")
+            .arg("link")
+            .arg(self.repo().display().to_string())
+            .arg(bin)
+            .arg(share)
+            .output()
+            .unwrap()
+    }
 }
 
 impl Drop for Scratch {
@@ -111,6 +122,51 @@ fn legacy_herdr_core_token_path_is_ignored_not_migrated() {
     assert_eq!(mode(&new), 0o600);
     assert_eq!(mode(&s.home().join(".config/torcho")), 0o700);
     assert_eq!(fs::read_to_string(&old).unwrap(), original, "the legacy file is left untouched");
+}
+
+#[test]
+fn install_local_links_herdr_core_when_absent() {
+    let s = Scratch::new("link-absent");
+    let bin = s.home().join(".local/bin");
+    let share = s.home().join(".local/share/torcho-core");
+    let target = share.join("current/Contents/MacOS/herdr-core");
+    fs::create_dir_all(&bin).unwrap();
+    fs::create_dir_all(target.parent().unwrap()).unwrap();
+    fs::write(&target, "#!/bin/sh\n").unwrap();
+    let out = s.link_herdr_core(&bin, &share);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let link = bin.join("herdr-core");
+    assert_eq!(fs::read_link(&link).unwrap(), target);
+    assert_eq!(link.canonicalize().unwrap(), target.canonicalize().unwrap());
+}
+
+#[test]
+fn install_local_keeps_existing_herdr_core_with_notice() {
+    for kind in ["file", "symlink"] {
+        let s = Scratch::new(&format!("link-existing-{kind}"));
+        let bin = s.home().join(".local/bin");
+        let share = s.home().join(".local/share/torcho-core");
+        fs::create_dir_all(&bin).unwrap();
+        let entry = bin.join("herdr-core");
+        if kind == "file" {
+            fs::write(&entry, "user herdr-core\n").unwrap();
+        } else {
+            std::os::unix::fs::symlink("/usr/bin/true", &entry).unwrap();
+        }
+        let out = s.link_herdr_core(&bin, &share);
+        assert!(out.status.success(), "{kind}: {}", String::from_utf8_lossy(&out.stderr));
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            stdout.contains("keeping existing") && stdout.contains(&format!("{}/herdr-core", bin.display())),
+            "{kind}: {stdout}"
+        );
+        if kind == "file" {
+            assert!(entry.is_file() && !entry.is_symlink());
+            assert_eq!(fs::read_to_string(&entry).unwrap(), "user herdr-core\n");
+        } else {
+            assert_eq!(fs::read_link(&entry).unwrap(), Path::new("/usr/bin/true"));
+        }
+    }
 }
 
 #[test]

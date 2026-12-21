@@ -489,7 +489,14 @@ fn machine_bundle_install_keeps_an_existing_herdr_core() {
         }
         local.env.push(("TORCHO_RELEASES_URL".into(), r.url.clone()));
         local.env.push(fake_ssh(&local, &[("bare", &remote)]));
-        let added = local.json(&["machine", "add", "bare", "--install"]);
+        let out = local.hc(&["--json", "machine", "add", "bare", "--install"]);
+        assert!(out.status.success(), "{kind}: {}", String::from_utf8_lossy(&out.stderr));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("keeping existing") && stderr.contains(&format!("{}/herdr-core", bin.display())),
+            "{kind}: {stderr}"
+        );
+        let added: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(added["name"], "bare");
         if kind == "file" {
             assert!(entry.is_file() && !entry.is_symlink());
@@ -707,14 +714,20 @@ fn an_explicit_bundle_upgrade_restarts_before_its_first_new_holder() {
     let bin = s.root.join(".local/bin");
     std::fs::create_dir_all(&bin).unwrap();
     std::fs::copy(s.root.join("herdr-core"), bin.join("herdr-core")).unwrap();
+    let existing = std::fs::read(bin.join("herdr-core")).unwrap();
     s.bin = bin.join("herdr-core");
     s.env.push(("TORCHO_RELEASES_URL".into(), r.url.clone()));
     let pid = s.json(&["server", "status"])["pid"].clone();
     s.json(&["update", "--from", s.root.join("Torcho Core.app").to_str().unwrap()]);
     assert!(bin.join("hc").is_symlink() && bin.join("torcho").is_symlink());
     assert!(
-        bin.join("herdr-core").symlink_metadata().is_ok_and(|meta| !meta.file_type().is_symlink()),
-        "no herdr-core symlink is created"
+        bin.join("herdr-core").is_file() && !bin.join("herdr-core").is_symlink(),
+        "an existing herdr-core file is kept"
+    );
+    assert_eq!(
+        std::fs::read(bin.join("herdr-core")).unwrap(),
+        existing,
+        "an existing herdr-core file is left unchanged"
     );
     assert_ne!(s.json(&["server", "status"])["pid"], pid);
     // No holder existed before migration: its first spawn must match the new

@@ -41,6 +41,14 @@ prepare_coordinator_token() {
   fi
 }
 
+link_herdr_core() {
+  if [ -e "$1/herdr-core" ] || [ -L "$1/herdr-core" ]; then
+    echo "install-local: keeping existing $1/herdr-core; not overwriting it"
+  else
+    ln -s "$2/current/Contents/MacOS/herdr-core" "$1/herdr-core"
+  fi
+}
+
 case "$0" in
   install-local.sh|*/install-local.sh) : ;;
   *) return 0 2>/dev/null || exit 0 ;;
@@ -97,11 +105,7 @@ if [ "$(uname -s)" = Darwin ]; then
   bash scripts/mac-sign "$app"
   codesign --verify --strict "$app"
   "$app/Contents/MacOS/herdr-core" --hc-install-bundle "$app/Contents/MacOS/herdr-core" "$bin/hc"
-  if [ -e "$bin/herdr-core" ] || [ -L "$bin/herdr-core" ]; then
-    echo "install-local: keeping existing $bin/herdr-core; not overwriting it"
-  else
-    ln -s "$share_base/current/Contents/MacOS/herdr-core" "$bin/herdr-core"
-  fi
+  link_herdr_core "$bin" "$share_base"
 else
   install -m 755 "$target_dir/release-local/herdr-core" "$bin/herdr-core.new"
   mv -f "$bin/herdr-core.new" "$bin/herdr-core"
