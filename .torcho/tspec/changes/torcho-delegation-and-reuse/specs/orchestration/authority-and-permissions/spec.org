@@ -1,0 +1,42 @@
+#+TITLE: Spec Delta — orchestration/authority-and-permissions
+
+* Purpose
+
+把委派权从单一动作键 ~delegate:child~ 拆为 ~can_delegate~（派发无委派权的执行者）与 ~can_grant_delegation~（授予委派权），二维委派矩阵与两键各自独立衰减，均复用现有三档评估路径。
+
+* ADDED Requirements
+
+** Requirement: Delegation authority is two independent action keys
+权限模型 SHALL 以两个独立动作键 ~can_delegate~ 与 ~can_grant_delegation~ 表达委派权，两者都进入 ~PermissionRule.action~ 并经现有 ~AuthorityStore::evaluate~ 的 ~allow~ / ~ask~ / ~deny~ 三档评估，不新增评估路径。预设模板中两键 MUST NOT 出现 ~ask~ 档；用户或仓库 ~roles.json~ 对两键声明 ~ask~ 时 SHALL 在模板编译期报错。
+
+*** Scenario: Architect may delegate to Planner
+- *WHEN* Architect 调用方对 Planner 工作角色请求派发
+- *THEN* 系统先确认调用方 ~can_delegate = Allow~，再因目标预设含 ~can_delegate = Allow~ 确认调用方 ~can_grant_delegation = Allow~，两步都通过后派发成功
+
+*** Scenario: Planner may not delegate to Planner
+- *WHEN* Planner 调用方对 Planner 工作角色请求派发
+- *THEN* 系统在第 2 步以 ~permission_denied~ 拒绝，错误命名缺失的键 ~can_grant_delegation~ 与目标工作角色 Planner，不挂起、不申请
+
+*** Scenario: Planner may delegate to Executor
+- *WHEN* Planner 调用方对 Executor 工作角色请求派发
+- *THEN* 系统只执行第 1 步（目标预设 ~can_delegate = Deny~），派发成功
+
+** Requirement: Insufficient delegation authority is a direct denial
+~can_delegate~ 或 ~can_grant_delegation~ 为 ~Deny~ 或缺失时，派发 SHALL 直接返回 ~permission_denied~，MUST NOT 挂起 Node 为 ~needs_authority~，也 MUST NOT 签发一次性授权。
+
+*** Scenario: No suspension for missing delegation key
+- *WHEN* 调用方缺少 ~can_grant_delegation~ 且对带委派权的目标请求派发
+- *THEN* 请求以 ~permission_denied~ 失败，状态表中没有任何 Node 进入 ~Waiting~，一次性授权表无新增
+
+** Requirement: Delegation keys attenuate independently
+~expand_against_parent~ 展开的子 ~PermissionGrant~ SHALL 对 ~can_delegate~ 与 ~can_grant_delegation~ 各自独立经 ~validate_attenuation~；子级在某键上的档位 MUST NOT 宽于父级；父级无 ~can_grant_delegation~ 时子级该键 MUST 为 ~Deny~。
+
+*** Scenario: Child cannot widen delegation grant
+- *WHEN* 父级 ~can_grant_delegation = Deny~ 而子级展开为 ~Allow~
+- *THEN* 系统以 ~attenuation_violation~ 拒绝该展开
+
+* REMOVED Requirements
+
+** Requirement: Delegation is expressed by the single key delegate:child
+*Reason:* 单一键无法区分“派执行者”与“授予委派权”，导致 Planner 可无限派生 Planner。
+*Migration:* 迁移至本规格新增要求 ~Delegation authority is two independent action keys~；内置模板、用户 ~roles.json~ 与仓库 ~roles.json~ 中出现 ~delegate:child~ 一律在模板编译期报错，不做别名映射。

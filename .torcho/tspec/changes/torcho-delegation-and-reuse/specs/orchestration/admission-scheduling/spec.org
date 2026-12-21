@@ -1,0 +1,91 @@
+#+TITLE: Spec Delta — orchestration/admission-scheduling
+
+* MODIFIED Requirements
+
+** Requirement: Missing and unprovable write scopes
+A leaf that declares no ~:FILES:~ entry SHALL be treated as declaring no
+write scope and SHALL NOT conflict with any other write scope. A leaf that
+declares a ~:FILES:~ entry that cannot be proven to stay inside the repository
+SHALL be treated as declaring the whole repository and SHALL conflict with
+every other leaf.
+无 ~:FILES:~ 的叶子 SHALL 只能被 ~write_scope~ 为整个仓库的 Agent 认领；~write_scope~ 为模式集合或空集的 Agent 认领它时 SHALL 以 ~write_scope_out_of_scope~ 挂起。
+
+*** Scenario: Missing scope declares no write domain
+- *WHEN* a ready leaf declares no ~:FILES:~ entries
+- *THEN* it is reported with no write-domain conflict against any non-terminal run or other ready leaf, and only its ~:RESOURCES:~ tokens can serialize it
+
+*** Scenario: An unprovable scope conflicts with everything
+- *WHEN* a declared ~:FILES:~ entry is absolute, leaves the repository root, or contains an exclusion marker
+- *THEN* the leaf's whole scope is reported as unprovable and it conflicts with every other leaf
+
+*** Scenario: Pattern-scoped agent cannot claim an unscoped leaf
+- *WHEN* 一个 ~write_scope~ 为 ~crates/herdr-core/src/api/**~ 的 Agent 的候选包含无 ~:FILES:~ 的叶子
+- *THEN* 该候选以 ~write_scope_out_of_scope~ 挂起，~detail~ 说明需要 ~whole_repository~ 授权
+
+** Requirement: One pass fills the estimated window with ready candidates
+单次 =admission::plan= SHALL 按共享窗口把就绪且无冲突的候选按顺序填入估算名额，不再
+设单轮固定上限。先就绪先行；同刻 OpenSpec 先于直传，OpenSpec 按变更名再按叶 id，
+直传按任务 id 排序。图就绪时间沿用首次观测值；直传采用请求到达时刻。窗口名额用尽后
+剩余候选 SHALL 报 =window_full=；写域包含检查、写冲突、资源冲突、拒绝与启动对账门仍优先于名额。
+候选入窗前 SHALL 依次执行写域包含检查（~task.files ⊆ agent.write_scope~）、写冲突检查与容量窗口检查；任一失败 SHALL 以对应的 ~HeldReason~ 挂起该候选。写域包含检查 SHALL 以纯函数执行，不读写状态。
+
+*** Scenario: A wide-open window admits every ready candidate
+- *WHEN* 同轮给定五个互不冲突的就绪候选，包含图与直传两种来源，且估算窗口至少有五个名额
+- *THEN* 计划按共享顺序将五项全部列入 ~ready~，无候选被拒绝
+
+*** Scenario: The oldest ready leaf goes first
+- *WHEN* 同轮提供就绪时间不同或相同的图候选和直传候选，输入声明、时间和采样完全一致
+- *THEN* 最早就绪者先行，同刻按来源和身份排序；改变输入枚举顺序时选中的完整任务键与槽位顺序保持一致
+
+*** Scenario: The window is observable
+- *WHEN* 同轮就绪候选多于估算窗口名额且其余约束均满足
+- *THEN* 计划按顺序填满窗口，超出名额的候选列为 =not_admitted=，原因为 =window_full=
+
+*** Scenario: A task outside the agent's write scope is held before the window
+- *WHEN* 候选叶子的 ~:FILES:~ 含 ~docs/**~ 而候选 Agent 的 ~write_scope~ 仅覆盖 ~crates/**
+- *THEN* 该候选以 ~WriteScopeOutOfScope~ 挂起并命名 ~docs/**~，不占用窗口槽位，也不进入写冲突判定
+
+** Requirement: Readiness and conflict reporting
+~graph.list~ (~torcho graph~) SHALL run OpenSpec CLI reads and host sampling
+asynchronously outside ~Core.state~ and return read-only per-leaf readiness,
+blockers, write-domain conflicts, checkout tokens, resource verdicts, and
+non-admission reasons. When ~startup_reconciled~ is false, ~graph.list~ SHALL
+refuse with ~startup_reconcile_pending~ naming the retained startup error.
+~graph.list~ SHALL 对每个叶子返回 ~claimable_by~ 与 ~out_of_scope~，并把越界候选计入独立的 ~out_of_scope~ 计数，该计数 MUST NOT 计入 ~ready~。
+
+*** Scenario: Graph shows a blocked leaf and its reason
+- *WHEN* ~graph.list~ runs for a change with one ready leaf and one leaf blocked on a dependency
+- *THEN* the report names each leaf's readiness and the blocking dependency by position and id
+
+*** Scenario: Graph shows why a ready leaf is not admitted
+- *WHEN* a leaf is ready and the window is full
+- *THEN* the report names that leaf as ready and states that it was not admitted because the window was full
+
+*** Scenario: Graph writes nothing
+- *WHEN* ~graph.list~ is called repeatedly
+- *THEN* the run, workspace, and lease files are unchanged and no document is written
+
+*** Scenario: Graph refuses with startup_reconcile_pending when startup reconcile failed
+- *WHEN* startup reconciliation failed and left ~startup_reconciled~ false
+- *THEN* ~graph.list~ refuses with ~startup_reconcile_pending~ naming the retained startup error reason
+
+*** Scenario: Out-of-scope leaves are counted separately
+- *WHEN* 一个 change 有三个就绪叶子，其中两个的 ~:FILES:~ 超出所有 Agent 的 ~write_scope~
+- *THEN* 报告的 ~ready~ 为 1、~out_of_scope~ 为 2，两个越界叶子的 ~out_of_scope~ 字段命名越界路径
+
+* ADDED Requirements
+
+** Requirement: Idle agent reuse by write scope is an experimental opt-in
+配置 ~[experimental].reuse_idle_agent_by_write_scope~ SHALL 默认为 ~false~，关闭时准入行为与现状一致。开启时，准入 pass SHALL 在写域包含检查之后、容量窗口之前查找 ~Idle~ 且持有 ~Leased~ worktree 的 Agent，其 ~write_scope~ 覆盖候选的 ~task.files~ 时把候选排入该 Agent 的队列并记录 ~reused_agent_uuid~；该复用仍须通过 sole-holder 与写冲突检查，失败时退回新建路径并记录原因。
+
+*** Scenario: Switch off keeps today's scheduling
+- *WHEN* ~torcho.toml~ 未声明该开关或声明为 ~false~，且存在一个 ~Idle~ Agent 其 ~write_scope~ 覆盖某候选
+- *THEN* 准入为该候选新建 Agent 与 worktree，与开关引入前一致
+
+*** Scenario: Switch on reuses an aligned idle agent
+- *WHEN* 开关为 ~true~，存在一个 ~Idle~ Agent 持有 ~Leased~ worktree 且 ~write_scope~ 覆盖候选的 ~task.files~，且无写冲突
+- *THEN* 候选排入该 Agent 的 ~node_queue~，不新建 Agent 或 worktree，~Admission~ 记录 ~reused_agent_uuid~
+
+*** Scenario: Reuse falls back on write conflict
+- *WHEN* 开关为 ~true~ 但该 ~Idle~ Agent 的写域与某个非终止 Run 相交
+- *THEN* 候选退回新建路径，~Admission.reuse_refused~ 记录 ~write_domain_conflict~

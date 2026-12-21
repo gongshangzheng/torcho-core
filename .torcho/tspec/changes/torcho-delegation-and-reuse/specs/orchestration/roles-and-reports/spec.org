@@ -1,0 +1,22 @@
+#+TITLE: Spec Delta — orchestration/roles-and-reports
+
+* MODIFIED Requirements
+
+** Requirement: Coordinators hold the full surface
+The coordinator role SHALL hold every orchestration operation, and the
+coordinator, planner, and reviewer roles SHALL be admitted with
+~reclaim_policy never~ and ~survival independent~. A refusal SHALL name the
+caller's role, the refused operation, and the role that would hold it.
+委派 SHALL 按 ~can_delegate~ 与 ~can_grant_delegation~ 两键二维判定：调用方缺少 ~can_delegate~ 时任何目标都被拒绝；目标工作角色预设含 ~can_delegate = Allow~ 时还要求调用方 ~can_grant_delegation~。拒绝 SHALL 直接返回 ~permission_denied~，MUST NOT 挂起为 ~needs_authority~。
+
+*** Scenario: Refusal explains itself
+- *WHEN* a worker attempts a coordinator operation
+- *THEN* the error names the worker role, the operation, and the coordinator role
+
+*** Scenario: Planner delegating a Planner is denied by the grant key
+- *WHEN* planner 角色的运行以自身运行能力调用 ~torcho delegate~ 并以 ~--role planner~ 为目标
+- *THEN* 请求以 ~permission_denied~ 拒绝，错误命名 ~can_grant_delegation~、调用方 planner 与目标 planner，不挂起任何 Node
+
+*** Scenario: Architect delegating a Planner passes both keys
+- *WHEN* architect 工作角色且 planner 档位的运行以 ~--role planner~ 为目标调用 ~torcho delegate~
+- *THEN* 两键检查都通过，派发继续进入准入

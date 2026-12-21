@@ -1,0 +1,43 @@
+#+TITLE: Spec Delta — orchestration/session-compact
+
+* Purpose
+
+定义供 ~handoff --mode compact~ 内部调用的私有 helper ~compact_control~：向运行中源会话的终端发送 ~~/compact~ 控制消息并等待完成，或对已不可用的源按 ~16_000 token / 64_000 byte~ 预算生成剥离 thinking 的离线摘要。本能力不暴露顶层 CLI 命令或 RPC；用户与模型日常压缩直接使用既有 ~send "~/compact"~。
+
+* ADDED Requirements
+
+** Requirement: compact_control is private to handoff mode compact
+~compact_control~ SHALL 只被 Handoff Mode B 调用，MUST NOT 挂载为 RPC 方法或 CLI 子命令；~api.rs~ 的方法表与 ~torcho~ 的子命令表 SHALL 不出现 ~session.compact~。
+
+*** Scenario: No top-level compact command exists
+- *WHEN* 用户执行 ~torcho --help~ 或查询 OpenRPC 方法表
+- *THEN* 不存在 ~compact~ 子命令或 ~session.compact~ 方法；日常压缩通过既有 ~torcho send <terminal> "/compact"~ 完成
+
+** Requirement: compact_control sends a control message over the existing terminal channel
+源 Agent 的 agent 种类广告 compact 且处于 ~Active~ 或 ~Idle~ 时，~compact_control~ SHALL 经 ~run.send~ 的既有 PTY 通道向源终端粘贴 ~~/compact~ 并回车，以 OSC 7501 的 ~working → idle~ 判定完成，返回 ~outcome = native~。该步骤 MUST NOT 创建 Agent 或 worktree。
+
+*** Scenario: A running Claude session is compacted natively
+- *WHEN* Mode B 对 ~AgentState = Active~ 且 agent 种类为 ~claude~ 的源调用 ~compact_control~
+- *THEN* helper 向源终端发送 ~~/compact~，等待状态从 ~working~ 回到 ~idle~，返回 ~native~，状态表中 Agent、worktree 与 Run 的数量不变
+
+*** Scenario: An agent that does not advertise compact goes to fallback
+- *WHEN* 源的 agent 种类不在 ~claude~、~codex~、~pi~、~opencode~ 之内
+- *THEN* helper 不发送任何控制消息，直接进入离线摘要兜底
+
+** Requirement: Offline fallback summary is bounded and strips reasoning
+源不可用（已退出、失联、~AgentState~ 不在 ~Active~ / ~Idle~、或终端无响应超时）时，~compact_control~ SHALL 从源 Run 的 ~rounds~、~report~ 与 ~evidence~ 按时间倒序生成摘要，按 ~ceil(bytes / 4)~ 估算 token 并裁剪到 ~budget_tokens~ 与 ~64_000 byte~ 两者取小；摘要 MUST NOT 携带 thinking 块、签名或供应商私有 reasoning 状态，并 SHALL 以一行声明开头说明历史材料仅为上下文且 reasoning 状态不被回放。材料为空时返回 ~unavailable~。
+
+*** Scenario: Source exited before compact
+- *WHEN* 源 Agent 已退出且其 Run 持有三轮 ~final_text~
+- *THEN* helper 返回 ~fallback_summary~，摘要以声明行开头、不含 thinking 段、不超过 ~64_000 byte~ 与 ~budget_tokens~ 换算的上限
+
+*** Scenario: No material yields unavailable
+- *WHEN* 源 Run 的 ~rounds~、~report~ 与 ~evidence~ 均为空
+- *THEN* helper 返回 ~unavailable~ 且 ~summary~ 为空
+
+** Requirement: Budget defaults and caps are fixed
+~budget_tokens~ 缺省 SHALL 为 ~16_000~；字节上限 SHALL 为 ~min(64_000, budget_tokens * 4)~。
+
+*** Scenario: Default budget
+- *WHEN* Mode B 未指定预算
+- *THEN* 离线摘要的 token 上限为 ~16_000~，字节上限为 ~64_000~

@@ -1,0 +1,108 @@
+#+TITLE: Tasks — torcho-delegation-and-reuse (item 187)
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* TODO Split delegation authority into can_delegate and can_grant_delegation
+:PROPERTIES:
+:ID: 605d79a4-f3b7-4396-a6eb-1d16c53c07ba
+:FILES: crates/herdr-core/src/orchestration/roles.rs,crates/herdr-core/src/orchestration/roles/tests.rs,crates/herdr-core/src/orchestration/role_config/templates.rs,crates/herdr-core/src/orchestration/role_config/tests.rs,crates/herdr-core/src/cli/role.rs
+:RESOURCES: shared-cargo
+:ACCEPTANCE: roles.rs replaces may_delegate/may_delegate_work_role with DelegationVerdict two-key check (can_delegate first, then can_grant_delegation when the target preset has can_delegate=Allow); Deny or missing returns permission_denied without suspension; preset_rules carries two keys per design table and compile_entry refuses delegate:child with invalid_params; expand_against_parent attenuates both keys independently; torcho role outputs can_delegate, can_grant_delegation, targets, delegation_targets; roles, templates, and cli role tests pass.
+:END:
+在 ~orchestration/roles.rs~ 引入 ~DelegationVerdict~ 与两键判定，在 ~role_config/templates.rs~ 改写五个预设并在 ~compile_entry~ 拒绝 ~delegate:child~，在 ~cli/role.rs~ 拆分输出字段。
+** Acceptance Criteria
+Planner 派 Planner 返回 ~permission_denied~ 且无 Node 进入 ~Waiting~；Architect 派 Planner 与 Planner 派 Executor 通过；~delegate:child~ 在用户与仓库 ~roles.json~ 均编译期报错；子级任一委派键宽于父级时 ~attenuation_violation~。
+
+* TODO Define agent write_scope and the pre-window containment check
+:PROPERTIES:
+:ID: 5cb3732d-8c9a-4de5-b8d4-194a54b788f7
+:FILES: crates/herdr-core/src/orchestration/authority.rs,crates/herdr-core/src/orchestration/authority/tests.rs,crates/herdr-core/src/orchestration/dispatch_scope.rs,crates/herdr-core/src/orchestration/dispatch_scope/tests.rs,crates/herdr-core/src/orchestration/graph/pattern.rs
+:RESOURCES: shared-cargo
+:ACCEPTANCE: authority.rs adds WriteScope (Empty, Patterns, WholeRepository) and write_scope(&EffectivePermissionSnapshot) merging code:write=Allow scopes; dispatch_scope.rs adds write_scope_covers(agent, task) handling Unscoped, WholeRepository, Proven via Pattern covers, and Empty; direct and task_set parse refuse claim.files outside the caller's write_scope with write_scope_out_of_scope naming the path; pattern.rs adds prefix covers; authority, dispatch_scope, and pattern tests pass.
+:END:
+在 ~orchestration/authority.rs~ 定义 ~WriteScope~ 与 ~write_scope~，在 ~dispatch_scope.rs~ 定义 ~write_scope_covers~ 并在 ~parse~ 阶段校验直传与 ~task_set~ 成员，在 ~graph/pattern.rs~ 新增前缀包含判定。
+** Acceptance Criteria
+~Unscoped~ 任务对 ~Patterns~ 与 ~Empty~ 的 Agent 返回 ~UnscopedTask~；~WholeRepository~ 任务仅对 ~WholeRepository~ 的 Agent 通过；~Proven~ 任务每个模式都被覆盖才通过；直传越界在创建 Run 前拒绝并命名路径。
+
+* TODO Add fork launch-argument adapters per agent
+:PROPERTIES:
+:ID: b82da272-b980-4f01-9d68-0adebb29690a
+:FILES: crates/herdr-core/src/orchestration/role_adapters.rs,crates/herdr-core/src/orchestration/role_adapters/pi.rs,crates/herdr-core/src/orchestration/role_adapters/tests.rs,crates/herdr-core/src/orchestration/core_sm/mod.rs,crates/herdr-core/src/orchestration/core_sm/tests.rs
+:RESOURCES: shared-cargo
+:ACCEPTANCE: role_adapters.rs adds SessionRef (agent, native_session_id, provider, model, account_home) with serde/JsonSchema and ForkLaunch, and fork_args(agent, launch) returning Claude --resume <id> --fork-session [--resume-session-at <through>], Pi --fork <file>, and fork_unsupported for unknown agents while never emitting --model or --provider; core_sm AgentRow gains session: Option<SessionRef> and validates agent is non-blank; adapter and core_sm tests pass.
+:END:
+在 ~orchestration/role_adapters.rs~ 新增 ~SessionRef~、~ForkLaunch~ 与 ~fork_args~，在 ~core_sm/mod.rs~ 的 ~AgentRow~ 新增 ~session~ 字段。
+** Acceptance Criteria
+~fork_args("pi", ..)~ 只含 ~--fork <file>~；~fork_args("claude", ..)~ 含 ~--resume~ 与 ~--fork-session~；~through~ 存在时追加 ~--resume-session-at~；未知 agent 返回 ~fork_unsupported~；~AgentRow.session~ 缺省为 ~None~ 且序列化往返一致。
+
+* TODO Add the private compact_control helper and bounded offline fallback summary
+:PROPERTIES:
+:ID: 607809b6-e370-4e9a-becd-9659c21d4c05
+:FILES: crates/herdr-core/src/orchestration/session_ops.rs,crates/herdr-core/src/orchestration/session_ops/tests.rs,crates/herdr-core/src/orchestration/mod.rs
+:RESOURCES: shared-cargo
+:ACCEPTANCE: New module orchestration/session_ops.rs exports CompactOutcome (native, fallback_summary, unavailable), compact_command(agent) -> Some("/compact") for claude, codex, pi, opencode and None otherwise, Budget::new(budget_tokens) defaulting to 16_000 tokens with byte cap min(64_000, tokens*4), strip_reasoning removing thinking segments, fallback_summary(run, budget) building newest-first text from rounds, report, and evidence, trimmed to budget, prefixed by the context-and-no-reasoning declaration and returning None when empty, and decide_compact(agent, state, terminal_present, send_result) -> CompactOutcome as the pure decision the handoff Mode B path drives; the module is pub(in crate::api::orchestration) so no RPC or CLI can reach it; mod.rs exports the module; session_ops tests pass.
+:END:
+新建 ~orchestration/session_ops.rs~ 模块并在 ~orchestration/mod.rs~ 导出，实现 ~compact_control~ 的纯决策部分（~decide_compact~、~compact_command~、~Budget~、~strip_reasoning~、~fallback_summary~），可见性限制为 handoff 处理器可达。
+** Acceptance Criteria
+四个 agent 返回 ~/compact~，其余返回空；缺省预算为 ~16_000 token / 64_000 byte~；摘要以声明行开头且不含 thinking 段；材料为空返回 ~None~；超长材料按 token 与 byte 双上限裁剪。
+
+* TODO Enforce write-scope containment before the admission window and report it separately
+:PROPERTIES:
+:ID: 9953dd60-1b32-4c47-80bf-d6119a5ac708
+:DEPENDS_ON: 5cb3732d-8c9a-4de5-b8d4-194a54b788f7
+:FILES: crates/herdr-core/src/orchestration/admission/mod.rs,crates/herdr-core/src/orchestration/admission/tests.rs,crates/herdr-core/src/orchestration/graph.rs,crates/herdr-core/src/orchestration/graph/tests.rs,crates/herdr-core/src/api/orchestration/batch_dispatch.rs
+:RESOURCES: shared-cargo
+:ACCEPTANCE: admission::Facts gathers agent_scopes from non-terminal runs' effective snapshots; plan and plan_batch run write_scope_covers after startup/refusal checks and before capacity, holding failures as HeldReason::WriteScopeOutOfScope (name write_scope_out_of_scope) with the offending path in detail; graph::report adds claimable_by and out_of_scope per leaf and a Counts.out_of_scope that excludes ready; batch_dispatch.rs recomputes the check outside tx_admission and refuses with write_scope_out_of_scope without creating a Run; admission, graph, and batch tests pass.
+:END:
+在 ~admission/mod.rs~ 把写域包含检查前移到入窗前并新增 ~HeldReason::WriteScopeOutOfScope~，在 ~graph.rs~ 新增 ~claimable_by~、~out_of_scope~ 与独立计数，在 ~batch_dispatch.rs~ 的事务外复算。
+** Acceptance Criteria
+越界候选不占用窗口槽位也不进入 ~first_conflict~；~graph.list~ 的 ~ready~ 与 ~out_of_scope~ 分开计数；直传认领越界时不创建 Run。
+
+* TODO Wire delegate --fork, compact_control, and handoff modes into CoreStore and RPC
+:PROPERTIES:
+:ID: 74f80aa0-4091-4b53-957c-31fa02c8b679
+:DEPENDS_ON: b82da272-b980-4f01-9d68-0adebb29690a, 607809b6-e370-4e9a-becd-9659c21d4c05, 9953dd60-1b32-4c47-80bf-d6119a5ac708
+:FILES: crates/herdr-core/src/orchestration/core_store/mod.rs,crates/herdr-core/src/orchestration/core_store/tests.rs,crates/herdr-core/src/orchestration/core_store/handoff.rs,crates/herdr-core/src/orchestration/handoff.rs,crates/herdr-core/src/api/orchestration/delegate.rs,crates/herdr-core/src/api/orchestration/delegate/modes.rs,crates/herdr-core/src/api/orchestration/handoff.rs,crates/herdr-core/src/api/types/orchestration.rs,crates/herdr-core/src/api.rs
+:RESOURCES: shared-cargo
+:ACCEPTANCE: DelegateParams gains fork and fork_through; delegate.rs resolves fork to source_agent_uuid, refuses fork_unsupported when the source lacks a session or is not Active/Idle, and otherwise runs the unchanged admission, write_scope_covers, worktree-from-source-HEAD, two-key attenuation, and insert_agent path with parent_agent_uuid set to the source and session copied, passing ForkLaunch to the adapter at launch; delegate.rs recomputes write_scope_covers outside tx_admission and refuses write_scope_out_of_scope without creating a Run; HandoffRequest and HandoffAuditRecord gain mode and source_session with validate refusing missing fields; HandoffPhase gains Compacting between Requested and SourceExited for Mode B; handoff::mode_a_compatible requires exact agent, provider, model, accountHome and Mode A drives the --fork delegate path after source exit; api/orchestration/handoff.rs owns the compact_control IO step (run.send "/compact" with only_if idle and wait, OSC 7501 working-to-idle completion, fallback to session_ops offline summary) and records the outcome on the transaction; Handoff env gains TORCHO_HANDOFF_MODE and Mode-A-only TORCHO_HANDOFF_SESSION; api.rs mounts no compact method; core_store, handoff, delegate, api, and type tests pass.
+:END:
+在 ~api/types/orchestration.rs~ 与 ~api/orchestration/delegate.rs~ 新增 ~fork~、~fork_through~ 与 fork 派发路径，在 ~core_store/handoff.rs~ 与 ~orchestration/handoff.rs~ 新增 ~mode~、~source_session~、~Compacting~ 与 ~mode_a_compatible~，在 ~api/orchestration/handoff.rs~ 内实现 ~compact_control~ 的 IO 步骤并调用 ~session_ops~ 的纯决策；~api.rs~ 不新增任何 compact 方法。
+** Acceptance Criteria
+fork 派发五步任一失败时无新 Agent、worktree 或终端；衰减失败返回 ~attenuation_violation~；Planner 以 ~--fork~ 派 Planner 仍被 ~permission_denied~ 拒绝；无 ~mode~ 的请求 ~invalid_params~；Mode A 四项任一不等返回 ~handoff_mode_unsupported~；Mode B 阶段为 ~Requested → Compacting → SourceExited → Released → Admitted → Completed~；~unavailable~ 以 ~handoff_compact_unavailable~ 失败。
+
+* TODO Add the experimental idle-agent reuse switch
+:PROPERTIES:
+:ID: afb0684f-38c3-4ab7-9dc7-d7532221771d
+:DEPENDS_ON: 9953dd60-1b32-4c47-80bf-d6119a5ac708
+:FILES: crates/herdr-core/src/orchestration/config.rs,crates/herdr-core/src/orchestration/run/provision.rs
+:RESOURCES: shared-cargo
+:ACCEPTANCE: TorchoConfig gains experimental: ExperimentalConfig { reuse_idle_agent_by_write_scope: bool } defaulting to false under deny_unknown_fields; when true admission reuses an Idle agent holding a Leased worktree whose write_scope covers task.files after passing check_worktree_exclusivity SoleHolderMatched and first_conflict, recording reused_agent_uuid, and falls back to the new-agent path with reuse_refused on failure; config and provision tests pass.
+:END:
+在 ~orchestration/config.rs~ 新增 ~ExperimentalConfig~ 与开关字段，在 ~run/provision.rs~ 消费开关以决定复用或新建。
+** Acceptance Criteria
+开关缺省 ~false~ 且行为与现状一致；开启时命中的 ~Idle~ Agent 被复用且不新建 worktree；写冲突时退回新建并记录原因；~torcho.toml~ 未知字段仍被拒绝。
+
+* TODO Expose CLI subcommands, refresh OpenRPC schema, and update supervision docs
+:PROPERTIES:
+:ID: ca9c4949-f924-400e-a599-7efb19994864
+:DEPENDS_ON: 74f80aa0-4091-4b53-957c-31fa02c8b679, afb0684f-38c3-4ab7-9dc7-d7532221771d, 605d79a4-f3b7-4396-a6eb-1d16c53c07ba
+:FILES: crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/cli/tests.rs,crates/herdr-core/src/skill/supervision.md,crates/herdr-core/src/skill/roles-and-profiles.md,crates/herdr-core/src/skill/worked-examples.md,skills/torcho/SKILL.md,docs/commands.md,schema/hc.openrpc.json
+:RESOURCES: shared-cargo
+:ACCEPTANCE: torcho delegate exposes --fork <source> and --fork-through <item>; torcho handoff gains --mode and --source-session flags and no compact subcommand is added; torcho graph output shows claimable_by, out_of_scope, and the separate out_of_scope count; torcho role output shows can_delegate and can_grant_delegation; schema/hc.openrpc.json is regenerated via HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0; supervision.md and SKILL.md document --fork as a delegate parameter, handoff --mode full|compact with the note that daily compaction uses send "/compact", both handoff modes, the two delegation keys, and the experimental switch without leaking internal enums; cli tests, cli_docs, and skill tests pass.
+:END:
+同步更新 ~cli/orch.rs~、~cli/tests.rs~、内置手册、~skills/torcho/SKILL.md~ 与 ~docs/commands.md~，并按项目流程重新生成 ~schema/hc.openrpc.json~。
+** Acceptance Criteria
+CLI 帮助与输出语义对齐新契约；OpenRPC 快照通过生成校验且无手改漂移；手册不出现内部状态枚举或 UUID。
+
+* TODO Verify delegation, admission, fork, compact, and handoff invariants end-to-end
+:PROPERTIES:
+:ID: d160c5d6-174e-4e1c-84d5-ba215b34e430
+:DEPENDS_ON: ca9c4949-f924-400e-a599-7efb19994864
+:FILES: crates/herdr-core/tests/orchestration_delegation_and_reuse.rs,crates/herdr-core/tests/orchestration_handoff.rs,crates/herdr-core/tests/orchestration_delegate.rs,crates/herdr-core/tests/common/orchestration.rs
+:RESOURCES: shared-cargo
+:ACCEPTANCE: Isolated end-to-end tests pass for Planner-delegates-Planner denial without suspension, Architect-delegates-Planner success, write_scope_out_of_scope hold before the window and separate graph count, direct claim refusal outside write_scope, delegate --fork five-step ordering with no partial state and source untouched, compact_control native path via a scripted PTY peer inside Mode B and offline fallback bounds, and no compact method in the OpenRPC table, Mode A exact-match --fork delegate and Mode B Compacting phase, experimental switch off and on, plus the regenerated schema check.
+:END:
+在隔离会话（~HC_SESSION~ 与 ~/var/tmp~ 临时 XDG 路径）中编写并运行端到端集成测试，核验 item 187 全部新增契约。
+** Acceptance Criteria
+全部新增与既有相关集成测试在串行 Cargo 窗口通过，且 ~tspec validate torcho-delegation-and-reuse --strict --full~ 无错误。

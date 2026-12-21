@@ -11,20 +11,33 @@
 
 第三，Fork 与 Handoff 缺少缓存友好路径。~api/orchestration/handoff.rs~ 第 268-282 行把交接包仅以 ~TORCHO_HANDOFF_SUMMARY~ 与 ~TORCHO_HANDOFF_NEXT_STEPS~ 两个环境变量注入目标终端，~orchestration/handoff.rs~ 的 ~HandoffRequest~ 只有 ~summary~ 与 ~next_steps~ 两个自由文本字段，没有任何 session 身份、模式或模型字段；本仓不存在 fork 适配器（~role_adapters.rs~ 第 26 行的 ~adapt~ 只处理 ~--append-system-prompt~ 与 ~--skill~ 注入）。
 
-本变更按主人已明确的三块核心设计建立独立的规划子 Change，并把“写域对齐复用已有 Agent”限定为默认关闭的实验性开关。本阶段只落盘 ~.openspec.yaml~ 与本 ~proposal.org~，不编写 ~design.org~、~specs/~ 或 ~tasks.org~，不修改业务代码，不执行 Cargo。
+本变更按主人已明确的核心设计建立独立子 Change。Fork 与 Compact 在原理上是两种不同的操作：Fork 是进程启动参数或 SDK 调用，派生一个新 Agent 并配独立 worktree 与衰减写域；Compact 是向运行中会话发送控制消息（PTY ~~/compact~），源不可用时按预算做摘要兜底。因此 Fork 作为 ~delegate~ 的显式参数复用派发流程，Compact 不做成顶层命令而只作为 ~handoff --mode compact~ 的私有 helper；对外只保留 ~delegate [--fork <source>]~ 与 ~handoff --mode <full|compact>~ 两个入口。本阶段落盘 ~design.org~、~specs/~ 与 ~tasks.org~，不修改业务代码，不执行 Cargo。
 
 * 已批准决定
 
-以下各项由主人明确拍板，本 Change 的后续 design、spec 与 tasks 按此固化：
+以下各项由主人明确拍板，本 Change 的 design、spec 与 tasks 按此固化：
 
 - 委派权限两级分层：~can_delegate~（派发无委派权的执行者）与 ~can_grant_delegation~（授予委派权）分离。Architect 可派 Planner；Planner 不能再派带委派权的代理。
 - 读/写域认领准入前移为硬约束，默认启用：~list~ 与 ~claim~ 之前硬检查 ~task.files ⊆ agent.write_scope~ 且无写冲突，根除“先认领再申请写域”。
-- 写域对齐复用已有 Agent（按 worktree 绑定与写域对齐复用 idle Agent 的热上下文）是默认关闭、可选择性开启的实验性功能，不属于硬约束，因为它降低调度自由度且节省是否成立尚未验证。
-- 缓存友好 Fork 统一适配层：fork 复制原 agent 与原模型以命中 prompt cache，但必须配独立 worktree，并收窄或衰减 ~write_scope~ 与委派权。
-- 适配层统一使用强类型 ~SessionOp~ 枚举（~Compact~ / ~Fork~ / ~Resume~），CoreStore 状态机各自处理转移与权限。Fork 时机器只校验写域互斥、权限衰减与独立 worktree，不按上下文长度硬拦截。
+- 写域对齐复用已有 Agent 是默认关闭、可选择性开启的实验性功能，不属于硬约束，因为它降低调度自由度且节省是否成立尚未验证。
+- 缓存友好 Fork：fork 复制原 agent 与原模型以命中 prompt cache，但必须配独立 worktree，并收窄或衰减 ~write_scope~ 与委派权。Fork 时机器只校验写域互斥、权限衰减与独立 worktree，不按上下文长度硬拦截。
 - Handoff 显式支持两种模式：Mode A（Full Session）完整移交 session 历史，同 agent/模型优先原生保留 thinking 与缓存前缀；Mode B（Compact）先触发源 Agent compact，源不可用时按预算做摘要兜底。
 - Thinking 历史与 prompt cache：同 agent/同模型走原生 resume/fork 保留完整 thinking blocks 与精确前缀；跨 provider/模型时无法跨池命中缓存且 thinking 签名可能不兼容，须剥离。
 - 不保留历史兼容：旧的单一 ~delegate:child~ 键、无模式字段的 ~HandoffRequest~、无 session 身份的交接包一律拒绝，不做迁移或回退。
+
+** Fork 与 Compact 拆为两种独立命令（评论 e4313）
+
+- Fork 与 Compact 不共享一个操作枚举或一条命令。Fork 是 ~torcho delegate~ 的显式参数 ~--fork <source-handle-or-id>~（RPC ~run.delegate~ 的 ~fork~ 字段），复用同一套准入、独立 worktree、~write_scope~ 收窄与委派权衰减流程；传输通道是进程启动参数或 SDK 调用（Claude ~--resume <id> --fork-session~、Codex ~thread/fork~、Pi ~--fork <file>~、OpenCode ~POST /session/{id}/fork~、ACP ~session/fork~），结果是派生一个新 ~AgentRow~（~parent_agent_uuid~ 指向源）。
+- Compact 不做成顶层命令：它是对已有运行中会话的原地操作而非派发新 Agent，用户与模型日常直接用既有 ~send "~/compact"~。它严格保留为供 ~handoff --mode compact~ 内部调用的私有 helper ~compact_control~（发 ~/compact~ 或 RPC、等待完成、提取摘要、~16_000 token / 64_000 byte~ 离线兜底），不挂载 RPC 方法或 CLI 子命令，不创建任何 Agent 或 worktree。
+- Handoff 的 Mode A 内部走 ~--fork~ 派发路径，Mode B 内部调用 ~compact_control~；Handoff 自身只负责阶段、审计与权限，不再定义第三种会话操作。
+
+** 先前五个 Open Questions 的已确认默认值
+
+- 委派权不足直接拒绝：~can_grant_delegation~ 为 ~Deny~ 或缺失时返回 ~permission_denied~，不挂起、不申请；该键在预设中不出现 ~Ask~ 档。
+- Mode A 精确匹配：源与目标在 agent 种类、~provider~、~model~ 与 ~accountHome~ 四项上全部相等才走原生 fork；任一不等以 ~handoff_mode_unsupported~ 拒绝并提示 Mode B。
+- Fork 的独立 worktree 从源 worktree 当前 HEAD 新建，不绑定已有 ~Retained~ worktree。
+- ~[experimental].reuse_idle_agent_by_write_scope~ 默认 ~false~。
+- ~WriteScopeOutOfScope~ 挂起的候选在 ~graph.list~ 中单独计数，不计入 ~ready~。
 
 * 只读核查结论
 
@@ -55,14 +68,16 @@
 
 - orca 与 t3code 的 fork/compact 适配层都是自研。唯一的外部依赖是各 CLI 的官方 SDK：orca 使用 ~@anthropic-ai/claude-agent-sdk 0.3.346~（~package.json~ 第 244 行）调用 ~forkSession~；t3code 使用 ~@opencode-ai/sdk ^1.3.15~ 与 ~@opencode/client 2.0.28~（~packages/provider-opencode/package.json~ 第 55-58 行）调用 ~session.fork~，Codex app-server 协议由内部包 ~effect-codex-app-server~ 从 OpenAPI 生成（~packages/effect-codex-app-server/package.json~ 第 40 行 ~@effect/openapi-generator~），ACP 协议由内部包 ~effect-acp~ 同样生成。
 - Pi、Claude CLI、Codex CLI 的 fork 与 compact 均无开源封装包：orca 直接拼 ~--fork <file>~，t3code 直接拼 ~--fork~ 并用 Pi 自有 JSONL RPC（~get_entries~ / ~fork~ / ~set_model~ / ~set_thinking_level~）。
-- 结论：不存在可引用的成熟开源 fork/compact 适配包。本仓是 Rust 实现，上述 SDK 均为 TypeScript，无法直接复用。采用“torcho 适配层内的极薄模块”（~role_adapters~ 之下新增按 agent 分派的 ~SessionOp~ 参数变换，每个 agent 一个纯函数），不抽独立包：独立包在出现第二个调用方之前违反“无第二个真实调用方不做抽象”，且各 CLI 的 fork 都是单参数变换（~--fork-session~、~--fork <file>~、~resume + forkSession~、~thread/fork~），独立包的发布与版本成本高于代码本身。
+- 结论：不存在可引用的成熟开源 fork/compact 适配包。本仓是 Rust 实现，上述 SDK 均为 TypeScript，无法直接复用。采用“torcho 适配层内的极薄模块”（~role_adapters~ 之下按 agent 分派的启动参数变换，每个 agent 一个纯函数），不抽独立包：独立包在出现第二个调用方之前违反“无第二个真实调用方不做抽象”，且各 CLI 的 fork 都是单参数变换，独立包的发布与版本成本高于代码本身。
 
 ** 本仓需要调整的确切锚点
 
-- 委派权限分层：~orchestration/roles.rs~ 的 ~Operation::Delegate~（第 168 行）、~holds~（第 261 行）、~may_delegate~（第 266 行）、~may_delegate_work_role~（第 274 行）、~delegation_targets~（第 285 行）、~delegation_permission_refusal~（第 323 行）；~role_config/templates.rs~ 的 ~preset_rules~（第 86-183 行，五个预设的 ~delegate:child~ 行）；~api/orchestration/delegate.rs~ 第 230 行与第 476-489 行；~api/orchestration/batch_dispatch.rs~ 第 55-68 行；~cli/role.rs~ 第 112-113、157、179 行的 ~may_delegate~ 输出。
-- 写域认领准入前移：~graph.rs~ 的 ~Claim::of~（第 691 行）与 ~patterns~（第 713 行）；~dispatch_scope.rs~ 的 ~validate_direct_claim~（第 325 行）与 ~MemberSpec~（第 21-32 行）；~admission/mod.rs~ 的 ~plan_scope_members~（第 129 行）、~plan~（第 591 行）、~first_conflict~（第 906 行）、~plan_batch~（第 1034 行）；~api/orchestration/mod.rs~ 的 ~graph_list~（第 355 行）；~core_store/mod.rs~ 的 ~tx_admission~（第 447 行）。
-- 写域对齐复用（实验开关）：~admission/mod.rs~ 的 ~plan~（第 591 行）候选排序与 ~check_worktree_exclusivity~（第 51 行，~SoleHolderMatched~ 分支）；~core_sm/mod.rs~ 的 ~AgentRow.state~（第 351-360 行，~Idle~）与 ~node_queue~；~orchestration/config.rs~ 的 ~TorchoConfig~（第 29-33 行，~deny_unknown_fields~，新增布尔字段）。
-- Fork/Handoff 适配层：~role_adapters.rs~ 的 ~Invocation~ / ~AdaptedProgram~ / ~adapt~（第 10-26 行）与 ~api/run.rs~ 第 148-175 行的调用点；~orchestration/handoff.rs~ 的 ~HandoffRequest~（第 8-20 行）与 ~HandoffPhase~（第 107-115 行）；~core_store/handoff.rs~ 的 ~HandoffTargetSpec~（第 10-17 行）与 ~tx_handoff_request_with_target~（第 141 行）；~api/orchestration/handoff.rs~ 第 268-282 行的环境变量注入；~api/types/orchestration.rs~ 的 ~HandoffRequestParams~（第 1433 行）与 ~HandoffLaunchParams~（第 1468 行）。
+- 委派权限分层：~orchestration/roles.rs~ 的 ~Operation::Delegate~（第 168 行）、~holds~（第 261 行）、~may_delegate~（第 266 行）、~may_delegate_work_role~（第 274 行）、~delegation_targets~（第 285 行）、~delegation_permission_refusal~（第 323 行）；~role_config/templates.rs~ 的 ~preset_rules~（第 86-183 行，五个预设的 ~delegate:child~ 行）与 ~compile_entry~（第 225 行起，模板编译期拒绝）；~api/orchestration/delegate.rs~ 第 230 行与第 476-489 行；~api/orchestration/batch_dispatch.rs~ 第 55-68 行；~cli/role.rs~ 第 112-113、157、179 行的 ~may_delegate~ 输出。
+- 写域认领准入前移：~graph.rs~ 的 ~Claim::of~（第 691 行）与 ~patterns~（第 713 行）；~dispatch_scope.rs~ 的 ~validate_direct_claim~（第 325 行）与 ~MemberSpec~（第 21-32 行）；~admission/mod.rs~ 的 ~plan_scope_members~（第 129 行）、~plan~（第 591 行）、~first_conflict~（第 906 行）、~plan_batch~（第 1034 行）与 ~HeldReason~（第 424 行）；~api/orchestration/mod.rs~ 的 ~graph_list~（第 355 行）；~core_store/mod.rs~ 的 ~tx_admission~（第 447 行）。
+- 写域对齐复用（实验开关）：~admission/mod.rs~ 的 ~plan~（第 591 行）候选排序与 ~check_worktree_exclusivity~（第 51 行，~SoleHolderMatched~ 分支）；~core_sm/mod.rs~ 的 ~AgentRow.state~（第 351-360 行，~Idle~）与 ~node_queue~；~orchestration/config.rs~ 的 ~TorchoConfig~（第 29-33 行，~deny_unknown_fields~）。
+- Fork：~role_adapters.rs~ 的 ~Invocation~ / ~AdaptedProgram~ / ~adapt~（第 10-26 行）与 ~api/run.rs~ 第 148-175 行的调用点；~api/orchestration/delegate.rs~ 的 ~run_delegate~（第 219 行起，~--fork~ 作为 ~DelegateParams~ 新字段接入既有准入与衰减流程）与 ~delegate/modes.rs~ 的模式解析；~core_store/mod.rs~ 的 ~insert_agent~（第 360 行）与 ~parent_agent_uuid~；~api/orchestration/workspace.rs~ 的 ~workspace_create~（第 116 行，~base~ 参数即源 HEAD 入口）。
+- Compact：~api/orchestration/terminal_io.rs~ 的 ~run_send~（第 75 行）与 ~SendParams~（~api/types/mod.rs~ 第 584 行）是 PTY 控制消息通道；~compact_control~ 落在 ~orchestration/session_ops.rs~，只被 ~api/orchestration/handoff.rs~ 调用，不进入 ~api.rs~ 方法表。
+- Handoff：~orchestration/handoff.rs~ 的 ~HandoffRequest~（第 8-20 行）与 ~HandoffPhase~（第 107-115 行）；~core_store/handoff.rs~ 的 ~HandoffTargetSpec~（第 10-17 行）与 ~tx_handoff_request_with_target~（第 141 行）；~api/orchestration/handoff.rs~ 第 268-282 行的环境变量注入；~api/types/orchestration.rs~ 的 ~HandoffRequestParams~（第 1433 行）与 ~HandoffLaunchParams~（第 1468 行）。
 
 * What Changes
 
@@ -79,7 +94,7 @@
 
 - 定义 ~agent.write_scope~：由该 Agent 有效授权快照中 ~code:write = Allow~ 的规则作用域合并而成，~*~ 表示整个仓库；无 ~code:write = Allow~ 规则时 ~write_scope~ 为空集，只读任务不受影响。
 - 认领前置检查：对每个候选任务，在进入调度窗口之前计算 ~task.files~（叶子的 ~:FILES:~ 或直传任务的 ~claim.files~；~whole_repository~ 视为 ~*~），要求 ~task.files ⊆ agent.write_scope~。不满足时该候选以新的 ~HeldReason::WriteScopeOutOfScope~ 挂起并给出具体越界路径，不再进入 ~first_conflict~ 与容量窗口。
-- ~list~ 与 ~claim~ 两个入口都执行同一检查：~graph.list~ 对每个叶子标注“可认领它的 Agent 集合是否为空”，为空时在报告中显示越界原因；~claim~（~tx_admission~ 之前）在事务外以纯函数复算，失败即拒绝，不创建 Run。
+- ~list~ 与 ~claim~ 两个入口都执行同一检查：~graph.list~ 对每个叶子标注“可认领它的 Agent 集合是否为空”，为空时在报告中显示越界原因并把该候选单独计数；~claim~（~tx_admission~ 之前）在事务外以纯函数复算，失败即拒绝，不创建 Run。
 - 无写冲突的判定保持在 ~first_conflict~，但 ~first_conflict~ 与 ~plan_scope_members~ 从“候选已入窗”移到“候选入窗前”，顺序为：写域包含检查、写冲突检查、容量窗口。
 - ~Unscoped~ 叶子（无可证 ~:FILES:~）不再被任何带写意图的 Agent 认领，只能由显式 ~whole_repository~ 授权的 Agent 认领；~Unscoped~ 直传任务继续被 ~validate_direct_claim~ 拒绝。
 - 本项为硬约束，无配置开关。
@@ -91,19 +106,30 @@
 - 复用仍须通过 ~check_worktree_exclusivity~ 的 ~SoleHolderMatched~ 分支与写冲突检查，任一失败则退回新建路径并记录原因。
 - 开关的收益（是否减少 token 花费）与代价（调度自由度下降）在实施阶段以 A/B 度量后再决定是否转为默认开启；本 Change 不承诺收益。
 
-** 缓存友好 Fork 统一适配层
+** Fork 参数：~torcho delegate --fork <source-handle-or-id>~
 
-- 新增强类型枚举 ~SessionOp { Compact, Fork { source: SessionRef, through: Option<ItemId> }, Resume(SessionRef) }~，其中 ~SessionRef~ 携带 agent 种类、原生 session 标识、模型与 accountHome。适配层按 agent 种类把 ~SessionOp~ 变换为启动参数，每个 agent 一个纯函数：Claude 为 ~--resume <id> --fork-session~（或 SDK 等价的 ~resume + resumeSessionAt + forkSession~），Codex 为 ~thread/fork~（带 ~lastTurnId~），Pi 为 ~--fork <sessionFile>~，OpenCode 为 ~POST /session/{id}/fork~，ACP 为 ~session/fork~，未广告时失败关闭。
-- Fork 的目标强制复制原 agent、原模型与原 ~launchArgs~，以保证 system prompt、工具集与消息前缀逐字节一致，从而命中 prompt cache。适配层不改写模型参数。
-- Fork 的机器侧校验只做三项：目标 worktree 与所有源 worktree 的写域互斥、子级授权相对父级的衰减、独立 worktree 绑定。不按上下文长度拦截；上下文过长由 Compact 路径处理。
-- Fork 的权限衰减：子级 ~write_scope~ 收窄为目标 worktree 的路径前缀；子级 ~can_delegate~ 与 ~can_grant_delegation~ 由父级衰减而来，父级无 ~can_grant_delegation~ 时子级两者均为 ~Deny~。
-- 不支持原生 fork 的 agent（~canForkThread = false~）以 ~unsupported~ 失败关闭，不做便携式摘要回退；便携式路径只在 Handoff Mode B 中存在。
+- ~DelegateParams~ 新增可选 ~fork~（源 Agent 的 handle 或 UUID）与 ~fork_through~（源最后一个已结算 turn 的切点，缺省为源当前 tip）。给出时派发流程不变：两键委派检查、~task.files ⊆ agent.write_scope~、写冲突、Worktree 独占、独立 worktree 新建、~write_scope~ 收窄与委派权衰减全部沿用；新增的只有启动参数由 fork 适配器生成、新 Agent 的 ~parent_agent_uuid~ 指向源、~session~ 复制源的 ~SessionRef~。
+- 传输通道是进程启动参数或 SDK 调用：适配层按 agent 种类把 fork 意图变换为启动参数，每个 agent 一个纯函数。Claude 为 ~--resume <id> --fork-session~（或 SDK 等价的 ~resume + resumeSessionAt + forkSession~），Codex 为 ~thread/fork~（带 ~lastTurnId~），Pi 为 ~--fork <sessionFile>~，OpenCode 为 ~POST /session/{id}/fork~，ACP 为 ~session/fork~，未广告时失败关闭。
+- 机器侧只做三项校验：目标 worktree 与所有源 worktree 的写域互斥、子级授权相对父级的衰减、独立 worktree 绑定。不按上下文长度拦截。
+- 独立 worktree 从源 worktree 当前 HEAD 新建，分支名由 tooling 生成；不绑定已有 ~Retained~ worktree。
+- 权限衰减：子级 ~write_scope~ 收窄为目标 worktree 的路径前缀；子级 ~can_delegate~ 与 ~can_grant_delegation~ 由父级衰减而来，父级无 ~can_grant_delegation~ 时子级两者均为 ~Deny~。
+- 新 Agent 的 ~parent_agent_uuid~ 指向源 Agent，源 Agent 不受影响。
+- 不支持原生 fork 的 agent 以 ~fork_unsupported~ 失败关闭，不做便携式摘要回退；便携式路径只在 Compact 的兜底中存在。
+
+** Compact 私有 helper：~compact_control~
+
+- 不新增顶层 ~torcho compact~ 命令或 ~session.compact~ RPC；用户与模型日常直接用既有 ~torcho send <terminal> "/compact"~。
+- ~compact_control~ 只被 ~handoff --mode compact~ 调用：入参为源 Agent、源 Run 与可选 ~budget_tokens~（缺省 ~16_000~，上限 ~64_000 byte~）；出参为 ~native~、~fallback_summary~ 或 ~unavailable~，以及摘要文本（仅 ~fallback_summary~）。
+- 传输通道是对运行中会话终端发送控制消息：通过 ~run.send~ 的既有 PTY 通道向源 Agent 终端粘贴 ~~/compact~ 并回车，以 OSC 7501 的 ~working → idle~ 判定压缩完成并提取摘要；不创建 Agent 或 worktree。
+- 仅当 agent 种类广告 compact 时发送；未广告的 agent 直接进入离线兜底。
+- 源不可用（已退出、失联、~AgentState~ 非 ~Active~/~Idle~、或终端无响应超时）时按预算生成离线摘要兜底：从源 Run 的 ~rounds~、~report~ 与 ~evidence~ 选取最新内容，按 ~16_000 token / 64_000 byte~ 上限裁剪，不携带 thinking 块、签名或供应商私有 reasoning 状态。
+- ~unavailable~ 表示既无原生 compact 也无足够材料生成摘要；Handoff Mode B 以 ~handoff_compact_unavailable~ 失败。
 
 ** Handoff 缓存命中优化与双模式
 
-- ~HandoffRequest~ 新增必填字段 ~mode: full_session | compact~ 与 ~source_session: SessionRef~；缺失或旧形状（无 ~mode~、无 ~source_session~）的请求以 ~invalid_params~ 拒绝。
-- Mode A（Full Session）：源与目标的 ~agent~ 种类、模型与 accountHome 一致时，走原生 ~SessionOp::Fork~，保留完整 thinking blocks 与精确前缀以命中缓存；源进程必须已退出，切点为源最后一个已结算的 turn。源与目标在 agent 种类、模型或 accountHome 上任一不一致时，Mode A 以 ~handoff_mode_unsupported~ 拒绝，并提示改用 Mode B。
-- Mode B（Compact）：先对源 Agent 发起 ~SessionOp::Compact~，等待其原生 compact 完成后再移交；源不可用（已退出、失联或 ~canGenerateSummaries = false~）时，按预算生成摘要兜底，预算常量对齐 t3code 的 ~16_000 token / 64_000 byte~ 上限，并把摘要写入 ~summary~ 与 ~next_steps~ 后移交。
+- ~HandoffRequest~ 新增必填字段 ~mode: full_session | compact~ 与 ~source_session: SessionRef~；缺失或旧形状（无 ~mode~、无 ~source_session~）的请求以 ~invalid_params~ 拒绝。~SessionRef~ 携带 agent 种类、原生 session 标识、~provider~、~model~ 与 ~accountHome~。
+- Mode A（Full Session）：源与目标的 agent 种类、~provider~、~model~ 与 ~accountHome~ 四项全部相等时，内部走 ~--fork~ 派发路径，保留完整 thinking blocks 与精确前缀以命中缓存；源进程必须已退出，切点为源最后一个已结算的 turn。任一项不等时以 ~handoff_mode_unsupported~ 拒绝，并提示改用 Mode B。
+- Mode B（Compact）：内部调用 ~compact_control~；返回 ~native~ 时等待其完成再移交，返回 ~fallback_summary~ 时直接以摘要移交，返回 ~unavailable~ 时 handoff 以 ~handoff_compact_unavailable~ 失败。
 - Thinking 剥离规则：Mode B 的摘要与兜底摘要都不携带 thinking 块、签名或供应商私有 reasoning 状态，便携式交接文本显式声明"reasoning state is not replayed"。
 - Handoff 的审计记录 ~HandoffAuditRecord~ 新增 ~mode~ 与 ~source_session~，~HandoffPhase~ 的 ~Requested → SourceExited → Released → Admitted → Completed~ 顺序不变，Mode B 的 compact 步骤发生在 ~Requested~ 与 ~SourceExited~ 之间并以 ~phase = Compacting~ 记录。
 - 目标终端的环境变量在现有 ~TORCHO_HANDOFF_SUMMARY~ 与 ~TORCHO_HANDOFF_NEXT_STEPS~ 之外新增 ~TORCHO_HANDOFF_MODE~ 与 ~TORCHO_HANDOFF_SESSION~，后者仅在 Mode A 下携带原生 session 标识。
@@ -117,24 +143,20 @@
 
 ** New Capabilities
 
-- ~orchestration/session-ops~：强类型 ~SessionOp~（~Compact~ / ~Fork~ / ~Resume~）统一适配层、按 agent 的参数变换、Fork 的机器侧三项校验与权限衰减。
+- ~orchestration/session-compact~：Handoff 私有的 ~compact_control~ helper、PTY 控制消息通道、原生 compact 判定与离线预算摘要兜底、thinking 剥离；无顶层命令或 RPC。
+- ~orchestration/handoff~：在 ~torcho-handoff~ 未合入的 delta 之上追加 ~mode~ 与 ~source_session~ 字段、Mode A/B 路径与 ~Compacting~ 阶段。
 
 ** Modified Capabilities
 
 - ~orchestration/authority-and-permissions~：动作键从单一 ~delegate:child~ 拆为 ~can_delegate~ 与 ~can_grant_delegation~，二维委派矩阵与独立衰减。
-- ~orchestration/role-profiles~：五个内置预设的委派键调整，~torcho role~ 输出拆分。
-- ~orchestration/admission-scheduling~：写域包含检查前移到入窗前，新增 ~WriteScopeOutOfScope~ 挂起原因，~graph.list~ 标注可认领集合。
-- ~orchestration/handoff~：~mode~ 与 ~source_session~ 字段、Mode A 原生 fork 路径、Mode B compact 与预算兜底、thinking 剥离规则、~Compacting~ 阶段。
-- ~orchestration/dispatch-scope~：直传与 ~task_set~ 成员在 ~parse~ 阶段校验 ~task.files ⊆ agent.write_scope~。
+- ~orchestration/role-profiles~：五个内置预设的委派键调整，~torcho role~ 输出拆分，适配层新增 ~fork_args~ 与 ~compact_command~。
+- ~orchestration/admission-scheduling~：写域包含检查前移到入窗前，新增 ~WriteScopeOutOfScope~ 挂起原因并单独计数，~Unscoped~ 叶子的认领约束，实验性复用开关。
+- ~orchestration/direct-delegate~：直传与 ~task_set~ 成员在 ~parse~ 阶段校验 ~task.files ⊆ agent.write_scope~；~run.delegate~ 新增 ~fork~ 字段与 ~--fork~ 派发路径。
 
 * Impact
 
-本阶段为纯 Org 规划文档落盘，不修改生产代码、OpenRPC 快照、Cargo 构建产物或运行态数据。实施阶段由后续 ~tasks.org~ 按文件写域互斥的叶子推进；涉及 Rust 编译与测试的验证须遵守共享 Cargo target 串行执行约定。行为变更面包括：Planner 派 Planner 从允许变为 ~permission_denied~；超出 ~write_scope~ 的认领从“准入后挂起申请”变为“入窗前拒绝”；Handoff 请求形状变化导致旧调用方失效。
+本阶段为纯 Org 规划文档落盘，不修改生产代码、OpenRPC 快照、Cargo 构建产物或运行态数据。实施阶段由 ~tasks.org~ 按文件写域互斥的叶子分三个波次推进；涉及 Rust 编译与测试的验证须遵守共享 Cargo target 串行执行约定。行为变更面包括：Planner 派 Planner 从允许变为 ~permission_denied~；超出 ~write_scope~ 的认领从“准入后挂起申请”变为“入窗前拒绝”；Handoff 请求形状变化导致旧调用方失效；~run.delegate~ 新增 ~fork~ 字段。对外新增的 CLI 面只有 ~delegate --fork~ 与 ~handoff --mode~。
 
 * Open Questions
 
-- ~can_grant_delegation~ 为 ~Ask~ 档时的语义：是挂起目标 Node 为 ~Waiting(needs_authority)~ 等待持有者批准，还是与 ~Deny~ 同样直接拒绝？现行 ~Ask~ 语义是一次性授权，但委派权的授予是持续性的，一次性授权模型是否适用待拍板。
-- Mode A 的“同模型”判定粒度：按模型 id 精确匹配，还是允许同一 ~provider~ 下的不同 ~model id~（此时 prompt cache 的工具集与 system prompt 仍可能一致但前缀不同）？Orca 与 t3code 都按 ~providerInstanceId + model~ 精确匹配，是否对齐该粒度待确认。
-- Fork 的独立 worktree 来源：总是从源 worktree 的当前 HEAD 新建，还是允许绑定到已有的 ~Retained~ worktree？前者更安全但增加 worktree 数量，后者复用但需要额外的基线校验。
-- 写域对齐复用开关的度量口径：以“每任务平均输入 token”还是“cache_read 占比”作为 A/B 指标，以及在哪个采样窗口内对比，待实施阶段前确定。
-- ~WriteScopeOutOfScope~ 挂起的候选是否计入 ~graph.list~ 的"ready"计数：计入会让 ready 数与可派发数不一致，不计入则掩盖可认领集合为空的叶子；建议单独计数，待确认。
+无遗留阻塞项。先前五个 Open Questions 已由主人确认为默认值并写入“已批准决定”；实施细节（Rust 类型、~SessionRef~ 存储字段、~compact_control~ 完成的 OSC 判定超时）在 ~design.org~ 中按上述结论定稿。

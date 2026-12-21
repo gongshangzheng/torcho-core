@@ -1,0 +1,65 @@
+#+TITLE: Spec Delta — orchestration/handoff
+
+* Purpose
+
+在 ~torcho-handoff~ 的交接包与阶段契约之上追加显式 ~mode~ 与 ~source_session~：Mode A（Full Session）在同 agent、provider、model 与 accountHome 时内部走 ~delegate --fork~ 派发路径以保留完整 thinking 与缓存前缀；Mode B（Compact）内部调用私有 helper ~compact_control~。Handoff 自身只负责阶段、审计与权限。
+
+* ADDED Requirements
+
+** Requirement: Handoff request carries a mandatory mode and source session
+~HandoffRequest~ SHALL 新增必填字段 ~mode: full_session | compact~ 与 ~source_session: SessionRef~（携带 agent 种类、原生 session 标识、provider、model 与 accountHome）。缺失任一字段的请求 SHALL 以 ~invalid_params~ 拒绝；~HandoffAuditRecord~ SHALL 同步记录两者。
+
+*** Scenario: Legacy request without mode is refused
+- *WHEN* 请求携带 ~summary~ 与 ~next_steps~ 但没有 ~mode~
+- *THEN* 系统以 ~invalid_params~ 拒绝，不创建交接事务，不改变任何 Agent 或 Node 状态
+
+*** Scenario: Mode and session are recorded in the audit trail
+- *WHEN* 请求携带 ~mode = compact~ 与完整 ~source_session~
+- *THEN* 审计记录包含两者，且后续每个阶段的记录都保留它们
+
+** Requirement: Mode A requires exact provider, model, and accountHome match
+~mode = full_session~ 时，系统 SHALL 要求目标与源的 agent 种类、provider、model 与 accountHome 四项全部相等；全部相等时在源进程退出后 SHALL 内部走 ~delegate --fork~ 派发路径（~fork_through~ 为源最后一个已结算 turn，~write_scope~ 为目标 worktree 路径前缀），保留完整 thinking blocks 与精确前缀。任一项不等 SHALL 以 ~handoff_mode_unsupported~ 拒绝并提示改用 ~compact~。
+
+*** Scenario: Same agent and model forks natively
+- *WHEN* 源与目标都是 ~pi~、同 provider、同 model、同 accountHome，源进程已退出
+- *THEN* 系统以 ~delegate --fork~ 派发目标 Agent，目标会话保留源的完整 thinking blocks 与消息前缀，Node 身份与 Worktree 内容不变
+
+*** Scenario: Different model refuses Mode A
+- *WHEN* 目标的 model 与源不同
+- *THEN* 系统以 ~handoff_mode_unsupported~ 拒绝，错误提示使用 ~compact~ 模式，不发起 ~--fork~ 派发
+
+** Requirement: Mode B compacts the source before release
+~mode = compact~ 时，系统 SHALL 在 ~Requested~ 之后、~SourceExited~ 之前内部调用私有 helper ~compact_control~，并以 ~HandoffPhase = Compacting~ 记录该阶段。返回 ~native~ 时 SHALL 等待压缩完成后继续；返回 ~fallback_summary~ 时 SHALL 把摘要写入交接包的 ~summary~ 并继续；返回 ~unavailable~ 时 handoff SHALL 以 ~handoff_compact_unavailable~ 失败。
+
+*** Scenario: Native compact completes before release
+- *WHEN* Mode B 的 ~compact_control~ 返回 ~native~
+- *THEN* 阶段依次为 ~Requested → Compacting → SourceExited → Released → Admitted → Completed~，目标收到压缩后的会话
+
+*** Scenario: Unavailable compact fails the handoff
+- *WHEN* Mode B 的 ~compact_control~ 返回 ~unavailable~
+- *THEN* handoff 以 ~handoff_compact_unavailable~ 失败，源 Agent 的绑定与队列不变
+
+** Requirement: Compact-mode summaries never carry reasoning state
+Mode B 产生的摘要 SHALL NOT 携带 thinking 块、签名或供应商私有 reasoning 状态，并 SHALL 显式声明 reasoning 状态不被回放。
+
+*** Scenario: Fallback summary handed to the target
+- *WHEN* Mode B 走 ~fallback_summary~ 路径
+- *THEN* 目标终端的 ~TORCHO_HANDOFF_SUMMARY~ 以声明行开头且不含任何 thinking 段
+
+** Requirement: Target terminal receives the mode and native session
+目标终端 SHALL 在现有 ~TORCHO_HANDOFF_SUMMARY~ 与 ~TORCHO_HANDOFF_NEXT_STEPS~ 之外收到 ~TORCHO_HANDOFF_MODE~；仅 Mode A 下 SHALL 追加 ~TORCHO_HANDOFF_SESSION~ 携带原生 session 标识。
+
+*** Scenario: Mode A target sees the native session id
+- *WHEN* Mode A 的目标终端启动
+- *THEN* 其环境含 ~TORCHO_HANDOFF_MODE = full_session~ 与 ~TORCHO_HANDOFF_SESSION = <native id>~
+
+*** Scenario: Mode B target sees no session id
+- *WHEN* Mode B 的目标终端启动
+- *THEN* 其环境含 ~TORCHO_HANDOFF_MODE = compact~ 且不含 ~TORCHO_HANDOFF_SESSION~
+
+** Requirement: Compacting phase recovers on restart
+重启时处于 ~Compacting~ 的交接 SHALL 按源进程存活判定继续或失败：源存活则重新调用 ~compact_control~；源已退出则以兜底摘要继续；无法确认时保持屏障。
+
+*** Scenario: Restart during compaction with source alive
+- *WHEN* 核心在 ~Compacting~ 阶段重启且源进程仍存活
+- *THEN* 系统重新调用 ~compact_control~ 并继续该阶段，不启动第二个写者
