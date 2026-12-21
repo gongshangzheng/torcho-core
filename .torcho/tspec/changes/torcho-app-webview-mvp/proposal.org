@@ -1,0 +1,41 @@
+#+TITLE: item 193 — torcho-app 任务图 WebView MVP（torcho-app-webview-mvp）
+#+LANGUAGE: zh-CN
+
+* Why
+
+~task-graph-ui-package~ 已把可视化层归口到 ~spec-viz~ 可选子包，~torcho-core~ 也已以只读 ~web/task-graph-host~ 替换旧的 ~web/live-task-graph~。但在桌面端，用户仍只能借助系统浏览器打开任务图；缺少在 ~torcho-app~ 窗口内直接查看任务图面板的能力。同时 ~openspec~ 仓中旧的 ~src/core/templates/task-graph-html.ts~ 仍是一条独立的内联 HTML 渲染路径，继续保留会形成第二套查看器，违反单一渲染源与无兼容的边界。
+
+本变更回填并收口任务图 WebView 的 MVP 范围：MVP-A 在 ~torcho-app~ 内嵌 ~WKWebView~ 面板，MVP-B 由 ~torcho-core~ 的只读主机桥接与 ~spec-viz~ 浏览器 bundle 承担数据与渲染；切换完成后彻底删除旧内联模板。
+
+* What Changes
+
+- MVP-A：~torcho-app~ 复用 ~gpui::NativeView~ 与 ~objc2-web-kit~ 嵌入 ~WKWebView~，新增 ~task_graph.open~、~task_graph.close~ 与 ~task_graph.status~ 命令；打开时定位变更并启动本地任务图主机，关闭时停止主机，状态查询返回打开状态并通过 ~evaluateJavaScript~ 执行实时 DOM 探针；打包与 ~Info.plist~ 配置加入 ~NSAllowsLocalNetworking~，允许 WebView 访问本地回环地址。
+- MVP-B：~torcho-core~ 的 ~web/task-graph-host~ 已通过提交 ~817d26a~ 完成对规划文件与 overlay 文件的 ~fs.watch~ 监听并经 SSE 推送更新；~openspec~ 仓的 ~packages/spec-viz~ 已通过提交 ~f497837~ 提供浏览器 bundle 与命名 SSE 事件；两者作为任务图唯一数据与渲染路径接入 MVP-A 的 WebView 面板，主机仍只消费 ~tspec~ 图快照与预打包 ~dist/~，不内嵌前端源码。
+- 切换完成后彻底删除旧的 ~openspec/src/core/templates/task-graph-html.ts~，并同步清理依赖它的导出、测试与文档引用；不保留旧模板回退、别名或转发路径。
+
+* Non-Goals
+
+- 不进入 ~task-graph-ui-package~ 的阶段 3 原生 diagram 支持与独立 GPUI 面板。
+- 不为 Windows 或 Linux 实现 WebView 面板；MVP 的嵌入式 WebView 仅面向 macOS。
+- 不扩展任务图主机的写能力，任务图仍为只读视图，运行态信息只通过独立 overlay 文档提供。
+- 不在 ~torcho-core~ 中保存或 vendor ~spec-viz~ 源码，不新增第二套图渲染实现。
+
+* Capabilities
+
+** New Capabilities
+
+- ~ui/task-graph-webview~：~torcho-app~ 内嵌 ~WKWebView~ 任务图面板、~task_graph.open~ / ~task_graph.close~ / ~task_graph.status~ 命令、~NSAllowsLocalNetworking~ 本地网络许可与 ~evaluateJavaScript~ DOM 探针。
+- ~ui/task-graph-host~：~torcho-core/web/task-graph-host~ 的 ~fs.watch~ 与 SSE 增量更新、~packages/spec-viz~ 浏览器 bundle 消费，以及旧内联模板的无兼容删除。
+
+** Modified Capabilities
+
+- 无已发布主规格 delta；本变更承接 ~task-graph-ui-package~ 的阶段 2 WebView 宿主范围与 ~torcho-app-fork~ 的 ~torcho-app~ 应用边界。
+
+* Impact
+
+本阶段只新增 ~.torcho/tspec/changes/torcho-app-webview-mvp/~ 下的规划文档，不修改业务代码、脚本或测试。实施与收口跨三个仓库：~torcho-app~ 涉及 ~Cargo.toml~、~src/extensions/webview.rs~、~src/extensions/task_graph_host.rs~、~src/window.rs~、~docs/commands.md~ 与打包脚本；~torcho-core~ 涉及 ~web/task-graph-host~ 及其测试（已含 ~817d26a~）；~openspec~ 涉及 ~packages/spec-viz~（已含 ~f497837~）并删除 ~src/core/templates/task-graph-html.ts~。
+
+* Open Questions
+
+- 非 macOS 平台在 MVP 之后是否沿用系统浏览器打开路径，还是在后续阶段补齐各自 WebView；MVP 不改动其他平台。
+- 旧内联模板删除时是否同时移除其专用命令行入口与测试，需在实施前对照 ~openspec~ 仓当前 CLI 契约确认具体删除清单。

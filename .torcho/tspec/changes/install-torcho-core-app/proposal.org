@@ -1,0 +1,41 @@
+#+TITLE: item 195 — macOS 安装产物改为 Torcho Core.app（install-torcho-core-app）
+#+LANGUAGE: zh-CN
+
+* Why
+
+当前 macOS 源码安装与公开发布安装脚本生成的桌面产物仍命名为 ~Herdr Core.app~，活动副本位于 ~$HOME/.local/share/herdr-core/active/Herdr Core.app~，安装后还在 ~$HOME/.local/bin/herdr-core~ 保留旧可执行名或兼容软链。该名称与本仓面向用户的 ~torcho~、~hc~ 入口不一致，旧 ~herdr-core~ 入口也造成“仍需保留旧命令名”的错误预期。
+
+本变更需要在不破坏跨机配对的前提下收口安装面：外部安装路径、应用显示名与用户可见入口改为 Torcho 品牌，但 crate 名 ~crates/herdr-core~ 与底层 ~herdr-*~ 协议名必须保持不变，以便已安装的其他机器、更新通道与协议对端继续互通。
+
+* What Changes
+
+- macOS 安装产物改为 ~$HOME/.local/share/torcho-core/active/Torcho Core.app~，应用显示名为 ~Torcho Core~；源码安装脚本、发布安装脚本、回滚与备份路径、重启入口与文档统一使用该活动路径，macOS bundle identifier 保持 ~dev.herdr.core~ 以保留既有签名与 TCC 授权。
+- 不再保留 ~$HOME/.local/bin/herdr-core~ 兼容软链；安装与升级时清理旧安装器留下的该软链，安装后用户可见入口只保留 ~$HOME/.local/bin/hc~ 与 ~$HOME/.local/bin/torcho~，其中 ~hc~ 指向活动应用内的可执行文件或同等安装目标。
+- 保留 ~crates/herdr-core~ 与底层 ~herdr-*~ 协议名、bundle 内可执行文件名 ~herdr-core~、更新与跨机配对标识不变；只调整安装产物路径、应用显示名与用户可见入口。
+- 发布归档、安装验证、回滚与文档中的 ~Herdr Core.app~ 与 ~herdr-core~ 安装引用同步改为新路径与名称，旧路径不保留兼容转发。
+
+* Non-Goals
+
+- 不重命名 ~crates/herdr-core~、不修改 ~herdr-*~ 协议名、RPC 方法名、schema 或跨机配对握手。
+- 不修改 ~torcho-app~ 独立应用的名称、bundle identifier 或配置根。
+- 不保留 ~$HOME/.local/bin/herdr-core~ 兼容软链，也不提供旧路径到新路径的转发脚本。
+- 不改变 Linux 与 Windows 的安装根目录布局，仅 macOS 桌面产物使用 ~Torcho Core.app~。
+
+* Capabilities
+
+** New Capabilities
+
+- 无新增对外能力；本变更收口既有 macOS 安装产物路径与用户可见入口。
+
+** Modified Capabilities
+
+- ~distribution/release-channel~：macOS 安装产物改为 ~$HOME/.local/share/torcho-core/active/Torcho Core.app~ 与显示名 ~Torcho Core~，移除 ~$HOME/.local/bin/herdr-core~ 兼容软链，只保留 ~hc~ 与 ~torcho~ 入口，同时保持 ~crates/herdr-core~ 与 ~herdr-*~ 协议名不变。
+
+* Impact
+
+本阶段只新增 ~.torcho/tspec/changes/install-torcho-core-app/~ 下的规划文档，不修改业务代码、脚本、打包资源或测试。实施阶段涉及 ~distribution/install.sh~、~distribution/macos-Info.plist~、~distribution/macos-signing.md~、~scripts/install-local.sh~、~scripts/mac-bundle~、~scripts/mac-sign~、~scripts/restart-core.sh~、~crates/herdr-core/src/platform/macos_bundle.rs~ 与 distribution 测试；~crates/herdr-core~ 目录与 ~herdr-*~ 协议名保持不变。
+
+* Open Questions
+
+- 从旧 ~$HOME/.local/bin/herdr-core~ 软链升级时是否仅由安装器静默删除，还是同时在安装输出中给出一次提示；两种做法都不保留旧入口。
+- 回滚归档是否需要保留旧 ~Herdr Core.app~ 活动路径的探测分支以读取历史备份；该决定只影响回滚读取，不影响新安装产物与入口。
