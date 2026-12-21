@@ -6,6 +6,10 @@ use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+pub use crate::api::orchestration::batch_read::{
+    BatchItemView, BatchView, GraphItem, GraphLeaf, PreflightGate, RunItem, RunMinimal, TerminalItem, WorktreeSnapshot,
+};
+
 fn parse_checkout_mode(raw: &str) -> Result<CheckoutMode, String> {
     match raw.trim() {
         "full" => Ok(CheckoutMode::Full),
@@ -927,6 +931,205 @@ pub struct GraphListParams {
     pub change: String,
     /// The repository checkout holding the change.
     pub checkout: String,
+}
+
+#[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
+pub struct RunGetBatchParams {
+    /// Run ids to read, in output order.
+    #[arg(value_name = "ID")]
+    pub ids: Vec<String>,
+    /// Expand each item with the full run view.
+    #[arg(long)]
+    #[serde(default)]
+    pub full: bool,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct RunGetBatchResult {
+    pub items: Vec<RunItem>,
+}
+
+#[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
+pub struct BatchGetParams {
+    /// Persisted request ids to read, in output order.
+    #[arg(value_name = "REQUEST_ID")]
+    #[serde(alias = "request_ids")]
+    pub ids: Vec<String>,
+    /// Store identity scoping the batch records; omitted uses "default".
+    #[arg(long = "store-id")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store_id: Option<String>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct BatchGetResult {
+    pub items: Vec<BatchView>,
+}
+
+#[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
+pub struct GraphListBatchParams {
+    /// Single change name for backward-compatible graph reads.
+    #[arg(value_name = "CHANGE")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<String>,
+    /// Additional change names for multi-change graph reads.
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<String>,
+    /// The repository checkout holding the changes.
+    pub checkout: String,
+    /// Expand each leaf's write domain, resources, and conflict holders.
+    #[arg(long)]
+    #[serde(default)]
+    pub full: bool,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum GraphListResult {
+    One(GraphItem),
+    Many(Vec<GraphItem>),
+}
+
+fn default_run_read_max_bytes() -> usize {
+    16 * 1024
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct RunReadBatchRequestParams {
+    pub id: String,
+    /// Maximum UTF-8 bytes read from the tail of this item's terminal.
+    #[serde(default = "default_run_read_max_bytes")]
+    pub max_bytes: usize,
+}
+
+#[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
+pub struct RunReadBatchParams {
+    #[arg(skip)]
+    pub requests: Vec<RunReadBatchRequestParams>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct RunReadBatchResult {
+    pub items: Vec<TerminalItem>,
+}
+
+#[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
+pub struct WorkspacePreflightBatchParams {
+    /// Worktree UUIDs to snapshot, in output order.
+    #[arg(value_name = "WORKTREE_UUID")]
+    #[serde(alias = "ids")]
+    pub worktree_uuids: Vec<String>,
+    #[arg(skip)]
+    pub caller: Option<String>,
+    #[arg(skip)]
+    pub coordinator_token: Option<String>,
+    #[arg(skip)]
+    pub run_capability: Option<String>,
+    #[arg(skip)]
+    pub run_generation: Option<u64>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct WorkspacePreflightBatchResult {
+    pub items: Vec<WorktreeSnapshot>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct BatchDispatchItemParams {
+    pub task: crate::orchestration::batch::BatchTaskIdentity,
+    #[serde(default)]
+    pub overrides: crate::orchestration::batch::BatchItemOverride,
+    /// Frozen write-scope claim for a direct task item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claim: Option<crate::orchestration::run::ClaimSnapshot>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct BatchDispatchScopeEdgeParams {
+    pub from: serde_json::Value,
+    pub to: serde_json::Value,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, Default)]
+pub struct BatchDispatchScopeParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leaf_id: Option<String>,
+    #[serde(default)]
+    pub direct: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claim: Option<crate::orchestration::run::ClaimSnapshot>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dependencies: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_set: Option<Vec<crate::orchestration::dispatch_scope::MemberSpec>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub edges: Vec<BatchDispatchScopeEdgeParams>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topology: Option<crate::orchestration::dispatch_scope::DispatchTopology>,
+}
+
+#[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
+pub struct BatchDispatchParams {
+    /// Repository checkout holding the selected changes and worktrees.
+    pub checkout: String,
+    /// Persistent idempotency key for this batch request.
+    pub request_id: String,
+    /// Store identity scoped into the batch key; omitted uses "default".
+    #[arg(long = "store-id")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store_id: Option<String>,
+    /// Optional server-side batch identifier; omitted generates one.
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch_id: Option<String>,
+    /// Optional additional change names whose graph context is read.
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<String>,
+    /// Batch-level defaults merged under each item's overrides.
+    #[arg(skip)]
+    #[serde(default)]
+    pub defaults: crate::orchestration::batch::BatchDefaults,
+    /// Explicit task selection with per-item overrides.
+    #[arg(skip)]
+    #[serde(default)]
+    pub items: Vec<BatchDispatchItemParams>,
+    /// Optional frozen item 128 dispatch scope.
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<BatchDispatchScopeParams>,
+    #[arg(skip)]
+    pub coordinator_token: Option<String>,
+    #[arg(skip)]
+    pub caller: Option<String>,
+    #[arg(skip)]
+    pub run_capability: Option<String>,
+    #[arg(skip)]
+    pub run_generation: Option<u64>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BatchDispatchOutcome {
+    Committed,
+    Replayed,
+    InProgress,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct BatchDispatchResult {
+    pub outcome: BatchDispatchOutcome,
+    #[serde(flatten)]
+    pub batch: BatchView,
 }
 
 fn swarm_default_driver() -> String {

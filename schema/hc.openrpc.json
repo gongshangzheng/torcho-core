@@ -483,66 +483,391 @@
         ],
         "type": "object"
       },
-      "Blocker": {
+      "BatchDefaults": {
+        "additionalProperties": false,
         "properties": {
-          "dependencyId": {
-            "default": "",
-            "type": "string"
-          },
-          "reason": {
-            "default": "",
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "Capacity": {
-        "description": "The additional worker slots this sample allows, and the occupancy observed\nbeside them. `slots_in_use` is reported for inspection and is not deducted\nfrom `window`, because the sampled remaining resources already reflect it.",
-        "properties": {
-          "available_bytes": {
-            "format": "uint64",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "cpu_free_percent": {
-            "format": "uint8",
-            "maximum": 255,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "cpus": {
-            "format": "uint32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "host": {
+          "accept": {
             "type": [
               "string",
               "null"
             ]
           },
-          "load1": {
-            "format": "double",
-            "type": "number"
+          "program": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
-          "slots_in_use": {
-            "format": "uint32",
-            "minimum": 0,
-            "type": "integer"
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
-          "window": {
-            "format": "uint32",
-            "minimum": 0,
-            "type": "integer"
+          "worktree_uuid": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "BatchDispatchItemParams": {
+        "additionalProperties": false,
+        "properties": {
+          "claim": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClaimSnapshot"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Frozen write-scope claim for a direct task item."
+          },
+          "overrides": {
+            "$ref": "#/components/schemas/BatchItemOverride",
+            "default": {}
+          },
+          "task": {
+            "$ref": "#/components/schemas/BatchTaskIdentity"
           }
         },
         "required": [
-          "window",
-          "slots_in_use",
-          "load1",
-          "cpus",
-          "cpu_free_percent",
-          "available_bytes"
+          "task"
+        ],
+        "type": "object"
+      },
+      "BatchDispatchOutcome": {
+        "enum": [
+          "committed",
+          "replayed",
+          "in_progress"
+        ],
+        "type": "string"
+      },
+      "BatchDispatchResult": {
+        "properties": {
+          "batch_id": {
+            "type": "string"
+          },
+          "fingerprint": {
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BatchItemView"
+            },
+            "type": "array"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/BatchDispatchOutcome"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "source_sha256": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "status": {
+            "$ref": "#/components/schemas/BatchStatus"
+          }
+        },
+        "required": [
+          "outcome",
+          "request_id",
+          "batch_id",
+          "status",
+          "fingerprint",
+          "source_sha256",
+          "items"
+        ],
+        "type": "object"
+      },
+      "BatchDispatchScopeEdgeParams": {
+        "properties": {
+          "from": true,
+          "to": true
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
+      "BatchDispatchScopeParams": {
+        "properties": {
+          "change": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "claim": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClaimSnapshot"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dependencies": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "direct": {
+            "default": false,
+            "type": "boolean"
+          },
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/BatchDispatchScopeEdgeParams"
+            },
+            "type": "array"
+          },
+          "leaf_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "task_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "task_set": {
+            "items": {
+              "$ref": "#/components/schemas/MemberSpec"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "topology": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DispatchTopology"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "BatchGetResult": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BatchView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "BatchItemOverride": {
+        "additionalProperties": false,
+        "properties": {
+          "accept": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "program": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "worktree_uuid": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "BatchItemState": {
+        "description": "Per-item persisted dispatch outcome states.",
+        "enum": [
+          "pending",
+          "started",
+          "failed",
+          "unknown"
+        ],
+        "type": "string"
+      },
+      "BatchItemView": {
+        "properties": {
+          "agent_uuid": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "attempt": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "node_uuid": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stage": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/BatchItemState"
+          },
+          "task": {
+            "$ref": "#/components/schemas/BatchTaskIdentity"
+          },
+          "worktree_uuid": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "task",
+          "state"
+        ],
+        "type": "object"
+      },
+      "BatchStatus": {
+        "description": "Persisted batch lifecycle states. Pre-commit `refused` batches are never stored.",
+        "enum": [
+          "in_progress",
+          "started",
+          "partial",
+          "failed"
+        ],
+        "type": "string"
+      },
+      "BatchTaskIdentity": {
+        "description": "Persistent task identity with separate namespaces for OpenSpec `orgId` and direct task keys.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "type": "string"
+              },
+              "org_id": {
+                "type": "string"
+              },
+              "source": {
+                "const": "openspec",
+                "type": "string"
+              }
+            },
+            "required": [
+              "source",
+              "change",
+              "org_id"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "source": {
+                "const": "direct",
+                "type": "string"
+              },
+              "task_key": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "source",
+              "task_key"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "BatchView": {
+        "properties": {
+          "batch_id": {
+            "type": "string"
+          },
+          "fingerprint": {
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BatchItemView"
+            },
+            "type": "array"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "source_sha256": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "status": {
+            "$ref": "#/components/schemas/BatchStatus"
+          }
+        },
+        "required": [
+          "request_id",
+          "batch_id",
+          "status",
+          "fingerprint",
+          "source_sha256",
+          "items"
         ],
         "type": "object"
       },
@@ -944,43 +1269,6 @@
         ],
         "type": "object"
       },
-      "Conflict": {
-        "description": "A conflict between a candidate claim and a claim already held by a run or by\nanother candidate leaf.",
-        "properties": {
-          "cancel": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "candidate": {
-            "type": "string"
-          },
-          "candidate_position": {
-            "type": "string"
-          },
-          "crash": {
-            "$ref": "#/components/schemas/Crash"
-          },
-          "holder": {
-            "$ref": "#/components/schemas/HeldBy"
-          },
-          "wait": {
-            "description": "The command that waits on the holding run; absent when the holder is a\nleaf that has not started, because there is nothing to wait on yet.",
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "candidate",
-          "candidate_position",
-          "holder",
-          "crash"
-        ],
-        "type": "object"
-      },
       "CoreInfo": {
         "properties": {
           "id": {
@@ -997,138 +1285,6 @@
           "name"
         ],
         "type": "object"
-      },
-      "Counts": {
-        "properties": {
-          "admitted": {
-            "format": "uint",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "blocked": {
-            "format": "uint",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "held": {
-            "format": "uint",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "leaves": {
-            "format": "uint",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "parked": {
-            "format": "uint",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "ready": {
-            "format": "uint",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "running": {
-            "format": "uint",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "startable": {
-            "format": "uint",
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "leaves",
-          "startable",
-          "ready",
-          "admitted",
-          "held",
-          "blocked",
-          "running",
-          "parked"
-        ],
-        "type": "object"
-      },
-      "Crash": {
-        "description": "What two claims collide on, named so a reader can act.",
-        "oneOf": [
-          {
-            "const": "WholeRepository",
-            "description": "Both scopes are the whole repository.",
-            "type": "string"
-          },
-          {
-            "additionalProperties": false,
-            "description": "A whole-repository scope against one pattern.",
-            "properties": {
-              "WholeAgainst": {
-                "properties": {
-                  "pattern": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "pattern"
-                ],
-                "type": "object"
-              }
-            },
-            "required": [
-              "WholeAgainst"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "Two patterns whose languages intersect.",
-            "properties": {
-              "Patterns": {
-                "properties": {
-                  "one": {
-                    "type": "string"
-                  },
-                  "other": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "one",
-                  "other"
-                ],
-                "type": "object"
-              }
-            },
-            "required": [
-              "Patterns"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "One exclusive token both claims name.",
-            "properties": {
-              "Resource": {
-                "properties": {
-                  "token": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "token"
-                ],
-                "type": "object"
-              }
-            },
-            "required": [
-              "Resource"
-            ],
-            "type": "object"
-          }
-        ]
       },
       "DecisionClaimState": {
         "oneOf": [
@@ -1974,6 +2130,87 @@
         ],
         "type": "string"
       },
+      "GraphItem": {
+        "properties": {
+          "change": {
+            "type": "string"
+          },
+          "leaves": {
+            "items": {
+              "$ref": "#/components/schemas/GraphLeaf"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "ready": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "waves": {
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "change",
+          "ready",
+          "waves"
+        ],
+        "type": "object"
+      },
+      "GraphLeaf": {
+        "properties": {
+          "conflict_holders": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "files": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "resources": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "files",
+          "resources",
+          "conflict_holders"
+        ],
+        "type": "object"
+      },
+      "GraphListResult": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/GraphItem"
+          },
+          {
+            "items": {
+              "$ref": "#/components/schemas/GraphItem"
+            },
+            "type": "array"
+          }
+        ]
+      },
       "GroupClaimResult": {
         "properties": {
           "agent_revision": {
@@ -2385,99 +2622,6 @@
         ],
         "type": "object"
       },
-      "HeldBy": {
-        "oneOf": [
-          {
-            "additionalProperties": false,
-            "description": "A run record, with its state, and the leaf it claims.",
-            "properties": {
-              "Run": {
-                "properties": {
-                  "attempt": {
-                    "format": "uint32",
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  "leaf": {
-                    "type": "string"
-                  },
-                  "position": {
-                    "type": "string"
-                  },
-                  "run_id": {
-                    "type": "string"
-                  },
-                  "state": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "run_id",
-                  "attempt",
-                  "state",
-                  "leaf",
-                  "position"
-                ],
-                "type": "object"
-              }
-            },
-            "required": [
-              "Run"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "Another candidate leaf of the same pass.",
-            "properties": {
-              "Leaf": {
-                "properties": {
-                  "leaf": {
-                    "type": "string"
-                  },
-                  "position": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "leaf",
-                  "position"
-                ],
-                "type": "object"
-              }
-            },
-            "required": [
-              "Leaf"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "A direct candidate admitted earlier in the same pass.",
-            "properties": {
-              "Direct": {
-                "properties": {
-                  "position": {
-                    "type": "string"
-                  },
-                  "task_id": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "task_id",
-                  "position"
-                ],
-                "type": "object"
-              }
-            },
-            "required": [
-              "Direct"
-            ],
-            "type": "object"
-          }
-        ]
-      },
       "HelloResult": {
         "properties": {
           "core": {
@@ -2649,109 +2793,6 @@
         },
         "required": [
           "turn"
-        ],
-        "type": "object"
-      },
-      "LeafReport": {
-        "description": "One leaf's row of `graph.list`, assembled from the CLI document and the\npass's plan. Every field is a value a client asserts on; none is prose.",
-        "properties": {
-          "admission": {
-            "type": "string"
-          },
-          "blocked_by": {
-            "items": {
-              "$ref": "#/components/schemas/Blocker"
-            },
-            "type": "array"
-          },
-          "checkout": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "conflicts": {
-            "items": {
-              "$ref": "#/components/schemas/Conflict"
-            },
-            "type": "array"
-          },
-          "detail": {
-            "type": "string"
-          },
-          "driver": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "files": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "id": {
-            "type": "string"
-          },
-          "readiness": {
-            "type": "string"
-          },
-          "reason": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "resources": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "role": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "run": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "run_state": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "slot": {
-            "format": "uint32",
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "startable": {
-            "type": "boolean"
-          },
-          "state": {
-            "type": "string"
-          },
-          "title": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "title",
-          "state",
-          "readiness",
-          "startable",
-          "admission"
         ],
         "type": "object"
       },
@@ -4019,6 +4060,25 @@
         ],
         "type": "string"
       },
+      "PreflightGate": {
+        "properties": {
+          "blocked": {
+            "type": "boolean"
+          },
+          "fact": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "blocked",
+          "fact"
+        ],
+        "type": "object"
+      },
       "PreflightItemView": {
         "properties": {
           "blocked": {
@@ -4522,26 +4582,6 @@
         ],
         "type": "object"
       },
-      "Refusal": {
-        "description": "A refusal as the report and the plan carry it: the three fields a caller\nacts on, without the RPC envelope's code.",
-        "properties": {
-          "hint": {
-            "type": "string"
-          },
-          "kind": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "kind",
-          "message",
-          "hint"
-        ],
-        "type": "object"
-      },
       "RelayEndpointView": {
         "properties": {
           "ca_sha256": {
@@ -4601,74 +4641,6 @@
           "name",
           "common_dir",
           "registered_ms"
-        ],
-        "type": "object"
-      },
-      "Report": {
-        "description": "The `graph.list` answer: one row per leaf, the counts, and the refusals that\nkept the pass from admitting. Read-only.",
-        "properties": {
-          "capacity": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Capacity"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "change": {
-            "type": "string"
-          },
-          "counts": {
-            "$ref": "#/components/schemas/Counts"
-          },
-          "evaluated_ms": {
-            "format": "uint64",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "leaves": {
-            "items": {
-              "$ref": "#/components/schemas/LeafReport"
-            },
-            "type": "array"
-          },
-          "refusal": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Refusal"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "repo_id": {
-            "type": "string"
-          },
-          "sample_failure": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Refusal"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "sourceSha256": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "change",
-          "repo_id",
-          "evaluated_ms",
-          "counts"
         ],
         "type": "object"
       },
@@ -4775,6 +4747,73 @@
         ],
         "type": "object"
       },
+      "RunGetBatchResult": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RunItem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "RunItem": {
+        "properties": {
+          "agent_uuid": {
+            "type": "string"
+          },
+          "attempt": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "full": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "node_uuid": {
+            "type": "string"
+          },
+          "revision": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "type": "string"
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "worktree_uuid": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "node_uuid",
+          "agent_uuid",
+          "attempt",
+          "state",
+          "revision"
+        ],
+        "type": "object"
+      },
       "RunListResult": {
         "properties": {
           "pending_handover": {
@@ -4793,6 +4832,39 @@
         },
         "required": [
           "runs"
+        ],
+        "type": "object"
+      },
+      "RunReadBatchRequestParams": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "max_bytes": {
+            "default": 16384,
+            "description": "Maximum UTF-8 bytes read from the tail of this item's terminal.",
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "RunReadBatchResult": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TerminalItem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
         ],
         "type": "object"
       },
@@ -6135,6 +6207,29 @@
         ],
         "type": "object"
       },
+      "TerminalItem": {
+        "properties": {
+          "complete": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "text",
+          "complete",
+          "truncated"
+        ],
+        "type": "object"
+      },
       "WaitResult": {
         "properties": {
           "children": {
@@ -6354,6 +6449,20 @@
         ],
         "type": "object"
       },
+      "WorkspacePreflightBatchResult": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/WorktreeSnapshot"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "WorkspaceView": {
         "properties": {
           "branch": {
@@ -6417,6 +6526,42 @@
           "agent_uuid",
           "worktree_uuid",
           "generation"
+        ],
+        "type": "object"
+      },
+      "WorktreeSnapshot": {
+        "properties": {
+          "active_agents": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "preflight": {
+            "items": {
+              "$ref": "#/components/schemas/PreflightGate"
+            },
+            "type": "array"
+          },
+          "retention_intents": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "state": {
+            "type": "string"
+          },
+          "worktree_uuid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "worktree_uuid",
+          "state",
+          "retention_intents",
+          "active_agents",
+          "preflight"
         ],
         "type": "object"
       }
@@ -10770,6 +10915,103 @@
       }
     },
     {
+      "description": "Evaluate worktree preflight snapshots in bulk without mutating anything; output preserves input order and fails atomically on any missing ID.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "workspace.preflight_batch",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Worktree UUIDs to snapshot, in output order.",
+          "name": "worktree_uuids",
+          "required": true,
+          "schema": {
+            "description": "Worktree UUIDs to snapshot, in output order.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/WorkspacePreflightBatchResult"
+        }
+      }
+    },
+    {
       "description": "Merge a workspace branch into the main checkout, serialized per repository; conflicts refuse and leave the checkout unchanged.",
       "errors": [
         {
@@ -11737,6 +11979,205 @@
       }
     },
     {
+      "description": "Dispatch a batch of explicitly selected OpenSpec or direct tasks: read-only preparation, server fingerprint, single-snapshot admission, then per-item terminal start with isolated failures and idempotent replay.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "batch_refused"
+          },
+          "message": "batch_refused"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "idempotency_conflict"
+          },
+          "message": "idempotency_conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "startup_reconcile_pending"
+          },
+          "message": "startup_reconcile_pending"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "batch.dispatch",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Optional server-side batch identifier; omitted generates one.",
+          "name": "batch_id",
+          "required": false,
+          "schema": {
+            "description": "Optional server-side batch identifier; omitted generates one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Optional additional change names whose graph context is read.",
+          "name": "changes",
+          "required": false,
+          "schema": {
+            "description": "Optional additional change names whose graph context is read.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        {
+          "description": "Repository checkout holding the selected changes and worktrees.",
+          "name": "checkout",
+          "required": true,
+          "schema": {
+            "description": "Repository checkout holding the selected changes and worktrees.",
+            "type": "string"
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Batch-level defaults merged under each item's overrides.",
+          "name": "defaults",
+          "required": false,
+          "schema": {
+            "$ref": "#/components/schemas/BatchDefaults",
+            "default": {},
+            "description": "Batch-level defaults merged under each item's overrides."
+          }
+        },
+        {
+          "description": "Explicit task selection with per-item overrides.",
+          "name": "items",
+          "required": false,
+          "schema": {
+            "default": [],
+            "description": "Explicit task selection with per-item overrides.",
+            "items": {
+              "$ref": "#/components/schemas/BatchDispatchItemParams"
+            },
+            "type": "array"
+          }
+        },
+        {
+          "description": "Persistent idempotency key for this batch request.",
+          "name": "request_id",
+          "required": true,
+          "schema": {
+            "description": "Persistent idempotency key for this batch request.",
+            "type": "string"
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Optional frozen item 128 dispatch scope.",
+          "name": "scope",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BatchDispatchScopeParams"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional frozen item 128 dispatch scope."
+          }
+        },
+        {
+          "description": "Store identity scoped into the batch key; omitted uses \"default\".",
+          "name": "store_id",
+          "required": false,
+          "schema": {
+            "description": "Store identity scoped into the batch key; omitted uses \"default\".",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/BatchDispatchResult"
+        }
+      }
+    },
+    {
       "description": "List run records, optionally filtered by state or run id.",
       "errors": [
         {
@@ -11849,6 +12290,64 @@
       }
     },
     {
+      "description": "Read run records in input order with a minimal default payload and optional full views; any missing ID fails the whole batch.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "run.get_batch",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Expand each item with the full run view.",
+          "name": "full",
+          "required": false,
+          "schema": {
+            "default": false,
+            "description": "Expand each item with the full run view.",
+            "type": "boolean"
+          }
+        },
+        {
+          "description": "Run ids to read, in output order.",
+          "name": "ids",
+          "required": true,
+          "schema": {
+            "description": "Run ids to read, in output order.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/RunGetBatchResult"
+        }
+      }
+    },
+    {
       "description": "Read the original live local terminal bound to a run attempt.",
       "errors": [
         {
@@ -11948,6 +12447,52 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/ReadResult"
+        }
+      }
+    },
+    {
+      "description": "Read terminal tails for multiple run IDs in input order with an independent byte limit and truncation flag for each item.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "run.read_batch",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "requests",
+          "required": true,
+          "schema": {
+            "items": {
+              "$ref": "#/components/schemas/RunReadBatchRequestParams"
+            },
+            "type": "array"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/RunReadBatchResult"
         }
       }
     },
@@ -12598,8 +13143,15 @@
       }
     },
     {
-      "description": "Read one change's readiness and conflict report for this pass.",
+      "description": "Read one or more changes' readiness and conflict summaries; a single change returns one object, multiple changes return an array, and --full expands leaf write domains, resources, and conflict holders.",
       "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "startup_reconcile_pending"
+          },
+          "message": "startup_reconcile_pending"
+        },
         {
           "code": -32602,
           "data": {
@@ -12626,26 +13178,113 @@
       "paramStructure": "by-name",
       "params": [
         {
+          "description": "Single change name for backward-compatible graph reads.",
           "name": "change",
+          "required": false,
+          "schema": {
+            "description": "Single change name for backward-compatible graph reads.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Additional change names for multi-change graph reads.",
+          "name": "changes",
+          "required": false,
+          "schema": {
+            "description": "Additional change names for multi-change graph reads.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        {
+          "description": "The repository checkout holding the changes.",
+          "name": "checkout",
           "required": true,
           "schema": {
+            "description": "The repository checkout holding the changes.",
             "type": "string"
           }
         },
         {
-          "description": "The repository checkout holding the change.",
-          "name": "checkout",
-          "required": true,
+          "description": "Expand each leaf's write domain, resources, and conflict holders.",
+          "name": "full",
+          "required": false,
           "schema": {
-            "description": "The repository checkout holding the change.",
-            "type": "string"
+            "default": false,
+            "description": "Expand each leaf's write domain, resources, and conflict holders.",
+            "type": "boolean"
           }
         }
       ],
       "result": {
         "name": "result",
         "schema": {
-          "$ref": "#/components/schemas/Report"
+          "$ref": "#/components/schemas/GraphListResult"
+        }
+      }
+    },
+    {
+      "description": "Read one or more persisted batch audit records by request_id in input order; missing or cross-core IDs fail the whole batch.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "batch.get",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Persisted request ids to read, in output order.",
+          "name": "ids",
+          "required": true,
+          "schema": {
+            "description": "Persisted request ids to read, in output order.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        {
+          "description": "Store identity scoping the batch records; omitted uses \"default\".",
+          "name": "store_id",
+          "required": false,
+          "schema": {
+            "description": "Store identity scoping the batch records; omitted uses \"default\".",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/BatchGetResult"
         }
       }
     },
