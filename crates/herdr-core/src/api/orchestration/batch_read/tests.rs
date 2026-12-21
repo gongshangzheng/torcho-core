@@ -2,6 +2,12 @@ use super::*;
 use crate::orchestration::batch::{
     BatchCommitInput, BatchCommitItem, BatchDefaults, BatchItemOverride, BatchScopeKey, BatchTable, BatchTaskIdentity,
 };
+use crate::orchestration::core_sm::{AgentRow, AgentState, AgentWindowMode, NodeRow, NodeState};
+use crate::orchestration::core_store::OutboxIntentKind;
+use crate::orchestration::graph::{self, Conflict, Crash, HeldBy, LeafReport};
+use crate::orchestration::run::sample_record;
+use crate::orchestration::sandbox::EnforcementState;
+use crate::orchestration::types::WorkspaceRecord;
 use std::collections::BTreeMap;
 
 fn run(id: &str) -> RunSnapshot {
@@ -137,4 +143,167 @@ fn graph_workspace_and_terminal_reads_preserve_order_and_limits() {
     )
     .unwrap_err();
     assert!(missing.message.contains("x") && missing.message.contains("y"));
+}
+
+fn agent(uuid: &str, state: AgentState, worktree: Option<&str>) -> AgentRow {
+    AgentRow {
+        agent_uuid: uuid.into(),
+        handle: format!("worker-{uuid}"),
+        display_name: uuid.into(),
+        revision: 2,
+        state,
+        parent_agent_uuid: None,
+        worktree_uuid: worktree.map(str::to_string),
+        node_queue: Vec::new(),
+        inbox: Vec::new(),
+        worktree_retention_intent_key: None,
+        revocation_epoch: 0,
+        sandbox_state: EnforcementState::Disabled,
+        window_mode: AgentWindowMode::Visible,
+        terminal_address: None,
+    }
+}
+
+fn workspace(uuid: &str) -> WorkspaceRecord {
+    WorkspaceRecord {
+        workspace_id: uuid.into(),
+        generation: 1,
+        repo_id: "repo".into(),
+        path: format!("/var/tmp/{uuid}"),
+        branch: format!("branch-{uuid}"),
+        created_ms: 1000,
+        common_dir: "/var/tmp/repo/.git".into(),
+        name: uuid.into(),
+    }
+}
+
+#[test]
+fn run_snapshots_come_from_latest_attempt_and_new_entity_rows() {
+    let mut st = State::default();
+    let mut older = sample_record(NodeState::Waiting);
+    older.attempt = 1;
+    older.task.title = Some("first".into());
+    let run_id = older.run_id.clone();
+    st.orchestration.runs.runs.insert((run_id.clone(), older.attempt), older);
+    let mut newer = sample_record(NodeState::Verifying);
+    newer.attempt = 2;
+    newer.task.title = Some("second".into());
+    st.orchestration.runs.runs.insert((run_id.clone(), newer.attempt), newer);
+    st.orchestration
+        .core
+        .insert_node(NodeRow {
+            node_uuid: run_id.clone(),
+            handle: "node-1".into(),
+            revision: 7,
+            state: NodeState::Verifying,
+            attempt: 2,
+            queue_reservation: None,
+            wait: None,
+            acceptance_gate: None,
+            code_writers: Default::default(),
+            deterministic_receipt: None,
+        })
+        .unwrap();
+    let mut worker = agent("renamed-agent", AgentState::Active, Some("wt-1"));
+    worker.terminal_address = Some("t7".into());
+    st.orchestration.core.insert_agent(worker).unwrap();
+
+    let snapshots = run_snapshots(&st);
+    let snapshot = &snapshots[&run_id];
+    assert_eq!(snapshot.node_uuid, run_id);
+    assert_eq!(snapshot.agent_uuid, "renamed-agent");
+    assert_eq!(snapshot.worktree_uuid.as_deref(), Some("wt-1"));
+    assert_eq!(snapshot.attempt, 2);
+    assert_eq!(snapshot.state, "verifying");
+    assert_eq!(snapshot.revision, 7);
+    assert_eq!(snapshot.summary.as_deref(), Some("second"));
+    assert_eq!(snapshot.full.attempt, 2);
+    assert_eq!(run_terminal_id(&st, &run_id), Some(7));
+    assert_eq!(run_terminal_id(&st, "missing"), None);
+}
+
+#[test]
+fn worktree_snapshots_read_state_retention_and_active_bindings() {
+    let mut st = State::default();
+    st.orchestration.workspaces.workspaces.insert("wt-1".into(), workspace("wt-1"));
+    st.orchestration.workspaces.workspaces.insert("wt-2".into(), workspace("wt-2"));
+    let mut retained = agent("a1", AgentState::Active, Some("wt-1"));
+    retained.worktree_retention_intent_key = Some(("a1".into(), "wt-1".into()));
+    st.orchestration.core.insert_agent(retained).unwrap();
+    st.orchestration.core.insert_agent(agent("a2", AgentState::Retired, Some("wt-1"))).unwrap();
+    st.orchestration.core.state_mut().worktree_bindings.insert("wt-1".into(), "a1".into());
+    assert!(st.orchestration.core.enqueue_intent(
+        "retain-a3".into(),
+        OutboxIntentKind::WorktreeRetain { agent_uuid: "a3".into(), worktree_uuid: "wt-1".into() },
+    ));
+
+    let leased = worktree_snapshot(&st, "wt-1").unwrap();
+    assert_eq!(leased.state, "leased");
+    assert_eq!(leased.active_agents, ["a1"]);
+    assert_eq!(leased.retention_intents, ["a1", "a3"]);
+    assert!(leased.preflight.is_empty());
+    let retained = worktree_snapshot(&st, "wt-2").unwrap();
+    assert_eq!(retained.state, "retained");
+    assert!(retained.active_agents.is_empty());
+    assert!(worktree_snapshot(&st, "missing").is_none());
+}
+
+#[test]
+fn graph_snapshots_layer_runnable_waves_and_name_conflict_holders() {
+    let ready = |id: &str, position: &str, dependencies: Vec<&str>| graph::Leaf {
+        id: id.into(),
+        position: position.into(),
+        state: "TODO".into(),
+        entry: graph::Entry { ready: true, blocked_by: Vec::new() },
+        dependencies: dependencies.into_iter().map(str::to_string).collect(),
+        ..Default::default()
+    };
+    let leaves = vec![
+        okay_leaf("a", "1.1"),
+        ready("b", "1.2", vec!["a"]),
+        graph::Leaf { id: "done".into(), position: "1.3".into(), state: "DONE".into(), ..Default::default() },
+    ];
+    let report = graph::Report {
+        counts: graph::Counts { ready: 2, ..Default::default() },
+        leaves: vec![
+            LeafReport { id: "a".into(), ..Default::default() },
+            LeafReport {
+                id: "b".into(),
+                conflicts: vec![Conflict {
+                    candidate: "b".into(),
+                    candidate_position: "1.2".into(),
+                    holder: HeldBy::Run {
+                        run_id: "holder-run".into(),
+                        attempt: 1,
+                        state: "active".into(),
+                        leaf: "x".into(),
+                        position: "2.1".into(),
+                    },
+                    crash: Crash::Resource { token: "gpu".into() },
+                    wait: None,
+                    cancel: None,
+                }],
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    let snapshot = graph_snapshot("change", &leaves, &report);
+    assert_eq!(snapshot.change, "change");
+    assert_eq!(snapshot.ready, 2);
+    assert_eq!(snapshot.waves, vec![vec!["a".to_string()], vec!["b".to_string()]]);
+    assert_eq!(snapshot.leaves.len(), 3);
+    assert_eq!(snapshot.leaves[0].id, "a");
+    assert!(snapshot.leaves[0].conflict_holders.is_empty());
+    assert_eq!(snapshot.leaves[1].conflict_holders, ["holder-run"]);
+}
+
+fn okay_leaf(id: &str, position: &str) -> graph::Leaf {
+    graph::Leaf {
+        id: id.into(),
+        position: position.into(),
+        state: "TODO".into(),
+        entry: graph::Entry { ready: true, blocked_by: Vec::new() },
+        ..Default::default()
+    }
 }
