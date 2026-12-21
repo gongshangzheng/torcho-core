@@ -1,0 +1,126 @@
+#+TITLE: torcho-core 全局状态机与 torcho-viewer 消费契约设计
+#+LANGUAGE: zh-CN
+
+* Context
+
+本设计落实 ~global-fsm~ 提案，是一项纯文档规划产物：把源码中分散的 Node、Agent、Group、DecisionTree/DecisionCursor、Worktree/写租约与恢复屏障状态机收敛到单个 Mermaid ~stateDiagram-v2~ 模型，并把 ~torcho-viewer~ 全局 FSM 视图的只读消费边界写成可验证契约。本阶段不修改 Rust 源码、测试、schema 或技能手册，不运行 Cargo，不执行 merge 或 push。
+
+事实来源按实体边界分离，文档不引入源码之外的第二事实源：
+
+- ~crates/herdr-core/src/orchestration/core_sm/mod.rs~ 拥有 ~NodeState~、~NodeEvent~、~AgentState~、~AgentEvent~、~GroupState~、~GroupEvent~、~GroupMode~、~transition_node~、~apply_node_event~、~transition_agent~、~transition_group~、~validate_group_creation~、~validate_parent_tree~ 与协作选择推荐。
+- ~crates/herdr-core/src/orchestration/verify_state.rs~ 拥有验收入口清洁工作区检查（~KIND_DIRTY_WORKTREE~）、~check_independent_verifier~、~guard_signoff~ 与 ~header~ 的 ~[VERIFY]~ 文本。
+- ~crates/herdr-core/src/orchestration/roles.rs~ 拥有权限档位 ~Role~、工作角色 ~WorkRole~、操作表和拒绝结果；本次文档按主人 2026-12-22 的决定使用八个工作角色并把 ~tester~ 统一改名为 ~verifier~，移除 ~WorkRole::Worker~，权限档位 ~Role::Worker~ 保留。
+- ~crates/herdr-core/src/orchestration/collab/mod.rs~、~crates/herdr-core/src/api/orchestration/core_sm_api.rs~ 与 ~crates/herdr-core/src/orchestration/core_store/mod.rs~ 拥有 Group 三种模式的创建守卫、~claim_board~ 亲和性与权限检查、~group.claim~ 的 CAS 准入预留，以及 ~best_of_n~ 候选 worktree 校验。
+- ~crates/herdr-core/src/orchestration/decision_tree.rs~ 与 ~crates/herdr-core/src/orchestration/core_store/decision_tree.rs~ 拥有 DecisionTree 静态校验、QuestionNode 定义、DecisionCursor 单快照事务、回答推进、主动 ~escalate~、超时 tick 与三个确定出口。
+- ~crates/herdr-core/src/orchestration/admission/mod.rs~、~crates/herdr-core/src/orchestration/workspace/mod.rs~、~crates/herdr-core/src/orchestration/workspace/preflight.rs~、~crates/herdr-core/src/orchestration/identity.rs~ 与 ~crates/herdr-core/src/terminals.rs~ 拥有 Worktree 绑定状态、独占持有者、写租约能力摘要与 generation、preflight 六项检查与工作区删除边界。
+- ~crates/herdr-core/src/orchestration/barrier.rs~、~crates/herdr-core/src/runtime.rs~ 与 ~crates/herdr-core/src/orchestration/run/recover.rs~ 拥有恢复屏障置位、保留条目、审计清除与启动对账门禁。
+- ~crates/herdr-core/src/cli/orch.rs~ 与 ~crates/herdr-core/src/cli/core_sm.rs~ 拥有 CLI 单调用命令面和类型化错误码展示；全局 FSM 的 guard/错误码以这些路径实际返回的 kind 为准。
+
+** 产物落点与文件名
+
+当前 ~tspec~ 严格校验在 Change 目录中发现旧版 ~model.mmd~ 会直接报错，并要求 FSM 放在 ~fsms/<name>.mmd~ 且带 ~%% tspec-fsm: mode=<full|delta> target=<kebab-id>~ 头。本变更因此使用 ~.torcho/tspec/changes/global-fsm/fsms/global-fsm.mmd~（~mode=full~、~target=global-fsm~），不创建旧版 ~model.mmd~；这是为满足任务要求的严格校验而对产物文件名做的唯一调整。归档后该完整模型提升为规划根 ~fsms/global-fsm.mmd~，作为 ~torcho-viewer~ 全局基线 FSM 视图的输入。
+
+* Architecture & Diagram Partition
+
+** 单一图与稳定状态标识
+
+全局图使用一个 ~stateDiagram-v2~ 和扁平命名空间，按实体前缀区分状态：~N_*~（Node）、~A_*~（Agent）、~G_*~（Group）、~DT_*~（DecisionTree 定义）、~DC_*~（DecisionCursor）、~W_*~（Worktree 绑定）、~B_*~（RecoveryBarrier）。每个状态以 ~state "Display" as ID~ 分离内部 ID 与显示标题，使 ~torcho-viewer~ 可以把 ID 作为稳定引用、把标题作为展示文本，而不从标签反推状态。各实体是独立机器，图用多个顶层初始转换分别进入各机器入口，避免把跨实体效果误画成实体之间的状态转换。
+
+扁平结构避免嵌套复合状态在严格校验中的父状态可达性与出边歧义，也避免读者把 Group 模式或 QuestionNode 误读为独立父状态。图中 transition 标签统一写成 ~event [guard] / effect~；只写源码中存在的事件、事务动作和守卫拒绝，不补默认迁移。
+
+** 严格校验约束的建模方式
+
+~tspec~ 严格校验要求：每个声明状态从顶层初始转换可达且至少有一条出边；同一 ~(from, to)~ 对不出现并行迁移；同一 ~(from, event, guard)~ 不指向多个目标。源码中同一对状态可由多个事件触达的情况在图中合并为一条标签（例如 ~Active -> Ready~ 同时列 ~ExecutorLost~ 与 ~HandoffRelease~，并在效果中区分 attempt 是否递增；~Active -> Verifying~ 同时列 ~NormalTurnEnd~ 与 ~DeterministicCompleted~，并在 guard 中限定确定性回执仅在后者要求）。终态（Node 的 ~Completed~、~Failed~、~Cancelled~，Agent 的 ~Retired~，Group 的 ~Archived~）保留到 ~[*]~ 的终止边；持久型机器（DecisionTree 定义、DecisionCursor、Worktree、RecoveryBarrier）保持循环可达而不是伪装成终止。
+
+* Machine Details and Guard Semantics
+
+** Node 状态机（~core_sm/mod.rs~、~verify_state.rs~）
+
+八状态：~Pending~、~Ready~、~Active~、~Waiting~、~Verifying~、~Completed~、~Failed~、~Cancelled~，其中后三者是终态。事件表闭合为九条主要转换路径，所有未列出的状态事件组合以 ~invalid_transition~ 拒绝，不改变行或 revision。
+
+- ~Ready -> Active~ 的 ~Activate~ 要求队列头匹配、队列条目 token 匹配、Agent 处于 ~Ready~ 或 ~Idle~ 且队列成员数恰为 1，并递增 ~attempt~。
+- ~Ready -> Ready~ 的认领预留由 ~group.claim~ 触发：要求 Group 为 ~Active~ 的 ~claim_board~、有非空 ~acceptance_gate~、认领者是成员、亲和性与权限检查通过、目标叶子无已有 ~queue_reservation~，并在同一 CoreStore 事务中校验 ~expected_node_revision~ 与 ~expected_agent_revision~；CAS 冲突返回 ~revision_conflict~，已有预留返回 ~reservation_conflict~，均不写状态。预留同时把 Agent 入队、绑定 worktree 并推进两侧 revision；~dispatch_start~ 以队列头与预留 token 复核后才允许 ~Activate~。
+- ~Ready -> Cancelled~ 要求队列成员数不超过 1，并在存在预留时发出 ~RemoveQueuedNode~；成员数大于 1 以 ~invalid_transition~ 拒绝。
+- ~Active -> Waiting~ 只允许 ~Block~ 且必须带 ~NodeWaitInfo~；~Waiting -> Active~ 的 ~SignalReady~ 必须通过 ~release_condition_revalidated~，并清除等待信息。~Waiting~ 的 ~Fail~ 与 ~Cancel~ 同样清除等待信息。
+- ~Active -> Verifying~ 由 ~NormalTurnEnd~ 或带非空 ~deterministic_receipt~ 的 ~DeterministicCompleted~ 触发；确定性回执为空时拒绝。
+- ~Active -> Ready~ 覆盖 ~ExecutorLost~（intent token 必须匹配当前执行，否则返回 ~stale_intent~，并递增 ~attempt~）与 ~HandoffRelease~（仅 ~Active~ 合法，不递增 attempt）。
+- 验收守卫：进入 ~Verifying~ 前，若绑定了 worktree，守护进程必须确认工作区无已修改或未跟踪文件并记录完整入口 commit 与摘要，否则返回 ~worktree_dirty~；同时生成单行 ~[VERIFY] <handle> · <short_commit> <subject> · Ready for independent verifier.~ 提示。~VerificationPassed~ 要求 actor 非空、actor 不在该 Node 的 ~code_writers~ 集合中（否则 ~self_verification_denied~）；~verify_state.rs~ 的 ~check_independent_verifier~ 与 ~guard_signoff~ 还要求 verifier principal 与 driver 不同且工作区清洁，空 principal 同样拒绝。
+- ~apply_node_event~ 对带未决 ~decision_cursor~ 的 Node 拒绝除 ~Cancel~ 与 ~Fail~ 之外的一切事件，返回 ~decision_pending~；成功转换后递增 revision，并在离开 ~Waiting~ 时清除游标。
+- 角色守卫采用八个工作角色：~architect~、~planner~、~executor~、~reviewer~、~explorer~、~verifier~、~writer~、~researcher~；~verifier~ 取代原 ~tester~，~WorkRole::Worker~ 移除，三个权限档位 ~planner~、~reviewer~、~worker~ 保留，~executor~、~verifier~、~writer~ 承接既有 worker 档位映射，审阅类三角色封顶 reviewer。角色在准入时写入且之后不可变；~:ROLE:~ 文本只作建议不授予权限。
+
+** 确定性 command Node 的终止原因映射（~runtime-node-graph~ 既有契约）
+
+command Node 不创建 Agent，但完全复用上述 Node 状态机、队列、写域和验收流程。结束观察与 Node 转换在同一事务提交，且第一个终态观察不可被后续观察覆盖：
+
+| 观察事实 | ~termination_reason~ | 触发事件 | Node 终态路径 |
+|---|---|---|---|
+| 观察到退出码 0 | ~succeeded~ | ~DeterministicCompleted~ | 写非空确定性回执，~Active -> Verifying~，再按验收结算 |
+| 观察到非零退出码 | ~failed~ | ~Fail~ | ~Active -> Failed~ |
+| 启动失败、执行器丢失或信号终止且无可用退出码 | ~failed~ | ~Fail~ | ~Active -> Failed~，~exit_code~ 保持缺失 |
+| 超时计时器终止子进程组 | ~timeout~ | ~Fail~ | ~Active -> Failed~，可保留真实观察到的退出码 |
+| 显式取消或停止 | ~canceled~ | ~Cancel~ | ~Active -> Cancelled~ |
+
+~ended~、~duration_ms~、可空 ~exit_code~、日志路径与脱敏摘要在同一事务持久化；运行中未观察字段保持缺失，不从输出或屏幕文本推测。已结束 command Node 的重复取消不改写结果。
+
+** Agent 状态机（~core_sm/mod.rs~）
+
+八状态：~Created~、~Ready~、~Idle~、~Active~、~Retiring~、~Retired~、~Failed~、~Quarantined~；~Retired~ 是唯一终态。~Created -> Ready~ 只由 ~ProvisionSucceeded~ 触发。~Ready~、~Idle~、~Active~ 接受队列和消息类事件（~EnqueueNode~、~RemoveQueuedNode~、~DeliverMessage~、~ConsumeMessage~）并保持状态或按头部移除/~HeadEnded~ 收敛到 ~Idle~；~EnqueueNode~ 要求 worktree 独占持有者匹配，~RemoveQueuedNode~ 与 ~HeadEnded~ 要求 token 匹配，否则返回 ~stale_intent~ 或 ~invalid_transition~。~DispatchStart~ 从 ~Ready~ 或 ~Idle~ 进入 ~Active~，要求 token 匹配。任意非终态都可被 ~Retire~、~RuntimeFailed~ 或 ~Quarantine~ 进入 ~Retiring~、~Failed~ 或 ~Quarantined~，共享退出效果是清空队列、登记 worktree retention intent，并在源状态为 ~Active~ 时对队首发出 ~ExecutorLost~；~Retiring~ 仅在 ~RetireDrained~ 且队列为空时进入 ~Retired~；~Quarantined~ 只经 ~ResolveQuarantine~ 返回 ~Idle~。~Retired~ 拒绝一切事件。~validate_parent_tree~ 校验每个非空 ~parent_agent_uuid~ 指向已知 Agent 且沿父链无环，违反时返回 ~parent_integrity_error~。
+
+** Group 三模式与原子认领（~core_sm/mod.rs~、~collab/mod.rs~）
+
+Group 三状态：~Active~、~Waiting~、~Archived~（终态）；四事件：~Wait~ 使 ~Active -> Waiting~，~Wake~ 使 ~Waiting -> Active~ 且仅当 actor 等于 ~owner_agent_uuid~（否则 ~owner_required~），~AbandonWait~ 使 ~Waiting -> Archived~，~Archive~ 使 ~Active -> Archived~。~Archived~ 拒绝新成员、消息和认领；~Waiting~ 中消息只写历史不投递。
+
+~GroupMode~ 是 GroupRow 的不可变属性而不是状态，图中以 ~G_Active~ 注记和自环表达模式专属动作：
+
+- ~hierarchical~：要求非空 owner；不要求 ~acceptance_gate~，适用于共享跨子 Agent 合约的协调。
+- ~claim_board~：创建时必须提供非空 ~acceptance_gate~（否则 ~acceptance_required~）；认领只允许在 Group ~Active~、目标 Node ~Ready~、无已有队列预留、认领者是成员、权限与依赖链接或共享模块/文件亲和性检查通过时进行；随后以期望 node/agent revision 执行 CoreStore CAS 预留，冲突以 ~revision_conflict~ 或 ~reservation_conflict~ 拒绝且不改状态；并发认领只有一个能写入预留。
+- ~best_of_n~：创建时必须提供非空 ~acceptance_gate~；启动要求 Group ~Active~ 且至少两个互不相同的候选 worktree UUID（重复或少于两个以 ~invalid_transition~ 拒绝）；胜出候选由独立验收的 ~VerificationPassed~ 结算，不另设未持久化的选择状态。
+
+** DecisionTree、QuestionNode 与 DecisionCursor（~decision_tree.rs~、~core_store/decision_tree.rs~）
+
+~DecisionTree~ 是不可变定义，仅在有定义与已注册两种生命周期状态间通过 ~decision.tree_put~ 写入或替换；写入前执行四项静态校验：问题图无环、~max_depth~ 在 1..=3 且实际深度不超过、所有 ~root_id~ / ~NextTarget::Question~ 引用存在、每个叶子动作与 ~timeout_action~ 属于 ~continue~/~replan~/~cancel~/~escalate~ 白名单；同时校验非空 prompt、非空 options 与语义化 option slug（非 UUID、至少两个字符、含连续小写字母词）。失败分别返回 ~decision_tree_cycle~、~decision_tree_depth_exceeded~、~decision_tree_dangling_ref~、~decision_tree_invalid_definition~ 或 ~decision_tree_invalid_action~。
+
+~QuestionNode~ 是静态定义节点，没有独立可变状态、没有独立 CAS 认领字段、也不作为顶层实体持久化；它的“当前/已走”视图由所挂 Node 的 ~DecisionCursor.current_question_id~ 与 ~chosen_path~ 派生。唯一可变决策状态是 ~NodeRow~ 上的单快照 ~DecisionCursor~：
+
+- ~DC_Cleared -> DC_PendingQuestion~：仅当目标 Node 为 ~Active~、树已注册、无既有游标；~decision.start~ 先以 ~Block~ 把 Node 置为 ~Waiting(decision_pending)~，写入 ~expires_at~ 与根问题；显式完整 path 若直接落到叶子，则在同事务执行叶子动作且不留等待。
+- ~DC_PendingQuestion -> DC_PendingQuestion~：~decision.answer~ 的 slug 必须属于当前问题且 ~now_ms < expires_at~；~NextTarget::Question~ 只追加 ~chosen_path~、切换当前问题并递增 revision，Node 保持等待。
+- ~DC_PendingQuestion -> DC_Cleared~：三个确定出口为叶子动作、~decision.escalate~（要求非空 reason）与 ~decision.tick~ 在 ~now_ms >= expires_at~ 时按 ~timeout_action~ 收敛（默认 ~escalate~）。~Continue~ 通过 ~SignalReady~ 回到 Node ~Active~；~Replan~ 在释放等待后再经 handoff release 转 ~Ready~；~Cancel~ 使 Node ~Cancelled~；~Escalate~ 与超时默认值使 Node 保持 ~Waiting(needs_authority)~，并保留 ~tree_id~、~chosen_path~ 形成的 return point。
+- 过期回答返回 ~decision_cursor_expired~，未知 slug 返回 ~unknown_decision_option~，均不修改游标；存在未决游标时 Node 的其它事件由 ~decision_pending~ 拒绝。QuestionNode 的未访问、当前与已答关系仅由查询游标派生，不写额外状态字段。
+
+** Worktree 绑定、写租约与 workspace preflight（~admission/mod.rs~、~workspace/mod.rs~、~identity.rs~）
+
+持久化的 Worktree 绑定状态为 ~Ready~、~Retained~、~Leased~；无工作区记录对应图中初始 ~W_Absent~。模型覆盖创建、绑定、释放、删除四个路径：
+
+- ~workspace.create~ 在注册仓库、分支未被占用、目标路径未占用且各 provisioning 阶段通过后写入 generation 为 1 的 WorkspaceRecord，初始无独占持有者（~Ready~）。
+- ~BindAgent~ 在 ~Ready~ 或 ~Retained~ 且无活跃持有者时把候选 Agent 绑定为唯一持有者并进入 ~Leased~；同一 Leased worktree 上已有其他持有者时返回 ~invalid_transition~，即使共享写域也不允许第二 Agent 写入；只读运行不绑定持有者。
+- 写租约由 ~worktree_bindings~、~ProvisioningReceipt.exclusive_holder~ 与 Run 上的能力摘要共同表达：~identity::mint_capability~ 生成 256 位令牌，Run 只保存摘要与单调递增的 ~capability_generation~，原始令牌与 generation 只注入绑定终端的 ~TORCHO_LEASE_TOKEN~ 与 ~TORCHO_LEASE_GENERATION~ 环境变量；生成新代后旧代凭证被拒绝，释放与重新绑定绑定到同一 workspace 时 generation 递增。
+- ~ReleaseBinding~ 或 handoff 释放要求 Sole holder key（agent、worktree、generation）完全匹配，清除独占持有者并进入 ~Retained~；不匹配以 ~invalid_transition~ 拒绝。
+- ~workspace.preflight~ 不写状态，按顺序评估未提交改动、未声明 ignored 条目、未合并提交、共享 git 目录锁、worktree 内外部占用与恢复屏障，并只在校验通过时允许删除记录；删除后同一路径再次创建获得新的 ~workspace_id~ 与 generation，不沿用旧身份。
+
+** 恢复屏障（~barrier.rs~、~runtime.rs~、~run/recover.rs~）
+
+~B_Clear~ 与 ~B_Set~ 表达 ~.recovery-barrier.json~ 的存在性。启动时 ~authority_audit.read()~ 或 ~recovery_audit.read()~ 失败才调用 ~Barrier::raise~ 原子写出屏障文件并保留已有 entries；在置位状态下再次 ~RaiseBarrier~ 追加不重复 detail 而不截断历史。不可读编排表或启动对账失败不写屏障文件，但同样使 ~startup_reconciled~ 保持为假并门禁准入。屏障置位期间，变更类 workspace 操作与 ~workspace.preflight~ 等以 ~recovery_required~ 拒绝并提示查看屏障文件与审计日志；~recover::classify~ 在屏障置位时使等待中的 run 保持等待。只有人可经 ~torcho doctor --clear-barrier <reason>~ 清除：要求非空 reason 并先向审计日志追加 ~BarrierCleared~，追加失败或空理由不删除屏障。
+
+* torcho-viewer 全局 FSM 消费契约
+
+~torcho-viewer~ 的全局 FSM 视图是 ~ui/torcho-viewer~ 的只读子视图，与单 Change delta FSM 视图、运行时 Node 图严格分区：
+
+- 数据源仅为 ~tspec~ 解析器输出的基线 ~fsms/<target>.mmd~ 结构（或等价的 ~tspec fsm list/show --json~ 快照）；视图不自行解析正文散文、不从源码或运行日志重算拓扑，不创建第二套状态机。基线文件缺失、解析失败、header target 与文件名不一致、或 change delta 引用的 target 无基线时显示显式错误或缺失事实，不回退默认状态或空图。
+- 全局视图只展示规划根 ~fsms/~ 下的基线模型；Change 的 ~changes/<id>/fsms/*.mmd~ 属于该 Change 的 delta FSM 视图，不得混入全局视图。归档后提升的 ~fsms/global-fsm.mmd~ 才成为全局基线。
+- 视图按模型原样保留状态 ID、显示标题、初始与终止边、事件、guard、effect 与 note 字段；缺字段不补齐。运行时 Node、Agent、Worktree、Group 的当前状态由独立的运行时叠加层或运行时视图呈现，不合并进基线结构图；若提供高亮，只能以状态 ID 映射并显式标出无法映射的运行时事实，不得改写标签、添加未声明状态或把运行时状态伪装成基线状态。
+- 所有图视图保持只读，不提供派发、取消、重试、唤醒、验收、合并、删除或权限授予写入；不写核心状态文件。画布布局和缩放等偏好只存前端本地状态，不创建 ~model.view.json~。
+
+* Technical Trade-offs
+
+- 使用扁平前缀而不是嵌套复合状态：牺牲一些分组视觉，换取严格校验下明确的可达性、单一命名空间和稳定的状态 ID；显示分组由标题前缀承载。
+- 把同一 from/to 对的多个事件合并为一条边：满足严格校验禁止并行边的规则，同时通过标签与 guard 保留各事件差异；代价是单条边信息更密，guard 与 effect 必须写清区别。
+- 把 GroupMode 保持为属性而不是状态：忠实于源码中不可变字段，不制造未持久化的模式状态；模式动作通过 ~G_Active~ 的守卫注记与自环表达。
+- 明确区分静态 QuestionNode 与可变 DecisionCursor：避免为了画图虚构问题状态或认领字段；问答历史由 ~chosen_path~ 与当前问题派生，减少状态冗余。
+- 把文档与源码角色词表差异显式记录：文档采用主人决定的八个工作角色与 ~verifier~ 命名，源码同步留待批准后的实现任务；不在本纯文档变更里改源码。
+
+* Risks & Boundaries
+
+- 当前仓库源码仍保留九个工作角色实现与 ~tester~/~worker~ 词；本变更只按主人决定更新文档与守卫说明，不改变运行行为。实现任务必须在同一批次同步源码、测试、手册与 schema，否则文档与代码会出现已知差距。
+- 全局 FSM 描述的是实体生命周期与事务效果，不是运行实例的实时状态；~torcho-viewer~ 必须继续用独立运行时视图呈现瞬时 Node/Agent/Group 状态，不能把基线图当作实时监控。
+- 严格校验依赖 Mermaid 语法的 guard 括号和冒号格式；后续维护者修改标签时必须保持 ~event [guard] / effect~ 形式，并在提交前运行严格校验。
+- 本阶段不运行 Cargo、不改业务源码，因此未对源码行为做实测；所有转换、guard、错误码与字段均来自阅读当前 ~crates/herdr-core/src/~ 与既有规格。

@@ -1,0 +1,56 @@
+#+TITLE: torcho-core 全局状态机与 torcho-viewer 消费契约（global-fsm）
+#+LANGUAGE: zh-CN
+
+* Why
+
+torcho-core 的状态机分布在多个源码模块：~core_sm/mod.rs~ 拥有 Node、Agent、Group 三个核心实体，~verify_state.rs~ 与 ~roles.rs~ 拥有独立验收和角色守卫，~collab/mod.rs~、~decision_tree.rs~、~core_store/decision_tree.rs~ 拥有 Group 模式与决策游标，~admission/mod.rs~、~workspace/mod.rs~、~workspace/preflight.rs~ 与 ~barrier.rs~ 拥有 Worktree 绑定、写租约和恢复屏障。各模块的转换表、guard、错误类型和跨状态机效果分散在 Rust 代码与多份 Change 规格中，没有一张与真实源码逐项对应的全局状态机图，审阅者和 ~torcho-viewer~ 的全局 FSM 视图无法一次看清全部状态、合法转换、拒绝条件和归属边界。
+
+本变更产出纯文档的全局 FSM：用 Mermaid ~stateDiagram-v2~ 闭合呈现上述状态机及跨实体效果，写出 guard 与效果语义、角色守卫更新，并声明 ~torcho-viewer~ 全局 FSM 视图的只读消费契约。
+
+* What Changes
+
+** 产出全局状态机模型
+
+- 新增 Change 级 FSM 文件 ~fsms/global-fsm.mmd~（完整模式，目标 ~global-fsm~），覆盖 Node 八状态、Agent 八状态、Group 三状态与三种模式、DecisionTree 与 DecisionCursor 状态、Worktree 绑定状态与写租约、恢复屏障状态。
+- Node 模型包含全部转换事件和 guard：队列头与 token 匹配、attempt 递增、~Block~ 的等待信息、~SignalReady~ 的重校验、~VerificationPassed~ 的独立验收、~ExecutorLost~ 与 handoff 恢复、终态保留；同时注明 decision pending 期间只允许 ~Cancel~、~Fail~，其余事件以 ~decision_pending~ 拒绝。
+- Node 验收边界包含入验收前的工作区清洁要求、入口 commit 记录、~[VERIFY]~ 单行提示、验收 principal 不得等于 driver、代码写作者不得自行签收 ~VerificationPassed~。守卫说明采用主人拍板的八个工作角色 ~architect~、~planner~、~executor~、~reviewer~、~explorer~、~verifier~、~writer~、~researcher~，~verifier~ 取代 ~tester~，移除 ~WorkRole::Worker~，保留权限档位 ~Role::Worker~。
+- 确定性 command Node 沿用同一 Node 状态机，在图中注明闭集 ~termination_reason~ ~succeeded~、~failed~、~timeout~、~canceled~ 到 Node 转换的映射：退出码 0 写非空确定性回执并进入 ~Verifying~，非零或启动失败进入 ~Failed~，超时进入 ~Failed~ 且记录 ~timeout~，取消进入 ~Cancelled~ 且记录 ~canceled~；首个终态观察不可覆盖。
+- Agent 模型覆盖 ~Created~ 到 ~Retired~ 的八状态与十二事件，包含共享退出效果（清队列、登记 retention intent、Active 时对队首发出 ~ExecutorLost~）、~Quarantine~ 与 ~ResolveQuarantine~ 出口、不可变父子树校验。
+- Group 模型覆盖 ~Active~、~Waiting~、~Archived~ 与 ~Wait~、~Wake~、~AbandonWait~、~Archive~；写明三种创建模式的守卫：~hierarchical~ 无 acceptance gate 要求，~claim_board~ 与 ~best_of_n~ 必须有非空 ~acceptance_gate~；~claim_board~ 的原子认领依赖成员资格、权限与亲和性检查以及基于期望 node/agent revision 的 CAS 预留；~best_of_n~ 启动至少需要两个互不相同的候选 worktree；只有 owner 可以唤醒 ~Waiting~ Group。
+- DecisionTree 与 QuestionNode 模型区分静态定义和可变游标：定义写入执行四项静态校验（无环、深度上限 3、无悬空引用、叶子动作白名单），问题节点没有独立可变状态或认领字段；唯一可变状态是挂在 Node 上的 ~DecisionCursor~，明确 ~decision_pending~ 停留约束、三个确定出口（叶子动作、主动 ~escalate~、超时 tick）、过期与未知选项拒绝，以及叶子动作到 Node 状态的映射。
+- Worktree 与写租约模型覆盖无记录、~Ready~、~Leased~、~Retained~ 与删除路径：创建记录 generation 1，独占绑定与释放切换持有者，写租约凭证摘要与单调 generation 仅投递到绑定终端环境，~Leased~ 禁止第二写者与共享写域；~workspace.remove~ 只有在六项 preflight 与屏障清除全部通过后才允许删除。
+- 恢复屏障模型覆盖清除与置位：启动时 authority audit 或 recovery audit 读取失败会原子写出 ~.recovery-barrier.json~ 并保留既有条目；不可读编排表或启动对账失败同样保持 ~startup_reconciled~ 为假并门禁准入；屏障期间变更工作区、preflight 等操作以 ~recovery_required~ 拒绝；只有人通过 ~torcho doctor --clear-barrier~ 提供非空理由并追加审计后才能清除。
+
+** 声明 torcho-viewer 全局 FSM 视图消费契约
+
+- ~torcho-viewer~ 全局 FSM 视图只读消费 ~tspec~ 解析出的基线 ~fsms/<target>.mmd~ 结构，不重新计算状态拓扑，不从运行日志、屏幕文本或源码推断状态。
+- 全局视图只显示基线 FSM；Change 本地 ~fsms/*.mmd~ 属于单 Change delta FSM 视图，两者分区不得混用。缺失基线、解析失败或目标不匹配必须显式报错或显示缺失原因，不补默认状态。
+- 状态 ID、显示标题、事件、guard、效果与注释按模型原样呈现；运行时 Node/Agent/Group 状态属于独立运行时视图，不合并进全局基线 FSM，若做当前状态高亮必须使用独立叠加并显式标注缺失事实，不得改写模型字段或创建未声明状态。
+- 视图保持只读，不提供派发、取消、唤醒、验收、合并或删除写入；不创建 ~model.view.json~，画布布局由前端本地持有。
+
+* Non-Goals
+
+- 不修改任何 Rust 业务源码、测试、脚本、CLI 行为、schema 或技能手册；本阶段只写 OpenSpec 规划文档。
+- 不运行任何 Cargo 命令，不执行 merge、push 或生产环境操作。
+- 不通过本变更实现角色枚举的代码重命名或移除；八个工作角色与移除 ~WorkRole::Worker~ 在文档与守卫说明中生效，源码对齐由批准后的实现任务承担。
+- 不为状态机增加兼容层、旧状态格式翻译、迁移脚本或默认回退；文档只记录源码已经定义的拒绝路径。
+- 不新增 Node、Agent、Group、DecisionTree、Worktree 或 Barrier 的状态或事件；图中不出现源码之外的可变状态。
+
+* Capabilities
+
+** New Capabilities
+
+- ~orchestration/global-fsm~：全局 FSM 模型契约，覆盖 Node、Agent、Group 三模式、DecisionTree 与 DecisionCursor、Worktree 与写租约、恢复屏障，以及闭合转换、guard、效果、角色守卫和命令终止原因映射。
+- ~ui/torcho-viewer-global-fsm~：~torcho-viewer~ 对基线全局 FSM 的只读消费契约，包含全局与 Change delta 分区、字段原样呈现、缺失显式失败和不合并运行时状态。
+
+** Modified Capabilities
+
+- 无：既有能力规格保持不变；本变更只新增全局 FSM 文档与视图消费契约。
+
+* Impact
+
+只在 ~.torcho/tspec/changes/global-fsm/~ 新增 ~proposal.org~、~design.org~、~fsms/global-fsm.mmd~、两份 capability delta spec 与 ~tasks.org~。~fsms/global-fsm.mmd~ 使用 ~%% tspec-fsm: mode=full target=global-fsm~ 头，因为当前 ~tspec~ 严格校验已拒绝旧版 ~model.mmd~ 文件名；待变更归档后成为基线 ~fsms/global-fsm.mmd~。实现层面无源码变化；后续源码对齐范围限于 ~crates/herdr-core/src/orchestration/core_sm/mod.rs~、~verify_state.rs~、~roles.rs~、~collab/mod.rs~、~decision_tree.rs~、~core_store/decision_tree.rs~、~admission/mod.rs~、~workspace/mod.rs~、~workspace/preflight.rs~、~barrier.rs~ 的既有行为保持与角色词表同步。
+
+* Open Questions
+
+无待所有者裁定的开放问题。主人已确认八个工作角色词表：~architect~、~planner~、~executor~、~reviewer~、~explorer~、~verifier~、~writer~、~researcher~，~verifier~ 取代 ~tester~，~WorkRole::Worker~ 移除。

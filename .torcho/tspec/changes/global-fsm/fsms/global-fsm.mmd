@@ -1,0 +1,144 @@
+%% tspec-fsm: mode=full target=global-fsm
+%% Global torcho-core state machines. State IDs are stable identifiers; display labels are titles.
+%% Transition labels use: event [guard] / effect # note.
+stateDiagram-v2
+    direction TB
+
+    state "Node: Pending" as N_Pending
+    state "Node: Ready" as N_Ready
+    state "Node: Active" as N_Active
+    state "Node: Waiting" as N_Waiting
+    state "Node: Verifying" as N_Verifying
+    state "Node: Completed" as N_Completed
+    state "Node: Failed" as N_Failed
+    state "Node: Cancelled" as N_Cancelled
+
+    state "Agent: Created" as A_Created
+    state "Agent: Ready" as A_Ready
+    state "Agent: Idle" as A_Idle
+    state "Agent: Active" as A_Active
+    state "Agent: Retiring" as A_Retiring
+    state "Agent: Retired" as A_Retired
+    state "Agent: Failed" as A_Failed
+    state "Agent: Quarantined" as A_Quarantined
+
+    state "Group: Active" as G_Active
+    state "Group: Waiting" as G_Waiting
+    state "Group: Archived" as G_Archived
+
+    state "DecisionTree: Unregistered" as DT_Unregistered
+    state "DecisionTree: Registered" as DT_Registered
+
+    state "DecisionCursor: Cleared" as DC_Cleared
+    state "DecisionCursor: PendingQuestion" as DC_PendingQuestion
+
+    state "Worktree: Absent" as W_Absent
+    state "Worktree: Ready" as W_Ready
+    state "Worktree: Leased" as W_Leased
+    state "Worktree: Retained" as W_Retained
+
+    state "RecoveryBarrier: Clear" as B_Clear
+    state "RecoveryBarrier: Set" as B_Set
+
+    [*] --> N_Pending : CreateNode [valid creation parameters] / persist Pending NodeRow with node_kind title summary
+    [*] --> A_Created : CreateAgent [parent_agent_uuid tree valid] / persist Created AgentRow
+    [*] --> G_Active : CreateGroup [owner_agent_uuid nonempty and mode guards pass] / persist Active GroupRow revision 0
+    [*] --> DT_Unregistered : InitDecisionTree / no DecisionTree definition stored
+    [*] --> DC_Cleared : InitDecisionCursor / node has no DecisionCursor
+    [*] --> W_Absent : InitWorktree / no WorkspaceRecord
+    [*] --> B_Clear : InitBarrier / no .recovery-barrier.json
+
+    N_Pending --> N_Ready : DependenciesSatisfied / Ready
+    N_Pending --> N_Cancelled : Cancel / Cancelled
+    N_Ready --> N_Ready : ClaimBoardClaim [Group Active claim_board and acceptance_gate and member and permission/affinity match and leaf has no queue_reservation and CAS expected_node_revision expected_agent_revision match] / set queue_reservation enqueue Agent bind worktree revision+1
+    N_Ready --> N_Active : Activate [queue_head_matches and queue_entry_token_matches and agent_ready_or_idle and queue_membership_count==1] / attempt+1
+    N_Ready --> N_Cancelled : Cancel [queue_membership_count<=1] / Cancelled emit RemoveQueuedNode when reserved
+    N_Active --> N_Waiting : Block [wait_info present] / set NodeWaitInfo and wait owner
+    N_Active --> N_Verifying : NormalTurnEnd | DeterministicCompleted [deterministic_receipt nonempty for DeterministicCompleted] / enter Verifying and record VerifyRecord when worktree bound
+    N_Active --> N_Failed : Fail [command failed timeout or spawn failure included] / emit HeadEnded record command termination_reason failed or timeout
+    N_Active --> N_Cancelled : Cancel [command canceled or operator cancel] / emit HeadEnded record command termination_reason canceled
+    N_Active --> N_Ready : ExecutorLost | HandoffRelease [intent token matches for ExecutorLost or Active state for HandoffRelease] / Ready; ExecutorLost increments attempt and HandoffRelease keeps attempt
+    N_Waiting --> N_Active : SignalReady [release_condition_revalidated] / clear wait and Active
+    N_Waiting --> N_Failed : Fail / emit HeadEnded clear wait and Failed
+    N_Waiting --> N_Cancelled : Cancel / emit HeadEnded clear wait and Cancelled
+    N_Verifying --> N_Completed : VerificationPassed [actor present and actor not in code_writers and verifier differs from driver and worktree clean] / Completed terminal and emit HeadEnded
+    N_Verifying --> N_Ready : VerificationFailed / emit HeadEnded and Ready
+    N_Verifying --> N_Failed : Fail / emit HeadEnded and Failed
+    N_Verifying --> N_Cancelled : Cancel / emit HeadEnded and Cancelled
+    N_Completed --> [*] : Terminal / evidence preserved
+    N_Failed --> [*] : Terminal / failure evidence preserved
+    N_Cancelled --> [*] : Terminal / cancellation evidence preserved
+
+    A_Created --> A_Ready : ProvisionSucceeded / Ready
+    A_Ready --> A_Ready : EnqueueNode | RemoveQueuedNode | DeliverMessage | ConsumeMessage [holder matches for EnqueueNode and token matches for RemoveQueuedNode] / queue or inbox update state unchanged
+    A_Ready --> A_Active : DispatchStart [queue_entry_token_matches] / Active
+    A_Ready --> A_Retiring : Retire / clear queue ensure retention intent
+    A_Ready --> A_Failed : RuntimeFailed / clear queue ensure retention intent
+    A_Ready --> A_Quarantined : Quarantine / clear queue ensure retention intent
+    A_Idle --> A_Idle : EnqueueNode | RemoveQueuedNode | DeliverMessage | ConsumeMessage [holder matches for EnqueueNode and token matches for RemoveQueuedNode] / queue or inbox update state unchanged
+    A_Idle --> A_Active : DispatchStart [queue_entry_token_matches] / Active
+    A_Idle --> A_Retiring : Retire / clear queue ensure retention intent
+    A_Idle --> A_Failed : RuntimeFailed / clear queue ensure retention intent
+    A_Idle --> A_Quarantined : Quarantine / clear queue ensure retention intent
+    A_Active --> A_Active : EnqueueNode | RemoveQueuedNode | DeliverMessage | ConsumeMessage [EnqueueNode holder match; RemoveQueuedNode only when not removing head] / queue or inbox update state unchanged
+    A_Active --> A_Idle : HeadEnded | RemoveQueuedNode [removing head with token match] / Idle
+    A_Active --> A_Retiring : Retire / clear queue ensure retention intent emit ExecutorLost for head
+    A_Active --> A_Failed : RuntimeFailed / clear queue ensure retention intent emit ExecutorLost for head
+    A_Active --> A_Quarantined : Quarantine / clear queue ensure retention intent emit ExecutorLost for head
+    A_Retiring --> A_Retiring : Retire / exit_to Retiring idempotent
+    A_Retiring --> A_Retired : RetireDrained [queue_empty] / Retired terminal
+    A_Retiring --> A_Failed : RuntimeFailed / Failed
+    A_Retiring --> A_Quarantined : Quarantine / Quarantined
+    A_Retired --> [*] : Terminal / all events rejected
+    A_Failed --> A_Failed : RuntimeFailed / exit_to Failed idempotent
+    A_Failed --> A_Retiring : Retire / Retiring
+    A_Failed --> A_Quarantined : Quarantine / Quarantined
+    A_Quarantined --> A_Quarantined : Quarantine / exit_to Quarantined idempotent
+    A_Quarantined --> A_Idle : ResolveQuarantine / Idle
+    A_Quarantined --> A_Retiring : Retire / Retiring
+    A_Quarantined --> A_Failed : RuntimeFailed / Failed
+
+    G_Active --> G_Active : ClaimLeaf | LaunchBestOfN [claim_board Active acceptance_gate member affinity permission CAS revisions match; best_of_n Active acceptance_gate at least two distinct candidate worktrees] / Group state unchanged
+    G_Active --> G_Waiting : Wait / Waiting
+    G_Active --> G_Archived : Archive / Archived terminal
+    G_Waiting --> G_Waiting : QueueMessage [Waiting] / record history only no delivery
+    G_Waiting --> G_Active : Wake [actor_agent_uuid==owner_agent_uuid] / Active
+    G_Waiting --> G_Archived : AbandonWait / Archived terminal
+    G_Archived --> [*] : Terminal / rejects members messages and claims
+
+    DT_Unregistered --> DT_Registered : decision.tree_put [acyclic max_depth 1..3 no dangling ref leaf action whitelisted slugs valid] / store definition
+    DT_Registered --> DT_Registered : decision.tree_put [same validation] / replace definition by tree_id
+    DC_Cleared --> DC_PendingQuestion : decision.start [node Active tree registered no cursor and path absent or incomplete] / Block node to Waiting decision_pending set cursor expires_at
+    DC_Cleared --> DC_Cleared : decision.start [explicit complete path from root ending at Leaf] / apply leaf action in same transaction without pending wait
+    DC_PendingQuestion --> DC_PendingQuestion : decision.answer [slug declared now_ms<expires_at NextTarget Question] / append chosen_path update current_question_id revision+1
+    DC_PendingQuestion --> DC_Cleared : decision.answer | decision.escalate | decision.tick [leaf action or nonempty reason or now_ms>=expires_at] / clear cursor and map Continue to Active Replan to Ready Cancel to Cancelled Escalate to Waiting needs_authority
+
+    W_Absent --> W_Ready : workspace.create [registered repo branch not held target unoccupied provisioning phases pass] / record workspace generation 1 Ready
+    W_Ready --> W_Leased : BindAgent [no exclusive_holder and candidate worktree binding] / bind sole holder mint capability and generation Leased
+    W_Retained --> W_Leased : BindAgent | HandoffAdmit [no active holder and target agent ready or idle] / bind sole holder Leased
+    W_Leased --> W_Retained : ReleaseBinding | HandoffRelease [sole holder key matches] / clear exclusive_holder and worktree binding Retained
+    W_Ready --> W_Absent : workspace.remove [all preflight items pass and barrier clear] / delete workspace record
+    W_Retained --> W_Absent : workspace.remove [all preflight items pass and barrier clear] / delete workspace record
+
+    B_Clear --> B_Set : RaiseBarrier [authority or recovery audit scan fails at startup] / write .recovery-barrier.json atomically
+    B_Set --> B_Set : RaiseBarrier [another cause] / append unique detail preserving prior entries
+    B_Set --> B_Clear : ClearBarrier [human operator nonempty reason coordinator credential and audit append succeeds] / delete barrier file
+
+    note right of N_Active
+        Node event table rejects every state-event pair outside these edges with invalid_transition or a typed guard error. While decision_cursor is set only Cancel and Fail apply; other events return decision_pending. Command nodes use the same Node states and record ended, duration_ms, observed exit_code, and closed termination_reason succeeded/failed/timeout/canceled in the same transaction as the Node transition; zero exit records a nonempty deterministic receipt and enters Verifying, never Completed directly. First terminal observation wins.
+    end note
+    note right of N_Verifying
+        Verification entry requires a clean bound worktree and records the entry commit; the daemon emits a VERIFY header naming handle, short commit, summary, and Ready for independent verifier. VerificationPassed requires an independent principal distinct from the driver and outside the node code_writers set. Work roles in this documentation are the eight roles architect, planner, executor, reviewer, explorer, verifier, writer, researcher; verifier replaces tester and WorkRole::Worker is removed while permission tier Role::Worker remains.
+    end note
+    note right of G_Active
+        GroupMode is an immutable attribute, not a state: hierarchical requires a nonempty owner and has no acceptance_gate requirement; claim_board requires an objective acceptance_gate and only Active groups accept atomic leaf claims under CAS expected_node_revision and expected_agent_revision with no existing queue_reservation; best_of_n requires an objective acceptance_gate and at least two distinct candidate worktrees and selects the accepted candidate through independent verification. Only the owner may Wake a Waiting group.
+    end note
+    note right of DC_PendingQuestion
+        DecisionTree and QuestionNode definitions are static validated data and have no independent mutable state or claim field. The only mutable decision state is DecisionCursor on NodeRow; the current QuestionNode is derived from cursor.current_question_id and answered questions from chosen_path. Expired or unknown-slug answers are rejected without mutation, and Node remains Waiting(decision_pending) until a leaf action, explicit escalation, or timeout_action converges it.
+    end note
+    note right of W_Leased
+        The write lease is the sole holder binding for one workspace generation: capability digest is stored on the Run, the raw token and monotonic generation are delivered only to the bound run terminal environment, and a second Agent or a shared write domain cannot bind a Leased worktree. Workspace removal requires all preflight items to pass and the recovery barrier to be clear; a removed path reused later gets a new workspace_id and generation.
+    end note
+    note right of B_Set
+        A startup authority or recovery audit scan failure raises .recovery-barrier.json with every prior entry preserved; unreadable orchestration tables or startup reconcile failures also keep startup_reconciled false and gate admission without writing the barrier. While the barrier is set, mutating workspace operations and preflight refuse with recovery_required naming the barrier file and torcho doctor --clear-barrier. Only a person with a nonempty reason and successful BarrierCleared audit append may clear it.
+    end note

@@ -1,0 +1,39 @@
+#+TITLE: ui/torcho-viewer-global-fsm Spec Delta
+
+* Purpose
+
+定义 ~torcho-viewer~ 全局 FSM 视图对 torcho-core 基线 FSM 模型的只读消费契约，确保全局基线与 Change 本地 delta、运行时状态视图之间事实不混用，缺失数据显式失败。
+
+* ADDED Requirements
+
+** Requirement: Global FSM view consumes baseline FSM snapshots read-only
+~torcho-viewer~ 的全局 FSM 视图 SHALL 只读消费 ~tspec~ 解析出的规划根基线 ~fsms/<target>.mmd~ 结构或其 ~tspec fsm list/show --json~ 等价快照，SHALL 保留状态 ID、显示标题、初始与终止转换、事件、guard、effect 与 note 字段，MUST NOT 自行重新解析散文规格、重新计算状态拓扑、从运行日志或屏幕文本推断状态或创建第二套状态机。缺失基线文件、解析失败、~%% tspec-fsm~ 头部 target 与文件名不匹配时，视图 SHALL 返回显式错误或显示缺失原因，MUST NOT 补默认状态、空图或猜测目标。
+
+*** Scenario: Missing or invalid baseline is explicit
+- *WHEN* 全局视图加载的 ~fsms/<target>.mmd~ 不存在，或解析器报告语法错误、target 与文件名不一致
+- *THEN* 视图显示显式错误或缺失原因，不渲染伪造的状态、边或默认状态机
+
+*** Scenario: Snapshot fields pass through unchanged
+- *WHEN* 全局视图加载一个含状态标题、guard、effect 与注释的基线快照
+- *THEN* 画布上的状态 ID、标题、转换事件、guard、效果与注释与 ~tspec~ 输出一致，缺少的字段保持缺失且不被补齐
+
+** Requirement: Global baseline and change delta FSM views remain separated
+全局 FSM 视图 SHALL 只显示规划根 ~fsms/~ 下的基线模型；Change 目录内 ~changes/<change>/fsms/*.mmd~ 的完整或 delta 模型 SHALL 只出现在对应 Change 的 delta FSM 视图，MUST NOT 混入全局基线视图。当前 Change 的 delta target 尚无对应基线时，全局视图 MUST NOT 用该 delta 充当基线。
+
+*** Scenario: Active change delta does not appear as baseline
+- *WHEN* 仓库只有 ~changes/global-fsm/fsms/global-fsm.mmd~ 且规划根尚无 ~fsms/global-fsm.mmd~
+- *THEN* 全局 FSM 视图不显示该 Change 的模型作为基线，只在单 Change delta FSM 视图显示；归档后再以基线文件出现
+
+** Requirement: Runtime state is a separate overlay and never rewrites the global model
+运行时 Node、Agent、Worktree、Group 或 RecoveryBarrier 状态 SHALL 继续通过独立运行时视图或覆盖层呈现，MUST NOT 合并、写回或替换全局基线 FSM 的结构、标签、guard、effect 或状态集合。若视图提供当前状态高亮，高亮 SHALL 仅按状态 ID 映射并显式标注无法映射的运行时事实，MUST NOT 创建未声明状态或把缺失的运行时事实显示为默认状态。
+
+*** Scenario: Runtime state highlights without changing baseline topology
+- *WHEN* 运行时存在 Node 处于 ~Verifying~ 且全局基线模型包含状态 ID ~N_Verifying~
+- *THEN* 视图可以独立高亮该状态，但不改变基线节点集合、标题或转换；若运行时状态无法映射到模型 ID，则显示缺失或未知原因，不新增节点
+
+** Requirement: Global FSM view stays read-only and keeps layout local
+全局 FSM 视图 SHALL 保持只读，MUST NOT 提供派发、取消、重试、唤醒、验收、合并、删除或权限授予写入，MUST NOT 写入 Core 状态或修改 FSM 文件。画布布局、折叠与缩放偏好 SHALL 仅保存在前端本地状态，MUST NOT 创建 ~model.view.json~ 或任何服务端布局 sidecar。
+
+*** Scenario: Browsing and interacting write nothing
+- *WHEN* 用户浏览全局 FSM 视图、展开 guard 注释或调整画布布局
+- *THEN* 不产生 Core 状态写入、不修改 ~fsms/*.mmd~ 或 Change 文件，也不出现 ~model.view.json~
