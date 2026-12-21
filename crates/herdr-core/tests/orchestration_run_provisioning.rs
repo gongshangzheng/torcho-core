@@ -121,6 +121,7 @@ fn admitted_run_in(runs: &mut RunTable, run_id: &str, state: NodeState) {
         parent_exited_ms: None,
         handover: None,
         evidence: Evidence::default(),
+        verify: None,
         report: Report::default(),
         last_exit: LastExit::default(),
         outcome: None,

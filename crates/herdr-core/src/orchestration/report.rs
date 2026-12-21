@@ -233,6 +233,7 @@ use crate::orchestration::run::verdict::AcceptanceOutcome;
 /// Seconds one acceptance command may run. The leaf may ask for less through
 /// its declaration; `exec` caps at its own MAX_TIMEOUT.
 pub const ACCEPTANCE_TIMEOUT_SECONDS: f64 = 60.0;
+pub const VERIFIER_PRINCIPAL: &str = "system:verifier";
 
 /// One declared command and its result. `declared` is the leaf's spelling;
 /// the outcome is the recorded fact the verify evidence reads.
@@ -404,7 +405,7 @@ fn decide_verification(run: VerifyRun) -> Option<VerificationVerdict> {
         VerifyRun::Dirty { when, paths } => Some(VerificationVerdict {
             success: false,
             detail: format!(
-                "evidence_dirty_worktree: workspace has uncommitted tracked changes {when}: {}",
+                "evidence_dirty_worktree: workspace has uncommitted changes {when}: {}",
                 paths.join(", ")
             ),
             commit: String::new(),
@@ -420,7 +421,7 @@ fn decide_verification(run: VerifyRun) -> Option<VerificationVerdict> {
         VerifyRun::Completed { dirty_after, outcomes, .. } if !dirty_after.is_empty() => Some(VerificationVerdict {
             success: false,
             detail: format!(
-                "evidence_dirty_worktree: workspace has uncommitted tracked changes after acceptance: {}",
+                "evidence_dirty_worktree: workspace has uncommitted changes after acceptance: {}",
                 dirty_after.join(", ")
             ),
             commit: String::new(),
@@ -451,7 +452,7 @@ fn decide_verification(run: VerifyRun) -> Option<VerificationVerdict> {
         VerifyRun::Chain { dirty, .. } if !dirty.is_empty() => Some(VerificationVerdict {
             success: false,
             detail: format!(
-                "evidence_dirty_worktree: chain workspace has uncommitted tracked changes after exit: {}",
+                "evidence_dirty_worktree: chain workspace has uncommitted changes after exit: {}",
                 dirty.join(", ")
             ),
             commit: String::new(),
@@ -533,9 +534,14 @@ pub(crate) async fn head_async(path: &str) -> Result<String, RpcError> {
     crate::orchestration::git::verify_commit(Path::new(path), "HEAD").await
 }
 
+#[cfg(test)]
 pub(crate) async fn tracked_dirty_async(path: &str) -> Result<Vec<String>, RpcError> {
     let text = crate::orchestration::git::tracked_status_porcelain(Path::new(path)).await?;
     Ok(text.lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_string).collect())
+}
+
+pub(crate) async fn worktree_dirty_async(path: &str) -> Result<Vec<String>, RpcError> {
+    crate::orchestration::verify_state::worktree_dirty_async(path).await
 }
 
 async fn verify_one(core: Arc<crate::runtime::Core>, candidate: VerificationCandidate) {
@@ -567,7 +573,7 @@ async fn verify_one(core: Arc<crate::runtime::Core>, candidate: VerificationCand
                 Ok(after) => after,
                 Err(error) => return VerifyRun::Error(error.message),
             };
-            let dirty = match tracked_dirty_async(workspace_path).await {
+            let dirty = match worktree_dirty_async(workspace_path).await {
                 Ok(paths) => paths,
                 Err(error) => return VerifyRun::Error(error.message),
             };
@@ -586,7 +592,7 @@ async fn verify_one(core: Arc<crate::runtime::Core>, candidate: VerificationCand
                 Ok(before) => before,
                 Err(error) => return VerifyRun::Error(error.message),
             };
-            let dirty_before = match tracked_dirty_async(workspace_path).await {
+            let dirty_before = match worktree_dirty_async(workspace_path).await {
                 Ok(paths) => paths,
                 Err(error) => return VerifyRun::Error(error.message),
             };
@@ -604,7 +610,7 @@ async fn verify_one(core: Arc<crate::runtime::Core>, candidate: VerificationCand
                 Ok(after) => after,
                 Err(error) => return VerifyRun::Error(error.message),
             };
-            let dirty_after = match tracked_dirty_async(workspace_path).await {
+            let dirty_after = match worktree_dirty_async(workspace_path).await {
                 Ok(paths) => paths,
                 Err(error) => return VerifyRun::Error(error.message),
             };
@@ -660,7 +666,7 @@ async fn verify_one(core: Arc<crate::runtime::Core>, candidate: VerificationCand
         let observed = crate::orchestration::run::transition::Observed {
             now_ms: now,
             ctx: crate::orchestration::core_sm::NodeTransitionContext {
-                actor_agent_uuid: Some("system:verifier".into()),
+                actor_agent_uuid: Some(VERIFIER_PRINCIPAL.into()),
                 ..Default::default()
             },
             note: verdict.detail,

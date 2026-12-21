@@ -646,8 +646,10 @@ impl Core {
 
     fn observe_run_finish(&self, st: &mut State, id: u32) {
         let Some(terminal) = st.reg.terminals.get(&id).cloned() else { return };
-        let recorded = crate::orchestration::run::hooks::observe_finish(
-            &mut st.orchestration.runs,
+        let orchestration = &mut st.orchestration;
+        let recorded = crate::orchestration::run::hooks::observe_finish_in(
+            &mut orchestration.runs,
+            &orchestration.workspaces,
             &terminal,
             now_ms(),
         );

@@ -608,3 +608,35 @@ async fn tracked_dirty_worktree_detected_while_untracked_ignored() {
 
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[tokio::test]
+async fn full_status_detects_untracked_worktree_changes() {
+    let root = crate::test_tmp().join(format!("hc-dirty-full-{}", crate::platform::random_hex()));
+    let dir = workspace("ws", &root);
+    let path = dir.to_str().expect("utf8");
+
+    assert!(worktree_dirty_async(path).await.expect("clean").is_empty());
+    std::fs::write(dir.join("untracked.log"), "noise\n").expect("untracked");
+    let dirty = worktree_dirty_async(path).await.expect("untracked reported");
+    assert!(dirty.iter().any(|line| line.contains("untracked.log")), "{dirty:?}");
+
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[tokio::test]
+async fn acceptance_leaving_untracked_file_fails_verification() {
+    let (core, root) = core_for("dirty-after");
+    let dir = workspace("ws", &root);
+    let run_id = seed_settled_run(&core, &dir, vec!["touch leftover.txt".into()]);
+    let selected = candidates(&core);
+    assert_eq!(selected.len(), 1);
+    verify_one(core.clone(), selected.into_iter().next().unwrap()).await;
+
+    let st = core.lock();
+    let record = st.orchestration.runs.get(&run_id, 1).expect("record");
+    assert_eq!(record.state, NodeState::Failed, "dirty after acceptance cannot complete");
+    assert!(!record.evidence.recorded);
+    drop(st);
+    drop(core);
+    let _ = std::fs::remove_dir_all(root);
+}

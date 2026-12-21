@@ -67,6 +67,15 @@ every other note the daemon adds; the round stays on the record with no
 When the parent terminal has exited, the round likewise stays undelivered
 on the record until a reader takes it from `torcho get`.
 
+Entering verification requires the bound worktree to be clean under
+`git status --porcelain`; otherwise the transition is refused with the dirty
+paths. The entry records the full HEAD commit, while the parent note carries a
+single-line header in the form `[VERIFY] <handle> · <short_hash> <subject> ·
+Ready for independent verifier.` ahead of the round or exit message; a state
+switch with no turn end sends that header alone. Signing verification requires
+an independent verifier principal distinct from the driver, and the worktree
+must remain clean after acceptance.
+
 Between rounds the terminal and workspace stay live and retained: nothing is
 reaped or closed at a round end. Upstream sends the next round through the
 original live terminal with `torcho send <run_id> <text>`, using the next prompt

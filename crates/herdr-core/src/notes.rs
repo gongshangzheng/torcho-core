@@ -151,6 +151,41 @@ fn note(t: &Terminal, address: &str, last: &[String], max_bytes: Option<usize>) 
     }
 }
 
+fn verify_record_for<'a>(st: &'a State, address: &str) -> Option<&'a crate::orchestration::run::Run> {
+    st.orchestration
+        .runs
+        .runs
+        .values()
+        .filter(|record| {
+            record.terminal.as_deref() == Some(address)
+                && record.verify.as_ref().is_some_and(|verify| verify.notified_ms.is_none())
+        })
+        .max_by_key(|record| record.updated_ms)
+}
+
+fn pending_verify_header(st: &State, t: &Terminal) -> Option<String> {
+    let record = verify_record_for(st, &t.address)?;
+    let verify = record.verify.as_ref()?;
+    let handle = st
+        .orchestration
+        .core
+        .state()
+        .nodes
+        .get(&record.run_id)
+        .map(|node| node.handle.clone())
+        .unwrap_or_else(|| record.task.leaf.clone());
+    let summary = if verify.summary.trim().is_empty() {
+        verify.commit.chars().take(7).collect::<String>()
+    } else {
+        verify.summary.trim().to_string()
+    };
+    Some(crate::orchestration::verify_state::header(&handle, &summary))
+}
+
+fn has_pending_verify(st: &State, t: &Terminal) -> bool {
+    verify_record_for(st, &t.address).is_some()
+}
+
 impl Core {
     /// Undelivered round-end notes for the long-lived or non-chain when_done
     /// run bound to `t`, one per round, each carrying that round's captured
@@ -189,14 +224,23 @@ impl Core {
     /// The note about child `id`, called `address` by its parent.
     fn note_for(&self, st: &State, id: u32, address: &str, max_bytes: Option<usize>) -> String {
         let t = &st.reg.terminals[&id];
+        let header = pending_verify_header(st, t);
         let rounds = Self::round_notes(st, t);
         if !rounds.is_empty() {
-            let text = rounds.join("\n");
+            let mut text = rounds.join("\n");
+            if let Some(header) = &header {
+                text = format!("{header}\n{text}");
+            }
             return match max_bytes {
                 Some(limit) if text.len() > limit => {
                     // Keep the newest round whole within the remote cap.
                     let last = rounds.last().expect("one round");
-                    fit_tail_lines(std::slice::from_ref(last), limit).join("\n")
+                    let budget = limit.saturating_sub(header.as_ref().map_or(0, |h| h.len() + 1));
+                    let body = fit_tail_lines(std::slice::from_ref(last), budget).join("\n");
+                    match header.as_deref() {
+                        Some(header) => format!("{header}\n{body}"),
+                        None => body,
+                    }
                 }
                 _ => text,
             };
@@ -207,7 +251,18 @@ impl Core {
             true => last_lines(&self.screen_text(st, id).unwrap_or_default()),
             false => Vec::new(),
         };
-        note(t, address, &last, max_bytes)
+        let base = note(t, address, &last, max_bytes);
+        match header {
+            Some(header) if t.is_live() => header,
+            Some(header) => {
+                let text = format!("{header}\n{base}");
+                match max_bytes {
+                    Some(limit) if text.len() > limit => header,
+                    _ => text,
+                }
+            }
+            None => base,
+        }
     }
 
     /// Something notable happened to `id` (a turn ended, it got stuck, it exited).
@@ -273,7 +328,9 @@ impl Core {
             .values()
             .filter(|t| t.parent.as_deref() == Some(address.as_str()) && t.notify)
             .filter(|t| {
-                t.news > t.seen.max(t.noted) && (stuck(t) || !t.is_live() || !Self::round_notes(st, t).is_empty())
+                let noisy =
+                    t.news > t.seen.max(t.noted) && (stuck(t) || !t.is_live() || !Self::round_notes(st, t).is_empty());
+                noisy || has_pending_verify(st, t)
             })
             .filter(|t| !st.waited_removals.contains(&t.id()) && !st.waiting.contains_key(&(address.clone(), t.id())))
             .map(Terminal::id)
@@ -510,18 +567,24 @@ impl Core {
         let now = now_ms();
         let told_addresses: Vec<String> =
             told.iter().filter_map(|(id, _)| st.reg.terminals.get(id)).map(|t| t.address.clone()).collect();
-        let mut rounds_marked = false;
+        let mut record_marks = false;
         for record in st.orchestration.runs.runs.values_mut() {
             if record.terminal.as_deref().is_some_and(|a| told_addresses.iter().any(|t| t == a)) {
                 for round in &mut record.rounds {
                     if round.delivered_ms.is_none() {
                         round.delivered_ms = Some(now);
-                        rounds_marked = true;
+                        record_marks = true;
                     }
+                }
+                if let Some(verify) = record.verify.as_mut()
+                    && verify.notified_ms.is_none()
+                {
+                    verify.notified_ms = Some(now);
+                    record_marks = true;
                 }
             }
         }
-        if rounds_marked {
+        if record_marks {
             st.orchestration.runs.mark_dirty();
         }
         st.orchestration.save_dirty();
@@ -603,6 +666,53 @@ mod tests {
         assert!(rendered_huge.len() <= crate::remote::MAX_AFAR_NOTE_BYTES);
         assert!(rendered_huge.contains("TAIL_OK"));
         assert!(rendered_huge.ends_with("\nRead: hc read vps/t1</hc>"));
+    }
+
+    #[test]
+    fn verify_header_names_handle_short_hash_subject_and_reminder_once() {
+        let mut st = State::default();
+        let id = st.reg.create(NewTerminal { argv: vec!["x".into()], ..Default::default() }, 0).unwrap();
+        let address = st.reg.terminals[&id].address.clone();
+        let mut record = crate::orchestration::run::sample_record(crate::orchestration::core_sm::NodeState::Verifying);
+        record.terminal = Some(address);
+        record.verify = Some(crate::orchestration::run::VerifyRecord {
+            commit: "abcdef0123456789abcdef0123456789abcdef01".into(),
+            summary: "abcdef0 seed commit".into(),
+            entered_ms: Some(1000),
+            notified_ms: None,
+        });
+        let run_id = record.run_id.clone();
+        st.orchestration.runs.put(record).unwrap();
+        st.orchestration
+            .core
+            .insert_node(crate::orchestration::core_sm::NodeRow {
+                node_uuid: run_id.clone(),
+                handle: "node-1".into(),
+                revision: 0,
+                state: crate::orchestration::core_sm::NodeState::Verifying,
+                attempt: 1,
+                queue_reservation: None,
+                wait: None,
+                acceptance_gate: None,
+                code_writers: Default::default(),
+                deterministic_receipt: None,
+                decision_cursor: None,
+            })
+            .unwrap();
+        let header = pending_verify_header(&st, &st.reg.terminals[&id]);
+        assert_eq!(header.as_deref(), Some("[VERIFY] node-1 · abcdef0 seed commit · Ready for independent verifier."));
+        assert!(has_pending_verify(&st, &st.reg.terminals[&id]));
+        st.orchestration
+            .runs
+            .runs
+            .get_mut(&(run_id, 1))
+            .expect("record")
+            .verify
+            .as_mut()
+            .expect("verify")
+            .notified_ms = Some(2000);
+        assert_eq!(pending_verify_header(&st, &st.reg.terminals[&id]), None);
+        assert!(!has_pending_verify(&st, &st.reg.terminals[&id]));
     }
 
     #[test]

@@ -739,6 +739,7 @@ fn sample_run(change: &str, leaf: &str) -> crate::orchestration::run::Run {
         parent_exited_ms: None,
         handover: None,
         evidence: Default::default(),
+        verify: None,
         report: Default::default(),
         last_exit: Default::default(),
         rounds: Vec::new(),

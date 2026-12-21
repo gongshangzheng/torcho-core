@@ -54,6 +54,12 @@ pub fn not_found(run_id: &str, attempt: u32) -> RpcError {
 /// Evaluate one `NodeEvent` against the execution's `NodeState` using the
 /// canonical `core_sm::transition_node` matrix.
 pub fn step(record: &Run, event: NodeEvent, observed: &Observed) -> Result<EdgeDraft, RpcError> {
+    if record.state == NodeState::Verifying
+        && event == NodeEvent::VerificationPassed
+        && let Some(actor) = observed.ctx.actor_agent_uuid.as_deref().filter(|actor| !actor.trim().is_empty())
+    {
+        crate::orchestration::verify_state::check_independent_verifier(&record.run_id, actor)?;
+    }
     let tr = transition_node(record.state, event, &observed.ctx)?;
     Ok(EdgeDraft { to: tr.next_state, skip: observed.skip, clear_wait: tr.clear_wait })
 }
@@ -124,6 +130,20 @@ mod tests {
         let err = apply(&mut table, &id, 1, NodeEvent::NormalTurnEnd, &Observed { now_ms: 2100, ..Default::default() })
             .expect_err("Verifying cannot NormalTurnEnd");
         assert_eq!(err.kind, KIND_ILLEGAL);
+
+        let denied = apply(
+            &mut table,
+            &id,
+            1,
+            NodeEvent::VerificationPassed,
+            &Observed {
+                now_ms: 2150,
+                ctx: NodeTransitionContext { actor_agent_uuid: Some(id.clone()), ..Default::default() },
+                ..Default::default()
+            },
+        )
+        .expect_err("the driver cannot sign its own verification");
+        assert_eq!(denied.kind, crate::orchestration::authority::KIND_SELF_VERIFICATION_DENIED);
 
         let completed = apply(
             &mut table,

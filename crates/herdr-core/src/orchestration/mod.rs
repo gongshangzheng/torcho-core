@@ -34,6 +34,7 @@ pub mod session_ops;
 pub mod swarm;
 pub mod tspec_decision;
 pub mod types;
+pub mod verify_state;
 pub mod workspace;
 
 use std::io;

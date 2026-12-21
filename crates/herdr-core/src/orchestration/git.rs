@@ -84,6 +84,33 @@ pub async fn run_git(cwd: &Path, args: &[&str]) -> Result<String, RpcError> {
     run_git_with_timeout(cwd, args, GIT_TIMEOUT).await
 }
 
+/// Blocking `git <args>` for synchronous state transitions that cannot await.
+pub fn run_git_blocking(cwd: &Path, args: &[&str]) -> Result<String, RpcError> {
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(args)
+        .output()
+        .map_err(|e| git_error(cwd, args, &format!("cannot run git: {e}")))?;
+    if !output.status.success() {
+        return Err(git_error(cwd, args, &String::from_utf8_lossy(&output.stderr)));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+pub fn verify_commit_blocking(checkout: &Path, reference: &str) -> Result<String, RpcError> {
+    let text = run_git_blocking(checkout, &["rev-parse", "--verify", &format!("{reference}^{{commit}}")])?;
+    Ok(text.trim().to_string())
+}
+
+pub fn status_porcelain_blocking(checkout: &Path) -> Result<String, RpcError> {
+    run_git_blocking(checkout, &["status", "--porcelain"])
+}
+
+pub fn commit_summary_blocking(checkout: &Path) -> Result<String, RpcError> {
+    Ok(run_git_blocking(checkout, &["log", "-1", "--format=%h %s"])?.trim().to_string())
+}
+
 /// The resolved git common directory for a checkout: the directory every
 /// linked worktree of one repository shares. This is the repository identity,
 /// never a checkout path string.

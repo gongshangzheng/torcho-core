@@ -5,7 +5,9 @@ use crate::orchestration::core_sm::{NodeEvent, NodeState, NodeWaitInfo};
 use crate::orchestration::run::parking;
 use crate::orchestration::run::transition::{self, Observed};
 use crate::orchestration::run::verdict::{self, TerminalObservation};
-use crate::orchestration::run::{ParkCause, Run, Survival, Table};
+use crate::orchestration::run::{ParkCause, Run, Survival, Table, VerifyRecord};
+use crate::orchestration::verify_state;
+use crate::orchestration::workspace::Table as WorkspaceTable;
 use crate::rpc::RpcError;
 use crate::terminals::Terminal;
 
@@ -28,6 +30,15 @@ pub enum Finish {
 }
 
 pub fn observe_finish(runs: &mut Table, terminal: &Terminal, now_ms: u64) -> Result<Finish, RpcError> {
+    observe_finish_in(runs, &WorkspaceTable::default(), terminal, now_ms)
+}
+
+pub fn observe_finish_in(
+    runs: &mut Table,
+    workspaces: &WorkspaceTable,
+    terminal: &Terminal,
+    now_ms: u64,
+) -> Result<Finish, RpcError> {
     let Some(record) = runs
         .runs
         .values()
@@ -70,9 +81,7 @@ pub fn observe_finish(runs: &mut Table, terminal: &Terminal, now_ms: u64) -> Res
             return Ok(Finish::Recorded);
         }
         if record.chain.is_some() && record.chain_complete() {
-            let observed = Observed { now_ms, ..Default::default() };
-            transition::apply(runs, &record.run_id, record.attempt, NodeEvent::NormalTurnEnd, &observed)?;
-            return Ok(Finish::Verifying);
+            return enter_verifying(runs, workspaces, &record, now_ms);
         }
         if let Some(chain) = &record.chain
             && !record.chain_complete()
@@ -126,9 +135,7 @@ pub fn observe_finish(runs: &mut Table, terminal: &Terminal, now_ms: u64) -> Res
         return Ok(Finish::Waiting(ParkCause::Other));
     }
     if observation.exit_proven {
-        let observed = Observed { now_ms, ..Default::default() };
-        transition::apply(runs, &record.run_id, record.attempt, NodeEvent::NormalTurnEnd, &observed)?;
-        return Ok(Finish::Verifying);
+        return enter_verifying(runs, workspaces, &record, now_ms);
     }
     if record.state == NodeState::Active {
         parking::park_run(runs, &record.run_id, record.attempt, Some(terminal), None, now_ms)?;
@@ -138,11 +145,66 @@ pub fn observe_finish(runs: &mut Table, terminal: &Terminal, now_ms: u64) -> Res
     Ok(Finish::Recorded)
 }
 
+fn enter_verifying(
+    runs: &mut Table,
+    workspaces: &WorkspaceTable,
+    record: &Run,
+    now_ms: u64,
+) -> Result<Finish, RpcError> {
+    if let Some(entry) = verify_state::guard_entry(record, workspaces)? {
+        let mut next = runs.get(&record.run_id, record.attempt).cloned().unwrap_or_else(|| record.clone());
+        next.verify = Some(VerifyRecord {
+            commit: entry.commit,
+            summary: entry.summary,
+            entered_ms: Some(now_ms),
+            notified_ms: None,
+        });
+        runs.put(next)?;
+    }
+    let observed = Observed { now_ms, ..Default::default() };
+    transition::apply(runs, &record.run_id, record.attempt, NodeEvent::NormalTurnEnd, &observed)?;
+    Ok(Finish::Verifying)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::orchestration::run::sample_record;
     use crate::terminals::{NewTerminal, Registry};
+
+    fn git_workspace(tag: &str) -> std::path::PathBuf {
+        let dir = crate::test_tmp().join(format!("hc-hooks-{tag}-{}", crate::platform::random_hex()));
+        std::fs::create_dir_all(&dir).expect("workspace dir");
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git").arg("-C").arg(&dir).args(args).output().expect("git runs");
+            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        };
+        git(&["init", "-b", "main"]);
+        git(&["config", "user.email", "test@example.invalid"]);
+        git(&["config", "user.name", "Test"]);
+        std::fs::write(dir.join("file.txt"), "one\n").expect("seed");
+        git(&["add", "."]);
+        git(&["commit", "-m", "seed commit"]);
+        dir
+    }
+
+    fn workspace_table(dir: &std::path::Path) -> WorkspaceTable {
+        let mut workspaces = WorkspaceTable::default();
+        workspaces.workspaces.insert(
+            "ws-verify".into(),
+            crate::orchestration::types::WorkspaceRecord {
+                workspace_id: "ws-verify".into(),
+                generation: 1,
+                repo_id: "repo-verify".into(),
+                path: dir.to_string_lossy().into_owned(),
+                branch: "main".into(),
+                created_ms: 1000,
+                common_dir: dir.join(".git").to_string_lossy().into_owned(),
+                name: "verify".into(),
+            },
+        );
+        workspaces
+    }
 
     fn registry_with(address_target: &mut String) -> (Registry, u32) {
         let mut reg = Registry::default();
@@ -172,6 +234,53 @@ mod tests {
         assert_eq!(observe_finish(&mut runs, &terminal, 3000).unwrap(), Finish::Verifying);
         assert_eq!(runs.get(&run_id, 1).unwrap().state, NodeState::Verifying);
         assert_eq!(observe_finish(&mut runs, &terminal, 3500).unwrap(), Finish::AlreadyObserved);
+    }
+
+    #[test]
+    fn dirty_worktree_refuses_entering_verifying_and_names_files() {
+        let dir = git_workspace("dirty");
+        std::fs::write(dir.join("dirty.txt"), "uncommitted\n").expect("dirty file");
+        let workspaces = workspace_table(&dir);
+        let mut address = String::new();
+        let (mut reg, id) = registry_with(&mut address);
+        let mut record = sample_record(NodeState::Active);
+        record.terminal = Some(address);
+        record.workspace_id = Some("ws-verify".into());
+        let run_id = record.run_id.clone();
+        let mut runs = Table::default();
+        runs.put(record).expect("record");
+        reg.finish(id, Some(0), None, "exited", 2000);
+        let terminal = reg.terminals[&id].clone();
+        let error = observe_finish_in(&mut runs, &workspaces, &terminal, 3000).expect_err("dirty worktree is refused");
+        assert_eq!(error.kind, verify_state::KIND_DIRTY_WORKTREE);
+        assert!(error.message.contains("dirty.txt"), "{}", error.message);
+        assert_eq!(runs.get(&run_id, 1).expect("record").state, NodeState::Active);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn clean_worktree_records_head_and_enters_verifying() {
+        let dir = git_workspace("clean");
+        let workspaces = workspace_table(&dir);
+        let mut address = String::new();
+        let (mut reg, id) = registry_with(&mut address);
+        let mut record = sample_record(NodeState::Active);
+        record.terminal = Some(address);
+        record.workspace_id = Some("ws-verify".into());
+        let run_id = record.run_id.clone();
+        let mut runs = Table::default();
+        runs.put(record).expect("record");
+        reg.finish(id, Some(0), None, "exited", 2000);
+        let terminal = reg.terminals[&id].clone();
+        assert_eq!(observe_finish_in(&mut runs, &workspaces, &terminal, 3000).unwrap(), Finish::Verifying);
+        let verified = runs.get(&run_id, 1).expect("record");
+        assert_eq!(verified.state, NodeState::Verifying);
+        let verify = verified.verify.as_ref().expect("entry commit recorded");
+        assert_eq!(verify.commit.len(), 40);
+        assert!(verify.summary.ends_with(" seed commit"), "{}", verify.summary);
+        assert_eq!(verify.entered_ms, Some(3000));
+        assert_eq!(verify.notified_ms, None);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

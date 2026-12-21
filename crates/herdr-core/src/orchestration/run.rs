@@ -327,6 +327,17 @@ pub enum ReportStatus {
     AbsentConfirmed,
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct VerifyRecord {
+    pub commit: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entered_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notified_ms: Option<u64>,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Report {
     pub status: ReportStatus,
@@ -425,6 +436,8 @@ pub struct Run {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handover: Option<Handover>,
     pub evidence: Evidence,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verify: Option<VerifyRecord>,
     pub report: Report,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rounds: Vec<Round>,
@@ -662,6 +675,7 @@ pub(crate) fn sample_record(state: NodeState) -> Run {
         parent_exited_ms: None,
         handover: None,
         evidence: Evidence::default(),
+        verify: None,
         report: Report::default(),
         last_exit: LastExit::default(),
         outcome: None,

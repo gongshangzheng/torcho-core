@@ -388,6 +388,17 @@ impl Core {
             }
             let tail = crate::notes::last_lines(&self.screen_text(st, id).unwrap_or_default()).join("\n");
             let now = crate::runtime::now_ms();
+            let verify_entry = if chain_index.is_some() {
+                match crate::orchestration::verify_state::guard_entry(&next, &st.orchestration.workspaces) {
+                    Ok(entry) => entry,
+                    Err(error) => {
+                        eprintln!("core: cannot enter verify for {}: {}", next.run_id, error.message);
+                        return;
+                    }
+                }
+            } else {
+                None
+            };
             let round_added = next.record_round(crate::orchestration::run::Round {
                 round: turn,
                 state,
@@ -397,6 +408,14 @@ impl Core {
             });
             recorded = round_added;
             if let Some(index) = chain_index {
+                if let Some(entry) = verify_entry {
+                    next.verify = Some(crate::orchestration::run::VerifyRecord {
+                        commit: entry.commit,
+                        summary: entry.summary,
+                        entered_ms: Some(now),
+                        notified_ms: None,
+                    });
+                }
                 if let Some(chain) = next.chain.as_mut() {
                     let step = &mut chain.steps[index];
                     step.final_text = tail;

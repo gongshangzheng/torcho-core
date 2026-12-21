@@ -1129,6 +1129,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             parent_exited_ms: None,
             handover: None,
             evidence: Default::default(),
+            verify: None,
             report: Default::default(),
             last_exit: Default::default(),
             outcome: None,

@@ -388,7 +388,7 @@ fn decide_chain_verdict(run: ChainRun) -> Option<ChainVerdict> {
         ChainRun::Dirty { when, paths } => Some(ChainVerdict {
             success: false,
             detail: format!(
-                "evidence_dirty_worktree: workspace has uncommitted tracked changes {when}: {}",
+                "evidence_dirty_worktree: workspace has uncommitted changes {when}: {}",
                 paths.join(", ")
             ),
             commit: String::new(),
@@ -410,7 +410,7 @@ fn decide_chain_verdict(run: ChainRun) -> Option<ChainVerdict> {
         ChainRun::Completed { dirty_after, outcomes, .. } if !dirty_after.is_empty() => Some(ChainVerdict {
             success: false,
             detail: format!(
-                "evidence_dirty_worktree: workspace has uncommitted tracked changes after acceptance: {}",
+                "evidence_dirty_worktree: workspace has uncommitted changes after acceptance: {}",
                 dirty_after.join(", ")
             ),
             commit: String::new(),
@@ -498,7 +498,7 @@ async fn verify_candidate(core: Arc<Core>, candidate: Candidate, acceptance: Vec
             Ok(before) => before,
             Err(error) => return ChainRun::Error(error.message),
         };
-        let dirty_before = match report::tracked_dirty_async(&workspace_path).await {
+        let dirty_before = match report::worktree_dirty_async(&workspace_path).await {
             Ok(paths) => paths,
             Err(error) => return ChainRun::Error(error.message),
         };
@@ -516,7 +516,7 @@ async fn verify_candidate(core: Arc<Core>, candidate: Candidate, acceptance: Vec
             Ok(after) => after,
             Err(error) => return ChainRun::Error(error.message),
         };
-        let dirty_after = match report::tracked_dirty_async(&workspace_path).await {
+        let dirty_after = match report::worktree_dirty_async(&workspace_path).await {
             Ok(paths) => paths,
             Err(error) => return ChainRun::Error(error.message),
         };
