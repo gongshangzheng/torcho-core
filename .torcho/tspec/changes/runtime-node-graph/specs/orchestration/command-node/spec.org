@@ -1,0 +1,101 @@
+#+TITLE: orchestration/command-node Spec Delta
+
+* Purpose
+
+定义 ~--cmd~ 确定性终端命令 Node：对标 bash 工具能力提供异步不阻塞提交、工作目录或绑定 worktree、作用域环境变量、超时、分离的 stdout/stderr 持久日志与脱敏摘要、观察到的退出码与闭集终止原因、主动取消/停止，并把节点与结果完整呈现在运行时图中。命令 Node 不创建 Agent，仍遵循既有 Node 状态机与验收流程。
+
+* ADDED Requirements
+
+** Requirement: --cmd admits a command Node asynchronously without an Agent
+~torcho dispatch~ 的 ~--cmd <shell>~ 与批量项 ~cmd~ SHALL 创建 ~node_kind=command~ 的运行时 Node，MUST NOT 创建 ~Agent~。提交 SHALL 在参数与准入校验通过并启动终端后异步返回节点身份（~node_uuid~、句柄与终端地址），MUST NOT 等待命令结束。空命令、非法 ~cwd~、非法 ~env~、非正 ~timeout_ms~、未知或越界 worktree SHALL 在创建任何 Node、终端、边或副作用前以参数拒绝（退出码 ~12~）。启动阶段进程启动失败 SHALL 作为已结束的失败结果提交。命令 Node SHALL 沿用既有 Node 生命周期、队列/写域/lease 与验收流程；退出码 ~0~ 时写非空确定性回执并应用 ~DeterministicCompleted~ 进入 ~Verifying~ 由验收结算，非零退出、启动失败、超时或取消 MUST NOT 伪造成功或绕过验收。
+
+*** Scenario: Submission returns before a long-running command finishes
+- *WHEN* 调用方通过 ~--cmd~ 提交一个运行时间明显长于提交调用的命令
+- *THEN* JSON/可读响应在命令结束前返回该 command Node 的 ~node_uuid~、句柄与终端地址，此时读取节点可见其处于运行路径，随后命令结束才提交终态结果
+
+*** Scenario: Invalid command parameters create no records
+- *WHEN* 调用方提交空命令、非法环境变量、非正超时、未知 worktree 或 worktree 外的工作目录
+- *THEN* 请求在创建 Node、终端、队列预留或边之前以退出码 ~12~ 拒绝且零副作用
+
+*** Scenario: Zero exit enters Verifying with deterministic receipt
+- *WHEN* command Node 的子进程被观察到以退出码 ~0~ 结束
+- *THEN* 节点在提交结果的同时记录非空确定性回执并应用 ~DeterministicCompleted~ 进入 ~Verifying~，不直接伪造验收完成
+
+*** Scenario: Non-zero exit or spawn failure fails without DeterministicCompleted
+- *WHEN* command Node 的进程以非零退出码结束，或终端启动进程失败
+- *THEN* 节点应用既有失败路径进入 ~Failed~ 且不产生确定性成功回执，结果中记录可观察原因
+
+** Requirement: --cmd resolves cwd or a bound worktree, scoped env, and timeout
+每个 command Node SHALL 在执行前确定唯一有效工作目录：提供 ~worktree_uuid~ 时绑定该已有 worktree 并以其路径为默认 ~cwd~，显式 ~cwd~ 解析后的规范路径必须位于该绑定 worktree 内；未绑定 worktree 时必须提供解析为现有目录的显式绝对 ~cwd~。工作目录不存在、不是目录或越出绑定 worktree 时 SHALL 拒绝，不静默回退。可选 ~env~ 映射或可重复 CLI ~--env KEY=VALUE~ SHALL 校验键为非空合法环境变量名、键值不含 NUL，并只覆盖该命令子进程的环境，不写回 Core 或其他终端的进程环境；命令结果只记录排序后的环境变量键名，MUST NOT 保存或返回其值。可选 ~timeout_ms~ 在提供时必须为正整数，计时从子进程实际启动时开始；省略时不设超时计时器。超时到期后守护进程 SHALL 终止命令及其子进程组并根据终止发起原因记录 ~timeout~。
+
+*** Scenario: Command runs in bound worktree by default
+- *WHEN* 调用方提交 ~--cmd~ 并绑定已有 ~worktree_uuid~ 且省略 ~cwd~
+- *THEN* 命令以该 worktree 根目录为工作目录运行，结果记录绑定与有效 ~cwd~，不创建 Agent 或新 worktree
+
+*** Scenario: Explicit cwd outside bound worktree is rejected
+- *WHEN* 调用方同时提供绑定 worktree 与一个解析后位于该 worktree 之外的 ~cwd~
+- *THEN* 请求在创建节点或启动终端前以非法参数拒绝，不运行命令
+
+*** Scenario: Env overrides affect only the command process and values stay private
+- *WHEN* 调用方传入 ~env~ 或 ~--env~ 并运行会打印环境的命令
+- *THEN* 命令进程看到覆盖值而 Core 与其他终端环境不变，节点和图结果只包含排序后的键名，摘要与元数据不包含环境变量值
+
+*** Scenario: Timeout terminates the command and records timeout
+- *WHEN* 提供正 ~timeout_ms~ 的命令运行超过该时限
+- *THEN* 守护进程终止命令子进程组并在节点结果中记录 ~termination_reason=timeout~ 与终态观察，不把超时记为成功
+
+** Requirement: --cmd captures stdout and stderr to durable logs with bounded redacted summaries
+命令执行期间 SHALL 将 stdout 与 stderr 分别重定向到守护进程状态目录下该 command Node 专属的持久日志文件，并通过结果的 ~stdout_path~ 与 ~stderr_path~ 暴露路径；路径在命令运行中与结束后均可读取，原始日志 MUST NOT 被整体内联到节点或图 JSON 中。守护进程 SHALL 为两路输出分别生成有界摘要 ~stdout_summary~ 与 ~stderr_summary~，按固定字节上限截取尾部并标注截断，并脱敏协调者令牌、holder/lease 令牌、认证头与注入的 ~env~ 值（替换为 ~[redacted]~）。未能观察到的字段 SHALL 保持缺失并附原因，MUST NOT 从屏幕文本或输出内容猜测退出码、耗时、终止原因或成功状态。
+
+*** Scenario: Separated log files and summaries are persisted
+- *WHEN* 命令分别向 stdout 与 stderr 写出不同文本并结束
+- *THEN* 响应返回两个独立日志文件路径及各自摘要，stdout 摘要不含 stderr 专属文本，反之亦然，原始全文只存在于日志文件
+
+*** Scenario: Long output is bounded and credentials are redacted
+- *WHEN* 命令输出超过摘要上限或打印协调者令牌、lease 令牌与注入环境变量值
+- *THEN* 日志路径仍可读取完整文件，而摘要按上限截断并把这些凭证替换为 ~[redacted]~，节点与图视图不泄露凭证
+
+*** Scenario: Unobserved facts stay absent with a reason
+- *WHEN* 命令在无可用数值退出码时被信号终止、取消或启动失败
+- *THEN* ~exit_code~ 保持缺失并记录原因，系统不从输出文本推断或补造数值退出码
+
+** Requirement: --cmd records exit code and closed termination reason mapped to Node lifecycle
+每个 command Node SHALL 在结束观察提交时持久化 ~ended~、耗时 ~duration_ms~、仅在真实观察到数值退出码时存在的整数 ~exit_code~、闭集 ~termination_reason~（~succeeded~、~failed~、~timeout~、~canceled~）以及上述日志与摘要字段。~succeeded~ 仅用于观察到退出码 ~0~ 的命令；~failed~ 用于观察到非零退出码、启动/执行器失败或按信号终止；~timeout~ 用于超时计时器终止；~canceled~ 用于显式取消或停止。终止原因、退出码与 Node 状态转换 SHALL 在同一次提交中持久化：~succeeded~ 通过既有确定性回执进入 ~Verifying~，~failed~ 与 ~timeout~ 经既有失败转换进入 ~Failed~，~canceled~ 经既有取消转换进入 ~Cancelled~。首个提交的终态观察不可被后续观察覆盖；结果 SHALL 在 ~torcho get~、批次视图与运行时图中按同一事实返回。
+
+*** Scenario: Success, failure, timeout and cancel have distinct stored reasons
+- *WHEN* 分别运行以 ~0~ 退出、以非零退出、超时被终止、被显式取消的命令
+- *THEN* 四个结果分别持久化 ~succeeded~、~failed~、~timeout~、~canceled~，~ended~ 为真，~exit_code~ 仅在真实观察到数值退出码时出现，且 Node 分别沿既有转换进入 ~Verifying~、~Failed~、~Failed~、~Cancelled~
+
+*** Scenario: Extended timeout records observed exit code only when observed
+- *WHEN* 命令在超时计时器到期时恰好被观察到真实退出码
+- *THEN* 结果保留该真实 ~exit_code~ 同时记录发起终止原因为 ~timeout~，不把恰好退出改记为成功
+
+*** Scenario: First terminal observation wins on race
+- *WHEN* 命令自然退出与显式取消几乎同时到达
+- *THEN* 先提交的终态观察决定 ~termination_reason~、~exit_code~ 与 Node 终态，后到的观察只读回已有结果，不覆盖已持久化字段
+
+** Requirement: --cmd supports active cancel and stop without leaving children
+协调者 SHALL 能通过既有 ~torcho kill <node_uuid>~ / run kill-cancel 控制路径主动取消或停止运行中的 command Node。取消 SHALL 终止该命令的子进程组，等待终止观察后记录 ~termination_reason=canceled~ 并应用既有取消转换进入 ~Cancelled~；对已经结束的命令 Node 重复取消 MUST NOT 改写既有结果。超时与取消先请求正常终止，超过守护进程固定宽限期后 SHALL 强制终止进程组；命令处于已准入但尚未启动进程状态时取消 SHALL 直接结束为 ~canceled~ 而不留下孤儿进程。取消结果 SHALL 通过节点详情、终态查询与运行时图可见。
+
+*** Scenario: Active command is stopped and recorded as canceled
+- *WHEN* 协调者对正在运行的 command Node 执行取消/停止
+- *THEN* 命令进程组被终止，终态观察提交后节点进入 ~Cancelled~ 且结果为 ~termination_reason=canceled~、~ended=true~，没有遗留子进程
+
+*** Scenario: Repeated cancel does not rewrite a finished result
+- *WHEN* 对已以 ~succeeded~ 或 ~failed~ 结束的 command Node 再次调用取消/停止
+- *THEN* 调用返回既有终态结果，~termination_reason~、~exit_code~ 与 Node 状态保持不变
+
+*** Scenario: Cancel before process start leaves no child
+- *WHEN* command Node 已准入但进程尚未启动时收到取消
+- *THEN* 节点记录 ~canceled~ 终态且没有启动子进程或留下孤儿进程
+
+** Requirement: Command Nodes and their results appear in the runtime graph
+每个 command Node SHALL 以 ~node_kind=command~、创建来源的 ~spawned~ 边及确定性标题/摘要进入运行时图。~node.graph~ 与 ~torcho get <node_uuid> --graph~ SHALL 在命令运行中与结束后返回该节点的 ~cmd~、~cwd~、可选 ~worktree_uuid~、~env_keys~、~timeout_ms~、~ended~、~termination_reason~、可选 ~exit_code~、~duration_ms~、~stdout_path~、~stderr_path~、~stdout_summary~ 与 ~stderr_summary~。运行中未结束的字段保持缺失，不预填结果；命令 Node 及其与创建者、验证、依赖、重试或交接目标的类型化边 SHALL 在同一张持久化图中可查询，且不包含任何 Agent 绑定。
+
+*** Scenario: Running and finished command Nodes are visible in the graph
+- *WHEN* 调用方在命令运行中与结束后分别读取包含该命令的运行时图
+- *THEN* 两次读取都显示 ~node_kind=command~ 节点与创建来源的 ~spawned~ 边；运行中只返回已观察字段，结束后返回一致的终止原因、退出码、日志路径与摘要
+
+*** Scenario: Command graph node has metadata and no Agent binding
+- *WHEN* 省略标题与说明提交 ~--cmd~ 后读取运行时图
+- *THEN* 节点呈现命令-derived 的 ~title~、等于命令的 ~summary~、空 Agent 绑定及命令结果字段，图视图中不出现为命令创建的 Agent

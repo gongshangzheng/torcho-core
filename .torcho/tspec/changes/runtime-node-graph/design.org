@@ -1,0 +1,127 @@
+#+TITLE: 运行时 Node 因果图、轻量元数据与确定性命令 Node 设计
+#+LANGUAGE: zh-CN
+
+* Context
+
+本设计落实 ~runtime-node-graph~ 提案，覆盖主人经 /grill-me 拍板的三组行为：守护进程自动维护的运行时 Node 因果图与类型化边、Node 的 ~node_kind~/~title~/~summary~ 轻量字段与空描述兜底、以及对标 bash 工具能力的 ~--cmd~ 确定性命令 Node。设计只约束可观察契约与模块落点，不修改业务源码、不运行 Cargo，也不引入旧状态格式的兼容迁移。
+
+三个事实源必须分开：
+
+- 节点状态、attempt、队列与验收仍由既有 ~Node~ 状态机拥有，状态名和转换事件不变。
+- Node 的因果与运行时关系由图边记录拥有；不在 Node 上重复保存 ~parent_node_uuid~ 或并列的关系副本，避免双事实源。
+- 命令的退出码、终止原因、日志与摘要由 command Node 的执行观测拥有，只在终态提交时写入一次，后续读取只读持久化结果。
+
+* Architecture & Module Breakdown
+
+** Node 轻量字段与闭集类型（~crates/herdr-core/src/orchestration/core_sm/mod.rs~）
+
+NodeRow 增加三个必填字段，缺少任一字段的持久化记录按损坏状态失败关闭：
+
+- ~node_kind~：闭集枚举 ~root~、~task~、~prompt~、~verify~、~command~、~decision~。守护进程按创建路径写入，不从标题、摘要或提示词推断。~root~ 表示无具体任务、提示、验证、命令或决策角色的顶层协调/起源 Node；~spawned~ 树根是图位置，由是否存在入向 ~spawned~ 边决定，顶层直接创建的 task、command 等 Node 保留各自角色类型并作为树根。
+- ~title~：单行短标题。显式值去除首尾空白后不得为空、不得含换行或控制字符，长度有界；空或缺失触发确定性兜底。
+- ~summary~：简短说明。显式值去除首尾空白后不得为空，长度有界；空或缺失触发确定性兜底。
+
+空描述兜底在创建边界一次完成，写入后不因后续状态转换被改写；读视图只呈现已持久化值：
+
+| 类型或来源 | ~title~ 默认 | ~summary~ 默认 |
+|---|---|---|
+| ~command~ | 命令文本压成单行并截断到标题上限 | 完整命令文本（受摘要上限约束） |
+| ~task~ | 任务记录标题；缺失时用 leaf id 或 direct task key | 任务记录摘要；缺失时用任务标题 |
+| ~prompt~ | 提示词第一条非空行折成单行 | 提示词文本 |
+| ~verify~ | 目标验证的短标签，如 ~verify <target_handle>~ | 验收命令或验证说明，缺失时用标题 |
+| ~decision~ | 决策问题或决策树标签 | 问题上下文或决策提示，缺失时用标题 |
+| ~root~ | 创建请求携带的标题或创建来源文本，缺失时用 ~root~ | 创建请求携带的说明或任务/提示/命令来源摘要，缺失时用标题 |
+
+显式提供的非空值优先且不被兜底覆盖；兜底只读取同一创建请求或对应任务实体，不调用模型、不解析自由文本关系、不回填空字符串。
+
+** 类型化边记录与原子持久化（~crates/herdr-core/src/orchestration/core_store/mod.rs~）
+
+CoreStore 的 ~CoreStateFile~ 增加 append-only 的边集合，每条边记录：
+
+- ~edge_uuid~：工具生成的 UUID，边身份不使用名称。
+- ~kind~：闭集枚举 ~spawned~、~verifies~、~retry_of~、~supersedes~、~depends_on~、~handed_off_to~。
+- ~from_node_uuid~ 与 ~to_node_uuid~：两个已存在的 Node 端点，方向按下方边规则固定。
+- ~created_ms~ 与 ~origin~：来源记录，包含触发事件名、attempt、请求 id 或 handoff id 等可复核引用，不保存凭证。
+- 边不更新、不删除、不重挂；读取模型不推导或补造边。
+
+状态格式版本随必填字段与边集合一起递增；旧格式文件在加载时返回格式不匹配与 recovery barrier，不自动补默认值、不翻译旧格式。每次 Node 创建或领域事件提交时，Node 变更、状态转换、边插入与既有队列/绑定写入在同一次 CoreStore 事务中完成，随后统一持久化。加载与写入前运行图不变量检查：端点存在、无自指、无重复的 ~(kind, from, to)~、~spawned~ 无环、每个 Node 至多一条入向 ~spawned~、每个节点沿 ~spawned~ 可到达其树根；校验失败按恢复错误失败关闭，不自动删边或补父边。
+
+** 自动 ~spawned~ 因果树与边推导规则
+
+Node 创建时的守护进程从认证调用者上下文解析上游创建者 Node：优先使用已认证的 run capability、当前终端到 Agent 的绑定以及该 Agent 当前占用/队首的运行时 Node。解析必须唯一。解析到一个上游 Node 时，守护进程在同一事务中写入一条 ~spawned~ 边从上游指向新 Node；解析失败、出现多个候选或上游属于其他 Core 时拒绝创建且零副作用。只有明确没有上游调用者 Node 的顶层入口才允许创建无入向 ~spawned~ 的树根；顶层入口的选择由服务端领域路径决定，不由客户端旗标自称。
+
+| 边类型 | 方向（~from~ 到 ~to~） | 守护进程唯一推导时机 | 前置约束 |
+|---|---|---|---|
+| ~spawned~ | 创建者 Node -> 被创建 Node | 新 Node 创建事务中按认证调用者解析上游 | 上游存在且唯一；目标为新 UUID；每节点至多一条入边；无环；不可重挂 |
+| ~verifies~ | 验证 Node -> 被验证目标 Node | 准入验证 Node 或提交独立验证关系时 | 来源 ~node_kind=verify~；目标存在且不同于来源；目标 attempt 可解析 |
+| ~retry_of~ | 重试 Node -> 原 Node | 显式重试操作创建新 Node 时 | 原 Node 已处于 ~failed~ 或 ~cancelled~；新 Node 用新 UUID；原记录与证据不改写；沿重试链无环 |
+| ~supersedes~ | 新 Node -> 被替代 Node | 显式替代或重派操作创建新 Node 时 | 目标存在且不同于来源；旧 Node 已终态或在同一事务内被终止；不修改旧记录；无环 |
+| ~depends_on~ | 依赖方 Node -> 前置 Node | 准入含显式依赖声明的 Node 时 | 两个端点均已解析为 Node；不允许自指或成环；同批依赖按输入顺序解析后在提交前校验 |
+| ~handed_off_to~ | 源 Node -> 接管 successor Node | 已提交 handoff 接管事务时 | handoff 为接管目标 Agent/worktree 创建新 successor Node（新 ~node_uuid~，继承源类型、标题、摘要与任务绑定）；源与目标不同；带上 handoff id 与 attempt 作为来源；重复提交不新增重复边 |
+
+Agent 与客户端只能提交领域操作（验证、重试、替代、依赖声明、handoff 请求）及其被允许的 UUID/句柄；服务端解析实际端点并选择上表唯一对应的边类型。请求载荷中出现 ~edge_kind~、~from_node_uuid~、~to_node_uuid~ 等直接图写入字段时按未知/非法参数拒绝；领域操作无法匹配唯一规则、目标状态不允许或端点解析不唯一时失败关闭，不猜测边类型、不从标题/摘要/提示词/日志提取关系，也不为未知关系创建通用边。
+
+** 运行时图读取（~crates/herdr-core/src/api/orchestration/~、~crates/herdr-core/src/api/types/orchestration.rs~、~crates/herdr-core/src/cli/orch.rs~）
+
+新增只读 RPC ~node.graph~：无参数时返回全部持久化节点与边；带 ~node_uuid~ 时返回该节点的 ~spawned~ 祖先链、该节点及其全部 ~spawned~ 后代，以及两端都在所选集合内的所有类型化边。响应按稳定的 UUID 顺序输出节点、按创建时间与 ~edge_uuid~ 输出边，包含每个节点的 ~node_kind~、~title~、~summary~、~state~、~attempt~ 与 command 节点的执行结果视图；不返回所选集合外的悬空端点。读取不写状态、不触发推导、不访问终端屏幕。
+
+CLI 通过 ~torcho get <node_uuid> --graph~ 调用一次 ~node.graph~ 并输出同一快照；现有 ~torcho graph <change...>~ 保持 OpenSpec 任务图专用，两者不互换字段。Command 节点在图中的视图暴露 ~cmd~、~cwd~、~worktree_uuid~（若有）、~env_keys~（仅键名）、~timeout_ms~、~ended~、~termination_reason~、~exit_code~（仅观察到时）、~duration_ms~、~stdout_path~、~stderr_path~、~stdout_summary~ 与 ~stderr_summary~。
+
+** ~--cmd~ 命令 Node 执行模型（~api/orchestration/batch_dispatch.rs~、~launch.rs~、~api/run.rs~、~terminals.rs~、~runtime/holders.rs~）
+
+命令 Node 的输入是单条 shell 命令字符串 ~cmd~，以及可选的 ~cwd~、~worktree_uuid~、~env~（键值字符串映射，CLI 为可重复的 ~--env KEY=VALUE~）、正整数 ~timeout_ms~、~title~ 与 ~summary~。校验在创建 Node、终端或边之前完成：
+
+- ~cmd~ 去除空白后必须非空；空命令或非法控制字符拒绝。
+- 若提供 ~worktree_uuid~，解析已有 worktree 并按其路径生成默认 ~cwd~；显式 ~cwd~ 与绑定 worktree 同时存在时，解析后的规范路径必须位于该 worktree 内。未绑定 worktree 时必须提供绝对或可解析为目录的显式 ~cwd~。不存在、非目录或越出绑定 worktree 的路径拒绝，不静默回退到默认目录。
+- ~env~ 的键必须是非空合法环境变量名且键值不含 NUL；覆盖只作用于该子进程环境，不写回 Core 进程环境，不进入结果值的序列化；结果只记录排序后的键名集合。
+- ~timeout_ms~ 省略表示不设超时计时器；提供时必须大于零。计时从命令子进程实际启动时开始。
+
+~command~ Node 沿用既有 Node 状态机与队列/写域/lease 边界，~node_kind=command~ 且不创建 ~Agent~。提交在准入成功并发出启动后返回异步结果（节点身份、句柄与终端地址），不等待命令结束；准入或参数错误在创建任何记录前拒绝（退出码 ~12~），启动后发生的进程启动失败、非零退出、超时或取消由节点状态与命令结果异步记录。运行器通过既有终端/holder 路径启动单条命令，使用包装进程把 stdout 与 stderr 分别重定向到守护进程状态目录下该节点专属的持久日志文件，日志与摘要路径随节点可见；stdout/stderr 路径分别为 ~stdout_path~ 与 ~stderr_path~。运行期读取只读日志路径与有限摘要，不把原始日志内联进结果。
+
+退出观测只来自子进程真实退出状态，不解析屏幕文本。终态观察与结果在同一事务提交：
+
+| 观察事实 | ~termination_reason~ | Node 状态转换 | 结果字段规则 |
+|---|---|---|---|
+| 观察到退出码 ~0~ | ~succeeded~ | 写入非空确定性回执并应用 ~DeterministicCompleted~，从 ~Active~ 进入 ~Verifying~，再按既有验收结算 | ~ended=true~，~exit_code=0~；不绕过验收直接伪造 ~Completed~ |
+| 观察到非零退出码 | ~failed~ | 应用 ~Fail~ 进入 ~Failed~ | ~ended=true~，记录观察到的 ~exit_code~ |
+| 启动失败、执行器丢失或信号终止且无可用退出码 | ~failed~ | 应用 ~Fail~ 进入 ~Failed~ | ~ended=true~，~exit_code~ 缺失并附原因，不补造数值 |
+| 超时计时器到期并终止子进程组 | ~timeout~ | 应用 ~Fail~ 进入 ~Failed~ | ~ended=true~，~termination_reason=timeout~；仅在真实观察到退出码时保留数值 |
+| 显式取消/停止提交并观察到终止 | ~canceled~ | 应用 ~Cancel~ 进入 ~Cancelled~ | ~ended=true~，~termination_reason=canceled~；仅在真实观察到退出码时保留数值 |
+
+摘要对 stdout/stderr 分流生成，各自截取有界尾部（默认每路最多 4096 字节，超出时标注截断），并把协调者令牌、holder/lease 令牌、认证头与注入的 ~env~ 值替换为 ~[redacted]~；摘要不得含上述凭证。原始日志只作为本机状态目录下的文件暴露路径，不进入 JSON 摘要，不自动发给外部。日志路径在进程运行中即可读取，结束后保留到节点记录清理为止。
+
+主动取消/停止复用既有 ~torcho kill <node_uuid>~ 与 run kill/cancel 控制路径：对活动 command Node 终止其子进程组并等待终止观察，随后记录 ~canceled~；对已结束节点读取既有结果且不重写。自然退出与取消竞态时，第一个提交终态观察的事务获胜，另一个观察只读回结果，不能覆盖 ~exit_code~、~termination_reason~ 或 Node 终态。超时或取消先请求正常终止，超过短暂宽限期后强制终止进程组，确保没有遗留子进程；终止发起原因（超时或取消）作为 ~termination_reason~ 保留。
+
+** 模块职责与文件布局
+
+| 文件 | 职责 |
+|---|---|
+| ~crates/herdr-core/src/orchestration/core_sm/mod.rs~ | ~NodeKind~ 闭集、NodeRow 的 ~node_kind~/~title~/~summary~、边闭集类型与常量；不新增 Node 状态或事件 |
+| ~crates/herdr-core/src/orchestration/core_store/mod.rs~ | 状态格式版本、边集合、图不变量校验、节点创建与领域事务中的边原子写入、命令结果持久化 |
+| ~crates/herdr-core/src/api/orchestration/delegate.rs~、~batch_dispatch.rs~、~handoff.rs~、~core_sm_api.rs~ | 从认证调用者解析上游 Node 并写 ~spawned~；按领域操作推导其余类型化边；handoff successor Node 与 ~handed_off_to~ |
+| ~crates/herdr-core/src/orchestration/~（纯决策辅助）~ | 上游解析候选校验、边端点与状态前置条件、元数据兜底、~cmd~ 参数与 worktree 路径校验 |
+| ~crates/herdr-core/src/api/orchestration/launch.rs~、~api/run.rs~、~terminals.rs~、~runtime/holders.rs~ | 无 Agent 的 command Node 终端启动、stdout/stderr 日志重定向、退出码/信号观测、进程组终止与超时计时器 |
+| ~crates/herdr-core/src/api/types/orchestration.rs~ | ~node.graph~ 参数/结果、节点与边视图、command 结果字段与命令输入字段 |
+| ~crates/herdr-core/src/cli/orch.rs~ | ~--cmd~、~--cwd~、~--env~、~--timeout-ms~ 参数解析、~torcho get --graph~ 输出、取消路径与拒绝码 |
+| ~crates/herdr-core/src/skill/supervision.md~、~skills/torcho/SKILL.md~、~schema/hc.openrpc.json~ | 手册与 API schema 同步；schema 按仓库约定用 ~HC_UPDATE_SCHEMA=1~ 重新生成 |
+
+** 任务依赖与验证安排
+
+任务按依赖串行：先落 Node 字段与兜底，再落核心图存储、自动 ~spawned~ 与类型化边推导，随后实现 ~--cmd~ 执行与结果，再接入只读图视图、CLI/手册/schema，最后在隔离 ~HC_SESSION~ 与临时 XDG/state 下用真实 Core/PTY 验证并清理 scratch。每个任务在自身 ~Acceptance Criteria~ 下留下可复核测试证据；实现阶段不得生成工作树内 ~target~ 目录，不运行并发 Cargo 任务。
+
+* Technical Trade-offs
+
+- 用独立 append-only 边集合而不是在 Node 上存 ~parent_node_uuid~ 和多个关系字段：边是运行时事实的单一来源，支持多类关系且不改写历史；代价是读写需要查边集合，且状态格式版本必须递增。
+- 由守护进程解析认证调用者上下文生成 ~spawned~，而不是接受客户端传入父 UUID：避免伪造因果与断链；代价是调用路径必须始终携带可解析的调用者身份，无法解析时明确拒绝而不是创建孤立节点。
+- ~handed_off_to~ 让 handoff 为接管创建 successor Node，而不是在同一个 Node 内静默切换 Agent：这样源与目标都是真实 Node 端点，图能保留接管双方与来源；代价是 handoff 路径需要维护 successor 绑定和兼容既有 handoff 审计引用。
+- 命令输出写日志文件并只返回有界脱敏摘要，而不是把全部 stdout/stderr 内联进状态：避免大输出、凭证泄露与状态膨胀，同时保留日志路径用于查看；代价是实现需要维护日志目录、权限、截断与脱敏规则。
+- 命令采用异步返回，并把启动失败记录为节点终态而不是同步抛错：调用方不阻塞，结果统一通过节点状态与图查询；代价是调用方需要按节点身份查询或等待，而不是从提交调用直接拿退出码。
+
+* Risks & Boundaries
+
+- 状态格式升级后旧 ~core-state.json~ 必须被恢复门禁拒绝；实现不能为了本地启动方便添加缺省字段或迁移垫片，测试必须覆盖旧格式失败路径。
+- ~spawned~ 自动推导依赖调用者上下文解析的唯一性：若既有入口没有认证上下文或可能映射多个活动节点，必须在创建前失败关闭并在测试中覆盖歧义场景，不能用“找不到就当根”回退。
+- handoff 创建 successor Node 会改变既有 handoff 记录与测试对节点身份的假定；实现任务必须明确迁移所有 handoff 查询和恢复路径，确保旧源 Node 证据不被改写且 successor 不重复创建。
+- stdout/stderr 分离日志和进程组终止跨 Unix/Windows 平台行为不同；平台差异只放在既有 ~platform/~ 边界后，其他路径共享同一接口，且取消/超时后不能留下子进程。
+- 脱敏依赖已知凭证与注入环境变量值；若命令自身把外部秘密写到 stdout，原始日志文件仍可能包含该文本，因此日志文件按本机状态目录权限保护、路径不随摘要外泄，结果摘要只提供脱敏尾部。
+- 图中允许顶层树根直接是 task、command 等角色类型，而 ~node_kind=root~ 只表示无具体角色的源头协调 Node；测试需同时覆盖 ~node_kind=root~ 与顶层 task/command 树根，避免误把树根位置当成唯一类型。

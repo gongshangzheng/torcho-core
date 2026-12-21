@@ -1,0 +1,51 @@
+#+TITLE: orchestration/runtime-node-metadata Spec Delta
+
+* Purpose
+
+定义 Node 的三个轻量字段 ~node_kind~、~title~ 与 ~summary~：以闭集类型和单行/简短约束让运行视图与运行时图可读，并在标题或说明为空、缺失时由守护进程按创建来源做确定性兜底，不落盘空描述，也不靠猜测改写节点身份。
+
+* ADDED Requirements
+
+** Requirement: Every Node persists a closed node_kind with title and summary
+每个运行时 Node SHALL 在创建时持久化必填字段 ~node_kind~、~title~ 与 ~summary~。~node_kind~ SHALL 只能取 ~root~、~task~、~prompt~、~verify~、~command~ 或 ~decision~ 之一；未知、缺失或闭集外值 SHALL 按非法参数拒绝。~title~ SHALL 是去除首尾空白后非空且不含换行或控制字符的单行短标题，~summary~ SHALL 是去除首尾空白后非空的简短说明；两者长度有上限，显式超限按非法参数拒绝。Node 存活期间三个字段 SHALL 在创建时写入一次，不因状态转换或后续事件改写。
+
+*** Scenario: Unknown kind or invalid title is refused
+- *WHEN* 创建请求提供未知 ~node_kind~、含换行的 ~title~、仅空白值或超限的显式标题
+- *THEN* 请求在创建 Node、终端或边之前按非法参数拒绝，不写入部分字段
+
+** Requirement: node_kind is assigned by the daemon from the creation path
+~node_kind~ MUST 由守护进程按实际创建路径写入，不得由调用方根据标题、摘要或提示词猜测：~root~ 表示无具体任务、提示、验证、命令或决策角色的顶层起源/协调 Node；~task~ 表示以 OpenSpec leaf 或 direct task 身份创建的 Node；~prompt~ 表示无任务身份的纯提示运行期 Node；~verify~ 表示独立验证/验收 Node；~command~ 表示 ~--cmd~ 确定性命令 Node；~decision~ 表示静态决策流程 Node。
+
+*** Scenario: Valid node kinds and descriptions are persisted
+- *WHEN* 守护进程分别经顶层协调、任务选择器、自由提示、验证、~--cmd~ 与决策创建 Node
+- *THEN* 每个 Node 持久化对应的 ~node_kind~ 与规范化后的单行 ~title~、非空 ~summary~，后续状态转换不改变三个字段
+
+** Requirement: Empty descriptions use deterministic per-source fallbacks
+当创建请求缺少 ~title~ 或 ~summary~，或值去除空白后为空时，守护进程 SHALL 在创建边界按创建来源兜底并得到非空值；显式非空值 MUST NOT 被覆盖。规则：~command~ Node 的说明直接取命令字符串本身，标题取命令文本压成单行并受上限约束；~task~ Node 继承任务记录的标题与摘要，摘要缺失用任务标题、标题缺失用 leaf id 或 direct task key；~prompt~ Node 标题取提示词第一条非空行折成单行，说明取提示词文本；~verify~ Node 标题取目标验证标签，说明取验收命令或验证说明且缺失用标题；~decision~ Node 标题取决策问题或树标签，说明取问题上下文且缺失用标题；~root~ Node 标题取顶层请求或创建来源文本且缺失用 ~root~，说明取创建来源摘要或任务、提示、命令摘要且缺失用标题。兜底只读同一创建请求、任务记录或允许输入，不调用模型、不从正文猜关系、不产生空字符串。
+
+*** Scenario: Command summary defaults to the command itself
+- *WHEN* 调用方提交 ~--cmd 'cargo test -p herdr-core'~ 且省略 ~summary~
+- *THEN* 新建 command Node 的持久化 ~summary~ 等于命令字符串 ~cargo test -p herdr-core~，~title~ 为非空的单行命令文本，不落盘空说明
+
+*** Scenario: Task Node inherits task title and summary
+- *WHEN* 调用方以 OpenSpec leaf 或直接任务创建 Node 并省略 ~title~ 与 ~summary~
+- *THEN* Node 的 ~title~ 与 ~summary~ 取自该任务记录，摘要缺失时退回任务标题，不出现空字段
+
+*** Scenario: Explicit non-empty values survive fallback
+- *WHEN* 调用方为任意类型提供非空 ~title~ 与 ~summary~
+- *THEN* 持久化与视图返回调用方提供的规范化值，守护进程不以其来源默认值覆盖
+
+*** Scenario: Blank provided strings trigger fallback instead of persisting empty
+- *WHEN* 创建请求把 ~title~ 或 ~summary~ 传成空字符串或纯空白
+- *THEN* 守护进程按该类型来源生成非空默认值并持久化，结果中不存在空白标题或说明
+
+** Requirement: Node metadata is returned consistently in node views and runtime graph
+持久化的 ~node_kind~、~title~ 与 ~summary~ SHALL 出现在节点详情、运行/批次项视图以及 ~node.graph~ / ~torcho get --graph~ 的运行时图节点中，并与存储值一致。读取 MUST NOT 重新计算或替换创建时已确定的兜底值；缺失字段的持久化记录 SHALL 按损坏状态失败关闭，不向调用方隐藏为默认文本。
+
+*** Scenario: Graph and detail views expose the same metadata
+- *WHEN* 调用方分别通过节点详情与 ~torcho get <node_uuid> --graph~ 读取同一个 Node
+- *THEN* 两处返回相同的 ~node_kind~、~title~ 与 ~summary~，与持久化记录一致
+
+*** Scenario: Metadata survives restart without recomputation
+- *WHEN* Core 重启后读取此前创建的 Node
+- *THEN* 返回重启前持久化的三个字段，不因任务文本、命令文本或视图渲染再次改写

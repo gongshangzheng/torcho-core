@@ -1,0 +1,93 @@
+#+TITLE: orchestration/runtime-node-graph Spec Delta
+
+* Purpose
+
+定义守护进程单写者拥有的运行时 Node 因果图：以 append-only 的类型化边持久化 ~spawned~ 因果树与运行时事实，自动从认证调用者上下文建立上游关系且不断链，限定边类型只能由守护进程依据已提交的领域事实推导，并通过只读接口呈现一致的节点与边快照。
+
+* ADDED Requirements
+
+** Requirement: CoreStore persists the runtime Node graph as append-only typed edges committed atomically
+守护进程 SHALL 在既有单写者 CoreStore 中持久化运行时 Node 图。每条边 SHALL 具有工具生成的 ~edge_uuid~、闭集 ~kind~（~spawned~、~verifies~、~retry_of~、~supersedes~、~depends_on~、~handed_off_to~）、存在的 ~from_node_uuid~ 与 ~to_node_uuid~、~created_ms~ 及不含凭证的来源记录。Node 创建、Node 状态转换、所属队列与绑定更新和相应边插入 SHALL 在同一次 CoreStore 提交中完成并随状态持久化。边记录 MUST NOT 被更新、删除或重挂；重复推导同一 ~(kind, from, to)~ 不得产生第二条记录。读取路径 MUST NOT 从标题、摘要、提示词、日志或屏幕文本重建边。状态格式版本 SHALL 随新必填字段与边集合递增；旧格式或缺失字段的文件 SHALL 按不合法状态失败关闭，不自动迁移或补默认值。
+
+*** Scenario: Node creation and its spawned edge persist in one commit
+- *WHEN* 守护进程在任一准入路径创建新 Node
+- *THEN* 新 Node 记录、NodeKind/title/summary 与对应的边在同一事务写入并一起持久化，重启后两者同时存在
+
+*** Scenario: Corrupt or dangling graph fails closed on load
+- *WHEN* 持久化状态中的边引用不存在的 Node、出现自指或违反唯一端点约束
+- *THEN* 加载返回结构/恢复错误并进入既有恢复门禁，不静默删除边、补端点或从文本重建
+
+*** Scenario: Legacy state without graph fields is rejected
+- *WHEN* Core 启动时读到缺少 Node 新必填字段或边集合的旧格式 ~core-state.json~
+- *THEN* 加载按格式版本不匹配失败关闭，不翻译旧格式也不填入空边或默认元数据
+
+** Requirement: The daemon automatically derives one spawned causal parent for every derived Node
+每次由上游 Node 衍生的 Node 创建 SHALL 由守护进程从认证调用者上下文（run capability、终端到 Agent 绑定及其当前/队首运行时 Node）唯一解析创建者 Node，并在同一事务写入一条 ~spawned~ 边从上游指向新 Node。解析到恰好一个上游时 MUST 建立该边；解析为零个或多于一个候选而该入口不是明确顶层起源入口时 SHALL 在创建任何 Node、终端或副作用前失败关闭。只有守护进程确定的顶层入口才可创建无入向 ~spawned~ 边的树根；客户端提供的父 UUID 或父名称 MUST NOT 决定因果。每个非树根 Node SHALL 恰有一条入向 ~spawned~ 边；~spawned~ 边 MUST 形成无环树，所有节点沿 ~spawned~ 入边可达某个树根，且创建后父边不可更改。上游 Node 进入终态后边和子树 SHALL 保持完整可查。
+
+*** Scenario: Downstream Node gets automatic spawned edge
+- *WHEN* 一个已绑定的 Agent 或其运行时 Node 创建 task、prompt、verify、command 或 decision 子 Node
+- *THEN* 守护进程解析该调用者当前 Node 并写入从创建者到新建 Node 的唯一 ~spawned~ 边，不要求调用方序列化边
+
+*** Scenario: Ambiguous or missing upstream rejects instead of orphaning
+- *WHEN* 非顶层入口的创建请求无法从认证上下文解析上游 Node，或解析出多个候选 Node
+- *THEN* 请求在产生任何 Node、终端、队列或边之前以类型化错误拒绝，不退回树根、不创建断链节点
+
+*** Scenario: Termination of creator keeps the chain intact
+- *WHEN* 上游 Node 已进入 ~completed~、~failed~ 或 ~cancelled~ 而其已衍生子树仍被读取
+- *THEN* 原有 ~spawned~ 边保持不可变，子树仍通过完整链路到达同一树根，边端点可查询
+
+*** Scenario: Top-level origin is a root without fake parent
+- *WHEN* 守护进程经明确顶层入口创建一个没有上游调用者 Node 的 Node
+- *THEN* 该 Node 没有入向 ~spawned~ 边并作为所在因果树的根，且该结果不依赖客户端自报的根标志
+
+** Requirement: Runtime relation edges have fixed directions and daemon-only triggers
+运行时图 SHALL 仅以闭合边集合表达领域事实，方向固定：~spawned~ 从创建者指向被创建 Node；~verifies~ 从验证 Node 指向被验证目标；~retry_of~ 从新重试 Node 指向原 Node；~supersedes~ 从新 Node 指向被替代旧 Node；~depends_on~ 从依赖方 Node 指向前置 Node；~handed_off_to~ 从源 Node 指向 handoff 接管的 successor Node。守护进程 SHALL 仅在对应领域操作提交时解析真实端点并写入唯一对应边；原节点、旧尝试与旧证据 MUST NOT 被新边改写。
+
+*** Scenario: Verification edge is derived for a verify Node
+- *WHEN* 守护进程为某目标 Node 准入一个 ~node_kind=verify~ Node 并提交验证关系
+- *THEN* 图中出现一条从验证 Node 指向目标 Node 的 ~verifies~ 边，不出现反向或由调用方指定的边
+
+*** Scenario: Retry and supersede create distinct typed edges
+- *WHEN* 对已失败或已取消的 Node 执行显式重试，或对旧 Node 执行显式替代并创建新 Node
+- *THEN* 重试创建新 Node 并写入指向原 Node 的 ~retry_of~，替代创建新 Node 并写入指向旧 Node 的 ~supersedes~，原 Node 记录保持不变
+
+*** Scenario: Dependencies and handoff are recorded from committed facts
+- *WHEN* 准入提交已解析的依赖声明，或 handoff 事务提交目标接管并创建 successor Node
+- *THEN* 分别写入依赖方指向前置 Node 的 ~depends_on~ 边和源 Node 指向 successor Node 的 ~handed_off_to~ 边，边的来源分别引用依赖声明与 handoff id
+
+** Requirement: Runtime relation edges require valid committed endpoints and states
+守护进程 SHALL 在写边前验证领域前置条件：~verifies~ 来源为 ~node_kind=verify~ 且目标存在；~retry_of~ 的原 Node 处于 ~failed~ 或 ~cancelled~；~supersedes~ 的旧 Node 已终态或在同一事务被终止；~depends_on~ 两端点在提交前解析为 Node 且不能自指或成环；~handed_off_to~ 绑定已提交 handoff 并为接管创建与源不同的 successor Node。违反前置条件 SHALL 失败关闭并零副作用。
+
+*** Scenario: Invalid relation target is refused without mutation
+- *WHEN* 验证目标不存在、重试活动或已成功 Node、替代造成环、依赖自指或成环，或 handoff 端点不合法
+- *THEN* 操作以类型化错误拒绝且不创建新 Node、不改变旧状态、不插入任何边
+
+** Requirement: Agents and clients cannot supply or guess runtime edge types
+~orchestration~ 的写入 API 与派发输入 SHALL 只接受领域操作及其标识符；MUST NOT 接受客户端提交的 ~edge_kind~、~from_node_uuid~、~to_node_uuid~ 或通用图写入字段，出现这些未知字段时 SHALL 按非法参数拒绝。Agent MUST NOT 通过自由文本、标题、摘要、提示词或自述状态决定边类型；守护进程 MUST NOT 从文本解析、从状态名称猜测或为无法匹配闭合规则的意图创建新边类型。任何新增边类型只能通过类型定义与 schema 变更引入，不能由运行时数据扩展。
+
+*** Scenario: Client-supplied edge fields are rejected
+- *WHEN* 调用方在某派发项、验证请求、重试请求或 handoff 请求中插入 ~edge_kind~ 或端点 UUID 字段
+- *THEN* 请求在创建或转换任何记录前按非法参数拒绝，矩阵中不出现由该字段产生的边
+
+*** Scenario: Prose cannot create an edge
+- *WHEN* Agent 在提示词、标题或摘要中声称某节点验证、重试、依赖或交接了另一节点，但没有提交对应领域操作
+- *THEN* 运行时图不新增任何边，读取只显示已提交领域事实产生的边
+
+*** Scenario: Unknown edge kind never enters the store
+- *WHEN* 内部推导试图写入闭合枚举之外的边类型或缺失合法来源的事实
+- *THEN* 事务失败且不落盘该边，读取端只返回已定义枚举值
+
+** Requirement: Runtime graph read returns one persisted snapshot of selected nodes and edges
+守护进程 SHALL 提供只读 ~node.graph~ 操作，CLI SHALL 通过 ~torcho get <node_uuid> --graph~ 单次调用该操作。省略 ~node_uuid~ 时 SHALL 返回全部持久化节点与所有边；提供 ~node_uuid~ 时 SHALL 返回该节点的 ~spawned~ 祖先链、该节点及其全部 ~spawned~ 后代，以及两端都在所选节点集合内的全部类型化边。响应 SHALL 以稳定顺序包含每个节点的 ~node_uuid~、~handle~、~node_kind~、~title~、~summary~、~state~、~attempt~ 与 command 节点的执行结果视图，以及每条边的 ~edge_uuid~、~kind~、端点和来源时间。读取 MUST NOT 修改状态、触发边推导或包含所选集合之外的悬空端点；既有 ~torcho graph~ SHALL 保持 OpenSpec 任务图语义。
+
+*** Scenario: Reading a node returns its complete causal slice
+- *WHEN* 调用方读取某个有上游链和下游子树的 Node 运行时图
+- *THEN* 一次读取返回从树根经该节点到全部后代的节点、其元数据与内部全部类型化边，且没有指向集合外的边端点
+
+*** Scenario: Graph read is side-effect free and does not infer missing edges
+- *WHEN* 对不含某领域事实的节点重复读取运行时图
+- *THEN* 响应不创建、修复或推导任何边，也不改变任何 Node 状态或元数据
+
+*** Scenario: Existing OpenSpec graph command keeps its contract
+- *WHEN* 用户运行 ~torcho graph <change...>~ 读取 OpenSpec 变更图
+- *THEN* 命令仍调用既有 OpenSpec 图读取并返回原字段，运行时 Node 图只通过 ~node.graph~ / ~torcho get --graph~ 暴露

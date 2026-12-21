@@ -1,0 +1,48 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
+
+* TODO Add Node metadata fields, closed node_kind and deterministic description fallbacks
+:PROPERTIES:
+:ID: 5fc3b481-7765-4355-a7af-07c4f4d98c64
+:END:
+在 ~crates/herdr-core/src/orchestration/core_sm/mod.rs~ 的 ~NodeRow~ 增加必填的 ~node_kind~、~title~、~summary~ 与闭集 ~NodeKind~（~root~、~task~、~prompt~、~verify~、~command~、~decision~），并在各创建入口写入实际创建路径对应的类型。实现单行、非空、长度有界的显式校验，以及按创建来源的确定性兜底：~command~ 默认说明取命令本身、单行默认标题取命令文本；~task~ 继承任务标题与摘要并处理缺失退化；~prompt~、~verify~、~decision~、~root~ 使用各自固定来源。显式非空值不被覆盖，空/缺失值不落盘，后续状态转换不改写字段，旧状态缺字段失败关闭。同步更新节点详情、运行与批次项视图暴露这三个字段。
+** Acceptance Criteria
+测试覆盖六种 ~node_kind~ 的创建与持久化、显式值保留、空白值触发各类默认兜底、command 默认说明等于命令文本、task 继承任务标题与摘要、未知类型/多行标题/超长或控制字符显式值被拒绝，以及重启后字段不重算。
+
+* TODO Implement append-only runtime Node graph, automatic spawned tree and typed fact edge derivation
+:PROPERTIES:
+:ID: 17f6edec-b8da-4eca-9591-76bff5b54e74
+:DEPENDS_ON: 5fc3b481-7765-4355-a7af-07c4f4d98c64
+:END:
+在 ~crates/herdr-core/src/orchestration/core_store/mod.rs~ 增加 append-only 边集合（~edge_uuid~、闭集 ~kind~、~from_node_uuid~、~to_node_uuid~、~created_ms~、~source~）并递增状态格式版本；旧格式或缺失字段按格式不匹配失败关闭，不提供迁移或默认值。实现加载与写入前的图不变量校验（端点存在、非自指、无重复三元组、~spawned~ 无环、每节点至多一条入向 ~spawned~、每节点可沿链到达树根）。在 ~delegate.rs~、~batch_dispatch.rs~、~core_sm_api.rs~、~handoff.rs~、~launch.rs~ 的 Node 创建与领域提交事务中，从认证调用者上下文唯一解析上游 Node 并原子写入 ~spawned~ 边；解析失败、歧义或跨 Core 时在副作用前拒绝，仅明确顶层入口创建树根。按领域事实推导 ~verifies~、~retry_of~、~supersedes~、~depends_on~、~handed_off_to~：handoff 为接管创建 successor Node 并记录来源 handoff id/attempt；拒绝请求载荷中的 ~edge_kind~/端点字段，禁止从文本、状态名或 Agent 自述猜边；不产生重复边，不改写旧节点记录。
+** Acceptance Criteria
+测试覆盖：创建 Node 与边同一事务持久化及重启保留；旧格式文件恢复门禁拒绝；缺失/歧义上游零副作用拒绝；顶层树根无伪父；上游终结后链仍完整；不合法端点/自指/重复/环/重挂被拒绝；~verifies~、~retry_of~、~supersedes~、~depends_on~、~handed_off_to~ 各自从合法领域事实产生且非法状态/目标被拒绝；客户端提交边字段与仅用标题、摘要或提示词声称关系不产生任何边；加载损坏边失败关闭。
+
+* TODO Implement --cmd command Node execution, output capture, timeout and cancellation
+:PROPERTIES:
+:ID: 4e19e209-ca77-4f2b-98bf-fa0d4c6f555f
+:DEPENDS_ON: 17f6edec-b8da-4eca-9591-76bff5b54e74
+:END:
+在 ~crates/herdr-core/src/cli/orch.rs~、~api/types/orchestration.rs~、~api/orchestration/launch.rs~、~api/run.rs~、~terminals.rs~、~runtime/holders.rs~ 接通过 ~--cmd~ / 批量项 ~cmd~ 创建 ~node_kind=command~ Node：不创建 Agent，提交在准入并发出启动后立即异步返回。实现 ~cwd~ 与 ~worktree_uuid~ 解析（绑定 worktree 默认根目录、显式 cwd 必须在内、无绑定时要求有效 cwd）、~env~/~--env~ 仅作用于子进程且只记录键名、正整数 ~timeout_ms~ 计时与进程组终止。用独立 stdout/stderr 日志文件捕获两路输出并返回路径及有界脱敏摘要（固定截断上限、凭证与注入 env 值替换为 ~[redacted]~）。持久化 ~ended~、~duration_ms~、仅观察到的 ~exit_code~ 与闭集 ~termination_reason~（~succeeded~/~failed~/~timeout~/~canceled~），按既有 Node 生命周期映射：0 退出写确定性回执并进入 ~Verifying~，非零/启动失败/超时进入 ~Failed~，取消进入 ~Cancelled~。实现通过既有 kill/cancel 路径主动取消/停止、进程组终止与宽限期强杀，首个终态观察不可覆盖，取消已结束节点不重写。
+** Acceptance Criteria
+测试覆盖：长命令异步返回且可继续查询；参数或 cwd/env/worktree 非法时零副作用拒绝；不创建 Agent；绑定 worktree 与显式 cwd 规则；env 只影响子进程且结果无值；timeout 终止并记录 ~timeout~；stdout/stderr 日志路径独立、摘要截断且有界脱敏、凭证不出现；退出码 0/非零、启动失败、超时、取消分别得到正确 ~termination_reason~ 与 Node 终态，~exit_code~ 仅观察时存在；活动取消终止子进程组无孤儿，已结束重复取消不改结果，退出与取消竞态由首个提交获胜；旧日志与结果在重启后保留。
+
+* TODO Expose runtime graph and command view in RPC, CLI, manuals and schema
+:PROPERTIES:
+:ID: 2583492e-58c3-4f23-a3ae-756cf791ce54
+:DEPENDS_ON: 4e19e209-ca77-4f2b-98bf-fa0d4c6f555f
+:END:
+在 ~crates/herdr-core/src/api/types/orchestration.rs~ 增加 ~node.graph~ 参数与节点/边视图类型，实现只读 RPC：无参数返回全部节点与边，带 ~node_uuid~ 返回 ~spawned~ 祖先链、该节点及后代与内部全部类型化边，稳定顺序、无集合外悬空端点，并包含节点元数据、~node_kind~/~title~/~summary~ 与 command 结果字段（运行中缺失未观察项）。在 ~cli/orch.rs~ 增加 ~torcho get <node_uuid> --graph~ 单次调用与人类/JSON 输出，保持 ~torcho graph~ 只读 OpenSpec 任务图。更新 ~crates/herdr-core/src/skill/supervision.md~、~skills/torcho/SKILL.md~、CLI 帮助与示例，说明图边类型、元数据兜底、~--cmd~ 异步/参数/日志摘要/终止原因/取消与图视图；按仓库约定用 ~HC_UPDATE_SCHEMA=1~ 更新 ~schema/hc.openrpc.json~。
+** Acceptance Criteria
+测试覆盖 ~node.graph~ 全量/子树/祖先链切片、边端点完整、稳定顺序与读取无常驻修改；节点详情与图返回一致元数据；运行中与结束后的 command 节点结果字段正确且缺项不预填；CLI 单次调用 ~node.graph~ 并输出一致视图，~torcho graph~ 原契约不变；帮助、技能文档、CLI 文档测试与 schema 契约测试通过。
+
+* TODO Verify runtime graph, metadata and --cmd end to end in isolated sessions
+:PROPERTIES:
+:ID: 27bfb3bb-c792-4038-bbf9-657249efc418
+:DEPENDS_ON: 2583492e-58c3-4f23-a3ae-756cf791ce54
+:END:
+在隔离 ~HC_SESSION~ 与 ~/var/tmp~ 临时 XDG/state 下使用真实 Core、PTY 与 CLI 验证完整链路并清理 scratch，不触碰生产 Core、不在工作树生成 ~target~。覆盖：多级派生 Node 自动形成完整 ~spawned~ 链且根合法；六种 ~node_kind~ 与空描述兜底；经领域操作产生 ~verifies~、~retry_of~、~supersedes~、~depends_on~、~handed_off_to~ 且非法/客户端自报边被拒绝；~--cmd~ 异步返回、绑定 worktree 与 cwd、env、timeout、stdout/stderr 日志路径与脱敏摘要、退出码与四种终止原因、主动取消/停止及无孤儿进程；运行中与结束后 ~torcho get --graph~ 呈现节点元数据、边与命令结果，Core 重启后图与结果保留，旧状态格式被恢复门禁拒绝。
+** Acceptance Criteria
+隔离真实 Core/PTY 端到端测试全部通过并保留独立证据，清理临时目录且无遗留进程或工作树内 ~target~ 目录；图、元数据、命令结果与新手册/schema 校验一致，不依赖 mock 或文本猜测。

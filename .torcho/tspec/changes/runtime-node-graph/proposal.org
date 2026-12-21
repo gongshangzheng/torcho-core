@@ -1,0 +1,60 @@
+#+TITLE: 运行时 Node 因果图、轻量元数据与确定性命令 Node（runtime-node-graph）
+#+LANGUAGE: zh-CN
+
+* Why
+
+torcho 的 Node 状态机已经持久化状态、attempt、等待与验收，但运行期缺少一张由守护进程拥有的 Node 因果图：一次派发创建了哪些下游节点、哪个节点验证哪个节点、重试或替代了哪个节点、依赖哪个节点、交接给哪个节点，只能从日志、终端输出和 Agent 叙述里猜测。与此同时，Node 没有稳定的一行标题与简短说明，运行列表和图视图难以辨认节点用途；派发命令行里的确定性命令目标也缺少与 bash 工具相当的异步执行、工作目录、环境变量、超时、分离日志、退出分类和主动停止能力。
+
+本变更把运行时事实显式建模为守护进程自动维护的 Node 与类型化边，为每个 Node 补齐轻量描述字段，并把 ~--cmd~ 确定性终端指令完整定义为一个受监督的 ~command~ Node。因果关系和边类型只由守护进程依据已提交的状态转换和领域记录推导，Agent 只表达业务意图，不提交边类型，也不以推测补边。
+
+本阶段只编写 OpenSpec 规划文档，不修改业务源码、脚本、测试或 schema，不运行任何 Cargo 命令，不提供旧状态格式的兼容翻译或默认回退。
+
+* What Changes
+
+** 守护进程维护运行时 Node 因果图
+
+- 在 CoreStore 中与 Node 同事务、append-only 地持久化类型化边。每条边有工具生成的 ~edge_uuid~、闭集 ~kind~、~from_node_uuid~、~to_node_uuid~、~created_ms~ 与来源记录；端点必须存在，不能悬空、自指或重复，读取时只读持久化记录，不从标题、摘要、提示词、日志或屏幕文本重建。
+- 守护进程在创建 Node 时自动建立 ~spawned~ 因果树边：从认证调用者上下文解析创建它的上游 Node，并以 ~spawned~ 边连接上游与新建 Node。每个由上游 Node 衍生的 Node 恰有一条入向 ~spawned~ 边；顶层入口创建树根；上游缺失且不属于顶层入口、或解析出多个上游时失败关闭，不创建孤立节点，不断链，不重挂父节点。
+- 闭合的类型化边集合表达运行时事实：~spawned~、~verifies~、~retry_of~、~supersedes~、~depends_on~、~handed_off_to~。每种边只有一条守护进程侧推导规则：~verifies~ 由验证 Node 对目标的验证关系产生，~retry_of~ 与 ~supersedes~ 由显式重试或替代操作产生，~depends_on~ 由已解析的依赖声明产生，~handed_off_to~ 由已提交的 handoff 及其接管 successor 产生。
+- Agent 与客户端不能提交边类型、边端点或任意图写入；请求只携带领域操作及其标识符，由守护进程解析端点、校验前置条件并决定唯一合法边类型。未知边类型、无法映射到规则的请求或试图由 Agent 猜测的边一律拒绝，不新增未声明类型。
+- 运行时图通过只读接口 ~node.graph~ 与 CLI ~torcho get <node_uuid> --graph~ 呈现，返回一致的节点与边快照；现有 ~torcho graph~ 仍只表示 OpenSpec 任务图。图输出包含节点轻量元数据和 command Node 的可观察执行结果。
+
+** Node 轻量字段与确定性兜底
+
+- 每个 Node 增加必填字段 ~node_kind~、~title~ 与 ~summary~。~node_kind~ 只能取 ~root~、~task~、~prompt~、~verify~、~command~ 或 ~decision~；~title~ 是单行短标题，~summary~ 是简短说明，两者在节点创建时由守护进程写入并在节点视图与运行时图中返回。
+- 空描述在创建边界自动兜底，不落盘空字符串：~command~ Node 的默认说明直接取命令本身，~task~ Node 继承任务的标题与摘要；~prompt~、~verify~、~decision~ 与 ~root~ 也各有确定性的默认来源。调用方显式提供的非空值不被覆盖，默认值由守护进程从创建输入或既有任务记录取得，Agent 不能用自由文本改写边或类型。
+
+** ~--cmd~ 确定性终端命令 Node
+
+- ~torcho dispatch~ 的单任务 ~--cmd <shell>~ 与批量项的 ~cmd~ 字段创建 ~node_kind=command~ 的运行时 Node，不创建 Agent。提交在准入并启动后立即异步返回节点身份，不阻塞等待命令结束；参数非法、工作目录不可用、环境变量非法、超时非法或 worktree 绑定失败在创建任何记录前拒绝，启动失败则记录为已结束的失败结果。
+- 命令支持显式 ~cwd~ 或绑定已有 worktree（默认工作目录为绑定 worktree 根，显式 ~cwd~ 必须位于绑定 worktree 内）、仅对子进程生效的 ~env~ 覆盖、正数毫秒 ~timeout_ms~、以及 stdout/stderr 分离捕获。两路输出各自写入持久日志文件并暴露日志路径，同时生成有界且脱敏的摘要，摘要不包含协调者令牌、租约令牌或注入的环境变量值。
+- 每个命令记录实际观察到的退出码（仅在观察到数值退出码时存在）与闭集终止原因 ~succeeded~、~failed~、~timeout~、~canceled~，并持久化 ~ended~、耗时、日志路径与摘要。退出码为 ~0~ 时才记录非空确定性回执并应用既有 ~DeterministicCompleted~ 进入 ~Verifying~；非零退出或启动/执行器失败进入 ~Failed~，超时进入 ~Failed~ 并标记 ~timeout~，显式取消进入 ~Cancelled~ 并标记 ~canceled~，都不伪造成功或猜测退出码。
+- 协调者可以主动取消或停止运行中的 command Node。取消终止其进程组并等待观察终止，记录 ~canceled~；已结束节点保持第一个提交的终态结果，不被后续取消覆盖。命令 Node 的状态与结果在运行时图中持续可见，结束后仍保留日志路径、摘要、退出码与终止原因。
+
+* Non-Goals
+
+- 不新增或修改既有 Node 状态名与状态机事件集合，不改变 OpenSpec 任务图、~torcho graph~ 的语义或已有验收流程的判定规则。
+- 不允许 Agent、客户端或脚本直接写入类型化边或自选 ~node_kind~、边类型；不提供根据文本、标题、摘要或日志推断边或退出事实的路径。
+- 不支持旧 ~core-state.json~ 的隐式迁移、缺字段默认补齐、兼容别名或静默回退；新字段与图记录缺失时按不合法输入失败关闭。
+- 不把命令转发到远程机器，不引入新的远程执行协议；命令复用现有本地终端与 holder 观测路径。
+- 本阶段不编写业务源码、测试、手册或生成 schema，不运行 Cargo，不执行 merge 或 push。
+
+* Capabilities
+
+** New Capabilities
+
+- ~orchestration/runtime-node-graph~：守护进程拥有的 append-only 运行时 Node 因果图、自动 ~spawned~ 因果树边、闭合类型化事实边及其推导与禁止 Agent 猜边的边界、只读图读取契约。
+- ~orchestration/runtime-node-metadata~：Node 的 ~node_kind~、~title~、~summary~ 字段，闭集类型，空描述确定性兜底与跨视图可见性。
+- ~orchestration/command-node~：~--cmd~ 确定性命令 Node 的异步准入、cwd/worktree、env、timeout、stdout/stderr 日志路径与脱敏摘要、退出码与终止原因、主动取消/停止及生命周期映射。
+
+** Modified Capabilities
+
+- 无：既有 Node 状态、事件与 ~orchestration/run-lifecycle~ 的定义保持不变；新增可观察行为全部由上述三个新能力承载，并在其规格中引用既有状态与事件名称。
+
+* Impact
+
+本阶段只在 ~.torcho/tspec/changes/runtime-node-graph/~ 新增规划文档（~proposal.org~、~design.org~、三个能力的 delta specs 与 ~tasks.org~），不改动 Rust 源码、测试、技能文档或 ~schema/hc.openrpc.json~。批准并实现后主要影响 ~crates/herdr-core/src/orchestration/core_sm/mod.rs~ 的 Node 字段与闭集类型、~crates/herdr-core/src/orchestration/core_store/mod.rs~ 的状态版本与原子图事务、~crates/herdr-core/src/api/orchestration/delegate.rs~、~batch_dispatch.rs~、~handoff.rs~、~launch.rs~ 的节点与边推导、~crates/herdr-core/src/api/types/orchestration.rs~ 与 ~crates/herdr-core/src/cli/orch.rs~ 的参数和只读图视图、~crates/herdr-core/src/terminals.rs~ 与运行时加载路径的命令捕获，以及技能手册、测试和 OpenRPC schema。
+
+* Open Questions
+
+本提案没有待所有者裁定的开放问题；主人经 /grill-me 已拍板因果图、轻量字段与 ~--cmd~ 能力的范围。设计文档只记录实现层的文件落点与取舍，不改变本提案确定的行为边界。
