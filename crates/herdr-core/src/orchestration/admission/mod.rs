@@ -891,7 +891,7 @@ pub fn plan(
             candidates.push(Candidate {
                 snapshot: ClaimSnapshot::from_graph(&claim),
                 workspace_name: graph::checkout(leaf).ok().flatten().unwrap_or_else(|| leaf.position.clone()),
-                role: leaf.task_role.clone().unwrap_or_else(|| "worker".to_string()),
+                role: leaf.task_role.clone().unwrap_or_else(|| "executor".to_string()),
                 driver: leaf.driver.clone(),
                 key,
                 repo_id: target.repo_id.clone(),
@@ -920,7 +920,7 @@ pub fn plan(
             since: candidate.ready_since,
             target: None,
             workspace_name: candidate.workspace_name.clone(),
-            role: "worker".to_string(),
+            role: "executor".to_string(),
             driver: None,
         });
     }
@@ -1413,7 +1413,7 @@ pub fn plan_batch(
                 .as_ref()
                 .and_then(|leaf| graph::checkout(leaf).ok().flatten())
                 .unwrap_or_else(|| position.clone()),
-            role: leaf.as_ref().and_then(|leaf| leaf.task_role.clone()).unwrap_or_else(|| "worker".to_string()),
+            role: leaf.as_ref().and_then(|leaf| leaf.task_role.clone()).unwrap_or_else(|| "executor".to_string()),
             driver: leaf.as_ref().and_then(|leaf| leaf.driver.clone()),
         });
         candidate_positions.push(position);

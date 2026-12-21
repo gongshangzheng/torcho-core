@@ -923,7 +923,7 @@ pub fn report(
                 }
             }),
             slot: admitted.map(|admission| admission.slot),
-            role: Some(leaf.task_role.clone().unwrap_or_else(|| "worker".to_string())),
+            role: Some(leaf.task_role.clone().unwrap_or_else(|| "executor".to_string())),
             driver: leaf.driver.clone(),
             claimable_by,
             out_of_scope,
