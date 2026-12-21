@@ -198,7 +198,7 @@ pub struct Target<'a> {
 
 /// The arguments of the two commands this module runs.
 pub const GRAPH_ARGS: &[&str] = &["task", "graph", "--change", "--full", "--json"];
-pub const VALIDATE_ARGS: &[&str] = &["validate", "--strict", "--json"];
+pub const VALIDATE_ARGS: &[&str] = &["change", "validate", "--strict", "--json"];
 pub const TSPEC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
 fn validate_planning_dir_override(raw: &str) -> Option<PathBuf> {
@@ -305,7 +305,7 @@ fn graph_args(change: &str) -> Vec<String> {
 }
 
 fn validate_args(change: &str) -> Vec<String> {
-    vec!["validate".into(), change.into(), "--strict".into(), "--json".into()]
+    vec!["change".into(), "validate".into(), change.into(), "--strict".into(), "--json".into()]
 }
 
 fn call(runner: &Runner<'_>, checkout: &Path, args: &[String]) -> Run {
@@ -968,7 +968,7 @@ struct Issue {
 }
 
 /// Whether the change's artifacts are accepted, which every leaf's readiness
-/// depends on. One `tspec validate --strict --json` per change per pass.
+/// depends on. One `tspec change validate --strict --json` per change per pass.
 pub fn accepted(target: &Target<'_>, runner: &Runner<'_>) -> Result<(), RpcError> {
     let run = call(runner, target.checkout, &validate_args(target.change));
     parse_accepted_output(target.change, &run)
@@ -983,7 +983,7 @@ pub async fn accepted_async(target: &Target<'_>) -> Result<(), RpcError> {
     parse_accepted_output(target.change, &run)
 }
 
-/// Pure parser for `tspec validate <c> --strict --json` output.
+/// Pure parser for `tspec change validate <c> --strict --json` output.
 pub fn parse_accepted_output(change: &str, run: &Run) -> Result<(), RpcError> {
     let hint = "a leaf is admitted only from an accepted change; fix the artifact the validation report names, then wake admission again";
     if run.status != Some(0) {

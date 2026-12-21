@@ -337,7 +337,7 @@ fn accepted_reads_the_validation_report() {
         ok(&report)
     };
     accepted(&Target { checkout: Path::new("/tmp"), change: "c" }, reader).expect("an accepted change");
-    assert_eq!(captured.into_inner(), vec!["validate c --strict --json".to_string()]);
+    assert_eq!(captured.into_inner(), vec!["change validate c --strict --json".to_string()]);
 
     let reader = |_: &Path, _: &[&str]| ok(&validation(false, "Change must have at least one delta"));
     let err = accepted(&Target { checkout: Path::new("/tmp"), change: "c" }, &reader)
@@ -350,7 +350,7 @@ fn accepted_reads_the_validation_report() {
 #[test]
 fn a_validation_that_cannot_run_is_unavailable() {
     let reader = |_: &Path, _: &[&str]| Run {
-        command: "tspec validate c --strict --json -C /tmp".into(),
+        command: "tspec change validate c --strict --json -C /tmp".into(),
         status: Some(1),
         stdout: String::new(),
         stderr: "Error: no such command".to_string(),
@@ -358,7 +358,7 @@ fn a_validation_that_cannot_run_is_unavailable() {
     let err = accepted(&Target { checkout: Path::new("/tmp"), change: "c" }, &reader).expect_err("exit 1 refuses");
     assert_eq!(err.kind, KIND_UNAVAILABLE);
     assert_eq!(err.kind, "tspec_unavailable");
-    assert!(err.message.contains("tspec validate c --strict --json"), "names the command: {}", err.message);
+    assert!(err.message.contains("tspec change validate c --strict --json"), "names the command: {}", err.message);
     assert!(err.message.contains("exit status 1"), "names the status: {}", err.message);
     assert!(err.message.contains("no such command"), "names the stderr: {}", err.message);
 }

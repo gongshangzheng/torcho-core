@@ -669,7 +669,7 @@ async fn plan_writes_nothing() {
     let runner = move |_: &std::path::Path, args: &[&str]| graph::Run {
         command: args.join(" "),
         status: Some(0),
-        stdout: if args.first() == Some(&"validate") {
+        stdout: if args.first() == Some(&"change") && args.get(1) == Some(&"validate") {
             r#"{"items":[{"id":"c","valid":true,"issues":[]}]}"#.to_string()
         } else {
             document.clone()

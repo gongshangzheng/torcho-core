@@ -274,7 +274,7 @@ fn startup_reconciles_before_admission() {
     let runner: &graph::Runner<'_> = &move |_: &std::path::Path, args: &[&str]| graph::Run {
         command: args.join(" "),
         status: Some(0),
-        stdout: if args.first() == Some(&"validate") {
+        stdout: if args.first() == Some(&"change") && args.get(1) == Some(&"validate") {
             r#"{"items":[{"id":"c","valid":true,"issues":[]}]}"#.to_string()
         } else {
             document.clone()
