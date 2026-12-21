@@ -2,7 +2,7 @@
 
 Read this reference when tuning the admission resource window or headroom checks, diagnosing startup reconciliation, or reviewing delegate admission examples and flags.
 
-Admission planning runs on demand for `torcho delegate` and `torcho graph`.
+Admission planning runs on demand for `torcho dispatch` and `torcho graph`.
 If startup audit scanning (`recovery-audit.jsonl`, `authority-audit.jsonl`),
 table loading (`workspaces.json`, `core-state.json`), or reconciliation failed, both
 commands refuse with `startup_reconcile_pending` until `torcho doctor` resolves
@@ -45,7 +45,7 @@ One pass admits every ready non-conflicting candidate in order until the window
 is full; there is no per-pass admission cap, and candidates past the window
 report `window_full`.
 
-`torcho delegate` checks the change graph, atomically admits and flushes the
+`torcho dispatch` checks the change graph, atomically admits and flushes the
 `Pending` record before creating or reusing the workspace, starts the terminal
 with `TORCHO_LEASE_TOKEN` and a monotonically incremented
 `TORCHO_LEASE_GENERATION`, and records the run. If any step fails, the run
@@ -54,9 +54,8 @@ immutable admitted-run data. `--accept` stores the acceptance commands at
 admission and they never change afterwards; repeat `--accept` once per command.
 
 ```sh
-torcho delegate <checkout> <change> <leaf_id> --role executor --accept 'cargo test' -- sh -c 'run-agent'
-torcho delegate <checkout> <change> <leaf_id> --workspace <workspace_id> --accept 'cargo test' -- sh -c 'run-agent'
-torcho delegate <checkout> <change> <leaf_id> --role architect --accept 'cargo test' -- pi --model <model>
+torcho dispatch <checkout> <request_id> --task openspec:<change>:<leaf_id> --role executor --accept 'cargo test' --default-worktree <workspace_id> -- sh -c 'run-agent'
+torcho dispatch <checkout> <request_id> --items '[{"task":{"source":"openspec","change":"<change>","org_id":"<leaf_id>"},"overrides":{"worktree_uuid":"<workspace_id>","role":"architect","accept":"cargo test","program":"pi"}}]'
 ```
 
 Graph leaves carry `claimable_by` (agent uuids whose write scope covers the

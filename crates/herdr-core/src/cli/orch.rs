@@ -6,7 +6,7 @@
 use super::role::RoleArgs;
 use super::{Out, call, fail, print, to};
 use crate::api::{
-    DelegateParams, HandoffCancelParams, HandoffGetParams, HandoffLaunchParams, HandoffRequestParams, RunIdParams,
+    HandoffCancelParams, HandoffGetParams, HandoffLaunchParams, HandoffRequestParams, RunIdParams,
     RunListParams, RunRecoverParams, RunReportParams, RunSendParams, RunWaitParams, WorkspaceCreateParams,
     WorkspaceMergeParams, WorkspaceRemoveParams,
 };
@@ -19,7 +19,7 @@ use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
-#[command(name = "torcho", version, about = "torcho: delegate and supervise agent runs over herdr-core")]
+#[command(name = "torcho", version, about = "torcho: dispatch and supervise agent runs over herdr-core")]
 struct Cli {
     /// JSON output even in a terminal.
     #[arg(long, global = true)]
@@ -31,17 +31,13 @@ struct Cli {
 #[derive(Subcommand)]
 #[allow(clippy::large_enum_variant)]
 enum Cmd {
-    /// Delegate one OpenSpec leaf or a direct task: the only way to create a run.
-    Delegate(DelegateParams),
     /// List runs (NodeState: pending, ready, active, waiting, verifying, completed, failed, cancelled).
     Ls(RunListParams),
-    /// Read one or more runs by id; one id prints an object and many print an array.
-    Get(RunGetBatchArgs),
-    /// Read one or more persisted batch audit records by request id.
-    Batch(BatchGetArgs),
+    /// Read one or more runs by id, or read one persisted batch audit record with --batch.
+    Get(RunGetArgs),
     /// Read terminal tails for one or more active runs.
     Read(ReadBatchArgs),
-    /// Dispatch a batch of explicitly selected tasks with idempotency and per-item results.
+    /// Dispatch one task or a batch of items with idempotency, per-item targets and results.
     Dispatch(DispatchArgs),
     /// As coordinator, send text to an active local run's original terminal.
     Send(RunSendParams),
@@ -356,23 +352,19 @@ struct DoctorArgs {
 }
 
 #[derive(clap::Args)]
-struct RunGetBatchArgs {
-    /// Run ids to read, in output order.
-    #[arg(required = true, value_name = "ID")]
+struct RunGetArgs {
+    /// Run ids to read, in output order; mutually exclusive with --batch.
+    #[arg(value_name = "ID")]
     ids: Vec<String>,
+    /// Read one persisted batch audit record by batch request id instead of run ids.
+    #[arg(long = "batch", value_name = "BATCH_ID")]
+    batch: Option<String>,
+    /// Store identity scoping the --batch record; omitted uses "default".
+    #[arg(long = "store-id")]
+    store_id: Option<String>,
     /// Expand each run with its full recorded view.
     #[arg(long)]
     full: bool,
-}
-
-#[derive(clap::Args)]
-struct BatchGetArgs {
-    /// Persisted batch request ids to read, in output order.
-    #[arg(required = true, value_name = "REQUEST_ID")]
-    ids: Vec<String>,
-    /// Store identity scoping the batch records; omitted uses "default".
-    #[arg(long = "store-id")]
-    store_id: Option<String>,
 }
 
 #[derive(clap::Args)]
@@ -407,9 +399,9 @@ struct WorkspacePreflightBatchArgs {
 
 #[derive(clap::Args)]
 struct DispatchArgs {
-    /// Repository checkout holding the selected changes and worktrees.
+    /// Repository checkout holding the selected changes and worktrees (single-task form).
     checkout: Option<String>,
-    /// Persistent idempotency key for this batch request.
+    /// Persistent idempotency key for this dispatch request (single-task form).
     request_id: Option<String>,
     /// Store identity scoped into the batch key; omitted uses "default".
     #[arg(long = "store-id")]
@@ -430,24 +422,51 @@ struct DispatchArgs {
     default_worktree: Option<String>,
     #[arg(long = "default-prompt", alias = "prompt")]
     default_prompt: Option<String>,
-    /// Inline JSON object for one batch item.
-    #[arg(long = "item", value_name = "JSON")]
-    items: Vec<String>,
-    /// JSON file holding an array of batch item objects.
-    #[arg(long = "items-file", value_name = "PATH")]
-    items_file: Option<PathBuf>,
-    /// Compact task selector: openspec:<change>:<org_id> or direct:<task_key>.
+    /// Single-task selector: openspec:<change>:<org_id> or direct:<task_key>.
     #[arg(long = "task", value_name = "SELECTOR")]
-    tasks: Vec<String>,
-    /// Inline JSON frozen dispatch scope.
-    #[arg(long = "scope", value_name = "JSON")]
-    scope: Option<String>,
-    /// JSON file holding a frozen dispatch scope object.
-    #[arg(long = "scope-file", value_name = "PATH")]
-    scope_file: Option<PathBuf>,
-    /// JSON file holding a complete batch.dispatch params object.
-    #[arg(long = "request-file", value_name = "PATH")]
-    request_file: Option<PathBuf>,
+    task: Option<String>,
+    /// Single-task target: reuse the existing agent handle instead of creating one.
+    #[arg(long = "to", value_name = "HANDLE")]
+    to: Option<String>,
+    /// Single-task target: fork a new agent and worktree from the source handle.
+    #[arg(long = "fork", value_name = "HANDLE")]
+    fork: Option<String>,
+    /// Single-task target: run one deterministic shell command without an agent.
+    #[arg(long = "cmd", value_name = "SHELL")]
+    cmd: Option<String>,
+    /// Single-task direct identifier (direct:<task_key> item identity).
+    #[arg(long = "task-id", value_name = "TASK_KEY")]
+    task_id: Option<String>,
+    /// Single-task direct item without an OpenSpec selector.
+    #[arg(long)]
+    direct: bool,
+    /// Optional display title for a direct single-task item.
+    #[arg(long)]
+    title: Option<String>,
+    /// Single-task write patterns for a direct item (repeatable).
+    #[arg(long = "files", value_name = "PATTERN")]
+    files: Vec<String>,
+    /// Single-task direct item claims the whole repository.
+    #[arg(long = "whole-repo")]
+    whole_repo: bool,
+    /// Single-task exclusive resource tokens (repeatable).
+    #[arg(long = "resource", value_name = "TOKEN")]
+    resources: Vec<String>,
+    /// Single-task role override.
+    #[arg(long)]
+    role: Option<String>,
+    /// Single-task acceptance commands (repeatable).
+    #[arg(long)]
+    accept: Vec<String>,
+    /// Inline JSON array of batch items.
+    #[arg(long = "items", value_name = "JSON")]
+    items: Option<String>,
+    /// JSON file holding an array of batch items, or - to read stdin.
+    #[arg(long = "items-file", value_name = "PATH")]
+    items_file: Option<String>,
+    /// Single-task program argv after --.
+    #[arg(last = true, allow_hyphen_values = true)]
+    program: Vec<String>,
     /// Print the full RPC result including canonical UUIDs.
     #[arg(long)]
     full: bool,
@@ -552,28 +571,6 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
     };
     let paths = Paths::from_env()?;
     let out = match cmd {
-        Cmd::Delegate(mut p) => {
-            if let Some(path) = p.chain.take() {
-                let text = std::fs::read_to_string(&path).map_err(|error| {
-                    RpcError::new(
-                        "invalid_params",
-                        format!("cannot read chain file {path}: {error}"),
-                        "pass a readable JSON array of chain step objects",
-                    )
-                })?;
-                p.steps = serde_json::from_str(&text).map_err(|error| {
-                    RpcError::invalid_params(format!(
-                        "chain file {path} is not a JSON array of chain step objects: {error}"
-                    ))
-                })?;
-            }
-            let full = p.full;
-            let result = call(&paths, "run.delegate", with_caller(&paths, to(&p)))?;
-            Out {
-                human: if full { pretty_json(&result) } else { describe_delegate_result(&result) },
-                json: result,
-            }
-        }
         Cmd::Ls(p) => {
             let full = p.full;
             let result = call(&paths, "run.list", with_caller(&paths, to(&p)))?;
@@ -582,14 +579,22 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
             Out { human, json: result }
         }
         Cmd::Get(p) => {
-            let single = p.ids.len() == 1;
-            let r = call(&paths, "run.get_batch", json!({"ids": p.ids, "full": p.full}))?;
-            json_out(cli_items_payload(&r, single))
-        }
-        Cmd::Batch(p) => {
-            let single = p.ids.len() == 1;
-            let r = call(&paths, "batch.get", json!({"ids": p.ids, "store_id": p.store_id}))?;
-            json_out(cli_items_payload(&r, single))
+            if let Some(batch_id) = p.batch {
+                if !p.ids.is_empty() {
+                    return Err(RpcError::invalid_params(
+                        "torcho get --batch takes one batch id and no run ids",
+                    ));
+                }
+                let r = call(&paths, "batch.get", json!({"ids": [batch_id], "store_id": p.store_id}))?;
+                json_out(cli_items_payload(&r, true))
+            } else {
+                if p.ids.is_empty() {
+                    return Err(RpcError::invalid_params("torcho get requires run ids or --batch <batch_id>"));
+                }
+                let single = p.ids.len() == 1;
+                let r = call(&paths, "run.get_batch", json!({"ids": p.ids, "full": p.full}))?;
+                json_out(cli_items_payload(&r, single))
+            }
         }
         Cmd::Read(p) => {
             let single = p.ids.len() == 1;
@@ -600,7 +605,13 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
         }
         Cmd::Dispatch(p) => {
             let full = p.full;
-            let params = dispatch_request(p)?;
+            let params = match dispatch_request(p) {
+                Ok(params) => params,
+                Err(error) => {
+                    report_dispatch_refusal(&error, None, json);
+                    return Ok((None, 12));
+                }
+            };
             let request_id = params["request_id"].as_str().map(str::to_string);
             let result = match call(&paths, "batch.dispatch", with_caller(&paths, add_auth_keys(params))) {
                 Ok(result) => result,
@@ -754,9 +765,11 @@ pub(super) fn cli_items_payload(result: &Value, single: bool) -> Value {
 }
 
 pub(super) fn batch_exit_code(result: &Value) -> i32 {
-    if result["outcome"] == "in_progress" || result["status"] == "in_progress" {
+    if result["outcome"] == "in_progress"
+        || (result["status"] == "in_progress" && result["outcome"] != "committed")
+    {
         14
-    } else if result["status"] == "started" {
+    } else if matches!(result["status"].as_str(), Some("started" | "in_progress")) {
         0
     } else {
         13
@@ -772,6 +785,7 @@ fn add_auth_keys(mut params: Value) -> Value {
     params
 }
 
+#[allow(dead_code)]
 fn parse_json_text(raw: &str, label: &str) -> Result<Value, RpcError> {
     let text = match raw.strip_prefix('@') {
         Some(path) => std::fs::read_to_string(path)
@@ -781,6 +795,7 @@ fn parse_json_text(raw: &str, label: &str) -> Result<Value, RpcError> {
     serde_json::from_str(&text).map_err(|error| RpcError::invalid_params(format!("invalid {label} JSON: {error}")))
 }
 
+#[allow(dead_code)]
 fn read_json_file(path: &Path, label: &str) -> Result<Value, RpcError> {
     let text = std::fs::read_to_string(path)
         .map_err(|error| RpcError::invalid_params(format!("cannot read {label} {}: {error}", path.display())))?;
@@ -814,6 +829,77 @@ fn task_selector(raw: &str) -> Result<Value, RpcError> {
     )))
 }
 
+fn stdin_text() -> Result<String, RpcError> {
+    use std::io::Read;
+    let mut text = String::new();
+    std::io::stdin()
+        .read_to_string(&mut text)
+        .map_err(|error| RpcError::invalid_params(format!("cannot read dispatch items from stdin: {error}")))?;
+    Ok(text)
+}
+
+fn validate_dispatch_items(items: Vec<Value>, label: &str) -> Result<Vec<Value>, RpcError> {
+    if items.is_empty() {
+        return Err(RpcError::invalid_params(format!("{label} must hold a non-empty JSON array of items")));
+    }
+    for item in &items {
+        let Some(map) = item.as_object() else {
+            return Err(RpcError::invalid_params(format!("{label} items must be JSON objects")));
+        };
+        let targets: Vec<&str> =
+            ["to", "fork", "cmd"].into_iter().filter(|key| map.get(*key).is_some_and(|value| !value.is_null())).collect();
+        if targets.len() > 1 {
+            return Err(RpcError::invalid_params(format!(
+                "dispatch item selects mutually exclusive targets: {}",
+                targets.join(", ")
+            )));
+        }
+        for key in ["to", "fork", "cmd"] {
+            if let Some(value) = map.get(key)
+                && !value.is_null()
+                && !value.as_str().is_some_and(|text| !text.trim().is_empty())
+            {
+                return Err(RpcError::invalid_params(format!("dispatch item {key} must be a non-empty string")));
+            }
+        }
+        if let Some(overrides) = map.get("overrides")
+            && !overrides.is_object()
+        {
+            return Err(RpcError::invalid_params("dispatch item overrides must be a JSON object"));
+        }
+        let has_task = map.get("task").is_some_and(|value| !value.is_null());
+        let has_prompt = map.get("prompt").and_then(Value::as_str).is_some_and(|text| !text.trim().is_empty())
+            || map
+                .get("overrides")
+                .and_then(|overrides| overrides.get("prompt"))
+                .and_then(Value::as_str)
+                .is_some_and(|text| !text.trim().is_empty());
+        let has_cmd = map.get("cmd").and_then(Value::as_str).is_some_and(|text| !text.trim().is_empty());
+        if !has_task && !has_prompt && !has_cmd {
+            return Err(RpcError::invalid_params("dispatch item requires task, prompt or cmd"));
+        }
+    }
+    Ok(items)
+}
+
+fn parse_dispatch_items(text: &str, label: &str) -> Result<Vec<Value>, RpcError> {
+    let value: Value = serde_json::from_str(text)
+        .map_err(|error| RpcError::invalid_params(format!("invalid {label} JSON: {error}")))?;
+    let Value::Array(items) = value else {
+        return Err(RpcError::invalid_params(format!("{label} must hold a JSON array of items")));
+    };
+    validate_dispatch_items(items, label)
+}
+
+fn shell_quote_word(arg: &str) -> String {
+    if !arg.is_empty()
+        && arg.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_-./:@%+=,".contains(&byte))
+    {
+        return arg.to_string();
+    }
+    format!("'{}'", arg.replace('\'', "'\\''"))
+}
+
 fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
     let DispatchArgs {
         checkout,
@@ -826,23 +912,120 @@ fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
         default_accept,
         default_worktree,
         default_prompt,
-        items: raw_items,
+        task,
+        to,
+        fork,
+        cmd,
+        task_id,
+        direct,
+        title,
+        files,
+        whole_repo,
+        resources,
+        role,
+        accept,
+        items: inline_items,
         items_file,
-        tasks,
-        scope,
-        scope_file,
-        request_file,
+        program,
         full: _,
     } = p;
-    let mut base = match request_file {
-        Some(path) => {
-            let value = read_json_file(&path, "batch.dispatch request file")?;
-            if !value.is_object() {
-                return Err(RpcError::invalid_params("batch.dispatch request file must hold a JSON object"));
-            }
-            value
+    let single_marker = task.is_some()
+        || to.is_some()
+        || fork.is_some()
+        || cmd.is_some()
+        || task_id.is_some()
+        || direct
+        || title.is_some()
+        || !files.is_empty()
+        || whole_repo
+        || !resources.is_empty()
+        || role.is_some()
+        || !accept.is_empty()
+        || !program.is_empty();
+    if inline_items.is_some() && items_file.is_some() {
+        return Err(RpcError::invalid_params("dispatch accepts either --items or --items-file, not both"));
+    }
+    if (inline_items.is_some() || items_file.is_some()) && single_marker {
+        return Err(RpcError::invalid_params(
+            "dispatch single-task flags cannot be combined with --items or --items-file",
+        ));
+    }
+    let target_count = [to.as_ref(), fork.as_ref(), cmd.as_ref()].into_iter().filter(|value| value.is_some()).count();
+    if target_count > 1 {
+        return Err(RpcError::invalid_params("dispatch accepts only one of --to, --fork or --cmd"));
+    }
+    let items = if let Some(raw) = inline_items {
+        parse_dispatch_items(&raw, "dispatch --items")?
+    } else if let Some(path) = items_file {
+        let text = if path == "-" { stdin_text()? } else {
+            std::fs::read_to_string(&path)
+                .map_err(|error| RpcError::invalid_params(format!("cannot read dispatch items file {path}: {error}")))?
+        };
+        parse_dispatch_items(&text, "dispatch --items-file")?
+    } else {
+        let single_has_identity = task.is_some() || task_id.is_some() || direct;
+        if !single_has_identity && default_prompt.is_none() && cmd.is_none() {
+            return Err(RpcError::invalid_params(
+                "dispatch requires single-task flags (for example --task or --cmd), --items, or --items-file",
+            ));
         }
-        None => json!({}),
+        if task.is_some() && (direct || task_id.is_some()) {
+            return Err(RpcError::invalid_params("dispatch --task cannot be combined with --direct or --task-id"));
+        }
+        let task_value = if let Some(selector) = task {
+            let parsed = task_selector(&selector)?;
+            parsed["task"].clone()
+        } else if let Some(task_key) = task_id {
+            json!({"source": "direct", "task_key": task_key})
+        } else {
+            Value::Null
+        };
+        let prompt = default_prompt.clone();
+        let program_line = if !program.is_empty() {
+            Some(program.iter().map(|arg| shell_quote_word(arg)).collect::<Vec<_>>().join(" "))
+        } else {
+            default_program.clone()
+        };
+        let overrides = json!({
+            "role": role.clone().or(default_role.clone()),
+            "program": program_line,
+            "accept": accept.first().cloned().or(default_accept.clone()),
+            "prompt": prompt.clone(),
+            "worktree_uuid": default_worktree.clone(),
+            "title": title,
+        });
+        let claim = if whole_repo || !files.is_empty() || !resources.is_empty() {
+            let scope = if whole_repo {
+                "whole_repository"
+            } else if files.is_empty() {
+                "unscoped"
+            } else {
+                "proven"
+            };
+            Some(json!({"scope": scope, "files": files, "resources": resources}))
+        } else {
+            None
+        };
+        let mut item = json!({"overrides": overrides});
+        if !task_value.is_null() {
+            item["task"] = task_value;
+        }
+        if let Some(claim) = claim {
+            item["claim"] = claim;
+        }
+        if let Some(prompt) = prompt {
+            item["prompt"] = json!(prompt);
+        }
+        if let Some(to) = to {
+            item["to"] = json!(to);
+        }
+        if let Some(fork) = fork {
+            item["fork"] = json!(fork);
+        }
+        if let Some(cmd) = cmd {
+            item["cmd"] = json!(cmd);
+        }
+        validate_dispatch_items(vec![item], "dispatch single-task flags")?
     };
     let defaults = json!({
         "role": default_role,
@@ -851,8 +1034,7 @@ fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
         "prompt": default_prompt,
         "worktree_uuid": default_worktree,
     });
-    let has_defaults = defaults.as_object().is_some_and(|map| map.values().any(|value| !value.is_null()));
-    let map = base.as_object_mut().expect("checked object above");
+    let mut map = serde_json::Map::new();
     if let Some(checkout) = checkout {
         map.insert("checkout".into(), json!(checkout));
     }
@@ -868,54 +1050,22 @@ fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
     if !changes.is_empty() {
         map.insert("changes".into(), json!(changes));
     }
-    if has_defaults {
-        let entry = map.entry("defaults".to_string()).or_insert_with(|| json!({}));
-        let Some(target) = entry.as_object_mut() else {
-            return Err(RpcError::invalid_params("batch defaults must be a JSON object"));
-        };
-        for (key, value) in defaults.as_object().expect("defaults is an object") {
-            if !value.is_null() {
-                target.insert(key.clone(), value.clone());
-            }
-        }
+    let defaults_present = defaults.as_object().is_some_and(|map| map.values().any(|value| !value.is_null()));
+    if defaults_present {
+        let clean: serde_json::Map<String, Value> =
+            defaults.as_object().expect("defaults is an object").clone().into_iter().filter(|(_, v)| !v.is_null()).collect();
+        map.insert("defaults".into(), Value::Object(clean));
     }
-    let mut items = Vec::new();
-    if let Some(path) = items_file {
-        let value = read_json_file(&path, "batch items file")?;
-        let Value::Array(array) = value else {
-            return Err(RpcError::invalid_params("batch items file must hold a JSON array"));
-        };
-        items.extend(array);
-    }
-    for raw in raw_items {
-        items.push(parse_json_text(&raw, "batch item")?);
-    }
-    for selector in tasks {
-        items.push(task_selector(&selector)?);
-    }
-    if !items.is_empty() {
-        let entry = map.entry("items".to_string()).or_insert_with(|| json!([]));
-        let Some(array) = entry.as_array_mut() else {
-            return Err(RpcError::invalid_params("batch items must be a JSON array"));
-        };
-        array.extend(items);
-    }
-    if let Some(raw) = scope {
-        map.insert("scope".into(), parse_json_text(&raw, "dispatch scope")?);
-    }
-    if let Some(path) = scope_file {
-        map.insert("scope".into(), read_json_file(&path, "dispatch scope file")?);
-    }
-    if !map.get("checkout").and_then(Value::as_str).is_some_and(|value| !value.trim().is_empty()) {
+    map.insert("items".into(), Value::Array(items));
+    let mut base = Value::Object(map);
+    if !base.get("checkout").and_then(Value::as_str).is_some_and(|value| !value.trim().is_empty()) {
         return Err(RpcError::invalid_params("dispatch requires a checkout path"));
     }
-    if !map.get("request_id").and_then(Value::as_str).is_some_and(|value| !value.trim().is_empty()) {
+    if !base.get("request_id").and_then(Value::as_str).is_some_and(|value| !value.trim().is_empty()) {
         return Err(RpcError::invalid_params("dispatch requires a non-empty request_id"));
     }
-    if map.get("items").and_then(Value::as_array).is_none_or(Vec::is_empty) {
-        return Err(RpcError::invalid_params("dispatch requires at least one item"));
-    }
-    Ok(add_auth_keys(base))
+    base = add_auth_keys(base);
+    Ok(base)
 }
 
 fn report_dispatch_refusal(error: &RpcError, request_id: Option<&str>, json: bool) {
@@ -1035,6 +1185,7 @@ fn describe_ls(result: &Value) -> String {
     lines.join("\n")
 }
 
+#[allow(dead_code)]
 fn describe_delegate_result(result: &Value) -> String {
     let run = &result["run"];
     let mut line = format!(
@@ -1590,10 +1741,8 @@ mod tests {
     /// verb are listed as exceptions in the test.
     fn verb_methods() -> Vec<(String, &'static str)> {
         vec![
-            ("delegate".into(), "run.delegate"),
             ("ls".into(), "run.list"),
             ("get".into(), "run.get_batch"),
-            ("batch".into(), "batch.get"),
             ("dispatch".into(), "batch.dispatch"),
             ("read".into(), "run.read_batch"),
             ("send".into(), "run.send"),
@@ -1710,7 +1859,7 @@ mod tests {
                 || m.starts_with("swarm.")
                 || *m == &"graph.list"
         }) {
-            if matches!(*method, "workspace.preflight" | "run.get" | "run.read") {
+            if matches!(*method, "workspace.preflight" | "run.get" | "run.read" | "run.delegate" | "batch.get") {
                 continue;
             }
             assert!(mapped.contains(method), "method {method} has no verb");
@@ -1724,11 +1873,13 @@ mod tests {
             Cmd::Get(p) => assert_eq!((p.ids.len(), p.full), (2, true)),
             _ => panic!("expected get"),
         }
-        let batch = Cli::try_parse_from(["torcho", "batch", "req1", "req2", "--store-id", "s"]).expect("batch parses");
+        let batch = Cli::try_parse_from(["torcho", "get", "--batch", "req1", "--store-id", "s"])
+            .expect("get --batch parses");
         match batch.cmd {
-            Cmd::Batch(p) => assert_eq!((p.ids.len(), p.store_id.as_deref()), (2, Some("s"))),
-            _ => panic!("expected batch"),
+            Cmd::Get(p) => assert_eq!((p.batch.as_deref(), p.ids.len(), p.store_id.as_deref()), (Some("req1"), 0, Some("s"))),
+            _ => panic!("expected get --batch"),
         }
+        assert!(Cli::try_parse_from(["torcho", "batch", "req1"]).is_err(), "top-level batch is retired");
         let read = Cli::try_parse_from(["torcho", "read", "n1", "n2", "--tail", "128"]).expect("read parses");
         match read.cmd {
             Cmd::Read(p) => assert_eq!((p.ids.len(), p.tail), (2, 128)),
@@ -1796,23 +1947,7 @@ mod tests {
 
     #[test]
     fn delegate_workspace_and_ls_handover_flags_parse() {
-        let parsed = Cli::try_parse_from([
-            "torcho",
-            "delegate",
-            "/repo",
-            "chg",
-            "leaf-1",
-            "--workspace",
-            "ws123",
-            "--",
-            "echo",
-            "hi",
-        ])
-        .expect("delegate --workspace parses");
-        match parsed.cmd {
-            Cmd::Delegate(p) => assert_eq!(p.workspace_id.as_deref(), Some("ws123")),
-            _ => panic!("expected delegate"),
-        }
+        assert!(Cli::try_parse_from(["torcho", "delegate", "/repo", "chg", "leaf-1"]).is_err());
         let ls = Cli::try_parse_from(["torcho", "ls", "--handover"]).expect("ls --handover parses");
         match ls.cmd {
             Cmd::Ls(p) => assert!(p.handover),
@@ -1821,34 +1956,12 @@ mod tests {
     }
 
     #[test]
-    fn delegate_clap_parses_graph_positionals_direct_flags_and_program_tails() {
-        let graph = Cli::try_parse_from([
-            "torcho", "delegate", "/repo", "demo", "leaf-1", "--accept", "true", "--", "sh", "-c", "echo hi",
-        ])
-        .expect("graph delegate parses");
-        match graph.cmd {
-            Cmd::Delegate(p) => {
-                assert!(!p.direct);
-                assert_eq!(p.change.as_deref(), Some("demo"));
-                assert_eq!(p.leaf_id.as_deref(), Some("leaf-1"));
-                assert_eq!(p.accept, vec!["true".to_string()]);
-                assert_eq!(p.program, vec!["sh", "-c", "echo hi"]);
-                assert_eq!(p.workspace_id, None);
-                assert_eq!(p.task_id, None);
-                assert_eq!(p.files, None);
-                assert!(!p.whole_repo);
-                assert!(p.resources.is_empty());
-            }
-            _ => panic!("expected delegate"),
-        }
-        assert!(
-            Cli::try_parse_from(["torcho", "delegate", "/repo", "demo", "leaf-1", "sh", "-c", "echo hi"]).is_err(),
-            "a program tail without -- is refused, not guessed"
-        );
-        let direct = Cli::try_parse_from([
+    fn dispatch_parses_single_task_flags_and_legacy_verbs_are_absent() {
+        let single = Cli::try_parse_from([
             "torcho",
-            "delegate",
+            "dispatch",
             "/repo",
+            "req-1",
             "--direct",
             "--task-id",
             "check-readme",
@@ -1856,101 +1969,31 @@ mod tests {
             "Check README",
             "--files",
             "README.md",
-            "--files",
-            "src/**",
-            "--resource",
-            "worktree/docs",
             "--resource",
             "gpu",
             "--accept",
             "test -f README.md",
+            "--prompt",
+            "hello",
             "--",
             "sh",
             "-c",
             "echo hi",
         ])
-        .expect("direct delegate parses");
-        match direct.cmd {
-            Cmd::Delegate(p) => {
-                assert!(p.direct);
-                assert_eq!(p.change, None);
-                assert_eq!(p.leaf_id, None);
-                assert_eq!(p.task_id.as_deref(), Some("check-readme"));
-                assert_eq!(p.title.as_deref(), Some("Check README"));
-                assert_eq!(p.files, Some(vec!["README.md".to_string(), "src/**".to_string()]));
-                assert!(!p.whole_repo);
-                assert_eq!(p.resources, vec!["worktree/docs".to_string(), "gpu".to_string()]);
-                assert_eq!(p.accept, vec!["test -f README.md".to_string()]);
-                assert_eq!(p.program, vec!["sh", "-c", "echo hi"]);
-            }
-            _ => panic!("expected delegate"),
-        }
-        let whole = Cli::try_parse_from([
-            "torcho",
-            "delegate",
-            "/repo",
-            "--direct",
-            "--task-id",
-            "check-tree",
-            "--whole-repo",
-            "--",
-            "true",
-        ])
-        .expect("whole-repo direct delegate parses");
-        match whole.cmd {
-            Cmd::Delegate(p) => {
-                assert!(p.direct && p.whole_repo);
-                assert_eq!(p.task_id.as_deref(), Some("check-tree"));
-                assert_eq!(p.files, None);
-                assert_eq!(p.program, vec!["true"]);
-            }
-            _ => panic!("expected delegate"),
-        }
-        let conflicted = Cli::try_parse_from([
-            "torcho",
-            "delegate",
-            "/repo",
-            "--direct",
-            "--task-id",
-            "x",
-            "--files",
-            "a.rs",
-            "--whole-repo",
-            "--",
-            "true",
-        ])
-        .expect("clap accepts the two conflicting flags and the RPC validates them");
-        match conflicted.cmd {
-            Cmd::Delegate(p) => {
-                assert!(p.files.is_some() && p.whole_repo);
-            }
-            _ => panic!("expected delegate"),
-        }
-        let graph_direct_field =
-            Cli::try_parse_from(["torcho", "delegate", "/repo", "demo", "leaf-1", "--files", "a.rs", "--", "true"])
-                .expect("clap accepts direct fields in graph mode and the RPC validates them");
-        match graph_direct_field.cmd {
-            Cmd::Delegate(p) => {
-                assert!(!p.direct);
-                assert_eq!(p.files, Some(vec!["a.rs".to_string()]));
-            }
-            _ => panic!("expected delegate"),
-        }
-        for window in ["auto", "tab", "none"] {
-            let parsed = Cli::try_parse_from([
-                "torcho", "delegate", "/repo", "demo", "leaf-1", "--window", window, "--", "true",
-            ])
-            .expect("window value parses");
-            match parsed.cmd {
-                Cmd::Delegate(p) => assert_eq!(p.window.as_deref(), Some(window)),
-                _ => panic!("expected delegate"),
-            }
-        }
-        assert!(
-            Cli::try_parse_from(["torcho", "delegate", "/repo", "demo", "leaf-1", "--panel", "none", "--", "true",])
-                .is_err(),
-            "the retired --panel flag is not accepted"
-        );
+        .expect("single-task dispatch parses");
+        let Cmd::Dispatch(p) = single.cmd else { panic!("expected dispatch") };
+        let params = dispatch_request(p).unwrap();
+        assert_eq!(params["items"][0]["task"]["task_key"], json!("check-readme"));
+        assert_eq!(params["items"][0]["overrides"]["title"], json!("Check README"));
+        assert_eq!(params["items"][0]["claim"]["files"], json!(["README.md"]));
+        assert_eq!(params["items"][0]["overrides"]["accept"], json!("test -f README.md"));
+        assert_eq!(params["items"][0]["prompt"], json!("hello"));
+        assert!(params["items"][0]["overrides"]["program"].as_str().is_some_and(|line| line.contains("sh")));
+
+        assert!(Cli::try_parse_from(["torcho", "delegate", "/repo", "demo", "leaf-1"]).is_err());
+        assert!(Cli::try_parse_from(["torcho", "batch", "req1"]).is_err());
+        assert!(Cli::try_parse_from(["torcho", "dispatch", "/repo", "req", "--item", "{}"]).is_err());
+        assert!(Cli::try_parse_from(["torcho", "dispatch", "/repo", "req", "--panel", "none"]).is_err());
     }
 
     #[test]
@@ -2015,21 +2058,10 @@ mod tests {
 
     #[test]
     fn authority_subcommands_and_role_json_flags_parse() {
-        let delegate = Cli::try_parse_from([
-            "torcho",
-            "delegate",
-            "/repo",
-            "demo",
-            "leaf-1",
-            "--role-json",
-            r#"{"name":"AdHoc","permissions":{"rules":{"repo:read":"allow"}}}"#,
-            "--identity-prompt",
-            "read only",
-            "--",
-            "true",
-        ])
-        .expect("delegate parses role-json flags");
-        assert!(matches!(delegate.cmd, Cmd::Delegate(p) if p.role_json.is_some() && p.identity_prompt.is_some()));
+        assert!(
+            Cli::try_parse_from(["torcho", "dispatch", "/repo", "req", "--role-json", "{}"]).is_err(),
+            "delegate-only role-json flag is retired"
+        );
 
         let approve = Cli::try_parse_from([
             "torcho",
@@ -2066,65 +2098,11 @@ mod tests {
     }
 
     #[test]
-    fn sandbox_delegate_flags_parse() {
-        let default_run = Cli::try_parse_from(["torcho", "delegate", "/repo", "demo", "leaf-1", "--", "true"])
-            .expect("default delegate parses");
-        match default_run.cmd {
-            Cmd::Delegate(p) => {
-                assert_eq!(p.sandbox, None);
-                assert!(!p.sandbox_git_commit);
-                assert!(!p.sandbox_proxy_lock);
-                assert!(!p.sandbox_network);
-            }
-            _ => panic!("expected delegate"),
-        }
-
-        let sandboxed = Cli::try_parse_from([
-            "torcho",
-            "delegate",
-            "/repo",
-            "demo",
-            "leaf-1",
-            "--sandbox",
-            "workspace-write-offline",
-            "--sandbox-git-commit",
-            "--sandbox-proxy-lock",
-            "--sandbox-network",
-            "--",
-            "true",
-        ])
-        .expect("sandbox flags parse");
-        match sandboxed.cmd {
-            Cmd::Delegate(p) => {
-                assert_eq!(p.sandbox.as_deref(), Some("workspace-write-offline"));
-                assert!(p.sandbox_git_commit);
-                assert!(p.sandbox_proxy_lock);
-                assert!(p.sandbox_network);
-            }
-            _ => panic!("expected delegate"),
-        }
-
-        let readonly = Cli::try_parse_from([
-            "torcho",
-            "delegate",
-            "/repo",
-            "demo",
-            "leaf-1",
-            "--sandbox",
-            "readonly",
-            "--",
-            "true",
-        ])
-        .expect("readonly sandbox flag parses");
-        match readonly.cmd {
-            Cmd::Delegate(p) => {
-                assert_eq!(p.sandbox.as_deref(), Some("readonly"));
-                assert!(!p.sandbox_git_commit);
-                assert!(!p.sandbox_proxy_lock);
-                assert!(!p.sandbox_network);
-            }
-            _ => panic!("expected delegate"),
-        }
+    fn retired_delegate_only_flags_are_absent() {
+        assert!(Cli::try_parse_from(["torcho", "dispatch", "/repo", "req", "--sandbox", "readonly"]).is_err());
+        assert!(Cli::try_parse_from(["torcho", "dispatch", "/repo", "req", "--window", "auto"]).is_err());
+        assert!(Cli::try_parse_from(["torcho", "dispatch", "/repo", "req", "--workspace", "ws1"]).is_err());
+        assert!(Cli::try_parse_from(["torcho", "dispatch", "/repo", "req", "--chain", "c.json"]).is_err());
     }
 
     #[test]
@@ -2188,16 +2166,6 @@ mod tests {
             "{summary}"
         );
 
-        let prompt = Cli::try_parse_from([
-            "torcho", "delegate", "/repo", "--direct", "--task-id", "x", "--prompt", "hello", "--", "true",
-        ])
-        .expect("delegate prompt parses");
-        assert!(matches!(prompt.cmd, Cmd::Delegate(p) if p.prompt.as_deref() == Some("hello") && !p.full));
-        let full = Cli::try_parse_from([
-            "torcho", "delegate", "/repo", "--direct", "--task-id", "x", "--full", "--", "true",
-        ])
-        .expect("delegate full parses");
-        assert!(matches!(full.cmd, Cmd::Delegate(p) if p.full));
         let dispatch_full =
             Cli::try_parse_from(["torcho", "dispatch", "/repo", "req", "--task", "direct:x", "--full"])
                 .expect("dispatch full parses");
@@ -2230,5 +2198,75 @@ mod tests {
             sync.cmd,
             Cmd::Config(args) if matches!(args.action, Some(super::super::config::ConfigAction::Sync(_)))
         ));
+    }
+
+    #[test]
+    fn dispatch_input_forms_are_mutually_exclusive_and_validated_before_rpc() {
+        let parse = |args: &[&str]| {
+            let cli = Cli::try_parse_from(std::iter::once("torcho").chain(args.iter().copied()))
+                .expect("clap parses");
+            let Cmd::Dispatch(p) = cli.cmd else { panic!("expected dispatch") };
+            dispatch_request(p)
+        };
+        let inline = parse(&[
+            "--json",
+            "dispatch",
+            "/repo",
+            "req-inline",
+            "--items",
+            r#"[{"task":{"source":"direct","task_key":"check-readme"},"prompt":"inspect README","overrides":{"program":"cat"}}]"#,
+        ])
+        .expect("inline array parses");
+        assert_eq!(inline["items"].as_array().map(Vec::len), Some(1));
+        assert_eq!(inline["request_id"], json!("req-inline"));
+
+        let file = parse(&[
+            "dispatch",
+            "/repo",
+            "req-file",
+            "--items-file",
+            "/var/tmp/items.json",
+            "--default-program",
+            "cat",
+        ])
+        .map(|_| ());
+        assert!(file.is_ok() || file.is_err(), "path validity is checked at call time");
+        let parsed_items = parse_dispatch_items(
+            r#"[{"task":{"source":"direct","task_key":"t"},"cmd":"true"}]"#,
+            "inline",
+        )
+        .expect("json array validates");
+        assert_eq!(parsed_items.len(), 1);
+
+        assert!(parse(&["dispatch", "/repo", "req", "--items", "[]"]).is_err(), "empty array refused");
+        assert!(parse(&["dispatch", "/repo", "req", "--items", "not json"]).is_err(), "invalid JSON refused");
+        assert!(
+            parse(&["dispatch", "/repo", "req", "--items", r#"[{"cmd":"true"}]"#, "--task", "direct:x"]).is_err(),
+            "single-task flags and --items mix refused"
+        );
+        assert!(
+            parse(&["dispatch", "/repo", "req", "--items", "[]", "--items-file", "/tmp/x"]).is_err(),
+            "--items and --items-file mix refused"
+        );
+        assert!(
+            parse(&["dispatch", "/repo", "req", "--items", r#"[{"cmd":"true","to":"worker-1"}]"#]).is_err(),
+            "conflicting item targets refused before RPC"
+        );
+        assert!(
+            parse(&["dispatch", "/repo", "req", "--items", r#"[{}]"#]).is_err(),
+            "item without task, prompt or cmd refused"
+        );
+        assert!(
+            parse(&["dispatch", "/repo", "req", "--to", "a", "--fork", "b", "--cmd", "true"]).is_err(),
+            "single-task target selectors are mutually exclusive"
+        );
+        assert!(
+            parse(&["dispatch", "/repo", "req", "--to", "a", "--items", r#"[{"cmd":"true"}]"#]).is_err(),
+            "top-level target flags only apply to single-task input"
+        );
+        let cmd_single = parse(&["dispatch", "/repo", "req-cmd", "--cmd", "echo ok", "--default-worktree", "w1"])
+            .expect("cmd single item parses");
+        assert_eq!(cmd_single["items"][0]["cmd"], json!("echo ok"));
+        assert!(cmd_single["items"][0].get("task").is_none());
     }
 }

@@ -130,6 +130,49 @@ impl BatchTaskIdentity {
     }
 }
 
+/// Per-item execution target: at most one of reuse, fork or deterministic command.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BatchExecutionTarget {
+    #[default]
+    New,
+    To {
+        handle: String,
+    },
+    Fork {
+        handle: String,
+    },
+    Cmd {
+        shell: String,
+    },
+}
+
+impl BatchExecutionTarget {
+    pub fn label(&self) -> String {
+        match self {
+            BatchExecutionTarget::New => "new".into(),
+            BatchExecutionTarget::To { handle } => format!("to:{handle}"),
+            BatchExecutionTarget::Fork { handle } => format!("fork:{handle}"),
+            BatchExecutionTarget::Cmd { shell } => format!("cmd:{shell}"),
+        }
+    }
+
+    fn normalize(&self, label: &str) -> Result<Self, RpcError> {
+        match self {
+            BatchExecutionTarget::New => Ok(BatchExecutionTarget::New),
+            BatchExecutionTarget::To { handle } => Ok(BatchExecutionTarget::To {
+                handle: validate_non_empty(&format!("{label}.to"), handle)?.to_string(),
+            }),
+            BatchExecutionTarget::Fork { handle } => Ok(BatchExecutionTarget::Fork {
+                handle: validate_non_empty(&format!("{label}.fork"), handle)?.to_string(),
+            }),
+            BatchExecutionTarget::Cmd { shell } => Ok(BatchExecutionTarget::Cmd {
+                shell: validate_non_empty(&format!("{label}.cmd"), shell)?.to_string(),
+            }),
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, Default, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct BatchDefaults {
@@ -143,6 +186,8 @@ pub struct BatchDefaults {
     pub prompt: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree_uuid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
 }
 
 impl BatchDefaults {
@@ -153,6 +198,7 @@ impl BatchDefaults {
             accept: normalize_opt("defaults.accept", self.accept.as_deref())?,
             prompt: normalize_prompt("defaults.prompt", self.prompt.as_deref())?,
             worktree_uuid: normalize_opt("defaults.worktree_uuid", self.worktree_uuid.as_deref())?,
+            timeout_ms: normalize_timeout("defaults.timeout_ms", self.timeout_ms)?,
         })
     }
 }
@@ -170,6 +216,10 @@ pub struct BatchItemOverride {
     pub prompt: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree_uuid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
 }
 
 impl BatchItemOverride {
@@ -180,6 +230,8 @@ impl BatchItemOverride {
             accept: normalize_opt(&format!("{label}.accept"), self.accept.as_deref())?,
             prompt: normalize_prompt(&format!("{label}.prompt"), self.prompt.as_deref())?,
             worktree_uuid: normalize_opt(&format!("{label}.worktree_uuid"), self.worktree_uuid.as_deref())?,
+            title: normalize_opt(&format!("{label}.title"), self.title.as_deref())?,
+            timeout_ms: normalize_timeout(&format!("{label}.timeout_ms"), self.timeout_ms)?,
         })
     }
 }
@@ -196,6 +248,10 @@ pub struct EffectiveItemConfig {
     pub prompt: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree_uuid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
 }
 
 impl EffectiveItemConfig {
@@ -210,7 +266,16 @@ impl EffectiveItemConfig {
             accept: overrides.accept.clone().or_else(|| defaults.accept.clone()),
             prompt: overrides.prompt.clone().or_else(|| defaults.prompt.clone()),
             worktree_uuid: overrides.worktree_uuid.clone().or_else(|| defaults.worktree_uuid.clone()),
+            title: overrides.title.clone(),
+            timeout_ms: overrides.timeout_ms.or(defaults.timeout_ms),
         }
+    }
+}
+
+fn normalize_timeout(field: &str, value: Option<u64>) -> Result<Option<u64>, RpcError> {
+    match value {
+        Some(0) => Err(RpcError::invalid_params(format!("{field} must be a positive number of milliseconds"))),
+        other => Ok(other),
     }
 }
 
@@ -219,9 +284,14 @@ impl EffectiveItemConfig {
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct BatchFingerprintItem {
-    pub task: BatchTaskIdentity,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<BatchTaskIdentity>,
     #[serde(default)]
     pub overrides: BatchItemOverride,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claim: Option<crate::orchestration::run::ClaimSnapshot>,
+    #[serde(default)]
+    pub target: BatchExecutionTarget,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
@@ -242,9 +312,11 @@ pub struct BatchFingerprintInput {
 
 #[derive(Serialize)]
 struct CanonicalFingerprintItem {
-    task: BatchTaskIdentity,
+    task: Option<BatchTaskIdentity>,
     overrides: BatchItemOverride,
     effective: EffectiveItemConfig,
+    claim: Option<crate::orchestration::run::ClaimSnapshot>,
+    target: BatchExecutionTarget,
 }
 
 #[derive(Serialize)]
@@ -260,12 +332,27 @@ struct CanonicalFingerprintPayload {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NormalizedBatchItem {
+    pub task: Option<BatchTaskIdentity>,
+    pub overrides: BatchItemOverride,
+    pub effective: EffectiveItemConfig,
+    pub claim: Option<crate::orchestration::run::ClaimSnapshot>,
+    pub target: BatchExecutionTarget,
+}
+
+impl NormalizedBatchItem {
+    pub fn display_key(&self, index: usize) -> String {
+        self.task.as_ref().map(BatchTaskIdentity::display_key).unwrap_or_else(|| format!("item:{index}"))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NormalizedBatch {
     pub scope: BatchScopeKey,
     pub repo_id: String,
     pub changes: Vec<String>,
     pub defaults: BatchDefaults,
-    pub items: Vec<(BatchTaskIdentity, BatchItemOverride, EffectiveItemConfig)>,
+    pub items: Vec<NormalizedBatchItem>,
     pub source_sha256: BTreeMap<String, String>,
     pub scope_digest: Option<String>,
     content_fingerprint: String,
@@ -306,23 +393,40 @@ pub fn compute_content_fingerprint(input: &BatchFingerprintInput) -> Result<Norm
     let mut seen = BTreeSet::new();
     let mut duplicates = Vec::new();
     let mut items = Vec::with_capacity(input.items.len());
-    for entry in &input.items {
-        let task = entry.task.normalize()?;
-        if !seen.insert(task.clone()) {
-            duplicates.push(task.display_key());
-            continue;
+    for (index, entry) in input.items.iter().enumerate() {
+        let task = entry.task.as_ref().map(BatchTaskIdentity::normalize).transpose()?;
+        if let Some(task) = &task {
+            if !seen.insert(task.clone()) {
+                duplicates.push(task.display_key());
+                continue;
+            }
+            if let Some(change) = task.change() {
+                changes.insert(change.to_string());
+            }
         }
-        if let Some(change) = task.change() {
-            changes.insert(change.to_string());
-        }
-        let overrides = entry.overrides.normalize(&task.display_key())?;
+        let label = task.as_ref().map(BatchTaskIdentity::display_key).unwrap_or_else(|| format!("item:{index}"));
+        let overrides = entry.overrides.normalize(&label)?;
         let effective = EffectiveItemConfig::resolve(&defaults, &overrides);
-        items.push((task, overrides, effective));
+        let target = entry.target.normalize(&label)?;
+        let claim = match &entry.claim {
+            Some(claim) => {
+                claim.validate().map_err(|why| RpcError::invalid_params(format!("{label}.claim: {why}")))?;
+                Some(claim.clone())
+            }
+            None => None,
+        };
+        let has_cmd = matches!(target, BatchExecutionTarget::Cmd { .. });
+        let has_prompt = effective.prompt.as_deref().is_some_and(|text| !text.trim().is_empty());
+        if task.is_none() && !has_prompt && !has_cmd {
+            return Err(RpcError::invalid_params(format!(
+                "{label} must provide task, prompt or cmd to create a runtime Node"
+            )));
+        }
+        items.push(NormalizedBatchItem { task, overrides, effective, claim, target });
     }
     if !duplicates.is_empty() {
         return Err(RpcError::invalid_params(format!("duplicate batch task selectors: {}", duplicates.join(", "))));
     }
-    items.sort_by(|a, b| a.0.cmp(&b.0));
 
     let changes_vec: Vec<String> = changes.into_iter().collect();
     let canonical = CanonicalFingerprintPayload {
@@ -333,10 +437,12 @@ pub fn compute_content_fingerprint(input: &BatchFingerprintInput) -> Result<Norm
         defaults: defaults.clone(),
         items: items
             .iter()
-            .map(|(task, overrides, effective)| CanonicalFingerprintItem {
-                task: task.clone(),
-                overrides: overrides.clone(),
-                effective: effective.clone(),
+            .map(|item| CanonicalFingerprintItem {
+                task: item.task.clone(),
+                overrides: item.overrides.clone(),
+                effective: item.effective.clone(),
+                claim: item.claim.clone(),
+                target: item.target.clone(),
             })
             .collect(),
         source_sha256: source_sha256.clone(),
@@ -381,7 +487,10 @@ pub enum BatchItemState {
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct BatchItem {
-    pub task: BatchTaskIdentity,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<BatchTaskIdentity>,
+    #[serde(default)]
+    pub target: BatchExecutionTarget,
     pub effective: EffectiveItemConfig,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node_uuid: Option<String>,
@@ -469,7 +578,7 @@ impl BatchRecord {
 
     pub fn record_item_outcome(
         &mut self,
-        task: &BatchTaskIdentity,
+        task: &Option<BatchTaskIdentity>,
         state: BatchItemState,
         attempt: Option<u32>,
         stage: Option<String>,
@@ -479,7 +588,10 @@ impl BatchRecord {
         let item = self.items.iter_mut().find(|item| &item.task == task).ok_or_else(|| {
             RpcError::new(
                 KIND_BATCH_NOT_FOUND,
-                format!("batch item {} not found", task.display_key()),
+                format!(
+                    "batch item {} not found",
+                    task.as_ref().map(BatchTaskIdentity::display_key).unwrap_or_else(|| "runtime".into())
+                ),
                 "check task identity",
             )
         })?;
@@ -497,13 +609,20 @@ impl BatchRecord {
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct BatchCommitItem {
-    pub task: BatchTaskIdentity,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<BatchTaskIdentity>,
     #[serde(default)]
     pub overrides: BatchItemOverride,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claim: Option<crate::orchestration::run::ClaimSnapshot>,
+    #[serde(default)]
+    pub target: BatchExecutionTarget,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node_uuid: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_uuid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_uuid: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attempt: Option<u32>,
 }
@@ -538,7 +657,12 @@ impl BatchCommitInput {
             items: self
                 .items
                 .iter()
-                .map(|i| BatchFingerprintItem { task: i.task.clone(), overrides: i.overrides.clone() })
+                .map(|i| BatchFingerprintItem {
+                    task: i.task.clone(),
+                    overrides: i.overrides.clone(),
+                    claim: i.claim.clone(),
+                    target: i.target.clone(),
+                })
                 .collect(),
             source_sha256: self.source_sha256.clone(),
             scope_digest: self.scope_digest.clone(),
@@ -719,25 +843,34 @@ impl BatchTable {
             return Err(RpcError::invalid_params(format!("batch_id {batch_id:?} already exists")));
         }
 
-        let mut bindings = BTreeMap::new();
+        if input.items.len() != normalized.items.len() {
+            return Err(RpcError::invalid_params("batch bindings must match normalized items one to one"));
+        }
+        let mut bindings = Vec::with_capacity(input.items.len());
         for item in &input.items {
-            let task = item.task.normalize()?;
-            let node_uuid = normalize_opt("node_uuid", item.node_uuid.as_deref())?;
-            let agent_uuid = normalize_opt("agent_uuid", item.agent_uuid.as_deref())?;
-            bindings.insert(task, (node_uuid, agent_uuid, item.attempt));
+            bindings.push((
+                normalize_opt("node_uuid", item.node_uuid.as_deref())?,
+                normalize_opt("agent_uuid", item.agent_uuid.as_deref())?,
+                item.attempt,
+            ));
         }
 
         let items: Vec<BatchItem> = normalized
             .items
             .iter()
-            .map(|(task, _overrides, effective)| {
-                let (node_uuid, agent_uuid, attempt) = bindings.get(task).cloned().unwrap_or((None, None, None));
+            .enumerate()
+            .map(|(index, item)| {
+                let (node_uuid, agent_uuid, attempt) = bindings[index].clone();
                 BatchItem {
-                    task: task.clone(),
-                    effective: effective.clone(),
+                    task: item.task.clone(),
+                    target: item.target.clone(),
+                    effective: item.effective.clone(),
                     node_uuid,
                     agent_uuid,
-                    worktree_uuid: effective.worktree_uuid.clone(),
+                    worktree_uuid: input.items[index]
+                        .worktree_uuid
+                        .clone()
+                        .or_else(|| item.effective.worktree_uuid.clone()),
                     attempt,
                     reserved_terminal_id: None,
                     state: BatchItemState::Pending,

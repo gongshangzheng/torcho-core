@@ -199,7 +199,7 @@ fn batch_refusal_has_zero_new_record_side_effects() {
         state_after, state_before,
         "refused batch must not create nodes, agents, batches, bindings, or terminals"
     );
-    let not_found = torcho_run(&s, &["--json", "batch", "req-refuse"]);
+    let not_found = torcho_run(&s, &["--json", "get", "--batch", "req-refuse"]);
     assert_eq!(not_found.status.code(), Some(3), "refusal leaves no batch record");
     let not_found_json = parse_output(&not_found);
     assert_eq!(not_found_json["error"]["kind"], "not_found", "{not_found_json}");
@@ -264,7 +264,7 @@ fn batch_replay_is_idempotent_and_restart_does_not_redispatch() {
     let strored =
         std::fs::read_to_string(s.root.join("state/herdr-core/test/orchestration/core-state.json")).unwrap_or_default();
     assert!(!strored.contains(COORDINATOR), "batch record must not persist the coordinator token");
-    let batch = torcho_ok(&s, &["--json", "batch", "req-replay"]);
+    let batch = torcho_ok(&s, &["--json", "get", "--batch", "req-replay"]);
     assert_eq!(batch["request_id"], "req-replay", "{batch}");
     assert_eq!(batch["batch_id"], batch_id, "{batch}");
     assert_eq!(batch["status"], "started", "{batch}");
@@ -422,7 +422,7 @@ fn post_commit_partial_failure_exits_13_and_preserves_started_sibling() {
     assert_eq!(started_wt["state"], "leased", "{preflight}");
     let started_agent = started["agent_uuid"].as_str().expect("started agent");
     assert!(started_wt["active_agents"].as_array().unwrap().iter().any(|agent| agent == started_agent), "{preflight}");
-    let batch = torcho_ok(&s, &["--json", "batch", "req-partial"]);
+    let batch = torcho_ok(&s, &["--json", "get", "--batch", "req-partial"]);
     assert_eq!(batch["status"], "partial", "{batch}");
     assert_eq!(batch["items"].as_array().unwrap().len(), 2, "{batch}");
 }
@@ -514,16 +514,17 @@ fn batch_reads_are_ordered_isolated_and_do_not_leak_tokens() {
         "{read_missing_err}"
     );
 
-    let batch_one = torcho_ok(&s, &["--json", "batch", "req-read"]);
+    let batch_one = torcho_ok(&s, &["--json", "get", "--batch", "req-read"]);
     assert_eq!(batch_one["request_id"], "req-read", "{batch_one}");
     assert_eq!(batch_one["batch_id"], batch_id, "{batch_one}");
     assert_eq!(batch_one["items"][0]["agent_uuid"], batch_agent, "{batch_one}");
     outputs.push(batch_one.to_string());
-    let batch_many = torcho_ok(&s, &["--json", "batch", "req-read", "req-read"]);
-    assert_eq!(batch_many.as_array().unwrap().len(), 2, "{batch_many}");
-    assert_eq!(batch_many[0], batch_many[1], "{batch_many}");
-    outputs.push(batch_many.to_string());
-    let batch_missing = torcho_run(&s, &["--json", "batch", "req-read", "missing-batch-a", "missing-batch-b"]);
+    let batch_repeat = torcho_ok(&s, &["--json", "get", "--batch", "req-read"]);
+    assert_eq!(batch_repeat, batch_one, "repeated get --batch reads are stable");
+    outputs.push(batch_repeat.to_string());
+    let batch_mixed = torcho_run(&s, &["--json", "get", "--batch", "req-read", &run_id]);
+    assert!(!batch_mixed.status.success(), "mixed --batch and run ids are refused");
+    let batch_missing = torcho_run(&s, &["--json", "get", "--batch", "missing-batch-a"]);
     assert_eq!(
         batch_missing.status.code(),
         Some(3),
@@ -532,11 +533,7 @@ fn batch_reads_are_ordered_isolated_and_do_not_leak_tokens() {
         String::from_utf8_lossy(&batch_missing.stderr)
     );
     let batch_missing_err = parse_output(&batch_missing);
-    let batch_missing_text = batch_missing_err.to_string();
-    assert!(
-        batch_missing_text.contains("missing-batch-a") && batch_missing_text.contains("missing-batch-b"),
-        "{batch_missing_err}"
-    );
+    assert_eq!(batch_missing_err["error"]["kind"], "not_found", "{batch_missing_err}");
 
     let graph_min = torcho_ok(&s, &["--json", "graph", "demo", "--checkout", &repo.display().to_string()]);
     assert_eq!(graph_min["change"], "demo", "{graph_min}");
@@ -606,7 +603,7 @@ fn batch_reads_are_ordered_isolated_and_do_not_leak_tokens() {
     let other = session_stopped();
     start(&other);
     for args in [
-        vec!["--json", "batch", "req-read"],
+        vec!["--json", "get", "--batch", "req-read"],
         vec!["--json", "workspace", "preflight", &w1],
         vec!["--json", "get", &run_id],
         vec!["--json", "read", &run_id, "--tail", "64"],

@@ -356,6 +356,14 @@
               "null"
             ]
           },
+          "timeout_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "worktree_uuid": {
             "type": [
               "string",
@@ -377,7 +385,21 @@
                 "type": "null"
               }
             ],
-            "description": "Frozen write-scope claim for a direct task item."
+            "description": "Frozen write-scope claim for a direct or runtime item."
+          },
+          "cmd": {
+            "description": "Run one deterministic shell command without creating an agent.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fork": {
+            "description": "Fork a new agent and worktree from this source agent handle.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "overrides": {
             "$ref": "#/components/schemas/BatchItemOverride",
@@ -391,12 +413,24 @@
             ]
           },
           "task": {
-            "$ref": "#/components/schemas/BatchTaskIdentity"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BatchTaskIdentity"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional task identity; runtime nodes may omit it and rely on prompt or cmd."
+          },
+          "to": {
+            "description": "Reuse an existing agent handle and worktree.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
-        "required": [
-          "task"
-        ],
         "type": "object"
       },
       "BatchDispatchOutcome": {
@@ -533,6 +567,75 @@
         },
         "type": "object"
       },
+      "BatchExecutionTarget": {
+        "description": "Per-item execution target: at most one of reuse, fork or deterministic command.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "new",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "handle": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "to",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "handle"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "handle": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "fork",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "handle"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "cmd",
+                "type": "string"
+              },
+              "shell": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "shell"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "BatchGetResult": {
         "properties": {
           "items": {
@@ -569,6 +672,20 @@
             ]
           },
           "role": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timeout_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "title": {
             "type": [
               "string",
               "null"
@@ -615,6 +732,33 @@
               "null"
             ]
           },
+          "duration_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "ended": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "exit_code": {
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "failure_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "node_handle": {
             "type": [
               "string",
@@ -622,6 +766,18 @@
             ]
           },
           "node_uuid": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "outcome": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "output_summary": {
             "type": [
               "string",
               "null"
@@ -642,8 +798,27 @@
           "state": {
             "$ref": "#/components/schemas/BatchItemState"
           },
+          "target": {
+            "$ref": "#/components/schemas/BatchExecutionTarget",
+            "default": {
+              "kind": "new"
+            }
+          },
           "task": {
-            "$ref": "#/components/schemas/BatchTaskIdentity"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BatchTaskIdentity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "terminal": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "worktree_uuid": {
             "type": [
@@ -653,7 +828,6 @@
           }
         },
         "required": [
-          "task",
           "state"
         ],
         "type": "object"
@@ -4179,6 +4353,33 @@
             "minimum": 0,
             "type": "integer"
           },
+          "duration_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "ended": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "exit_code": {
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "failure_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "full": {
             "anyOf": [
               {
@@ -4191,6 +4392,18 @@
           },
           "node_uuid": {
             "type": "string"
+          },
+          "outcome": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "output_summary": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "revision": {
             "format": "uint64",
@@ -4564,6 +4777,37 @@
               }
             ]
           },
+          "duration_ms": {
+            "description": "Observed run time of a deterministic command in milliseconds.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "ended": {
+            "description": "Deterministic command (cmd target) finished flag; absent for other runs.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "exit_code": {
+            "description": "Observed exit code of a deterministic command.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "failure_reason": {
+            "description": "Why a deterministic command failed (nonzero_exit, timeout, start_failed, cancelled).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "handover": {
             "anyOf": [
               {
@@ -4609,6 +4853,13 @@
             ]
           },
           "outcome": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "output_summary": {
+            "description": "Bounded, redacted tail of a deterministic command's terminal output.",
             "type": [
               "string",
               "null"

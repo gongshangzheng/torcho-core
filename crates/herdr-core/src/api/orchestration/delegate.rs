@@ -158,12 +158,12 @@ fn record_sandbox_state(
     }
 }
 
-struct ForkContext {
-    source_agent_uuid: String,
-    session: crate::orchestration::role_adapters::SessionRef,
-    launch: crate::orchestration::role_adapters::ForkLaunch,
-    checkout: PathBuf,
-    head: String,
+pub(in crate::api) struct ForkContext {
+    pub source_agent_uuid: String,
+    pub session: crate::orchestration::role_adapters::SessionRef,
+    pub launch: crate::orchestration::role_adapters::ForkLaunch,
+    pub checkout: PathBuf,
+    pub head: String,
 }
 
 fn fork_unsupported(raw: &str, why: &str) -> RpcError {
@@ -174,7 +174,7 @@ fn fork_unsupported(raw: &str, why: &str) -> RpcError {
     )
 }
 
-async fn resolve_fork(
+pub(in crate::api) async fn resolve_fork(
     core: &Core,
     raw: Option<&str>,
     through: Option<&str>,
@@ -322,7 +322,7 @@ fn fork_child_rules(
     rules
 }
 
-fn persist_fork_grant(
+pub(in crate::api) fn persist_fork_grant(
     dir: &Path,
     source_agent_uuid: &str,
     grant: &crate::orchestration::authority::PermissionGrant,

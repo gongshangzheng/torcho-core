@@ -187,9 +187,24 @@ fn omni_and_unknown_roles_are_refused_listing_legal_set_without_side_effects() {
     let mut conn = long_conn(&s);
 
     let repo_path = repo.display().to_string();
-    let cli =
-        torcho(&s, &["--json", "delegate", &repo_path, "demo", &leaf, "--role", "omni", "--", "sh", "-c", "sleep 30"]);
-    assert_eq!(cli.status.code(), Some(6), "cli omni stderr: {}", String::from_utf8_lossy(&cli.stderr));
+    let cli = torcho(
+        &s,
+        &[
+            "--json",
+            "dispatch",
+            &repo_path,
+            "req-omni",
+            "--task",
+            &format!("openspec:demo:{leaf}"),
+            "--role",
+            "omni",
+            "--",
+            "sh",
+            "-c",
+            "sleep 30",
+        ],
+    );
+    assert_eq!(cli.status.code(), Some(12), "cli omni stderr: {}", String::from_utf8_lossy(&cli.stderr));
     let err: Value = serde_json::from_slice(&cli.stderr).expect("cli error json");
     assert_eq!(err["error"]["kind"], "invalid_params", "{err}");
     for word in herdr_core::orchestration::roles::LEGAL_ROLES {

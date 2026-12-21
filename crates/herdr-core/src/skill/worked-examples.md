@@ -1,8 +1,8 @@
 ## Worked examples
 
-### Normal delegated run: delegate, wait
+### Normal dispatched run: dispatch, wait
 
-Check readiness first, then delegate one leaf with its acceptance commands.
+Check readiness first, then dispatch one leaf with its acceptance commands.
 `torcho wait` waits through `verifying` while automatic acceptance runs. It
 returns with `ended: true` as soon as the execution is `completed`, `failed`,
 `cancelled`, or `waiting`, including if it is already in one of those states.
@@ -15,7 +15,7 @@ retired. When a model decision is needed, start a decision tree on the node and 
 
 ```sh
 torcho graph <change> <checkout>
-torcho delegate <checkout> <change> <leaf_id> --role executor --accept 'cargo test' -- sh -c 'run-agent'
+torcho dispatch <checkout> <request_id> --task openspec:<change>:<leaf_id> --role executor --accept 'cargo test' --default-worktree <workspace_id> -- sh -c 'run-agent'
 torcho wait <run_id> --timeout 30
 torcho get <run_id>
 ```
@@ -49,7 +49,7 @@ the recorded claim through `ls` and `get` and wait for completion. Automatic
 acceptance moves the execution from `verifying` to `completed` (or `failed`).
 
 ```sh
-torcho delegate <checkout> --direct --task-id check-readme --title 'Check README' --files 'README.md' --resource 'worktree/docs' --accept 'test -f README.md' -- sh -c 'run-agent'
+torcho dispatch <checkout> <request_id> --direct --task-id check-readme --title 'Check README' --files 'README.md' --resource 'worktree/docs' --accept 'test -f README.md' --default-worktree <workspace_id> -- sh -c 'run-agent'
 torcho ls
 torcho get <run_id>
 torcho wait <run_id> --timeout 30
@@ -69,13 +69,14 @@ incremented capability generation.
 
 ```sh
 torcho ls --handover
-torcho delegate <checkout> <change> <leaf_id> --workspace <workspace_id> --accept 'cargo test' -- sh -c 'run-agent'
-torcho wait <run_id> --timeout 30
+torcho dispatch <checkout> <request_id> --task openspec:<change>:<leaf_id> --accept 'cargo test' --default-worktree <workspace_id> -- sh -c 'run-agent'
+torcho get --batch <request_id>
 ```
 
-If `torcho delegate --workspace` refuses with `workspace_busy`, an active run
-still holds the workspace; wait for that run to finish first instead of forcing
-a second writer onto the same tree.
+If `torcho dispatch --to <handle>` refuses with `workspace_busy` or a lease
+conflict, an active run still holds the worktree; wait for that run to finish
+first or dispatch a new item instead of forcing a second writer onto the same
+tree.
 
 An orphan handover retains the worktree and branch intact for its successor.
 When no successor is needed and the work is merged or abandoned, the
@@ -83,20 +84,17 @@ coordinator still owns physical removal through `torcho workspace preflight`
 and `torcho workspace remove` after all six gates hold; the `when_done` policy
 never deletes the worktree.
 
-### Ordered chain: delegate, wait, kill
+### Deterministic command: dispatch, get
 
-A chain carries ordered steps in a JSON file passed with `--chain`. Each step
-declares non-empty acceptance; a direct step also declares its own task and
-write scope. The program must report OSC 7501 status across turns and stay
-alive. When the final step verifies, `wait` returns `ended: true` with
-`chain_progress.complete: true` while the terminal is still live. Kill it
-explicitly and wait for automatic completion.
+A `cmd` item runs one shell command in a target worktree without creating an
+Agent. Exit code 0 moves the runtime Node from active to verifying and records
+the durable result; nonzero exit, timeout or cancellation records the failure
+reason instead and never fabricates deterministic completion.
 
 ```sh
-torcho delegate <checkout> --direct --chain steps.json -- sh -c 'run-agent'
-torcho wait <run_id> --timeout 30
-torcho kill <run_id>
-torcho wait <run_id> --timeout 30
+torcho dispatch <checkout> <request_id> --items '[{"cmd":"cargo test","overrides":{"worktree_uuid":"<workspace_id>","accept":"cargo test"}}]'
+torcho get <node_uuid>
+torcho get --batch <request_id>
 ```
 
 ### Provisioned workspace: create, preflight, merge-remove

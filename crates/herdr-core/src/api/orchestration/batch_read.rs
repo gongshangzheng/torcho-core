@@ -26,6 +26,12 @@ pub struct RunSnapshot {
     pub state: String,
     pub revision: u64,
     pub summary: Option<String>,
+    pub outcome: Option<String>,
+    pub ended: Option<bool>,
+    pub exit_code: Option<i32>,
+    pub duration_ms: Option<u64>,
+    pub output_summary: Option<String>,
+    pub failure_reason: Option<String>,
     pub full: RunView,
 }
 
@@ -46,6 +52,18 @@ pub struct RunMinimal {
     pub state: String,
     pub revision: u64,
     pub summary: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ended: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_summary: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure_reason: Option<String>,
 }
 
 fn select<'a, T>(values: &'a BTreeMap<String, T>, ids: &[String]) -> Result<Vec<&'a T>, RpcError> {
@@ -73,6 +91,12 @@ pub fn run_get_batch(
                     state: r.state.clone(),
                     revision: r.revision,
                     summary: r.summary.clone(),
+                    outcome: r.outcome.clone(),
+                    ended: r.ended,
+                    exit_code: r.exit_code,
+                    duration_ms: r.duration_ms,
+                    output_summary: r.output_summary.clone(),
+                    failure_reason: r.failure_reason.clone(),
                 },
                 full: full.then(|| r.full.clone()),
             })
@@ -82,7 +106,10 @@ pub fn run_get_batch(
 
 #[derive(Serialize, JsonSchema, Clone, Debug)]
 pub struct BatchItemView {
-    pub task: BatchTaskIdentity,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<BatchTaskIdentity>,
+    #[serde(default)]
+    pub target: crate::orchestration::batch::BatchExecutionTarget,
     pub node_uuid: Option<String>,
     pub agent_uuid: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -90,10 +117,24 @@ pub struct BatchItemView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_handle: Option<String>,
     pub worktree_uuid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<String>,
     pub attempt: Option<u32>,
     pub state: BatchItemState,
     pub stage: Option<String>,
     pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_reason: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema, Clone, Debug)]
@@ -138,15 +179,23 @@ pub fn batch_get(
                     .iter()
                     .map(|i| BatchItemView {
                         task: i.task.clone(),
+                        target: i.target.clone(),
                         node_uuid: i.node_uuid.clone(),
                         agent_uuid: i.agent_uuid.clone(),
                         node_handle: None,
                         agent_handle: None,
                         worktree_uuid: i.worktree_uuid.clone(),
+                        terminal: i.reserved_terminal_id.clone(),
                         attempt: i.attempt,
                         state: i.state,
                         stage: i.stage.clone(),
                         reason: i.reason.clone(),
+                        ended: None,
+                        outcome: None,
+                        exit_code: None,
+                        duration_ms: None,
+                        output_summary: None,
+                        failure_reason: None,
                     })
                     .collect(),
             })
@@ -288,6 +337,8 @@ fn run_snapshot(st: &State, record: &Run) -> RunSnapshot {
     let revision = state.nodes.get(&node_uuid).map(|node| node.revision).unwrap_or(0);
     let agent_uuid = agent.map(|agent| agent.agent_uuid.clone()).unwrap_or_else(|| record.run_id.clone());
     let worktree_uuid = agent.and_then(|agent| agent.worktree_uuid.clone()).or_else(|| record.workspace_id.clone());
+    let deterministic = state.deterministic_results.get(&node_uuid).cloned();
+    let full = super::run_view_in_state(Some(st), record);
     RunSnapshot {
         node_uuid,
         agent_uuid,
@@ -296,7 +347,90 @@ fn run_snapshot(st: &State, record: &Run) -> RunSnapshot {
         state: super::wire(&record.state),
         revision,
         summary: record.task.title.clone(),
-        full: super::run_view_in_state(Some(st), record),
+        outcome: deterministic.as_ref().map(|r| r.outcome.clone()),
+        ended: deterministic.as_ref().map(|r| r.ended),
+        exit_code: deterministic.as_ref().and_then(|r| r.exit_code),
+        duration_ms: deterministic.as_ref().and_then(|r| r.duration_ms),
+        output_summary: deterministic.as_ref().and_then(|r| r.output_summary.clone()),
+        failure_reason: deterministic.and_then(|r| r.failure_reason),
+        full,
+    }
+}
+
+pub(super) fn node_run_snapshot(st: &State, node: &crate::orchestration::core_sm::NodeRow) -> RunSnapshot {
+    let state = st.orchestration.core.state();
+    let item = state
+        .batches
+        .records
+        .values()
+        .flat_map(|record| record.items.iter().map(move |item| (record, item)))
+        .find(|(_, item)| item.node_uuid.as_deref() == Some(node.node_uuid.as_str()));
+    let item = item.map(|(_, item)| item);
+    let deterministic = state.deterministic_results.get(&node.node_uuid).cloned();
+    let agent = item
+        .and_then(|item| item.agent_uuid.as_deref())
+        .and_then(|id| state.agents.get(id))
+        .or_else(|| {
+            state
+                .agents
+                .values()
+                .find(|agent| agent.node_queue.iter().any(|entry| entry.node_uuid == node.node_uuid))
+        });
+    let is_cmd = item.is_some_and(|item| {
+        matches!(item.target, crate::orchestration::batch::BatchExecutionTarget::Cmd { .. })
+    });
+    let acceptance = item.and_then(|item| item.effective.accept.clone()).into_iter().collect::<Vec<_>>();
+    let full = RunView {
+        run_id: node.node_uuid.clone(),
+        attempt: node.attempt,
+        state: node.state.name().to_string(),
+        role: if is_cmd { "cmd".into() } else { "worker".into() },
+        work_role: "executor".into(),
+        acceptance,
+        survival: "ephemeral_parent".into(),
+        reclaim_policy: "when_done".into(),
+        terminal: item.and_then(|item| item.reserved_terminal_id.clone()),
+        workspace_id: item.and_then(|item| item.worktree_uuid.clone()),
+        machine: None,
+        change: String::new(),
+        leaf: String::new(),
+        source: None,
+        task_id: None,
+        title: item.and_then(|item| item.effective.title.clone()),
+        claim: None,
+        park_reason: None,
+        report_status: "unknown".into(),
+        report_location: None,
+        outcome: deterministic.as_ref().map(|r| r.outcome.clone()),
+        parent_terminal: None,
+        parent_exited_ms: None,
+        handover: None,
+        rounds: Vec::new(),
+        chain: None,
+        latest_commit: None,
+        hot_dirs: Vec::new(),
+        hot_info_error: None,
+        ended: deterministic.as_ref().map(|r| r.ended),
+        exit_code: deterministic.as_ref().and_then(|r| r.exit_code),
+        duration_ms: deterministic.as_ref().and_then(|r| r.duration_ms),
+        output_summary: deterministic.as_ref().and_then(|r| r.output_summary.clone()),
+        failure_reason: deterministic.as_ref().and_then(|r| r.failure_reason.clone()),
+    };
+    RunSnapshot {
+        node_uuid: node.node_uuid.clone(),
+        agent_uuid: agent.map(|agent| agent.agent_uuid.clone()).unwrap_or_default(),
+        worktree_uuid: item.and_then(|item| item.worktree_uuid.clone()),
+        attempt: node.attempt,
+        state: node.state.name().to_string(),
+        revision: node.revision,
+        summary: item.and_then(|item| item.effective.title.clone()),
+        outcome: full.outcome.clone(),
+        ended: full.ended,
+        exit_code: full.exit_code,
+        duration_ms: full.duration_ms,
+        output_summary: full.output_summary.clone(),
+        failure_reason: full.failure_reason.clone(),
+        full,
     }
 }
 
@@ -310,7 +444,15 @@ fn run_snapshots(st: &State) -> BTreeMap<String, RunSnapshot> {
             }
         }
     }
-    latest.into_iter().map(|(id, record)| (id.to_string(), run_snapshot(st, record))).collect()
+    let mut snapshots: BTreeMap<String, RunSnapshot> =
+        latest.into_iter().map(|(id, record)| (id.to_string(), run_snapshot(st, record))).collect();
+    for node in st.orchestration.core.state().nodes.values() {
+        if snapshots.contains_key(&node.node_uuid) {
+            continue;
+        }
+        snapshots.insert(node.node_uuid.clone(), node_run_snapshot(st, node));
+    }
+    snapshots
 }
 
 #[allow(dead_code)]
@@ -332,6 +474,28 @@ pub fn batch_get_from_core(core: Ctx<'_>, store_id: &str, ids: &[String]) -> Res
                 item.node_uuid.as_deref().and_then(|id| state.nodes.get(id)).map(|node| node.handle.clone());
             item.agent_handle =
                 item.agent_uuid.as_deref().and_then(|id| state.agents.get(id)).map(|agent| agent.handle.clone());
+            if item.terminal.is_none() {
+                item.terminal = item
+                    .node_uuid
+                    .as_deref()
+                    .and_then(|node| {
+                        state
+                            .batches
+                            .records
+                            .values()
+                            .flat_map(|record| record.items.iter())
+                            .find(|row| row.node_uuid.as_deref() == Some(node))
+                    })
+                    .and_then(|row| row.reserved_terminal_id.clone());
+            }
+            if let Some(result) = item.node_uuid.as_deref().and_then(|node| state.deterministic_results.get(node)) {
+                item.ended = Some(result.ended);
+                item.outcome = Some(result.outcome.clone());
+                item.exit_code = result.exit_code;
+                item.duration_ms = result.duration_ms;
+                item.output_summary = result.output_summary.clone();
+                item.failure_reason = result.failure_reason.clone();
+            }
         }
     }
     Ok(result)

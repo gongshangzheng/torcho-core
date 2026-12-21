@@ -307,7 +307,6 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "authority",
         "authority roles",
         "get",
-        "batch",
         "dispatch",
         "graph",
         "read",
@@ -333,7 +332,8 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
     }
     for (path, flag, takes_value) in [
         ("get", "--full", Some(false)),
-        ("batch", "--store-id", Some(true)),
+        ("get", "--batch", Some(true)),
+        ("get", "--store-id", Some(true)),
         ("graph", "--checkout", Some(true)),
         ("graph", "--full", Some(false)),
         ("read", "--tail", Some(true)),
@@ -344,12 +344,21 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         ("dispatch", "--default-program", Some(true)),
         ("dispatch", "--default-accept", Some(true)),
         ("dispatch", "--default-worktree", Some(true)),
-        ("dispatch", "--item", Some(true)),
+        ("dispatch", "--items", Some(true)),
         ("dispatch", "--items-file", Some(true)),
         ("dispatch", "--task", Some(true)),
-        ("dispatch", "--scope", Some(true)),
-        ("dispatch", "--scope-file", Some(true)),
-        ("dispatch", "--request-file", Some(true)),
+        ("dispatch", "--to", Some(true)),
+        ("dispatch", "--fork", Some(true)),
+        ("dispatch", "--cmd", Some(true)),
+        ("dispatch", "--direct", Some(false)),
+        ("dispatch", "--task-id", Some(true)),
+        ("dispatch", "--title", Some(true)),
+        ("dispatch", "--files", Some(true)),
+        ("dispatch", "--whole-repo", Some(false)),
+        ("dispatch", "--resource", Some(true)),
+        ("dispatch", "--role", Some(true)),
+        ("dispatch", "--accept", Some(true)),
+        ("dispatch", "--full", Some(false)),
         ("send", "--attempt", Some(true)),
         ("send", "--if", Some(true)),
         ("send", "--wait", Some(false)),
@@ -390,9 +399,15 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         reference["authority roles"]
     );
     assert!(
-        reference["delegate"].contains("architect"),
-        "torcho delegate help names architect delegation: {}",
-        reference["delegate"]
+        reference["dispatch"].contains("--items") && reference["dispatch"].contains("--items-file"),
+        "torcho dispatch help names both batch input forms: {}",
+        reference["dispatch"]
+    );
+    assert!(
+        reference["dispatch"].contains("--to") && reference["dispatch"].contains("--fork")
+            && reference["dispatch"].contains("--cmd"),
+        "torcho dispatch help names the three execution targets: {}",
+        reference["dispatch"]
     );
     for path in ["config skill install", "config skill check"] {
         assert_eq!(flag_value(&reference[path], "--global"), Some(false), "torcho {path} presents --global");
@@ -403,34 +418,8 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         reference["config skill"]
     );
     assert!(
-        reference["delegate"].contains("unique id prefix of at least 4 characters"),
-        "torcho delegate help names the leaf selector forms: {}",
-        reference["delegate"]
-    );
-    assert!(
-        reference["delegate"].contains("planner") && reference["delegate"].contains("coordinator"),
-        "torcho delegate help names caller role limits: {}",
-        reference["delegate"]
-    );
-    assert!(
-        reference["delegate"].contains("coordinator callers only"),
-        "torcho delegate help marks workspace reuse coordinator-only: {}",
-        reference["delegate"]
-    );
-    assert!(
-        reference["delegate"].contains("--window") && reference["delegate"].contains("auto"),
-        "torcho delegate help names the window option: {}",
-        reference["delegate"]
-    );
-    assert!(
-        !reference["delegate"].contains("--panel"),
-        "torcho delegate help omits the retired panel option: {}",
-        reference["delegate"]
-    );
-    assert!(
-        reference["delegate"].contains("--chain"),
-        "torcho delegate help names the ordered chain file input: {}",
-        reference["delegate"]
+        !reference.contains_key("delegate") && !reference.contains_key("batch"),
+        "retired delegate and batch verbs are absent from help"
     );
 
     let supervision = include_str!("../src/skill/supervision.md");
@@ -453,15 +442,14 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
     let stub = include_str!("../../../skills/torcho/SKILL.md");
     for needle in [
         "# torcho: model-facing state-machine actions",
-        "torcho delegate",
         "torcho ls",
         "torcho get",
+        "torcho get --batch",
         "torcho read",
         "torcho send",
         "torcho wait",
         "torcho kill",
         "torcho report",
-        "torcho batch",
         "torcho graph",
         "torcho dispatch",
         "torcho decision tree-put",
@@ -480,6 +468,8 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         assert!(supervision.contains(needle), "model-facing supervision manual misses {needle:?}");
     }
     for forbidden in [
+        "torcho delegate",
+        "torcho batch",
         "torcho doctor",
         "torcho recover",
         "torcho config",
@@ -521,10 +511,13 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "torcho config list --json",
         "torcho config digest --checkout /repo",
         "torcho config sync --check",
-        "torcho delegate <checkout> <change> <leaf_id> --accept 'cargo test' -- sh -c 'agent'",
-        "torcho delegate /repo --direct --task-id check-readme --title 'Check README' --files README.md --resource worktree/docs --accept 'test -f README.md' -- sh -c 'agent'",
-        "torcho delegate /repo --direct --task-id check-tree --whole-repo -- true",
-        "torcho delegate <checkout> <change> <leaf_id> --role architect -- pi",
+        "torcho dispatch <checkout> <request_id> --task openspec:<change>:<leaf_id> --accept 'cargo test' --default-worktree <workspace_id> -- sh -c 'agent'",
+        "torcho dispatch /repo req-1 --direct --task-id check-readme --title 'Check README' --files README.md --resource worktree/docs --accept 'test -f README.md' --default-worktree ws-1 -- sh -c 'agent'",
+        "torcho dispatch /repo req-2 --direct --task-id check-tree --whole-repo --default-worktree ws-1 -- true",
+        "torcho dispatch <checkout> <request_id> --task openspec:<change>:<leaf_id> --role architect --default-worktree <workspace_id> -- pi",
+        "torcho dispatch /repo req-3 --items '[{\"cmd\":\"true\"}]'",
+        "torcho dispatch /repo req-4 --items-file -",
+        "torcho get --batch req-3",
         "torcho authority roles",
         "torcho authority roles planner --json",
         "torcho authority roles planner --checkout /repo",
@@ -538,7 +531,7 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "torcho report r1 preserved --location reports/r.txt --full",
         "torcho recover --full",
         "torcho get t1 t2 --full",
-        "torcho batch req-1 req-2 --store-id default",
+        "torcho get --batch req-1 --store-id default",
         "torcho graph demo other --checkout /repo --full",
         "torcho read t1 t2 --tail 4096",
         "torcho workspace preflight w1 w2",

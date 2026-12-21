@@ -7,6 +7,7 @@ pub mod audit;
 pub mod authority;
 pub mod barrier;
 pub mod batch;
+pub mod batch_finish;
 pub mod chain;
 pub mod collab;
 pub mod config;

@@ -67,10 +67,13 @@ fn fixture() -> (
             })
             .unwrap();
         bindings.push(BatchCommitItem {
-            task: BatchTaskIdentity::OpenSpec { change: "change".into(), org_id: task.clone() },
+            task: Some(BatchTaskIdentity::OpenSpec { change: "change".into(), org_id: task.clone() }),
             overrides: BatchItemOverride { worktree_uuid: Some(worktree.clone()), ..Default::default() },
+            claim: None,
+            target: Default::default(),
             node_uuid: Some(node.clone()),
             agent_uuid: Some(agent.clone()),
+            worktree_uuid: None,
             attempt: Some(0),
         });
         items.push(admission::BatchItem {
@@ -295,13 +298,13 @@ async fn async_start_item_keeps_sibling_and_never_redispatches() {
             .unwrap();
         st.orchestration
             .core
-            .tx_batch_launch_intent(&prepared.input.scope, &prepared.input.items[0].task, "a1", 1, "t100", 1001)
+            .tx_batch_launch_intent(&prepared.input.scope, "n1", Some("a1"), 1, "t100", 1001)
             .unwrap();
         st.orchestration
             .core
             .tx_batch_launch_finish(
                 &prepared.input.scope,
-                &prepared.input.items[0].task,
+                "n1",
                 BatchItemState::Started,
                 Some(1),
                 None,
@@ -321,7 +324,7 @@ async fn async_start_item_keeps_sibling_and_never_redispatches() {
     let record = start_item(
         &call,
         &prepared.input.scope,
-        &prepared.input.items[1].task,
+        "n2",
         tx2.clone(),
         launch_params(),
         RoleCarrier::default(),
@@ -349,7 +352,7 @@ async fn async_start_item_keeps_sibling_and_never_redispatches() {
     let retried = start_item(
         &call,
         &prepared.input.scope,
-        &prepared.input.items[1].task,
+        "n2",
         tx2,
         launch_params(),
         RoleCarrier::default(),
@@ -376,6 +379,7 @@ async fn processor_stages_entities_commits_once_and_replays_without_side_effects
         caller_work_role: Some(crate::orchestration::roles::WorkRole::Planner),
         caller_terminal: None,
         claims: BTreeMap::new(),
+        forks: BTreeMap::new(),
     };
     let now = crate::runtime::now_ms();
     let sample = Ok(Sample {

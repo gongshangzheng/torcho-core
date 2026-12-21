@@ -3,14 +3,14 @@ use crate::api::run::{
     PreallocatedSpawnCheck, RoleCarrier, classify_preallocated_spawn, reserve_terminal_id, terminal_run_preallocated,
 };
 use crate::api::types::RunParams;
-use crate::orchestration::batch::{BatchItemState, BatchRecord, BatchScopeKey, BatchTaskIdentity};
+use crate::orchestration::batch::{BatchItemState, BatchRecord, BatchScopeKey};
 use crate::rpc::RpcError;
 
 #[allow(dead_code)]
 pub(in crate::api) struct BatchLaunchItem {
     pub scope: BatchScopeKey,
-    pub task: BatchTaskIdentity,
-    pub agent_uuid: String,
+    pub node_uuid: String,
+    pub agent_uuid: Option<String>,
     pub attempt: u32,
     pub run_params: RunParams,
     pub role: RoleCarrier,
@@ -35,8 +35,8 @@ pub(in crate::api) async fn launch_batch_item(core: Ctx<'_>, item: BatchLaunchIt
         let mut st = core.lock();
         st.orchestration.core.tx_batch_launch_intent(
             &item.scope,
-            &item.task,
-            &item.agent_uuid,
+            &item.node_uuid,
+            item.agent_uuid.as_deref(),
             item.attempt,
             &address,
             item.now_ms,
@@ -74,7 +74,7 @@ pub(in crate::api) async fn launch_batch_item(core: Ctx<'_>, item: BatchLaunchIt
     };
     let record = st.orchestration.core.tx_batch_launch_finish(
         &item.scope,
-        &item.task,
+        &item.node_uuid,
         outcome,
         Some(item.attempt),
         reason,

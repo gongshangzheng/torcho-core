@@ -65,15 +65,14 @@ fn the_torcho_stub_is_a_valid_skill_pointing_to_torcho_skill() {
     assert!(stub.contains("torcho --skill"), "the stub points to its own manual");
     assert!(stub.contains("hc --skill"), "the stub points terminal work to hc");
     for needle in [
-        "torcho delegate",
         "torcho ls",
         "torcho get",
+        "torcho get --batch",
         "torcho read",
         "torcho send",
         "torcho wait",
         "torcho kill",
         "torcho report",
-        "torcho batch",
         "torcho graph",
         "torcho dispatch",
         "torcho decision tree-put",
@@ -171,15 +170,14 @@ fn supervision_manual_documents_minimal_state_machine_actions() {
         "completed",
         "failed",
         "cancelled",
-        "torcho delegate",
         "torcho ls",
         "torcho get <id...> [--full]",
+        "torcho get --batch <batch_id>",
         "torcho read <id...> [--tail <bytes>]",
         "torcho send <run_id> <text>",
         "torcho wait <run_id>",
         "torcho kill <run_id>",
         "torcho report <run_id> preserved",
-        "torcho batch",
         "torcho graph",
         "torcho dispatch",
         "torcho decision tree-put",
@@ -351,7 +349,7 @@ fn supervision_manual_keeps_report_contract_short() {
 fn supervision_manual_documents_batch_reads_dispatch_and_exit_codes() {
     for needle in [
         "torcho get <id...> [--full]",
-        "torcho batch <request-id...>",
+        "torcho get --batch <batch_id>",
         "torcho graph <change...>",
         "torcho read <id...> [--tail <bytes>]",
         "torcho dispatch <checkout> <request-id>",
@@ -366,7 +364,7 @@ fn supervision_manual_documents_batch_reads_dispatch_and_exit_codes() {
         assert!(SKILL.contains(needle), "model-facing manual misses batch text {needle:?}");
     }
     let stub = include_str!("../../../skills/torcho/SKILL.md");
-    for needle in ["torcho get", "torcho batch", "torcho graph", "torcho read", "torcho dispatch"] {
+    for needle in ["torcho get", "torcho get --batch", "torcho graph", "torcho read", "torcho dispatch"] {
         assert!(stub.contains(needle), "torcho stub misses {needle:?}");
     }
     assert!(!SKILL.contains("Retry"), "supervision manual keeps retired Retry semantics out");
@@ -441,10 +439,10 @@ fn supervision_manual_limits_description_pointers_and_reference_details() {
     assert!(ADMISSION_AND_GRAPH.contains("startup_reconcile_pending"));
     assert!(ADMISSION_AND_GRAPH.contains("Chain delegation"));
     assert!(ADMISSION_AND_GRAPH.contains("incomplete chain cannot be adopted"));
-    assert!(WORKED_EXAMPLES.contains("## Normal delegated run"));
+    assert!(WORKED_EXAMPLES.contains("## Normal dispatched run"));
     assert!(WORKED_EXAMPLES.contains("## Direct task"));
     assert!(WORKED_EXAMPLES.contains("## Orphan handover"));
-    assert!(WORKED_EXAMPLES.contains("### Ordered chain"));
+    assert!(WORKED_EXAMPLES.contains("### Deterministic command"));
 }
 
 #[test]

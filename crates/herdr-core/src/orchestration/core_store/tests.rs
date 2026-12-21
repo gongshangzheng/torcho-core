@@ -1312,10 +1312,13 @@ fn launch_store() -> (CoreStore, BatchScopeKey, BatchTaskIdentity) {
             changes: vec![],
             defaults: BatchDefaults::default(),
             items: vec![BatchCommitItem {
-                task: task.clone(),
+                task: Some(task.clone()),
                 overrides: BatchItemOverride { worktree_uuid: Some("wt-1".into()), ..Default::default() },
+                claim: None,
+                target: Default::default(),
                 node_uuid: Some("n1".into()),
                 agent_uuid: Some("a1".into()),
+                worktree_uuid: None,
                 attempt: Some(1),
             }],
             source_sha256: Default::default(),
@@ -1347,17 +1350,17 @@ fn launch_store() -> (CoreStore, BatchScopeKey, BatchTaskIdentity) {
 
 #[test]
 fn batch_launch_transactions_persist_intent_and_apply_outcomes() {
-    let (mut store, scope, task) = launch_store();
-    let intent = store.tx_batch_launch_intent(&scope, &task, "a1", 1, "t7", 1001).unwrap();
+    let (mut store, scope, _task) = launch_store();
+    let intent = store.tx_batch_launch_intent(&scope, "n1", Some("a1"), 1, "t7", 1001).unwrap();
     assert_eq!(intent.items[0].state, BatchItemState::Unknown);
     assert_eq!(intent.items[0].reserved_terminal_id.as_deref(), Some("t7"));
     assert_eq!(intent.items[0].attempt, Some(1));
     assert_eq!(intent.status, BatchStatus::InProgress);
     assert_eq!(
-        store.tx_batch_launch_intent(&scope, &task, "a1", 1, "t8", 1002).unwrap_err().kind,
+        store.tx_batch_launch_intent(&scope, "n1", Some("a1"), 1, "t8", 1002).unwrap_err().kind,
         KIND_RESERVATION_CONFLICT
     );
-    let started = store.tx_batch_launch_finish(&scope, &task, BatchItemState::Started, Some(1), None, 1003).unwrap();
+    let started = store.tx_batch_launch_finish(&scope, "n1", BatchItemState::Started, Some(1), None, 1003).unwrap();
     assert_eq!(started.items[0].state, BatchItemState::Started);
     assert_eq!(started.items[0].reserved_terminal_id.as_deref(), Some("t7"));
     assert_eq!(started.status, BatchStatus::Started);
@@ -1365,16 +1368,16 @@ fn batch_launch_transactions_persist_intent_and_apply_outcomes() {
     assert_eq!(store.state().worktree_bindings.get("wt-1").map(String::as_str), Some("a1"));
     assert_eq!(
         store
-            .tx_batch_launch_finish(&scope, &task, BatchItemState::Failed, Some(1), Some("late".into()), 1004)
+            .tx_batch_launch_finish(&scope, "n1", BatchItemState::Failed, Some(1), Some("late".into()), 1004)
             .unwrap_err()
             .kind,
         KIND_INVALID_TRANSITION
     );
 
-    let (mut store, scope, task) = launch_store();
-    store.tx_batch_launch_intent(&scope, &task, "a1", 1, "t8", 1001).unwrap();
+    let (mut store, scope, _task) = launch_store();
+    store.tx_batch_launch_intent(&scope, "n1", Some("a1"), 1, "t8", 1001).unwrap();
     let unknown = store
-        .tx_batch_launch_finish(&scope, &task, BatchItemState::Unknown, Some(1), Some("ambiguous".into()), 1002)
+        .tx_batch_launch_finish(&scope, "n1", BatchItemState::Unknown, Some(1), Some("ambiguous".into()), 1002)
         .unwrap();
     assert_eq!(unknown.items[0].state, BatchItemState::Unknown);
     assert_eq!(unknown.items[0].reason.as_deref(), Some("ambiguous"));
@@ -1384,10 +1387,10 @@ fn batch_launch_transactions_persist_intent_and_apply_outcomes() {
     assert_eq!(store.state().agents["a1"].state, AgentState::Active);
     assert_eq!(store.state().worktree_bindings.get("wt-1").map(String::as_str), Some("a1"));
 
-    let (mut store, scope, task) = launch_store();
-    store.tx_batch_launch_intent(&scope, &task, "a1", 1, "t9", 1001).unwrap();
+    let (mut store, scope, _task) = launch_store();
+    store.tx_batch_launch_intent(&scope, "n1", Some("a1"), 1, "t9", 1001).unwrap();
     let failed = store
-        .tx_batch_launch_finish(&scope, &task, BatchItemState::Failed, Some(1), Some("spawn failed".into()), 1002)
+        .tx_batch_launch_finish(&scope, "n1", BatchItemState::Failed, Some(1), Some("spawn failed".into()), 1002)
         .unwrap();
     assert_eq!(failed.items[0].state, BatchItemState::Failed);
     assert_eq!(failed.items[0].reserved_terminal_id.as_deref(), Some("t9"));

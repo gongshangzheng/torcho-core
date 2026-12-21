@@ -1,0 +1,423 @@
+#![cfg(unix)]
+
+mod common;
+
+use common::orchestration::{session_stopped, start, torcho_bin};
+use common::{Session, orchestration::scratch_repo_with_tspec};
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::process::{Output, Stdio};
+use std::time::{Duration, Instant};
+
+fn torcho(s: &Session, args: &[&str]) -> Output {
+    s.program(torcho_bin()).args(args).output().expect("torcho runs")
+}
+
+fn torcho_ok(s: &Session, args: &[&str]) -> Value {
+    let out = torcho(s, args);
+    assert!(
+        out.status.success(),
+        "torcho {args:?} failed ({:?}): stdout={} stderr={}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout).unwrap_or_else(|error| {
+        panic!("torcho {args:?} bad JSON: {error}: stdout={} stderr={}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
+    })
+}
+
+fn core_state(s: &Session) -> Value {
+    let path = s.root.join("state/herdr-core/test/orchestration/core-state.json");
+    std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or(Value::Null)
+}
+
+fn setup(workspaces: usize) -> (Session, PathBuf, Vec<String>) {
+    let s = session_stopped();
+    let repo = scratch_repo_with_tspec(&s.root);
+    start(&s);
+    let repo_s = repo.display().to_string();
+    let mut ids = Vec::new();
+    for index in 0..workspaces {
+        let name = format!("w{}", index + 1);
+        let ws = torcho_ok(&s, &["--json", "workspace", "create", &repo_s, &name, &format!("branch/{name}"), "HEAD"]);
+        ids.push(ws["workspace_id"].as_str().expect("workspace id").to_string());
+    }
+    (s, repo, ids)
+}
+
+fn wait_until(what: &str, seconds: u64, mut check: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    loop {
+        if check() {
+            return;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(120));
+    }
+}
+
+#[test]
+fn dispatch_cmd_results_and_failures_are_durable_in_get_and_get_batch() {
+    let (s, repo, workspaces) = setup(1);
+    let ws = workspaces[0].clone();
+    let repo_s = repo.display().to_string();
+    let secret = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let items = json!([{
+        "cmd": format!("printf 'cmd-summary-ok {} '; head -c 2000 /dev/zero | tr '\\0' 'x'; exit 0", secret),
+        "overrides": {"worktree_uuid": ws, "accept": "true", "title": "cmd ok"}
+    }]);
+    let out = torcho(
+        &s,
+        &["--json", "dispatch", &repo_s, "req-cmd-ok", "--items", &items.to_string()],
+    );
+    assert_eq!(out.status.code(), Some(0), "stdout={} stderr={}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("dispatch json: stderr={}", String::from_utf8_lossy(&out.stderr)));
+    let node_uuid = result["items"][0]["node_uuid"].as_str().expect("node uuid").to_string();
+    assert!(result["items"][0]["agent_uuid"].is_null(), "cmd creates no agent: {result}");
+    wait_until("cmd success settles", 20, || {
+        let out = torcho(&s, &["--json", "get", &node_uuid]);
+        out.status.success()
+            && serde_json::from_slice::<Value>(&out.stdout)
+                .ok()
+                .is_some_and(|value| value["state"] == "completed" && value["outcome"] == "succeeded")
+    });
+    let detail = torcho_ok(&s, &["--json", "get", &node_uuid]);
+    assert_eq!(detail["ended"], true, "{detail}");
+    assert_eq!(detail["outcome"], "succeeded", "{detail}");
+    assert_eq!(detail["exit_code"], 0, "{detail}");
+    assert!(detail["duration_ms"].is_number(), "{detail}");
+    assert!(
+        detail["output_summary"].as_str().is_some_and(|text| text.contains("cmd-summary-ok")),
+        "{detail}"
+    );
+    let batch = torcho_ok(&s, &["--json", "get", "--batch", "req-cmd-ok"]);
+    let item = &batch["items"][0];
+    assert_eq!(item["ended"], true, "{batch}");
+    assert_eq!(item["outcome"], "succeeded", "{batch}");
+    assert_eq!(item["exit_code"], 0, "{batch}");
+    assert!(item["duration_ms"].is_number(), "{batch}");
+    let summary = item["output_summary"].as_str().unwrap_or_default();
+    assert!(summary.contains("cmd-summary-ok"), "{batch}");
+    assert!(summary.len() <= 1024, "output summary is bounded: {}", summary.len());
+    assert!(!summary.contains(secret), "output summary redacts long secrets: {summary}");
+    assert!(summary.contains("[redacted]"), "output summary marks redacted tokens: {summary}");
+
+    let bad = json!([{
+        "cmd": "echo bad-output; exit 3",
+        "overrides": {"worktree_uuid": ws, "accept": "true"}
+    }]);
+    assert_eq!(
+        torcho(&s, &["--json", "dispatch", &repo_s, "req-cmd-bad", "--items", &bad.to_string()]).status.code(),
+        Some(0)
+    );
+    let bad_batch = torcho_ok(&s, &["--json", "get", "--batch", "req-cmd-bad"]);
+    let bad_node = bad_batch["items"][0]["node_uuid"].as_str().expect("bad node").to_string();
+    wait_until("cmd failure settles", 20, || {
+        let out = torcho(&s, &["--json", "get", &bad_node]);
+        out.status.success()
+            && serde_json::from_slice::<Value>(&out.stdout)
+                .ok()
+                .is_some_and(|value| value["state"] == "failed")
+    });
+    let bad_detail = torcho_ok(&s, &["--json", "get", &bad_node]);
+    assert_eq!(bad_detail["ended"], true, "{bad_detail}");
+    assert_eq!(bad_detail["outcome"], "failed", "{bad_detail}");
+    assert_eq!(bad_detail["exit_code"], 3, "{bad_detail}");
+    assert_eq!(bad_detail["failure_reason"], "nonzero_exit", "{bad_detail}");
+    assert!(
+        bad_detail["output_summary"].as_str().is_some_and(|text| text.contains("bad-output")),
+        "{bad_detail}"
+    );
+    let state = core_state(&s);
+    assert!(
+        state["nodes"][&bad_node]["deterministic_receipt"].is_null(),
+        "nonzero exit must not fabricate a deterministic receipt: {}",
+        state["nodes"][&bad_node]
+    );
+
+    let timeout_items = json!([{
+        "cmd": "printf slow; sleep 5",
+        "overrides": {"worktree_uuid": ws, "accept": "true", "timeout_ms": 300}
+    }]);
+    assert_eq!(
+        torcho(&s, &["--json", "dispatch", &repo_s, "req-cmd-timeout", "--items", &timeout_items.to_string()]).status.code(),
+        Some(0)
+    );
+    let timeout_node = torcho_ok(&s, &["--json", "get", "--batch", "req-cmd-timeout"])["items"][0]["node_uuid"]
+        .as_str()
+        .expect("timeout node")
+        .to_string();
+    wait_until("cmd timeout settles", 20, || {
+        let out = torcho(&s, &["--json", "get", &timeout_node]);
+        out.status.success()
+            && serde_json::from_slice::<Value>(&out.stdout)
+                .ok()
+                .is_some_and(|value| value["state"] == "failed" && value["failure_reason"] == "timeout")
+    });
+    let timeout_detail = torcho_ok(&s, &["--json", "get", &timeout_node]);
+    assert_eq!(timeout_detail["outcome"], "failed", "{timeout_detail}");
+    assert_eq!(timeout_detail["ended"], true, "{timeout_detail}");
+
+    let cancel_items = json!([{
+        "cmd": "sleep 30",
+        "overrides": {"worktree_uuid": ws, "accept": "true"}
+    }]);
+    let cancel_out =
+        torcho(&s, &["--json", "dispatch", &repo_s, "req-cmd-cancel", "--items", &cancel_items.to_string()]);
+    assert_eq!(
+        cancel_out.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&cancel_out.stdout),
+        String::from_utf8_lossy(&cancel_out.stderr)
+    );
+    let cancel_batch = torcho_ok(&s, &["--json", "get", "--batch", "req-cmd-cancel"]);
+    let cancel_node = cancel_batch["items"][0]["node_uuid"].as_str().expect("cancel node").to_string();
+    let terminal = cancel_batch["items"][0]["terminal"]
+        .as_str()
+        .unwrap_or_else(|| panic!("cancel terminal missing: {cancel_batch}"))
+        .to_string();
+    wait_until("cmd running", 10, || {
+        let state = core_state(&s);
+        state["nodes"][&cancel_node]["state"] == "active"
+    });
+    s.json(&["kill", &terminal]);
+    wait_until("cmd cancel settles", 20, || {
+        let out = torcho(&s, &["--json", "get", &cancel_node]);
+        out.status.success()
+            && serde_json::from_slice::<Value>(&out.stdout)
+                .ok()
+                .is_some_and(|value| value["state"] == "cancelled")
+    });
+    let cancel_detail = torcho_ok(&s, &["--json", "get", &cancel_node]);
+    assert_eq!(cancel_detail["ended"], true, "{cancel_detail}");
+    assert_eq!(cancel_detail["outcome"], "cancelled", "{cancel_detail}");
+    assert_eq!(cancel_detail["failure_reason"], "cancelled", "{cancel_detail}");
+}
+
+#[test]
+fn dispatch_input_forms_stdin_runtime_nodes_and_legacy_verbs() {
+    let (s, repo, workspaces) = setup(1);
+    let ws = workspaces[0].clone();
+    let repo_s = repo.display().to_string();
+    let help = torcho(&s, &["--help"]);
+    let help_text = String::from_utf8_lossy(&help.stdout);
+    assert!(!help_text.contains("delegate"), "help must not list delegate: {help_text}");
+    assert!(!help_text.lines().any(|line| line.trim_start().starts_with("batch")), "help must not list batch: {help_text}");
+    assert!(!torcho(&s, &["delegate", &repo_s, "demo", "leaf-a"]).status.success());
+    assert!(!torcho(&s, &["batch", "req"]).status.success());
+
+    let before = core_state(&s);
+    let mixed = torcho(
+        &s,
+        &[
+            "--json",
+            "dispatch",
+            &repo_s,
+            "req-mixed",
+            "--items",
+            r#"[{"cmd":"true"}]"#,
+            "--task",
+            "direct:also",
+        ],
+    );
+    assert_eq!(mixed.status.code(), Some(12), "mixed forms refused with 12");
+    let conflict = torcho(
+        &s,
+        &[
+            "--json",
+            "dispatch",
+            &repo_s,
+            "req-conflict",
+            "--items",
+            r#"[{"cmd":"true","to":"executor-1"}]"#,
+        ],
+    );
+    assert_eq!(conflict.status.code(), Some(12));
+    let missing = torcho(&s, &["--json", "dispatch", &repo_s, "req-missing", "--items", "[]"]);
+    assert_eq!(missing.status.code(), Some(12));
+    assert_eq!(core_state(&s), before, "refused input forms leave zero side effects");
+    assert_eq!(torcho(&s, &["--json", "get", "--batch", "req-mixed"]).status.code(), Some(3));
+
+    let ready_program = r#"sh -c 'stty -echo; printf "\033]7501;state=idle\033\\"; sleep 30'"#;
+    let stdin_items = json!([{
+        "prompt": "inspect",
+        "overrides": {"worktree_uuid": ws, "program": ready_program}
+    }])
+    .to_string();
+    let mut child = s
+        .program(torcho_bin())
+        .args(["--json", "dispatch", &repo_s, "req-stdin", "--items-file", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn torcho");
+    use std::io::Write;
+    child.stdin.as_mut().expect("stdin").write_all(stdin_items.as_bytes()).expect("write items");
+    let out = child.wait_with_output().expect("wait torcho");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stdout={} stderr={} state={} terminals={:?}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+        core_state(&s),
+        std::fs::read_to_string(s.root.join("state/herdr-core/test/terminals.json")).unwrap_or_default()
+    );
+    let result: Value = serde_json::from_slice(&out.stdout).expect("stdin dispatch json");
+    assert_eq!(result["outcome"], "committed", "{result}");
+    let node_uuid = result["items"][0]["node_uuid"].as_str().expect("runtime node").to_string();
+    let batch = torcho_ok(&s, &["--json", "get", "--batch", "req-stdin"]);
+    assert!(batch["items"][0].get("task").is_none(), "runtime node has no task identity: {batch}");
+    let state = core_state(&s);
+    assert!(state["nodes"].get(&node_uuid).is_some(), "runtime node exists: {node_uuid}");
+    assert!(
+        state["batches"]["records"]
+            .as_object()
+            .is_some_and(|records| records.values().any(|record| record["items"][0].get("task").is_none())),
+        "batch audit keeps runtime node without task: {state}"
+    );
+    let terminal = result["items"][0]["terminal"].as_str().unwrap_or("").to_string();
+    if !terminal.is_empty() {
+        s.json(&["kill", &terminal]);
+    }
+    let replay = torcho(
+        &s,
+        &["--json", "dispatch", &repo_s, "req-stdin", "--items", &stdin_items],
+    );
+    assert!(replay.status.success(), "same request id and content replays: {}", String::from_utf8_lossy(&replay.stdout));
+    let replay_json: Value = serde_json::from_slice(&replay.stdout).expect("replay json");
+    assert_eq!(replay_json["outcome"], "replayed", "{replay_json}");
+    // Same request id with changed content is an idempotency conflict refusal.
+    let changed = json!([{
+        "prompt": "changed",
+        "overrides": {"worktree_uuid": ws, "program": "sh -c 'sleep 30'"}
+    }]);
+    let conflict = torcho(
+        &s,
+        &["--json", "dispatch", &repo_s, "req-stdin", "--items", &changed.to_string()],
+    );
+    assert_eq!(conflict.status.code(), Some(12), "changed content conflicts on request_id");
+    let mixed_get = torcho(&s, &["--json", "get", "--batch", "req-stdin", &node_uuid]);
+    assert!(!mixed_get.status.success(), "get --batch and run ids are mutually exclusive");
+}
+
+fn seed_fork_source(s: &Session, workspace_id: &str, agent: &str) {
+    assert!(s.hc(&["server", "stop"]).status.success());
+    let path = s.root.join("state/herdr-core/test/orchestration/core-state.json");
+    let mut doc: Value = std::fs::read(&path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or(json!({"format_version": 3}));
+    doc["agents"]["source-agent-0000000000000000000"] = json!({
+        "agent_uuid": "source-agent-0000000000000000000",
+        "handle": "executor-source",
+        "display_name": "executor (source)",
+        "revision": 0,
+        "state": "idle",
+        "parent_agent_uuid": null,
+        "worktree_uuid": workspace_id,
+        "node_queue": [],
+        "inbox": [],
+        "revocation_epoch": 0,
+        "sandbox_state": {"state": "disabled"},
+        "window_mode": "visible",
+        "terminal_address": null,
+        "session": {
+            "agent": agent,
+            "native_session_id": "session-123",
+            "provider": "anthropic",
+            "model": "claude",
+            "account_home": "/tmp"
+        }
+    });
+    doc["worktree_bindings"][workspace_id] = json!("source-agent-0000000000000000000");
+    std::fs::write(&path, serde_json::to_vec_pretty(&doc).expect("encode")).expect("write state");
+    start(&s);
+}
+
+#[test]
+fn dispatch_to_reuses_agent_and_serializes_and_fork_creates_child_worktree() {
+    let (s, repo, workspaces) = setup(2);
+    let w1 = workspaces[0].clone();
+    let w2 = workspaces[1].clone();
+    let repo_s = repo.display().to_string();
+    let first = json!([{
+        "task": {"source": "direct", "task_key": "seed-task"},
+        "claim": {"scope": "whole_repository", "files": [], "resources": []},
+        "overrides": {"worktree_uuid": w1, "program": "sh -c 'exit 0'", "accept": "true"}
+    }]);
+    let seed_out = torcho(&s, &["--json", "dispatch", &repo_s, "req-seed", "--items", &first.to_string()]);
+    assert_eq!(seed_out.status.code(), Some(0), "stdout={} stderr={}", String::from_utf8_lossy(&seed_out.stdout), String::from_utf8_lossy(&seed_out.stderr));
+    let seeded = torcho_ok(&s, &["--json", "get", "--batch", "req-seed"]);
+    let agent_uuid = seeded["items"][0]["agent_uuid"].as_str().expect("seed agent").to_string();
+    wait_until("seed node completes", 20, || {
+        let state = core_state(&s);
+        state["agents"][&agent_uuid]["state"] == "idle"
+            && seeded["items"][0]["node_uuid"].as_str().is_some_and(|node| state["nodes"][node]["state"] == "completed")
+    });
+    let state_before = core_state(&s);
+    let agents_before = state_before["agents"].as_object().map(|map| map.len()).unwrap_or(0);
+    let workspaces_before = torcho_ok(&s, &["--json", "workspace", "ls"])["workspaces"].as_array().map(|list| list.len()).unwrap_or(0);
+    let queued = json!([
+        {
+            "task": {"source": "direct", "task_key": "to-1"},
+            "claim": {"scope": "whole_repository", "files": [], "resources": []},
+            "to": "executor-1",
+            "overrides": {"program": "sh -c 'exit 0'", "accept": "true"}
+        },
+        {
+            "task": {"source": "direct", "task_key": "to-2"},
+            "claim": {"scope": "whole_repository", "files": [], "resources": []},
+            "to": "executor-1",
+            "overrides": {"program": "sh -c 'exit 0'", "accept": "true"}
+        }
+    ]);
+    let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-to", "--items", &queued.to_string()]);
+    assert_eq!(out.status.code(), Some(0), "stdout={} stderr={}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let to_result: Value = serde_json::from_slice(&out.stdout).expect("to dispatch json");
+    assert_eq!(to_result["items"].as_array().map(Vec::len), Some(2), "{to_result}");
+    let to_batch = torcho_ok(&s, &["--json", "get", "--batch", "req-to"]);
+    let node1 = to_batch["items"][0]["node_uuid"].as_str().expect("node1").to_string();
+    let node2 = to_batch["items"][1]["node_uuid"].as_str().expect("node2").to_string();
+    assert_eq!(to_batch["items"][0]["agent_uuid"], agent_uuid.as_str(), "to reuses the existing agent");
+    assert_eq!(to_batch["items"][1]["agent_uuid"], agent_uuid.as_str(), "to reuses the existing agent");
+    assert_eq!(core_state(&s)["agents"].as_object().map(|map| map.len()).unwrap_or(0), agents_before, "to creates no agent");
+    assert_eq!(torcho_ok(&s, &["--json", "workspace", "ls"])["workspaces"].as_array().map(|list| list.len()).unwrap_or(0), workspaces_before, "to creates no worktree");
+    wait_until("to queue serializes and both complete", 30, || {
+        let state = core_state(&s);
+        state["nodes"][&node1]["state"] == "completed" && state["nodes"][&node2]["state"] == "completed"
+    });
+    let queue = &core_state(&s)["agents"][&agent_uuid]["node_queue"];
+    assert!(queue.as_array().is_none_or(Vec::is_empty), "queue drained: {queue}");
+
+    seed_fork_source(&s, &w2, "claude");
+    assert_eq!(
+        torcho(&s, &["--json", "dispatch", &repo_s, "req-fork-unknown", "--fork", "no-such-agent", "--default-worktree", &w2]).status.code(),
+        Some(12),
+        "unknown fork source fails closed"
+    );
+    let folder_before = torcho_ok(&s, &["--json", "workspace", "ls"])["workspaces"].as_array().map(|list| list.len()).unwrap_or(0);
+    let fork_items = json!([{
+        "task": {"source": "direct", "task_key": "fork-task"},
+        "claim": {"scope": "whole_repository", "files": [], "resources": []},
+        "fork": "executor-source",
+        "overrides": {"program": "sh -c 'exit 0'", "accept": "true"}
+    }]);
+    let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-fork", "--items", &fork_items.to_string()]);
+    assert_eq!(out.status.code(), Some(0), "stdout={} stderr={}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let fork_result: Value = serde_json::from_slice(&out.stdout).expect("fork dispatch json");
+    let child_agent = fork_result["items"][0]["agent_uuid"].as_str().expect("child agent").to_string();
+    let child_worktree = fork_result["items"][0]["worktree_uuid"].as_str().expect("child worktree").to_string();
+    assert_ne!(child_agent, "source-agent-0000000000000000000", "fork creates a new agent");
+    assert_ne!(child_worktree, w2, "fork creates a new worktree");
+    assert_eq!(
+        torcho_ok(&s, &["--json", "workspace", "ls"])["workspaces"].as_array().map(|list| list.len()).unwrap_or(0),
+        folder_before + 1,
+        "fork allocates exactly one new worktree"
+    );
+    let state = core_state(&s);
+    assert_eq!(state["agents"][&child_agent]["parent_agent_uuid"], "source-agent-0000000000000000000", "{state}");
+    assert_eq!(state["agents"][&child_agent]["session"]["native_session_id"], "session-123", "{state}");
+    let source = state["agents"]["source-agent-0000000000000000000"].clone();
+    assert_eq!(source["worktree_uuid"], w2.as_str(), "fork leaves the source agent worktree unchanged");
+}

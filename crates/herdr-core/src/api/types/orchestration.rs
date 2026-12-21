@@ -238,6 +238,21 @@ pub struct RunView {
     /// Why the git observation could not produce hot info, when it failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hot_info_error: Option<String>,
+    /// Deterministic command (cmd target) finished flag; absent for other runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended: Option<bool>,
+    /// Observed exit code of a deterministic command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    /// Observed run time of a deterministic command in milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    /// Bounded, redacted tail of a deterministic command's terminal output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_summary: Option<String>,
+    /// Why a deterministic command failed (nonzero_exit, timeout, start_failed, cancelled).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_reason: Option<String>,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
@@ -1033,15 +1048,26 @@ pub struct WorkspacePreflightBatchResult {
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct BatchDispatchItemParams {
-    pub task: crate::orchestration::batch::BatchTaskIdentity,
+    /// Optional task identity; runtime nodes may omit it and rely on prompt or cmd.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<crate::orchestration::batch::BatchTaskIdentity>,
     #[serde(default)]
     pub overrides: crate::orchestration::batch::BatchItemOverride,
-    /// Frozen write-scope claim for a direct task item.
+    /// Frozen write-scope claim for a direct or runtime item.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claim: Option<crate::orchestration::run::ClaimSnapshot>,
     /// First prompt typed into this item's run terminal once ready.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,
+    /// Reuse an existing agent handle and worktree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    /// Fork a new agent and worktree from this source agent handle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fork: Option<String>,
+    /// Run one deterministic shell command without creating an agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cmd: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]

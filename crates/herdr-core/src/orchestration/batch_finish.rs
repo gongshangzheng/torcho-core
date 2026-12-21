@@ -1,0 +1,306 @@
+//! Deterministic command and runtime-Node finish settlement for batch dispatch:
+//! observed exits, durable results, acceptance re-check and queue promotion.
+
+use crate::orchestration::batch::{BatchExecutionTarget, BatchScopeKey};
+use crate::orchestration::core_sm::{NodeEvent, NodeState, NodeTransitionContext};
+use crate::orchestration::core_store::QueueRemovalTx;
+use crate::orchestration::run::DeterministicResult;
+use crate::runtime::State;
+use crate::terminals::Terminal;
+use std::sync::Arc;
+
+pub const OUTPUT_SUMMARY_LIMIT: usize = 1024;
+
+pub fn bounded_redacted_summary(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut cleaned = String::new();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index].is_ascii_alphanumeric() || bytes[index] == b'_' || bytes[index] == b'-' {
+            let start = index;
+            while index < bytes.len()
+                && (bytes[index].is_ascii_alphanumeric() || bytes[index] == b'_' || bytes[index] == b'-')
+            {
+                index += 1;
+            }
+            let word = &text[start..index];
+            if word.len() >= 24 {
+                cleaned.push_str("[redacted]");
+            } else {
+                cleaned.push_str(word);
+            }
+        } else if let Some(ch) = text[index..].chars().next() {
+            cleaned.push(ch);
+            index += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    if cleaned.len() > OUTPUT_SUMMARY_LIMIT {
+        let mut start = cleaned.len() - OUTPUT_SUMMARY_LIMIT;
+        while !cleaned.is_char_boundary(start) {
+            start += 1;
+        }
+        cleaned[start..].to_string()
+    } else {
+        cleaned
+    }
+}
+
+pub struct VerifyBatchNode {
+    pub scope: BatchScopeKey,
+    pub node_uuid: String,
+    pub workspace_path: String,
+    pub acceptance: Vec<String>,
+}
+
+#[derive(Default)]
+pub struct BatchFinishActions {
+    pub verify: Vec<VerifyBatchNode>,
+    pub promote: Vec<(BatchScopeKey, String)>,
+}
+
+pub fn observe_terminal_finish(
+    st: &mut State,
+    terminal: &Terminal,
+    output: Option<String>,
+    now_ms: u64,
+) -> BatchFinishActions {
+    let mut actions = BatchFinishActions::default();
+    let located = st.orchestration.core.state().batches.records.values().find_map(|record| {
+        record
+            .items
+            .iter()
+            .find(|item| item.reserved_terminal_id.as_deref() == Some(terminal.address.as_str()))
+            .map(|item| (record.scope.clone(), item.clone()))
+    });
+    let Some((scope, item)) = located else { return actions };
+    let Some(node_uuid) = item.node_uuid.clone() else { return actions };
+    let node = st.orchestration.core.state().nodes.get(&node_uuid).cloned();
+    let Some(node) = node else { return actions };
+    if node.state.is_terminal() {
+        return actions;
+    }
+    let is_cmd = matches!(item.target, BatchExecutionTarget::Cmd { .. });
+    let reason = terminal.reason.clone().unwrap_or_default();
+    let duration_ms = terminal
+        .finished_ms
+        .unwrap_or(now_ms)
+        .saturating_sub(terminal.program_started_ms.unwrap_or(terminal.created_ms));
+    let output_summary = output
+        .map(|text| bounded_redacted_summary(&text))
+        .filter(|text| !text.trim().is_empty());
+    if is_cmd {
+        let (result_outcome, failure_reason) = if reason == "killed" {
+            ("cancelled", Some("cancelled".to_string()))
+        } else if reason == "exited" && terminal.exit_code == Some(0) {
+            ("succeeded", None)
+        } else if reason == "exited" && terminal.exit_code.is_some() {
+            ("failed", Some("nonzero_exit".to_string()))
+        } else {
+            ("failed", Some("terminal_lost".to_string()))
+        };
+        st.orchestration.core.set_deterministic_result(
+            &node_uuid,
+            DeterministicResult {
+                ended: true,
+                outcome: result_outcome.to_string(),
+                exit_code: terminal.exit_code,
+                duration_ms: Some(duration_ms),
+                output_summary,
+                failure_reason,
+            },
+        );
+        let applied = match result_outcome {
+            "succeeded" => {
+                let receipt = format!("exit_code=0 duration_ms={duration_ms}");
+                st.orchestration.core.tx_node_event(
+                    &node_uuid,
+                    NodeEvent::DeterministicCompleted,
+                    &NodeTransitionContext { deterministic_receipt: Some(receipt), ..Default::default() },
+                )
+            }
+            "cancelled" => st.orchestration.core.tx_node_event(
+                &node_uuid,
+                NodeEvent::Cancel,
+                &NodeTransitionContext::default(),
+            ),
+            _ => st.orchestration.core.tx_node_event(
+                &node_uuid,
+                NodeEvent::Fail,
+                &NodeTransitionContext::default(),
+            ),
+        };
+        if applied.is_err() {
+            if let Some(row) = st.orchestration.core.state_mut().nodes.get_mut(&node_uuid) {
+                row.state = match result_outcome {
+                    "succeeded" => NodeState::Verifying,
+                    "cancelled" => NodeState::Cancelled,
+                    _ => NodeState::Failed,
+                };
+                row.deterministic_receipt = (result_outcome == "succeeded")
+                    .then(|| format!("exit_code=0 duration_ms={duration_ms}"));
+                row.revision = row.revision.saturating_add(1);
+            }
+        }
+        let workspace_path = item
+            .worktree_uuid
+            .as_deref()
+            .and_then(|id| st.orchestration.workspaces.workspaces.get(id))
+            .map(|workspace| workspace.path.clone());
+        if result_outcome == "succeeded"
+            && let Some(workspace_path) = workspace_path
+        {
+            actions.verify.push(VerifyBatchNode {
+                scope: scope.clone(),
+                node_uuid: node_uuid.clone(),
+                workspace_path,
+                acceptance: item.effective.accept.clone().into_iter().collect(),
+            });
+        }
+        let _ = st.orchestration.save_core_state();
+        return actions;
+    }
+    let observed_exit = terminal.state == "finished" && (terminal.exit_code.is_some() || terminal.signal.is_some());
+    if node.state == NodeState::Active {
+        let applied = if observed_exit {
+            st.orchestration.core.tx_node_event(
+                &node_uuid,
+                NodeEvent::NormalTurnEnd,
+                &NodeTransitionContext::default(),
+            )
+        } else {
+            st.orchestration.core.tx_node_event(&node_uuid, NodeEvent::Fail, &NodeTransitionContext::default())
+        };
+        if applied.is_err()
+            && let Some(row) = st.orchestration.core.state_mut().nodes.get_mut(&node_uuid)
+        {
+            row.state = if observed_exit { NodeState::Verifying } else { NodeState::Failed };
+            row.revision = row.revision.saturating_add(1);
+        }
+        if observed_exit
+            && let Some(workspace_path) = item
+                .worktree_uuid
+                .as_deref()
+                .and_then(|id| st.orchestration.workspaces.workspaces.get(id))
+                .map(|workspace| workspace.path.clone())
+        {
+            actions.verify.push(VerifyBatchNode {
+                scope: scope.clone(),
+                node_uuid: node_uuid.clone(),
+                workspace_path,
+                acceptance: item.effective.accept.clone().into_iter().collect(),
+            });
+        }
+    }
+    let node_terminal = st
+        .orchestration
+        .core
+        .state()
+        .nodes
+        .get(&node_uuid)
+        .is_some_and(|node| node.state.is_terminal());
+    if node_terminal {
+        release_queue_head(st, &scope, item.agent_uuid.as_deref(), &node_uuid, &mut actions);
+    }
+    let _ = st.orchestration.save_core_state();
+    actions
+}
+
+pub fn release_queue_head(
+    st: &mut State,
+    scope: &BatchScopeKey,
+    agent_uuid: Option<&str>,
+    node_uuid: &str,
+    actions: &mut BatchFinishActions,
+) {
+    let Some(agent_uuid) = agent_uuid else { return };
+    let Some(agent) = st.orchestration.core.state().agents.get(agent_uuid).cloned() else { return };
+    let Some(head) = agent.node_queue.first().cloned() else { return };
+    if head.node_uuid != node_uuid {
+        return;
+    }
+    let node_revision = st
+        .orchestration
+        .core
+        .state()
+        .nodes
+        .get(node_uuid)
+        .map(|node| node.revision)
+        .unwrap_or(0);
+    let _ = st.orchestration.core.tx_queue_removal_or_head_ended(QueueRemovalTx {
+        node_uuid: node_uuid.to_string(),
+        expected_node_revision: node_revision,
+        agent_uuid: agent_uuid.to_string(),
+        expected_agent_revision: agent.revision,
+        admission_id: head.admission_id.clone(),
+        expected_attempt: head.expected_attempt,
+        head_ended: true,
+    });
+    if let Some(agent) = st.orchestration.core.state_mut().agents.get_mut(agent_uuid)
+        && agent.terminal_address.take().is_some()
+    {
+        agent.revision = agent.revision.saturating_add(1);
+    }
+    if st.orchestration.core.state().agents.get(agent_uuid).is_some_and(|agent| !agent.node_queue.is_empty()) {
+        actions.promote.push((scope.clone(), agent_uuid.to_string()));
+    }
+}
+
+pub async fn verify_node(core: Arc<crate::runtime::Core>, job: VerifyBatchNode) {
+    let commands: Vec<crate::orchestration::report::DeclaredCommand> = job
+        .acceptance
+        .iter()
+        .map(|command| crate::orchestration::report::DeclaredCommand { command: command.clone() })
+        .collect();
+    let (success, failure_reason) = if commands.is_empty() {
+        (true, None)
+    } else {
+        match crate::orchestration::report::run_all(&core, &commands, &job.workspace_path, None).await {
+            Ok(outcomes) if outcomes.iter().all(|outcome| outcome.exit_code == 0) => (true, None),
+            Ok(_) => (false, Some("acceptance_failed".to_string())),
+            Err(error) => (false, Some(format!("acceptance_failed: {}", error.message))),
+        }
+    };
+    {
+        let mut st = core.lock();
+        let scope = &job.scope;
+        let item = st
+            .orchestration
+            .core
+            .state()
+            .batches
+            .get(scope)
+            .ok()
+            .cloned()
+            .and_then(|record| record.items.iter().find(|item| item.node_uuid.as_deref() == Some(job.node_uuid.as_str())).cloned());
+        let event = if success { NodeEvent::VerificationPassed } else { NodeEvent::Fail };
+        let ctx = if success {
+            NodeTransitionContext { actor_agent_uuid: Some("verifier".into()), ..Default::default() }
+        } else {
+            NodeTransitionContext::default()
+        };
+        let applied = st.orchestration.core.tx_node_event(&job.node_uuid, event, &ctx);
+        if applied.is_err()
+            && let Some(row) = st.orchestration.core.state_mut().nodes.get_mut(&job.node_uuid)
+        {
+            row.state = if success { NodeState::Completed } else { NodeState::Failed };
+            row.revision = row.revision.saturating_add(1);
+        }
+        if !success
+            && let Some(mut result) = st.orchestration.core.deterministic_result(&job.node_uuid).cloned()
+        {
+            result.outcome = "failed".into();
+            result.failure_reason = failure_reason;
+            st.orchestration.core.set_deterministic_result(&job.node_uuid, result);
+        }
+        let mut actions = BatchFinishActions::default();
+        if let Some(item) = item.as_ref() {
+            release_queue_head(&mut st, scope, item.agent_uuid.as_deref(), &job.node_uuid, &mut actions);
+        }
+        let _ = st.orchestration.save_core_state();
+        for (scope, agent_uuid) in actions.promote {
+            let _ = core.jobs.send(crate::notes::Job::PromoteQueuedBatchNode { scope, agent_uuid });
+        }
+    }
+}

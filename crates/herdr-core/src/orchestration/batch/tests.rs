@@ -25,24 +25,31 @@ fn sample_commit_input(batch_id: &str, core_id: &str, store_id: &str, request_id
             accept: Some("cargo test".into()),
             prompt: None,
             worktree_uuid: None,
+            timeout_ms: None,
         },
         items: vec![
             BatchCommitItem {
-                task: BatchTaskIdentity::OpenSpec { change: "change-a".into(), org_id: "org-1".into() },
+                task: Some(BatchTaskIdentity::OpenSpec { change: "change-a".into(), org_id: "org-1".into() }),
                 overrides: BatchItemOverride { worktree_uuid: Some("wt-1".into()), ..Default::default() },
+                claim: None,
+                target: Default::default(),
                 node_uuid: Some("n1".into()),
                 agent_uuid: Some("a1".into()),
+                worktree_uuid: None,
                 attempt: Some(1),
             },
             BatchCommitItem {
-                task: BatchTaskIdentity::Direct { task_key: "direct_2".into() },
+                task: Some(BatchTaskIdentity::Direct { task_key: "direct_2".into() }),
                 overrides: BatchItemOverride {
                     role: Some("reviewer".into()),
                     worktree_uuid: Some("wt-2".into()),
                     ..Default::default()
                 },
+                claim: None,
+                target: Default::default(),
                 node_uuid: Some("n2".into()),
                 agent_uuid: Some("a2".into()),
+                worktree_uuid: None,
                 attempt: Some(1),
             },
         ],
@@ -103,12 +110,15 @@ fn fingerprint_is_stable_sensitive_and_cannot_be_overridden() {
     let fp = compute_content_fingerprint(&base).unwrap();
     assert_eq!(fp.content_fingerprint().len(), 64);
 
-    // Reordering items and normalizing whitespace/role casing yields the exact same digest.
+    // Normalizing whitespace/role casing and sha hex case yields the same digest;
+    // item order is part of the fingerprint because queue order follows input order.
+    let mut normalized = base.clone();
+    normalized.defaults.role = Some("  EXECUTOR ".into());
+    normalized.source_sha256.insert("change-a".into(), "ABCDEF012345".into());
+    assert_eq!(compute_content_fingerprint(&normalized).unwrap().content_fingerprint(), fp.content_fingerprint());
     let mut reordered = base.clone();
     reordered.items.reverse();
-    reordered.defaults.role = Some("  EXECUTOR ".into());
-    reordered.source_sha256.insert("change-a".into(), "ABCDEF012345".into());
-    assert_eq!(compute_content_fingerprint(&reordered).unwrap().content_fingerprint(), fp.content_fingerprint());
+    assert_ne!(compute_content_fingerprint(&reordered).unwrap().content_fingerprint(), fp.content_fingerprint());
 
     // Every covered field changes the SHA-256 fingerprint.
     let mut diff_core = base.clone();
@@ -158,16 +168,20 @@ fn fingerprint_is_stable_sensitive_and_cannot_be_overridden() {
         changes: vec!["c".into()],
         defaults: BatchDefaults::default(),
         items: vec![BatchFingerprintItem {
-            task: BatchTaskIdentity::OpenSpec { change: "c".into(), org_id: "same_id".into() },
+            task: Some(BatchTaskIdentity::OpenSpec { change: "c".into(), org_id: "same_id".into() }),
             overrides: BatchItemOverride::default(),
+            claim: None,
+            target: Default::default(),
         }],
         source_sha256: BTreeMap::new(),
         scope_digest: None,
     };
     let direct_only = BatchFingerprintInput {
         items: vec![BatchFingerprintItem {
-            task: BatchTaskIdentity::Direct { task_key: "same_id".into() },
+            task: Some(BatchTaskIdentity::Direct { task_key: "same_id".into() }),
             overrides: BatchItemOverride::default(),
+            claim: None,
+            target: Default::default(),
         }],
         changes: vec!["c".into()],
         ..openspec_only.clone()
@@ -223,7 +237,7 @@ fn pre_commit_refusals_leave_no_record_and_allow_retry() {
     assert!(table.is_empty());
 
     let mut bad_direct = sample_commit_input("b1", "core-1", "store-1", "req-1");
-    bad_direct.items[1].task = BatchTaskIdentity::Direct { task_key: "-invalid".into() };
+    bad_direct.items[1].task = Some(BatchTaskIdentity::Direct { task_key: "-invalid".into() });
     assert!(table.commit(&bad_direct).is_err());
     assert!(table.is_empty());
 
@@ -412,4 +426,37 @@ fn reserved_terminal_id_defaults_none_and_round_trips_without_breaking_records()
     value["items"][0]["reserved_terminal_id"] = serde_json::json!("t7");
     let updated: BatchRecord = serde_json::from_value(value).unwrap();
     assert_eq!(updated.items[0].reserved_terminal_id.as_deref(), Some("t7"));
+}
+
+#[test]
+fn runtime_items_allow_optional_task_and_targets_change_the_fingerprint() {
+    let runtime = BatchFingerprintInput {
+        scope: scope("core-1", "store-1", "req-runtime"),
+        repo_id: "repo-1".into(),
+        changes: vec![],
+        defaults: BatchDefaults::default(),
+        items: vec![BatchFingerprintItem {
+            task: None,
+            overrides: BatchItemOverride { prompt: Some("inspect".into()), ..Default::default() },
+            claim: None,
+            target: BatchExecutionTarget::New,
+        }],
+        source_sha256: BTreeMap::new(),
+        scope_digest: None,
+    };
+    let normalized = compute_content_fingerprint(&runtime).unwrap();
+    assert!(normalized.items[0].task.is_none());
+    assert_eq!(normalized.items[0].effective.prompt.as_deref(), Some("inspect"));
+
+    let mut cmd = runtime.clone();
+    cmd.items[0].target = BatchExecutionTarget::Cmd { shell: "true".into() };
+    assert_ne!(compute_content_fingerprint(&cmd).unwrap().content_fingerprint(), normalized.content_fingerprint());
+
+    let mut to = runtime.clone();
+    to.items[0].target = BatchExecutionTarget::To { handle: "executor-1".into() };
+    assert_ne!(compute_content_fingerprint(&to).unwrap().content_fingerprint(), normalized.content_fingerprint());
+
+    let mut empty = runtime.clone();
+    empty.items[0].overrides.prompt = None;
+    assert!(compute_content_fingerprint(&empty).unwrap_err().message.contains("task, prompt or cmd"));
 }

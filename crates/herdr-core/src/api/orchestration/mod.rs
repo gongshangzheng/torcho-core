@@ -151,7 +151,23 @@ fn chain_progress_view(record: &Run) -> Option<ChainProgressView> {
     })
 }
 
+fn deterministic_result_for_run(
+    st: Option<&crate::runtime::State>,
+    record: &Run,
+) -> Option<crate::orchestration::run::DeterministicResult> {
+    let st = st?;
+    let core = st.orchestration.core.state();
+    core.deterministic_results.get(&record.run_id).cloned().or_else(|| {
+        let item = core.batches.records.values().flat_map(|batch| batch.items.iter()).find(|item| {
+            item.agent_uuid.as_deref() == Some(record.run_id.as_str())
+                || item.node_uuid.as_deref() == Some(record.run_id.as_str())
+        })?;
+        item.node_uuid.as_deref().and_then(|node| core.deterministic_results.get(node).cloned())
+    })
+}
+
 fn run_view_in_state(st: Option<&crate::runtime::State>, record: &Run) -> RunView {
+    let deterministic = deterministic_result_for_run(st, record);
     RunView {
         run_id: record.run_id.clone(),
         attempt: record.attempt,
@@ -181,7 +197,10 @@ fn run_view_in_state(st: Option<&crate::runtime::State>, record: &Run) -> RunVie
         }),
         report_status: wire(&record.report.status),
         report_location: record.report.location.clone(),
-        outcome: record.outcome.as_ref().map(wire),
+        outcome: deterministic
+            .as_ref()
+            .map(|result| result.outcome.clone())
+            .or_else(|| record.outcome.as_ref().map(|outcome| wire(outcome).to_string())),
         parent_terminal: record.parent_terminal.clone(),
         parent_exited_ms: record.parent_exited_ms,
         handover: handover_view(st, record),
@@ -200,6 +219,11 @@ fn run_view_in_state(st: Option<&crate::runtime::State>, record: &Run) -> RunVie
         latest_commit: None,
         hot_dirs: Vec::new(),
         hot_info_error: None,
+        ended: deterministic.as_ref().map(|result| result.ended),
+        exit_code: deterministic.as_ref().and_then(|result| result.exit_code),
+        duration_ms: deterministic.as_ref().and_then(|result| result.duration_ms),
+        output_summary: deterministic.as_ref().and_then(|result| result.output_summary.clone()),
+        failure_reason: deterministic.and_then(|result| result.failure_reason),
     }
 }
 

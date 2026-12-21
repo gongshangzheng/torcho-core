@@ -10,8 +10,8 @@ Use `hc` for ordinary terminal work; run `hc --skill` for the terminal manual.
 
 Core state-machine actions:
 
-- Task runs: `torcho delegate`, `torcho ls`, `torcho get`, `torcho read`, `torcho send`, `torcho wait`, `torcho kill`, `torcho report`.
-- Batch reads and dispatch: `torcho batch`, `torcho graph`, `torcho dispatch`.
+- Task dispatch and runs: `torcho dispatch` (single-task flags, `--items '<json>'`, or `--items-file <path|->`; per-item `to`/`fork`/`cmd` targets; exit codes 0/12/13/14), `torcho ls`, `torcho get` (run ids), `torcho get --batch <batch_id>`, `torcho read`, `torcho send`, `torcho wait`, `torcho kill`, `torcho report`.
+- Readiness: `torcho graph`. Retired verbs `delegate` and top-level `batch` do not exist.
 - Decisions: `torcho decision tree-put/start/answer/escalate/tick/status`.
 - Groups: `torcho group create`, `torcho group claim`, `torcho group wake`, `torcho group send`, `torcho group join`, `torcho group roster`, `torcho group state`, `torcho group wait`, `torcho group monitor`.
 

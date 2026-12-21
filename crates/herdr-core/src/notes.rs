@@ -20,6 +20,15 @@ pub enum Job {
     PersistReport { run_id: String, attempt: u32, body: String },
     /// Converge an orphaned child run after proven exit outside `Core.state`.
     ConvergeOrphan { run_id: String, attempt: u32, trailing: Option<String> },
+    /// Verify a finished batch runtime Node's acceptance commands and settle it.
+    VerifyBatchNode {
+        scope: crate::orchestration::batch::BatchScopeKey,
+        node_uuid: String,
+        workspace_path: String,
+        acceptance: Vec<String>,
+    },
+    /// Launch the next queued Node on an Agent after its predecessor settled.
+    PromoteQueuedBatchNode { scope: crate::orchestration::batch::BatchScopeKey, agent_uuid: String },
 }
 
 fn parent_id(t: &Terminal) -> Option<u32> {
@@ -415,6 +424,27 @@ impl Core {
                     let core = self.clone();
                     tokio::spawn(async move {
                         crate::orchestration::run::orphan::converge(core, run_id, attempt, trailing).await;
+                    });
+                }
+                Job::VerifyBatchNode { scope, node_uuid, workspace_path, acceptance } => {
+                    let core = self.clone();
+                    tokio::spawn(async move {
+                        crate::orchestration::batch_finish::verify_node(
+                            core,
+                            crate::orchestration::batch_finish::VerifyBatchNode {
+                                scope,
+                                node_uuid,
+                                workspace_path,
+                                acceptance,
+                            },
+                        )
+                        .await;
+                    });
+                }
+                Job::PromoteQueuedBatchNode { scope, agent_uuid } => {
+                    let core = self.clone();
+                    tokio::spawn(async move {
+                        crate::api::promote_batch_node(core, scope, agent_uuid).await;
                     });
                 }
             }

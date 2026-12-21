@@ -591,10 +591,10 @@ impl Core {
     }
 
     fn reconcile_batch_launches_at_startup(&self) {
-        use crate::orchestration::batch::{BatchItemState, BatchScopeKey, BatchTaskIdentity};
+        use crate::orchestration::batch::{BatchItemState, BatchScopeKey};
         use crate::orchestration::core_store::HandoffLaunchObservation;
         let mut st = self.lock();
-        let pending: Vec<(BatchScopeKey, BatchTaskIdentity, Option<u32>, String)> = st
+        let pending: Vec<(BatchScopeKey, String, Option<u32>, String)> = st
             .orchestration
             .core
             .state()
@@ -606,9 +606,11 @@ impl Core {
                     if item.state != BatchItemState::Unknown {
                         return None;
                     }
-                    item.reserved_terminal_id
-                        .clone()
-                        .map(|address| (record.scope.clone(), item.task.clone(), item.attempt, address))
+                    item.reserved_terminal_id.clone().and_then(|address| {
+                        item.node_uuid
+                            .clone()
+                            .map(|node| (record.scope.clone(), node, item.attempt, address))
+                    })
                 })
             })
             .collect();
@@ -616,7 +618,7 @@ impl Core {
             return;
         }
         let mut changed = false;
-        for (scope, task, attempt, address) in pending {
+        for (scope, node_uuid, attempt, address) in pending {
             let outcome = match handoff_launch_observation(&st, &address) {
                 HandoffLaunchObservation::Live => BatchItemState::Started,
                 HandoffLaunchObservation::Absent => BatchItemState::Failed,
@@ -632,7 +634,7 @@ impl Core {
                 }
                 BatchItemState::Pending => unreachable!("startup observation never yields pending"),
             };
-            match st.orchestration.core.tx_batch_launch_finish(&scope, &task, outcome, attempt, reason, now_ms()) {
+            match st.orchestration.core.tx_batch_launch_finish(&scope, &node_uuid, outcome, attempt, reason, now_ms()) {
                 Ok(_) => changed = true,
                 Err(error) => {
                     let _ = writeln!(io::stderr(), "core: cannot reconcile batch launch: {}", error.message);
@@ -646,6 +648,19 @@ impl Core {
 
     fn observe_run_finish(&self, st: &mut State, id: u32) {
         let Some(terminal) = st.reg.terminals.get(&id).cloned() else { return };
+        let batch_output = self.screen_text(st, id);
+        let batch_actions = crate::orchestration::batch_finish::observe_terminal_finish(st, &terminal, batch_output, now_ms());
+        for job in batch_actions.verify {
+            let _ = self.jobs.send(crate::notes::Job::VerifyBatchNode {
+                scope: job.scope,
+                node_uuid: job.node_uuid,
+                workspace_path: job.workspace_path,
+                acceptance: job.acceptance,
+            });
+        }
+        for (scope, agent_uuid) in batch_actions.promote {
+            let _ = self.jobs.send(crate::notes::Job::PromoteQueuedBatchNode { scope, agent_uuid });
+        }
         let orchestration = &mut st.orchestration;
         let recorded = crate::orchestration::run::hooks::observe_finish_in(
             &mut orchestration.runs,

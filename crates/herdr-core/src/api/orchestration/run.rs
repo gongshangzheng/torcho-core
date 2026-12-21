@@ -42,7 +42,19 @@ pub(in crate::api) async fn run_list(core: Ctx<'_>, p: RunListParams) -> Result<
             .filter(|r| !p.handover || crate::orchestration::run::is_pending_handover(r, &st.orchestration.workspaces))
             .collect();
         selected.sort_by(|a, b| (a.run_id.as_str(), a.attempt).cmp(&(b.run_id.as_str(), b.attempt)));
-        let views: Vec<RunView> = selected.iter().map(|r| run_view_in_state(Some(&st), r)).collect();
+        let mut views: Vec<RunView> = selected.iter().map(|r| run_view_in_state(Some(&st), r)).collect();
+        for node in st.orchestration.core.state().nodes.values() {
+            if !st.orchestration.core.state().deterministic_results.contains_key(&node.node_uuid) {
+                continue;
+            }
+            if state.is_some_and(|wanted| wanted != node.state.name())
+                || run_id.is_some_and(|wanted| wanted != node.node_uuid)
+                || views.iter().any(|view| view.run_id == node.node_uuid)
+            {
+                continue;
+            }
+            views.push(super::batch_read::node_run_snapshot(&st, node).full);
+        }
 
         let mut idle_runs = Vec::new();
         for record in st.orchestration.runs.runs.values() {

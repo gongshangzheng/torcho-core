@@ -29,29 +29,37 @@ this guide.
 
 ## Task actions
 
-- `torcho delegate <checkout> <change> <leaf_id> -- <program>` or
-  `torcho delegate <checkout> --direct --task-id <key> -- <program>` admits a
-  node and agent with a role, workspace, write scope, and acceptance commands.
-  `--workspace <workspace_id>` reuses an existing workspace when the caller may
-  reuse one. `--fork <source>` forks an Active or Idle source agent with a
-  recorded session (claude, pi; others refuse `fork_unsupported`) into a new
-  worktree at the source worktree's HEAD, copying the session and naming the
-  source as parent; `--fork-through <item>` passes a cut point to the adapter.
-  `--prompt <text>` types the first message once the run terminal is ready,
-  including for non-template programs such as `pi`.
-  `--to <handle> --prompt <text>` retargets an existing Idle subagent (handle
-  or UUID): it reuses that agent's worktree, branch and live terminal session,
-  binds a new Node attempt with its own acceptance commands, and never creates a
-  worktree, branch, terminal or agent; `--to` refuses `--fork`, non-idle
-  agents, non-sole write lease holders, any other active write-domain or
-  workspace conflict, cross-repository targets and callers outside the final
-  resolved role's permission tier, without falling back to a new run. Retarget
-  advances the workspace capability generation and delivers the new token
-  through a private per-agent lease file under the core state directory
-  (`orchestration/leases/<agent_uuid>.json`, mode 0600); a `torcho` process
-  started from that session presents the file credential when its environment
-  generation is older, and a failure to write the lease file fails closed
-  before any node or run state exists.
+- `torcho dispatch <checkout> <request-id>` is the sole dispatch verb; it
+  admits one task or a batch of items through one `batch.dispatch` request and
+  never keeps the retired `delegate` name. Its three input forms are mutually
+  exclusive: single-task CLI flags (`--task <selector>`, `--direct`,
+  `--task-id <key>`, `--title <text>`, `--files <pattern>`,
+  `--whole-repo`, `--resource <token>`, `--prompt <text>`, `--role`,
+  `--accept <cmd>`, `--default-worktree <id>`, `--default-program <command>`,
+  `--to <handle>`, `--fork <handle>`, `--cmd <shell>`, program argv after
+  `--`), inline JSON array `--items '<json>'`, or
+  `--items-file <path|->` (with `-` reading stdin). Global `--json` only
+  selects output format. Mixing input forms, invalid JSON, an empty array, an
+  item without task/prompt/cmd, or an item selecting more than one of
+  `to`/`fork`/`cmd` is refused before any RPC with exit code `12`.
+- Every dispatch item selects at most one target: omitted creates a new Agent
+  and worktree; `to` (`--to <handle>`) reuses an existing Agent and its
+  worktree without creating Agent or worktree, serializing several items for
+  one handle through `queue_reservation`; `fork` (`--fork <handle>`) derives
+  a new Agent and worktree from an Active or Idle source session (claude, pi;
+  others refuse `fork_unsupported`) with an attenuated grant; `cmd`
+  (`--cmd <shell>`) runs one deterministic command terminal without an Agent
+  and drives the full Node lifecycle. A `cmd` exit code `0` records a
+  deterministic receipt and moves the Node from `active` to `verifying` before
+  acceptance settles it; nonzero exit, timeout, start failure or terminal loss
+  fails without `deterministic_completed`, and cancellation enters
+  `cancelled`. The durable result (`ended`, `outcome`, `exit_code`,
+  `duration_ms`, bounded redacted `output_summary`, and `failure_reason`)
+  stays queryable through `torcho get <id>` and
+  `torcho get --batch <batch_id>`. Runtime dispatch items may omit `task`
+  when they carry `prompt` or `cmd`, creating runtime Nodes without fake
+  Task keys. Exit codes are `0` started, `12` pre-commit refusal,
+  `13` post-commit partial or total failure, and `14` in-progress duplicate.
 - `torcho handoff request <handoff_id> <source> <target> <node> <worktree>
   --expected-revision <n> --summary <text> --next-steps <text> --reason <text>
   --source-grant <id> --target-grant <id> --mode full_session|compact
@@ -67,8 +75,12 @@ this guide.
   with git-observed recent changes, and `--independent-acceptance` marks every
   candidate must-new; reuse always requires an explicit `--to`, and tasks that
   need independent acceptance, blind review, a different repository or a fresh
-  context must open a new agent instead of retargeting. `torcho get <id...>
-  [--full]` reads one id as an object and many ids as an array.
+  context must open a new agent instead of retargeting.
+  `torcho get <id...> [--full]` is the sole detail query verb: it reads one id as an object and
+  many ids as an array through `run.get_batch`, or reads one persisted batch
+  audit record through `torcho get --batch <batch_id> [--store-id <store>]`
+  (single `batch.get` call, never mixed with run ids; the retired top-level
+  `batch` verb is gone). Unknown batch ids return typed `not_found`.
 - `torcho read <id...> [--tail <bytes>]` reads run terminal tails, and
   `torcho send <run_id> <text>` steers an active run. `torcho wait <run_id>`
   waits for `completed`, `failed`, `cancelled`, or `waiting`;
@@ -76,13 +88,8 @@ this guide.
 - `torcho report <run_id> preserved --location <path>` or
   `torcho report <run_id> absent-confirmed --reason <text>` records the report
   disposition without verifying the run.
-- `torcho batch <request-id...> [--store-id <store>]` reads persisted batch
-  records. `torcho graph <change...> [--checkout <path>] [--full]` reads
-  readiness, conflicts, and waves.
-  `torcho dispatch <checkout> <request-id> --task <selector> --default-worktree <id>`
-  dispatches explicit tasks against
-  registered worktrees; exit codes are `0` started, `12` pre-commit refusal,
-  `13` post-commit partial or total failure, and `14` in-progress duplicate.
+- `torcho graph <change...> [--checkout <path>] [--full]` reads readiness,
+  conflicts, and waves.
 
 ## Decision and group actions
 

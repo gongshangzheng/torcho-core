@@ -994,6 +994,7 @@ fn batch_view(st: &crate::runtime::State, record: &crate::orchestration::batch::
             .iter()
             .map(|item| BatchItemView {
                 task: item.task.clone(),
+                target: item.target.clone(),
                 node_uuid: item.node_uuid.clone(),
                 agent_uuid: item.agent_uuid.clone(),
                 node_handle: item
@@ -1007,10 +1008,41 @@ fn batch_view(st: &crate::runtime::State, record: &crate::orchestration::batch::
                     .and_then(|id| state.agents.get(id))
                     .map(|agent| agent.handle.clone()),
                 worktree_uuid: item.worktree_uuid.clone(),
+                terminal: item.reserved_terminal_id.clone(),
                 attempt: item.attempt,
                 state: item.state,
                 stage: item.stage.clone(),
                 reason: item.reason.clone(),
+                ended: item
+                    .node_uuid
+                    .as_deref()
+                    .and_then(|node| state.deterministic_results.get(node))
+                    .map(|result| result.ended),
+                outcome: item
+                    .node_uuid
+                    .as_deref()
+                    .and_then(|node| state.deterministic_results.get(node))
+                    .map(|result| result.outcome.clone()),
+                exit_code: item
+                    .node_uuid
+                    .as_deref()
+                    .and_then(|node| state.deterministic_results.get(node))
+                    .and_then(|result| result.exit_code),
+                duration_ms: item
+                    .node_uuid
+                    .as_deref()
+                    .and_then(|node| state.deterministic_results.get(node))
+                    .and_then(|result| result.duration_ms),
+                output_summary: item
+                    .node_uuid
+                    .as_deref()
+                    .and_then(|node| state.deterministic_results.get(node))
+                    .and_then(|result| result.output_summary.clone()),
+                failure_reason: item
+                    .node_uuid
+                    .as_deref()
+                    .and_then(|node| state.deterministic_results.get(node))
+                    .and_then(|result| result.failure_reason.clone()),
             })
             .collect(),
     }
@@ -1019,7 +1051,7 @@ fn batch_view(st: &crate::runtime::State, record: &crate::orchestration::batch::
 async fn batch_dispatch(core: Ctx<'_>, p: BatchDispatchParams) -> Result<BatchDispatchResult, RpcError> {
     use crate::orchestration::admission::BatchScope;
     use crate::orchestration::batch::{
-        BatchCommitInput, BatchCommitItem, BatchScopeKey, BatchTaskIdentity, CommitOutcome,
+        BatchCommitInput, BatchCommitItem, BatchExecutionTarget, BatchScopeKey, BatchTaskIdentity, CommitOutcome,
     };
     use crate::orchestration::dispatch_scope::DispatchScope;
     use crate::orchestration::roles::{Operation, Role, WorkRole};
@@ -1047,55 +1079,112 @@ async fn batch_dispatch(core: Ctx<'_>, p: BatchDispatchParams) -> Result<BatchDi
     if p.items.is_empty() {
         return Err(RpcError::invalid_params("batch.dispatch requires at least one item"));
     }
-    let repo_id = {
+    for item in &p.items {
+        if let Some(role) = item.overrides.role.as_deref().or(p.defaults.role.as_deref()) {
+            WorkRole::parse(role)?;
+        }
+    }
+    let (repo_id, claims, items) = {
         let st = core.lock();
         let mut repo = None;
-        for item in &p.items {
-            let Some(worktree_uuid) = item.overrides.worktree_uuid.as_deref().or(p.defaults.worktree_uuid.as_deref())
-            else {
-                continue;
-            };
-            let record = st.orchestration.workspaces.workspaces.get(worktree_uuid).ok_or_else(|| {
-                RpcError::invalid_params(format!(
-                    "unknown worktree {worktree_uuid}; create the worktree before dispatch"
-                ))
-            })?;
-            if let Some(existing) = &repo {
-                if existing != &record.repo_id {
-                    return Err(RpcError::invalid_params(format!(
-                        "batch items reference worktrees in different repositories: {existing} and {}",
-                        record.repo_id
-                    )));
+        let mut claims = BTreeMap::new();
+        let mut items = Vec::with_capacity(p.items.len());
+        for mut item in p.items {
+            if let Some(prompt) = item.prompt.take() {
+                item.overrides.prompt = Some(prompt);
+            }
+            let target_count =
+                [item.to.as_deref(), item.fork.as_deref(), item.cmd.as_deref()].into_iter().flatten().count();
+            if target_count > 1 {
+                return Err(RpcError::invalid_params(
+                    "dispatch item selects mutually exclusive execution targets: use at most one of to, fork or cmd",
+                ));
+            }
+            let target = match (item.to.take(), item.fork.take(), item.cmd.take()) {
+                (Some(handle), None, None) => {
+                    BatchExecutionTarget::To { handle: handle.trim().to_string() }
                 }
-            } else {
-                repo = Some(record.repo_id.clone());
+                (None, Some(handle), None) => {
+                    BatchExecutionTarget::Fork { handle: handle.trim().to_string() }
+                }
+                (None, None, Some(shell)) => BatchExecutionTarget::Cmd { shell },
+                _ => BatchExecutionTarget::New,
+            };
+            let explicit_worktree = item.overrides.worktree_uuid.as_deref().or(p.defaults.worktree_uuid.as_deref());
+            let worktree_uuid: Option<String> = match (&target, explicit_worktree) {
+                (_, Some(worktree)) => Some(worktree.to_string()),
+                (BatchExecutionTarget::To { handle }, None) => {
+                    let agent_uuid =
+                        orchestration::handles::resolve_agent(&st.orchestration.core, handle)?;
+                    st.orchestration
+                        .core
+                        .state()
+                        .agents
+                        .get(&agent_uuid)
+                        .and_then(|agent| agent.worktree_uuid.clone())
+                }
+                (BatchExecutionTarget::Fork { handle }, None) => {
+                    let agent_uuid =
+                        orchestration::handles::resolve_agent(&st.orchestration.core, handle)?;
+                    st.orchestration
+                        .core
+                        .state()
+                        .agents
+                        .get(&agent_uuid)
+                        .and_then(|agent| agent.worktree_uuid.clone())
+                }
+                (BatchExecutionTarget::Cmd { .. }, None) | (BatchExecutionTarget::New, None) => None,
+            };
+            if let Some(worktree_uuid) = worktree_uuid.as_deref() {
+                let record = st.orchestration.workspaces.workspaces.get(worktree_uuid).ok_or_else(|| {
+                    RpcError::invalid_params(format!(
+                        "unknown worktree {worktree_uuid}; create the worktree before dispatch"
+                    ))
+                })?;
+                if let Some(existing) = &repo {
+                    if existing != &record.repo_id {
+                        return Err(RpcError::invalid_params(format!(
+                            "batch items reference worktrees in different repositories: {existing} and {}",
+                            record.repo_id
+                        )));
+                    }
+                } else {
+                    repo = Some(record.repo_id.clone());
+                }
+                if explicit_worktree.is_none()
+                    && !matches!(target, BatchExecutionTarget::Fork { .. })
+                {
+                    item.overrides.worktree_uuid = Some(worktree_uuid.to_string());
+                }
             }
+            if let Some(claim) = &item.claim {
+                claim.validate().map_err(|why| RpcError::invalid_params(format!("item claim: {why}")))?;
+            }
+            match (&item.task, &item.claim) {
+                (Some(BatchTaskIdentity::Direct { task_key }), Some(claim)) => {
+                    claims.insert(TaskKey::Direct(task_key.clone()), claim.clone());
+                }
+                (Some(BatchTaskIdentity::OpenSpec { .. }), Some(_)) => {
+                    return Err(RpcError::invalid_params("claim is only valid on direct batch items"));
+                }
+                _ => {}
+            }
+            items.push(BatchCommitItem {
+                task: item.task,
+                overrides: item.overrides,
+                claim: item.claim,
+                target,
+                node_uuid: None,
+                agent_uuid: None,
+                worktree_uuid: None,
+                attempt: None,
+            });
         }
-        repo.ok_or_else(|| RpcError::invalid_params("batch items require existing worktree_uuid values"))?
+        let repo = repo.ok_or_else(|| {
+            RpcError::invalid_params("batch items require existing worktree_uuid values or a to/fork target")
+        })?;
+        (repo, claims, items)
     };
-    let mut claims = BTreeMap::new();
-    let mut items = Vec::with_capacity(p.items.len());
-    for mut item in p.items {
-        if let Some(prompt) = item.prompt.take() {
-            item.overrides.prompt = Some(prompt);
-        }
-        match (&item.task, item.claim) {
-            (BatchTaskIdentity::Direct { task_key }, Some(claim)) => {
-                claims.insert(TaskKey::Direct(task_key.clone()), claim);
-            }
-            (BatchTaskIdentity::OpenSpec { .. }, Some(_)) => {
-                return Err(RpcError::invalid_params("claim is only valid on direct batch items"));
-            }
-            (_, None) => {}
-        }
-        items.push(BatchCommitItem {
-            task: item.task,
-            overrides: item.overrides,
-            node_uuid: None,
-            agent_uuid: None,
-            attempt: None,
-        });
-    }
     let store_id = p.store_id.unwrap_or_else(|| "default".to_string());
     let input = BatchCommitInput {
         batch_id: p.batch_id.unwrap_or_else(|| format!("batch-{}", crate::platform::random_hex())),
@@ -1114,7 +1203,7 @@ async fn batch_dispatch(core: Ctx<'_>, p: BatchDispatchParams) -> Result<BatchDi
             .items
             .iter()
             .filter_map(|item| match &item.task {
-                BatchTaskIdentity::OpenSpec { change: item_change, org_id } if item_change == change => {
+                Some(BatchTaskIdentity::OpenSpec { change: item_change, org_id }) if item_change == change => {
                     Some(TaskKey::OpenSpec(item_change.clone(), org_id.clone()))
                 }
                 _ => None,
@@ -1130,6 +1219,7 @@ async fn batch_dispatch(core: Ctx<'_>, p: BatchDispatchParams) -> Result<BatchDi
         caller_work_role,
         caller_terminal: p.caller,
         claims,
+        forks: Default::default(),
     };
     let outcome = orchestration::batch_dispatch::dispatch_batch(core, request, batch_scope.as_ref()).await?;
     let (outcome, record) = match outcome {
@@ -1146,6 +1236,14 @@ async fn batch_dispatch(core: Ctx<'_>, p: BatchDispatchParams) -> Result<BatchDi
 
 mod network;
 use network::*;
+
+pub(crate) async fn promote_batch_node(
+    core: std::sync::Arc<crate::runtime::Core>,
+    scope: crate::orchestration::batch::BatchScopeKey,
+    agent_uuid: String,
+) {
+    orchestration::batch_dispatch::promote_queued_node(core, scope, agent_uuid).await;
+}
 
 async fn rpc_discover(_: Ctx<'_>, _: Empty) -> Result<serde_json::Value, RpcError> {
     Ok(openrpc())

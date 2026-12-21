@@ -813,13 +813,16 @@ fn startup_reconciles_unknown_batch_launches_from_reserved_terminals() {
                 items: items
                     .iter()
                     .map(|(task, node_uuid, agent_uuid, worktree_uuid, _)| BatchCommitItem {
-                        task: BatchTaskIdentity::Direct { task_key: (*task).into() },
+                        task: Some(BatchTaskIdentity::Direct { task_key: (*task).into() }),
                         overrides: BatchItemOverride {
                             worktree_uuid: Some((*worktree_uuid).into()),
                             ..Default::default()
                         },
+                        claim: None,
+                        target: Default::default(),
                         node_uuid: Some((*node_uuid).into()),
                         agent_uuid: Some((*agent_uuid).into()),
+                        worktree_uuid: None,
                         attempt: Some(1),
                     })
                     .collect(),
@@ -828,7 +831,7 @@ fn startup_reconciles_unknown_batch_launches_from_reserved_terminals() {
                 now_ms: 1000,
             })
             .unwrap();
-        for (i, (task, node_uuid, agent_uuid, worktree_uuid, admission_id)) in items.iter().enumerate() {
+        for (i, (_task, node_uuid, agent_uuid, worktree_uuid, admission_id)) in items.iter().enumerate() {
             let admission = st
                 .orchestration
                 .core
@@ -859,14 +862,7 @@ fn startup_reconciles_unknown_batch_launches_from_reserved_terminals() {
             };
             st.orchestration
                 .core
-                .tx_batch_launch_intent(
-                    &scope,
-                    &BatchTaskIdentity::Direct { task_key: (*task).into() },
-                    agent_uuid,
-                    start.attempt,
-                    address,
-                    1001,
-                )
+                .tx_batch_launch_intent(&scope, node_uuid, Some(agent_uuid), start.attempt, address, 1001)
                 .unwrap();
         }
     }
@@ -878,7 +874,7 @@ fn startup_reconciles_unknown_batch_launches_from_reserved_terminals() {
             record
                 .items
                 .iter()
-                .find(|item| item.task == BatchTaskIdentity::Direct { task_key: task.into() })
+                .find(|item| item.task == Some(BatchTaskIdentity::Direct { task_key: task.into() }))
                 .unwrap()
         };
         assert_eq!(item("task-live").state, BatchItemState::Started);
@@ -914,7 +910,7 @@ fn startup_reconciles_unknown_batch_launches_from_reserved_terminals() {
         persisted
             .items
             .iter()
-            .find(|item| item.task == BatchTaskIdentity::Direct { task_key: task.into() })
+            .find(|item| item.task == Some(BatchTaskIdentity::Direct { task_key: task.into() }))
             .unwrap()
             .state
     };
