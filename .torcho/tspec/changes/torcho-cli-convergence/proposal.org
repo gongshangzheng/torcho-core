@@ -1,0 +1,74 @@
+#+TITLE: torcho CLI 收敛 — dispatch 唯一派发、get 唯一详情查询与逐项执行目标（torcho-cli-convergence）
+#+LANGUAGE: zh-CN
+
+* Why
+
+~torcho~ 当前同时暴露 ~delegate~ 与 ~dispatch~ 两个派发动词，以及顶层 ~batch~ 与 ~get~ 两个详情查询动词。单任务新建走 ~torcho delegate~，批量任务走 ~torcho dispatch~，批次审计又需要另记 ~torcho batch~，同一动作或同一读取在帮助、监督手册、测试与调用习惯中形成两套入口。与此同时，批量派发项只能使用默认新建 Agent 与 worktree，无法逐项声明复用已有 Agent、从源 Agent 分叉或直接运行确定性命令，协调者只能绕回其他命令或人工操作。
+
+本变更按主人已明确拍板的方向收敛命令行契约：~torcho dispatch~ 成为唯一派发动词，~torcho get~ 成为唯一详情查询动词，每个派发项显式且互斥地选择执行目标，并明确输入形式与旧命令的删除边界。本阶段遵守规划门禁，只落盘 ~.openspec.yaml~ 与 ~proposal.org~，不修改业务源码、测试或脚本，不运行任何 Cargo 命令。
+
+* What Changes
+
+** 唯一派发动词 ~torcho dispatch~
+
+- 删除顶层 ~torcho delegate~ 命令、帮助条目与文档入口，不保留兼容别名、隐藏子命令或旧语法回退。单任务与多任务派发统一通过 ~torcho dispatch~ 表达，单任务作为单元素派发请求走同一条 ~batch.dispatch~ 准入、提交与审计路径。
+- 保留 ~request_id~ 幂等语义、~(core_id, store_id, request_id)~ 作用域、~content_fingerprint~ 同键同内容重放与同键异内容冲突拒绝，以及提交前整批原子拒绝、单快照提交与逐项结果审计。
+- 保留既有退出码含义：~0~ 表示全批启动成功（~started~），~12~ 表示提交前整批拒绝且无记录与副作用，~13~ 表示提交后部分或单项启动失败（含 ~unknown~），~14~ 表示同 ~request_id~ 并发重复请求命中 ~in_progress~。无论成败，JSON 输出保留顶层状态、~request_id~、~batch_id~（若有）与逐项原因及已知实体身份。
+- ~torcho dispatch~ 继续对跨仓、重复或非法选择器、写域与 worktree 独占冲突、权限或范围不足、启动对账阻塞等准入失败整批拒绝，不以单任务语法绕过既有门禁。
+
+** 唯一详情查询动词 ~torcho get~
+
+- 删除顶层 ~torcho batch~ 命令及其帮助条目与文档入口，不保留兼容别名。
+- 读取持久化批次审计记录改为 ~torcho get --batch <batch_id>~（按既有批次记录字段与逐项结果返回）；普通 ~torcho get <id...>~ 仍读取运行记录，单 ID 返回对象、多 ID 返回数组的输出规则保持既有语义。
+- 批次记录不存在或跨 Core 时按既有类型化错误拒绝，不退回空结果或猜测记录；不泄露凭证或持有者令牌。
+
+** 每个 item 独立指定互斥执行目标
+
+- 每个派发项只允许选择一种执行目标，字段为 ~to~、~fork~ 或 ~cmd~；单任务命令行形式对应顶层 ~--to <handle>~、~--fork <handle>~ 与 ~--cmd <shell>~。同一个 Node 上任意两个目标同时出现即视为参数冲突，在提交前直接拒绝（退出码 ~12~），不创建 Node、Agent、worktree、终端、幂等记录或其他副作用，不做择一处理或静默回退。
+- 省略目标：按既有默认新建独立 ~Agent~ 与独立 ~worktree~，角色、写域、权限、接受命令与终端启动规则沿用现有派发准入。
+- ~to: "<handle>"~（命令行 ~--to <handle>~）：按现有语义句柄规则解析目标，复用已存在的 ~Agent~ 及其绑定的 ~worktree~，不新建 Agent 或 worktree。多个 item 指向同一个 ~to~ 时按输入顺序与现有 ~queue_reservation~ 机制串行排队执行，同一时刻只允许一个运行占用该 Agent 与 worktree，不并发踩同一 worktree；句柄未知、歧义、目标不满足准入或工作区冲突时失败关闭并给出逐项原因。
+- ~fork: "<handle>"~（命令行 ~--fork <handle>~）：从源 ~Agent~ 派生新 ~Agent~ 与新 ~worktree~，保留源上下文（沿用既有分叉会话与 ~--fork-through~ 语义），并只允许权限收窄而不得扩大源权限或写域；源句柄未知、歧义、不支持分叉或权限收窄校验失败时失败关闭，不退回新建模式。
+- ~cmd: "<shell>"~（命令行 ~--cmd <shell>~）：不创建 ~Agent~，通过底层 ~hc~ 启动确定性命令终端；命令退出码为 ~0~ 时产生 ~DeterministicCompleted~ 事件并进入 ~Verifying~，再由既有验收流程结算；非零退出不得伪造 ~DeterministicCompleted~，按失败保留逐项原因与审计记录。
+- 不同 item 可以各自选择不同目标；每个 item 的目标选择、参数校验与失败原因独立记录在 ~items~ 结果中，整批提交前冲突仍按既有原子拒绝规则处理。
+
+** 输入形式与 ~--json~ 边界~
+
+- ~torcho dispatch~ 的命令行输入严格限定为三种互斥形式：单任务 CLI 旗标（含其位置参数、选择器与顶层 ~--to~ / ~--fork~ / ~--cmd~）、内联 JSON 数组 ~--items '<json>'~、以及文件或标准输入 ~--items-file <path|->~（路径为 ~-~ 时从 stdin 读取）。三种形式同时出现、都不出现或 JSON 无法解析时在提交前拒绝（退出码 ~12~），不做优先级合并或回退。
+- ~--items '<json>'~ 直接接收与 ~--items-file~ 文件内容等价的 JSON 数组，调用方无需先落临时文件；数组元素遵循同一批派发项结构，元素内 ~to~ / ~fork~ / ~cmd~ 同样严格互斥。
+- 全局 ~--json~ 仅表示输出格式，始终不与任何输入形式同名或复用；~torcho dispatch --items '[...]' --json~ 表示以内联 JSON 数组输入并输出 JSON，语义无歧义。
+- 单任务顶层 ~--to~、~--fork~、~--cmd~ 与 ~--items~、~--items-file~ 互斥；它们彼此之间也互斥，且仅作用于单任务输入形式。传入任一冲突组合直接拒绝，不静默忽略其中一方。
+
+** 删除旧命令与拒绝兼容回退~
+
+- ~torcho delegate~ 与顶层 ~torcho batch~ 从命令面彻底删除；帮助、技能文档、监督手册、CLI 文档测试与示例同步指向 ~torcho dispatch~ 与 ~torcho get --batch~。
+- 未识别的旧命令、旧旗标或错误组合按参数错误失败关闭，不提供兼容别名、隐式翻译或默认值补齐；机器可读的无效输入与缺失输入一律拒绝。
+
+* Non-Goals
+
+- 不保留 ~torcho delegate~、~torcho batch~ 的任何兼容别名或旧语法迁移层。
+- 不改动 ~Group~、~Decision~、~Handoff~ 或工作区管理命令的契约与语义。
+- 不新增状态机状态或事件；~cmd~ 目标复用既有 ~DeterministicCompleted~ 与 ~Verifying~ 转换，其余目标沿用既有准入、租约、写域与审计边界。
+- 不在本阶段编写 ~design.org~、~specs/~、~tasks.org~，不修改 Rust/Python/脚本业务代码，不执行任何 Cargo 构建或测试。
+
+* Capabilities
+
+** New Capabilities
+
+- ~orchestration/cli-convergence~：唯一派发动词 ~dispatch~、唯一详情查询动词 ~get~、三种互斥输入形式、~--json~ 输出边界与旧命令彻底删除的 CLI 契约。
+- ~orchestration/dispatch-execution-targets~：派发项逐项 ~to~ / ~fork~ / ~cmd~ 互斥执行目标、同目标 ~queue_reservation~ 串行化、分叉权限收窄与确定性命令 ~DeterministicCompleted~ 转换。
+
+** Modified Capabilities
+
+- ~orchestration/host-bridge~：CLI 命令面删除 ~delegate~ 与顶层 ~batch~，~dispatch~ 接受单任务与多任务统一输入，~get~ 增加 ~--batch~ 读取形式。
+- ~orchestration/batch-parallel-dispatch~：批量派发现有的 ~request_id~ 幂等、~content_fingerprint~、单快照提交与 ~0/12/13/14~ 退出码扩展到统一后的 ~dispatch~ 与逐项执行目标。
+- ~orchestration/direct-delegate~：单任务直传参数并入 ~torcho dispatch~，保留直传选择器与写域语义，旧 ~delegate~ 入口与兼容行为移除。
+- ~orchestration/run-lifecycle~：复用已有 Agent 与 worktree、分叉新 Agent 与 worktree、以及无 Agent 的 ~cmd~ 确定性终端在既有 Node 生命周期、~Verifying~ 与审计记录中的归属。
+
+* Impact
+
+本阶段只新增 ~.torcho/tspec/changes/torcho-cli-convergence/~ 下的 ~.openspec.yaml~ 与 ~proposal.org~，不修改业务源码、脚本或测试，不执行 Cargo。批准并实现后涉及 ~crates/herdr-core/src/cli/orch.rs~ 的命令面与参数校验、~crates/herdr-core/src/api/orchestration/batch_dispatch.rs~ 与 ~batch_read.rs~ 的派发和读取路径、~crates/herdr-core/src/api/types/orchestration.rs~ 的派发项与读取参数类型、~crates/herdr-core/src/orchestration/batch.rs~ 的指纹与队列串行化、~crates/herdr-core/src/skill/supervision.md~ 与 ~skills/torcho/SKILL.md~ 的手册、~crates/herdr-core/tests/batch_dispatch.rs~、~cli_docs.rs~ 与 ~skill.rs~ 测试，以及通过 ~HC_UPDATE_SCHEMA=1~ 重新生成的 OpenRPC schema。
+
+* Open Questions
+
+- 原 ~delegate~ 独有的未在本次目标集合中列出的旗标（如 ~--workspace~、~--fork-through~、~--chain~ 与窗口相关选项）在统一到 ~dispatch~ 后的归属需在 design 阶段按主人决定逐项落表；本提案只确认 ~delegate~ 命令本身删除且不保留旧入口。
+- ~torcho get --batch~ 是否只接受单个 ~<batch_id>~ 还是允许一次传入多个批次 ID 并按多 ID 数组返回，需在 design 阶段与既有 ~get~ 输出规则对齐后确定。
