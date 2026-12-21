@@ -16,9 +16,8 @@ use crate::orchestration::config::{
 };
 use crate::rpc::RpcError;
 use clap::{Args, Subcommand};
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, BufRead, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
@@ -83,7 +82,6 @@ pub struct SyncArgs {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Skill,
-    Sidebar,
     Tspec,
     Hooks,
 }
@@ -106,13 +104,6 @@ const SPECS: &[Spec] = &[
         kind: Kind::Skill,
     },
     Spec {
-        id: "herdr-sidebar",
-        title: "Herdr Desktop sidebar",
-        summary: "Deploy the bundled sheet-side-roles mod and main-roles layout to the Herdr app config.",
-        recommended: false,
-        kind: Kind::Sidebar,
-    },
-    Spec {
         id: "tspec",
         title: "tspec CLI",
         summary: "Recommended spec and task-graph CLI; detected on PATH.",
@@ -129,11 +120,6 @@ const SPECS: &[Spec] = &[
 ];
 
 const BACKUP_DIR: &str = "backups/config";
-
-struct SidebarAssets {
-    script: PathBuf,
-    bundle: PathBuf,
-}
 
 struct Row {
     spec: &'static Spec,
@@ -164,20 +150,6 @@ impl Row {
             "detail": self.detail,
         })
     }
-}
-
-#[derive(Default, Serialize, Deserialize)]
-struct Journal {
-    #[serde(default)]
-    components: BTreeMap<String, Record>,
-}
-
-#[derive(Clone, Default, Serialize, Deserialize)]
-struct Record {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    backup: Option<String>,
-    #[serde(default)]
-    restored: bool,
 }
 
 struct Outcome {
@@ -352,7 +324,6 @@ fn list() -> Out {
 fn status(spec: &'static Spec) -> Row {
     match spec.kind {
         Kind::Skill => skill_row(spec),
-        Kind::Sidebar => sidebar_row(spec),
         Kind::Tspec => tspec_row(spec),
         Kind::Hooks => hooks_row(spec),
     }
@@ -536,46 +507,6 @@ fn skill_row(spec: &'static Spec) -> Row {
     Row { spec, state, target: Some(target.display().to_string()), detail }
 }
 
-fn sidebar_row(spec: &'static Spec) -> Row {
-    let Some(root) = sidebar_root() else {
-        return Row {
-            spec,
-            state: "unavailable",
-            target: None,
-            detail: "HOME and HERDR_APP_CONFIG_DIR are unset; cannot resolve the Herdr app config".into(),
-        };
-    };
-    let any = sidebar_present(&root);
-    let assets = sidebar_assets();
-    let matches = assets.as_ref().is_some_and(|assets| sidebar_matches(&assets.bundle, &root));
-    let (state, detail) = if !any {
-        ("absent", "no sidebar mod, layout, or main-roles settings found".to_string())
-    } else if matches {
-        ("installed", "deployed files and settings match the bundled sidebar".to_string())
-    } else {
-        ("partial", "sidebar files are incomplete or differ from the bundled snapshot".to_string())
-    };
-    let detail = match &assets {
-        Some(_) => detail,
-        None if cfg!(windows) => {
-            format!("{detail}; the Herdr Desktop sidebar mirror is not implemented on Windows")
-        }
-        None => {
-            format!("{detail}; installer script not found in a repository checkout or herdr-core components directory")
-        }
-    };
-    Row { spec, state, target: Some(root.display().to_string()), detail }
-}
-
-fn sidebar_present(root: &Path) -> bool {
-    root.join("mods/sheet-side-roles/main.js").is_file()
-        || root.join("layouts/main-roles.json").is_file()
-        || fs::read(root.join("settings.json"))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-            .is_some_and(|value| value.get("layouts").and_then(|layouts| layouts.get("main-roles")).is_some())
-}
-
 fn tspec_row(spec: &'static Spec) -> Row {
     match find_on_path("tspec") {
         Some(path) => Row {
@@ -593,104 +524,8 @@ fn tspec_row(spec: &'static Spec) -> Row {
     }
 }
 
-fn sidebar_root() -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os("HERDR_APP_CONFIG_DIR").filter(|value| !value.is_empty()) {
-        return Some(PathBuf::from(dir));
-    }
-    home_dir().map(|home| home.join(".config/herdr-app"))
-}
-
 fn share_base() -> Option<PathBuf> {
     home_dir().map(|home| home.join(".local/share/herdr-core"))
-}
-
-fn sidebar_assets() -> Option<SidebarAssets> {
-    if let Ok(cwd) = std::env::current_dir()
-        && let Some(assets) = search_up(&cwd, repo_assets)
-    {
-        return Some(assets);
-    }
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-        && let Some(assets) = flat_assets(dir).or_else(|| search_up(dir, repo_assets))
-    {
-        return Some(assets);
-    }
-    let dir = share_base()?.join("components");
-    flat_assets(&dir)
-}
-
-fn repo_assets(root: &Path) -> Option<SidebarAssets> {
-    let script = root.join("scripts/install-sidebar.sh");
-    let bundle = root.join("packaging/herdr-sidebar");
-    (script.is_file() && bundle.is_dir()).then_some(SidebarAssets { script, bundle })
-}
-
-fn flat_assets(dir: &Path) -> Option<SidebarAssets> {
-    let script = dir.join("install-sidebar.sh");
-    let bundle = dir.join("herdr-sidebar");
-    (script.is_file() && bundle.is_dir()).then_some(SidebarAssets { script, bundle })
-}
-
-fn search_up(start: &Path, find: fn(&Path) -> Option<SidebarAssets>) -> Option<SidebarAssets> {
-    let mut current = Some(start);
-    while let Some(dir) = current {
-        if let Some(found) = find(dir) {
-            return Some(found);
-        }
-        current = dir.parent();
-    }
-    None
-}
-
-fn sidebar_matches(bundle: &Path, root: &Path) -> bool {
-    let Ok(layout_source) = fs::read(bundle.join("layouts/main-roles.json")) else { return false };
-    let Ok(layout_target) = fs::read(root.join("layouts/main-roles.json")) else { return false };
-    if layout_source != layout_target {
-        return false;
-    }
-    let fragment = fs::read(bundle.join("settings-fragment.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .and_then(|value| value.get("layouts").and_then(|layouts| layouts.get("main-roles")).cloned());
-    let Some(fragment) = fragment else { return false };
-    let settings_ok = fs::read(root.join("settings.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .and_then(|value| value.get("layouts").and_then(|layouts| layouts.get("main-roles")).cloned())
-        .is_some_and(|value| value == fragment);
-    settings_ok && tree_matches(&bundle.join("mods/sheet-side-roles"), &root.join("mods/sheet-side-roles"))
-}
-
-fn tree_matches(source: &Path, target: &Path) -> bool {
-    let mut pending = vec![(source.to_path_buf(), target.to_path_buf())];
-    while let Some((source, target)) = pending.pop() {
-        let Ok(source_entries) = fs::read_dir(&source) else { return false };
-        let Ok(target_entries) = fs::read_dir(&target) else { return false };
-        let target_names: BTreeSet<_> = target_entries.flatten().map(|entry| entry.file_name()).collect();
-        let mut source_names = BTreeSet::new();
-        for entry in source_entries.flatten() {
-            let name = entry.file_name();
-            source_names.insert(name.clone());
-            let source_path = entry.path();
-            let target_path = target.join(&name);
-            let Ok(meta) = fs::symlink_metadata(&source_path) else { return false };
-            if meta.is_dir() {
-                if !target_path.is_dir() {
-                    return false;
-                }
-                pending.push((source_path, target_path));
-            } else if meta.is_file()
-                && !matches!((fs::read(&source_path), fs::read(&target_path)), (Ok(a), Ok(b)) if a == b)
-            {
-                return false;
-            }
-        }
-        if source_names != target_names {
-            return false;
-        }
-    }
-    true
 }
 
 fn find_on_path(name: &str) -> Option<PathBuf> {
@@ -705,28 +540,6 @@ fn find_on_path(name: &str) -> Option<PathBuf> {
         }
     }
     None
-}
-
-fn journal_path() -> Option<PathBuf> {
-    share_base().map(|base| base.join(BACKUP_DIR).join("state.json"))
-}
-
-fn read_journal() -> Journal {
-    journal_path()
-        .and_then(|path| fs::read(path).ok())
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
-}
-
-fn write_journal(journal: &Journal) -> Result<(), String> {
-    let path = journal_path().ok_or_else(|| "HOME is unset; cannot write the configuration state".to_string())?;
-    let parent = path.parent().ok_or_else(|| format!("invalid state path: {}", path.display()))?;
-    fs::create_dir_all(parent).map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
-    let mut bytes = serde_json::to_vec_pretty(journal).map_err(|error| error.to_string())?;
-    bytes.push(b'\n');
-    let staging = parent.join(format!(".state.json.tmp.{}", std::process::id()));
-    fs::write(&staging, bytes).map_err(|error| format!("cannot write {}: {error}", staging.display()))?;
-    fs::rename(&staging, &path).map_err(|error| format!("cannot replace {}: {error}", path.display()))
 }
 
 fn stamp() -> String {
@@ -792,8 +605,6 @@ fn apply_one(spec: &'static Spec, enable: bool) -> Outcome {
     let result = match (spec.kind, enable) {
         (Kind::Skill, true) => enable_skill(),
         (Kind::Skill, false) => disable_skill(),
-        (Kind::Sidebar, true) => enable_sidebar(),
-        (Kind::Sidebar, false) => disable_sidebar(),
         (Kind::Tspec, true) => enable_tspec(),
         (Kind::Tspec, false) => disable_tspec(),
         (Kind::Hooks, _) => {
@@ -926,122 +737,6 @@ fn disable_skill() -> Result<(String, Option<String>), String> {
         )
     };
     Ok((detail, Some(backup_text)))
-}
-
-fn enable_sidebar() -> Result<(String, Option<String>), String> {
-    let assets = sidebar_assets().ok_or_else(|| {
-        if cfg!(windows) {
-            "the Herdr Desktop sidebar mirror is not implemented on Windows".to_string()
-        } else {
-            "install-sidebar.sh and its herdr-sidebar bundle were not found; install torcho or run from a checkout"
-                .to_string()
-        }
-    })?;
-    let Some(root) = sidebar_root() else {
-        return Err("HOME and HERDR_APP_CONFIG_DIR are unset; cannot resolve the Herdr app config".to_string());
-    };
-    if sidebar_matches(&assets.bundle, &root) {
-        return Ok((format!("already deployed at {}", root.display()), None));
-    }
-    let backup_arg = fresh_backup_dir()?.join("herdr-sidebar");
-    let output = Command::new("sh")
-        .arg(&assets.script)
-        .arg(&backup_arg)
-        .env("HERDR_SIDEBAR_BUNDLE", &assets.bundle)
-        .env_remove("HC_INSTALL_NO_SIDEBAR")
-        .output()
-        .map_err(|error| format!("cannot run {}: {error}", assets.script.display()))?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    if !output.status.success() {
-        return Err(format!(
-            "install-sidebar.sh failed: {}",
-            [stderr.trim(), stdout.trim()].into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join(" | ")
-        ));
-    }
-    if !sidebar_matches(&assets.bundle, &root) {
-        return Err(format!("install-sidebar.sh finished but {} does not match the bundled sidebar", root.display()));
-    }
-    let backup = backup_arg.join("sidebar");
-    let backup_text = backup.display().to_string();
-    let mut journal = read_journal();
-    let existing = journal
-        .components
-        .get("herdr-sidebar")
-        .and_then(|record| record.backup.clone())
-        .filter(|path| Path::new(path).join("meta.txt").is_file());
-    let recorded = existing.unwrap_or(backup_text);
-    journal.components.insert("herdr-sidebar".into(), Record { backup: Some(recorded.clone()), restored: false });
-    write_journal(&journal)?;
-    let summary = stdout.lines().rev().find(|line| !line.trim().is_empty()).unwrap_or("sidebar deployed");
-    Ok((format!("{summary} (backup: {recorded})"), Some(recorded)))
-}
-
-fn disable_sidebar() -> Result<(String, Option<String>), String> {
-    let root = sidebar_root()
-        .ok_or_else(|| "HOME and HERDR_APP_CONFIG_DIR are unset; cannot resolve the Herdr app config".to_string())?;
-    let assets = sidebar_assets();
-    let mut journal = read_journal();
-    let record = journal.components.get("herdr-sidebar").cloned();
-    let recorded = record
-        .as_ref()
-        .and_then(|record| record.backup.clone())
-        .filter(|path| Path::new(path).join("meta.txt").is_file());
-    let deployed = assets.as_ref().is_some_and(|assets| sidebar_matches(&assets.bundle, &root));
-    if record.as_ref().is_some_and(|record| record.restored) && !deployed {
-        return Ok(("already restored; nothing written".into(), recorded));
-    }
-    if recorded.is_none() && !sidebar_present(&root) {
-        return Ok(("already absent".into(), None));
-    }
-    let Some(assets) = assets else {
-        return Err(if cfg!(windows) {
-            "the Herdr Desktop sidebar mirror is not implemented on Windows".to_string()
-        } else {
-            "install-sidebar.sh and its herdr-sidebar bundle were not found; cannot restore the sidebar".to_string()
-        });
-    };
-    let backup = recorded
-        .or_else(latest_sidebar_backup)
-        .ok_or_else(|| "no recorded sidebar backup; refusing to delete user configuration".to_string())?;
-    let output = Command::new("sh")
-        .arg(&assets.script)
-        .arg("--restore")
-        .arg(&backup)
-        .output()
-        .map_err(|error| format!("cannot run {}: {error}", assets.script.display()))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("install-sidebar.sh --restore failed: {}", stderr.trim()));
-    }
-    journal.components.insert("herdr-sidebar".into(), Record { backup: Some(backup.clone()), restored: true });
-    write_journal(&journal)?;
-    Ok((format!("restored sidebar state from backup {backup}"), Some(backup)))
-}
-
-fn latest_sidebar_backup() -> Option<String> {
-    let base = share_base()?.join("backups");
-    let mut found: Vec<(SystemTime, String)> = Vec::new();
-    let mut push = |path: PathBuf| {
-        if path.join("meta.txt").is_file() {
-            let time = fs::metadata(&path).and_then(|meta| meta.modified()).unwrap_or(UNIX_EPOCH);
-            found.push((time, path.display().to_string()));
-        }
-    };
-    push(base.join("latest-sidebar"));
-    for entry in fs::read_dir(&base).ok().into_iter().flatten().flatten() {
-        let path = entry.path();
-        push(path.join("herdr-sidebar/sidebar"));
-        if path.file_name().is_some_and(|name| name == "config") {
-            for inner in fs::read_dir(&path).ok().into_iter().flatten().flatten() {
-                push(inner.path().join("herdr-sidebar/sidebar"));
-            }
-        } else {
-            push(path);
-        }
-    }
-    found.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
-    found.pop().map(|(_, path)| path)
 }
 
 fn enable_tspec() -> Result<(String, Option<String>), String> {
