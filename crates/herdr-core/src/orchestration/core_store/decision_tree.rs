@@ -1,0 +1,310 @@
+//! Single-snapshot transactions for `DecisionTree` definitions and the
+//! per-`Node` `DecisionCursor`: start, answer, explicit escalate, timeout tick,
+//! and the read-only status projection.
+
+use super::{CoreStore, KIND_RECOVERY_REQUIRED, not_found};
+use crate::orchestration::authority::Principal;
+use crate::orchestration::core_sm::{
+    KIND_INVALID_TRANSITION, NodeEvent, NodeRow, NodeState, NodeTransitionContext, NodeWaitInfo, apply_node_event,
+    transition_handoff_release,
+};
+use crate::orchestration::decision_tree::{AdvanceOutcome, DecisionCursor, DecisionTree, LeafAction};
+use crate::rpc::RpcError;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DecisionStatus {
+    pub cursor: Option<DecisionCursor>,
+    pub pending_hint: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DecisionAnswerReceipt {
+    pub cursor: Option<DecisionCursor>,
+    pub chosen_path: Vec<String>,
+    pub leaf_action: Option<LeafAction>,
+    pub pending_hint: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DecisionEscalation {
+    pub tree_id: String,
+    pub question_id: String,
+    pub chosen_path: Vec<String>,
+    pub return_point: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DecisionTickOutcome {
+    pub node_uuid: String,
+    pub action: LeafAction,
+    pub chosen_path: Vec<String>,
+}
+
+fn principal_label(principal: &Principal) -> String {
+    match principal {
+        Principal::Human(id) => format!("human:{id}"),
+        Principal::Agent(id) => format!("agent:{id}"),
+    }
+}
+
+fn pending_reason(tree_id: &str, question_id: &str) -> String {
+    format!("decision_pending: {tree_id}/{question_id}")
+}
+
+fn decision_return_point(tree_id: &str, chosen_path: &[String]) -> String {
+    format!("decision_tree:{tree_id}:{}", chosen_path.join("/"))
+}
+
+fn decision_recovery(detail: String) -> RpcError {
+    RpcError::new(
+        KIND_RECOVERY_REQUIRED,
+        format!("decision state invalid: {detail}"),
+        "stop and inspect core-state.json; the decision cursor invariant was violated",
+    )
+}
+
+fn invalid_decision_state(detail: String) -> RpcError {
+    RpcError::new(
+        KIND_INVALID_TRANSITION,
+        detail,
+        "start a decision cursor only on an Active node without an existing cursor",
+    )
+}
+
+impl CoreStore {
+    pub fn put_decision_tree(&mut self, tree: DecisionTree) -> Result<(), RpcError> {
+        tree.validate()?;
+        self.state.decision_trees.insert(tree.tree_id.clone(), tree);
+        Ok(())
+    }
+
+    /// Starts a cursor on an Active node and suspends it to
+    /// `Waiting(decision_pending)` under `wait_owner`.
+    pub fn start_decision(
+        &mut self,
+        node_uuid: &str,
+        tree_id: &str,
+        wait_owner: &Principal,
+        now_ms: u64,
+        ttl_ms: u64,
+    ) -> Result<DecisionCursor, RpcError> {
+        wait_owner.validate()?;
+        let tree = self.state.decision_trees.get(tree_id).cloned().ok_or_else(|| not_found("decision tree", tree_id))?;
+        let mut node = self.state.nodes.get(node_uuid).cloned().ok_or_else(|| not_found("node", node_uuid))?;
+        if node.decision_cursor.is_some() {
+            return Err(invalid_decision_state(format!("node {node_uuid} already holds a decision cursor")));
+        }
+        if node.state != NodeState::Active {
+            return Err(invalid_decision_state(format!(
+                "node {node_uuid} must be Active to start a decision cursor, found {}",
+                node.state.name()
+            )));
+        }
+        let cursor = tree.start_cursor(now_ms, ttl_ms);
+        let wait = NodeWaitInfo {
+            wait_reason: pending_reason(&cursor.tree_id, &cursor.current_question_id),
+            wait_owner: principal_label(wait_owner),
+            release_event: "signal_ready".to_string(),
+            return_point: "decision_tree".to_string(),
+        };
+        apply_node_event(
+            &mut node,
+            NodeEvent::Block,
+            &NodeTransitionContext { wait_info: Some(wait), ..Default::default() },
+        )?;
+        node.decision_cursor = Some(cursor.clone());
+        self.state.nodes.insert(node.node_uuid.clone(), node);
+        Ok(cursor)
+    }
+
+    pub fn answer_decision(
+        &mut self,
+        node_uuid: &str,
+        slug: &str,
+        reason: Option<&str>,
+        now_ms: u64,
+    ) -> Result<DecisionAnswerReceipt, RpcError> {
+        let mut node = self.state.nodes.get(node_uuid).cloned().ok_or_else(|| not_found("node", node_uuid))?;
+        let mut cursor = node.decision_cursor.clone().ok_or_else(|| not_found("decision cursor", node_uuid))?;
+        let tree = self
+            .state
+            .decision_trees
+            .get(&cursor.tree_id)
+            .cloned()
+            .ok_or_else(|| decision_recovery(format!("node {node_uuid} cursor references unknown tree {:?}", cursor.tree_id)))?;
+        match tree.advance(&mut cursor, slug, now_ms)? {
+            AdvanceOutcome::Question => {
+                let wait = node.wait.as_mut().ok_or_else(|| {
+                    decision_recovery(format!("node {node_uuid} cursor node has no wait record"))
+                })?;
+                wait.wait_reason = pending_reason(&cursor.tree_id, &cursor.current_question_id);
+                node.decision_cursor = Some(cursor.clone());
+                node.revision = node.revision.saturating_add(1);
+                let pending_hint = tree.pending_hint(&cursor);
+                let chosen_path = cursor.chosen_path.clone();
+                self.state.nodes.insert(node.node_uuid.clone(), node);
+                Ok(DecisionAnswerReceipt { cursor: Some(cursor), chosen_path, leaf_action: None, pending_hint: Some(pending_hint) })
+            }
+            AdvanceOutcome::Leaf(action) => {
+                self.apply_decision_exit(&mut node, &cursor, action, reason.unwrap_or("escalate"))?;
+                self.state.nodes.insert(node.node_uuid.clone(), node);
+                Ok(DecisionAnswerReceipt {
+                    cursor: None,
+                    chosen_path: cursor.chosen_path,
+                    leaf_action: Some(action),
+                    pending_hint: None,
+                })
+            }
+        }
+    }
+
+    pub fn escalate_decision(
+        &mut self,
+        node_uuid: &str,
+        wait_owner: &Principal,
+        reason: &str,
+    ) -> Result<DecisionEscalation, RpcError> {
+        wait_owner.validate()?;
+        let reason = reason.trim();
+        if reason.is_empty() {
+            return Err(RpcError::invalid_params("decision escalate reason must not be empty"));
+        }
+        let mut node = self.state.nodes.get(node_uuid).cloned().ok_or_else(|| not_found("node", node_uuid))?;
+        let cursor = node.decision_cursor.clone().ok_or_else(|| not_found("decision cursor", node_uuid))?;
+        if !self.state.decision_trees.contains_key(&cursor.tree_id) {
+            return Err(decision_recovery(format!(
+                "node {node_uuid} cursor references unknown tree {:?}",
+                cursor.tree_id
+            )));
+        }
+        let return_point = decision_return_point(&cursor.tree_id, &cursor.chosen_path);
+        node.decision_cursor = None;
+        node.wait = Some(NodeWaitInfo {
+            wait_reason: format!("needs_authority: {reason}"),
+            wait_owner: principal_label(wait_owner),
+            release_event: "signal_ready".to_string(),
+            return_point: return_point.clone(),
+        });
+        node.revision = node.revision.saturating_add(1);
+        self.state.nodes.insert(node.node_uuid.clone(), node);
+        Ok(DecisionEscalation {
+            tree_id: cursor.tree_id,
+            question_id: cursor.current_question_id,
+            chosen_path: cursor.chosen_path,
+            return_point,
+        })
+    }
+
+    pub fn tick_decision(&mut self, now_ms: u64) -> Result<Vec<DecisionTickOutcome>, RpcError> {
+        let mut due = Vec::new();
+        for node in self.state.nodes.values() {
+            let Some(cursor) = node.decision_cursor.as_ref() else { continue };
+            let tree = self.state.decision_trees.get(&cursor.tree_id).ok_or_else(|| {
+                decision_recovery(format!(
+                    "node {} cursor references unknown tree {:?}",
+                    node.node_uuid, cursor.tree_id
+                ))
+            })?;
+            if let Some(action) = tree.timeout_action_at(cursor, now_ms) {
+                due.push((node.node_uuid.clone(), cursor.clone(), action));
+            }
+        }
+        let mut outcomes = Vec::new();
+        for (node_uuid, cursor, action) in due {
+            let mut node = self.state.nodes.get(&node_uuid).cloned().ok_or_else(|| not_found("node", &node_uuid))?;
+            self.apply_decision_exit(&mut node, &cursor, action, "timeout")?;
+            self.state.nodes.insert(node_uuid.clone(), node);
+            outcomes.push(DecisionTickOutcome { node_uuid, action, chosen_path: cursor.chosen_path });
+        }
+        Ok(outcomes)
+    }
+
+    pub fn decision_status(&self, node_uuid: &str) -> Result<DecisionStatus, RpcError> {
+        let node = self.state.nodes.get(node_uuid).ok_or_else(|| not_found("node", node_uuid))?;
+        let Some(cursor) = node.decision_cursor.as_ref() else {
+            return Ok(DecisionStatus { cursor: None, pending_hint: None });
+        };
+        let tree = self
+            .state
+            .decision_trees
+            .get(&cursor.tree_id)
+            .ok_or_else(|| decision_recovery(format!("node {node_uuid} cursor references unknown tree {:?}", cursor.tree_id)))?;
+        Ok(DecisionStatus { cursor: Some(cursor.clone()), pending_hint: Some(tree.pending_hint(cursor)) })
+    }
+
+    pub(crate) fn validate_decision_cursors(&self) -> Result<(), RpcError> {
+        for node in self.state.nodes.values() {
+            let Some(cursor) = node.decision_cursor.as_ref() else { continue };
+            if node.state != NodeState::Waiting {
+                return Err(decision_recovery(format!(
+                    "node {} carries a decision cursor in state {}",
+                    node.node_uuid,
+                    node.state.name()
+                )));
+            }
+            let Some(tree) = self.state.decision_trees.get(&cursor.tree_id) else {
+                return Err(decision_recovery(format!(
+                    "node {} cursor references unknown tree {:?}",
+                    node.node_uuid, cursor.tree_id
+                )));
+            };
+            if !tree.questions.contains_key(&cursor.current_question_id) {
+                return Err(decision_recovery(format!(
+                    "node {} cursor references unknown question {:?}",
+                    node.node_uuid, cursor.current_question_id
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    fn apply_decision_exit(
+        &self,
+        node: &mut NodeRow,
+        cursor: &DecisionCursor,
+        action: LeafAction,
+        reason: &str,
+    ) -> Result<(), RpcError> {
+        match action {
+            LeafAction::Continue => {
+                node.decision_cursor = None;
+                apply_node_event(
+                    node,
+                    NodeEvent::SignalReady,
+                    &NodeTransitionContext { release_condition_revalidated: true, ..Default::default() },
+                )?;
+            }
+            LeafAction::Replan => {
+                node.decision_cursor = None;
+                apply_node_event(
+                    node,
+                    NodeEvent::SignalReady,
+                    &NodeTransitionContext { release_condition_revalidated: true, ..Default::default() },
+                )?;
+                let tr = transition_handoff_release(node.state)?;
+                node.state = tr.next_state;
+                node.revision = node.revision.saturating_add(1);
+            }
+            LeafAction::Cancel => {
+                node.decision_cursor = None;
+                apply_node_event(node, NodeEvent::Cancel, &NodeTransitionContext::default())?;
+            }
+            LeafAction::Escalate => {
+                let wait_owner = node
+                    .wait
+                    .as_ref()
+                    .map(|w| w.wait_owner.clone())
+                    .ok_or_else(|| decision_recovery(format!("node {} cursor has no recorded wait_owner", node.node_uuid)))?;
+                node.decision_cursor = None;
+                node.wait = Some(NodeWaitInfo {
+                    wait_reason: format!("needs_authority: {reason}"),
+                    wait_owner,
+                    release_event: "signal_ready".to_string(),
+                    return_point: decision_return_point(&cursor.tree_id, &cursor.chosen_path),
+                });
+                node.revision = node.revision.saturating_add(1);
+            }
+        }
+        Ok(())
+    }
+}

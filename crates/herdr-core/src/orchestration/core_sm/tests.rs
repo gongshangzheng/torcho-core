@@ -86,6 +86,7 @@ fn node_matrix_covers_all_pairs_verifying_gate_and_no_self_verification() {
         acceptance_gate: Some("cargo test".into()),
         code_writers: ["writer-1".to_string()].into_iter().collect(),
         deterministic_receipt: None,
+        decision_cursor: None,
     };
     let tr = apply_node_event(
         &mut row,
@@ -129,6 +130,7 @@ fn handoff_continues_same_attempt_and_rejects_stale_intents() {
         acceptance_gate: Some("test".into()),
         code_writers: ["source".to_string()].into_iter().collect(),
         deterministic_receipt: None,
+        decision_cursor: None,
     };
     for (node, attempt, token) in [("other", 3, "handoff-1"), ("node-1", 2, "handoff-1"), ("node-1", 3, "old")] {
         assert_eq!(
@@ -317,4 +319,57 @@ fn collaboration_selection_evaluator_follows_observed_signals() {
         evaluate_collaboration_selection(&CollaborationSignals::default()),
         SelectionRecommendation::SingleAgent
     );
+}
+
+fn waiting_decision_row() -> NodeRow {
+    NodeRow {
+        node_uuid: "node-1".into(),
+        handle: "n1".into(),
+        revision: 1,
+        state: NodeState::Waiting,
+        attempt: 1,
+        queue_reservation: None,
+        wait: Some(NodeWaitInfo {
+            wait_reason: "decision_pending: triage/q1".into(),
+            wait_owner: "human:owner-1".into(),
+            release_event: "signal_ready".into(),
+            return_point: "decision_tree".into(),
+        }),
+        acceptance_gate: None,
+        code_writers: BTreeSet::new(),
+        deterministic_receipt: None,
+        decision_cursor: Some(DecisionCursor {
+            tree_id: "triage".into(),
+            current_question_id: "q1".into(),
+            chosen_path: vec!["go_deeper".into()],
+            expires_at: 10_000,
+        }),
+    }
+}
+
+#[test]
+fn decision_cursor_blocks_execution_events_and_terminal_abort_clears_it() {
+    let ctx = NodeTransitionContext {
+        actor_agent_uuid: Some("verifier".into()),
+        release_condition_revalidated: true,
+        deterministic_receipt: Some("sha256:ok".into()),
+        ..Default::default()
+    };
+    for event in NodeEvent::ALL {
+        if matches!(event, NodeEvent::Cancel | NodeEvent::Fail) {
+            continue;
+        }
+        let mut row = waiting_decision_row();
+        assert_eq!(apply_node_event(&mut row, event, &ctx).unwrap_err().kind, KIND_DECISION_PENDING, "{event:?}");
+        assert_eq!(row.state, NodeState::Waiting);
+        assert_eq!(row.revision, 1);
+        assert!(row.decision_cursor.is_some());
+    }
+    for event in [NodeEvent::Cancel, NodeEvent::Fail] {
+        let mut row = waiting_decision_row();
+        apply_node_event(&mut row, event, &ctx).unwrap();
+        assert!(row.state.is_terminal());
+        assert!(row.wait.is_none());
+        assert!(row.decision_cursor.is_none());
+    }
 }

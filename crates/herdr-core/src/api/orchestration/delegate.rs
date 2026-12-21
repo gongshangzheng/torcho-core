@@ -920,6 +920,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                 acceptance_gate: (!record.acceptance.is_empty()).then(|| record.acceptance.join(" && ")),
                 code_writers: std::collections::BTreeSet::new(),
                 deterministic_receipt: None,
+                decision_cursor: None,
             })?;
         }
         st.orchestration.runs.put(record)?;

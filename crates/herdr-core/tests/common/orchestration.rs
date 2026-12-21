@@ -16,7 +16,7 @@ pub fn encode_core_state(rows: &[Value]) -> Vec<u8> {
         executions.insert(format!("{id}:{attempt}"), row.clone());
     }
     serde_json::to_vec_pretty(&json!({
-        "format_version": 2,
+        "format_version": 3,
         "executions": executions,
     }))
     .expect("encode core-state.json")

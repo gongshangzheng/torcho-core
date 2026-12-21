@@ -620,6 +620,7 @@ fn a_finish_releases_a_handoff_source_after_observed_exit() {
                 acceptance_gate: None,
                 code_writers: Default::default(),
                 deterministic_receipt: None,
+                decision_cursor: None,
             })
             .unwrap();
         st.orchestration

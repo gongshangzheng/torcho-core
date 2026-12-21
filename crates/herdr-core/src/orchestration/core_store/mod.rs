@@ -1,4 +1,4 @@
-//! Single-writer CAS store (`core-state.json`, `format_version = 2`), the four
+//! Single-writer CAS store (`core-state.json`, `format_version = 3`), the four
 //! named backend transactions, idempotent outbox replay, legacy format refusal,
 //! and startup reconciliation for `Node`, `Agent`, and `Group`.
 
@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::Path;
 
+pub mod decision_tree;
 pub mod decisions;
 pub mod handoff;
 
@@ -30,7 +31,7 @@ pub use handoff::{
 };
 
 pub const CORE_STATE_FILE: &str = "core-state.json";
-pub const FORMAT_VERSION: u32 = 2;
+pub const FORMAT_VERSION: u32 = 3;
 pub const LEGACY_FILES: [&str; 2] = ["runs.json", "leases.json"];
 
 pub const KIND_LEGACY_FORMAT_REFUSED: &str = "legacy_format_refused";
@@ -108,6 +109,8 @@ pub struct CoreStateFile {
     pub handoffs: BTreeMap<String, handoff::HandoffTransaction>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub handoff_audit: Vec<crate::orchestration::handoff::HandoffAuditIntent>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub decision_trees: BTreeMap<String, crate::orchestration::decision_tree::DecisionTree>,
     #[serde(default)]
     pub decisions: BTreeMap<String, DecisionRecord>,
     #[serde(default)]
@@ -132,6 +135,7 @@ impl Default for CoreStateFile {
             worktree_bindings: BTreeMap::new(),
             handoffs: BTreeMap::new(),
             handoff_audit: Vec::new(),
+            decision_trees: BTreeMap::new(),
             decisions: BTreeMap::new(),
             decision_seq: BTreeMap::new(),
             handle_seq: BTreeMap::new(),
@@ -259,7 +263,7 @@ impl CoreStore {
                 return Err(RpcError::new(
                     KIND_LEGACY_FORMAT_REFUSED,
                     format!("refusing legacy orchestration state file {}", path.display()),
-                    "back up legacy files and cut over explicitly to core-state.json format_version=2",
+                    "back up legacy files and cut over explicitly to core-state.json format_version=3",
                 ));
             }
         }
@@ -284,11 +288,16 @@ impl CoreStore {
                     path.display(),
                     state.format_version
                 ),
-                "do not auto-migrate; back up and provide format_version=2 state",
+                "do not auto-migrate; back up and provide format_version=3 state",
             ));
         }
         state.batches.check_integrity()?;
-        Ok(Self { state })
+        for tree in state.decision_trees.values() {
+            tree.validate()?;
+        }
+        let store = Self { state };
+        store.validate_decision_cursors()?;
+        Ok(store)
     }
 
     pub fn save(&self, dir: &Path) -> Result<(), RpcError> {
@@ -446,6 +455,7 @@ impl CoreStore {
     }
 
     pub fn tx_admission(&mut self, req: AdmissionTx) -> Result<AdmissionReceipt, RpcError> {
+        self.validate_decision_cursors()?;
         let worktree = req
             .worktree_uuid
             .as_deref()
@@ -503,6 +513,7 @@ impl CoreStore {
     }
 
     pub fn tx_dispatch_start(&mut self, req: DispatchStartTx) -> Result<DispatchStartReceipt, RpcError> {
+        self.validate_decision_cursors()?;
         self.check_handoff_barrier(&req.node_uuid, None)?;
         let mut node = self.state.nodes.get(&req.node_uuid).ok_or_else(|| not_found("node", &req.node_uuid))?.clone();
         let mut agent =
@@ -806,6 +817,7 @@ impl CoreStore {
     }
 
     pub fn tx_queue_removal_or_head_ended(&mut self, req: QueueRemovalTx) -> Result<QueueRemovalReceipt, RpcError> {
+        self.validate_decision_cursors()?;
         self.check_handoff_barrier(&req.node_uuid, None)?;
         let mut node = self.state.nodes.get(&req.node_uuid).ok_or_else(|| not_found("node", &req.node_uuid))?.clone();
         let mut agent =
@@ -863,6 +875,7 @@ impl CoreStore {
     }
 
     pub fn tx_agent_exit(&mut self, req: AgentExitTx) -> Result<AgentExitReceipt, RpcError> {
+        self.validate_decision_cursors()?;
         if self.state.handoffs.values().any(|h| h.blocks_reconciliation(&req.agent_uuid)) {
             return Err(RpcError::new(
                 KIND_RESERVATION_CONFLICT,

@@ -44,6 +44,7 @@ fn fixture() -> (
                 acceptance_gate: Some("test".into()),
                 code_writers: BTreeSet::new(),
                 deterministic_receipt: None,
+                decision_cursor: None,
             })
             .unwrap();
         store

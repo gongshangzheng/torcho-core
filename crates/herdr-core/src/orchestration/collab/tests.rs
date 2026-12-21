@@ -14,6 +14,7 @@ fn sample_node(id: &str, state: NodeState, reserved: bool) -> NodeRow {
         acceptance_gate: Some("cargo test".into()),
         code_writers: BTreeSet::new(),
         deterministic_receipt: None,
+        decision_cursor: None,
     }
 }
 

@@ -88,6 +88,7 @@ fn write_core_state_fixture(s: &Session, workspace_id: &str) {
             acceptance_gate: Some("cargo test".into()),
             code_writers: ["source-agent".to_string()].into_iter().collect(),
             deterministic_receipt: None,
+            decision_cursor: None,
         })
         .unwrap();
     store

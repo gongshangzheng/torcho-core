@@ -2,6 +2,7 @@
 //! `parent_agent_uuid` tree validator, and collaboration-selection signal
 //! evaluator. Contains no IO, clocks, process spawning, or production callers.
 
+use crate::orchestration::decision_tree::DecisionCursor;
 use crate::orchestration::sandbox::EnforcementState;
 use crate::rpc::RpcError;
 use schemars::JsonSchema;
@@ -16,6 +17,7 @@ pub const KIND_ACCEPTANCE_REQUIRED: &str = "acceptance_required";
 pub const KIND_OWNER_REQUIRED: &str = "owner_required";
 pub const KIND_PARENT_INTEGRITY: &str = "parent_integrity_error";
 pub const KIND_SELF_VERIFICATION_DENIED: &str = crate::orchestration::authority::KIND_SELF_VERIFICATION_DENIED;
+pub const KIND_DECISION_PENDING: &str = "decision_pending";
 
 fn invalid_transition(entity: &str, state: &str, event: &str) -> RpcError {
     RpcError::new(
@@ -149,6 +151,8 @@ pub struct NodeRow {
     pub code_writers: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deterministic_receipt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_cursor: Option<DecisionCursor>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -329,6 +333,13 @@ pub fn apply_node_event(
             "route VerificationPassed to an independent principal with matching grant",
         ));
     }
+    if row.decision_cursor.is_some() && !matches!(event, NodeEvent::Cancel | NodeEvent::Fail) {
+        return Err(RpcError::new(
+            KIND_DECISION_PENDING,
+            format!("node {} has an unresolved decision cursor and cannot apply event {}", row.node_uuid, event.name()),
+            "answer the current decision question or wait for its exit before advancing the node",
+        ));
+    }
     let tr = transition_node(row.state, event, ctx)?;
     row.state = tr.next_state;
     if tr.increment_attempt {
@@ -341,6 +352,9 @@ pub fn apply_node_event(
     }
     if tr.record_receipt {
         row.deterministic_receipt = ctx.deterministic_receipt.clone();
+    }
+    if row.decision_cursor.is_some() && row.state != NodeState::Waiting {
+        row.decision_cursor = None;
     }
     row.revision = row.revision.saturating_add(1);
     Ok(tr)

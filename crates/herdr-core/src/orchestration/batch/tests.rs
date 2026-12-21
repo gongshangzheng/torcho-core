@@ -63,6 +63,7 @@ fn node(id: &str, state: NodeState) -> NodeRow {
         acceptance_gate: Some("cargo test".into()),
         code_writers: BTreeSet::new(),
         deterministic_receipt: None,
+        decision_cursor: None,
     }
 }
 

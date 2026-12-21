@@ -52,6 +52,7 @@ fn seed_core_state(s: &Session) {
             acceptance_gate: Some("cargo test".into()),
             code_writers: BTreeSet::new(),
             deterministic_receipt: None,
+            decision_cursor: None,
         })
         .unwrap();
     store
@@ -66,6 +67,7 @@ fn seed_core_state(s: &Session) {
             acceptance_gate: Some("cargo test".into()),
             code_writers: BTreeSet::new(),
             deterministic_receipt: None,
+            decision_cursor: None,
         })
         .unwrap();
     store.save(&dir).unwrap();

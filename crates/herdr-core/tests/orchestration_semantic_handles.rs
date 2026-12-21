@@ -59,6 +59,7 @@ fn handles_resolve_and_survive_restart() {
             acceptance_gate: None,
             code_writers: Default::default(),
             deterministic_receipt: None,
+            decision_cursor: None,
         })
         .unwrap();
     store.save(&dir).unwrap();
@@ -136,6 +137,7 @@ fn duplicate_import_reports_all_candidates() {
                 acceptance_gate: None,
                 code_writers: Default::default(),
                 deterministic_receipt: None,
+                decision_cursor: None,
             },
         );
     }

@@ -75,6 +75,7 @@ mod tests {
                     acceptance_gate: None,
                     code_writers: Default::default(),
                     deterministic_receipt: None,
+                    decision_cursor: None,
                 },
             );
         }

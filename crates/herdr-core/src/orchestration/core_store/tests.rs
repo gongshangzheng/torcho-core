@@ -1,5 +1,12 @@
 use super::*;
-use crate::orchestration::core_sm::{AgentWindowMode, KIND_PARENT_INTEGRITY};
+use crate::orchestration::authority::Principal;
+use crate::orchestration::core_sm::{
+    AgentWindowMode, KIND_DECISION_PENDING, KIND_PARENT_INTEGRITY, NodeTransitionContext, apply_node_event,
+};
+use crate::orchestration::core_store::decision_tree::{DecisionStatus, DecisionTickOutcome};
+use crate::orchestration::decision_tree::{
+    DecisionCursor, DecisionTree, KIND_DECISION_TREE_CYCLE, LeafAction, NextTarget, QuestionNode,
+};
 use std::path::PathBuf;
 
 fn scratch(tag: &str) -> PathBuf {
@@ -20,6 +27,7 @@ fn node(id: &str, state: NodeState) -> NodeRow {
         acceptance_gate: Some("cargo test".into()),
         code_writers: BTreeSet::new(),
         deterministic_receipt: None,
+        decision_cursor: None,
     }
 }
 
@@ -513,12 +521,15 @@ fn load_refuses_legacy_files_and_mismatched_format_version() {
     std::fs::write(dir.join(CORE_STATE_FILE), br#"{"format_version":1}"#).unwrap();
     assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_FORMAT_VERSION_MISMATCH);
 
-    std::fs::write(dir.join(CORE_STATE_FILE), br#"{"format_version":2,"legacy_field":true}"#).unwrap();
+    std::fs::write(dir.join(CORE_STATE_FILE), br#"{"format_version":2}"#).unwrap();
+    assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_FORMAT_VERSION_MISMATCH);
+
+    std::fs::write(dir.join(CORE_STATE_FILE), br#"{"format_version":3,"legacy_field":true}"#).unwrap();
     assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_RECOVERY_REQUIRED);
 
     std::fs::write(
         dir.join(CORE_STATE_FILE),
-        br#"{"format_version":2,"nodes":{"n1":{"node_uuid":"n1","revision":0,"state":"ready","attempt":0}}}"#,
+        br#"{"format_version":3,"nodes":{"n1":{"node_uuid":"n1","revision":0,"state":"ready","attempt":0}}}"#,
     )
     .unwrap();
     assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_RECOVERY_REQUIRED);
@@ -893,6 +904,374 @@ fn handles_allocate_monotonically_without_reuse_and_validate_uniqueness() {
     assert_eq!(reloaded.node_uuid_by_handle("node-1"), vec!["uuid-n1", "uuid-n1-dup"]);
 
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn decision_tree_fixture() -> DecisionTree {
+    let question = |id: &str, prompt: &str, pairs: Vec<(&str, NextTarget)>| QuestionNode {
+        id: id.to_string(),
+        prompt: prompt.to_string(),
+        options: pairs.into_iter().map(|(slug, target)| (slug.to_string(), target)).collect(),
+    };
+    let questions = [
+        question(
+            "q1",
+            "  Pick   a\n path ",
+            vec![
+                ("go_deeper", NextTarget::Question { id: "q2".into() }),
+                ("finish_here", NextTarget::Leaf { action: LeafAction::Continue }),
+            ],
+        ),
+        question(
+            "q2",
+            "Confirm the leaf",
+            vec![
+                ("ask_owner", NextTarget::Leaf { action: LeafAction::Escalate }),
+                ("cancel_now", NextTarget::Leaf { action: LeafAction::Cancel }),
+                ("keep_going", NextTarget::Leaf { action: LeafAction::Continue }),
+                ("replan_now", NextTarget::Leaf { action: LeafAction::Replan }),
+            ],
+        ),
+    ];
+    DecisionTree {
+        tree_id: "triage".into(),
+        root_id: "q1".into(),
+        max_depth: 3,
+        timeout_action: LeafAction::Escalate,
+        questions: questions.into_iter().map(|n| (n.id.clone(), n)).collect(),
+    }
+}
+
+fn store_with_started_decision() -> (CoreStore, Principal) {
+    let mut store = CoreStore::empty();
+    store.insert_node(node("n1", NodeState::Active)).unwrap();
+    store.put_decision_tree(decision_tree_fixture()).unwrap();
+    let owner = Principal::Human("owner-1".into());
+    store.start_decision("n1", "triage", &owner, 1_000, 30_000).unwrap();
+    (store, owner)
+}
+
+#[test]
+fn decision_trees_are_validated_and_persisted_in_the_single_snapshot() {
+    let dir = scratch("decision-trees");
+    let mut store = CoreStore::empty();
+    store.put_decision_tree(decision_tree_fixture()).unwrap();
+
+    let before = store.state().clone();
+    let mut cyclic = decision_tree_fixture();
+    cyclic
+        .questions
+        .get_mut("q2")
+        .unwrap()
+        .options
+        .insert("back_to_root".into(), NextTarget::Question { id: "q1".into() });
+    assert_eq!(store.put_decision_tree(cyclic).unwrap_err().kind, KIND_DECISION_TREE_CYCLE);
+    assert_eq!(store.state(), &before);
+
+    store.save(&dir).unwrap();
+    let loaded = CoreStore::load(&dir).unwrap();
+    assert_eq!(loaded.state().decision_trees["triage"], decision_tree_fixture());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn decision_start_suspends_the_active_node_and_rejects_bad_starts() {
+    let mut store = CoreStore::empty();
+    store.insert_node(node("n1", NodeState::Active)).unwrap();
+    store.insert_node(node("n2", NodeState::Ready)).unwrap();
+    store.put_decision_tree(decision_tree_fixture()).unwrap();
+    let owner = Principal::Human("owner-1".into());
+
+    let cursor = store.start_decision("n1", "triage", &owner, 1_000, 30_000).unwrap();
+    assert_eq!(
+        cursor,
+        DecisionCursor {
+            tree_id: "triage".into(),
+            current_question_id: "q1".into(),
+            chosen_path: Vec::new(),
+            expires_at: 31_000,
+        }
+    );
+    let row = store.state().nodes["n1"].clone();
+    assert_eq!(row.state, NodeState::Waiting);
+    assert_eq!(row.revision, 1);
+    assert_eq!(row.decision_cursor, Some(cursor));
+    let wait = row.wait.as_ref().unwrap();
+    assert_eq!(wait.wait_reason, "decision_pending: triage/q1");
+    assert_eq!(wait.wait_owner, "human:owner-1");
+    assert_eq!(wait.release_event, "signal_ready");
+    assert_eq!(wait.return_point, "decision_tree");
+
+    assert_eq!(store.start_decision("n1", "triage", &owner, 1_000, 30_000).unwrap_err().kind, KIND_INVALID_TRANSITION);
+    assert_eq!(store.start_decision("n2", "triage", &owner, 1_000, 30_000).unwrap_err().kind, KIND_INVALID_TRANSITION);
+    assert_eq!(store.start_decision("missing", "triage", &owner, 1_000, 30_000).unwrap_err().kind, KIND_NOT_FOUND);
+    assert_eq!(store.start_decision("n2", "missing_tree", &owner, 1_000, 30_000).unwrap_err().kind, KIND_NOT_FOUND);
+    assert_eq!(
+        store.start_decision("n2", "triage", &Principal::Agent("  ".into()), 1_000, 30_000).unwrap_err().kind,
+        "invalid_params"
+    );
+}
+
+#[test]
+fn decision_answer_advances_the_question_and_keeps_the_node_waiting() {
+    let (mut store, _) = store_with_started_decision();
+
+    let receipt = store.answer_decision("n1", "go_deeper", None, 2_000).unwrap();
+    assert_eq!(receipt.leaf_action, None);
+    assert_eq!(receipt.chosen_path, vec!["go_deeper".to_string()]);
+    assert_eq!(
+        receipt.pending_hint.as_deref(),
+        Some(
+            "decision pending: triage/q2 (2/3) | Confirm the leaf | options: ask_owner, cancel_now, keep_going, replan_now | expires_at=31000"
+        )
+    );
+    let row = store.state().nodes["n1"].clone();
+    assert_eq!(row.state, NodeState::Waiting);
+    assert_eq!(row.wait.as_ref().unwrap().wait_reason, "decision_pending: triage/q2");
+    assert_eq!(row.decision_cursor.as_ref().unwrap().current_question_id, "q2");
+    assert_eq!(row.decision_cursor.as_ref().unwrap().chosen_path, vec!["go_deeper".to_string()]);
+
+    let mut probe = row.clone();
+    let err = apply_node_event(
+        &mut probe,
+        NodeEvent::SignalReady,
+        &NodeTransitionContext { release_condition_revalidated: true, ..Default::default() },
+    )
+    .unwrap_err();
+    assert_eq!(err.kind, KIND_DECISION_PENDING);
+    assert_eq!(probe.state, NodeState::Waiting);
+}
+
+#[test]
+fn decision_answer_rejections_leave_node_and_cursor_untouched() {
+    let (mut store, _) = store_with_started_decision();
+    let before = store.state().nodes["n1"].clone();
+
+    let err = store.answer_decision("n1", "missing_slug", None, 2_000).unwrap_err();
+    assert_eq!(err.kind, "unknown_decision_option");
+    assert_eq!(store.state().nodes["n1"], before);
+
+    let err = store.answer_decision("n1", "go_deeper", None, 31_000).unwrap_err();
+    assert_eq!(err.kind, "decision_cursor_expired");
+    assert_eq!(store.state().nodes["n1"], before);
+
+    assert_eq!(store.answer_decision("missing", "go_deeper", None, 2_000).unwrap_err().kind, KIND_NOT_FOUND);
+    let mut plain = CoreStore::empty();
+    plain.insert_node(node("n1", NodeState::Active)).unwrap();
+    assert_eq!(plain.answer_decision("n1", "go_deeper", None, 2_000).unwrap_err().kind, KIND_NOT_FOUND);
+}
+
+#[test]
+fn decision_leaf_actions_map_to_continue_replan_cancel_and_escalate() {
+    let leaf = |slug: &str, reason: Option<&str>| {
+        let (mut store, _) = store_with_started_decision();
+        store.answer_decision("n1", "go_deeper", None, 2_000).unwrap();
+        let receipt = store.answer_decision("n1", slug, reason, 3_000).unwrap();
+        (store, receipt)
+    };
+
+    let (store, receipt) = leaf("keep_going", None);
+    assert_eq!(receipt.leaf_action, Some(LeafAction::Continue));
+    assert_eq!(receipt.chosen_path, vec!["go_deeper".to_string(), "keep_going".to_string()]);
+    assert_eq!(receipt.cursor, None);
+    assert_eq!(receipt.pending_hint, None);
+    let row = &store.state().nodes["n1"];
+    assert_eq!(row.state, NodeState::Active);
+    assert!(row.wait.is_none());
+    assert!(row.decision_cursor.is_none());
+
+    let (store, _) = leaf("replan_now", None);
+    let row = &store.state().nodes["n1"];
+    assert_eq!(row.state, NodeState::Ready);
+    assert!(row.wait.is_none());
+    assert!(row.decision_cursor.is_none());
+
+    let (store, _) = leaf("cancel_now", None);
+    let row = &store.state().nodes["n1"];
+    assert_eq!(row.state, NodeState::Cancelled);
+    assert!(row.wait.is_none());
+    assert!(row.decision_cursor.is_none());
+
+    let (store, receipt) = leaf("ask_owner", Some("owner must decide"));
+    assert_eq!(receipt.leaf_action, Some(LeafAction::Escalate));
+    let row = &store.state().nodes["n1"];
+    assert_eq!(row.state, NodeState::Waiting);
+    assert!(row.decision_cursor.is_none());
+    let wait = row.wait.as_ref().unwrap();
+    assert_eq!(wait.wait_reason, "needs_authority: owner must decide");
+    assert_eq!(wait.wait_owner, "human:owner-1");
+    assert_eq!(wait.return_point, "decision_tree:triage:go_deeper/ask_owner");
+
+    let (store, _) = leaf("ask_owner", None);
+    assert_eq!(store.state().nodes["n1"].wait.as_ref().unwrap().wait_reason, "needs_authority: escalate");
+}
+
+#[test]
+fn escalate_decision_rewrites_wait_and_returns_the_recovery_payload() {
+    let (mut store, _) = store_with_started_decision();
+    store.answer_decision("n1", "go_deeper", None, 2_000).unwrap();
+
+    let escalation = store.escalate_decision("n1", &Principal::Human("boss".into()), "  needs approval  ").unwrap();
+    assert_eq!(escalation.tree_id, "triage");
+    assert_eq!(escalation.question_id, "q2");
+    assert_eq!(escalation.chosen_path, vec!["go_deeper".to_string()]);
+    assert_eq!(escalation.return_point, "decision_tree:triage:go_deeper");
+    let row = &store.state().nodes["n1"];
+    assert_eq!(row.state, NodeState::Waiting);
+    assert!(row.decision_cursor.is_none());
+    let wait = row.wait.as_ref().unwrap();
+    assert_eq!(wait.wait_reason, "needs_authority: needs approval");
+    assert_eq!(wait.wait_owner, "human:boss");
+    assert_eq!(wait.return_point, "decision_tree:triage:go_deeper");
+    assert_eq!(store.escalate_decision("n1", &Principal::Human("boss".into()), "again").unwrap_err().kind, KIND_NOT_FOUND);
+
+    let (mut store, _) = store_with_started_decision();
+    assert_eq!(store.escalate_decision("n1", &Principal::Human("boss".into()), "   ").unwrap_err().kind, "invalid_params");
+    assert_eq!(
+        store.escalate_decision("n1", &Principal::Agent(" ".into()), "why").unwrap_err().kind,
+        "invalid_params"
+    );
+    store.escalate_decision("n1", &Principal::Human("boss".into()), "why").unwrap();
+    assert_eq!(
+        store.state().nodes["n1"].wait.as_ref().unwrap().wait_reason,
+        "needs_authority: why"
+    );
+}
+
+#[test]
+fn tick_decision_converges_expired_cursors_in_node_order_and_is_idempotent() {
+    let mut store = CoreStore::empty();
+    store.insert_node(node("n1", NodeState::Active)).unwrap();
+    store.insert_node(node("n2", NodeState::Active)).unwrap();
+    store.insert_node(node("n3", NodeState::Active)).unwrap();
+    store.put_decision_tree(decision_tree_fixture()).unwrap();
+    let owner = Principal::Human("owner-1".into());
+    store.start_decision("n1", "triage", &owner, 1_000, 1_000).unwrap();
+    store.start_decision("n2", "triage", &owner, 1_000, 1_000).unwrap();
+    store.start_decision("n3", "triage", &owner, 1_000, 9_000).unwrap();
+
+    assert!(store.tick_decision(1_999).unwrap().is_empty());
+
+    let outcomes = store.tick_decision(2_000).unwrap();
+    assert_eq!(
+        outcomes,
+        vec![
+            DecisionTickOutcome { node_uuid: "n1".into(), action: LeafAction::Escalate, chosen_path: Vec::new() },
+            DecisionTickOutcome { node_uuid: "n2".into(), action: LeafAction::Escalate, chosen_path: Vec::new() },
+        ]
+    );
+    let row = store.state().nodes["n1"].clone();
+    assert_eq!(row.state, NodeState::Waiting);
+    assert!(row.decision_cursor.is_none());
+    let wait = row.wait.as_ref().unwrap();
+    assert_eq!(wait.wait_reason, "needs_authority: timeout");
+    assert_eq!(wait.wait_owner, "human:owner-1");
+    assert_eq!(wait.return_point, "decision_tree:triage:");
+    assert!(store.tick_decision(2_000).unwrap().is_empty());
+
+    let outcomes = store.tick_decision(10_000).unwrap();
+    assert_eq!(
+        outcomes,
+        vec![DecisionTickOutcome { node_uuid: "n3".into(), action: LeafAction::Escalate, chosen_path: Vec::new() }]
+    );
+
+    let mut replan_store = CoreStore::empty();
+    replan_store.insert_node(node("n1", NodeState::Active)).unwrap();
+    let mut replan_tree = decision_tree_fixture();
+    replan_tree.timeout_action = LeafAction::Replan;
+    replan_store.put_decision_tree(replan_tree).unwrap();
+    replan_store.start_decision("n1", "triage", &owner, 0, 10).unwrap();
+    let outcomes = replan_store.tick_decision(10).unwrap();
+    assert_eq!(outcomes[0].action, LeafAction::Replan);
+    let row = &replan_store.state().nodes["n1"];
+    assert_eq!(row.state, NodeState::Ready);
+    assert!(row.wait.is_none());
+    assert!(row.decision_cursor.is_none());
+}
+
+#[test]
+fn decision_status_projects_the_cursor_and_pending_hint() {
+    let mut store = CoreStore::empty();
+    store.insert_node(node("n1", NodeState::Active)).unwrap();
+    store.put_decision_tree(decision_tree_fixture()).unwrap();
+    let idle = store.decision_status("n1").unwrap();
+    assert_eq!(idle, DecisionStatus { cursor: None, pending_hint: None });
+    assert_eq!(store.decision_status("missing").unwrap_err().kind, KIND_NOT_FOUND);
+
+    store.start_decision("n1", "triage", &Principal::Human("owner-1".into()), 1_000, 30_000).unwrap();
+    let status = store.decision_status("n1").unwrap();
+    assert_eq!(
+        status.pending_hint.as_deref(),
+        Some("decision pending: triage/q1 (1/3) | Pick a path | options: finish_here, go_deeper | expires_at=31000")
+    );
+    assert_eq!(status.cursor.unwrap().current_question_id, "q1");
+
+    store.answer_decision("n1", "finish_here", None, 2_000).unwrap();
+    assert_eq!(store.decision_status("n1").unwrap(), DecisionStatus { cursor: None, pending_hint: None });
+}
+
+#[test]
+fn load_and_transactions_reject_invalid_persisted_trees_and_broken_cursors() {
+    let dir = scratch("decision-load");
+
+    let mut cyclic = decision_tree_fixture();
+    cyclic
+        .questions
+        .get_mut("q1")
+        .unwrap()
+        .options
+        .insert("loop_home".into(), NextTarget::Question { id: "q1".into() });
+    let state = CoreStateFile {
+        format_version: FORMAT_VERSION,
+        decision_trees: BTreeMap::from([("triage".into(), cyclic)]),
+        ..Default::default()
+    };
+    std::fs::write(dir.join(CORE_STATE_FILE), serde_json::to_vec(&state).unwrap()).unwrap();
+    assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_DECISION_TREE_CYCLE);
+
+    let cursor = DecisionCursor {
+        tree_id: "triage".into(),
+        current_question_id: "q1".into(),
+        chosen_path: Vec::new(),
+        expires_at: 10,
+    };
+    let mut broken_cases = Vec::new();
+    let mut active_cursor = node("n1", NodeState::Active);
+    active_cursor.decision_cursor = Some(cursor.clone());
+    broken_cases.push((BTreeMap::from([("triage".into(), decision_tree_fixture())]), active_cursor));
+
+    let mut unknown_tree = node("n1", NodeState::Waiting);
+    unknown_tree.decision_cursor = Some(cursor.clone());
+    broken_cases.push((BTreeMap::new(), unknown_tree));
+
+    let mut unknown_question = node("n1", NodeState::Waiting);
+    unknown_question.decision_cursor = Some(DecisionCursor { current_question_id: "q9".into(), ..cursor.clone() });
+    broken_cases.push((BTreeMap::from([("triage".into(), decision_tree_fixture())]), unknown_question));
+
+    for (decision_trees, row) in broken_cases {
+        let state = CoreStateFile {
+            format_version: FORMAT_VERSION,
+            decision_trees,
+            nodes: BTreeMap::from([(row.node_uuid.clone(), row)]),
+            ..Default::default()
+        };
+        std::fs::write(dir.join(CORE_STATE_FILE), serde_json::to_vec(&state).unwrap()).unwrap();
+        assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_RECOVERY_REQUIRED);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+
+    let (mut store, _) = store_with_started_decision();
+    store.state_mut().nodes.get_mut("n1").unwrap().state = NodeState::Active;
+    let err = store
+        .tx_admission(AdmissionTx {
+            node_uuid: "n1".into(),
+            expected_node_revision: 0,
+            agent_uuid: "a1".into(),
+            expected_agent_revision: 0,
+            admission_id: "adm-1".into(),
+            worktree_uuid: None,
+        })
+        .unwrap_err();
+    assert_eq!(err.kind, KIND_RECOVERY_REQUIRED);
 }
 
 fn launch_store() -> (CoreStore, BatchScopeKey, BatchTaskIdentity) {
