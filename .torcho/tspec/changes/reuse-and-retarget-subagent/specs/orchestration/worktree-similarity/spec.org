@@ -1,0 +1,37 @@
+#+TITLE: Spec Delta — orchestration/worktree-similarity
+
+* Purpose
+
+定义由 git 实际改动推导的 ls 热信息，以及基于路径重叠的复用候选排序与必须新开场景。
+
+* ADDED Requirements
+
+** Requirement: Run listing reports git-observed hot information for idle subagents
+~run.list~ SHALL 为每个空闲 subagent 报告由其 worktree 的 git 实际状态观察到的热信息：最新提交的短 hash 与 subject，以及由最近提交实际改动路径聚合出的热目录；热目录 MUST NOT 依赖任务预先声明的 ~:FILES:~。
+
+*** Scenario: Idle subagent shows latest commit and hot directories
+- *WHEN* 协调者调用 ~torcho ls~ 或 ~run.list~
+- *THEN* 每个空闲 subagent 条目包含最新提交短 hash 与 subject，以及由实际改动文件聚合的热目录列表
+
+*** Scenario: Hot directories come from actual commits without :FILES:
+- *WHEN* 一个空闲 subagent 的 worktree 最近提交改动了若干目录，而其运行未声明任何 ~:FILES:~
+- *THEN* 热目录仍按实际改动路径给出，不因缺少 ~:FILES:~ 为空
+
+*** Scenario: Git observation failure is reported, not guessed
+- *WHEN* worktree 不存在、仓库损坏或 git 观察失败
+- *THEN* 热信息字段缺失并带明确原因，不填充推测值，也不使 ~ls~ 整体失败
+
+** Requirement: Reuse candidates are ranked by git change similarity
+~torcho ls~ 与 ~run.list~ SHALL 支持给出与目标任务路径重叠的轻量确定性相似度排序，输入为目标任务的 ~:FILES:~（若有）与提示词中出现的路径，输出为可复用空闲 subagent 的排序候选与匹配路径，不调用模型、不引入新依赖。
+
+*** Scenario: Overlapping paths rank a candidate higher
+- *WHEN* 调用方给出目标任务路径，两个空闲 subagent 的近期改动目录分别与之重叠与不重叠
+- *THEN* 重叠者排在前面，并列出贡献分数的匹配路径
+
+*** Scenario: Recommendations never auto-select a target
+- *WHEN* ~ls~ 给出排序候选
+- *THEN* 复用仍须调用方显式传 ~--to~，推荐本身不创建 Node、Run 或终端
+
+*** Scenario: Candidates that require a new agent are excluded or marked
+- *WHEN* 候选与目标任务跨仓、目标任务属于独立验收或盲审，或候选上下文过满
+- *THEN* 跨仓、非空闲与写域冲突候选被机械排除，独立验收/盲审与上下文过满作为必须新开的规则在候选上标注，不被推荐为复用目标

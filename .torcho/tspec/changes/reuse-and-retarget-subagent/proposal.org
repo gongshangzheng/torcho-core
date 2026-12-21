@@ -57,10 +57,8 @@
 
 ** Modified Capabilities
 
-- ~orchestration/host-bridge~：~run.delegate~ 新增 ~--to~ 与 ~--prompt~ 组合，~run.list~ 视图新增热信息字段。
-- ~orchestration/run-lifecycle~：复用 Agent 上的新 Node 与 ~Verifying~ 验收流程及证据归属。
-- ~orchestration/admission-scheduling~：显式复用准入与新建准入的边界及写域冲突拒绝。
-- ~orchestration/workspace-management~：复用既有 worktree 与分支，不新建也不重置工作区。
+- ~orchestration/host-bridge~：~run.delegate~ 新增 ~--to~ 与 ~--prompt~ 组合，~run.list~ 视图新增热信息与推荐字段。
+- ~orchestration/run-lifecycle~：复用 Agent 上的新 Node 与 ~Verifying~ 验收流程及证据归属，复用 worktree 不新建也不重置。
 
 * Impact
 

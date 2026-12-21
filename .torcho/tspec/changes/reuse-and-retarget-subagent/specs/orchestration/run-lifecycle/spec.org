@@ -1,0 +1,21 @@
+#+TITLE: Spec Delta — orchestration/run-lifecycle
+
+* ADDED Requirements
+
+** Requirement: Retargeted tasks run as a new Node on the reused Agent
+再指派 SHALL 在复用 ~Agent~ 上创建新的 ~Node~ 与 attempt，并为其绑定独立的验收命令集合；验收证据 MUST 归属于该新 ~Node~ 的 attempt，不得跨 attempt 或跨成员复用。
+
+*** Scenario: New node admitted for the same worktree with new acceptance
+- *WHEN* 再指派被接受
+- *THEN* 该 Agent 上的新 ~Node~ 持有自己的验收命令集合，工作区与分支仍为既有 worktree 的那一份
+
+*** Scenario: Verification evidence belongs to the new node attempt
+- *WHEN* 新任务结算后执行验收
+- *THEN* 证据记录在新 ~Node~ 的 attempt 与运行记录上，旧节点证据不受影响
+
+** Requirement: Retarget lease observes the existing successor generation rules
+再指派 SHALL 按既有继任规则为复用工作区递增写租约代次并交付新能力令牌，同时保留先前运行的审计记录，不新建分支或工作区。
+
+*** Scenario: Lease generation incremented with preserved audit
+- *WHEN* 再指派在同一工作区上获得写租约
+- *THEN* ~TORCHO_LEASE_GENERATION~ 递增并交付给该 Agent 的新任务，先前运行与租约记录仍可查询

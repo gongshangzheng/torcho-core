@@ -1,0 +1,44 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
+
+* TODO Define retarget admission decision, hot info parsing and path similarity
+:PROPERTIES:
+:ID: caf41b7e-0ca5-4d75-87ad-d80729e04128
+:END:
+在 ~orchestration~ 层新增无 IO 的纯决策模块：空闲 subagent 复用准入（状态、唯一租约持有者、仓库一致、写域无冲突）、git 观察结果解析与热目录聚合、目标路径与近期改动路径的确定性重叠相似度。决策不接触进程与状态存储，可被派发与列表路径共用。
+** Acceptance Criteria
+单元测试覆盖：非 Idle 与租约非唯一返回指名原因；跨仓与写域冲突拒绝；热目录按实际改动目录聚合且 git 失败返回原因；路径重叠分数稳定排序并列出匹配路径。
+* TODO Wire delegate --to retarget path with new Node and verification binding
+:PROPERTIES:
+:ID: b3fe8861-ea60-4296-b02f-b0bb0be5ef91
+:DEPENDS_ON: caf41b7e-0ca5-4d75-87ad-d80729e04128
+:END:
+在 ~DelegateParams~ 新增 ~--to~ 与 ~--prompt~ 校验，~run.delegate~ 携带 ~--to~ 时进入再指派路径：解析 Agent 句柄、调用纯决策校验准入、拒绝与 ~--fork~ 组合、复用既有 worktree 与终端、递增写租约代次并创建新 Node 与独立验收命令集合。
+** Acceptance Criteria
+测试覆盖：空闲句柄再指派成功且不新建 Agent、worktree、终端或分支；未知或歧义句柄、非空闲、唯一持有者不满足、跨仓、写域冲突与 ~--to~ 加 ~--fork~ 均在副作用前拒绝；未携带 ~--to~ 的新建与 ~--fork~ 行为不变。
+* TODO Expose git-observed hot info in run.list and compact torcho ls
+:PROPERTIES:
+:ID: 031c0bbe-90a2-44e0-bbfd-46d797a50edd
+:DEPENDS_ON: caf41b7e-0ca5-4d75-87ad-d80729e04128
+:END:
+在 ~run.list~ 与 ~RunView~ 增加读取时派生的 ~latest_commit~、~hot_dirs~ 与观察失败原因字段，由状态锁外调用 git 观察 worktree 得到；在 ~cli/orch.rs~ 保持紧凑的 ~torcho ls~ 输出，每行显示身份、状态、最新提交短 hash 与 subject、热目录，完整结构走 ~--json~ 或 ~--full~。
+** Acceptance Criteria
+测试覆盖：空闲 subagent 的 ~ls~ 与 ~run.list~ 显示来自实际提交的最新提交与热目录，未声明 ~:FILES:~ 时热目录不为空；worktree 缺失或 git 失败时字段缺失并带原因且列表不失败；紧凑输出每行一个空闲 subagent。
+* TODO Rank reusable idle subagents by git change similarity with must-new exclusions
+:PROPERTIES:
+:ID: 3b967dc9-a169-4d46-a5ea-10f9588f5550
+:DEPENDS_ON: caf41b7e-0ca5-4d75-87ad-d80729e04128, 031c0bbe-90a2-44e0-bbfd-46d797a50edd
+:END:
+在 ~run.list~ 与 ~torcho ls~ 暴露基于目标任务路径（~:FILES:~ 与提示词路径）与候选 worktree 近期改动路径重叠的确定性排序候选与匹配路径，并机械排除跨仓、非空闲、租约非唯一与写域冲突候选，对独立验收、盲审与上下文过满标注必须新开。推荐不自动创建任何对象。
+** Acceptance Criteria
+测试覆盖：路径重叠更高的空闲 subagent 排在前面并给出匹配路径；推荐调用不创建 Node、Run 或终端；跨仓与非空闲候选被排除，独立验收与上下文过满被标注为必须新开；相同输入排序可复现。
+* TODO Verify retarget and ls end to end and update manuals and schema
+:PROPERTIES:
+:ID: cceebfc7-9e85-4d7d-9e5a-9f2797e2e974
+:DEPENDS_ON: b3fe8861-ea60-4296-b02f-b0bb0be5ef91, 3b967dc9-a169-4d46-a5ea-10f9588f5550
+:END:
+补齐真实 git 仓库与 PTY 的端到端测试，覆盖空闲 subagent 再指派后新 Node 的 ~Verifying~ 验收与证据归属、旧节点记录保留、~ls~ 热信息与候选排序；更新 ~supervision.md~ 手册说明 ~--to~ 用法与必须新开场景，并在 API 变更后按约定重新生成 schema。
+** Acceptance Criteria
+集成测试在隔离 ~HC_SESSION~ 下通过并证明再指派不新建 worktree、终端或分支且验收证据归属新 Node；手册与 schema 与实现一致，~just check~ 涉及的文档与 schema 校验通过。

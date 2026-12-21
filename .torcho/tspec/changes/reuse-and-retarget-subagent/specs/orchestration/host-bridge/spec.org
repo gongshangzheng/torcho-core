@@ -1,0 +1,25 @@
+#+TITLE: Spec Delta — orchestration/host-bridge
+
+* ADDED Requirements
+
+** Requirement: run.delegate accepts explicit retarget parameters
+~DelegateParams~ SHALL 新增 ~--to~（Agent 句柄或 UUID）与复用所需的 ~--prompt~，~run.delegate~ MUST 在参数边界拒绝 ~--to~ 与 ~--fork~ 组合，并保持未携带 ~--to~ 时的新建与 ~--fork~ 行为不变。
+
+*** Scenario: --to and --prompt route to retarget path
+- *WHEN* 调用方执行 ~torcho delegate --to <handle> --prompt <text>~
+- *THEN* 请求经 ~run.delegate~ 进入再指派路径，并在缺 ~--prompt~ 时以 ~invalid_params~ 拒绝
+
+*** Scenario: Existing new-agent and --fork calls unchanged
+- *WHEN* 请求不携带 ~--to~
+- *THEN* 新建 Agent 与 ~--fork <source>~ 的参数、准入与输出保持既有语义
+
+** Requirement: run.list exposes hot information and recommendation fields
+~RunView~ 与 ~run.list~ 结果 SHALL 暴露空闲 subagent 的最新提交、热目录、观察失败原因与相似度候选字段；面向人的 ~torcho ls~ 输出 MUST 保持紧凑，每行只显示身份、状态、最新提交与热目录，完整结构走 ~--json~ 或 ~--full~。
+
+*** Scenario: ls json includes latest_commit and hot_dirs
+- *WHEN* 调用方以 ~--json~ 调用 ~torcho ls~
+- *THEN* 结果包含 ~latest_commit~、~hot_dirs~、可选观察失败原因与推荐候选字段
+
+*** Scenario: Compact ls shows one line per idle subagent
+- *WHEN* 调用方在终端直接执行 ~torcho ls~ 且存在空闲 subagent
+- *THEN* 每个空闲 subagent 占一行紧凑文本，显示身份、状态、最新提交短 hash 与 subject、热目录

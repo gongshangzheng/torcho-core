@@ -1,0 +1,59 @@
+#+TITLE: Spec Delta — orchestration/subagent-retarget
+
+* Purpose
+
+定义向已存在的空闲 subagent 再指派新任务的一等复用入口、准入门槛与失败关闭语义。
+
+* ADDED Requirements
+
+** Requirement: Retarget delegates to an existing idle subagent
+~torcho delegate --to <handle> --prompt <text>~ 与 ~run.delegate~ 的 ~to~ 字段 SHALL 把新任务指派给一个已存在的空闲 ~Agent~，句柄按现有语义句柄规则解析，歧义或未知句柄按既有 ~invalid_params~ 或 ~not_found~ 拒绝。
+
+*** Scenario: Idle subagent handle retargeted
+- *WHEN* 协调者对处于 ~Idle~ 的 subagent 句柄调用 ~torcho delegate --to <handle> --prompt <text>~
+- *THEN* 请求复用该 ~Agent~ 及其已绑定的 worktree，任务被接受并绑定为新 ~Node~
+
+*** Scenario: Unknown or ambiguous handle refused
+- *WHEN* ~--to~ 给出未知句柄或匹配多个 Agent 的句柄
+- *THEN* 请求在创建任何 Node、Run、worktree 或终端之前被拒绝，并指名该句柄与候选
+
+*** Scenario: Non-idle agent refused without fallback
+- *WHEN* ~--to~ 指向的 Agent 不处于 ~Idle~，或其写租约持有者不是该 Agent
+- *THEN* 请求失败关闭并指名原因，不新建 Agent、不排队等待、不回退到新建路径
+
+** Requirement: Retarget binds a new Node and verification flow
+每次再指派 SHALL 创建新的 ~Node~ 身份与新的验收命令集合，并走既有结算与 ~NodeState::Verifying~ 验收流程；旧 ~Node~ 与旧运行记录 MUST 保持不变。
+
+*** Scenario: Retarget enters verification and records new evidence
+- *WHEN* 复用 Agent 完成新任务并结算
+- *THEN* 新 ~Node~ 的 attempt 进入 ~Verifying~，验收命令在新证据上执行并记录结果
+
+*** Scenario: Prior node record preserved
+- *WHEN* 同一 Agent 在新 ~Node~ 上运行后回看旧记录
+- *THEN* 旧 ~Node~、旧 attempt 与旧证据保持原状，新任务不覆盖旧 ~Run~
+
+** Requirement: Retarget reuses worktree without reset or new terminal
+再指派 SHALL 复用该 Agent 已绑定的 worktree 与分支及既有终端会话；MUST NOT 新建 worktree、切换分支、执行 ~git reset~ 或清理未提交改动，并且跨仓库目标 MUST 被拒绝。
+
+*** Scenario: Reused worktree keeps branch and uncommitted changes
+- *WHEN* 请求命中同仓库的空闲 subagent
+- *THEN* 工作区分支与未提交改动原样保留，不打开新终端，新任务在该工作区上运行
+
+*** Scenario: Cross-repository target refused
+- *WHEN* ~--to~ 目标的 worktree 所属仓库与请求 checkout 不一致
+- *THEN* 请求拒绝并指明仓库不一致
+
+*** Scenario: Conflicting write domain refused
+- *WHEN* 新任务的写域与其他活跃运行的写域冲突，或租约持有者不唯一
+- *THEN* 请求拒绝并指名冲突持有者，不写任何状态
+
+** Requirement: Retarget boundaries keep existing delegation semantics
+再指派 MUST NOT 引入 ~read_scope~ 限制，MUST NOT 强制 subagent 绑定 ~change~，并 SHALL 拒绝与 ~--fork~ 同时使用；~delegate --fork <source>~ 的独立 worktree 与权限收窄语义保持不变。
+
+*** Scenario: Direct retarget without change binding
+- *WHEN* 调用方以 ~--to~ 加 ~--direct~ 与 ~--task-id~ 再指派任务
+- *THEN* 任务被接受，不要求任何 ~change~ 或 OpenSpec 叶子绑定
+
+*** Scenario: --to combined with --fork rejected
+- *WHEN* 请求同时携带 ~--to~ 与 ~--fork~
+- *THEN* 请求以 ~invalid_params~ 拒绝，不产生副作用
