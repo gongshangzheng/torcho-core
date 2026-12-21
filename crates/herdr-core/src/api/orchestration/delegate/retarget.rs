@@ -47,7 +47,20 @@ async fn rollback_retarget(core: &Core, plan: &RetargetPlan) -> Result<(), RpcEr
         plan.previous_lease.as_deref(),
     );
     let saved = save(core).await;
-    lease_restore.and(saved)
+    match (lease_restore, saved) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Err(error), Ok(())) => Err(error),
+        (Ok(()), Err(error)) => Err(error),
+        (Err(lease_error), Err(save_error)) => Err(RpcError {
+            code: lease_error.code,
+            kind: lease_error.kind,
+            message: format!(
+                "{}; rollback save also failed: {}",
+                lease_error.message, save_error.message
+            ),
+            hint: lease_error.hint,
+        }),
+    }
 }
 
 fn with_rollback_error(error: RpcError, rollback: Result<(), RpcError>) -> RpcError {
@@ -322,14 +335,12 @@ pub(in crate::api) async fn run_retarget(
         if let Err(error) = delivered {
             // A failure after the rename (for example the directory fsync) has
             // already replaced the target; restore the prior bytes atomically.
-            if let Err(restore_error) = decision::restore_lease_credential(
+            let rollback = decision::restore_lease_credential(
                 &core.paths.state,
                 &agent_uuid,
                 previous_lease.as_deref(),
-            ) {
-                eprintln!("core: cannot restore lease credential for {agent_uuid}: {}", restore_error.message);
-            }
-            return Err(error);
+            );
+            return Err(with_rollback_error(error, rollback));
         }
         let inserted = (|| -> Result<(), RpcError> {
             st.orchestration.core.insert_node(NodeRow {
@@ -361,14 +372,12 @@ pub(in crate::api) async fn run_retarget(
             st.orchestration.runs.runs.remove(&(agent_uuid.clone(), other_attempt));
             st.orchestration.runs.mark_dirty();
             st.orchestration.save_dirty();
-            if let Err(restore_error) = decision::restore_lease_credential(
+            let rollback = decision::restore_lease_credential(
                 &core.paths.state,
                 &agent_uuid,
                 previous_lease.as_deref(),
-            ) {
-                eprintln!("core: cannot restore lease credential for {agent_uuid}: {}", restore_error.message);
-            }
-            return Err(error);
+            );
+            return Err(with_rollback_error(error, rollback));
         }
         st.orchestration.save_dirty();
         RetargetPlan {
