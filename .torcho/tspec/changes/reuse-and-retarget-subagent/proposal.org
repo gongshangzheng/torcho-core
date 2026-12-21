@@ -1,0 +1,75 @@
+#+TITLE: item 196 — 复用空闲 subagent 的再指派、ls 热信息与 git 改动相似度推荐（reuse-and-retarget-subagent）
+#+LANGUAGE: zh-CN
+
+* Why
+
+~torcho delegate~ 目前没有面向“已存在且空闲的 subagent”的一等复用入口。~crates/herdr-core/src/api/types/orchestration.rs~ 的 ~DelegateParams~ 只声明 ~checkout~、~change~、~leaf_id~、~direct~、~task_id~、~prompt~、~files~、~role~ 与程序等新建字段，另有两个复用相邻选项：~--workspace <workspace_id>~ 让继任运行接手同一工作区并提高写租约代次，~--fork <source>~ 从源 Agent 派生新 Agent 与独立 worktree。两者都不把新任务派给一个已经空闲的现有 Agent。唯一按写域复用空闲 Agent 的路径是 ~[experimental].reuse_idle_agent_by_write_scope~ 开关下的准入内部回退（~orchestration/admission/mod.rs~ 与 ~orchestration/run/provision.rs~ 的 ~decide_idle_agent_reuse~），它对调用方不可见，且要求候选写域覆盖任务声明。协调者今天只能退回人工 ~torcho send~，这条路径不创建新 ~Node~，不进入状态机的结算与 ~Verifying~ 流程，也没有验收证据。
+
+同时 ~torcho ls~（RPC ~run.list~，视图为 ~RunView~）只列出运行身份、状态、写域快照与终端绑定，不给出空闲 subagent 的工作区当前提交与近期实际改动的目录。协调者在决定“新开还是复用”时看不到每个空闲工作区已经热在哪片代码上，只能依赖任务预先穷举的 ~:FILES:~ 或猜测，容易出现能复用的空闲 subagent 被闲置、或把任务派给上下文不相关的工作区。
+
+本变更按主人已明确拍板的方向建立独立 Change，只落盘 ~.openspec.yaml~ 与 ~proposal.org~，不修改业务代码，不执行 Cargo。
+
+* What Changes
+
+** ~torcho delegate --to <handle> --prompt <text>~ 一等复用入口
+
+- ~run.delegate~ 的 ~DelegateParams~ 新增 ~--to~（值为 ~Agent~ 的语义句柄或规范 UUID，经现有 ~handles.rs~ 的 ~resolve_agent~ 解析，未知或歧义句柄按现有错误类型拒绝）与必填 ~--prompt~。调用方用一条命令向一个已存在的空闲 subagent 指派新任务。
+- 复用语义：不创建新 ~Agent~、不新建 worktree 或分支、不新开终端；复用该 ~Agent~ 已绑定的 ~worktree_uuid~ 与终端会话，把新任务绑定为新的 ~Node~（新的 ~node_uuid~、~attempt~ 与验收命令），并走既有结算与 ~NodeState::Verifying~ 验收流程产出证据。旧 ~Node~ 与旧运行记录保留，不被覆盖。
+- 准入门槛以观察到的状态为准：目标 ~Agent~ 必须处于 ~AgentState::Idle~；其 worktree 写租约持有者必须是该 Agent 且没有其他活跃运行或写域冲突；目标工作区必须与请求目标仓库一致（跨仓直接拒绝）。任一不满足即失败关闭并指名原因，不回退到新建 Agent。
+- ~--to~ 与 ~--fork~ 互斥；~--to~ 可以携带与现有 delegate 相同的可选参数（~--files~、~--accept~、~--role~、~--task-id~、~--title~、~--change~/~--leaf_id~ 若调用方需要 OpenSpec 绑定），权限门禁与 ~Operation::Delegate~ 不变。
+- 复用不重置工作区：不 ~git reset~、不切分支、不清理未提交改动；租约代次与能力令牌按既有继任规则递增并交付，先前运行记录的审计保留。
+
+** ~torcho ls~ 紧凑热信息
+
+- 对每个空闲 subagent（以及可复用的空闲工作区），~run.list~ 输出新增由 ~git~ 实际观察推导的热信息：最新提交的短 hash 与 subject，以及热目录列表。
+- 热目录来自 worktree 最近提交实际改动的文件路径聚合（目录粒度），不读取也不依赖任务预先声明的 ~:FILES:~；~:FILES:~ 保持可选提示的原意。
+- 热信息是读取时的派生观察，不新增持久化事实源；worktree 不存在、仓库损坏或 git 调用失败时该字段缺失并带明确原因，不填充猜测值。
+- 面向人的 ~ls~ 输出保持紧凑：每行只显示身份、状态、最新提交与热目录；完整结构走 ~--json~ 或 ~--full~。
+
+** 基于 git 实际改动相似度的推荐与匹配
+
+- 用 worktree 最近提交实际改动的文件与目录，对照目标任务的 ~:FILES:~（若有）与提示词中出现的路径，计算轻量、确定性的路径重叠相似度，对可复用的空闲 subagent 排序并给出候选。
+- 推荐只提供排序与理由，不自动选择目标；实际复用必须由调用方显式给出 ~--to~。相似度计算不调用模型、不引入新依赖。
+- 明确必须新开 Agent 的场景，并在推荐中排除或标注：跨仓任务、需要独立验收或盲审的任务（复用会把新任务带进旧上下文与旧证据链）、目标 subagent 上下文过满（超出上下文预算或已被判定不适宜继续承载新任务）。
+
+** 边界
+
+- 不新增 ~read_scope~ 限制；复用判断仍只看写域与工作区事实。
+- 不强制 ~subagent~ 绑定到某个 ~change~；~--direct~ 与带 ~change~ 的复用都可表达。
+- 保留既有 ~delegate --fork <source>~ 语义不变：它从源 Agent 分叉出独立 worktree 与独立上下文，并收窄写域与委派权限；~--to~ 是原地复用同一 Agent 与同一 worktree，两者不合并、不互相替代。
+
+* Non-Goals
+
+- 不引入 ~read_scope~、读域认领或读写域之外的新授权维度。
+- 不强制 subagent 绑定 ~change~，不改动 OpenSpec 任务图的读取与状态写回边界。
+- 不改变 ~delegate --fork <source>~、~--workspace~ 继任或 ~handoff~ 的既有契约与语义。
+- 不把 ~[experimental].reuse_idle_agent_by_write_scope~ 的自动准入复用改造成自动再指派，也不允许无显式 ~--to~ 的静默复用。
+- 不新增持久化的 git 热信息或相似度分数状态，不引入新的模型或向量索引。
+- 不自动合并分支、不自动回滚或重置工作区、不自动杀死旧上下文会话。
+- 不在本阶段写 ~design.org~、~specs/~、~tasks.org~ 或任何实现代码。
+
+* Capabilities
+
+** New Capabilities
+
+- ~orchestration/subagent-retarget~：空闲 subagent 再指派入口、可复用准入门槛、失败关闭拒绝语义与新 Node/VERIFY 绑定。
+- ~orchestration/worktree-similarity~：由 git 实际改动推导的 ls 热信息与基于路径重叠的复用候选排序。
+
+** Modified Capabilities
+
+- ~orchestration/host-bridge~：~run.delegate~ 新增 ~--to~ 与 ~--prompt~ 组合，~run.list~ 视图新增热信息字段。
+- ~orchestration/run-lifecycle~：复用 Agent 上的新 Node 与 ~Verifying~ 验收流程及证据归属。
+- ~orchestration/admission-scheduling~：显式复用准入与新建准入的边界及写域冲突拒绝。
+- ~orchestration/workspace-management~：复用既有 worktree 与分支，不新建也不重置工作区。
+
+* Impact
+
+本阶段只新增 ~.torcho/tspec/changes/reuse-and-retarget-subagent/~ 下的 ~.openspec.yaml~ 与 ~proposal.org~，不修改业务代码、脚本或测试，不执行 Cargo。批准并实现后涉及 ~crates/herdr-core/src/api/types/orchestration.rs~ 的 ~DelegateParams~ 与 ~RunView~、~crates/herdr-core/src/api/orchestration/delegate.rs~ 的派发流程、~handles.rs~ 的句柄解析、~run.rs~ 的 ~run.list~ 视图与 git 观察、~crates/herdr-core/src/cli/orch.rs~ 的 ~ls~ 与 ~delegate~ 输出、~orchestration/admission/~ 的准入门槛、~crates/herdr-core/src/skill/supervision.md~ 手册，以及 ~HC_UPDATE_SCHEMA=1~ 重新生成的 schema。
+
+* Open Questions
+
+- 最新提交与热目录的观察窗口：取最近 N 个提交还是自 worktree 基线以来的全部提交，目录聚合的深度与最多返回条数在实施前确定。
+- 提示词路径提取规则：只识别形如路径的 token 还是要求调用方显式传 ~--files~；相似度权重与候选数量上限需要确认。
+- ~--to~ 复用后写租约代次是否按继任规则递增，以及新 Node 是追加到该 Agent 的 ~node_queue~ 还是直接成为其当前唯一节点。
+- “上下文过满”的判定来源：由现有会话观察信号推导、由调用方显式声明，还是只作为推荐文案中的排除理由，需要主人裁定。
+- 热信息对所有运行计算还是只对空闲 subagent 计算，以及 git 调用失败时在紧凑输出中的最小呈现方式。
