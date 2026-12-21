@@ -89,9 +89,13 @@ same session as the visible terminal that will own the delegated run.
 torcho delegate <checkout> <change> <leaf_id> --accept 'cargo test' -- sh -c 'claude -p ...'
 torcho delegate <checkout> --direct --chain steps.json -- sh -c 'run-agent'
 torcho delegate <checkout> --direct --task-id check-readme --title 'Check README' --files 'README.md' --resource 'worktree/docs' --accept 'test -f README.md' -- sh -c 'claude -p ...'
-torcho graph <change> <checkout>
+torcho graph <change...> [--checkout <path>] [--full]
 torcho ls
-torcho get <run_id>
+torcho get <id...> [--full]
+torcho batch <request-id...> [--store-id <store>]
+torcho read <id...> [--tail <bytes>]
+torcho workspace preflight <worktreeUUID...>
+torcho dispatch <checkout> <request-id> --task openspec:<change>:<orgId> --default-worktree <worktreeUUID>
 torcho wait <run_id> --timeout 30
 torcho decide dec-1 --actor planner-1 --choice <slug> --reason 'explicit rationale'
 torcho kill <run_id>
@@ -120,7 +124,7 @@ because they create no worktree and hold no active binding.
 torcho workspace provision-plan <checkout> <name> --checkout-mode sparse --run-id <run_id>
 torcho workspace create <checkout> <name> <branch> <base>
 torcho workspace ls
-torcho workspace preflight <workspace_id> <target>
+torcho workspace preflight <worktreeUUID...>
 torcho workspace merge <workspace_id> <main_checkout>
 torcho workspace remove <workspace_id> <target>
 torcho workspace cleanup-output <output_path> --retention-policy <json> --authorization <json>
@@ -137,9 +141,9 @@ worker reports its branch, commit, changed files, report location, and unfinishe
 lease, and never deletes the worktree; it also holds no removal permission. Remove a workspace only after the
 branch is merged into the target or abandonment is recorded with the patch and report kept outside the
 worktree, the run terminal and processes on the path have exited, and its report is disposed. Then run
-`torcho workspace preflight <workspace_id> <target>` and remove only when all six gates pass:
-`uncommitted` (git status --porcelain, which counts untracked files), `unmerged`, `git lock`, `occupancy`,
-`lease`, and `barrier`. Keep untracked reports and deliverables outside the worktree (for example
+`torcho workspace preflight <worktreeUUID...>` and remove only when the snapshot reports no
+blockers: `uncommitted` (git status --porcelain, which counts untracked files), `unmerged`, `git lock`,
+active occupancy, retained binding intent, and the recovery barrier all clear. Keep untracked reports and deliverables outside the worktree (for example
 `<checkout>/.torcho/planning/`) or commit them, because untracked files block preflight even though
 acceptance ignores them. Only `torcho workspace remove <workspace_id> <target>` deletes a torcho-managed
 worktree and merged branch; never use bare `git worktree remove` or `rm -rf`. Orca-owned worktrees are
@@ -148,9 +152,9 @@ torcho-registered worktrees, and the two metadata sets are never mixed.
 
 ## Admission and graph
 
-`torcho graph <change> <checkout>` reads the change graph through the
-`tspec` CLI and reports readiness, conflicts, resource claims, and live
-runs. A leaf is ready when tspec marks it startable; admission refuses
+`torcho graph <change...> [--checkout <path>] [--full]` reads one or more
+change graphs through the `tspec` CLI and reports readiness, conflicts,
+resource claims, and live runs. A leaf is ready when tspec marks it startable; admission refuses
 candidates whose write scope or resource tokens conflict with live runs. A
 tspec leaf that declares no `:FILES:` entries declares no write domain and
 conflicts with no other write scope; a declared scope that cannot be proven to
@@ -184,6 +188,34 @@ leftmost and leaves in the same wave sit in the same column, while admission fac
 from `torcho graph`.
 
 A run's Desktop pane is chosen by `--window auto|tab|none` (default `auto`). Under `auto`, all spawned Subagent roles inherit the calling terminal's `herdr.space` label so they start visible by default; pass `--window none` to run headless or `--window tab` to require a calling `herdr.space`. The run terminal never copies the caller's `herdr.tab` label. When the calling terminal has no `herdr.space`, `auto` starts without a Desktop pane and `--window tab` refuses with `desktop_space_unavailable` before writing records or starting a terminal. Closing the Desktop tab uses the existing terminal termination path; parent inheritance is automatic via `HC_TERMINAL_ID`.
+
+## Batch reads and explicit batch dispatch
+
+Batch reads are zero-side-effect and one CLI command sends one API request: `torcho get <id...> [--full]`,
+`torcho batch <request-id...> [--store-id <store>]`, `torcho graph <change...> [--checkout <path>] [--full]`,
+`torcho read <id...> [--tail <bytes>]`, and `torcho workspace preflight <worktreeUUID...>`. Input order is
+preserved; any unknown ID fails the whole batch and lists every missing ID. Single-ID JSON is an object and
+multi-ID JSON is an array (graph.list uses the same single-change object and multi-change array shape). `get`
+defaults to minimal decision fields with `--full` expanding them; `graph` defaults to ready counts and waves
+with `--full` adding leaf files, resources, and conflict holders; `read` applies `--tail` byte limits per
+item and marks truncation; `workspace preflight` reports worktree state, retention intents, and active agents without mutation. Batch reads expose no credentials or holder tokens.
+
+`torcho dispatch <checkout> <request-id>` is the explicit batch entry point (`batch.dispatch`). Select
+items with repeatable `--task openspec:<change>:<orgId>` or `direct:<task_key>`, or `--item <json>`,
+`--items-file <path>`, or a complete `--request-file <path>`; `--default-role`, `--default-program`,
+`--default-accept`, and `--default-worktree` supply batch defaults, while `--change`, `--store-id`,
+`--batch-id`, `--scope`, and `--scope-file` cover the rest. The batch path references existing registered
+worktrees only, refuses cross-repository requests, and creates new Node and Agent entities plus a BatchRecord in one core-state snapshot; it creates no legacy Run record and no worktree. The old single `torcho delegate` `run.delegate` contract remains unchanged, including workspace creation.
+
+The caller supplies a persistent `request_id`; the server computes `content_fingerprint` over core/store/repo
+identity, changes, effective item config, worktree, `sourceSha256`, and scope digest, and callers cannot
+provide or override it. Idempotency is scoped by `(core_id, store_id, request_id)` with `store_id` defaulting
+to `default`: replaying the same request_id and content returns the original batch and current item states
+without re-dispatch, different content returns `idempotency_conflict`, and a concurrent in-progress batch returns an in-progress result. After a single-snapshot commit, items start individually: started siblings are kept when another item fails, failed items keep audit fields and release their worktree binding, and unknown items keep binding and occupancy for startup reconciliation without automatic re-dispatch.
+
+Exit codes classify dispatch results: `0` means every item started; `12` means a pre-commit refusal with no
+record and zero side effects (JSON `status: "refused"` with `request_id` and `error`); `13` means a
+post-commit partial or total failure including unknown items; `14` means an in-progress duplicate hit. Successful JSON carries top-level `status`, `request_id`, `batch_id`, `fingerprint`, `source_sha256`, and per-item results, never credentials or tokens.
 
 ## Work roles and profiles
 
@@ -370,13 +402,13 @@ lifetime (for example `--survival ephemeral_parent --reclaim-policy when_done`).
 A round ends when the program's OSC 7501 status leaves `working` for `done` or
 `idle`; the daemon captures the turn's terminal tail onto `rounds[]`,
 back-propagates a marked note to the parent terminal, and keeps the run
-executing. `torcho get <run_id>` and `torcho wait <run_id>` read `rounds[]`, and
+executing. `torcho get <id...> [--full]` and `torcho wait <run_id>` read `rounds[]`, and
 a round end never runs acceptance commands, records evidence, or becomes
 `Verified`. Between rounds the terminal and workspace stay live; upstream
 starts the next round with `torcho send <run_id> <text>`, using the next
 prompt as its text. Send reminders to an executing run as described under
 "Observe and remind while a run is executing" below.
-When `torcho graph <change> <checkout>` shows every leaf `done`, `cancelled`, or `aborted`, or the change is
+When `torcho graph <change...> --full` shows every leaf `done`, `cancelled`, or `aborted`, or the change is
 archived, exit with `torcho kill <run_id>` (and record any decision with `torcho decide`). Reclaim policy governs only the run
 record: no policy deletes the worktree or branch, and the coordinator runs `torcho workspace preflight` and
 `torcho workspace remove` after the change is complete. The record and rounds stay history.
@@ -388,16 +420,16 @@ programs, and full default/override details.
 
 ## Observe and remind while a run is executing
 
-Read the live screen with `torcho read <run_id>`. The option `--lines <N>` adds history above the screen.
-`torcho get <run_id>` returns run metadata and recorded round-end `final_text`. Send a reminder, correction,
-or new context with `torcho send <run_id> <text>`. Both commands require the original live binding of an
-executing run on the local core. Use `--attempt` to select an attempt (default: 1). If the binding is missing,
-the program has exited, or a successor has taken over, the request is refused. Reading uses local terminal
-access. Sending also requires a coordinator token. For ordinary terminals use `hc read` and
-`hc send`.
+Read terminal tails with `torcho read <id...> [--tail <bytes>]`; each item is capped independently and marked
+`truncated`. `torcho get <id...> [--full]` returns run metadata and recorded round-end `final_text`, with
+full views on `--full`. Send a reminder, correction, or new context with `torcho send <run_id> <text>`;
+send requires the original live binding of an executing run on the local core, and `--attempt` selects an
+attempt (default: 1). If the binding is missing, the program has exited, or a successor has taken over, the
+request is refused. Reading uses local terminal access. Sending also requires a coordinator token.
+For ordinary terminals use `hc read` and `hc send`.
 
 ```sh
-torcho read <run_id> --lines 40
+torcho read <id...> --tail 4096
 torcho send <run_id> 'Check the Linux path before finishing' --if working
 ```
 

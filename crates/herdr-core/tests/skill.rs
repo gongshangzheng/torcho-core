@@ -127,11 +127,11 @@ fn the_two_manuals_split_with_one_cross_reference_line_each() {
         .expect("observe-and-remind section ends before handover")
         .0;
     let outside_observe = supervision.replace(observe, "");
-    for command in ["torcho read <run_id>", "torcho send <run_id> <text>"] {
+    for command in ["torcho read <id...>", "torcho send <run_id> <text>"] {
         assert!(observe.contains(command), "observe-and-remind section names {command}");
     }
     assert!(observe.contains("hc wait <terminal>"), "observe-and-remind keeps ordinary hc wait guidance");
-    assert!(observe.contains("For ordinary terminals use `hc read` and\n`hc send`"));
+    assert!(observe.contains("ordinary terminals use `hc read` and `hc send`"));
     for terminal_command in ["hc read", "hc wait"] {
         assert!(
             !outside_observe.contains(terminal_command),
@@ -186,8 +186,9 @@ fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
         "including `reviewer`",
         "rounds[]",
         "## Observe and remind while a run is executing",
-        "torcho read <run_id>",
-        "`--lines <N>` adds history above the screen",
+        "torcho read <id...>",
+        "--tail <bytes>",
+        "capped independently",
         "torcho send <run_id> <text>",
         "coordinator token",
         "original live binding",
@@ -477,12 +478,62 @@ fn supervision_manual_documents_report_deliverable_location_convention() {
 }
 
 #[test]
+fn supervision_manual_documents_batch_reads_dispatch_and_exit_codes() {
+    for needle in [
+        "## Batch reads and explicit batch dispatch",
+        "Batch reads are zero-side-effect",
+        "one CLI command sends one API request",
+        "torcho get <id...> [--full]",
+        "torcho batch <request-id...>",
+        "torcho graph <change...>",
+        "torcho read <id...> [--tail <bytes>]",
+        "torcho workspace preflight <worktreeUUID...>",
+        "torcho dispatch <checkout> <request-id>",
+        "--task openspec:<change>:<orgId>",
+        "existing registered",
+        "creates new Node and Agent entities",
+        "no legacy Run record",
+        "run.delegate",
+        "content_fingerprint",
+        "(core_id, store_id, request_id)",
+        "idempotency_conflict",
+        "in-progress",
+        "unknown items keep binding and occupancy",
+        "pre-commit refusal",
+        "post-commit partial or total failure",
+        "in-progress duplicate hit",
+        "never credentials or tokens",
+    ] {
+        assert!(SKILL.contains(needle), "batch supervision manual misses {needle:?}");
+    }
+    let stub = include_str!("../../../skills/torcho/SKILL.md");
+    for needle in [
+        "torcho get <id...>",
+        "torcho batch <request-id...>",
+        "torcho graph <change...>",
+        "torcho read <id...>",
+        "torcho workspace preflight <worktreeUUID...>",
+        "torcho dispatch <checkout> <request-id>",
+        "content_fingerprint",
+        "pre-commit refusal",
+        "post-commit partial or total failure",
+        "in-progress duplicate hit",
+    ] {
+        assert!(stub.contains(needle), "torcho stub misses batch text {needle:?}");
+    }
+    assert!(!SKILL.contains("Retry"), "supervision manual keeps retired Retry semantics out");
+    assert!(!SKILL.contains("lease."), "supervision manual keeps retired lease.* methods out");
+    assert!(!stub.contains("Retry"), "torcho stub keeps retired Retry semantics out");
+    assert!(!stub.contains("lease."), "torcho stub keeps retired lease.* methods out");
+}
+
+#[test]
 fn torcho_manuals_keep_record_reclaim_separate_from_worktree_removal() {
     for needle in [
         "reclaims the run record only when every gate fact holds",
         "The coordinator or session owner who dispatched the run owns physical worktree removal, not the worker",
         "`uncommitted` (git status --porcelain, which counts untracked files)",
-        "`unmerged`, `git lock`, `occupancy`,\n`lease`, and `barrier`",
+        "`unmerged`, `git lock`,\nactive occupancy, retained binding intent, and the recovery barrier all clear",
         "Only `torcho workspace remove <workspace_id> <target>` deletes a torcho-managed",
         "never use bare `git worktree remove` or `rm -rf`",
         "Orca cleanup must not touch\ntorcho-registered worktrees, and the two metadata sets are never mixed",

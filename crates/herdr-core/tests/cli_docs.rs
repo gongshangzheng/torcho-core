@@ -309,6 +309,10 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "config digest",
         "config sync",
         "role",
+        "get",
+        "batch",
+        "dispatch",
+        "graph",
         "read",
         "send",
         "swarm",
@@ -331,8 +335,24 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         assert!(reference.contains_key(path), "torcho {path} help is missing");
     }
     for (path, flag, takes_value) in [
-        ("read", "--attempt", Some(true)),
-        ("read", "--lines", Some(true)),
+        ("get", "--full", Some(false)),
+        ("batch", "--store-id", Some(true)),
+        ("graph", "--checkout", Some(true)),
+        ("graph", "--full", Some(false)),
+        ("read", "--tail", Some(true)),
+        ("dispatch", "--store-id", Some(true)),
+        ("dispatch", "--batch-id", Some(true)),
+        ("dispatch", "--change", Some(true)),
+        ("dispatch", "--default-role", Some(true)),
+        ("dispatch", "--default-program", Some(true)),
+        ("dispatch", "--default-accept", Some(true)),
+        ("dispatch", "--default-worktree", Some(true)),
+        ("dispatch", "--item", Some(true)),
+        ("dispatch", "--items-file", Some(true)),
+        ("dispatch", "--task", Some(true)),
+        ("dispatch", "--scope", Some(true)),
+        ("dispatch", "--scope-file", Some(true)),
+        ("dispatch", "--request-file", Some(true)),
         ("send", "--attempt", Some(true)),
         ("send", "--if", Some(true)),
         ("send", "--wait", Some(false)),
@@ -431,6 +451,24 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         assert!(supervision.contains(needle), "supervision manual misses leaf selector wording {needle:?}");
     }
     for needle in [
+        "## Batch reads and explicit batch dispatch",
+        "torcho get <id...> [--full]",
+        "torcho batch <request-id...>",
+        "torcho graph <change...>",
+        "torcho read <id...> [--tail <bytes>]",
+        "torcho workspace preflight <worktreeUUID...>",
+        "torcho dispatch <checkout> <request-id>",
+        "content_fingerprint",
+        "(core_id, store_id, request_id)",
+        "idempotency_conflict",
+        "pre-commit refusal",
+        "post-commit partial or total failure",
+        "in-progress duplicate hit",
+    ] {
+        assert!(supervision.contains(needle), "supervision manual misses batch contract {needle:?}");
+    }
+    assert!(!supervision.contains("Retry") && !supervision.contains("lease."));
+    for needle in [
         "torcho role",
         "torcho role planner --json",
         "--checkout <path>",
@@ -448,10 +486,7 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
             "references/admission-and-graph.md",
             &["resource window", "free CPU", "delegate", "Chain delegation", "--workspace"][..],
         ),
-        (
-            "references/lifecycle-and-rounds.md",
-            &["rounds[]", "final_text", "notes = false", "ordered chain"][..],
-        ),
+        ("references/lifecycle-and-rounds.md", &["rounds[]", "final_text", "notes = false", "ordered chain"][..]),
         ("references/swarm.md", &["persisted: true", "needs_authority", "swarm.monitor --wake"][..]),
         (
             "references/worktree-provisioning.md",
@@ -518,6 +553,12 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "torcho workspace provision-plan /repo ws-1 --checkout-mode sparse --run-id run-1 --write-domain src",
         "torcho workspace create /repo ws-1 feat/a main --checkout-mode sparse --run-id run-1 --write-domain src",
         "torcho workspace cleanup-output /shared/results/run-1 --retention-policy @policy.json --authorization @auth.json",
+        "torcho get t1 t2 --full",
+        "torcho batch req-1 req-2 --store-id default",
+        "torcho graph demo other --checkout /repo --full",
+        "torcho read t1 t2 --tail 4096",
+        "torcho workspace preflight w1 w2",
+        "torcho dispatch /repo req-1 --task openspec:demo:leaf-1 --default-worktree w1",
         "HC_SESSION=scratch torcho ls",
     ] {
         assert!(check_torcho_span(good, &reference).is_ok(), "{good}");
@@ -533,6 +574,8 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "torcho lease acquire",
         "torcho delegate /repo --direct --task-id check-readme --bogus",
         "torcho delegate <checkout> <change> <leaf_id> --parent t1 -- pi",
+        "torcho read t1 --lines 10",
+        "torcho dispatch --bogus",
     ] {
         assert!(check_torcho_span(bad, &reference).is_err(), "{bad}");
     }

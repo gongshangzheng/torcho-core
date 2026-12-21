@@ -33,6 +33,18 @@ permitted), a planner may delegate only a subordinate role, and `researcher`
 is a read-only subagent that reports through its final trailing output. Only a
 coordinator may reuse a workspace with `--workspace`.
 
+Batch reads are zero-side-effect and one command makes one API call:
+`torcho get <id...> [--full]`, `torcho batch <request-id...> [--store-id <store>]`,
+`torcho graph <change...> [--checkout <path>] [--full]`, `torcho read <id...> [--tail <bytes>]`,
+and `torcho workspace preflight <worktreeUUID...>`. Single-ID JSON is an object and multi-ID JSON
+is an array; unknown IDs fail the whole batch. Explicit `torcho dispatch <checkout> <request-id>`
+selects tasks with `--task`, `--item`, or `--items-file`, references existing worktrees only,
+and creates new Node/Agent entities plus a BatchRecord without a legacy Run record; the server
+computes `content_fingerprint` and scopes idempotency by `(core_id, store_id, request_id)`.
+Dispatch exits `0` when all items started, `12` for a pre-commit refusal without a record,
+`13` for a post-commit partial or total failure, and `14` for an in-progress duplicate hit;
+legacy single `torcho delegate` keeps its contract.
+
 For terminal work (programs, agents, waiting, reading, other machines),
 run `hc --skill`.
 For worktree provisioning (`TORCHO_SHARED_ROOT`, `.torcho/provisioning.toml`,
