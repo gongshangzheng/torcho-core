@@ -23,6 +23,10 @@ pub use decisions::{
     KIND_DECISION_CLAIM_CONFLICT, KIND_REASON_REQUIRED, OPTION_FORWARD_PARENT, OPTION_NEEDS_AUTHORITY,
     OPTION_POST_GROUP, OPTION_UNKNOWN, validate_option_slug,
 };
+pub use handoff::{
+    HandoffLaunchObservation, HandoffLaunchRecovery, HandoffLaunchState, HandoffTargetInit, HandoffTargetSpec,
+    HandoffTransaction,
+};
 
 pub const CORE_STATE_FILE: &str = "core-state.json";
 pub const FORMAT_VERSION: u32 = 2;
@@ -44,6 +48,16 @@ fn revision_conflict(entity: &str, id: &str, expected: u64, actual: u64) -> RpcE
 
 fn not_found(entity: &str, id: &str) -> RpcError {
     RpcError::new(KIND_NOT_FOUND, format!("{entity} {id} not found"), "check the UUID and reload core state")
+}
+
+pub(super) fn validate_role_token(role_token: &str) -> Result<(), RpcError> {
+    if role_token.trim() != role_token
+        || validate_option_slug(role_token).is_err()
+        || (role_token.len() == 32 && role_token.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return Err(RpcError::invalid_params(format!("role_token {role_token:?} cannot form an agent handle")));
+    }
+    Ok(())
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
@@ -297,12 +311,7 @@ impl CoreStore {
     }
 
     pub fn allocate_agent_handle(&mut self, role_token: &str) -> Result<String, RpcError> {
-        if role_token.trim() != role_token
-            || validate_option_slug(role_token).is_err()
-            || (role_token.len() == 32 && role_token.bytes().all(|b| b.is_ascii_hexdigit()))
-        {
-            return Err(RpcError::invalid_params(format!("role_token {role_token:?} cannot form an agent handle")));
-        }
+        validate_role_token(role_token)?;
         let seq = self.next_handle_seq(&format!("agent:{role_token}"));
         Ok(format!("{role_token}-{seq}"))
     }

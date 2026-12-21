@@ -146,6 +146,358 @@ fn handoff_transactions_preserve_exclusivity_across_restart_and_retries() {
 }
 
 #[test]
+fn handoff_creates_terminalless_target_agent_atomically_and_persists_target_spec() {
+    use crate::orchestration::authority::{
+        AuthorityDomain, AuthorityStore, GrantStatus, PermissionGrant, PermissionRule, PermissionTier, Principal,
+    };
+    use crate::orchestration::handoff::{HandoffAuditRecord, HandoffPhase, HandoffRequest};
+    let mut authority = AuthorityStore::new();
+    let grant = |id: &str, agent: &str, parent: Option<&str>| PermissionGrant {
+        grant_id: id.into(),
+        parent_grant_id: parent.map(str::to_owned),
+        issuer: if parent.is_some() { Principal::Agent("source".into()) } else { Principal::Human("owner".into()) },
+        grantee: Principal::Agent(agent.into()),
+        domain: AuthorityDomain::ScopedGrant,
+        rules: vec![PermissionRule::new("code:write", "wt", PermissionTier::Allow)],
+        expires_at_ms: Some(if parent.is_some() { 100 } else { 200 }),
+        budget_limit: None,
+        revocation_epoch: 0,
+        one_time: false,
+        consumed: false,
+        status: GrantStatus::Active,
+        bound_params_digest: None,
+        preset: None,
+        source: None,
+        content_digest: None,
+    };
+    authority.insert_root_grant(grant("source-grant", "source", None)).unwrap();
+    authority.issue_derived_grant(grant("target-grant", "target-new", Some("source-grant")), 1).unwrap();
+    authority.issue_derived_grant(grant("idle-grant", "target-idle", Some("source-grant")), 1).unwrap();
+
+    let make_store = || {
+        let mut store = CoreStore::empty();
+        let mut n = node("n", NodeState::Active);
+        n.attempt = 1;
+        n.queue_reservation = Some(QueueReservation { agent_uuid: "source".into(), admission_id: "old".into() });
+        store.insert_node(n).unwrap();
+        let mut source = agent("source", AgentState::Active, None, Some("wt"));
+        source.node_queue.push(QueueEntry { node_uuid: "n".into(), admission_id: "old".into(), expected_attempt: 1 });
+        store.insert_agent(source).unwrap();
+        store.state.worktree_bindings.insert("wt".into(), "source".into());
+        store
+    };
+    let make_record = |id: &str, target: &str, target_grant: &str| HandoffAuditRecord {
+        request: HandoffRequest {
+            handoff_id: id.into(),
+            source_agent_uuid: "source".into(),
+            target_agent_uuid: target.into(),
+            node_uuid: "n".into(),
+            worktree_uuid: "wt".into(),
+            expected_revision: 0,
+            summary: "summary".into(),
+            next_steps: "next".into(),
+            reason: "model_switch".into(),
+        },
+        group_uuid: None,
+        references: vec![],
+        source_grant_id: "source-grant".into(),
+        target_grant_id: target_grant.into(),
+        phase: HandoffPhase::Requested,
+        actual_revision: None,
+        result: None,
+    };
+
+    let mut store = make_store();
+    let bad_state = HandoffTargetInit {
+        role_token: "worker".into(),
+        display_name: None,
+        parent_agent_uuid: Some("source".into()),
+        state: AgentState::Active,
+        window_mode: AgentWindowMode::Visible,
+    };
+    assert!(store.tx_handoff_request_with_target(make_record("h-bad", "target-new", "target-grant"), None, Some(bad_state), &authority, 1).is_err());
+    assert!(!store.state.agents.contains_key("target-new"));
+    assert!(store.state.handle_seq.is_empty());
+
+    let missing_parent = HandoffTargetInit {
+        role_token: "worker".into(),
+        display_name: None,
+        parent_agent_uuid: Some("missing-parent".into()),
+        state: AgentState::Ready,
+        window_mode: AgentWindowMode::Visible,
+    };
+    assert_eq!(
+        store
+            .tx_handoff_request_with_target(make_record("h-bad-parent", "target-new", "target-grant"), None, Some(missing_parent), &authority, 1)
+            .unwrap_err()
+            .kind,
+        KIND_PARENT_INTEGRITY
+    );
+    assert!(!store.state.agents.contains_key("target-new"));
+    assert!(store.state.handle_seq.is_empty());
+
+    let bad_role = HandoffTargetInit {
+        role_token: "Bad-Role".into(),
+        display_name: None,
+        parent_agent_uuid: None,
+        state: AgentState::Ready,
+        window_mode: AgentWindowMode::Visible,
+    };
+    assert_eq!(
+        store
+            .tx_handoff_request_with_target(make_record("h-bad-role", "target-new", "target-grant"), None, Some(bad_role), &authority, 1)
+            .unwrap_err()
+            .kind,
+        "invalid_params"
+    );
+    assert!(!store.state.agents.contains_key("target-new"));
+
+    let bad_spec = HandoffTargetSpec { agent: " ".into(), model: Some("opus".into()), args: vec![] };
+    assert_eq!(
+        store
+            .tx_handoff_request_with_target(
+                make_record("h-bad-spec", "target-new", "target-grant"),
+                Some(bad_spec),
+                Some(HandoffTargetInit {
+                    role_token: "worker".into(),
+                    display_name: None,
+                    parent_agent_uuid: None,
+                    state: AgentState::Ready,
+                    window_mode: AgentWindowMode::Visible,
+                }),
+                &authority,
+                1,
+            )
+            .unwrap_err()
+            .kind,
+        "invalid_params"
+    );
+    assert!(!store.state.agents.contains_key("target-new"));
+
+    let spec = HandoffTargetSpec {
+        agent: "claude".into(),
+        model: Some("claude-sonnet-4".into()),
+        args: vec!["--resume".into(), "ctx".into()],
+    };
+    store
+        .tx_handoff_request_with_target(
+            make_record("h-ready", "target-new", "target-grant"),
+            Some(spec.clone()),
+            Some(HandoffTargetInit {
+                role_token: "worker".into(),
+                display_name: Some("successor".into()),
+                parent_agent_uuid: Some("source".into()),
+                state: AgentState::Ready,
+                window_mode: AgentWindowMode::Headless,
+            }),
+            &authority,
+            1,
+        )
+        .unwrap();
+    let dir = scratch("handoff-target-init");
+    store.save(&dir).unwrap();
+    let reloaded = CoreStore::load(&dir).unwrap();
+    let target = &reloaded.state().agents["target-new"];
+    assert_eq!(target.state, AgentState::Ready);
+    assert_eq!(target.terminal_address, None);
+    assert_eq!(target.worktree_uuid, None);
+    assert!(target.node_queue.is_empty());
+    assert_eq!(target.parent_agent_uuid.as_deref(), Some("source"));
+    assert_eq!(target.display_name, "successor");
+    assert_eq!(target.window_mode, AgentWindowMode::Headless);
+    assert_eq!(target.handle, "worker-1");
+    let tx = &reloaded.state().handoffs["h-ready"];
+    assert_eq!(tx.target_spec.as_ref(), Some(&spec));
+    assert_eq!(tx.launch_state, None);
+    assert_eq!(tx.reserved_terminal_id, None);
+    std::fs::remove_dir_all(dir).unwrap();
+
+    let mut idle_store = make_store();
+    idle_store
+        .tx_handoff_request_with_target(
+            make_record("h-idle", "target-idle", "idle-grant"),
+            None,
+            Some(HandoffTargetInit {
+                role_token: "reviewer".into(),
+                display_name: None,
+                parent_agent_uuid: None,
+                state: AgentState::Idle,
+                window_mode: AgentWindowMode::Visible,
+            }),
+            &authority,
+            1,
+        )
+        .unwrap();
+    let idle_target = &idle_store.state().agents["target-idle"];
+    assert_eq!(idle_target.state, AgentState::Idle);
+    assert_eq!(idle_target.terminal_address, None);
+    assert_eq!(idle_target.worktree_uuid, None);
+    assert_eq!(idle_target.handle, "reviewer-1");
+
+    let legacy_json = serde_json::json!({
+        "record": make_record("h-legacy", "target-new", "target-grant"),
+        "attempt": 2
+    });
+    let legacy_tx: HandoffTransaction = serde_json::from_value(legacy_json).unwrap();
+    assert_eq!(legacy_tx.target_spec, None);
+    assert_eq!(legacy_tx.launch_state, None);
+    assert_eq!(legacy_tx.reserved_terminal_id, None);
+}
+
+#[test]
+fn handoff_launch_states_and_crash_recovery_prevent_duplicate_spawn() {
+    use crate::orchestration::authority::{
+        AuthorityDomain, AuthorityStore, GrantStatus, PermissionGrant, PermissionRule, PermissionTier, Principal,
+    };
+    use crate::orchestration::handoff::{HandoffAuditRecord, HandoffPhase, HandoffRequest};
+    let mut authority = AuthorityStore::new();
+    let grant = |id: &str, agent: &str, parent: Option<&str>| PermissionGrant {
+        grant_id: id.into(),
+        parent_grant_id: parent.map(str::to_owned),
+        issuer: if parent.is_some() { Principal::Agent("source".into()) } else { Principal::Human("owner".into()) },
+        grantee: Principal::Agent(agent.into()),
+        domain: AuthorityDomain::ScopedGrant,
+        rules: vec![PermissionRule::new("code:write", "wt", PermissionTier::Allow)],
+        expires_at_ms: Some(if parent.is_some() { 250 } else { 500 }),
+        budget_limit: None,
+        revocation_epoch: 0,
+        one_time: false,
+        consumed: false,
+        status: GrantStatus::Active,
+        bound_params_digest: None,
+        preset: None,
+        source: None,
+        content_digest: None,
+    };
+    authority.insert_root_grant(grant("source-grant", "source", None)).unwrap();
+    authority.issue_derived_grant(grant("target-grant", "target", Some("source-grant")), 1).unwrap();
+
+    let setup = || {
+        let mut store = CoreStore::empty();
+        let mut n = node("n", NodeState::Active);
+        n.attempt = 4;
+        n.queue_reservation = Some(QueueReservation { agent_uuid: "source".into(), admission_id: "old".into() });
+        store.insert_node(n).unwrap();
+        let mut source = agent("source", AgentState::Active, None, Some("wt"));
+        source.node_queue.push(QueueEntry { node_uuid: "n".into(), admission_id: "old".into(), expected_attempt: 4 });
+        store.insert_agent(source).unwrap();
+        store.state.worktree_bindings.insert("wt".into(), "source".into());
+        let record = HandoffAuditRecord {
+            request: HandoffRequest {
+                handoff_id: "h".into(),
+                source_agent_uuid: "source".into(),
+                target_agent_uuid: "target".into(),
+                node_uuid: "n".into(),
+                worktree_uuid: "wt".into(),
+                expected_revision: 0,
+                summary: "summary".into(),
+                next_steps: "next".into(),
+                reason: "429".into(),
+            },
+            group_uuid: None,
+            references: vec![],
+            source_grant_id: "source-grant".into(),
+            target_grant_id: "target-grant".into(),
+            phase: HandoffPhase::Requested,
+            actual_revision: None,
+            result: None,
+        };
+        let spec = HandoffTargetSpec { agent: "codex".into(), model: Some("gpt-5".into()), args: vec!["--full".into()] };
+        store
+            .tx_handoff_request_with_target(
+                record,
+                Some(spec),
+                Some(HandoffTargetInit {
+                    role_token: "worker".into(),
+                    display_name: None,
+                    parent_agent_uuid: None,
+                    state: AgentState::Ready,
+                    window_mode: AgentWindowMode::Visible,
+                }),
+                &authority,
+                1,
+            )
+            .unwrap();
+        store.tx_handoff_source_exited("h", "n", 4).unwrap();
+        store.tx_handoff_release("h", 0, 0).unwrap();
+        store.tx_handoff_admit("h", 1, 0, "adm-new", &authority, 1).unwrap();
+        store
+    };
+
+    // Normal pending_start -> started -> completed.
+    let mut store = setup();
+    store.tx_handoff_begin_launch("h", "n", 4, "t10", None).unwrap();
+    assert_eq!(store.state().handoffs["h"].launch_state, Some(HandoffLaunchState::PendingStart));
+    assert_eq!(store.state().handoffs["h"].reserved_terminal_id.as_deref(), Some("t10"));
+    assert_eq!(store.state().agents["target"].terminal_address, None);
+    assert_eq!(
+        store.tx_handoff_begin_launch("h", "n", 4, "t11", None).unwrap_err().kind,
+        KIND_RESERVATION_CONFLICT
+    );
+    store.tx_handoff_finish("h", "n", 4, true).unwrap();
+    assert_eq!(store.state().handoffs["h"].launch_state, Some(HandoffLaunchState::Started));
+    assert_eq!(store.state().handoffs["h"].record.phase, HandoffPhase::Completed);
+    assert_eq!(store.state().agents["target"].terminal_address.as_deref(), Some("t10"));
+
+    // Crash around SPAWN -> ambiguous barrier -> recovery observes live terminal (adopt, no duplicate spawn).
+    let dir = scratch("handoff-launch-live");
+    let mut store = setup();
+    store.tx_handoff_begin_launch("h", "n", 4, "t20", None).unwrap();
+    store.tx_handoff_mark_launch_ambiguous("h", "n", 4, Some("spawn timed out".into())).unwrap();
+    store.save(&dir).unwrap();
+    let mut reloaded = CoreStore::load(&dir).unwrap();
+    assert_eq!(reloaded.state().handoffs["h"].launch_state, Some(HandoffLaunchState::LaunchAmbiguous));
+    assert_eq!(reloaded.state().handoffs["h"].reserved_terminal_id.as_deref(), Some("t20"));
+    assert_eq!(
+        reloaded.tx_handoff_begin_launch("h", "n", 4, "t21", None).unwrap_err().kind,
+        KIND_RESERVATION_CONFLICT
+    );
+    assert_eq!(reloaded.tx_handoff_finish("h", "n", 4, false).unwrap_err().kind, KIND_RESERVATION_CONFLICT);
+    assert_eq!(reloaded.state().worktree_bindings["wt"], "target");
+    assert_eq!(
+        reloaded.reconcile_handoff_launch("h", HandoffLaunchObservation::Unknown).unwrap(),
+        HandoffLaunchRecovery::KeepAmbiguousBarrier
+    );
+    assert_eq!(reloaded.state().handoffs["h"].launch_state, Some(HandoffLaunchState::LaunchAmbiguous));
+    assert_eq!(
+        reloaded.reconcile_handoff_launch("h", HandoffLaunchObservation::Live).unwrap(),
+        HandoffLaunchRecovery::AdoptExisting
+    );
+    assert_eq!(reloaded.state().handoffs["h"].launch_state, Some(HandoffLaunchState::Started));
+    assert_eq!(reloaded.state().agents["target"].terminal_address.as_deref(), Some("t20"));
+    reloaded.tx_handoff_finish("h", "n", 4, true).unwrap();
+    assert_eq!(reloaded.state().handoffs["h"].record.phase, HandoffPhase::Completed);
+    assert_eq!(
+        reloaded.reconcile_handoff_launch("h", HandoffLaunchObservation::Absent).unwrap(),
+        HandoffLaunchRecovery::NoAction
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+
+    // Crash before SPAWN -> pending_start persisted -> recovery confirms absent -> safe retry with fresh ID.
+    let mut store = setup();
+    store.tx_handoff_begin_launch("h", "n", 4, "t30", None).unwrap();
+    assert_eq!(
+        store.reconcile_handoff_launch("h", HandoffLaunchObservation::Absent).unwrap(),
+        HandoffLaunchRecovery::SafeToRetryAfterFail
+    );
+    assert_eq!(store.state().handoffs["h"].launch_state, Some(HandoffLaunchState::Failed));
+    assert_eq!(store.tx_handoff_finish("h", "n", 4, true).unwrap_err().kind, KIND_INVALID_TRANSITION);
+    assert_eq!(
+        store.tx_handoff_begin_launch("h", "n", 4, "t30", None).unwrap_err().kind,
+        KIND_RESERVATION_CONFLICT
+    );
+    store.tx_handoff_finish("h", "n", 4, false).unwrap();
+    assert!(!store.state().worktree_bindings.contains_key("wt"));
+    let node_rev = store.state().nodes["n"].revision;
+    let target_rev = store.state().agents["target"].revision;
+    store.tx_handoff_admit("h", node_rev, target_rev, "adm-retry", &authority, 1).unwrap();
+    store.tx_handoff_begin_launch("h", "n", 4, "t31", None).unwrap();
+    store.tx_handoff_finish("h", "n", 4, true).unwrap();
+    assert_eq!(store.state().handoffs["h"].record.phase, HandoffPhase::Completed);
+    assert_eq!(store.state().agents["target"].terminal_address.as_deref(), Some("t31"));
+}
+
+#[test]
 fn load_refuses_legacy_files_and_mismatched_format_version() {
     let dir = scratch("legacy");
     assert_eq!(CoreStore::load(&dir).unwrap().state().format_version, FORMAT_VERSION);

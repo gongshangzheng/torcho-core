@@ -229,8 +229,15 @@ pub struct NewTerminal {
 }
 
 impl Registry {
-    /// Validates and records a new live terminal (pid set once the holder spawned it).
-    pub fn create(&mut self, new: NewTerminal, now_ms: u64) -> Result<u32, RpcError> {
+    pub fn reserve_id(&mut self) -> Result<u32, RpcError> {
+        let id = self.next_id.max(1);
+        self.next_id = id.checked_add(1).ok_or_else(|| {
+            RpcError::new("unavailable", "this core has used every terminal id", "wipe its state to start over")
+        })?;
+        Ok(id)
+    }
+
+    fn validate_new(&self, new: &NewTerminal) -> Result<(), RpcError> {
         if let Some(name) = &new.name {
             crate::addr::check_name(name)?;
             if self.live_named(name).is_some() {
@@ -247,10 +254,10 @@ impl Registry {
         if new.argv.is_empty() {
             return Err(RpcError::invalid_params("nothing to run"));
         }
-        let id = self.next_id.max(1);
-        self.next_id = id.checked_add(1).ok_or_else(|| {
-            RpcError::new("unavailable", "this core has used every terminal id", "wipe its state to start over")
-        })?;
+        Ok(())
+    }
+
+    fn insert_new(&mut self, id: u32, new: NewTerminal, now_ms: u64) {
         self.terminals.insert(
             id,
             Terminal {
@@ -308,6 +315,34 @@ impl Registry {
                 holder: None,
             },
         );
+    }
+
+    /// Validates and records a new live terminal (pid set once the holder spawned it).
+    pub fn create(&mut self, new: NewTerminal, now_ms: u64) -> Result<u32, RpcError> {
+        self.validate_new(&new)?;
+        let id = self.reserve_id()?;
+        self.insert_new(id, new, now_ms);
+        Ok(id)
+    }
+
+    /// Validates and records a new live terminal under a pre-allocated ID without reusing existing IDs.
+    pub fn create_with_id(&mut self, id: u32, new: NewTerminal, now_ms: u64) -> Result<u32, RpcError> {
+        if id == 0 {
+            return Err(RpcError::invalid_params("preallocated terminal id must be at least 1"));
+        }
+        if self.terminals.contains_key(&id) {
+            return Err(RpcError::new(
+                crate::orchestration::core_sm::KIND_RESERVATION_CONFLICT,
+                format!("terminal {} already exists", address(id)),
+                "inspect runtime and holder registries before retrying",
+            ));
+        }
+        self.validate_new(&new)?;
+        let next = id.checked_add(1).ok_or_else(|| {
+            RpcError::new("unavailable", "this core has used every terminal id", "wipe its state to start over")
+        })?;
+        self.next_id = self.next_id.max(next);
+        self.insert_new(id, new, now_ms);
         Ok(id)
     }
 
@@ -571,6 +606,26 @@ mod tests {
         let mut r = Registry { next_id: u32::MAX - 1, ..Default::default() };
         r.create(new(None), 0).unwrap();
         assert_eq!(r.create(new(None), 0).unwrap_err().kind, "unavailable");
+    }
+
+    #[test]
+    fn reserve_id_and_create_with_id_keep_monotonic_ids_and_reject_conflicts() {
+        let mut r = Registry::default();
+        let reserved = r.reserve_id().unwrap();
+        assert_eq!(reserved, 1);
+        assert_eq!(r.create(new(None), 0).unwrap(), 2);
+        assert_eq!(r.create_with_id(0, new(None), 0).unwrap_err().kind, "invalid_params");
+        let err_next = r.next_id;
+        assert_eq!(r.create_with_id(reserved, NewTerminal { argv: vec![], ..Default::default() }, 0).unwrap_err().kind, "invalid_params");
+        assert_eq!(r.next_id, err_next);
+        assert_eq!(r.create_with_id(reserved, new(Some("handoff")), 1).unwrap(), reserved);
+        assert_eq!(r.terminals[&reserved].address, address(reserved));
+        assert_eq!(
+            r.create_with_id(reserved, new(None), 2).unwrap_err().kind,
+            crate::orchestration::core_sm::KIND_RESERVATION_CONFLICT
+        );
+        assert_eq!(r.create_with_id(10, new(None), 3).unwrap(), 10);
+        assert_eq!(r.reserve_id().unwrap(), 11);
     }
 
     #[test]

@@ -1,12 +1,83 @@
 use super::*;
 use crate::orchestration::authority::{AuthorityDomain, AuthorityStore};
-use crate::orchestration::core_sm::{transition_handoff_release, transition_handoff_resume, validate_handoff_intent};
+use crate::orchestration::core_sm::{
+    AgentWindowMode, KIND_PARENT_INTEGRITY, transition_handoff_release, transition_handoff_resume,
+    validate_handoff_intent,
+};
 use crate::orchestration::handoff::{HandoffAuditIntent, HandoffAuditRecord, HandoffPhase, authorize_handoff};
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+pub struct HandoffTargetSpec {
+    pub agent: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
+}
+
+impl HandoffTargetSpec {
+    pub fn validate(&self) -> Result<(), RpcError> {
+        if self.agent.trim().is_empty() {
+            return Err(RpcError::invalid_params("handoff target_spec.agent must be non-blank"));
+        }
+        if self.model.as_deref().is_some_and(|m| m.trim().is_empty()) {
+            return Err(RpcError::invalid_params("handoff target_spec.model must be non-blank when set"));
+        }
+        Ok(())
+    }
+}
+
+fn default_target_state() -> AgentState {
+    AgentState::Ready
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+pub struct HandoffTargetInit {
+    pub role_token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_agent_uuid: Option<String>,
+    #[serde(default = "default_target_state")]
+    pub state: AgentState,
+    #[serde(default)]
+    pub window_mode: AgentWindowMode,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum HandoffLaunchState {
+    PendingStart,
+    Started,
+    Failed,
+    LaunchAmbiguous,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HandoffLaunchObservation {
+    Live,
+    Absent,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HandoffLaunchRecovery {
+    NoAction,
+    AdoptExisting,
+    SafeToRetryAfterFail,
+    KeepAmbiguousBarrier,
+}
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
 pub struct HandoffTransaction {
     pub record: HandoffAuditRecord,
     pub attempt: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_spec: Option<HandoffTargetSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch_state: Option<HandoffLaunchState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reserved_terminal_id: Option<String>,
 }
 
 impl HandoffTransaction {
@@ -17,6 +88,22 @@ impl HandoffTransaction {
             _ => false,
         }
     }
+}
+
+fn admitted_target_valid(state: &CoreStateFile, h: &HandoffTransaction, node: &NodeRow, target: &AgentRow) -> bool {
+    let req = &h.record.request;
+    h.record.phase == HandoffPhase::Admitted
+        && h.record.actual_revision == Some(node.revision)
+        && target.state == AgentState::Active
+        && target.node_queue.len() == 1
+        && target.node_queue.first().is_some_and(|e| {
+            e.node_uuid == node.node_uuid
+                && node
+                    .queue_reservation
+                    .as_ref()
+                    .is_some_and(|r| r.agent_uuid == target.agent_uuid && r.admission_id == e.admission_id)
+        })
+        && state.worktree_bindings.get(&req.worktree_uuid) == Some(&target.agent_uuid)
 }
 
 impl CoreStore {
@@ -48,8 +135,22 @@ impl CoreStore {
         authority: &AuthorityStore,
         now_ms: u64,
     ) -> Result<(), RpcError> {
+        self.tx_handoff_request_with_target(record, None, None, authority, now_ms)
+    }
+
+    pub fn tx_handoff_request_with_target(
+        &mut self,
+        record: HandoffAuditRecord,
+        target_spec: Option<HandoffTargetSpec>,
+        target_init: Option<HandoffTargetInit>,
+        authority: &AuthorityStore,
+        now_ms: u64,
+    ) -> Result<(), RpcError> {
         let req = &record.request;
         req.validate()?;
+        if let Some(spec) = &target_spec {
+            spec.validate()?;
+        }
         if record.phase != HandoffPhase::Requested || record.actual_revision.is_some() || record.result.is_some() {
             return Err(RpcError::invalid_params("handoff must start in requested phase"));
         }
@@ -76,8 +177,6 @@ impl CoreStore {
         }
         let source =
             self.state.agents.get(&req.source_agent_uuid).ok_or_else(|| not_found("agent", &req.source_agent_uuid))?;
-        let target =
-            self.state.agents.get(&req.target_agent_uuid).ok_or_else(|| not_found("agent", &req.target_agent_uuid))?;
         transition_handoff_release(node.state)?;
         if source.state != AgentState::Active
             || source.node_queue.len() != 1
@@ -90,10 +189,6 @@ impl CoreStore {
             })
             || source.worktree_uuid.as_deref() != Some(req.worktree_uuid.as_str())
             || self.state.worktree_bindings.get(&req.worktree_uuid) != Some(&source.agent_uuid)
-            || !matches!(target.state, AgentState::Ready | AgentState::Idle)
-            || !target.node_queue.is_empty()
-            || target.terminal_address.is_some()
-            || target.worktree_uuid.as_deref().is_some_and(|wt| wt != req.worktree_uuid)
         {
             return Err(RpcError::new(
                 KIND_RESERVATION_CONFLICT,
@@ -102,7 +197,70 @@ impl CoreStore {
             ));
         }
         let attempt = node.attempt;
-        self.update_handoff(HandoffTransaction { record, attempt });
+        if let Some(init) = target_init {
+            if self.state.agents.contains_key(&req.target_agent_uuid) {
+                return Err(RpcError::new(
+                    KIND_INVALID_TRANSITION,
+                    format!("target agent {} already exists", req.target_agent_uuid),
+                    "omit target_init for an existing target or use a fresh target_agent_uuid",
+                ));
+            }
+            if !matches!(init.state, AgentState::Ready | AgentState::Idle) {
+                return Err(RpcError::invalid_params("handoff target_init.state must be ready or idle"));
+            }
+            validate_role_token(&init.role_token)?;
+            if let Some(parent) = &init.parent_agent_uuid
+                && (parent == &req.target_agent_uuid || !self.state.agents.contains_key(parent))
+            {
+                return Err(RpcError::new(
+                    KIND_PARENT_INTEGRITY,
+                    format!("handoff target {} references invalid parent_agent_uuid {parent}", req.target_agent_uuid),
+                    "specify an existing parent_agent_uuid distinct from the target",
+                ));
+            }
+            let handle = self.allocate_agent_handle(&init.role_token)?;
+            let display_name = init.display_name.unwrap_or_else(|| handle.clone());
+            self.insert_agent(AgentRow {
+                agent_uuid: req.target_agent_uuid.clone(),
+                handle,
+                display_name,
+                revision: 0,
+                state: init.state,
+                parent_agent_uuid: init.parent_agent_uuid,
+                worktree_uuid: None,
+                node_queue: Vec::new(),
+                inbox: Vec::new(),
+                worktree_retention_intent_key: None,
+                revocation_epoch: 0,
+                sandbox_state: EnforcementState::Disabled,
+                window_mode: init.window_mode,
+                terminal_address: None,
+            })?;
+        } else {
+            let target = self
+                .state
+                .agents
+                .get(&req.target_agent_uuid)
+                .ok_or_else(|| not_found("agent", &req.target_agent_uuid))?;
+            if !matches!(target.state, AgentState::Ready | AgentState::Idle)
+                || !target.node_queue.is_empty()
+                || target.terminal_address.is_some()
+                || target.worktree_uuid.as_deref().is_some_and(|wt| wt != req.worktree_uuid)
+            {
+                return Err(RpcError::new(
+                    KIND_RESERVATION_CONFLICT,
+                    "handoff source or target is not eligible",
+                    "inspect reservations, agent state and worktree binding",
+                ));
+            }
+        }
+        self.update_handoff(HandoffTransaction {
+            record,
+            attempt,
+            target_spec,
+            launch_state: None,
+            reserved_terminal_id: None,
+        });
         Ok(())
     }
 
@@ -196,6 +354,148 @@ impl CoreStore {
         Ok(())
     }
 
+    pub fn tx_handoff_begin_launch(
+        &mut self,
+        id: &str,
+        node_uuid: &str,
+        attempt: u32,
+        reserved_terminal_id: &str,
+        target_spec: Option<HandoffTargetSpec>,
+    ) -> Result<(), RpcError> {
+        if reserved_terminal_id.trim().is_empty() {
+            return Err(RpcError::invalid_params("reserved_terminal_id must be non-blank"));
+        }
+        if let Some(spec) = &target_spec {
+            spec.validate()?;
+        }
+        let mut h = self.state.handoffs.get(id).ok_or_else(|| not_found("handoff", id))?.clone();
+        let req = &h.record.request;
+        let node = self.state.nodes.get(node_uuid).ok_or_else(|| not_found("node", node_uuid))?;
+        validate_handoff_intent(node, &req.node_uuid, attempt, id, &req.handoff_id)?;
+        let target =
+            self.state.agents.get(&req.target_agent_uuid).ok_or_else(|| not_found("agent", &req.target_agent_uuid))?;
+        if h.attempt != attempt || !admitted_target_valid(&self.state, &h, node, target) {
+            return Err(RpcError::new(
+                KIND_STALE_INTENT,
+                "stale handoff launch intent",
+                "inspect the current handoff",
+            ));
+        }
+        if matches!(
+            h.launch_state,
+            Some(HandoffLaunchState::PendingStart | HandoffLaunchState::Started | HandoffLaunchState::LaunchAmbiguous)
+        ) {
+            return Err(RpcError::new(
+                KIND_RESERVATION_CONFLICT,
+                "handoff launch is already pending, started, or ambiguous",
+                "inspect runtime and holder registries before retrying",
+            ));
+        }
+        if h.launch_state == Some(HandoffLaunchState::Failed)
+            && h.reserved_terminal_id.as_deref() == Some(reserved_terminal_id)
+        {
+            return Err(RpcError::new(
+                KIND_RESERVATION_CONFLICT,
+                "cannot reuse a failed reserved terminal ID for retry",
+                "reserve a fresh terminal ID before retrying launch",
+            ));
+        }
+        if let Some(spec) = target_spec {
+            h.target_spec = Some(spec);
+        }
+        h.launch_state = Some(HandoffLaunchState::PendingStart);
+        h.reserved_terminal_id = Some(reserved_terminal_id.to_owned());
+        h.record.result = None;
+        self.update_handoff(h);
+        Ok(())
+    }
+
+    pub fn tx_handoff_mark_launch_ambiguous(
+        &mut self,
+        id: &str,
+        node_uuid: &str,
+        attempt: u32,
+        reason: Option<String>,
+    ) -> Result<(), RpcError> {
+        let mut h = self.state.handoffs.get(id).ok_or_else(|| not_found("handoff", id))?.clone();
+        let req = &h.record.request;
+        let node = self.state.nodes.get(node_uuid).ok_or_else(|| not_found("node", node_uuid))?;
+        validate_handoff_intent(node, &req.node_uuid, attempt, id, &req.handoff_id)?;
+        let target =
+            self.state.agents.get(&req.target_agent_uuid).ok_or_else(|| not_found("agent", &req.target_agent_uuid))?;
+        if h.attempt != attempt || !admitted_target_valid(&self.state, &h, node, target) {
+            return Err(RpcError::new(
+                KIND_STALE_INTENT,
+                "stale handoff launch ambiguity update",
+                "inspect the current handoff",
+            ));
+        }
+        if h.launch_state != Some(HandoffLaunchState::PendingStart) {
+            return Err(RpcError::new(
+                KIND_INVALID_TRANSITION,
+                "handoff launch can only become ambiguous from pending_start",
+                "inspect the current launch state",
+            ));
+        }
+        h.launch_state = Some(HandoffLaunchState::LaunchAmbiguous);
+        h.record.result = reason.or_else(|| Some("successor launch outcome ambiguous".into()));
+        self.update_handoff(h);
+        Ok(())
+    }
+
+    pub fn reconcile_handoff_launch(
+        &mut self,
+        id: &str,
+        observation: HandoffLaunchObservation,
+    ) -> Result<HandoffLaunchRecovery, RpcError> {
+        let mut h = self.state.handoffs.get(id).ok_or_else(|| not_found("handoff", id))?.clone();
+        if h.record.phase != HandoffPhase::Admitted
+            || !matches!(h.launch_state, Some(HandoffLaunchState::PendingStart | HandoffLaunchState::LaunchAmbiguous))
+        {
+            return Ok(HandoffLaunchRecovery::NoAction);
+        }
+        match observation {
+            HandoffLaunchObservation::Live => {
+                let mut target = self
+                    .state
+                    .agents
+                    .get(&h.record.request.target_agent_uuid)
+                    .ok_or_else(|| not_found("agent", &h.record.request.target_agent_uuid))?
+                    .clone();
+                if let Some(reserved) = h.reserved_terminal_id.as_deref() {
+                    if target.terminal_address.as_deref().is_some_and(|addr| addr != reserved) {
+                        return Err(RpcError::new(
+                            KIND_RESERVATION_CONFLICT,
+                            "target agent already references a different terminal address",
+                            "inspect runtime and core state before adopting",
+                        ));
+                    }
+                    if target.terminal_address.is_none() {
+                        target.terminal_address = Some(reserved.to_owned());
+                        target.revision = target.revision.saturating_add(1);
+                        self.state.agents.insert(target.agent_uuid.clone(), target);
+                    }
+                }
+                h.launch_state = Some(HandoffLaunchState::Started);
+                h.record.result = Some("reserved terminal observed live on recovery".into());
+                self.update_handoff(h);
+                Ok(HandoffLaunchRecovery::AdoptExisting)
+            }
+            HandoffLaunchObservation::Absent => {
+                h.launch_state = Some(HandoffLaunchState::Failed);
+                h.record.result = Some("reserved terminal confirmed absent on recovery".into());
+                self.update_handoff(h);
+                Ok(HandoffLaunchRecovery::SafeToRetryAfterFail)
+            }
+            HandoffLaunchObservation::Unknown => {
+                h.launch_state = Some(HandoffLaunchState::LaunchAmbiguous);
+                h.record.result = Some("reserved terminal status unknown on recovery".into());
+                self.update_handoff(h);
+                Ok(HandoffLaunchRecovery::KeepAmbiguousBarrier)
+            }
+        }
+    }
+
     pub fn tx_handoff_finish(
         &mut self,
         id: &str,
@@ -213,26 +513,42 @@ impl CoreStore {
             .get(&req.target_agent_uuid)
             .ok_or_else(|| not_found("agent", &req.target_agent_uuid))?
             .clone();
-        if h.record.phase != HandoffPhase::Admitted
-            || h.attempt != attempt
-            || h.record.actual_revision != Some(node.revision)
-            || target.state != AgentState::Active
-            || target.node_queue.len() != 1
-            || !target.node_queue.first().is_some_and(|e| {
-                e.node_uuid == node.node_uuid
-                    && node
-                        .queue_reservation
-                        .as_ref()
-                        .is_some_and(|r| r.agent_uuid == target.agent_uuid && r.admission_id == e.admission_id)
-            })
-            || self.state.worktree_bindings.get(&req.worktree_uuid) != Some(&target.agent_uuid)
-        {
+        if h.attempt != attempt || !admitted_target_valid(&self.state, &h, &node, &target) {
             return Err(RpcError::new(KIND_STALE_INTENT, "stale handoff start result", "inspect the current handoff"));
         }
         if started {
+            if h.launch_state == Some(HandoffLaunchState::Failed) {
+                return Err(RpcError::new(
+                    KIND_INVALID_TRANSITION,
+                    "cannot complete handoff after a failed launch",
+                    "retry with a fresh reserved terminal ID first",
+                ));
+            }
+            if let Some(reserved) = h.reserved_terminal_id.as_deref() {
+                if target.terminal_address.as_deref().is_some_and(|addr| addr != reserved) {
+                    return Err(RpcError::new(
+                        KIND_RESERVATION_CONFLICT,
+                        "target agent already references a different terminal address",
+                        "inspect runtime and core state before completing",
+                    ));
+                }
+                if target.terminal_address.is_none() {
+                    target.terminal_address = Some(reserved.to_owned());
+                    target.revision = target.revision.saturating_add(1);
+                    self.state.agents.insert(target.agent_uuid.clone(), target);
+                }
+            }
+            h.launch_state = Some(HandoffLaunchState::Started);
             h.record.phase = HandoffPhase::Completed;
             h.record.result = Some("successor started".into());
         } else {
+            if matches!(h.launch_state, Some(HandoffLaunchState::LaunchAmbiguous | HandoffLaunchState::Started)) {
+                return Err(RpcError::new(
+                    KIND_RESERVATION_CONFLICT,
+                    "cannot release handoff while launch is ambiguous or started",
+                    "verify runtime and holder registries before releasing",
+                ));
+            }
             node.state = transition_handoff_release(node.state)?.next_state;
             node.queue_reservation = None;
             node.revision = node.revision.saturating_add(1);
@@ -241,6 +557,7 @@ impl CoreStore {
             target.state = AgentState::Idle;
             target.revision = target.revision.saturating_add(1);
             self.state.worktree_bindings.remove(&req.worktree_uuid);
+            h.launch_state = Some(HandoffLaunchState::Failed);
             h.record.phase = HandoffPhase::Released;
             h.record.actual_revision = Some(node.revision);
             h.record.result = Some("successor start failed".into());
@@ -328,6 +645,8 @@ impl CoreStore {
         h.record.phase = HandoffPhase::Admitted;
         h.record.result = None;
         h.record.actual_revision = Some(node.revision);
+        h.launch_state = None;
+        h.reserved_terminal_id = None;
         self.state.nodes.insert(node.node_uuid.clone(), node);
         self.state.agents.insert(target.agent_uuid.clone(), target);
         self.update_handoff(h);
