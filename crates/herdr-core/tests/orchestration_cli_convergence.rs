@@ -59,8 +59,9 @@ fn wait_until(what: &str, seconds: u64, mut check: impl FnMut() -> bool) {
 
 #[test]
 fn dispatch_cmd_results_and_failures_are_durable_in_get_and_get_batch() {
-    let (s, repo, workspaces) = setup(1);
+    let (s, repo, workspaces) = setup(2);
     let ws = workspaces[0].clone();
+    let ws_other = workspaces[1].clone();
     let repo_s = repo.display().to_string();
     let secret = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
     let items = json!([{
@@ -102,6 +103,35 @@ fn dispatch_cmd_results_and_failures_are_durable_in_get_and_get_batch() {
     assert!(summary.len() <= 1024, "output summary is bounded: {}", summary.len());
     assert!(!summary.contains(secret), "output summary redacts long secrets: {summary}");
     assert!(summary.contains("[redacted]"), "output summary marks redacted tokens: {summary}");
+
+    let resource_conflict = json!([
+        {
+            "prompt": "a",
+            "claim": {"scope": "whole_repository", "files": [], "resources": ["res-shared"]},
+            "overrides": {"worktree_uuid": ws, "program": "sh -c 'sleep 30'"}
+        },
+        {
+            "prompt": "b",
+            "claim": {"scope": "whole_repository", "files": [], "resources": ["res-shared"]},
+            "overrides": {"worktree_uuid": ws_other, "program": "sh -c 'sleep 30'"}
+        }
+    ]);
+    let conflict = torcho(
+        &s,
+        &["--json", "dispatch", &repo_s, "req-resource-conflict", "--items", &resource_conflict.to_string()],
+    );
+    assert_eq!(
+        conflict.status.code(),
+        Some(12),
+        "intra-batch resource conflict refuses: {}",
+        String::from_utf8_lossy(&conflict.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&conflict.stderr).contains("res-shared"),
+        "{}",
+        String::from_utf8_lossy(&conflict.stderr)
+    );
+    assert_eq!(torcho(&s, &["--json", "get", "--batch", "req-resource-conflict"]).status.code(), Some(3));
 
     let bad = json!([{
         "cmd": "echo bad-output; exit 3",
@@ -190,6 +220,20 @@ fn dispatch_cmd_results_and_failures_are_durable_in_get_and_get_batch() {
         let state = core_state(&s);
         state["nodes"][&cancel_node]["state"] == "active"
     });
+    let runtime_no_claim = json!([{
+        "prompt": "inspect",
+        "overrides": {"worktree_uuid": ws, "program": "sh -c 'sleep 30'"}
+    }]);
+    let blocked = torcho(
+        &s,
+        &["--json", "dispatch", &repo_s, "req-runtime-blocked", "--items", &runtime_no_claim.to_string()],
+    );
+    assert_eq!(blocked.status.code(), Some(12), "runtime New without claim cannot overlap an active cmd item");
+    assert!(
+        String::from_utf8_lossy(&blocked.stderr).contains("active batch item"),
+        "{}",
+        String::from_utf8_lossy(&blocked.stderr)
+    );
     s.json(&["kill", &terminal]);
     wait_until("cmd cancel settles", 20, || {
         let out = torcho(&s, &["--json", "get", &cancel_node]);

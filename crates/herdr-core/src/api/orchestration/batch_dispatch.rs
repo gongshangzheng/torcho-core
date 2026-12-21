@@ -544,8 +544,7 @@ fn validate_batch_configs(st: &crate::runtime::State, prepared: &PreparedBatch) 
                         "wait until the worktree lease is free or use a to target",
                     ));
                 }
-                if item.claim.is_some()
-                    && state.batches.records.values().flat_map(|record| record.items.iter()).any(|row| {
+                if state.batches.records.values().flat_map(|record| record.items.iter()).any(|row| {
                         row.node_uuid.as_deref().is_some_and(|node| {
                             state.nodes.get(node).is_some_and(|node| !node.state.is_terminal())
                                 && row.worktree_uuid.as_deref() == Some(worktree)
@@ -567,11 +566,37 @@ fn validate_batch_configs(st: &crate::runtime::State, prepared: &PreparedBatch) 
     Ok(())
 }
 
+fn claims_conflict(left: &ClaimSnapshot, right: &ClaimSnapshot) -> Option<String> {
+    if let Some(resource) = left.resources.iter().find(|token| right.resources.contains(token)) {
+        return Some(format!("resource {resource}"));
+    }
+    match (&left.scope, &right.scope) {
+        (crate::orchestration::run::ClaimScope::Unscoped, _)
+        | (_, crate::orchestration::run::ClaimScope::Unscoped) => None,
+        (
+            crate::orchestration::run::ClaimScope::WholeRepository,
+            crate::orchestration::run::ClaimScope::WholeRepository,
+        ) => Some("whole repository".into()),
+        (crate::orchestration::run::ClaimScope::WholeRepository, _)
+        | (_, crate::orchestration::run::ClaimScope::WholeRepository) => Some("whole repository".into()),
+        _ if crate::orchestration::retarget::claims_overlap(&left.files, &right.files) => Some("files".into()),
+        _ => None,
+    }
+}
+
 fn validate_target_write_domains(
     st: &crate::runtime::State,
     normalized: &batch::NormalizedBatch,
 ) -> Result<(), RpcError> {
+    let mut seen_claims: Vec<(String, ClaimSnapshot, Option<String>)> = Vec::new();
     for (index, item) in normalized.items.iter().enumerate() {
+        let label = item.display_key(index);
+        let serial = match &item.target {
+            batch::BatchExecutionTarget::To { handle } => {
+                Some(format!("to:{}", super::handles::resolve_agent(&st.orchestration.core, handle)?))
+            }
+            _ => None,
+        };
         let worktree = match &item.target {
             batch::BatchExecutionTarget::To { handle } => {
                 let agent_uuid = super::handles::resolve_agent(&st.orchestration.core, handle)?;
@@ -587,15 +612,26 @@ fn validate_target_write_domains(
             batch::BatchExecutionTarget::New if item.task.is_none() => {
                 if item.claim.as_ref().is_some_and(|claim| claim.files.is_empty() && claim.resources.is_empty()) {
                     return Err(RpcError::invalid_params(format!(
-                        "runtime node {} claim must declare files or resources",
-                        item.display_key(index)
+                        "runtime node {label} claim must declare files or resources"
                     )));
                 }
                 item.effective.worktree_uuid.clone()
             }
-            _ => continue,
+            _ => item.effective.worktree_uuid.clone(),
         };
-        let label = item.display_key(index);
+        if let Some(claim) = &item.claim {
+            if let Some((other_label, other_claim, _)) = seen_claims.iter().find(|(_, other, other_serial)| {
+                !(serial.is_some() && serial == *other_serial) && claims_conflict(claim, other).is_some()
+            }) {
+                let reason = claims_conflict(claim, other_claim).unwrap_or_default();
+                return Err(RpcError::new(
+                    "precondition_unmet",
+                    format!("batch items {other_label} and {label} conflict within the batch: {reason}"),
+                    "narrow the write scope or choose disjoint resources",
+                ));
+            }
+            seen_claims.push((label.clone(), claim.clone(), serial));
+        }
         for run in st.orchestration.runs.runs.values().filter(|run| !run.state.is_terminal()) {
             if worktree.is_some() && worktree.as_deref() == run.workspace_id.as_deref() {
                 return Err(RpcError::new(
@@ -605,11 +641,11 @@ fn validate_target_write_domains(
                 ));
             }
             if let (Some(claim), Some(active)) = (&item.claim, &run.claim)
-                && crate::orchestration::retarget::claims_overlap(&claim.files, &active.files)
+                && let Some(reason) = claims_conflict(claim, active)
             {
                 return Err(RpcError::new(
                     "precondition_unmet",
-                    format!("{label} write domain conflicts with active run {}", run.run_id),
+                    format!("{label} write domain conflicts with active run {} ({reason})", run.run_id),
                     "narrow the write scope or wait until the conflicting run settles",
                 ));
             }
@@ -1230,14 +1266,21 @@ async fn dispatch_prepared_with_sample(
     let reuse_switch = super::delegate::load_reuse_idle_switch(core)?;
     let (facts, holdings) = {
         let st = core.lock();
-        let replay = matches!(
-            st.orchestration
-                .core
-                .state()
-                .batches
-                .lookup(&normalized.scope, normalized.content_fingerprint()),
-            Ok(IdempotencyLookup::Hit(_))
-        );
+        let replay = match st.orchestration.core.state().batches.lookup(
+            &normalized.scope,
+            normalized.content_fingerprint(),
+        )? {
+            IdempotencyLookup::Hit(_) => true,
+            IdempotencyLookup::InProgress(record) => return Ok(CommitOutcome::InProgress(record.clone())),
+            IdempotencyLookup::Conflict { .. } => {
+                return Err(RpcError::new(
+                    batch::KIND_IDEMPOTENCY_CONFLICT,
+                    "request_id already belongs to different batch content",
+                    "use a new request_id",
+                ));
+            }
+            IdempotencyLookup::Miss => false,
+        };
         if !replay {
             validate_batch_configs(&st, prepared)?;
             validate_target_write_domains(&st, &normalized)?;

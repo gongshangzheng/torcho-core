@@ -441,6 +441,7 @@ async fn processor_stages_entities_commits_once_and_replays_without_side_effects
         assert_eq!(st.reg.next_id, next_terminal);
         st.orchestration.core.state_mut().batches.get_mut(&prepared.input.scope).unwrap().status =
             BatchStatus::InProgress;
+        st.orchestration.workspaces.workspaces.remove("w1");
     }
     let in_progress = dispatch_prepared_with_sample(&call, &mut prepared, &request, None, now, sample).await.unwrap();
     assert!(matches!(in_progress, CommitOutcome::InProgress(_)));
