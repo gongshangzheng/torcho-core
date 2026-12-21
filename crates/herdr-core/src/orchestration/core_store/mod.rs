@@ -16,6 +16,7 @@ use std::io;
 use std::path::Path;
 
 pub mod decisions;
+pub mod handoff;
 
 pub use decisions::{
     DecisionClaimState, DecisionKey, DecisionOption, DecisionOutcome, DecisionRecord, DecisionStage, DecisionState,
@@ -88,6 +89,10 @@ pub struct CoreStateFile {
     pub outbox: BTreeMap<String, OutboxIntent>,
     #[serde(default)]
     pub worktree_bindings: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub handoffs: BTreeMap<String, handoff::HandoffTransaction>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub handoff_audit: Vec<crate::orchestration::handoff::HandoffAuditIntent>,
     #[serde(default)]
     pub decisions: BTreeMap<String, DecisionRecord>,
     #[serde(default)]
@@ -110,6 +115,8 @@ impl Default for CoreStateFile {
             groups: BTreeMap::new(),
             outbox: BTreeMap::new(),
             worktree_bindings: BTreeMap::new(),
+            handoffs: BTreeMap::new(),
+            handoff_audit: Vec::new(),
             decisions: BTreeMap::new(),
             decision_seq: BTreeMap::new(),
             handle_seq: BTreeMap::new(),
@@ -429,6 +436,11 @@ impl CoreStore {
     }
 
     pub fn tx_admission(&mut self, req: AdmissionTx) -> Result<AdmissionReceipt, RpcError> {
+        let worktree = req
+            .worktree_uuid
+            .as_deref()
+            .or_else(|| self.state.agents.get(&req.agent_uuid).and_then(|a| a.worktree_uuid.as_deref()));
+        self.check_handoff_barrier(&req.node_uuid, worktree)?;
         let mut node = self.state.nodes.get(&req.node_uuid).ok_or_else(|| not_found("node", &req.node_uuid))?.clone();
         let mut agent =
             self.state.agents.get(&req.agent_uuid).ok_or_else(|| not_found("agent", &req.agent_uuid))?.clone();
@@ -481,6 +493,7 @@ impl CoreStore {
     }
 
     pub fn tx_dispatch_start(&mut self, req: DispatchStartTx) -> Result<DispatchStartReceipt, RpcError> {
+        self.check_handoff_barrier(&req.node_uuid, None)?;
         let mut node = self.state.nodes.get(&req.node_uuid).ok_or_else(|| not_found("node", &req.node_uuid))?.clone();
         let mut agent =
             self.state.agents.get(&req.agent_uuid).ok_or_else(|| not_found("agent", &req.agent_uuid))?.clone();
@@ -535,6 +548,7 @@ impl CoreStore {
     }
 
     pub fn tx_queue_removal_or_head_ended(&mut self, req: QueueRemovalTx) -> Result<QueueRemovalReceipt, RpcError> {
+        self.check_handoff_barrier(&req.node_uuid, None)?;
         let mut node = self.state.nodes.get(&req.node_uuid).ok_or_else(|| not_found("node", &req.node_uuid))?.clone();
         let mut agent =
             self.state.agents.get(&req.agent_uuid).ok_or_else(|| not_found("agent", &req.agent_uuid))?.clone();
@@ -591,6 +605,13 @@ impl CoreStore {
     }
 
     pub fn tx_agent_exit(&mut self, req: AgentExitTx) -> Result<AgentExitReceipt, RpcError> {
+        if self.state.handoffs.values().any(|h| h.blocks_reconciliation(&req.agent_uuid)) {
+            return Err(RpcError::new(
+                KIND_RESERVATION_CONFLICT,
+                "handoff holds an agent barrier",
+                "finish or recover the handoff",
+            ));
+        }
         if !matches!(req.event, AgentEvent::Retire | AgentEvent::RuntimeFailed | AgentEvent::Quarantine) {
             return Err(RpcError::new(
                 KIND_INVALID_TRANSITION,
@@ -693,6 +714,20 @@ impl CoreStore {
             let kind = self.state.outbox[&key].kind.clone();
             let outcome = match kind {
                 OutboxIntentKind::ExecutorLost { node_uuid, expected_attempt } => {
+                    if self.state.handoffs.values().any(|h| {
+                        h.record.phase != crate::orchestration::handoff::HandoffPhase::Failed
+                            && h.record.request.node_uuid == node_uuid
+                            && (expected_attempt == h.attempt || expected_attempt.checked_add(1) == Some(h.attempt))
+                            && key
+                                == format!(
+                                    "executor_lost:{node_uuid}:{expected_attempt}:{}",
+                                    h.record.request.source_agent_uuid
+                                )
+                    }) {
+                        self.mark_intent(&key, OutboxStatus::Stale, Some(KIND_STALE_INTENT.to_string()));
+                        report.stale += 1;
+                        continue;
+                    }
                     match self.state.nodes.get_mut(&node_uuid) {
                         Some(node) if node.state == NodeState::Active && node.attempt == expected_attempt => {
                             let tr = transition_node(
@@ -811,6 +846,7 @@ impl CoreStore {
             .values()
             .filter(|a| {
                 matches!(a.state, AgentState::Ready | AgentState::Idle | AgentState::Active)
+                    && !self.state.handoffs.values().any(|h| h.blocks_reconciliation(&a.agent_uuid))
                     && a.terminal_address.is_some()
                     && !live_agent_uuids.contains(&a.agent_uuid)
             })

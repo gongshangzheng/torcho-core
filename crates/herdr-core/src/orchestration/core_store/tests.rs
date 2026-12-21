@@ -43,6 +43,109 @@ fn agent(id: &str, state: AgentState, parent: Option<&str>, worktree: Option<&st
 }
 
 #[test]
+fn handoff_transactions_preserve_exclusivity_across_restart_and_retries() {
+    use crate::orchestration::authority::{
+        AuthorityDomain, AuthorityStore, GrantStatus, PermissionGrant, PermissionRule, PermissionTier, Principal,
+    };
+    use crate::orchestration::handoff::{HandoffAuditRecord, HandoffPhase, HandoffRequest};
+    let mut authority = AuthorityStore::new();
+    let grant = |id: &str, agent: &str, parent: Option<&str>| PermissionGrant {
+        grant_id: id.into(),
+        parent_grant_id: parent.map(str::to_owned),
+        issuer: if parent.is_some() { Principal::Agent("source".into()) } else { Principal::Human("owner".into()) },
+        grantee: Principal::Agent(agent.into()),
+        domain: AuthorityDomain::ScopedGrant,
+        rules: vec![PermissionRule::new("code:write", "wt", PermissionTier::Allow)],
+        expires_at_ms: Some(if parent.is_some() { 100 } else { 200 }),
+        budget_limit: None,
+        revocation_epoch: 0,
+        one_time: false,
+        consumed: false,
+        status: GrantStatus::Active,
+        bound_params_digest: None,
+        preset: None,
+        source: None,
+        content_digest: None,
+    };
+    authority.insert_root_grant(grant("source-grant", "source", None)).unwrap();
+    authority.issue_derived_grant(grant("target-grant", "target", Some("source-grant")), 1).unwrap();
+    let mut store = CoreStore::empty();
+    let mut n = node("n", NodeState::Active);
+    n.attempt = 3;
+    n.code_writers.insert("source".into());
+    n.queue_reservation = Some(QueueReservation { agent_uuid: "source".into(), admission_id: "old".into() });
+    store.insert_node(n).unwrap();
+    let mut source = agent("source", AgentState::Active, None, Some("wt"));
+    source.node_queue.push(QueueEntry { node_uuid: "n".into(), admission_id: "old".into(), expected_attempt: 2 });
+    store.insert_agent(source).unwrap();
+    store.insert_agent(agent("target", AgentState::Ready, None, None)).unwrap();
+    store.state.worktree_bindings.insert("wt".into(), "source".into());
+    let record = HandoffAuditRecord {
+        request: HandoffRequest {
+            handoff_id: "h".into(),
+            source_agent_uuid: "source".into(),
+            target_agent_uuid: "target".into(),
+            node_uuid: "n".into(),
+            worktree_uuid: "wt".into(),
+            expected_revision: 0,
+            summary: "summary".into(),
+            next_steps: "next".into(),
+            reason: "switch".into(),
+        },
+        group_uuid: None,
+        references: vec![],
+        source_grant_id: "source-grant".into(),
+        target_grant_id: "target-grant".into(),
+        phase: HandoffPhase::Requested,
+        actual_revision: None,
+        result: None,
+    };
+    store.tx_handoff_request(record, &authority, 1).unwrap();
+    let before = store.state.clone();
+    assert!(store.tx_handoff_release("h", 0, 0).is_err());
+    assert!(store.tx_handoff_source_exited("h", "n", 2).is_err());
+    assert_eq!(store.state, before);
+    let dir = scratch("handoff");
+    store.save(&dir).unwrap();
+    let mut store = CoreStore::load(&dir).unwrap();
+    assert_eq!(store.state.worktree_bindings["wt"], "source");
+    store.tx_handoff_source_exited("h", "n", 3).unwrap();
+    assert!(store.tx_handoff_release("h", 0, 1).is_err());
+    assert_eq!(store.state.worktree_bindings["wt"], "source");
+    store.tx_handoff_release("h", 0, 0).unwrap();
+    assert!(!store.state.worktree_bindings.contains_key("wt"));
+    store.save(&dir).unwrap();
+    let mut store = CoreStore::load(&dir).unwrap();
+    let blocked = AdmissionTx {
+        node_uuid: "n".into(),
+        expected_node_revision: 1,
+        agent_uuid: "target".into(),
+        expected_agent_revision: 0,
+        admission_id: "outside".into(),
+        worktree_uuid: Some("wt".into()),
+    };
+    assert!(store.tx_admission(blocked).is_err());
+    assert!(store.tx_handoff_admit("h", 1, 0, "new", &authority, 100).is_err());
+    assert!(!store.state.worktree_bindings.contains_key("wt"));
+    store.tx_handoff_admit("h", 1, 0, "new", &authority, 1).unwrap();
+    store.enqueue_intent(
+        "executor_lost:n:2:source".into(),
+        OutboxIntentKind::ExecutorLost { node_uuid: "n".into(), expected_attempt: 2 },
+    );
+    assert_eq!(store.apply_pending_outbox().stale, 1);
+    assert_eq!(store.state.nodes["n"].state, NodeState::Active);
+    store.tx_handoff_finish("h", "n", 3, false).unwrap();
+    assert!(!store.state.worktree_bindings.contains_key("wt"));
+    store.tx_handoff_admit("h", 3, 2, "retry", &authority, 1).unwrap();
+    store.tx_handoff_finish("h", "n", 3, true).unwrap();
+    assert_eq!(store.state.worktree_bindings["wt"], "target");
+    assert_eq!(store.state.nodes["n"].attempt, 3);
+    assert!(store.state.nodes["n"].code_writers.contains("source"));
+    assert_eq!(store.state.handoff_audit.len(), 7);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn load_refuses_legacy_files_and_mismatched_format_version() {
     let dir = scratch("legacy");
     assert_eq!(CoreStore::load(&dir).unwrap().state().format_version, FORMAT_VERSION);

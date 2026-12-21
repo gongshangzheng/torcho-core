@@ -3,10 +3,10 @@
 //! the same ordered writer so no disk IO is held against the state lock.
 
 pub mod admission;
-pub mod batch;
 pub mod audit;
 pub mod authority;
 pub mod barrier;
+pub mod batch;
 pub mod chain;
 pub mod collab;
 pub mod config;
@@ -17,6 +17,7 @@ pub mod docs;
 pub mod git;
 pub mod graph;
 pub mod handles;
+pub mod handoff;
 pub mod identity;
 pub mod occupancy;
 pub mod persistence;
