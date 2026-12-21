@@ -1669,6 +1669,12 @@ pub struct HandoffRequestParams {
     pub target_spec: Option<crate::orchestration::core_store::HandoffTargetSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_init: Option<crate::orchestration::core_store::HandoffTargetInit>,
+    /// Handoff mode: `full_session` (Mode A) or `compact` (Mode B); required.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    /// Source session reference bridged into the successor; required.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_session: Option<crate::orchestration::role_adapters::SessionRef>,
     #[serde(default)]
     pub coordinator_token: Option<String>,
 }

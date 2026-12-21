@@ -4,13 +4,19 @@ use crate::orchestration::core_sm::{
     AgentWindowMode, KIND_PARENT_INTEGRITY, transition_handoff_release, transition_handoff_resume,
     validate_handoff_intent,
 };
-use crate::orchestration::handoff::{HandoffAuditIntent, HandoffAuditRecord, HandoffPhase, authorize_handoff};
+use crate::orchestration::handoff::{
+    HandoffAuditIntent, HandoffAuditRecord, HandoffMode, HandoffPhase, authorize_handoff, mode_a_compatible,
+};
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
 pub struct HandoffTargetSpec {
     pub agent: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_home: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub args: Vec<String>,
 }
@@ -20,8 +26,16 @@ impl HandoffTargetSpec {
         if self.agent.trim().is_empty() {
             return Err(RpcError::invalid_params("handoff target_spec.agent must be non-blank"));
         }
-        if self.model.as_deref().is_some_and(|m| m.trim().is_empty()) {
-            return Err(RpcError::invalid_params("handoff target_spec.model must be non-blank when set"));
+        for (label, value) in [
+            ("model", &self.model),
+            ("provider", &self.provider),
+            ("account_home", &self.account_home),
+        ] {
+            if value.as_deref().is_some_and(|text| text.trim().is_empty()) {
+                return Err(RpcError::invalid_params(format!(
+                    "handoff target_spec.{label} must be non-blank when set"
+                )));
+            }
         }
         Ok(())
     }
@@ -78,12 +92,17 @@ pub struct HandoffTransaction {
     pub launch_state: Option<HandoffLaunchState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reserved_terminal_id: Option<String>,
+    /// What compact_control observed for a compact-mode handoff.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compact_outcome: Option<String>,
 }
 
 impl HandoffTransaction {
     pub(super) fn blocks_reconciliation(&self, agent: &str) -> bool {
         match self.record.phase {
-            HandoffPhase::Requested | HandoffPhase::SourceExited => self.record.request.source_agent_uuid == agent,
+            HandoffPhase::Requested | HandoffPhase::Compacting | HandoffPhase::SourceExited => {
+                self.record.request.source_agent_uuid == agent
+            }
             HandoffPhase::Admitted => self.record.request.target_agent_uuid == agent,
             _ => false,
         }
@@ -146,14 +165,26 @@ impl CoreStore {
         authority: &AuthorityStore,
         now_ms: u64,
     ) -> Result<(), RpcError> {
-        let req = &record.request;
-        req.validate()?;
+        let mut record = record;
+        record.request.validate()?;
         if let Some(spec) = &target_spec {
             spec.validate()?;
+        }
+        if record.mode != record.request.mode || record.source_session != record.request.source_session {
+            return Err(RpcError::invalid_params("handoff audit mode and source_session must match the request"));
         }
         if record.phase != HandoffPhase::Requested || record.actual_revision.is_some() || record.result.is_some() {
             return Err(RpcError::invalid_params("handoff must start in requested phase"));
         }
+        if record.request.mode == HandoffMode::FullSession
+            && let Some(spec) = &target_spec
+        {
+            mode_a_compatible(&record.request.source_session, spec)?;
+        }
+        if record.request.mode == HandoffMode::Compact {
+            record.phase = HandoffPhase::Compacting;
+        }
+        let req = &record.request;
         if self.state.handoffs.contains_key(&req.handoff_id) {
             return Err(RpcError::invalid_params("handoff ID already exists"));
         }
@@ -261,6 +292,7 @@ impl CoreStore {
             target_spec,
             launch_state: None,
             reserved_terminal_id: None,
+            compact_outcome: None,
         });
         Ok(())
     }
@@ -269,7 +301,9 @@ impl CoreStore {
         let mut h = self.state.handoffs.get(id).ok_or_else(|| not_found("handoff", id))?.clone();
         let node = self.state.nodes.get(node_uuid).ok_or_else(|| not_found("node", node_uuid))?;
         validate_handoff_intent(node, &h.record.request.node_uuid, attempt, id, &h.record.request.handoff_id)?;
-        if h.attempt != attempt || h.record.phase != HandoffPhase::Requested {
+        if h.attempt != attempt
+            || !matches!(h.record.phase, HandoffPhase::Requested | HandoffPhase::Compacting)
+        {
             return Err(RpcError::new(
                 KIND_STALE_INTENT,
                 "stale handoff exit observation",
@@ -342,7 +376,7 @@ impl CoreStore {
 
     pub fn tx_handoff_cancel(&mut self, id: &str) -> Result<(), RpcError> {
         let mut h = self.state.handoffs.get(id).ok_or_else(|| not_found("handoff", id))?.clone();
-        if h.record.phase != HandoffPhase::Requested {
+        if !matches!(h.record.phase, HandoffPhase::Requested | HandoffPhase::Compacting) {
             return Err(RpcError::new(
                 KIND_INVALID_TRANSITION,
                 "handoff cannot be cancelled in this phase",
@@ -351,6 +385,41 @@ impl CoreStore {
         }
         h.record.phase = HandoffPhase::Failed;
         h.record.result = Some("cancelled before release".into());
+        self.update_handoff(h);
+        Ok(())
+    }
+
+    /// Records what compact_control observed for a compact-mode handoff and
+    /// writes a fallback summary onto the request; Unavailable fails the handoff.
+    pub fn tx_handoff_compact_outcome(
+        &mut self,
+        id: &str,
+        outcome: crate::orchestration::session_ops::CompactOutcome,
+        summary: Option<&str>,
+    ) -> Result<(), RpcError> {
+        let mut h = self.state.handoffs.get(id).ok_or_else(|| not_found("handoff", id))?.clone();
+        if h.record.phase != HandoffPhase::Compacting {
+            return Err(RpcError::new(
+                KIND_INVALID_TRANSITION,
+                "handoff is not compacting",
+                "inspect the current handoff",
+            ));
+        }
+        let name = match outcome {
+            crate::orchestration::session_ops::CompactOutcome::Native => "native",
+            crate::orchestration::session_ops::CompactOutcome::FallbackSummary => "fallback_summary",
+            crate::orchestration::session_ops::CompactOutcome::Unavailable => "unavailable",
+        };
+        h.compact_outcome = Some(name.into());
+        if outcome == crate::orchestration::session_ops::CompactOutcome::FallbackSummary
+            && let Some(summary) = summary.filter(|text| !text.trim().is_empty())
+        {
+            h.record.request.summary = summary.to_string();
+        }
+        if outcome == crate::orchestration::session_ops::CompactOutcome::Unavailable {
+            h.record.phase = HandoffPhase::Failed;
+            h.record.result = Some("handoff_compact_unavailable".into());
+        }
         self.update_handoff(h);
         Ok(())
     }

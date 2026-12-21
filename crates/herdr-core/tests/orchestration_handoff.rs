@@ -209,6 +209,13 @@ fn issue_grants(s: &Session, source: &str, target: &str, scope: &str) {
 }
 
 fn request_params(source: &Source, id: &str, target: &str, reason: &str, target_spec: Value) -> Value {
+    let session = json!({
+        "agent": target_spec.get("agent").and_then(Value::as_str).unwrap_or("codex"),
+        "native_session_id": "sess-1",
+        "provider": "openai",
+        "model": target_spec.get("model").and_then(Value::as_str).unwrap_or("gpt-5"),
+        "account_home": "/home/pi",
+    });
     json!({
         "handoff_id": id,
         "source_agent_uuid": source.run_id,
@@ -223,6 +230,8 @@ fn request_params(source: &Source, id: &str, target: &str, reason: &str, target_
         "target_grant_id": "target-grant",
         "target_spec": target_spec,
         "target_init": {"role_token": "worker", "state": "ready", "window_mode": "visible"},
+        "mode": "full_session",
+        "source_session": session,
         "coordinator_token": COORDINATOR,
     })
 }
@@ -274,6 +283,14 @@ fn run_success_case(reason: &str, model: &str, use_cli: bool) {
     let spec = json!({"agent": script, "model": model, "args": []});
     let requested = if use_cli {
         let revision = source.node_revision.to_string();
+        let session = json!({
+            "agent": script,
+            "native_session_id": "sess-1",
+            "provider": "openai",
+            "model": model,
+            "account_home": "/home/pi",
+        })
+        .to_string();
         let out = s
             .program(torcho_bin())
             .args([
@@ -293,6 +310,10 @@ fn run_success_case(reason: &str, model: &str, use_cli: bool) {
                 "continue after limit",
                 "--reason",
                 reason,
+                "--mode",
+                "full_session",
+                "--source-session",
+                &session,
                 "--source-grant",
                 "source-grant",
                 "--target-grant",

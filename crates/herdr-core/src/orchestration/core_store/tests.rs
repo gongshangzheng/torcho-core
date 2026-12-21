@@ -9,6 +9,16 @@ use crate::orchestration::decision_tree::{
 };
 use std::path::PathBuf;
 
+fn handoff_session() -> crate::orchestration::role_adapters::SessionRef {
+    crate::orchestration::role_adapters::SessionRef {
+        agent: "claude".into(),
+        native_session_id: "sess-1".into(),
+        provider: "anthropic".into(),
+        model: "claude-sonnet-4".into(),
+        account_home: "/home/pi".into(),
+    }
+}
+
 fn scratch(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("hc-core-store-{tag}-{}", crate::platform::random_hex()));
     std::fs::create_dir_all(&dir).expect("scratch");
@@ -100,7 +110,11 @@ fn handoff_transactions_preserve_exclusivity_across_restart_and_retries() {
             summary: "summary".into(),
             next_steps: "next".into(),
             reason: "switch".into(),
+            mode: crate::orchestration::handoff::HandoffMode::FullSession,
+            source_session: handoff_session(),
         },
+        mode: crate::orchestration::handoff::HandoffMode::FullSession,
+        source_session: handoff_session(),
         group_uuid: None,
         references: vec![],
         source_grant_id: "source-grant".into(),
@@ -206,7 +220,11 @@ fn handoff_creates_terminalless_target_agent_atomically_and_persists_target_spec
             summary: "summary".into(),
             next_steps: "next".into(),
             reason: "model_switch".into(),
+            mode: crate::orchestration::handoff::HandoffMode::FullSession,
+            source_session: handoff_session(),
         },
+        mode: crate::orchestration::handoff::HandoffMode::FullSession,
+        source_session: handoff_session(),
         group_uuid: None,
         references: vec![],
         source_grant_id: "source-grant".into(),
@@ -261,7 +279,7 @@ fn handoff_creates_terminalless_target_agent_atomically_and_persists_target_spec
     );
     assert!(!store.state.agents.contains_key("target-new"));
 
-    let bad_spec = HandoffTargetSpec { agent: " ".into(), model: Some("opus".into()), args: vec![] };
+    let bad_spec = HandoffTargetSpec { agent: " ".into(), model: Some("opus".into()), provider: None, account_home: None, args: vec![] };
     assert_eq!(
         store
             .tx_handoff_request_with_target(
@@ -286,6 +304,8 @@ fn handoff_creates_terminalless_target_agent_atomically_and_persists_target_spec
     let spec = HandoffTargetSpec {
         agent: "claude".into(),
         model: Some("claude-sonnet-4".into()),
+        provider: None,
+        account_home: None,
         args: vec!["--resume".into(), "ctx".into()],
     };
     store
@@ -402,7 +422,11 @@ fn handoff_launch_states_and_crash_recovery_prevent_duplicate_spawn() {
                 summary: "summary".into(),
                 next_steps: "next".into(),
                 reason: "429".into(),
+                mode: crate::orchestration::handoff::HandoffMode::FullSession,
+                source_session: handoff_session(),
             },
+            mode: crate::orchestration::handoff::HandoffMode::FullSession,
+            source_session: handoff_session(),
             group_uuid: None,
             references: vec![],
             source_grant_id: "source-grant".into(),
@@ -411,7 +435,7 @@ fn handoff_launch_states_and_crash_recovery_prevent_duplicate_spawn() {
             actual_revision: None,
             result: None,
         };
-        let spec = HandoffTargetSpec { agent: "codex".into(), model: Some("gpt-5".into()), args: vec!["--full".into()] };
+        let spec = HandoffTargetSpec { agent: "claude".into(), model: Some("claude-sonnet-4".into()), provider: None, account_home: None, args: vec!["--full".into()] };
         store
             .tx_handoff_request_with_target(
                 record,

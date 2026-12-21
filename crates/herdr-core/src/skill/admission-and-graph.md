@@ -59,6 +59,14 @@ torcho delegate <checkout> <change> <leaf_id> --workspace <workspace_id> --accep
 torcho delegate <checkout> <change> <leaf_id> --role architect --accept 'cargo test' -- pi --model <model>
 ```
 
+Graph leaves carry `claimable_by` (agent uuids whose write scope covers the
+leaf) and `out_of_scope`, and `counts.out_of_scope` tallies leaves held back
+by the caller's write scope. The experimental switch
+`[experimental].reuse_idle_agent_by_write_scope` in `~/.config/torcho/config.toml`
+defaults to `false`; when enabled, an Idle agent holding a Leased worktree
+whose write scope covers the task can be reused, and any refusal records
+`reuse_refused` and falls back to a new agent.
+
 Chain delegation validates the whole ordered request once before provisioning:
 tspec steps must be open TODO leaves in dependency order with external
 dependencies already terminal, and direct steps each declare their own task key

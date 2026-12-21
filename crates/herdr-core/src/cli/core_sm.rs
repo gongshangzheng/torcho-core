@@ -474,13 +474,14 @@ pub(super) fn render_graph_output(graph: Value) -> Out {
     }
     let c = &graph["counts"];
     let summary = format!(
-        "leaves={} startable={} ready={} blocked={} running={} parked={}",
+        "leaves={} startable={} ready={} blocked={} running={} parked={} out_of_scope={}",
         c["leaves"].as_u64().unwrap_or(0),
         c["startable"].as_u64().unwrap_or(0),
         c["ready"].as_u64().unwrap_or(0),
         c["blocked"].as_u64().unwrap_or(0),
         c["running"].as_u64().unwrap_or(0),
         c["parked"].as_u64().unwrap_or(0),
+        c["out_of_scope"].as_u64().unwrap_or(0),
     );
     lines.push(summary);
     let out = Out { human: lines.join("\n"), json: graph.clone() };

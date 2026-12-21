@@ -145,8 +145,16 @@ struct HandoffRequestArgs {
     group_uuid: Option<String>,
     #[arg(long = "target-agent", value_name = "PROGRAM")]
     target_agent: Option<String>,
+    #[arg(long = "mode", default_value = "full_session")]
+    mode: String,
+    #[arg(long = "source-session", value_name = "JSON")]
+    source_session: Option<String>,
     #[arg(long = "target-model")]
     target_model: Option<String>,
+    #[arg(long = "target-provider")]
+    target_provider: Option<String>,
+    #[arg(long = "target-account-home")]
+    target_account_home: Option<String>,
     #[arg(long = "target-arg", value_name = "ARG")]
     target_args: Vec<String>,
     #[arg(long = "target-role")]
@@ -183,8 +191,28 @@ fn handoff_request_params(args: HandoffRequestArgs) -> Result<HandoffRequestPara
             )));
         }
     };
-    let target_spec =
-        args.target_agent.map(|agent| HandoffTargetSpec { agent, model: args.target_model, args: args.target_args });
+    let mode = match args.mode.as_str() {
+        "full_session" | "full" => "full_session",
+        "compact" => "compact",
+        other => {
+            return Err(RpcError::invalid_params(format!(
+                "unknown --mode {other:?}; expected full_session or compact"
+            )));
+        }
+    };
+    let raw_session = args
+        .source_session
+        .ok_or_else(|| RpcError::invalid_params("--source-session JSON is required for a handoff request"))?;
+    let source_session: crate::orchestration::role_adapters::SessionRef = serde_json::from_str(&raw_session)
+        .map_err(|err| RpcError::invalid_params(format!("invalid --source-session JSON: {err}")))?;
+    source_session.validate()?;
+    let target_spec = args.target_agent.map(|agent| HandoffTargetSpec {
+        agent,
+        model: args.target_model,
+        provider: args.target_provider,
+        account_home: args.target_account_home,
+        args: args.target_args,
+    });
     let target_init = args.target_role.map(|role_token| HandoffTargetInit {
         role_token,
         display_name: args.target_name,
@@ -208,6 +236,8 @@ fn handoff_request_params(args: HandoffRequestArgs) -> Result<HandoffRequestPara
         references: Vec::new(),
         target_spec,
         target_init,
+        mode: Some(mode.to_string()),
+        source_session: Some(source_session),
         coordinator_token: None,
     })
 }
@@ -992,6 +1022,15 @@ fn graph_leaf_label(leaf: &Value) -> String {
             holders.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
         ));
     }
+    if let Some(claimable) = leaf["claimable_by"].as_array().filter(|list| !list.is_empty()) {
+        details.push(format!(
+            "claimable by: {}",
+            claimable.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
+        ));
+    }
+    if let Some(reason) = leaf["out_of_scope"].as_str() {
+        details.push(format!("out_of_scope: {reason}"));
+    }
     if details.is_empty() { id.to_string() } else { format!("{id} ({})", details.join("; ")) }
 }
 
@@ -1006,9 +1045,16 @@ pub(super) fn render_graph_output(graph: Value) -> Out {
     let mut total_ready = 0u64;
     for item in &items {
         let change = item["change"].as_str().unwrap_or("?");
-        let ready = item["ready"].as_u64().unwrap_or(0);
+        let ready = item["ready"].as_u64().or_else(|| item["counts"]["ready"].as_u64()).unwrap_or(0);
         total_ready += ready;
-        summaries.push(format!("change={change} ready={ready}"));
+        let out_of_scope = item["counts"]["out_of_scope"]
+            .as_u64()
+            .or_else(|| item["out_of_scope"].as_u64());
+        let mut summary = format!("change={change} ready={ready}");
+        if let Some(count) = out_of_scope {
+            summary.push_str(&format!(" out_of_scope={count}"));
+        }
+        summaries.push(summary);
         let leaves = item["leaves"].as_array();
         let leaf_by_id = |id: &str| -> Option<&Value> {
             leaves.and_then(|leaves| leaves.iter().find(|leaf| leaf["id"].as_str() == Some(id)))

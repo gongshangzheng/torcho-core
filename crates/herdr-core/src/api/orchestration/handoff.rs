@@ -5,7 +5,7 @@ use crate::api::types::{
 };
 use crate::orchestration::authority::AuthorityStore;
 use crate::orchestration::core_store::{HandoffLaunchObservation, HandoffLaunchState, HandoffTransaction};
-use crate::orchestration::handoff::{HandoffAuditRecord, HandoffPhase, HandoffRequest};
+use crate::orchestration::handoff::{HandoffAuditRecord, HandoffMode, HandoffPhase, HandoffRequest};
 use crate::rpc::RpcError;
 
 fn handoff_not_found(id: &str) -> RpcError {
@@ -68,6 +68,23 @@ pub(in crate::api) async fn handoff_request(
     mut p: HandoffRequestParams,
 ) -> Result<HandoffTransaction, RpcError> {
     require_coordinator(core, p.coordinator_token.as_deref())?;
+    let mode = match p.mode.as_deref() {
+        Some("full_session") => HandoffMode::FullSession,
+        Some("compact") => HandoffMode::Compact,
+        Some(other) => {
+            return Err(RpcError::invalid_params(format!(
+                "unknown handoff mode {other:?}; expected full_session or compact"
+            )));
+        }
+        None => {
+            return Err(RpcError::invalid_params("handoff mode is required; pass full_session or compact"));
+        }
+    };
+    let source_session = p
+        .source_session
+        .clone()
+        .ok_or_else(|| RpcError::invalid_params("handoff source_session is required"))?;
+    source_session.validate()?;
     let authority = load_authority_store(&orch_dir(core))?;
     let now = now_ms();
     let request = HandoffRequest {
@@ -80,9 +97,13 @@ pub(in crate::api) async fn handoff_request(
         summary: p.summary.clone(),
         next_steps: p.next_steps.clone(),
         reason: p.reason.clone(),
+        mode,
+        source_session: source_session.clone(),
     };
     let record = HandoffAuditRecord {
         request,
+        mode,
+        source_session: source_session.clone(),
         group_uuid: p.group_uuid.take(),
         references: std::mem::take(&mut p.references),
         source_grant_id: p.source_grant_id.clone(),
@@ -93,7 +114,7 @@ pub(in crate::api) async fn handoff_request(
     };
     let handoff_id = p.handoff_id.clone();
     let source_agent_uuid = p.source_agent_uuid.clone();
-    let kill_id = {
+    {
         let mut st = core.lock();
         if let Some(err) = st.orchestration.core_error() {
             return Err(err.clone());
@@ -112,6 +133,28 @@ pub(in crate::api) async fn handoff_request(
             now,
         )?;
         st.orchestration.save_core_state()?;
+    }
+    if mode == HandoffMode::Compact {
+        let (outcome, summary) = compact_control(
+            core,
+            p.coordinator_token.as_deref(),
+            &source_agent_uuid,
+            &source_session,
+        )
+        .await;
+        let mut st = core.lock();
+        st.orchestration.core.tx_handoff_compact_outcome(&handoff_id, outcome, summary.as_deref())?;
+        st.orchestration.save_core_state()?;
+        if outcome == crate::orchestration::session_ops::CompactOutcome::Unavailable {
+            return Err(RpcError::new(
+                "handoff_compact_unavailable",
+                format!("handoff {handoff_id} could not compact or summarize the source session"),
+                "inspect the source terminal and torcho get, then request the handoff again",
+            ));
+        }
+    }
+    let kill_id = {
+        let mut st = core.lock();
         let source_address = st
             .orchestration
             .core
@@ -142,6 +185,85 @@ pub(in crate::api) async fn handoff_request(
     }
     let st = core.lock();
     handoff_in_state(&st, &handoff_id)
+}
+
+/// The private compact half of Mode B handoffs. No RPC exposes it: it asks the
+/// source's own session to compact when the agent kind answers /compact and
+/// the terminal reports Idle→turn end through OSC 7501, and otherwise renders
+/// the bounded offline summary with reasoning stripped. The decision itself
+/// stays in session_ops.
+async fn compact_control(
+    core: Ctx<'_>,
+    coordinator_token: Option<&str>,
+    source_agent_uuid: &str,
+    session: &crate::orchestration::role_adapters::SessionRef,
+) -> (crate::orchestration::session_ops::CompactOutcome, Option<String>) {
+    use crate::orchestration::session_ops::{Budget, CompactOutcome, SourceState, compact_command, decide_compact, fallback_summary};
+    let (attempt, live, terminal_present) = {
+        let st = core.lock();
+        let agent = st.orchestration.core.state().agents.get(source_agent_uuid).cloned();
+        let attempt = st
+            .orchestration
+            .runs
+            .runs
+            .values()
+            .filter(|run| run.run_id == source_agent_uuid)
+            .max_by_key(|run| run.attempt)
+            .map_or(1, |run| run.attempt);
+        let live = agent.as_ref().is_some_and(|agent| {
+            matches!(
+                agent.state,
+                crate::orchestration::core_sm::AgentState::Active
+                    | crate::orchestration::core_sm::AgentState::Idle
+            )
+        });
+        let terminal_present = agent
+            .as_ref()
+            .and_then(|agent| agent.terminal_address.as_deref())
+            .and_then(crate::terminals::parse_id)
+            .is_some_and(|id| st.reg.terminals.contains_key(&id));
+        (attempt, live, terminal_present)
+    };
+    let send_completed = match compact_command(&session.agent) {
+        Some(command) if live && terminal_present => {
+            let sent = super::run_send(
+                core,
+                crate::api::types::RunSendParams {
+                    run_id: source_agent_uuid.to_string(),
+                    text: command.into(),
+                    attempt,
+                    force: false,
+                    only_if: Some(crate::api::types::IdleOrWorking::Idle),
+                    wait: true,
+                    timeout: Some(30.0),
+                    caller: None,
+                    coordinator_token: coordinator_token.map(str::to_string),
+                    run_capability: None,
+                    run_generation: None,
+                },
+            )
+            .await;
+            match sent {
+                Ok(result) => result.wait.map(|wait| wait.ended),
+                Err(_) => None,
+            }
+        }
+        _ => None,
+    };
+    let state = SourceState { agent: &session.agent, live, terminal_present, send_completed };
+    let summary = {
+        let st = core.lock();
+        st.orchestration
+            .runs
+            .runs
+            .values()
+            .filter(|run| run.run_id == source_agent_uuid)
+            .max_by_key(|run| run.attempt)
+            .and_then(|run| fallback_summary(run, Budget::new(None)))
+    };
+    let outcome = decide_compact(&state, summary.as_deref());
+    let summary = (outcome == CompactOutcome::FallbackSummary).then_some(summary).flatten();
+    (outcome, summary)
 }
 
 pub(in crate::api) async fn handoff_get(core: Ctx<'_>, p: HandoffGetParams) -> Result<HandoffTransaction, RpcError> {
@@ -187,7 +309,7 @@ pub(in crate::api) async fn handoff_launch(
                     "request a new handoff",
                 ));
             }
-            HandoffPhase::Requested => {
+            HandoffPhase::Requested | HandoffPhase::Compacting => {
                 return Err(RpcError::new(
                     "invalid_transition",
                     "handoff source has not been observed exited",
@@ -268,12 +390,25 @@ pub(in crate::api) async fn handoff_launch(
         st.orchestration.save_core_state()?;
     }
     let mut argv = vec![spec.agent.clone()];
+    if request.mode == HandoffMode::FullSession {
+        let launch = crate::orchestration::role_adapters::ForkLaunch {
+            source: request.source_session.clone(),
+            through: None,
+        };
+        if let Ok(extra) = crate::orchestration::role_adapters::fork_args(&request.source_session.agent, &launch) {
+            argv.extend(extra);
+        }
+    }
     argv.extend(spec.args.iter().cloned());
     let mut env = BTreeMap::new();
     env.insert("TORCHO_HANDOFF_ID".into(), p.handoff_id.clone());
     env.insert("TORCHO_HANDOFF_SOURCE".into(), request.source_agent_uuid.clone());
     env.insert("TORCHO_HANDOFF_SUMMARY".into(), request.summary.clone());
     env.insert("TORCHO_HANDOFF_NEXT_STEPS".into(), request.next_steps.clone());
+    env.insert("TORCHO_HANDOFF_MODE".into(), request.mode.as_str().into());
+    if request.mode == HandoffMode::FullSession {
+        env.insert("TORCHO_HANDOFF_SESSION".into(), request.source_session.native_session_id.clone());
+    }
     if let Some(model) = &spec.model {
         env.insert("TORCHO_HANDOFF_MODEL".into(), model.clone());
     }

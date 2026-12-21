@@ -1,6 +1,7 @@
 use crate::orchestration::authority::{
     AuthorityDomain, AuthorityStore, GateDecision, PermissionTier, Principal, scope_covers, validate_attenuation,
 };
+use crate::orchestration::role_adapters::SessionRef;
 use crate::rpc::RpcError;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -16,6 +17,54 @@ pub struct HandoffRequest {
     pub summary: String,
     pub next_steps: String,
     pub reason: String,
+    pub mode: HandoffMode,
+    pub source_session: SessionRef,
+}
+
+pub const KIND_HANDOFF_MODE_UNSUPPORTED: &str = "handoff_mode_unsupported";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HandoffMode {
+    FullSession,
+    Compact,
+}
+
+impl HandoffMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            HandoffMode::FullSession => "full_session",
+            HandoffMode::Compact => "compact",
+        }
+    }
+}
+
+/// Full-session (Mode A) handoff resumes the source session at the target, so
+/// the target must be the same agent kind, provider, model, and account home
+/// as the source session; an omitted target field does not constrain it.
+pub fn mode_a_compatible(
+    source: &SessionRef,
+    target_spec: &crate::orchestration::core_store::HandoffTargetSpec,
+) -> Result<(), RpcError> {
+    let mismatched = if target_spec.agent != source.agent {
+        Some("agent")
+    } else if target_spec.model.as_deref().is_some_and(|model| model != source.model) {
+        Some("model")
+    } else if target_spec.provider.as_deref().is_some_and(|provider| provider != source.provider) {
+        Some("provider")
+    } else if target_spec.account_home.as_deref().is_some_and(|home| home != source.account_home) {
+        Some("account_home")
+    } else {
+        None
+    };
+    match mismatched {
+        None => Ok(()),
+        Some(field) => Err(RpcError::new(
+            KIND_HANDOFF_MODE_UNSUPPORTED,
+            format!("full-session handoff requires target_spec.{field} to match the source session"),
+            "request the target on the same agent, provider, model, and account home or use --mode compact",
+        )),
+    }
 }
 
 impl HandoffRequest {
@@ -26,7 +75,6 @@ impl HandoffRequest {
             &self.target_agent_uuid,
             &self.node_uuid,
             &self.worktree_uuid,
-            &self.summary,
             &self.next_steps,
             &self.reason,
         ] {
@@ -34,6 +82,10 @@ impl HandoffRequest {
                 return Err(RpcError::invalid_params("handoff fields must be non-blank"));
             }
         }
+        if self.mode == HandoffMode::FullSession && self.summary.trim().is_empty() {
+            return Err(RpcError::invalid_params("a full-session handoff summary must be non-blank"));
+        }
+        self.source_session.validate()?;
         if self.source_agent_uuid == self.target_agent_uuid {
             return Err(RpcError::invalid_params("handoff agents must have distinct identities"));
         }
@@ -117,6 +169,7 @@ pub fn authorize_handoff(
 #[serde(rename_all = "snake_case")]
 pub enum HandoffPhase {
     Requested,
+    Compacting,
     SourceExited,
     Released,
     Admitted,
@@ -127,6 +180,8 @@ pub enum HandoffPhase {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct HandoffAuditRecord {
     pub request: HandoffRequest,
+    pub mode: HandoffMode,
+    pub source_session: SessionRef,
     pub group_uuid: Option<String>,
     pub references: Vec<HandoffReference>,
     pub source_grant_id: String,
@@ -162,6 +217,16 @@ mod tests {
     use super::*;
     use crate::orchestration::authority::{GrantStatus, PermissionGrant, PermissionRule};
 
+    fn session() -> SessionRef {
+        SessionRef {
+            agent: "claude".into(),
+            native_session_id: "sess-1".into(),
+            provider: "anthropic".into(),
+            model: "claude-opus-4-1".into(),
+            account_home: "/home/pi".into(),
+        }
+    }
+
     fn request() -> HandoffRequest {
         HandoffRequest {
             handoff_id: "handoff-1".into(),
@@ -173,7 +238,42 @@ mod tests {
             summary: "summary".into(),
             next_steps: "next".into(),
             reason: "429".into(),
+            mode: HandoffMode::FullSession,
+            source_session: session(),
         }
+    }
+
+    #[test]
+    fn full_session_mode_requires_matching_agent_provider_model_and_account_home() {
+        let spec = |model: Option<&str>, provider: Option<&str>, home: Option<&str>| {
+            crate::orchestration::core_store::HandoffTargetSpec {
+                agent: "claude".into(),
+                model: model.map(str::to_string),
+                args: Vec::new(),
+                provider: provider.map(str::to_string),
+                account_home: home.map(str::to_string),
+            }
+        };
+        assert!(mode_a_compatible(&session(), &spec(None, None, None)).is_ok());
+        assert!(mode_a_compatible(&session(), &spec(Some("claude-opus-4-1"), Some("anthropic"), Some("/home/pi"))).is_ok());
+        let mismatch = mode_a_compatible(&session(), &spec(Some("claude-sonnet-4-5"), None, None)).unwrap_err();
+        assert_eq!(mismatch.kind, KIND_HANDOFF_MODE_UNSUPPORTED);
+        assert_eq!(mode_a_compatible(&session(), &spec(None, Some("openai"), None)).unwrap_err().kind, KIND_HANDOFF_MODE_UNSUPPORTED);
+        assert_eq!(mode_a_compatible(&session(), &spec(None, None, Some("/home/other"))).unwrap_err().kind, KIND_HANDOFF_MODE_UNSUPPORTED);
+        let other_agent = crate::orchestration::core_store::HandoffTargetSpec { agent: "codex".into(), ..spec(None, None, None) };
+        assert_eq!(mode_a_compatible(&session(), &other_agent).unwrap_err().kind, KIND_HANDOFF_MODE_UNSUPPORTED);
+    }
+
+    #[test]
+    fn compact_mode_allows_an_empty_summary_and_serializes_its_phase() {
+        let mut req = request();
+        req.mode = HandoffMode::Compact;
+        req.summary = String::new();
+        assert!(req.validate().is_ok());
+        req.mode = HandoffMode::FullSession;
+        assert!(req.validate().is_err());
+        let phase = serde_json::to_string(&HandoffPhase::Compacting).unwrap();
+        assert_eq!(phase, "\"compacting\"");
     }
 
     fn grant(id: &str, agent: &str, parent: Option<&str>, scope: &str) -> PermissionGrant {
@@ -246,6 +346,8 @@ mod tests {
             sequence: 0,
             record: HandoffAuditRecord {
                 request: request(),
+                mode: HandoffMode::FullSession,
+                source_session: session(),
                 group_uuid: Some("group".into()),
                 references: vec![],
                 source_grant_id: "source-grant".into(),

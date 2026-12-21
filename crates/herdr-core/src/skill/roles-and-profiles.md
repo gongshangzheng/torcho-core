@@ -32,8 +32,11 @@ work role offline (no core connection, no token): source path and level, the
 effective body (built-in contract plus profile supplement), effective
 permission, lifecycle defaults, skill entries with resolved paths, the
 orchestration operations the effective permission permits and denies, and the
-delegation matrix (`delegation.may_delegate`, `delegation.targets`, and the
-architect's `delegation.guidance`). `torcho authority roles` with no role lists all ten
+delegation matrix (`delegation.can_delegate`, `delegation.can_grant_delegation`,
+`delegation.targets`, `delegation.delegation_targets`, and the
+architect's `delegation.guidance`). Delegation needs the caller to hold
+`can_delegate`, plus `can_grant_delegation` when the target role's preset
+itself carries `can_delegate = Allow`. `torcho authority roles` with no role lists all ten
 roles; `--checkout <path>` reads the profiles of another checkout and `--json`
 emits the same facts structured. A missing profile still shows the built-in
 contract body with profile source `none`.

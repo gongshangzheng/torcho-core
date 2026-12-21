@@ -480,7 +480,7 @@ impl Core {
         let Some(transaction) = st.orchestration.core.state().handoffs.get(id).cloned() else {
             return;
         };
-        if transaction.record.phase != HandoffPhase::Requested {
+        if !matches!(transaction.record.phase, HandoffPhase::Requested | HandoffPhase::Compacting) {
             return;
         }
         let request = transaction.record.request;
@@ -517,7 +517,7 @@ impl Core {
             .state()
             .handoffs
             .iter()
-            .filter(|(_, h)| h.record.phase == HandoffPhase::Requested)
+            .filter(|(_, h)| matches!(h.record.phase, HandoffPhase::Requested | HandoffPhase::Compacting))
             .filter(|(_, h)| {
                 st.orchestration
                     .core

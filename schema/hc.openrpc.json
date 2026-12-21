@@ -131,6 +131,17 @@
               "state": "disabled"
             }
           },
+          "session": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Native session identity written by dispatch and `--fork` dispatch; read-only."
+          },
           "state": {
             "$ref": "#/components/schemas/AgentState"
           },
@@ -2186,6 +2197,9 @@
               "null"
             ]
           },
+          "mode": {
+            "$ref": "#/components/schemas/HandoffMode"
+          },
           "phase": {
             "$ref": "#/components/schemas/HandoffPhase"
           },
@@ -2207,12 +2221,17 @@
           "source_grant_id": {
             "type": "string"
           },
+          "source_session": {
+            "$ref": "#/components/schemas/SessionRef"
+          },
           "target_grant_id": {
             "type": "string"
           }
         },
         "required": [
           "request",
+          "mode",
+          "source_session",
           "references",
           "source_grant_id",
           "target_grant_id",
@@ -2243,9 +2262,17 @@
         ],
         "type": "object"
       },
+      "HandoffMode": {
+        "enum": [
+          "full_session",
+          "compact"
+        ],
+        "type": "string"
+      },
       "HandoffPhase": {
         "enum": [
           "requested",
+          "compacting",
           "source_exited",
           "released",
           "admitted",
@@ -2287,6 +2314,9 @@
           "handoff_id": {
             "type": "string"
           },
+          "mode": {
+            "$ref": "#/components/schemas/HandoffMode"
+          },
           "next_steps": {
             "type": "string"
           },
@@ -2298,6 +2328,9 @@
           },
           "source_agent_uuid": {
             "type": "string"
+          },
+          "source_session": {
+            "$ref": "#/components/schemas/SessionRef"
           },
           "summary": {
             "type": "string"
@@ -2318,7 +2351,9 @@
           "expected_revision",
           "summary",
           "next_steps",
-          "reason"
+          "reason",
+          "mode",
+          "source_session"
         ],
         "type": "object"
       },
@@ -2355,6 +2390,12 @@
       },
       "HandoffTargetSpec": {
         "properties": {
+          "account_home": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "agent": {
             "type": "string"
           },
@@ -2365,6 +2406,12 @@
             "type": "array"
           },
           "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provider": {
             "type": [
               "string",
               "null"
@@ -2382,6 +2429,13 @@
             "format": "uint32",
             "minimum": 0,
             "type": "integer"
+          },
+          "compact_outcome": {
+            "description": "What compact_control observed for a compact-mode handoff.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "launch_state": {
             "anyOf": [
@@ -5249,6 +5303,35 @@
         },
         "required": [
           "turn"
+        ],
+        "type": "object"
+      },
+      "SessionRef": {
+        "additionalProperties": false,
+        "description": "Native session identity copied onto an `AgentRow` and read by `--fork`,\nHandoff Mode A, and `compact_control`. `agent` names the agent kind whose\nadapter produced this session and must not be blank.",
+        "properties": {
+          "account_home": {
+            "type": "string"
+          },
+          "agent": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "native_session_id": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent",
+          "native_session_id",
+          "provider",
+          "model",
+          "account_home"
         ],
         "type": "object"
       },
@@ -11620,6 +11703,30 @@
           }
         },
         {
+          "description": "Fork from this source Agent (handle or UUID) instead of a cold start.",
+          "name": "fork",
+          "required": false,
+          "schema": {
+            "description": "Fork from this source Agent (handle or UUID) instead of a cold start.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Optional fork cut point (a settled turn or item id passed to the adapter).",
+          "name": "fork_through",
+          "required": false,
+          "schema": {
+            "description": "Optional fork cut point (a settled turn or item id passed to the adapter).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
           "description": "Optional role identity framing prompt (never expands hard permissions).",
           "name": "identity_prompt",
           "required": false,
@@ -16179,6 +16286,18 @@
           }
         },
         {
+          "description": "Handoff mode: `full_session` (Mode A) or `compact` (Mode B); required.",
+          "name": "mode",
+          "required": false,
+          "schema": {
+            "description": "Handoff mode: `full_session` (Mode A) or `compact` (Mode B); required.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
           "name": "next_steps",
           "required": true,
           "schema": {
@@ -16222,6 +16341,22 @@
           "required": true,
           "schema": {
             "type": "string"
+          }
+        },
+        {
+          "description": "Source session reference bridged into the successor; required.",
+          "name": "source_session",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Source session reference bridged into the successor; required."
           }
         },
         {
