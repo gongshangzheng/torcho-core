@@ -470,9 +470,6 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
     }
 
     let mut legacy_fields = Vec::new();
-    if p.needs_human.is_some() {
-        legacy_fields.push("needs_human");
-    }
     if p.panel.is_some() {
         legacy_fields.push("panel");
     }

@@ -161,7 +161,7 @@ SHALL write no orchestration record.
 
 ** Requirement: Run wait is event-driven
 ~run.wait~ SHALL return the record with ~ended: true~ on observing
-~Verified~, ~Reaped~, ~Terminated~, ~Blocked~, or ~NeedsHuman~. It SHALL
+~Verified~, ~Reaped~, ~Terminated~, ~Blocked~, or ~NeedsAuthority~. It SHALL
 keep waiting through ~Settled~ while automatic acceptance runs, using the
 same change notification as ~terminal.wait~: register before checking state
 and re-check on each wake. Polling SHALL NOT be its primary trigger. On
@@ -169,10 +169,10 @@ timeout it SHALL return the record with ~ended: false~.
 
 *** Scenario: Wait returns when automatic acceptance completes
 - *WHEN* a caller is waiting as a run enters ~Settled~
-- *THEN* the wait continues until acceptance yields ~Verified~ or parks the run in ~NeedsHuman~, and returns without waiting for reaping or closing
+- *THEN* the wait continues until acceptance yields ~Verified~ or parks the run in ~NeedsAuthority~, and returns without waiting for reaping or closing
 
 *** Scenario: Wait returns an already finished or parked run
-- *WHEN* a caller waits on a run already in ~Verified~, ~Reaped~, ~Terminated~, ~Blocked~, or ~NeedsHuman~
+- *WHEN* a caller waits on a run already in ~Verified~, ~Reaped~, ~Terminated~, ~Blocked~, or ~NeedsAuthority~
 - *THEN* the wait returns the observed record immediately with ~ended: true~
 
 *** Scenario: Wait times out while the run is executing

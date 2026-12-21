@@ -144,9 +144,6 @@ pub enum Operation {
     WorkspacePreflight,
     WorkspaceMerge,
     WorkspaceRemove,
-    RunDecide,
-    RunResume,
-    RunReapClose,
     /// A disposition for the run and attempt the caller's own run is on.
     ReportOwnAttempt,
     RunRecover,
@@ -155,7 +152,6 @@ pub enum Operation {
     SwarmState,
     SwarmPost,
     SwarmWait,
-    SwarmWake,
     SwarmMonitorWake,
     RunSend,
     AuthorityIssue,
@@ -167,15 +163,12 @@ pub enum Operation {
 
 impl Operation {
     /// Every row of the master's table, in declaration order.
-    pub const ALL: [Operation; 23] = [
+    pub const ALL: [Operation; 19] = [
         Operation::Delegate,
         Operation::WorkspaceCreate,
         Operation::WorkspacePreflight,
         Operation::WorkspaceMerge,
         Operation::WorkspaceRemove,
-        Operation::RunDecide,
-        Operation::RunResume,
-        Operation::RunReapClose,
         Operation::ReportOwnAttempt,
         Operation::RunRecover,
         Operation::RunKill,
@@ -183,7 +176,6 @@ impl Operation {
         Operation::SwarmState,
         Operation::SwarmPost,
         Operation::SwarmWait,
-        Operation::SwarmWake,
         Operation::SwarmMonitorWake,
         Operation::RunSend,
         Operation::AuthorityIssue,
@@ -200,9 +192,6 @@ impl Operation {
             Operation::WorkspacePreflight => "workspace.preflight",
             Operation::WorkspaceMerge => "workspace.merge",
             Operation::WorkspaceRemove => "workspace.remove",
-            Operation::RunDecide => "run.decide",
-            Operation::RunResume => "run.resume",
-            Operation::RunReapClose => "run.reap and run.close",
             Operation::ReportOwnAttempt => "run.report (own attempt)",
             Operation::RunRecover => "run.recover",
             Operation::RunKill => "run.kill",
@@ -210,7 +199,6 @@ impl Operation {
             Operation::SwarmState => "swarm.state",
             Operation::SwarmPost => "swarm.post",
             Operation::SwarmWait => "swarm.wait",
-            Operation::SwarmWake => "swarm.wake",
             Operation::SwarmMonitorWake => "swarm.monitor --wake",
             Operation::RunSend => "run.send",
             Operation::AuthorityIssue => "authority.issue",
@@ -295,7 +283,9 @@ pub fn delegation_verdict(
     caller_work_role: Option<WorkRole>,
     target: WorkRole,
 ) -> DelegationVerdict {
-    let caller_role = caller_work_role.unwrap_or_else(|| legacy_work_role(caller_permission));
+    let Some(caller_role) = caller_work_role else {
+        return DelegationVerdict::Denied { key: ACTION_CAN_DELEGATE };
+    };
     if caller_delegation_tier(caller_permission, caller_role, ACTION_CAN_DELEGATE) != PermissionTier::Allow {
         return DelegationVerdict::Denied { key: ACTION_CAN_DELEGATE };
     }
@@ -307,22 +297,13 @@ pub fn delegation_verdict(
     DelegationVerdict::Allowed
 }
 
-/// A record without a work role reads as the work role of its permission word.
-fn legacy_work_role(permission: Role) -> WorkRole {
-    match permission {
-        Role::Planner => WorkRole::Planner,
-        Role::Reviewer => WorkRole::Reviewer,
-        Role::Worker => WorkRole::Worker,
-    }
-}
-
 /// Typed refusal for a denied verdict: `permission_denied` naming the missing
 /// key and the target work role, never a suspension.
 pub fn delegation_denied_refusal(key: &'static str, target: WorkRole, source: &str) -> RpcError {
     permission_denied_error(format!("{source} may not delegate {}: the caller lacks {key}", target.name()))
 }
 
-/// The delegate targets shown by offline `torcho role`, split into
+/// The delegate targets shown by offline `torcho authority roles`, split into
 /// `(targets, delegation_targets)`: targets without the delegation keys first,
 /// then targets that themselves carry `can_delegate = Allow`.
 pub fn delegation_targets(
@@ -472,9 +453,7 @@ pub fn change_role(record: &Run, _work_role: WorkRole) -> Result<(), RpcError> {
 }
 
 pub fn is_legacy_control_field(field: &str) -> bool {
-    field.eq_ignore_ascii_case("needs_human")
-        || matches!(field, "needsHuman" | "panel" | "survival" | "reclaim_policy" | "lease" | "run.delegate")
-        || field.starts_with("lease.")
+    matches!(field, "panel" | "survival" | "reclaim_policy" | "lease" | "run.delegate") || field.starts_with("lease.")
 }
 
 pub fn reject_legacy_fields(fields: &[&str]) -> Result<(), RpcError> {

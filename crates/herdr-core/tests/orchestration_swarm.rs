@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::orchestration::{COORDINATOR, session, start, torcho_bin};
+use common::orchestration::{session, start, torcho_bin};
 use common::{Session, wait_until};
 use serde_json::{Value, json};
 use std::process::{Output, Stdio};
@@ -45,24 +45,6 @@ fn torcho_worker(s: &Session, args: &[&str]) -> Output {
 fn stored_swarm(s: &Session) -> Value {
     let path = s.root.join("state/herdr-core/test/orchestration/swarm.json");
     serde_json::from_slice(&std::fs::read(&path).expect("swarm.json persisted")).expect("swarm json")
-}
-
-fn swarm_wake(s: &Session, mut params: Value) -> Value {
-    params["coordinator_token"] = json!(COORDINATOR);
-    let mut conn = s.connect();
-    let reply = conn.call(1, "swarm.wake", params);
-    assert!(reply.get("result").is_some(), "swarm.wake failed: {reply}");
-    reply["result"].clone()
-}
-
-fn swarm_wake_error(s: &Session, mut params: Value, coordinator: bool) -> Value {
-    if coordinator {
-        params["coordinator_token"] = json!(COORDINATOR);
-    }
-    let mut conn = s.connect();
-    let reply = conn.call(1, "swarm.wake", params);
-    assert!(reply.get("error").is_some(), "swarm.wake unexpectedly succeeded: {reply}");
-    reply["error"]["data"].clone()
 }
 
 fn read_text(s: &Session, terminal: &str) -> String {
@@ -248,25 +230,7 @@ fn post_persists_first_wakes_mentions_and_keeps_all_off_needs_authority() {
     assert_eq!(quiet["targets"], json!([]));
     assert_eq!(quiet["deliveries"], json!([]));
     assert_eq!(quiet["needs_authority"], false);
-
-    let rewoke = swarm_wake(&s, json!({"board_id": "team", "seq": 1, "to": ["verifier"]}));
-    assert_eq!(rewoke["persisted"], true);
-    assert_eq!(rewoke["appended"], false);
-    assert_eq!(rewoke["message"]["seq"], 1);
-    assert_eq!(rewoke["targets"], json!(["verifier"]));
-    assert_eq!(rewoke["deliveries"][0]["status"], "delivered");
     assert_eq!(stored_swarm(&s)["boards"]["team"]["messages"].as_array().unwrap().len(), 3);
-
-    let ghost = swarm_wake(&s, json!({"board_id": "team", "seq": 2, "to": ["ghost"]}));
-    assert_eq!(ghost["deliveries"][0]["reason"], "member_not_found");
-    assert_eq!(ghost["needs_authority"], true);
-    assert_eq!(ghost["authority_domain"], "project_authority");
-    assert_eq!(
-        swarm_wake_error(&s, json!({"board_id": "team", "seq": 2, "to": ["all"]}), true)["kind"],
-        "invalid_target"
-    );
-    assert_eq!(swarm_wake_error(&s, json!({"board_id": "team", "seq": 99}), true)["kind"], "message_not_found");
-    assert_eq!(swarm_wake_error(&s, json!({"board_id": "team", "seq": 1}), false)["kind"], "role_denied");
 
     std::fs::write(s.root.join("worker-body.txt"), "worker progress\n").unwrap();
     let worker_post = torcho_worker(
@@ -281,11 +245,16 @@ fn post_persists_first_wakes_mentions_and_keeps_all_off_needs_authority() {
     let worker_value: Value = serde_json::from_slice(&worker_post.stdout).unwrap();
     assert_eq!(worker_value["persisted"], true);
     assert_eq!(worker_value["message"]["seq"], 4);
-    let killed = swarm_wake(&s, json!({"board_id": "team", "seq": 4, "to": ["dead"]}));
+    let killed = torcho_json(
+        &s,
+        &["group", "send", "team", "--author", "writer-a", "--body", "@dead ping", "--worktree", "/wt"],
+    );
+    assert_eq!(killed["message"]["seq"], 5);
+    assert_eq!(killed["deliveries"][0]["member"], "dead");
     assert_eq!(killed["deliveries"][0]["reason"], "member_killed");
     assert_eq!(killed["needs_authority"], true);
     assert_eq!(killed["authority_domain"], "project_authority");
-    assert_eq!(stored_swarm(&s)["boards"]["team"]["messages"].as_array().unwrap().len(), 4);
+    assert_eq!(stored_swarm(&s)["boards"]["team"]["messages"].as_array().unwrap().len(), 5);
 }
 
 #[test]
@@ -598,8 +567,6 @@ fn wait_observes_only_commits_and_retry_commit_cannot_be_lost() {
     std::fs::create_dir(&path).unwrap();
     let failed = torcho_error(&s, &["group", "send", "durable", "--author", "writer", "--body", "@reader durable"]);
     assert_eq!(failed["kind"], "unavailable");
-    let failed_wake = swarm_wake_error(&s, json!({"board_id": "durable", "seq": 1}), true);
-    assert_eq!(failed_wake["kind"], "unavailable");
     std::thread::sleep(Duration::from_millis(100));
     assert!(waiting.try_wait().unwrap().is_none(), "an uncommitted post must not release the waiter");
     assert!(!read_text(&s, &terminal).contains("[swarm]"), "a failed post must not send a notice");

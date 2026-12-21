@@ -2,7 +2,7 @@ use super::*;
 use crate::api::types::{
     SwarmDelivery, SwarmDeliveryReason, SwarmDeliveryStatus, SwarmJoinParams, SwarmMemberResult, SwarmMonitorNudge,
     SwarmMonitorParams, SwarmMonitorResult, SwarmPostParams, SwarmProbeView, SwarmRosterParams, SwarmRosterResult,
-    SwarmStateParams, SwarmWaitParams, SwarmWaitResult, SwarmWakeParams, SwarmWakeResult,
+    SwarmStateParams, SwarmWaitParams, SwarmWaitResult, SwarmWakeResult,
 };
 use crate::orchestration::roles::Operation;
 use crate::orchestration::run::authority::AuthorityDomain;
@@ -333,71 +333,6 @@ pub(in crate::api) async fn swarm_post(core: Ctx<'_>, p: SwarmPostParams) -> Res
     let resolved = swarm::resolve_wake_targets(&mentions, &message.author, &members);
     let deliveries = deliver_targets(core, &message, &resolved.targets).await;
     Ok(wake_result(&p.board_id, true, resolved.broadcast, message, &resolved.targets, deliveries))
-}
-
-pub(in crate::api) async fn swarm_wake(core: Ctx<'_>, p: SwarmWakeParams) -> Result<SwarmWakeResult, RpcError> {
-    gate(
-        core,
-        p.coordinator_token.as_deref(),
-        p.run_capability.as_deref(),
-        p.run_generation,
-        p.caller.as_deref(),
-        Operation::SwarmWake,
-    )?;
-    if p.seq == 0 {
-        return Err(RpcError::new(
-            "invalid_message",
-            "wake sequence must be a positive integer; got 0",
-            "use the seq of a persisted message from `torcho swarm monitor` or the post result",
-        ));
-    }
-    let writer = swarm_writer(core)?;
-    let (message, version) = {
-        let st = core.lock();
-        let board = st.orchestration.swarm.board(&p.board_id)?.ok_or_else(|| {
-            RpcError::new(
-                "message_not_found",
-                format!("board {:?} has no message #{} to wake", p.board_id, p.seq),
-                "post the message first with `torcho swarm post`",
-            )
-        })?;
-        let message = board.messages.iter().find(|message| message.seq == p.seq).cloned().ok_or_else(|| {
-            RpcError::new(
-                "message_not_found",
-                format!("board {:?} has no message #{} to wake", p.board_id, p.seq),
-                "use the seq of a persisted message from `torcho swarm monitor` or the post result",
-            )
-        })?;
-        (message, writer.submitted_version())
-    };
-    commit(&writer, version).await?;
-    let resolved = if p.to.is_empty() {
-        let mentions = swarm::mentions_of(&message);
-        let members = &core.lock().orchestration.swarm.boards[&p.board_id].members;
-        swarm::resolve_wake_targets(&mentions, &message.author, members)
-    } else {
-        let mut names: Vec<String> = Vec::new();
-        for raw in &p.to {
-            if !swarm::is_member_name(raw) {
-                return Err(RpcError::new(
-                    "invalid_target",
-                    format!(
-                        "wake target {raw:?} must be a short member name matching ^[a-z0-9][a-z0-9_-]{{0,23}}$ excluding 'all'"
-                    ),
-                    "pass --to <member> without the @ prefix; '@all' is not a wake target",
-                ));
-            }
-            if !names.iter().any(|name| name == raw) {
-                names.push(raw.clone());
-            }
-        }
-        swarm::WakeTargets {
-            broadcast: false,
-            targets: names.into_iter().map(|name| WakeTarget { name, explicit: true }).collect(),
-        }
-    };
-    let deliveries = deliver_targets(core, &message, &resolved.targets).await;
-    Ok(wake_result(&p.board_id, false, resolved.broadcast, message, &resolved.targets, deliveries))
 }
 
 pub(in crate::api) async fn swarm_wait(core: Ctx<'_>, p: SwarmWaitParams) -> Result<SwarmWaitResult, RpcError> {

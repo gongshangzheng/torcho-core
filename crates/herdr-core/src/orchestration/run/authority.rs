@@ -1,5 +1,5 @@
 //! Super-authority suspension semantics (`needs_authority`) and typed authority
-//! domains, replacing legacy `needs_human` at new orchestration boundaries.
+//! domains at new orchestration boundaries.
 
 use crate::rpc::RpcError;
 use schemars::JsonSchema;
@@ -70,18 +70,6 @@ impl AuthorityHold {
     }
 }
 
-pub fn reject_legacy_suspension_field(field: &str) -> Result<(), RpcError> {
-    if field.eq_ignore_ascii_case("needs_human") || field == "needsHuman" {
-        return Err(RpcError::invalid_params(format!(
-            "legacy suspension field {field:?} is refused at this boundary; use {KIND_NEEDS_AUTHORITY}"
-        ))
-        .with_hint(format!(
-            "replace {field} with {KIND_NEEDS_AUTHORITY} and an explicit authority domain (deployment_admin, project_authority, or scoped_grant)"
-        )));
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -100,23 +88,12 @@ mod tests {
     }
 
     #[test]
-    fn authority_hold_uses_needs_authority_never_needs_human() {
+    fn authority_hold_uses_needs_authority() {
         let hold = AuthorityHold::new(AuthorityDomain::ScopedGrant, "whole_repo approval required");
         assert_eq!(hold.kind, KIND_NEEDS_AUTHORITY);
         assert_eq!(hold.domain, AuthorityDomain::ScopedGrant);
         let err = hold.to_error();
         assert_eq!(err.kind, KIND_NEEDS_AUTHORITY);
         assert!(err.message.contains("scoped_grant"));
-        assert!(!err.message.contains("needs_human"));
-    }
-
-    #[test]
-    fn rejects_legacy_needs_human_field() {
-        for legacy in ["needs_human", "needsHuman"] {
-            let err = reject_legacy_suspension_field(legacy).expect_err("legacy field must be refused");
-            assert_eq!(err.kind, "invalid_params");
-            assert!(err.message.contains(KIND_NEEDS_AUTHORITY));
-        }
-        assert!(reject_legacy_suspension_field(KIND_NEEDS_AUTHORITY).is_ok());
     }
 }

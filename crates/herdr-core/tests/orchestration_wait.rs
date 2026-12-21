@@ -26,7 +26,7 @@ fn delegate(s: &Session, acceptance: &str) -> Value {
             "program": ["sh", "-c", "read -r line; echo worker-report"],
         }),
     );
-    assert_eq!(reply["result"]["run"]["state"], "executing", "{reply}");
+    assert_eq!(reply["result"]["run"]["state"], "active", "{reply}");
     reply["result"].clone()
 }
 
@@ -61,30 +61,27 @@ fn wait_returns_after_verification_and_on_already_completed_states() {
     let run_id = delegated["run"]["run_id"].as_str().unwrap();
     let mut waiting = start_wait(&s, run_id);
     s.json(&["keys", delegated["terminal"].as_str().unwrap(), "enter"]);
-    common::wait_until("settled run with a preserved report", || {
+    common::wait_until("run enters verifying while acceptance blocks", || {
         let reply = s.connect().call(1, "run.get", json!({"run_id": run_id}));
-        reply["result"]["state"] == "settled" && reply["result"]["report_status"] == "preserved"
+        reply["result"]["state"] == "verifying"
     });
     assert_pending(&mut waiting);
     std::fs::write(proceed, "").unwrap();
     let reply = common::next_event(&mut waiting, |msg| msg["id"] == 1);
-    assert_eq!(reply["result"]["run"]["state"], "verified", "{reply}");
+    assert_eq!(reply["result"]["run"]["state"], "completed", "{reply}");
     assert_eq!(reply["result"]["ended"], true, "{reply}");
 
     let mut conn = s.connect();
     conn.writer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    let params = json!({"run_id": run_id, "coordinator_token": COORDINATOR});
-    for (transition, state) in [("run.get", "verified"), ("run.reap", "reaped"), ("run.close", "terminated")] {
-        let observed = conn.call(2, transition, params.clone());
-        assert_eq!(observed["result"]["state"], state, "{observed}");
-        let reply = conn.call(3, "run.wait", json!({"run_id": run_id, "timeout": 30}));
-        assert_eq!(reply["result"]["run"]["state"], state, "{reply}");
-        assert_eq!(reply["result"]["ended"], true, "{reply}");
-    }
+    let observed = conn.call(2, "run.get", json!({"run_id": run_id}));
+    assert_eq!(observed["result"]["state"], "completed", "{observed}");
+    let reply = conn.call(3, "run.wait", json!({"run_id": run_id, "timeout": 30}));
+    assert_eq!(reply["result"]["run"]["state"], "completed", "{reply}");
+    assert_eq!(reply["result"]["ended"], true, "{reply}");
 }
 
 #[test]
-fn wait_returns_when_acceptance_failure_parks_the_run() {
+fn wait_returns_when_acceptance_failure_fails_the_run() {
     let s = session();
     let delegated = delegate(&s, "exit 7");
     let run_id = delegated["run"]["run_id"].as_str().unwrap();
@@ -93,24 +90,23 @@ fn wait_returns_when_acceptance_failure_parks_the_run() {
     s.json(&["keys", delegated["terminal"].as_str().unwrap(), "enter"]);
     let reply = common::next_event(&mut waiting, |msg| msg["id"] == 1);
     let run = &reply["result"]["run"];
-    assert_eq!(run["state"], "needs_authority", "{reply}");
+    assert_eq!(run["state"], "failed", "{reply}");
     assert_eq!(reply["result"]["ended"], true, "{reply}");
-    assert!(run["park_reason"]["detail"].as_str().is_some_and(|detail| detail.contains("exit code 7")), "{reply}");
 }
 
 #[test]
-fn wait_times_out_while_the_run_is_executing() {
+fn wait_times_out_while_the_run_is_active() {
     let s = session();
     let delegated = delegate(&s, "true");
     let mut conn = s.connect();
     let started = Instant::now();
     let reply = conn.call(1, "run.wait", json!({"run_id": delegated["run"]["run_id"], "timeout": 0.5}));
     assert!(started.elapsed() >= Duration::from_millis(500), "{reply}");
-    assert_eq!(reply["result"]["run"]["state"], "executing", "{reply}");
+    assert_eq!(reply["result"]["run"]["state"], "active", "{reply}");
     assert_eq!(reply["result"]["ended"], false, "{reply}");
     s.json(&["keys", delegated["terminal"].as_str().unwrap(), "enter"]);
     let finished = conn.call(2, "run.wait", json!({"run_id": delegated["run"]["run_id"], "timeout": 5}));
-    assert_eq!(finished["result"]["run"]["state"], "verified", "{finished}");
+    assert_eq!(finished["result"]["run"]["state"], "completed", "{finished}");
 }
 
 #[test]

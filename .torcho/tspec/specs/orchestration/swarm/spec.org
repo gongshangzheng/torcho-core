@@ -53,7 +53,7 @@ transitioning it SHALL fail with ~member_killed~.
 
 ** Requirement: Coordinator and worker swarm permissions
 Swarm mutations SHALL follow the orchestration Operation table.
-~swarm.join~, ~swarm.state~, ~swarm.wake~, and ~swarm.monitor --wake~ SHALL be
+~swarm.join~, ~swarm.state~, and ~swarm.monitor --wake~ SHALL be
 held by the coordinator role only and SHALL refuse a worker caller with
 ~role_denied~ before any write. ~swarm.post~ and ~swarm.wait~ SHALL be worker
 operations that coordinator callers also hold. Read-only ~swarm.roster~ and
@@ -61,7 +61,7 @@ operations that coordinator callers also hold. Read-only ~swarm.roster~ and
 credentials SHALL resolve as the worker role.
 
 *** Scenario: Worker participation and administrative refusal
-- *WHEN* a caller without coordinator credentials posts, waits, reads roster or read-only monitor, or asks join, state, wake, or monitor --wake
+- *WHEN* a caller without coordinator credentials posts, waits, reads roster or read-only monitor, or asks join, state, or monitor --wake
 - *THEN* participation and read-only calls succeed, and administrative calls return typed ~role_denied~ with the board and member state unchanged
 
 ** Requirement: Message append and mention extraction
@@ -97,30 +97,20 @@ member's terminal address.
 Missing, stopped, killed, terminal-less, or unreachable targets SHALL be
 reported as ~undelivered~ with a typed reason while the result keeps
 ~persisted: true~ and the message ~seq~. Only an explicit target that is
-undelivered SHALL set ~needs_human: true~; a broadcast target that is stopped
+undelivered SHALL set ~needs_authority: true~; a broadcast target that is stopped
 is non-explicit and SHALL NOT set it.
 
 *** Scenario: Explicit unreachable target keeps the message
 - *WHEN* a post mentions a registered member with no reachable terminal or an unknown name
-- *THEN* the message is persisted, the unreachable target is ~undelivered~ with its reason and ~explicit: true~, and ~needs_human~ is true
+- *THEN* the message is persisted, the unreachable target is ~undelivered~ with its reason and ~explicit: true~, and ~needs_authority~ is true
 
-*** Scenario: @all excludes author and does not force needs_human
+*** Scenario: @all excludes author and does not force needs_authority
 - *WHEN* a post mentions ~@all~ with an author and a stopped member on the roster
-- *THEN* the author and killed members are absent from targets, the stopped member is undelivered with ~explicit: false~, and ~needs_human~ is false
+- *THEN* the author and killed members are absent from targets, the stopped member is undelivered with ~explicit: false~, and ~needs_authority~ is false
 
 *** Scenario: --no-wake persists only
 - *WHEN* ~swarm.post --no-wake~ is called
 - *THEN* the message is persisted with empty targets and deliveries and no terminal wake is attempted
-
-** Requirement: Wake re-sends without appending
-~swarm.wake~ SHALL read an existing message by ~seq~ and verify its commit
-before re-sending its wakeup without appending another record. ~--to~ SHALL name explicit member targets
-and reject reserved ~all~ with ~invalid_target~; omitted ~--to~ SHALL use the
-message's mention set. A missing message SHALL fail with ~message_not_found~.
-
-*** Scenario: Re-wake after terminal rebuild
-- *WHEN* a coordinator calls ~swarm.wake --seq~ for a persisted message with default or explicit targets
-- *THEN* deliveries are attempted, ~appended~ is false, ~persisted~ stays true, and the board message count is unchanged
 
 ** Requirement: Event-driven wait
 ~swarm.wait~ SHALL capture the ordered writer's commit cursor before the first

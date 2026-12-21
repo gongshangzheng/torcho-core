@@ -1,22 +1,20 @@
-//! RPC handlers for the `core-engine` surface (`agent.*`, `decision.*`,
-//! and `group.*`) backed directly by the daemon's single-writer `CoreStore`
+//! RPC handlers for the `core-engine` surface (`decision.*` and `group.*`)
+//! backed directly by the daemon's single-writer `CoreStore`
 //! (`core-state.json`, `format_version = 3`). Mutating methods verify
 //! `coordinator.token`.
 
 use super::Ctx;
 use super::handles::{resolve_agent, resolve_node};
 use crate::api::types::{
-    AgentChildrenParams, AgentChildrenResult, AgentParentParams, AgentParentResult, DecisionAnswerParams,
-    DecisionAnswerResult, DecisionEscalateParams, DecisionStartParams, DecisionStatusParams, DecisionStatusResult,
-    DecisionTickItem, DecisionTickParams, DecisionTickResult, DecisionTreePutParams, DecisionTreePutResult,
-    GroupClaimParams, GroupClaimResult, GroupCreateParams, GroupView, GroupWakeParams,
+    DecisionAnswerParams, DecisionAnswerResult, DecisionEscalateParams, DecisionStartParams, DecisionStatusParams,
+    DecisionStatusResult, DecisionTickItem, DecisionTickParams, DecisionTickResult, DecisionTreePutParams,
+    DecisionTreePutResult, GroupClaimParams, GroupClaimResult, GroupCreateParams, GroupView, GroupWakeParams,
 };
 use crate::orchestration::collab::{
-    ClaimAffinityInput, CreateGroupSpec, check_claim_board_affinity, create_group, project_compact_child,
-    validate_claim_board_claim, wake_group,
+    ClaimAffinityInput, CreateGroupSpec, check_claim_board_affinity, create_group, validate_claim_board_claim,
+    wake_group,
 };
-use crate::orchestration::core_sm::AgentState;
-use crate::orchestration::core_store::{AdmissionTx, CoreStore};
+use crate::orchestration::core_store::AdmissionTx;
 use crate::orchestration::identity;
 use crate::rpc::RpcError;
 use std::collections::BTreeSet;
@@ -32,20 +30,6 @@ fn require_coordinator(core: Ctx<'_>, token: Option<&str>) -> Result<(), RpcErro
     ))
 }
 
-fn parse_agent_state(raw: &str) -> Result<AgentState, RpcError> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "created" => Ok(AgentState::Created),
-        "ready" => Ok(AgentState::Ready),
-        "idle" => Ok(AgentState::Idle),
-        "active" => Ok(AgentState::Active),
-        "retiring" => Ok(AgentState::Retiring),
-        "retired" => Ok(AgentState::Retired),
-        "failed" => Ok(AgentState::Failed),
-        "quarantined" => Ok(AgentState::Quarantined),
-        other => Err(RpcError::invalid_params(format!("unknown agent status filter {other:?}"))),
-    }
-}
-
 fn parse_principal(raw: &str) -> Result<crate::orchestration::authority::Principal, RpcError> {
     let (kind, id) = raw
         .split_once(':')
@@ -59,58 +43,11 @@ fn parse_principal(raw: &str) -> Result<crate::orchestration::authority::Princip
     Ok(principal)
 }
 
-fn agent_children_in(store: &CoreStore, p: AgentChildrenParams) -> Result<AgentChildrenResult, RpcError> {
-    let filter = p.status.as_deref().map(parse_agent_state).transpose()?;
-    let rows: Vec<_> = store
-        .state()
-        .agents
-        .values()
-        .filter(|a| a.parent_agent_uuid.as_deref() == Some(p.parent_agent_uuid.as_str()))
-        .filter(|a| filter.is_none_or(|s| a.state == s))
-        .cloned()
-        .collect();
-    if p.verbose {
-        return Ok(AgentChildrenResult { parent_agent_uuid: p.parent_agent_uuid, children: Vec::new(), details: rows });
-    }
-    let children = rows.iter().map(|a| project_compact_child(a, "subagent", &a.display_name)).collect();
-    Ok(AgentChildrenResult { parent_agent_uuid: p.parent_agent_uuid, children, details: Vec::new() })
-}
-
-fn agent_parent_in(store: &CoreStore, p: AgentParentParams) -> Result<AgentParentResult, RpcError> {
-    let child =
-        store.state().agents.get(&p.agent_uuid).ok_or_else(|| {
-            RpcError::new("not_found", format!("agent {} not found", p.agent_uuid), "check agent_uuid")
-        })?;
-    let parent = child
-        .parent_agent_uuid
-        .as_deref()
-        .and_then(|pid| store.state().agents.get(pid))
-        .map(|a| project_compact_child(a, "parent", &a.display_name));
-    Ok(AgentParentResult { agent_uuid: p.agent_uuid, parent })
-}
-
 fn check_core_ready(st: &crate::runtime::State) -> Result<(), RpcError> {
     if let Some(err) = st.orchestration.core_error() {
         return Err(err.clone());
     }
     Ok(())
-}
-
-pub(in crate::api) async fn agent_children(
-    core: Ctx<'_>,
-    p: AgentChildrenParams,
-) -> Result<AgentChildrenResult, RpcError> {
-    let st = core.lock();
-    check_core_ready(&st)?;
-    let parent_agent_uuid = resolve_agent(&st.orchestration.core, &p.parent_agent_uuid)?;
-    agent_children_in(&st.orchestration.core, AgentChildrenParams { parent_agent_uuid, ..p })
-}
-
-pub(in crate::api) async fn agent_parent(core: Ctx<'_>, p: AgentParentParams) -> Result<AgentParentResult, RpcError> {
-    let st = core.lock();
-    check_core_ready(&st)?;
-    let agent_uuid = resolve_agent(&st.orchestration.core, &p.agent_uuid)?;
-    agent_parent_in(&st.orchestration.core, AgentParentParams { agent_uuid, ..p })
 }
 
 pub(in crate::api) async fn decision_tree_put(

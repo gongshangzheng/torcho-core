@@ -8,8 +8,6 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-const DISCARD_KEY: &str = "wave4-cli-discard-signing-key";
-
 fn git(dir: &Path, args: &[&str]) {
     let out = Command::new("git").args(args).current_dir(dir).output().expect("git executes");
     assert!(out.status.success(), "git {args:?} failed in {}: {}", dir.display(), String::from_utf8_lossy(&out.stderr));
@@ -49,7 +47,6 @@ fn provisioned_session() -> (Session, PathBuf, PathBuf) {
     s.env.push(("TORCHO_COORDINATOR_TOKEN".into(), COORDINATOR.into()));
     s.env.push(("TORCHO_WORKTREE_ROOT".into(), worktrees.display().to_string()));
     s.env.push(("TORCHO_SHARED_ROOT".into(), shared.display().to_string()));
-    s.env.push(("TORCHO_DISCARD_SIGNING_KEY".into(), DISCARD_KEY.into()));
 
     let repo = s.root.join("repo");
     std::fs::create_dir_all(repo.join(".torcho")).unwrap();
@@ -105,7 +102,7 @@ source = ".env.local"
 }
 
 #[test]
-fn workspace_provision_plan_cli_is_retired_while_rpc_stays_discoverable() {
+fn workspace_provision_plan_cli_is_retired() {
     let (s, _repo, _shared) = provisioned_session();
     let out = torcho_raw(&s, &["workspace", "provision-plan", "/tmp/repo", "ws"]);
     assert!(!out.status.success(), "retired workspace provision-plan CLI must be rejected");
@@ -238,6 +235,6 @@ fn cli_help_and_openrpc_discover_expose_new_workspace_methods_without_changing_h
     let discover = conn.call(1, "rpc.discover", json!({}));
     let methods: Vec<&str> =
         discover["result"]["methods"].as_array().unwrap().iter().map(|m| m["name"].as_str().unwrap()).collect();
-    assert!(methods.contains(&"workspace.provision_plan"), "rpc.discover missing workspace.provision_plan");
-    assert!(methods.contains(&"workspace.cleanup_output"), "rpc.discover missing workspace.cleanup_output");
+    assert!(!methods.contains(&"workspace.provision_plan"), "rpc.discover must omit retired workspace.provision_plan");
+    assert!(!methods.contains(&"workspace.cleanup_output"), "rpc.discover must omit retired workspace.cleanup_output");
 }

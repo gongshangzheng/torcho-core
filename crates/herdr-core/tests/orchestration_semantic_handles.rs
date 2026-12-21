@@ -70,20 +70,6 @@ fn handles_resolve_and_survive_restart() {
     assert_eq!(reloaded.allocate_node_handle(), "node-2");
     start(&s);
     let mut conn = s.connect();
-    for id in [PARENT, "planner-1"] {
-        let result = conn.call(1, "agent.children", json!({"parent_agent_uuid": id}));
-        let children = result["result"]["children"].as_array().unwrap();
-        assert!(children.iter().any(|a| a["id"] == CHILD && a["handle"] == "worker-1"), "{result}");
-    }
-    for id in [CHILD, "worker-1"] {
-        let result = conn.call(2, "agent.parent", json!({"agent_uuid": id}));
-        assert_eq!(result["result"]["parent"]["id"], PARENT, "{result}");
-        assert_eq!(result["result"]["parent"]["handle"], "planner-1", "{result}");
-    }
-    for id in ["99999999-9999-4999-8999-999999999999", "unknown-99"] {
-        let result = conn.call(3, "agent.parent", json!({"agent_uuid": id}));
-        assert_eq!(result["error"]["data"]["kind"], "not_found", "{result}");
-    }
     let tree = json!({
         "tree_id": "triage", "root_id": "q1", "max_depth": 1, "timeout_action": "escalate",
         "questions": {"q1": {"id": "q1", "prompt": "Proceed?", "options": {"yes": {"kind": "leaf", "action": "continue"}}}}
@@ -114,8 +100,6 @@ fn handles_resolve_and_survive_restart() {
     drop(conn);
     s.json(&["server", "stop"]);
     start(&s);
-    let result = s.connect().call(6, "agent.parent", json!({"agent_uuid": "worker-1"}));
-    assert_eq!(result["result"]["parent"]["id"], PARENT, "{result}");
     let status = s.connect().call(7, "decision.status", json!({"node_uuid": "node-1"}));
     assert_eq!(status["result"]["cursor"]["current_question_id"], "q1", "{status}");
 }
@@ -149,10 +133,6 @@ fn duplicate_import_reports_all_candidates() {
     }
     std::fs::write(dir.join("core-state.json"), serde_json::to_vec(&state).unwrap()).unwrap();
     start(&s);
-    let result = s.connect().call(1, "agent.parent", json!({"agent_uuid": "worker-1"}));
-    assert_eq!(result["error"]["data"]["kind"], "invalid_params", "{result}");
-    let message = result["error"]["message"].as_str().unwrap();
-    assert!(message.contains(PARENT) && message.contains(CHILD), "{result}");
     let result = s.connect().call(
         2,
         "decision.start",

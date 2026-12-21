@@ -71,12 +71,11 @@ struct StatusDiagnostic {
 
 #[derive(Deserialize)]
 struct StatusDocument {
-    #[serde(default, rename = "changeName", alias = "change")]
+    #[serde(default, rename = "changeName")]
     change_name: Option<String>,
     #[serde(default)]
     next: Option<String>,
-    // `tspec status --json` emits `pendingDecision`; `decisions.yaml` / `decide --pending` emits `pending`.
-    #[serde(default, rename = "pendingDecision", alias = "pending")]
+    #[serde(default, rename = "pendingDecision")]
     pending: Option<TspecPendingDecision>,
     #[serde(default)]
     status: Vec<StatusDiagnostic>,
@@ -84,7 +83,7 @@ struct StatusDocument {
 
 #[derive(Deserialize)]
 struct DecideDocument {
-    #[serde(default, alias = "resumeState")]
+    #[serde(default)]
     resume_state: Option<String>,
     #[serde(default)]
     next: Option<String>,

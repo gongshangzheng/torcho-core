@@ -1,13 +1,12 @@
-//! `torcho agent`, `torcho decision`, and `torcho group`: CLI front-end for
-//! the `core-engine` RPCs (`agent.*`, `decision.*`, `group.*`).
+//! `torcho decision` and `torcho group`: CLI front-end for the `core-engine`
+//! RPCs (`decision.*`, `group.*`).
 
 use super::orch::{one, with_caller};
 use super::{Out, call, to};
 use crate::api::{
-    AgentChildrenParams, AgentParentParams, DecisionAnswerParams, DecisionEscalateParams, DecisionStartParams,
-    DecisionStatusParams, DecisionTickParams, DecisionTreePutParams, GroupClaimParams, GroupCreateParams,
-    GroupWakeParams, SwarmJoinParams, SwarmMonitorParams, SwarmPostParams, SwarmRosterParams, SwarmStateParams,
-    SwarmWaitParams,
+    DecisionAnswerParams, DecisionEscalateParams, DecisionStartParams, DecisionStatusParams, DecisionTickParams,
+    DecisionTreePutParams, GroupClaimParams, GroupCreateParams, GroupWakeParams, SwarmJoinParams, SwarmMonitorParams,
+    SwarmPostParams, SwarmRosterParams, SwarmStateParams, SwarmWaitParams,
 };
 use crate::orchestration::core_sm::GroupMode;
 use crate::paths::Paths;
@@ -15,14 +14,6 @@ use crate::rpc::RpcError;
 use clap::{Args, Subcommand};
 use serde_json::Value;
 use std::path::PathBuf;
-
-#[derive(Subcommand)]
-pub(super) enum AgentCmd {
-    /// List direct child Subagents for parent_agent_uuid (compact by default).
-    Children(AgentChildrenParams),
-    /// Show the persisted immutable parent_agent_uuid summary for an Agent.
-    Parent(AgentParentArgs),
-}
 
 #[derive(Subcommand)]
 pub(super) enum DecisionCmd {
@@ -38,14 +29,6 @@ pub(super) enum DecisionCmd {
     Tick(DecisionTickArgs),
     /// Show the node's cursor and the one-line pending hint.
     Status(DecisionStatusArgs),
-}
-
-#[derive(Args)]
-pub(super) struct AgentParentArgs {
-    #[command(flatten)]
-    params: AgentParentParams,
-    #[arg(long)]
-    verbose: bool,
 }
 
 #[derive(Args)]
@@ -245,19 +228,6 @@ fn semantic_one(paths: &Paths, method: &str, params: Value, verbose: bool) -> Re
     Ok(render(one(paths, method, params)?.json, verbose))
 }
 
-pub(super) fn run_agent(paths: &Paths, action: AgentCmd) -> Result<Out, RpcError> {
-    match action {
-        AgentCmd::Children(p) => {
-            let r = call(paths, "agent.children", to(&p))?;
-            Ok(render(r, p.verbose))
-        }
-        AgentCmd::Parent(p) => {
-            let r = call(paths, "agent.parent", to(&p.params))?;
-            Ok(render(r, p.verbose))
-        }
-    }
-}
-
 pub(super) fn run_decision(paths: &Paths, action: DecisionCmd) -> Result<Out, RpcError> {
     match action {
         DecisionCmd::TreePut(args) => {
@@ -405,12 +375,7 @@ mod tests {
     }
 
     #[test]
-    fn verbose_flags_parse_for_agent_decision_and_group_commands() {
-        #[derive(Parser)]
-        struct Agent {
-            #[command(subcommand)]
-            action: AgentCmd,
-        }
+    fn verbose_flags_parse_for_decision_and_group_commands() {
         #[derive(Parser)]
         struct Decision {
             #[command(subcommand)]
@@ -421,10 +386,6 @@ mod tests {
             #[command(subcommand)]
             action: GroupCmd,
         }
-        assert!(matches!(
-            Agent::try_parse_from(["agent", "parent", "worker-1", "--verbose"]).unwrap().action,
-            AgentCmd::Parent(AgentParentArgs { verbose: true, .. })
-        ));
         assert!(matches!(
             Decision::try_parse_from(["decision", "status", "--node", "node-1", "--verbose"]).unwrap().action,
             DecisionCmd::Status(DecisionStatusArgs { verbose: true, .. })

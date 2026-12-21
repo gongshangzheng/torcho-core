@@ -21,7 +21,6 @@ fn delegate_rpc_rejects_legacy_fields_and_escalates_unapproved_whole_repo() {
         (1, "panel", json!("observe")),
         (2, "survival", json!("independent")),
         (3, "reclaim_policy", json!("never")),
-        (4, "needs_human", json!(true)),
     ] {
         let mut params = json!({
             "checkout": repo.display().to_string(),

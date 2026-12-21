@@ -60,62 +60,6 @@ fn terminal_and_exec_filter_inherited_and_explicit_coordinator_credentials() {
 }
 
 #[test]
-fn report_capabilities_are_target_bound_and_survive_exit_and_verification() {
-    use common::orchestration::{TOKEN, seed, stored};
-    for (state, acceptance, settled_state) in [
-        ("settled", &[][..], Some("needs_authority")),
-        ("settled", &["true"][..], Some("verified")),
-        ("reaped", &[][..], None),
-        ("terminated", &[][..], None),
-    ] {
-        let s = common::orchestration::session();
-        seed(&s, state, &acceptance.iter().copied().map(str::to_string).collect::<Vec<_>>());
-        if let Some(target) = settled_state {
-            common::wait_until(&format!("run reaches {target}"), || stored(&s)["state"] == target);
-        }
-        let before = stored(&s);
-        let foreign = s.connect().call(10, "run.report", json!({"run_id":"other", "status":"preserved", "location":"foreign", "capability_token":TOKEN, "generation":1}));
-        assert!(foreign.get("error").is_some(), "{foreign}");
-        assert_eq!(stored(&s), before);
-        for credentials in [
-            json!({"caller":"t1", "role":"coordinator"}),
-            json!({"capability_token":"ff".repeat(32), "generation":1, "caller":"t1"}),
-            json!({"capability_token":TOKEN, "generation":2}),
-        ] {
-            let mut p = credentials;
-            p["run_id"] = json!("run1");
-            p["status"] = json!("preserved");
-            p["location"] = json!("unauthorized");
-            let reply = s.connect().call(1, "run.report", p);
-            assert!(reply.get("error").is_some(), "{reply}");
-            assert_eq!(stored(&s), before);
-        }
-        let report = json!({"run_id":"run1", "status":"preserved", "location":"captured",
-            "capability_token":TOKEN, "generation":1});
-        let reply = s.connect().call(2, "run.report", report.clone());
-        if state == "reaped" || state == "terminated" {
-            assert_eq!(reply["error"]["data"]["kind"], "report_not_disposed", "{reply}");
-            assert_eq!(stored(&s), before);
-            continue;
-        }
-        assert_eq!(reply["result"]["report_location"], "captured", "{reply}");
-        let refused = s.connect().call(
-            3,
-            "run.recover",
-            json!({"apply": false, "capability_token": TOKEN, "generation": 1, "caller": "t1"}),
-        );
-        assert_eq!(refused["error"]["data"]["kind"], "role_denied", "{refused}");
-        let coordinator = s.connect().call(
-            6,
-            "run.report",
-            json!({"run_id":"run1", "status":"preserved",
-            "location":"coordinator capture", "coordinator_token":COORDINATOR}),
-        );
-        assert_eq!(coordinator["result"]["report_location"], "coordinator capture", "{coordinator}");
-    }
-}
-
-#[test]
 fn barrier_cleared_audit_event_round_trips() {
     use herdr_core::orchestration::audit::AuditEvent;
     let line = json!({"event":"barrier_cleared", "operation_id":"op", "reason":"checked", "ms":1});
@@ -126,7 +70,7 @@ fn barrier_cleared_audit_event_round_trips() {
 }
 
 #[test]
-fn wrong_coordinator_token_refuses_merge_remove_and_decide_without_state_change() {
+fn wrong_coordinator_token_refuses_merge_and_remove_without_state_change() {
     let s = session();
     let repo = s.root.join("repo");
     std::fs::create_dir_all(&repo).unwrap();
@@ -191,26 +135,6 @@ fn wrong_coordinator_token_refuses_merge_remove_and_decide_without_state_change(
     assert_eq!(remove_reply["error"]["data"]["kind"], "role_denied", "{remove_reply}");
     assert!(worktree.exists(), "worktree remains intact");
     assert_eq!(std::fs::read(&ws_file).unwrap(), ws_before);
-
-    let s2 = common::orchestration::session();
-    common::orchestration::seed(&s2, "settled", &[]);
-    common::wait_until("run reaches needs_authority", || common::orchestration::stored(&s2)["state"] == "needs_authority");
-    let before = common::orchestration::stored(&s2);
-    for decision in ["accept", "retry", "abort"] {
-        let reply = s2.connect().call(
-            4,
-            "run.decide",
-            json!({
-                "run_id": "run1",
-                "decision": decision,
-                "reason": "unauthorized",
-                "basis": "forged",
-                "coordinator_token": wrong,
-            }),
-        );
-        assert_eq!(reply["error"]["data"]["kind"], "role_denied", "{decision}: {reply}");
-        assert_eq!(common::orchestration::stored(&s2), before, "{decision} must not mutate state");
-    }
 }
 
 fn write_barrier(s: &Session) {

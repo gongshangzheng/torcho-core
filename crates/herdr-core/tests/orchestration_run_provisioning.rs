@@ -576,11 +576,7 @@ mode = "forbidden"
     assert_eq!(park_wait_reason(parked), Some(WaitReason::NeedsAuthority));
     let wait = parked.wait.as_ref().expect("wait info");
     assert!(wait.wait_reason.contains("waitReason=needs_authority"), "{}", wait.wait_reason);
-    assert!(!wait.wait_reason.contains("needs_human"), "{}", wait.wait_reason);
     assert_eq!(wait.wait_owner, "authority");
-    let classified = classify_authority_wait("worktree provisioning", &err).expect("classified authority wait");
-    assert!(!classified.detail.contains("needs_human"), "{}", classified.detail);
-    assert!(!classified.release_condition.contains("needs_human"), "{}", classified.release_condition);
     assert!(reg.terminals[&term_id].restart_env.is_empty());
 
     // Verify all privileged provisioning, preflight, and cleanup refusal kinds map to needs_authority
@@ -600,10 +596,9 @@ mode = "forbidden"
     ] {
         assert_eq!(authority_wait_reason_for_error(kind), Some(WaitReason::NeedsAuthority), "{kind}");
         let rpc_err = RpcError::new(kind, "denied", "request authority approval");
-        let wait = classify_authority_wait("cleanup-output", &rpc_err).expect("classified");
+        let wait = classify_authority_wait("workspace cleanup", &rpc_err).expect("classified");
         let encoded = serde_json::to_value(&wait).expect("serialize AuthorityWait");
         assert_eq!(encoded.get("waitReason"), Some(&serde_json::json!("needs_authority")));
-        assert!(!encoded.to_string().contains("needs_human"), "{encoded}");
         let decoded: AuthorityWait = serde_json::from_value(encoded).expect("round-trip");
         assert_eq!(decoded, wait);
     }

@@ -126,7 +126,7 @@ fn role_detail_shows_lowered_permission_project_profile_skills_and_lifecycle() {
         value["operations"]["permitted"],
         json!(["workspace.preflight", "run.report (own attempt)", "swarm.post", "swarm.wait"])
     );
-    assert_eq!(value["operations"]["denied"].as_array().expect("denied").len(), 19);
+    assert_eq!(value["operations"]["denied"].as_array().expect("denied").len(), 15);
     assert!(!root.join("state").exists(), "detail wrote state");
     fs::remove_dir_all(root).expect("clean up");
 }
@@ -153,7 +153,7 @@ fn role_default_planner_and_architect_permit_delegate() {
             "{role}: {value}"
         );
         let denied = value["operations"]["denied"].as_array().expect("denied");
-        assert_eq!(denied.len(), 17, "{role}: {value}");
+        assert_eq!(denied.len(), 13, "{role}: {value}");
         assert!(!denied.iter().any(|operation| operation.as_str() == Some("delegate")), "{role}: {value}");
         let names = |field: &str| -> Vec<String> {
             value["delegation"][field]

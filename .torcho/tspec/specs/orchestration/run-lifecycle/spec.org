@@ -122,13 +122,13 @@ byte-identical.
 - *THEN* ~provision~ moves the record to ~Provisioned~ and appends the edge to the history
 
 ** Requirement: The abort decision is a skip and it is recorded as one
-The transition from ~NeedsHuman~ to ~Terminated~ on an abort decision SHALL be
+The transition from ~NeedsAuthority~ to ~Terminated~ on an abort decision SHALL be
 admissible only with a non-empty reason and a stated decision basis, SHALL be
 marked as a skip in the history, and SHALL NOT be reachable from any other state
 or by any other event.
 
 *** Scenario: Abort records a skip
-- *WHEN* a person decides abort with a reason for a run parked in ~NeedsHuman~
+- *WHEN* a person decides abort with a reason for a run parked in ~NeedsAuthority~
 - *THEN* the record enters ~Terminated~, the history edge names ~decide~ and marks the step a skip, and the reason and basis are persisted
 
 ** Requirement: The orphaned abandon is the second skip and only it leaves a park
@@ -151,7 +151,7 @@ automatic edge out of any parking state, and SHALL record outcome ~orphaned~.
 - *THEN* the transition is refused and the record is unchanged, and the enumerated state-and-event table shows exactly the two skip-capable pairs
 
 ** Requirement: An unknown exit fact parks the run and names its cause
-When a run's exit fact is unknown the run SHALL park in ~NeedsHuman~, and the
+When a run's exit fact is unknown the run SHALL park in ~NeedsAuthority~, and the
 park SHALL name which observable cause was read, the terminal or machine it read
 it from, and the fields behind it. The causes SHALL be exactly the three this
 change's ~design.org~ lists: a lost or replaced holder, a terminal the core
@@ -159,19 +159,19 @@ cannot adopt, and a disconnected machine line.
 
 *** Scenario: A lost holder parks the run
 - *WHEN* the holder dies and the run's terminal record shows ~reason~ ~holder_lost~ with no exit code and no signal
-- *THEN* the run parks in ~NeedsHuman~ naming ~holder_lost~ and its terminal address
+- *THEN* the run parks in ~NeedsAuthority~ naming ~holder_lost~ and its terminal address
 
 *** Scenario: A restart without adoption parks the run
 - *WHEN* the daemon starts and no holder adopted the run's terminal, so the record carries ~stopped_by_restart~
-- *THEN* the run parks in ~NeedsHuman~ naming the restart and the terminal address
+- *THEN* the run parks in ~NeedsAuthority~ naming the restart and the terminal address
 
 *** Scenario: A terminal that is gone parks the run
 - *WHEN* the run's terminal is absent from the registry and nothing can be adopted
-- *THEN* the run parks in ~NeedsHuman~ naming the absent terminal rather than concluding anything about the program
+- *THEN* the run parks in ~NeedsAuthority~ naming the absent terminal rather than concluding anything about the program
 
 *** Scenario: A disconnected line parks the run
 - *WHEN* the run's terminal is on a machine whose line state is not connected
-- *THEN* the run parks in ~NeedsHuman~ naming the machine and its line state
+- *THEN* the run parks in ~NeedsAuthority~ naming the machine and its line state
 
 ** Requirement: No exit fact is ever synthesized
 The daemon SHALL NOT write an exit code, a signal, or a finished state to a
@@ -285,7 +285,7 @@ panicking on terminal addresses.
 
 *** Scenario: Holder loss reaches the run side
 - *WHEN* the holder dies and the daemon records the finish as ~holder_lost~
-- *THEN* the bound run parks in ~NeedsHuman~ through the same call and no second observation path exists
+- *THEN* the bound run parks in ~NeedsAuthority~ through the same call and no second observation path exists
 
 *** Scenario: Plain terminal finish short-circuits with zero orchestration I/O
 - *WHEN* a plain non-orchestration terminal finishes or is killed
@@ -315,7 +315,7 @@ observed child exit (~exit_code~ or ~signal~): runtime ~observe_finish~ SHALL
 skip ~Settled~ and ~verify_loop~, capture trailing output, park in
 ~Blocked(orphaned_observed)~, release the lease out of lock via the unified
 audited path, record ~handover~, and close ~Terminated(orphaned)~. An unproven
-exit SHALL park in ~NeedsHuman~ holding its ~Blocked~ lease.
+exit SHALL park in ~NeedsAuthority~ holding its ~Blocked~ lease.
 
 *** Scenario: Orphaned closes after the observed exit
 - *WHEN* the parent terminal of an executing ~ephemeral_parent~ child exits and the child terminal ends with an observed exit code or signal
@@ -323,7 +323,7 @@ exit SHALL park in ~NeedsHuman~ holding its ~Blocked~ lease.
 
 *** Scenario: An unobserved child exit parks and holds the lease
 - *WHEN* parent death is observed and the child terminal ends with ~holder_lost~ or missing exit code and signal
-- *THEN* the run parks in ~NeedsHuman~ naming the missing observation and keeps its lease classified ~Blocked~
+- *THEN* the run parks in ~NeedsAuthority~ naming the missing observation and keeps its lease classified ~Blocked~
 
 ** Requirement: Orphaning keeps the workspace
 An ~orphaned~ outcome SHALL end the terminal and release the lease, and SHALL
@@ -348,7 +348,7 @@ state; unadopted runs park; acceptance is never rerun.
 
 *** Scenario: No adoption parks the run
 - *WHEN* the daemon starts where no holder survived
-- *THEN* every affected run parks in ~NeedsHuman~ naming the unknown exit fact and keeps its lease
+- *THEN* every affected run parks in ~NeedsAuthority~ naming the unknown exit fact and keeps its lease
 
 *** Scenario: Startup reconcile failure keeps admission gated with startup_reconcile_pending
 - *WHEN* any orchestration table is unreadable, the audit scan detects an incomplete deletion, or startup reconciliation errors
@@ -382,7 +382,7 @@ intact in their chain state.
 
 *** Scenario: A failed line parks its run naming the machine
 - *WHEN* a run's machine line ends failed, unreachable, or needing a login or an update
-- *THEN* the run parks in ~NeedsHuman~ with cause ~line_disconnected~ and the diagnostic names the machine
+- *THEN* the run parks in ~NeedsAuthority~ with cause ~line_disconnected~ and the diagnostic names the machine
 
 *** Scenario: A settled line classifies its runs for real
 - *WHEN* a deferred run's machine line connects
@@ -525,7 +525,7 @@ uncommitted.
 
 *** Scenario: A failing command is recorded and parked
 - *WHEN* a declared acceptance command exits non-zero or cannot be started
-- *THEN* unsuccessful evidence carries its completion time, NeedsHuman names the command failure and evidence_not_recorded, and no acceptance runs again until a decide retry clears the verification failure
+- *THEN* unsuccessful evidence carries its completion time, NeedsAuthority names the command failure and evidence_not_recorded, and no acceptance runs again until a decide retry clears the verification failure
 
 *** Scenario: A decide retry clears the recorded failure and re-queues once
 - *WHEN* a person records ~decide retry~ with a non-empty reason on a record parked for ~evidence_not_recorded~
@@ -533,7 +533,7 @@ uncommitted.
 
 *** Scenario: An empty acceptance set is recorded, never skipped
 - *WHEN* a run settles whose delegate request declared no acceptance commands
-- *THEN* recorded is false, recorded_ms marks completion, and the run parks NeedsHuman naming the empty set and evidence_not_recorded; no notification or restart repeats the empty pass
+- *THEN* recorded is false, recorded_ms marks completion, and the run parks NeedsAuthority naming the empty set and evidence_not_recorded; no notification or restart repeats the empty pass
 
 *** Scenario: The commands run outside the state lock
 - *WHEN* an acceptance command executes or the workspace head is read
@@ -545,14 +545,14 @@ uncommitted.
 
 *** Scenario: A moved head between capture and write refuses verification
 - *WHEN* the workspace branch head re-read before the write differs from the head captured before the commands ran
-- *THEN* recorded is false, recorded_ms marks completion, and NeedsHuman names evidence_commit_matches_head with both observed heads; only an explicit retry decision permits another pass
+- *THEN* recorded is false, recorded_ms marks completion, and NeedsAuthority names evidence_commit_matches_head with both observed heads; only an explicit retry decision permits another pass
 
 *** Scenario: Uncommitted tracked changes refuse verification
 - *WHEN* tracked files in the workspace have uncommitted modifications or staged changes before or after acceptance execution
-- *THEN* recorded is false, recorded_ms marks completion, and NeedsHuman names evidence_dirty_worktree; untracked files alone do not block verification
+- *THEN* recorded is false, recorded_ms marks completion, and NeedsAuthority names evidence_dirty_worktree; untracked files alone do not block verification
 
 *** Scenario: A decide accept on a verification park is refused
-- *WHEN* an operator submits ~decide accept~ on a run parked in NeedsHuman from Settled for verification failure
+- *WHEN* an operator submits ~decide accept~ on a run parked in NeedsAuthority from Settled for verification failure
 - *THEN* the request is refused with ~illegal_transition~ naming ~decide retry~ and ~decide abort~, and both the parked state and evidence stay unchanged
 
 ** Requirement: The verify trigger scans at startup and consumes notifications without polling
@@ -576,7 +576,7 @@ use no timer or polling.
 
 *** Scenario: Slot exhaustion parks with an explicit recovery condition
 - *WHEN* the acceptance pass cannot take an exec slot and exec answers unavailable
-- *THEN* unsuccessful evidence marks completion and NeedsHuman names the capacity refusal; a coordinator's decide retry after capacity is available permits one new pass
+- *THEN* unsuccessful evidence marks completion and NeedsAuthority names the capacity refusal; a coordinator's decide retry after capacity is available permits one new pass
 
 *** Scenario: An unfinished pass does not block another record
 - *WHEN* one selected acceptance command remains running and another run becomes ready
@@ -588,7 +588,7 @@ use no timer or polling.
 
 *** Scenario: Daemon stop during acceptance abandons without parking
 - *WHEN* the daemon begins stopping while an acceptance pass is starting or running
-- *THEN* the executor abandons the pass without writing NeedsHuman or ~evidence_not_recorded~, leaving the record Settled so the next startup scan re-verifies it
+- *THEN* the executor abandons the pass without writing NeedsAuthority or ~evidence_not_recorded~, leaving the record Settled so the next startup scan re-verifies it
 
 *** Scenario: A persistence failure suppresses repeated runs for the same revision
 - *WHEN* storing a verification transition fails while the run remains Settled
@@ -652,7 +652,7 @@ occurs.
 
 ** Requirement: Direct runs retain the existing acceptance semantics
 直传验收 SHALL 留空或按顺序记录所给命令，准入后保持不可变。空集合 SHALL 在
-运行结算后的验收步骤进入 =NeedsHuman=，标明缺少验收命令且不记录通过证据。
+运行结算后的验收步骤进入 =NeedsAuthority=，标明缺少验收命令且不记录通过证据。
 
 *** Scenario: An empty direct acceptance list parks after settlement
 - *WHEN* 直传以空验收集合启动，程序正常结束并进入结算

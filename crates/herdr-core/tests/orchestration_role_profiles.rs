@@ -83,12 +83,13 @@ fn delegate(conn: &mut Conn, id: u64, repo: &Path, leaf: &str, role: &str, progr
 }
 
 fn stored_run(s: &Session, run_id: &str) -> Value {
-    let file = std::fs::read(s.root.join("state/herdr-core/test/orchestration/runs.json")).expect("runs file");
-    let doc: Value = serde_json::from_slice(&file).expect("runs json");
-    doc["runs"]
-        .as_array()
-        .expect("runs array")
-        .iter()
+    let file = std::fs::read(s.root.join("state/herdr-core/test/orchestration/core-state.json"))
+        .expect("core-state file");
+    let doc: Value = serde_json::from_slice(&file).expect("core-state json");
+    doc["executions"]
+        .as_object()
+        .expect("executions object")
+        .values()
         .find(|run| run["run_id"] == run_id)
         .unwrap_or_else(|| panic!("run {run_id} missing from {doc}"))
         .clone()
@@ -103,10 +104,10 @@ fn workspace_path(s: &Session, workspace_id: &str) -> PathBuf {
 fn kill_and_settle(conn: &mut Conn, run_id: &str) {
     let killed = conn.call(900, "run.kill", json!({"run_id": run_id, "attempt": 1, "coordinator_token": COORDINATOR}));
     assert!(killed.get("result").is_some(), "kill failed: {killed}");
-    wait_until("run settles after kill", || {
+    wait_until("run leaves active after kill", || {
         let got = conn.call(901, "run.get", json!({"run_id": run_id, "attempt": 1}));
         let state = got["result"]["state"].as_str().unwrap_or_default();
-        !matches!(state, "admitted" | "provisioned" | "executing")
+        !matches!(state, "pending" | "ready" | "active" | "verifying")
     });
 }
 
@@ -238,7 +239,7 @@ fn delegate_mounts_labels_name_environment_and_role_file_outside_the_worktree() 
     write_script(&script, &observer_script(&obs, true));
     let result = delegate(&mut conn, 10, &repo, &leaf, "architect", json!([script, "arg-one"]), &[]);
     let run_id = result["run"]["run_id"].as_str().expect("run id").to_string();
-    assert_eq!(result["run"]["state"], "executing", "{result}");
+    assert_eq!(result["run"]["state"], "active", "{result}");
     wait_until("stdin probe recorded", || {
         std::fs::read_to_string(&obs).is_ok_and(|text| text.lines().any(|line| line.starts_with("STDIN_HEX=")))
     });
@@ -473,7 +474,7 @@ fn pi_no_skills_deduplicates_skills_and_leaves_unknown_agents_unchanged() {
 }
 
 #[test]
-fn failed_start_cleans_role_file_and_close_removes_it_after_retention() {
+fn failed_start_cleans_role_file_and_verified_run_retains_it() {
     let s = delegate_session();
     let mut conn = long_conn(&s);
     write_profile(&s, "tester", "---\n---\nTester role body.\n");
@@ -493,7 +494,7 @@ fn failed_start_cleans_role_file_and_close_removes_it_after_retention() {
     assert_eq!(failed["error"]["data"]["kind"], "spawn_failed", "{failed}");
     let listed = conn.call(61, "run.list", json!({}));
     let run = listed["result"]["runs"].as_array().expect("runs").first().expect("failed run").clone();
-    assert_eq!(run["state"], "blocked", "{run}");
+    assert_eq!(run["state"], "cancelled", "{run}");
     let failed_id = run["run_id"].as_str().expect("run id").to_string();
     assert!(!role_file(&s, &failed_id).exists(), "failed startup must remove the role file immediately");
 
@@ -504,17 +505,11 @@ fn failed_start_cleans_role_file_and_close_removes_it_after_retention() {
     let run_id = result["run"]["run_id"].as_str().expect("run id").to_string();
     let file = role_file(&s, &run_id);
     assert!(file.is_file(), "role file exists during the run");
-    wait_until_for("run verifies", Duration::from_secs(30), || {
+    wait_until_for("run completes", Duration::from_secs(30), || {
         let got = conn.call(63, "run.get", json!({"run_id": run_id, "attempt": 1}));
-        got["result"]["state"] == "verified"
+        got["result"]["state"] == "completed"
     });
-    assert!(file.is_file(), "role file retained while verified");
-    let reaped = conn.call(64, "run.reap", json!({"run_id": run_id, "coordinator_token": COORDINATOR}));
-    assert_eq!(reaped["result"]["state"], "reaped", "{reaped}");
-    assert!(file.is_file(), "role file retained through reap");
-    let closed = conn.call(65, "run.close", json!({"run_id": run_id, "coordinator_token": COORDINATOR}));
-    assert_eq!(closed["result"]["state"], "terminated", "{closed}");
-    assert!(!file.exists(), "run.close removes the role file");
+    assert!(file.is_file(), "role file retained after verification");
 }
 
 #[test]

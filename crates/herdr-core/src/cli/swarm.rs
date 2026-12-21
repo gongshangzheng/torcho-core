@@ -1,4 +1,4 @@
-//! `torcho swarm`: roster, append-only messages, directed wakeup, event-driven
+//! `torcho group` board actions: roster, append-only messages, directed wakeup, event-driven
 //! wait, and one-shot stall inspection. One subcommand is one API call.
 
 use super::orch::with_caller;

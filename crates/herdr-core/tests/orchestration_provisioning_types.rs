@@ -165,16 +165,15 @@ fn preserved_link_and_subrecords_round_trip() {
 }
 
 #[test]
-fn wait_reason_serializes_as_needs_authority_and_rejects_needs_human() {
+fn wait_reason_serializes_as_needs_authority() {
     assert_eq!(WaitReason::NeedsAuthority.as_str(), "needs_authority");
     let encoded = serde_json::to_string(&WaitReason::NeedsAuthority).expect("serialize WaitReason");
     assert_eq!(encoded, "\"needs_authority\"");
-    assert!(!encoded.contains("needs_human"));
 
     let decoded: WaitReason = serde_json::from_str(&encoded).expect("deserialize needs_authority");
     assert_eq!(decoded, WaitReason::NeedsAuthority);
 
-    for rejected in ["\"needs_human\"", "\"waiting\"", "\"approval\"", "\"\""] {
+    for rejected in ["\"waiting\"", "\"approval\"", "\"\""] {
         assert!(serde_json::from_str::<WaitReason>(rejected).is_err(), "WaitReason must reject {rejected}");
     }
 }

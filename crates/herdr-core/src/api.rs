@@ -220,9 +220,6 @@ methods! { Ctx<'_>;
     "workspace.create" => orchestration::workspace_create, WorkspaceCreateParams => WorkspaceCreateResult,
         "Create and provision a repository workspace (worktree) for a branch with optional checkout shaping and per-task run isolation; registers the repository on first use.",
         errors ["invalid_workspace_name", "repo_not_registered", "workspace_exists", "branch_held", "bare_repository", "worktree_root_unconfigured", "shared_root_unconfigured", "invalid_provisioning_path", "absolute_path_forbidden_in_repo_config", "unsupported_provisioning_config", "overlapping_provisioning_paths", "path_escape_refused", "copy_conflict", "forbidden_path_present", "per_task_output_conflict", "per_task_base_unprotected", "lockfile_drift", "deps_writeback_refused", "shared_link_conflict", "invalid_provisioning_source", "role_denied", "invalid_params", "unavailable", "internal"];
-    "workspace.provision_plan" => orchestration::workspace_provision_plan, WorkspaceProvisionPlanParams => crate::orchestration::provisioning::ProvisionPlan,
-        "Compute the read-only provisioning plan (checkout scope, env bindings, links, per-task partitions, lockfile checks, and warnings) without mutating disk.",
-        errors ["invalid_workspace_name", "bare_repository", "worktree_root_unconfigured", "shared_root_unconfigured", "invalid_provisioning_path", "absolute_path_forbidden_in_repo_config", "unsupported_provisioning_config", "overlapping_provisioning_paths", "path_escape_refused", "copy_conflict", "forbidden_path_present", "per_task_output_conflict", "per_task_base_unprotected", "lockfile_drift", "deps_writeback_refused", "shared_link_conflict", "invalid_provisioning_source", "role_denied", "invalid_params", "unavailable", "internal"];
     "workspace.list" => orchestration::workspace_list, Empty => WorkspaceListResult,
         "List registered repositories and workspaces with their generations.",
         errors [];
@@ -238,9 +235,6 @@ methods! { Ctx<'_>;
     "workspace.remove" => orchestration::workspace_remove, WorkspaceRemoveParams => WorkspaceView,
         "Remove a workspace via `git worktree remove` after a passing preflight in the same call, preserving shared roots and external per-task outputs by default.",
         errors ["workspace_not_found", "workspace_dirty", "undeclared_ignored_present", "managed_link_target_invalid", "ignored_inspection_failed", "workspace_unmerged", "workspace_locked", "workspace_occupied", "recovery_required", "role_denied", "invalid_params", "unavailable", "internal"];
-    "workspace.cleanup_output" => orchestration::workspace_cleanup_output, WorkspaceCleanupOutputParams => crate::orchestration::workspace::CleanupOutputReceipt,
-        "Explicitly remove one external per-task output directory after confirming zero EvidenceRecord/ArtifactRef holds under CAS, an explicit retention policy, and a signed unexpired DiscardAuthorization (missing or expired authority reports wait_reason=needs_authority).",
-        errors ["output_not_found", "cleanup_target_invalid", "cleanup_cas_conflict", "output_referenced", "retention_policy_denied", "discard_authorization_missing", "discard_authorization_revoked", "discard_authorization_expired", "discard_authorization_mismatch", "discard_authorization_invalid", "output_actively_held", "role_denied", "invalid_params", "unavailable", "internal"];
     "run.delegate" => orchestration::run_delegate, DelegateParams => DelegateResult,
         "Delegate one OpenSpec leaf or a direct task: input validation, admission, workspace, terminal start with its capability token in the environment, then Admitted to Provisioned to Executing.",
         errors ["role_denied", "invalid_params", "desktop_space_unavailable", "unavailable", "repo_not_registered", "leaf_held", "internal"];
@@ -295,9 +289,6 @@ methods! { Ctx<'_>;
     "swarm.post" => orchestration::swarm_post, SwarmPostParams => SwarmWakeResult,
         "Append one message then wake its @name/@all targets; persisted stays true when an explicit target is unreachable (needs_authority).",
         errors ["role_denied", "invalid_board", "invalid_member_name", "invalid_member", "invalid_message", "invalid_params", "unavailable", "internal"];
-    "swarm.wake" => orchestration::swarm_wake, SwarmWakeParams => SwarmWakeResult,
-        "Re-send a wakeup for an already-persisted message without appending another record. Requires coordinator credentials.",
-        errors ["role_denied", "invalid_board", "invalid_message", "invalid_target", "message_not_found", "unavailable", "internal"];
     "swarm.wait" => orchestration::swarm_wait, SwarmWaitParams => SwarmWaitResult,
         "Wait without polling on ordered-writer commit events. Capture the commit cursor before reading and flush before exposing messages; timeout reports timed_out.",
         errors ["invalid_board", "invalid_member_name", "member_not_found", "member_killed", "invalid_params", "unavailable", "internal"];
@@ -325,12 +316,6 @@ methods! { Ctx<'_>;
     "authority.snapshot" => orchestration::authority_snapshot, AuthoritySnapshotParams => AuthoritySnapshotResult,
         "Compute a read-only EffectivePermissionSnapshot for a principal.",
         errors ["invalid_params", "internal"];
-    "agent.children" => orchestration::agent_children, AgentChildrenParams => AgentChildrenResult,
-        "List persisted direct child Subagents for parent_agent_uuid, optionally filtered by status; compact by default.",
-        errors ["legacy_format_refused", "format_version_mismatch", "recovery_required", "invalid_params", "internal"];
-    "agent.parent" => orchestration::agent_parent, AgentParentParams => AgentParentResult,
-        "Query the persisted immutable parent_agent_uuid summary for one Agent.",
-        errors ["not_found", "legacy_format_refused", "format_version_mismatch", "recovery_required", "internal"];
     "decision.tree_put" => orchestration::decision_tree_put, DecisionTreePutParams => DecisionTreePutResult,
         "Register a static DecisionTree after the four validation rules (acyclic, max_depth <= 3, no dangling references, leaf action whitelist). Requires coordinator credentials.",
         errors ["role_denied", "decision_tree_cycle", "decision_tree_depth_exceeded", "decision_tree_dangling_ref", "decision_tree_invalid_definition", "decision_tree_invalid_action", "invalid_params", "internal"];

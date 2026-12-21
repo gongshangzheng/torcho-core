@@ -2,8 +2,8 @@
 //! Long-lived (planner) versus one-shot delegated runs over a real core:
 //! a never-reclaim run keeps its terminal and workspace across turns, each
 //! turn end is captured on the record and typed into the parent terminal,
-//! and kill + decide-abort is the exit path. One-shot roles and an explicit
-//! ephemeral override keep the settled-verified chain.
+//! and kill is the exit path. One-shot roles and an explicit
+//! ephemeral override keep the completed chain.
 
 mod common;
 
@@ -85,11 +85,11 @@ fn run_json(s: &Session, run_id: &str) -> Value {
 }
 
 fn stored_row(s: &Session, run_id: &str) -> Value {
-    let file = std::fs::read(s.root.join("state/herdr-core/test/orchestration/runs.json")).expect("runs.json");
-    serde_json::from_slice::<Value>(&file).expect("runs json")["runs"]
-        .as_array()
-        .expect("rows")
-        .iter()
+    let file = std::fs::read(s.root.join("state/herdr-core/test/orchestration/core-state.json")).expect("core-state");
+    serde_json::from_slice::<Value>(&file).expect("core-state json")["executions"]
+        .as_object()
+        .expect("executions")
+        .values()
         .find(|row| row["run_id"] == run_id)
         .unwrap_or_else(|| panic!("no stored row for {run_id}"))
         .clone()
@@ -98,7 +98,7 @@ fn stored_row(s: &Session, run_id: &str) -> Value {
 const CHILD: &str = r#"r() { printf '\033]7501;%s\033\\' "$1"; }; stty -echo; r state=idle; while read -r line; do r state=working; echo "FINAL-$line"; r state=done; r state=idle; done"#;
 
 #[test]
-fn planner_rounds_stay_live_backpropagate_and_exit_by_kill_and_abort() {
+fn planner_rounds_stay_live_backpropagate_and_exit_by_kill() {
     let mut s = session_stopped();
     s.env.push(("HC_QUIET_MS".into(), "300".into()));
     start(&s);
@@ -153,7 +153,7 @@ fn planner_rounds_stay_live_backpropagate_and_exit_by_kill_and_abort() {
         })
     });
     let view = run_json(&s, &run_id);
-    assert_eq!(view["state"], "executing", "a round end is not a settle: {view}");
+    assert_eq!(view["state"], "active", "a round end is not a settle: {view}");
     assert_eq!(view["rounds"][0]["state"], "done", "{view}");
     assert!(view["rounds"][0]["final_text"].as_str().unwrap().contains("FINAL-one"), "{view}");
     assert_eq!(stored_row(&s, &run_id)["evidence"]["recorded"], false, "no acceptance ran, no green");
@@ -219,28 +219,17 @@ fn planner_rounds_stay_live_backpropagate_and_exit_by_kill_and_abort() {
             .is_some_and(|rs| rs.len() == 2 && rs.iter().all(|r| r["delivered_ms"].is_number()))
     });
 
-    // Exit: kill the terminal, then abort from the killed park.
+    // Exit: kill the terminal; the run ends cancelled.
     let mut conn = s.connect();
     let killed = rpc(&mut conn, 1, "run.kill", json!({"run_id": run_id, "coordinator_token": COORDINATOR}));
-    assert!(killed.get("result").is_some(), "run.kill: {killed}");
-    common::wait_until_for("killed park", Duration::from_secs(30), || run_json(&s, &run_id)["state"] == "needs_authority");
-    let mut conn = s.connect();
-    let aborted = rpc(
-        &mut conn,
-        2,
-        "run.decide",
-        json!({
-            "run_id": run_id, "decision": "abort",
-            "reason": "change complete",
-            "basis": "both planned rounds were consumed and back-propagated",
-            "coordinator_token": COORDINATOR,
-        }),
-    );
-    assert_eq!(aborted["result"]["state"], "terminated", "{aborted}");
+    assert_eq!(killed["result"]["state"], "cancelled", "{killed}");
+    common::wait_until_for("killed run cancelled", Duration::from_secs(30), || {
+        run_json(&s, &run_id)["state"] == "cancelled"
+    });
     assert_ne!(get(&s, &child)["state"], "live", "the terminal is dead after exit");
-    assert!(!role_file.exists(), "the role file is deleted at exit");
+    assert!(role_file.is_file(), "the role file is retained for diagnosis");
     let stored = stored_row(&s, &run_id);
-    assert_eq!(stored["state"], "terminated", "{stored}");
+    assert_eq!(stored["state"], "cancelled", "{stored}");
     let rounds = stored["rounds"].as_array().expect("stored rounds");
     assert_eq!(rounds.len(), 2, "history keeps both rounds: {stored}");
     assert!(rounds[0]["final_text"].as_str().unwrap().contains("FINAL-one"), "{rounds:?}");
@@ -250,7 +239,7 @@ fn planner_rounds_stay_live_backpropagate_and_exit_by_kill_and_abort() {
 }
 
 #[test]
-fn one_shot_roles_and_explicit_ephemeral_planner_settle_verified() {
+fn one_shot_roles_and_explicit_ephemeral_planner_settle_completed() {
     let s = session_stopped();
     start(&s);
     let repo = init_repo(&s.root.join("repo"));
@@ -280,12 +269,12 @@ fn one_shot_roles_and_explicit_ephemeral_planner_settle_verified() {
         let started = Instant::now();
         let view = loop {
             let view = run_json(&s, &run_id);
-            if view["state"] == "verified" || started.elapsed() > Duration::from_secs(60) {
+            if view["state"] == "completed" || started.elapsed() > Duration::from_secs(60) {
                 break view;
             }
             std::thread::sleep(Duration::from_millis(200));
         };
-        assert_eq!(view["state"], "verified", "{task_id} settles and verifies one-shot: {view}");
+        assert_eq!(view["state"], "completed", "{task_id} settles and verifies one-shot: {view}");
         assert_eq!(get(&s, delegated["terminal"].as_str().unwrap())["state"], "finished", "{task_id} terminal exits");
         assert!(view.get("rounds").is_none(), "{task_id} records no rounds: {view}");
     }

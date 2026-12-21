@@ -48,13 +48,9 @@ fn worker_cannot_administer() {
     for operation in [
         Operation::WorkspaceMerge,
         Operation::WorkspaceRemove,
-        Operation::RunDecide,
-        Operation::RunResume,
-        Operation::RunReapClose,
         Operation::RunRecover,
         Operation::SwarmJoin,
         Operation::SwarmState,
-        Operation::SwarmWake,
         Operation::SwarmMonitorWake,
         Operation::RunSend,
         Operation::AuthorityIssue,
@@ -78,7 +74,7 @@ fn worker_cannot_administer() {
 
 #[test]
 fn swarm_administration_is_coordinator_only_and_participation_is_worker_held() {
-    for operation in [Operation::SwarmJoin, Operation::SwarmState, Operation::SwarmWake, Operation::SwarmMonitorWake] {
+    for operation in [Operation::SwarmJoin, Operation::SwarmState, Operation::SwarmMonitorWake] {
         let err = decide(Role::Worker, operation).expect_err("swarm administration requires coordinator.token");
         assert_eq!(err.kind, KIND_ROLE_DENIED, "{operation:?}");
         decide_with_credential(true, None, operation).expect("coordinator.token holds every swarm row");
@@ -93,10 +89,10 @@ fn swarm_administration_is_coordinator_only_and_participation_is_worker_held() {
 
 #[test]
 fn reviewer_is_read_only() {
-    let err = decide(Role::Reviewer, Operation::RunDecide).expect_err("reviewer is read-only");
+    let err = decide(Role::Reviewer, Operation::RunKill).expect_err("reviewer is read-only");
     assert_eq!(err.kind, KIND_ROLE_DENIED);
     let refusal =
-        RoleRefusal { caller_role: Role::Reviewer, operation: Operation::RunDecide.name(), holding_role: None };
+        RoleRefusal { caller_role: Role::Reviewer, operation: Operation::RunKill.name(), holding_role: None };
     assert_eq!(err.message, refusal.error().message);
     // The rows a reviewer does hold: reading the workspace and reporting.
     decide(Role::Reviewer, Operation::WorkspacePreflight).expect("preflight is read access");
@@ -114,8 +110,8 @@ fn the_hint_does_not_grant_a_role() {
     assert_eq!(record.work_role.as_deref(), Some("worker"));
     assert_eq!(record.role, "worker");
     assert_eq!(
-        decide(Role::parse(&record.role).expect("recorded"), Operation::RunDecide)
-            .expect_err("a worker still cannot decide")
+        decide(Role::parse(&record.role).expect("recorded"), Operation::WorkspaceMerge)
+            .expect_err("a worker still cannot merge")
             .kind,
         KIND_ROLE_DENIED,
     );
@@ -132,7 +128,7 @@ fn the_hint_does_not_grant_a_role() {
 #[test]
 fn the_operation_table_lists_every_row_once_and_holds_downward() {
     let names: Vec<&str> = Operation::ALL.iter().map(Operation::name).collect();
-    assert_eq!(names.len(), 23);
+    assert_eq!(names.len(), 19);
     let unique: std::collections::BTreeSet<&str> = names.iter().copied().collect();
     assert_eq!(unique.len(), names.len(), "operation names are distinct: {names:?}");
     for operation in Operation::ALL {
@@ -206,14 +202,10 @@ fn a_planner_creates_but_cannot_merge() {
     decide(Role::Planner, Operation::WorkspacePreflight).expect("a planner may ask for preflight");
     for operation in [
         Operation::WorkspaceRemove,
-        Operation::RunDecide,
-        Operation::RunResume,
-        Operation::RunReapClose,
         Operation::RunRecover,
         Operation::RunKill,
         Operation::SwarmJoin,
         Operation::SwarmState,
-        Operation::SwarmWake,
         Operation::SwarmMonitorWake,
         Operation::RunSend,
         Operation::AuthorityIssue,
@@ -277,12 +269,12 @@ fn delegation_checks_can_delegate_then_can_grant_delegation_for_privileged_targe
     );
     assert_eq!(
         delegation_verdict(Role::Planner, None, WorkRole::Executor),
-        DelegationVerdict::Allowed,
-        "a record without work_role reads as its permission word"
+        DelegationVerdict::Denied { key: ACTION_CAN_DELEGATE },
+        "a record without work_role cannot delegate"
     );
     assert_eq!(
         delegation_verdict(Role::Planner, None, WorkRole::Planner),
-        DelegationVerdict::Denied { key: ACTION_CAN_GRANT_DELEGATION }
+        DelegationVerdict::Denied { key: ACTION_CAN_DELEGATE }
     );
 }
 
@@ -330,7 +322,6 @@ fn architect_delegates_planner_and_researcher_stays_a_read_only_subagent() {
         Operation::WorkspaceCreate,
         Operation::WorkspaceMerge,
         Operation::WorkspaceRemove,
-        Operation::RunDecide,
     ] {
         assert!(!holds(researcher, denied), "researcher must not hold {}", denied.name());
     }
@@ -549,8 +540,6 @@ fn a_later_attach_changes_nothing_in_the_record() {
 #[test]
 fn rejects_legacy_control_and_lease_fields_at_boundary() {
     for field in [
-        "needs_human",
-        "needsHuman",
         "panel",
         "survival",
         "reclaim_policy",

@@ -250,17 +250,12 @@ fn worktree_provisioning_reference_documents_provisioning_and_cleanup_contracts(
         "advisory_diagnostics",
         "git worktree remove",
         "torcho workspace create",
-        "workspace.cleanup_output",
         "DiscardAuthorization",
         "needs_authority",
         "provisioning-receipts.json",
     ] {
         assert!(WORKTREE_PROVISIONING.contains(needle), "worktree provisioning reference misses {needle:?}");
     }
-    assert!(
-        !WORKTREE_PROVISIONING.contains("needs_human"),
-        "worktree provisioning reference must use needs_authority instead of needs_human"
-    );
     assert!(
         WORKTREE_PROVISIONING.len() <= 32_768,
         "worktree provisioning reference bytes: {}",

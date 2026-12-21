@@ -1,9 +1,7 @@
 use super::cli_seconds;
 use crate::orchestration::occupancy::AdvisoryDiagnostic;
 use crate::orchestration::types::{CheckoutMode, PreservedLink, ProvisioningReceipt};
-use crate::orchestration::workspace::{DiscardAuthorization, OutputReferenceState, RetentionPolicy};
 use schemars::JsonSchema;
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 pub use crate::api::orchestration::batch_read::{
@@ -18,16 +16,6 @@ fn parse_checkout_mode(raw: &str) -> Result<CheckoutMode, String> {
     }
 }
 
-fn parse_json_arg<T: DeserializeOwned>(raw: &str) -> Result<T, String> {
-    let trimmed = raw.trim();
-    let payload = if let Some(path) = trimmed.strip_prefix('@') {
-        std::fs::read_to_string(path).map_err(|e| format!("cannot read {path:?}: {e}"))?
-    } else {
-        trimmed.to_string()
-    };
-    serde_json::from_str(&payload).map_err(|e| format!("invalid JSON argument: {e}"))
-}
-
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
 pub struct WorkspaceCreateParams {
     /// The repository checkout to register and branch worktrees from.
@@ -39,38 +27,6 @@ pub struct WorkspaceCreateParams {
     /// The base ref a new branch starts from.
     pub base: String,
     /// The worktrees root; omitted uses the daemon's default root.
-    #[arg(long)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub root: Option<String>,
-    /// Override tracked checkout mode (`full` or `sparse`).
-    #[arg(long, value_parser = parse_checkout_mode)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub checkout_mode: Option<CheckoutMode>,
-    /// Stable run or task partition key for `per-task` writable shared outputs.
-    #[arg(long)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub run_id: Option<String>,
-    /// Repository-relative write-domain path or glob (repeatable; used in `sparse` checkout mode).
-    #[arg(long = "write-domain")]
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub write_domains: Vec<String>,
-    #[arg(skip)]
-    pub caller: Option<String>,
-    #[arg(skip)]
-    pub coordinator_token: Option<String>,
-    #[arg(skip)]
-    pub run_capability: Option<String>,
-    #[arg(skip)]
-    pub run_generation: Option<u64>,
-}
-
-#[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
-pub struct WorkspaceProvisionPlanParams {
-    /// The repository checkout to inspect without mutating disk.
-    pub checkout: String,
-    /// Candidate workspace name under the root.
-    pub name: String,
-    /// Optional worktrees root override inside the configured `worktree_root`.
     #[arg(long)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub root: Option<String>,
@@ -197,36 +153,6 @@ pub struct MergeResult {
 pub struct WorkspaceRemoveParams {
     pub workspace_id: String,
     pub target: String,
-    #[arg(skip)]
-    pub caller: Option<String>,
-    #[arg(skip)]
-    pub coordinator_token: Option<String>,
-    #[arg(skip)]
-    pub run_capability: Option<String>,
-    #[arg(skip)]
-    pub run_generation: Option<u64>,
-}
-
-#[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
-pub struct WorkspaceCleanupOutputParams {
-    /// Canonical or recorded path of the external `per-task` output directory to clean up.
-    pub output_path: String,
-    /// Expected reference CAS version (defaults to 0).
-    #[arg(long, default_value_t = 0)]
-    #[serde(default)]
-    pub expected_cas_version: u64,
-    /// Reference state snapshot as JSON or `@<file>` for CAS verification (defaults to empty state at version 0).
-    #[arg(long = "reference-state", value_parser = parse_json_arg::<OutputReferenceState>)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reference_state: Option<OutputReferenceState>,
-    /// Explicit versioned retention policy as JSON or `@<file>`.
-    #[arg(long = "retention-policy", value_parser = parse_json_arg::<RetentionPolicy>)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub retention_policy: Option<RetentionPolicy>,
-    /// Signed unexpired `DiscardAuthorization` as JSON or `@<file>`.
-    #[arg(long, value_parser = parse_json_arg::<DiscardAuthorization>)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub authorization: Option<DiscardAuthorization>,
     #[arg(skip)]
     pub caller: Option<String>,
     #[arg(skip)]
@@ -522,11 +448,6 @@ pub struct DelegateParams {
     #[schemars(skip)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub panel: Option<serde_json::Value>,
-    /// Legacy control field rejected at this boundary; use `needs_authority`.
-    #[arg(skip)]
-    #[schemars(skip)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub needs_human: Option<serde_json::Value>,
     /// Path to a strict allowlist role JSON file (fourth template source).
     #[arg(long = "role-file")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1333,27 +1254,6 @@ pub struct SwarmWakeResult {
 }
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
-pub struct SwarmWakeParams {
-    /// Board id.
-    pub board_id: String,
-    /// Sequence number of an already-persisted message to re-wake.
-    #[arg(long)]
-    pub seq: u64,
-    /// Explicit target member name (repeatable); defaults to the message mentions.
-    #[arg(long = "to")]
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub to: Vec<String>,
-    #[arg(skip)]
-    pub coordinator_token: Option<String>,
-    #[arg(skip)]
-    pub caller: Option<String>,
-    #[arg(skip)]
-    pub run_capability: Option<String>,
-    #[arg(skip)]
-    pub run_generation: Option<u64>,
-}
-
-#[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
 pub struct SwarmWaitParams {
     /// Board id.
     pub board_id: String,
@@ -1453,42 +1353,6 @@ pub struct SwarmMonitorResult {
     pub report: crate::orchestration::swarm::MonitorFacts,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nudge: Option<SwarmMonitorNudge>,
-}
-
-#[derive(clap::Args, Serialize, Deserialize, JsonSchema, Clone, Debug)]
-pub struct AgentChildrenParams {
-    /// Parent agent UUID whose direct children are listed.
-    pub parent_agent_uuid: String,
-    /// Optional status filter (created, ready, idle, active, retiring, retired, failed, quarantined).
-    #[arg(long)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub status: Option<String>,
-    /// Opt in to full persisted AgentRow details instead of compact default summary.
-    #[arg(long)]
-    #[serde(default)]
-    pub verbose: bool,
-}
-
-#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
-pub struct AgentChildrenResult {
-    pub parent_agent_uuid: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub children: Vec<crate::orchestration::collab::CompactAgentSummary>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub details: Vec<crate::orchestration::core_sm::AgentRow>,
-}
-
-#[derive(clap::Args, Serialize, Deserialize, JsonSchema, Clone, Debug)]
-pub struct AgentParentParams {
-    /// Child agent UUID whose parent pointer is queried.
-    pub agent_uuid: String,
-}
-
-#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
-pub struct AgentParentResult {
-    pub agent_uuid: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent: Option<crate::orchestration::collab::CompactAgentSummary>,
 }
 
 fn default_decision_ttl_seconds() -> u64 {

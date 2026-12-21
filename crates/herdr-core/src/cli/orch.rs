@@ -70,11 +70,6 @@ enum Cmd {
         #[command(subcommand)]
         action: AuthorityCmd,
     },
-    /// Query persisted Agent parent-child relationships (compact by default).
-    Agent {
-        #[command(subcommand)]
-        action: super::core_sm::AgentCmd,
-    },
     /// Static decision trees: register, start a cursor on a node, answer, escalate, tick timeouts, status.
     Decision {
         #[command(subcommand)]
@@ -649,7 +644,6 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
             HandoffCmd::Launch(p) => one(&paths, "handoff.launch", to(&p))?,
             HandoffCmd::Cancel(p) => one(&paths, "handoff.cancel", to(&p))?,
         },
-        Cmd::Agent { action } => super::core_sm::run_agent(&paths, action)?,
         Cmd::Decision { action } => super::core_sm::run_decision(&paths, action)?,
         Cmd::Group { action } => super::core_sm::run_group(&paths, action)?,
         Cmd::Doctor(args) => doctor(&paths, args)?,
@@ -1469,8 +1463,8 @@ mod tests {
     use clap::CommandFactory;
 
     /// The verb-to-method map the acceptance check proves: every verb names
-    /// exactly one method from the api table, and every orchestration method
-    /// is reached except lease.acquire, which dispatch calls itself.
+    /// exactly one method from the api table; aggregate RPCs without their own
+    /// verb are listed as exceptions in the test.
     fn verb_methods() -> Vec<(String, &'static str)> {
         vec![
             ("delegate".into(), "run.delegate"),
@@ -1496,8 +1490,6 @@ mod tests {
             ("group state".into(), "swarm.state"),
             ("group wait".into(), "swarm.wait"),
             ("group monitor".into(), "swarm.monitor"),
-            ("agent children".into(), "agent.children"),
-            ("agent parent".into(), "agent.parent"),
             ("decision tree-put".into(), "decision.tree_put"),
             ("decision start".into(), "decision.start"),
             ("decision answer".into(), "decision.answer"),
@@ -1595,15 +1587,7 @@ mod tests {
                 || m.starts_with("swarm.")
                 || *m == &"graph.list"
         }) {
-            if matches!(
-                *method,
-                "workspace.preflight"
-                    | "workspace.provision_plan"
-                    | "workspace.cleanup_output"
-                    | "swarm.wake"
-                    | "run.get"
-                    | "run.read"
-            ) {
+            if matches!(*method, "workspace.preflight" | "run.get" | "run.read") {
                 continue;
             }
             assert!(mapped.contains(method), "method {method} has no verb");

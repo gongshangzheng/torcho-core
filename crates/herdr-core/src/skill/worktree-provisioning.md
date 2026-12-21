@@ -104,11 +104,10 @@ without mutating disk:
 runs preflight and removal in one command. `torcho workspace remove <workspace_id> <target>`
 delegates physical deletion strictly to `git worktree remove` (never custom recursive delete), keeping
 shared roots and external `per-task` outputs (`results/<run_id>/`) intact by
-default. Removing a `per-task` output requires explicit cleanup through the
-`workspace.cleanup_output` RPC after CAS-verified zero
+default. Per-task output directories are preserved; deleting one requires
+explicit out-of-band cleanup after CAS-verified zero
 `EvidenceRecord`/`ArtifactRef` holds, an explicit versioned retention policy,
-and a signed unexpired `DiscardAuthorization` (verified against
-`TORCHO_DISCARD_SIGNING_KEY` or the daemon coordinator authority digest).
+and a signed unexpired `DiscardAuthorization`.
 Missing, expired, revoked, or mismatched authority fails closed with
 `wait_reason=needs_authority`.
 

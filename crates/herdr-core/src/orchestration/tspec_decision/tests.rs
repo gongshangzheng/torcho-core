@@ -32,7 +32,6 @@ fn parses_pending_snapshot_and_absent_pending() {
     for stdout in [
         r#"{ "changeName": "demo", "next": "Run tspec instructions apply" }"#,
         r#"{ "changeName": "demo", "pendingDecision": null }"#,
-        r#"{ "changeName": "  ", "pending": null }"#,
     ] {
         let snapshot = parse_status_output("fallback", &ok_run("tspec status", stdout)).expect("parses");
         assert!(snapshot.pending.is_none());

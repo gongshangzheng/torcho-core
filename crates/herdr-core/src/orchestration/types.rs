@@ -116,8 +116,7 @@ impl WorktreeHolderKey {
     }
 }
 
-/// Node waiting reason for privileged intervention; `needs_human` is disallowed
-/// by the 2d3a35f contract so callers must record `needs_authority`.
+/// Node waiting reason for privileged intervention; callers record `needs_authority`.
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum WaitReason {

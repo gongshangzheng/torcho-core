@@ -874,7 +874,7 @@ pub fn member_not_found(name: &str, board_id: &str) -> RpcError {
     RpcError::new(
         "member_not_found",
         format!("swarm member {name:?} is not registered on board {board_id:?}"),
-        format!("run `torcho swarm roster {board_id}` or join it with `torcho swarm join {board_id} --name {name}`"),
+        format!("run `torcho group roster {board_id}` or join it with `torcho group join {board_id} --name {name}`"),
     )
 }
 
@@ -1021,7 +1021,7 @@ pub fn resolve_wake_targets(mentions: &[String], author: &str, members: &[Member
 
 pub fn wake_notice(board_id: &str, seq: u64, author: &str, member: &str) -> String {
     format!(
-        "[swarm] board {board_id} #{seq} from {author} for @{member}: run `torcho swarm wait {board_id} --member {member} --since {} --all-messages`",
+        "[swarm] board {board_id} #{seq} from {author} for @{member}: run `torcho group wait {board_id} --member {member} --since {} --all-messages`",
         seq.saturating_sub(1)
     )
 }
@@ -1033,7 +1033,7 @@ pub fn stall_nudge_body(input: &StallNudgeInput) -> String {
         .unwrap_or_else(|| "an unknown time".into());
     let catch_up = if input.anchor_seq > 0 {
         format!(
-            " Run `torcho swarm wait {} --member {} --since {} --all-messages` and move the work forward.",
+            " Run `torcho group wait {} --member {} --since {} --all-messages` and move the work forward.",
             input.board_id,
             input.target,
             input.anchor_seq - 1

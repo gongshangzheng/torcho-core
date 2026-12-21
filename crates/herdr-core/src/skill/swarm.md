@@ -91,7 +91,7 @@ Permissions follow the orchestration operation table. A run terminal's
 coordinator token, and a bound non-coordinator caller suppresses a coordinator
 token; `--caller` alone grants nothing. Coordinator credentials
 (`TORCHO_COORDINATOR_TOKEN` or the coordinator token file) or a coordinator-role
-run capability hold `swarm.join`, `swarm.state`, `swarm.wake`, and
+run capability hold `swarm.join`, `swarm.state`, and
 `swarm.monitor --wake`, in addition to every worker row. A worker or planner run
 capability, or a worker caller without coordinator credentials, may `swarm.post`
 and `swarm.wait` for board participation, and may read `roster` and read-only

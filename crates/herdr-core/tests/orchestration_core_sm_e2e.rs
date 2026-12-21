@@ -100,18 +100,6 @@ fn core_sm_rpcs_enforce_compact_queries_decision_tree_exits_affinity_and_cas_cla
     start(&s);
     let mut conn = long_conn(&s);
 
-    let children = conn.call(1, "agent.children", json!({"parent_agent_uuid": "parent-1", "status": "active"}));
-    let list = children["result"]["children"].as_array().expect("compact children");
-    assert_eq!(list.len(), 1, "{children}");
-    assert_eq!(list[0]["id"], "child-1");
-    assert!(children["result"].get("details").is_none(), "compact mode omits details: {children}");
-
-    let verbose = conn.call(2, "agent.children", json!({"parent_agent_uuid": "parent-1", "verbose": true}));
-    assert_eq!(verbose["result"]["details"].as_array().expect("details").len(), 2, "{verbose}");
-
-    let parent = conn.call(3, "agent.parent", json!({"agent_uuid": "child-1"}));
-    assert_eq!(parent["result"]["parent"]["id"], "parent-1", "{parent}");
-
     let missing_gate = conn.call(
         4,
         "group.create",
@@ -244,6 +232,6 @@ fn core_sm_rpcs_refuse_legacy_runs_json_closed() {
     std::fs::write(dir.join("runs.json"), b"{}").unwrap();
     start(&s);
     let mut conn = long_conn(&s);
-    let reply = conn.call(1, "agent.children", json!({"parent_agent_uuid": "parent-1"}));
+    let reply = conn.call(1, "decision.status", json!({"node_uuid": "node-1"}));
     assert_eq!(reply["error"]["data"]["kind"], "legacy_format_refused", "{reply}");
 }

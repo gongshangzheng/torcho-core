@@ -291,11 +291,7 @@ fn checker_catches_drift_without_treating_program_arguments_as_hc_flags() {
 fn torcho_skill_help_and_supervision_examples_are_current() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let reference = torcho_reference();
-    for example in [
-        "torcho agent children planner-1",
-        "torcho agent parent worker-1",
-        "torcho decision answer --node node-1 --slug proceed",
-    ] {
+    for example in ["torcho decision answer --node node-1 --slug proceed"] {
         assert!(check_torcho_span(example, &reference).is_ok(), "{example}");
     }
     for path in [

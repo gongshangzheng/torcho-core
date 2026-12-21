@@ -257,7 +257,7 @@ fn single_line_truncated(text: &str, max_chars: usize) -> String {
     out
 }
 
-/// Default low-token payload returned by `agent.children` without `--verbose`.
+/// Default low-token payload for child agent summaries without detailed rows.
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
 pub struct CompactAgentSummary {
     pub id: String,
