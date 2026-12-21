@@ -3,7 +3,7 @@
 # Creates a self-signed local Code Signing certificate in the user's default
 # (login) keychain so scripts/install-local.sh produces builds with a stable
 # Developer ID-like identity. That prevents macOS TCC from forgetting
-# Herdr Core.app across rebuilds on removable volumes.
+# Torcho Core.app across rebuilds on removable volumes.
 #
 set -euo pipefail
 

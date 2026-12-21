@@ -637,7 +637,7 @@ Swap this hc for a local build and restart (terminals keep running). Network upd
 Usage: hc update [OPTIONS]
 
 Options:
-      --from <FILE>      A local herdr-core binary or Herdr Core.app bundle to swap in
+      --from <FILE>      A local herdr-core binary or Torcho Core.app bundle to swap in
       --json             JSON output even in a terminal
       --version <X.Y.Z>  Refused while network update is disabled
       --force            With --from, allow an older version (saved state only moves forward). Does not lift the network-update refusal

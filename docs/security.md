@@ -114,11 +114,11 @@ not assume a downloaded Windows build carries a signature.
 
 macOS prebuilt archives are ad-hoc signed with identifier `dev.herdr.core` and
 are not notarized. The installer verifies the bundle seal and that identifier
-with the system `codesign` before installing `Herdr Core.app`. A browser
+with the system `codesign` before installing `Torcho Core.app`. A browser
 download carries the quarantine attribute; remove it before launching:
 
 ```sh
-xattr -dr com.apple.quarantine "/path/to/Herdr Core.app"
+xattr -dr com.apple.quarantine "/path/to/Torcho Core.app"
 ```
 
 To keep a stable privacy identity, use the source build route with
@@ -129,7 +129,7 @@ again after an upgrade. Review or reset grants under System Settings, Privacy &
 Security. [macOS signing](../distribution/macos-signing.md) gives the complete
 steps.
 
-On macOS, a release that ships `Herdr Core.app` installs as that bundle when hc
+On macOS, a release that ships `Torcho Core.app` installs as that bundle when hc
 is installed under your home folder and not as root. As root or outside your
 home folder, the installer places the plain `herdr-core` and `torcho`
 executables, checked by SHA-256 and the bundle check where applicable. Bundles
