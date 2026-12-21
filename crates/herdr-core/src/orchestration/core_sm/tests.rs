@@ -117,6 +117,64 @@ fn node_matrix_covers_all_pairs_verifying_gate_and_no_self_verification() {
 }
 
 #[test]
+fn handoff_continues_same_attempt_and_rejects_stale_intents() {
+    let mut row = NodeRow {
+        node_uuid: "node-1".into(),
+        handle: "n1".into(),
+        revision: 4,
+        state: NodeState::Active,
+        attempt: 3,
+        queue_reservation: Some(QueueReservation { agent_uuid: "source".into(), admission_id: "old".into() }),
+        wait: None,
+        acceptance_gate: Some("test".into()),
+        code_writers: ["source".to_string()].into_iter().collect(),
+        deterministic_receipt: None,
+    };
+    for (node, attempt, token) in [("other", 3, "handoff-1"), ("node-1", 2, "handoff-1"), ("node-1", 3, "old")] {
+        assert_eq!(
+            validate_handoff_intent(&row, node, attempt, token, "handoff-1").unwrap_err().kind,
+            KIND_STALE_INTENT
+        );
+    }
+    validate_handoff_intent(&row, "node-1", 3, "handoff-1", "handoff-1").unwrap();
+    let released = transition_handoff_release(row.state).unwrap();
+    assert_eq!(released.next_state, NodeState::Ready);
+    assert!(!released.increment_attempt && !released.emit_head_ended && !released.emit_remove_queued_node);
+    row.state = released.next_state;
+    row.queue_reservation = Some(QueueReservation { agent_uuid: "target".into(), admission_id: "new".into() });
+    let ctx = NodeTransitionContext {
+        queue_head_matches: true,
+        queue_entry_token_matches: true,
+        agent_ready_or_idle: true,
+        queue_membership_count: 1,
+        ..Default::default()
+    };
+    let resumed = transition_handoff_resume(row.state, &ctx).unwrap();
+    assert_eq!(resumed.next_state, NodeState::Active);
+    assert!(!resumed.increment_attempt);
+    row.state = resumed.next_state;
+    assert_eq!(row.attempt, 3);
+    assert!(row.code_writers.contains("source"));
+    assert_eq!(row.acceptance_gate.as_deref(), Some("test"));
+    apply_node_event(&mut row, NodeEvent::NormalTurnEnd, &ctx).unwrap();
+    assert_eq!(
+        apply_node_event(
+            &mut row,
+            NodeEvent::VerificationPassed,
+            &NodeTransitionContext { actor_agent_uuid: Some("source".into()), ..Default::default() },
+        )
+        .unwrap_err()
+        .kind,
+        KIND_SELF_VERIFICATION_DENIED
+    );
+    assert!(transition_handoff_resume(NodeState::Ready, &NodeTransitionContext::default()).is_err());
+    assert!(transition_handoff_release(NodeState::Cancelled).is_err());
+    let lost = transition_node(NodeState::Active, NodeEvent::ExecutorLost, &ctx).unwrap();
+    assert_eq!(lost.next_state, NodeState::Ready);
+    assert!(lost.increment_attempt);
+}
+
+#[test]
 fn agent_matrix_keeps_retired_sole_terminal_and_defaults_visible() {
     assert_eq!(AgentState::ALL.len(), 8);
     assert_eq!(AgentEvent::ALL.len(), 12);

@@ -275,6 +275,43 @@ pub fn transition_node(
     }
 }
 
+pub fn validate_handoff_intent(
+    row: &NodeRow,
+    node_uuid: &str,
+    attempt: u32,
+    token: &str,
+    current_token: &str,
+) -> Result<(), RpcError> {
+    if row.node_uuid != node_uuid || row.attempt != attempt || token.is_empty() || token != current_token {
+        return Err(RpcError::new(
+            KIND_STALE_INTENT,
+            "handoff intent does not match current Node execution",
+            "ignore stale intent without mutating Node state",
+        ));
+    }
+    Ok(())
+}
+
+pub fn transition_handoff_release(state: NodeState) -> Result<NodeTransition, RpcError> {
+    if state != NodeState::Active {
+        return Err(invalid_transition("node", state.name(), "handoff_release"));
+    }
+    Ok(NodeTransition {
+        next_state: NodeState::Ready,
+        increment_attempt: false,
+        emit_head_ended: false,
+        emit_remove_queued_node: false,
+        clear_wait: false,
+        record_receipt: false,
+    })
+}
+
+pub fn transition_handoff_resume(state: NodeState, ctx: &NodeTransitionContext) -> Result<NodeTransition, RpcError> {
+    let mut transition = transition_node(state, NodeEvent::Activate, ctx)?;
+    transition.increment_attempt = false;
+    Ok(transition)
+}
+
 /// Applies `transition_node` with no-self-verification enforced against `row.code_writers`.
 pub fn apply_node_event(
     row: &mut NodeRow,
