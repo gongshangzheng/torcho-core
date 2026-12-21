@@ -83,7 +83,7 @@
 不派发进程；与 ~torcho~ 的耦合只限于 CLI 与 JSON 契约，不导入源码，也不直接
 读取内部状态文件。
 
-** ~hc~ / ~herdr~（终端运行时与操控面）
+** ~hc~ / ~torcho~（终端运行时与操控面）
 
 终端运行时由 ~hc --skill~ 的终端手册负责：程序在终端中保持存活，支持
 ~hc run~、~hc send~、~hc read~、~hc wait~、~hc put~、~hc kill~、~hc rm~ 与
@@ -94,7 +94,7 @@
 事实不可观察而停放。
 
 窗口、标签页、分屏窗格、布局拓扑与 mod 属于 ~herdr-app --skill~；两个命令面
-都不复制窗口手册。Herdr 桌面宿主不承担仓库 worktree 生命周期规则，也不做
+都不复制窗口手册。Torcho 桌面宿主不承担仓库 worktree 生命周期规则，也不做
 多任务派发仲裁。
 
 ** ~orca-cli~（Orca 桌面终端、文件夹上下文、浏览器与原生原语）
@@ -122,7 +122,7 @@ tspec 驱动的跨 worktree 任务运行、写作用域与资源仲裁、租约�
 | ~direct~ | 主控会话层 | 单工作区读写、本地小改、任务拆解与最终验收 | 不为多任务并行做冲突仲裁，不跳过 worktree 与租约门禁 |
 | ~torcho~ | 监督运行与工作区层 | 运行准入与记录、worktree 生命周期、写租约、验收命令、人工裁定、交接、恢复与收割、skill 安装自查 | 不存 tspec 规格正文，不写任务状态，不提供波次命令，不自动解冲突 |
 | ~tspec~ | 规格与任务真源层 | 规格与变更文档、~tasks.org~ 任务树、依赖、状态与证据 CLI | 不拥有 worktree 生命周期、租约与 worker 进程启动 |
-| ~hc~ / ~herdr~ | 终端与桌面宿主层 | 终端的启动、对话、等待、读取、清理与远端执行；Herdr 窗口与布局由 ~herdr-app~ 负责 | 不替代 ~torcho workspace~ 管理 worktree，不替代 ~torcho delegate~ 做任务图准入 |
+| ~hc~ / ~torcho~ | 终端与桌面宿主层 | 终端的启动、对话、等待、读取、清理与远端执行；Torcho 窗口与布局由 ~herdr-app~ 负责 | 不替代 ~torcho workspace~ 管理 worktree，不替代 ~torcho delegate~ 做任务图准入 |
 | ~orca-cli~ | Orca 宿主资源层 | Orca 终端、文件夹上下文、worktree 评论、内置浏览器、远端环境通道 | 不绕过 ~torcho workspace~ 与租约混用裸 ~git worktree~ 或另一套元数据 |
 | ~orchestration~ | Orca 原生监督层 | Orca 多 worker 监督循环、~ask~ / ~reply~ 门与跨 agent 召唤 | 不直接消费 ~tasks.org~ 取代 ~torcho~，不写 tspec 证据 |
 
