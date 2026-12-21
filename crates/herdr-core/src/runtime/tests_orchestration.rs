@@ -298,7 +298,13 @@ fn startup_reconciles_before_admission() {
     // The same records with the fact withheld: every leaf is refused by name.
     let withheld = {
         let st = core.lock();
-        let facts = Facts::gather(&st, false, now_ms(), BTreeMap::new());
+        let facts = Facts::gather(
+            &st,
+            false,
+            now_ms(),
+            BTreeMap::new(),
+            &crate::orchestration::authority::AuthorityStore::new(),
+        );
         let graphs = BTreeMap::from([(
             "c".to_string(),
             graph::read(&graph::Target { checkout: &root, change: "c" }, runner).map(|leaves| graph::GraphFacts {
@@ -331,7 +337,13 @@ fn startup_reconciles_before_admission() {
     let plan = {
         let st = core.lock();
         let now = now_ms();
-        let facts = Facts::gather(&st, core.startup_reconciled(), now, BTreeMap::new());
+        let facts = Facts::gather(
+            &st,
+            core.startup_reconciled(),
+            now,
+            BTreeMap::new(),
+            &crate::orchestration::authority::AuthorityStore::new(),
+        );
         admission::plan(&targets, &facts, &graphs, &[], &sample(facts.live_run_terminals(), now))
     };
     assert!(plan.targets[0].refusal.is_none(), "admission resumes after the reconcile: {:?}", plan.targets[0].refusal);

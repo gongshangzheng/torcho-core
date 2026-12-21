@@ -23,10 +23,16 @@ pub(super) async fn plan_target(
             .unwrap_or_default()
     };
     let now = now_ms();
+    let authority = load_authority_store(&orch_dir(core))?;
     let (facts, live_terminals) = {
         let st = core.lock();
-        let facts =
-            crate::orchestration::admission::Facts::gather(&st, core.startup_reconciled(), now, BTreeMap::new());
+        let facts = crate::orchestration::admission::Facts::gather(
+            &st,
+            core.startup_reconciled(),
+            now,
+            BTreeMap::new(),
+            &authority,
+        );
         let live = facts.live_run_terminals();
         (facts, live)
     };
@@ -55,6 +61,7 @@ pub(super) async fn plan_target(
             ready: Vec::new(),
             not_admitted: Vec::new(),
             refusal: None,
+            agent_scopes: BTreeMap::new(),
         }
     });
     Ok((target, plan.runs))
@@ -491,16 +498,24 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
     let task_key = mode.task_key();
 
     let sample_now = now_ms();
+    let authority = load_authority_store(&orch_dir(core))?;
     let live_terminals = {
         let st = core.lock();
-        crate::orchestration::admission::Facts::gather(&st, core.startup_reconciled(), sample_now, BTreeMap::new())
-            .live_run_terminals()
+        crate::orchestration::admission::Facts::gather(
+            &st,
+            core.startup_reconciled(),
+            sample_now,
+            BTreeMap::new(),
+            &authority,
+        )
+        .live_run_terminals()
     };
     let sample = crate::orchestration::admission::sample::local_async(live_terminals, sample_now).await;
 
     let run_id = crate::platform::random_hex();
     let attempt = 1;
 
+    let authority = load_authority_store(&orch_dir(core))?;
     let (reused_workspace, mut reserve_guard) = {
         let mut st = core.lock();
         if !core.startup_reconciled() {
@@ -523,7 +538,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             DelegateMode::OpenSpec { change, leaf_id } => {
                 let repo = st.orchestration.workspaces.register_repository_with_common_dir(&common, now_ms())?;
                 let now = now_ms();
-                let facts = crate::orchestration::admission::Facts::gather(&st, true, now, BTreeMap::new());
+                let facts = crate::orchestration::admission::Facts::gather(&st, true, now, BTreeMap::new(), &authority);
                 let plan = crate::orchestration::admission::plan(
                     &[crate::orchestration::admission::Target {
                         repo_id: repo.repo_id,
@@ -585,7 +600,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                     ));
                 }
                 let now = now_ms();
-                let facts = crate::orchestration::admission::Facts::gather(&st, true, now, BTreeMap::new());
+                let facts = crate::orchestration::admission::Facts::gather(&st, true, now, BTreeMap::new(), &authority);
                 let candidate = crate::orchestration::admission::DirectCandidate {
                     repo_id,
                     task_id: task_id.clone(),
@@ -626,7 +641,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                     st.orchestration.workspaces.register_repository_with_common_dir(&common, now_ms())?.repo_id
                 };
                 let now = now_ms();
-                let facts = crate::orchestration::admission::Facts::gather(&st, true, now, BTreeMap::new());
+                let facts = crate::orchestration::admission::Facts::gather(&st, true, now, BTreeMap::new(), &authority);
                 let claims: Vec<crate::orchestration::admission::ChainClaim> = steps
                     .iter()
                     .map(|step| crate::orchestration::admission::ChainClaim {

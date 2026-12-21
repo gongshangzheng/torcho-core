@@ -852,6 +852,28 @@ pub fn report(
     };
     for leaf in leaves {
         let startable = startable(leaf);
+        let claim_snapshot = crate::orchestration::run::ClaimSnapshot::from_graph(&Claim::of(leaf));
+        let claimable_by: Vec<String> = result
+            .agent_scopes
+            .iter()
+            .filter(|(_, scope)| {
+                !matches!(scope, crate::orchestration::authority::WriteScope::Empty)
+                    && crate::orchestration::dispatch_scope::write_scope_covers(scope, &claim_snapshot).is_ok()
+            })
+            .map(|(agent, _)| agent.clone())
+            .collect();
+        let out_of_scope = if startable && claimable_by.is_empty() {
+            result
+                .agent_scopes
+                .values()
+                .filter(|scope| !matches!(scope, crate::orchestration::authority::WriteScope::Empty))
+                .find_map(|scope| {
+                    crate::orchestration::dispatch_scope::write_scope_covers(scope, &claim_snapshot).err()
+                })
+                .map(|violation| violation.to_string())
+        } else {
+            None
+        };
         let admitted = result.ready.iter().find(|admission| admission.leaf == leaf.id);
         let held = result.not_admitted.iter().find(|held| held.leaf == leaf.id);
         let run = runs.iter().find(|run| {
@@ -862,6 +884,7 @@ pub fn report(
             Some(crate::orchestration::core_sm::NodeState::Waiting) => "waiting",
             Some(crate::orchestration::core_sm::NodeState::Verifying) => "verifying",
             Some(state) if !state.is_terminal() => "running",
+            _ if startable && out_of_scope.is_some() => "out_of_scope",
             _ if startable => "ready",
             _ => match leaf.state.as_str() {
                 "DONE" => "done",
@@ -902,6 +925,8 @@ pub fn report(
             slot: admitted.map(|admission| admission.slot),
             role: Some(leaf.task_role.clone().unwrap_or_else(|| "worker".to_string())),
             driver: leaf.driver.clone(),
+            claimable_by,
+            out_of_scope,
         });
     }
     let counts = &mut report.counts;
@@ -914,6 +939,7 @@ pub fn report(
         counts.blocked += usize::from(row.readiness == "blocked");
         counts.running += usize::from(row.readiness == "running");
         counts.parked += usize::from(row.readiness == "parked" || row.readiness == "needs_authority");
+        counts.out_of_scope += usize::from(row.readiness == "out_of_scope");
     }
     report
 }
@@ -1043,6 +1069,12 @@ pub struct LeafReport {
     pub role: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub driver: Option<String>,
+    /// Agents whose write scope covers this leaf's claim, by agent uuid.
+    #[serde(default)]
+    pub claimable_by: Vec<String>,
+    /// Why no agent can claim this leaf when its claim lies outside every scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub out_of_scope: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, Default, PartialEq)]
@@ -1055,6 +1087,7 @@ pub struct Counts {
     pub blocked: usize,
     pub running: usize,
     pub parked: usize,
+    pub out_of_scope: usize,
 }
 
 /// The `graph.list` answer: one row per leaf, the counts, and the refusals that

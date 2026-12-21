@@ -533,6 +533,7 @@ fn held_plan() -> crate::orchestration::admission::TargetResult {
             conflict: None,
         }],
         refusal: None,
+        agent_scopes: BTreeMap::new(),
     }
 }
 
@@ -630,6 +631,7 @@ fn report_marks_a_direct_holder_without_a_direct_row() {
             conflict: Some(conflict),
         }],
         refusal: None,
+        agent_scopes: BTreeMap::new(),
     };
     let direct_run = LiveRun {
         run_id: "directrun1".into(),
@@ -790,4 +792,43 @@ async fn memoized_caches_successes_but_never_failures() {
         assert!(result.is_err());
     }
     assert_eq!(fail_calls.load(std::sync::atomic::Ordering::SeqCst), 2, "failures are never cached");
+}
+
+#[test]
+fn report_names_claimable_agents_and_counts_out_of_scope_separately() {
+    let leaves = vec![
+        leaf("1.1", &["crates/a.rs"], &[]),
+        leaf("1.2", &["docs/a.md"], &[]),
+        leaf("1.3", &["docs/b.md"], &[]),
+    ];
+    let source = Ok(GraphFacts { leaves, accepted: Ok(()) });
+    let result = crate::orchestration::admission::TargetResult {
+        repo_id: "repo1".into(),
+        change: "c".into(),
+        agent_scopes: BTreeMap::from([(
+            "agent-1".to_string(),
+            crate::orchestration::authority::WriteScope::Patterns(vec!["crates/**".into()]),
+        )]),
+        ..Default::default()
+    };
+    let scoped = report("c", "repo1", &source, &result, &[], 1_000);
+    assert_eq!(scoped.leaves.len(), 3);
+    assert_eq!(scoped.leaves[0].readiness, "ready");
+    assert_eq!(scoped.leaves[0].claimable_by, vec!["agent-1".to_string()]);
+    assert_eq!(scoped.leaves[0].out_of_scope, None);
+    for (index, path) in [(1usize, "docs/a.md"), (2, "docs/b.md")] {
+        let row = &scoped.leaves[index];
+        assert_eq!(row.readiness, "out_of_scope", "{}", row.id);
+        assert!(row.claimable_by.is_empty(), "{}", row.id);
+        let reason = row.out_of_scope.as_deref().unwrap_or_default();
+        assert!(reason.contains(path), "{reason}");
+    }
+    assert_eq!(scoped.counts.ready, 1);
+    assert_eq!(scoped.counts.out_of_scope, 2);
+    assert_eq!(scoped.counts.leaves, 3);
+
+    let unrestricted = report("c", "repo1", &source, &Default::default(), &[], 1_000);
+    assert_eq!(unrestricted.counts.ready, 3, "no agent scopes leaves readiness untouched");
+    assert_eq!(unrestricted.counts.out_of_scope, 0);
+    assert!(unrestricted.leaves.iter().all(|row| row.out_of_scope.is_none() && row.claimable_by.is_empty()));
 }

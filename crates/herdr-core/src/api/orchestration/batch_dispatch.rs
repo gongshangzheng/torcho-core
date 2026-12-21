@@ -185,6 +185,20 @@ pub(super) fn admit(
     if let Ok(sample) = context.sample {
         admission::fresh(sample, context.facts.now_ms)?;
     }
+    for item in context.items {
+        let Some(scope) = context.facts.agent_scopes.get(&item.agent_uuid) else { continue };
+        if matches!(scope, crate::orchestration::authority::WriteScope::Empty) {
+            continue;
+        }
+        let Some(claim) = batch_item_claim(item, &prepared.graphs) else { continue };
+        if let Err(violation) = crate::orchestration::dispatch_scope::write_scope_covers(scope, &claim) {
+            return Err(RpcError::new(
+                violation.kind(),
+                violation.to_string(),
+                "widen the agent write scope or pick a task inside it",
+            ));
+        }
+    }
     let plan = admission::plan_batch(
         context.items,
         context.targets,
@@ -228,6 +242,15 @@ pub(in crate::api) struct BatchDispatchRequest {
     pub caller_work_role: Option<WorkRole>,
     pub caller_terminal: Option<String>,
     pub claims: BTreeMap<TaskKey, ClaimSnapshot>,
+}
+
+fn batch_item_claim(item: &admission::BatchItem, graphs: &Graphs) -> Option<ClaimSnapshot> {
+    if let Some(claim) = &item.claim {
+        return Some(claim.clone());
+    }
+    let TaskKey::OpenSpec(change, leaf_id) = &item.key else { return None };
+    let leaf = graphs.get(change)?.as_ref().ok()?.leaves.iter().find(|leaf| leaf.id == *leaf_id)?;
+    Some(ClaimSnapshot::from_graph(&graph::Claim::of(leaf)))
 }
 
 fn validate_batch_configs(st: &crate::runtime::State, prepared: &PreparedBatch) -> Result<(), RpcError> {
@@ -557,9 +580,10 @@ async fn dispatch_prepared(
     scope: Option<&BatchScope<'_>>,
 ) -> Result<CommitOutcome, RpcError> {
     let now = crate::runtime::now_ms();
+    let authority = super::load_authority_store(&super::orch_dir(core))?;
     let live = {
         let st = core.lock();
-        let facts = Facts::gather(&st, core.startup_reconciled(), now, BTreeMap::new());
+        let facts = Facts::gather(&st, core.startup_reconciled(), now, BTreeMap::new(), &authority);
         facts.live_run_terminals()
     };
     let sample = admission::sample::local_async(live, now).await;
@@ -584,10 +608,11 @@ async fn dispatch_prepared_with_sample(
             change: change.clone(),
         })
         .collect();
+    let authority = super::load_authority_store(&super::orch_dir(core))?;
     let (facts, holdings) = {
         let st = core.lock();
         validate_batch_configs(&st, prepared)?;
-        let facts = Facts::gather(&st, core.startup_reconciled(), now, BTreeMap::new());
+        let facts = Facts::gather(&st, core.startup_reconciled(), now, BTreeMap::new(), &authority);
         let holdings = worktree_holdings(&st);
         (facts, holdings)
     };

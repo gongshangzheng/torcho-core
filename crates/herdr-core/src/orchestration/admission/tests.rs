@@ -683,7 +683,13 @@ async fn plan_writes_nothing() {
     let plan = {
         let st = core.lock();
         let now_ms = 1_000;
-        let facts = Facts::gather(&st, core.startup_reconciled(), now_ms, BTreeMap::new());
+        let facts = Facts::gather(
+            &st,
+            core.startup_reconciled(),
+            now_ms,
+            BTreeMap::new(),
+            &crate::orchestration::authority::AuthorityStore::new(),
+        );
         let sampled = Ok(sample(8_192, 0.1, 0.1, 4, Some(facts.live_run_terminals())));
         plan(
             &[Target { repo_id: "repo1".into(), checkout: root.clone(), change: "c".into() }],
@@ -1747,4 +1753,147 @@ fn mixed_openspec_and_direct_items_admit_together_in_input_order() {
     assert_eq!(plan.admitted[1].admission.key, TaskKey::OpenSpec("c".into(), "id-1.1".into()));
     assert_eq!(plan.admitted[1].admission.slot, 1);
     assert_eq!(plan.admitted[0].admission.claim, frozen(&["alpha.rs"], &[], "alpha"));
+}
+
+fn scoped_facts(scopes: &[(&str, WriteScope)]) -> Facts {
+    let mut facts = facts_of(Vec::new());
+    facts.agent_scopes = scopes.iter().map(|(agent, scope)| (agent.to_string(), scope.clone())).collect();
+    facts
+}
+
+#[test]
+fn write_scope_holds_out_of_scope_candidates_before_conflict_and_window() {
+    let facts = scoped_facts(&[("agent-1", WriteScope::Patterns(vec!["crates/**".into()]))]);
+    let targets = vec![target("c")];
+    let graphs = BTreeMap::from([(
+        "c".to_string(),
+        source(vec![leaf("1.1", &["docs/readme.md"], &[]), leaf("1.2", &["crates/x/a.rs"], &[])]),
+    )]);
+    let roomy = derive(&targets, &facts, &graphs, &Ok(sample(8_192, 0.1, 0.1, 4, Some(0))));
+    let result = &roomy.targets[0];
+    assert_eq!(result.ready.len(), 1, "{result:?}");
+    assert_eq!(result.ready[0].leaf, "id-1.2");
+    assert_eq!(result.not_admitted.len(), 1, "{result:?}");
+    let held = &result.not_admitted[0];
+    assert_eq!(held.leaf, "id-1.1");
+    assert_eq!(held.reason, HeldReason::WriteScopeOutOfScope);
+    assert_eq!(held.reason.name(), "write_scope_out_of_scope");
+    assert!(held.detail.contains("docs/readme.md"), "{}", held.detail);
+    assert!(held.conflict.is_none(), "an out-of-scope candidate never enters conflict arbitration");
+
+    let tight = derive(&targets, &facts, &graphs, &Ok(sample(1_024, 0.1, 0.1, 4, Some(0))));
+    let result = &tight.targets[0];
+    let reason_of = |leaf: &str| result.not_admitted.iter().find(|held| held.leaf == leaf).map(|held| held.reason);
+    assert_eq!(reason_of("id-1.1"), Some(HeldReason::WriteScopeOutOfScope), "write scope runs before capacity");
+    assert_eq!(reason_of("id-1.2"), Some(HeldReason::ResourcePressure));
+}
+
+#[test]
+fn write_scope_unscoped_tasks_need_whole_repository_and_read_only_agents_do_not_check() {
+    let targets = vec![target("c")];
+    let graphs = BTreeMap::from([("c".to_string(), source(vec![leaf("1.1", &[], &[])]))]);
+    let sampled = Ok(sample(8_192, 0.1, 0.1, 4, Some(0)));
+
+    let patterns = scoped_facts(&[("agent-1", WriteScope::Patterns(vec!["crates/**".into()]))]);
+    let plan = derive(&targets, &patterns, &graphs, &sampled);
+    let held = &plan.targets[0].not_admitted[0];
+    assert_eq!(held.reason, HeldReason::WriteScopeOutOfScope);
+    assert!(held.detail.contains("whole_repository"), "{}", held.detail);
+    assert!(plan.targets[0].ready.is_empty());
+
+    let whole = scoped_facts(&[("agent-1", WriteScope::WholeRepository)]);
+    let plan = derive(&targets, &whole, &graphs, &sampled);
+    assert_eq!(plan.targets[0].ready.len(), 1, "a whole_repository scope claims an unscoped leaf");
+
+    let read_only = scoped_facts(&[("agent-ro", WriteScope::Empty)]);
+    let plan = derive(&targets, &read_only, &graphs, &sampled);
+    assert_eq!(plan.targets[0].ready.len(), 1, "read-only agents do not take part in the write check");
+
+    let direct = vec![direct_candidate("alpha", &["docs/a.md"], &[], 10)];
+    let empty_graphs = BTreeMap::new();
+    let plan = derive_direct(&[], &patterns, &empty_graphs, &direct, &sampled);
+    let held = &plan.direct_not_admitted[0];
+    assert_eq!(held.reason, HeldReason::WriteScopeOutOfScope);
+    assert!(held.detail.contains("docs/a.md"), "{}", held.detail);
+    let unrestricted = derive_direct(&[], &facts_of(Vec::new()), &empty_graphs, &direct, &sampled);
+    assert_eq!(unrestricted.direct_ready.len(), 1, "no agent scopes means no scope constraint");
+}
+
+#[test]
+fn batch_items_out_of_write_scope_are_held_before_conflict_and_window() {
+    let graphs = BTreeMap::from([(
+        "c".to_string(),
+        source(vec![leaf("1.1", &["docs/a.md"], &[]), leaf("1.2", &["crates/a/x.rs"], &[])]),
+    )]);
+    let facts = scoped_facts(&[("agent-a", WriteScope::Patterns(vec!["crates/a/**".into()]))]);
+    let items = vec![item("c", "id-1.1", "agent-a", "wt-a"), item("c", "id-1.2", "agent-a", "wt-a2")];
+    let plan = derive_batch(&items, &graphs, &facts, &[], &roomy());
+    assert!(!plan.admitted());
+    assert!(plan.admitted.is_empty(), "an out-of-scope item refuses the whole batch");
+    let held = plan.held.iter().find(|held| held.key == TaskKey::OpenSpec("c".into(), "id-1.1".into())).expect("held");
+    assert_eq!(held.reason, HeldReason::WriteScopeOutOfScope);
+    assert!(held.detail.contains("docs/a.md"), "{}", held.detail);
+    assert!(held.conflict.is_none(), "no conflict arbitration for an out-of-scope item");
+
+    let tight = derive_batch(&items, &graphs, &facts, &[], &Ok(sample(1_024, 0.1, 0.1, 4, Some(0))));
+    let held = tight.held.iter().find(|held| held.key == TaskKey::OpenSpec("c".into(), "id-1.1".into())).unwrap();
+    assert_eq!(held.reason, HeldReason::WriteScopeOutOfScope, "write scope runs before capacity");
+
+    let separate = vec![item("c", "id-1.1", "agent-a", "wt-a"), item("c", "id-1.2", "agent-b", "wt-b")];
+    let uncovered = derive_batch(&separate, &graphs, &facts_of(Vec::new()), &[], &roomy());
+    assert!(uncovered.admitted(), "no agent scopes means no scope constraint: {uncovered:?}");
+}
+
+#[test]
+fn agent_scopes_gather_effective_snapshots_of_non_terminal_runs_and_skip_read_only() {
+    use crate::orchestration::authority::{
+        AuthorityDomain, GrantStatus, PermissionGrant, PermissionRule, PermissionTier,
+    };
+
+    let grant = |id: &str, agent: &str, rules: Vec<PermissionRule>| PermissionGrant {
+        grant_id: id.into(),
+        parent_grant_id: None,
+        issuer: crate::orchestration::authority::Principal::Human("owner".into()),
+        grantee: crate::orchestration::authority::Principal::Agent(agent.into()),
+        domain: AuthorityDomain::ProjectAuthority,
+        rules,
+        expires_at_ms: None,
+        budget_limit: None,
+        revocation_epoch: 0,
+        one_time: false,
+        consumed: false,
+        status: GrantStatus::Active,
+        bound_params_digest: None,
+        preset: None,
+        source: None,
+        content_digest: None,
+    };
+    let mut authority = AuthorityStore::new();
+    authority
+        .insert_root_grant(grant(
+            "g-writer",
+            "run-planner",
+            vec![PermissionRule::new("code:write", "crates/**", PermissionTier::Allow)],
+        ))
+        .unwrap();
+    authority
+        .insert_root_grant(grant("g-reader", "run-reader", vec![PermissionRule::new("repo:read", "*", PermissionTier::Allow)]))
+        .unwrap();
+    authority
+        .insert_root_grant(grant(
+            "g-finished",
+            "run-finished",
+            vec![PermissionRule::new("code:write", "crates/**", PermissionTier::Allow)],
+        ))
+        .unwrap();
+    let runs = vec![
+        run_fact("run-planner", NodeState::Active, "c", "id-1.1"),
+        run_fact("run-reader", NodeState::Active, "c", "id-1.2"),
+        run_fact("run-finished", NodeState::Completed, "c", "id-1.3"),
+    ];
+    let scopes = gather_agent_scopes(&authority, &runs, 1_000);
+    assert_eq!(scopes.len(), 1, "{scopes:?}");
+    assert_eq!(scopes["run-planner"], WriteScope::Patterns(vec!["crates/**".into()]));
+    assert!(!scopes.contains_key("run-reader"), "a read-only agent stays out of write checks");
+    assert!(!scopes.contains_key("run-finished"), "terminal runs carry no live write scope");
 }

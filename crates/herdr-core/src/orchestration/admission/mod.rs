@@ -4,10 +4,13 @@
 //! here so callers see one module.
 
 use crate::orchestration::authority::{
-    AuthorityStore, GateDecision, PermissionGrant, Principal, permission_denied_error, validate_attenuation,
+    AuthorityStore, GateDecision, PermissionGrant, Principal, WriteScope, permission_denied_error, validate_attenuation,
+    write_scope,
 };
 use crate::orchestration::core_sm::NodeState;
-use crate::orchestration::dispatch_scope::{DispatchScope, ResolvedMember};
+use crate::orchestration::dispatch_scope::{
+    DispatchScope, ResolvedMember, WriteScopeViolation, write_scope_covers,
+};
 use crate::orchestration::graph::{self, Claim, Conflict, HeldBy, Refusal};
 use crate::orchestration::role_adapters::render_permission_prompt;
 use crate::orchestration::role_config::templates::{ResolvedRoleTemplate, expand_against_parent};
@@ -265,6 +268,9 @@ pub struct Facts {
     pub live: BTreeMap<String, bool>,
     /// When each task key was first seen startable, for the order.
     pub ready_since: BTreeMap<TaskKey, u64>,
+    /// Effective write scope of each non-terminal run's agent, by agent uuid.
+    /// Read-only agents (`Empty`) stay out, so they never hold a candidate.
+    pub agent_scopes: BTreeMap<String, WriteScope>,
 }
 
 impl Facts {
@@ -273,6 +279,7 @@ impl Facts {
         startup_reconciled: bool,
         now_ms: u64,
         ready_since: BTreeMap<TaskKey, u64>,
+        authority: &AuthorityStore,
     ) -> Facts {
         let repos = st
             .orchestration
@@ -287,7 +294,7 @@ impl Facts {
             .values()
             .map(|terminal| (terminal.address.clone(), terminal.is_live() && !terminal.program_lost()))
             .collect();
-        let runs = st
+        let runs: Vec<RunFact> = st
             .orchestration
             .runs
             .runs
@@ -333,6 +340,7 @@ impl Facts {
                 }
             })
             .collect();
+        let agent_scopes = gather_agent_scopes(authority, &runs, now_ms);
         Facts {
             now_ms,
             startup_reconciled,
@@ -341,6 +349,7 @@ impl Facts {
             repos,
             live,
             ready_since,
+            agent_scopes,
         }
     }
 
@@ -366,6 +375,22 @@ impl Facts {
             None => run.workspace.as_ref().and_then(|workspace| self.repos.get(workspace)),
         }
     }
+}
+
+/// Effective write scope of every non-terminal run's agent, by agent uuid.
+/// Read-only agents (`Empty`) are left out so they take no part in checks.
+pub fn gather_agent_scopes(
+    authority: &AuthorityStore,
+    runs: &[RunFact],
+    now_ms: u64,
+) -> BTreeMap<String, WriteScope> {
+    runs.iter()
+        .filter(|run| !run.state.is_terminal())
+        .filter_map(|run| {
+            let scope = write_scope(&authority.snapshot_for(&Principal::Agent(run.run_id.clone()), now_ms));
+            (scope != WriteScope::Empty).then_some((run.run_id.clone(), scope))
+        })
+        .collect()
 }
 
 pub fn slot_occupied(run: &RunFact, live: &BTreeMap<String, bool>) -> bool {
@@ -439,6 +464,8 @@ pub enum HeldReason {
     WorktreeExclusivity,
     /// A batch item whose task key an active run already holds.
     TaskKeyHeld,
+    /// A candidate whose declared write scope no known agent can claim.
+    WriteScopeOutOfScope,
 }
 
 impl HeldReason {
@@ -455,6 +482,7 @@ impl HeldReason {
             HeldReason::ScopeViolation => "scope_violation",
             HeldReason::WorktreeExclusivity => "worktree_exclusivity",
             HeldReason::TaskKeyHeld => "task_key_held",
+            HeldReason::WriteScopeOutOfScope => "write_scope_out_of_scope",
         }
     }
 }
@@ -526,6 +554,10 @@ pub struct TargetResult {
     /// The refusal that kept this change from admitting at all: an unreadable
     /// graph, unaccepted artifacts, the sample, or the startup reconcile.
     pub refusal: Option<Refusal>,
+    /// Effective write scope per agent, so `graph::report` can name the agents
+    /// that can claim each leaf and the leaves no agent can claim.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub agent_scopes: BTreeMap<String, WriteScope>,
 }
 
 /// What a pass decided. Read-only: nothing here is a record.
@@ -586,6 +618,36 @@ impl Candidate {
     }
 }
 
+/// The write-scope hold detail for one candidate, or `None` when it may pass:
+/// the named agent's scope must cover the task, or when no agent is named any
+/// known agent's scope may. Read-only agents (`Empty`) take no part, and an
+/// empty scope map means no agent constraint applies.
+fn write_scope_hold(facts: &Facts, agent_uuid: Option<&str>, task: &ClaimSnapshot) -> Option<String> {
+    let scopes: Vec<&WriteScope> = match agent_uuid {
+        Some(agent) => facts.agent_scopes.get(agent).into_iter().collect(),
+        None => facts.agent_scopes.values().collect(),
+    };
+    let mut checked = 0usize;
+    let mut violation: Option<WriteScopeViolation> = None;
+    for scope in scopes {
+        if matches!(scope, WriteScope::Empty) {
+            continue;
+        }
+        checked += 1;
+        match write_scope_covers(scope, task) {
+            Ok(()) => return None,
+            Err(found) => {
+                let names_path = matches!(found, WriteScopeViolation::OutOfScope { .. });
+                let already_named = matches!(violation, Some(WriteScopeViolation::OutOfScope { .. }));
+                if violation.is_none() || (names_path && !already_named) {
+                    violation = Some(found);
+                }
+            }
+        }
+    }
+    (checked > 0).then(|| violation.map(|found| found.to_string())).flatten()
+}
+
 /// The pass's decision. Runs under the core state lock, performs no IO, and
 /// writes nothing; the plan is its whole output.
 pub fn plan(
@@ -607,6 +669,7 @@ pub fn plan(
                 ready: Vec::new(),
                 not_admitted: Vec::new(),
                 refusal: None,
+                agent_scopes: facts.agent_scopes.clone(),
             })
             .collect(),
         direct_ready: Vec::new(),
@@ -770,6 +833,10 @@ pub fn plan(
                 HeldReason::StartupReconcilePending
             };
             hold(&mut plan, reason, refusal.message.clone(), None);
+            continue;
+        }
+        if let Some(detail) = write_scope_hold(facts, None, &candidate.snapshot) {
+            hold(&mut plan, HeldReason::WriteScopeOutOfScope, detail, None);
             continue;
         }
         let Some(capacity) = capacity.clone() else {
@@ -1274,6 +1341,17 @@ pub fn plan_batch(
     for (index, candidate) in candidates.iter().enumerate() {
         let item = &items[index];
         let position = &candidate_positions[index];
+        if let Some(detail) = write_scope_hold(facts, Some(item.agent_uuid.as_str()), &candidate.snapshot) {
+            plan.held.push(batch_held(
+                &candidate.key,
+                &candidate.leaf,
+                position,
+                HeldReason::WriteScopeOutOfScope,
+                detail,
+                None,
+            ));
+            continue;
+        }
         if let Some(conflict) = first_conflict(candidate, facts, &sibling_claims) {
             let reason = match conflict.crash {
                 graph::Crash::Resource { .. } => HeldReason::ResourceConflict,
