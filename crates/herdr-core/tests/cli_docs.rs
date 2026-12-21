@@ -380,7 +380,7 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         reference["authority roles"]
     );
     assert!(
-        reference["authority roles"].contains("No ROLE lists all nine"),
+        reference["authority roles"].contains("No ROLE lists all eight"),
         "torcho authority roles help describes the listing: {}",
         reference["authority roles"]
     );

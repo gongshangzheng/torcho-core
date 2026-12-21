@@ -104,7 +104,7 @@ fn admitted_run_in(runs: &mut RunTable, run_id: &str, state: NodeState) {
         reclaim_policy: ReclaimPolicy::WhenDone,
         survival: Survival::EphemeralParent,
         role: "worker".into(),
-        work_role: Some("worker".into()),
+        work_role: Some("executor".into()),
         task: TaskRef::openspec("torcho-worktree-provisioning", "prov.run-integration"),
         acceptance: Vec::new(),
         machine: None,

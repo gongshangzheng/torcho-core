@@ -60,7 +60,7 @@ fn json_stderr(out: &Output) -> Value {
 }
 
 #[test]
-fn role_list_is_offline_lists_ten_roles_and_writes_nothing() {
+fn role_list_is_offline_lists_eight_roles_and_writes_nothing() {
     let root = scratch();
     let checkout = root.join("checkout");
     let token_file = root.join("xdg/torcho/coordinator.token");
@@ -75,11 +75,11 @@ fn role_list_is_offline_lists_ten_roles_and_writes_nothing() {
     let value = json_stdout(&out);
     assert_eq!(value["checkout"], std::path::absolute(&checkout).expect("abs").display().to_string());
     let roles = value["roles"].as_array().expect("roles");
-    assert_eq!(roles.len(), 9);
+    assert_eq!(roles.len(), 8);
     let names: Vec<&str> = roles.iter().map(|row| row["work_role"].as_str().expect("work_role")).collect();
     assert_eq!(
         names,
-        ["architect", "planner", "executor", "reviewer", "explorer", "tester", "writer", "researcher", "worker"]
+        ["architect", "planner", "executor", "reviewer", "explorer", "verifier", "writer", "researcher"]
     );
     for row in roles {
         assert_eq!(row["profile"]["level"], "none");
@@ -171,17 +171,7 @@ fn role_default_planner_and_architect_permit_delegate() {
             assert_eq!(value["delegation"]["can_grant_delegation"], true, "{role}: {value}");
             assert_eq!(
                 targets,
-                [
-                    "architect",
-                    "executor",
-                    "explorer",
-                    "planner",
-                    "researcher",
-                    "reviewer",
-                    "tester",
-                    "worker",
-                    "writer"
-                ],
+                ["architect", "executor", "explorer", "planner", "researcher", "reviewer", "verifier", "writer"],
                 "{role}: {value}"
             );
             let guidance = value["delegation"]["guidance"].as_str().expect("architect guidance");
@@ -192,7 +182,7 @@ fn role_default_planner_and_architect_permit_delegate() {
             assert_eq!(value["delegation"]["can_grant_delegation"], false, "{role}: {value}");
             assert_eq!(
                 targets,
-                ["executor", "explorer", "researcher", "reviewer", "tester", "worker", "writer"],
+                ["executor", "explorer", "researcher", "reviewer", "verifier", "writer"],
                 "{role}: {value}"
             );
             assert!(value["delegation"]["guidance"].is_null(), "{role}: {value}");
@@ -292,12 +282,11 @@ fn role_unknown_words_and_invalid_profiles_fail_with_typed_errors() {
     let error = json_stderr(&out)["error"].clone();
     assert_eq!(error["kind"], "invalid_params");
     assert!(error["message"].as_str().unwrap().contains("supervisor"), "{error}");
-    for word in ["architect", "planner", "executor", "reviewer", "explorer", "tester", "writer", "researcher", "worker"]
-    {
+    for word in ["architect", "planner", "executor", "reviewer", "explorer", "verifier", "writer", "researcher"] {
         assert!(error["hint"].as_str().unwrap().contains(word), "hint misses {word}: {error}");
     }
     for (role, text, kind, hint) in [
-        ("worker", "---\npermission: reviewer\n---\n", "invalid_role_profile", "frontmatter"),
+        ("verifier", "---\npermission: reviewer\n---\n", "invalid_role_profile", "frontmatter"),
         ("architect", "---\npermission: planner\n", "invalid_role_profile", "frontmatter"),
         ("executor", "---\nunknown: value\n---\n", "invalid_role_profile", "frontmatter"),
         ("reviewer", "---\nskills: absent-skill\n---\n", "role_skill_not_found", "skills entry"),
@@ -318,9 +307,9 @@ fn role_unknown_words_and_invalid_profiles_fail_with_typed_errors() {
     );
     let value: Value = serde_json::from_slice(&out.stdout).expect("json stdout");
     let rows = value["roles"].as_array().expect("roles");
-    assert_eq!(rows.len(), 9);
+    assert_eq!(rows.len(), 8);
     for (role, kind) in [
-        ("worker", "invalid_role_profile"),
+        ("verifier", "invalid_role_profile"),
         ("architect", "invalid_role_profile"),
         ("executor", "invalid_role_profile"),
         ("reviewer", "role_skill_not_found"),

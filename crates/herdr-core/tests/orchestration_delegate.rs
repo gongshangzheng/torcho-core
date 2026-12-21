@@ -84,7 +84,7 @@ fn seed_finished_run(s: &Session, repo: &Path, state: &str, task: Value) -> Stri
         "reclaim_policy": "never",
         "survival": "independent",
         "role": "worker",
-        "work_role": "worker",
+        "work_role": "executor",
         "task": task,
         "terminal": "t1",
         "repo_id": "repo1",

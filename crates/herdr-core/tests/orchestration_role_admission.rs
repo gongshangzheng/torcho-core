@@ -141,7 +141,7 @@ fn assert_no_side_effects(s: &Session, conn: &mut Conn) {
 }
 
 #[test]
-fn ten_legal_roles_admit_with_work_role_and_permission() {
+fn eight_legal_roles_admit_with_work_role_and_permission() {
     let s = delegate_session();
     let mut conn = long_conn(&s);
     let cases = [
@@ -150,10 +150,9 @@ fn ten_legal_roles_admit_with_work_role_and_permission() {
         ("executor", "worker"),
         ("reviewer", "reviewer"),
         ("explorer", "reviewer"),
-        ("tester", "worker"),
+        ("verifier", "worker"),
         ("writer", "worker"),
         ("researcher", "reviewer"),
-        ("worker", "worker"),
     ];
     for (index, (role_word, permission)) in cases.into_iter().enumerate() {
         let (repo, leaf) = repo_with_leaf(&s, &format!("repo-role-{index}"), index as u32 + 1, None);
@@ -219,7 +218,7 @@ fn role_hints_suggest_eight_work_roles_ignore_unknown_and_yield_to_explicit_role
         ("executor", "worker"),
         ("reviewer", "reviewer"),
         ("explorer", "reviewer"),
-        ("tester", "worker"),
+        ("verifier", "worker"),
         ("writer", "worker"),
         ("researcher", "reviewer"),
     ];
@@ -235,7 +234,7 @@ fn role_hints_suggest_eight_work_roles_ignore_unknown_and_yield_to_explicit_role
     for unknown in ["wizard", "omni"] {
         let (repo, leaf) = repo_with_leaf(&s, &format!("repo-hint-{seq}"), seq, Some(unknown));
         let result = delegate_ok(&mut conn, 100 + seq as u64, &repo, &leaf, None);
-        assert_eq!(result["run"]["work_role"], "worker", "unknown hint {unknown}: {result}");
+        assert_eq!(result["run"]["work_role"], "executor", "unknown hint {unknown}: {result}");
         assert_eq!(result["run"]["role"], "worker", "unknown hint {unknown}: {result}");
         kill_and_settle(&mut conn, result["run"]["run_id"].as_str().unwrap());
         seq += 1;
@@ -366,10 +365,9 @@ fn delegated_nodes_record_code_writers_and_refuse_self_signoff() {
         ("executor", true),
         ("reviewer", false),
         ("explorer", false),
-        ("tester", true),
+        ("verifier", true),
         ("writer", true),
         ("researcher", false),
-        ("worker", true),
     ];
     for (index, (role_word, writes_code)) in cases.into_iter().enumerate() {
         let (repo, leaf) = repo_with_leaf(&s, &format!("repo-writers-{index}"), index as u32 + 1, None);

@@ -104,7 +104,7 @@ fn fixture() -> (
         scope: BatchScopeKey::new("core", "store", "req"),
         repo_id: "repo".into(),
         changes: vec!["change".into()],
-        defaults: BatchDefaults { role: Some("worker".into()), program: Some("true".into()), ..Default::default() },
+        defaults: BatchDefaults { role: Some("executor".into()), program: Some("true".into()), ..Default::default() },
         items: bindings,
         source_sha256: BTreeMap::new(),
         scope_digest: None,

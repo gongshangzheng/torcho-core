@@ -658,7 +658,7 @@ pub(crate) fn sample_record(state: NodeState) -> Run {
         reclaim_policy: ReclaimPolicy::WhenDone,
         survival: Survival::EphemeralParent,
         role: "worker".into(),
-        work_role: Some("worker".into()),
+        work_role: Some("executor".into()),
         task: TaskRef::openspec("torcho-core-state-machine-impl", "82d75a14"),
         acceptance: Vec::new(),
         machine: None,

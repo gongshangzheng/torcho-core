@@ -11,7 +11,7 @@ profile at `$XDG_CONFIG_HOME/torcho/roles/<role>.md` (falling back to
 `$HOME/.config/torcho/roles/<role>.md`) and the project profile at
 `<checkout>/.torcho/roles/<role>.md`; the project file overrides the user file.
 
-Every one of the ten legal work roles has a core-owned built-in role contract:
+Every one of the eight legal work roles has a core-owned built-in role contract:
 its duty, read/write boundary, prohibitions, and the shared report contract.
 The contract is always present, even when both profile files are absent. A
 project or user profile is a supplement appended as `## Profile supplement`
@@ -22,7 +22,7 @@ read-only except `AGENTS.md`, allows delegating any work role within its
 effective permission tier, and recommends preferring a planner for planned
 work as guidance rather than a permission restriction. The planner contract
 owns tspec planning (`.torcho/tspec/`) and task-state orchestration and directs business-source
-implementation to delegated worker roles. The researcher contract is read-only
+implementation to delegated writing roles. The researcher contract is read-only
 and writes no files; it reports findings with citations through the shared
 report contract. Roles remain a closed set; undeclared or custom role words are
 refused.
@@ -36,7 +36,7 @@ delegation matrix (`delegation.can_delegate`, `delegation.can_grant_delegation`,
 `delegation.targets`, `delegation.delegation_targets`, and the
 architect's `delegation.guidance`). Delegation needs the caller to hold
 `can_delegate`, plus `can_grant_delegation` when the target role's preset
-itself carries `can_delegate = Allow`. `torcho authority roles` with no role lists all ten
+itself carries `can_delegate = Allow`. `torcho authority roles` with no role lists all eight
 roles; `--checkout <path>` reads the profiles of another checkout and `--json`
 emits the same facts structured. A missing profile still shows the built-in
 contract body with profile source `none`.
@@ -48,13 +48,13 @@ directory containing `SKILL.md` wins. Paths must be relative without `..` or
 absolute. A malformed profile fails closed as `invalid_role_profile`; a skill
 without `SKILL.md` fails closed as `role_skill_not_found`.
 
-A coordinator may delegate all ten work roles. An architect may delegate any
+A coordinator may delegate all eight work roles. An architect may delegate any
 work role whose resolved effective permission does not exceed the architect's
 effective permission, including `planner`, `architect`, `executor`, and
 `researcher`; its default guidance prefers delegating a planner for planned
 work, while direct delegation stays permitted. A planner may delegate only
-`executor`, `reviewer`, `explorer`, `tester`, `writer`, `researcher`, or
-`worker`; it cannot delegate `planner`, `architect`, or `coordinator`. Only a
+`executor`, `reviewer`, `explorer`, `verifier`, `writer`, or
+`researcher`; it cannot delegate `planner`, `architect`, or `coordinator`. Only a
 coordinator may reuse a workspace with `--workspace`. The effective permission recorded at admission governs
 both the RPC role gate and `torcho authority roles` output, so lowering a planner or
 architect profile to `reviewer` or `worker` removes

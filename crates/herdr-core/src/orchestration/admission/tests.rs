@@ -717,7 +717,7 @@ fn sample_run(change: &str, leaf: &str) -> crate::orchestration::run::Run {
         reclaim_policy: ReclaimPolicy::WhenDone,
         survival: Survival::EphemeralParent,
         role: "worker".into(),
-        work_role: Some("worker".into()),
+        work_role: Some("executor".into()),
         task: TaskRef::openspec(change, leaf),
         acceptance: Vec::new(),
         machine: None,

@@ -477,7 +477,7 @@ fn pi_no_skills_deduplicates_skills_and_leaves_unknown_agents_unchanged() {
 fn failed_start_cleans_role_file_and_verified_run_retains_it() {
     let s = delegate_session();
     let mut conn = long_conn(&s);
-    write_profile(&s, "tester", "---\n---\nTester role body.\n");
+    write_profile(&s, "verifier", "---\n---\nVerifier role body.\n");
     let (failed_repo, failed_leaf) = repo_with_leaf_title(&s, "repo-start-fail", 1, "Start failure");
     let failed = delegate_call(
         &mut conn,
@@ -486,7 +486,7 @@ fn failed_start_cleans_role_file_and_verified_run_retains_it() {
             "checkout": failed_repo.display().to_string(),
             "change": "demo",
             "leaf_id": failed_leaf,
-            "role": "tester",
+            "role": "verifier",
             "coordinator_token": COORDINATOR,
             "program": ["/nonexistent-program-xyz"],
         }),
@@ -535,7 +535,7 @@ fn caller_terminal_environment_inherits_parent_without_a_parent_flag() {
             "demo",
             &leaf,
             "--role",
-            "worker",
+            "executor",
             "--",
             "sh",
             "-c",

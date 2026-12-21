@@ -30,10 +30,10 @@ use serde::{Deserialize, Serialize};
 
 pub const KIND_ROLE_DENIED: &str = "role_denied";
 pub const KIND_ROLE_IMMUTABLE: &str = "role_immutable";
-pub const LEGAL_ROLES: [&str; 9] =
-    ["architect", "planner", "executor", "reviewer", "explorer", "tester", "writer", "researcher", "worker"];
+pub const LEGAL_ROLES: [&str; 8] =
+    ["architect", "planner", "executor", "reviewer", "explorer", "verifier", "writer", "researcher"];
 pub const LEGAL_ROLES_TEXT: &str =
-    "architect, planner, executor, reviewer, explorer, tester, writer, researcher, worker";
+    "architect, planner, executor, reviewer, explorer, verifier, writer, researcher";
 
 /// The three work-role permission tiers; privileged operations require
 /// verified `coordinator.token` credentials or an explicit `PermissionGrant`.
@@ -80,10 +80,9 @@ pub enum WorkRole {
     Executor,
     Reviewer,
     Explorer,
-    Tester,
+    Verifier,
     Writer,
     Researcher,
-    Worker,
 }
 
 impl WorkRole {
@@ -94,10 +93,9 @@ impl WorkRole {
             WorkRole::Executor => "executor",
             WorkRole::Reviewer => "reviewer",
             WorkRole::Explorer => "explorer",
-            WorkRole::Tester => "tester",
+            WorkRole::Verifier => "verifier",
             WorkRole::Writer => "writer",
             WorkRole::Researcher => "researcher",
-            WorkRole::Worker => "worker",
         }
     }
 
@@ -108,27 +106,25 @@ impl WorkRole {
             "executor" => Ok(WorkRole::Executor),
             "reviewer" => Ok(WorkRole::Reviewer),
             "explorer" => Ok(WorkRole::Explorer),
-            "tester" => Ok(WorkRole::Tester),
+            "verifier" => Ok(WorkRole::Verifier),
             "writer" => Ok(WorkRole::Writer),
             "researcher" => Ok(WorkRole::Researcher),
-            "worker" => Ok(WorkRole::Worker),
             other => Err(RpcError::invalid_params(format!("role {other:?} is not one of {LEGAL_ROLES_TEXT}"))
-                .with_hint(format!("use one of the nine delegate roles: {LEGAL_ROLES_TEXT}"))),
+                .with_hint(format!("use one of the eight delegate roles: {LEGAL_ROLES_TEXT}"))),
         }
     }
 
     /// Roles whose contract permits writing repository source, tests, or docs
     /// into the worktree; the remaining roles write nothing there.
     pub fn writes_code(&self) -> bool {
-        matches!(self, WorkRole::Executor | WorkRole::Tester | WorkRole::Writer | WorkRole::Worker)
+        matches!(self, WorkRole::Executor | WorkRole::Verifier | WorkRole::Writer)
     }
 
     pub fn default_permission(&self) -> Role {
         match self {
             WorkRole::Architect | WorkRole::Planner => Role::Planner,
-            WorkRole::Executor | WorkRole::Tester | WorkRole::Writer => Role::Worker,
+            WorkRole::Executor | WorkRole::Verifier | WorkRole::Writer => Role::Worker,
             WorkRole::Reviewer | WorkRole::Explorer | WorkRole::Researcher => Role::Reviewer,
-            WorkRole::Worker => Role::Worker,
         }
     }
 
@@ -344,7 +340,7 @@ pub fn delegation_refusal(caller: Role, target: WorkRole, source: &str) -> RpcEr
     RpcError::new(
         KIND_ROLE_DENIED,
         format!(
-            "{} may not delegate {} requested by {}; a planner caller may delegate only executor, reviewer, explorer, tester, writer, researcher, or worker, while an architect caller may delegate any work role within its planner permission tier",
+            "{} may not delegate {} requested by {}; a planner caller may delegate only executor, reviewer, explorer, verifier, writer, or researcher, while an architect caller may delegate any work role within its planner permission tier",
             caller.name(),
             target.name(),
             source
@@ -427,7 +423,7 @@ pub fn recorded_work_role(record: &Run) -> Result<WorkRole, RpcError> {
 }
 
 pub fn resolve_work_role(stated: Option<WorkRole>, suggestion: Option<WorkRole>) -> WorkRole {
-    stated.or(suggestion).unwrap_or(WorkRole::Worker)
+    stated.or(suggestion).unwrap_or(WorkRole::Executor)
 }
 
 /// Write the stated work role and resolved permission tier on a record that

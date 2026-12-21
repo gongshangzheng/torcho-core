@@ -4,7 +4,7 @@
 
 use crate::orchestration::core_store::{CoreStore, KIND_NOT_FOUND, KIND_RECOVERY_REQUIRED};
 use crate::orchestration::identity::{digest_eq, hex_digest};
-use crate::orchestration::roles::Role;
+use crate::orchestration::roles::WorkRole;
 use crate::orchestration::run::valid_direct_task_id;
 use crate::rpc::RpcError;
 use schemars::JsonSchema;
@@ -47,7 +47,7 @@ fn normalize_role(field: &str, value: Option<&str>) -> Result<Option<String>, Rp
     match value {
         Some(raw) => {
             let trimmed = validate_non_empty(field, raw)?.to_ascii_lowercase();
-            let parsed = Role::parse(&trimmed)?;
+            let parsed = WorkRole::parse(&trimmed)?;
             Ok(Some(parsed.name().to_string()))
         }
         None => Ok(None),
@@ -205,7 +205,7 @@ impl EffectiveItemConfig {
                 .role
                 .clone()
                 .or_else(|| defaults.role.clone())
-                .unwrap_or_else(|| Role::Worker.name().to_string()),
+                .unwrap_or_else(|| WorkRole::Executor.name().to_string()),
             program: overrides.program.clone().or_else(|| defaults.program.clone()),
             accept: overrides.accept.clone().or_else(|| defaults.accept.clone()),
             prompt: overrides.prompt.clone().or_else(|| defaults.prompt.clone()),

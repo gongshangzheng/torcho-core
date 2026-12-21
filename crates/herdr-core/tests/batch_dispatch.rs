@@ -643,7 +643,7 @@ fn batch_nodes_record_code_writers_only_for_writing_roles() {
         }),
         json!({
             "task": {"source": "openspec", "change": "demo", "org_id": "leaf-b"},
-            "overrides": {"worktree_uuid": w2, "role": "worker"},
+            "overrides": {"worktree_uuid": w2, "role": "executor"},
         }),
     ];
     std::fs::write(&items, serde_json::to_vec_pretty(&rows).unwrap()).unwrap();

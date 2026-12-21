@@ -201,7 +201,7 @@ fn preset_for(work_role: WorkRole) -> Option<&'static str> {
         WorkRole::Executor => Some("Executor"),
         WorkRole::Reviewer => Some("Verifier"),
         WorkRole::Researcher => Some("Researcher"),
-        WorkRole::Explorer | WorkRole::Tester | WorkRole::Writer | WorkRole::Worker => None,
+        WorkRole::Explorer | WorkRole::Verifier | WorkRole::Writer => None,
     }
 }
 
@@ -499,7 +499,7 @@ mod tests {
         assert_eq!(preset_tier(WorkRole::Architect, ACTION_CAN_GRANT_DELEGATION), PermissionTier::Allow);
         assert_eq!(preset_tier(WorkRole::Planner, ACTION_CAN_GRANT_DELEGATION), PermissionTier::Deny);
         assert_eq!(preset_tier(WorkRole::Executor, ACTION_CAN_DELEGATE), PermissionTier::Deny);
-        assert_eq!(preset_tier(WorkRole::Worker, ACTION_CAN_DELEGATE), PermissionTier::Deny);
+        assert_eq!(preset_tier(WorkRole::Verifier, ACTION_CAN_DELEGATE), PermissionTier::Deny);
     }
 
     #[test]

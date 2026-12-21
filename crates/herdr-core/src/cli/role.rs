@@ -16,7 +16,7 @@ use std::path::PathBuf;
 
 #[derive(Args)]
 pub struct RoleArgs {
-    /// Work role to describe; omitted lists all nine, exits 1 when any profile is invalid.
+    /// Work role to describe; omitted lists all eight, exits 1 when any profile is invalid.
     pub role: Option<String>,
     /// Checkout whose .torcho/roles and .torcho/config/roles.json profiles are read; defaults to the current directory.
     #[arg(long)]
@@ -344,7 +344,7 @@ mod tests {
             "skills: none",
             "permitted_operations: delegate, workspace.create, workspace.preflight, run.report (own attempt), swarm.post, swarm.wait",
             "denied_operations: workspace.merge, workspace.remove",
-            "delegation: can_delegate=true can_grant_delegation=true targets=executor, reviewer, explorer, tester, writer, researcher, worker delegation_targets=architect, planner",
+            "delegation: can_delegate=true can_grant_delegation=true targets=executor, reviewer, explorer, verifier, writer, researcher delegation_targets=architect, planner",
             "delegation_guidance: prefer delegating a planner for planned work; direct delegation of any allowed role is permitted",
         ] {
             assert!(out.human.contains(needle), "missing {needle:?}: {}", out.human);
@@ -378,7 +378,7 @@ mod tests {
         assert_eq!(out.json["delegation"]["can_grant_delegation"], true);
         assert_eq!(
             out.json["delegation"]["targets"],
-            json!(["executor", "reviewer", "explorer", "tester", "writer", "researcher", "worker"])
+            json!(["executor", "reviewer", "explorer", "verifier", "writer", "researcher"])
         );
         assert_eq!(out.json["delegation"]["delegation_targets"], json!(["architect", "planner"]));
         assert_eq!(
@@ -504,15 +504,15 @@ mod tests {
     }
 
     #[test]
-    fn list_reports_ten_roles_and_marks_an_invalid_profile_without_hiding_the_rest() {
+    fn list_reports_eight_roles_and_marks_an_invalid_profile_without_hiding_the_rest() {
         let root = scratch();
-        write_profile(&root, "checkout/.torcho", "worker", "---\npermission: reviewer\n---\n");
+        write_profile(&root, "checkout/.torcho", "verifier", "---\npermission: reviewer\n---\n");
         let roots = roots(&root);
         let (out, code) = list(&roots).expect("list");
         assert_eq!(code, 1, "an invalid profile makes the listing exit 1");
         let out = out.expect("out");
         let lines: Vec<&str> = out.human.lines().collect();
-        assert_eq!(lines.len(), 9, "{}", out.human);
+        assert_eq!(lines.len(), 8, "{}", out.human);
         for word in LEGAL_ROLES {
             let line = lines.iter().find(|line| line.starts_with(&format!("{word}: "))).expect("row present");
             assert!(line.contains("default_permission="), "{line}");
@@ -524,22 +524,22 @@ mod tests {
             let kind = if long_lived.contains(&word) { "lifecycle=long-lived" } else { "lifecycle=one-shot" };
             assert!(line.contains(kind), "{word}: {line}");
         }
-        let worker_line = lines.iter().find(|line| line.starts_with("worker: ")).unwrap();
-        assert!(worker_line.contains("profile=invalid"), "{worker_line}");
-        assert!(worker_line.contains("invalid_role_profile"), "{worker_line}");
-        assert!(worker_line.contains("effective_permission=-"), "{worker_line}");
+        let verifier_line = lines.iter().find(|line| line.starts_with("verifier: ")).unwrap();
+        assert!(verifier_line.contains("profile=invalid"), "{verifier_line}");
+        assert!(verifier_line.contains("invalid_role_profile"), "{verifier_line}");
+        assert!(verifier_line.contains("effective_permission=-"), "{verifier_line}");
         let architect_line = lines.iter().find(|line| line.starts_with("architect: ")).unwrap();
         assert!(architect_line.contains("profile=none"), "{architect_line}");
         assert!(architect_line.contains("effective_permission=planner"), "{architect_line}");
         let rows = out.json["roles"].as_array().expect("rows");
-        assert_eq!(rows.len(), 9);
+        assert_eq!(rows.len(), 8);
         assert_eq!(out.json["checkout"], roots.checkout.display().to_string());
-        let worker = rows.iter().find(|row| row["work_role"] == "worker").expect("worker row");
-        assert!(worker["effective_permission"].is_null());
-        assert!(worker["permission_lowered"].is_null());
-        assert_eq!(worker["profile"]["error"]["kind"], "invalid_role_profile");
-        assert!(worker["profile"]["error"]["message"].as_str().unwrap().contains("ceiling"));
-        assert!(!worker["profile"]["error"]["hint"].as_str().unwrap().is_empty());
+        let verifier = rows.iter().find(|row| row["work_role"] == "verifier").expect("verifier row");
+        assert!(verifier["effective_permission"].is_null());
+        assert!(verifier["permission_lowered"].is_null());
+        assert_eq!(verifier["profile"]["error"]["kind"], "invalid_role_profile");
+        assert!(verifier["profile"]["error"]["message"].as_str().unwrap().contains("ceiling"));
+        assert!(!verifier["profile"]["error"]["hint"].as_str().unwrap().is_empty());
         let architect = rows.iter().find(|row| row["work_role"] == "architect").expect("architect row");
         assert_eq!(architect["effective_permission"], "planner");
         assert_eq!(architect["lifecycle"], json!({"reclaim_policy": "never", "survival": "independent"}));
@@ -547,7 +547,7 @@ mod tests {
         assert!(architect["profile"]["error"].is_null());
         assert_eq!(architect["delegation"]["can_delegate"], true);
         assert_eq!(architect["delegation"]["can_grant_delegation"], true);
-        assert_eq!(architect["delegation"]["targets"].as_array().expect("architect targets").len(), 7);
+        assert_eq!(architect["delegation"]["targets"].as_array().expect("architect targets").len(), 6);
         assert_eq!(architect["delegation"]["delegation_targets"], json!(["architect", "planner"]));
         assert!(
             architect["delegation"]["guidance"].as_str().expect("guidance").contains("prefer delegating a planner")
@@ -557,7 +557,7 @@ mod tests {
         assert_eq!(researcher["delegation"]["can_grant_delegation"], false);
         assert_eq!(researcher["delegation"]["targets"], json!([]));
         assert_eq!(researcher["delegation"]["delegation_targets"], json!([]));
-        assert_eq!(worker["delegation"], Value::Null);
+        assert_eq!(verifier["delegation"], Value::Null);
         fs::remove_dir_all(root).expect("clean up");
     }
 
@@ -566,7 +566,7 @@ mod tests {
         let root = scratch();
         let roots = roots(&root);
         for (role, text, kind, needle) in [
-            ("worker", "---\npermission: reviewer\n---\n", "invalid_role_profile", "ceiling"),
+            ("verifier", "---\npermission: reviewer\n---\n", "invalid_role_profile", "ceiling"),
             ("architect", "---\npermission: planner\n", "invalid_role_profile", "never closes"),
             ("executor", "---\nunknown: value\n---\n", "invalid_role_profile", "unknown frontmatter key"),
             ("reviewer", "---\nskills: missing-skill\n---\n", "role_skill_not_found", "missing-skill"),

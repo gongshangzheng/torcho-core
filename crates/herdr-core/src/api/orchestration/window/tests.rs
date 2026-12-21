@@ -20,10 +20,9 @@ fn all_roles_default_to_visible_in_the_calling_space() {
         WorkRole::Executor,
         WorkRole::Reviewer,
         WorkRole::Explorer,
-        WorkRole::Tester,
+        WorkRole::Verifier,
         WorkRole::Writer,
         WorkRole::Researcher,
-        WorkRole::Worker,
     ] {
         assert_eq!(
             desktop_space(Window::Auto, role, Some("t1"), Some("sp-parent")).expect("visible"),
@@ -36,7 +35,7 @@ fn all_roles_default_to_visible_in_the_calling_space() {
 #[test]
 fn explicit_window_overrides_the_role_default() {
     assert_eq!(
-        desktop_space(Window::Tab, WorkRole::Worker, Some("t1"), Some("sp-parent")).expect("visible"),
+        desktop_space(Window::Tab, WorkRole::Verifier, Some("t1"), Some("sp-parent")).expect("visible"),
         Some("sp-parent".to_string())
     );
     assert_eq!(desktop_space(Window::Hidden, WorkRole::Planner, Some("t1"), Some("sp-parent")).expect("hidden"), None);
@@ -44,11 +43,11 @@ fn explicit_window_overrides_the_role_default() {
 
 #[test]
 fn a_missing_calling_space_keeps_auto_headless_and_refuses_explicit_tab() {
-    for role in [WorkRole::Planner, WorkRole::Worker] {
+    for role in [WorkRole::Planner, WorkRole::Verifier] {
         assert_eq!(desktop_space(Window::Auto, role, Some("t1"), None).expect("headless"), None);
         assert_eq!(desktop_space(Window::Auto, role, None, None).expect("headless"), None);
     }
-    let err = desktop_space(Window::Tab, WorkRole::Worker, Some("t1"), None).expect_err("no desktop space");
+    let err = desktop_space(Window::Tab, WorkRole::Verifier, Some("t1"), None).expect_err("no desktop space");
     assert_eq!(err.kind, KIND_DESKTOP_SPACE);
     assert!(err.message.contains("t1") && err.message.contains(SPACE_LABEL), "{}", err.message);
     let err = desktop_space(Window::Tab, WorkRole::Planner, None, None).expect_err("no calling terminal");
@@ -59,6 +58,6 @@ fn a_missing_calling_space_keeps_auto_headless_and_refuses_explicit_tab() {
 #[test]
 fn an_empty_calling_space_counts_as_missing() {
     assert_eq!(desktop_space(Window::Auto, WorkRole::Planner, Some("t1"), Some("")).expect("headless"), None);
-    let err = desktop_space(Window::Tab, WorkRole::Worker, Some("t1"), Some("")).expect_err("empty space");
+    let err = desktop_space(Window::Tab, WorkRole::Verifier, Some("t1"), Some("")).expect_err("empty space");
     assert_eq!(err.kind, KIND_DESKTOP_SPACE);
 }

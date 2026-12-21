@@ -102,12 +102,12 @@ fn reviewer_is_read_only() {
 #[test]
 fn the_hint_does_not_grant_a_role() {
     // The leaf's :ROLE: hint says planner; the delegate request states
-    // worker. The stated role wins and the hint can never grant authority.
-    assert_eq!(resolve_work_role(Some(WorkRole::Worker), Some(WorkRole::Planner)), WorkRole::Worker);
+    // executor. The stated role wins and the hint can never grant authority.
+    assert_eq!(resolve_work_role(Some(WorkRole::Executor), Some(WorkRole::Planner)), WorkRole::Executor);
     let mut record = sample_record(NodeState::Pending);
     record.history.clear();
-    apply_admission_role(&mut record, WorkRole::Worker, Role::Worker).expect("admission writes the role");
-    assert_eq!(record.work_role.as_deref(), Some("worker"));
+    apply_admission_role(&mut record, WorkRole::Executor, Role::Worker).expect("admission writes the role");
+    assert_eq!(record.work_role.as_deref(), Some("executor"));
     assert_eq!(record.role, "worker");
     assert_eq!(
         decide(Role::parse(&record.role).expect("recorded"), Operation::WorkspaceMerge)
@@ -115,14 +115,14 @@ fn the_hint_does_not_grant_a_role() {
             .kind,
         KIND_ROLE_DENIED,
     );
-    // A record with no stated role and no suggestion is a worker.
-    assert_eq!(resolve_work_role(None, None), WorkRole::Worker);
+    // A record with no stated role and no suggestion is an executor holding the worker tier.
+    assert_eq!(resolve_work_role(None, None), WorkRole::Executor);
     let mut unset = sample_record(NodeState::Pending);
     unset.history.clear();
     let default_role = resolve_work_role(None, None);
     apply_admission_role(&mut unset, default_role, default_role.default_permission()).expect("default");
     assert_eq!(unset.role, "worker");
-    assert_eq!(unset.work_role.as_deref(), Some("worker"));
+    assert_eq!(unset.work_role.as_deref(), Some("executor"));
 }
 
 #[test]
@@ -148,11 +148,11 @@ fn the_operation_table_lists_every_row_once_and_holds_downward() {
 }
 
 #[test]
-fn ten_dispatch_roles_parse_and_rejections_list_the_legal_set() {
+fn eight_dispatch_roles_parse_and_rejections_list_the_legal_set() {
     for word in LEGAL_ROLES {
         assert_eq!(WorkRole::parse(word).expect("legal role").name(), word);
     }
-    assert_eq!(LEGAL_ROLES.len(), 9);
+    assert_eq!(LEGAL_ROLES.len(), 8);
     for bad in ["omni", "architect2", ""] {
         let err = WorkRole::parse(bad).expect_err("unknown role is refused");
         assert_eq!(err.kind, "invalid_params");
@@ -171,10 +171,9 @@ fn work_roles_map_to_permission_tiers_and_ceilings() {
         (WorkRole::Executor, Role::Worker),
         (WorkRole::Reviewer, Role::Reviewer),
         (WorkRole::Explorer, Role::Reviewer),
-        (WorkRole::Tester, Role::Worker),
+        (WorkRole::Verifier, Role::Worker),
         (WorkRole::Writer, Role::Worker),
         (WorkRole::Researcher, Role::Reviewer),
-        (WorkRole::Worker, Role::Worker),
     ];
     for (work_role, permission) in cases {
         assert_eq!(work_role.default_permission(), permission, "{}", work_role.name());
@@ -187,7 +186,7 @@ fn work_roles_map_to_permission_tiers_and_ceilings() {
         assert!(work_role.permits(Role::Reviewer));
         assert!(!work_role.permits(Role::Planner));
     }
-    assert!(!WorkRole::Worker.permits(Role::Reviewer));
+    assert!(!WorkRole::Executor.permits(Role::Reviewer));
 }
 
 #[test]
@@ -226,10 +225,9 @@ fn delegation_checks_can_delegate_then_can_grant_delegation_for_privileged_targe
         WorkRole::Executor,
         WorkRole::Reviewer,
         WorkRole::Explorer,
-        WorkRole::Tester,
+        WorkRole::Verifier,
         WorkRole::Writer,
         WorkRole::Researcher,
-        WorkRole::Worker,
     ];
     for target in subordinate {
         assert_eq!(
@@ -251,7 +249,7 @@ fn delegation_checks_can_delegate_then_can_grant_delegation_for_privileged_targe
         assert!(err.message.contains("can_grant_delegation") && err.message.contains(target.name()), "{}", err.message);
         assert!(err.message.contains("explicit --role"), "{}", err.message);
     }
-    for caller_work_role in [WorkRole::Executor, WorkRole::Reviewer, WorkRole::Researcher, WorkRole::Worker] {
+    for caller_work_role in [WorkRole::Executor, WorkRole::Reviewer, WorkRole::Researcher, WorkRole::Verifier] {
         for target in subordinate {
             assert_eq!(
                 delegation_verdict(caller_work_role.default_permission(), Some(caller_work_role), target),
@@ -301,10 +299,10 @@ fn architect_delegates_planner_and_researcher_stays_a_read_only_subagent() {
     assert_eq!(caller_delegation_keys(WorkRole::Planner, Role::Reviewer), (false, false));
     assert_eq!(caller_delegation_keys(WorkRole::Executor, Role::Worker), (false, false));
     let (architect_targets, architect_delegation_targets) = delegation_targets(WorkRole::Architect, Role::Planner);
-    assert_eq!(architect_targets, vec!["executor", "reviewer", "explorer", "tester", "writer", "researcher", "worker"]);
+    assert_eq!(architect_targets, vec!["executor", "reviewer", "explorer", "verifier", "writer", "researcher"]);
     assert_eq!(architect_delegation_targets, vec!["architect", "planner"]);
     let (planner_targets, planner_delegation_targets) = delegation_targets(WorkRole::Planner, Role::Planner);
-    assert_eq!(planner_targets, vec!["executor", "reviewer", "explorer", "tester", "writer", "researcher", "worker"]);
+    assert_eq!(planner_targets, vec!["executor", "reviewer", "explorer", "verifier", "writer", "researcher"]);
     assert!(planner_delegation_targets.is_empty());
     assert_eq!(delegation_targets(WorkRole::Architect, Role::Reviewer), (Vec::new(), Vec::new()));
     assert_eq!(delegation_targets(WorkRole::Researcher, Role::Reviewer), (Vec::new(), Vec::new()));

@@ -54,7 +54,7 @@ immutable admitted-run data. `--accept` stores the acceptance commands at
 admission and they never change afterwards; repeat `--accept` once per command.
 
 ```sh
-torcho delegate <checkout> <change> <leaf_id> --role worker --accept 'cargo test' -- sh -c 'run-agent'
+torcho delegate <checkout> <change> <leaf_id> --role executor --accept 'cargo test' -- sh -c 'run-agent'
 torcho delegate <checkout> <change> <leaf_id> --workspace <workspace_id> --accept 'cargo test' -- sh -c 'run-agent'
 torcho delegate <checkout> <change> <leaf_id> --role architect --accept 'cargo test' -- pi --model <model>
 ```

@@ -15,7 +15,7 @@ retired. When a model decision is needed, start a decision tree on the node and 
 
 ```sh
 torcho graph <change> <checkout>
-torcho delegate <checkout> <change> <leaf_id> --role worker --accept 'cargo test' -- sh -c 'run-agent'
+torcho delegate <checkout> <change> <leaf_id> --role executor --accept 'cargo test' -- sh -c 'run-agent'
 torcho wait <run_id> --timeout 30
 torcho get <run_id>
 ```

@@ -181,7 +181,7 @@ fn terminate_run(s: &Session, run_id: &str) {
 fn record(run_id: &str, task: Value, extra: Value) -> Value {
     let mut row = json!({
         "run_id": run_id, "attempt": 1, "state": "active", "reclaim_policy": "when_done",
-        "survival": "independent", "role": "worker", "work_role": "worker",
+        "survival": "independent", "role": "worker", "work_role": "executor",
         "claim": {"scope": "unscoped", "files": [], "resources": []},
         "task": task,
         "evidence": {"recorded": false},
@@ -228,7 +228,7 @@ fn current_snapshot_starts_clean_and_preserves_every_record() {
     let mut conn = s.connect();
     let graph_view = conn.call(1, "run.get", json!({"run_id": "graphrun00000000000000001"}));
     let graph_view = &graph_view["result"];
-    assert_eq!(graph_view["work_role"], "worker");
+    assert_eq!(graph_view["work_role"], "executor");
     assert_eq!(graph_view["claim"]["scope"], "proven");
     assert_eq!(graph_view["claim"]["files"], json!(["crates/a/**"]));
     assert_eq!(graph_view["claim"]["resources"], json!(["gpu"]));
@@ -1042,7 +1042,7 @@ fn direct_delegate_prompt_reaches_non_template_program_and_exposes_semantic_hand
     let terminal = delegated["terminal"].as_str().unwrap().to_string();
     let agent_handle = delegated["agent_handle"].as_str().expect("agent_handle");
     let node_handle = delegated["node_handle"].as_str().expect("node_handle");
-    assert!(agent_handle.starts_with("worker-"), "{delegated}");
+    assert!(agent_handle.starts_with("executor-"), "{delegated}");
     assert!(node_handle.starts_with("node-"), "{delegated}");
     assert_ne!(agent_handle, run_id, "the semantic handle replaces the raw UUID in default display");
     common::wait_until_for("prompt reaches the terminal", Duration::from_secs(30), || {

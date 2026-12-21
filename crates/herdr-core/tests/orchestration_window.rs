@@ -70,8 +70,8 @@ fn role_defaults_and_window_overrides_control_the_desktop_space_label() {
     }
     let cases = [
         Case { role: "planner", window: None, parent_space: Some("sp-parent"), expected: Some("sp-parent") },
-        Case { role: "worker", window: None, parent_space: Some("sp-parent"), expected: Some("sp-parent") },
-        Case { role: "worker", window: Some("tab"), parent_space: Some("sp-parent"), expected: Some("sp-parent") },
+        Case { role: "executor", window: None, parent_space: Some("sp-parent"), expected: Some("sp-parent") },
+        Case { role: "executor", window: Some("tab"), parent_space: Some("sp-parent"), expected: Some("sp-parent") },
         Case { role: "planner", window: Some("none"), parent_space: Some("sp-parent"), expected: None },
         Case { role: "planner", window: None, parent_space: None, expected: None },
     ];
@@ -130,7 +130,7 @@ fn explicit_tab_without_calling_space_refuses_before_writes_and_auto_stays_headl
         .len();
 
     for (id, caller) in [(20_u64, Some(parent.as_str())), (30_u64, None)] {
-        let mut params = delegate_params(&repo, "worker", caller, json!(["true"]));
+        let mut params = delegate_params(&repo, "executor", caller, json!(["true"]));
         params["window"] = json!("tab");
         let reply = delegate_call(&mut conn, id, params);
         let err = reply.get("error").unwrap_or_else(|| panic!("caller={caller:?} must refuse: {reply}"));

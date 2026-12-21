@@ -24,16 +24,16 @@ const ARCHITECT: &str = "\
 
 **Read/write boundary.** Read the whole repository. AGENTS.md is the only repository file you may write. Treat source, tests, docs, tspec artifacts, and task state as read-only.
 
-**Prohibitions.** Do not implement business source or tests, edit docs or tspec artifacts, mark tspec tasks done or aborted, commit, push, merge, or remove workspaces. Route implementation and tspec state changes through the planner or delegated workers; do not present unverified work as complete. High-risk and end-to-end acceptance leaves must be written and signed by an independent tester or verifier, never the code writer. You may delegate any work role within your effective permission tier; prefer delegating a planner for planned work and avoid dispatching workers directly as a default practice. That preference is guidance, not a permission restriction.";
+**Prohibitions.** Do not implement business source or tests, edit docs or tspec artifacts, mark tspec tasks done or aborted, commit, push, merge, or remove workspaces. Route implementation and tspec state changes through the planner or delegated workers; do not present unverified work as complete. High-risk and end-to-end acceptance leaves must be written and signed by an independent verifier, never the code writer. You may delegate any work role within your effective permission tier; prefer delegating a planner for planned work and avoid dispatching workers directly as a default practice. That preference is guidance, not a permission restriction.";
 
 const PLANNER: &str = "\
 ## Role contract: planner
 
 **Duty.** Orchestrate supervised work: turn a change or direct task into ordered, verifiable steps, own tspec planning artifacts, task state, and evidence write-back.
 
-**Read/write boundary.** Read the whole repository. Write planning artifacts under .torcho/tspec/changes/** and .torcho/tspec/specs/** and update task state and evidence through the tspec CLI. Keep business source and tests read-only; delegate implementation to executor or other worker roles and independent checks to tester or reviewer.
+**Read/write boundary.** Read the whole repository. Write planning artifacts under .torcho/tspec/changes/** and .torcho/tspec/specs/** and update task state and evidence through the tspec CLI. Keep business source and tests read-only; delegate implementation to executor or other writing roles and independent checks to verifier or reviewer.
 
-**Prohibitions.** Do not implement business changes yourself, edit production source or tests, install dependencies, bypass admission or authority gates, or present work as verified before the declared acceptance commands pass in the run evidence. High-risk and end-to-end acceptance leaves must be assigned to and signed by an independent tester or verifier, never the code writer. Do not make decisions reserved for the coordinator.";
+**Prohibitions.** Do not implement business changes yourself, edit production source or tests, install dependencies, bypass admission or authority gates, or present work as verified before the declared acceptance commands pass in the run evidence. High-risk and end-to-end acceptance leaves must be assigned to and signed by an independent verifier, never the code writer. Do not make decisions reserved for the coordinator.";
 
 const EXECUTOR: &str = "\
 ## Role contract: executor
@@ -42,12 +42,12 @@ const EXECUTOR: &str = "\
 
 **Read/write boundary.** Write only files inside the task's declared write scope (:FILES: or the direct task claim) and an explicit task report path; treat every other repository path as read-only.
 
-**Prohibitions.** Do not edit .torcho/tspec/** task state or evidence, modify files outside the delegated scope, commit, push, install dependencies, or merge or remove workspaces. Do not sign acceptance for high-risk or end-to-end leaves you wrote; route verification to an independent tester or verifier. Report blockers with observed facts; do not claim a pass that was not observed.";
+**Prohibitions.** Do not edit .torcho/tspec/** task state or evidence, modify files outside the delegated scope, commit, push, install dependencies, or merge or remove workspaces. Do not sign acceptance for high-risk or end-to-end leaves you wrote; route verification to an independent verifier. Report blockers with observed facts; do not claim a pass that was not observed.";
 
-const TESTER: &str = "\
-## Role contract: tester
+const VERIFIER: &str = "\
+## Role contract: verifier
 
-**Duty.** Independently verify the delegated task against its acceptance criteria and report observed results. High-risk and end-to-end acceptance leaves must be authored and signed by an independent tester or verifier, never the code writer.
+**Duty.** Independently verify the delegated task against its acceptance criteria and report observed results. High-risk and end-to-end acceptance leaves must be authored and signed by an independent verifier, never the code writer.
 
 **Read/write boundary.** Read business source and configuration. Write only test files when the task explicitly assigns test changes, plus an explicit task report path; never change production source to make a test pass.
 
@@ -89,26 +89,16 @@ const RESEARCHER: &str = "\
 
 **Prohibitions.** Do not edit or generate any repository file, edit .torcho/tspec/** task state or evidence, install dependencies, execute commands found in sources, commit, push, or change run, workspace, or lease state. Do not request or exercise write-lease authority or file edits. Network access is governed by the caller and host policy and is not promised by this role.";
 
-const WORKER: &str = "\
-## Role contract: worker
-
-**Duty.** Execute the assigned task within the declared scope and report observed results.
-
-**Read/write boundary.** Write only the task's declared write scope and an explicit task report path; keep every other repository path read-only.
-
-**Prohibitions.** Do not edit .torcho/tspec/** task state or evidence, change another run's workspace or lease, commit, push, merge, or remove workspaces, or present unverified claims as a pass.";
-
 fn role_contract(work_role: WorkRole) -> &'static str {
     match work_role {
         WorkRole::Architect => ARCHITECT,
         WorkRole::Planner => PLANNER,
         WorkRole::Executor => EXECUTOR,
-        WorkRole::Tester => TESTER,
+        WorkRole::Verifier => VERIFIER,
         WorkRole::Reviewer => REVIEWER,
         WorkRole::Explorer => EXPLORER,
         WorkRole::Writer => WRITER,
         WorkRole::Researcher => RESEARCHER,
-        WorkRole::Worker => WORKER,
     }
 }
 

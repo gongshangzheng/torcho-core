@@ -7,8 +7,8 @@ permission tier a role profile may lower. `planner`, `architect`, and
 `coordinator` runs are long-lived by default: `never` reclaim with
 `independent` survival. `architect` shares the planner tier and its default
 permission ceiling, so it is long-lived with `planner`. Every other role
-(`executor`, `reviewer`, `explorer`, `tester`, `writer`, `researcher`,
-`worker`) is one-shot by default: `when_done` reclaim with `ephemeral_parent`
+(`executor`, `reviewer`, `explorer`, `verifier`, `writer`, `researcher`)
+is one-shot by default: `when_done` reclaim with `ephemeral_parent`
 survival. Explicit `--survival` and `--reclaim-policy` flags override the
 defaults for any role, for example a one-shot planner with
 `--survival ephemeral_parent --reclaim-policy when_done`, or a long-lived

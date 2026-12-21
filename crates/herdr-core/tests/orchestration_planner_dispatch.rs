@@ -131,7 +131,7 @@ fn planner_run_capability_delegates_subordinates_and_refuses_escalation_and_work
     let (planner_token, planner_generation) = wait_capability(&cap_file);
     assert_eq!(counts(&mut conn, 100), (1, 1));
 
-    let allowed_words = ["executor", "reviewer", "explorer", "tester", "writer", "researcher", "worker"];
+    let allowed_words = ["executor", "reviewer", "explorer", "verifier", "writer", "researcher"];
     let removed_coordinator = delegate_call(
         &mut conn,
         19,
@@ -204,7 +204,7 @@ fn planner_run_capability_delegates_subordinates_and_refuses_escalation_and_work
             "direct": true,
             "task_id": "workspace-reuse",
             "files": ["reuse.txt"],
-            "role": "worker",
+            "role": "executor",
             "workspace_id": &planner_workspace,
             "program": ["sleep", "60"],
             "run_capability": &planner_token,
@@ -300,7 +300,7 @@ fn planner_run_capability_delegates_subordinates_and_refuses_escalation_and_work
             "direct": true,
             "task_id": "bound-caller",
             "files": ["bound.txt"],
-            "role": "worker",
+            "role": "executor",
             "program": ["sleep", "60"],
             "caller": &planner_terminal,
             "coordinator_token": COORDINATOR,
@@ -348,7 +348,7 @@ fn planner_run_capability_delegates_subordinates_and_refuses_escalation_and_work
             "direct": true,
             "task_id": "child-tries-delegate",
             "files": ["nested.txt"],
-            "role": "worker",
+            "role": "executor",
             "program": ["sleep", "60"],
             "run_capability": &child_token,
             "run_generation": child_generation,
@@ -536,7 +536,7 @@ fn architect_delegates_planner_researcher_and_worker_and_researcher_stays_read_o
             "direct": true,
             "task_id": "researcher-child",
             "files": ["nested.txt"],
-            "role": "worker",
+            "role": "executor",
             "program": ["sleep", "60"],
             "run_capability": &researcher_token,
             "run_generation": researcher_generation,
@@ -663,7 +663,7 @@ fn lowered_planner_profile_loses_delegate_and_workspace_create_but_keeps_lifecyc
             "direct": true,
             "task_id": "lowered-child",
             "files": ["lowered.txt"],
-            "role": "worker",
+            "role": "executor",
             "program": ["sleep", "60"],
             "run_capability": &token,
             "run_generation": generation,

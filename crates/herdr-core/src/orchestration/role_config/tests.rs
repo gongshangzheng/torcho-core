@@ -126,7 +126,7 @@ fn lowering_permission_is_accepted_and_raising_is_refused() {
         (WorkRole::Reviewer, "planner"),
         (WorkRole::Explorer, "planner"),
         (WorkRole::Researcher, "planner"),
-        (WorkRole::Worker, "reviewer"),
+        (WorkRole::Verifier, "reviewer"),
     ] {
         write_role(&root, "xdg", role, &format!("---\npermission: {permission}\n---\n"));
         let err = resolve(role, &roots).expect_err("raising is refused");
@@ -267,7 +267,7 @@ fn role_description_rendering_includes_header_skills_and_body() {
         "role: architect\npermission: reviewer\ntitle: Title Here\nrun: 0123456789abcdef01234567\nskills: a,b\n\nplan carefully\n"
     );
     let empty = RoleProfile {
-        work_role: WorkRole::Worker,
+        work_role: WorkRole::Verifier,
         permission: Role::Worker,
         skills: Vec::new(),
         skill_entries: Vec::new(),

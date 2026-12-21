@@ -239,7 +239,7 @@ fn handoff_request_params(args: HandoffRequestArgs) -> Result<HandoffRequestPara
 
 #[derive(Subcommand)]
 enum AuthorityCmd {
-    /// Show one work role's permissions, lifecycle defaults, delegation targets, and profile. No ROLE lists all nine.
+    /// Show one work role's permissions, lifecycle defaults, delegation targets, and profile. No ROLE lists all eight.
     Roles(RoleArgs),
     /// List active and historical permission grants and optional read-only snapshot.
     List(AuthorityListArgs),
@@ -2062,7 +2062,7 @@ mod tests {
     #[test]
     fn delegate_and_dispatch_summaries_prefer_semantic_handles() {
         let delegated = json!({
-            "run": {"run_id": "uuid-agent", "state": "active", "work_role": "worker", "task_id": "check"},
+            "run": {"run_id": "uuid-agent", "state": "active", "work_role": "executor", "task_id": "check"},
             "terminal": "t7",
             "workspace_id": "uuid-workspace",
             "agent_handle": "worker-1",

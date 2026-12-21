@@ -265,7 +265,7 @@ fn when_done_worker_round_end_backpropagates_final_text_to_parent() {
             "direct": true,
             "task_id": "worker-round",
             "files": ["README.md"],
-            "role": "worker",
+            "role": "executor",
             "caller": parent,
             "coordinator_token": COORDINATOR,
             "program": ["sh", "-c", CHILD],

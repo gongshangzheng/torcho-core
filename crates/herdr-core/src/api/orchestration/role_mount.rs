@@ -158,6 +158,6 @@ mod tests {
     #[test]
     fn terminal_name_uses_work_role_and_short_run_id() {
         assert_eq!(terminal_name(WorkRole::Architect, "0123456789abcdef"), "architect-0123456789ab");
-        assert_eq!(terminal_name(WorkRole::Worker, "short"), "worker-short");
+        assert_eq!(terminal_name(WorkRole::Verifier, "short"), "verifier-short");
     }
 }

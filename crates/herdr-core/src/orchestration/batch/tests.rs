@@ -20,7 +20,7 @@ fn sample_commit_input(batch_id: &str, core_id: &str, store_id: &str, request_id
         repo_id: "repo-1".into(),
         changes: vec!["change-a".into()],
         defaults: BatchDefaults {
-            role: Some("worker".into()),
+            role: Some("executor".into()),
             program: Some("claude".into()),
             accept: Some("cargo test".into()),
             prompt: None,
@@ -106,7 +106,7 @@ fn fingerprint_is_stable_sensitive_and_cannot_be_overridden() {
     // Reordering items and normalizing whitespace/role casing yields the exact same digest.
     let mut reordered = base.clone();
     reordered.items.reverse();
-    reordered.defaults.role = Some("  WORKER ".into());
+    reordered.defaults.role = Some("  EXECUTOR ".into());
     reordered.source_sha256.insert("change-a".into(), "ABCDEF012345".into());
     assert_eq!(compute_content_fingerprint(&reordered).unwrap().content_fingerprint(), fp.content_fingerprint());
 
