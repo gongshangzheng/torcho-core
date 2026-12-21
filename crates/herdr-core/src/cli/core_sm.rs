@@ -405,21 +405,6 @@ mod tests {
     }
 
     #[test]
-    fn graph_output_ends_with_the_claim_scope_hint_only_when_a_leaf_is_ready() {
-        let ready = render_graph_output(json!({"leaves": [], "counts": {"leaves": 2, "startable": 2, "ready": 2}}));
-        assert!(
-            ready.human.ends_with("Next: Claim only a task matching your current role and scope."),
-            "{}",
-            ready.human
-        );
-        assert_eq!(ready.human.lines().filter(|line| line.starts_with("Next:")).count(), 1, "{}", ready.human);
-        let idle = render_graph_output(
-            json!({"leaves": [], "counts": {"leaves": 2, "startable": 2, "ready": 0, "blocked": 2}}),
-        );
-        assert!(!idle.human.contains("Next:"), "{}", idle.human);
-    }
-
-    #[test]
     fn verbose_flags_parse_for_agent_decision_and_group_commands() {
         #[derive(Parser)]
         struct Agent {
@@ -469,45 +454,6 @@ mod tests {
             GroupCmd::Wake(GroupWakeArgs { verbose: true, .. })
         ));
     }
-}
-
-fn mermaid_id(raw: &str) -> String {
-    let cleaned: String = raw.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' }).collect();
-    if cleaned.is_empty() { "node".into() } else { format!("n_{cleaned}") }
-}
-
-pub(super) fn render_graph_output(graph: Value) -> Out {
-    let mut lines = vec!["flowchart LR".to_string()];
-    if let Some(leaves) = graph["leaves"].as_array() {
-        for leaf in leaves {
-            let id = leaf["id"].as_str().unwrap_or("?");
-            let node = mermaid_id(id);
-            let title = leaf["title"].as_str().unwrap_or(id).replace('"', "'");
-            let readiness = leaf["readiness"].as_str().unwrap_or("?");
-            lines.push(format!("  {node}[\"{title} ({readiness})\"]"));
-            if let Some(blockers) = leaf["blocked_by"].as_array() {
-                for b in blockers {
-                    if let Some(dep) = b["dependency"].as_str() {
-                        lines.push(format!("  {} --> {node}", mermaid_id(dep)));
-                    }
-                }
-            }
-        }
-    }
-    let c = &graph["counts"];
-    let summary = format!(
-        "leaves={} startable={} ready={} blocked={} running={} parked={} out_of_scope={}",
-        c["leaves"].as_u64().unwrap_or(0),
-        c["startable"].as_u64().unwrap_or(0),
-        c["ready"].as_u64().unwrap_or(0),
-        c["blocked"].as_u64().unwrap_or(0),
-        c["running"].as_u64().unwrap_or(0),
-        c["parked"].as_u64().unwrap_or(0),
-        c["out_of_scope"].as_u64().unwrap_or(0),
-    );
-    lines.push(summary);
-    let out = Out { human: lines.join("\n"), json: graph.clone() };
-    append_graph_hint(out, &graph)
 }
 
 pub(super) fn append_graph_hint(mut out: Out, graph: &Value) -> Out {

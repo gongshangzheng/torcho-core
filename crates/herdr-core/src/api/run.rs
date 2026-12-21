@@ -66,6 +66,7 @@ pub(crate) fn classify_preallocated_spawn(
     }
 }
 
+#[cfg(test)]
 pub(crate) fn inspect_preallocated_spawn(
     st: &crate::runtime::State,
     id: u32,
