@@ -178,7 +178,7 @@ fn fresh_restart_warns_inside_a_herdr_terminal() {
     s.json(&["server", "start"]);
     let out = s.cmd().env("HC_TERMINAL_ID", "t99").args(["server", "restart", "--fresh"]).output().unwrap();
     assert!(out.status.success(), "{out:?}");
-    assert!(String::from_utf8_lossy(&out.stderr).contains("from a terminal outside Herdr"), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("from a terminal outside Torcho"), "{out:?}");
 }
 
 #[test]

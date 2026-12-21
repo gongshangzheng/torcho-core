@@ -576,7 +576,7 @@ Usage: hc server restart [OPTIONS]
 
 Options:
       --fresh
-          Take this shell's environment for new terminals; run from a terminal outside Herdr
+          Take this shell's environment for new terminals; run from a terminal outside Torcho
 
       --json
           JSON output even in a terminal
