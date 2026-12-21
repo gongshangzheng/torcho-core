@@ -501,3 +501,71 @@ fn dispatch_to_reuses_agent_and_serializes_and_fork_creates_child_worktree() {
     });
     assert_eq!(torcho(&s, &["--json", "get", "--batch", "req-fork-cleanup"]).status.code(), Some(3));
 }
+
+#[test]
+fn dispatch_new_without_worktree_uuid_auto_creates_and_cleans_up_on_failure() {
+    let (s, repo, workspaces) = setup(1);
+    let repo_s = repo.display().to_string();
+    let existing = workspaces[0].clone();
+    let workspaces_before = torcho_ok(&s, &["--json", "workspace", "ls"])["workspaces"]
+        .as_array()
+        .map(|list| list.len())
+        .unwrap_or(0);
+    let items = json!([{
+        "task": {"source": "direct", "task_key": "auto-new"},
+        "claim": {"scope": "whole_repository", "files": [], "resources": []},
+        "overrides": {"program": "sh -c 'exit 0'", "accept": "true"}
+    }]);
+    let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-auto-new", "--items", &items.to_string()]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let result: Value = serde_json::from_slice(&out.stdout).expect("auto new dispatch json");
+    let created_worktree = result["items"][0]["worktree_uuid"].as_str().expect("auto worktree").to_string();
+    assert_ne!(created_worktree, existing, "omitted worktree_uuid creates a fresh worktree");
+    assert_eq!(
+        torcho_ok(&s, &["--json", "workspace", "ls"])["workspaces"].as_array().map(|list| list.len()).unwrap_or(0),
+        workspaces_before + 1,
+        "auto New allocates exactly one new worktree"
+    );
+    let state = core_state(&s);
+    assert!(
+        state["workspaces"].get(&created_worktree).is_some()
+            || state["agents"].as_object().is_some_and(|agents| agents.values().any(|agent| {
+                agent["worktree_uuid"] == created_worktree.as_str()
+            })),
+        "auto-created worktree is recorded: {state}"
+    );
+    let terminal = result["items"][0]["terminal"].as_str().unwrap_or("").to_string();
+    if !terminal.is_empty() {
+        s.json(&["kill", &terminal]);
+    }
+
+    let count_before_failure = torcho_ok(&s, &["--json", "workspace", "ls"])["workspaces"]
+        .as_array()
+        .map(|list| list.len())
+        .unwrap_or(0);
+    let failing = json!([
+        {
+            "task": {"source": "direct", "task_key": "auto-clean-1"},
+            "claim": {"scope": "whole_repository", "files": [], "resources": []},
+            "overrides": {"program": "sh -c 'exit 0'", "accept": "true"}
+        },
+        {
+            "task": {"source": "direct", "task_key": "auto-clean-2"},
+            "claim": {"scope": "whole_repository", "files": [], "resources": []},
+            "overrides": {"accept": "true"}
+        }
+    ]);
+    let failed = torcho(&s, &["--json", "dispatch", &repo_s, "req-auto-clean", "--items", &failing.to_string()]);
+    assert_eq!(failed.status.code(), Some(12), "{}", String::from_utf8_lossy(&failed.stderr));
+    wait_until("auto-created worktrees cleaned up", 10, || {
+        torcho_ok(&s, &["--json", "workspace", "ls"])["workspaces"].as_array().map(|list| list.len()).unwrap_or(0)
+            == count_before_failure
+    });
+    assert_eq!(torcho(&s, &["--json", "get", "--batch", "req-auto-clean"]).status.code(), Some(3));
+}

@@ -339,13 +339,41 @@ async fn prepare_fork_targets(
             _ => None,
         })
         .collect();
-    if fork_items.is_empty() {
+    let new_items: Vec<usize> = request
+        .input
+        .items
+        .iter()
+        .enumerate()
+        .filter_map(|(index, item)| {
+            (matches!(item.target, batch::BatchExecutionTarget::New)
+                && normalized.items.get(index).is_some_and(|norm| norm.effective.worktree_uuid.is_none()))
+            .then_some(index)
+        })
+        .collect();
+    if fork_items.is_empty() && new_items.is_empty() {
         return Ok(Vec::new());
     }
     let configured_root = crate::config::resolve_worktree_root(&core.paths.config)?;
     let root = crate::orchestration::workspace::canonicalize_with_ancestor(&configured_root)?;
     let common = crate::orchestration::git::common_dir(&request.checkout).await?;
-    let authority = super::load_authority_store(&super::orch_dir(core))?;
+    if !new_items.is_empty() {
+        let registered = {
+            let st = core.lock();
+            st.orchestration.workspaces.repo_by_common_dir(&common)
+        };
+        if registered.is_none() {
+            return Err(RpcError::new(
+                crate::orchestration::workspace::KIND_NOT_REGISTERED,
+                format!("no repository registered for common directory {}", common.display()),
+                "register it first with `torcho workspace create`",
+            ));
+        }
+    }
+    let authority = if fork_items.is_empty() {
+        None
+    } else {
+        Some(super::load_authority_store(&super::orch_dir(core))?)
+    };
     let mut created: Vec<(PathBuf, PathBuf, String, String)> = Vec::new();
     let result: Result<(), RpcError> = async {
         for (index, handle) in fork_items {
@@ -402,7 +430,7 @@ async fn prepare_fork_targets(
                 outcome.record
             };
             let grant = super::delegate::derive_fork_grant(
-                &authority,
+                authority.as_ref().expect("fork authority loaded"),
                 &fork.source_agent_uuid,
                 &agent_uuid,
                 Path::new(&workspace.path),
@@ -422,6 +450,69 @@ async fn prepare_fork_targets(
                     grant,
                 },
             );
+        }
+        for index in new_items {
+            let now = crate::runtime::now_ms();
+            let head = crate::orchestration::git::verify_commit(&request.checkout, "HEAD").await?;
+            let seed = crate::platform::random_hex();
+            let short = &seed[..12];
+            let ws_name = format!("new-{short}");
+            let ws_branch = format!("torcho/new-{short}");
+            let (repo, target, target_text) = {
+                let mut st = core.lock();
+                let repo = st.orchestration.workspaces.repo_by_common_dir(&common).ok_or_else(|| {
+                    RpcError::new(
+                        crate::orchestration::workspace::KIND_NOT_REGISTERED,
+                        format!("no repository registered for common directory {}", common.display()),
+                        "register it first with `torcho workspace create`",
+                    )
+                })?;
+                match crate::orchestration::workspace::prepare_create(
+                    &st.orchestration.workspaces,
+                    &root,
+                    &repo,
+                    &ws_name,
+                    &ws_branch,
+                    &head,
+                )? {
+                    crate::orchestration::workspace::CreatePlan::Reused(_record) => {
+                        return Err(RpcError::invalid_params(format!(
+                            "new workspace {ws_name} already exists; retry with a fresh request"
+                        )));
+                    }
+                    crate::orchestration::workspace::CreatePlan::Create { target, target_text } => {
+                        (repo, target, target_text)
+                    }
+                }
+            };
+            let created_common = crate::orchestration::workspace::create_worktree_git(
+                &request.checkout,
+                &target,
+                &ws_branch,
+                &head,
+            )
+            .await?;
+            created.push((request.checkout.clone(), target.clone(), ws_name.clone(), String::new()));
+            let workspace = {
+                let mut st = core.lock();
+                let res = crate::orchestration::workspace::commit_create(
+                    &mut st.orchestration.workspaces,
+                    &repo,
+                    target_text,
+                    &ws_name,
+                    &ws_branch,
+                    &created_common,
+                    now,
+                );
+                let outcome = res?;
+                st.orchestration.workspaces.mark_dirty();
+                outcome.record
+            };
+            if let Some(last) = created.last_mut() {
+                last.3 = workspace.workspace_id.clone();
+            }
+            request.input.items[index].worktree_uuid = Some(workspace.workspace_id.clone());
+            request.input.items[index].overrides.worktree_uuid = Some(workspace.workspace_id);
         }
         Ok(())
     }

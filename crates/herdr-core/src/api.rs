@@ -1084,9 +1084,32 @@ async fn batch_dispatch(core: Ctx<'_>, p: BatchDispatchParams) -> Result<BatchDi
             WorkRole::parse(role)?;
         }
     }
+    let needs_auto_new = p.items.iter().any(|item| {
+        let explicit = item.overrides.worktree_uuid.as_deref().or(p.defaults.worktree_uuid.as_deref());
+        item.to.is_none() && item.fork.is_none() && item.cmd.is_none() && explicit.is_none()
+    });
+    let auto_repo_id = if needs_auto_new {
+        let _root = crate::config::resolve_worktree_root(&core.paths.config)?;
+        let checkout = std::path::PathBuf::from(&p.checkout);
+        let common = crate::orchestration::git::common_dir(&checkout).await?;
+        let repo = {
+            let st = core.lock();
+            st.orchestration.workspaces.repo_by_common_dir(&common)
+        };
+        let Some(repo) = repo else {
+            return Err(RpcError::new(
+                crate::orchestration::workspace::KIND_NOT_REGISTERED,
+                format!("no repository registered for common directory {}", common.display()),
+                "register it first with `torcho workspace create`",
+            ));
+        };
+        Some(repo.repo_id)
+    } else {
+        None
+    };
     let (repo_id, claims, items) = {
         let st = core.lock();
-        let mut repo = None;
+        let mut repo = auto_repo_id;
         let mut claims = BTreeMap::new();
         let mut items = Vec::with_capacity(p.items.len());
         for mut item in p.items {
