@@ -60,3 +60,7 @@
 - 一个常驻 ~Bot~ 在同一时刻允许担任多少个 ~Group~ 的 ~owner_agent_uuid~，是否需要为并发唤醒与预算消耗设置核心级限流，还是交由外部宿主与授权额度约束？
 - 新建常驻 ~Bot~ 的默认权限域应限定为空授权（创建后由授权主体显式签发 ~PermissionGrant~），还是允许从预设模板自动展开为 ~Principal::Human~ 签发上限内的严格真子集？
 - ~Group.owner_agent_uuid~ 是否允许在常驻 ~Bot~ 被归档（~Archived~）前强制要求先转移群主或归档关联 ~Group~？
+- 宿主（如未来的 ~torcho-app~ / Orca / Alma）与 ~torcho-core~ 之间的真实联动协议如何定义：宿主重启后如何重连同一个常驻 ~Bot~ 并恢复订阅和未处理消息？
+- 外部宿主管辖的 Memory、~SOUL.md~ 与会话摘要如何注入到新拉起或切换后的底层执行器上下文中，且确保不突破 ~EffectivePermissionSnapshot~ 权限边界（绝不以 Memory 或 ~SOUL.md~ 作为授权依据）？
+- 桌面端 ~torcho-app~（fork 自 ~herdr-app~）的 ~Bot~ 区域最小交互与数据流应包含哪些内容（~Bot~ 列表、状态、绑定 ~Group~ / 会话、启停 / 归档 / 交接操作），如何与现有侧边栏共存？
+- 若未来以 ~torcho-app~ + ~torcho-core~ 双端协同方式实现，是否将本提案升级为跨仓 / 双端提案并在 ~torcho-handoff~ 合入后同步补齐底层执行器切换协议？
