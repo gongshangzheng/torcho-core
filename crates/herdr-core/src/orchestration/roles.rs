@@ -18,8 +18,11 @@
 //! grants nothing: child 3's plan may carry it as a suggestion, and the role
 //! stated at admission wins.
 
-use crate::orchestration::authority::{AuthorityStore, GateDecision, Principal, permission_denied_error};
+use crate::orchestration::authority::{
+    AuthorityStore, GateDecision, PermissionTier, Principal, permission_denied_error,
+};
 use crate::orchestration::core_sm::NodeState;
+use crate::orchestration::role_config::templates::{ACTION_CAN_DELEGATE, ACTION_CAN_GRANT_DELEGATION, preset_tier};
 use crate::orchestration::run::authority::{AuthorityDomain, AuthorityHold, KIND_NEEDS_AUTHORITY};
 use crate::orchestration::run::{Run, Table};
 use crate::rpc::RpcError;
@@ -262,39 +265,90 @@ pub fn holds(caller: Role, operation: Operation) -> bool {
     operation.holding_role().is_some_and(|req| caller.rank() >= req.rank())
 }
 
-/// A planner may delegate only roles strictly below its permission tier.
-pub fn may_delegate(caller: Role, target: WorkRole) -> bool {
-    match caller {
-        Role::Planner => target.default_permission().rank() < Role::Planner.rank(),
-        Role::Reviewer | Role::Worker => false,
+/// The outcome of the two-key delegation check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DelegationVerdict {
+    Allowed,
+    Denied { key: &'static str },
+}
+
+fn caller_delegation_tier(caller_permission: Role, caller_work_role: WorkRole, key: &str) -> PermissionTier {
+    if holds(caller_permission, Operation::Delegate) {
+        preset_tier(caller_work_role, key)
+    } else {
+        PermissionTier::Deny
     }
 }
 
-/// Delegation matrix by caller work role and effective permission.
+/// The caller's effective delegation keys, `(can_delegate, can_grant_delegation)`.
+pub fn caller_delegation_keys(caller_work_role: WorkRole, caller_permission: Role) -> (bool, bool) {
+    let held = |key| caller_delegation_tier(caller_permission, caller_work_role, key) == PermissionTier::Allow;
+    (held(ACTION_CAN_DELEGATE), held(ACTION_CAN_GRANT_DELEGATION))
+}
+
+/// Two-key delegation check: the caller must hold `can_delegate`, and when the
+/// target's preset carries `can_delegate = Allow` the caller must also hold
+/// `can_grant_delegation`. `Deny` and a missing rule deny on the named key;
+/// nothing suspends.
+pub fn delegation_verdict(
+    caller_permission: Role,
+    caller_work_role: Option<WorkRole>,
+    target: WorkRole,
+) -> DelegationVerdict {
+    let caller_role = caller_work_role.unwrap_or_else(|| legacy_work_role(caller_permission));
+    if caller_delegation_tier(caller_permission, caller_role, ACTION_CAN_DELEGATE) != PermissionTier::Allow {
+        return DelegationVerdict::Denied { key: ACTION_CAN_DELEGATE };
+    }
+    if preset_tier(target, ACTION_CAN_DELEGATE) == PermissionTier::Allow
+        && caller_delegation_tier(caller_permission, caller_role, ACTION_CAN_GRANT_DELEGATION) != PermissionTier::Allow
+    {
+        return DelegationVerdict::Denied { key: ACTION_CAN_GRANT_DELEGATION };
+    }
+    DelegationVerdict::Allowed
+}
+
+/// A record without a work role reads as the work role of its permission word.
+fn legacy_work_role(permission: Role) -> WorkRole {
+    match permission {
+        Role::Planner => WorkRole::Planner,
+        Role::Reviewer => WorkRole::Reviewer,
+        Role::Worker => WorkRole::Worker,
+    }
+}
+
+// shortcut: bool shim for the delegate and batch.dispatch call sites owned by
+// tasks 9953dd60 and 74f80aa0; delete once they consume DelegationVerdict.
 pub fn may_delegate_work_role(caller: Role, caller_work_role: Option<WorkRole>, target: WorkRole) -> bool {
-    match (caller, caller_work_role) {
-        (Role::Planner, Some(WorkRole::Architect)) => true,
-        _ => may_delegate(caller, target),
-    }
+    delegation_verdict(caller, caller_work_role, target) == DelegationVerdict::Allowed
 }
 
-/// The delegate targets shown by offline `torcho role`: the roles a caller
-/// work role and effective permission may delegate at the default target
-/// ceiling. The delegate profile's resolved permission is still capped at
-/// admission.
-pub fn delegation_targets(caller_work_role: WorkRole, caller_permission: Role) -> Vec<&'static str> {
-    if !holds(caller_permission, Operation::Delegate) {
-        return Vec::new();
+/// Typed refusal for a denied verdict: `permission_denied` naming the missing
+/// key and the target work role, never a suspension.
+pub fn delegation_denied_refusal(key: &'static str, target: WorkRole, source: &str) -> RpcError {
+    permission_denied_error(format!("{source} may not delegate {}: the caller lacks {key}", target.name()))
+}
+
+/// The delegate targets shown by offline `torcho role`, split into
+/// `(targets, delegation_targets)`: targets without the delegation keys first,
+/// then targets that themselves carry `can_delegate = Allow`.
+pub fn delegation_targets(
+    caller_work_role: WorkRole,
+    caller_permission: Role,
+) -> (Vec<&'static str>, Vec<&'static str>) {
+    let mut targets = Vec::new();
+    let mut delegation_targets = Vec::new();
+    for word in LEGAL_ROLES {
+        let target = WorkRole::parse(word).expect("LEGAL_ROLES holds work roles");
+        if delegation_verdict(caller_permission, Some(caller_work_role), target) != DelegationVerdict::Allowed {
+            continue;
+        }
+        if preset_tier(target, ACTION_CAN_DELEGATE) == PermissionTier::Allow {
+            delegation_targets.push(word);
+        } else {
+            targets.push(word);
+        }
     }
-    LEGAL_ROLES
-        .iter()
-        .copied()
-        .filter(|word| {
-            let target = WorkRole::parse(word).expect("LEGAL_ROLES holds work roles");
-            may_delegate_work_role(caller_permission, Some(caller_work_role), target)
-                && target.default_permission().rank() <= caller_permission.rank()
-        })
-        .collect()
+    (targets, delegation_targets)
 }
 
 /// Default guidance for the architect's broad delegate grant. It is advice,

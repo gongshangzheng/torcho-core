@@ -4,10 +4,12 @@
 //! and strict-proper-subset expansion against a parent grant.
 
 use crate::orchestration::authority::{
-    ACTION_CODE_WRITE, ACTION_VERIFICATION_PASSED, GLOBAL_DENY_ACTIONS, GrantStatus, PermissionGrant, PermissionRule,
-    PermissionTier, Principal, is_global_deny_action, permission_denied_error, validate_attenuation,
+    ACTION_CODE_WRITE, ACTION_VERIFICATION_PASSED, GLOBAL_DENY_ACTIONS, GrantStatus, KIND_ATTENUATION_VIOLATION,
+    PermissionGrant, PermissionRule, PermissionTier, Principal, is_global_deny_action, permission_denied_error,
+    validate_attenuation,
 };
 use crate::orchestration::role_config::{KIND_INVALID_ROLE_PROFILE, Roots};
+use crate::orchestration::roles::WorkRole;
 use crate::rpc::RpcError;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -20,6 +22,11 @@ pub const SOURCE_USER_ROLES_JSON: &str = "user_roles_json";
 pub const SOURCE_REPO_ROLES_JSON: &str = "repo_roles_json";
 pub const SOURCE_DISPATCH_ROLE_FILE: &str = "dispatch_role_file";
 pub const SOURCE_DISPATCH_INLINE_JSON: &str = "dispatch_inline_json";
+
+pub const ACTION_CAN_DELEGATE: &str = "can_delegate";
+pub const ACTION_CAN_GRANT_DELEGATION: &str = "can_grant_delegation";
+pub const DELEGATION_KEYS: [&str; 2] = [ACTION_CAN_DELEGATE, ACTION_CAN_GRANT_DELEGATION];
+const ACTION_DELEGATE_CHILD: &str = "delegate:child";
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, Default, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -85,7 +92,7 @@ pub fn repo_roles_json_path(roots: &Roots) -> PathBuf {
 
 fn preset_rules(name: &str) -> Option<(BTreeMap<String, PermissionTier>, &'static str)> {
     use PermissionTier::{Allow, Ask, Deny};
-    let (rows, prompt): ([(&str, PermissionTier); 13], &'static str) = match name {
+    let (rows, prompt): ([(&str, PermissionTier); 14], &'static str) = match name {
         "Architect" => (
             [
                 ("repo:read", Allow),
@@ -94,7 +101,8 @@ fn preset_rules(name: &str) -> Option<(BTreeMap<String, PermissionTier>, &'stati
                 ("task:set_state", Allow),
                 (ACTION_VERIFICATION_PASSED, Allow),
                 ("test:run", Allow),
-                ("delegate:child", Allow),
+                (ACTION_CAN_DELEGATE, Allow),
+                (ACTION_CAN_GRANT_DELEGATION, Allow),
                 ("role:switch_child", Allow),
                 ("worktree:merge_remove", Allow),
                 ("git:push", Allow),
@@ -112,7 +120,8 @@ fn preset_rules(name: &str) -> Option<(BTreeMap<String, PermissionTier>, &'stati
                 ("task:set_state", Allow),
                 (ACTION_VERIFICATION_PASSED, Allow),
                 ("test:run", Allow),
-                ("delegate:child", Allow),
+                (ACTION_CAN_DELEGATE, Allow),
+                (ACTION_CAN_GRANT_DELEGATION, Deny),
                 ("role:switch_child", Ask),
                 ("worktree:merge_remove", Ask),
                 ("git:push", Deny),
@@ -130,7 +139,8 @@ fn preset_rules(name: &str) -> Option<(BTreeMap<String, PermissionTier>, &'stati
                 ("task:set_state", Deny),
                 (ACTION_VERIFICATION_PASSED, Deny),
                 ("test:run", Allow),
-                ("delegate:child", Deny),
+                (ACTION_CAN_DELEGATE, Deny),
+                (ACTION_CAN_GRANT_DELEGATION, Deny),
                 ("role:switch_child", Deny),
                 ("worktree:merge_remove", Deny),
                 ("git:push", Deny),
@@ -148,7 +158,8 @@ fn preset_rules(name: &str) -> Option<(BTreeMap<String, PermissionTier>, &'stati
                 ("task:set_state", Deny),
                 (ACTION_VERIFICATION_PASSED, Allow),
                 ("test:run", Allow),
-                ("delegate:child", Deny),
+                (ACTION_CAN_DELEGATE, Deny),
+                (ACTION_CAN_GRANT_DELEGATION, Deny),
                 ("role:switch_child", Deny),
                 ("worktree:merge_remove", Deny),
                 ("git:push", Deny),
@@ -166,7 +177,8 @@ fn preset_rules(name: &str) -> Option<(BTreeMap<String, PermissionTier>, &'stati
                 ("task:set_state", Deny),
                 (ACTION_VERIFICATION_PASSED, Deny),
                 ("test:run", Ask),
-                ("delegate:child", Deny),
+                (ACTION_CAN_DELEGATE, Deny),
+                (ACTION_CAN_GRANT_DELEGATION, Deny),
                 ("role:switch_child", Deny),
                 ("worktree:merge_remove", Deny),
                 ("git:push", Deny),
@@ -180,6 +192,25 @@ fn preset_rules(name: &str) -> Option<(BTreeMap<String, PermissionTier>, &'stati
     };
     let map = rows.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
     Some((map, prompt))
+}
+
+fn preset_for(work_role: WorkRole) -> Option<&'static str> {
+    match work_role {
+        WorkRole::Architect => Some("Architect"),
+        WorkRole::Planner => Some("Planner"),
+        WorkRole::Executor => Some("Executor"),
+        WorkRole::Reviewer => Some("Verifier"),
+        WorkRole::Researcher => Some("Researcher"),
+        WorkRole::Explorer | WorkRole::Tester | WorkRole::Writer | WorkRole::Worker => None,
+    }
+}
+
+/// A work role's built-in preset tier for one action; a missing preset or rule reads as `Deny`.
+pub fn preset_tier(work_role: WorkRole, action: &str) -> PermissionTier {
+    preset_for(work_role)
+        .and_then(preset_rules)
+        .and_then(|(rules, _)| rules.get(action).copied())
+        .unwrap_or(PermissionTier::Deny)
 }
 
 pub fn builtin_templates() -> BTreeMap<String, ResolvedRoleTemplate> {
@@ -234,6 +265,16 @@ fn compile_entry(
     for (action, tier) in &entry.permissions.rules {
         if action.trim().is_empty() {
             return Err(template_error(label, "permission action must be non-blank"));
+        }
+        if action == ACTION_DELEGATE_CHILD {
+            return Err(RpcError::invalid_params(format!(
+                "{label}: {ACTION_DELEGATE_CHILD} is retired; use {ACTION_CAN_DELEGATE} and {ACTION_CAN_GRANT_DELEGATION}"
+            )));
+        }
+        if DELEGATION_KEYS.contains(&action.as_str()) && *tier == PermissionTier::Ask {
+            return Err(RpcError::invalid_params(format!(
+                "{label}: delegation key {action:?} has no Ask tier; use allow or deny"
+            )));
         }
         if is_global_deny_action(action) && *tier != PermissionTier::Deny {
             return Err(permission_denied_error(format!(
@@ -348,9 +389,30 @@ pub fn expand_against_parent(
     budget_limit: Option<u64>,
     now_ms: u64,
 ) -> Result<PermissionGrant, RpcError> {
+    for key in DELEGATION_KEYS {
+        let child_tier = template.rules.get(key).copied().unwrap_or(PermissionTier::Deny);
+        let parent_tier = parent
+            .rules
+            .iter()
+            .filter(|rule| rule.action == key)
+            .map(|rule| rule.tier)
+            .reduce(PermissionTier::fold_strictest)
+            .unwrap_or(PermissionTier::Deny);
+        if child_tier < parent_tier {
+            return Err(RpcError::new(
+                KIND_ATTENUATION_VIOLATION,
+                format!("child rule ({key}, {scope}) relaxes tier from {parent_tier:?} to {child_tier:?}"),
+                format!("set {key} to {parent_tier:?} or stricter, or deny it when the parent has no {key} rule"),
+            ));
+        }
+    }
     let rules = template
         .rules
         .iter()
+        .filter(|(action, _)| {
+            !DELEGATION_KEYS.contains(&action.as_str())
+                || parent.rules.iter().any(|rule| rule.action.as_str() == action.as_str())
+        })
         .map(|(action, tier)| PermissionRule::new(action.clone(), scope.to_string(), *tier))
         .collect();
     let child = PermissionGrant {
@@ -416,6 +478,111 @@ mod tests {
         assert_eq!(builtins["Planner"].rules[ACTION_CODE_WRITE], PermissionTier::Allow);
         assert_eq!(builtins["Architect"].rules[ACTION_VERIFICATION_PASSED], PermissionTier::Allow);
         assert_eq!(builtins["Planner"].rules[ACTION_VERIFICATION_PASSED], PermissionTier::Allow);
+    }
+
+    #[test]
+    fn delegation_keys_follow_the_two_key_preset_table() {
+        let builtins = builtin_templates();
+        let expected = [
+            ("Architect", PermissionTier::Allow, PermissionTier::Allow),
+            ("Planner", PermissionTier::Allow, PermissionTier::Deny),
+            ("Executor", PermissionTier::Deny, PermissionTier::Deny),
+            ("Verifier", PermissionTier::Deny, PermissionTier::Deny),
+            ("Researcher", PermissionTier::Deny, PermissionTier::Deny),
+        ];
+        for (name, can_delegate, can_grant) in expected {
+            let rules = &builtins[name].rules;
+            assert_eq!(rules[ACTION_CAN_DELEGATE], can_delegate, "{name}");
+            assert_eq!(rules[ACTION_CAN_GRANT_DELEGATION], can_grant, "{name}");
+            assert!(!rules.contains_key(ACTION_DELEGATE_CHILD), "{name} still carries delegate:child");
+        }
+        assert_eq!(preset_tier(WorkRole::Architect, ACTION_CAN_GRANT_DELEGATION), PermissionTier::Allow);
+        assert_eq!(preset_tier(WorkRole::Planner, ACTION_CAN_GRANT_DELEGATION), PermissionTier::Deny);
+        assert_eq!(preset_tier(WorkRole::Executor, ACTION_CAN_DELEGATE), PermissionTier::Deny);
+        assert_eq!(preset_tier(WorkRole::Worker, ACTION_CAN_DELEGATE), PermissionTier::Deny);
+    }
+
+    #[test]
+    fn compile_entry_refuses_delegate_child_in_both_roles_json_sources() {
+        let dir = scratch("legacy-key");
+        let roots = roots_at(&dir);
+        for file in [user_roles_json_path(&roots).unwrap(), repo_roles_json_path(&roots)] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, r#"[{"name":"Legacy","permissions":{"rules":{"delegate:child":"allow"}}}]"#).unwrap();
+            let err = resolve_role_template("Legacy", &roots, None).unwrap_err();
+            assert_eq!(err.kind, "invalid_params", "{}", file.display());
+            assert!(err.message.contains("delegate:child"), "{}", err.message);
+        }
+        let ask = r#"{"name":"Asker","permissions":{"rules":{"can_delegate":"ask"}}}"#;
+        let err = resolve_role_template("Asker", &roots, Some(DispatchRoleInput::InlineJson(ask))).unwrap_err();
+        assert_eq!(err.kind, "invalid_params");
+        assert!(err.message.contains("can_delegate"), "{}", err.message);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn expand_against_parent_attenuates_both_delegation_keys_independently() {
+        let builtins = builtin_templates();
+        let grant = |grant_id: &str, rules: Vec<PermissionRule>| PermissionGrant {
+            grant_id: grant_id.into(),
+            parent_grant_id: None,
+            issuer: Principal::Human("owner".into()),
+            grantee: Principal::Agent("caller-1".into()),
+            domain: AuthorityDomain::ProjectAuthority,
+            rules,
+            expires_at_ms: Some(10_000),
+            budget_limit: Some(100),
+            revocation_epoch: 0,
+            one_time: false,
+            consumed: false,
+            status: GrantStatus::Active,
+            bound_params_digest: None,
+            preset: None,
+            source: None,
+            content_digest: None,
+        };
+        let rules_of = |name: &str, omitted: Option<&str>| {
+            builtins[name]
+                .rules
+                .iter()
+                .filter(|(action, _)| Some(action.as_str()) != omitted)
+                .map(|(action, tier)| PermissionRule::new(action.clone(), "*", *tier))
+                .collect::<Vec<_>>()
+        };
+        let expand = |template: &str, parent: &PermissionGrant| {
+            expand_against_parent(
+                &builtins[template],
+                parent,
+                "g-child",
+                Principal::Agent("child-1".into()),
+                "crates/herdr-core",
+                Some(8_000),
+                Some(50),
+                1_000,
+            )
+        };
+
+        let parent_without_grant = grant("g-planner", rules_of("Planner", Some(ACTION_CAN_GRANT_DELEGATION)));
+        let wider = expand("Architect", &parent_without_grant).unwrap_err();
+        assert_eq!(wider.kind, KIND_ATTENUATION_VIOLATION);
+        assert!(wider.message.contains(ACTION_CAN_GRANT_DELEGATION), "{}", wider.message);
+        let denied = expand("Planner", &parent_without_grant).unwrap();
+        assert!(denied.rules.iter().all(|rule| rule.action != ACTION_CAN_GRANT_DELEGATION));
+
+        let mut denying_rules = rules_of("Planner", None);
+        for rule in &mut denying_rules {
+            if rule.action == ACTION_CAN_DELEGATE {
+                rule.tier = PermissionTier::Deny;
+            }
+        }
+        let denying_parent = grant("g-denied-delegate", denying_rules);
+        let relaxed = expand("Planner", &denying_parent).unwrap_err();
+        assert_eq!(relaxed.kind, KIND_ATTENUATION_VIOLATION);
+        assert!(relaxed.message.contains(ACTION_CAN_DELEGATE), "{}", relaxed.message);
+        let narrower = expand("Executor", &denying_parent).unwrap();
+        assert!(
+            narrower.rules.iter().any(|rule| rule.action == ACTION_CAN_DELEGATE && rule.tier == PermissionTier::Deny)
+        );
     }
 
     #[test]

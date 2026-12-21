@@ -1,7 +1,7 @@
 use super::*;
 
-use crate::orchestration::run::hooks::{self, SpawnFlags};
 use crate::orchestration::core_sm::NodeState;
+use crate::orchestration::run::hooks::{self, SpawnFlags};
 use crate::orchestration::run::sample_record;
 use crate::terminals::NewTerminal;
 
@@ -229,8 +229,8 @@ fn a_planner_creates_but_cannot_merge() {
 }
 
 #[test]
-fn delegation_allows_only_subordinate_work_roles() {
-    let allowed = [
+fn delegation_checks_can_delegate_then_can_grant_delegation_for_privileged_targets() {
+    let subordinate = [
         WorkRole::Executor,
         WorkRole::Reviewer,
         WorkRole::Explorer,
@@ -239,55 +239,83 @@ fn delegation_allows_only_subordinate_work_roles() {
         WorkRole::Researcher,
         WorkRole::Worker,
     ];
-    for work_role in allowed {
-        assert!(may_delegate(Role::Planner, work_role), "planner delegates {}", work_role.name());
+    for target in subordinate {
+        assert_eq!(
+            delegation_verdict(Role::Planner, Some(WorkRole::Planner), target),
+            DelegationVerdict::Allowed,
+            "planner delegates {}",
+            target.name()
+        );
     }
-    for work_role in [WorkRole::Architect, WorkRole::Planner] {
-        assert!(!may_delegate(Role::Planner, work_role), "planner cannot delegate {}", work_role.name());
-        let err = delegation_refusal(Role::Planner, work_role, "explicit --role");
-        assert_eq!(err.kind, KIND_ROLE_DENIED);
-        assert!(err.message.contains("planner") && err.message.contains(work_role.name()), "{}", err.message);
+    for target in [WorkRole::Architect, WorkRole::Planner] {
+        assert_eq!(
+            delegation_verdict(Role::Planner, Some(WorkRole::Planner), target),
+            DelegationVerdict::Denied { key: ACTION_CAN_GRANT_DELEGATION },
+            "planner cannot delegate {}",
+            target.name()
+        );
+        let err = delegation_denied_refusal(ACTION_CAN_GRANT_DELEGATION, target, "explicit --role");
+        assert_eq!(err.kind, crate::orchestration::authority::KIND_PERMISSION_DENIED);
+        assert!(err.message.contains("can_grant_delegation") && err.message.contains(target.name()), "{}", err.message);
         assert!(err.message.contains("explicit --role"), "{}", err.message);
-        for allowed_word in ["executor", "reviewer", "explorer", "tester", "writer", "researcher", "worker"] {
-            assert!(err.message.contains(allowed_word), "message misses {allowed_word}: {}", err.message);
+    }
+    for caller_work_role in [WorkRole::Executor, WorkRole::Reviewer, WorkRole::Researcher, WorkRole::Worker] {
+        for target in subordinate {
+            assert_eq!(
+                delegation_verdict(caller_work_role.default_permission(), Some(caller_work_role), target),
+                DelegationVerdict::Denied { key: ACTION_CAN_DELEGATE },
+                "{} cannot delegate {}",
+                caller_work_role.name(),
+                target.name()
+            );
         }
     }
-    for work_role in LEGAL_ROLES {
-        let parsed = WorkRole::parse(work_role).expect("legal work role");
-        assert!(may_delegate(Role::Planner, parsed) || matches!(parsed, WorkRole::Architect | WorkRole::Planner));
-    }
-    for caller in [Role::Reviewer, Role::Worker] {
-        for work_role in allowed {
-            assert!(!may_delegate(caller, work_role), "{} cannot delegate", caller.name());
-        }
-    }
+    assert_eq!(
+        delegation_verdict(Role::Reviewer, Some(WorkRole::Architect), WorkRole::Executor),
+        DelegationVerdict::Denied { key: ACTION_CAN_DELEGATE },
+        "a lowered permission denies can_delegate"
+    );
+    assert_eq!(
+        delegation_verdict(Role::Planner, None, WorkRole::Executor),
+        DelegationVerdict::Allowed,
+        "a record without work_role reads as its permission word"
+    );
+    assert_eq!(
+        delegation_verdict(Role::Planner, None, WorkRole::Planner),
+        DelegationVerdict::Denied { key: ACTION_CAN_GRANT_DELEGATION }
+    );
 }
 
 #[test]
 fn architect_delegates_planner_and_researcher_stays_a_read_only_subagent() {
     for word in LEGAL_ROLES {
         let target = WorkRole::parse(word).expect("legal role");
-        assert!(may_delegate_work_role(Role::Planner, Some(WorkRole::Architect), target), "architect delegates {word}");
+        assert_eq!(
+            delegation_verdict(Role::Planner, Some(WorkRole::Architect), target),
+            DelegationVerdict::Allowed,
+            "architect delegates {word}"
+        );
     }
     for forbidden in [WorkRole::Architect, WorkRole::Planner] {
-        assert!(
-            !may_delegate_work_role(Role::Planner, Some(WorkRole::Planner), forbidden),
+        assert_eq!(
+            delegation_verdict(Role::Planner, Some(WorkRole::Planner), forbidden),
+            DelegationVerdict::Denied { key: ACTION_CAN_GRANT_DELEGATION },
             "planner still cannot delegate {}",
             forbidden.name()
         );
     }
-    let architect_targets = delegation_targets(WorkRole::Architect, Role::Planner);
-    for word in ["architect", "planner", "executor", "reviewer", "explorer", "tester", "writer", "researcher", "worker"]
-    {
-        assert!(architect_targets.contains(&word), "architect targets miss {word}: {architect_targets:?}");
-    }
-    assert!(!architect_targets.contains(&"coordinator"), "default coordinator ceiling exceeds planner");
-    assert_eq!(
-        delegation_targets(WorkRole::Planner, Role::Planner),
-        vec!["executor", "reviewer", "explorer", "tester", "writer", "researcher", "worker"]
-    );
-    assert!(delegation_targets(WorkRole::Architect, Role::Reviewer).is_empty());
-    assert!(delegation_targets(WorkRole::Researcher, Role::Reviewer).is_empty());
+    assert_eq!(caller_delegation_keys(WorkRole::Architect, Role::Planner), (true, true));
+    assert_eq!(caller_delegation_keys(WorkRole::Planner, Role::Planner), (true, false));
+    assert_eq!(caller_delegation_keys(WorkRole::Planner, Role::Reviewer), (false, false));
+    assert_eq!(caller_delegation_keys(WorkRole::Executor, Role::Worker), (false, false));
+    let (architect_targets, architect_delegation_targets) = delegation_targets(WorkRole::Architect, Role::Planner);
+    assert_eq!(architect_targets, vec!["executor", "reviewer", "explorer", "tester", "writer", "researcher", "worker"]);
+    assert_eq!(architect_delegation_targets, vec!["architect", "planner"]);
+    let (planner_targets, planner_delegation_targets) = delegation_targets(WorkRole::Planner, Role::Planner);
+    assert_eq!(planner_targets, vec!["executor", "reviewer", "explorer", "tester", "writer", "researcher", "worker"]);
+    assert!(planner_delegation_targets.is_empty());
+    assert_eq!(delegation_targets(WorkRole::Architect, Role::Reviewer), (Vec::new(), Vec::new()));
+    assert_eq!(delegation_targets(WorkRole::Researcher, Role::Reviewer), (Vec::new(), Vec::new()));
     let guidance = delegation_guidance(WorkRole::Architect, Role::Planner).expect("architect guidance");
     assert!(guidance.contains("prefer delegating a planner"), "{guidance}");
     assert!(guidance.contains("direct delegation of any allowed role is permitted"), "{guidance}");
