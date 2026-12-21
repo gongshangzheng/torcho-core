@@ -70,6 +70,10 @@ stateDiagram-v2
     N_Cancelled --> [*] : Terminal / cancellation evidence preserved
 
     A_Created --> A_Ready : ProvisionSucceeded / Ready
+    A_Created --> A_Created : DeliverMessage | ConsumeMessage / inbox update state unchanged
+    A_Created --> A_Retiring : Retire / clear queue ensure retention intent
+    A_Created --> A_Failed : RuntimeFailed / clear queue ensure retention intent
+    A_Created --> A_Quarantined : Quarantine / clear queue ensure retention intent
     A_Ready --> A_Ready : EnqueueNode | RemoveQueuedNode | DeliverMessage | ConsumeMessage [holder matches for EnqueueNode and token matches for RemoveQueuedNode] / queue or inbox update state unchanged
     A_Ready --> A_Active : DispatchStart [queue_entry_token_matches] / Active
     A_Ready --> A_Retiring : Retire / clear queue ensure retention intent
@@ -85,15 +89,15 @@ stateDiagram-v2
     A_Active --> A_Retiring : Retire / clear queue ensure retention intent emit ExecutorLost for head
     A_Active --> A_Failed : RuntimeFailed / clear queue ensure retention intent emit ExecutorLost for head
     A_Active --> A_Quarantined : Quarantine / clear queue ensure retention intent emit ExecutorLost for head
-    A_Retiring --> A_Retiring : Retire / exit_to Retiring idempotent
+    A_Retiring --> A_Retiring : Retire | DeliverMessage | ConsumeMessage / exit_to Retiring idempotent or inbox update state unchanged
     A_Retiring --> A_Retired : RetireDrained [queue_empty] / Retired terminal
     A_Retiring --> A_Failed : RuntimeFailed / Failed
     A_Retiring --> A_Quarantined : Quarantine / Quarantined
     A_Retired --> [*] : Terminal / all events rejected
-    A_Failed --> A_Failed : RuntimeFailed / exit_to Failed idempotent
+    A_Failed --> A_Failed : RuntimeFailed | DeliverMessage | ConsumeMessage / exit_to Failed idempotent or inbox update state unchanged
     A_Failed --> A_Retiring : Retire / Retiring
     A_Failed --> A_Quarantined : Quarantine / Quarantined
-    A_Quarantined --> A_Quarantined : Quarantine / exit_to Quarantined idempotent
+    A_Quarantined --> A_Quarantined : Quarantine | DeliverMessage | ConsumeMessage / exit_to Quarantined idempotent or inbox update state unchanged
     A_Quarantined --> A_Idle : ResolveQuarantine / Idle
     A_Quarantined --> A_Retiring : Retire / Retiring
     A_Quarantined --> A_Failed : RuntimeFailed / Failed

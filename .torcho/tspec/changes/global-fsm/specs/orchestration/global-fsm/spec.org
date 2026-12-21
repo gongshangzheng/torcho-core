@@ -58,7 +58,7 @@ Node 模型 SHALL 准确反映八状态事件表与 ~apply_node_event~ 的 guard
 - *THEN* 只出现上述八个角色，~tester~ 仅作为被更名的旧词说明，~WorkRole::Worker~ 仅作为被移除项说明，权限档位仍包含 ~Role::Worker~
 
 ** Requirement: Agent lifecycle and parent tree invariants are explicit
-Agent 模型 SHALL 覆盖八状态与十二事件，包含 ~Created~ 到 ~Ready~ 的 provisioning、队列与消息事件、~DispatchStart~ 到 ~Active~、~HeadEnded~ 回到 ~Idle~、任意非终态经 ~Retire~、~RuntimeFailed~ 或 ~Quarantine~ 的共享退出效果，以及 ~Retiring~ 仅在队列为空时进入唯一终态 ~Retired~。共享退出 SHALL 清空队列、登记 retention intent，并在源状态为 ~Active~ 时向队首发出 ~ExecutorLost~。
+Agent 模型 SHALL 覆盖八状态与十二事件，包含 ~Created~ 到 ~Ready~ 的 provisioning、~Ready~/~Idle~/~Active~ 的队列事件、除 ~Retired~ 外每个状态上的 ~DeliverMessage~ 与 ~ConsumeMessage~ 自环、~DispatchStart~ 到 ~Active~、~HeadEnded~ 回到 ~Idle~、任意非终态经 ~Retire~、~RuntimeFailed~ 或 ~Quarantine~ 的共享退出效果，以及 ~Retiring~ 仅在队列为空时进入唯一终态 ~Retired~。共享退出 SHALL 清空队列、登记 retention intent，并在源状态为 ~Active~ 时向队首发出 ~ExecutorLost~。
 
 *** Scenario: Active agent exits emit head loss and retire only after drain
 - *WHEN* ~Active~ Agent 收到 ~Retire~，或 ~Retiring~ Agent 尚有队列条目时收到 ~RetireDrained~
