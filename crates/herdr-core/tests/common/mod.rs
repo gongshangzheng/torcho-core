@@ -43,6 +43,25 @@ fn isolated_path() -> std::ffi::OsString {
     std::env::join_paths(kept).unwrap_or_default()
 }
 
+/// Watchdog limit for a test binary: `HC_TEST_WATCHDOG_S` overrides the per-target default,
+/// and `distribution` gets 300 s because its 23 sessions run near the 120 s default.
+pub fn watchdog_limit_secs(env_override: Option<&str>, exe_name: Option<&str>) -> Result<u64, String> {
+    if let Some(raw) = env_override {
+        return raw
+            .parse::<u64>()
+            .ok()
+            .filter(|&secs| secs > 0)
+            .ok_or_else(|| format!("HC_TEST_WATCHDOG_S must be a positive integer number of seconds, got {raw:?}"));
+    }
+    let name = exe_name.unwrap_or_default();
+    let name = name.strip_suffix(".exe").unwrap_or(name);
+    let base = match name.rsplit_once('-') {
+        Some((head, tail)) if tail.len() == 16 && tail.bytes().all(|b| b.is_ascii_hexdigit()) => head,
+        _ => name,
+    };
+    Ok(if base == "distribution" { 300 } else { 120 })
+}
+
 /// An isolated core: its own HC_SESSION and XDG dirs under [`test_tmp`].
 pub struct Session {
     pub root: PathBuf,
@@ -56,9 +75,13 @@ impl Session {
         static WATCHDOG: std::sync::Once = std::sync::Once::new();
         // A hung test should fail in seconds, not stall the suite.
         WATCHDOG.call_once(|| {
-            std::thread::spawn(|| {
-                // Allow slower hosts the same budget as CI; keep an override for hang diagnosis.
-                let limit = std::env::var("HC_TEST_WATCHDOG_S").ok().and_then(|s| s.parse().ok()).unwrap_or(120);
+            let raw = std::env::var_os("HC_TEST_WATCHDOG_S");
+            let env_override = raw.as_deref().map(|v| {
+                v.to_str().unwrap_or_else(|| panic!("HC_TEST_WATCHDOG_S is not valid UTF-8: {v:?}"))
+            });
+            let exe = std::env::current_exe().ok().and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()));
+            let limit = watchdog_limit_secs(env_override, exe.as_deref()).unwrap_or_else(|e| panic!("{e}"));
+            std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_secs(limit));
                 eprintln!("test binary still running after {limit} s: cleaning up and aborting");
                 // Abort skips every Drop, so end this binary's sessions here first.
