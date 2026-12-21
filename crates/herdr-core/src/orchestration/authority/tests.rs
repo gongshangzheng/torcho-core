@@ -322,3 +322,48 @@ fn path_scope_covers_respects_segment_boundaries() {
     assert!(!scope_strictly_narrower("crates/herdr-core", "crates/herdr-core"));
     assert!(normalize_scope("crates/../etc").is_err());
 }
+
+fn snapshot_with(rules: Vec<PermissionRule>) -> EffectivePermissionSnapshot {
+    EffectivePermissionSnapshot {
+        principal: agent("worker-1"),
+        active_grant_ids: vec!["g-1".into()],
+        max_revocation_epoch: 0,
+        effective_rules: rules,
+    }
+}
+
+#[test]
+fn write_scope_merges_code_write_allow_rules() {
+    assert_eq!(
+        write_scope(&snapshot_with(vec![
+            PermissionRule::new(ACTION_CODE_WRITE, "docs/", PermissionTier::Allow),
+            PermissionRule::new(ACTION_CODE_WRITE, "crates", PermissionTier::Allow),
+            PermissionRule::new(ACTION_CODE_WRITE, "web", PermissionTier::Deny),
+            PermissionRule::new("repo:read", "*", PermissionTier::Allow),
+        ])),
+        WriteScope::Patterns(vec!["crates".into(), "docs".into()])
+    );
+    assert_eq!(
+        write_scope(&snapshot_with(vec![
+            PermissionRule::new(ACTION_CODE_WRITE, "crates", PermissionTier::Allow),
+            PermissionRule::new(ACTION_CODE_WRITE, "whole_repo", PermissionTier::Allow),
+        ])),
+        WriteScope::WholeRepository
+    );
+    assert_eq!(
+        write_scope(&snapshot_with(vec![
+            PermissionRule::new(ACTION_CODE_WRITE, "crates", PermissionTier::Ask),
+            PermissionRule::new("repo:read", "*", PermissionTier::Allow),
+        ])),
+        WriteScope::Empty
+    );
+
+    let mut store = AuthorityStore::new();
+    store.insert_root_grant(architect_root("g-arch", agent("arch-1"))).unwrap();
+    store.issue_derived_grant(planner_child("g-arch", "g-plan", agent("arch-1"), agent("plan-1")), 1_000).unwrap();
+    assert_eq!(write_scope(&store.snapshot_for(&agent("arch-1"), 1_000)), WriteScope::Patterns(vec!["crates".into()]));
+    assert_eq!(
+        write_scope(&store.snapshot_for(&agent("plan-1"), 1_000)),
+        WriteScope::Patterns(vec!["crates/herdr-core".into()])
+    );
+}

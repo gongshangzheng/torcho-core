@@ -1,6 +1,8 @@
 //! Pure dispatch-scope model and validator for `change`, single `task`, and
 //! `task_set` admission inputs. Performs no IO and never mutates runtime state.
 
+use crate::orchestration::authority::WriteScope;
+use crate::orchestration::graph::Pattern;
 use crate::orchestration::run::{ClaimScope, ClaimSnapshot, TaskKey, valid_direct_task_id};
 use crate::rpc::RpcError;
 use schemars::JsonSchema;
@@ -102,7 +104,74 @@ pub struct DispatchScopeRequest {
     pub topology: Option<DispatchTopology>,
 }
 
+/// Why a task's declared write scope falls outside an agent's write grant.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WriteScopeViolation {
+    UnscopedTask,
+    WholeRepositoryRequired,
+    NoWriteGrant,
+    OutOfScope { pattern: String },
+}
+
+impl WriteScopeViolation {
+    pub fn kind(&self) -> &'static str {
+        "write_scope_out_of_scope"
+    }
+}
+
+impl std::fmt::Display for WriteScopeViolation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            WriteScopeViolation::UnscopedTask => {
+                write!(f, "task declares no write scope; only a whole_repository write grant can claim it")
+            }
+            WriteScopeViolation::WholeRepositoryRequired => {
+                write!(f, "task declares the whole repository; a whole_repository write grant is required")
+            }
+            WriteScopeViolation::NoWriteGrant => write!(f, "agent holds no code:write allow grant for this task"),
+            WriteScopeViolation::OutOfScope { pattern } => {
+                write!(f, "task file {pattern} is outside the agent write scope")
+            }
+        }
+    }
+}
+
+/// Whether `agent`'s write scope covers everything `task` declares to write.
+pub fn write_scope_covers(agent: &WriteScope, task: &ClaimSnapshot) -> Result<(), WriteScopeViolation> {
+    match (&task.scope, agent) {
+        (ClaimScope::Unscoped, WriteScope::WholeRepository) => Ok(()),
+        (ClaimScope::Unscoped, WriteScope::Patterns(_) | WriteScope::Empty) => Err(WriteScopeViolation::UnscopedTask),
+        (ClaimScope::WholeRepository | ClaimScope::Proven, WriteScope::WholeRepository) => Ok(()),
+        (ClaimScope::WholeRepository | ClaimScope::Proven, WriteScope::Empty) => Err(WriteScopeViolation::NoWriteGrant),
+        (ClaimScope::WholeRepository, WriteScope::Patterns(_)) => Err(WriteScopeViolation::WholeRepositoryRequired),
+        (ClaimScope::Proven, WriteScope::Patterns(scopes)) => {
+            let agent_patterns: Vec<Pattern> = scopes.iter().filter_map(|scope| Pattern::parse(scope)).collect();
+            for file in &task.files {
+                let covered = Pattern::parse(file).is_some_and(|file_pattern| {
+                    agent_patterns.iter().any(|agent_pattern| agent_pattern.covers(&file_pattern))
+                });
+                if !covered {
+                    return Err(WriteScopeViolation::OutOfScope { pattern: file.clone() });
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
+fn check_write_scope(agent: &WriteScope, claim: &ClaimSnapshot) -> Result<(), RpcError> {
+    write_scope_covers(agent, claim).map_err(|violation| {
+        RpcError::new(violation.kind(), violation.to_string(), "widen the agent write scope or pick a task inside it")
+    })
+}
+
 pub fn parse(req: DispatchScopeRequest) -> Result<DispatchScope, RpcError> {
+    parse_with_write_scope(req, &WriteScope::WholeRepository)
+}
+
+/// Parses a dispatch request for an agent holding `write_scope`, refusing direct and
+/// `task_set` claims that name files outside it before any run is created.
+pub fn parse_with_write_scope(req: DispatchScopeRequest, write_scope: &WriteScope) -> Result<DispatchScope, RpcError> {
     let has_task_set = req.task_set.is_some();
     let has_direct_single = req.direct
         || req.task_id.is_some()
@@ -143,7 +212,7 @@ pub fn parse(req: DispatchScopeRequest) -> Result<DispatchScope, RpcError> {
             )));
         }
         let specs = req.task_set.unwrap_or_default();
-        return parse_task_set(specs, req.edges, topology);
+        return parse_task_set(specs, req.edges, topology, write_scope);
     }
 
     if has_direct_single {
@@ -178,6 +247,7 @@ pub fn parse(req: DispatchScopeRequest) -> Result<DispatchScope, RpcError> {
             RpcError::invalid_params("direct single-task mode requires an explicit write scope claim")
         })?;
         validate_direct_claim(&claim)?;
+        check_write_scope(write_scope, &claim)?;
         return Ok(DispatchScope::Task(ResolvedMember {
             key: TaskKey::Direct(task_id),
             title: req.title,
@@ -219,6 +289,7 @@ fn parse_task_set(
     specs: Vec<MemberSpec>,
     edges: Vec<ScopeEdge>,
     topology: DispatchTopology,
+    write_scope: &WriteScope,
 ) -> Result<DispatchScope, RpcError> {
     if specs.is_empty() {
         return Err(RpcError::invalid_params("task_set cannot be empty; declare at least one member"));
@@ -232,6 +303,7 @@ fn parse_task_set(
                 validate_openspec_token("leaf_id", &leaf_id)?;
                 if let Some(claim) = &claim {
                     claim.validate().map_err(RpcError::invalid_params)?;
+                    check_write_scope(write_scope, claim)?;
                 }
                 ResolvedMember { key: TaskKey::OpenSpec(change, leaf_id), title: None, claim, topology }
             }
@@ -242,6 +314,7 @@ fn parse_task_set(
                     )));
                 }
                 validate_direct_claim(&claim)?;
+                check_write_scope(write_scope, &claim)?;
                 ResolvedMember { key: TaskKey::Direct(task_id), title, claim: Some(claim), topology }
             }
         };

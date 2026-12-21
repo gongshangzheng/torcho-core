@@ -475,6 +475,32 @@ pub struct EffectivePermissionSnapshot {
     pub effective_rules: Vec<PermissionRule>,
 }
 
+/// The write domain an agent's effective grants allow: no `code:write` allow rule is
+/// [`WriteScope::Empty`], a `*` scope is [`WriteScope::WholeRepository`], and otherwise the
+/// normalized scopes merge into [`WriteScope::Patterns`]. Distinct from a task's claim scope.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", content = "patterns", rename_all = "snake_case")]
+pub enum WriteScope {
+    Empty,
+    Patterns(Vec<String>),
+    WholeRepository,
+}
+
+pub fn write_scope(snapshot: &EffectivePermissionSnapshot) -> WriteScope {
+    let mut patterns = BTreeSet::new();
+    for rule in &snapshot.effective_rules {
+        if rule.action != ACTION_CODE_WRITE || rule.tier != PermissionTier::Allow {
+            continue;
+        }
+        let Ok(scope) = normalize_scope(&rule.scope) else { continue };
+        if scope == "*" {
+            return WriteScope::WholeRepository;
+        }
+        patterns.insert(scope);
+    }
+    if patterns.is_empty() { WriteScope::Empty } else { WriteScope::Patterns(patterns.into_iter().collect()) }
+}
+
 #[derive(Default, Clone, Debug)]
 pub struct AuthorityStore {
     grants: BTreeMap<String, PermissionGrant>,

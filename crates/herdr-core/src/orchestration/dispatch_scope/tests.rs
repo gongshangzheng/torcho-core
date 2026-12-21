@@ -262,3 +262,78 @@ fn rejects_invalid_write_scope_patterns_and_blank_resources() {
     .expect_err("edges without task_set must fail");
     assert_eq!(stray_edges.kind, "invalid_params");
 }
+
+fn unscoped_claim() -> ClaimSnapshot {
+    ClaimSnapshot { scope: ClaimScope::Unscoped, files: Vec::new(), resources: Vec::new(), position: None }
+}
+
+fn patterns(scopes: &[&str]) -> WriteScope {
+    WriteScope::Patterns(scopes.iter().map(|scope| scope.to_string()).collect())
+}
+
+#[test]
+fn write_scope_covers_handles_unscoped_whole_repository_proven_and_empty() {
+    let unscoped = unscoped_claim();
+    assert_eq!(write_scope_covers(&patterns(&["crates/**"]), &unscoped), Err(WriteScopeViolation::UnscopedTask));
+    assert_eq!(write_scope_covers(&WriteScope::Empty, &unscoped), Err(WriteScopeViolation::UnscopedTask));
+    assert_eq!(write_scope_covers(&WriteScope::WholeRepository, &unscoped), Ok(()));
+
+    let whole = whole_repo_claim();
+    assert_eq!(write_scope_covers(&WriteScope::WholeRepository, &whole), Ok(()));
+    assert_eq!(write_scope_covers(&patterns(&["**"]), &whole), Err(WriteScopeViolation::WholeRepositoryRequired));
+    assert_eq!(write_scope_covers(&WriteScope::Empty, &whole), Err(WriteScopeViolation::NoWriteGrant));
+
+    let proven = proven_claim(&["crates/herdr-core/src/lib.rs", "docs/a.md"]);
+    assert_eq!(
+        write_scope_covers(&patterns(&["crates/**"]), &proven),
+        Err(WriteScopeViolation::OutOfScope { pattern: "docs/a.md".into() })
+    );
+    assert_eq!(write_scope_covers(&patterns(&["crates/**", "docs"]), &proven), Ok(()));
+    assert_eq!(write_scope_covers(&WriteScope::WholeRepository, &proven), Ok(()));
+    assert_eq!(write_scope_covers(&WriteScope::Empty, &proven), Err(WriteScopeViolation::NoWriteGrant));
+
+    let docs_glob = proven_claim(&["docs/**"]);
+    assert_eq!(
+        write_scope_covers(&patterns(&["crates/**"]), &docs_glob),
+        Err(WriteScopeViolation::OutOfScope { pattern: "docs/**".into() })
+    );
+    assert_eq!(write_scope_covers(&patterns(&["docs/**"]), &docs_glob), Ok(()));
+}
+
+#[test]
+fn parse_with_write_scope_refuses_out_of_scope_claims_naming_the_path() {
+    let narrow = patterns(&["crates/**"]);
+    let direct = DispatchScopeRequest {
+        direct: true,
+        task_id: Some("docs-task".into()),
+        claim: Some(proven_claim(&["crates/a.rs", "docs/b.md"])),
+        ..DispatchScopeRequest::default()
+    };
+    let refused = parse_with_write_scope(direct.clone(), &narrow).expect_err("direct claim outside scope must fail");
+    assert_eq!(refused.kind, "write_scope_out_of_scope");
+    assert!(refused.message.contains("docs/b.md"), "{}", refused.message);
+    parse_with_write_scope(direct.clone(), &patterns(&["crates/**", "docs"])).expect("covering scope parses");
+    parse(direct).expect("parse without a narrower agent scope keeps working");
+
+    let task_set = DispatchScopeRequest {
+        task_set: Some(vec![
+            MemberSpec::Direct { task_id: "t1".into(), title: None, claim: proven_claim(&["crates/a.rs"]) },
+            MemberSpec::OpenSpec { change: "c1".into(), leaf_id: "l1".into(), claim: Some(proven_claim(&["docs/**"])) },
+        ]),
+        ..DispatchScopeRequest::default()
+    };
+    let refused_set =
+        parse_with_write_scope(task_set.clone(), &narrow).expect_err("task_set member outside scope must fail");
+    assert_eq!(refused_set.kind, "write_scope_out_of_scope");
+    assert!(refused_set.message.contains("docs/**"), "{}", refused_set.message);
+    parse_with_write_scope(task_set, &WriteScope::WholeRepository).expect("whole_repository scope covers every member");
+
+    let whole = DispatchScopeRequest {
+        direct: true,
+        task_id: Some("whole".into()),
+        claim: Some(whole_repo_claim()),
+        ..DispatchScopeRequest::default()
+    };
+    let refused_whole = parse_with_write_scope(whole, &narrow).expect_err("whole repo needs whole repo grant");
+    assert_eq!(refused_whole.kind, "write_scope_out_of_scope");
+}
