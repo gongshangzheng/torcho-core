@@ -1,0 +1,62 @@
+#+TITLE: Spec Delta — distribution/brand-surface
+
+* Purpose
+
+定义 Torcho 外层品牌展示与用户可见文档、提示语收口的行为契约：产品品牌展示为 Torcho，技术标识、安装产物与协议保持 herdr-core/hc 体系不变。
+
+* ADDED Requirements
+
+** Requirement: User-visible product brand is Torcho while technical identifiers stay unchanged
+用户可见的产品品牌展示 SHALL 使用 ~Torcho~；~README.md~、~docs/~、~help.txt~、~skills/~、内嵌技能手册、用户可见 CLI 提示语与标题中作为本产品名称出现的旧品牌词 ~Herdr~ SHALL 改为 ~Torcho~。技术标识与真实制品名 MUST NOT 被品牌替换改写：~crates/herdr-core~、包/库/二进制 ~herdr-core~、短命令 ~hc~、~HC_*~ 与 ~HERDR_*~ 技术变量、~Herdr Core.app~、~dev.herdr.core~、~herdr-core~ bundle 可执行名、~/.config/herdr-core~ 与其它真实配置/数据路径、~herdr-app~ 外部命令、以及 ~herdr.space~、~herdr.tab~ 标签和 URL/端点 MUST 保持原名。
+
+*** Scenario: Documentation displays Torcho as the product name
+- *WHEN* 用户阅读 ~README.md~、~docs/~、~skills/~ 或内嵌手册中的产品介绍与帮助标题
+- *THEN* 产品品牌名显示为 Torcho，而构建命令、~herdr-core~ 包名、~hc~ 命令、路径与 ~Herdr Core.app~ 制品名仍按技术事实准确书写
+
+*** Scenario: Technical contract names are not renamed
+- *WHEN* 实施后检查 crate 目录、Cargo 包与目标、CLI 二进制、环境变量、bundle 标识与配置路径
+- *THEN* ~crates/herdr-core~、~herdr-core~、~herdr_core~、~hc~、~HC_*~、~~/.config/herdr-core~、~Herdr Core.app~ 与 ~dev.herdr.core~ 保持原名，仓库中没有把 ~hc~ 改为 ~tc~ 的变更
+
+*** Scenario: Internal protocol names are preserved byte for byte
+- *WHEN* 实施后检索协议字面量
+- *THEN* ~herdr-invite/1:~、~herdr-invite/2:~、~herdr-local-tcp/1~、~herdr-core/1~、~herdr-net/1~、~herdr-api/1~、~herdr-mirror/1~ 与 ~x-herdr-*~ 保持原样，仅用户可见产品品牌文案改为 Torcho
+
+** Requirement: README introduces Torcho as the outer orchestration system over herdr-core and keeps fork acknowledgment
+~README.md~ SHALL 在开篇说明 ~Torcho~ 是包裹 ~herdr-core~（~hc~）的外层编排系统，并区分内层终端运行时与外层监督编排；~README.md~ SHALL 保留或包含 fork 自 ~herdrdev/herdr~ 的致谢/来源说明，同时保留安装命令、~herdr-core~、~hc~、~Herdr Core.app~ 与 ~dev.herdr.core~ 等技术事实。
+
+*** Scenario: README opening explains the two layers
+- *WHEN* 读者查看 ~README.md~ 的标题和首段
+- *THEN* 文本把 Torcho 介绍为外层编排系统并说明它包裹 ~herdr-core~（~hc~），安装、命令与制品章节继续使用真实技术名称
+
+*** Scenario: Fork attribution remains
+- *WHEN* 检索 ~README.md~ 的来源说明
+- *THEN* 存在指向 ~herdrdev/herdr~ 的 fork 致谢/归属说明，且未被品牌替换删除或改成虚构来源
+
+** Requirement: User-facing prompts and titles use Torcho copy without changing behavior
+用户可见的 CLI 帮助描述、错误与提示语、窗口标题和说明文字 SHALL 将作为本产品名称的 ~Herdr~ 改为 ~Torcho~（例如 ~Herdr Cloud~、~Herdr Desktop~、~needs a newer Herdr~、~outside Herdr~、~Herdr requires TLS 1.3~、~Herdr/Orca~ 的产品名部分），同时 MUST NOT 改变任何 RPC 名称、错误代码、参数、环境变量、协议或返回值语义。仅用于保持 ~Herdr Core.app~ 制品名的文案（如 ~Herdr Core~、~Herdr Core.app~ 或签名身份描述）SHALL 保留原制品名。
+
+*** Scenario: Source prompt copy is Torcho branded
+- *WHEN* 用户执行 ~hc --help~、触发 CLI/网络/平台提示或读取 CLI 文档注释生成的帮助
+- *THEN* 提示语中的产品品牌为 Torcho，命令名 ~hc~、参数、错误代码与技术路径保持不变
+
+*** Scenario: Artifact and provenance mentions are not mislabeled
+- *WHEN* 源码与文档提到 ~Herdr Core.app~、~dev.herdr.core~、~herdr-core~ 或上游 ~herdrdev/herdr~ 来源
+- *THEN* 这些技术制品名与来源归属保持原样，不被替换为 Torcho
+
+** Requirement: macOS permission usage copy keeps bundle identity and avoids TCC migration
+~distribution/macos-Info.plist~ 的 15 条 NSPrivacy 用途说明 SHALL 把 ~Herdr terminals~ 产品文案改为 ~Torcho terminals~；~CFBundleName~、~CFBundleDisplayName~ MUST 保持 ~Herdr Core~，~CFBundleIdentifier~ MUST 保持 ~dev.herdr.core~，~CFBundleExecutable~ MUST 保持 ~herdr-core~。本变更 MUST NOT 规划或执行 bundle 改名、签名身份切换、重新安装应用或 TCC 重授权流程。
+
+*** Scenario: Permission purpose strings use Torcho copy
+- *WHEN* 从构建后的 ~distribution/macos-Info.plist~ 读取权限用途说明
+- *THEN* 说明文字以 ~Programs running in Torcho terminals~ 表达，bundle 名称与标识仍为 ~Herdr Core~ / ~dev.herdr.core~
+
+*** Scenario: No bundle or TCC migration task exists
+- *WHEN* 审阅本变更的 tasks 与 design 产物
+- *THEN* 不存在重命名 ~Herdr Core.app~、更改 ~dev.herdr.core~ 或执行 TCC 重新授权的任务叶，安装与签名行为保持现状
+
+** Requirement: Brand regression tests and generated docs enforce the boundary
+实施 SHALL 更新断言旧提示文案的测试，并新增品牌边界回归测试，验证用户可见文案使用 Torcho 且受保护技术标识未变；~docs/commands.md~ 与 ~schema/hc.openrpc.json~ SHALL 在源码帮助文案改动后重新生成并通过文档与 Schema 校验。
+
+*** Scenario: Tests and generated documents agree with source copy
+- *WHEN* 实施后运行 schema 与命令文档再生成及相关测试
+- *THEN* ~docs/commands.md~、~schema/hc.openrpc.json~ 与源码一致，无未提交漂移，品牌边界回归测试通过且旧产品品牌仅留在允许的来源致谢/制品名/历史引用中

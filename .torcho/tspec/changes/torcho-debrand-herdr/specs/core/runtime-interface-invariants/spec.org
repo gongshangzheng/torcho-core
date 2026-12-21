@@ -1,0 +1,40 @@
+#+TITLE: Spec Delta — core/runtime-interface-invariants
+
+* Purpose
+
+固定 item 188 收窄后的内层运行时与安装契约不变式，防止品牌展示收口误伤 herdr-core 的 crate、二进制、路径、bundle 标识或线协议。
+
+* ADDED Requirements
+
+** Requirement: herdr-core crate, binary, and hc command remain unchanged
+本仓 SHALL 保持 ~crates/herdr-core~ 目录、Cargo 包名与库名 ~herdr-core~ / ~herdr_core~、二进制目标 ~herdr-core~ 与短别名 ~hc~ 不变；MUST NOT 将 ~hc~ 改名为 ~tc~，MUST NOT 改变 ~HC_*~ 环境变量的名称或语义。用户可见文档可以称产品为 Torcho，但构建、安装与命令示例 MUST 继续指向真实的 ~herdr-core~ 与 ~hc~。
+
+*** Scenario: Cargo and binary metadata stay herdr-core
+- *WHEN* 检查本变更实施后的 Cargo 元数据与二进制目标
+- *THEN* 仍存在 ~crates/herdr-core~、包 ~herdr-core~、库 ~herdr_core~ 与二进制 ~herdr-core~，且 ~hc~ 名称保持不变
+
+*** Scenario: hc and HC_* are never renamed to tc
+- *WHEN* 检索变更文件与文档中的命令和环境变量
+- *THEN* ~hc~、~HC_SESSION~、~HC_INSTALL_DIR~、~HC_INSTALL_NO_SKILL~ 等保持原样，没有 ~tc~ 命令或替代变量被引入
+
+** Requirement: Configuration, data paths, and bundle identity remain unchanged
+配置/数据/状态路径 SHALL 保持 ~/.config/herdr-core~、~/.local/share/herdr-core~、~/.local/state/herdr-core~ 及对应 Windows/XDG 解析结果不变；macOS 应用 SHALL 保持 ~Herdr Core.app~ 名称、~dev.herdr.core~ bundle identifier 与 ~herdr-core~ 可执行文件入口。本变更 MUST NOT 以品牌收口为由要求迁移配置目录、重建应用包或重新授予 macOS TCC 权限。
+
+*** Scenario: Config paths are not migrated
+- *WHEN* 用户在新旧版本之间升级
+- *THEN* 仍从 ~/.config/herdr-core/config.toml~ 等既有路径读取设置，没有新增迁移或回退分支
+
+*** Scenario: Application bundle identity is untouched
+- *WHEN* 检查安装布局与 Info.plist
+- *THEN* 应用包仍为 ~Herdr Core.app~、标识符仍为 ~dev.herdr.core~、可执行名仍为 ~herdr-core~，不存在 bundle 改名或 TCC 重授权任务
+
+** Requirement: Internal wire protocols and technical labels remain unchanged
+内部协议名、线格式、HTTP 头与终端标签 SHALL 保持原样，包括 ~herdr-invite/1:~、~herdr-invite/2:~、~herdr-local-tcp/1~、~herdr-core/1~、~herdr-net/1~、~herdr-api/1~、~herdr-mirror/1~、~x-herdr-*~、~herdr.space~、~herdr.tab~ 以及内部 URL 主机名；本变更 MUST NOT 修改这些字面量、协议解析或网络行为。
+
+*** Scenario: Protocol constants survive brand changes
+- *WHEN* 实施后检索协议常量与终端标签
+- *THEN* 上述协议名、前缀、HTTP 头与标签保持原字节不变，相关协议测试仍通过
+
+*** Scenario: Artifact and dependency exemptions remain intact
+- *WHEN* 检查仓库中的许可证与第三方文件
+- *THEN* ~LICENSE~、~THIRD-PARTY-NOTICES~、~distribution/notices/**~、~licenses/~ 与 ~vendor/~ 不被品牌收口修改或删除，历史规划归档 ~.torcho/tspec/changes/**~ 也不被追溯重写
