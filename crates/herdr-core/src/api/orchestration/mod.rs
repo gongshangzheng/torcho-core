@@ -284,6 +284,7 @@ fn not_found(what: &str, id: &str) -> RpcError {
 pub(in crate::api) mod batch_dispatch;
 pub(in crate::api) mod batch_read;
 mod core_sm_api;
+pub(in crate::api) mod launch;
 pub(in crate::api) mod handles;
 mod delegate;
 mod handoff;

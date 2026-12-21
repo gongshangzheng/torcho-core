@@ -261,12 +261,12 @@ fn startup_reconciles_before_admission() {
 
     let document = serde_json::json!({
         "change": "c",
-        "graph": {"nodes": [
+        "graph": {"sourceSha256": "0000000000000000000000000000000000000000000000000000000000000000", "nodes": [
             {"id": "id-1.1", "position": "1.1", "title": "A", "role": "leaf", "state": "TODO",
-             "files": ["a.rs"], "entry": {"ready": true, "blockedBy": []},
+             "files": ["a.rs"], "resources": [], "entry": {"ready": true, "blockedBy": []},
              "delivery": {"delivered": false, "closed": false, "cancelled": false}},
             {"id": "id-1.9", "position": "1.9", "title": "Z", "role": "leaf", "state": "TODO",
-             "files": ["z.rs"], "entry": {"ready": true, "blockedBy": []},
+             "files": ["z.rs"], "resources": [], "entry": {"ready": true, "blockedBy": []},
              "delivery": {"delivered": false, "closed": false, "cancelled": false}}
         ], "diagnostics": []}
     })
@@ -693,6 +693,202 @@ fn a_finish_releases_a_handoff_source_after_observed_exit() {
     let reloaded = crate::orchestration::core_store::CoreStore::load(&dir).unwrap();
     assert_eq!(reloaded.state().handoffs["h"].record.phase, HandoffPhase::Released);
     assert_eq!(reloaded.state().handoff_audit.len(), 3);
+    drop(core);
+    remove_root(&root);
+}
+
+#[test]
+fn startup_reconciles_unknown_batch_launches_from_reserved_terminals() {
+    use crate::orchestration::batch::{
+        BatchCommitInput, BatchCommitItem, BatchDefaults, BatchItemOverride, BatchItemState, BatchScopeKey,
+        BatchStatus, BatchTaskIdentity,
+    };
+    use crate::orchestration::core_sm::{AgentRow, AgentState, AgentWindowMode, NodeRow, NodeState};
+    use crate::orchestration::core_store::{AdmissionTx, DispatchStartTx};
+    use crate::orchestration::sandbox::EnforcementState;
+    let (core, root) = test_core();
+    let scope = BatchScopeKey::new("core", "store", "req-recover");
+    let live_id;
+    let unknown_id;
+    {
+        let mut st = core.lock();
+        live_id = st
+            .reg
+            .create(crate::terminals::NewTerminal { argv: vec!["true".into()], ..Default::default() }, now_ms())
+            .unwrap();
+        st.reg.terminals.get_mut(&live_id).unwrap().pid = Some(4242);
+        unknown_id = st
+            .reg
+            .create(crate::terminals::NewTerminal { argv: vec!["true".into()], ..Default::default() }, now_ms())
+            .unwrap();
+    }
+    let live_address = crate::terminals::address(live_id);
+    let unknown_address = crate::terminals::address(unknown_id);
+    let absent_address = crate::terminals::address(900);
+    let items = [
+        ("task-live", "n-live", "a-live", "wt-live", "adm-live"),
+        ("task-absent", "n-absent", "a-absent", "wt-absent", "adm-absent"),
+        ("task-unknown", "n-unknown", "a-unknown", "wt-unknown", "adm-unknown"),
+    ];
+    {
+        let mut st = core.lock();
+        for (_, node_uuid, agent_uuid, worktree_uuid, _) in items {
+            st.orchestration
+                .core
+                .insert_node(NodeRow {
+                    node_uuid: node_uuid.into(),
+                    handle: format!("node-{node_uuid}"),
+                    revision: 0,
+                    state: NodeState::Ready,
+                    attempt: 0,
+                    queue_reservation: None,
+                    wait: None,
+                    acceptance_gate: None,
+                    code_writers: Default::default(),
+                    deterministic_receipt: None,
+                })
+                .unwrap();
+            st.orchestration
+                .core
+                .insert_agent(AgentRow {
+                    agent_uuid: agent_uuid.into(),
+                    handle: format!("worker-{agent_uuid}"),
+                    display_name: agent_uuid.into(),
+                    revision: 0,
+                    state: AgentState::Ready,
+                    parent_agent_uuid: None,
+                    worktree_uuid: Some(worktree_uuid.into()),
+                    node_queue: Vec::new(),
+                    inbox: Vec::new(),
+                    worktree_retention_intent_key: None,
+                    revocation_epoch: 0,
+                    sandbox_state: EnforcementState::Disabled,
+                    window_mode: AgentWindowMode::Visible,
+                    terminal_address: None,
+                })
+                .unwrap();
+        }
+        st.orchestration
+            .core
+            .state_mut()
+            .batches
+            .commit(&BatchCommitInput {
+                batch_id: "batch-recover".into(),
+                scope: scope.clone(),
+                repo_id: "repo-1".into(),
+                changes: vec![],
+                defaults: BatchDefaults::default(),
+                items: items
+                    .iter()
+                    .map(|(task, node_uuid, agent_uuid, worktree_uuid, _)| BatchCommitItem {
+                        task: BatchTaskIdentity::Direct { task_key: (*task).into() },
+                        overrides: BatchItemOverride {
+                            worktree_uuid: Some((*worktree_uuid).into()),
+                            ..Default::default()
+                        },
+                        node_uuid: Some((*node_uuid).into()),
+                        agent_uuid: Some((*agent_uuid).into()),
+                        attempt: Some(1),
+                    })
+                    .collect(),
+                source_sha256: Default::default(),
+                scope_digest: None,
+                now_ms: 1000,
+            })
+            .unwrap();
+        for (i, (task, node_uuid, agent_uuid, worktree_uuid, admission_id)) in items.iter().enumerate() {
+            let admission = st
+                .orchestration
+                .core
+                .tx_admission(AdmissionTx {
+                    node_uuid: (*node_uuid).into(),
+                    expected_node_revision: 0,
+                    agent_uuid: (*agent_uuid).into(),
+                    expected_agent_revision: 0,
+                    admission_id: (*admission_id).into(),
+                    worktree_uuid: Some((*worktree_uuid).into()),
+                })
+                .unwrap();
+            let start = st
+                .orchestration
+                .core
+                .tx_dispatch_start(DispatchStartTx {
+                    node_uuid: (*node_uuid).into(),
+                    expected_node_revision: admission.node_revision,
+                    agent_uuid: (*agent_uuid).into(),
+                    expected_agent_revision: admission.agent_revision,
+                    admission_id: (*admission_id).into(),
+                })
+                .unwrap();
+            let address = match i {
+                0 => live_address.as_str(),
+                1 => absent_address.as_str(),
+                _ => unknown_address.as_str(),
+            };
+            st.orchestration
+                .core
+                .tx_batch_launch_intent(
+                    &scope,
+                    &BatchTaskIdentity::Direct { task_key: (*task).into() },
+                    agent_uuid,
+                    start.attempt,
+                    address,
+                    1001,
+                )
+                .unwrap();
+        }
+    }
+    core.reconcile_batch_launches_at_startup();
+    {
+        let st = core.lock();
+        let record = st.orchestration.core.state().batches.get(&scope).unwrap();
+        let item = |task: &str| {
+            record
+                .items
+                .iter()
+                .find(|item| item.task == BatchTaskIdentity::Direct { task_key: task.into() })
+                .unwrap()
+        };
+        assert_eq!(item("task-live").state, BatchItemState::Started);
+        assert_eq!(item("task-live").reserved_terminal_id.as_deref(), Some(live_address.as_str()));
+        assert_eq!(item("task-absent").state, BatchItemState::Failed);
+        assert_eq!(item("task-absent").reserved_terminal_id.as_deref(), Some(absent_address.as_str()));
+        assert_eq!(item("task-unknown").state, BatchItemState::Unknown);
+        assert_eq!(item("task-unknown").reserved_terminal_id.as_deref(), Some(unknown_address.as_str()));
+        assert_eq!(record.status, BatchStatus::Partial);
+
+        let state = st.orchestration.core.state();
+        assert_eq!(state.agents["a-live"].terminal_address.as_deref(), Some(live_address.as_str()));
+        assert_eq!(state.nodes["n-live"].state, NodeState::Active);
+        assert_eq!(state.worktree_bindings.get("wt-live").map(String::as_str), Some("a-live"));
+
+        assert_eq!(state.nodes["n-absent"].state, NodeState::Ready);
+        assert!(state.nodes["n-absent"].queue_reservation.is_none());
+        assert_eq!(state.agents["a-absent"].state, AgentState::Idle);
+        assert!(state.agents["a-absent"].node_queue.is_empty());
+        assert!(state.agents["a-absent"].worktree_uuid.is_none());
+        assert!(!state.worktree_bindings.contains_key("wt-absent"));
+
+        assert_eq!(state.nodes["n-unknown"].state, NodeState::Active);
+        assert!(state.nodes["n-unknown"].queue_reservation.is_some());
+        assert_eq!(state.agents["a-unknown"].state, AgentState::Active);
+        assert_eq!(state.worktree_bindings.get("wt-unknown").map(String::as_str), Some("a-unknown"));
+        assert!(state.agents["a-unknown"].terminal_address.is_none());
+    }
+    let dir = core.paths.state.join(crate::orchestration::DIR);
+    let reloaded = crate::orchestration::core_store::CoreStore::load(&dir).unwrap();
+    let persisted = reloaded.state().batches.get(&scope).unwrap();
+    let persisted_state = |task: &str| {
+        persisted
+            .items
+            .iter()
+            .find(|item| item.task == BatchTaskIdentity::Direct { task_key: task.into() })
+            .unwrap()
+            .state
+    };
+    assert_eq!(persisted_state("task-live"), BatchItemState::Started);
+    assert_eq!(persisted_state("task-absent"), BatchItemState::Failed);
+    assert_eq!(persisted_state("task-unknown"), BatchItemState::Unknown);
     drop(core);
     remove_root(&root);
 }

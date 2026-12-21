@@ -2,6 +2,7 @@
 //! named backend transactions, idempotent outbox replay, legacy format refusal,
 //! and startup reconciliation for `Node`, `Agent`, and `Group`.
 
+use crate::orchestration::batch::{BatchItemState, BatchRecord, BatchScopeKey, BatchStatus, BatchTaskIdentity};
 use crate::orchestration::core_sm::{
     AgentEvent, AgentRow, AgentState, AgentTransitionContext, GroupRow, KIND_INVALID_TRANSITION,
     KIND_RESERVATION_CONFLICT, KIND_STALE_INTENT, NodeEvent, NodeRow, NodeState, NodeTransitionContext, QueueEntry,
@@ -554,6 +555,254 @@ impl CoreStore {
         self.state.nodes.insert(node.node_uuid.clone(), node);
         self.state.agents.insert(agent.agent_uuid.clone(), agent);
         Ok(receipt)
+    }
+
+    pub fn tx_batch_launch_intent(
+        &mut self,
+        scope: &BatchScopeKey,
+        task: &BatchTaskIdentity,
+        agent_uuid: &str,
+        attempt: u32,
+        reserved_terminal_id: &str,
+        now_ms: u64,
+    ) -> Result<BatchRecord, RpcError> {
+        if reserved_terminal_id.trim().is_empty() {
+            return Err(RpcError::invalid_params("reserved_terminal_id must not be blank"));
+        }
+        let current = self.state.batches.get(scope)?.clone();
+        let item = current
+            .items
+            .iter()
+            .find(|item| &item.task == task)
+            .ok_or_else(|| not_found("batch item", &task.display_key()))?;
+        if item.state != BatchItemState::Pending {
+            return Err(RpcError::new(
+                KIND_RESERVATION_CONFLICT,
+                format!("batch item {} is not pending", task.display_key()),
+                "inspect the batch record before launching",
+            ));
+        }
+        if item.agent_uuid.as_deref() != Some(agent_uuid) {
+            return Err(RpcError::invalid_params("batch launch agent does not match committed binding"));
+        }
+        let node_uuid = item.node_uuid.as_deref().ok_or_else(|| {
+            RpcError::new(
+                KIND_STALE_INTENT,
+                format!("batch item {} has no node binding", task.display_key()),
+                "inspect the batch record",
+            )
+        })?;
+        if !self.state.nodes.contains_key(node_uuid) {
+            return Err(not_found("node", node_uuid));
+        }
+        let agent = self.state.agents.get(agent_uuid).ok_or_else(|| not_found("agent", agent_uuid))?;
+        if agent.worktree_uuid.as_deref() != item.worktree_uuid.as_deref() {
+            return Err(RpcError::new(
+                KIND_RESERVATION_CONFLICT,
+                format!("agent {agent_uuid} worktree binding does not match batch item {}", task.display_key()),
+                "inspect worktree bindings before launching",
+            ));
+        }
+        let duplicate_address = self
+            .state
+            .batches
+            .records
+            .values()
+            .flat_map(|record| record.items.iter())
+            .any(|other| other.reserved_terminal_id.as_deref() == Some(reserved_terminal_id));
+        if duplicate_address {
+            return Err(RpcError::new(
+                KIND_RESERVATION_CONFLICT,
+                format!("reserved terminal {reserved_terminal_id} is already attached to a batch item"),
+                "reserve a fresh terminal id",
+            ));
+        }
+        let record = self.state.batches.get_mut(scope)?;
+        let target =
+            record.items.iter_mut().find(|item| &item.task == task).expect("batch item resolved from immutable record");
+        target.reserved_terminal_id = Some(reserved_terminal_id.to_string());
+        target.state = BatchItemState::Unknown;
+        target.attempt = Some(attempt);
+        target.stage = Some("external_start".into());
+        target.reason = Some("external start outcome pending reconciliation".into());
+        record.recompute_status(now_ms);
+        record.status = BatchStatus::InProgress;
+        Ok(record.clone())
+    }
+
+    pub fn tx_batch_launch_finish(
+        &mut self,
+        scope: &BatchScopeKey,
+        task: &BatchTaskIdentity,
+        outcome: BatchItemState,
+        attempt: Option<u32>,
+        reason: Option<String>,
+        now_ms: u64,
+    ) -> Result<BatchRecord, RpcError> {
+        if outcome == BatchItemState::Pending {
+            return Err(RpcError::invalid_params("batch launch outcome cannot be pending"));
+        }
+        let current = self.state.batches.get(scope)?.clone();
+        let item = current
+            .items
+            .iter()
+            .find(|item| &item.task == task)
+            .cloned()
+            .ok_or_else(|| not_found("batch item", &task.display_key()))?;
+        if outcome != BatchItemState::Unknown && item.state == outcome {
+            return Ok(current);
+        }
+        match outcome {
+            BatchItemState::Started | BatchItemState::Unknown if item.state != BatchItemState::Unknown => {
+                return Err(RpcError::new(
+                    KIND_INVALID_TRANSITION,
+                    format!("batch item {} has no persisted launch intent", task.display_key()),
+                    "persist the launch intent before finishing it",
+                ));
+            }
+            BatchItemState::Failed if !matches!(item.state, BatchItemState::Pending | BatchItemState::Unknown) => {
+                return Err(RpcError::new(
+                    KIND_INVALID_TRANSITION,
+                    format!("batch item {} cannot fail from state {:?}", task.display_key(), item.state),
+                    "inspect the batch record",
+                ));
+            }
+            _ => {}
+        }
+        if outcome == BatchItemState::Unknown
+            && item.reason.as_deref() == reason.as_deref()
+            && current.status != BatchStatus::InProgress
+        {
+            return Ok(current);
+        }
+        let reserved = item.reserved_terminal_id.clone();
+        if matches!(outcome, BatchItemState::Started | BatchItemState::Unknown)
+            && reserved.as_deref().is_none_or(|address| address.trim().is_empty())
+        {
+            return Err(RpcError::new(
+                KIND_INVALID_TRANSITION,
+                format!("batch item {} has no reserved terminal address", task.display_key()),
+                "persist the launch intent before finishing it",
+            ));
+        }
+        let node_uuid = item.node_uuid.clone().ok_or_else(|| {
+            RpcError::new(
+                KIND_STALE_INTENT,
+                format!("batch item {} has no node binding", task.display_key()),
+                "inspect the batch record",
+            )
+        })?;
+        let agent_uuid = item.agent_uuid.clone().ok_or_else(|| {
+            RpcError::new(
+                KIND_STALE_INTENT,
+                format!("batch item {} has no agent binding", task.display_key()),
+                "inspect the batch record",
+            )
+        })?;
+        if !self.state.nodes.contains_key(&node_uuid) {
+            return Err(not_found("node", &node_uuid));
+        }
+        if !self.state.agents.contains_key(&agent_uuid) {
+            return Err(not_found("agent", &agent_uuid));
+        }
+        match outcome {
+            BatchItemState::Started => {
+                let reserved = reserved.expect("reserved terminal checked");
+                let existing = self.state.agents.get(&agent_uuid).and_then(|agent| agent.terminal_address.clone());
+                if let Some(existing) = existing.as_deref()
+                    && existing != reserved.as_str()
+                {
+                    return Err(RpcError::new(
+                        KIND_RESERVATION_CONFLICT,
+                        format!("agent {agent_uuid} already references terminal {existing}, not {reserved}"),
+                        "inspect agent and terminal bindings",
+                    ));
+                }
+                if existing.is_none() {
+                    let agent = self.state.agents.get_mut(&agent_uuid).expect("agent checked above");
+                    agent.terminal_address = Some(reserved);
+                    agent.revision = agent.revision.saturating_add(1);
+                }
+            }
+            BatchItemState::Failed => {
+                let worktree_uuid = item.worktree_uuid.clone().or_else(|| item.effective.worktree_uuid.clone());
+                if let Some(worktree) = worktree_uuid.as_deref()
+                    && let Some(holder) = self.state.worktree_bindings.get(worktree)
+                    && holder != &agent_uuid
+                {
+                    return Err(RpcError::new(
+                        KIND_RESERVATION_CONFLICT,
+                        format!("worktree {worktree} is held by {holder}, not {agent_uuid}"),
+                        "inspect worktree bindings",
+                    ));
+                }
+                match self.state.nodes.get(&node_uuid).expect("node checked above").state {
+                    NodeState::Active | NodeState::Ready => {
+                        let node = self.state.nodes.get_mut(&node_uuid).expect("node checked above");
+                        let mut changed = false;
+                        if node.state == NodeState::Active {
+                            node.state = NodeState::Ready;
+                            changed = true;
+                        }
+                        if node.queue_reservation.is_some() {
+                            node.queue_reservation = None;
+                            changed = true;
+                        }
+                        if changed {
+                            node.revision = node.revision.saturating_add(1);
+                        }
+                    }
+                    state => {
+                        return Err(RpcError::new(
+                            KIND_INVALID_TRANSITION,
+                            format!("node {node_uuid} is {} and cannot release a failed launch", state.name()),
+                            "inspect node state",
+                        ));
+                    }
+                }
+                let agent = self.state.agents.get_mut(&agent_uuid).expect("agent checked above");
+                let mut changed = false;
+                let before = agent.node_queue.len();
+                agent.node_queue.retain(|entry| entry.node_uuid != node_uuid);
+                if agent.node_queue.len() != before {
+                    changed = true;
+                }
+                if agent.worktree_uuid.take().is_some() {
+                    changed = true;
+                }
+                if agent.state == AgentState::Active {
+                    agent.state = AgentState::Idle;
+                    changed = true;
+                }
+                if let Some(reserved) = reserved.as_deref()
+                    && agent.terminal_address.as_deref() == Some(reserved)
+                {
+                    agent.terminal_address = None;
+                    changed = true;
+                }
+                if changed {
+                    agent.revision = agent.revision.saturating_add(1);
+                }
+                if let Some(worktree) = worktree_uuid.as_deref()
+                    && self.state.worktree_bindings.get(worktree).is_some_and(|holder| holder == &agent_uuid)
+                {
+                    self.state.worktree_bindings.remove(worktree);
+                }
+            }
+            BatchItemState::Unknown => {}
+            BatchItemState::Pending => unreachable!("pending outcome rejected above"),
+        }
+        let record = self.state.batches.get_mut(scope)?;
+        let target =
+            record.items.iter_mut().find(|item| &item.task == task).expect("batch item resolved from immutable record");
+        target.state = outcome;
+        if let Some(attempt) = attempt {
+            target.attempt = Some(attempt);
+        }
+        target.stage = Some("external_start".into());
+        target.reason = reason;
+        record.recompute_status(now_ms);
+        Ok(record.clone())
     }
 
     pub fn tx_queue_removal_or_head_ended(&mut self, req: QueueRemovalTx) -> Result<QueueRemovalReceipt, RpcError> {

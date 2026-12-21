@@ -334,6 +334,7 @@ impl Core {
         });
         core.attach_all()?;
         core.reconcile_handoffs_at_startup();
+        core.reconcile_batch_launches_at_startup();
         core.run_startup_reconcile_gate();
         Ok(core)
     }
@@ -586,6 +587,60 @@ impl Core {
         }
         if changed && let Err(error) = st.orchestration.save_core_state() {
             let _ = writeln!(io::stderr(), "core: cannot persist handoff launch recovery: {}", error.message);
+        }
+    }
+
+    fn reconcile_batch_launches_at_startup(&self) {
+        use crate::orchestration::batch::{BatchItemState, BatchScopeKey, BatchTaskIdentity};
+        use crate::orchestration::core_store::HandoffLaunchObservation;
+        let mut st = self.lock();
+        let pending: Vec<(BatchScopeKey, BatchTaskIdentity, Option<u32>, String)> = st
+            .orchestration
+            .core
+            .state()
+            .batches
+            .records
+            .values()
+            .flat_map(|record| {
+                record.items.iter().filter_map(|item| {
+                    if item.state != BatchItemState::Unknown {
+                        return None;
+                    }
+                    item.reserved_terminal_id
+                        .clone()
+                        .map(|address| (record.scope.clone(), item.task.clone(), item.attempt, address))
+                })
+            })
+            .collect();
+        if pending.is_empty() {
+            return;
+        }
+        let mut changed = false;
+        for (scope, task, attempt, address) in pending {
+            let outcome = match handoff_launch_observation(&st, &address) {
+                HandoffLaunchObservation::Live => BatchItemState::Started,
+                HandoffLaunchObservation::Absent => BatchItemState::Failed,
+                HandoffLaunchObservation::Unknown => BatchItemState::Unknown,
+            };
+            let reason = match outcome {
+                BatchItemState::Started => None,
+                BatchItemState::Failed => {
+                    Some("reserved terminal confirmed absent during startup reconciliation".to_string())
+                }
+                BatchItemState::Unknown => {
+                    Some("reserved terminal outcome remains unknown after startup reconciliation".to_string())
+                }
+                BatchItemState::Pending => unreachable!("startup observation never yields pending"),
+            };
+            match st.orchestration.core.tx_batch_launch_finish(&scope, &task, outcome, attempt, reason, now_ms()) {
+                Ok(_) => changed = true,
+                Err(error) => {
+                    let _ = writeln!(io::stderr(), "core: cannot reconcile batch launch: {}", error.message);
+                }
+            }
+        }
+        if changed && let Err(error) = st.orchestration.save_core_state() {
+            let _ = writeln!(io::stderr(), "core: cannot persist batch launch recovery: {}", error.message);
         }
     }
 

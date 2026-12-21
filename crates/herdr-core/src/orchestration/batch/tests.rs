@@ -390,3 +390,19 @@ fn cleanup_blocks_non_terminal_and_commits_without_half_state() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn reserved_terminal_id_defaults_none_and_round_trips_without_breaking_records() {
+    let mut table = BatchTable::empty();
+    let input = sample_commit_input("b-reserved", "core-1", "store-1", "req-reserved");
+    table.commit(&input).unwrap();
+    let record = table.get(&input.scope).unwrap();
+    assert!(record.items.iter().all(|item| item.reserved_terminal_id.is_none()));
+    let mut value = serde_json::to_value(record).unwrap();
+    assert!(value["items"][0].get("reserved_terminal_id").is_none());
+    let legacy: BatchRecord = serde_json::from_value(value.clone()).unwrap();
+    assert_eq!(&legacy, record);
+    value["items"][0]["reserved_terminal_id"] = serde_json::json!("t7");
+    let updated: BatchRecord = serde_json::from_value(value).unwrap();
+    assert_eq!(updated.items[0].reserved_terminal_id.as_deref(), Some("t7"));
+}

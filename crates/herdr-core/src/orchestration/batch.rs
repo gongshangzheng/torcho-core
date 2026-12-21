@@ -374,6 +374,8 @@ pub struct BatchItem {
     pub worktree_uuid: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attempt: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reserved_terminal_id: Option<String>,
     pub state: BatchItemState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stage: Option<String>,
@@ -720,6 +722,7 @@ impl BatchTable {
                     agent_uuid,
                     worktree_uuid: effective.worktree_uuid.clone(),
                     attempt,
+                    reserved_terminal_id: None,
                     state: BatchItemState::Pending,
                     stage: None,
                     reason: None,
