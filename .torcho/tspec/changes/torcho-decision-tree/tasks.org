@@ -1,0 +1,83 @@
+#+TITLE: Tasks — torcho-decision-tree
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* TODO Define pure DecisionTree model, validator, and pending hint
+:PROPERTIES:
+:ID: 399eb245-93de-49c0-8d1d-75ca98a57cda
+:FILES: crates/herdr-core/src/orchestration/mod.rs,crates/herdr-core/src/orchestration/decision_tree.rs,crates/herdr-core/src/orchestration/decision_tree/tests.rs
+:RESOURCES: shared-cargo
+:ACCEPTANCE: Pure decision_tree module defines DecisionTree, QuestionNode, NextTarget, LeafAction, and DecisionCursor with serde/JsonSchema derives; validate() enforces the four static rules (acyclic, max_depth 1..=3 hard cap, no dangling references, leaf action whitelist continue/replan/cancel/escalate) with typed errors; start_cursor, advance, timeout_action_at, pending_hint, and validate_option_slug are pure and unit-tested; module compiles standalone with cargo test -p herdr-core --lib orchestration::decision_tree.
+:END:
+在 ~crates/herdr-core/src/orchestration/decision_tree.rs~ 与 ~decision_tree/tests.rs~ 中实现纯判定模型（无 IO、无时钟、无进程），并在 ~orchestration/mod.rs~ 导出 ~pub mod decision_tree;~。精确类型、默认值（~max_depth = 3~、~timeout_action = Escalate~）、错误码与 1 行提示格式按 ~design.org~ 落盘；~validate()~ 只实现四条静态规则，~pending_hint~ 输出单行 ~decision pending: ...~ 文本。不引用旧 ~DecisionRecord~ 类型。
+
+** Acceptance commands
+#+begin_src sh
+cargo test --locked -p herdr-core --lib orchestration::decision_tree
+#+end_src
+
+* TODO Reduce tspec_decision to pure external boundary parsing
+:PROPERTIES:
+:ID: a163318e-ac9e-4296-adf2-5cccd8f5799c
+:FILES: crates/herdr-core/src/orchestration/tspec_decision.rs,crates/herdr-core/src/orchestration/tspec_decision/tests.rs
+:RESOURCES: shared-cargo
+:ACCEPTANCE: tspec_decision.rs keeps only tspec status/decide argument builders, output parsers, pending validation, and TspecPendingDecision/TspecDecisionOption/TspecDecisionSnapshot; TspecDecisionWait, TspecDecisionRequest, map_pending_decision, suspend_node, format_release_command, and write_decision helpers are removed; no NodeRow or apply_node_event dependency remains; parser and validation tests pass.
+:END:
+把 ~crates/herdr-core/src/orchestration/tspec_decision.rs~ 剥离为纯外部 ~tspec~ CLI 边界解析模块，删除直接映射等待、改写 ~NodeRow~ 与生成 ~release_command~ 的旧路径；~TspecPendingDecision~ 保持严格校验（非空问题、合法 slug、无重复），~build_status_args~、~parse_status_output~、~validate_pending~、~build_decide_args~ 与 ~parse_decide_output~ 的行为测试保留并更新。此叶不引用 ~DecisionTree~（由 Wave 1 的 tspec 转换叶在其上增量实现）。
+
+** Acceptance commands
+#+begin_src sh
+cargo test --locked -p herdr-core --lib orchestration::tspec_decision
+#+end_src
+
+* TODO Store DecisionTree definitions, NodeRow cursor, invariant, and format version 3
+:PROPERTIES:
+:ID: 882f3c28-2cff-46e0-b3b5-124fe429acd8
+:DEPENDS_ON: 399eb245-93de-49c0-8d1d-75ca98a57cda
+:FILES: crates/herdr-core/src/orchestration/core_sm/mod.rs,crates/herdr-core/src/orchestration/core_sm/tests.rs,crates/herdr-core/src/orchestration/core_store/mod.rs,crates/herdr-core/src/orchestration/core_store/decision_tree.rs,crates/herdr-core/src/orchestration/core_store/tests.rs,crates/herdr-core/src/api/orchestration/handles.rs,crates/herdr-core/src/api/orchestration/delegate.rs,crates/herdr-core/src/api/orchestration/batch_dispatch/tests.rs,crates/herdr-core/src/orchestration/batch/tests.rs,crates/herdr-core/src/orchestration/collab/tests.rs,crates/herdr-core/src/runtime/tests_orchestration.rs,crates/herdr-core/tests/core_sm_engine.rs,crates/herdr-core/tests/orchestration_core_sm_e2e.rs,crates/herdr-core/tests/orchestration_semantic_handles.rs,crates/herdr-core/tests/orchestration_handoff.rs,crates/herdr-core/tests/common/orchestration.rs
+:RESOURCES: shared-cargo
+:ACCEPTANCE: CoreStateFile stores decision_trees with validated definitions; NodeRow carries optional DecisionCursor; CoreStore methods put_decision_tree, start_decision, answer_decision, escalate_decision, tick_decision, and decision_status enforce the Waiting selection invariant, typed rejection of execution transitions while unresolved, leaf action mappings, default escalate timeout, and single-snapshot persistence; FORMAT_VERSION is 3 with explicit mismatch refusal; all NodeRow literals and format fixtures updated; lib core tests and all-targets check pass.
+:END:
+在 ~core_store/mod.rs~ 增加 ~decision_trees~ 静态定义表、把 ~DecisionCursor~ 挂到 ~core_sm/mod.rs~ 的 ~NodeRow~ 上并把 ~FORMAT_VERSION~ 升为 3（旧状态显式拒绝，此叶暂保留旧 ~decisions~ 表与 API 以保持编译，最终删除由 Wave 2 收口叶完成）。新增 ~core_store/decision_tree.rs~ 实现 ~put_decision_tree~、~start_decision~、~answer_decision~、~escalate_decision~、~tick_decision~、~decision_status~ 的单快照事务与三个出口；在 ~core_sm/mod.rs~ 的节点转换入口拒绝游标未决时进入执行态的事件并返回 ~decision_pending~。同步更新所有 ~NodeRow~ 字面量测试与 ~tests/common/orchestration.rs~ 的格式版本夹具。
+
+** Acceptance commands
+#+begin_src sh
+cargo test --locked -p herdr-core --lib orchestration::core
+cargo check --locked -p herdr-core --all-targets
+#+end_src
+
+* TODO Compile external tspec pending decisions into a depth-one DecisionTree
+:PROPERTIES:
+:ID: e18956b4-8e14-41f9-a41e-06f4c850ff8f
+:DEPENDS_ON: 399eb245-93de-49c0-8d1d-75ca98a57cda, a163318e-ac9e-4296-adf2-5cccd8f5799c
+:FILES: crates/herdr-core/src/orchestration/tspec_decision.rs,crates/herdr-core/src/orchestration/tspec_decision/tests.rs
+:RESOURCES: shared-cargo
+:ACCEPTANCE: synthesize_decision_tree maps a valid TspecDecisionSnapshot to a DecisionTree with tree_id tspec:<change>, root_id tspec_pending, max_depth 1, timeout_action Escalate, and every slug mapping to Leaf(Continue); missing/invalid options fail closed; helper builds tspec decide arguments from DecisionCursor.chosen_path and answer reason without reviving TspecDecisionWait or NodeRow mutation; tests pass.
+:END:
+在已剥离的 ~tspec_decision.rs~ 上加入 ~synthesize_decision_tree(&snapshot) -> Result<DecisionTree, RpcError>~：以 ~tree_id = "tspec:<change>"~、~root_id = "tspec_pending"~、~max_depth = 1~、~timeout_action = Escalate~ 合成单问题树，所有外部 slug 映射到 ~NextTarget::Leaf { action: LeafAction::Continue }~；无选项或非法 slug 按严格校验失败，不回退到自由文本。提供依据 ~DecisionCursor.chosen_path.last()~ 与回答 ~reason~ 构造 ~tspec decide~ 参数的纯函数并补充测试，不引入专用等待结构。
+
+** Acceptance commands
+#+begin_src sh
+cargo test --locked -p herdr-core --lib orchestration::tspec_decision
+#+end_src
+
+* TODO Replace legacy decision RPC/CLI/storage with DecisionTree operations and update docs/schema/E2E
+:PROPERTIES:
+:ID: 87459cfe-0135-467b-a382-acf5e43a8208
+:DEPENDS_ON: 882f3c28-2cff-46e0-b3b5-124fe429acd8, e18956b4-8e14-41f9-a41e-06f4c850ff8f
+:FILES: crates/herdr-core/src/api.rs,crates/herdr-core/src/api/types/orchestration.rs,crates/herdr-core/src/api/orchestration/core_sm_api.rs,crates/herdr-core/src/api/orchestration/mod.rs,crates/herdr-core/src/cli/core_sm.rs,crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/cli/tests.rs,crates/herdr-core/src/orchestration/core_store/mod.rs,crates/herdr-core/src/orchestration/core_store/decisions.rs,crates/herdr-core/src/orchestration/core_store/tests.rs,crates/herdr-core/src/skill/supervision.md,crates/herdr-core/src/skill/worked-examples.md,crates/herdr-core/src/skill/lifecycle-and-rounds.md,crates/herdr-core/src/skill/roles-and-profiles.md,crates/herdr-core/src/skill/boundaries.org,skills/torcho/SKILL.md,crates/herdr-core/tests/orchestration_decision_tree.rs,crates/herdr-core/tests/orchestration_core_sm_e2e.rs,crates/herdr-core/tests/orchestration_semantic_handles.rs,crates/herdr-core/tests/cli_docs.rs,crates/herdr-core/tests/skill.rs,docs/commands.md,schema/hc.openrpc.json
+:RESOURCES: shared-cargo
+:ACCEPTANCE: Old decision.list/open/submit/forward/post_group/claim RPCs, CLI commands, top-level torcho decide, core_store/decisions.rs, DecisionRecord family types, and CoreStateFile decisions/decision_seq fields are removed; new decision.tree_put/start/answer/escalate/tick/status RPCs and CLI subcommands enforce the DecisionTree contract and return the one-line pending hint; schema/hc.openrpc.json and docs/commands.md are regenerated; skill manuals and skill/cli_docs contract tests updated; isolated E2E tests cover validation, invariant, three exits, interruption, and legacy format refusal.
+:END:
+完成一步替换收口：删除旧 ~decisions.rs~、~decision.*~ API/CLI 与 ~CoreStateFile~ 旧决策表及全部旧导出类型；按 ~design.org~ 接入 ~decision.tree_put~、~decision.start~、~decision.answer~、~decision.escalate~、~decision.tick~ 与 ~decision.status~ 及其 CLI 子命令（返回 ~pending_hint~，不保留 ~torcho decide~ 或旧参数别名）；同步更新内置技能手册、~skills/torcho/SKILL.md~ 与文档测试并再生 ~schema/hc.openrpc.json~、~docs/commands.md~。新增 ~tests/orchestration_decision_tree.rs~ 隔离端到端测试，覆盖四条静态校验、未到叶子节点不得推进、三个出口（含默认超时 escalate 转 ~needs_authority~）、打断后模型随时作答、1 行未决重提，以及 ~FORMAT_VERSION 2~ 与旧字段被显式拒绝。
+
+** Acceptance commands
+#+begin_src sh
+cargo test --locked -p herdr-core --lib
+cargo check --locked -p herdr-core --all-targets
+HC_UPDATE_SCHEMA=1 cargo test --locked -p herdr-core --test m0
+cargo test --locked -p herdr-core --test m0
+HC_UPDATE_DOCS=1 cargo test --locked -p herdr-core --test cli_docs
+cargo test --locked -p herdr-core --test cli_docs --test skill --test core_sm_engine --test orchestration_core_sm_e2e --test orchestration_semantic_handles --test orchestration_handoff --test orchestration_decision_tree
+#+end_src

@@ -1,0 +1,167 @@
+#+TITLE: Design — torcho-decision-tree
+#+LANGUAGE: zh-CN
+
+* 背景与已冻结结论
+
+本设计落实 ~proposal.org~ 中主人已确认的全部默认值：~DecisionTree~ 以静态定义描述有限问题树；全局 ~max_depth~ 为不可突破的硬上限 3；叶子动作白名单固定为 ~continue~、~replan~、~cancel~、~escalate~；超时动作缺省为 ~escalate~，即默认转入 ~Waiting(needs_authority, Principal)~；打断期间模型查证后可以随时提交回答；旧决策路径一步替换且不保留历史兼容。
+
+设计遵循 ~docs/design-principles.org~ 的实体边界：不新增与 ~Agent~、~Node~ 并列的顶层实体。~DecisionCursor~ 挂在既有选择 ~Node~ 上并随 ~CoreStore~ 单快照持久化；~DecisionTree~ 是静态定义表，仅由校验后的定义填充，不带运行期事件或生命周期。
+
+* 类型切分与精确 Rust 形状
+
+新增纯判定模块 ~crates/herdr-core/src/orchestration/decision_tree.rs~（无 IO、无时钟读取、无进程创建；时间由调用方以 ~now_ms: u64~ 传入），并在 ~crates/herdr-core/src/orchestration/mod.rs~ 导出 ~pub mod decision_tree;~。最终类型如下：
+
+#+begin_src rust
+pub const MAX_DEPTH_HARD_CAP: u8 = 3;
+pub const DEFAULT_MAX_DEPTH: u8 = 3;
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum LeafAction {
+    Continue,
+    Replan,
+    Cancel,
+    Escalate,
+}
+
+impl Default for LeafAction {
+    fn default() -> Self {
+        LeafAction::Escalate
+    }
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct DecisionTree {
+    pub tree_id: String,
+    pub root_id: String,
+    #[serde(default = "default_max_depth")]
+    pub max_depth: u8,
+    #[serde(default)]
+    pub timeout_action: LeafAction,
+    pub questions: BTreeMap<String, QuestionNode>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct QuestionNode {
+    pub id: String,
+    pub prompt: String,
+    pub options: BTreeMap<String, NextTarget>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum NextTarget {
+    Question { id: String },
+    Leaf { action: LeafAction },
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct DecisionCursor {
+    pub tree_id: String,
+    pub current_question_id: String,
+    pub chosen_path: Vec<String>,
+    /// Unix epoch milliseconds, supplied by the caller on start.
+    pub expires_at: u64,
+}
+#+end_src
+
+其中 ~default_max_depth()~ 返回 ~DEFAULT_MAX_DEPTH~ 常量 3。~DecisionTree~ 的 ~questions~ 以 ~QuestionNode.id~ 为键，~options~ 以语义 slug（小写字母、数字与下划线，至少 2 字符，禁止 UUID、连字符与单字母编号）为键并映射到 ~NextTarget~；~BTreeMap~ 同时保证键唯一并提供确定性的字典序遍历顺序。~DecisionCursor.chosen_path~ 按回答顺序只追加已选 slug，~current_question_id~ 始终指向尚未回答的当前问题，仅当目标为 ~NextTarget::Leaf~ 时叶子动作才被触发。~expires_at~ 采用 Unix epoch 毫秒语义，与核心既有 ~now_ms~ 约定一致。
+
+** 存储落点（CoreStore 单快照）
+
+- ~CoreStateFile~ 新增 ~#[serde(default, skip_serializing_if = "BTreeMap::is_empty")] pub decision_trees: BTreeMap<String, DecisionTree>~，与 ~nodes~、~agents~、~groups~ 同在 ~core-state.json~ 单快照中；~DecisionTree~ 只在此静态定义表内保存，不新增独立文件或数据库。
+- ~NodeRow~ 新增 ~#[serde(default, skip_serializing_if = "Option::is_none")] pub decision_cursor: Option<DecisionCursor>~；游标与选择 ~Node~ 同生命周期，随节点行一起提交、一起 CAS。
+- ~CoreStateFile~ 删除旧 ~decisions~ 与 ~decision_seq~ 表；旧 ~DecisionRecord~ 系列类型与 ~core_store/decisions.rs~ 整体删除。
+- ~FORMAT_VERSION~ 由 2 提升为 3；~CoreStore::load~ 对任何非 3 的 ~format_version~ 返回 ~format_version_mismatch~，对旧字段按 ~deny_unknown_fields~ 返回 ~recovery_required~，不迁移、不翻译、不回填默认值。
+- 所有游标操作由 ~crates/herdr-core/src/orchestration/core_store/decision_tree.rs~ 中的 ~CoreStore~ 方法在单一写者事务内完成：~put_decision_tree~、~start_decision~、~answer_decision~、~escalate_decision~、~tick_decision~ 与只读派生 ~decision_status~。
+
+** 纯函数边界
+
+~decision_tree.rs~ 提供并测试以下无 IO 计算：~DecisionTree::validate()~、~start_cursor(now_ms, ttl_ms)~、~advance(cursor, slug, now_ms)~、~timeout_action_at(cursor, now_ms)~、~pending_hint(cursor)~、~validate_option_slug(slug)~ 与四类白名单动作的合法值集合。~CoreStore~ 层只负责查找、Node 状态转换、单快照读写与错误映射，不复制拓扑判定。
+
+* 静态校验器四条规则
+
+~DecisionTree::validate()~ 在 ~put_decision_tree~ 写入以及 ~CoreStore::load~ 校验已持久化定义时运行；任一失败返回类型化错误并拒绝该定义，不自动修补。规则固定为四条：
+
+1. *无环*：从 ~root_id~ 出发对 ~NextTarget::Question { id }~ 图做 DFS 三色检测，任何指回已访问节点的边（含自环）返回 ~decision_tree_cycle~。
+2. *深度不超过 3*：~max_depth~ 必须位于 ~1..=MAX_DEPTH_HARD_CAP~（硬上限 3），缺失时按 3 处理；从根问题起按问题节点计层（根为第 1 层），任一问题深度超过 ~max_depth~ 时返回 ~decision_tree_depth_exceeded~。声明 ~max_depth > 3~ 直接返回 ~decision_tree_depth_exceeded~。
+3. *无悬空引用*：~root_id~ 必须存在于 ~questions~；每个 ~QuestionNode.id~ 必须等于其表键；每个 ~NextTarget::Question { id }~ 必须存在于 ~questions~；节点 ~prompt~ 去空白后非空；~options~ 非空且每个 slug 通过 ~validate_option_slug~。缺失或非法返回 ~decision_tree_invalid_definition~（悬空引用类错误使用 ~decision_tree_dangling_ref~）。
+4. *叶子动作合法*：每个 ~NextTarget::Leaf { action }~ 与 ~timeout_action~ 必须属于白名单 ~Continue~、~Replan~、~Cancel~、~Escalate~。类型系统的 ~LeafAction~ 已在反序列化时拒绝未知动作；校验器对程序化构造再次断言白名单，未知动作返回 ~decision_tree_invalid_action~。
+
+* 状态机不变量与三个出口
+
+** 未到叶子必须停留在选择节点
+
+~NodeRow.decision_cursor.is_some()~ 表示该 ~Node~ 处于问题树选择阶段。此时 ~core_sm::apply_node_event~ 与 ~CoreStore~ 的节点推进路径 MUST 强制以下不变量：
+
+- 选择阶段中 ~NodeState~ 只能是 ~Waiting~，且 ~wait.wait_reason~ 前缀为 ~"decision_pending: <tree_id>/<question_id>"~、~wait.release_event = "signal_ready"~、~wait.return_point = "decision_tree"~。
+- 游标当前目标仍为 ~Question~ 时，任何把 ~Node~ 推进到 ~Active~、~Ready~、~Verifying~、~Completed~ 的事件（~SignalReady~、~NormalTurnEnd~、~DeterministicCompleted~、~VerificationPassed~、~VerificationFailed~、~Activate~、~ExecutorLost~ 等）全部以 ~decision_pending~ 错误拒绝；~Cancel~ 与 ~Fail~ 作为终态中止仍被允许。
+- ~answer_decision~ 把目标推进到下一 ~Question~ 时只更新 ~DecisionCursor.current_question_id~ 与 ~chosen_path~，不改变 ~Node~ 的 ~Waiting~ 状态。只有本节的三个出口能解除该约束并清理或改写游标。
+- ~CoreStore::load~ 与每次写者事务前校验：若游标存在，则其 ~tree_id~ 必须在 ~decision_trees~ 中、~current_question_id~ 必须解析为存在的 ~QuestionNode~、~Node.state~ 必须为 ~Waiting~；不满足时以 ~recovery_required~ 或 ~invalid_transition~ 显式失败，不静默修复。
+
+** 三个确定出口
+
+1. *到达叶子节点*：~answer_decision~ 选中的 slug 映射为 ~NextTarget::Leaf { action }~。先把 ~chosen_path~ 追加该 slug 并取出叶子，然后在同一事务内清理 ~Node.decision_cursor~ 并执行下列确定转换：
+
+| 叶子动作 | Node 状态转换 | 结果 |
+| :--- | :--- | :--- |
+| ~continue~ | ~Waiting~ -> ~SignalReady~ -> ~Active~，~clear_wait = true~ | 恢复执行 |
+| ~replan~ | ~Waiting~ -> ~SignalReady~ -> ~Active~，再 ~transition_handoff_release~ -> ~Ready~ | 进入重新规划队列 |
+| ~cancel~ | ~Waiting~ -> ~Cancel~ -> ~Cancelled~，~clear_wait = true~ | 终态取消 |
+| ~escalate~ | 保持 ~Waiting~，改写等待信息为 ~needs_authority~ | 转交 ~Principal~ 裁定 |
+
+其中 ~escalate~ 叶子在清理游标前把 ~tree_id~ 与 ~chosen_path~ 写入 ~Node.wait.return_point~（形如 ~"decision_tree:<tree_id>:<slug>/<slug>"~），并把 ~wait_reason~ 改为 ~"needs_authority: <原因或 timeout>"~，~wait_owner~ 使用启动该游标时记录的 ~Principal~ 字符串；不新增等待字段。
+
+2. *主动上报 ~escalate~*：~escalate_decision(node_uuid, wait_owner: Principal, reason)~ 校验 ~Principal::validate()~ 后执行与 ~escalate~ 叶子相同的 ~Waiting(needs_authority, Principal)~ 改写，并在清理游标前保留 ~tree_id~、当前问题与 ~chosen_path~ 到 ~wait.return_point~ 与调用响应；节点状态保持 ~Waiting~，不进入执行状态。
+3. *超时*：~tick_decision(now_ms)~ 按 ~node_uuid~ 升序遍历所有带游标的节点；当 ~now_ms >= cursor.expires_at~ 时读取所属树的 ~timeout_action~（默认 ~Escalate~）并执行上表对应出口。~timeout_action = Escalate~ 默认收敛到 ~Waiting(needs_authority, Principal)~；超时不依赖外部输入，处理顺序确定，返回逐节点结果列表，重复 tick 对已处理节点幂等（游标已清理，不再命中）。
+
+** 回答时间与打断语义
+
+等待回答期间用户消息或外部消息可随时打断，模型调用工具查证也不改变 ~DecisionCursor~。打断结束后模型可以随时调用 ~answer_decision~ 提交当前问题声明过的 slug，不要求等待用户消息或独占回答者；~answer_decision~ 仅在以下条件拒绝：无游标（~not_found~）、~now_ms >= expires_at~（~decision_cursor_expired~，由调用方执行 ~tick_decision~ 收敛）、slug 不属于当前问题（~unknown_decision_option~，不修改游标与节点）。每次推进只追加当前选择，不重放整棵树或历史问题。
+
+** 1 行未决重提格式
+
+~pending_hint(cursor) -> String~ 是纯函数，输出严格单行、无换行符，格式固定为：
+
+#+begin_example
+decision pending: <tree_id>/<question_id> (<depth>/<max_depth>) | <prompt> | options: <slug1>, <slug2> | expires_at=<epoch_ms>
+#+end_example
+
+其中 ~prompt~ 去除首尾空白并把内部连续空白折叠为单个空格；~options~ 按 ~BTreeMap~ 字典序以 ~", "~ 连接；~depth~ 为当前问题从根起算的层数。底层机器在后续流转输出与 ~next~ 输出中只附加这一行，不附加已走过的 ~chosen_path~、历史问题或整棵树；未决状态消失后该行不再出现。
+
+* 与现有 tspec_decision.rs 的整合与替换策略
+
+现有 ~crates/herdr-core/src/orchestration/tspec_decision.rs~ 通过 ~tspec status --json~ 读取外部 change 级 pending decision，并把它映射为 ~TspecDecisionWait~、直接改写 ~NodeRow~ 等待信息与生成 ~release_command~。本 Change 一步替换该独立路径，不保留这些类型或字段：
+
+1. ~tspec_decision.rs~ 保留外部 CLI 边界职责：~build_status_args~、~parse_status_output~、~validate_pending~、~build_decide_args~、~parse_decide_output~ 与 ~TspecPendingDecision~ / ~TspecDecisionOption~ / ~TspecDecisionSnapshot~ 的严格解析；~TspecDecisionWait~、~TspecDecisionRequest~、~map_pending_decision~、~suspend_node~、~format_release_command~、~write_decision~ / ~write_decision_async~ 及其等待信息拼装全部删除。
+2. 新增纯转换 ~synthesize_decision_tree(snapshot: &TspecDecisionSnapshot) -> Result<DecisionTree, RpcError>~：把 tspec pending decision 编译为 ~tree_id = "tspec:<change>"~、~root_id = "tspec_pending"~、~max_depth = 1~、~timeout_action = Escalate~ 的单问题 ~DecisionTree~；每个 tspec 选项 slug 映射到 ~NextTarget::Leaf { action: LeafAction::Continue }~。外部 pending 没有选项或 slug 非法时按 ~validate_pending~ 规则显式失败，不回退到自由文本。
+3. 叶子写回由调用方在收到 ~decision.answer~ 的 ~Continue~ 结果后执行：依据 ~cursor.chosen_path.last()~ 与本次回答附带的 ~reason~ 调用现有的 ~build_decide_args~ 并运行 ~tspec decide~；核心不持久化 tspec 专用等待结构，也不在 ~NodeRow~ 外保存第二份决策状态。
+4. tspec 桥接不再直接调用 ~apply_node_event(NodeEvent::Block)~；节点进入 ~Waiting~ 与退出完全由 ~DecisionTree~ 游标与三个确定出口驱动。~tspec_decision.rs~ 不引入任何旧字段兼容层。
+
+* API、CLI 与旧路径替换
+
+- RPC：移除旧 ~decision.list~、~decision.open~、~decision.submit~、~decision.forward~、~decision.post_group~、~decision.claim~，替换为 ~decision.tree_put~（注册并校验静态树）、~decision.start~（在 ~Active~ 节点启动游标并挂起为 ~Waiting~）、~decision.answer~（按 slug 推进或执行叶子出口）、~decision.escalate~（主动上报到 ~Waiting(needs_authority, Principal)~）、~decision.tick~（超时扫描收敛）与 ~decision.status~（返回游标与 1 行提示）。所有返回含未决问题的响应附带 ~pending_hint~。
+- CLI：移除顶层 ~torcho decide~ 与旧 ~torcho decision list/open/forward/post-group/claim~；新增 ~torcho decision tree-put~、~start~、~answer~、~escalate~、~tick~、~status~，命令参数与 RPC 字段一一对应；不保留旧参数别名。
+- 持久化与类型：删除 ~core_store/decisions.rs~ 与 ~DecisionRecord~ / ~DecisionOption~ / ~DecisionOutcome~ / ~DecisionKey~ / ~DecisionStage~ / ~DecisionState~ / ~DecisionClaimState~ / ~DecisionView~ 等旧类型及导出；~CoreStateFile~ 同时删除 ~decisions~ 与 ~decision_seq~；~FORMAT_VERSION = 3~ 且无迁移函数。~schema/hc.openrpc.json~ 重新生成，~docs/commands.md~ 与 ~crates/herdr-core/src/skill/**~、~skills/torcho/SKILL.md~ 同步新命令与机制。
+
+* Risks / Trade-offs
+
+- *旧状态文件立即失效*：~FORMAT_VERSION~ 升至 3 且删除旧决策字段后，任何旧 ~core-state.json~ 都在启动时显式拒绝；这与无兼容原则一致，但切换前需由部署者备份并重建状态。
+- *NodeRow 字段扩展波及测试构造点*：~DecisionCursor~ 挂在 ~NodeRow~ 上会让所有 ~NodeRow~ 测试字面量需要补 ~decision_cursor: None~；实施叶子把这些文件纳入同一写域，避免跨叶冲突。
+- *tspec 外部边界仍需选项*：外部 pending decision 必须提供至少一个合法 slug 才能编译为单问题树，缺少选项时显式失败，不再支持无选项的 ~--pending~ 回退路径。
+- *共享 Cargo target 串行约束*：每条涉及 Rust 编译或测试的验收命令必须在空闲共享窗口串行执行，不创建局部 ~target~ 目录。
+
+* Migration Plan
+
+本 Change 只落盘 ~proposal.org~、~design.org~、~specs/~ 与 ~tasks.org~，不修改生产代码或执行 Cargo。实施按 ~tasks.org~ 三波推进：
+
+1. Wave 0（2 个可并行叶）：纯 ~DecisionTree~ 模型、校验器与单测；~tspec_decision.rs~ 剥离为纯外部边界解析并移除旧等待映射。
+2. Wave 1（2 个可并行叶）：~CoreStore~ 单快照、~NodeRow~ 游标、状态机不变量与 ~FORMAT_VERSION = 3~；~tspec_decision.rs~ 接入 ~synthesize_decision_tree~ 单问题树转换。
+3. Wave 2（1 个收口叶）：删除旧决策 RPC/API/CLI 与旧存储表、接入新 ~decision.*~ 接口、再生 OpenRPC 与命令文档、更新技能手册与端到端隔离测试。
+
+* Open Questions
+
+无。主人已确认全部默认值与一步替换策略；本设计中的字段名、错误码、1 行提示格式与叶子动作映射按上述文本冻结。

@@ -30,11 +30,11 @@
   2. ~QuestionNode~：字段为 ~id~、极简 ~prompt~ 与有限语义 slug ~options~；每个选项声明显示语义并直接映射到一个 ~NextTarget~。
   3. ~NextTarget~：二选一枚举，~Question(id)~ 指向下一问题节点，~Leaf(action)~ 指向预定义叶子动作。
   4. ~DecisionCursor~：挂在选择 ~Node~ 上并随 ~CoreStore~ 单快照持久化，字段为 ~tree_id~、~current_question_id~、~chosen_path~ 与 ~expires_at~。不新增与 ~Agent~、~Node~ 并列的顶层实体。
-- 全局 ~max_depth~ 硬上限默认 3，由静态校验器强制执行。
+- 全局 ~max_depth~ 硬上限为 3（不可突破的硬上限，同时作为缺省值），由静态校验器强制执行。
 - 核心状态机不变量：~DecisionCursor~ 未触及叶子节点前，~Node~ 严格停留在选择节点上，不得转入后续执行状态。
-- 可打断交互：用户或外部消息可以打断等待，模型可以调用工具查证；底层机器在后续流转与 ~next~ 输出中只附 1 行当前未决问题提示。
-- 三个确定出口：到达叶子节点执行预定义动作；主动上报 ~escalate~ 转入 ~Waiting(needs_authority, Principal)~；超时按 ~DecisionTree.timeout_action~ 收敛。
-- 不保留历史兼容：旧 ~decision.*~ 记录、两阶段 ~unknown~ 路由与相关兼容字段不迁移、不翻译、不提供回退路径。
+- 可打断交互：用户或外部消息可以打断等待，模型可以调用工具查证，并在查证后随时提交回答；底层机器在后续流转与 ~next~ 输出中只附 1 行当前未决问题提示。
+- 三个确定出口：到达叶子节点执行白名单动作 ~continue~/~replan~/~cancel~/~escalate~ 之一；主动上报 ~escalate~ 转入 ~Waiting(needs_authority, Principal)~；超时默认执行 ~escalate~，按预设 ~timeout_action~ 收敛为 ~Waiting(needs_authority, Principal)~。
+- 不保留历史兼容：一步替换旧 ~decision.*~ 决策路径、两阶段 ~unknown~ 路由及相关兼容字段，不迁移、不翻译、不提供回退路径。
 
 * 类型与静态校验契约
 
@@ -48,11 +48,12 @@
 
 静态校验器在树载入或树定义提交时运行，任一项失败即显式报错并拒绝该定义，不自动修补：
 
-1. 无环：从 ~root_id~ 出发沿 ~NextTarget~ 遍历，任何 ~Question(id)~ 引用都不得指回已访问节点；所有节点必须从 ~root_id~ 可达，不可达节点同样报错。
-2. 深度上界：任一从根到叶的最大步数不得超过 ~max_depth~；全局硬上限默认 3，超过上界的树定义被拒绝。
+1. 无环：从 ~root_id~ 出发沿 ~NextTarget~ 遍历，任何 ~Question(id)~ 引用都不得指回已访问节点。
+2. 深度不超过 3：~max_depth~ 为 1..=3，任一从根到最深问题的层数不得超过 ~max_depth~；声明更大的 ~max_depth~ 或超过深度的树定义被拒绝。
 3. 无悬空引用：~root_id~ 与每个 ~Question(id)~ 目标都必须指向 ~questions~ 中存在的节点，~id~ 唯一且非空。
-4. 叶子动作合法：每个 ~Leaf(action)~ 的 ~action~ 必须属于核心允许的预定义动作集合及其参数形状，未注册动作或缺少必需参数的叶子被拒绝。
-5. 选项合法：每个问题的 ~options~ 非空且互不重复，slug 满足语义 slug 约束；~timeout_action~ 必须是合法且可达的预定义动作。
+4. 叶子动作合法：每个 ~Leaf(action)~ 与 ~timeout_action~ 的 ~action~ 必须属于白名单 ~continue~/~replan~/~cancel~/~escalate~，其他动作被拒绝。
+
+问题的选项集合在类型边界处还必须满足非空、语义 slug 合法且互不重复；这属于输入结构校验，不增加第五项拓扑规则。
 
 * 游标、状态机不变量与推进
 
@@ -72,7 +73,7 @@
 
 ** 到达叶子节点
 
-当回答把 ~NextTarget~ 落到 ~Leaf(action)~ 时，游标完成本轮决策，机器执行该叶子声明的预定义动作；动作执行结果按既有状态机事件报告，不由模型自行解释。
+当回答把 ~NextTarget~ 落到 ~Leaf(action)~ 时，游标完成本轮决策，机器执行该叶子声明的白名单动作（~continue~、~replan~、~cancel~ 或 ~escalate~）；动作执行结果按既有状态机事件报告，不由模型自行解释。
 
 ** 主动上报 escalate
 
@@ -80,11 +81,11 @@
 
 ** 超时收敛
 
-当 ~expires_at~ 到期仍未得到有效回答时，按 ~DecisionTree.timeout_action~ 收敛，确定地执行预设动作或进入预设等待结果；超时不依赖外部补充输入，也不留下无出口的等待状态。
+当 ~expires_at~ 到期仍未得到有效回答时，按 ~DecisionTree.timeout_action~ 收敛；~timeout_action~ 默认值为 ~escalate~，即默认转入 ~Waiting(needs_authority, Principal)~。超时不依赖外部补充输入，也不留下无出口的等待状态。
 
 * 不做历史兼容
 
-旧 ~DecisionRecord~、~DecisionOption~、~DecisionOutcome~、两阶段 ~unknown~ 路由（~forward_parent~ / ~post_group~ / ~needs_authority~）以及为旧格式保留的字段不进入新设计，不提供迁移工具、兼容翻译或默认值回填。载入旧格式持久化数据时按 ~docs/design-principles.org~ 直接显式报错并拒绝，由所有者决定清理或重建。
+旧 ~DecisionRecord~、~DecisionOption~、~DecisionOutcome~、~decision.*~ RPC/CLI、两阶段 ~unknown~ 路由（~forward_parent~ / ~post_group~ / ~needs_authority~）以及为旧格式保留的字段不进入新设计，不提供迁移工具、兼容翻译或默认值回填，采用一步替换策略。载入旧格式持久化数据时按 ~docs/design-principles.org~ 直接显式报错并拒绝，由所有者决定清理或重建。
 
 * Capabilities
 
@@ -98,14 +99,18 @@
 
 * Impact
 
-本阶段为纯 Org 规划文档：仅创建 ~.openspec.yaml~（~skip_specs: true~）与本 ~proposal.org~，不修改生产代码、OpenRPC 快照、技能手册或运行态数据，不执行 Cargo 构建。待所有者确认 Open Questions 后，再进入 ~design.org~、~specs/~ 与 ~tasks.org~ 阶段细化持久化字段、校验器接口、~next~ 输出格式与旧决策路径的删除波次。
+本阶段落盘完整规划包，包含 ~.openspec.yaml~、~proposal.org~、~design.org~、~specs/~ delta 与 ~tasks.org~；不修改生产代码、OpenRPC 快照、技能手册或运行态数据，不执行 Cargo 构建。实施阶段按 ~tasks.org~ 的 Wave 0 至 Wave 2 叶子推进，涉及 Rust 编译与测试的验收遵守共享 Cargo target 串行执行约定。
+
+* 决策结论（主人已确认）
+
+主人已确认采用全部推荐默认值，以下结论自本规划冻结并作为 ~design.org~、~specs/~ 与 ~tasks.org~ 的唯一依据：
+
+1. ~max_depth~ 为全局硬上限 3，任何树都不得声明大于 3 的 ~max_depth~。
+2. 叶子动作白名单固定为 ~continue~、~replan~、~cancel~、~escalate~ 四项，不开放上层自定义动作。
+3. 超时动作缺省为 ~escalate~，即超时默认转入 ~Waiting(needs_authority, Principal)~。
+4. 打断期间模型查证后可以随时提交回答推进游标，不要求等待用户或外部消息。
+5. 一步替换旧决策路径，不保留任何历史兼容、迁移或回退路径。
 
 * Open Questions
 
-- *~max_depth~ 的 3 是全局不可突破的硬上限，还是树的默认值？* 若为硬上限，是否禁止任何树声明更大的 ~max_depth~；若为默认值，是否另设全局上限以及由谁配置？
-- *~Leaf(action)~ 的预定义动作集合如何界定？* 是由核心状态机事件白名单封闭枚举，还是允许上层注册动作；动作参数是否限定为字符串键值对？
-- *超时出口与叶子出口的关系如何裁定？* ~timeout_action~ 是否只允许引用既有 ~Leaf(action)~，还是允许表达“取消节点”或“进入特定 ~Waiting~”等非动作结果；超时时刻由哪个时钟与写者判定？
-- *~escalate~ 的目标 ~Principal~ 如何选定？* 是复用权限表按动作查询到的 ~waitOwner~，还是允许调用方显式指定；上报时是否必须携带当前未决问题与 ~chosen_path~？
-- *打断期间模型是否可以直接回答并推进游标？* 还是只有被授权的用户或外部消息可以提交选项，模型仅能查证与上报 ~escalate~？
-- *旧决策子系统的删除范围与时机如何安排？* 是同一个实施 Change 内一并移除 ~decision.*~ RPC、CLI 与持久化记录，还是先落地 ~DecisionTree~ 再单独拆分清理 Change？
-- *1 行未决问题提示的渲染模板与语言如何固定？* 是否限定为当前问题 slug 加极简 prompt 的单行文本，并在所有后续流转与 ~next~ 输出中完全一致？
+无遗留阻塞项。实现细节（Rust 类型、存储字段、静态校验器接口、1 行重提模板、三个出口的具体 Node 事件映射以及与 ~tspec_decision.rs~ 的替换策略）已在 ~design.org~ 中按上述结论定稿。
