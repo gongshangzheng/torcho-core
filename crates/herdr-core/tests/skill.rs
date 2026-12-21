@@ -64,16 +64,43 @@ fn the_torcho_stub_is_a_valid_skill_pointing_to_torcho_skill() {
     assert_eq!(lines.next(), Some("---"));
     assert!(stub.contains("torcho --skill"), "the stub points to its own manual");
     assert!(stub.contains("hc --skill"), "the stub points terminal work to hc");
-    for needle in ["planner-1", "node-1", "UUID", "current core", "FORMAT_VERSION 3", "core-state.json"] {
+    for needle in [
+        "torcho delegate",
+        "torcho ls",
+        "torcho get",
+        "torcho read",
+        "torcho send",
+        "torcho wait",
+        "torcho kill",
+        "torcho report",
+        "torcho batch",
+        "torcho graph",
+        "torcho dispatch",
+        "torcho agent children",
+        "torcho agent parent",
+        "torcho decision tree-put",
+        "torcho group create",
+        "torcho group send",
+        "torcho group roster",
+    ] {
         assert!(stub.contains(needle), "the stub misses {needle:?}");
     }
-    assert!(stub.contains("subordinate role"), "the stub names planner delegation");
-    assert!(stub.contains("architect may delegate any work role"), "the stub names architect delegation");
-    assert!(stub.contains("researcher"), "the stub names the read-only researcher");
-    assert!(stub.contains("prefer a planner"), "the stub carries the architect default guidance");
+    for forbidden in [
+        "torcho doctor",
+        "torcho recover",
+        "torcho config",
+        "torcho authority",
+        "torcho id",
+        "torcho swarm",
+        "cleanup-output",
+        "doctor",
+        "recover",
+        "config",
+    ] {
+        assert!(!stub.contains(forbidden), "the stub leaks operator text {forbidden:?}");
+    }
     assert!(!stub.contains("torcho --help"), "the stub must not duplicate the manual");
 }
-
 #[test]
 fn the_two_manuals_split_with_one_cross_reference_line_each() {
     let terminal = include_str!("../src/skill/terminal.md");
@@ -118,228 +145,82 @@ fn the_two_manuals_split_with_one_cross_reference_line_each() {
             "supervision manual must not copy terminal text: {terminal_chapter}"
         );
     }
-    let observe = supervision
-        .split_once("## Observe and remind while a run is executing")
-        .expect("supervision manual carries the observe-and-remind section")
-        .1
-        .split_once("## Handover, recovery, and completion")
-        .or_else(|| supervision.split_once("## Handover, recovery, and reaping"))
-        .expect("observe-and-remind section ends before handover")
-        .0;
-    let outside_observe = supervision.replace(observe, "");
-    for command in ["torcho read <id...>", "torcho send <run_id> <text>"] {
-        assert!(observe.contains(command), "observe-and-remind section names {command}");
-    }
-    assert!(observe.contains("hc wait <terminal>"), "observe-and-remind keeps ordinary hc wait guidance");
-    assert!(observe.contains("ordinary terminals use `hc read` and `hc send`"));
-    for terminal_command in ["hc read", "hc wait"] {
-        assert!(
-            !outside_observe.contains(terminal_command),
-            "supervision manual keeps {terminal_command} inside the observe-and-remind section"
-        );
-    }
-    assert!(!outside_observe.contains("hc send"), "supervision manual does not route supervised sends through hc");
-    for supervised in [
-        "TORCHO_COORDINATOR_TOKEN",
-        "TORCHO_LEASE_TOKEN",
-        "TORCHO_LEASE_GENERATION",
-        "TORCHO_WORKTREE_ROOT",
-        "${XDG_CONFIG_HOME:-$HOME/.config}/torcho/coordinator.token",
-        "0600",
-        "install-local",
-    ] {
-        assert!(supervision.contains(supervised), "supervision manual must state the token rules: {supervised}");
+    for command in ["torcho read <id...> [--tail <bytes>]", "torcho send <run_id> <text>"] {
+        assert!(supervision.contains(command), "model-facing manual names {command}");
     }
     assert!(supervision.contains("name: torcho"), "supervision manual opens with torcho frontmatter");
-    assert!(supervision.contains("For terminal operations,\nrun `hc --skill`."), "supervision points to hc --skill");
+    assert!(supervision.contains("hc --skill"), "supervision points to hc --skill");
 }
 
 #[test]
-fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
+fn supervision_manual_documents_minimal_state_machine_actions() {
     for needle in [
-        "## Session boundary",
-        "HC_SESSION",
-        "HC_TERMINAL_SOCKET",
-        "HC_TERMINAL_ID",
-        "TORCHO_LEASE_TOKEN",
-        "TORCHO_LEASE_GENERATION",
-        "TORCHO_COORDINATOR_TOKEN",
-        "TORCHO_WORKTREE_ROOT",
-        "--role",
-        "## Work roles and profiles",
-        "| Work role | Permission ceiling |",
-        "torcho authority roles",
-        "torcho authority roles planner --json",
-        "--checkout <path>",
-        "invalid_role_profile",
-        "role_skill_not_found",
-        "## Swarm boards",
-        "torcho swarm",
-        "references/swarm.md",
-        "built-in role contract",
-        "## Profile supplement",
-        "unknown frontmatter keys",
-        "## Long-lived and one-shot runs",
-        "`planner`, `architect`, and",
-        "`coordinator` runs are long-lived by default",
-        "is one-shot by default",
-        "including `reviewer`",
-        "rounds[]",
-        "## Observe and remind while a run is executing",
-        "torcho read <id...>",
-        "--tail <bytes>",
-        "capped independently",
+        "# torcho: model-facing state-machine actions",
+        "## State machine",
+        "## Task actions",
+        "## Agent, decision, and group actions",
+        "pending",
+        "ready",
+        "active",
+        "waiting",
+        "verifying",
+        "completed",
+        "failed",
+        "cancelled",
+        "torcho delegate",
+        "torcho ls",
+        "torcho get <id...> [--full]",
+        "torcho read <id...> [--tail <bytes>]",
         "torcho send <run_id> <text>",
-        "coordinator token",
-        "original live binding",
-        "For ordinary terminals use `hc read` and",
-        "recorded round-end `final_text`",
-        "adds nothing to `rounds[]`",
-        "agent treats input during a turn as steering",
-        "delivers it after the current assistant turn finishes its tool calls",
-        "are not steerable mid-run",
-        "waits for a person's unfinished draft before typing",
-        "--if idle|working",
-        "--wait",
-        "--force",
-        "`torcho wait <run_id>` waits for run state",
-        "`hc wait <terminal>` waits for the terminal to stop working",
-        "differs from the round-end back-propagation and next",
+        "torcho wait <run_id>",
         "torcho kill <run_id>",
-        "A coordinator may delegate all ten work roles.",
-        "An architect may delegate any",
-        "direct delegation is permitted",
-        "prefer delegating a planner",
-        "A planner may delegate only",
-        "it cannot delegate `planner`,",
-        "`researcher` is a dispatchable read-only subagent",
-        "cannot delegate, create or merge or remove a workspace",
-        "requires a report through the final trailing output",
-        "parent_terminal",
-        "precedence over a coordinator token",
-        "never reads",
-        "--window auto|tab|none",
-        "herdr.space",
-        "desktop_space_unavailable",
-        "- **Chain.**",
-        "--chain",
+        "torcho report <run_id> preserved",
+        "torcho batch",
+        "torcho graph",
+        "torcho dispatch",
+        "torcho agent children",
+        "torcho agent parent",
+        "torcho decision tree-put",
+        "torcho decision start",
         "torcho decision answer",
+        "torcho decision escalate",
+        "torcho decision tick",
+        "torcho decision status",
+        "torcho group create",
+        "torcho group claim",
+        "torcho group wake",
+        "torcho group send",
+        "torcho group join",
+        "torcho group roster",
+        "torcho group state",
+        "torcho group wait",
+        "torcho group monitor",
         "decision pending:",
-    ] {
-        assert!(SKILL.contains(needle), "supervision manual misses {needle:?}");
-    }
-    for needle in [
-        "torcho.role",
-        "torcho.perm",
-        "torcho.title",
-        "torcho.run",
-        "herdr.space",
-        "desktop_space_unavailable",
-        "<work-role>-<short>",
-        "TORCHO_ROLE",
-        "TORCHO_PERM",
-        "TORCHO_TITLE",
-        "TORCHO_RUN_ID",
-        "TORCHO_SKILLS",
-        "TORCHO_ROLE_FILE",
-        "$XDG_CONFIG_HOME/torcho/roles/<role>.md",
-        "<checkout>/.torcho/roles/<role>.md",
-        "invalid_role_profile",
-        "role_skill_not_found",
-        "torcho authority roles <role>",
-        "--checkout <path>",
-        "<state>/orchestration/roles/<run_id>.md",
-        "template body, role body, task text",
-        "effective permission recorded at admission",
-        "reuse a workspace with `--workspace`",
-        "outranks a valid run capability",
-        "A coordinator may delegate all ten work roles.",
-        "An architect may delegate any",
-        "its default guidance prefers delegating a planner",
-        "while direct delegation stays permitted",
-        "`researcher` is a dispatchable read-only subagent",
-        "cannot delegate, create, merge, or remove a workspace, acquire",
-        "delegation.may_delegate",
-        "delegation.guidance",
-        "--append-system-prompt",
-        "--no-skills",
-        "-ns",
-        "built-in role contract",
-        "## Profile supplement",
-        "unknown frontmatter key",
-        "$XDG_CONFIG_HOME/torcho/roles/<role>.md",
-        "<checkout>/.agents/skills/<name>",
-        "<checkout>/.pi/skills/<name>",
-        "$HOME/.pi/agent/skills/<name>",
-        "$HOME/.agents/skills/<name>",
+        "needs_authority",
         "Conclusion:",
         "Evidence:",
         "Uncovered:",
-        "does not parse this contract",
     ] {
-        assert!(ROLES_AND_PROFILES.contains(needle), "roles reference misses {needle:?}");
+        assert!(SKILL.contains(needle), "model-facing manual misses {needle:?}");
     }
-    for needle in [
-        "## Long-lived and one-shot runs details",
-        "`planner`, `architect`, and",
-        "`coordinator` runs are long-lived by default",
-        "is one-shot by default",
-        "--survival ephemeral_parent --reclaim-policy when_done",
-        "rounds[]",
-        "`round`, `state`, `ended_ms`, `final_text`, and `delivered_ms`",
-        "last 20 non-empty lines, each cut to 300 characters",
-        "notes = false",
-        "torcho send <run_id> <text>",
-        "mid-turn input",
-        "--window auto",
-        "desktop_space_unavailable",
-        "nor adds an entry to `rounds[]`",
-        "Read the live screen with `torcho read <run_id>`",
-        "Observe and remind while a run is executing",
-        "torcho kill <run_id>",
-        "A read-only `researcher` child uses the one-shot defaults",
-        "record the calling terminal as `parent_terminal`",
-        "OSC 7501",
-        "ordered chain",
-        "torcho decision answer",
-        "observed exit plus complete step evidence",
+    for forbidden in [
+        "torcho doctor",
+        "torcho recover",
+        "torcho config",
+        "torcho authority",
+        "torcho id",
+        "torcho swarm",
+        "torcho board",
+        "cleanup-output",
+        "doctor",
+        "recover",
+        "config",
     ] {
-        assert!(LIFECYCLE_AND_ROUNDS.contains(needle), "lifecycle reference misses {needle:?}");
+        assert!(!SKILL.contains(forbidden), "model-facing manual leaks {forbidden:?}");
     }
-    for needle in [
-        "## Capabilities and tokens details",
-        "TORCHO_COORDINATOR_TOKEN",
-        "${XDG_CONFIG_HOME:-$HOME/.config}/torcho/coordinator.token",
-        "mode 0600",
-        "scripts/install-local.sh",
-        "coordinator_token_rejected",
-        "torcho doctor --clear-barrier 'checked recovery state'",
-        "run_capability",
-        "valid run capability takes precedence over any",
-        "Lowered profile permissions govern this check",
-        "read-only `researcher` run resolves to `reviewer`",
-        "not an OS",
-        "TORCHO_RUN_ID",
-    ] {
-        assert!(CAPABILITIES_AND_TOKENS.contains(needle), "capabilities reference misses {needle:?}");
-    }
-    for text in [
-        SKILL,
-        BOUNDARIES,
-        WORKED_EXAMPLES,
-        ROLES_AND_PROFILES,
-        CAPABILITIES_AND_TOKENS,
-        LIFECYCLE_AND_ROUNDS,
-        ADMISSION_AND_GRAPH,
-        SWARM,
-        WORKTREE_PROVISIONING,
-    ] {
-        assert!(!text.contains("HC_ORCH_"), "skill sources use torcho variable names");
-        assert!(!text.contains("--parent"), "delegate has no --parent flag");
-        assert!(!text.contains("there is no torcho send or read command"), "run terminal I/O is part of torcho");
-    }
+    assert!(SKILL.len() < 12_000, "model-facing manual stays small: {} bytes", SKILL.len());
+    assert!(SKILL.lines().count() < 220, "model-facing manual line count: {}", SKILL.lines().count());
 }
-
 #[test]
 fn worktree_provisioning_reference_documents_provisioning_and_cleanup_contracts() {
     for needle in [
@@ -362,7 +243,7 @@ fn worktree_provisioning_reference_documents_provisioning_and_cleanup_contracts(
         "advisory_diagnostics",
         "git worktree remove",
         "torcho workspace create",
-        "torcho workspace cleanup-output",
+        "workspace.cleanup_output",
         "DiscardAuthorization",
         "needs_authority",
         "provisioning-receipts.json",
@@ -406,15 +287,8 @@ fn swarm_reference_documents_native_board_semantics() {
         assert!(SWARM.contains(needle), "swarm reference misses {needle:?}");
     }
     assert!(SWARM.len() <= 32_768, "swarm reference bytes: {}", SWARM.len());
-    let pointer = SKILL
-        .split_once("## Swarm boards")
-        .expect("supervision manual carries the swarm section")
-        .1
-        .split_once("## Report deliverables")
-        .expect("swarm section ends before report deliverables")
-        .0;
-    for needle in ["torcho swarm", "references/swarm.md", "single writer", "killed", "without"] {
-        assert!(pointer.contains(needle), "swarm pointer misses {needle:?}");
+    for needle in ["torcho group join", "torcho group send", "torcho group wait", "torcho group monitor"] {
+        assert!(SWARM.contains(needle), "swarm reference misses group command {needle:?}");
     }
 }
 
@@ -439,111 +313,63 @@ fn role_reference_skill_search_order_matches_the_code_order() {
 }
 
 #[test]
-fn supervision_manual_install_section_is_conditional() {
-    for needle in [
-        "only when this manual came from `torcho --skill`",
-        "needs no repeat",
-        "`.pi/skills/torcho/`",
-        "$HOME/.agents/skills/torcho/",
-        "refuses without writing when `HOME` is unset or",
-        "managed sha256 header",
-        "`references/` files verbatim",
-        "`.verbatim-manifest.json` last",
-        "no symlink",
-        "no deletion of unmanaged files",
-        "strictly read-only",
-        "missing, differing, or unreadable",
-        "neither verb connects to core",
-        "every managed path with its state item by item",
-    ] {
-        assert!(SKILL.contains(needle), "conditional install section misses {needle:?}");
+fn model_facing_manuals_omit_operator_commands() {
+    let stub = include_str!("../../../skills/torcho/SKILL.md");
+    for doc in [SKILL, stub] {
+        for forbidden in [
+            "torcho doctor",
+            "torcho recover",
+            "torcho config",
+            "torcho authority",
+            "torcho swarm",
+            "torcho id",
+            "cleanup-output",
+        ] {
+            assert!(!doc.contains(forbidden), "model-facing doc leaks {forbidden:?}");
+        }
     }
-    assert!(
-        !SKILL.contains("torcho config skill install --global"),
-        "install section is not an unconditional command list"
-    );
+    assert!(SKILL.contains("## State machine"));
+    assert!(SKILL.contains("## Task actions"));
+    assert!(stub.contains("torcho --skill"));
 }
-
 #[test]
-fn supervision_manual_documents_report_deliverable_location_convention() {
-    assert!(SKILL.len() < 48_000, "supervision manual stays under 48 KB: {} bytes", SKILL.len());
-    for needle in [
-        "## Report deliverables",
-        "<checkout>/.torcho/planning/",
-        "`.torcho/planning/` to the checkout `.gitignore`",
-        "torcho itself never edits a target repository's `.gitignore`",
-        "explicitly designates as a committed deliverable",
-        "tspec evidence",
-        "Run report disposition",
-        "source\nof truth for role configuration",
-    ] {
-        assert!(SKILL.contains(needle), "supervision manual misses report deliverable text {needle:?}");
+fn supervision_manual_keeps_report_contract_short() {
+    assert!(SKILL.len() < 12_000);
+    for needle in ["decision pending:", "Conclusion:", "Evidence:", "Uncovered:", "needs_authority"] {
+        assert!(SKILL.contains(needle), "model-facing manual misses {needle:?}");
     }
 }
-
 #[test]
 fn supervision_manual_documents_batch_reads_dispatch_and_exit_codes() {
     for needle in [
-        "## Batch reads and explicit batch dispatch",
-        "Batch reads are zero-side-effect",
-        "one CLI command sends one API request",
         "torcho get <id...> [--full]",
         "torcho batch <request-id...>",
         "torcho graph <change...>",
         "torcho read <id...> [--tail <bytes>]",
-        "torcho workspace preflight <worktreeUUID...>",
         "torcho dispatch <checkout> <request-id>",
-        "--task openspec:<change>:<orgId>",
-        "existing registered",
-        "creates new Node and Agent entities",
-        "no legacy Run record",
-        "run.delegate",
-        "content_fingerprint",
-        "(core_id, store_id, request_id)",
-        "idempotency_conflict",
-        "in-progress",
-        "unknown items keep binding and occupancy",
         "pre-commit refusal",
         "post-commit partial or total failure",
-        "in-progress duplicate hit",
-        "never credentials or tokens",
+        "in-progress duplicate",
+        "`0` started",
+        "`12` pre-commit refusal",
+        "`13` post-commit partial or total failure",
+        "`14` in-progress duplicate",
     ] {
-        assert!(SKILL.contains(needle), "batch supervision manual misses {needle:?}");
+        assert!(SKILL.contains(needle), "model-facing manual misses batch text {needle:?}");
     }
     let stub = include_str!("../../../skills/torcho/SKILL.md");
-    for needle in [
-        "torcho get <id...>",
-        "torcho batch <request-id...>",
-        "torcho graph <change...>",
-        "torcho read <id...>",
-        "torcho workspace preflight <worktreeUUID...>",
-        "torcho dispatch <checkout> <request-id>",
-        "content_fingerprint",
-        "pre-commit refusal",
-        "post-commit partial or total failure",
-        "in-progress duplicate hit",
-    ] {
-        assert!(stub.contains(needle), "torcho stub misses batch text {needle:?}");
+    for needle in ["torcho get", "torcho batch", "torcho graph", "torcho read", "torcho dispatch"] {
+        assert!(stub.contains(needle), "torcho stub misses {needle:?}");
     }
     assert!(!SKILL.contains("Retry"), "supervision manual keeps retired Retry semantics out");
     assert!(!SKILL.contains("lease."), "supervision manual keeps retired lease.* methods out");
     assert!(!stub.contains("Retry"), "torcho stub keeps retired Retry semantics out");
     assert!(!stub.contains("lease."), "torcho stub keeps retired lease.* methods out");
 }
-
 #[test]
 fn torcho_manuals_keep_record_reclaim_separate_from_worktree_removal() {
-    for needle in [
-        "reclaims the run record only when every gate fact holds",
-        "The coordinator or session owner who dispatched the run owns physical worktree removal, not the worker",
-        "`uncommitted` (git status --porcelain, which counts untracked files)",
-        "`unmerged`, `git lock`,\nactive occupancy, retained binding intent, and the recovery barrier all clear",
-        "Only `torcho workspace remove <workspace_id> <target>` deletes a torcho-managed",
-        "never use bare `git worktree remove` or `rm -rf`",
-        "Orca cleanup must not touch\ntorcho-registered worktrees, and the two metadata sets are never mixed",
-        "Physical worktree removal is always the coordinator's separate",
-    ] {
-        assert!(SKILL.contains(needle), "supervision manual misses cleanup rule {needle:?}");
+    for needle in ["worktree ownership", "never bypass the state machine with raw worktree changes"] {
+        assert!(SKILL.contains(needle), "model-facing manual misses cleanup rule {needle:?}");
     }
     for needle in [
         "Reclaim policy governs only the\nrun record",
@@ -574,58 +400,28 @@ fn supervision_manual_limits_description_pointers_and_reference_details() {
     let description: String = serde_json::from_str(line).expect("quoted YAML description");
     assert!(description.chars().count() < 1024, "description chars: {}", description.chars().count());
     for needle in [
-        "supervised multi-agent runs",
+        "supervised multi-agent state-machine actions",
         "delegate",
-        "tspec change, task, or task set",
         "isolated worktrees",
-        "single-writer exclusivity",
-        "readiness and conflicts",
-        "declared acceptance commands",
-        "torcho decision",
-        "orphans",
-        "parent terminal exit",
-        "多代理监督派发",
-        "写租约",
-        "孤儿接手",
-        "验收卡住",
-        "workspace",
-        "lease",
-        "verify",
-        "decide",
-        "ls --handover",
-        "delegate --workspace",
-        "board",
-        "torcho --skill",
-        "torcho config skill install/check",
-        "--direct",
-        "no tspec change",
-        "planner",
-        "rounds",
-        "back-propagation",
-        "upstream exit",
-        ".torcho/planning",
-        "torcho graph",
-        "tspec task graph",
-        "wave view",
-        "skill-creator work and does not trigger it",
-        "tspec doc edits without delegate/lease/wait/graph admission do not trigger it",
+        "track runs",
+        "ls/get",
+        "agent parent-child",
+        "decision trees",
+        "groups and group messages",
+        "graph readiness",
     ] {
         assert!(description.contains(needle), "description misses {needle:?}");
     }
     let body = SKILL.split("---\n").nth(2).expect("body after frontmatter");
     assert!(body.lines().count() < 500, "manual body lines: {}", body.lines().count());
     for needle in [
-        "tspec task graph",
-        "leftmost",
-        "same column",
-        "torcho graph",
-        "unique id prefix of at least 4 characters",
-        "An ambiguous selector is refused",
-        "references/worked-examples.md",
-        "references/roles-and-profiles.md",
-        "references/capabilities-and-tokens.md",
-        "references/admission-and-graph.md",
-        "references/lifecycle-and-rounds.md",
+        "# torcho: model-facing state-machine actions",
+        "## State machine",
+        "## Task actions",
+        "## Agent, decision, and group actions",
+        "torcho group send",
+        "decision pending:",
+        "references/",
     ] {
         assert!(SKILL.contains(needle), "manual body misses {needle:?}");
     }
@@ -849,16 +645,7 @@ fn torcho_skill_prints_supervision_source_offline() {
     assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(out.stdout, SKILL.as_bytes());
     let manual = std::str::from_utf8(&out.stdout).unwrap();
-    for needle in [
-        "planner-1",
-        "node-1",
-        "550e8400-e29b-41d4-a716-446655440000",
-        "UUID",
-        "current core",
-        "FORMAT_VERSION 3",
-        "core-state.json",
-        "automatically migrate",
-    ] {
+    for needle in ["## State machine", "torcho group send", "decision pending:", "Conclusion:"] {
         assert!(manual.contains(needle), "torcho --skill misses {needle:?}");
     }
     assert!(out.stderr.is_empty());

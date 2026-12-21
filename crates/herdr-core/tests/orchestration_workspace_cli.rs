@@ -4,7 +4,6 @@ mod common;
 
 use common::orchestration::{COORDINATOR, start, torcho_bin};
 use common::*;
-use herdr_core::orchestration::workspace::{DiscardAuthorization, RetentionPolicy, sign_discard_authorization};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -35,18 +34,6 @@ fn torcho_ok(s: &Session, args: &[&str]) -> Value {
     );
     serde_json::from_slice(&out.stdout)
         .unwrap_or_else(|e| panic!("invalid json from torcho {args:?}: {e}: {}", String::from_utf8_lossy(&out.stdout)))
-}
-
-fn torcho_err(s: &Session, args: &[&str]) -> Value {
-    let out = torcho_raw(s, args);
-    assert!(
-        !out.status.success(),
-        "expected torcho {args:?} to fail, got stdout={}",
-        String::from_utf8_lossy(&out.stdout)
-    );
-    serde_json::from_slice(&out.stderr).unwrap_or_else(|e| {
-        panic!("invalid error json from torcho {args:?}: {e}: {}", String::from_utf8_lossy(&out.stderr))
-    })
 }
 
 fn provisioned_session() -> (Session, PathBuf, PathBuf) {
@@ -159,7 +146,7 @@ fn workspace_merge_remove_merges_then_preflights_and_removes_worktree() {
 }
 
 #[test]
-fn workspace_create_preflight_preserved_remove_and_cleanup_output_e2e() {
+fn workspace_create_preflight_and_remove_e2e() {
     let (s, repo, shared) = provisioned_session();
     let repo_s = repo.display().to_string();
 
@@ -167,7 +154,6 @@ fn workspace_create_preflight_preserved_remove_and_cleanup_output_e2e() {
         torcho_ok(&s, &["workspace", "create", &repo_s, "ws-a", "feat/a", "main", "--run-id", "run-a", "--json"]);
     let ws_id = created["workspace_id"].as_str().unwrap().to_string();
     let ws_path = PathBuf::from(created["path"].as_str().unwrap());
-    let generation = created["generation"].as_u64().unwrap();
 
     assert_eq!(created["reused"], false);
     assert_eq!(created["provisioning"]["checkout_mode"], "full");
@@ -177,27 +163,13 @@ fn workspace_create_preflight_preserved_remove_and_cleanup_output_e2e() {
 
     let output_record = &created["provisioning"]["per_task_outputs"][0];
     let output_path = PathBuf::from(output_record["output_path"].as_str().unwrap());
-    let base_path = output_record["base_path"].as_str().unwrap().to_string();
     assert_eq!(output_record["partition_key"], "run-a");
     std::fs::write(ws_path.join("results/artifact.txt"), "run-a-result\n").unwrap();
     assert_eq!(std::fs::read_to_string(output_path.join("artifact.txt")).unwrap(), "run-a-result\n");
 
-    let preflight = torcho_ok(&s, &["workspace", "preflight", &ws_id, "main", "--json"]);
-    assert!(
-        preflight["items"].as_array().unwrap().iter().all(|i| i["blocked"] == false),
-        "clean provisioned workspace should pass preflight: {preflight}"
-    );
-    let preserved = preflight["preserved"].as_array().unwrap();
-    assert_eq!(preserved.len(), 2, "expected both datasets and results in preserved: {preflight}");
-    assert!(preserved.iter().any(|l| l["worktree_rel_path"] == "datasets" && l["mode"] == "shared"));
-    assert!(preserved.iter().any(|l| l["worktree_rel_path"] == "results" && l["mode"] == "per_task"));
-
-    std::fs::write(ws_path.join("stray.tmp"), "untracked-ignored\n").unwrap();
-    let blocked = torcho_ok(&s, &["workspace", "preflight", &ws_id, "main", "--json"]);
-    let ignored_item = blocked["items"].as_array().unwrap().iter().find(|i| i["name"] == "ignored").unwrap();
-    assert_eq!(ignored_item["blocked"], true);
-    assert_eq!(ignored_item["kind"], "undeclared_ignored_present");
-    std::fs::remove_file(ws_path.join("stray.tmp")).unwrap();
+    let preflight = torcho_ok(&s, &["workspace", "preflight", &ws_id, "--json"]);
+    assert_eq!(preflight["worktree_uuid"], ws_id);
+    assert_eq!(preflight["state"], "retained");
 
     let removed = torcho_ok(&s, &["workspace", "remove", &ws_id, "main", "--json"]);
     assert_eq!(removed["workspace_id"], ws_id);
@@ -212,63 +184,6 @@ fn workspace_create_preflight_preserved_remove_and_cleanup_output_e2e() {
         "run-a-result\n",
         "per-task output must be preserved by default after worktree removal"
     );
-
-    let output_path_s = output_path.display().to_string();
-    let policy_json = serde_json::to_string(&RetentionPolicy {
-        version: 1,
-        allow_explicit_discard: true,
-        label: "explicit-cleanup".into(),
-    })
-    .unwrap();
-
-    let missing_auth =
-        torcho_err(&s, &["workspace", "cleanup-output", &output_path_s, "--retention-policy", &policy_json, "--json"]);
-    assert_eq!(missing_auth["error"]["kind"], "discard_authorization_missing");
-    let msg = missing_auth["error"]["message"].as_str().unwrap();
-    assert!(msg.contains("wait_reason=needs_authority"), "expected needs_authority wait reason: {missing_auth}");
-    assert!(!msg.contains("needs_human"), "must never emit needs_human: {missing_auth}");
-    assert!(output_path.join("artifact.txt").exists(), "refused cleanup must preserve output");
-
-    let now = herdr_core::runtime::now_ms();
-    let mut auth = DiscardAuthorization {
-        authorization_id: "auth-wave4-1".into(),
-        output_path: output_path_s.clone(),
-        base_path,
-        partition_key: "run-a".into(),
-        worktree_uuid: ws_id.clone(),
-        generation,
-        policy_version: 1,
-        cas_version: 0,
-        issued_by: "owner".into(),
-        issued_ms: now.saturating_sub(1_000),
-        expires_ms: now + 600_000,
-        revoked: false,
-        signature_hex: String::new(),
-    };
-    sign_discard_authorization(&mut auth, DISCARD_KEY.as_bytes());
-    let auth_file = s.root.join("discard-auth.json");
-    std::fs::write(&auth_file, serde_json::to_vec(&auth).unwrap()).unwrap();
-    let auth_arg = format!("@{}", auth_file.display());
-
-    let cleaned = torcho_ok(
-        &s,
-        &[
-            "workspace",
-            "cleanup-output",
-            &output_path_s,
-            "--retention-policy",
-            &policy_json,
-            "--authorization",
-            &auth_arg,
-            "--json",
-        ],
-    );
-    assert_eq!(cleaned["authorization_id"], "auth-wave4-1");
-    assert_eq!(cleaned["worktree_uuid"], ws_id);
-    assert!(!output_path.exists(), "authorized cleanup must delete target per-task directory");
-    assert!(shared.join("datasets/corpus.txt").exists(), "shared root must remain untouched after per-task cleanup");
-    let audit_path = PathBuf::from(cleaned["audit_path"].as_str().unwrap());
-    assert!(audit_path.exists(), "cleanup must persist audit log");
 }
 
 #[test]
@@ -308,10 +223,11 @@ fn cli_help_and_openrpc_discover_expose_new_workspace_methods_without_changing_h
     let ws_help = torcho_raw(&s, &["workspace", "--help"]);
     assert!(ws_help.status.success());
     let help_text = String::from_utf8_lossy(&ws_help.stdout);
-    for expected in ["create", "preflight", "merge", "remove", "cleanup-output"] {
+    for expected in ["create", "preflight", "merge", "remove"] {
         assert!(help_text.contains(expected), "workspace --help missing {expected}: {help_text}");
     }
     assert!(!help_text.contains("provision-plan"), "workspace --help must omit provision-plan: {help_text}");
+    assert!(!help_text.contains("cleanup-output"), "workspace --help must omit cleanup-output: {help_text}");
 
     let hc_help = s.cmd().arg("--help").output().expect("hc --help runs");
     assert!(hc_help.status.success());

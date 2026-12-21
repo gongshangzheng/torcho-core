@@ -360,29 +360,6 @@ pub(super) fn describe_preflight(r: &Value) -> String {
     lines.join("\n")
 }
 
-pub(super) fn describe_cleanup_output(r: &Value) -> String {
-    let mut lines = vec![
-        format!("cleaned per-task output: {}", r["output_path"].as_str().unwrap_or_default()),
-        format!(
-            "authorization: {} (issued_by={}, policy_version={}, cas_version={})",
-            r["authorization_id"].as_str().unwrap_or_default(),
-            r["issued_by"].as_str().unwrap_or_default(),
-            r["policy_version"],
-            r["cas_version"]
-        ),
-        format!(
-            "worktree: {} generation={} partition={}",
-            r["worktree_uuid"].as_str().unwrap_or_default(),
-            r["generation"],
-            r["partition_key"].as_str().unwrap_or_default()
-        ),
-    ];
-    if let Some(audit) = r["audit_path"].as_str().filter(|p| !p.is_empty()) {
-        lines.push(format!("audit: {audit}"));
-    }
-    lines.join("\n")
-}
-
 /// An exec's output as the program wrote it, then its exit code as ours.
 pub(super) fn exec_out(r: &Value) -> ! {
     use std::io::Write;

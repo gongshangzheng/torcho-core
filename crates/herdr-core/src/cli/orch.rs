@@ -7,8 +7,8 @@ use super::role::RoleArgs;
 use super::{Out, call, fail, print, to};
 use crate::api::{
     DelegateParams, HandoffCancelParams, HandoffGetParams, HandoffLaunchParams, HandoffRequestParams, RunIdParams,
-    RunListParams, RunRecoverParams, RunReportParams, RunSendParams, RunWaitParams, WorkspaceCleanupOutputParams,
-    WorkspaceCreateParams, WorkspaceMergeParams, WorkspaceRemoveParams,
+    RunListParams, RunRecoverParams, RunReportParams, RunSendParams, RunWaitParams, WorkspaceCreateParams,
+    WorkspaceMergeParams, WorkspaceRemoveParams,
 };
 use crate::client;
 use crate::paths::Paths;
@@ -63,19 +63,12 @@ enum Cmd {
     },
     /// Readiness and conflict summary for one or more changes.
     Graph(GraphArgs),
-    /// Holder, barrier, startup status, and git locks, as observed.
+    /// Holder, barrier, startup status, git locks, and host identity, as observed.
     Doctor(DoctorArgs),
-    /// Host and environment identity.
-    Id,
     /// Inspect grants, revoke chains, approve one-time Ask requests, or switch agent roles.
     Authority {
         #[command(subcommand)]
         action: AuthorityCmd,
-    },
-    /// Swarm boards: roster, messages, directed wakeup, wait, and stall monitor.
-    Swarm {
-        #[command(subcommand)]
-        action: super::swarm::SwarmCmd,
     },
     /// Query persisted Agent parent-child relationships (compact by default).
     Agent {
@@ -87,7 +80,7 @@ enum Cmd {
         #[command(subcommand)]
         action: super::core_sm::DecisionCmd,
     },
-    /// Mode-bound Groups: create, claim_board affinity claim, and owner-only wake.
+    /// Mode-bound Groups: create, claim_board affinity claim, owner-only wake, message send, and board reads.
     Group {
         #[command(subcommand)]
         action: super::core_sm::GroupCmd,
@@ -113,8 +106,6 @@ enum WorkspaceCmd {
     Merge(WorkspaceMergeArgs),
     /// Remove a workspace after a passing preflight in the same call.
     Remove(WorkspaceRemoveParams),
-    /// Explicitly clean up an unreferenced external `per-task` output directory with DiscardAuthorization.
-    CleanupOutput(WorkspaceCleanupOutputParams),
 }
 
 #[derive(Subcommand)]
@@ -619,10 +610,6 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
                 }
             }
             WorkspaceCmd::Remove(p) => one(&paths, "workspace.remove", to(&p))?,
-            WorkspaceCmd::CleanupOutput(p) => {
-                let r = call(&paths, "workspace.cleanup_output", with_caller(&paths, to(&p)))?;
-                Out { human: super::output::describe_cleanup_output(&r), json: r }
-            }
         },
         Cmd::Graph(p) => render_graph_output(call(&paths, "graph.list", graph_request(p)?)?),
         Cmd::Handoff { action } => match action {
@@ -636,9 +623,7 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
         Cmd::Decision { action } => super::core_sm::run_decision(&paths, action)?,
         Cmd::Group { action } => super::core_sm::run_group(&paths, action)?,
         Cmd::Doctor(args) => doctor(&paths, args)?,
-        Cmd::Id => id(&paths)?,
         Cmd::Authority { action } => run_authority(&paths, action)?,
-        Cmd::Swarm { action } => return super::swarm::run(&paths, action),
         Cmd::Config(_) => unreachable!("config commands return before resolving paths"),
     };
     Ok((Some(out), 0))
@@ -1320,29 +1305,6 @@ fn run_authority(paths: &Paths, action: AuthorityCmd) -> Result<Out, RpcError> {
     }
 }
 
-fn id(paths: &Paths) -> Result<Out, RpcError> {
-    let status = call(paths, "server.status", json!({})).ok();
-    let host = std::env::var("HOSTNAME")
-        .ok()
-        .filter(|h| !h.is_empty())
-        .or_else(|| status.as_ref().and_then(|s| s["core"]["name"].as_str().map(str::to_string)))
-        .unwrap_or_else(|| "localhost".to_string());
-    let value = json!({
-        "host": host,
-        "session": std::env::var("HC_SESSION").unwrap_or_else(|_| "default".into()),
-        "socket": paths.socket.display().to_string(),
-        "core_id": status.as_ref().and_then(|s| s["core"]["id"].as_str()),
-        "version": env!("CARGO_PKG_VERSION"),
-    });
-    let human = format!(
-        "host {} session {} core {}",
-        value["host"].as_str().unwrap_or("?"),
-        value["session"].as_str().unwrap_or("?"),
-        value["core_id"].as_str().unwrap_or("unreachable")
-    );
-    Ok(Out { human, json: value })
-}
-
 fn lock_files(workspace: &Path, common_dir: Option<&str>) -> Vec<String> {
     let mut found = Vec::new();
     let mut dirs: Vec<std::path::PathBuf> = Vec::new();
@@ -1422,7 +1384,17 @@ fn doctor(paths: &Paths, args: DoctorArgs) -> Result<Out, RpcError> {
     let startup_reconciled = status["torcho_startup_reconciled"].as_bool().unwrap_or(true);
     let startup_error = status["torcho_startup_error"].clone();
     let unreadable_tables = status["torcho_unreadable_tables"].as_array().cloned().unwrap_or_default();
+    let host = std::env::var("HOSTNAME")
+        .ok()
+        .filter(|host| !host.is_empty())
+        .or_else(|| status["core"]["name"].as_str().map(str::to_string))
+        .unwrap_or_else(|| "localhost".to_string());
     let value = json!({
+        "host": host,
+        "session": std::env::var("HC_SESSION").unwrap_or_else(|_| "default".into()),
+        "socket": paths.socket.display().to_string(),
+        "core_id": status["core"]["id"].as_str(),
+        "version": env!("CARGO_PKG_VERSION"),
         "holder": holder,
         "barrier": {"present": barrier_present},
         "startup_reconciled": startup_reconciled,
@@ -1431,7 +1403,10 @@ fn doctor(paths: &Paths, args: DoctorArgs) -> Result<Out, RpcError> {
         "git_locks": git_locks,
     });
     let human = format!(
-        "holder {} barrier {} startup_reconciled {} unreadable_tables {} git_locks {}{}",
+        "host {} session {} core {}\nholder {} barrier {} startup_reconciled {} unreadable_tables {} git_locks {}{}",
+        value["host"].as_str().unwrap_or("?"),
+        value["session"].as_str().unwrap_or("?"),
+        value["core_id"].as_str().unwrap_or("unreachable"),
         if value["holder"].is_null() { "none".to_string() } else { value["holder"]["pid"].to_string() },
         if barrier_present { "present" } else { "absent" },
         startup_reconciled,
@@ -1468,15 +1443,13 @@ mod tests {
             ("workspace preflight".into(), "workspace.preflight_batch"),
             ("workspace merge".into(), "workspace.merge"),
             ("workspace remove".into(), "workspace.remove"),
-            ("workspace cleanup-output".into(), "workspace.cleanup_output"),
             ("graph".into(), "graph.list"),
-            ("swarm join".into(), "swarm.join"),
-            ("swarm roster".into(), "swarm.roster"),
-            ("swarm state".into(), "swarm.state"),
-            ("swarm post".into(), "swarm.post"),
-            ("swarm wake".into(), "swarm.wake"),
-            ("swarm wait".into(), "swarm.wait"),
-            ("swarm monitor".into(), "swarm.monitor"),
+            ("group send".into(), "swarm.post"),
+            ("group join".into(), "swarm.join"),
+            ("group roster".into(), "swarm.roster"),
+            ("group state".into(), "swarm.state"),
+            ("group wait".into(), "swarm.wait"),
+            ("group monitor".into(), "swarm.monitor"),
             ("agent children".into(), "agent.children"),
             ("agent parent".into(), "agent.parent"),
             ("decision tree-put".into(), "decision.tree_put"),
@@ -1530,7 +1503,6 @@ mod tests {
             if matches!(
                 verb.as_str(),
                 "doctor"
-                    | "id"
                     | "authority roles"
                     | "authority list"
                     | "authority revoke"
@@ -1553,6 +1525,8 @@ mod tests {
         assert!(!verbs.iter().any(|v| v == "lease acquire"), "lease acquire is not a command: {verbs:?}");
         assert!(!verbs.iter().any(|v| v == "role"), "role is folded under authority: {verbs:?}");
         assert!(!verbs.iter().any(|v| v == "skill"), "skill is folded under config: {verbs:?}");
+        assert!(!verbs.iter().any(|v| v == "id"), "identity is folded under doctor: {verbs:?}");
+        assert!(!verbs.iter().any(|v| v == "swarm"), "boards are folded under group: {verbs:?}");
         assert!(verbs.iter().any(|v| v == "authority roles"), "offline verb authority roles missing: {verbs:?}");
         for offline in ["config skill install", "config skill check"] {
             assert!(verbs.iter().any(|v| v == offline), "offline verb {offline} missing: {verbs:?}");
@@ -1575,7 +1549,15 @@ mod tests {
                 || m.starts_with("swarm.")
                 || *m == &"graph.list"
         }) {
-            if matches!(*method, "workspace.preflight" | "workspace.provision_plan" | "run.get" | "run.read") {
+            if matches!(
+                *method,
+                "workspace.preflight"
+                    | "workspace.provision_plan"
+                    | "workspace.cleanup_output"
+                    | "swarm.wake"
+                    | "run.get"
+                    | "run.read"
+            ) {
                 continue;
             }
             assert!(mapped.contains(method), "method {method} has no verb");
@@ -1860,28 +1842,22 @@ mod tests {
             _ => panic!("expected workspace merge"),
         }
 
-        let cleanup = Cli::try_parse_from([
-            "torcho",
-            "workspace",
-            "cleanup-output",
-            "/shared/results/run-42",
-            "--expected-cas-version",
-            "3",
-            "--retention-policy",
-            r#"{"version":1,"allow_explicit_discard":true,"label":"ephemeral"}"#,
-            "--authorization",
-            r#"{"authorization_id":"auth-1","output_path":"/shared/results/run-42","base_path":"/shared/results","partition_key":"run-42","worktree_uuid":"wt1","generation":1,"policy_version":1,"cas_version":3,"issued_by":"admin","issued_ms":1,"expires_ms":9999999999999,"revoked":false,"signature_hex":"00"}"#,
-        ])
-        .expect("workspace cleanup-output parses");
-        match cleanup.cmd {
-            Cmd::Workspace { action: WorkspaceCmd::CleanupOutput(p) } => {
-                assert_eq!(p.output_path, "/shared/results/run-42");
-                assert_eq!(p.expected_cas_version, 3);
-                assert!(p.retention_policy.is_some());
-                assert!(p.authorization.is_some());
-            }
-            _ => panic!("expected workspace cleanup-output"),
+        assert!(
+            Cli::try_parse_from(["torcho", "workspace", "cleanup-output", "/shared/results/run-42"]).is_err(),
+            "the retired workspace cleanup-output subcommand is not accepted"
+        );
+        for retired in [
+            ["torcho", "swarm", "roster", "team"].as_slice(),
+            ["torcho", "id"].as_slice(),
+            ["torcho", "host"].as_slice(),
+        ] {
+            assert!(Cli::try_parse_from(retired).is_err(), "retired command {retired:?} is not accepted");
         }
+        let send = Cli::try_parse_from(["torcho", "group", "send", "team", "--author", "writer", "--body", "hi"])
+            .expect("group send parses");
+        assert!(matches!(send.cmd, Cmd::Group { action: super::super::core_sm::GroupCmd::Send(_) }));
+        let roster = Cli::try_parse_from(["torcho", "group", "roster", "team"]).expect("group roster parses");
+        assert!(matches!(roster.cmd, Cmd::Group { action: super::super::core_sm::GroupCmd::Roster(_) }));
     }
 
     #[test]

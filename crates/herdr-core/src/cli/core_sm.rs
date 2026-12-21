@@ -6,7 +6,8 @@ use super::{Out, call, to};
 use crate::api::{
     AgentChildrenParams, AgentParentParams, DecisionAnswerParams, DecisionEscalateParams, DecisionStartParams,
     DecisionStatusParams, DecisionTickParams, DecisionTreePutParams, GroupClaimParams, GroupCreateParams,
-    GroupWakeParams,
+    GroupWakeParams, SwarmJoinParams, SwarmMonitorParams, SwarmPostParams, SwarmRosterParams, SwarmStateParams,
+    SwarmWaitParams,
 };
 use crate::orchestration::core_sm::GroupMode;
 use crate::paths::Paths;
@@ -131,6 +132,18 @@ pub(super) enum GroupCmd {
     Claim(GroupClaimArgs),
     /// Wake a Waiting Group as owner_agent_uuid only.
     Wake(GroupWakeArgs),
+    /// Send a message to the group board.
+    Send(SwarmPostParams),
+    /// Join the group board roster.
+    Join(SwarmJoinParams),
+    /// Print the group board roster.
+    Roster(SwarmRosterParams),
+    /// Update one group board member state.
+    State(SwarmStateParams),
+    /// Wait for matching group board messages.
+    Wait(SwarmWaitParams),
+    /// Inspect the group board for stalls.
+    Monitor(SwarmMonitorParams),
 }
 
 #[derive(Args)]
@@ -245,11 +258,11 @@ pub(super) fn run_agent(paths: &Paths, action: AgentCmd) -> Result<Out, RpcError
 pub(super) fn run_decision(paths: &Paths, action: DecisionCmd) -> Result<Out, RpcError> {
     match action {
         DecisionCmd::TreePut(args) => {
-            let raw = std::fs::read_to_string(&args.file).map_err(|e| {
-                RpcError::invalid_params(format!("cannot read tree file {}: {e}", args.file.display()))
+            let raw = std::fs::read_to_string(&args.file)
+                .map_err(|e| RpcError::invalid_params(format!("cannot read tree file {}: {e}", args.file.display())))?;
+            let tree: crate::orchestration::decision_tree::DecisionTree = serde_json::from_str(&raw).map_err(|e| {
+                RpcError::invalid_params(format!("tree file {} is not a DecisionTree: {e}", args.file.display()))
             })?;
-            let tree: crate::orchestration::decision_tree::DecisionTree = serde_json::from_str(&raw)
-                .map_err(|e| RpcError::invalid_params(format!("tree file {} is not a DecisionTree: {e}", args.file.display())))?;
             semantic_one(
                 paths,
                 "decision.tree_put",
@@ -353,6 +366,12 @@ pub(super) fn run_group(paths: &Paths, action: GroupCmd) -> Result<Out, RpcError
             )?;
             Ok(render(r, args.verbose))
         }
+        GroupCmd::Send(p) => super::swarm::run(paths, super::swarm::SwarmCmd::Post(p)),
+        GroupCmd::Join(p) => super::swarm::run(paths, super::swarm::SwarmCmd::Join(p)),
+        GroupCmd::Roster(p) => super::swarm::run(paths, super::swarm::SwarmCmd::Roster(p)),
+        GroupCmd::State(p) => super::swarm::run(paths, super::swarm::SwarmCmd::State(p)),
+        GroupCmd::Wait(p) => super::swarm::run(paths, super::swarm::SwarmCmd::Wait(p)),
+        GroupCmd::Monitor(p) => super::swarm::run(paths, super::swarm::SwarmCmd::Monitor(p)),
     }
 }
 

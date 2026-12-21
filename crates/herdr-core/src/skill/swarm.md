@@ -17,10 +17,10 @@ is terminal and cannot be rejoined, transitioned, woken, or resurrected by a
 later `join`.
 
 ```sh
-torcho swarm join team --name writer-a --terminal t5 --role executor --worktree /repo --owner-agent-uuid owner-1 --title 'Team board' --description 'Scope coordination'
-torcho swarm roster team --probe
-torcho swarm state team writer-a stopped
-torcho swarm state team writer-a killed
+torcho group join team --name writer-a --terminal t5 --role executor --worktree /repo --owner-agent-uuid owner-1 --title 'Team board' --description 'Scope coordination'
+torcho group roster team --probe
+torcho group state team writer-a stopped
+torcho group state team writer-a killed
 ```
 
 `swarm.post` validates and appends the message to the board first, flushes it
@@ -42,10 +42,8 @@ receive only messages posted after they join; reading earlier history requires
 separate historical-read authorization.
 
 ```sh
-torcho swarm post team --author writer-a --kind report --body '@verifier review #1'
-torcho swarm post team --author writer-a --file report.txt --no-wake
-torcho swarm wake team --seq 3
-torcho swarm wake team --seq 3 --to verifier
+torcho group send team --author writer-a --kind report --body '@verifier review #1'
+torcho group send team --author writer-a --file report.txt --no-wake
 ```
 
 `wake` re-sends a directed notice for an already-persisted message and never
@@ -66,8 +64,8 @@ wait returns every message after `since` plus `matched_seqs`; a timeout returns
 `timed_out: true` with the latest `last_seq`.
 
 ```sh
-torcho swarm wait team --member verifier --since 2 --timeout 30
-torcho swarm wait team --member verifier --since 2 --all-messages
+torcho group wait team --member verifier --since 2 --timeout 30
+torcho group wait team --member verifier --since 2 --all-messages
 ```
 
 `monitor` is a one-shot, stateless inspection. Without `--wake` it only reads
@@ -84,8 +82,8 @@ terminal liveness without rewriting the roster: a finished terminal counts as
 stopped, while a missing record stays unknown.
 
 ```sh
-torcho swarm monitor team
-torcho swarm monitor team --idle-seconds 120 --probe --wake
+torcho group monitor team
+torcho group monitor team --idle-seconds 120 --probe --wake
 ```
 
 Permissions follow the orchestration operation table. A run terminal's
@@ -101,5 +99,5 @@ and `swarm.wait` for board participation, and may read `roster` and read-only
 valid coordinator capability or a non-coordinator binding, administrative
 operations are refused with typed `role_denied` before any write. `--json`
 prints the same typed result fields as the table above; failures print the
-typed `{error: {kind, message, hint}}` shape and name the next `torcho swarm`
+typed `{error: {kind, message, hint}}` shape and name the next `torcho group`
 command.

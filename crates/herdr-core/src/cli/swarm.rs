@@ -5,7 +5,6 @@ use super::orch::with_caller;
 use super::{Out, call, to};
 use crate::api::{
     SwarmJoinParams, SwarmMonitorParams, SwarmPostParams, SwarmRosterParams, SwarmStateParams, SwarmWaitParams,
-    SwarmWakeParams,
 };
 use crate::paths::Paths;
 use crate::rpc::RpcError;
@@ -22,8 +21,6 @@ pub(super) enum SwarmCmd {
     State(SwarmStateParams),
     /// Append one message, then wake its @name/@all targets.
     Post(SwarmPostParams),
-    /// Re-send a wakeup for an already-persisted message without appending.
-    Wake(SwarmWakeParams),
     /// Wait on core change events for a matching message on a board.
     Wait(SwarmWaitParams),
     /// One-shot stateless stall inspection; read-only unless --wake.
@@ -98,8 +95,8 @@ fn wake_human(result: &Value) -> String {
     if result["needs_authority"] == true {
         let domain = result["authority_domain"].as_str().unwrap_or("unspecified");
         lines.push(format!(
-            "  needs authority ({domain}): #{} is persisted; re-send with `torcho swarm wake {board} --seq {} --to <name>`",
-            result["message"]["seq"], result["message"]["seq"]
+            "  needs authority ({domain}): #{} is persisted; re-send with `torcho group send {board} --author <name> --body <text>`",
+            result["message"]["seq"]
         ));
     }
     lines.join("\n")
@@ -184,7 +181,7 @@ fn call_swarm(paths: &Paths, method: &str, params: Value) -> Result<Value, RpcEr
     call(paths, method, with_caller(paths, params))
 }
 
-pub(super) fn run(paths: &Paths, action: SwarmCmd) -> Result<(Option<Out>, i32), RpcError> {
+pub(super) fn run(paths: &Paths, action: SwarmCmd) -> Result<Out, RpcError> {
     let (result, human) = match action {
         SwarmCmd::Join(p) => {
             let result = call_swarm(paths, "swarm.join", to(&p))?;
@@ -242,11 +239,6 @@ pub(super) fn run(paths: &Paths, action: SwarmCmd) -> Result<(Option<Out>, i32),
             let human = wake_human(&result);
             (result, human)
         }
-        SwarmCmd::Wake(p) => {
-            let result = call_swarm(paths, "swarm.wake", to(&p))?;
-            let human = wake_human(&result);
-            (result, human)
-        }
         SwarmCmd::Wait(p) => {
             let result = call_swarm(paths, "swarm.wait", to(&p))?;
             let human = wait_human(&result);
@@ -261,7 +253,7 @@ pub(super) fn run(paths: &Paths, action: SwarmCmd) -> Result<(Option<Out>, i32),
             (result, human)
         }
     };
-    Ok((Some(Out { json: result, human }), 0))
+    Ok(Out { json: result, human })
 }
 
 #[cfg(test)]
@@ -286,7 +278,7 @@ mod tests {
         assert!(text.contains("delivered verifier (delivered)"), "{text}");
         assert!(text.contains("undelivered ghost (member_not_found)"), "{text}");
         assert!(text.contains("needs authority (project_authority)"), "{text}");
-        assert!(text.contains("torcho swarm wake team --seq 2 --to"), "{text}");
+        assert!(text.contains("torcho group send team --author <name> --body <text>"), "{text}");
 
         let waited = json!({
             "board_id": "team", "member": "verifier", "since": 2, "mentions_only": true,

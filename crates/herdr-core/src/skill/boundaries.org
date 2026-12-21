@@ -63,7 +63,7 @@
   只重试当前步，全部通过后等待协调者显式 ~kill~，未完成链不进入 ~Verified~。
   ~when_done~ 回收策略只处理运行记录，
   不删除物理 worktree 或分支。
-- *~torcho recover~ / ~doctor~ / ~id~*：重启后分类并恢复记录（默认只打印计划，
+- *~torcho recover~ / ~doctor~*：重启后分类并恢复记录（默认只打印计划，
   ~--apply~ 才动作）、只读回显 holder、屏障、启动核对、不可读表与 git 锁
   （带 ~--clear-barrier~ 可在操作员壳层清屏障并记入审计）、报告宿主与环境身份。
 - *~torcho --skill~ / ~torcho config skill install|check~*：离线打印监督手册、物化或

@@ -316,21 +316,22 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "graph",
         "read",
         "send",
-        "swarm",
-        "swarm join",
-        "swarm roster",
-        "swarm state",
-        "swarm post",
-        "swarm wake",
-        "swarm wait",
-        "swarm monitor",
+        "group",
+        "group create",
+        "group claim",
+        "group wake",
+        "group send",
+        "group join",
+        "group roster",
+        "group state",
+        "group wait",
+        "group monitor",
         "workspace",
         "workspace create",
         "workspace ls",
         "workspace preflight",
         "workspace merge",
         "workspace remove",
-        "workspace cleanup-output",
     ] {
         assert!(reference.contains_key(path), "torcho {path} help is missing");
     }
@@ -358,19 +359,15 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         ("send", "--wait", Some(false)),
         ("send", "--force", Some(false)),
         ("send", "--timeout", Some(true)),
-        ("swarm wait", "--all-messages", Some(false)),
-        ("swarm wait", "--mentions-only", Some(false)),
-        ("swarm wait", "--timeout", Some(true)),
-        ("swarm monitor", "--wake", Some(false)),
-        ("swarm wake", "--to", Some(true)),
+        ("group wait", "--all-messages", Some(false)),
+        ("group wait", "--mentions-only", Some(false)),
+        ("group wait", "--timeout", Some(true)),
+        ("group monitor", "--wake", Some(false)),
+        ("group send", "--no-wake", Some(false)),
         ("workspace create", "--checkout-mode", Some(true)),
         ("workspace create", "--run-id", Some(true)),
         ("workspace create", "--write-domain", Some(true)),
         ("workspace merge", "--remove", Some(false)),
-        ("workspace cleanup-output", "--expected-cas-version", Some(true)),
-        ("workspace cleanup-output", "--reference-state", Some(true)),
-        ("workspace cleanup-output", "--retention-policy", Some(true)),
-        ("workspace cleanup-output", "--authorization", Some(true)),
         ("report", "--full", Some(false)),
         ("recover", "--full", Some(false)),
     ] {
@@ -457,82 +454,56 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
     let errors: Vec<_> =
         references.iter().flat_map(|(path, text)| check_torcho_markdown(path, text, &reference)).collect();
     assert!(errors.is_empty(), "{}", errors.join("\n"));
-    for needle in
-        ["unique id prefix of at least 4 characters", "An ambiguous selector is refused", "torcho graph` lists every"]
-    {
-        assert!(supervision.contains(needle), "supervision manual misses leaf selector wording {needle:?}");
-    }
+    let stub = include_str!("../../../skills/torcho/SKILL.md");
     for needle in [
-        "## Batch reads and explicit batch dispatch",
-        "torcho get <id...> [--full]",
-        "torcho batch <request-id...>",
-        "torcho graph <change...>",
-        "torcho read <id...> [--tail <bytes>]",
-        "torcho workspace preflight <worktreeUUID...>",
-        "torcho dispatch <checkout> <request-id>",
-        "content_fingerprint",
-        "(core_id, store_id, request_id)",
-        "idempotency_conflict",
-        "pre-commit refusal",
-        "post-commit partial or total failure",
-        "in-progress duplicate hit",
+        "# torcho: model-facing state-machine actions",
+        "torcho delegate",
+        "torcho ls",
+        "torcho get",
+        "torcho read",
+        "torcho send",
+        "torcho wait",
+        "torcho kill",
+        "torcho report",
+        "torcho batch",
+        "torcho graph",
+        "torcho dispatch",
+        "torcho agent children",
+        "torcho agent parent",
+        "torcho decision tree-put",
+        "torcho decision answer",
+        "torcho group create",
+        "torcho group claim",
+        "torcho group wake",
+        "torcho group send",
+        "torcho group join",
+        "torcho group roster",
+        "torcho group state",
+        "torcho group wait",
+        "torcho group monitor",
+        "decision pending:",
     ] {
-        assert!(supervision.contains(needle), "supervision manual misses batch contract {needle:?}");
+        assert!(supervision.contains(needle), "model-facing supervision manual misses {needle:?}");
     }
-    assert!(!supervision.contains("Retry") && !supervision.contains("lease."));
-    for needle in [
-        "torcho authority roles",
-        "torcho authority roles planner --json",
-        "--checkout <path>",
-        "invalid_role_profile",
-        "role_skill_not_found",
-        "without connecting to core or reading a token",
+    for forbidden in [
+        "torcho doctor",
+        "torcho recover",
+        "torcho config",
+        "torcho authority",
+        "torcho id",
+        "torcho swarm",
+        "torcho board",
+        "cleanup-output",
     ] {
-        assert!(supervision.contains(needle), "supervision manual misses role command text {needle:?}");
+        assert!(!supervision.contains(forbidden), "model-facing supervision manual leaks {forbidden:?}");
+        assert!(!stub.contains(forbidden), "torcho stub leaks {forbidden:?}");
     }
-    for (reference_path, needles) in [
-        ("references/worked-examples.md", &["delegate", "acceptance", "handover", "Ordered chain"][..]),
-        ("references/roles-and-profiles.md", &["role profiles", "TORCHO_ROLE", "--append-system-prompt"][..]),
-        ("references/capabilities-and-tokens.md", &["coordinator token", "0600", "capability"][..]),
-        (
-            "references/admission-and-graph.md",
-            &["resource window", "free CPU", "delegate", "Chain delegation", "--workspace"][..],
-        ),
-        ("references/lifecycle-and-rounds.md", &["rounds[]", "final_text", "notes = false", "ordered chain"][..]),
-        ("references/swarm.md", &["persisted: true", "needs_authority", "swarm.monitor --wake"][..]),
-        (
-            "references/worktree-provisioning.md",
-            &["TORCHO_SHARED_ROOT", ".torcho/provisioning.toml", "preserved", "cleanup-output", "needs_authority"][..],
-        ),
-    ] {
-        let pointer = supervision
-            .split_once(reference_path)
-            .unwrap_or_else(|| panic!("supervision manual misses pointer {reference_path}"))
-            .1;
-        for needle in needles {
-            assert!(pointer.contains(needle), "{reference_path} pointer misses {needle:?}");
-        }
+    for needle in ["torcho --skill", "torcho group send", "torcho decision tree-put", "torcho agent children"] {
+        assert!(stub.contains(needle), "torcho stub misses {needle:?}");
     }
     let roles_reference = include_str!("../src/skill/roles-and-profiles.md");
     for needle in ["torcho authority roles <role>", "--checkout <path>", "no core connection, no token"] {
         assert!(roles_reference.contains(needle), "roles reference misses role command text {needle:?}");
-    }
-    let planning = supervision
-        .split_once("## Report deliverables")
-        .expect("supervision manual carries the report deliverables chapter")
-        .1
-        .split_once("## Long-lived and one-shot runs")
-        .expect("report deliverables chapter ends before long-lived runs")
-        .0;
-    for needle in [
-        "<checkout>/.torcho/planning/",
-        "`.torcho/planning/` to the checkout `.gitignore`",
-        "committed deliverable",
-        "tspec evidence",
-        "Run report disposition",
-        "source\nof truth for role configuration",
-    ] {
-        assert!(planning.contains(needle), "report deliverables chapter misses {needle:?}");
     }
     let examples = references
         .iter()
@@ -558,15 +529,15 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "torcho authority roles",
         "torcho authority roles planner --json",
         "torcho authority roles planner --checkout /repo",
-        "torcho swarm join team --name writer-a --terminal t5 --role executor --worktree /repo",
-        "torcho swarm post team --author writer-a --kind report --body '@verifier review #1'",
-        "torcho swarm wait team --member verifier --since 2 --timeout 30",
-        "torcho swarm monitor team --idle-seconds 120 --probe --wake",
+        "torcho group join team --name writer-a --terminal t5 --role executor --worktree /repo",
+        "torcho group send team --author writer-a --kind report --body '@verifier review #1'",
+        "torcho group wait team --member verifier --since 2 --timeout 30",
+        "torcho group monitor team --idle-seconds 120 --probe --wake",
+        "torcho group roster team",
         "torcho workspace create /repo ws-1 feat/a main --checkout-mode sparse --run-id run-1 --write-domain src",
         "torcho workspace merge ws-1 /repo --remove",
         "torcho report r1 preserved --location reports/r.txt --full",
         "torcho recover --full",
-        "torcho workspace cleanup-output /shared/results/run-1 --retention-policy @policy.json --authorization @auth.json",
         "torcho get t1 t2 --full",
         "torcho batch req-1 req-2 --store-id default",
         "torcho graph demo other --checkout /repo --full",
@@ -586,6 +557,10 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "torcho authority roles planner --bad",
         "torcho role planner --bad",
         "torcho workspace provision-plan /repo ws-1",
+        "torcho workspace cleanup-output /shared/results/run-1",
+        "torcho swarm join team",
+        "torcho id",
+        "torcho host",
         "torcho ls --oops",
         "torcho lease acquire",
         "torcho delegate /repo --direct --task-id check-readme --bogus",
