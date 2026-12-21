@@ -14,4 +14,8 @@ for arg do
         *) set -- "$@" "$arg" ;;
     esac
 done
+if ! command -v zig >/dev/null 2>&1; then
+    echo "error: missing required tool 'zig' for cross-compiling TARGET=$TARGET (install Zig 0.16 or set CC_x86_64_pc_windows_msvc)" >&2
+    exit 1
+fi
 exec zig cc -target "$target" "$@"
