@@ -1,0 +1,39 @@
+#+TITLE: orchestration/role-profiles Spec Delta
+
+* MODIFIED Requirements
+
+** Requirement: Role profiles resolve from two levels once at admission
+派发准入阶段 SHALL 解析工作角色的两级角色配置：用户级位于 ~$XDG_CONFIG_HOME/torcho-core/roles/<角色词>.md~，未设置 ~XDG_CONFIG_HOME~ 时回落 ~$HOME/.config/torcho-core/roles/<角色词>.md~；项目级位于 ~<checkout>/.torcho/roles/<角色词>.md~，存在时覆盖用户级同名文件。两级均缺失时 SHALL 使用内置缺省映射，不加载技能与角色说明并继续派发。首次启动或首次读取时 SHALL 物化 ~$HOME/.config/torcho-core/{templates,roles}/~ 默认目录结构与缺失的内置模板、角色配置文件；已存在的用户文件 MUST NOT 被覆盖。文件存在但 frontmatter 格式非法时 SHALL 在准入阶段以类型化错误 fail-closed 拒绝派发。解析结果 SHALL 在准入时固化，运行期间不回读。
+
+*** Scenario: Project profile overrides user profile
+- *WHEN* 同一个工作角色在用户级与项目级都存在配置文件
+- *THEN* 派发使用项目级文件的角色正文、权限与技能清单，用户级同名文件被覆盖
+
+*** Scenario: Missing profiles use the builtin default
+- *WHEN* 用户级与项目级角色配置文件都不存在
+- *THEN* 派发按内置映射成功继续，不加载技能与角色说明，~TORCHO_ROLE_FILE~ 为空字符串
+
+*** Scenario: Default config root materializes missing files without overwriting user files
+- *WHEN* 首次启动或首次读取时 ~$HOME/.config/torcho-core/{templates,roles}/~ 目录或内置模板、角色文件缺失
+- *THEN* 缺失目录与内置文件被物化，已存在的用户文件保持原样
+
+*** Scenario: Invalid frontmatter refuses before admission
+- *WHEN* 角色配置文件缺少 frontmatter 或 frontmatter 行无法解析
+- *THEN* 派发在准入阶段以类型化错误拒绝，未创建运行、工作区、终端或租约
+
+*** Scenario: Parsed profile is not reread during the run
+- *WHEN* 运行启动后角色配置文件被修改或删除
+- *THEN* 该运行继续使用准入时固化的角色正文、权限与技能清单
+
+* ADDED Requirements
+
+** Requirement: Planner role profile mounts verification-rules from the default config root
+默认物化的 ~$HOME/.config/torcho-core/roles/planner.md~ SHALL 声明 ~permission: planner~ 与 ~skills: verification-rules~，并将 ~verification-rules~ 作为 ~planner~ 的独立技能装配；该技能内容与边界由 ~orchestration/planner-verification-rules~ 定义。默认物化与解析 SHALL 不因委派层级衰减或丢失该技能。
+
+*** Scenario: Materialized planner profile loads verification-rules
+- *WHEN* 在物化后的用户配置根解析 ~planner~ 角色配置
+- *THEN* 解析结果包含 ~verification-rules~ 技能且权限档位为 ~planner~
+
+*** Scenario: Planner skill survives delegation levels
+- *WHEN* ~planner~ 委派下级角色或经多层委派运行
+- *THEN* 每个角色的技能集合只由自身契约与 profile 解析，~planner~ 的 ~verification-rules~ 保持完整

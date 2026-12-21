@@ -1,0 +1,56 @@
+#+TITLE: orchestration/planner-verification-rules Spec Delta
+
+* Purpose
+
+定义 ~planner~ 专用 ~verification-rules~ 技能的内容边界、渐进式披露结构与角色装配契约，只承载机器、CI 与状态机无法判断的语义验收规则。
+
+* ADDED Requirements
+
+** Requirement: verification-rules carries only semantic acceptance rules beyond machine gates
+~verification-rules~ 技能 SHALL 只书写需要 ~planner~ 规划判断且机器、CI 或状态机无法自动判定的语义验收规则，包括不流于形式的验证手段设计、真机或端到端探针的触发条件、引用 spec 场景而不复述正文，以及高风险变更独立复核。技能 MUST NOT 写入任何机器硬门禁条目，包括 ~cargo check~、~tsc~、~sh -n~、~eslint~、~tspec validate~、~KIND_SELF_VERIFICATION_DENIED~、~verifier != driver~ 与干净 worktree guard；这些行为继续由对应工具与状态机强制。技能 MUST NOT 成为可执行脚本、钩子或自动修复工具。
+
+*** Scenario: Skill excludes machine-enforced gates
+- *WHEN* 检查 ~verification-rules~ 的 ~SKILL.md~ 与全部 ~references/~ 内容
+- *THEN* 不包含任何机器硬门禁命令、状态机拒绝码或 worktree 清洁检查条目，只描述语义验收判断
+
+*** Scenario: Skill covers non-formal verification design
+- *WHEN* ~planner~ 为删除项、白名单、安装器或跨仓契约规划验收
+- *THEN* 技能要求检查能为预期原因失败、包含负例与分层覆盖，并要求安装器覆盖非受管旧文件残留、跨仓契约同时覆盖生产方与消费方
+
+*** Scenario: Skill requires runtime probes at runtime boundaries
+- *WHEN* 变更涉及 UI、WebView、安装器、进程生命周期、平台行为、权限边界或跨进程边界
+- *THEN* 技能要求在隔离环境中使用真实程序或应用做运行态或端到端探针，而不是只依赖单元测试或 mock
+
+*** Scenario: Skill cites spec scenarios without restating prose
+- *WHEN* ~planner~ 将验收步骤映射到规格场景
+- *THEN* 技能要求引用 ~spec.org~ 的路径与要求或场景标题，并只写可观察结果，不复述场景正文；缺失或歧义场景按规划缺口显式提出
+
+*** Scenario: High-risk changes require independent review
+- *WHEN* 变更影响权限、数据丢失或迁移、工作树或租约状态、状态机转换、安装发布、跨仓契约、平台边界、破坏性删除或 UI 与 WebView 隔离
+- *THEN* 技能要求把独立复核作为单独计划步骤，复核者报告阻塞问题与未覆盖项
+
+** Requirement: verification-rules uses progressive disclosure
+~verification-rules~ 技能 SHALL 采用渐进式披露：入口 ~SKILL.md~ SHALL 只保留 YAML frontmatter、极简核心原则与按需触发路由，内容控制在一屏内；详细规则、示例与场景 SHALL 拆分到 ~references/~ 文件，并按触发条件按需读取。入口 MUST NOT 复制 ~references/~ 中的完整规则表或长示例。
+
+*** Scenario: Entry stays minimal and routes on demand
+- *WHEN* 读取 ~skills/verification-rules/SKILL.md~
+- *THEN* 入口包含 ~name: verification-rules~ frontmatter、核心原则与到 ~references/verification-design.md~、~references/runtime-probes.md~、~references/spec-and-review.md~ 的路由，且不展开完整细节
+
+*** Scenario: Details live in references
+- *WHEN* 读取 ~skills/verification-rules/references/~ 下的文件
+- *THEN* 非形式化验证设计、运行态探针与 spec 引用及独立复核规则分别位于对应 reference 文件，入口只通过路由指向它们
+
+** Requirement: planner global role template mounts verification-rules
+仓库受管来源 SHALL 提供全局 ~planner~ 角色模板 ~roles/planner.md~，frontmatter 声明 ~permission: planner~ 与 ~skills: verification-rules~，正文只作为内置角色契约后的 ~## Profile supplement~ 规划判断补充。该模板 SHALL 物化到 ~$HOME/.config/torcho-core/roles/planner.md~，~verification-rules~ 技能 SHALL 物化到 ~$HOME/.agents/skills/verification-rules/~，并保持 ~torcho config skill check~ 兼容。技能 SHALL 按角色独立装配，不因委派层级继承、稀释或丢失。
+
+*** Scenario: Planner template declares verification-rules
+- *WHEN* 读取 ~roles/planner.md~
+- *THEN* frontmatter 包含 ~permission: planner~ 与 ~skills: verification-rules~，正文只写规划与验收判断补充说明
+
+*** Scenario: Materialized paths match role resolution and skill check
+- *WHEN* 在已物化机器上解析 ~planner~ 角色并运行 ~torcho config skill check~
+- *THEN* ~$HOME/.config/torcho-core/roles/planner.md~ 存在，~$HOME/.agents/skills/verification-rules/SKILL.md~ 存在且可被裸技能名解析，~torcho config skill check~ 不报告未受管文件或差异
+
+*** Scenario: Delegation levels keep the full skill set
+- *WHEN* ~planner~ 经多层委派启动下级运行
+- *THEN* 每个角色只装配自身 profile 与契约解析出的技能集合，~planner~ 的 ~verification-rules~ 保持完整且不被稀释或丢失

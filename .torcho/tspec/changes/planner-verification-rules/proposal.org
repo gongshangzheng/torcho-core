@@ -5,15 +5,17 @@
 
 当前代理启动模板与角色配置分散在两个配置根：启动模板位于 ~$XDG_CONFIG_HOME/herdr-core/templates/~（默认 ~$HOME/.config/herdr-core/templates/~），角色 profile 位于 ~$XDG_CONFIG_HOME/torcho/roles/~（默认 ~$HOME/.config/torcho/roles/~）。两个根都没有默认目录结构与随附文件的自动物化，新环境需要人工创建目录与样例文件；角色配置又依赖项目级 ~.torcho/roles/<role>.md~ 覆盖或补充，缺少一个统一、可预期的 ~$HOME/.config/torcho-core/{templates,roles}/~ 默认结构。
 
-同时，~planner~ 目前只携带内置角色契约与可选 profile 附加说明，没有一份专门承载规划判断的验证规则技能。删除项是否覆盖全部层级、UI 或 WebView 是否做过隔离运行态探针、白名单是否同时具备放行正例与不弹窗直拒负例、安装器是否处理非受管旧文件残留、跨仓契约是否同步，这些都需要 ~planner~ 在规划与验收判断中主动检查，无法仅靠机器校验替代。
+同时，~planner~ 目前只携带内置角色契约与可选 profile 附加说明，没有一份专门承载规划判断的验证规则技能。删除项是否覆盖全部层级、UI 或 WebView 是否做过隔离运行态探针、白名单是否同时具备放行正例与不弹窗直拒负例、安装器是否处理非受管旧文件残留、跨仓契约是否同步，以及如何设计不流于形式的验证手段、何时必须真机或端到端探针而非单测、如何引用 spec 场景而不复述正文、高风险变更是否需要独立复核，这些都需要 ~planner~ 在规划与验收判断中主动检查，无法仅靠机器校验替代。
 
 * What Changes
 
 - 将默认配置根统一到 ~$HOME/.config/torcho-core/~（设置 ~XDG_CONFIG_HOME~ 时为 ~$XDG_CONFIG_HOME/torcho-core/~），下设 ~templates/~ 与 ~roles/~ 两个默认目录。~templates/~ 放置 ~pi.md~ 等代理启动模板，沿用命令、描述、就绪方式与首条消息正文的模板格式；~roles/~ 放置角色配置，沿用 ~permission~ 与 ~skills:~ frontmatter，以及内置角色契约加 profile 附加说明的解析方式。
 - 首次启动或首次读取时自动物化默认目录结构与缺失的内置模板、角色配置文件；已存在的用户文件不覆盖，非法 frontmatter 与非法 skill 引用继续按既有错误类型显式失败，不静默回退。
-- 为 ~planner~ 挂载 ~verification-rules~ 技能。技能只书写需要 ~planner~ 规划判断的规则：删除项分层覆盖扫描、UI 与 WebView 隔离运行态探针、白名单正例加直拒不弹窗负例、安装器非受管旧文件残留检查、跨仓契约同步。
+- 在仓库受管来源下提供全局 ~planner~ 角色模板 ~roles/planner.md~，frontmatter 声明 ~permission: planner~ 与 ~skills: verification-rules~，正文只写规划与验收判断的补充说明；本机物化到 ~$HOME/.config/torcho-core/roles/planner.md~。
+- 为 ~planner~ 挂载 ~verification-rules~ 技能，受管来源位于 ~skills/verification-rules/~，本机物化到 ~$HOME/.agents/skills/verification-rules/~。技能采用渐进式披露：~SKILL.md~ 入口只保留极简核心原则与按需触发路由，详细规则、示例与场景拆到 ~references/~ 按需读取。
+- ~verification-rules~ 只书写机器、CI 与状态机无法判断的语义验收规则：删除项分层覆盖扫描、UI 与 WebView 隔离运行态探针、白名单正例加直拒不弹窗负例、安装器非受管旧文件残留检查、跨仓契约同步、不流于形式的验证手段设计、真机或端到端探针的触发条件、引用 spec 场景而不复述正文、高风险变更独立复核。
 - 技能按角色独立装配，不逐级衰减：每个角色的 skill 集合只由该角色自身的契约与 profile 解析，不因委派层级而继承、稀释或丢失；~planner~ 的 ~verification-rules~ 在各层委派中保持完整。
-- 硬边界：凡是机器、CI 或状态机自动校验的项一律不写入 ~verification-rules~，包括 ~cargo check~、~tsc~、~eslint~、~tspec validate~、~KIND_SELF_VERIFICATION_DENIED~ 与干净 worktree guard；这些行为继续由对应工具与状态机强制，不在技能中重复描述或替代执行。
+- 硬边界：凡是机器、CI 或状态机自动校验的项一律不写入 ~verification-rules~，包括 ~cargo check~、~tsc~、~sh -n~、~eslint~、~tspec validate~、~KIND_SELF_VERIFICATION_DENIED~、~verifier != driver~ 与干净 worktree guard；这些行为继续由对应工具与状态机强制，不在技能中重复描述或替代执行。
 
 * Non-Goals
 
@@ -21,12 +23,13 @@
 - 不新增角色或自定义角色入口，只调整默认配置目录物化、~planner~ 挂载与技能装配方式。
 - 不保留旧 ~herdr-core~ 与 ~torcho~ 配置目录的双读、迁移 shim 或兼容链接。
 - 不把 ~verification-rules~ 做成可执行脚本或自动修复工具，它只承载规划与验收判断规则。
+- 本阶段不修改 Rust 源码、脚本、测试或 schema，不运行 Cargo；自动物化实现与测试留待后续实施。
 
 * Capabilities
 
 ** New Capabilities
 
-- ~orchestration/planner-verification-rules~：~planner~ 专用 ~verification-rules~ 技能内容、机器自动校验排除边界与按角色独立装配规则。
+- ~orchestration/planner-verification-rules~：~planner~ 专用 ~verification-rules~ 技能内容、机器自动校验排除边界、渐进式披露结构与按角色独立装配规则。
 
 ** Modified Capabilities
 
@@ -34,9 +37,8 @@
 
 * Impact
 
-本阶段只新增 ~.torcho/tspec/changes/planner-verification-rules/~ 下的规划文档，不修改业务代码、脚本或测试。实施阶段涉及 ~crates/herdr-core/src/templates.rs~、~crates/herdr-core/src/paths.rs~、~crates/herdr-core/src/orchestration/role_config.rs~、角色与模板手册、相关配置与角色测试；跨机使用时配置根按各机 ~HOME~ 与 ~XDG_CONFIG_HOME~ 独立物化。
+本次提交落地仓库受管来源 ~skills/verification-rules/~（~SKILL.md~ 与 ~references/~）与 ~roles/planner.md~，并同步 ~.torcho/tspec/changes/planner-verification-rules/~ 的提案、设计、规格增量与任务；本机物化到 ~$HOME/.config/torcho-core/roles/planner.md~ 与 ~$HOME/.agents/skills/verification-rules/~。实现阶段涉及 ~crates/herdr-core/src/templates.rs~、~crates/herdr-core/src/paths.rs~、~crates/herdr-core/src/orchestration/role_config.rs~、角色与模板手册、相关配置与角色测试；跨机使用时配置根按各机 ~HOME~ 与 ~XDG_CONFIG_HOME~ 独立物化。
 
 * Open Questions
 
-- 自动物化由 core 首次启动触发还是由首次模板或角色读取触发；除 ~pi.md~ 外首批内置模板清单在实施前确认。
-- ~roles/~ 自动物化的文件粒度：为每个合法工作角色生成带注释的空骨架，还是只生成目录与一份说明文件。
+- 自动物化由 core 首次启动触发还是由首次模板或角色读取触发，以及除 ~planner.md~ 外首批内置角色模板清单，留待实施阶段确认。

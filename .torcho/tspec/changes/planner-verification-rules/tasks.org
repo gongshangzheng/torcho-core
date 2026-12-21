@@ -1,0 +1,33 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* DONE Land verification-rules skill and planner global role template managed sources
+:PROPERTIES:
+:ID: f456fc9d-4e55-47e1-b304-b0b2d152d049
+:END:
+在仓库受管来源下落地 ~skills/verification-rules/SKILL.md~、~skills/verification-rules/references/verification-design.md~、~skills/verification-rules/references/runtime-probes.md~、~skills/verification-rules/references/spec-and-review.md~ 与 ~roles/planner.md~，并在本机物化到 ~$HOME/.agents/skills/verification-rules/~ 与 ~$HOME/.config/torcho-core/roles/planner.md~。技能入口保持一屏内并采用渐进式披露，只写语义验收规则，彻底排除机器硬门禁条目；~planner~ 模板声明 ~permission: planner~ 与 ~skills: verification-rules~。
+Evidence: 受管来源与本机物化文件已写入；~TSPEC_DIR=.torcho/tspec tspec change validate planner-verification-rules --strict --full~ 通过；~torcho config skill check --global~ 通过。
+
+*** Acceptance Criteria
+~skills/verification-rules/SKILL.md~ 仅含 frontmatter、核心原则与到三个 ~references/~ 文件的路由且不展开完整细节；~references/~ 覆盖不流于形式的验证设计、真机或端到端探针条件、引用 spec 场景而不复述正文与高风险变更独立复核；~skills/verification-rules/~ 与 ~roles/planner.md~ 不包含任何机器硬门禁条目；~roles/planner.md~ 与本机 ~$HOME/.config/torcho-core/roles/planner.md~ 一致；本机 ~$HOME/.agents/skills/verification-rules/~ 与仓库受管来源一致；~torcho config skill check --global~ 退出 0；~tspec change validate planner-verification-rules --strict --full~ 退出 0。
+
+* TODO Materialize default torcho-core config root and embed built-in planner profile
+:PROPERTIES:
+:ID: 45fe3521-38e5-4f62-aa08-387d3b85c3bf
+:END:
+在后续实现中把默认配置根迁至 ~$HOME/.config/torcho-core/{templates,roles}/~，首次启动或首次读取时自动物化缺失目录与内置模板、角色配置文件，已存在用户文件不覆盖；把 ~roles/planner.md~ 作为内置 ~planner~ 默认 profile 嵌入并挂载 ~verification-rules~；保持非法 frontmatter 与非法技能引用 fail-closed，不保留旧 ~herdr-core~ 与 ~torcho~ 配置目录双读或迁移 shim。
+
+*** Acceptance Criteria
+隔离 ~HOME~ 与 ~XDG_CONFIG_HOME~ 下首次读取或启动物化出 ~torcho-core/{templates,roles}/~ 目录与 ~planner.md~；已存在的用户文件保持原样；~planner~ 默认 profile 解析出 ~verification-rules~ 技能且权限档位为 ~planner~；非法 frontmatter 与缺失技能仍按既有类型化错误拒绝。
+
+* TODO Verify planner skill mounting and default config materialization end to end
+:PROPERTIES:
+:ID: 49b56d67-34da-4d4e-aacf-24a20b5724ef
+:DEPENDS_ON: 45fe3521-38e5-4f62-aa08-387d3b85c3bf
+:END:
+在隔离 ~HOME~、~XDG_CONFIG_HOME~ 与 scratch 检出下用真实 core 与 CLI 验证默认配置根物化、~planner~ 挂载 ~verification-rules~ 及多层委派不丢失技能；确认 ~torcho config skill check~ 对内置 ~torcho~ 技能仍通过且不把 ~verification-rules~ 判为未受管文件；清理 scratch 数据。
+
+*** Acceptance Criteria
+端到端测试覆盖默认配置根物化与不覆盖用户文件、~planner~ 解析并挂载 ~verification-rules~、多层委派技能集合独立且不衰减、~torcho config skill check~ 兼容通过；测试无 mock，真实文件系统与真实 core/CLI 路径，scratch 清理干净。

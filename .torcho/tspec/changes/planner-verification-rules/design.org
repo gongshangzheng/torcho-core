@@ -1,0 +1,53 @@
+#+TITLE: planner 验证规则技能与全局角色模板设计
+#+LANGUAGE: zh-CN
+
+* Context
+
+本设计落实 ~planner-verification-rules~ 提案，覆盖主人经 /grill-me 拍板的两组内容：~planner~ 专用的 ~verification-rules~ 技能与 ~torcho-core~ 全局角色模板物化。边界遵循“机器归机器、Agent 归 Agent”：命令、类型、schema、状态机与工作树门禁由机器强制执行；本技能只写机器查不到的语义验收判断，不重复也不替代任何硬门禁。
+
+技能采用渐进式披露以控制 token 占用：入口 ~SKILL.md~ 只保留一屏内的核心原则与按需触发路由，细节规则、反例与探针场景拆分到 ~references/~，仅在对应触发条件出现时读取。
+
+* Architecture & Module Breakdown
+
+** 受管来源与物化路径
+
+| 受管来源 | 本机物化目标 | 用途 |
+|---|---|---|
+| ~skills/verification-rules/SKILL.md~ | ~$HOME/.agents/skills/verification-rules/SKILL.md~ | 入口：frontmatter、核心原则与按需路由 |
+| ~skills/verification-rules/references/verification-design.md~ | ~$HOME/.agents/skills/verification-rules/references/verification-design.md~ | 不流于形式的验证设计、负例、白名单、删除覆盖、安装器残留与跨仓契约 |
+| ~skills/verification-rules/references/runtime-probes.md~ | ~$HOME/.agents/skills/verification-rules/references/runtime-probes.md~ | 何时必须真机或端到端探针，以及隔离探针设计 |
+| ~skills/verification-rules/references/spec-and-review.md~ | ~$HOME/.agents/skills/verification-rules/references/spec-and-review.md~ | spec 场景引用方式与高风险变更独立复核 |
+| ~roles/planner.md~ | ~$HOME/.config/torcho-core/roles/planner.md~ | 全局 ~planner~ 角色模板，frontmatter 挂载 ~verification-rules~ |
+
+物化到 ~$HOME/.agents/skills/verification-rules/~ 而不是内置 ~torcho~ 技能目录内，避免被 ~torcho config skill check~ 当作未受管文件；该路径同时是角色技能解析顺序中的全局搜索根，~planner~ profile 的裸技能名 ~verification-rules~ 可直接解析。
+
+** 技能入口与渐进式披露
+
+~SKILL.md~ 只包含：
+
+- YAML frontmatter：~name: verification-rules~ 与一句话 ~description~。
+- 核心原则：每条检查必须能为预期原因失败；在承载风险的边界验证；引用 spec 场景而不复述正文；高风险变更独立复核；只报告观察到的事实与未覆盖项。
+- 按需路由：按验证设计、运行态探针、spec 引用与独立复核三类触发条件指向 ~references/~ 对应文件。
+
+细节内容只存在于 ~references/~，入口不展开长示例或完整规则表。后续维护新增场景时优先扩展对应 reference，不把入口扩张成手册。
+
+** ~planner~ 全局角色模板
+
+~roles/planner.md~ 使用既有角色 profile 格式：frontmatter 声明 ~permission: planner~ 与 ~skills: verification-rules~；正文只写规划与验收判断补充说明，提示在规划验收或判断证据时应用 ~verification-rules~，按风险选择真实探针，并将高风险变更交给独立复核。内置角色契约仍由 ~role_defaults.rs~ 提供，profile 正文作为 ~## Profile supplement~ 追加，不替换内置职责、读写边界与禁止事项。
+
+** 机器硬门禁排除边界
+
+以下条目由机器、CI 或状态机强制，~verification-rules~ 的入口与所有 references 均不写入、不重复、不替代：~cargo check~、~tsc~、~sh -n~、~eslint~、~tspec validate~、~verifier != driver~ 或 ~KIND_SELF_VERIFICATION_DENIED~、~git status~ 或干净 worktree guard、schema 生成与类型检查、lint/format 检查。技能只描述如何设计能被证据证明的验收，以及何时需要真机或端到端探针。
+
+* Technical Trade-offs
+
+- 把技能拆成入口加三个 reference，而不是单个长手册：入口 token 占用低，只有触发对应场景才读取细节；代价是维护时需要保持入口路由与 reference 文件名一致。
+- 把 ~verification-rules~ 放在独立技能目录而不是并入内置 ~torcho~ 技能：角色 profile 可以按技能名单独挂载，也不改动内置受管技能清单与校验；代价是需要在全局技能根单独物化该目录。
+- 全局角色模板只写补充说明，不复制内置角色契约：内置契约保持单一来源，profile 只增加规划判断；代价是阅读角色说明时需要同时看到内置契约与 profile supplement。
+
+* Risks & Boundaries
+
+- 技能必须保持语义验收规则，不得因为方便而写入具体命令门禁；否则会与机器硬门禁形成双事实源，并可能让 agent 误以为复述命令就是验收。
+- 入口必须保持一屏内，细节放 ~references/~；如果入口持续膨胀，会失去渐进式披露的意义并占用每个 planner 的上下文。
+- 本机物化文件位于用户配置与全局技能目录，不受仓库版本控制；跨机需要按各机 ~HOME~ 与 ~XDG_CONFIG_HOME~ 独立物化，不能假定软链或旧配置目录存在。
+- 自动物化实现尚未落地；本阶段只提供受管来源与本机物化文件，后续实现需按提案接入 core 默认目录物化与角色挂载测试。
