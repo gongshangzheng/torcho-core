@@ -1,0 +1,112 @@
+#+TITLE: Tasks — torcho-debrand-herdr (item 188)
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+# Scope: this leaf-v1 graph covers torcho-core only. The torcho-app rebrand (crates/herdr-shell -> crates/torcho-shell, torcho-app.app, dev.torcho.app, ~/.config/torcho-app, JS module "herdr" -> "torcho", herdr.* -> torcho.*) is executed by its own repository and independent wave and is not part of these FILES.
+# macOS TCC: replacing the signed Torcho Core.app changes the bundle identity and requires the owner to execute the signed bundle replacement and TCC re-grant in the owner terminal (Wave 4 leaf G, resources owner-terminal); automated agents do not replace the installed signed bundle.
+
+* TODO Rename torcho-core crate, package, library, and binary targets; keep hc as hc
+:PROPERTIES:
+:ID: e00b4ccd-dfd5-4ce7-ba35-50f7011ec08d
+:FILES: crates/herdr-core/Cargo.toml,crates/herdr-core/src/main.rs,crates/herdr-core/src/bin/torcho.rs,Cargo.lock,justfile
+:RESOURCES: shared-cargo
+:ACCEPTANCE: crates/herdr-core moves to crates/torcho-core; Cargo.toml package name torcho-core, bin targets torcho-core and torcho, lib torcho_core; main.rs and bin/torcho.rs call torcho_core; Cargo.lock and justfile paths updated; hc stays hc with no tc rename; cargo check --locked -p torcho-core --bins --lib passes.
+:END:
+将 ~crates/herdr-core~ 整体重命名为 ~crates/torcho-core~，修改 ~Cargo.toml~ 包名与二进制目标（~torcho-core~、保留 ~torcho~、~hc~ 不变），在 ~src/main.rs~ 与 ~src/bin/torcho.rs~ 改调 ~torcho_core::~，同步 ~Cargo.lock~ 与 ~justfile~ 路径。
+** Acceptance Criteria
+crates/herdr-core moves to crates/torcho-core; Cargo.toml package name torcho-core, bin targets torcho-core and torcho, lib torcho_core; main.rs and bin/torcho.rs call torcho_core; Cargo.lock and justfile paths updated; hc stays hc with no tc rename; cargo check --locked -p torcho-core --bins --lib passes.
+
+* TODO Rebrand install, packaging, release workflow, Info.plist, and docs delivery scripts to Torcho
+:PROPERTIES:
+:ID: 00722596-e0ad-4a2f-a226-050d5be66974
+:FILES: .github/ISSUE_TEMPLATE/config.yml,.github/workflows/ci.yml,.github/workflows/release.yml,distribution/install.ps1,distribution/install.sh,distribution/macos-Info.plist,distribution/macos-signing.md,scripts/docs.sh,scripts/fetch-conpty.ps1,scripts/install-local.ps1,scripts/install-local.sh,scripts/mac-bundle,scripts/mac-notarize,scripts/mac-sign,scripts/manifest,scripts/notices,scripts/package,scripts/rollback-local.sh,scripts/setup-codesign-cert.sh,.gitignore
+:RESOURCES: shared-cargo
+:ACCEPTANCE: distribution/install.sh, install.ps1, scripts/install-local.*, mac-bundle, mac-sign, mac-notarize, package, manifest, rollback-local, setup-codesign-cert, scripts/notices, docs.sh, fetch-conpty.ps1, .github workflows/issue config, distribution/macos-signing.md and .gitignore use torcho-core, Torcho Core.app, dev.torcho.core and torcho-core-<target> archives while hc remains hc and no herdr-core literal is emitted by repo installers; bash -n and text assertions pass; herdr-core alias remains local external symlink.
+:END:
+重写安装、打包、发布与签名脚本及 macOS Info.plist：规范二进制 ~torcho-core~、应用包 ~Torcho Core.app~、标识 ~dev.torcho.core~、安装目录和归档名统一 Torcho；保留 ~hc~ 与 ~torcho~，不写出 ~herdr-core~ 别名。
+** Acceptance Criteria
+distribution/install.sh, install.ps1, scripts/install-local.*, mac-bundle, mac-sign, mac-notarize, package, manifest, rollback-local, setup-codesign-cert, scripts/notices, docs.sh, fetch-conpty.ps1, .github workflows/issue config, distribution/macos-signing.md and .gitignore use torcho-core, Torcho Core.app, dev.torcho.core and torcho-core-<target> archives while hc remains hc and no herdr-core literal is emitted by repo installers; bash -n and text assertions pass; herdr-core alias remains local external symlink.
+
+* TODO Rebrand external documentation, manuals, skill stub path, and README acknowledgment boundary
+:PROPERTIES:
+:ID: 047184ef-4ca6-4f02-b70d-fc7ee2e4f2c0
+:FILES: AGENTS.md,CHANGELOG.md,CONTRIBUTING.md,README.md,SECURITY.md,docs/machines.md,docs/research/state-machine-extensibility-design-memo.md,docs/research/state-machine-extensibility-research.md,docs/run-store.md,docs/security.md,docs/templates.md,schema/README.md,skills/torcho/SKILL.md,skills/torcho-core/SKILL.md
+:RESOURCES: shared-cargo
+:ACCEPTANCE: README.md, AGENTS.md, CHANGELOG.md, CONTRIBUTING.md, SECURITY.md, docs/* (except commands.md owned by V), schema/README.md and skills/torcho/SKILL.md use Torcho names and paths; skills/herdr-core/SKILL.md is moved to skills/torcho-core/SKILL.md; README keeps one dedicated fork acknowledgment section with upstream herdrdev/herdr provenance; no tc rename and no other herdr occurrence remains.
+:END:
+将外层文档、手册、仓库说明与技能存根改名/移动为 ~skills/torcho-core/SKILL.md~ 与 Torcho 路径；~README.md~ 仅保留专设 fork 致谢段，其他上游链接与旧名删除或替换。
+** Acceptance Criteria
+README.md, AGENTS.md, CHANGELOG.md, CONTRIBUTING.md, SECURITY.md, docs/* (except commands.md owned by V), schema/README.md and skills/torcho/SKILL.md use Torcho names and paths; skills/herdr-core/SKILL.md is moved to skills/torcho-core/SKILL.md; README keeps one dedicated fork acknowledgment section with upstream herdrdev/herdr provenance; no tc rename and no other herdr occurrence remains.
+
+* TODO Switch runtime source configuration, data paths, environment, and platform identifiers to Torcho
+:PROPERTIES:
+:ID: aa3d4305-600b-4608-9309-c0ef771de129
+:DEPENDS_ON: e00b4ccd-dfd5-4ce7-ba35-50f7011ec08d
+:FILES: crates/torcho-core/src/api/orchestration/mod.rs,crates/torcho-core/src/api/orchestration/window.rs,crates/torcho-core/src/api/run.rs,crates/torcho-core/src/cli.rs,crates/torcho-core/src/cli/config.rs,crates/torcho-core/src/cli/network.rs,crates/torcho-core/src/cli/orch.rs,crates/torcho-core/src/cli/output.rs,crates/torcho-core/src/cli/server.rs,crates/torcho-core/src/cli/update.rs,crates/torcho-core/src/client.rs,crates/torcho-core/src/config.rs,crates/torcho-core/src/machines.rs,crates/torcho-core/src/network.rs,crates/torcho-core/src/network/chain.rs,crates/torcho-core/src/network/client.rs,crates/torcho-core/src/network/join.rs,crates/torcho-core/src/network/links.rs,crates/torcho-core/src/network/net.rs,crates/torcho-core/src/network/net/resolver.rs,crates/torcho-core/src/network/proxy.rs,crates/torcho-core/src/network/rpc.rs,crates/torcho-core/src/network/store.rs,crates/torcho-core/src/network/sync.rs,crates/torcho-core/src/orchestration/config.rs,crates/torcho-core/src/orchestration/graph/pattern.rs,crates/torcho-core/src/orchestration/role_config/templates.rs,crates/torcho-core/src/paths.rs,crates/torcho-core/src/picker.rs,crates/torcho-core/src/platform/macos_bundle.rs,crates/torcho-core/src/platform/macos_launchd.rs,crates/torcho-core/src/platform/macos_session.rs,crates/torcho-core/src/platform/macos_shutdown.rs,crates/torcho-core/src/platform/mod.rs,crates/torcho-core/src/platform/sandbox.rs,crates/torcho-core/src/platform/unix.rs,crates/torcho-core/src/platform/unix_tcp.rs,crates/torcho-core/src/platform/windows.rs,crates/torcho-core/src/platform/windows_session.rs,crates/torcho-core/src/releases.rs,crates/torcho-core/src/rpc.rs,crates/torcho-core/src/templates.rs,crates/torcho-core/build.rs,crates/ghostty-vt/src/lib.rs
+:RESOURCES: shared-cargo
+:ACCEPTANCE: all affected source files under crates/torcho-core (plus ghostty-vt comment and build.rs) use torcho-core config root, torcho-core data/templates dirs, TORCHO_* env vars with no HERDR_* fallback, dev.torcho.* bundle/launchd ids, torcho-core binary labels and no tc alias; config file reads no legacy herdr-core path or migration; cargo check --locked -p torcho-core --lib passes.
+:END:
+把运行时源码中的配置根、数据/模板目录、环境变量、bundle/launchd 标识与二进制标签统一为 Torcho 命名，执行 clean break 且不保留旧变量/旧目录回退。
+** Acceptance Criteria
+all affected source files under crates/torcho-core (plus ghostty-vt comment and build.rs) use torcho-core config root, torcho-core data/templates dirs, TORCHO_* env vars with no HERDR_* fallback, dev.torcho.* bundle/launchd ids, torcho-core binary labels and no tc alias; config file reads no legacy herdr-core path or migration; cargo check --locked -p torcho-core --lib passes.
+
+* TODO Rebrand in-crate help text and embedded skill manuals
+:PROPERTIES:
+:ID: 8307baa9-4730-4da6-bfee-d55596526f54
+:DEPENDS_ON: e00b4ccd-dfd5-4ce7-ba35-50f7011ec08d
+:FILES: crates/torcho-core/src/help.txt,crates/torcho-core/src/skill/boundaries.org,crates/torcho-core/src/skill/capabilities-and-tokens.md,crates/torcho-core/src/skill/lifecycle-and-rounds.md,crates/torcho-core/src/skill/roles-and-profiles.md,crates/torcho-core/src/skill/terminal.md,crates/torcho-core/src/skill/worktree-provisioning.md
+:RESOURCES: shared-cargo
+:ACCEPTANCE: crates/torcho-core/src/help.txt and the six crates/torcho-core/src/skill/*.md/.org manuals carry Torcho naming/paths and hc remains hc with no tc alias; skill text size limits remain valid.
+:END:
+更新 ~help.txt~ 与仓内六个技能手册文件中的品牌名、路径与命令示例，保留 ~hc~ 原名并移除 ~herdr-core~ 引用。
+** Acceptance Criteria
+crates/torcho-core/src/help.txt and the six crates/torcho-core/src/skill/*.md/.org manuals carry Torcho naming/paths and hc remains hc with no tc alias; skill text size limits remain valid.
+
+* TODO Align Rust tests and fixtures with Torcho names, clean break, and alias boundaries
+:PROPERTIES:
+:ID: 28c252b3-519c-4fc3-80d1-c669162f0925
+:DEPENDS_ON: e00b4ccd-dfd5-4ce7-ba35-50f7011ec08d,047184ef-4ca6-4f02-b70d-fc7ee2e4f2c0,aa3d4305-600b-4608-9309-c0ef771de129,8307baa9-4730-4da6-bfee-d55596526f54
+:FILES: crates/torcho-core/src/cli/tests.rs,crates/torcho-core/src/network/chain/tests.rs,crates/torcho-core/src/network/supervisor/tests.rs,crates/torcho-core/src/orchestration/admission/tests.rs,crates/torcho-core/src/orchestration/authority/tests.rs,crates/torcho-core/src/orchestration/dispatch_scope/tests.rs,crates/torcho-core/src/orchestration/graph/tests.rs,crates/torcho-core/src/orchestration/role_adapters/tests.rs,crates/torcho-core/src/orchestration/roles/tests.rs,crates/torcho-core/src/orchestration/sandbox/tests.rs,crates/torcho-core/tests/batch_dispatch.rs,crates/torcho-core/tests/cli_docs.rs,crates/torcho-core/tests/common/binary.rs,crates/torcho-core/tests/common/framed.rs,crates/torcho-core/tests/common/holder.rs,crates/torcho-core/tests/common/mod.rs,crates/torcho-core/tests/common/orchestration.rs,crates/torcho-core/tests/common/reap.rs,crates/torcho-core/tests/config_cli.rs,crates/torcho-core/tests/config_provisioning.rs,crates/torcho-core/tests/core_sm_engine.rs,crates/torcho-core/tests/distribution.rs,crates/torcho-core/tests/docs.rs,crates/torcho-core/tests/environment.rs,crates/torcho-core/tests/exec.rs,crates/torcho-core/tests/foreground.rs,crates/torcho-core/tests/ghosts.rs,crates/torcho-core/tests/git_provisioning_ops.rs,crates/torcho-core/tests/holder_output.rs,crates/torcho-core/tests/install_local_token.rs,crates/torcho-core/tests/issue85.rs,crates/torcho-core/tests/keep.rs,crates/torcho-core/tests/login_environment.rs,crates/torcho-core/tests/m0.rs,crates/torcho-core/tests/m1.rs,crates/torcho-core/tests/m2.rs,crates/torcho-core/tests/m3.rs,crates/torcho-core/tests/m4.rs,crates/torcho-core/tests/m6.rs,crates/torcho-core/tests/m7.rs,crates/torcho-core/tests/machines.rs,crates/torcho-core/tests/macos-dyld.c,crates/torcho-core/tests/macos.rs,crates/torcho-core/tests/macos_distribution.rs,crates/torcho-core/tests/network/app_plumbing.rs,crates/torcho-core/tests/network/cloud.rs,crates/torcho-core/tests/network/main.rs,crates/torcho-core/tests/network/self_hosted.rs,crates/torcho-core/tests/nofile.rs,crates/torcho-core/tests/orchestration_authority.rs,crates/torcho-core/tests/orchestration_core_sm_e2e.rs,crates/torcho-core/tests/orchestration_decision_tree.rs,crates/torcho-core/tests/orchestration_delegate.rs,crates/torcho-core/tests/orchestration_direct_delegate.rs,crates/torcho-core/tests/orchestration_handoff.rs,crates/torcho-core/tests/orchestration_handover.rs,crates/torcho-core/tests/orchestration_identity.rs,crates/torcho-core/tests/orchestration_long_lived.rs,crates/torcho-core/tests/orchestration_planner_dispatch.rs,crates/torcho-core/tests/orchestration_provisioning_types.rs,crates/torcho-core/tests/orchestration_readiness.rs,crates/torcho-core/tests/orchestration_role_admission.rs,crates/torcho-core/tests/orchestration_role_profiles.rs,crates/torcho-core/tests/orchestration_run_provisioning.rs,crates/torcho-core/tests/orchestration_sandbox.rs,crates/torcho-core/tests/orchestration_semantic_handles.rs,crates/torcho-core/tests/orchestration_stuck_run.rs,crates/torcho-core/tests/orchestration_swarm.rs,crates/torcho-core/tests/orchestration_terminal_io.rs,crates/torcho-core/tests/orchestration_verify.rs,crates/torcho-core/tests/orchestration_window.rs,crates/torcho-core/tests/persistence.rs,crates/torcho-core/tests/platform_fs_link.rs,crates/torcho-core/tests/provisioning_engine.rs,crates/torcho-core/tests/put.rs,crates/torcho-core/tests/reconnect.rs,crates/torcho-core/tests/remote.rs,crates/torcho-core/tests/resize_negotiation.rs,crates/torcho-core/tests/resume.rs,crates/torcho-core/tests/run.rs,crates/torcho-core/tests/settings.rs,crates/torcho-core/tests/skill.rs,crates/torcho-core/tests/stitch.rs,crates/torcho-core/tests/tcp_fallback.rs,crates/torcho-core/tests/text_sizes.rs,crates/torcho-core/tests/update.rs,crates/torcho-core/tests/viewer_activity.rs,crates/torcho-core/tests/windows.rs,crates/torcho-core/tests/windows/restart.rs,crates/torcho-core/tests/workspace_preflight_provisioning.rs,crates/torcho-core/tests/workspace_provisioning_lifecycle.rs
+:RESOURCES: shared-cargo
+:ACCEPTANCE: all affected tests and helpers use torcho_core, CARGO_BIN_EXE_torcho_core (or equivalent), torcho-core temp config/data paths, TORCHO_* env names, dev.torcho.* ids and Torcho Core.app strings; herdr-core alias tests assert single canonical binary and symlink resolution; no herdr-core literal remains except allowlisted assertions verifying absence; targeted cargo tests pass sequentially.
+:END:
+更新 91 个测试与辅助文件中的 crate 引用、临时配置目录、环境变量断言、bundle/标识与禁用旧字面量测试，覆盖 ~hc~ 不变、单份安装与软链解析。
+** Acceptance Criteria
+all affected tests and helpers use torcho_core, CARGO_BIN_EXE_torcho_core (or equivalent), torcho-core temp config/data paths, TORCHO_* env names, dev.torcho.* ids and Torcho Core.app strings; herdr-core alias tests assert single canonical binary and symlink resolution; no herdr-core literal remains except allowlisted assertions verifying absence; targeted cargo tests pass sequentially.
+
+* TODO Regenerate schema and command docs; add residual and single-install regression tests
+:PROPERTIES:
+:ID: a34a0696-8a0d-4107-bb8e-640b211644a0
+:DEPENDS_ON: e00b4ccd-dfd5-4ce7-ba35-50f7011ec08d,00722596-e0ad-4a2f-a226-050d5be66974,047184ef-4ca6-4f02-b70d-fc7ee2e4f2c0,aa3d4305-600b-4608-9309-c0ef771de129,8307baa9-4730-4da6-bfee-d55596526f54,28c252b3-519c-4fc3-80d1-c669162f0925
+:FILES: crates/torcho-core/tests/debrand.rs,docs/commands.md,schema/hc.openrpc.json
+:RESOURCES: shared-cargo
+:ACCEPTANCE: HC_UPDATE_SCHEMA=1 cargo test --locked -p torcho-core --test m0 and HC_UPDATE_DOCS=1 cargo test --locked -p torcho-core --test cli_docs regenerate schema/hc.openrpc.json and docs/commands.md without drift; new tests/debrand.rs enforces allowlist-only herdr occurrences over git ls-files, README fork acknowledgment exemption, no tc alias, single canonical torcho-core with hc and local herdr-core symlink resolution; debrand test passes.
+:END:
+重新生成 Schema 与命令文档并新增 ~debrand.rs~ 回归测试，落实豁免白名单、零 ~tc~、单份规范二进制与别名解析断言。
+** Acceptance Criteria
+HC_UPDATE_SCHEMA=1 cargo test --locked -p torcho-core --test m0 and HC_UPDATE_DOCS=1 cargo test --locked -p torcho-core --test cli_docs regenerate schema/hc.openrpc.json and docs/commands.md without drift; new tests/debrand.rs enforces allowlist-only herdr occurrences over git ls-files, README fork acknowledgment exemption, no tc alias, single canonical torcho-core with hc and local herdr-core symlink resolution; debrand test passes.
+
+* TODO Update active main specs to Torcho naming after implementation
+:PROPERTIES:
+:ID: 388b2dfa-8885-45ab-b2ca-515a1e644901
+:DEPENDS_ON: a34a0696-8a0d-4107-bb8e-640b211644a0
+:FILES: .torcho/tspec/specs/distribution/release-channel/spec.org,.torcho/tspec/specs/orchestration/admission-scheduling/spec.org,.torcho/tspec/specs/orchestration/host-bridge/spec.org,.torcho/tspec/specs/orchestration/role-profiles/spec.org
+:RESOURCES: shared-cargo
+:ACCEPTANCE: active .torcho/tspec/specs files for release-channel, admission-scheduling, host-bridge and role-profiles are updated to torcho-core, Torcho Core.app, dev.torcho.core, TORCHO_* and hc unchanged; tspec change validate torcho-debrand-herdr --strict --full and tspec task graph show no errors or diagnostics.
+:END:
+实施完成后同步现役主规格中的旧名与路径，保持 delta 与主干契约一致。
+** Acceptance Criteria
+active .torcho/tspec/specs files for release-channel, admission-scheduling, host-bridge and role-profiles are updated to torcho-core, Torcho Core.app, dev.torcho.core, TORCHO_* and hc unchanged; tspec change validate torcho-debrand-herdr --strict --full and tspec task graph show no errors or diagnostics.
+
+* TODO Owner-run signed Torcho Core.app replacement and macOS TCC re-grant runbook
+:PROPERTIES:
+:ID: 724ac63a-8177-4296-b217-061ad5e96ed7
+:DEPENDS_ON: 00722596-e0ad-4a2f-a226-050d5be66974,a34a0696-8a0d-4107-bb8e-640b211644a0
+:FILES: docs/macos-tcc.md
+:RESOURCES: owner-terminal
+:ACCEPTANCE: docs/macos-tcc.md documents that installing/replacing the signed Torcho Core.app and re-granting Accessibility/Screen Recording TCC permissions must be executed by the owner in the owner terminal, not by an automated agent; steps verify dev.torcho.core, single Torcho Core.app, no second binary/app, and hc/torcho/aliases resolving to one canonical torcho-core; owner confirmation recorded.
+:END:
+编写 ~docs/macos-tcc.md~ 运行手册并在主自有终端完成 ~Torcho Core.app~ 签名替换与 TCC 重新授权；自动代理不执行签名应用包替换。
+** Acceptance Criteria
+docs/macos-tcc.md documents that installing/replacing the signed Torcho Core.app and re-granting Accessibility/Screen Recording TCC permissions must be executed by the owner in the owner terminal, not by an automated agent; steps verify dev.torcho.core, single Torcho Core.app, no second binary/app, and hc/torcho/aliases resolving to one canonical torcho-core; owner confirmation recorded.

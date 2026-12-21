@@ -1,0 +1,43 @@
+#+TITLE: Spec Delta — distribution/release-rebranding
+
+* Purpose
+
+定义 ~torcho-core~ 发布渠道、安装器、macOS 应用包、签名标识与跨仓 ~torcho-app~ 命名边界的发布契约。该能力覆盖归档与安装路径的 Torcho 命名、TCC 限制下的所有者手工步骤，以及文档/手册/Schema 的同步要求。
+
+* ADDED Requirements
+
+** Requirement: Release archives and installers publish torcho-core and Torcho Core.app
+发布工作流与安装脚本 SHALL 产出名为 ~torcho-core-<target>.tar.gz~ 或 ~torcho-core-<target>.zip~ 的归档，归档根条目 SHALL 为 ~torcho-core~、~torcho~ 与 macOS 的 ~Torcho Core.app~，并保留 ~LICENSE~ 与 ~THIRD-PARTY-NOTICES~；安装目录 SHALL 为 Unix ~$bin/torcho-core~、~$bin/hc~、~$bin/torcho~ 与 Windows ~%LOCALAPPDATA%\\Programs\\torcho-core~ 内的 ~torcho-core.exe~、~torcho.exe~、~conpty~；~hc~ 保持原名，~herdr-core~ 字面量 MUST NOT 出现在仓库安装脚本或归档条目中。
+
+*** Scenario: Unix archive and installed layout use Torcho names
+- *WHEN* 新版安装脚本在隔离家目录安装发布归档
+- *THEN* 归档与安装目录列出 ~torcho-core~、~torcho~ 与符号链接 ~hc -> torcho-core~，不存在 ~herdr-core~ 文件或目录入口
+
+*** Scenario: Windows install uses one torcho-core directory
+- *WHEN* Windows 安装脚本安装发布归档到隔离目录
+- *THEN* ~%LOCALAPPDATA%\\Programs\\torcho-core~ 内存在 ~torcho-core.exe~、~torcho.exe~ 与 ~conpty~，且不存在独立的 ~herdr-core.exe~ 副本
+
+** Requirement: macOS bundle identity and signing use Torcho identifiers with TCC owner handover
+macOS 应用包 SHALL 命名为 ~Torcho Core.app~，~Info.plist~ 的 ~CFBundleName~ 与 ~CFBundleDisplayName~ SHALL 为 ~Torcho Core~，~CFBundleExecutable~ SHALL 为 ~torcho-core~，~CFBundleIdentifier~ SHALL 为 ~dev.torcho.core~，权限说明 SHALL 使用 Torcho 文案；仓库签名脚本 SHALL 默认使用 ~dev.torcho.core~ 并支持隔离测试标识。由于更换签名 bundle 标识会触发 macOS TCC 重新授权，实际替换已安装签名包 MUST 由主人在自有终端执行并记录 TCC 重新授予步骤；仓库实施脚本 MUST NOT 在后台自动替换或迁移已安装的 ~Herdr Core.app~。
+
+*** Scenario: macOS bundle metadata carries only Torcho identity
+- *WHEN* 发布归档中的 ~Torcho Core.app~ 在测试中被 codesign 校验并读取 Info.plist
+- *THEN* 校验通过且 ~CFBundleIdentifier~ 为 ~dev.torcho.core~，~CFBundleExecutable~ 为 ~torcho-core~，存在唯一 ~Torcho Core.app~ 且没有第二个旧应用包
+
+*** Scenario: Owner executes signed replacement and TCC re-grant manually
+- *WHEN* 主人在自有终端按 ~docs/macos-tcc.md~ 替换签名包并重新授予 TCC 权限
+- *THEN* 安装根只保留一份规范 ~Torcho Core.app~，~hc~ 与本地 ~herdr-core~ 软链均解析到该规范二进制，系统隐私授权重新可用；自动代理只更新运行手册而不执行该替换
+
+** Requirement: Documentation, manuals, and schemas expose Torcho naming
+README、AGENTS、CONTRIBUTING、SECURITY、CHANGELOG、~docs/**~、仓内 ~help.txt~、内嵌技能手册、技能存根与重新生成的 ~docs/commands.md~、~schema/hc.openrpc.json~ SHALL 使用已批准的 Torcho 名称、路径、命令与链接，只在 ~README.md~ 的 fork 致谢段保留上游来源说明；文档与帮助 MUST NOT 出现 ~tc~ 改名说明或旧 ~herdr-core~ 入口作为当前用法。
+
+*** Scenario: Generated schema and command docs contain Torcho names
+- *WHEN* 实施后通过 ~HC_UPDATE_SCHEMA=1~ 与 ~HC_UPDATE_DOCS=1~ 重新生成快照并运行文档测试
+- *THEN* ~schema/hc.openrpc.json~ 与 ~docs/commands.md~ 同步新的 crate/二进制/配置描述且无未提交漂移，技能与手册测试通过
+
+** Requirement: torcho-app rebrand is executed by its own repository and wave
+~torcho-app~ 的 ~crates/herdr-shell~ -> ~crates/torcho-shell~、应用包 ~torcho-app.app~、bundle 标识 ~dev.torcho.app~、配置根 ~~/.config/torcho-app~ 与 JS 模块 ~"herdr"~ -> ~"torcho"~、~herdr.*~ -> ~torcho.*~ SHALL 由 ~torcho-app~ 独立仓库与独立波次实施；~torcho-core~ 的任务图 MUST NOT 声明修改 ~torcho-app~ 路径的叶子，也不将 ~torcho-app~ 产物混入本仓规范安装。
+
+*** Scenario: torcho-app changes stay out of torcho-core task graph
+- *WHEN* 审阅或调度 ~torcho-debrand-herdr~ 的 ~leaf-v1~ 任务图
+- *THEN* 所有叶子的 ~:FILES:~ 只指向 ~torcho-core~ 仓内路径，~torcho-app~ 的 crate、bundle、配置根与 JS 模块映射只在规格与设计中声明，由其独立仓波次执行

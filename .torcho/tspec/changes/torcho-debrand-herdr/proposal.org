@@ -3,13 +3,28 @@
 
 * 背景与规划门禁
 
-所有者已明确两项硬约束。第一，~torcho-core~（本仓）与 ~torcho-app~ 中，除 LICENSE、第三方许可文件、致谢与来源说明（说明 fork 自 herdr）之外，不再出现 ~herdr~ 字样；第二，本机只安装一份 ~torcho-core~，不换回原版 ~herdr-core~，~herdr-core~ 只能作为指向同一份 ~torcho-core~ 的别名，不得重复安装。
+所有者已明确两项硬约束。第一，~torcho-core~（本仓）与 ~torcho-app~ 中，除 LICENSE、THIRD-PARTY-NOTICES、~distribution/notices/**~、~licenses/~、~vendor/~、README fork 致谢与历史规划归档之外，不再出现 ~herdr~ 字样；第二，本机只安装一份 ~torcho-core~，不换回原版 ~herdr-core~，~herdr-core~ 只能作为指向同一份已安装 ~torcho-core~ 的软链别名，不得重复安装或保留第二份可执行文件。
 
-本提案仅做只读盘点与重命名、安装边界建议，遵守规划门禁：只创建 ~.openspec.yaml~（~skip_specs: true~）与本 ~proposal.org~，不编写 ~design.org~、~specs/~ 或 ~tasks.org~，不修改业务代码、脚本、Schema 或任何生产文件，也不运行 Cargo。范围只覆盖 ~torcho-core~ 仓（基线 ~origin/master~ 提交 ~ed64a0c~）；~torcho-app~ 的清理由独立仓按其 fork 变更推进，本提案只约定两仓共享的边界原则。
+本提案在 ~origin/master~ ~7088e3e~（盘点数值采集于 ~ed64a0c~，后续决策路径透传提交未新增含 ~herdr~ 内容）上定义重命名方案与单份安装边界，并随本变更附带 ~design.org~、delta ~specs/~ 与 ~tasks.org~ 供所有者审阅；实施阶段才修改代码、脚本、Schema 与已安装文件。
+
+* 已批准的命名决定
+
+| 项目 | 已批准结果 |
+| :--- | :--- |
+| 核心 crate 与目录 | ~crates/herdr-core~ 改为 ~crates/torcho-core~；包名 ~torcho-core~；库名 ~torcho_core~ |
+| 核心二进制与别名 | 规范运行时二进制 ~torcho-core~，既有上层编排 CLI ~torcho~ 保留；~hc~ 保持 ~hc~ 不改名，禁止改为 ~tc~；~hc~ 是底层 core/runtime CLI，~torcho~ 是上层编排 CLI，两者分层 |
+| ~herdr-core~ 别名 | 本机仅作为指向同一份 ~torcho-core~ 的软链别名存在，不复制或另建第二份安装；本地别名由本机环境维护，仓内脚本不写出 ~herdr-core~ 字面量 |
+| ~torcho-app~ 侧 | ~crates/herdr-shell~ 改为 ~crates/torcho-shell~，应用包 ~torcho-app.app~，标识 ~dev.torcho.app~，配置根 ~~/.config/torcho-app~，由独立仓与独立波次执行 |
+| macOS 核心应用包 | ~Herdr Core.app~ 改为 ~Torcho Core.app~，标识符 ~dev.herdr.core~ 改为 ~dev.torcho.core~；签名包替换受 macOS TCC 限制，须由主人在自有终端执行并重新授予权限 |
+| 核心配置根 | ~.config/herdr-core~ 与 Windows ~%APPDATA%\\herdr-core~ 改为 ~.config/torcho-core~ / ~%APPDATA%\\torcho-core~；clean break，不自动迁移、不回读旧目录 |
+| 数据与安装目录 | ~.local/share/herdr-core~ 改为 ~.local/share/torcho-core~；Windows ~%LOCALAPPDATA%\\Programs\\herdr-core~ 改为 ~%LOCALAPPDATA%\\Programs\\torcho-core~；归档名 ~herdr-core-*~ 改为 ~torcho-core-*~ |
+| 环境变量 | ~HERDR_*~ 改为 ~TORCHO_*~（含 ~HERDR_MAC_SIGN_IDENTITY~ -> ~TORCHO_MAC_SIGN_IDENTITY~ 等映射）；不保留旧名回退 |
+| JS 模块与标签 | ~torcho-app~ 中 JS 模块 ~"herdr"~ 改为 ~"torcho"~，~herdr.*~ 标签/命名空间改为 ~torcho.*~ |
+| 豁免范围 | ~LICENSE~、~THIRD-PARTY-NOTICES~、~distribution/notices/**~、~licenses/~、~vendor/~、~README.md~ 的 fork 致谢段、历史规划归档（~.torcho/tspec/changes/**~ 既有归档及本次迁移记录） |
 
 * 只读统计基线
 
-统计在 ~ed64a0c~ 的受控文件上完成，命令口径为 ~git ls-files~ 取文件、忽略大小写检索 ~herdr~。按任务口径排除 LICENSE、~crates/herdr-core/THIRD-PARTY-NOTICES~、~distribution/notices/**~、~vendor/**~ 与任何 ~licenses~ 目录。共 562 个未排除受控文件，其中 249 个文件、1666 行出现 2366 次 ~herdr~（含路径中的目录名与文档对应行）。若排除历史规划目录 ~.torcho/tspec/**~，生产面剩余 183 个文件、1075 行、1195 次出现。
+统计在 ~ed64a0c~ 的受控文件上完成，口径为 ~git ls-files~ 取文件、忽略大小写检索 ~herdr~，排除 LICENSE、~crates/herdr-core/THIRD-PARTY-NOTICES~、~distribution/notices/**~、~vendor/**~ 与 ~licenses~ 目录。共 562 个未排除受控文件，其中 249 个文件、1666 行出现 2366 次 ~herdr~。若排除历史规划目录 ~.torcho/tspec/**~，生产面剩余 183 个文件、1075 行、1195 次出现。
 
 ** 按文件类别分布
 
@@ -23,59 +38,58 @@
 | 其它（~Cargo.toml~、~Cargo.lock~、~.gitignore~、~schema/hc.openrpc.json~、~crates/ghostty-vt/src/lib.rs~、~macos-dyld.c~ 测试夹具） | 5 | 4 | 0 | 0 | 5 |
 | 合计 | 1195 | 183 | 1171 | 66 | 2366 |
 
-来源/致谢性质的 ~herdrdev/herdr~ 上游链接共 17 处（9 个文件，其中规划文档 11 处、生产面 6 处），已计入上表总量；这些行是否属于“致谢”豁免范围见待拍板项。
+来源/致谢性质的 ~herdrdev/herdr~ 上游链接共 17 处（9 个文件，其中规划文档 11 处、生产面 6 处）；按已批准豁免，仅 ~README.md~ 的 fork 致谢段与历史规划归档保留，其余生产面链接随实施波次清理。
 
 ** 按残留形态分布
 
 | 形态 | 生产面（出现/文件） | 全仓含规划（出现/文件） | 主要位置与说明 |
 | :--- | ---: | ---: | :--- |
-| 目录与 crate 名 ~crates/herdr-core~ | 106/26 | 747/74 | 337 个受控文件位于 ~crates/herdr-core/**~ 路径下，另有 ~skills/herdr-core/SKILL.md~；内容命中含路径字符串、文档示例与测试临时目录 |
-| 字面名 ~herdr-core~ | 646/134 | 1467/194 | 覆盖 crate 路径、二进制名、包名、测试临时目录与文档；与 ~crates/herdr-core~ 有重叠 |
-| Rust crate 标识符 ~herdr_core~ | 153/51 | 153/51 | ~main.rs~ / ~bin/torcho.rs~ 调用 ~herdr_core::…~ 2 处，测试引用 151 处 |
+| 目录与 crate 名 ~crates/herdr-core~ | 106/26 | 747/74 | 337 个受控文件位于 ~crates/herdr-core/**~ 路径下，另有 ~skills/herdr-core/SKILL.md~ |
+| 字面名 ~herdr-core~ | 646/134 | 1467/194 | 覆盖 crate 路径、二进制名、包名、测试临时目录与文档 |
+| Rust crate 标识符 ~herdr_core~ | 153/51 | 153/51 | ~main.rs~ / ~bin/torcho.rs~ 调用 2 处，测试引用 151 处 |
 | 其它 Rust 标识符与测试名 | 7/— | 7/— | ~CARGO_BIN_EXE_herdr~ 2，含 ~herdr~ 的测试函数名 4 个，协议字面量 ~NOT_HERDR_HANDSHAKE!~ 1 |
-| 环境变量 ~HERDR_*~ | 5/5 | 29/12 | 6 个名字：~HERDR_APP_CONFIG_DIR~ 16、~HERDR_SIDEBAR_BUNDLE~ 4、~HERDR_RELEASES_URL~ 3、~HERDR_MAC_SIGN_IDENTITY~ 3、~HERDR_APP_HOME~ 2、~HERDR_HANDSHAKE~ 1；生产面仅 ~scripts/mac-sign~ 1 处与测试 4 处，其余 24 处在规划文档 |
+| 环境变量 ~HERDR_*~ | 5/5 | 29/12 | 6 个名字：~HERDR_APP_CONFIG_DIR~ 16、~HERDR_SIDEBAR_BUNDLE~ 4、~HERDR_RELEASES_URL~ 3、~HERDR_MAC_SIGN_IDENTITY~ 3、~HERDR_APP_HOME~ 2、~HERDR_HANDSHAKE~ 1；生产面仅 ~scripts/mac-sign~ 1 处与测试 4 处 |
 | 配置目录 ~.config/herdr-core~ 等 | 53/24 | 57/26 | 含 ~/.config/herdr-core~、~$XDG_CONFIG_HOME/herdr-core~、~%APPDATA%\\herdr-core~ 与测试临时 ~config/herdr-core~；源码 7、测试 33、文档 13、规划 4 |
-| 桌面应用包 ~Herdr Core.app~ 与显示名 | 79/18 | 90/21 | 另 ~Herdr Core~ 101/25（生产 88/21）；含 ~distribution/macos-Info.plist~ 的 ~CFBundleName~、~CFBundleDisplayName~ 与 15 条以 “Herdr terminals” 开头的系统权限说明 |
-| 应用标识符 ~dev.herdr.*~ | 33/14 | 41/18 | 核心 ~dev.herdr.core~、~torcho~ 辅助签名 ~dev.herdr.torcho~、测试与 fixture 变体 ~dev.herdr.core.test~、~dev.herdr.torcho.test~、~dev.herdr.test.*~、~dev.herdr.core.fixture~ |
-| 安装、归档与数据路径 | 计入脚本行 | — | Unix ~$bin/herdr-core~、~$bin/hc -> herdr-core~、~~/.local/share/herdr-core~；Windows ~%LOCALAPPDATA%\\Programs\\herdr-core~；归档 ~herdr-core-*.tar.gz/.zip~ 与包内 ~herdr-core~、~torcho~、~Herdr Core.app~；macOS 包内 ~Contents/MacOS/herdr-core~ 与 ~--hc-install-bundle~ 路径 |
+| 桌面应用包 ~Herdr Core.app~ 与显示名 | 79/18 | 90/21 | 另 ~Herdr Core~ 101/25；含 ~Info.plist~ 的 ~CFBundleName~、~CFBundleDisplayName~ 与系统权限说明 |
+| 应用标识符 ~dev.herdr.*~ | 33/14 | 41/18 | ~dev.herdr.core~、~dev.herdr.torcho~ 及测试/fixture 变体 |
+| 安装、归档与数据路径 | 计入脚本行 | — | Unix ~$bin/herdr-core~、~hc -> herdr-core~、~~/.local/share/herdr-core~；Windows 安装目录与 ~herdr-core.exe~；归档 ~herdr-core-*.tar.gz/.zip~ 与 ~Herdr Core.app/Contents/MacOS/herdr-core~ |
 
 ** 当前可执行文件与安装事实
 
-~crates/herdr-core/Cargo.toml~ 定义包名 ~herdr-core~ 与两个二进制目标：~herdr-core~（~src/main.rs~，终端运行时）与 ~torcho~（~src/bin/torcho.rs~，编排 CLI）。~distribution/install.sh~ 与 ~scripts/install-local.sh~ 安装到 ~$bin/herdr-core~ 并创建 ~hc~ 符号链接；macOS 同时安装 ~Herdr Core.app~，签名使用稳定标识 ~dev.herdr.core~，入口位于 ~Herdr Core.app/Contents/MacOS/herdr-core~。Windows 安装到 ~%LOCALAPPDATA%\\Programs\\herdr-core~ 并放置 ~herdr-core.exe~、~torcho.exe~ 与 ~conpty~。~scripts/mac-sign~ 已优先读取 ~TORCHO_CODESIGN_IDENTITY~ / ~TORCHO_LOCAL_SIGN_IDENTITY~，仅保留 ~HERDR_MAC_SIGN_IDENTITY~ 回退；~HERDR_RELEASES_URL~ 已从发布清单逻辑移除但仍被测试断言与规划文档引用。
+~crates/herdr-core/Cargo.toml~ 定义包名 ~herdr-core~ 与两个二进制目标：~herdr-core~（~src/main.rs~，底层终端运行时）与 ~torcho~（~src/bin/torcho.rs~，上层编排 CLI）。~hc~ 是底层运行时 CLI 的短别名，与 ~torcho~ 分层；~hc~ 将保持原名。~distribution/install.sh~ 与 ~scripts/install-local.sh~ 安装到 ~$bin/herdr-core~ 并创建 ~hc~ 符号链接；macOS 安装 ~Herdr Core.app~，签名使用稳定标识 ~dev.herdr.core~，入口位于 ~Herdr Core.app/Contents/MacOS/herdr-core~；Windows 安装到 ~%LOCALAPPDATA%\\Programs\\herdr-core~ 并放置 ~herdr-core.exe~、~torcho.exe~ 与 ~conpty~。
 
 * 建议的分波次重命名方案
 
-** 第一波：核心 crate、二进制目标与 Rust 符号
+** Wave 0：核心 crate 与安装/文档面并行启动
 
-将目录 ~crates/herdr-core~ 重命名为 ~crates/torcho-core~，包名 ~herdr-core~ 改为 ~torcho-core~，库名与所有 ~herdr_core::~ 引用改为 ~torcho_core::~，并同步 ~skills/herdr-core~ 为 ~skills/torcho-core~。运行时二进制目标由 ~herdr-core~ 重命名为 ~torcho-core~，与既有的 ~torcho~ CLI 同属一个包与一次安装；保留 ~hc~ 作为指向同一二进制的短别名。同步更新 ~Cargo.toml~、~Cargo.lock~、~justfile~、~scripts/manifest~、~scripts/package~ 与测试标识符 ~CARGO_BIN_EXE_herdr~、测试函数名与 ~NOT_HERDR_HANDSHAKE!~ 协议测试字面量，并刷新受影响的手册路径与 ~schema/hc.openrpc.json~（若仍含路径）。
+第一叶子将 ~crates/herdr-core~ 重命名为 ~crates/torcho-core~，包名改为 ~torcho-core~，库名与 ~herdr_core::~ 引用改为 ~torcho_core::~，二进制目标由 ~herdr-core~ 改为 ~torcho-core~ 并保留 ~torcho~ 与 ~hc~；同步 ~Cargo.lock~、~justfile~ 路径与 ~main.rs~ / ~bin/torcho.rs~ 调用。与它并行的两个叶子分别重写安装/打包/CI 脚本与外部文档/手册：Unix 安装 ~$bin/torcho-core~、~$bin/torcho~ 与 ~$bin/hc -> torcho-core~，macOS 使用 ~Torcho Core.app~ 与 ~dev.torcho.core~，Windows 使用 ~%LOCALAPPDATA%\\Programs\\torcho-core~ 内的 ~torcho-core.exe~、~torcho.exe~ 与 ~conpty~；归档名改为 ~torcho-core-<target>~。~hc~ 在全部脚本、手册与测试中保持 ~hc~，不出现 ~tc~ 改名。
 
-** 第二波：运行时配置、环境变量与平台标识
+** Wave 1：运行时源码与仓内手册
 
-将核心配置根由 ~/.config/herdr-core~ 统一为 ~.config/torcho-core~（含 ~$XDG_CONFIG_HOME/torcho-core~ 与 Windows ~%APPDATA%\\torcho-core~）下的 ~config.toml~ 与 ~templates/~，数据目录由 ~.local/share/herdr-core~ 改为 ~~/.local/share/torcho-core~；~--hc-install-bundle~ 与内部 bundle 路径同步更新。环境变量统一为 ~TORCHO_*~：macOS 签名身份改为单一 ~TORCHO_MAC_SIGN_IDENTITY~（或并入既有 ~TORCHO_CODESIGN_IDENTITY~ / ~TORCHO_LOCAL_SIGN_IDENTITY~ 优先级，移除 ~HERDR_MAC_SIGN_IDENTITY~ 回退）；~HERDR_RELEASES_URL~ 与 ~NOT_HERDR_HANDSHAKE!~ 测试用例改为新名或明确无旧变量。平台标识 ~dev.herdr.core~ 改为 ~dev.torcho.core~，~dev.herdr.torcho~ 改为 ~dev.torcho.torcho~（或统一为 ~dev.torcho.core~ 下同前缀），测试与 fixture 使用 ~dev.torcho.*~ 前缀；launchd 的 bundle 标识同步更新。按设计原则不做旧路径/旧变量兼容翻译与自动迁移，旧目录仅作为可观测的未找到配置处理。
+运行时源码将配置根切换到 ~.config/torcho-core~（Windows ~%APPDATA%\\torcho-core~、XDG 同等映射）、模板目录、数据目录 ~.local/share/torcho-core~、launchd/bundle 标识 ~dev.torcho.core~，并将残留环境变量按 ~HERDR_*~ -> ~TORCHO_*~ 映射改名，不回读旧目录/旧变量。仓内 ~help.txt~ 与内嵌 ~skill/*.md~ 同步 Torcho 名称与路径。
 
-** 第三波：安装器、打包、发布与 macOS 应用包
+** Wave 2：测试与夹具对齐
 
-将桌面应用包由 ~Herdr Core.app~ 改为 ~Torcho Core.app~（或待拍板的无空格名称），入口改为 ~Contents/MacOS/torcho-core~，~Info.plist~ 的 ~CFBundleName~、~CFBundleDisplayName~、~CFBundleExecutable~、~dev.torcho.core~ 与权限说明中的 “Herdr terminals” 全部改为 Torcho 文案。同步更新 ~distribution/install.sh~、~distribution/install.ps1~、~scripts/install-local.sh~、~scripts/install-local.ps1~、~scripts/mac-bundle~、~scripts/mac-sign~、~scripts/mac-notarize~、~scripts/package~、~scripts/manifest~、~scripts/rollback-local.sh~、~scripts/setup-codesign-cert.sh~ 与 ~.github/workflows/release.yml~ 中的路径、归档名（~torcho-core-*.tar.gz~ / ~.zip~）、安装目录（Windows ~%LOCALAPPDATA%\\Programs\\torcho-core~）、签名校验与重启目标。发布归档根条目改为 ~torcho-core~、~torcho~ 与 ~Torcho Core.app~；第三方许可与致谢文件保留并以新名称路径随包分发。
+91 个 Rust 测试与辅助文件将 ~herdr_core~ 引用改为 ~torcho_core~，把临时配置目录改为 ~torcho-core~，将 ~HERDR_*~ 断言改为 ~TORCHO_*~、~CARGO_BIN_EXE_herdr~ 改为 ~CARGO_BIN_EXE_torcho_core~，并移除 ~NOT_HERDR_HANDSHAKE!~ 旧字面量；测试验证 ~hc~ 保持原名、~herdr-core~ 仅为本地软链别名且无第二份二进制。
 
-** 第四波：文档、技能手册与历史规划文档
+** Wave 3：Schema、命令文档与回归门禁
 
-替换 ~README.md~、~AGENTS.md~、~CHANGELOG.md~、~docs/**~、~crates/herdr-core/src/help.txt~、内置手册 ~src/skill/*.md~ 与 ~skills/herdr-core/SKILL.md~ 中的旧名称、路径示例、命令示例与配置根说明，并重新生成 ~docs/commands.md~。~CONTRIBUTING.md~、~SECURITY.md~ 与 ~CHANGELOG.md~ 中的上游 issue/security 链接改为本仓地址或归入待确认的“来源说明”豁免。历史规划文档（~.torcho/tspec/**~，1171 处/66 文件）不承载运行行为：建议将上游 fork 事实集中到唯一来源说明后，对仍属当前有效规格的 ~.torcho/tspec/specs/**~ 做机械改名，归档 changes 中的旧引用按所有者裁定选择“整体保留为历史记录”或“统一改名”。每一波以 ~git grep -i herdr~ 对允许清单外零命中作为完成门禁，允许清单至少包含 LICENSE、~THIRD-PARTY-NOTICES~、~distribution/notices/**~、~vendor/**~ 与所有者确认的致谢/来源说明行。
+重新生成 ~schema/hc.openrpc.json~ 与 ~docs/commands.md~，新增 debrand 回归测试：在受控文件中检索 ~herdr~（忽略大小写）只允许出现在 ~LICENSE~、~THIRD-PARTY-NOTICES~、~distribution/notices/**~、~licenses/~、~vendor/~、~README.md~ fork 致谢段与历史规划归档；同时验证安装目录只有一份规范二进制，本地 ~herdr-core~ 软链解析到同一文件，~hc~ 与 ~torcho~ 入口不变。
 
-* 单份安装与 herdr-core 别名的边界建议
+** Wave 4：所有者执行的 macOS 签名包替换与 TCC 重授权
 
-建议在任何时刻只保留一份 ~torcho-core~ 安装产物与一个规范入口：Unix 上 ~$bin/torcho-core~ 与同目录的 ~torcho~，macOS 上唯一 ~Torcho Core.app~（入口 ~Contents/MacOS/torcho-core~），Windows 上 ~%LOCALAPPDATA%\\Programs\\torcho-core~ 内的 ~torcho-core.exe~ 与 ~torcho.exe~。更新、回滚、重启、签名、卸载与路径探测只作用于这份规范产物，不复制第二份二进制、不建立第二个 ~.app~、不产生第二个 bundle identifier、不写第二份配置根。
+~Torcho Core.app~ 的签名包替换受 macOS TCC 限制：更换 bundle 标识与签名路径后，系统会撤销或要求重新授予辅助功能、屏幕录制等隐私权限，不能由自动代理在后台完成。主人须在自有终端中执行签名安装/替换步骤，确认 ~Torcho Core.app~ 的标识为 ~dev.torcho.core~、旧 ~Herdr Core.app~ 不被安装器保留为第二份应用、随后按 ~docs/macos-tcc.md~ 重新授予 TCC 权限；回滚与重启只针对同一份规范安装。
 
-别名只允许是指向规范二进制的符号链接（Windows 使用不复制文件的链接/转发机制），解析后的真实路径与 inode 必须与规范入口一致。仓内安装器保留 ~hc -> torcho-core~ 与 ~hc -> torcho-core.exe~ 别名；~herdr-core~ 别名与“仓内零 herdr”约束冲突，建议不由 ~torcho-core~ 安装器书写该字面量，而由所有者本机 dotfiles 或本地包装层创建指向同一份已安装 ~torcho-core~ 的符号链接（例如本地 ~herdr-core -> $bin/torcho-core~）。这样更新规范二进制后别名自动指向新版本，系统中始终只有一个 ~torcho-core~ 可执行文件，也无重复安装目录。如果所有者要求安装器直接创建 ~herdr-core~ 别名，则需在“仓内零 herdr”约束上给出唯一例外，并同步在安装、回滚、测试与文档中固定该字面量。
+** ~torcho-app~ 独立仓边界
 
-* 验收与门禁
+~torcho-app~ 的 ~crates/herdr-shell~ -> ~crates/torcho-shell~、~torcho-app.app~ / ~dev.torcho.app~、配置根 ~.config/torcho-app~、JS 模块 ~"herdr"~ -> ~"torcho"~ 与 ~herdr.*~ -> ~torcho.*~ 由独立仓和独立波次执行，不进入本仓 tasks.org 的叶子文件集；本变更只固定跨仓共享的命名契约与验证门禁。
 
-每波实施时需通过对应单元测试、集成测试、安装隔离测试与发布清单断言（包含 ~distribution~、~macos_distribution~、~install_local_token~、~config_cli~、~skill~、~cli_docs~ 与自动化打包工作流测试），并在隔离的 ~XDG_CONFIG_HOME~ / ~HOME~ 下验证安装后 ~find~ 与 ~readlink~ 只存在一份规范二进制及预期别名。最终验收以受控文件全量检索 ~herdr~（忽略大小写）仅允许在 LICENSE、第三方许可/通知文件、vendor 与经所有者确认的致谢/来源说明行内命中；本机实际路径中 ~herdr-core~ 别名解析到与 ~torcho-core~ 相同的文件，旧版原版安装路径不存在第二份可执行文件。
+* 单份安装与别名边界
 
-* 待拍板命名项
+任何时刻系统中只保留一份 ~torcho-core~ 安装产物与一个规范入口：Unix 上 ~$bin/torcho-core~ 与同目录的 ~torcho~，macOS 上唯一 ~Torcho Core.app~（入口 ~Contents/MacOS/torcho-core~），Windows 上 ~torcho-core.exe~ 与 ~torcho.exe~ 位于单一 ~torcho-core~ 安装目录。更新、回滚、重启、签名与卸载只作用于这份规范产物，不复制第二份二进制、不建立第二个 ~.app~、不产生第二份配置根。
 
-1. *运行时二进制名与别名*：推荐规范名 ~torcho-core~（保留 ~torcho~ 作为同包编排 CLI 与 ~hc~ 短别名）；是否保留 ~hc~ 双入口，以及 ~herdr-core~ 别名由本地 dotfiles 维护（推荐）还是由安装器显式创建。
-2. *macOS 应用包名与标识*：推荐 ~Torcho Core.app~ 与 ~dev.torcho.core~；~torcho~ CLI 的签名标识使用 ~dev.torcho.torcho~ 还是统一到 ~dev.torcho.core~ 下需要确认。
-3. *核心配置根去向*：候选为独立 ~.config/torcho-core~（推荐，避免与现有 ~.config/torcho/config.toml~ 的 peer/roles 政策配置混用）或合并入现有 ~.config/torcho/~；是否按设计原则做一次性干净切断（无自动迁移）也需要确认。
-4. *历史规划文档与上游链接*：~.torcho/tspec/changes/**~ 的 1171 处旧名是否属于“历史归档不清理”或“需统一改写”；~README.md~、~AGENTS.md~、~CONTRIBUTING.md~、~SECURITY.md~、~CHANGELOG.md~ 与旧 *-fork 提案中的 ~herdrdev/herdr~ 链接是否全部纳入致谢豁免。
-5. *环境变量与签名身份*：~HERDR_MAC_SIGN_IDENTITY~ 是直接删除并统一到 ~TORCHO_CODESIGN_IDENTITY~ / ~TORCHO_LOCAL_SIGN_IDENTITY~（推荐），还是改名为 ~TORCHO_MAC_SIGN_IDENTITY~；~HERDR_APP_*~、~HERDR_SIDEBAR_BUNDLE~、~HERDR_RELEASES_URL~、~HERDR_HANDSHAKE~ 仅存于测试或历史提案，是否随本变更一并清除。
-6. *Windows 与打包路径细节*：Windows 安装目录 ~%LOCALAPPDATA%\\Programs\\torcho-core~、归档名 ~torcho-core-*.tar.gz/.zip~ 与数据目录 ~.local/share/torcho-core~ 的最终拼写，以及 ~hc~ 别名在 Windows 上采用符号链接、硬链接还是转发脚本。
+仓内安装器维护 ~hc -> torcho-core~（Unix）与 ~hc -> torcho-core.exe~（Windows）别名；~herdr-core~ 仅作为指向同一份规范安装的软链别名存在于本机环境，由主人本地 dotfiles/本地命令维护，不由仓内脚本写入该字面量，从而同时满足“仓内除豁免外零 herdr”和“本机只安装一份 torcho-core”。更新规范二进制后软链自动指向新版本；alias 解析后的真实路径与文件身份必须与规范入口一致。
+
+* 规划门禁与后续步骤
+
+本提交只新增提案、设计、delta 规格与 ~leaf-v1~ 任务图，不改业务代码、脚本、Schema 或任何生产文件，也不运行 Cargo。~tspec change validate torcho-debrand-herdr --strict --full~ 通过（0 errors / 0 warnings）并保持任务图 ~Diagnostics: none~。实施前请所有者确认 ~design.org~ 与 delta 规格；~Torcho Core.app~ 的最终签名替换与 TCC 重授权按 Wave 4 由主人在自有终端执行。
