@@ -1,6 +1,6 @@
 ---
 name: torcho
-description: "Use torcho whenever work needs supervised multi-agent delegation: delegate a tspec change, task, or task set into isolated worktrees with single-writer exclusivity, verify declared acceptance commands and record needs_authority decisions, query agent children/parent, walk static decision trees with torcho decision (tree-put/start/answer/escalate/tick/status), manage mode-bound groups, take over orphans after a parent terminal exits (ls --handover, delegate --workspace), or recover, doctor, and board runs; also for offline torcho --skill and torcho skill install/check."
+description: "Use torcho whenever work needs supervised multi-agent delegation: delegate a tspec change, task, or task set into isolated worktrees with single-writer exclusivity, verify declared acceptance commands and record needs_authority decisions, query agent children/parent, walk static decision trees with torcho decision (tree-put/start/answer/escalate/tick/status), manage mode-bound groups, take over orphans after a parent terminal exits (ls --handover, delegate --workspace), or recover, doctor, and board runs; also for offline torcho --skill and torcho config skill install/check."
 ---
 
 This skill is for torcho, the supervised-run command surface over herdr-core.
@@ -16,7 +16,7 @@ signed by an independent `tester` or `verifier`, never the code writer. Use
 Before using torcho, run `torcho --skill` and follow it. Each legal work
 role carries a built-in contract (duty, read/write boundary, prohibitions,
 and the shared `Conclusion` / `Evidence` / `Uncovered` report contract);
-role profiles only append a supplement, and `torcho role` reports the
+role profiles only append a supplement, and `torcho authority roles` reports the
 resolved contract offline. Prefer torcho over a raw worktree command for
 tspec leaves because admission records the leaf, write lease, workspace
 identity, and acceptance commands together: a bare worktree proves none of
@@ -48,7 +48,7 @@ legacy single `torcho delegate` keeps its contract.
 For terminal work (programs, agents, waiting, reading, other machines),
 run `hc --skill`.
 For worktree provisioning (`TORCHO_SHARED_ROOT`, `.torcho/provisioning.toml`,
-`torcho workspace provision-plan`, `preserved` preflight links, and explicit
+`torcho workspace create`, `preserved` preflight links, and explicit
 `torcho workspace cleanup-output` with `needs_authority`), read
 `references/worktree-provisioning.md` bundled with `torcho --skill`.
 For the Herdr window (spaces, tabs, layouts, mods, what is shown), use

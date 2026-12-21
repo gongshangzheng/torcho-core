@@ -194,7 +194,7 @@ fn the_install_script_installs_and_then_updates_without_stopping_anything() {
     assert!(first.contains("installed"), "{first}");
     assert!(first.contains(".agents/skills/torcho"), "the skill refresh names the global target: {first}");
     assert!(bin.join("herdr-core").is_file() && bin.join("hc").is_symlink() && bin.join("torcho").is_file());
-    let skill = s.program(bin.join("torcho")).args(["skill", "check", "--global"]).output().unwrap();
+    let skill = s.program(bin.join("torcho")).args(["config", "skill", "check", "--global"]).output().unwrap();
     assert!(skill.status.success(), "a fresh install refreshes the global skill: {skill:?}");
     assert!(s.root.join(".agents/skills/torcho/SKILL.md").is_file());
     if cfg!(target_os = "macos") {
@@ -768,7 +768,7 @@ fn public_install_scripts_use_github_releases_and_refresh_skills() {
         assert!(text.contains("/download/v"), "{name} reads the versioned manifest path");
         assert!(text.contains("HC_INSTALL_NO_SKILL"), "{name} has the skill opt-out");
         assert!(
-            text.contains("skill install --global") && text.contains("skill check --global"),
+            text.contains("config skill install --global") && text.contains("config skill check --global"),
             "{name} refreshes and checks the skill"
         );
         assert!(!text.contains("releases.herdr.dev"), "{name} no longer names the old default");

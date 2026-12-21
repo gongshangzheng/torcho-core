@@ -27,13 +27,13 @@ and writes no files; it reports findings with citations through the shared
 report contract. Roles remain a closed set; undeclared or custom role words are
 refused.
 
-`torcho role <role>` reports the resolved role contract and profile for one
+`torcho authority roles <role>` reports the resolved role contract and profile for one
 work role offline (no core connection, no token): source path and level, the
 effective body (built-in contract plus profile supplement), effective
 permission, lifecycle defaults, skill entries with resolved paths, the
 orchestration operations the effective permission permits and denies, and the
 delegation matrix (`delegation.may_delegate`, `delegation.targets`, and the
-architect's `delegation.guidance`). `torcho role` with no role lists all ten
+architect's `delegation.guidance`). `torcho authority roles` with no role lists all ten
 roles; `--checkout <path>` reads the profiles of another checkout and `--json`
 emits the same facts structured. A missing profile still shows the built-in
 contract body with profile source `none`.
@@ -53,7 +53,7 @@ work, while direct delegation stays permitted. A planner may delegate only
 `executor`, `reviewer`, `explorer`, `tester`, `writer`, `researcher`, or
 `worker`; it cannot delegate `planner`, `architect`, or `coordinator`. Only a
 coordinator may reuse a workspace with `--workspace`. The effective permission recorded at admission governs
-both the RPC role gate and `torcho role` output, so lowering a planner or
+both the RPC role gate and `torcho authority roles` output, so lowering a planner or
 architect profile to `reviewer` or `worker` removes
 `delegate` and `workspace.create` while preserving the work role and lifecycle
 defaults.
@@ -133,7 +133,7 @@ grant or expand authority. Permissions follow three tiers: `allow` proceeds,
 (`human` or explicitly authorized `agent`) and grants only a single-use scoped
 temporary grant upon approval, and `deny` returns `permission_denied`
 immediately and cannot be requested. Use `torcho authority` (`list`, `revoke`, `approve`, `role-switch`, `snapshot`),
-`torcho role --role-file <path>`, and `torcho role --role-json <json>` to inspect
+`torcho authority roles --role-file <path>`, and `torcho authority roles --role-json <json>` to inspect
 or manage grants and templates. `.torcho/` is gitignored by default (users who track planning specs may add `!.torcho/tspec/` to their own `.gitignore`; torcho itself never edits `.gitignore`);
 `.torcho/groups/` holds readable message history only, while runtime cursors,
 locks, inboxes, and credentials stay in `~/.local/state/herdr-core/`.

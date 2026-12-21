@@ -168,8 +168,8 @@ fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
         "--role",
         "## Work roles and profiles",
         "| Work role | Permission ceiling |",
-        "torcho role",
-        "torcho role planner --json",
+        "torcho authority roles",
+        "torcho authority roles planner --json",
         "--checkout <path>",
         "invalid_role_profile",
         "role_skill_not_found",
@@ -246,7 +246,7 @@ fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
         "<checkout>/.torcho/roles/<role>.md",
         "invalid_role_profile",
         "role_skill_not_found",
-        "torcho role <role>",
+        "torcho authority roles <role>",
         "--checkout <path>",
         "<state>/orchestration/roles/<run_id>.md",
         "template body, role body, task text",
@@ -361,7 +361,7 @@ fn worktree_provisioning_reference_documents_provisioning_and_cleanup_contracts(
         "preserved",
         "advisory_diagnostics",
         "git worktree remove",
-        "torcho workspace provision-plan",
+        "torcho workspace create",
         "torcho workspace cleanup-output",
         "DiscardAuthorization",
         "needs_authority",
@@ -458,7 +458,10 @@ fn supervision_manual_install_section_is_conditional() {
     ] {
         assert!(SKILL.contains(needle), "conditional install section misses {needle:?}");
     }
-    assert!(!SKILL.contains("torcho skill install --global"), "install section is not an unconditional command list");
+    assert!(
+        !SKILL.contains("torcho config skill install --global"),
+        "install section is not an unconditional command list"
+    );
 }
 
 #[test]
@@ -593,7 +596,7 @@ fn supervision_manual_limits_description_pointers_and_reference_details() {
         "delegate --workspace",
         "board",
         "torcho --skill",
-        "torcho skill install/check",
+        "torcho config skill install/check",
         "--direct",
         "no tspec change",
         "planner",
@@ -812,7 +815,7 @@ fn install_and_check_manifests(target: &Path) {
     let manifest_bytes = fs::read(target.join(".verbatim-manifest.json")).unwrap();
     assert!(manifest_bytes.ends_with(b"\n"), "manifest ends with a trailing newline");
     let manifest: Value = serde_json::from_slice(&manifest_bytes).unwrap();
-    assert_eq!(manifest["command"], "torcho skill install");
+    assert_eq!(manifest["command"], "torcho config skill install");
     assert_eq!(manifest["version"], 1);
     let files = manifest["files"].as_object().unwrap();
     assert_eq!(files.len(), REFERENCES.len() + 1);
@@ -825,7 +828,7 @@ fn install_and_check_manifests(target: &Path) {
     let source = SKILL;
     let installed = fs::read_to_string(target.join("SKILL.md")).unwrap();
     let digest = sha256_hex(source.as_bytes());
-    let header = format!("<!-- managed-by: torcho skill install; sha256:{digest} -->");
+    let header = format!("<!-- managed-by: torcho config skill install; sha256:{digest} -->");
     assert_eq!(installed.matches(&header).count(), 1, "one managed header");
     assert_eq!(installed.lines().nth(4), Some(header.as_str()), "header follows the frontmatter");
     assert!(installed.starts_with("---\nname: torcho\n"));
@@ -871,12 +874,12 @@ fn torcho_skill_prints_supervision_source_offline() {
 #[test]
 fn torcho_skill_install_global_writes_managed_tree_without_symlinks() {
     let scratch = Scratch::new("global");
-    let out = scratch.run(&["skill", "install", "--global"]);
+    let out = scratch.run(&["config", "skill", "install", "--global"]);
     assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
     let value = stdout_json(&out);
     let target = scratch.target(true);
     assert_eq!(value["scope"], "global");
-    assert_eq!(value["command"], "torcho skill install");
+    assert_eq!(value["command"], "torcho config skill install");
     assert_eq!(value["target"], target.display().to_string());
     let files: Vec<&str> = value["files"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
     assert_eq!(files, TARGET_FILES);
@@ -902,7 +905,7 @@ fn torcho_skill_install_global_writes_managed_tree_without_symlinks() {
     scratch.assert_offline();
 
     let before = snapshot(&target);
-    let again = scratch.run(&["skill", "install", "--global"]);
+    let again = scratch.run(&["config", "skill", "install", "--global"]);
     assert!(again.status.success(), "stderr: {}", String::from_utf8_lossy(&again.stderr));
     assert_eq!(snapshot(&target), before, "manifest and payload bytes are deterministic");
 }
@@ -910,7 +913,7 @@ fn torcho_skill_install_global_writes_managed_tree_without_symlinks() {
 #[test]
 fn torcho_skill_install_project_writes_only_the_project_and_keeps_unmanaged_files() {
     let scratch = Scratch::new("project");
-    let out = scratch.run(&["skill", "install"]);
+    let out = scratch.run(&["config", "skill", "install"]);
     assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
     let value = stdout_json(&out);
     let target = scratch.target(false);
@@ -921,11 +924,11 @@ fn torcho_skill_install_project_writes_only_the_project_and_keeps_unmanaged_file
 
     let unmanaged = target.join("notes.md");
     fs::write(&unmanaged, "keep me\n").unwrap();
-    let again = scratch.run(&["skill", "install"]);
+    let again = scratch.run(&["config", "skill", "install"]);
     assert!(again.status.success(), "stderr: {}", String::from_utf8_lossy(&again.stderr));
     assert_eq!(fs::read_to_string(&unmanaged).unwrap(), "keep me\n", "install keeps unmanaged files");
 
-    let check = scratch.run(&["skill", "check"]);
+    let check = scratch.run(&["config", "skill", "check"]);
     assert!(check.status.success(), "stderr: {}", String::from_utf8_lossy(&check.stderr));
     assert_eq!(stdout_json(&check)["ok"], true, "check ignores unmanaged files");
     assert_eq!(fs::read_to_string(&unmanaged).unwrap(), "keep me\n");
@@ -936,7 +939,7 @@ fn torcho_skill_install_project_writes_only_the_project_and_keeps_unmanaged_file
 fn torcho_skill_install_global_without_home_writes_nothing() {
     for empty in [false, true] {
         let scratch = Scratch::new(if empty { "empty-home" } else { "unset-home" });
-        let mut cmd = scratch.command(&["skill", "install", "--global"]);
+        let mut cmd = scratch.command(&["config", "skill", "install", "--global"]);
         if empty {
             cmd.env("HOME", "");
         } else {
@@ -955,16 +958,16 @@ fn torcho_skill_install_global_without_home_writes_nothing() {
 fn torcho_skill_global_falls_back_to_userprofile_and_refuses_without_both() {
     let scratch = Scratch::new("userprofile");
     let profile = scratch.root.join("profile");
-    let mut cmd = scratch.command(&["skill", "install", "--global"]);
+    let mut cmd = scratch.command(&["config", "skill", "install", "--global"]);
     cmd.env_remove("HOME").env("USERPROFILE", &profile);
     let out = cmd.output().unwrap();
     assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
     let target = profile.join(".agents/skills/torcho");
     install_and_check_manifests(&target);
-    let mut check = scratch.command(&["skill", "check", "--global"]);
+    let mut check = scratch.command(&["config", "skill", "check", "--global"]);
     check.env_remove("HOME").env("USERPROFILE", &profile);
     assert!(check.output().unwrap().status.success());
-    let mut neither = scratch.command(&["skill", "install", "--global"]);
+    let mut neither = scratch.command(&["config", "skill", "install", "--global"]);
     neither.env_remove("HOME").env_remove("USERPROFILE");
     let out = neither.output().unwrap();
     assert!(!out.status.success(), "global install must refuse without HOME and USERPROFILE");
@@ -975,10 +978,10 @@ fn torcho_skill_global_falls_back_to_userprofile_and_refuses_without_both() {
 #[test]
 fn torcho_skill_check_passes_after_install_and_writes_nothing() {
     let scratch = Scratch::new("check-ok");
-    assert!(scratch.run(&["skill", "install", "--global"]).status.success());
+    assert!(scratch.run(&["config", "skill", "install", "--global"]).status.success());
     let target = scratch.target(true);
     let before = snapshot(&target);
-    let out = scratch.run(&["skill", "check", "--global"]);
+    let out = scratch.run(&["config", "skill", "check", "--global"]);
     assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
     let value = stdout_json(&out);
     assert_eq!(value["ok"], true);
@@ -997,12 +1000,12 @@ fn torcho_skill_check_passes_after_install_and_writes_nothing() {
 #[test]
 fn torcho_skill_check_reports_tampered_file_as_differing() {
     let scratch = Scratch::new("tamper");
-    assert!(scratch.run(&["skill", "install", "--global"]).status.success());
+    assert!(scratch.run(&["config", "skill", "install", "--global"]).status.success());
     let target = scratch.target(true);
     let boundary = target.join("references/agent-skill-boundaries.org");
     fs::write(&boundary, format!("{BOUNDARIES}tampered\n")).unwrap();
     let before = snapshot(&target);
-    let out = scratch.run(&["skill", "check", "--global"]);
+    let out = scratch.run(&["config", "skill", "check", "--global"]);
     assert!(!out.status.success(), "drift exits non-zero");
     assert_eq!(out.status.code(), Some(1));
     let value = stdout_json(&out);
@@ -1019,12 +1022,12 @@ fn torcho_skill_check_reports_tampered_file_as_differing() {
 #[test]
 fn torcho_skill_check_reports_deleted_file_as_missing_and_keeps_it_deleted() {
     let scratch = Scratch::new("missing");
-    assert!(scratch.run(&["skill", "install", "--global"]).status.success());
+    assert!(scratch.run(&["config", "skill", "install", "--global"]).status.success());
     let target = scratch.target(true);
     let skill = target.join("SKILL.md");
     fs::remove_file(&skill).unwrap();
     let before = snapshot(&target);
-    let out = scratch.run(&["skill", "check", "--global"]);
+    let out = scratch.run(&["config", "skill", "check", "--global"]);
     assert!(!out.status.success(), "missing file exits non-zero");
     assert_eq!(out.status.code(), Some(1));
     let value = stdout_json(&out);
@@ -1042,7 +1045,7 @@ fn torcho_skill_check_reports_deleted_file_as_missing_and_keeps_it_deleted() {
 #[test]
 fn torcho_skill_check_reports_manifest_digest_drift_even_when_payloads_match() {
     let scratch = Scratch::new("manifest-drift");
-    assert!(scratch.run(&["skill", "install"]).status.success());
+    assert!(scratch.run(&["config", "skill", "install"]).status.success());
     let target = scratch.target(false);
     let manifest_path = target.join(".verbatim-manifest.json");
     let text = fs::read_to_string(&manifest_path).unwrap();
@@ -1050,7 +1053,7 @@ fn torcho_skill_check_reports_manifest_digest_drift_even_when_payloads_match() {
     let old_digest = manifest["files"]["SKILL.md"].as_str().unwrap().to_string();
     let new_digest = format!("{}{}", if old_digest.starts_with('0') { '1' } else { '0' }, &old_digest[1..]);
     fs::write(&manifest_path, text.replace(&old_digest, &new_digest)).unwrap();
-    let out = scratch.run(&["skill", "check"]);
+    let out = scratch.run(&["config", "skill", "check"]);
     assert!(!out.status.success());
     let value = stdout_json(&out);
     assert_eq!(value["ok"], false);
@@ -1071,12 +1074,12 @@ fn torcho_skill_check_reports_manifest_digest_drift_even_when_payloads_match() {
 #[test]
 fn torcho_skill_check_reports_unreadable_file() {
     let scratch = Scratch::new("unreadable");
-    assert!(scratch.run(&["skill", "install"]).status.success());
+    assert!(scratch.run(&["config", "skill", "install"]).status.success());
     let target = scratch.target(false);
     let boundary = target.join("references/agent-skill-boundaries.org");
     fs::remove_file(&boundary).unwrap();
     fs::create_dir(&boundary).unwrap();
-    let out = scratch.run(&["skill", "check"]);
+    let out = scratch.run(&["config", "skill", "check"]);
     assert!(!out.status.success());
     let value = stdout_json(&out);
     assert_eq!(value["ok"], false);
@@ -1100,8 +1103,8 @@ fn install_local_refreshes_global_skill_through_installed_torcho_before_restart(
     let torcho_installed = script.find("mv -f \"$bin/torcho.new\" \"$bin/torcho\"").unwrap();
     let backup = script.find("cp -R \"$skill_dir\" \"$backup/torcho-skill\"").unwrap();
     let absent = script.find(": > \"$backup/torcho-skill.absent\"").unwrap();
-    let install = script.find("\"$bin/torcho\" skill install --global").unwrap();
-    let check = script.find("\"$bin/torcho\" skill check --global").unwrap();
+    let install = script.find("\"$bin/torcho\" config skill install --global").unwrap();
+    let check = script.find("\"$bin/torcho\" config skill check --global").unwrap();
     let restart = script.find("sh scripts/restart-core.sh").unwrap();
     assert!(
         torcho_installed < backup && backup < install && install < check && check < restart,

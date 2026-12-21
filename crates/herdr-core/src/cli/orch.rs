@@ -4,12 +4,11 @@
 //! the next command, never a bare message.
 
 use super::role::RoleArgs;
-use super::skill::SkillAction;
 use super::{Out, call, fail, print, to};
 use crate::api::{
     DelegateParams, HandoffCancelParams, HandoffGetParams, HandoffLaunchParams, HandoffRequestParams, RunIdParams,
     RunListParams, RunRecoverParams, RunReportParams, RunSendParams, RunWaitParams, WorkspaceCleanupOutputParams,
-    WorkspaceCreateParams, WorkspaceMergeParams, WorkspaceProvisionPlanParams, WorkspaceRemoveParams,
+    WorkspaceCreateParams, WorkspaceMergeParams, WorkspaceRemoveParams,
 };
 use crate::client;
 use crate::paths::Paths;
@@ -54,9 +53,9 @@ enum Cmd {
     /// Kill the terminal bound to a run.
     Kill(RunIdParams),
     /// Record a report disposition for one attempt. Never verifies.
-    Report(RunReportParams),
+    Report(ReportArgs),
     /// Reconcile the whole layer: prints a plan by default, --apply acts.
-    Recover(RunRecoverParams),
+    Recover(RecoverArgs),
     /// Repository workspaces.
     Workspace {
         #[command(subcommand)]
@@ -68,8 +67,6 @@ enum Cmd {
     Doctor(DoctorArgs),
     /// Host and environment identity.
     Id,
-    /// Show one work role's permissions, lifecycle defaults, delegation targets, and profile. No ROLE lists all nine.
-    Role(RoleArgs),
     /// Inspect grants, revoke chains, approve one-time Ask requests, or switch agent roles.
     Authority {
         #[command(subcommand)]
@@ -100,11 +97,6 @@ enum Cmd {
         #[command(subcommand)]
         action: HandoffCmd,
     },
-    /// Print, install, or verify the built-in torcho skill.
-    Skill {
-        #[command(subcommand)]
-        action: SkillAction,
-    },
     /// Inspect optional components, check logical policy digests, or sync peers.
     Config(super::config::ConfigArgs),
 }
@@ -113,14 +105,12 @@ enum Cmd {
 enum WorkspaceCmd {
     /// Register a repository and create a workspace branch worktree.
     Create(WorkspaceCreateParams),
-    /// Compute the read-only provisioning plan for a candidate workspace without mutating disk.
-    ProvisionPlan(WorkspaceProvisionPlanParams),
     /// List registered repositories and workspaces.
     Ls,
     /// Evaluate worktree preflight snapshots in bulk without mutating anything.
     Preflight(WorkspacePreflightBatchArgs),
     /// Merge a workspace branch into the main checkout.
-    Merge(WorkspaceMergeParams),
+    Merge(WorkspaceMergeArgs),
     /// Remove a workspace after a passing preflight in the same call.
     Remove(WorkspaceRemoveParams),
     /// Explicitly clean up an unreferenced external `per-task` output directory with DiscardAuthorization.
@@ -233,6 +223,8 @@ fn handoff_request_params(args: HandoffRequestArgs) -> Result<HandoffRequestPara
 
 #[derive(Subcommand)]
 enum AuthorityCmd {
+    /// Show one work role's permissions, lifecycle defaults, delegation targets, and profile. No ROLE lists all nine.
+    Roles(RoleArgs),
     /// List active and historical permission grants and optional read-only snapshot.
     List(AuthorityListArgs),
     /// Cascade-revoke a grant and derived grants, preserving uncertain in-flight effects.
@@ -311,6 +303,33 @@ struct AuthorityRoleSwitchArgs {
 struct AuthoritySnapshotArgs {
     /// Principal selector as `human:<id>` or `agent:<uuid>`.
     pub principal: String,
+}
+
+#[derive(clap::Args)]
+struct WorkspaceMergeArgs {
+    #[command(flatten)]
+    params: WorkspaceMergeParams,
+    /// After a successful merge, run preflight and remove the workspace worktree.
+    #[arg(long)]
+    remove: bool,
+}
+
+#[derive(clap::Args)]
+struct ReportArgs {
+    #[command(flatten)]
+    params: RunReportParams,
+    /// Print the full run view instead of the one-line summary.
+    #[arg(long)]
+    full: bool,
+}
+
+#[derive(clap::Args)]
+struct RecoverArgs {
+    #[command(flatten)]
+    params: RunRecoverParams,
+    /// Print the full recovery verdicts instead of the one-line summary.
+    #[arg(long)]
+    full: bool,
 }
 
 #[derive(clap::Args)]
@@ -490,8 +509,7 @@ fn env_token() -> Option<String> {
 
 fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
     let cmd = match cmd {
-        Cmd::Skill { action } => return super::skill::run(action, json),
-        Cmd::Role(args) => return super::role::run(args, json),
+        Cmd::Authority { action: AuthorityCmd::Roles(args) } => return super::role::run(args, json),
         Cmd::Config(args) => return super::config::run(args, json),
         other => other,
     };
@@ -552,14 +570,18 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
         }
         Cmd::Wait(p) => one(&paths, "run.wait", to(&p))?,
         Cmd::Kill(p) => one(&paths, "run.kill", to(&p))?,
-        Cmd::Report(p) => one(&paths, "run.report", to(&p))?,
-        Cmd::Recover(p) => one(&paths, "run.recover", to(&p))?,
+        Cmd::Report(args) => {
+            let r = call(&paths, "run.report", with_caller(&paths, to(&args.params)))?;
+            let human = if args.full { pretty_json(&r) } else { describe_report(&r) };
+            Out { human, json: r }
+        }
+        Cmd::Recover(args) => {
+            let r = call(&paths, "run.recover", with_caller(&paths, to(&args.params)))?;
+            let human = if args.full { pretty_json(&r) } else { describe_recover(&r) };
+            Out { human, json: r }
+        }
         Cmd::Workspace { action } => match action {
             WorkspaceCmd::Create(p) => one(&paths, "workspace.create", to(&p))?,
-            WorkspaceCmd::ProvisionPlan(p) => {
-                let r = call(&paths, "workspace.provision_plan", with_caller(&paths, to(&p)))?;
-                Out { human: super::output::describe_provision_plan(&r), json: r }
-            }
             WorkspaceCmd::Ls => one(&paths, "workspace.list", json!({}))?,
             WorkspaceCmd::Preflight(p) => {
                 let params = add_auth_keys(json!({"worktree_uuids": p.worktree_uuids}));
@@ -568,7 +590,34 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
                 let payload = cli_items_payload(&r, single);
                 Out { human: describe_workspace_preflight_batch(&payload, single), json: payload }
             }
-            WorkspaceCmd::Merge(p) => one(&paths, "workspace.merge", to(&p))?,
+            WorkspaceCmd::Merge(args) => {
+                if !args.remove {
+                    one(&paths, "workspace.merge", to(&args.params))?
+                } else {
+                    let mut params = args.params;
+                    let target = match params.target_branch.clone() {
+                        Some(target) => target,
+                        None => current_git_branch(&params.main_checkout)?,
+                    };
+                    if params.target_branch.is_none() {
+                        params.target_branch = Some(target.clone());
+                    }
+                    let mut merged = call(&paths, "workspace.merge", with_caller(&paths, to(&params)))?;
+                    let remove = WorkspaceRemoveParams {
+                        workspace_id: params.workspace_id,
+                        target,
+                        caller: None,
+                        coordinator_token: None,
+                        run_capability: None,
+                        run_generation: None,
+                    };
+                    let removed = call(&paths, "workspace.remove", with_caller(&paths, to(&remove)))?;
+                    if let Some(map) = merged.as_object_mut() {
+                        map.insert("removed".into(), removed);
+                    }
+                    json_out(merged)
+                }
+            }
             WorkspaceCmd::Remove(p) => one(&paths, "workspace.remove", to(&p))?,
             WorkspaceCmd::CleanupOutput(p) => {
                 let r = call(&paths, "workspace.cleanup_output", with_caller(&paths, to(&p)))?;
@@ -590,15 +639,66 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
         Cmd::Id => id(&paths)?,
         Cmd::Authority { action } => run_authority(&paths, action)?,
         Cmd::Swarm { action } => return super::swarm::run(&paths, action),
-        Cmd::Role(_) => unreachable!("role returns before resolving paths"),
-        Cmd::Skill { .. } => unreachable!("skill commands return before resolving paths"),
         Cmd::Config(_) => unreachable!("config commands return before resolving paths"),
     };
     Ok((Some(out), 0))
 }
 
 fn json_out(value: Value) -> Out {
-    Out { human: serde_json::to_string_pretty(&value).unwrap_or_default(), json: value }
+    Out { human: pretty_json(&value), json: value }
+}
+
+fn pretty_json(value: &Value) -> String {
+    serde_json::to_string_pretty(value).unwrap_or_default()
+}
+
+fn current_git_branch(main_checkout: &str) -> Result<String, RpcError> {
+    let out = std::process::Command::new("git")
+        .args(["-C", main_checkout, "symbolic-ref", "--quiet", "--short", "HEAD"])
+        .output()
+        .map_err(|error| {
+            RpcError::new(
+                "unavailable",
+                format!("cannot read the checked-out branch of {main_checkout}: {error}"),
+                "pass --target-branch <branch>",
+            )
+        })?;
+    let branch = String::from_utf8(out.stdout)
+        .map_err(|error| RpcError::invalid_params(format!("git printed a non-UTF-8 branch: {error}")))?
+        .trim()
+        .to_string();
+    if !out.status.success() || branch.is_empty() {
+        return Err(RpcError::new(
+            "unavailable",
+            format!("{main_checkout} is not on a branch"),
+            "check out the target branch or pass --target-branch <branch>",
+        ));
+    }
+    Ok(branch)
+}
+
+fn describe_report(result: &Value) -> String {
+    let run_id = result["run_id"].as_str().unwrap_or("?");
+    let attempt = result["attempt"].as_u64().unwrap_or(1);
+    let status = result["report_status"].as_str().unwrap_or("unknown");
+    let location = result["report_location"]
+        .as_str()
+        .filter(|location| !location.is_empty())
+        .map(|location| format!(" at {location}"))
+        .unwrap_or_default();
+    format!("report {run_id} attempt {attempt}: {status}{location}")
+}
+
+fn describe_recover(result: &Value) -> String {
+    let verdicts = result["verdicts"].as_array();
+    let list = verdicts.map(Vec::as_slice).unwrap_or(&[]);
+    let anomalies = list.iter().filter(|verdict| verdict["class"].as_str() != Some("intact")).count();
+    let changed = result["changed"].as_bool().unwrap_or(false);
+    let changed_verdicts = list.iter().filter(|verdict| verdict["changed"] == true).count();
+    if anomalies == 0 && !changed && changed_verdicts == 0 {
+        return "ok: nothing to recover".into();
+    }
+    format!("recover: {} verdict(s), {} anomaly(ies), {} changed", list.len(), anomalies, changed_verdicts)
 }
 
 pub(super) fn cli_items_payload(result: &Value, single: bool) -> Value {
@@ -1014,6 +1114,7 @@ fn run_authority(paths: &Paths, action: AuthorityCmd) -> Result<Out, RpcError> {
     let dir = paths.state.join(crate::orchestration::DIR);
     let now = crate::runtime::now_ms();
     match action {
+        AuthorityCmd::Roles(_) => unreachable!("roles returns before resolving paths"),
         AuthorityCmd::List(args) => {
             let principal = args.principal.as_deref().map(parse_principal).transpose()?;
             let (file, store) = load_local_authority_store(&dir)?;
@@ -1363,7 +1464,6 @@ mod tests {
             ("report".into(), "run.report"),
             ("recover".into(), "run.recover"),
             ("workspace create".into(), "workspace.create"),
-            ("workspace provision-plan".into(), "workspace.provision_plan"),
             ("workspace ls".into(), "workspace.list"),
             ("workspace preflight".into(), "workspace.preflight_batch"),
             ("workspace merge".into(), "workspace.merge"),
@@ -1396,25 +1496,24 @@ mod tests {
         ]
     }
 
-    fn torcho_verbs() -> Vec<String> {
-        let cmd = Cli::command();
-        let mut verbs = Vec::new();
+    fn collect_verbs(cmd: &clap::Command, prefix: &str, verbs: &mut Vec<String>) {
         for sub in cmd.get_subcommands() {
-            if sub.get_name() == "help" {
+            if sub.get_name() == "help" || sub.is_hide_set() {
                 continue;
             }
-            let subs: Vec<_> =
-                sub.get_subcommands().filter(|s| !s.is_hide_set()).map(|s| s.get_name().to_string()).collect();
-            if subs.is_empty() {
-                verbs.push(sub.get_name().to_string());
+            let path =
+                if prefix.is_empty() { sub.get_name().to_string() } else { format!("{prefix} {}", sub.get_name()) };
+            if sub.get_subcommands().any(|child| child.get_name() != "help" && !child.is_hide_set()) {
+                collect_verbs(sub, &path, verbs);
             } else {
-                for one in subs {
-                    if one != "help" {
-                        verbs.push(format!("{} {one}", sub.get_name()));
-                    }
-                }
+                verbs.push(path);
             }
         }
+    }
+
+    fn torcho_verbs() -> Vec<String> {
+        let mut verbs = Vec::new();
+        collect_verbs(&Cli::command(), "", &mut verbs);
         verbs
     }
 
@@ -1432,19 +1531,19 @@ mod tests {
                 verb.as_str(),
                 "doctor"
                     | "id"
-                    | "role"
-                    | "skill install"
-                    | "skill check"
-                    | "config list"
-                    | "config enable"
-                    | "config disable"
-                    | "config digest"
-                    | "config sync"
+                    | "authority roles"
                     | "authority list"
                     | "authority revoke"
                     | "authority approve"
                     | "authority role-switch"
                     | "authority snapshot"
+                    | "config list"
+                    | "config enable"
+                    | "config disable"
+                    | "config digest"
+                    | "config sync"
+                    | "config skill install"
+                    | "config skill check"
             ) {
                 continue;
             }
@@ -1452,8 +1551,10 @@ mod tests {
         }
         assert!(!verbs.iter().any(|v| v == "run"), "run is not a verb: {verbs:?}");
         assert!(!verbs.iter().any(|v| v == "lease acquire"), "lease acquire is not a command: {verbs:?}");
-        assert!(verbs.iter().any(|v| v == "role"), "offline verb role missing: {verbs:?}");
-        for offline in ["skill install", "skill check"] {
+        assert!(!verbs.iter().any(|v| v == "role"), "role is folded under authority: {verbs:?}");
+        assert!(!verbs.iter().any(|v| v == "skill"), "skill is folded under config: {verbs:?}");
+        assert!(verbs.iter().any(|v| v == "authority roles"), "offline verb authority roles missing: {verbs:?}");
+        for offline in ["config skill install", "config skill check"] {
             assert!(verbs.iter().any(|v| v == offline), "offline verb {offline} missing: {verbs:?}");
             assert!(
                 !crate::api::METHOD_NAMES.iter().any(|method| method.starts_with("skill.")),
@@ -1474,7 +1575,7 @@ mod tests {
                 || m.starts_with("swarm.")
                 || *m == &"graph.list"
         }) {
-            if matches!(*method, "workspace.preflight" | "run.get" | "run.read") {
+            if matches!(*method, "workspace.preflight" | "workspace.provision_plan" | "run.get" | "run.read") {
                 continue;
             }
             assert!(mapped.contains(method), "method {method} has no verb");
@@ -1744,26 +1845,19 @@ mod tests {
             _ => panic!("expected workspace create"),
         }
 
-        let plan = Cli::try_parse_from([
-            "torcho",
-            "workspace",
-            "provision-plan",
-            "/repo",
-            "mussel",
-            "--checkout-mode",
-            "full",
-            "--run-id",
-            "run-42",
-        ])
-        .expect("workspace provision-plan parses");
-        match plan.cmd {
-            Cmd::Workspace { action: WorkspaceCmd::ProvisionPlan(p) } => {
-                assert_eq!(p.checkout, "/repo");
-                assert_eq!(p.name, "mussel");
-                assert_eq!(p.checkout_mode, Some(crate::orchestration::types::CheckoutMode::Full));
-                assert_eq!(p.run_id.as_deref(), Some("run-42"));
+        assert!(
+            Cli::try_parse_from(["torcho", "workspace", "provision-plan", "/repo", "mussel"]).is_err(),
+            "the retired workspace provision-plan subcommand is not accepted"
+        );
+        let merge = Cli::try_parse_from(["torcho", "workspace", "merge", "ws-1", "/repo", "--remove", "--json"])
+            .expect("workspace merge --remove parses");
+        match merge.cmd {
+            Cmd::Workspace { action: WorkspaceCmd::Merge(args) } => {
+                assert!(args.remove);
+                assert_eq!(args.params.workspace_id, "ws-1");
+                assert_eq!(args.params.main_checkout, "/repo");
             }
-            _ => panic!("expected workspace provision-plan"),
+            _ => panic!("expected workspace merge"),
         }
 
         let cleanup = Cli::try_parse_from([
@@ -1829,6 +1923,17 @@ mod tests {
         let revoke = Cli::try_parse_from(["torcho", "authority", "revoke", "g-arch", "--active-effect", "fx-1"])
             .expect("authority revoke parses");
         assert!(matches!(revoke.cmd, Cmd::Authority { action: AuthorityCmd::Revoke(_) }));
+        let roles = Cli::try_parse_from(["torcho", "authority", "roles", "planner", "--checkout", "/repo"])
+            .expect("authority roles parses");
+        match roles.cmd {
+            Cmd::Authority { action: AuthorityCmd::Roles(args) } => {
+                assert_eq!(args.role.as_deref(), Some("planner"));
+                assert_eq!(args.checkout.as_deref(), Some(std::path::Path::new("/repo")));
+            }
+            _ => panic!("expected authority roles"),
+        }
+        assert!(Cli::try_parse_from(["torcho", "role", "planner"]).is_err(), "top-level role is retired");
+        assert!(Cli::try_parse_from(["torcho", "skill", "check"]).is_err(), "top-level skill is retired");
     }
 
     #[test]
@@ -1891,6 +1996,31 @@ mod tests {
             }
             _ => panic!("expected delegate"),
         }
+    }
+
+    #[test]
+    fn report_and_recover_default_summaries_are_minimal_and_full_keeps_structure() {
+        let report =
+            json!({"run_id": "run-1", "attempt": 2, "report_status": "preserved", "report_location": "reports/r.txt"});
+        assert_eq!(super::describe_report(&report), "report run-1 attempt 2: preserved at reports/r.txt");
+        let absent = json!({"run_id": "run-1", "attempt": 1, "report_status": "absent-confirmed"});
+        assert_eq!(super::describe_report(&absent), "report run-1 attempt 1: absent-confirmed");
+        assert_eq!(super::describe_recover(&json!({"verdicts": [], "changed": false})), "ok: nothing to recover");
+        let intact =
+            json!({"verdicts": [{"run_id": "r", "attempt": 1, "class": "intact", "changed": false}], "changed": false});
+        assert_eq!(super::describe_recover(&intact), "ok: nothing to recover");
+        let changed =
+            json!({"verdicts": [{"run_id": "r", "attempt": 1, "class": "orphaned", "changed": true}], "changed": true});
+        assert_eq!(super::describe_recover(&changed), "recover: 1 verdict(s), 1 anomaly(ies), 1 changed");
+        let report_args = Cli::try_parse_from(["torcho", "report", "run-1", "preserved", "--full"]).unwrap();
+        assert!(matches!(report_args.cmd, Cmd::Report(args) if args.full && args.params.run_id == "run-1"));
+        let recover_args = Cli::try_parse_from(["torcho", "recover", "--full"]).unwrap();
+        assert!(matches!(recover_args.cmd, Cmd::Recover(args) if args.full));
+        let skill_args = Cli::try_parse_from(["torcho", "config", "skill", "check", "--global"]).unwrap();
+        assert!(matches!(
+            skill_args.cmd,
+            Cmd::Config(args) if matches!(args.action, Some(super::super::config::ConfigAction::Skill { .. }))
+        ));
     }
 
     #[test]

@@ -34,6 +34,11 @@ pub struct ConfigArgs {
 pub enum ConfigAction {
     /// List components, declared peers, and local policy digest without writing anything.
     List,
+    /// Print, install, or verify the built-in torcho skill.
+    Skill {
+        #[command(subcommand)]
+        action: super::skill::SkillAction,
+    },
     /// Enable components after backing up any existing state.
     Enable(ComponentArgs),
     /// Disable components by removing managed files or restoring their backup.
@@ -192,6 +197,7 @@ struct SkillFileState {
 pub fn run(args: ConfigArgs, json: bool) -> Result<(Option<Out>, i32), RpcError> {
     match args.action {
         Some(ConfigAction::List) => Ok((Some(list()), 0)),
+        Some(ConfigAction::Skill { action }) => super::skill::run(action, json),
         Some(ConfigAction::Enable(args)) => apply(&args.components, true),
         Some(ConfigAction::Disable(args)) => apply(&args.components, false),
         Some(ConfigAction::Digest(args)) => run_digest(args),
@@ -230,7 +236,7 @@ fn skill_global_target() -> Result<PathBuf, RpcError> {
         return Err(RpcError::new(
             "usage",
             "HOME is unset or empty; cannot resolve $HOME/.agents/skills/torcho",
-            "set HOME or run torcho skill install without --global for the project target",
+            "set HOME or run torcho config skill install without --global for the project target",
         ));
     };
     Ok(home.join(".agents/skills/torcho"))
@@ -257,7 +263,11 @@ fn install_skill_files(target: &Path) -> Result<(), RpcError> {
         let path = target.join(file.path);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|error| {
-                RpcError::new("unavailable", format!("cannot create {}: {error}", parent.display()), "check permissions")
+                RpcError::new(
+                    "unavailable",
+                    format!("cannot create {}: {error}", parent.display()),
+                    "check permissions",
+                )
             })?;
         }
         fs::write(&path, &file.bytes).map_err(|error| {
@@ -607,9 +617,7 @@ fn apply_one(spec: &'static Spec, enable: bool) -> Outcome {
         (Kind::Skill, false) => disable_skill(),
         (Kind::Tspec, true) => enable_tspec(),
         (Kind::Tspec, false) => disable_tspec(),
-        (Kind::Hooks, _) => {
-            Err("not managed by torcho-core; observed agent configuration is read-only".to_string())
-        }
+        (Kind::Hooks, _) => Err("not managed by torcho-core; observed agent configuration is read-only".to_string()),
     };
     let row = status(spec);
     let action = if enable { "enable" } else { "disable" };
@@ -787,8 +795,7 @@ fn sh_quote(arg: &str) -> String {
 fn load_machine_entry(peer: &str) -> Option<Machine> {
     let (state_home, _) = crate::platform::data_dirs();
     let session = std::env::var("HC_SESSION").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "default".into());
-    let state_root =
-        std::env::var_os("XDG_STATE_HOME").filter(|v| !v.is_empty()).map_or(state_home, PathBuf::from);
+    let state_root = std::env::var_os("XDG_STATE_HOME").filter(|v| !v.is_empty()).map_or(state_home, PathBuf::from);
     let path = state_root.join("herdr-core").join(session).join("machines.json");
     let bytes = fs::read(path).ok()?;
     let machines: Vec<Machine> = serde_json::from_slice(&bytes).ok()?;
@@ -851,18 +858,18 @@ fn fetch_remote_digest(peer: &str, remote_checkout: Option<&Path>) -> Result<Pol
     let digest = parsed
         .get("digest")
         .and_then(Value::as_str)
-        .ok_or_else(|| RpcError::new("invalid_config", format!("peer {peer:?} digest JSON missing `digest`"), SYNC_HINT))?
+        .ok_or_else(|| {
+            RpcError::new("invalid_config", format!("peer {peer:?} digest JSON missing `digest`"), SYNC_HINT)
+        })?
         .to_string();
-    let slot_digests: BTreeMap<String, String> = serde_json::from_value(
-        parsed.get("slot_digests").cloned().unwrap_or_else(|| json!({})),
-    )
-    .map_err(|error| {
-        RpcError::new(
-            "invalid_config",
-            format!("peer {peer:?} returned invalid `slot_digests`: {error}"),
-            SYNC_HINT,
-        )
-    })?;
+    let slot_digests: BTreeMap<String, String> =
+        serde_json::from_value(parsed.get("slot_digests").cloned().unwrap_or_else(|| json!({}))).map_err(|error| {
+            RpcError::new(
+                "invalid_config",
+                format!("peer {peer:?} returned invalid `slot_digests`: {error}"),
+                SYNC_HINT,
+            )
+        })?;
     Ok(PolicyDigestSummary { digest, slot_digests })
 }
 
@@ -881,9 +888,9 @@ fn push_bundle_to_peer(peer: &str, bundle: &PolicyBundle, remote_checkout: Optio
             RpcError::new("unavailable", format!("cannot send policy bundle to peer {peer:?}: {error}"), SYNC_HINT)
         })?;
     }
-    let output = child.wait_with_output().map_err(|error| {
-        RpcError::new("unavailable", format!("peer {peer:?} sync failed: {error}"), SYNC_HINT)
-    })?;
+    let output = child
+        .wait_with_output()
+        .map_err(|error| RpcError::new("unavailable", format!("peer {peer:?} sync failed: {error}"), SYNC_HINT))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let detail = stderr.trim();
@@ -898,20 +905,13 @@ fn push_bundle_to_peer(peer: &str, bundle: &PolicyBundle, remote_checkout: Optio
         ));
     }
     let parsed: Value = serde_json::from_slice(&output.stdout).map_err(|error| {
-        RpcError::new(
-            "invalid_config",
-            format!("peer {peer:?} returned invalid apply-bundle JSON: {error}"),
-            SYNC_HINT,
-        )
+        RpcError::new("invalid_config", format!("peer {peer:?} returned invalid apply-bundle JSON: {error}"), SYNC_HINT)
     })?;
     let remote_digest = parsed.get("digest").and_then(Value::as_str).unwrap_or_default();
     if parsed.get("ok").and_then(Value::as_bool) != Some(true) || remote_digest != bundle.digest {
         return Err(RpcError::new(
             "config_drift",
-            format!(
-                "peer {peer:?} post-sync digest mismatch (expected {}, observed {remote_digest})",
-                bundle.digest
-            ),
+            format!("peer {peer:?} post-sync digest mismatch (expected {}, observed {remote_digest})", bundle.digest),
             SYNC_HINT,
         ));
     }
@@ -1096,7 +1096,11 @@ fn backup_file_if_present(path: &Path, backup_root: &mut Option<PathBuf>, slot: 
             let created = fresh_backup_dir().map_err(|msg| RpcError::new("unavailable", msg, "check permissions"))?;
             let policy = created.join("policy");
             fs::create_dir_all(&policy).map_err(|error| {
-                RpcError::new("unavailable", format!("cannot create {}: {error}", policy.display()), "check permissions")
+                RpcError::new(
+                    "unavailable",
+                    format!("cannot create {}: {error}", policy.display()),
+                    "check permissions",
+                )
             })?;
             *backup_root = Some(policy.clone());
             policy
@@ -1129,12 +1133,11 @@ fn write_atomic_text(path: &Path, text: &str) -> Result<(), RpcError> {
 
 fn run_apply_bundle(args: PolicyScopeArgs) -> Result<(Option<Out>, i32), RpcError> {
     let mut input = String::new();
-    io::stdin().read_to_string(&mut input).map_err(|error| {
-        RpcError::new("usage", format!("cannot read policy bundle from stdin: {error}"), SYNC_HINT)
-    })?;
-    let raw: PolicyBundle = serde_json::from_str(&input).map_err(|error| {
-        RpcError::new("invalid_config", format!("invalid policy bundle JSON: {error}"), SYNC_HINT)
-    })?;
+    io::stdin()
+        .read_to_string(&mut input)
+        .map_err(|error| RpcError::new("usage", format!("cannot read policy bundle from stdin: {error}"), SYNC_HINT))?;
+    let raw: PolicyBundle = serde_json::from_str(&input)
+        .map_err(|error| RpcError::new("invalid_config", format!("invalid policy bundle JSON: {error}"), SYNC_HINT))?;
     let bundle = raw.validate(args.checkout.is_some())?;
     let config_dir = resolved_config_dir().ok_or_else(|| {
         RpcError::new(

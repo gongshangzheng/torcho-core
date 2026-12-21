@@ -313,44 +313,6 @@ pub(super) fn describe(t: &Value) -> String {
     description
 }
 
-pub(super) fn describe_provision_plan(r: &Value) -> String {
-    let mut lines = Vec::new();
-    let mode = r["checkout"]["mode"].as_str().unwrap_or("full");
-    let sparse = r["checkout"]["uses_sparse_checkout"].as_bool().unwrap_or(false);
-    lines.push(format!("worktree: {}", r["worktree_path"].as_str().unwrap_or_default()));
-    lines.push(format!("checkout: mode={mode} sparse={sparse}"));
-    if let Some(rules) = r["checkout"]["sparse_rules"].as_array()
-        && !rules.is_empty()
-    {
-        let joined: Vec<&str> = rules.iter().filter_map(Value::as_str).collect();
-        lines.push(format!("sparse_rules: {}", joined.join(", ")));
-    }
-    let actions = r["actions"].as_array().map(Vec::as_slice).unwrap_or(&[]);
-    lines.push(format!("actions: {}", actions.len()));
-    for action in actions {
-        let kind = action["kind"].as_str().unwrap_or("unknown");
-        let rel = action["worktree_rel_path"].as_str().unwrap_or_default();
-        let target = action["output_path"]
-            .as_str()
-            .or_else(|| action["target"].as_str())
-            .or_else(|| action["source"].as_str())
-            .unwrap_or_default();
-        lines.push(format!("  - {kind}: {rel} -> {target}"));
-    }
-    if let Some(env) = r["env"].as_object()
-        && !env.is_empty()
-    {
-        let keys: Vec<&str> = env.keys().map(String::as_str).collect();
-        lines.push(format!("env: {}", keys.join(", ")));
-    }
-    if let Some(warnings) = r["warnings"].as_array() {
-        for warn in warnings.iter().filter_map(Value::as_str) {
-            lines.push(format!("warning: {warn}"));
-        }
-    }
-    lines.join("\n")
-}
-
 pub(super) fn describe_preflight(r: &Value) -> String {
     let mut lines = Vec::new();
     let items = r["items"].as_array().map(Vec::as_slice).unwrap_or(&[]);

@@ -48,7 +48,7 @@ powershell -c "irm https://github.com/gongshangzheng/torcho-core/releases/latest
 Each Unix archive carries `herdr-core` and `torcho` above the runtime files
 for its platform; the Windows zip carries both executables beside its runtime
 files. Every installer puts both binaries in the install directory and runs
-`torcho skill install --global` and `torcho skill check --global`. Set
+`torcho config skill install --global` and `torcho config skill check --global`. Set
 `HC_INSTALL_NO_SKILL=1` to skip the skill refresh. Root installs and install
 directories outside the user home or held in a zip handoff skip the skill
 refresh and print the reason.

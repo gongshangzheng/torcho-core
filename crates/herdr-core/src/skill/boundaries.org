@@ -9,7 +9,7 @@
 
 早期独立的编排器仓库与生成的项目级扩展、项目级 skill 已退役并只读归档。
 当前维护的唯一现行边界文档源在本仓库
-~crates/herdr-core/src/skill/boundaries.org~，由 ~torcho skill install~ 原样
+~crates/herdr-core/src/skill/boundaries.org~，由 ~torcho config skill install~ 原样
 物化到 ~references/agent-skill-boundaries.org~；归档副本不再作为任何命令或
 流程的权威。
 
@@ -24,7 +24,7 @@
 | 同工作区写任务 | ~direct~（单写者串行） | ~tspec~ 写规划与证据；需要隔离工作区检查时用 ~torcho workspace ls~ | 同一目录不并发多个写者；不绕过 ~torcho workspace~ 执行裸 ~git worktree~ 变更 | 单写者完成改动；写前确认不在受保护主分支或他人写租约内 |
 | 跨 worktree 并行写 | ~torcho delegate~（每次委派一个 tspec 叶子） | ~tspec~ CLI 提供任务图、状态与证据；~torcho graph~ 预检 Ready 与冲突 | 不用会话内口头委派替代任务图仲裁与证据写回；不手写运行状态或伪造租约 | 每个运行绑定一个叶子、独立 worktree 与三段式报告证据 |
 | 远端执行 | 宿主原生通道：~hc exec --on~、~hc file --on~、~orca-cli~ 的远端通道 | 远端主机上的 torcho 运行由对应宿主终端承载 | 不自研 SSH 包装脚本或远端 Python helper；缺失通道即报不可用 | 只走当前会话携带环境变量对应的原生通道，不扫描 ~PATH~ 猜测能力 |
-| torcho 运行面切换 | ~torcho skill install~ / ~torcho skill check~ | 安装脚本刷新与自查 | 不手工维护第二份可编辑副本；不创建多端目录软链 | 全局只写 ~$HOME/.agents/skills/torcho/~ 实体目录 |
+| torcho 运行面切换 | ~torcho config skill install~ / ~torcho config skill check~ | 安装脚本刷新与自查 | 不手工维护第二份可编辑副本；不创建多端目录软链 | 全局只写 ~$HOME/.agents/skills/torcho/~ 实体目录 |
 
 上表给出默认路由。若用户明确点名使用某工具或宿主界面，按用户指定执行，
 但仍不得用该工具改写 ~tasks.org~ 之外的影子派发状态或绕过工作区租约。
@@ -66,7 +66,7 @@
 - *~torcho recover~ / ~doctor~ / ~id~*：重启后分类并恢复记录（默认只打印计划，
   ~--apply~ 才动作）、只读回显 holder、屏障、启动核对、不可读表与 git 锁
   （带 ~--clear-barrier~ 可在操作员壳层清屏障并记入审计）、报告宿主与环境身份。
-- *~torcho --skill~ / ~torcho skill install|check~*：离线打印监督手册、物化或
+- *~torcho --skill~ / ~torcho config skill install|check~*：离线打印监督手册、物化或
   只读校验本 skill 的安装副本。这三个路径不连接 core、不启动守护进程。
 
 ~torcho~ 不拥有 tspec 规格与任务状态，不读取 Org 正文，不提供波次命令，也不
@@ -212,7 +212,7 @@ profile 只作为增量补充，不能替换基线契约或删除禁止事项；
 
 本文件是 ~torcho~ skill 的参考文档，现行权威源在
 ~torcho-core/crates/herdr-core/src/skill/boundaries.org~，随
-~torcho skill install~ 原样物化到安装目录的 ~references/~ 下。宿主与用户级
+~torcho config skill install~ 原样物化到安装目录的 ~references/~ 下。宿主与用户级
 Skill 对齐边界时单向引用本文件路径或指向对应命令（终端面指向 ~hc --skill~，
 监督面指向 ~torcho --skill~，窗口面指向 ~herdr-app --skill~），不在各自正文
 重复维护工作区生命周期、租约规则或派发仲裁指引。发现差异时以本文件与

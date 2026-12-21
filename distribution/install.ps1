@@ -116,15 +116,15 @@ try {
         Write-Host "skipping torcho skill refresh ($skillSkip)"
     } else {
         $torcho = Join-Path $dir "torcho.exe"
-        & $torcho skill install --global
+        & $torcho config skill install --global
         if ($LASTEXITCODE) {
             Write-Host "both herdr-core.exe and torcho.exe are installed in $dir, but the torcho global skill refresh did not complete"
-            Fail "torcho skill install failed"
+            Fail "torcho config skill install failed"
         }
-        & $torcho skill check --global
+        & $torcho config skill check --global
         if ($LASTEXITCODE) {
             Write-Host "both herdr-core.exe and torcho.exe are installed in $dir, but the torcho global skill refresh did not complete"
-            Fail "torcho skill check failed"
+            Fail "torcho config skill check failed"
         }
     }
     Write-Host "Agents: hc --skill. People: hc --help."

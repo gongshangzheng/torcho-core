@@ -15,7 +15,7 @@ pub const ADMISSION_AND_GRAPH: &str = include_str!("admission-and-graph.md");
 pub const SWARM: &str = include_str!("swarm.md");
 pub const WORKTREE_PROVISIONING: &str = include_str!("worktree-provisioning.md");
 
-pub const COMMAND: &str = "torcho skill install";
+pub const COMMAND: &str = "torcho config skill install";
 pub const SKILL_PATH: &str = "SKILL.md";
 pub const BOUNDARIES_PATH: &str = "references/agent-skill-boundaries.org";
 pub const WORKED_EXAMPLES_PATH: &str = "references/worked-examples.md";

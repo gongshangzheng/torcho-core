@@ -299,16 +299,17 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         assert!(check_torcho_span(example, &reference).is_ok(), "{example}");
     }
     for path in [
-        "skill",
-        "skill install",
-        "skill check",
         "config",
         "config list",
         "config enable",
         "config disable",
         "config digest",
         "config sync",
-        "role",
+        "config skill",
+        "config skill install",
+        "config skill check",
+        "authority",
+        "authority roles",
         "get",
         "batch",
         "dispatch",
@@ -325,7 +326,6 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "swarm monitor",
         "workspace",
         "workspace create",
-        "workspace provision-plan",
         "workspace ls",
         "workspace preflight",
         "workspace merge",
@@ -366,37 +366,49 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         ("workspace create", "--checkout-mode", Some(true)),
         ("workspace create", "--run-id", Some(true)),
         ("workspace create", "--write-domain", Some(true)),
-        ("workspace provision-plan", "--checkout-mode", Some(true)),
-        ("workspace provision-plan", "--run-id", Some(true)),
-        ("workspace provision-plan", "--write-domain", Some(true)),
+        ("workspace merge", "--remove", Some(false)),
         ("workspace cleanup-output", "--expected-cas-version", Some(true)),
         ("workspace cleanup-output", "--reference-state", Some(true)),
         ("workspace cleanup-output", "--retention-policy", Some(true)),
         ("workspace cleanup-output", "--authorization", Some(true)),
+        ("report", "--full", Some(false)),
+        ("recover", "--full", Some(false)),
     ] {
         assert_eq!(flag_value(&reference[path], flag), takes_value, "torcho {path} {flag}");
     }
-    assert_eq!(flag_value(&reference["role"], "--checkout"), Some(true), "torcho role presents --checkout <path>");
-    assert!(reference["role"].contains("[ROLE]"), "torcho role takes an optional role: {}", reference["role"]);
-    assert!(
-        reference["role"].contains("No ROLE lists all nine"),
-        "torcho role help describes the listing: {}",
-        reference["role"]
+    assert_eq!(
+        flag_value(&reference["authority roles"], "--checkout"),
+        Some(true),
+        "torcho authority roles presents --checkout <path>"
     );
     assert!(
-        reference["role"].contains("delegation targets"),
-        "torcho role help names delegation targets: {}",
-        reference["role"]
+        reference["authority roles"].contains("[ROLE]"),
+        "torcho authority roles takes an optional role: {}",
+        reference["authority roles"]
+    );
+    assert!(
+        reference["authority roles"].contains("No ROLE lists all nine"),
+        "torcho authority roles help describes the listing: {}",
+        reference["authority roles"]
+    );
+    assert!(
+        reference["authority roles"].contains("delegation targets"),
+        "torcho authority roles help names delegation targets: {}",
+        reference["authority roles"]
     );
     assert!(
         reference["delegate"].contains("architect"),
         "torcho delegate help names architect delegation: {}",
         reference["delegate"]
     );
-    for path in ["skill install", "skill check"] {
+    for path in ["config skill install", "config skill check"] {
         assert_eq!(flag_value(&reference[path], "--global"), Some(false), "torcho {path} presents --global");
     }
-    assert!(reference["skill"].contains("install") && reference["skill"].contains("check"));
+    assert!(
+        reference["config skill"].contains("install") && reference["config skill"].contains("check"),
+        "torcho config skill help lists install and check: {}",
+        reference["config skill"]
+    );
     assert!(
         reference["delegate"].contains("unique id prefix of at least 4 characters"),
         "torcho delegate help names the leaf selector forms: {}",
@@ -469,8 +481,8 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
     }
     assert!(!supervision.contains("Retry") && !supervision.contains("lease."));
     for needle in [
-        "torcho role",
-        "torcho role planner --json",
+        "torcho authority roles",
+        "torcho authority roles planner --json",
         "--checkout <path>",
         "invalid_role_profile",
         "role_skill_not_found",
@@ -502,7 +514,7 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         }
     }
     let roles_reference = include_str!("../src/skill/roles-and-profiles.md");
-    for needle in ["torcho role <role>", "--checkout <path>", "no core connection, no token"] {
+    for needle in ["torcho authority roles <role>", "--checkout <path>", "no core connection, no token"] {
         assert!(roles_reference.contains(needle), "roles reference misses role command text {needle:?}");
     }
     let planning = supervision
@@ -534,8 +546,8 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
 
     for good in [
         "torcho --skill",
-        "torcho skill install --global",
-        "torcho skill check --json",
+        "torcho config skill install --global",
+        "torcho config skill check --json",
         "torcho config list --json",
         "torcho config digest --checkout /repo",
         "torcho config sync --check",
@@ -543,15 +555,17 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "torcho delegate /repo --direct --task-id check-readme --title 'Check README' --files README.md --resource worktree/docs --accept 'test -f README.md' -- sh -c 'agent'",
         "torcho delegate /repo --direct --task-id check-tree --whole-repo -- true",
         "torcho delegate <checkout> <change> <leaf_id> --role architect -- pi",
-        "torcho role",
-        "torcho role planner --json",
-        "torcho role planner --checkout /repo",
+        "torcho authority roles",
+        "torcho authority roles planner --json",
+        "torcho authority roles planner --checkout /repo",
         "torcho swarm join team --name writer-a --terminal t5 --role executor --worktree /repo",
         "torcho swarm post team --author writer-a --kind report --body '@verifier review #1'",
         "torcho swarm wait team --member verifier --since 2 --timeout 30",
         "torcho swarm monitor team --idle-seconds 120 --probe --wake",
-        "torcho workspace provision-plan /repo ws-1 --checkout-mode sparse --run-id run-1 --write-domain src",
         "torcho workspace create /repo ws-1 feat/a main --checkout-mode sparse --run-id run-1 --write-domain src",
+        "torcho workspace merge ws-1 /repo --remove",
+        "torcho report r1 preserved --location reports/r.txt --full",
+        "torcho recover --full",
         "torcho workspace cleanup-output /shared/results/run-1 --retention-policy @policy.json --authorization @auth.json",
         "torcho get t1 t2 --full",
         "torcho batch req-1 req-2 --store-id default",
@@ -568,8 +582,10 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "torcho skill nope",
         "torcho config nope",
         "torcho config sync --bogus",
-        "torcho skill install --bad",
+        "torcho config skill install --bad",
+        "torcho authority roles planner --bad",
         "torcho role planner --bad",
+        "torcho workspace provision-plan /repo ws-1",
         "torcho ls --oops",
         "torcho lease acquire",
         "torcho delegate /repo --direct --task-id check-readme --bogus",

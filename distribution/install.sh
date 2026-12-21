@@ -141,7 +141,7 @@ fi
 if [ -n "$skill_skip" ]; then
   say "skipping torcho skill refresh ($skill_skip)"
 else
-  if "$bin/torcho" skill install --global && "$bin/torcho" skill check --global; then
+  if "$bin/torcho" config skill install --global && "$bin/torcho" config skill check --global; then
     :
   else
     say "both herdr-core and torcho are installed in $bin, but the torcho global skill refresh did not complete" >&2

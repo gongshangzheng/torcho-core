@@ -99,18 +99,18 @@ torcho kill <run_id>
 torcho wait <run_id> --timeout 30
 ```
 
-### Provisioned workspace: plan, create, preflight, remove, cleanup-output
+### Provisioned workspace: create, preflight, merge-remove, cleanup-output
 
-Preview `.torcho/provisioning.toml` rules read-only before creating a sparse or
-full provisioned worktree with a per-run `per-task` partition, inspect
-`preserved` external links in preflight, remove the worktree while keeping
-shared roots and `results/<run_id>/` intact, and only clean up `per-task`
-outputs explicitly with a retention policy and signed `DiscardAuthorization`:
+Create a sparse or full provisioned worktree with a per-run `per-task`
+partition, inspect `preserved` external links in preflight, merge and remove
+the worktree in one command while keeping shared roots and `results/<run_id>/`
+intact, and only clean up `per-task` outputs explicitly with a retention
+policy and signed `DiscardAuthorization`:
 
 ```sh
-torcho workspace provision-plan <checkout> <name> --checkout-mode sparse --run-id run-1 --write-domain src
 torcho workspace create <checkout> <name> <branch> <base> --checkout-mode sparse --run-id run-1 --write-domain src
 torcho workspace preflight <workspace_id> <target> --json
+torcho workspace merge <workspace_id> <main_checkout> --remove
 torcho workspace remove <workspace_id> <target>
 torcho workspace cleanup-output <output_path> --retention-policy @policy.json --authorization @auth.json
 ```

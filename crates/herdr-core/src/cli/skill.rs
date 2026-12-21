@@ -1,5 +1,5 @@
-//! Offline `torcho skill` commands: materialize the built-in skill or verify an
-//! installed tree read-only. Neither path resolves core paths or connects.
+//! Offline `torcho config skill` commands: materialize the built-in skill or
+//! verify an installed tree read-only. Neither path resolves core paths or connects.
 
 use super::Out;
 use crate::rpc::RpcError;
@@ -39,13 +39,13 @@ fn resolve(global: bool) -> Result<(PathBuf, &'static str), RpcError> {
                 RpcError::new(
                     "usage",
                     "HOME and USERPROFILE are unset or empty; cannot resolve the global skill directory",
-                    "set HOME or USERPROFILE, or run torcho skill install without --global for the project target",
+                    "set HOME or USERPROFILE, or run torcho config skill install without --global for the project target",
                 )
             } else {
                 RpcError::new(
                     "usage",
                     "HOME is unset or empty; cannot resolve $HOME/.agents/skills/torcho",
-                    "set HOME or run torcho skill install without --global for the project target",
+                    "set HOME or run torcho config skill install without --global for the project target",
                 )
             });
         };

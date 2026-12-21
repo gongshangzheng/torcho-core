@@ -13,12 +13,7 @@ const DISCARD_KEY: &str = "wave4-cli-discard-signing-key";
 
 fn git(dir: &Path, args: &[&str]) {
     let out = Command::new("git").args(args).current_dir(dir).output().expect("git executes");
-    assert!(
-        out.status.success(),
-        "git {args:?} failed in {}: {}",
-        dir.display(),
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "git {args:?} failed in {}: {}", dir.display(), String::from_utf8_lossy(&out.stderr));
 }
 
 fn torcho_cmd(s: &Session) -> Command {
@@ -123,46 +118,44 @@ source = ".env.local"
 }
 
 #[test]
-fn workspace_provision_plan_is_read_only_and_reports_plan_details() {
-    let (s, repo, shared) = provisioned_session();
-    let repo_s = repo.display().to_string();
-
-    let plan = torcho_ok(
-        &s,
-        &[
-            "workspace",
-            "provision-plan",
-            &repo_s,
-            "plan-ws",
-            "--checkout-mode",
-            "sparse",
-            "--run-id",
-            "run-plan-1",
-            "--write-domain",
-            "src",
-            "--json",
-        ],
-    );
-
-    assert_eq!(plan["checkout"]["mode"], "sparse");
-    assert_eq!(plan["checkout"]["uses_sparse_checkout"], true);
-    assert!(plan["env"]["TORCHO_DATASET_DIR"].as_str().unwrap().ends_with("datasets"));
-    assert_eq!(plan["env"]["npm_config_prefer_offline"], "true");
-    assert!(plan["env"]["PNPM_HOME"].as_str().is_some());
+fn workspace_provision_plan_cli_is_retired_while_rpc_stays_discoverable() {
+    let (s, _repo, _shared) = provisioned_session();
+    let out = torcho_raw(&s, &["workspace", "provision-plan", "/tmp/repo", "ws"]);
+    assert!(!out.status.success(), "retired workspace provision-plan CLI must be rejected");
+    let help = torcho_raw(&s, &["workspace", "--help"]);
+    assert!(help.status.success());
     assert!(
-        plan["warnings"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|w| w.as_str().is_some_and(|s| s.starts_with("shared_link_not_os_readonly"))),
-        "expected non-readonly warning in plan: {plan}"
+        !String::from_utf8_lossy(&help.stdout).contains("provision-plan"),
+        "workspace --help must not list the retired provision-plan command"
     );
-    assert_eq!(plan["per_task_outputs"].as_array().unwrap().len(), 1);
-    assert_eq!(plan["per_task_outputs"][0]["partition_key"], "run-plan-1");
+}
 
-    let worktree_path = PathBuf::from(plan["worktree_path"].as_str().unwrap());
-    assert!(!worktree_path.exists(), "provision-plan must not create the worktree directory");
-    assert!(!shared.join("results/run-plan-1").exists(), "provision-plan must not create per-task directories");
+#[test]
+fn workspace_merge_remove_merges_then_preflights_and_removes_worktree() {
+    let (s, repo, _shared) = provisioned_session();
+    let repo_s = repo.display().to_string();
+    let created = torcho_ok(
+        &s,
+        &["workspace", "create", &repo_s, "ws-merge", "feat/merge", "main", "--run-id", "run-merge", "--json"],
+    );
+    let ws_id = created["workspace_id"].as_str().unwrap().to_string();
+    let ws_path = PathBuf::from(created["path"].as_str().unwrap());
+    git(&ws_path, &["config", "user.email", "t@t.t"]);
+    git(&ws_path, &["config", "user.name", "t"]);
+    std::fs::write(
+        ws_path.join("merged.txt"),
+        "merged
+",
+    )
+    .unwrap();
+    git(&ws_path, &["add", "merged.txt"]);
+    git(&ws_path, &["commit", "-qm", "work"]);
+
+    let merged = torcho_ok(&s, &["workspace", "merge", &ws_id, &repo_s, "--remove", "--json"]);
+    assert_eq!(merged["workspace_id"], ws_id);
+    assert_eq!(merged["removed"]["workspace_id"], ws_id);
+    assert_eq!(std::fs::read_to_string(repo.join("merged.txt")).unwrap(), "merged\n");
+    assert!(!ws_path.exists(), "merge --remove must remove the worktree after preflight");
 }
 
 #[test]
@@ -170,7 +163,8 @@ fn workspace_create_preflight_preserved_remove_and_cleanup_output_e2e() {
     let (s, repo, shared) = provisioned_session();
     let repo_s = repo.display().to_string();
 
-    let created = torcho_ok(&s, &["workspace", "create", &repo_s, "ws-a", "feat/a", "main", "--run-id", "run-a", "--json"]);
+    let created =
+        torcho_ok(&s, &["workspace", "create", &repo_s, "ws-a", "feat/a", "main", "--run-id", "run-a", "--json"]);
     let ws_id = created["workspace_id"].as_str().unwrap().to_string();
     let ws_path = PathBuf::from(created["path"].as_str().unwrap());
     let generation = created["generation"].as_u64().unwrap();
@@ -227,10 +221,8 @@ fn workspace_create_preflight_preserved_remove_and_cleanup_output_e2e() {
     })
     .unwrap();
 
-    let missing_auth = torcho_err(
-        &s,
-        &["workspace", "cleanup-output", &output_path_s, "--retention-policy", &policy_json, "--json"],
-    );
+    let missing_auth =
+        torcho_err(&s, &["workspace", "cleanup-output", &output_path_s, "--retention-policy", &policy_json, "--json"]);
     assert_eq!(missing_auth["error"]["kind"], "discard_authorization_missing");
     let msg = missing_auth["error"]["message"].as_str().unwrap();
     assert!(msg.contains("wait_reason=needs_authority"), "expected needs_authority wait reason: {missing_auth}");
@@ -274,10 +266,7 @@ fn workspace_create_preflight_preserved_remove_and_cleanup_output_e2e() {
     assert_eq!(cleaned["authorization_id"], "auth-wave4-1");
     assert_eq!(cleaned["worktree_uuid"], ws_id);
     assert!(!output_path.exists(), "authorized cleanup must delete target per-task directory");
-    assert!(
-        shared.join("datasets/corpus.txt").exists(),
-        "shared root must remain untouched after per-task cleanup"
-    );
+    assert!(shared.join("datasets/corpus.txt").exists(), "shared root must remain untouched after per-task cleanup");
     let audit_path = PathBuf::from(cleaned["audit_path"].as_str().unwrap());
     assert!(audit_path.exists(), "cleanup must persist audit log");
 }
@@ -319,9 +308,10 @@ fn cli_help_and_openrpc_discover_expose_new_workspace_methods_without_changing_h
     let ws_help = torcho_raw(&s, &["workspace", "--help"]);
     assert!(ws_help.status.success());
     let help_text = String::from_utf8_lossy(&ws_help.stdout);
-    for expected in ["create", "provision-plan", "preflight", "remove", "cleanup-output"] {
+    for expected in ["create", "preflight", "merge", "remove", "cleanup-output"] {
         assert!(help_text.contains(expected), "workspace --help missing {expected}: {help_text}");
     }
+    assert!(!help_text.contains("provision-plan"), "workspace --help must omit provision-plan: {help_text}");
 
     let hc_help = s.cmd().arg("--help").output().expect("hc --help runs");
     assert!(hc_help.status.success());

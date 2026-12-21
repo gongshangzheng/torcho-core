@@ -119,8 +119,8 @@ else
   else
     : > "$backup/torcho-skill.absent"
   fi
-  "$bin/torcho" skill install --global
-  "$bin/torcho" skill check --global
+  "$bin/torcho" config skill install --global
+  "$bin/torcho" config skill check --global
 fi
 
 if [ "${HC_INSTALL_NO_RESTART:-0}" != "1" ]; then

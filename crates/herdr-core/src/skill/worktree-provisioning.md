@@ -66,9 +66,9 @@ schema (`deny_unknown_fields`):
    `checkpoints/runs` as `per-task`). A `per-task` base inside the main checkout
    must be untracked (`git ls-files`) and git-ignored (`git check-ignore`) with
    no path overlap; torcho never edits `.gitignore`.
-6. **Read-only planning, ancestor containment, and LIFO undo**: preview plans
-   without writing disk via `torcho workspace provision-plan`. Before writing,
-   physical ancestor resolution blocks symlink escapes (`path_escape_refused`).
+6. **Read-only planning, ancestor containment, and LIFO undo**: planning stays
+   read-only and writes nothing to disk. Before writing, physical ancestor
+   resolution blocks symlink escapes (`path_escape_refused`).
    Mid-apply failure unwinds only newly created links, copies, and empty
    `per-task` directories via the LIFO undo stack.
 7. **Shared dependency lockfile guard**: sharing dependency directories verifies
@@ -100,8 +100,9 @@ without mutating disk:
   process scans (`lsof` / `/proc`) are recorded only under
   `advisory_diagnostics` and never hard-block removal across platforms.
 
-`torcho workspace remove <workspace_id> <target>` delegates physical deletion
-strictly to `git worktree remove` (never custom recursive delete), keeping
+`torcho workspace merge <workspace_id> <main_checkout> --remove` merges and then
+runs preflight and removal in one command. `torcho workspace remove <workspace_id> <target>`
+delegates physical deletion strictly to `git worktree remove` (never custom recursive delete), keeping
 shared roots and external `per-task` outputs (`results/<run_id>/`) intact by
 default. Removing a `per-task` output requires explicit
 `torcho workspace cleanup-output` after CAS-verified zero
@@ -112,8 +113,8 @@ Missing, expired, revoked, or mismatched authority fails closed with
 `wait_reason=needs_authority`.
 
 ```sh
-torcho workspace provision-plan <checkout> <name> --checkout-mode sparse --run-id run-1 --write-domain src
 torcho workspace create <checkout> <name> <branch> <base> --checkout-mode sparse --run-id run-1 --write-domain src
+torcho workspace merge <workspace_id> <main_checkout> --remove
 torcho workspace preflight <workspace_id> <target> --json
 torcho workspace remove <workspace_id> <target>
 torcho workspace cleanup-output <output_path> --retention-policy @policy.json --authorization @auth.json

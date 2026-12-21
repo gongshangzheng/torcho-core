@@ -1,6 +1,6 @@
 ---
 name: torcho
-description: "Use torcho for supervised multi-agent runs: delegate a tspec change, task, or task set into isolated worktrees with single-writer exclusivity, check readiness and conflicts, run declared acceptance commands, walk static decision trees with torcho decision, hand over orphans after a parent terminal exit, or recover runs. 多代理监督派发, 写租约, 孤儿接手, 验收卡住, delegate, workspace, lease, verify, decision, decide, ls --handover, delegate --workspace, recover, doctor, board, torcho --skill, torcho skill install/check. Also --direct, no tspec change, planner rounds/back-propagation/upstream exit, .torcho/planning, .torcho/tspec, torcho graph vs tspec task graph wave view. Editing skill text is skill-creator work and does not trigger it. tspec doc edits without delegate/lease/wait/graph admission do not trigger it."
+description: "Use torcho for supervised multi-agent runs: delegate a tspec change, task, or task set into isolated worktrees with single-writer exclusivity, check readiness and conflicts, run declared acceptance commands, walk static decision trees with torcho decision, hand over orphans after a parent terminal exit, or recover runs. 多代理监督派发, 写租约, 孤儿接手, 验收卡住, delegate, workspace, lease, verify, decision, decide, ls --handover, delegate --workspace, recover, doctor, board, torcho --skill, torcho config skill install/check. Also --direct, no tspec change, planner rounds/back-propagation/upstream exit, .torcho/planning, .torcho/tspec, torcho graph vs tspec task graph wave view. Editing skill text is skill-creator work and does not trigger it. tspec doc edits without delegate/lease/wait/graph admission do not trigger it."
 ---
 
 # torcho: delegated runs that stay accountable
@@ -13,7 +13,7 @@ For terminal operations,
 run `hc --skill`.
 
 Exact flags: `torcho <command> --help`. This manual prints with
-`torcho --skill` and is installed by `torcho skill install`.
+`torcho --skill` and is installed by `torcho config skill install`.
 
 ## When to read more
 
@@ -121,18 +121,17 @@ break the single-writer guarantee the lease is meant to prove. Plain terminal co
 because they create no worktree and hold no active binding.
 
 ```sh
-torcho workspace provision-plan <checkout> <name> --checkout-mode sparse --run-id <run_id>
 torcho workspace create <checkout> <name> <branch> <base>
 torcho workspace ls
 torcho workspace preflight <worktreeUUID...>
-torcho workspace merge <workspace_id> <main_checkout>
+torcho workspace merge <workspace_id> <main_checkout> [--remove]
 torcho workspace remove <workspace_id> <target>
 torcho workspace cleanup-output <output_path> --retention-policy <json> --authorization <json>
 ```
 
 Create registers the repository, validates that the worktree path stays under the configured root and outside
 the main checkout, applies `.torcho/provisioning.toml` (`TORCHO_SHARED_ROOT`, `shared`/`per-task`, lockfile guards) without `.worktree.json`, and reuses an existing workspace only on its recorded identity. Preflight evaluates every
-removal fact without mutating anything and reports `preserved` external links plus advisory diagnostics. Merge and remove run only after their gates hold (preserving shared and `per-task` outputs by default; explicit `cleanup-output` requires `DiscardAuthorization` or reports `needs_authority`).
+removal fact without mutating anything and reports `preserved` external links plus advisory diagnostics. Merge and remove run only after their gates hold; `workspace merge --remove` runs preflight and removes the worktree after a successful merge (preserving shared and `per-task` outputs by default; explicit `cleanup-output` requires `DiscardAuthorization` or reports `needs_authority`).
 
 ### Workspace cleanup
 
@@ -243,12 +242,12 @@ Admission lifecycle defaults follow the role stated at admission, not a lowered 
 `planner`, `architect`, and `coordinator` default to `never` reclaim with `independent` survival, and every
 other role defaults to `when_done` reclaim with `ephemeral_parent` survival.
 
-`torcho role` reads a work role's permissions, lifecycle defaults, built-in role contract, and resolved profile without connecting to core or reading a token. With no role it lists all ten roles, one line each: default permission, long-lived or one-shot, profile source (`project`, `user`, or `none`), and effective permission. An invalid profile marks that row `invalid` and the listing exits 1 while the other rows still print. With a role it prints the detail: effective permission and whether the profile lowered it, the lifecycle defaults (decided by the work role; `delegate --survival` and `--reclaim-policy` override them explicitly), the profile source path and level (`project` overrides `user`), the effective role body (built-in contract plus profile supplement), resolved skill paths, the orchestration operations `permitted` and `denied` by the effective permission, and the delegation matrix (`may_delegate`, `targets`, and the architect's default guidance). A missing profile shows source `none` and still prints the built-in contract body. `--checkout <path>` selects the checkout whose `.torcho/roles` profiles are read instead of the current directory. Invalid profiles fail with the existing `invalid_role_profile` or `role_skill_not_found` error; `--json` emits the same facts structured.
+`torcho authority roles` reads a work role's permissions, lifecycle defaults, built-in role contract, and resolved profile without connecting to core or reading a token. With no role it lists all ten roles, one line each: default permission, long-lived or one-shot, profile source (`project`, `user`, or `none`), and effective permission. An invalid profile marks that row `invalid` and the listing exits 1 while the other rows still print. With a role it prints the detail: effective permission and whether the profile lowered it, the lifecycle defaults (decided by the work role; `delegate --survival` and `--reclaim-policy` override them explicitly), the profile source path and level (`project` overrides `user`), the effective role body (built-in contract plus profile supplement), resolved skill paths, the orchestration operations `permitted` and `denied` by the effective permission, and the delegation matrix (`may_delegate`, `targets`, and the architect's default guidance). A missing profile shows source `none` and still prints the built-in contract body. `--checkout <path>` selects the checkout whose `.torcho/roles` profiles are read instead of the current directory. Invalid profiles fail with the existing `invalid_role_profile` or `role_skill_not_found` error; `--json` emits the same facts structured.
 
 ```sh
-torcho role
-torcho role planner --json
-torcho role planner --checkout /repo
+torcho authority roles
+torcho authority roles planner --json
+torcho authority roles planner --checkout /repo
 ```
 
 Read `references/roles-and-profiles.md` when configuring role profiles,
@@ -339,7 +338,7 @@ torcho report <run_id> preserved --location <path>
 torcho report <run_id> absent-confirmed --reason 'no report written'
 ```
 
-A run token reports its own report disposition with `--capability-token` and `--generation`, or from the run environment. Legacy `reap`, `close`, and `resume` commands are retired; internal state transitions complete automatically in `core_sm` (`NodeState`: `pending`, `ready`, `active`, `waiting`, `verifying`, `completed`, `failed`, `cancelled`).
+A run token reports its own report disposition with `--capability-token` and `--generation`, or from the run environment. `torcho report` and `torcho recover` print one minimal summary line by default (`torcho recover` prints `ok: nothing to recover` when no verdict needs action); `--full` or `--json` prints the full structure. Legacy `reap`, `close`, and `resume` commands are retired; internal state transitions complete automatically in `core_sm` (`NodeState`: `pending`, `ready`, `active`, `waiting`, `verifying`, `completed`, `failed`, `cancelled`).
 
 ## Swarm boards
 
@@ -477,7 +476,7 @@ fact or unreadable path and its observed state item by item instead of summarizi
 
 ## Install and verify this manual
 
-Run `torcho skill install` or `torcho skill check` (add `--global` for `$HOME/.agents/skills/torcho/`) only when this manual came from `torcho --skill` or a repo copy, not an installed copy whose check passes (needs no repeat). Without `--global` it writes `.pi/skills/torcho/`; `--global` refuses without writing when `HOME` is unset or empty. It writes `SKILL.md` with a managed sha256 header, `references/` files verbatim, and `.verbatim-manifest.json` last, with no symlink and no deletion of unmanaged files. Check is strictly read-only, exits non-zero on any missing, differing, or unreadable file, neither verb connects to core, and reports every managed path with its state item by item.
+Run `torcho config skill install` or `torcho config skill check` (add `--global` for `$HOME/.agents/skills/torcho/`) only when this manual came from `torcho --skill` or a repo copy, not an installed copy whose check passes (needs no repeat). Without `--global` it writes `.pi/skills/torcho/`; `--global` refuses without writing when `HOME` is unset or empty. It writes `SKILL.md` with a managed sha256 header, `references/` files verbatim, and `.verbatim-manifest.json` last, with no symlink and no deletion of unmanaged files. Check is strictly read-only, exits non-zero on any missing, differing, or unreadable file, neither verb connects to core, and reports every managed path with its state item by item.
 
 **Authority and permissions.** Roles are permission template abstractions; gates check active grants only, prompts are read-only summaries, `ask` uses `needs_authority`, and `deny` (`permission_denied`) cannot be requested. See `references/roles-and-profiles.md`.
 

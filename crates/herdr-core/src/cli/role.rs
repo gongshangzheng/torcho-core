@@ -1,4 +1,4 @@
-//! Offline `torcho role`: one work role's permissions, lifecycle defaults,
+//! Offline `torcho authority roles`: one work role's permissions, lifecycle defaults,
 //! and resolved profile. Reads files only; connects to no core, reads no token,
 //! writes nothing.
 
@@ -407,8 +407,7 @@ mod tests {
             format!("profile_source: {} (project)", profile.display()),
             "## Profile supplement\n\nline one\nline two".to_string(),
             format!("  review-skill -> {}", skill.display()),
-            "permitted_operations: workspace.preflight, run.report (own attempt), swarm.post, swarm.wait"
-                .to_string(),
+            "permitted_operations: workspace.preflight, run.report (own attempt), swarm.post, swarm.wait".to_string(),
             "delegation: may_delegate=false targets=none".to_string(),
         ] {
             assert!(out.human.contains(&needle), "missing {needle:?}: {}", out.human);
@@ -428,12 +427,7 @@ mod tests {
         assert_eq!(out.json["profile"]["skills"], json!([skill.display().to_string()]));
         assert_eq!(
             out.json["operations"]["permitted"],
-            json!([
-                "workspace.preflight",
-                "run.report (own attempt)",
-                "swarm.post",
-                "swarm.wait"
-            ])
+            json!(["workspace.preflight", "run.report (own attempt)", "swarm.post", "swarm.wait"])
         );
         assert_eq!(out.json["operations"]["denied"].as_array().expect("denied").len(), 19);
         assert_eq!(out.json["delegation"]["may_delegate"], false);

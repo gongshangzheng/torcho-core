@@ -26,7 +26,7 @@ without importing or trusting a new certificate.
 `scripts/mac-sign`, archives the previous installation for rollback, installs
 `herdr-core`, `hc`, and `torcho` into `~/.local/bin` (or `HC_INSTALL_DIR`), and
 restarts the core unless `HC_INSTALL_NO_RESTART=1` is set. The script runs the
-installed `torcho skill install --global` and `torcho skill check --global`
+installed `torcho config skill install --global` and `torcho config skill check --global`
 against `$HOME/.agents/skills/torcho`; `HC_INSTALL_NO_SKILL=1` skips both calls
 and prints a notice. Skill steps execute the installed copy, which avoids
 raising a macOS TCC prompt from the build output directory.

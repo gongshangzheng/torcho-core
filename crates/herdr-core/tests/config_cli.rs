@@ -77,7 +77,13 @@ impl Scratch {
 
     fn run_with_stdin(&self, args: &[&str], stdin_bytes: &[u8]) -> Output {
         use std::io::Write;
-        let mut child = self.command_at(&self.project(), args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let mut child = self
+            .command_at(&self.project(), args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
         child.stdin.take().unwrap().write_all(stdin_bytes).unwrap();
         child.wait_with_output().unwrap()
     }
@@ -390,7 +396,7 @@ fn config_enable_skill_refuses_symlink_target_and_managed_paths() {
 
     fs::remove_file(&target).unwrap();
     fs::create_dir_all(&target).unwrap();
-    fs::write(target.join(".verbatim-manifest.json"), b"{\"command\":\"torcho skill install\"}\n").unwrap();
+    fs::write(target.join(".verbatim-manifest.json"), b"{\"command\":\"torcho config skill install\"}\n").unwrap();
     symlink(outside.join("SKILL.md"), target.join("SKILL.md")).unwrap();
     let out = scratch.run(&["config", "enable", "torcho-skill", "--json"]);
     assert_eq!(out.status.code(), Some(1));
@@ -433,8 +439,20 @@ fn config_digest_normalizes_policy_and_excludes_paths_and_token() {
     )
     .unwrap();
 
-    let da = stdout_json(&scratch_a.run(&["config", "digest", "--checkout", scratch_a.project().to_str().unwrap(), "--json"]));
-    let db = stdout_json(&scratch_b.run(&["config", "digest", "--checkout", scratch_b.project().to_str().unwrap(), "--json"]));
+    let da = stdout_json(&scratch_a.run(&[
+        "config",
+        "digest",
+        "--checkout",
+        scratch_a.project().to_str().unwrap(),
+        "--json",
+    ]));
+    let db = stdout_json(&scratch_b.run(&[
+        "config",
+        "digest",
+        "--checkout",
+        scratch_b.project().to_str().unwrap(),
+        "--json",
+    ]));
     assert_eq!(da["digest"], db["digest"], "{da} vs {db}");
     assert_eq!(da["slot_digests"], db["slot_digests"]);
     assert_eq!(da["excludes"], json!(["absolute_paths", "coordinator.token"]));
@@ -471,20 +489,12 @@ fn config_sync_check_fails_closed_on_drift_and_sync_converges_without_leaking_to
         r#"[{"name":"DocReviewer","permissions":{"base":"Verifier","rules":{"openspec:edit":"deny"}}}]"#,
     )
     .unwrap();
-    fs::write(local_repo.join(".torcho/provisioning.toml"), "version = 1\n[checkout]\nmode = \"sparse\"\n")
-        .unwrap();
-    fs::write(peer_repo.join(".torcho/provisioning.toml"), "version = 1\n[checkout]\nmode = \"full\"\n")
-        .unwrap();
+    fs::write(local_repo.join(".torcho/provisioning.toml"), "version = 1\n[checkout]\nmode = \"sparse\"\n").unwrap();
+    fs::write(peer_repo.join(".torcho/provisioning.toml"), "version = 1\n[checkout]\nmode = \"full\"\n").unwrap();
 
     let fake_ssh = local.write_peer_ssh_wrapper("rohan", &peer.root);
 
-    let missing_remote_checkout = local.run(&[
-        "config",
-        "sync",
-        "--checkout",
-        local_repo.to_str().unwrap(),
-        "--json",
-    ]);
+    let missing_remote_checkout = local.run(&["config", "sync", "--checkout", local_repo.to_str().unwrap(), "--json"]);
     assert_eq!(missing_remote_checkout.status.code(), Some(2));
     let err: Value = serde_json::from_slice(&missing_remote_checkout.stderr).unwrap();
     assert_eq!(err["error"]["kind"], "usage", "{err}");
@@ -598,11 +608,7 @@ fn config_sync_removes_extra_remote_user_roles_after_backup_and_rejects_bad_bund
     let fake_ssh = local.write_peer_ssh_wrapper("rohan", &peer.root);
 
     let synced = stdout_json(
-        &local
-            .command_at(&local.project(), &["config", "sync", "--json"])
-            .env("HC_SSH", &fake_ssh)
-            .output()
-            .unwrap(),
+        &local.command_at(&local.project(), &["config", "sync", "--json"]).env("HC_SSH", &fake_ssh).output().unwrap(),
     );
     assert_eq!(synced["results"][0]["state"], "synced", "{synced}");
     assert!(!peer.xdg_config().join("torcho/roles.json").exists(), "extra remote slot removed to match local digest");

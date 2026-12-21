@@ -1,5 +1,5 @@
-//! `torcho role` runs offline: reads profiles, never connects to core, reads no
-//! token, and writes nothing.
+//! `torcho authority roles` runs offline: reads profiles, never connects to core,
+//! reads no token, and writes nothing.
 
 #[path = "common/binary.rs"]
 mod binary;
@@ -66,7 +66,7 @@ fn role_list_is_offline_lists_ten_roles_and_writes_nothing() {
     let token_file = root.join("xdg/torcho/coordinator.token");
     fs::create_dir_all(token_file.parent().expect("token dir")).expect("token dir");
     fs::write(&token_file, "file-coordinator-token-must-not-appear").expect("token file");
-    let out = run(&root, &checkout, &["role", "--json"]);
+    let out = run(&root, &checkout, &["authority", "roles", "--json"]);
     let stdout = String::from_utf8(out.stdout.clone()).expect("utf8");
     let stderr = String::from_utf8(out.stderr.clone()).expect("utf8");
     for secret in [TOKEN, "file-coordinator-token-must-not-appear"] {
@@ -105,7 +105,7 @@ fn role_detail_shows_lowered_permission_project_profile_skills_and_lifecycle() {
     let skill = checkout.join(".agents/skills/review-skill");
     fs::create_dir_all(&skill).expect("skill dir");
     fs::write(skill.join("SKILL.md"), "---\nname: review-skill\n---\n").expect("skill");
-    let out = run(&root, &checkout, &["role", "planner", "--json"]);
+    let out = run(&root, &checkout, &["authority", "roles", "planner", "--json"]);
     let value = json_stdout(&out);
     assert_eq!(value["work_role"], "planner");
     assert_eq!(value["default_permission"], "planner");
@@ -124,12 +124,7 @@ fn role_detail_shows_lowered_permission_project_profile_skills_and_lifecycle() {
     assert_eq!(value["profile"]["skills"], json!([skill.display().to_string()]));
     assert_eq!(
         value["operations"]["permitted"],
-        json!([
-            "workspace.preflight",
-            "run.report (own attempt)",
-            "swarm.post",
-            "swarm.wait"
-        ])
+        json!(["workspace.preflight", "run.report (own attempt)", "swarm.post", "swarm.wait"])
     );
     assert_eq!(value["operations"]["denied"].as_array().expect("denied").len(), 19);
     assert!(!root.join("state").exists(), "detail wrote state");
@@ -141,7 +136,7 @@ fn role_default_planner_and_architect_permit_delegate() {
     let root = scratch();
     let checkout = root.join("checkout");
     for role in ["architect", "planner"] {
-        let out = run(&root, &checkout, &["role", role, "--json"]);
+        let out = run(&root, &checkout, &["authority", "roles", role, "--json"]);
         let value = json_stdout(&out);
         assert_eq!(value["work_role"], role);
         assert_eq!(value["default_permission"], "planner");
@@ -203,7 +198,7 @@ fn role_default_planner_and_architect_permit_delegate() {
 fn researcher_role_is_a_read_only_subagent_with_no_delegate_or_write_lease_path() {
     let root = scratch();
     let checkout = root.join("checkout");
-    let out = run(&root, &checkout, &["role", "researcher", "--json"]);
+    let out = run(&root, &checkout, &["authority", "roles", "researcher", "--json"]);
     let value = json_stdout(&out);
     assert_eq!(value["work_role"], "researcher");
     assert_eq!(value["effective_permission"], "reviewer");
@@ -229,7 +224,7 @@ fn researcher_role_is_a_read_only_subagent_with_no_delegate_or_write_lease_path(
 fn role_detail_without_a_profile_shows_the_builtin_contract() {
     let root = scratch();
     let checkout = root.join("checkout");
-    let out = run(&root, &checkout, &["role", "architect", "--json"]);
+    let out = run(&root, &checkout, &["authority", "roles", "architect", "--json"]);
     let value = json_stdout(&out);
     assert_eq!(value["work_role"], "architect");
     assert_eq!(value["effective_permission"], "planner");
@@ -255,7 +250,7 @@ fn role_checkout_flag_reads_profiles_from_another_checkout() {
     let cwd_profile = write_profile(&cwd, "planner", "---\n---\ncwd body\n");
     let other_profile = write_profile(&other, "planner", "---\n---\nother body\n");
     let other_arg = other.to_str().expect("utf8 path");
-    let out = run(&root, &cwd, &["role", "planner", "--checkout", other_arg, "--json"]);
+    let out = run(&root, &cwd, &["authority", "roles", "planner", "--checkout", other_arg, "--json"]);
     let value = json_stdout(&out);
     assert_eq!(value["checkout"], std::path::absolute(&other).expect("abs").display().to_string());
     assert_eq!(value["profile"]["source"], other_profile.display().to_string());
@@ -263,7 +258,7 @@ fn role_checkout_flag_reads_profiles_from_another_checkout() {
     let body = value["profile"]["body"].as_str().expect("other body");
     assert!(body.contains("## Role contract: planner"));
     assert!(body.ends_with("## Profile supplement\n\nother body"), "{body}");
-    let out = run(&root, &cwd, &["role", "planner", "--json"]);
+    let out = run(&root, &cwd, &["authority", "roles", "planner", "--json"]);
     let value = json_stdout(&out);
     assert_eq!(value["profile"]["source"], cwd_profile.display().to_string());
     let body = value["profile"]["body"].as_str().expect("cwd body");
@@ -276,7 +271,7 @@ fn role_checkout_flag_reads_profiles_from_another_checkout() {
 fn role_unknown_words_and_invalid_profiles_fail_with_typed_errors() {
     let root = scratch();
     let checkout = root.join("checkout");
-    let out = run(&root, &checkout, &["role", "supervisor", "--json"]);
+    let out = run(&root, &checkout, &["authority", "roles", "supervisor", "--json"]);
     assert_eq!(out.status.code(), Some(6), "unknown role exits with invalid_params");
     let error = json_stderr(&out)["error"].clone();
     assert_eq!(error["kind"], "invalid_params");
@@ -292,13 +287,13 @@ fn role_unknown_words_and_invalid_profiles_fail_with_typed_errors() {
         ("reviewer", "---\nskills: absent-skill\n---\n", "role_skill_not_found", "skills entry"),
     ] {
         write_profile(&checkout, role, text);
-        let out = run(&root, &checkout, &["role", role, "--json"]);
+        let out = run(&root, &checkout, &["authority", "roles", role, "--json"]);
         assert_eq!(out.status.code(), Some(1), "{role} profile error exits 1");
         let error = json_stderr(&out)["error"].clone();
         assert_eq!(error["kind"], kind, "{role}: {error}");
         assert!(error["hint"].as_str().unwrap().contains(hint), "{role}: {error}");
     }
-    let out = run(&root, &checkout, &["role", "--json"]);
+    let out = run(&root, &checkout, &["authority", "roles", "--json"]);
     assert_eq!(out.status.code(), Some(1), "listing with an invalid profile exits 1");
     assert!(
         out.stderr.is_empty(),
