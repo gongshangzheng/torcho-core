@@ -429,6 +429,21 @@ mod tests {
     }
 
     #[test]
+    fn graph_output_ends_with_the_claim_scope_hint_only_when_a_leaf_is_ready() {
+        let ready = render_graph_output(json!({"leaves": [], "counts": {"leaves": 2, "startable": 2, "ready": 2}}));
+        assert!(
+            ready.human.ends_with("Next: Claim only a task matching your current role and scope."),
+            "{}",
+            ready.human
+        );
+        assert_eq!(ready.human.lines().filter(|line| line.starts_with("Next:")).count(), 1, "{}", ready.human);
+        let idle = render_graph_output(
+            json!({"leaves": [], "counts": {"leaves": 2, "startable": 2, "ready": 0, "blocked": 2}}),
+        );
+        assert!(!idle.human.contains("Next:"), "{}", idle.human);
+    }
+
+    #[test]
     fn verbose_flags_parse_for_agent_decision_and_group_commands() {
         #[derive(Parser)]
         struct Agent {
@@ -517,5 +532,11 @@ pub(super) fn append_graph_hint(mut out: Out, graph: &Value) -> Out {
         }
         out.human.push_str(&hint);
     }
+    if ready > 0 {
+        out.human.push('\n');
+        out.human.push_str(CLAIM_SCOPE_NEXT_HINT);
+    }
     out
 }
+
+const CLAIM_SCOPE_NEXT_HINT: &str = "Next: Claim only a task matching your current role and scope.";
