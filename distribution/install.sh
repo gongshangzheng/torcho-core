@@ -3,10 +3,12 @@
 #
 #   curl -fsSL https://github.com/gongshangzheng/torcho-core/releases/latest/download/install.sh | sh
 #
-# On macOS as Torcho Core.app with `hc` and `torcho` links; elsewhere into
-# ~/.local/bin/herdr-core and ~/.local/bin/torcho, with `hc` beside it only if
-# no `hc` exists (some window managers ship one). An hc that is already there is
-# swapped the planned way (hc update --from): running terminals keep running.
+# On macOS as Torcho Core.app with `hc` and `torcho` links, and a `herdr-core`
+# link when that entry is absent (an existing file or link is kept with a
+# notice); elsewhere into ~/.local/bin/herdr-core and ~/.local/bin/torcho, with
+# `hc` beside it only if no `hc` exists (some window managers ship one). An hc
+# that is already there is swapped the planned way (hc update --from): running
+# terminals keep running.
 # One from a package manager is left to it. After both binaries are in place the
 # installed torcho refreshes the global skill unless HC_INSTALL_NO_SKILL=1,
 # the install is run as root, the install directory is outside HOME, or a zip or
@@ -107,8 +109,10 @@ if [ "$bundle" = 1 ] && [ -x "$tmp/Torcho Core.app/Contents/MacOS/herdr-core" ];
   fi
   /usr/bin/codesign --verify --strict -R '=identifier "dev.herdr.core"' "$tmp/Torcho Core.app" || fail "not a signed Torcho Core bundle"
   "$bundled" --hc-install-bundle "$bundled" "$bin/hc" || fail "installing Torcho Core.app failed"
-  if [ -L "$bin/herdr-core" ]; then
-    rm -f "$bin/herdr-core"
+  if [ -e "$bin/herdr-core" ] || [ -L "$bin/herdr-core" ]; then
+    say "keeping existing $bin/herdr-core; not overwriting it"
+  else
+    ln -s "$current" "$bin/herdr-core"
   fi
   if [ -f "$tmp/Torcho Core.app/Contents/MacOS/torcho" ]; then
     torcho_bundled=1

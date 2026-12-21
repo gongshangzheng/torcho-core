@@ -46,16 +46,10 @@ if [ "$(uname -s)" = Darwin ]; then
   "$backup/Torcho Core.app/Contents/MacOS/herdr-core" --hc-install-bundle \
     "$backup/Torcho Core.app/Contents/MacOS/herdr-core" \
     "$bin/hc"
-  restore_entry hc
-  restore_entry torcho
-  if [ -L "$bin/herdr-core" ]; then
-    rm -f "$bin/herdr-core"
-  fi
-else
-  restore_entry herdr-core
-  restore_entry hc
-  restore_entry torcho
 fi
+restore_entry herdr-core
+restore_entry hc
+restore_entry torcho
 
 if [ "${HC_INSTALL_NO_RESTART:-0}" != "1" ]; then
   if [ "$(uname -s)" = Darwin ]; then

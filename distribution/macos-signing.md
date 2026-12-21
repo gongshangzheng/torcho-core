@@ -24,8 +24,10 @@ without importing or trusting a new certificate.
 `scripts/install-local.sh` builds `herdr-core` and `torcho`, assembles
 `Torcho Core.app` with `scripts/mac-bundle`, signs the bundle and executables with
 `scripts/mac-sign`, archives the previous installation for rollback, links `hc`
-and `torcho` into `~/.local/bin` (or `HC_INSTALL_DIR`), and restarts the core
-unless `HC_INSTALL_NO_RESTART=1` is set. The script runs the
+and `torcho` into `~/.local/bin` (or `HC_INSTALL_DIR`), adds a `herdr-core`
+link to the active bundle when that entry is absent, and restarts the core
+unless `HC_INSTALL_NO_RESTART=1` is set. An existing `herdr-core` file or link
+is left unchanged with a notice. The script runs the
 installed `torcho config skill install --global` and `torcho config skill check --global`
 against `$HOME/.agents/skills/torcho`; `HC_INSTALL_NO_SKILL=1` skips both calls
 and prints a notice. Skill steps execute the installed copy, which avoids
@@ -57,7 +59,9 @@ Pass each path that exists for the archive you downloaded. The public install
 script (`distribution/install.sh`) verifies the bundle seal and identifier
 `dev.herdr.core` with the system `codesign` before installing the bundle under
 `$HOME/.local/share/torcho-core/active/Torcho Core.app`, and links `hc` and
-`torcho` into `~/.local/bin`.
+`torcho` into `~/.local/bin`. It also creates a `herdr-core` link there when
+that entry is absent; an existing `herdr-core` file or link is left unchanged
+with a notice.
 
 Ad-hoc signatures change with each release, so macOS may ask for privacy access
 again after an upgrade. To keep grants stable, use the source build route above,

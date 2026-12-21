@@ -1,8 +1,9 @@
 #!/bin/sh
 # Builds release binaries (herdr-core and torcho) from the Cargo-configured
 # target directory, archives the previous installation for one-command rollback,
-# installs into ~/.local/bin (or HC_INSTALL_DIR), and restarts the core cleanly
-# unless HC_INSTALL_NO_RESTART=1.
+# installs into ~/.local/bin (or HC_INSTALL_DIR), adds a herdr-core link to the
+# active bundle when that entry is absent, preserves an existing herdr-core with
+# a notice, and restarts the core cleanly unless HC_INSTALL_NO_RESTART=1.
 set -eu
 
 token_file_mode() {
@@ -96,8 +97,10 @@ if [ "$(uname -s)" = Darwin ]; then
   bash scripts/mac-sign "$app"
   codesign --verify --strict "$app"
   "$app/Contents/MacOS/herdr-core" --hc-install-bundle "$app/Contents/MacOS/herdr-core" "$bin/hc"
-  if [ -L "$bin/herdr-core" ]; then
-    rm -f "$bin/herdr-core"
+  if [ -e "$bin/herdr-core" ] || [ -L "$bin/herdr-core" ]; then
+    echo "install-local: keeping existing $bin/herdr-core; not overwriting it"
+  else
+    ln -s "$share_base/current/Contents/MacOS/herdr-core" "$bin/herdr-core"
   fi
 else
   install -m 755 "$target_dir/release-local/herdr-core" "$bin/herdr-core.new"

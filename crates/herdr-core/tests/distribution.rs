@@ -198,9 +198,10 @@ fn the_install_script_installs_and_then_updates_without_stopping_anything() {
     assert!(s.root.join(".agents/skills/torcho/SKILL.md").is_file());
     if cfg!(target_os = "macos") {
         assert!(bin.join("hc").is_symlink() && bin.join("torcho").is_symlink());
-        assert!(
-            bin.join("herdr-core").symlink_metadata().is_err(),
-            "the legacy herdr-core link is not created"
+        assert!(bin.join("herdr-core").is_symlink(), "a fresh bundle install creates the herdr-core link");
+        assert_eq!(
+            std::fs::read_link(bin.join("herdr-core")).unwrap(),
+            s.root.join(".local/share/torcho-core/current/Contents/MacOS/herdr-core")
         );
         let bundle = s.root.join(".local/share/torcho-core/active/Torcho Core.app");
         assert!(bundle.join("Contents/Info.plist").is_file());
@@ -231,6 +232,13 @@ fn the_install_script_installs_and_then_updates_without_stopping_anything() {
     let status = s.json(&["server", "status"]);
     let pid = status["pid"].clone();
     assert!(install(&s).contains("updated"), "again: an update");
+    if cfg!(target_os = "macos") {
+        assert!(bin.join("herdr-core").is_symlink(), "an update keeps the herdr-core link");
+        assert_eq!(
+            std::fs::read_link(bin.join("herdr-core")).unwrap(),
+            s.root.join(".local/share/torcho-core/current/Contents/MacOS/herdr-core")
+        );
+    }
     assert_ne!(s.json(&["server", "status"])["pid"], pid, "the planned restart");
     s.json(&["send", &t, "still"]);
     wait_until("the terminal kept running", || text(&s, &t).contains("got-still"));
@@ -588,6 +596,43 @@ fn a_bundle_install_preserves_an_unrelated_hc_symlink() {
     assert!(out.status.success(), "{out:?}");
     s.bin = bin.join("herdr-core");
     assert_eq!(std::fs::read_link(bin.join("hc")).unwrap(), Path::new("/usr/bin/true"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_bundle_install_keeps_an_existing_herdr_core_file_or_symlink() {
+    for kind in ["file", "symlink"] {
+        let s = Session::new();
+        let r = Releases::new(&s, THIS, &[&here()]);
+        let bin = s.root.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let entry = bin.join("herdr-core");
+        if kind == "file" {
+            std::fs::write(&entry, "user herdr-core\n").unwrap();
+        } else {
+            std::os::unix::fs::symlink("/usr/bin/true", &entry).unwrap();
+        }
+        let out = s
+            .program("sh")
+            .arg(format!("{ROOT}/../../distribution/install.sh"))
+            .env("PATH", "/usr/bin:/bin")
+            .env("TORCHO_RELEASES_URL", &r.url)
+            .env("HC_INSTALL_DIR", &bin)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{kind}: {out:?}");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            stdout.contains("keeping existing") && stdout.contains(&format!("{}/herdr-core", bin.display())),
+            "{kind}: {stdout}"
+        );
+        if kind == "file" {
+            assert!(entry.is_file() && !entry.is_symlink());
+            assert_eq!(std::fs::read_to_string(&entry).unwrap(), "user herdr-core\n");
+        } else {
+            assert_eq!(std::fs::read_link(&entry).unwrap(), Path::new("/usr/bin/true"));
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]

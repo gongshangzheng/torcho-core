@@ -124,9 +124,10 @@ fn rollback_keeps_the_installed_token() {
     fs::create_dir_all(&backup).unwrap();
     fs::create_dir_all(&bin).unwrap();
     fs::write(backup.join("install_dir.txt"), format!("{}\n", bin.display())).unwrap();
-    for name in ["herdr-core", "hc", "torcho"] {
+    for name in ["hc", "torcho"] {
         fs::write(backup.join(format!("{name}.absent")), "").unwrap();
     }
+    fs::write(backup.join("herdr-core.symlink"), "/usr/bin/true\n").unwrap();
     if cfg!(target_os = "macos") {
         let app = backup.join("Torcho Core.app");
         let macos = app.join("Contents/MacOS");
@@ -153,5 +154,6 @@ fn rollback_keeps_the_installed_token() {
     assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert_eq!(fs::read(&token).unwrap(), installed);
     assert_eq!(mode(&token), 0o600);
+    assert_eq!(fs::read_link(bin.join("herdr-core")).unwrap(), Path::new("/usr/bin/true"));
     assert!(!s.home().join(".config/herdr-core/coordinator.token").exists());
 }

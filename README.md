@@ -24,8 +24,10 @@ bash scripts/install-local.sh
 `scripts/setup-codesign-cert.sh` creates and trusts the local `Torcho Local Dev`
 identity; set `TORCHO_CODESIGN_IDENTITY` to use another name.
 `scripts/install-local.sh` builds `herdr-core` and `torcho`, assembles and
-signs `Torcho Core.app`, links `hc` and `torcho` into `~/.local/bin`, and refreshes
-the global `torcho` skill.
+signs `Torcho Core.app`, links `hc` and `torcho` into `~/.local/bin`, adds a
+`herdr-core` link to the active bundle when `~/.local/bin/herdr-core` does not
+exist, and refreshes the global `torcho` skill. An existing `herdr-core` file or
+link is left unchanged with a notice.
 On Windows `scripts/install-local.ps1` builds the same binaries and installs
 them with `distribution/install.ps1`.
 `HC_INSTALL_NO_RESTART=1` keeps the current core, and
