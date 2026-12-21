@@ -115,8 +115,17 @@ pub(crate) fn open_secret_temp(path: &Path) -> io::Result<File> {
 }
 
 /// A directory only this user can enter (creates with 0700 without altering an existing dir's mode).
+/// Refuses a symlinked or non-directory target.
 pub fn private_dir(path: &Path) -> io::Result<()> {
     use std::os::unix::fs::DirBuilderExt;
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "refusing symlink private directory"));
+        }
+        if !meta.is_dir() {
+            return Err(io::Error::new(io::ErrorKind::AlreadyExists, "private directory path is not a directory"));
+        }
+    }
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(path)
 }
 
@@ -160,7 +169,11 @@ pub fn read_private_file(path: &Path, max: usize) -> io::Result<Vec<u8>> {
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)?;
     let meta = file.metadata()?;
-    if !meta.is_file() || meta.uid() != unsafe { libc::geteuid() } || meta.mode() & 0o7777 != 0o600 {
+    if !meta.is_file()
+        || meta.nlink() != 1
+        || meta.uid() != unsafe { libc::geteuid() }
+        || meta.mode() & 0o7777 != 0o600
+    {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "file is not a private 0600 file owned by this user",

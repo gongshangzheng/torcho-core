@@ -392,7 +392,8 @@ pub fn read_lease_credential_for(
 ) -> Option<LeaseCredential> {
     let path = lease_path(state, agent_uuid)?;
     let bytes = crate::platform::read_private_file(&path, LEASE_CREDENTIAL_MAX_BYTES).ok()?;
-    serde_json::from_slice(&bytes).ok()
+    let credential: LeaseCredential = serde_json::from_slice(&bytes).ok()?;
+    (credential.agent_uuid == agent_uuid).then_some(credential)
 }
 
 pub fn lease_path_for(state: &std::path::Path, agent_uuid: &str) -> Option<std::path::PathBuf> {
@@ -586,6 +587,19 @@ mod tests {
         assert_eq!(read_lease_credential_for(&dir, "agent-1"), None);
         assert!(!path.exists(), "no credentials were dropped silently");
 
+        // A credential copied under a different agent name is refused.
+        let mismatched = lease_path_for(&dir, "agent-2").expect("path");
+        std::fs::create_dir_all(mismatched.parent().expect("lease dir")).expect("lease dir");
+        let mut other = crate::platform::private_file(&mismatched).expect("private file");
+        std::io::Write::write_all(&mut other, &serde_json::to_vec_pretty(&credential).expect("encode"))
+            .expect("copy");
+        drop(other);
+        assert_eq!(
+            read_lease_credential_for(&dir, "agent-2"),
+            None,
+            "a credential bound to another agent id is refused"
+        );
+
         // Path traversal and unsafe ids are refused before touching the filesystem.
         for bad in ["../escape", "a/b", "..", "", "agent x", "a.b"] {
             assert!(!valid_agent_segment(bad), "{bad:?} must be refused");
@@ -615,6 +629,27 @@ mod tests {
                 None,
                 "non-0600 lease files are refused"
             );
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("restore mode");
+            let hard = path.parent().expect("lease dir").join("hard.json");
+            std::fs::hard_link(&path, &hard).expect("hard link");
+            assert!(
+                crate::platform::read_private_file(&path, LEASE_CREDENTIAL_MAX_BYTES).is_err(),
+                "hard-linked lease files are refused"
+            );
+            assert_eq!(read_lease_credential_for(&dir, "agent-1"), None, "nlink != 1 is refused");
+            std::fs::remove_file(&hard).expect("remove hard link");
+
+            // A symlinked leases directory is refused before writing anything.
+            let root = crate::test_tmp().join(format!("hc-lease-link-{}", crate::platform::random_hex()));
+            let real = root.join("real");
+            std::fs::create_dir_all(&real).expect("real dir");
+            std::fs::create_dir_all(root.join(crate::orchestration::DIR)).expect("orchestration dir");
+            std::os::unix::fs::symlink(&real, root.join(crate::orchestration::DIR).join("leases"))
+                .expect("leases symlink");
+            let err = write_lease_credential(&root, &credential).expect_err("symlinked leases dir refused");
+            assert_eq!(err.kind, KIND_PRECONDITION);
+            assert!(err.message.contains("symlink"), "{}", err.message);
+            let _ = std::fs::remove_dir_all(root);
         }
         let _ = std::fs::remove_dir_all(dir);
     }

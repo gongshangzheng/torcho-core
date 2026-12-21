@@ -289,7 +289,7 @@ pub(in crate::api) async fn run_retarget(
             )
         })?;
         let previous_lease = std::fs::read(&lease_path).ok();
-        decision::write_lease_credential(
+        let delivered = decision::write_lease_credential(
             &core.paths.state,
             &decision::LeaseCredential {
                 agent_uuid: agent_uuid.clone(),
@@ -298,7 +298,19 @@ pub(in crate::api) async fn run_retarget(
                 token: token_hex,
                 capability_digest: digest,
             },
-        )?;
+        );
+        if let Err(error) = delivered {
+            // A failure after the rename (for example the directory fsync) has
+            // already replaced the target; restore the prior bytes atomically.
+            if let Err(restore_error) = decision::restore_lease_credential(
+                &core.paths.state,
+                &agent_uuid,
+                previous_lease.as_deref(),
+            ) {
+                eprintln!("core: cannot restore lease credential for {agent_uuid}: {}", restore_error.message);
+            }
+            return Err(error);
+        }
         let inserted = (|| -> Result<(), RpcError> {
             st.orchestration.core.insert_node(NodeRow {
                 node_uuid: node_uuid.clone(),
@@ -429,7 +441,10 @@ pub(in crate::api) async fn run_retarget(
         rollback_retarget(core, &plan).await;
         return Err(error);
     }
-    save(core).await?;
+    if let Err(error) = save(core).await {
+        rollback_retarget(core, &plan).await;
+        return Err(error);
+    }
     let view = {
         let st = core.lock();
         let record = st
