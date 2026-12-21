@@ -4,11 +4,14 @@
 //! output, and validates the pending decision payload.
 
 use crate::orchestration::core_store::KIND_REASON_REQUIRED;
+use crate::orchestration::decision_tree::{
+    DecisionCursor, DecisionTree, LeafAction, NextTarget, QuestionNode,
+};
 use crate::orchestration::graph::{KIND_UNAVAILABLE, KIND_UNREADABLE, Run};
 use crate::rpc::RpcError;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const MIN_SLUG_LEN: usize = 3;
 const READ_HINT: &str =
@@ -163,6 +166,13 @@ fn validate_pending(pending: &TspecPendingDecision, command: &str) -> Result<(),
             READ_HINT,
         ));
     }
+    if pending.options.is_empty() {
+        return Err(RpcError::new(
+            KIND_UNREADABLE,
+            format!("`{command}` returned a pending decision with no options"),
+            READ_HINT,
+        ));
+    }
     let mut seen = BTreeSet::new();
     for option in &pending.options {
         validate_tspec_slug(&option.slug).map_err(|e| {
@@ -278,6 +288,46 @@ pub fn parse_status_output(fallback_change: &str, run: &Run) -> Result<TspecDeci
         .filter(|name| !name.trim().is_empty())
         .unwrap_or_else(|| fallback_change.to_string());
     Ok(TspecDecisionSnapshot { change, pending: document.pending, next: document.next })
+}
+
+pub fn synthesize_decision_tree(snapshot: &TspecDecisionSnapshot) -> Result<DecisionTree, RpcError> {
+    let pending = snapshot.pending.as_ref().ok_or_else(|| {
+        RpcError::new(
+            KIND_UNREADABLE,
+            format!("`tspec status` for {:?} returned no pending decision to compile", snapshot.change),
+            READ_HINT,
+        )
+    })?;
+    let change = require_non_empty(&snapshot.change, "change name")?;
+    validate_pending(pending, "tspec status")?;
+    let options = pending
+        .options
+        .iter()
+        .map(|option| (option.slug.clone(), NextTarget::Leaf { action: LeafAction::Continue }))
+        .collect();
+    let root_id = "tspec_pending".to_string();
+    Ok(DecisionTree {
+        tree_id: format!("tspec:{change}"),
+        root_id: root_id.clone(),
+        max_depth: 1,
+        timeout_action: LeafAction::Escalate,
+        questions: BTreeMap::from([(
+            root_id.clone(),
+            QuestionNode { id: root_id, prompt: pending.question.trim().to_string(), options },
+        )]),
+    })
+}
+
+pub fn build_decide_args_for_cursor(
+    change: &str,
+    cursor: &DecisionCursor,
+    reason: &str,
+    store_id: Option<&str>,
+) -> Result<Vec<String>, RpcError> {
+    let slug = cursor.chosen_path.last().ok_or_else(|| {
+        RpcError::invalid_params("decision cursor has no chosen option to write back through tspec decide")
+    })?;
+    build_decide_args(change, slug, reason, store_id, None)
 }
 
 pub fn parse_decide_output(

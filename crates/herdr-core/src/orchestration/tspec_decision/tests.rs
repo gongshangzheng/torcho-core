@@ -129,6 +129,94 @@ fn parse_decide_output_accepts_json_and_plain_text() {
 }
 
 #[test]
+fn synthesizes_depth_one_continue_tree_from_pending_snapshot() {
+    let snapshot = TspecDecisionSnapshot {
+        change: "demo-change".into(),
+        pending: Some(TspecPendingDecision {
+            id: None,
+            question: "  Choose storage backend  ".into(),
+            reason: None,
+            resume_state: None,
+            options: vec![
+                TspecDecisionOption { slug: "sqlite_local".into(), summary: "Use local SQLite".into() },
+                TspecDecisionOption { slug: "postgres_pool".into(), summary: "Use shared Postgres".into() },
+            ],
+            created_at: None,
+        }),
+        next: None,
+    };
+    let tree = synthesize_decision_tree(&snapshot).expect("compiles");
+    tree.validate().expect("compiled tree is valid");
+    assert_eq!(tree.tree_id, "tspec:demo-change");
+    assert_eq!(tree.root_id, "tspec_pending");
+    assert_eq!(tree.max_depth, 1);
+    assert_eq!(tree.timeout_action, LeafAction::Escalate);
+    assert_eq!(tree.questions.len(), 1);
+    let root = &tree.questions["tspec_pending"];
+    assert_eq!(root.id, "tspec_pending");
+    assert_eq!(root.prompt, "Choose storage backend");
+    assert_eq!(root.options.len(), 2);
+    assert_eq!(root.options["sqlite_local"], NextTarget::Leaf { action: LeafAction::Continue });
+    assert_eq!(root.options["postgres_pool"], NextTarget::Leaf { action: LeafAction::Continue });
+}
+
+#[test]
+fn synthesis_rejects_missing_pending_empty_options_and_invalid_slugs() {
+    let absent = TspecDecisionSnapshot { change: "demo".into(), pending: None, next: None };
+    assert_eq!(synthesize_decision_tree(&absent).unwrap_err().kind, KIND_UNREADABLE);
+
+    let snapshot_with = |change: &str, question: &str, options: Vec<TspecDecisionOption>| TspecDecisionSnapshot {
+        change: change.into(),
+        pending: Some(TspecPendingDecision {
+            id: None,
+            question: question.into(),
+            reason: None,
+            resume_state: None,
+            options,
+            created_at: None,
+        }),
+        next: None,
+    };
+    let empty_options = snapshot_with("demo", "Pick one", Vec::new());
+    assert_eq!(synthesize_decision_tree(&empty_options).unwrap_err().kind, KIND_UNREADABLE);
+
+    let bad_slug = snapshot_with(
+        "demo",
+        "Pick one",
+        vec![TspecDecisionOption { slug: "A".into(), summary: "Bare label".into() }],
+    );
+    assert_eq!(synthesize_decision_tree(&bad_slug).unwrap_err().kind, KIND_UNREADABLE);
+
+    let blank_change = snapshot_with(
+        "  ",
+        "Pick one",
+        vec![TspecDecisionOption { slug: "sqlite_local".into(), summary: "Use local SQLite".into() }],
+    );
+    assert_eq!(synthesize_decision_tree(&blank_change).unwrap_err().kind, "invalid_params");
+}
+
+#[test]
+fn builds_decide_args_from_cursor_chosen_path_and_reason() {
+    let cursor = DecisionCursor {
+        tree_id: "tspec:demo".into(),
+        current_question_id: "tspec_pending".into(),
+        chosen_path: vec!["sqlite_local".into(), "postgres_pool".into()],
+        expires_at: 100,
+    };
+    assert_eq!(
+        build_decide_args_for_cursor("demo", &cursor, " Use it ", Some("s1")).unwrap(),
+        vec!["decide", "postgres_pool", "--change", "demo", "--reason", "Use it", "--store", "s1"]
+    );
+
+    let empty = DecisionCursor { chosen_path: Vec::new(), ..cursor.clone() };
+    assert_eq!(build_decide_args_for_cursor("demo", &empty, "why", None).unwrap_err().kind, "invalid_params");
+    assert_eq!(
+        build_decide_args_for_cursor("demo", &cursor, "  ", None).unwrap_err().kind,
+        KIND_REASON_REQUIRED
+    );
+}
+
+#[test]
 fn rejects_unreadable_status_and_error_diagnostics() {
     let failed = Run { command: "tspec status".into(), status: Some(1), stdout: String::new(), stderr: "boom".into() };
     assert_eq!(parse_status_output("demo", &failed).unwrap_err().kind, KIND_UNAVAILABLE);
