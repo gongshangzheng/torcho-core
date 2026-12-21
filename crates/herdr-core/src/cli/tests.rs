@@ -158,6 +158,7 @@ fn every_api_method_has_a_command_or_is_api_only() {
             || API_ONLY.contains(method)
             || method.starts_with("workspace.")
             || method.starts_with("run.")
+            || method.starts_with("batch.")
             || method.starts_with("swarm.")
             || method.starts_with("authority.")
             || method.starts_with("agent.")
@@ -227,6 +228,49 @@ fn labels_need_a_key() {
     assert!(Cli::try_parse_from(["hc", "label", "t1", "=v"]).is_err());
     let Cmd::Label(p) = parsed(&["label", "t1", "gone="]) else { panic!() };
     assert_eq!(to(&p)["labels"], json!({"gone": ""}), "an empty value removes it");
+}
+
+#[test]
+fn batch_cli_unwraps_single_ids_and_maps_dispatch_exit_codes() {
+    use super::orch::{batch_exit_code, cli_items_payload};
+    let result = json!({"items": [{"id": "a"}, {"id": "b"}]});
+    assert_eq!(cli_items_payload(&result, true), json!({"id": "a"}));
+    assert_eq!(cli_items_payload(&result, false), json!([{"id": "a"}, {"id": "b"}]));
+    assert_eq!(batch_exit_code(&json!({"status": "started", "outcome": "committed"})), 0);
+    assert_eq!(batch_exit_code(&json!({"status": "started", "outcome": "replayed"})), 0);
+    assert_eq!(batch_exit_code(&json!({"status": "partial", "outcome": "committed"})), 13);
+    assert_eq!(batch_exit_code(&json!({"status": "failed", "outcome": "committed"})), 13);
+    assert_eq!(batch_exit_code(&json!({"status": "in_progress", "outcome": "in_progress"})), 14);
+    assert_eq!(batch_exit_code(&json!({"status": "in_progress", "outcome": "replayed"})), 14);
+}
+
+#[test]
+fn graph_cli_renders_new_graph_item_shapes() {
+    let graph = json!({
+        "change": "demo",
+        "ready": 2,
+        "waves": [["a", "b"], ["c"]],
+        "leaves": [
+            {"id": "a", "files": ["src/a.rs"], "resources": [], "conflict_holders": []},
+            {"id": "b", "files": [], "resources": ["res-b"], "conflict_holders": []},
+            {"id": "c", "files": [], "resources": [], "conflict_holders": ["run-1"]}
+        ]
+    });
+    let out = super::orch::render_graph_output(graph.clone());
+    assert!(out.human.starts_with("flowchart LR"), "{}", out.human);
+    assert!(out.human.contains("n_demo_a"), "{}", out.human);
+    assert!(out.human.contains("src/a.rs"), "{}", out.human);
+    assert!(out.human.contains("res-b"), "{}", out.human);
+    assert!(out.human.contains("run-1"), "{}", out.human);
+    assert!(out.human.contains("n_demo_a --> n_demo_c"), "{}", out.human);
+    assert!(out.human.contains("change=demo ready=2"), "{}", out.human);
+    assert_eq!(out.json, graph);
+    let many = super::orch::render_graph_output(json!([
+        {"change": "one", "ready": 1, "waves": [["x"]]},
+        {"change": "two", "ready": 0, "waves": []}
+    ]));
+    assert!(many.human.contains("change=one ready=1"), "{}", many.human);
+    assert!(many.human.contains("change=two ready=0"), "{}", many.human);
 }
 
 #[test]

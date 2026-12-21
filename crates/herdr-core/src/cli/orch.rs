@@ -7,10 +7,9 @@ use super::role::RoleArgs;
 use super::skill::SkillAction;
 use super::{Out, call, fail, print, to};
 use crate::api::{
-    DelegateParams, GraphListParams, HandoffCancelParams, HandoffGetParams, HandoffLaunchParams, HandoffRequestParams,
-    RunGetParams, RunIdParams, RunListParams, RunReadParams, RunRecoverParams, RunReportParams, RunSendParams,
-    RunWaitParams, WorkspaceCleanupOutputParams, WorkspaceCreateParams, WorkspaceMergeParams, WorkspacePreflightParams,
-    WorkspaceProvisionPlanParams, WorkspaceRemoveParams,
+    DelegateParams, HandoffCancelParams, HandoffGetParams, HandoffLaunchParams, HandoffRequestParams, RunIdParams,
+    RunListParams, RunRecoverParams, RunReportParams, RunSendParams, RunWaitParams, WorkspaceCleanupOutputParams,
+    WorkspaceCreateParams, WorkspaceMergeParams, WorkspaceProvisionPlanParams, WorkspaceRemoveParams,
 };
 use crate::client;
 use crate::paths::Paths;
@@ -37,10 +36,14 @@ enum Cmd {
     Delegate(DelegateParams),
     /// List runs (NodeState: pending, ready, active, waiting, verifying, completed, failed, cancelled).
     Ls(RunListParams),
-    /// Show one run's metadata and recorded rounds.
-    Get(RunGetParams),
-    /// Read the screen or history of an active local run's original terminal.
-    Read(RunReadParams),
+    /// Read one or more runs by id; one id prints an object and many print an array.
+    Get(RunGetBatchArgs),
+    /// Read one or more persisted batch audit records by request id.
+    Batch(BatchGetArgs),
+    /// Read terminal tails for one or more active runs.
+    Read(ReadBatchArgs),
+    /// Dispatch a batch of explicitly selected tasks with idempotency and per-item results.
+    Dispatch(DispatchArgs),
     /// As coordinator, send text to an active local run's original terminal.
     Send(RunSendParams),
     /// Wait for Completed, Failed, Cancelled, or Waiting.
@@ -61,8 +64,8 @@ enum Cmd {
         #[command(subcommand)]
         action: WorkspaceCmd,
     },
-    /// Readiness and conflict report for one change.
-    Graph(GraphListParams),
+    /// Readiness and conflict summary for one or more changes.
+    Graph(GraphArgs),
     /// Holder, barrier, startup status, and git locks, as observed.
     Doctor(DoctorArgs),
     /// Host and environment identity.
@@ -116,8 +119,8 @@ enum WorkspaceCmd {
     ProvisionPlan(WorkspaceProvisionPlanParams),
     /// List registered repositories and workspaces.
     Ls,
-    /// Evaluate the six preflight items without mutating anything.
-    Preflight(WorkspacePreflightParams),
+    /// Evaluate worktree preflight snapshots in bulk without mutating anything.
+    Preflight(WorkspacePreflightBatchArgs),
     /// Merge a workspace branch into the main checkout.
     Merge(WorkspaceMergeParams),
     /// Remove a workspace after a passing preflight in the same call.
@@ -319,6 +322,99 @@ struct DoctorArgs {
     pub clear_barrier: Option<String>,
 }
 
+#[derive(clap::Args)]
+struct RunGetBatchArgs {
+    /// Run ids to read, in output order.
+    #[arg(required = true, value_name = "ID")]
+    ids: Vec<String>,
+    /// Expand each run with its full recorded view.
+    #[arg(long)]
+    full: bool,
+}
+
+#[derive(clap::Args)]
+struct BatchGetArgs {
+    /// Persisted batch request ids to read, in output order.
+    #[arg(required = true, value_name = "REQUEST_ID")]
+    ids: Vec<String>,
+    /// Store identity scoping the batch records; omitted uses "default".
+    #[arg(long = "store-id")]
+    store_id: Option<String>,
+}
+
+#[derive(clap::Args)]
+struct ReadBatchArgs {
+    /// Run ids whose bound terminal tails are read, in output order.
+    #[arg(required = true, value_name = "ID")]
+    ids: Vec<String>,
+    /// Maximum bytes read from the tail of each terminal.
+    #[arg(long, default_value_t = 16 * 1024)]
+    tail: usize,
+}
+
+#[derive(clap::Args)]
+struct GraphArgs {
+    /// One or more change names; a legacy trailing directory is treated as the checkout.
+    #[arg(required = true, value_name = "CHANGE")]
+    changes: Vec<String>,
+    /// Repository checkout holding the changes; omitted uses the current directory.
+    #[arg(long, value_name = "PATH")]
+    checkout: Option<String>,
+    /// Expand each leaf's write domain, resources, and conflict holders.
+    #[arg(long)]
+    full: bool,
+}
+
+#[derive(clap::Args)]
+struct WorkspacePreflightBatchArgs {
+    /// Worktree UUIDs to snapshot, in output order.
+    #[arg(required = true, value_name = "WORKTREE_UUID")]
+    worktree_uuids: Vec<String>,
+}
+
+#[derive(clap::Args)]
+struct DispatchArgs {
+    /// Repository checkout holding the selected changes and worktrees.
+    checkout: Option<String>,
+    /// Persistent idempotency key for this batch request.
+    request_id: Option<String>,
+    /// Store identity scoped into the batch key; omitted uses "default".
+    #[arg(long = "store-id")]
+    store_id: Option<String>,
+    /// Optional server-side batch identifier.
+    #[arg(long = "batch-id")]
+    batch_id: Option<String>,
+    /// Additional change names whose graph context is read.
+    #[arg(long = "change", value_name = "CHANGE")]
+    changes: Vec<String>,
+    #[arg(long = "default-role")]
+    default_role: Option<String>,
+    #[arg(long = "default-program")]
+    default_program: Option<String>,
+    #[arg(long = "default-accept")]
+    default_accept: Option<String>,
+    #[arg(long = "default-worktree")]
+    default_worktree: Option<String>,
+    /// Inline JSON object for one batch item.
+    #[arg(long = "item", value_name = "JSON")]
+    items: Vec<String>,
+    /// JSON file holding an array of batch item objects.
+    #[arg(long = "items-file", value_name = "PATH")]
+    items_file: Option<PathBuf>,
+    /// Compact task selector: openspec:<change>:<org_id> or direct:<task_key>.
+    #[arg(long = "task", value_name = "SELECTOR")]
+    tasks: Vec<String>,
+    /// Inline JSON frozen dispatch scope.
+    #[arg(long = "scope", value_name = "JSON")]
+    scope: Option<String>,
+    /// JSON file holding a frozen dispatch scope object.
+    #[arg(long = "scope-file", value_name = "PATH")]
+    scope_file: Option<PathBuf>,
+    /// JSON file holding a complete batch.dispatch params object.
+    #[arg(long = "request-file", value_name = "PATH")]
+    request_file: Option<PathBuf>,
+}
+
 pub fn main() -> i32 {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if matches!(args.iter().map(|arg| arg.to_str()).collect::<Vec<_>>().as_slice(), [Some("--skill")]) {
@@ -421,11 +517,35 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
             one(&paths, "run.delegate", to(&p))?
         }
         Cmd::Ls(p) => one(&paths, "run.list", to(&p))?,
-        Cmd::Get(p) => one(&paths, "run.get", to(&p))?,
-        Cmd::Read(mut p) => {
-            p.caller = Some(super::caller());
-            let r = call(&paths, "run.read", to(&p))?;
-            Out { human: super::output::describe_read(&r), json: r }
+        Cmd::Get(p) => {
+            let single = p.ids.len() == 1;
+            let r = call(&paths, "run.get_batch", json!({"ids": p.ids, "full": p.full}))?;
+            json_out(cli_items_payload(&r, single))
+        }
+        Cmd::Batch(p) => {
+            let single = p.ids.len() == 1;
+            let r = call(&paths, "batch.get", json!({"ids": p.ids, "store_id": p.store_id}))?;
+            json_out(cli_items_payload(&r, single))
+        }
+        Cmd::Read(p) => {
+            let single = p.ids.len() == 1;
+            let requests: Vec<Value> = p.ids.into_iter().map(|id| json!({"id": id, "max_bytes": p.tail})).collect();
+            let r = call(&paths, "run.read_batch", json!({"requests": requests}))?;
+            let payload = cli_items_payload(&r, single);
+            Out { human: describe_read_batch(&payload, single), json: payload }
+        }
+        Cmd::Dispatch(p) => {
+            let params = dispatch_request(p)?;
+            let request_id = params["request_id"].as_str().map(str::to_string);
+            let result = match call(&paths, "batch.dispatch", with_caller(&paths, add_auth_keys(params))) {
+                Ok(result) => result,
+                Err(error) => {
+                    report_dispatch_refusal(&error, request_id.as_deref(), json);
+                    return Ok((None, 12));
+                }
+            };
+            let code = batch_exit_code(&result);
+            return Ok((Some(Out { human: describe_dispatch_result(&result), json: result }), code));
         }
         Cmd::Send(mut p) => {
             p.caller = Some(super::caller());
@@ -445,8 +565,11 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
             }
             WorkspaceCmd::Ls => one(&paths, "workspace.list", json!({}))?,
             WorkspaceCmd::Preflight(p) => {
-                let r = call(&paths, "workspace.preflight", with_caller(&paths, to(&p)))?;
-                Out { human: super::output::describe_preflight(&r), json: r }
+                let params = add_auth_keys(json!({"worktree_uuids": p.worktree_uuids}));
+                let single = p.worktree_uuids.len() == 1;
+                let r = call(&paths, "workspace.preflight_batch", with_caller(&paths, params))?;
+                let payload = cli_items_payload(&r, single);
+                Out { human: describe_workspace_preflight_batch(&payload, single), json: payload }
             }
             WorkspaceCmd::Merge(p) => one(&paths, "workspace.merge", to(&p))?,
             WorkspaceCmd::Remove(p) => one(&paths, "workspace.remove", to(&p))?,
@@ -455,7 +578,7 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
                 Out { human: super::output::describe_cleanup_output(&r), json: r }
             }
         },
-        Cmd::Graph(p) => super::core_sm::render_graph_output(call(&paths, "graph.list", to(&p))?),
+        Cmd::Graph(p) => render_graph_output(call(&paths, "graph.list", graph_request(p)?)?),
         Cmd::Handoff { action } => match action {
             HandoffCmd::Request(args) => one(&paths, "handoff.request", to(&handoff_request_params(args)?))?,
             HandoffCmd::Get(p) => one(&paths, "handoff.get", to(&p))?,
@@ -474,8 +597,388 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
         Cmd::Skill { .. } => unreachable!("skill commands return before resolving paths"),
         Cmd::Config(_) => unreachable!("config commands return before resolving paths"),
     };
-    let _ = json;
     Ok((Some(out), 0))
+}
+
+fn json_out(value: Value) -> Out {
+    Out { human: serde_json::to_string_pretty(&value).unwrap_or_default(), json: value }
+}
+
+pub(super) fn cli_items_payload(result: &Value, single: bool) -> Value {
+    let items = result.get("items").and_then(Value::as_array);
+    if single {
+        items.and_then(|items| items.first()).cloned().unwrap_or_else(|| result.clone())
+    } else {
+        Value::Array(items.cloned().unwrap_or_default())
+    }
+}
+
+pub(super) fn batch_exit_code(result: &Value) -> i32 {
+    if result["outcome"] == "in_progress" || result["status"] == "in_progress" {
+        14
+    } else if result["status"] == "started" {
+        0
+    } else {
+        13
+    }
+}
+
+fn add_auth_keys(mut params: Value) -> Value {
+    if let Some(map) = params.as_object_mut() {
+        for key in ["caller", "coordinator_token", "run_capability", "run_generation"] {
+            map.entry(key.to_string()).or_insert(Value::Null);
+        }
+    }
+    params
+}
+
+fn parse_json_text(raw: &str, label: &str) -> Result<Value, RpcError> {
+    let text = match raw.strip_prefix('@') {
+        Some(path) => std::fs::read_to_string(path)
+            .map_err(|error| RpcError::invalid_params(format!("cannot read {label} {path}: {error}")))?,
+        None => raw.to_string(),
+    };
+    serde_json::from_str(&text).map_err(|error| RpcError::invalid_params(format!("invalid {label} JSON: {error}")))
+}
+
+fn read_json_file(path: &Path, label: &str) -> Result<Value, RpcError> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|error| RpcError::invalid_params(format!("cannot read {label} {}: {error}", path.display())))?;
+    serde_json::from_str(&text).map_err(|error| RpcError::invalid_params(format!("invalid {label} JSON: {error}")))
+}
+
+fn task_selector(raw: &str) -> Result<Value, RpcError> {
+    if let Some(rest) = raw.strip_prefix("openspec:") {
+        let Some((change, org_id)) = rest.split_once(':') else {
+            return Err(RpcError::invalid_params("openspec selector must be openspec:<change>:<org_id>"));
+        };
+        if change.is_empty() || org_id.is_empty() {
+            return Err(RpcError::invalid_params("openspec selector must be openspec:<change>:<org_id>"));
+        }
+        return Ok(json!({
+            "task": {"source": "openspec", "change": change, "org_id": org_id},
+            "overrides": {},
+        }));
+    }
+    if let Some(task_key) = raw.strip_prefix("direct:") {
+        if task_key.is_empty() {
+            return Err(RpcError::invalid_params("direct selector must be direct:<task_key>"));
+        }
+        return Ok(json!({
+            "task": {"source": "direct", "task_key": task_key},
+            "overrides": {},
+        }));
+    }
+    Err(RpcError::invalid_params(format!(
+        "unknown task selector {raw:?}; use openspec:<change>:<org_id> or direct:<task_key>"
+    )))
+}
+
+fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
+    let DispatchArgs {
+        checkout,
+        request_id,
+        store_id,
+        batch_id,
+        changes,
+        default_role,
+        default_program,
+        default_accept,
+        default_worktree,
+        items: raw_items,
+        items_file,
+        tasks,
+        scope,
+        scope_file,
+        request_file,
+    } = p;
+    let mut base = match request_file {
+        Some(path) => {
+            let value = read_json_file(&path, "batch.dispatch request file")?;
+            if !value.is_object() {
+                return Err(RpcError::invalid_params("batch.dispatch request file must hold a JSON object"));
+            }
+            value
+        }
+        None => json!({}),
+    };
+    let defaults = json!({
+        "role": default_role,
+        "program": default_program,
+        "accept": default_accept,
+        "worktree_uuid": default_worktree,
+    });
+    let has_defaults = defaults.as_object().is_some_and(|map| map.values().any(|value| !value.is_null()));
+    let map = base.as_object_mut().expect("checked object above");
+    if let Some(checkout) = checkout {
+        map.insert("checkout".into(), json!(checkout));
+    }
+    if let Some(request_id) = request_id {
+        map.insert("request_id".into(), json!(request_id));
+    }
+    if let Some(store_id) = store_id {
+        map.insert("store_id".into(), json!(store_id));
+    }
+    if let Some(batch_id) = batch_id {
+        map.insert("batch_id".into(), json!(batch_id));
+    }
+    if !changes.is_empty() {
+        map.insert("changes".into(), json!(changes));
+    }
+    if has_defaults {
+        let entry = map.entry("defaults".to_string()).or_insert_with(|| json!({}));
+        let Some(target) = entry.as_object_mut() else {
+            return Err(RpcError::invalid_params("batch defaults must be a JSON object"));
+        };
+        for (key, value) in defaults.as_object().expect("defaults is an object") {
+            if !value.is_null() {
+                target.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    let mut items = Vec::new();
+    if let Some(path) = items_file {
+        let value = read_json_file(&path, "batch items file")?;
+        let Value::Array(array) = value else {
+            return Err(RpcError::invalid_params("batch items file must hold a JSON array"));
+        };
+        items.extend(array);
+    }
+    for raw in raw_items {
+        items.push(parse_json_text(&raw, "batch item")?);
+    }
+    for selector in tasks {
+        items.push(task_selector(&selector)?);
+    }
+    if !items.is_empty() {
+        let entry = map.entry("items".to_string()).or_insert_with(|| json!([]));
+        let Some(array) = entry.as_array_mut() else {
+            return Err(RpcError::invalid_params("batch items must be a JSON array"));
+        };
+        array.extend(items);
+    }
+    if let Some(raw) = scope {
+        map.insert("scope".into(), parse_json_text(&raw, "dispatch scope")?);
+    }
+    if let Some(path) = scope_file {
+        map.insert("scope".into(), read_json_file(&path, "dispatch scope file")?);
+    }
+    if !map.get("checkout").and_then(Value::as_str).is_some_and(|value| !value.trim().is_empty()) {
+        return Err(RpcError::invalid_params("dispatch requires a checkout path"));
+    }
+    if !map.get("request_id").and_then(Value::as_str).is_some_and(|value| !value.trim().is_empty()) {
+        return Err(RpcError::invalid_params("dispatch requires a non-empty request_id"));
+    }
+    if map.get("items").and_then(Value::as_array).is_none_or(Vec::is_empty) {
+        return Err(RpcError::invalid_params("dispatch requires at least one item"));
+    }
+    Ok(add_auth_keys(base))
+}
+
+fn report_dispatch_refusal(error: &RpcError, request_id: Option<&str>, json: bool) {
+    if json {
+        let mut body = json!({
+            "status": "refused",
+            "error": {"kind": &error.kind, "message": &error.message, "hint": &error.hint},
+        });
+        if let Some(request_id) = request_id {
+            body["request_id"] = json!(request_id);
+        }
+        eprintln!("{body}");
+    } else {
+        eprintln!("error: {}", error.message);
+        if !error.hint.is_empty() {
+            eprintln!("hint: {}", error.hint);
+        }
+    }
+}
+
+fn describe_read_batch(payload: &Value, single: bool) -> String {
+    let items: Vec<&Value> =
+        if single { vec![payload] } else { payload.as_array().map(|items| items.iter().collect()).unwrap_or_default() };
+    let mut blocks = Vec::new();
+    for item in items {
+        let mut text = super::output::describe_read(item);
+        if item["truncated"] == true {
+            text.push_str("\n[hc] truncated at the requested byte limit");
+        }
+        if single {
+            blocks.push(text);
+        } else {
+            blocks.push(format!("--- {} ---\n{text}", item["id"].as_str().unwrap_or("?")));
+        }
+    }
+    blocks.join("\n")
+}
+
+fn describe_workspace_preflight_batch(payload: &Value, single: bool) -> String {
+    let items: Vec<&Value> =
+        if single { vec![payload] } else { payload.as_array().map(|items| items.iter().collect()).unwrap_or_default() };
+    let mut blocks = Vec::new();
+    for item in items {
+        let mut lines = vec![format!(
+            "worktree {}: {}",
+            item["worktree_uuid"].as_str().unwrap_or("?"),
+            item["state"].as_str().unwrap_or("?")
+        )];
+        if let Some(intents) = item["retention_intents"].as_array().filter(|list| !list.is_empty()) {
+            lines.push(format!(
+                "  retention intents: {}",
+                intents.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
+            ));
+        }
+        if let Some(agents) = item["active_agents"].as_array().filter(|list| !list.is_empty()) {
+            lines.push(format!(
+                "  active agents: {}",
+                agents.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
+            ));
+        }
+        for gate in item["preflight"].as_array().into_iter().flatten() {
+            let state = if gate["blocked"] == true { "blocked" } else { "pass" };
+            lines.push(format!(
+                "  [{state}] {}: {}",
+                gate["name"].as_str().unwrap_or_default(),
+                gate["fact"].as_str().unwrap_or_default()
+            ));
+        }
+        blocks.push(lines.join("\n"));
+    }
+    blocks.join("\n\n")
+}
+
+fn task_label(task: &Value) -> String {
+    match task["source"].as_str() {
+        Some("openspec") => {
+            format!("openspec:{}:{}", task["change"].as_str().unwrap_or("?"), task["org_id"].as_str().unwrap_or("?"))
+        }
+        Some("direct") => format!("direct:{}", task["task_key"].as_str().unwrap_or("?")),
+        _ => task.to_string(),
+    }
+}
+
+fn describe_dispatch_result(result: &Value) -> String {
+    let mut head = format!(
+        "status={} request_id={} batch_id={}",
+        result["status"].as_str().unwrap_or("?"),
+        result["request_id"].as_str().unwrap_or("?"),
+        result["batch_id"].as_str().unwrap_or("?")
+    );
+    if let Some(outcome) = result["outcome"].as_str() {
+        head.push_str(&format!(" outcome={outcome}"));
+    }
+    let mut lines = vec![head];
+    for item in result["items"].as_array().into_iter().flatten() {
+        let mut line = format!("  {} state={}", task_label(&item["task"]), item["state"].as_str().unwrap_or("?"));
+        if let Some(node) = item["node_uuid"].as_str() {
+            line.push_str(&format!(" node={node}"));
+        }
+        if let Some(agent) = item["agent_uuid"].as_str() {
+            line.push_str(&format!(" agent={agent}"));
+        }
+        if let Some(worktree) = item["worktree_uuid"].as_str() {
+            line.push_str(&format!(" worktree={worktree}"));
+        }
+        if let Some(reason) = item["reason"].as_str() {
+            line.push_str(&format!(" reason={reason}"));
+        }
+        lines.push(line);
+    }
+    lines.join("\n")
+}
+
+fn graph_node_id(change: &str, leaf: &str) -> String {
+    let cleaned: String = format!("{change}_{leaf}")
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' })
+        .collect();
+    format!("n_{cleaned}")
+}
+
+fn graph_leaf_label(leaf: &Value) -> String {
+    let id = leaf["id"].as_str().unwrap_or("?");
+    let mut details = Vec::new();
+    if let Some(files) = leaf["files"].as_array().filter(|list| !list.is_empty()) {
+        details.push(format!("files: {}", files.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")));
+    }
+    if let Some(resources) = leaf["resources"].as_array().filter(|list| !list.is_empty()) {
+        details
+            .push(format!("resources: {}", resources.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")));
+    }
+    if let Some(holders) = leaf["conflict_holders"].as_array().filter(|list| !list.is_empty()) {
+        details.push(format!(
+            "conflict holders: {}",
+            holders.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
+        ));
+    }
+    if details.is_empty() { id.to_string() } else { format!("{id} ({})", details.join("; ")) }
+}
+
+pub(super) fn render_graph_output(graph: Value) -> Out {
+    let items: Vec<&Value> = match &graph {
+        Value::Array(items) => items.iter().collect(),
+        Value::Object(_) => vec![&graph],
+        _ => Vec::new(),
+    };
+    let mut lines = vec!["flowchart LR".to_string()];
+    let mut summaries = Vec::new();
+    let mut total_ready = 0u64;
+    for item in &items {
+        let change = item["change"].as_str().unwrap_or("?");
+        let ready = item["ready"].as_u64().unwrap_or(0);
+        total_ready += ready;
+        summaries.push(format!("change={change} ready={ready}"));
+        let leaves = item["leaves"].as_array();
+        let leaf_by_id = |id: &str| -> Option<&Value> {
+            leaves.and_then(|leaves| leaves.iter().find(|leaf| leaf["id"].as_str() == Some(id)))
+        };
+        let mut previous: Vec<String> = Vec::new();
+        if let Some(waves) = item["waves"].as_array() {
+            for wave in waves {
+                let mut current = Vec::new();
+                for id in wave.as_array().into_iter().flatten().filter_map(Value::as_str) {
+                    let node = graph_node_id(change, id);
+                    let label =
+                        leaf_by_id(id).map(graph_leaf_label).unwrap_or_else(|| id.to_string()).replace('"', "'");
+                    lines.push(format!("  {node}[\"{label}\"]"));
+                    for parent in &previous {
+                        lines.push(format!("  {parent} --> {node}"));
+                    }
+                    current.push(node);
+                }
+                previous = current;
+            }
+        } else if let Some(leaves) = leaves {
+            for leaf in leaves {
+                let id = leaf["id"].as_str().unwrap_or("?");
+                let node = graph_node_id(change, id);
+                let label = graph_leaf_label(leaf).replace('"', "'");
+                lines.push(format!("  {node}[\"{label}\"]"));
+            }
+        }
+    }
+    lines.extend(summaries);
+    let out = Out { human: lines.join("\n"), json: graph.clone() };
+    let hinted = super::core_sm::append_graph_hint(out, &json!({"counts": {"ready": total_ready}}));
+    Out { human: hinted.human, json: graph }
+}
+
+fn graph_request(p: GraphArgs) -> Result<Value, RpcError> {
+    let GraphArgs { changes, checkout, full } = p;
+    if changes.is_empty() {
+        return Err(RpcError::invalid_params("graph requires at least one change"));
+    }
+    let (changes, checkout) = match (checkout, changes.as_slice()) {
+        (Some(checkout), _) => (changes, checkout),
+        (None, [change, maybe_checkout]) if Path::new(maybe_checkout).is_dir() => {
+            (vec![change.clone()], maybe_checkout.clone())
+        }
+        (None, _) => {
+            let cwd = std::env::current_dir()
+                .map_err(|error| RpcError::invalid_params(format!("cannot resolve current directory: {error}")))?;
+            (changes, cwd.display().to_string())
+        }
+    };
+    Ok(json!({"changes": changes, "checkout": checkout, "full": full}))
 }
 
 fn parse_principal(raw: &str) -> Result<crate::orchestration::authority::Principal, RpcError> {
@@ -784,18 +1287,17 @@ fn doctor(paths: &Paths, args: DoctorArgs) -> Result<Out, RpcError> {
             ));
         }
         let presented = coordinator_token(paths);
-        let expected = match crate::orchestration::identity::coordinator_digest_from_env_and_file(
-            &paths.coordinator_token_path,
-        ) {
-            Ok(Some(exp)) => exp,
-            Ok(None) | Err(_) => {
-                return Err(RpcError::new(
-                    "role_denied",
-                    "clearing the recovery barrier requires valid coordinator.token credentials",
-                    "configure TORCHO_COORDINATOR_TOKEN or coordinator.token before retrying",
-                ));
-            }
-        };
+        let expected =
+            match crate::orchestration::identity::coordinator_digest_from_env_and_file(&paths.coordinator_token_path) {
+                Ok(Some(exp)) => exp,
+                Ok(None) | Err(_) => {
+                    return Err(RpcError::new(
+                        "role_denied",
+                        "clearing the recovery barrier requires valid coordinator.token credentials",
+                        "configure TORCHO_COORDINATOR_TOKEN or coordinator.token before retrying",
+                    ));
+                }
+            };
         let authorized = presented
             .as_deref()
             .and_then(|tok| crate::orchestration::identity::digest(tok).ok())
@@ -854,8 +1356,10 @@ mod tests {
         vec![
             ("delegate".into(), "run.delegate"),
             ("ls".into(), "run.list"),
-            ("get".into(), "run.get"),
-            ("read".into(), "run.read"),
+            ("get".into(), "run.get_batch"),
+            ("batch".into(), "batch.get"),
+            ("dispatch".into(), "batch.dispatch"),
+            ("read".into(), "run.read_batch"),
             ("send".into(), "run.send"),
             ("wait".into(), "run.wait"),
             ("kill".into(), "run.kill"),
@@ -865,7 +1369,7 @@ mod tests {
             ("workspace create".into(), "workspace.create"),
             ("workspace provision-plan".into(), "workspace.provision_plan"),
             ("workspace ls".into(), "workspace.list"),
-            ("workspace preflight".into(), "workspace.preflight"),
+            ("workspace preflight".into(), "workspace.preflight_batch"),
             ("workspace merge".into(), "workspace.merge"),
             ("workspace remove".into(), "workspace.remove"),
             ("workspace cleanup-output".into(), "workspace.cleanup_output"),
@@ -902,11 +1406,8 @@ mod tests {
             if sub.get_name() == "help" {
                 continue;
             }
-            let subs: Vec<_> = sub
-                .get_subcommands()
-                .filter(|s| !s.is_hide_set())
-                .map(|s| s.get_name().to_string())
-                .collect();
+            let subs: Vec<_> =
+                sub.get_subcommands().filter(|s| !s.is_hide_set()).map(|s| s.get_name().to_string()).collect();
             if subs.is_empty() {
                 verbs.push(sub.get_name().to_string());
             } else {
@@ -972,11 +1473,66 @@ mod tests {
         for method in crate::api::METHOD_NAMES.iter().filter(|m| {
             m.starts_with("workspace.")
                 || m.starts_with("run.")
+                || m.starts_with("batch.")
                 || m.starts_with("swarm.")
                 || *m == &"graph.list"
         }) {
+            if matches!(*method, "workspace.preflight" | "run.get" | "run.read") {
+                continue;
+            }
             assert!(mapped.contains(method), "method {method} has no verb");
         }
+    }
+
+    #[test]
+    fn batch_read_graph_and_dispatch_commands_parse() {
+        let get = Cli::try_parse_from(["torcho", "get", "n1", "n2", "--full"]).expect("get --full parses");
+        match get.cmd {
+            Cmd::Get(p) => assert_eq!((p.ids.len(), p.full), (2, true)),
+            _ => panic!("expected get"),
+        }
+        let batch = Cli::try_parse_from(["torcho", "batch", "req1", "req2", "--store-id", "s"]).expect("batch parses");
+        match batch.cmd {
+            Cmd::Batch(p) => assert_eq!((p.ids.len(), p.store_id.as_deref()), (2, Some("s"))),
+            _ => panic!("expected batch"),
+        }
+        let read = Cli::try_parse_from(["torcho", "read", "n1", "n2", "--tail", "128"]).expect("read parses");
+        match read.cmd {
+            Cmd::Read(p) => assert_eq!((p.ids.len(), p.tail), (2, 128)),
+            _ => panic!("expected read"),
+        }
+        let graph = Cli::try_parse_from(["torcho", "graph", "demo", "other", "--checkout", "/repo", "--full"])
+            .expect("graph parses");
+        let Cmd::Graph(p) = graph.cmd else { panic!("expected graph") };
+        let params = graph_request(p).unwrap();
+        assert_eq!(params["changes"], json!(["demo", "other"]));
+        assert_eq!(params["checkout"], json!("/repo"));
+        assert_eq!(params["full"], json!(true));
+        let preflight =
+            Cli::try_parse_from(["torcho", "workspace", "preflight", "w1", "w2"]).expect("workspace preflight parses");
+        match preflight.cmd {
+            Cmd::Workspace { action: WorkspaceCmd::Preflight(p) } => {
+                assert_eq!(p.worktree_uuids, vec!["w1".to_string(), "w2".to_string()]);
+            }
+            _ => panic!("expected workspace preflight"),
+        }
+        let dispatch = Cli::try_parse_from([
+            "torcho",
+            "dispatch",
+            "/repo",
+            "req-1",
+            "--task",
+            "direct:task-1",
+            "--default-worktree",
+            "w1",
+        ])
+        .expect("dispatch parses");
+        let Cmd::Dispatch(p) = dispatch.cmd else { panic!("expected dispatch") };
+        let params = dispatch_request(p).unwrap();
+        assert_eq!(params["checkout"], json!("/repo"));
+        assert_eq!(params["request_id"], json!("req-1"));
+        assert_eq!(params["defaults"]["worktree_uuid"], json!("w1"));
+        assert_eq!(params["items"][0]["task"]["task_key"], json!("task-1"));
     }
 
     #[test]
