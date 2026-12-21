@@ -544,6 +544,26 @@ pub(crate) async fn worktree_dirty_async(path: &str) -> Result<Vec<String>, RpcE
     crate::orchestration::verify_state::worktree_dirty_async(path).await
 }
 
+fn code_writers_for_run(st: &crate::runtime::State, run_id: &str) -> std::collections::BTreeSet<String> {
+    let core = st.orchestration.core.state();
+    let node_uuid = core
+        .nodes
+        .contains_key(run_id)
+        .then(|| run_id.to_string())
+        .or_else(|| {
+            core.nodes
+                .values()
+                .find(|node| node.queue_reservation.as_ref().is_some_and(|reserved| reserved.agent_uuid == run_id))
+                .map(|node| node.node_uuid.clone())
+        })
+        .or_else(|| {
+            core.batches.records.values().flat_map(|record| record.items.iter()).find_map(|item| {
+                (item.agent_uuid.as_deref() == Some(run_id)).then(|| item.node_uuid.clone()).flatten()
+            })
+        });
+    node_uuid.and_then(|uuid| core.nodes.get(&uuid)).map(|node| node.code_writers.clone()).unwrap_or_default()
+}
+
 async fn verify_one(core: Arc<crate::runtime::Core>, candidate: VerificationCandidate) {
     let run = if candidate.chain {
         async {
@@ -682,6 +702,7 @@ async fn verify_one(core: Arc<crate::runtime::Core>, candidate: VerificationCand
                 crate::orchestration::run::Outcome::Aborted
             }),
             dirty_paths: dirty,
+            code_writers: code_writers_for_run(&st, &candidate.run_id),
             ..Default::default()
         };
         match crate::orchestration::run::transition::step(&next, event, &observed) {

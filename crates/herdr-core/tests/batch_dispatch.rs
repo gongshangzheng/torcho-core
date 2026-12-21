@@ -628,3 +628,47 @@ fn batch_reads_are_ordered_isolated_and_do_not_leak_tokens() {
         );
     }
 }
+
+#[test]
+fn batch_nodes_record_code_writers_only_for_writing_roles() {
+    let _serial = serial();
+    let (s, repo, workspaces) = setup(2);
+    let w1 = workspace_id(&workspaces[0]);
+    let w2 = workspace_id(&workspaces[1]);
+    let items = s.root.join("writers-items.json");
+    let rows = vec![
+        json!({
+            "task": {"source": "openspec", "change": "demo", "org_id": "leaf-a"},
+            "overrides": {"worktree_uuid": w1, "role": "reviewer"},
+        }),
+        json!({
+            "task": {"source": "openspec", "change": "demo", "org_id": "leaf-b"},
+            "overrides": {"worktree_uuid": w2, "role": "worker"},
+        }),
+    ];
+    std::fs::write(&items, serde_json::to_vec_pretty(&rows).unwrap()).unwrap();
+    let out = dispatch_raw(&s, &repo, "req-writers", &items, "sleep 60");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let json = parse_output(&out);
+    assert_eq!(json["outcome"], "committed", "{json}");
+    assert_eq!(json["status"], "started", "{json}");
+    let state = core_state(&s);
+    let nodes = state["nodes"].clone();
+    for item in json["items"].as_array().expect("items") {
+        let leaf = item["task"]["org_id"].as_str().expect("leaf id");
+        let node = &nodes[item["node_uuid"].as_str().expect("node uuid")];
+        let writers: Vec<&str> = node["code_writers"]
+            .as_array()
+            .map(|set| set.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        let expected: Vec<&str> =
+            if leaf == "leaf-b" { vec![item["agent_uuid"].as_str().expect("agent uuid")] } else { Vec::new() };
+        assert_eq!(writers, expected, "leaf {leaf} code writers: {node}");
+    }
+}

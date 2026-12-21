@@ -7,6 +7,7 @@ use crate::orchestration::git;
 use crate::orchestration::run::Run;
 use crate::orchestration::workspace::Table as WorkspaceTable;
 use crate::rpc::RpcError;
+use std::collections::BTreeSet;
 use std::path::Path;
 
 pub const KIND_DIRTY_WORKTREE: &str = "worktree_dirty";
@@ -52,6 +53,18 @@ pub fn check_independent_verifier(driver: &str, verifier: &str) -> Result<(), Rp
 pub fn guard_signoff(driver: &str, verifier: &str, dirty: &[String]) -> Result<(), RpcError> {
     check_independent_verifier(driver, verifier)?;
     check_clean(dirty)
+}
+
+pub fn check_not_code_writer(verifier: &str, code_writers: &BTreeSet<String>) -> Result<(), RpcError> {
+    let verifier = verifier.trim();
+    if code_writers.contains(verifier) {
+        return Err(RpcError::new(
+            KIND_SELF_VERIFICATION_DENIED,
+            format!("principal {verifier:?} wrote code for this node and cannot sign it verified"),
+            "route verification to an independent principal",
+        ));
+    }
+    Ok(())
 }
 
 pub fn header(handle: &str, summary: &str) -> String {

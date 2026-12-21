@@ -6,6 +6,7 @@ use crate::orchestration::core_sm::{
 };
 use crate::orchestration::run::{Edge, Outcome, ParkCause, Run, Table, trim_history};
 use crate::rpc::RpcError;
+use std::collections::BTreeSet;
 
 pub const KIND_ILLEGAL: &str = crate::orchestration::core_sm::KIND_INVALID_TRANSITION;
 pub const KIND_PRECONDITION: &str = "precondition_unmet";
@@ -20,6 +21,7 @@ pub struct Observed {
     pub basis: String,
     pub outcome: Option<Outcome>,
     pub dirty_paths: Vec<String>,
+    pub code_writers: BTreeSet<String>,
 }
 
 impl Observed {
@@ -55,11 +57,10 @@ pub fn not_found(run_id: &str, attempt: u32) -> RpcError {
 /// Evaluate one `NodeEvent` against the execution's `NodeState` using the
 /// canonical `core_sm::transition_node` matrix.
 pub fn step(record: &Run, event: NodeEvent, observed: &Observed) -> Result<EdgeDraft, RpcError> {
-    if record.state == NodeState::Verifying
-        && event == NodeEvent::VerificationPassed
-        && let Some(actor) = observed.ctx.actor_agent_uuid.as_deref().filter(|actor| !actor.trim().is_empty())
-    {
+    if record.state == NodeState::Verifying && event == NodeEvent::VerificationPassed {
+        let actor = observed.ctx.actor_agent_uuid.as_deref().unwrap_or_default();
         crate::orchestration::verify_state::guard_signoff(&record.run_id, actor, &observed.dirty_paths)?;
+        crate::orchestration::verify_state::check_not_code_writer(actor, &observed.code_writers)?;
     }
     let tr = transition_node(record.state, event, &observed.ctx)?;
     Ok(EdgeDraft { to: tr.next_state, skip: observed.skip, clear_wait: tr.clear_wait })
@@ -145,6 +146,37 @@ mod tests {
         )
         .expect_err("the driver cannot sign its own verification");
         assert_eq!(denied.kind, crate::orchestration::authority::KIND_SELF_VERIFICATION_DENIED);
+
+        for actor in [None, Some("   ".to_string())] {
+            let missing = apply(
+                &mut table,
+                &id,
+                1,
+                NodeEvent::VerificationPassed,
+                &Observed {
+                    now_ms: 2152,
+                    ctx: NodeTransitionContext { actor_agent_uuid: actor, ..Default::default() },
+                    ..Default::default()
+                },
+            )
+            .expect_err("a missing or blank verifier principal cannot sign");
+            assert_eq!(missing.kind, "invalid_params");
+        }
+
+        let writer = apply(
+            &mut table,
+            &id,
+            1,
+            NodeEvent::VerificationPassed,
+            &Observed {
+                now_ms: 2155,
+                ctx: NodeTransitionContext { actor_agent_uuid: Some("writer-1".into()), ..Default::default() },
+                code_writers: BTreeSet::from(["writer-1".to_string()]),
+                ..Default::default()
+            },
+        )
+        .expect_err("a recorded code writer cannot sign even under another principal name");
+        assert_eq!(writer.kind, crate::orchestration::authority::KIND_SELF_VERIFICATION_DENIED);
 
         let dirty = apply(
             &mut table,
