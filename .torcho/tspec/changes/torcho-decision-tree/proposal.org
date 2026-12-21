@@ -1,0 +1,111 @@
+#+TITLE: 问题树（DecisionTree）：静态定义、节点游标与三个确定出口
+#+LANGUAGE: zh-CN
+
+* Why
+
+现行 ~torcho-core~ 的决策能力以运行期临时创建的 ~DecisionRecord~ 为中心：每次提问单独生成 ~dec-<N>~，选项在提问时临时给出，决策层级由提交方自由解释，并通过两阶段 ~unknown~ 路由把无法回答的问题转发给父级或群组。该结构缺少预先定义的树形拓扑、深度上限与确定出口，模型在多轮澄清中容易重复提问、无限下钻，或在等待回答期间自行推进后续执行状态；同时，旧决策记录和两阶段路由字段已沉淀为事实上的兼容负担，难以证明任意输入都能收敛。
+
+因此需要建立独立 OpenSpec 子 Change ~torcho-decision-tree~（基线 ~master~ ~a05c0e0~），用静态定义的 ~DecisionTree~ 与挂在选择 ~Node~ 上的单快照游标取代现有临时决策流，固化四个类型、四类静态校验、一项状态机不变量、可打断的 1 行重提机制和三个确定出口，并明确不保留历史兼容。
+
+* 调研参考（orca 与 t3code）
+
+本次只读查阅本地参考仓 ~/Volumes/LEGION_PSSD/code/refs/orca~ 与 ~/Volumes/LEGION_PSSD/code/refs/t3code~，筛选与结构化提问、多步决策和 escalation 相关的实现，结论如下。
+
+** orca 的机制与可借鉴部分
+
+- ~orca orchestration ask~ 以稳定消息 ID 承载问题，协调者回复后同一消息 ID 可继续提交补充答案，形成单问题的持久线程。
+- ~orca~ 收件箱把 ~question~、~escalation~ 与 ~decision_gate~ 分开：~question~ 是普通询问，~escalation~ 表示 worker 受阻或遇到权限提示，~decision_gate~ 是由协调者持有、阻塞任务直至裁定的问题门。
+- 可借鉴的三点：问题身份稳定并允许补充答复；普通提问与权限上报分成不同出口；未决问题阻塞任务继续推进。~orca~ 的问题仍是自由文本与开放选项，没有静态树拓扑、深度上限和预设超时动作，多步决策需要在 ~torcho-core~ 内自行定义。
+
+** t3code 的机制与可借鉴部分
+
+- ~packages/contracts/src/orchestrationV2.ts~ 定义 ~OrchestrationV2UserInputQuestion~：稳定 ~id~、~header~、~question~、有限 ~options~（含 ~label~、~description~、可选 ~value~ 与 ~preview~），以及 ~multiSelect~、~minSelections~、~allowCustomAnswer~、~initialAnswer~、~required~ 等字段。
+- ~packages/provider-acp/src/server/elicitationForm.ts~ 把回答按声明结构校验，未知键与不符合选项的答案被丢弃；答案按 ~questionId~ 绑定；~kind~ 区分 ~approval_request~ 与 ~user_input_request~。
+- 可借鉴的三点：问题 ID 稳定；候选项是有限集合且携带语义值；提交的答案在入口处按声明结构严格校验。~torcho-core~ 只保留单选、极简 prompt 与有限语义 slug 选项，不引入自定义答案、多选、附件、预览和初始答案等扩展面，避免把通用表单协议引入核心运行时。
+
+* What Changes
+
+- 新增 ~orchestration/decision-tree~ 能力，定义四个类型并把决策建模为静态问题树加挂在既有选择 ~Node~ 上的游标：
+  1. ~DecisionTree~：静态定义，字段为 ~tree_id~、~root_id~、~max_depth~、~timeout_action~ 与 ~questions~。定义在载入时一次解析并校验，运行期不可变。
+  2. ~QuestionNode~：字段为 ~id~、极简 ~prompt~ 与有限语义 slug ~options~；每个选项声明显示语义并直接映射到一个 ~NextTarget~。
+  3. ~NextTarget~：二选一枚举，~Question(id)~ 指向下一问题节点，~Leaf(action)~ 指向预定义叶子动作。
+  4. ~DecisionCursor~：挂在选择 ~Node~ 上并随 ~CoreStore~ 单快照持久化，字段为 ~tree_id~、~current_question_id~、~chosen_path~ 与 ~expires_at~。不新增与 ~Agent~、~Node~ 并列的顶层实体。
+- 全局 ~max_depth~ 硬上限默认 3，由静态校验器强制执行。
+- 核心状态机不变量：~DecisionCursor~ 未触及叶子节点前，~Node~ 严格停留在选择节点上，不得转入后续执行状态。
+- 可打断交互：用户或外部消息可以打断等待，模型可以调用工具查证；底层机器在后续流转与 ~next~ 输出中只附 1 行当前未决问题提示。
+- 三个确定出口：到达叶子节点执行预定义动作；主动上报 ~escalate~ 转入 ~Waiting(needs_authority, Principal)~；超时按 ~DecisionTree.timeout_action~ 收敛。
+- 不保留历史兼容：旧 ~decision.*~ 记录、两阶段 ~unknown~ 路由与相关兼容字段不迁移、不翻译、不提供回退路径。
+
+* 类型与静态校验契约
+
+** 四个类型的边界
+
+~DecisionTree~ 是静态定义，~tree_id~ 在单个 ~CoreStore~ 快照内唯一标识一棵树，~root_id~ 指向入口 ~QuestionNode~，~questions~ 以 ~id~ 索引全部问题节点。~QuestionNode~ 的 ~prompt~ 保持极简，仅表达当前需要裁定的一个语义问题；~options~ 是有限语义 slug 集合，例如 ~ship_now~、~hold_for_review~，每个 slug 绑定一个 ~NextTarget~，不允许 UUID、单字母编号或自由文本选项。
+
+~NextTarget~ 只有 ~Question(id)~ 与 ~Leaf(action)~ 两种形态，使树的每次推进要么进入下一问题，要么进入确定动作。~DecisionCursor~ 只记录当前树、当前问题、已经走过的选择路径和过期时间；它挂在选择 ~Node~ 这个既有实体上，随 ~CoreStore~ 单快照读写，与 ~Node~ 同生命周期，不引入独立实体、独立事件流或单独的持久化文件。
+
+** 静态校验器
+
+静态校验器在树载入或树定义提交时运行，任一项失败即显式报错并拒绝该定义，不自动修补：
+
+1. 无环：从 ~root_id~ 出发沿 ~NextTarget~ 遍历，任何 ~Question(id)~ 引用都不得指回已访问节点；所有节点必须从 ~root_id~ 可达，不可达节点同样报错。
+2. 深度上界：任一从根到叶的最大步数不得超过 ~max_depth~；全局硬上限默认 3，超过上界的树定义被拒绝。
+3. 无悬空引用：~root_id~ 与每个 ~Question(id)~ 目标都必须指向 ~questions~ 中存在的节点，~id~ 唯一且非空。
+4. 叶子动作合法：每个 ~Leaf(action)~ 的 ~action~ 必须属于核心允许的预定义动作集合及其参数形状，未注册动作或缺少必需参数的叶子被拒绝。
+5. 选项合法：每个问题的 ~options~ 非空且互不重复，slug 满足语义 slug 约束；~timeout_action~ 必须是合法且可达的预定义动作。
+
+* 游标、状态机不变量与推进
+
+** 单快照游标
+
+~DecisionCursor~ 与选择 ~Node~ 位于同一条 ~CoreStore~ 快照记录中，任何进入、推进、完成、上报或超时转换都由同一写者事务提交。~chosen_path~ 按回答顺序记录已选 slug 及对应目标，保证任意时刻只有唯一一条已走路径；游标不存在时该 ~Node~ 不处于决策等待状态。
+
+** 状态机不变量
+
+只要 ~DecisionCursor~ 尚未触及叶子节点，对应 ~Node~ 严格停留在选择节点对应的等待阶段，禁止进入 ~Active~、~Verifying~、~Completed~ 等后续执行状态；推进回答只更新游标与当前问题，不改变 ~Node~ 是否允许进入执行阶段的判定。只有三个确定出口之一发生时才解除该约束：到达叶子并触发预定义动作、主动上报 ~escalate~、或超时收敛。
+
+** 可打断与 1 行重提
+
+等待回答期间允许用户消息或外部消息打断，也允许模型调用工具查证；这些动作不改变当前未决问题，也不自动推进游标。底层机器不重放历史问题或整棵树，只在后续流转输出与 ~next~ 输出中附加 1 行当前未决问题提示，内容限于当前问题标识与极简 prompt（以及剩余时限的必要信息），使模型无需展开上下文即可恢复回答。
+
+* 三个确定出口
+
+** 到达叶子节点
+
+当回答把 ~NextTarget~ 落到 ~Leaf(action)~ 时，游标完成本轮决策，机器执行该叶子声明的预定义动作；动作执行结果按既有状态机事件报告，不由模型自行解释。
+
+** 主动上报 escalate
+
+当模型或调用方判断无法在树内裁定或需要权限主体介入时，主动上报 ~escalate~，对应 ~Node~ 转入 ~Waiting(needs_authority, Principal)~，由匹配的 ~Principal~ 裁定；该出口保留 ~chosen_path~ 与触发原因，作为后续恢复的依据。
+
+** 超时收敛
+
+当 ~expires_at~ 到期仍未得到有效回答时，按 ~DecisionTree.timeout_action~ 收敛，确定地执行预设动作或进入预设等待结果；超时不依赖外部补充输入，也不留下无出口的等待状态。
+
+* 不做历史兼容
+
+旧 ~DecisionRecord~、~DecisionOption~、~DecisionOutcome~、两阶段 ~unknown~ 路由（~forward_parent~ / ~post_group~ / ~needs_authority~）以及为旧格式保留的字段不进入新设计，不提供迁移工具、兼容翻译或默认值回填。载入旧格式持久化数据时按 ~docs/design-principles.org~ 直接显式报错并拒绝，由所有者决定清理或重建。
+
+* Capabilities
+
+** New Capabilities
+
+- ~orchestration/decision-tree~：静态 ~DecisionTree~ / ~QuestionNode~ / ~NextTarget~ 定义与校验、挂在选择 ~Node~ 上的 ~DecisionCursor~ 单快照持久化、选择节点停留不变量、可打断的 1 行重提输出，以及叶子动作、主动 ~escalate~、超时三个确定出口。
+
+** Modified Capabilities
+
+无已发布主规格的 delta；本 Change 为独立增量规划子 Change，实施阶段再同步替换 ~torcho-core-state-machine-impl~ 涉及的旧决策实现，并更新相关能力引用。
+
+* Impact
+
+本阶段为纯 Org 规划文档：仅创建 ~.openspec.yaml~（~skip_specs: true~）与本 ~proposal.org~，不修改生产代码、OpenRPC 快照、技能手册或运行态数据，不执行 Cargo 构建。待所有者确认 Open Questions 后，再进入 ~design.org~、~specs/~ 与 ~tasks.org~ 阶段细化持久化字段、校验器接口、~next~ 输出格式与旧决策路径的删除波次。
+
+* Open Questions
+
+- *~max_depth~ 的 3 是全局不可突破的硬上限，还是树的默认值？* 若为硬上限，是否禁止任何树声明更大的 ~max_depth~；若为默认值，是否另设全局上限以及由谁配置？
+- *~Leaf(action)~ 的预定义动作集合如何界定？* 是由核心状态机事件白名单封闭枚举，还是允许上层注册动作；动作参数是否限定为字符串键值对？
+- *超时出口与叶子出口的关系如何裁定？* ~timeout_action~ 是否只允许引用既有 ~Leaf(action)~，还是允许表达“取消节点”或“进入特定 ~Waiting~”等非动作结果；超时时刻由哪个时钟与写者判定？
+- *~escalate~ 的目标 ~Principal~ 如何选定？* 是复用权限表按动作查询到的 ~waitOwner~，还是允许调用方显式指定；上报时是否必须携带当前未决问题与 ~chosen_path~？
+- *打断期间模型是否可以直接回答并推进游标？* 还是只有被授权的用户或外部消息可以提交选项，模型仅能查证与上报 ~escalate~？
+- *旧决策子系统的删除范围与时机如何安排？* 是同一个实施 Change 内一并移除 ~decision.*~ RPC、CLI 与持久化记录，还是先落地 ~DecisionTree~ 再单独拆分清理 Change？
+- *1 行未决问题提示的渲染模板与语言如何固定？* 是否限定为当前问题 slug 加极简 prompt 的单行文本，并在所有后续流转与 ~next~ 输出中完全一致？
