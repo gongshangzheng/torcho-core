@@ -336,11 +336,11 @@ impl Core {
         }
     }
 
-    /// A long-lived (never-reclaim) run whose program ended a turn with
-    /// `done` or `idle` while staying live: capture the turn's terminal tail
-    /// onto its record and wake `torcho wait` readers. The run stays
-    /// `Executing`; acceptance still runs only at settle, so a round end is
-    /// never evidence and never green. Back-propagation to the parent
+    /// A never-reclaim or non-chain when_done worker whose program ended a
+    /// turn with `done` or `idle` while staying live: capture the turn's
+    /// terminal tail onto its record and wake `torcho wait` readers. The run
+    /// stays `Executing`; acceptance still runs only at settle, so a round end
+    /// is never evidence and never green. Back-propagation to the parent
     /// terminal rides the existing notes path (`unseen` picks up undelivered
     /// rounds); with notes off or the parent gone the round stays readable
     /// on the record via `torcho get`/`wait`.
@@ -380,7 +380,10 @@ impl Core {
             if next.chain.is_some() && chain_index.is_none() {
                 return;
             }
-            if chain_index.is_none() && !next.is_long_lived() {
+            let records_round = next.is_long_lived()
+                || (next.chain.is_none()
+                    && next.reclaim_policy == crate::orchestration::run::ReclaimPolicy::WhenDone);
+            if chain_index.is_none() && !records_round {
                 return;
             }
             let tail = crate::notes::last_lines(&self.screen_text(st, id).unwrap_or_default()).join("\n");

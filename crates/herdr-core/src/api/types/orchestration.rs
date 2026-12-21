@@ -362,6 +362,10 @@ pub struct DelegateParams {
     #[arg(long)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// First prompt typed into the run terminal once the program is ready.
+    #[arg(long)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
     /// Repository-relative write patterns for a direct run (repeatable).
     #[arg(long = "files", value_name = "PATTERN")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -484,6 +488,11 @@ pub struct DelegateParams {
     pub run_capability: Option<String>,
     #[arg(skip)]
     pub run_generation: Option<u64>,
+    /// Print the full RPC result including canonical UUIDs.
+    #[arg(long)]
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub full: bool,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -491,6 +500,8 @@ pub struct DelegateResult {
     pub run: RunView,
     pub terminal: String,
     pub workspace_id: String,
+    pub agent_handle: String,
+    pub node_handle: String,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
@@ -974,6 +985,9 @@ pub struct BatchDispatchItemParams {
     /// Frozen write-scope claim for a direct task item.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claim: Option<crate::orchestration::run::ClaimSnapshot>,
+    /// First prompt typed into this item's run terminal once ready.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]

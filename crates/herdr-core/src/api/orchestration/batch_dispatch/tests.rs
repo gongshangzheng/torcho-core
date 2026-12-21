@@ -116,7 +116,7 @@ fn fixture() -> (
         BTreeMap::from([("change".into(), (Snapshot { source_sha256: "abc".into(), leaves }, Ok(())))]),
         None,
         Role::Planner,
-        None,
+        Some(crate::orchestration::roles::WorkRole::Planner),
     )
     .unwrap();
     let targets = vec![Target { repo_id: "repo".into(), checkout: "/var/tmp".into(), change: "change".into() }];
@@ -231,6 +231,7 @@ fn launch_params() -> RunParams {
     RunParams {
         argv: vec!["true".into()],
         line: None,
+        prompt: None,
         size: None,
         display: None,
         name: Some("worker-test".into()),
@@ -372,7 +373,7 @@ async fn processor_stages_entities_commits_once_and_replays_without_side_effects
         input: prepared.input.clone(),
         checkout: PathBuf::from("/var/tmp"),
         caller: Role::Planner,
-        caller_work_role: None,
+        caller_work_role: Some(crate::orchestration::roles::WorkRole::Planner),
         caller_terminal: None,
         claims: BTreeMap::new(),
     };

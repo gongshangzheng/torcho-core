@@ -558,6 +558,9 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
     };
     let requested_role = p.role.as_deref().map(WorkRole::parse).transpose()?;
     let explicit_role = requested_role.is_some();
+    if p.prompt.as_deref().is_some_and(|prompt| prompt.trim().is_empty()) {
+        return Err(RpcError::invalid_params("delegate prompt must not be blank"));
+    }
     let parsed = parse_mode(&p)?;
     let request_ms = now_ms();
     let mode_label = parsed.label();
@@ -1390,6 +1393,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
     let run_params = RunParams {
         argv: p.program.clone(),
         line: None,
+        prompt: if matches!(mode, DelegateMode::Chain { .. }) { None } else { p.prompt.clone() },
         size: None,
         display: None,
         name: Some(super::role_mount::terminal_name(work_role, &run_id)),
@@ -1415,8 +1419,8 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         sandbox_plan: sandbox_plan.clone(),
         fork: fork.as_ref().map(|fork| fork.launch.clone()),
     };
-    let started = match crate::api::run::terminal_run_with_role(core, run_params, role).await {
-        Ok(result) => result.terminal.0,
+    let run_result = match crate::api::run::terminal_run_with_role(core, run_params, role).await {
+        Ok(result) => result,
         Err(err) => {
             if sandbox_plan.is_some() {
                 record_sandbox_state(
@@ -1430,6 +1434,17 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             return Err(err);
         }
     };
+    if let Some(failed) = run_result.first_message.as_ref().filter(|message| !message.sent) {
+        let reason = failed.reason.clone().unwrap_or_else(|| "first message was not sent".to_string());
+        let err = RpcError::new(
+            "precondition_unmet",
+            format!("terminal {} did not receive the first message: {reason}", run_result.terminal.0.address),
+            "check the terminal with `torcho get` or `torcho read`, then retry once the program is ready",
+        );
+        park_step(core, &run_id, attempt, "first message", &err).await;
+        return Err(err);
+    }
+    let started = run_result.terminal.0;
     sandbox_tmpdir_guard.disarm();
     if let Some(plan) = &sandbox_plan {
         record_sandbox_state(
@@ -1597,8 +1612,22 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         core.changed.notify_waiters();
     }
     role_file_guard.disarm();
-    let view = run_view_in_state(Some(&core.lock()), &executed);
-    Ok(DelegateResult { run: view, terminal: address, workspace_id: workspace.workspace_id.clone() })
+    let (view, agent_handle, node_handle) = {
+        let st = core.lock();
+        let state = st.orchestration.core.state();
+        (
+            run_view_in_state(Some(&st), &executed),
+            state.agents.get(&run_id).map(|agent| agent.handle.clone()).unwrap_or_default(),
+            state.nodes.get(&run_id).map(|node| node.handle.clone()).unwrap_or_default(),
+        )
+    };
+    Ok(DelegateResult {
+        run: view,
+        terminal: address,
+        workspace_id: workspace.workspace_id.clone(),
+        agent_handle,
+        node_handle,
+    })
 }
 
 #[cfg(test)]

@@ -344,6 +344,12 @@
               "null"
             ]
           },
+          "prompt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "role": {
             "type": [
               "string",
@@ -376,6 +382,13 @@
           "overrides": {
             "$ref": "#/components/schemas/BatchItemOverride",
             "default": {}
+          },
+          "prompt": {
+            "description": "First prompt typed into this item's run terminal once ready.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "task": {
             "$ref": "#/components/schemas/BatchTaskIdentity"
@@ -549,6 +562,12 @@
               "null"
             ]
           },
+          "prompt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "role": {
             "type": [
               "string",
@@ -576,6 +595,12 @@
       },
       "BatchItemView": {
         "properties": {
+          "agent_handle": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "agent_uuid": {
             "type": [
               "string",
@@ -587,6 +612,12 @@
             "minimum": 0,
             "type": [
               "integer",
+              "null"
+            ]
+          },
+          "node_handle": {
+            "type": [
+              "string",
               "null"
             ]
           },
@@ -1223,6 +1254,12 @@
       },
       "DelegateResult": {
         "properties": {
+          "agent_handle": {
+            "type": "string"
+          },
+          "node_handle": {
+            "type": "string"
+          },
           "run": {
             "$ref": "#/components/schemas/RunView"
           },
@@ -1236,7 +1273,9 @@
         "required": [
           "run",
           "terminal",
-          "workspace_id"
+          "workspace_id",
+          "agent_handle",
+          "node_handle"
         ],
         "type": "object"
       },
@@ -6764,6 +6803,18 @@
           }
         },
         {
+          "description": "First message typed once the program is ready, even without a template.",
+          "name": "prompt",
+          "required": false,
+          "schema": {
+            "description": "First message typed once the program is ready, even without a template.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
           "description": "Remove it right after it exits (once a waiting parent has the exit code).",
           "name": "rm",
           "required": false,
@@ -10595,6 +10646,18 @@
               "type": "string"
             },
             "type": "array"
+          }
+        },
+        {
+          "description": "First prompt typed into the run terminal once the program is ready.",
+          "name": "prompt",
+          "required": false,
+          "schema": {
+            "description": "First prompt typed into the run terminal once the program is ready.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         {

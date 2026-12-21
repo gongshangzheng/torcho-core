@@ -438,6 +438,7 @@ fn launch_for_item(
     let run_params = RunParams {
         argv: Vec::new(),
         line: effective.program.clone(),
+        prompt: effective.prompt.clone(),
         size: None,
         display: None,
         name: Some(super::role_mount::terminal_name(work_role, &agent_uuid)),

@@ -194,7 +194,11 @@ pub fn first_message(t: &Template, prompt: &str) -> String {
 }
 
 pub fn first_message_with_role(t: &Template, role_body: &str, prompt: &str) -> String {
-    [t.body.trim(), role_body.trim(), prompt.trim()]
+    first_message_parts(Some(&t.body), role_body, prompt)
+}
+
+pub fn first_message_parts(template_body: Option<&str>, role_body: &str, prompt: &str) -> String {
+    [template_body.unwrap_or_default().trim(), role_body.trim(), prompt.trim()]
         .into_iter()
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()

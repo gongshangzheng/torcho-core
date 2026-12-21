@@ -35,6 +35,14 @@ fn normalize_opt(field: &str, value: Option<&str>) -> Result<Option<String>, Rpc
     }
 }
 
+fn normalize_prompt(field: &str, value: Option<&str>) -> Result<Option<String>, RpcError> {
+    match value.map(str::trim) {
+        Some("") => Err(RpcError::invalid_params(format!("{field} must not be empty"))),
+        Some(prompt) => Ok(Some(prompt.to_string())),
+        None => Ok(None),
+    }
+}
+
 fn normalize_role(field: &str, value: Option<&str>) -> Result<Option<String>, RpcError> {
     match value {
         Some(raw) => {
@@ -132,6 +140,8 @@ pub struct BatchDefaults {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accept: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree_uuid: Option<String>,
 }
 
@@ -141,6 +151,7 @@ impl BatchDefaults {
             role: normalize_role("defaults.role", self.role.as_deref())?,
             program: normalize_opt("defaults.program", self.program.as_deref())?,
             accept: normalize_opt("defaults.accept", self.accept.as_deref())?,
+            prompt: normalize_prompt("defaults.prompt", self.prompt.as_deref())?,
             worktree_uuid: normalize_opt("defaults.worktree_uuid", self.worktree_uuid.as_deref())?,
         })
     }
@@ -156,6 +167,8 @@ pub struct BatchItemOverride {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accept: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree_uuid: Option<String>,
 }
 
@@ -165,6 +178,7 @@ impl BatchItemOverride {
             role: normalize_role(&format!("{label}.role"), self.role.as_deref())?,
             program: normalize_opt(&format!("{label}.program"), self.program.as_deref())?,
             accept: normalize_opt(&format!("{label}.accept"), self.accept.as_deref())?,
+            prompt: normalize_prompt(&format!("{label}.prompt"), self.prompt.as_deref())?,
             worktree_uuid: normalize_opt(&format!("{label}.worktree_uuid"), self.worktree_uuid.as_deref())?,
         })
     }
@@ -179,6 +193,8 @@ pub struct EffectiveItemConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accept: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree_uuid: Option<String>,
 }
 
@@ -192,6 +208,7 @@ impl EffectiveItemConfig {
                 .unwrap_or_else(|| Role::Worker.name().to_string()),
             program: overrides.program.clone().or_else(|| defaults.program.clone()),
             accept: overrides.accept.clone().or_else(|| defaults.accept.clone()),
+            prompt: overrides.prompt.clone().or_else(|| defaults.prompt.clone()),
             worktree_uuid: overrides.worktree_uuid.clone().or_else(|| defaults.worktree_uuid.clone()),
         }
     }

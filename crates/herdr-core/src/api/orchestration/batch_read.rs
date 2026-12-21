@@ -85,6 +85,10 @@ pub struct BatchItemView {
     pub task: BatchTaskIdentity,
     pub node_uuid: Option<String>,
     pub agent_uuid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_handle: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_handle: Option<String>,
     pub worktree_uuid: Option<String>,
     pub attempt: Option<u32>,
     pub state: BatchItemState,
@@ -136,6 +140,8 @@ pub fn batch_get(
                         task: i.task.clone(),
                         node_uuid: i.node_uuid.clone(),
                         agent_uuid: i.agent_uuid.clone(),
+                        node_handle: None,
+                        agent_handle: None,
                         worktree_uuid: i.worktree_uuid.clone(),
                         attempt: i.attempt,
                         state: i.state,
@@ -318,7 +324,17 @@ pub fn run_get_batch_from_core(core: Ctx<'_>, ids: &[String], full: bool) -> Res
 #[allow(dead_code)]
 pub fn batch_get_from_core(core: Ctx<'_>, store_id: &str, ids: &[String]) -> Result<Items<BatchView>, RpcError> {
     let st = core.lock();
-    batch_get(&st.orchestration.core.state().batches, &core.info.id, store_id, ids)
+    let mut result = batch_get(&st.orchestration.core.state().batches, &core.info.id, store_id, ids)?;
+    let state = st.orchestration.core.state();
+    for view in &mut result.items {
+        for item in &mut view.items {
+            item.node_handle =
+                item.node_uuid.as_deref().and_then(|id| state.nodes.get(id)).map(|node| node.handle.clone());
+            item.agent_handle =
+                item.agent_uuid.as_deref().and_then(|id| state.agents.get(id)).map(|agent| agent.handle.clone());
+        }
+    }
+    Ok(result)
 }
 
 fn conflict_holders(report: &graph::Report) -> BTreeMap<String, Vec<String>> {

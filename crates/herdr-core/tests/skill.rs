@@ -723,9 +723,41 @@ fn torcho_skill_install_project_writes_only_the_project_and_keeps_unmanaged_file
     assert_eq!(fs::read_to_string(&unmanaged).unwrap(), "keep me\n", "install keeps unmanaged files");
 
     let check = scratch.run(&["config", "skill", "check"]);
-    assert!(check.status.success(), "stderr: {}", String::from_utf8_lossy(&check.stderr));
-    assert_eq!(stdout_json(&check)["ok"], true, "check ignores unmanaged files");
+    assert_eq!(check.status.code(), Some(1), "stderr: {}", String::from_utf8_lossy(&check.stderr));
+    let checked = stdout_json(&check);
+    assert_eq!(checked["ok"], false, "check reports unmanaged files");
+    assert!(
+        checked["differences"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["path"] == "notes.md" && entry["state"] == "unexpected"),
+        "{checked}"
+    );
     assert_eq!(fs::read_to_string(&unmanaged).unwrap(), "keep me\n");
+    scratch.assert_offline();
+}
+
+#[test]
+fn torcho_skill_check_reports_unexpected_old_files_under_references() {
+    let scratch = Scratch::new("old-reference");
+    assert!(scratch.run(&["config", "skill", "install", "--global"]).status.success());
+    let target = scratch.target(true);
+    let old = target.join("references/retired-guide.md");
+    fs::write(&old, "old guide\n").unwrap();
+    let check = scratch.run(&["config", "skill", "check", "--global"]);
+    assert_eq!(check.status.code(), Some(1), "stderr: {}", String::from_utf8_lossy(&check.stderr));
+    let value = stdout_json(&check);
+    assert_eq!(value["ok"], false, "{value}");
+    assert!(
+        value["differences"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| { entry["path"] == "references/retired-guide.md" && entry["state"] == "unexpected" }),
+        "{value}"
+    );
+    assert!(fs::read_to_string(&old).unwrap().contains("old guide"), "check leaves the file in place");
     scratch.assert_offline();
 }
 

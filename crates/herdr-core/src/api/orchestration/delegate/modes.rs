@@ -247,6 +247,9 @@ pub(super) fn parse_mode(p: &DelegateParams) -> Result<ParsedMode, RpcError> {
             if !p.accept.is_empty() {
                 top_fields.push("accept");
             }
+            if p.prompt.is_some() {
+                top_fields.push("prompt");
+            }
             if !top_fields.is_empty() {
                 return Err(RpcError::invalid_params(format!(
                     "direct chain refuses top-level fields {}; declare them on each step",
@@ -314,6 +317,9 @@ pub(super) fn parse_mode(p: &DelegateParams) -> Result<ParsedMode, RpcError> {
         }
         if !p.accept.is_empty() {
             top_fields.push("accept");
+        }
+        if p.prompt.is_some() {
+            top_fields.push("prompt");
         }
         if !top_fields.is_empty() {
             return Err(RpcError::invalid_params(format!(

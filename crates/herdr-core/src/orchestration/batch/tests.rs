@@ -23,6 +23,7 @@ fn sample_commit_input(batch_id: &str, core_id: &str, store_id: &str, request_id
             role: Some("worker".into()),
             program: Some("claude".into()),
             accept: Some("cargo test".into()),
+            prompt: None,
             worktree_uuid: None,
         },
         items: vec![
@@ -125,6 +126,10 @@ fn fingerprint_is_stable_sensitive_and_cannot_be_overridden() {
     let mut diff_default = base.clone();
     diff_default.defaults.program = Some("codex".into());
     assert_ne!(compute_content_fingerprint(&diff_default).unwrap().content_fingerprint(), fp.content_fingerprint());
+
+    let mut diff_prompt = base.clone();
+    diff_prompt.items[0].overrides.prompt = Some("ship the fix".into());
+    assert_ne!(compute_content_fingerprint(&diff_prompt).unwrap().content_fingerprint(), fp.content_fingerprint());
 
     let mut diff_override = base.clone();
     diff_override.items[0].overrides.accept = Some("cargo check".into());

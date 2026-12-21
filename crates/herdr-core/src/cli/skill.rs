@@ -5,6 +5,7 @@ use super::Out;
 use crate::rpc::RpcError;
 use clap::{Args, Subcommand};
 use serde_json::json;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 #[derive(Subcommand)]
@@ -90,11 +91,36 @@ fn install(args: SkillTargetArgs) -> Result<(Option<Out>, i32), RpcError> {
     Ok((Some(Out { human, json: value }), 0))
 }
 
+fn unexpected_files(target: &Path, managed: &BTreeSet<&str>) -> Vec<String> {
+    fn walk(root: &Path, dir: &Path, managed: &BTreeSet<&str>, extra: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(kind) = entry.file_type() else { continue };
+            if kind.is_dir() {
+                walk(root, &path, managed, extra);
+                continue;
+            }
+            let Ok(relative) = path.strip_prefix(root) else { continue };
+            let relative = relative.to_string_lossy().replace('\\', "/");
+            if !managed.contains(relative.as_str()) {
+                extra.push(relative);
+            }
+        }
+    }
+    let mut extra = Vec::new();
+    walk(target, target, managed, &mut extra);
+    extra.sort();
+    extra
+}
+
 fn check(args: SkillTargetArgs) -> Result<(Option<Out>, i32), RpcError> {
     let (target, scope) = resolve(args.global)?;
+    let managed_files = crate::skill::managed_files();
+    let managed: BTreeSet<&str> = managed_files.iter().map(|file| file.path).collect();
     let mut entries = Vec::new();
     let mut differences = Vec::new();
-    for file in crate::skill::managed_files() {
+    for file in &managed_files {
         let path = target.join(file.path);
         let (state, detail) = match std::fs::read(&path) {
             Ok(bytes) if bytes == file.bytes => ("matching", None),
@@ -106,6 +132,11 @@ fn check(args: SkillTargetArgs) -> Result<(Option<Out>, i32), RpcError> {
         if state != "matching" {
             differences.push(json!({"path": file.path, "state": state, "detail": detail}));
         }
+    }
+    for path in unexpected_files(&target, &managed) {
+        let entry = json!({"path": path, "state": "unexpected", "detail": null});
+        entries.push(entry.clone());
+        differences.push(entry);
     }
     let ok = differences.is_empty();
     let value = json!({

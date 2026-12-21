@@ -147,7 +147,16 @@ async fn terminal_run_inner(
         None => None,
     };
     let task = p.argv.get(1..).unwrap_or(&[]).join(" ");
-    let first = template.as_ref().map(|t| crate::templates::first_message_with_role(t, &role.body, &task));
+    let prompt = p.prompt.take().filter(|text| !text.trim().is_empty());
+    let first = if template.is_some() || prompt.is_some() {
+        Some(crate::templates::first_message_parts(
+            template.as_ref().map(|t| t.body.as_str()),
+            &role.body,
+            prompt.as_deref().unwrap_or(&task),
+        ))
+    } else {
+        None
+    };
     let adapter_input = crate::orchestration::role_adapters::AdapterInput {
         role_file: role.role_file.as_deref(),
         skills: &role.skills,

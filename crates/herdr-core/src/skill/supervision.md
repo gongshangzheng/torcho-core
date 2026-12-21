@@ -37,6 +37,8 @@ this guide.
   recorded session (claude, pi; others refuse `fork_unsupported`) into a new
   worktree at the source worktree's HEAD, copying the session and naming the
   source as parent; `--fork-through <item>` passes a cut point to the adapter.
+  `--prompt <text>` types the first message once the run terminal is ready,
+  including for non-template programs such as `pi`.
 - `torcho handoff request <handoff_id> <source> <target> <node> <worktree>
   --expected-revision <n> --summary <text> --next-steps <text> --reason <text>
   --source-grant <id> --target-grant <id> --mode full_session|compact

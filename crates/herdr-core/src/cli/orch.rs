@@ -428,6 +428,8 @@ struct DispatchArgs {
     default_accept: Option<String>,
     #[arg(long = "default-worktree")]
     default_worktree: Option<String>,
+    #[arg(long = "default-prompt", alias = "prompt")]
+    default_prompt: Option<String>,
     /// Inline JSON object for one batch item.
     #[arg(long = "item", value_name = "JSON")]
     items: Vec<String>,
@@ -446,6 +448,9 @@ struct DispatchArgs {
     /// JSON file holding a complete batch.dispatch params object.
     #[arg(long = "request-file", value_name = "PATH")]
     request_file: Option<PathBuf>,
+    /// Print the full RPC result including canonical UUIDs.
+    #[arg(long)]
+    full: bool,
 }
 
 pub fn main() -> i32 {
@@ -546,7 +551,12 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
                     ))
                 })?;
             }
-            one(&paths, "run.delegate", to(&p))?
+            let full = p.full;
+            let result = call(&paths, "run.delegate", with_caller(&paths, to(&p)))?;
+            Out {
+                human: if full { pretty_json(&result) } else { describe_delegate_result(&result) },
+                json: result,
+            }
         }
         Cmd::Ls(p) => one(&paths, "run.list", to(&p))?,
         Cmd::Get(p) => {
@@ -567,6 +577,7 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
             Out { human: describe_read_batch(&payload, single), json: payload }
         }
         Cmd::Dispatch(p) => {
+            let full = p.full;
             let params = dispatch_request(p)?;
             let request_id = params["request_id"].as_str().map(str::to_string);
             let result = match call(&paths, "batch.dispatch", with_caller(&paths, add_auth_keys(params))) {
@@ -577,7 +588,8 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
                 }
             };
             let code = batch_exit_code(&result);
-            return Ok((Some(Out { human: describe_dispatch_result(&result), json: result }), code));
+            let human = if full { pretty_json(&result) } else { describe_dispatch_result(&result) };
+            return Ok((Some(Out { human, json: result }), code));
         }
         Cmd::Send(mut p) => {
             p.caller = Some(super::caller());
@@ -791,12 +803,14 @@ fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
         default_program,
         default_accept,
         default_worktree,
+        default_prompt,
         items: raw_items,
         items_file,
         tasks,
         scope,
         scope_file,
         request_file,
+        full: _,
     } = p;
     let mut base = match request_file {
         Some(path) => {
@@ -812,6 +826,7 @@ fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
         "role": default_role,
         "program": default_program,
         "accept": default_accept,
+        "prompt": default_prompt,
         "worktree_uuid": default_worktree,
     });
     let has_defaults = defaults.as_object().is_some_and(|map| map.values().any(|value| !value.is_null()));
@@ -962,6 +977,24 @@ fn task_label(task: &Value) -> String {
     }
 }
 
+fn describe_delegate_result(result: &Value) -> String {
+    let run = &result["run"];
+    let mut line = format!(
+        "agent={} node={} state={} role={}",
+        result["agent_handle"].as_str().unwrap_or("?"),
+        result["node_handle"].as_str().unwrap_or("?"),
+        run["state"].as_str().unwrap_or("?"),
+        run["work_role"].as_str().unwrap_or("?")
+    );
+    if let Some(terminal) = result["terminal"].as_str() {
+        line.push_str(&format!(" terminal={terminal}"));
+    }
+    if let Some(task) = run["task_id"].as_str().or_else(|| run["leaf"].as_str()) {
+        line.push_str(&format!(" task={task}"));
+    }
+    line
+}
+
 fn describe_dispatch_result(result: &Value) -> String {
     let mut head = format!(
         "status={} request_id={} batch_id={}",
@@ -975,14 +1008,11 @@ fn describe_dispatch_result(result: &Value) -> String {
     let mut lines = vec![head];
     for item in result["items"].as_array().into_iter().flatten() {
         let mut line = format!("  {} state={}", task_label(&item["task"]), item["state"].as_str().unwrap_or("?"));
-        if let Some(node) = item["node_uuid"].as_str() {
+        if let Some(node) = item["node_handle"].as_str() {
             line.push_str(&format!(" node={node}"));
         }
-        if let Some(agent) = item["agent_uuid"].as_str() {
+        if let Some(agent) = item["agent_handle"].as_str() {
             line.push_str(&format!(" agent={agent}"));
-        }
-        if let Some(worktree) = item["worktree_uuid"].as_str() {
-            line.push_str(&format!(" worktree={worktree}"));
         }
         if let Some(reason) = item["reason"].as_str() {
             line.push_str(&format!(" reason={reason}"));
@@ -2027,6 +2057,58 @@ mod tests {
             skill_args.cmd,
             Cmd::Config(args) if matches!(args.action, Some(super::super::config::ConfigAction::Skill { .. }))
         ));
+    }
+
+    #[test]
+    fn delegate_and_dispatch_summaries_prefer_semantic_handles() {
+        let delegated = json!({
+            "run": {"run_id": "uuid-agent", "state": "active", "work_role": "worker", "task_id": "check"},
+            "terminal": "t7",
+            "workspace_id": "uuid-workspace",
+            "agent_handle": "worker-1",
+            "node_handle": "node-1"
+        });
+        let summary = super::describe_delegate_result(&delegated);
+        assert!(summary.contains("agent=worker-1") && summary.contains("node=node-1"), "{summary}");
+        assert!(summary.contains("terminal=t7"), "{summary}");
+        assert!(!summary.contains("uuid-agent") && !summary.contains("uuid-workspace"), "{summary}");
+
+        let dispatch = json!({
+            "status": "started",
+            "request_id": "req-1",
+            "batch_id": "batch-1",
+            "outcome": "committed",
+            "items": [{
+                "task": {"source": "direct", "task_key": "check"},
+                "state": "started",
+                "node_uuid": "uuid-node",
+                "agent_uuid": "uuid-agent",
+                "worktree_uuid": "uuid-worktree",
+                "node_handle": "node-1",
+                "agent_handle": "worker-1"
+            }]
+        });
+        let summary = super::describe_dispatch_result(&dispatch);
+        assert!(summary.contains("node=node-1") && summary.contains("agent=worker-1"), "{summary}");
+        assert!(
+            !summary.contains("uuid-node") && !summary.contains("uuid-agent") && !summary.contains("uuid-worktree"),
+            "{summary}"
+        );
+
+        let prompt = Cli::try_parse_from([
+            "torcho", "delegate", "/repo", "--direct", "--task-id", "x", "--prompt", "hello", "--", "true",
+        ])
+        .expect("delegate prompt parses");
+        assert!(matches!(prompt.cmd, Cmd::Delegate(p) if p.prompt.as_deref() == Some("hello") && !p.full));
+        let full = Cli::try_parse_from([
+            "torcho", "delegate", "/repo", "--direct", "--task-id", "x", "--full", "--", "true",
+        ])
+        .expect("delegate full parses");
+        assert!(matches!(full.cmd, Cmd::Delegate(p) if p.full));
+        let dispatch_full =
+            Cli::try_parse_from(["torcho", "dispatch", "/repo", "req", "--task", "direct:x", "--full"])
+                .expect("dispatch full parses");
+        assert!(matches!(dispatch_full.cmd, Cmd::Dispatch(p) if p.full));
     }
 
     #[test]

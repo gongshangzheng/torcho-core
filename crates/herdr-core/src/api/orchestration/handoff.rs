@@ -415,6 +415,7 @@ pub(in crate::api) async fn handoff_launch(
     let run_params = RunParams {
         argv,
         line: None,
+        prompt: None,
         size: None,
         display: None,
         name: None,

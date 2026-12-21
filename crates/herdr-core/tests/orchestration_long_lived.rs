@@ -239,6 +239,66 @@ fn planner_rounds_stay_live_backpropagate_and_exit_by_kill() {
 }
 
 #[test]
+fn when_done_worker_round_end_backpropagates_final_text_to_parent() {
+    let mut s = session_stopped();
+    s.env.push(("HC_QUIET_MS".into(), "300".into()));
+    start(&s);
+    let repo = init_repo(&s.root.join("repo"));
+    register_repo(&s, &repo);
+
+    let parent = s.json(&[
+        "run",
+        "--bg",
+        "sh",
+        "-c",
+        &common::script(&s, "stty -echo; r state=idle; while read -r l; do echo \"parent-got:$l\"; done"),
+    ])["address"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    wait_until("parent ready", || get(&s, &parent)["reported"] == true);
+
+    let delegated = delegate_ok(
+        &s,
+        json!({
+            "checkout": repo.display().to_string(),
+            "direct": true,
+            "task_id": "worker-round",
+            "files": ["README.md"],
+            "role": "worker",
+            "caller": parent,
+            "coordinator_token": COORDINATOR,
+            "program": ["sh", "-c", CHILD],
+        }),
+    );
+    let run_id = delegated["run"]["run_id"].as_str().unwrap().to_string();
+    let child = delegated["terminal"].as_str().unwrap().to_string();
+    assert_eq!(delegated["run"]["reclaim_policy"], "when_done", "{delegated}");
+    assert_eq!(delegated["run"]["parent_terminal"], parent, "{delegated}");
+
+    s.json(&["send", &child, "one"]);
+    common::wait_until_for("when_done round recorded", Duration::from_secs(30), || {
+        run_json(&s, &run_id)["rounds"].as_array().is_some_and(|rounds| {
+            rounds
+                .last()
+                .is_some_and(|round| round["final_text"].as_str().is_some_and(|text| text.contains("FINAL-one")))
+        })
+    });
+    let view = run_json(&s, &run_id);
+    assert_eq!(view["rounds"][0]["state"], "done", "{view}");
+    assert!(view["rounds"][0]["final_text"].as_str().unwrap().contains("FINAL-one"), "{view}");
+    common::wait_until_for("when_done round reaches the parent", Duration::from_secs(30), || {
+        text(&s, &parent).contains("FINAL-one")
+    });
+    let parent_text = text(&s, &parent);
+    assert!(parent_text.contains("<hc>"), "the backprop is a marked note: {parent_text}");
+    assert!(parent_text.contains("round 1 ended (done)"), "the note names the round: {parent_text}");
+    common::wait_until_for("when_done round marked delivered", Duration::from_secs(30), || {
+        stored_row(&s, &run_id)["rounds"][0]["delivered_ms"].is_number()
+    });
+}
+
+#[test]
 fn one_shot_roles_and_explicit_ephemeral_planner_settle_completed() {
     let s = session_stopped();
     start(&s);

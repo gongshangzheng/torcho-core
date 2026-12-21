@@ -46,7 +46,16 @@ pub(in crate::api) async fn launch_batch_item(core: Ctx<'_>, item: BatchLaunchIt
     let spawned = terminal_run_preallocated(core, item.run_params, item.role, reserved_id).await;
     let mut st = core.lock();
     let (outcome, reason) = match spawned {
-        Ok(_) => (BatchItemState::Started, None),
+        Ok(result) => match result.first_message.as_ref().filter(|message| !message.sent) {
+            Some(failed) => (
+                BatchItemState::Failed,
+                Some(format!(
+                    "first message was not sent: {}",
+                    failed.reason.as_deref().unwrap_or("unknown reason")
+                )),
+            ),
+            None => (BatchItemState::Started, None),
+        },
         Err(error) => {
             let terminal = st.reg.terminals.get(&reserved_id);
             let holder_registry_known = terminal.is_none()

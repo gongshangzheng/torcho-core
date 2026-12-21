@@ -318,6 +318,10 @@ pub struct RunParams {
     #[arg(skip)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<String>,
+    /// First message typed once the program is ready, even without a template.
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
     /// Initial size before the program starts. Omitted: the configured
     /// headless size (default 200 columns by 120 rows). Viewer claims set later sizes.
     #[arg(skip)]

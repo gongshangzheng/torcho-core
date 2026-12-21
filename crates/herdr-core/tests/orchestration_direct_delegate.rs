@@ -1006,3 +1006,53 @@ fn direct_and_openspec_runs_share_admission_conflicts_and_graph_projection() {
     );
     terminate_run(&s, &same_text_id);
 }
+
+#[test]
+fn direct_delegate_prompt_reaches_non_template_program_and_exposes_semantic_handles() {
+    let s = direct_session_stopped();
+    start(&s);
+    let repo = init_repo(&s.root.join("repo"));
+    register_repo(&s, &repo);
+    let program = json!([
+        "sh",
+        "-c",
+        common::script(&s, "stty -echo; r state=idle; while read -r line; do echo \"GOT-$line\"; done")
+    ]);
+    let delegated = direct_ok(
+        &s,
+        &repo,
+        json!({"task_id": "prompt-direct", "files": ["src/a.txt"], "prompt": "PROMPT-MARKER"}),
+        program,
+    );
+    let run_id = delegated["run"]["run_id"].as_str().unwrap().to_string();
+    let terminal = delegated["terminal"].as_str().unwrap().to_string();
+    let agent_handle = delegated["agent_handle"].as_str().expect("agent_handle");
+    let node_handle = delegated["node_handle"].as_str().expect("node_handle");
+    assert!(agent_handle.starts_with("worker-"), "{delegated}");
+    assert!(node_handle.starts_with("node-"), "{delegated}");
+    assert_ne!(agent_handle, run_id, "the semantic handle replaces the raw UUID in default display");
+    common::wait_until_for("prompt reaches the terminal", Duration::from_secs(30), || {
+        common::text(&s, &terminal).contains("GOT-PROMPT-MARKER")
+    });
+    terminate_run(&s, &run_id);
+}
+
+#[test]
+fn direct_delegate_reports_an_unsent_prompt_instead_of_starting_an_empty_terminal() {
+    let mut s = direct_session_stopped();
+    s.env.push(("HC_READY_MS".into(), "500".into()));
+    start(&s);
+    let repo = init_repo(&s.root.join("repo"));
+    register_repo(&s, &repo);
+    let params = direct_params(
+        &repo,
+        json!({"task_id": "prompt-stuck", "files": ["src/b.txt"], "prompt": "never arrives"}),
+        json!(["sh", "-c", "sleep 30"]),
+    );
+    let mut conn = long_conn(&s);
+    let reply = delegate_call(&mut conn, 1, params);
+    let error = reply.get("error").unwrap_or_else(|| panic!("delegate must refuse an unsent prompt: {reply}"));
+    assert_eq!(error["data"]["kind"], "precondition_unmet", "{reply}");
+    let message = error["message"].as_str().unwrap_or_default();
+    assert!(message.contains("first message") && message.contains("never reported"), "{message}");
+}

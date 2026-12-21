@@ -981,7 +981,8 @@ fn batch_dispatch_scope(
     })
 }
 
-fn batch_view(record: &crate::orchestration::batch::BatchRecord) -> BatchView {
+fn batch_view(st: &crate::runtime::State, record: &crate::orchestration::batch::BatchRecord) -> BatchView {
+    let state = st.orchestration.core.state();
     BatchView {
         request_id: record.request_id().to_string(),
         batch_id: record.batch_id.clone(),
@@ -995,6 +996,16 @@ fn batch_view(record: &crate::orchestration::batch::BatchRecord) -> BatchView {
                 task: item.task.clone(),
                 node_uuid: item.node_uuid.clone(),
                 agent_uuid: item.agent_uuid.clone(),
+                node_handle: item
+                    .node_uuid
+                    .as_deref()
+                    .and_then(|id| state.nodes.get(id))
+                    .map(|node| node.handle.clone()),
+                agent_handle: item
+                    .agent_uuid
+                    .as_deref()
+                    .and_then(|id| state.agents.get(id))
+                    .map(|agent| agent.handle.clone()),
                 worktree_uuid: item.worktree_uuid.clone(),
                 attempt: item.attempt,
                 state: item.state,
@@ -1064,7 +1075,10 @@ async fn batch_dispatch(core: Ctx<'_>, p: BatchDispatchParams) -> Result<BatchDi
     };
     let mut claims = BTreeMap::new();
     let mut items = Vec::with_capacity(p.items.len());
-    for item in p.items {
+    for mut item in p.items {
+        if let Some(prompt) = item.prompt.take() {
+            item.overrides.prompt = Some(prompt);
+        }
         match (&item.task, item.claim) {
             (BatchTaskIdentity::Direct { task_key }, Some(claim)) => {
                 claims.insert(TaskKey::Direct(task_key.clone()), claim);
@@ -1123,7 +1137,11 @@ async fn batch_dispatch(core: Ctx<'_>, p: BatchDispatchParams) -> Result<BatchDi
         CommitOutcome::Replayed(record) => (BatchDispatchOutcome::Replayed, record),
         CommitOutcome::InProgress(record) => (BatchDispatchOutcome::InProgress, record),
     };
-    Ok(BatchDispatchResult { outcome, batch: batch_view(&record) })
+    let batch = {
+        let st = core.lock();
+        batch_view(&st, &record)
+    };
+    Ok(BatchDispatchResult { outcome, batch })
 }
 
 mod network;

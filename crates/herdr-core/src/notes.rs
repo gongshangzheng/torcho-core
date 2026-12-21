@@ -152,16 +152,22 @@ fn note(t: &Terminal, address: &str, last: &[String], max_bytes: Option<usize>) 
 }
 
 impl Core {
-    /// Undelivered round-end notes for the long-lived run bound to `t`, one
-    /// per round, each carrying that round's captured final lines. Empty
-    /// when the terminal has no long-lived run or every round was delivered.
+    /// Undelivered round-end notes for the long-lived or non-chain when_done
+    /// run bound to `t`, one per round, each carrying that round's captured
+    /// final lines. Empty when the terminal has no such run or every round was
+    /// delivered.
     fn round_notes(st: &State, t: &Terminal) -> Vec<String> {
         let Some(record) = st
             .orchestration
             .runs
             .runs
             .values()
-            .find(|r| r.is_long_lived() && r.terminal.as_deref() == Some(t.address.as_str()))
+            .find(|r| {
+                r.terminal.as_deref() == Some(t.address.as_str())
+                    && (r.is_long_lived()
+                        || (r.chain.is_none()
+                            && r.reclaim_policy == crate::orchestration::run::ReclaimPolicy::WhenDone))
+            })
         else {
             return Vec::new();
         };
