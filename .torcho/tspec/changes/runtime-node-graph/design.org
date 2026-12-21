@@ -90,7 +90,7 @@ CLI 通过 ~torcho get <node_uuid> --graph~ 调用一次 ~node.graph~ 并输出�
 
 摘要对 stdout/stderr 分流生成，各自截取有界尾部（默认每路最多 4096 字节，超出时标注截断），并把协调者令牌、holder/lease 令牌、认证头与注入的 ~env~ 值替换为 ~[redacted]~；摘要不得含上述凭证。原始日志只作为本机状态目录下的文件暴露路径，不进入 JSON 摘要，不自动发给外部。日志路径在进程运行中即可读取，结束后保留到节点记录清理为止。
 
-主动取消/停止复用既有 ~torcho kill <node_uuid>~ 与 run kill/cancel 控制路径：对活动 command Node 终止其子进程组并等待终止观察，随后记录 ~canceled~；对已结束节点读取既有结果且不重写。自然退出与取消竞态时，第一个提交终态观察的事务获胜，另一个观察只读回结果，不能覆盖 ~exit_code~、~termination_reason~ 或 Node 终态。超时或取消先请求正常终止，超过短暂宽限期后强制终止进程组，确保没有遗留子进程；终止发起原因（超时或取消）作为 ~termination_reason~ 保留。
+主动取消/停止由新 RPC ~node.cancel~（请求参数 ~node_uuid~，沿用协调者认证与既有调用者字段）提供；CLI ~torcho cancel <node_uuid>~ 单次调用该 RPC。既有 ~torcho kill <run_id>~ 仍只映射 ~run.kill~ 并用于有 Run/Agent 绑定的节点；command Node 没有 Agent 或 Run，不伪装成 ~run_id~ 走 ~run.kill~。~node.cancel~ 对未知或非 command Node SHALL 类型化拒绝且零副作用；对活动 command Node 终止其子进程组并等待终止观察，随后记录 ~canceled~ 并应用既有取消转换进入 ~Cancelled~；对已结束 command Node 读取既有结果且不重写。自然退出与取消竞态时，第一个提交终态观察的事务获胜，另一个观察只读回结果，不能覆盖 ~exit_code~、~termination_reason~ 或 Node 终态。超时或取消先请求正常终止，超过短暂宽限期后强制终止进程组，确保没有遗留子进程；终止发起原因（超时或取消）作为 ~termination_reason~ 保留。
 
 ** 模块职责与文件布局
 
@@ -101,8 +101,8 @@ CLI 通过 ~torcho get <node_uuid> --graph~ 调用一次 ~node.graph~ 并输出�
 | ~crates/herdr-core/src/api/orchestration/delegate.rs~、~batch_dispatch.rs~、~handoff.rs~、~core_sm_api.rs~ | 从认证调用者解析上游 Node 并写 ~spawned~；按领域操作推导其余类型化边；handoff successor Node 与 ~handed_off_to~ |
 | ~crates/herdr-core/src/orchestration/~（纯决策辅助）~ | 上游解析候选校验、边端点与状态前置条件、元数据兜底、~cmd~ 参数与 worktree 路径校验 |
 | ~crates/herdr-core/src/api/orchestration/launch.rs~、~api/run.rs~、~terminals.rs~、~runtime/holders.rs~ | 无 Agent 的 command Node 终端启动、stdout/stderr 日志重定向、退出码/信号观测、进程组终止与超时计时器 |
-| ~crates/herdr-core/src/api/types/orchestration.rs~ | ~node.graph~ 参数/结果、节点与边视图、command 结果字段与命令输入字段 |
-| ~crates/herdr-core/src/cli/orch.rs~ | ~--cmd~、~--cwd~、~--env~、~--timeout-ms~ 参数解析、~torcho get --graph~ 输出、取消路径与拒绝码 |
+| ~crates/herdr-core/src/api/types/orchestration.rs~ | ~node.graph~ 与 ~node.cancel~ 参数/结果、节点与边视图、command 结果字段与命令输入字段 |
+| ~crates/herdr-core/src/cli/orch.rs~ | ~--cmd~、~--cwd~、~--env~、~--timeout-ms~ 参数解析、~torcho get --graph~ 输出、~torcho cancel <node_uuid>~ 取消路径与拒绝码 |
 | ~crates/herdr-core/src/skill/supervision.md~、~skills/torcho/SKILL.md~、~schema/hc.openrpc.json~ | 手册与 API schema 同步；schema 按仓库约定用 ~HC_UPDATE_SCHEMA=1~ 重新生成 |
 
 ** 任务依赖与验证安排

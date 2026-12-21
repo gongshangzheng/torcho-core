@@ -75,7 +75,11 @@
 - *THEN* 先提交的终态观察决定 ~termination_reason~、~exit_code~ 与 Node 终态，后到的观察只读回已有结果，不覆盖已持久化字段
 
 ** Requirement: --cmd supports active cancel and stop without leaving children
-协调者 SHALL 能通过既有 ~torcho kill <node_uuid>~ / run kill-cancel 控制路径主动取消或停止运行中的 command Node。取消 SHALL 终止该命令的子进程组，等待终止观察后记录 ~termination_reason=canceled~ 并应用既有取消转换进入 ~Cancelled~；对已经结束的命令 Node 重复取消 MUST NOT 改写既有结果。超时与取消先请求正常终止，超过守护进程固定宽限期后 SHALL 强制终止进程组；命令处于已准入但尚未启动进程状态时取消 SHALL 直接结束为 ~canceled~ 而不留下孤儿进程。取消结果 SHALL 通过节点详情、终态查询与运行时图可见。
+协调者 SHALL 通过新增 RPC ~node.cancel~（以 ~node_uuid~ 定位 command Node）与 CLI ~torcho cancel <node_uuid>~（单次调用 ~node.cancel~）主动取消或停止运行中的 command Node；既有 ~torcho kill <run_id>~ 保持映射 ~run.kill~，不作用于无 Agent/Run 的命令 Node。~node.cancel~ 对未知或非 command Node SHALL 类型化拒绝且零副作用；取消 SHALL 终止其子进程组，等待终止观察后记录 ~termination_reason=canceled~ 并应用既有取消转换进入 ~Cancelled~；对已结束命令 Node 重复取消 MUST NOT 改写既有结果。超时与取消先请求正常终止，超过守护进程固定宽限期后 SHALL 强制终止进程组；已准入但进程未启动时取消 SHALL 直接结束为 ~canceled~ 且不留孤儿进程。取消结果 SHALL 通过节点详情、终态查询与运行时图可见。
+
+*** Scenario: Cancel uses node.cancel with node_uuid
+- *WHEN* 协调者运行 ~torcho cancel <node_uuid>~ 取消某 command Node
+- *THEN* CLI 仅发出一次携带该 ~node_uuid~ 的 ~node.cancel~ 请求；~torcho kill <run_id>~ 仍只映射 ~run.kill~，不把 command Node 当作 run_id 处理
 
 *** Scenario: Active command is stopped and recorded as canceled
 - *WHEN* 协调者对正在运行的 command Node 执行取消/停止

@@ -29,7 +29,7 @@ torcho 的 Node 状态机已经持久化状态、attempt、等待与验收，但
 - ~torcho dispatch~ 的单任务 ~--cmd <shell>~ 与批量项的 ~cmd~ 字段创建 ~node_kind=command~ 的运行时 Node，不创建 Agent。提交在准入并启动后立即异步返回节点身份，不阻塞等待命令结束；参数非法、工作目录不可用、环境变量非法、超时非法或 worktree 绑定失败在创建任何记录前拒绝，启动失败则记录为已结束的失败结果。
 - 命令支持显式 ~cwd~ 或绑定已有 worktree（默认工作目录为绑定 worktree 根，显式 ~cwd~ 必须位于绑定 worktree 内）、仅对子进程生效的 ~env~ 覆盖、正数毫秒 ~timeout_ms~、以及 stdout/stderr 分离捕获。两路输出各自写入持久日志文件并暴露日志路径，同时生成有界且脱敏的摘要，摘要不包含协调者令牌、租约令牌或注入的环境变量值。
 - 每个命令记录实际观察到的退出码（仅在观察到数值退出码时存在）与闭集终止原因 ~succeeded~、~failed~、~timeout~、~canceled~，并持久化 ~ended~、耗时、日志路径与摘要。退出码为 ~0~ 时才记录非空确定性回执并应用既有 ~DeterministicCompleted~ 进入 ~Verifying~；非零退出或启动/执行器失败进入 ~Failed~，超时进入 ~Failed~ 并标记 ~timeout~，显式取消进入 ~Cancelled~ 并标记 ~canceled~，都不伪造成功或猜测退出码。
-- 协调者可以主动取消或停止运行中的 command Node。取消终止其进程组并等待观察终止，记录 ~canceled~；已结束节点保持第一个提交的终态结果，不被后续取消覆盖。命令 Node 的状态与结果在运行时图中持续可见，结束后仍保留日志路径、摘要、退出码与终止原因。
+- 协调者可以经新增的 ~node.cancel~ RPC 与 CLI ~torcho cancel <node_uuid>~ 主动取消或停止运行中的 command Node；既有 ~torcho kill <run_id>~ 仍只调用 ~run.kill~，不把无 Agent/Run 的 command Node 当作 run 处理。取消终止其进程组并等待观察终止，记录 ~canceled~；已结束节点保持第一个提交的终态结果，不被后续取消覆盖。命令 Node 的状态与结果在运行时图中持续可见，结束后仍保留日志路径、摘要、退出码与终止原因。
 
 * Non-Goals
 
