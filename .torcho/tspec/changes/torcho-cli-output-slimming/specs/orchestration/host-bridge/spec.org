@@ -1,0 +1,26 @@
+#+TITLE: orchestration/host-bridge Spec Delta
+
+* MODIFIED Requirements
+
+** Requirement: The flat and grouped verb surface
+~torcho~ SHALL provide current flat verbs and command groups plus offline ~skill install|check~ with optional ~--global~. ~delegate~, top-level ~batch~ and ~graph~ SHALL NOT be commands or aliases; ~graph.list~ SHALL remain an RPC method consumed by ~torcho-viewer~ and admission scheduling. ~dispatch~ SHALL be the only way to create a run. ~ls~, ~read~, ~doctor~, ~authority~ and ~config~ SHALL default to compact output and expand detail only on ~--all~, ~--full~ or explicit override flags.
+
+*** Scenario: Lease group has no acquire
+- *WHEN* a user runs ~torcho lease acquire~
+- *THEN* the CLI reports that the subcommand does not exist and lists the lease commands that do
+
+*** Scenario: Skill group carries install and check with an optional global flag
+- *WHEN* a user reads ~torcho skill install --help~ or ~torcho skill check --help~
+- *THEN* the help presents the verb and its optional ~--global~ flag, and neither verb is an RPC method
+
+*** Scenario: Sole --skill prints the supervised manual offline
+- *WHEN* a user runs ~torcho --skill~ with no core running
+- *THEN* the supervised-run manual prints as pure text, the exit code is zero, and no core connection is attempted
+
+*** Scenario: Removed verbs are absent from the command surface
+- *WHEN* a user runs ~torcho delegate~, ~torcho batch~ or ~torcho graph~
+- *THEN* the CLI reports an unknown subcommand, lists the current verbs without the removed names, and makes no RPC call
+
+*** Scenario: Default outputs are compact and expand on explicit flags
+- *WHEN* a user runs ~torcho ls~, ~torcho read~, ~torcho doctor~, ~torcho authority list~ or ~torcho config list~ without expansion flags
+- *THEN* the output carries only attention items or one summary line, and ~--all~ or ~--full~ restores the expanded detail

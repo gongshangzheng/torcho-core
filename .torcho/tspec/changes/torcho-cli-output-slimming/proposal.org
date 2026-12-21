@@ -1,0 +1,66 @@
+#+TITLE: torcho CLI 输出瘦身 — graph 退出模型入口、ls/read/doctor/authority/config 默认精简与帮助用语清理（torcho-cli-output-slimming）
+#+LANGUAGE: zh-CN
+
+* Why
+
+~torcho~ 当前面向模型的命令默认输出未经裁剪，模型每次调用都要把完整记录读进上下文。~torcho graph~ 仍是 CLI 动词（~crates/herdr-core/src/cli/orch.rs~ 第 73、651 行），把准入层的就绪与冲突计算以渲染形态暴露给模型；实际上只有 ~torcho-viewer~ 与准入调度需要 ~graph.list~ 的数据。~torcho ls~（第 561 行）对 ~run.list~ 的结果原样打印完整 ~RunView~，包含全部历史状态以及 ~claim~、~rounds~、~terminal~ 等字段。~torcho read~ 默认 ~--tail~ 为 16 KiB 且没有行数与行宽上限。~torcho doctor~、~torcho authority~ 与 ~torcho config~ 默认打印完整记录或完整列表。需要向模型强调的信息因此被历史记录和明细字段稀释。
+
+CLI 的管道路径使这一影响直接作用于模型：~crates/herdr-core/src/cli/orch.rs~ 第 471 行以 ~let json = cli.json || piped;~ 选择输出通道，模型经非交互管道调用命令时得到的是 ~Out.json~。因此默认瘦身必须同时约束人类可读文本与默认 JSON，显式展开开关负责恢复明细。
+
+~torcho --help~ 与子命令帮助仍含旧词：根命令 about 为 ~torcho: delegate and supervise agent runs over herdr-core~（第 22 行），~Delegate~ 与 ~Batch~ 条目、~Compact task selector: openspec:<change>:<org_id> or direct:<task_key>~（第 439 行）等。item 197（~torcho-cli-convergence~）已把 ~delegate~ 与顶层 ~batch~ 收敛为 ~dispatch~ 与 ~get --batch~，本变更清理剩余的旧用语并让帮助与瘦身后的默认行为一致。
+
+* What Changes
+
+** ~torcho graph~ 退出面向模型的 CLI 入口
+- 从 ~torcho~ 命令面删除 ~graph~ 子命令、帮助条目与 CLI 专用渲染；调用 ~torcho graph~ 按未知子命令失败，不发出 RPC。
+- ~graph.list~ RPC 方法、类型、结果字段与 ~crates/herdr-core/src/orchestration/graph.rs~ 的就绪与冲突计算保持不变，继续供 ~torcho-viewer~ 与派发准入调度消费。
+- 面向模型的拒绝提示、监督手册、技能文档与测试断言中不再出现 ~torcho graph~ 调用示例，改为命名阻塞叶子、冲突持有者或当前存在的命令。
+
+** ~torcho ls~ 默认只列需关注运行
+- 默认只列 ~active~、~waiting~、~verifying~ 与 ~failed~ 四种状态，并在末尾报告被隐藏数量与 ~--all~ 开关。
+- ~--all~ 展开全部状态（含 ~pending~、~ready~、~completed~、~cancelled~）的历史记录。
+- 每行精简为 ~短句柄 · 状态 · 类型 · 1行 title~ 四段；默认 JSON 只携带短句柄、~run_id~、状态、类型与单行 title，完整记录继续由 ~torcho get <id>~ 读取。
+- 显式筛选 ~--state~、~--run-id~、~--handover~ 按其资格返回，不被默认关注过滤收窄；~--all~ 与显式筛选混用按参数错误拒绝。
+
+** ~torcho read~ 默认限制尾行数与单行宽度
+- 默认只呈现每个运行尾部最近的 40 行，单行超过 200 字符时截断并加省略号。
+- 新增 ~--lines <n|all>~ 与 ~--max-width <n>~ 显式覆盖；~--tail <bytes>~ 字节上限语义保持不变。
+- 截断时追加一行说明，命名触发的限制与展开开关；默认限制同时作用于人类可读文本与 JSON ~text~ 字段。
+
+** ~torcho doctor~、~authority~ 与 ~config~ 默认只输出异常项或一行摘要
+- ~torcho doctor~ 默认只输出异常项（如恢复屏障、启动对账失败、未读表、git 锁）或一行正常摘要；~--full~ 展开完整记录。
+- ~torcho authority~ 与 ~torcho config~ 的读子命令默认输出异常项与一行摘要，变更类子命令保留一行结果摘要；~--full~ 展开现有完整字段。
+- 这些命令的 RPC、退出码与错误路径不变；瘦身只改变默认呈现与 ~--full~ 的明细开关。
+
+** 帮助用语与 item 197 衔接
+- ~torcho --help~ 与子命令帮助只描述当前命令面，不把 ~OpenSpec~、~tspec~ 或 ~delegate~ 当作命令说明用语，也不把已删除命令列为可用命令。
+- 输入选择器字面命名空间（如 ~openspec:<change>:<org_id>~）与 RPC 方法名保持原样。
+- 该清理与 item 197（~torcho-cli-convergence~）的动词收敛一致，并假定 item 197 先落地。
+
+* Non-Goals
+
+- 不改变 ~graph.list~、~run.list~、~run.read_batch~、~batch.dispatch~、~authority.*~ 或 ~server.status~ 等 RPC 的请求、结果与错误，也不重新生成 schema。
+- 不新增替代 ~torcho graph~ 的 CLI 命令，不把准入预览重新包装成另一个模型命令。
+- 不修改状态机、准入规则、租约、权限、报告或工作区语义，也不改变任何退出码。
+- 不改动 ~hc~ 的终端命令面或输出。
+- 不改名 ~openspec~ / ~direct~ 选择器字面命名空间，不修改 RPC 方法名。
+- 本阶段不修改 Rust 源码、脚本或测试，不运行 Cargo，不执行 merge 或 push。
+
+* Capabilities
+
+** New Capabilities
+
+- ~orchestration/cli-output-slimming~：~torcho graph~ 退出 CLI、~ls~ 与 ~read~ 的默认精简与展开开关、~doctor~/~authority~/~config~ 的默认摘要与 ~--full~、以及 ~--help~ 与手册的用语清理契约。
+
+** Modified Capabilities
+
+- ~orchestration/host-bridge~：命令面删除 ~graph~ 动词，~ls~、~read~、~doctor~、~authority~ 与 ~config~ 的默认呈现改为精简模式并在显式开关下展开明细。
+
+* Impact
+
+本阶段只新增 ~.torcho/tspec/changes/torcho-cli-output-slimming/~ 下的文档与 delta specs，不修改业务源码、脚本或测试，不执行 Cargo。批准并实现后涉及 ~crates/herdr-core/src/cli/orch.rs~（命令面、~ls~/~read~/~doctor~/~authority~ 呈现与帮助文案）、~crates/herdr-core/src/cli/config.rs~ 与 ~crates/herdr-core/src/cli/output.rs~（~config~ 呈现与共用截断辅助）、~crates/herdr-core/src/cli/core_sm.rs~（仅被 graph 输出使用的提示辅助）、~crates/herdr-core/src/api/orchestration/delegate.rs~、~delegate/modes.rs~ 与 ~batch_dispatch.rs~（拒绝提示中的 ~torcho graph~ 指引）、~crates/herdr-core/src/skill/~ 与 ~skills/torcho/SKILL.md~ 手册，以及 ~crates/herdr-core/src/cli/tests.rs~、~crates/herdr-core/tests/cli_docs.rs~、~crates/herdr-core/tests/skill.rs~ 与 ~crates/herdr-core/tests/orchestration_delegate.rs~ 断言。依赖 item 197 ~torcho-cli-convergence~ 先落地，~host-bridge~ 的 delta 基于 item 197 收敛后的命令面书写。
+
+* Open Questions
+
+- 设计取定 40 行尾行数、200 字符单行宽度与 80 字符 title 宽度作为默认常量；主人可在实现前给出不同数值，届时只需调整这三个具名常量与 spec 对应数字。
+- ~ls~ 紧凑行的 ~类型~ 列取 ~work_role~；若主人期望改为任务来源（~openspec~ / ~direct~），需要在实现前同步 spec 与测试。

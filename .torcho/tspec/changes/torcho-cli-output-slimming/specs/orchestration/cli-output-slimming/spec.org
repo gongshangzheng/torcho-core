@@ -1,0 +1,113 @@
+#+TITLE: orchestration/cli-output-slimming Specification
+
+* Purpose
+
+约束面向模型的 ~torcho~ 命令默认输出：默认只呈现需关注的信息与一行摘要，隐藏的历史与明细只在显式开关（~--all~、~--full~ 或覆盖参数）下展开。该契约只改变 CLI 的选择与呈现，不改变任何 RPC 的请求、结果与错误。
+
+* ADDED Requirements
+
+** Requirement: torcho graph leaves the model-facing CLI while graph.list stays
+~torcho graph~ SHALL 从 ~torcho~ 命令面删除且不保留别名、隐藏子命令或兼容入口；调用 ~torcho graph~ SHALL 以未知子命令失败且不发出任何 RPC。~graph.list~ RPC 方法、参数类型、结果字段与 ~crates/herdr-core/src/orchestration/graph.rs~ 的就绪与冲突计算 SHALL 保持不变，继续由 ~torcho-viewer~ 与派发准入调度消费。面向模型的帮助、手册、拒绝提示与错误提示 SHALL NOT 指示调用 ~torcho graph~。
+
+*** Scenario: graph is not a CLI verb
+- *WHEN* 调用方运行 ~torcho graph demo~ 或读取 ~torcho --help~
+- *THEN* CLI 报未知子命令并以非零退出，不发出 ~graph.list~ 或任何其他 RPC，~--help~ 的命令列表不含 ~graph~
+
+*** Scenario: graph.list remains available to its consumers
+- *WHEN* ~torcho-viewer~ 或派发准入路径以原参数调用 ~graph.list~ 读取某 change 的叶子、冲突与 counts
+- *THEN* 返回的字段、计数、拒绝类型与错误与变更前一致，参数校验不变
+
+*** Scenario: Model-facing refusals never name the removed verb
+- *WHEN* 派发因依赖未完成、叶子不在可准入集合或写域冲突被拒绝，或模型读取监督手册与技能文档
+- *THEN* 提示与文档不包含 ~torcho graph~ 调用示例，改为命名阻塞叶子、冲突持有者或当前存在的命令
+
+** Requirement: torcho ls lists attention runs by default and expands history on --all
+~torcho ls~ 默认 SHALL 只列出运行状态属于 ~active~、~waiting~、~verifying~ 或 ~failed~ 的运行，并在末尾报告被隐藏运行的数量与 ~--all~ 开关。~--all~ SHALL 列出全部状态的运行（含 ~pending~、~ready~、~completed~、~cancelled~）且不输出隐藏数量提示。显式筛选 ~--state~、~--run-id~ 与 ~--handover~ SHALL 按其条件返回，不被默认关注过滤收窄；~--all~ 与任一显式筛选同时给出时 SHALL 以参数错误拒绝且不发出 RPC。默认过滤与 ~--all~ SHALL 只作用于 CLI 的选择与呈现，~run.list~ RPC 的请求与结果字段保持不变。
+
+*** Scenario: Default ls hides history and reports the hidden count
+- *WHEN* 一个 core 同时存在 ~active~、~waiting~、~verifying~、~failed~ 运行与 ~completed~、~cancelled~ 运行，调用方运行不带筛选的 ~torcho ls~
+- *THEN* 输出只含四个关注状态的运行，并有一行说明被隐藏运行的数量与 ~--all~
+
+*** Scenario: --all shows every state
+- *WHEN* 调用方运行 ~torcho ls --all~
+- *THEN* 输出包含 ~pending~、~ready~、~active~、~waiting~、~verifying~、~completed~、~failed~ 与 ~cancelled~ 的全部运行，且没有隐藏数量提示
+
+*** Scenario: Explicit filters are not narrowed by the attention default
+- *WHEN* 调用方运行 ~torcho ls --handover~、~torcho ls --state completed~ 或 ~torcho ls --run-id <id>~
+- *THEN* 输出是按该显式筛选得到的集合，不受默认关注过滤影响
+
+*** Scenario: --all mixed with an explicit filter is a parameter error
+- *WHEN* 调用方同时传入 ~--all~ 与 ~--state~、~--run-id~ 或 ~--handover~
+- *THEN* CLI 以参数错误拒绝，退出非零，不发出 ~run.list~ 请求
+
+** Requirement: ls rows are compact one-line summaries
+~torcho ls~ 的每个选中运行 SHALL 渲染为一行 ~短句柄 · 状态 · 类型 · 1行 title~，四段顺序固定并以 ~·~ 分隔。短句柄 SHALL 取该运行对应 ~Node~ 的句柄 ~node-<seq>~；运行没有对应 ~Node~ 记录时 SHALL 取 ~run_id~ 的前 8 个字符。状态 SHALL 为该运行的状态名。类型 SHALL 为该运行的 ~work_role~。title SHALL 折叠换行为单个空格并截断为单行；运行没有 title 时 SHALL 使用任务标签（~<change>/<leaf>~ 或 ~direct:<task_key>~）。默认 JSON 输出 SHALL 只携带短句柄、~run_id~、状态、类型与单行 title，完整运行记录继续由 ~torcho get <id>~ 读取。
+
+*** Scenario: Row carries four fields in fixed order
+- *WHEN* 运行 ~node-3~ 处于 ~waiting~、~work_role~ 为 ~worker~、title 含换行
+- *THEN* 该运行的人类可读行是 ~node-3 · waiting · worker · <折叠为单行的 title>~，不含 UUID 列与其他字段
+
+*** Scenario: Missing node handle falls back to the short run id
+- *WHEN* 运行的 ~run_id~ 以 ~0123abcd~ 开头且 core 中没有对应 ~Node~ 记录
+- *THEN* 该行短句柄为 ~0123abcd~
+
+*** Scenario: Missing title uses the task label
+- *WHEN* 运行没有 title 且任务来自 ~openspec~ change ~demo~ 的叶子 ~1.2~
+- *THEN* 该行 title 段为 ~demo/1.2~
+
+*** Scenario: JSON default stays compact
+- *WHEN* 调用方运行 ~torcho ls --json~
+- *THEN* 每个选中运行只含短句柄、~run_id~、状态、类型与单行 title 字段，不含 ~claim~、~rounds~、~terminal~ 或 ~handover~ 等完整记录字段
+
+** Requirement: torcho read bounds tail lines and line width by default
+~torcho read~ 默认 SHALL 只呈现每个运行尾部最近 40 行，并把超过 200 字符的单行截断为前 199 字符加省略号 ~…~。~--lines <n>~ SHALL 覆盖行数上限，~--lines all~ SHALL 取消行数上限；~--max-width <n>~ SHALL 覆盖单行宽度上限，~--max-width 0~ SHALL 取消宽度截断；~--tail <bytes>~ 的字节上限语义保持不变。发生截断时 SHALL 在文本尾部追加一行说明，命名触发的限制与对应的展开开关。默认限制 SHALL 同时作用于人类可读文本与 JSON ~text~ 字段。
+
+*** Scenario: Default read keeps the last 40 lines
+- *WHEN* 终端尾部有 100 行历史且调用方运行不带参数的 ~torcho read <run_id>~
+- *THEN* 输出只含最后 40 行，并有一行说明按行截断且 ~--lines all~ 可展开
+
+*** Scenario: Long lines are clipped with an ellipsis
+- *WHEN* 输出中某行有 260 个字符且调用方运行不带参数的 ~torcho read <run_id>~
+- *THEN* 该行呈现为前 199 个字符加 ~…~，并有一行说明按宽度截断且 ~--max-width 0~ 可展开
+
+*** Scenario: Explicit overrides lift the bounds
+- *WHEN* 调用方运行 ~torcho read <run_id> --lines all --max-width 0~
+- *THEN* 输出呈现 ~--tail~ 字节上限内的完整行，不出现按行或按宽度截断的提示
+
+*** Scenario: Non-tty JSON carries the same bounds
+- *WHEN* 调用方以管道运行 ~torcho read <run_id>~ 并读取 JSON ~text~ 字段
+- *THEN* ~text~ 同样遵守默认 40 行与 200 字符宽度限制，并携带同一截断说明
+
+** Requirement: doctor, authority and config print anomalies or one summary by default
+~torcho doctor~、~torcho authority~ 与 ~torcho config~ 的读子命令默认 SHALL 只输出异常项与一行摘要；没有异常时 SHALL 只有一行正常摘要。~--full~ SHALL 展开该命令现有的完整记录。变更类子命令默认 SHALL 保留一行结果摘要。这些命令的退出码、类型化错误与 RPC 调用 SHALL NOT 改变。
+
+*** Scenario: Healthy doctor prints one summary line
+- *WHEN* 调用方在没有恢复屏障、没有未读表、没有 git 锁且启动对账成功的 core 上运行 ~torcho doctor~
+- *THEN* 默认输出是一行正常摘要，不列出完整顶层字段
+
+*** Scenario: Abnormal doctor items stay visible by default
+- *WHEN* 存在恢复屏障、~startup_reconciled: false~ 及其启动错误、~unreadable_tables~ 条目或 ~git_locks~ 条目中的任意一项
+- *THEN* ~torcho doctor~ 默认输出逐项列出这些异常，~torcho doctor --full~ 输出完整 doctor 记录
+
+*** Scenario: authority reads keep expired and pending-reconciliation entries visible
+- *WHEN* 授权表中存在过期或挂起待对账的条目，调用方运行 ~torcho authority list~ 或 ~torcho authority snapshot <principal>~
+- *THEN* 默认输出包含这些异常条目与一行摘要，~--full~ 输出原有的完整授权列表与快照字段
+
+*** Scenario: config list and sync name anomalies by default
+- *WHEN* 存在缺失的推荐组件、不可读配置、peers 或 policy 错误，或多个 peer 中仅一个 digest 漂移
+- *THEN* ~torcho config list~ 默认输出这些异常项与一行摘要，~torcho config sync~ 默认只输出漂移或不可达的 peer，两者加 ~--full~ 输出完整组件、peer 列表与逐 slot digest
+
+*** Scenario: Mutating subcommands keep their one-line outcome and unknown effects
+- *WHEN* 调用方运行 ~torcho authority approve~、~authority revoke~、~authority role switch~、~config enable~ 或 ~config disable~ 成功
+- *THEN* 默认输出是一行结果摘要；存在待对账的未知在途效果时该异常项仍然显示，~--full~ 输出完整 RPC 结果
+
+** Requirement: torcho help drops legacy OpenSpec and delegate wording
+~torcho --help~ 与各子命令帮助 SHALL 只描述当前命令面与当前动词；命令说明与 about 行 SHALL NOT 使用 ~OpenSpec~、~tspec~ 或 ~delegate~ 作为命令用语，命令列表 SHALL NOT 列出已删除命令 ~delegate~、顶层 ~batch~ 或 ~graph~。输入选择器的字面命名空间（如 ~openspec:<change>:<org_id>~ 与 ~direct:<task_key>~）以及 RPC 方法名不属于说明用语，保持原样。该清理 SHALL 与 item 197 ~torcho-cli-convergence~ 的动词收敛一致，并在其之后落地。
+
+*** Scenario: Root help uses no legacy words
+- *WHEN* 调用方运行 ~torcho --help~
+- *THEN* 输出列出当前命令，且 about 行与子命令说明中不出现 ~delegate~、~OpenSpec~ 或 ~tspec~ 字样
+
+*** Scenario: Removed verbs do not appear as commands
+- *WHEN* 调用方读取 ~torcho --help~
+- *THEN* 命令列表不含 ~graph~、~delegate~ 或顶层 ~batch~

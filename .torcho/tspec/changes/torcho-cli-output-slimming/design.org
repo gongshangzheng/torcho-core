@@ -1,0 +1,60 @@
+#+TITLE: torcho CLI 输出瘦身设计 — graph 退出、默认精简与显式展开
+#+LANGUAGE: zh-CN
+
+* Context
+
+本设计落实 ~proposal.org~ 的五条已拍板规则。当前 ~torcho~ 是只有一个 ~hc~ 客户端的第二个二进制，每个命令映射到一次 RPC 调用（~crates/herdr-core/src/cli/orch.rs~ 第 1-4 行），并且 ~main~ 在 ~stdout~ 非终端时选择 JSON 通道（第 471 行 ~let json = cli.json || piped;~）。因此默认瘦身必须同时覆盖人类可读文本与默认 JSON，否则经管道读取的模型仍然拿到完整记录。
+
+现状锚点如下。~torcho graph~ 在 ~Cmd~ 枚举注册（~cli/orch.rs~ 第 73 行）并经 ~render_graph_output~（第 1061 行）渲染，渲染后经 ~append_graph_hint~（~cli/core_sm.rs~ 第 420 行）追加协作提示。~torcho ls~ 直接调用 ~one(&paths, "run.list", to(&p))~（第 561 行），把 ~RunListResult~ 原样打印。~torcho read~ 的 ~--tail~ 默认 ~16 * 1024~ 字节（第 379-387 行），渲染函数 ~describe_read_batch~（第 917 行）没有行数与行宽上限。~torcho doctor~（第 1407 行）总是打印完整 JSON 记录；~torcho authority~ 与 ~torcho config~ 各子命令打印完整列表或完整结果。拒绝提示在 ~api/orchestration/delegate.rs~ 第 606、822 行与 ~delegate/modes.rs~ 第 70、97 行指示调用 ~torcho graph~。
+
+本变更假定 item 197（~torcho-cli-convergence~）已经落地并归档：其 delta 已删除 ~delegate~ 与顶层 ~batch~，本变更的 ~host-bridge~ delta 基于该收敛后的命令面书写，命令列表再删除 ~graph~ 并记录默认精简行为。若实现顺序相反，需要按 item 197 的 present 动词重写本变更的 ~host-bridge~ delta。
+
+* Architecture & Module Breakdown
+
+所有瘦身在 CLI 呈现层完成。RPC 方法、类型、schema、状态机准入、租约与权限均不改动，因此不触发 ~HC_UPDATE_SCHEMA=1~。
+
+| 文件 | 职责 |
+|---|---|
+| ~crates/herdr-core/src/cli/orch.rs~ | 删除 ~Graph~ 变体、~graph_request~、~render_graph_output~、~graph_node_id~ 与 ~graph_leaf_label~；~Ls~ 增加 ~--all~ 并改为调用紧凑行渲染；~ReadBatchArgs~ 增加 ~--lines~ 与 ~--max-width~；~doctor~ 增加 ~--full~ 与异常项/摘要渲染；~authority~ 读子命令增加 ~--full~ 与摘要渲染；根 about 与各子命令文档字符串清理旧用语。 |
+| ~crates/herdr-core/src/cli/output.rs~ | 承载 ~ls~ 行与 ~read~ 文本共用的单行折叠、按宽度截断与截断提示辅助；~describe_read~ 与 ~describe_read_batch~ 接入行数/行宽限制。 |
+| ~crates/herdr-core/src/cli/config.rs~ | ~config list~、~config digest~、~config sync~、~config skill check~ 增加 ~--full~ 与默认异常项/一行摘要；~enable~ 与 ~disable~ 保留一行结果并接受 ~--full~。 |
+| ~crates/herdr-core/src/cli/core_sm.rs~ | 删除只被 graph 输出调用的 ~append_graph_hint~ 与 ~CLAIM_SCOPE_NEXT_HINT~；决策与分组帮助文案清理旧用语。 |
+| ~crates/herdr-core/src/api/orchestration/delegate.rs~ | 第 606、822 行的拒绝提示改为直接命名阻塞叶子与冲突持有者，不再指示 ~torcho graph~。 |
+| ~crates/herdr-core/src/api/orchestration/delegate/modes.rs~ | 第 70、97 行的叶子选择错误提示改为指向存在命令或直接列出候选，不再指示 ~torcho graph~。 |
+| ~crates/herdr-core/src/api/orchestration/batch_dispatch.rs~ | 派发准入拒绝提示不指示 ~torcho graph~，保持既有类型化错误字段。 |
+| ~crates/herdr-core/src/orchestration/collab.rs~ | 若 ~HintSurface::Graph~ 在 graph CLI 删除后无调用方，删除该变体与对应分支，不保留死代码。 |
+| ~crates/herdr-core/src/skill/supervision.md~ | 删除 ~torcho graph~ 用法，改为记录 ~ls~ 默认关注过滤与 ~--all~、~read~ 的 ~--lines~ / ~--max-width~、~doctor~ / ~authority~ / ~config~ 的默认摘要与 ~--full~。 |
+| ~crates/herdr-core/src/skill/admission-and-graph.md~、~lifecycle-and-rounds.md~、~worked-examples.md~、~boundaries.org~ | 删除 ~torcho graph~ 示例与指引，保留准入与就绪概念说明并指向当前命令或 ~graph.list~ 消费方。 |
+| ~skills/torcho/SKILL.md~ | 命令清单删除 ~torcho graph~，补充 ~--all~ 与 ~--full~ 的默认/展开语义。 |
+| ~crates/herdr-core/src/cli/tests.rs~、~crates/herdr-core/tests/cli_docs.rs~、~crates/herdr-core/tests/skill.rs~、~crates/herdr-core/tests/orchestration_delegate.rs~ | 更新命令解析测试、帮助覆盖清单、手册断言与提示断言；~every_api_method_has_a_command_or_is_api_only~ 已把 ~graph.list~ 列为 API-only，删除命令后保持覆盖；~cli_docs.rs~ 的 ~graph~ 帮助路径与示例检查改为断言其不存在。 |
+
+** Default values and field definitions
+
+- ~ls~ 关注集合：~active~、~waiting~、~verifying~、~failed~。隐藏集合：~pending~、~ready~、~completed~、~cancelled~。
+- ~ls~ 行：~<node-<seq>> · <state> · <work_role> · <title>~。短句柄取运行对应 ~Node~ 的句柄；没有 ~Node~ 记录时取 ~run_id~ 前 8 个字符。title 折叠换行为空格并截断为 80 字符，缺失时用 ~change/leaf~ 或 ~direct:<task_key>~。
+- ~ls~ 默认 JSON 行字段：~handle~（短句柄）、~run_id~、~state~、~type~（~work_role~）、~title~。默认过滤与紧凑行作用于 CLI 输出；~run.list~ RPC 与 ~RunView~ 不变。
+- ~read~ 默认：尾部 40 行、单行 200 字符（前 199 字符加 ~…~）。~--lines <n>~ 与 ~--lines all~ 覆盖行数；~--max-width <n>~ 与 ~--max-width 0~ 覆盖宽度；~--tail~ 字节上限保持 16384。
+- ~doctor~ / ~authority~ / ~config~ 默认只输出异常项与一行摘要；~--full~ 输出与当前实现一致的完整记录或完整 JSON。异常项集合见 ~specs/orchestration/cli-output-slimming/spec.org~ 的对应 requirement。
+
+* Technical Trade-offs
+
+- 选择在 CLI 层过滤与截断而不是新增 RPC 参数：~run.list~ 与 ~run.read_batch~ 是已发布 schema 的一部分，保持签名与结果不变可以避免重新生成 schema 与破坏 ~torcho-viewer~ 或脚本消费者。代价是 CLI 仍需读取完整 RPC 结果再裁剪，网络与状态锁成本不变；这符合瘦身只针对模型上下文的动机。
+- 选择默认 JSON 也精简：如果只精简人类文本，经管道调用 ~torcho ls --json~ 的模型仍然收到完整记录，瘦身无效。代价是依赖默认 JSON 字段的外部脚本需要改用 ~--all~、~--full~ 或直接调用 RPC；这一行为变化由主人拍板。
+- ~--all~ 与显式筛选互斥而不是静默优先：静默优先会让调用方无法判断实际生效的集合，并与仓库“不做静默回退”的规则冲突。互斥检查在发出 RPC 前完成。
+- ~ls~ 紧凑行只保留四段且默认 JSON 不带完整字段：完整记录已有 ~torcho get <id>~ 这一唯一详情入口，~ls~ 不再承担详情查询职责；模型由 ~run_id~ 调用 ~get~、~read~、~wait~、~kill~。
+- 不新增替代 ~torcho graph~ 的命令：准入调度与 ~torcho-viewer~ 直接消费 ~graph.list~；模型在派发被拒时由类型化错误、阻塞叶子与冲突持有者获得所需事实，避免再复制一套图读取入口。
+
+* Risks & Boundaries
+
+- 本变更的 ~host-bridge~ delta 与 item 197 的 ~host-bridge~ delta 修改同一 requirement。必须让 item 197 先归档，再归档本变更，否则需要按 197 归档后的文本重写该 requirement 块。
+- 删除 ~torcho graph~ 后，~render_graph_output~ 相关的 CLI 测试（~cli/tests.rs~ 的 ~graph_cli_renders_new_graph_item_shapes~ 与 ~cli/orch.rs~ 的 graph 解析测试）需要删除或改为断言未知子命令；~tests/orchestration_readiness.rs~ 直接调用 ~graph.list~ RPC，必须保留并通过。
+- 手册与帮助测试（~cli_docs.rs~、~skill.rs~）当前断言 ~torcho graph~ 存在，实现时必须同步改写，否则测试失败即视为未完成。
+- ~graph.list~ 的跨仓消费方 ~torcho-viewer~ 不在本仓库，RPC 兼容由不变的类型与保留的 ~tests/orchestration_readiness.rs~ 覆盖。
+- 默认 JSON 精简是可见行为变化；~--full~ 与 ~--all~ 是恢复完整信息的唯一 CLI 开关，其输出必须与变更前的记录逐字段一致。
+- 不引入状态机或持久化字段；缺失 ~Node~ 记录时 ~ls~ 回退到 ~run_id~ 前 8 个字符只是显示规则，不改变身份，不参与解析。
+- 数值默认值（40 行、200 字符、80 字符 title、8 字符短 id 回退）是具名常量；实现时集中在 ~cli/output.rs~ 与 ~cli/orch.rs~，不在多处硬编码。
+
+* Open Questions
+
+- 主人可能在实现前调整 40 行与 200 字符的默认值，或把 ~ls~ 的类型列改为任务来源（~openspec~ / ~direct~）；两处调整只影响具名常量与对应 spec 场景的断言值，不影响其余结构。
+- ~--full~ 在 ~authority~ 与 ~config~ 的挂载层级（每个子命令各自声明，还是分组级全局参数）在实现时按 clap 结构决定；只要 ~torcho authority list --full~、~torcho config list --full~ 等调用形式成立即可，spec 只约束可观察行为。

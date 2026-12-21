@@ -1,0 +1,119 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+#+DESCRIPTION: torcho-cli-output-slimming 实施任务（依赖 item 197 torcho-cli-convergence 先落地）。本阶段仅规划文档，不运行 Cargo，不改业务源码。
+
+* TODO Wave 1: CLI 呈现层瘦身（共享 cli/orch.rs，串行）
+:PROPERTIES:
+:ID: d583fa27-8b36-46cf-a207-3bf5c2cebf97
+:END:
+四个叶子都修改 ~crates/herdr-core/src/cli/orch.rs~，按依赖串行执行。RPC、类型与 schema 不改动，不运行 schema 再生成。
+
+** TODO 删除 torcho graph 命令、CLI 渲染与帮助条目
+:PROPERTIES:
+:ID: 7fe7d016-9e53-4159-9b81-322cc1673e13
+:FILES: crates/herdr-core/src/cli,crates/herdr-core/src/orchestration/collab
+:RESOURCES: shared-cargo
+:END:
+在 ~crates/herdr-core/src/cli/orch.rs~ 删除 ~Graph(GraphArgs)~ 变体、~graph_request~、~render_graph_output~、~graph_node_id~ 与 ~graph_leaf_label~，在 ~cli/core_sm.rs~ 删除只被 graph 输出调用的 ~append_graph_hint~ 与 ~CLAIM_SCOPE_NEXT_HINT~；若 ~orchestration/collab.rs~ 的 ~HintSurface::Graph~ 不再有调用方则一并删除。保留 ~graph.list~ 的 RPC 注册、~orchestration/graph.rs~ 计算与 ~api/orchestration/batch_dispatch.rs~ 的准入调用路径。同步删除或改写 ~cli/orch.rs~ 与 ~cli/tests.rs~ 中 graph 解析测试为未知子命令断言，~tests/orchestration_readiness.rs~ 直接调用 ~graph.list~ 的测试保持通过。
+*** Acceptance Criteria
+~torcho graph demo~ 与 ~torcho graph --help~ 以未知子命令失败且不发出 ~graph.list~ 请求；~torcho --help~ 不列出 ~graph~；~tests/orchestration_readiness.rs~ 经由真实 RPC 的 ~graph.list~ 调用仍返回原字段与错误，覆盖 ~cli-output-slimming~ 的 graph is not a CLI verb 与 graph.list remains available to its consumers 场景。
+
+** TODO 实现 torcho ls 默认关注过滤、--all 与紧凑行
+:PROPERTIES:
+:ID: ba14daec-676c-460d-a061-5180979ca7b2
+:DEPENDS_ON: 7fe7d016-9e53-4159-9b81-322cc1673e13
+:FILES: crates/herdr-core/src/cli
+:RESOURCES: shared-cargo
+:END:
+在 ~crates/herdr-core/src/cli/orch.rs~ 为 ~Ls~ 增加 ~--all~，默认在 CLI 层把 ~run.list~ 结果过滤为 ~active~、~waiting~、~verifying~、~failed~ 并渲染每运行一行 ~短句柄 · 状态 · 类型 · 1行 title~；短句柄取运行对应 ~Node~ 的句柄，缺失时取 ~run_id~ 前 8 个字符；类型取 ~work_role~；title 折叠换行并截断为 80 字符，缺失时用 ~change/leaf~ 或 ~direct:<task_key>~。默认 JSON 只输出短句柄、~run_id~、状态、类型与单行 title。显式 ~--state~、~--run-id~、~--handover~ 不被默认过滤收窄；~--all~ 与任一显式筛选混用在发 RPC 前以参数错误拒绝。在 ~cli/tests.rs~ 补充行渲染与参数互斥断言。
+*** Acceptance Criteria
+默认 ~ls~ 只含四个关注状态并报告隐藏数量与 ~--all~；~--all~ 含全部八种状态且无隐藏提示；显式筛选集合不受关注过滤影响；~--all~ 与显式筛选混用退出非零且无 RPC；紧凑行四段顺序固定，缺失 Node 回退 ~run_id~ 前 8 字符，缺 title 用任务标签，默认 JSON 不含 ~claim~、~rounds~、~terminal~、~handover~；覆盖 ls lists attention runs 与 ls rows are compact one-line summaries 的全部场景。
+
+** TODO 实现 torcho read 默认行数与行宽限制及覆盖开关
+:PROPERTIES:
+:ID: 86bd32d8-b2fe-42bf-9482-df9c5932f748
+:DEPENDS_ON: ba14daec-676c-460d-a061-5180979ca7b2
+:FILES: crates/herdr-core/src/cli
+:RESOURCES: shared-cargo
+:END:
+在 ~crates/herdr-core/src/cli/orch.rs~ 为 ~ReadBatchArgs~ 增加 ~--lines <n|all>~ 与 ~--max-width <n>~，默认保留尾部 40 行并把超过 200 字符的单行截断为前 199 字符加 ~…~；~--lines all~ 与 ~--max-width 0~ 取消对应限制；~--tail~ 的 16384 字节默认与语义不变。截断时追加一行说明并命名触发的限制与展开开关。共用截断辅助放在 ~crates/herdr-core/src/cli/output.rs~；默认限制同时作用于人类文本与 JSON ~text~ 字段。在 ~cli/tests.rs~ 补充默认、边界与取消限制的断言。
+*** Acceptance Criteria
+100 行历史默认只呈现最后 40 行并带按行截断说明；260 字符行默认呈现前 199 字符加 ~…~ 并带按宽度截断说明；~--lines all --max-width 0~ 呈现 ~--tail~ 内完整行且无截断提示；管道 JSON 的 ~text~ 字段遵守同一限制；覆盖 torcho read bounds tail lines and line width by default 的全部场景。
+
+** TODO 实现 doctor、authority 与 config 默认摘要与 --full 展开
+:PROPERTIES:
+:ID: 55e63031-ca64-41a1-8c20-e4c4b5610b11
+:DEPENDS_ON: 86bd32d8-b2fe-42bf-9482-df9c5932f748
+:FILES: crates/herdr-core/src/cli
+:RESOURCES: shared-cargo
+:END:
+在 ~crates/herdr-core/src/cli/orch.rs~ 为 ~doctor~ 增加 ~--full~，默认只输出异常项（恢复屏障、~startup_reconciled: false~ 与启动错误、~unreadable_tables~ 条目、~git_locks~ 条目）或一行正常摘要；为 ~authority~ 各子命令增加 ~--full~，读子命令默认只输出异常项与一行摘要，~approve~、~revoke~、~role switch~ 保留一行结果并继续显示待对账的未知在途效果。在 ~crates/herdr-core/src/cli/config.rs~ 为 ~list~、~digest~、~sync~、~skill check~ 增加 ~--full~，默认只输出异常项与一行摘要，~sync~ 默认只列漂移或不可达 peer，~enable~ 与 ~disable~ 保留一行结果。所有命令的 RPC 调用、退出码与类型化错误不变。
+*** Acceptance Criteria
+健康 core 上 ~torcho doctor~ 仅一行摘要，存在屏障与未读表时默认列出两项，加 ~--full~ 输出完整 doctor 记录；~authority list~ 与 ~authority snapshot~ 默认只含异常项与摘要，~--full~ 恢复完整列表与字段；~authority revoke~ 默认显示未知在途效果；~config list~ 默认列出缺失推荐组件、不可读配置与 peers/policy 错误，~--full~ 恢复完整组件与 digest；~config sync~ 默认只列漂移或不可达 peer，~--full~ 给出逐 slot 比较；覆盖 doctor, authority and config print anomalies or one summary by default 的全部场景。
+
+* TODO Wave 2: 提示、手册与帮助用语清理（与 Wave 1 文件互斥，可在 Wave 1 期间并行）
+:PROPERTIES:
+:ID: 6a400ee9-c518-4b0d-8810-a3016697b02f
+:END:
+两个叶子分别负责服务端提示与面向模型的文档，写域不相交。两者都不改 RPC 字段与 schema。
+
+** TODO 移除服务端拒绝提示中的 torcho graph 指引
+:PROPERTIES:
+:ID: 8b9bd315-172b-42a2-a877-d02fb7858b51
+:FILES: crates/herdr-core/src/api/orchestration,crates/herdr-core/tests/orchestration_delegate.rs
+:RESOURCES: shared-cargo
+:END:
+改写 ~api/orchestration/delegate.rs~ 第 606、822 行与 ~api/orchestration/delegate/modes.rs~ 第 70、97 行的提示，使其直接命名阻塞叶子、冲突持有者或当前存在的命令，不再指示 ~torcho graph~；~api/orchestration/batch_dispatch.rs~ 中派发准入拒绝提示保持类型化错误字段且不含 ~torcho graph~。同步更新 ~tests/orchestration_delegate.rs~ 中断言提示含 ~torcho graph~ 的测试为断言提示命名阻塞事实且不含已删除命令。不修改错误 kind、消息结构或 RPC 结果。
+*** Acceptance Criteria
+依赖未完成、叶子不可准入与写域冲突三类拒绝的 hint 均不含 ~torcho graph~ 且命名对应阻塞叶子或冲突持有者；~tests/orchestration_delegate.rs~ 通过；覆盖 Model-facing refusals never name the removed verb 场景。
+
+** TODO 更新监督手册、技能文档与边界示例
+:PROPERTIES:
+:ID: e25b8374-3089-40f0-8cef-8906523ffcfe
+:FILES: crates/herdr-core/src/skill,skills/torcho
+:RESOURCES: shared-cargo
+:END:
+更新 ~crates/herdr-core/src/skill/supervision.md~、~admission-and-graph.md~、~lifecycle-and-rounds.md~、~worked-examples.md~、~boundaries.org~ 与 ~skills/torcho/SKILL.md~：删除 ~torcho graph~ 用法与示例，记录 ~ls~ 默认关注过滤与 ~--all~、~read~ 的默认 40 行/200 字符与 ~--lines~ / ~--max-width~、~doctor~ / ~authority~ / ~config~ 的默认摘要与 ~--full~，并说明 ~graph.list~ 由 ~torcho-viewer~ 与准入调度消费。不引入已删除命令的新示例。
+*** Acceptance Criteria
+监督手册与技能文档不含 ~torcho graph~ 调用示例；~torcho --skill~ 输出含 ~ls~ 默认过滤与 ~--all~、~read~ 的 ~--lines~ / ~--max-width~、~doctor~ / ~authority~ / ~config~ 默认摘要与 ~--full~ 说明；覆盖 Model-facing refusals never name the removed verb 与 torcho help drops legacy OpenSpec and delegate wording 中关于文档与手册的部分。
+
+* TODO Wave 3: 帮助用语清理、文档测试与隔离端到端验证
+:PROPERTIES:
+:ID: ed102b52-2eeb-4a29-8638-a3b567635b4b
+:END:
+依赖 Wave 1 与 Wave 2 完成，并依赖 item 197 ~torcho-cli-convergence~ 先落地。
+
+** TODO 清理 torcho 帮助中的 OpenSpec、tspec 与 delegate 旧词
+:PROPERTIES:
+:ID: c728cd78-9c7b-4aa4-93f8-bc310435b1d3
+:DEPENDS_ON: 55e63031-ca64-41a1-8c20-e4c4b5610b11, e25b8374-3089-40f0-8cef-8906523ffcfe
+:FILES: crates/herdr-core/src/cli
+:RESOURCES: shared-cargo
+:END:
+在 item 197 收敛后的 ~cli/orch.rs~、~cli/config.rs~ 与 ~cli/core_sm.rs~ 中清理根 about 与子命令说明中的 ~OpenSpec~、~tspec~ 与 ~delegate~ 旧词，例如把 about 改为不含量化动作词的监督说明；保留输入选择器字面命名空间 ~openspec:<change>:<org_id>~ 与 ~direct:<task_key>~ 以及 RPC 方法名原样。确保帮助不把 ~delegate~、顶层 ~batch~ 或 ~graph~ 列为命令，并记录 ~ls~ 的 ~--all~、~read~ 的 ~--lines~ / ~--max-width~ 与 ~doctor~/~authority~/~config~ 的 ~--full~。
+*** Acceptance Criteria
+~torcho --help~ 与所有子命令帮助的 about 行与命令说明不含 ~delegate~、~OpenSpec~ 或 ~tspec~ 字样；帮助命令列表不含 ~graph~、~delegate~ 与顶层 ~batch~；选择器字面命名空间与方法名保持原样；覆盖 torcho help drops legacy OpenSpec and delegate wording 与 Removed verbs do not appear as commands 场景。
+
+** TODO 更新 CLI 文档与手册契约测试
+:PROPERTIES:
+:ID: 2d985044-a8c3-459f-ba49-0720621b9657
+:DEPENDS_ON: 7fe7d016-9e53-4159-9b81-322cc1673e13, e25b8374-3089-40f0-8cef-8906523ffcfe
+:FILES: crates/herdr-core/tests,crates/herdr-core/src/cli/tests.rs
+:RESOURCES: shared-cargo
+:END:
+更新 ~crates/herdr-core/tests/cli_docs.rs~ 与 ~tests/skill.rs~：从 torcho 帮助路径与旗标覆盖清单中移除 ~graph~ 与其旗标，新增断言 ~graph~、~delegate~ 与顶层 ~batch~ 帮助不存在，覆盖 ~ls --all~、~read --lines/--max-width~、~doctor/--full~、~authority/--full~ 与 ~config/--full~；保留 ~graph.list~ 作为 API-only 方法与 ~tests/orchestration_readiness.rs~ 的 RPC 覆盖。使 ~every_api_method_has_a_command_or_is_api_only~ 与手册断言在帮助删除 graph 后通过。
+*** Acceptance Criteria
+~cli_docs~ 与 ~skill~ 契约测试通过：帮助参考表不再含 ~graph~ 路径，~graph.list~ 仍被识别为有覆盖的 API-only 方法，~--full~ 与 ~--all~ 旗标出现在帮助中，手册不再出现 ~torcho graph~ 示例。
+
+** TODO 在隔离会话与真实 Core/PTY 上端到端验证瘦身输出
+:PROPERTIES:
+:ID: ff750343-8076-472e-ae89-ff3cae99ec98
+:DEPENDS_ON: c728cd78-9c7b-4aa4-93f8-bc310435b1d3, 2d985044-a8c3-459f-ba49-0720621b9657
+:FILES: crates/herdr-core/tests
+:RESOURCES: shared-cargo
+:END:
+在隔离 ~HC_SESSION~ 与 ~/var/tmp~ 下的临时 XDG/state 目录中启动真实 core 与真实 PTY 运行，清理临时目录且不触碰生产 core。覆盖 ~torcho graph~ 未知子命令与 ~graph.list~ RPC 仍可用、~ls~ 默认关注集合与 ~--all~、显式筛选与混用拒绝、紧凑行与 JSON 字段、~read~ 默认行数与行宽截断及取消开关、~doctor~ / ~authority~ / ~config~ 默认摘要与 ~--full~ 恢复完整记录、以及帮助无旧词。Rust 构建与测试按共享目标目录串行执行，不在工作树生成 ~target~。
+*** Acceptance Criteria
+隔离真实 Core/PTY 端到端测试通过且临时目录清理；每一场景有观察到的输出证据；~ls~ 与 ~read~ 默认输出与 ~--all~/~--full~/覆盖参数输出均符合对应 spec 场景；不触碰生产 core，不生成工作树内 ~target~。
