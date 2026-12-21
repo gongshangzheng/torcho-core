@@ -7,7 +7,6 @@
 /.orch/archived-reports/
 /.orch/handoff-*.md
 
-packaging/herdr-sidebar/mods/sheet-side-roles/gpui-kit.d.ts
 openspec/reports/
 
 /web/task-graph-host/node_modules/

@@ -145,5 +145,5 @@ Cross-peer commands compare logical digests of `roles.json` and
 and fail closed with a `torcho config sync` hint on drift, never syncing
 absolute paths or `coordinator.token`. Use `torcho config` (`list`, `enable`,
 `disable`, `digest`, `sync`) to manage optional components (`torcho-skill`,
-`herdr-sidebar`, recommended `tspec`, and read-only observed `agent-hooks`)
-and align policy configs across peers.
+recommended `tspec`, and read-only observed `agent-hooks`) and align policy
+configs across peers.
