@@ -246,14 +246,15 @@ fn admitted_run_flushes_durably_before_worktree_creation_and_concurrent_delegate
     let probe_bin = s.root.join("probe-bin");
     std::fs::create_dir_all(&probe_bin).unwrap();
     let real_git = find_exe("git");
-    let runs_file = s.root.join("state/herdr-core/test/orchestration/runs.json");
+    let state_file = s.root.join("state/herdr-core/test/orchestration/core-state.json");
     let marker = s.root.join("admitted-seen-before-worktree");
     write_script(
         &probe_bin.join("git"),
         &format!(
-            "#!/bin/sh\ncase \"$*\" in\n  *\"worktree add\"*)\n    if [ -f '{}' ] && grep -q '\"admitted\"' '{}'; then\n      echo seen > '{}'\n    fi\n    ;;\nesac\nexec '{}' \"$@\"\n",
-            runs_file.display(),
-            runs_file.display(),
+            "#!/bin/sh\ncase \"$*\" in\n  *\"worktree add\"*)\n    if [ -f '{}' ] && grep -q '{}' '{}'; then\n      echo seen > '{}'\n    fi\n    ;;\nesac\nexec '{}' \"$@\"\n",
+            state_file.display(),
+            LEAF_ID,
+            state_file.display(),
             marker.display(),
             real_git.display(),
         ),
@@ -290,7 +291,7 @@ fn admitted_run_flushes_durably_before_worktree_creation_and_concurrent_delegate
     let err_count = replies.iter().filter(|r| r.get("error").is_some()).count();
     assert_eq!(ok_count, 1, "exactly one concurrent delegate must admit: {replies:?}");
     assert_eq!(err_count, 1, "second concurrent delegate must refuse: {replies:?}");
-    assert!(marker.exists(), "Admitted record must be flushed to runs.json before git worktree add");
+    assert!(marker.exists(), "Admitted record must be flushed to core-state.json before git worktree add");
 
     let run_id = replies.iter().find_map(|r| r["result"]["run"]["run_id"].as_str()).unwrap().to_string();
     let _ = s.connect().call(30, "run.kill", json!({"run_id": run_id, "coordinator_token": COORDINATOR}));

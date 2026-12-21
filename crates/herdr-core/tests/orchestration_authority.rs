@@ -416,7 +416,8 @@ fn torcho_cli_authority_and_role_json_end_to_end() {
     write_store(&scratch.orch_dir, &store, &["g-arch", "g-plan"], &["req-cli"]);
 
     let adhoc = scratch.torcho_json(&[
-        "role",
+        "authority",
+        "roles",
         "--role-json",
         r#"{"name":"AdHoc","permissions":{"rules":{"repo:read":"allow","code:write":"allow"}}}"#,
         "--json",
@@ -425,13 +426,18 @@ fn torcho_cli_authority_and_role_json_end_to_end() {
     assert_eq!(adhoc["preset"], "none");
     assert!(!adhoc["content_digest"].as_str().unwrap_or_default().is_empty());
 
-    let bad_field =
-        scratch.torcho(&["role", "--role-json", r#"{"name":"Bad","permissions":{"rules":{}},"unknown":1}"#]);
+    let bad_field = scratch.torcho(&[
+        "authority",
+        "roles",
+        "--role-json",
+        r#"{"name":"Bad","permissions":{"rules":{}},"unknown":1}"#,
+    ]);
     assert!(!bad_field.status.success());
     assert!(String::from_utf8_lossy(&bad_field.stderr).contains("invalid_role_profile"));
 
     let bad_redline = scratch.torcho(&[
-        "role",
+        "authority",
+        "roles",
         "--role-json",
         r#"{"name":"Bad","permissions":{"rules":{"secrets:read coordinator.token":"allow"}}}"#,
     ]);

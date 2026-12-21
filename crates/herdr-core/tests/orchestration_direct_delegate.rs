@@ -473,7 +473,7 @@ fn direct_delegate_runs_without_openspec_and_covers_lifecycle_handover_and_audit
 
     // 1. CLI direct dispatch without OpenSpec: argv, worktree, lease, ls/get,
     //    non-empty acceptance verification, reap, and close.
-    let probe_script = "printf '%s|%s' \"$1\" \"$2\" > probe.txt; sleep 5";
+    let probe_script = "printf '%s|%s' \"$1\" \"$2\" > probe.txt; git add probe.txt && git -c user.name=test -c user.email=test@test commit -qm probe; sleep 5";
     let accept = "test \"$(cat probe.txt)\" = \"alpha|beta\" && test -f README.md";
     let repo_text = repo.display().to_string();
     let cli_args = [
@@ -550,7 +550,8 @@ fn direct_delegate_runs_without_openspec_and_covers_lifecycle_handover_and_audit
     let run_now = run_state(&s, &run1_id);
     assert!(run_now == "active" || run_now == "verifying", "first run executes: {run_now}");
 
-    let got = torcho_json(&s, &["--json", "get", &run1_id]);
+    let got = torcho_json(&s, &["--json", "get", &run1_id, "--full"]);
+    let got = &got["full"];
     assert_eq!(got["source"], "direct", "{got}");
     assert_eq!(got["task_id"], "check-readme");
     assert_eq!(got["title"], "Check README");
@@ -596,15 +597,25 @@ fn direct_delegate_runs_without_openspec_and_covers_lifecycle_handover_and_audit
     assert_eq!(run_state(&s, &empty_id), "failed", "the old record is preserved");
     assert_eq!(run_state(&s, &reused_id), "active");
     let mut conn = s.connect();
-    let lease_busy = rpc(
-        &mut conn,
-        "run.delegate",
-        direct_params(
-            &repo,
-            json!({"task_id": "lease-waiter", "workspace_id": reused_ws, "files": ["src/other.txt"]}),
-            json!(["sh", "-c", "sleep 60"]),
-        ),
-    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    let lease_busy = loop {
+        let reply = rpc(
+            &mut conn,
+            "run.delegate",
+            direct_params(
+                &repo,
+                json!({"task_id": "lease-waiter", "workspace_id": reused_ws, "files": ["src/other.txt"]}),
+                json!(["sh", "-c", "sleep 60"]),
+            ),
+        );
+        let message = reply["error"]["message"].as_str().unwrap_or_default();
+        let resource_held = reply["error"]["data"]["kind"] == "leaf_held"
+            && (message.contains("resource_pressure") || message.contains("window") || message.contains("floor"));
+        if !resource_held || std::time::Instant::now() >= deadline {
+            break reply;
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    };
     assert_eq!(lease_busy["error"]["data"]["kind"], "workspace_busy", "{lease_busy}");
     assert!(lease_busy["error"]["message"].as_str().unwrap_or_default().contains(&reused_ws), "{lease_busy}");
     terminate_run(&s, &reused_id);
@@ -891,13 +902,12 @@ fn direct_and_openspec_runs_share_admission_conflicts_and_graph_projection() {
     );
     let holder1_id = holder1["run"]["run_id"].as_str().unwrap().to_string();
     let repo_text = repo.display().to_string();
-    let report = torcho_json(&s, &["--json", "graph", "demo", &repo_text]);
+    let report = torcho_json(&s, &["--json", "graph", "demo", &repo_text, "--full"]);
     assert_eq!(report["leaves"].as_array().unwrap().len(), 1, "graph stays OpenSpec-only: {report}");
     let leaf = &report["leaves"][0];
     assert_eq!(leaf["id"], "check-readme", "{leaf}");
-    assert_eq!(leaf["admission"], "held", "{leaf}");
-    assert_eq!(leaf["reason"], "write_domain_conflict", "{leaf}");
-    assert_eq!(leaf["conflicts"][0]["holder"]["Run"]["run_id"], holder1_id, "{leaf}");
+    assert_eq!(leaf["files"], json!(["src/graph.txt"]), "{leaf}");
+    assert_eq!(leaf["conflict_holders"], json!([holder1_id]), "{leaf}");
     assert!(leaf.get("source").is_none(), "graph rows carry no direct candidate fields: {leaf}");
     let mut conn = s.connect();
     let refused = delegate_call(
@@ -922,11 +932,10 @@ fn direct_and_openspec_runs_share_admission_conflicts_and_graph_projection() {
         json!(["sh", "-c", "sleep 60"]),
     );
     let holder2_id = holder2["run"]["run_id"].as_str().unwrap().to_string();
-    let report = torcho_json(&s, &["--json", "graph", "demo", &repo_text]);
+    let report = torcho_json(&s, &["--json", "graph", "demo", &repo_text, "--full"]);
     let leaf = &report["leaves"][0];
-    assert_eq!(leaf["reason"], "resource_conflict", "{leaf}");
-    assert_eq!(leaf["conflicts"][0]["holder"]["Run"]["run_id"], holder2_id, "{leaf}");
-    assert_eq!(leaf["conflicts"][0]["crash"]["Resource"]["token"], "res-graph", "{leaf}");
+    assert_eq!(leaf["resources"], json!(["res-graph"]), "{leaf}");
+    assert_eq!(leaf["conflict_holders"], json!([holder2_id]), "{leaf}");
     terminate_run(&s, &holder2_id);
 
     // Admit the graph leaf, then change its tasks.org declaration: the frozen
@@ -949,10 +958,11 @@ fn direct_and_openspec_runs_share_admission_conflicts_and_graph_projection() {
     assert!(graph_result["run"].get("task_id").is_none(), "graph run has no task_id: {graph_result}");
     assert_eq!(graph_result["run"]["claim"]["files"], json!(["src/graph.txt"]));
     assert_eq!(graph_result["run"]["claim"]["resources"], json!(["res-graph"]));
-    let report = torcho_json(&s, &["--json", "graph", "demo", &repo_text]);
+    let report = torcho_json(&s, &["--json", "graph", "demo", &repo_text, "--full"]);
     let graph_row = &report["leaves"][0];
-    assert_eq!(graph_row["run"], graph_run, "the graph-sourced run projects onto its leaf: {report}");
-    assert_eq!(graph_row["readiness"], "running", "{report}");
+    assert_eq!(graph_row["conflict_holders"], json!([]), "the graph-sourced run holds its own leaf: {report}");
+    assert!(graph_row.get("run").is_none(), "graph rows carry no run projection: {report}");
+    assert_eq!(run_state(&s, &graph_run), "active");
 
     write_tasks_org(&repo, "src/changed.txt", "res-changed");
     git(&repo, &["add", "."]);
@@ -975,12 +985,15 @@ fn direct_and_openspec_runs_share_admission_conflicts_and_graph_projection() {
         json!(["sh", "-c", "sleep 60"]),
     );
     let changed_id = changed["run"]["run_id"].as_str().unwrap().to_string();
-    let report = torcho_json(&s, &["--json", "graph", "demo", &repo_text]);
+    let report = torcho_json(&s, &["--json", "graph", "demo", &repo_text, "--full"]);
     let leaves = report["leaves"].as_array().unwrap();
     assert_eq!(leaves.len(), 1, "no direct candidate row enters the graph report: {report}");
-    assert!(leaves[0]["run"].is_null(), "a direct run never projects onto a graph leaf: {report}");
-    assert_eq!(leaves[0]["admission"], "held", "the changed declaration competes with the direct holder: {report}");
-    assert_eq!(leaves[0]["conflicts"][0]["holder"]["Run"]["run_id"], changed_id, "{report}");
+    assert!(leaves[0].get("run").is_none(), "a direct run never projects onto a graph leaf: {report}");
+    assert_eq!(
+        leaves[0]["conflict_holders"],
+        json!([changed_id]),
+        "the changed declaration competes with the direct holder: {report}"
+    );
     terminate_run(&s, &changed_id);
     // Equal leaf text in the direct namespace does not collide with the OpenSpec leaf.
     let same_text = direct_ok(
@@ -991,14 +1004,15 @@ fn direct_and_openspec_runs_share_admission_conflicts_and_graph_projection() {
     );
     let same_text_id = same_text["run"]["run_id"].as_str().unwrap().to_string();
     assert_ne!(same_text_id, graph_run);
-    let report = torcho_json(&s, &["--json", "graph", "demo", &repo_text]);
+    let report = torcho_json(&s, &["--json", "graph", "demo", &repo_text, "--full"]);
     let leaves = report["leaves"].as_array().unwrap();
     assert_eq!(leaves.len(), 1, "no direct candidate row enters the graph report: {report}");
     assert_eq!(leaves[0]["id"], "check-readme");
-    assert!(leaves[0]["run"].is_null(), "the direct run with the same text is a different task key: {report}");
-    assert!(
-        leaves[0].get("conflicts").is_none_or(|v| v.as_array().is_some_and(|rows| rows.is_empty())),
-        "{report}"
+    assert!(leaves[0].get("run").is_none(), "the direct run with the same text is a different task key: {report}");
+    assert_eq!(
+        leaves[0]["conflict_holders"],
+        json!([]),
+        "the direct run with the same text is a different task key: {report}"
     );
     assert!(
         leaves[0].get("task_id").is_none() && leaves[0].get("source").is_none(),
