@@ -15,6 +15,7 @@ const SEED_NODE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const LEASE_CONFLICT_AGENT: &str = "cccccccccccccccccccccccccccccccc";
 const WRITE_CONFLICT_AGENT: &str = "dddddddddddddddddddddddddddddddd";
 const ACTIVE_HOLDER: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+const PLANNED_HOLDER: &str = "abababababababababababababababab";
 const FOREIGN_HOLDER: &str = "ffffffffffffffffffffffffffffffff";
 
 fn long_conn(s: &Session) -> Conn {
@@ -198,6 +199,25 @@ fn idle_subagent_retarget_reuses_worktree_and_records_new_attempt_evidence() {
         }
         doc["worktree_bindings"][&lease_conflict_ws] = json!(FOREIGN_HOLDER);
         doc["worktree_bindings"][&write_conflict_ws] = json!(WRITE_CONFLICT_AGENT);
+        doc["executions"][format!("{PLANNED_HOLDER}:1")] = json!({
+            "run_id": PLANNED_HOLDER,
+            "attempt": 1,
+            "state": "active",
+            "reclaim_policy": "when_done",
+            "survival": "ephemeral_parent",
+            "role": "worker",
+            "work_role": "executor",
+            "task": {"change": "", "leaf": "planned-holder", "source": "direct"},
+            "acceptance": [],
+            "claim": {"scope": "proven", "files": ["planned/target.rs"], "resources": [], "position": null},
+            "repo_id": repo_id,
+            "evidence": {"recorded": false},
+            "report": {"status": "unknown", "attempt": 0},
+            "last_exit": {},
+            "created_ms": 1,
+            "updated_ms": 1,
+            "history": [],
+        });
         doc["executions"][format!("{ACTIVE_HOLDER}:1")] = json!({
             "run_id": ACTIVE_HOLDER,
             "attempt": 1,
@@ -312,6 +332,11 @@ fn idle_subagent_retarget_reuses_worktree_and_records_new_attempt_evidence() {
     assert!(!candidate_ids.contains(&LEASE_CONFLICT_AGENT), "non-sole lease holder excluded: {candidate_ids:?}");
     assert!(!candidate_ids.contains(&WRITE_CONFLICT_AGENT), "active write-domain conflict excluded: {candidate_ids:?}");
     assert!(!candidate_ids.contains(&ACTIVE_HOLDER), "non-idle candidate excluded: {candidate_ids:?}");
+    let target_conflict = conn.call(110, "run.list", json!({"paths": ["planned/target.rs"]}));
+    assert!(
+        target_conflict["result"]["reuse_candidates"].as_array().is_none_or(Vec::is_empty),
+        "requested target paths conflicting with an active holder exclude every candidate: {target_conflict}"
+    );
     let foreign_checkout = conn.call(
         111,
         "run.list",

@@ -566,6 +566,30 @@ pub fn private_file(path: &Path) -> io::Result<File> {
     std::fs::OpenOptions::new().write(true).create_new(true).open(path)
 }
 
+/// Directory entries are durable through NTFS journaling on rename.
+pub fn sync_dir(_path: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+/// Reads a bounded regular non-reparse file; Windows has no POSIX mode bits, so
+/// privacy comes from the per-user ACL of the private state directory.
+pub fn read_private_file(path: &Path, max: usize) -> io::Result<Vec<u8>> {
+    use std::io::Read;
+    let meta = std::fs::symlink_metadata(path)?;
+    if !meta.is_file() || is_link(&meta) {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "file is not a private regular file"));
+    }
+    if meta.len() > max as u64 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "file is larger than the allowed bound"));
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?.take(max as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > max {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "file is larger than the allowed bound"));
+    }
+    Ok(bytes)
+}
+
 pub(crate) fn open_state_temp(path: &Path) -> io::Result<File> {
     std::fs::OpenOptions::new().write(true).create(true).truncate(true).open(path)
 }

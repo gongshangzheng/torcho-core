@@ -293,35 +293,110 @@ pub struct LeaseCredential {
     pub capability_digest: String,
 }
 
-pub fn lease_path(state: &std::path::Path, agent_uuid: &str) -> std::path::PathBuf {
-    state.join(crate::orchestration::DIR).join("leases").join(format!("{agent_uuid}.json"))
+pub const LEASE_CREDENTIAL_MAX_BYTES: usize = 4096;
+
+/// A lease file name must be one safe path segment: no separators, no dots, no
+/// empty or oversized ids, so a session-supplied agent id cannot traverse.
+pub fn valid_agent_segment(agent_uuid: &str) -> bool {
+    !agent_uuid.is_empty()
+        && agent_uuid.len() <= 128
+        && agent_uuid.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+}
+
+fn lease_path(state: &std::path::Path, agent_uuid: &str) -> Option<std::path::PathBuf> {
+    valid_agent_segment(agent_uuid)
+        .then(|| state.join(crate::orchestration::DIR).join("leases").join(format!("{agent_uuid}.json")))
+}
+
+fn lease_error(agent_uuid: &str, error: impl std::fmt::Display) -> RpcError {
+    RpcError::new(
+        KIND_PRECONDITION,
+        format!("cannot deliver the lease generation to {agent_uuid}: {error}"),
+        "retarget fails closed unless the lease credential can be stored atomically and privately",
+    )
+}
+
+/// Writes a private file atomically: same-directory 0600 temp file, fsync, rename
+/// over the target, then directory fsync. Never truncates the target in place.
+fn atomic_write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Ok(meta) = std::fs::symlink_metadata(path)
+        && meta.file_type().is_symlink()
+    {
+        return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "lease path is a symlink"));
+    }
+    let dir = path.parent().expect("lease path has a parent");
+    let tmp = dir.join(format!(
+        ".{}.tmp-{}",
+        path.file_name().expect("lease path has a name").to_string_lossy(),
+        crate::platform::random_hex()
+    ));
+    let result = (|| -> std::io::Result<()> {
+        let mut file = crate::platform::private_file(&tmp)?;
+        std::io::Write::write_all(&mut file, bytes)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp, path)?;
+        crate::platform::sync_dir(dir)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
 }
 
 pub fn write_lease_credential(
     state: &std::path::Path,
     credential: &LeaseCredential,
 ) -> Result<std::path::PathBuf, RpcError> {
-    let path = lease_path(state, &credential.agent_uuid);
+    let path = lease_path(state, &credential.agent_uuid)
+        .ok_or_else(|| lease_error(&credential.agent_uuid, "agent id is not a single safe path segment"))?;
     let dir = path.parent().expect("lease path has a parent");
-    let io_error = |error: std::io::Error| {
-        RpcError::new(
-            KIND_PRECONDITION,
-            format!("cannot deliver the new lease generation to {}: {error}", credential.agent_uuid),
-            "retarget fails closed unless the new capability generation can be stored securely",
-        )
-    };
-    crate::platform::private_dir(dir).map_err(io_error)?;
-    let bytes = serde_json::to_vec_pretty(credential).map_err(|error| {
-        RpcError::new(KIND_PRECONDITION, format!("cannot encode lease credential: {error}"), "retry the retarget")
-    })?;
-    let mut file = crate::platform::open_state_temp(&path).map_err(io_error)?;
-    std::io::Write::write_all(&mut file, &bytes).map_err(io_error)?;
+    crate::platform::private_dir(dir).map_err(|error| lease_error(&credential.agent_uuid, error))?;
+    let bytes = serde_json::to_vec_pretty(credential)
+        .map_err(|error| lease_error(&credential.agent_uuid, format!("encode failed: {error}")))?;
+    atomic_write_private(&path, &bytes).map_err(|error| lease_error(&credential.agent_uuid, error))?;
     Ok(path)
 }
 
-pub fn read_lease_credential(path: &std::path::Path) -> Option<LeaseCredential> {
-    let bytes = std::fs::read(path).ok()?;
+/// Restores the pre-retarget lease state atomically: previous bytes rewritten
+/// with 0600 + fsync + rename, or the delivered file removed when there was none.
+pub fn restore_lease_credential(
+    state: &std::path::Path,
+    agent_uuid: &str,
+    previous: Option<&[u8]>,
+) -> Result<(), RpcError> {
+    let path = lease_path(state, agent_uuid)
+        .ok_or_else(|| lease_error(agent_uuid, "agent id is not a single safe path segment"))?;
+    let dir = path.parent().expect("lease path has a parent");
+    match previous {
+        Some(bytes) => {
+            crate::platform::private_dir(dir).map_err(|error| lease_error(agent_uuid, error))?;
+            atomic_write_private(&path, bytes).map_err(|error| lease_error(agent_uuid, error))
+        }
+        None => {
+            match std::fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(lease_error(agent_uuid, error)),
+            }
+            crate::platform::sync_dir(dir).map_err(|error| lease_error(agent_uuid, error))
+        }
+    }
+}
+
+/// Reads the delivered credential only through a bounded, non-symlink, 0600 file
+/// owned by this user; any other shape yields no credential.
+pub fn read_lease_credential_for(
+    state: &std::path::Path,
+    agent_uuid: &str,
+) -> Option<LeaseCredential> {
+    let path = lease_path(state, agent_uuid)?;
+    let bytes = crate::platform::read_private_file(&path, LEASE_CREDENTIAL_MAX_BYTES).ok()?;
     serde_json::from_slice(&bytes).ok()
+}
+
+pub fn lease_path_for(state: &std::path::Path, agent_uuid: &str) -> Option<std::path::PathBuf> {
+    lease_path(state, agent_uuid)
 }
 
 /// Observe a worktree's latest commit and recent changed paths through git.
@@ -480,12 +555,66 @@ mod tests {
             capability_digest: "cd".repeat(32),
         };
         let path = write_lease_credential(&dir, &credential).expect("lease credential written");
-        assert_eq!(read_lease_credential(&path), Some(credential));
+        assert_eq!(read_lease_credential_for(&dir, "agent-1"), Some(credential.clone()));
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             let meta = std::fs::metadata(&path).expect("metadata");
             assert_eq!(meta.permissions().mode() & 0o777, 0o600, "lease credential is private");
+        }
+        let leftovers: Vec<_> = std::fs::read_dir(path.parent().expect("lease dir"))
+            .expect("read lease dir")
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name() != "agent-1.json")
+            .collect();
+        assert!(leftovers.is_empty(), "atomic write leaves no temp files: {leftovers:?}");
+
+        // A later write replaces the credential atomically and keeps 0600.
+        let mut next = credential.clone();
+        next.generation = 4;
+        next.attempt = 3;
+        next.token = "ef".repeat(32);
+        write_lease_credential(&dir, &next).expect("replacement written");
+        assert_eq!(read_lease_credential_for(&dir, "agent-1"), Some(next.clone()));
+
+        // Restore puts back the previous bytes atomically, and removes when there was none.
+        let previous = std::fs::read(&path).ok();
+        write_lease_credential(&dir, &credential).expect("second write");
+        restore_lease_credential(&dir, "agent-1", previous.as_deref()).expect("restored");
+        assert_eq!(read_lease_credential_for(&dir, "agent-1"), Some(next));
+        restore_lease_credential(&dir, "agent-1", None).expect("removed");
+        assert_eq!(read_lease_credential_for(&dir, "agent-1"), None);
+        assert!(!path.exists(), "no credentials were dropped silently");
+
+        // Path traversal and unsafe ids are refused before touching the filesystem.
+        for bad in ["../escape", "a/b", "..", "", "agent x", "a.b"] {
+            assert!(!valid_agent_segment(bad), "{bad:?} must be refused");
+            assert!(lease_path_for(&dir, bad).is_none(), "{bad:?} must not build a path");
+            assert!(read_lease_credential_for(&dir, bad).is_none());
+        }
+        assert!(write_lease_credential(
+            &dir,
+            &LeaseCredential { agent_uuid: "../escape".into(), ..credential.clone() }
+        )
+        .is_err());
+
+        // A symlink or a world-readable file is never accepted as a credential.
+        write_lease_credential(&dir, &credential).expect("valid credential");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let link = path.parent().expect("dir").join("linked.json");
+            std::os::unix::fs::symlink(&path, &link).expect("symlink");
+            assert!(
+                crate::platform::read_private_file(&link, LEASE_CREDENTIAL_MAX_BYTES).is_err(),
+                "symlink lease files are refused"
+            );
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("loosen mode");
+            assert_eq!(
+                read_lease_credential_for(&dir, "agent-1"),
+                None,
+                "non-0600 lease files are refused"
+            );
         }
         let _ = std::fs::remove_dir_all(dir);
     }

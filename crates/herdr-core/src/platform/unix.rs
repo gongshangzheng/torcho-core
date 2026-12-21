@@ -145,6 +145,38 @@ pub fn private_file(path: &Path) -> io::Result<File> {
     std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)
 }
 
+/// Flushes a directory's entries after an atomic rename beside it.
+pub fn sync_dir(path: &Path) -> io::Result<()> {
+    std::fs::File::open(path)?.sync_all()
+}
+
+/// Reads a bounded file only when it is a regular non-symlink file owned by this
+/// user with mode 0600.
+pub fn read_private_file(path: &Path, max: usize) -> io::Result<Vec<u8>> {
+    use std::io::Read;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.uid() != unsafe { libc::geteuid() } || meta.mode() & 0o7777 != 0o600 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "file is not a private 0600 file owned by this user",
+        ));
+    }
+    if meta.len() > max as u64 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "file is larger than the allowed bound"));
+    }
+    let mut bytes = Vec::new();
+    file.take(max as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > max {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "file is larger than the allowed bound"));
+    }
+    Ok(bytes)
+}
+
 pub fn read_coordinator_token_file(path: &Path) -> super::CoordinatorTokenFile {
     use super::CoordinatorTokenFile;
     use std::io::Read;

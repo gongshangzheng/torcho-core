@@ -14,6 +14,12 @@ pub(in crate::api) async fn run_list(core: Ctx<'_>, p: RunListParams) -> Result<
     hydrate_runs(core)?;
     let state = p.state.as_deref();
     let run_id = p.run_id.as_deref();
+    let mut requested = p.paths.clone();
+    if let Some(prompt) = p.prompt.as_deref() {
+        requested.extend(crate::orchestration::retarget::extract_prompt_paths(prompt));
+    }
+    let target_paths: Vec<String> =
+        requested.into_iter().collect::<std::collections::BTreeSet<_>>().into_iter().collect();
     let (pending_handover, mut runs, idle_runs) = {
         let st = core.lock();
         let mut pending_runs: Vec<&Run> = st
@@ -66,16 +72,21 @@ pub(in crate::api) async fn run_list(core: Ctx<'_>, p: RunListParams) -> Result<
             });
             let lease_unique = lease_holder.is_some_and(|holder| holder == &record.run_id) && !other_holder;
             let write_domain_clear = !st.orchestration.runs.runs.values().any(|active| {
-                !active.state.is_terminal()
-                    && active.run_id != record.run_id
-                    && (active.workspace_id == record.workspace_id
-                        || match (&active.claim, &record.claim) {
-                            (Some(left), Some(right)) => {
-                                crate::orchestration::retarget::claims_overlap(&left.files, &right.files)
-                                    || left.resources.iter().any(|resource| right.resources.contains(resource))
-                            }
-                            _ => false,
-                        })
+                if active.state.is_terminal() || active.run_id == record.run_id {
+                    return false;
+                }
+                let candidate_claim_conflict = match (&active.claim, &record.claim) {
+                    (Some(left), Some(right)) => {
+                        crate::orchestration::retarget::claims_overlap(&left.files, &right.files)
+                            || left.resources.iter().any(|resource| right.resources.contains(resource))
+                    }
+                    _ => false,
+                };
+                let requested_claim_conflict = !target_paths.is_empty()
+                    && active.claim.as_ref().is_some_and(|claim| {
+                        crate::orchestration::retarget::claims_overlap(&claim.files, &target_paths)
+                    });
+                active.workspace_id == record.workspace_id || candidate_claim_conflict || requested_claim_conflict
             });
             idle_runs.push(IdleRun {
                 run_id: record.run_id.clone(),
@@ -107,12 +118,6 @@ pub(in crate::api) async fn run_list(core: Ctx<'_>, p: RunListParams) -> Result<
         }
     }
 
-    let mut target_paths = p.paths.clone();
-    if let Some(prompt) = p.prompt.as_deref() {
-        target_paths.extend(crate::orchestration::retarget::extract_prompt_paths(prompt));
-    }
-    let mut target_paths: Vec<String> =
-        target_paths.into_iter().collect::<std::collections::BTreeSet<_>>().into_iter().collect();
     let mut reuse_candidates = Vec::new();
     if !target_paths.is_empty() || p.independent_acceptance || p.checkout.is_some() {
         let checkout_common = match p.checkout.as_deref() {

@@ -20,8 +20,26 @@ struct RetargetPlan {
     address: String,
     terminal_id: u32,
     attempt: u32,
-    lease_path: PathBuf,
+    state_dir: PathBuf,
     previous_lease: Option<Vec<u8>>,
+}
+
+async fn rollback_retarget(core: &Core, plan: &RetargetPlan) {
+    {
+        let mut st = core.lock();
+        st.orchestration.core.state_mut().nodes.remove(&plan.node_uuid);
+        st.orchestration.runs.runs.remove(&(plan.agent_uuid.clone(), plan.attempt));
+        st.orchestration.runs.mark_dirty();
+        st.orchestration.save_dirty();
+    }
+    if let Err(error) = decision::restore_lease_credential(
+        &plan.state_dir,
+        &plan.agent_uuid,
+        plan.previous_lease.as_deref(),
+    ) {
+        eprintln!("core: cannot restore lease credential for {}: {}", plan.agent_uuid, error.message);
+    }
+    let _ = save(core).await;
 }
 
 pub(in crate::api) async fn run_retarget(
@@ -220,21 +238,6 @@ pub(in crate::api) async fn run_retarget(
             .max()
             .unwrap_or(0)
             + 1;
-        // Deliver the new capability generation to the reused session through its
-        // private lease file before any Node or Run state is written; a failure here
-        // fails closed with no side effects.
-        let lease_path = decision::lease_path(&core.paths.state, &agent_uuid);
-        let previous_lease = std::fs::read(&lease_path).ok();
-        decision::write_lease_credential(
-            &core.paths.state,
-            &decision::LeaseCredential {
-                agent_uuid: agent_uuid.clone(),
-                attempt: other_attempt,
-                generation: next_generation,
-                token: token_hex,
-                capability_digest: digest.clone(),
-            },
-        )?;
         let task = record_task.clone();
         let mut record = Run {
             run_id: agent_uuid.clone(),
@@ -254,7 +257,7 @@ pub(in crate::api) async fn run_retarget(
             repo_id: Some(workspace.repo_id.clone()),
             claim: claim.clone(),
             handover_claim_change: None,
-            capability_digest: Some(digest),
+            capability_digest: Some(digest.clone()),
             capability_generation: Some(next_generation),
             bound_pid,
             bound_started_ms,
@@ -274,31 +277,70 @@ pub(in crate::api) async fn run_retarget(
         };
         crate::orchestration::roles::apply_admission_role(&mut record, work_role, profile.permission)?;
         crate::orchestration::run::policy::apply_admission_policy(&mut record, None, None)?;
-        st.orchestration.core.insert_node(NodeRow {
-            node_uuid: node_uuid.clone(),
-            handle: node_handle.clone(),
-            revision: 0,
-            state: NodeState::Pending,
-            attempt: other_attempt,
-            queue_reservation: Some(QueueReservation {
-                agent_uuid: agent_uuid.clone(),
-                admission_id: admission_id.clone(),
-            }),
-            wait: None,
-            acceptance_gate: (!p.accept.is_empty()).then(|| p.accept.join(" && ")),
-            code_writers: if work_role.writes_code() {
-                BTreeSet::from([agent_uuid.clone()])
-            } else {
-                BTreeSet::new()
-            },
-            deterministic_receipt: None,
-            decision_cursor: None,
+        // Deliver the new capability generation through the private lease file
+        // before any Node or Run state is written; a failure here fails closed
+        // with no side effects, and every later failure restores the previous
+        // lease atomically.
+        let lease_path = decision::lease_path_for(&core.paths.state, &agent_uuid).ok_or_else(|| {
+            RpcError::new(
+                decision::KIND_PRECONDITION,
+                format!("agent {agent_uuid} is not a safe lease credential identifier"),
+                "retarget fails closed unless the lease credential can be stored safely",
+            )
         })?;
-        let _ = admission_id;
-        st.orchestration.runs.put(record)?;
+        let previous_lease = std::fs::read(&lease_path).ok();
+        decision::write_lease_credential(
+            &core.paths.state,
+            &decision::LeaseCredential {
+                agent_uuid: agent_uuid.clone(),
+                attempt: other_attempt,
+                generation: next_generation,
+                token: token_hex,
+                capability_digest: digest,
+            },
+        )?;
+        let inserted = (|| -> Result<(), RpcError> {
+            st.orchestration.core.insert_node(NodeRow {
+                node_uuid: node_uuid.clone(),
+                handle: node_handle.clone(),
+                revision: 0,
+                state: NodeState::Pending,
+                attempt: other_attempt,
+                queue_reservation: Some(QueueReservation {
+                    agent_uuid: agent_uuid.clone(),
+                    admission_id: admission_id.clone(),
+                }),
+                wait: None,
+                acceptance_gate: (!p.accept.is_empty()).then(|| p.accept.join(" && ")),
+                code_writers: if work_role.writes_code() {
+                    BTreeSet::from([agent_uuid.clone()])
+                } else {
+                    BTreeSet::new()
+                },
+                deterministic_receipt: None,
+                decision_cursor: None,
+            })?;
+            let _ = &admission_id;
+            st.orchestration.runs.put(record)?;
+            Ok(())
+        })();
+        if let Err(error) = inserted {
+            st.orchestration.core.state_mut().nodes.remove(&node_uuid);
+            st.orchestration.runs.runs.remove(&(agent_uuid.clone(), other_attempt));
+            st.orchestration.runs.mark_dirty();
+            st.orchestration.save_dirty();
+            if let Err(restore_error) = decision::restore_lease_credential(
+                &core.paths.state,
+                &agent_uuid,
+                previous_lease.as_deref(),
+            ) {
+                eprintln!("core: cannot restore lease credential for {agent_uuid}: {}", restore_error.message);
+            }
+            return Err(error);
+        }
         st.orchestration.save_dirty();
         RetargetPlan {
-            lease_path,
+            state_dir: core.paths.state.clone(),
             previous_lease,
             agent_uuid,
             agent_handle: agent.handle,
@@ -310,7 +352,10 @@ pub(in crate::api) async fn run_retarget(
             attempt: other_attempt,
         }
     };
-    core.flush_saved().await?;
+    if let Err(error) = core.flush_saved().await {
+        rollback_retarget(core, &plan).await;
+        return Err(error);
+    }
 
     let sent = crate::api::terminal_io::send(
         core,
@@ -329,61 +374,60 @@ pub(in crate::api) async fn run_retarget(
     )
     .await;
     if let Err(error) = sent {
-        {
-            let mut st = core.lock();
-            st.orchestration.core.state_mut().nodes.remove(&plan.node_uuid);
-            st.orchestration.runs.runs.remove(&(plan.agent_uuid.clone(), plan.attempt));
-            st.orchestration.runs.mark_dirty();
-            st.orchestration.save_dirty();
-        }
-        match &plan.previous_lease {
-            Some(bytes) => {
-                let _ = std::fs::write(&plan.lease_path, bytes);
-            }
-            None => {
-                let _ = std::fs::remove_file(&plan.lease_path);
-            }
-        }
-        let _ = save(core).await;
+        rollback_retarget(core, &plan).await;
         return Err(error);
     }
-    {
+    let activated = {
         let mut st = core.lock();
         let observed = crate::orchestration::run::transition::Observed { now_ms: now_ms(), ..Default::default() };
-        crate::orchestration::run::transition::apply(
-            &mut st.orchestration.runs,
-            &plan.agent_uuid,
-            plan.attempt,
-            NodeEvent::DependenciesSatisfied,
-            &observed,
-        )?;
-        crate::orchestration::run::transition::apply(
-            &mut st.orchestration.runs,
-            &plan.agent_uuid,
-            plan.attempt,
-            NodeEvent::Activate,
-            &crate::orchestration::run::transition::Observed {
-                now_ms: now_ms(),
-                ctx: NodeTransitionContext {
-                    queue_head_matches: true,
-                    queue_entry_token_matches: true,
-                    agent_ready_or_idle: true,
-                    queue_membership_count: 1,
+        let transitions = (|| -> Result<(), RpcError> {
+            crate::orchestration::run::transition::apply(
+                &mut st.orchestration.runs,
+                &plan.agent_uuid,
+                plan.attempt,
+                NodeEvent::DependenciesSatisfied,
+                &observed,
+            )?;
+            crate::orchestration::run::transition::apply(
+                &mut st.orchestration.runs,
+                &plan.agent_uuid,
+                plan.attempt,
+                NodeEvent::Activate,
+                &crate::orchestration::run::transition::Observed {
+                    now_ms: now_ms(),
+                    ctx: NodeTransitionContext {
+                        queue_head_matches: true,
+                        queue_entry_token_matches: true,
+                        agent_ready_or_idle: true,
+                        queue_membership_count: 1,
+                        ..Default::default()
+                    },
                     ..Default::default()
                 },
-                ..Default::default()
-            },
-        )?;
-        if let Some(node) = st.orchestration.core.state_mut().nodes.get_mut(&plan.node_uuid) {
-            node.state = NodeState::Active;
-            node.revision = node.revision.saturating_add(1);
+            )?;
+            Ok(())
+        })();
+        if let Err(error) = transitions {
+            st.orchestration.runs.mark_dirty();
+            st.orchestration.save_dirty();
+            Err(error)
+        } else {
+            if let Some(node) = st.orchestration.core.state_mut().nodes.get_mut(&plan.node_uuid) {
+                node.state = NodeState::Active;
+                node.revision = node.revision.saturating_add(1);
+            }
+            if let Some(agent) = st.orchestration.core.state_mut().agents.get_mut(&plan.agent_uuid) {
+                agent.state = AgentState::Active;
+                agent.revision = agent.revision.saturating_add(1);
+            }
+            st.orchestration.runs.mark_dirty();
+            st.orchestration.save_dirty();
+            Ok(())
         }
-        if let Some(agent) = st.orchestration.core.state_mut().agents.get_mut(&plan.agent_uuid) {
-            agent.state = AgentState::Active;
-            agent.revision = agent.revision.saturating_add(1);
-        }
-        st.orchestration.runs.mark_dirty();
-        st.orchestration.save_dirty();
+    };
+    if let Err(error) = activated {
+        rollback_retarget(core, &plan).await;
+        return Err(error);
     }
     save(core).await?;
     let view = {
