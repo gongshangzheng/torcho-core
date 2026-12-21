@@ -4,17 +4,16 @@
 //! here so callers see one module.
 
 use crate::orchestration::authority::{
-    AuthorityStore, GateDecision, PermissionGrant, Principal, WriteScope, permission_denied_error, validate_attenuation,
-    write_scope,
+    AuthorityStore, GateDecision, PermissionGrant, Principal, WriteScope, permission_denied_error,
+    validate_attenuation, write_scope,
 };
-use crate::orchestration::core_sm::NodeState;
-use crate::orchestration::dispatch_scope::{
-    DispatchScope, ResolvedMember, WriteScopeViolation, write_scope_covers,
-};
+use crate::orchestration::core_sm::{AgentState, NodeState};
+use crate::orchestration::dispatch_scope::{DispatchScope, ResolvedMember, WriteScopeViolation, write_scope_covers};
 use crate::orchestration::graph::{self, Claim, Conflict, HeldBy, Refusal};
 use crate::orchestration::role_adapters::render_permission_prompt;
 use crate::orchestration::role_config::templates::{ResolvedRoleTemplate, expand_against_parent};
 use crate::orchestration::run::authority::{AuthorityDomain, AuthorityHold};
+use crate::orchestration::run::provision::{IdleReuseCandidate, IdleReuseDecision, decide_idle_agent_reuse};
 use crate::orchestration::run::{ClaimScope, ClaimSnapshot, ParkCause, TaskKey, holds_claim};
 use crate::rpc::RpcError;
 use schemars::JsonSchema;
@@ -240,6 +239,15 @@ pub struct RunFact {
     pub cause: Option<ParkCause>,
 }
 
+/// One Idle agent holding a Leased worktree and its effective write scope.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IdleAgentFact {
+    pub agent_uuid: String,
+    pub worktree_uuid: String,
+    pub holder_agent_uuid: Option<String>,
+    pub write_scope: WriteScope,
+}
+
 /// A direct task ready for admission on arrival: its frozen claim and the
 /// repository it was admitted against. No dependency or validation gate
 /// applies; the shared capacity and conflict rules do.
@@ -271,6 +279,10 @@ pub struct Facts {
     /// Effective write scope of each non-terminal run's agent, by agent uuid.
     /// Read-only agents (`Empty`) stay out, so they never hold a candidate.
     pub agent_scopes: BTreeMap<String, WriteScope>,
+    /// `[experimental].reuse_idle_agent_by_write_scope`; off keeps today's path.
+    pub reuse_idle_agent_by_write_scope: bool,
+    /// Idle agents holding a Leased worktree, with their effective write scope.
+    pub idle_agents: Vec<IdleAgentFact>,
 }
 
 impl Facts {
@@ -341,6 +353,7 @@ impl Facts {
             })
             .collect();
         let agent_scopes = gather_agent_scopes(authority, &runs, now_ms);
+        let idle_agents = gather_idle_agents(st, authority, now_ms);
         Facts {
             now_ms,
             startup_reconciled,
@@ -350,6 +363,8 @@ impl Facts {
             live,
             ready_since,
             agent_scopes,
+            reuse_idle_agent_by_write_scope: false,
+            idle_agents,
         }
     }
 
@@ -379,11 +394,7 @@ impl Facts {
 
 /// Effective write scope of every non-terminal run's agent, by agent uuid.
 /// Read-only agents (`Empty`) are left out so they take no part in checks.
-pub fn gather_agent_scopes(
-    authority: &AuthorityStore,
-    runs: &[RunFact],
-    now_ms: u64,
-) -> BTreeMap<String, WriteScope> {
+pub fn gather_agent_scopes(authority: &AuthorityStore, runs: &[RunFact], now_ms: u64) -> BTreeMap<String, WriteScope> {
     runs.iter()
         .filter(|run| !run.state.is_terminal())
         .filter_map(|run| {
@@ -391,6 +402,114 @@ pub fn gather_agent_scopes(
             (scope != WriteScope::Empty).then_some((run.run_id.clone(), scope))
         })
         .collect()
+}
+
+fn gather_idle_agents(st: &crate::runtime::State, authority: &AuthorityStore, now_ms: u64) -> Vec<IdleAgentFact> {
+    let core = st.orchestration.core.state();
+    core.agents
+        .values()
+        .filter(|agent| agent.state == AgentState::Idle)
+        .filter_map(|agent| {
+            let worktree_uuid = agent.worktree_uuid.clone()?;
+            let holder_agent_uuid =
+                core.worktree_bindings.get(&worktree_uuid).filter(|holder| !holder.is_empty()).cloned().or_else(|| {
+                    st.orchestration
+                        .workspaces
+                        .receipts
+                        .get(&worktree_uuid)
+                        .and_then(|receipt| receipt.exclusive_holder.as_ref())
+                        .filter(|holder| {
+                            holder.worktree_uuid == worktree_uuid
+                                && st
+                                    .orchestration
+                                    .workspaces
+                                    .workspaces
+                                    .get(&worktree_uuid)
+                                    .is_some_and(|workspace| workspace.generation == holder.generation)
+                        })
+                        .map(|holder| holder.agent_uuid.clone())
+                });
+            Some(IdleAgentFact {
+                agent_uuid: agent.agent_uuid.clone(),
+                worktree_uuid,
+                holder_agent_uuid,
+                write_scope: write_scope(&authority.snapshot_for(&Principal::Agent(agent.agent_uuid.clone()), now_ms)),
+            })
+        })
+        .collect()
+}
+
+fn write_scope_conflict_claim(scope: &WriteScope) -> Option<Claim> {
+    match scope {
+        WriteScope::Empty => None,
+        WriteScope::WholeRepository => Some(Claim {
+            leaf: String::new(),
+            position: String::new(),
+            scope: graph::Scope::WholeRepository,
+            patterns: Vec::new(),
+            resources: Vec::new(),
+        }),
+        WriteScope::Patterns(patterns) => Some(Claim {
+            leaf: String::new(),
+            position: String::new(),
+            scope: graph::Scope::Proven,
+            patterns: patterns.clone(),
+            resources: Vec::new(),
+        }),
+    }
+}
+
+fn conflicting_idle_agents(facts: &Facts, repo_id: &str) -> Vec<String> {
+    let mut conflicting = BTreeSet::new();
+    for agent in &facts.idle_agents {
+        let Some(claim) = write_scope_conflict_claim(&agent.write_scope) else {
+            continue;
+        };
+        let intersects = facts
+            .runs
+            .iter()
+            .filter(|run| holds_claim(run.state))
+            .filter(|run| facts.repo_of(run).is_none_or(|run_repo| run_repo == repo_id))
+            .any(|run| {
+                run_claims(run).iter().any(|claimed| {
+                    let holder = claimed.claim.to_graph_claim(&claimed.leaf);
+                    let held = HeldBy::Run {
+                        run_id: run.run_id.clone(),
+                        attempt: run.attempt,
+                        state: run.state.name().to_string(),
+                        leaf: claimed.leaf.clone(),
+                        position: holder.position.clone(),
+                    };
+                    graph::conflict(&claim, &holder, held).is_some()
+                })
+            });
+        if intersects {
+            conflicting.insert(agent.agent_uuid.clone());
+        }
+    }
+    conflicting.into_iter().collect()
+}
+
+fn idle_reuse_fields(facts: &Facts, repo_id: &str, task: &ClaimSnapshot) -> (Option<String>, Option<String>) {
+    if !facts.reuse_idle_agent_by_write_scope {
+        return (None, None);
+    }
+    let candidates: Vec<IdleReuseCandidate<'_>> = facts
+        .idle_agents
+        .iter()
+        .map(|agent| IdleReuseCandidate {
+            agent_uuid: &agent.agent_uuid,
+            worktree_uuid: &agent.worktree_uuid,
+            holder_agent_uuid: agent.holder_agent_uuid.as_deref(),
+            idle: true,
+            write_scope: &agent.write_scope,
+        })
+        .collect();
+    let conflicts = conflicting_idle_agents(facts, repo_id);
+    match decide_idle_agent_reuse(true, &candidates, task, &conflicts) {
+        IdleReuseDecision::Reuse { agent_uuid, .. } => (Some(agent_uuid), None),
+        IdleReuseDecision::ReuseRefused { reason } => (None, Some(reason)),
+    }
 }
 
 pub fn slot_occupied(run: &RunFact, live: &BTreeMap<String, bool>) -> bool {
@@ -515,6 +634,10 @@ pub struct Admission {
     pub resources: Vec<String>,
     pub claim: ClaimSnapshot,
     pub slot: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reused_agent_uuid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reuse_refused: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -880,6 +1003,7 @@ pub fn plan(
             hold(&mut plan, HeldReason::WindowFull, format!("the window of {} is full", capacity.window), None);
             continue;
         }
+        let (reused_agent_uuid, reuse_refused) = idle_reuse_fields(facts, &candidate.repo_id, &candidate.snapshot);
         let admission = Admission {
             key: candidate.key.clone(),
             repo_id: candidate.repo_id.clone(),
@@ -893,6 +1017,8 @@ pub fn plan(
             resources: candidate.snapshot.resources.clone(),
             claim: candidate.snapshot.clone(),
             slot,
+            reused_agent_uuid,
+            reuse_refused,
         };
         match candidate.target {
             Some(index) => plan.targets[index].ready.push(admission),
@@ -1442,6 +1568,8 @@ pub fn plan_batch(
         });
         match exclusivity {
             Ok(exclusivity) if plan.held.iter().all(|held| held.key != candidate.key) => {
+                let (reused_agent_uuid, reuse_refused) =
+                    idle_reuse_fields(facts, &candidate.repo_id, &candidate.snapshot);
                 plan.admitted.push(BatchAdmission {
                     admission: Admission {
                         key: candidate.key.clone(),
@@ -1456,6 +1584,8 @@ pub fn plan_batch(
                         resources: candidate.snapshot.resources.clone(),
                         claim: candidate.snapshot.clone(),
                         slot: 0,
+                        reused_agent_uuid,
+                        reuse_refused,
                     },
                     agent_uuid: item.agent_uuid.clone(),
                     worktree_uuid: item.worktree_uuid.clone(),

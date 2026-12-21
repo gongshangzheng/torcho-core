@@ -1877,7 +1877,11 @@ fn agent_scopes_gather_effective_snapshots_of_non_terminal_runs_and_skip_read_on
         ))
         .unwrap();
     authority
-        .insert_root_grant(grant("g-reader", "run-reader", vec![PermissionRule::new("repo:read", "*", PermissionTier::Allow)]))
+        .insert_root_grant(grant(
+            "g-reader",
+            "run-reader",
+            vec![PermissionRule::new("repo:read", "*", PermissionTier::Allow)],
+        ))
         .unwrap();
     authority
         .insert_root_grant(grant(
@@ -1896,4 +1900,123 @@ fn agent_scopes_gather_effective_snapshots_of_non_terminal_runs_and_skip_read_on
     assert_eq!(scopes["run-planner"], WriteScope::Patterns(vec!["crates/**".into()]));
     assert!(!scopes.contains_key("run-reader"), "a read-only agent stays out of write checks");
     assert!(!scopes.contains_key("run-finished"), "terminal runs carry no live write scope");
+}
+
+fn idle_agent_fact(agent: &str, worktree: &str, holder: Option<&str>, write_scope: WriteScope) -> IdleAgentFact {
+    IdleAgentFact {
+        agent_uuid: agent.into(),
+        worktree_uuid: worktree.into(),
+        holder_agent_uuid: holder.map(str::to_string),
+        write_scope,
+    }
+}
+
+fn reuse_facts(runs: Vec<RunFact>, idle_agents: Vec<IdleAgentFact>, reuse_idle_agent_by_write_scope: bool) -> Facts {
+    Facts { reuse_idle_agent_by_write_scope, idle_agents, ..facts_of(runs) }
+}
+
+#[test]
+fn idle_agent_reuse_switch_off_keeps_new_agent_path_and_on_records_reused_agent() {
+    let targets = vec![target("c")];
+    let graphs = BTreeMap::from([("c".to_string(), source(vec![leaf("1.1", &["crates/a.rs"], &[])]))]);
+    let idle = vec![idle_agent_fact(
+        "agent-idle",
+        "wt-idle",
+        Some("agent-idle"),
+        WriteScope::Patterns(vec!["crates/**".into()]),
+    )];
+    let sampled = Ok(sample(8_192, 0.1, 0.1, 4, Some(0)));
+
+    let off = derive(&targets, &reuse_facts(Vec::new(), idle.clone(), false), &graphs, &sampled);
+    assert_eq!(off.admitted(), 1);
+    let admission = &off.targets[0].ready[0];
+    assert_eq!(admission.reused_agent_uuid, None, "switch off keeps the new-agent path");
+    assert_eq!(admission.reuse_refused, None, "switch off records no refusal");
+    let json = serde_json::to_value(admission).expect("serializes");
+    assert!(json.get("reused_agent_uuid").is_none(), "{json}");
+    assert!(json.get("reuse_refused").is_none(), "{json}");
+
+    let on = derive(&targets, &reuse_facts(Vec::new(), idle.clone(), true), &graphs, &sampled);
+    assert_eq!(on.admitted(), 1);
+    let admission = &on.targets[0].ready[0];
+    assert_eq!(admission.reused_agent_uuid.as_deref(), Some("agent-idle"));
+    assert_eq!(admission.reuse_refused, None);
+
+    let direct = vec![direct_candidate("alpha", &["crates/a.rs"], &[], 1_000)];
+    let on_direct = derive_direct(&[], &reuse_facts(Vec::new(), idle, true), &BTreeMap::new(), &direct, &sampled);
+    assert_eq!(on_direct.direct_ready.len(), 1);
+    assert_eq!(on_direct.direct_ready[0].reused_agent_uuid.as_deref(), Some("agent-idle"));
+    assert_eq!(on_direct.direct_ready[0].reuse_refused, None);
+}
+
+#[test]
+fn idle_agent_reuse_refusals_fall_back_to_a_new_agent_with_the_reason() {
+    let targets = vec![target("c")];
+    let graphs = BTreeMap::from([("c".to_string(), source(vec![leaf("1.1", &["docs/a.md"], &[])]))]);
+    let sampled = Ok(sample(8_192, 0.1, 0.1, 4, Some(0)));
+
+    let narrow = reuse_facts(
+        Vec::new(),
+        vec![idle_agent_fact(
+            "agent-idle",
+            "wt-idle",
+            Some("agent-idle"),
+            WriteScope::Patterns(vec!["crates/**".into()]),
+        )],
+        true,
+    );
+    let plan = derive(&targets, &narrow, &graphs, &sampled);
+    let admission = &plan.targets[0].ready[0];
+    assert_eq!(admission.reused_agent_uuid, None);
+    assert_eq!(admission.reuse_refused.as_deref(), Some("write_scope_out_of_scope"));
+
+    let shared = reuse_facts(
+        Vec::new(),
+        vec![idle_agent_fact("agent-idle", "wt-idle", Some("other-agent"), WriteScope::WholeRepository)],
+        true,
+    );
+    let plan = derive(&targets, &shared, &graphs, &sampled);
+    let admission = &plan.targets[0].ready[0];
+    assert_eq!(admission.reused_agent_uuid, None);
+    assert_eq!(admission.reuse_refused.as_deref(), Some("not_sole_holder"));
+
+    let none = reuse_facts(Vec::new(), Vec::new(), true);
+    let plan = derive(&targets, &none, &graphs, &sampled);
+    let admission = &plan.targets[0].ready[0];
+    assert_eq!(admission.reused_agent_uuid, None);
+    assert_eq!(admission.reuse_refused.as_deref(), Some("no_idle_agent"));
+
+    let mut holder = run_fact("run-holder", NodeState::Active, "c", "id-other");
+    holder.repo_id = Some("repo1".into());
+    holder.claim = frozen(&["crates/other.rs"], &[], "other");
+    let conflict = reuse_facts(
+        vec![holder],
+        vec![idle_agent_fact(
+            "agent-idle",
+            "wt-idle",
+            Some("agent-idle"),
+            WriteScope::Patterns(vec!["crates/**".into(), "docs/**".into()]),
+        )],
+        true,
+    );
+    let plan = derive(&targets, &conflict, &graphs, &sampled);
+    let admission = &plan.targets[0].ready[0];
+    assert_eq!(admission.reused_agent_uuid, None);
+    assert_eq!(admission.reuse_refused.as_deref(), Some("write_domain_conflict"));
+}
+
+#[test]
+fn idle_agent_reuse_also_marks_batch_admissions() {
+    let graphs = batch_homes();
+    let idle = vec![idle_agent_fact("agent-idle", "wt-idle", Some("agent-idle"), WriteScope::WholeRepository)];
+    let items = vec![item("c", "id-1.1", "agent-new", "wt-new")];
+    let off = derive_batch(&items, &graphs, &reuse_facts(Vec::new(), idle.clone(), false), &[], &roomy());
+    assert!(off.admitted(), "{off:?}");
+    assert_eq!(off.admitted[0].admission.reused_agent_uuid, None);
+    assert_eq!(off.admitted[0].admission.reuse_refused, None);
+
+    let on = derive_batch(&items, &graphs, &reuse_facts(Vec::new(), idle, true), &[], &roomy());
+    assert!(on.admitted(), "{on:?}");
+    assert_eq!(on.admitted[0].admission.reused_agent_uuid.as_deref(), Some("agent-idle"));
+    assert_eq!(on.admitted[0].admission.reuse_refused, None);
 }

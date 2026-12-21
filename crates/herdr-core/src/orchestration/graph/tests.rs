@@ -523,6 +523,8 @@ fn held_plan() -> crate::orchestration::admission::TargetResult {
             patterns: vec!["a.rs".into()],
             resources: Vec::new(),
             slot: 0,
+            reused_agent_uuid: None,
+            reuse_refused: None,
         }],
         not_admitted: vec![Held {
             key: crate::orchestration::run::TaskKey::OpenSpec("c".into(), "id-1.3".into()),
