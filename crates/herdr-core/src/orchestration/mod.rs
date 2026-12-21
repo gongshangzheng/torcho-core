@@ -30,6 +30,7 @@ pub mod role_defaults;
 pub mod roles;
 pub mod run;
 pub mod sandbox;
+pub mod session_ops;
 pub mod swarm;
 pub mod tspec_decision;
 pub mod types;
