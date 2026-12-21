@@ -1,21 +1,29 @@
 # Run store
 
 Orchestration state lives in `core-state.json` under the `orchestration/`
-directory of the session state directory. The file is one JSON object whose
-`format_version` is `3`: the `nodes`, `agents`, `groups`, `outbox`,
-`worktree_bindings`, `handoffs`, `handoff_audit`, `decision_trees`,
-`handle_seq`, `batches`, and `executions` tables. Unknown fields are refused.
-The `authority` table stays in its own append-only file.
+directory of the session state directory. `workspaces.json` and `swarm.json`
+remain beside it in the same directory as separate side tables.
+`core-state.json` is one JSON object whose `format_version` is `3`: the
+`nodes`, `agents`, `groups`, `outbox`, `worktree_bindings`, `handoffs`,
+`handoff_audit`, `decision_trees`, `handle_seq`, `batches`, and `executions`
+tables. Unknown fields are refused.
 
-A missing file loads as an empty store. Writes run under the core state lock and
-serialize the whole file as pretty-printed JSON. Each save writes a unique
-temporary file in the same directory, fsyncs it, renames it over the target, and
-syncs the directory. A crash leaves either the previous complete file or the new
-complete file.
+`authorities.json` beside it holds the authority table as a complete JSON
+snapshot that every save overwrites atomically. Only `authority-audit.jsonl` is
+append-only.
+
+A missing file loads as an empty store. `core-state.json` writes run under the
+core state lock and serialize the whole file as pretty-printed JSON. Each save
+writes a unique temporary file in the same directory, fsyncs it, renames it over
+the target, and syncs the directory. A crash leaves either the previous complete
+file or the new complete file.
 
 ## Errors
 
-The loader reports the file path and failing fact for these conditions:
+The loader reports the file path and failing fact for these conditions, except
+for the table validations in the last bullet: those pass the table's error
+straight through, so the message names the offending entity without repeating
+the file path.
 
 - a legacy `runs.json` or `leases.json` file still sits in the orchestration
   directory (`legacy_format_refused`)
