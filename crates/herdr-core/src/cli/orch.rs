@@ -7,10 +7,10 @@ use super::role::RoleArgs;
 use super::skill::SkillAction;
 use super::{Out, call, fail, print, to};
 use crate::api::{
-    DelegateParams, GraphListParams, RunGetParams, RunIdParams, RunListParams, RunReadParams,
-    RunRecoverParams,
-    RunReportParams, RunSendParams, RunWaitParams, WorkspaceCleanupOutputParams, WorkspaceCreateParams,
-    WorkspaceMergeParams, WorkspacePreflightParams, WorkspaceProvisionPlanParams, WorkspaceRemoveParams,
+    DelegateParams, GraphListParams, HandoffCancelParams, HandoffGetParams, HandoffLaunchParams, HandoffRequestParams,
+    RunGetParams, RunIdParams, RunListParams, RunReadParams, RunRecoverParams, RunReportParams, RunSendParams,
+    RunWaitParams, WorkspaceCleanupOutputParams, WorkspaceCreateParams, WorkspaceMergeParams, WorkspacePreflightParams,
+    WorkspaceProvisionPlanParams, WorkspaceRemoveParams,
 };
 use crate::client;
 use crate::paths::Paths;
@@ -94,6 +94,11 @@ enum Cmd {
         #[command(subcommand)]
         action: super::core_sm::GroupCmd,
     },
+    /// Agent handoff: request exclusive takeover, inspect, launch the successor, or cancel.
+    Handoff {
+        #[command(subcommand)]
+        action: HandoffCmd,
+    },
     /// Print, install, or verify the built-in torcho skill.
     Skill {
         #[command(subcommand)]
@@ -119,6 +124,110 @@ enum WorkspaceCmd {
     Remove(WorkspaceRemoveParams),
     /// Explicitly clean up an unreferenced external `per-task` output directory with DiscardAuthorization.
     CleanupOutput(WorkspaceCleanupOutputParams),
+}
+
+#[derive(Subcommand)]
+enum HandoffCmd {
+    /// Persist a handoff request and stop the live source terminal.
+    Request(HandoffRequestArgs),
+    /// Read one persisted handoff transaction.
+    Get(HandoffGetParams),
+    /// List persisted handoff transactions.
+    Ls,
+    /// Admit the target and launch the successor on its reserved terminal.
+    Launch(HandoffLaunchParams),
+    /// Cancel a requested handoff before release.
+    Cancel(HandoffCancelParams),
+}
+
+#[derive(clap::Args)]
+struct HandoffRequestArgs {
+    handoff_id: String,
+    source_agent_uuid: String,
+    target_agent_uuid: String,
+    node_uuid: String,
+    worktree_uuid: String,
+    #[arg(long)]
+    expected_revision: u64,
+    #[arg(long)]
+    summary: String,
+    #[arg(long = "next-steps")]
+    next_steps: String,
+    #[arg(long)]
+    reason: String,
+    #[arg(long = "source-grant")]
+    source_grant_id: String,
+    #[arg(long = "target-grant")]
+    target_grant_id: String,
+    #[arg(long)]
+    group_uuid: Option<String>,
+    #[arg(long = "target-agent", value_name = "PROGRAM")]
+    target_agent: Option<String>,
+    #[arg(long = "target-model")]
+    target_model: Option<String>,
+    #[arg(long = "target-arg", value_name = "ARG")]
+    target_args: Vec<String>,
+    #[arg(long = "target-role")]
+    target_role: Option<String>,
+    #[arg(long = "target-name")]
+    target_name: Option<String>,
+    #[arg(long = "target-parent")]
+    target_parent: Option<String>,
+    #[arg(long = "target-state", default_value = "ready")]
+    target_state: String,
+    #[arg(long = "target-window", default_value = "visible")]
+    target_window: String,
+}
+
+fn handoff_request_params(args: HandoffRequestArgs) -> Result<HandoffRequestParams, RpcError> {
+    use crate::orchestration::core_sm::{AgentState, AgentWindowMode};
+    use crate::orchestration::core_store::{HandoffTargetInit, HandoffTargetSpec};
+    if args.target_agent.is_none() && (args.target_model.is_some() || !args.target_args.is_empty()) {
+        return Err(RpcError::invalid_params("--target-model and --target-arg require --target-agent"));
+    }
+    let state = match args.target_state.as_str() {
+        "ready" => AgentState::Ready,
+        "idle" => AgentState::Idle,
+        other => {
+            return Err(RpcError::invalid_params(format!("unknown --target-state {other:?}; expected ready or idle")));
+        }
+    };
+    let window_mode = match args.target_window.as_str() {
+        "visible" => AgentWindowMode::Visible,
+        "headless" => AgentWindowMode::Headless,
+        other => {
+            return Err(RpcError::invalid_params(format!(
+                "unknown --target-window {other:?}; expected visible or headless"
+            )));
+        }
+    };
+    let target_spec =
+        args.target_agent.map(|agent| HandoffTargetSpec { agent, model: args.target_model, args: args.target_args });
+    let target_init = args.target_role.map(|role_token| HandoffTargetInit {
+        role_token,
+        display_name: args.target_name,
+        parent_agent_uuid: args.target_parent,
+        state,
+        window_mode,
+    });
+    Ok(HandoffRequestParams {
+        handoff_id: args.handoff_id,
+        source_agent_uuid: args.source_agent_uuid,
+        target_agent_uuid: args.target_agent_uuid,
+        node_uuid: args.node_uuid,
+        worktree_uuid: args.worktree_uuid,
+        expected_revision: args.expected_revision,
+        summary: args.summary,
+        next_steps: args.next_steps,
+        reason: args.reason,
+        source_grant_id: args.source_grant_id,
+        target_grant_id: args.target_grant_id,
+        group_uuid: args.group_uuid,
+        references: Vec::new(),
+        target_spec,
+        target_init,
+        coordinator_token: None,
+    })
 }
 
 #[derive(Subcommand)]
@@ -347,6 +456,13 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
             }
         },
         Cmd::Graph(p) => super::core_sm::render_graph_output(call(&paths, "graph.list", to(&p))?),
+        Cmd::Handoff { action } => match action {
+            HandoffCmd::Request(args) => one(&paths, "handoff.request", to(&handoff_request_params(args)?))?,
+            HandoffCmd::Get(p) => one(&paths, "handoff.get", to(&p))?,
+            HandoffCmd::Ls => one(&paths, "handoff.list", json!({}))?,
+            HandoffCmd::Launch(p) => one(&paths, "handoff.launch", to(&p))?,
+            HandoffCmd::Cancel(p) => one(&paths, "handoff.cancel", to(&p))?,
+        },
         Cmd::Agent { action } => super::core_sm::run_agent(&paths, action)?,
         Cmd::Decision { action } => super::core_sm::run_decision(&paths, action)?,
         Cmd::Group { action } => super::core_sm::run_group(&paths, action)?,
@@ -771,6 +887,11 @@ mod tests {
             ("group create".into(), "group.create"),
             ("group claim".into(), "group.claim"),
             ("group wake".into(), "group.wake"),
+            ("handoff request".into(), "handoff.request"),
+            ("handoff get".into(), "handoff.get"),
+            ("handoff ls".into(), "handoff.list"),
+            ("handoff launch".into(), "handoff.launch"),
+            ("handoff cancel".into(), "handoff.cancel"),
         ]
     }
 

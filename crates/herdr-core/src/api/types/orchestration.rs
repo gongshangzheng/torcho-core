@@ -1428,3 +1428,57 @@ pub struct GroupWakeParams {
 pub struct GroupView {
     pub group: crate::orchestration::core_sm::GroupRow,
 }
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct HandoffRequestParams {
+    pub handoff_id: String,
+    pub source_agent_uuid: String,
+    pub target_agent_uuid: String,
+    pub node_uuid: String,
+    pub worktree_uuid: String,
+    pub expected_revision: u64,
+    pub summary: String,
+    pub next_steps: String,
+    pub reason: String,
+    pub source_grant_id: String,
+    pub target_grant_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_uuid: Option<String>,
+    #[serde(default)]
+    pub references: Vec<crate::orchestration::handoff::HandoffReference>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_spec: Option<crate::orchestration::core_store::HandoffTargetSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_init: Option<crate::orchestration::core_store::HandoffTargetInit>,
+    #[serde(default)]
+    pub coordinator_token: Option<String>,
+}
+
+#[derive(clap::Args, Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct HandoffGetParams {
+    pub handoff_id: String,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct HandoffListResult {
+    pub handoffs: Vec<crate::orchestration::core_store::HandoffTransaction>,
+}
+
+#[derive(clap::Args, Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct HandoffLaunchParams {
+    pub handoff_id: String,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_spec: Option<crate::orchestration::core_store::HandoffTargetSpec>,
+    #[arg(skip)]
+    #[serde(default)]
+    pub coordinator_token: Option<String>,
+}
+
+#[derive(clap::Args, Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct HandoffCancelParams {
+    pub handoff_id: String,
+    #[arg(skip)]
+    #[serde(default)]
+    pub coordinator_token: Option<String>,
+}

@@ -2084,6 +2084,255 @@
         ],
         "type": "object"
       },
+      "HandoffAuditRecord": {
+        "properties": {
+          "actual_revision": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "group_uuid": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phase": {
+            "$ref": "#/components/schemas/HandoffPhase"
+          },
+          "references": {
+            "items": {
+              "$ref": "#/components/schemas/HandoffReference"
+            },
+            "type": "array"
+          },
+          "request": {
+            "$ref": "#/components/schemas/HandoffRequest"
+          },
+          "result": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source_grant_id": {
+            "type": "string"
+          },
+          "target_grant_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "request",
+          "references",
+          "source_grant_id",
+          "target_grant_id",
+          "phase"
+        ],
+        "type": "object"
+      },
+      "HandoffLaunchState": {
+        "enum": [
+          "pending_start",
+          "started",
+          "failed",
+          "launch_ambiguous"
+        ],
+        "type": "string"
+      },
+      "HandoffListResult": {
+        "properties": {
+          "handoffs": {
+            "items": {
+              "$ref": "#/components/schemas/HandoffTransaction"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "handoffs"
+        ],
+        "type": "object"
+      },
+      "HandoffPhase": {
+        "enum": [
+          "requested",
+          "source_exited",
+          "released",
+          "admitted",
+          "completed",
+          "failed"
+        ],
+        "type": "string"
+      },
+      "HandoffReference": {
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "domain": {
+            "$ref": "#/components/schemas/AuthorityDomain2"
+          },
+          "reference": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference",
+          "action",
+          "scope",
+          "domain"
+        ],
+        "type": "object"
+      },
+      "HandoffRequest": {
+        "properties": {
+          "expected_revision": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "handoff_id": {
+            "type": "string"
+          },
+          "next_steps": {
+            "type": "string"
+          },
+          "node_uuid": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "source_agent_uuid": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "target_agent_uuid": {
+            "type": "string"
+          },
+          "worktree_uuid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "handoff_id",
+          "source_agent_uuid",
+          "target_agent_uuid",
+          "node_uuid",
+          "worktree_uuid",
+          "expected_revision",
+          "summary",
+          "next_steps",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "HandoffTargetInit": {
+        "properties": {
+          "display_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "parent_agent_uuid": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role_token": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/AgentState",
+            "default": "ready"
+          },
+          "window_mode": {
+            "$ref": "#/components/schemas/AgentWindowMode",
+            "default": "visible"
+          }
+        },
+        "required": [
+          "role_token"
+        ],
+        "type": "object"
+      },
+      "HandoffTargetSpec": {
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "args": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "agent"
+        ],
+        "type": "object"
+      },
+      "HandoffTransaction": {
+        "properties": {
+          "attempt": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "launch_state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HandoffLaunchState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "record": {
+            "$ref": "#/components/schemas/HandoffAuditRecord"
+          },
+          "reserved_terminal_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "target_spec": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HandoffTargetSpec"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "record",
+          "attempt"
+        ],
+        "type": "object"
+      },
       "HandoverView": {
         "properties": {
           "branch": {
@@ -15306,6 +15555,436 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/GroupView"
+        }
+      }
+    },
+    {
+      "description": "Request an exclusive agent handoff, persist it, then stop the source terminal if it is live. Requires coordinator credentials.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "permission_denied"
+          },
+          "message": "permission_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "revision_conflict"
+          },
+          "message": "revision_conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "reservation_conflict"
+          },
+          "message": "reservation_conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_transition"
+          },
+          "message": "invalid_transition"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "handoff.request",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "expected_revision",
+          "required": true,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "group_uuid",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "handoff_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "next_steps",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "node_uuid",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "reason",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "references",
+          "required": false,
+          "schema": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/HandoffReference"
+            },
+            "type": "array"
+          }
+        },
+        {
+          "name": "source_agent_uuid",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "source_grant_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "summary",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "target_agent_uuid",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "target_grant_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "target_init",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HandoffTargetInit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "target_spec",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HandoffTargetSpec"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "worktree_uuid",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/HandoffTransaction"
+        }
+      }
+    },
+    {
+      "description": "Read one persisted handoff transaction and its audit record.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        }
+      ],
+      "name": "handoff.get",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "handoff_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/HandoffTransaction"
+        }
+      }
+    },
+    {
+      "description": "List persisted handoff transactions.",
+      "errors": [],
+      "name": "handoff.list",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/HandoffListResult"
+        }
+      }
+    },
+    {
+      "description": "Admit an exited handoff's target, persist a reserved terminal launch intent, then start the successor. Requires coordinator credentials.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "permission_denied"
+          },
+          "message": "permission_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "revision_conflict"
+          },
+          "message": "revision_conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "reservation_conflict"
+          },
+          "message": "reservation_conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_transition"
+          },
+          "message": "invalid_transition"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "spawn_failed"
+          },
+          "message": "spawn_failed"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "spawn_ambiguous"
+          },
+          "message": "spawn_ambiguous"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "handoff.launch",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "handoff_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "target_spec",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HandoffTargetSpec"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/HandoffTransaction"
+        }
+      }
+    },
+    {
+      "description": "Cancel a requested handoff before source exit or release. Requires coordinator credentials.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_transition"
+          },
+          "message": "invalid_transition"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "handoff.cancel",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "handoff_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/HandoffTransaction"
         }
       }
     },

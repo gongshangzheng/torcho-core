@@ -286,6 +286,7 @@ pub(in crate::api) mod batch_read;
 mod core_sm_api;
 pub(in crate::api) mod handles;
 mod delegate;
+mod handoff;
 mod role_mount;
 mod run;
 mod swarm;
@@ -298,6 +299,7 @@ pub(in crate::api) use core_sm_api::{
     decision_submit, group_claim, group_create, group_wake,
 };
 pub(in crate::api) use delegate::*;
+pub(in crate::api) use handoff::*;
 pub(in crate::api) use run::*;
 pub(in crate::api) use swarm::*;
 pub(in crate::api) use terminal_io::*;

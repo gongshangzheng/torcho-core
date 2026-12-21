@@ -257,6 +257,22 @@ pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
+pub(crate) fn handoff_launch_observation(
+    st: &State,
+    address: &str,
+) -> crate::orchestration::core_store::HandoffLaunchObservation {
+    use crate::orchestration::core_store::HandoffLaunchObservation;
+    let Some(id) = crate::terminals::parse_id(address) else {
+        return HandoffLaunchObservation::Absent;
+    };
+    match st.reg.terminals.get(&id) {
+        Some(t) if t.is_live() && t.pid.is_some() => HandoffLaunchObservation::Live,
+        Some(t) if !t.is_live() => HandoffLaunchObservation::Absent,
+        Some(_) => HandoffLaunchObservation::Unknown,
+        None => HandoffLaunchObservation::Absent,
+    }
+}
+
 fn finish_reason(killed: bool, stopping: bool, host_shutdown: bool) -> &'static str {
     if killed {
         "killed"
@@ -317,6 +333,7 @@ impl Core {
             verification: Mutex::new(crate::orchestration::report::VerificationTracker::default()),
         });
         core.attach_all()?;
+        core.reconcile_handoffs_at_startup();
         core.run_startup_reconcile_gate();
         Ok(core)
     }
@@ -457,6 +474,121 @@ impl Core {
     /// and nothing here touches disk: the run and lease tables only mark
     /// themselves dirty for the ordered writer, and report file persistence is
     /// dispatched off-lock through `notes::Job::PersistReport`.
+    pub(crate) fn advance_handoff_after_source_exit(&self, st: &mut State, id: &str) {
+        use crate::orchestration::handoff::HandoffPhase;
+        let Some(transaction) = st.orchestration.core.state().handoffs.get(id).cloned() else {
+            return;
+        };
+        if transaction.record.phase != HandoffPhase::Requested {
+            return;
+        }
+        let request = transaction.record.request;
+        if let Err(error) = st.orchestration.core.tx_handoff_source_exited(id, &request.node_uuid, transaction.attempt)
+        {
+            let _ = writeln!(io::stderr(), "core: cannot record handoff source exit: {}", error.message);
+            return;
+        }
+        if let Err(error) = st.orchestration.save_core_state() {
+            let _ = writeln!(io::stderr(), "core: cannot persist handoff source exit: {}", error.message);
+            return;
+        }
+        let revisions = (
+            st.orchestration.core.state().nodes.get(&request.node_uuid).map(|node| node.revision),
+            st.orchestration.core.state().agents.get(&request.source_agent_uuid).map(|agent| agent.revision),
+        );
+        let (Some(node_revision), Some(source_revision)) = revisions else {
+            return;
+        };
+        if let Err(error) = st.orchestration.core.tx_handoff_release(id, node_revision, source_revision) {
+            let _ = writeln!(io::stderr(), "core: cannot release handoff: {}", error.message);
+            return;
+        }
+        if let Err(error) = st.orchestration.save_core_state() {
+            let _ = writeln!(io::stderr(), "core: cannot persist handoff release: {}", error.message);
+        }
+    }
+
+    fn observe_handoff_exit(&self, st: &mut State, address: &str) {
+        use crate::orchestration::handoff::HandoffPhase;
+        let awaiting: Vec<String> = st
+            .orchestration
+            .core
+            .state()
+            .handoffs
+            .iter()
+            .filter(|(_, h)| h.record.phase == HandoffPhase::Requested)
+            .filter(|(_, h)| {
+                st.orchestration
+                    .core
+                    .state()
+                    .agents
+                    .get(&h.record.request.source_agent_uuid)
+                    .and_then(|agent| agent.terminal_address.as_deref())
+                    == Some(address)
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in awaiting {
+            self.advance_handoff_after_source_exit(st, &id);
+        }
+    }
+
+    fn reconcile_handoffs_at_startup(&self) {
+        use crate::orchestration::core_store::{HandoffLaunchRecovery, HandoffLaunchState};
+        use crate::orchestration::handoff::HandoffPhase;
+        let mut st = self.lock();
+        let pending: Vec<(String, String, u32, Option<String>)> = st
+            .orchestration
+            .core
+            .state()
+            .handoffs
+            .iter()
+            .filter(|(_, h)| {
+                h.record.phase == HandoffPhase::Admitted
+                    && matches!(
+                        h.launch_state,
+                        Some(HandoffLaunchState::PendingStart | HandoffLaunchState::LaunchAmbiguous)
+                    )
+            })
+            .map(|(id, h)| (id.clone(), h.record.request.node_uuid.clone(), h.attempt, h.reserved_terminal_id.clone()))
+            .collect();
+        if pending.is_empty() {
+            return;
+        }
+        let mut changed = false;
+        for (id, node_uuid, attempt, reserved) in pending {
+            let observation = reserved
+                .as_deref()
+                .map(|address| handoff_launch_observation(&st, address))
+                .unwrap_or(crate::orchestration::core_store::HandoffLaunchObservation::Unknown);
+            match st.orchestration.core.reconcile_handoff_launch(&id, observation) {
+                Ok(HandoffLaunchRecovery::AdoptExisting) => {
+                    match st.orchestration.core.tx_handoff_finish(&id, &node_uuid, attempt, true) {
+                        Ok(()) => changed = true,
+                        Err(error) => {
+                            let _ = writeln!(io::stderr(), "core: cannot adopt handoff launch: {}", error.message);
+                        }
+                    }
+                }
+                Ok(HandoffLaunchRecovery::SafeToRetryAfterFail) => {
+                    match st.orchestration.core.tx_handoff_finish(&id, &node_uuid, attempt, false) {
+                        Ok(()) => changed = true,
+                        Err(error) => {
+                            let _ = writeln!(io::stderr(), "core: cannot fail handoff launch: {}", error.message);
+                        }
+                    }
+                }
+                Ok(HandoffLaunchRecovery::NoAction | HandoffLaunchRecovery::KeepAmbiguousBarrier) => {}
+                Err(error) => {
+                    let _ = writeln!(io::stderr(), "core: cannot reconcile handoff launch: {}", error.message);
+                }
+            }
+        }
+        if changed && let Err(error) = st.orchestration.save_core_state() {
+            let _ = writeln!(io::stderr(), "core: cannot persist handoff launch recovery: {}", error.message);
+        }
+    }
+
     fn observe_run_finish(&self, st: &mut State, id: u32) {
         let Some(terminal) = st.reg.terminals.get(&id).cloned() else { return };
         let recorded = crate::orchestration::run::hooks::observe_finish(
@@ -659,8 +791,12 @@ impl Core {
             let change = crate::status::reset(t);
             self.status_changed(st, id, change);
         }
+        let finished_address = st.reg.terminals.get(&id).map(|terminal| terminal.address.clone());
         st.reg.finish(id, exit.code, exit.signal, reason, now_ms());
         self.observe_run_finish(st, id);
+        if let Some(address) = finished_address.as_deref() {
+            self.observe_handoff_exit(st, address);
+        }
         let finished_ms = st.reg.terminals.get(&id).and_then(|t| t.finished_ms);
         let end = serde_json::json!({"reason": reason, "exit_code": exit.code, "signal": exit.signal, "finished_ms": finished_ms});
         let pending = st.reg.terminals[&id].is_live();

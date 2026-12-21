@@ -343,6 +343,21 @@ methods! { Ctx<'_>;
     "group.wake" => orchestration::group_wake, GroupWakeParams => GroupView,
         "Wake a Waiting Group as owner_agent_uuid only. Requires coordinator credentials.",
         errors ["role_denied", "not_found", "owner_required", "invalid_transition", "internal"];
+    "handoff.request" => orchestration::handoff_request, HandoffRequestParams => crate::orchestration::core_store::HandoffTransaction,
+        "Request an exclusive agent handoff, persist it, then stop the source terminal if it is live. Requires coordinator credentials.",
+        errors ["role_denied", "permission_denied", "not_found", "invalid_params", "revision_conflict", "reservation_conflict", "invalid_transition", "internal"];
+    "handoff.get" => orchestration::handoff_get, HandoffGetParams => crate::orchestration::core_store::HandoffTransaction,
+        "Read one persisted handoff transaction and its audit record.",
+        errors ["not_found"];
+    "handoff.list" => orchestration::handoff_list, Empty => HandoffListResult,
+        "List persisted handoff transactions.",
+        errors [];
+    "handoff.launch" => orchestration::handoff_launch, HandoffLaunchParams => crate::orchestration::core_store::HandoffTransaction,
+        "Admit an exited handoff's target, persist a reserved terminal launch intent, then start the successor. Requires coordinator credentials.",
+        errors ["role_denied", "permission_denied", "not_found", "invalid_params", "revision_conflict", "reservation_conflict", "invalid_transition", "spawn_failed", "spawn_ambiguous", "internal"];
+    "handoff.cancel" => orchestration::handoff_cancel, HandoffCancelParams => crate::orchestration::core_store::HandoffTransaction,
+        "Cancel a requested handoff before source exit or release. Requires coordinator credentials.",
+        errors ["role_denied", "not_found", "invalid_transition", "internal"];
     "rpc.discover" => rpc_discover, Empty => serde_json::Value,
         "The whole API as an OpenRPC document: every method with its params, result and errors in JSON Schema.",
         errors [];

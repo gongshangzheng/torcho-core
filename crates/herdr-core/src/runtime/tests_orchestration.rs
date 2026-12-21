@@ -563,3 +563,136 @@ async fn run_list_exposes_pending_handover_and_filters_with_handover_flag() {
     drop(core);
     remove_root(&root);
 }
+
+/// The handoff exit observation is wired into `Core::record_finish`: a source
+/// terminal finish advances Requested -> SourceExited -> Released in core state.
+#[test]
+fn a_finish_releases_a_handoff_source_after_observed_exit() {
+    use crate::orchestration::authority::{
+        AuthorityDomain, AuthorityStore, GrantStatus, PermissionGrant, PermissionRule, PermissionTier, Principal,
+    };
+    use crate::orchestration::core_sm::{
+        AgentRow, AgentState, AgentWindowMode, NodeRow, NodeState, QueueEntry, QueueReservation,
+    };
+    use crate::orchestration::core_store::{HandoffTargetInit, HandoffTargetSpec};
+    use crate::orchestration::handoff::{HandoffAuditRecord, HandoffPhase, HandoffRequest};
+    use crate::orchestration::sandbox::EnforcementState;
+    let (core, root) = test_core();
+    let mut authority = AuthorityStore::new();
+    let grant = |id: &str, agent: &str, parent: Option<&str>| PermissionGrant {
+        grant_id: id.into(),
+        parent_grant_id: parent.map(str::to_owned),
+        issuer: if parent.is_some() { Principal::Agent("source".into()) } else { Principal::Human("owner".into()) },
+        grantee: Principal::Agent(agent.into()),
+        domain: AuthorityDomain::ScopedGrant,
+        rules: vec![PermissionRule::new("code:write", "wt", PermissionTier::Allow)],
+        expires_at_ms: Some(if parent.is_some() { 250 } else { 500 }),
+        budget_limit: None,
+        revocation_epoch: 0,
+        one_time: false,
+        consumed: false,
+        status: GrantStatus::Active,
+        bound_params_digest: None,
+        preset: None,
+        source: None,
+        content_digest: None,
+    };
+    authority.insert_root_grant(grant("source-grant", "source", None)).unwrap();
+    authority.issue_derived_grant(grant("target-grant", "target", Some("source-grant")), 1).unwrap();
+    let id = {
+        let mut st = core.lock();
+        let id = st
+            .reg
+            .create(crate::terminals::NewTerminal { argv: vec!["true".into()], ..Default::default() }, now_ms())
+            .unwrap();
+        st.reg.terminals.get_mut(&id).unwrap().pid = Some(41);
+        let address = st.reg.terminals[&id].address.clone();
+        st.orchestration
+            .core
+            .insert_node(NodeRow {
+                node_uuid: "n".into(),
+                handle: "node-1".into(),
+                revision: 0,
+                state: NodeState::Active,
+                attempt: 3,
+                queue_reservation: Some(QueueReservation { agent_uuid: "source".into(), admission_id: "old".into() }),
+                wait: None,
+                acceptance_gate: None,
+                code_writers: Default::default(),
+                deterministic_receipt: None,
+            })
+            .unwrap();
+        st.orchestration
+            .core
+            .insert_agent(AgentRow {
+                agent_uuid: "source".into(),
+                handle: "source-1".into(),
+                display_name: "source".into(),
+                revision: 0,
+                state: AgentState::Active,
+                parent_agent_uuid: None,
+                worktree_uuid: Some("wt".into()),
+                node_queue: vec![QueueEntry { node_uuid: "n".into(), admission_id: "old".into(), expected_attempt: 3 }],
+                inbox: vec![],
+                worktree_retention_intent_key: None,
+                revocation_epoch: 0,
+                sandbox_state: EnforcementState::Disabled,
+                window_mode: AgentWindowMode::Visible,
+                terminal_address: Some(address),
+            })
+            .unwrap();
+        st.orchestration.core.state_mut().worktree_bindings.insert("wt".into(), "source".into());
+        st.orchestration
+            .core
+            .tx_handoff_request_with_target(
+                HandoffAuditRecord {
+                    request: HandoffRequest {
+                        handoff_id: "h".into(),
+                        source_agent_uuid: "source".into(),
+                        target_agent_uuid: "target".into(),
+                        node_uuid: "n".into(),
+                        worktree_uuid: "wt".into(),
+                        expected_revision: 0,
+                        summary: "summary".into(),
+                        next_steps: "next".into(),
+                        reason: "429".into(),
+                    },
+                    group_uuid: None,
+                    references: vec![],
+                    source_grant_id: "source-grant".into(),
+                    target_grant_id: "target-grant".into(),
+                    phase: HandoffPhase::Requested,
+                    actual_revision: None,
+                    result: None,
+                },
+                Some(HandoffTargetSpec { agent: "codex".into(), model: Some("gpt-5".into()), args: vec![] }),
+                Some(HandoffTargetInit {
+                    role_token: "worker".into(),
+                    display_name: None,
+                    parent_agent_uuid: None,
+                    state: AgentState::Ready,
+                    window_mode: AgentWindowMode::Visible,
+                }),
+                &authority,
+                1,
+            )
+            .unwrap();
+        st.orchestration.save_core_state().unwrap();
+        id
+    };
+    {
+        let mut st = core.lock();
+        core.record_finish(&mut st, id, Exit { code: Some(0), signal: None }, "exited");
+        let transaction = &st.orchestration.core.state().handoffs["h"];
+        assert_eq!(transaction.record.phase, HandoffPhase::Released);
+        assert_eq!(st.orchestration.core.state().agents["source"].state, AgentState::Retired);
+        assert_eq!(st.orchestration.core.state().nodes["n"].state, NodeState::Ready);
+        assert!(!st.orchestration.core.state().worktree_bindings.contains_key("wt"));
+    }
+    let dir = core.paths.state.join(crate::orchestration::DIR);
+    let reloaded = crate::orchestration::core_store::CoreStore::load(&dir).unwrap();
+    assert_eq!(reloaded.state().handoffs["h"].record.phase, HandoffPhase::Released);
+    assert_eq!(reloaded.state().handoff_audit.len(), 3);
+    drop(core);
+    remove_root(&root);
+}
