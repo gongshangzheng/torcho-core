@@ -1,5 +1,9 @@
 use super::modes::RawChainStep;
 use super::*;
+use crate::orchestration::authority::{
+    AuthorityDomain, AuthorityStore, PermissionGrant, PermissionTier, Principal, WriteScope, validate_attenuation,
+    write_scope,
+};
 use crate::orchestration::graph::Leaf;
 
 fn leaf(id: &str, position: &str) -> Leaf {
@@ -184,4 +188,105 @@ fn openspec_chain_requires_dependency_order_and_unifies_role_hints() {
         .expect_err("duplicate chain leaf");
     assert_eq!(duplicate.kind, "invalid_params");
     assert!(duplicate.message.contains("repeats leaf"), "{}", duplicate.message);
+}
+
+fn fork_parent_grant(scope: &str, can_delegate: PermissionTier, can_grant: PermissionTier) -> PermissionGrant {
+    use crate::orchestration::authority::{ACTION_CODE_WRITE, GrantStatus, PermissionRule};
+    use crate::orchestration::role_config::templates::{ACTION_CAN_DELEGATE, ACTION_CAN_GRANT_DELEGATION};
+    PermissionGrant {
+        grant_id: "g-source".into(),
+        parent_grant_id: None,
+        issuer: Principal::Human("owner".into()),
+        grantee: Principal::Agent("source-agent".into()),
+        domain: AuthorityDomain::ProjectAuthority,
+        rules: vec![
+            PermissionRule::new("repo:read", "*", PermissionTier::Allow),
+            PermissionRule::new(ACTION_CODE_WRITE, scope, PermissionTier::Allow),
+            PermissionRule::new(ACTION_CAN_DELEGATE, "*", can_delegate),
+            PermissionRule::new(ACTION_CAN_GRANT_DELEGATION, "*", can_grant),
+        ],
+        expires_at_ms: Some(10_000),
+        budget_limit: Some(50),
+        revocation_epoch: 0,
+        one_time: false,
+        consumed: false,
+        status: GrantStatus::Active,
+        bound_params_digest: None,
+        preset: None,
+        source: None,
+        content_digest: None,
+    }
+}
+
+#[test]
+fn fork_grant_narrows_code_write_to_the_worktree_prefix_and_never_grants_recursively() {
+    use crate::orchestration::authority::ACTION_CODE_WRITE;
+    use crate::orchestration::role_config::templates::{ACTION_CAN_DELEGATE, ACTION_CAN_GRANT_DELEGATION};
+    let mut store = AuthorityStore::new();
+    let parent = fork_parent_grant("/worktrees", PermissionTier::Allow, PermissionTier::Deny);
+    store.insert_root_grant(parent.clone()).unwrap();
+    let worktree = Path::new("/worktrees/repo/run-abc123");
+    let child = derive_fork_grant(&store, "source-agent", "child-agent", worktree, 100)
+        .expect("narrowing derivation")
+        .expect("child grant");
+    assert_eq!(child.parent_grant_id.as_deref(), Some("g-source"));
+    assert_eq!(child.issuer, Principal::Agent("source-agent".into()));
+    assert_eq!(child.grantee, Principal::Agent("child-agent".into()));
+    assert_eq!(child.domain, AuthorityDomain::ProjectAuthority);
+    assert_eq!(child.revocation_epoch, parent.revocation_epoch);
+    assert_eq!(child.expires_at_ms, parent.expires_at_ms);
+    assert_eq!(child.budget_limit, parent.budget_limit);
+    let writes: Vec<_> = child.rules.iter().filter(|rule| rule.action == ACTION_CODE_WRITE).collect();
+    assert_eq!(writes.len(), 1, "{:?}", child.rules);
+    assert_eq!(writes[0].scope, "/worktrees/repo/run-abc123");
+    assert_eq!(writes[0].tier, PermissionTier::Allow);
+    assert!(!child.rules.iter().any(|rule| rule.scope == "/worktrees"), "full source write scope is not inherited");
+    let tier_of = |action: &str| {
+        child.rules.iter().find(|rule| rule.action == action).map(|rule| rule.tier)
+    };
+    assert_eq!(tier_of(ACTION_CAN_DELEGATE), Some(PermissionTier::Deny));
+    assert_eq!(tier_of(ACTION_CAN_GRANT_DELEGATION), Some(PermissionTier::Deny));
+    validate_attenuation(&parent, &child, 100).expect("valid strict narrowing");
+    store.issue_derived_grant(child.clone(), 100).expect("derived child issues");
+    let snapshot = store.snapshot_for(&Principal::Agent("child-agent".into()), 100);
+    assert_eq!(write_scope(&snapshot), WriteScope::Patterns(vec!["/worktrees/repo/run-abc123".into()]));
+}
+
+#[test]
+fn fork_grant_wider_or_uncovered_than_parent_fails_with_attenuation_violation_and_no_side_effects() {
+    let mut store = AuthorityStore::new();
+    let parent = fork_parent_grant("/worktrees/repo/other", PermissionTier::Allow, PermissionTier::Deny);
+    store.insert_root_grant(parent.clone()).unwrap();
+    let worktree = Path::new("/worktrees/repo/run-abc123");
+    let source_snapshot = store.snapshot_for(&Principal::Agent("source-agent".into()), 100);
+    let err = derive_fork_grant(&store, "source-agent", "child-agent", worktree, 100)
+        .expect_err("parent scope does not cover the worktree prefix");
+    assert_eq!(err.kind, "attenuation_violation", "{}", err.message);
+    assert_eq!(store.snapshot_for(&Principal::Agent("source-agent".into()), 100), source_snapshot);
+    assert!(
+        store.snapshot_for(&Principal::Agent("child-agent".into()), 100).active_grant_ids.is_empty(),
+        "refused derivation must not issue a child grant"
+    );
+
+    let mut exact = AuthorityStore::new();
+    let exact_parent = fork_parent_grant("/worktrees/repo/run-abc123", PermissionTier::Deny, PermissionTier::Deny);
+    exact.insert_root_grant(exact_parent).unwrap();
+    let err = derive_fork_grant(&exact, "source-agent", "child-agent", worktree, 100)
+        .expect_err("an identical scope with no tighter delegation is not a proper subset");
+    assert_eq!(err.kind, "attenuation_violation", "{}", err.message);
+    assert!(exact.snapshot_for(&Principal::Agent("child-agent".into()), 100).active_grant_ids.is_empty());
+}
+
+#[test]
+fn fork_grant_from_a_parent_holding_can_grant_keeps_delegation_but_never_recursion() {
+    use crate::orchestration::role_config::templates::{ACTION_CAN_DELEGATE, ACTION_CAN_GRANT_DELEGATION};
+    let mut store = AuthorityStore::new();
+    let parent = fork_parent_grant("/worktrees", PermissionTier::Allow, PermissionTier::Allow);
+    store.insert_root_grant(parent).unwrap();
+    let child = derive_fork_grant(&store, "source-agent", "child-agent", Path::new("/worktrees/repo/run-def456"), 100)
+        .expect("derivation")
+        .expect("child grant");
+    let tier_of = |action: &str| child.rules.iter().find(|rule| rule.action == action).map(|rule| rule.tier);
+    assert_eq!(tier_of(ACTION_CAN_DELEGATE), Some(PermissionTier::Allow));
+    assert_eq!(tier_of(ACTION_CAN_GRANT_DELEGATION), Some(PermissionTier::Deny));
 }
