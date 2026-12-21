@@ -8,7 +8,6 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 const SKILL: &str = include_str!("../src/skill/supervision.md");
 const BOUNDARIES: &str = include_str!("../src/skill/boundaries.org");
-const SIDEBAR: &str = include_str!("../src/skill/sidebar.md");
 const WORKED_EXAMPLES: &str = include_str!("../src/skill/worked-examples.md");
 const ROLES_AND_PROFILES: &str = include_str!("../src/skill/roles-and-profiles.md");
 const CAPABILITIES_AND_TOKENS: &str = include_str!("../src/skill/capabilities-and-tokens.md");
@@ -16,9 +15,8 @@ const LIFECYCLE_AND_ROUNDS: &str = include_str!("../src/skill/lifecycle-and-roun
 const ADMISSION_AND_GRAPH: &str = include_str!("../src/skill/admission-and-graph.md");
 const SWARM: &str = include_str!("../src/skill/swarm.md");
 const WORKTREE_PROVISIONING: &str = include_str!("../src/skill/worktree-provisioning.md");
-const REFERENCES: [(&str, &str); 9] = [
+const REFERENCES: [(&str, &str); 8] = [
     ("references/agent-skill-boundaries.org", BOUNDARIES),
-    ("references/herdr-sidebar.md", SIDEBAR),
     ("references/worked-examples.md", WORKED_EXAMPLES),
     ("references/roles-and-profiles.md", ROLES_AND_PROFILES),
     ("references/capabilities-and-tokens.md", CAPABILITIES_AND_TOKENS),
@@ -27,10 +25,9 @@ const REFERENCES: [(&str, &str); 9] = [
     ("references/swarm.md", SWARM),
     ("references/worktree-provisioning.md", WORKTREE_PROVISIONING),
 ];
-const TARGET_FILES: [&str; 11] = [
+const TARGET_FILES: [&str; 10] = [
     "SKILL.md",
     "references/agent-skill-boundaries.org",
-    "references/herdr-sidebar.md",
     "references/worked-examples.md",
     "references/roles-and-profiles.md",
     "references/capabilities-and-tokens.md",
@@ -327,7 +324,6 @@ fn supervision_manual_documents_sessions_roles_mounts_and_pi_rules() {
     for text in [
         SKILL,
         BOUNDARIES,
-        SIDEBAR,
         WORKED_EXAMPLES,
         ROLES_AND_PROFILES,
         CAPABILITIES_AND_TOKENS,
@@ -441,49 +437,7 @@ fn role_reference_skill_search_order_matches_the_code_order() {
 }
 
 #[test]
-fn sidebar_reference_documents_deployment_verification_and_rollback() {
-    for needle in [
-        "## Deploy and manage the Herdr Desktop sidebar",
-        "packaging/herdr-sidebar/",
-        "scripts/install-sidebar.sh",
-        "scripts/install-sidebar.ps1",
-        "distribution/install.sh",
-        "distribution/install.ps1",
-        "HC_INSTALL_NO_SIDEBAR=1",
-        "root installs skip it",
-        "~/MyConf/agents/herdr-app/",
-        "mods/sheet-side-roles",
-        "layouts/main-roles.json",
-        "settings-fragment.json",
-        "shared.json",
-        "herdr-app do layout.switch '{\"name\":\"main-roles\"}'",
-        "herdr-app check",
-        "torcho skill check --global",
-        ".verbatim-manifest.json",
-        "scripts/rollback-local.sh",
-        "scripts/install-sidebar.sh --restore",
-        "Herdr Desktop",
-    ] {
-        assert!(SIDEBAR.contains(needle), "sidebar reference misses sidebar text {needle:?}");
-    }
-    assert!(SIDEBAR.contains("all installed skill files"), "sidebar reference counts the current payload");
-    assert!(!SIDEBAR.contains("not implemented in this wave"), "sidebar reference names the Windows mirror");
-    assert!(!SKILL.contains("packaging/herdr-sidebar/"), "supervision manual keeps only the sidebar pointer");
-    assert!(
-        !SKILL.contains("herdr-app do layout.switch"),
-        "supervision manual keeps only the sidebar pointer, not the handbook detail"
-    );
-}
-
-#[test]
-fn supervision_manual_points_to_sidebar_reference_and_install_section_is_conditional() {
-    let managed = herdr_core::skill::managed_files();
-    let sidebar_file = managed.iter().find(|f| f.path == "references/herdr-sidebar.md").expect("managed sidebar");
-    assert_eq!(sidebar_file.bytes, SIDEBAR.as_bytes());
-    let pointer = SKILL.split_once("## Deploy and manage the Herdr Desktop sidebar").expect("sidebar pointer").1;
-    for needle in ["sidebar", "install-sidebar", "HC_INSTALL_NO_SIDEBAR", "rollback", "references/herdr-sidebar.md"] {
-        assert!(pointer.contains(needle), "sidebar pointer misses {needle:?}");
-    }
+fn supervision_manual_install_section_is_conditional() {
     for needle in [
         "only when this manual came from `torcho --skill`",
         "needs no repeat",
@@ -594,9 +548,6 @@ fn supervision_manual_limits_description_pointers_and_reference_details() {
         "rounds",
         "back-propagation",
         "upstream exit",
-        "sidebar",
-        "install-sidebar",
-        "HC_INSTALL_NO_SIDEBAR",
         ".torcho/planning",
         "torcho graph",
         "tspec task graph",
@@ -620,7 +571,6 @@ fn supervision_manual_limits_description_pointers_and_reference_details() {
         "references/capabilities-and-tokens.md",
         "references/admission-and-graph.md",
         "references/lifecycle-and-rounds.md",
-        "references/herdr-sidebar.md",
     ] {
         assert!(SKILL.contains(needle), "manual body misses {needle:?}");
     }
@@ -887,7 +837,6 @@ fn torcho_skill_install_global_writes_managed_tree_without_symlinks() {
         ".agents/skills/torcho/SKILL.md".to_string(),
         ".agents/skills/torcho/references/".to_string(),
         ".agents/skills/torcho/references/agent-skill-boundaries.org".to_string(),
-        ".agents/skills/torcho/references/herdr-sidebar.md".to_string(),
         ".agents/skills/torcho/references/worked-examples.md".to_string(),
         ".agents/skills/torcho/references/roles-and-profiles.md".to_string(),
         ".agents/skills/torcho/references/capabilities-and-tokens.md".to_string(),

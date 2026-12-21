@@ -11,5 +11,5 @@ If `$HC_TERMINAL_ID` is set, you're running inside herdr-core: use hc.
 If not, ask the user once this session whether to use hc for this work.
 
 Before using hc, run `hc --skill` and follow it.
-For the Herdr window (spaces, tabs, layouts, mods, what's shown),
-run `herdr-app --skill`.
+For the Herdr window (spaces, tabs, layouts, mods, what's shown), use
+`herdr-app --skill`, an independent external tool.

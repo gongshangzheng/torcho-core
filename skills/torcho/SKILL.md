@@ -39,8 +39,8 @@ For worktree provisioning (`TORCHO_SHARED_ROOT`, `.torcho/provisioning.toml`,
 `torcho workspace provision-plan`, `preserved` preflight links, and explicit
 `torcho workspace cleanup-output` with `needs_authority`), read
 `references/worktree-provisioning.md` bundled with `torcho --skill`.
-For the Herdr window (spaces, tabs, layouts, mods, what is shown),
-run `herdr-app --skill`.
+For the Herdr window (spaces, tabs, layouts, mods, what is shown), use
+`herdr-app --skill`, an independent external tool.
 
 Agent handles use `<role>-<seq>`, such as `planner-1`; node handles use
 `node-<seq>`, such as `node-1`. Handles have meaning only in the current core;

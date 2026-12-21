@@ -775,62 +775,10 @@ fn public_install_scripts_use_github_releases_and_refresh_skills() {
         assert!(!text.contains("HERDR_RELEASES_URL"), "{name} no longer reads the old variable");
     }
     assert!(sh.contains("torcho.new") && sh.contains("outside $HOME"), "install.sh reports the skip reasons");
-    assert!(sh.contains("install-sidebar.sh"), "install.sh deploys the packaged sidebar script");
     assert!(
         ps1.contains("torcho.exe") && ps1.contains("zip handoff") && ps1.contains("user home"),
         "install.ps1 carries torcho and skip reasons"
     );
-    assert!(ps1.contains("HC_INSTALL_NO_SIDEBAR"), "install.ps1 reports the sidebar skip");
-    assert!(
-        ps1.contains("install-sidebar.ps1") && ps1.contains("sidebar deployment failed"),
-        "install.ps1 runs the PowerShell sidebar mirror from the archive"
-    );
-}
-
-#[test]
-fn packaged_archive_carries_the_sidebar_bundle_and_script() {
-    let s = Session::new();
-    let archive = s.root.join("hc.tar.gz");
-    let torcho = common::binary::torcho_test_bin();
-    let out = Command::new("sh")
-        .arg(format!("{ROOT}/../../scripts/package"))
-        .arg(test_bin())
-        .arg(torcho)
-        .arg(&archive)
-        .env("TMPDIR", &s.root)
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    let list = Command::new("tar").arg("-tzf").arg(&archive).output().unwrap();
-    assert!(list.status.success());
-    let listing = String::from_utf8_lossy(&list.stdout);
-    for needed in [
-        "install-sidebar.sh",
-        "herdr-sidebar/README.md",
-        "herdr-sidebar/layouts/main-roles.json",
-        "herdr-sidebar/settings-fragment.json",
-        "herdr-sidebar/mods/sheet-side-roles/main.js",
-    ] {
-        assert!(listing.lines().any(|line| line == needed), "archive misses {needed}: {listing}");
-    }
-    let extracted = s.root.join("extracted");
-    std::fs::create_dir(&extracted).unwrap();
-    assert!(Command::new("tar").arg("-xzf").arg(&archive).arg("-C").arg(&extracted).status().unwrap().success());
-    let home = s.root.join("sidebar-home");
-    let out = Command::new("/bin/sh")
-        .arg(extracted.join("install-sidebar.sh"))
-        .env_clear()
-        .env("HOME", &home)
-        .env("PATH", "/usr/bin:/bin")
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    let deployed = home.join(".config/herdr-app/mods/sheet-side-roles/main.js");
-    let bundled = std::path::Path::new(ROOT).join("../../packaging/herdr-sidebar/mods/sheet-side-roles/main.js");
-    assert_eq!(std::fs::read(&deployed).unwrap(), std::fs::read(&bundled).unwrap());
-    let shared: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(home.join(".config/herdr-app/shared.json")).unwrap()).unwrap();
-    assert_eq!(shared["layout"], "main-roles");
 }
 
 #[test]
@@ -843,7 +791,6 @@ fn release_workflow_publishes_dual_binary_archives_to_github_releases() {
         "scripts/manifest",
         "install.sh",
         "install.ps1",
-        "install-sidebar.ps1",
         "latest.json",
         "gh release",
     ] {

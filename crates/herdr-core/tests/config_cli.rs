@@ -1,7 +1,7 @@
 //! `torcho config` runs offline: listing observes state without writing,
-//! enable/disable backs up, stays idempotent, and restores the sidebar through
-//! install-sidebar.sh, and `digest`/`sync` compare and align logical policy
-//! configs across peers while excluding local paths and `coordinator.token`.
+//! enable/disable backs up and stays idempotent, and `digest`/`sync` compare and
+//! align logical policy configs across peers while excluding local paths and
+//! `coordinator.token`.
 
 #![cfg(unix)]
 
@@ -15,11 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-const COMPONENTS: [&str; 4] = ["torcho-skill", "herdr-sidebar", "tspec", "agent-hooks"];
-
-fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
+const COMPONENTS: [&str; 3] = ["torcho-skill", "tspec", "agent-hooks"];
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
@@ -77,10 +73,6 @@ impl Scratch {
 
     fn run(&self, args: &[&str]) -> Output {
         self.command_at(&self.project(), args).output().unwrap()
-    }
-
-    fn run_in_repo(&self, args: &[&str]) -> Output {
-        self.command_at(&repo(), args).output().unwrap()
     }
 
     fn run_with_stdin(&self, args: &[&str], stdin_bytes: &[u8]) -> Output {
@@ -198,7 +190,6 @@ fn config_default_and_list_report_state_without_writing_anywhere() {
     assert_eq!(component(&value, "agent-hooks")["selectable"], false);
     assert_eq!(component(&value, "agent-hooks")["state"], "absent");
     assert_eq!(component(&value, "torcho-skill")["selectable"], true);
-    assert_eq!(component(&value, "herdr-sidebar")["selectable"], true);
     let list = stdout_json(&scratch.run(&["config", "list", "--json"]));
     assert_eq!(list["writes"], false, "list is read-only too");
     assert!(!scratch.home().exists(), "listing writes nothing under HOME");
@@ -406,70 +397,6 @@ fn config_enable_skill_refuses_symlink_target_and_managed_paths() {
     let value: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert!(result(&value, "torcho-skill")["detail"].as_str().unwrap().contains("symlink"), "{value}");
     assert!(!target.join("references").exists(), "refusal leaves the tree unwritten");
-    assert!(scratch.backup_dirs().is_empty());
-}
-
-#[test]
-fn config_enable_sidebar_reuses_install_script_is_idempotent_and_disable_restores() {
-    let scratch = Scratch::new("sidebar");
-    let root = scratch.home().join(".config/herdr-app");
-    fs::create_dir_all(root.join("mods/other")).unwrap();
-    fs::create_dir_all(root.join("mods/sheet-side-roles")).unwrap();
-    fs::create_dir_all(root.join("layouts")).unwrap();
-    fs::write(root.join("mods/other/mod.json"), "{\"id\":\"other\"}\n").unwrap();
-    fs::write(root.join("mods/sheet-side-roles/OLD"), "old sheet marker\n").unwrap();
-    fs::write(
-        root.join("settings.json"),
-        "{\"layout\":\"main\",\"kit\":\"keep\",\"layouts\":{\"main\":{\"space_marks\":\"color\"}}}\n",
-    )
-    .unwrap();
-    fs::write(root.join("layouts/main-roles.json"), "{\"id\":\"old-layout\"}\n").unwrap();
-    fs::write(root.join("shared.json"), "{\"layout\":\"main\",\"keep\":1}\n").unwrap();
-
-    let enabled = stdout_json(&scratch.run_in_repo(&["config", "enable", "herdr-sidebar", "--json"]));
-    let row = result(&enabled, "herdr-sidebar");
-    assert_eq!(row["ok"], true, "{row}");
-    assert_eq!(row["state"], "installed");
-    let backup = PathBuf::from(row["backup"].as_str().unwrap());
-    assert!(backup.join("meta.txt").is_file(), "install-sidebar.sh wrote backup metadata: {backup:?}");
-    assert_eq!(fs::read(root.join("mods/other/mod.json")).unwrap(), b"{\"id\":\"other\"}\n");
-    let settings: Value = serde_json::from_slice(&fs::read(root.join("settings.json")).unwrap()).unwrap();
-    assert_eq!(settings["kit"], "keep");
-    assert_eq!(settings["layouts"]["main"]["space_marks"], "color");
-    assert_eq!(settings["layouts"]["main-roles"]["helpers"], "show");
-    let backups_after_first = scratch.backup_dirs().len();
-    assert_eq!(backups_after_first, 1);
-
-    let again = stdout_json(&scratch.run_in_repo(&["config", "enable", "herdr-sidebar", "--json"]));
-    assert!(result(&again, "herdr-sidebar")["detail"].as_str().unwrap().contains("already deployed"), "{again}");
-    assert_eq!(scratch.backup_dirs().len(), backups_after_first);
-
-    let disabled = stdout_json(&scratch.run_in_repo(&["config", "disable", "herdr-sidebar", "--json"]));
-    let row = result(&disabled, "herdr-sidebar");
-    assert_eq!(row["ok"], true, "{row}");
-    assert_eq!(row["state"], "partial", "{row}");
-    assert_eq!(fs::read(root.join("mods/sheet-side-roles/OLD")).unwrap(), b"old sheet marker\n");
-    assert_eq!(
-        fs::read(root.join("settings.json")).unwrap(),
-        b"{\"layout\":\"main\",\"kit\":\"keep\",\"layouts\":{\"main\":{\"space_marks\":\"color\"}}}\n"
-    );
-    let backups = scratch.backup_dirs().len();
-    let absent = stdout_json(&scratch.run_in_repo(&["config", "disable", "herdr-sidebar", "--json"]));
-    assert!(result(&absent, "herdr-sidebar")["detail"].as_str().unwrap().contains("already restored"));
-    assert_eq!(scratch.backup_dirs().len(), backups);
-}
-
-#[test]
-fn config_disable_sidebar_refuses_to_delete_when_no_backup_exists() {
-    let scratch = Scratch::new("sidebar-unbacked");
-    let root = scratch.home().join(".config/herdr-app");
-    fs::create_dir_all(root.join("mods/sheet-side-roles")).unwrap();
-    fs::write(root.join("mods/sheet-side-roles/main.js"), "user copy\n").unwrap();
-    let out = scratch.run_in_repo(&["config", "disable", "herdr-sidebar", "--json"]);
-    assert_eq!(out.status.code(), Some(1));
-    let value: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert!(result(&value, "herdr-sidebar")["detail"].as_str().unwrap().contains("no recorded sidebar backup"));
-    assert_eq!(fs::read(root.join("mods/sheet-side-roles/main.js")).unwrap(), b"user copy\n");
     assert!(scratch.backup_dirs().is_empty());
 }
 

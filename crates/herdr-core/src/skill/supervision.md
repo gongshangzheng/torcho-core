@@ -1,6 +1,6 @@
 ---
 name: torcho
-description: "Use torcho for supervised multi-agent runs: delegate a tspec change, task, or task set into isolated worktrees with single-writer exclusivity, check readiness and conflicts, run declared acceptance commands, record torcho decide decisions, hand over orphans after a parent terminal exit, or recover runs. 多代理监督派发, 写租约, 孤儿接手, 验收卡住, delegate, workspace, lease, verify, decide, ls --handover, delegate --workspace, recover, doctor, board, torcho --skill, torcho skill install/check. Also --direct, no tspec change, planner rounds/back-propagation/upstream exit, sidebar (install-sidebar, HC_INSTALL_NO_SIDEBAR), .torcho/planning, .torcho/tspec, torcho graph vs tspec task graph wave view. Editing skill text is skill-creator work and does not trigger it. tspec doc edits without delegate/lease/wait/graph admission do not trigger it."
+description: "Use torcho for supervised multi-agent runs: delegate a tspec change, task, or task set into isolated worktrees with single-writer exclusivity, check readiness and conflicts, run declared acceptance commands, record torcho decide decisions, hand over orphans after a parent terminal exit, or recover runs. 多代理监督派发, 写租约, 孤儿接手, 验收卡住, delegate, workspace, lease, verify, decide, ls --handover, delegate --workspace, recover, doctor, board, torcho --skill, torcho skill install/check. Also --direct, no tspec change, planner rounds/back-propagation/upstream exit, .torcho/planning, .torcho/tspec, torcho graph vs tspec task graph wave view. Editing skill text is skill-creator work and does not trigger it. tspec doc edits without delegate/lease/wait/graph admission do not trigger it."
 ---
 
 # torcho: delegated runs that stay accountable
@@ -46,8 +46,8 @@ Exact flags: `torcho <command> --help`. This manual prints with
 - Read `references/worktree-provisioning.md` for `TORCHO_SHARED_ROOT`, `.torcho/provisioning.toml`, tracked `full`/`sparse` checkout, `shared`/`per-task` isolation, `preserved` preflight links, `cleanup-output`, and `needs_authority`.
 - Read `references/worked-examples.md` before assembling delegate, acceptance,
   reap/close, direct task, Ordered chain, or orphan handover command sequences.
-- Read `references/herdr-sidebar.md` when deploying, repairing, or rolling back
-  the Herdr Desktop sidebar (`install-sidebar`, `HC_INSTALL_NO_SIDEBAR`).
+- Herdr Desktop window and layout work belongs to `herdr-app`, an
+  independent external tool (`herdr-app --skill`).
 - Turn to the terminal manual linked in the opening paragraph when the job
   is starting, talking to, reading, or waiting for an interactive program
   rather than admitting a supervised run. A supervised run is admitted by
@@ -60,7 +60,7 @@ Daily supervision runs from the Herdr Desktop main core session named `default`.
 Do not start a side-channel core with a different `HC_SESSION` to run
 `torcho delegate`: caller ownership checks use `HC_TERMINAL_SOCKET`, so a
 terminal created by a side-channel core loses its parent link to the visible
-workspace and starts a separate sidebar group. Run supervision commands in the
+workspace and starts a separate group. Run supervision commands in the
 same session as the visible terminal that will own the delegated run.
 
 ## Ideas
@@ -463,7 +463,3 @@ torcho agent parent worker-1
 ```
 
 Use `torcho decide` for choices; collab hints appear only when thresholds trigger. `torcho agent children <parent> [--status <state>] [--verbose]` and `torcho agent parent <agent>` query persisted `parent_agent_uuid` (compact default; details opt-in). `torcho decision` (`dec-<N>` per owner, slug `option_id`, mandatory `--reason`) uses two-stage `unknown` routing (`forward_parent` / `post_group` / `needs_authority`), single-winner Group CAS `claim`, and auto-suspends invalid choices to `Waiting(needs_authority)`. `torcho group` (`hierarchical`/`claim_board`/`best_of_n`) requires `--acceptance-gate` for `claim_board`/`best_of_n` and enforces dependency/affinity matching on `group claim`. `torcho graph` outputs a minimalist Mermaid `flowchart LR` plus a 1-line summary (`--json` trims null/empty fields). OS sandbox flags on `torcho delegate`: `--sandbox`, `--sandbox-git-commit`, `--sandbox-proxy-lock`, `--sandbox-network`. High-risk and end-to-end acceptance leaves must be written and signed by an independent `tester` or `verifier`, never the code writer.
-
-## Deploy and manage the Herdr Desktop sidebar
-
-Full handbook: `references/herdr-sidebar.md` (install, repair, or rollback). Skip during install with `HC_INSTALL_NO_SIDEBAR=1`. Run `sh scripts/install-sidebar.sh` to install or repair.
