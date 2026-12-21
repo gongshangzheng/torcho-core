@@ -6,6 +6,8 @@ struct IdleRun {
     workspace_path: String,
     common_dir: String,
     rounds: usize,
+    lease_unique: bool,
+    write_domain_clear: bool,
 }
 
 pub(in crate::api) async fn run_list(core: Ctx<'_>, p: RunListParams) -> Result<RunListResult, RpcError> {
@@ -53,12 +55,36 @@ pub(in crate::api) async fn run_list(core: Ctx<'_>, p: RunListParams) -> Result<
             else {
                 continue;
             };
+            let lease_holder = record
+                .workspace_id
+                .as_deref()
+                .and_then(|id| st.orchestration.core.state().worktree_bindings.get(id));
+            let other_holder = st.orchestration.core.state().agents.values().any(|other| {
+                other.agent_uuid != record.run_id
+                    && record.workspace_id.is_some()
+                    && other.worktree_uuid == record.workspace_id
+            });
+            let lease_unique = lease_holder.is_some_and(|holder| holder == &record.run_id) && !other_holder;
+            let write_domain_clear = !st.orchestration.runs.runs.values().any(|active| {
+                !active.state.is_terminal()
+                    && active.run_id != record.run_id
+                    && (active.workspace_id == record.workspace_id
+                        || match (&active.claim, &record.claim) {
+                            (Some(left), Some(right)) => {
+                                crate::orchestration::retarget::claims_overlap(&left.files, &right.files)
+                                    || left.resources.iter().any(|resource| right.resources.contains(resource))
+                            }
+                            _ => false,
+                        })
+            });
             idle_runs.push(IdleRun {
                 run_id: record.run_id.clone(),
                 attempt: record.attempt,
                 workspace_path: workspace.path.clone(),
                 common_dir: workspace.common_dir.clone(),
                 rounds: record.rounds.len(),
+                lease_unique,
+                write_domain_clear,
             });
         }
         (pending_handover, views, idle_runs)
@@ -95,6 +121,7 @@ pub(in crate::api) async fn run_list(core: Ctx<'_>, p: RunListParams) -> Result<
         };
         let facts: Vec<crate::orchestration::retarget::CandidateFacts> = observed
             .iter()
+            .filter(|(candidate, _)| candidate.lease_unique && candidate.write_domain_clear)
             .filter(|(_, observation)| observation.error.is_none())
             .filter(|(candidate, _)| {
                 checkout_common.as_ref().is_none_or(|common| {

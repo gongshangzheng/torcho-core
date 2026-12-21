@@ -43,8 +43,15 @@ this guide.
   or UUID): it reuses that agent's worktree, branch and live terminal session,
   binds a new Node attempt with its own acceptance commands, and never creates a
   worktree, branch, terminal or agent; `--to` refuses `--fork`, non-idle
-  agents, non-sole write lease holders, cross-repository targets and write
-  domain conflicts without falling back to a new run.
+  agents, non-sole write lease holders, any other active write-domain or
+  workspace conflict, cross-repository targets and callers outside the final
+  resolved role's permission tier, without falling back to a new run. Retarget
+  advances the workspace capability generation and delivers the new token
+  through a private per-agent lease file under the core state directory
+  (`orchestration/leases/<agent_uuid>.json`, mode 0600); a `torcho` process
+  started from that session presents the file credential when its environment
+  generation is older, and a failure to write the lease file fails closed
+  before any node or run state exists.
 - `torcho handoff request <handoff_id> <source> <target> <node> <worktree>
   --expected-revision <n> --summary <text> --next-steps <text> --reason <text>
   --source-grant <id> --target-grant <id> --mode full_session|compact

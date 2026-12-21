@@ -20,6 +20,8 @@ struct RetargetPlan {
     address: String,
     terminal_id: u32,
     attempt: u32,
+    lease_path: PathBuf,
+    previous_lease: Option<Vec<u8>>,
 }
 
 pub(in crate::api) async fn run_retarget(
@@ -167,10 +169,8 @@ pub(in crate::api) async fn run_retarget(
         let work_role = requested_role.or(previous_work_role).unwrap_or(WorkRole::Executor);
         let roots = crate::orchestration::role_config::Roots::from_env(&checkout);
         let profile = crate::orchestration::role_config::resolve(work_role, &roots)?;
-        if requested_role.is_some()
-            && let Some(role) = caller_role
-        {
-            let role_source = "explicit --role";
+        let role_source = if requested_role.is_some() { "explicit --role" } else { "the inherited work role" };
+        if let Some(role) = caller_role {
             if let DelegationVerdict::Denied { key } = delegation_verdict(role, caller_work_role, work_role) {
                 return Err(delegation_denied_refusal(key, work_role, role_source));
             }
@@ -220,6 +220,21 @@ pub(in crate::api) async fn run_retarget(
             .max()
             .unwrap_or(0)
             + 1;
+        // Deliver the new capability generation to the reused session through its
+        // private lease file before any Node or Run state is written; a failure here
+        // fails closed with no side effects.
+        let lease_path = decision::lease_path(&core.paths.state, &agent_uuid);
+        let previous_lease = std::fs::read(&lease_path).ok();
+        decision::write_lease_credential(
+            &core.paths.state,
+            &decision::LeaseCredential {
+                agent_uuid: agent_uuid.clone(),
+                attempt: other_attempt,
+                generation: next_generation,
+                token: token_hex,
+                capability_digest: digest.clone(),
+            },
+        )?;
         let task = record_task.clone();
         let mut record = Run {
             run_id: agent_uuid.clone(),
@@ -282,8 +297,9 @@ pub(in crate::api) async fn run_retarget(
         let _ = admission_id;
         st.orchestration.runs.put(record)?;
         st.orchestration.save_dirty();
-        let _ = token_hex;
         RetargetPlan {
+            lease_path,
+            previous_lease,
             agent_uuid,
             agent_handle: agent.handle,
             node_uuid,
@@ -319,6 +335,14 @@ pub(in crate::api) async fn run_retarget(
             st.orchestration.runs.runs.remove(&(plan.agent_uuid.clone(), plan.attempt));
             st.orchestration.runs.mark_dirty();
             st.orchestration.save_dirty();
+        }
+        match &plan.previous_lease {
+            Some(bytes) => {
+                let _ = std::fs::write(&plan.lease_path, bytes);
+            }
+            None => {
+                let _ = std::fs::remove_file(&plan.lease_path);
+            }
         }
         let _ = save(core).await;
         return Err(error);

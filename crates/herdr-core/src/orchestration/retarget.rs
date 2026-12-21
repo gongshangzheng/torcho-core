@@ -96,7 +96,7 @@ pub fn decide_retarget(facts: &RetargetFacts<'_>) -> Result<RetargetTarget, RpcE
             "retarget an idle subagent of the same repository, or delegate a new run for this checkout",
         ));
     }
-    if facts.conflicting_agents.iter().any(|holder| holder == facts.agent_uuid) {
+    if !facts.conflicting_agents.is_empty() {
         return Err(RpcError::new(
             KIND_WRITE_DOMAIN,
             format!(
@@ -280,6 +280,50 @@ pub fn rank_reuse_candidates(
     ranked
 }
 
+/// Per-agent lease credential delivered to a reused session through a private
+/// file under the core state directory (0600, same trust boundary as the
+/// coordinator token file). A new process started from that session reads the
+/// newer generation and presents it as its run capability.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LeaseCredential {
+    pub agent_uuid: String,
+    pub attempt: u32,
+    pub generation: u64,
+    pub token: String,
+    pub capability_digest: String,
+}
+
+pub fn lease_path(state: &std::path::Path, agent_uuid: &str) -> std::path::PathBuf {
+    state.join(crate::orchestration::DIR).join("leases").join(format!("{agent_uuid}.json"))
+}
+
+pub fn write_lease_credential(
+    state: &std::path::Path,
+    credential: &LeaseCredential,
+) -> Result<std::path::PathBuf, RpcError> {
+    let path = lease_path(state, &credential.agent_uuid);
+    let dir = path.parent().expect("lease path has a parent");
+    let io_error = |error: std::io::Error| {
+        RpcError::new(
+            KIND_PRECONDITION,
+            format!("cannot deliver the new lease generation to {}: {error}", credential.agent_uuid),
+            "retarget fails closed unless the new capability generation can be stored securely",
+        )
+    };
+    crate::platform::private_dir(dir).map_err(io_error)?;
+    let bytes = serde_json::to_vec_pretty(credential).map_err(|error| {
+        RpcError::new(KIND_PRECONDITION, format!("cannot encode lease credential: {error}"), "retry the retarget")
+    })?;
+    let mut file = crate::platform::open_state_temp(&path).map_err(io_error)?;
+    std::io::Write::write_all(&mut file, &bytes).map_err(io_error)?;
+    Ok(path)
+}
+
+pub fn read_lease_credential(path: &std::path::Path) -> Option<LeaseCredential> {
+    let bytes = std::fs::read(path).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
 /// Observe a worktree's latest commit and recent changed paths through git.
 /// Failures degrade to an explicit reason instead of guessing values.
 pub async fn observe_worktree(path: &str) -> ObservedWorktree {
@@ -350,11 +394,20 @@ mod tests {
         assert_eq!(err.kind, KIND_MISMATCH);
         assert!(err.message.contains("repository"), "{}", err.message);
 
-        let conflict = ["agent-idle".to_string()];
+        let conflict = ["agent-other".to_string()];
         let err = decide_retarget(&RetargetFacts { conflicting_agents: &conflict, ..facts() })
-            .expect_err("write domain conflict refused");
+            .expect_err("any other active conflict is refused");
         assert_eq!(err.kind, KIND_WRITE_DOMAIN);
-        assert!(err.message.contains("agent-idle"), "{}", err.message);
+        assert!(err.message.contains("agent-other"), "{}", err.message);
+    }
+
+    #[test]
+    fn any_other_active_conflict_refuses_retarget_even_without_the_target_in_the_list() {
+        let conflicts = ["agent-a".to_string(), "agent-b".to_string()];
+        let err = decide_retarget(&RetargetFacts { conflicting_agents: &conflicts, ..facts() })
+            .expect_err("other active agents conflicting with the task must refuse");
+        assert_eq!(err.kind, KIND_WRITE_DOMAIN);
+        assert!(err.message.contains("agent-a") && err.message.contains("agent-b"), "{}", err.message);
     }
 
     #[test]
@@ -414,5 +467,26 @@ mod tests {
         assert!(extract_prompt_paths("plain words only").is_empty());
         assert!(claims_overlap(&["crates/a/**".into()], &["crates/a/src/lib.rs".into()]));
         assert!(!claims_overlap(&["crates/a/**".into()], &["crates/b/src/lib.rs".into()]));
+    }
+
+    #[test]
+    fn lease_credentials_are_written_privately_and_read_back() {
+        let dir = crate::test_tmp().join(format!("hc-lease-{}", crate::platform::random_hex()));
+        let credential = LeaseCredential {
+            agent_uuid: "agent-1".into(),
+            attempt: 2,
+            generation: 3,
+            token: "ab".repeat(32),
+            capability_digest: "cd".repeat(32),
+        };
+        let path = write_lease_credential(&dir, &credential).expect("lease credential written");
+        assert_eq!(read_lease_credential(&path), Some(credential));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let meta = std::fs::metadata(&path).expect("metadata");
+            assert_eq!(meta.permissions().mode() & 0o777, 0o600, "lease credential is private");
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

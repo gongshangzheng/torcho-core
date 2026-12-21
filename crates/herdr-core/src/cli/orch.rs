@@ -483,25 +483,43 @@ pub(super) fn with_caller(paths: &Paths, mut params: Value) -> Value {
         map.insert("caller".into(), json!(id));
     }
     let in_run = in_run_context();
+    let (lease_token, lease_generation) = effective_lease(paths);
     if let Some(map) = params.as_object_mut() {
         if map.contains_key("coordinator_token") {
             let token = if in_run { None } else { coordinator_token(paths) };
             map.insert("coordinator_token".into(), json!(token));
         }
         if map.contains_key("run_capability") {
-            map.insert("run_capability".into(), json!(env_token()));
+            map.insert("run_capability".into(), json!(lease_token));
         }
         if map.contains_key("run_generation") {
-            map.insert("run_generation".into(), json!(env_generation()));
+            map.insert("run_generation".into(), json!(lease_generation));
         }
         if map.contains_key("capability_token") && map["capability_token"].is_null() {
-            map.insert("capability_token".into(), json!(env_token()));
+            map.insert("capability_token".into(), json!(lease_token));
         }
         if map.contains_key("generation") && map["generation"].is_null() {
-            map.insert("generation".into(), json!(env_generation()));
+            map.insert("generation".into(), json!(lease_generation));
         }
     }
     params
+}
+
+/// The run capability a session process presents: its environment token and
+/// generation, superseded by the private per-agent lease file when a retarget
+/// delivered a newer generation to the same session.
+fn effective_lease(paths: &Paths) -> (Option<String>, Option<u64>) {
+    let (env_token, env_generation) = (env_token(), env_generation());
+    if let Ok(run_id) = std::env::var("TORCHO_RUN_ID")
+        && !run_id.is_empty()
+        && let Some(credential) = crate::orchestration::retarget::read_lease_credential(
+            &crate::orchestration::retarget::lease_path(&paths.state, &run_id),
+        )
+        && env_generation.is_none_or(|generation| credential.generation > generation)
+    {
+        return (Some(credential.token), Some(credential.generation));
+    }
+    (env_token, env_generation)
 }
 
 fn in_run_context() -> bool {

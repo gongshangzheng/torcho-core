@@ -12,6 +12,10 @@ use std::time::{Duration, Instant};
 const AGENT_ID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const AGENT_HANDLE: &str = "executor-1";
 const SEED_NODE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const LEASE_CONFLICT_AGENT: &str = "cccccccccccccccccccccccccccccccc";
+const WRITE_CONFLICT_AGENT: &str = "dddddddddddddddddddddddddddddddd";
+const ACTIVE_HOLDER: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+const FOREIGN_HOLDER: &str = "ffffffffffffffffffffffffffffffff";
 
 fn long_conn(s: &Session) -> Conn {
     let stream = std::os::unix::net::UnixStream::connect(s.socket()).expect("core socket");
@@ -92,6 +96,16 @@ fn idle_subagent_retarget_reuses_worktree_and_records_new_attempt_evidence() {
     let workspace_id = ws["workspace_id"].as_str().expect("workspace id").to_string();
     let workspace_path = PathBuf::from(ws["path"].as_str().expect("workspace path"));
     let repo_id = ws["repo_id"].as_str().expect("repo id").to_string();
+    let mut extra_workspaces = Vec::new();
+    for name in ["seed-ws-2", "seed-ws-3"] {
+        let made = torcho(&s, &["--json", "workspace", "create", &repo_s, name, &format!("{name}/branch"), "HEAD"]);
+        assert!(made.status.success(), "workspace create {name}: {}", String::from_utf8_lossy(&made.stderr));
+        extra_workspaces.push(serde_json::from_slice::<Value>(&made.stdout).expect("workspace json")["workspace_id"]
+            .as_str()
+            .expect("workspace id")
+            .to_string());
+    }
+    let (lease_conflict_ws, write_conflict_ws) = (extra_workspaces[0].clone(), extra_workspaces[1].clone());
     let branch_before = git(&workspace_path, &["branch", "--show-current"]);
     let stop = s.hc(&["server", "stop"]);
     assert!(stop.status.success(), "server stop: {}", String::from_utf8_lossy(&stop.stderr));
@@ -143,6 +157,66 @@ fn idle_subagent_retarget_reuses_worktree_and_records_new_attempt_evidence() {
         });
         doc["worktree_bindings"][&workspace_id] = json!(AGENT_ID);
         doc["handle_seq"]["node"] = json!(1);
+
+        for (agent, handle, worktree, claim_files) in [
+            (LEASE_CONFLICT_AGENT, "executor-2", &lease_conflict_ws, vec!["docs/**"]),
+            (WRITE_CONFLICT_AGENT, "executor-3", &write_conflict_ws, vec!["docs/**"]),
+        ] {
+            doc["agents"][agent] = json!({
+                "agent_uuid": agent,
+                "handle": handle,
+                "display_name": handle,
+                "revision": 0,
+                "state": "idle",
+                "worktree_uuid": worktree,
+                "node_queue": [],
+                "inbox": [],
+                "revocation_epoch": 0,
+                "sandbox_state": {"state": "disabled"},
+                "window_mode": "visible",
+            });
+            doc["executions"][format!("{agent}:1")] = json!({
+                "run_id": agent,
+                "attempt": 1,
+                "state": "completed",
+                "reclaim_policy": "when_done",
+                "survival": "ephemeral_parent",
+                "role": "worker",
+                "work_role": "executor",
+                "task": {"change": "", "leaf": handle, "source": "direct"},
+                "acceptance": ["true"],
+                "claim": {"scope": "proven", "files": claim_files, "resources": [], "position": null},
+                "workspace_id": worktree,
+                "repo_id": repo_id,
+                "evidence": {"recorded": false},
+                "report": {"status": "unknown", "attempt": 0},
+                "last_exit": {},
+                "created_ms": 1,
+                "updated_ms": 1,
+                "history": [],
+            });
+        }
+        doc["worktree_bindings"][&lease_conflict_ws] = json!(FOREIGN_HOLDER);
+        doc["worktree_bindings"][&write_conflict_ws] = json!(WRITE_CONFLICT_AGENT);
+        doc["executions"][format!("{ACTIVE_HOLDER}:1")] = json!({
+            "run_id": ACTIVE_HOLDER,
+            "attempt": 1,
+            "state": "active",
+            "reclaim_policy": "when_done",
+            "survival": "ephemeral_parent",
+            "role": "worker",
+            "work_role": "executor",
+            "task": {"change": "", "leaf": "active-holder", "source": "direct"},
+            "acceptance": [],
+            "claim": {"scope": "proven", "files": ["docs/guide.md"], "resources": [], "position": null},
+            "repo_id": repo_id,
+            "evidence": {"recorded": false},
+            "report": {"status": "unknown", "attempt": 0},
+            "last_exit": {},
+            "created_ms": 1,
+            "updated_ms": 1,
+            "history": [],
+        });
     });
     start(&s);
     let mut conn = long_conn(&s);
@@ -228,6 +302,25 @@ fn idle_subagent_retarget_reuses_worktree_and_records_new_attempt_evidence() {
         .clone();
     assert!(candidate["score"].as_u64().unwrap_or(0) > 0, "{candidate}");
     assert_eq!(candidate["matched_paths"], json!(["crates/a/src/lib.rs"]), "{candidate}");
+    let candidate_ids: Vec<&str> = ranked["result"]["reuse_candidates"]
+        .as_array()
+        .expect("candidates")
+        .iter()
+        .filter_map(|row| row["run_id"].as_str())
+        .collect();
+    assert_eq!(candidate_ids, vec![AGENT_ID], "lease-holder and write-domain conflicts are excluded");
+    assert!(!candidate_ids.contains(&LEASE_CONFLICT_AGENT), "non-sole lease holder excluded: {candidate_ids:?}");
+    assert!(!candidate_ids.contains(&WRITE_CONFLICT_AGENT), "active write-domain conflict excluded: {candidate_ids:?}");
+    assert!(!candidate_ids.contains(&ACTIVE_HOLDER), "non-idle candidate excluded: {candidate_ids:?}");
+    let foreign_checkout = conn.call(
+        111,
+        "run.list",
+        json!({"paths": ["crates/a/src/lib.rs"], "checkout": other.display().to_string()}),
+    );
+    assert!(
+        foreign_checkout["result"]["reuse_candidates"].as_array().is_none_or(Vec::is_empty),
+        "cross-repository candidates are excluded: {foreign_checkout}"
+    );
     let marked = conn.call(12, "run.list", json!({"paths": ["crates/a/src/lib.rs"], "independent_acceptance": true}));
     let marked_candidate = marked["result"]["reuse_candidates"]
         .as_array()
@@ -250,6 +343,7 @@ fn idle_subagent_retarget_reuses_worktree_and_records_new_attempt_evidence() {
         "{cli_listed}"
     );
 
+    let agents_before = core_state(&s)["agents"].as_object().map(|agents| agents.len());
     let workspaces_before =
         conn.call(13, "workspace.list", json!({}))["result"]["workspaces"].as_array().unwrap().len();
     let terminals_before =
@@ -280,7 +374,7 @@ fn idle_subagent_retarget_reuses_worktree_and_records_new_attempt_evidence() {
     assert_eq!(git(&workspace_path, &["branch", "--show-current"]), branch_before);
 
     let state_after = core_state(&s);
-    assert_eq!(state_after["agents"].as_object().map(|agents| agents.len()), Some(1), "no new agent");
+    assert_eq!(state_after["agents"].as_object().map(|agents| agents.len()), agents_before, "no new agent");
     assert_eq!(state_after["nodes"].as_object().map(|nodes| nodes.len()), Some(2), "new node added");
     assert_eq!(state_after["executions"][format!("{AGENT_ID}:1")]["state"], "completed", "old attempt kept");
     let new_node = state_after["nodes"]
@@ -316,5 +410,31 @@ fn idle_subagent_retarget_reuses_worktree_and_records_new_attempt_evidence() {
     assert_eq!(attempt1["state"], "completed", "{attempt1}");
     assert_ne!(attempt1["evidence"]["recorded"], true, "old attempt evidence untouched: {attempt1}");
     assert_eq!(settled["agents"][AGENT_ID]["state"], "idle", "agent returns to idle after verification");
+
+    let lease_file = s
+        .root
+        .join("state/herdr-core/test/orchestration/leases")
+        .join(format!("{AGENT_ID}.json"));
+    let credential: Value = serde_json::from_slice(&std::fs::read(&lease_file).expect("lease file delivered"))
+        .expect("lease credential json");
+    let expected_generation = attempt2["capability_generation"].as_u64().expect("attempt 2 capability generation");
+    assert!(expected_generation >= 1, "{attempt2}");
+    assert_eq!(
+        credential["generation"], expected_generation,
+        "delivered generation matches the new attempt: {credential}"
+    );
+    assert!(
+        attempt1.get("capability_generation").and_then(Value::as_u64).unwrap_or(0) < expected_generation,
+        "capability generation advanced over the prior attempt"
+    );
+    assert_eq!(credential["attempt"], 2, "{credential}");
+    assert_eq!(credential["token"].as_str().map(str::len), Some(64), "{credential}");
+    assert_eq!(credential["capability_digest"], attempt2["capability_digest"], "{credential}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&lease_file).expect("lease metadata").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "lease credential file is private");
+    }
     let _ = s.hc(&["server", "stop"]);
 }
