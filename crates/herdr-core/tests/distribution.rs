@@ -440,7 +440,13 @@ fn machine_installs_keep_the_complete_bundle_and_aliases() {
             herdr_target,
             "a fresh remote install creates the herdr-core link"
         );
-        local.json(&["machine", "update", "bare"]);
+        let out = local.hc(&["--json", "machine", "update", "bare"]);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("keeping existing") && stderr.contains(&herdr.display().to_string()),
+            "{stderr}"
+        );
         assert_eq!(hc.canonicalize().unwrap(), current.join("Contents/MacOS/herdr-core").canonicalize().unwrap());
         assert_eq!(torcho.canonicalize().unwrap(), current.join("Contents/MacOS/torcho").canonicalize().unwrap());
         assert_eq!(std::fs::read_link(&herdr).unwrap(), herdr_target, "an update keeps the herdr-core link");
@@ -461,51 +467,41 @@ fn machine_installs_keep_the_complete_bundle_and_aliases() {
 #[cfg(target_os = "macos")]
 #[test]
 fn machine_bundle_install_keeps_an_existing_herdr_core() {
-    for kind in ["file", "symlink"] {
-        let mut remote = Session::new();
-        remote.bin = remote.root.join(".local/bin/hc");
-        let mut local = Session::new();
-        let r = Releases::new(&local, THIS, &[&here()]);
-        let source = local.root.join("Torcho Core.app/Contents/MacOS/herdr-core");
-        let installed = local.root.join(".local/bin/hc");
-        std::fs::create_dir_all(installed.parent().unwrap()).unwrap();
-        let out = local
-            .program(&source)
-            .arg("--hc-install-bundle")
-            .arg(&source)
-            .arg(&installed)
-            .env("PATH", "/usr/bin:/bin")
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "local bundle install: {out:?}");
-        local.bin = installed.with_file_name("hc");
-        let bin = remote.root.join(".local/bin");
-        std::fs::create_dir_all(&bin).unwrap();
-        let entry = bin.join("herdr-core");
-        if kind == "file" {
-            std::fs::write(&entry, "user herdr-core\n").unwrap();
-        } else {
-            std::os::unix::fs::symlink("/usr/bin/true", &entry).unwrap();
-        }
-        local.env.push(("TORCHO_RELEASES_URL".into(), r.url.clone()));
-        local.env.push(fake_ssh(&local, &[("bare", &remote)]));
-        let out = local.hc(&["--json", "machine", "add", "bare", "--install"]);
-        assert!(out.status.success(), "{kind}: {}", String::from_utf8_lossy(&out.stderr));
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(
-            stderr.contains("keeping existing") && stderr.contains(&format!("{}/herdr-core", bin.display())),
-            "{kind}: {stderr}"
-        );
-        let added: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert_eq!(added["name"], "bare");
-        if kind == "file" {
-            assert!(entry.is_file() && !entry.is_symlink());
-            assert_eq!(std::fs::read_to_string(&entry).unwrap(), "user herdr-core\n");
-        } else {
-            assert_eq!(std::fs::read_link(&entry).unwrap(), Path::new("/usr/bin/true"));
-        }
-        local.json(&["machine", "rm", "bare"]);
-    }
+    let mut local = Session::new();
+    let r = Releases::new(&local, THIS, &[&here()]);
+    let source = local.root.join("Torcho Core.app/Contents/MacOS/herdr-core");
+    let installed = local.root.join(".local/bin/hc");
+    std::fs::create_dir_all(installed.parent().unwrap()).unwrap();
+    let out = local
+        .program(&source)
+        .arg("--hc-install-bundle")
+        .arg(&source)
+        .arg(&installed)
+        .env("PATH", "/usr/bin:/bin")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "local bundle install: {out:?}");
+    local.bin = installed.with_file_name("hc");
+    let mut remote = Session::new();
+    remote.bin = remote.root.join(".local/bin/hc");
+    let bin = remote.root.join(".local/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let entry = bin.join("herdr-core");
+    std::fs::write(&entry, "user herdr-core\n").unwrap();
+    local.env.push(("TORCHO_RELEASES_URL".into(), r.url.clone()));
+    local.env.push(fake_ssh(&local, &[("bare", &remote)]));
+    let out = local.hc(&["--json", "machine", "add", "bare", "--install"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("keeping existing") && stderr.contains(&format!("{}/herdr-core", bin.display())),
+        "{stderr}"
+    );
+    let added: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(added["name"], "bare");
+    assert!(entry.is_file() && !entry.is_symlink());
+    assert_eq!(std::fs::read_to_string(&entry).unwrap(), "user herdr-core\n");
+    local.json(&["machine", "rm", "bare"]);
 }
 
 #[cfg(target_os = "macos")]
@@ -655,9 +651,10 @@ fn a_bundle_install_preserves_an_unrelated_hc_symlink() {
 #[cfg(target_os = "macos")]
 #[test]
 fn a_bundle_install_keeps_an_existing_herdr_core_file_or_symlink() {
+    let fixture = Session::new();
+    let r = Releases::new(&fixture, THIS, &[&here()]);
     for kind in ["file", "symlink"] {
         let s = Session::new();
-        let r = Releases::new(&s, THIS, &[&here()]);
         let bin = s.root.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         let entry = bin.join("herdr-core");
@@ -672,6 +669,7 @@ fn a_bundle_install_keeps_an_existing_herdr_core_file_or_symlink() {
             .env("PATH", "/usr/bin:/bin")
             .env("TORCHO_RELEASES_URL", &r.url)
             .env("HC_INSTALL_DIR", &bin)
+            .env("HC_INSTALL_NO_SKILL", "1")
             .output()
             .unwrap();
         assert!(out.status.success(), "{kind}: {out:?}");
