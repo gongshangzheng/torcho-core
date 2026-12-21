@@ -159,9 +159,13 @@ pub(super) fn admit(
         if item.planner != (role == WorkRole::Planner) {
             return Err(RpcError::invalid_params("admission role flags do not match effective role"));
         }
-        if !seen.insert(item.key.clone())
-            || normalized_item.effective.worktree_uuid.as_deref() != Some(item.worktree_uuid.as_str())
-        {
+        let worktree_matches = normalized_item.effective.worktree_uuid.as_deref() == Some(item.worktree_uuid.as_str())
+            || prepared
+                .input
+                .items
+                .iter()
+                .any(|binding| binding.worktree_uuid.as_deref() == Some(item.worktree_uuid.as_str()));
+        if !seen.insert(item.key.clone()) || !worktree_matches {
             return Err(RpcError::invalid_params("admission task or worktree mismatch"));
         }
         let binding = prepared
@@ -459,7 +463,7 @@ async fn prepare_fork_targets(
             let ws_name = format!("new-{short}");
             let ws_branch = format!("torcho/new-{short}");
             let (repo, target, target_text) = {
-                let mut st = core.lock();
+                let st = core.lock();
                 let repo = st.orchestration.workspaces.repo_by_common_dir(&common).ok_or_else(|| {
                     RpcError::new(
                         crate::orchestration::workspace::KIND_NOT_REGISTERED,
@@ -511,8 +515,7 @@ async fn prepare_fork_targets(
             if let Some(last) = created.last_mut() {
                 last.3 = workspace.workspace_id.clone();
             }
-            request.input.items[index].worktree_uuid = Some(workspace.workspace_id.clone());
-            request.input.items[index].overrides.worktree_uuid = Some(workspace.workspace_id);
+            request.input.items[index].worktree_uuid = Some(workspace.workspace_id);
         }
         Ok(())
     }
@@ -593,9 +596,13 @@ fn validate_batch_configs(st: &crate::runtime::State, prepared: &PreparedBatch) 
             }
             batch::BatchExecutionTarget::Fork { .. } => (item.effective.worktree_uuid.as_deref().unwrap_or_default(), false),
             batch::BatchExecutionTarget::New => (
-                item.effective.worktree_uuid.as_deref().ok_or_else(|| {
-                    RpcError::invalid_params(format!("batch item {label} requires an existing worktree_uuid"))
-                })?,
+                item.effective
+                    .worktree_uuid
+                    .as_deref()
+                    .or_else(|| prepared.input.items.get(index).and_then(|binding| binding.worktree_uuid.as_deref()))
+                    .ok_or_else(|| {
+                        RpcError::invalid_params(format!("batch item {label} requires an existing worktree_uuid"))
+                    })?,
                 false,
             ),
         };
@@ -678,6 +685,7 @@ fn claims_conflict(left: &ClaimSnapshot, right: &ClaimSnapshot) -> Option<String
 fn validate_target_write_domains(
     st: &crate::runtime::State,
     normalized: &batch::NormalizedBatch,
+    input: &batch::BatchCommitInput,
 ) -> Result<(), RpcError> {
     let mut seen_claims: Vec<(String, ClaimSnapshot, Option<String>)> = Vec::new();
     for (index, item) in normalized.items.iter().enumerate() {
@@ -706,9 +714,16 @@ fn validate_target_write_domains(
                         "runtime node {label} claim must declare files or resources"
                     )));
                 }
-                item.effective.worktree_uuid.clone()
+                item.effective
+                    .worktree_uuid
+                    .clone()
+                    .or_else(|| input.items.get(index).and_then(|binding| binding.worktree_uuid.clone()))
             }
-            _ => item.effective.worktree_uuid.clone(),
+            _ => item
+                .effective
+                .worktree_uuid
+                .clone()
+                .or_else(|| input.items.get(index).and_then(|binding| binding.worktree_uuid.clone())),
         };
         if let Some(claim) = &item.claim {
             if let Some((other_label, other_claim, _)) = seen_claims.iter().find(|(_, other, other_serial)| {
@@ -926,6 +941,7 @@ fn stage_entities(
                 let worktree_uuid = config
                     .worktree_uuid
                     .clone()
+                    .or_else(|| binding.worktree_uuid.clone())
                     .ok_or_else(|| RpcError::invalid_params("batch item requires an existing worktree_uuid"))?;
                 let work_role = WorkRole::parse(&config.role)?;
                 let role_token = crate::orchestration::handles::role_token(work_role.name())?;
@@ -969,6 +985,7 @@ fn stage_entities(
                 })?;
                 binding.node_uuid = Some(node_uuid.clone());
                 binding.agent_uuid = Some(agent_uuid.clone());
+                binding.worktree_uuid = Some(worktree_uuid.clone());
                 binding.attempt = Some(0);
                 if let Some(task) = &task {
                     let task_key = match task {
@@ -1357,11 +1374,11 @@ async fn dispatch_prepared_with_sample(
     let reuse_switch = super::delegate::load_reuse_idle_switch(core)?;
     let (facts, holdings) = {
         let st = core.lock();
-        let replay = match st.orchestration.core.state().batches.lookup(
+        match st.orchestration.core.state().batches.lookup(
             &normalized.scope,
             normalized.content_fingerprint(),
         )? {
-            IdempotencyLookup::Hit(_) => true,
+            IdempotencyLookup::Hit(record) => return Ok(CommitOutcome::Replayed(record.clone())),
             IdempotencyLookup::InProgress(record) => return Ok(CommitOutcome::InProgress(record.clone())),
             IdempotencyLookup::Conflict { .. } => {
                 return Err(RpcError::new(
@@ -1370,12 +1387,10 @@ async fn dispatch_prepared_with_sample(
                     "use a new request_id",
                 ));
             }
-            IdempotencyLookup::Miss => false,
-        };
-        if !replay {
-            validate_batch_configs(&st, prepared)?;
-            validate_target_write_domains(&st, &normalized)?;
+            IdempotencyLookup::Miss => {}
         }
+        validate_batch_configs(&st, prepared)?;
+        validate_target_write_domains(&st, &normalized, &prepared.input)?;
         let mut facts = Facts::gather(&st, core.startup_reconciled(), now, BTreeMap::new(), &authority);
         super::delegate::apply_reuse_idle_switch(&mut facts, reuse_switch);
         let holdings = worktree_holdings(&st);

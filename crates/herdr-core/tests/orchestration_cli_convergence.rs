@@ -540,6 +540,31 @@ fn dispatch_new_without_worktree_uuid_auto_creates_and_cleans_up_on_failure() {
             })),
         "auto-created worktree is recorded: {state}"
     );
+    let replay = torcho(&s, &["--json", "dispatch", &repo_s, "req-auto-new", "--items", &items.to_string()]);
+    assert_eq!(
+        replay.status.code(),
+        Some(0),
+        "auto New replay: stdout={} stderr={}",
+        String::from_utf8_lossy(&replay.stdout),
+        String::from_utf8_lossy(&replay.stderr)
+    );
+    let replay_json: Value = serde_json::from_slice(&replay.stdout).expect("auto new replay json");
+    assert_eq!(replay_json["outcome"], "replayed", "{replay_json}");
+    assert_eq!(
+        replay_json["items"][0]["worktree_uuid"].as_str(),
+        Some(created_worktree.as_str()),
+        "replay reuses the original auto-created worktree: {replay_json}"
+    );
+    assert_eq!(
+        replay_json["items"][0]["node_uuid"].as_str(),
+        result["items"][0]["node_uuid"].as_str(),
+        "replay reuses the original node: {replay_json}"
+    );
+    assert_eq!(
+        torcho_ok(&s, &["--json", "workspace", "ls"])["workspaces"].as_array().map(|list| list.len()).unwrap_or(0),
+        workspaces_before + 1,
+        "auto New replay must not create a second worktree"
+    );
     let terminal = result["items"][0]["terminal"].as_str().unwrap_or("").to_string();
     if !terminal.is_empty() {
         s.json(&["kill", &terminal]);
