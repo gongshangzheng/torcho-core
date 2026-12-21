@@ -18,15 +18,15 @@
 - *THEN* the listing names ~herdr-core.exe~, ~torcho.exe~, ~conpty/~, ~LICENSE~, and ~THIRD-PARTY-NOTICES~
 
 ** Requirement: Public install scripts install both binaries and refresh the global skill
-~distribution/install.sh~ 与 ~distribution/install.ps1~ SHALL 默认使用 GitHub 基址、读取 ~TORCHO_RELEASES_URL~、安装核心与 ~torcho~ 并运行全局技能安装与检查。macOS 安装 ~Torcho Core.app~，只创建 ~hc~ 与 ~torcho~ 入口，不创建 ~herdr-core~ 软链，清理旧 ~herdr-core~ 软链，默认不覆盖不相关的 ~hc~ 软链或用户管理的 ~herdr-core~ 常规文件。技能刷新按既有跳过规则打印原因，失败时非零退出并报告两个二进制已就位。
+~distribution/install.sh~ 与 ~distribution/install.ps1~ SHALL 默认使用 GitHub 基址、读取 ~TORCHO_RELEASES_URL~、安装核心与 ~torcho~ 并运行全局技能安装与检查。macOS 安装 ~Torcho Core.app~ 并创建 ~hc~ 与 ~torcho~ 入口；当 ~/.local/bin/herdr-core~ 不存在时 SHALL 默认创建软链指向 ~/.local/share/torcho-core/current/Contents/MacOS/herdr-core~；若该路径已存在则 SHALL 原样保留、绝不覆盖或删除，并输出提示。默认不覆盖不相关的 ~hc~ 软链。技能刷新按既有跳过规则打印原因，失败时非零退出并报告两个二进制已就位。
 
 *** Scenario: Unix script install places torcho beside the core and passes skill check
 - *WHEN* ~distribution/install.sh~ runs against a fake release server in an isolated home with an isolated install directory
 - *THEN* the core entry, ~hc~, and ~torcho~ exist in the install directory, the global skill tree exists under the isolated home, and ~torcho skill check --global~ exits zero afterwards
 
-*** Scenario: macOS bundle install creates hc and torcho links without a herdr-core link
-- *WHEN* ~distribution/install.sh~ installs a ~Torcho Core.app~ archive in an isolated home
-- *THEN* ~$HOME/.local/share/torcho-core/active/Torcho Core.app~ exists, ~hc~ and ~torcho~ links resolve into the active bundle, and no ~$HOME/.local/bin/herdr-core~ link is created
+*** Scenario: macOS bundle install creates hc, torcho and absent herdr-core links
+- *WHEN* ~distribution/install.sh~ installs a ~Torcho Core.app~ archive in an isolated home where ~$HOME/.local/bin/herdr-core~ does not exist
+- *THEN* ~$HOME/.local/share/torcho-core/active/Torcho Core.app~ exists, ~hc~ and ~torcho~ links resolve into the active bundle, and ~$HOME/.local/bin/herdr-core~ is a symlink to ~$HOME/.local/share/torcho-core/current/Contents/MacOS/herdr-core~
 
 *** Scenario: Unrelated hc symlink is preserved by default
 - *WHEN* ~distribution/install.sh~ runs with an ~hc~ symlink that points outside the torcho-core install root
@@ -74,9 +74,9 @@ GitHub Releases macOS archives SHALL carry ad-hoc signed ~Torcho Core.app~ bundl
 - *WHEN* a user runs ~hc update --from <local herdr-core>~ against an isolated home
 - *THEN* the running core restarts on the new binary and its terminals keep running
 
-*** Scenario: Explicit bundle upgrade preserves an existing user-managed core file
-- *WHEN* a user with a regular ~herdr-core~ file runs ~hc update --from <Torcho Core.app>~
-- *THEN* the ~hc~ and ~torcho~ links point into the active bundle, no ~herdr-core~ symlink is created, and the pre-existing ~herdr-core~ regular file is not replaced by a symlink
+*** Scenario: Explicit bundle upgrade preserves an existing herdr-core path
+- *WHEN* a user with an existing ~$HOME/.local/bin/herdr-core~ file or symlink runs ~hc update --from <Torcho Core.app>~
+- *THEN* the ~hc~ and ~torcho~ links point into the active bundle, the existing ~herdr-core~ path stays untouched and is neither overwritten nor deleted, and the command prints a notice
 
 *** Scenario: Downloaded bundle verification ignores the release URL
 - *WHEN* a bundle downloaded through the manifest path is verified with an ad-hoc signature and ~TORCHO_RELEASES_URL~ points at a custom mirror

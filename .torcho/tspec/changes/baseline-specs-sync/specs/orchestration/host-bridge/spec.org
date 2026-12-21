@@ -1,12 +1,17 @@
 #+TITLE: orchestration/host-bridge Spec Delta
 
-* MODIFIED Requirements
+* REMOVED Requirements
 
 ** Requirement: The flat and grouped verb surface
+Reason: Replaced by "The converged flat and grouped verb surface without lease or delegate" so the retired lease subcommand scenario is removed.
+
+* ADDED Requirements
+
+** Requirement: The converged flat and grouped verb surface without lease or delegate
 ~torcho~ SHALL 提供当前扁平动词（~dispatch~、~ls~、~get~、~read~、~send~、~wait~、~kill~、~report~、~recover~、~graph~、~doctor~）与命令组 ~workspace~、~authority~、~decision~、~group~、~handoff~、~config~，以及离线 ~skill install|check~ 可选 ~--global~。~lease~ 组、~delegate~ 与顶层 ~batch~ 不是命令或别名；~dispatch~ 是唯一创建运行方式；单独 ~torcho --skill~ 离线打印手册并零退出。
 
 *** Scenario: Lease group and delegate are absent
-- *WHEN* a user runs ~torcho lease acquire~ or ~torcho delegate~
+- *WHEN* a user runs ~torcho lease~ or ~torcho delegate~
 - *THEN* the CLI reports that the subcommand does not exist and lists the current verbs without the removed names
 
 *** Scenario: Group carries board and lifecycle actions
@@ -21,9 +26,7 @@
 - *WHEN* a user runs ~torcho --skill~ with no core running
 - *THEN* the supervised-run manual prints as pure text, the exit code is zero, and no core connection is attempted
 
-*** Scenario: Lease group has no acquire
-- *WHEN* a user runs ~torcho lease acquire~
-- *THEN* the CLI reports that the subcommand does not exist and lists the lease commands that do
+* MODIFIED Requirements
 
 ** Requirement: Delegate runs the shipped steps in order
 ~run.delegate~ SHALL 保持为派发 RPC 方法，接受 OpenSpec 与直传两种输入，由 ~torcho dispatch~ 单次调用。服务端 SHALL 强制工作区根目录设置，在状态锁外采样并按来源取得候选，以行级 revision CAS 原子准入并把 ~Admitted~ 记录落盘到 ~core-state.json~，随后创建或复用工作区、绑定 Worktree 与终端、启动不含协调者凭证的终端，并按观察到的事实推进运行。派发入口 SHALL 在准入前解析两级角色配置并 fail-closed 拒绝非法配置，终端启动 SHALL 写入 ~torcho.*~ 标签、角色环境变量与状态目录角色说明文件。

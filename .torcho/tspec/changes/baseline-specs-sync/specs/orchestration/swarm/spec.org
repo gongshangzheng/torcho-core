@@ -1,8 +1,13 @@
 #+TITLE: orchestration/swarm Spec Delta
 
-* MODIFIED Requirements
+* REMOVED Requirements
 
 ** Requirement: Board roster and persistence layout
+Reason: Replaced by "Group board roster and persistence layout" so retired swarm command and swarm.json scenarios are removed.
+
+* ADDED Requirements
+
+** Requirement: Group board roster and persistence layout
 Group 看板 SHALL 由唯一的 ~torcho~ 核心守护进程持久化，与核心实体共享同一个单写者状态路径；每个看板 SHALL 携带成员与仅追加消息及单调递增 ~seq~。基线不再使用 ~swarm~ 作为用户命令或第二个守护进程名称：CLI 只通过 ~torcho group send|join|roster|state|wait|monitor~ 访问看板，不创建独立看板锁文件或第二个守护进程；已退役的外部 ~orch swarm~ 进程不保留兼容层。
 
 *** Scenario: Board state is owned by the single daemon
@@ -13,10 +18,7 @@ Group 看板 SHALL 由唯一的 ~torcho~ 核心守护进程持久化，与核心
 - *WHEN* 用户运行 ~torcho swarm~ 或搜索 CLI 帮助
 - *THEN* CLI 报告不存在该子命令，看板操作只出现在 ~torcho group~ 子命令下
 
-
-*** Scenario: Board file is the single persisted source
-- *WHEN* members and messages are written through swarm commands
-- *THEN* ~orchestration/swarm.json~ holds the boards map with their members and ordered messages and no separate swarm lock file or daemon is created
+* MODIFIED Requirements
 
 ** Requirement: Message append and mention extraction
 ~torcho group send~（底层看板消息追加方法）SHALL 校验 author、非空 body、kind、worktree 与成员提及规则，追加一条带下一个 ~seq~ 的消息，并确定性计算提及：~@name~ 与 ~@all~ 只在合法边界识别，忽略邮件局部粘连、大写、过长 token 与重复项，保持首次出现顺序。已登记未 ~killed~ 的 author SHALL 记录 ~last_post_seq~。

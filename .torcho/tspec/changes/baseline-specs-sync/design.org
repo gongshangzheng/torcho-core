@@ -16,7 +16,7 @@
 | ~swarm~ 命令面与外部 swarm 进程 | ~Group~ 看板与 ~torcho group~ 子命令；由同一个核心守护进程承载 | ~swarm~、~group-collaboration~ |
 | ~runs.json~、~leases.json~、~workspaces.json~ 三套表 | ~core-state.json~（~format_version = 3~）单一写者 CAS 存储；旧表文件被拒绝 | ~single-core-daemon~、~run-lifecycle~、~workspace-management~、~write-leases~ |
 | ~HC_ORCH_COORDINATOR_TOKEN~、~HC_ORCH_LEASE_*~、~HC_ORCH_WORKTREE_ROOT~ | 对外契约只使用 ~TORCHO_*~；旧名仅被防御性清除或不再读取 | ~roles-and-reports~、~workspace-management~、~host-bridge~ |
-| ~Herdr Core.app~、旧 ~herdr-core~ 入口 | ~Torcho Core.app~、~hc~ 与 ~torcho~ 入口；不创建 ~herdr-core~ 软链 | ~release-channel~ |
+| ~Herdr Core.app~、旧 ~herdr-core~ 入口 | ~Torcho Core.app~、~hc~ 与 ~torcho~ 入口；~herdr-core~ 软链仅在缺失时创建，已存在则保留并提示 | ~release-channel~ |
 | ~torcho delegate~ | ~torcho dispatch~ 是唯一派发 CLI；~run.delegate~ RPC 保留 | ~direct-delegate~、~host-bridge~、~roles-and-reports~、~role-profiles~、~workspace-management~ |
 | 每个图叶必须声明 ~:FILES:~ | 无 ~:FILES:~ 即无写域；直传必须显式声明 ~files~ 或 ~whole_repository~ | ~admission-scheduling~ |
 
@@ -49,7 +49,7 @@
 
 * Distribution and Single Daemon
 
-macOS 安装产物与活动路径为 ~Torcho Core.app~，bundle identifier 保持 ~dev.herdr.core~，bundle 内可执行文件名保持 ~herdr-core~；用户可见入口为 ~hc~ 与 ~torcho~ 软链。安装默认不创建 ~herdr-core~ 软链，旧安装器留下的 ~herdr-core~ 软链会被清理，已有不相关的 ~hc~ 软链或常规 ~herdr-core~ 文件不被默认覆盖（获准目标才更新）。跨机配对与协议名 ~herdr-*~ 保持不变。
+macOS 安装产物与活动路径为 ~Torcho Core.app~，bundle identifier 保持 ~dev.herdr.core~，bundle 内可执行文件名保持 ~herdr-core~；用户可见入口为 ~hc~ 与 ~torcho~ 软链。安装默认在 ~/.local/bin/herdr-core~ 不存在时创建软链指向 ~/.local/share/torcho-core/current/Contents/MacOS/herdr-core~；若该路径已存在则原样保留、绝不覆盖或删除，并输出提示。默认不覆盖不相关的 ~hc~ 软链。跨机配对与协议名 ~herdr-*~ 保持不变。
 
 单一守护进程：一个 ~torcho~ 核心守护进程拥有唯一单写者 CAS 存储 ~core-state.json~（~format_version = 3~），保存 ~nodes~、~agents~、~groups~、~outbox~、~worktree_bindings~、~handoffs~、~decision_trees~、~handle_seq~、~batches~ 与内嵌 executions；四个命名事务（~Admission~、~DispatchStart~、~QueueRemoval/HeadEnded~、~AgentExit~）行级 ~revision~ CAS 提交并持久化 outbox 意图。不创建第二个编排守护进程、外部 swarm 进程或独立锁文件；旧 ~runs.json~、~leases.json~、~workspaces.json~ 表述退役，旧格式文件在加载时以 ~legacy_format_refused~ 或 ~format_version_mismatch~ 拒绝并进入恢复屏障。
 

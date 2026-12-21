@@ -17,7 +17,7 @@
 - 退役 ~swarm~ 命名：面向用户与规格的看板术语统一为 ~Group~ 看板，CLI 只使用 ~torcho group~ 子命令；不再保留已退役的外部 ~orch swarm~ 进程、~torcho swarm~ 命令或独立的第二个守护进程。
 - 退役旧表文件表述：核心运行态归 ~core-state.json~（~format_version = 3~）单一写者 CAS 存储，~runs.json~、~leases.json~、~workspaces.json~ 不再作为基线契约中的事实来源，旧文件在加载时被拒绝并进入恢复屏障。
 - 退役 ~HC_ORCH_*~ 环境变量：对外契约只使用 ~TORCHO_*~ 名称；环境构造仅防御性清除旧名称，不再把任何 ~HC_ORCH_*~ 变量写成契约。
-- 退役安装产物名 ~Herdr Core.app~：macOS 安装包与活动路径改为 ~Torcho Core.app~，用户入口为 ~hc~ 与 ~torcho~，不创建 ~herdr-core~ 软链，安装默认不覆盖不相关的 ~hc~ 软链或用户已有的 ~herdr-core~ 常规文件。
+- 退役安装产物名 ~Herdr Core.app~：macOS 安装包与活动路径改为 ~Torcho Core.app~，用户入口为 ~hc~ 与 ~torcho~；安装默认在 ~/.local/bin/herdr-core~ 不存在时创建软链指向 ~/.local/share/torcho-core/current/Contents/MacOS/herdr-core~，若已存在则原样保留、绝不覆盖或删除并输出提示；默认不覆盖不相关的 ~hc~ 软链。
 - 退役 ~torcho delegate~ CLI 命令：唯一派发命令是 ~torcho dispatch~（~run.delegate~ RPC 保持），基线中的示例与要求改为 ~torcho dispatch~。
 - 退役强制 ~:FILES:~ 要求：图叶没有 ~:FILES:~ 时不声明写域且不与任何写域冲突；直传任务必须声明一种写域（~files~ 或 ~whole_repository~）；~:FILES:~ 不再是所有叶子的强制属性。
 
@@ -59,7 +59,7 @@
 - ~orchestration/write-leases~：租约表与 ~leases.json~ 退役，写域互斥由 Worktree 一对一绑定与 CAS 承担。
 - ~orchestration/host-bridge~：~torcho delegate~ 删除、~torcho dispatch~ 与 ~torcho group~ 命令面、去 ~lease~ 组与 ~Herdr Core.app~ 命名。
 - ~orchestration/direct-delegate~：直传入口改为 ~torcho dispatch~，补 ~prompt~/~cmd~ 运行期节点边界。
-- ~distribution/release-channel~：~Torcho Core.app~、~hc~/~torcho~ 入口、不覆盖 ~herdr-core~ 软链与不相关 ~hc~ 软链。
+- ~distribution/release-channel~：~Torcho Core.app~、~hc~/~torcho~ 入口、~herdr-core~ 软链仅在缺失时创建且已存在时保留不覆盖，以及不覆盖不相关 ~hc~ 软链。
 
 * Impact
 
