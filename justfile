@@ -36,7 +36,7 @@ lint:
     cargo fmt --all -- --check
     cargo deny check
     cargo clippy --locked --all-targets -- -D warnings
-    PATH="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin:$PATH" AWS_LC_SYS_PREBUILT_NASM=1 ZIG="$PWD/scripts/zig-stub.sh" CC_x86_64_pc_windows_msvc="${CC_x86_64_pc_windows_msvc:-$PWD/scripts/zig-cc-cross.sh}" AR_x86_64_pc_windows_msvc="${AR_x86_64_pc_windows_msvc:-llvm-ar}" CARGO_TARGET_DIR=target/lint-windows cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets -- -D warnings
+    PATH="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin:$PATH" AWS_LC_SYS_PREBUILT_NASM=1 ZIG="$PWD/scripts/zig-stub.sh" CC_x86_64_pc_windows_msvc="${CC_x86_64_pc_windows_msvc:-$PWD/scripts/zig-cc-cross.sh}" AR_x86_64_pc_windows_msvc="${AR_x86_64_pc_windows_msvc:-llvm-ar}" cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets -- -D warnings
 
 [windows]
 lint:
