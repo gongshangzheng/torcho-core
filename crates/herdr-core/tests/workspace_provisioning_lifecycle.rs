@@ -1,6 +1,5 @@
 use herdr_core::config::HostProvisioningRoots;
 use herdr_core::orchestration::git;
-use herdr_core::orchestration::leases::Table as LeaseTable;
 use herdr_core::orchestration::occupancy::AuthoritativeFacts;
 use herdr_core::orchestration::provisioning::{
     ENV_NPM_CACHE, ENV_NPM_PREFER_OFFLINE, ENV_NPM_STORE_DIR, ENV_PNPM_HOME, KIND_LOCKFILE_DRIFT,
@@ -339,11 +338,9 @@ async fn leased_worktree_enforces_bidirectional_one_to_one_exclusivity() {
     assert!(err.message.contains("generation=1"), "{}", err.message);
 
     // Active binding blocks removal cross-platform via preflight.
-    let leases = LeaseTable::default();
     let barrier = state_dir.join(".recovery-barrier.json");
     let remove_err = remove_workspace_with_facts(
         &mut table,
-        &leases,
         &AuthoritativeFacts::default(),
         &barrier,
         &record.workspace_id,
@@ -408,11 +405,9 @@ async fn remove_worktree_preserves_shared_and_per_task_outputs_and_blocks_reclai
         .expect("release");
 
     // Preflight passes and lists both external links in preserved.
-    let leases = LeaseTable::default();
     let barrier = state_dir.join(".recovery-barrier.json");
     let report = preflight_with_facts(
         &table,
-        &leases,
         &AuthoritativeFacts::default(),
         &barrier,
         &record.workspace_id,
@@ -427,7 +422,6 @@ async fn remove_worktree_preserves_shared_and_per_task_outputs_and_blocks_reclai
     // Removing the worktree deletes worktree dir & links while keeping shared root & per-task output intact.
     let removed = remove_workspace_with_facts(
         &mut table,
-        &leases,
         &AuthoritativeFacts::default(),
         &barrier,
         &record.workspace_id,
@@ -565,10 +559,8 @@ async fn cleanup_per_task_output_enforces_cas_refs_policy_signature_and_audits_s
             generation: record_a.generation,
         })
         .expect("release a");
-    let leases = LeaseTable::default();
     remove_workspace_with_facts(
         &mut table,
-        &leases,
         &AuthoritativeFacts::default(),
         &state_dir.join(".recovery-barrier.json"),
         &record_a.workspace_id,
