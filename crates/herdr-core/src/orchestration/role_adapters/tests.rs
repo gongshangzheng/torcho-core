@@ -162,3 +162,82 @@ fn permission_prompt_renders_one_way_from_snapshot_and_separates_identity_prompt
     assert!(rendered.contains("可申请（ask）：worktree:merge_remove (*)"));
     assert!(rendered.contains("禁止（deny，不可申请）：git:push (*)"));
 }
+
+fn session_ref(agent: &str, native_session_id: &str) -> SessionRef {
+    SessionRef {
+        agent: agent.into(),
+        native_session_id: native_session_id.into(),
+        provider: "anthropic".into(),
+        model: "claude-opus-4-1".into(),
+        account_home: "/home/can/.claude".into(),
+    }
+}
+
+#[test]
+fn session_ref_round_trips_and_rejects_blank_agent_kind() {
+    let value = session_ref("claude", "sess-123");
+    let json = serde_json::to_value(&value).expect("serialize");
+    assert_eq!(
+        json,
+        serde_json::json!({
+            "agent": "claude",
+            "native_session_id": "sess-123",
+            "provider": "anthropic",
+            "model": "claude-opus-4-1",
+            "account_home": "/home/can/.claude",
+        })
+    );
+    let back: SessionRef = serde_json::from_value(json).expect("deserialize");
+    assert_eq!(back, value);
+    assert!(value.validate().is_ok());
+
+    let blank = SessionRef { agent: "   ".into(), ..value.clone() };
+    assert_eq!(blank.validate().unwrap_err().kind, "invalid_params");
+
+    let missing = serde_json::from_value::<SessionRef>(serde_json::json!({
+        "agent": "claude",
+        "native_session_id": "sess-123",
+        "provider": "anthropic",
+        "model": "claude-opus-4-1",
+    }));
+    assert!(missing.is_err(), "every session field is required");
+}
+
+#[test]
+fn fork_args_for_claude_resumes_the_native_session_and_never_rewrites_model() {
+    let plain = ForkLaunch { source: session_ref("claude", "sess-123"), through: None };
+    let args = fork_args("claude", &plain).expect("claude fork");
+    assert_eq!(args, vec!["--resume", "sess-123", "--fork-session"]);
+    assert!(!args.iter().any(|arg| arg == "--model" || arg == "--provider"));
+
+    let through = ForkLaunch { source: session_ref("claude", "sess-123"), through: Some("turn-7".into()) };
+    let args = fork_args("claude", &through).expect("claude fork through");
+    assert_eq!(args, vec!["--resume", "sess-123", "--fork-session", "--resume-session-at", "turn-7"]);
+    assert!(!args.iter().any(|arg| arg == "--model" || arg == "--provider"));
+}
+
+#[test]
+fn fork_args_for_pi_passes_only_the_session_file() {
+    let mut source = session_ref("pi", "/var/tmp/pi/sessions/pi-1.jsonl");
+    source.provider = "openai".into();
+    source.model = "gpt-5.5".into();
+    let launch = ForkLaunch { source, through: Some("ignored-by-pi".into()) };
+    let args = fork_args("pi", &launch).expect("pi fork");
+    assert_eq!(args, vec!["--fork", "/var/tmp/pi/sessions/pi-1.jsonl"]);
+    assert!(!args.iter().any(|arg| arg == "--model" || arg == "--provider"));
+}
+
+#[test]
+fn fork_args_leaves_protocol_agents_without_argv_and_refuses_unknown_agents() {
+    let protocol = ForkLaunch { source: session_ref("codex", "thread-1"), through: None };
+    for agent in ["codex", "opencode", "acp"] {
+        assert_eq!(fork_args(agent, &protocol).expect("protocol fork has no argv"), Vec::<String>::new());
+    }
+    let unknown = ForkLaunch { source: session_ref("gemini", "g-1"), through: None };
+    let err = fork_args("gemini", &unknown).unwrap_err();
+    assert_eq!(err.kind, KIND_FORK_UNSUPPORTED);
+    assert!(err.message.contains("gemini"));
+
+    let blank = ForkLaunch { source: session_ref("  ", "s-1"), through: None };
+    assert_eq!(fork_args("claude", &blank).unwrap_err().kind, "invalid_params");
+}

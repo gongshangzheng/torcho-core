@@ -60,6 +60,7 @@ mod tests {
                     sandbox_state: EnforcementState::Disabled,
                     window_mode: AgentWindowMode::Headless,
                     terminal_address: None,
+                    session: None,
                 },
             );
             store.state_mut().nodes.insert(

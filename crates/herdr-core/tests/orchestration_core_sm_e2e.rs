@@ -55,6 +55,7 @@ fn seed_core_state(s: &Session) {
         sandbox_state: EnforcementState::Disabled,
         window_mode: AgentWindowMode::Visible,
         terminal_address: None,
+        session: None,
     };
     store.insert_agent(mk_agent("parent-1", AgentState::Ready, None)).unwrap();
     store.insert_agent(mk_agent("child-1", AgentState::Active, Some("parent-1"))).unwrap();

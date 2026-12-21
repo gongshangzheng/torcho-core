@@ -235,6 +235,7 @@ impl CoreStore {
                 sandbox_state: EnforcementState::Disabled,
                 window_mode: init.window_mode,
                 terminal_address: None,
+                session: None,
             })?;
         } else {
             let target = self

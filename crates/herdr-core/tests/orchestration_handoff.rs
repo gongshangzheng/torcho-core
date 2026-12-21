@@ -111,6 +111,7 @@ fn write_core_state_fixture(s: &Session, workspace_id: &str) {
             sandbox_state: EnforcementState::Disabled,
             window_mode: AgentWindowMode::Visible,
             terminal_address: Some("t1".into()),
+            session: None,
         })
         .unwrap();
     let mut value = serde_json::to_value(store.state()).unwrap();

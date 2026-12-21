@@ -3,6 +3,7 @@
 //! evaluator. Contains no IO, clocks, process spawning, or production callers.
 
 use crate::orchestration::decision_tree::DecisionCursor;
+use crate::orchestration::role_adapters::SessionRef;
 use crate::orchestration::sandbox::EnforcementState;
 use crate::rpc::RpcError;
 use schemars::JsonSchema;
@@ -497,6 +498,18 @@ pub struct AgentRow {
     pub window_mode: AgentWindowMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal_address: Option<String>,
+    /// Native session identity written by dispatch and `--fork` dispatch; read-only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionRef>,
+}
+
+impl AgentRow {
+    pub fn validate_session(&self) -> Result<(), RpcError> {
+        match &self.session {
+            Some(session) => session.validate(),
+            None => Ok(()),
+        }
+    }
 }
 
 fn default_enforcement_state() -> EnforcementState {

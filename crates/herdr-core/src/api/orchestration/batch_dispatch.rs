@@ -335,6 +335,7 @@ fn stage_entities(
             sandbox_state: EnforcementState::Disabled,
             window_mode: AgentWindowMode::Visible,
             terminal_address: None,
+            session: None,
         })?;
         binding.node_uuid = Some(node_uuid.clone());
         binding.agent_uuid = Some(agent_uuid.clone());

@@ -905,6 +905,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                 sandbox_state: crate::orchestration::sandbox::EnforcementState::Disabled,
                 window_mode,
                 terminal_address: None,
+                session: None,
             })?;
         }
         if !st.orchestration.core.state().nodes.contains_key(&run_id) {

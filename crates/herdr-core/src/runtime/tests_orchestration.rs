@@ -640,6 +640,7 @@ fn a_finish_releases_a_handoff_source_after_observed_exit() {
                 sandbox_state: EnforcementState::Disabled,
                 window_mode: AgentWindowMode::Visible,
                 terminal_address: Some(address),
+                session: None,
             })
             .unwrap();
         st.orchestration.core.state_mut().worktree_bindings.insert("wt".into(), "source".into());
@@ -767,6 +768,7 @@ fn startup_reconciles_unknown_batch_launches_from_reserved_terminals() {
                     sandbox_state: EnforcementState::Disabled,
                     window_mode: AgentWindowMode::Visible,
                     terminal_address: None,
+                    session: None,
                 })
                 .unwrap();
         }

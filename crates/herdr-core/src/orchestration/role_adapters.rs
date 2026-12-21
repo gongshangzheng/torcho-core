@@ -4,7 +4,41 @@
 mod pi;
 
 use crate::orchestration::authority::{EffectivePermissionSnapshot, PermissionTier};
+use crate::rpc::RpcError;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+
+pub const KIND_FORK_UNSUPPORTED: &str = "fork_unsupported";
+
+/// Native session identity copied onto an `AgentRow` and read by `--fork`,
+/// Handoff Mode A, and `compact_control`. `agent` names the agent kind whose
+/// adapter produced this session and must not be blank.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SessionRef {
+    pub agent: String,
+    pub native_session_id: String,
+    pub provider: String,
+    pub model: String,
+    pub account_home: String,
+}
+
+impl SessionRef {
+    pub fn validate(&self) -> Result<(), RpcError> {
+        if self.agent.trim().is_empty() {
+            return Err(RpcError::invalid_params("session agent kind must not be blank"));
+        }
+        Ok(())
+    }
+}
+
+/// Source session plus the optional fork cut point passed to `fork_args`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForkLaunch {
+    pub source: SessionRef,
+    pub through: Option<String>,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Invocation<'a> {
@@ -60,6 +94,34 @@ pub fn render_permission_prompt(snapshot: &EffectivePermissionSnapshot, identity
     out.push_str(&format!("- 可申请（ask）：{}\n", join_or_none(&ask)));
     out.push_str(&format!("- 禁止（deny，不可申请）：{}\n", join_or_none(&deny)));
     out
+}
+
+/// Fork arguments appended to the launch argv for the agents whose fork is
+/// argv-shaped. Codex, OpenCode, and ACP fork through their own protocol
+/// calls and add no argv; model and provider flags are never emitted.
+pub fn fork_args(agent: &str, launch: &ForkLaunch) -> Result<Vec<String>, RpcError> {
+    launch.source.validate()?;
+    match agent.trim() {
+        "claude" => {
+            let mut args = vec![
+                "--resume".to_string(),
+                launch.source.native_session_id.clone(),
+                "--fork-session".to_string(),
+            ];
+            if let Some(through) = launch.through.as_deref() {
+                args.push("--resume-session-at".to_string());
+                args.push(through.to_string());
+            }
+            Ok(args)
+        }
+        "pi" => pi::fork_args(&launch.source),
+        "codex" | "opencode" | "acp" => Ok(Vec::new()),
+        other => Err(RpcError::new(
+            KIND_FORK_UNSUPPORTED,
+            format!("agent {other:?} does not support fork"),
+            "fork only from an agent kind with native fork support",
+        )),
+    }
 }
 
 #[cfg(test)]

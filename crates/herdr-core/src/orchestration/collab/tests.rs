@@ -34,6 +34,7 @@ fn sample_agent(id: &str, state: AgentState) -> AgentRow {
         sandbox_state: EnforcementState::Disabled,
         window_mode: AgentWindowMode::Visible,
         terminal_address: None,
+        session: None,
     }
 }
 

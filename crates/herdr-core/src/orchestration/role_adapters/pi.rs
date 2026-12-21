@@ -1,3 +1,4 @@
+use crate::rpc::RpcError;
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
@@ -72,6 +73,15 @@ fn auto_args(tokens: &[&str], role_file: Option<&Path>, skills: &[PathBuf]) -> V
 
 fn is_pi(program: &str) -> bool {
     Path::new(program).file_name().is_some_and(|name| name == "pi")
+}
+
+/// `--fork <session file>`: Pi's native session id is resolved to the session
+/// file path, and no model or provider flag is ever emitted.
+pub(super) fn fork_args(session: &super::SessionRef) -> Result<Vec<String>, RpcError> {
+    if session.native_session_id.trim().is_empty() {
+        return Err(RpcError::invalid_params("pi fork requires a session file path"));
+    }
+    Ok(vec!["--fork".to_string(), session.native_session_id.clone()])
 }
 
 pub(super) fn adapt_argv(argv: &[String], role_file: Option<&Path>, skills: &[PathBuf]) -> Option<Vec<String>> {

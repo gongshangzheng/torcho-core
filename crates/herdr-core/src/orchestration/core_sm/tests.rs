@@ -263,6 +263,7 @@ fn sample_agent(id: &str, parent: Option<&str>) -> AgentRow {
         sandbox_state: EnforcementState::Disabled,
         window_mode: AgentWindowMode::default(),
         terminal_address: None,
+        session: None,
     }
 }
 
@@ -372,4 +373,37 @@ fn decision_cursor_blocks_execution_events_and_terminal_abort_clears_it() {
         assert!(row.wait.is_none());
         assert!(row.decision_cursor.is_none());
     }
+}
+
+#[test]
+fn agent_row_session_is_optional_round_trips_and_rejects_blank_agent() {
+    let mut row = sample_agent("session-agent", None);
+    let value = serde_json::to_value(&row).expect("serialize");
+    assert!(value.get("session").is_none(), "session is skipped when None: {value}");
+    let back: AgentRow = serde_json::from_value(value).expect("deserialize");
+    assert_eq!(back.session, None);
+    assert!(row.validate_session().is_ok());
+
+    let mut legacy = serde_json::to_value(&row).expect("serialize");
+    legacy.as_object_mut().expect("object").remove("session");
+    let parsed: AgentRow = serde_json::from_value(legacy).expect("legacy agents default to None");
+    assert_eq!(parsed.session, None);
+
+    let session = SessionRef {
+        agent: "claude".into(),
+        native_session_id: "sess-123".into(),
+        provider: "anthropic".into(),
+        model: "claude-opus-4-1".into(),
+        account_home: "/home/can/.claude".into(),
+    };
+    row.session = Some(session.clone());
+    let value = serde_json::to_value(&row).expect("serialize");
+    assert_eq!(value["session"]["native_session_id"], "sess-123");
+    let back: AgentRow = serde_json::from_value(value).expect("deserialize");
+    assert_eq!(back.session, Some(session));
+    assert!(back.validate_session().is_ok());
+
+    let mut blank = row.clone();
+    blank.session.as_mut().unwrap().agent = "  ".into();
+    assert_eq!(blank.validate_session().unwrap_err().kind, "invalid_params");
 }

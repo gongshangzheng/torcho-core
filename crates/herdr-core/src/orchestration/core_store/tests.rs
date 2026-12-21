@@ -47,6 +47,7 @@ fn agent(id: &str, state: AgentState, parent: Option<&str>, worktree: Option<&st
         sandbox_state: EnforcementState::Disabled,
         window_mode: AgentWindowMode::Visible,
         terminal_address: None,
+        session: None,
     }
 }
 

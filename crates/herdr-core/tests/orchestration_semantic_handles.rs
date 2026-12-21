@@ -29,6 +29,7 @@ fn agent(id: &str, handle: String, parent: Option<&str>, state: AgentState) -> A
         sandbox_state: EnforcementState::Disabled,
         window_mode: AgentWindowMode::Visible,
         terminal_address: None,
+        session: None,
     }
 }
 
