@@ -1,0 +1,95 @@
+#+TITLE: Spec Delta — distribution/torcho-app
+
+* ADDED Requirements
+
+** Requirement: torcho-app is an independent repository forked from herdr-app
+~torcho-app~ SHALL be an independent Git repository forked from ~herdrdev/herdr-app~ at base commit ~11ca88ff7f968cf7bb6503b9707893ebb7b53bef~ under Apache-2.0. The fork SHALL keep the upstream ~LICENSE~, NOTICE and third-party license files, and SHALL record the base commit in its documentation. ~torcho-app~ SHALL NOT be vendored into ~torcho-core~.
+
+*** Scenario: Fork baseline is recorded and licensed
+- *WHEN* the ~torcho-app~ repository is created from the upstream base
+- *THEN* its documentation names commit ~11ca88ff7f968cf7bb6503b9707893ebb7b53bef~ as the fork base, and ~LICENSE~ plus the third-party license files are present unchanged
+
+*** Scenario: torcho-core does not carry torcho-app sources
+- *WHEN* the ~torcho-core~ worktree is inspected after this change
+- *THEN* no ~torcho-app~ application source or bundle exists under ~torcho-core~, and only planning documents and the removal of the old sidebar layer appear there
+
+** Requirement: torcho-app uses its own name, icon and configuration root
+~torcho-app~ SHALL use the display and executable name ~torcho-app~, the macOS bundle name ~torcho-app.app~, and the configuration root ~${TORCHO_APP_CONFIG_DIR:-$HOME/.config/torcho-app}~. It SHALL NOT read ~HERDR_APP_CONFIG_DIR~, probe ~$HOME/.config/herdr-app~, or provide a ~herdr-app~ alias or compatibility launcher.
+
+*** Scenario: Configuration root is resolved from TORCHO_APP_CONFIG_DIR
+- *WHEN* ~torcho-app~ starts with ~TORCHO_APP_CONFIG_DIR~ set to a custom directory
+- *THEN* it reads and writes its configuration only under that directory and ignores any ~HERDR_APP_CONFIG_DIR~ value
+
+*** Scenario: Default configuration root is torcho-app specific
+- *WHEN* ~torcho-app~ starts with ~TORCHO_APP_CONFIG_DIR~ unset
+- *THEN* it resolves its configuration root to ~$HOME/.config/torcho-app~ and creates it on first write
+
+*** Scenario: torcho-app and herdr-app coexist without shared state
+- *WHEN* ~torcho-app~ and ~herdr-app~ are both installed on one machine and both run
+- *THEN* each application reads and writes only its own configuration root, and neither blocks nor overwrites the other's files
+
+** Requirement: Brand assets inside torcho-app are Torcho assets
+Brand assets referenced by the application, including the welcome image used by the sidebar, SHALL be Torcho assets shipped in the ~torcho-app~ repository.
+
+*** Scenario: No herdr welcome image remains
+- *WHEN* the ~torcho-app~ bundle assets are listed
+- *THEN* the sidebar welcome image is a Torcho asset and no file named ~herdr.png~ is referenced by the bundled sidebar mod
+
+** Requirement: The torcho sidebar presets ship inside torcho-app as the built-in default layout
+The sidebar mod ~sheet-side-roles~, the layout ~main-roles~ and the ~layouts.main-roles~ settings entry SHALL live in the ~torcho-app~ repository and be bundled as the built-in default layout. ~torcho-app~ SHALL write them into its configuration root on first start as an overridable snapshot.
+
+*** Scenario: First start installs the built-in sidebar preset
+- *WHEN* ~torcho-app~ starts with an empty ~torcho-app~ configuration root
+- *THEN* the configuration root contains the sidebar mod files, ~layouts/main-roles.json~, and the ~layouts.main-roles~ settings entry, and the default layout applies
+
+*** Scenario: User edits survive as an overridable snapshot
+- *WHEN* a user edits the deployed sidebar mod in the ~torcho-app~ configuration root and restarts the application
+- *THEN* the user's copy remains in place and the application does not overwrite it from the bundle
+
+** Requirement: Mod and layout API semantics stay equal to upstream
+The bundled mod loader in ~torcho-app~ SHALL keep the upstream semantics for loading, cloning and opening mods and layouts, including ~mod.open~, ~mod.clone~, ~layout.switch~ and ~layout.clone~.
+
+*** Scenario: A cloned layout keeps working
+- *WHEN* a user clones the built-in ~main-roles~ layout with ~layout.clone~ and switches to the clone
+- *THEN* the clone is created under the ~torcho-app~ configuration root and becomes the active layout
+
+** Requirement: The built-in sidebar preset has no external source or validator
+The bundled sidebar preset SHALL NOT depend on ~$HOME/MyConf/agents/herdr-app~. ~torcho-app~ SHALL NOT call an external ~herdr-app check~ or ~herdr-app layout.switch~ command to install or validate it.
+
+*** Scenario: No MyConf or herdr-app dependency remains
+- *WHEN* the ~torcho-app~ source tree and bundle manifest are inspected
+- *THEN* they contain no reference to ~MyConf/agents/herdr-app~ and no invocation of the ~herdr-app~ executable for sidebar installation or validation
+
+** Requirement: torcho-app uses its own macOS bundle identifier
+~torcho-app~ SHALL use its own macOS bundle identifier, defaulting to ~dev.torcho.app~, distinct from the ~dev.herdr.*~ identifiers of ~herdr-core~ and ~herdr-app~. Development builds SHALL sign with a stable local identity so macOS keeps privacy grants across rebuilds.
+
+*** Scenario: Bundle identity is independent of dev.herdr.core
+- *WHEN* a ~torcho-app~ macOS bundle is built
+- *THEN* its bundle identifier is ~dev.torcho.app~, or another identifier confirmed at release stage, and is not ~dev.herdr.core~
+
+*** Scenario: Public archives carry quarantine handling documentation
+- *WHEN* a public ~torcho-app~ macOS archive is documented
+- *THEN* the documentation names the ~xattr -dr com.apple.quarantine~ command and the stable signing identity route
+
+** Requirement: torcho-app release documentation names the TCC re-grant requirement
+The ~torcho-app~ release documentation SHALL state that changing the bundle identifier makes macOS treat ~torcho-app~ as a new application, so users grant TCC permissions again. The choice between a local self-signed identity and an Apple Developer identity SHALL be confirmed at release stage.
+
+*** Scenario: Release documentation names the TCC re-grant requirement
+- *WHEN* the ~torcho-app~ release documentation is read
+- *THEN* it states that permissions must be granted again after the identifier change
+
+** Requirement: Bot region and live-task-graph view stay outside the MVP behind reserved slots
+The ~torcho-app~ MVP SHALL NOT implement the ~torcho-bot-architect~ Bot region or the ~web/live-task-graph~ view. ~torcho-app~ SHALL reserve one documented host extension slot for both and SHALL NOT add core RPC endpoints, bundled web view assets or a second graph data model.
+
+*** Scenario: MVP build exposes no Bot region or task graph view
+- *WHEN* a ~torcho-app~ MVP build is inspected
+- *THEN* it contains no Bot list, status or control interface, no bundled ~live-task-graph~ frontend assets, and no HTTP or HTML endpoint added to ~herdr-core~
+
+*** Scenario: Reserved extension slot is documented
+- *WHEN* the ~torcho-app~ extension boundary documentation is read
+- *THEN* it names the reserved Bot region slot and the reserved local web view slot as post-MVP work tied to ~torcho-bot-architect~ and the read-only bridge contract
+
+* Boundaries
+
+- ~torcho-app~ 不提供从 ~herdr-app~ 配置根到 ~torcho-app~ 配置根的自动迁移或回退读取。
+- ~torcho-app~ 的源码树结构在阶段 1 创建独立仓库后校正任务路径，本规格的行为要求不变。

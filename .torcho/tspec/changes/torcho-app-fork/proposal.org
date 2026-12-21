@@ -5,7 +5,16 @@
 
 ~torcho-core~ 当前只提供终端运行时与 CLI，桌面入口依赖外部维护的 ~herdr-app~（仓库 ~herdrdev/herdr-app~，本机安装版本 ~0.1.21~，位于 ~/.local/bin/herdr-app~）。~herdr-app~ 的配置根固定为 ~${HERDR_APP_CONFIG_DIR:-$HOME/.config/herdr-app}~，安装脚本与组件状态以“Herdr Desktop 侧边栏”命名，并依赖本机 ~myconf~ 导出的快照；其名称、图标与默认布局不受 ~torcho~ 控制。后续 ~torcho-bot-architect~ 的常驻 ~Bot~ 区域与 ~web/live-task-graph~ 的任务图视图都需要一个由本仓自行发布、可承载 Torcho 品牌与扩展区域的桌面宿主。缺少自有 fork 时，这两类界面只能反向修改第三方上游或依赖本机 dotfiles 快照，无法形成可发布的安装包与许可证边界。
 
-因此本 Change 以独立子变更 ~torcho-app-fork~ 讨论 fork ~herdr-app~ 为 ~torcho-app~ 的边界、兼容方式、预留区域与分阶段路线。本阶段遵守规划门禁，仅创建 ~.openspec.yaml~（临时 ~skip_specs: true~）与本 ~proposal.org~，不编写 ~design.org~、~specs/~ 或 ~tasks.org~，不修改任何生产代码，不执行任何 Cargo 命令。
+因此本 Change 以独立子变更 ~torcho-app-fork~ 定义 fork ~herdr-app~ 为 ~torcho-app~ 的边界、兼容方式、预留区域与分阶段路线。本阶段只落盘规划工件（~proposal.org~、~design.org~、~specs/~、~tasks.org~），不修改任何业务代码、脚本或打包资源，不执行任何 Cargo 命令。
+
+* 已批准决定
+
+主人已拍板以下三项，本 Change 的 design、spec 与 tasks 按此固化，不再保留备选：
+
+- 独立仓库：~torcho-app~ 作为独立 Git 仓库与独立发布流水线维护，不并入 ~torcho-core~ 作为子目录；fork 基线为 ~herdrdev/herdr-app~ 的 ~master~ 提交 ~11ca88ff7f968cf7bb6503b9707893ebb7b53bef~（Apache-2.0）。
+- 独立配置根：~torcho-app~ 使用 ~${TORCHO_APP_CONFIG_DIR:-$HOME/.config/torcho-app}~，不复用 ~HERDR_APP_CONFIG_DIR~ 或 ~$HOME/.config/herdr-app~；~torcho-app~ 与已安装的 ~herdr-app~ 可同时存在于同一台机器，两者读写各自配置根。
+- MVP 范围：~torcho-app~ 的 MVP 只包含重命名、品牌与图标替换、独立配置根、内置侧边栏格式与对接 ~torcho-core~ 的既有终端能力；~Bot~ 区域与 ~web/live-task-graph~ 视图不进入 MVP，只在宿主中预留扩展点与边界。
+- 不保留历史兼容：侧边栏预设完整迁入 ~torcho-app~；~torcho-core~ 删除侧边栏注入层（~packaging/herdr-sidebar~、~scripts/install-sidebar.sh~、~scripts/install-sidebar.ps1~ 与 ~config.rs~ 中 ~herdr-sidebar~ 注入及状态核查逻辑），并清理安装器、归档、手册与测试中的引用，保持 ~torcho-core~ 轻量。
 
 * 只读核查结论
 
@@ -24,6 +33,7 @@
 - ~scripts/install-sidebar.sh~ 第 86 行以 ~${HERDR_APP_CONFIG_DIR:-$HOME/.config/herdr-app}~ 为部署根，第 216 行定义 ~herdr_app()~ 包装并以 ~HERDR_APP_HOME="$root"~ 调用外部 ~herdr-app layout.switch main-roles~ 与 ~herdr-app check <mod>~（第 217-250 行）；~scripts/install-sidebar.ps1~ 第 295、437-471 行在 Windows 上写入 ~\.config\herdr-app~ 并执行同一组 ~herdr-app~ 调用。
 - ~scripts/install-local.sh~ 第 95-107 行封装 ~Herdr Core.app~ 并签名 ~dev.herdr.core~ 与 ~dev.herdr.torcho~，第 126 行调用 ~install-sidebar.sh~；~distribution/install.sh~ 第 92-155 行校验 ~dev.herdr.core~ 标识并解包 ~install-sidebar.sh~ 与 ~herdr-sidebar~ 资源；~scripts/package~ 第 21-28 行把两者打入发布归档；~scripts/rollback-local.sh~ 第 57-62 行按侧边栏备份恢复。
 - 打包资源位于 ~packaging/herdr-sidebar/~，其 ~README.md~ 记录快照来源为本机 dotfiles ~~/MyConf/agents/herdr-app/~；模组 ~packaging/herdr-sidebar/mods/sheet-side-roles/main.js~ 第 40 行直接引用应用内图片 ~frame/welcome/herdr.png~，作为侧边栏欢迎区域的品牌图案。
+- ~scripts/install-sidebar.sh~ 只读取 ~HERDR_APP_CONFIG_DIR~；本仓不存在任何 ~torcho-app~ 相关代码、环境变量或检测分支（~rg -n 'torcho-app'~ 仅命中 ~.torcho/tspec/changes/~ 下的文档）。
 - macOS 侧：~distribution/macos-Info.plist~ 固定 ~CFBundleIdentifier~ 为 ~dev.herdr.core~、~CFBundleName~ 为 ~Herdr Core~；~scripts/mac-bundle~ 支持以第三参数替换标识符；~scripts/mac-sign~ 要求以稳定标识与签名团队保持隐私授权；~distribution/macos-entitlements.plist~ 已声明 dyld 环境变量、Apple Events 自动化、音频输入、摄像头、通讯录、日历与照片库权限；~distribution/macos-signing.md~ 记录本地自签身份 ~Torcho Local Dev~、GitHub Releases 临时签名且不公证、以及“技能步骤调用已安装副本以避免构建目录触发 TCC 提示”的既有做法。~distribution/macos-signing.md~ 未定义 ~torcho-app~ 的独立标识、公证流程或 TCC 重置策略。
 
 ** 后续关联变更
@@ -36,46 +46,51 @@
 ** fork 目标命名 torcho-app
 
 - 目标仓库与产物命名统一为 ~torcho-app~：应用显示名 ~torcho-app~，可执行文件名 ~torcho-app~，macOS 包名 ~torcho-app.app~，配置根默认值 ~${TORCHO_APP_CONFIG_DIR:-$HOME/.config/torcho-app}~。名称替换是一次性的 fork 提交，不保留 ~herdr-app~ 别名或兼容启动器。
-- 品牌资源替换：应用图标、欢迎图与侧边栏引用的 ~frame/welcome/herdr.png~ 替换为 Torcho 资源；标识符由 ~dev.herdr.*~ 迁移到独立前缀（候选 ~dev.torcho.app~，见 Open Questions）。
+- 品牌资源替换：应用图标、欢迎图与侧边栏引用的 ~frame/welcome/herdr.png~ 替换为 Torcho 资源；macOS 包标识符使用独立于 ~dev.herdr.*~ 的前缀（推荐默认 ~dev.torcho.app~，待发布阶段确认）。
 - 侧边栏自定义格式内置为默认布局：当前由 ~packaging/herdr-sidebar/~ 快照与 ~install-sidebar.sh~ 外挂部署的 ~mods/sheet-side-roles~、~layouts/main-roles.json~、~settings.json~ 的 ~layouts.main-roles~ 条目，在 ~torcho-app~ 内作为随包内置的默认格式提供，不再依赖本机 ~~/MyConf/agents/herdr-app/~ 快照或 ~herdr-app check~ 这一外部校验步骤；侧边栏模组使用的 API 面保持与上游模组模型一致。
 - 许可证与归属：fork 保留上游 Apache-2.0 许可与 NOTICE 义务，在 ~torcho-app~ 仓内记录上游 commit 与后续同步基线。
 
-** torcho-core 保持对 herdr-app 的单向兼容
+** torcho-core 删除侧边栏注入层，不保留历史兼容
 
-- ~torcho-core~ 继续按现有方式适配 ~herdr-app~ 的下载、配置与侧边栏部署：~sidebar_root()~ 的 ~HERDR_APP_CONFIG_DIR~ 优先与 ~$HOME/.config/herdr-app~ 回退、~install-sidebar.sh~ / ~install-sidebar.ps1~ 的部署根与 ~herdr-app layout.switch~ / ~herdr-app check~ 调用、~packaging/herdr-sidebar/~ 资源、~herdr-sidebar~ 组件记录与回滚路径全部保持不变。
-- 兼容为单向：~torcho-core~ 不感知、不探测、不强绑 ~torcho-app~；~torcho-app~ 通过已有公开 RPC/CLI 与 ~torcho-core~ 交互，必要时由 ~torcho-app~ 自身适配 ~herdr-app~ 时代的环境变量与布局接口，不反向要求 ~torcho-core~ 增加 ~torcho-app~ 分支。是否允许 ~torcho-app~ 复用 ~HERDR_APP_CONFIG_DIR~ 名称或改用独立变量由 ~torcho-app~ 提案自行决定，~torcho-core~ 侧不新增第二套配置根逻辑。
-- 本阶段不承诺把侧边栏内置化同步回 ~torcho-core~ 的 ~packaging/herdr-sidebar/~；两份产物在 fork 后各自由所属仓库维护。
+- 侧边栏预设（~packaging/herdr-sidebar~、~sheet-side-roles~、~main-roles~）完整迁入 ~torcho-app~ 作为内置默认布局；~torcho-core~ 删除 ~packaging/herdr-sidebar~、~scripts/install-sidebar.sh~、~scripts/install-sidebar.ps1~，以及 ~crates/herdr-core/src/cli/config.rs~ 中的 ~herdr-sidebar~ 组件与注入、启停、状态核查逻辑（~sidebar_root~、~sidebar_row~、~sidebar_present~、~sidebar_assets~、~sidebar_matches~、~enable_sidebar~、~disable_sidebar~）和 ~crates/herdr-core/src/skill/sidebar.md~ 手册。
+- 安装器、打包、发布工作流、回滚脚本、手册、README、skills 与测试中的侧边栏条目与断言一并删除；发布归档不再携带 ~install-sidebar.sh~、~install-sidebar.ps1~ 或 ~herdr-sidebar~ 资源，~HC_INSTALL_NO_SIDEBAR~、~HERDR_SIDEBAR_BUNDLE~、~HERDR_APP_CONFIG_DIR~ 不再出现在 ~torcho-core~ 中。
+- 不保留任何兼容注入层、环境变量回退或隐藏开关；~herdr-app~ 只作为外部工具在文档中保留一句独立指引（其安装与使用不属于 ~torcho-core~ 职责），~torcho-core~ 不读取其配置根、不调用其可执行文件、不检测其是否存在。
 
 ** 与 torcho-bot-architect 的 Bot 区域边界
 
 - ~torcho-app~ 只是 ~torcho-bot-architect~ 所述外部宿主之一。常驻 ~Bot~ 身份、~Principal::Agent~ 绑定、~PermissionGrant~ 授权与衰减、~Group~ 群主语义与审计记录仍由 ~torcho-core~ 持有；~torcho-app~ 只通过公开 RPC/CLI 呈现与操作，不绕过权限表写入核心状态。
-- ~torcho-app~ 预留独立 ~Bot~ 区域作为宿主侧界面槽位（列表、状态、绑定 ~Group~、启停/归档入口），与内置侧边栏格式并列为宿主扩展点；该区域不在本 Change 内实现，其数据契约、是否进入 MVP 见 Open Questions，并随 ~torcho-bot-architect~ 的设计结论收敛。
+- ~torcho-app~ 在 MVP 中只预留独立 ~Bot~ 区域作为宿主侧界面槽位（列表、状态、绑定 ~Group~、启停/归档入口）与预留的只读 RPC 订阅边界；该区域的实现、数据契约与交互细节留到后续阶段，并随 ~torcho-bot-architect~ 的设计结论收敛。
 
 ** 与 web/live-task-graph 视图的预留边界
 
 - ~web/live-task-graph~ 保持独立 MIT 许可工作区与只读 ~bridge-server~ 服务边界，~herdr-core~ 不内嵌 HTTP 或 HTML 端点；~torcho-app~ 只作为视图宿主，通过本地只读桥接地址嵌入或打开任务图视图，不把前端源码并入 ~torcho-app~ 仓库，也不在 ~torcho-app~ 内维护第二套图数据模型。
-- ~torcho-app~ 侧仅预留一个可承载本地 web 视图的容器/入口（例如面板或独立窗口槽位）与桥接地址配置位，具体嵌入形态留待后续设计。
+- ~torcho-app~ 在 MVP 中只预留一个可承载本地 web 视图的容器/入口与桥接地址配置位，不在 MVP 中实现嵌入形态；具体形态留待后续设计。
 
 ** 分阶段实施路线
 
-1. 阶段 0（本 Change）：只读调研与提案定稿，确认上游仓、许可证归属、发布渠道、签名与 TCC 处理、Bot 区域是否进入 MVP。
+1. 阶段 0（本 Change）：完成只读调研、提案、设计与 delta specs，拆出叶任务并确认剩余推荐默认值。
 2. 阶段 1：在独立仓库创建 ~torcho-app~ fork，一次性重命名与应用标识替换（名称、图标、欢迎图、配置根、macOS plist 与签名标识），保留上游许可证与 NOTICE；建立与上游 ~master~ 的同步基线。
-3. 阶段 2：把侧边栏自定义格式内置为默认布局，去掉对 ~~/MyConf/agents/herdr-app/~ 快照与外部 ~herdr-app check~ 的依赖；确认 ~torcho-app~ 与现有 ~herdr-app~ 安装可共存或明确替换关系。
-4. 阶段 3：建立 ~torcho-app~ 的发布渠道与签名/公证流程，验证 macOS TCC 授权在重装与升级后的行为。
-5. 阶段 4：预留并接入 ~Bot~ 区域与 ~web/live-task-graph~ 视图容器，按 ~torcho-bot-architect~ 与桥接契约结论落地。
+3. 阶段 2：把侧边栏自定义格式内置为默认布局，去掉对 ~~/MyConf/agents/herdr-app/~ 快照与外部 ~herdr-app check~ 的依赖；验证与现有 ~herdr-app~ 安装的并存。
+4. 阶段 3：建立 ~torcho-app~ 的独立发布流水线与签名/公证流程，验证 macOS TCC 授权在重装与升级后的行为。
+5. 阶段 4（非 MVP）：接入 ~Bot~ 区域与 ~web/live-task-graph~ 视图容器，按 ~torcho-bot-architect~ 与桥接契约结论落地。
 
 * Impact
 
-本阶段仅新增 ~.torcho/tspec/changes/torcho-app-fork/.openspec.yaml~ 与 ~proposal.org~，不修改任何业务代码、脚本、打包资源或 OpenRPC 快照，不执行 Cargo 构建，不触碰 ~master~。后续阶段将引入独立 ~torcho-app~ 仓库或子项目与新的签名标识，~torcho-core~ 侧的现有 ~herdr-app~ 安装与侧边栏路径在阶段 1-4 均保持行为不变。
+本阶段仅新增与更新 ~.torcho/tspec/changes/torcho-app-fork/~ 下的规划文档（~.openspec.yaml~、~proposal.org~、~design.org~、~specs/~、~tasks.org~），不修改任何业务代码、脚本、打包资源或 OpenRPC 快照，不执行 Cargo 构建，不触碰 ~master~。后续阶段将在独立 ~torcho-app~ 仓库实施品牌与侧边栏内置化，并在 ~torcho-core~ 删除侧边栏注入层；这是主人“不保留历史兼容、保持轻量”决定的直接结果，~torcho-core~ 不再提供任何 ~herdr-app~ 侧边栏部署能力。
+
+* 推荐默认值（待发布阶段确认）
+
+以下决定不属于主人已拍板范围，本 Change 给出明确推荐默认值并按此编写 design 与 specs；发布阶段若主人另行裁定，只修改对应 spec 与叶任务，不改变已批准决定：
+
+- 签名与公证：默认沿用本仓 ~distribution/macos-signing.md~ 的既有两条路线——本机开发使用本地自签身份 ~Torcho Local Dev~，公开发布使用临时签名但不公证，包标识符取 ~dev.torcho.app~；若后续申请 Apple Developer 身份并公证，只需在发布阶段替换签名脚本与说明，不改 MVP 行为。
+- 侧边栏内置程度：默认保留模组加载、克隆与 ~mod.open~ / ~layout.clone~ 语义，内置的 ~sheet-side-roles~ 作为可被用户覆盖的出厂模组快照，并在首次启动时写入配置根而非硬编码进可执行文件。
+- 配置根迁移：默认不提供从 ~herdr-app~ 配置根到 ~torcho-app~ 配置根的自动迁移或回退读取；用户如需沿用侧边栏设置，由文档说明手工复制，避免双真源。
+- 上游同步策略：默认以补丁序列加提交说明维护品牌与配置根替换，上游 ~master~ 更新后人工 rebase，并在 ~torcho-app~ 的 ~README~ 记录当前基线 commit。
+- 第三方图标许可：默认保留上游图标集及其 ~LICENSES.md~ 与 LICENSE 文件，Torcho 自有图标单独放置并登记来源。
 
 * Open Questions
 
-- 上游仓确认：~torcho-app~ 是否以 ~herdrdev/herdr-app~ 的公开 ~master~（Apache-2.0，当前 HEAD ~11ca88ff~）作为 fork 上游，还是继续沿用本仓已跟踪的 ~herdr-core~ 上游节奏？fork 后是否需要持续 rebase 上游，同步周期与责任人如何约定？
-- 许可证与归属：~torcho-app~ 内是否保留完整上游 ~LICENSE~、~NOTICE~ 与逐文件归属说明，第三方图标集（当前 ~/.config/herdr-app/icons~ 含 LobeHub、Lucide、oh-my-pi 等许可文件）如何随 fork 迁移与替换？
-- 发布渠道：~torcho-app~ 是作为独立 GitHub 仓库与独立发布流水线发布，还是随 ~torcho-core~ 的 release 附加产物？是否复用 ~gongshangzheng/torcho-core~ 的 tag 与 GitHub Releases 流程，是否需要独立的 ~install.sh~ / 安装器？
-- 签名与 macOS TCC 处理：~torcho-app~ 使用独立签名标识（候选 ~dev.torcho.app~）还是延续 ~dev.herdr.*~？是否申请 Apple Developer 身份并公证，还是沿用本地自签 ~Torcho Local Dev~ 与临时签名方案？TCC 授权（摄像头、音频输入、通讯录、日历、照片、Apple Events、辅助功能）是否全部继承，还是按最小权限裁剪？从 ~herdr-app~ 迁移到 ~torcho-app~ 后已有 TCC 授权需重新授予，是否需要迁移说明？
-- 配置根与共存：~torcho-app~ 是否复用 ~HERDR_APP_CONFIG_DIR~ 与 ~$HOME/.config/herdr-app~ 以便直接继承现有侧边栏与模组，还是使用独立的 ~TORCHO_APP_CONFIG_DIR~ / ~$HOME/.config/torcho-app~ 并要求一次性迁移？与已安装的 ~herdr-app~ 是否允许同时存在？
-- 侧边栏内置程度：内置的自定义格式是否保留模组加载与克隆语义（~layout.clone~、~mod.clone~、~mod.open~），内置的 ~sheet-side-roles~ 是否仍然是可覆盖的模组快照，还是成为不可删除的应用默认布局？
-- Bot 区域是否放 MVP：~torcho-app~ 的最小可用版本是否只包含重命名、图标、内置侧边栏与 ~torcho-core~ 既有 RPC 终端能力，把 ~Bot~ 区域与 ~web/live-task-graph~ 视图留到后续阶段，还是把二者之一纳入 MVP 以验证双端协同？
-- 窗口与 ~Bot~ 区域的共存形态：~Bot~ 区域作为内置侧边栏的固定分区、独立面板还是独立窗口，与 ~web/live-task-graph~ 视图容器是否共享同一宿主扩展点？
-- 上游同步策略：~torcho-app~ 的品牌与配置根替换如何组织为可重复应用的补丁序列，以便在上游 ~master~ 更新后重新 rebase 而不丢失内置侧边栏与 ~Bot~ 区域预留？
+- 上游仓确认：fork 基线已定为 ~herdrdev/herdr-app~ 的 ~11ca88ff~（Apache-2.0）；~torcho-app~ 独立仓库的托管位置与名称（例如 ~gongshangzheng/torcho-app~）由谁创建，上游同步周期与责任人如何约定？
+- 发布渠道：~torcho-app~ 独立发布流水线是否沿用 ~gongshangzheng/torcho-core~ 的 tag 与 GitHub Releases 约定（~latest.json~、~manifest.json~、~install.sh~ / ~install.ps1~ 结构），还是使用独立的版本号与安装器？该问题在阶段 3 确认。
+- 签名与 macOS TCC 处理：发布阶段是否申请 Apple Developer 身份并公证，是否维持全部 TCC 权限继承（摄像头、音频输入、通讯录、日历、照片、Apple Events）还是按最小权限裁剪？从 ~herdr-app~ 迁移到 ~torcho-app~ 后已有 TCC 授权需重新授予，迁移说明的措辞在阶段 3 确认。
+- 窗口与 ~Bot~ 区域的共存形态（阶段 4）：~Bot~ 区域作为内置侧边栏的固定分区、独立面板还是独立窗口，与 ~web/live-task-graph~ 视图容器是否共享同一宿主扩展点？

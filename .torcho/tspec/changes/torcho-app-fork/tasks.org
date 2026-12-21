@@ -1,0 +1,107 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+#+DESCRIPTION: item 184 实施任务清单（torcho-app-fork）。独立 torcho-app 仓库与 torcho-core 删除侧边栏注入层并行推进；torcho-app/ 前缀路径位于独立 torcho-app 仓库，不在本工作树内。
+* TODO Wave 0: 所有者确认与外部仓创建
+:PROPERTIES:
+:ID: 0f2077af-0841-4f0a-8e12-33677c333a99
+:END:
+确认发布阶段默认值并创建独立 torcho-app 仓库，为后续所有叶子解除阻塞。
+** TODO 确认待发布默认值并创建 torcho-app 独立仓库
+:PROPERTIES:
+:ID: 5cbf8c87-1580-4fc2-9a8f-143a13d9a4df
+:FILES: .torcho/tspec/changes/torcho-app-fork/proposal.org,.torcho/tspec/changes/torcho-app-fork/design.org
+:END:
+向主人确认 proposal.org 中标注“待发布阶段确认”的推荐默认值（本地自签与临时签名、侧边栏出厂快照可覆盖、不做配置根迁移、上游补丁式同步），并在确认后创建独立 torcho-app 仓库（fork 自 herdrdev/herdr-app 的 11ca88ff7f968cf7bb6503b9707893ebb7b53bef，保留 LICENSE 与 NOTICE）。将仓库地址与确认结果回填到 design.org；本叶子只改规划文档，不改业务代码。
+*** Acceptance Criteria
+主人对推荐默认值给出确认或修正并记录在 proposal.org；torcho-app 独立仓库地址记录在 design.org 且该仓库包含基线 commit 11ca88ff7f968cf7bb6503b9707893ebb7b53bef 的 LICENSE 与 NOTICE。
+* TODO Wave 1: torcho-core 删除侧边栏注入层（2 路文件互斥，可并行）
+:PROPERTIES:
+:ID: c50abfd5-7c97-4fd1-9c11-faae74e086a4
+:END:
+2.1 删除注入代码与打包资源，2.2 清理安装、打包与回滚流程中的侧边栏步骤。两者写域不相交，可并行推进；Rust 构建遵守 shared-cargo 串行约束。
+** TODO 删除侧边栏注入代码、手册与打包资源
+:PROPERTIES:
+:ID: f46f45dc-a2da-4c71-9ae2-178144026368
+:DEPENDS_ON: 5cbf8c87-1580-4fc2-9a8f-143a13d9a4df
+:FILES: crates/herdr-core/src/cli/config.rs,crates/herdr-core/src/skill/mod.rs,crates/herdr-core/src/skill/sidebar.md,packaging/herdr-sidebar,scripts/install-sidebar.sh,scripts/install-sidebar.ps1
+:RESOURCES: shared-cargo
+:END:
+从 crates/herdr-core/src/cli/config.rs 删除 Kind::Sidebar 组件、sidebar_row、sidebar_present、sidebar_root、sidebar_assets、sidebar_matches、enable_sidebar、disable_sidebar 及回滚日志中的 herdr-sidebar 记录；删除 crates/herdr-core/src/skill/mod.rs 中的 SIDEBAR 与 SIDEBAR_PATH 常量及 crates/herdr-core/src/skill/sidebar.md；删除 packaging/herdr-sidebar 整目录、scripts/install-sidebar.sh 与 scripts/install-sidebar.ps1。不新增替代环境变量或兼容分支。
+*** Acceptance Criteria
+cargo test -p herdr-core --lib cli 通过且 config 组件清单不再包含 herdr-sidebar；仓库中 packaging/herdr-sidebar、scripts/install-sidebar.sh、scripts/install-sidebar.ps1 已不存在，crates/herdr-core/src 下无 HC_INSTALL_NO_SIDEBAR、HERDR_SIDEBAR_BUNDLE、HERDR_APP_CONFIG_DIR 与 herdr-app 引用。
+** TODO 清理安装器、发布归档与回滚流程中的侧边栏步骤
+:PROPERTIES:
+:ID: 697b6bcf-0b1c-4383-9682-901070c9b528
+:DEPENDS_ON: 5cbf8c87-1580-4fc2-9a8f-143a13d9a4df
+:FILES: scripts/install-local.sh,scripts/install-local.ps1,scripts/rollback-local.sh,scripts/package,distribution/install.sh,distribution/install.ps1,.github/workflows/release.yml
+:END:
+从 scripts/install-local.sh、scripts/install-local.ps1、scripts/rollback-local.sh、scripts/package、distribution/install.sh、distribution/install.ps1 与 .github/workflows/release.yml 移除 install-sidebar 脚本、herdr-sidebar 资源条目与 HC_INSTALL_NO_SIDEBAR 分支；发布归档只携带 herdr-core、torcho、conpty（Windows）、LICENSE 与 THIRD-PARTY-NOTICES；保留 herdr-core 与 torcho 的安装、签名与回滚路径不变。
+*** Acceptance Criteria
+sh -n scripts/install-local.sh scripts/package distribution/install.sh scripts/rollback-local.sh 语法检查通过；上述文件中无 install-sidebar、herdr-sidebar、HC_INSTALL_NO_SIDEBAR 匹配；scripts/package 与 .github/workflows/release.yml 的归档清单独占 herdr-core、torcho、conpty、LICENSE、THIRD-PARTY-NOTICES。
+* TODO Wave 2: torcho-core 测试与手册清理
+:PROPERTIES:
+:ID: 584ec663-8e14-48a3-bb23-d981f2dcac85
+:END:
+单叶子，依赖 Wave 1 的两个叶子完成。
+** TODO 清理侧边栏测试并更新手册与 README
+:PROPERTIES:
+:ID: 589f5300-694e-4661-8be2-fff327bc5434
+:DEPENDS_ON: f46f45dc-a2da-4c71-9ae2-178144026368, 697b6bcf-0b1c-4383-9682-901070c9b528
+:FILES: crates/herdr-core/tests/sidebar_install.rs,crates/herdr-core/tests/sidebar_install_windows.rs,crates/herdr-core/tests/config_cli.rs,crates/herdr-core/tests/cli_docs.rs,crates/herdr-core/tests/distribution.rs,crates/herdr-core/tests/skill.rs,crates/herdr-core/src/skill/supervision.md,README.md,skills/herdr-core/SKILL.md,skills/torcho/SKILL.md
+:RESOURCES: shared-cargo
+:END:
+删除 crates/herdr-core/tests/sidebar_install.rs 与 crates/herdr-core/tests/sidebar_install_windows.rs；从 config_cli.rs 删除 herdr-sidebar 组件与 enable/disable 用例，从 cli_docs.rs 删除侧边栏指针断言，从 distribution.rs 删除侧边栏归档断言，从 skill.rs 删除侧边栏技能断言；从 crates/herdr-core/src/skill/supervision.md、README.md、skills/herdr-core/SKILL.md 与 skills/torcho/SKILL.md 删除侧边栏部署说明，仅保留一句 herdr-app 为独立外部工具的指引。不修改业务代码与 Schema。
+*** Acceptance Criteria
+cargo test -p herdr-core --test config_cli --test cli_docs --test distribution --test skill 全部通过；仓库测试、手册、README 与 skills 下无 sidebar 部署说明、HC_INSTALL_NO_SIDEBAR、HERDR_APP_CONFIG_DIR 或 sheet-side-roles 匹配。
+* TODO Wave 3: torcho-app 独立仓 fork 基线与品牌替换
+:PROPERTIES:
+:ID: ba933902-183d-4bab-87be-23d9eae7de94
+:END:
+单叶子，在独立 torcho-app 仓完成 fork 基线与一次性品牌、名称、图标与配置根替换。
+** TODO 创建 torcho-app fork 并替换名称、图标与配置根
+:PROPERTIES:
+:ID: 984b3bfe-6ac3-455b-94fc-182dd5f49e3d
+:DEPENDS_ON: 589f5300-694e-4661-8be2-fff327bc5434
+:FILES: torcho-app/Cargo.toml,torcho-app/README.md,torcho-app/assets/icon.png,torcho-app/assets/frame/welcome/torcho.png,torcho-app/src/config.rs,torcho-app/packaging/macos/Info.plist
+:RESOURCES: shared-cargo
+:END:
+在独立 torcho-app 仓库以 herdrdev/herdr-app 的 11ca88ff 为基线完成 fork（保留 LICENSE 与全部第三方许可文件），把显示名、可执行名与包名替换为 torcho-app 与 torcho-app.app，欢迎图替换为 Torcho 资产，配置根改为 $(TORCHO_APP_CONFIG_DIR 或 $HOME/.config/torcho-app)，macOS 包标识符改为 dev.torcho.app，并在 README.md 记录基线 commit 与上游同步约定。不读取 HERDR_APP_CONFIG_DIR 或 $HOME/.config/herdr-app，不保留 herdr-app 别名或兼容启动器。
+*** Acceptance Criteria
+在隔离配置根下运行 torcho-app --version 输出 torcho-app 名称成功；TORCHO_APP_CONFIG_DIR 指向临时目录时配置文件只写入该目录，设置 HERDR_APP_CONFIG_DIR 时不被读取；packaging/macos/Info.plist 的 CFBundleIdentifier 为 dev.torcho.app 且 CFBundleName 为 torcho-app；README.md 记录基线 commit 11ca88ff7f968cf7bb6503b9707893ebb7b53bef 与 LICENSE 存在。
+* TODO Wave 4: torcho-app 内置侧边栏、预留扩展点与发布流程（3 路文件互斥，可并行）
+:PROPERTIES:
+:ID: f062a844-4d62-4a21-97bb-fdc738a5d352
+:END:
+3.2 内置侧边栏预设，3.3 预留 Bot 区域与任务图视图扩展点，3.4 建立独立发布与签名流程。三者写域不相交，均依赖 3.1。
+** TODO 将侧边栏预设迁入 torcho-app 作为内置默认布局
+:PROPERTIES:
+:ID: 21b6d463-ef34-49d1-bd6e-ff88dcf5599a
+:DEPENDS_ON: 984b3bfe-6ac3-455b-94fc-182dd5f49e3d
+:FILES: torcho-app/sidebar/mods/sheet-side-roles/main.js,torcho-app/sidebar/mods/sheet-side-roles/sidebar.js,torcho-app/sidebar/mods/sheet-side-roles/roles-model.js,torcho-app/sidebar/layouts/main-roles.json,torcho-app/sidebar/settings-fragment.json
+:RESOURCES: shared-cargo
+:END:
+把 torcho-core 的 packaging/herdr-sidebar 预设（mods/sheet-side-roles 全部运行时文件、layouts/main-roles.json 与 settings-fragment.json 的 layouts.main-roles 条目）完整迁入 torcho-app 仓库并在打包时随应用内置；首次启动写入 TORCHO_APP_CONFIG_DIR 指向的配置根作为可覆盖快照，保留模组加载、克隆与 mod.open、layout.clone、layout.switch 语义；删除 MyConf 快照来源与外部 herdr-app check、herdr-app layout.switch 调用。
+*** Acceptance Criteria
+空 TORCHO_APP_CONFIG_DIR 下首次启动 torcho-app 后，配置根包含 mods/sheet-side-roles 文件、layouts/main-roles.json 与 settings.json 的 layouts.main-roles 条目且不调用 herdr-app 可执行文件；用户修改该快照后重启不被覆盖；torcho-app 源码与打包清单中无 MyConf/agents/herdr-app 与 herdr-app check 引用。
+** TODO 预留 Bot 区域与 live-task-graph 视图扩展点（非 MVP）
+:PROPERTIES:
+:ID: e1d2fb5e-dba5-4bae-871f-50570634199d
+:DEPENDS_ON: 984b3bfe-6ac3-455b-94fc-182dd5f49e3d
+:FILES: torcho-app/src/extensions/mod.rs,torcho-app/src/extensions/bot_region.rs,torcho-app/src/extensions/task_graph.rs,torcho-app/docs/extensions.md
+:RESOURCES: shared-cargo
+:END:
+在 torcho-app 中新增宿主扩展槽位模块与文档，声明 Bot 区域槽位与本地 web 视图容器槽位及其只读边界（数据契约留给 torcho-bot-architect，视图经由 web/live-task-graph 的只读桥接地址）；MVP 不实现 Bot 列表、状态、控制界面，不内嵌 live-task-graph 前端构建产物，不新增核心 RPC 或图数据模型。
+*** Acceptance Criteria
+MVP 构建产物中不存在 Bot 列表、状态或控制界面与 live-task-graph 前端资源，herdr-core 未新增 HTTP 或 HTML 端点；docs/extensions.md 明确两个预留槽位为 post-MVP 并指向 torcho-bot-architect 与只读桥接契约。
+** TODO 建立 torcho-app 独立发布与签名流程
+:PROPERTIES:
+:ID: a59862a7-cdba-460d-a8d6-8f2c0bf741d0
+:DEPENDS_ON: 984b3bfe-6ac3-455b-94fc-182dd5f49e3d
+:FILES: torcho-app/.github/workflows/release.yml,torcho-app/scripts/install.sh,torcho-app/docs/signing.md,torcho-app/docs/macos-tcc.md
+:RESOURCES: shared-cargo
+:END:
+在 torcho-app 仓库建立独立发布工作流与安装脚本，产物为 torcho-app 可执行文件与 macOS torcho-app.app；macOS 默认本地自签身份用于开发构建、临时签名用于公开归档，标识符 dev.torcho.app，不公证；文档写明 xattr -dr com.apple.quarantine 处理、稳定标识保留 TCC 授权以及切换标识后需重新授予权限；发布渠道与是否申请 Apple Developer 身份待阶段 3 确认。
+*** Acceptance Criteria
+torcho-app 的发布工作流在无签名凭据时仍能产出临时签名归档并退出 0；docs/signing.md 与 docs/macos-tcc.md 包含 xattr -dr com.apple.quarantine、dev.torcho.app 与 TCC 重新授予说明；归档清单不含 install-sidebar 或 herdr-sidebar 条目。

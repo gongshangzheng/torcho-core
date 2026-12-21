@@ -1,0 +1,85 @@
+#+TITLE: torcho-app-fork 设计（item 184）
+#+LANGUAGE: zh-CN
+
+本设计承接 ~proposal.org~ 的已批准决定与 ~specs/~ 下的 delta specs。所有路径相对 ~torcho-core~ 仓库根目录，除非以 ~torcho-app/~ 开头（表示独立 ~torcho-app~ 仓库内的路径，见下）。
+
+* 已批准决定与推荐默认值
+
+主人已拍板并固化到 spec 的决定：
+
+- 独立仓库：~torcho-app~ 为独立 Git 仓库，fork 基线为 ~herdrdev/herdr-app~ 的 ~master~ 提交 ~11ca88ff7f968cf7bb6503b9707893ebb7b53bef~，许可证 Apache-2.0。
+- 独立配置根：~${TORCHO_APP_CONFIG_DIR:-$HOME/.config/torcho-app}~，与 ~herdr-app~ 的 ~${HERDR_APP_CONFIG_DIR:-$HOME/.config/herdr-app}~ 完全分离，两个应用可在同一台机器并存。
+- MVP 范围：只包含重命名、品牌与图标替换、独立配置根、内置侧边栏预设、以及对接 ~torcho-core~ 的既有终端能力；~Bot~ 区域与 ~web/live-task-graph~ 视图不进入 MVP，仅预留扩展点。
+- 不保留历史兼容：侧边栏预设完整迁入 ~torcho-app~ 作为内置默认布局；~torcho-core~ 删除侧边栏注入层（~packaging/herdr-sidebar~、~scripts/install-sidebar.sh~、~scripts/install-sidebar.ps1~ 以及 ~crates/herdr-core/src/cli/config.rs~ 中 ~herdr-sidebar~ 组件与注入/状态核查逻辑），并清理安装器、发布归档、回滚、手册与测试中的引用。~torcho-core~ 不保留对她的任何兼容注入路径。
+
+以下为推荐默认值，待发布阶段确认；若主人另行裁定，只修改对应 spec 与叶任务：
+
+- 签名与公证：开发期沿用本地自签身份 ~Torcho Local Dev~；公开发布使用临时签名但不公证；macOS 包标识符取 ~dev.torcho.app~。
+- 侧边栏内置程度：保留模组加载、克隆与 ~mod.open~ / ~layout.clone~ 语义；出厂 ~sheet-side-roles~ 是可被用户覆盖的模组快照，首次启动时写入 ~torcho-app~ 配置根，不硬编码进可执行文件。
+- 不提供从 ~herdr-app~ 配置根到 ~torcho-app~ 配置根的自动迁移或回退读取；文档说明手工复制的做法。
+- 上游同步以补丁序列加提交说明维护，上游 ~master~ 更新后人工 rebase，并在 ~torcho-app~ 仓库记录当前基线 commit。
+
+* 独立仓 fork 基线
+
+- 上游：~herdrdev/herdr-app~，公开仓库，默认分支 ~master~，HEAD 基线提交 ~11ca88ff7f968cf7bb6503b9707893ebb7b53bef~，许可证 Apache-2.0。
+- ~torcho-app~ 仓库保留上游 ~LICENSE~ 与全部 NOTICE / 第三方许可文件，在本机安装观察到的资产包括 ~icons/LICENSES.md~、~icons/LICENSE-LobeHub.txt~、~icons/LICENSE-Lucide.txt~、~icons/LICENSE-oh-my-pi.txt~；新增的 Torcho 图标单独登记来源。
+- fork 后不追踪上游远程的历史提交语义，只在 ~torcho-app~ 仓库的 ~README~ 或维护文档中记录基线 commit 与同步补丁约定；禁止向 ~herdrdev/herdr-app~ 推送。
+- 本规划文档不包含 ~torcho-app~ 仓库的具体源码树结构；~tasks.org~ 中 ~torcho-app/~ 前缀的 ~:FILES:~ 是相对于 ~torcho-app~ 仓库根的目标路径，在 ~torcho-core~ 的工作树中不存在，也不参与 ~torcho-core~ 的写租约匹配（写租约只匹配实际存在的仓库相对路径）。
+
+* 品牌、名称、图标与配置根替换清单
+
+以下清单是本机仓库与已安装 ~herdr-app 0.1.21~ 观察到的替换锚点，用于阶段 1 的叶任务：
+
+- 应用名与可执行名：~herdr-app~ 改为 ~torcho-app~；macOS 包名 ~torcho-app.app~；配置模板文件名沿用上游模式（本机为 ~/.config/herdr-app/herdr.d.ts~ 与 ~gpui-kit.d.ts~），迁移后写入 ~torcho-app~ 配置根。
+- macOS 包元数据：~CFBundleName~ 由 ~Herdr Core~ 类命名改为 ~torcho-app~，~CFBundleIdentifier~ 使用 ~dev.torcho.app~。本仓 ~distribution/macos-Info.plist~ 的 ~dev.herdr.core~ 属于 ~herdr-core~ 运行时，不被 ~torcho-app~ 复用。
+- 配置根：新增 ~TORCHO_APP_CONFIG_DIR~，默认 ~$HOME/.config/torcho-app~；~torcho-app~ 不读取 ~HERDR_APP_CONFIG_DIR~，不探测 ~$HOME/.config/herdr-app~。
+- 图标与欢迎区域：打包资源 ~frame/welcome/herdr.png~（被 ~packaging/herdr-sidebar/mods/sheet-side-roles/main.js~ 第 40 行引用）替换为 Torcho 图案；应用图标、~icons/~ 下默认工具图标沿用上游集合并保留许可文件。
+- 主题与默认设置：~torcho-app~ 首次启动写入自己的 ~settings.json~、~layouts/~ 与 ~mods/~ 到 ~$HOME/.config/torcho-app~，不读取 ~herdr-app~ 的已有配置。
+
+* 内置侧边栏预设
+
+现有 ~torcho-core~ 侧边栏注入层的全部行为在 fork 后归属 ~torcho-app~：
+
+- 迁入内容：~packaging/herdr-sidebar/mods/sheet-side-roles/~ 下全部运行时文件（~main.js~、~sidebar.js~、~agents.js~、~agent-colors.js~、~agent-status.js~、~links.js~、~menus.js~、~nest-menu.js~、~park.js~、~roles-model.js~、~row-menu.js~、~sort-menu.js~、~spaces.js~、~mod.json~、~jsconfig.json~）、~packaging/herdr-sidebar/layouts/main-roles.json~ 与 ~packaging/herdr-sidebar/settings-fragment.json~。
+- 去 MyConf 依赖：删除 ~packaging/herdr-sidebar/README.md~ 中记录的 ~~/MyConf/agents/herdr-app/~ 快照来源与 resync 流程；~torcho-app~ 仓库内的侧边栏预设是真源。
+- 去外部校验步骤：~torcho-app~ 不再调用外部 ~herdr-app check <mod>~ 与 ~herdr-app layout.switch main-roles~；模组校验与默认布局选择由 ~torcho-app~ 自身的加载器完成，且保留 ~mod.open~、~mod.clone~、~layout.clone~、~layout.switch~ 等模组 API 语义。
+- 部署方式：预设随 ~torcho-app~ 应用包内置，首次启动写入配置根并参与用户可覆盖的模组快照；不再由 ~torcho-core~ 的安装脚本复制。
+
+* torcho-core 侧的删除清单与边界
+
+本仓删除对象（用于 tasks.org 叶任务的文件互斥划分）：
+
+- 代码与资源：~crates/herdr-core/src/cli/config.rs~（删除 ~Kind::Sidebar~ 组件、~sidebar_row~、~sidebar_present~、~sidebar_root~、~sidebar_assets~、~sidebar_matches~、~enable_sidebar~、~disable_sidebar~ 及其调用点与回滚日志中的 ~herdr-sidebar~ 记录）、~crates/herdr-core/src/skill/mod.rs~（~SIDEBAR~ 与 ~SIDEBAR_PATH~ 常量）、~crates/herdr-core/src/skill/sidebar.md~、~packaging/herdr-sidebar~（整目录）、~scripts/install-sidebar.sh~、~scripts/install-sidebar.ps1~。
+- 安装、打包与回滚：~scripts/install-local.sh~、~scripts/install-local.ps1~、~scripts/rollback-local.sh~、~scripts/package~、~distribution/install.sh~、~distribution/install.ps1~、~.github/workflows/release.yml~ 中移除侧边栏脚本与 ~herdr-sidebar~ 归档条目；发布归档仅携带 ~herdr-core~、~torcho~、~conpty/~（Windows）、~LICENSE~、~THIRD-PARTY-NOTICES~。
+- 测试与文档：~crates/herdr-core/tests/sidebar_install.rs~ 与 ~crates/herdr-core/tests/sidebar_install_windows.rs~ 删除；~crates/herdr-core/tests/config_cli.rs~ 删除 ~herdr-sidebar~ 组件与 enable/disable 用例；~crates/herdr-core/tests/cli_docs.rs~ 删除侧边栏指针断言；~crates/herdr-core/tests/distribution.rs~ 删除侧边栏归档断言；~crates/herdr-core/tests/skill.rs~ 删除侧边栏技能断言；~crates/herdr-core/src/skill/supervision.md~、~README.md~、~skills/herdr-core/SKILL.md~、~skills/torcho/SKILL.md~ 删除侧边栏部署说明。
+- 外部工具指引：~herdr-app~ 仅作为独立外部工具保留一句指引（其自身安装与使用不属于 ~torcho-core~ 的职责），~torcho-core~ 不检测其是否存在、不读取其配置根、不调用其命令。
+- 不做兼容与回退：不保留 ~HC_INSTALL_NO_SIDEBAR~、~HERDR_SIDEBAR_BUNDLE~、~HERDR_APP_CONFIG_DIR~ 的兼容分支或隐藏开关；删除即彻底移除，不新增替代环境变量或迁移脚本。
+
+* 并存、签名与 macOS TCC 说明
+
+- 并存：~torcho-app~ 与 ~herdr-app~ 各自拥有配置根、包标识符与签名身份，可同时安装。~torcho-core~ 不再读写任何应用配置根，因此与两者的并存均无文件冲突。
+- 签名：推荐沿用本仓 ~distribution/macos-signing.md~ 的既有经验——稳定标识加稳定签名身份可让 macOS 在重装与升级后保留隐私授权（TCC）；开发期使用本地自签身份，公开发布使用临时签名且不公证，并保留 ~xattr -dr com.apple.quarantine~ 说明。
+- TCC：~torcho-app~ 的 ~Info.plist~ 与 entitlements 需重新声明所需权限（当前 ~herdr-app~ 时代包含 dyld 环境变量、Apple Events 自动化、音频输入、摄像头、通讯录、日历、照片库）。切换包标识符后 macOS 视为新应用，用户需重新授予已有授权；文档在阶段 3 说明这一点。
+- 名称与标识决策在发布阶段确认；若改为 Apple Developer 身份并公证，只替换 ~torcho-app~ 仓库的签名脚本与文档，不改 ~torcho-core~。
+
+* 预留接口边界（非 MVP）
+
+- ~Bot~ 区域：~torcho-app~ 预留一个宿主侧界面槽位与只读订阅入口，具体数据契约由 ~torcho-bot-architect~ 决定；MVP 不实现任何 ~Bot~ 列表、状态或控制界面，也不新增 ~torcho-core~ RPC。~torcho-core~ 仍持有常驻 ~Bot~ 身份、~PermissionGrant~ 与 ~Group~ 语义。
+- ~web/live-task-graph~ 视图：~torcho-app~ 预留本地 web 视图容器槽位与只读桥接地址配置位；MVP 不内嵌前端构建产物、不复制 ~web/live-task-graph~ 源码、不新增图数据模型；~herdr-core~ 仍不内嵌 HTTP 或 HTML 端点。
+- 两个预留点共享同一个宿主扩展槽位概念，具体形态（侧边栏分区、独立面板或独立窗口）留待阶段 4 设计。
+
+* 波次与文件互斥
+
+- Wave 0：所有者确认待发布默认值并创建 ~torcho-app~ 独立仓库（单叶子，仅规划文档所有者信息）。
+- Wave 1：~torcho-core~ 删除侧边栏注入层，两个叶子文件互斥可并行：~2.1~ 代码与资源（~config.rs~、~skill/mod.rs~、~skill/sidebar.md~、~packaging/herdr-sidebar~、~install-sidebar.sh~、~install-sidebar.ps1~）与 ~2.2~ 安装打包流程（~install-local.sh~、~install-local.ps1~、~rollback-local.sh~、~scripts/package~、~distribution/install.sh~、~distribution/install.ps1~、~release.yml~）。
+- Wave 2：~torcho-core~ 测试与文档清理（单叶子 ~2.3~，依赖 ~2.1~ 与 ~2.2~）。
+- Wave 3：~torcho-app~ 独立仓 fork 基线与品牌替换（单叶子 ~3.1~）。
+- Wave 4：~torcho-app~ 独立仓并行推进三个叶子：~3.2~ 内置侧边栏预设、~3.3~ Bot 区域与任务图视图预留扩展点、~3.4~ 独立发布与签名流程；三者文件互斥，均依赖 ~3.1~。
+
+Rust 构建类叶子标注 ~:RESOURCES: shared-cargo~ 以遵守机器级共享 Cargo target 串行约束；~torcho-app~ 为独立仓库，其构建同样遵循共享 Cargo target 约定。
+
+* 风险
+
+- 删除侧边栏注入层后，本机现有依赖 ~~/MyConf/agents/herdr-app~ 的侧边栏部署方式失效；用户需等待 ~torcho-app~ 提供内置布局，或在过渡期自行维护 dotfiles 副本。这是“不保留历史兼容”的预期结果。
+- ~torcho-app~ 独立仓库尚未创建，~tasks.org~ 中 ~torcho-app/~ 前缀路径为规划目标，实际路径在阶段 1 落地时按上游源码树校正。
+- 包标识符变更导致 macOS TCC 授权需重新授予，且临时签名发布仍带 quarantine 属性；~torcho-app~ 的发布说明须写明。

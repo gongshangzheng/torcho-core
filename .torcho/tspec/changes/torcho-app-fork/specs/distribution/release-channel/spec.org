@@ -1,0 +1,28 @@
+#+TITLE: Spec Delta — distribution/release-channel
+
+* ADDED Requirements
+
+** Requirement: torcho-core ships no desktop sidebar bundle
+~torcho-core~ SHALL NOT ship, install, detect or configure a desktop sidebar bundle for any application. The repository SHALL remove ~packaging/herdr-sidebar~, ~scripts/install-sidebar.sh~, ~scripts/install-sidebar.ps1~, the ~herdr-sidebar~ component in ~config.rs~, the sidebar skill manual, and sidebar entries in installers, rollback, packaging and release workflow.
+
+*** Scenario: Sidebar component no longer appears in the config component list
+- *WHEN* ~torcho config list~ is run after this change
+- *THEN* no ~herdr-sidebar~ component exists, and ~torcho config enable herdr-sidebar~ and ~torcho config disable herdr-sidebar~ are rejected as unknown components
+
+*** Scenario: Sidebar compatibility variables are gone
+- *WHEN* the source tree and skills are searched for ~HC_INSTALL_NO_SIDEBAR~, ~HERDR_SIDEBAR_BUNDLE~, ~HERDR_APP_CONFIG_DIR~ and ~herdr-app check~
+- *THEN* no match remains in code, scripts, skills or documentation
+
+** Requirement: Release archives carry no sidebar payload
+Release archives SHALL carry only ~herdr-core~, ~torcho~, ~conpty/~ on Windows, ~LICENSE~ and ~THIRD-PARTY-NOTICES~. The installers SHALL NOT deploy, skip or report a desktop sidebar step.
+
+*** Scenario: Release archives carry no sidebar payload
+- *WHEN* a Unix or Windows release archive produced by ~scripts/package~ or the release workflow is listed
+- *THEN* it contains no ~install-sidebar.sh~, ~install-sidebar.ps1~ or ~herdr-sidebar~ entry, and the install scripts contain no sidebar deployment or skip branch
+
+** Requirement: herdr-app is only an external tool reference
+~torcho-core~ SHALL document ~herdr-app~ at most as a separate external application with its own installation instructions. ~torcho-core~ SHALL NOT read any application configuration root and SHALL NOT invoke the ~herdr-app~ executable.
+
+*** Scenario: herdr-app is only an external tool reference
+- *WHEN* the supervision manual or README is read after this change
+- *THEN* it contains at most a pointer that ~herdr-app~ is a separate external application installed on its own, and no instruction to deploy a sidebar for it from ~torcho-core~
