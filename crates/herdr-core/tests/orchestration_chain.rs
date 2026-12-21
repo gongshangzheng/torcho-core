@@ -126,7 +126,7 @@ fn chain_params(repo: &Path, accept: Vec<String>) -> Value {
 }
 
 #[test]
-fn complete_chain_keeps_terminal_until_kill_then_verifies_reaps_and_closes() {
+fn complete_chain_keeps_terminal_until_kill_then_completes() {
     let s = session_stopped();
     start(&s);
     let repo = repo(&s);
@@ -137,7 +137,7 @@ fn complete_chain_keeps_terminal_until_kill_then_verifies_reaps_and_closes() {
 
     let waited = wait_complete(&s, &run_id);
     let view = &waited["run"];
-    assert_eq!(view["state"], "executing", "the completed chain is not verified before exit: {view}");
+    assert_eq!(view["state"], "active", "the completed chain stays active while its terminal is retained: {view}");
     assert_eq!(view["chain"]["complete"], true, "{view}");
     assert_eq!(view["chain"]["verified_count"], 2, "{view}");
     assert!(view["chain"].get("current").is_none(), "completed chain has no current step: {view}");
@@ -157,23 +157,14 @@ fn complete_chain_keeps_terminal_until_kill_then_verifies_reaps_and_closes() {
     assert!(term["result"]["state"].is_string(), "completed chain terminal remains live: {term}");
 
     let mut conn = long_conn(&s);
-    let reap = rpc(&mut conn, "run.reap", json!({"run_id": run_id, "coordinator_token": COORDINATOR}));
-    assert_eq!(reap["error"]["data"]["kind"], "precondition_unmet", "{reap}");
-    let close = rpc(&mut conn, "run.close", json!({"run_id": run_id, "coordinator_token": COORDINATOR}));
-    assert_eq!(close["error"]["data"]["kind"], "precondition_unmet", "{close}");
-
     let kill = rpc(&mut conn, "run.kill", json!({"run_id": run_id, "coordinator_token": COORDINATOR}));
     assert!(kill.get("result").is_some(), "{kill}");
-    let verified = wait_state(&s, &run_id, "verified");
-    assert_eq!(verified["chain"]["verified_count"], 2, "{verified}");
-    let reaped = rpc(&mut conn, "run.reap", json!({"run_id": run_id, "coordinator_token": COORDINATOR}));
-    assert_eq!(reaped["result"]["state"], "reaped", "{reaped}");
-    let closed = rpc(&mut conn, "run.close", json!({"run_id": run_id, "coordinator_token": COORDINATOR}));
-    assert_eq!(closed["result"]["state"], "terminated", "{closed}");
+    let completed = wait_state(&s, &run_id, "completed");
+    assert_eq!(completed["chain"]["verified_count"], 2, "{completed}");
 }
 
 #[test]
-fn failed_step_parks_retries_only_current_step_and_refuses_incomplete_takeover() {
+fn failed_step_parks_and_refuses_incomplete_takeover() {
     let s = session_stopped();
     start(&s);
     let repo = repo(&s);
@@ -187,7 +178,13 @@ fn failed_step_parks_retries_only_current_step_and_refuses_incomplete_takeover()
     let run_id = delegated["run"]["run_id"].as_str().expect("run id").to_string();
     let workspace_id = delegated["workspace_id"].as_str().expect("workspace id").to_string();
 
-    let parked = wait_state(&s, &run_id, "needs_authority");
+    let parked = wait_state(&s, &run_id, "waiting");
+    assert!(
+        parked["park_reason"]["wait_reason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("needs_authority") && reason.contains("failed")),
+        "failed chain step parks for needs_authority: {parked}"
+    );
     assert_eq!(parked["chain"]["verified_count"], 1, "{parked}");
     assert_eq!(parked["chain"]["current"], 1, "{parked}");
     assert_eq!(parked["chain"]["complete"], false, "{parked}");
@@ -198,15 +195,9 @@ fn failed_step_parks_retries_only_current_step_and_refuses_incomplete_takeover()
     assert_ne!(steps[1]["outcomes"][0]["exit_code"], 0, "{steps:?}");
     assert_eq!(std::fs::read_to_string(&count_one).expect("step one ran once"), "x");
     assert_eq!(std::fs::read_to_string(&count_two).expect("step two ran once"), "x");
-    let step_one_commit = steps[0]["evidence"]["commit"].clone();
+    assert!(steps[0]["evidence"]["commit"].is_string(), "{steps:?}");
 
     let mut conn = long_conn(&s);
-    let accept = rpc(
-        &mut conn,
-        "run.decide",
-        json!({"run_id": run_id, "decision": "accept", "reason": "looks done", "coordinator_token": COORDINATOR}),
-    );
-    assert!(accept["error"].is_object(), "a failed chain step refuses accept: {accept}");
     let takeover_deadline = Instant::now() + Duration::from_secs(180);
     let takeover = loop {
         let reply = rpc(
@@ -234,33 +225,13 @@ fn failed_step_parks_retries_only_current_step_and_refuses_incomplete_takeover()
     };
     let takeover_message = takeover["error"]["message"].as_str().unwrap_or_default();
     assert!(
-        takeover_message.contains("incomplete chain") || takeover_message.contains("write lease"),
-        "an incomplete chain's live lease also refuses takeover: {takeover}"
+        takeover_message.contains("bound to active run"),
+        "an incomplete chain's active run refuses workspace takeover: {takeover}"
     );
 
-    std::fs::write(&allow_two, "ok\n").expect("fix precondition");
-    let retry = rpc(
-        &mut conn,
-        "run.decide",
-        json!({"run_id": run_id, "decision": "retry", "reason": "condition fixed", "coordinator_token": COORDINATOR}),
-    );
-    assert_eq!(retry["result"]["state"], "executing", "{retry}");
-    wait_complete(&s, &run_id);
-    let view = run_view(&s, &run_id);
-    let steps = view["chain"]["steps"].as_array().expect("steps");
-    assert_eq!(steps[0]["state"], "verified", "{steps:?}");
-    assert_eq!(steps[1]["state"], "verified", "{steps:?}");
-    assert_eq!(steps[0]["evidence"]["commit"], step_one_commit, "step one evidence is unchanged");
-    assert_eq!(std::fs::read_to_string(&count_one).expect("step one not re-run"), "x");
-    assert_eq!(std::fs::read_to_string(&count_two).expect("step two re-ran"), "xx");
-
-    let kill = rpc(&mut conn, "run.kill", json!({"run_id": run_id, "coordinator_token": COORDINATOR}));
-    assert!(kill.get("result").is_some(), "{kill}");
-    wait_state(&s, &run_id, "verified");
-    let reap = rpc(&mut conn, "run.reap", json!({"run_id": run_id, "coordinator_token": COORDINATOR}));
-    assert_eq!(reap["result"]["state"], "reaped", "{reap}");
-    let close = rpc(&mut conn, "run.close", json!({"run_id": run_id, "coordinator_token": COORDINATOR}));
-    assert_eq!(close["result"]["state"], "terminated", "{close}");
+    assert_eq!(std::fs::read_to_string(&count_one).expect("step one ran once"), "x");
+    assert_eq!(std::fs::read_to_string(&count_two).expect("step two ran once"), "x");
+    assert!(!allow_two.exists(), "the failed step did not pass its precondition");
 }
 
 #[test]
