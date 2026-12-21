@@ -8,6 +8,26 @@ mod modes;
 
 use modes::{DelegateMode, ParsedMode, parse_mode, resolve_direct_chain, resolve_leaf, resolve_openspec_chain};
 
+/// Loads the `[experimental].reuse_idle_agent_by_write_scope` switch from the
+/// torcho config beside the coordinator token; a missing file keeps it off.
+pub(super) fn reuse_idle_switch_from_config(config_path: Option<&Path>) -> Result<bool, RpcError> {
+    let Some(path) = config_path else { return Ok(false) };
+    Ok(crate::orchestration::config::load_torcho_config(path)?.experimental.reuse_idle_agent_by_write_scope)
+}
+
+pub(super) fn load_reuse_idle_switch(core: &Core) -> Result<bool, RpcError> {
+    let path = core
+        .paths
+        .coordinator_token_path
+        .parent()
+        .map(|dir| dir.join(crate::orchestration::config::CONFIG_FILE_NAME));
+    reuse_idle_switch_from_config(path.as_deref())
+}
+
+pub(super) fn apply_reuse_idle_switch(facts: &mut crate::orchestration::admission::Facts, enabled: bool) {
+    facts.reuse_idle_agent_by_write_scope = enabled;
+}
+
 pub(super) async fn plan_target(
     core: &Core,
     checkout: &Path,
@@ -25,15 +45,17 @@ pub(super) async fn plan_target(
     };
     let now = now_ms();
     let authority = load_authority_store(&orch_dir(core))?;
+    let reuse_switch = load_reuse_idle_switch(core)?;
     let (facts, live_terminals) = {
         let st = core.lock();
-        let facts = crate::orchestration::admission::Facts::gather(
+        let mut facts = crate::orchestration::admission::Facts::gather(
             &st,
             core.startup_reconciled(),
             now,
             BTreeMap::new(),
             &authority,
         );
+        apply_reuse_idle_switch(&mut facts, reuse_switch);
         let live = facts.live_run_terminals();
         (facts, live)
     };
@@ -696,16 +718,18 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
 
     let sample_now = now_ms();
     let authority = load_authority_store(&orch_dir(core))?;
+    let reuse_switch = load_reuse_idle_switch(core)?;
     let live_terminals = {
         let st = core.lock();
-        crate::orchestration::admission::Facts::gather(
+        let mut facts = crate::orchestration::admission::Facts::gather(
             &st,
             core.startup_reconciled(),
             sample_now,
             BTreeMap::new(),
             &authority,
-        )
-        .live_run_terminals()
+        );
+        apply_reuse_idle_switch(&mut facts, reuse_switch);
+        facts.live_run_terminals()
     };
     let sample = crate::orchestration::admission::sample::local_async(live_terminals, sample_now).await;
 
@@ -760,7 +784,9 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             DelegateMode::OpenSpec { change, leaf_id } => {
                 let repo = st.orchestration.workspaces.register_repository_with_common_dir(&common, now_ms())?;
                 let now = now_ms();
-                let facts = crate::orchestration::admission::Facts::gather(&st, true, now, BTreeMap::new(), &authority);
+                let mut facts =
+                    crate::orchestration::admission::Facts::gather(&st, true, now, BTreeMap::new(), &authority);
+                apply_reuse_idle_switch(&mut facts, reuse_switch);
                 let plan = crate::orchestration::admission::plan(
                     &[crate::orchestration::admission::Target {
                         repo_id: repo.repo_id,
@@ -822,7 +848,9 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                     ));
                 }
                 let now = now_ms();
-                let facts = crate::orchestration::admission::Facts::gather(&st, true, now, BTreeMap::new(), &authority);
+                let mut facts =
+                    crate::orchestration::admission::Facts::gather(&st, true, now, BTreeMap::new(), &authority);
+                apply_reuse_idle_switch(&mut facts, reuse_switch);
                 let candidate = crate::orchestration::admission::DirectCandidate {
                     repo_id,
                     task_id: task_id.clone(),
@@ -863,7 +891,9 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                     st.orchestration.workspaces.register_repository_with_common_dir(&common, now_ms())?.repo_id
                 };
                 let now = now_ms();
-                let facts = crate::orchestration::admission::Facts::gather(&st, true, now, BTreeMap::new(), &authority);
+                let mut facts =
+                    crate::orchestration::admission::Facts::gather(&st, true, now, BTreeMap::new(), &authority);
+                apply_reuse_idle_switch(&mut facts, reuse_switch);
                 let claims: Vec<crate::orchestration::admission::ChainClaim> = steps
                     .iter()
                     .map(|step| crate::orchestration::admission::ChainClaim {

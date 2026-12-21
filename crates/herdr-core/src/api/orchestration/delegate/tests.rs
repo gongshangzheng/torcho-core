@@ -290,3 +290,26 @@ fn fork_grant_from_a_parent_holding_can_grant_keeps_delegation_but_never_recursi
     assert_eq!(tier_of(ACTION_CAN_DELEGATE), Some(PermissionTier::Allow));
     assert_eq!(tier_of(ACTION_CAN_GRANT_DELEGATION), Some(PermissionTier::Deny));
 }
+
+#[test]
+fn reuse_idle_switch_passes_from_torcho_config_to_admission_facts() {
+    let dir = std::env::temp_dir().join(format!("hc-reuse-{}", crate::platform::random_hex()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let config = dir.join("config.toml");
+    let mut facts = crate::orchestration::admission::Facts::default();
+    apply_reuse_idle_switch(
+        &mut facts,
+        reuse_idle_switch_from_config(Some(&config)).expect("missing config defaults off"),
+    );
+    assert!(!facts.reuse_idle_agent_by_write_scope, "default is false");
+    std::fs::write(&config, "[experimental]\nreuse_idle_agent_by_write_scope = true\n").unwrap();
+    let mut facts = crate::orchestration::admission::Facts::default();
+    apply_reuse_idle_switch(&mut facts, reuse_idle_switch_from_config(Some(&config)).expect("enabled"));
+    assert!(facts.reuse_idle_agent_by_write_scope, "true passes through");
+    std::fs::write(&config, "[experimental]\nreuse_idle_agent_by_write_scope = false\n").unwrap();
+    let mut facts = crate::orchestration::admission::Facts::default();
+    apply_reuse_idle_switch(&mut facts, reuse_idle_switch_from_config(Some(&config)).expect("disabled"));
+    assert!(!facts.reuse_idle_agent_by_write_scope, "false passes through");
+    assert!(!reuse_idle_switch_from_config(None).expect("no config path defaults off"));
+    std::fs::remove_dir_all(dir).unwrap();
+}

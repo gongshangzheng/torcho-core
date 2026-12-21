@@ -449,3 +449,12 @@ async fn processor_stages_entities_commits_once_and_replays_without_side_effects
     drop(core);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn batch_admission_facts_receive_the_experimental_reuse_switch() {
+    let mut facts = Facts::default();
+    super::super::delegate::apply_reuse_idle_switch(&mut facts, false);
+    assert!(!facts.reuse_idle_agent_by_write_scope, "default off");
+    super::super::delegate::apply_reuse_idle_switch(&mut facts, true);
+    assert!(facts.reuse_idle_agent_by_write_scope, "true reaches Facts");
+}

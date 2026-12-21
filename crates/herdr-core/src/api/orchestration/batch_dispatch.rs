@@ -582,9 +582,11 @@ async fn dispatch_prepared(
 ) -> Result<CommitOutcome, RpcError> {
     let now = crate::runtime::now_ms();
     let authority = super::load_authority_store(&super::orch_dir(core))?;
+    let reuse_switch = super::delegate::load_reuse_idle_switch(core)?;
     let live = {
         let st = core.lock();
-        let facts = Facts::gather(&st, core.startup_reconciled(), now, BTreeMap::new(), &authority);
+        let mut facts = Facts::gather(&st, core.startup_reconciled(), now, BTreeMap::new(), &authority);
+        super::delegate::apply_reuse_idle_switch(&mut facts, reuse_switch);
         facts.live_run_terminals()
     };
     let sample = admission::sample::local_async(live, now).await;
@@ -610,10 +612,12 @@ async fn dispatch_prepared_with_sample(
         })
         .collect();
     let authority = super::load_authority_store(&super::orch_dir(core))?;
+    let reuse_switch = super::delegate::load_reuse_idle_switch(core)?;
     let (facts, holdings) = {
         let st = core.lock();
         validate_batch_configs(&st, prepared)?;
-        let facts = Facts::gather(&st, core.startup_reconciled(), now, BTreeMap::new(), &authority);
+        let mut facts = Facts::gather(&st, core.startup_reconciled(), now, BTreeMap::new(), &authority);
+        super::delegate::apply_reuse_idle_switch(&mut facts, reuse_switch);
         let holdings = worktree_holdings(&st);
         (facts, holdings)
     };
