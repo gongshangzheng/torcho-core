@@ -1,9 +1,16 @@
 use super::*;
+use crate::api::CoreInfo;
+use crate::api::run::RoleCarrier;
+use crate::api::types::RunParams;
 use crate::orchestration::batch::{BatchCommitItem, BatchDefaults, BatchItemOverride, BatchStatus};
 use crate::orchestration::core_sm::{AgentRow, AgentState, AgentWindowMode, NodeRow, NodeState};
 use crate::orchestration::graph::{Entry, Leaf};
 use crate::orchestration::run::with_lock;
 use crate::orchestration::sandbox::EnforcementState;
+use crate::orchestration::types::WorkspaceRecord;
+use crate::paths::Paths;
+use crate::runtime::Core;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 fn fixture() -> (
@@ -95,7 +102,7 @@ fn fixture() -> (
         scope: BatchScopeKey::new("core", "store", "req"),
         repo_id: "repo".into(),
         changes: vec!["change".into()],
-        defaults: BatchDefaults { role: Some("worker".into()), ..Default::default() },
+        defaults: BatchDefaults { role: Some("worker".into()), program: Some("true".into()), ..Default::default() },
         items: bindings,
         source_sha256: BTreeMap::new(),
         scope_digest: None,
@@ -202,61 +209,241 @@ fn concurrent_same_key_commits_once_and_reports_in_progress() {
     ));
 }
 
-#[test]
-fn failed_or_unknown_start_keeps_sibling_and_never_redispatches() {
-    for outcome in [BatchItemState::Failed, BatchItemState::Unknown] {
-        let (prepared, mut snapshot, items, transactions, targets, facts, sample) = fixture();
-        let context = AdmissionContext {
-            targets: &targets,
-            facts: &facts,
-            holdings: &[],
-            scope: None,
-            sample: &sample,
-            items: &items,
-            transactions: &transactions,
-        };
-        with_lock(|| admit(&mut snapshot, &prepared, &context, |_| Ok(()))).unwrap();
-        let tx = |i: usize| DispatchStartTx {
-            node_uuid: transactions[i].node_uuid.clone(),
-            expected_node_revision: 1,
-            agent_uuid: transactions[i].agent_uuid.clone(),
-            expected_agent_revision: 1,
-            admission_id: transactions[i].admission_id.clone(),
-        };
-        let task1 = &prepared.input.items[0].task;
-        let task2 = &prepared.input.items[1].task;
-        start_item(&mut snapshot, &prepared.input.scope, task1, tx(0), 1001, |_| Ok(()), |_| Ok(())).unwrap();
-        let record = start_item(
-            &mut snapshot,
-            &prepared.input.scope,
-            task2,
-            tx(1),
-            1002,
-            |_| Ok(()),
-            |_| {
-                Err(if outcome == BatchItemState::Failed {
-                    StartFailure::Failed("connection lost".into())
-                } else {
-                    StartFailure::Unknown("connection lost".into())
-                })
-            },
-        )
-        .unwrap();
-        assert_eq!(record.status, BatchStatus::Partial);
-        assert_eq!(record.items[0].state, BatchItemState::Started);
-        assert_eq!(record.items[1].state, outcome);
-        assert_eq!(record.items[1].reason.as_deref(), Some("connection lost"));
-        assert_eq!(record.items[1].stage.as_deref(), Some("external_start"));
-        assert_eq!(snapshot.core.state().worktree_bindings.get("w2").map(String::as_str), Some("a2"));
-        start_item(
-            &mut snapshot,
-            &prepared.input.scope,
-            task2,
-            tx(1),
-            1003,
-            |_| panic!("must not persist"),
-            |_| panic!("must not restart"),
-        )
-        .unwrap();
+fn test_core() -> (Arc<Core>, PathBuf) {
+    let root = crate::test_tmp().join(format!("hc-batch-dispatch-{}", crate::platform::random_hex()));
+    let paths = Paths {
+        coordinator_token_path: root.join("torcho/coordinator.token"),
+        state: root.join("state"),
+        config: root.join("config.toml"),
+        socket: root.join("run/core.sock"),
+        holder_socket: root.join("run/core.holder.sock"),
+    };
+    paths.create_dirs().unwrap();
+    let (mut core, root) = (Core::start(paths, CoreInfo { id: "test".into(), name: "test".into() }).unwrap(), root);
+    std::fs::write(root.join("holder-blocked"), b"x").unwrap();
+    Arc::get_mut(&mut core).unwrap().paths.holder_socket = root.join("holder-blocked/holder.sock");
+    (core, root)
+}
+
+fn launch_params() -> RunParams {
+    RunParams {
+        argv: vec!["true".into()],
+        line: None,
+        size: None,
+        display: None,
+        name: Some("worker-test".into()),
+        cwd: Some("/var/tmp".into()),
+        on: None,
+        env: BTreeMap::new(),
+        labels: Vec::new(),
+        parent: None,
+        no_parent: true,
+        no_notify: true,
+        outlive_parent: true,
+        rm: false,
+        keep: true,
+        wait: false,
+        bg: true,
+        timeout: None,
+        caller: None,
     }
+}
+
+fn workspace(uuid: &str) -> WorkspaceRecord {
+    WorkspaceRecord {
+        workspace_id: uuid.into(),
+        generation: 1,
+        repo_id: "repo".into(),
+        path: "/var/tmp".into(),
+        branch: format!("branch-{uuid}"),
+        created_ms: 1,
+        common_dir: "/var/tmp/.git".into(),
+        name: uuid.into(),
+    }
+}
+
+#[tokio::test]
+async fn async_start_item_keeps_sibling_and_never_redispatches() {
+    let (prepared, mut snapshot, items, transactions, targets, facts, sample) = fixture();
+    let context = AdmissionContext {
+        targets: &targets,
+        facts: &facts,
+        holdings: &[],
+        scope: None,
+        sample: &sample,
+        items: &items,
+        transactions: &transactions,
+    };
+    with_lock(|| admit(&mut snapshot, &prepared, &context, |_| Ok(()))).unwrap();
+    let (core, root) = test_core();
+    let call = crate::api::Call { core: &core, conn: None, peer: None, plain: None, can_wait: true };
+    {
+        let mut st = core.lock();
+        st.orchestration.core = snapshot.core.clone();
+        st.orchestration
+            .core
+            .tx_dispatch_start(DispatchStartTx {
+                node_uuid: "n1".into(),
+                expected_node_revision: 1,
+                agent_uuid: "a1".into(),
+                expected_agent_revision: 1,
+                admission_id: "adm1".into(),
+            })
+            .unwrap();
+        st.orchestration
+            .core
+            .tx_batch_launch_intent(&prepared.input.scope, &prepared.input.items[0].task, "a1", 1, "t100", 1001)
+            .unwrap();
+        st.orchestration
+            .core
+            .tx_batch_launch_finish(
+                &prepared.input.scope,
+                &prepared.input.items[0].task,
+                BatchItemState::Started,
+                Some(1),
+                None,
+                1002,
+            )
+            .unwrap();
+        st.orchestration.save_core_state().unwrap();
+    }
+    let tx2 = DispatchStartTx {
+        node_uuid: "n2".into(),
+        expected_node_revision: 1,
+        agent_uuid: "a2".into(),
+        expected_agent_revision: 1,
+        admission_id: "adm2".into(),
+    };
+    let now = crate::runtime::now_ms();
+    let record = start_item(
+        &call,
+        &prepared.input.scope,
+        &prepared.input.items[1].task,
+        tx2.clone(),
+        launch_params(),
+        RoleCarrier::default(),
+        now,
+    )
+    .await
+    .unwrap();
+    assert_eq!(record.status, BatchStatus::Partial);
+    assert_eq!(record.items[0].state, BatchItemState::Started);
+    assert_eq!(record.items[1].state, BatchItemState::Failed);
+    assert_eq!(record.items[1].stage.as_deref(), Some("external_start"));
+    assert!(record.items[1].reserved_terminal_id.is_some());
+    {
+        let st = core.lock();
+        let state = st.orchestration.core.state();
+        assert_eq!(state.worktree_bindings.get("w1").map(String::as_str), Some("a1"));
+        assert!(!state.worktree_bindings.contains_key("w2"));
+        assert_eq!(state.nodes["n2"].state, NodeState::Ready);
+        assert!(state.nodes["n2"].queue_reservation.is_none());
+        assert_eq!(state.agents["a2"].state, AgentState::Idle);
+        assert!(state.agents["a2"].node_queue.is_empty());
+        assert!(state.agents["a2"].worktree_uuid.is_none());
+    }
+    let next_terminal = core.lock().reg.next_id;
+    let retried = start_item(
+        &call,
+        &prepared.input.scope,
+        &prepared.input.items[1].task,
+        tx2,
+        launch_params(),
+        RoleCarrier::default(),
+        now + 1,
+    )
+    .await
+    .unwrap();
+    assert_eq!(retried, record);
+    assert_eq!(core.lock().reg.next_id, next_terminal);
+    drop(call);
+    drop(core);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn processor_stages_entities_commits_once_and_replays_without_side_effects() {
+    let (mut prepared, _snapshot, _items, _transactions, _targets, _facts, _sample) = fixture();
+    let (core, root) = test_core();
+    let call = crate::api::Call { core: &core, conn: None, peer: None, plain: None, can_wait: true };
+    let request = BatchDispatchRequest {
+        input: prepared.input.clone(),
+        checkout: PathBuf::from("/var/tmp"),
+        caller: Role::Planner,
+        caller_work_role: None,
+        caller_terminal: None,
+        claims: BTreeMap::new(),
+    };
+    let now = crate::runtime::now_ms();
+    let sample = Ok(Sample {
+        host: None,
+        load1: 0.1,
+        load5: 0.1,
+        cpus: 8,
+        available_bytes: 16 << 30,
+        cpu_free_percent: 100,
+        live_run_terminals: Some(0),
+        sampled_ms: now,
+    });
+    let missing = dispatch_prepared_with_sample(&call, &mut prepared, &request, None, now, sample.clone()).await;
+    assert_eq!(missing.unwrap_err().kind, "invalid_params");
+    {
+        let st = core.lock();
+        assert!(st.orchestration.core.state().nodes.is_empty());
+        assert!(st.orchestration.core.state().agents.is_empty());
+        assert!(st.orchestration.core.state().batches.is_empty());
+        assert!(st.orchestration.core.state().handle_seq.is_empty());
+    }
+    {
+        let mut st = core.lock();
+        st.orchestration.workspaces.workspaces.insert("w1".into(), workspace("w1"));
+        st.orchestration.workspaces.workspaces.insert("w2".into(), workspace("w2"));
+    }
+    let committed =
+        dispatch_prepared_with_sample(&call, &mut prepared, &request, None, now, sample.clone()).await.unwrap();
+    let CommitOutcome::Committed(record) = committed else {
+        panic!("expected committed outcome, got {committed:?}");
+    };
+    assert_eq!(record.status, BatchStatus::Failed);
+    assert_eq!(record.items.len(), 2);
+    assert!(record.items.iter().all(|item| item.state == BatchItemState::Failed));
+    assert!(record.items.iter().all(|item| item.reserved_terminal_id.is_some()));
+    let node_ids: BTreeSet<String> = record.items.iter().filter_map(|item| item.node_uuid.clone()).collect();
+    let agent_ids: BTreeSet<String> = record.items.iter().filter_map(|item| item.agent_uuid.clone()).collect();
+    assert_eq!(node_ids.len(), 2);
+    assert_eq!(agent_ids.len(), 2);
+    let next_terminal = core.lock().reg.next_id;
+    let live_before = {
+        let st = core.lock();
+        (
+            st.orchestration.core.state().nodes.len(),
+            st.orchestration.core.state().agents.len(),
+            st.orchestration.core.state().handle_seq.clone(),
+        )
+    };
+    assert_eq!(live_before.0, 2);
+    assert_eq!(live_before.1, 2);
+    let replayed =
+        dispatch_prepared_with_sample(&call, &mut prepared, &request, None, now, sample.clone()).await.unwrap();
+    assert!(matches!(replayed, CommitOutcome::Replayed(_)));
+    {
+        let mut st = core.lock();
+        assert_eq!(st.orchestration.core.state().nodes.len(), 2);
+        assert_eq!(st.orchestration.core.state().agents.len(), 2);
+        assert_eq!(st.orchestration.core.state().handle_seq, live_before.2);
+        assert_eq!(st.reg.next_id, next_terminal);
+        st.orchestration.core.state_mut().batches.get_mut(&prepared.input.scope).unwrap().status =
+            BatchStatus::InProgress;
+    }
+    let in_progress = dispatch_prepared_with_sample(&call, &mut prepared, &request, None, now, sample).await.unwrap();
+    assert!(matches!(in_progress, CommitOutcome::InProgress(_)));
+    {
+        let st = core.lock();
+        assert_eq!(st.orchestration.core.state().nodes.len(), 2);
+        assert_eq!(st.orchestration.core.state().agents.len(), 2);
+        assert_eq!(st.orchestration.core.state().handle_seq, live_before.2);
+    }
+    drop(call);
+    drop(core);
+    std::fs::remove_dir_all(root).unwrap();
 }

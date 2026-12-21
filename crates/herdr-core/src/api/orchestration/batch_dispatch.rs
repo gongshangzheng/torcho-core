@@ -1,16 +1,24 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use crate::orchestration::admission::{self, BatchScope, Facts, Graphs, Sample, Target, WorktreeHolding};
-use crate::orchestration::batch::{
-    self, BatchCommitInput, BatchItemState, BatchRecord, BatchScopeKey, BatchTaskIdentity, CommitOutcome,
-    IdempotencyLookup,
+use super::launch::{BatchLaunchItem, launch_batch_item};
+use crate::api::Ctx;
+use crate::api::run::RoleCarrier;
+use crate::api::types::RunParams;
+use crate::orchestration::admission::{
+    self, BatchScope, Facts, Graphs, Sample, Target, WorktreeBindingState, WorktreeHolding,
 };
+use crate::orchestration::batch::{
+    self, BatchCommitInput, BatchItem, BatchItemState, BatchRecord, BatchScopeKey, BatchTaskIdentity, CommitOutcome,
+    EffectiveItemConfig, IdempotencyLookup,
+};
+use crate::orchestration::core_sm::{AgentRow, AgentState, AgentWindowMode, NodeRow, NodeState};
 use crate::orchestration::core_store::{AdmissionTx, CoreStore, DispatchStartTx};
 use crate::orchestration::graph::{self, GraphFacts, Snapshot};
 use crate::orchestration::role_config::{self, Roots};
 use crate::orchestration::roles::{self, Role, WorkRole};
-use crate::orchestration::run::TaskKey;
+use crate::orchestration::run::{ClaimSnapshot, TaskKey};
+use crate::orchestration::sandbox::EnforcementState;
 use crate::rpc::RpcError;
 
 #[derive(Clone, Debug, Default)]
@@ -212,80 +220,447 @@ pub(super) fn admit(
     Ok(outcome)
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum StartFailure {
-    Failed(String),
-    Unknown(String),
+#[allow(dead_code)]
+pub(in crate::api) struct BatchDispatchRequest {
+    pub input: BatchCommitInput,
+    pub checkout: PathBuf,
+    pub caller: Role,
+    pub caller_work_role: Option<WorkRole>,
+    pub caller_terminal: Option<String>,
+    pub claims: BTreeMap<TaskKey, ClaimSnapshot>,
 }
 
-pub(super) fn start_item(
+fn validate_batch_configs(st: &crate::runtime::State, prepared: &PreparedBatch) -> Result<(), RpcError> {
+    let normalized = batch::compute_content_fingerprint(&prepared.input.fingerprint_input())?;
+    for (task, _, config) in &normalized.items {
+        let worktree = config.worktree_uuid.as_deref().ok_or_else(|| {
+            RpcError::invalid_params(format!("batch item {} requires an existing worktree_uuid", task.display_key()))
+        })?;
+        let record = st.orchestration.workspaces.workspaces.get(worktree).ok_or_else(|| {
+            RpcError::invalid_params(format!(
+                "batch item {} references unknown worktree {worktree}; create the worktree before dispatch",
+                task.display_key()
+            ))
+        })?;
+        if record.repo_id != prepared.input.repo_id {
+            return Err(RpcError::invalid_params(format!(
+                "batch item {} worktree {worktree} belongs to repository {}, not {}",
+                task.display_key(),
+                record.repo_id,
+                prepared.input.repo_id
+            )));
+        }
+        if config.program.as_deref().is_none_or(|program| program.trim().is_empty()) {
+            return Err(RpcError::invalid_params(format!(
+                "batch item {} requires a non-blank program",
+                task.display_key()
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn worktree_holdings(st: &crate::runtime::State) -> Vec<WorktreeHolding> {
+    let bindings = &st.orchestration.core.state().worktree_bindings;
+    st.orchestration
+        .workspaces
+        .workspaces
+        .values()
+        .map(|workspace| {
+            let holder_agent_uuid = bindings.get(&workspace.workspace_id).cloned().unwrap_or_default();
+            WorktreeHolding {
+                worktree_uuid: workspace.workspace_id.clone(),
+                generation: workspace.generation,
+                state: if holder_agent_uuid.is_empty() {
+                    WorktreeBindingState::Retained
+                } else {
+                    WorktreeBindingState::Leased
+                },
+                holder_agent_uuid,
+            }
+        })
+        .collect()
+}
+
+fn stage_entities(
     snapshot: &mut DispatchSnapshot,
+    prepared: &mut PreparedBatch,
+    claims: &BTreeMap<TaskKey, ClaimSnapshot>,
+) -> Result<(Vec<admission::BatchItem>, Vec<AdmissionTx>), RpcError> {
+    let normalized = batch::compute_content_fingerprint(&prepared.input.fingerprint_input())?;
+    let mut configs: BTreeMap<BatchTaskIdentity, EffectiveItemConfig> =
+        normalized.items.iter().map(|(task, _, config)| (task.clone(), config.clone())).collect();
+    let mut items = Vec::with_capacity(prepared.input.items.len());
+    let mut transactions = Vec::with_capacity(prepared.input.items.len());
+    for (index, binding) in prepared.input.items.iter_mut().enumerate() {
+        let task = binding.task.normalize()?;
+        let config = configs
+            .remove(&task)
+            .ok_or_else(|| RpcError::invalid_params("batch item has no effective configuration"))?;
+        let worktree_uuid = config
+            .worktree_uuid
+            .clone()
+            .ok_or_else(|| RpcError::invalid_params("batch item requires an existing worktree_uuid"))?;
+        let work_role = WorkRole::parse(&config.role)?;
+        let role_token = crate::orchestration::handles::role_token(work_role.name())?;
+        let agent_uuid = crate::platform::random_hex();
+        let node_uuid = crate::platform::random_hex();
+        let node_handle = snapshot.core.allocate_node_handle();
+        let agent_handle = snapshot.core.allocate_agent_handle(&role_token)?;
+        snapshot.core.insert_node(NodeRow {
+            node_uuid: node_uuid.clone(),
+            handle: node_handle,
+            revision: 0,
+            state: NodeState::Ready,
+            attempt: 0,
+            queue_reservation: None,
+            wait: None,
+            acceptance_gate: config.accept.clone(),
+            code_writers: BTreeSet::new(),
+            deterministic_receipt: None,
+        })?;
+        snapshot.core.insert_agent(AgentRow {
+            agent_uuid: agent_uuid.clone(),
+            handle: agent_handle,
+            display_name: format!("{} ({})", work_role.name(), &agent_uuid[..agent_uuid.len().min(8)]),
+            revision: 0,
+            state: AgentState::Ready,
+            parent_agent_uuid: None,
+            worktree_uuid: None,
+            node_queue: Vec::new(),
+            inbox: Vec::new(),
+            worktree_retention_intent_key: None,
+            revocation_epoch: 0,
+            sandbox_state: EnforcementState::Disabled,
+            window_mode: AgentWindowMode::Visible,
+            terminal_address: None,
+        })?;
+        binding.node_uuid = Some(node_uuid.clone());
+        binding.agent_uuid = Some(agent_uuid.clone());
+        binding.attempt = Some(0);
+        let task_key = match &task {
+            BatchTaskIdentity::OpenSpec { change, org_id } => TaskKey::OpenSpec(change.clone(), org_id.clone()),
+            BatchTaskIdentity::Direct { task_key } => TaskKey::Direct(task_key.clone()),
+        };
+        let claim = match &task {
+            BatchTaskIdentity::Direct { .. } => claims.get(&task_key).cloned(),
+            BatchTaskIdentity::OpenSpec { .. } => None,
+        };
+        items.push(admission::BatchItem {
+            key: task_key,
+            agent_uuid: agent_uuid.clone(),
+            worktree_uuid: worktree_uuid.clone(),
+            read_only: false,
+            planner: work_role == WorkRole::Planner,
+            claim,
+        });
+        transactions.push(AdmissionTx {
+            node_uuid,
+            expected_node_revision: 0,
+            agent_uuid,
+            expected_agent_revision: 0,
+            admission_id: format!("batch:{}:{index}", prepared.input.batch_id),
+            worktree_uuid: Some(worktree_uuid),
+        });
+    }
+    Ok((items, transactions))
+}
+
+fn launch_for_item(
+    core: Ctx<'_>,
+    prepared: &PreparedBatch,
+    item: &BatchItem,
+    request: &BatchDispatchRequest,
+) -> Result<(RunParams, RoleCarrier, super::role_mount::RoleFileGuard), RpcError> {
+    let effective = &item.effective;
+    let work_role = WorkRole::parse(&effective.role)?;
+    let worktree_uuid = effective
+        .worktree_uuid
+        .as_deref()
+        .ok_or_else(|| RpcError::invalid_params("batch item requires an existing worktree_uuid"))?;
+    let workspace_path = {
+        let st = core.lock();
+        st.orchestration
+            .workspaces
+            .workspaces
+            .get(worktree_uuid)
+            .map(|workspace| workspace.path.clone())
+            .ok_or_else(|| RpcError::invalid_params(format!("unknown worktree {worktree_uuid}")))?
+    };
+    let roots = Roots::from_env(&request.checkout);
+    let profile = role_config::resolve(work_role, &roots)?;
+    let (title, leaf_id) = match &item.task {
+        BatchTaskIdentity::OpenSpec { change, org_id } => {
+            let title = prepared
+                .graphs
+                .get(change)
+                .and_then(|result| result.as_ref().ok())
+                .and_then(|facts| facts.leaves.iter().find(|leaf| leaf.id == *org_id))
+                .map(|leaf| leaf.title.clone())
+                .filter(|title| !title.trim().is_empty())
+                .unwrap_or_else(|| org_id.clone());
+            (title, org_id.clone())
+        }
+        BatchTaskIdentity::Direct { task_key } => (task_key.clone(), task_key.clone()),
+    };
+    let agent_uuid = item.agent_uuid.clone().ok_or_else(|| RpcError::internal("batch item has no agent binding"))?;
+    let mount = super::role_mount::RoleMount::prepare(&core.paths.state, &agent_uuid, &profile, &title, &leaf_id)?;
+    let guard = super::role_mount::RoleFileGuard::new(mount.role_file.as_deref());
+    let mut env = BTreeMap::new();
+    mount.insert_env(&mut env, work_role, profile.permission, &agent_uuid, &profile);
+    let labels = mount.labels(work_role, profile.permission, &agent_uuid);
+    let parent = request.caller_terminal.clone();
+    let run_params = RunParams {
+        argv: Vec::new(),
+        line: effective.program.clone(),
+        size: None,
+        display: None,
+        name: Some(super::role_mount::terminal_name(work_role, &agent_uuid)),
+        cwd: Some(workspace_path),
+        on: None,
+        env,
+        labels,
+        parent: parent.clone(),
+        no_parent: parent.is_none(),
+        no_notify: false,
+        outlive_parent: true,
+        rm: false,
+        keep: true,
+        wait: false,
+        bg: true,
+        timeout: None,
+        caller: parent,
+    };
+    let role = RoleCarrier {
+        body: profile.body.clone(),
+        skills: profile.skills.clone(),
+        role_file: mount.role_file.clone(),
+        sandbox_plan: None,
+    };
+    Ok((run_params, role, guard))
+}
+
+pub(super) async fn start_item(
+    core: Ctx<'_>,
     scope: &BatchScopeKey,
     task: &BatchTaskIdentity,
     tx: DispatchStartTx,
+    run_params: RunParams,
+    role: RoleCarrier,
     now_ms: u64,
-    persist: impl Fn(&DispatchSnapshot) -> Result<(), RpcError>,
-    start: impl FnOnce(u32) -> Result<(), StartFailure>,
 ) -> Result<BatchRecord, RpcError> {
-    let record = snapshot.core.state().batches.get(scope)?;
-    let item = record
-        .items
-        .iter()
-        .find(|item| &item.task == task)
-        .ok_or_else(|| RpcError::invalid_params("unknown batch item"))?;
-    if item.state != BatchItemState::Pending {
-        return Ok(record.clone());
-    }
-    if item.node_uuid.as_deref() != Some(tx.node_uuid.as_str())
-        || item.agent_uuid.as_deref() != Some(tx.agent_uuid.as_str())
-    {
-        return Err(RpcError::invalid_params("dispatch transaction does not match batch binding"));
-    }
-    let mut next = snapshot.clone();
-    let receipt = match next.core.tx_dispatch_start(tx) {
-        Ok(receipt) => receipt,
-        Err(error) => {
-            next.core.state_mut().batches.get_mut(scope)?.record_item_outcome(
-                task,
-                BatchItemState::Failed,
-                None,
-                Some("dispatch_start".into()),
-                Some(error.message),
-                now_ms,
-            )?;
-            persist(&next)?;
-            *snapshot = next;
-            return Ok(snapshot.core.state().batches.get(scope)?.clone());
+    let attempt = {
+        let mut st = core.lock();
+        let record = st.orchestration.core.state().batches.get(scope)?.clone();
+        let item = record
+            .items
+            .iter()
+            .find(|item| &item.task == task)
+            .ok_or_else(|| RpcError::invalid_params("unknown batch item"))?;
+        if item.state != BatchItemState::Pending {
+            return Ok(record);
+        }
+        if item.node_uuid.as_deref() != Some(tx.node_uuid.as_str())
+            || item.agent_uuid.as_deref() != Some(tx.agent_uuid.as_str())
+        {
+            return Err(RpcError::invalid_params("dispatch transaction does not match batch binding"));
+        }
+        match st.orchestration.core.tx_dispatch_start(tx.clone()) {
+            Ok(receipt) => receipt.attempt,
+            Err(error) => {
+                let record = st.orchestration.core.tx_batch_launch_finish(
+                    scope,
+                    task,
+                    BatchItemState::Failed,
+                    None,
+                    Some(error.message),
+                    now_ms,
+                )?;
+                st.orchestration.save_core_state()?;
+                return Ok(record);
+            }
         }
     };
-    next.core.state_mut().batches.get_mut(scope)?.record_item_outcome(
-        task,
-        BatchItemState::Unknown,
-        Some(receipt.attempt),
-        Some("external_start".into()),
-        Some("external start outcome pending reconciliation".into()),
-        now_ms,
-    )?;
-    next.core.state_mut().batches.get_mut(scope)?.status = batch::BatchStatus::InProgress;
-    persist(&next)?;
-    *snapshot = next;
-    let (state, reason) = match start(receipt.attempt) {
-        Ok(()) => (BatchItemState::Started, None),
-        Err(StartFailure::Failed(reason)) => (BatchItemState::Failed, Some(reason)),
-        Err(StartFailure::Unknown(reason)) => (BatchItemState::Unknown, Some(reason)),
+    match launch_batch_item(
+        core,
+        BatchLaunchItem {
+            scope: scope.clone(),
+            task: task.clone(),
+            agent_uuid: tx.agent_uuid.clone(),
+            attempt,
+            run_params,
+            role,
+            now_ms,
+        },
+    )
+    .await
+    {
+        Ok(record) => Ok(record),
+        Err(error) => {
+            let mut st = core.lock();
+            let current = st.orchestration.core.state().batches.get(scope)?.clone();
+            let state = current.items.iter().find(|item| &item.task == task).map(|item| item.state);
+            if matches!(state, Some(BatchItemState::Pending | BatchItemState::Unknown)) {
+                let record = st.orchestration.core.tx_batch_launch_finish(
+                    scope,
+                    task,
+                    BatchItemState::Failed,
+                    Some(attempt),
+                    Some(error.message),
+                    now_ms,
+                )?;
+                st.orchestration.save_core_state()?;
+                Ok(record)
+            } else {
+                Err(error)
+            }
+        }
+    }
+}
+
+#[allow(dead_code)]
+pub(in crate::api) async fn dispatch_batch(
+    core: Ctx<'_>,
+    request: BatchDispatchRequest,
+    scope: Option<&BatchScope<'_>>,
+) -> Result<CommitOutcome, RpcError> {
+    if !core.startup_reconciled() {
+        let detail = core.lock().orchestration.startup_error().map(|error| format!(": {error}")).unwrap_or_default();
+        return Err(RpcError::new(
+            admission::KIND_STARTUP,
+            format!("the startup reconcile has not completed, so batch dispatch is unavailable{detail}"),
+            "run `torcho doctor` to inspect startup errors or clear the recovery barrier",
+        ));
+    }
+    let mut prepared = prepare_from_checkout(
+        request.input.clone(),
+        &request.checkout,
+        scope,
+        request.caller,
+        request.caller_work_role,
+    )
+    .await?;
+    {
+        let st = core.lock();
+        validate_batch_configs(&st, &prepared)?;
+    }
+    dispatch_prepared(core, &mut prepared, &request, scope).await
+}
+
+#[allow(dead_code)]
+async fn dispatch_prepared(
+    core: Ctx<'_>,
+    prepared: &mut PreparedBatch,
+    request: &BatchDispatchRequest,
+    scope: Option<&BatchScope<'_>>,
+) -> Result<CommitOutcome, RpcError> {
+    let now = crate::runtime::now_ms();
+    let live = {
+        let st = core.lock();
+        let facts = Facts::gather(&st, core.startup_reconciled(), now, BTreeMap::new());
+        facts.live_run_terminals()
     };
-    let mut next = snapshot.clone();
-    next.core.state_mut().batches.get_mut(scope)?.record_item_outcome(
-        task,
-        state,
-        Some(receipt.attempt),
-        Some("external_start".into()),
-        reason,
-        now_ms,
-    )?;
-    persist(&next)?;
-    *snapshot = next;
-    Ok(snapshot.core.state().batches.get(scope)?.clone())
+    let sample = admission::sample::local_async(live, now).await;
+    dispatch_prepared_with_sample(core, prepared, request, scope, now, sample).await
+}
+
+async fn dispatch_prepared_with_sample(
+    core: Ctx<'_>,
+    prepared: &mut PreparedBatch,
+    request: &BatchDispatchRequest,
+    scope: Option<&BatchScope<'_>>,
+    now: u64,
+    sample: Result<Sample, RpcError>,
+) -> Result<CommitOutcome, RpcError> {
+    let normalized = batch::compute_content_fingerprint(&prepared.input.fingerprint_input())?;
+    let targets: Vec<Target> = normalized
+        .changes
+        .iter()
+        .map(|change| Target {
+            repo_id: prepared.input.repo_id.clone(),
+            checkout: request.checkout.clone(),
+            change: change.clone(),
+        })
+        .collect();
+    let (facts, holdings) = {
+        let st = core.lock();
+        validate_batch_configs(&st, prepared)?;
+        let facts = Facts::gather(&st, core.startup_reconciled(), now, BTreeMap::new());
+        let holdings = worktree_holdings(&st);
+        (facts, holdings)
+    };
+    let (outcome, committed) = {
+        let mut st = core.lock();
+        let previous = st.orchestration.core.clone();
+        let mut snapshot = DispatchSnapshot { core: st.orchestration.core.clone() };
+        let (items, transactions) = stage_entities(&mut snapshot, prepared, &request.claims)?;
+        let context = AdmissionContext {
+            targets: &targets,
+            facts: &facts,
+            holdings: &holdings,
+            scope,
+            sample: &sample,
+            items: &items,
+            transactions: &transactions,
+        };
+        let outcome = admit(&mut snapshot, prepared, &context, |next| {
+            st.orchestration.core = next.core.clone();
+            if let Err(error) = st.orchestration.save_core_state() {
+                st.orchestration.core = previous.clone();
+                return Err(error);
+            }
+            Ok(())
+        })?;
+        let committed = matches!(&outcome, CommitOutcome::Committed(_)).then_some((snapshot, transactions));
+        (outcome, committed)
+    };
+    let Some((snapshot, transactions)) = committed else {
+        return Ok(outcome);
+    };
+    let record = match outcome {
+        CommitOutcome::Committed(record) => record,
+        _ => unreachable!("committed outcome checked above"),
+    };
+    let mut current = record.clone();
+    for item in &record.items {
+        let node_uuid =
+            item.node_uuid.clone().ok_or_else(|| RpcError::internal("committed batch item has no node binding"))?;
+        let agent_uuid =
+            item.agent_uuid.clone().ok_or_else(|| RpcError::internal("committed batch item has no agent binding"))?;
+        let admission = transactions
+            .iter()
+            .find(|transaction| transaction.node_uuid == node_uuid)
+            .ok_or_else(|| RpcError::internal("committed batch item has no admission transaction"))?;
+        let node_revision = snapshot
+            .core
+            .state()
+            .nodes
+            .get(&node_uuid)
+            .map(|node| node.revision)
+            .ok_or_else(|| RpcError::internal(format!("node {node_uuid} missing after admission commit")))?;
+        let agent_revision = snapshot
+            .core
+            .state()
+            .agents
+            .get(&agent_uuid)
+            .map(|agent| agent.revision)
+            .ok_or_else(|| RpcError::internal(format!("agent {agent_uuid} missing after admission commit")))?;
+        let tx = DispatchStartTx {
+            node_uuid,
+            expected_node_revision: node_revision,
+            agent_uuid,
+            expected_agent_revision: agent_revision,
+            admission_id: admission.admission_id.clone(),
+        };
+        let (run_params, role, mut guard) = launch_for_item(core, prepared, item, request)?;
+        let latest = start_item(core, &prepared.input.scope, &item.task, tx, run_params, role, now).await?;
+        let state = latest.items.iter().find(|row| row.task == item.task).map(|row| row.state);
+        if state != Some(BatchItemState::Failed) {
+            guard.disarm();
+        }
+        current = latest;
+    }
+    Ok(CommitOutcome::Committed(current))
 }
 
 #[cfg(test)]
