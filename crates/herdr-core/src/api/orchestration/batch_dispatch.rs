@@ -1480,18 +1480,15 @@ pub(in crate::api) async fn dispatch_batch(
     let mut created_forks = Vec::new();
     let result = async {
         check_static_for_gate(&request.input, &request.checkout, request.caller, request.caller_work_role)?;
+        if crate::orchestration::git::is_bare(&request.checkout).await? {
+            return Err(RpcError::new(
+                crate::orchestration::workspace::KIND_BARE,
+                format!("{} is a bare repository; torcho workspaces need a working tree", request.checkout.display()),
+                "register a working checkout of the repository instead: merging and editing both need files on disk"
+                    .to_string(),
+            ));
+        }
         if request.auto_register {
-            if crate::orchestration::git::is_bare(&request.checkout).await? {
-                return Err(RpcError::new(
-                    crate::orchestration::workspace::KIND_BARE,
-                    format!(
-                        "{} is a bare repository; torcho workspaces need a working tree",
-                        request.checkout.display()
-                    ),
-                    "register a working checkout of the repository instead: merging and editing both need files on disk"
-                        .to_string(),
-                ));
-            }
             let common = crate::orchestration::git::common_dir(&request.checkout).await?;
             let repo = {
                 let mut st = core.lock();

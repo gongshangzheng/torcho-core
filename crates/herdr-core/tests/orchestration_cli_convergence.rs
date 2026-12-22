@@ -74,6 +74,65 @@ fn worktree_entries(s: &Session) -> Vec<String> {
         .collect()
 }
 
+fn worktree_tree(s: &Session) -> Vec<PathBuf> {
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            out.push(path.clone());
+            if path.is_dir() {
+                walk(&path, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&s.root.join("worktrees"), &mut out);
+    out.sort();
+    out
+}
+
+fn read_state_file(s: &Session, relative: &str) -> Option<Vec<u8>> {
+    std::fs::read(s.root.join("state/herdr-core/test").join(relative)).ok()
+}
+
+struct DispatchStateSnapshot {
+    workspaces: Value,
+    terminals: Value,
+    worktrees: Vec<PathBuf>,
+    workspaces_file: Option<Vec<u8>>,
+    core_state_file: Option<Vec<u8>>,
+    terminals_file: Option<Vec<u8>>,
+}
+
+fn dispatch_state_snapshot(s: &Session) -> DispatchStateSnapshot {
+    DispatchStateSnapshot {
+        workspaces: torcho_ok(s, &["--json", "workspace", "ls"]),
+        terminals: s.json(&["ls", "--all"]),
+        worktrees: worktree_tree(s),
+        workspaces_file: read_state_file(s, "orchestration/workspaces.json"),
+        core_state_file: read_state_file(s, "orchestration/core-state.json"),
+        terminals_file: read_state_file(s, "terminals.json"),
+    }
+}
+
+fn assert_dispatch_refusal_has_no_side_effects(
+    s: &Session,
+    before: DispatchStateSnapshot,
+    request_id: &str,
+    out: &Output,
+) {
+    assert_eq!(out.status.code(), Some(12), "stdout={} stderr={}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let error: Value = serde_json::from_slice(&out.stderr).expect("refusal json");
+    assert_eq!(error["error"]["kind"], "bare_repository", "{error}");
+    let after = dispatch_state_snapshot(s);
+    assert_eq!(after.workspaces, before.workspaces, "workspace records must not change");
+    assert_eq!(after.terminals, before.terminals, "terminal records must not change");
+    assert_eq!(after.worktrees, before.worktrees, "worktree files must not change");
+    assert_eq!(after.workspaces_file, before.workspaces_file, "workspaces.json must not change");
+    assert_eq!(after.core_state_file, before.core_state_file, "core-state.json must not change");
+    assert_eq!(after.terminals_file, before.terminals_file, "terminals.json must not change");
+    assert_eq!(torcho(s, &["--json", "get", "--batch", request_id]).status.code(), Some(3), "no batch record");
+}
+
 #[test]
 fn first_dispatch_registers_repository_and_reuses_its_slot() {
     let s = session_stopped();
@@ -508,6 +567,139 @@ fn first_dispatch_refuses_bare_checkout_without_registration() {
     assert_eq!(error["error"]["kind"], "bare_repository", "{error}");
     assert_eq!(torcho_ok(&s, &["--json", "workspace", "ls"])["repos"], json!([]));
     assert_eq!(worktree_entries(&s), Vec::<String>::new());
+}
+
+#[test]
+fn linked_worktree_explicit_target_on_bare_checkout_is_refused_without_side_effects() {
+    let s = session_stopped();
+    let source = scratch_repo_with_tspec(&s.root);
+    let bare = s.root.join("bare.git");
+    let linked = s.root.join("linked");
+    assert!(
+        std::process::Command::new("git")
+            .args(["clone", "--bare", "-q"])
+            .arg(&source)
+            .arg(&bare)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(&bare)
+            .args(["worktree", "add", "-q", "-b", "linked"])
+            .arg(&linked)
+            .status()
+            .unwrap()
+            .success()
+    );
+    start(&s);
+    let registered =
+        torcho_ok(&s, &["--json", "workspace", "create", linked.to_str().unwrap(), "existing", "existing", "HEAD"]);
+    let before = dispatch_state_snapshot(&s);
+    let items = json!([{
+        "task": {"source": "direct", "task_key": "linked-existing"},
+        "claim": {"scope": "whole_repository", "files": [], "resources": []},
+        "overrides": {"worktree_uuid": registered["workspace_id"], "program": "sleep 30"}
+    }])
+    .to_string();
+    let out = torcho(&s, &["--json", "dispatch", bare.to_str().unwrap(), "req-bare-linked", "--items", &items]);
+    assert_dispatch_refusal_has_no_side_effects(&s, before, "req-bare-linked", &out);
+}
+
+#[test]
+fn linked_worktree_new_item_on_bare_checkout_is_refused_without_side_effects() {
+    let s = session_stopped();
+    let source = scratch_repo_with_tspec(&s.root);
+    let bare = s.root.join("bare.git");
+    let linked = s.root.join("linked");
+    assert!(
+        std::process::Command::new("git")
+            .args(["clone", "--bare", "-q"])
+            .arg(&source)
+            .arg(&bare)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(&bare)
+            .args(["worktree", "add", "-q", "-b", "linked"])
+            .arg(&linked)
+            .status()
+            .unwrap()
+            .success()
+    );
+    start(&s);
+    let registered =
+        torcho_ok(&s, &["--json", "workspace", "create", linked.to_str().unwrap(), "existing", "existing", "HEAD"]);
+    let before = dispatch_state_snapshot(&s);
+    let items = json!([
+        {
+            "task": {"source": "direct", "task_key": "linked-mixed"},
+            "claim": {"scope": "proven", "files": ["a.txt"], "resources": []},
+            "overrides": {"worktree_uuid": registered["workspace_id"], "program": "sleep 30"}
+        },
+        {
+            "task": {"source": "direct", "task_key": "linked-new"},
+            "claim": {"scope": "proven", "files": ["b.txt"], "resources": []},
+            "overrides": {"program": "sleep 30"}
+        }
+    ])
+    .to_string();
+    let out = torcho(&s, &["--json", "dispatch", bare.to_str().unwrap(), "req-bare-mixed", "--items", &items]);
+    assert_dispatch_refusal_has_no_side_effects(&s, before, "req-bare-mixed", &out);
+}
+
+#[test]
+fn linked_worktree_fork_item_on_bare_checkout_is_refused_without_side_effects() {
+    let s = session_stopped();
+    let source = scratch_repo_with_tspec(&s.root);
+    let bare = s.root.join("bare.git");
+    let linked = s.root.join("linked");
+    assert!(
+        std::process::Command::new("git")
+            .args(["clone", "--bare", "-q"])
+            .arg(&source)
+            .arg(&bare)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(&bare)
+            .args(["worktree", "add", "-q", "-b", "linked"])
+            .arg(&linked)
+            .status()
+            .unwrap()
+            .success()
+    );
+    start(&s);
+    let registered =
+        torcho_ok(&s, &["--json", "workspace", "create", linked.to_str().unwrap(), "existing", "existing", "HEAD"]);
+    let items = json!([
+        {
+            "task": {"source": "direct", "task_key": "linked-source"},
+            "claim": {"scope": "proven", "files": ["a.txt"], "resources": []},
+            "overrides": {"worktree_uuid": registered["workspace_id"], "program": "sleep 30"}
+        },
+        {
+            "task": {"source": "direct", "task_key": "linked-fork"},
+            "claim": {"scope": "proven", "files": ["b.txt"], "resources": []},
+            "fork": "executor-source",
+            "overrides": {"program": "sleep 30"}
+        }
+    ])
+    .to_string();
+    seed_fork_source(&s, registered["workspace_id"].as_str().unwrap(), "claude");
+    let before = dispatch_state_snapshot(&s);
+    let out = torcho(&s, &["--json", "dispatch", bare.to_str().unwrap(), "req-bare-fork", "--items", &items]);
+    assert_dispatch_refusal_has_no_side_effects(&s, before, "req-bare-fork", &out);
 }
 
 #[test]

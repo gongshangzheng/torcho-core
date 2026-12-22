@@ -16,15 +16,17 @@
 
 ** 静态校验与登记时机
 
-批量派发在请求装配阶段检查每个条目是否属于“新建且没有显式
-~worktree_uuid~”的目标。只要存在这类条目，就先按条目最终启动配置（含批次
-默认值）检查角色授权与必需 ~program~，并完成 bare、路径与跨仓身份的静态
-校验。任何一项不通过都在登记前拒绝，不产生仓库、批次、工作区或终端副作用，
-也不删除既有记录。静态校验通过后，才解析 checkout 的 common directory，
-并在状态锁内调用 ~register_repository_with_common_dir~。该入口返回已有记录
-或新建记录，写入的字段仍为 ~repo_id~、~name~、~common_dir~ 与
-~registered_ms~。登记后立即调用 ~save_dirty~ 与 ~flush_saved~，以正常的
-工作区持久化事务等待落盘，使记录在重启后可见。
+批量派发的静态门禁先按每个条目的最终启动配置（含批次默认值）检查角色授权与
+必需 ~program~，再对每条 ~batch.dispatch~ 请求检查 checkout 是否为 bare。
+bare 检查不依赖是否存在自动新建条目，因此首次自动登记、已登记仓库、显式
+linked 工作树，以及同一请求中的 new 与 fork 混合目标都走同一门禁。路径有效性、
+显式工作树的仓库一致性与跨仓身份也在登记与目标准备之前完成。任何一项不通过
+都在登记前拒绝，不产生仓库、批次、工作区、终端或文件系统副作用，也不删除
+既有记录。静态校验通过后，才解析 checkout 的 common directory，并在状态锁内
+调用 ~register_repository_with_common_dir~。该入口返回已有记录或新建记录，
+写入的字段仍为 ~repo_id~、~name~、~common_dir~ 与 ~registered_ms~。登记后
+立即调用 ~save_dirty~ 与 ~flush_saved~，以正常的工作区持久化事务等待落盘，
+使记录在重启后可见。
 
 把登记放在批次准入之前，使同一请求的首次与重放看到同一 ~repo_id~。重复
 请求仍按 ~(core_id, store_id, request_id)~ 返回原批次，不会创建第二个工作区。

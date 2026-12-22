@@ -46,9 +46,11 @@ directory 与登记时间。
 - *THEN* 其路径与记录保持不变，首次 dispatch 只在所选 slot 下新增工作区
 
 ** Requirement: Invalid or failed first dispatch leaves observable state consistent
-checkout 不是有效 Git 工作区，或最终启动配置、角色授权、跨仓身份等静态校验
-不通过时，请求 SHALL 在登记前被拒绝，且不产生任何新记录。通过静态校验后的首次登记
-SHALL 经 ~save_dirty~ 与 ~flush_saved~ 的正常持久化事务落盘。登记之后、批次
+checkout 不是有效 Git 工作区、是 bare 仓库，或最终启动配置、角色授权、跨仓
+身份等静态校验不通过时，请求 SHALL 在登记前被拒绝，且不产生任何新记录。bare
+拒绝 SHALL 覆盖首次自动登记、已登记仓库、显式 linked 工作树，以及同一请求中的
+new 与 fork 混合目标。通过静态校验后的首次登记 SHALL 经 ~save_dirty~ 与
+~flush_saved~ 的正常持久化事务落盘。登记之后、批次
 提交之前发生工作区准备、写域准入、资源采样或启动失败时，系统 SHALL 删除本次
 创建的工作区；登记记录保持恰好一条，重启后仍可查询并在重试时复用。此前已
 存在的记录 SHALL 保留。系统 SHALL NOT 在批次拒绝时静默改写既有仓库或工作区
@@ -57,6 +59,12 @@ SHALL 经 ~save_dirty~ 与 ~flush_saved~ 的正常持久化事务落盘。登记
 *** Scenario: Non-repository checkout is refused without registration
 - *WHEN* 普通 dispatch 的 checkout 没有 Git common directory
 - *THEN* 返回类型化 git 错误，~workspace.list~ 的仓库与工作区均不变
+
+*** Scenario: Bare checkout is refused for every target combination
+- *WHEN* checkout 是 bare 仓库，条目分别为首次新建、已登记仓库的显式
+  ~worktree_uuid~、已登记工作树加 new 条目，或已登记工作树加 fork 条目
+- *THEN* 每种请求均在登记与目标准备前返回 ~bare_repository~；工作区、批次、
+  终端、仓库记录与 ~worktrees/~ 目录均无新增，既有记录保持不变
 
 *** Scenario: Post-registration failure keeps one registration across restart
 - *WHEN* 首次 dispatch 通过静态校验并登记，已创建工作区后写域准入拒绝批次

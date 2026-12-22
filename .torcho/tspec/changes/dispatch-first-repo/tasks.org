@@ -29,12 +29,14 @@ directory 并复用 ~register_repository_with_common_dir~。移除新建工作�
 :DEPENDS_ON: dfr00001-0000-4000-8000-000000000001
 :FILES: crates/herdr-core/tests/orchestration_cli_convergence.rs,.torcho/tspec/changes/dispatch-first-repo/proposal.org,.torcho/tspec/changes/dispatch-first-repo/design.org,.torcho/tspec/changes/dispatch-first-repo/specs/orchestration/batch-parallel-dispatch/spec.org,.torcho/tspec/changes/dispatch-first-repo/tasks.org
 :RESOURCES: shared-cargo
-:ACCEPTANCE: tspec change validate dispatch-first-repo --strict --full
+:ACCEPTANCE: cargo test --locked -p herdr-core --test orchestration_cli_convergence linked_worktree -- --test-threads=1
 :END:
 在独立 ~HC_SESSION~、scratch XDG 与临时 Git 仓库中覆盖首次、重复、已登记、
-静态零副作用与登记后失败回滚；断言工作区路径只含一个仓库段；运行 tspec
+静态零副作用与登记后失败回滚；覆盖 bare checkout 上的首次新建、已登记显式
+工作树、new 混合与 fork 混合目标；断言工作区路径只含一个仓库段；运行 tspec
 严格校验。
 
 *** Acceptance Criteria
 隔离测试不读取生产 core、不生成工作树内 target；~tspec change validate
-dispatch-first-repo --strict --full~ 退出 0；~git diff --check~ 退出 0。
+dispatch-first-repo --strict --full~ 退出 0；bare 拒绝路径的 workspace、batch、
+terminal、仓库记录与 ~worktrees/~ 目录均零新增；~git diff --check~ 退出 0。
