@@ -1,0 +1,58 @@
+#+TITLE: Unify Run, Node, and Agent state in core-state.json
+#+LANGUAGE: zh-CN
+
+* Why
+
+审计发现当前运行态存在多处分裂，导致用户与协调者看到的状态、可控的对象和实际执行不一致：
+
+- 发现 1：~Run~ 记录与 ~core-state.json~ 中的 ~Node~、~Agent~ 分裂。~Run~ 表仍在独立内存结构中维护，并通过 ~CoreStore::sync_executions~ 镜像写入 ~core-state.json~ 的 ~executions~ 字段，~Node~ 与 ~Agent~ 则位于同一文件的 ~nodes~、~agents~ 表；同一次状态变化可能同时改写两份事实，产生多个事实源。
+- 发现 3：~dispatch~ 路径只执行 ~tx_admission~、~tx_dispatch_start~ 等 core 状态转换，不创建 ~Run~ 记录。未登记为 ~Run~ 的任务在 ~get~、~wait~、~kill~ 中不可观察也不可控，并且依赖 ~Run.acceptance~ 的验收检查不会运行，~Node.acceptance_gate~ 只是存储字段。
+- 发现 6：~decision~ 处于 pending 等待状态时，~get~ 与 ~wait~ 的输出不反映该未决问题；调用方只看到 ~Node~ 的等待状态，看不到当前问题与所需动作。
+- 发现 10：~Run~ 与 ~Node~ 共用 UUID（例如 ~batch_read.rs~ 中 ~run_id: node.node_uuid.clone()~），身份复用减少了一层映射，但把三个实体的生命周期和引用关系耦合在一起，需要明确是保留共享身份还是拆分为独立身份。
+- 发现 5：~NodeState~、~AgentState~ 中存在已无转换路径的死状态，需要决定是否清理。
+
+这些分裂使状态机无法作为唯一决策来源，也使用户观察到的运行结果与实际执行不一致。本变更先在规划层统一 ~Run~、~Node~、~Agent~ 的状态归属，再定义 dispatch、decision 观察与验收执行的行为。
+
+* What Changes
+
+- 以 ~core-state.json~ 作为 ~Node~、~Agent~、~Run~ 的唯一持久化事实源，移除 ~Run~ 表的镜像同步与独立副本；三者共享同一快照、同一写者事务和同一 revision 校验；身份设计（共享 UUID 或独立 UUID）按 Open Questions 中所有者的裁定执行。
+- ~dispatch~ 在准入与启动路径中创建并推进 ~Run~ 记录，使每个已启动任务在 ~get~、~wait~、~kill~ 中可观察、可控，并让 ~acceptance~ 声明的检查按记录状态真实执行。
+- ~get~ 与 ~wait~ 的输出反映 ~Node~ 上的未决 ~decision~ 状态，包含当前问题与等待原因，不再只显示通用等待状态。
+- 按 Open Questions 的裁定清理无转换路径的 ~Node~ 与 ~Agent~ 死状态，或记录保留理由。
+- 不保留旧 ~executions~ 镜像的兼容路径；结构变更按不兼容格式处理，读取到旧形状时显式拒绝。
+
+* Non-Goals
+
+本变更只覆盖 ~Run~、~Node~、~Agent~ 状态归属与 ~dispatch~、~decision~ 观察的规划。不包含 ~DecisionTree~ 静态定义本身、handoff 流程重设计、UI 展示层实现，也不在本提案阶段编写 ~design.org~、~specs~ 或 ~tasks.org~。
+
+* Capabilities
+
+** New Capabilities
+
+- ~orchestration/unified-run-node-agent-state~：统一运行态事实源、~dispatch~ 创建 ~Run~、~decision~ 未决状态在 ~get~ 与 ~wait~ 中可见，以及验收检查随 ~Run~ 生命周期执行。
+
+** Modified Capabilities
+
+- ~orchestration/run-lifecycle~：~Run~ 记录与 ~Node~、~Agent~ 同源，不再独立镜像。
+- ~orchestration/admission-scheduling~：~dispatch~ 准入后创建并登记 ~Run~。
+
+* Impact
+
+后续实现影响 orchestration 的 core 状态存储与加载校验、~dispatch~ 与 ~batch_dispatch~ 启动路径、~batch_read~ 的 ~get~ 与 ~wait~ 输出、~Run~ 验收执行路径、相关 RPC/CLI 输出与集成测试。跨机器迁移与旧格式兼容不在范围内；格式变更后旧 ~core-state.json~ 按显式拒绝处理，需要重建或重新准入。
+
+* Open Questions
+
+** 发现 10：Node、Agent、Run 是否共享 UUID
+
+当前 ~Run~ 的 ~run_id~ 直接复用 ~Node~ 的 ~node_uuid~，~attempt~ 区分重试；这种共享身份使引用简单，但会让 ~Run~ 与 ~Node~ 的生命周期和唯一性绑定。请所有者裁定采用以下哪种方案：
+
+- 保留共享身份：~Run~ 继续以 ~node_uuid~ 加 ~attempt~ 作为键，不引入独立 ~run_uuid~，文档明确 ~Run~ 是 ~Node~ 的尝试级记录。
+- 拆分为独立身份：为 ~Run~ 生成工具生成的 UUID，~Run~ 持有指向 ~Node~ 的引用属性，~get~、~wait~、~kill~ 以 ~run_uuid~ 为主键并保留 ~node~ 引用。
+
+** 发现 5：死状态清理
+
+~NodeState~ 与 ~AgentState~ 的全部枚举值中，部分状态已无进入或离开的转换路径。请所有者裁定是删除这些状态并从转换表、序列化与文档中移除，还是保留并在 spec 中说明其保留理由与可达条件。具体状态清单在 design 阶段按转换表核对后提交审阅。
+
+** 规划门
+
+本提案只包含 ~proposal.org~ 与 ~.openspec.yaml~。所有者批准本提案并回答以上问题后，才进入 ~design.org~、~specs~ 与 ~tasks.org~。
