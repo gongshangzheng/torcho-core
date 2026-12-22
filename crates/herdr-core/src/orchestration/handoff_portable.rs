@@ -139,6 +139,7 @@ pub fn validate_pi_new_session_args(args: &[String]) -> Result<(), RpcError> {
     for arg in args {
         let forbidden =
             matches!(arg.as_str(), "--session" | "--session-id" | "--resume" | "-r" | "--fork" | "--continue" | "-c")
+                || combined_short_flags(arg, &["-r", "-c"])
                 || arg.starts_with("--session=")
                 || arg.starts_with("--session-id=")
                 || arg.starts_with("--resume=")
@@ -146,11 +147,35 @@ pub fn validate_pi_new_session_args(args: &[String]) -> Result<(), RpcError> {
                 || arg.starts_with("--continue=");
         if forbidden {
             return Err(RpcError::invalid_params(format!(
-                "portable handoff always creates a new pi session and forbids {arg}"
+                "portable handoff always creates a new pi session and forbids {}",
+                forbidden_option_name(arg)
             )));
         }
     }
     Ok(())
+}
+
+fn combined_short_flags(arg: &str, flags: &[&str]) -> bool {
+    let Some(cluster) = arg.strip_prefix('-') else {
+        return false;
+    };
+    cluster.len() > 1
+        && !arg.starts_with("--")
+        && cluster.chars().all(|ch| matches!(ch, 'r' | 'c' | 'p' | 'a' | 'v' | 'h'))
+        && flags.iter().any(|flag| cluster.contains(flag.trim_start_matches('-')))
+}
+
+fn forbidden_option_name(arg: &str) -> &str {
+    if let Some((name, _)) = arg.split_once('=') {
+        return name;
+    }
+    if arg.len() > 2 && !arg.starts_with("--") {
+        return match arg {
+            "-rc" | "-cr" => "-r and -c",
+            _ => &arg[..2],
+        };
+    }
+    arg
 }
 
 pub fn validate_conversation_id(id: &str) -> Result<(), RpcError> {
@@ -824,6 +849,10 @@ fn redact_assignments(input: &str) -> String {
         "apikey",
         "gh_token",
         "token",
+        "密码",
+        "秘密",
+        "密钥",
+        "令牌",
     ];
     let mut out = input.to_string();
     for key in KEYS {
@@ -832,30 +861,46 @@ fn redact_assignments(input: &str) -> String {
     out
 }
 
+fn is_key_word_char(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric()
+}
+
 fn redact_key_assignments(input: &str, key: &str) -> String {
-    let lower = input.to_ascii_lowercase();
     let bytes = input.as_bytes();
     let mut out = String::with_capacity(input.len());
     let mut cursor = 0usize;
     let mut search = 0usize;
-    while let Some(offset) = lower[search..].find(key) {
+    while let Some(offset) = find_key(input, search, key) {
         let start = search + offset;
         let end_key = start + key.len();
-        let before_ok = start == 0 || !(bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'_');
-        let after_ok = end_key >= bytes.len() || !(bytes[end_key].is_ascii_alphanumeric() || bytes[end_key] == b'_');
+        let before_ok = start == 0 || !is_key_word_char(bytes[start - 1]);
+        let after_ok = end_key >= bytes.len() || !is_key_word_char(bytes[end_key]);
         if !before_ok || !after_ok {
             search = end_key;
             continue;
         }
         let mut index = end_key;
+        if index < bytes.len() && matches!(bytes[index], b'"' | b'\'') {
+            index += 1;
+        }
         while index < bytes.len() && (bytes[index] == b' ' || bytes[index] == b'\t') {
             index += 1;
         }
-        if index >= bytes.len() || !matches!(bytes[index], b'=' | b':') {
+        let mut separator_len = separator_len_at(input, index);
+        let mut suffix_steps = 0;
+        while separator_len == 0 && index < bytes.len() && bytes[index] >= 0x80 && suffix_steps < 3 {
+            index += input[index..].chars().next().map(char::len_utf8).unwrap_or(1);
+            while index < bytes.len() && (bytes[index] == b' ' || bytes[index] == b'\t') {
+                index += 1;
+            }
+            separator_len = separator_len_at(input, index);
+            suffix_steps += 1;
+        }
+        if separator_len == 0 {
             search = end_key;
             continue;
         }
-        index += 1;
+        index += separator_len;
         while index < bytes.len() && (bytes[index] == b' ' || bytes[index] == b'\t') {
             index += 1;
         }
@@ -870,8 +915,14 @@ fn redact_key_assignments(input: &str, key: &str) -> String {
         let value_start = index;
         let value_end = if let Some(quote) = quote {
             let mut end = index;
-            while end < bytes.len() && bytes[end] != quote && bytes[end] != b'\n' {
-                end += 1;
+            while end < bytes.len() && bytes[end] != b'\n' {
+                if bytes[end] == b'\\' && end + 1 < bytes.len() {
+                    end += 2;
+                } else if bytes[end] == quote {
+                    break;
+                } else {
+                    end += 1;
+                }
             }
             end
         } else {
@@ -900,6 +951,38 @@ fn redact_key_assignments(input: &str, key: &str) -> String {
     }
     out.push_str(&input[cursor..]);
     out
+}
+
+fn find_key(input: &str, from: usize, key: &str) -> Option<usize> {
+    let mut index = from;
+    while index < input.len() {
+        if !input.is_char_boundary(index) {
+            index += 1;
+            continue;
+        }
+        let end = index + key.len();
+        if end <= input.len() && input.is_char_boundary(end) && input[index..end].eq_ignore_ascii_case(key) {
+            return Some(index - from);
+        }
+        index += 1;
+    }
+    None
+}
+
+fn separator_len_at(input: &str, index: usize) -> usize {
+    if !input.is_char_boundary(index) {
+        return 0;
+    }
+    let Some(byte) = input.as_bytes().get(index) else {
+        return 0;
+    };
+    if matches!(byte, b'=' | b':') {
+        return 1;
+    }
+    if input[index..].starts_with('：') || input[index..].starts_with('＝') {
+        return '：'.len_utf8();
+    }
+    0
 }
 
 fn redact_url_credentials(input: &str) -> String {
@@ -1019,6 +1102,54 @@ mod tests {
         assert!(redacted.contains("[REDACTED:secret]"));
         assert!(redacted.contains("[REDACTED:url]"));
         assert!(redacted.contains("[REDACTED:private_key]"));
+    }
+
+    #[test]
+    fn credential_key_matching_covers_prefix_suffix_json_and_non_ascii_names() {
+        let raw = concat!(
+            "DB_PASSWORD=db-prefix-4f5b2c8d\n",
+            "MY_API_KEY=api-prefix-9a7d2c\n",
+            "CUSTOM_TOKEN: token-suffix-2e6c\n",
+            "APP_SECRET=secret-suffix-7c1a\n",
+            "{\"password\": \"json-pass-3b8e4a\"}\n",
+            "\"MY_API_KEY\":\"json-api-7f2b\"\n",
+            "密码=中文密码-5c9a\n",
+            "摘要秘密：摘要秘密-2f4d\n",
+            "秘密值=秘密值-9b7e\n",
+            "密钥说明=说明文字-2a7c\n",
+            "{\"api_key\":\"sig=value-8d2f\"}\n",
+            "tokenizer stays readable\n"
+        );
+        let redacted = redact_credentials(raw);
+        let secrets = [
+            "db-prefix-4f5b2c8d",
+            "api-prefix-9a7d2c",
+            "token-suffix-2e6c",
+            "secret-suffix-7c1a",
+            "json-pass-3b8e4a",
+            "json-api-7f2b",
+            "中文密码-5c9a",
+            "摘要秘密-2f4d",
+            "秘密值-9b7e",
+            "说明文字-2a7c",
+            "sig=value-8d2f",
+        ];
+        let leaked: Vec<&str> = secrets.iter().copied().filter(|secret| redacted.contains(secret)).collect();
+        assert!(leaked.is_empty(), "redaction leaked {} values: {leaked:?}\n{redacted}", leaked.len());
+        assert!(redacted.contains("[REDACTED:secret]"));
+        assert!(redacted.contains("tokenizer stays readable"));
+    }
+
+    #[test]
+    fn portable_target_args_refuse_combined_resume_and_continue_short_flags() {
+        for flag in ["-rc", "-cr"] {
+            let err = validate_pi_new_session_args(&[flag.to_string()]).unwrap_err();
+            assert_eq!(err.kind, "invalid_params");
+            assert!(err.message.contains("-r") && err.message.contains("-c"), "{err:?}");
+        }
+        let resume_value = validate_pi_new_session_args(&["--resume=session-secret-13f7".into()]).unwrap_err();
+        assert!(!resume_value.message.contains("session-secret-13f7"), "{resume_value:?}");
+        validate_pi_new_session_args(&["-p".into(), "-v".into(), "-nc".into(), "-ns".into(), "-na".into()]).unwrap();
     }
 
     #[test]

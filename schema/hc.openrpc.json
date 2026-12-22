@@ -10517,15 +10517,6 @@
           }
         },
         {
-          "description": "Return text to this process's currently bound Run's direct parent.",
-          "name": "parent",
-          "required": false,
-          "schema": {
-            "description": "Return text to this process's currently bound Run's direct parent.",
-            "type": "string"
-          }
-        },
-        {
           "name": "run_capability",
           "required": false,
           "schema": {
@@ -12444,6 +12435,18 @@
               }
             ],
             "description": "Only type if the status is exactly this."
+          }
+        },
+        {
+          "description": "Return text to this process's currently bound Run's direct parent.",
+          "name": "parent",
+          "required": false,
+          "schema": {
+            "description": "Return text to this process's currently bound Run's direct parent.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         {

@@ -69,6 +69,7 @@ struct FakePi {
     args_log: PathBuf,
     received: PathBuf,
     cwd_log: PathBuf,
+    env_log: PathBuf,
 }
 
 fn setup_fake_pi(s: &mut Session) -> FakePi {
@@ -77,11 +78,13 @@ fn setup_fake_pi(s: &mut Session) -> FakePi {
     let args_log = s.root.join("fake-pi-args.txt");
     let received = s.root.join("fake-pi-received.txt");
     let cwd_log = s.root.join("fake-pi-cwd.txt");
+    let env_log = s.root.join("fake-pi-env.txt");
     let script = format!(
         r#"#!/bin/sh
 r() {{ printf '\033]7501;%s\033\\' "$1"; }}
 stty -echo 2>/dev/null || true
 ALL_ARGS="$*"
+printf 'SUMMARY=%s\nNEXT_STEPS=%s\nSOURCE=%s\n' "$TORCHO_HANDOFF_SUMMARY" "$TORCHO_HANDOFF_NEXT_STEPS" "$TORCHO_HANDOFF_SOURCE" > '{envlog}'
 MODE=ok
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -107,13 +110,14 @@ sleep 120
 "#,
         cwd = cwd_log.display(),
         args = args_log.display(),
-        received = received.display()
+        received = received.display(),
+        envlog = env_log.display()
     );
     let path = bin.join("pi");
     std::fs::write(&path, script).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     s.env.push(("PATH".into(), format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", bin.display())));
-    FakePi { args_log, received, cwd_log }
+    FakePi { args_log, received, cwd_log, env_log }
 }
 
 fn cli(s: &Session, args: &[&str]) -> std::process::Output {
@@ -273,6 +277,99 @@ fn offline_conversation_imports_filtered_redacted_bounded_context_into_new_pi_se
     }
 }
 
+#[test]
+fn credential_leak_samples_never_reach_snapshot_record_environment_or_first_message() {
+    let mut s = session_stopped();
+    let fake = setup_fake_pi(&mut s);
+    start(&s);
+    let lines = vec![
+        json!({
+            "step_index": 0,
+            "source": "USER_EXPLICIT",
+            "type": "USER_INPUT",
+            "content": concat!(
+                "<USER_REQUEST>fixed leak sample",
+                " DB_PASSWORD=db-prefix-4f5b2c8d",
+                " MY_API_KEY=api-prefix-9a7d2c",
+                " CUSTOM_TOKEN: token-suffix-2e6c",
+                " APP_SECRET=secret-suffix-7c1a",
+                " {\"password\": \"json-pass-3b8e4a\"}</USER_REQUEST>"
+            )
+        }),
+        json!({
+            "step_index": 1,
+            "source": "MODEL",
+            "type": "PLANNER_RESPONSE",
+            "content": concat!(
+                "fixture assistant text \"MY_API_KEY\":\"json-api-7f2b\"",
+                " 密码=中文密码-5c9a 摘要秘密：摘要秘密-2f4d 秘密值=秘密值-9b7e",
+                " tokenizer stays readable"
+            )
+        }),
+    ];
+    write_agy_transcript(&s, "conv-leaks", &lines);
+    let target_cwd = s.root.join("target-cwd");
+    std::fs::create_dir_all(&target_cwd).unwrap();
+    let out = cli(
+        &s,
+        &[
+            "handoff",
+            "conversation",
+            "h-leaks",
+            "--source-conversation",
+            "conv-leaks",
+            "--target-cwd",
+            target_cwd.to_str().unwrap(),
+            "--target-role",
+            "worker",
+            "--summary",
+            "{\"api_key\":\"summary-json-9f3d\",\"note\":\"摘要秘密：摘要秘密-2f4d\"}",
+            "--next-steps",
+            "APP_SECRET=next-secret-7c1a",
+            "--reason",
+            "DB_PASSWORD=reason-secret-4e8c",
+        ],
+    );
+    let requested = assert_ok_json(&out, "portable leak request");
+    let snapshot_path = requested["portable"]["snapshot"]["path"].as_str().unwrap();
+    let snapshot_text = std::fs::read_to_string(snapshot_path).unwrap();
+    let secrets = [
+        "db-prefix-4f5b2c8d",
+        "api-prefix-9a7d2c",
+        "token-suffix-2e6c",
+        "secret-suffix-7c1a",
+        "json-pass-3b8e4a",
+        "json-api-7f2b",
+        "中文密码-5c9a",
+        "摘要秘密-2f4d",
+        "秘密值-9b7e",
+        "summary-json-9f3d",
+        "next-secret-7c1a",
+        "reason-secret-4e8c",
+    ];
+    for artifact in [&snapshot_text, &requested.to_string()] {
+        for secret in secrets {
+            assert!(!artifact.contains(secret), "secret {secret} leaked into {artifact}");
+        }
+    }
+    let out = cli(&s, &["handoff", "launch", "h-leaks"]);
+    let launched = assert_ok_json(&out, "portable leak launch");
+    assert_eq!(launched["record"]["phase"], "completed");
+    let received = std::fs::read_to_string(&fake.received).unwrap();
+    let env_text = std::fs::read_to_string(&fake.env_log).unwrap();
+    let record_text = handoff_record(&s, "h-leaks").to_string();
+    for artifact in [&received, &env_text, &record_text, &launched.to_string()] {
+        for secret in secrets {
+            assert!(!artifact.contains(secret), "secret {secret} leaked into {artifact}");
+        }
+    }
+    let core_text =
+        std::fs::read_to_string(s.root.join("state/herdr-core/test/orchestration/core-state.json")).unwrap();
+    for secret in secrets {
+        assert!(!core_text.contains(secret), "secret {secret} leaked into core state");
+    }
+}
+
 struct ManagedSource {
     workspace_id: String,
     workspace_path: PathBuf,
@@ -298,6 +395,7 @@ fn write_core_state_fixture(s: &Session, workspace_id: &str, conversation_id: &s
                 admission_id: "adm-source".into(),
             }),
             wait: None,
+            park_cause: None,
             code_writers: ["source-agent".to_string()].into_iter().collect(),
             deterministic_receipt: None,
             decision_cursor: None,
@@ -646,6 +744,17 @@ fn portable_validation_refuses_other_agents_forbidden_flags_and_empty_context() 
     forbidden["target_spec"] = json!({"agent": "pi", "args": ["--fork", "existing"]});
     let refused = rpc(&s, "handoff.request", forbidden);
     assert_eq!(refused["error"]["data"]["kind"], "invalid_params", "forbidden flag: {refused}");
+
+    let mut combined = base_params.clone();
+    combined["target_spec"] = json!({"agent": "pi", "args": ["-rc"]});
+    let refused = rpc(&s, "handoff.request", combined);
+    assert_eq!(refused["error"]["data"]["kind"], "invalid_params", "combined resume flags: {refused}");
+
+    let mut resume_value = base_params.clone();
+    resume_value["target_spec"] = json!({"agent": "pi", "args": ["--resume=resume-secret-e2e-4b7d"]});
+    let refused = rpc(&s, "handoff.request", resume_value);
+    assert_eq!(refused["error"]["data"]["kind"], "invalid_params", "resume value: {refused}");
+    assert!(!refused.to_string().contains("resume-secret-e2e-4b7d"), "error leaked resume value: {refused}");
 
     let mut managed_fields = base_params.clone();
     managed_fields["target_spec"] = json!({"agent": "pi", "args": []});
