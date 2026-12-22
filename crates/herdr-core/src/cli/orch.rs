@@ -1412,10 +1412,7 @@ fn run_authority(paths: &Paths, action: AuthorityCmd) -> Result<Out, RpcError> {
             if args.full {
                 let snapshot = principal.as_ref().map(|who| store.snapshot_for(who, now));
                 let value = json!({"grants": grants, "snapshot": snapshot});
-                let human = format!(
-                    "{} grant(s); deny actions return permission_denied (not requestable), ask actions suspend with needs_authority",
-                    grants.len()
-                );
+                let human = pretty_json(&value);
                 return Ok(Out { human, json: value });
             }
             let expired: Vec<_> = grants

@@ -665,15 +665,31 @@ fn apply(ids: &[String], enable: bool, full: bool) -> Result<(Option<Out>, i32),
     }
     let outcomes: Vec<Outcome> = specs.into_iter().map(|spec| apply_one(spec, enable)).collect();
     let ok = outcomes.iter().all(|outcome| outcome.ok);
-    let human = outcomes.iter().map(Outcome::line).collect::<Vec<_>>().join("\n");
-    let value = json!({
+    let summary = outcomes.iter().map(Outcome::line).collect::<Vec<_>>().join("; ");
+    let results: Vec<Value> = outcomes.iter().map(Outcome::to_json).collect();
+    let out = apply_output(enable, ok, summary, results, full);
+    Ok((Some(out), if ok { 0 } else { 1 }))
+}
+
+fn apply_output(enable: bool, ok: bool, summary: String, results: Vec<Value>, full: bool) -> Out {
+    let action = if enable { "enable" } else { "disable" };
+    if full {
+        let json = json!({
+            "command": "torcho config",
+            "action": action,
+            "ok": ok,
+            "results": results,
+        });
+        let human = serde_json::to_string_pretty(&json).unwrap_or_default();
+        return Out { human, json };
+    }
+    let json = json!({
         "command": "torcho config",
-        "action": if enable { "enable" } else { "disable" },
+        "action": action,
         "ok": ok,
-        "results": outcomes.iter().map(Outcome::to_json).collect::<Vec<_>>(),
+        "summary": summary.clone(),
     });
-    let human = if full { serde_json::to_string_pretty(&value).unwrap_or_default() } else { human };
-    Ok((Some(Out { human, json: value }), if ok { 0 } else { 1 }))
+    Out { human: summary, json }
 }
 
 fn apply_one(spec: &'static Spec, enable: bool) -> Outcome {
@@ -1403,6 +1419,36 @@ fn interactive() -> Result<(Option<Out>, i32), RpcError> {
         println!("{}", outcome.line());
     }
     Ok((None, if ok { 0 } else { 1 }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn config_apply_default_json_is_one_summary_line_and_full_keeps_results() {
+        let results = vec![json!({
+            "component": "torcho-skill",
+            "action": "enable",
+            "ok": true,
+            "state": "installed",
+            "target": "/home/u/.agents/skills/torcho",
+            "detail": "10 managed files match the built-in skill",
+            "backup": null,
+        })];
+        let summary = "enabled torcho-skill: 10 managed files match the built-in skill".to_string();
+        let compact = apply_output(true, true, summary.clone(), results.clone(), false);
+        assert_eq!(compact.human, summary, "default human is one summary line");
+        assert_eq!(compact.json["summary"], summary, "{}", compact.json);
+        assert_eq!(compact.json["ok"], true);
+        assert!(compact.json.get("results").is_none(), "compact JSON hides results: {}", compact.json);
+        assert!(!compact.json.to_string().contains('\n'), "compact JSON is one line: {}", compact.json);
+
+        let full = apply_output(true, true, summary, results, true);
+        assert_eq!(full.json["results"][0]["component"], "torcho-skill", "{}", full.json);
+        assert!(full.json.get("summary").is_none(), "full JSON carries results instead of summary: {}", full.json);
+        assert!(full.human.contains("\"results\""), "full human prints full JSON: {}", full.human);
+    }
 }
 
 fn io_error(error: io::Error) -> RpcError {

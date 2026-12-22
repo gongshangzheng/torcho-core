@@ -221,7 +221,7 @@ fn config_detects_tspec_on_path_as_recommended_without_installing() {
 #[test]
 fn config_enable_disable_skill_backs_up_is_idempotent_and_restores_absence() {
     let scratch = Scratch::new("skill");
-    let enabled = stdout_json(&scratch.run(&["config", "enable", "torcho-skill", "--json"]));
+    let enabled = stdout_json(&scratch.run(&["config", "enable", "torcho-skill", "--full", "--json"]));
     assert_eq!(enabled["ok"], true);
     let row = result(&enabled, "torcho-skill");
     assert_eq!(row["ok"], true);
@@ -233,12 +233,12 @@ fn config_enable_disable_skill_backs_up_is_idempotent_and_restores_absence() {
     assert!(scratch.backup_dirs().is_empty(), "a first install creates no backup directory");
     assert!(!scratch.project().join(".pi").exists(), "config installs the global target only");
 
-    let again = stdout_json(&scratch.run(&["config", "enable", "torcho-skill", "--json"]));
+    let again = stdout_json(&scratch.run(&["config", "enable", "torcho-skill", "--full", "--json"]));
     assert_eq!(result(&again, "torcho-skill")["ok"], true);
     assert!(result(&again, "torcho-skill")["detail"].as_str().unwrap().contains("already installed"), "{again}");
     assert!(scratch.backup_dirs().is_empty(), "a repeated enable writes no backup");
 
-    let disabled = stdout_json(&scratch.run(&["config", "disable", "torcho-skill", "--json"]));
+    let disabled = stdout_json(&scratch.run(&["config", "disable", "torcho-skill", "--full", "--json"]));
     let row = result(&disabled, "torcho-skill");
     assert_eq!(row["ok"], true, "{row}");
     assert_eq!(row["state"], "absent");
@@ -247,10 +247,32 @@ fn config_enable_disable_skill_backs_up_is_idempotent_and_restores_absence() {
     assert!(!target.exists(), "only managed files existed, so the directory is removed");
 
     let backups = scratch.backup_dirs().len();
-    let absent = stdout_json(&scratch.run(&["config", "disable", "torcho-skill", "--json"]));
+    let absent = stdout_json(&scratch.run(&["config", "disable", "torcho-skill", "--full", "--json"]));
     assert_eq!(result(&absent, "torcho-skill")["ok"], true);
     assert!(result(&absent, "torcho-skill")["detail"].as_str().unwrap().contains("already absent"));
     assert_eq!(scratch.backup_dirs().len(), backups, "disabling an absent component writes nothing");
+}
+
+#[test]
+fn config_enable_default_json_is_one_summary_line_and_full_keeps_results() {
+    let scratch = Scratch::new("enable-summary");
+    let out = scratch.run(&["config", "enable", "torcho-skill", "--json"]);
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(text.trim().lines().count(), 1, "default JSON is one line: {text}");
+    let value: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(value["action"], "enable");
+    assert_eq!(value["ok"], true);
+    assert!(
+        value["summary"].as_str().is_some_and(|line| line.contains("enabled torcho-skill")),
+        "{value}"
+    );
+    assert!(value.get("results").is_none(), "default JSON hides the full result array: {value}");
+
+    let full = stdout_json(&scratch.run(&["config", "enable", "torcho-skill", "--full", "--json"]));
+    assert_eq!(full["results"].as_array().map(Vec::len), Some(1), "{full}");
+    assert_eq!(full["results"][0]["component"], "torcho-skill", "{full}");
+    assert!(full.get("summary").is_none(), "full JSON carries results instead of summary: {full}");
 }
 
 #[test]
@@ -260,7 +282,7 @@ fn config_enable_skill_refuses_a_non_torcho_tree_without_overwriting_or_backing_
     fs::create_dir_all(&target).unwrap();
     fs::write(target.join("SKILL.md"), b"my own skill\n").unwrap();
     fs::write(target.join("notes.md"), b"keep me\n").unwrap();
-    let out = scratch.run(&["config", "enable", "torcho-skill", "--json"]);
+    let out = scratch.run(&["config", "enable", "torcho-skill", "--full", "--json"]);
     assert_eq!(out.status.code(), Some(1));
     let value: Value = serde_json::from_slice(&out.stdout).unwrap();
     let row = result(&value, "torcho-skill");
@@ -274,12 +296,12 @@ fn config_enable_skill_refuses_a_non_torcho_tree_without_overwriting_or_backing_
 #[test]
 fn config_disable_skill_keeps_modified_and_unmanaged_files() {
     let scratch = Scratch::new("skill-modified");
-    stdout_json(&scratch.run(&["config", "enable", "torcho-skill", "--json"]));
+    stdout_json(&scratch.run(&["config", "enable", "torcho-skill", "--full", "--json"]));
     let target = scratch.skill_target();
     fs::write(target.join("notes.md"), b"keep me\n").unwrap();
     let boundary = target.join("references/agent-skill-boundaries.org");
     fs::write(&boundary, b"edited by the user\n").unwrap();
-    let value = stdout_json(&scratch.run(&["config", "disable", "torcho-skill", "--json"]));
+    let value = stdout_json(&scratch.run(&["config", "disable", "torcho-skill", "--full", "--json"]));
     assert_eq!(result(&value, "torcho-skill")["ok"], true);
     assert_eq!(fs::read(target.join("notes.md")).unwrap(), b"keep me\n");
     assert_eq!(fs::read(&boundary).unwrap(), b"edited by the user\n");
@@ -289,7 +311,7 @@ fn config_disable_skill_keeps_modified_and_unmanaged_files() {
 #[test]
 fn config_agent_hooks_are_reported_external_and_refuse_changes() {
     let scratch = Scratch::new("external");
-    let out = scratch.run(&["config", "enable", "agent-hooks", "--json"]);
+    let out = scratch.run(&["config", "enable", "agent-hooks", "--full", "--json"]);
     assert_eq!(out.status.code(), Some(1));
     let value: Value = serde_json::from_slice(&out.stdout).unwrap();
     let row = result(&value, "agent-hooks");
@@ -387,7 +409,7 @@ fn config_enable_skill_refuses_symlink_target_and_managed_paths() {
     let target = scratch.skill_target();
     fs::create_dir_all(target.parent().unwrap()).unwrap();
     symlink(&outside, &target).unwrap();
-    let out = scratch.run(&["config", "enable", "torcho-skill", "--json"]);
+    let out = scratch.run(&["config", "enable", "torcho-skill", "--full", "--json"]);
     assert_eq!(out.status.code(), Some(1));
     let value: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert!(result(&value, "torcho-skill")["detail"].as_str().unwrap().contains("not a plain directory"), "{value}");
@@ -398,7 +420,7 @@ fn config_enable_skill_refuses_symlink_target_and_managed_paths() {
     fs::create_dir_all(&target).unwrap();
     fs::write(target.join(".verbatim-manifest.json"), b"{\"command\":\"torcho config skill install\"}\n").unwrap();
     symlink(outside.join("SKILL.md"), target.join("SKILL.md")).unwrap();
-    let out = scratch.run(&["config", "enable", "torcho-skill", "--json"]);
+    let out = scratch.run(&["config", "enable", "torcho-skill", "--full", "--json"]);
     assert_eq!(out.status.code(), Some(1));
     let value: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert!(result(&value, "torcho-skill")["detail"].as_str().unwrap().contains("symlink"), "{value}");
