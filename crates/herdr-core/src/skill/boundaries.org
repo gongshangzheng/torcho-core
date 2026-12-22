@@ -22,7 +22,7 @@
 |---+---+---+---+---|
 | 同工作区只读探索 | ~direct~ | 用 ~hc --skill~ 了解终端操作，按需用 ~tspec~ 读取变更规划 | 不调用 ~torcho dispatch~；不创建 worktree；不另起跨区 worker | 不改工作树，不写 tspec 证据 |
 | 同工作区写任务 | ~direct~（单写者串行） | ~tspec~ 写规划与证据；需要隔离工作区检查时用 ~torcho workspace ls~ | 同一目录不并发多个写者；不绕过 ~torcho workspace~ 执行裸 ~git worktree~ 变更 | 单写者完成改动；写前确认不在受保护主分支或他人写租约内 |
-| 跨 worktree 并行写 | ~torcho dispatch~（每次派发一个 tspec 叶子） | ~tspec~ CLI 提供任务图、状态与证据；~torcho graph~ 预检 Ready 与冲突 | 不用会话内口头委派替代任务图仲裁与证据写回；不手写运行状态或伪造租约 | 每个运行绑定一个叶子、独立 worktree 与三段式报告证据 |
+| 跨 worktree 并行写 | ~torcho dispatch~（每次派发一个 tspec 叶子） | ~tspec~ CLI 提供任务图、状态与证据；~graph.list~ RPC 供 torcho-viewer 与调度预检 Ready 与冲突 | 不用会话内口头委派替代任务图仲裁与证据写回；不手写运行状态或伪造租约 | 每个运行绑定一个叶子、独立 worktree 与三段式报告证据 |
 | 远端执行 | 宿主原生通道：~hc exec --on~、~hc file --on~、~orca-cli~ 的远端通道 | 远端主机上的 torcho 运行由对应宿主终端承载 | 不自研 SSH 包装脚本或远端 Python helper；缺失通道即报不可用 | 只走当前会话携带环境变量对应的原生通道，不扫描 ~PATH~ 猜测能力 |
 | torcho 运行面切换 | ~torcho config skill install~ / ~torcho config skill check~ | 安装脚本刷新与自查 | 不手工维护第二份可编辑副本；不创建多端目录软链 | 全局只写 ~$HOME/.agents/skills/torcho/~ 实体目录 |
 
@@ -71,7 +71,7 @@
 
 ~torcho~ 不拥有 tspec 规格与任务状态，不读取 Org 正文，不提供波次命令，也不
 自动合入冲突。直传任务的声明由命令行参数提供，运行记录与视图标识其来源；
-~torcho graph~ 保持 tspec 专用。
+~graph.list~ RPC 保持供 torcho-viewer 与调度消费，不提供模型 CLI 动词。
 
 ** ~tspec~（规格、任务图与证据真源）
 
@@ -134,7 +134,7 @@ tspec 驱动的跨 worktree 任务运行、写作用域与资源仲裁、租约�
 ~tspec task evidence~ 与 ~task done~ 是任务状态与证据的唯一写入口。
 
 协调者按波执行时，每一步都落回现有的两条命令面：用 ~tspec~ 选出叶子并
-在写回前校验证据，用 ~torcho graph~ 检查就绪与冲突，用 ~torcho dispatch~ 派发
+在写回前校验证据，用 ~graph.list~ RPC 检查就绪与冲突，用 ~torcho dispatch~ 派发
 互斥叶子，用 ~torcho wait~ / ~ls~ 等待收敛，用 ~torcho decision answer~ 记录人工裁定，
 再用 ~core_sm~ 自动收尾已满足门禁的运行记录，最后才用 ~tspec~
 写回证据与推进下一波。内部状态收尾不删除物理 worktree；需要

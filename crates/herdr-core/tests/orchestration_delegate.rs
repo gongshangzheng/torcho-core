@@ -213,7 +213,8 @@ fn delegate_refuses_an_ambiguous_prefix_and_an_unknown_selector_without_a_run() 
         assert!(hint.contains("full id"), "{hint}");
         assert!(hint.contains("position"), "{hint}");
         assert!(hint.contains("unique id prefix"), "{hint}");
-        assert!(hint.contains("torcho graph"), "{hint}");
+        assert!(!hint.contains("torcho graph"), "{hint}");
+        assert!(hint.contains("leaf list"), "{hint}");
     }
     let listed = conn.call(3, "run.list", json!({}));
     let runs = listed["result"]["runs"].as_array().expect("runs list");

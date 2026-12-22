@@ -23,10 +23,10 @@ pub struct SkillTargetArgs {
     pub global: bool,
 }
 
-pub fn run(action: SkillAction, _json: bool) -> Result<(Option<Out>, i32), RpcError> {
+pub fn run(action: SkillAction, _json: bool, full: bool) -> Result<(Option<Out>, i32), RpcError> {
     match action {
         SkillAction::Install(args) => install(args),
-        SkillAction::Check(args) => check(args),
+        SkillAction::Check(args) => check(args, full),
     }
 }
 
@@ -114,7 +114,7 @@ fn unexpected_files(target: &Path, managed: &BTreeSet<&str>) -> Vec<String> {
     extra
 }
 
-fn check(args: SkillTargetArgs) -> Result<(Option<Out>, i32), RpcError> {
+fn check(args: SkillTargetArgs, full: bool) -> Result<(Option<Out>, i32), RpcError> {
     let (target, scope) = resolve(args.global)?;
     let managed_files = crate::skill::managed_files();
     let managed: BTreeSet<&str> = managed_files.iter().map(|file| file.path).collect();
@@ -139,21 +139,41 @@ fn check(args: SkillTargetArgs) -> Result<(Option<Out>, i32), RpcError> {
         differences.push(entry);
     }
     let ok = differences.is_empty();
+    let summary = format!("{} torcho skill ({scope}) at {}", if ok { "ok" } else { "drift" }, target.display());
+    if full {
+        let value = json!({
+            "target": target.display().to_string(),
+            "scope": scope,
+            "ok": ok,
+            "files": entries,
+            "differences": differences,
+        });
+        let mut human = format!("{summary}\n");
+        for entry in value["files"].as_array().into_iter().flatten() {
+            let path = entry["path"].as_str().unwrap_or_default();
+            let state = entry["state"].as_str().unwrap_or_default();
+            match entry["detail"].as_str() {
+                Some(detail) => human.push_str(&format!("{path}: {state} ({detail})\n")),
+                None => human.push_str(&format!("{path}: {state}\n")),
+            }
+        }
+        return Ok((Some(Out { human, json: value }), if ok { 0 } else { 1 }));
+    }
+    let mut human = summary.clone();
+    for entry in &differences {
+        let path = entry["path"].as_str().unwrap_or_default();
+        let state = entry["state"].as_str().unwrap_or_default();
+        match entry["detail"].as_str() {
+            Some(detail) => human.push_str(&format!("\n{path}: {state} ({detail})")),
+            None => human.push_str(&format!("\n{path}: {state}")),
+        }
+    }
     let value = json!({
         "target": target.display().to_string(),
         "scope": scope,
         "ok": ok,
-        "files": entries,
+        "summary": summary,
         "differences": differences,
     });
-    let mut human = format!("{} torcho skill ({scope}) at {}\n", if ok { "ok" } else { "drift" }, target.display());
-    for entry in value["files"].as_array().into_iter().flatten() {
-        let path = entry["path"].as_str().unwrap_or_default();
-        let state = entry["state"].as_str().unwrap_or_default();
-        match entry["detail"].as_str() {
-            Some(detail) => human.push_str(&format!("{path}: {state} ({detail})\n")),
-            None => human.push_str(&format!("{path}: {state}\n")),
-        }
-    }
     Ok((Some(Out { human, json: value }), if ok { 0 } else { 1 }))
 }

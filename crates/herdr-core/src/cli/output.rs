@@ -2,6 +2,67 @@
 
 use super::*;
 
+pub(super) const LS_TITLE_MAX: usize = 80;
+pub(super) const SHORT_ID_LEN: usize = 8;
+pub(super) const READ_DEFAULT_LINES: usize = 40;
+pub(super) const READ_DEFAULT_WIDTH: usize = 200;
+
+pub(super) fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+pub(super) fn clip_chars(text: &str, width: usize) -> String {
+    if width == 0 || text.chars().count() <= width {
+        return text.to_string();
+    }
+    let mut out: String = text.chars().take(width - 1).collect();
+    out.push('…');
+    out
+}
+
+pub(super) fn clip_title(title: &str) -> String {
+    clip_chars(&one_line(title), LS_TITLE_MAX)
+}
+
+pub(super) fn bound_read_text(text: &str, max_lines: Option<usize>, max_width: usize) -> String {
+    let body = text.strip_suffix('\n').unwrap_or(text);
+    let mut lines: Vec<&str> = if body.is_empty() { Vec::new() } else { body.split('\n').collect() };
+    let total_lines = lines.len();
+    let lines_truncated = max_lines.is_some_and(|max| lines.len() > max);
+    if let Some(max) = max_lines {
+        if lines.len() > max {
+            lines.drain(..lines.len() - max);
+        }
+    }
+    let mut width_truncated = false;
+    let rendered: Vec<String> = lines
+        .iter()
+        .map(|line| {
+            if max_width > 0 && line.chars().count() > max_width {
+                width_truncated = true;
+                clip_chars(line, max_width)
+            } else {
+                (*line).to_string()
+            }
+        })
+        .collect();
+    let mut out = rendered.join("\n");
+    if lines_truncated {
+        out.push_str(&format!(
+            "\n[torcho] lines clipped to the last {} of {}; use --lines all to expand",
+            max_lines.unwrap(),
+            total_lines
+        ));
+    }
+    if width_truncated {
+        out.push_str(&format!(
+            "\n[torcho] lines clipped at {} characters; use --max-width 0 to expand",
+            max_width
+        ));
+    }
+    out
+}
+
 pub(super) fn describe_send(r: &Value) -> String {
     let started = match r["started"].as_bool() {
         Some(true) => "it started working",

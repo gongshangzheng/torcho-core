@@ -444,10 +444,10 @@ fn torcho_cli_authority_and_role_json_end_to_end() {
     assert!(!bad_redline.status.success());
     assert!(String::from_utf8_lossy(&bad_redline.stderr).contains(KIND_PERMISSION_DENIED));
 
-    let list = scratch.torcho_json(&["authority", "list", "--json"]);
+    let list = scratch.torcho_json(&["authority", "list", "--full", "--json"]);
     assert_eq!(list["grants"].as_array().unwrap().len(), 2);
 
-    let snap = scratch.torcho_json(&["authority", "snapshot", "agent:plan-1", "--json"]);
+    let snap = scratch.torcho_json(&["authority", "snapshot", "agent:plan-1", "--full", "--json"]);
     assert_eq!(snap["snapshot"]["active_grant_ids"], serde_json::json!(["g-plan"]));
 
     let self_approve = scratch.torcho(&[
@@ -480,6 +480,7 @@ fn torcho_cli_authority_and_role_json_end_to_end() {
         &wait.request_digest,
         "--new-grant-id",
         "g-tmp-cli",
+        "--full",
         "--json",
     ]);
     assert_eq!(approved["grant"]["one_time"], true);
@@ -516,6 +517,7 @@ fn torcho_cli_authority_and_role_json_end_to_end() {
         "wt-cli",
         "--node-attempt",
         "2",
+        "--full",
         "--json",
     ]);
     assert_eq!(switched["new_grant_id"], "g-plan-switched");
@@ -525,7 +527,7 @@ fn torcho_cli_authority_and_role_json_end_to_end() {
     assert!(switched["notification_error"].as_str().is_some_and(|e| e.contains("no running core daemon")));
     assert!(switched["message"].as_str().is_some_and(|m| m.contains("not delivered")));
 
-    let revoked = scratch.torcho_json(&["authority", "revoke", "g-arch", "--active-effect", "fx-cli-1", "--json"]);
+    let revoked = scratch.torcho_json(&["authority", "revoke", "g-arch", "--active-effect", "fx-cli-1", "--full", "--json"]);
     assert_eq!(revoked["uncertain_in_flight"][0]["status"], "unknown_pending_reconciliation");
     assert!(
         revoked["revocation"]["revoked_one_time_grants"].as_array().unwrap().contains(&serde_json::json!("g-tmp-cli"))

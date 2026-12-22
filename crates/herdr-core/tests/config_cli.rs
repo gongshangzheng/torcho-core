@@ -177,7 +177,7 @@ fn result<'a>(value: &'a Value, id: &str) -> &'a Value {
 #[test]
 fn config_default_and_list_report_state_without_writing_anywhere() {
     let scratch = Scratch::new("list");
-    let out = scratch.run(&["config", "--json"]);
+    let out = scratch.run(&["config", "--full", "--json"]);
     let value = stdout_json(&out);
     assert_eq!(value["command"], "torcho config");
     assert_eq!(value["writes"], false);
@@ -210,7 +210,7 @@ fn config_detects_tspec_on_path_as_recommended_without_installing() {
     let scratch = Scratch::new("tspec");
     let tspec = scratch.root.join("bin/tspec");
     fs::write(&tspec, "#!/bin/sh\nexit 0\n").unwrap();
-    let value = stdout_json(&scratch.run(&["config", "list", "--json"]));
+    let value = stdout_json(&scratch.run(&["config", "list", "--full", "--json"]));
     let row = component(&value, "tspec");
     assert_eq!(row["state"], "installed");
     assert_eq!(row["recommended"], true);
@@ -326,7 +326,7 @@ fn config_reports_observed_agent_hooks_read_only() {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
     }
-    let value = stdout_json(&scratch.run(&["config", "list", "--json"]));
+    let value = stdout_json(&scratch.run(&["config", "list", "--full", "--json"]));
     let hooks = component(&value, "agent-hooks");
     assert_eq!(hooks["state"], "present", "{hooks}");
     assert_eq!(hooks["selectable"], false, "{hooks}");
@@ -357,7 +357,7 @@ fn config_reports_invalid_agent_hooks_as_partial() {
     let path = scratch.home().join(".codex/hooks.json");
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(&path, "{not json\n").unwrap();
-    let value = stdout_json(&scratch.run(&["config", "list", "--json"]));
+    let value = stdout_json(&scratch.run(&["config", "list", "--full", "--json"]));
     let row = component(&value, "agent-hooks");
     assert_eq!(row["state"], "partial", "{row}");
     assert!(row["detail"].as_str().unwrap().contains("invalid JSON"), "{row}");
@@ -442,6 +442,7 @@ fn config_digest_normalizes_policy_and_excludes_paths_and_token() {
     let da = stdout_json(&scratch_a.run(&[
         "config",
         "digest",
+        "--full",
         "--checkout",
         scratch_a.project().to_str().unwrap(),
         "--json",
@@ -449,6 +450,7 @@ fn config_digest_normalizes_policy_and_excludes_paths_and_token() {
     let db = stdout_json(&scratch_b.run(&[
         "config",
         "digest",
+        "--full",
         "--checkout",
         scratch_b.project().to_str().unwrap(),
         "--json",
@@ -536,6 +538,7 @@ fn config_sync_check_fails_closed_on_drift_and_sync_converges_without_leaking_to
                     local_repo.to_str().unwrap(),
                     "--remote-checkout",
                     peer_repo.to_str().unwrap(),
+                    "--full",
                     "--json",
                 ],
             )
@@ -557,6 +560,7 @@ fn config_sync_check_fails_closed_on_drift_and_sync_converges_without_leaking_to
                     local_repo.to_str().unwrap(),
                     "--remote-checkout",
                     peer_repo.to_str().unwrap(),
+                    "--full",
                     "--json",
                 ],
             )
@@ -582,6 +586,7 @@ fn config_sync_check_fails_closed_on_drift_and_sync_converges_without_leaking_to
                     local_repo.to_str().unwrap(),
                     "--remote-checkout",
                     peer_repo.to_str().unwrap(),
+                    "--full",
                     "--json",
                 ],
             )
@@ -608,7 +613,11 @@ fn config_sync_removes_extra_remote_user_roles_after_backup_and_rejects_bad_bund
     let fake_ssh = local.write_peer_ssh_wrapper("rohan", &peer.root);
 
     let synced = stdout_json(
-        &local.command_at(&local.project(), &["config", "sync", "--json"]).env("HC_SSH", &fake_ssh).output().unwrap(),
+        &local
+            .command_at(&local.project(), &["config", "sync", "--full", "--json"])
+            .env("HC_SSH", &fake_ssh)
+            .output()
+            .unwrap(),
     );
     assert_eq!(synced["results"][0]["state"], "synced", "{synced}");
     assert!(!peer.xdg_config().join("torcho/roles.json").exists(), "extra remote slot removed to match local digest");

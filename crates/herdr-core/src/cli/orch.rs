@@ -31,8 +31,8 @@ struct Cli {
 #[derive(Subcommand)]
 #[allow(clippy::large_enum_variant)]
 enum Cmd {
-    /// List runs (NodeState: pending, ready, active, waiting, verifying, completed, failed, cancelled).
-    Ls(RunListParams),
+    /// List runs (attention states by default; --all shows every state in compact one-line rows).
+    Ls(LsArgs),
     /// Read one or more runs by id, or read one persisted batch audit record with --batch.
     Get(RunGetArgs),
     /// Read terminal tails for one or more active runs.
@@ -57,8 +57,6 @@ enum Cmd {
         #[command(subcommand)]
         action: WorkspaceCmd,
     },
-    /// Readiness and conflict summary for one or more changes.
-    Graph(GraphArgs),
     /// Holder, barrier, startup status, git locks, and host identity, as observed.
     Doctor(DoctorArgs),
     /// Inspect grants, revoke chains, approve one-time Ask requests, or switch agent roles.
@@ -254,6 +252,9 @@ struct AuthorityListArgs {
     /// Principal selector as `human:<id>` or `agent:<uuid>`.
     #[arg(long)]
     pub principal: Option<String>,
+    /// Print the complete grant list and snapshot instead of anomalies and a summary.
+    #[arg(long)]
+    pub full: bool,
 }
 
 #[derive(clap::Args)]
@@ -262,6 +263,9 @@ struct AuthorityRevokeArgs {
     /// In-flight effect ids to keep observable as unknown pending reconciliation.
     #[arg(long = "active-effect")]
     pub active_effects: Vec<String>,
+    /// Print the complete revocation report instead of the one-line summary.
+    #[arg(long)]
+    pub full: bool,
 }
 
 #[derive(clap::Args)]
@@ -277,6 +281,9 @@ struct AuthorityApproveArgs {
     pub expected_digest: String,
     #[arg(long)]
     pub new_grant_id: String,
+    /// Print the complete approval result instead of the one-line summary.
+    #[arg(long)]
+    pub full: bool,
 }
 
 #[derive(clap::Args)]
@@ -309,12 +316,18 @@ struct AuthorityRoleSwitchArgs {
     pub node_attempt: Option<u32>,
     #[arg(long)]
     pub checkout: Option<PathBuf>,
+    /// Print the complete role-switch result instead of the one-line summary.
+    #[arg(long)]
+    pub full: bool,
 }
 
 #[derive(clap::Args)]
 struct AuthoritySnapshotArgs {
     /// Principal selector as `human:<id>` or `agent:<uuid>`.
     pub principal: String,
+    /// Print the complete snapshot instead of anomalies and a summary.
+    #[arg(long)]
+    pub full: bool,
 }
 
 #[derive(clap::Args)]
@@ -349,6 +362,18 @@ struct DoctorArgs {
     /// Clear the recovery barrier with this recorded reason instead of only reporting it.
     #[arg(long)]
     pub clear_barrier: Option<String>,
+    /// Print the complete doctor record instead of anomalies and a summary.
+    #[arg(long)]
+    pub full: bool,
+}
+
+#[derive(clap::Args)]
+struct LsArgs {
+    #[command(flatten)]
+    params: RunListParams,
+    /// Include every state, including pending, ready, completed, and cancelled history.
+    #[arg(long)]
+    all: bool,
 }
 
 #[derive(clap::Args)]
@@ -375,19 +400,12 @@ struct ReadBatchArgs {
     /// Maximum bytes read from the tail of each terminal.
     #[arg(long, default_value_t = 16 * 1024)]
     tail: usize,
-}
-
-#[derive(clap::Args)]
-struct GraphArgs {
-    /// One or more change names; a legacy trailing directory is treated as the checkout.
-    #[arg(required = true, value_name = "CHANGE")]
-    changes: Vec<String>,
-    /// Repository checkout holding the changes; omitted uses the current directory.
-    #[arg(long, value_name = "PATH")]
-    checkout: Option<String>,
-    /// Expand each leaf's write domain, resources, and conflict holders.
-    #[arg(long)]
-    full: bool,
+    /// Maximum rendered lines per run, or `all` (default 40).
+    #[arg(long, value_name = "N|all")]
+    lines: Option<String>,
+    /// Maximum rendered characters per line; 0 disables clipping (default 200).
+    #[arg(long = "max-width", value_name = "N")]
+    max_width: Option<usize>,
 }
 
 #[derive(clap::Args)]
@@ -437,7 +455,7 @@ struct DispatchArgs {
     /// Single-task direct identifier (direct:<task_key> item identity).
     #[arg(long = "task-id", value_name = "TASK_KEY")]
     task_id: Option<String>,
-    /// Single-task direct item without an OpenSpec selector.
+    /// Single-task direct item without an openspec selector.
     #[arg(long)]
     direct: bool,
     /// Optional display title for a direct single-task item.
@@ -569,12 +587,23 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
     };
     let paths = Paths::from_env()?;
     let out = match cmd {
-        Cmd::Ls(p) => {
-            let full = p.full;
-            let result = call(&paths, "run.list", with_caller(&paths, to(&p)))?;
-            let human =
-                if full { serde_json::to_string_pretty(&result).unwrap_or_default() } else { describe_ls(&result) };
-            Out { human, json: result }
+        Cmd::Ls(args) => {
+            if args.all && (args.params.state.is_some() || args.params.run_id.is_some() || args.params.handover) {
+                return Err(RpcError::invalid_params(
+                    "--all cannot be combined with --state, --run-id, or --handover",
+                ));
+            }
+            let full = args.params.full;
+            let explicit = args.params.state.is_some() || args.params.run_id.is_some() || args.params.handover;
+            let result = call(&paths, "run.list", with_caller(&paths, to(&args.params)))?;
+            if full {
+                Out { human: pretty_json(&result), json: result }
+            } else {
+                let (selected, hidden) = select_ls_runs(&result, !args.all && !explicit);
+                let handles = node_handles(&paths);
+                let value = compact_ls_json(&selected, hidden, &handles);
+                Out { human: describe_ls(&selected, hidden, &handles), json: value }
+            }
         }
         Cmd::Get(p) => {
             if let Some(batch_id) = p.batch {
@@ -596,9 +625,12 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
         }
         Cmd::Read(p) => {
             let single = p.ids.len() == 1;
+            let max_lines = parse_lines_limit(p.lines.as_deref())?;
+            let max_width = p.max_width.unwrap_or(super::output::READ_DEFAULT_WIDTH);
             let requests: Vec<Value> = p.ids.into_iter().map(|id| json!({"id": id, "max_bytes": p.tail})).collect();
             let r = call(&paths, "run.read_batch", json!({"requests": requests}))?;
-            let payload = cli_items_payload(&r, single);
+            let mut payload = cli_items_payload(&r, single);
+            apply_read_bounds(&mut payload, max_lines, max_width);
             Out { human: describe_read_batch(&payload, single), json: payload }
         }
         Cmd::Dispatch(p) => {
@@ -679,7 +711,6 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
             }
             WorkspaceCmd::Remove(p) => one(&paths, "workspace.remove", to(&p))?,
         },
-        Cmd::Graph(p) => render_graph_output(call(&paths, "graph.list", graph_request(p)?)?),
         Cmd::Handoff { action } => match action {
             HandoffCmd::Request(args) => one(&paths, "handoff.request", to(&handoff_request_params(args)?))?,
             HandoffCmd::Get(p) => one(&paths, "handoff.get", to(&p))?,
@@ -1099,6 +1130,39 @@ fn report_dispatch_refusal(error: &RpcError, request_id: Option<&str>, json: boo
     }
 }
 
+fn parse_lines_limit(raw: Option<&str>) -> Result<Option<usize>, RpcError> {
+    match raw {
+        None => Ok(Some(super::output::READ_DEFAULT_LINES)),
+        Some("all") => Ok(None),
+        Some(text) => text
+            .parse::<usize>()
+            .ok()
+            .filter(|limit| *limit > 0)
+            .map(Some)
+            .ok_or_else(|| RpcError::invalid_params(format!("--lines expects a positive integer or `all`, got {text:?}"))),
+    }
+}
+
+fn apply_read_bounds(payload: &mut Value, max_lines: Option<usize>, max_width: usize) {
+    match payload {
+        Value::Array(items) => {
+            for item in items {
+                clip_read_item(item, max_lines, max_width);
+            }
+        }
+        Value::Object(_) => clip_read_item(payload, max_lines, max_width),
+        _ => {}
+    }
+}
+
+fn clip_read_item(item: &mut Value, max_lines: Option<usize>, max_width: usize) {
+    let Some(text) = item["text"].as_str() else { return };
+    let bounded = super::output::bound_read_text(text, max_lines, max_width);
+    if let Some(object) = item.as_object_mut() {
+        object.insert("text".into(), json!(bounded));
+    }
+}
+
 fn describe_read_batch(payload: &Value, single: bool) -> String {
     let items: Vec<&Value> =
         if single { vec![payload] } else { payload.as_array().map(|items| items.iter().collect()).unwrap_or_default() };
@@ -1162,40 +1226,88 @@ fn task_label(task: &Value) -> String {
     }
 }
 
-fn describe_ls(result: &Value) -> String {
-    let mut lines = Vec::new();
-    for run in result["runs"].as_array().into_iter().flatten() {
-        let run_id = run["run_id"].as_str().unwrap_or("?");
-        let attempt = run["attempt"].as_u64().unwrap_or(1);
-        let state = run["state"].as_str().unwrap_or("?");
-        let commit = match run["latest_commit"].as_object() {
-            Some(commit) => {
-                format!("{} {}", commit["short"].as_str().unwrap_or("?"), commit["subject"].as_str().unwrap_or(""))
-            }
-            None => run["hot_info_error"]
-                .as_str()
-                .filter(|why| !why.is_empty())
-                .map(|why| format!("- ({why})"))
-                .unwrap_or_else(|| "-".into()),
-        };
-        let dirs = run["hot_dirs"]
-            .as_array()
-            .map(|dirs| dirs.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "))
-            .unwrap_or_default();
-        lines.push(format!("{run_id} #{attempt} {state} {commit} {dirs}").trim_end().to_string());
+const ATTENTION_STATES: [&str; 4] = ["active", "waiting", "verifying", "failed"];
+
+fn select_ls_runs<'a>(result: &'a Value, attention_only: bool) -> (Vec<&'a Value>, u64) {
+    let runs: Vec<&Value> = result["runs"].as_array().into_iter().flatten().collect();
+    if !attention_only {
+        return (runs, 0);
     }
-    for candidate in result["reuse_candidates"].as_array().into_iter().flatten() {
-        let run_id = candidate["run_id"].as_str().unwrap_or("?");
-        let attempt = candidate["attempt"].as_u64().unwrap_or(1);
-        let score = candidate["score"].as_u64().unwrap_or(0);
-        let matched = candidate["matched_paths"]
-            .as_array()
-            .map(|paths| paths.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "))
-            .unwrap_or_default();
-        let must_new = candidate["must_new"].as_str().map(|why| format!(" must-new={why}")).unwrap_or_default();
-        lines.push(format!("reuse {run_id} #{attempt} score={score} matches=[{matched}]{must_new}"));
+    let (selected, hidden): (Vec<&Value>, Vec<&Value>) =
+        runs.into_iter().partition(|run| ATTENTION_STATES.contains(&run["state"].as_str().unwrap_or("")));
+    (selected, hidden.len() as u64)
+}
+
+fn node_handles(paths: &Paths) -> std::collections::BTreeMap<String, String> {
+    let dir = paths.state.join(crate::orchestration::DIR);
+    crate::orchestration::core_store::CoreStore::load(&dir)
+        .map(|store| {
+            store.state().nodes.values().map(|node| (node.node_uuid.clone(), node.handle.clone())).collect()
+        })
+        .unwrap_or_default()
+}
+
+fn ls_handle(run: &Value, handles: &std::collections::BTreeMap<String, String>) -> String {
+    let run_id = run["run_id"].as_str().unwrap_or("?");
+    handles
+        .get(run_id)
+        .cloned()
+        .unwrap_or_else(|| run_id.chars().take(super::output::SHORT_ID_LEN).collect())
+}
+
+fn ls_title(run: &Value) -> String {
+    if let Some(title) = run["title"].as_str().filter(|title| !title.trim().is_empty()) {
+        return super::output::clip_title(title);
+    }
+    let label = match (run["source"].as_str(), run["task_id"].as_str()) {
+        (_, Some(task_id)) => format!("direct:{task_id}"),
+        (Some("direct"), _) => format!("direct:{}", run["leaf"].as_str().unwrap_or("?")),
+        _ => format!("{}/{}", run["change"].as_str().unwrap_or("?"), run["leaf"].as_str().unwrap_or("?")),
+    };
+    super::output::clip_title(&label)
+}
+
+fn describe_ls(selected: &[&Value], hidden: u64, handles: &std::collections::BTreeMap<String, String>) -> String {
+    let mut lines: Vec<String> = selected
+        .iter()
+        .map(|run| {
+            format!(
+                "{} · {} · {} · {}",
+                ls_handle(run, handles),
+                run["state"].as_str().unwrap_or("?"),
+                run["work_role"].as_str().unwrap_or("?"),
+                ls_title(run)
+            )
+        })
+        .collect();
+    if hidden > 0 {
+        lines.push(format!("{hidden} hidden (--all)"));
     }
     lines.join("\n")
+}
+
+fn compact_ls_json(
+    selected: &[&Value],
+    hidden: u64,
+    handles: &std::collections::BTreeMap<String, String>,
+) -> Value {
+    let runs: Vec<Value> = selected
+        .iter()
+        .map(|run| {
+            json!({
+                "handle": ls_handle(run, handles),
+                "run_id": run["run_id"],
+                "state": run["state"],
+                "type": run["work_role"],
+                "title": ls_title(run),
+            })
+        })
+        .collect();
+    let mut value = json!({"runs": runs});
+    if hidden > 0 {
+        value["hidden"] = json!(hidden);
+    }
+    value
 }
 
 #[allow(dead_code)]
@@ -1244,116 +1356,7 @@ fn describe_dispatch_result(result: &Value) -> String {
     lines.join("\n")
 }
 
-fn graph_node_id(change: &str, leaf: &str) -> String {
-    let cleaned: String = format!("{change}_{leaf}")
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' })
-        .collect();
-    format!("n_{cleaned}")
-}
 
-fn graph_leaf_label(leaf: &Value) -> String {
-    let id = leaf["id"].as_str().unwrap_or("?");
-    let mut details = Vec::new();
-    if let Some(files) = leaf["files"].as_array().filter(|list| !list.is_empty()) {
-        details.push(format!("files: {}", files.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")));
-    }
-    if let Some(resources) = leaf["resources"].as_array().filter(|list| !list.is_empty()) {
-        details
-            .push(format!("resources: {}", resources.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")));
-    }
-    if let Some(holders) = leaf["conflict_holders"].as_array().filter(|list| !list.is_empty()) {
-        details.push(format!(
-            "conflict holders: {}",
-            holders.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
-        ));
-    }
-    if let Some(claimable) = leaf["claimable_by"].as_array().filter(|list| !list.is_empty()) {
-        details.push(format!(
-            "claimable by: {}",
-            claimable.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
-        ));
-    }
-    if let Some(reason) = leaf["out_of_scope"].as_str() {
-        details.push(format!("out_of_scope: {reason}"));
-    }
-    if details.is_empty() { id.to_string() } else { format!("{id} ({})", details.join("; ")) }
-}
-
-pub(super) fn render_graph_output(graph: Value) -> Out {
-    let items: Vec<&Value> = match &graph {
-        Value::Array(items) => items.iter().collect(),
-        Value::Object(_) => vec![&graph],
-        _ => Vec::new(),
-    };
-    let mut lines = vec!["flowchart LR".to_string()];
-    let mut summaries = Vec::new();
-    let mut total_ready = 0u64;
-    for item in &items {
-        let change = item["change"].as_str().unwrap_or("?");
-        let ready = item["ready"].as_u64().or_else(|| item["counts"]["ready"].as_u64()).unwrap_or(0);
-        total_ready += ready;
-        let out_of_scope = item["counts"]["out_of_scope"]
-            .as_u64()
-            .or_else(|| item["out_of_scope"].as_u64());
-        let mut summary = format!("change={change} ready={ready}");
-        if let Some(count) = out_of_scope {
-            summary.push_str(&format!(" out_of_scope={count}"));
-        }
-        summaries.push(summary);
-        let leaves = item["leaves"].as_array();
-        let leaf_by_id = |id: &str| -> Option<&Value> {
-            leaves.and_then(|leaves| leaves.iter().find(|leaf| leaf["id"].as_str() == Some(id)))
-        };
-        let mut previous: Vec<String> = Vec::new();
-        if let Some(waves) = item["waves"].as_array() {
-            for wave in waves {
-                let mut current = Vec::new();
-                for id in wave.as_array().into_iter().flatten().filter_map(Value::as_str) {
-                    let node = graph_node_id(change, id);
-                    let label =
-                        leaf_by_id(id).map(graph_leaf_label).unwrap_or_else(|| id.to_string()).replace('"', "'");
-                    lines.push(format!("  {node}[\"{label}\"]"));
-                    for parent in &previous {
-                        lines.push(format!("  {parent} --> {node}"));
-                    }
-                    current.push(node);
-                }
-                previous = current;
-            }
-        } else if let Some(leaves) = leaves {
-            for leaf in leaves {
-                let id = leaf["id"].as_str().unwrap_or("?");
-                let node = graph_node_id(change, id);
-                let label = graph_leaf_label(leaf).replace('"', "'");
-                lines.push(format!("  {node}[\"{label}\"]"));
-            }
-        }
-    }
-    lines.extend(summaries);
-    let out = Out { human: lines.join("\n"), json: graph.clone() };
-    let hinted = super::core_sm::append_graph_hint(out, &json!({"counts": {"ready": total_ready}}));
-    Out { human: hinted.human, json: graph }
-}
-
-fn graph_request(p: GraphArgs) -> Result<Value, RpcError> {
-    let GraphArgs { changes, checkout, full } = p;
-    if changes.is_empty() {
-        return Err(RpcError::invalid_params("graph requires at least one change"));
-    }
-    let (changes, checkout) = match (checkout, changes.as_slice()) {
-        (Some(checkout), _) => (changes, checkout),
-        (None, [change, maybe_checkout]) if Path::new(maybe_checkout).is_dir() => {
-            (vec![change.clone()], maybe_checkout.clone())
-        }
-        (None, _) => {
-            let cwd = std::env::current_dir()
-                .map_err(|error| RpcError::invalid_params(format!("cannot resolve current directory: {error}")))?;
-            (changes, cwd.display().to_string())
-        }
-    };
-    Ok(json!({"changes": changes, "checkout": checkout, "full": full}))
-}
 
 fn parse_principal(raw: &str) -> Result<crate::orchestration::authority::Principal, RpcError> {
     use crate::orchestration::authority::Principal;
@@ -1395,15 +1398,62 @@ fn run_authority(paths: &Paths, action: AuthorityCmd) -> Result<Out, RpcError> {
         AuthorityCmd::List(args) => {
             let principal = args.principal.as_deref().map(parse_principal).transpose()?;
             let (file, store) = load_local_authority_store(&dir)?;
+            let pending_requests: Vec<_> = file
+                .pending_requests
+                .values()
+                .filter(|req| {
+                    req.status == crate::orchestration::authority::RequestStatus::Pending
+                        && principal.as_ref().is_none_or(|who| &req.requester == who)
+                })
+                .cloned()
+                .collect();
             let grants: Vec<_> =
                 file.grants.into_values().filter(|g| principal.as_ref().is_none_or(|who| &g.grantee == who)).collect();
-            let snapshot = principal.as_ref().map(|who| store.snapshot_for(who, now));
-            let value = json!({"grants": grants, "snapshot": snapshot});
-            let human = format!(
-                "{} grant(s); deny actions return permission_denied (not requestable), ask actions suspend with needs_authority",
-                grants.len()
+            if args.full {
+                let snapshot = principal.as_ref().map(|who| store.snapshot_for(who, now));
+                let value = json!({"grants": grants, "snapshot": snapshot});
+                let human = format!(
+                    "{} grant(s); deny actions return permission_denied (not requestable), ask actions suspend with needs_authority",
+                    grants.len()
+                );
+                return Ok(Out { human, json: value });
+            }
+            let expired: Vec<_> = grants
+                .iter()
+                .filter(|grant| {
+                    grant.status == crate::orchestration::authority::GrantStatus::Expired
+                        || grant.expires_at_ms.is_some_and(|expires| expires <= now)
+                })
+                .cloned()
+                .collect();
+            let summary = format!(
+                "{} grant(s), {} expired, {} pending request(s); deny actions return permission_denied (not requestable), ask actions suspend with needs_authority",
+                grants.len(),
+                expired.len(),
+                pending_requests.len()
             );
-            Ok(Out { human, json: value })
+            let mut lines = vec![summary.clone()];
+            for grant in &expired {
+                lines.push(format!(
+                    "expired grant: {} grantee={} expires_at_ms={}",
+                    grant.grant_id,
+                    serde_json::to_string(&grant.grantee).unwrap_or_default(),
+                    grant.expires_at_ms.map(|ms| ms.to_string()).unwrap_or_else(|| "-".into())
+                ));
+            }
+            for request in &pending_requests {
+                lines.push(format!(
+                    "pending request: {} action={} scope={}",
+                    request.request_id, request.action, request.scope
+                ));
+            }
+            let value = json!({
+                "ok": expired.is_empty() && pending_requests.is_empty(),
+                "summary": summary,
+                "expired_grants": expired,
+                "pending_requests": pending_requests,
+            });
+            Ok(Out { human: lines.join("\n"), json: value })
         }
         AuthorityCmd::Revoke(args) => {
             let (mut file, mut store) = load_local_authority_store(&dir)?;
@@ -1438,14 +1488,26 @@ fn run_authority(paths: &Paths, action: AuthorityCmd) -> Result<Out, RpcError> {
                     ms: now,
                 },
             );
-            let human = format!(
+            let summary = format!(
                 "revoked {} grant(s), {} one-time grant(s), {} pending request(s); {} uncertain in-flight effect(s)",
                 report.revocation.revoked_grants.len(),
                 report.revocation.revoked_one_time_grants.len(),
                 report.revocation.revoked_requests.len(),
                 report.uncertain_in_flight.len()
             );
-            Ok(Out { human, json: serde_json::to_value(report).unwrap_or_default() })
+            let value = serde_json::to_value(&report).unwrap_or_default();
+            if args.full {
+                return Ok(Out { human: pretty_json(&value), json: value });
+            }
+            let mut human = summary.clone();
+            for effect in &report.uncertain_in_flight {
+                human.push_str(&format!("\nunknown pending reconciliation: {} ({})", effect.effect_id, effect.status));
+            }
+            let mut compact = json!({"ok": true, "summary": summary});
+            if !report.uncertain_in_flight.is_empty() {
+                compact["uncertain_in_flight"] = json!(report.uncertain_in_flight);
+            }
+            Ok(Out { human, json: compact })
         }
         AuthorityCmd::Approve(args) => {
             let approver = parse_principal(&args.approver)?;
@@ -1481,7 +1543,14 @@ fn run_authority(paths: &Paths, action: AuthorityCmd) -> Result<Out, RpcError> {
                 },
             );
             let human = format!("issued one-time grant {} (single use, long-term unchanged)", grant.grant_id);
-            Ok(Out { human, json: json!({"grant": grant}) })
+            let grant_id = grant.grant_id.clone();
+            let value = json!({"grant": grant});
+            if args.full {
+                return Ok(Out { human: pretty_json(&value), json: value });
+            }
+            let summary = human.clone();
+            let compact = json!({"ok": true, "summary": summary, "grant_id": grant_id});
+            Ok(Out { human, json: compact })
         }
         AuthorityCmd::RoleSwitch(args) => {
             use crate::orchestration::role_config::templates::{DispatchRoleInput, resolve_role_template};
@@ -1514,7 +1583,14 @@ fn run_authority(paths: &Paths, action: AuthorityCmd) -> Result<Out, RpcError> {
                 }
                 let value = call(paths, "authority.role_switch", params)?;
                 let human = value["message"].as_str().unwrap_or_default().to_string();
-                return Ok(Out { human, json: value });
+                if args.full {
+                    return Ok(Out { human: pretty_json(&value), json: value });
+                }
+                let summary = human.clone();
+                return Ok(Out {
+                    human,
+                    json: json!({"ok": true, "summary": summary, "new_grant_id": value["new_grant_id"]}),
+                });
             }
             let roots = crate::orchestration::role_config::Roots::from_env(&checkout);
             let dispatch = match (args.role_file.as_deref(), args.role_json.as_deref()) {
@@ -1585,14 +1661,67 @@ fn run_authority(paths: &Paths, action: AuthorityCmd) -> Result<Out, RpcError> {
                 "notification_error": error,
                 "message": message,
             });
-            Ok(Out { human: message, json: value })
+            if args.full {
+                return Ok(Out { human: pretty_json(&value), json: value });
+            }
+            let summary = message.clone();
+            let compact = json!({
+                "ok": true,
+                "summary": summary,
+                "new_grant_id": value["new_grant_id"],
+                "uncertain_in_flight": value["uncertain_in_flight"],
+            });
+            Ok(Out { human: message, json: compact })
         }
         AuthorityCmd::Snapshot(args) => {
             let principal = parse_principal(&args.principal)?;
-            let (_, store) = load_local_authority_store(&dir)?;
+            let (file, store) = load_local_authority_store(&dir)?;
             let snapshot = store.snapshot_for(&principal, now);
-            let human = crate::orchestration::role_adapters::render_permission_prompt(&snapshot, None);
-            Ok(Out { human, json: json!({"snapshot": snapshot}) })
+            if args.full {
+                let human = crate::orchestration::role_adapters::render_permission_prompt(&snapshot, None);
+                return Ok(Out { human, json: json!({"snapshot": snapshot}) });
+            }
+            let expired: Vec<_> = file
+                .grants
+                .values()
+                .filter(|grant| {
+                    &grant.grantee == &principal
+                        && (grant.status == crate::orchestration::authority::GrantStatus::Expired
+                            || grant.expires_at_ms.is_some_and(|expires| expires <= now))
+                })
+                .cloned()
+                .collect();
+            let pending: Vec<_> = file
+                .pending_requests
+                .values()
+                .filter(|req| {
+                    req.status == crate::orchestration::authority::RequestStatus::Pending && req.requester == principal
+                })
+                .cloned()
+                .collect();
+            let summary = format!(
+                "snapshot {}: {} active grant(s), {} expired, {} pending request(s)",
+                serde_json::to_string(&principal).unwrap_or_default(),
+                snapshot.active_grant_ids.len(),
+                expired.len(),
+                pending.len()
+            );
+            let mut lines = vec![summary.clone()];
+            for grant in &expired {
+                lines.push(format!("expired grant: {}", grant.grant_id));
+            }
+            for request in &pending {
+                lines.push(format!("pending request: {} action={} scope={}", request.request_id, request.action, request.scope));
+            }
+            let value = json!({
+                "ok": expired.is_empty() && pending.is_empty(),
+                "summary": summary,
+                "principal": snapshot.principal,
+                "active_grant_ids": snapshot.active_grant_ids,
+                "expired_grants": expired,
+                "pending_requests": pending,
+            });
+            Ok(Out { human: lines.join("\n"), json: value })
         }
     }
 }
@@ -1694,7 +1823,7 @@ fn doctor(paths: &Paths, args: DoctorArgs) -> Result<Out, RpcError> {
         "unreadable_tables": unreadable_tables,
         "git_locks": git_locks,
     });
-    let human = format!(
+    let full_human = format!(
         "host {} session {} core {}\nholder {} barrier {} startup_reconciled {} unreadable_tables {} git_locks {}{}",
         value["host"].as_str().unwrap_or("?"),
         value["session"].as_str().unwrap_or("?"),
@@ -1706,7 +1835,67 @@ fn doctor(paths: &Paths, args: DoctorArgs) -> Result<Out, RpcError> {
         git_locks.len(),
         startup_error.as_str().map(|e| format!(" startup_error=\"{e}\"")).unwrap_or_default()
     );
-    Ok(Out { human, json: value })
+    if args.full {
+        return Ok(Out { human: full_human, json: value });
+    }
+    let mut anomaly_lines = Vec::new();
+    if barrier_present {
+        anomaly_lines.push("barrier: present".to_string());
+    }
+    if !startup_reconciled {
+        anomaly_lines.push("startup_reconciled: false".to_string());
+    }
+    if !startup_error.is_null() {
+        anomaly_lines.push(format!(
+            "startup_error: {}",
+            startup_error.as_str().map(str::to_string).unwrap_or_else(|| startup_error.to_string())
+        ));
+    }
+    for table in &unreadable_tables {
+        anomaly_lines.push(format!(
+            "unreadable_table: {}",
+            table.as_str().map(str::to_string).unwrap_or_else(|| table.to_string())
+        ));
+    }
+    for lock in &git_locks {
+        anomaly_lines.push(format!("git_lock: {lock}"));
+    }
+    let summary = if anomaly_lines.is_empty() {
+        format!(
+            "ok: host {} session {} core {} version {}",
+            value["host"].as_str().unwrap_or("?"),
+            value["session"].as_str().unwrap_or("?"),
+            value["core_id"].as_str().unwrap_or("unreachable"),
+            value["version"].as_str().unwrap_or("?")
+        )
+    } else {
+        format!(
+            "doctor: {} anomaly(ies) on host {} session {} core {}",
+            anomaly_lines.len(),
+            value["host"].as_str().unwrap_or("?"),
+            value["session"].as_str().unwrap_or("?"),
+            value["core_id"].as_str().unwrap_or("unreachable")
+        )
+    };
+    let human =
+        if anomaly_lines.is_empty() { summary.clone() } else { format!("{summary}\n{}", anomaly_lines.join("\n")) };
+    let mut compact = json!({"ok": anomaly_lines.is_empty(), "summary": summary});
+    if barrier_present {
+        compact["barrier"] = json!({"present": true});
+    }
+    if !startup_reconciled {
+        compact["startup_reconciled"] = json!(false);
+    }
+    if !startup_error.is_null() {
+        compact["startup_error"] = startup_error.clone();
+    }
+    if !unreadable_tables.is_empty() {
+        compact["unreadable_tables"] = json!(unreadable_tables);
+    }
+    if !git_locks.is_empty() {
+        compact["git_locks"] = json!(git_locks);
+    }
+    Ok(Out { human, json: compact })
 }
 
 #[cfg(test)]
@@ -1715,38 +1904,51 @@ mod tests {
     use clap::CommandFactory;
 
     #[test]
-    fn compact_ls_prints_one_line_per_idle_subagent_with_git_hot_info_and_reuse_candidates() {
+    fn ls_defaults_to_attention_rows_and_compact_fields() {
         let result = json!({
-            "runs": [{
-                "run_id": "abc123",
-                "attempt": 2,
-                "state": "completed",
-                "latest_commit": {"short": "0d0ae58", "subject": "touch crates/a"},
-                "hot_dirs": ["crates/a", "docs"],
-            }, {
-                "run_id": "def456",
-                "attempt": 1,
-                "state": "completed",
-                "hot_info_error": "worktree path /gone does not exist",
-            }],
-            "pending_handover": [],
-            "reuse_candidates": [{
-                "run_id": "abc123",
-                "attempt": 2,
-                "score": 5,
-                "matched_paths": ["crates/a/src/lib.rs"],
-                "must_new": "independent_acceptance",
-            }],
+            "runs": [
+                {"run_id": "0123abcdef", "state": "active", "work_role": "worker", "title": "line one\nline two"},
+                {"run_id": "deadbeef", "state": "completed", "work_role": "executor", "change": "demo", "leaf": "1.2"},
+                {"run_id": "cafe0000", "state": "failed", "work_role": "verifier", "source": "direct", "task_id": "check"}
+            ]
         });
-        let text = describe_ls(&result);
+        let (selected, hidden) = select_ls_runs(&result, true);
+        assert_eq!((selected.len(), hidden), (2, 1));
+        let handles = std::collections::BTreeMap::from([("0123abcdef".to_string(), "node-3".to_string())]);
+        let text = describe_ls(&selected, hidden, &handles);
         let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines.len(), 3, "{text}");
-        assert_eq!(lines[0], "abc123 #2 completed 0d0ae58 touch crates/a crates/a, docs");
-        assert!(lines[1].contains("def456 #1 completed - (worktree path /gone does not exist)"), "{}", lines[1]);
-        assert_eq!(
-            lines[2],
-            "reuse abc123 #2 score=5 matches=[crates/a/src/lib.rs] must-new=independent_acceptance"
-        );
+        assert_eq!(lines[0], "node-3 · active · worker · line one line two");
+        assert_eq!(lines[1], "cafe0000 · failed · verifier · direct:check");
+        assert_eq!(lines[2], "1 hidden (--all)");
+        let compact = compact_ls_json(&selected, hidden, &handles);
+        let fields = compact["runs"][0].as_object().unwrap();
+        assert_eq!(fields.len(), 5, "{compact}");
+        for key in ["handle", "run_id", "state", "type", "title"] {
+            assert!(fields.contains_key(key), "{compact}");
+        }
+        for key in ["claim", "rounds", "terminal", "handover"] {
+            assert!(!fields.contains_key(key), "{compact}");
+        }
+        let (all, all_hidden) = select_ls_runs(&result, false);
+        assert_eq!((all.len(), all_hidden), (3, 0));
+        let fallback = json!({
+            "runs": [{"run_id": "0123abcd9999", "state": "active", "work_role": "worker", "change": "demo", "leaf": "1.2"}]
+        });
+        let (selected, hidden) = select_ls_runs(&fallback, true);
+        assert_eq!(describe_ls(&selected, hidden, &Default::default()), "0123abcd · active · worker · demo/1.2");
+        let states = ["pending", "ready", "active", "waiting", "verifying", "completed", "failed", "cancelled"];
+        let all_states = json!({
+            "runs": states.iter().enumerate().map(|(i, state)| json!({
+                "run_id": format!("run-{i}"), "state": state, "work_role": "worker"
+            })).collect::<Vec<_>>()
+        });
+        let (selected, hidden) = select_ls_runs(&all_states, true);
+        let selected_states: Vec<&str> = selected.iter().filter_map(|run| run["state"].as_str()).collect();
+        assert_eq!(selected_states, ["active", "waiting", "verifying", "failed"]);
+        assert_eq!(hidden, 4);
+        let (all, all_hidden) = select_ls_runs(&all_states, false);
+        assert_eq!(all.len(), 8);
+        assert_eq!(all_hidden, 0);
     }
 
     /// The verb-to-method map the acceptance check proves: every verb names
@@ -1768,7 +1970,6 @@ mod tests {
             ("workspace preflight".into(), "workspace.preflight_batch"),
             ("workspace merge".into(), "workspace.merge"),
             ("workspace remove".into(), "workspace.remove"),
-            ("graph".into(), "graph.list"),
             ("group send".into(), "swarm.post"),
             ("group join".into(), "swarm.join"),
             ("group roster".into(), "swarm.roster"),
@@ -1872,11 +2073,18 @@ mod tests {
                 || m.starts_with("swarm.")
                 || *m == &"graph.list"
         }) {
-            if matches!(*method, "workspace.preflight" | "run.get" | "run.read" | "run.delegate" | "batch.get") {
+            if matches!(*method, "workspace.preflight" | "run.get" | "run.read" | "run.delegate" | "batch.get")
+                || *method == "graph.list"
+            {
                 continue;
             }
             assert!(mapped.contains(method), "method {method} has no verb");
         }
+        assert!(verbs.iter().all(|v| v != "graph"), "graph is not a CLI verb: {verbs:?}");
+        assert!(
+            crate::api::METHOD_NAMES.contains(&"graph.list"),
+            "graph.list stays an RPC method consumed outside the CLI"
+        );
     }
 
     #[test]
@@ -1898,13 +2106,17 @@ mod tests {
             Cmd::Read(p) => assert_eq!((p.ids.len(), p.tail), (2, 128)),
             _ => panic!("expected read"),
         }
-        let graph = Cli::try_parse_from(["torcho", "graph", "demo", "other", "--checkout", "/repo", "--full"])
-            .expect("graph parses");
-        let Cmd::Graph(p) = graph.cmd else { panic!("expected graph") };
-        let params = graph_request(p).unwrap();
-        assert_eq!(params["changes"], json!(["demo", "other"]));
-        assert_eq!(params["checkout"], json!("/repo"));
-        assert_eq!(params["full"], json!(true));
+        assert!(Cli::try_parse_from(["torcho", "graph", "demo"]).is_err(), "graph is not a CLI verb");
+        assert!(Cli::try_parse_from(["torcho", "graph", "--help"]).is_err(), "graph has no CLI help");
+        let read = Cli::try_parse_from(["torcho", "read", "r1", "--lines", "all", "--max-width", "0"])
+            .expect("bounded read flags parse");
+        match read.cmd {
+            Cmd::Read(p) => {
+                assert_eq!(p.lines.as_deref(), Some("all"));
+                assert_eq!(p.max_width, Some(0));
+            }
+            _ => panic!("expected read"),
+        }
         let preflight =
             Cli::try_parse_from(["torcho", "workspace", "preflight", "w1", "w2"]).expect("workspace preflight parses");
         match preflight.cmd {
@@ -1963,8 +2175,13 @@ mod tests {
         assert!(Cli::try_parse_from(["torcho", "delegate", "/repo", "chg", "leaf-1"]).is_err());
         let ls = Cli::try_parse_from(["torcho", "ls", "--handover"]).expect("ls --handover parses");
         match ls.cmd {
-            Cmd::Ls(p) => assert!(p.handover),
+            Cmd::Ls(p) => assert!(p.params.handover),
             _ => panic!("expected ls"),
+        }
+        let all = Cli::try_parse_from(["torcho", "ls", "--all"]).expect("ls --all parses");
+        match all.cmd {
+            Cmd::Ls(p) => assert!(p.all),
+            _ => panic!("expected ls --all"),
         }
     }
 

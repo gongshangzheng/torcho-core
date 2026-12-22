@@ -67,7 +67,7 @@ pub(super) fn resolve_leaf(leaves: &[graph::Leaf], selector: &str, change: &str)
             candidates(matches)
         ))
         .with_hint(format!(
-            "leaf_id accepts a full id, a position, or a unique id prefix of at least 4 characters; run `torcho graph {change}` to list the change's leaves"
+            "leaf_id accepts a full id, a position, or a unique id prefix of at least 4 characters; use one of the listed leaf ids or positions"
         ))
     };
     let by_id: Vec<&graph::Leaf> = leaves.iter().filter(|l| l.id == selector).collect();
@@ -94,7 +94,7 @@ pub(super) fn resolve_leaf(leaves: &[graph::Leaf], selector: &str, change: &str)
         "not_found",
         format!("no leaf {selector} in change {change}"),
         format!(
-            "leaf_id accepts a full id, a position, or a unique id prefix of at least 4 characters; run `torcho graph {change}` for the full leaf list"
+            "leaf_id accepts a full id, a position, or a unique id prefix of at least 4 characters from the change's leaf list"
         ),
     ))
 }

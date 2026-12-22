@@ -73,7 +73,7 @@ fn the_torcho_stub_is_a_valid_skill_pointing_to_torcho_skill() {
         "torcho wait",
         "torcho kill",
         "torcho report",
-        "torcho graph",
+        "graph.list",
         "torcho dispatch",
         "torcho decision tree-put",
         "torcho group create",
@@ -148,7 +148,10 @@ fn the_two_manuals_split_with_one_cross_reference_line_each() {
             "supervision manual must not copy terminal text: {terminal_chapter}"
         );
     }
-    for command in ["torcho read <id...> [--tail <bytes>]", "torcho send <run_id> <text>"] {
+    for command in [
+        "torcho read <id...> [--tail <bytes>] [--lines <n|all>] [--max-width <n>]",
+        "torcho send <run_id> <text>",
+    ] {
         assert!(supervision.contains(command), "model-facing manual names {command}");
     }
     assert!(supervision.contains("name: torcho"), "supervision manual opens with torcho frontmatter");
@@ -173,12 +176,14 @@ fn supervision_manual_documents_minimal_state_machine_actions() {
         "torcho ls",
         "torcho get <id...> [--full]",
         "torcho get --batch <batch_id>",
-        "torcho read <id...> [--tail <bytes>]",
+        "torcho read <id...> [--tail <bytes>] [--lines <n|all>] [--max-width <n>]",
         "torcho send <run_id> <text>",
         "torcho wait <run_id>",
         "torcho kill <run_id>",
         "torcho report <run_id> preserved",
-        "torcho graph",
+        "torcho doctor",
+        "torcho authority list",
+        "torcho config list",
         "torcho dispatch",
         "torcho decision tree-put",
         "torcho decision start",
@@ -203,26 +208,13 @@ fn supervision_manual_documents_minimal_state_machine_actions() {
     ] {
         assert!(SKILL.contains(needle), "model-facing manual misses {needle:?}");
     }
-    for forbidden in [
-        "torcho doctor",
-        "torcho recover",
-        "torcho config",
-        "torcho authority",
-        "torcho agent",
-        "torcho id",
-        "torcho swarm",
-        "torcho role",
-        "torcho decide",
-        "torcho board",
-        "torcho skill",
-        "herdr-sidebar",
-        "cleanup-output",
-        "doctor",
-        "recover",
-        "config",
-    ] {
+    for forbidden in ["torcho recover", "torcho agent", "torcho swarm", "torcho role"] {
         assert!(!SKILL.contains(forbidden), "model-facing manual leaks {forbidden:?}");
     }
+    for needle in ["--all", "--lines all", "--max-width 0", "--full"] {
+        assert!(SKILL.contains(needle), "model-facing manual misses compact contract {needle:?}");
+    }
+    assert!(!SKILL.contains("torcho graph"), "model-facing manual drops the removed graph verb");
     assert!(SKILL.len() < 12_000, "model-facing manual stays small: {} bytes", SKILL.len());
     assert!(SKILL.lines().count() < 220, "model-facing manual line count: {}", SKILL.lines().count());
 }
@@ -317,10 +309,7 @@ fn model_facing_manuals_omit_operator_commands() {
     let stub = include_str!("../../../skills/torcho/SKILL.md");
     for doc in [SKILL, stub] {
         for forbidden in [
-            "torcho doctor",
             "torcho recover",
-            "torcho config",
-            "torcho authority",
             "torcho agent",
             "torcho swarm",
             "torcho role",
@@ -350,8 +339,7 @@ fn supervision_manual_documents_batch_reads_dispatch_and_exit_codes() {
     for needle in [
         "torcho get <id...> [--full]",
         "torcho get --batch <batch_id>",
-        "torcho graph <change...>",
-        "torcho read <id...> [--tail <bytes>]",
+        "torcho read <id...> [--tail <bytes>] [--lines <n|all>] [--max-width <n>]",
         "torcho dispatch <checkout> <request-id>",
         "pre-commit refusal",
         "post-commit partial or total failure",
@@ -364,7 +352,7 @@ fn supervision_manual_documents_batch_reads_dispatch_and_exit_codes() {
         assert!(SKILL.contains(needle), "model-facing manual misses batch text {needle:?}");
     }
     let stub = include_str!("../../../skills/torcho/SKILL.md");
-    for needle in ["torcho get", "torcho get --batch", "torcho graph", "torcho read", "torcho dispatch"] {
+    for needle in ["torcho get", "torcho get --batch", "torcho ls", "torcho read", "torcho dispatch"] {
         assert!(stub.contains(needle), "torcho stub misses {needle:?}");
     }
     assert!(!SKILL.contains("Retry"), "supervision manual keeps retired Retry semantics out");
@@ -413,7 +401,6 @@ fn supervision_manual_limits_description_pointers_and_reference_details() {
         "ls/get",
         "decision trees",
         "groups and group messages",
-        "graph readiness",
     ] {
         assert!(description.contains(needle), "description misses {needle:?}");
     }
@@ -805,7 +792,7 @@ fn torcho_skill_check_passes_after_install_and_writes_nothing() {
     assert!(scratch.run(&["config", "skill", "install", "--global"]).status.success());
     let target = scratch.target(true);
     let before = snapshot(&target);
-    let out = scratch.run(&["config", "skill", "check", "--global"]);
+    let out = scratch.run(&["config", "skill", "check", "--global", "--full"]);
     assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
     let value = stdout_json(&out);
     assert_eq!(value["ok"], true);
@@ -877,7 +864,7 @@ fn torcho_skill_check_reports_manifest_digest_drift_even_when_payloads_match() {
     let old_digest = manifest["files"]["SKILL.md"].as_str().unwrap().to_string();
     let new_digest = format!("{}{}", if old_digest.starts_with('0') { '1' } else { '0' }, &old_digest[1..]);
     fs::write(&manifest_path, text.replace(&old_digest, &new_digest)).unwrap();
-    let out = scratch.run(&["config", "skill", "check"]);
+    let out = scratch.run(&["config", "skill", "check", "--full"]);
     assert!(!out.status.success());
     let value = stdout_json(&out);
     assert_eq!(value["ok"], false);

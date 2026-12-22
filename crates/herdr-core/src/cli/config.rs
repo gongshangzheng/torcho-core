@@ -26,6 +26,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Args)]
 pub struct ConfigArgs {
+    /// Print complete components, peers, and digests instead of anomalies and a summary.
+    #[arg(long, global = true)]
+    pub full: bool,
     #[command(subcommand)]
     pub action: Option<ConfigAction>,
 }
@@ -195,15 +198,16 @@ struct SkillFileState {
 }
 
 pub fn run(args: ConfigArgs, json: bool) -> Result<(Option<Out>, i32), RpcError> {
+    let full = args.full;
     match args.action {
-        Some(ConfigAction::List) => Ok((Some(list()), 0)),
-        Some(ConfigAction::Skill { action }) => super::skill::run(action, json),
-        Some(ConfigAction::Enable(args)) => apply(&args.components, true),
-        Some(ConfigAction::Disable(args)) => apply(&args.components, false),
-        Some(ConfigAction::Digest(args)) => run_digest(args),
-        Some(ConfigAction::Sync(args)) => run_sync(args),
+        Some(ConfigAction::List) => Ok((Some(list(full)), 0)),
+        Some(ConfigAction::Skill { action }) => super::skill::run(action, json, full),
+        Some(ConfigAction::Enable(args)) => apply(&args.components, true, full),
+        Some(ConfigAction::Disable(args)) => apply(&args.components, false, full),
+        Some(ConfigAction::Digest(args)) => run_digest(args, full),
+        Some(ConfigAction::Sync(args)) => run_sync(args, full),
         Some(ConfigAction::ApplyBundle(args)) => run_apply_bundle(args),
-        None if json || !io::stdin().is_terminal() || !io::stdout().is_terminal() => Ok((Some(list()), 0)),
+        None if json || !io::stdin().is_terminal() || !io::stdout().is_terminal() => Ok((Some(list(full)), 0)),
         None => interactive(),
     }
 }
@@ -281,7 +285,7 @@ fn spec(id: &str) -> Option<&'static Spec> {
     SPECS.iter().find(|spec| spec.id == id)
 }
 
-fn list() -> Out {
+fn list(full: bool) -> Out {
     let rows: Vec<Row> = SPECS.iter().map(status).collect();
     let config_path = resolved_config_path();
     let config_dir = resolved_config_dir();
@@ -299,35 +303,95 @@ fn list() -> Out {
         },
         None => (None, None),
     };
+    if full {
+        let value = json!({
+            "command": "torcho config",
+            "writes": false,
+            "components": rows.iter().map(Row::to_json).collect::<Vec<_>>(),
+            "peers": peers,
+            "policy_digest": policy_digest,
+            "peers_error": peers_error,
+            "policy_error": policy_error,
+        });
+        let mut human = String::from(
+            "optional components (read-only; enable or disable explicitly, or run in a terminal to select interactively):\n",
+        );
+        for row in &rows {
+            let recommended = if row.spec.recommended { " (recommended)" } else { "" };
+            let target = row.target.as_deref().map(|target| format!(" target={target}")).unwrap_or_default();
+            human.push_str(&format!("{:<14} {:<11}{recommended}{target}\n  {}\n", row.spec.id, row.state, row.detail));
+        }
+        if let Some(error) = &peers_error {
+            human.push_str(&format!("peers: invalid ({error})\n"));
+        } else if !peers.is_empty() {
+            human.push_str(&format!("peers: {}\n", peers.join(", ")));
+        } else {
+            human.push_str("peers: none (declare `peers = [...]` in ~/.config/torcho/config.toml)\n");
+        }
+        if let Some(digest) = &policy_digest {
+            human.push_str(&format!("policy_digest: {digest}\n"));
+        } else if let Some(error) = &policy_error {
+            human.push_str(&format!("policy_digest: invalid ({error})\n"));
+        }
+        return Out { human, json: value };
+    }
+    let anomalous: Vec<&Row> = rows
+        .iter()
+        .filter(|row| {
+            (row.spec.recommended && !row.installed()) || matches!(row.state, "partial" | "drift" | "unavailable")
+        })
+        .collect();
+    let mut anomaly_lines = Vec::new();
+    for row in &anomalous {
+        let label = if row.spec.recommended && !row.installed() {
+            "missing recommended"
+        } else {
+            "component anomaly"
+        };
+        anomaly_lines.push(format!("{label}: {} {} - {}", row.spec.id, row.state, row.detail));
+    }
+    if let Some(error) = &peers_error {
+        anomaly_lines.push(format!("peers: invalid ({error})"));
+    }
+    if let Some(error) = &policy_error {
+        anomaly_lines.push(format!("policy_digest: invalid ({error})"));
+    }
+    let ok = anomaly_lines.is_empty();
+    let peers_label = if peers_error.is_some() {
+        "invalid".to_string()
+    } else if peers.is_empty() {
+        "none".to_string()
+    } else {
+        format!("{} declared", peers.len())
+    };
+    let digest_label = if policy_digest.is_some() {
+        "ok"
+    } else if policy_error.is_some() {
+        "invalid"
+    } else {
+        "none"
+    };
+    let summary = format!(
+        "config: {} component(s), {} anomaly(ies); peers: {}; policy_digest: {}",
+        rows.len(),
+        anomaly_lines.len(),
+        peers_label,
+        digest_label
+    );
+    let human = if anomaly_lines.is_empty() {
+        summary.clone()
+    } else {
+        format!("{summary}\n{}", anomaly_lines.join("\n"))
+    };
     let value = json!({
         "command": "torcho config",
         "writes": false,
-        "components": rows.iter().map(Row::to_json).collect::<Vec<_>>(),
-        "peers": peers,
-        "policy_digest": policy_digest,
+        "ok": ok,
+        "summary": summary,
+        "components": anomalous.iter().map(|row| row.to_json()).collect::<Vec<_>>(),
         "peers_error": peers_error,
         "policy_error": policy_error,
     });
-    let mut human = String::from(
-        "optional components (read-only; enable or disable explicitly, or run in a terminal to select interactively):\n",
-    );
-    for row in &rows {
-        let recommended = if row.spec.recommended { " (recommended)" } else { "" };
-        let target = row.target.as_deref().map(|target| format!(" target={target}")).unwrap_or_default();
-        human.push_str(&format!("{:<14} {:<11}{recommended}{target}\n  {}\n", row.spec.id, row.state, row.detail));
-    }
-    if let Some(error) = &peers_error {
-        human.push_str(&format!("peers: invalid ({error})\n"));
-    } else if !peers.is_empty() {
-        human.push_str(&format!("peers: {}\n", peers.join(", ")));
-    } else {
-        human.push_str("peers: none (declare `peers = [...]` in ~/.config/torcho/config.toml)\n");
-    }
-    if let Some(digest) = &policy_digest {
-        human.push_str(&format!("policy_digest: {digest}\n"));
-    } else if let Some(error) = &policy_error {
-        human.push_str(&format!("policy_digest: invalid ({error})\n"));
-    }
     Out { human, json: value }
 }
 
@@ -584,7 +648,7 @@ fn copy_tree(source: &Path, target: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn apply(ids: &[String], enable: bool) -> Result<(Option<Out>, i32), RpcError> {
+fn apply(ids: &[String], enable: bool, full: bool) -> Result<(Option<Out>, i32), RpcError> {
     let mut specs: Vec<&'static Spec> = Vec::new();
     for id in ids {
         let Some(found) = spec(id) else {
@@ -608,6 +672,7 @@ fn apply(ids: &[String], enable: bool) -> Result<(Option<Out>, i32), RpcError> {
         "ok": ok,
         "results": outcomes.iter().map(Outcome::to_json).collect::<Vec<_>>(),
     });
+    let human = if full { serde_json::to_string_pretty(&value).unwrap_or_default() } else { human };
     Ok((Some(Out { human, json: value }), if ok { 0 } else { 1 }))
 }
 
@@ -767,7 +832,7 @@ fn disable_tspec() -> Result<(String, Option<String>), String> {
     Ok(("already absent".into(), None))
 }
 
-fn run_digest(args: PolicyScopeArgs) -> Result<(Option<Out>, i32), RpcError> {
+fn run_digest(args: PolicyScopeArgs, full: bool) -> Result<(Option<Out>, i32), RpcError> {
     let config_dir = resolved_config_dir();
     let bundle = collect_policy_bundle(config_dir.as_deref(), args.checkout.as_deref())?;
     let summary = bundle.summary();
@@ -779,13 +844,27 @@ fn run_digest(args: PolicyScopeArgs) -> Result<(Option<Out>, i32), RpcError> {
             human.push_str(&format!("  {slot}: {digest}\n"));
         }
     }
+    if full {
+        let value = json!({
+            "command": "torcho config digest",
+            "digest": summary.digest,
+            "slot_digests": summary.slot_digests,
+            "excludes": ["absolute_paths", "coordinator.token"],
+        });
+        return Ok((Some(Out { human, json: value }), 0));
+    }
+    let line = format!(
+        "policy_digest: {} ({} slot(s))",
+        summary.digest,
+        summary.slot_digests.len()
+    );
     let value = json!({
         "command": "torcho config digest",
+        "ok": true,
+        "summary": line,
         "digest": summary.digest,
-        "slot_digests": summary.slot_digests,
-        "excludes": ["absolute_paths", "coordinator.token"],
     });
-    Ok((Some(Out { human, json: value }), 0))
+    Ok((Some(Out { human: line, json: value }), 0))
 }
 
 fn sh_quote(arg: &str) -> String {
@@ -823,7 +902,7 @@ fn peer_command(peer: &str, remote_cmd: &str) -> Result<Command, RpcError> {
 }
 
 fn remote_policy_cmd(sub: &str, remote_checkout: Option<&Path>) -> String {
-    let mut cmd = format!("torcho config {sub} --json");
+    let mut cmd = format!("torcho config {sub} --full --json");
     if let Some(path) = remote_checkout {
         cmd.push_str(" --checkout ");
         cmd.push_str(&sh_quote(&path.to_string_lossy()));
@@ -918,7 +997,7 @@ fn push_bundle_to_peer(peer: &str, bundle: &PolicyBundle, remote_checkout: Optio
     Ok(parsed)
 }
 
-fn run_sync(args: SyncArgs) -> Result<(Option<Out>, i32), RpcError> {
+fn run_sync(args: SyncArgs, full: bool) -> Result<(Option<Out>, i32), RpcError> {
     let config_path = resolved_config_path().ok_or_else(|| {
         RpcError::new(
             "usage",
@@ -1050,7 +1129,8 @@ fn run_sync(args: SyncArgs) -> Result<(Option<Out>, i32), RpcError> {
         return Err(err);
     }
 
-    let value = json!({
+    let code = if all_ok { 0 } else { 1 };
+    let full_value = json!({
         "command": "torcho config sync",
         "ok": all_ok,
         "check": args.check,
@@ -1059,7 +1139,32 @@ fn run_sync(args: SyncArgs) -> Result<(Option<Out>, i32), RpcError> {
         "excludes": ["absolute_paths", "coordinator.token"],
         "results": results,
     });
-    Ok((Some(Out { human: lines.join("\n"), json: value }), if all_ok { 0 } else { 1 }))
+    if full {
+        return Ok((Some(Out { human: lines.join("\n"), json: full_value }), code));
+    }
+    let anomaly_results: Vec<Value> =
+        full_value["results"].as_array().into_iter().flatten().filter(|row| row["state"] != "in_sync").cloned().collect();
+    let anomaly_lines: Vec<String> =
+        lines.iter().zip(full_value["results"].as_array().into_iter().flatten()).filter(|(_, row)| row["state"] != "in_sync").map(|(line, _)| line.clone()).collect();
+    let summary = format!(
+        "sync: {} peer(s), {} anomaly(ies)",
+        full_value["results"].as_array().map(Vec::len).unwrap_or(0),
+        anomaly_results.len()
+    );
+    let human = if anomaly_lines.is_empty() {
+        summary.clone()
+    } else {
+        format!("{summary}\n{}", anomaly_lines.join("\n"))
+    };
+    let value = json!({
+        "command": "torcho config sync",
+        "ok": all_ok,
+        "check": args.check,
+        "dry_run": args.dry_run,
+        "summary": summary,
+        "results": anomaly_results,
+    });
+    Ok((Some(Out { human, json: value }), code))
 }
 
 fn slot_target_path(slot: &str, config_dir: &Path, checkout: Option<&Path>) -> Option<PathBuf> {

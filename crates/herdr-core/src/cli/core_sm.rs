@@ -417,28 +417,3 @@ mod tests {
     }
 }
 
-pub(super) fn append_graph_hint(mut out: Out, graph: &Value) -> Out {
-    let ready = graph.pointer("/counts/ready").and_then(Value::as_u64).unwrap_or(0) as usize;
-    let signals = crate::orchestration::core_sm::CollaborationSignals {
-        parallel_ready_leaves: ready,
-        has_objective_acceptance_gate: ready >= 2,
-        ..Default::default()
-    };
-    if let Some(hint) = crate::orchestration::collab::format_contextual_cli_hint(
-        crate::orchestration::collab::HintSurface::Graph,
-        false,
-        &signals,
-    ) {
-        if !out.human.is_empty() {
-            out.human.push('\n');
-        }
-        out.human.push_str(&hint);
-    }
-    if ready > 0 {
-        out.human.push('\n');
-        out.human.push_str(CLAIM_SCOPE_NEXT_HINT);
-    }
-    out
-}
-
-const CLAIM_SCOPE_NEXT_HINT: &str = "Next: Claim only a task matching your current role and scope.";

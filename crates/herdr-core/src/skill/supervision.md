@@ -1,6 +1,6 @@
 ---
 name: torcho
-description: "Use torcho for supervised multi-agent state-machine actions: delegate tasks into isolated worktrees, track runs with ls/get/read/send/wait/kill/report, walk static decision trees, manage groups and group messages, and read graph readiness."
+description: "Use torcho for supervised multi-agent state-machine actions: delegate tasks into isolated worktrees, track runs with ls/get/read/send/wait/kill/report, walk static decision trees, and manage groups and group messages."
 ---
 
 # torcho: model-facing state-machine actions
@@ -68,28 +68,31 @@ this guide.
   compacts the source session privately (falling back to a bounded offline
   summary) before the source exits. Successors see `TORCHO_HANDOFF_MODE` and,
   in Mode A only, `TORCHO_HANDOFF_SESSION`.
-- `torcho ls` lists runs compactly, one line per idle subagent with identity,
-  state, latest commit short hash and subject, and git-observed hot directories;
-  `--json` or `--full` prints the full structure. `--path <path>` and
-  `--prompt <text>` add deterministic reuse candidates ranked by path overlap
-  with git-observed recent changes, and `--independent-acceptance` marks every
-  candidate must-new; reuse always requires an explicit `--to`, and tasks that
-  need independent acceptance, blind review, a different repository or a fresh
-  context must open a new agent instead of retargeting.
+- `torcho ls` lists attention runs by default (`active`, `waiting`,
+  `verifying`, `failed`) as compact one-line rows
+  `<handle> · <state> · <work_role> · <title>`; it reports how many hidden
+  runs `--all` expands, while `--full` prints the full records.
+  `--path <path>` and `--prompt <text>` add deterministic reuse candidates
+  ranked by path overlap with git-observed recent changes, and
+  `--independent-acceptance` marks every candidate must-new; reuse always
+  requires an explicit `--to`, and tasks that need independent acceptance,
+  blind review, a different repository or a fresh context must open a new agent
+  instead of retargeting.
   `torcho get <id...> [--full]` is the sole detail query verb: it reads one id as an object and
   many ids as an array through `run.get_batch`, or reads one persisted batch
   audit record through `torcho get --batch <batch_id> [--store-id <store>]`
   (single `batch.get` call, never mixed with run ids; the retired top-level
   `batch` verb is gone). Unknown batch ids return typed `not_found`.
-- `torcho read <id...> [--tail <bytes>]` reads run terminal tails, and
-  `torcho send <run_id> <text>` steers an active run. `torcho wait <run_id>`
-  waits for `completed`, `failed`, `cancelled`, or `waiting`;
-  `torcho kill <run_id>` ends the run terminal.
+- `torcho read <id...> [--tail <bytes>] [--lines <n|all>] [--max-width <n>]`
+  reads run terminal tails: it keeps the last 40 lines and clips lines at 200
+  characters by default, naming the active limit and expand flag when clipped;
+  `--lines all` and `--max-width 0` lift those bounds.
+  `torcho send <run_id> <text>` steers an active run. `torcho wait <run_id>` waits for
+  `completed`, `failed`, `cancelled`, or `waiting`; `torcho kill <run_id>`
+  ends the run terminal.
 - `torcho report <run_id> preserved --location <path>` or
   `torcho report <run_id> absent-confirmed --reason <text>` records the report
   disposition without verifying the run.
-- `torcho graph <change...> [--checkout <path>] [--full]` reads readiness,
-  conflicts, and waves.
 
 ## Decision and group actions
 
@@ -106,6 +109,14 @@ this guide.
   updates a member, `torcho group wait <board> --member <name>`
   waits for matching messages, and `torcho group monitor <board>` inspects
   stalls.
+
+## Operator commands
+
+- `torcho doctor`, `torcho authority list`, `torcho authority snapshot`, and
+  `torcho config list` print anomalies plus a one-line summary by default;
+  add `--full` to expand the complete record, and `--all` or explicit filters
+  to widen listings. `torcho config sync` and `torcho config skill check` hide
+  matching entries unless `--full` is given.
 
 ## Rules
 

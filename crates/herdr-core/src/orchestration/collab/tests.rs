@@ -198,7 +198,6 @@ fn compact_projections_and_selection_hints_stay_single_line_and_bounded() {
         CollaborationSignals { parallel_ready_leaves: 3, has_objective_acceptance_gate: true, ..Default::default() };
     assert_eq!(format_contextual_cli_hint(HintSurface::Decide, false, &ready_signals), None);
     assert!(format_contextual_cli_hint(HintSurface::Decide, true, &ready_signals).is_some());
-    assert!(format_contextual_cli_hint(HintSurface::Graph, false, &ready_signals).is_some());
     assert!(format_contextual_cli_hint(HintSurface::Report, false, &ready_signals).is_some());
 
     assert_eq!(

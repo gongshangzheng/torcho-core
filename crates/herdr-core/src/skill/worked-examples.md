@@ -2,7 +2,7 @@
 
 ### Normal dispatched run: dispatch, wait
 
-Check readiness first, then dispatch one leaf with its acceptance commands.
+Check current runs, then dispatch one leaf with its acceptance commands.
 `torcho wait` waits through `verifying` while automatic acceptance runs. It
 returns with `ended: true` as soon as the execution is `completed`, `failed`,
 `cancelled`, or `waiting`, including if it is already in one of those states.
@@ -14,7 +14,7 @@ Internal completion happens automatically in `core_sm` once acceptance passes
 retired. When a model decision is needed, start a decision tree on the node and answer it with `torcho decision answer`.
 
 ```sh
-torcho graph <change> <checkout>
+torcho ls
 torcho dispatch <checkout> <request_id> --task openspec:<change>:<leaf_id> --role executor --accept 'cargo test' --default-worktree <workspace_id> -- sh -c 'run-agent'
 torcho wait <run_id> --timeout 30
 torcho get <run_id>

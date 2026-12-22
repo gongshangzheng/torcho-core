@@ -26,7 +26,7 @@ Profile 是 Markdown + YAML 风格 frontmatter（`permission`、`skills`）加�
 
 Swarm 看板已是原生持久化对象，成员状态 `working`/`waiting`/`stopped`/`killed`，`killed` 终态不可复活，消息追加写、序号递增，`wait` 使用提交游标与 `since` 游标，`monitor` 是无状态只读检查加可选单目标唤醒（`skill/swarm.md`、`orchestration/swarm.rs`）。当前没有显式的“创建看板/邀请成员”操作，`swarm.join` 归 coordinator；这与主人提出的“Architect/Manager 按角色权限创建看板并邀请成员”存在设计差距，需在扩展权限表时补齐，且不能通过 profile 改动看板权限。
 
-Torcho 与 OpenSpec 的当前契约是进程边界：`torcho graph`/`delegate` 调用 `openspec task graph --change <c> --json` 与 `openspec validate --strict --json`，解析其 JSON；Torcho 从不读取 Org 正文，也不写任务状态（`orchestration/graph.rs`、`skill/supervision.md`）。可启动叶子要求 `state == "TODO"`、`entry.ready == true`、`!delivery.closed`；写作用域与资源令牌来自 OpenSpec 节点。
+Torcho 与 OpenSpec 的当前契约是进程边界：`graph.list` RPC 与已退役的 `delegate` 调用 `openspec task graph --change <c> --json` 与 `openspec validate --strict --json`，解析其 JSON；Torcho 从不读取 Org 正文，也不写任务状态（`orchestration/graph.rs`、`skill/supervision.md`）。可启动叶子要求 `state == "TODO"`、`entry.ready == true`、`!delivery.closed`；写作用域与资源令牌来自 OpenSpec 节点。
 
 ### 2.2 OpenSpec 任务模型与 CLI 约束
 

@@ -21,7 +21,6 @@ pub const ROLE_COLLAB_ENTRY_HINT: &str =
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HintSurface {
-    Graph,
     Report,
     Decide,
 }
@@ -51,7 +50,7 @@ pub fn check_claim_board_affinity(input: &ClaimAffinityInput) -> Result<(), RpcE
     Ok(())
 }
 
-/// Emits at most one line (`<= 120` chars) only on the 3 allowed low-token surfaces.
+/// Emits at most one line (`<= 120` chars) only on the allowed low-token surfaces.
 /// When `in_group` is `false` on `Decide`, never mentions `Group`.
 pub fn format_contextual_cli_hint(
     surface: HintSurface,

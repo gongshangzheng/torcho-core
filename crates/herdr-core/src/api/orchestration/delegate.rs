@@ -615,7 +615,14 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                         leaf.state,
                         if leaf.dependencies.is_empty() { "none".to_string() } else { leaf.dependencies.join(", ") }
                     ),
-                    format!("finish its dependencies first; `torcho graph {change}` names what blocks it"),
+                    format!(
+                        "finish its dependencies first: {}",
+                        if leaf.dependencies.is_empty() {
+                            "none".to_string()
+                        } else {
+                            leaf.dependencies.join(", ")
+                        }
+                    ),
                 ));
             }
             let suggestion =
@@ -831,7 +838,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                     return Err(RpcError::new(
                         "leaf_held",
                         format!("leaf {leaf_id} is held by admission: {detail}"),
-                        format!("run `torcho graph {change}` to see why, and retry when it admits"),
+                        format!("blocked by: {detail}; retry when the blocker is released"),
                     ));
                 };
                 if st.orchestration.runs.runs.values().any(|r| crate::orchestration::run::holds_claim(r.state) && r.holds_task(&key)) {

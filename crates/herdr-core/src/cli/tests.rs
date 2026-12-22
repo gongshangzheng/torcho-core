@@ -245,32 +245,35 @@ fn batch_cli_unwraps_single_ids_and_maps_dispatch_exit_codes() {
 }
 
 #[test]
-fn graph_cli_renders_new_graph_item_shapes() {
-    let graph = json!({
-        "change": "demo",
-        "ready": 2,
-        "waves": [["a", "b"], ["c"]],
-        "leaves": [
-            {"id": "a", "files": ["src/a.rs"], "resources": [], "conflict_holders": []},
-            {"id": "b", "files": [], "resources": ["res-b"], "conflict_holders": []},
-            {"id": "c", "files": [], "resources": [], "conflict_holders": ["run-1"]}
-        ]
-    });
-    let out = super::orch::render_graph_output(graph.clone());
-    assert!(out.human.starts_with("flowchart LR"), "{}", out.human);
-    assert!(out.human.contains("n_demo_a"), "{}", out.human);
-    assert!(out.human.contains("src/a.rs"), "{}", out.human);
-    assert!(out.human.contains("res-b"), "{}", out.human);
-    assert!(out.human.contains("run-1"), "{}", out.human);
-    assert!(out.human.contains("n_demo_a --> n_demo_c"), "{}", out.human);
-    assert!(out.human.contains("change=demo ready=2"), "{}", out.human);
-    assert_eq!(out.json, graph);
-    let many = super::orch::render_graph_output(json!([
-        {"change": "one", "ready": 1, "waves": [["x"]]},
-        {"change": "two", "ready": 0, "waves": []}
-    ]));
-    assert!(many.human.contains("change=one ready=1"), "{}", many.human);
-    assert!(many.human.contains("change=two ready=0"), "{}", many.human);
+fn read_text_bounds_keep_defaults_and_report_how_to_expand() {
+    let history: String = (1..=100).map(|n| format!("line-{n}\n")).collect();
+    let bounded = output::bound_read_text(&history, Some(40), 200);
+    let lines: Vec<&str> = bounded.lines().collect();
+    assert_eq!(lines.len(), 41, "40 lines plus one clipping notice");
+    assert_eq!(lines[0], "line-61");
+    assert_eq!(lines[39], "line-100");
+    assert!(lines[40].contains("--lines all"), "{}", lines[40]);
+
+    let long = "x".repeat(260);
+    let clipped = output::bound_read_text(&long, None, 200);
+    let lines: Vec<&str> = clipped.lines().collect();
+    assert_eq!(lines[0].chars().count(), 200);
+    assert!(lines[0].ends_with('…'));
+    assert_eq!(lines[0].chars().take(199).all(|c| c == 'x'), true);
+    assert!(lines[1].contains("--max-width 0"), "{}", lines[1]);
+
+    let full = output::bound_read_text(&format!("{history}{long}"), None, 0);
+    assert_eq!(full.lines().count(), 101);
+    assert!(!full.contains("clipped"), "{}", full);
+}
+
+#[test]
+fn ls_title_collapses_newlines_and_clips_to_80_chars() {
+    let title = format!("first\nsecond\t{}", "z".repeat(100));
+    let clipped = output::clip_title(&title);
+    assert_eq!(clipped.chars().count(), output::LS_TITLE_MAX);
+    assert!(clipped.starts_with("first second "));
+    assert!(clipped.ends_with('…'));
 }
 
 #[test]

@@ -2,7 +2,9 @@
 
 Read this reference when tuning the admission resource window or headroom checks, diagnosing startup reconciliation, or reviewing delegate admission examples and flags.
 
-Admission planning runs on demand for `torcho dispatch` and `torcho graph`.
+Admission planning runs on demand for `torcho dispatch`, and the `graph.list` RPC remains available to `torcho-viewer` and admission scheduling without a CLI verb.
+
+Model-facing output stays compact: `torcho ls` lists active, waiting, verifying, and failed runs unless `--all` expands history; `torcho read` keeps the last 40 lines clipped at 200 characters unless `--lines all` or `--max-width 0` lift them; `torcho doctor`, `torcho authority`, and `torcho config` print anomalies plus a one-line summary unless `--full` expands the complete record.
 If startup audit scanning (`recovery-audit.jsonl`, `authority-audit.jsonl`),
 table loading (`workspaces.json`, `core-state.json`), or reconciliation failed, both
 commands refuse with `startup_reconcile_pending` until `torcho doctor` resolves

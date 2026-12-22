@@ -308,7 +308,6 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "authority roles",
         "get",
         "dispatch",
-        "graph",
         "read",
         "send",
         "group",
@@ -334,9 +333,10 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         ("get", "--full", Some(false)),
         ("get", "--batch", Some(true)),
         ("get", "--store-id", Some(true)),
-        ("graph", "--checkout", Some(true)),
-        ("graph", "--full", Some(false)),
+        ("ls", "--all", Some(false)),
         ("read", "--tail", Some(true)),
+        ("read", "--lines", Some(true)),
+        ("read", "--max-width", Some(true)),
         ("dispatch", "--store-id", Some(true)),
         ("dispatch", "--batch-id", Some(true)),
         ("dispatch", "--change", Some(true)),
@@ -375,6 +375,17 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         ("workspace merge", "--remove", Some(false)),
         ("report", "--full", Some(false)),
         ("recover", "--full", Some(false)),
+        ("doctor", "--full", Some(false)),
+        ("authority list", "--full", Some(false)),
+        ("authority snapshot", "--full", Some(false)),
+        ("authority revoke", "--full", Some(false)),
+        ("authority approve", "--full", Some(false)),
+        ("authority role-switch", "--full", Some(false)),
+        ("config list", "--full", Some(false)),
+        ("config digest", "--full", Some(false)),
+        ("config sync", "--full", Some(false)),
+        ("config enable", "--full", Some(false)),
+        ("config disable", "--full", Some(false)),
     ] {
         assert_eq!(flag_value(&reference[path], flag), takes_value, "torcho {path} {flag}");
     }
@@ -418,9 +429,19 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         reference["config skill"]
     );
     assert!(
-        !reference.contains_key("delegate") && !reference.contains_key("batch"),
-        "retired delegate and batch verbs are absent from help"
+        !reference.contains_key("delegate")
+            && !reference.contains_key("batch")
+            && !reference.contains_key("graph"),
+        "retired delegate, batch, and graph verbs are absent from help"
     );
+    for (path, help) in &reference {
+        for legacy in ["delegate", "OpenSpec", "tspec"] {
+            assert!(
+                !help.contains(legacy),
+                "torcho {path} help drops legacy wording {legacy}: {help}"
+            );
+        }
+    }
 
     let supervision = include_str!("../src/skill/supervision.md");
     let references = [
@@ -450,7 +471,11 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "torcho wait",
         "torcho kill",
         "torcho report",
-        "torcho graph",
+        "--all",
+        "--lines all",
+        "--max-width 0",
+        "torcho doctor",
+        "torcho config",
         "torcho dispatch",
         "torcho decision tree-put",
         "torcho decision answer",
@@ -470,10 +495,7 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
     for forbidden in [
         "torcho delegate",
         "torcho batch",
-        "torcho doctor",
         "torcho recover",
-        "torcho config",
-        "torcho authority",
         "torcho agent",
         "torcho id",
         "torcho swarm",
@@ -487,6 +509,8 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         assert!(!supervision.contains(forbidden), "model-facing supervision manual leaks {forbidden:?}");
         assert!(!stub.contains(forbidden), "torcho stub leaks {forbidden:?}");
     }
+    assert!(!supervision.contains("torcho graph"), "model-facing manual drops the removed graph verb");
+    assert!(!stub.contains("torcho graph"), "torcho stub drops the removed graph verb");
     for needle in ["torcho --skill", "torcho group send", "torcho decision tree-put"] {
         assert!(stub.contains(needle), "torcho stub misses {needle:?}");
     }
@@ -532,8 +556,12 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "torcho recover --full",
         "torcho get t1 t2 --full",
         "torcho get --batch req-1 --store-id default",
-        "torcho graph demo other --checkout /repo --full",
-        "torcho read t1 t2 --tail 4096",
+        "torcho ls --all",
+        "torcho read t1 t2 --tail 4096 --lines 40 --max-width 120",
+        "torcho read t1 --lines all --max-width 0",
+        "torcho doctor --full",
+        "torcho authority list --full",
+        "torcho config list --full",
         "torcho workspace preflight w1 w2",
         "torcho dispatch /repo req-1 --task openspec:demo:leaf-1 --default-worktree w1",
         "HC_SESSION=scratch torcho ls",
@@ -557,7 +585,7 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "torcho lease acquire",
         "torcho delegate /repo --direct --task-id check-readme --bogus",
         "torcho delegate <checkout> <change> <leaf_id> --parent t1 -- pi",
-        "torcho read t1 --lines 10",
+        "torcho graph demo",
         "torcho dispatch --bogus",
     ] {
         assert!(check_torcho_span(bad, &reference).is_err(), "{bad}");
