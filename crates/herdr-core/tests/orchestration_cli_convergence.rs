@@ -5,7 +5,7 @@ mod common;
 use common::orchestration::{session_stopped, start, torcho_bin};
 use common::{Session, orchestration::scratch_repo_with_tspec};
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 use std::time::{Duration, Instant};
 
@@ -50,6 +50,10 @@ fn setup(workspaces: usize) -> (Session, PathBuf, Vec<String>) {
     (s, repo, ids)
 }
 
+fn repo_slot(repo: &Path) -> String {
+    repo.file_name().expect("repository slot").to_string_lossy().into_owned()
+}
+
 fn wait_until(what: &str, seconds: u64, mut check: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(seconds);
     loop {
@@ -58,6 +62,172 @@ fn wait_until(what: &str, seconds: u64, mut check: impl FnMut() -> bool) {
         }
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
         std::thread::sleep(Duration::from_millis(120));
+    }
+}
+
+#[test]
+fn first_dispatch_registers_repository_and_reuses_its_slot() {
+    let s = session_stopped();
+    let repo = scratch_repo_with_tspec(&s.root);
+    start(&s);
+    let repo_s = repo.display().to_string();
+    let worktree_root = s.root.join("worktrees").canonicalize().unwrap();
+    let state_before = core_state(&s);
+    let items = json!([{
+        "task": {"source": "direct", "task_key": "first-dispatch"},
+        "claim": {"scope": "whole_repository", "files": [], "resources": []},
+        "overrides": {"program": "sh -c 'sleep 30'"}
+    }])
+    .to_string();
+    let first = torcho(&s, &["--json", "dispatch", &repo_s, "req-first", "--items", &items]);
+    assert_eq!(
+        first.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&first.stdout),
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let result: Value = serde_json::from_slice(&first.stdout).expect("first dispatch json");
+    assert_eq!(result["outcome"], "committed", "{result}");
+    let workspace_id = result["items"][0]["worktree_uuid"].as_str().expect("worktree uuid");
+    let workspace = torcho_ok(&s, &["--json", "workspace", "ls"]);
+    assert_eq!(workspace["repos"].as_array().map(Vec::len), Some(1), "one repository registered: {workspace}");
+    let repos = workspace["repos"].as_array().expect("repos");
+    assert!(
+        repos[0]["common_dir"].as_str().is_some_and(|path| Path::new(path).ends_with(".git")),
+        "registration records the resolved common dir: {repos:?}"
+    );
+    let created = workspace["workspaces"]
+        .as_array()
+        .and_then(|list| list.iter().find(|ws| ws["workspace_id"] == workspace_id))
+        .unwrap_or_else(|| panic!("auto-created workspace is recorded: {workspace}"));
+    let created_path = Path::new(created["path"].as_str().expect("workspace path"));
+    assert_eq!(
+        created_path.parent().and_then(Path::parent),
+        Some(worktree_root.as_path()),
+        "workspace path uses one repository slot: {}",
+        created_path.display()
+    );
+    assert_eq!(
+        created_path.strip_prefix(&worktree_root).unwrap().iter().next().map(|seg| seg.to_string_lossy().into_owned()),
+        Some(repo_slot(&repo))
+    );
+    let replay = torcho(&s, &["--json", "dispatch", &repo_s, "req-first", "--items", &items]);
+    assert_eq!(replay.status.code(), Some(0), "{}", String::from_utf8_lossy(&replay.stderr));
+    let replay_json: Value = serde_json::from_slice(&replay.stdout).expect("first dispatch replay");
+    assert_eq!(replay_json["outcome"], "replayed", "{replay_json}");
+    assert_eq!(
+        replay_json["items"][0]["worktree_uuid"].as_str(),
+        Some(workspace_id),
+        "replay reuses the first workspace: {replay_json}"
+    );
+    assert_eq!(
+        torcho_ok(&s, &["--json", "workspace", "ls"])["workspaces"].as_array().map(Vec::len),
+        Some(1),
+        "replay creates no second workspace"
+    );
+    assert_ne!(core_state(&s), state_before, "the first dispatch changed state");
+    let terminal = result["items"][0]["terminal"].as_str().unwrap_or("").to_string();
+    if !terminal.is_empty() {
+        s.json(&["kill", &terminal]);
+    }
+}
+
+#[test]
+fn first_dispatch_refuses_invalid_checkout_without_registration_or_workspace() {
+    let s = session_stopped();
+    start(&s);
+    let not_repo = s.root.join("not-a-repository");
+    std::fs::create_dir_all(&not_repo).unwrap();
+    let state_before = core_state(&s);
+    let out = torcho(
+        &s,
+        &[
+            "--json",
+            "dispatch",
+            &not_repo.display().to_string(),
+            "req-invalid",
+            "--items",
+            r#"[{"prompt":"inspect","overrides":{"program":"sleep 30"}}]"#,
+        ],
+    );
+    assert_eq!(out.status.code(), Some(12), "invalid checkout is a pre-commit refusal");
+    let error: Value = serde_json::from_slice(&out.stderr).expect("refusal json");
+    assert_eq!(error["status"], "refused", "{error}");
+    assert_eq!(error["error"]["kind"], "git_failed", "{error}");
+    assert!(error["error"]["message"].as_str().is_some_and(|text| text.contains("not-a-repository")), "{error}");
+    assert_eq!(core_state(&s), state_before, "invalid checkout leaves state unchanged");
+    assert_eq!(torcho_ok(&s, &["--json", "workspace", "ls"])["repos"], json!([]));
+    assert_eq!(torcho(&s, &["--json", "get", "--batch", "req-invalid"]).status.code(), Some(3));
+}
+
+#[test]
+fn first_dispatch_failure_keeps_auto_registration_for_retry() {
+    let s = session_stopped();
+    let repo = scratch_repo_with_tspec(&s.root);
+    start(&s);
+    let repo_s = repo.display().to_string();
+    let worktree_root = s.root.join("worktrees").canonicalize().unwrap();
+    let failing = json!([
+        {
+            "task": {"source": "direct", "task_key": "failed-first"},
+            "claim": {"scope": "whole_repository", "files": [], "resources": []},
+            "overrides": {"program": "sh -c 'sleep 30'"}
+        },
+        {
+            "task": {"source": "direct", "task_key": "failed-second"},
+            "claim": {"scope": "whole_repository", "files": [], "resources": []},
+            "overrides": {"accept": "true"}
+        }
+    ]);
+    let failed = torcho(&s, &["--json", "dispatch", &repo_s, "req-first-failed", "--items", &failing.to_string()]);
+    assert_eq!(failed.status.code(), Some(12), "{}", String::from_utf8_lossy(&failed.stderr));
+    let after_failure = torcho_ok(&s, &["--json", "workspace", "ls"]);
+    assert_eq!(
+        after_failure["workspaces"].as_array().map(Vec::len),
+        Some(0),
+        "failed first dispatch rolls back its worktrees: {after_failure}"
+    );
+    let repos = after_failure["repos"].as_array().expect("repos");
+    assert_eq!(repos.len(), 1, "failed first dispatch keeps one registration: {after_failure}");
+    assert!(
+        repos[0]["common_dir"].as_str().is_some_and(|path| Path::new(path).ends_with(".git")),
+        "registration records the resolved common dir: {repos:?}"
+    );
+    assert_eq!(torcho(&s, &["--json", "get", "--batch", "req-first-failed"]).status.code(), Some(3));
+
+    let retry = json!([{
+        "task": {"source": "direct", "task_key": "first-retry"},
+        "claim": {"scope": "whole_repository", "files": [], "resources": []},
+        "overrides": {"program": "sh -c 'exit 0'", "accept": "true"}
+    }]);
+    let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-first-retry", "--items", &retry.to_string()]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let result: Value = serde_json::from_slice(&out.stdout).expect("retry dispatch json");
+    let retried = result["items"][0]["worktree_uuid"].as_str().expect("retried worktree");
+    let after_retry = torcho_ok(&s, &["--json", "workspace", "ls"]);
+    assert_eq!(after_retry["repos"].as_array().map(Vec::len), Some(1), "retry reuses the registration: {after_retry}");
+    let retried_path = after_retry["workspaces"]
+        .as_array()
+        .and_then(|list| list.iter().find(|ws| ws["workspace_id"] == retried))
+        .and_then(|ws| ws["path"].as_str())
+        .expect("retried workspace path");
+    let relative = Path::new(retried_path).strip_prefix(&worktree_root).unwrap();
+    assert_eq!(relative.components().count(), 2, "retry path has one repository segment: {retried_path}");
+    assert_eq!(
+        relative.iter().next().map(|seg| seg.to_string_lossy().into_owned()),
+        Some(repo_slot(&repo)),
+        "retry uses the original repository slot: {retried_path}"
+    );
+    let terminal = result["items"][0]["terminal"].as_str().unwrap_or("").to_string();
+    if !terminal.is_empty() {
+        s.json(&["kill", &terminal]);
     }
 }
 
@@ -533,8 +703,15 @@ fn dispatch_new_without_worktree_uuid_auto_creates_and_cleans_up_on_failure() {
     let (s, repo, workspaces) = setup(1);
     let repo_s = repo.display().to_string();
     let existing = workspaces[0].clone();
-    let workspaces_before =
-        torcho_ok(&s, &["--json", "workspace", "ls"])["workspaces"].as_array().map(|list| list.len()).unwrap_or(0);
+    let worktree_root = s.root.join("worktrees").canonicalize().unwrap();
+    let repos_before = torcho_ok(&s, &["--json", "workspace", "ls"])["repos"]
+        .as_array()
+        .map(|list| list.len())
+        .unwrap_or(0);
+    let workspaces_before = torcho_ok(&s, &["--json", "workspace", "ls"])["workspaces"]
+        .as_array()
+        .map(|list| list.len())
+        .unwrap_or(0);
     let items = json!([{
         "task": {"source": "direct", "task_key": "auto-new"},
         "claim": {"scope": "whole_repository", "files": [], "resources": []},
@@ -615,6 +792,47 @@ fn dispatch_new_without_worktree_uuid_auto_creates_and_cleans_up_on_failure() {
             == count_before_failure
     });
     assert_eq!(torcho(&s, &["--json", "get", "--batch", "req-auto-clean"]).status.code(), Some(3));
+    let after_failure = torcho_ok(&s, &["--json", "workspace", "ls"]);
+    assert_eq!(
+        after_failure["repos"].as_array().map(Vec::len),
+        Some(repos_before),
+        "failed batch keeps the repository registration: {after_failure}"
+    );
+    let retry = json!([{
+        "task": {"source": "direct", "task_key": "auto-retry"},
+        "claim": {"scope": "whole_repository", "files": [], "resources": []},
+        "overrides": {"program": "sh -c 'exit 0'", "accept": "true"}
+    }]);
+    let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-auto-retry", "--items", &retry.to_string()]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let result: Value = serde_json::from_slice(&out.stdout).expect("retry dispatch json");
+    let retried = result["items"][0]["worktree_uuid"].as_str().expect("retried worktree");
+    let after_retry = torcho_ok(&s, &["--json", "workspace", "ls"]);
+    assert_eq!(
+        after_retry["repos"].as_array().map(Vec::len),
+        Some(repos_before),
+        "retry reuses the registration: {after_retry}"
+    );
+    let retried_path = after_retry["workspaces"]
+        .as_array()
+        .and_then(|list| list.iter().find(|ws| ws["workspace_id"] == retried))
+        .and_then(|ws| ws["path"].as_str())
+        .expect("retried workspace path");
+    assert_eq!(
+        Path::new(retried_path).strip_prefix(&worktree_root).unwrap().components().count(),
+        2,
+        "retry path has one repository segment: {retried_path}"
+    );
+    let terminal = result["items"][0]["terminal"].as_str().unwrap_or("").to_string();
+    if !terminal.is_empty() {
+        s.json(&["kill", &terminal]);
+    }
 }
 
 #[test]

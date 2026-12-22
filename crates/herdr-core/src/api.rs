@@ -1102,28 +1102,12 @@ async fn batch_dispatch(core: Ctx<'_>, p: BatchDispatchParams) -> Result<BatchDi
         let explicit = item.overrides.worktree_uuid.as_deref().or(p.defaults.worktree_uuid.as_deref());
         item.to.is_none() && item.fork.is_none() && item.cmd.is_none() && explicit.is_none()
     });
-    let auto_repo_id = if needs_auto_new {
+    if needs_auto_new {
         let _root = crate::config::resolve_worktree_root(&core.paths.config)?;
-        let checkout = std::path::PathBuf::from(&p.checkout);
-        let common = crate::orchestration::git::common_dir(&checkout).await?;
-        let repo = {
-            let st = core.lock();
-            st.orchestration.workspaces.repo_by_common_dir(&common)
-        };
-        let Some(repo) = repo else {
-            return Err(RpcError::new(
-                crate::orchestration::workspace::KIND_NOT_REGISTERED,
-                format!("no repository registered for common directory {}", common.display()),
-                "register it first with `torcho workspace create`",
-            ));
-        };
-        Some(repo.repo_id)
-    } else {
-        None
-    };
+    }
     let (repo_id, claims, items) = {
         let st = core.lock();
-        let mut repo = auto_repo_id;
+        let mut repo = None;
         let mut claims = BTreeMap::new();
         let mut items = Vec::with_capacity(p.items.len());
         for mut item in p.items {
@@ -1199,10 +1183,33 @@ async fn batch_dispatch(core: Ctx<'_>, p: BatchDispatchParams) -> Result<BatchDi
                 attempt: None,
             });
         }
-        let repo = repo.ok_or_else(|| {
-            RpcError::invalid_params("batch items require existing worktree_uuid values or a to/fork target")
-        })?;
         (repo, claims, items)
+    };
+    let parsed_scope = p.scope.map(batch_dispatch_scope).transpose()?;
+    let checkout = std::path::PathBuf::from(&p.checkout);
+    let repo_id = if needs_auto_new {
+        if crate::orchestration::git::is_bare(&checkout).await? {
+            return Err(RpcError::new(
+                crate::orchestration::workspace::KIND_BARE,
+                format!("{} is a bare repository; torcho workspaces need a working tree", checkout.display()),
+                "register a working checkout of the repository instead: merging and editing both need files on disk"
+                    .to_string(),
+            ));
+        }
+        let common = crate::orchestration::git::common_dir(&checkout).await?;
+        let repo = {
+            let mut st = core.lock();
+            st.orchestration.workspaces.ensure_readable()?;
+            st.orchestration.workspaces.register_repository_with_common_dir(&common, crate::runtime::now_ms())?
+        };
+        if repo_id.as_deref().is_some_and(|explicit| explicit != repo.repo_id) {
+            return Err(RpcError::invalid_params("batch items reference worktrees in different repositories"));
+        }
+        repo.repo_id
+    } else {
+        repo_id.ok_or_else(|| {
+            RpcError::invalid_params("batch items require existing worktree_uuid values or a to/fork target")
+        })?
     };
     let store_id = p.store_id.unwrap_or_else(|| "default".to_string());
     let input = BatchCommitInput {
@@ -1216,7 +1223,6 @@ async fn batch_dispatch(core: Ctx<'_>, p: BatchDispatchParams) -> Result<BatchDi
         scope_digest: None,
         now_ms: now_ms(),
     };
-    let parsed_scope = p.scope.map(batch_dispatch_scope).transpose()?;
     let change_members = match parsed_scope.as_ref() {
         Some(DispatchScope::Change { change, .. }) => input
             .items
@@ -1233,7 +1239,7 @@ async fn batch_dispatch(core: Ctx<'_>, p: BatchDispatchParams) -> Result<BatchDi
     let batch_scope = parsed_scope.as_ref().map(|scope| BatchScope { scope, change_members });
     let request = orchestration::batch_dispatch::BatchDispatchRequest {
         input,
-        checkout: std::path::PathBuf::from(p.checkout),
+        checkout,
         caller,
         caller_work_role,
         caller_terminal: p.caller,

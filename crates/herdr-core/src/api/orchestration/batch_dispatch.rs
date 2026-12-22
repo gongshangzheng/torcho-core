@@ -354,19 +354,6 @@ async fn prepare_fork_targets(core: Ctx<'_>, request: &mut BatchDispatchRequest)
     let configured_root = crate::config::resolve_worktree_root(&core.paths.config)?;
     let root = crate::orchestration::workspace::canonicalize_with_ancestor(&configured_root)?;
     let common = crate::orchestration::git::common_dir(&request.checkout).await?;
-    if !new_items.is_empty() {
-        let registered = {
-            let st = core.lock();
-            st.orchestration.workspaces.repo_by_common_dir(&common)
-        };
-        if registered.is_none() {
-            return Err(RpcError::new(
-                crate::orchestration::workspace::KIND_NOT_REGISTERED,
-                format!("no repository registered for common directory {}", common.display()),
-                "register it first with `torcho workspace create`",
-            ));
-        }
-    }
     let authority =
         if fork_items.is_empty() { None } else { Some(super::load_authority_store(&super::orch_dir(core))?) };
     let mut created: Vec<(PathBuf, PathBuf, String, String)> = Vec::new();
@@ -450,14 +437,8 @@ async fn prepare_fork_targets(core: Ctx<'_>, request: &mut BatchDispatchRequest)
             let ws_name = format!("new-{short}");
             let ws_branch = format!("torcho/new-{short}");
             let (repo, target, target_text) = {
-                let st = core.lock();
-                let repo = st.orchestration.workspaces.repo_by_common_dir(&common).ok_or_else(|| {
-                    RpcError::new(
-                        crate::orchestration::workspace::KIND_NOT_REGISTERED,
-                        format!("no repository registered for common directory {}", common.display()),
-                        "register it first with `torcho workspace create`",
-                    )
-                })?;
+                let mut st = core.lock();
+                let repo = st.orchestration.workspaces.register_repository_with_common_dir(&common, now)?;
                 match crate::orchestration::workspace::prepare_create(
                     &st.orchestration.workspaces,
                     &root,

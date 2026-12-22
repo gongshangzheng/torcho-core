@@ -1,0 +1,36 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* TODO Implement first-dispatch repository registration reuse
+:PROPERTIES:
+:ID: dfr00001-0000-4000-8000-000000000001
+:FILES: crates/herdr-core/src/api.rs,crates/herdr-core/src/api/orchestration/batch_dispatch.rs
+:RESOURCES: shared-cargo
+:ACCEPTANCE: cargo test --locked -p herdr-core --test orchestration_cli_convergence first_dispatch -- --test-threads=1
+:END:
+在批量派发存在未显式绑定工作树的新建条目时，解析 checkout 的 Git common
+directory 并复用 ~register_repository_with_common_dir~。移除新建工作区准备
+路径中“必须预先登记”的检查，保留显式工作树目标与 direct 的原前置条件，
+并在提交前失败时只回滚本次工作区，登记记录保持可复用。
+
+*** Acceptance Criteria
+首次普通 dispatch 在未登记仓库上提交成功；重放不增加工作区；手工登记后
+复用原记录；无效 checkout 与显式未知工作树仍在提交前拒绝；失败批次只清理
+本次创建的工作区。
+
+* TODO Add isolated end-to-end coverage and contract validation
+:PROPERTIES:
+:ID: dfr00002-0000-4000-8000-000000000002
+:DEPENDS_ON: dfr00001-0000-4000-8000-000000000001
+:FILES: crates/herdr-core/tests/orchestration_cli_convergence.rs,.torcho/tspec/changes/dispatch-first-repo/proposal.org,.torcho/tspec/changes/dispatch-first-repo/design.org,.torcho/tspec/changes/dispatch-first-repo/specs/orchestration/batch-parallel-dispatch/spec.org,.torcho/tspec/changes/dispatch-first-repo/tasks.org
+:RESOURCES: shared-cargo
+:ACCEPTANCE: tspec change validate dispatch-first-repo --strict --full
+:END:
+在独立 ~HC_SESSION~、scratch XDG 与临时 Git 仓库中覆盖首次、重复、已登记、
+无效路径与失败回滚；断言工作区路径只含一个仓库段；运行 tspec 严格校验。
+
+*** Acceptance Criteria
+隔离测试不读取生产 core、不生成工作树内 target；~tspec change validate
+dispatch-first-repo --strict --full~ 退出 0；~git diff --check~ 退出 0。

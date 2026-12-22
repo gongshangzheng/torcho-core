@@ -1,0 +1,58 @@
+#+TITLE: 首次 dispatch 的仓库登记
+
+* ADDED Requirements
+
+** Requirement: New-target dispatch registers the checkout repository
+当 ~batch.dispatch~ 包含未显式绑定 ~worktree_uuid~ 的新建条目时，系统 SHALL
+在创建任何工作区或提交批次记录之前，按 checkout 解析出的 Git common
+directory 登记仓库或复用既有登记。登记记录 SHALL 携带仓库 slot name、绝对
+common directory 与登记时间。
+
+*** Scenario: First dispatch succeeds without workspace.create
+- *WHEN* 一个有效 Git 仓库尚未登记，调用方直接以新建条目执行普通 dispatch
+- *THEN* 批次到达提交阶段，仓库记录出现一次，并在配置的 ~worktree_root~ 下
+  创建对应的工作区
+
+*** Scenario: Replayed first dispatch creates no second workspace
+- *WHEN* 首次 dispatch 已提交，调用方以相同 ~request_id~ 与内容重试
+- *THEN* 返回原批次的工作区身份，仓库记录与工作区数量不变
+
+*** Scenario: Manual registration is reused
+- *WHEN* 仓库已由 ~workspace.create~ 手工登记，随后执行普通 dispatch 新建条目
+- *THEN* 首次 dispatch 复用原仓库记录与 slot name，不产生第二个仓库记录
+
+*** Scenario: Explicit worktree target keeps its precondition
+- *WHEN* 批量条目显式引用未登记的 ~worktree_uuid~
+- *THEN* 请求在提交前被拒绝，且不新增仓库登记、工作区、批次或终端
+
+** Requirement: Auto-registered worktree paths keep one repository segment
+由首次 dispatch 创建的工作区路径 SHALL 为
+~<worktree_root>/<repository slot name>/<workspace name>~，只包含一个仓库
+目录段。既有工作区记录 SHALL 保持其已记录路径，不因本次登记被移动或改写。
+
+*** Scenario: First dispatch path matches manual creation
+- *WHEN* 同一仓库先由首次 dispatch 创建 ~run-<short>~ 工作区
+- *THEN* 其路径位于 ~<worktree_root>/<repository slot name>/~ 下，层级与手工
+  ~workspace.create~ 相同
+
+*** Scenario: Existing deeper records stay untouched
+- *WHEN* ~workspace.list~ 读取一个在旧布局下记录的工作区
+- *THEN* 其路径与记录保持不变，首次 dispatch 只在所选 slot 下新增工作区
+
+** Requirement: Invalid or failed first dispatch leaves observable state consistent
+checkout 不是有效 Git 工作区时，请求 SHALL 在登记前被拒绝。首次登记后、
+批次提交前发生失败时，系统 SHALL 删除本次创建的工作区。本次新建的仓库
+记录 SHALL 通过工作区表持久化并在重试时复用；此前已存在的记录 SHALL 保留。
+系统 SHALL NOT 在批次拒绝时静默改写既有仓库或工作区记录。
+
+*** Scenario: Non-repository checkout is refused without registration
+- *WHEN* 普通 dispatch 的 checkout 没有 Git common directory
+- *THEN* 返回类型化 git 错误，~workspace.list~ 的仓库与工作区均不变
+
+*** Scenario: Failed batch removes its worktree and keeps registration reusable
+- *WHEN* 首次 dispatch 已创建工作区，但后续准入或校验拒绝批次
+- *THEN* 本次工作区被回滚；仓库登记在后续重试中复用，不再次创建仓库记录
+
+*** Scenario: Registered repository survives batch refusal
+- *WHEN* 仓库此前已登记，随后一个新建批次在提交前失败
+- *THEN* 只回滚本次工作区，既有仓库记录保留

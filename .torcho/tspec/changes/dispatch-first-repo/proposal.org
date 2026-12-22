@@ -1,0 +1,50 @@
+#+TITLE: 首次 dispatch 自动登记仓库并创建工作区
+#+LANGUAGE: zh-CN
+
+* Why
+
+普通 ~torcho dispatch~ 的新建条目当前要求调用方先用
+~torcho workspace create~ 手工登记仓库，否则在准入阶段返回
+~repo_not_registered~。这个前置步骤没有对应的状态转换，且新建工作区本身
+已经会解析仓库并写入登记记录。首次派发因此承担了一次与任务无关的准备操作。
+
+* What Changes
+
+** 新建条目的仓库解析
+
+批量派发在确认存在“无显式 ~worktree_uuid~ 的新建条目”后，解析 checkout 的
+Git common directory，并在创建任何工作区之前通过既有
+~register_repository_with_common_dir~ 写入或复用登记记录。
+
+** 复用既有登记与路径约束
+
+仓库登记仍以解析后的 common directory 为身份；同一仓库的第二个 checkout
+复用原记录。工作区路径仍为
+~<worktree_root>/<repository slot name>/<workspace name>~，只包含一个仓库段。
+已存在的记录保持原路径，不移动、不改写。
+
+** 显式工作树目标保持原语义
+
+显式给出 ~worktree_uuid~ 的条目、~to~ 目标、~cmd~ 目标与单条
+~run.delegate~ 的 direct 模式保持原有前置检查。未登记仓库仍按既有合同返回
+~repo_not_registered~，不通过本次变更放宽该入口。
+
+* Capabilities
+
+** Modified Capabilities
+
+- ~orchestration/batch-parallel-dispatch~：新建条目的准入前仓库登记，
+  以及首次、重放与手工登记后的路径一致性。
+
+* Impact
+
+变更涉及 ~crates/herdr-core/src/api.rs~ 的批量派发请求装配、
+~crates/herdr-core/src/api/orchestration/batch_dispatch.rs~ 的新建工作区准备
+路径、~crates/herdr-core/tests/orchestration_cli_convergence.rs~ 的隔离端到端
+测试，以及本 Change 的规格与任务文档。不修改全局 FSM、旧工作区记录、生产
+实例、安装产物或仓库外数据。
+
+* Open Questions
+
+无。登记发生在工作区创建之前，失败时只清理本次新建且尚未提交的工作区；
+仓库登记记录保留，后续请求按 common directory 复用。

@@ -1,0 +1,71 @@
+#+TITLE: 首次 dispatch 自动登记设计
+#+LANGUAGE: zh-CN
+
+* Context
+
+批量派发的阶段 0 需要先确定批次所属的 ~repo_id~，因为批次记录、准入目标和
+工作区校验都按仓库身份比较。新建条目的工作区路径又依赖仓库的 slot name。
+这两个事实都可由 checkout 的 Git common directory 在创建任何实体之前得到。
+
+现有普通 delegate 的 OpenSpec 与 OpenSpec chain 路径在准入时已经调用
+~register_repository_with_common_dir~；批量派发的新建路径此前只读取登记记录，
+因此首次派发被迫额外调用 ~workspace.create~。本次把读取与登记统一到同一
+纯内存入口。
+
+* Decisions
+
+** 登记时机
+
+批量派发在请求装配阶段检查每个条目是否属于“新建且没有显式
+~worktree_uuid~”的目标。只要存在这类条目，就解析 checkout 的 common
+directory，并在状态锁内调用 ~register_repository_with_common_dir~。该入口
+返回已有记录或新建记录，写入的字段仍为 ~repo_id~、~name~、~common_dir~ 与
+~registered_ms~。
+
+把登记放在批次指纹计算与准入之前，使同一请求的首次与重放看到同一
+~repo_id~。重复请求仍按 ~(core_id, store_id, request_id)~ 返回原批次，
+不会创建第二个工作区。
+
+** 失败清理
+
+批次在提交前失败时，~prepare_fork_targets~ 已创建但未提交的工作区由既有
+回滚路径删除。仓库登记是已复用既有入口的持久记录，失败路径不删除它；后续
+重试按 common directory 复用同一记录，不再次登记。
+
+** 路径与作用域
+
+工作区仍由 ~prepare_create~ 计算
+~<worktree_root>/<repository slot name>/<workspace name>~。仓库 slot 名由
+common directory 的父目录名或 common directory 末段名计算，名称冲突时追加
+~repo_id~ 的短后缀。该规则不在本次变更中修改，首次登记与手工登记得到同一
+路径层级。
+
+登记作用域仍是单个 Core 的 ~orchestration/workspaces.json~。查询命令为
+~torcho workspace ls~，手工登记入口为 ~torcho workspace create~；两者的
+仓库记录来自同一张表。
+
+** 不扩大的入口
+
+单条 ~run.delegate~ 的 direct 模式与批量派发的显式工作树目标继续要求仓库
+已登记。direct 的合同场景“未登记返回 ~repo_not_registered~”保持有效。本次
+只消除“普通 dispatch 新建工作区”对额外手工登记的依赖。
+
+* Risks / Trade-offs
+
+失败清理只回滚本次创建、尚未提交的工作区。登记记录不参与失败删除，避免
+在并发请求下误删另一个请求正在使用的仓库身份；重试依赖 common directory
+查询复用该记录。
+
+首次登记发生在工作区创建之前，登记与工作区提交不是一个原子事务。若进程
+在两者之间崩溃，磁盘上会留下只有登记记录的状态。该状态与现有
+~workspace.create~ 在创建工作区失败后的处理边界一致；本次通过提交前失败
+清理覆盖可观测的普通错误，后续请求复用登记，崩溃恢复仍由既有启动对账负责。
+
+* Migration Plan
+
+不迁移旧记录。已登记的仓库与工作区按原路径继续使用；首次登记只新增记录。
+隔离测试只使用 scratch 仓库、临时 XDG 目录与独立 ~HC_SESSION~。
+
+* Open Questions
+
+无。
