@@ -1,0 +1,68 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
+
+* TODO Implementation
+:PROPERTIES:
+:ID: 563ab973-0a2f-4ee2-aa6f-9b51c4836f5e
+:END:
+按设计统一 ~Node~、~Agent~、~Run~ 状态并清理死状态。
+
+** TODO Unify core state snapshot and independent identities
+:PROPERTIES:
+:ID: aaa45440-5553-42f4-8644-8be38c7c15b7
+:END:
+把 ~runs~ 表迁入 ~core-state.json~，移除 ~executions~ 镜像，拆分独立 UUID 引用并升格式版本。
+
+*** Acceptance Criteria
+运行 ~core_store~ 加载与快照测试，覆盖 spec 场景 ~One transaction covers all three tables~、~Old format is refused~、~Missing reference is refused~、~Dispatch assigns distinct identities~ 与 ~Lookup never aliases identities~；确认快照中不再存在 ~executions~ 字段与 ~sync_executions~ 路径。
+
+** TODO Create Run records on dispatch
+:PROPERTIES:
+:ID: 536a30ee-a593-4a1b-b7aa-ded04dedae3a
+:DEPENDS_ON: aaa45440-5553-42f4-8644-8be38c7c15b7
+:END:
+让 ~dispatch~ 与 ~delegate~ 准入事务创建独立 ~Node~、~Agent~、~Run~ 记录并让 ~get~、~wait~、~kill~ 按 ~run_uuid~ 工作。
+
+*** Acceptance Criteria
+运行 dispatch 集成测试，覆盖 spec 场景 ~Admitted dispatch is visible and controllable~、~Rejected dispatch creates nothing~、~Admitted candidate has one Run record~ 与 ~Refused admission writes no Run~。
+
+** TODO Execute acceptance from Run records
+:PROPERTIES:
+:ID: 338608b6-e482-481d-98d9-07dd1c4e6a21
+:DEPENDS_ON: 536a30ee-a593-4a1b-b7aa-ded04dedae3a
+:END:
+在 ~Node~ 进入 ~Verifying~ 时按 ~Run.acceptance~ 执行验收并写入该 ~Run~ 证据，删除 ~Node~ 上的重复字段。
+
+*** Acceptance Criteria
+运行验收与报告路径集成测试，覆盖 spec 场景 ~Dispatch with acceptance commands verifies~ 与 ~Acceptance has one owner~；确认 dispatch 创建的 ~Run~ 实际执行声明命令并记录结果。
+
+** TODO Surface pending decisions in get and wait
+:PROPERTIES:
+:ID: fa14862f-3d1f-4e60-8891-23c236f05a21
+:DEPENDS_ON: aaa45440-5553-42f4-8644-8be38c7c15b7
+:END:
+让 ~get~ 与 ~wait~ 读取 ~Node~ 未决 ~decision_cursor~ 并输出待决问题与等待原因。
+
+*** Acceptance Criteria
+运行决策等待集成测试，覆盖 spec 场景 ~Get shows the pending question~ 与 ~Wait reports decision wait~；确认输出字段包含问题标识与 ~pending_hint~。
+
+** TODO Trim dead core_sm states and wire handoff retire
+:PROPERTIES:
+:ID: 461f6e4b-91ef-4a5b-ba70-571f477e59d2
+:END:
+删除 ~core_sm~ 中无生产调用者的状态、事件与转换，并让 handoff 释放经 ~Retire~ 进入 ~Retired~。
+
+*** Acceptance Criteria
+运行 ~core_sm~、~core_store~ 与 handoff 测试，覆盖 spec 场景 ~Removed Node transitions are rejected~、~Agent creation and retirement use live paths~ 与 ~Group has no unreachable states~；确认全状态机无不可达状态。
+
+** TODO Regenerate schema, CLI, and skill documentation
+:PROPERTIES:
+:ID: c116f17d-015a-4f74-adc2-7958ed8d8e4d
+:DEPENDS_ON: aaa45440-5553-42f4-8644-8be38c7c15b7, 536a30ee-a593-4a1b-b7aa-ded04dedae3a, 338608b6-e482-481d-98d9-07dd1c4e6a21, fa14862f-3d1f-4e60-8891-23c236f05a21, 461f6e4b-91ef-4a5b-ba70-571f477e59d2
+:END:
+同步更新 RPC schema、CLI 参数与输出、技能手册与相关测试断言。
+
+*** Acceptance Criteria
+运行 ~m0~ 与 ~cli_docs~ 测试检查 schema 与文档同步，并核对 spec 场景 ~Pending decisions are visible in get and wait~ 与 ~Dead Group states and events are removed~ 涉及的字段和命令变更。

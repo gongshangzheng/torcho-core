@@ -1,0 +1,14 @@
+#+TITLE: orchestration/run-lifecycle Specification Delta
+
+* MODIFIED Requirements
+
+** Requirement: The run file holds one record per attempt
+The daemon SHALL persist run attempt records in the ~runs~ table of ~core-state.json~ under the session state directory, one record per dispatch attempt, keyed by an independent ~run_uuid~ and carrying explicit ~node_uuid~ and ~agent_uuid~ references. The snapshot SHALL be written through the ordered writer pattern under the state lock so no disk IO happens while that lock is held, and no separate run file SHALL be written.
+
+*** Scenario: The record lives in its own file
+- *WHEN* a run is admitted and the daemon saves
+- *THEN* ~core-state.json~ contains the record under ~runs~ and no separate run file is written
+
+*** Scenario: One attempt is one record
+- *WHEN* a run is retried after a park
+- *THEN* the new attempt is a record of its own with its own ~run_uuid~ and ~attempt~ number, and the earlier attempt's record is not rewritten

@@ -1,0 +1,69 @@
+#+TITLE: Design: unified Run, Node, and Agent state
+#+LANGUAGE: zh-CN
+
+* Context
+
+本设计落实已批准的 ~proposal.org~，覆盖四项审计发现与主人裁定的两项取舍。当前实现的三个分裂点为：~CoreStateFile~ 在 ~nodes~、~agents~ 之外用 ~executions~ 镜像一份 ~Run~ 表，而权威 ~Run~ 表在独立内存结构中通过 ~sync_executions~ 往返复制；dispatch 准入路径只推进 ~Node~ 与 ~Agent~ 状态转换，不登记 ~Run~，因此依赖 ~Run~ 的观察、控制与验收路径无法覆盖 dispatch 任务；~decision~ 未决游标只存在于 ~Node~ 上，~get~ 与 ~wait~ 的投影没有读取它。身份方面，~Run.run_id~ 直接复用 ~Node.node_uuid~，~batch_read~ 又以 ~node.node_uuid~ 生成 ~run_id~ 视图，三个实体共享同一标识。
+
+本设计遵循 ~docs/design-principles.org~：实体建模为 class，UUID 是身份，名称只作显示标签；不做静默兼容与回退；每个属性有具名 reader；不复制其他对象的状态。状态机与执行流细节以 ~fsms/unified-run-node-agent-state.mmd~ 为准，本文只说明结构、职责、取舍与边界。
+
+* Architecture & Module Breakdown
+
+** 持久化快照与事务边界
+
+~crates/herdr-core/src/orchestration/core_store/mod.rs~ 持有唯一写者快照 ~CoreStateFile~。~format_version~ 升为 4：保留 ~nodes~、~agents~、~groups~、~outbox~、~worktree_bindings~、~handoffs~、~decision_trees~、~batches~ 等表，新增以 ~run_uuid~ 为键的 ~runs~ 表，删除 ~executions~ 字段与 ~sync_executions~、~executions_by_key~ 两个镜像接口。~CoreStore::load~ 读取时同时校验三张表的键与记录内身份一致、~runs~ 的 ~node_uuid~ 与 ~agent_uuid~ 均指向存在的 ~NodeRow~ 与 ~AgentRow~、同一 ~Node~ 的 ~attempt~ 与绑定 ~Run~ 一致，以及每条 ~Run~ 的 ~acceptance~ 不可变；任一失败将整个文件报告为不可读并沿用既有 fail-closed 规则，不重写、不删除、不启动部分状态。
+
+~crates/herdr-core/src/orchestration/run.rs~、~run/file.rs~ 与 ~run/transition.rs~ 中的 ~Run~ 类型收敛为一次尝试的执行记录：字段包含 ~run_uuid~、~node_uuid~、~agent_uuid~、~attempt~、~task~、~work_role~、~claim~、~acceptance~、~terminal~、~workspace_uuid~、~capability_digest~、~evidence~、~report~、~outcome~、~history~ 与时间戳；~state~、~wait~ 与决策游标不在 ~Run~ 上保存，读取时从被引用的 ~Node~ 投影。~run::Table~ 不再拥有独立存储与脏标记，所有读写委托 ~CoreStore~ 的单个快照事务。
+
+~crates/herdr-core/src/orchestration/core_sm/mod.rs~ 负责纯状态机判定，不接触 IO。~Node~ 保留 8 个状态并删除无生产调用者的转换与事件；~Agent~ 收敛为 ~Ready~、~Idle~、~Active~、~Failed~、~Retired~，创建直接持久化 ~Ready~，结束经 ~Retire~ 进入 ~Retired~；~core_sm::GroupState~ 收敛为唯一可达的 ~Active~。清理后的 ~Node~ 与 ~Agent~ 转换写入 ~fsms/unified-run-node-agent-state.mmd~，~Group~ 收敛为常量 ~Active~ 且不再有转换，因此不进入状态图；~tspec change validate --strict --full~ 验证可达性与非死锁。现有 ~.torcho/tspec/fsms/global-fsm.mmd~ 是历史汇总文件，其循环状态不满足当前终止性校验，本变更以新的 FSM 目标文件发布清理后的机器，不改写历史汇总。
+
+** 身份与引用
+
+~crates/herdr-core/src/api/orchestration/batch_dispatch.rs~ 与 ~delegate.rs~ 在准入事务中为一次尝试生成三个互不相同的工具 UUID：~node_uuid~、~agent_uuid~、~run_uuid~。~RunRow~ 显式保存 ~node_uuid~ 与 ~agent_uuid~；~AgentRow.node_queue~ 的队列表项继续以 ~node_uuid~ 引用节点，需要尝试信息时通过绑定 ~Run~ 的 ~attempt~ 解析。句柄 ~node-<n>~、~agent-<role>-<n>~ 只用于显示与选择输入，解析后返回对应实体的 UUID；任何接口都不把 ~node_uuid~ 或 ~agent_uuid~ 当作 ~run_uuid~ 使用。
+
+** dispatch、观察与控制
+
+~batch_dispatch.rs~ 的准入与启动路径（含 ~launch_batch_item~）以及 ~delegate.rs~ 的任务解析路径在同一 ~CoreStore~ 事务中创建 ~NodeRow~、~AgentRow~ 与 ~RunRow~，并写入 ~runs~ 表后统一落盘。准入拒绝、写域冲突、资源冲突或启动前校验失败不写入任何一条记录。~api/orchestration/batch_read.rs~ 与 ~api/orchestration/run.rs~ 的 ~get~、~wait~、~kill~ 改为以精确 ~run_uuid~ 为主键解析 ~RunRow~，再按 ~node_uuid~ 与 ~agent_uuid~ 引用读取 ~Node~ 状态与 ~Agent~ 绑定；返回视图同时携带三个 UUID 与句柄的显示解析，避免身份混用。
+
+** decision 未决状态的投影
+
+~api/orchestration/batch_read.rs~ 的 ~get~ 视图与 ~api/waiting.rs~ 的等待扫描读取 ~NodeRow.decision_cursor~ 与 ~NodeRow.wait~。当游标存在且未到叶子时，~get~ 输出包含 ~decision_pending~ 标记、~node_uuid~、~tree_id~、当前问题标识与 ~pending_hint~；~wait~ 将该情况归类为 ~decision_pending~ 等待原因并携带同样的当前问题摘要，直到决策回答、上报、超时或取消改变游标。
+
+** 验收执行归属
+
+验收命令的唯一属主是 ~RunRow.acceptance~。~NodeRow.acceptance_gate~ 删除，避免同一事实存在两份。~crates/herdr-core/src/orchestration/report.rs~、~batch_finish.rs~ 与 ~run/gate.rs~ 在 ~Node~ 进入 ~Verifying~ 时按 ~run_uuid~ 读取被引用 ~Run~ 的 ~acceptance~，执行结果写入该 ~Run~ 的 ~evidence~、~verify~ 与 ~history~，再以 ~VerificationPassed~ 或 ~Fail~ 推进 ~Node~ 状态；没有绑定 ~Run~ 的旧节点不进入验证路径并被显式拒绝。
+
+** handoff 与调用方更新
+
+~crates/herdr-core/src/orchestration/core_store/handoff.rs~ 在释放源 ~Agent~ 时不再直接赋值 ~Retired~，而是走 ~core_sm::transition_agent~ 的 ~Retire~ 转换并记录同一事务；~crates/herdr-core/src/orchestration/collab/mod.rs~ 删除对 ~Waiting~、~Archived~ 组状态的检查，改为只接受 ~Active~；~api/orchestration/core_sm_api.rs~ 的 ~group.wake~ 处理与 ~GroupWakeParams~ 一并退役，相关 RPC、CLI 与手册同步更新。
+
+** 对外契约与文档
+
+~crates/herdr-core/src/api/types/orchestration.rs~、~api.rs~、~cli/orch.rs~ 与 ~schema/hc.openrpc.json~ 更新 ~get~、~wait~、~kill~ 参数与输出字段，以及移除的 ~group.wake~ 接口；~crates/herdr-core/src/skill/supervision.md~、~skills/torcho/SKILL.md~ 与边界文档同步说明独立 UUID、~run_uuid~ 寻址、~decision_pending~ 输出与删除的状态。
+
+* Technical Trade-offs
+
+** 独立 UUID 与共享 UUID
+
+共享 UUID 减少一层引用解析，但把 ~Node~ 的重试生命周期与单次 ~Run~ 尝试绑定在同一身份上，无法表达一个 ~Node~ 多次尝试各有一条 ~Run~ 记录，也迫使 ~batch_read~ 用 ~node.node_uuid~ 伪造 ~run_id~。独立 UUID 增加三个引用字段与解析步骤，但让 ~Node~、~Agent~、~Run~ 各自拥有稳定身份，引用关系可校验，且 ~get~、~wait~、~kill~ 的寻址语义与实体边界一致。本设计选择独立 UUID，并禁止任何接口在缺失 ~run_uuid~ 时回退到 ~node_uuid~。
+
+** 单一状态归属
+
+若 ~Run~ 与 ~Node~ 各存一份状态，两者会再次形成镜像并产生写顺序问题。本设计让 ~Node~ 拥有生命周期状态与等待原因，~Run~ 拥有尝试级执行事实与验收证据，读取视图按引用组合两者；代价是读取路径需要一次引用解析，换来状态只有一个写者与一个事实源。
+
+** 死状态清理与持久化兼容
+
+删除状态和事件会让旧 ~core-state.json~ 中出现的这些枚举值反序列化失败。本设计按不做兼容的原则直接拒绝旧文件并要求重新准入，不加入迁移映射或默认值；同时将格式版本升为 4，使版本不匹配与枚举不匹配都以同一种 fail-closed 方式报告。删除 ~Group~ 的 ~Waiting~、~Archived~ 与唤醒事件会移除 ~group.wake~ 这一当前无法成功的接口面；保留它只会留下永远拒绝的死路径，因此一并退役。
+
+** 验收归属
+
+把 ~acceptance~ 放在 ~Run~ 而不是 ~Node~，使每次尝试的验收命令在执行时不可变且与验证证据一一对应；~Node~ 只保存跨尝试的稳定信息。代价是准入必须先把 ~acceptance~ 写入新建的 ~Run~，验收路径再按 ~run_uuid~ 读取，这正好与 dispatch 创建 ~Run~ 的修复合并为同一事务。
+
+* Risks & Boundaries
+
+- 格式与枚举不兼容会使现有开发机状态文件无法加载；这是预期行为，测试需覆盖旧 ~format_version~、旧 ~executions~ 字段与旧状态值的显式拒绝，且不自动清理原文件。
+- 独立 UUID 改动触及大量测试夹具与 CLI 输出断言；实现时需同步更新 ~batch_dispatch~、~batch_read~、~delegate~、~handoff~ 与端到端测试，避免留下把 ~node_uuid~ 当 ~run_uuid~ 的隐式假设。
+- ~decision_pending~ 只扩展观察输出，不改变决策回答与超时的既有收敛路径；等待扫描需避免把普通 ~wait~ 原因覆盖为决策原因。
+- ~Agent~ 创建直接持久化 ~Ready~ 后，~delegate~ 路径中先写 ~Created~ 再直接改 ~Ready~ 的写法必须去掉，否则会在事务中留下非法状态值。
+- ~swarm.rs~ 的看板 ~GroupState~ 是独立持久化表，与 ~core_sm::GroupState~ 无共享类型；本次只清理 ~core_sm~，不改变看板行为。
+- 规划阶段不运行 Cargo、不修改 Rust 源码；实现验收需覆盖 ~tspec change validate --strict --full~、~tspec task graph~ 与隔离会话下的集成测试。

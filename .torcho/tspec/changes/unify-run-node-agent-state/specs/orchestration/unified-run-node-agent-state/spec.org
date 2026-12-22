@@ -1,0 +1,87 @@
+#+TITLE: orchestration/unified-run-node-agent-state Specification
+
+* Purpose
+
+本能力定义 ~Node~、~Agent~ 与 ~Run~ 的独立身份、以 ~core-state.json~ 为唯一持久化事实源、dispatch 创建并推进 ~Run~、~decision~ 未决状态在 ~get~ 与 ~wait~ 中可见、验收命令归属 ~Run~，以及 ~core_sm~ 死状态与死转换的清理合同。
+
+* ADDED Requirements
+
+** Requirement: Node, Agent, and Run carry independent UUIDs
+~Node~、~Agent~ 与 ~Run~ SHALL 各自持有工具生成的独立 UUID。~Run~ SHALL 通过显式字段 ~node_uuid~ 与 ~agent_uuid~ 引用所属对象，核心存储与接口 MUST NOT 把 ~node_uuid~ 或 ~agent_uuid~ 当作 ~run_uuid~ 使用，句柄只用于显示与解析。
+
+*** Scenario: Dispatch assigns distinct identities
+- *WHEN* dispatch 创建一次任务尝试
+- *THEN* 生成的 ~run_uuid~、~node_uuid~ 与 ~agent_uuid~ 两两不同，且 ~Run~ 记录携带指向后两者的显式引用
+
+*** Scenario: Lookup never aliases identities
+- *WHEN* 调用方以 ~run_uuid~ 查询 ~Run~，或尝试用 ~node_uuid~ 或 ~agent_uuid~ 代替 ~run_uuid~
+- *THEN* 只有精确匹配的 ~run_uuid~ 返回 ~Run~，其他标识被拒绝为 ~not_found~
+
+** Requirement: core-state.json is the single state snapshot
+~Node~、~Agent~ 与 ~Run~ 记录 SHALL 全部保存在 ~core-state.json~ 的 ~nodes~、~agents~、~runs~ 三张表中，并在同一事务内提交。~executions~ 镜像字段与独立 ~Run~ 表 SHALL 被移除；格式版本 SHALL 升级，加载 MUST 校验引用完整性并以 fail-closed 拒绝旧格式。
+
+*** Scenario: One transaction covers all three tables
+- *WHEN* dispatch 准入提交一次写入
+- *THEN* ~nodes~、~agents~ 与 ~runs~ 的变更加入同一快照并共享同一次落盘
+
+*** Scenario: Old format is refused
+- *WHEN* 加载含旧 ~executions~ 字段或旧 ~format_version~ 的 ~core-state.json~
+- *THEN* 启动报告核心状态不可读并拒绝替换原文件，不迁移也不补默认值
+
+*** Scenario: Missing reference is refused
+- *WHEN* ~runs~ 表记录引用的 ~node_uuid~ 或 ~agent_uuid~ 在对应表中不存在
+- *THEN* 加载把整个文件报告为不可读，不写入任何替代内容
+
+** Requirement: Dispatch creates Run records
+每次 dispatch 准入 SHALL 在同一事务中创建 ~Node~、~Agent~ 与 ~Run~ 尝试记录并分配独立 UUID；未获准入的请求 MUST NOT 留下任何记录。~get~、~wait~ 与 ~kill~ SHALL 以 ~run_uuid~ 寻址 dispatch 创建的 ~Run~，并报告其引用的 ~Node~ 状态与 ~Agent~ 绑定。
+
+*** Scenario: Admitted dispatch is visible and controllable
+- *WHEN* 一次 dispatch 获准并启动
+- *THEN* 该尝试在 ~get~ 与 ~wait~ 中按 ~run_uuid~ 可读，~kill~ 能定位同一记录并请求取消
+
+*** Scenario: Rejected dispatch creates nothing
+- *WHEN* dispatch 因准入拒绝或启动前校验失败未通过
+- *THEN* ~nodes~、~agents~ 与 ~runs~ 中均不出现该请求的记录
+
+** Requirement: Acceptance executes for dispatched Runs
+~Node~ 进入 ~Verifying~ 时，绑定 ~Run~ 上声明的 ~acceptance~ 命令 SHALL 被全部执行，结果 SHALL 写入该 ~Run~ 的验证证据与历史，并决定 ~Node~ 的事件。~acceptance~ MUST 只保存在 ~Run~ 上，~Node~ SHALL NOT 保存重复的验收副本。
+
+*** Scenario: Dispatch with acceptance commands verifies
+- *WHEN* 带 ~acceptance~ 的 ~Run~ 所引用 ~Node~ 进入 ~Verifying~
+- *THEN* daemon 执行全部声明命令并把结果写入该 ~Run~ 的验证证据，成功与失败分别按 ~VerificationPassed~ 或 ~Fail~ 推进
+
+*** Scenario: Acceptance has one owner
+- *WHEN* 序列化 ~Node~ 记录
+- *THEN* 记录不包含验收命令或验收门副本
+
+** Requirement: Pending decisions are visible in get and wait
+当 ~Node~ 带有未决 ~decision_cursor~ 时，~get~ 与 ~wait~ 的输出 SHALL 包含该未决状态，至少给出 ~node_uuid~、~tree_id~、当前问题标识与 ~pending_hint~。~wait~ SHALL 将等待原因报告为 ~decision_pending~，MUST NOT 只显示通用等待。
+
+*** Scenario: Get shows the pending question
+- *WHEN* 调用方对处于决策等待的 ~Run~ 或 ~Node~ 执行 ~get~
+- *THEN* 输出包含 ~decision_pending~ 标记、当前问题标识与 ~pending_hint~
+
+*** Scenario: Wait reports decision wait
+- *WHEN* 调用方执行 ~wait~ 并遇到因未决决策而等待的 ~Run~
+- *THEN* 返回的等待原因包含 ~decision_pending~ 与当前问题摘要
+
+** Requirement: Dead Node transitions are removed
+~core_sm~ 的 ~Node~ 状态机 SHALL 删除无生产调用者的 ~VerificationFailed~ 事件与 ~Verifying~ 到 ~Ready~ 转换，并 SHALL 删除 ~Waiting~ 到 ~Failed~ 转换。对已删除组合提交事件 MUST 以 ~invalid_transition~ 拒绝且不改变记录。
+
+*** Scenario: Removed Node transitions are rejected
+- *WHEN* 对 ~Node~ 提交 ~VerificationFailed~ 或对 ~Waiting~ 节点提交 ~Fail~
+- *THEN* 状态机以 ~invalid_transition~ 拒绝且不改变任何记录
+
+** Requirement: Dead Agent states and events are removed
+~core_sm~ 的 ~Agent~ 状态机 SHALL 删除 ~Created~、~Retiring~、~Quarantined~ 状态与 ~ProvisionSucceeded~、~RetireDrained~、~Quarantine~、~ResolveQuarantine~、~DeliverMessage~、~ConsumeMessage~ 事件。创建 MUST 直接持久化 ~Ready~，结束 SHALL 通过 ~Retire~ 进入 ~Retired~。
+
+*** Scenario: Agent creation and retirement use live paths
+- *WHEN* dispatch 创建 ~Agent~，或 handoff 结束源 ~Agent~
+- *THEN* 创建直接写入 ~Ready~，结束经 ~Retire~ 进入 ~Retired~，快照中不出现已删除状态或事件名
+
+** Requirement: Dead Group states and events are removed
+~core_sm~ 的 ~Group~ 状态机 SHALL 只保留 ~Active~ 状态，删除 ~Waiting~、~Archived~ 状态与 ~Wait~、~Wake~、~AbandonWait~、~Archive~ 事件。调用方提交已删除事件 MUST 以 ~invalid_transition~ 拒绝。
+
+*** Scenario: Group has no unreachable states
+- *WHEN* 调用方对 ~Group~ 提交 ~Wait~、~Wake~、~AbandonWait~ 或 ~Archive~
+- *THEN* 请求以 ~invalid_transition~ 拒绝且 ~Group~ 保持 ~Active~

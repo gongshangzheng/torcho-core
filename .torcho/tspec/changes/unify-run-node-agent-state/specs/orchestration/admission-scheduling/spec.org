@@ -1,0 +1,14 @@
+#+TITLE: orchestration/admission-scheduling Specification Delta
+
+* ADDED Requirements
+
+** Requirement: Dispatch admission records the Run identity
+dispatch 准入 SHALL 在既有写域、资源与启动对账检查通过后原子创建 ~Node~、~Agent~ 与 ~Run~ 记录，并 SHALL 为 ~Run~ 生成独立 ~run_uuid~ 及显式 ~node_uuid~、~agent_uuid~ 引用；准入拒绝 MUST NOT 向 ~runs~ 表写入记录。
+
+*** Scenario: Admitted candidate has one Run record
+- *WHEN* 直传候选或图候选通过准入并启动
+- *THEN* ~runs~ 表恰好多出一条带独立 ~run_uuid~ 的记录，且其 ~node_uuid~ 与 ~agent_uuid~ 指向本次创建的两个实体
+
+*** Scenario: Refused admission writes no Run
+- *WHEN* 候选因写域冲突、资源冲突、启动对账未完成或字段校验失败被拒绝
+- *THEN* ~runs~ 表不出现该候选的记录
