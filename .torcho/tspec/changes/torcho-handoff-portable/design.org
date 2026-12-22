@@ -1,0 +1,86 @@
+#+TITLE: Design: portable agy conversation to new pi session handoff
+#+LANGUAGE: zh-CN
+
+* Context
+
+本设计落实 ~proposal.org~ 的 ~orchestration/handoff-portable~。现有 handoff 事务已经提供 Node/Worktree 单写者释放与准入、revision CAS、grant 衰减与审计；~terminal.run~ 的模板/首条消息路径已经提供 ~Core::first_message~ 与 OSC 7501 就绪判断；~AgentRow.session~ 与 ~SessionRef~ 已经能记录原生会话引用。缺口有四处：~(1)~ 没有 agy 对话文本读取、筛选、脱敏与双上限渲染；~(2)~ 没有离线来源记录和“仅导入上下文、不继承工作区权限”的路径；~(3)~ 目标启动只注入环境变量，没有实际首条消息确认；~(4)~ 没有记录目标 pi 会话身份或把送达结果写回 handoff。
+
+本设计遵循 ~docs/design-principles.org~：实体与属性按最小必要建模；实例 UUID 由工具生成；转换表闭合；输入缺失或无效直接报错，不补默认值、不做迁移兼容；只有用户显式指定的离线 agy 对话才走离线来源，显式的来源类型字段避免把缺少托管字段误判为离线。
+
+* Architecture & Module Breakdown
+
+** Portable 上下文纯模块（新增）
+
+新增 ~crates/herdr-core/src/orchestration/handoff_portable.rs~，不接触文件 IO 之外的状态决策，便于无进程单测：
+
+- 定义 ~PortableSourceKind~：~managed~ 与 ~offline_conversation~；定义 ~PortableMessage~（~step_index~、~role~、~text~、~timestamp~）与 ~PortableContext~（最终 ~text~、~sha256~、~bytes~、~estimated_tokens~、~truncated~、~message_count~）。
+- ~resolve_agy_transcript(conversation_id)~：校验会话 ID 字符集（仅字母数字、连字符、下划线，禁止路径分隔和 ~..~），从 ~GEMINI_HOME~（未设置时为 ~$HOME/.gemini~）下的 ~antigravity-cli/brain/<id>/.system_generated/logs/~ 依次查找 ~transcript_full.jsonl~、~transcript.jsonl~；只读该指定文件，不扫描目录。文件不存在或不可读返回 ~handoff_context_unavailable~，格式无效或超过 64 MiB 上限返回 ~handoff_context_invalid~。
+- ~parse_agy_transcript~：逐行解析 JSON 对象；仅接受 ~source~ 为 ~USER_EXPLICIT~/~USER~ 且 ~type~ 为 ~USER_INPUT~/~REQUEST~ 的用户记录，以及 ~source=MODEL~ 且 ~type=PLANNER_RESPONSE~ 的助手记录；用户内容提取 ~<USER_REQUEST>...</USER_REQUEST>~ 区间（无标签时使用原始 content 的脱敏文本），助手只取字符串 ~content~。~thinking~、~tool_calls~、~SYSTEM_MESSAGE~、~GENERIC~ 以及任何附件字段一律丢弃，不进入内存中的可渲染文本。
+- ~redact_credentials~：对每条提取文本以及 ~summary~、~next_steps~、~reason~ 立即执行凭据遮蔽，再进入渲染。覆盖 Bearer token、常见前缀（~sk-~、~ghp_~、~github_pat_~、~xox*~、~AKIA~、~AIza~、~ya29.~ 等）、~KEY=value~ / ~authorization:~ 凭据赋值、URL 中的 ~user:password@~ 与 PEM 私钥块；替换为固定标记（如 ~[REDACTED:bearer]~）。解析器错误只报告路径与行号，不回显原始内容。
+- ~render_portable_context~：以固定声明（历史材料不作为新指令、reasoning 不重放）、来源标注（~agent=agy~、~conversation=<id>~、~kind=managed|offline_conversation~）、~summary~、~next_steps~、原任务（第一条用户文本）、最新进展（最后一条助手文本）、按新到旧补选的额外历史构造完整文本；每一步都在最终完整字符串上测量 ~estimate_tokens = ceil(utf8_bytes / 4)~ 与字节数，上限常量 ~16_000~ token 与 ~64_000~ 字节，任一先到即截断并包含 ~[context truncated]~ 标记，标记本身计入上限。筛选后没有任何用户或助手文本时返回 ~handoff_context_empty~；无法在上限内保留固定声明与来源标注时返回错误。
+
+** 会话引用与持久化模型（扩展现有 handoff）
+
+~crates/herdr-core/src/orchestration/handoff.rs~ 中：
+
+- ~HandoffMode~ 增加 ~Portable~（序列化名 ~portable~）；~HandoffRequest~ 增加 ~source_kind: HandoffSourceKind~（旧记录缺失时按既有托管语义反序列化为 ~managed~，仅用于已有状态读取，不把缺少字段的新请求降级为离线）、~target_cwd: Option<String>~（仅离线使用）、可选便携快照元数据不放进请求正文。
+- 为避免离线记录伪造托管身份，~HandoffRequest~ 的托管字段（~source_agent_uuid~、~node_uuid~、~worktree_uuid~、~expected_revision~）改为 ~Option~，~HandoffAuditRecord~ 的 ~source_grant_id~ 与 ~target_grant_id~ 也改为 ~Option~；~Some~ 保持原有 JSON 字符串/数字形状，~None~ 序列化省略。~validate~ 按来源闭合校验：~managed~ 必须全部存在且非空、~offline_conversation~ 必须全部缺失；两种来源都必须有非空 ~next_steps~ 与 ~reason~（~summary~ 可空但对话筛选必须非空）、~source_session.agent == "agy"~ 且会话 ID 合法；目标 Agent UUID 在离线请求缺失时由核心生成新的 UUID，托管请求必须显式提供且与源不同。
+- ~HandoffTransaction~ 增加 ~portable: Option<PortableHandoffState>~，包含：
+  - ~source_kind~（冗余可读投影可不存，来源由 request 读取，不重复保存）；
+  - ~snapshot: PortableSnapshot~：状态目录内快照绝对路径、~sha256~、~bytes~、~estimated_tokens~、~truncated~、~message_count~；
+  - ~target_session: Option<SessionRef>~：启动前生成的新 pi 会话引用（~agent="pi"~，~native_session_id~ 为新 UUID，provider/model/account_home 只复制调用方提供的值，未知字段留空）；
+  - ~delivery: Option<HandoffDelivery>~：~outcome~（~delivered~、~failed~、~unconfirmed~）、~sent~、~started~、~reason~、~turn~。
+- 快照只保存最终已脱敏文本，路径为 ~<state>/orchestration/handoff-context/<sha256(handoff_id)>.md~，通过 ~paths::write_secret~ 以私有权限原子写入；记录不保存正文，也不把快照放入 worktree。快照生成发生在请求事务通过授权与校验之后、停止源终端之前；写快照失败则取消请求并返回错误；取消请求时清理对应快照。
+
+** 事务与状态机（core_store/handoff.rs）
+
+~HandoffPhase~ 维持现有状态集合：~requested~、~compacting~、~source_exited~、~released~、~admitted~、~completed~、~failed~，便携路径的转换与守卫见 ~fsms/handoff-portable.mmd~：
+
+- 托管便携请求：沿用现有 ~tx_handoff_request_with_target~ 的源/目标资格校验、~authorize_handoff~、grant 衰减、revision CAS、源进程退出观察与 ~tx_handoff_release~；~portable~ 不执行 ~compact_control~，也不调用 ~mode_a_compatible~ 的相对源脚本判断，而是要求源 ~agy~、目标 ~pi~。
+- 离线便携请求：新增离线分支只创建目标 Agent（由 ~target_init~ 提供角色 token 与初始状态，UUID 由核心生成）并记录请求，不查找源 Agent/Node/Worktree，不调用 ~authorize_handoff~，不读写 ~worktree_bindings~、~code_writers~ 或 ~authority~，不解析源工作区路径；请求阶段保留 ~requested~，取消规则与现有相同。
+- 离线启动准入：~tx_handoff_begin_launch~ 增加离线分支：仅要求 ~requested~ 与未启动的目标 Agent、目标工作目录存在、目标 ~pi~ 参数合法，进入 ~admitted~ 并记录 ~pending_start~ 与预留终端 ID；不修改 Node/Worktree 状态。
+- 通用启动与送达：~tx_handoff_begin_launch~ 增加目标会话引用参数，供便携路径在启动前记录生成的新 pi 会话引用；便携路径启动成功后不直接写 ~completed~，先经新事务 ~tx_handoff_record_delivery~ 写入 ~delivery~ 与 ~target_session~：~outcome=delivered~ 时才把阶段置 ~completed~，并把目标会话引用写入目标 ~AgentRow.session~；失败或未确认时把阶段置 ~failed~，对托管来源按既有 release 转换释放 Node/Worktree 绑定并移出 ~worktree_bindings~，确保没有名义写入者，目标进程若存活由启动路径先停止并观察。
+- 既有 ~tx_handoff_finish~ 继续服务 ~full_session~ 与 ~compact~ 的旧路径；便携路径不会调用它进入 ~completed~。启动/重启期间若便携 handoff 停在 ~admitted~ 且未记录送达，保持未完成/屏障，绝不因进程存活或终端被采纳而记成功。
+
+** 启动、首条消息与会话身份（api/orchestration/handoff.rs、role_adapters.rs、api/run.rs）
+
+- ~handoff_request~ 解析模式后，在写入任何状态前构建纯 ~PortableContext~ 并脱敏；成功才进入事务。托管来源缺少 ~source_session~ 时读取源 ~AgentRow.session~，提供且与已记录会话不一致时拒绝；离线来源必须显式给出 ~source_conversation~ 或带 ~agent=agy~ 的 ~source_session~。
+- 便携请求校验目标程序只能是 ~pi~（或路径 basename 为 ~pi~），并拒绝 ~target_spec.args~ 中任何 ~--session~、~--resume~、~--fork~、~--continue~、~-c~、~-r~、~--session-id~ 参数，防止绕过新会话约束。
+- ~handoff_launch~ 读取并校验快照（存在、SHA-256 匹配、非空），生成新的 pi 会话 UUID（格式化为 v4 UUID），组装 ~argv = ["pi", "--session-id", <uuid>] + 合法 target_spec.args~，绝不调用 ~fork_args~。~RunParams.prompt~ 设为快照文本，由 ~terminal_run_preallocated~ 在 pi 通过 OSC 7501 报告就绪后经 ~Core::first_message~ 实际粘贴并提交；返回值中的 ~FirstMessage~ 作为送达证据。
+- 只有 ~FirstMessage.sent == true~ 且 ~started == Some(true)~ 记为 ~delivered~ 并进入 ~completed~；~sent == false~ 记 ~failed~，~sent == true~ 但 ~started != Some(true)~ 记 ~unconfirmed~ 并失败。失败时停止刚启动的目标终端，不记录成功；若无法确认停止，保留可观察失败原因，不产生成功记录。记录中保留生成的目标会话引用与送达结果，验证失败路径时也不丢审计。
+
+** CLI、RPC 与手册
+
+- ~handoff.request~ RPC 增加 ~source_kind~、~target_cwd~、可选托管字段与离线来源字段；保留旧请求字段。新增独立的 ~torcho handoff conversation <handoff_id>~ 子命令用于离线对话：参数包含 ~--source-conversation <id>~、~--target-cwd <dir>~、~--target-role <role>~（以及可选 name/window/model/summary/next-steps/reason、~--target-agent pi~）；托管便携使用现有 ~torcho handoff request ... --mode portable --target-agent pi~。两者都要求 coordinator 凭据。
+- ~handoff.get~、~handoff.list~ 返回扩展后的 ~HandoffTransaction~（含 portable 快照元数据、目标会话引用与送达结果）；schema 与 ~crates/herdr-core/src/skill/supervision.md~、~skills/torcho/SKILL.md~ 同步更新。
+- 复用与新增职责划分：复用 ~handoff~ 的 release/admit/CAS、授权衰减与审计，复用 ~terminal.run~ 的 templates/first-message 机制和 ~SessionRef~/~AgentRow.session~，复用 ~paths::write_secret~ 私有写入；新增 portable 解析/脱敏/限额纯模块、离线来源类型与目标目录校验、打开新 pi 会话参数、送达结果持久化与目标会话回写。不改动 core_sm 的 Run/Node/Agent 通用状态与 core_store 通用表结构，避免与并行 Run/Node/Agent 重构冲突。
+
+* Technical Trade-offs
+
+** Portable 文本而非原生会话转换
+
+agy 对话存于供应商内部 SQLite 与 JSONL，pi 有自己的会话 JSONL 结构；直接转换会耦合两份易变格式并可能带入 reasoning/tool 状态和附件。portable 文本以可审计、可脱敏、可限额的最终 prompt 交付，目标 pi 以自己的工具读工作区；代价是丢失原生工具调用细节与 token cache，因此保留原任务、最新进展、下一步与来源标注来维持可继续性。
+
+** 快照文件而非把正文写入 core-state
+
+core-state 是频繁保存与读取的权威状态，不应塞入长文本或潜在敏感内容。把正文放在私有快照文件、记录只存路径与摘要，使状态紧凑且可验证一致性；代价是启动时需要读取并校验快照，文件损坏或缺失时启动失败且不记成功。
+
+** 显式来源类型而非用字段缺失推断
+
+托管与离线来源在权限、绑定与工作区终点上不同。显式 ~source_kind~ 使缺少托管字段的误请求被拒绝，而不是静默落到无权限的离线导入路径；代价是请求结构多了可选项，且旧记录需要按既有 managed 形状读取（仅对旧状态字段缺失保持原反序列化行为，不把新请求缺字段当作离线）。
+
+** 首条消息确认与失败语义
+
+只凭进程启动或发送成功不足以证明 agent 收到任务；要求 ~sent && started==Some(true)~ 才能成功，能避免假成功。代价是依赖目标 pi 的 OSC 7501 上报，较慢或不上报的进程会被记失败；这符合“每次行动报告观察到的事实”的规则，失败可由调用方检查后重试。
+
+** 离线来源没有 Torcho 写权限
+
+离线对话不提供可转移的源 grant 与 Node/Worktree，因此离线分支明确不触碰 authority、worktree_bindings 和 code_writers；目标只在用户显式给出的目录启动 pi，Torcho 不向它授予任何源工作区写权限。代价是离线交接不能冒充托管交接继承工作区独占权，若用户需要受管写入，应使用托管源 handoff。
+
+* Risks & Boundaries
+
+- 依赖 agy 的 ~transcript_full.jsonl~/~transcript.jsonl~ 文本格式与 ~GEMINI_HOME~ 解析；若 agy 改变格式，本变更返回显式错误而不静默截取。测试只用隔离的合成 JSONL 与假 pi 可执行文件，不读取或打印真实用户会话。
+- 凭据识别基于可识别模式列表，无法证明覆盖所有自定义格式；任何快照、发送和环境变量仍按脱敏后文本处理，且错误不回显原文。
+- 首条消息确认依赖 OSC 7501；不报告状态的程序会按设计失败而不是成功；真实 pi 交互模式报告状态的行为由隔离假 pi 模拟验证，未用真实用户 pi 会话验证。
+- 离线分支只创建目标 Agent 与终端，不创建 Node/Worktree 绑定；它不提供工作区写权限或单写者保护，这是有意边界。
+- 与并行 Run/Node/Agent 重构共享 ~core_store/handoff.rs~ 的少量类型适配和 ~runtime.rs~ 的 handoff 分支；实现限制在 handoff 相关函数，Cargo 通过共享 ~cargo-window-lock~ 串行执行。

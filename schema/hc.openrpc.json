@@ -2124,13 +2124,19 @@
             ]
           },
           "source_grant_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "source_session": {
             "$ref": "#/components/schemas/SessionRef"
           },
           "target_grant_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -2138,11 +2144,52 @@
           "mode",
           "source_session",
           "references",
-          "source_grant_id",
-          "target_grant_id",
           "phase"
         ],
         "type": "object"
+      },
+      "HandoffDelivery": {
+        "properties": {
+          "outcome": {
+            "$ref": "#/components/schemas/HandoffDeliveryOutcome"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sent": {
+            "type": "boolean"
+          },
+          "started": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "turn": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "outcome",
+          "sent"
+        ],
+        "type": "object"
+      },
+      "HandoffDeliveryOutcome": {
+        "enum": [
+          "delivered",
+          "unconfirmed",
+          "failed"
+        ],
+        "type": "string"
       },
       "HandoffLaunchState": {
         "enum": [
@@ -2170,7 +2217,8 @@
       "HandoffMode": {
         "enum": [
           "full_session",
-          "compact"
+          "compact",
+          "portable"
         ],
         "type": "string"
       },
@@ -2214,7 +2262,10 @@
           "expected_revision": {
             "format": "uint64",
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "handoff_id": {
             "type": "string"
@@ -2226,13 +2277,23 @@
             "type": "string"
           },
           "node_uuid": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "reason": {
             "type": "string"
           },
           "source_agent_uuid": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source_kind": {
+            "$ref": "#/components/schemas/PortableSourceKind",
+            "default": "managed"
           },
           "source_session": {
             "$ref": "#/components/schemas/SessionRef"
@@ -2243,17 +2304,22 @@
           "target_agent_uuid": {
             "type": "string"
           },
+          "target_cwd": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "worktree_uuid": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
           "handoff_id",
-          "source_agent_uuid",
           "target_agent_uuid",
-          "node_uuid",
-          "worktree_uuid",
-          "expected_revision",
           "summary",
           "next_steps",
           "reason",
@@ -2346,6 +2412,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/HandoffLaunchState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "portable": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PortableHandoffState"
               },
               {
                 "type": "null"
@@ -3901,6 +3977,81 @@
           "allow",
           "ask",
           "deny"
+        ],
+        "type": "string"
+      },
+      "PortableHandoffState": {
+        "properties": {
+          "delivery": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HandoffDelivery"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/PortableSnapshot"
+          },
+          "target_session": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "snapshot"
+        ],
+        "type": "object"
+      },
+      "PortableSnapshot": {
+        "properties": {
+          "bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "estimated_tokens": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "message_count": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "path": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path",
+          "sha256",
+          "bytes",
+          "estimated_tokens",
+          "truncated",
+          "message_count"
+        ],
+        "type": "object"
+      },
+      "PortableSourceKind": {
+        "enum": [
+          "managed",
+          "offline_conversation"
         ],
         "type": "string"
       },
@@ -15477,7 +15628,7 @@
       }
     },
     {
-      "description": "Request an exclusive agent handoff, persist it, then stop the source terminal if it is live. Requires coordinator credentials.",
+      "description": "Request an agent handoff, persist it, and for managed sources stop the source terminal if it is live. Portable mode imports an agy conversation for a new pi session. Requires coordinator credentials.",
       "errors": [
         {
           "code": -32000,
@@ -15552,11 +15703,14 @@
         },
         {
           "name": "expected_revision",
-          "required": true,
+          "required": false,
           "schema": {
             "format": "uint64",
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         {
@@ -15577,11 +15731,11 @@
           }
         },
         {
-          "description": "Handoff mode: `full_session` (Mode A) or `compact` (Mode B); required.",
+          "description": "Handoff mode: `full_session` (Mode A), `compact` (Mode B), or `portable` (agy to new pi session); required.",
           "name": "mode",
           "required": false,
           "schema": {
-            "description": "Handoff mode: `full_session` (Mode A) or `compact` (Mode B); required.",
+            "description": "Handoff mode: `full_session` (Mode A), `compact` (Mode B), or `portable` (agy to new pi session); required.",
             "type": [
               "string",
               "null"
@@ -15597,9 +15751,12 @@
         },
         {
           "name": "node_uuid",
-          "required": true,
+          "required": false,
           "schema": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         {
@@ -15622,16 +15779,36 @@
         },
         {
           "name": "source_agent_uuid",
-          "required": true,
+          "required": false,
           "schema": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         {
           "name": "source_grant_id",
-          "required": true,
+          "required": false,
           "schema": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "source_kind",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PortableSourceKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         {
@@ -15659,16 +15836,32 @@
         },
         {
           "name": "target_agent_uuid",
-          "required": true,
+          "required": false,
           "schema": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "target_cwd",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         {
           "name": "target_grant_id",
-          "required": true,
+          "required": false,
           "schema": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         {
@@ -15701,9 +15894,12 @@
         },
         {
           "name": "worktree_uuid",
-          "required": true,
+          "required": false,
           "schema": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       ],

@@ -1,23 +1,36 @@
 use crate::orchestration::authority::{
     AuthorityDomain, AuthorityStore, GateDecision, PermissionTier, Principal, scope_covers, validate_attenuation,
 };
+use crate::orchestration::handoff_portable::{PortableSourceKind, validate_conversation_id};
 use crate::orchestration::role_adapters::SessionRef;
 use crate::rpc::RpcError;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+fn default_source_kind() -> PortableSourceKind {
+    PortableSourceKind::Managed
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct HandoffRequest {
     pub handoff_id: String,
-    pub source_agent_uuid: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_agent_uuid: Option<String>,
     pub target_agent_uuid: String,
-    pub node_uuid: String,
-    pub worktree_uuid: String,
-    pub expected_revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_uuid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_uuid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_revision: Option<u64>,
     pub summary: String,
     pub next_steps: String,
     pub reason: String,
     pub mode: HandoffMode,
+    #[serde(default = "default_source_kind")]
+    pub source_kind: PortableSourceKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_cwd: Option<String>,
     pub source_session: SessionRef,
 }
 
@@ -28,6 +41,7 @@ pub const KIND_HANDOFF_MODE_UNSUPPORTED: &str = "handoff_mode_unsupported";
 pub enum HandoffMode {
     FullSession,
     Compact,
+    Portable,
 }
 
 impl HandoffMode {
@@ -35,6 +49,7 @@ impl HandoffMode {
         match self {
             HandoffMode::FullSession => "full_session",
             HandoffMode::Compact => "compact",
+            HandoffMode::Portable => "portable",
         }
     }
 }
@@ -68,26 +83,79 @@ pub fn mode_a_compatible(
 }
 
 impl HandoffRequest {
-    pub fn validate(&self) -> Result<(), RpcError> {
-        for value in [
-            &self.handoff_id,
-            &self.source_agent_uuid,
-            &self.target_agent_uuid,
-            &self.node_uuid,
-            &self.worktree_uuid,
-            &self.next_steps,
-            &self.reason,
+    pub fn is_offline_portable(&self) -> bool {
+        self.mode == HandoffMode::Portable && self.source_kind == PortableSourceKind::OfflineConversation
+    }
+
+    fn require_managed(&self) -> Result<(), RpcError> {
+        for (label, value) in [
+            ("source_agent_uuid", self.source_agent_uuid.as_deref()),
+            ("node_uuid", self.node_uuid.as_deref()),
+            ("worktree_uuid", self.worktree_uuid.as_deref()),
         ] {
+            if value.is_none_or(|text| text.trim().is_empty()) {
+                return Err(RpcError::invalid_params(format!("managed handoff requires a non-blank {label}")));
+            }
+        }
+        if self.expected_revision.is_none() {
+            return Err(RpcError::invalid_params("managed handoff requires expected_revision"));
+        }
+        if self.target_cwd.is_some() {
+            return Err(RpcError::invalid_params("target_cwd is only valid for offline conversation handoff"));
+        }
+        Ok(())
+    }
+
+    fn require_offline(&self) -> Result<(), RpcError> {
+        for (label, present) in [
+            ("source_agent_uuid", self.source_agent_uuid.is_some()),
+            ("node_uuid", self.node_uuid.is_some()),
+            ("worktree_uuid", self.worktree_uuid.is_some()),
+            ("expected_revision", self.expected_revision.is_some()),
+        ] {
+            if present {
+                return Err(RpcError::invalid_params(format!("offline conversation handoff must not carry {label}")));
+            }
+        }
+        let Some(cwd) = self.target_cwd.as_deref().filter(|value| !value.trim().is_empty()) else {
+            return Err(RpcError::invalid_params("offline conversation handoff requires a non-blank target_cwd"));
+        };
+        if !std::path::Path::new(cwd).is_absolute() {
+            return Err(RpcError::invalid_params("offline target_cwd must be an absolute directory path"));
+        }
+        Ok(())
+    }
+
+    pub fn validate(&self) -> Result<(), RpcError> {
+        for value in [&self.handoff_id, &self.target_agent_uuid, &self.next_steps, &self.reason] {
             if value.trim().is_empty() {
                 return Err(RpcError::invalid_params("handoff fields must be non-blank"));
             }
         }
-        if self.mode == HandoffMode::FullSession && self.summary.trim().is_empty() {
-            return Err(RpcError::invalid_params("a full-session handoff summary must be non-blank"));
-        }
         self.source_session.validate()?;
-        if self.source_agent_uuid == self.target_agent_uuid {
-            return Err(RpcError::invalid_params("handoff agents must have distinct identities"));
+        match self.mode {
+            HandoffMode::FullSession => {
+                if self.summary.trim().is_empty() {
+                    return Err(RpcError::invalid_params("a full-session handoff summary must be non-blank"));
+                }
+                self.require_managed()?;
+            }
+            HandoffMode::Compact => self.require_managed()?,
+            HandoffMode::Portable => {
+                if self.source_session.agent != "agy" {
+                    return Err(RpcError::invalid_params("portable handoff requires an agy source_session"));
+                }
+                validate_conversation_id(&self.source_session.native_session_id)?;
+                match self.source_kind {
+                    PortableSourceKind::Managed => self.require_managed()?,
+                    PortableSourceKind::OfflineConversation => self.require_offline()?,
+                }
+                if let Some(source) = self.source_agent_uuid.as_deref()
+                    && source == self.target_agent_uuid
+                {
+                    return Err(RpcError::invalid_params("handoff agents must have distinct identities"));
+                }
+            }
         }
         Ok(())
     }
@@ -134,9 +202,12 @@ pub fn authorize_handoff(
     request.validate()?;
     let denied =
         || crate::orchestration::authority::permission_denied_error("handoff authorization is missing or invalid");
+    let Some(source_agent_uuid) = request.source_agent_uuid.clone() else {
+        return Err(denied());
+    };
     let source = store.grant(source_grant_id).ok_or_else(denied)?;
     let target = store.grant(target_grant_id).ok_or_else(denied)?;
-    if source.grantee != Principal::Agent(request.source_agent_uuid.clone())
+    if source.grantee != Principal::Agent(source_agent_uuid.clone())
         || target.grantee != Principal::Agent(request.target_agent_uuid.clone())
         || !target.is_effective_at(now_ms)
         || source.one_time
@@ -154,9 +225,9 @@ pub fn authorize_handoff(
             return Err(denied());
         }
     }
-    for agent in [&request.source_agent_uuid, &request.target_agent_uuid] {
+    for agent in [source_agent_uuid, request.target_agent_uuid.clone()] {
         if !matches!(
-            store.evaluate(&Principal::Agent(agent.clone()), action, scope, domain, None, now_ms),
+            store.evaluate(&Principal::Agent(agent), action, scope, domain, None, now_ms),
             GateDecision::Allow { one_time: false, .. }
         ) {
             return Err(denied());
@@ -184,8 +255,10 @@ pub struct HandoffAuditRecord {
     pub source_session: SessionRef,
     pub group_uuid: Option<String>,
     pub references: Vec<HandoffReference>,
-    pub source_grant_id: String,
-    pub target_grant_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_grant_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_grant_id: Option<String>,
     pub phase: HandoffPhase,
     pub actual_revision: Option<u64>,
     pub result: Option<String>,
@@ -230,15 +303,17 @@ mod tests {
     fn request() -> HandoffRequest {
         HandoffRequest {
             handoff_id: "handoff-1".into(),
-            source_agent_uuid: "source".into(),
+            source_agent_uuid: Some("source".into()),
             target_agent_uuid: "target".into(),
-            node_uuid: "node".into(),
-            worktree_uuid: "worktree".into(),
-            expected_revision: 4,
+            node_uuid: Some("node".into()),
+            worktree_uuid: Some("worktree".into()),
+            expected_revision: Some(4),
             summary: "summary".into(),
             next_steps: "next".into(),
             reason: "429".into(),
             mode: HandoffMode::FullSession,
+            source_kind: crate::orchestration::handoff_portable::PortableSourceKind::Managed,
+            target_cwd: None,
             source_session: session(),
         }
     }
@@ -255,12 +330,21 @@ mod tests {
             }
         };
         assert!(mode_a_compatible(&session(), &spec(None, None, None)).is_ok());
-        assert!(mode_a_compatible(&session(), &spec(Some("claude-opus-4-1"), Some("anthropic"), Some("/home/pi"))).is_ok());
+        assert!(
+            mode_a_compatible(&session(), &spec(Some("claude-opus-4-1"), Some("anthropic"), Some("/home/pi"))).is_ok()
+        );
         let mismatch = mode_a_compatible(&session(), &spec(Some("claude-sonnet-4-5"), None, None)).unwrap_err();
         assert_eq!(mismatch.kind, KIND_HANDOFF_MODE_UNSUPPORTED);
-        assert_eq!(mode_a_compatible(&session(), &spec(None, Some("openai"), None)).unwrap_err().kind, KIND_HANDOFF_MODE_UNSUPPORTED);
-        assert_eq!(mode_a_compatible(&session(), &spec(None, None, Some("/home/other"))).unwrap_err().kind, KIND_HANDOFF_MODE_UNSUPPORTED);
-        let other_agent = crate::orchestration::core_store::HandoffTargetSpec { agent: "codex".into(), ..spec(None, None, None) };
+        assert_eq!(
+            mode_a_compatible(&session(), &spec(None, Some("openai"), None)).unwrap_err().kind,
+            KIND_HANDOFF_MODE_UNSUPPORTED
+        );
+        assert_eq!(
+            mode_a_compatible(&session(), &spec(None, None, Some("/home/other"))).unwrap_err().kind,
+            KIND_HANDOFF_MODE_UNSUPPORTED
+        );
+        let other_agent =
+            crate::orchestration::core_store::HandoffTargetSpec { agent: "codex".into(), ..spec(None, None, None) };
         assert_eq!(mode_a_compatible(&session(), &other_agent).unwrap_err().kind, KIND_HANDOFF_MODE_UNSUPPORTED);
     }
 
@@ -350,8 +434,8 @@ mod tests {
                 source_session: session(),
                 group_uuid: Some("group".into()),
                 references: vec![],
-                source_grant_id: "source-grant".into(),
-                target_grant_id: "target-grant".into(),
+                source_grant_id: Some("source-grant".into()),
+                target_grant_id: Some("target-grant".into()),
                 phase: HandoffPhase::Released,
                 actual_revision: Some(5),
                 result: None,

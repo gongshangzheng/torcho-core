@@ -1,0 +1,98 @@
+#+TITLE: orchestration/handoff-portable Specification
+
+* Purpose
+
+定义 agy 对话向全新 pi 会话交接的 portable handoff 合同，包括来源隔离、上下文筛选与脱敏、文本双上限、新会话身份、首条消息送达确认与持久化记录。
+
+* ADDED Requirements
+
+** Requirement: Portable mode accepts only agy to pi
+系统 SHALL 提供 ~portable~ handoff 模式，并且只接受源会话 agent 为 ~agy~、目标程序为 ~pi~ 的请求。其他 agent 组合与未显式选择 ~portable~ 的请求 MUST 被拒绝，且既有 ~full_session~ 与 ~compact~ 行为保持不变。
+
+*** Scenario: Agy to pi portable request is accepted
+- *WHEN* 调用方以 ~mode=portable~ 请求把 agy 对话交给目标程序 ~pi~
+- *THEN* 请求通过模式校验并进入 portable 上下文构建；源会话引用明确标注 agent 为 ~agy~
+
+*** Scenario: Other agent combinations are refused
+- *WHEN* 调用方请求 ~portable~ 但源不是 ~agy~，或目标程序不是 ~pi~
+- *THEN* 调用返回参数错误且不创建 handoff 记录或快照
+
+** Requirement: Context excludes reasoning tools and attachments
+上下文构建 SHALL 只读取指定 agy 对话文本中的用户消息与助手文本，MUST 排除 reasoning/thinking、原始 ~tool_calls~ 与工具记录、~SYSTEM_MESSAGE~、~GENERIC~ 记录以及附件；指定的对话文本不存在、格式无效或筛选后没有任何可用用户/助手文本时 MUST 返回错误。
+
+*** Scenario: Only user and assistant text is imported
+- *WHEN* 指定 agy 对话包含用户消息、助手回复、thinking、tool_calls、系统消息、GENERIC 记录和附件字段
+- *THEN* 生成的交接上下文只包含筛选后的用户与助手文本，不包含被排除内容
+
+*** Scenario: Empty or missing conversation is rejected
+- *WHEN* 指定 agy 对话不存在、transcript 格式无效，或筛选后没有任何可用用户/助手文本
+- *THEN* 请求返回明确的 ~handoff_context~ 错误，且不持久化 handoff、不写快照、不启动目标
+
+** Requirement: Credentials are redacted before snapshots sending and logs
+系统 MUST 在写入任何快照、发送首条消息或记录日志之前，遮蔽对话文本与交接摘要中的可识别凭据，包括常见 API key/token 前缀、Bearer 凭据、~KEY=value~ 形式的密码或密钥、URL 凭据和私钥块。被遮蔽的原文 MUST NOT 出现在快照、handoff 记录、错误消息、环境变量或目标首条消息中。
+
+*** Scenario: Recognizable credentials never reach artifacts
+- *WHEN* agy 对话或摘要包含 API key、Bearer token、password 赋值或私钥块
+- *THEN* 快照与首条消息只包含遮蔽标记，不含原始凭据，错误与记录也不回显原文
+
+** Requirement: Handoff text enforces token and byte limits including render overhead
+最终交接文本 SHALL 最多包含 16,000 个估算 token（按 UTF-8 字节数除以 4 向上取整）且最多 64,000 字节；任一上限先达到即 MUST 截断，且标题、来源标注、摘要、下一步、截断标记等最终渲染开销全部计入上限。截断后文本 MUST 保留原任务、最新进展与下一步的可识别段落，并明确标注 agy 来源与截断状态。
+
+*** Scenario: Oversized conversation is bounded
+- *WHEN* 指定 agy 对话内容超过 16,000 token 或超过 64,000 字节
+- *THEN* 最终交接文本同时满足两个上限，带有截断标记，并保留来源标注、原任务、最新进展与下一步
+
+*** Scenario: Final rendering overhead counts
+- *WHEN* 上下文正文恰好接近上限
+- *THEN* 加入标题、来源、摘要、下一步与截断标记后的完整渲染文本仍不超过 token 与字节上限
+
+** Requirement: Managed source preserves exclusive writer and permission handoff
+当来源为 Torcho 托管 Agent 时，portable handoff SHALL 沿用现有单写者与权限流程：要求源 Agent、Node、Worktree、revision、源与目标 grant 有效且目标授权不超过源授权，观察源进程退出后以 CAS 释放旧绑定并原子准入目标，保留 Node 身份、attempt、工作区内容与 code_writers 关系。授权缺失、撤销、过期或超限时 MUST 在准入前拒绝，且不得启动目标。
+
+*** Scenario: Managed portable handoff transfers the node and worktree
+- *WHEN* 托管 agy Agent 的 portable 请求通过授权与源退出观察
+- *THEN* 源 Agent 退休、worktree 绑定转给目标 Agent，Node 与 attempt 保持，目标随后启动全新 pi 会话
+
+*** Scenario: Invalid target grant blocks admission
+- *WHEN* 目标 grant 在准入前被撤销、过期或超过源 grant 上限
+- *THEN* 请求被拒绝，Node、Worktree 与 Agent 绑定保持不变，不产生目标写入者
+
+** Requirement: Offline conversation imports context without source workspace authority
+当来源为用户明确指定的离线 agy 对话时，handoff MUST 只导入对话上下文，MUST NOT 接受或继承源 Agent、Node、Worktree 或 grant 字段，且 MUST NOT 创建、修改或转移工作区绑定、code_writers 或任何权限 grant。目标 Agent 只在用户显式指定的目标工作目录启动，其可写权限不来源于源工作区。
+
+*** Scenario: Offline import leaves workspace authority untouched
+- *WHEN* 调用方以离线来源请求 portable handoff 并显式给出 agy 对话 ID、目标工作目录与目标角色
+- *THEN* 请求成功时不出现源工作区绑定或新 grant，目标只收到导入的上下文并启动全新 pi 会话
+
+*** Scenario: Offline request carrying source workspace fields is refused
+- *WHEN* 离线 portable 请求携带源 Agent、Node、Worktree 或 grant 字段
+- *THEN* 请求返回参数错误且不启动目标、不改动权限或绑定
+
+** Requirement: Target always starts a new pi session with recorded identity
+目标 MUST 始终以全新的 pi 会话启动：系统生成新的会话标识并通过 ~--session-id~ 传给 ~pi~，MUST NOT 传递 ~--session~、~--resume~、~--fork~、~--continue~ 或其他续接已有会话的参数。handoff 记录 MUST 保存源会话引用与目标会话引用；成功后目标 Agent 的 ~session~ 字段 SHALL 指向新生成的 pi 会话引用。
+
+*** Scenario: New pi session identity is created and recorded
+- *WHEN* portable handoff 启动目标 pi
+- *THEN* 目标 argv 只包含新的 ~--session-id~，不含续接或 fork 参数；handoff 记录与目标 Agent 都记录该新会话引用
+
+*** Scenario: Existing pi session continuation is refused
+- *WHEN* 目标参数尝试携带 ~--session~、~--resume~、~--fork~ 或 ~--continue~
+- *THEN* 请求或启动被拒绝，不启动续接或 fork 的目标会话
+
+** Requirement: First message delivery is confirmed before success
+上下文 MUST 通过目标终端的首条消息机制实际投递并确认。只有首条消息已发送且目标报告开始工作后，handoff 才 SHALL 进入 ~completed~；空上下文、投递失败或未确认 MUST 记为失败并保留原因，MUST NOT 记为成功。handoff 记录 SHALL 持久化送达结果布尔值、开始工作状态、原因与轮次。
+
+*** Scenario: Confirmed delivery completes the handoff
+- *WHEN* 目标 pi 报告就绪、首条交接消息被写入并提交，且目标状态转为工作
+- *THEN* handoff 标记为 ~completed~，记录送达结果为已确认并保存目标会话引用
+
+*** Scenario: Unconfirmed or failed delivery is not success
+- *WHEN* 目标在就绪前退出、首条消息未发送，或消息发送后目标没有开始工作
+- *THEN* handoff 标记为失败，记录未确认/失败结果与原因，不把目标视为成功交接
+
+** Requirement: Portable handoff is persisted for audit
+handoff 记录 SHALL 持久化 portable 快照的路径、SHA-256、字节数、估算 token 数、截断状态、源会话引用、目标会话引用与送达结果，并随阶段推进追加审计记录；快照以仅所有者可读写的私有权限写入状态目录。
+
+*** Scenario: Audit shows snapshot metadata and delivery result
+- *WHEN* 调用方读取已完成的 portable handoff
+- *THEN* 返回快照路径、摘要与大小、源/目标会话引用、送达结果及阶段记录，快照文件权限为私有

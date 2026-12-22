@@ -345,7 +345,7 @@ methods! { Ctx<'_>;
         "Claim a Ready claim_board leaf after affinity and permission checks via atomic Admission CAS. Requires coordinator credentials.",
         errors ["role_denied", "not_found", "affinity_mismatch", "acceptance_required", "reservation_conflict", "revision_conflict", "invalid_transition", "internal"];
     "handoff.request" => orchestration::handoff_request, HandoffRequestParams => crate::orchestration::core_store::HandoffTransaction,
-        "Request an exclusive agent handoff, persist it, then stop the source terminal if it is live. Requires coordinator credentials.",
+        "Request an agent handoff, persist it, and for managed sources stop the source terminal if it is live. Portable mode imports an agy conversation for a new pi session. Requires coordinator credentials.",
         errors ["role_denied", "permission_denied", "not_found", "invalid_params", "revision_conflict", "reservation_conflict", "invalid_transition", "internal"];
     "handoff.get" => orchestration::handoff_get, HandoffGetParams => crate::orchestration::core_store::HandoffTransaction,
         "Read one persisted handoff transaction and its audit record.",

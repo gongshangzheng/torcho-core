@@ -103,6 +103,8 @@ enum WorkspaceCmd {
 enum HandoffCmd {
     /// Persist a handoff request and stop the live source terminal.
     Request(HandoffRequestArgs),
+    /// Import an explicit offline agy conversation into a fresh pi session.
+    Conversation(HandoffConversationArgs),
     /// Read one persisted handoff transaction.
     Get(HandoffGetParams),
     /// List persisted handoff transactions.
@@ -185,18 +187,25 @@ fn handoff_request_params(args: HandoffRequestArgs) -> Result<HandoffRequestPara
     let mode = match args.mode.as_str() {
         "full_session" | "full" => "full_session",
         "compact" => "compact",
+        "portable" => "portable",
         other => {
             return Err(RpcError::invalid_params(format!(
-                "unknown --mode {other:?}; expected full_session or compact"
+                "unknown --mode {other:?}; expected full_session, compact or portable"
             )));
         }
     };
-    let raw_session = args
-        .source_session
-        .ok_or_else(|| RpcError::invalid_params("--source-session JSON is required for a handoff request"))?;
-    let source_session: crate::orchestration::role_adapters::SessionRef = serde_json::from_str(&raw_session)
-        .map_err(|err| RpcError::invalid_params(format!("invalid --source-session JSON: {err}")))?;
-    source_session.validate()?;
+    let source_session = match args.source_session {
+        Some(raw_session) => {
+            let session: crate::orchestration::role_adapters::SessionRef = serde_json::from_str(&raw_session)
+                .map_err(|err| RpcError::invalid_params(format!("invalid --source-session JSON: {err}")))?;
+            session.validate()?;
+            Some(session)
+        }
+        None if mode == "portable" => None,
+        None => {
+            return Err(RpcError::invalid_params("--source-session JSON is required for a handoff request"));
+        }
+    };
     let target_spec = args.target_agent.map(|agent| HandoffTargetSpec {
         agent,
         model: args.target_model,
@@ -213,21 +222,121 @@ fn handoff_request_params(args: HandoffRequestArgs) -> Result<HandoffRequestPara
     });
     Ok(HandoffRequestParams {
         handoff_id: args.handoff_id,
-        source_agent_uuid: args.source_agent_uuid,
-        target_agent_uuid: args.target_agent_uuid,
-        node_uuid: args.node_uuid,
-        worktree_uuid: args.worktree_uuid,
-        expected_revision: args.expected_revision,
+        source_agent_uuid: Some(args.source_agent_uuid),
+        target_agent_uuid: Some(args.target_agent_uuid),
+        node_uuid: Some(args.node_uuid),
+        worktree_uuid: Some(args.worktree_uuid),
+        expected_revision: Some(args.expected_revision),
         summary: args.summary,
         next_steps: args.next_steps,
         reason: args.reason,
-        source_grant_id: args.source_grant_id,
-        target_grant_id: args.target_grant_id,
+        source_grant_id: Some(args.source_grant_id),
+        target_grant_id: Some(args.target_grant_id),
+        source_kind: (mode == "portable")
+            .then_some(crate::orchestration::handoff_portable::PortableSourceKind::Managed),
+        target_cwd: None,
         group_uuid: args.group_uuid,
         references: Vec::new(),
         target_spec,
         target_init,
         mode: Some(mode.to_string()),
+        source_session,
+        coordinator_token: None,
+    })
+}
+
+#[derive(clap::Args)]
+struct HandoffConversationArgs {
+    handoff_id: String,
+    #[arg(long = "source-conversation")]
+    source_conversation: String,
+    #[arg(long = "target-cwd")]
+    target_cwd: String,
+    #[arg(long = "target-role", default_value = "worker")]
+    target_role: String,
+    #[arg(long = "target-name")]
+    target_name: Option<String>,
+    #[arg(long = "target-state", default_value = "ready")]
+    target_state: String,
+    #[arg(long = "target-window", default_value = "visible")]
+    target_window: String,
+    #[arg(long, default_value = "")]
+    summary: String,
+    #[arg(long = "next-steps")]
+    next_steps: String,
+    #[arg(long)]
+    reason: String,
+    #[arg(long = "target-model")]
+    target_model: Option<String>,
+    #[arg(long = "target-provider")]
+    target_provider: Option<String>,
+    #[arg(long = "target-account-home")]
+    target_account_home: Option<String>,
+    #[arg(long = "target-arg", value_name = "ARG")]
+    target_args: Vec<String>,
+}
+
+fn handoff_conversation_params(args: HandoffConversationArgs) -> Result<HandoffRequestParams, RpcError> {
+    use crate::orchestration::core_sm::{AgentState, AgentWindowMode};
+    use crate::orchestration::core_store::{HandoffTargetInit, HandoffTargetSpec};
+    use crate::orchestration::handoff_portable::PortableSourceKind;
+    let state = match args.target_state.as_str() {
+        "ready" => AgentState::Ready,
+        "idle" => AgentState::Idle,
+        other => {
+            return Err(RpcError::invalid_params(format!("unknown --target-state {other:?}; expected ready or idle")));
+        }
+    };
+    let window_mode = match args.target_window.as_str() {
+        "visible" => AgentWindowMode::Visible,
+        "headless" => AgentWindowMode::Headless,
+        other => {
+            return Err(RpcError::invalid_params(format!(
+                "unknown --target-window {other:?}; expected visible or headless"
+            )));
+        }
+    };
+    let source_session = crate::orchestration::role_adapters::SessionRef {
+        agent: "agy".into(),
+        native_session_id: args.source_conversation,
+        provider: String::new(),
+        model: String::new(),
+        account_home: String::new(),
+    };
+    source_session.validate()?;
+    let target_spec = HandoffTargetSpec {
+        agent: "pi".into(),
+        model: args.target_model,
+        provider: args.target_provider,
+        account_home: args.target_account_home,
+        args: args.target_args,
+    };
+    let target_init = HandoffTargetInit {
+        role_token: args.target_role,
+        display_name: args.target_name,
+        parent_agent_uuid: None,
+        state,
+        window_mode,
+    };
+    Ok(HandoffRequestParams {
+        handoff_id: args.handoff_id,
+        source_agent_uuid: None,
+        target_agent_uuid: None,
+        node_uuid: None,
+        worktree_uuid: None,
+        expected_revision: None,
+        summary: args.summary,
+        next_steps: args.next_steps,
+        reason: args.reason,
+        source_grant_id: None,
+        target_grant_id: None,
+        source_kind: Some(PortableSourceKind::OfflineConversation),
+        target_cwd: Some(args.target_cwd),
+        group_uuid: None,
+        references: Vec::new(),
+        target_spec: Some(target_spec),
+        target_init: Some(target_init),
+        mode: Some("portable".into()),
         source_session: Some(source_session),
         coordinator_token: None,
     })
@@ -716,6 +825,7 @@ fn run(cmd: Cmd, json: bool, error_json: bool) -> Result<(Option<Out>, i32), Rpc
         },
         Cmd::Handoff { action } => match action {
             HandoffCmd::Request(args) => one(&paths, "handoff.request", to(&handoff_request_params(args)?))?,
+            HandoffCmd::Conversation(args) => one(&paths, "handoff.request", to(&handoff_conversation_params(args)?))?,
             HandoffCmd::Get(p) => one(&paths, "handoff.get", to(&p))?,
             HandoffCmd::Ls => one(&paths, "handoff.list", json!({}))?,
             HandoffCmd::Launch(p) => one(&paths, "handoff.launch", to(&p))?,

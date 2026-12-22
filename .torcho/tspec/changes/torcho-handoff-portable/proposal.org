@@ -1,0 +1,40 @@
+#+TITLE: Agy conversation to new Pi session portable handoff
+#+LANGUAGE: zh-CN
+
+* Why
+
+现有 torcho handoff 的 ~full_session~ 模式只允许同 agent、同 provider、同 model、同 account home，目标进程仅拼接源原生 fork 参数；~compact~ 模式虽然允许跨 agent，却只把摘要写入 ~TORCHO_HANDOFF_*~ 环境变量，不调用目标首条消息，也不记录目标会话身份。因此主人要求的 ~agy --conversation=<id> → pi~ 跨 agent 交接目前无法完成，且不能证明目标确实收到上下文。
+
+本变更只为这一条路径补齐底层能力：读取指定 agy 对话文本，按内容策略与双上限生成可审计的 portable 上下文，启动一个全新的 pi 会话，通过首条消息实际投递并确认送达，记录源与目标会话引用和送达结果。托管源继续沿用现有单写者释放/准入与权限衰减；用户明确指定的离线 agy 对话仅导入上下文，不继承或授予源工作区写权限。
+
+* What Changes
+
+- ~handoff~ 新增 ~portable~ 模式，仅支持 agy 源到 pi 目标；拒绝其他 agent 组合，不改变既有 ~full_session~ 与 ~compact~ 的已有行为。
+- 新增 portable 上下文构建：解析指定 agy 对话的 ~transcript_full.jsonl~（回退 ~transcript.jsonl~），只保留用户与助手文本，排除 reasoning、原始 tool_calls、SYSTEM/GENERIC 记录与附件；在任何快照、发送或日志之前遮蔽可识别凭据。
+- 交接文本执行双上限：最多 16,000 token（按 UTF-8 字节 / 4 估算）且最多 64,000 字节，先到任一上限即截断，上限计入最终渲染的标题、来源标注、摘要、下一步与截断标记；保留原任务、最新进展与下一步，并明确标注 agy 来源。
+- 支持两种来源：~managed~ 要求源 Agent、Node、Worktree、revision 与源/目标 grant，沿用现有单写者 release/admit 与权限衰减；~offline_conversation~ 由用户显式给出 agy 对话 ID、目标工作目录与目标角色，不读取或修改源工作区绑定，不创建、继承或转移任何 grant。
+- 目标始终以全新的 pi 会话启动：生成新的会话 ID 并传递 ~--session-id~，禁止传 ~--session~、~--resume~、~--fork~、~--continue~ 或同类参数，不续接或 fork 已有 pi 会话。
+- 上下文通过首条消息（~terminal.run~ 的 first message 机制）实际投递并确认；只有目标报告已开始工作才算送达成功。空上下文直接报错；未确认或失败记录为失败，不把 handoff 标为成功。
+- handoff 记录持久化 portable 快照路径、摘要、字节数、估算 token 数、源会话引用、目标会话引用与送达结果；快照以私有权限写入状态目录。
+
+* Non-Goals
+
+不实现除 agy → pi 外的跨 agent 组合；不做供应商原生会话格式转换（不把 agy SQLite 转成 pi JSONL）；不支持续接或 fork 已有 pi 会话；不改变 ~full_session~/~compact~ 的既有语义；不自动处理 429、不自动选模型；不跨机器或跨环境迁移；不改变 Run/Node/Agent 的通用状态机与存储格式版本。
+
+* Capabilities
+
+** New Capabilities
+
+- ~orchestration/handoff-portable~：agy 对话到新 pi 会话的 portable 上下文交接、内容筛选与脱敏、双上限、托管与离线来源隔离、首条消息送达确认与会话引用记录。
+
+** Modified Capabilities
+
+无。
+
+* Impact
+
+影响 ~herdr-core~ 的 handoff 纯逻辑与事务、RPC/CLI 参数与输出、运行期首条消息投递与会话记录、角色适配器中 pi 新会话参数、权限与审计路径、技能手册、schema 与集成测试。既有 ~full_session~ 与 ~compact~ 请求保持兼容；新增 portable 字段为可选，旧记录读取后仍按原模式校验。
+
+* Open Questions
+
+无未决问题；主人已确认仅做 agy → pi、托管源沿用单写者和权限交接、离线对话仅导入上下文且不继承源工作区写权限、始终新建 pi 会话。

@@ -484,8 +484,13 @@ impl Core {
             return;
         }
         let request = transaction.record.request;
-        if let Err(error) = st.orchestration.core.tx_handoff_source_exited(id, &request.node_uuid, transaction.attempt)
-        {
+        let Some(node_uuid) = request.node_uuid.as_deref() else {
+            return;
+        };
+        let Some(source_agent_uuid) = request.source_agent_uuid.as_deref() else {
+            return;
+        };
+        if let Err(error) = st.orchestration.core.tx_handoff_source_exited(id, node_uuid, transaction.attempt) {
             let _ = writeln!(io::stderr(), "core: cannot record handoff source exit: {}", error.message);
             return;
         }
@@ -494,8 +499,8 @@ impl Core {
             return;
         }
         let revisions = (
-            st.orchestration.core.state().nodes.get(&request.node_uuid).map(|node| node.revision),
-            st.orchestration.core.state().agents.get(&request.source_agent_uuid).map(|agent| agent.revision),
+            st.orchestration.core.state().nodes.get(node_uuid).map(|node| node.revision),
+            st.orchestration.core.state().agents.get(source_agent_uuid).map(|agent| agent.revision),
         );
         let (Some(node_revision), Some(source_revision)) = revisions else {
             return;
@@ -519,11 +524,11 @@ impl Core {
             .iter()
             .filter(|(_, h)| matches!(h.record.phase, HandoffPhase::Requested | HandoffPhase::Compacting))
             .filter(|(_, h)| {
-                st.orchestration
-                    .core
-                    .state()
-                    .agents
-                    .get(&h.record.request.source_agent_uuid)
+                h.record
+                    .request
+                    .source_agent_uuid
+                    .as_deref()
+                    .and_then(|source| st.orchestration.core.state().agents.get(source))
                     .and_then(|agent| agent.terminal_address.as_deref())
                     == Some(address)
             })
@@ -546,12 +551,19 @@ impl Core {
             .iter()
             .filter(|(_, h)| {
                 h.record.phase == HandoffPhase::Admitted
+                    && h.record.request.mode != crate::orchestration::handoff::HandoffMode::Portable
                     && matches!(
                         h.launch_state,
                         Some(HandoffLaunchState::PendingStart | HandoffLaunchState::LaunchAmbiguous)
                     )
             })
-            .map(|(id, h)| (id.clone(), h.record.request.node_uuid.clone(), h.attempt, h.reserved_terminal_id.clone()))
+            .filter_map(|(id, h)| {
+                h.record
+                    .request
+                    .node_uuid
+                    .clone()
+                    .map(|node_uuid| (id.clone(), node_uuid, h.attempt, h.reserved_terminal_id.clone()))
+            })
             .collect();
         if pending.is_empty() {
             return;

@@ -84,12 +84,26 @@ this guide.
   `13` post-commit partial or total failure, and `14` in-progress duplicate.
 - `torcho handoff request <handoff_id> <source> <target> <node> <worktree>
   --expected-revision <n> --summary <text> --next-steps <text> --reason <text>
-  --source-grant <id> --target-grant <id> --mode full_session|compact
+  --source-grant <id> --target-grant <id> --mode full_session|compact|portable
   --source-session <JSON>` persists the handoff; Mode A requires a target
   matching the source agent, provider, model, and account home, while Mode B
   compacts the source session privately (falling back to a bounded offline
-  summary) before the source exits. Successors see `TORCHO_HANDOFF_MODE` and,
-  in Mode A only, `TORCHO_HANDOFF_SESSION`.
+  summary) before the source exits. Portable mode accepts only an agy source
+  to a pi target: it reads the named agy conversation transcript, excludes
+  reasoning, raw tool records and attachments, redacts recognizable
+  credentials before snapshots or delivery, and bounds the final rendered
+  handoff to 16000 estimated tokens and 64000 bytes. It always starts a fresh
+  pi session with `--session-id`, delivers the context as the first message,
+  records source and target session references plus delivery evidence, and
+  completes only when the target reports it started work. Successors see
+  `TORCHO_HANDOFF_MODE` and, in Mode A only, `TORCHO_HANDOFF_SESSION`.
+- `torcho handoff conversation <handoff_id> --source-conversation <agy-id>
+  --target-cwd <dir> --target-role <role> --next-steps <text> --reason <text>`
+  imports an explicitly named offline agy conversation into a new pi session;
+  it neither reads nor changes source workspace bindings and grants no
+  workspace write permission. Use `torcho handoff launch <handoff_id>` to
+  start the new session and `torcho handoff get <handoff_id>` to read its
+  snapshot metadata, target session reference and delivery result.
 - `torcho ls` lists attention runs by default (`active`, `waiting`,
   `verifying`, `failed`) as compact one-line rows
   `<handle> · <state> · <work_role> · <title>`; it reports how many hidden

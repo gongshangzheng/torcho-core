@@ -1644,16 +1644,27 @@ pub struct GroupView {
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
 pub struct HandoffRequestParams {
     pub handoff_id: String,
-    pub source_agent_uuid: String,
-    pub target_agent_uuid: String,
-    pub node_uuid: String,
-    pub worktree_uuid: String,
-    pub expected_revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_agent_uuid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_agent_uuid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_uuid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_uuid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_revision: Option<u64>,
     pub summary: String,
     pub next_steps: String,
     pub reason: String,
-    pub source_grant_id: String,
-    pub target_grant_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_grant_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_grant_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_kind: Option<crate::orchestration::handoff_portable::PortableSourceKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_cwd: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_uuid: Option<String>,
     #[serde(default)]
@@ -1662,7 +1673,7 @@ pub struct HandoffRequestParams {
     pub target_spec: Option<crate::orchestration::core_store::HandoffTargetSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_init: Option<crate::orchestration::core_store::HandoffTargetInit>,
-    /// Handoff mode: `full_session` (Mode A) or `compact` (Mode B); required.
+    /// Handoff mode: `full_session` (Mode A), `compact` (Mode B), or `portable` (agy to new pi session); required.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
     /// Source session reference bridged into the successor; required.
