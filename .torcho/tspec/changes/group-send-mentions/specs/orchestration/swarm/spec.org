@@ -38,22 +38,30 @@ SHALL set ~needs_authority~.
 
 *** Scenario: Partial delivery failure reports every target
 - *WHEN* one explicit target is reachable and another explicit target is missing, stopped, killed, or has no live terminal
-- *THEN* the reachable target receives its wake, every target has a delivery entry with its typed reason, the message stays persisted, and ~needs_authority~ is true because an explicit target was undelivered
+- *THEN* the reachable target receives its wake, every target has a delivery entry with its typed reason (including ~member_killed~ for a killed target), the unreachable target receives no terminal wake, the message stays persisted, and ~needs_authority~ is true because an explicit target was undelivered
 
 ** Requirement: Mention wake gating
-A ~Waiting~ group SHALL persist a message as history only with empty targets,
-deliveries, and delivery intents, no terminal wake, and a warning; ~Archived~
-groups SHALL continue to reject writes. In an ~Active~ group, ~@all~ and
-explicit mentions SHALL skip the author, killed members, duplicates, and
-members whose ~joined_seq~ is not less than the message ~seq~. Mentions MUST
-NOT bypass these wake rules or the existing permission gate.
+A ~Waiting~ group SHALL persist mentions as history only, with empty targets,
+deliveries, and intents, no wake, and a warning; ~Archived~ groups SHALL reject
+writes. In an ~Active~ group, ~@all~ SHALL expand to non-killed members before
+the watermark, excluding the author; explicit mentions SHALL skip the author,
+duplicates, and the watermark. A killed explicit mention SHALL stay a target and
+report ~undelivered/member_killed~ with ~needs_authority: true~.
 
 *** Scenario: Waiting group mention stays history only
 - *WHEN* a member posts ~@all~ or explicit mentions to a ~Waiting~ group
 - *THEN* the message persists with its parsed mentions, targets and deliveries are empty, no delivery intent or terminal wake is produced, and the group remains ~Waiting~
 
-*** Scenario: Watermark and killed members are excluded from delivery
-- *WHEN* a killed member or a member with ~joined_seq~ at or after the message ~seq~ is named explicitly or included in ~@all~
+*** Scenario: @all broadcast excludes killed members
+- *WHEN* an ~Active~ group post mentions ~@all~ and the roster includes a killed member
+- *THEN* the killed member is absent from the broadcast targets and receives no delivery intent or wake
+
+*** Scenario: Explicit killed mention stays a target and reports undelivered
+- *WHEN* an ~Active~ group post explicitly mentions a killed member whose ~joined_seq~ is before the message ~seq~
+- *THEN* the killed member remains in targets with ~explicit: true~, receives no delivery intent or terminal wake, is reported ~undelivered/member_killed~, and the result sets ~needs_authority: true~
+
+*** Scenario: Watermark excludes members joined after the message
+- *WHEN* a member with ~joined_seq~ at or after the message ~seq~ is named explicitly or included in ~@all~
 - *THEN* that member is absent from targets and receives no delivery intent or wake
 
 * MODIFIED Requirements
@@ -102,7 +110,7 @@ is non-explicit and SHALL NOT set it.
 
 *** Scenario: @all excludes author and does not force needs_authority
 - *WHEN* a post mentions ~@all~ with an author and a stopped member on the roster
-- *THEN* the author and killed members are absent from targets, the stopped member is undelivered with ~explicit: false~, and ~needs_authority~ is false
+- *THEN* the author and killed members are absent from the ~@all~ targets, the stopped member is undelivered with ~explicit: false~, and ~needs_authority~ is false
 
 *** Scenario: --no-wake persists only
 - *WHEN* ~swarm.post --no-wake~ is called
