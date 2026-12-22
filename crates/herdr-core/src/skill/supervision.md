@@ -104,7 +104,15 @@ this guide.
   children and coordinator scope is root agents, never all agents. `--all`
   also includes retired direct children within that caller scope (default
   output reports `<n> hidden (--all)` when hiding any) and never widens caller
-  scope. Piped or `--json` output is compact JSON `{agents, hidden?}` with
+  scope. Because `Failed` and `Quarantined` are non-terminal in `AgentState`,
+  default output lists them too (only `Retired` counts as hidden). `ROLE`
+  prefers the agent's active role grant in the authority table when it maps
+  unambiguously to a builtin work role (`Architect`, `Planner`, `Executor`,
+  `Researcher`); a `Verifier` preset, custom template, missing preset,
+  conflicting active presets or only revoked/expired role-grant history shows
+  `-` (`null`) rather than stale role values. With no role grants at all it
+  uses `Run.work_role`, batch `effective.role` or terminal `torcho.role` label
+  (never `Run.role`). Piped or `--json` output is compact JSON `{agents, hidden?}` with
   `handle`, `role`, `state`, `commit`, `title`. `--workspace`, `--parent` and
   `--run` append only the selected columns and JSON fields using workspace
   name, parent handle and authoritative node handle (never UUID slices).

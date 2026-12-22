@@ -1,11 +1,17 @@
 use super::hydrate_runs;
 use crate::api::Ctx;
+use crate::orchestration::authority::{PermissionGrant, Principal};
 use crate::orchestration::batch::BatchItem;
 use crate::orchestration::core_sm::{AgentRow, NodeRow};
 use crate::orchestration::git::run_git_with_timeout;
 use crate::orchestration::identity;
+use crate::orchestration::persistence::load_authority;
+use crate::orchestration::role_config::templates::{
+    SOURCE_BUILTIN, SOURCE_DISPATCH_INLINE_JSON, SOURCE_DISPATCH_ROLE_FILE, SOURCE_REPO_ROLES_JSON,
+    SOURCE_USER_ROLES_JSON,
+};
 use crate::orchestration::run::Run;
-use crate::orchestration::types::WorkspaceRecord;
+use crate::orchestration::types::{AuthorityFile, WorkspaceRecord};
 use crate::rpc::RpcError;
 use crate::terminals::Terminal;
 use schemars::JsonSchema;
@@ -92,6 +98,8 @@ struct ProjectionSources<'a> {
     terminals: &'a BTreeMap<u32, Terminal>,
     runs: Vec<&'a Run>,
     batch_items: Vec<(&'a BatchItem, u64)>,
+    authority: &'a AuthorityFile,
+    now_ms: u64,
 }
 
 fn role_denied() -> RpcError {
@@ -108,7 +116,7 @@ fn non_empty(value: &str) -> Option<&str> {
 
 fn agent_for_caller_run<'s>(sources: &ProjectionSources<'s>, run: &Run) -> Option<&'s AgentRow> {
     let agents = sources.agents;
-    if let Some(agent) = agents.get(&run.run_id) {
+    if let Some(agent) = agents.get(&run.agent_uuid).or_else(|| agents.get(&run.run_id)) {
         return Some(agent);
     }
     if let Some(address) = run.terminal.as_deref()
@@ -142,7 +150,10 @@ fn resolve_scope(
             .runs
             .iter()
             .copied()
-            .find(|run| !run.state.is_terminal() && identity::owns(run, Some(token), Some(generation)))
+            .find(|run| {
+                !sources.nodes.get(&run.node_uuid).is_some_and(|node| node.state.is_terminal())
+                    && identity::owns(run, Some(token), Some(generation))
+            })
             .ok_or_else(role_denied)?;
         let agent = agent_for_caller_run(sources, run).ok_or_else(role_denied)?;
         return Ok(CallerScope::Agent(agent.agent_uuid.clone()));
@@ -168,11 +179,13 @@ fn associated_run<'s>(sources: &ProjectionSources<'s>, agent: &AgentRow) -> Opti
         .iter()
         .copied()
         .filter(|run| {
-            run.run_id == agent.agent_uuid
+            run.agent_uuid == agent.agent_uuid
+                || run.run_id == agent.agent_uuid
                 || (agent.terminal_address.is_some() && run.terminal == agent.terminal_address)
                 || sources.batch_items.iter().any(|(item, _)| {
                     item.agent_uuid.as_deref() == Some(agent.agent_uuid.as_str())
-                        && (item.node_uuid.as_deref() == Some(run.run_id.as_str())
+                        && (item.node_uuid.as_deref() == Some(run.node_uuid.as_str())
+                            || item.node_uuid.as_deref() == Some(run.run_id.as_str())
                             || (item.reserved_terminal_id.is_some()
                                 && item.reserved_terminal_id.as_deref() == run.terminal.as_deref()))
                 })
@@ -180,14 +193,74 @@ fn associated_run<'s>(sources: &ProjectionSources<'s>, agent: &AgentRow) -> Opti
         .max_by_key(|run| (run.attempt, run.updated_ms))
 }
 
+fn is_template_source(source: Option<&str>) -> bool {
+    matches!(
+        source,
+        Some(
+            SOURCE_BUILTIN
+                | SOURCE_USER_ROLES_JSON
+                | SOURCE_REPO_ROLES_JSON
+                | SOURCE_DISPATCH_ROLE_FILE
+                | SOURCE_DISPATCH_INLINE_JSON
+        )
+    )
+}
+
+fn is_role_grant(grant: &PermissionGrant) -> bool {
+    if grant.one_time {
+        return false;
+    }
+    if is_template_source(grant.source.as_deref()) {
+        return true;
+    }
+    let non_fork = grant.source.as_deref().is_none_or(|source| !source.starts_with("fork:"));
+    non_fork && grant.preset.as_deref().and_then(non_empty).is_some()
+}
+
+fn work_role_for_grant(grant: &PermissionGrant) -> Option<String> {
+    if grant.source.as_deref() != Some(SOURCE_BUILTIN) {
+        return None;
+    }
+    let role = match grant.preset.as_deref() {
+        Some("Architect") => "architect",
+        Some("Planner") => "planner",
+        Some("Executor") => "executor",
+        Some("Researcher") => "researcher",
+        _ => return None,
+    };
+    Some(role.to_string())
+}
+
+fn authority_role_for(authority: &AuthorityFile, agent_uuid: &str, now_ms: u64) -> Option<Option<String>> {
+    let principal = Principal::Agent(agent_uuid.to_string());
+    let mut saw_role_grant = false;
+    let mut active_roles = Vec::new();
+    for grant in authority.grants.values() {
+        if grant.grantee != principal || !is_role_grant(grant) {
+            continue;
+        }
+        saw_role_grant = true;
+        if grant.is_effective_at(now_ms) {
+            active_roles.push(work_role_for_grant(grant));
+        }
+    }
+    if !saw_role_grant {
+        return None;
+    }
+    let Some(first) = active_roles.first().cloned() else {
+        return Some(None);
+    };
+    Some(if active_roles.iter().all(|role| *role == first) { first } else { None })
+}
+
 fn agent_role(sources: &ProjectionSources<'_>, agent: &AgentRow, batch: Option<&BatchItem>) -> Option<String> {
-    if let Some(run) = associated_run(sources, agent) {
-        if let Some(role) = run.work_role.as_deref().and_then(non_empty) {
-            return Some(role.to_string());
-        }
-        if let Some(role) = non_empty(&run.role) {
-            return Some(role.to_string());
-        }
+    if let Some(current) = authority_role_for(sources.authority, &agent.agent_uuid, sources.now_ms) {
+        return current;
+    }
+    if let Some(run) = associated_run(sources, agent)
+        && let Some(role) = run.work_role.as_deref().and_then(non_empty)
+    {
+        return Some(role.to_string());
     }
     if let Some(item) = batch
         && let Some(role) = non_empty(&item.effective.role)
@@ -215,7 +288,7 @@ fn agent_run_handle(sources: &ProjectionSources<'_>, agent: &AgentRow, batch: Op
         return Some(handle.to_string());
     }
     if let Some(run) = associated_run(sources, agent)
-        && let Some(handle) = node_handle(sources, &run.run_id)
+        && let Some(handle) = node_handle(sources, &run.node_uuid).or_else(|| node_handle(sources, &run.run_id))
     {
         return Some(handle.to_string());
     }
@@ -282,6 +355,8 @@ async fn observe_head(path: &Path) -> (Option<String>, Option<String>) {
 pub(in crate::api) async fn agent_list(core: Ctx<'_>, p: AgentListParams) -> Result<AgentListResult, RpcError> {
     hydrate_runs(core)?;
     let coordinator_ok = identity::coordinator(core.core, p.coordinator_token.as_deref());
+    let authority = load_authority(&super::orch_dir(core.core))?;
+    let now = crate::runtime::now_ms();
     let (mut prepared, hidden) = {
         let st = core.lock();
         let core_state = st.orchestration.core.state();
@@ -290,13 +365,15 @@ pub(in crate::api) async fn agent_list(core: Ctx<'_>, p: AgentListParams) -> Res
             nodes: &core_state.nodes,
             workspaces: &st.orchestration.workspaces.workspaces,
             terminals: &st.reg.terminals,
-            runs: st.orchestration.runs.runs.values().collect(),
+            runs: st.orchestration.core.runs().values().collect(),
             batch_items: core_state
                 .batches
                 .records
                 .values()
                 .flat_map(|record| record.items.iter().map(move |item| (item, record.created_ms)))
                 .collect(),
+            authority: &authority,
+            now_ms: now,
         };
         let scope = resolve_scope(&sources, &p, coordinator_ok)?;
         select_rows(&sources, &scope, &p)
@@ -333,7 +410,8 @@ mod tests {
 
     fn run(run_id: &str, attempt: u32, work_role: &str, role: &str) -> Run {
         serde_json::from_value(json!({
-            "run_id": run_id, "attempt": attempt, "state": "active",
+            "run_id": run_id, "node_uuid": format!("node-{run_id}"), "agent_uuid": format!("agent-for-{run_id}"),
+            "attempt": attempt, "state": "active",
             "reclaim_policy": "when_done", "survival": "independent",
             "role": role, "work_role": work_role,
             "claim": {"scope": "unscoped", "files": [], "resources": []},
@@ -369,6 +447,8 @@ mod tests {
             terminals: &EMPTY_TERMINALS,
             runs,
             batch_items,
+            authority: &EMPTY_AUTHORITY,
+            now_ms: 1_000,
         }
     }
 
@@ -376,13 +456,15 @@ mod tests {
     static EMPTY_WORKSPACES: std::sync::LazyLock<BTreeMap<String, WorkspaceRecord>> =
         std::sync::LazyLock::new(BTreeMap::new);
     static EMPTY_TERMINALS: std::sync::LazyLock<BTreeMap<u32, Terminal>> = std::sync::LazyLock::new(BTreeMap::new);
+    static EMPTY_AUTHORITY: std::sync::LazyLock<AuthorityFile> = std::sync::LazyLock::new(AuthorityFile::default);
 
     #[test]
-    fn role_uses_latest_attempt_work_role_before_role_and_run_handle_uses_node_handle_only() {
+    fn role_skips_permission_tier_and_run_handle_uses_node_handle_only() {
         let mut a = agent("agent-a", "executor-7", "idle", Some("parent-p"));
         a.terminal_address = Some("t1".into());
         let r1 = run("run-a", 1, "executor", "worker");
         let r2 = run("run-a", 2, "", "reviewer");
+        let authority = AuthorityFile::default();
         let mut agents = BTreeMap::new();
         agents.insert(a.agent_uuid.clone(), a);
         let mut nodes = BTreeMap::new();
@@ -398,9 +480,11 @@ mod tests {
             terminals: &BTreeMap::new(),
             runs: vec![&r1, &r2],
             batch_items: Vec::new(),
+            authority: &authority,
+            now_ms: 1_000,
         };
         let a_ref = s.agents.get("agent-a").unwrap();
-        assert_eq!(agent_role(&s, a_ref, None).as_deref(), Some("reviewer"));
+        assert_eq!(agent_role(&s, a_ref, None), None, "Run.role is a permission tier, never a work role");
         assert_eq!(agent_run_handle(&s, a_ref, None).as_deref(), Some("node-handle-9"));
 
         let s_empty = ProjectionSources {
@@ -410,8 +494,181 @@ mod tests {
             terminals: &BTreeMap::new(),
             runs: Vec::new(),
             batch_items: Vec::new(),
+            authority: &authority,
+            now_ms: 1_000,
         };
         assert_eq!(agent_run_handle(&s_empty, a_ref, None), None, "never truncates a UUID into a run handle");
+    }
+
+    fn role_grant(
+        id: &str,
+        agent_uuid: &str,
+        preset: Option<&str>,
+        source: Option<&str>,
+        status: crate::orchestration::authority::GrantStatus,
+        expires_at_ms: Option<u64>,
+    ) -> PermissionGrant {
+        PermissionGrant {
+            grant_id: id.into(),
+            parent_grant_id: Some("parent-grant".into()),
+            issuer: Principal::Agent("parent".into()),
+            grantee: Principal::Agent(agent_uuid.into()),
+            domain: crate::orchestration::authority::AuthorityDomain::ScopedGrant,
+            rules: Vec::new(),
+            expires_at_ms,
+            budget_limit: None,
+            revocation_epoch: 0,
+            one_time: false,
+            consumed: false,
+            status,
+            bound_params_digest: None,
+            preset: preset.map(str::to_string),
+            source: source.map(str::to_string),
+            content_digest: None,
+        }
+    }
+
+    fn authority_with(grants: Vec<PermissionGrant>) -> AuthorityFile {
+        AuthorityFile {
+            grants: grants.into_iter().map(|g| (g.grant_id.clone(), g)).collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn authority_role_maps_only_unambiguous_builtin_presets_and_never_falls_back_when_ambiguous() {
+        use crate::orchestration::authority::GrantStatus;
+        let id = "child-agent";
+        for (preset, expected) in [
+            ("Architect", Some("architect")),
+            ("Planner", Some("planner")),
+            ("Executor", Some("executor")),
+            ("Researcher", Some("researcher")),
+            ("Verifier", None),
+        ] {
+            let auth = authority_with(vec![role_grant(
+                "g1",
+                id,
+                Some(preset),
+                Some(SOURCE_BUILTIN),
+                GrantStatus::Active,
+                None,
+            )]);
+            assert_eq!(authority_role_for(&auth, id, 1_000), Some(expected.map(str::to_string)), "{preset}");
+        }
+
+        for (preset, source) in [
+            (Some("CustomExec"), Some(SOURCE_USER_ROLES_JSON)),
+            (Some("Executor"), Some(SOURCE_REPO_ROLES_JSON)),
+            (None, Some(SOURCE_DISPATCH_INLINE_JSON)),
+            (Some("InlineVerifier"), Some(SOURCE_DISPATCH_ROLE_FILE)),
+        ] {
+            let auth = authority_with(vec![role_grant("g1", id, preset, source, GrantStatus::Active, None)]);
+            assert_eq!(authority_role_for(&auth, id, 1_000), Some(None), "{preset:?} {source:?}");
+        }
+
+        let stale_run = run("child-agent", 1, "reviewer", "reviewer");
+        let item = batch_item(Some(id), Some("child-agent"), "reviewer", 1);
+        let mut child = agent(id, "child-h", "idle", Some("parent"));
+        child.terminal_address = Some("t1".into());
+        let mut agents = BTreeMap::new();
+        agents.insert(child.agent_uuid.clone(), child);
+        let mut terminals = BTreeMap::new();
+        let mut registry = crate::terminals::Registry::default();
+        let label_map = BTreeMap::from([("torcho.role".to_string(), "reviewer".to_string())]);
+        let tid = registry
+            .create(
+                crate::terminals::NewTerminal {
+                    argv: vec!["sh".into()],
+                    labels: label_map,
+                    ..Default::default()
+                },
+                1,
+            )
+            .unwrap();
+        let term = registry.terminals.get(&tid).unwrap().clone();
+        terminals.insert(1, term);
+        let auth = authority_with(vec![role_grant(
+            "g1",
+            id,
+            Some("Executor"),
+            Some(SOURCE_BUILTIN),
+            GrantStatus::Active,
+            None,
+        )]);
+        let s = ProjectionSources {
+            agents: &agents,
+            nodes: &BTreeMap::new(),
+            workspaces: &BTreeMap::new(),
+            terminals: &terminals,
+            runs: vec![&stale_run],
+            batch_items: vec![(&item, 1)],
+            authority: &auth,
+            now_ms: 1_000,
+        };
+        let a_ref = s.agents.get(id).unwrap();
+        assert_eq!(agent_role(&s, a_ref, Some(&item)).as_deref(), Some("executor"));
+
+        let ambiguous = authority_with(vec![role_grant(
+            "g1",
+            id,
+            Some("Verifier"),
+            Some(SOURCE_BUILTIN),
+            GrantStatus::Active,
+            None,
+        )]);
+        let s_amb = ProjectionSources { authority: &ambiguous, ..s };
+        assert_eq!(agent_role(&s_amb, a_ref, Some(&item)), None, "ambiguous current grant never falls back to reviewer");
+    }
+
+    #[test]
+    fn authority_role_handles_inactive_conflicting_fork_and_one_time_grants() {
+        use crate::orchestration::authority::GrantStatus;
+        let id = "child-x";
+        let active_exec = role_grant("g-exec", id, Some("Executor"), Some(SOURCE_BUILTIN), GrantStatus::Active, None);
+        for inactive in [
+            role_grant("g-rev", id, Some("Executor"), Some(SOURCE_BUILTIN), GrantStatus::Revoked, None),
+            role_grant("g-exp", id, Some("Executor"), Some(SOURCE_BUILTIN), GrantStatus::Active, Some(1_000)),
+            {
+                let mut g = role_grant("g-con", id, Some("Executor"), Some(SOURCE_BUILTIN), GrantStatus::Active, None);
+                g.consumed = true;
+                g
+            },
+        ] {
+            let auth = authority_with(vec![inactive]);
+            assert_eq!(authority_role_for(&auth, id, 1_000), Some(None), "non-effective role history gives null");
+        }
+
+        let two_same = authority_with(vec![
+            active_exec.clone(),
+            role_grant("g-exec-2", id, Some("Executor"), Some(SOURCE_BUILTIN), GrantStatus::Active, None),
+        ]);
+        assert_eq!(authority_role_for(&two_same, id, 1_000), Some(Some("executor".into())));
+
+        let conflicting = authority_with(vec![
+            active_exec.clone(),
+            role_grant("g-plan", id, Some("Planner"), Some(SOURCE_BUILTIN), GrantStatus::Active, None),
+        ]);
+        assert_eq!(authority_role_for(&conflicting, id, 1_000), Some(None));
+
+        let mixed_unmapped = authority_with(vec![
+            active_exec.clone(),
+            role_grant("g-ver", id, Some("Verifier"), Some(SOURCE_BUILTIN), GrantStatus::Active, None),
+        ]);
+        assert_eq!(authority_role_for(&mixed_unmapped, id, 1_000), Some(None));
+
+        for non_assignment in [
+            role_grant("g-fork", id, Some("Architect"), Some("fork:g-root"), GrantStatus::Active, None),
+            {
+                let mut g = role_grant("g-once", id, Some("Executor"), Some(SOURCE_BUILTIN), GrantStatus::Active, None);
+                g.one_time = true;
+                g
+            },
+            role_grant("g-other", "other-agent", Some("Executor"), Some(SOURCE_BUILTIN), GrantStatus::Active, None),
+        ] {
+            let auth = authority_with(vec![non_assignment]);
+            assert_eq!(authority_role_for(&auth, id, 1_000), None, "non-role-assignment grants leave admission fallback");
+        }
     }
 
     #[test]
@@ -524,5 +781,25 @@ mod tests {
         let caller_only = AgentListParams { caller: Some("t1".into()), ..Default::default() };
         assert_eq!(resolve_scope(&s, &caller_only, false).unwrap_err().kind, "role_denied");
         assert_eq!(resolve_scope(&s, &caller_only, true).unwrap(), CallerScope::Coordinator);
+    }
+
+    #[test]
+    fn owned_run_without_matching_agent_row_fails_closed_without_run_id_parent_match() {
+        let token = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+        let decoy = agent("child-under-runid", "child-decoy", "idle", Some("run-missing-agent"));
+        let mut agents = BTreeMap::new();
+        agents.insert(decoy.agent_uuid.clone(), decoy);
+        let mut record = run("run-missing-agent", 1, "planner", "worker");
+        record.terminal = Some("t-missing".into());
+        record.workspace_id = Some("ws1".into());
+        record.capability_digest = Some(identity::digest(token).unwrap());
+        record.capability_generation = Some(4);
+        let s = empty_sources(&agents, vec![&record], Vec::new());
+        let p = AgentListParams {
+            run_capability: Some(token.into()),
+            run_generation: Some(4),
+            ..Default::default()
+        };
+        assert_eq!(resolve_scope(&s, &p, true).unwrap_err().kind, "role_denied");
     }
 }

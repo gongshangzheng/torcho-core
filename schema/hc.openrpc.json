@@ -11733,6 +11733,13 @@
           "message": "role_denied"
         },
         {
+          "code": -32000,
+          "data": {
+            "kind": "recovery_required"
+          },
+          "message": "recovery_required"
+        },
+        {
           "code": -32603,
           "data": {
             "kind": "internal"

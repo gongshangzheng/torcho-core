@@ -41,7 +41,7 @@ RPC ~agent.list~ 在返回任何行之前只按已验证凭据解析调用者作
 
 - 人读输出（stdout 为 TTY 且未传 ~--json~ 时；stdout 为管道或显式传 ~--json~ 时输出精简 JSON）首行固定输出表头：默认列为 ~HANDLE~、~ROLE~、~STATE~、~COMMIT~、~TITLE~。后续每行一个代理，列宽对齐；即使没有代理行也输出表头。
   - ~HANDLE~：~AgentRow.handle~ 权威短句柄（如 ~executor-3~），绝不使用 UUID 截断。
-  - ~ROLE~：该代理的工作角色名，依次取自其最新关联 ~Run~ 的 ~work_role~、关联批次项的 ~effective.role~ 或绑定终端的 ~torcho.role~ 标签；均不可得时输出 ~-~（JSON 为 ~null~），不从句柄前缀猜测。
+  - ~ROLE~：优先取 Core 授权表中该代理（~Principal::Agent(agent_uuid)~）当前活跃角色授权可唯一证明的工作角色（仅内建 ~Architect~、~Planner~、~Executor~、~Researcher~ 模板名映射到对应小写工作角色）；当存在活跃角色授权但 ~preset~ 为 ~Verifier~（权限预设与 ~verifier~ 工作角色同名歧义）、自定义模板名、缺 ~preset~ 或多个不一致预设，或仅剩已撤销/过期角色授权历史时，明确输出 ~-~（JSON 为 ~null~），绝不回退旧 ~Run~/批次/标签角色，也不从权限规则集合猜名字。仅当完全没有角色授权记录时，才依次回退最新关联 ~Run.work_role~、批次项 ~effective.role~ 与终端 ~torcho.role~ 标签；~Run.role~ 权限层级不充当工作角色。
   - ~STATE~：~AgentRow.state~ 的状态名（如 ~active~、~idle~、~retired~）。
   - ~COMMIT~ 与 ~TITLE~：被列出代理绑定工作树的实际 HEAD 短提交哈希与提交标题（subject）；无绑定工作树、工作区记录缺失或 git 无可用提交时均明确输出 ~-~（JSON 为 ~null~），标题列只在取到对应提交时给出该提交标题，不冒充提交标题。
 - 默认精简 JSON 结构为 ~{"agents":[...]}~，当默认视图因 ~state.is_terminal()~ 过滤隐藏了直接子代理时附带 ~"hidden": <n>~（隐藏数量，~--all~ 或无隐藏时不携带该字段），人读输出同样在有隐藏时追加一行 ~<n> hidden (--all)~。每个元素默认恰含 ~handle~、~role~、~state~、~commit~、~title~ 五个字段，不含 ~agent_uuid~ 或 ~run_id~，从而不会把 Run ID 当作 Agent 身份或泄露整对象；句柄本身可直接用于既有句柄解析入口。
@@ -86,5 +86,5 @@ RPC ~agent.list~ 在返回任何行之前只按已验证凭据解析调用者作
 * Open Questions
 
 - 顶层 ~torcho ls~ 的长期去向：当前保留 Run 列表语义；是否在后续把 Run 列表迁移到独立 ~torcho run ls~ 并收敛顶层动词，由维护者与协调者结合 Item 197/215 另行决定。
-- ~ROLE~ 对多轮复用 Agent 的取值时点：本提案取当前解析到的一条关联 ~Run~（优先最新 ~attempt~）或批次项的角色，角色切换（~role-switch~）后是否以授权快照工作角色覆盖显示值，留待独立复核确认。
-- 结束代理的判定沿用既有 ~AgentState::is_terminal()~（当前仅 ~Retired~ 为真，~Failed~ / ~Quarantined~ 保留退出转换而不视为终态）。是否将 ~Failed~ 纳入默认隐藏的历史集合，需结合 Item 199 对 Agent 终态的精简结果裁定。
+- 上游当前工作角色字段缺口：~authority.role_switch~ 只在授权表写入模板 ~preset~/~source~，不写回 ~Run.work_role~，且 ~preset~ 不区分工作角色 ~verifier~ 与权限预设 ~Verifier~、对无 base 自定义模板为 ~None~。是否需要上游在 ~PermissionGrant~ 或 Core 角色状态中显式持久化 ~work_role~（或切换请求的规范角色名），由协调者与授权负责人裁定；在其落地前本接口对不可唯一证明的情况输出 ~null~。
+- 结束代理的判定沿用既有 ~AgentState::is_terminal()~（master 移除 ~Quarantined~ 后当前仅 ~Retired~ 为真，~Failed~ 保留退出转换而不视为终态，因此默认显示且不计入 ~hidden~，本变更新增回归测试固定该现行契约）。若未来维护者修改 ~is_terminal~ 语义，列表随真源自动收敛。

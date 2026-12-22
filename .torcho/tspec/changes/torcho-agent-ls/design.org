@@ -44,11 +44,13 @@
 
 ** 行投影规则（只读关联，不写回、不猜角色/句柄）
 
-- ~ROLE~ 的解析顺序：
-  1. 关联 ~Run~ 集合：对 ~st.orchestration.runs.runs.values()~ 中满足以下任一条件的记录——~run.run_id~ 命中该 Agent 在批次项中的运行映射、~run.terminal~ 非空且等于 ~a.terminal_address~、或 ~state.agents.get(&run.run_id)~ 的 ~agent_uuid == a.agent_uuid~——按 ~(attempt, updated_ms)~ 取最大者，取 ~work_role~（非空）否则 ~role~（非空）。
-  2. 关联批次项：遍历 ~state.batches.records~ 的 ~items~，找 ~item.agent_uuid.as_deref() == Some(a.agent_uuid.as_str())~ 的项，按 ~(item.attempt.unwrap_or(0), record.created_ms)~ 取最大项的 ~effective.role~（非空）。
-  3. ~a.terminal_address~ 解析为本地终端 ID 后在 ~st.reg.terminals~ 的 ~labels~ 取 ~"torcho.role"~（非空）。
-  4. 均失败为 ~None~。
+- ~ROLE~ 采用“当前可信角色授权优先、歧义显式缺失、无角色授权才回退准入角色”的契约，不读取 ~PermissionGrant.rules~ 有效权限集合猜名字，也不新增 RPC 权限：
+  1. 数据源：handler 在持有 ~core~ 锁之前调用只读 ~crate::orchestration::persistence::load_authority(&orch_dir(core.core))?~ 获取 ~AuthorityFile~（文件不存在返回空表；JSON 损坏上抛 ~recovery_required~，在 ~api.rs~ 的 ~agent.list~ errors 列表声明）并取 ~now_ms = crate::runtime::now_ms()~。纯函数 ~authority_role_for(authority, agent_uuid, now_ms) -> Option<Option<String>>~ 返回三态：外层 ~None~ 表示该代理没有任何角色授权数据；~Some(None)~ 表示有角色授权数据但当前工作角色无法无歧义证明（显式缺失）；~Some(Some(role))~ 为可证明的当前工作角色。
+  2. 角色授权判定 ~is_role_grant~：~!one_time~ 且满足（a）~source~ 为五种角色模板来源常量之一（~builtin~、~user_roles_json~、~repo_roles_json~、~dispatch_role_file~、~dispatch_inline_json~），或（b）~source~ 为 ~None~ 或不以 ~fork:~ 开头且 ~preset~ 非空非空白。~source~ 以 ~fork:~ 开头的授权是从源代理派生的权限继承，不构成新的角色指派；一次性授权不计入角色指派。
+  3. 工作角色与权限模板名的映射：仅当 ~source == "builtin"~ 且 ~preset~ 精确为 ~Architect~、~Planner~、~Executor~、~Researcher~ 时，分别映射为 ~architect~、~planner~、~executor~、~researcher~。~preset == "Verifier"~ 显式不映射：它既是 ~WorkRole::Reviewer~ 的内建权限预设（~templates.rs~ 的 ~preset_for(Reviewer) == Some("Verifier")~），名称又与 ~WorkRole::Verifier~ 相同，无法判定工作角色是 ~reviewer~ 还是 ~verifier~。~Explorer~、~Writer~、~Verifier~ 无内建模板；自定义模板名（含带 ~base~ 编译出的自定义 ~preset~ 名）也不是 ~WorkRole~ 名。
+  4. 当前角色聚合：目标主体 ~Principal::Agent(a.agent_uuid)~ 的角色授权集合非空时，收集其中活跃（~grant.is_effective_at(now_ms)~）授权的映射结果：活跃集为空（仅剩撤销/过期/消费的角色授权历史）、任一活跃授权映射为 ~None~ 或各活跃映射不一致时，返回 ~Some(None)~（~role~ 为 ~null~/~-~）；仅当全部活跃映射一致为同一工作角色时返回 ~Some(Some(role))~。凡返回 ~Some(...)~ 一律直接作为 ~ROLE~ 输出，绝不回退旧 ~Run~、批次或标签值。
+  5. 无角色授权（外层 ~None~）时的准入角色回退：关联最新 ~Run~（按 ~run_id~、~terminal~ 或批次项匹配，按 ~(attempt, updated_ms)~ 最大）的非空 ~work_role~ → 最新批次项（~(attempt, created_ms)~ 最大）的非空 ~effective.role~ → 终端 ~labels["torcho.role"]~（非空）→ ~None~。显式不取 ~Run.role~：~Run.role~ 是 ~planner~/~reviewer~/~worker~ 权限层级，不是工作角色。
+- 状态可见性契约：继续严格沿用 ~AgentState::is_terminal()~（rebase 后 master 的 ~AgentState~ 为 ~Ready/Idle/Active/Failed/Retired~，仅 ~Retired~ 为终态，~Failed~ 保留退出转换、非终态），因此 ~failed~ 默认列出且不计入 ~hidden~，~--all~ 额外纳入 ~retired~。本变更只补测试固定该契约，不修改 ~core_sm~ 或状态枚举。
 - ~parent~（仅 ~--parent~）：~a.parent_agent_uuid~ 指向的 ~state.agents~ 条目的 ~handle~；找不到父记录则为 ~None~（不输出父 UUID）。
 - ~run~（仅 ~--run~）的权威短句柄顺序：
   1. ~a.node_queue.first()~ 的 ~node_uuid~ 在 ~state.nodes~ 中查到 ~NodeRow.handle~；
@@ -84,8 +86,11 @@
 - *~Option<Option<String>>~ 表达可选列键*：避免为 3 个布尔选项手工拼 8 种 JSON map，同时让未选中键完全缺席、选中缺失值为 ~null~，机器消费者可依赖确定的键集合。
 - *5 秒 git 超时*：默认 ~GIT_TIMEOUT~ 为 30 秒，对交互式列表单个损坏/挂载异常 worktree 阻塞过久；~log -1~ 正常在毫秒级完成，5 秒已足够覆盖慢磁盘并严格有界，且复用 ~run_git_with_timeout~ 的全局子进程许可与 ~kill_on_drop~，不新增依赖或配置项。
 - *不修改角色授权表*：任务限定不改角色授权。本只读接口采用与现有查询/派发一致的身份事实核验（能力令牌摘要/代次、协调者令牌、调用者终端归属），只暴露调用者直接子代理的窄字段，不引入新 ~Operation~。
+- *为何歧义角色显示 ~null~ 而不搭桥推断*：复核实测证明 ~authority.role_switch~ 原子替换 ~authorities.json~ 中的授权（撤销旧授权、写入新 ~PermissionGrant~），但不更新 ~Run.work_role~（准入后不可变）、批次 ~effective.role~ 或终端 ~torcho.role~ 标签。新授权只记录权限模板展开后的 ~preset~ 与 ~source~，不记录请求的工作角色名；在无 base 自定义模板下 ~preset~ 甚至为 ~None~。因此本分支的安全只读来源对 ~Verifier~、自定义模板、无 base 模板以及角色授权撤销/过期后的当前工作角色存在信息缺口。显式输出 ~null~ 比把历史 ~reviewer~ 冒充当前角色或从权限集合猜名字更诚实，也避免跨 Item 写域去改授权写入路径。
 
 * Risks & Boundaries
+
+上游接口缺口（留给协调者与后续授权变更裁定，本分支不实现）：要让所有角色切换场景都能投影出精确的工作角色，需要上游在持久化角色指派上显式记录工作角色——例如在 ~PermissionGrant~ 增加可选字段 ~work_role: Option<String>~（或在 Core 角色状态中记录当前 ~work_role~），由 ~authority.role_switch~ / ~switch_agent_role_atomic~ 与准入角色发放处原子写入，~role_name~ 仍保留权限模板名。缺少该上游字段前，本接口对非唯一映射返回 ~null~ 是最终契约而非临时回退。
 
 - *跨基线合并风险（Item 199）*：Item 199 在分支上把 Run/Agent UUID 拆开并在 ~Run~ 上引入显式字段。本设计的父指针与代理主键均直接读 ~AgentRow~，对 ~Run~ 只读现有字段（~run_id~、~terminal~、~work_role~、~role~、~attempt~、~updated_ms~、~state~）；合入含 Item 199 的基线时若存在显式 ~agent_uuid~ 字段可作为额外匹配条件，但当前实现不在 ~AgentListParams~ 或公共类型上耦合 ~Run~ 新字段。若协调者要求本分支立即包含 ~fd88cfb~，rebase 冲突面仅限 ~api.rs~ 方法表相邻行与 ~cli/orch.rs~ 的 ~Cmd~/~verb_methods~，不会涉及业务逻辑重写。
 - *基线既有测试噪声*：基线 ~734bebd~ 上 ~tests/orchestration_retarget.rs~ 对精简 ~torcho ls~ 仍断言 ~latest_commit~ / ~reuse_candidates~ 键（与当前 ~compact_ls_json~ 输出不一致），属并行 Item 215 收口范围。本变更不修改该测试，验收以本变更新增测试、lib 定向测试、~m0~、~cli_docs~、~skill~ 及复用准入相关通过项为据，并在报告中如实列出观察到的基线既有失败。

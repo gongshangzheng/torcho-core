@@ -42,3 +42,14 @@ torcho agent ls 仅调用一次 agent.list；--full、agent list、--parent <uui
 按全机 Cargo 串行锁串行运行 agent_ls 集成测试、相关 lib 单元测试、skill/brand_surface/m0/cli_docs 快照测试与既有复用准入测试，核验未改动复用评分与角色授权边界，清理临时 vendor 软链和测试进程，整理 worker_done 报告。
 ** Acceptance Criteria
 agent_ls 集成测试与 m0、cli_docs、skill、brand_surface 全部通过（如有个别失败已用基线对照证明为既有失败并给出证据）；core-state.json 字节与 run.list 响应在调用前后不变；git status 只含预期文件且无 vendor/ghostty 软链残留；worker_done 报告 Change、文件清单、测试计数、旧行为失败日志与未决问题，注明设计尚未冻结。
+* TODO 修正 ROLE 当前角色授权投影与 Failed 非终态契约测试
+:PROPERTIES:
+:ID: 69f511d2-59e0-4a62-b6cc-2f3fd2d04b45
+:DEPENDS_ON: f0de0f8e-484c-4cba-98f2-116bbb55676c
+:FILES: crates/herdr-core/src/api/orchestration/agent_list.rs,crates/herdr-core/tests/agent_ls.rs,schema/hc.openrpc.json
+:RESOURCES: shared-cargo
+:DRIVER: orca
+:END:
+按独立复核意见把 agent.list 的 ROLE 改为优先读取 Core 授权表中 Principal::Agent(agent_uuid) 的活跃角色授权：仅内建 source=builtin 的 Architect/Planner/Executor/Researcher 映射为对应小写工作角色，Verifier/自定义模板/缺 preset/多预设冲突/仅剩非活跃角色授权历史均返回 null 且不回退旧 Run、批次或 label；无角色授权时才回退 Run.work_role、批次 effective.role、终端 torcho.role 标签，移除 Run.role 权限层级回退。同步 spec、design、proposal、手册与 OpenRPC errors（recovery_required）。
+** Acceptance Criteria
+新增集成与单元测试在 bbdb131 上以旧行为失败（旧 Run work_role=reviewer 在新 Executor 授权后仍显示 reviewer），修复后 --test agent_ls、--lib agent_list、cli_docs、skill、brand_surface、m0（含 HC_UPDATE_SCHEMA=1 与不带更新变量）全部通过；authorities.json 在 agent.list 前后字节不变；Failed 按 master 现行 AgentState::is_terminal（Quarantined 已由 master 移除）默认可见且不计 hidden；TSPEC_DIR=.torcho/tspec tspec change validate torcho-agent-ls --strict --full 零错误零警告；git diff --check 通过并提交报告 SHA，设计尚未冻结。

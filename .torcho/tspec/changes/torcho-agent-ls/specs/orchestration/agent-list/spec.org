@@ -41,14 +41,18 @@
 - *THEN* 服务端识别该 ~AgentRow~ 为调用者并只返回其直接子代理，既不把 ~run_id~ 当作父代理 ~agent_uuid~ 匹配，也不采用 ~caller~ 或回退到协调者根代理全集
 
 ** Requirement: --all includes ended direct children without relaxing caller scope
-默认（含显式 ~--children~ 不带 ~--all~）SHALL 只列出 ~!state.is_terminal()~ 的直接子代理；当被该默认规则隐藏的范围内子代理数 ~n > 0~ 时，结果 SHALL 携带 ~"hidden": n~，人读输出末尾追加一行 ~<n> hidden (--all)~，~n == 0~ 时不携带 ~hidden~。传入 ~--all~ 后 SHALL 额外纳入 ~state.is_terminal()~（当前为 ~Retired~）的直接子代理，且不携带 ~hidden~。~--all~ 在任何情况下 SHALL NOT 改变或扩大调用者范围。
+默认（含显式 ~--children~ 不带 ~--all~）SHALL 只列出 ~!state.is_terminal()~ 的直接子代理；当被该默认规则隐藏的范围内子代理数 ~n > 0~ 时，结果 SHALL 携带 ~"hidden": n~，人读输出末尾追加一行 ~<n> hidden (--all)~，~n == 0~ 时不携带 ~hidden~。传入 ~--all~ 后 SHALL 额外纳入 ~state.is_terminal()~（现行规则下仅 ~Retired~）的直接子代理，且不携带 ~hidden~；~Failed~ 非终态，默认列出且不计入 ~hidden~。~--all~ SHALL NOT 改变或扩大调用者范围。
 
 *** Scenario: --all boundary keeps caller scope while including retired children
 - *WHEN* 调用者 P 下有活跃直接子代理、~Retired~ 直接子代理，以及属于其他父代理的 ~Retired~ 代理和 P 的 ~Retired~ 孙代，分别运行 ~torcho agent ls --children --json~ 与 ~torcho agent ls --children --all --json~
 - *THEN* 前者只含活跃直接子代理并报告 ~hidden: 1~，后者含活跃与 ~Retired~ 直接子代理且无 ~hidden~ 字段，两者都不含其他父代理的子代理或孙代
 
+*** Scenario: Failed child follows current is_terminal semantics
+- *WHEN* 调用者 P 下同时有 ~Failed~ 和 ~Retired~ 直接子代理，分别请求默认 ~--children~ 与 ~--children --all~ 的 JSON 和 TTY 输出
+- *THEN* 默认输出包含 ~failed~ 状态行、只排除 ~retired~ 且 ~hidden~ 恰为 ~1~（TTY 为 ~1 hidden (--all)~）；~--all~ 额外包含 ~retired~ 且不携带 ~hidden~，全程不修改 ~AgentState~ 或 FSM 定义
+
 ** Requirement: Default human and JSON rows are compact handle-first projections
-TTY 且未传 ~--json~ 时 ~torcho agent ls~ SHALL 输出对齐表格，空列表也输出表头，默认列依次为 ~HANDLE~（~AgentRow.handle~）、~ROLE~（关联最新 ~Run.work_role~/~role~、批次项 ~effective.role~ 或终端 ~torcho.role~，缺失 ~-~）、~STATE~（~state.name()~）、~COMMIT~ 与 ~TITLE~（绑定工作树 HEAD 短哈希与 subject，缺失 ~-~）。管道或 ~--json~ 时 SHALL 输出精简 JSON（~agents~ 数组与非零 ~hidden~），每行默认恰含 ~handle~、~role~、~state~、~commit~、~title~（缺失 ~null~）。默认输出 SHALL NOT 含裸/截断 UUID、~run_id~、~rounds~、~final_text~ 或完整对象。
+TTY 且未传 ~--json~ 时 ~torcho agent ls~ SHALL 输出对齐表格，空列表也输出表头，默认列依次为 ~HANDLE~（~AgentRow.handle~）、~ROLE~（当前角色优先契约，缺失 ~-~）、~STATE~（~state.name()~）、~COMMIT~ 与 ~TITLE~（绑定工作树 HEAD 短哈希与 subject，缺失 ~-~）。管道或 ~--json~ 时 SHALL 输出精简 JSON（~agents~ 数组与非零 ~hidden~），每行默认恰含 ~handle~、~role~、~state~、~commit~、~title~（缺失 ~null~）。默认输出 SHALL NOT 含裸/截断 UUID、~run_id~、~rounds~、~final_text~ 或完整对象。
 
 *** Scenario: TTY table renders header short handles role state commit and subject
 - *WHEN* 在真实 PTY 中由已授权调用者运行 ~torcho agent ls --children~，列出代理具有 ~AgentRow.handle~、工作角色、状态和真实 HEAD 提交
@@ -61,6 +65,21 @@ TTY 且未传 ~--json~ 时 ~torcho agent ls~ SHALL 输出对齐表格，空列�
 *** Scenario: Empty child list keeps header and compact shape
 - *WHEN* 调用者没有任何直接子代理（或被默认状态过滤清空且 hidden 处理按契约报告）时分别运行 TTY 人读与 ~--json~
 - *THEN* TTY 输出仍含 ~HANDLE~ 表头，~--json~ 输出含 ~agents: []~，两者均成功退出
+
+** Requirement: ROLE projects verified current authority role before admission fallbacks
+ROLE SHALL 先读目标 ~Principal::Agent(agent_uuid)~ 的非一次性角色授权（~source~ 属于五种模板来源，或 ~source~ 为空/非 ~fork:~ 且 ~preset~ 非空）：有活跃角色授权时，仅当全部活跃角色授权均为 ~source == "builtin"~ 且 ~preset~ 同属 ~Architect/Planner/Executor/Researcher~ 之一才映射为对应小写工作角色，否则（含 ~Verifier~、自定义名、缺 ~preset~、多预设不一致）为 ~null~/~-~；仅有已撤销/过期/消费的角色授权历史时亦为 ~null~/~-~，不回退旧值。完全无角色授权时才依次取最新关联 ~Run.work_role~、批次 ~effective.role~、终端 ~torcho.role~，缺失为 ~null~。SHALL NOT 用 ~Run.role~ 权限层级或有效权限规则猜角色名，也不新增权限。
+
+*** Scenario: Active authority role overrides stale run batch and label roles
+- *WHEN* 子代理 C 的关联最新 ~Run.work_role~、批次项 ~effective.role~ 与终端 ~torcho.role~ 标签均为 ~reviewer~，经真实 ~authority.issue~ 与 ~authority.role_switch~ 代码路径为 ~Principal::Agent(C)~ 发放活跃的 ~source=builtin, preset=Executor~ 新授权，再用 P 的有效运行能力调用 ~agent.list~ / ~torcho agent ls~
+- *THEN* C 行的 ~role~ 在 JSON 中为 ~"executor"~、人读 ROLE 列为 ~executor~，不显示 ~reviewer~；查询前后 ~authorities.json~ 字节与权限快照完全不变
+
+*** Scenario: Ambiguous or unmapped current role grants report null without fallback
+- *WHEN* 子代理 C 同时存在显示 ~reviewer~ 的旧 ~Run.work_role~/批次/标签，而当前活跃角色授权依次为内建 ~preset=Verifier~、自定义带 base 模板（如 ~CustomExec~）、无 base 自定义模板（~preset=None, source=dispatch_inline_json~），或多张预设不同的活跃角色授权
+- *THEN* 上述每种情况的 ~role~ 均为 JSON ~null~、人读 ~-~，绝不回退显示 ~reviewer~ 或从权限规则集合推断名字
+
+*** Scenario: Inactive role grant history fork grants and permission tier never pose as current role
+- *WHEN* 多个旧 ~work_role=reviewer~ 子代理分别只有已撤销或已过期的内建角色授权、或仅持有 ~source=fork:...~ 继承授权、或完全无角色授权但 ~Run~ 只有 ~role="reviewer"~ 权限层级而 ~work_role~ 缺失、或完全无角色授权且 ~Run.work_role="planner"~
+- *THEN* 前两者与仅有权限层级者 ~role~ 均为 ~null~/~-~，继承授权者与无授权者的 ~work_role~ 按契约回退为 ~planner~；读取授权表失败时按既有类型化错误上抛而不返回历史猜测值
 
 ** Requirement: Extra field options compose additively and use authoritative handles
 ~--workspace~、~--parent~、~--run~ 显式布尔选项 SHALL 只按固定顺序向默认列后追加选中的 ~WORKSPACE~/~PARENT~/~RUN~ 列与对应 JSON 键（选中无值为 ~null~/~-~，未选不出现），不改变行集合与顺序：~workspace~ 取绑定工作区的 ~name~，~parent~ 取 ~parent_agent_uuid~ 对应 ~AgentRow.handle~，~run~ 取关联的权威 ~NodeRow.handle~（队首 ~node_queue~、最新批次项 ~node_uuid~ 或关联 ~Run.run_id~ 顺序解析）。三者均 SHALL NOT 回退为 UUID 或其前缀。
