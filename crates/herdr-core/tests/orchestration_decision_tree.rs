@@ -56,7 +56,6 @@ fn seed(s: &Session, state: Option<Value>) {
                     attempt: 1,
                     queue_reservation: None,
                     wait: None,
-                    acceptance_gate: Some("cargo test".into()),
                     code_writers: Default::default(),
                     deterministic_receipt: None,
                     decision_cursor: None,

@@ -1,5 +1,5 @@
 use super::*;
-use crate::orchestration::core_sm::{AgentWindowMode, KIND_OWNER_REQUIRED, QueueReservation};
+use crate::orchestration::core_sm::{AgentWindowMode, QueueReservation};
 use crate::orchestration::sandbox::EnforcementState;
 
 fn sample_node(id: &str, state: NodeState, reserved: bool) -> NodeRow {
@@ -11,7 +11,6 @@ fn sample_node(id: &str, state: NodeState, reserved: bool) -> NodeRow {
         attempt: 0,
         queue_reservation: reserved.then(|| QueueReservation { agent_uuid: "a1".into(), admission_id: "adm-1".into() }),
         wait: None,
-        acceptance_gate: Some("cargo test".into()),
         code_writers: BTreeSet::new(),
         deterministic_receipt: None,
         decision_cursor: None,
@@ -80,7 +79,7 @@ fn group_creation_requires_acceptance_gate_for_claim_board_and_best_of_n() {
 }
 
 #[test]
-fn waiting_group_never_wakes_and_active_delivery_respects_joined_seq_and_sender() {
+fn active_delivery_respects_joined_seq_and_sender() {
     let mut group = create_group(CreateGroupSpec {
         group_uuid: "g1".into(),
         mode: GroupMode::ClaimBoard,
@@ -97,7 +96,6 @@ fn waiting_group_never_wakes_and_active_delivery_respects_joined_seq_and_sender(
         &GroupMessage { message_id: "m1".into(), sender_agent_uuid: "owner".into(), seq: 5, pointer: "log://1".into() },
     )
     .unwrap();
-    assert!(!active_plan.wake_group);
     assert_eq!(active_plan.deliveries.len(), 1);
     assert_eq!(active_plan.deliveries[0].recipient_agent_uuid, "w1");
 
@@ -107,19 +105,6 @@ fn waiting_group_never_wakes_and_active_delivery_respects_joined_seq_and_sender(
     )
     .unwrap();
     assert_eq!(later_plan.deliveries.len(), 2);
-
-    group.state = GroupState::Waiting;
-    let waiting_plan = plan_group_message(
-        &group,
-        &GroupMessage { message_id: "m3".into(), sender_agent_uuid: "w1".into(), seq: 7, pointer: "log://3".into() },
-    )
-    .unwrap();
-    assert!(!waiting_plan.wake_group);
-    assert!(waiting_plan.deliveries.is_empty());
-
-    assert_eq!(wake_group(&mut group, "w1").unwrap_err().kind, KIND_OWNER_REQUIRED);
-    wake_group(&mut group, "owner").unwrap();
-    assert_eq!(group.state, GroupState::Active);
 }
 
 #[test]

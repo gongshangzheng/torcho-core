@@ -12,6 +12,7 @@ use crate::orchestration::run::{ClaimSnapshot, Run};
 use std::collections::BTreeSet;
 
 struct RetargetPlan {
+    run_uuid: String,
     agent_uuid: String,
     agent_handle: String,
     node_uuid: String,
@@ -29,7 +30,8 @@ async fn rollback_retarget(core: &Core, plan: &RetargetPlan) -> Result<(), RpcEr
     {
         let mut st = core.lock();
         st.orchestration.core.state_mut().nodes.remove(&plan.node_uuid);
-        st.orchestration.runs.runs.remove(&(plan.agent_uuid.clone(), plan.attempt));
+        st.orchestration.core.state_mut().runs.remove(&plan.run_uuid);
+        st.orchestration.runs.runs.remove(&(plan.run_uuid.clone(), plan.attempt));
         match &plan.previous_agent {
             Some(agent) => {
                 st.orchestration.core.state_mut().agents.insert(plan.agent_uuid.clone(), agent.clone());
@@ -159,7 +161,7 @@ pub(in crate::api) async fn run_retarget(
                 .runs
                 .runs
                 .values()
-                .filter(|run| !run.state.is_terminal() && run.run_id != agent_uuid)
+                .filter(|run| !run.state.is_terminal() && run.agent_uuid != agent_uuid)
                 .filter(|run| {
                     (agent_worktree.is_some() && run.workspace_id == agent_worktree)
                         || match (&run.claim, &claim) {
@@ -177,7 +179,7 @@ pub(in crate::api) async fn run_retarget(
                 .runs
                 .runs
                 .values()
-                .filter(|run| run.run_id == agent_uuid)
+                .filter(|run| run.agent_uuid == agent_uuid)
                 .max_by_key(|run| run.attempt);
             let previous_work_role =
                 previous.and_then(|run| run.work_role.as_deref()).and_then(|word| WorkRole::parse(word).ok());
@@ -258,6 +260,7 @@ pub(in crate::api) async fn run_retarget(
                 )
             })?;
         let node_uuid = crate::platform::random_hex();
+        let run_uuid = crate::platform::random_hex();
         let node_handle = st.orchestration.core.allocate_node_handle();
         let admission_id = format!("retarget:{node_uuid}");
         let (token, digest) = crate::orchestration::identity::mint_capability();
@@ -273,7 +276,9 @@ pub(in crate::api) async fn run_retarget(
             + 1;
         let task = record_task.clone();
         let mut record = Run {
-            run_id: agent_uuid.clone(),
+            run_id: run_uuid.clone(),
+            node_uuid: node_uuid.clone(),
+            agent_uuid: agent_uuid.clone(),
             attempt: other_attempt,
             state: NodeState::Pending,
             wait: None,
@@ -354,7 +359,6 @@ pub(in crate::api) async fn run_retarget(
                     admission_id: admission_id.clone(),
                 }),
                 wait: None,
-                acceptance_gate: (!p.accept.is_empty()).then(|| p.accept.join(" && ")),
                 code_writers: if work_role.writes_code() {
                     BTreeSet::from([agent_uuid.clone()])
                 } else {
@@ -363,13 +367,14 @@ pub(in crate::api) async fn run_retarget(
                 deterministic_receipt: None,
                 decision_cursor: None,
             })?;
-            let _ = &admission_id;
+            st.orchestration.core.put_run(record.clone())?;
             st.orchestration.runs.put(record)?;
             Ok(())
         })();
         if let Err(error) = inserted {
             st.orchestration.core.state_mut().nodes.remove(&node_uuid);
-            st.orchestration.runs.runs.remove(&(agent_uuid.clone(), other_attempt));
+            st.orchestration.core.state_mut().runs.remove(&run_uuid);
+            st.orchestration.runs.runs.remove(&(run_uuid.clone(), other_attempt));
             st.orchestration.runs.mark_dirty();
             st.orchestration.save_dirty();
             let rollback = decision::restore_lease_credential(
@@ -381,6 +386,7 @@ pub(in crate::api) async fn run_retarget(
         }
         st.orchestration.save_dirty();
         RetargetPlan {
+            run_uuid,
             state_dir: core.paths.state.clone(),
             previous_lease,
             previous_agent: st.orchestration.core.state().agents.get(&agent_uuid).cloned(),
@@ -425,14 +431,14 @@ pub(in crate::api) async fn run_retarget(
         let transitions = (|| -> Result<(), RpcError> {
             crate::orchestration::run::transition::apply(
                 &mut st.orchestration.runs,
-                &plan.agent_uuid,
+                &plan.run_uuid,
                 plan.attempt,
                 NodeEvent::DependenciesSatisfied,
                 &observed,
             )?;
             crate::orchestration::run::transition::apply(
                 &mut st.orchestration.runs,
-                &plan.agent_uuid,
+                &plan.run_uuid,
                 plan.attempt,
                 NodeEvent::Activate,
                 &crate::orchestration::run::transition::Observed {
@@ -480,9 +486,9 @@ pub(in crate::api) async fn run_retarget(
         let record = st
             .orchestration
             .runs
-            .get(&plan.agent_uuid, plan.attempt)
+            .get(&plan.run_uuid, plan.attempt)
             .cloned()
-            .ok_or_else(|| crate::orchestration::run::transition::not_found(&plan.agent_uuid, plan.attempt))?;
+            .ok_or_else(|| crate::orchestration::run::transition::not_found(&plan.run_uuid, plan.attempt))?;
         run_view_in_state(Some(&st), &record)
     };
     Ok(DelegateResult {

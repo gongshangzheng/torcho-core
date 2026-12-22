@@ -193,7 +193,6 @@ fn supervision_manual_documents_minimal_state_machine_actions() {
         "torcho decision status",
         "torcho group create",
         "torcho group claim",
-        "torcho group wake",
         "torcho group send",
         "torcho group join",
         "torcho group roster",

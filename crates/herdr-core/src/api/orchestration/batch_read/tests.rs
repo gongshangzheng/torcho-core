@@ -12,8 +12,10 @@ use std::collections::BTreeMap;
 
 fn run(id: &str) -> RunSnapshot {
     RunSnapshot {
+        run_uuid: format!("run-{id}"),
         node_uuid: id.into(),
         agent_uuid: format!("agent-{id}"),
+        decision_pending: None,
         worktree_uuid: Some(format!("worktree-{id}")),
         attempt: 1,
         state: "verifying".into(),
@@ -26,7 +28,11 @@ fn run(id: &str) -> RunSnapshot {
         output_summary: None,
         failure_reason: None,
         full: RunView {
-            run_id: id.into(),
+            run_id: format!("run-{id}"),
+            run_uuid: Some(format!("run-{id}")),
+            node_uuid: Some(id.into()),
+            agent_uuid: Some(format!("agent-{id}")),
+            decision_pending: None,
             attempt: 1,
             state: "verifying".into(),
             role: "worker".into(),
@@ -202,7 +208,8 @@ fn run_snapshots_come_from_latest_attempt_and_new_entity_rows() {
     older.attempt = 1;
     older.task.title = Some("first".into());
     let run_id = older.run_id.clone();
-    st.orchestration.runs.runs.insert((run_id.clone(), older.attempt), older);
+    let node_uuid = older.node_uuid.clone();
+    st.orchestration.runs.runs.insert((run_id.clone(), older.attempt), older.clone());
     let mut newer = sample_record(NodeState::Verifying);
     newer.attempt = 2;
     newer.task.title = Some("second".into());
@@ -210,27 +217,26 @@ fn run_snapshots_come_from_latest_attempt_and_new_entity_rows() {
     st.orchestration
         .core
         .insert_node(NodeRow {
-            node_uuid: run_id.clone(),
+            node_uuid: node_uuid.clone(),
             handle: "node-1".into(),
             revision: 7,
             state: NodeState::Verifying,
             attempt: 2,
             queue_reservation: None,
             wait: None,
-            acceptance_gate: None,
             code_writers: Default::default(),
             deterministic_receipt: None,
             decision_cursor: None,
         })
         .unwrap();
-    let mut worker = agent("renamed-agent", AgentState::Active, Some("wt-1"));
+    let mut worker = agent(&older.agent_uuid, AgentState::Active, Some("wt-1"));
     worker.terminal_address = Some("t7".into());
     st.orchestration.core.insert_agent(worker).unwrap();
 
     let snapshots = run_snapshots(&st);
     let snapshot = &snapshots[&run_id];
-    assert_eq!(snapshot.node_uuid, run_id);
-    assert_eq!(snapshot.agent_uuid, "renamed-agent");
+    assert_eq!(snapshot.node_uuid, node_uuid);
+    assert_eq!(snapshot.agent_uuid, older.agent_uuid);
     assert_eq!(snapshot.worktree_uuid.as_deref(), Some("wt-1"));
     assert_eq!(snapshot.attempt, 2);
     assert_eq!(snapshot.state, "verifying");

@@ -9,15 +9,55 @@ pub const TOKEN: &str = "00112233445566778899aabbccddeeff00112233445566778899aab
 pub const LEAF_ID: &str = "22222222-2222-4222-8222-222222222222";
 
 pub fn encode_core_state(rows: &[Value]) -> Vec<u8> {
-    let mut executions = serde_json::Map::new();
+    let mut runs = serde_json::Map::new();
+    let mut nodes = serde_json::Map::new();
+    let mut agents = serde_json::Map::new();
     for row in rows {
-        let id = row["run_id"].as_str().unwrap_or_default();
+        let id = row["run_id"].as_str().or_else(|| row["run_uuid"].as_str()).unwrap_or_default().to_string();
         let attempt = row["attempt"].as_u64().unwrap_or(1);
-        executions.insert(format!("{id}:{attempt}"), row.clone());
+        let node_uuid = row["node_uuid"].as_str().map(str::to_string).unwrap_or_else(|| format!("node-{id}"));
+        let agent_uuid = row["agent_uuid"].as_str().map(str::to_string).unwrap_or_else(|| format!("agent-{id}"));
+        let state = row["state"].as_str().unwrap_or("active");
+        let node_state = match state {
+            "pending" | "ready" | "active" | "waiting" | "verifying" | "completed" | "failed" | "cancelled" => state,
+            "verified" => "completed",
+            _ => "active",
+        };
+        let mut normalized = row.clone();
+        if let Some(object) = normalized.as_object_mut() {
+            object.insert("run_uuid".into(), json!(id));
+            object.insert("node_uuid".into(), json!(node_uuid));
+            object.insert("agent_uuid".into(), json!(agent_uuid));
+        }
+        runs.insert(id.clone(), normalized);
+        nodes.insert(
+            node_uuid.clone(),
+            json!({
+                "node_uuid": node_uuid,
+                "handle": format!("node-{}", &id[..id.len().min(8)]),
+                "revision": 0,
+                "state": node_state,
+                "attempt": attempt,
+                "code_writers": [],
+            }),
+        );
+        agents.insert(
+            agent_uuid.clone(),
+            json!({
+                "agent_uuid": agent_uuid,
+                "handle": format!("worker-{}", &id[..id.len().min(8)]),
+                "display_name": "worker",
+                "revision": 0,
+                "state": "ready",
+                "window_mode": "visible",
+            }),
+        );
     }
     serde_json::to_vec_pretty(&json!({
-        "format_version": 3,
-        "executions": executions,
+        "format_version": 4,
+        "runs": runs,
+        "nodes": nodes,
+        "agents": agents,
     }))
     .expect("encode core-state.json")
 }
@@ -256,7 +296,7 @@ pub fn seed(s: &Session, state: &str, acceptance: &[String]) -> Value {
 pub fn stored(s: &Session) -> Value {
     let file = std::fs::read(s.root.join("state/herdr-core/test/orchestration/core-state.json")).unwrap();
     let parsed: Value = serde_json::from_slice(&file).unwrap();
-    parsed["executions"].as_object().and_then(|m| m.values().next().cloned()).unwrap_or(Value::Null)
+    parsed["runs"].as_object().and_then(|m| m.values().next().cloned()).unwrap_or(Value::Null)
 }
 
 pub fn delegate_call(conn: &mut super::Conn, id: u64, params: Value) -> Value {

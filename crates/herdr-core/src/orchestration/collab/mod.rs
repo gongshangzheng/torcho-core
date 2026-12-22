@@ -4,9 +4,9 @@
 //! single-line (`<= 120` chars) contextual CLI selection prompt formatter.
 
 use crate::orchestration::core_sm::{
-    AgentRow, AgentState, CollaborationSignals, GroupEvent, GroupMode, GroupRow, GroupState, KIND_ACCEPTANCE_REQUIRED,
+    AgentRow, AgentState, CollaborationSignals, GroupMode, GroupRow, GroupState, KIND_ACCEPTANCE_REQUIRED,
     KIND_INVALID_TRANSITION, KIND_RESERVATION_CONFLICT, NodeRow, NodeState, SelectionRecommendation,
-    evaluate_collaboration_selection, transition_group, validate_group_creation,
+    evaluate_collaboration_selection, validate_group_creation,
 };
 use crate::rpc::RpcError;
 use schemars::JsonSchema;
@@ -92,22 +92,8 @@ pub fn create_group(spec: CreateGroupSpec) -> Result<GroupRow, RpcError> {
 }
 
 pub fn join_member(group: &mut GroupRow, agent_uuid: &str, current_seq: u64) -> Result<(), RpcError> {
-    if group.state == GroupState::Archived {
-        return Err(RpcError::new(
-            KIND_INVALID_TRANSITION,
-            format!("archived group {} cannot accept new members", group.group_uuid),
-            "create a new Active group before joining members",
-        ));
-    }
     group.member_agent_uuids.insert(agent_uuid.to_string());
     group.joined_seq.entry(agent_uuid.to_string()).or_insert(current_seq);
-    group.revision = group.revision.saturating_add(1);
-    Ok(())
-}
-
-pub fn wake_group(group: &mut GroupRow, actor_agent_uuid: &str) -> Result<(), RpcError> {
-    let next = transition_group(group.state, GroupEvent::Wake, actor_agent_uuid, &group.owner_agent_uuid)?;
-    group.state = next;
     group.revision = group.revision.saturating_add(1);
     Ok(())
 }
@@ -132,23 +118,12 @@ pub struct PlannedDelivery {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GroupMessagePlan {
     pub history_entry: String,
-    pub wake_group: bool,
     pub deliveries: Vec<PlannedDelivery>,
 }
 
-/// Plans post-commit `DeliverMessage` intents while keeping `Waiting` Groups silent.
+/// Plans post-commit `DeliverMessage` intents for the Active group.
 pub fn plan_group_message(group: &GroupRow, msg: &GroupMessage) -> Result<GroupMessagePlan, RpcError> {
-    if group.state == GroupState::Archived {
-        return Err(RpcError::new(
-            KIND_INVALID_TRANSITION,
-            format!("archived group {} rejects new messages", group.group_uuid),
-            "inspect archived history instead of appending new messages",
-        ));
-    }
     let history_entry = format!("{}:{}:{}", group.group_uuid, msg.seq, msg.pointer);
-    if group.state == GroupState::Waiting {
-        return Ok(GroupMessagePlan { history_entry, wake_group: false, deliveries: Vec::new() });
-    }
     let deliveries = group
         .member_agent_uuids
         .iter()
@@ -162,7 +137,7 @@ pub fn plan_group_message(group: &GroupRow, msg: &GroupMessage) -> Result<GroupM
             history_ref: history_entry.clone(),
         })
         .collect();
-    Ok(GroupMessagePlan { history_entry, wake_group: false, deliveries })
+    Ok(GroupMessagePlan { history_entry, deliveries })
 }
 
 pub fn validate_claim_board_claim(group: &GroupRow, node: &NodeRow, claimant_agent_uuid: &str) -> Result<(), RpcError> {

@@ -2,6 +2,7 @@ use super::*;
 
 struct IdleRun {
     run_id: String,
+    agent_uuid: String,
     attempt: u32,
     workspace_path: String,
     common_dir: String,
@@ -37,7 +38,19 @@ pub(in crate::api) async fn run_list(core: Ctx<'_>, p: RunListParams) -> Result<
             .runs
             .runs
             .values()
-            .filter(|r| state.is_none_or(|s| r.state.name() == s))
+            .filter(|r| {
+                state.is_none_or(|wanted| {
+                    st.orchestration
+                        .core
+                        .state()
+                        .nodes
+                        .get(&r.node_uuid)
+                        .map(|node| node.state)
+                        .unwrap_or(r.state)
+                        .name()
+                        == wanted
+                })
+            })
             .filter(|r| run_id.is_none_or(|id| r.run_id == id))
             .filter(|r| !p.handover || crate::orchestration::run::is_pending_handover(r, &st.orchestration.workspaces))
             .collect();
@@ -50,6 +63,7 @@ pub(in crate::api) async fn run_list(core: Ctx<'_>, p: RunListParams) -> Result<
             if state.is_some_and(|wanted| wanted != node.state.name())
                 || run_id.is_some_and(|wanted| wanted != node.node_uuid)
                 || views.iter().any(|view| view.run_id == node.node_uuid)
+                || st.orchestration.core.state().runs.values().any(|run| run.node_uuid == node.node_uuid)
             {
                 continue;
             }
@@ -63,7 +77,7 @@ pub(in crate::api) async fn run_list(core: Ctx<'_>, p: RunListParams) -> Result<
                 .core
                 .state()
                 .agents
-                .get(&record.run_id)
+                .get(&record.agent_uuid)
                 .is_some_and(|agent| agent.state == crate::orchestration::core_sm::AgentState::Idle);
             if !idle || !record.state.is_terminal() {
                 continue;
@@ -78,11 +92,11 @@ pub(in crate::api) async fn run_list(core: Ctx<'_>, p: RunListParams) -> Result<
                 .as_deref()
                 .and_then(|id| st.orchestration.core.state().worktree_bindings.get(id));
             let other_holder = st.orchestration.core.state().agents.values().any(|other| {
-                other.agent_uuid != record.run_id
+                other.agent_uuid != record.agent_uuid
                     && record.workspace_id.is_some()
                     && other.worktree_uuid == record.workspace_id
             });
-            let lease_unique = lease_holder.is_some_and(|holder| holder == &record.run_id) && !other_holder;
+            let lease_unique = lease_holder.is_some_and(|holder| holder == &record.agent_uuid) && !other_holder;
             let write_domain_clear = !st.orchestration.runs.runs.values().any(|active| {
                 if active.state.is_terminal() || active.run_id == record.run_id {
                     return false;
@@ -102,6 +116,7 @@ pub(in crate::api) async fn run_list(core: Ctx<'_>, p: RunListParams) -> Result<
             });
             idle_runs.push(IdleRun {
                 run_id: record.run_id.clone(),
+                agent_uuid: record.agent_uuid.clone(),
                 attempt: record.attempt,
                 workspace_path: workspace.path.clone(),
                 common_dir: workspace.common_dir.clone(),
@@ -148,6 +163,7 @@ pub(in crate::api) async fn run_list(core: Ctx<'_>, p: RunListParams) -> Result<
             })
             .map(|(candidate, observation)| crate::orchestration::retarget::CandidateFacts {
                 run_id: candidate.run_id.clone(),
+                agent_uuid: candidate.agent_uuid.clone(),
                 attempt: candidate.attempt,
                 changed_paths: observation.changed_paths.clone(),
                 hot_dirs: observation.hot_dirs.clone(),
@@ -159,6 +175,7 @@ pub(in crate::api) async fn run_list(core: Ctx<'_>, p: RunListParams) -> Result<
             .into_iter()
             .map(|candidate| crate::api::types::ReuseCandidateView {
                 run_id: candidate.run_id,
+                agent_uuid: candidate.agent_uuid,
                 attempt: candidate.attempt,
                 score: candidate.score,
                 matched_paths: candidate.matched_paths,
@@ -197,19 +214,44 @@ pub(in crate::api) async fn run_wait(core: Ctx<'_>, p: RunWaitParams) -> Result<
         {
             let st = core.lock();
             let record = get_run(&st, &p.run_id, p.attempt)?;
+            let node_state = st
+                .orchestration
+                .core
+                .state()
+                .nodes
+                .get(&record.node_uuid)
+                .map(|node| node.state)
+                .unwrap_or(record.state);
             let chain_complete = record.chain.as_ref().is_some_and(|chain| chain.completed_ms.is_some());
             let ended = matches!(
-                record.state,
+                node_state,
                 NodeState::Completed | NodeState::Failed | NodeState::Cancelled | NodeState::Waiting
             ) || chain_complete
                 || (record.chain.is_none()
                     && record.is_long_lived()
                     && record.rounds.last().is_some_and(|r| Some(r.round) != start_round));
             if ended || std::time::Instant::now() >= deadline {
+                let view = run_view_in_state(Some(&st), &record);
+                let decision_pending = view.decision_pending.clone();
+                let wait = st
+                    .orchestration
+                    .core
+                    .state()
+                    .nodes
+                    .get(&record.node_uuid)
+                    .and_then(|node| node.wait.as_ref())
+                    .or(record.wait.as_ref());
+                let wait_reason = match &decision_pending {
+                    Some(pending) => Some(format!("decision_pending: {}/{}", pending.tree_id, pending.question_id)),
+                    None => wait.map(|wait| wait.wait_reason.clone()),
+                };
                 return Ok(RunWaitResult {
                     chain_progress: super::chain_progress_view(&record),
-                    run: run_view(&record),
+                    run: view,
                     ended,
+                    wait_reason: wait_reason.clone(),
+                    reason: wait_reason,
+                    decision_pending,
                 });
             }
         }
@@ -259,15 +301,24 @@ pub(in crate::api) async fn run_kill(core: Ctx<'_>, p: RunIdParams) -> Result<Ru
                 crate::orchestration::core_sm::NodeEvent::Cancel,
                 &observed,
             );
-            if let Some(node) = st.orchestration.core.state_mut().nodes.get_mut(&p.run_id) {
+            if let Some(node) = st.orchestration.core.state_mut().nodes.get_mut(&record.node_uuid) {
                 let _ = crate::orchestration::core_sm::apply_node_event(
                     node,
                     crate::orchestration::core_sm::NodeEvent::Cancel,
                     &crate::orchestration::core_sm::NodeTransitionContext::default(),
                 );
             }
-            if let Some(agent) = st.orchestration.core.state_mut().agents.get_mut(&p.run_id) {
-                agent.state = crate::orchestration::core_sm::AgentState::Retired;
+            if let Some(agent) = st.orchestration.core.state_mut().agents.get_mut(&record.agent_uuid)
+                && let Ok(transition) = crate::orchestration::core_sm::transition_agent(
+                    agent.state,
+                    crate::orchestration::core_sm::AgentEvent::Retire,
+                    &crate::orchestration::core_sm::AgentTransitionContext::default(),
+                )
+            {
+                if transition.clear_queue {
+                    agent.node_queue.clear();
+                }
+                agent.state = transition.next_state;
                 agent.revision = agent.revision.saturating_add(1);
             }
             st.orchestration.runs.mark_dirty();

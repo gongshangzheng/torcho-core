@@ -340,9 +340,6 @@ methods! { Ctx<'_>;
     "group.claim" => orchestration::group_claim, GroupClaimParams => GroupClaimResult,
         "Claim a Ready claim_board leaf after affinity and permission checks via atomic Admission CAS. Requires coordinator credentials.",
         errors ["role_denied", "not_found", "affinity_mismatch", "acceptance_required", "reservation_conflict", "revision_conflict", "invalid_transition", "internal"];
-    "group.wake" => orchestration::group_wake, GroupWakeParams => GroupView,
-        "Wake a Waiting Group as owner_agent_uuid only. Requires coordinator credentials.",
-        errors ["role_denied", "not_found", "owner_required", "invalid_transition", "internal"];
     "handoff.request" => orchestration::handoff_request, HandoffRequestParams => crate::orchestration::core_store::HandoffTransaction,
         "Request an exclusive agent handoff, persist it, then stop the source terminal if it is live. Requires coordinator credentials.",
         errors ["role_denied", "permission_denied", "not_found", "invalid_params", "revision_conflict", "reservation_conflict", "invalid_transition", "internal"];
@@ -993,6 +990,11 @@ fn batch_view(st: &crate::runtime::State, record: &crate::orchestration::batch::
             .items
             .iter()
             .map(|item| BatchItemView {
+                run_uuid: item
+                    .node_uuid
+                    .as_deref()
+                    .and_then(|node| state.runs.values().filter(|run| run.node_uuid == node).max_by_key(|run| run.attempt))
+                    .map(|run| run.run_id.clone()),
                 task: item.task.clone(),
                 target: item.target.clone(),
                 node_uuid: item.node_uuid.clone(),

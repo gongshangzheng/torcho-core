@@ -57,6 +57,8 @@
   的工作区。
 - *~torcho ls~ / ~get~ / ~wait~ / ~decision~ / ~report~*：
   读取运行状态、等待收敛、记录人工裁定与报告处置、按门禁收割与关闭记录。
+  运行以独立 ~run_uuid~ 寻址，记录显式引用 ~node_uuid~ 与 ~agent_uuid~；
+  未决决策在 ~get~ 与 ~wait~ 中报告为 ~decision_pending~ 并给出当前问题与 ~pending_hint~。
   一次委派 RPC 可用有序 ~steps~ 提交 2 至 16 步
   任务链：整条链共享一个终端、工作区与角色，每步单独声明任务、写域、
   验收与提示并保存证据；步骤由核心随 OSC 7501 回合推进，失败停放后 ~retry~

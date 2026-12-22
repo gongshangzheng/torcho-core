@@ -19,8 +19,10 @@ pub struct Items<T> {
 
 #[derive(Serialize, JsonSchema, Clone, Debug)]
 pub struct RunSnapshot {
+    pub run_uuid: String,
     pub node_uuid: String,
     pub agent_uuid: String,
+    pub decision_pending: Option<crate::api::types::DecisionPendingView>,
     pub worktree_uuid: Option<String>,
     pub attempt: u32,
     pub state: String,
@@ -45,6 +47,7 @@ pub struct RunItem {
 
 #[derive(Serialize, JsonSchema, Clone, Debug)]
 pub struct RunMinimal {
+    pub run_uuid: String,
     pub node_uuid: String,
     pub agent_uuid: String,
     pub worktree_uuid: Option<String>,
@@ -84,6 +87,7 @@ pub fn run_get_batch(
             .into_iter()
             .map(|r| RunItem {
                 minimal: RunMinimal {
+                    run_uuid: r.run_uuid.clone(),
                     node_uuid: r.node_uuid.clone(),
                     agent_uuid: r.agent_uuid.clone(),
                     worktree_uuid: r.worktree_uuid.clone(),
@@ -106,6 +110,8 @@ pub fn run_get_batch(
 
 #[derive(Serialize, JsonSchema, Clone, Debug)]
 pub struct BatchItemView {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_uuid: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task: Option<BatchTaskIdentity>,
     #[serde(default)]
@@ -178,6 +184,7 @@ pub fn batch_get(
                     .items
                     .iter()
                     .map(|i| BatchItemView {
+                        run_uuid: None,
                         task: i.task.clone(),
                         target: i.target.clone(),
                         node_uuid: i.node_uuid.clone(),
@@ -317,7 +324,7 @@ pub fn run_read_batch(
 
 fn agent_for_run<'a>(st: &'a State, record: &Run) -> Option<&'a AgentRow> {
     let state = st.orchestration.core.state();
-    state.agents.get(&record.run_id).or_else(|| {
+    state.agents.get(&record.agent_uuid).or_else(|| {
         record
             .terminal
             .as_deref()
@@ -328,23 +335,22 @@ fn agent_for_run<'a>(st: &'a State, record: &Run) -> Option<&'a AgentRow> {
 fn run_snapshot(st: &State, record: &Run) -> RunSnapshot {
     let state = st.orchestration.core.state();
     let agent = agent_for_run(st, record);
-    let node_uuid = state
-        .nodes
-        .get(&record.run_id)
-        .map(|node| node.node_uuid.clone())
-        .or_else(|| agent.and_then(|agent| agent.node_queue.first().map(|entry| entry.node_uuid.clone())))
-        .unwrap_or_else(|| record.run_id.clone());
-    let revision = state.nodes.get(&node_uuid).map(|node| node.revision).unwrap_or(0);
-    let agent_uuid = agent.map(|agent| agent.agent_uuid.clone()).unwrap_or_else(|| record.run_id.clone());
+    let node = state.nodes.get(&record.node_uuid);
+    let node_uuid = record.node_uuid.clone();
+    let revision = node.map(|node| node.revision).unwrap_or(0);
+    let agent_uuid = record.agent_uuid.clone();
     let worktree_uuid = agent.and_then(|agent| agent.worktree_uuid.clone()).or_else(|| record.workspace_id.clone());
     let deterministic = state.deterministic_results.get(&node_uuid).cloned();
+    let decision_pending = node.and_then(|node| super::pending_decision(state, node));
     let full = super::run_view_in_state(Some(st), record);
     RunSnapshot {
+        run_uuid: record.run_id.clone(),
         node_uuid,
         agent_uuid,
+        decision_pending,
         worktree_uuid,
         attempt: record.attempt,
-        state: super::wire(&record.state),
+        state: node.map(|node| super::wire(&node.state)).unwrap_or_else(|| super::wire(&record.state)),
         revision,
         summary: record.task.title.clone(),
         outcome: deterministic.as_ref().map(|r| r.outcome.clone()),
@@ -379,9 +385,20 @@ pub(super) fn node_run_snapshot(st: &State, node: &crate::orchestration::core_sm
     let is_cmd = item.is_some_and(|item| {
         matches!(item.target, crate::orchestration::batch::BatchExecutionTarget::Cmd { .. })
     });
-    let acceptance = item.and_then(|item| item.effective.accept.clone()).into_iter().collect::<Vec<_>>();
+    let bound_run = state
+        .runs
+        .values()
+        .filter(|run| run.node_uuid == node.node_uuid && run.attempt == node.attempt)
+        .max_by_key(|run| run.attempt);
+    let acceptance = bound_run.map(|run| run.acceptance.clone()).unwrap_or_default();
+    let run_uuid = bound_run.map(|run| run.run_id.clone()).unwrap_or_else(|| node.node_uuid.clone());
+    let decision_pending = super::pending_decision(state, node);
     let full = RunView {
-        run_id: node.node_uuid.clone(),
+        run_id: run_uuid.clone(),
+        run_uuid: Some(run_uuid.clone()),
+        node_uuid: Some(node.node_uuid.clone()),
+        agent_uuid: agent.map(|agent| agent.agent_uuid.clone()),
+        decision_pending: decision_pending.clone(),
         attempt: node.attempt,
         state: node.state.name().to_string(),
         role: if is_cmd { "cmd".into() } else { "worker".into() },
@@ -417,8 +434,10 @@ pub(super) fn node_run_snapshot(st: &State, node: &crate::orchestration::core_sm
         failure_reason: deterministic.as_ref().and_then(|r| r.failure_reason.clone()),
     };
     RunSnapshot {
+        run_uuid,
         node_uuid: node.node_uuid.clone(),
         agent_uuid: agent.map(|agent| agent.agent_uuid.clone()).unwrap_or_default(),
+        decision_pending,
         worktree_uuid: item.and_then(|item| item.worktree_uuid.clone()),
         attempt: node.attempt,
         state: node.state.name().to_string(),
@@ -447,7 +466,9 @@ fn run_snapshots(st: &State) -> BTreeMap<String, RunSnapshot> {
     let mut snapshots: BTreeMap<String, RunSnapshot> =
         latest.into_iter().map(|(id, record)| (id.to_string(), run_snapshot(st, record))).collect();
     for node in st.orchestration.core.state().nodes.values() {
-        if snapshots.contains_key(&node.node_uuid) {
+        if snapshots.contains_key(&node.node_uuid)
+            || st.orchestration.core.state().runs.values().any(|run| run.node_uuid == node.node_uuid)
+        {
             continue;
         }
         snapshots.insert(node.node_uuid.clone(), node_run_snapshot(st, node));
@@ -470,6 +491,11 @@ pub fn batch_get_from_core(core: Ctx<'_>, store_id: &str, ids: &[String]) -> Res
     let state = st.orchestration.core.state();
     for view in &mut result.items {
         for item in &mut view.items {
+            item.run_uuid = item
+                .node_uuid
+                .as_deref()
+                .and_then(|node| state.runs.values().filter(|run| run.node_uuid == node).max_by_key(|run| run.attempt))
+                .map(|run| run.run_id.clone());
             item.node_handle =
                 item.node_uuid.as_deref().and_then(|id| state.nodes.get(id)).map(|node| node.handle.clone());
             item.agent_handle =

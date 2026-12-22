@@ -41,7 +41,6 @@ fn fixture() -> (
                 attempt: 0,
                 queue_reservation: None,
                 wait: None,
-                acceptance_gate: Some("test".into()),
                 code_writers: BTreeSet::new(),
                 deterministic_receipt: None,
                 decision_cursor: None,

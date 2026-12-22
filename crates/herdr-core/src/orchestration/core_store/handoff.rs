@@ -1,8 +1,8 @@
 use super::*;
 use crate::orchestration::authority::{AuthorityDomain, AuthorityStore};
 use crate::orchestration::core_sm::{
-    AgentWindowMode, KIND_PARENT_INTEGRITY, transition_handoff_release, transition_handoff_resume,
-    validate_handoff_intent,
+    AgentEvent, AgentTransitionContext, AgentWindowMode, KIND_PARENT_INTEGRITY, transition_agent,
+    transition_handoff_release, transition_handoff_resume, validate_handoff_intent,
 };
 use crate::orchestration::handoff::{
     HandoffAuditIntent, HandoffAuditRecord, HandoffMode, HandoffPhase, authorize_handoff, mode_a_compatible,
@@ -361,9 +361,10 @@ impl CoreStore {
         node.state = transition_handoff_release(node.state)?.next_state;
         node.queue_reservation = None;
         node.revision = node.revision.saturating_add(1);
+        let agent_transition = transition_agent(source.state, AgentEvent::Retire, &AgentTransitionContext::default())?;
         source.node_queue.clear();
         source.worktree_uuid = None;
-        source.state = AgentState::Retired;
+        source.state = agent_transition.next_state;
         source.revision = source.revision.saturating_add(1);
         self.state.worktree_bindings.remove(&req.worktree_uuid);
         h.record.phase = HandoffPhase::Released;

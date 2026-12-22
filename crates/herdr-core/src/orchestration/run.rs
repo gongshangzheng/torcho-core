@@ -1,6 +1,6 @@
 //! Persisted execution metadata attached to `core_sm::NodeState` (8 states),
-//! stored inside `core-state.json` (`CoreStateFile.executions`). Legacy
-//! 9-state `State`, `ParkKind`, and `runs.json` dual-write are retired.
+//! stored inside `core-state.json`'s `runs` table keyed by an independent
+//! `run_uuid` with explicit `node_uuid` and `agent_uuid` references.
 
 pub mod authority;
 pub mod authority_gate;
@@ -412,7 +412,10 @@ pub struct Handover {
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Run {
+    #[serde(rename = "run_uuid", alias = "run_id")]
     pub run_id: String,
+    pub node_uuid: String,
+    pub agent_uuid: String,
     pub attempt: u32,
     pub state: NodeState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -563,6 +566,10 @@ impl Table {
         self.dirty.swap(false, std::sync::atomic::Ordering::SeqCst)
     }
 
+    pub fn is_dirty(&self) -> bool {
+        self.dirty.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     pub fn mark_dirty(&self) {
         self.dirty.store(true, std::sync::atomic::Ordering::SeqCst);
     }
@@ -598,6 +605,15 @@ impl Table {
             ));
         }
         let key = (record.run_id.clone(), record.attempt);
+        if let Some(existing) = self.runs.get(&key)
+            && existing.acceptance != record.acceptance
+        {
+            return Err(crate::rpc::RpcError::new(
+                crate::orchestration::core_sm::KIND_INVALID_TRANSITION,
+                format!("run {} attempt {} acceptance is immutable", record.run_id, record.attempt),
+                "record attempt evidence without rewriting the admitted acceptance command",
+            ));
+        }
         if let Some(other) = self.live_binding(record.terminal.as_deref(), record.machine.as_deref(), Some(&key)) {
             return Err(crate::rpc::RpcError::new(
                 KIND_TERMINAL_BOUND,
@@ -668,6 +684,8 @@ pub(crate) fn sample_record(state: NodeState) -> Run {
     };
     Run {
         run_id: "0123456789abcdef01234567".into(),
+        node_uuid: "node-0123456789abcdef01234567".into(),
+        agent_uuid: "agent-0123456789abcdef01234567".into(),
         attempt: 1,
         state,
         wait,
@@ -701,6 +719,48 @@ pub(crate) fn sample_record(state: NodeState) -> Run {
         created_ms: 1000,
         updated_ms: 1000,
         history: Vec::new(),
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn seed_run_refs_for_test(
+    store: &mut crate::orchestration::core_store::CoreStore,
+    runs: &BTreeMap<(String, u32), Run>,
+) {
+    for run in runs.values() {
+        store
+            .insert_node(crate::orchestration::core_sm::NodeRow {
+                node_uuid: run.node_uuid.clone(),
+                handle: format!("node-{}", &run.node_uuid[..run.node_uuid.len().min(8)]),
+                revision: 0,
+                state: run.state,
+                attempt: run.attempt,
+                queue_reservation: None,
+                wait: run.wait.clone(),
+                code_writers: Default::default(),
+                deterministic_receipt: None,
+                decision_cursor: None,
+            })
+            .unwrap();
+        store
+            .insert_agent(crate::orchestration::core_sm::AgentRow {
+                agent_uuid: run.agent_uuid.clone(),
+                handle: format!("agent-{}", &run.agent_uuid[..run.agent_uuid.len().min(8)]),
+                display_name: "agent".into(),
+                revision: 0,
+                state: crate::orchestration::core_sm::AgentState::Ready,
+                parent_agent_uuid: None,
+                worktree_uuid: None,
+                node_queue: Vec::new(),
+                inbox: Vec::new(),
+                worktree_retention_intent_key: None,
+                revocation_epoch: 0,
+                sandbox_state: crate::orchestration::sandbox::EnforcementState::Disabled,
+                window_mode: crate::orchestration::core_sm::AgentWindowMode::Visible,
+                terminal_address: None,
+                session: None,
+            })
+            .unwrap();
     }
 }
 
@@ -739,11 +799,12 @@ mod tests {
         let mut table = Table::default();
         let stored = table.put(record).expect("stored");
         let mut store = CoreStore::empty();
-        store.sync_executions(&table.runs);
+        seed_run_refs_for_test(&mut store, &table.runs);
+        store.replace_runs(&table.runs);
         store.save(&dir).expect("save core-state.json");
 
         let reloaded = CoreStore::load(&dir).expect("reload");
-        let table2 = Table::from_executions(reloaded.executions_by_key()).expect("validate");
+        let table2 = Table::from_executions(reloaded.runs_by_key()).expect("validate");
         let again = table2.get("0123456789abcdef01234567", 1).expect("execution reloads");
         assert_eq!(again, &stored);
         assert_eq!(again.state, NodeState::Verifying);

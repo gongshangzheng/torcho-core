@@ -232,6 +232,7 @@ pub fn claims_overlap(left: &[String], right: &[String]) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CandidateFacts {
     pub run_id: String,
+    pub agent_uuid: String,
     pub attempt: u32,
     pub changed_paths: Vec<String>,
     pub hot_dirs: Vec<String>,
@@ -241,6 +242,7 @@ pub struct CandidateFacts {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReuseCandidate {
     pub run_id: String,
+    pub agent_uuid: String,
     pub attempt: u32,
     pub score: u32,
     pub matched_paths: Vec<String>,
@@ -262,6 +264,7 @@ pub fn rank_reuse_candidates(
             let must_new = task_must_new.or((candidate.rounds >= CONTEXT_ROUND_LIMIT).then_some("context_full"));
             ReuseCandidate {
                 run_id: candidate.run_id.clone(),
+                agent_uuid: candidate.agent_uuid.clone(),
                 attempt: candidate.attempt,
                 score,
                 matched_paths,
@@ -507,6 +510,7 @@ mod tests {
         let candidates = vec![
             CandidateFacts {
                 run_id: "far".into(),
+                agent_uuid: "agent-far".into(),
                 attempt: 1,
                 changed_paths: vec!["docs/guide.md".into()],
                 hot_dirs: vec!["docs".into()],
@@ -514,6 +518,7 @@ mod tests {
             },
             CandidateFacts {
                 run_id: "near".into(),
+                agent_uuid: "agent-near".into(),
                 attempt: 1,
                 changed_paths: vec!["crates/herdr-core/src/lib.rs".into(), "README.md".into()],
                 hot_dirs: vec!["crates/herdr-core".into(), ".".into()],

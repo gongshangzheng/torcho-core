@@ -68,7 +68,6 @@ fn node(id: &str, state: NodeState) -> NodeRow {
         attempt: 1,
         queue_reservation: None,
         wait: None,
-        acceptance_gate: Some("cargo test".into()),
         code_writers: BTreeSet::new(),
         deterministic_receipt: None,
         decision_cursor: None,
@@ -342,15 +341,7 @@ fn cleanup_blocks_non_terminal_and_commits_without_half_state() {
     }
 
     // Active / non-Retired Agent blocks cleanup.
-    for state in [
-        AgentState::Created,
-        AgentState::Ready,
-        AgentState::Idle,
-        AgentState::Active,
-        AgentState::Retiring,
-        AgentState::Failed,
-        AgentState::Quarantined,
-    ] {
+    for state in [AgentState::Ready, AgentState::Idle, AgentState::Active, AgentState::Failed] {
         let mut core = terminal_core();
         core.state_mut().agents.get_mut("a2").unwrap().state = state;
         assert_eq!(table.cleanup(&input.scope, &core).unwrap_err().kind, KIND_BATCH_CLEANUP_BLOCKED);

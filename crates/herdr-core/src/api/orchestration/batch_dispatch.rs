@@ -782,6 +782,101 @@ fn worktree_holdings(st: &crate::runtime::State) -> Vec<WorktreeHolding> {
         .collect()
 }
 
+fn stage_dispatch_run(
+    snapshot: &mut DispatchSnapshot,
+    graphs: &Graphs,
+    repo_id: &str,
+    claims: &BTreeMap<TaskKey, ClaimSnapshot>,
+    normalized_item: &batch::NormalizedBatchItem,
+    task: &Option<BatchTaskIdentity>,
+    node_uuid: &str,
+    agent_uuid: &str,
+    worktree_uuid: Option<&str>,
+    work_role: WorkRole,
+    attempt: u32,
+) -> Result<String, RpcError> {
+    let run_uuid = crate::platform::random_hex();
+    let (task_ref, claim) = match task {
+        Some(BatchTaskIdentity::OpenSpec { change, org_id }) => {
+            let claim = graphs
+                .get(change)
+                .and_then(|graph| graph.as_ref().ok())
+                .and_then(|facts| facts.leaves.iter().find(|leaf| leaf.id == *org_id))
+                .map(|leaf| ClaimSnapshot::from_graph(&graph::Claim::of(leaf)))
+                .unwrap_or_else(|| ClaimSnapshot::whole_repository(Vec::new(), Vec::new()));
+            (crate::orchestration::run::TaskRef::openspec(change, org_id), claim)
+        }
+        Some(BatchTaskIdentity::Direct { task_key }) => {
+            let key = TaskKey::Direct(task_key.clone());
+            let claim = normalized_item
+                .claim
+                .clone()
+                .or_else(|| claims.get(&key).cloned())
+                .unwrap_or_else(|| ClaimSnapshot::whole_repository(Vec::new(), Vec::new()));
+            (crate::orchestration::run::TaskRef::direct(task_key, normalized_item.effective.title.clone()), claim)
+        }
+        None => {
+            let label = if matches!(normalized_item.target, batch::BatchExecutionTarget::Cmd { .. }) {
+                "cmd"
+            } else {
+                "runtime"
+            };
+            (
+                crate::orchestration::run::TaskRef::direct(label, normalized_item.effective.title.clone()),
+                normalized_item
+                    .claim
+                    .clone()
+                    .unwrap_or_else(|| ClaimSnapshot::whole_repository(Vec::new(), Vec::new())),
+            )
+        }
+    };
+    let now = crate::runtime::now_ms();
+    let record = crate::orchestration::run::Run {
+        run_id: run_uuid.clone(),
+        node_uuid: node_uuid.to_string(),
+        agent_uuid: agent_uuid.to_string(),
+        attempt,
+        state: NodeState::Ready,
+        wait: None,
+        park_cause: None,
+        reclaim_policy: crate::orchestration::run::ReclaimPolicy::WhenDone,
+        survival: crate::orchestration::run::Survival::EphemeralParent,
+        role: if matches!(normalized_item.target, batch::BatchExecutionTarget::Cmd { .. }) {
+            "cmd".into()
+        } else {
+            "worker".into()
+        },
+        work_role: Some(work_role.name().into()),
+        task: task_ref,
+        acceptance: normalized_item.effective.accept.clone().map(|command| vec![command]).unwrap_or_default(),
+        machine: None,
+        terminal: None,
+        workspace_id: worktree_uuid.map(str::to_string),
+        repo_id: Some(repo_id.to_string()),
+        claim: Some(claim),
+        handover_claim_change: None,
+        capability_digest: None,
+        capability_generation: None,
+        bound_pid: None,
+        bound_started_ms: None,
+        parent_terminal: None,
+        parent_exited_ms: None,
+        handover: None,
+        evidence: Default::default(),
+        verify: None,
+        report: Default::default(),
+        rounds: Vec::new(),
+        chain: None,
+        last_exit: Default::default(),
+        outcome: None,
+        created_ms: now,
+        updated_ms: now,
+        history: Vec::new(),
+    };
+    snapshot.core.put_run(record)?;
+    Ok(run_uuid)
+}
+
 fn stage_entities(
     snapshot: &mut DispatchSnapshot,
     prepared: &mut PreparedBatch,
@@ -789,6 +884,8 @@ fn stage_entities(
     forks: &BTreeMap<usize, ForkPrepared>,
 ) -> Result<(Vec<admission::BatchItem>, Vec<AdmissionTx>), RpcError> {
     let normalized = batch::compute_content_fingerprint(&prepared.input.fingerprint_input())?;
+    let graphs = &prepared.graphs;
+    let repo_id = prepared.input.repo_id.clone();
     let mut items = Vec::with_capacity(prepared.input.items.len());
     let mut transactions = Vec::with_capacity(prepared.input.items.len());
     for (index, binding) in prepared.input.items.iter_mut().enumerate() {
@@ -807,6 +904,8 @@ fn stage_entities(
                 validate_cmd_target(&snapshot.core, &worktree_uuid, normalized_item.claim.as_ref(), &admission_id)?;
                 let node_uuid = crate::platform::random_hex();
                 let node_handle = snapshot.core.allocate_node_handle();
+                let agent_uuid = crate::platform::random_hex();
+                let agent_handle = snapshot.core.allocate_agent_handle("cmd")?;
                 snapshot.core.insert_node(NodeRow {
                     node_uuid: node_uuid.clone(),
                     handle: node_handle,
@@ -815,11 +914,40 @@ fn stage_entities(
                     attempt: 0,
                     queue_reservation: None,
                     wait: None,
-                    acceptance_gate: config.accept.clone(),
                     code_writers: BTreeSet::new(),
                     deterministic_receipt: None,
                     decision_cursor: None,
                 })?;
+                snapshot.core.insert_agent(AgentRow {
+                    agent_uuid: agent_uuid.clone(),
+                    handle: agent_handle,
+                    display_name: format!("cmd ({})", &agent_uuid[..agent_uuid.len().min(8)]),
+                    revision: 0,
+                    state: AgentState::Ready,
+                    parent_agent_uuid: None,
+                    worktree_uuid: None,
+                    node_queue: Vec::new(),
+                    inbox: Vec::new(),
+                    worktree_retention_intent_key: None,
+                    revocation_epoch: 0,
+                    sandbox_state: EnforcementState::Disabled,
+                    window_mode: AgentWindowMode::Headless,
+                    terminal_address: None,
+                    session: None,
+                })?;
+                stage_dispatch_run(
+                    snapshot,
+                    graphs,
+                    &repo_id,
+                    claims,
+                    normalized_item,
+                    &task,
+                    &node_uuid,
+                    &agent_uuid,
+                    Some(&worktree_uuid),
+                    WorkRole::Executor,
+                    0,
+                )?;
                 binding.node_uuid = Some(node_uuid);
                 binding.agent_uuid = None;
                 binding.attempt = Some(0);
@@ -855,7 +983,6 @@ fn stage_entities(
                     attempt: 0,
                     queue_reservation: None,
                     wait: None,
-                    acceptance_gate: config.accept.clone(),
                     code_writers: if work_role.writes_code() {
                         BTreeSet::from([agent_uuid.clone()])
                     } else {
@@ -864,6 +991,19 @@ fn stage_entities(
                     deterministic_receipt: None,
                     decision_cursor: None,
                 })?;
+                stage_dispatch_run(
+                    snapshot,
+                    graphs,
+                    &repo_id,
+                    claims,
+                    normalized_item,
+                    &task,
+                    &node_uuid,
+                    &agent_uuid,
+                    Some(&worktree_uuid),
+                    work_role,
+                    0,
+                )?;
                 binding.node_uuid = Some(node_uuid.clone());
                 binding.agent_uuid = Some(agent_uuid.clone());
                 binding.attempt = Some(0);
@@ -875,7 +1015,6 @@ fn stage_entities(
                     admission_id,
                     worktree_uuid: Some(worktree_uuid),
                 });
-                let _ = task;
             }
             batch::BatchExecutionTarget::Fork { .. } => {
                 let fork = forks.get(&index);
@@ -898,7 +1037,6 @@ fn stage_entities(
                     attempt: 0,
                     queue_reservation: None,
                     wait: None,
-                    acceptance_gate: config.accept.clone(),
                     code_writers: if work_role.writes_code() {
                         BTreeSet::from([agent_uuid.clone()])
                     } else {
@@ -924,6 +1062,19 @@ fn stage_entities(
                     terminal_address: None,
                     session: fork.map(|fork| fork.session.clone()),
                 })?;
+                stage_dispatch_run(
+                    snapshot,
+                    graphs,
+                    &repo_id,
+                    claims,
+                    normalized_item,
+                    &task,
+                    &node_uuid,
+                    &agent_uuid,
+                    worktree_uuid.as_deref(),
+                    work_role,
+                    0,
+                )?;
                 binding.node_uuid = Some(node_uuid.clone());
                 binding.agent_uuid = Some(agent_uuid.clone());
                 binding.attempt = Some(0);
@@ -935,7 +1086,6 @@ fn stage_entities(
                     admission_id,
                     worktree_uuid,
                 });
-                let _ = task;
             }
             batch::BatchExecutionTarget::New => {
                 let worktree_uuid = config
@@ -957,7 +1107,6 @@ fn stage_entities(
                     attempt: 0,
                     queue_reservation: None,
                     wait: None,
-                    acceptance_gate: config.accept.clone(),
                     code_writers: if work_role.writes_code() {
                         BTreeSet::from([agent_uuid.clone()])
                     } else {
@@ -983,6 +1132,19 @@ fn stage_entities(
                     terminal_address: None,
                     session: None,
                 })?;
+                stage_dispatch_run(
+                    snapshot,
+                    graphs,
+                    &repo_id,
+                    claims,
+                    normalized_item,
+                    &task,
+                    &node_uuid,
+                    &agent_uuid,
+                    Some(&worktree_uuid),
+                    work_role,
+                    0,
+                )?;
                 binding.node_uuid = Some(node_uuid.clone());
                 binding.agent_uuid = Some(agent_uuid.clone());
                 binding.worktree_uuid = Some(worktree_uuid.clone());
@@ -1398,7 +1560,10 @@ async fn dispatch_prepared_with_sample(
     };
     let (outcome, committed) = {
         let mut st = core.lock();
+        let current_runs = st.orchestration.runs.runs.clone();
+        st.orchestration.core.replace_runs(&current_runs);
         let previous = st.orchestration.core.clone();
+        let previous_runs = st.orchestration.runs.runs.clone();
         let mut snapshot = DispatchSnapshot { core: st.orchestration.core.clone() };
         let (items, transactions) = stage_entities(&mut snapshot, prepared, &request.claims, &request.forks)?;
         let context = AdmissionContext {
@@ -1417,8 +1582,11 @@ async fn dispatch_prepared_with_sample(
                 }
             }
             st.orchestration.core = next.core.clone();
+            st.orchestration.runs.runs = next.core.runs_by_key();
+            st.orchestration.runs.unreadable = None;
             if let Err(error) = st.orchestration.save_core_state() {
                 st.orchestration.core = previous.clone();
+                st.orchestration.runs.runs = previous_runs.clone();
                 return Err(error);
             }
             Ok(())

@@ -16,15 +16,18 @@ this guide.
 
 - A node moves through `pending`, `ready`, `active`, `waiting`,
   `verifying`, `completed`, `failed`, and `cancelled`.
-- An agent records its role, work role, terminal, workspace, and immutable
-  parent link.
+- A node, agent, and run carry independent UUIDs; a run reference names its
+  `node_uuid` and `agent_uuid`, while `run_uuid` addresses get, wait, and kill.
+  An agent records its role, work role, terminal, workspace, parent link, and
+  state (`ready`, `idle`, `active`, `failed`, `retired`).
 - A group is a mode-bound collaboration domain: `hierarchical`, `claim_board`,
   or `best_of_n`. `claim_board` and `best_of_n` require an objective
-  `--acceptance-gate`; only the owner may wake a waiting group, and claiming a
-  `claim_board` leaf checks affinity and permission.
+  `--acceptance-gate`, and claiming a `claim_board` leaf checks affinity and
+  permission. A group has only the `active` state.
 - A decision tree is acyclic and depth at most 3. A pending question keeps the
-  node in `Waiting(decision_pending)` and every answer or status response
-  carries one line:
+  node in `Waiting(decision_pending)`; get and wait responses expose
+  `decision_pending` with the tree, question, and pending hint, and every
+  answer or status response carries one line:
   `decision pending: <tree>/<question> (<depth>/<max>) | <prompt> | options: ... | expires_at=<ms>`.
 
 ## Task actions
@@ -101,8 +104,8 @@ this guide.
   --slug <slug>`, `torcho decision escalate --node <node> --owner <owner>
   --reason <text>`, `torcho decision tick`, and `torcho decision status --node
   <node>` drive static decisions.
-- Group lifecycle: `torcho group create --group <name> --mode hierarchical|claim_board|best_of_n --owner <agent_uuid>`,
-  `torcho group claim ...`, and `torcho group wake --group <name> --actor <agent_uuid>`.
+- Group lifecycle: `torcho group create --group <name> --mode hierarchical|claim_board|best_of_n --owner <agent_uuid>`
+  and `torcho group claim ...`.
 - Group board: `torcho group send <board> --author <name> --body <text>` posts a
   message, `torcho group join <board> --name <name>` joins,
   `torcho group roster <board>` reads the roster, `torcho group state <board> <name> <state>`

@@ -32,6 +32,7 @@ fn facts_of(runs: Vec<RunFact>) -> Facts {
 fn run_fact(id: &str, state: NodeState, change: &str, leaf: &str) -> RunFact {
     RunFact {
         run_id: id.into(),
+        agent_uuid: id.into(),
         attempt: 1,
         state,
         change: change.into(),
@@ -714,6 +715,8 @@ fn sample_run(change: &str, leaf: &str) -> crate::orchestration::run::Run {
     use crate::orchestration::run::{ClaimScope, ClaimSnapshot, ReclaimPolicy, Run, Survival, TaskRef};
     Run {
         run_id: "0123456789abcdef01234567".into(),
+        node_uuid: "node-0123456789abcdef01234567".into(),
+        agent_uuid: "agent-0123456789abcdef01234567".into(),
         attempt: 1,
         state: NodeState::Active,
         wait: None,
@@ -935,6 +938,7 @@ fn chain_conflict_checks_the_whole_claim_union_and_names_the_step() {
     let second = frozen(&["README.md"], &["shared-res"], "two");
     let fact = RunFact {
         run_id: "holderchain".into(),
+        agent_uuid: "holderchain-agent".into(),
         attempt: 1,
         state: NodeState::Active,
         change: String::new(),

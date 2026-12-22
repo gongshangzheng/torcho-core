@@ -86,11 +86,11 @@ fn run_json(s: &Session, run_id: &str) -> Value {
 
 fn stored_row(s: &Session, run_id: &str) -> Value {
     let file = std::fs::read(s.root.join("state/herdr-core/test/orchestration/core-state.json")).expect("core-state");
-    serde_json::from_slice::<Value>(&file).expect("core-state json")["executions"]
+    serde_json::from_slice::<Value>(&file).expect("core-state json")["runs"]
         .as_object()
-        .expect("executions")
+        .expect("runs")
         .values()
-        .find(|row| row["run_id"] == run_id)
+        .find(|row| row["run_uuid"] == run_id)
         .unwrap_or_else(|| panic!("no stored row for {run_id}"))
         .clone()
 }

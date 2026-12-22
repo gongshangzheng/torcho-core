@@ -82,14 +82,13 @@ pub enum NodeEvent {
     NormalTurnEnd,
     DeterministicCompleted,
     VerificationPassed,
-    VerificationFailed,
     Fail,
     Cancel,
     ExecutorLost,
 }
 
 impl NodeEvent {
-    pub const ALL: [NodeEvent; 11] = [
+    pub const ALL: [NodeEvent; 10] = [
         NodeEvent::DependenciesSatisfied,
         NodeEvent::Activate,
         NodeEvent::Block,
@@ -97,7 +96,6 @@ impl NodeEvent {
         NodeEvent::NormalTurnEnd,
         NodeEvent::DeterministicCompleted,
         NodeEvent::VerificationPassed,
-        NodeEvent::VerificationFailed,
         NodeEvent::Fail,
         NodeEvent::Cancel,
         NodeEvent::ExecutorLost,
@@ -112,7 +110,6 @@ impl NodeEvent {
             NodeEvent::NormalTurnEnd => "normal_turn_end",
             NodeEvent::DeterministicCompleted => "deterministic_completed",
             NodeEvent::VerificationPassed => "verification_passed",
-            NodeEvent::VerificationFailed => "verification_failed",
             NodeEvent::Fail => "fail",
             NodeEvent::Cancel => "cancel",
             NodeEvent::ExecutorLost => "executor_lost",
@@ -146,8 +143,6 @@ pub struct NodeRow {
     pub queue_reservation: Option<QueueReservation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait: Option<NodeWaitInfo>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub acceptance_gate: Option<String>,
     #[serde(default)]
     pub code_writers: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -249,12 +244,6 @@ pub fn transition_node(
             }
             Ok(NodeTransition { next_state: NodeState::Active, clear_wait: true, ..stay(NodeState::Active) })
         }
-        (NodeState::Waiting, NodeEvent::Fail) => Ok(NodeTransition {
-            next_state: NodeState::Failed,
-            emit_head_ended: true,
-            clear_wait: true,
-            ..stay(NodeState::Failed)
-        }),
         (NodeState::Waiting, NodeEvent::Cancel) => Ok(NodeTransition {
             next_state: NodeState::Cancelled,
             emit_head_ended: true,
@@ -266,9 +255,6 @@ pub fn transition_node(
                 return Err(invalid_transition("node", state.name(), event.name()));
             }
             Ok(NodeTransition { next_state: NodeState::Completed, emit_head_ended: true, ..stay(NodeState::Completed) })
-        }
-        (NodeState::Verifying, NodeEvent::VerificationFailed) => {
-            Ok(NodeTransition { next_state: NodeState::Ready, emit_head_ended: true, ..stay(NodeState::Ready) })
         }
         (NodeState::Verifying, NodeEvent::Fail) => {
             Ok(NodeTransition { next_state: NodeState::Failed, emit_head_ended: true, ..stay(NodeState::Failed) })
@@ -364,42 +350,33 @@ pub fn apply_node_event(
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentState {
-    Created,
     Ready,
     Idle,
     Active,
-    Retiring,
-    Retired,
     Failed,
-    Quarantined,
+    Retired,
 }
 
 impl AgentState {
-    pub const ALL: [AgentState; 8] = [
-        AgentState::Created,
+    pub const ALL: [AgentState; 5] = [
         AgentState::Ready,
         AgentState::Idle,
         AgentState::Active,
-        AgentState::Retiring,
-        AgentState::Retired,
         AgentState::Failed,
-        AgentState::Quarantined,
+        AgentState::Retired,
     ];
 
     pub fn name(self) -> &'static str {
         match self {
-            AgentState::Created => "created",
             AgentState::Ready => "ready",
             AgentState::Idle => "idle",
             AgentState::Active => "active",
-            AgentState::Retiring => "retiring",
-            AgentState::Retired => "retired",
             AgentState::Failed => "failed",
-            AgentState::Quarantined => "quarantined",
+            AgentState::Retired => "retired",
         }
     }
 
-    /// `Retired` is the sole terminal state; `Failed` and `Quarantined` keep outgoing exits.
+    /// `Retired` is the sole terminal state; `Failed` keeps its outgoing exits.
     pub fn is_terminal(self) -> bool {
         self == AgentState::Retired
     }
@@ -408,50 +385,32 @@ impl AgentState {
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentEvent {
-    ProvisionSucceeded,
     EnqueueNode,
     RemoveQueuedNode,
     DispatchStart,
     HeadEnded,
-    DeliverMessage,
-    ConsumeMessage,
     Retire,
-    RetireDrained,
     RuntimeFailed,
-    Quarantine,
-    ResolveQuarantine,
 }
 
 impl AgentEvent {
-    pub const ALL: [AgentEvent; 12] = [
-        AgentEvent::ProvisionSucceeded,
+    pub const ALL: [AgentEvent; 6] = [
         AgentEvent::EnqueueNode,
         AgentEvent::RemoveQueuedNode,
         AgentEvent::DispatchStart,
         AgentEvent::HeadEnded,
-        AgentEvent::DeliverMessage,
-        AgentEvent::ConsumeMessage,
         AgentEvent::Retire,
-        AgentEvent::RetireDrained,
         AgentEvent::RuntimeFailed,
-        AgentEvent::Quarantine,
-        AgentEvent::ResolveQuarantine,
     ];
 
     pub fn name(self) -> &'static str {
         match self {
-            AgentEvent::ProvisionSucceeded => "provision_succeeded",
             AgentEvent::EnqueueNode => "enqueue_node",
             AgentEvent::RemoveQueuedNode => "remove_queued_node",
             AgentEvent::DispatchStart => "dispatch_start",
             AgentEvent::HeadEnded => "head_ended",
-            AgentEvent::DeliverMessage => "deliver_message",
-            AgentEvent::ConsumeMessage => "consume_message",
             AgentEvent::Retire => "retire",
-            AgentEvent::RetireDrained => "retire_drained",
             AgentEvent::RuntimeFailed => "runtime_failed",
-            AgentEvent::Quarantine => "quarantine",
-            AgentEvent::ResolveQuarantine => "resolve_quarantine",
         }
     }
 }
@@ -553,7 +512,6 @@ pub fn transition_agent(
         return Err(invalid_transition("agent", state.name(), event.name()));
     }
     match (state, event) {
-        (AgentState::Created, AgentEvent::ProvisionSucceeded) => Ok(stay(AgentState::Ready)),
         (AgentState::Ready | AgentState::Idle | AgentState::Active, AgentEvent::EnqueueNode) => {
             if !ctx.worktree_exclusive_holder_matches {
                 return Err(invalid_transition("agent", state.name(), event.name()));
@@ -587,17 +545,8 @@ pub fn transition_agent(
             }
             Ok(stay(AgentState::Idle))
         }
-        (_, AgentEvent::DeliverMessage) | (_, AgentEvent::ConsumeMessage) => Ok(stay(state)),
-        (AgentState::Retiring, AgentEvent::RetireDrained) => {
-            if !ctx.queue_empty {
-                return Err(invalid_transition("agent", state.name(), event.name()));
-            }
-            Ok(stay(AgentState::Retired))
-        }
-        (_, AgentEvent::Retire) => Ok(exit_to(AgentState::Retiring)),
+        (_, AgentEvent::Retire) => Ok(exit_to(AgentState::Retired)),
         (_, AgentEvent::RuntimeFailed) => Ok(exit_to(AgentState::Failed)),
-        (_, AgentEvent::Quarantine) => Ok(exit_to(AgentState::Quarantined)),
-        (AgentState::Quarantined, AgentEvent::ResolveQuarantine) => Ok(stay(AgentState::Idle)),
         _ => Err(invalid_transition("agent", state.name(), event.name())),
     }
 }
@@ -606,46 +555,19 @@ pub fn transition_agent(
 #[serde(rename_all = "snake_case")]
 pub enum GroupState {
     Active,
-    Waiting,
-    Archived,
 }
 
 impl GroupState {
-    pub const ALL: [GroupState; 3] = [GroupState::Active, GroupState::Waiting, GroupState::Archived];
+    pub const ALL: [GroupState; 1] = [GroupState::Active];
 
     pub fn name(self) -> &'static str {
         match self {
             GroupState::Active => "active",
-            GroupState::Waiting => "waiting",
-            GroupState::Archived => "archived",
         }
     }
 
     pub fn is_terminal(self) -> bool {
-        self == GroupState::Archived
-    }
-}
-
-/// Core `Group` events. Duplicate `Resume` is intentionally absent.
-#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[serde(rename_all = "snake_case")]
-pub enum GroupEvent {
-    Wait,
-    Wake,
-    AbandonWait,
-    Archive,
-}
-
-impl GroupEvent {
-    pub const ALL: [GroupEvent; 4] = [GroupEvent::Wait, GroupEvent::Wake, GroupEvent::AbandonWait, GroupEvent::Archive];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            GroupEvent::Wait => "wait",
-            GroupEvent::Wake => "wake",
-            GroupEvent::AbandonWait => "abandon_wait",
-            GroupEvent::Archive => "archive",
-        }
+        false
     }
 }
 
@@ -695,30 +617,6 @@ pub fn validate_group_creation(
         ));
     }
     Ok(())
-}
-
-pub fn transition_group(
-    state: GroupState,
-    event: GroupEvent,
-    actor_agent_uuid: &str,
-    owner_agent_uuid: &str,
-) -> Result<GroupState, RpcError> {
-    match (state, event) {
-        (GroupState::Active, GroupEvent::Wait) => Ok(GroupState::Waiting),
-        (GroupState::Waiting, GroupEvent::Wake) => {
-            if actor_agent_uuid != owner_agent_uuid {
-                return Err(RpcError::new(
-                    KIND_OWNER_REQUIRED,
-                    format!("only group owner {owner_agent_uuid} may wake a Waiting Group"),
-                    "trigger Wake from owner_agent_uuid instead of incoming messages or non-owner members",
-                ));
-            }
-            Ok(GroupState::Active)
-        }
-        (GroupState::Waiting, GroupEvent::AbandonWait) => Ok(GroupState::Archived),
-        (GroupState::Active, GroupEvent::Archive) => Ok(GroupState::Archived),
-        _ => Err(invalid_transition("group", state.name(), event.name())),
-    }
 }
 
 /// Validates that every non-null `parent_agent_uuid` resolves to a known Agent and forms no cycle.

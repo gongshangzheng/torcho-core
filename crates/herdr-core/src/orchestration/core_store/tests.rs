@@ -34,7 +34,6 @@ fn node(id: &str, state: NodeState) -> NodeRow {
         attempt: 0,
         queue_reservation: None,
         wait: None,
-        acceptance_gate: Some("cargo test".into()),
         code_writers: BTreeSet::new(),
         deterministic_receipt: None,
         decision_cursor: None,
@@ -1448,4 +1447,67 @@ fn failed_cmd_launch_records_failed_deterministic_result() {
     assert_eq!(result.failure_reason.as_deref(), Some("spawn failed"));
     assert!(result.exit_code.is_none());
     assert_eq!(result.duration_ms, None);
+}
+
+#[test]
+fn run_table_references_acceptance_immutability_and_retry_identity() {
+    let dir = scratch("runs-v4");
+    let mut store = CoreStore::empty();
+    let mut run = crate::orchestration::run::sample_record(NodeState::Active);
+    run.node_uuid = "node-run-ref".into();
+    run.agent_uuid = "agent-run-ref".into();
+    run.attempt = 1;
+    run.acceptance = vec!["true".into()];
+    store.insert_agent(agent("agent-run-ref", AgentState::Active, None, None)).unwrap();
+    store
+        .insert_node(NodeRow {
+            node_uuid: "node-run-ref".into(),
+            handle: "node-run-ref".into(),
+            revision: 0,
+            state: NodeState::Active,
+            attempt: 1,
+            queue_reservation: None,
+            wait: None,
+            code_writers: Default::default(),
+            deterministic_receipt: None,
+            decision_cursor: None,
+        })
+        .unwrap();
+    store.put_run(run.clone()).unwrap();
+    let mut changed = run.clone();
+    changed.acceptance = vec!["false".into()];
+    assert_eq!(store.put_run(changed).unwrap_err().kind, crate::orchestration::core_sm::KIND_INVALID_TRANSITION);
+
+    let old_id = run.run_id.clone();
+    let retired = store
+        .tx_node_event(
+            "node-run-ref",
+            NodeEvent::ExecutorLost,
+            &NodeTransitionContext { queue_entry_token_matches: true, ..Default::default() },
+        )
+        .unwrap();
+    assert_eq!(retired.attempt, 2);
+    assert_eq!(store.state().runs.len(), 2, "retry creates a second attempt record");
+    let old = &store.state().runs[&old_id];
+    assert_eq!(old.attempt, 1, "the earlier attempt is not rewritten");
+    let new_run = store.state().runs.values().find(|run| run.run_id != old_id).expect("new attempt run");
+    assert_ne!(new_run.run_id, old_id);
+    assert_eq!(new_run.attempt, 2);
+    assert_eq!(new_run.node_uuid, "node-run-ref");
+    assert_eq!(new_run.agent_uuid, "agent-run-ref");
+
+    store.save(&dir).unwrap();
+    assert!(CoreStore::load(&dir).unwrap().state().runs.len() == 2);
+    let broken = CoreStore {
+        state: CoreStateFile {
+            format_version: FORMAT_VERSION,
+            nodes: store.state().nodes.clone(),
+            agents: BTreeMap::new(),
+            runs: store.state().runs.clone(),
+            ..Default::default()
+        },
+    };
+    broken.save(&dir).unwrap();
+    assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_RECOVERY_REQUIRED);
+    std::fs::remove_dir_all(&dir).unwrap();
 }

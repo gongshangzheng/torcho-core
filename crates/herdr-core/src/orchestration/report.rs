@@ -561,21 +561,14 @@ pub(crate) async fn worktree_dirty_async(path: &str) -> Result<Vec<String>, RpcE
 
 fn code_writers_for_run(st: &crate::runtime::State, run_id: &str) -> std::collections::BTreeSet<String> {
     let core = st.orchestration.core.state();
-    let node_uuid = core
-        .nodes
-        .contains_key(run_id)
-        .then(|| run_id.to_string())
-        .or_else(|| {
-            core.nodes
-                .values()
-                .find(|node| node.queue_reservation.as_ref().is_some_and(|reserved| reserved.agent_uuid == run_id))
-                .map(|node| node.node_uuid.clone())
-        })
-        .or_else(|| {
-            core.batches.records.values().flat_map(|record| record.items.iter()).find_map(|item| {
-                (item.agent_uuid.as_deref() == Some(run_id)).then(|| item.node_uuid.clone()).flatten()
-            })
-        });
+    let node_uuid = st
+        .orchestration
+        .runs
+        .runs
+        .values()
+        .filter(|run| run.run_id == run_id)
+        .max_by_key(|run| run.attempt)
+        .map(|run| run.node_uuid.clone());
     node_uuid.and_then(|uuid| core.nodes.get(&uuid)).map(|node| node.code_writers.clone()).unwrap_or_default()
 }
 
@@ -689,6 +682,8 @@ async fn verify_one(core: Arc<crate::runtime::Core>, candidate: VerificationCand
             return;
         }
         let now = crate::runtime::now_ms();
+        let agent_uuid = current.agent_uuid.clone();
+        let node_uuid = current.node_uuid.clone();
         let mut next = current;
         if verdict.success {
             if next.chain.is_some() {
@@ -728,14 +723,32 @@ async fn verify_one(core: Arc<crate::runtime::Core>, candidate: VerificationCand
                 if let Err(error) = st.orchestration.runs.put(next) {
                     eprintln!("core: cannot store verification for {}: {}", candidate.run_id, error.message);
                 } else {
+                    if let Some(mut node) = st.orchestration.core.state().nodes.get(&node_uuid).cloned() {
+                        if node.state == crate::orchestration::core_sm::NodeState::Active
+                            && event == crate::orchestration::core_sm::NodeEvent::VerificationPassed
+                        {
+                            let _ = crate::orchestration::core_sm::apply_node_event(
+                                &mut node,
+                                crate::orchestration::core_sm::NodeEvent::NormalTurnEnd,
+                                &crate::orchestration::core_sm::NodeTransitionContext::default(),
+                            );
+                        }
+                        if let Err(error) = crate::orchestration::core_sm::apply_node_event(&mut node, event, &observed.ctx) {
+                            eprintln!("core: cannot transition node {node_uuid}: {}", error.message);
+                        } else {
+                            st.orchestration.core.state_mut().nodes.insert(node_uuid.clone(), node);
+                        }
+                    }
                     if verdict.success
-                        && let Some(agent) = st.orchestration.core.state_mut().agents.get_mut(&candidate.run_id)
+                        && let Some(agent) = st.orchestration.core.state_mut().agents.get_mut(&agent_uuid)
                         && agent.state == crate::orchestration::core_sm::AgentState::Active
                         && agent.node_queue.is_empty()
                     {
                         agent.state = crate::orchestration::core_sm::AgentState::Idle;
                         agent.revision = agent.revision.saturating_add(1);
                     }
+                    let runs_snapshot = st.orchestration.runs.runs.clone();
+                    st.orchestration.core.replace_runs(&runs_snapshot);
                     core.save(&st);
                     stored = true;
                 }

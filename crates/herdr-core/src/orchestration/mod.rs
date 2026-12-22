@@ -108,12 +108,12 @@ impl Tables {
             swarm: persistence::Writer::new(dir.join(swarm::FILE))?,
         };
         let (core, runs, core_error) = match core_store::CoreStore::load(&dir) {
-            Ok(store) => match run::Table::from_executions(store.executions_by_key()) {
+            Ok(store) => match run::Table::from_executions(store.runs_by_key()) {
                 Ok(table) => (store, table, None),
                 Err(why) => {
                     let err = crate::rpc::RpcError::new(
                         core_store::KIND_RECOVERY_REQUIRED,
-                        format!("core-state.json executions invalid: {why}"),
+                        format!("core-state.json runs invalid: {why}"),
                         "stop startup in recovery barrier and inspect core-state.json",
                     );
                     (store, run::Table::unreadable_with(format!("core-state.json: {why}")), Some(err))
@@ -156,7 +156,11 @@ impl Tables {
             return Ok(());
         };
         if self.runs.unreadable.is_none() {
-            self.core.sync_executions(&self.runs.runs);
+            if self.runs.is_dirty() {
+                self.core.replace_runs(&self.runs.runs);
+            } else {
+                self.runs.runs = self.core.runs_by_key();
+            }
         }
         self.core.save(&dir)
     }
@@ -219,7 +223,7 @@ impl Tables {
             && let Some(dir) = &self.dir
         {
             let mut store = self.core.clone();
-            store.sync_executions(&self.runs.runs);
+            store.replace_runs(&self.runs.runs);
             if let Err(e) = store.save(dir) {
                 eprintln!("core: cannot persist core-state.json: {}", e.message);
             }

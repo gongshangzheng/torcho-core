@@ -199,17 +199,19 @@ async fn compact_control(
     session: &crate::orchestration::role_adapters::SessionRef,
 ) -> (crate::orchestration::session_ops::CompactOutcome, Option<String>) {
     use crate::orchestration::session_ops::{Budget, CompactOutcome, SourceState, compact_command, decide_compact, fallback_summary};
-    let (attempt, live, terminal_present) = {
+    let (attempt, live, terminal_present, latest_run_id) = {
         let st = core.lock();
         let agent = st.orchestration.core.state().agents.get(source_agent_uuid).cloned();
-        let attempt = st
+        let latest = st
             .orchestration
             .runs
             .runs
             .values()
-            .filter(|run| run.run_id == source_agent_uuid)
+            .filter(|run| run.agent_uuid == source_agent_uuid)
             .max_by_key(|run| run.attempt)
-            .map_or(1, |run| run.attempt);
+            .cloned();
+        let attempt = latest.as_ref().map_or(1, |run| run.attempt);
+        let latest_run_id = latest.as_ref().map(|run| run.run_id.clone()).unwrap_or_else(|| source_agent_uuid.to_string());
         let live = agent.as_ref().is_some_and(|agent| {
             matches!(
                 agent.state,
@@ -222,14 +224,14 @@ async fn compact_control(
             .and_then(|agent| agent.terminal_address.as_deref())
             .and_then(crate::terminals::parse_id)
             .is_some_and(|id| st.reg.terminals.contains_key(&id));
-        (attempt, live, terminal_present)
+        (attempt, live, terminal_present, latest_run_id)
     };
     let send_completed = match compact_command(&session.agent) {
         Some(command) if live && terminal_present => {
             let sent = super::run_send(
                 core,
                 crate::api::types::RunSendParams {
-                    run_id: source_agent_uuid.to_string(),
+                    run_id: latest_run_id,
                     text: command.into(),
                     attempt,
                     force: false,
@@ -257,7 +259,7 @@ async fn compact_control(
             .runs
             .runs
             .values()
-            .filter(|run| run.run_id == source_agent_uuid)
+            .filter(|run| run.agent_uuid == source_agent_uuid)
             .max_by_key(|run| run.attempt)
             .and_then(|run| fallback_summary(run, Budget::new(None)))
     };

@@ -168,7 +168,7 @@ fn wait_state(s: &Session, run_id: &str, want: &[&str], timeout: Duration) -> Va
 
 fn stored_rows(s: &Session) -> Vec<Value> {
     let file = std::fs::read(s.root.join("state/herdr-core/test/orchestration/core-state.json")).expect("core-state.json");
-    serde_json::from_slice::<Value>(&file).expect("core-state json")["executions"]
+    serde_json::from_slice::<Value>(&file).expect("core-state json")["runs"]
         .as_object()
         .map(|m| m.values().cloned().collect())
         .unwrap_or_default()
@@ -177,7 +177,7 @@ fn stored_rows(s: &Session) -> Vec<Value> {
 fn stored_row(s: &Session, run_id: &str) -> Value {
     stored_rows(s)
         .into_iter()
-        .find(|row| row["run_id"] == run_id)
+        .find(|row| row["run_uuid"] == run_id)
         .unwrap_or_else(|| panic!("no stored row for {run_id}"))
 }
 
@@ -258,8 +258,8 @@ fn current_snapshot_starts_clean_and_preserves_every_record() {
     assert!(direct["claim"].get("position").is_none(), "an absent position stays absent: {direct}");
 
     let stored: Value = serde_json::from_slice(&std::fs::read(dir.join("core-state.json")).unwrap()).unwrap();
-    let rows: Vec<Value> = stored["executions"].as_object().expect("executions").values().cloned().collect();
-    let graph_row = rows.iter().find(|row| row["run_id"] == "graphrun00000000000000001").expect("graph row");
+    let rows: Vec<Value> = stored["runs"].as_object().expect("runs").values().cloned().collect();
+    let graph_row = rows.iter().find(|row| row["run_uuid"] == "graphrun00000000000000001").expect("graph row");
     assert_eq!(graph_row["task"]["source"], "openspec");
     let audit = &graph_row["handover_claim_change"];
     assert_eq!(audit["workspace_id"], "ws1");

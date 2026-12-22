@@ -1249,8 +1249,9 @@ fn node_handles(paths: &Paths) -> std::collections::BTreeMap<String, String> {
 
 fn ls_handle(run: &Value, handles: &std::collections::BTreeMap<String, String>) -> String {
     let run_id = run["run_id"].as_str().unwrap_or("?");
+    let node_uuid = run["node_uuid"].as_str().unwrap_or(run_id);
     handles
-        .get(run_id)
+        .get(node_uuid)
         .cloned()
         .unwrap_or_else(|| run_id.chars().take(super::output::SHORT_ID_LEN).collect())
 }
@@ -1981,7 +1982,6 @@ mod tests {
             ("decision status".into(), "decision.status"),
             ("group create".into(), "group.create"),
             ("group claim".into(), "group.claim"),
-            ("group wake".into(), "group.wake"),
             ("handoff request".into(), "handoff.request"),
             ("handoff get".into(), "handoff.get"),
             ("handoff ls".into(), "handoff.list"),

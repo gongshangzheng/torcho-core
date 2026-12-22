@@ -183,8 +183,24 @@ pub struct HandoverView {
 }
 
 #[derive(Serialize, JsonSchema, Clone, Debug)]
+pub struct DecisionPendingView {
+    pub node_uuid: String,
+    pub tree_id: String,
+    pub question_id: String,
+    pub pending_hint: String,
+}
+
+#[derive(Serialize, JsonSchema, Clone, Debug)]
 pub struct RunView {
     pub run_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_uuid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_uuid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_uuid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_pending: Option<DecisionPendingView>,
     pub attempt: u32,
     pub state: String,
     pub role: String,
@@ -726,7 +742,7 @@ pub struct RunListParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
     #[arg(long)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", alias = "run_uuid")]
     pub run_id: Option<String>,
     /// Filter to runs awaiting successor handover.
     #[arg(long)]
@@ -766,6 +782,7 @@ pub struct RunListResult {
 #[derive(Serialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
 pub struct ReuseCandidateView {
     pub run_id: String,
+    pub agent_uuid: String,
     pub attempt: u32,
     pub score: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -778,6 +795,7 @@ pub struct ReuseCandidateView {
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
 pub struct RunGetParams {
+    #[serde(alias = "run_uuid")]
     pub run_id: String,
     #[arg(long, default_value_t = 1)]
     #[serde(default = "one_attempt")]
@@ -786,6 +804,7 @@ pub struct RunGetParams {
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
 pub struct RunReadParams {
+    #[serde(alias = "run_uuid")]
     pub run_id: String,
     #[arg(long, default_value_t = 1)]
     #[serde(default = "one_attempt")]
@@ -800,6 +819,7 @@ pub struct RunReadParams {
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
 pub struct RunSendParams {
+    #[serde(alias = "run_uuid")]
     pub run_id: String,
     /// Pasted, then submitted with the program's submit key.
     pub text: String,
@@ -837,6 +857,7 @@ fn one_attempt() -> u32 {
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
 pub struct RunWaitParams {
+    #[serde(alias = "run_uuid")]
     pub run_id: String,
     #[arg(long, default_value_t = 1)]
     #[serde(default = "one_attempt")]
@@ -853,11 +874,18 @@ pub struct RunWaitResult {
     pub run: RunView,
     pub ended: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_pending: Option<DecisionPendingView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chain_progress: Option<ChainProgressView>,
 }
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
 pub struct RunIdParams {
+    #[serde(alias = "run_uuid")]
     pub run_id: String,
     #[arg(long, default_value_t = 1)]
     #[serde(default = "one_attempt")]
@@ -874,6 +902,7 @@ pub struct RunIdParams {
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
 pub struct RunReportParams {
+    #[serde(alias = "run_uuid")]
     pub run_id: String,
     #[arg(long)]
     pub capability_token: Option<String>,
@@ -1594,14 +1623,6 @@ pub struct GroupClaimResult {
     pub node_revision: u64,
     pub agent_revision: u64,
     pub expected_attempt: u32,
-}
-
-#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
-pub struct GroupWakeParams {
-    pub group_uuid: String,
-    pub actor_agent_uuid: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub coordinator_token: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]

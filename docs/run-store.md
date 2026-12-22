@@ -3,10 +3,11 @@
 Orchestration state lives in `core-state.json` under the `orchestration/`
 directory of the session state directory. `workspaces.json` and `swarm.json`
 remain beside it in the same directory as separate side tables.
-`core-state.json` is one JSON object whose `format_version` is `3`: the
+`core-state.json` is one JSON object whose `format_version` is `4`: the
 `nodes`, `agents`, `groups`, `outbox`, `worktree_bindings`, `handoffs`,
-`handoff_audit`, `decision_trees`, `handle_seq`, `batches`, and `executions`
-tables. Unknown fields are refused.
+`handoff_audit`, `decision_trees`, `handle_seq`, `batches`, `deterministic_results`,
+and `runs` tables. Unknown fields and the removed `executions` mirror are
+refused.
 
 `authorities.json` beside it holds the authority table as a complete JSON
 snapshot that every save overwrites atomically. Only `authority-audit.jsonl` is
@@ -28,7 +29,10 @@ the file path.
 - a legacy `runs.json` or `leases.json` file still sits in the orchestration
   directory (`legacy_format_refused`)
 - the file is corrupt JSON or carries unknown fields (`recovery_required`)
-- `format_version` is not `3` (`format_version_mismatch`)
+- `format_version` is not `4` or an old `executions` field is present
+  (`format_version_mismatch`)
+- a run key or reference, node/agent identity, attempt binding, or acceptance
+  command is invalid (`recovery_required`)
 - the batch table fails its integrity check, a decision tree fails validation, or
   a decision cursor is invalid
 
@@ -52,7 +56,7 @@ The rebuild procedure:
 4. Start the core. A missing `core-state.json` loads as an empty store; startup
    reconciliation and the board start from no run records.
 5. Admit runs again. The first save writes `core-state.json` at
-   `format_version = 3`. A record that must be kept is recreated through the
+   `format_version = 4`. A record that must be kept is recreated through the
    current RPC or CLI surface while the legacy bytes stay as an audit artifact.
 
 There is no compatibility layer, no automatic conversion, and no fallback

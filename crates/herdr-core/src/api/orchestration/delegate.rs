@@ -106,6 +106,16 @@ async fn park_step(core: &Core, run_id: &str, attempt: u32, step: &str, err: &Rp
             crate::orchestration::core_sm::NodeEvent::Cancel,
             &observed,
         );
+        if let Some(node_uuid) = st.orchestration.runs.get(run_id, attempt).map(|record| record.node_uuid.clone())
+            && let Some(node) = st.orchestration.core.state_mut().nodes.get_mut(&node_uuid)
+        {
+            let _ = crate::orchestration::core_sm::apply_node_event(
+                node,
+                crate::orchestration::core_sm::NodeEvent::Cancel,
+                &crate::orchestration::core_sm::NodeTransitionContext::default(),
+            );
+        }
+        st.orchestration.runs.mark_dirty();
     }
     let _ = save(core).await;
 }
@@ -753,6 +763,8 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
     let sample = crate::orchestration::admission::sample::local_async(live_terminals, sample_now).await;
 
     let run_id = crate::platform::random_hex();
+    let node_uuid = crate::platform::random_hex();
+    let agent_uuid = crate::platform::random_hex();
     let attempt = 1;
 
     let authority = load_authority_store(&orch_dir(core))?;
@@ -774,7 +786,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             derive_fork_grant(
                 &authority,
                 &fork.source_agent_uuid,
-                &run_id,
+                &agent_uuid,
                 &target_path,
                 now_ms(),
             )?
@@ -1124,6 +1136,8 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         };
         let mut record = Run {
             run_id: run_id.clone(),
+            node_uuid: node_uuid.clone(),
+            agent_uuid: agent_uuid.clone(),
             attempt,
             state: NodeState::Pending,
             wait: None,
@@ -1189,7 +1203,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                     .find(|agent| agent.terminal_address.as_deref() == Some(caller))
                     .map(|agent| agent.agent_uuid.clone())
             })
-            .unwrap_or_else(|| run_id.clone());
+            .unwrap_or_else(|| agent_uuid.clone());
         let caller_scope = crate::orchestration::authority::write_scope(&authority.snapshot_for(
             &crate::orchestration::authority::Principal::Agent(caller_agent_uuid),
             now_ms(),
@@ -1206,15 +1220,15 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         if let (Some(fork), Some(grant)) = (&fork, &fork_grant) {
             persist_fork_grant(&orch_dir(core), &fork.source_agent_uuid, grant, now)?;
         }
-        if !st.orchestration.core.state().agents.contains_key(&run_id) {
+        if !st.orchestration.core.state().agents.contains_key(&agent_uuid) {
             let role = crate::orchestration::handles::role_token(work_role.name())?;
             let handle = st.orchestration.core.allocate_agent_handle(&role)?;
             st.orchestration.core.insert_agent(crate::orchestration::core_sm::AgentRow {
-                agent_uuid: run_id.clone(),
+                agent_uuid: agent_uuid.clone(),
                 handle,
-                display_name: format!("{} ({})", work_role.name(), &run_id[..run_id.len().min(8)]),
+                display_name: format!("{} ({})", work_role.name(), &agent_uuid[..agent_uuid.len().min(8)]),
                 revision: 0,
-                state: crate::orchestration::core_sm::AgentState::Created,
+                state: crate::orchestration::core_sm::AgentState::Ready,
                 parent_agent_uuid,
                 worktree_uuid: None,
                 node_queue: Vec::new(),
@@ -1227,19 +1241,18 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                 session: fork.as_ref().map(|fork| fork.session.clone()),
             })?;
         }
-        if !st.orchestration.core.state().nodes.contains_key(&run_id) {
+        if !st.orchestration.core.state().nodes.contains_key(&node_uuid) {
             let handle = st.orchestration.core.allocate_node_handle();
             st.orchestration.core.insert_node(crate::orchestration::core_sm::NodeRow {
-                node_uuid: run_id.clone(),
+                node_uuid: node_uuid.clone(),
                 handle,
                 revision: 0,
                 state: NodeState::Pending,
                 attempt,
                 queue_reservation: None,
                 wait: None,
-                acceptance_gate: (!record.acceptance.is_empty()).then(|| record.acceptance.join(" && ")),
                 code_writers: if work_role.writes_code() {
-                    std::collections::BTreeSet::from([run_id.clone()])
+                    std::collections::BTreeSet::from([agent_uuid.clone()])
                 } else {
                     std::collections::BTreeSet::new()
                 },
@@ -1247,6 +1260,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                 decision_cursor: None,
             })?;
         }
+        st.orchestration.core.put_run(record.clone())?;
         st.orchestration.runs.put(record)?;
         st.orchestration.save_dirty();
         crate::orchestration::docs::publish(core, &mut st);
@@ -1562,13 +1576,13 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             crate::orchestration::core_sm::NodeEvent::DependenciesSatisfied,
             &observed,
         )?;
-        if let Some(agent) = st.orchestration.core.state_mut().agents.get_mut(&run_id) {
+        if let Some(agent) = st.orchestration.core.state_mut().agents.get_mut(&agent_uuid) {
             agent.terminal_address = Some(address.clone());
             agent.worktree_uuid = Some(workspace.workspace_id.clone());
             agent.state = crate::orchestration::core_sm::AgentState::Ready;
             agent.revision = agent.revision.saturating_add(1);
         }
-        if let Some(node) = st.orchestration.core.state_mut().nodes.get_mut(&run_id) {
+        if let Some(node) = st.orchestration.core.state_mut().nodes.get_mut(&node_uuid) {
             node.state = NodeState::Ready;
             node.revision = node.revision.saturating_add(1);
         }
@@ -1576,7 +1590,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             .core
             .state_mut()
             .worktree_bindings
-            .insert(workspace.workspace_id.clone(), run_id.clone());
+            .insert(workspace.workspace_id.clone(), agent_uuid.clone());
         st.orchestration.runs.mark_dirty();
     }
     // Step: Executing, on the observed program start (the only timer is
@@ -1608,11 +1622,11 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                     terminal,
                     now_ms(),
                 )?;
-                if let Some(node) = st.orchestration.core.state_mut().nodes.get_mut(&run_id) {
+                if let Some(node) = st.orchestration.core.state_mut().nodes.get_mut(&node_uuid) {
                     node.state = NodeState::Active;
                     node.revision = node.revision.saturating_add(1);
                 }
-                if let Some(agent) = st.orchestration.core.state_mut().agents.get_mut(&run_id) {
+                if let Some(agent) = st.orchestration.core.state_mut().agents.get_mut(&agent_uuid) {
                     agent.state = crate::orchestration::core_sm::AgentState::Active;
                     agent.revision = agent.revision.saturating_add(1);
                 }
@@ -1641,8 +1655,8 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         let state = st.orchestration.core.state();
         (
             run_view_in_state(Some(&st), &executed),
-            state.agents.get(&run_id).map(|agent| agent.handle.clone()).unwrap_or_default(),
-            state.nodes.get(&run_id).map(|node| node.handle.clone()).unwrap_or_default(),
+            state.agents.get(&agent_uuid).map(|agent| agent.handle.clone()).unwrap_or_default(),
+            state.nodes.get(&node_uuid).map(|node| node.handle.clone()).unwrap_or_default(),
         )
     };
     Ok(DelegateResult {

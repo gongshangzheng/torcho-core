@@ -225,6 +225,7 @@ pub struct RunClaimFact {
 #[derive(Clone, Debug, PartialEq)]
 pub struct RunFact {
     pub run_id: String,
+    pub agent_uuid: String,
     pub attempt: u32,
     pub state: NodeState,
     pub change: String,
@@ -337,6 +338,7 @@ impl Facts {
                 };
                 RunFact {
                     run_id: run.run_id.clone(),
+                    agent_uuid: run.agent_uuid.clone(),
                     attempt: run.attempt,
                     state: run.state,
                     change,
@@ -398,8 +400,8 @@ pub fn gather_agent_scopes(authority: &AuthorityStore, runs: &[RunFact], now_ms:
     runs.iter()
         .filter(|run| !run.state.is_terminal())
         .filter_map(|run| {
-            let scope = write_scope(&authority.snapshot_for(&Principal::Agent(run.run_id.clone()), now_ms));
-            (scope != WriteScope::Empty).then_some((run.run_id.clone(), scope))
+            let scope = write_scope(&authority.snapshot_for(&Principal::Agent(run.agent_uuid.clone()), now_ms));
+            (scope != WriteScope::Empty).then_some((run.agent_uuid.clone(), scope))
         })
         .collect()
 }

@@ -1,6 +1,43 @@
 use super::tests::{remove_root, test_core};
 use super::*;
 
+fn seed_run_refs(store: &mut crate::orchestration::core_store::CoreStore, run: &crate::orchestration::run::Run) {
+    use crate::orchestration::core_sm::{AgentRow, AgentState, AgentWindowMode, NodeRow};
+    store
+        .insert_node(NodeRow {
+            node_uuid: run.node_uuid.clone(),
+            handle: run.node_uuid.clone(),
+            revision: 0,
+            state: run.state,
+            attempt: run.attempt,
+            queue_reservation: None,
+            wait: None,
+            code_writers: Default::default(),
+            deterministic_receipt: None,
+            decision_cursor: None,
+        })
+        .unwrap();
+    store
+        .insert_agent(AgentRow {
+            agent_uuid: run.agent_uuid.clone(),
+            handle: run.agent_uuid.clone(),
+            display_name: "worker".into(),
+            revision: 0,
+            state: AgentState::Ready,
+            parent_agent_uuid: None,
+            worktree_uuid: None,
+            node_queue: Vec::new(),
+            inbox: Vec::new(),
+            worktree_retention_intent_key: None,
+            revocation_epoch: 0,
+            sandbox_state: crate::orchestration::sandbox::EnforcementState::Disabled,
+            window_mode: AgentWindowMode::Visible,
+            terminal_address: None,
+            session: None,
+        })
+        .unwrap();
+}
+
 /// The wiring, not the handler: a terminal that exits reaches its run only
 /// because `Core::record_finish` hands the observed record to the run side.
 #[test]
@@ -168,12 +205,17 @@ fn startup_reconciles_loaded_runs_once() {
         table.put(run.clone()).expect("record");
         let mut far = sample_record(NodeState::Active);
         far.run_id = "0123456789abcdef01234570".into();
+        far.node_uuid = "node-0123456789abcdef01234570".into();
+        far.agent_uuid = "agent-0123456789abcdef01234570".into();
         far.terminal = Some("rohan/t4".into());
         far.machine = Some("rohan-host".into());
         table.put(far.clone()).expect("remote record");
         std::fs::create_dir_all(paths.state.join(crate::orchestration::DIR)).unwrap();
         let mut store = crate::orchestration::core_store::CoreStore::empty();
-        store.sync_executions(&table.runs);
+        for run in table.runs.values() {
+            seed_run_refs(&mut store, run);
+        }
+        store.replace_runs(&table.runs);
         store.save(&paths.state.join(crate::orchestration::DIR)).unwrap();
         (run, far)
     };
@@ -246,7 +288,10 @@ fn startup_reconciles_before_admission() {
         table.put(run.clone()).expect("record");
         std::fs::create_dir_all(paths.state.join(crate::orchestration::DIR)).unwrap();
         let mut store = crate::orchestration::core_store::CoreStore::empty();
-        store.sync_executions(&table.runs);
+        for record in table.runs.values() {
+            seed_run_refs(&mut store, record);
+        }
+        store.replace_runs(&table.runs);
         store.save(&paths.state.join(crate::orchestration::DIR)).unwrap();
         run
     };
@@ -633,7 +678,6 @@ fn a_finish_releases_a_handoff_source_after_observed_exit() {
                 attempt: 3,
                 queue_reservation: Some(QueueReservation { agent_uuid: "source".into(), admission_id: "old".into() }),
                 wait: None,
-                acceptance_gate: None,
                 code_writers: Default::default(),
                 deterministic_receipt: None,
                 decision_cursor: None,
@@ -777,7 +821,6 @@ fn startup_reconciles_unknown_batch_launches_from_reserved_terminals() {
                     attempt: 0,
                     queue_reservation: None,
                     wait: None,
-                    acceptance_gate: None,
                     code_writers: Default::default(),
                     deterministic_receipt: None,
                     decision_cursor: None,
@@ -938,6 +981,8 @@ async fn run_kill_cancels_the_node_through_core_sm_and_reloads_cleanly() {
     Arc::get_mut(&mut core).unwrap().coordinator_digest =
         Some(crate::orchestration::identity::digest(&token).expect("digest"));
     let run_id = "0123456789abcdef01234567".to_string();
+    let node_uuid = "node-0123456789abcdef01234567".to_string();
+    let agent_uuid = "agent-0123456789abcdef01234567".to_string();
     {
         let mut st = core.lock();
         let id = st
@@ -948,13 +993,15 @@ async fn run_kill_cancels_the_node_through_core_sm_and_reloads_cleanly() {
         let address = st.reg.terminals[&id].address.clone();
         let mut run = sample_record(NodeState::Active);
         run.run_id = run_id.clone();
+        run.node_uuid = node_uuid.clone();
+        run.agent_uuid = agent_uuid.clone();
         run.terminal = Some(address);
         run.workspace_id = None;
         st.orchestration.runs.put(run).expect("run record");
         st.orchestration.core.state_mut().agents.insert(
-            run_id.clone(),
+            agent_uuid.clone(),
             AgentRow {
-                agent_uuid: run_id.clone(),
+                agent_uuid: agent_uuid.clone(),
                 handle: "worker".into(),
                 display_name: "worker".into(),
                 revision: 0,
@@ -972,16 +1019,15 @@ async fn run_kill_cancels_the_node_through_core_sm_and_reloads_cleanly() {
             },
         );
         st.orchestration.core.state_mut().nodes.insert(
-            run_id.clone(),
+            node_uuid.clone(),
             NodeRow {
-                node_uuid: run_id.clone(),
+                node_uuid: node_uuid.clone(),
                 handle: "worker".into(),
                 revision: 0,
                 state: NodeState::Active,
                 attempt: 1,
                 queue_reservation: None,
                 wait: None,
-                acceptance_gate: None,
                 code_writers: Default::default(),
                 deterministic_receipt: None,
                 decision_cursor: None,
@@ -1012,7 +1058,7 @@ async fn run_kill_cancels_the_node_through_core_sm_and_reloads_cleanly() {
         &call,
         "decision.start",
         json!({
-            "node_uuid": run_id.clone(),
+            "node_uuid": node_uuid.clone(),
             "tree_id": "triage",
             "wait_owner": "human:owner",
             "coordinator_token": token
@@ -1022,7 +1068,7 @@ async fn run_kill_cancels_the_node_through_core_sm_and_reloads_cleanly() {
     .expect("decision.start");
     {
         let st = core.lock();
-        let node = &st.orchestration.core.state().nodes[&run_id];
+        let node = &st.orchestration.core.state().nodes[&node_uuid];
         assert_eq!(node.state, NodeState::Waiting);
         assert!(node.wait.is_some());
         assert!(node.decision_cursor.is_some());
@@ -1037,7 +1083,7 @@ async fn run_kill_cancels_the_node_through_core_sm_and_reloads_cleanly() {
     assert_eq!(killed["state"], "cancelled", "{killed}");
     {
         let st = core.lock();
-        let node = &st.orchestration.core.state().nodes[&run_id];
+        let node = &st.orchestration.core.state().nodes[&node_uuid];
         assert_eq!(node.state, NodeState::Cancelled);
         assert!(node.wait.is_none(), "Cancel clears wait");
         assert!(node.decision_cursor.is_none(), "Cancel clears the decision cursor");
@@ -1045,7 +1091,7 @@ async fn run_kill_cancels_the_node_through_core_sm_and_reloads_cleanly() {
     drop(core);
     let dir = root.join("state").join(crate::orchestration::DIR);
     let reloaded = CoreStore::load(&dir).expect("reload must not report recovery_required");
-    let persisted = &reloaded.state().nodes[&run_id];
+    let persisted = &reloaded.state().nodes[&node_uuid];
     assert_eq!(persisted.state, NodeState::Cancelled);
     assert!(persisted.wait.is_none());
     assert!(persisted.decision_cursor.is_none());

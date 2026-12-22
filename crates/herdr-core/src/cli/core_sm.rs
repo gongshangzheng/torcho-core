@@ -1,11 +1,11 @@
 //! `torcho decision` and `torcho group`: CLI front-end for the `core-engine`
 //! RPCs (`decision.*`, `group.*`).
 
-use super::orch::{one, with_caller};
+use super::orch::one;
 use super::{Out, call, to};
 use crate::api::{
     DecisionAnswerParams, DecisionEscalateParams, DecisionStartParams, DecisionStatusParams, DecisionTickParams,
-    DecisionTreePutParams, GroupClaimParams, GroupCreateParams, GroupWakeParams, SwarmJoinParams, SwarmMonitorParams,
+    DecisionTreePutParams, GroupClaimParams, GroupCreateParams, SwarmJoinParams, SwarmMonitorParams,
     SwarmPostParams, SwarmRosterParams, SwarmStateParams, SwarmWaitParams,
 };
 use crate::orchestration::core_sm::GroupMode;
@@ -116,8 +116,6 @@ pub(super) enum GroupCmd {
     Create(GroupCreateArgs),
     /// Claim a Ready claim_board leaf after affinity and permission checks.
     Claim(GroupClaimArgs),
-    /// Wake a Waiting Group as owner_agent_uuid only.
-    Wake(GroupWakeArgs),
     /// Send a message to the group board.
     Send(SwarmPostParams),
     /// Join the group board roster.
@@ -177,18 +175,6 @@ pub(super) struct GroupClaimArgs {
     pub shared_module_or_file_affinity: bool,
     #[arg(long)]
     pub permission_matches: bool,
-    #[arg(skip)]
-    pub coordinator_token: Option<String>,
-}
-
-#[derive(Args)]
-pub(super) struct GroupWakeArgs {
-    #[arg(long)]
-    pub verbose: bool,
-    #[arg(long)]
-    pub group: String,
-    #[arg(long)]
-    pub actor: String,
     #[arg(skip)]
     pub coordinator_token: Option<String>,
 }
@@ -325,21 +311,6 @@ pub(super) fn run_group(paths: &Paths, action: GroupCmd) -> Result<Out, RpcError
             }),
             args.verbose,
         ),
-        GroupCmd::Wake(args) => {
-            let r = call(
-                paths,
-                "group.wake",
-                with_caller(
-                    paths,
-                    to(&GroupWakeParams {
-                        group_uuid: args.group,
-                        actor_agent_uuid: args.actor,
-                        coordinator_token: args.coordinator_token,
-                    }),
-                ),
-            )?;
-            Ok(render(r, args.verbose))
-        }
         GroupCmd::Send(p) => super::swarm::run(paths, super::swarm::SwarmCmd::Post(p)),
         GroupCmd::Join(p) => super::swarm::run(paths, super::swarm::SwarmCmd::Join(p)),
         GroupCmd::Roster(p) => super::swarm::run(paths, super::swarm::SwarmCmd::Roster(p)),
@@ -408,12 +379,6 @@ mod tests {
             panic!("decision start parses");
         };
         assert_eq!(start.decision_path.as_deref(), Some("q1=keep-shape,q2=proceed"));
-        assert!(matches!(
-            Group::try_parse_from(["group", "wake", "--group", "g", "--actor", "worker-1", "--verbose"])
-                .unwrap()
-                .action,
-            GroupCmd::Wake(GroupWakeArgs { verbose: true, .. })
-        ));
     }
 }
 

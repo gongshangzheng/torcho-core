@@ -1,6 +1,6 @@
 //! RPC handlers for the `core-engine` surface (`decision.*` and `group.*`)
 //! backed directly by the daemon's single-writer `CoreStore`
-//! (`core-state.json`, `format_version = 3`). Mutating methods verify
+//! (`core-state.json`, `format_version = 4`). Mutating methods verify
 //! `coordinator.token`.
 
 use super::Ctx;
@@ -8,11 +8,10 @@ use super::handles::{resolve_agent, resolve_node};
 use crate::api::types::{
     DecisionAnswerParams, DecisionAnswerResult, DecisionEscalateParams, DecisionStartParams, DecisionStatusParams,
     DecisionStatusResult, DecisionTickItem, DecisionTickParams, DecisionTickResult, DecisionTreePutParams,
-    DecisionTreePutResult, GroupClaimParams, GroupClaimResult, GroupCreateParams, GroupView, GroupWakeParams,
+    DecisionTreePutResult, GroupClaimParams, GroupClaimResult, GroupCreateParams, GroupView,
 };
 use crate::orchestration::collab::{
     ClaimAffinityInput, CreateGroupSpec, check_claim_board_affinity, create_group, validate_claim_board_claim,
-    wake_group,
 };
 use crate::orchestration::core_store::AdmissionTx;
 use crate::orchestration::identity;
@@ -220,23 +219,4 @@ pub(in crate::api) async fn group_claim(core: Ctx<'_>, p: GroupClaimParams) -> R
         agent_revision: receipt.agent_revision,
         expected_attempt: receipt.expected_attempt,
     })
-}
-
-pub(in crate::api) async fn group_wake(core: Ctx<'_>, p: GroupWakeParams) -> Result<GroupView, RpcError> {
-    require_coordinator(core, p.coordinator_token.as_deref())?;
-    let mut st = core.lock();
-    check_core_ready(&st)?;
-    let mut group = st
-        .orchestration
-        .core
-        .state()
-        .groups
-        .get(&p.group_uuid)
-        .ok_or_else(|| RpcError::new("not_found", format!("group {} not found", p.group_uuid), "check group_uuid"))?
-        .clone();
-    let actor = resolve_agent(&st.orchestration.core, &p.actor_agent_uuid)?;
-    wake_group(&mut group, &actor)?;
-    st.orchestration.core.update_group(group.clone())?;
-    st.orchestration.save_core_state()?;
-    Ok(GroupView { group })
 }

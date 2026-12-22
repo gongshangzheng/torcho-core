@@ -461,7 +461,9 @@ fn batch_reads_are_ordered_isolated_and_do_not_leak_tokens() {
     let get_one = torcho_ok(&s, &["--json", "get", &run_id]);
     assert!(get_one.is_object(), "{get_one}");
     assert!(get_one.get("full").is_none(), "default get stays minimal: {get_one}");
-    assert_eq!(get_one["node_uuid"], run_id, "{get_one}");
+    assert_eq!(get_one["run_uuid"], run_id, "{get_one}");
+    assert!(get_one["node_uuid"].as_str().is_some_and(|node| node != run_id), "{get_one}");
+    assert!(get_one["agent_uuid"].as_str().is_some_and(|agent| agent != run_id && Some(agent) != get_one["node_uuid"].as_str()), "{get_one}");
     outputs.push(get_one.to_string());
     let get_full = torcho_ok(&s, &["--json", "get", &run_id, "--full"]);
     assert!(get_full["full"]["run_id"] == run_id.as_str(), "{get_full}");

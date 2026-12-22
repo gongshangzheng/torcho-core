@@ -40,14 +40,11 @@
       },
       "AgentState": {
         "enum": [
-          "created",
           "ready",
           "idle",
           "active",
-          "retiring",
-          "retired",
           "failed",
-          "quarantined"
+          "retired"
         ],
         "type": "string"
       },
@@ -789,6 +786,12 @@
               "null"
             ]
           },
+          "run_uuid": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "stage": {
             "type": [
               "string",
@@ -1301,6 +1304,29 @@
           "current_question_id",
           "chosen_path",
           "expires_at"
+        ],
+        "type": "object"
+      },
+      "DecisionPendingView": {
+        "properties": {
+          "node_uuid": {
+            "type": "string"
+          },
+          "pending_hint": {
+            "type": "string"
+          },
+          "question_id": {
+            "type": "string"
+          },
+          "tree_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "node_uuid",
+          "tree_id",
+          "question_id",
+          "pending_hint"
         ],
         "type": "object"
       },
@@ -1954,9 +1980,7 @@
       },
       "GroupState": {
         "enum": [
-          "active",
-          "waiting",
-          "archived"
+          "active"
         ],
         "type": "string"
       },
@@ -4210,6 +4234,9 @@
       },
       "ReuseCandidateView": {
         "properties": {
+          "agent_uuid": {
+            "type": "string"
+          },
           "attempt": {
             "format": "uint32",
             "minimum": 0,
@@ -4244,6 +4271,7 @@
         },
         "required": [
           "run_id",
+          "agent_uuid",
           "attempt",
           "score"
         ],
@@ -4411,6 +4439,9 @@
             "minimum": 0,
             "type": "integer"
           },
+          "run_uuid": {
+            "type": "string"
+          },
           "state": {
             "type": "string"
           },
@@ -4428,6 +4459,7 @@
           }
         },
         "required": [
+          "run_uuid",
           "node_uuid",
           "agent_uuid",
           "attempt",
@@ -4750,6 +4782,12 @@
             },
             "type": "array"
           },
+          "agent_uuid": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "attempt": {
             "format": "uint32",
             "minimum": 0,
@@ -4772,6 +4810,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/ClaimSnapshot"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "decision_pending": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DecisionPendingView"
               },
               {
                 "type": "null"
@@ -4853,6 +4901,12 @@
               "null"
             ]
           },
+          "node_uuid": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "outcome": {
             "type": [
               "string",
@@ -4905,6 +4959,12 @@
           },
           "run_id": {
             "type": "string"
+          },
+          "run_uuid": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "source": {
             "type": [
@@ -4972,11 +5032,33 @@
               }
             ]
           },
+          "decision_pending": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DecisionPendingView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "ended": {
             "type": "boolean"
           },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "run": {
             "$ref": "#/components/schemas/RunView"
+          },
+          "wait_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -14446,6 +14528,7 @@
           "name": "coordinator_token",
           "required": false,
           "schema": {
+            "default": null,
             "type": [
               "string",
               "null"
@@ -14520,6 +14603,7 @@
           "name": "coordinator_token",
           "required": false,
           "schema": {
+            "default": null,
             "type": [
               "string",
               "null"
@@ -14650,6 +14734,7 @@
           "name": "coordinator_token",
           "required": false,
           "schema": {
+            "default": null,
             "type": [
               "string",
               "null"
@@ -14739,6 +14824,7 @@
           "name": "coordinator_token",
           "required": false,
           "schema": {
+            "default": null,
             "type": [
               "string",
               "null"
@@ -14806,6 +14892,7 @@
           "name": "coordinator_token",
           "required": false,
           "schema": {
+            "default": null,
             "type": [
               "string",
               "null"
@@ -14933,6 +15020,7 @@
           "name": "coordinator_token",
           "required": false,
           "schema": {
+            "default": null,
             "type": [
               "string",
               "null"
@@ -15147,80 +15235,6 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/GroupClaimResult"
-        }
-      }
-    },
-    {
-      "description": "Wake a Waiting Group as owner_agent_uuid only. Requires coordinator credentials.",
-      "errors": [
-        {
-          "code": -32000,
-          "data": {
-            "kind": "role_denied"
-          },
-          "message": "role_denied"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "not_found"
-          },
-          "message": "not_found"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "owner_required"
-          },
-          "message": "owner_required"
-        },
-        {
-          "code": -32000,
-          "data": {
-            "kind": "invalid_transition"
-          },
-          "message": "invalid_transition"
-        },
-        {
-          "code": -32603,
-          "data": {
-            "kind": "internal"
-          },
-          "message": "internal"
-        }
-      ],
-      "name": "group.wake",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "name": "actor_agent_uuid",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        },
-        {
-          "name": "coordinator_token",
-          "required": false,
-          "schema": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        {
-          "name": "group_uuid",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/GroupView"
         }
       }
     },

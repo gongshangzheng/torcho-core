@@ -97,6 +97,8 @@ fn admitted_run(runs: &mut RunTable, run_id: &str) {
 fn admitted_run_in(runs: &mut RunTable, run_id: &str, state: NodeState) {
     runs.put(Run {
         run_id: run_id.to_string(),
+        node_uuid: format!("node-{run_id}"),
+        agent_uuid: format!("agent-{run_id}"),
         attempt: 1,
         state,
         wait: None,

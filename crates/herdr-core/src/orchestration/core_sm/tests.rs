@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn node_matrix_covers_all_pairs_verifying_gate_and_no_self_verification() {
     assert_eq!(NodeState::ALL.len(), 8);
-    assert_eq!(NodeEvent::ALL.len(), 11);
+    assert_eq!(NodeEvent::ALL.len(), 10);
     let default_ctx = NodeTransitionContext::default();
     let mut allowed = 0;
     for state in NodeState::ALL {
@@ -45,7 +45,7 @@ fn node_matrix_covers_all_pairs_verifying_gate_and_no_self_verification() {
             }
         }
     }
-    assert_eq!(allowed, 17);
+    assert_eq!(allowed, 15);
 
     // Waiting rejects DeterministicCompleted; Active rejects VerificationPassed directly.
     assert_eq!(
@@ -83,7 +83,6 @@ fn node_matrix_covers_all_pairs_verifying_gate_and_no_self_verification() {
         attempt: 1,
         queue_reservation: None,
         wait: None,
-        acceptance_gate: Some("cargo test".into()),
         code_writers: ["writer-1".to_string()].into_iter().collect(),
         deterministic_receipt: None,
         decision_cursor: None,
@@ -127,7 +126,6 @@ fn handoff_continues_same_attempt_and_rejects_stale_intents() {
         attempt: 3,
         queue_reservation: Some(QueueReservation { agent_uuid: "source".into(), admission_id: "old".into() }),
         wait: None,
-        acceptance_gate: Some("test".into()),
         code_writers: ["source".to_string()].into_iter().collect(),
         deterministic_receipt: None,
         decision_cursor: None,
@@ -157,7 +155,6 @@ fn handoff_continues_same_attempt_and_rejects_stale_intents() {
     row.state = resumed.next_state;
     assert_eq!(row.attempt, 3);
     assert!(row.code_writers.contains("source"));
-    assert_eq!(row.acceptance_gate.as_deref(), Some("test"));
     apply_node_event(&mut row, NodeEvent::NormalTurnEnd, &ctx).unwrap();
     assert_eq!(
         apply_node_event(
@@ -178,12 +175,11 @@ fn handoff_continues_same_attempt_and_rejects_stale_intents() {
 
 #[test]
 fn agent_matrix_keeps_retired_sole_terminal_and_defaults_visible() {
-    assert_eq!(AgentState::ALL.len(), 8);
-    assert_eq!(AgentEvent::ALL.len(), 12);
+    assert_eq!(AgentState::ALL.len(), 5);
+    assert_eq!(AgentEvent::ALL.len(), 6);
     assert_eq!(AgentWindowMode::default(), AgentWindowMode::Visible);
     assert!(AgentState::Retired.is_terminal());
     assert!(!AgentState::Failed.is_terminal());
-    assert!(!AgentState::Quarantined.is_terminal());
 
     let ctx = AgentTransitionContext {
         queue_empty: true,
@@ -199,16 +195,8 @@ fn agent_matrix_keeps_retired_sole_terminal_and_defaults_visible() {
         );
     }
     let exit = transition_agent(AgentState::Active, AgentEvent::Retire, &ctx).unwrap();
-    assert_eq!(exit.next_state, AgentState::Retiring);
+    assert_eq!(exit.next_state, AgentState::Retired);
     assert!(exit.clear_queue && exit.ensure_retention_intent && exit.emit_executor_lost_for_head);
-    assert_eq!(
-        transition_agent(AgentState::Retiring, AgentEvent::RetireDrained, &ctx).unwrap().next_state,
-        AgentState::Retired
-    );
-    assert_eq!(
-        transition_agent(AgentState::Quarantined, AgentEvent::ResolveQuarantine, &ctx).unwrap().next_state,
-        AgentState::Idle
-    );
     assert_eq!(
         transition_agent(AgentState::Active, AgentEvent::HeadEnded, &AgentTransitionContext::default())
             .unwrap_err()
@@ -218,9 +206,8 @@ fn agent_matrix_keeps_retired_sole_terminal_and_defaults_visible() {
 }
 
 #[test]
-fn group_matrix_enforces_owner_wake_and_acceptance_gate() {
-    assert_eq!(GroupState::ALL.len(), 3);
-    assert_eq!(GroupEvent::ALL.len(), 4);
+fn group_matrix_enforces_acceptance_gate() {
+    assert_eq!(GroupState::ALL.len(), 1);
     assert_eq!(
         validate_group_creation(GroupMode::ClaimBoard, "owner-1", None).unwrap_err().kind,
         KIND_ACCEPTANCE_REQUIRED
@@ -232,19 +219,6 @@ fn group_matrix_enforces_owner_wake_and_acceptance_gate() {
     validate_group_creation(GroupMode::ClaimBoard, "owner-1", Some("cargo test")).unwrap();
     validate_group_creation(GroupMode::Hierarchical, "owner-1", None).unwrap();
     assert_eq!(validate_group_creation(GroupMode::Hierarchical, "", None).unwrap_err().kind, KIND_OWNER_REQUIRED);
-
-    assert_eq!(
-        transition_group(GroupState::Waiting, GroupEvent::Wake, "worker-1", "owner-1").unwrap_err().kind,
-        KIND_OWNER_REQUIRED
-    );
-    assert_eq!(
-        transition_group(GroupState::Waiting, GroupEvent::Wake, "owner-1", "owner-1").unwrap(),
-        GroupState::Active
-    );
-    assert_eq!(
-        transition_group(GroupState::Archived, GroupEvent::Wake, "owner-1", "owner-1").unwrap_err().kind,
-        KIND_INVALID_TRANSITION
-    );
 }
 
 fn sample_agent(id: &str, parent: Option<&str>) -> AgentRow {
@@ -253,7 +227,7 @@ fn sample_agent(id: &str, parent: Option<&str>) -> AgentRow {
         handle: id.into(),
         display_name: id.into(),
         revision: 0,
-        state: AgentState::Created,
+        state: AgentState::Ready,
         parent_agent_uuid: parent.map(str::to_string),
         worktree_uuid: None,
         node_queue: Vec::new(),
@@ -336,7 +310,6 @@ fn waiting_decision_row() -> NodeRow {
             release_event: "signal_ready".into(),
             return_point: "decision_tree".into(),
         }),
-        acceptance_gate: None,
         code_writers: BTreeSet::new(),
         deterministic_receipt: None,
         decision_cursor: Some(DecisionCursor {
@@ -357,7 +330,7 @@ fn decision_cursor_blocks_execution_events_and_terminal_abort_clears_it() {
         ..Default::default()
     };
     for event in NodeEvent::ALL {
-        if matches!(event, NodeEvent::Cancel | NodeEvent::Fail) {
+        if event == NodeEvent::Cancel || event == NodeEvent::Fail {
             continue;
         }
         let mut row = waiting_decision_row();
@@ -366,13 +339,14 @@ fn decision_cursor_blocks_execution_events_and_terminal_abort_clears_it() {
         assert_eq!(row.revision, 1);
         assert!(row.decision_cursor.is_some());
     }
-    for event in [NodeEvent::Cancel, NodeEvent::Fail] {
-        let mut row = waiting_decision_row();
-        apply_node_event(&mut row, event, &ctx).unwrap();
-        assert!(row.state.is_terminal());
-        assert!(row.wait.is_none());
-        assert!(row.decision_cursor.is_none());
-    }
+    let mut removed_fail = waiting_decision_row();
+    assert_eq!(apply_node_event(&mut removed_fail, NodeEvent::Fail, &ctx).unwrap_err().kind, KIND_INVALID_TRANSITION);
+    assert_eq!(removed_fail.state, NodeState::Waiting);
+    let mut cancelled = waiting_decision_row();
+    apply_node_event(&mut cancelled, NodeEvent::Cancel, &ctx).unwrap();
+    assert_eq!(cancelled.state, NodeState::Cancelled);
+    assert!(cancelled.wait.is_none());
+    assert!(cancelled.decision_cursor.is_none());
 }
 
 #[test]

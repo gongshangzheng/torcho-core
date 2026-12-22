@@ -4,14 +4,14 @@
 use herdr_core::orchestration::collab::{
     CreateGroupSpec, GroupMessage, MAX_COMPACT_SUMMARY_CHARS, MAX_SELECTION_HINT_CHARS, create_group,
     format_selection_hint, join_member, plan_group_message, project_compact_child, project_compact_report,
-    validate_best_of_n_launch, validate_claim_board_claim, wake_group,
+    validate_best_of_n_launch, validate_claim_board_claim,
 };
 use herdr_core::orchestration::core_sm::{
-    AgentEvent, AgentRow, AgentState, AgentTransitionContext, AgentWindowMode, CollaborationSignals, GroupEvent,
+    AgentEvent, AgentRow, AgentState, AgentTransitionContext, AgentWindowMode, CollaborationSignals,
     GroupMode, GroupState, KIND_ACCEPTANCE_REQUIRED, KIND_INVALID_TRANSITION, KIND_OWNER_REQUIRED,
     KIND_PARENT_INTEGRITY, KIND_RESERVATION_CONFLICT, KIND_REVISION_CONFLICT, KIND_SELF_VERIFICATION_DENIED,
     KIND_STALE_INTENT, NodeEvent, NodeRow, NodeState, NodeTransitionContext, NodeWaitInfo, apply_node_event,
-    transition_agent, transition_group, transition_node,
+    transition_agent, transition_node,
 };
 use herdr_core::orchestration::core_store::{
     AdmissionTx, AgentExitTx, CORE_STATE_FILE, CoreStateFile, CoreStore, DispatchStartTx, FORMAT_VERSION,
@@ -56,7 +56,6 @@ fn node(id: &str, state: NodeState) -> NodeRow {
         attempt: 0,
         queue_reservation: None,
         wait: None,
-        acceptance_gate: Some("cargo test".into()),
         code_writers: BTreeSet::new(),
         deterministic_receipt: None,
         decision_cursor: None,
@@ -87,7 +86,7 @@ fn agent(id: &str, state: AgentState, parent: Option<&str>, worktree: Option<&st
 fn full_node_agent_group_conformance_matrices() {
     assert_eq!(AgentWindowMode::default(), AgentWindowMode::Visible);
     assert!(!NodeEvent::ALL.iter().any(|e| e.name() == "retry"));
-    assert!(!GroupEvent::ALL.iter().any(|e| e.name() == "resume"));
+    assert!(!NodeEvent::ALL.iter().any(|e| e.name() == "verification_failed"));
     let node_json = serde_json::to_value(node("schema-check", NodeState::Pending)).unwrap();
     assert!(node_json.get("generation").is_none());
 
@@ -132,7 +131,7 @@ fn full_node_agent_group_conformance_matrices() {
             }
         }
     }
-    assert_eq!(node_allowed, 17);
+    assert_eq!(node_allowed, 15);
 
     let mut verify_node = node("n-verify", NodeState::Active);
     verify_node.code_writers.insert("writer-1".into());
@@ -182,33 +181,11 @@ fn full_node_agent_group_conformance_matrices() {
     assert!(agent_allowed > 0);
     assert!(AgentState::Retired.is_terminal());
     assert!(!AgentState::Failed.is_terminal());
-    assert!(!AgentState::Quarantined.is_terminal());
     assert_eq!(
         transition_agent(AgentState::Failed, AgentEvent::Retire, &agent_ctx).unwrap().next_state,
-        AgentState::Retiring
+        AgentState::Retired
     );
-    assert_eq!(
-        transition_agent(AgentState::Quarantined, AgentEvent::ResolveQuarantine, &agent_ctx).unwrap().next_state,
-        AgentState::Idle
-    );
-
-    let mut group_allowed = 0usize;
-    for state in GroupState::ALL {
-        for event in GroupEvent::ALL {
-            match transition_group(state, event, "owner-1", "owner-1") {
-                Ok(_) => {
-                    assert_ne!(state, GroupState::Archived, "Archived must reject {event:?}");
-                    group_allowed += 1;
-                }
-                Err(err) => assert_eq!(err.kind, KIND_INVALID_TRANSITION, "Group {state:?} x {event:?}"),
-            }
-        }
-    }
-    assert_eq!(group_allowed, 4);
-    assert_eq!(
-        transition_group(GroupState::Waiting, GroupEvent::Wake, "worker-1", "owner-1").unwrap_err().kind,
-        KIND_OWNER_REQUIRED
-    );
+    assert_eq!(GroupState::ALL, [GroupState::Active]);
 }
 
 #[test]
@@ -362,7 +339,7 @@ fn agent_exit_retention_dedup_and_executor_lost_delivery() {
             event: AgentEvent::Retire,
         })
         .unwrap();
-    assert_eq!(second_exit.agent_state, AgentState::Retiring);
+    assert_eq!(second_exit.agent_state, AgentState::Retired);
     assert!(second_exit.executor_lost_key.is_none());
     assert_eq!(
         store.state().outbox.values().filter(|i| matches!(i.kind, OutboxIntentKind::WorktreeRetain { .. })).count(),
@@ -498,6 +475,10 @@ fn dangling_and_cyclic_parent_pointers_and_legacy_formats_fail_closed() {
     }
     std::fs::write(dir_legacy.path().join(CORE_STATE_FILE), br#"{"format_version":99}"#).unwrap();
     assert_eq!(CoreStore::load(dir_legacy.path()).unwrap_err().kind, KIND_FORMAT_VERSION_MISMATCH);
+    std::fs::write(dir_legacy.path().join(CORE_STATE_FILE), br#"{"format_version":3,"nodes":{},"agents":{}}"#).unwrap();
+    assert_eq!(CoreStore::load(dir_legacy.path()).unwrap_err().kind, KIND_FORMAT_VERSION_MISMATCH);
+    std::fs::write(dir_legacy.path().join(CORE_STATE_FILE), br#"{"format_version":4,"executions":{}}"#).unwrap();
+    assert_eq!(CoreStore::load(dir_legacy.path()).unwrap_err().kind, KIND_FORMAT_VERSION_MISMATCH);
     std::fs::write(dir_legacy.path().join(CORE_STATE_FILE), br#"{"format_version":1,"extra":1}"#).unwrap();
     assert_eq!(CoreStore::load(dir_legacy.path()).unwrap_err().kind, KIND_RECOVERY_REQUIRED);
 }
@@ -620,22 +601,6 @@ fn crash_restart_recovery_replay_and_collab_contract() {
             },
         );
     }
-
-    let mut waiting_group = group;
-    waiting_group.state = GroupState::Waiting;
-    let silent = plan_group_message(
-        &waiting_group,
-        &GroupMessage {
-            message_id: "m2".into(),
-            sender_agent_uuid: "owner".into(),
-            seq: 3,
-            pointer: "log://m2".into(),
-        },
-    )
-    .unwrap();
-    assert!(!silent.wake_group && silent.deliveries.is_empty());
-    wake_group(&mut waiting_group, "owner").unwrap();
-    assert_eq!(waiting_group.state, GroupState::Active);
 
     let child_summary = project_compact_child(&store.state().agents["worker"], "worker", "line1\nline2");
     assert!(!child_summary.summary.contains('\n'));

@@ -231,10 +231,11 @@ mod tests {
         let record = chained_record();
         let table = table_with(record.clone());
         let mut store = CoreStore::empty();
-        store.sync_executions(&table.runs);
+        super::seed_run_refs_for_test(&mut store, &table.runs);
+        store.replace_runs(&table.runs);
         store.save(&dir).expect("save");
         let reloaded = CoreStore::load(&dir).expect("reload");
-        let loaded = Table::from_executions(reloaded.executions_by_key()).expect("validate");
+        let loaded = Table::from_executions(reloaded.runs_by_key()).expect("validate");
         let again = loaded.get(&record.run_id, 1).expect("record");
         assert_eq!(again, &record);
         assert!(!again.chain_complete());

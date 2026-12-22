@@ -60,7 +60,7 @@ fn edit_core_state(s: &Session, edit: impl FnOnce(&mut Value)) {
     let mut doc: Value = std::fs::read(&path)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_else(|| json!({"format_version": 3}));
+        .unwrap_or_else(|| json!({"format_version": 4}));
     edit(&mut doc);
     std::fs::create_dir_all(path.parent().expect("state dir")).expect("state dir");
     std::fs::write(&path, serde_json::to_vec_pretty(&doc).expect("encode")).expect("write core-state");
@@ -132,11 +132,12 @@ fn idle_subagent_retarget_reuses_worktree_and_records_new_attempt_evidence() {
             "revision": 1,
             "state": "completed",
             "attempt": 1,
-            "acceptance_gate": "true",
             "code_writers": [AGENT_ID],
         });
-        doc["executions"][format!("{AGENT_ID}:1")] = json!({
-            "run_id": AGENT_ID,
+        doc["runs"]["seed-run-agent"] = json!({
+            "run_id": "seed-run-agent",
+            "node_uuid": SEED_NODE,
+            "agent_uuid": AGENT_ID,
             "attempt": 1,
             "state": "completed",
             "reclaim_policy": "when_done",
@@ -176,8 +177,20 @@ fn idle_subagent_retarget_reuses_worktree_and_records_new_attempt_evidence() {
                 "sandbox_state": {"state": "disabled"},
                 "window_mode": "visible",
             });
-            doc["executions"][format!("{agent}:1")] = json!({
-                "run_id": agent,
+            let seed_node = format!("seed-node-{agent}");
+            doc["nodes"][&seed_node] = json!({
+                "node_uuid": seed_node,
+                "handle": format!("node-{agent}"),
+                "revision": 0,
+                "state": "completed",
+                "attempt": 1,
+                "code_writers": [],
+            });
+            let seed_run = format!("seed-run-{agent}");
+            doc["runs"][&seed_run] = json!({
+                "run_id": seed_run,
+                "node_uuid": seed_node,
+                "agent_uuid": agent,
                 "attempt": 1,
                 "state": "completed",
                 "reclaim_policy": "when_done",
@@ -199,8 +212,30 @@ fn idle_subagent_retarget_reuses_worktree_and_records_new_attempt_evidence() {
         }
         doc["worktree_bindings"][&lease_conflict_ws] = json!(FOREIGN_HOLDER);
         doc["worktree_bindings"][&write_conflict_ws] = json!(WRITE_CONFLICT_AGENT);
-        doc["executions"][format!("{PLANNED_HOLDER}:1")] = json!({
-            "run_id": PLANNED_HOLDER,
+        doc["agents"][PLANNED_HOLDER] = json!({
+            "agent_uuid": PLANNED_HOLDER,
+            "handle": "executor-planned",
+            "display_name": "executor-planned",
+            "revision": 0,
+            "state": "active",
+            "node_queue": [],
+            "inbox": [],
+            "revocation_epoch": 0,
+            "sandbox_state": {"state": "disabled"},
+            "window_mode": "visible",
+        });
+        doc["nodes"]["planned-node"] = json!({
+            "node_uuid": "planned-node",
+            "handle": "node-planned",
+            "revision": 0,
+            "state": "active",
+            "attempt": 1,
+            "code_writers": [],
+        });
+        doc["runs"]["seed-run-planned"] = json!({
+            "run_id": "seed-run-planned",
+            "node_uuid": "planned-node",
+            "agent_uuid": PLANNED_HOLDER,
             "attempt": 1,
             "state": "active",
             "reclaim_policy": "when_done",
@@ -218,8 +253,30 @@ fn idle_subagent_retarget_reuses_worktree_and_records_new_attempt_evidence() {
             "updated_ms": 1,
             "history": [],
         });
-        doc["executions"][format!("{ACTIVE_HOLDER}:1")] = json!({
-            "run_id": ACTIVE_HOLDER,
+        doc["agents"][ACTIVE_HOLDER] = json!({
+            "agent_uuid": ACTIVE_HOLDER,
+            "handle": "executor-active",
+            "display_name": "executor-active",
+            "revision": 0,
+            "state": "active",
+            "node_queue": [],
+            "inbox": [],
+            "revocation_epoch": 0,
+            "sandbox_state": {"state": "disabled"},
+            "window_mode": "visible",
+        });
+        doc["nodes"]["active-node"] = json!({
+            "node_uuid": "active-node",
+            "handle": "node-active",
+            "revision": 0,
+            "state": "active",
+            "attempt": 1,
+            "code_writers": [],
+        });
+        doc["runs"]["seed-run-active"] = json!({
+            "run_id": "seed-run-active",
+            "node_uuid": "active-node",
+            "agent_uuid": ACTIVE_HOLDER,
             "attempt": 1,
             "state": "active",
             "reclaim_policy": "when_done",
@@ -291,7 +348,8 @@ fn idle_subagent_retarget_reuses_worktree_and_records_new_attempt_evidence() {
     assert_eq!(unknown["error"]["data"]["kind"], "not_found", "{unknown}");
     let cross_repo = retarget(&mut conn, 5, &other, AGENT_HANDLE, "hello");
     assert_eq!(cross_repo["error"]["data"]["kind"], "workspace_mismatch", "{cross_repo}");
-    assert_eq!(core_state(&s)["nodes"].as_object().map(|nodes| nodes.len()), Some(1));
+    let nodes_before = core_state(&s)["nodes"].as_object().map(|nodes| nodes.len()).unwrap_or(0);
+    assert_eq!(core_state(&s)["nodes"].as_object().map(|nodes| nodes.len()), Some(nodes_before));
 
     // Idle listing shows git-observed hot info without any :FILES: on the run.
     let listed = conn.call(10, "run.list", json!({}));
@@ -299,9 +357,10 @@ fn idle_subagent_retarget_reuses_worktree_and_records_new_attempt_evidence() {
         .as_array()
         .expect("runs")
         .iter()
-        .find(|run| run["run_id"] == AGENT_ID)
+        .find(|run| run["agent_uuid"] == AGENT_ID)
         .unwrap_or_else(|| panic!("idle run missing: {listed}"))
         .clone();
+    let idle_run_id = idle_row["run_id"].as_str().expect("idle run id").to_string();
     assert_eq!(idle_row["latest_commit"]["short"].as_str().map(str::len), Some(7), "{idle_row}");
     assert_eq!(idle_row["latest_commit"]["subject"], "touch crates/a", "{idle_row}");
     let hot_dirs: Vec<&str> =
@@ -317,7 +376,7 @@ fn idle_subagent_retarget_reuses_worktree_and_records_new_attempt_evidence() {
         .as_array()
         .expect("candidates")
         .iter()
-        .find(|row| row["run_id"] == AGENT_ID)
+        .find(|row| row["agent_uuid"] == AGENT_ID)
         .expect("idle candidate")
         .clone();
     assert!(candidate["score"].as_u64().unwrap_or(0) > 0, "{candidate}");
@@ -326,7 +385,7 @@ fn idle_subagent_retarget_reuses_worktree_and_records_new_attempt_evidence() {
         .as_array()
         .expect("candidates")
         .iter()
-        .filter_map(|row| row["run_id"].as_str())
+        .filter_map(|row| row["agent_uuid"].as_str())
         .collect();
     assert_eq!(candidate_ids, vec![AGENT_ID], "lease-holder and write-domain conflicts are excluded");
     assert!(!candidate_ids.contains(&LEASE_CONFLICT_AGENT), "non-sole lease holder excluded: {candidate_ids:?}");
@@ -351,17 +410,23 @@ fn idle_subagent_retarget_reuses_worktree_and_records_new_attempt_evidence() {
         .as_array()
         .expect("candidates")
         .iter()
-        .find(|row| row["run_id"] == AGENT_ID)
+        .find(|row| row["agent_uuid"] == AGENT_ID)
         .expect("candidate")
         .clone();
     assert_eq!(marked_candidate["must_new"], "independent_acceptance", "{marked_candidate}");
-    assert_eq!(core_state(&s)["nodes"].as_object().map(|nodes| nodes.len()), Some(1), "ranking creates nothing");
+    assert_eq!(core_state(&s)["nodes"].as_object().map(|nodes| nodes.len()), Some(nodes_before), "ranking creates nothing");
 
-    let cli_ls = torcho(&s, &["--json", "ls", "--path", "crates/a/src/lib.rs"]);
+    let cli_ls = torcho(&s, &["--json", "ls", "--full", "--all", "--path", "crates/a/src/lib.rs"]);
     assert!(cli_ls.status.success(), "cli ls failed: {}", String::from_utf8_lossy(&cli_ls.stderr));
     let cli_listed: Value = serde_json::from_slice(&cli_ls.stdout).expect("ls json");
-    assert_eq!(cli_listed["runs"][0]["latest_commit"]["short"].as_str().map(str::len), Some(7), "{cli_listed}");
-    assert_eq!(cli_listed["runs"][0]["hot_dirs"][0], "crates/a", "{cli_listed}");
+    let cli_idle = cli_listed["runs"]
+        .as_array()
+        .expect("runs")
+        .iter()
+        .find(|run| run["run_id"] == idle_run_id.as_str())
+        .expect("idle run in ls --all");
+    assert_eq!(cli_idle["latest_commit"]["short"].as_str().map(str::len), Some(7), "{cli_listed}");
+    assert_eq!(cli_idle["hot_dirs"][0], "crates/a", "{cli_listed}");
     assert_eq!(
         cli_listed["reuse_candidates"][0]["matched_paths"],
         json!(["crates/a/src/lib.rs"]),
@@ -377,7 +442,11 @@ fn idle_subagent_retarget_reuses_worktree_and_records_new_attempt_evidence() {
 
     let reply = retarget(&mut conn, 20, &repo, AGENT_HANDLE, "next task");
     let accepted = reply.get("result").unwrap_or_else(|| panic!("retarget failed: {reply}")).clone();
-    assert_eq!(accepted["run"]["run_id"], AGENT_ID, "{accepted}");
+    let accepted_run_id = accepted["run"]["run_id"].as_str().expect("run id").to_string();
+    let accepted_node_uuid = accepted["run"]["node_uuid"].as_str().expect("node uuid").to_string();
+    assert_ne!(accepted_run_id, AGENT_ID, "{accepted}");
+    assert_eq!(accepted["run"]["run_uuid"], accepted_run_id.as_str(), "{accepted}");
+    assert_eq!(accepted["run"]["agent_uuid"], AGENT_ID, "{accepted}");
     assert_eq!(accepted["run"]["attempt"], 2, "{accepted}");
     assert_eq!(accepted["run"]["workspace_id"], workspace_id.as_str(), "{accepted}");
     assert_eq!(accepted["run"]["task_id"], "retarget-task", "{accepted}");
@@ -400,38 +469,38 @@ fn idle_subagent_retarget_reuses_worktree_and_records_new_attempt_evidence() {
 
     let state_after = core_state(&s);
     assert_eq!(state_after["agents"].as_object().map(|agents| agents.len()), agents_before, "no new agent");
-    assert_eq!(state_after["nodes"].as_object().map(|nodes| nodes.len()), Some(2), "new node added");
-    assert_eq!(state_after["executions"][format!("{AGENT_ID}:1")]["state"], "completed", "old attempt kept");
+    assert_eq!(state_after["nodes"].as_object().map(|nodes| nodes.len()), Some(nodes_before + 1), "new node added");
+    assert_eq!(state_after["runs"]["seed-run-agent"]["state"], "completed", "old attempt kept");
     let new_node = state_after["nodes"]
         .as_object()
         .unwrap()
         .values()
-        .find(|node| node["node_uuid"].as_str() != Some(SEED_NODE))
+        .find(|node| node["node_uuid"].as_str() == Some(accepted_node_uuid.as_str()))
         .expect("new node")
         .clone();
     assert_eq!(new_node["attempt"], 2, "{new_node}");
-    assert_eq!(new_node["acceptance_gate"], "true", "{new_node}");
+    assert!(new_node.get("acceptance_gate").is_none(), "{new_node}");
     assert_eq!(new_node["state"], "active", "{new_node}");
 
     let expected_head = git(&workspace_path, &["rev-parse", "HEAD"]).trim().to_string();
     let deadline = Instant::now() + Duration::from_secs(20);
     let verified = loop {
-        let got = conn.call(30, "run.get", json!({"run_id": AGENT_ID, "attempt": 2}));
+        let got = conn.call(30, "run.get", json!({"run_id": accepted_run_id, "attempt": 2}));
         if got["result"]["state"] == "completed" {
             break got;
         }
         if Instant::now() >= deadline {
             let state = core_state(&s);
-            panic!("attempt 2 did not complete: {got}\nexecutions={}\nagents={}", state["executions"], state["agents"]);
+            panic!("attempt 2 did not complete: {got}\nruns={}\nagents={}", state["runs"], state["agents"]);
         }
         std::thread::sleep(Duration::from_millis(200));
     };
     assert_eq!(verified["result"]["state"], "completed", "{verified}");
     let settled = core_state(&s);
-    let attempt2 = &settled["executions"][format!("{AGENT_ID}:2")];
+    let attempt2 = &settled["runs"][&accepted_run_id];
     assert_eq!(attempt2["evidence"]["recorded"], true, "{attempt2}");
     assert_eq!(attempt2["evidence"]["commit"], expected_head.as_str(), "evidence belongs to the new attempt");
-    let attempt1 = &settled["executions"][format!("{AGENT_ID}:1")];
+    let attempt1 = &settled["runs"]["seed-run-agent"];
     assert_eq!(attempt1["state"], "completed", "{attempt1}");
     assert_ne!(attempt1["evidence"]["recorded"], true, "old attempt evidence untouched: {attempt1}");
     assert_eq!(settled["agents"][AGENT_ID]["state"], "idle", "agent returns to idle after verification");

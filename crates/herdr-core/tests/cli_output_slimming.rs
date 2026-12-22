@@ -108,7 +108,7 @@ fn ls_default_filters_to_attention_and_all_and_filters_work() {
         String::from_utf8_lossy(&active.stderr)
     );
     let active: Value = serde_json::from_slice(&active.stdout).expect("active dispatch JSON");
-    let active_run = active["items"][0]["node_uuid"].as_str().expect("active node").to_string();
+    let active_run = active["items"][0]["run_uuid"].as_str().expect("active run").to_string();
     let active_terminal = active["items"][0]["terminal"]
         .as_str()
         .unwrap_or_else(|| panic!("active terminal missing: {active}"))
@@ -121,7 +121,7 @@ fn ls_default_filters_to_attention_and_all_and_filters_work() {
     let done = torcho(&s, &["--json", "dispatch", &repo_s, "req-ls-done", "--items", &done_cmd.to_string()]);
     assert_eq!(done.status.code(), Some(0));
     let done: Value = serde_json::from_slice(&done.stdout).expect("done dispatch JSON");
-    let done_run = done["items"][0]["node_uuid"].as_str().expect("done node").to_string();
+    let done_run = done["items"][0]["run_uuid"].as_str().expect("done run").to_string();
     wait_until("done cmd settles", 20, || {
         let out = torcho(&s, &["--json", "get", &done_run]);
         out.status.success()

@@ -157,21 +157,47 @@ fn deterministic_result_for_run(
 ) -> Option<crate::orchestration::run::DeterministicResult> {
     let st = st?;
     let core = st.orchestration.core.state();
-    core.deterministic_results.get(&record.run_id).cloned().or_else(|| {
+    core.deterministic_results.get(&record.node_uuid).cloned().or_else(|| {
         let item = core.batches.records.values().flat_map(|batch| batch.items.iter()).find(|item| {
-            item.agent_uuid.as_deref() == Some(record.run_id.as_str())
-                || item.node_uuid.as_deref() == Some(record.run_id.as_str())
+            item.agent_uuid.as_deref() == Some(record.agent_uuid.as_str())
+                || item.node_uuid.as_deref() == Some(record.node_uuid.as_str())
         })?;
         item.node_uuid.as_deref().and_then(|node| core.deterministic_results.get(node).cloned())
     })
 }
 
+pub(super) fn pending_decision(
+    state: &crate::orchestration::core_store::CoreStateFile,
+    node: &crate::orchestration::core_sm::NodeRow,
+) -> Option<crate::api::types::DecisionPendingView> {
+    let cursor = node.decision_cursor.as_ref()?;
+    let hint = state
+        .decision_trees
+        .get(&cursor.tree_id)
+        .map(|tree| tree.pending_hint(cursor))
+        .unwrap_or_default();
+    Some(crate::api::types::DecisionPendingView {
+        node_uuid: node.node_uuid.clone(),
+        tree_id: cursor.tree_id.clone(),
+        question_id: cursor.current_question_id.clone(),
+        pending_hint: hint,
+    })
+}
+
 fn run_view_in_state(st: Option<&crate::runtime::State>, record: &Run) -> RunView {
     let deterministic = deterministic_result_for_run(st, record);
+    let node = st.and_then(|s| s.orchestration.core.state().nodes.get(&record.node_uuid));
+    let decision_pending = st.and_then(|s| node.and_then(|node| pending_decision(s.orchestration.core.state(), node)));
+    let wait = node.and_then(|node| node.wait.as_ref()).or(record.wait.as_ref());
+    let park_cause = node.map(|node| node.state == crate::orchestration::core_sm::NodeState::Waiting).unwrap_or(false).then_some(record.park_cause).flatten().or(record.park_cause);
     RunView {
         run_id: record.run_id.clone(),
+        run_uuid: Some(record.run_id.clone()),
+        node_uuid: Some(record.node_uuid.clone()),
+        agent_uuid: Some(record.agent_uuid.clone()),
+        decision_pending,
         attempt: record.attempt,
-        state: wire(&record.state),
+        state: node.map(|node| wire(&node.state)).unwrap_or_else(|| wire(&record.state)),
         role: record.role.clone(),
         work_role: record.work_role.clone().expect("loaded runs carry a work_role"),
         acceptance: record.acceptance.clone(),
@@ -186,13 +212,13 @@ fn run_view_in_state(st: Option<&crate::runtime::State>, record: &Run) -> RunVie
         task_id: record.task.is_direct().then(|| record.task.leaf.clone()),
         title: record.task.title.clone(),
         claim: record.claim.clone(),
-        park_reason: record.wait.as_ref().map(|w| {
+        park_reason: wait.map(|w| {
             serde_json::json!({
                 "wait_reason": w.wait_reason,
                 "wait_owner": w.wait_owner,
                 "release_event": w.release_event,
                 "return_point": w.return_point,
-                "cause": record.park_cause.map(|c| c.name()),
+                "cause": park_cause.map(|c| c.name()),
             })
         }),
         report_status: wire(&record.report.status),
@@ -324,7 +350,7 @@ mod workspace;
 
 pub(in crate::api) use core_sm_api::{
     decision_answer, decision_escalate, decision_start, decision_status, decision_tick, decision_tree_put,
-    group_claim, group_create, group_wake,
+    group_claim, group_create,
 };
 pub(in crate::api) use delegate::*;
 pub(in crate::api) use handoff::*;

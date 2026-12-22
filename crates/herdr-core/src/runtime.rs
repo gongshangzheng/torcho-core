@@ -655,7 +655,6 @@ impl Core {
                 scope: job.scope,
                 node_uuid: job.node_uuid,
                 workspace_path: job.workspace_path,
-                acceptance: job.acceptance,
             });
         }
         for (scope, agent_uuid) in batch_actions.promote {

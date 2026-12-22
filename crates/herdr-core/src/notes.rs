@@ -25,7 +25,6 @@ pub enum Job {
         scope: crate::orchestration::batch::BatchScopeKey,
         node_uuid: String,
         workspace_path: String,
-        acceptance: Vec<String>,
     },
     /// Launch the next queued Node on an Agent after its predecessor settled.
     PromoteQueuedBatchNode { scope: crate::orchestration::batch::BatchScopeKey, agent_uuid: String },
@@ -180,7 +179,7 @@ fn pending_verify_header(st: &State, t: &Terminal) -> Option<String> {
         .core
         .state()
         .nodes
-        .get(&record.run_id)
+        .get(&record.node_uuid)
         .map(|node| node.handle.clone())
         .unwrap_or_else(|| record.task.leaf.clone());
     let summary = if verify.summary.trim().is_empty() {
@@ -426,17 +425,12 @@ impl Core {
                         crate::orchestration::run::orphan::converge(core, run_id, attempt, trailing).await;
                     });
                 }
-                Job::VerifyBatchNode { scope, node_uuid, workspace_path, acceptance } => {
+                Job::VerifyBatchNode { scope, node_uuid, workspace_path } => {
                     let core = self.clone();
                     tokio::spawn(async move {
                         crate::orchestration::batch_finish::verify_node(
                             core,
-                            crate::orchestration::batch_finish::VerifyBatchNode {
-                                scope,
-                                node_uuid,
-                                workspace_path,
-                                acceptance,
-                            },
+                            crate::orchestration::batch_finish::VerifyBatchNode { scope, node_uuid, workspace_path },
                         )
                         .await;
                     });
@@ -711,19 +705,19 @@ mod tests {
             entered_ms: Some(1000),
             notified_ms: None,
         });
-        let run_id = record.run_id.clone();
+        let node_uuid = record.node_uuid.clone();
+        let run_uuid = record.run_id.clone();
         st.orchestration.runs.put(record).unwrap();
         st.orchestration
             .core
             .insert_node(crate::orchestration::core_sm::NodeRow {
-                node_uuid: run_id.clone(),
+                node_uuid,
                 handle: "node-1".into(),
                 revision: 0,
                 state: crate::orchestration::core_sm::NodeState::Verifying,
                 attempt: 1,
                 queue_reservation: None,
                 wait: None,
-                acceptance_gate: None,
                 code_writers: Default::default(),
                 deterministic_receipt: None,
                 decision_cursor: None,
@@ -735,7 +729,7 @@ mod tests {
         st.orchestration
             .runs
             .runs
-            .get_mut(&(run_id, 1))
+            .get_mut(&(run_uuid, 1))
             .expect("record")
             .verify
             .as_mut()

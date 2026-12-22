@@ -1,5 +1,5 @@
 //! Execution record key and validation helpers for records persisted inside
-//! `core-state.json` (`CoreStateFile.executions`). Legacy `runs.json` files are
+//! `core-state.json` (`CoreStateFile.runs`). Legacy `runs.json` files are
 //! rejected fail-closed by `CoreStore::load`.
 
 use super::{Run, record_wait_inconsistency, trim_history, trim_rounds};
