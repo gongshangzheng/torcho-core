@@ -649,7 +649,11 @@ async fn plan_writes_nothing() {
             let _ = st.orchestration.workspaces.register_repository_with_common_dir(&common, 1_000);
         }
         st.orchestration.workspaces.mark_dirty();
-        st.orchestration.runs.put(sample_run("c", "id-1.9")).expect("a run record");
+        crate::orchestration::run::test_add_run(
+            &mut st.orchestration.core,
+            sample_run("c", "id-1.9"),
+            NodeState::Active,
+        );
         core.save(&st);
     }
     core.flush_saved().await.expect("the records are on disk");
@@ -718,9 +722,6 @@ fn sample_run(change: &str, leaf: &str) -> crate::orchestration::run::Run {
         node_uuid: "node-0123456789abcdef01234567".into(),
         agent_uuid: "agent-0123456789abcdef01234567".into(),
         attempt: 1,
-        state: NodeState::Active,
-        wait: None,
-        park_cause: None,
         reclaim_policy: ReclaimPolicy::WhenDone,
         survival: Survival::EphemeralParent,
         role: "worker".into(),

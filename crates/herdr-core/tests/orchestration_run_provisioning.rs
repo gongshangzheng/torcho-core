@@ -2,7 +2,8 @@ use herdr_core::api::CoreInfo;
 use herdr_core::config::HostProvisioningRoots;
 const KIND_HELD: &str = "workspace_busy";
 const KIND_NOT_LIVE: &str = "terminal_not_live";
-use herdr_core::orchestration::core_sm::NodeState;
+use herdr_core::orchestration::core_sm::{AgentRow, AgentState, AgentWindowMode, NodeRow, NodeState};
+use herdr_core::orchestration::core_store::CoreStore;
 use herdr_core::orchestration::provisioning::{
     ENV_NPM_CACHE, ENV_NPM_PREFER_OFFLINE, ENV_NPM_STORE_DIR, ENV_PNPM_HOME, KIND_FORBIDDEN_PRESENT, KIND_INVALID_PATH,
     KIND_LOCKFILE_DRIFT, KIND_PATH_ESCAPE, KIND_UNSUPPORTED_CONFIG, REPO_CONFIG_REL_PATH,
@@ -17,8 +18,9 @@ use herdr_core::orchestration::run::provision::{
     inject_receipt_env, provision_run_with_assets,
 };
 use herdr_core::orchestration::run::{
-    Evidence, LastExit, ReclaimPolicy, Report, Run, Survival, Table as RunTable, TaskRef,
+    ClaimSnapshot, Evidence, LastExit, ReclaimPolicy, Report, Run, Survival, TaskRef,
 };
+use herdr_core::orchestration::sandbox::EnforcementState;
 use herdr_core::orchestration::types::{CheckoutMode, WaitReason};
 use herdr_core::orchestration::workspace::{PreflightItem, Table as WorkspaceTable};
 use herdr_core::paths::Paths;
@@ -90,19 +92,59 @@ fn live_terminal(reg: &mut Registry, pid: u32) -> u32 {
     id
 }
 
-fn admitted_run(runs: &mut RunTable, run_id: &str) {
+fn admitted_run(runs: &mut CoreStore, run_id: &str) {
     admitted_run_in(runs, run_id, NodeState::Pending);
 }
 
-fn admitted_run_in(runs: &mut RunTable, run_id: &str, state: NodeState) {
-    runs.put(Run {
-        run_id: run_id.to_string(),
-        node_uuid: format!("node-{run_id}"),
-        agent_uuid: format!("agent-{run_id}"),
-        attempt: 1,
+fn admitted_run_in(runs: &mut CoreStore, run_id: &str, state: NodeState) {
+    let node_uuid = format!("node-{run_id}");
+    let agent_uuid = format!("agent-{run_id}");
+    runs.insert_node(NodeRow {
+        node_uuid: node_uuid.clone(),
+        handle: format!("node-{run_id}"),
+        revision: 0,
         state,
-        wait: None,
-        park_cause: None,
+        attempt: 1,
+        queue_reservation: None,
+        wait: if state == NodeState::Waiting {
+            Some(herdr_core::orchestration::core_sm::NodeWaitInfo {
+                wait_reason: "needs_authority: test".into(),
+                wait_owner: "authority".into(),
+                release_event: "signal_ready".into(),
+                return_point: "test".into(),
+            })
+        } else {
+            None
+        },
+        park_cause: (state == NodeState::Waiting).then_some(herdr_core::orchestration::run::ParkCause::Other),
+        code_writers: Default::default(),
+        deterministic_receipt: None,
+        decision_cursor: None,
+    })
+    .expect("insert node");
+    runs.insert_agent(AgentRow {
+        agent_uuid: agent_uuid.clone(),
+        handle: format!("worker-{run_id}"),
+        display_name: "worker".into(),
+        revision: 0,
+        state: AgentState::Ready,
+        parent_agent_uuid: None,
+        worktree_uuid: None,
+        node_queue: Vec::new(),
+        inbox: Vec::new(),
+        worktree_retention_intent_key: None,
+        revocation_epoch: 0,
+        sandbox_state: EnforcementState::Disabled,
+        window_mode: AgentWindowMode::Visible,
+        terminal_address: None,
+        session: None,
+    })
+    .expect("insert agent");
+    runs.put_run(Run {
+        run_id: run_id.to_string(),
+        node_uuid,
+        agent_uuid,
+        attempt: 1,
         reclaim_policy: ReclaimPolicy::WhenDone,
         survival: Survival::EphemeralParent,
         role: "worker".into(),
@@ -113,7 +155,7 @@ fn admitted_run_in(runs: &mut RunTable, run_id: &str, state: NodeState) {
         terminal: None,
         workspace_id: None,
         repo_id: None,
-        claim: None,
+        claim: Some(ClaimSnapshot::whole_repository(Vec::new(), Vec::new())),
         handover_claim_change: None,
         capability_digest: None,
         capability_generation: None,
@@ -190,7 +232,7 @@ source = "checkpoints/pretrained"
     let _ = &state;
     let mut workspaces = WorkspaceTable::default();
     workspaces.register_repository(&main, 1000).await.expect("register repo");
-    let mut runs = RunTable::default();
+    let mut runs = CoreStore::empty();
     admitted_run(&mut runs, "run-alpha");
     admitted_run(&mut runs, "run-beta");
 
@@ -239,8 +281,8 @@ source = "checkpoints/pretrained"
             .expect("provision run-beta")
     };
 
-    assert_eq!(outcome_a.run.state, NodeState::Ready);
-    assert_eq!(outcome_b.run.state, NodeState::Ready);
+    assert_eq!(runs.run_state(&outcome_a.run), NodeState::Ready);
+    assert_eq!(runs.run_state(&outcome_b.run), NodeState::Ready);
     assert_ne!(outcome_a.workspace.workspace_id, outcome_b.workspace.workspace_id);
     assert_ne!(outcome_a.run.capability_digest, outcome_b.run.capability_digest);
 
@@ -308,7 +350,7 @@ read_only_paths = ["Cargo.toml"]
     let _ = &state;
     let mut workspaces = WorkspaceTable::default();
     workspaces.register_repository(&main, 1000).await.expect("register repo");
-    let mut runs = RunTable::default();
+    let mut runs = CoreStore::empty();
     admitted_run(&mut runs, "run-sparse-bad");
     admitted_run(&mut runs, "run-sparse-ok");
 
@@ -401,7 +443,7 @@ base = "results"
     let _ = &state;
     let mut workspaces = WorkspaceTable::default();
     workspaces.register_repository(&main, 1000).await.expect("register repo");
-    let mut runs = RunTable::default();
+    let mut runs = CoreStore::empty();
     admitted_run(&mut runs, "run-first");
     admitted_run(&mut runs, "run-second-agent");
     admitted_run(&mut runs, "run-second-wt");
@@ -465,7 +507,7 @@ base = "results"
             .expect_err("second agent must be rejected on leased worktree")
     };
     assert_eq!(err_wt.kind, KIND_HELD);
-    assert_eq!(runs.get("run-second-agent", 1).expect("parked").state, NodeState::Cancelled);
+    assert_eq!(runs.run_state(runs.get("run-second-agent", 1).expect("parked")), NodeState::Cancelled);
     assert!(reg.terminals[&term_2].restart_env.is_empty(), "rejected agent receives no env");
     assert!(!shared.join("results/run-second-agent").exists(), "rejected agent creates no per-task dir");
 
@@ -538,7 +580,7 @@ mode = "forbidden"
     let _ = &state;
     let mut workspaces = WorkspaceTable::default();
     workspaces.register_repository(&main, 1000).await.expect("register repo");
-    let mut runs = RunTable::default();
+    let mut runs = CoreStore::empty();
     admitted_run_in(&mut runs, "run-escape", NodeState::Active);
 
     let mut reg = Registry::default();
@@ -575,9 +617,9 @@ mode = "forbidden"
     assert_eq!(err.kind, KIND_PATH_ESCAPE);
 
     let parked = runs.get("run-escape", 1).expect("parked run");
-    assert_eq!(parked.state, NodeState::Waiting);
-    assert_eq!(park_wait_reason(parked), Some(WaitReason::NeedsAuthority));
-    let wait = parked.wait.as_ref().expect("wait info");
+    assert_eq!(runs.run_state(parked), NodeState::Waiting);
+    assert_eq!(park_wait_reason(&runs, parked), Some(WaitReason::NeedsAuthority));
+    let wait = runs.run_wait(parked).expect("wait info");
     assert!(wait.wait_reason.contains("waitReason=needs_authority"), "{}", wait.wait_reason);
     assert_eq!(wait.wait_owner, "authority");
     assert!(reg.terminals[&term_id].restart_env.is_empty());
@@ -607,13 +649,13 @@ mode = "forbidden"
     }
 
     // Ordinary non-authority errors are rejected by park_for_authority without mutating state
-    let mut ordinary_runs = RunTable::default();
+    let mut ordinary_runs = CoreStore::empty();
     admitted_run(&mut ordinary_runs, "run-ordinary");
     for kind in [KIND_NOT_LIVE, KIND_HELD, "invalid_params", "git_failed"] {
         assert_eq!(authority_wait_reason_for_error(kind), None, "{kind}");
         let rpc_err = RpcError::new(kind, "operational", "retry");
         assert!(park_for_authority(&mut ordinary_runs, "run-ordinary", 1, "dispatch", &rpc_err, 3000).is_err());
-        assert_eq!(ordinary_runs.get("run-ordinary", 1).unwrap().state, NodeState::Pending);
+        assert_eq!(ordinary_runs.run_state(ordinary_runs.get("run-ordinary", 1).unwrap()), NodeState::Pending);
     }
 }
 
@@ -628,7 +670,7 @@ async fn non_live_terminal_legacy_config_and_unknown_run_fail_closed() {
     let _ = &state;
     let mut workspaces = WorkspaceTable::default();
     workspaces.register_repository(&main, 1000).await.expect("register repo");
-    let mut runs = RunTable::default();
+    let mut runs = CoreStore::empty();
     admitted_run(&mut runs, "run-dead-term");
     admitted_run(&mut runs, "run-legacy");
 
@@ -672,7 +714,7 @@ async fn non_live_terminal_legacy_config_and_unknown_run_fail_closed() {
             .expect_err("non-live terminal refused")
     };
     assert_eq!(dead_err.kind, KIND_NOT_LIVE);
-    assert_eq!(runs.get("run-dead-term", 1).unwrap().state, NodeState::Cancelled);
+    assert_eq!(runs.run_state(runs.get("run-dead-term", 1).unwrap()), NodeState::Cancelled);
     assert!(workspaces.workspaces.is_empty());
 
     // Legacy .worktree.json fails closed

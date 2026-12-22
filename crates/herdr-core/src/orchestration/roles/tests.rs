@@ -91,8 +91,7 @@ fn swarm_administration_is_coordinator_only_and_participation_is_worker_held() {
 fn reviewer_is_read_only() {
     let err = decide(Role::Reviewer, Operation::RunKill).expect_err("reviewer is read-only");
     assert_eq!(err.kind, KIND_ROLE_DENIED);
-    let refusal =
-        RoleRefusal { caller_role: Role::Reviewer, operation: Operation::RunKill.name(), holding_role: None };
+    let refusal = RoleRefusal { caller_role: Role::Reviewer, operation: Operation::RunKill.name(), holding_role: None };
     assert_eq!(err.message, refusal.error().message);
     // The rows a reviewer does hold: reading the workspace and reporting.
     decide(Role::Reviewer, Operation::WorkspacePreflight).expect("preflight is read access");
@@ -106,7 +105,8 @@ fn the_hint_does_not_grant_a_role() {
     assert_eq!(resolve_work_role(Some(WorkRole::Executor), Some(WorkRole::Planner)), WorkRole::Executor);
     let mut record = sample_record(NodeState::Pending);
     record.history.clear();
-    apply_admission_role(&mut record, WorkRole::Executor, Role::Worker).expect("admission writes the role");
+    apply_admission_role(&mut record, NodeState::Pending, WorkRole::Executor, Role::Worker)
+        .expect("admission writes the role");
     assert_eq!(record.work_role.as_deref(), Some("executor"));
     assert_eq!(record.role, "worker");
     assert_eq!(
@@ -120,7 +120,8 @@ fn the_hint_does_not_grant_a_role() {
     let mut unset = sample_record(NodeState::Pending);
     unset.history.clear();
     let default_role = resolve_work_role(None, None);
-    apply_admission_role(&mut unset, default_role, default_role.default_permission()).expect("default");
+    apply_admission_role(&mut unset, NodeState::Pending, default_role, default_role.default_permission())
+        .expect("default");
     assert_eq!(unset.role, "worker");
     assert_eq!(unset.work_role.as_deref(), Some("executor"));
 }
@@ -315,12 +316,9 @@ fn architect_delegates_planner_and_researcher_stays_a_read_only_subagent() {
 
     let researcher = WorkRole::Researcher.default_permission();
     assert_eq!(researcher, Role::Reviewer, "researcher keeps the read-only reviewer tier");
-    for denied in [
-        Operation::Delegate,
-        Operation::WorkspaceCreate,
-        Operation::WorkspaceMerge,
-        Operation::WorkspaceRemove,
-    ] {
+    for denied in
+        [Operation::Delegate, Operation::WorkspaceCreate, Operation::WorkspaceMerge, Operation::WorkspaceRemove]
+    {
         assert!(!holds(researcher, denied), "researcher must not hold {}", denied.name());
     }
     assert!(holds(researcher, Operation::WorkspacePreflight));
@@ -365,7 +363,6 @@ fn a_role_change_after_admission_is_refused() {
     assert_eq!(err.kind, KIND_ROLE_IMMUTABLE);
     assert!(err.message.contains("worker"), "names the recorded role: {}", err.message);
     let mut underway = bound_record(Role::Worker, "t7");
-    underway.state = NodeState::Pending;
     underway.history.push(crate::orchestration::run::Edge {
         event: crate::orchestration::core_sm::NodeEvent::DependenciesSatisfied,
         from: None,
@@ -375,7 +372,8 @@ fn a_role_change_after_admission_is_refused() {
         note: String::new(),
         basis: String::new(),
     });
-    let err = apply_admission_role(&mut underway, WorkRole::Planner, Role::Planner).expect_err("admission is over");
+    let err = apply_admission_role(&mut underway, NodeState::Pending, WorkRole::Planner, Role::Planner)
+        .expect_err("admission is over");
     assert_eq!(err.kind, KIND_ROLE_IMMUTABLE);
     assert_eq!(underway.role, "worker", "the stated role stands");
 }
@@ -399,7 +397,7 @@ fn a_delegated_worker_dies_with_its_parent() {
     let mut admitted = sample_record(NodeState::Pending);
     admitted.history.clear();
     admitted.role = "worker".into();
-    crate::orchestration::run::policy::apply_admission_policy(&mut admitted, None, None)
+    crate::orchestration::run::policy::apply_admission_policy(&mut admitted, NodeState::Pending, None, None)
         .expect("admission writes the policy pair");
     assert_eq!(admitted.survival, crate::orchestration::run::Survival::EphemeralParent);
     assert!(hooks::spawn_flags(&admitted).die_with_parent);
@@ -410,7 +408,7 @@ fn a_delegated_worker_dies_with_its_parent() {
         record.history.clear();
         record.role = role.name().into();
         record.work_role = Some(role.name().into());
-        crate::orchestration::run::policy::apply_admission_policy(&mut record, None, None)
+        crate::orchestration::run::policy::apply_admission_policy(&mut record, NodeState::Pending, None, None)
             .expect("admission writes the policy pair");
         assert_eq!(record.survival, crate::orchestration::run::Survival::Independent, "{role:?}");
         assert!(!hooks::spawn_flags(&record).die_with_parent, "{role:?} outlives its parent");
@@ -419,7 +417,7 @@ fn a_delegated_worker_dies_with_its_parent() {
     reviewer.history.clear();
     reviewer.role = Role::Reviewer.name().into();
     reviewer.work_role = Some("reviewer".into());
-    crate::orchestration::run::policy::apply_admission_policy(&mut reviewer, None, None)
+    crate::orchestration::run::policy::apply_admission_policy(&mut reviewer, NodeState::Pending, None, None)
         .expect("admission writes the policy pair");
     assert_eq!(reviewer.survival, crate::orchestration::run::Survival::EphemeralParent);
     assert!(hooks::spawn_flags(&reviewer).die_with_parent, "a reviewer dies with its parent");
@@ -433,18 +431,23 @@ fn concurrent_runs_hold_distinct_terminals() {
     // reason: the lease table admits one write lease per workspace, and a
     // run whose target workspace is leased parks before it could share it
     // (proven over the shipped provision path in leaf 1's planner test).
-    let first = bound_record(Role::Worker, "t7");
-    let mut runs = Table::default();
-    runs.runs.insert((first.run_id.clone(), first.attempt), first.clone());
-    let mut rival = bound_record(Role::Worker, "t7");
-    rival.run_id = "0123456789abcdef01234568".into();
-    let err = runs.put(rival.clone()).expect_err("one terminal, one live run");
-    assert_eq!(err.kind, crate::orchestration::run::KIND_TERMINAL_BOUND);
-    // Distinct terminals bind freely.
-    let mut second = rival;
+    let mut first = bound_record(Role::Worker, "t7");
+    first.node_uuid = "node-first".into();
+    first.agent_uuid = "agent-first".into();
+    let mut second = bound_record(Role::Worker, "t7");
+    second.run_id = "0123456789abcdef01234568".into();
+    second.node_uuid = "node-second".into();
+    second.agent_uuid = "agent-second".into();
+    let mut runs = crate::orchestration::core_store::CoreStore::empty();
+    crate::orchestration::run::test_add_run(&mut runs, first.clone(), NodeState::Active);
+    crate::orchestration::run::test_seed_run_unchecked(&mut runs, second.clone(), NodeState::Active);
+    let err = runs.validate_runs().expect_err("one terminal, one live run");
+    assert_eq!(err.kind, crate::orchestration::core_store::KIND_RECOVERY_REQUIRED);
+    assert!(err.message.contains("terminal t7"), "{}", err.message);
     second.terminal = Some("t8".into());
-    let bound = runs.put(second).expect("t8 is free");
-    assert_ne!(bound.terminal, first.terminal);
+    crate::orchestration::run::test_add_run(&mut runs, second.clone(), NodeState::Active);
+    runs.validate_runs().expect("distinct terminals bind freely");
+    assert_ne!(second.terminal, first.terminal);
 }
 
 // ---- I27: a run terminal starts headless and unsized with no viewer;
@@ -481,7 +484,7 @@ fn core_with_run_terminal(role: Role) -> (std::sync::Arc<crate::runtime::Core>, 
         .expect("terminal creates");
     st.screens.insert(id, ghostty_vt::Terminal::new(cols, rows, settings.history_bytes()));
     record.terminal = Some(st.reg.terminals[&id].address.clone());
-    st.orchestration.runs.put(record).expect("record binds");
+    crate::orchestration::run::test_add_run(&mut st.orchestration.core, record, NodeState::Active);
     drop(st);
     (core, id)
 }
@@ -505,7 +508,7 @@ fn a_later_attach_changes_nothing_in_the_record() {
     let (core, id) = core_with_run_terminal(Role::Worker);
     let record_bytes_before = {
         let st = core.lock();
-        serde_json::to_vec(&st.orchestration.runs.runs.values().collect::<Vec<_>>()).expect("serializes")
+        serde_json::to_vec(&st.orchestration.core.runs().values().collect::<Vec<_>>()).expect("serializes")
     };
     {
         let conn = std::sync::Arc::new(crate::wire::Conn::default());
@@ -529,7 +532,7 @@ fn a_later_attach_changes_nothing_in_the_record() {
     }
     let record_bytes_after = {
         let st = core.lock();
-        serde_json::to_vec(&st.orchestration.runs.runs.values().collect::<Vec<_>>()).expect("serializes")
+        serde_json::to_vec(&st.orchestration.core.runs().values().collect::<Vec<_>>()).expect("serializes")
     };
     assert_eq!(record_bytes_before, record_bytes_after, "the record is byte-identical across the attach");
     drop(core);
@@ -537,15 +540,7 @@ fn a_later_attach_changes_nothing_in_the_record() {
 
 #[test]
 fn rejects_legacy_control_and_lease_fields_at_boundary() {
-    for field in [
-        "panel",
-        "survival",
-        "reclaim_policy",
-        "lease",
-        "lease.acquire",
-        "lease.release",
-        "run.delegate",
-    ] {
+    for field in ["panel", "survival", "reclaim_policy", "lease", "lease.acquire", "lease.release", "run.delegate"] {
         let err = reject_legacy_fields(&[field]).expect_err("legacy field must be refused");
         assert_eq!(err.kind, "invalid_params", "{field}");
         assert!(err.message.contains(field), "{}", err.message);

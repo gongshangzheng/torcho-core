@@ -5,9 +5,9 @@
 
 use super::*;
 use crate::orchestration::barrier::Barrier;
+use crate::orchestration::core_sm::NodeState;
 use crate::orchestration::graph;
 use crate::orchestration::roles::{Operation, Role, WorkRole};
-use crate::orchestration::core_sm::NodeState;
 use crate::orchestration::run::Run;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -49,16 +49,13 @@ fn workspace_view(record: &crate::orchestration::types::WorkspaceRecord) -> Work
 fn handover_view(st: Option<&crate::runtime::State>, record: &Run) -> Option<HandoverView> {
     let ws =
         st.and_then(|s| record.workspace_id.as_deref().and_then(|id| s.orchestration.workspaces.workspaces.get(id)));
+    let state = st.map(|s| s.orchestration.core.run_state(record)).unwrap_or(NodeState::Pending);
     let pending =
-        st.is_some_and(|s| crate::orchestration::run::is_pending_handover(record, &s.orchestration.workspaces));
+        st.is_some_and(|s| crate::orchestration::run::is_pending_handover(record, state, &s.orchestration.workspaces));
     let h = match &record.handover {
         Some(h) => h.clone(),
         None if pending => crate::orchestration::run::Handover {
-            reason: if record.state == NodeState::Verifying {
-                "parent_exited_unreaped".into()
-            } else {
-                "orphaned".into()
-            },
+            reason: if state == NodeState::Verifying { "parent_exited_unreaped".into() } else { "orphaned".into() },
             recorded_ms: record.updated_ms,
             workspace_path: ws.map(|w| w.path.clone()),
             branch: ws.map(|w| w.branch.clone()),
@@ -171,11 +168,7 @@ pub(super) fn pending_decision(
     node: &crate::orchestration::core_sm::NodeRow,
 ) -> Option<crate::api::types::DecisionPendingView> {
     let cursor = node.decision_cursor.as_ref()?;
-    let hint = state
-        .decision_trees
-        .get(&cursor.tree_id)
-        .map(|tree| tree.pending_hint(cursor))
-        .unwrap_or_default();
+    let hint = state.decision_trees.get(&cursor.tree_id).map(|tree| tree.pending_hint(cursor)).unwrap_or_default();
     Some(crate::api::types::DecisionPendingView {
         node_uuid: node.node_uuid.clone(),
         tree_id: cursor.tree_id.clone(),
@@ -188,8 +181,8 @@ fn run_view_in_state(st: Option<&crate::runtime::State>, record: &Run) -> RunVie
     let deterministic = deterministic_result_for_run(st, record);
     let node = st.and_then(|s| s.orchestration.core.state().nodes.get(&record.node_uuid));
     let decision_pending = st.and_then(|s| node.and_then(|node| pending_decision(s.orchestration.core.state(), node)));
-    let wait = node.and_then(|node| node.wait.as_ref()).or(record.wait.as_ref());
-    let park_cause = node.map(|node| node.state == crate::orchestration::core_sm::NodeState::Waiting).unwrap_or(false).then_some(record.park_cause).flatten().or(record.park_cause);
+    let wait = node.and_then(|node| node.wait.as_ref());
+    let park_cause = node.and_then(|node| node.park_cause);
     RunView {
         run_id: record.run_id.clone(),
         run_uuid: Some(record.run_id.clone()),
@@ -197,7 +190,9 @@ fn run_view_in_state(st: Option<&crate::runtime::State>, record: &Run) -> RunVie
         agent_uuid: Some(record.agent_uuid.clone()),
         decision_pending,
         attempt: record.attempt,
-        state: node.map(|node| wire(&node.state)).unwrap_or_else(|| wire(&record.state)),
+        state: node
+            .map(|node| wire(&node.state))
+            .unwrap_or_else(|| wire(&crate::orchestration::core_sm::NodeState::Pending)),
         role: record.role.clone(),
         work_role: record.work_role.clone().expect("loaded runs carry a work_role"),
         acceptance: record.acceptance.clone(),
@@ -253,14 +248,11 @@ fn run_view_in_state(st: Option<&crate::runtime::State>, record: &Run) -> RunVie
     }
 }
 
-fn run_view(record: &Run) -> RunView {
-    run_view_in_state(None, record)
-}
-
 fn invoking_run<'a>(st: &'a crate::runtime::State, token: Option<&str>, generation: Option<u64>) -> Option<&'a Run> {
     let token = token?;
-    st.orchestration.runs.runs.values().find(|record| {
-        !record.state.is_terminal() && crate::orchestration::identity::owns(record, Some(token), generation)
+    st.orchestration.core.runs().values().find(|record| {
+        !st.orchestration.core.run_state(record).is_terminal()
+            && crate::orchestration::identity::owns(record, Some(token), generation)
     })
 }
 
@@ -282,7 +274,7 @@ fn run_work_role_from_capability(
 
 fn caller_suppresses_coordinator(st: &crate::runtime::State, caller: Option<&str>) -> Result<bool, RpcError> {
     let Some(caller) = caller else { return Ok(false) };
-    Ok(crate::orchestration::roles::active_run_for_terminal(&st.orchestration.runs, caller).is_some())
+    Ok(crate::orchestration::roles::active_run_for_terminal(&st.orchestration.core, caller).is_some())
 }
 
 /// Returns `Ok(None)` when authorized via verified `coordinator.token`, or
@@ -337,10 +329,10 @@ fn not_found(what: &str, id: &str) -> RpcError {
 pub(in crate::api) mod batch_dispatch;
 pub(in crate::api) mod batch_read;
 mod core_sm_api;
-pub(in crate::api) mod launch;
-pub(in crate::api) mod handles;
 mod delegate;
+pub(in crate::api) mod handles;
 mod handoff;
+pub(in crate::api) mod launch;
 mod role_mount;
 mod run;
 mod swarm;
@@ -349,8 +341,8 @@ mod window;
 mod workspace;
 
 pub(in crate::api) use core_sm_api::{
-    decision_answer, decision_escalate, decision_start, decision_status, decision_tick, decision_tree_put,
-    group_claim, group_create,
+    decision_answer, decision_escalate, decision_start, decision_status, decision_tick, decision_tree_put, group_claim,
+    group_create,
 };
 pub(in crate::api) use delegate::*;
 pub(in crate::api) use handoff::*;
@@ -419,7 +411,8 @@ pub(super) async fn graph_list(core: Ctx<'_>, p: GraphListParams) -> Result<grap
     }
     let checkout = PathBuf::from(&p.checkout);
     let target = graph::Target { checkout: &checkout, change: &p.change };
-    let (read, accepted) = tokio::join!(graph::read_snapshot_async_cached(&target), graph::accepted_async_cached(&target));
+    let (read, accepted) =
+        tokio::join!(graph::read_snapshot_async_cached(&target), graph::accepted_async_cached(&target));
     let source_sha256 = read.as_ref().ok().map(|snapshot| snapshot.source_sha256.clone());
     let source = read.map(|snapshot| graph::GraphFacts { leaves: snapshot.leaves, accepted });
     let common = crate::orchestration::git::common_dir(&checkout).await.ok();
@@ -869,10 +862,10 @@ async fn deliver_role_switch_notification(
         let st = core.lock();
         let run_terminal = st
             .orchestration
-            .runs
-            .runs
+            .core
+            .runs()
             .values()
-            .filter(|r| r.run_id == *target_id && !r.state.is_terminal())
+            .filter(|r| r.run_id == *target_id && !st.orchestration.core.run_state(r).is_terminal())
             .max_by_key(|r| r.attempt)
             .and_then(|r| r.terminal.as_deref());
         let addr_candidate = run_terminal.unwrap_or(target_id.as_str());

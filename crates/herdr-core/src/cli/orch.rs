@@ -6,9 +6,9 @@
 use super::role::RoleArgs;
 use super::{Out, call, fail, print, to};
 use crate::api::{
-    HandoffCancelParams, HandoffGetParams, HandoffLaunchParams, HandoffRequestParams, RunIdParams,
-    RunListParams, RunRecoverParams, RunReportParams, RunSendParams, RunWaitParams, WorkspaceCreateParams,
-    WorkspaceMergeParams, WorkspaceRemoveParams,
+    HandoffCancelParams, HandoffGetParams, HandoffLaunchParams, HandoffRequestParams, RunIdParams, RunListParams,
+    RunRecoverParams, RunReportParams, RunSendParams, RunWaitParams, WorkspaceCreateParams, WorkspaceMergeParams,
+    WorkspaceRemoveParams,
 };
 use crate::client;
 use crate::paths::Paths;
@@ -589,9 +589,7 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
     let out = match cmd {
         Cmd::Ls(args) => {
             if args.all && (args.params.state.is_some() || args.params.run_id.is_some() || args.params.handover) {
-                return Err(RpcError::invalid_params(
-                    "--all cannot be combined with --state, --run-id, or --handover",
-                ));
+                return Err(RpcError::invalid_params("--all cannot be combined with --state, --run-id, or --handover"));
             }
             let full = args.params.full;
             let explicit = args.params.state.is_some() || args.params.run_id.is_some() || args.params.handover;
@@ -601,16 +599,17 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
             } else {
                 let (selected, hidden) = select_ls_runs(&result, !args.all && !explicit);
                 let handles = node_handles(&paths);
-                let value = compact_ls_json(&selected, hidden, &handles);
+                let mut value = compact_ls_json(&selected, hidden, &handles);
+                if args.params.handover {
+                    value["pending_handover"] = result["pending_handover"].clone();
+                }
                 Out { human: describe_ls(&selected, hidden, &handles), json: value }
             }
         }
         Cmd::Get(p) => {
             if let Some(batch_id) = p.batch {
                 if !p.ids.is_empty() {
-                    return Err(RpcError::invalid_params(
-                        "torcho get --batch takes one batch id and no run ids",
-                    ));
+                    return Err(RpcError::invalid_params("torcho get --batch takes one batch id and no run ids"));
                 }
                 let r = call(&paths, "batch.get", json!({"ids": [batch_id], "store_id": p.store_id}))?;
                 json_out(cli_items_payload(&r, true))
@@ -794,9 +793,7 @@ pub(super) fn cli_items_payload(result: &Value, single: bool) -> Value {
 }
 
 pub(super) fn batch_exit_code(result: &Value) -> i32 {
-    if result["outcome"] == "in_progress"
-        || (result["status"] == "in_progress" && result["outcome"] != "committed")
-    {
+    if result["outcome"] == "in_progress" || (result["status"] == "in_progress" && result["outcome"] != "committed") {
         14
     } else if matches!(result["status"].as_str(), Some("started" | "in_progress")) {
         0
@@ -875,8 +872,10 @@ fn validate_dispatch_items(items: Vec<Value>, label: &str) -> Result<Vec<Value>,
         let Some(map) = item.as_object() else {
             return Err(RpcError::invalid_params(format!("{label} items must be JSON objects")));
         };
-        let targets: Vec<&str> =
-            ["to", "fork", "cmd"].into_iter().filter(|key| map.get(*key).is_some_and(|value| !value.is_null())).collect();
+        let targets: Vec<&str> = ["to", "fork", "cmd"]
+            .into_iter()
+            .filter(|key| map.get(*key).is_some_and(|value| !value.is_null()))
+            .collect();
         if targets.len() > 1 {
             return Err(RpcError::invalid_params(format!(
                 "dispatch item selects mutually exclusive targets: {}",
@@ -893,13 +892,11 @@ fn validate_dispatch_items(items: Vec<Value>, label: &str) -> Result<Vec<Value>,
         }
         let parsed: crate::api::BatchDispatchItemParams = serde_json::from_value(item.clone())
             .map_err(|error| RpcError::invalid_params(format!("invalid dispatch item: {error}")))?;
-        let label_for_item = parsed
-            .task
-            .as_ref()
-            .map(|task| task.display_key())
-            .unwrap_or_else(|| "dispatch item".to_string());
+        let label_for_item =
+            parsed.task.as_ref().map(|task| task.display_key()).unwrap_or_else(|| "dispatch item".to_string());
         if let Some(task) = &parsed.task {
-            task.normalize().map_err(|error| RpcError::invalid_params(format!("invalid dispatch task: {}", error.message)))?;
+            task.normalize()
+                .map_err(|error| RpcError::invalid_params(format!("invalid dispatch task: {}", error.message)))?;
         }
         parsed
             .overrides
@@ -911,9 +908,7 @@ fn validate_dispatch_items(items: Vec<Value>, label: &str) -> Result<Vec<Value>,
             return Err(RpcError::invalid_params("dispatch item prompt must not be blank"));
         }
         if let Some(claim) = &parsed.claim {
-            claim
-                .validate()
-                .map_err(|why| RpcError::invalid_params(format!("invalid dispatch item claim: {why}")))?;
+            claim.validate().map_err(|why| RpcError::invalid_params(format!("invalid dispatch item claim: {why}")))?;
         }
         let has_task = parsed.task.is_some();
         let has_prompt = parsed.prompt.as_deref().is_some_and(|text| !text.trim().is_empty())
@@ -936,9 +931,7 @@ fn parse_dispatch_items(text: &str, label: &str) -> Result<Vec<Value>, RpcError>
 }
 
 fn shell_quote_word(arg: &str) -> String {
-    if !arg.is_empty()
-        && arg.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_-./:@%+=,".contains(&byte))
-    {
+    if !arg.is_empty() && arg.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_-./:@%+=,".contains(&byte)) {
         return arg.to_string();
     }
     format!("'{}'", arg.replace('\'', "'\\''"))
@@ -1001,7 +994,9 @@ fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
     let items = if let Some(raw) = inline_items {
         parse_dispatch_items(&raw, "dispatch --items")?
     } else if let Some(path) = items_file {
-        let text = if path == "-" { stdin_text()? } else {
+        let text = if path == "-" {
+            stdin_text()?
+        } else {
             std::fs::read_to_string(&path)
                 .map_err(|error| RpcError::invalid_params(format!("cannot read dispatch items file {path}: {error}")))?
         };
@@ -1096,8 +1091,13 @@ fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
     }
     let defaults_present = defaults.as_object().is_some_and(|map| map.values().any(|value| !value.is_null()));
     if defaults_present {
-        let clean: serde_json::Map<String, Value> =
-            defaults.as_object().expect("defaults is an object").clone().into_iter().filter(|(_, v)| !v.is_null()).collect();
+        let clean: serde_json::Map<String, Value> = defaults
+            .as_object()
+            .expect("defaults is an object")
+            .clone()
+            .into_iter()
+            .filter(|(_, v)| !v.is_null())
+            .collect();
         map.insert("defaults".into(), Value::Object(clean));
     }
     map.insert("items".into(), Value::Array(items));
@@ -1134,12 +1134,9 @@ fn parse_lines_limit(raw: Option<&str>) -> Result<Option<usize>, RpcError> {
     match raw {
         None => Ok(Some(super::output::READ_DEFAULT_LINES)),
         Some("all") => Ok(None),
-        Some(text) => text
-            .parse::<usize>()
-            .ok()
-            .filter(|limit| *limit > 0)
-            .map(Some)
-            .ok_or_else(|| RpcError::invalid_params(format!("--lines expects a positive integer or `all`, got {text:?}"))),
+        Some(text) => text.parse::<usize>().ok().filter(|limit| *limit > 0).map(Some).ok_or_else(|| {
+            RpcError::invalid_params(format!("--lines expects a positive integer or `all`, got {text:?}"))
+        }),
     }
 }
 
@@ -1241,19 +1238,14 @@ fn select_ls_runs<'a>(result: &'a Value, attention_only: bool) -> (Vec<&'a Value
 fn node_handles(paths: &Paths) -> std::collections::BTreeMap<String, String> {
     let dir = paths.state.join(crate::orchestration::DIR);
     crate::orchestration::core_store::CoreStore::load(&dir)
-        .map(|store| {
-            store.state().nodes.values().map(|node| (node.node_uuid.clone(), node.handle.clone())).collect()
-        })
+        .map(|store| store.state().nodes.values().map(|node| (node.node_uuid.clone(), node.handle.clone())).collect())
         .unwrap_or_default()
 }
 
 fn ls_handle(run: &Value, handles: &std::collections::BTreeMap<String, String>) -> String {
     let run_id = run["run_id"].as_str().unwrap_or("?");
     let node_uuid = run["node_uuid"].as_str().unwrap_or(run_id);
-    handles
-        .get(node_uuid)
-        .cloned()
-        .unwrap_or_else(|| run_id.chars().take(super::output::SHORT_ID_LEN).collect())
+    handles.get(node_uuid).cloned().unwrap_or_else(|| run_id.chars().take(super::output::SHORT_ID_LEN).collect())
 }
 
 fn ls_title(run: &Value) -> String {
@@ -1287,11 +1279,7 @@ fn describe_ls(selected: &[&Value], hidden: u64, handles: &std::collections::BTr
     lines.join("\n")
 }
 
-fn compact_ls_json(
-    selected: &[&Value],
-    hidden: u64,
-    handles: &std::collections::BTreeMap<String, String>,
-) -> Value {
+fn compact_ls_json(selected: &[&Value], hidden: u64, handles: &std::collections::BTreeMap<String, String>) -> Value {
     let runs: Vec<Value> = selected
         .iter()
         .map(|run| {
@@ -1356,8 +1344,6 @@ fn describe_dispatch_result(result: &Value) -> String {
     }
     lines.join("\n")
 }
-
-
 
 fn parse_principal(raw: &str) -> Result<crate::orchestration::authority::Principal, RpcError> {
     use crate::orchestration::authority::Principal;
@@ -1709,7 +1695,10 @@ fn run_authority(paths: &Paths, action: AuthorityCmd) -> Result<Out, RpcError> {
                 lines.push(format!("expired grant: {}", grant.grant_id));
             }
             for request in &pending {
-                lines.push(format!("pending request: {} action={} scope={}", request.request_id, request.action, request.scope));
+                lines.push(format!(
+                    "pending request: {} action={} scope={}",
+                    request.request_id, request.action, request.scope
+                ));
             }
             let value = json!({
                 "ok": expired.is_empty() && pending.is_empty(),
@@ -2091,10 +2080,12 @@ mod tests {
             Cmd::Get(p) => assert_eq!((p.ids.len(), p.full), (2, true)),
             _ => panic!("expected get"),
         }
-        let batch = Cli::try_parse_from(["torcho", "get", "--batch", "req1", "--store-id", "s"])
-            .expect("get --batch parses");
+        let batch =
+            Cli::try_parse_from(["torcho", "get", "--batch", "req1", "--store-id", "s"]).expect("get --batch parses");
         match batch.cmd {
-            Cmd::Get(p) => assert_eq!((p.batch.as_deref(), p.ids.len(), p.store_id.as_deref()), (Some("req1"), 0, Some("s"))),
+            Cmd::Get(p) => {
+                assert_eq!((p.batch.as_deref(), p.ids.len(), p.store_id.as_deref()), (Some("req1"), 0, Some("s")))
+            }
             _ => panic!("expected get --batch"),
         }
         assert!(Cli::try_parse_from(["torcho", "batch", "req1"]).is_err(), "top-level batch is retired");
@@ -2393,9 +2384,8 @@ mod tests {
             "{summary}"
         );
 
-        let dispatch_full =
-            Cli::try_parse_from(["torcho", "dispatch", "/repo", "req", "--task", "direct:x", "--full"])
-                .expect("dispatch full parses");
+        let dispatch_full = Cli::try_parse_from(["torcho", "dispatch", "/repo", "req", "--task", "direct:x", "--full"])
+            .expect("dispatch full parses");
         assert!(matches!(dispatch_full.cmd, Cmd::Dispatch(p) if p.full));
     }
 
@@ -2430,8 +2420,7 @@ mod tests {
     #[test]
     fn dispatch_input_forms_are_mutually_exclusive_and_validated_before_rpc() {
         let parse = |args: &[&str]| {
-            let cli = Cli::try_parse_from(std::iter::once("torcho").chain(args.iter().copied()))
-                .expect("clap parses");
+            let cli = Cli::try_parse_from(std::iter::once("torcho").chain(args.iter().copied())).expect("clap parses");
             let Cmd::Dispatch(p) = cli.cmd else { panic!("expected dispatch") };
             dispatch_request(p)
         };
@@ -2458,11 +2447,9 @@ mod tests {
         ])
         .map(|_| ());
         assert!(file.is_ok() || file.is_err(), "path validity is checked at call time");
-        let parsed_items = parse_dispatch_items(
-            r#"[{"task":{"source":"direct","task_key":"t"},"cmd":"true"}]"#,
-            "inline",
-        )
-        .expect("json array validates");
+        let parsed_items =
+            parse_dispatch_items(r#"[{"task":{"source":"direct","task_key":"t"},"cmd":"true"}]"#, "inline")
+                .expect("json array validates");
         assert_eq!(parsed_items.len(), 1);
 
         assert!(parse(&["dispatch", "/repo", "req", "--items", "[]"]).is_err(), "empty array refused");

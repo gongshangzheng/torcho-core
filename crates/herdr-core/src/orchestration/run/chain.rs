@@ -69,7 +69,7 @@ pub struct TaskChain {
     pub branch: Option<String>,
 }
 
-pub(super) fn record_chain_inconsistency(record: &Run) -> Option<String> {
+pub(crate) fn record_chain_inconsistency(record: &Run) -> Option<String> {
     let Some(chain) = &record.chain else { return None };
     if chain.steps.len() < 2 || chain.steps.len() > CHAIN_STEPS_MAX {
         return Some(format!("chain carries {} steps; a chain has 2 to {CHAIN_STEPS_MAX}", chain.steps.len()));
@@ -153,14 +153,8 @@ mod tests {
     use super::*;
     use crate::orchestration::core_sm::NodeState;
     use crate::orchestration::core_store::CoreStore;
-    use crate::orchestration::run::{ClaimScope, ClaimSnapshot, Evidence, Run, Table, TaskRef, sample_record};
+    use crate::orchestration::run::{ClaimScope, ClaimSnapshot, Evidence, Run, TaskRef, sample_record};
     use serde_json::{Value, json};
-
-    fn table_with(record: Run) -> Table {
-        let mut table = Table::default();
-        table.runs.insert((record.run_id.clone(), record.attempt), record);
-        table
-    }
 
     fn scratch_dir() -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("hc-run-chain-{}", crate::platform::random_hex()));
@@ -229,14 +223,11 @@ mod tests {
     fn chain_records_round_trip_and_keep_per_step_evidence() {
         let dir = scratch_dir();
         let record = chained_record();
-        let table = table_with(record.clone());
         let mut store = CoreStore::empty();
-        super::seed_run_refs_for_test(&mut store, &table.runs);
-        store.replace_runs(&table.runs);
+        crate::orchestration::run::test_add_run(&mut store, record.clone(), NodeState::Active);
         store.save(&dir).expect("save");
         let reloaded = CoreStore::load(&dir).expect("reload");
-        let loaded = Table::from_executions(reloaded.runs_by_key()).expect("validate");
-        let again = loaded.get(&record.run_id, 1).expect("record");
+        let again = reloaded.get(&record.run_id, 1).expect("record");
         assert_eq!(again, &record);
         assert!(!again.chain_complete());
         assert_eq!(again.chain_verified_count(), 1);
@@ -261,11 +252,11 @@ mod tests {
         let mut backwards = base();
         backwards["chain"]["steps"][1]["state"] = json!("verified");
         backwards["chain"]["steps"][1]["evidence"]["recorded"] = json!(true);
-        for (index, row) in [duplicate, empty_acceptance, bad_claim, false_complete, false_current, backwards].into_iter().enumerate() {
+        for (index, row) in
+            [duplicate, empty_acceptance, bad_claim, false_complete, false_current, backwards].into_iter().enumerate()
+        {
             let parsed: Run = serde_json::from_value(row).expect("json");
-            let mut map = std::collections::BTreeMap::new();
-            map.insert((parsed.run_id.clone(), parsed.attempt), parsed);
-            assert!(Table::from_executions(map).is_err(), "case {index} must fail chain invariant");
+            assert!(record_chain_inconsistency(&parsed).is_some(), "case {index} must fail chain invariant");
         }
     }
 }

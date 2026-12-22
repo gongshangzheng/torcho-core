@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::orchestration::{COORDINATOR, start, session_stopped, torcho_bin};
+use common::orchestration::{COORDINATOR, session_stopped, start, torcho_bin};
 use common::{Conn, Session};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -101,10 +101,12 @@ fn idle_subagent_retarget_reuses_worktree_and_records_new_attempt_evidence() {
     for name in ["seed-ws-2", "seed-ws-3"] {
         let made = torcho(&s, &["--json", "workspace", "create", &repo_s, name, &format!("{name}/branch"), "HEAD"]);
         assert!(made.status.success(), "workspace create {name}: {}", String::from_utf8_lossy(&made.stderr));
-        extra_workspaces.push(serde_json::from_slice::<Value>(&made.stdout).expect("workspace json")["workspace_id"]
-            .as_str()
-            .expect("workspace id")
-            .to_string());
+        extra_workspaces.push(
+            serde_json::from_slice::<Value>(&made.stdout).expect("workspace json")["workspace_id"]
+                .as_str()
+                .expect("workspace id")
+                .to_string(),
+        );
     }
     let (lease_conflict_ws, write_conflict_ws) = (extra_workspaces[0].clone(), extra_workspaces[1].clone());
     let branch_before = git(&workspace_path, &["branch", "--show-current"]);
@@ -396,11 +398,8 @@ fn idle_subagent_retarget_reuses_worktree_and_records_new_attempt_evidence() {
         target_conflict["result"]["reuse_candidates"].as_array().is_none_or(Vec::is_empty),
         "requested target paths conflicting with an active holder exclude every candidate: {target_conflict}"
     );
-    let foreign_checkout = conn.call(
-        111,
-        "run.list",
-        json!({"paths": ["crates/a/src/lib.rs"], "checkout": other.display().to_string()}),
-    );
+    let foreign_checkout =
+        conn.call(111, "run.list", json!({"paths": ["crates/a/src/lib.rs"], "checkout": other.display().to_string()}));
     assert!(
         foreign_checkout["result"]["reuse_candidates"].as_array().is_none_or(Vec::is_empty),
         "cross-repository candidates are excluded: {foreign_checkout}"
@@ -414,7 +413,11 @@ fn idle_subagent_retarget_reuses_worktree_and_records_new_attempt_evidence() {
         .expect("candidate")
         .clone();
     assert_eq!(marked_candidate["must_new"], "independent_acceptance", "{marked_candidate}");
-    assert_eq!(core_state(&s)["nodes"].as_object().map(|nodes| nodes.len()), Some(nodes_before), "ranking creates nothing");
+    assert_eq!(
+        core_state(&s)["nodes"].as_object().map(|nodes| nodes.len()),
+        Some(nodes_before),
+        "ranking creates nothing"
+    );
 
     let cli_ls = torcho(&s, &["--json", "ls", "--full", "--all", "--path", "crates/a/src/lib.rs"]);
     assert!(cli_ls.status.success(), "cli ls failed: {}", String::from_utf8_lossy(&cli_ls.stderr));
@@ -427,11 +430,7 @@ fn idle_subagent_retarget_reuses_worktree_and_records_new_attempt_evidence() {
         .expect("idle run in ls --all");
     assert_eq!(cli_idle["latest_commit"]["short"].as_str().map(str::len), Some(7), "{cli_listed}");
     assert_eq!(cli_idle["hot_dirs"][0], "crates/a", "{cli_listed}");
-    assert_eq!(
-        cli_listed["reuse_candidates"][0]["matched_paths"],
-        json!(["crates/a/src/lib.rs"]),
-        "{cli_listed}"
-    );
+    assert_eq!(cli_listed["reuse_candidates"][0]["matched_paths"], json!(["crates/a/src/lib.rs"]), "{cli_listed}");
 
     let agents_before = core_state(&s)["agents"].as_object().map(|agents| agents.len());
     let workspaces_before =
@@ -470,7 +469,7 @@ fn idle_subagent_retarget_reuses_worktree_and_records_new_attempt_evidence() {
     let state_after = core_state(&s);
     assert_eq!(state_after["agents"].as_object().map(|agents| agents.len()), agents_before, "no new agent");
     assert_eq!(state_after["nodes"].as_object().map(|nodes| nodes.len()), Some(nodes_before + 1), "new node added");
-    assert_eq!(state_after["runs"]["seed-run-agent"]["state"], "completed", "old attempt kept");
+    assert_eq!(state_after["nodes"][SEED_NODE]["state"], "completed", "old attempt kept");
     let new_node = state_after["nodes"]
         .as_object()
         .unwrap()
@@ -501,14 +500,11 @@ fn idle_subagent_retarget_reuses_worktree_and_records_new_attempt_evidence() {
     assert_eq!(attempt2["evidence"]["recorded"], true, "{attempt2}");
     assert_eq!(attempt2["evidence"]["commit"], expected_head.as_str(), "evidence belongs to the new attempt");
     let attempt1 = &settled["runs"]["seed-run-agent"];
-    assert_eq!(attempt1["state"], "completed", "{attempt1}");
+    assert_eq!(settled["nodes"][SEED_NODE]["state"], "completed", "{attempt1}");
     assert_ne!(attempt1["evidence"]["recorded"], true, "old attempt evidence untouched: {attempt1}");
     assert_eq!(settled["agents"][AGENT_ID]["state"], "idle", "agent returns to idle after verification");
 
-    let lease_file = s
-        .root
-        .join("state/herdr-core/test/orchestration/leases")
-        .join(format!("{AGENT_ID}.json"));
+    let lease_file = s.root.join("state/herdr-core/test/orchestration/leases").join(format!("{AGENT_ID}.json"));
     let credential: Value = serde_json::from_slice(&std::fs::read(&lease_file).expect("lease file delivered"))
         .expect("lease credential json");
     let expected_generation = attempt2["capability_generation"].as_u64().expect("attempt 2 capability generation");

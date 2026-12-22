@@ -390,7 +390,7 @@ impl Core {
                     now_ms: now,
                 };
                 crate::orchestration::run::recover::plan_reconcile(
-                    &mut state.orchestration.runs,
+                    &mut state.orchestration.core,
                     &facts,
                     &barrier,
                     None,
@@ -414,7 +414,7 @@ impl Core {
             let mut st = self.lock();
             let state = &mut *st;
             if let Err(err) = crate::orchestration::run::recover::finish_orphaned(
-                &mut state.orchestration.runs,
+                &mut state.orchestration.core,
                 &state.orchestration.workspaces,
                 &mut report,
                 item,
@@ -428,7 +428,7 @@ impl Core {
         let writers = {
             let mut st = self.lock();
             st.orchestration.set_reconciled(true);
-            if st.orchestration.runs.has_records() {
+            if st.orchestration.core.has_records() {
                 crate::orchestration::docs::publish(self, &mut st);
             }
             st.orchestration.save_dirty();
@@ -607,9 +607,7 @@ impl Core {
                         return None;
                     }
                     item.reserved_terminal_id.clone().and_then(|address| {
-                        item.node_uuid
-                            .clone()
-                            .map(|node| (record.scope.clone(), node, item.attempt, address))
+                        item.node_uuid.clone().map(|node| (record.scope.clone(), node, item.attempt, address))
                     })
                 })
             })
@@ -649,7 +647,8 @@ impl Core {
     fn observe_run_finish(&self, st: &mut State, id: u32) {
         let Some(terminal) = st.reg.terminals.get(&id).cloned() else { return };
         let batch_output = self.screen_text(st, id);
-        let batch_actions = crate::orchestration::batch_finish::observe_terminal_finish(st, &terminal, batch_output, now_ms());
+        let batch_actions =
+            crate::orchestration::batch_finish::observe_terminal_finish(st, &terminal, batch_output, now_ms());
         for job in batch_actions.verify {
             let _ = self.jobs.send(crate::notes::Job::VerifyBatchNode {
                 scope: job.scope,
@@ -662,7 +661,7 @@ impl Core {
         }
         let orchestration = &mut st.orchestration;
         let recorded = crate::orchestration::run::hooks::observe_finish_in(
-            &mut orchestration.runs,
+            &mut orchestration.core,
             &orchestration.workspaces,
             &terminal,
             now_ms(),
@@ -672,7 +671,7 @@ impl Core {
             | Ok(crate::orchestration::run::hooks::Finish::AlreadyObserved) => return,
             Ok(crate::orchestration::run::hooks::Finish::Verifying)
             | Ok(crate::orchestration::run::hooks::Finish::Recorded) => {
-                if let Some(record) = st.orchestration.runs.runs.values().find(|r| {
+                if let Some(record) = st.orchestration.core.runs().values().find(|r| {
                     r.terminal.as_deref() == Some(terminal.address.as_str())
                         && r.report.status != crate::orchestration::run::ReportStatus::Preserved
                         && r.report.status != crate::orchestration::run::ReportStatus::AbsentConfirmed
@@ -879,7 +878,7 @@ impl Core {
         } else {
             let parent_addr = crate::terminals::address(id);
             if crate::orchestration::run::orphan::mark_parent_exited(
-                &mut st.orchestration.runs,
+                &mut st.orchestration.core,
                 &st.orchestration.workspaces,
                 &parent_addr,
                 now_ms(),

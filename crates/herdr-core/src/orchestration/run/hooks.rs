@@ -2,10 +2,11 @@
 //! observed PTY exit facts. No 9-state or `ParkKind` logic remains.
 
 use crate::orchestration::core_sm::{NodeEvent, NodeState, NodeWaitInfo};
+use crate::orchestration::core_store::CoreStore;
 use crate::orchestration::run::parking;
 use crate::orchestration::run::transition::{self, Observed};
 use crate::orchestration::run::verdict::{self, TerminalObservation};
-use crate::orchestration::run::{ParkCause, Run, Survival, Table, VerifyRecord};
+use crate::orchestration::run::{ParkCause, Run, Survival, VerifyRecord};
 use crate::orchestration::verify_state;
 use crate::orchestration::workspace::Table as WorkspaceTable;
 use crate::rpc::RpcError;
@@ -29,20 +30,22 @@ pub enum Finish {
     Waiting(ParkCause),
 }
 
-pub fn observe_finish(runs: &mut Table, terminal: &Terminal, now_ms: u64) -> Result<Finish, RpcError> {
+pub fn observe_finish(runs: &mut CoreStore, terminal: &Terminal, now_ms: u64) -> Result<Finish, RpcError> {
     observe_finish_in(runs, &WorkspaceTable::default(), terminal, now_ms)
 }
 
 pub fn observe_finish_in(
-    runs: &mut Table,
+    runs: &mut CoreStore,
     workspaces: &WorkspaceTable,
     terminal: &Terminal,
     now_ms: u64,
 ) -> Result<Finish, RpcError> {
     let Some(record) = runs
-        .runs
+        .runs()
         .values()
-        .find(|record| record.terminal.as_deref() == Some(terminal.address.as_str()) && !record.state.is_terminal())
+        .find(|record| {
+            record.terminal.as_deref() == Some(terminal.address.as_str()) && !runs.run_state(record).is_terminal()
+        })
         .cloned()
     else {
         return Ok(Finish::Ignored);
@@ -50,16 +53,20 @@ pub fn observe_finish_in(
     if record.last_exit.observed_ms.is_some() {
         return Ok(Finish::AlreadyObserved);
     }
+    let state = runs.run_state(&record);
     let observation = TerminalObservation::from_terminal(terminal);
+    if state == NodeState::Active && record.chain.is_some() && record.chain_complete() {
+        return enter_verifying(runs, workspaces, &record, now_ms);
+    }
     if observation.exit_proven {
         let mut next = record.clone();
         verdict::record_exit_fact(&mut next, &observation, now_ms);
         runs.put(next)?;
         if record.survival == Survival::EphemeralParent
             && record.parent_exited_ms.is_some()
-            && !matches!(record.state, NodeState::Verifying)
+            && !matches!(state, NodeState::Verifying)
         {
-            if record.state == NodeState::Active {
+            if state == NodeState::Active {
                 let exit_desc = match (terminal.exit_code, terminal.signal) {
                     (Some(code), _) => format!("exit code {code}"),
                     (_, Some(sig)) => format!("signal {sig}"),
@@ -77,11 +84,8 @@ pub fn observe_finish_in(
             }
             return Ok(Finish::Recorded);
         }
-        if record.state != NodeState::Active {
+        if state != NodeState::Active {
             return Ok(Finish::Recorded);
-        }
-        if record.chain.is_some() && record.chain_complete() {
-            return enter_verifying(runs, workspaces, &record, now_ms);
         }
         if let Some(chain) = &record.chain
             && !record.chain_complete()
@@ -104,7 +108,7 @@ pub fn observe_finish_in(
             return Ok(Finish::Waiting(ParkCause::Other));
         }
     }
-    if observation.reason.as_deref() == Some("killed") && record.state == NodeState::Active {
+    if observation.reason.as_deref() == Some("killed") && state == NodeState::Active {
         let exit_desc = match (terminal.exit_code, terminal.signal) {
             (Some(code), _) => format!("exit code {code}"),
             (_, Some(sig)) => format!("signal {sig}"),
@@ -137,7 +141,7 @@ pub fn observe_finish_in(
     if observation.exit_proven {
         return enter_verifying(runs, workspaces, &record, now_ms);
     }
-    if record.state == NodeState::Active {
+    if state == NodeState::Active {
         parking::park_run(runs, &record.run_id, record.attempt, Some(terminal), None, now_ms)?;
         let cause = parking::park_cause(&record, Some(terminal), None).unwrap_or(ParkCause::Other);
         return Ok(Finish::Waiting(cause));
@@ -146,7 +150,7 @@ pub fn observe_finish_in(
 }
 
 fn enter_verifying(
-    runs: &mut Table,
+    runs: &mut CoreStore,
     workspaces: &WorkspaceTable,
     record: &Run,
     now_ms: u64,
@@ -227,12 +231,12 @@ mod tests {
         let mut record = sample_record(NodeState::Active);
         record.terminal = Some(address);
         let run_id = record.run_id.clone();
-        let mut runs = Table::default();
-        runs.put(record).expect("record");
+        let mut runs = CoreStore::empty();
+        crate::orchestration::run::test_add_run(&mut runs, record, NodeState::Active);
         reg.finish(id, Some(0), None, "exited", 2000);
         let terminal = reg.terminals[&id].clone();
         assert_eq!(observe_finish(&mut runs, &terminal, 3000).unwrap(), Finish::Verifying);
-        assert_eq!(runs.get(&run_id, 1).unwrap().state, NodeState::Verifying);
+        assert_eq!(runs.run_state(runs.get(&run_id, 1).unwrap()), NodeState::Verifying);
         assert_eq!(observe_finish(&mut runs, &terminal, 3500).unwrap(), Finish::AlreadyObserved);
     }
 
@@ -247,14 +251,14 @@ mod tests {
         record.terminal = Some(address);
         record.workspace_id = Some("ws-verify".into());
         let run_id = record.run_id.clone();
-        let mut runs = Table::default();
-        runs.put(record).expect("record");
+        let mut runs = CoreStore::empty();
+        crate::orchestration::run::test_add_run(&mut runs, record, NodeState::Active);
         reg.finish(id, Some(0), None, "exited", 2000);
         let terminal = reg.terminals[&id].clone();
         let error = observe_finish_in(&mut runs, &workspaces, &terminal, 3000).expect_err("dirty worktree is refused");
         assert_eq!(error.kind, verify_state::KIND_DIRTY_WORKTREE);
         assert!(error.message.contains("dirty.txt"), "{}", error.message);
-        assert_eq!(runs.get(&run_id, 1).expect("record").state, NodeState::Active);
+        assert_eq!(runs.run_state(runs.get(&run_id, 1).expect("record")), NodeState::Active);
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -268,13 +272,13 @@ mod tests {
         record.terminal = Some(address);
         record.workspace_id = Some("ws-verify".into());
         let run_id = record.run_id.clone();
-        let mut runs = Table::default();
-        runs.put(record).expect("record");
+        let mut runs = CoreStore::empty();
+        crate::orchestration::run::test_add_run(&mut runs, record, NodeState::Active);
         reg.finish(id, Some(0), None, "exited", 2000);
         let terminal = reg.terminals[&id].clone();
         assert_eq!(observe_finish_in(&mut runs, &workspaces, &terminal, 3000).unwrap(), Finish::Verifying);
         let verified = runs.get(&run_id, 1).expect("record");
-        assert_eq!(verified.state, NodeState::Verifying);
+        assert_eq!(runs.run_state(verified), NodeState::Verifying);
         let verify = verified.verify.as_ref().expect("entry commit recorded");
         assert_eq!(verify.commit.len(), 40);
         assert!(verify.summary.ends_with(" seed commit"), "{}", verify.summary);
@@ -290,13 +294,13 @@ mod tests {
         let mut record = sample_record(NodeState::Active);
         record.terminal = Some(address);
         let run_id = record.run_id.clone();
-        let mut runs = Table::default();
-        runs.put(record).expect("record");
+        let mut runs = CoreStore::empty();
+        crate::orchestration::run::test_add_run(&mut runs, record, NodeState::Active);
         reg.finish(id, None, None, "holder_lost", 2000);
         let terminal = reg.terminals[&id].clone();
         assert_eq!(observe_finish(&mut runs, &terminal, 3000).unwrap(), Finish::Waiting(ParkCause::HolderLost));
-        assert_eq!(runs.get(&run_id, 1).unwrap().state, NodeState::Waiting);
-        assert_eq!(runs.get(&run_id, 1).unwrap().park_cause, Some(ParkCause::HolderLost));
+        assert_eq!(runs.run_state(runs.get(&run_id, 1).unwrap()), NodeState::Waiting);
+        assert_eq!(runs.run_park_cause(runs.get(&run_id, 1).unwrap()), Some(ParkCause::HolderLost));
     }
 
     #[test]
@@ -309,8 +313,8 @@ mod tests {
         record.parent_terminal = Some("t1".into());
         record.parent_exited_ms = Some(1900);
         let run_id = record.run_id.clone();
-        let mut runs = Table::default();
-        runs.put(record).expect("record");
+        let mut runs = CoreStore::empty();
+        crate::orchestration::run::test_add_run(&mut runs, record, NodeState::Active);
         reg.finish(id, None, Some(15), "killed", 2000);
         let terminal = reg.terminals[&id].clone();
         assert_eq!(
@@ -318,7 +322,7 @@ mod tests {
             Finish::OrphanedConverging { run_id: run_id.clone(), attempt: 1 }
         );
         let waiting = runs.get(&run_id, 1).unwrap();
-        assert_eq!(waiting.state, NodeState::Waiting);
-        assert_eq!(waiting.park_cause, Some(ParkCause::OrphanedObserved));
+        assert_eq!(runs.run_state(waiting), NodeState::Waiting);
+        assert_eq!(runs.run_park_cause(waiting), Some(ParkCause::OrphanedObserved));
     }
 }

@@ -207,13 +207,17 @@ fn run_snapshots_come_from_latest_attempt_and_new_entity_rows() {
     let mut older = sample_record(NodeState::Waiting);
     older.attempt = 1;
     older.task.title = Some("first".into());
-    let run_id = older.run_id.clone();
     let node_uuid = older.node_uuid.clone();
-    st.orchestration.runs.runs.insert((run_id.clone(), older.attempt), older.clone());
+    older.run_id = "run-old".into();
+    older.terminal = None;
+    st.orchestration.core.put_run(older.clone()).unwrap();
     let mut newer = sample_record(NodeState::Verifying);
+    newer.run_id = "run-new".into();
     newer.attempt = 2;
+    newer.node_uuid = node_uuid.clone();
+    newer.agent_uuid = older.agent_uuid.clone();
     newer.task.title = Some("second".into());
-    st.orchestration.runs.runs.insert((run_id.clone(), newer.attempt), newer);
+    st.orchestration.core.put_run(newer).unwrap();
     st.orchestration
         .core
         .insert_node(NodeRow {
@@ -224,6 +228,7 @@ fn run_snapshots_come_from_latest_attempt_and_new_entity_rows() {
             attempt: 2,
             queue_reservation: None,
             wait: None,
+            park_cause: None,
             code_writers: Default::default(),
             deterministic_receipt: None,
             decision_cursor: None,
@@ -234,7 +239,7 @@ fn run_snapshots_come_from_latest_attempt_and_new_entity_rows() {
     st.orchestration.core.insert_agent(worker).unwrap();
 
     let snapshots = run_snapshots(&st);
-    let snapshot = &snapshots[&run_id];
+    let snapshot = &snapshots["run-new"];
     assert_eq!(snapshot.node_uuid, node_uuid);
     assert_eq!(snapshot.agent_uuid, older.agent_uuid);
     assert_eq!(snapshot.worktree_uuid.as_deref(), Some("wt-1"));
@@ -243,7 +248,7 @@ fn run_snapshots_come_from_latest_attempt_and_new_entity_rows() {
     assert_eq!(snapshot.revision, 7);
     assert_eq!(snapshot.summary.as_deref(), Some("second"));
     assert_eq!(snapshot.full.attempt, 2);
-    assert_eq!(run_terminal_id(&st, &run_id), Some(7));
+    assert_eq!(run_terminal_id(&st, "run-new"), Some(7));
     assert_eq!(run_terminal_id(&st, "missing"), None);
 }
 

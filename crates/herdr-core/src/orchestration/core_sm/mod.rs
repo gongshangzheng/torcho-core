@@ -131,6 +131,44 @@ pub struct NodeWaitInfo {
     pub return_point: String,
 }
 
+/// Typed cause recorded when a Node enters `Waiting`.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ParkCause {
+    HolderLost,
+    StoppedByRestart,
+    NoTerminalToAdopt,
+    LineDisconnected,
+    OrphanedObserved,
+    Other,
+    #[default]
+    Unspecified,
+}
+
+impl ParkCause {
+    pub fn name(&self) -> &'static str {
+        match self {
+            ParkCause::HolderLost => "holder_lost",
+            ParkCause::StoppedByRestart => "stopped_by_restart",
+            ParkCause::NoTerminalToAdopt => "no_terminal_to_adopt",
+            ParkCause::LineDisconnected => "line_disconnected",
+            ParkCause::OrphanedObserved => "orphaned_observed",
+            ParkCause::Other => "other",
+            ParkCause::Unspecified => "unspecified",
+        }
+    }
+
+    pub fn is_unknown_exit(&self) -> bool {
+        matches!(
+            self,
+            ParkCause::HolderLost
+                | ParkCause::StoppedByRestart
+                | ParkCause::NoTerminalToAdopt
+                | ParkCause::LineDisconnected
+        )
+    }
+}
+
 /// Core `Node` row. Carries `attempt`, intentionally omitting `generation`.
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
 pub struct NodeRow {
@@ -143,6 +181,8 @@ pub struct NodeRow {
     pub queue_reservation: Option<QueueReservation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait: Option<NodeWaitInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub park_cause: Option<ParkCause>,
     #[serde(default)]
     pub code_writers: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -358,13 +398,8 @@ pub enum AgentState {
 }
 
 impl AgentState {
-    pub const ALL: [AgentState; 5] = [
-        AgentState::Ready,
-        AgentState::Idle,
-        AgentState::Active,
-        AgentState::Failed,
-        AgentState::Retired,
-    ];
+    pub const ALL: [AgentState; 5] =
+        [AgentState::Ready, AgentState::Idle, AgentState::Active, AgentState::Failed, AgentState::Retired];
 
     pub fn name(self) -> &'static str {
         match self {

@@ -4,8 +4,9 @@
 //! what verifies a run — is child 2's `run/verdict.rs`, which this module
 //! calls and does not change.
 
+use crate::orchestration::core_store::CoreStore;
 use crate::orchestration::run::verdict;
-use crate::orchestration::run::{Report, ReportStatus, Run, Table};
+use crate::orchestration::run::{Report, ReportStatus, Run};
 use crate::rpc::RpcError;
 use crate::terminals::Terminal;
 use std::collections::{HashMap, HashSet};
@@ -77,7 +78,7 @@ pub fn capture_settled(
     terminal: &Terminal,
 ) -> Result<CaptureOutcome, RpcError> {
     let captured = trailing_in_state(core, st, terminal);
-    capture_at_settle(core, &mut st.orchestration.runs, terminal, &captured)
+    capture_at_settle(core, &mut st.orchestration.core, terminal, &captured)
 }
 
 fn terminal_id_of(terminal: &Terminal) -> Option<u32> {
@@ -111,7 +112,7 @@ pub fn write_report_body_blocking(
 /// Record `ReportStatus::Preserved` in memory for a run whose report body was
 /// already persisted to disk.
 pub fn record_preserved_report(
-    runs: &mut Table,
+    runs: &mut CoreStore,
     run_id: &str,
     attempt: u32,
     name: String,
@@ -142,12 +143,12 @@ pub fn record_preserved_report(
 /// disposed are left untouched.
 pub fn capture_at_settle(
     core: &crate::runtime::Core,
-    runs: &mut Table,
+    runs: &mut CoreStore,
     terminal: &Terminal,
     captured: &Captured,
 ) -> Result<CaptureOutcome, RpcError> {
     let Some(record) =
-        runs.runs.values().find(|record| record.terminal.as_deref() == Some(terminal.address.as_str())).cloned()
+        runs.runs().values().find(|record| record.terminal.as_deref() == Some(terminal.address.as_str())).cloned()
     else {
         return Ok(CaptureOutcome::NoRun);
     };
@@ -206,7 +207,7 @@ pub enum CaptureOutcome {
 
 /// The state a settled record is in, read by the tests and by the caller that
 /// reports a disposition by hand.
-pub fn disposition_of(runs: &Table, run_id: &str, attempt: u32) -> Option<(ReportStatus, Report)> {
+pub fn disposition_of(runs: &CoreStore, run_id: &str, attempt: u32) -> Option<(ReportStatus, Report)> {
     runs.get(run_id, attempt).map(|record| (record.report.status, record.report.clone()))
 }
 
@@ -418,10 +419,7 @@ fn decide_verification(run: VerifyRun) -> Option<VerificationVerdict> {
         }
         VerifyRun::Dirty { when, paths } => Some(VerificationVerdict {
             success: false,
-            detail: format!(
-                "evidence_dirty_worktree: workspace has uncommitted changes {when}: {}",
-                paths.join(", ")
-            ),
+            detail: format!("evidence_dirty_worktree: workspace has uncommitted changes {when}: {}", paths.join(", ")),
             commit: String::new(),
             outcomes: Vec::new(),
         }),
@@ -499,18 +497,20 @@ fn candidates(core: &Arc<crate::runtime::Core>) -> Vec<VerificationCandidate> {
         return Vec::new();
     }
     tracker.suppressed.retain(|(run_id, attempt), revision| {
-        st.orchestration.runs.get(run_id, *attempt).is_some_and(|record| {
-            record.state == crate::orchestration::core_sm::NodeState::Verifying
+        st.orchestration.core.get(run_id, *attempt).is_some_and(|record| {
+            st.orchestration.core.run_state(record) == crate::orchestration::core_sm::NodeState::Verifying
                 && record.evidence.recorded_ms.is_none()
                 && (record.history.len(), record.updated_ms) == *revision
         })
     });
     st.orchestration
-        .runs
-        .runs
+        .core
+        .runs()
         .values()
         .filter(|record| {
-            record.state == crate::orchestration::core_sm::NodeState::Verifying && record.evidence.recorded_ms.is_none()
+            st.orchestration.core.is_current_attempt(record)
+                && st.orchestration.core.run_state(record) == crate::orchestration::core_sm::NodeState::Verifying
+                && record.evidence.recorded_ms.is_none()
         })
         .filter_map(|record| {
             let key = (record.run_id.clone(), record.attempt);
@@ -563,8 +563,8 @@ fn code_writers_for_run(st: &crate::runtime::State, run_id: &str) -> std::collec
     let core = st.orchestration.core.state();
     let node_uuid = st
         .orchestration
-        .runs
-        .runs
+        .core
+        .runs()
         .values()
         .filter(|run| run.run_id == run_id)
         .max_by_key(|run| run.attempt)
@@ -582,7 +582,7 @@ async fn verify_one(core: Arc<crate::runtime::Core>, candidate: VerificationCand
             }
             let expected = {
                 let st = core.lock();
-                let Some(record) = st.orchestration.runs.get(&candidate.run_id, candidate.attempt) else {
+                let Some(record) = st.orchestration.core.get(&candidate.run_id, candidate.attempt) else {
                     return VerifyRun::Error("the chain record is missing".to_string());
                 };
                 record.evidence.commit.clone().or_else(|| {
@@ -663,19 +663,31 @@ async fn verify_one(core: Arc<crate::runtime::Core>, candidate: VerificationCand
             release_candidate(&core, &candidate, false);
             return;
         }
+        if st.orchestration.core_error().is_some() {
+            drop(st);
+            release_candidate(&core, &candidate, true);
+            return;
+        }
         let Some(verdict) = decide_verification(run) else {
             drop(st);
             release_candidate(&core, &candidate, false);
             return;
         };
-        let Some(current) = st.orchestration.runs.get(&candidate.run_id, candidate.attempt).cloned() else {
+        let Some(current) = st.orchestration.core.get(&candidate.run_id, candidate.attempt).cloned() else {
             drop(st);
             release_candidate(&core, &candidate, false);
             return;
         };
-        if current.state != crate::orchestration::core_sm::NodeState::Verifying
+        let node = st.orchestration.core.run_node(&current).cloned();
+        let Some(node) = node else {
+            drop(st);
+            release_candidate(&core, &candidate, false);
+            return;
+        };
+        if st.orchestration.core.run_state(&current) != crate::orchestration::core_sm::NodeState::Verifying
             || (current.history.len(), current.updated_ms) != candidate.revision
             || current.evidence.recorded_ms.is_some()
+            || node.attempt != current.attempt
         {
             drop(st);
             release_candidate(&core, &candidate, false);
@@ -717,28 +729,14 @@ async fn verify_one(core: Arc<crate::runtime::Core>, candidate: VerificationCand
             code_writers: code_writers_for_run(&st, &candidate.run_id),
             ..Default::default()
         };
-        match crate::orchestration::run::transition::step(&next, event, &observed) {
+        match crate::orchestration::run::transition::step(&next, &node, event, &observed) {
             Ok(edge) => {
-                crate::orchestration::run::transition::apply_edge(&mut next, event, &edge, &observed);
-                if let Err(error) = st.orchestration.runs.put(next) {
+                crate::orchestration::run::transition::apply_edge_to(&mut next, node.state, event, &edge, &observed);
+                if let Err(error) = st.orchestration.core.put_run(next) {
                     eprintln!("core: cannot store verification for {}: {}", candidate.run_id, error.message);
+                } else if let Err(error) = st.orchestration.core.tx_node_event(&node_uuid, event, &observed.ctx) {
+                    eprintln!("core: cannot transition node {node_uuid}: {}", error.message);
                 } else {
-                    if let Some(mut node) = st.orchestration.core.state().nodes.get(&node_uuid).cloned() {
-                        if node.state == crate::orchestration::core_sm::NodeState::Active
-                            && event == crate::orchestration::core_sm::NodeEvent::VerificationPassed
-                        {
-                            let _ = crate::orchestration::core_sm::apply_node_event(
-                                &mut node,
-                                crate::orchestration::core_sm::NodeEvent::NormalTurnEnd,
-                                &crate::orchestration::core_sm::NodeTransitionContext::default(),
-                            );
-                        }
-                        if let Err(error) = crate::orchestration::core_sm::apply_node_event(&mut node, event, &observed.ctx) {
-                            eprintln!("core: cannot transition node {node_uuid}: {}", error.message);
-                        } else {
-                            st.orchestration.core.state_mut().nodes.insert(node_uuid.clone(), node);
-                        }
-                    }
                     if verdict.success
                         && let Some(agent) = st.orchestration.core.state_mut().agents.get_mut(&agent_uuid)
                         && agent.state == crate::orchestration::core_sm::AgentState::Active
@@ -747,10 +745,13 @@ async fn verify_one(core: Arc<crate::runtime::Core>, candidate: VerificationCand
                         agent.state = crate::orchestration::core_sm::AgentState::Idle;
                         agent.revision = agent.revision.saturating_add(1);
                     }
-                    let runs_snapshot = st.orchestration.runs.runs.clone();
-                    st.orchestration.core.replace_runs(&runs_snapshot);
-                    core.save(&st);
-                    stored = true;
+                    stored = match st.orchestration.save_core_state() {
+                        Ok(()) => true,
+                        Err(error) => {
+                            eprintln!("core: cannot save verification for {}: {}", candidate.run_id, error.message);
+                            false
+                        }
+                    };
                 }
             }
             Err(error) => {

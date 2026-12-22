@@ -3,9 +3,7 @@
 //! own acceptance commands and verification flow.
 
 use super::*;
-use crate::orchestration::core_sm::{
-    AgentRow, AgentState, NodeEvent, NodeRow, NodeState, NodeTransitionContext, QueueReservation,
-};
+use crate::orchestration::core_sm::{AgentRow, NodeEvent, NodeRow, NodeState, NodeTransitionContext, QueueReservation};
 use crate::orchestration::retarget as decision;
 use crate::orchestration::roles::WorkRole;
 use crate::orchestration::run::{ClaimSnapshot, Run};
@@ -31,7 +29,6 @@ async fn rollback_retarget(core: &Core, plan: &RetargetPlan) -> Result<(), RpcEr
         let mut st = core.lock();
         st.orchestration.core.state_mut().nodes.remove(&plan.node_uuid);
         st.orchestration.core.state_mut().runs.remove(&plan.run_uuid);
-        st.orchestration.runs.runs.remove(&(plan.run_uuid.clone(), plan.attempt));
         match &plan.previous_agent {
             Some(agent) => {
                 st.orchestration.core.state_mut().agents.insert(plan.agent_uuid.clone(), agent.clone());
@@ -40,14 +37,10 @@ async fn rollback_retarget(core: &Core, plan: &RetargetPlan) -> Result<(), RpcEr
                 st.orchestration.core.state_mut().agents.remove(&plan.agent_uuid);
             }
         }
-        st.orchestration.runs.mark_dirty();
         st.orchestration.save_dirty();
     }
-    let lease_restore = decision::restore_lease_credential(
-        &plan.state_dir,
-        &plan.agent_uuid,
-        plan.previous_lease.as_deref(),
-    );
+    let lease_restore =
+        decision::restore_lease_credential(&plan.state_dir, &plan.agent_uuid, plan.previous_lease.as_deref());
     let saved = save(core).await;
     match (lease_restore, saved) {
         (Ok(()), Ok(())) => Ok(()),
@@ -56,10 +49,7 @@ async fn rollback_retarget(core: &Core, plan: &RetargetPlan) -> Result<(), RpcEr
         (Err(lease_error), Err(save_error)) => Err(RpcError {
             code: lease_error.code,
             kind: lease_error.kind,
-            message: format!(
-                "{}; rollback save also failed: {}",
-                lease_error.message, save_error.message
-            ),
+            message: format!("{}; rollback save also failed: {}", lease_error.message, save_error.message),
             hint: lease_error.hint,
         }),
     }
@@ -141,9 +131,8 @@ pub(in crate::api) async fn run_retarget(
                 return Err(not_found("agent", &agent_uuid));
             };
             let agent_worktree = agent.worktree_uuid.clone();
-            let workspace = agent_worktree
-                .as_deref()
-                .and_then(|id| st.orchestration.workspaces.workspaces.get(id).cloned());
+            let workspace =
+                agent_worktree.as_deref().and_then(|id| st.orchestration.workspaces.workspaces.get(id).cloned());
             let lease_holder = agent_worktree.as_deref().and_then(|id| state.worktree_bindings.get(id)).cloned();
             let other_holders: Vec<String> = state
                 .agents
@@ -158,10 +147,10 @@ pub(in crate::api) async fn run_retarget(
             });
             let conflicting: Vec<String> = st
                 .orchestration
-                .runs
-                .runs
+                .core
+                .runs()
                 .values()
-                .filter(|run| !run.state.is_terminal() && run.agent_uuid != agent_uuid)
+                .filter(|run| !st.orchestration.core.run_state(run).is_terminal() && run.agent_uuid != agent_uuid)
                 .filter(|run| {
                     (agent_worktree.is_some() && run.workspace_id == agent_worktree)
                         || match (&run.claim, &claim) {
@@ -176,8 +165,8 @@ pub(in crate::api) async fn run_retarget(
                 .collect();
             let previous = st
                 .orchestration
-                .runs
-                .runs
+                .core
+                .runs()
                 .values()
                 .filter(|run| run.agent_uuid == agent_uuid)
                 .max_by_key(|run| run.attempt);
@@ -265,24 +254,14 @@ pub(in crate::api) async fn run_retarget(
         let admission_id = format!("retarget:{node_uuid}");
         let (token, digest) = crate::orchestration::identity::mint_capability();
         let token_hex: String = token.iter().map(|byte| format!("{byte:02x}")).collect();
-        let next_generation = st
-            .orchestration
-            .runs
-            .runs
-            .values()
-            .filter_map(|run| run.capability_generation)
-            .max()
-            .unwrap_or(0)
-            + 1;
+        let next_generation =
+            st.orchestration.core.runs().values().filter_map(|run| run.capability_generation).max().unwrap_or(0) + 1;
         let task = record_task.clone();
         let mut record = Run {
             run_id: run_uuid.clone(),
             node_uuid: node_uuid.clone(),
             agent_uuid: agent_uuid.clone(),
             attempt: other_attempt,
-            state: NodeState::Pending,
-            wait: None,
-            park_cause: None,
             reclaim_policy: crate::orchestration::run::ReclaimPolicy::WhenDone,
             survival: crate::orchestration::run::Survival::EphemeralParent,
             role: "worker".into(),
@@ -313,8 +292,13 @@ pub(in crate::api) async fn run_retarget(
             updated_ms: now,
             history: Vec::new(),
         };
-        crate::orchestration::roles::apply_admission_role(&mut record, work_role, profile.permission)?;
-        crate::orchestration::run::policy::apply_admission_policy(&mut record, None, None)?;
+        crate::orchestration::roles::apply_admission_role(
+            &mut record,
+            NodeState::Pending,
+            work_role,
+            profile.permission,
+        )?;
+        crate::orchestration::run::policy::apply_admission_policy(&mut record, NodeState::Pending, None, None)?;
         // Deliver the new capability generation through the private lease file
         // before any Node or Run state is written; a failure here fails closed
         // with no side effects, and every later failure restores the previous
@@ -340,11 +324,8 @@ pub(in crate::api) async fn run_retarget(
         if let Err(error) = delivered {
             // A failure after the rename (for example the directory fsync) has
             // already replaced the target; restore the prior bytes atomically.
-            let rollback = decision::restore_lease_credential(
-                &core.paths.state,
-                &agent_uuid,
-                previous_lease.as_deref(),
-            );
+            let rollback =
+                decision::restore_lease_credential(&core.paths.state, &agent_uuid, previous_lease.as_deref());
             return Err(with_rollback_error(error, rollback));
         }
         let inserted = (|| -> Result<(), RpcError> {
@@ -359,6 +340,7 @@ pub(in crate::api) async fn run_retarget(
                     admission_id: admission_id.clone(),
                 }),
                 wait: None,
+                park_cause: None,
                 code_writers: if work_role.writes_code() {
                     BTreeSet::from([agent_uuid.clone()])
                 } else {
@@ -367,21 +349,15 @@ pub(in crate::api) async fn run_retarget(
                 deterministic_receipt: None,
                 decision_cursor: None,
             })?;
-            st.orchestration.core.put_run(record.clone())?;
-            st.orchestration.runs.put(record)?;
+            st.orchestration.core.put_run(record)?;
             Ok(())
         })();
         if let Err(error) = inserted {
             st.orchestration.core.state_mut().nodes.remove(&node_uuid);
             st.orchestration.core.state_mut().runs.remove(&run_uuid);
-            st.orchestration.runs.runs.remove(&(run_uuid.clone(), other_attempt));
-            st.orchestration.runs.mark_dirty();
             st.orchestration.save_dirty();
-            let rollback = decision::restore_lease_credential(
-                &core.paths.state,
-                &agent_uuid,
-                previous_lease.as_deref(),
-            );
+            let rollback =
+                decision::restore_lease_credential(&core.paths.state, &agent_uuid, previous_lease.as_deref());
             return Err(with_rollback_error(error, rollback));
         }
         st.orchestration.save_dirty();
@@ -430,14 +406,14 @@ pub(in crate::api) async fn run_retarget(
         let observed = crate::orchestration::run::transition::Observed { now_ms: now_ms(), ..Default::default() };
         let transitions = (|| -> Result<(), RpcError> {
             crate::orchestration::run::transition::apply(
-                &mut st.orchestration.runs,
+                &mut st.orchestration.core,
                 &plan.run_uuid,
                 plan.attempt,
                 NodeEvent::DependenciesSatisfied,
                 &observed,
             )?;
             crate::orchestration::run::transition::apply(
-                &mut st.orchestration.runs,
+                &mut st.orchestration.core,
                 &plan.run_uuid,
                 plan.attempt,
                 NodeEvent::Activate,
@@ -456,21 +432,26 @@ pub(in crate::api) async fn run_retarget(
             Ok(())
         })();
         if let Err(error) = transitions {
-            st.orchestration.runs.mark_dirty();
             st.orchestration.save_dirty();
             Err(error)
         } else {
-            if let Some(node) = st.orchestration.core.state_mut().nodes.get_mut(&plan.node_uuid) {
-                node.state = NodeState::Active;
-                node.revision = node.revision.saturating_add(1);
-            }
-            if let Some(agent) = st.orchestration.core.state_mut().agents.get_mut(&plan.agent_uuid) {
-                agent.state = AgentState::Active;
-                agent.revision = agent.revision.saturating_add(1);
-            }
-            st.orchestration.runs.mark_dirty();
+            let agent_result = (|| -> Result<(), RpcError> {
+                if let Some(agent) = st.orchestration.core.state_mut().agents.get_mut(&plan.agent_uuid) {
+                    let transition = crate::orchestration::core_sm::transition_agent(
+                        agent.state,
+                        crate::orchestration::core_sm::AgentEvent::DispatchStart,
+                        &crate::orchestration::core_sm::AgentTransitionContext {
+                            queue_entry_token_matches: true,
+                            ..Default::default()
+                        },
+                    )?;
+                    agent.state = transition.next_state;
+                    agent.revision = agent.revision.saturating_add(1);
+                }
+                Ok(())
+            })();
             st.orchestration.save_dirty();
-            Ok(())
+            agent_result
         }
     };
     if let Err(error) = activated {
@@ -485,7 +466,7 @@ pub(in crate::api) async fn run_retarget(
         let st = core.lock();
         let record = st
             .orchestration
-            .runs
+            .core
             .get(&plan.run_uuid, plan.attempt)
             .cloned()
             .ok_or_else(|| crate::orchestration::run::transition::not_found(&plan.run_uuid, plan.attempt))?;

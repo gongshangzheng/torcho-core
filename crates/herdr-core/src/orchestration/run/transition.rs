@@ -2,9 +2,10 @@
 //! (8 `NodeState` values, 11 `NodeEvent` values). Zero legacy 9-state logic.
 
 use crate::orchestration::core_sm::{
-    NodeEvent, NodeState, NodeTransitionContext, NodeWaitInfo, transition_node,
+    NodeEvent, NodeRow, NodeState, NodeTransitionContext, NodeWaitInfo, transition_node,
 };
-use crate::orchestration::run::{Edge, Outcome, ParkCause, Run, Table, trim_history};
+use crate::orchestration::core_store::CoreStore;
+use crate::orchestration::run::{Edge, Outcome, ParkCause, Run, trim_history};
 use crate::rpc::RpcError;
 use std::collections::BTreeSet;
 
@@ -44,6 +45,7 @@ pub struct EdgeDraft {
     pub to: NodeState,
     pub skip: bool,
     pub clear_wait: bool,
+    pub increment_attempt: bool,
 }
 
 pub fn not_found(run_id: &str, attempt: u32) -> RpcError {
@@ -54,34 +56,62 @@ pub fn not_found(run_id: &str, attempt: u32) -> RpcError {
     )
 }
 
-/// Evaluate one `NodeEvent` against the execution's `NodeState` using the
-/// canonical `core_sm::transition_node` matrix.
-pub fn step(record: &Run, event: NodeEvent, observed: &Observed) -> Result<EdgeDraft, RpcError> {
-    if record.state == NodeState::Verifying && event == NodeEvent::VerificationPassed {
+/// Evaluate one `NodeEvent` against the Node state using the canonical
+/// `core_sm::transition_node` matrix.
+pub fn step(record: &Run, node: &NodeRow, event: NodeEvent, observed: &Observed) -> Result<EdgeDraft, RpcError> {
+    if node.state == NodeState::Verifying && event == NodeEvent::VerificationPassed {
         let actor = observed.ctx.actor_agent_uuid.as_deref().unwrap_or_default();
-        crate::orchestration::verify_state::guard_signoff(&record.run_id, actor, &observed.dirty_paths)?;
+        crate::orchestration::verify_state::guard_signoff(&record.agent_uuid, actor, &observed.dirty_paths)?;
         crate::orchestration::verify_state::check_not_code_writer(actor, &observed.code_writers)?;
     }
-    let tr = transition_node(record.state, event, &observed.ctx)?;
-    Ok(EdgeDraft { to: tr.next_state, skip: observed.skip, clear_wait: tr.clear_wait })
+    let tr = transition_node(node.state, event, &observed.ctx)?;
+    Ok(EdgeDraft {
+        to: tr.next_state,
+        skip: observed.skip,
+        clear_wait: tr.clear_wait,
+        increment_attempt: tr.increment_attempt,
+    })
 }
 
 pub fn apply(
-    table: &mut Table,
+    store: &mut CoreStore,
     run_id: &str,
     attempt: u32,
     event: NodeEvent,
     observed: &Observed,
 ) -> Result<Run, RpcError> {
-    let current = table.get(run_id, attempt).cloned().ok_or_else(|| not_found(run_id, attempt))?;
-    let draft = step(&current, event, observed)?;
-    let mut next = current;
-    apply_edge(&mut next, event, &draft, observed);
-    table.put(next)
+    let current = store.run_record(run_id, attempt).cloned().ok_or_else(|| not_found(run_id, attempt))?;
+    let node = store.run_node(&current).cloned().ok_or_else(|| not_found(run_id, attempt))?;
+    if node.attempt != current.attempt {
+        return Err(RpcError::new(
+            KIND_PRECONDITION,
+            format!("run {run_id} attempt {attempt} is not the Node current attempt {}", node.attempt),
+            "inspect the current execution rather than mutating an old attempt",
+        ));
+    }
+    let draft = step(&current, &node, event, observed)?;
+    let from = node.state;
+    let mut next = current.clone();
+    apply_edge_to(&mut next, from, event, &draft, observed);
+    store.put_run(next.clone())?;
+    let mut next_node = node;
+    next_node.state = draft.to;
+    if event == NodeEvent::Block {
+        next_node.wait = observed.ctx.wait_info.clone();
+        next_node.park_cause = observed.park_cause;
+    } else if draft.clear_wait || draft.to != NodeState::Waiting {
+        next_node.wait = None;
+        next_node.park_cause = None;
+    }
+    if next_node.state.is_terminal() {
+        next_node.decision_cursor = None;
+    }
+    next_node.revision = next_node.revision.saturating_add(1);
+    store.state_mut().nodes.insert(next_node.node_uuid.clone(), next_node);
+    Ok(next)
 }
 
-pub fn apply_edge(record: &mut Run, event: NodeEvent, draft: &EdgeDraft, observed: &Observed) {
-    let from = record.state;
+pub fn apply_edge_to(record: &mut Run, from: NodeState, event: NodeEvent, draft: &EdgeDraft, observed: &Observed) {
     record.history.push(Edge {
         event,
         from: Some(from),
@@ -92,15 +122,7 @@ pub fn apply_edge(record: &mut Run, event: NodeEvent, draft: &EdgeDraft, observe
         basis: observed.basis.clone(),
     });
     trim_history(&mut record.history);
-    record.state = draft.to;
     record.updated_ms = observed.now_ms;
-    if event == NodeEvent::Block {
-        record.wait = observed.ctx.wait_info.clone();
-        record.park_cause = observed.park_cause;
-    } else if draft.clear_wait || draft.to != NodeState::Waiting {
-        record.wait = None;
-        record.park_cause = None;
-    }
     if let Some(outcome) = observed.outcome {
         record.outcome = Some(outcome);
     } else if draft.to == NodeState::Completed {
@@ -113,21 +135,57 @@ mod tests {
     use super::*;
     use crate::orchestration::run::sample_record;
 
-    fn table_with(record: Run) -> Table {
-        let mut table = Table::default();
-        table.runs.insert((record.run_id.clone(), record.attempt), record);
-        table
+    fn store_with(record: Run, state: NodeState) -> CoreStore {
+        let mut store = CoreStore::empty();
+        store
+            .insert_agent(crate::orchestration::core_sm::AgentRow {
+                agent_uuid: record.agent_uuid.clone(),
+                handle: "agent-1".into(),
+                display_name: "agent".into(),
+                revision: 0,
+                state: crate::orchestration::core_sm::AgentState::Ready,
+                parent_agent_uuid: None,
+                worktree_uuid: None,
+                node_queue: Vec::new(),
+                inbox: Vec::new(),
+                worktree_retention_intent_key: None,
+                revocation_epoch: 0,
+                sandbox_state: crate::orchestration::sandbox::EnforcementState::Disabled,
+                window_mode: crate::orchestration::core_sm::AgentWindowMode::Visible,
+                terminal_address: None,
+                session: None,
+            })
+            .unwrap();
+        store
+            .insert_node(NodeRow {
+                node_uuid: record.node_uuid.clone(),
+                handle: "node-1".into(),
+                revision: 0,
+                state,
+                attempt: record.attempt,
+                queue_reservation: None,
+                wait: None,
+                park_cause: None,
+                code_writers: BTreeSet::new(),
+                deterministic_receipt: None,
+                decision_cursor: None,
+            })
+            .unwrap();
+        store.put_run(record).unwrap();
+        store
     }
 
     #[test]
     fn transitions_delegate_to_core_sm_and_reject_illegal_edges() {
         let rec = sample_record(NodeState::Active);
         let id = rec.run_id.clone();
-        let mut table = table_with(rec);
+        let driver = rec.agent_uuid.clone();
+        let mut table = store_with(rec, NodeState::Active);
 
-        let verifying = apply(&mut table, &id, 1, NodeEvent::NormalTurnEnd, &Observed { now_ms: 2000, ..Default::default() })
-            .expect("Active -> Verifying");
-        assert_eq!(verifying.state, NodeState::Verifying);
+        let verifying =
+            apply(&mut table, &id, 1, NodeEvent::NormalTurnEnd, &Observed { now_ms: 2000, ..Default::default() })
+                .expect("Active -> Verifying");
+        assert_eq!(table.run_state(&verifying), NodeState::Verifying);
 
         let err = apply(&mut table, &id, 1, NodeEvent::NormalTurnEnd, &Observed { now_ms: 2100, ..Default::default() })
             .expect_err("Verifying cannot NormalTurnEnd");
@@ -140,7 +198,7 @@ mod tests {
             NodeEvent::VerificationPassed,
             &Observed {
                 now_ms: 2150,
-                ctx: NodeTransitionContext { actor_agent_uuid: Some(id.clone()), ..Default::default() },
+                ctx: NodeTransitionContext { actor_agent_uuid: Some(driver), ..Default::default() },
                 ..Default::default()
             },
         )
@@ -205,7 +263,7 @@ mod tests {
             },
         )
         .expect("Verifying -> Completed");
-        assert_eq!(completed.state, NodeState::Completed);
+        assert_eq!(table.run_state(&completed), NodeState::Completed);
         assert_eq!(completed.outcome, Some(Outcome::Completed));
     }
 }

@@ -34,6 +34,7 @@ fn node(id: &str, state: NodeState) -> NodeRow {
         attempt: 0,
         queue_reservation: None,
         wait: None,
+        park_cause: None,
         code_writers: BTreeSet::new(),
         deterministic_receipt: None,
         decision_cursor: None,
@@ -241,7 +242,17 @@ fn handoff_creates_terminalless_target_agent_atomically_and_persists_target_spec
         state: AgentState::Active,
         window_mode: AgentWindowMode::Visible,
     };
-    assert!(store.tx_handoff_request_with_target(make_record("h-bad", "target-new", "target-grant"), None, Some(bad_state), &authority, 1).is_err());
+    assert!(
+        store
+            .tx_handoff_request_with_target(
+                make_record("h-bad", "target-new", "target-grant"),
+                None,
+                Some(bad_state),
+                &authority,
+                1
+            )
+            .is_err()
+    );
     assert!(!store.state.agents.contains_key("target-new"));
     assert!(store.state.handle_seq.is_empty());
 
@@ -254,7 +265,13 @@ fn handoff_creates_terminalless_target_agent_atomically_and_persists_target_spec
     };
     assert_eq!(
         store
-            .tx_handoff_request_with_target(make_record("h-bad-parent", "target-new", "target-grant"), None, Some(missing_parent), &authority, 1)
+            .tx_handoff_request_with_target(
+                make_record("h-bad-parent", "target-new", "target-grant"),
+                None,
+                Some(missing_parent),
+                &authority,
+                1
+            )
             .unwrap_err()
             .kind,
         KIND_PARENT_INTEGRITY
@@ -271,14 +288,26 @@ fn handoff_creates_terminalless_target_agent_atomically_and_persists_target_spec
     };
     assert_eq!(
         store
-            .tx_handoff_request_with_target(make_record("h-bad-role", "target-new", "target-grant"), None, Some(bad_role), &authority, 1)
+            .tx_handoff_request_with_target(
+                make_record("h-bad-role", "target-new", "target-grant"),
+                None,
+                Some(bad_role),
+                &authority,
+                1
+            )
             .unwrap_err()
             .kind,
         "invalid_params"
     );
     assert!(!store.state.agents.contains_key("target-new"));
 
-    let bad_spec = HandoffTargetSpec { agent: " ".into(), model: Some("opus".into()), provider: None, account_home: None, args: vec![] };
+    let bad_spec = HandoffTargetSpec {
+        agent: " ".into(),
+        model: Some("opus".into()),
+        provider: None,
+        account_home: None,
+        args: vec![],
+    };
     assert_eq!(
         store
             .tx_handoff_request_with_target(
@@ -434,7 +463,13 @@ fn handoff_launch_states_and_crash_recovery_prevent_duplicate_spawn() {
             actual_revision: None,
             result: None,
         };
-        let spec = HandoffTargetSpec { agent: "claude".into(), model: Some("claude-sonnet-4".into()), provider: None, account_home: None, args: vec!["--full".into()] };
+        let spec = HandoffTargetSpec {
+            agent: "claude".into(),
+            model: Some("claude-sonnet-4".into()),
+            provider: None,
+            account_home: None,
+            args: vec!["--full".into()],
+        };
         store
             .tx_handoff_request_with_target(
                 record,
@@ -462,10 +497,7 @@ fn handoff_launch_states_and_crash_recovery_prevent_duplicate_spawn() {
     assert_eq!(store.state().handoffs["h"].launch_state, Some(HandoffLaunchState::PendingStart));
     assert_eq!(store.state().handoffs["h"].reserved_terminal_id.as_deref(), Some("t10"));
     assert_eq!(store.state().agents["target"].terminal_address, None);
-    assert_eq!(
-        store.tx_handoff_begin_launch("h", "n", 4, "t11", None).unwrap_err().kind,
-        KIND_RESERVATION_CONFLICT
-    );
+    assert_eq!(store.tx_handoff_begin_launch("h", "n", 4, "t11", None).unwrap_err().kind, KIND_RESERVATION_CONFLICT);
     store.tx_handoff_finish("h", "n", 4, true).unwrap();
     assert_eq!(store.state().handoffs["h"].launch_state, Some(HandoffLaunchState::Started));
     assert_eq!(store.state().handoffs["h"].record.phase, HandoffPhase::Completed);
@@ -480,10 +512,7 @@ fn handoff_launch_states_and_crash_recovery_prevent_duplicate_spawn() {
     let mut reloaded = CoreStore::load(&dir).unwrap();
     assert_eq!(reloaded.state().handoffs["h"].launch_state, Some(HandoffLaunchState::LaunchAmbiguous));
     assert_eq!(reloaded.state().handoffs["h"].reserved_terminal_id.as_deref(), Some("t20"));
-    assert_eq!(
-        reloaded.tx_handoff_begin_launch("h", "n", 4, "t21", None).unwrap_err().kind,
-        KIND_RESERVATION_CONFLICT
-    );
+    assert_eq!(reloaded.tx_handoff_begin_launch("h", "n", 4, "t21", None).unwrap_err().kind, KIND_RESERVATION_CONFLICT);
     assert_eq!(reloaded.tx_handoff_finish("h", "n", 4, false).unwrap_err().kind, KIND_RESERVATION_CONFLICT);
     assert_eq!(reloaded.state().worktree_bindings["wt"], "target");
     assert_eq!(
@@ -514,10 +543,7 @@ fn handoff_launch_states_and_crash_recovery_prevent_duplicate_spawn() {
     );
     assert_eq!(store.state().handoffs["h"].launch_state, Some(HandoffLaunchState::Failed));
     assert_eq!(store.tx_handoff_finish("h", "n", 4, true).unwrap_err().kind, KIND_INVALID_TRANSITION);
-    assert_eq!(
-        store.tx_handoff_begin_launch("h", "n", 4, "t30", None).unwrap_err().kind,
-        KIND_RESERVATION_CONFLICT
-    );
+    assert_eq!(store.tx_handoff_begin_launch("h", "n", 4, "t30", None).unwrap_err().kind, KIND_RESERVATION_CONFLICT);
     store.tx_handoff_finish("h", "n", 4, false).unwrap();
     assert!(!store.state().worktree_bindings.contains_key("wt"));
     let node_rev = store.state().nodes["n"].revision;
@@ -1140,19 +1166,19 @@ fn escalate_decision_rewrites_wait_and_returns_the_recovery_payload() {
     assert_eq!(wait.wait_reason, "needs_authority: needs approval");
     assert_eq!(wait.wait_owner, "human:boss");
     assert_eq!(wait.return_point, "decision_tree:triage:go_deeper");
-    assert_eq!(store.escalate_decision("n1", &Principal::Human("boss".into()), "again").unwrap_err().kind, KIND_NOT_FOUND);
+    assert_eq!(
+        store.escalate_decision("n1", &Principal::Human("boss".into()), "again").unwrap_err().kind,
+        KIND_NOT_FOUND
+    );
 
     let (mut store, _) = store_with_started_decision();
-    assert_eq!(store.escalate_decision("n1", &Principal::Human("boss".into()), "   ").unwrap_err().kind, "invalid_params");
     assert_eq!(
-        store.escalate_decision("n1", &Principal::Agent(" ".into()), "why").unwrap_err().kind,
+        store.escalate_decision("n1", &Principal::Human("boss".into()), "   ").unwrap_err().kind,
         "invalid_params"
     );
+    assert_eq!(store.escalate_decision("n1", &Principal::Agent(" ".into()), "why").unwrap_err().kind, "invalid_params");
     store.escalate_decision("n1", &Principal::Human("boss".into()), "why").unwrap();
-    assert_eq!(
-        store.state().nodes["n1"].wait.as_ref().unwrap().wait_reason,
-        "needs_authority: why"
-    );
+    assert_eq!(store.state().nodes["n1"].wait.as_ref().unwrap().wait_reason, "needs_authority: why");
 }
 
 #[test]
@@ -1468,6 +1494,7 @@ fn run_table_references_acceptance_immutability_and_retry_identity() {
             attempt: 1,
             queue_reservation: None,
             wait: None,
+            park_cause: None,
             code_writers: Default::default(),
             deterministic_receipt: None,
             decision_cursor: None,

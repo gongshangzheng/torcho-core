@@ -240,7 +240,6 @@ mod tests {
         let mut record = sample_record(NodeState::Active);
         assert!(!record_exit_fact(&mut record, &observed, 2000), "no exit fact is recorded");
         assert_eq!(record.last_exit, LastExit::default(), "last_exit stays empty");
-        assert_eq!(record.state, NodeState::Active, "the run does not settle on a claim");
 
         let basisless = exit_from_decision(&mut record, Some(0), None, "exited", "  ", 2000);
         assert!(basisless.is_err(), "a decision without a basis establishes nothing");
@@ -307,7 +306,6 @@ mod tests {
         record_report(&mut record, 1, ReportStatus::Preserved, Some("tail captured".into()), None, None)
             .expect("preserved records");
         assert!(report_disposed(&record));
-        assert_eq!(record.state, NodeState::Verifying, "recording a report moves nothing");
 
         record.attempt = 2;
         assert!(!report_disposed(&record), "attempt 1's report cannot satisfy attempt 2");
@@ -324,7 +322,6 @@ mod tests {
         )
         .expect("absent-confirmed records");
         assert!(report_disposed(&record));
-        assert_eq!(record.state, NodeState::Verifying, "still no state change");
 
         let mut half = sample_record(NodeState::Verifying);
         let refused = record_report(&mut half, 1, ReportStatus::AbsentConfirmed, None, Some("no output".into()), None);

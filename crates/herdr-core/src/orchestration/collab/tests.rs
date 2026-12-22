@@ -11,6 +11,7 @@ fn sample_node(id: &str, state: NodeState, reserved: bool) -> NodeRow {
         attempt: 0,
         queue_reservation: reserved.then(|| QueueReservation { agent_uuid: "a1".into(), admission_id: "adm-1".into() }),
         wait: None,
+        park_cause: None,
         code_writers: BTreeSet::new(),
         deterministic_receipt: None,
         decision_cursor: None,

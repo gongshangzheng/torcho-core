@@ -25,6 +25,7 @@ pub fn encode_core_state(rows: &[Value]) -> Vec<u8> {
         };
         let mut normalized = row.clone();
         if let Some(object) = normalized.as_object_mut() {
+            object.remove("run_id");
             object.insert("run_uuid".into(), json!(id));
             object.insert("node_uuid".into(), json!(node_uuid));
             object.insert("agent_uuid".into(), json!(agent_uuid));

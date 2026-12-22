@@ -1,38 +1,12 @@
-use crate::orchestration::core_sm::{NodeState, NodeWaitInfo};
-use crate::orchestration::run::{ParkCause, ROUNDS_LIMIT, Round, Run, Table, sample_record};
-use std::collections::BTreeMap;
+use crate::orchestration::core_sm::NodeState;
+use crate::orchestration::core_store::CoreStore;
+use crate::orchestration::run::{ROUNDS_LIMIT, Round, sample_record};
 
 #[test]
-fn load_rejects_wait_fields_that_disagree_with_state() {
-    let validate = |record: Run| {
-        let mut map = BTreeMap::new();
-        map.insert((record.run_id.clone(), record.attempt), record);
-        Table::from_executions(map)
-    };
-    for state in NodeState::ALL {
-        if state == NodeState::Waiting {
-            let valid = sample_record(state);
-            assert!(validate(valid.clone()).is_ok(), "valid Waiting accepted");
-
-            let mut missing_wait = valid.clone();
-            missing_wait.wait = None;
-            assert!(validate(missing_wait).is_err(), "Waiting without wait rejected");
-
-            let mut unspecified = valid;
-            unspecified.park_cause = Some(ParkCause::Unspecified);
-            assert!(validate(unspecified).is_err(), "Waiting with unspecified park_cause rejected");
-        } else {
-            let bare = sample_record(state);
-            assert!(validate(bare.clone()).is_ok(), "{state:?} without wait accepted");
-            let mut with_wait = bare;
-            with_wait.wait = Some(NodeWaitInfo {
-                wait_reason: "needs_authority".into(),
-                wait_owner: "owner".into(),
-                release_event: "signal_ready".into(),
-                return_point: "decide".into(),
-            });
-            assert!(validate(with_wait).is_err(), "{state:?} with wait rejected");
-        }
+fn run_record_carries_no_node_lifecycle_fields() {
+    let value = serde_json::to_value(sample_record(NodeState::Active)).expect("serializes");
+    for field in ["state", "wait", "park_cause"] {
+        assert!(value.get(field).is_none(), "Run must not persist {field}: {value}");
     }
 }
 
@@ -40,22 +14,24 @@ fn load_rejects_wait_fields_that_disagree_with_state() {
 fn load_rejects_two_live_executions_bound_to_one_terminal() {
     let mut first = sample_record(NodeState::Active);
     first.run_id = "0123456789abcdef01234561".into();
+    first.node_uuid = "node-first".into();
+    first.agent_uuid = "agent-first".into();
     first.terminal = Some("t1".into());
     let mut second = sample_record(NodeState::Active);
     second.run_id = "0123456789abcdef01234562".into();
+    second.node_uuid = "node-second".into();
+    second.agent_uuid = "agent-second".into();
     second.terminal = Some("t1".into());
 
-    let mut both = BTreeMap::new();
-    both.insert((first.run_id.clone(), first.attempt), first.clone());
-    both.insert((second.run_id.clone(), second.attempt), second.clone());
-    assert!(Table::from_executions(both).is_err());
+    let mut store = CoreStore::empty();
+    crate::orchestration::run::test_add_run(&mut store, first.clone(), NodeState::Active);
+    crate::orchestration::run::test_seed_run_unchecked(&mut store, second.clone(), NodeState::Active);
+    assert!(store.validate_runs().is_err(), "two live runs on one terminal are refused");
 
-    let mut completed = second;
-    completed.state = NodeState::Completed;
-    let mut allowed = BTreeMap::new();
-    allowed.insert((first.run_id.clone(), first.attempt), first);
-    allowed.insert((completed.run_id.clone(), completed.attempt), completed);
-    assert!(Table::from_executions(allowed).is_ok());
+    if let Some(node) = store.state_mut().nodes.get_mut(&second.node_uuid) {
+        node.state = NodeState::Completed;
+    }
+    assert!(store.validate_runs().is_ok(), "a completed run releases the terminal");
 }
 
 #[test]
@@ -74,7 +50,7 @@ fn rounds_are_bounded_and_keep_newest() {
     assert_eq!(record.rounds.first().unwrap().round, 40 - ROUNDS_LIMIT as u64 + 1);
     assert_eq!(record.rounds.last().unwrap().round, 40);
 
-    let mut table = Table::default();
-    let stored = table.put(record).unwrap();
+    let mut store = CoreStore::empty();
+    let stored = store.put_run(record).unwrap();
     assert_eq!(stored.rounds.len(), ROUNDS_LIMIT);
 }

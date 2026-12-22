@@ -21,11 +21,7 @@ pub enum Job {
     /// Converge an orphaned child run after proven exit outside `Core.state`.
     ConvergeOrphan { run_id: String, attempt: u32, trailing: Option<String> },
     /// Verify a finished batch runtime Node's acceptance commands and settle it.
-    VerifyBatchNode {
-        scope: crate::orchestration::batch::BatchScopeKey,
-        node_uuid: String,
-        workspace_path: String,
-    },
+    VerifyBatchNode { scope: crate::orchestration::batch::BatchScopeKey, node_uuid: String, workspace_path: String },
     /// Launch the next queued Node on an Agent after its predecessor settled.
     PromoteQueuedBatchNode { scope: crate::orchestration::batch::BatchScopeKey, agent_uuid: String },
 }
@@ -161,8 +157,8 @@ fn note(t: &Terminal, address: &str, last: &[String], max_bytes: Option<usize>) 
 
 fn verify_record_for<'a>(st: &'a State, address: &str) -> Option<&'a crate::orchestration::run::Run> {
     st.orchestration
-        .runs
-        .runs
+        .core
+        .runs()
         .values()
         .filter(|record| {
             record.terminal.as_deref() == Some(address)
@@ -200,18 +196,11 @@ impl Core {
     /// final lines. Empty when the terminal has no such run or every round was
     /// delivered.
     fn round_notes(st: &State, t: &Terminal) -> Vec<String> {
-        let Some(record) = st
-            .orchestration
-            .runs
-            .runs
-            .values()
-            .find(|r| {
-                r.terminal.as_deref() == Some(t.address.as_str())
-                    && (r.is_long_lived()
-                        || (r.chain.is_none()
-                            && r.reclaim_policy == crate::orchestration::run::ReclaimPolicy::WhenDone))
-            })
-        else {
+        let Some(record) = st.orchestration.core.runs().values().find(|r| {
+            r.terminal.as_deref() == Some(t.address.as_str())
+                && (r.is_long_lived()
+                    || (r.chain.is_none() && r.reclaim_policy == crate::orchestration::run::ReclaimPolicy::WhenDone))
+        }) else {
             return Vec::new();
         };
         record
@@ -386,7 +375,7 @@ impl Core {
                         let mut st = self.lock();
                         let state = &mut *st;
                         let marked = crate::orchestration::run::orphan::mark_parent_exited(
-                            &mut state.orchestration.runs,
+                            &mut state.orchestration.core,
                             &state.orchestration.workspaces,
                             &address,
                             now_ms(),
@@ -459,7 +448,7 @@ impl Core {
                 {
                     let mut st = core.lock();
                     if let Err(e) = crate::orchestration::report::record_preserved_report(
-                        &mut st.orchestration.runs,
+                        &mut st.orchestration.core,
                         &run_id,
                         attempt,
                         name,
@@ -592,7 +581,7 @@ impl Core {
         let told_addresses: Vec<String> =
             told.iter().filter_map(|(id, _)| st.reg.terminals.get(id)).map(|t| t.address.clone()).collect();
         let mut record_marks = false;
-        for record in st.orchestration.runs.runs.values_mut() {
+        for record in st.orchestration.core.state_mut().runs.values_mut() {
             if record.terminal.as_deref().is_some_and(|a| told_addresses.iter().any(|t| t == a)) {
                 for round in &mut record.rounds {
                     if round.delivered_ms.is_none() {
@@ -608,9 +597,7 @@ impl Core {
                 }
             }
         }
-        if record_marks {
-            st.orchestration.runs.mark_dirty();
-        }
+        let _ = record_marks;
         st.orchestration.save_dirty();
         self.save(&st);
         Ok(!told.is_empty() || sent_afar)
@@ -707,7 +694,7 @@ mod tests {
         });
         let node_uuid = record.node_uuid.clone();
         let run_uuid = record.run_id.clone();
-        st.orchestration.runs.put(record).unwrap();
+        st.orchestration.core.put_run(record).unwrap();
         st.orchestration
             .core
             .insert_node(crate::orchestration::core_sm::NodeRow {
@@ -718,6 +705,7 @@ mod tests {
                 attempt: 1,
                 queue_reservation: None,
                 wait: None,
+                park_cause: None,
                 code_writers: Default::default(),
                 deterministic_receipt: None,
                 decision_cursor: None,
@@ -727,9 +715,10 @@ mod tests {
         assert_eq!(header.as_deref(), Some("[VERIFY] node-1 · abcdef0 seed commit · Ready for independent verifier."));
         assert!(has_pending_verify(&st, &st.reg.terminals[&id]));
         st.orchestration
+            .core
+            .state_mut()
             .runs
-            .runs
-            .get_mut(&(run_uuid, 1))
+            .get_mut(&run_uuid)
             .expect("record")
             .verify
             .as_mut()

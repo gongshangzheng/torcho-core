@@ -28,13 +28,17 @@ fn kill_guard_reads_and_never_writes() {
         let address = st.reg.terminals[&bound].address.clone();
         let mut record = crate::orchestration::run::sample_record(crate::orchestration::core_sm::NodeState::Active);
         record.terminal = Some(address.clone());
-        st.orchestration.runs.put(record).expect("run record");
+        crate::orchestration::run::test_add_run(
+            &mut st.orchestration.core,
+            record,
+            crate::orchestration::core_sm::NodeState::Active,
+        );
         (bound, free, address)
     };
     let snapshot = || {
         let st = core.lock();
         (
-            serde_json::to_vec(&st.orchestration.runs.runs.values().collect::<Vec<_>>()).expect("runs serialize"),
+            serde_json::to_vec(&st.orchestration.core.runs().values().collect::<Vec<_>>()).expect("runs serialize"),
             serde_json::to_vec(&st.orchestration.workspaces.snapshot()).expect("workspaces serialize"),
         )
     };

@@ -1,8 +1,8 @@
 use super::*;
 use crate::api::CoreInfo;
-use crate::orchestration::run::verdict::TerminalObservation;
 use crate::orchestration::core_sm::NodeState;
 use crate::orchestration::run::sample_record;
+use crate::orchestration::run::verdict::TerminalObservation;
 use crate::paths::Paths;
 use crate::runtime::Core;
 use crate::terminals::{NewTerminal, Registry};
@@ -17,9 +17,9 @@ mod acceptance_tests {
     use super::super::*;
     use super::with_lock;
     use crate::api::CoreInfo;
-    use crate::orchestration::run::verdict::TerminalObservation;
     use crate::orchestration::core_sm::NodeState;
-use crate::orchestration::run::sample_record;
+    use crate::orchestration::run::sample_record;
+    use crate::orchestration::run::verdict::TerminalObservation;
     use crate::paths::Paths;
     use crate::runtime::Core;
     use crate::terminals::{NewTerminal, Registry};
@@ -51,11 +51,11 @@ use crate::orchestration::run::sample_record;
         st.reg.terminals[&id].clone()
     }
 
-    fn runs_with_terminal(terminal: &Terminal) -> Table {
+    fn runs_with_terminal(terminal: &Terminal) -> crate::orchestration::core_store::CoreStore {
         let mut record = sample_record(NodeState::Verifying);
         record.terminal = Some(terminal.address.clone());
-        let mut runs = Table::default();
-        runs.put(record).expect("record");
+        let mut runs = crate::orchestration::core_store::CoreStore::empty();
+        crate::orchestration::run::test_add_run(&mut runs, record, NodeState::Verifying);
         runs
     }
 
@@ -284,7 +284,7 @@ fn seed_settled_run(core: &Core, workspace_dir: &Path, acceptance: Vec<String>) 
     };
     let mut st = core.lock();
     st.orchestration.workspaces.workspaces.insert("ws1".into(), ws);
-    st.orchestration.runs.runs.insert((run_id.clone(), 1), record);
+    crate::orchestration::run::test_add_run(&mut st.orchestration.core, record, NodeState::Verifying);
     run_id
 }
 
@@ -514,11 +514,11 @@ async fn stopping_during_verify_abandons_without_parking() {
         .expect("verify_one joins cleanly");
 
     let st = core.lock();
-    let record = st.orchestration.runs.get(&run_id, 1).expect("record exists");
-    assert_eq!(record.state, NodeState::Verifying);
+    let record = st.orchestration.core.get(&run_id, 1).expect("record exists");
+    assert_eq!(st.orchestration.core.run_state(record), NodeState::Verifying);
     assert!(!record.evidence.recorded);
     assert_eq!(record.evidence.recorded_ms, None);
-    assert_eq!(record.wait, None);
+    assert_eq!(st.orchestration.core.run_wait(record), None);
     drop(st);
     drop(core);
     let _ = std::fs::remove_dir_all(root);
@@ -530,7 +530,8 @@ async fn persistence_failure_suppresses_repeat_until_revision_changes() {
     let dir = workspace("ws", &root);
     let counter = root.join("count");
     let run_id = seed_settled_run(&core, &dir, vec![format!("echo ran >> '{}'", counter.display())]);
-    core.lock().orchestration.runs.unreadable = Some("simulated unreadable".into());
+    core.lock().orchestration.core_error =
+        Some(crate::rpc::RpcError::new("unreadable", "simulated unreadable", "test"));
 
     let loop_handle = tokio::spawn(verify_loop(core.clone()));
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -554,8 +555,8 @@ async fn persistence_failure_suppresses_repeat_until_revision_changes() {
 
     {
         let mut st = core.lock();
-        st.orchestration.runs.unreadable = None;
-        if let Some(record) = st.orchestration.runs.runs.get_mut(&(run_id.clone(), 1)) {
+        st.orchestration.core_error = None;
+        if let Some(record) = st.orchestration.core.state_mut().runs.get_mut(&run_id) {
             record.updated_ms += 1;
         }
     }
@@ -565,7 +566,10 @@ async fn persistence_failure_suppresses_repeat_until_revision_changes() {
     loop {
         let verified = {
             let st = core.lock();
-            st.orchestration.runs.get(&run_id, 1).is_some_and(|r| r.state == NodeState::Completed)
+            st.orchestration
+                .core
+                .get(&run_id, 1)
+                .is_some_and(|r| st.orchestration.core.run_state(r) == NodeState::Completed)
         };
         if verified {
             break;
@@ -633,8 +637,8 @@ async fn acceptance_leaving_untracked_file_fails_verification() {
     verify_one(core.clone(), selected.into_iter().next().unwrap()).await;
 
     let st = core.lock();
-    let record = st.orchestration.runs.get(&run_id, 1).expect("record");
-    assert_eq!(record.state, NodeState::Failed, "dirty after acceptance cannot complete");
+    let record = st.orchestration.core.get(&run_id, 1).expect("record");
+    assert_eq!(st.orchestration.core.run_state(record), NodeState::Failed, "dirty after acceptance cannot complete");
     assert!(!record.evidence.recorded);
     drop(st);
     drop(core);
@@ -651,8 +655,12 @@ async fn an_independent_verifier_signs_a_clean_worktree() {
     verify_one(core.clone(), selected.into_iter().next().unwrap()).await;
 
     let st = core.lock();
-    let record = st.orchestration.runs.get(&run_id, 1).expect("record");
-    assert_eq!(record.state, NodeState::Completed, "the independent verifier signs a clean worktree");
+    let record = st.orchestration.core.get(&run_id, 1).expect("record");
+    assert_eq!(
+        st.orchestration.core.run_state(record),
+        NodeState::Completed,
+        "the independent verifier signs a clean worktree"
+    );
     assert!(record.evidence.recorded, "the entry commit is recorded as evidence");
     drop(st);
     drop(core);
@@ -666,7 +674,7 @@ async fn a_nonzero_exit_cannot_complete_even_when_acceptance_passes() {
     let run_id = seed_settled_run(&core, &dir, vec!["true".into()]);
     {
         let mut st = core.lock();
-        let record = st.orchestration.runs.runs.get_mut(&(run_id.clone(), 1)).expect("record");
+        let record = st.orchestration.core.state_mut().runs.get_mut(&run_id).expect("record");
         record.last_exit.code = Some(3);
         record.last_exit.observed_ms = Some(2000);
     }
@@ -675,8 +683,12 @@ async fn a_nonzero_exit_cannot_complete_even_when_acceptance_passes() {
     verify_one(core.clone(), selected.into_iter().next().unwrap()).await;
 
     let st = core.lock();
-    let record = st.orchestration.runs.get(&run_id, 1).expect("record");
-    assert_eq!(record.state, NodeState::Failed, "nonzero exit cannot complete after passing acceptance");
+    let record = st.orchestration.core.get(&run_id, 1).expect("record");
+    assert_eq!(
+        st.orchestration.core.run_state(record),
+        NodeState::Failed,
+        "nonzero exit cannot complete after passing acceptance"
+    );
     assert!(!record.evidence.recorded, "nonzero exit records no evidence");
     drop(st);
     drop(core);

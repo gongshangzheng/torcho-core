@@ -428,13 +428,15 @@ async fn server_status(core: Ctx<'_>, _: Empty) -> Result<StatusResult, RpcError
         installed_by: crate::client::installed_by().map(String::from),
         keeps_running_after_logout,
         logout_linger_user,
-        torcho_active_runs: Some(st.orchestration.runs.runs.values().filter(|r| !r.state.is_terminal()).count()),
+        torcho_active_runs: Some(
+            st.orchestration.core.runs().values().filter(|r| !st.orchestration.core.run_state(r).is_terminal()).count(),
+        ),
         torcho_parked_runs: Some(
             st.orchestration
-                .runs
-                .runs
+                .core
+                .runs()
                 .values()
-                .filter(|r| r.state == crate::orchestration::core_sm::NodeState::Waiting)
+                .filter(|r| st.orchestration.core.run_state(r) == crate::orchestration::core_sm::NodeState::Waiting)
                 .count(),
         ),
         torcho_startup_reconciled: Some(core.startup_reconciled()),
@@ -442,10 +444,16 @@ async fn server_status(core: Ctx<'_>, _: Empty) -> Result<StatusResult, RpcError
         torcho_unreadable_tables: st.orchestration.unreadable_tables(),
         torcho_pending_handover: Some(
             st.orchestration
-                .runs
-                .runs
+                .core
+                .runs()
                 .values()
-                .filter(|r| crate::orchestration::run::is_pending_handover(r, &st.orchestration.workspaces))
+                .filter(|r| {
+                    crate::orchestration::run::is_pending_handover(
+                        r,
+                        st.orchestration.core.run_state(r),
+                        &st.orchestration.workspaces,
+                    )
+                })
                 .count(),
         ),
     })
@@ -541,7 +549,7 @@ fn guard_run_bound(core: &Core, id: u32, force: bool, action: &str) -> Result<()
     let address = crate::terminals::address(id);
     let bound = {
         let st = core.lock();
-        crate::orchestration::roles::active_run_for_terminal(&st.orchestration.runs, &address)
+        crate::orchestration::roles::active_run_for_terminal(&st.orchestration.core, &address)
     };
     let Some((run_id, attempt)) = bound else { return Ok(()) };
     let (verb, why) = if action == "rm" {
@@ -841,11 +849,12 @@ fn batch_run_role_from_capability(
 ) -> Result<Option<crate::orchestration::roles::Role>, RpcError> {
     let Some(token) = token else { return Ok(None) };
     st.orchestration
-        .runs
-        .runs
+        .core
+        .runs()
         .values()
         .find(|record| {
-            !record.state.is_terminal() && crate::orchestration::identity::owns(record, Some(token), generation)
+            !st.orchestration.core.run_state(record).is_terminal()
+                && crate::orchestration::identity::owns(record, Some(token), generation)
         })
         .map(crate::orchestration::roles::recorded_role)
         .transpose()
@@ -858,11 +867,12 @@ fn batch_run_work_role_from_capability(
 ) -> Result<Option<crate::orchestration::roles::WorkRole>, RpcError> {
     let Some(token) = token else { return Ok(None) };
     st.orchestration
-        .runs
-        .runs
+        .core
+        .runs()
         .values()
         .find(|record| {
-            !record.state.is_terminal() && crate::orchestration::identity::owns(record, Some(token), generation)
+            !st.orchestration.core.run_state(record).is_terminal()
+                && crate::orchestration::identity::owns(record, Some(token), generation)
         })
         .map(crate::orchestration::roles::recorded_work_role)
         .transpose()
@@ -881,7 +891,7 @@ fn batch_gate(
         let bound = batch_run_role_from_capability(&st, run_capability, run_generation)?;
         let suppressed = bound.is_none()
             && caller.is_some_and(|caller| {
-                crate::orchestration::roles::active_run_for_terminal(&st.orchestration.runs, caller).is_some()
+                crate::orchestration::roles::active_run_for_terminal(&st.orchestration.core, caller).is_some()
             });
         (bound, suppressed)
     };
@@ -993,7 +1003,9 @@ fn batch_view(st: &crate::runtime::State, record: &crate::orchestration::batch::
                 run_uuid: item
                     .node_uuid
                     .as_deref()
-                    .and_then(|node| state.runs.values().filter(|run| run.node_uuid == node).max_by_key(|run| run.attempt))
+                    .and_then(|node| {
+                        state.runs.values().filter(|run| run.node_uuid == node).max_by_key(|run| run.attempt)
+                    })
                     .map(|run| run.run_id.clone()),
                 task: item.task.clone(),
                 target: item.target.clone(),
@@ -1126,12 +1138,8 @@ async fn batch_dispatch(core: Ctx<'_>, p: BatchDispatchParams) -> Result<BatchDi
                 ));
             }
             let target = match (item.to.take(), item.fork.take(), item.cmd.take()) {
-                (Some(handle), None, None) => {
-                    BatchExecutionTarget::To { handle: handle.trim().to_string() }
-                }
-                (None, Some(handle), None) => {
-                    BatchExecutionTarget::Fork { handle: handle.trim().to_string() }
-                }
+                (Some(handle), None, None) => BatchExecutionTarget::To { handle: handle.trim().to_string() },
+                (None, Some(handle), None) => BatchExecutionTarget::Fork { handle: handle.trim().to_string() },
                 (None, None, Some(shell)) => BatchExecutionTarget::Cmd { shell },
                 _ => BatchExecutionTarget::New,
             };
@@ -1139,24 +1147,12 @@ async fn batch_dispatch(core: Ctx<'_>, p: BatchDispatchParams) -> Result<BatchDi
             let worktree_uuid: Option<String> = match (&target, explicit_worktree) {
                 (_, Some(worktree)) => Some(worktree.to_string()),
                 (BatchExecutionTarget::To { handle }, None) => {
-                    let agent_uuid =
-                        orchestration::handles::resolve_agent(&st.orchestration.core, handle)?;
-                    st.orchestration
-                        .core
-                        .state()
-                        .agents
-                        .get(&agent_uuid)
-                        .and_then(|agent| agent.worktree_uuid.clone())
+                    let agent_uuid = orchestration::handles::resolve_agent(&st.orchestration.core, handle)?;
+                    st.orchestration.core.state().agents.get(&agent_uuid).and_then(|agent| agent.worktree_uuid.clone())
                 }
                 (BatchExecutionTarget::Fork { handle }, None) => {
-                    let agent_uuid =
-                        orchestration::handles::resolve_agent(&st.orchestration.core, handle)?;
-                    st.orchestration
-                        .core
-                        .state()
-                        .agents
-                        .get(&agent_uuid)
-                        .and_then(|agent| agent.worktree_uuid.clone())
+                    let agent_uuid = orchestration::handles::resolve_agent(&st.orchestration.core, handle)?;
+                    st.orchestration.core.state().agents.get(&agent_uuid).and_then(|agent| agent.worktree_uuid.clone())
                 }
                 (BatchExecutionTarget::Cmd { .. }, None) | (BatchExecutionTarget::New, None) => None,
             };
@@ -1176,9 +1172,7 @@ async fn batch_dispatch(core: Ctx<'_>, p: BatchDispatchParams) -> Result<BatchDi
                 } else {
                     repo = Some(record.repo_id.clone());
                 }
-                if explicit_worktree.is_none()
-                    && !matches!(target, BatchExecutionTarget::Fork { .. })
-                {
+                if explicit_worktree.is_none() && !matches!(target, BatchExecutionTarget::Fork { .. }) {
                     item.overrides.worktree_uuid = Some(worktree_uuid.to_string());
                 }
             }

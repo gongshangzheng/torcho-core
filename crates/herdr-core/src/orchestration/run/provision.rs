@@ -3,13 +3,13 @@
 //! and a refusal at any stage parks the run naming that stage.
 
 use crate::config::HostProvisioningRoots;
+use crate::orchestration::core_sm::{NodeEvent, NodeTransitionContext};
 use crate::orchestration::git;
 use crate::orchestration::identity;
 use crate::orchestration::provisioning::{
     self, ProvisionPlanRequest, RepoProvisioningConfig, apply_checkout, apply_provision, load_repo_config,
     plan_checkout, plan_provision, validate_partition_key,
 };
-use crate::orchestration::core_sm::{NodeEvent, NodeTransitionContext};
 use crate::orchestration::run::parking::{self, AuthorityWait};
 use crate::orchestration::run::transition::Observed;
 use crate::orchestration::run::verdict::TerminalObservation;
@@ -162,7 +162,7 @@ pub fn inject_receipt_env(
 /// authorization failures to `waitReason = "needs_authority"` via
 /// [`parking::park_for_authority`] and ordinary refusals to `Blocked`.
 pub fn park_provisioning_refusal(
-    runs: &mut crate::orchestration::run::Table,
+    runs: &mut crate::orchestration::core_store::CoreStore,
     run_id: &str,
     attempt: u32,
     stage: &str,
@@ -204,7 +204,7 @@ pub fn program_start_observed(terminal: &Terminal) -> bool {
 }
 
 fn park_blocked(
-    runs: &mut crate::orchestration::run::Table,
+    runs: &mut crate::orchestration::core_store::CoreStore,
     run_id: &str,
     attempt: u32,
     detail: String,
@@ -221,7 +221,7 @@ fn park_blocked(
 /// naming that stage, and the terminal that was started stays alive with its
 /// exit fact still observable on its record.
 pub async fn provision_run(
-    runs: &mut crate::orchestration::run::Table,
+    runs: &mut crate::orchestration::core_store::CoreStore,
     context: &mut ProvisionContext<'_>,
     params: &ProvisionParams<'_>,
     run_id: &str,
@@ -268,9 +268,9 @@ pub async fn provision_run(
         .get(run_id, attempt)
         .cloned()
         .ok_or_else(|| crate::orchestration::run::transition::not_found(run_id, attempt))?;
-    if let Some(holder) = runs.runs.values().find(|r| {
+    if let Some(holder) = runs.runs().values().find(|r| {
         r.run_id != run_id
-            && !r.state.is_terminal()
+            && !runs.run_state(r).is_terminal()
             && r.workspace_id.as_deref() == Some(workspace.workspace_id.as_str())
     }) {
         let err = RpcError::new(
@@ -289,7 +289,7 @@ pub async fn provision_run(
         return Err(err);
     }
     let generation = runs
-        .runs
+        .runs()
         .values()
         .filter(|r| r.workspace_id.as_deref() == Some(workspace.workspace_id.as_str()))
         .filter_map(|r| r.capability_generation)
@@ -321,7 +321,7 @@ pub async fn provision_run(
 /// write lease, and injects the resolved environment into the bound terminal.
 /// Privileged conflicts park with `waitReason = "needs_authority"`.
 pub async fn provision_run_with_assets(
-    runs: &mut crate::orchestration::run::Table,
+    runs: &mut crate::orchestration::core_store::CoreStore,
     context: &mut ProvisionContext<'_>,
     params: &RunProvisionParams<'_>,
     run_id: &str,
@@ -434,7 +434,7 @@ pub async fn provision_run_with_assets(
         None => identity::mint_capability(),
     };
     let generation = runs
-        .runs
+        .runs()
         .values()
         .filter(|r| r.workspace_id.as_deref() == Some(workspace.workspace_id.as_str()))
         .filter_map(|r| r.capability_generation)
@@ -532,7 +532,7 @@ async fn create_or_reuse_with_checkout(
 /// A terminal that has not started, or has been lost, never reaches
 /// ~Executing~; the run parks in ~Blocked~ naming the missing observation.
 pub fn mark_executing(
-    runs: &mut crate::orchestration::run::Table,
+    runs: &mut crate::orchestration::core_store::CoreStore,
     run_id: &str,
     attempt: u32,
     terminal: &Terminal,
@@ -680,12 +680,12 @@ mod tests {
         (reg, id)
     }
 
-    fn admitted() -> crate::orchestration::run::Table {
+    fn admitted() -> crate::orchestration::core_store::CoreStore {
         let mut record = sample_record(NodeState::Pending);
         record.terminal = None;
         record.workspace_id = None;
-        let mut runs = crate::orchestration::run::Table::default();
-        runs.put(record).expect("admitted record");
+        let mut runs = crate::orchestration::core_store::CoreStore::empty();
+        crate::orchestration::run::test_add_run(&mut runs, record, NodeState::Pending);
         runs
     }
 
@@ -703,7 +703,7 @@ mod tests {
                 .await
                 .expect("provision applies");
 
-        assert_eq!(record.state, NodeState::Ready);
+        assert_eq!(runs.run_state(&record), NodeState::Ready);
         let workspace_id = record.workspace_id.expect("bound workspace");
         let workspace = workspaces.workspaces.get(&workspace_id).expect("the workspace record stands");
         assert!(Path::new(&workspace.path).join("file.txt").exists(), "workspace created first, on disk");
@@ -729,7 +729,7 @@ mod tests {
         holder.run_id = "fedcba9876543210fedcba98".into();
         holder.workspace_id = Some(workspace.workspace_id.clone());
         holder.terminal = Some("t99".into());
-        runs.put(holder).expect("holder");
+        crate::orchestration::run::test_add_run(&mut runs, holder, NodeState::Active);
 
         let (run_reg, run_id_num) = live_terminal();
         let run_terminal = &run_reg.terminals[&run_id_num];
@@ -740,7 +740,7 @@ mod tests {
         assert_eq!(err.kind, KIND_BUSY);
 
         let parked = runs.get("0123456789abcdef01234567", 1).expect("parked record");
-        assert_eq!(parked.state, NodeState::Cancelled, "the refusal cancels, it does not ready");
+        assert_eq!(runs.run_state(parked), NodeState::Cancelled, "the refusal cancels, it does not ready");
         assert!(
             parked.history.last().is_some_and(|e| e.note.contains("busy")),
             "names the busy precondition: {:?}",
@@ -753,11 +753,11 @@ mod tests {
     #[test]
     fn execute_needs_the_observed_program_start() {
         let (reg, id) = live_terminal();
-        let mut runs = crate::orchestration::run::Table::default();
-        runs.put(sample_record(NodeState::Ready)).expect("provisioned");
+        let mut runs = crate::orchestration::core_store::CoreStore::empty();
+        crate::orchestration::run::test_add_run(&mut runs, sample_record(NodeState::Ready), NodeState::Ready);
         let executing = mark_executing(&mut runs, "0123456789abcdef01234567", 1, &reg.terminals[&id], 2000)
             .expect("a started program executes");
-        assert_eq!(executing.state, NodeState::Active);
+        assert_eq!(runs.run_state(&executing), NodeState::Active);
 
         let (mut lost_reg, lost_id) = live_terminal();
         lost_reg.terminals.get_mut(&lost_id).expect("record").keep = true;
@@ -767,13 +767,13 @@ mod tests {
         assert!(lost.program_started_ms.is_none(), "a kept record drops the start it had");
         assert!(!program_start_observed(lost), "lost is not started for this purpose");
 
-        let mut runs = crate::orchestration::run::Table::default();
-        runs.put(sample_record(NodeState::Ready)).expect("provisioned");
+        let mut runs = crate::orchestration::core_store::CoreStore::empty();
+        crate::orchestration::run::test_add_run(&mut runs, sample_record(NodeState::Ready), NodeState::Ready);
         let err = mark_executing(&mut runs, "0123456789abcdef01234567", 1, lost, 3000)
             .expect_err("a lost program never reaches Executing");
         assert_eq!(err.kind, "precondition_unmet");
         let parked = runs.get("0123456789abcdef01234567", 1).expect("parked");
-        assert_eq!(parked.state, NodeState::Cancelled);
+        assert_eq!(runs.run_state(parked), NodeState::Cancelled);
 
         let mut reg2 = Registry::default();
         let id2 = reg2
@@ -783,13 +783,13 @@ mod tests {
             reg2.terminals[&id2].pid.is_none() && reg2.terminals[&id2].program_started_ms.is_none(),
             "no pid and no start"
         );
-        let mut runs = crate::orchestration::run::Table::default();
-        runs.put(sample_record(NodeState::Ready)).expect("provisioned");
+        let mut runs = crate::orchestration::core_store::CoreStore::empty();
+        crate::orchestration::run::test_add_run(&mut runs, sample_record(NodeState::Ready), NodeState::Ready);
         assert!(
             mark_executing(&mut runs, "0123456789abcdef01234567", 1, &reg2.terminals[&id2], 2000).is_err(),
             "no pid, no Executing"
         );
-        assert_ne!(runs.get("0123456789abcdef01234567", 1).expect("cancelled").state, NodeState::Active);
+        assert_ne!(runs.run_state(runs.get("0123456789abcdef01234567", 1).expect("cancelled")), NodeState::Active);
     }
 }
 

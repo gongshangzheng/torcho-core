@@ -68,6 +68,7 @@ fn node(id: &str, state: NodeState) -> NodeRow {
         attempt: 1,
         queue_reservation: None,
         wait: None,
+        park_cause: None,
         code_writers: BTreeSet::new(),
         deterministic_receipt: None,
         decision_cursor: None,

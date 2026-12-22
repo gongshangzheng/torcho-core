@@ -148,12 +148,12 @@ pub(super) fn admit(
         let normalized_item = normalized
             .items
             .iter()
-            .find(|candidate| candidate.task.as_ref().map(|task| match task {
-                BatchTaskIdentity::OpenSpec { change, org_id } => {
-                    TaskKey::OpenSpec(change.clone(), org_id.clone())
-                }
-                BatchTaskIdentity::Direct { task_key } => TaskKey::Direct(task_key.clone()),
-            }) == Some(item.key.clone()))
+            .find(|candidate| {
+                candidate.task.as_ref().map(|task| match task {
+                    BatchTaskIdentity::OpenSpec { change, org_id } => TaskKey::OpenSpec(change.clone(), org_id.clone()),
+                    BatchTaskIdentity::Direct { task_key } => TaskKey::Direct(task_key.clone()),
+                }) == Some(item.key.clone())
+            })
             .ok_or_else(|| RpcError::invalid_params("admission item does not match selected task"))?;
         let role = WorkRole::parse(&normalized_item.effective.role)?;
         if item.planner != (role == WorkRole::Planner) {
@@ -198,11 +198,8 @@ pub(super) fn admit(
         }
     }
     for tx in context.transactions {
-        let Some(binding) = prepared
-            .input
-            .items
-            .iter()
-            .find(|binding| binding.node_uuid.as_deref() == Some(tx.node_uuid.as_str()))
+        let Some(binding) =
+            prepared.input.items.iter().find(|binding| binding.node_uuid.as_deref() == Some(tx.node_uuid.as_str()))
         else {
             return Err(RpcError::invalid_params("missing transaction binding"));
         };
@@ -319,10 +316,7 @@ async fn cleanup_fork_worktrees(core: Ctx<'_>, created: Vec<ForkCreated>) {
     let _ = core.flush_saved().await;
 }
 
-async fn prepare_fork_targets(
-    core: Ctx<'_>,
-    request: &mut BatchDispatchRequest,
-) -> Result<Vec<ForkCreated>, RpcError> {
+async fn prepare_fork_targets(core: Ctx<'_>, request: &mut BatchDispatchRequest) -> Result<Vec<ForkCreated>, RpcError> {
     let normalized = batch::compute_content_fingerprint(&request.input.fingerprint_input())?;
     {
         let st = core.lock();
@@ -373,11 +367,8 @@ async fn prepare_fork_targets(
             ));
         }
     }
-    let authority = if fork_items.is_empty() {
-        None
-    } else {
-        Some(super::load_authority_store(&super::orch_dir(core))?)
-    };
+    let authority =
+        if fork_items.is_empty() { None } else { Some(super::load_authority_store(&super::orch_dir(core))?) };
     let mut created: Vec<(PathBuf, PathBuf, String, String)> = Vec::new();
     let result: Result<(), RpcError> = async {
         for (index, handle) in fork_items {
@@ -410,13 +401,9 @@ async fn prepare_fork_targets(
                     }
                 }
             };
-            let created_common = crate::orchestration::workspace::create_worktree_git(
-                &fork.checkout,
-                &target,
-                &ws_branch,
-                &fork.head,
-            )
-            .await?;
+            let created_common =
+                crate::orchestration::workspace::create_worktree_git(&fork.checkout, &target, &ws_branch, &fork.head)
+                    .await?;
             created.push((fork.checkout.clone(), target.clone(), ws_name.clone(), String::new()));
             let workspace = {
                 let mut st = core.lock();
@@ -489,13 +476,9 @@ async fn prepare_fork_targets(
                     }
                 }
             };
-            let created_common = crate::orchestration::workspace::create_worktree_git(
-                &request.checkout,
-                &target,
-                &ws_branch,
-                &head,
-            )
-            .await?;
+            let created_common =
+                crate::orchestration::workspace::create_worktree_git(&request.checkout, &target, &ws_branch, &head)
+                    .await?;
             created.push((request.checkout.clone(), target.clone(), ws_name.clone(), String::new()));
             let workspace = {
                 let mut st = core.lock();
@@ -525,12 +508,7 @@ async fn prepare_fork_targets(
             crate::orchestration::workspace::rollback_worktree_git(&checkout, &target).await;
             let mut st = core.lock();
             let id = if worktree_uuid.is_empty() {
-                st.orchestration
-                    .workspaces
-                    .workspaces
-                    .iter()
-                    .find(|(_, ws)| ws.name == name)
-                    .map(|(id, _)| id.clone())
+                st.orchestration.workspaces.workspaces.iter().find(|(_, ws)| ws.name == name).map(|(id, _)| id.clone())
             } else {
                 Some(worktree_uuid)
             };
@@ -580,21 +558,19 @@ fn validate_batch_configs(st: &crate::runtime::State, prepared: &PreparedBatch) 
                     RpcError::new("not_found", format!("agent {handle} not found"), "check the agent handle")
                 })?;
                 (
-                    item.effective
-                        .worktree_uuid
-                        .as_deref()
-                        .or(agent.worktree_uuid.as_deref())
-                        .ok_or_else(|| {
-                            RpcError::new(
-                                "precondition_unmet",
-                                format!("agent {handle} has no bound worktree to reuse"),
-                                "bind a worktree before targeting this agent",
-                            )
-                        })?,
+                    item.effective.worktree_uuid.as_deref().or(agent.worktree_uuid.as_deref()).ok_or_else(|| {
+                        RpcError::new(
+                            "precondition_unmet",
+                            format!("agent {handle} has no bound worktree to reuse"),
+                            "bind a worktree before targeting this agent",
+                        )
+                    })?,
                     false,
                 )
             }
-            batch::BatchExecutionTarget::Fork { .. } => (item.effective.worktree_uuid.as_deref().unwrap_or_default(), false),
+            batch::BatchExecutionTarget::Fork { .. } => {
+                (item.effective.worktree_uuid.as_deref().unwrap_or_default(), false)
+            }
             batch::BatchExecutionTarget::New => (
                 item.effective
                     .worktree_uuid
@@ -643,12 +619,11 @@ fn validate_batch_configs(st: &crate::runtime::State, prepared: &PreparedBatch) 
                     ));
                 }
                 if state.batches.records.values().flat_map(|record| record.items.iter()).any(|row| {
-                        row.node_uuid.as_deref().is_some_and(|node| {
-                            state.nodes.get(node).is_some_and(|node| !node.state.is_terminal())
-                                && row.worktree_uuid.as_deref() == Some(worktree)
-                        })
+                    row.node_uuid.as_deref().is_some_and(|node| {
+                        state.nodes.get(node).is_some_and(|node| !node.state.is_terminal())
+                            && row.worktree_uuid.as_deref() == Some(worktree)
                     })
-                {
+                }) {
                     return Err(RpcError::new(
                         "precondition_unmet",
                         format!("runtime node {label} worktree {worktree} has an active batch item"),
@@ -669,8 +644,9 @@ fn claims_conflict(left: &ClaimSnapshot, right: &ClaimSnapshot) -> Option<String
         return Some(format!("resource {resource}"));
     }
     match (&left.scope, &right.scope) {
-        (crate::orchestration::run::ClaimScope::Unscoped, _)
-        | (_, crate::orchestration::run::ClaimScope::Unscoped) => None,
+        (crate::orchestration::run::ClaimScope::Unscoped, _) | (_, crate::orchestration::run::ClaimScope::Unscoped) => {
+            None
+        }
         (
             crate::orchestration::run::ClaimScope::WholeRepository,
             crate::orchestration::run::ClaimScope::WholeRepository,
@@ -738,7 +714,9 @@ fn validate_target_write_domains(
             }
             seen_claims.push((label.clone(), claim.clone(), serial));
         }
-        for run in st.orchestration.runs.runs.values().filter(|run| !run.state.is_terminal()) {
+        for run in
+            st.orchestration.core.runs().values().filter(|run| !st.orchestration.core.run_state(run).is_terminal())
+        {
             if worktree.is_some() && worktree.as_deref() == run.workspace_id.as_deref() {
                 return Err(RpcError::new(
                     "precondition_unmet",
@@ -836,9 +814,6 @@ fn stage_dispatch_run(
         node_uuid: node_uuid.to_string(),
         agent_uuid: agent_uuid.to_string(),
         attempt,
-        state: NodeState::Ready,
-        wait: None,
-        park_cause: None,
         reclaim_policy: crate::orchestration::run::ReclaimPolicy::WhenDone,
         survival: crate::orchestration::run::Survival::EphemeralParent,
         role: if matches!(normalized_item.target, batch::BatchExecutionTarget::Cmd { .. }) {
@@ -898,9 +873,10 @@ fn stage_entities(
         let admission_id = format!("batch:{}:{index}", prepared.input.batch_id);
         match &normalized_item.target {
             batch::BatchExecutionTarget::Cmd { .. } => {
-                let worktree_uuid = config.worktree_uuid.clone().ok_or_else(|| {
-                    RpcError::invalid_params("cmd batch item requires an existing worktree_uuid")
-                })?;
+                let worktree_uuid = config
+                    .worktree_uuid
+                    .clone()
+                    .ok_or_else(|| RpcError::invalid_params("cmd batch item requires an existing worktree_uuid"))?;
                 validate_cmd_target(&snapshot.core, &worktree_uuid, normalized_item.claim.as_ref(), &admission_id)?;
                 let node_uuid = crate::platform::random_hex();
                 let node_handle = snapshot.core.allocate_node_handle();
@@ -914,6 +890,7 @@ fn stage_entities(
                     attempt: 0,
                     queue_reservation: None,
                     wait: None,
+                    park_cause: None,
                     code_writers: BTreeSet::new(),
                     deterministic_receipt: None,
                     decision_cursor: None,
@@ -949,7 +926,7 @@ fn stage_entities(
                     0,
                 )?;
                 binding.node_uuid = Some(node_uuid);
-                binding.agent_uuid = None;
+                binding.agent_uuid = Some(agent_uuid);
                 binding.attempt = Some(0);
             }
             batch::BatchExecutionTarget::To { handle } => {
@@ -983,6 +960,7 @@ fn stage_entities(
                     attempt: 0,
                     queue_reservation: None,
                     wait: None,
+                    park_cause: None,
                     code_writers: if work_role.writes_code() {
                         BTreeSet::from([agent_uuid.clone()])
                     } else {
@@ -1018,14 +996,11 @@ fn stage_entities(
             }
             batch::BatchExecutionTarget::Fork { .. } => {
                 let fork = forks.get(&index);
-                let worktree_uuid = fork
-                    .map(|fork| Some(fork.worktree_uuid.clone()))
-                    .unwrap_or_else(|| config.worktree_uuid.clone());
+                let worktree_uuid =
+                    fork.map(|fork| Some(fork.worktree_uuid.clone())).unwrap_or_else(|| config.worktree_uuid.clone());
                 let work_role = WorkRole::parse(&config.role)?;
                 let role_token = crate::orchestration::handles::role_token(work_role.name())?;
-                let agent_uuid = fork
-                    .map(|fork| fork.agent_uuid.clone())
-                    .unwrap_or_else(crate::platform::random_hex);
+                let agent_uuid = fork.map(|fork| fork.agent_uuid.clone()).unwrap_or_else(crate::platform::random_hex);
                 let node_uuid = crate::platform::random_hex();
                 let node_handle = snapshot.core.allocate_node_handle();
                 let agent_handle = snapshot.core.allocate_agent_handle(&role_token)?;
@@ -1037,6 +1012,7 @@ fn stage_entities(
                     attempt: 0,
                     queue_reservation: None,
                     wait: None,
+                    park_cause: None,
                     code_writers: if work_role.writes_code() {
                         BTreeSet::from([agent_uuid.clone()])
                     } else {
@@ -1107,6 +1083,7 @@ fn stage_entities(
                     attempt: 0,
                     queue_reservation: None,
                     wait: None,
+                    park_cause: None,
                     code_writers: if work_role.writes_code() {
                         BTreeSet::from([agent_uuid.clone()])
                     } else {
@@ -1269,12 +1246,7 @@ fn launch_for_item(
             .worktree_uuid
             .clone()
             .or_else(|| {
-                st.orchestration
-                    .core
-                    .state()
-                    .agents
-                    .get(&agent_uuid)
-                    .and_then(|agent| agent.worktree_uuid.clone())
+                st.orchestration.core.state().agents.get(&agent_uuid).and_then(|agent| agent.worktree_uuid.clone())
             })
             .ok_or_else(|| RpcError::invalid_params("batch item requires an existing worktree_uuid"))?;
         let workspace_path = st
@@ -1310,15 +1282,16 @@ fn launch_for_item(
     mount.insert_env(&mut env, work_role, profile.permission, &agent_uuid, &profile);
     let labels = mount.labels(work_role, profile.permission, &agent_uuid);
     let parent = request.caller_terminal.clone();
-    let fork = request
-        .forks
-        .values()
-        .find(|fork| fork.agent_uuid == agent_uuid)
-        .map(|fork| crate::orchestration::role_adapters::ForkLaunch { source: fork.session.clone(), through: None });
-    let fork_agent_program = fork.is_some()
-        && effective.program.as_deref().and_then(|program| program.split_whitespace().next()).is_some_and(|first| {
-            matches!(first, "claude" | "pi" | "codex" | "opencode" | "acp")
+    let fork =
+        request.forks.values().find(|fork| fork.agent_uuid == agent_uuid).map(|fork| {
+            crate::orchestration::role_adapters::ForkLaunch { source: fork.session.clone(), through: None }
         });
+    let fork_agent_program = fork.is_some()
+        && effective
+            .program
+            .as_deref()
+            .and_then(|program| program.split_whitespace().next())
+            .is_some_and(|first| matches!(first, "claude" | "pi" | "codex" | "opencode" | "acp"));
     let (argv, line) = if fork_agent_program {
         (
             effective
@@ -1386,9 +1359,13 @@ pub(super) async fn start_item(
         if item.agent_uuid.as_deref() != Some(tx.agent_uuid.as_str()) {
             return Err(RpcError::invalid_params("dispatch transaction does not match batch binding"));
         }
-        let head = st.orchestration.core.state().agents.get(&tx.agent_uuid).is_some_and(|agent| {
-            agent.node_queue.first().is_some_and(|entry| entry.node_uuid == tx.node_uuid)
-        });
+        let head = st
+            .orchestration
+            .core
+            .state()
+            .agents
+            .get(&tx.agent_uuid)
+            .is_some_and(|agent| agent.node_queue.first().is_some_and(|entry| entry.node_uuid == tx.node_uuid));
         if !head {
             return Ok(record);
         }
@@ -1536,10 +1513,7 @@ async fn dispatch_prepared_with_sample(
     let reuse_switch = super::delegate::load_reuse_idle_switch(core)?;
     let (facts, holdings) = {
         let st = core.lock();
-        match st.orchestration.core.state().batches.lookup(
-            &normalized.scope,
-            normalized.content_fingerprint(),
-        )? {
+        match st.orchestration.core.state().batches.lookup(&normalized.scope, normalized.content_fingerprint())? {
             IdempotencyLookup::Hit(record) => return Ok(CommitOutcome::Replayed(record.clone())),
             IdempotencyLookup::InProgress(record) => return Ok(CommitOutcome::InProgress(record.clone())),
             IdempotencyLookup::Conflict { .. } => {
@@ -1560,10 +1534,7 @@ async fn dispatch_prepared_with_sample(
     };
     let (outcome, committed) = {
         let mut st = core.lock();
-        let current_runs = st.orchestration.runs.runs.clone();
-        st.orchestration.core.replace_runs(&current_runs);
         let previous = st.orchestration.core.clone();
-        let previous_runs = st.orchestration.runs.runs.clone();
         let mut snapshot = DispatchSnapshot { core: st.orchestration.core.clone() };
         let (items, transactions) = stage_entities(&mut snapshot, prepared, &request.claims, &request.forks)?;
         let context = AdmissionContext {
@@ -1582,11 +1553,8 @@ async fn dispatch_prepared_with_sample(
                 }
             }
             st.orchestration.core = next.core.clone();
-            st.orchestration.runs.runs = next.core.runs_by_key();
-            st.orchestration.runs.unreadable = None;
             if let Err(error) = st.orchestration.save_core_state() {
                 st.orchestration.core = previous.clone();
-                st.orchestration.runs.runs = previous_runs.clone();
                 return Err(error);
             }
             Ok(())
@@ -1648,7 +1616,7 @@ async fn dispatch_prepared_with_sample(
                 BatchLaunchItem {
                     scope: prepared.input.scope.clone(),
                     node_uuid: node_uuid.clone(),
-                    agent_uuid: None,
+                    agent_uuid: item.agent_uuid.clone(),
                     attempt: 0,
                     run_params,
                     role: RoleCarrier::default(),
@@ -1673,9 +1641,12 @@ async fn dispatch_prepared_with_sample(
         };
         let head = {
             let st = core.lock();
-            st.orchestration.core.state().agents.get(&agent_uuid).is_some_and(|agent| {
-                agent.node_queue.first().is_some_and(|entry| entry.node_uuid == node_uuid)
-            })
+            st.orchestration
+                .core
+                .state()
+                .agents
+                .get(&agent_uuid)
+                .is_some_and(|agent| agent.node_queue.first().is_some_and(|entry| entry.node_uuid == node_uuid))
         };
         if !head {
             continue;
@@ -1728,11 +1699,7 @@ pub(crate) async fn promote_queued_node(
     }
 }
 
-async fn promote_queued_node_in(
-    call: Ctx<'_>,
-    scope: &BatchScopeKey,
-    agent_uuid: &str,
-) -> Result<(), RpcError> {
+async fn promote_queued_node_in(call: Ctx<'_>, scope: &BatchScopeKey, agent_uuid: &str) -> Result<(), RpcError> {
     let (node_uuid, item, node_revision, agent_revision, admission_id, workspace_path) = {
         let st = call.lock();
         let agent = st
@@ -1745,11 +1712,8 @@ async fn promote_queued_node_in(
             .ok_or_else(|| RpcError::internal("queued agent is missing"))?;
         let Some(head) = agent.node_queue.first().cloned() else { return Ok(()) };
         let record = st.orchestration.core.state().batches.get(scope)?.clone();
-        let Some(item) = record
-            .items
-            .iter()
-            .find(|item| item.node_uuid.as_deref() == Some(head.node_uuid.as_str()))
-            .cloned()
+        let Some(item) =
+            record.items.iter().find(|item| item.node_uuid.as_deref() == Some(head.node_uuid.as_str())).cloned()
         else {
             return Ok(());
         };
@@ -1828,7 +1792,8 @@ async fn promote_queued_node_in(
         admission_id,
     };
     let latest = start_item(call, scope, &node_uuid, tx, run_params, role, crate::runtime::now_ms()).await?;
-    let state = latest.items.iter().find(|row| row.node_uuid.as_deref() == Some(node_uuid.as_str())).map(|row| row.state);
+    let state =
+        latest.items.iter().find(|row| row.node_uuid.as_deref() == Some(node_uuid.as_str())).map(|row| row.state);
     if state != Some(BatchItemState::Failed) {
         guard.disarm();
     }
@@ -1849,7 +1814,8 @@ pub(super) async fn timeout_batch_cmd(
         let Some(item) = record.items.iter().find(|item| item.node_uuid.as_deref() == Some(node_uuid)) else {
             return;
         };
-        let active = st.orchestration.core.state().nodes.get(node_uuid).is_some_and(|node| node.state == NodeState::Active);
+        let active =
+            st.orchestration.core.state().nodes.get(node_uuid).is_some_and(|node| node.state == NodeState::Active);
         if !active {
             return;
         }

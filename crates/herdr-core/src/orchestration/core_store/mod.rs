@@ -247,14 +247,6 @@ impl CoreStore {
         &mut self.state
     }
 
-    pub fn replace_runs(&mut self, runs: &BTreeMap<(String, u32), crate::orchestration::run::Run>) {
-        self.state.runs = runs.values().map(|r| (r.run_id.clone(), r.clone())).collect();
-    }
-
-    pub fn runs_by_key(&self) -> BTreeMap<(String, u32), crate::orchestration::run::Run> {
-        self.state.runs.values().map(|r| ((r.run_id.clone(), r.attempt), r.clone())).collect()
-    }
-
     pub fn runs(&self) -> &BTreeMap<String, crate::orchestration::run::Run> {
         &self.state.runs
     }
@@ -263,7 +255,49 @@ impl CoreStore {
         self.state.runs.get(run_uuid)
     }
 
-    pub fn put_run(&mut self, run: crate::orchestration::run::Run) -> Result<(), RpcError> {
+    pub fn run_record(&self, run_id: &str, attempt: u32) -> Option<&crate::orchestration::run::Run> {
+        self.state.runs.get(run_id).filter(|run| run.attempt == attempt)
+    }
+
+    pub fn get(&self, run_id: &str, attempt: u32) -> Option<&crate::orchestration::run::Run> {
+        self.run_record(run_id, attempt)
+    }
+
+    pub fn put(&mut self, run: crate::orchestration::run::Run) -> Result<crate::orchestration::run::Run, RpcError> {
+        self.put_run(run)
+    }
+
+    pub fn has_records(&self) -> bool {
+        !self.state.runs.is_empty()
+    }
+
+    pub fn run_node(&self, run: &crate::orchestration::run::Run) -> Option<&NodeRow> {
+        self.state.nodes.get(&run.node_uuid)
+    }
+
+    pub fn is_current_attempt(&self, run: &crate::orchestration::run::Run) -> bool {
+        self.run_node(run).is_some_and(|node| node.attempt == run.attempt)
+    }
+
+    pub fn run_state(&self, run: &crate::orchestration::run::Run) -> NodeState {
+        self.run_node(run).map(|node| node.state).unwrap_or(NodeState::Pending)
+    }
+
+    pub fn run_wait(
+        &self,
+        run: &crate::orchestration::run::Run,
+    ) -> Option<crate::orchestration::core_sm::NodeWaitInfo> {
+        self.run_node(run).and_then(|node| node.wait.clone())
+    }
+
+    pub fn run_park_cause(&self, run: &crate::orchestration::run::Run) -> Option<crate::orchestration::run::ParkCause> {
+        self.run_node(run).and_then(|node| node.park_cause)
+    }
+
+    pub fn put_run(
+        &mut self,
+        mut run: crate::orchestration::run::Run,
+    ) -> Result<crate::orchestration::run::Run, RpcError> {
         if let Some(existing) = self.state.runs.get(&run.run_id)
             && existing.acceptance != run.acceptance
         {
@@ -273,27 +307,62 @@ impl CoreStore {
                 "record attempt evidence without rewriting the admitted acceptance command",
             ));
         }
-        self.state.runs.insert(run.run_id.clone(), run);
-        Ok(())
+        let terminal = run.terminal.clone();
+        let machine = run.machine.clone();
+        if let Some(terminal) = terminal.as_deref() {
+            if let Some(other) = self.state.runs.values().find(|other| {
+                other.run_id != run.run_id
+                    && self.run_state(other) != NodeState::Completed
+                    && self.run_state(other) != NodeState::Failed
+                    && self.run_state(other) != NodeState::Cancelled
+                    && other.terminal.as_deref() == Some(terminal)
+                    && other.machine == machine
+            }) {
+                return Err(RpcError::new(
+                    crate::orchestration::run::KIND_TERMINAL_BOUND,
+                    format!(
+                        "terminal {terminal} is already bound to live execution {} attempt {}",
+                        other.run_id, other.attempt
+                    ),
+                    "a live terminal is bound to at most one non-terminal execution",
+                ));
+            }
+        }
+        crate::orchestration::run::file::normalize_record(&mut run);
+        self.state.runs.insert(run.run_id.clone(), run.clone());
+        Ok(run)
     }
 
-    fn retry_run_for_node(&mut self, node_uuid: &str, old_attempt: u32, new_attempt: u32) {
+    fn advance_run_attempt(&mut self, node: &NodeRow, old_attempt: u32) {
         let Some(mut run) = self
             .state
             .runs
             .values()
-            .filter(|run| run.node_uuid == node_uuid && run.attempt == old_attempt)
+            .filter(|run| run.node_uuid == node.node_uuid && run.attempt == old_attempt)
             .max_by_key(|run| run.attempt)
             .cloned()
         else {
             return;
         };
         let now = crate::runtime::now_ms();
+        let old_run_id = run.run_id.clone();
+        if let Some(old) = self.state.runs.get_mut(&old_run_id) {
+            old.terminal = None;
+            old.bound_pid = None;
+            old.bound_started_ms = None;
+        }
         run.run_id = crate::platform::random_hex();
-        run.attempt = new_attempt;
-        run.state = NodeState::Ready;
-        run.wait = None;
-        run.park_cause = None;
+        run.attempt = node.attempt;
+        run.machine = None;
+        run.terminal = None;
+        run.bound_pid = None;
+        run.bound_started_ms = None;
+        run.capability_digest = None;
+        run.capability_generation = None;
+        run.parent_terminal = None;
+        run.parent_exited_ms = None;
+        run.handover = None;
+        run.handover_claim_change = None;
         run.evidence = Default::default();
         run.verify = None;
         run.report = Default::default();
@@ -306,41 +375,85 @@ impl CoreStore {
         self.state.runs.insert(run.run_id.clone(), run);
     }
 
-    fn sync_run_for_node(&mut self, node: &NodeRow) {
-        let mut updates = Vec::new();
-        for run in self.state.runs.values() {
-            if run.node_uuid == node.node_uuid && run.attempt == node.attempt {
-                let mut next = run.clone();
-                next.state = node.state;
-                next.wait = node.wait.clone();
-                next.park_cause = if node.state == NodeState::Waiting { run.park_cause } else { None };
-                updates.push(next);
-            }
-        }
-        for run in updates {
-            self.state.runs.insert(run.run_id.clone(), run);
-        }
-    }
-
     pub fn validate_runs(&self) -> Result<(), RpcError> {
+        let mut live_terminals = BTreeSet::new();
         for (key, run) in &self.state.runs {
             let at = format!("run {key}");
             if key != &run.run_id || run.run_id.trim().is_empty() {
-                return Err(RpcError::new(KIND_RECOVERY_REQUIRED, format!("{at} key does not match run_uuid"), "stop startup in recovery barrier and inspect core-state.json"));
+                return Err(RpcError::new(
+                    KIND_RECOVERY_REQUIRED,
+                    format!("{at} key does not match run_uuid"),
+                    "stop startup in recovery barrier and inspect core-state.json",
+                ));
             }
             let Some(node) = self.state.nodes.get(&run.node_uuid) else {
-                return Err(RpcError::new(KIND_RECOVERY_REQUIRED, format!("{at} references missing node {}", run.node_uuid), "stop startup in recovery barrier and inspect core-state.json"));
+                return Err(RpcError::new(
+                    KIND_RECOVERY_REQUIRED,
+                    format!("{at} references missing node {}", run.node_uuid),
+                    "stop startup in recovery barrier and inspect core-state.json",
+                ));
             };
             if !self.state.agents.contains_key(&run.agent_uuid) {
-                return Err(RpcError::new(KIND_RECOVERY_REQUIRED, format!("{at} references missing agent {}", run.agent_uuid), "stop startup in recovery barrier and inspect core-state.json"));
+                return Err(RpcError::new(
+                    KIND_RECOVERY_REQUIRED,
+                    format!("{at} references missing agent {}", run.agent_uuid),
+                    "stop startup in recovery barrier and inspect core-state.json",
+                ));
             }
             if run.node_uuid == run.run_id || run.agent_uuid == run.run_id || run.node_uuid == run.agent_uuid {
-                return Err(RpcError::new(KIND_RECOVERY_REQUIRED, format!("{at} aliases node or agent identity"), "stop startup in recovery barrier and inspect core-state.json"));
+                return Err(RpcError::new(
+                    KIND_RECOVERY_REQUIRED,
+                    format!("{at} aliases node or agent identity"),
+                    "stop startup in recovery barrier and inspect core-state.json",
+                ));
             }
             if run.attempt > node.attempt {
-                return Err(RpcError::new(KIND_RECOVERY_REQUIRED, format!("{at} attempt {} exceeds node {} attempt {}", run.attempt, node.node_uuid, node.attempt), "stop startup in recovery barrier and inspect core-state.json"));
+                return Err(RpcError::new(
+                    KIND_RECOVERY_REQUIRED,
+                    format!("{at} attempt {} exceeds node {} attempt {}", run.attempt, node.node_uuid, node.attempt),
+                    "stop startup in recovery barrier and inspect core-state.json",
+                ));
+            }
+            if run.work_role.is_none() {
+                return Err(RpcError::new(
+                    KIND_RECOVERY_REQUIRED,
+                    format!("{at} missing required work_role"),
+                    "stop startup in recovery barrier and inspect core-state.json",
+                ));
+            }
+            let Some(claim) = &run.claim else {
+                return Err(RpcError::new(
+                    KIND_RECOVERY_REQUIRED,
+                    format!("{at} missing required claim"),
+                    "stop startup in recovery barrier and inspect core-state.json",
+                ));
+            };
+            if let Err(why) = claim.validate() {
+                return Err(RpcError::new(
+                    KIND_RECOVERY_REQUIRED,
+                    format!("{at} invalid claim: {why}"),
+                    "stop startup in recovery barrier and inspect core-state.json",
+                ));
+            }
+            if let Some(why) = crate::orchestration::run::chain::record_chain_inconsistency(run) {
+                return Err(RpcError::new(
+                    KIND_RECOVERY_REQUIRED,
+                    format!("{at} {why}"),
+                    "stop startup in recovery barrier and inspect core-state.json",
+                ));
+            }
+            if !node.state.is_terminal()
+                && let Some(terminal) = run.terminal.as_deref()
+                && !live_terminals.insert((run.machine.as_deref(), terminal))
+            {
+                return Err(RpcError::new(
+                    KIND_RECOVERY_REQUIRED,
+                    format!("{at} terminal {terminal} is already bound to another live execution"),
+                    "stop startup in recovery barrier and inspect core-state.json",
+                ));
             }
         }
+
         for node in self.state.nodes.values() {
             let mut bound = Vec::new();
             let mut any = false;
@@ -351,10 +464,18 @@ impl CoreStore {
                 }
             }
             if any && bound.is_empty() {
-                return Err(RpcError::new(KIND_RECOVERY_REQUIRED, format!("node {} attempt {} has no bound run", node.node_uuid, node.attempt), "stop startup in recovery barrier and inspect core-state.json"));
+                return Err(RpcError::new(
+                    KIND_RECOVERY_REQUIRED,
+                    format!("node {} attempt {} has no bound run", node.node_uuid, node.attempt),
+                    "stop startup in recovery barrier and inspect core-state.json",
+                ));
             }
             if bound.len() > 1 {
-                return Err(RpcError::new(KIND_RECOVERY_REQUIRED, format!("node {} attempt {} has multiple bound runs", node.node_uuid, node.attempt), "stop startup in recovery barrier and inspect core-state.json"));
+                return Err(RpcError::new(
+                    KIND_RECOVERY_REQUIRED,
+                    format!("node {} attempt {} has multiple bound runs", node.node_uuid, node.attempt),
+                    "stop startup in recovery barrier and inspect core-state.json",
+                ));
             }
         }
         Ok(())
@@ -384,19 +505,19 @@ impl CoreStore {
         node.state = transition.next_state;
         if transition.increment_attempt {
             node.attempt = node.attempt.saturating_add(1);
-            if event == NodeEvent::ExecutorLost {
-                self.retry_run_for_node(node_uuid, old_attempt, node.attempt);
-            }
+            self.advance_run_attempt(&node, old_attempt);
         }
         if transition.record_receipt {
             node.deterministic_receipt = ctx.deterministic_receipt.clone();
         }
         if transition.clear_wait {
             node.wait = None;
+            node.park_cause = None;
+        } else if event == NodeEvent::Block {
+            node.wait = ctx.wait_info.clone();
         }
         node.revision = node.revision.saturating_add(1);
         self.state.nodes.insert(node.node_uuid.clone(), node.clone());
-        self.sync_run_for_node(&node);
         Ok(node)
     }
 
@@ -704,18 +825,7 @@ impl CoreStore {
         node.state = node_tr.next_state;
         if node_tr.increment_attempt {
             node.attempt = node.attempt.saturating_add(1);
-            let mut updates = Vec::new();
-            for run in self.state.runs.values() {
-                if run.node_uuid == node.node_uuid && run.attempt == old_attempt {
-                    let mut next = run.clone();
-                    next.attempt = node.attempt;
-                    next.state = node.state;
-                    updates.push(next);
-                }
-            }
-            for run in updates {
-                self.state.runs.insert(run.run_id.clone(), run);
-            }
+            self.advance_run_attempt(&node, old_attempt);
         }
         node.revision = node.revision.saturating_add(1);
         agent.state = agent_tr.next_state;
@@ -730,7 +840,6 @@ impl CoreStore {
         };
         self.state.nodes.insert(node.node_uuid.clone(), node.clone());
         self.state.agents.insert(agent.agent_uuid.clone(), agent);
-        self.sync_run_for_node(&node);
         Ok(receipt)
     }
 
@@ -766,7 +875,9 @@ impl CoreStore {
         if !self.state.nodes.contains_key(node_uuid) {
             return Err(not_found("node", node_uuid));
         }
-        if let Some(agent_uuid) = agent_uuid {
+        if let Some(agent_uuid) = agent_uuid
+            && !matches!(item.target, crate::orchestration::batch::BatchExecutionTarget::Cmd { .. })
+        {
             let agent = self.state.agents.get(agent_uuid).ok_or_else(|| not_found("agent", agent_uuid))?;
             if agent.worktree_uuid.as_deref() != item.worktree_uuid.as_deref() {
                 return Err(RpcError::new(
@@ -900,22 +1011,10 @@ impl CoreStore {
                     node.state = transition.next_state;
                     if transition.increment_attempt {
                         node.attempt = node.attempt.saturating_add(1);
-                        let mut updates = Vec::new();
-                        for run in self.state.runs.values() {
-                            if run.node_uuid == node.node_uuid && run.attempt == old_attempt {
-                                let mut next = run.clone();
-                                next.attempt = node.attempt;
-                                next.state = node.state;
-                                updates.push(next);
-                            }
-                        }
-                        for run in updates {
-                            self.state.runs.insert(run.run_id.clone(), run);
-                        }
+                        self.advance_run_attempt(&node, old_attempt);
                     }
                     node.revision = node.revision.saturating_add(1);
                     self.state.nodes.insert(node_uuid.clone(), node.clone());
-                    self.sync_run_for_node(&node);
                     self.state.deterministic_results.insert(
                         node_uuid.to_string(),
                         crate::orchestration::run::DeterministicResult {
@@ -993,9 +1092,7 @@ impl CoreStore {
                                     exit_code: None,
                                     duration_ms: None,
                                     output_summary: None,
-                                    failure_reason: Some(
-                                        reason.clone().unwrap_or_else(|| "start_failed".into()),
-                                    ),
+                                    failure_reason: Some(reason.clone().unwrap_or_else(|| "start_failed".into())),
                                 },
                             );
                         }
@@ -1263,8 +1360,7 @@ impl CoreStore {
                     match updated {
                         Some((node, old_attempt)) => {
                             self.state.nodes.insert(node.node_uuid.clone(), node.clone());
-                            self.retry_run_for_node(&node_uuid, old_attempt, node.attempt);
-                            self.sync_run_for_node(&node);
+                            self.advance_run_attempt(&node, old_attempt);
                             Ok(OutboxStatus::Applied)
                         }
                         None => Err(KIND_STALE_INTENT.to_string()),

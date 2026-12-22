@@ -350,7 +350,9 @@ fn run_snapshot(st: &State, record: &Run) -> RunSnapshot {
         decision_pending,
         worktree_uuid,
         attempt: record.attempt,
-        state: node.map(|node| super::wire(&node.state)).unwrap_or_else(|| super::wire(&record.state)),
+        state: node
+            .map(|node| super::wire(&node.state))
+            .unwrap_or_else(|| super::wire(&crate::orchestration::core_sm::NodeState::Pending)),
         revision,
         summary: record.task.title.clone(),
         outcome: deterministic.as_ref().map(|r| r.outcome.clone()),
@@ -373,18 +375,11 @@ pub(super) fn node_run_snapshot(st: &State, node: &crate::orchestration::core_sm
         .find(|(_, item)| item.node_uuid.as_deref() == Some(node.node_uuid.as_str()));
     let item = item.map(|(_, item)| item);
     let deterministic = state.deterministic_results.get(&node.node_uuid).cloned();
-    let agent = item
-        .and_then(|item| item.agent_uuid.as_deref())
-        .and_then(|id| state.agents.get(id))
-        .or_else(|| {
-            state
-                .agents
-                .values()
-                .find(|agent| agent.node_queue.iter().any(|entry| entry.node_uuid == node.node_uuid))
-        });
-    let is_cmd = item.is_some_and(|item| {
-        matches!(item.target, crate::orchestration::batch::BatchExecutionTarget::Cmd { .. })
+    let agent = item.and_then(|item| item.agent_uuid.as_deref()).and_then(|id| state.agents.get(id)).or_else(|| {
+        state.agents.values().find(|agent| agent.node_queue.iter().any(|entry| entry.node_uuid == node.node_uuid))
     });
+    let is_cmd =
+        item.is_some_and(|item| matches!(item.target, crate::orchestration::batch::BatchExecutionTarget::Cmd { .. }));
     let bound_run = state
         .runs
         .values()
@@ -455,7 +450,7 @@ pub(super) fn node_run_snapshot(st: &State, node: &crate::orchestration::core_sm
 
 fn run_snapshots(st: &State) -> BTreeMap<String, RunSnapshot> {
     let mut latest: BTreeMap<&str, &Run> = BTreeMap::new();
-    for record in st.orchestration.runs.runs.values() {
+    for record in st.orchestration.core.runs().values() {
         match latest.get(record.run_id.as_str()) {
             Some(existing) if existing.attempt >= record.attempt => {}
             _ => {
@@ -664,7 +659,7 @@ pub async fn graph_list_from_core(
 }
 
 fn run_terminal_id(st: &State, run_id: &str) -> Option<u32> {
-    let run = st.orchestration.runs.runs.values().filter(|run| run.run_id == run_id).max_by_key(|run| run.attempt)?;
+    let run = st.orchestration.core.runs().values().filter(|run| run.run_id == run_id).max_by_key(|run| run.attempt)?;
     let address = run.terminal.as_deref()?;
     crate::terminals::parse_id(address).filter(|id| crate::terminals::address(*id) == address)
 }

@@ -3,11 +3,12 @@
 //! enter `NodeState::Waiting` with explicit `wait_reason` and `wait_owner`.
 
 use crate::orchestration::core_sm::{NodeEvent, NodeState, NodeWaitInfo};
+use crate::orchestration::core_store::CoreStore;
 use crate::orchestration::provisioning;
+pub use crate::orchestration::run::ParkCause;
+use crate::orchestration::run::Run;
 use crate::orchestration::run::transition::Observed;
 use crate::orchestration::run::verdict::TerminalObservation;
-pub use crate::orchestration::run::ParkCause;
-use crate::orchestration::run::{Run, Table};
 use crate::orchestration::types::WaitReason;
 use crate::orchestration::workspace::PreflightItem;
 use crate::rpc::RpcError;
@@ -77,7 +78,7 @@ pub fn classify_authority_wait(stage: &str, err: &RpcError) -> Option<AuthorityW
 }
 
 pub fn park_for_authority(
-    table: &mut Table,
+    store: &mut CoreStore,
     run_id: &str,
     attempt: u32,
     stage: &str,
@@ -98,12 +99,12 @@ pub fn park_for_authority(
         return_point: stage.into(),
     };
     let observed = Observed::with_wait(now_ms, wait_info, ParkCause::Other);
-    let waiting = crate::orchestration::run::transition::apply(table, run_id, attempt, NodeEvent::Block, &observed)?;
+    let waiting = crate::orchestration::run::transition::apply(store, run_id, attempt, NodeEvent::Block, &observed)?;
     Ok((waiting, wait))
 }
 
-pub fn park_wait_reason(record: &Run) -> Option<WaitReason> {
-    let wait = record.wait.as_ref()?;
+pub fn park_wait_reason(store: &CoreStore, record: &Run) -> Option<WaitReason> {
+    let wait = store.run_wait(record)?;
     wait.wait_reason.contains(AUTHORITY_WAIT_MARKER).then_some(WaitReason::NeedsAuthority)
 }
 
@@ -158,14 +159,14 @@ pub fn diagnostic(record: &Run, cause: ParkCause, observed_address: Option<&str>
 }
 
 pub fn park_run(
-    table: &mut Table,
+    store: &mut CoreStore,
     run_id: &str,
     attempt: u32,
     terminal: Option<&Terminal>,
     line_connected: Option<bool>,
     now_ms: u64,
 ) -> Result<Run, RpcError> {
-    let current = table
+    let current = store
         .get(run_id, attempt)
         .cloned()
         .ok_or_else(|| crate::orchestration::run::transition::not_found(run_id, attempt))?;
@@ -183,14 +184,14 @@ pub fn park_run(
         return_point: "execute".into(),
     };
     let observed = Observed::with_wait(now_ms, wait_info, cause);
-    crate::orchestration::run::transition::apply(table, run_id, attempt, NodeEvent::Block, &observed)
+    crate::orchestration::run::transition::apply(store, run_id, attempt, NodeEvent::Block, &observed)
 }
 
-pub fn unknown_exit_cause(record: &Run) -> Result<Option<ParkCause>, RpcError> {
-    if record.state != NodeState::Waiting {
+pub fn unknown_exit_cause(store: &CoreStore, record: &Run) -> Result<Option<ParkCause>, RpcError> {
+    if store.run_state(record) != NodeState::Waiting {
         return Ok(None);
     }
-    let Some(cause) = record.park_cause else {
+    let Some(cause) = store.run_park_cause(record) else {
         return Ok(None);
     };
     match cause {
@@ -204,8 +205,8 @@ pub fn unknown_exit_cause(record: &Run) -> Result<Option<ParkCause>, RpcError> {
     }
 }
 
-pub fn parked_for_unknown_exit(record: &Run) -> Result<bool, RpcError> {
-    Ok(unknown_exit_cause(record)?.is_some())
+pub fn parked_for_unknown_exit(store: &CoreStore, record: &Run) -> Result<bool, RpcError> {
+    Ok(unknown_exit_cause(store, record)?.is_some())
 }
 
 #[cfg(test)]
@@ -228,9 +229,9 @@ mod tests {
         (reg, id)
     }
 
-    fn table_with(record: Run) -> Table {
-        let mut table = Table::default();
-        table.runs.insert((record.run_id.clone(), record.attempt), record);
+    fn table_with(record: Run) -> CoreStore {
+        let mut table = CoreStore::empty();
+        crate::orchestration::run::test_add_run(&mut table, record, NodeState::Active);
         table
     }
 
@@ -244,11 +245,11 @@ mod tests {
 
         let waiting =
             park_run(&mut table, "0123456789abcdef01234567", 1, Some(terminal), None, 3000).expect("holder_lost waits");
-        assert_eq!(waiting.state, NodeState::Waiting);
-        assert_eq!(waiting.park_cause, Some(ParkCause::HolderLost));
-        assert!(waiting.wait.as_ref().expect("wait").wait_reason.contains("holder_lost"));
-        assert_eq!(parked_for_unknown_exit(&waiting), Ok(true));
-        assert_eq!(unknown_exit_cause(&waiting), Ok(Some(ParkCause::HolderLost)));
+        assert_eq!(table.run_state(&waiting), NodeState::Waiting);
+        assert_eq!(table.run_park_cause(&waiting), Some(ParkCause::HolderLost));
+        assert!(table.run_wait(&waiting).expect("wait").wait_reason.contains("holder_lost"));
+        assert_eq!(parked_for_unknown_exit(&table, &waiting), Ok(true));
+        assert_eq!(unknown_exit_cause(&table, &waiting), Ok(Some(ParkCause::HolderLost)));
 
         let err = crate::orchestration::run::transition::apply(
             &mut table,
@@ -266,8 +267,8 @@ mod tests {
         let mut table = table_with(sample_record(NodeState::Active));
         let waiting =
             park_run(&mut table, "0123456789abcdef01234567", 1, None, None, 3000).expect("absent terminal waits");
-        assert_eq!(waiting.state, NodeState::Waiting);
-        assert_eq!(unknown_exit_cause(&waiting), Ok(Some(ParkCause::NoTerminalToAdopt)));
+        assert_eq!(table.run_state(&waiting), NodeState::Waiting);
+        assert_eq!(unknown_exit_cause(&table, &waiting), Ok(Some(ParkCause::NoTerminalToAdopt)));
 
         let mut reg = Registry::default();
         let id = reg
@@ -278,9 +279,10 @@ mod tests {
         remote.terminal = Some(reg.terminals[&id].address.clone());
         remote.machine = Some("laptop".into());
         let mut rtable = table_with(remote);
-        let rwaiting = park_run(&mut rtable, "0123456789abcdef01234567", 1, Some(&reg.terminals[&id]), Some(false), 3000)
-            .expect("down line waits");
-        assert_eq!(rwaiting.park_cause, Some(ParkCause::LineDisconnected));
+        let rwaiting =
+            park_run(&mut rtable, "0123456789abcdef01234567", 1, Some(&reg.terminals[&id]), Some(false), 3000)
+                .expect("down line waits");
+        assert_eq!(rtable.run_park_cause(&rwaiting), Some(ParkCause::LineDisconnected));
     }
 
     #[test]

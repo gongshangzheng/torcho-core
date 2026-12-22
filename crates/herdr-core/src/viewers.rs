@@ -358,15 +358,15 @@ impl Core {
         {
             let Some(mut next) = st
                 .orchestration
-                .runs
-                .runs
+                .core
+                .runs()
                 .values()
                 .find(|r| r.terminal.as_deref() == Some(terminal.address.as_str()))
                 .cloned()
             else {
                 return;
             };
-            if next.state != crate::orchestration::core_sm::NodeState::Active {
+            if st.orchestration.core.run_state(&next) != crate::orchestration::core_sm::NodeState::Active {
                 return;
             }
             let chain_index = next.chain.as_ref().and_then(|chain| {
@@ -381,8 +381,7 @@ impl Core {
                 return;
             }
             let records_round = next.is_long_lived()
-                || (next.chain.is_none()
-                    && next.reclaim_policy == crate::orchestration::run::ReclaimPolicy::WhenDone);
+                || (next.chain.is_none() && next.reclaim_policy == crate::orchestration::run::ReclaimPolicy::WhenDone);
             if chain_index.is_none() && !records_round {
                 return;
             }
@@ -425,7 +424,7 @@ impl Core {
             }
             if recorded {
                 next.updated_ms = now;
-                if st.orchestration.runs.put(next).is_ok() {
+                if st.orchestration.core.put(next).is_ok() {
                     st.orchestration.save_dirty();
                     crate::orchestration::docs::publish(self, st);
                 } else {

@@ -80,10 +80,8 @@ pub(in crate::api) async fn handoff_request(
             return Err(RpcError::invalid_params("handoff mode is required; pass full_session or compact"));
         }
     };
-    let source_session = p
-        .source_session
-        .clone()
-        .ok_or_else(|| RpcError::invalid_params("handoff source_session is required"))?;
+    let source_session =
+        p.source_session.clone().ok_or_else(|| RpcError::invalid_params("handoff source_session is required"))?;
     source_session.validate()?;
     let authority = load_authority_store(&orch_dir(core))?;
     let now = now_ms();
@@ -135,13 +133,8 @@ pub(in crate::api) async fn handoff_request(
         st.orchestration.save_core_state()?;
     }
     if mode == HandoffMode::Compact {
-        let (outcome, summary) = compact_control(
-            core,
-            p.coordinator_token.as_deref(),
-            &source_agent_uuid,
-            &source_session,
-        )
-        .await;
+        let (outcome, summary) =
+            compact_control(core, p.coordinator_token.as_deref(), &source_agent_uuid, &source_session).await;
         let mut st = core.lock();
         st.orchestration.core.tx_handoff_compact_outcome(&handoff_id, outcome, summary.as_deref())?;
         st.orchestration.save_core_state()?;
@@ -198,25 +191,27 @@ async fn compact_control(
     source_agent_uuid: &str,
     session: &crate::orchestration::role_adapters::SessionRef,
 ) -> (crate::orchestration::session_ops::CompactOutcome, Option<String>) {
-    use crate::orchestration::session_ops::{Budget, CompactOutcome, SourceState, compact_command, decide_compact, fallback_summary};
+    use crate::orchestration::session_ops::{
+        Budget, CompactOutcome, SourceState, compact_command, decide_compact, fallback_summary,
+    };
     let (attempt, live, terminal_present, latest_run_id) = {
         let st = core.lock();
         let agent = st.orchestration.core.state().agents.get(source_agent_uuid).cloned();
         let latest = st
             .orchestration
-            .runs
-            .runs
+            .core
+            .runs()
             .values()
             .filter(|run| run.agent_uuid == source_agent_uuid)
             .max_by_key(|run| run.attempt)
             .cloned();
         let attempt = latest.as_ref().map_or(1, |run| run.attempt);
-        let latest_run_id = latest.as_ref().map(|run| run.run_id.clone()).unwrap_or_else(|| source_agent_uuid.to_string());
+        let latest_run_id =
+            latest.as_ref().map(|run| run.run_id.clone()).unwrap_or_else(|| source_agent_uuid.to_string());
         let live = agent.as_ref().is_some_and(|agent| {
             matches!(
                 agent.state,
-                crate::orchestration::core_sm::AgentState::Active
-                    | crate::orchestration::core_sm::AgentState::Idle
+                crate::orchestration::core_sm::AgentState::Active | crate::orchestration::core_sm::AgentState::Idle
             )
         });
         let terminal_present = agent
@@ -256,8 +251,8 @@ async fn compact_control(
     let summary = {
         let st = core.lock();
         st.orchestration
-            .runs
-            .runs
+            .core
+            .runs()
             .values()
             .filter(|run| run.agent_uuid == source_agent_uuid)
             .max_by_key(|run| run.attempt)
@@ -393,10 +388,8 @@ pub(in crate::api) async fn handoff_launch(
     }
     let mut argv = vec![spec.agent.clone()];
     if request.mode == HandoffMode::FullSession {
-        let launch = crate::orchestration::role_adapters::ForkLaunch {
-            source: request.source_session.clone(),
-            through: None,
-        };
+        let launch =
+            crate::orchestration::role_adapters::ForkLaunch { source: request.source_session.clone(), through: None };
         if let Ok(extra) = crate::orchestration::role_adapters::fork_args(&request.source_session.agent, &launch) {
             argv.extend(extra);
         }

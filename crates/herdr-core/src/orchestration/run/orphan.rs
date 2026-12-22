@@ -2,19 +2,20 @@
 //! `core_sm::NodeState` (`Waiting` / `Verifying` / `Cancelled`).
 
 use crate::orchestration::core_sm::{NodeEvent, NodeState};
+use crate::orchestration::core_store::CoreStore;
 use crate::orchestration::report;
 use crate::orchestration::run::transition::{self, Observed};
-use crate::orchestration::run::{Outcome, ParkCause, ReportStatus, Table, is_pending_handover, make_handover};
+use crate::orchestration::run::{Outcome, ParkCause, ReportStatus, is_pending_handover, make_handover};
 use crate::orchestration::workspace;
 use crate::runtime::{Core, now_ms};
 use std::path::Path;
 use std::sync::Arc;
 
-pub fn mark_parent_exited(runs: &mut Table, workspaces: &workspace::Table, parent_address: &str, now: u64) -> bool {
+pub fn mark_parent_exited(runs: &mut CoreStore, workspaces: &workspace::Table, parent_address: &str, now: u64) -> bool {
     let matching: Vec<(String, u32)> = runs
-        .runs
+        .runs()
         .values()
-        .filter(|r| !r.state.is_terminal() && r.parent_terminal.as_deref() == Some(parent_address))
+        .filter(|r| !runs.run_state(r).is_terminal() && r.parent_terminal.as_deref() == Some(parent_address))
         .map(|r| (r.run_id.clone(), r.attempt))
         .collect();
     let mut changed = false;
@@ -27,7 +28,7 @@ pub fn mark_parent_exited(runs: &mut Table, workspaces: &workspace::Table, paren
             record.parent_exited_ms = Some(now);
             updated = true;
         }
-        if record.state == NodeState::Verifying && record.handover.is_none() {
+        if runs.run_state(&record) == NodeState::Verifying && record.handover.is_none() {
             record.handover = Some(make_handover(&record, workspaces, "parent_exited_unreaped", now));
             updated = true;
         }
@@ -43,7 +44,7 @@ pub fn mark_parent_exited(runs: &mut Table, workspaces: &workspace::Table, paren
 }
 
 pub fn supersede_pending_handovers(
-    runs: &mut Table,
+    runs: &mut CoreStore,
     workspaces: &workspace::Table,
     workspace_id: &str,
     successor_run_id: &str,
@@ -53,7 +54,7 @@ pub fn supersede_pending_handovers(
 }
 
 pub fn supersede_handover_for_key(
-    runs: &mut Table,
+    runs: &mut CoreStore,
     workspaces: &workspace::Table,
     workspace_id: &str,
     successor_run_id: &str,
@@ -64,7 +65,7 @@ pub fn supersede_handover_for_key(
 }
 
 fn supersede_where(
-    runs: &mut Table,
+    runs: &mut CoreStore,
     workspaces: &workspace::Table,
     workspace_id: &str,
     successor_run_id: &str,
@@ -72,12 +73,12 @@ fn supersede_where(
     matches: impl Fn(&crate::orchestration::run::Run) -> bool,
 ) -> bool {
     let targets: Vec<(String, u32)> = runs
-        .runs
+        .runs()
         .values()
         .filter(|r| {
             r.run_id != successor_run_id
                 && r.workspace_id.as_deref() == Some(workspace_id)
-                && is_pending_handover(r, workspaces)
+                && is_pending_handover(r, runs.run_state(r), workspaces)
                 && matches(r)
         })
         .map(|r| (r.run_id.clone(), r.attempt))
@@ -87,7 +88,8 @@ fn supersede_where(
         let Some(mut record) = runs.get(&run_id, attempt).cloned() else {
             continue;
         };
-        let default_reason = if record.state == NodeState::Verifying { "parent_exited_unreaped" } else { "orphaned" };
+        let default_reason =
+            if runs.run_state(&record) == NodeState::Verifying { "parent_exited_unreaped" } else { "orphaned" };
         let mut handover =
             record.handover.take().unwrap_or_else(|| make_handover(&record, workspaces, default_reason, now));
         handover.superseded_by_run_id = Some(successor_run_id.to_string());
@@ -115,7 +117,7 @@ pub async fn converge(core: Arc<Core>, run_id: String, attempt: u32, trailing: O
             Ok(Ok(Some((name, truncated)))) => {
                 let mut st = core.lock();
                 if let Err(e) =
-                    report::record_preserved_report(&mut st.orchestration.runs, &run_id, attempt, name, truncated)
+                    report::record_preserved_report(&mut st.orchestration.core, &run_id, attempt, name, truncated)
                 {
                     eprintln!("core: cannot record preserved orphan report for {run_id}: {}", e.message);
                 } else {
@@ -131,11 +133,11 @@ pub async fn converge(core: Arc<Core>, run_id: String, attempt: u32, trailing: O
 
     let abandoned = {
         let mut st = core.lock();
-        let Some(mut record) = st.orchestration.runs.get(&run_id, attempt).cloned() else {
+        let Some(mut record) = st.orchestration.core.get(&run_id, attempt).cloned() else {
             return;
         };
-        let is_orphaned_wait =
-            record.state == NodeState::Waiting && record.park_cause == Some(ParkCause::OrphanedObserved);
+        let is_orphaned_wait = st.orchestration.core.run_state(&record) == NodeState::Waiting
+            && st.orchestration.core.run_park_cause(&record) == Some(ParkCause::OrphanedObserved);
         if !is_orphaned_wait {
             return;
         }
@@ -155,12 +157,12 @@ pub async fn converge(core: Arc<Core>, run_id: String, attempt: u32, trailing: O
         if record.report.status == ReportStatus::Unknown && record.report.location.is_some() {
             record.report.status = ReportStatus::Preserved;
         }
-        if let Err(e) = st.orchestration.runs.put(record) {
+        if let Err(e) = st.orchestration.core.put(record).map(|_| ()) {
             eprintln!("core: cannot store orphan handover metadata for {run_id}: {}", e.message);
             return;
         }
         let observed = Observed::cancel(now, Outcome::Orphaned, "orphaned_observed converged to cancelled");
-        match transition::apply(&mut st.orchestration.runs, &run_id, attempt, NodeEvent::Cancel, &observed) {
+        match transition::apply(&mut st.orchestration.core, &run_id, attempt, NodeEvent::Cancel, &observed) {
             Ok(_) => {
                 crate::orchestration::docs::publish(&core, &mut st);
                 core.save(&st);
@@ -254,19 +256,20 @@ mod tests {
             rec.terminal = Some(child_addr);
             rec.workspace_id = Some(ws_id.clone());
             rec.parent_terminal = Some(parent_addr.clone());
-            st.orchestration.runs.put(rec).expect("run");
+            crate::orchestration::run::test_add_run(&mut st.orchestration.core, rec, NodeState::Active);
 
             let state = &mut *st;
             assert!(mark_parent_exited(
-                &mut state.orchestration.runs,
+                &mut state.orchestration.core,
                 &state.orchestration.workspaces,
                 &parent_addr,
                 2000
             ));
             state.reg.finish(child_id, None, Some(15), "killed", 2100);
             let child_term = state.reg.terminals[&child_id].clone();
-            let hook = crate::orchestration::run::hooks::observe_finish(&mut state.orchestration.runs, &child_term, 2200)
-                .expect("hook");
+            let hook =
+                crate::orchestration::run::hooks::observe_finish(&mut state.orchestration.core, &child_term, 2200)
+                    .expect("hook");
             assert_eq!(
                 hook,
                 crate::orchestration::run::hooks::Finish::OrphanedConverging { run_id: run_id.clone(), attempt: 1 }
@@ -276,12 +279,12 @@ mod tests {
         converge(core.clone(), run_id.clone(), 1, Some("final orphan trailing output\n".into())).await;
 
         let st = core.lock();
-        let closed = st.orchestration.runs.get(&run_id, 1).expect("closed run");
-        assert_eq!(closed.state, NodeState::Cancelled);
+        let closed = st.orchestration.core.get(&run_id, 1).expect("closed run");
+        assert_eq!(st.orchestration.core.run_state(closed), NodeState::Cancelled);
         assert_eq!(closed.outcome, Some(Outcome::Orphaned));
         assert!(closed.last_edge_was_a_skip());
         assert_eq!(closed.report.status, ReportStatus::Preserved);
-        assert!(is_pending_handover(closed, &st.orchestration.workspaces));
+        assert!(is_pending_handover(closed, st.orchestration.core.run_state(closed), &st.orchestration.workspaces));
         drop(st);
         drop(core);
         let _ = std::fs::remove_dir_all(root);

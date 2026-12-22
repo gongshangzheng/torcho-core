@@ -69,6 +69,7 @@ fn seed_core_state(s: &Session) {
             attempt: 1,
             queue_reservation: None,
             wait: None,
+            park_cause: None,
             code_writers: BTreeSet::new(),
             deterministic_receipt: None,
             decision_cursor: None,
@@ -83,6 +84,7 @@ fn seed_core_state(s: &Session) {
             attempt: 0,
             queue_reservation: None,
             wait: None,
+            park_cause: None,
             code_writers: BTreeSet::new(),
             deterministic_receipt: None,
             decision_cursor: None,
@@ -169,11 +171,7 @@ fn core_sm_rpcs_enforce_compact_queries_decision_tree_exits_affinity_and_cas_cla
     );
     assert_eq!(denied["error"]["data"]["kind"], "role_denied", "{denied}");
 
-    let put = conn.call(
-        9,
-        "decision.tree_put",
-        json!({ "tree": triage_tree(), "coordinator_token": COORDINATOR }),
-    );
+    let put = conn.call(9, "decision.tree_put", json!({ "tree": triage_tree(), "coordinator_token": COORDINATOR }));
     assert_eq!(put["result"]["tree_id"], "triage", "{put}");
 
     let started = conn.call(
@@ -189,10 +187,9 @@ fn core_sm_rpcs_enforce_compact_queries_decision_tree_exits_affinity_and_cas_cla
     );
     assert_eq!(started["result"]["node_state"], "waiting", "{started}");
     assert!(
-        started["result"]["pending_hint"]
-            .as_str()
-            .unwrap()
-            .starts_with("decision pending: triage/q1 (1/2) | Keep the API shape? | options: break-shape, keep-shape | expires_at="),
+        started["result"]["pending_hint"].as_str().unwrap().starts_with(
+            "decision pending: triage/q1 (1/2) | Keep the API shape? | options: break-shape, keep-shape | expires_at="
+        ),
         "{}",
         started
     );

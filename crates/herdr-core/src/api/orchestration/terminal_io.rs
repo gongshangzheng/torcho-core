@@ -12,7 +12,7 @@ fn local(core: Ctx<'_>) -> Result<(), RpcError> {
 fn binding(st: &State, run_id: &str, attempt: u32) -> Result<u32, RpcError> {
     let run = st
         .orchestration
-        .runs
+        .core
         .get(run_id, attempt)
         .ok_or_else(|| crate::orchestration::run::transition::not_found(run_id, attempt))?;
     let refusal = |kind, reason| {
@@ -26,7 +26,9 @@ fn binding(st: &State, run_id: &str, attempt: u32) -> Result<u32, RpcError> {
         return Err(refusal("denied", "its binding is not local"));
     }
     let address = run.terminal.as_deref().ok_or_else(|| refusal("run_unbound", "no terminal is bound"))?;
-    if run.state != NodeState::Active || run.handover.as_ref().is_some_and(|h| h.superseded_by_run_id.is_some()) {
+    if st.orchestration.core.run_state(run) != NodeState::Active
+        || run.handover.as_ref().is_some_and(|h| h.superseded_by_run_id.is_some())
+    {
         return Err(refusal("run_not_executing", "the original run is no longer active"));
     }
     let id = crate::terminals::parse_id(address)

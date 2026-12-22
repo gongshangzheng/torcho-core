@@ -22,9 +22,10 @@ use crate::orchestration::authority::{
     AuthorityStore, GateDecision, PermissionTier, Principal, permission_denied_error,
 };
 use crate::orchestration::core_sm::NodeState;
+use crate::orchestration::core_store::CoreStore;
 use crate::orchestration::role_config::templates::{ACTION_CAN_DELEGATE, ACTION_CAN_GRANT_DELEGATION, preset_tier};
+use crate::orchestration::run::Run;
 use crate::orchestration::run::authority::{AuthorityDomain, AuthorityHold, KIND_NEEDS_AUTHORITY};
-use crate::orchestration::run::{Run, Table};
 use crate::rpc::RpcError;
 use serde::{Deserialize, Serialize};
 
@@ -32,8 +33,7 @@ pub const KIND_ROLE_DENIED: &str = "role_denied";
 pub const KIND_ROLE_IMMUTABLE: &str = "role_immutable";
 pub const LEGAL_ROLES: [&str; 8] =
     ["architect", "planner", "executor", "reviewer", "explorer", "verifier", "writer", "researcher"];
-pub const LEGAL_ROLES_TEXT: &str =
-    "architect, planner, executor, reviewer, explorer, verifier, writer, researcher";
+pub const LEGAL_ROLES_TEXT: &str = "architect, planner, executor, reviewer, explorer, verifier, writer, researcher";
 
 /// The three work-role permission tiers; privileged operations require
 /// verified `coordinator.token` credentials or an explicit `PermissionGrant`.
@@ -401,10 +401,10 @@ pub fn decide(caller: Role, operation: Operation) -> Result<(), RpcError> {
 /// so a reaped or terminated run's terminal can be removed freely, and a
 /// parked run is still active because its lease may be held and its exit
 /// unknown. Returns the run id and attempt, never a record.
-pub fn active_run_for_terminal(runs: &Table, address: &str) -> Option<(String, u32)> {
-    runs.runs
+pub fn active_run_for_terminal(runs: &CoreStore, address: &str) -> Option<(String, u32)> {
+    runs.runs()
         .values()
-        .find(|record| record.terminal.as_deref() == Some(address) && !record.state.is_terminal())
+        .find(|record| record.terminal.as_deref() == Some(address) && !runs.run_state(record).is_terminal())
         .map(|record| (record.run_id.clone(), record.attempt))
 }
 
@@ -430,8 +430,13 @@ pub fn resolve_work_role(stated: Option<WorkRole>, suggestion: Option<WorkRole>)
 /// has only just been admitted: in `Admitted` with no history yet, the same
 /// window child 2's admission policy uses. A `:ROLE:` hint in the change's
 /// tasks.org never reaches this function, so it cannot grant anything.
-pub fn apply_admission_role(record: &mut Run, work_role: WorkRole, permission: Role) -> Result<(), RpcError> {
-    if record.state != NodeState::Pending || !record.history.is_empty() {
+pub fn apply_admission_role(
+    record: &mut Run,
+    state: NodeState,
+    work_role: WorkRole,
+    permission: Role,
+) -> Result<(), RpcError> {
+    if state != NodeState::Pending || !record.history.is_empty() {
         return Err(RpcError::new(
             KIND_ROLE_IMMUTABLE,
             format!("role of run {} attempt {} is already admitted and immutable", record.run_id, record.attempt),

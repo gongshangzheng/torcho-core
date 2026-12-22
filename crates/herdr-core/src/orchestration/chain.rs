@@ -59,12 +59,15 @@ fn candidates(core: &Arc<Core>) -> Vec<Candidate> {
     }
     let State { orchestration, chain_inflight, .. } = &mut *st;
     orchestration
-        .runs
-        .runs
+        .core
+        .runs()
         .values()
         .filter_map(|record| {
             let chain = record.chain.as_ref()?;
-            if record.state != NodeState::Active || chain.current >= chain.steps.len() {
+            if !orchestration.core.is_current_attempt(record)
+                || orchestration.core.run_state(record) != NodeState::Active
+                || chain.current >= chain.steps.len()
+            {
                 return None;
             }
             let step = &chain.steps[chain.current];
@@ -100,7 +103,7 @@ fn release_inflight(core: &Arc<Core>, candidate: &Candidate) {
 }
 
 fn commit_record(core: &Core, st: &mut State, record: Run) -> bool {
-    match st.orchestration.runs.put(record) {
+    match st.orchestration.core.put(record) {
         Ok(_) => {
             st.orchestration.save_dirty();
             crate::orchestration::docs::publish(core, st);
@@ -113,7 +116,9 @@ fn commit_record(core: &Core, st: &mut State, record: Run) -> bool {
     }
 }
 
-fn park_next(core: &Core, st: &mut State, mut next: Run, detail: String, cause: ParkCause, now_ms: u64) -> bool {
+fn park_next(core: &Core, st: &mut State, next: Run, detail: String, cause: ParkCause, now_ms: u64) -> bool {
+    let run_id = next.run_id.clone();
+    let attempt = next.attempt;
     let wait_info = NodeWaitInfo {
         wait_reason: format!("needs_authority: {detail}"),
         wait_owner: next.parent_terminal.clone().unwrap_or_else(|| "authority".into()),
@@ -121,20 +126,25 @@ fn park_next(core: &Core, st: &mut State, mut next: Run, detail: String, cause: 
         return_point: "chain".into(),
     };
     let observed = Observed::with_wait(now_ms, wait_info, cause);
-    match transition::step(&next, NodeEvent::Block, &observed) {
-        Ok(edge) => {
-            transition::apply_edge(&mut next, NodeEvent::Block, &edge, &observed);
-            commit_record(core, st, next)
+    if let Err(error) = st.orchestration.core.put(next) {
+        eprintln!("core: cannot store chain park: {}", error.message);
+        return false;
+    }
+    match transition::apply(&mut st.orchestration.core, &run_id, attempt, NodeEvent::Block, &observed) {
+        Ok(_) => {
+            st.orchestration.save_dirty();
+            crate::orchestration::docs::publish(core, st);
+            true
         }
         Err(error) => {
-            eprintln!("core: cannot move chain {} to waiting: {}", next.run_id, error.message);
+            eprintln!("core: cannot move chain {run_id} to waiting: {}", error.message);
             false
         }
     }
 }
 
-fn still_active(record: &Run, candidate: &Candidate) -> bool {
-    record.state == NodeState::Active
+fn still_active(state: NodeState, record: &Run, candidate: &Candidate) -> bool {
+    state == NodeState::Active
         && record.chain.as_ref().is_some_and(|chain| {
             chain.current == candidate.index
                 && chain.steps.get(candidate.index).is_some_and(|step| {
@@ -145,8 +155,8 @@ fn still_active(record: &Run, candidate: &Candidate) -> bool {
         })
 }
 
-fn still_verifying(record: &Run, candidate: &Candidate) -> bool {
-    record.state == NodeState::Active
+fn still_verifying(state: NodeState, record: &Run, candidate: &Candidate) -> bool {
+    state == NodeState::Active
         && (record.history.len(), record.updated_ms) == candidate.revision
         && record.chain.as_ref().is_some_and(|chain| {
             chain.current == candidate.index
@@ -227,12 +237,12 @@ async fn prompt_candidate(core: Arc<Core>, candidate: Candidate, address: String
             release_inflight(&core, &candidate);
             return;
         }
-        let Some(record) = st.orchestration.runs.get(&candidate.run_id, candidate.attempt).cloned() else {
+        let Some(record) = st.orchestration.core.get(&candidate.run_id, candidate.attempt).cloned() else {
             drop(st);
             release_inflight(&core, &candidate);
             return;
         };
-        if !still_active(&record, &candidate) {
+        if !still_active(st.orchestration.core.run_state(&record), &record, &candidate) {
             drop(st);
             release_inflight(&core, &candidate);
             return;
@@ -274,12 +284,12 @@ async fn prompt_candidate(core: Arc<Core>, candidate: Candidate, address: String
             release_inflight(&core, &candidate);
             return;
         }
-        let Some(record) = st.orchestration.runs.get(&candidate.run_id, candidate.attempt).cloned() else {
+        let Some(record) = st.orchestration.core.get(&candidate.run_id, candidate.attempt).cloned() else {
             drop(st);
             release_inflight(&core, &candidate);
             return;
         };
-        if !still_active(&record, &candidate) {
+        if !still_active(st.orchestration.core.run_state(&record), &record, &candidate) {
             drop(st);
             release_inflight(&core, &candidate);
             return;
@@ -337,14 +347,14 @@ async fn prompt_candidate(core: Arc<Core>, candidate: Candidate, address: String
             release_inflight(&core, &candidate);
             return;
         }
-        let Some(mut record) = st.orchestration.runs.get(&candidate.run_id, candidate.attempt).cloned() else {
+        let Some(mut record) = st.orchestration.core.get(&candidate.run_id, candidate.attempt).cloned() else {
             drop(st);
             release_inflight(&core, &candidate);
             return;
         };
         match sent {
             Ok(_) => {
-                let same_step = record.state == NodeState::Active
+                let same_step = st.orchestration.core.run_state(&record) == NodeState::Active
                     && record.chain.as_ref().is_some_and(|chain| {
                         chain.current == index
                             && chain.steps.get(index).is_some_and(|step| {
@@ -362,7 +372,7 @@ async fn prompt_candidate(core: Arc<Core>, candidate: Candidate, address: String
                 }
             }
             Err(error) => {
-                if still_active(&record, &candidate) {
+                if still_active(st.orchestration.core.run_state(&record), &record, &candidate) {
                     stored = park_prompt_park(
                         &core,
                         &mut st,
@@ -387,10 +397,7 @@ fn decide_chain_verdict(run: ChainRun) -> Option<ChainVerdict> {
         ChainRun::Stopped => None,
         ChainRun::Dirty { when, paths } => Some(ChainVerdict {
             success: false,
-            detail: format!(
-                "evidence_dirty_worktree: workspace has uncommitted changes {when}: {}",
-                paths.join(", ")
-            ),
+            detail: format!("evidence_dirty_worktree: workspace has uncommitted changes {when}: {}", paths.join(", ")),
             commit: String::new(),
             outcomes: Vec::new(),
         }),
@@ -452,12 +459,12 @@ async fn verify_candidate(core: Arc<Core>, candidate: Candidate, acceptance: Vec
             release_inflight(&core, &candidate);
             return;
         }
-        let Some(record) = st.orchestration.runs.get(&candidate.run_id, candidate.attempt).cloned() else {
+        let Some(record) = st.orchestration.core.get(&candidate.run_id, candidate.attempt).cloned() else {
             drop(st);
             release_inflight(&core, &candidate);
             return;
         };
-        if !still_verifying(&record, &candidate) {
+        if !still_verifying(st.orchestration.core.run_state(&record), &record, &candidate) {
             drop(st);
             release_inflight(&core, &candidate);
             return;
@@ -537,12 +544,12 @@ async fn verify_candidate(core: Arc<Core>, candidate: Candidate, acceptance: Vec
             release_inflight(&core, &candidate);
             return;
         };
-        let Some(mut next) = st.orchestration.runs.get(&candidate.run_id, candidate.attempt).cloned() else {
+        let Some(mut next) = st.orchestration.core.get(&candidate.run_id, candidate.attempt).cloned() else {
             drop(st);
             release_inflight(&core, &candidate);
             return;
         };
-        if !still_verifying(&next, &candidate) {
+        if !still_verifying(st.orchestration.core.run_state(&next), &next, &candidate) {
             drop(st);
             release_inflight(&core, &candidate);
             return;

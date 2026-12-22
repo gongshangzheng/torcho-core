@@ -2,8 +2,8 @@
 
 mod common;
 
-use common::orchestration::{COORDINATOR, session_stopped, start};
 use common::Session;
+use common::orchestration::{COORDINATOR, session_stopped, start};
 use herdr_core::orchestration::core_sm::{NodeRow, NodeState};
 use herdr_core::orchestration::core_store::{CORE_STATE_FILE, CoreStore};
 use serde_json::{Value, json};
@@ -56,6 +56,7 @@ fn seed(s: &Session, state: Option<Value>) {
                     attempt: 1,
                     queue_reservation: None,
                     wait: None,
+                    park_cause: None,
                     code_writers: Default::default(),
                     deterministic_receipt: None,
                     decision_cursor: None,
@@ -92,7 +93,11 @@ fn static_validation_rejects_cycle_depth_dangling_and_bad_slug_without_mutating_
     start(&s);
     let mut conn = s.connect();
 
-    let cycle = tree("cycle", 3, json!({"q1": {"id": "q1", "prompt": "loop", "options": {"back": {"kind": "question", "id": "q1"}}}}));
+    let cycle = tree(
+        "cycle",
+        3,
+        json!({"q1": {"id": "q1", "prompt": "loop", "options": {"back": {"kind": "question", "id": "q1"}}}}),
+    );
     let reply = conn.call(1, "decision.tree_put", json!({"tree": cycle, "coordinator_token": COORDINATOR}));
     assert_eq!(reply["error"]["data"]["kind"], "decision_tree_cycle", "{reply}");
 
@@ -109,26 +114,46 @@ fn static_validation_rejects_cycle_depth_dangling_and_bad_slug_without_mutating_
     let reply = conn.call(2, "decision.tree_put", json!({"tree": too_deep, "coordinator_token": COORDINATOR}));
     assert_eq!(reply["error"]["data"]["kind"], "decision_tree_depth_exceeded", "{reply}");
 
-    let declared = tree("declared", 4, json!({"q1": {"id": "q1", "prompt": "a", "options": {"done": {"kind": "leaf", "action": "continue"}}}}));
+    let declared = tree(
+        "declared",
+        4,
+        json!({"q1": {"id": "q1", "prompt": "a", "options": {"done": {"kind": "leaf", "action": "continue"}}}}),
+    );
     let reply = conn.call(3, "decision.tree_put", json!({"tree": declared, "coordinator_token": COORDINATOR}));
     assert_eq!(reply["error"]["data"]["kind"], "decision_tree_depth_exceeded", "{reply}");
 
-    let dangling = tree("dangling", 3, json!({"q1": {"id": "q1", "prompt": "a", "options": {"next": {"kind": "question", "id": "ghost"}}}}));
+    let dangling = tree(
+        "dangling",
+        3,
+        json!({"q1": {"id": "q1", "prompt": "a", "options": {"next": {"kind": "question", "id": "ghost"}}}}),
+    );
     let reply = conn.call(4, "decision.tree_put", json!({"tree": dangling, "coordinator_token": COORDINATOR}));
     assert_eq!(reply["error"]["data"]["kind"], "decision_tree_dangling_ref", "{reply}");
 
-    let bad_slug = tree("slug", 3, json!({"q1": {"id": "q1", "prompt": "a", "options": {"Use-Cache": {"kind": "leaf", "action": "continue"}}}}));
+    let bad_slug = tree(
+        "slug",
+        3,
+        json!({"q1": {"id": "q1", "prompt": "a", "options": {"Use-Cache": {"kind": "leaf", "action": "continue"}}}}),
+    );
     let reply = conn.call(5, "decision.tree_put", json!({"tree": bad_slug, "coordinator_token": COORDINATOR}));
     assert_eq!(reply["error"]["data"]["kind"], "decision_tree_invalid_definition", "{reply}");
 
-    let unknown_action = tree("action", 3, json!({"q1": {"id": "q1", "prompt": "a", "options": {"done": {"kind": "leaf", "action": "pause"}}}}));
+    let unknown_action = tree(
+        "action",
+        3,
+        json!({"q1": {"id": "q1", "prompt": "a", "options": {"done": {"kind": "leaf", "action": "pause"}}}}),
+    );
     let reply = conn.call(6, "decision.tree_put", json!({"tree": unknown_action, "coordinator_token": COORDINATOR}));
     assert_eq!(reply["error"]["data"]["kind"], "invalid_params", "{reply}");
 
     let denied = conn.call(7, "decision.tree_put", json!({"tree": triage()}));
     assert_eq!(denied["error"]["data"]["kind"], "role_denied", "{denied}");
 
-    let kebab = tree("kebab", 3, json!({"q1": {"id": "q1", "prompt": "a", "options": {"keep-shape": {"kind": "leaf", "action": "continue"}}}}));
+    let kebab = tree(
+        "kebab",
+        3,
+        json!({"q1": {"id": "q1", "prompt": "a", "options": {"keep-shape": {"kind": "leaf", "action": "continue"}}}}),
+    );
     let reply = conn.call(8, "decision.tree_put", json!({"tree": kebab, "coordinator_token": COORDINATOR}));
     assert_eq!(reply["result"]["tree_id"], "kebab", "{reply}");
 
@@ -183,10 +208,9 @@ fn node_cannot_advance_while_a_question_is_pending_and_the_hint_is_one_line() {
     assert_eq!(advanced["result"]["node_state"], "waiting", "{advanced}");
     assert_eq!(advanced["result"]["chosen_path"], json!(["keep-shape"]), "{advanced}");
     assert!(
-        advanced["result"]["pending_hint"]
-            .as_str()
-            .unwrap()
-            .starts_with("decision pending: triage/q2 (2/3) | Who signs off? | options: ask_can, proceed, replan_it | expires_at="),
+        advanced["result"]["pending_hint"].as_str().unwrap().starts_with(
+            "decision pending: triage/q2 (2/3) | Who signs off? | options: ask_can, proceed, replan_it | expires_at="
+        ),
         "{}",
         advanced
     );
@@ -194,7 +218,9 @@ fn node_cannot_advance_while_a_question_is_pending_and_the_hint_is_one_line() {
 
 #[test]
 fn three_exits_cover_leaf_actions_explicit_escalate_and_default_timeout() {
-    for (slug, leaf, state) in [("proceed", "continue", "active"), ("replan_it", "replan", "ready"), ("cancel_now", "cancel", "cancelled")] {
+    for (slug, leaf, state) in
+        [("proceed", "continue", "active"), ("replan_it", "replan", "ready"), ("cancel_now", "cancel", "cancelled")]
+    {
         let s = session_stopped();
         seed(&s, None);
         start(&s);
@@ -202,9 +228,17 @@ fn three_exits_cover_leaf_actions_explicit_escalate_and_default_timeout() {
         conn.call(1, "decision.tree_put", json!({"tree": triage(), "coordinator_token": COORDINATOR}));
         conn.call(2, "decision.start", json!({"node_uuid": "node-1", "tree_id": "triage", "wait_owner": "human:can", "coordinator_token": COORDINATOR}));
         if slug != "cancel_now" {
-            conn.call(3, "decision.answer", json!({"node_uuid": "node-1", "slug": "keep-shape", "coordinator_token": COORDINATOR}));
+            conn.call(
+                3,
+                "decision.answer",
+                json!({"node_uuid": "node-1", "slug": "keep-shape", "coordinator_token": COORDINATOR}),
+            );
         }
-        let answered = conn.call(4, "decision.answer", json!({"node_uuid": "node-1", "slug": slug, "coordinator_token": COORDINATOR}));
+        let answered = conn.call(
+            4,
+            "decision.answer",
+            json!({"node_uuid": "node-1", "slug": slug, "coordinator_token": COORDINATOR}),
+        );
         assert_eq!(answered["result"]["leaf_action"], leaf, "{answered}");
         assert_eq!(answered["result"]["node_state"], state, "{answered}");
         assert_eq!(answered["result"]["pending_hint"], json!(null), "{answered}");
@@ -218,7 +252,11 @@ fn three_exits_cover_leaf_actions_explicit_escalate_and_default_timeout() {
     let mut conn = s.connect();
     conn.call(1, "decision.tree_put", json!({"tree": triage(), "coordinator_token": COORDINATOR}));
     conn.call(2, "decision.start", json!({"node_uuid": "node-1", "tree_id": "triage", "wait_owner": "human:can", "coordinator_token": COORDINATOR}));
-    conn.call(3, "decision.answer", json!({"node_uuid": "node-1", "slug": "keep-shape", "coordinator_token": COORDINATOR}));
+    conn.call(
+        3,
+        "decision.answer",
+        json!({"node_uuid": "node-1", "slug": "keep-shape", "coordinator_token": COORDINATOR}),
+    );
     let escalated = conn.call(
         4,
         "decision.answer",
@@ -242,7 +280,11 @@ fn three_exits_cover_leaf_actions_explicit_escalate_and_default_timeout() {
         json!({"node_uuid": "node-1", "tree_id": "triage", "wait_owner": "human:can", "ttl_seconds": 0, "coordinator_token": COORDINATOR}),
     );
     let expires_at = started["result"]["cursor"]["expires_at"].as_u64().unwrap();
-    let expired = conn.call(3, "decision.answer", json!({"node_uuid": "node-1", "slug": "cancel_now", "coordinator_token": COORDINATOR}));
+    let expired = conn.call(
+        3,
+        "decision.answer",
+        json!({"node_uuid": "node-1", "slug": "cancel_now", "coordinator_token": COORDINATOR}),
+    );
     assert_eq!(expired["error"]["data"]["kind"], "decision_cursor_expired", "{expired}");
     let early = conn.call(4, "decision.tick", json!({"now_ms": expires_at - 1, "coordinator_token": COORDINATOR}));
     assert_eq!(early["result"]["converged"], json!([]), "{early}");
@@ -265,7 +307,11 @@ fn explicit_escalate_clears_the_cursor_and_keeps_recovery_data() {
     let mut conn = s.connect();
     conn.call(1, "decision.tree_put", json!({"tree": triage(), "coordinator_token": COORDINATOR}));
     conn.call(2, "decision.start", json!({"node_uuid": "node-1", "tree_id": "triage", "wait_owner": "human:can", "coordinator_token": COORDINATOR}));
-    conn.call(3, "decision.answer", json!({"node_uuid": "node-1", "slug": "keep-shape", "coordinator_token": COORDINATOR}));
+    conn.call(
+        3,
+        "decision.answer",
+        json!({"node_uuid": "node-1", "slug": "keep-shape", "coordinator_token": COORDINATOR}),
+    );
     let escalated = conn.call(
         4,
         "decision.escalate",
@@ -277,7 +323,11 @@ fn explicit_escalate_clears_the_cursor_and_keeps_recovery_data() {
     assert_eq!(on_disk["wait"]["wait_reason"], "needs_authority: owner must decide", "{on_disk}");
     assert_eq!(on_disk["wait"]["wait_owner"], "agent:22222222-2222-4222-8222-222222222222", "{on_disk}");
     assert_eq!(on_disk["wait"]["return_point"], "decision_tree:triage:keep-shape", "{on_disk}");
-    let again = conn.call(6, "decision.escalate", json!({"node_uuid": "node-1", "wait_owner": "human:can", "reason": "again", "coordinator_token": COORDINATOR}));
+    let again = conn.call(
+        6,
+        "decision.escalate",
+        json!({"node_uuid": "node-1", "wait_owner": "human:can", "reason": "again", "coordinator_token": COORDINATOR}),
+    );
     assert_eq!(again["error"]["data"]["kind"], "not_found", "{again}");
 }
 

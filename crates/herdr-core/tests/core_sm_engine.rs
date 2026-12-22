@@ -7,11 +7,10 @@ use herdr_core::orchestration::collab::{
     validate_best_of_n_launch, validate_claim_board_claim,
 };
 use herdr_core::orchestration::core_sm::{
-    AgentEvent, AgentRow, AgentState, AgentTransitionContext, AgentWindowMode, CollaborationSignals,
-    GroupMode, GroupState, KIND_ACCEPTANCE_REQUIRED, KIND_INVALID_TRANSITION, KIND_OWNER_REQUIRED,
-    KIND_PARENT_INTEGRITY, KIND_RESERVATION_CONFLICT, KIND_REVISION_CONFLICT, KIND_SELF_VERIFICATION_DENIED,
-    KIND_STALE_INTENT, NodeEvent, NodeRow, NodeState, NodeTransitionContext, NodeWaitInfo, apply_node_event,
-    transition_agent, transition_node,
+    AgentEvent, AgentRow, AgentState, AgentTransitionContext, AgentWindowMode, CollaborationSignals, GroupMode,
+    GroupState, KIND_ACCEPTANCE_REQUIRED, KIND_INVALID_TRANSITION, KIND_PARENT_INTEGRITY, KIND_RESERVATION_CONFLICT,
+    KIND_REVISION_CONFLICT, KIND_SELF_VERIFICATION_DENIED, KIND_STALE_INTENT, NodeEvent, NodeRow, NodeState,
+    NodeTransitionContext, NodeWaitInfo, apply_node_event, transition_agent, transition_node,
 };
 use herdr_core::orchestration::core_store::{
     AdmissionTx, AgentExitTx, CORE_STATE_FILE, CoreStateFile, CoreStore, DispatchStartTx, FORMAT_VERSION,
@@ -56,6 +55,7 @@ fn node(id: &str, state: NodeState) -> NodeRow {
         attempt: 0,
         queue_reservation: None,
         wait: None,
+        park_cause: None,
         code_writers: BTreeSet::new(),
         deterministic_receipt: None,
         decision_cursor: None,

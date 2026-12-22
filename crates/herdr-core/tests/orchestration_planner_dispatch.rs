@@ -125,7 +125,7 @@ fn planner_run_capability_delegates_subordinates_and_refuses_escalation_and_work
     let planner_id = planner["run"]["run_id"].as_str().expect("planner id").to_string();
     let planner_terminal = planner["terminal"].as_str().expect("planner terminal").to_string();
     let planner_workspace = planner["workspace_id"].as_str().expect("planner workspace").to_string();
-    assert_eq!(planner["run"]["state"], "executing", "{planner}");
+    assert_eq!(planner["run"]["state"], "active", "{planner}");
     assert_eq!(planner["run"]["work_role"], "planner", "{planner}");
     assert_eq!(planner["run"]["role"], "planner", "{planner}");
     let (planner_token, planner_generation) = wait_capability(&cap_file);
@@ -253,7 +253,7 @@ fn planner_run_capability_delegates_subordinates_and_refuses_escalation_and_work
     );
     assert_eq!(killed["error"]["data"]["kind"], "role_denied", "{killed}");
     let still = conn.call(48, "run.get", json!({"run_id": &planner_id, "attempt": 1}));
-    assert_eq!(still["result"]["state"], "executing", "{still}");
+    assert_eq!(still["result"]["state"], "active", "{still}");
     let swarm_state = conn.call(
         50,
         "swarm.state",
@@ -332,7 +332,7 @@ fn planner_run_capability_delegates_subordinates_and_refuses_escalation_and_work
     );
     let child = reply.get("result").unwrap_or_else(|| panic!("planner delegate failed: {reply}"));
     let child_id = child["run"]["run_id"].as_str().expect("child id").to_string();
-    assert_eq!(child["run"]["state"], "executing", "{child}");
+    assert_eq!(child["run"]["state"], "active", "{child}");
     assert_eq!(child["run"]["work_role"], "executor", "{child}");
     assert_eq!(child["run"]["role"], "worker", "{child}");
     assert_eq!(child["run"]["parent_terminal"].as_str(), Some(planner_terminal.as_str()), "{child}");
@@ -371,7 +371,7 @@ fn planner_run_capability_delegates_subordinates_and_refuses_escalation_and_work
     );
     assert_eq!(killed_child["error"]["data"]["kind"], "role_denied", "{killed_child}");
     let still_child = conn.call(63, "run.get", json!({"run_id": &child_id, "attempt": 1}));
-    assert_eq!(still_child["result"]["state"], "executing", "{still_child}");
+    assert_eq!(still_child["result"]["state"], "active", "{still_child}");
 
     kill_as_coordinator(&mut conn, 70, &child_id);
     kill_as_coordinator(&mut conn, 71, &planner_id);
@@ -391,7 +391,7 @@ fn architect_delegates_planner_researcher_and_worker_and_researcher_stays_read_o
     let architect_id = architect["run"]["run_id"].as_str().expect("architect id").to_string();
     let architect_terminal = architect["terminal"].as_str().expect("architect terminal").to_string();
     let architect_workspace = architect["workspace_id"].as_str().expect("architect workspace").to_string();
-    assert_eq!(architect["run"]["state"], "executing", "{architect}");
+    assert_eq!(architect["run"]["state"], "active", "{architect}");
     assert_eq!(architect["run"]["work_role"], "architect", "{architect}");
     assert_eq!(architect["run"]["role"], "planner", "{architect}");
     assert_eq!(architect["run"]["reclaim_policy"], "never", "{architect}");
@@ -417,7 +417,7 @@ fn architect_delegates_planner_researcher_and_worker_and_researcher_stays_read_o
     let planner =
         planner_reply.get("result").unwrap_or_else(|| panic!("architect planner delegate failed: {planner_reply}"));
     let planner_id = planner["run"]["run_id"].as_str().expect("planner id").to_string();
-    assert_eq!(planner["run"]["state"], "executing", "{planner}");
+    assert_eq!(planner["run"]["state"], "active", "{planner}");
     assert_eq!(planner["run"]["work_role"], "planner", "{planner}");
     assert_eq!(planner["run"]["role"], "planner", "{planner}");
     assert_eq!(planner["run"]["reclaim_policy"], "never", "{planner}");
@@ -448,7 +448,7 @@ fn architect_delegates_planner_researcher_and_worker_and_researcher_stays_read_o
         .get("result")
         .unwrap_or_else(|| panic!("architect researcher delegate failed: {researcher_reply}"));
     let researcher_id = researcher["run"]["run_id"].as_str().expect("researcher id").to_string();
-    assert_eq!(researcher["run"]["state"], "executing", "{researcher}");
+    assert_eq!(researcher["run"]["state"], "active", "{researcher}");
     assert_eq!(researcher["run"]["work_role"], "researcher", "{researcher}");
     assert_eq!(researcher["run"]["role"], "reviewer", "{researcher}");
     assert_eq!(researcher["run"]["reclaim_policy"], "when_done", "{researcher}");
@@ -622,7 +622,7 @@ fn run_context_cli_ignores_coordinator_token_file_and_submits_its_run_capability
     let allowed: Value = serde_json::from_str(&allowed_text).expect("allowed JSON");
     let child = &allowed["run"];
     let child_id = child["run_id"].as_str().expect("child id").to_string();
-    assert_eq!(child["state"], "executing", "{allowed}");
+    assert_eq!(child["state"], "active", "{allowed}");
     assert_eq!(child["work_role"], "executor", "{allowed}");
     assert_eq!(child["role"], "worker", "{allowed}");
     assert_eq!(child["parent_terminal"].as_str(), Some(planner_terminal.as_str()), "{allowed}");

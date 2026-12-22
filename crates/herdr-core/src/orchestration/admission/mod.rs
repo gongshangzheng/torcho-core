@@ -309,10 +309,10 @@ impl Facts {
             .collect();
         let runs: Vec<RunFact> = st
             .orchestration
-            .runs
-            .runs
+            .core
+            .runs()
             .values()
-            .filter(|run| !run.state.is_terminal())
+            .filter(|run| !st.orchestration.core.run_state(run).is_terminal())
             .map(|run| {
                 let (change, leaf, key, claim, claims) = if let Some(chain) = &run.chain {
                     let first = &chain.steps[0];
@@ -340,7 +340,7 @@ impl Facts {
                     run_id: run.run_id.clone(),
                     agent_uuid: run.agent_uuid.clone(),
                     attempt: run.attempt,
-                    state: run.state,
+                    state: st.orchestration.core.run_state(run),
                     change,
                     leaf,
                     key,
@@ -350,7 +350,7 @@ impl Facts {
                     terminal: run.terminal.clone(),
                     machine: run.machine.clone(),
                     workspace: run.workspace_id.clone(),
-                    cause: run.park_cause,
+                    cause: st.orchestration.core.run_park_cause(run),
                 }
             })
             .collect();

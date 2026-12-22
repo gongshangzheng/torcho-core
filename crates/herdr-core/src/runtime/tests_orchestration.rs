@@ -1,43 +1,6 @@
 use super::tests::{remove_root, test_core};
 use super::*;
 
-fn seed_run_refs(store: &mut crate::orchestration::core_store::CoreStore, run: &crate::orchestration::run::Run) {
-    use crate::orchestration::core_sm::{AgentRow, AgentState, AgentWindowMode, NodeRow};
-    store
-        .insert_node(NodeRow {
-            node_uuid: run.node_uuid.clone(),
-            handle: run.node_uuid.clone(),
-            revision: 0,
-            state: run.state,
-            attempt: run.attempt,
-            queue_reservation: None,
-            wait: None,
-            code_writers: Default::default(),
-            deterministic_receipt: None,
-            decision_cursor: None,
-        })
-        .unwrap();
-    store
-        .insert_agent(AgentRow {
-            agent_uuid: run.agent_uuid.clone(),
-            handle: run.agent_uuid.clone(),
-            display_name: "worker".into(),
-            revision: 0,
-            state: AgentState::Ready,
-            parent_agent_uuid: None,
-            worktree_uuid: None,
-            node_queue: Vec::new(),
-            inbox: Vec::new(),
-            worktree_retention_intent_key: None,
-            revocation_epoch: 0,
-            sandbox_state: crate::orchestration::sandbox::EnforcementState::Disabled,
-            window_mode: AgentWindowMode::Visible,
-            terminal_address: None,
-            session: None,
-        })
-        .unwrap();
-}
-
 /// The wiring, not the handler: a terminal that exits reaches its run only
 /// because `Core::record_finish` hands the observed record to the run side.
 #[test]
@@ -57,7 +20,7 @@ fn a_finish_reaches_its_run_through_record_finish() {
     }
     let mut run = sample_record(NodeState::Active);
     run.terminal = Some(st.reg.terminals[&id].address.clone());
-    st.orchestration.runs.put(run.clone()).expect("run record");
+    crate::orchestration::run::test_add_run(&mut st.orchestration.core, run.clone(), NodeState::Active);
     let schema_before: Vec<String> = serde_json::to_value(&st.reg.terminals[&id])
         .expect("terminal serializes")
         .as_object()
@@ -66,8 +29,12 @@ fn a_finish_reaches_its_run_through_record_finish() {
         .cloned()
         .collect();
     core.record_finish(&mut st, id, Exit { code: Some(0), signal: None }, "exited");
-    let recorded = st.orchestration.runs.get(&run.run_id, 1).expect("the run is still recorded");
-    assert_eq!(recorded.state, NodeState::Verifying, "the finish moved the run through the hook");
+    let recorded = st.orchestration.core.get(&run.run_id, 1).expect("the run is still recorded");
+    assert_eq!(
+        st.orchestration.core.run_state(recorded),
+        NodeState::Verifying,
+        "the finish moved the run through the hook"
+    );
     assert_eq!(recorded.last_exit.code, Some(0), "the observed exit fact is recorded");
     assert!(recorded.last_exit.observed_ms.is_some());
     let schema_after: Vec<String> = serde_json::to_value(&st.reg.terminals[&id])
@@ -91,8 +58,8 @@ fn a_finish_reaches_its_run_through_record_finish() {
 /// `Core.state`, storing the report body beside the record.
 #[tokio::test]
 async fn a_settle_captures_the_report_body_beside_the_record() {
-    use crate::orchestration::report::bodies_dir;
     use crate::orchestration::core_sm::NodeState;
+    use crate::orchestration::report::bodies_dir;
     use crate::orchestration::run::{ReportStatus, sample_record};
     let (core, root) = test_core();
     let jobs_rx = core.jobs_rx.lock().unwrap().take().expect("jobs_rx");
@@ -114,15 +81,15 @@ async fn a_settle_captures_the_report_body_beside_the_record() {
         st.screens.insert(id, screen);
         let mut run = sample_record(NodeState::Active);
         run.terminal = Some(st.reg.terminals[&id].address.clone());
-        st.orchestration.runs.put(run.clone()).expect("run record");
+        crate::orchestration::run::test_add_run(&mut st.orchestration.core, run.clone(), NodeState::Active);
         core.record_finish(&mut st, id, Exit { code: Some(0), signal: None }, "exited");
-        let settled = st.orchestration.runs.get(&run.run_id, 1).expect("the run settled");
-        assert_eq!(settled.state, NodeState::Verifying);
+        let settled = st.orchestration.core.get(&run.run_id, 1).expect("the run settled");
+        assert_eq!(st.orchestration.core.run_state(settled), NodeState::Verifying);
         (run.run_id, id)
     };
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
     let settled = loop {
-        let current = { core.lock().orchestration.runs.get(&run_id, 1).expect("record").clone() };
+        let current = { core.lock().orchestration.core.get(&run_id, 1).expect("record").clone() };
         if current.report.status == ReportStatus::Preserved {
             break current;
         }
@@ -139,7 +106,7 @@ async fn a_settle_captures_the_report_body_beside_the_record() {
         let mut st = core.lock();
         let before = serde_json::to_vec(&settled).expect("serializes");
         core.record_finish(&mut st, id, Exit { code: Some(0), signal: None }, "exited");
-        let after = st.orchestration.runs.get(&run_id, 1).expect("record");
+        let after = st.orchestration.core.get(&run_id, 1).expect("record");
         assert_eq!(serde_json::to_vec(after).expect("serializes"), before, "idempotent across a second sighting");
     }
     jobs_task.abort();
@@ -187,7 +154,7 @@ fn plain_terminal_finish_short_circuits() {
 #[test]
 fn startup_reconciles_loaded_runs_once() {
     use crate::orchestration::core_sm::NodeState;
-    use crate::orchestration::run::{Outcome, Table, sample_record};
+    use crate::orchestration::run::{Outcome, sample_record};
     let root = std::env::temp_dir().join(format!("hc-startup-reconcile-{}", platform::random_hex()));
     let paths = Paths {
         coordinator_token_path: root.join("torcho/coordinator.token"),
@@ -198,41 +165,40 @@ fn startup_reconciles_loaded_runs_once() {
     };
     paths.create_dirs().unwrap();
     let (loaded, remote) = {
-        let mut table = Table::default();
         let mut run = sample_record(NodeState::Active);
         run.terminal = Some("t999".into());
         run.workspace_id = None;
-        table.put(run.clone()).expect("record");
         let mut far = sample_record(NodeState::Active);
         far.run_id = "0123456789abcdef01234570".into();
         far.node_uuid = "node-0123456789abcdef01234570".into();
         far.agent_uuid = "agent-0123456789abcdef01234570".into();
         far.terminal = Some("rohan/t4".into());
         far.machine = Some("rohan-host".into());
-        table.put(far.clone()).expect("remote record");
         std::fs::create_dir_all(paths.state.join(crate::orchestration::DIR)).unwrap();
         let mut store = crate::orchestration::core_store::CoreStore::empty();
-        for run in table.runs.values() {
-            seed_run_refs(&mut store, run);
-        }
-        store.replace_runs(&table.runs);
+        crate::orchestration::run::test_add_run(&mut store, run.clone(), NodeState::Active);
+        crate::orchestration::run::test_add_run(&mut store, far.clone(), NodeState::Active);
         store.save(&paths.state.join(crate::orchestration::DIR)).unwrap();
         (run, far)
     };
     let core = Core::start(paths, CoreInfo { id: "test".into(), name: "test".into() }).unwrap();
     let reconciled = {
         let st = core.lock();
-        st.orchestration.runs.get(&loaded.run_id, 1).expect("the record loaded").clone()
+        st.orchestration.core.get(&loaded.run_id, 1).expect("the record loaded").clone()
     };
     assert_eq!(
         reconciled.outcome,
         Some(Outcome::Missing),
         "Core::start classified the loaded run, so the reconcile ran before the core served anything"
     );
-    assert_eq!(reconciled.state, NodeState::Active, "recovery marks and names; it never verifies");
+    assert_eq!(
+        core.lock().orchestration.core.run_state(&reconciled),
+        NodeState::Active,
+        "recovery marks and names; it never verifies"
+    );
     let waiting = {
         let st = core.lock();
-        st.orchestration.runs.get(&remote.run_id, 1).expect("the remote record loaded").clone()
+        st.orchestration.core.get(&remote.run_id, 1).expect("the remote record loaded").clone()
     };
     assert_eq!(
         waiting, remote,
@@ -240,12 +206,12 @@ fn startup_reconciles_loaded_runs_once() {
     );
     let before = {
         let st = core.lock();
-        serde_json::to_vec(&st.orchestration.runs.runs.values().collect::<Vec<_>>()).expect("serializes")
+        serde_json::to_vec(&st.orchestration.core.runs().values().collect::<Vec<_>>()).expect("serializes")
     };
     core.reconcile_runs(&mut core.lock(), None);
     let after = {
         let st = core.lock();
-        serde_json::to_vec(&st.orchestration.runs.runs.values().collect::<Vec<_>>()).expect("serializes")
+        serde_json::to_vec(&st.orchestration.core.runs().values().collect::<Vec<_>>()).expect("serializes")
     };
     assert_eq!(after, before, "a second pass in the same boot changes nothing");
     drop(core);
@@ -258,9 +224,9 @@ fn startup_reconciles_loaded_runs_once() {
 #[test]
 fn startup_reconciles_before_admission() {
     use crate::orchestration::admission::{self, Facts, Sample, Target};
-    use crate::orchestration::graph;
     use crate::orchestration::core_sm::NodeState;
-    use crate::orchestration::run::{Table, sample_record};
+    use crate::orchestration::graph;
+    use crate::orchestration::run::sample_record;
     use std::collections::BTreeMap;
 
     let root = std::env::temp_dir().join(format!("hc-startup-admission-{}", platform::random_hex()));
@@ -273,7 +239,6 @@ fn startup_reconciles_before_admission() {
     };
     paths.create_dirs().unwrap();
     let seeded = {
-        let mut table = Table::default();
         let mut run = sample_record(NodeState::Active);
         run.terminal = Some("t999".into());
         run.task.change = "c".into();
@@ -285,19 +250,15 @@ fn startup_reconciles_before_admission() {
             resources: Vec::new(),
             position: Some("1.9".into()),
         });
-        table.put(run.clone()).expect("record");
         std::fs::create_dir_all(paths.state.join(crate::orchestration::DIR)).unwrap();
         let mut store = crate::orchestration::core_store::CoreStore::empty();
-        for record in table.runs.values() {
-            seed_run_refs(&mut store, record);
-        }
-        store.replace_runs(&table.runs);
+        crate::orchestration::run::test_add_run(&mut store, run.clone(), NodeState::Active);
         store.save(&paths.state.join(crate::orchestration::DIR)).unwrap();
         run
     };
     let core = Core::start(paths, CoreInfo { id: "test".into(), name: "test".into() }).unwrap();
     assert!(core.startup_reconciled(), "Core::start publishes the reconcile before it returns");
-    let classified = { core.lock().orchestration.runs.get(&seeded.run_id, 1).expect("the record loaded").clone() };
+    let classified = { core.lock().orchestration.core.get(&seeded.run_id, 1).expect("the record loaded").clone() };
     assert_eq!(
         classified.outcome,
         Some(crate::orchestration::run::Outcome::Missing),
@@ -584,7 +545,8 @@ async fn run_list_exposes_pending_handover_and_filters_with_handover_flag() {
                 name: "run-handover".into(),
             },
         );
-        let mut orphaned = crate::orchestration::run::sample_record(crate::orchestration::core_sm::NodeState::Cancelled);
+        let mut orphaned =
+            crate::orchestration::run::sample_record(crate::orchestration::core_sm::NodeState::Cancelled);
         orphaned.run_id = "0123456789abcdef01234510".into();
         orphaned.outcome = Some(crate::orchestration::run::Outcome::Orphaned);
         orphaned.workspace_id = Some(ws_id.clone());
@@ -601,8 +563,20 @@ async fn run_list_exposes_pending_handover_and_filters_with_handover_flag() {
         normal.run_id = "0123456789abcdef01234511".into();
         normal.terminal = Some("t9".into());
         normal.workspace_id = None;
-        st.orchestration.runs.put(orphaned).expect("orphaned");
-        st.orchestration.runs.put(normal).expect("normal");
+        orphaned.node_uuid = "node-orphaned".into();
+        orphaned.agent_uuid = "agent-orphaned".into();
+        normal.node_uuid = "node-normal".into();
+        normal.agent_uuid = "agent-normal".into();
+        crate::orchestration::run::test_add_run(
+            &mut st.orchestration.core,
+            orphaned,
+            crate::orchestration::core_sm::NodeState::Cancelled,
+        );
+        crate::orchestration::run::test_add_run(
+            &mut st.orchestration.core,
+            normal,
+            crate::orchestration::core_sm::NodeState::Active,
+        );
     }
 
     let call = crate::api::Call { core: &core, conn: None, peer: None, plain: None, can_wait: true };
@@ -678,6 +652,7 @@ fn a_finish_releases_a_handoff_source_after_observed_exit() {
                 attempt: 3,
                 queue_reservation: Some(QueueReservation { agent_uuid: "source".into(), admission_id: "old".into() }),
                 wait: None,
+                park_cause: None,
                 code_writers: Default::default(),
                 deterministic_receipt: None,
                 decision_cursor: None,
@@ -743,7 +718,13 @@ fn a_finish_releases_a_handoff_source_after_observed_exit() {
                     actual_revision: None,
                     result: None,
                 },
-                Some(HandoffTargetSpec { agent: "codex".into(), model: Some("gpt-5".into()), provider: None, account_home: None, args: vec![] }),
+                Some(HandoffTargetSpec {
+                    agent: "codex".into(),
+                    model: Some("gpt-5".into()),
+                    provider: None,
+                    account_home: None,
+                    args: vec![],
+                }),
                 Some(HandoffTargetInit {
                     role_token: "worker".into(),
                     display_name: None,
@@ -821,6 +802,7 @@ fn startup_reconciles_unknown_batch_launches_from_reserved_terminals() {
                     attempt: 0,
                     queue_reservation: None,
                     wait: None,
+                    park_cause: None,
                     code_writers: Default::default(),
                     deterministic_receipt: None,
                     decision_cursor: None,
@@ -997,7 +979,7 @@ async fn run_kill_cancels_the_node_through_core_sm_and_reloads_cleanly() {
         run.agent_uuid = agent_uuid.clone();
         run.terminal = Some(address);
         run.workspace_id = None;
-        st.orchestration.runs.put(run).expect("run record");
+        crate::orchestration::run::test_add_run(&mut st.orchestration.core, run, NodeState::Active);
         st.orchestration.core.state_mut().agents.insert(
             agent_uuid.clone(),
             AgentRow {
@@ -1028,6 +1010,7 @@ async fn run_kill_cancels_the_node_through_core_sm_and_reloads_cleanly() {
                 attempt: 1,
                 queue_reservation: None,
                 wait: None,
+                park_cause: None,
                 code_writers: Default::default(),
                 deterministic_receipt: None,
                 decision_cursor: None,

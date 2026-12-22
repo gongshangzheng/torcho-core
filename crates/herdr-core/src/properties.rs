@@ -1,15 +1,14 @@
 //! Property and regression checks over `core_sm` (`NodeState`, `AgentState`,
 //! `GroupState`), `core_store` (`core-state.json`), and orchestration utilities.
 
-use crate::orchestration::core_sm::{
-    NodeEvent, NodeState, NodeTransitionContext, NodeWaitInfo, transition_node,
-};
+use crate::orchestration::core_sm::{NodeEvent, NodeState, NodeTransitionContext, NodeWaitInfo, transition_node};
+use crate::orchestration::core_store::CoreStore;
 use crate::orchestration::graph::{self, Claim, HeldBy, Leaf, Pattern, Scope};
 use crate::orchestration::run::gate::{self, GateInputs};
 use crate::orchestration::run::recover::{self, Facts as RecoverFacts, Line};
 use crate::orchestration::run::transition::{self, Observed};
 use crate::orchestration::run::verdict::{self, AcceptanceOutcome, TerminalObservation};
-use crate::orchestration::run::{ReclaimPolicy, Table, sample_record};
+use crate::orchestration::run::{ReclaimPolicy, sample_record};
 use crate::runtime::{Core, holding_state_lock};
 use crate::terminals::{NewTerminal, Registry};
 use serde_json::json;
@@ -60,14 +59,14 @@ fn transition_matrix_is_closed_and_refusals_do_not_mutate() {
                 _ => default_ctx.clone(),
             };
             let pure = transition_node(state, event, &ctx);
-            let mut table = Table::default();
-            table.runs.insert((record.run_id.clone(), record.attempt), record.clone());
+            let mut store = CoreStore::empty();
+            crate::orchestration::run::test_add_run(&mut store, record.clone(), state);
             let before = serde_json::to_value(&record).unwrap();
             let observed = Observed { now_ms: 2000, ctx, ..Default::default() };
-            let applied = transition::apply(&mut table, &record.run_id, record.attempt, event, &observed);
+            let applied = transition::apply(&mut store, &record.run_id, record.attempt, event, &observed);
             assert_eq!(applied.is_ok(), pure.is_ok(), "{state:?} x {event:?}");
             if applied.is_err() {
-                assert_eq!(serde_json::to_value(table.get(&record.run_id, record.attempt).unwrap()).unwrap(), before);
+                assert_eq!(serde_json::to_value(store.get(&record.run_id, record.attempt).unwrap()).unwrap(), before);
             }
         }
     }
@@ -177,13 +176,12 @@ fn legacy_runs_json_is_refused_and_never_overwritten() {
     std::fs::create_dir_all(&dir).unwrap();
     let runs_path = dir.join("runs.json");
     std::fs::write(&runs_path, b"not json").unwrap();
-    let tables = crate::orchestration::Tables::load(&state).expect("loads fail-closed");
+    let mut tables = crate::orchestration::Tables::load(&state).expect("loads fail-closed");
     assert_eq!(
         tables.core_error().map(|e| e.kind.as_str()),
         Some(crate::orchestration::core_store::KIND_LEGACY_FORMAT_REFUSED)
     );
-    tables.runs.mark_dirty();
-    tables.save_dirty();
+    assert!(tables.save_core_state().is_err(), "legacy state stays refused");
     assert_eq!(std::fs::read(&runs_path).unwrap(), b"not json");
     assert!(!dir.join(crate::orchestration::core_store::CORE_STATE_FILE).exists());
     std::fs::remove_dir_all(&root).unwrap();
@@ -195,13 +193,15 @@ fn an_unsettled_machine_line_defers_runs_byte_identically() {
     let workspaces = crate::orchestration::workspace::Table::default();
     let mut record = sample_record(NodeState::Active);
     record.machine = Some("m1".into());
+    let mut store = CoreStore::empty();
+    crate::orchestration::run::test_add_run(&mut store, record.clone(), NodeState::Active);
     let empty_lines = BTreeMap::new();
     let facts = RecoverFacts { terminals: &terminals, workspaces: &workspaces, lines: &empty_lines, now_ms: 2000 };
-    assert_eq!(recover::classify(&record, &facts).0, recover::Class::Deferred);
+    assert_eq!(recover::classify(&store, &record, &facts).0, recover::Class::Deferred);
 
     let failed_lines = BTreeMap::from([("m1".to_string(), Line::Failed)]);
     let facts = RecoverFacts { terminals: &terminals, workspaces: &workspaces, lines: &failed_lines, now_ms: 2000 };
-    assert_eq!(recover::classify(&record, &facts).0, recover::Class::Unknown);
+    assert_eq!(recover::classify(&store, &record, &facts).0, recover::Class::Unknown);
 }
 
 #[test]
@@ -255,17 +255,15 @@ async fn reconcile_run_notice_wakes_waiters() {
 }
 
 #[test]
-fn an_identical_run_write_does_not_dirty_the_table() {
+fn an_identical_run_write_keeps_the_single_store_snapshot() {
     let record = sample_record(NodeState::Active);
-    let mut table = Table::default();
-    table.put(record.clone()).expect("first write");
-    assert!(table.take_dirty());
-    table.put(record.clone()).expect("identical rewrite");
-    assert!(!table.take_dirty());
+    let mut store = CoreStore::empty();
+    crate::orchestration::run::test_add_run(&mut store, record.clone(), NodeState::Active);
+    store.put(record.clone()).expect("identical rewrite");
     let mut changed = record;
     changed.updated_ms += 1;
-    table.put(changed).expect("changed write");
-    assert!(table.take_dirty());
+    let stored = store.put(changed).expect("changed write");
+    assert_eq!(stored.updated_ms, 1001);
 }
 
 #[test]

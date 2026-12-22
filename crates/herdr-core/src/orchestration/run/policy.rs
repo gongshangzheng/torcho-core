@@ -20,13 +20,17 @@ pub fn is_long_lived(work_role: Option<&str>) -> bool {
 
 pub fn apply_admission_policy(
     record: &mut Run,
+    state: NodeState,
     reclaim_policy: Option<ReclaimPolicy>,
     survival: Option<Survival>,
 ) -> Result<(), RpcError> {
-    if record.state != NodeState::Pending || !record.history.is_empty() {
+    if state != NodeState::Pending || !record.history.is_empty() {
         return Err(RpcError::new(
             KIND_POLICY_IMMUTABLE,
-            format!("policy for execution {} attempt {} is already admitted and immutable", record.run_id, record.attempt),
+            format!(
+                "policy for execution {} attempt {} is already admitted and immutable",
+                record.run_id, record.attempt
+            ),
             "reclaim_policy and survival are set at admission and never change",
         ));
     }
@@ -64,7 +68,7 @@ mod tests {
     fn policy_defaults_by_role_and_refuses_every_change() {
         let mut worker = sample_record(NodeState::Pending);
         worker.role = "worker".into();
-        apply_admission_policy(&mut worker, None, None).expect("admission writes policy");
+        apply_admission_policy(&mut worker, NodeState::Pending, None, None).expect("admission writes policy");
         assert_eq!(worker.reclaim_policy, ReclaimPolicy::WhenDone);
         assert_eq!(worker.survival, Survival::EphemeralParent);
 
@@ -72,7 +76,7 @@ mod tests {
             let mut record = sample_record(NodeState::Pending);
             record.work_role = Some(work_role.into());
             record.role = role.into();
-            apply_admission_policy(&mut record, None, None).expect("admission writes policy");
+            apply_admission_policy(&mut record, NodeState::Pending, None, None).expect("admission writes policy");
             assert_eq!(record.reclaim_policy, ReclaimPolicy::Never, "{work_role}/{role}");
             assert_eq!(record.survival, Survival::Independent, "{work_role}/{role}");
         }
@@ -81,7 +85,7 @@ mod tests {
         assert_eq!(err.kind, KIND_POLICY_IMMUTABLE);
         let mut active = sample_record(NodeState::Active);
         assert_eq!(
-            apply_admission_policy(&mut active, Some(ReclaimPolicy::Never), None).unwrap_err().kind,
+            apply_admission_policy(&mut active, NodeState::Active, Some(ReclaimPolicy::Never), None).unwrap_err().kind,
             KIND_POLICY_IMMUTABLE
         );
     }

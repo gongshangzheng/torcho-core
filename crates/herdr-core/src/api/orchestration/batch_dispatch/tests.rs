@@ -41,6 +41,7 @@ fn fixture() -> (
                 attempt: 0,
                 queue_reservation: None,
                 wait: None,
+                park_cause: None,
                 code_writers: BTreeSet::new(),
                 deterministic_receipt: None,
                 decision_cursor: None,
@@ -295,20 +296,10 @@ async fn async_start_item_keeps_sibling_and_never_redispatches() {
                 admission_id: "adm1".into(),
             })
             .unwrap();
+        st.orchestration.core.tx_batch_launch_intent(&prepared.input.scope, "n1", Some("a1"), 1, "t100", 1001).unwrap();
         st.orchestration
             .core
-            .tx_batch_launch_intent(&prepared.input.scope, "n1", Some("a1"), 1, "t100", 1001)
-            .unwrap();
-        st.orchestration
-            .core
-            .tx_batch_launch_finish(
-                &prepared.input.scope,
-                "n1",
-                BatchItemState::Started,
-                Some(1),
-                None,
-                1002,
-            )
+            .tx_batch_launch_finish(&prepared.input.scope, "n1", BatchItemState::Started, Some(1), None, 1002)
             .unwrap();
         st.orchestration.save_core_state().unwrap();
     }
@@ -320,17 +311,10 @@ async fn async_start_item_keeps_sibling_and_never_redispatches() {
         admission_id: "adm2".into(),
     };
     let now = crate::runtime::now_ms();
-    let record = start_item(
-        &call,
-        &prepared.input.scope,
-        "n2",
-        tx2.clone(),
-        launch_params(),
-        RoleCarrier::default(),
-        now,
-    )
-    .await
-    .unwrap();
+    let record =
+        start_item(&call, &prepared.input.scope, "n2", tx2.clone(), launch_params(), RoleCarrier::default(), now)
+            .await
+            .unwrap();
     assert_eq!(record.status, BatchStatus::Partial);
     assert_eq!(record.items[0].state, BatchItemState::Started);
     assert_eq!(record.items[1].state, BatchItemState::Failed);
@@ -348,17 +332,9 @@ async fn async_start_item_keeps_sibling_and_never_redispatches() {
         assert!(state.agents["a2"].worktree_uuid.is_none());
     }
     let next_terminal = core.lock().reg.next_id;
-    let retried = start_item(
-        &call,
-        &prepared.input.scope,
-        "n2",
-        tx2,
-        launch_params(),
-        RoleCarrier::default(),
-        now + 1,
-    )
-    .await
-    .unwrap();
+    let retried = start_item(&call, &prepared.input.scope, "n2", tx2, launch_params(), RoleCarrier::default(), now + 1)
+        .await
+        .unwrap();
     assert_eq!(retried, record);
     assert_eq!(core.lock().reg.next_id, next_terminal);
     drop(call);

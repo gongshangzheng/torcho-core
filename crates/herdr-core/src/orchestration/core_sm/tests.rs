@@ -83,6 +83,7 @@ fn node_matrix_covers_all_pairs_verifying_gate_and_no_self_verification() {
         attempt: 1,
         queue_reservation: None,
         wait: None,
+        park_cause: None,
         code_writers: ["writer-1".to_string()].into_iter().collect(),
         deterministic_receipt: None,
         decision_cursor: None,
@@ -126,6 +127,7 @@ fn handoff_continues_same_attempt_and_rejects_stale_intents() {
         attempt: 3,
         queue_reservation: Some(QueueReservation { agent_uuid: "source".into(), admission_id: "old".into() }),
         wait: None,
+        park_cause: None,
         code_writers: ["source".to_string()].into_iter().collect(),
         deterministic_receipt: None,
         decision_cursor: None,
@@ -310,6 +312,7 @@ fn waiting_decision_row() -> NodeRow {
             release_event: "signal_ready".into(),
             return_point: "decision_tree".into(),
         }),
+        park_cause: None,
         code_writers: BTreeSet::new(),
         deterministic_receipt: None,
         decision_cursor: Some(DecisionCursor {

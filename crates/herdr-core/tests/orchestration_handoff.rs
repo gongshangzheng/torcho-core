@@ -85,6 +85,7 @@ fn write_core_state_fixture(s: &Session, workspace_id: &str) {
                 admission_id: "adm-source".into(),
             }),
             wait: None,
+            park_cause: None,
             code_writers: ["source-agent".to_string()].into_iter().collect(),
             deterministic_receipt: None,
             decision_cursor: None,

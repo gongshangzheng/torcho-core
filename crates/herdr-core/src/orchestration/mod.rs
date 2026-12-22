@@ -56,7 +56,6 @@ pub(crate) async fn subprocess_permit() -> tokio::sync::SemaphorePermit<'static>
 
 pub struct Tables {
     pub workspaces: workspace::Table,
-    pub runs: run::Table,
     pub core: core_store::CoreStore,
     pub swarm: swarm::Table,
     /// Per-repository merge serialization, shared by every merge call.
@@ -85,7 +84,6 @@ impl Default for Tables {
     fn default() -> Tables {
         Tables {
             workspaces: Default::default(),
-            runs: Default::default(),
             core: core_store::CoreStore::empty(),
             swarm: Default::default(),
             merge_locks: std::sync::Arc::new(workspace::MergeLocks::new()),
@@ -107,27 +105,13 @@ impl Tables {
             workspaces: persistence::Writer::new(dir.join(workspace::FILE))?,
             swarm: persistence::Writer::new(dir.join(swarm::FILE))?,
         };
-        let (core, runs, core_error) = match core_store::CoreStore::load(&dir) {
-            Ok(store) => match run::Table::from_executions(store.runs_by_key()) {
-                Ok(table) => (store, table, None),
-                Err(why) => {
-                    let err = crate::rpc::RpcError::new(
-                        core_store::KIND_RECOVERY_REQUIRED,
-                        format!("core-state.json runs invalid: {why}"),
-                        "stop startup in recovery barrier and inspect core-state.json",
-                    );
-                    (store, run::Table::unreadable_with(format!("core-state.json: {why}")), Some(err))
-                }
-            },
-            Err(err) => {
-                let table = run::Table::unreadable_with(err.message.clone());
-                (core_store::CoreStore::empty(), table, Some(err))
-            }
+        let (core, core_error) = match core_store::CoreStore::load(&dir) {
+            Ok(store) => (store, None),
+            Err(err) => (core_store::CoreStore::empty(), Some(err)),
         };
         let startup_error = core_error.as_ref().map(|e| e.message.clone());
         Ok(Tables {
             workspaces: workspace::Table::load(&dir.join(workspace::FILE)),
-            runs,
             core,
             swarm: swarm::Table::load(&dir.join(swarm::FILE)),
             merge_locks: std::sync::Arc::new(workspace::MergeLocks::new()),
@@ -155,13 +139,6 @@ impl Tables {
         let Some(dir) = self.dir.clone() else {
             return Ok(());
         };
-        if self.runs.unreadable.is_none() {
-            if self.runs.is_dirty() {
-                self.core.replace_runs(&self.runs.runs);
-            } else {
-                self.runs.runs = self.core.runs_by_key();
-            }
-        }
         self.core.save(&dir)
     }
 
@@ -182,11 +159,12 @@ impl Tables {
     }
 
     pub fn unreadable_tables(&self) -> Vec<String> {
-        [&self.workspaces.unreadable, &self.runs.unreadable, &self.swarm.unreadable]
-            .into_iter()
-            .flatten()
-            .cloned()
-            .collect()
+        let mut unreadable: Vec<String> =
+            [&self.workspaces.unreadable, &self.swarm.unreadable].into_iter().flatten().cloned().collect();
+        if let Some(error) = &self.core_error {
+            unreadable.push(format!("core-state.json: {}", error.message));
+        }
+        unreadable
     }
 
     pub(crate) fn hydrate_runs(&mut self) -> Result<(), crate::rpc::RpcError> {
@@ -217,16 +195,10 @@ impl Tables {
             let snapshot = self.workspaces.snapshot();
             files.workspaces.save_deferred(move || serialize(serde_json::to_vec(&snapshot)));
         }
-        if self.core_error.is_none()
-            && self.runs.unreadable.is_none()
-            && self.runs.take_dirty()
-            && let Some(dir) = &self.dir
+        if let Some(dir) = &self.dir
+            && let Err(e) = self.core.save(dir)
         {
-            let mut store = self.core.clone();
-            store.replace_runs(&self.runs.runs);
-            if let Err(e) = store.save(dir) {
-                eprintln!("core: cannot persist core-state.json: {}", e.message);
-            }
+            eprintln!("core: cannot persist core-state.json: {}", e.message);
         }
         self.save_swarm();
     }
@@ -257,7 +229,7 @@ impl Tables {
             return Err(err.clone());
         }
         let facts = run::recover::Facts { terminals, workspaces: &self.workspaces, lines, now_ms };
-        let report = run::recover::reconcile(&mut self.runs, &facts, barrier)?;
+        let report = run::recover::reconcile(&mut self.core, &facts, barrier)?;
         self.reconciled = true;
         Ok(Some(report))
     }
@@ -274,7 +246,7 @@ impl Tables {
             return Err(err.clone());
         }
         let facts = run::recover::Facts { terminals, workspaces: &self.workspaces, lines, now_ms };
-        run::recover::reconcile_machine(&mut self.runs, &facts, barrier, machine)
+        run::recover::reconcile_machine(&mut self.core, &facts, barrier, machine)
     }
 
     /// The writers, cloned so their flush can be awaited without the state lock.

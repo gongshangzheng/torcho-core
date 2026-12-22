@@ -1,6 +1,8 @@
 use super::*;
 use crate::orchestration::run::verdict::AcceptanceOutcome;
-use crate::orchestration::run::{ChainStep, ClaimScope, ClaimSnapshot, Evidence, Outcome, StepState, TaskChain, TaskRef, sample_record};
+use crate::orchestration::run::{
+    ChainStep, ClaimScope, ClaimSnapshot, Evidence, Outcome, StepState, TaskChain, TaskRef, sample_record,
+};
 use crate::terminals::{NewTerminal, Registry};
 
 fn scratch() -> std::path::PathBuf {
@@ -93,9 +95,11 @@ fn recover_is_idempotent_and_classified() {
     missing.terminal = Some("t98".into());
     missing.workspace_id = None;
 
-    let mut runs = Table::default();
-    for record in [intact, orphaned, unknown, missing] {
-        runs.put(record).expect("record");
+    let mut runs = CoreStore::empty();
+    for mut record in [intact, orphaned, unknown, missing] {
+        record.node_uuid = format!("node-{}", record.run_id);
+        record.agent_uuid = format!("agent-{}", record.run_id);
+        crate::orchestration::run::test_add_run(&mut runs, record, NodeState::Active);
     }
     let terminals = reg.terminals.clone();
     let lines = BTreeMap::new();
@@ -109,11 +113,11 @@ fn recover_is_idempotent_and_classified() {
     assert_eq!(count(&first, Class::Missing), 1);
 
     let closed = runs.get("0123456789abcdef01234561", 1).expect("orphaned");
-    assert_eq!(closed.state, NodeState::Cancelled);
+    assert_eq!(runs.run_state(closed), NodeState::Cancelled);
     assert_eq!(closed.outcome, Some(Outcome::Orphaned));
     assert!(closed.last_edge_was_a_skip());
-    assert_eq!(runs.get("0123456789abcdef01234560", 1).unwrap().state, NodeState::Active);
-    assert_eq!(runs.get("0123456789abcdef01234562", 1).unwrap().state, NodeState::Waiting);
+    assert_eq!(runs.run_state(runs.get("0123456789abcdef01234560", 1).unwrap()), NodeState::Active);
+    assert_eq!(runs.run_state(runs.get("0123456789abcdef01234562", 1).unwrap()), NodeState::Waiting);
     assert_eq!(runs.get("0123456789abcdef01234563", 1).unwrap().outcome, Some(Outcome::Missing));
 
     let second = reconcile(&mut runs, &facts, &barrier).expect("second reconcile");
@@ -132,7 +136,8 @@ fn restart_waits_unfinished_chain_without_advancing() {
     let live = live_terminal(&mut reg);
     let mut record = sample_record(NodeState::Active);
     record.terminal = Some(reg.terminals[&live].address.clone());
-    let claim = ClaimSnapshot { scope: ClaimScope::Proven, files: vec!["a.txt".into()], resources: Vec::new(), position: None };
+    let claim =
+        ClaimSnapshot { scope: ClaimScope::Proven, files: vec!["a.txt".into()], resources: Vec::new(), position: None };
     record.chain = Some(TaskChain {
         current: 1,
         completed_ms: None,
@@ -164,8 +169,8 @@ fn restart_waits_unfinished_chain_without_advancing() {
         ],
     });
     let id = record.run_id.clone();
-    let mut runs = Table::default();
-    runs.put(record).expect("record");
+    let mut runs = CoreStore::empty();
+    crate::orchestration::run::test_add_run(&mut runs, record, NodeState::Active);
     let terminals = reg.terminals.clone();
     let lines = BTreeMap::new();
     let facts = Facts { terminals: &terminals, workspaces: &workspaces, lines: &lines, now_ms: 4000 };
@@ -173,7 +178,7 @@ fn restart_waits_unfinished_chain_without_advancing() {
     let report = reconcile(&mut runs, &facts, &barrier).expect("reconcile");
     assert!(report.changed);
     let after = runs.get(&id, 1).unwrap();
-    assert_eq!(after.state, NodeState::Waiting);
+    assert_eq!(runs.run_state(after), NodeState::Waiting);
     assert_eq!(after.chain_verified_count(), 1);
     std::fs::remove_dir_all(dir).expect("clean up");
 }

@@ -86,13 +86,18 @@ fn run_json(s: &Session, run_id: &str) -> Value {
 
 fn stored_row(s: &Session, run_id: &str) -> Value {
     let file = std::fs::read(s.root.join("state/herdr-core/test/orchestration/core-state.json")).expect("core-state");
-    serde_json::from_slice::<Value>(&file).expect("core-state json")["runs"]
+    let doc = serde_json::from_slice::<Value>(&file).expect("core-state json");
+    let mut row = doc["runs"]
         .as_object()
         .expect("runs")
         .values()
         .find(|row| row["run_uuid"] == run_id)
         .unwrap_or_else(|| panic!("no stored row for {run_id}"))
-        .clone()
+        .clone();
+    if let Some(node_uuid) = row["node_uuid"].as_str() {
+        row["state"] = doc["nodes"][node_uuid]["state"].clone();
+    }
+    row
 }
 
 const CHILD: &str = r#"r() { printf '\033]7501;%s\033\\' "$1"; }; stty -echo; r state=idle; while read -r line; do r state=working; echo "FINAL-$line"; r state=done; r state=idle; done"#;
@@ -305,10 +310,7 @@ fn one_shot_roles_and_explicit_ephemeral_planner_settle_completed() {
     let repo = init_repo(&s.root.join("repo"));
     register_repo(&s, &repo);
 
-    let cases = [
-        ("executor-default", json!({"role": "executor"})),
-        ("reviewer-default", json!({"role": "reviewer"})),
-    ];
+    let cases = [("executor-default", json!({"role": "executor"})), ("reviewer-default", json!({"role": "reviewer"}))];
     for (task_id, extra) in cases {
         std::fs::create_dir_all(repo.join("src")).unwrap();
         std::fs::write(repo.join(format!("src/{task_id}.txt")), format!("{task_id}\n")).unwrap();

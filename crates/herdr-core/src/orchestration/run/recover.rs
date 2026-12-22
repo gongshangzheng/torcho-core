@@ -3,10 +3,11 @@
 
 use crate::orchestration::barrier::Barrier;
 use crate::orchestration::core_sm::{NodeEvent, NodeState, NodeWaitInfo};
+use crate::orchestration::core_store::CoreStore;
 use crate::orchestration::run::parking::park_cause;
 use crate::orchestration::run::transition::Observed;
 use crate::orchestration::run::verdict::TerminalObservation;
-use crate::orchestration::run::{Outcome, ParkCause, Run, Survival, Table, make_handover};
+use crate::orchestration::run::{Outcome, ParkCause, Run, Survival, make_handover};
 use crate::orchestration::workspace;
 use crate::rpc::RpcError;
 use crate::terminals::Terminal;
@@ -109,9 +110,10 @@ fn parent_finished(record: &Run, terminal: &Terminal, facts: &Facts<'_>) -> bool
     }
 }
 
-pub fn classify(record: &Run, facts: &Facts<'_>) -> (Class, String) {
-    if record.state.is_terminal() || record.outcome == Some(Outcome::Missing) {
-        return (Class::Intact, format!("execution {} is already {}", record.run_id, record.state.name()));
+pub fn classify(store: &CoreStore, record: &Run, facts: &Facts<'_>) -> (Class, String) {
+    let state = store.run_state(record);
+    if state.is_terminal() || record.outcome == Some(Outcome::Missing) {
+        return (Class::Intact, format!("execution {} is already {}", record.run_id, state.name()));
     }
     let Some(address) = record.terminal.as_deref() else {
         return if workspace_kept(facts, record) {
@@ -149,7 +151,7 @@ pub fn classify(record: &Run, facts: &Facts<'_>) -> (Class, String) {
     };
     let observed = TerminalObservation::from_terminal(terminal);
     if observed.exit_proven {
-        if record.state == NodeState::Verifying {
+        if state == NodeState::Verifying {
             return (
                 Class::Intact,
                 format!("terminal {address} exited with an observed fact; execution stays verifying"),
@@ -172,8 +174,8 @@ pub fn classify(record: &Run, facts: &Facts<'_>) -> (Class, String) {
     (Class::Unknown, format!("terminal {address} is live without a pid, so its program is unproven"))
 }
 
-fn wait_orphaned(runs: &mut Table, record: &Run, detail: &str, now_ms: u64) -> Result<Run, RpcError> {
-    if record.state != NodeState::Active {
+fn wait_orphaned(runs: &mut CoreStore, record: &Run, detail: &str, now_ms: u64) -> Result<Run, RpcError> {
+    if runs.run_state(record) != NodeState::Active {
         return Ok(record.clone());
     }
     let wait_info = NodeWaitInfo {
@@ -186,8 +188,8 @@ fn wait_orphaned(runs: &mut Table, record: &Run, detail: &str, now_ms: u64) -> R
     crate::orchestration::run::transition::apply(runs, &record.run_id, record.attempt, NodeEvent::Block, &observed)
 }
 
-fn wait_unknown(runs: &mut Table, record: &Run, facts: &Facts<'_>, detail: &str) -> Result<bool, RpcError> {
-    if record.state != NodeState::Active {
+fn wait_unknown(runs: &mut CoreStore, record: &Run, facts: &Facts<'_>, detail: &str) -> Result<bool, RpcError> {
+    if runs.run_state(record) != NodeState::Active {
         return Ok(false);
     }
     let terminal = terminal_for(facts, record.terminal.as_deref());
@@ -212,7 +214,7 @@ pub struct PendingOrphanRelease {
     pub park_wrote: bool,
 }
 
-fn wait_unfinished_chain(runs: &mut Table, record: &Run, facts: &Facts<'_>) -> Result<(String, bool), RpcError> {
+fn wait_unfinished_chain(runs: &mut CoreStore, record: &Run, facts: &Facts<'_>) -> Result<(String, bool), RpcError> {
     let verified = record.chain_verified_count();
     let total = record.chain.as_ref().map_or(0, |chain| chain.steps.len());
     let wait_info = NodeWaitInfo {
@@ -229,29 +231,29 @@ fn wait_unfinished_chain(runs: &mut Table, record: &Run, facts: &Facts<'_>) -> R
 }
 
 pub fn plan_reconcile(
-    runs: &mut Table,
+    runs: &mut CoreStore,
     facts: &Facts<'_>,
     barrier: &Barrier,
     only_machine: Option<&str>,
 ) -> Result<(Report, Vec<PendingOrphanRelease>), RpcError> {
     let mut report = Report::default();
     let mut pending_orphans = Vec::new();
-    for record in runs.runs.values().cloned().collect::<Vec<_>>() {
+    for record in runs.runs().values().cloned().collect::<Vec<_>>() {
         if let Some(machine) = only_machine
             && record.machine.as_deref() != Some(machine)
         {
             continue;
         }
-        let (class, detail) = classify(&record, facts);
+        let state = runs.run_state(&record);
+        let (class, detail) = classify(runs, &record, facts);
         let (action, changed) = match class {
             Class::Intact => {
-                if record.state == NodeState::Active
-                    && record.chain.as_ref().is_some_and(|chain| chain.completed_ms.is_none())
+                if state == NodeState::Active && record.chain.as_ref().is_some_and(|chain| chain.completed_ms.is_none())
                 {
                     wait_unfinished_chain(runs, &record, facts)?
                 } else {
                     let mut stamped = false;
-                    if record.state == NodeState::Verifying
+                    if state == NodeState::Verifying
                         && terminal_for(facts, record.terminal.as_deref())
                             .is_some_and(|t| parent_finished(&record, t, facts))
                         && (record.parent_exited_ms.is_none() || record.handover.is_none())
@@ -271,20 +273,17 @@ pub fn plan_reconcile(
                 }
             }
             Class::Deferred => (
-                format!(
-                    "left untouched: {} line is not yet known",
-                    record.machine.as_deref().unwrap_or_default()
-                ),
+                format!("left untouched: {} line is not yet known", record.machine.as_deref().unwrap_or_default()),
                 false,
             ),
             Class::Orphaned => {
                 let already_waiting =
-                    record.state == NodeState::Waiting && record.park_cause == Some(ParkCause::OrphanedObserved);
+                    state == NodeState::Waiting && runs.run_park_cause(&record) == Some(ParkCause::OrphanedObserved);
                 let (parked, park_wrote) = if already_waiting {
                     (record.clone(), false)
                 } else {
                     let updated = wait_orphaned(runs, &record, &detail, facts.now_ms)?;
-                    let wrote = updated.state != record.state;
+                    let wrote = runs.run_state(&updated) != state;
                     (updated, wrote)
                 };
                 if barrier.is_set() {
@@ -313,14 +312,14 @@ pub fn plan_reconcile(
                 }
             }
             Class::Unknown => {
-                if record.state == NodeState::Waiting {
+                if state == NodeState::Waiting {
                     ("already waiting for authority".to_string(), false)
                 } else {
                     let moved = wait_unknown(runs, &record, facts, &detail)?;
                     let msg = if moved {
                         "moved to waiting (needs_authority)".to_string()
                     } else {
-                        format!("unknown observed while in {}", record.state.name())
+                        format!("unknown observed while in {}", state.name())
                     };
                     (msg, moved)
                 }
@@ -346,7 +345,7 @@ pub fn plan_reconcile(
 }
 
 pub fn finish_orphaned(
-    runs: &mut Table,
+    runs: &mut CoreStore,
     workspaces: &crate::orchestration::workspace::Table,
     report: &mut Report,
     pending: PendingOrphanRelease,
@@ -386,24 +385,25 @@ pub fn finish_orphaned(
         NodeEvent::Cancel,
         &observed,
     )?;
+    let closed_state = runs.run_state(&closed);
     report.changed = true;
     report.verdicts.push(Verdict {
         run_id: pending.run_id,
         attempt: pending.attempt,
         class: pending.class,
         detail: pending.detail,
-        action: format!("cancelled into {} with outcome {:?}", closed.state.name(), closed.outcome),
+        action: format!("cancelled into {} with outcome {:?}", closed_state.name(), closed.outcome),
         changed: true,
     });
     Ok(())
 }
 
-pub fn reconcile(runs: &mut Table, facts: &Facts<'_>, barrier: &Barrier) -> Result<Report, RpcError> {
+pub fn reconcile(runs: &mut CoreStore, facts: &Facts<'_>, barrier: &Barrier) -> Result<Report, RpcError> {
     reconcile_where(runs, facts, barrier, None)
 }
 
 pub fn reconcile_machine(
-    runs: &mut Table,
+    runs: &mut CoreStore,
     facts: &Facts<'_>,
     barrier: &Barrier,
     machine: &str,
@@ -412,7 +412,7 @@ pub fn reconcile_machine(
 }
 
 fn reconcile_where(
-    runs: &mut Table,
+    runs: &mut CoreStore,
     facts: &Facts<'_>,
     barrier: &Barrier,
     only_machine: Option<&str>,

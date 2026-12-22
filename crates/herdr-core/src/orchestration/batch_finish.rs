@@ -86,9 +86,7 @@ pub fn observe_terminal_finish(
         .finished_ms
         .unwrap_or(now_ms)
         .saturating_sub(terminal.program_started_ms.unwrap_or(terminal.created_ms));
-    let output_summary = output
-        .map(|text| bounded_redacted_summary(&text))
-        .filter(|text| !text.trim().is_empty());
+    let output_summary = output.map(|text| bounded_redacted_summary(&text)).filter(|text| !text.trim().is_empty());
     if is_cmd {
         let (result_outcome, failure_reason) = if reason == "killed" {
             ("cancelled", Some("cancelled".to_string()))
@@ -119,16 +117,10 @@ pub fn observe_terminal_finish(
                     &NodeTransitionContext { deterministic_receipt: Some(receipt), ..Default::default() },
                 )
             }
-            "cancelled" => st.orchestration.core.tx_node_event(
-                &node_uuid,
-                NodeEvent::Cancel,
-                &NodeTransitionContext::default(),
-            ),
-            _ => st.orchestration.core.tx_node_event(
-                &node_uuid,
-                NodeEvent::Fail,
-                &NodeTransitionContext::default(),
-            ),
+            "cancelled" => {
+                st.orchestration.core.tx_node_event(&node_uuid, NodeEvent::Cancel, &NodeTransitionContext::default())
+            }
+            _ => st.orchestration.core.tx_node_event(&node_uuid, NodeEvent::Fail, &NodeTransitionContext::default()),
         };
         if applied.is_err() {
             if let Some(row) = st.orchestration.core.state_mut().nodes.get_mut(&node_uuid) {
@@ -137,8 +129,8 @@ pub fn observe_terminal_finish(
                     "cancelled" => NodeState::Cancelled,
                     _ => NodeState::Failed,
                 };
-                row.deterministic_receipt = (result_outcome == "succeeded")
-                    .then(|| format!("exit_code=0 duration_ms={duration_ms}"));
+                row.deterministic_receipt =
+                    (result_outcome == "succeeded").then(|| format!("exit_code=0 duration_ms={duration_ms}"));
                 row.revision = row.revision.saturating_add(1);
             }
         }
@@ -150,17 +142,12 @@ pub fn observe_terminal_finish(
         if result_outcome == "succeeded"
             && let Some(workspace_path) = workspace_path
         {
-            actions.verify.push(VerifyBatchNode {
-                scope: scope.clone(),
-                node_uuid: node_uuid.clone(),
-                workspace_path,
-            });
+            actions.verify.push(VerifyBatchNode { scope: scope.clone(), node_uuid: node_uuid.clone(), workspace_path });
         }
         let _ = st.orchestration.save_core_state();
         return actions;
     }
-    let observed_exit =
-        terminal.state == "finished" && terminal.exit_code == Some(0) && terminal.signal.is_none();
+    let observed_exit = terminal.state == "finished" && terminal.exit_code == Some(0) && terminal.signal.is_none();
     if node.state == NodeState::Active {
         if observed_exit {
             let _ = st.orchestration.core.tx_node_event(
@@ -178,20 +165,11 @@ pub fn observe_terminal_finish(
                 .and_then(|id| st.orchestration.workspaces.workspaces.get(id))
                 .map(|workspace| workspace.path.clone())
         {
-            actions.verify.push(VerifyBatchNode {
-                scope: scope.clone(),
-                node_uuid: node_uuid.clone(),
-                workspace_path,
-            });
+            actions.verify.push(VerifyBatchNode { scope: scope.clone(), node_uuid: node_uuid.clone(), workspace_path });
         }
     }
-    let node_terminal = st
-        .orchestration
-        .core
-        .state()
-        .nodes
-        .get(&node_uuid)
-        .is_some_and(|node| node.state.is_terminal());
+    let node_terminal =
+        st.orchestration.core.state().nodes.get(&node_uuid).is_some_and(|node| node.state.is_terminal());
     if node_terminal {
         release_queue_head(st, &scope, item.agent_uuid.as_deref(), &node_uuid, &mut actions);
     }
@@ -212,14 +190,7 @@ pub fn release_queue_head(
     if head.node_uuid != node_uuid {
         return;
     }
-    let node_revision = st
-        .orchestration
-        .core
-        .state()
-        .nodes
-        .get(node_uuid)
-        .map(|node| node.revision)
-        .unwrap_or(0);
+    let node_revision = st.orchestration.core.state().nodes.get(node_uuid).map(|node| node.revision).unwrap_or(0);
     let _ = st.orchestration.core.tx_queue_removal_or_head_ended(QueueRemovalTx {
         node_uuid: node_uuid.to_string(),
         expected_node_revision: node_revision,
@@ -240,20 +211,32 @@ pub fn release_queue_head(
 }
 
 pub async fn verify_node(core: Arc<crate::runtime::Core>, job: VerifyBatchNode) {
-    let (run_uuid, acceptance) = {
+    let (run_uuid, bound_attempt, acceptance) = {
         let st = core.lock();
         let state = st.orchestration.core.state();
-        let current_attempt = state.nodes.get(&job.node_uuid).map(|node| node.attempt).unwrap_or(0);
+        let Some(node) = state.nodes.get(&job.node_uuid) else {
+            eprintln!("core: cannot verify node {}: node is missing", job.node_uuid);
+            return;
+        };
+        if node.state != NodeState::Verifying {
+            eprintln!(
+                "core: cannot verify node {}: node is {} rather than verifying",
+                job.node_uuid,
+                node.state.name()
+            );
+            return;
+        }
         let run = state
             .runs
             .values()
-            .filter(|run| run.node_uuid == job.node_uuid && run.attempt == current_attempt)
+            .filter(|run| run.node_uuid == job.node_uuid && run.attempt == node.attempt)
             .max_by_key(|run| run.attempt)
             .cloned();
-        match run {
-            Some(run) => (Some(run.run_id.clone()), run.acceptance.clone()),
-            None => (None, Vec::new()),
-        }
+        let Some(run) = run else {
+            eprintln!("core: cannot verify node {} attempt {}: no bound run record", job.node_uuid, node.attempt);
+            return;
+        };
+        (run.run_id.clone(), node.attempt, run.acceptance.clone())
     };
     let commands: Vec<crate::orchestration::report::DeclaredCommand> = acceptance
         .iter()
@@ -275,45 +258,51 @@ pub async fn verify_node(core: Arc<crate::runtime::Core>, job: VerifyBatchNode) 
         let mut st = core.lock();
         let now = crate::runtime::now_ms();
         let scope = &job.scope;
-        let item = st
-            .orchestration
-            .core
-            .state()
-            .batches
-            .get(scope)
-            .ok()
-            .cloned()
-            .and_then(|record| record.items.iter().find(|item| item.node_uuid.as_deref() == Some(job.node_uuid.as_str())).cloned());
-        let commit = crate::orchestration::git::verify_commit_blocking(
-            std::path::Path::new(&job.workspace_path),
-            "HEAD",
-        )
-        .unwrap_or_default();
-        if let Some(run_uuid) = run_uuid.as_deref()
-            && let Some(mut run) = st.orchestration.core.state().runs.get(run_uuid).cloned()
-        {
-            crate::orchestration::report::record_acceptance(&mut run, &commit, &outcomes, now);
-            run.verify = Some(crate::orchestration::run::VerifyRecord {
-                commit: commit.clone(),
-                summary: failure_reason.clone().unwrap_or_default(),
-                entered_ms: Some(now),
-                notified_ms: None,
-            });
-            run.history.push(crate::orchestration::run::Edge {
-                event: if success { NodeEvent::VerificationPassed } else { NodeEvent::Fail },
-                from: Some(NodeState::Verifying),
-                to: if success { NodeState::Completed } else { NodeState::Failed },
-                skip: false,
-                ms: now,
-                note: failure_reason.clone().unwrap_or_default(),
-                basis: String::new(),
-            });
-            run.state = if success { NodeState::Completed } else { NodeState::Failed };
-            run.wait = None;
-            run.park_cause = None;
-            run.updated_ms = now;
-            let _ = st.orchestration.core.put_run(run.clone());
-            let _ = st.orchestration.runs.put(run);
+        let Some(node) = st.orchestration.core.state().nodes.get(&job.node_uuid).cloned() else {
+            return;
+        };
+        if node.attempt != bound_attempt || node.state != NodeState::Verifying {
+            eprintln!(
+                "core: cannot finish verification for run {run_uuid}: node {} moved to {} attempt {}",
+                job.node_uuid,
+                node.state.name(),
+                node.attempt
+            );
+            return;
+        }
+        let Some(mut run) = st.orchestration.core.state().runs.get(&run_uuid).cloned() else {
+            return;
+        };
+        if run.node_uuid != job.node_uuid || run.attempt != bound_attempt || run.acceptance != acceptance {
+            eprintln!("core: cannot finish verification for {run_uuid}: bound run changed");
+            return;
+        }
+        let item = st.orchestration.core.state().batches.get(scope).ok().cloned().and_then(|record| {
+            record.items.iter().find(|item| item.node_uuid.as_deref() == Some(job.node_uuid.as_str())).cloned()
+        });
+        let commit =
+            crate::orchestration::git::verify_commit_blocking(std::path::Path::new(&job.workspace_path), "HEAD")
+                .unwrap_or_default();
+        crate::orchestration::report::record_acceptance(&mut run, &commit, &outcomes, now);
+        run.verify = Some(crate::orchestration::run::VerifyRecord {
+            commit: commit.clone(),
+            summary: failure_reason.clone().unwrap_or_default(),
+            entered_ms: Some(now),
+            notified_ms: None,
+        });
+        run.history.push(crate::orchestration::run::Edge {
+            event: if success { NodeEvent::VerificationPassed } else { NodeEvent::Fail },
+            from: Some(NodeState::Verifying),
+            to: if success { NodeState::Completed } else { NodeState::Failed },
+            skip: false,
+            ms: now,
+            note: failure_reason.clone().unwrap_or_default(),
+            basis: String::new(),
+        });
+        run.updated_ms = now;
+        if let Err(error) = st.orchestration.core.put_run(run) {
+            eprintln!("core: cannot record verification for {run_uuid}: {}", error.message);
+            return;
         }
         let event = if success { NodeEvent::VerificationPassed } else { NodeEvent::Fail };
         let ctx = if success {
@@ -321,10 +310,11 @@ pub async fn verify_node(core: Arc<crate::runtime::Core>, job: VerifyBatchNode) 
         } else {
             NodeTransitionContext::default()
         };
-        let _ = st.orchestration.core.tx_node_event(&job.node_uuid, event, &ctx);
-        if !success
-            && let Some(mut result) = st.orchestration.core.deterministic_result(&job.node_uuid).cloned()
-        {
+        if let Err(error) = st.orchestration.core.tx_node_event(&job.node_uuid, event, &ctx) {
+            eprintln!("core: cannot transition node {}: {}", job.node_uuid, error.message);
+            return;
+        }
+        if !success && let Some(mut result) = st.orchestration.core.deterministic_result(&job.node_uuid).cloned() {
             result.outcome = "failed".into();
             result.failure_reason = failure_reason;
             st.orchestration.core.set_deterministic_result(&job.node_uuid, result);

@@ -17,10 +17,8 @@ fn torcho_json(s: &common::Session, args: &[&str]) -> Value {
 
 fn scratch_workspace(s: &common::Session) -> String {
     let repo = common::orchestration::scratch_repo_with_tspec(&s.root);
-    let created = torcho_json(
-        s,
-        &["--json", "workspace", "create", &repo.display().to_string(), "w1", "branch/w1", "HEAD"],
-    );
+    let created =
+        torcho_json(s, &["--json", "workspace", "create", &repo.display().to_string(), "w1", "branch/w1", "HEAD"]);
     created["workspace_id"].as_str().expect("workspace id").to_string()
 }
 
@@ -35,16 +33,21 @@ fn cmd_dispatch_creates_one_run_with_independent_identities_and_acceptance_evide
     }]);
     let dispatched = torcho_json(
         &s,
-        &["--json", "dispatch", &s.root.join("repo").display().to_string(), "req-unified", "--items", &items.to_string()],
+        &[
+            "--json",
+            "dispatch",
+            &s.root.join("repo").display().to_string(),
+            "req-unified",
+            "--items",
+            &items.to_string(),
+        ],
     );
     let item = &dispatched["items"][0];
     let run_uuid = item["run_uuid"].as_str().expect("run_uuid on dispatch item").to_string();
     let node_uuid = item["node_uuid"].as_str().expect("node_uuid").to_string();
     assert_ne!(run_uuid, node_uuid);
-    let mut agent_uuid = String::new();
-
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
-    loop {
+    let agent_uuid = loop {
         let view = torcho_json(&s, &["--json", "get", &run_uuid]);
         if view["state"] == "completed" {
             assert_eq!(view["run_uuid"], run_uuid.as_str());
@@ -52,12 +55,11 @@ fn cmd_dispatch_creates_one_run_with_independent_identities_and_acceptance_evide
             let view_agent = view["agent_uuid"].as_str().expect("agent_uuid").to_string();
             assert_ne!(view_agent, run_uuid);
             assert_ne!(view_agent, node_uuid);
-            agent_uuid = view_agent;
-            break;
+            break view_agent;
         }
         assert!(std::time::Instant::now() < deadline, "cmd did not complete: {view}");
         std::thread::sleep(Duration::from_millis(150));
-    }
+    };
     let core = s.root.join("state/herdr-core/test/orchestration/core-state.json");
     let doc: Value = serde_json::from_slice(&std::fs::read(core).expect("core-state")).expect("core json");
     assert_eq!(doc["format_version"], 4);
@@ -142,6 +144,7 @@ fn get_and_wait_project_pending_decisions_and_reject_identity_aliases() {
     assert_eq!(wait["decision_pending"]["question_id"], "q1", "{wait}");
     let alias_node = conn.call(5, "run.get", json!({"run_id": "node1", "attempt": 1}));
     assert_eq!(alias_node["error"]["data"]["kind"], "not_found", "{alias_node}");
-    let alias_agent = conn.call(6, "run.kill", json!({"run_id": "agent1", "attempt": 1, "coordinator_token": COORDINATOR}));
+    let alias_agent =
+        conn.call(6, "run.kill", json!({"run_id": "agent1", "attempt": 1, "coordinator_token": COORDINATOR}));
     assert_eq!(alias_agent["error"]["data"]["kind"], "not_found", "{alias_agent}");
 }

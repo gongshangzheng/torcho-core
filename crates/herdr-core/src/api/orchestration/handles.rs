@@ -73,6 +73,7 @@ mod tests {
                     attempt: 0,
                     queue_reservation: None,
                     wait: None,
+                    park_cause: None,
                     code_writers: Default::default(),
                     deterministic_receipt: None,
                     decision_cursor: None,
