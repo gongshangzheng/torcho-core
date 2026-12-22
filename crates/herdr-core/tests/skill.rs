@@ -74,6 +74,7 @@ fn the_torcho_stub_is_a_valid_skill_pointing_to_torcho_skill() {
         "torcho kill",
         "torcho report",
         "graph.list",
+        "torcho agent ls --children",
         "torcho dispatch",
         "torcho decision tree-put",
         "torcho group create",
@@ -87,7 +88,7 @@ fn the_torcho_stub_is_a_valid_skill_pointing_to_torcho_skill() {
         "torcho recover",
         "torcho config",
         "torcho authority",
-        "torcho agent",
+        "torcho agent list",
         "torcho id",
         "torcho swarm",
         "torcho role",
@@ -207,7 +208,7 @@ fn supervision_manual_documents_minimal_state_machine_actions() {
     ] {
         assert!(SKILL.contains(needle), "model-facing manual misses {needle:?}");
     }
-    for forbidden in ["torcho recover", "torcho agent", "torcho swarm", "torcho role"] {
+    for forbidden in ["torcho recover", "torcho agent list", "torcho swarm", "torcho role"] {
         assert!(!SKILL.contains(forbidden), "model-facing manual leaks {forbidden:?}");
     }
     for needle in ["--all", "--lines all", "--max-width 0", "--full"] {
@@ -309,7 +310,7 @@ fn model_facing_manuals_omit_operator_commands() {
     for doc in [SKILL, stub] {
         for forbidden in [
             "torcho recover",
-            "torcho agent",
+            "torcho agent list",
             "torcho swarm",
             "torcho role",
             "torcho decide",
@@ -359,6 +360,32 @@ fn supervision_manual_documents_batch_reads_dispatch_and_exit_codes() {
     assert!(!stub.contains("Retry"), "torcho stub keeps retired Retry semantics out");
     assert!(!stub.contains("lease."), "torcho stub keeps retired lease.* methods out");
 }
+
+#[test]
+fn agent_ls_manual_and_openrpc_schema_have_child_scope_without_full() {
+    let stub = include_str!("../../../skills/torcho/SKILL.md");
+    for needle in ["torcho agent ls --children", "agent.list"] {
+        assert!(SKILL.contains(needle), "supervision manual misses {needle:?}");
+    }
+    assert!(stub.contains("torcho agent ls --children"), "stub misses agent ls child listing");
+    assert!(SKILL.contains("torcho ls"), "manual keeps Run-level ls documented");
+    let schema: Value = serde_json::from_str(include_str!("../../../schema/hc.openrpc.json")).unwrap();
+    let method = schema["methods"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["name"] == "agent.list")
+        .expect("agent.list is registered in OpenRPC schema");
+    let names: BTreeSet<&str> =
+        method["params"].as_array().unwrap().iter().filter_map(|p| p["name"].as_str()).collect();
+    for required in ["children", "all", "workspace", "parent", "run", "caller", "coordinator_token", "run_capability"] {
+        assert!(names.contains(required), "agent.list params miss {required}: {names:?}");
+    }
+    for forbidden in ["full", "parent_agent_uuid", "run_id"] {
+        assert!(!names.contains(forbidden), "agent.list params must not contain {forbidden}");
+    }
+}
+
 #[test]
 fn torcho_manuals_keep_record_reclaim_separate_from_worktree_removal() {
     for needle in ["worktree ownership", "never bypass the state machine with raw worktree changes"] {

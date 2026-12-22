@@ -1,0 +1,96 @@
+#+TITLE: orchestration/agent-list Spec Delta
+
+* Purpose
+
+为 ~torcho~ 提供面向 Agent 实体的直接子代理只读列表：产品命令为 ~torcho agent ls~，唯一后端 RPC 为 ~agent.list~。列表以 ~CoreStore~ 的 ~AgentRow~（权威 ~agent_uuid~、~handle~、~state~、~parent_agent_uuid~、~worktree_uuid~、~terminal_address~）为数据源，把调用者身份解析与作用域授权绑定在现有凭据与终端归属机制上，输出默认精简表格或精简 JSON，并只对已授权且绑定工作树的被列出代理执行有界、与复用资格解耦的 HEAD 提交观察。它不替代或修改面向 Run 与复用推荐的顶层 ~torcho ls~ / ~run.list~。
+
+* ADDED Requirements
+
+** Requirement: torcho agent ls is a dedicated child-list surface without aliases or --full
+~torcho~ SHALL 提供 ~agent~ 命令组，其 ~ls~ 子命令支持布尔选项 ~--children~、~--all~、~--workspace~、~--parent~、~--run~。默认与显式 ~--children~ 的查询范围完全相同：仅列调用者的直接子代理；~--children~ 可与 ~--all~ 及任意显示字段选项组合。命令 SHALL NOT 提供 ~--full~、接受任意父代理 UUID 的过滤参数、历史兼容别名（如 ~torcho agent list~）或旧输出回退；~hc~ 二进制 SHALL NOT 挂载 ~agent~ 命令。后端 SHALL 注册唯一 RPC ~agent.list~，CLI 每次执行恰好调用一次该 RPC；客户端参数校验失败时 SHALL NOT 发出 RPC。RPC ~agent.list~ 的参数 schema SHALL NOT 包含 ~full~ 属性。
+
+*** Scenario: agent ls is listed and retired aliases fail
+- *WHEN* 用户读取 ~torcho --help~ 与 ~torcho agent ls --help~，或运行 ~torcho agent list~、~hc agent ls~
+- *THEN* ~torcho~ 帮助包含 ~agent~ 条目且 ~torcho agent ls --help~ 列出 ~--children~、~--all~、~--workspace~、~--parent~、~--run~ 而不含 ~--full~；~torcho agent list~ 与 ~hc agent ls~ 以未知子命令非零退出
+
+*** Scenario: --full is rejected locally without an RPC or core start
+- *WHEN* 在隔离 core 未启动的情况下运行 ~torcho agent ls --full~ 或 ~torcho agent ls --children --full~
+- *THEN* CLI 以 clap 未知参数错误非零退出，stderr 指向 ~--full~ 且不是连接失败，隔离 core 保持未运行
+
+** Requirement: Caller identity is resolved and authorized by verified credentials only
+~agent.list~ SHALL 仅接受两类已验证凭据确定调用者作用域，~caller~ 仅作归属提示、SHALL NOT 单独或部分决定作用域：非空 ~run_capability~ 必须经 ~identity::owns~（含 ~run_generation~）匹配非终态 ~Run~，失败即 ~role_denied~ 且不降级，成功则解析所属 ~AgentRow~（~run_id~、终端地址或批次绑定），解析失败亦 ~role_denied~；否则 ~coordinator_token~ 经 ~identity::coordinator~ 验证通过时作用域为根代理（~parent_agent_uuid~ 为 ~None~）。代理调用者结果 SHALL 只含 ~parent_agent_uuid == Some(caller_agent_uuid)~ 的直接子代理，协调者只含根代理；请求结构 SHALL NOT 含目标父代理参数，未声明的额外 JSON 键 SHALL NOT 改变作用域。
+
+*** Scenario: Direct children filter excludes grandchildren siblings and strangers
+- *WHEN* 已授权父代理 P 的运行能力环境（~TORCHO_LEASE_TOKEN~ 与 ~TORCHO_LEASE_GENERATION~ 经 ~identity::owns~ 校验通过）运行 ~torcho agent ls --children --json~，且 core 中同时存在 P 的两个子代理、一个孙代代理和另一父代理的子代理
+- *THEN* 返回结果恰好只有 P 的两个直接子代理，不包含孙代或他人子代理
+
+*** Scenario: Unresolved or unauthenticated caller fails closed instead of listing all
+- *WHEN* 进程在无有效凭据（无 ~HC_TERMINAL_ID~ 或仅有匹配某代理终端的 ~HC_TERMINAL_ID~/~caller~、伪造或失效协调者令牌）下运行 ~torcho agent ls~（含 ~--all~），或通过 RPC 传入 ~caller~ 单独凭据、错误 ~run_generation~ 或缺失代次、终态 ~Run~ 的令牌、无法解析到 ~AgentRow~ 的合法令牌、伪造 ~run_capability~（即使同时提供有效协调者令牌）
+- *THEN* 调用返回 ~role_denied~ 且 CLI 非零退出，stdout 不含任何代理行
+
+*** Scenario: --parent flag never acts as a target parent filter
+- *WHEN* 已授权调用者运行 ~torcho agent ls --children --parent <其他代理的 UUID>~
+- *THEN* ~--parent~ 作为布尔显示开关不接受位置值，clap 以多余位置参数非零拒绝且不发 RPC；若只传 ~--parent~ 则仍只返回调用者自己的直接子代理并追加父代理显示列
+
+*** Scenario: Coordinator lists root children and caller hint never overrides credential scope
+- *WHEN* 持有有效协调者令牌的调用方请求 ~agent.list~ 或运行 ~torcho agent ls --children~（分别带空 ~caller~、伪造 ~caller~ 或某个子代理父代理的终端地址 ~caller~）
+- *THEN* 各次均只返回 ~parent_agent_uuid~ 为空的根代理（默认不含已结束根代理），不返回某个代理的子代理或全部代理
+
+*** Scenario: Run capability resolves the owning agent even when run_id differs from agent_uuid
+- *WHEN* 一个 ~AgentRow.agent_uuid~ 与其运行 ~Run.run_id~ 不相等、且二者通过终端地址或批次绑定关联时，调用方出示该运行真实的 ~run_capability~ 与 ~run_generation~ 调用 ~agent.list~（同时携带他人 ~caller~ 或协调者令牌，且存在以 ~run_id~ 字符串为 ~parent_agent_uuid~ 的干扰 Agent 行）
+- *THEN* 服务端识别该 ~AgentRow~ 为调用者并只返回其直接子代理，既不把 ~run_id~ 当作父代理 ~agent_uuid~ 匹配，也不采用 ~caller~ 或回退到协调者根代理全集
+
+** Requirement: --all includes ended direct children without relaxing caller scope
+默认（含显式 ~--children~ 不带 ~--all~）SHALL 只列出 ~!state.is_terminal()~ 的直接子代理；当被该默认规则隐藏的范围内子代理数 ~n > 0~ 时，结果 SHALL 携带 ~"hidden": n~，人读输出末尾追加一行 ~<n> hidden (--all)~，~n == 0~ 时不携带 ~hidden~。传入 ~--all~ 后 SHALL 额外纳入 ~state.is_terminal()~（当前为 ~Retired~）的直接子代理，且不携带 ~hidden~。~--all~ 在任何情况下 SHALL NOT 改变或扩大调用者范围。
+
+*** Scenario: --all boundary keeps caller scope while including retired children
+- *WHEN* 调用者 P 下有活跃直接子代理、~Retired~ 直接子代理，以及属于其他父代理的 ~Retired~ 代理和 P 的 ~Retired~ 孙代，分别运行 ~torcho agent ls --children --json~ 与 ~torcho agent ls --children --all --json~
+- *THEN* 前者只含活跃直接子代理并报告 ~hidden: 1~，后者含活跃与 ~Retired~ 直接子代理且无 ~hidden~ 字段，两者都不含其他父代理的子代理或孙代
+
+** Requirement: Default human and JSON rows are compact handle-first projections
+TTY 且未传 ~--json~ 时 ~torcho agent ls~ SHALL 输出对齐表格，空列表也输出表头，默认列依次为 ~HANDLE~（~AgentRow.handle~）、~ROLE~（关联最新 ~Run.work_role~/~role~、批次项 ~effective.role~ 或终端 ~torcho.role~，缺失 ~-~）、~STATE~（~state.name()~）、~COMMIT~ 与 ~TITLE~（绑定工作树 HEAD 短哈希与 subject，缺失 ~-~）。管道或 ~--json~ 时 SHALL 输出精简 JSON（~agents~ 数组与非零 ~hidden~），每行默认恰含 ~handle~、~role~、~state~、~commit~、~title~（缺失 ~null~）。默认输出 SHALL NOT 含裸/截断 UUID、~run_id~、~rounds~、~final_text~ 或完整对象。
+
+*** Scenario: TTY table renders header short handles role state commit and subject
+- *WHEN* 在真实 PTY 中由已授权调用者运行 ~torcho agent ls --children~，列出代理具有 ~AgentRow.handle~、工作角色、状态和真实 HEAD 提交
+- *THEN* 首行表头含 ~HANDLE~、~ROLE~、~STATE~、~COMMIT~、~TITLE~，数据行含对应代理短句柄、角色、状态、HEAD 短哈希与提交标题，且输出不含任何代理 UUID 或 ~run_id~ 字符串
+
+*** Scenario: JSON default has exact keys and omits full records
+- *WHEN* 调用方通过管道或 ~--json~ 运行 ~torcho agent ls --children~
+- *THEN* 每个 ~agents~ 元素的键集合恰好为 ~commit,handle,role,state,title~，顶层不含完整对象字段，未选显示选项时不含 ~workspace~、~parent~、~run~ 键
+
+*** Scenario: Empty child list keeps header and compact shape
+- *WHEN* 调用者没有任何直接子代理（或被默认状态过滤清空且 hidden 处理按契约报告）时分别运行 TTY 人读与 ~--json~
+- *THEN* TTY 输出仍含 ~HANDLE~ 表头，~--json~ 输出含 ~agents: []~，两者均成功退出
+
+** Requirement: Extra field options compose additively and use authoritative handles
+~--workspace~、~--parent~、~--run~ 显式布尔选项 SHALL 只按固定顺序向默认列后追加选中的 ~WORKSPACE~/~PARENT~/~RUN~ 列与对应 JSON 键（选中无值为 ~null~/~-~，未选不出现），不改变行集合与顺序：~workspace~ 取绑定工作区的 ~name~，~parent~ 取 ~parent_agent_uuid~ 对应 ~AgentRow.handle~，~run~ 取关联的权威 ~NodeRow.handle~（队首 ~node_queue~、最新批次项 ~node_uuid~ 或关联 ~Run.run_id~ 顺序解析）。三者均 SHALL NOT 回退为 UUID 或其前缀。
+
+*** Scenario: Workspace parent and run options compose without leaking UUIDs
+- *WHEN* 运行 ~torcho agent ls --children --run --parent --workspace~（乱序给出选项）的 TTY 与 ~--json~ 输出
+- *THEN* 人读列顺序固定为默认五列后接 ~WORKSPACE~、~PARENT~、~RUN~，JSON 每行仅额外含 ~workspace~、~parent~、~run~ 三键；父代理与工作区显示为句柄/名称而非裸 UUID，~run~ 为权威节点短句柄
+
+*** Scenario: Run option never substitutes a truncated UUID
+- *WHEN* 一个被列出的代理没有任何带 ~Node.handle~ 的关联节点时传 ~--run~
+- *THEN* 该行的 ~run~ 在 JSON 中为 ~null~、在人读中为 ~-~，不出现 ~run_id~ 或 ~node_uuid~ 的前缀片段
+
+** Requirement: Commit observation is bounded read-only and decoupled from reuse eligibility
+HEAD 观察 SHALL 只作用于调用者范围与 ~--all~ 过滤后实际列出且绑定了已登记工作区路径的代理，与 ~Idle~、租约唯一性或复用资格无关（~Active~、~Idle~、~Retired~ 同等观察）。每行 SHALL 仅经 ~run_git_with_timeout~ 运行一条 ~git log -1 --format=%h%x00%s~（超时上限 5 秒），不做历史窗口、~git status~ 或目录扫描；无绑定、路径非 Git、无提交或 git 失败/超时时 ~commit~ 与 ~title~ SHALL 为 ~null~/~-~ 且不写入错误文本。~agent.list~ SHALL 为纯只读，不修改 core 状态、租约或复用结果。
+
+*** Scenario: Active idle and retired children with worktrees show real HEAD commit and title
+- *WHEN* 一个 ~Active~ 子代理、一个不满足复用唯一租约/写域条件的 ~Idle~ 子代理和一个 ~--all~ 下的 ~Retired~ 子代理各自绑定真实 Git 工作树并各有不同的 HEAD 提交，调用方查询列表（~--all~ 含结束代理）
+- *THEN* 三者分别显示其工作树当前真实的 HEAD 短哈希与对应提交 subject，与 ~git rev-parse --short HEAD~ 和 ~git log -1 --format=%s~ 一致
+
+*** Scenario: Unbound non-git and unborn worktrees report explicit missing commit
+- *WHEN* 被列出的代理分别处于：~worktree_uuid~ 为空；绑定的工作区路径已被删除或只是普通非 Git 目录；绑定的工作区是尚无首次提交的空 Git 仓库
+- *THEN* 这些行的 ~commit~ 与 ~title~ 在 JSON 中为 ~null~、在人读中为 ~-~，不含 ~git_failed~、~fatal~ 或路径错误字符串
+
+*** Scenario: Listing has zero write side effects and preserves reuse behavior
+- *WHEN* 在含活跃/空闲/已结束代理和租约绑定的隔离 core 上记录 ~core-state.json~ 字节及既有 ~run.list~（含路径推荐参数）响应，执行多次不同选项的 ~agent ls~ / ~agent.list~ 后再次读取
+- *THEN* ~core-state.json~ 字节、工作区绑定和两次 ~run.list~ 响应完全一致，且现有复用准入测试保持通过
+
+** Requirement: Manual schema and generated docs describe the new surface
+~torcho --skill~ 监督手册、可安装技能桩 ~skills/torcho/SKILL.md~ 与 OpenRPC schema ~schema/hc.openrpc.json~ SHALL 同步覆盖 ~torcho agent ls --children~ 与 ~agent.list~。手册 SHALL 区分 ~torcho agent ls~（调用者直接子代理）与顶层 ~torcho ls~（Run 列表及复用候选），说明 ~--all~ 不放宽调用者范围、~--full~ 在 ~agent ls~ 上不可用。~docs/commands.md~ 仅生成 ~hc~ 帮助（不含 ~torcho~ 段）SHALL 保持不变；原禁止 ~torcho agent~ 字样的文档测试收窄为禁止兼容别名 ~torcho agent list~。
+
+*** Scenario: Supervision manual and OpenRPC schema expose agent ls contract
+- *WHEN* 读取 ~torcho --skill~ 文本与 ~schema/hc.openrpc.json~（或 ~rpc.discover~）中 ~agent.list~ 方法定义
+- *THEN* 手册与技能桩同时说明 ~torcho agent ls --children~ 的作用域规则和顶层 ~torcho ls~ 的 Run 语义，schema 含 ~agent.list~ 且其参数定义无 ~full~ 字段，~cli_docs~（含 ~docs/commands.md~ 无变化校验）与 ~m0~ 测试通过

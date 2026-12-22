@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use std::io::{IsTerminal, Read};
 
 mod config;
+mod agent;
 mod core_sm;
 mod file;
 mod machine;

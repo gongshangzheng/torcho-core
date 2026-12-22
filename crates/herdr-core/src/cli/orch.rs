@@ -74,6 +74,11 @@ enum Cmd {
         #[command(subcommand)]
         action: super::core_sm::GroupCmd,
     },
+    /// List direct child agents of the verified caller (distinct from Run-level ls).
+    Agent {
+        #[command(subcommand)]
+        action: super::agent::AgentCmd,
+    },
     /// Agent handoff: request exclusive takeover, inspect, launch the successor, or cancel.
     Handoff {
         #[command(subcommand)]
@@ -725,6 +730,7 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
         },
         Cmd::Decision { action } => super::core_sm::run_decision(&paths, action)?,
         Cmd::Group { action } => super::core_sm::run_group(&paths, action)?,
+        Cmd::Agent { action } => super::agent::run(&paths, action)?,
         Cmd::Doctor(args) => doctor(&paths, args)?,
         Cmd::Authority { action } => run_authority(&paths, action)?,
         Cmd::Config(_) => unreachable!("config commands return before resolving paths"),
@@ -1951,6 +1957,7 @@ mod tests {
     fn verb_methods() -> Vec<(String, &'static str)> {
         vec![
             ("ls".into(), "run.list"),
+            ("agent ls".into(), "agent.list"),
             ("get".into(), "run.get_batch"),
             ("dispatch".into(), "batch.dispatch"),
             ("read".into(), "run.read_batch"),
@@ -2096,6 +2103,21 @@ mod tests {
             _ => panic!("expected get --batch"),
         }
         assert!(Cli::try_parse_from(["torcho", "batch", "req1"]).is_err(), "top-level batch is retired");
+        let agent_ls = Cli::try_parse_from([
+            "torcho", "agent", "ls", "--children", "--all", "--workspace", "--parent", "--run",
+        ])
+        .expect("agent ls flags parse");
+        match agent_ls.cmd {
+            Cmd::Agent { action: crate::cli::agent::AgentCmd::Ls(args) } => {
+                let p = &args.params;
+                assert!(p.children && p.all && p.workspace && p.parent && p.run);
+            }
+            _ => panic!("expected agent ls"),
+        }
+        assert!(Cli::try_parse_from(["torcho", "agent", "ls"]).is_ok());
+        assert!(Cli::try_parse_from(["torcho", "agent", "ls", "--full"]).is_err());
+        assert!(Cli::try_parse_from(["torcho", "agent", "list"]).is_err());
+        assert!(Cli::try_parse_from(["torcho", "agent", "ls", "--parent", "some-uuid"]).is_err());
         let read = Cli::try_parse_from(["torcho", "read", "n1", "n2", "--tail", "128"]).expect("read parses");
         match read.cmd {
             Cmd::Read(p) => assert_eq!((p.ids.len(), p.tail), (2, 128)),

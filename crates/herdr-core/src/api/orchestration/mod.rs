@@ -326,6 +326,7 @@ fn not_found(what: &str, id: &str) -> RpcError {
     )
 }
 
+pub mod agent_list;
 pub(in crate::api) mod batch_dispatch;
 pub(in crate::api) mod batch_read;
 mod core_sm_api;
@@ -340,6 +341,7 @@ mod terminal_io;
 mod window;
 mod workspace;
 
+pub(in crate::api) use agent_list::agent_list;
 pub(in crate::api) use core_sm_api::{
     decision_answer, decision_escalate, decision_start, decision_status, decision_tick, decision_tree_put, group_claim,
     group_create,

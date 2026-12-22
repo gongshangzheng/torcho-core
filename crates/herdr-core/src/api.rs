@@ -48,6 +48,7 @@ use run::*;
 pub(crate) use run::{child_env, not_stopping, tail, terminal_env, terminal_identity};
 use terminal_io::{terminal_read, terminal_send};
 pub use types::*;
+pub use orchestration::agent_list::{AgentListParams, AgentListResult};
 use waiting::*;
 
 /// The API as an OpenRPC document.
@@ -244,6 +245,9 @@ methods! { Ctx<'_>;
     "run.list" => orchestration::run_list, RunListParams => RunListResult,
         "List run records, optionally filtered by state or run id.",
         errors ["invalid_params", "internal"];
+    "agent.list" => orchestration::agent_list, AgentListParams => AgentListResult,
+        "List the authorized caller's direct child agents as compact handle-first rows. --all includes retired direct children within the caller scope.",
+        errors ["role_denied", "internal"];
     "run.get" => orchestration::run_get, RunGetParams => RunView,
         "Read one run record by id and attempt.",
         errors ["not_found", "invalid_params", "internal"];

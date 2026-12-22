@@ -325,6 +325,8 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "workspace preflight",
         "workspace merge",
         "workspace remove",
+        "agent",
+        "agent ls",
     ] {
         assert!(reference.contains_key(path), "torcho {path} help is missing");
     }
@@ -466,6 +468,7 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "torcho get",
         "torcho get --batch",
         "torcho read",
+        "torcho agent ls --children",
         "torcho send",
         "torcho wait",
         "torcho kill",
@@ -494,7 +497,7 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "torcho delegate",
         "torcho batch",
         "torcho recover",
-        "torcho agent",
+        "torcho agent list",
         "torcho id",
         "torcho swarm",
         "torcho role",

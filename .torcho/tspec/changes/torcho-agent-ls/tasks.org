@@ -1,0 +1,44 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
+
+* TODO 编写 agent ls 真实隔离验收测试并记录旧行为失败
+:PROPERTIES:
+:ID: 82c87909-49f5-4301-be6b-cfb754ca2e01
+:RESOURCES: shared-cargo
+:DRIVER: orca
+:END:
+在 ~crates/herdr-core/tests/agent_ls.rs~ 编写基于真实隔离 core、临时 Git 仓库与真实 ~workspace.create~ 工作树、真实终端与 PTY 的端到端测试，覆盖直接子级过滤、无调用者身份拒绝、--all 边界、活跃与结束代理真实 HEAD 短哈希与 subject、无工作树/无提交缺失、默认表头与精简 JSON、--workspace/--parent/--run 组合、--full 本地移除、未改变复用准入与无写副作用。在实现前串行运行测试并保存旧行为失败日志到 ~/var/tmp~。
+** Acceptance Criteria
+旧基线未实现时串行运行 ~cargo test --locked -p herdr-core --test agent_ls~ 得到非零退出且日志显示 ~torcho agent~ 未知子命令或 ~agent.list~ 方法未知（旧行为失败日志路径明确）；测试代码使用隔离 Session 与临时目录、不使用 mock，覆盖 spec 场景 direct children filter excludes grandchildren siblings and strangers、unresolved or unauthenticated caller fails closed instead of listing all、--all boundary keeps caller scope while including retired children、TTY table renders header short handles role state commit and subject、JSON default has exact keys and omits full records、workspace parent and run options compose without leaking UUIDs、active idle and retired children with worktrees show real HEAD commit and title、unbound non-git and unborn worktrees report explicit missing commit、--full is rejected locally without an RPC or core start、listing has zero write side effects and preserves reuse behavior。
+* TODO 实现 agent.list 只读 RPC 并刷新 OpenRPC schema
+:PROPERTIES:
+:ID: 0248aca4-ecf8-42d9-a520-bfed59232120
+:DEPENDS_ON: 82c87909-49f5-4301-be6b-cfb754ca2e01
+:RESOURCES: shared-cargo
+:DRIVER: orca
+:END:
+新增 ~crates/herdr-core/src/api/orchestration/agent_list.rs~，实现调用者身份解析（方案 A：仅接受经 identity::owns 校验的 run_capability 与经 identity::coordinator 校验的 coordinator_token，caller 仅作归属提示，其余 role_denied）、直接子级筛选与 ~--all~ 边界、默认字段与可选字段的精简 JSON 投影，以及锁外对绑定工作树执行的 ~git log -1 --format=%h%x00%s~（5 秒超时）观察。仅在 ~api/orchestration/mod.rs~ 和 ~api.rs~ 做最小注册与类型导出，并用 ~HC_UPDATE_SCHEMA=1~ 刷新 schema。不修改 ~run.list~、~retarget.rs~、角色授权或 ~core_sm~。
+** Acceptance Criteria
+~cargo test --locked -p herdr-core --lib~ 中新模块相关纯函数测试通过，且 ~HC_UPDATE_SCHEMA=1 cargo test --locked -p herdr-core --test m0~ 与复跑的不带更新变量的 m0 schema 测试通过；schema 中 ~agent.list~ 参数无 ~full~，覆盖 spec 场景 Coordinator lists root children and caller hint never overrides credential scope、Run capability resolves the owning agent even when run_id differs from agent_uuid、Run option never substitutes a truncated UUID。
+* TODO 实现 torcho agent ls CLI、同步手册与生成文档
+:PROPERTIES:
+:ID: 47ed0075-8dd8-4932-be94-576110d427c8
+:DEPENDS_ON: 0248aca4-ecf8-42d9-a520-bfed59232120
+:RESOURCES: shared-cargo
+:DRIVER: orca
+:END:
+新增 crates/herdr-core/src/cli/agent.rs 与最小挂载（cli.rs、cli/orch.rs 的 Cmd::Agent 与 verb_methods），实现精简 JSON 与对齐 TTY 表格输出；更新 supervision.md、skills/torcho/SKILL.md，并运行 cli_docs 更新生成 docs/commands.md。
+** Acceptance Criteria
+torcho agent ls 仅调用一次 agent.list；--full、agent list、--parent <uuid> 在客户端由 clap 拒绝；TTY 表头与可选列顺序固定，管道/--json 与 RPC 精简 JSON 一致；cli_docs、skill、brand_surface 测试通过，覆盖 Manual schema and generated docs describe the new surface。
+* TODO 执行串行全量回归、复用准入核验与边界清理
+:PROPERTIES:
+:ID: f0de0f8e-484c-4cba-98f2-116bbb55676c
+:DEPENDS_ON: 47ed0075-8dd8-4932-be94-576110d427c8
+:RESOURCES: shared-cargo
+:DRIVER: orca
+:END:
+按全机 Cargo 串行锁串行运行 agent_ls 集成测试、相关 lib 单元测试、skill/brand_surface/m0/cli_docs 快照测试与既有复用准入测试，核验未改动复用评分与角色授权边界，清理临时 vendor 软链和测试进程，整理 worker_done 报告。
+** Acceptance Criteria
+agent_ls 集成测试与 m0、cli_docs、skill、brand_surface 全部通过（如有个别失败已用基线对照证明为既有失败并给出证据）；core-state.json 字节与 run.list 响应在调用前后不变；git status 只含预期文件且无 vendor/ghostty 软链残留；worker_done 报告 Change、文件清单、测试计数、旧行为失败日志与未决问题，注明设计尚未冻结。

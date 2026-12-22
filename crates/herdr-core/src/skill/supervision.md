@@ -94,6 +94,23 @@ this guide.
   audit record through `torcho get --batch <batch_id> [--store-id <store>]`
   (single `batch.get` call, never mixed with run ids; the retired top-level
   `batch` verb is gone). Unknown batch ids return typed `not_found`.
+- `torcho agent ls --children` lists your direct child agents from `AgentRow`
+  via `agent.list` (`--children` matches the default scope): `HANDLE`, `ROLE`,
+  `STATE`, `COMMIT` and `TITLE` (`-` when the bound worktree has no readable
+  HEAD commit; bounded read-only observation decoupled from reuse
+  eligibility). Only a verified run capability (token and generation) or the
+  coordinator token authorizes the call, never a caller terminal address
+  alone: agent scope is that agent's direct
+  children and coordinator scope is root agents, never all agents. `--all`
+  also includes retired direct children within that caller scope (default
+  output reports `<n> hidden (--all)` when hiding any) and never widens caller
+  scope. Piped or `--json` output is compact JSON `{agents, hidden?}` with
+  `handle`, `role`, `state`, `commit`, `title`. `--workspace`, `--parent` and
+  `--run` append only the selected columns and JSON fields using workspace
+  name, parent handle and authoritative node handle (never UUID slices).
+  `--full` and the alias `agent list` do not exist here, and `hc` has no
+  `agent` command. Top-level `torcho ls` keeps its Run-level meaning
+  (`run.list` runs and reuse candidates, including its own `--full`).
 - `torcho read <id...> [--tail <bytes>] [--lines <n|all>] [--max-width <n>]`
   reads run terminal tails: it keeps the last 40 lines and clips lines at 200
   characters by default, naming the active limit and expand flag when clipped;

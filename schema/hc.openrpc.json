@@ -38,6 +38,79 @@
         ],
         "type": "object"
       },
+      "AgentListResult": {
+        "properties": {
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/AgentRowView"
+            },
+            "type": "array"
+          },
+          "hidden": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "agents"
+        ],
+        "type": "object"
+      },
+      "AgentRowView": {
+        "properties": {
+          "commit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "handle": {
+            "type": "string"
+          },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "run": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspace": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "handle",
+          "state"
+        ],
+        "type": "object"
+      },
       "AgentState": {
         "enum": [
           "ready",
@@ -11646,6 +11719,131 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/RunListResult"
+        }
+      }
+    },
+    {
+      "description": "List the authorized caller's direct child agents as compact handle-first rows. --all includes retired direct children within the caller scope.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "agent.list",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Also include ended (retired) direct children within the caller scope.",
+          "name": "all",
+          "required": false,
+          "schema": {
+            "default": false,
+            "description": "Also include ended (retired) direct children within the caller scope.",
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "List only direct children of the resolved caller (the default scope).",
+          "name": "children",
+          "required": false,
+          "schema": {
+            "default": false,
+            "description": "List only direct children of the resolved caller (the default scope).",
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Append the parent agent handle column and JSON field.",
+          "name": "parent",
+          "required": false,
+          "schema": {
+            "default": false,
+            "description": "Append the parent agent handle column and JSON field.",
+            "type": "boolean"
+          }
+        },
+        {
+          "description": "Append the authoritative node handle column and JSON field.",
+          "name": "run",
+          "required": false,
+          "schema": {
+            "default": false,
+            "description": "Append the authoritative node handle column and JSON field.",
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "default": null,
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Append the bound workspace name column and JSON field.",
+          "name": "workspace",
+          "required": false,
+          "schema": {
+            "default": false,
+            "description": "Append the bound workspace name column and JSON field.",
+            "type": "boolean"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/AgentListResult"
         }
       }
     },

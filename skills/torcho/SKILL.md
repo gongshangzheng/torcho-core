@@ -12,6 +12,7 @@ Core state-machine actions:
 
 - Task dispatch and runs: `torcho dispatch` (single-task flags, `--items '<json>'`, or `--items-file <path|->`; per-item `to`/`fork`/`cmd` targets; exit codes 0/12/13/14), `torcho ls`, `torcho get` (run ids), `torcho get --batch <batch_id>`, `torcho read`, `torcho send`, `torcho wait`, `torcho kill`, `torcho report`.
 - Compact defaults: `torcho ls` lists attention runs (add `--all` for history and `--full` for full records); `torcho read` keeps the last 40 lines and clips at 200 characters (override with `--lines` and `--max-width`). Retired verbs `delegate`, top-level `batch`, and `graph` do not exist; `graph.list` remains an RPC method.
+- Child agents: `torcho agent ls --children` (the same scope as plain `torcho agent ls`) lists the caller's direct child agents from `agent.list` with `handle`, `role`, `state`, `commit`, `title` (compact JSON when piped or `--json`). `--all` adds retired direct children only within the caller scope; `--workspace`, `--parent`, `--run` append only those fields. It has no `--full` and no `agent list` alias; `torcho ls` stays the Run list.
 - Decisions: `torcho decision tree-put/start/answer/escalate/tick/status`.
 - Groups: `torcho group create`, `torcho group claim`, `torcho group send`, `torcho group join`, `torcho group roster`, `torcho group state`, `torcho group wait`, `torcho group monitor`. Runs are addressed by `run_uuid`; independent `node_uuid` and `agent_uuid` references are reported in get and wait output.
 

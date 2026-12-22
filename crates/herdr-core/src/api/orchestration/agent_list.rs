@@ -1,0 +1,528 @@
+use super::hydrate_runs;
+use crate::api::Ctx;
+use crate::orchestration::batch::BatchItem;
+use crate::orchestration::core_sm::{AgentRow, NodeRow};
+use crate::orchestration::git::run_git_with_timeout;
+use crate::orchestration::identity;
+use crate::orchestration::run::Run;
+use crate::orchestration::types::WorkspaceRecord;
+use crate::rpc::RpcError;
+use crate::terminals::Terminal;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
+use std::time::Duration;
+
+const OBSERVE_TIMEOUT: Duration = Duration::from_secs(5);
+
+#[derive(clap::Args, Serialize, Deserialize, JsonSchema, Clone, Debug, Default)]
+pub struct AgentListParams {
+    /// List only direct children of the resolved caller (the default scope).
+    #[arg(long)]
+    #[serde(default)]
+    pub children: bool,
+    /// Also include ended (retired) direct children within the caller scope.
+    #[arg(long)]
+    #[serde(default)]
+    pub all: bool,
+    /// Append the bound workspace name column and JSON field.
+    #[arg(long)]
+    #[serde(default)]
+    pub workspace: bool,
+    /// Append the parent agent handle column and JSON field.
+    #[arg(long)]
+    #[serde(default)]
+    pub parent: bool,
+    /// Append the authoritative node handle column and JSON field.
+    #[arg(long)]
+    #[serde(default)]
+    pub run: bool,
+    #[arg(skip)]
+    #[serde(default)]
+    pub caller: Option<String>,
+    #[arg(skip)]
+    #[serde(default)]
+    pub coordinator_token: Option<String>,
+    #[arg(skip)]
+    #[serde(default)]
+    pub run_capability: Option<String>,
+    #[arg(skip)]
+    #[serde(default)]
+    pub run_generation: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+pub struct AgentRowView {
+    pub handle: String,
+    pub role: Option<String>,
+    pub state: String,
+    pub commit: Option<String>,
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<Option<String>>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+pub struct AgentListResult {
+    pub agents: Vec<AgentRowView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum CallerScope {
+    Agent(String),
+    Coordinator,
+}
+
+struct PreparedRow {
+    view: AgentRowView,
+    workspace_path: Option<String>,
+}
+
+struct ProjectionSources<'a> {
+    agents: &'a BTreeMap<String, AgentRow>,
+    nodes: &'a BTreeMap<String, NodeRow>,
+    workspaces: &'a BTreeMap<String, WorkspaceRecord>,
+    terminals: &'a BTreeMap<u32, Terminal>,
+    runs: Vec<&'a Run>,
+    batch_items: Vec<(&'a BatchItem, u64)>,
+}
+
+fn role_denied() -> RpcError {
+    RpcError::new(
+        "role_denied",
+        "agent.list requires a valid run capability with its generation, or the coordinator token",
+        "run from an agent session with its lease token or pass coordinator credentials",
+    )
+}
+
+fn non_empty(value: &str) -> Option<&str> {
+    (!value.trim().is_empty()).then_some(value)
+}
+
+fn agent_for_caller_run<'s>(sources: &ProjectionSources<'s>, run: &Run) -> Option<&'s AgentRow> {
+    let agents = sources.agents;
+    if let Some(agent) = agents.get(&run.run_id) {
+        return Some(agent);
+    }
+    if let Some(address) = run.terminal.as_deref()
+        && let Some(agent) = agents.values().find(|a| a.terminal_address.as_deref() == Some(address))
+    {
+        return Some(agent);
+    }
+    for (item, _) in &sources.batch_items {
+        let matches_node = item.node_uuid.as_deref() == Some(run.run_id.as_str())
+            || item.agent_uuid.as_deref() == Some(run.run_id.as_str());
+        let matches_terminal =
+            run.terminal.is_some() && item.reserved_terminal_id.as_deref() == run.terminal.as_deref();
+        if (matches_node || matches_terminal)
+            && let Some(agent_uuid) = item.agent_uuid.as_deref()
+            && let Some(agent) = agents.get(agent_uuid)
+        {
+            return Some(agent);
+        }
+    }
+    None
+}
+
+fn resolve_scope(
+    sources: &ProjectionSources<'_>,
+    p: &AgentListParams,
+    coordinator_ok: bool,
+) -> Result<CallerScope, RpcError> {
+    if let Some(token) = p.run_capability.as_deref().filter(|token| !token.is_empty()) {
+        let generation = p.run_generation.ok_or_else(role_denied)?;
+        let run = sources
+            .runs
+            .iter()
+            .copied()
+            .find(|run| !run.state.is_terminal() && identity::owns(run, Some(token), Some(generation)))
+            .ok_or_else(role_denied)?;
+        let agent = agent_for_caller_run(sources, run).ok_or_else(role_denied)?;
+        return Ok(CallerScope::Agent(agent.agent_uuid.clone()));
+    }
+    if coordinator_ok {
+        return Ok(CallerScope::Coordinator);
+    }
+    Err(role_denied())
+}
+
+fn latest_batch_item<'s>(sources: &ProjectionSources<'s>, agent_uuid: &str) -> Option<&'s BatchItem> {
+    sources
+        .batch_items
+        .iter()
+        .filter(|(item, _)| item.agent_uuid.as_deref() == Some(agent_uuid))
+        .max_by_key(|(item, created_ms)| (item.attempt.unwrap_or(0), *created_ms))
+        .map(|(item, _)| *item)
+}
+
+fn associated_run<'s>(sources: &ProjectionSources<'s>, agent: &AgentRow) -> Option<&'s Run> {
+    sources
+        .runs
+        .iter()
+        .copied()
+        .filter(|run| {
+            run.run_id == agent.agent_uuid
+                || (agent.terminal_address.is_some() && run.terminal == agent.terminal_address)
+                || sources.batch_items.iter().any(|(item, _)| {
+                    item.agent_uuid.as_deref() == Some(agent.agent_uuid.as_str())
+                        && (item.node_uuid.as_deref() == Some(run.run_id.as_str())
+                            || (item.reserved_terminal_id.is_some()
+                                && item.reserved_terminal_id.as_deref() == run.terminal.as_deref()))
+                })
+        })
+        .max_by_key(|run| (run.attempt, run.updated_ms))
+}
+
+fn agent_role(sources: &ProjectionSources<'_>, agent: &AgentRow, batch: Option<&BatchItem>) -> Option<String> {
+    if let Some(run) = associated_run(sources, agent) {
+        if let Some(role) = run.work_role.as_deref().and_then(non_empty) {
+            return Some(role.to_string());
+        }
+        if let Some(role) = non_empty(&run.role) {
+            return Some(role.to_string());
+        }
+    }
+    if let Some(item) = batch
+        && let Some(role) = non_empty(&item.effective.role)
+    {
+        return Some(role.to_string());
+    }
+    let terminal_id = agent.terminal_address.as_deref().and_then(crate::terminals::parse_id)?;
+    let terminal = sources.terminals.get(&terminal_id)?;
+    terminal.labels.get("torcho.role").and_then(|role| non_empty(role)).map(str::to_string)
+}
+
+fn node_handle<'s>(sources: &ProjectionSources<'s>, node_uuid: &str) -> Option<&'s str> {
+    sources.nodes.get(node_uuid).and_then(|node| non_empty(&node.handle))
+}
+
+fn agent_run_handle(sources: &ProjectionSources<'_>, agent: &AgentRow, batch: Option<&BatchItem>) -> Option<String> {
+    if let Some(entry) = agent.node_queue.first()
+        && let Some(handle) = node_handle(sources, &entry.node_uuid)
+    {
+        return Some(handle.to_string());
+    }
+    if let Some(node_uuid) = batch.and_then(|item| item.node_uuid.as_deref())
+        && let Some(handle) = node_handle(sources, node_uuid)
+    {
+        return Some(handle.to_string());
+    }
+    if let Some(run) = associated_run(sources, agent)
+        && let Some(handle) = node_handle(sources, &run.run_id)
+    {
+        return Some(handle.to_string());
+    }
+    None
+}
+
+fn select_rows(
+    sources: &ProjectionSources<'_>,
+    scope: &CallerScope,
+    p: &AgentListParams,
+) -> (Vec<PreparedRow>, Option<u64>) {
+    let mut in_scope: Vec<&AgentRow> = sources
+        .agents
+        .values()
+        .filter(|agent| match scope {
+            CallerScope::Agent(id) => agent.parent_agent_uuid.as_deref() == Some(id.as_str()),
+            CallerScope::Coordinator => agent.parent_agent_uuid.is_none(),
+        })
+        .collect();
+    in_scope
+        .sort_by(|a, b| (a.handle.as_str(), a.agent_uuid.as_str()).cmp(&(b.handle.as_str(), b.agent_uuid.as_str())));
+    let hidden_count = if p.all { 0 } else { in_scope.iter().filter(|agent| agent.state.is_terminal()).count() as u64 };
+    let mut prepared = Vec::new();
+    for agent in in_scope {
+        if !p.all && agent.state.is_terminal() {
+            continue;
+        }
+        let batch = latest_batch_item(sources, &agent.agent_uuid);
+        let workspace = agent.worktree_uuid.as_deref().and_then(|id| sources.workspaces.get(id));
+        let view = AgentRowView {
+            handle: agent.handle.clone(),
+            role: agent_role(sources, agent, batch),
+            state: agent.state.name().to_string(),
+            commit: None,
+            title: None,
+            workspace: p.workspace.then(|| workspace.map(|ws| ws.name.clone())),
+            parent: p.parent.then(|| {
+                agent
+                    .parent_agent_uuid
+                    .as_deref()
+                    .and_then(|id| sources.agents.get(id))
+                    .map(|parent| parent.handle.clone())
+            }),
+            run: p.run.then(|| agent_run_handle(sources, agent, batch)),
+        };
+        prepared.push(PreparedRow { view, workspace_path: workspace.map(|ws| ws.path.clone()) });
+    }
+    let hidden = (hidden_count > 0).then_some(hidden_count);
+    (prepared, hidden)
+}
+
+async fn observe_head(path: &Path) -> (Option<String>, Option<String>) {
+    let Ok(raw) = run_git_with_timeout(path, &["log", "-1", "--format=%h%x00%s"], OBSERVE_TIMEOUT).await else {
+        return (None, None);
+    };
+    let line = raw.trim_end_matches(['\r', '\n']);
+    let Some((short, subject)) = line.split_once('\0') else { return (None, None) };
+    if short.is_empty() || !short.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return (None, None);
+    }
+    (Some(short.to_string()), Some(subject.to_string()))
+}
+
+pub(in crate::api) async fn agent_list(core: Ctx<'_>, p: AgentListParams) -> Result<AgentListResult, RpcError> {
+    hydrate_runs(core)?;
+    let coordinator_ok = identity::coordinator(core.core, p.coordinator_token.as_deref());
+    let (mut prepared, hidden) = {
+        let st = core.lock();
+        let core_state = st.orchestration.core.state();
+        let sources = ProjectionSources {
+            agents: &core_state.agents,
+            nodes: &core_state.nodes,
+            workspaces: &st.orchestration.workspaces.workspaces,
+            terminals: &st.reg.terminals,
+            runs: st.orchestration.runs.runs.values().collect(),
+            batch_items: core_state
+                .batches
+                .records
+                .values()
+                .flat_map(|record| record.items.iter().map(move |item| (item, record.created_ms)))
+                .collect(),
+        };
+        let scope = resolve_scope(&sources, &p, coordinator_ok)?;
+        select_rows(&sources, &scope, &p)
+    };
+
+    let mut cache: HashMap<String, (Option<String>, Option<String>)> = HashMap::new();
+    for row in &mut prepared {
+        let Some(path) = row.workspace_path.as_deref().filter(|path| Path::new(path).is_dir()) else { continue };
+        if !cache.contains_key(path) {
+            let observed = observe_head(Path::new(path)).await;
+            cache.insert(path.to_string(), observed);
+        }
+        if let Some((commit, title)) = cache.get(path) {
+            row.view.commit = commit.clone();
+            row.view.title = title.clone();
+        }
+    }
+    Ok(AgentListResult { agents: prepared.into_iter().map(|row| row.view).collect(), hidden })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn agent(uuid: &str, handle: &str, state: &str, parent: Option<&str>) -> AgentRow {
+        serde_json::from_value(json!({
+            "agent_uuid": uuid, "handle": handle, "display_name": handle, "revision": 0,
+            "state": state, "parent_agent_uuid": parent,
+            "sandbox_state": {"state": "disabled"}, "window_mode": "visible"
+        }))
+        .unwrap()
+    }
+
+    fn run(run_id: &str, attempt: u32, work_role: &str, role: &str) -> Run {
+        serde_json::from_value(json!({
+            "run_id": run_id, "attempt": attempt, "state": "active",
+            "reclaim_policy": "when_done", "survival": "independent",
+            "role": role, "work_role": work_role,
+            "claim": {"scope": "unscoped", "files": [], "resources": []},
+            "task": {"change": "c", "leaf": "l", "source": "openspec"},
+            "terminal": "t1", "workspace_id": "ws1",
+            "evidence": {"recorded": false}, "report": {"status": "preserved", "attempt": attempt},
+            "last_exit": {}, "acceptance": [], "created_ms": 1, "updated_ms": attempt as u64, "history": []
+        }))
+        .unwrap()
+    }
+
+    fn batch_item(agent_uuid: Option<&str>, node_uuid: Option<&str>, role: &str, attempt: u32) -> BatchItem {
+        serde_json::from_value(json!({
+            "target": {"kind": "new"},
+            "effective": {"role": role},
+            "node_uuid": node_uuid,
+            "agent_uuid": agent_uuid,
+            "attempt": attempt,
+            "state": "started"
+        }))
+        .unwrap()
+    }
+
+    fn empty_sources<'a>(
+        agents: &'a BTreeMap<String, AgentRow>,
+        runs: Vec<&'a Run>,
+        batch_items: Vec<(&'a BatchItem, u64)>,
+    ) -> ProjectionSources<'a> {
+        ProjectionSources {
+            agents,
+            nodes: &EMPTY_NODES,
+            workspaces: &EMPTY_WORKSPACES,
+            terminals: &EMPTY_TERMINALS,
+            runs,
+            batch_items,
+        }
+    }
+
+    static EMPTY_NODES: std::sync::LazyLock<BTreeMap<String, NodeRow>> = std::sync::LazyLock::new(BTreeMap::new);
+    static EMPTY_WORKSPACES: std::sync::LazyLock<BTreeMap<String, WorkspaceRecord>> =
+        std::sync::LazyLock::new(BTreeMap::new);
+    static EMPTY_TERMINALS: std::sync::LazyLock<BTreeMap<u32, Terminal>> = std::sync::LazyLock::new(BTreeMap::new);
+
+    #[test]
+    fn role_uses_latest_attempt_work_role_before_role_and_run_handle_uses_node_handle_only() {
+        let mut a = agent("agent-a", "executor-7", "idle", Some("parent-p"));
+        a.terminal_address = Some("t1".into());
+        let r1 = run("run-a", 1, "executor", "worker");
+        let r2 = run("run-a", 2, "", "reviewer");
+        let mut agents = BTreeMap::new();
+        agents.insert(a.agent_uuid.clone(), a);
+        let mut nodes = BTreeMap::new();
+        let node: NodeRow = serde_json::from_value(json!({
+            "node_uuid": "run-a", "handle": "node-handle-9", "revision": 0, "state": "active", "attempt": 2
+        }))
+        .unwrap();
+        nodes.insert("run-a".to_string(), node);
+        let s = ProjectionSources {
+            agents: &agents,
+            nodes: &nodes,
+            workspaces: &BTreeMap::new(),
+            terminals: &BTreeMap::new(),
+            runs: vec![&r1, &r2],
+            batch_items: Vec::new(),
+        };
+        let a_ref = s.agents.get("agent-a").unwrap();
+        assert_eq!(agent_role(&s, a_ref, None).as_deref(), Some("reviewer"));
+        assert_eq!(agent_run_handle(&s, a_ref, None).as_deref(), Some("node-handle-9"));
+
+        let s_empty = ProjectionSources {
+            agents: &agents,
+            nodes: &BTreeMap::new(),
+            workspaces: &BTreeMap::new(),
+            terminals: &BTreeMap::new(),
+            runs: Vec::new(),
+            batch_items: Vec::new(),
+        };
+        assert_eq!(agent_run_handle(&s_empty, a_ref, None), None, "never truncates a UUID into a run handle");
+    }
+
+    #[test]
+    fn scope_resolution_rejects_bogus_capability_without_downgrading() {
+        let parent = agent("agent-parent", "planner-1", "active", None);
+        let mut agents = BTreeMap::new();
+        agents.insert(parent.agent_uuid.clone(), parent);
+        let s = empty_sources(&agents, Vec::new(), Vec::new());
+        let p = AgentListParams {
+            run_capability: Some("bad-token".into()),
+            coordinator_token: Some("valid-coord".into()),
+            ..Default::default()
+        };
+        assert_eq!(resolve_scope(&s, &p, true).unwrap_err().kind, "role_denied");
+    }
+
+    #[test]
+    fn run_capability_requires_explicit_generation_even_when_run_generation_is_null() {
+        let token = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+        let parent = agent("agent-parent", "planner-1", "active", None);
+        let child = agent("agent-child", "executor-1", "idle", Some("agent-parent"));
+        let mut agents = BTreeMap::new();
+        agents.insert(parent.agent_uuid.clone(), parent);
+        agents.insert(child.agent_uuid.clone(), child);
+        let mut record = run("run-parent", 1, "planner", "worker");
+        record.terminal = Some("t1".into());
+        record.workspace_id = Some("ws1".into());
+        record.capability_digest = Some(identity::digest(token).unwrap());
+        record.capability_generation = None;
+        let s = empty_sources(&agents, vec![&record], Vec::new());
+        let missing = AgentListParams {
+            run_capability: Some(token.into()),
+            coordinator_token: Some("valid-coord".into()),
+            ..Default::default()
+        };
+        assert_eq!(resolve_scope(&s, &missing, true).unwrap_err().kind, "role_denied");
+        let null_generation = AgentListParams { run_generation: None, ..missing.clone() };
+        assert_eq!(resolve_scope(&s, &null_generation, true).unwrap_err().kind, "role_denied");
+        let mut generated = null_generation;
+        generated.run_generation = Some(0);
+        assert_eq!(resolve_scope(&s, &generated, true).unwrap_err().kind, "role_denied");
+    }
+
+    #[test]
+    fn batch_item_resolves_agent_and_role_when_terminal_and_run_id_are_unavailable() {
+        let token = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+        let parent = agent("agent-parent", "planner-1", "active", None);
+        let mut child = agent("agent-child", "executor-1", "idle", Some("agent-parent"));
+        child.terminal_address = Some("t-child".into());
+        let mut role_only_child = agent("agent-role-only", "reviewer-1", "idle", Some("agent-parent"));
+        role_only_child.terminal_address = Some("t-role-only".into());
+        let mut agents = BTreeMap::new();
+        agents.insert(parent.agent_uuid.clone(), parent);
+        agents.insert(child.agent_uuid.clone(), child);
+        agents.insert(role_only_child.agent_uuid.clone(), role_only_child);
+        let mut record = run("run-node-9", 1, "executor", "worker");
+        record.terminal = Some("t-unmatched".into());
+        record.workspace_id = Some("ws1".into());
+        record.capability_digest = Some(identity::digest(token).unwrap());
+        record.capability_generation = Some(2);
+        let mut child_run = run("run-child-1", 1, "executor", "worker");
+        child_run.terminal = Some("t-child-run".into());
+        child_run.workspace_id = Some("ws2".into());
+        let item = batch_item(Some("agent-parent"), Some("run-node-9"), "planner", 1);
+        let child_item = batch_item(Some("agent-child"), Some("run-child-1"), "reviewer", 2);
+        let role_only_item = batch_item(Some("agent-role-only"), Some("run-role-only"), "reviewer", 3);
+        let s = empty_sources(&agents, vec![&record, &child_run], vec![(&item, 10), (&child_item, 20), (&role_only_item, 30)]);
+        let p = AgentListParams {
+            run_capability: Some(token.into()),
+            run_generation: Some(2),
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_scope(&s, &p, false).unwrap(),
+            CallerScope::Agent("agent-parent".into()),
+            "batch item maps the run capability to the owning agent without matching run_id"
+        );
+        let listed = select_rows(&s, &CallerScope::Agent("agent-parent".into()), &p).0;
+        assert_eq!(listed.len(), 2, "both direct children are listed");
+        let listed_child = listed.iter().find(|row| row.view.handle == "executor-1").unwrap();
+        assert_eq!(listed_child.view.role.as_deref(), Some("executor"), "run work_role wins over batch effective role");
+        let listed_role_only = listed.iter().find(|row| row.view.handle == "reviewer-1").unwrap();
+        assert_eq!(
+            listed_role_only.view.role.as_deref(),
+            Some("reviewer"),
+            "batch effective.role fallback applies when no run or terminal role exists"
+        );
+
+        let role_sources = empty_sources(&agents, Vec::new(), vec![(&role_only_item, 50)]);
+        let role_only_ref = role_sources.agents.get("agent-role-only").unwrap();
+        assert_eq!(
+            agent_role(
+                &role_sources,
+                role_only_ref,
+                latest_batch_item(&role_sources, "agent-role-only")
+            )
+            .as_deref(),
+            Some("reviewer"),
+            "batch effective.role fallback applies when no run or terminal role exists"
+        );
+    }
+
+    #[test]
+    fn caller_terminal_address_alone_never_authorizes() {
+        let mut parent = agent("agent-parent", "planner-1", "active", None);
+        parent.terminal_address = Some("t1".into());
+        let mut agents = BTreeMap::new();
+        agents.insert(parent.agent_uuid.clone(), parent);
+        let s = empty_sources(&agents, Vec::new(), Vec::new());
+        let caller_only = AgentListParams { caller: Some("t1".into()), ..Default::default() };
+        assert_eq!(resolve_scope(&s, &caller_only, false).unwrap_err().kind, "role_denied");
+        assert_eq!(resolve_scope(&s, &caller_only, true).unwrap(), CallerScope::Coordinator);
+    }
+}

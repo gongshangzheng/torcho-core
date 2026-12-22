@@ -1,0 +1,90 @@
+#+TITLE: torcho agent ls 子代理列表（torcho-agent-ls，Item 216）
+#+LANGUAGE: zh-CN
+
+* Why
+
+当前 ~torcho~ 只有面向 Run 的顶层 ~torcho ls~（~crates/herdr-core/src/cli/orch.rs~ 的 ~Cmd::Ls~，调用 ~run.list~），没有按 Agent 身份查询直接子代理的命令。调用方若从 ~torcho ls~ 结果判断子代理，既拿不到 ~AgentRow.parent_agent_uuid~ 与 ~AgentRow.handle~，又容易把 ~Run.run_id~ 当成 Agent 身份：在 baseline ~734bebd~ 中，~run.delegate~ 令 ~agent_uuid = run_id~（~api/orchestration/delegate.rs~），而 ~batch.dispatch~ 为 Agent 生成独立的随机 ~agent_uuid~（~api/orchestration/batch_dispatch.rs~），~RunView~ 本身不携带权威的 ~AgentRow.handle~ 或 ~parent_agent_uuid~。
+
+既有 ~torcho ls~ 的精简行还存在两个与本需求直接冲突的行为：~ls_handle~ 在查不到 ~Node.handle~ 时直接截取 ~run_id~ 前 8 个字符冒充短句柄；~RunView.rounds~、~claim~ 等整对象只在 ~--full~ 下输出，而调用方需要一个根本没有 ~--full~、不回显轮次报告或原始上下文的代理列表。此外，~run.list~ 的 git 热信息只观察满足 ~Idle~、终态 Run、唯一租约且无写域冲突的运行（~api/orchestration/run.rs~），服务于复用推荐而非子代理状态查看；正在并行实施的 Item 215 也在修改这条复用评分链路。
+
+本变更新增独立产品接口 ~torcho agent ls~（对应只读 RPC ~agent.list~），以 ~CoreStore~ 的 ~AgentRow~ 为代理身份与父子关系来源，把调用者范围、精简字段和已授权被列出代理的有界 HEAD 提交观察收敛在最窄读取边界内。
+
+* What Changes
+
+** 既有列表与复用消费者清点及顶层 ~ls~ 边界
+
+仓内相关列表与推荐入口的现状如下，本变更均不改变其行为：
+
+- ~torcho ls~ / ~run.list~：面向 Run 的监督列表。CLI 入口在 ~cli/orch.rs~（~LsArgs~、~Cmd::Ls~、~select_ls_runs~、~compact_ls_json~、~describe_ls~），RPC 在 ~api.rs~（~run.list~）与 ~api/orchestration/run.rs~（~run_list~），返回 ~RunListResult { runs, pending_handover, reuse_candidates }~。仓内消费者包括监督手册 ~skill/supervision.md~、~skill/admission-and-graph.md~、~skill/worked-examples.md~、~skill/boundaries.org~、可安装技能桩 ~skills/torcho/SKILL.md~、~not_found~ 错误提示（~api/orchestration/mod.rs~ 的 ~not_found~）、复用与 CLI 测试（~orchestration_retarget.rs~、~cli_output_slimming.rs~、~orchestration_cli_convergence.rs~、~runtime/tests_orchestration.rs~ 等）。~orchestration_retarget.rs~ 还断言了 ~run.list~ / ~ls~ 携带 ~latest_commit~、~hot_dirs~ 与 ~reuse_candidates~。
+- 复用推荐消费者：~run.list~ 在传入 ~--path~、~--prompt~、~--checkout~ 或 ~--independent-acceptance~ 时返回 ~reuse_candidates~（~ReuseCandidateView~ 以 ~run_id~ + ~attempt~ 标识候选），复用执行入口是显式目标 ~dispatch --to <handle>~（~BatchExecutionTarget::To~，经 ~resolve_agent~ 解析 Agent 句柄或 UUID）。~--to~ 与 ~reuse_candidates~ 的推荐评分正交由 Item 215 处理。
+- 其他非 Agent 树列表：~hc ls~ / ~terminal.list~ 列终端（父子字段是终端 ~parent~ 地址，不是 ~parent_agent_uuid~）；~torcho get~ / ~run.get_batch~ 与 ~torcho get --batch~ / ~batch.get~ 按 ID 或批次读取记录；~torcho workspace ls~ 列工作区；~torcho handoff ls~ 列交接事务；~group roster~ / ~swarm.roster~ 列看板成员。仓内没有既有 ~agent.list~ RPC 或 ~torcho agent~ CLI 子命令，也没有其他兄弟 Agent 列表命令需要保留兼容别名。
+
+顶层 ~torcho ls~ 保留现有 Run 语义，不删除、不改名、不增加兼容回退，也不移除其 ~--full~ 或修改其 ~run.list~ 输出。迁移方案是：需要查看“我的直接子代理”的调用方改用 ~torcho agent ls --children~（机器消费用管道或 ~--json~ 的精简 JSON，目标句柄直接用于 ~dispatch --to~）；仍需要 Run 状态、~pending_handover~ 或复用候选的调用方继续使用顶层 ~torcho ls~。顶层 ~torcho ls~ 是否更名或退场属于维护者层面的 Run 监督面决策，留待协调者与 Item 215 收敛后另行裁定。
+
+** 新接口 ~torcho agent ls~ 与只读 RPC ~agent.list~
+
+- ~torcho agent ls~ 挂载新的 ~agent~ 命令组，首个子命令为 ~ls~。子命令支持显式 ~--children~（声明只列直接子代理的作用域）与 ~--all~（额外纳入已结束即 ~AgentState::is_terminal~ 的直接子代理）。默认与 ~--children~ 的作用域完全相同：只列已解析调用者的直接子代理，绝不退化为全部代理。~--all~ 只放宽结束状态过滤，绝不放宽调用者范围。~--children~ 不与 ~--all~ 互斥。
+- 不设置任何用于指定目标父代理的 CLI 参数或 RPC 选择字段（例如接受 UUID 的 ~--parent <id>~）。请求参数只包含作用域/显示布尔开关、凭据字段与既有 ~caller~ 字段，凭据与 ~caller~ 字段以 ~#[arg(skip)]~ 隐藏，不能由命令行任意传入。
+- ~--full~ 在 ~torcho agent ls~ 上不存在：传入 ~--full~ 由 clap 以未知参数拒绝并返回非零退出码，不发出 RPC。响应只包含精简代理行，不包含 ~rounds~、~final_text~、~output_summary~、原始会话上下文或完整 ~RunView~/~AgentRow~ 对象。
+
+** 调用者身份解析与授权范围（主人裁决方案 A）
+
+RPC ~agent.list~ 在返回任何行之前只按已验证凭据解析调用者作用域；~caller~ 字段（由 CLI ~with_caller~ 从 ~HC_TERMINAL_ID~ 注入，或 RPC 客户端直接传入）仅作归属提示，绝不单独或部分决定作用域：
+
+1. 运行能力令牌优先：当请求携带非空 ~run_capability~ 时，必须经既有 ~identity::owns~（含 ~run_generation~ 校验）匹配一条未终态 ~Run~，否则直接以 ~role_denied~ 拒绝（即使同时携带有效协调者令牌也不降级）。校验通过后解析所属 ~AgentRow~（~state.agents.get(run_id)~、~Run.terminal~ 匹配 ~terminal_address~、批次项绑定），解析不到 ~AgentRow~ 同样 ~role_denied~；成功则作用域为该 Agent 的 ~agent_uuid~，优先级高于协调者凭据和 ~caller~。
+2. 协调者凭据：未携带非空 ~run_capability~ 时，~identity::coordinator~ 验证 ~coordinator_token~ 通过则调用者为协调者，作用域是根代理（~parent_agent_uuid~ 为 ~None~ 的代理），~caller~ 不改变这一范围。
+3. 其余一律拒绝：无凭据、仅有 ~caller~/~HC_TERMINAL_ID~（即使其字符串等于某个 ~AgentRow.terminal_address~）、错误代次、终态 ~Run~ 令牌、无法映射 Agent 的令牌或错误协调者令牌，一律返回类型化 ~role_denied~，绝不返回子代理列表或全量列表。
+
+选定调用者作用域后，只选择满足范围条件的 ~AgentRow~：代理调用者对应 ~parent_agent_uuid == Some(caller_agent_uuid)~，协调者对应 ~parent_agent_uuid.is_none()~；默认排除 ~state.is_terminal()~（~Retired~）的代理，~--all~ 纳入这些已结束代理。结果按 ~(handle, agent_uuid)~ 排序保证确定性。
+
+** 默认列、精简 JSON 与显式可组合字段选项
+
+- 人读输出（stdout 为 TTY 且未传 ~--json~ 时；stdout 为管道或显式传 ~--json~ 时输出精简 JSON）首行固定输出表头：默认列为 ~HANDLE~、~ROLE~、~STATE~、~COMMIT~、~TITLE~。后续每行一个代理，列宽对齐；即使没有代理行也输出表头。
+  - ~HANDLE~：~AgentRow.handle~ 权威短句柄（如 ~executor-3~），绝不使用 UUID 截断。
+  - ~ROLE~：该代理的工作角色名，依次取自其最新关联 ~Run~ 的 ~work_role~、关联批次项的 ~effective.role~ 或绑定终端的 ~torcho.role~ 标签；均不可得时输出 ~-~（JSON 为 ~null~），不从句柄前缀猜测。
+  - ~STATE~：~AgentRow.state~ 的状态名（如 ~active~、~idle~、~retired~）。
+  - ~COMMIT~ 与 ~TITLE~：被列出代理绑定工作树的实际 HEAD 短提交哈希与提交标题（subject）；无绑定工作树、工作区记录缺失或 git 无可用提交时均明确输出 ~-~（JSON 为 ~null~），标题列只在取到对应提交时给出该提交标题，不冒充提交标题。
+- 默认精简 JSON 结构为 ~{"agents":[...]}~，当默认视图因 ~state.is_terminal()~ 过滤隐藏了直接子代理时附带 ~"hidden": <n>~（隐藏数量，~--all~ 或无隐藏时不携带该字段），人读输出同样在有隐藏时追加一行 ~<n> hidden (--all)~。每个元素默认恰含 ~handle~、~role~、~state~、~commit~、~title~ 五个字段，不含 ~agent_uuid~ 或 ~run_id~，从而不会把 Run ID 当作 Agent 身份或泄露整对象；句柄本身可直接用于既有句柄解析入口。
+- 额外字段提供少量显式布尔选项，可任意组合，按固定顺序追加在人读表格末尾与每行 JSON 末尾对应键，不选中则人读和 JSON 都不出现：
+  - ~--workspace~：追加 ~WORKSPACE~ 列与 JSON ~"workspace"~ 字段，值为 ~AgentRow.worktree_uuid~ 在已登记工作区表中的工作区名称（~name~，无绑定或记录缺失时为 ~-~/~null~），不展示裸工作区 UUID。
+  - ~--parent~：追加 ~PARENT~ 列与 JSON ~"parent"~ 字段，值为父代理的权威短句柄（由 ~parent_agent_uuid~ 查 ~AgentRow.handle~，无父代理时为空根值 ~-~/~null~），此选项只追加显示字段、不改变过滤范围。
+  - ~--run~：追加 ~RUN~ 列与 JSON ~"run"~ 字段，值为该代理当前或最近关联 ~NodeRow~ 的权威短句柄 ~node.handle~（按代理队首 ~node_queue~、批次项 ~node_uuid~ 或关联 ~Run~ 顺序解析）；找不到权威 ~Node.handle~ 时明确为 ~-~/~null~，绝不截取 UUID。
+- 因 CLI 参数校验失败（含 ~--full~ 或向布尔显示开关传入位置值）而在客户端拒绝时，不发出 RPC。
+
+** 有界、只读、与复用解耦的提交观察
+
+- 提交观察只针对经过上述调用者范围与 ~--all~ 过滤后最终列出的 ~AgentRow~，且该代理已通过 ~worktree_uuid~ 绑定到已登记工作区。观察与代理是否 ~Idle~、是否唯一持有写租约、是否满足复用写域覆盖完全解耦：~Active~、~Ready~、~Idle~、~Retired~ 等状态的已列出代理只要绑定工作树就执行同等的只读 HEAD 观察。
+- 每个已绑定工作树只执行一条有界命令 ~git log -1 --format=%h%x00%s~（经既有带并发上限与超时保护的 ~orchestration::git::run_git_with_timeout~，观察超时上限 5 秒，子进程随取消终止），不读取提交历史列表、不执行 ~git status~、不扫描目录、不统计改动文件、不触发索引写入。git 非零退出（含无提交的空仓库/未诞生分支）或超时时返回缺失结果，错误文本绝不写入 ~commit~ 或 ~title~ 字段。
+- 整个 ~agent.list~ 是纯只读操作：不修改 ~CoreStore~、~Run~、租约、工作区绑定或权限，不写回 ~core-state.json~，不改变复用准入或候选排序。
+
+* Non-Goals
+
+- 不删除、不重命名顶层 ~torcho ls~，不修改 ~run.list~、~RunView~、~compact_ls_json~、~describe_ls~ 或 ~reuse_candidates~。
+- 不修改复用候选资格、打分、排序或自动选派逻辑（Item 215 写域），也不修改 ~decide_idle_agent_reuse~ 等复用准入门槛。
+- 不新增或修改角色权限矩阵、~Operation~ 枚举、角色模板或角色授权表，不修改 ~core_sm~ 状态机或转换（Item 199 写域）。
+- 不修改 Run/Node/Agent UUID 关系模型或持久化格式版本（Item 199 写域）；只按现有只读字段关联，并避免依赖 ~agent_uuid == run_id~。
+- 不修改 ~torcho-app~ 侧边栏、WebView 或任何侧边栏数据链路（Item 210 写域）。
+- 不做多级子树递归展开、不引入任意父代理过滤器、不提供 ~--full~、不提供兼容别名或旧输出回退、不持久化任何派生观察结果。
+
+* Capabilities
+
+** New Capabilities
+
+- ~orchestration/agent-list~：面向已授权调用者直接子代理的 ~agent.list~ RPC 与 ~torcho agent ls~ 命令，包含身份解析与拒绝规则、默认精简表格/JSON、显式可组合字段选项、~--all~ 边界、~--full~ 移除与有界只读 HEAD 提交观察。
+
+** Modified Capabilities
+
+无。顶层 ~torcho ls~、~run.list~、复用推荐与角色授权契约保持不变。
+
+* Impact
+
+- 新增 ~crates/herdr-core/src/api/orchestration/agent_list.rs~（只读 handler、类型与纯选择/解析逻辑），在 ~crates/herdr-core/src/api/orchestration/mod.rs~ 导出，在 ~crates/herdr-core/src/api.rs~ 方法表注册 ~agent.list~，并按仓库规则用 ~HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0~ 重新生成 ~schema/hc.openrpc.json~。
+- 新增 ~crates/herdr-core/src/cli/agent.rs~（~agent~ 命令组、~ls~ 参数、人读表格与 JSON 输出），在 ~crates/herdr-core/src/cli.rs~ 挂载模块并在 ~crates/herdr-core/src/cli/orch.rs~ 的 ~Cmd~ 增加 ~Agent~ 变体、dispatch 分支和 ~verb_methods()~ 映射；~torcho~ 帮助文档由 ~just docs~ / ~HC_UPDATE_DOCS=1 cargo test -p herdr-core --test cli_docs~ 重新生成到 ~docs/commands.md~。
+- 新增集成测试 ~crates/herdr-core/tests/agent_ls.rs~，使用隔离真实 core、临时 Git 仓库/工作树和 CLI/PTY 验证全部契约；在 ~crates/herdr-core/src/skill/supervision.md~ 与 ~skills/torcho/SKILL.md~ 补充 ~torcho agent ls --children~ 用法，明确它与顶层 ~torcho ls~（Run 列表）和复用推荐的边界。
+- 与并行工作的写域关系：不触碰 Item 215 的 ~retarget.rs~ / ~run.rs~ / ~compact_ls_json~；不触碰 Item 199 的 ~core_sm~ / ~core_store~ / ~Run~ 结构（仅在只读快照上读取字段）；不触碰 Item 210 的侧边栏。若集成时需要 rebase 到含 Item 199 的分支，只需适配只读字段名（如 ~Run~ 上显式 ~agent_uuid~ 引用），当前 ~AgentRow~ 字段（~agent_uuid~、~handle~、~state~、~parent_agent_uuid~、~worktree_uuid~、~terminal_address~、~node_queue~）保持不变。
+
+* Open Questions
+
+- 顶层 ~torcho ls~ 的长期去向：当前保留 Run 列表语义；是否在后续把 Run 列表迁移到独立 ~torcho run ls~ 并收敛顶层动词，由维护者与协调者结合 Item 197/215 另行决定。
+- ~ROLE~ 对多轮复用 Agent 的取值时点：本提案取当前解析到的一条关联 ~Run~（优先最新 ~attempt~）或批次项的角色，角色切换（~role-switch~）后是否以授权快照工作角色覆盖显示值，留待独立复核确认。
+- 结束代理的判定沿用既有 ~AgentState::is_terminal()~（当前仅 ~Retired~ 为真，~Failed~ / ~Quarantined~ 保留退出转换而不视为终态）。是否将 ~Failed~ 纳入默认隐藏的历史集合，需结合 Item 199 对 Agent 终态的精简结果裁定。

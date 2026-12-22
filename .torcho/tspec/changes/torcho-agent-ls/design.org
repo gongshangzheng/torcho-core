@@ -1,0 +1,107 @@
+#+TITLE: Design — torcho agent ls（torcho-agent-ls）
+
+* Context
+
+本设计对应 ~proposal.org~ 与 delta spec ~orchestration/agent-list~，设计状态为未冻结，需经协调者与独立复核确认。实现基线为本 worktree HEAD ~734bebd~；并行工作包括 Item 215（~task-subagent-continuation~ worktree 中的复用候选评分，涉及 ~orchestration/retarget.rs~、~api/orchestration/run.rs~ 以及 ~cli/orch.rs~ 的 ls 输出测试）、Item 199（~impl-unify-run-node-agent-state~ 分支，提交 ~fd88cfb~，拆分 Run/Node/Agent UUID 并修改 ~Run~/~core_store~ 结构）与 Item 210（~torcho-app~ 侧边栏）。
+
+设计遵守 ~docs/design-principles.org~：身份使用 UUID，显示使用名称/权威短句柄；无效或缺失凭据立即报错，不补默认值、不做兼容回退；每个事实来自单一真源（代理身份与父子关系来自 ~CoreStore~ 的 ~AgentRow~，HEAD 提交来自 Git 实时观察）。本变更是纯只读查询与呈现，不引入任何实体状态转换，因此按 tspec 规范不编写 FSM（~fsms/*.mmd~）。
+
+* Architecture & Module Breakdown
+
+** 服务端：单一新文件承载最窄只读边界
+
+新增 ~crates/herdr-core/src/api/orchestration/agent_list.rs~，自包含 RPC 参数/结果类型、身份解析、行筛选与字段投影，以及锁外的 HEAD 提交观察：
+
+- 类型（派生 ~Serialize~ / ~Deserialize~ / ~JsonSchema~ / ~clap::Args~，供 RPC schema 与 CLI flatten 共用）：
+  - ~AgentListParams~：布尔字段 ~children~、~all~、~workspace~、~parent~、~run~（均 ~#[arg(long)] #[serde(default)]~），以及 ~#[arg(skip)]~ 的隐藏凭据字段 ~caller~、~coordinator_token~、~run_capability~、~run_generation~（这些 Option 字段不加 ~skip_serializing_if~，使序列化保留键名，让既有 ~with_caller~ 能按 ~map.contains_key~ 注入 ~client::terminal_id()~ 与 ~effective_lease~）。没有 ~full~，也没有任何接受目标父代理 ID 的字段。
+  - ~AgentRowView~（命名避免与 ~core_sm::AgentRow~ 混淆）：默认字段 ~handle: String~、~role: Option<String>~、~state: String~、~commit: Option<String>~、~title: Option<String>~（均序列化输出，缺失为 ~null~）；可选显示字段使用 ~Option<Option<String>>~ 配合 ~#[serde(default, skip_serializing_if = "Option::is_none")]~：外层 ~None~ 表示选项未选中（键不出现），外层 ~Some(None)~ 表示选项选中但无数据（键出现且值为 ~null~），外层 ~Some(Some(v))~ 为值。这精确满足“只追加选中的列和对应 JSON 字段”。
+  - ~AgentListResult~：~agents: Vec<AgentRowView>~ 与 ~hidden: Option<u64>~（仅 ~> 0~ 时序列化）。
+- 纯函数与决策分离：把“给定状态快照与参数求作用域/筛选行/算各显示字段（不含 git 观察）”写成同步纯函数（可直接喂 ~State~ 或最小引用快照做单元测试），handler 只负责加锁取快照、释放锁后做 git 观察并组装结果。
+- handler ~pub(in crate::api) async fn agent_list(core: Ctx<'_>, p: AgentListParams) -> Result<AgentListResult, RpcError>~：
+  1. 第一段短锁内：检查 ~st.orchestration.core_error()~（若有恢复屏障/未读表错误则按既有方式上抛），~st.orchestration.hydrate_runs()~ 由调用处先行或在此处通过 ~core.lock()~ 之前调用（与 ~run_list~ 一样在进入锁前调用 ~hydrate_runs(core)?~ 以覆盖磁盘上的 Run 记录）。解析调用者作用域、筛选并排序直接子代理、收集每行内存投影与可选的 ~workspace_path~（绑定工作区路径）。
+  2. 释放锁后（不持锁 await，避免阻塞 core 单写者）：对每个有 ~workspace_path~ 的行调用 ~run_git_with_timeout(Path::new(&path), &["log", "-1", "--format=%h%x00%s"], Duration::from_secs(5)).await~。解析 stdout 去掉末尾换行后按首个 NUL 分隔为 ~short~ 与 ~subject~：~short~ 必须非空且全为 ASCII hex，否则视为缺失；git 返回 ~Err~ 或解析失败时 ~commit~ 与 ~title~ 均置 ~None~。同一代理的工作区只查一次。
+
+接线改动保持极小：
+
+- ~crates/herdr-core/src/api/orchestration/mod.rs~：~pub(in crate::api) mod agent_list;~ 并 re-export ~agent_list~ 函数与两个类型。
+- ~crates/herdr-core/src/api.rs~：方法表加一行 ~"agent.list" => orchestration::agent_list, AgentListParams => AgentListResult, errors ["role_denied", "internal"]~ 及类型 re-export。不触碰 ~run.list~、~RunView~ 或任何既有条目。随后按仓库要求运行 ~HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0~ 刷新 ~schema/hc.openrpc.json~。
+
+** 身份解析与 Agent/Run 关联规则（不假设 agent_uuid == run_id）
+
+内部作用域枚举 ~CallerScope { Agent(String), Coordinator }~：
+
+1. 非空 ~run_capability~：
+   - 用 ~identity::owns(record, token, generation)~ 且 ~!record.state.is_terminal()~ 在 ~st.orchestration.runs.runs~ 中找唯一匹配 ~Run~；找不到直接返回 ~role_denied~（即使请求同时带有有效协调者令牌也不降级，因为 CLI 在 ~in_run~ 环境本来就剥离协调者令牌，服务端显式拒绝伪造/过期令牌）。
+   - 从该 ~Run~ 找调用者 ~AgentRow~：
+     - 先看 ~state.agents.get(&run.run_id)~（兼容 ~delegate~ 路径的初始映射）；
+     - 否则按 ~run.terminal~ 匹配 ~agent.terminal_address~；
+     - 再否则查批次表 ~state.batches.records~ 的 ~items~：匹配 ~item.agent_uuid~ 对应行，条件为该项的 ~node_uuid == run.run_id~、~reserved_terminal_id == run.terminal~ 或 ~item.agent_uuid == run.run_id~，取该项 ~agent_uuid~ 查 ~state.agents~。
+   - 若仍未找到 ~AgentRow~，返回 ~role_denied~；找到则返回 ~CallerScope::Agent(agent.agent_uuid)~。整条链不使用 ~run.run_id~ 去匹配子代理的 ~parent_agent_uuid~（子代理的 ~parent_agent_uuid~ 只与解析出的 ~agent.agent_uuid~ 比较）。
+2. 未携带非空 ~run_capability~ 时，~identity::coordinator(core, p.coordinator_token.as_deref())~ 为真：返回 ~CallerScope::Coordinator~（作用域为根代理，~caller~ 不改变该范围）。
+3. 其余返回 ~role_denied~。非空 ~caller~（含与某 ~AgentRow.terminal_address~ 相同或不同的字符串）仅作归属提示，不参与授权，单独提供时一律拒绝。
+
+作用域筛选在 ~state.agents.values()~ 上执行：~CallerScope::Agent(id)~ 要求 ~a.parent_agent_uuid.as_deref() == Some(id.as_str())~，~CallerScope::Coordinator~ 要求 ~a.parent_agent_uuid.is_none()~；默认再要求 ~!a.state.is_terminal()~，~all~ 跳过状态过滤。排序键为 ~(a.handle.as_str(), a.agent_uuid.as_str())~。
+
+** 行投影规则（只读关联，不写回、不猜角色/句柄）
+
+- ~ROLE~ 的解析顺序：
+  1. 关联 ~Run~ 集合：对 ~st.orchestration.runs.runs.values()~ 中满足以下任一条件的记录——~run.run_id~ 命中该 Agent 在批次项中的运行映射、~run.terminal~ 非空且等于 ~a.terminal_address~、或 ~state.agents.get(&run.run_id)~ 的 ~agent_uuid == a.agent_uuid~——按 ~(attempt, updated_ms)~ 取最大者，取 ~work_role~（非空）否则 ~role~（非空）。
+  2. 关联批次项：遍历 ~state.batches.records~ 的 ~items~，找 ~item.agent_uuid.as_deref() == Some(a.agent_uuid.as_str())~ 的项，按 ~(item.attempt.unwrap_or(0), record.created_ms)~ 取最大项的 ~effective.role~（非空）。
+  3. ~a.terminal_address~ 解析为本地终端 ID 后在 ~st.reg.terminals~ 的 ~labels~ 取 ~"torcho.role"~（非空）。
+  4. 均失败为 ~None~。
+- ~parent~（仅 ~--parent~）：~a.parent_agent_uuid~ 指向的 ~state.agents~ 条目的 ~handle~；找不到父记录则为 ~None~（不输出父 UUID）。
+- ~run~（仅 ~--run~）的权威短句柄顺序：
+  1. ~a.node_queue.first()~ 的 ~node_uuid~ 在 ~state.nodes~ 中查到 ~NodeRow.handle~；
+  2. 该 Agent 最新批次项（同上面的最大排序键）的 ~node_uuid~ 在 ~state.nodes~ 中查到 ~NodeRow.handle~；
+  3. 该 Agent 最新关联 ~Run~ 的 ~run_id~ 作为 ~node_uuid~ 在 ~state.nodes~ 中查到 ~NodeRow.handle~；
+  4. 全部未命中为 ~None~。任何分支都不读取 UUID 切片。
+- ~workspace~（仅 ~--workspace~）：~a.worktree_uuid~ 在 ~st.orchestration.workspaces.workspaces~ 中的 ~record.name~（工作区显示名）。同时若 ~a.worktree_uuid~ 解析出工作区记录，其 ~path~ 作为 ~workspace_path~ 供 git 观察使用；注意即使不开启 ~--workspace~ 选项，git 观察也照常进行。
+
+** CLI：独立模块加最小挂载点
+
+- 新增 ~crates/herdr-core/src/cli/agent.rs~：
+  - ~pub(super) enum AgentCmd { Ls(AgentLsArgs) }~；~AgentLsArgs~ 以 ~#[command(flatten)] params: AgentListParams~ 承载全部五个布尔显示/作用域选项，不额外定义任何重复或别名参数。
+  - ~run(paths: &Paths, action: AgentCmd) -> Result<Out, RpcError>~：~call(paths, "agent.list", super::orch::with_caller(paths, super::to(&p)))~ 一次 RPC 返回 ~serde_json::Value~，直接作为 ~Out.json~（保证管道 JSON 与 ~--json~ 输出完全等于 RPC 精简 JSON，不做二次增删导致字段漂移）；人读文本从同一份 ~Value~ 投影渲染（默认列 ~HANDLE~、~ROLE~、~STATE~、~COMMIT~、~TITLE~ 加选中的 ~WORKSPACE~、~PARENT~、~RUN~）。
+  - 表格渲染用字符宽度（~chars().count()~）计算每列最大宽度，表头同样对齐，列间两个空格；缺失 ~None~ 显示为 ~-~；标题列用既有 ~output::clip_title~ 折叠换行并截断（单行紧凑输出）。无行时仍输出表头行；~hidden~ 大于 0 时末尾追加 ~<n> hidden (--all)~ 行（该行不混入表格列宽计算）。
+- ~crates/herdr-core/src/cli.rs~：加一行 ~mod agent;~（~torcho~ 树在 ~cli/orch.rs~，~agent~ 模块供其调用，~hc~ 不挂载该子命令）。
+- ~crates/herdr-core/src/cli/orch.rs~：
+  - ~Cmd~ 增加 ~Agent { #[command(subcommand)] action: super::agent::AgentCmd }~ 变体与 ~run~ 中的 ~Cmd::Agent { action } => super::agent::run(&paths, action).map(|out| (Some(out), 0))~ 分支（放在 ~let paths = Paths::from_env()?;~ 之后、只读调用无需改其他分支）。
+  - 单元测试 ~verb_methods()~ 增加 ~("agent ls".into(), "agent.list")~，并补 clap 解析测试：~agent ls~ 默认/组合开关可解析，~--full~ 与 ~--parent <uuid>~、~agent list~ 解析失败。
+  - 不改 ~Cmd::Ls~、~LsArgs~、~compact_ls_json~、~describe_ls~、~node_handles~ 或任何顶层 ~ls~ 逻辑，避免与 Item 215 冲突。
+
+** 文档与 schema
+
+- 在 ~crates/herdr-core/src/skill/supervision.md~ 的列表相关段落后补 ~torcho agent ls~ 小节；在 ~skills/torcho/SKILL.md~ 的命令列表/精简默认说明中补 ~torcho agent ls --children~ 与 ~--all~、显示选项，并明确它与 ~torcho ls~（Run 列表）的分工。更新后检查 ~tests/skill.rs~ 是否有 stub 一致性断言。
+- ~docs/commands.md~ 经核查由 ~cli_docs.rs~ 限定为仅 ~hc~ 帮助（断言含 ~## hc~ 且不含 ~## torcho~），本变更不挂载 ~hc~ 命令，因此 ~docs/commands.md~ 保持不变且通过 ~cli_docs~ 快照比对。既有 ~cli_docs.rs~ 与 ~skill.rs~ 把 ~"torcho agent"~ 子串列为模型手册禁用词，最小收窄为 ~"torcho agent list"~（继续禁止历史兼容子命令 ~torcho agent list~），并新增对 ~torcho agent ls --children~ 与 schema 无 ~full~ 的测试断言。
+- ~schema/hc.openrpc.json~ 通过 ~HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0~ 重新生成。
+
+* Technical Trade-offs
+
+- *独立 ~agent.list~ 而非给 ~run.list~ 加过滤参数*：~run.list~ 绑定 ~RunView~、终态 ~Run~ + ~Idle~ 的复用观察语义与 ~reuse_candidates~ 评分，且是 Item 199 与 Item 215 共同改动面。独立 RPC 让代理身份（~AgentRow~）与 Run 记录天然解耦，避免把 ~run_id~ 当 Agent 身份，也把写域隔离在全新文件中。
+- *独立文件而非修改 ~api/types/orchestration.rs~*：类型直接放在 ~agent_list.rs~ 并在 ~api.rs~ 局部 re-export，既满足 ~methods!~ 的 ~JsonSchema~ 约束，又避免在 Item 199 正在改动的类型大文件中插入结构体。
+- *凭据授权与 ~caller~ 边界（方案 A）*：~agent.list~ 只接受两类经密码学验证的凭据——经 ~identity::owns~（含代次、工作区、终端与非终态 ~Run~）校验的 ~run_capability~，或经 ~identity::coordinator~ 校验的 ~coordinator_token~；~run_capability~ 非空即必须通过校验，不降级到协调者。~caller~（由 CLI ~with_caller~ 从 ~HC_TERMINAL_ID~ 注入或 RPC 直接传入）仅作归属提示，不能单独或部分决定作用域：没有有效凭据时一律返回 ~role_denied~。
+- *提交标题作为默认 TITLE 列而非任务标题*：任务原文为“默认人读输出表头、代理短句柄、角色、状态、最近提交短哈希和标题”以及“显示真实 HEAD 短哈希加标题”，因此默认 ~COMMIT~ 与 ~TITLE~ 是一对来自同一 HEAD 提交的短哈希与 subject，在无提交时两列同时明确缺失。任务标题不在默认列引入第二个同名 ~title~ 歧义。
+- *~Option<Option<String>>~ 表达可选列键*：避免为 3 个布尔选项手工拼 8 种 JSON map，同时让未选中键完全缺席、选中缺失值为 ~null~，机器消费者可依赖确定的键集合。
+- *5 秒 git 超时*：默认 ~GIT_TIMEOUT~ 为 30 秒，对交互式列表单个损坏/挂载异常 worktree 阻塞过久；~log -1~ 正常在毫秒级完成，5 秒已足够覆盖慢磁盘并严格有界，且复用 ~run_git_with_timeout~ 的全局子进程许可与 ~kill_on_drop~，不新增依赖或配置项。
+- *不修改角色授权表*：任务限定不改角色授权。本只读接口采用与现有查询/派发一致的身份事实核验（能力令牌摘要/代次、协调者令牌、调用者终端归属），只暴露调用者直接子代理的窄字段，不引入新 ~Operation~。
+
+* Risks & Boundaries
+
+- *跨基线合并风险（Item 199）*：Item 199 在分支上把 Run/Agent UUID 拆开并在 ~Run~ 上引入显式字段。本设计的父指针与代理主键均直接读 ~AgentRow~，对 ~Run~ 只读现有字段（~run_id~、~terminal~、~work_role~、~role~、~attempt~、~updated_ms~、~state~）；合入含 Item 199 的基线时若存在显式 ~agent_uuid~ 字段可作为额外匹配条件，但当前实现不在 ~AgentListParams~ 或公共类型上耦合 ~Run~ 新字段。若协调者要求本分支立即包含 ~fd88cfb~，rebase 冲突面仅限 ~api.rs~ 方法表相邻行与 ~cli/orch.rs~ 的 ~Cmd~/~verb_methods~，不会涉及业务逻辑重写。
+- *基线既有测试噪声*：基线 ~734bebd~ 上 ~tests/orchestration_retarget.rs~ 对精简 ~torcho ls~ 仍断言 ~latest_commit~ / ~reuse_candidates~ 键（与当前 ~compact_ls_json~ 输出不一致），属并行 Item 215 收口范围。本变更不修改该测试，验收以本变更新增测试、lib 定向测试、~m0~、~cli_docs~、~skill~ 及复用准入相关通过项为据，并在报告中如实列出观察到的基线既有失败。
+- *本地身份伪造模型*：与 torcho-core 既有 ~HC_TERMINAL_ID~ 机制一致，同用户进程若能伪造目标代理的 ~HC_TERMINAL_ID~ 只能读取该代理的直接子代理窄字段（不含轮次报告/上下文），且无法通过参数指定任意父代理或拉取全量列表；这符合现有本地信任边界，不在本变更扩张安全模型。
+- *并行构建与锁*：所有 Cargo 命令均通过 ~cargo-window-lock~（本机 ~cargo~ 代理已内建）串行获取全机窗口锁，~source /Volumes/LEGION_PSSD/toolchain/env.sh~ 保证共享 ~CARGO_HOME~ 与 target，禁止设置 ~CARGO_TARGET_DIR~ 或工作树本地 target。~vendor/ghostty~ 在本 worktree 临时 symlink 到本地已检出的 pinned 提交 ~1e5cdb865807abc990181efb8ebfa9122955cce2~，全部 Cargo 完成后移除 symlink 恢复空目录。
+- *测试隔离*：集成测试使用随机 ~HC_SESSION~、独立 XDG/HOME 路径（~tests/common~ 的 ~Session~ 提供，根目录在 ~HC_TEST_TMPDIR~ 或 ~/var/tmp~ 下）、临时 Git 仓与 ~torcho workspace create~ 建立的真实 worktree，测试后由既有 Session drop/清理逻辑回收；禁止触碰机器真实 core 与已安装二进制。验证结果同时保存日志到 worktree 外的 ~/var/tmp~ 目录（不留在 worktree 内污染未跟踪文件）。
+
+* Verification Plan
+
+单 worker 串行执行以下步骤，无并行子任务（新文件独立但共享类型与 CLI 枚举挂点，拆分并行收益低）：
+
+1. TDD / old-code-red：先编写 ~crates/herdr-core/tests/agent_ls.rs~（使用 ~tests/common~ 的隔离 ~Session~、真实 Git 仓、~workspace.create~ 真实工作树，以及经 ~hc run~ 创建真实终端地址作为 ~AgentRow.terminal_address~；通过短暂停 core 编辑 ~core-state.json~ 注入不同 ~agent_uuid~/~handle~/~parent_agent_uuid~/~state~/~worktree_uuid~/~terminal_address~ 与 ~NodeRow~ 句柄后重启加载）。在实现前串行运行该测试目标，记录旧行为下因 ~torcho agent~ 未知子命令与 ~agent.list~ 未知方法失败的日志。
+2. 实现 ~agent_list.rs~、~cli/agent.rs~ 及三处最小接线、CLI 单元测试、文档，按全机 Cargo 串行锁跑：
+   - ~cargo test --locked -p herdr-core --lib -- cli:: api::orchestration~（或定向新模块与 cli/orch 测试）
+   - ~cargo test --locked -p herdr-core --test agent_ls~
+   - ~HC_UPDATE_SCHEMA=1 cargo test --locked -p herdr-core --test m0~，随后不带更新变量复跑 ~m0~ 确认快照一致
+   - ~HC_UPDATE_DOCS=1 cargo test --locked -p herdr-core --test cli_docs~，随后不带更新变量复跑 ~cli_docs~
+   - ~cargo test --locked -p herdr-core --test skill~ 与复用准入/retarget 纯逻辑 lib 测试（~orchestration::run::provision~、~retarget~、~admission~ 中不依赖已知基线破损断言的测试），以及 ~tspec change validate torcho-agent-ls --strict --full~ 与 ~tspec task graph~。
+3. 收尾：确认 ~git diff --check~、无未跟踪临时日志残留、~vendor/ghostty~ 恢复为空目录，不提交、不推送、不合并、不安装，发送 ~worker_done~ 并声明设计尚未冻结。
