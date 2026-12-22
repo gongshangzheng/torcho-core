@@ -2510,4 +2510,60 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn authority_list_full_human_prints_grants_and_snapshot() {
+        use crate::orchestration::authority::{
+            AuthorityDomain, GrantStatus, PermissionGrant, PermissionRule, PermissionTier, Principal,
+        };
+        let dir = std::env::temp_dir().join(format!("hc-authority-list-full-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let orch_dir = dir.join(crate::orchestration::DIR);
+        std::fs::create_dir_all(&orch_dir).unwrap();
+        let grant = PermissionGrant {
+            grant_id: "g-plan".into(),
+            parent_grant_id: None,
+            issuer: Principal::Human("owner".into()),
+            grantee: Principal::Agent("plan-1".into()),
+            domain: AuthorityDomain::ProjectAuthority,
+            rules: vec![PermissionRule::new("repo:read", "*", PermissionTier::Allow)],
+            expires_at_ms: None,
+            budget_limit: None,
+            revocation_epoch: 0,
+            one_time: false,
+            consumed: false,
+            status: GrantStatus::Active,
+            bound_params_digest: None,
+            preset: None,
+            source: None,
+            content_digest: None,
+        };
+        let file = json!({
+            "grants": {"g-plan": grant},
+            "pending_requests": {},
+        });
+        std::fs::write(
+            orch_dir.join(crate::orchestration::types::AUTHORITY_FILE),
+            serde_json::to_vec_pretty(&file).unwrap(),
+        )
+        .unwrap();
+        let paths = Paths {
+            socket: dir.join("default.sock"),
+            holder_socket: dir.join("default.holder.sock"),
+            state: dir.clone(),
+            config: dir.join("config.toml"),
+            coordinator_token_path: dir.join("coordinator.token"),
+        };
+        let out = run_authority(
+            &paths,
+            AuthorityCmd::List(AuthorityListArgs { principal: Some("agent:plan-1".into()), full: true }),
+        )
+        .unwrap();
+        assert!(out.human.contains("\"grants\""), "full human lists grants: {}", out.human);
+        assert!(out.human.contains("g-plan"), "full human shows grant entries: {}", out.human);
+        assert!(out.human.contains("\"snapshot\""), "full human lists snapshot fields: {}", out.human);
+        assert!(out.human.contains("active_grant_ids"), "snapshot carries active grant ids: {}", out.human);
+        assert!(out.human.contains("g-plan"), "snapshot carries the active grant: {}", out.human);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

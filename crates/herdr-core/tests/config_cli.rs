@@ -273,6 +273,25 @@ fn config_enable_default_json_is_one_summary_line_and_full_keeps_results() {
     assert_eq!(full["results"].as_array().map(Vec::len), Some(1), "{full}");
     assert_eq!(full["results"][0]["component"], "torcho-skill", "{full}");
     assert!(full.get("summary").is_none(), "full JSON carries results instead of summary: {full}");
+
+    let disable_out = scratch.run(&["config", "disable", "torcho-skill", "--json"]);
+    assert!(disable_out.status.success(), "stderr: {}", String::from_utf8_lossy(&disable_out.stderr));
+    let disable_text = String::from_utf8(disable_out.stdout).unwrap();
+    assert_eq!(disable_text.trim().lines().count(), 1, "disable default JSON is one line: {disable_text}");
+    let disable: Value = serde_json::from_str(&disable_text).unwrap();
+    assert_eq!(disable["action"], "disable");
+    assert_eq!(disable["ok"], true);
+    assert!(
+        disable["summary"].as_str().is_some_and(|line| line.contains("disabled torcho-skill")),
+        "{disable}"
+    );
+    assert!(disable.get("results").is_none(), "disable default JSON hides results: {disable}");
+
+    let disable_full = stdout_json(&scratch.run(&["config", "disable", "torcho-skill", "--full", "--json"]));
+    assert_eq!(disable_full["results"].as_array().map(Vec::len), Some(1), "{disable_full}");
+    assert_eq!(disable_full["results"][0]["component"], "torcho-skill", "{disable_full}");
+    assert_eq!(disable_full["action"], "disable");
+    assert!(disable_full.get("summary").is_none(), "disable --full returns results: {disable_full}");
 }
 
 #[test]
