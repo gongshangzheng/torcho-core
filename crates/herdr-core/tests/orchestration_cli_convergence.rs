@@ -616,3 +616,73 @@ fn dispatch_new_without_worktree_uuid_auto_creates_and_cleans_up_on_failure() {
     });
     assert_eq!(torcho(&s, &["--json", "get", "--batch", "req-auto-clean"]).status.code(), Some(3));
 }
+
+#[test]
+fn parse_errors_under_json_are_usage_envelopes_and_plain_errors_keep_clap_text() {
+    let s = Session::new();
+    for words in
+        [&["--json", "group", "send"][..], &["group", "roster", "--json"][..], &["--json", "group", "roster"][..]]
+    {
+        let out = torcho(&s, words);
+        assert_eq!(out.status.code(), Some(2), "{words:?}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(out.stdout.is_empty(), "{words:?}: {}", String::from_utf8_lossy(&out.stdout));
+        let err: Value = serde_json::from_slice(&out.stderr).unwrap_or_else(|error| {
+            panic!("{words:?} wrote no usage envelope ({error}): {}", String::from_utf8_lossy(&out.stderr))
+        });
+        assert_eq!(err["error"]["kind"], "usage", "{words:?}: {err}");
+        assert_eq!(err["error"]["hint"], "see `torcho --help`", "{words:?}: {err}");
+        let message = err["error"]["message"].as_str().expect("usage message");
+        assert!(message.contains("required arguments"), "{words:?}: {err}");
+        assert!(!message.contains("--json"), "usage text is not an option to repeat: {words:?}: {err}");
+    }
+    let missing_author = torcho(&s, &["--json", "group", "send"]);
+    let err: Value = serde_json::from_slice(&missing_author.stderr).expect("usage envelope");
+    let message = err["error"]["message"].as_str().expect("usage message");
+    assert!(message.contains("--author") && message.contains("BOARD_ID"), "{err}");
+
+    for words in [&["group", "send"][..], &["group", "send", "--", "--json"][..]] {
+        let plain = torcho(&s, words);
+        assert_eq!(plain.status.code(), Some(2), "{words:?}");
+        assert!(plain.stdout.is_empty(), "{words:?}");
+        let text = String::from_utf8_lossy(&plain.stderr).into_owned();
+        assert!(text.contains("Usage: torcho group send --author <AUTHOR> <BOARD_ID>"), "{words:?}: {text}");
+    }
+
+    for words in [&["--version"][..], &["group", "send", "--help"][..], &["--json", "group", "send", "--help"][..]] {
+        let shown = torcho(&s, words);
+        assert_eq!(shown.status.code(), Some(0), "{words:?}: {}", String::from_utf8_lossy(&shown.stderr));
+        assert!(!shown.stdout.is_empty() && shown.stderr.is_empty(), "{words:?}");
+    }
+}
+
+#[test]
+fn an_argv_json_after_the_separator_stays_the_programs_and_dispatch_refusals_name_their_forms() {
+    let s = Session::new();
+    let program_owns_it = torcho(&s, &["dispatch", "/repo", "req", "--bad-option", "--", "prog", "--json"]);
+    assert_eq!(program_owns_it.status.code(), Some(2), "{}", String::from_utf8_lossy(&program_owns_it.stderr));
+    let text = String::from_utf8_lossy(&program_owns_it.stderr).into_owned();
+    assert!(
+        text.starts_with("error: unexpected argument") && !text.contains('{'),
+        "a program's --json does not select torcho JSON: {text}"
+    );
+    let asked = torcho(&s, &["--json", "dispatch", "/repo", "req", "--bad-option", "--", "prog", "--json"]);
+    assert_eq!(asked.status.code(), Some(2));
+    let err: Value = serde_json::from_slice(&asked.stderr).expect("usage envelope");
+    assert_eq!(err["error"]["kind"], "usage", "{err}");
+
+    for words in [
+        &["--json", "dispatch"][..],
+        &["--json", "dispatch", "/repo", "req"][..],
+        &["--json", "dispatch", "/repo", "--", "--json"][..],
+    ] {
+        let out = torcho(&s, words);
+        assert_eq!(out.status.code(), Some(12), "pre-commit refusal keeps exit 12: {words:?}");
+        assert!(out.stdout.is_empty(), "{words:?}");
+        let err: Value = serde_json::from_slice(&out.stderr).unwrap_or_else(|error| {
+            panic!("{words:?} wrote no refusal envelope ({error}): {}", String::from_utf8_lossy(&out.stderr))
+        });
+        assert_eq!(err["status"], "refused", "{words:?}: {err}");
+        assert_eq!(err["error"]["kind"], "invalid_params", "{words:?}: {err}");
+        assert_eq!(err["error"]["hint"], "see `torcho dispatch --help`", "{words:?}: {err}");
+    }
+}

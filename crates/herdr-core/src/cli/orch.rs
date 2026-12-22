@@ -4,7 +4,7 @@
 //! the next command, never a bare message.
 
 use super::role::RoleArgs;
-use super::{Out, call, fail, print, to};
+use super::{Out, call, fail, print, to, usage_message};
 use crate::api::{
     HandoffCancelParams, HandoffGetParams, HandoffLaunchParams, HandoffRequestParams, RunIdParams, RunListParams,
     RunRecoverParams, RunReportParams, RunSendParams, RunWaitParams, WorkspaceCreateParams, WorkspaceMergeParams,
@@ -498,9 +498,15 @@ pub fn main() -> i32 {
     }
     client::remember_exe();
     let piped = !std::io::stdout().is_terminal();
+    // Arguments after `--` belong to the program, so a program's own `--json` never selects torcho output.
+    let asked =
+        args.iter().map(|arg| arg.to_str()).take_while(|arg| *arg != Some("--")).any(|arg| arg == Some("--json"));
     let cli = match Cli::try_parse_from(std::env::args_os().take(1).chain(args.iter().cloned())) {
         Ok(cli) => cli,
-        Err(e) => e.exit(),
+        // Help and version still print to stdout and exit 0; a parse error under --json
+        // reports in the envelope every other refusal uses and keeps its exit code.
+        Err(e) if !e.use_stderr() || !asked => e.exit(),
+        Err(e) => return fail(&RpcError::new("usage", usage_message(&e), "see `torcho --help`"), true),
     };
     let json = cli.json || piped;
     match run(cli.cmd, json) {
@@ -1006,7 +1012,8 @@ fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
         if !single_has_identity && default_prompt.is_none() && cmd.is_none() {
             return Err(RpcError::invalid_params(
                 "dispatch requires single-task flags (for example --task or --cmd), --items, or --items-file",
-            ));
+            )
+            .with_hint("see `torcho dispatch --help`"));
         }
         if task.is_some() && (direct || task_id.is_some()) {
             return Err(RpcError::invalid_params("dispatch --task cannot be combined with --direct or --task-id"));
