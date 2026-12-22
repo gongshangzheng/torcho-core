@@ -504,10 +504,8 @@ pub(super) fn with_caller(paths: &Paths, mut params: Value) -> Value {
     let in_run = in_run_context();
     let (lease_token, lease_generation) = effective_lease(paths);
     if let Some(map) = params.as_object_mut() {
-        if map.contains_key("coordinator_token") {
-            let token = if in_run { None } else { coordinator_token(paths) };
-            map.insert("coordinator_token".into(), json!(token));
-        }
+        let token = if in_run { None } else { coordinator_token(paths) };
+        map.insert("coordinator_token".into(), json!(token));
         if map.contains_key("run_capability") {
             map.insert("run_capability".into(), json!(lease_token));
         }

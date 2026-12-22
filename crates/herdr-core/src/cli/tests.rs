@@ -290,3 +290,94 @@ fn connect_counts_the_plain_lines_the_core_answers() {
         assert_eq!(plain_line(format!("{line}\n").as_bytes()), (answered, last), "{line}");
     }
 }
+
+#[test]
+fn decision_and_group_create_params_serialize_the_coordinator_token_key_when_unset() {
+    use crate::api::{
+        DecisionAnswerParams, DecisionEscalateParams, DecisionStartParams, DecisionTickParams, DecisionTreePutParams,
+        GroupCreateParams,
+    };
+    use crate::orchestration::core_sm::GroupMode;
+    use crate::orchestration::decision_tree::{DecisionTree, LeafAction};
+    let tree = DecisionTree {
+        tree_id: "triage".into(),
+        root_id: "q1".into(),
+        max_depth: 2,
+        timeout_action: LeafAction::Escalate,
+        questions: Default::default(),
+    };
+    let params = [
+        serde_json::to_value(DecisionTreePutParams { tree, coordinator_token: None }).expect("tree put"),
+        serde_json::to_value(DecisionStartParams {
+            node_uuid: "n".into(),
+            tree_id: "triage".into(),
+            wait_owner: "human:owner".into(),
+            ttl_seconds: 3600,
+            decision_path: None,
+            coordinator_token: None,
+        })
+        .expect("start"),
+        serde_json::to_value(DecisionAnswerParams {
+            node_uuid: "n".into(),
+            slug: "go-on".into(),
+            reason: None,
+            coordinator_token: None,
+        })
+        .expect("answer"),
+        serde_json::to_value(DecisionEscalateParams {
+            node_uuid: "n".into(),
+            wait_owner: "human:owner".into(),
+            reason: "needs a person".into(),
+            coordinator_token: None,
+        })
+        .expect("escalate"),
+        serde_json::to_value(DecisionTickParams { now_ms: None, coordinator_token: None }).expect("tick"),
+        serde_json::to_value(GroupCreateParams {
+            group_uuid: "g".into(),
+            mode: GroupMode::Hierarchical,
+            owner_agent_uuid: "owner".into(),
+            initial_members: Vec::new(),
+            acceptance_gate: None,
+            history_ref: None,
+            coordinator_token: None,
+        })
+        .expect("group create"),
+    ];
+    for value in params {
+        assert!(
+            value.as_object().is_some_and(|map| map.get("coordinator_token").is_some_and(serde_json::Value::is_null)),
+            "coordinator_token key must serialize even when None: {value}"
+        );
+    }
+}
+
+#[test]
+fn with_caller_injects_coordinator_token_when_params_omit_the_key() {
+    let root = std::env::temp_dir().join(format!("hc-with-caller-{}", crate::platform::random_hex()));
+    let paths = crate::paths::Paths {
+        coordinator_token_path: root.join("coordinator.token"),
+        state: root.join("state"),
+        config: root.join("config.toml"),
+        socket: root.join("run/core.sock"),
+        holder_socket: root.join("run/core.holder.sock"),
+    };
+    std::fs::create_dir_all(&root).expect("scratch dir");
+    let token = "22".repeat(32);
+    std::fs::write(&paths.coordinator_token_path, &token).expect("token file");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&paths.coordinator_token_path, std::fs::Permissions::from_mode(0o600))
+            .expect("private token file");
+    }
+    let params = super::orch::with_caller(&paths, serde_json::json!({"node_uuid": "n"}));
+    let object = params.as_object().expect("object params");
+    assert!(object.contains_key("coordinator_token"), "missing key must not skip injection: {params}");
+    if std::env::var_os("TORCHO_RUN_ID").is_none()
+        && std::env::var_os("TORCHO_LEASE_TOKEN").is_none()
+        && std::env::var_os("TORCHO_COORDINATOR_TOKEN").is_none()
+    {
+        assert_eq!(object["coordinator_token"], serde_json::json!(token));
+    }
+    let _ = std::fs::remove_dir_all(root);
+}

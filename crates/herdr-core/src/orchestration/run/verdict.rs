@@ -123,6 +123,17 @@ pub fn verification_blocker(observed: &TerminalObservation, outcomes: &[Acceptan
             observed.address
         ));
     }
+    if observed.exit_code != Some(0) {
+        let ended = match (observed.exit_code, observed.signal) {
+            (Some(code), _) => format!("exit code {code}"),
+            (None, Some(signal)) => format!("signal {signal}"),
+            (None, None) => "no exit code".to_string(),
+        };
+        return Some(format!(
+            "exit_nonzero: terminal {} ended with {ended}; nonzero exit cannot verify even when acceptance passed",
+            observed.address
+        ));
+    }
     if let Some(failed) = outcomes.iter().find(|o| o.exit_code != 0) {
         return Some(format!(
             "evidence_not_recorded: acceptance command {:?} failed with exit code {}",
@@ -269,6 +280,24 @@ mod tests {
         assert!(blocked.contains("exit_not_proven"), "passing acceptance cannot stand in for the exit: {blocked}");
         let empty = verification_blocker(&observed, &[]).expect("no commands, no evidence");
         assert!(empty.contains("evidence_not_recorded"), "{empty}");
+    }
+
+    #[test]
+    fn nonzero_or_signaled_exit_is_not_zero_exit() {
+        let (mut reg, id) = terminal_with(Some(42), true, false);
+        reg.finish(id, Some(2), None, "exited", 2000);
+        let observed = observe(&reg, id);
+        assert!(observed.exit_proven && observed.exit_code == Some(2));
+        let passing = vec![AcceptanceOutcome { command: "cargo test --lib".into(), exit_code: 0 }];
+        let blocker = verification_blocker(&observed, &passing).expect("nonzero exit cannot verify");
+        assert!(blocker.contains("exit_nonzero") && blocker.contains("exit code 2"), "{blocker}");
+
+        let (mut reg, id) = terminal_with(Some(43), true, false);
+        reg.finish(id, None, Some(9), "signaled", 2000);
+        let observed = observe(&reg, id);
+        assert!(observed.exit_proven && observed.exit_code.is_none());
+        let blocker = verification_blocker(&observed, &passing).expect("signaled exit cannot verify");
+        assert!(blocker.contains("exit_nonzero") && blocker.contains("signal 9"), "{blocker}");
     }
 
     #[test]

@@ -348,13 +348,13 @@ pub fn apply_node_event(
     }
     if event == NodeEvent::Block {
         row.wait = ctx.wait_info.clone();
-    } else if tr.clear_wait {
+    } else if tr.clear_wait || event == NodeEvent::Cancel {
         row.wait = None;
     }
     if tr.record_receipt {
         row.deterministic_receipt = ctx.deterministic_receipt.clone();
     }
-    if row.decision_cursor.is_some() && row.state != NodeState::Waiting {
+    if event == NodeEvent::Cancel || (row.decision_cursor.is_some() && row.state != NodeState::Waiting) {
         row.decision_cursor = None;
     }
     row.revision = row.revision.saturating_add(1);

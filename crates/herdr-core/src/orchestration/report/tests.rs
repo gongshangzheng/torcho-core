@@ -658,3 +658,27 @@ async fn an_independent_verifier_signs_a_clean_worktree() {
     drop(core);
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[tokio::test]
+async fn a_nonzero_exit_cannot_complete_even_when_acceptance_passes() {
+    let (core, root) = core_for("nonzero-exit");
+    let dir = workspace("ws", &root);
+    let run_id = seed_settled_run(&core, &dir, vec!["true".into()]);
+    {
+        let mut st = core.lock();
+        let record = st.orchestration.runs.runs.get_mut(&(run_id.clone(), 1)).expect("record");
+        record.last_exit.code = Some(3);
+        record.last_exit.observed_ms = Some(2000);
+    }
+    let selected = candidates(&core);
+    assert_eq!(selected.len(), 1);
+    verify_one(core.clone(), selected.into_iter().next().unwrap()).await;
+
+    let st = core.lock();
+    let record = st.orchestration.runs.get(&run_id, 1).expect("record");
+    assert_eq!(record.state, NodeState::Failed, "nonzero exit cannot complete after passing acceptance");
+    assert!(!record.evidence.recorded, "nonzero exit records no evidence");
+    drop(st);
+    drop(core);
+    let _ = std::fs::remove_dir_all(root);
+}

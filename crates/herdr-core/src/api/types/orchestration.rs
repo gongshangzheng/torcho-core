@@ -1456,7 +1456,7 @@ fn default_decision_ttl_seconds() -> u64 {
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
 pub struct DecisionTreePutParams {
     pub tree: crate::orchestration::decision_tree::DecisionTree,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub coordinator_token: Option<String>,
 }
 
@@ -1473,7 +1473,7 @@ pub struct DecisionStartParams {
     /// Explicit `question_id=option_slug,...` path from root_id; a complete valid path executes the leaf action immediately.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision_path: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub coordinator_token: Option<String>,
 }
 
@@ -1485,7 +1485,7 @@ pub struct DecisionAnswerParams {
     /// Audit reason kept by the answer path; required when the slug lands on an escalate leaf.
     #[serde(default)]
     pub reason: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub coordinator_token: Option<String>,
 }
 
@@ -1494,7 +1494,7 @@ pub struct DecisionEscalateParams {
     pub node_uuid: String,
     pub wait_owner: String,
     pub reason: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub coordinator_token: Option<String>,
 }
 
@@ -1503,7 +1503,7 @@ pub struct DecisionTickParams {
     /// Only cursors whose `expires_at` is at or before this instant converge; default is now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub now_ms: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub coordinator_token: Option<String>,
 }
 
@@ -1565,7 +1565,7 @@ pub struct GroupCreateParams {
     pub acceptance_gate: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history_ref: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub coordinator_token: Option<String>,
 }
 

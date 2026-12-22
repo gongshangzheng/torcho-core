@@ -373,10 +373,12 @@ struct VerificationCandidate {
     acceptance: Vec<DeclaredCommand>,
     workspace_path: Option<String>,
     chain: bool,
+    last_exit: crate::orchestration::run::LastExit,
 }
 
 enum VerifyRun {
     Stopped,
+    ExitFailed(String),
     Dirty { when: &'static str, paths: Vec<String> },
     Completed { before: String, after: String, dirty_after: Vec<String>, outcomes: Vec<AcceptanceOutcome> },
     Chain { expected: String, after: String, dirty: Vec<String> },
@@ -399,9 +401,21 @@ pub(crate) fn is_capacity_outcome(outcome: &AcceptanceOutcome) -> bool {
     outcome.command.contains("(could not run: unavailable: ") && outcome.command.contains("execs are running already")
 }
 
+fn nonzero_exit_detail(last_exit: &crate::orchestration::run::LastExit) -> Option<String> {
+    if let Some(code) = last_exit.code.filter(|code| *code != 0) {
+        return Some(format!("exit_nonzero: recorded exit code {code} cannot verify even when acceptance passed"));
+    }
+    last_exit
+        .signal
+        .map(|signal| format!("exit_nonzero: recorded signal {signal} cannot verify even when acceptance passed"))
+}
+
 fn decide_verification(run: VerifyRun) -> Option<VerificationVerdict> {
     match run {
         VerifyRun::Stopped => None,
+        VerifyRun::ExitFailed(detail) => {
+            Some(VerificationVerdict { success: false, detail, commit: String::new(), outcomes: Vec::new() })
+        }
         VerifyRun::Dirty { when, paths } => Some(VerificationVerdict {
             success: false,
             detail: format!(
@@ -513,6 +527,7 @@ fn candidates(core: &Arc<crate::runtime::Core>) -> Vec<VerificationCandidate> {
                     st.orchestration.workspaces.workspaces.get(id).map(|workspace| workspace.path.clone())
                 }),
                 chain: record.chain.is_some(),
+                last_exit: record.last_exit.clone(),
             })
         })
         .collect()
@@ -565,7 +580,9 @@ fn code_writers_for_run(st: &crate::runtime::State, run_id: &str) -> std::collec
 }
 
 async fn verify_one(core: Arc<crate::runtime::Core>, candidate: VerificationCandidate) {
-    let run = if candidate.chain {
+    let run = if let Some(detail) = nonzero_exit_detail(&candidate.last_exit) {
+        VerifyRun::ExitFailed(detail)
+    } else if candidate.chain {
         async {
             if core.lock().stopping {
                 return VerifyRun::Stopped;
@@ -642,7 +659,7 @@ async fn verify_one(core: Arc<crate::runtime::Core>, candidate: VerificationCand
         VerifyRun::Dirty { paths, .. } => paths.clone(),
         VerifyRun::Completed { dirty_after, .. } => dirty_after.clone(),
         VerifyRun::Chain { dirty, .. } => dirty.clone(),
-        VerifyRun::Stopped | VerifyRun::Error(_) => Vec::new(),
+        VerifyRun::Stopped | VerifyRun::ExitFailed(_) | VerifyRun::Error(_) => Vec::new(),
     };
 
     let mut stored = false;

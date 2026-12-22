@@ -1,7 +1,7 @@
 use super::*;
-use crate::orchestration::occupancy::AuthoritativeFacts;
+use crate::orchestration::occupancy::{AuthoritativeFacts, RetentionIntent};
 use crate::orchestration::provisioning::{self, ProvisionPlanRequest};
-use crate::orchestration::types::{PerTaskOutputRecord, ProvisioningReceipt, WorkspaceRecord};
+use crate::orchestration::types::{PerTaskOutputRecord, ProvisioningReceipt, WorkspaceRecord, WorktreeHolderKey};
 use crate::orchestration::workspace::{
     CreateOutcome, CreatePlan, KIND_EXISTS, PreflightReport, ProvisioningFailureEvidence,
     create_worktree_git_with_checkout, prepare_create, rollback_worktree_git,
@@ -9,6 +9,60 @@ use crate::orchestration::workspace::{
 
 fn canonical_or_self(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn authoritative_facts(st: &crate::runtime::State, workspace_id: &str, generation: u64) -> AuthoritativeFacts {
+    let core = st.orchestration.core.state();
+    let mut agent_bindings = Vec::new();
+    let mut seen_bindings = std::collections::BTreeSet::new();
+    let mut push_binding = |agent_uuid: &str| {
+        let holder = WorktreeHolderKey {
+            agent_uuid: agent_uuid.to_string(),
+            worktree_uuid: workspace_id.to_string(),
+            generation,
+        };
+        if seen_bindings.insert(holder.clone()) {
+            agent_bindings.push(holder);
+        }
+    };
+    for agent in core.agents.values() {
+        let bound = agent.worktree_uuid.as_deref() == Some(workspace_id) && !agent.state.is_terminal();
+        let leased = core.worktree_bindings.get(workspace_id).is_some_and(|holder| holder == &agent.agent_uuid);
+        if bound || leased {
+            push_binding(&agent.agent_uuid);
+        }
+    }
+    if let Some(holder) = core.worktree_bindings.get(workspace_id) {
+        push_binding(holder);
+    }
+    let mut retention_intents = Vec::new();
+    let mut seen_intents = std::collections::BTreeSet::new();
+    for agent in core.agents.values() {
+        if agent.worktree_retention_intent_key.as_ref().is_some_and(|(_, worktree)| worktree == workspace_id) {
+            let intent =
+                RetentionIntent { agent_uuid: agent.agent_uuid.clone(), worktree_uuid: workspace_id.to_string() };
+            if seen_intents.insert(intent.clone()) {
+                retention_intents.push(intent);
+            }
+        }
+    }
+    for intent in core.outbox.values() {
+        if let crate::orchestration::core_store::OutboxIntentKind::WorktreeRetain { agent_uuid, worktree_uuid } =
+            &intent.kind
+            && worktree_uuid == workspace_id
+        {
+            let retention = RetentionIntent { agent_uuid: agent_uuid.clone(), worktree_uuid: worktree_uuid.clone() };
+            if seen_intents.insert(retention.clone()) {
+                retention_intents.push(retention);
+            }
+        }
+    }
+    AuthoritativeFacts {
+        agent_bindings,
+        git_lock_holders: Vec::new(),
+        retention_intents,
+        unreadable: st.orchestration.core_error().map(|error| error.message.clone()),
+    }
 }
 
 pub(in crate::api) async fn workspace_create(
@@ -251,7 +305,7 @@ pub(in crate::api) async fn workspace_preflight(
         Operation::WorkspacePreflight,
     )?;
     let barrier_path = barrier(core).path().to_path_buf();
-    let (record, receipt, exclude_pids) = {
+    let (record, receipt, exclude_pids, authoritative) = {
         let st = core.lock();
         st.orchestration.workspaces.ensure_receipts_readable()?;
         let record = st
@@ -263,9 +317,9 @@ pub(in crate::api) async fn workspace_preflight(
             .ok_or_else(|| not_found("workspace", &p.workspace_id))?;
         let receipt = st.orchestration.workspaces.receipt_for(&p.workspace_id).cloned();
         let exclude: Vec<u32> = std::iter::once(std::process::id()).chain(st.holders.iter().map(|h| h.pid)).collect();
-        (record, receipt, exclude)
+        let authoritative = authoritative_facts(&st, &record.workspace_id, record.generation);
+        (record, receipt, exclude, authoritative)
     };
-    let authoritative = AuthoritativeFacts::default();
     let report =
         PreflightReport::evaluate(&record, receipt.as_ref(), &authoritative, &barrier_path, &p.target, &exclude_pids)
             .await?;
@@ -343,7 +397,7 @@ pub(in crate::api) async fn workspace_remove(
         Operation::WorkspaceRemove,
     )?;
     let barrier_path = barrier(core).path().to_path_buf();
-    let (record, receipt, exclude_pids, guard) = {
+    let (record, receipt, exclude_pids, authoritative, guard) = {
         let mut st = core.lock();
         st.orchestration.workspaces.ensure_receipts_readable()?;
         if st.orchestration.workspaces.removing_workspaces.contains(&p.workspace_id) {
@@ -362,11 +416,11 @@ pub(in crate::api) async fn workspace_remove(
             .ok_or_else(|| not_found("workspace", &p.workspace_id))?;
         let receipt = st.orchestration.workspaces.receipt_for(&p.workspace_id).cloned();
         let exclude: Vec<u32> = std::iter::once(std::process::id()).chain(st.holders.iter().map(|h| h.pid)).collect();
+        let authoritative = authoritative_facts(&st, &record.workspace_id, record.generation);
         st.orchestration.workspaces.removing_workspaces.insert(p.workspace_id.clone());
         let guard = WorkspaceReservation::new(core.core.clone(), ReservationKind::Removing, p.workspace_id.clone());
-        (record, receipt, exclude, guard)
+        (record, receipt, exclude, authoritative, guard)
     };
-    let authoritative = AuthoritativeFacts::default();
     let report =
         PreflightReport::evaluate(&record, receipt.as_ref(), &authoritative, &barrier_path, &p.target, &exclude_pids)
             .await?;

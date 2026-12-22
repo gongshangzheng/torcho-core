@@ -920,3 +920,211 @@ fn startup_reconciles_unknown_batch_launches_from_reserved_terminals() {
     drop(core);
     remove_root(&root);
 }
+
+#[tokio::test]
+async fn run_kill_cancels_the_node_through_core_sm_and_reloads_cleanly() {
+    use crate::orchestration::core_sm::{AgentRow, AgentState, AgentWindowMode, NodeRow, NodeState};
+    use crate::orchestration::core_store::CoreStore;
+    use crate::orchestration::run::sample_record;
+    use crate::orchestration::sandbox::EnforcementState;
+    use serde_json::json;
+
+    let (mut core, root) = test_core();
+    let token = "11".repeat(32);
+    Arc::get_mut(&mut core).unwrap().coordinator_digest =
+        Some(crate::orchestration::identity::digest(&token).expect("digest"));
+    let run_id = "0123456789abcdef01234567".to_string();
+    {
+        let mut st = core.lock();
+        let id = st
+            .reg
+            .create(crate::terminals::NewTerminal { argv: vec!["true".into()], ..Default::default() }, now_ms())
+            .expect("terminal");
+        st.reg.finish(id, Some(0), None, "exited", now_ms());
+        let address = st.reg.terminals[&id].address.clone();
+        let mut run = sample_record(NodeState::Active);
+        run.run_id = run_id.clone();
+        run.terminal = Some(address);
+        run.workspace_id = None;
+        st.orchestration.runs.put(run).expect("run record");
+        st.orchestration.core.state_mut().agents.insert(
+            run_id.clone(),
+            AgentRow {
+                agent_uuid: run_id.clone(),
+                handle: "worker".into(),
+                display_name: "worker".into(),
+                revision: 0,
+                state: AgentState::Active,
+                parent_agent_uuid: None,
+                worktree_uuid: None,
+                node_queue: Vec::new(),
+                inbox: Vec::new(),
+                worktree_retention_intent_key: None,
+                revocation_epoch: 0,
+                sandbox_state: EnforcementState::Disabled,
+                window_mode: AgentWindowMode::Visible,
+                terminal_address: None,
+                session: None,
+            },
+        );
+        st.orchestration.core.state_mut().nodes.insert(
+            run_id.clone(),
+            NodeRow {
+                node_uuid: run_id.clone(),
+                handle: "worker".into(),
+                revision: 0,
+                state: NodeState::Active,
+                attempt: 1,
+                queue_reservation: None,
+                wait: None,
+                acceptance_gate: None,
+                code_writers: Default::default(),
+                deterministic_receipt: None,
+                decision_cursor: None,
+            },
+        );
+    }
+    let call = crate::api::Call { core: &core, conn: None, peer: None, plain: None, can_wait: true };
+    let tree = json!({
+        "tree_id": "triage",
+        "root_id": "q1",
+        "max_depth": 2,
+        "timeout_action": "escalate",
+        "questions": {
+            "q1": {
+                "id": "q1",
+                "prompt": "Proceed?",
+                "options": {
+                    "go-on": {"kind": "leaf", "action": "continue"},
+                    "stop-now": {"kind": "leaf", "action": "escalate"}
+                }
+            }
+        }
+    });
+    crate::api::dispatch(&call, "decision.tree_put", json!({"tree": tree, "coordinator_token": token}))
+        .await
+        .expect("decision.tree_put");
+    crate::api::dispatch(
+        &call,
+        "decision.start",
+        json!({
+            "node_uuid": run_id.clone(),
+            "tree_id": "triage",
+            "wait_owner": "human:owner",
+            "coordinator_token": token
+        }),
+    )
+    .await
+    .expect("decision.start");
+    {
+        let st = core.lock();
+        let node = &st.orchestration.core.state().nodes[&run_id];
+        assert_eq!(node.state, NodeState::Waiting);
+        assert!(node.wait.is_some());
+        assert!(node.decision_cursor.is_some());
+    }
+    let killed = crate::api::dispatch(
+        &call,
+        "run.kill",
+        json!({"run_id": run_id.clone(), "attempt": 1, "coordinator_token": token}),
+    )
+    .await
+    .expect("run.kill");
+    assert_eq!(killed["state"], "cancelled", "{killed}");
+    {
+        let st = core.lock();
+        let node = &st.orchestration.core.state().nodes[&run_id];
+        assert_eq!(node.state, NodeState::Cancelled);
+        assert!(node.wait.is_none(), "Cancel clears wait");
+        assert!(node.decision_cursor.is_none(), "Cancel clears the decision cursor");
+    }
+    drop(core);
+    let dir = root.join("state").join(crate::orchestration::DIR);
+    let reloaded = CoreStore::load(&dir).expect("reload must not report recovery_required");
+    let persisted = &reloaded.state().nodes[&run_id];
+    assert_eq!(persisted.state, NodeState::Cancelled);
+    assert!(persisted.wait.is_none());
+    assert!(persisted.decision_cursor.is_none());
+    remove_root(&root);
+}
+
+#[tokio::test]
+async fn workspace_preflight_reads_authoritative_agents_leases_and_retention_intents_from_core() {
+    use crate::orchestration::core_sm::{AgentRow, AgentState, AgentWindowMode};
+    use crate::orchestration::sandbox::EnforcementState;
+    use crate::orchestration::types::WorkspaceRecord;
+    use serde_json::json;
+
+    let (mut core, root) = test_core();
+    let token = "44".repeat(32);
+    Arc::get_mut(&mut core).unwrap().coordinator_digest =
+        Some(crate::orchestration::identity::digest(&token).expect("digest"));
+    let workspace_id = "ws-authoritative";
+    {
+        let mut st = core.lock();
+        let path = root.join("missing-worktree");
+        st.orchestration.workspaces.workspaces.insert(
+            workspace_id.into(),
+            WorkspaceRecord {
+                workspace_id: workspace_id.into(),
+                generation: 7,
+                repo_id: "repo-1".into(),
+                path: path.to_string_lossy().into_owned(),
+                branch: "feat/x".into(),
+                created_ms: 1,
+                common_dir: path.join(".git").to_string_lossy().into_owned(),
+                name: "ws".into(),
+            },
+        );
+        let agent = |uuid: &str, state: AgentState, worktree: Option<&str>, retention: Option<(&str, &str)>| AgentRow {
+            agent_uuid: uuid.into(),
+            handle: uuid.into(),
+            display_name: uuid.into(),
+            revision: 0,
+            state,
+            parent_agent_uuid: None,
+            worktree_uuid: worktree.map(str::to_string),
+            node_queue: Vec::new(),
+            inbox: Vec::new(),
+            worktree_retention_intent_key: retention.map(|(agent, wt)| (agent.to_string(), wt.to_string())),
+            revocation_epoch: 0,
+            sandbox_state: EnforcementState::Disabled,
+            window_mode: AgentWindowMode::Visible,
+            terminal_address: None,
+            session: None,
+        };
+        {
+            let state = st.orchestration.core.state_mut();
+            state
+                .agents
+                .insert("agent-active".into(), agent("agent-active", AgentState::Active, Some(workspace_id), None));
+            state.agents.insert("agent-lease".into(), agent("agent-lease", AgentState::Active, None, None));
+            state.agents.insert(
+                "agent-retain".into(),
+                agent("agent-retain", AgentState::Retired, None, Some(("agent-retain", workspace_id))),
+            );
+            state.worktree_bindings.insert(workspace_id.into(), "agent-lease".into());
+        }
+    }
+    let call = crate::api::Call { core: &core, conn: None, peer: None, plain: None, can_wait: true };
+    let report = crate::api::dispatch(
+        &call,
+        "workspace.preflight",
+        json!({"workspace_id": workspace_id, "target": "main", "coordinator_token": token}),
+    )
+    .await
+    .expect("workspace.preflight");
+    let occupancy = report["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|item| item["name"] == "occupancy")
+        .expect("occupancy item");
+    assert_eq!(occupancy["blocked"], true, "{report}");
+    let fact = occupancy["fact"].as_str().expect("fact");
+    for holder in ["agent-active", "agent-lease", "agent-retain"] {
+        assert!(fact.contains(holder), "occupancy fact names {holder}: {fact}");
+    }
+    drop(core);
+    remove_root(&root);
+}

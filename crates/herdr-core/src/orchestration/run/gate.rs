@@ -72,13 +72,12 @@ pub fn evaluate_facts(
     worktree_settled: bool,
 ) -> GateReport {
     let observed = TerminalObservation::from_terminal(terminal);
-    let exit_recorded = record.last_exit.observed_ms.is_some()
-        && (record.last_exit.code.is_some() || record.last_exit.signal.is_some());
+    let exit_recorded = record.last_exit.observed_ms.is_some() && record.last_exit.code == Some(0);
     evaluate(
         record,
         GateInputs {
             acceptance_passed: acceptance_passed(acceptance),
-            exit_confirmed: observed.exit_proven || exit_recorded,
+            exit_confirmed: if observed.exit_proven { observed.exit_code == Some(0) } else { exit_recorded },
             worktree_settled,
             report_preserved: report_disposed(record),
         },
@@ -116,5 +115,18 @@ mod tests {
         assert!(evaluate(&record, all_hold()).reclaimable);
         record.reclaim_policy = ReclaimPolicy::Never;
         assert!(evaluate(&record, all_hold()).never_excluded);
+    }
+
+    #[test]
+    fn nonzero_exit_is_not_confirmed_by_facts() {
+        use crate::terminals::{NewTerminal, Registry};
+        let mut reg = Registry::default();
+        let id = reg
+            .create(NewTerminal { argv: vec!["true".into()], cwd: "/".into(), ..Default::default() }, 1000)
+            .expect("terminal creates");
+        reg.finish(id, Some(2), None, "exited", 2000);
+        let passing = [AcceptanceOutcome { command: "true".into(), exit_code: 0 }];
+        let report = evaluate_facts(&sample_record(NodeState::Verifying), &reg.terminals[&id], &passing, true);
+        assert!(report.blocker_names().contains(&"exit_not_proven"), "{:?}", report.blockers);
     }
 }

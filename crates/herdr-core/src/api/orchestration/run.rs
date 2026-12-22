@@ -260,8 +260,11 @@ pub(in crate::api) async fn run_kill(core: Ctx<'_>, p: RunIdParams) -> Result<Ru
                 &observed,
             );
             if let Some(node) = st.orchestration.core.state_mut().nodes.get_mut(&p.run_id) {
-                node.state = NodeState::Cancelled;
-                node.revision = node.revision.saturating_add(1);
+                let _ = crate::orchestration::core_sm::apply_node_event(
+                    node,
+                    crate::orchestration::core_sm::NodeEvent::Cancel,
+                    &crate::orchestration::core_sm::NodeTransitionContext::default(),
+                );
             }
             if let Some(agent) = st.orchestration.core.state_mut().agents.get_mut(&p.run_id) {
                 agent.state = crate::orchestration::core_sm::AgentState::Retired;
