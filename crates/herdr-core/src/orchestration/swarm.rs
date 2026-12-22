@@ -678,7 +678,11 @@ pub fn fanout_intents_for_message(
         .into_iter()
         .map(|target| target.name)
         .filter(|name| {
-            name.as_str() != sender_agent_uuid && board.members.iter().any(|member| member.name == name.as_str())
+            name.as_str() != sender_agent_uuid
+                && board
+                    .members
+                    .iter()
+                    .any(|member| member.name == name.as_str() && member.state != MemberState::Killed)
         })
         .map(|recipient_agent_uuid| DeliverMessageIntent {
             group_uuid: board.board_id.clone(),

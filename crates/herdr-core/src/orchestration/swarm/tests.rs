@@ -401,7 +401,7 @@ fn group_waiting_is_history_only_and_owner_wake_with_non_sender_broadcast() {
         .post_group_message(
             "g2",
             "beta",
-            PostInput { author: "beta".into(), body: "while waiting".into(), kind: None, worktree: None },
+            PostInput { author: "beta".into(), body: "@all @owner while waiting".into(), kind: None, worktree: None },
             7,
         )
         .unwrap();
@@ -467,6 +467,43 @@ fn group_fanout_uses_mentions_and_keeps_watermark() {
             "alpha",
             PostInput { author: "alpha".into(), body: "@all status".into(), kind: None, worktree: None },
             8,
+        )
+        .unwrap();
+    assert_eq!(broadcast.iter().map(|i| i.recipient_agent_uuid.as_str()).collect::<Vec<_>>(), vec!["beta", "owner"]);
+}
+
+#[test]
+fn group_fanout_excludes_killed_and_post_watermark_members() {
+    let mut table = Table::default();
+    table.create_group("g5", "owner", "Delivery Guard", None, 1).unwrap();
+    join(&mut table, "g5", "owner", Some("t1"), 2);
+    join(&mut table, "g5", "alpha", Some("t2"), 3);
+    join(&mut table, "g5", "beta", Some("t3"), 4);
+    join(&mut table, "g5", "dead", Some("t4"), 5);
+    table.set_state("g5", "dead", MemberState::Killed, 6).unwrap();
+    join(&mut table, "g5", "late", Some("t5"), 7);
+    for member in &mut table.boards.get_mut("g5").unwrap().members {
+        if member.name == "late" {
+            member.joined_seq = 99;
+        }
+    }
+
+    let (_, explicit) = table
+        .post_group_message(
+            "g5",
+            "alpha",
+            PostInput { author: "alpha".into(), body: "@dead @late @beta ping".into(), kind: None, worktree: None },
+            8,
+        )
+        .unwrap();
+    assert_eq!(explicit.iter().map(|i| i.recipient_agent_uuid.as_str()).collect::<Vec<_>>(), vec!["beta"]);
+
+    let (_, broadcast) = table
+        .post_group_message(
+            "g5",
+            "alpha",
+            PostInput { author: "alpha".into(), body: "@all status".into(), kind: None, worktree: None },
+            9,
         )
         .unwrap();
     assert_eq!(broadcast.iter().map(|i| i.recipient_agent_uuid.as_str()).collect::<Vec<_>>(), vec!["beta", "owner"]);

@@ -44,16 +44,16 @@ SHALL set ~needs_authority~.
 A ~Waiting~ group SHALL persist a message as history only with empty targets,
 deliveries, and delivery intents, no terminal wake, and a warning; ~Archived~
 groups SHALL continue to reject writes. In an ~Active~ group, ~@all~ and
-explicit mentions SHALL skip the author, duplicates, and members whose
-~joined_seq~ is not less than the message ~seq~. Mentions MUST NOT bypass these
-wake rules or the existing permission gate.
+explicit mentions SHALL skip the author, killed members, duplicates, and
+members whose ~joined_seq~ is not less than the message ~seq~. Mentions MUST
+NOT bypass these wake rules or the existing permission gate.
 
 *** Scenario: Waiting group mention stays history only
 - *WHEN* a member posts ~@all~ or explicit mentions to a ~Waiting~ group
 - *THEN* the message persists with its parsed mentions, targets and deliveries are empty, no delivery intent or terminal wake is produced, and the group remains ~Waiting~
 
-*** Scenario: Watermark excludes members joined after the message
-- *WHEN* a member with ~joined_seq~ at or after the message ~seq~ is named explicitly or included in ~@all~
+*** Scenario: Watermark and killed members are excluded from delivery
+- *WHEN* a killed member or a member with ~joined_seq~ at or after the message ~seq~ is named explicitly or included in ~@all~
 - *THEN* that member is absent from targets and receives no delivery intent or wake
 
 * MODIFIED Requirements

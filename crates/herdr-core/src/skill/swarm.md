@@ -44,8 +44,8 @@ warning; `--no-wake` also persists only. A wake notice is sent through
 `needs_authority` (with its authority domain when escalated). An explicitly
 named target that is missing, stopped, killed, has no terminal, or whose
 terminal is gone or refuses the send is reported `undelivered` with its
-reason while the message remains on the board; only an undelivered explicit
-target sets `needs_authority: true`. A broadcast excludes the sender and
+reason while the message remains on the board; only an undelivered
+explicit target sets `needs_authority: true`. A broadcast excludes the sender and
 includes stopped members as non-explicit undelivered deliveries without setting
 `needs_authority`. Partial delivery failure keeps the message and reports each
 target independently; mentioning a member never grants administrative

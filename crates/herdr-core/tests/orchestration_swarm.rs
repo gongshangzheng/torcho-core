@@ -333,6 +333,18 @@ fn send_to_waiting_group_persists_history_without_wake() {
     let warnings = waiting["warnings"].as_array().unwrap();
     assert!(warnings.iter().any(|warning| warning.as_str().is_some_and(|text| text.contains("Waiting"))), "{waiting}");
     std::thread::sleep(Duration::from_millis(200));
+    let quiet_waiting =
+        torcho_json(&s, &["group", "send", "team", "--author", "writer", "--body", "@verifier quiet", "--no-wake"]);
+    assert_eq!(quiet_waiting["persisted"], true);
+    assert_eq!(quiet_waiting["message"]["seq"], 2);
+    assert_eq!(quiet_waiting["targets"], json!([]));
+    assert_eq!(quiet_waiting["deliveries"], json!([]));
+    let quiet_warnings = quiet_waiting["warnings"].as_array().unwrap();
+    assert!(
+        quiet_warnings.iter().any(|warning| warning.as_str().is_some_and(|text| text.contains("Waiting"))),
+        "{quiet_waiting}"
+    );
+    std::thread::sleep(Duration::from_millis(200));
     assert!(!read_text(&s, &verifier_terminal).contains("[swarm] board team"), "Waiting group must not wake terminals");
 }
 
