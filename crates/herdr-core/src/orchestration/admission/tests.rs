@@ -666,13 +666,17 @@ async fn plan_writes_nothing() {
         ], "diagnostics": []}
     })
     .to_string();
-    let runner = move |_: &std::path::Path, args: &[&str]| graph::Run {
-        command: args.join(" "),
+    let runner = move |checkout: &std::path::Path, invocation: &graph::Invocation| graph::Run {
+        command: graph::command(checkout, invocation),
         status: Some(0),
-        stdout: if args.first() == Some(&"change") && args.get(1) == Some(&"validate") {
-            r#"{"items":[{"id":"c","valid":true,"issues":[]}]}"#.to_string()
-        } else {
-            document.clone()
+        stdout: match invocation {
+            graph::Invocation::Tspec(args)
+                if args.first().map(String::as_str) == Some("change")
+                    && args.get(1).map(String::as_str) == Some("validate") =>
+            {
+                r#"{"items":[{"id":"c","valid":true,"issues":[]}]}"#.to_string()
+            }
+            _ => document.clone(),
         },
         stderr: String::new(),
     };

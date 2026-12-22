@@ -40,6 +40,16 @@ fn torcho_json(s: &Session, args: &[&str]) -> Value {
         .unwrap_or_else(|e| panic!("torcho {args:?}: bad json ({e}): {}", String::from_utf8_lossy(&out.stdout)))
 }
 
+fn graph_report(s: &Session, repo: &str) -> Value {
+    let reply = s.connect().call(
+        901,
+        "graph.list",
+        json!({"checkout": repo, "change": "demo", "full": true}),
+    );
+    assert!(reply.get("result").is_some(), "graph.list failed: {reply}");
+    reply["result"].clone()
+}
+
 fn git(dir: &Path, args: &[&str]) {
     let status = Command::new("git").args(args).current_dir(dir).status().expect("git runs");
     assert!(status.success(), "git {args:?}");
@@ -902,7 +912,7 @@ fn direct_and_openspec_runs_share_admission_conflicts_and_graph_projection() {
     );
     let holder1_id = holder1["run"]["run_id"].as_str().unwrap().to_string();
     let repo_text = repo.display().to_string();
-    let report = torcho_json(&s, &["--json", "graph", "demo", &repo_text, "--full"]);
+    let report = graph_report(&s, &repo_text);
     assert_eq!(report["leaves"].as_array().unwrap().len(), 1, "graph stays OpenSpec-only: {report}");
     let leaf = &report["leaves"][0];
     assert_eq!(leaf["id"], "check-readme", "{leaf}");
@@ -932,7 +942,7 @@ fn direct_and_openspec_runs_share_admission_conflicts_and_graph_projection() {
         json!(["sh", "-c", "sleep 60"]),
     );
     let holder2_id = holder2["run"]["run_id"].as_str().unwrap().to_string();
-    let report = torcho_json(&s, &["--json", "graph", "demo", &repo_text, "--full"]);
+    let report = graph_report(&s, &repo_text);
     let leaf = &report["leaves"][0];
     assert_eq!(leaf["resources"], json!(["res-graph"]), "{leaf}");
     assert_eq!(leaf["conflict_holders"], json!([holder2_id]), "{leaf}");
@@ -958,7 +968,7 @@ fn direct_and_openspec_runs_share_admission_conflicts_and_graph_projection() {
     assert!(graph_result["run"].get("task_id").is_none(), "graph run has no task_id: {graph_result}");
     assert_eq!(graph_result["run"]["claim"]["files"], json!(["src/graph.txt"]));
     assert_eq!(graph_result["run"]["claim"]["resources"], json!(["res-graph"]));
-    let report = torcho_json(&s, &["--json", "graph", "demo", &repo_text, "--full"]);
+    let report = graph_report(&s, &repo_text);
     let graph_row = &report["leaves"][0];
     assert_eq!(graph_row["conflict_holders"], json!([]), "the graph-sourced run holds its own leaf: {report}");
     assert!(graph_row.get("run").is_none(), "graph rows carry no run projection: {report}");
@@ -985,7 +995,7 @@ fn direct_and_openspec_runs_share_admission_conflicts_and_graph_projection() {
         json!(["sh", "-c", "sleep 60"]),
     );
     let changed_id = changed["run"]["run_id"].as_str().unwrap().to_string();
-    let report = torcho_json(&s, &["--json", "graph", "demo", &repo_text, "--full"]);
+    let report = graph_report(&s, &repo_text);
     let leaves = report["leaves"].as_array().unwrap();
     assert_eq!(leaves.len(), 1, "no direct candidate row enters the graph report: {report}");
     assert!(leaves[0].get("run").is_none(), "a direct run never projects onto a graph leaf: {report}");
@@ -1004,7 +1014,7 @@ fn direct_and_openspec_runs_share_admission_conflicts_and_graph_projection() {
     );
     let same_text_id = same_text["run"]["run_id"].as_str().unwrap().to_string();
     assert_ne!(same_text_id, graph_run);
-    let report = torcho_json(&s, &["--json", "graph", "demo", &repo_text, "--full"]);
+    let report = graph_report(&s, &repo_text);
     let leaves = report["leaves"].as_array().unwrap();
     assert_eq!(leaves.len(), 1, "no direct candidate row enters the graph report: {report}");
     assert_eq!(leaves[0]["id"], "check-readme");

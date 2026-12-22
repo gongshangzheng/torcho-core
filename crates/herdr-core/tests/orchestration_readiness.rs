@@ -28,12 +28,10 @@ fn slow_orchestration_subprocess_does_not_block_plain_queries() {
     let mut s = session_stopped();
     let slow_bin = s.root.join("slow-bin");
     std::fs::create_dir_all(&slow_bin).unwrap();
-    let real_tspec = std::env::var_os("TSPEC").map(PathBuf::from).unwrap_or_else(|| find_exe("tspec"));
     let real_node = std::env::var_os("HC_TEST_NODE").map(PathBuf::from).unwrap_or_else(|| find_exe("node"));
-    std::os::unix::fs::symlink(&real_node, slow_bin.join("node")).unwrap();
     write_script(
-        &slow_bin.join("tspec"),
-        &format!("#!/bin/sh\nsleep 2\nexec '{}' \"$@\"\n", real_tspec.display()),
+        &slow_bin.join("node"),
+        &format!("#!/bin/sh\nsleep 2\nexec '{}' \"$@\"\n", real_node.display()),
     );
     prepend_path(&mut s, &slow_bin);
     start(&s);

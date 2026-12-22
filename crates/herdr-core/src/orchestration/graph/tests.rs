@@ -27,7 +27,7 @@ fn document(change: &str, nodes: &str) -> String {
 
 fn ok(stdout: &str) -> Run {
     Run {
-        command: "tspec task graph --change c --full --json -C /tmp".into(),
+        command: command(Path::new("/tmp"), &Invocation::Graph { change: "c".into() }),
         status: Some(0),
         stdout: stdout.to_string(),
         stderr: String::new(),
@@ -54,16 +54,21 @@ fn reads_the_cli_document() {
          "delivery":{"delivered":false,"closed":false,"cancelled":false}}"#;
     let document = document("c", nodes);
     let captured = std::cell::RefCell::new(Vec::new());
-    let reader: &Runner<'_> = &|checkout: &Path, args: &[&str]| {
-        captured.borrow_mut().push((checkout.display().to_string(), args.join(" ")));
+    let reader: &Runner<'_> = &|checkout: &Path, invocation: &Invocation| {
+        let Invocation::Graph { change } = invocation else { panic!("expected graph invocation: {invocation:?}") };
+        captured.borrow_mut().push((checkout.display().to_string(), format!("internal-graph change={change}")));
         ok(&document)
     };
     let target = Target { checkout: Path::new("/tmp"), change: "c" };
     let snapshot = read_snapshot(&target, reader).expect("the CLI answered");
     let leaves = &snapshot.leaves;
     let plain = read(&target, reader).expect("read keeps the leaves");
-    let call = ("/tmp".to_string(), "task graph --change c --full --json".to_string());
-    assert_eq!(captured.into_inner(), vec![call.clone(), call], "every read passes --full and --json for the checkout");
+    let call = ("/tmp".to_string(), "internal-graph change=c".to_string());
+    assert_eq!(
+        captured.into_inner(),
+        vec![call.clone(), call],
+        "every read uses the internal graph interface for the change"
+    );
     assert_eq!(snapshot.source_sha256, SHA, "the document's sourceSha256 is exposed on the snapshot");
     assert_eq!(leaves.len(), 1, "a parent node is not a leaf");
     let one = &leaves[0];
@@ -81,7 +86,7 @@ fn a_node_without_admission_fields_is_a_typed_refusal() {
     // The minimal payload (no `--full`) omits entry, properties, files and resources.
     let minimal =
         document("c", r#"{"id":"a","position":"1.1","title":"A","role":"leaf","state":"TODO","dependencies":[]}"#);
-    let reader = |_: &Path, _: &[&str]| ok(&minimal);
+    let reader = |_: &Path, _: &Invocation| ok(&minimal);
     let err = read(&Target { checkout: Path::new("/tmp"), change: "c" }, &reader)
         .expect_err("a leaf without the admission fields cannot be read as claiming nothing");
     assert_eq!(err.kind, KIND_UNREADABLE, "{}", err.message);
@@ -116,7 +121,7 @@ fn a_node_without_admission_fields_is_a_typed_refusal() {
             r#"{"id":"a","role":"leaf","files":[],"resources":[],"entry":{"ready":true,"blockedBy":[]},"properties":null}"#,
         ),
     ] {
-        let err = read(&Target { checkout: Path::new("/tmp"), change: "c" }, &|_: &Path, _: &[&str]| {
+        let err = read(&Target { checkout: Path::new("/tmp"), change: "c" }, &|_: &Path, _: &Invocation| {
             ok(&document("c", node))
         })
         .expect_err("a missing or null admission field refuses");
@@ -125,7 +130,7 @@ fn a_node_without_admission_fields_is_a_typed_refusal() {
     }
     // A partial `entry` object is a document that cannot be read, never a leaf with an open gate.
     let half_entry = document("c", r#"{"id":"a","role":"leaf","files":[],"resources":[],"entry":{"blockedBy":[]}}"#);
-    let err = read(&Target { checkout: Path::new("/tmp"), change: "c" }, &|_: &Path, _: &[&str]| ok(&half_entry))
+    let err = read(&Target { checkout: Path::new("/tmp"), change: "c" }, &|_: &Path, _: &Invocation| ok(&half_entry))
         .expect_err("an entry without `ready` refuses");
     assert_eq!(err.kind, KIND_UNREADABLE, "{}", err.message);
     assert!(err.message.contains("ready"), "{}", err.message);
@@ -137,9 +142,10 @@ fn a_node_without_admission_fields_is_a_typed_refusal() {
         r#"{"id":"l0","position":"1.1","role":"leaf","state":"TODO","entry":{"ready":true,"blockedBy":[]},"properties":{"ID":"l0"}},
            {"id":"l1","position":"1.2","role":"leaf","state":"TODO","files":["src/a.rs"],"entry":{"ready":true,"blockedBy":[]},"properties":{"ID":"l1","FILES":"src/a.rs"}}"#,
     );
-    let leaves =
-        read(&Target { checkout: Path::new("/tmp"), change: "c" }, &|_: &Path, _: &[&str]| ok(&real_bare_and_partial))
-            .expect("omitted unset files/resources are accepted when properties proves them absent");
+    let leaves = read(&Target { checkout: Path::new("/tmp"), change: "c" }, &|_: &Path, _: &Invocation| {
+        ok(&real_bare_and_partial)
+    })
+    .expect("omitted unset files/resources are accepted when properties proves them absent");
     assert_eq!(leaves.len(), 2);
     assert!(leaves[0].files.is_empty() && leaves[0].resources.is_empty());
     assert_eq!(leaves[1].files, vec!["src/a.rs".to_string()]);
@@ -148,7 +154,7 @@ fn a_node_without_admission_fields_is_a_typed_refusal() {
     // A parent is not a leaf: its missing admission fields are not an error.
     let parent_only = document("c", r#"{"id":"p","role":"parent"}"#);
     assert_eq!(
-        read(&Target { checkout: Path::new("/tmp"), change: "c" }, &|_: &Path, _: &[&str]| ok(&parent_only))
+        read(&Target { checkout: Path::new("/tmp"), change: "c" }, &|_: &Path, _: &Invocation| ok(&parent_only))
             .expect("no leaf, no admission field needed"),
         Vec::<Leaf>::new()
     );
@@ -161,7 +167,7 @@ fn a_document_without_source_sha_is_unreadable() {
         r#"{"change":"c","graph":{"sourceSha256":"","nodes":[],"diagnostics":[]}}"#,
         r#"{"change":"c","graph":{"sourceSha256":"   ","nodes":[],"diagnostics":[]}}"#,
     ] {
-        let err = read(&Target { checkout: Path::new("/tmp"), change: "c" }, &|_: &Path, _: &[&str]| ok(doc))
+        let err = read(&Target { checkout: Path::new("/tmp"), change: "c" }, &|_: &Path, _: &Invocation| ok(doc))
             .expect_err("a document with no sourceSha256 names no snapshot");
         assert_eq!(err.kind, KIND_UNREADABLE, "{doc}");
         assert!(err.message.contains("sourceSha256"), "{doc}: {}", err.message);
@@ -180,9 +186,10 @@ fn one_checkout_reads_many_changes_without_writing_into_the_repository() {
     let before = walk(&root, "");
 
     let captured = std::cell::RefCell::new(Vec::new());
-    let reader: &Runner<'_> = &|checkout: &Path, args: &[&str]| {
-        let change = args.iter().skip_while(|arg| **arg != "--change").nth(1).unwrap().to_string();
-        captured.borrow_mut().push((checkout.display().to_string(), args.join(" ")));
+    let reader: &Runner<'_> = &|checkout: &Path, invocation: &Invocation| {
+        let Invocation::Graph { change } = invocation else { panic!("expected graph invocation: {invocation:?}") };
+        let change = change.clone();
+        captured.borrow_mut().push((checkout.display().to_string(), format!("internal-graph change={change}")));
         let node = format!(
             r#"{{"id":"leaf-{change}","position":"1","title":"{change}","role":"leaf","state":"TODO","files":[],"resources":[],"entry":{{"ready":true,"blockedBy":[]}}}}"#
         );
@@ -196,10 +203,10 @@ fn one_checkout_reads_many_changes_without_writing_into_the_repository() {
     assert_eq!(
         captured.into_inner(),
         vec![
-            (root.display().to_string(), "task graph --change alpha --full --json".to_string()),
-            (root.display().to_string(), "task graph --change beta --full --json".to_string()),
+            (root.display().to_string(), "internal-graph change=alpha".to_string()),
+            (root.display().to_string(), "internal-graph change=beta".to_string()),
         ],
-        "one --full --json call per change, all against the same checkout"
+        "one internal graph read per change, all against the same checkout"
     );
     let alpha = snapshots["alpha"].as_ref().expect("alpha read");
     assert_eq!(alpha.source_sha256, SHA);
@@ -233,9 +240,9 @@ fn walk(root: &Path, name: &str) -> Vec<PathBuf> {
 
 #[test]
 fn one_unreadable_change_refuses_only_its_own_entry() {
-    let reader = |_: &Path, args: &[&str]| {
-        let change = args.iter().skip_while(|arg| **arg != "--change").nth(1).unwrap();
-        if *change == "broken" {
+    let reader = |_: &Path, invocation: &Invocation| {
+        let Invocation::Graph { change } = invocation else { panic!("expected graph invocation: {invocation:?}") };
+        if change == "broken" {
             Run { status: Some(1), stderr: "Change 'broken' not found".into(), ..ok("") }
         } else {
             ok(&document(
@@ -269,8 +276,8 @@ fn startable_needs_todo_and_the_entry_gate() {
 fn error_envelope_is_a_refusal() {
     let envelope =
         r#"{"status":[{"severity":"error","code":"task_error","message":"WAITING is only allowed on parent tasks"}]}"#;
-    let reader = |_: &Path, _: &[&str]| Run {
-        command: "tspec task graph --change c --json -C /tmp".into(),
+    let reader = |_: &Path, _: &Invocation| Run {
+        command: command(Path::new("/tmp"), &Invocation::Graph { change: "c".into() }),
         status: Some(0),
         stdout: envelope.to_string(),
         stderr: String::new(),
@@ -281,13 +288,13 @@ fn error_envelope_is_a_refusal() {
     assert_eq!(err.kind, "tspec_unreadable");
     assert!(err.message.contains("task_error"), "names the code: {}", err.message);
     assert!(err.message.contains("WAITING is only allowed"), "names the CLI's message: {}", err.message);
-    assert!(err.message.contains("tspec task graph"), "names the command: {}", err.message);
+    assert!(err.message.contains("internal graph bridge"), "names the command: {}", err.message);
 }
 
 #[test]
 fn unparsable_document_is_a_refusal() {
-    let reader = |_: &Path, _: &[&str]| Run {
-        command: "tspec task graph --change c --json -C /tmp".into(),
+    let reader = |_: &Path, _: &Invocation| Run {
+        command: command(Path::new("/tmp"), &Invocation::Graph { change: "c".into() }),
         status: Some(0),
         stdout: "not a document".to_string(),
         stderr: String::new(),
@@ -300,8 +307,8 @@ fn unparsable_document_is_a_refusal() {
 
 #[test]
 fn missing_binary_is_a_refusal() {
-    let reader = |_: &Path, _: &[&str]| Run {
-        command: "tspec task graph --change c --json -C /tmp".into(),
+    let reader = |_: &Path, _: &Invocation| Run {
+        command: command(Path::new("/tmp"), &Invocation::Graph { change: "c".into() }),
         status: None,
         stdout: String::new(),
         stderr: "No such file or directory (os error 2)".to_string(),
@@ -315,8 +322,8 @@ fn missing_binary_is_a_refusal() {
 
 #[test]
 fn a_failing_command_reports_its_exit_status() {
-    let reader = |_: &Path, _: &[&str]| Run {
-        command: "tspec task graph --change c --json -C /tmp".into(),
+    let reader = |_: &Path, _: &Invocation| Run {
+        command: command(Path::new("/tmp"), &Invocation::Graph { change: "c".into() }),
         status: Some(1),
         stdout: String::new(),
         stderr: "Change 'c' not found".to_string(),
@@ -332,14 +339,15 @@ fn a_failing_command_reports_its_exit_status() {
 fn accepted_reads_the_validation_report() {
     let captured = std::cell::RefCell::new(Vec::new());
     let report = validation(true, "");
-    let reader: &Runner<'_> = &|_: &Path, args: &[&str]| {
+    let reader: &Runner<'_> = &|_: &Path, invocation: &Invocation| {
+        let Invocation::Tspec(args) = invocation else { panic!("expected validate invocation: {invocation:?}") };
         captured.borrow_mut().push(args.join(" "));
         ok(&report)
     };
     accepted(&Target { checkout: Path::new("/tmp"), change: "c" }, reader).expect("an accepted change");
     assert_eq!(captured.into_inner(), vec!["change validate c --strict --json".to_string()]);
 
-    let reader = |_: &Path, _: &[&str]| ok(&validation(false, "Change must have at least one delta"));
+    let reader = |_: &Path, _: &Invocation| ok(&validation(false, "Change must have at least one delta"));
     let err = accepted(&Target { checkout: Path::new("/tmp"), change: "c" }, &reader)
         .expect_err("an unacceptable change is refused");
     assert_eq!(err.kind, KIND_UNACCEPTED);
@@ -349,7 +357,7 @@ fn accepted_reads_the_validation_report() {
 
 #[test]
 fn a_validation_that_cannot_run_is_unavailable() {
-    let reader = |_: &Path, _: &[&str]| Run {
+    let reader = |_: &Path, _: &Invocation| Run {
         command: "tspec change validate c --strict --json -C /tmp".into(),
         status: Some(1),
         stdout: String::new(),

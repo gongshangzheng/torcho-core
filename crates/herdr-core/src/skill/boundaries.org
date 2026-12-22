@@ -76,11 +76,11 @@
 ** ~tspec~（规格、任务图与证据真源）
 
 ~tspec~ 拥有 ~.torcho/tspec/specs/~、~.torcho/tspec/changes/<id>/~ 以及任务状态机和
-证据记录（~task next~、~task show~、~task graph~、~task evidence~、~task done~、
-~task abort~、~archive~）。若仓库 `.gitignore` 忽略了 ~.torcho/~ 且需提交规格，
+证据记录（~task next~、~task show~、~task evidence~、~task done~、
+~task abort~、~archive~ 与内部只读任务图接口）。若仓库 `.gitignore` 忽略了 ~.torcho/~ 且需提交规格，
 用户可自行添加 ~!.torcho/tspec/~；~torcho~ 不会自动修改 ~.gitignore~。规划阶段在 ~tasks.org~ 叶子属性抽屉写清 ~:FILES:~、
 ~:RESOURCES:~ 与 ~:DRIVER:~。~tspec~ 不创建或清理 worktree，不持有租约，
-不派发进程；与 ~torcho~ 的耦合只限于 CLI 与 JSON 契约，不导入源码，也不直接
+不派发进程；与 ~torcho~ 的耦合只限于 CLI、内部只读图模块与 JSON 契约，不导入源码，也不直接
 读取内部状态文件。
 
 ** ~hc~ / ~torcho~（终端运行时与操控面）
@@ -130,7 +130,7 @@ tspec 驱动的跨 worktree 任务运行、写作用域与资源仲裁、租约�
 
 波次编排不是 ~torcho~ 命令：~torcho~ 没有 ~wave~ 子命令，也不持有波次状态。
 波次划分、叶子就绪判定与坚持顺序由协调者依据 ~tspec~ 任务图与依赖决定：
-~tspec task next~ / ~tspec task graph~ 是就绪与依赖事实的来源，
+~tspec task next~ 与内部只读任务图接口是就绪与依赖事实的来源，
 ~tspec task evidence~ 与 ~task done~ 是任务状态与证据的唯一写入口。
 
 协调者按波执行时，每一步都落回现有的两条命令面：用 ~tspec~ 选出叶子并

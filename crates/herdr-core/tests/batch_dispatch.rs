@@ -535,14 +535,24 @@ fn batch_reads_are_ordered_isolated_and_do_not_leak_tokens() {
     let batch_missing_err = parse_output(&batch_missing);
     assert_eq!(batch_missing_err["error"]["kind"], "not_found", "{batch_missing_err}");
 
-    let graph_min = torcho_ok(&s, &["--json", "graph", "demo", "--checkout", &repo.display().to_string()]);
-    assert_eq!(graph_min["change"], "demo", "{graph_min}");
-    assert!(graph_min["ready"].is_number(), "{graph_min}");
-    assert!(graph_min["waves"].is_array(), "{graph_min}");
-    assert!(graph_min.get("leaves").is_none(), "default graph stays minimal: {graph_min}");
+    let mut conn = s.connect();
+    let graph_min_reply = conn.call(
+        101,
+        "graph.list",
+        json!({"checkout": repo.display().to_string(), "change": "demo"}),
+    );
+    let graph_min = graph_min_reply["result"].clone();
+    assert_eq!(graph_min["change"], "demo", "{graph_min_reply}");
+    assert!(graph_min["ready"].is_number(), "{graph_min_reply}");
+    assert!(graph_min["waves"].is_array(), "{graph_min_reply}");
+    assert!(graph_min.get("leaves").is_none(), "default graph stays minimal: {graph_min_reply}");
     outputs.push(graph_min.to_string());
-    let graph_full =
-        torcho_ok(&s, &["--json", "graph", "demo", "demo", "--checkout", &repo.display().to_string(), "--full"]);
+    let graph_full_reply = conn.call(
+        102,
+        "graph.list",
+        json!({"checkout": repo.display().to_string(), "changes": ["demo", "demo"], "full": true}),
+    );
+    let graph_full = graph_full_reply["result"].clone();
     let graph_items = graph_full.as_array().expect("multi-change graph array");
     assert_eq!(graph_items.len(), 2, "{graph_full}");
     assert_eq!(graph_items[0]["leaves"].as_array().unwrap().len(), 3, "{graph_full}");

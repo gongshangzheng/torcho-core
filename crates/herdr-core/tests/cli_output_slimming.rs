@@ -68,15 +68,9 @@ fn torcho_graph_is_not_a_cli_verb_and_graph_list_rpc_stays() {
         "graph.list",
         json!({"checkout": repo.display().to_string(), "change": "demo"}),
     );
-    if let Some(result) = reply.get("result") {
-        assert_eq!(result["change"], "demo", "graph.list keeps its fields: {reply}");
-        assert!(result["ready"].is_number() && result["waves"].is_array(), "{reply}");
-    } else {
-        assert_eq!(
-            reply["error"]["data"]["kind"], "tspec_unavailable",
-            "graph.list RPC stays registered; only the external tspec command may vary: {reply}"
-        );
-    }
+    let result = reply.get("result").unwrap_or_else(|| panic!("graph.list RPC stays usable: {reply}"));
+    assert_eq!(result["change"], "demo", "graph.list keeps its fields: {reply}");
+    assert!(result["ready"].is_number() && result["waves"].is_array(), "{reply}");
 
     for args in [vec!["graph", "demo"], vec!["graph", "--help"]] {
         let out = torcho(&s, &args);

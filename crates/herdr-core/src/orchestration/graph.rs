@@ -21,6 +21,8 @@ pub const KIND_RESOURCE: &str = "resource_conflict";
 pub const KIND_NOT_REGISTERED: &str = "repository_not_registered";
 
 pub const TSPEC_BIN: &str = "tspec";
+pub const NODE_BIN: &str = "node";
+pub const GRAPH_BRIDGE: &str = include_str!("graph/tspec_bridge.mjs");
 pub const TSPEC_DIR_ENV: &str = "TSPEC_DIR";
 pub const DEFAULT_PLANNING_DIR: &str = ".torcho/tspec";
 pub const FALLBACK_PLANNING_DIR: &str = "tspec";
@@ -83,7 +85,7 @@ pub struct Delivery {
     pub cancelled: bool,
 }
 
-/// The document `tspec task graph --change <change> --full --json` writes.
+/// The document the internal torcho-spec graph bridge writes from `loadProjectedOrgTaskGraph`.
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 pub struct Document {
     #[serde(default)]
@@ -184,11 +186,18 @@ pub struct Run {
     pub stderr: String,
 }
 
-/// The CLI seam: every call a test may substitute goes through a function with
-/// this shape, so the rule that the CLI is the source of truth never turns into
-/// a spawned process in a unit test. The slice is the tspec subcommand and
-/// its arguments, without `-C`.
-pub type Runner<'a> = dyn Fn(&Path, &[&str]) -> Run + 'a;
+/// One read-only tspec query: the validation CLI or the internal JS graph module.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Invocation {
+    Tspec(Vec<String>),
+    Graph { change: String },
+}
+
+/// The boundary seam: every read-only tspec query a test may substitute goes
+/// through a function with this shape, so the rule that tspec is the source of
+/// truth never turns into a spawned process in a unit test. Tspec arguments
+/// exclude `-C`; graph reads name the change the bridge reads.
+pub type Runner<'a> = dyn Fn(&Path, &Invocation) -> Run + 'a;
 
 /// Where the tspec root is resolved from and which change is read.
 pub struct Target<'a> {
@@ -196,8 +205,8 @@ pub struct Target<'a> {
     pub change: &'a str,
 }
 
-/// The arguments of the two commands this module runs.
-pub const GRAPH_ARGS: &[&str] = &["task", "graph", "--change", "--full", "--json"];
+/// Cache identity arguments for the internal graph query and the validation CLI.
+pub const GRAPH_ARGS: &[&str] = &["internal-readonly-graph", "--change"];
 pub const VALIDATE_ARGS: &[&str] = &["change", "validate", "--strict", "--json"];
 pub const TSPEC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
@@ -247,30 +256,57 @@ fn apply_planning_dir_env(checkout: &Path, override_dir: Option<&std::ffi::OsStr
     }
 }
 
-pub fn command(checkout: &Path, args: &[&str]) -> String {
-    format!("{TSPEC_BIN} {} -C {}", args.join(" "), checkout.display())
+pub fn command(checkout: &Path, invocation: &Invocation) -> String {
+    match invocation {
+        Invocation::Tspec(args) => format!("{TSPEC_BIN} {} -C {}", args.join(" "), checkout.display()),
+        Invocation::Graph { change } => format!(
+            "{NODE_BIN} --input-type=module -e <tspec internal graph bridge> -- {} {}",
+            checkout.display(),
+            change
+        ),
+    }
 }
 
 pub async fn run_async_with_timeout(checkout: &Path, args: &[&str], timeout: std::time::Duration) -> Run {
+    let invocation = Invocation::Tspec(args.iter().map(|arg| (*arg).to_string()).collect());
+    run_invocation_async_with_timeout(checkout, &invocation, timeout).await
+}
+
+pub async fn run_invocation_async_with_timeout(
+    checkout: &Path,
+    invocation: &Invocation,
+    timeout: std::time::Duration,
+) -> Run {
     let _permit = crate::orchestration::subprocess_permit().await;
-    let mut cmd = tokio::process::Command::new(TSPEC_BIN);
+    let mut cmd = match invocation {
+        Invocation::Tspec(args) => {
+            let mut cmd = tokio::process::Command::new(TSPEC_BIN);
+            cmd.args(args).arg("-C").arg(checkout);
+            cmd
+        }
+        Invocation::Graph { change } => {
+            let mut cmd = tokio::process::Command::new(NODE_BIN);
+            cmd.args(["--input-type=module", "-e", GRAPH_BRIDGE, "--"]).arg(checkout).arg(change);
+            cmd
+        }
+    };
     let override_dir = std::env::var_os(TSPEC_DIR_ENV);
     if let Some(dir) = apply_planning_dir_env(checkout, override_dir.as_deref()) {
         cmd.env(TSPEC_DIR_ENV, dir);
     }
-    cmd.args(args).arg("-C").arg(checkout).kill_on_drop(true);
+    cmd.kill_on_drop(true);
     match tokio::time::timeout(timeout, cmd.output()).await {
         Ok(Ok(output)) => Run {
-            command: command(checkout, args),
+            command: command(checkout, invocation),
             status: output.status.code(),
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
             stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
         },
         Ok(Err(e)) => {
-            Run { command: command(checkout, args), status: None, stdout: String::new(), stderr: e.to_string() }
+            Run { command: command(checkout, invocation), status: None, stdout: String::new(), stderr: e.to_string() }
         }
         Err(_) => Run {
-            command: command(checkout, args),
+            command: command(checkout, invocation),
             status: None,
             stdout: String::new(),
             stderr: format!("timed out after {}s", timeout.as_secs()),
@@ -278,39 +314,59 @@ pub async fn run_async_with_timeout(checkout: &Path, args: &[&str], timeout: std
     }
 }
 
+async fn run_invocation_async(checkout: &Path, invocation: &Invocation) -> Run {
+    run_invocation_async_with_timeout(checkout, invocation, TSPEC_TIMEOUT).await
+}
+
 pub async fn run_async(checkout: &Path, args: &[&str]) -> Run {
     run_async_with_timeout(checkout, args, TSPEC_TIMEOUT).await
 }
 
 pub fn run(checkout: &Path, args: &[&str]) -> Run {
-    let mut cmd = std::process::Command::new(TSPEC_BIN);
+    let invocation = Invocation::Tspec(args.iter().map(|arg| (*arg).to_string()).collect());
+    run_invocation(checkout, &invocation)
+}
+
+fn run_invocation(checkout: &Path, invocation: &Invocation) -> Run {
+    let mut cmd = match invocation {
+        Invocation::Tspec(args) => {
+            let mut cmd = std::process::Command::new(TSPEC_BIN);
+            cmd.args(args).arg("-C").arg(checkout);
+            cmd
+        }
+        Invocation::Graph { change } => {
+            let mut cmd = std::process::Command::new(NODE_BIN);
+            cmd.args(["--input-type=module", "-e", GRAPH_BRIDGE, "--"]).arg(checkout).arg(change);
+            cmd
+        }
+    };
     let override_dir = std::env::var_os(TSPEC_DIR_ENV);
     if let Some(dir) = apply_planning_dir_env(checkout, override_dir.as_deref()) {
         cmd.env(TSPEC_DIR_ENV, dir);
     }
-    let output = cmd.args(args).arg("-C").arg(checkout).output();
-    match output {
+    match cmd.output() {
         Ok(output) => Run {
-            command: command(checkout, args),
+            command: command(checkout, invocation),
             status: output.status.code(),
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
             stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
         },
-        Err(e) => Run { command: command(checkout, args), status: None, stdout: String::new(), stderr: e.to_string() },
+        Err(e) => {
+            Run { command: command(checkout, invocation), status: None, stdout: String::new(), stderr: e.to_string() }
+        }
     }
 }
 
 fn graph_args(change: &str) -> Vec<String> {
-    vec!["task".into(), "graph".into(), "--change".into(), change.into(), "--full".into(), "--json".into()]
+    vec!["internal-readonly-graph".into(), "--change".into(), change.into()]
 }
 
 fn validate_args(change: &str) -> Vec<String> {
     vec!["change".into(), "validate".into(), change.into(), "--strict".into(), "--json".into()]
 }
 
-fn call(runner: &Runner<'_>, checkout: &Path, args: &[String]) -> Run {
-    let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
-    runner(checkout, &borrowed)
+fn call(runner: &Runner<'_>, checkout: &Path, invocation: &Invocation) -> Run {
+    runner(checkout, invocation)
 }
 
 /// One change's graph as read: its leaves and the `sourceSha256` they were
@@ -328,7 +384,8 @@ pub fn read(target: &Target<'_>, runner: &Runner<'_>) -> Result<Vec<Leaf>, RpcEr
 
 /// [`read`] keeping the `sourceSha256`.
 pub fn read_snapshot(target: &Target<'_>, runner: &Runner<'_>) -> Result<Snapshot, RpcError> {
-    let run = call(runner, target.checkout, &graph_args(target.change));
+    let invocation = Invocation::Graph { change: target.change.to_string() };
+    let run = call(runner, target.checkout, &invocation);
     parse_read_output(&run)
 }
 
@@ -362,9 +419,8 @@ pub async fn read_async(target: &Target<'_>) -> Result<Vec<Leaf>, RpcError> {
 
 /// Async version of [`read_snapshot`].
 pub async fn read_snapshot_async(target: &Target<'_>) -> Result<Snapshot, RpcError> {
-    let args = graph_args(target.change);
-    let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
-    let run = run_async(target.checkout, &borrowed).await;
+    let invocation = Invocation::Graph { change: target.change.to_string() };
+    let run = run_invocation_async(target.checkout, &invocation).await;
     parse_read_output(&run)
 }
 
@@ -531,7 +587,7 @@ pub async fn accepted_async_cached(target: &Target<'_>) -> Result<(), RpcError> 
     memoized(&ACCEPTED_CACHE, key, accepted_async(target)).await
 }
 
-/// Pure parser for `tspec task graph --change <c> --full --json` output.
+/// Pure parser for the internal torcho-spec graph bridge output.
 /// A leaf without `entry`, with an explicit `null` admission field, with a
 /// missing `files`/`resources` when `properties` is absent, or with a
 /// `properties` map declaring `FILES`/`RESOURCES` without its parsed array is
@@ -970,16 +1026,16 @@ struct Issue {
 /// Whether the change's artifacts are accepted, which every leaf's readiness
 /// depends on. One `tspec change validate --strict --json` per change per pass.
 pub fn accepted(target: &Target<'_>, runner: &Runner<'_>) -> Result<(), RpcError> {
-    let run = call(runner, target.checkout, &validate_args(target.change));
+    let invocation = Invocation::Tspec(validate_args(target.change));
+    let run = call(runner, target.checkout, &invocation);
     parse_accepted_output(target.change, &run)
 }
 
 /// Async version of [`accepted`] using bounded-concurrency `tokio::process::Command`
 /// with `TSPEC_TIMEOUT`.
 pub async fn accepted_async(target: &Target<'_>) -> Result<(), RpcError> {
-    let args = validate_args(target.change);
-    let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
-    let run = run_async(target.checkout, &borrowed).await;
+    let invocation = Invocation::Tspec(validate_args(target.change));
+    let run = run_invocation_async(target.checkout, &invocation).await;
     parse_accepted_output(target.change, &run)
 }
 
