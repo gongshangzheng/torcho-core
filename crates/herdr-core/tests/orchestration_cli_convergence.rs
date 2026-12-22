@@ -2,7 +2,9 @@
 
 mod common;
 
-use common::orchestration::{session_stopped, start, torcho_bin};
+use common::orchestration::{
+    prepend_path, session_stopped, session_stopped_without_coordinator, start, torcho_bin,
+};
 use common::{Session, orchestration::scratch_repo_with_tspec};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -65,6 +67,13 @@ fn wait_until(what: &str, seconds: u64, mut check: impl FnMut() -> bool) {
     }
 }
 
+fn worktree_entries(s: &Session) -> Vec<String> {
+    std::fs::read_dir(s.root.join("worktrees"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
 #[test]
 fn first_dispatch_registers_repository_and_reuses_its_slot() {
     let s = session_stopped();
@@ -112,6 +121,10 @@ fn first_dispatch_registers_repository_and_reuses_its_slot() {
         created_path.strip_prefix(&worktree_root).unwrap().iter().next().map(|seg| seg.to_string_lossy().into_owned()),
         Some(repo_slot(&repo))
     );
+    let terminal = result["items"][0]["terminal"].as_str().unwrap_or("").to_string();
+    if !terminal.is_empty() {
+        s.json(&["kill", &terminal]);
+    }
     let replay = torcho(&s, &["--json", "dispatch", &repo_s, "req-first", "--items", &items]);
     assert_eq!(replay.status.code(), Some(0), "{}", String::from_utf8_lossy(&replay.stderr));
     let replay_json: Value = serde_json::from_slice(&replay.stdout).expect("first dispatch replay");
@@ -126,11 +139,29 @@ fn first_dispatch_registers_repository_and_reuses_its_slot() {
         Some(1),
         "replay creates no second workspace"
     );
+    s.json(&["server", "stop"]);
+    start(&s);
+    let restored = torcho(&s, &["--json", "dispatch", &repo_s, "req-first", "--items", &items]);
+    assert_eq!(restored.status.code(), Some(0), "{}", String::from_utf8_lossy(&restored.stderr));
+    let restored_json: Value = serde_json::from_slice(&restored.stdout).expect("first dispatch restart replay");
+    assert_eq!(restored_json["outcome"], "replayed", "{restored_json}");
+    assert_eq!(
+        restored_json["items"][0]["worktree_uuid"].as_str(),
+        Some(workspace_id),
+        "restart replay reuses the persisted registration and workspace: {restored_json}"
+    );
+    let after_restart = torcho_ok(&s, &["--json", "workspace", "ls"]);
+    assert_eq!(
+        after_restart["repos"].as_array().map(Vec::len),
+        Some(1),
+        "restart replay keeps one registration: {after_restart}"
+    );
+    assert_eq!(
+        after_restart["workspaces"].as_array().map(Vec::len),
+        Some(1),
+        "restart replay creates no second workspace: {after_restart}"
+    );
     assert_ne!(core_state(&s), state_before, "the first dispatch changed state");
-    let terminal = result["items"][0]["terminal"].as_str().unwrap_or("").to_string();
-    if !terminal.is_empty() {
-        s.json(&["kill", &terminal]);
-    }
 }
 
 #[test]
@@ -162,9 +193,70 @@ fn first_dispatch_refuses_invalid_checkout_without_registration_or_workspace() {
 }
 
 #[test]
-fn first_dispatch_failure_keeps_auto_registration_for_retry() {
+fn first_dispatch_missing_program_registers_nothing() {
     let s = session_stopped();
     let repo = scratch_repo_with_tspec(&s.root);
+    start(&s);
+    let repo_s = repo.display().to_string();
+    let items = json!([{
+        "task": {"source": "direct", "task_key": "missing-program"},
+        "claim": {"scope": "whole_repository", "files": [], "resources": []}
+    }])
+    .to_string();
+    let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-missing-program", "--items", &items]);
+    assert_eq!(out.status.code(), Some(12), "{}", String::from_utf8_lossy(&out.stderr));
+    let error: Value = serde_json::from_slice(&out.stderr).expect("refusal json");
+    assert_eq!(error["error"]["kind"], "invalid_params", "{error}");
+    let workspace = torcho_ok(&s, &["--json", "workspace", "ls"]);
+    assert_eq!(workspace["repos"], json!([]), "missing program must not register the checkout");
+    assert_eq!(workspace["workspaces"], json!([]), "missing program must not create a workspace");
+    assert_eq!(worktree_entries(&s), Vec::<String>::new(), "missing program must not create worktree directories");
+    assert_eq!(torcho(&s, &["--json", "get", "--batch", "req-missing-program"]).status.code(), Some(3));
+}
+
+#[test]
+fn registered_repository_new_item_without_program_creates_no_worktree() {
+    let s = session_stopped();
+    let repo = scratch_repo_with_tspec(&s.root);
+    start(&s);
+    let repo_s = repo.display().to_string();
+    torcho_ok(&s, &["--json", "workspace", "create", &repo_s, "first", "first-branch", "HEAD"]);
+    let before = torcho_ok(&s, &["--json", "workspace", "ls"]);
+    let items = json!([{
+        "task": {"source": "direct", "task_key": "missing-program-after-registration"},
+        "claim": {"scope": "whole_repository", "files": [], "resources": []}
+    }])
+    .to_string();
+    let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-missing-program-registered", "--items", &items]);
+    assert_eq!(out.status.code(), Some(12), "{}", String::from_utf8_lossy(&out.stderr));
+    let error: Value = serde_json::from_slice(&out.stderr).expect("refusal json");
+    assert_eq!(error["error"]["kind"], "invalid_params", "{error}");
+    assert_eq!(torcho_ok(&s, &["--json", "workspace", "ls"]), before, "refusal must not rewrite existing records");
+    assert_eq!(
+        worktree_entries(&s).into_iter().filter(|entry| entry == &repo_slot(&repo)).count(),
+        1,
+        "refusal must not add worktree directories"
+    );
+}
+
+#[test]
+fn first_dispatch_failure_keeps_auto_registration_for_retry() {
+    let mut s = session_stopped();
+    let repo = scratch_repo_with_tspec(&s.root);
+    let fake_bin = s.root.join("fake-bin");
+    std::fs::create_dir_all(&fake_bin).unwrap();
+    let fake_sh = fake_bin.join("sh");
+    std::fs::write(
+        &fake_sh,
+        "#!/bin/sh\nif [ -e \"$HOME/probe-fail\" ]; then\n  case \"$2\" in\n    *memory_pressure*) echo 'probe failure' >&2; exit 1;;\n  esac\nfi\nexec /bin/sh \"$@\"\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&fake_sh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    prepend_path(&mut s, &fake_bin);
     start(&s);
     let repo_s = repo.display().to_string();
     let worktree_root = s.root.join("worktrees").canonicalize().unwrap();
@@ -173,15 +265,13 @@ fn first_dispatch_failure_keeps_auto_registration_for_retry() {
             "task": {"source": "direct", "task_key": "failed-first"},
             "claim": {"scope": "whole_repository", "files": [], "resources": []},
             "overrides": {"program": "sh -c 'sleep 30'"}
-        },
-        {
-            "task": {"source": "direct", "task_key": "failed-second"},
-            "claim": {"scope": "whole_repository", "files": [], "resources": []},
-            "overrides": {"accept": "true"}
         }
     ]);
+    std::fs::write(s.root.join("probe-fail"), "").unwrap();
     let failed = torcho(&s, &["--json", "dispatch", &repo_s, "req-first-failed", "--items", &failing.to_string()]);
     assert_eq!(failed.status.code(), Some(12), "{}", String::from_utf8_lossy(&failed.stderr));
+    let error: Value = serde_json::from_slice(&failed.stderr).expect("failure json");
+    assert_eq!(error["error"]["kind"], "batch_refused", "{}", String::from_utf8_lossy(&failed.stderr));
     let after_failure = torcho_ok(&s, &["--json", "workspace", "ls"]);
     assert_eq!(
         after_failure["workspaces"].as_array().map(Vec::len),
@@ -195,6 +285,14 @@ fn first_dispatch_failure_keeps_auto_registration_for_retry() {
         "registration records the resolved common dir: {repos:?}"
     );
     assert_eq!(torcho(&s, &["--json", "get", "--batch", "req-first-failed"]).status.code(), Some(3));
+    std::fs::remove_file(s.root.join("probe-fail")).unwrap();
+    s.json(&["server", "stop"]);
+    start(&s);
+    assert_eq!(
+        torcho_ok(&s, &["--json", "workspace", "ls"])["repos"].as_array().map(Vec::len),
+        Some(1),
+        "the retained registration is persisted exactly once across restart"
+    );
 
     let retry = json!([{
         "task": {"source": "direct", "task_key": "first-retry"},
@@ -229,6 +327,207 @@ fn first_dispatch_failure_keeps_auto_registration_for_retry() {
     if !terminal.is_empty() {
         s.json(&["kill", &terminal]);
     }
+}
+
+#[test]
+fn first_dispatch_permission_refusal_registers_nothing() {
+    let s = session_stopped_without_coordinator();
+    let repo = scratch_repo_with_tspec(&s.root);
+    start(&s);
+    let repo_s = repo.display().to_string();
+    let items = json!([{
+        "task": {"source": "direct", "task_key": "planner-target"},
+        "claim": {"scope": "whole_repository", "files": [], "resources": []},
+        "overrides": {"role": "planner", "program": "sh -c 'sleep 30'"}
+    }])
+    .to_string();
+    let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-refused", "--items", &items]);
+    assert_eq!(out.status.code(), Some(12), "{}", String::from_utf8_lossy(&out.stderr));
+    let error: Value = serde_json::from_slice(&out.stderr).expect("refusal json");
+    assert_eq!(error["error"]["kind"], "role_denied", "{error}");
+    assert_eq!(
+        torcho_ok(&s, &["--json", "workspace", "ls"])["repos"],
+        json!([]),
+        "permission refusal must not register the checkout"
+    );
+    assert_eq!(worktree_entries(&s), Vec::<String>::new());
+}
+
+#[test]
+fn first_dispatch_existing_registration_is_unchanged_by_explicit_target_refusal() {
+    let s = session_stopped();
+    let repo = scratch_repo_with_tspec(&s.root);
+    start(&s);
+    let repo_s = repo.display().to_string();
+    let registered = torcho_ok(&s, &["--json", "workspace", "create", &repo_s, "first", "first-branch", "HEAD"]);
+    let before = torcho_ok(&s, &["--json", "workspace", "ls"]);
+    let items = json!([{
+        "task": {"source": "direct", "task_key": "explicit-missing"},
+        "claim": {"scope": "whole_repository", "files": [], "resources": []},
+        "overrides": {"worktree_uuid": "does-not-exist", "program": "sh -c 'sleep 30'"}
+    }])
+    .to_string();
+    let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-explicit", "--items", &items]);
+    assert_eq!(out.status.code(), Some(12), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(torcho_ok(&s, &["--json", "workspace", "ls"]), before, "refusal must not rewrite registrations");
+    assert_eq!(before["workspaces"][0]["workspace_id"], registered["workspace_id"]);
+}
+
+#[test]
+fn first_dispatch_cross_repository_refusal_registers_nothing() {
+    let s = session_stopped();
+    let repo_a = scratch_repo_with_tspec(&s.root);
+    let repo_b = s.root.join("repo-b");
+    std::fs::create_dir_all(&repo_b).unwrap();
+    let git = |args: &[&str]| {
+        let status = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&repo_b)
+            .status()
+            .expect("git runs");
+        assert!(status.success(), "git {args:?}");
+    };
+    git(&["init", "-q", "-b", "main", "."]);
+    git(&["config", "user.email", "t@t.t"]);
+    git(&["config", "user.name", "t"]);
+    std::fs::write(repo_b.join("f.txt"), "hi\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "init"]);
+    start(&s);
+    let repo_a_s = repo_a.display().to_string();
+    let created = torcho_ok(&s, &["--json", "workspace", "create", &repo_a_s, "first", "first-branch", "HEAD"]);
+    let workspace_a = created["workspace_id"].as_str().expect("workspace").to_string();
+    let repo_b_s = repo_b.display().to_string();
+    let items = json!([
+        {
+            "task": {"source": "direct", "task_key": "explicit-a"},
+            "claim": {"scope": "whole_repository", "files": [], "resources": []},
+            "overrides": {"worktree_uuid": &workspace_a, "program": "sh -c 'sleep 30'"}
+        },
+        {
+            "task": {"source": "direct", "task_key": "new-b"},
+            "claim": {"scope": "whole_repository", "files": [], "resources": []},
+            "overrides": {"program": "sh -c 'sleep 30'"}
+        }
+    ]);
+    let out = torcho(&s, &["--json", "dispatch", &repo_b_s, "req-cross", "--items", &items.to_string()]);
+    assert_eq!(out.status.code(), Some(12), "{}", String::from_utf8_lossy(&out.stderr));
+    let error: Value = serde_json::from_slice(&out.stderr).expect("refusal json");
+    assert_eq!(error["error"]["kind"], "invalid_params", "{error}");
+    let repos = torcho_ok(&s, &["--json", "workspace", "ls"])["repos"].as_array().map(Vec::len).unwrap_or(0);
+    assert_eq!(repos, 1, "cross-repository refusal must not register the new checkout");
+    let workspaces = torcho_ok(&s, &["--json", "workspace", "ls"])["workspaces"]
+        .as_array()
+        .map(Vec::len)
+        .unwrap_or(0);
+    assert_eq!(workspaces, 1, "cross-repository refusal must not create a workspace");
+    assert!(
+        !s.root.join("worktrees").join(repo_slot(&repo_b)).exists(),
+        "cross-repository refusal must not create the new repository slot"
+    );
+}
+
+#[test]
+fn first_dispatch_post_registration_refusal_keeps_one_registration_across_restart() {
+    let s = session_stopped();
+    let repo = scratch_repo_with_tspec(&s.root);
+    start(&s);
+    let repo_s = repo.display().to_string();
+    let items = json!([{
+        "prompt": "runtime work",
+        "claim": {"scope": "unscoped", "files": [], "resources": []},
+        "overrides": {"program": "sh -c 'sleep 30'"}
+    }])
+    .to_string();
+    let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-domain", "--items", &items]);
+    assert_eq!(out.status.code(), Some(12), "{}", String::from_utf8_lossy(&out.stderr));
+    let error: Value = serde_json::from_slice(&out.stderr).expect("refusal json");
+    assert_eq!(error["error"]["kind"], "invalid_params", "{error}");
+    let after_failure = torcho_ok(&s, &["--json", "workspace", "ls"]);
+    assert_eq!(after_failure["workspaces"], json!([]), "write-domain refusal must roll back its worktrees");
+    assert_eq!(
+        after_failure["repos"].as_array().map(Vec::len),
+        Some(1),
+        "the authorized registration is kept: {after_failure}"
+    );
+    s.json(&["server", "stop"]);
+    start(&s);
+    assert_eq!(
+        torcho_ok(&s, &["--json", "workspace", "ls"])["repos"].as_array().map(Vec::len),
+        Some(1),
+        "the registration survives restart exactly once"
+    );
+}
+
+#[test]
+fn first_dispatch_startup_gate_refusal_registers_nothing() {
+    let s = session_stopped();
+    let repo = scratch_repo_with_tspec(&s.root);
+    let orch_dir = s.root.join("state/herdr-core/test/orchestration");
+    std::fs::create_dir_all(&orch_dir).unwrap();
+    std::fs::write(orch_dir.join(herdr_core::orchestration::audit::FILE), b"{\"event\":\"barrier_cleared\"").unwrap();
+    start(&s);
+    let repo_s = repo.display().to_string();
+    let items = json!([{
+        "task": {"source": "direct", "task_key": "gated-first"},
+        "claim": {"scope": "whole_repository", "files": [], "resources": []},
+        "overrides": {"program": "sh -c 'sleep 30'"}
+    }])
+    .to_string();
+    let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-gated", "--items", &items]);
+    assert_eq!(out.status.code(), Some(12), "{}", String::from_utf8_lossy(&out.stderr));
+    let error: Value = serde_json::from_slice(&out.stderr).expect("refusal json");
+    assert_eq!(error["error"]["kind"], "startup_reconcile_pending", "{error}");
+    let workspace = torcho_ok(&s, &["--json", "workspace", "ls"]);
+    assert_eq!(workspace["repos"], json!([]));
+    assert_eq!(workspace["workspaces"], json!([]));
+    assert_eq!(worktree_entries(&s), Vec::<String>::new());
+}
+
+#[test]
+fn first_dispatch_refuses_bare_checkout_without_registration() {
+    let s = session_stopped();
+    let bare = s.root.join("bare.git");
+    let status = std::process::Command::new("git")
+        .args(["init", "--bare", "-q", "-b", "main"])
+        .arg(&bare)
+        .status()
+        .expect("git runs");
+    assert!(status.success(), "bare repository init");
+    start(&s);
+    let bare_s = bare.display().to_string();
+    let items = json!([{
+        "task": {"source": "direct", "task_key": "bare-first"},
+        "claim": {"scope": "whole_repository", "files": [], "resources": []},
+        "overrides": {"program": "sh -c 'sleep 30'"}
+    }])
+    .to_string();
+    let out = torcho(&s, &["--json", "dispatch", &bare_s, "req-bare", "--items", &items]);
+    assert_eq!(out.status.code(), Some(12), "{}", String::from_utf8_lossy(&out.stderr));
+    let error: Value = serde_json::from_slice(&out.stderr).expect("refusal json");
+    assert_eq!(error["error"]["kind"], "bare_repository", "{error}");
+    assert_eq!(torcho_ok(&s, &["--json", "workspace", "ls"])["repos"], json!([]));
+    assert_eq!(worktree_entries(&s), Vec::<String>::new());
+}
+
+#[test]
+fn first_dispatch_refusal_leaves_no_state_after_restart() {
+    let s = session_stopped_without_coordinator();
+    let repo = scratch_repo_with_tspec(&s.root);
+    start(&s);
+    let repo_s = repo.display().to_string();
+    let items = json!([{
+        "task": {"source": "direct", "task_key": "planner-target-restart"},
+        "claim": {"scope": "whole_repository", "files": [], "resources": []},
+        "overrides": {"role": "planner", "program": "sh -c 'sleep 30'"}
+    }])
+    .to_string();
+    let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-refused-restart", "--items", &items]);
+    assert_eq!(out.status.code(), Some(12), "{}", String::from_utf8_lossy(&out.stderr));
+    s.json(&["server", "stop"]);
+    start(&s);
+    assert_eq!(torcho_ok(&s, &["--json", "workspace", "ls"])["repos"], json!([]));
+    assert_eq!(torcho_ok(&s, &["--json", "workspace", "ls"])["workspaces"], json!([]));
 }
 
 #[test]

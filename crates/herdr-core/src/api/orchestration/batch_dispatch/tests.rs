@@ -350,6 +350,7 @@ async fn processor_stages_entities_commits_once_and_replays_without_side_effects
     let request = BatchDispatchRequest {
         input: prepared.input.clone(),
         checkout: PathBuf::from("/var/tmp"),
+        auto_register: false,
         caller: Role::Planner,
         caller_work_role: Some(crate::orchestration::roles::WorkRole::Planner),
         caller_terminal: None,

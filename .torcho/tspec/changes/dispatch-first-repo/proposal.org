@@ -12,9 +12,12 @@
 
 ** 新建条目的仓库解析
 
-批量派发在确认存在“无显式 ~worktree_uuid~ 的新建条目”后，解析 checkout 的
-Git common directory，并在创建任何工作区之前通过既有
-~register_repository_with_common_dir~ 写入或复用登记记录。
+批量派发在确认存在“无显式 ~worktree_uuid~ 的新建条目”后，先按条目最终启动
+配置（含批次默认值）完成角色授权、必需 ~program~、路径与跨仓身份的静态
+校验。任何静态拒绝都不产生仓库、批次、工作区或终端副作用。校验通过后才解析
+checkout 的 Git common directory，并在创建任何工作区之前通过既有
+~register_repository_with_common_dir~ 写入或复用登记记录，随即经 ~save_dirty~
+与 ~flush_saved~ 的正常持久化事务等待落盘。
 
 ** 复用既有登记与路径约束
 
@@ -46,5 +49,7 @@ Git common directory，并在创建任何工作区之前通过既有
 
 * Open Questions
 
-无。登记发生在工作区创建之前，失败时只清理本次新建且尚未提交的工作区；
-仓库登记记录保留，后续请求按 common directory 复用。
+无。静态校验与登记、登记与工作区创建是两个前后边界：静态拒绝零新增；登记
+后失败（包括工作区准备、写域准入、资源采样与启动失败）只清理本次新建且尚未
+提交的工作区，登记记录经重启仍保留一条，后续请求按 common directory 复用。
+启动门禁在登记前返回，同样不产生登记。

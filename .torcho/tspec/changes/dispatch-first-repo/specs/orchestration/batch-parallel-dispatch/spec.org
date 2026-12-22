@@ -4,9 +4,10 @@
 
 ** Requirement: New-target dispatch registers the checkout repository
 当 ~batch.dispatch~ 包含未显式绑定 ~worktree_uuid~ 的新建条目时，系统 SHALL
-在创建任何工作区或提交批次记录之前，按 checkout 解析出的 Git common
-directory 登记仓库或复用既有登记。登记记录 SHALL 携带仓库 slot name、绝对
-common directory 与登记时间。
+先按条目最终启动配置（含批次默认值）完成无副作用静态校验，再在创建任何
+工作区或提交批次记录之前，按 checkout 解析出的 Git common directory 登记
+仓库或复用既有登记。登记记录 SHALL 携带仓库 slot name、绝对 common
+directory 与登记时间。
 
 *** Scenario: First dispatch succeeds without workspace.create
 - *WHEN* 一个有效 Git 仓库尚未登记，调用方直接以新建条目执行普通 dispatch
@@ -25,6 +26,11 @@ common directory 与登记时间。
 - *WHEN* 批量条目显式引用未登记的 ~worktree_uuid~
 - *THEN* 请求在提交前被拒绝，且不新增仓库登记、工作区、批次或终端
 
+*** Scenario: Static configuration refusal leaves zero new state
+- *WHEN* 新建条目在应用批次默认值后仍缺少非空 ~program~
+- *THEN* 请求在登记前以类型化参数错误拒绝；仓库登记、批次记录、工作区与
+  终端均为零新增，既有记录不被删除或改写
+
 ** Requirement: Auto-registered worktree paths keep one repository segment
 由首次 dispatch 创建的工作区路径 SHALL 为
 ~<worktree_root>/<repository slot name>/<workspace name>~，只包含一个仓库
@@ -40,19 +46,30 @@ common directory 与登记时间。
 - *THEN* 其路径与记录保持不变，首次 dispatch 只在所选 slot 下新增工作区
 
 ** Requirement: Invalid or failed first dispatch leaves observable state consistent
-checkout 不是有效 Git 工作区时，请求 SHALL 在登记前被拒绝。首次登记后、
-批次提交前发生失败时，系统 SHALL 删除本次创建的工作区。本次新建的仓库
-记录 SHALL 通过工作区表持久化并在重试时复用；此前已存在的记录 SHALL 保留。
-系统 SHALL NOT 在批次拒绝时静默改写既有仓库或工作区记录。
+checkout 不是有效 Git 工作区，或最终启动配置、角色授权、跨仓身份等静态校验
+不通过时，请求 SHALL 在登记前被拒绝，且不产生任何新记录。通过静态校验后的首次登记
+SHALL 经 ~save_dirty~ 与 ~flush_saved~ 的正常持久化事务落盘。登记之后、批次
+提交之前发生工作区准备、写域准入、资源采样或启动失败时，系统 SHALL 删除本次
+创建的工作区；登记记录保持恰好一条，重启后仍可查询并在重试时复用。此前已
+存在的记录 SHALL 保留。系统 SHALL NOT 在批次拒绝时静默改写既有仓库或工作区
+记录。
 
 *** Scenario: Non-repository checkout is refused without registration
 - *WHEN* 普通 dispatch 的 checkout 没有 Git common directory
 - *THEN* 返回类型化 git 错误，~workspace.list~ 的仓库与工作区均不变
 
-*** Scenario: Failed batch removes its worktree and keeps registration reusable
-- *WHEN* 首次 dispatch 已创建工作区，但后续准入或校验拒绝批次
-- *THEN* 本次工作区被回滚；仓库登记在后续重试中复用，不再次创建仓库记录
+*** Scenario: Post-registration failure keeps one registration across restart
+- *WHEN* 首次 dispatch 通过静态校验并登记，已创建工作区后写域准入拒绝批次
+- *THEN* 本次工作区被回滚；隔离重启后 ~workspace.list~ 仍恰好有一条仓库登记
+
+*** Scenario: Retry reuses the retained registration
+- *WHEN* 同一 checkout 以新的 ~request_id~ 在失败后重试
+- *THEN* 重试不新增仓库记录，并复用原仓库 slot name
 
 *** Scenario: Registered repository survives batch refusal
 - *WHEN* 仓库此前已登记，随后一个新建批次在提交前失败
 - *THEN* 只回滚本次工作区，既有仓库记录保留
+
+*** Scenario: Startup gate refusal leaves zero new state
+- *WHEN* 启动 reconcile 门禁尚未通过时执行首次 dispatch
+- *THEN* 请求在登记前以 ~startup_reconcile_pending~ 拒绝，仓库与工作区均不新增

@@ -40,6 +40,7 @@ pub(super) fn prepare(
     caller_work_role: Option<WorkRole>,
 ) -> Result<PreparedBatch, RpcError> {
     let normalized = batch::compute_content_fingerprint(&input.fingerprint_input())?;
+    validate_static(checkout, &normalized, caller, caller_work_role)?;
     let mut graphs = BTreeMap::new();
     input.source_sha256.clear();
     input.scope_digest = scope
@@ -56,27 +57,6 @@ pub(super) fn prepare(
         }
         input.source_sha256.insert(change.clone(), snapshot.source_sha256.clone());
         graphs.insert(change.clone(), Ok(GraphFacts { leaves: snapshot.leaves.clone(), accepted: Ok(()) }));
-    }
-    let roots = Roots::from_env(checkout);
-    for item in &normalized.items {
-        if matches!(item.target, batch::BatchExecutionTarget::Cmd { .. }) {
-            continue;
-        }
-        let config = &item.effective;
-        let role = WorkRole::parse(&config.role)?;
-        if let roles::DelegationVerdict::Denied { key } = roles::delegation_verdict(caller, caller_work_role, role) {
-            return Err(roles::delegation_denied_refusal(key, role, "batch.dispatch"));
-        }
-        let profile = role_config::resolve(role, &roots)?;
-        if !role.permits(profile.permission) || profile.permission.rank() > caller.rank() {
-            return Err(roles::delegation_permission_refusal(
-                caller,
-                caller_work_role,
-                role,
-                profile.permission,
-                "batch.dispatch",
-            ));
-        }
     }
     batch::compute_content_fingerprint(&input.fingerprint_input())?;
     Ok(PreparedBatch { input, graphs })
@@ -98,6 +78,74 @@ pub(super) async fn prepare_from_checkout(
         snapshots.insert(change.clone(), (snapshot, accepted));
     }
     prepare(input, checkout, snapshots, scope, caller, caller_work_role)
+}
+
+pub(super) fn check_static_for_gate(
+    input: &BatchCommitInput,
+    checkout: &Path,
+    caller: Role,
+    caller_work_role: Option<WorkRole>,
+) -> Result<(), RpcError> {
+    let normalized = normalized_for_gate(input)?;
+    validate_static(checkout, &normalized, caller, caller_work_role)
+}
+
+fn normalized_for_gate(input: &BatchCommitInput) -> Result<batch::NormalizedBatch, RpcError> {
+    let mut provisional = input.fingerprint_input();
+    if provisional.repo_id.trim().is_empty() {
+        provisional.repo_id = "pending_repository".to_string();
+    }
+    batch::compute_content_fingerprint(&provisional)
+}
+
+fn validate_static(
+    checkout: &Path,
+    normalized: &batch::NormalizedBatch,
+    caller: Role,
+    caller_work_role: Option<WorkRole>,
+) -> Result<(), RpcError> {
+    validate_roles(checkout, normalized, caller, caller_work_role)?;
+    for (index, item) in normalized.items.iter().enumerate() {
+        if matches!(item.target, batch::BatchExecutionTarget::Cmd { .. }) {
+            continue;
+        }
+        if item.effective.program.as_deref().is_none_or(|program| program.trim().is_empty()) {
+            return Err(RpcError::invalid_params(format!(
+                "batch item {} requires a non-blank program",
+                item.display_key(index)
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_roles(
+    checkout: &Path,
+    normalized: &batch::NormalizedBatch,
+    caller: Role,
+    caller_work_role: Option<WorkRole>,
+) -> Result<(), RpcError> {
+    let roots = Roots::from_env(checkout);
+    for item in &normalized.items {
+        if matches!(item.target, batch::BatchExecutionTarget::Cmd { .. }) {
+            continue;
+        }
+        let role = WorkRole::parse(&item.effective.role)?;
+        if let roles::DelegationVerdict::Denied { key } = roles::delegation_verdict(caller, caller_work_role, role) {
+            return Err(roles::delegation_denied_refusal(key, role, "batch.dispatch"));
+        }
+        let profile = role_config::resolve(role, &roots)?;
+        if !role.permits(profile.permission) || profile.permission.rank() > caller.rank() {
+            return Err(roles::delegation_permission_refusal(
+                caller,
+                caller_work_role,
+                role,
+                profile.permission,
+                "batch.dispatch",
+            ));
+        }
+    }
+    Ok(())
 }
 
 pub(super) struct AdmissionContext<'a> {
@@ -294,6 +342,7 @@ pub(in crate::api) struct ForkPrepared {
 pub(in crate::api) struct BatchDispatchRequest {
     pub input: BatchCommitInput,
     pub checkout: PathBuf,
+    pub auto_register: bool,
     pub caller: Role,
     pub caller_work_role: Option<WorkRole>,
     pub caller_terminal: Option<String>,
@@ -354,6 +403,16 @@ async fn prepare_fork_targets(core: Ctx<'_>, request: &mut BatchDispatchRequest)
     let configured_root = crate::config::resolve_worktree_root(&core.paths.config)?;
     let root = crate::orchestration::workspace::canonicalize_with_ancestor(&configured_root)?;
     let common = crate::orchestration::git::common_dir(&request.checkout).await?;
+    if !new_items.is_empty() && !request.input.repo_id.trim().is_empty() {
+        let repo = {
+            let st = core.lock();
+            st.orchestration.workspaces.repo_by_common_dir(&common)
+        };
+        let same_repo = repo.as_ref().is_some_and(|repo| request.input.repo_id == repo.repo_id);
+        if !same_repo {
+            return Err(RpcError::invalid_params("batch items reference worktrees in different repositories"));
+        }
+    }
     let authority =
         if fork_items.is_empty() { None } else { Some(super::load_authority_store(&super::orch_dir(core))?) };
     let mut created: Vec<(PathBuf, PathBuf, String, String)> = Vec::new();
@@ -1418,8 +1477,35 @@ pub(in crate::api) async fn dispatch_batch(
             "run `torcho doctor` to inspect startup errors or clear the recovery barrier",
         ));
     }
-    let created_forks = prepare_fork_targets(core, &mut request).await?;
+    let mut created_forks = Vec::new();
     let result = async {
+        check_static_for_gate(&request.input, &request.checkout, request.caller, request.caller_work_role)?;
+        if request.auto_register {
+            if crate::orchestration::git::is_bare(&request.checkout).await? {
+                return Err(RpcError::new(
+                    crate::orchestration::workspace::KIND_BARE,
+                    format!(
+                        "{} is a bare repository; torcho workspaces need a working tree",
+                        request.checkout.display()
+                    ),
+                    "register a working checkout of the repository instead: merging and editing both need files on disk"
+                        .to_string(),
+                ));
+            }
+            let common = crate::orchestration::git::common_dir(&request.checkout).await?;
+            let repo = {
+                let mut st = core.lock();
+                st.orchestration.workspaces.ensure_readable()?;
+                st.orchestration.workspaces.register_repository_with_common_dir(&common, crate::runtime::now_ms())?
+            };
+            request.input.repo_id = repo.repo_id.clone();
+            {
+                let st = core.lock();
+                st.orchestration.save_dirty();
+            }
+            core.flush_saved().await?;
+        }
+        created_forks = prepare_fork_targets(core, &mut request).await?;
         let mut prepared = prepare_from_checkout(
             request.input.clone(),
             &request.checkout,

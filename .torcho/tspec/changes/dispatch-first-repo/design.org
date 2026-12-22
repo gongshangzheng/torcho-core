@@ -14,25 +14,35 @@
 
 * Decisions
 
-** 登记时机
+** 静态校验与登记时机
 
 批量派发在请求装配阶段检查每个条目是否属于“新建且没有显式
-~worktree_uuid~”的目标。只要存在这类条目，就解析 checkout 的 common
-directory，并在状态锁内调用 ~register_repository_with_common_dir~。该入口
-返回已有记录或新建记录，写入的字段仍为 ~repo_id~、~name~、~common_dir~ 与
-~registered_ms~。
+~worktree_uuid~”的目标。只要存在这类条目，就先按条目最终启动配置（含批次
+默认值）检查角色授权与必需 ~program~，并完成 bare、路径与跨仓身份的静态
+校验。任何一项不通过都在登记前拒绝，不产生仓库、批次、工作区或终端副作用，
+也不删除既有记录。静态校验通过后，才解析 checkout 的 common directory，
+并在状态锁内调用 ~register_repository_with_common_dir~。该入口返回已有记录
+或新建记录，写入的字段仍为 ~repo_id~、~name~、~common_dir~ 与
+~registered_ms~。登记后立即调用 ~save_dirty~ 与 ~flush_saved~，以正常的
+工作区持久化事务等待落盘，使记录在重启后可见。
 
-把登记放在批次指纹计算与准入之前，使同一请求的首次与重放看到同一
-~repo_id~。重复请求仍按 ~(core_id, store_id, request_id)~ 返回原批次，
-不会创建第二个工作区。
+把登记放在批次准入之前，使同一请求的首次与重放看到同一 ~repo_id~。重复
+请求仍按 ~(core_id, store_id, request_id)~ 返回原批次，不会创建第二个工作区。
 
 ** 失败清理
 
-批次在提交前失败时，~prepare_fork_targets~ 已创建但未提交的工作区由既有
-回滚路径删除。仓库登记是已复用既有入口的持久记录，失败路径不删除它；后续
-重试按 common directory 复用同一记录，不再次登记。
+登记通过静态校验之后发生的下游失败，与登记前拒绝分开处理。工作区准备、
+写域准入、资源采样或启动失败均属于登记后的下游失败。批次在提交前失败时，
+~prepare_fork_targets~ 已创建但未提交的工作区由既有回滚路径删除。仓库登记
+是已复用既有入口并经持久化事务落盘的记录，失败路径不删除它；隔离重启后仍
+恰好保留一条，后续重试按 common directory 复用。启动门禁在登记前返回，
+因此不属于登记后的下游失败，也不产生登记。
 
 ** 路径与作用域
+
+新建目标的工作区路径仍由 ~workspace_path~ 生成，只包含一个仓库 slot 目录段；
+本变更不改写既有工作区记录，不放开 worktree root 之外的路径，也不改变角色
+权限层级。
 
 工作区仍由 ~prepare_create~ 计算
 ~<worktree_root>/<repository slot name>/<workspace name>~。仓库 slot 名由

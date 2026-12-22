@@ -1187,29 +1187,15 @@ async fn batch_dispatch(core: Ctx<'_>, p: BatchDispatchParams) -> Result<BatchDi
     };
     let parsed_scope = p.scope.map(batch_dispatch_scope).transpose()?;
     let checkout = std::path::PathBuf::from(&p.checkout);
-    let repo_id = if needs_auto_new {
-        if crate::orchestration::git::is_bare(&checkout).await? {
-            return Err(RpcError::new(
-                crate::orchestration::workspace::KIND_BARE,
-                format!("{} is a bare repository; torcho workspaces need a working tree", checkout.display()),
-                "register a working checkout of the repository instead: merging and editing both need files on disk"
-                    .to_string(),
+    let auto_register = needs_auto_new && repo_id.is_none();
+    let repo_id = match repo_id {
+        Some(repo_id) => repo_id,
+        None if auto_register => String::new(),
+        None => {
+            return Err(RpcError::invalid_params(
+                "batch items require existing worktree_uuid values or a to/fork target",
             ));
         }
-        let common = crate::orchestration::git::common_dir(&checkout).await?;
-        let repo = {
-            let mut st = core.lock();
-            st.orchestration.workspaces.ensure_readable()?;
-            st.orchestration.workspaces.register_repository_with_common_dir(&common, crate::runtime::now_ms())?
-        };
-        if repo_id.as_deref().is_some_and(|explicit| explicit != repo.repo_id) {
-            return Err(RpcError::invalid_params("batch items reference worktrees in different repositories"));
-        }
-        repo.repo_id
-    } else {
-        repo_id.ok_or_else(|| {
-            RpcError::invalid_params("batch items require existing worktree_uuid values or a to/fork target")
-        })?
     };
     let store_id = p.store_id.unwrap_or_else(|| "default".to_string());
     let input = BatchCommitInput {
@@ -1240,6 +1226,7 @@ async fn batch_dispatch(core: Ctx<'_>, p: BatchDispatchParams) -> Result<BatchDi
     let request = orchestration::batch_dispatch::BatchDispatchRequest {
         input,
         checkout,
+        auto_register,
         caller,
         caller_work_role,
         caller_terminal: p.caller,

@@ -13,12 +13,15 @@
 在批量派发存在未显式绑定工作树的新建条目时，解析 checkout 的 Git common
 directory 并复用 ~register_repository_with_common_dir~。移除新建工作区准备
 路径中“必须预先登记”的检查，保留显式工作树目标与 direct 的原前置条件，
-并在提交前失败时只回滚本次工作区，登记记录保持可复用。
+先按最终启动配置（含批次默认值）完成无副作用静态校验，再登记并持久化，
+登记后的工作区准备、写域准入或启动失败只回滚本次工作区，登记记录跨重启
+保持可复用；启动门禁在登记前拒绝。
 
 *** Acceptance Criteria
 首次普通 dispatch 在未登记仓库上提交成功；重放不增加工作区；手工登记后
-复用原记录；无效 checkout 与显式未知工作树仍在提交前拒绝；失败批次只清理
-本次创建的工作区。
+复用原记录；无效 checkout、缺 ~program~ 与显式跨仓/未知工作树仍在登记前
+拒绝且零新增；登记后的真实准入失败只清理本次创建的工作区，隔离重启后恰好
+保留一条登记并供重试复用。
 
 * TODO Add isolated end-to-end coverage and contract validation
 :PROPERTIES:
@@ -29,7 +32,8 @@ directory 并复用 ~register_repository_with_common_dir~。移除新建工作�
 :ACCEPTANCE: tspec change validate dispatch-first-repo --strict --full
 :END:
 在独立 ~HC_SESSION~、scratch XDG 与临时 Git 仓库中覆盖首次、重复、已登记、
-无效路径与失败回滚；断言工作区路径只含一个仓库段；运行 tspec 严格校验。
+静态零副作用与登记后失败回滚；断言工作区路径只含一个仓库段；运行 tspec
+严格校验。
 
 *** Acceptance Criteria
 隔离测试不读取生产 core、不生成工作树内 target；~tspec change validate
