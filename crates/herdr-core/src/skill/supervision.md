@@ -9,11 +9,14 @@ This is the model-facing action guide for torcho. It keeps only the
 state-machine actions a model uses to plan, dispatch, observe, and finish
 supervised work. Use `torcho <command> --help` for the complete command-line
 surface. One command sends one API request; `--json` selects machine output.
-With `--json`, a failure prints one `{"error":{"kind","message","hint"}}` line
-on stderr, keeps its exit code, and leaves stdout empty; that includes a
-missing-argument parse error, which exits `2`. `--help` and `--version` still
-print to stdout and exit `0`, and arguments after `--` stay the program's own
-rather than torcho's options.
+With `--json`, a failure writes exactly one parseable JSON line on stderr,
+leaves stdout empty, and keeps its exit code; the failing layer decides the
+shape. A missing argument is a usage envelope and exits `2`:
+`{"error":{"kind":"usage","message":...,"hint":...}}`. A dispatch input
+pre-check is a refusal and exits `12`:
+`{"status":"refused","error":{"kind":"invalid_params","message":...,"hint":...}}`.
+`--help` and `--version` still print to stdout and exit `0`, and arguments
+after `--` stay the program's own rather than torcho's options.
 For ordinary terminals use `hc` and `hc --skill`; use `torcho --skill` for
 this guide.
 
