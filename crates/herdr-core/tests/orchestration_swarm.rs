@@ -258,6 +258,85 @@ fn post_persists_first_wakes_mentions_and_keeps_all_off_needs_authority() {
 }
 
 #[test]
+fn send_mentions_ignore_quotes_and_keep_board_scope() {
+    let s = session();
+    let verifier_terminal = common::run(&s, &["cat"]);
+    let bystander_terminal = common::run(&s, &["cat"]);
+    torcho_json(&s, &["group", "join", "team", "--name", "verifier", "--terminal", &verifier_terminal]);
+    torcho_json(&s, &["group", "join", "team", "--name", "bystander", "--terminal", &bystander_terminal]);
+    torcho_json(&s, &["group", "join", "team", "--name", "writer"]);
+    torcho_json(&s, &["group", "join", "other", "--name", "outsider"]);
+
+    let body = concat!(
+        "> @all quoted\n```\n@bystander code\n```\n",
+        "user@example.com @verifier @verifier @outsider @writer review"
+    );
+    let posted = torcho_json(&s, &["group", "send", "team", "--author", "writer", "--body", body]);
+    assert_eq!(posted["message"]["mentions"], json!(["verifier", "outsider", "writer"]));
+    assert_eq!(posted["targets"], json!(["verifier", "outsider"]));
+    assert_eq!(posted["broadcast"], false);
+    assert_eq!(posted["needs_authority"], true);
+    let deliveries = posted["deliveries"].as_array().unwrap();
+    assert_eq!(deliveries.len(), 2);
+    assert_eq!(deliveries[0]["member"], "verifier");
+    assert_eq!(deliveries[0]["status"], "delivered");
+    assert_eq!(deliveries[1]["member"], "outsider");
+    assert_eq!(deliveries[1]["status"], "undelivered");
+    assert_eq!(deliveries[1]["reason"], "member_not_found");
+    wait_until("verifier receives direct mention", || {
+        read_text(&s, &verifier_terminal).contains("[swarm] board team #1 from writer for @verifier")
+    });
+    assert!(!read_text(&s, &bystander_terminal).contains("[swarm] board team #1"));
+
+    let broadcast = torcho_json(&s, &["group", "send", "team", "--author", "writer", "--body", "@all sync status"]);
+    assert_eq!(broadcast["broadcast"], true);
+    assert_eq!(broadcast["targets"], json!(["bystander", "verifier"]));
+    wait_until("bystander receives broadcast", || {
+        read_text(&s, &bystander_terminal).contains("[swarm] board team #2 from writer for @bystander")
+    });
+
+    let quiet = torcho_json(&s, &["group", "send", "team", "--author", "writer", "--body", "plain status"]);
+    assert!(quiet["message"].get("mentions").is_none(), "{quiet}");
+    assert_eq!(quiet["targets"], json!([]));
+    assert_eq!(quiet["deliveries"], json!([]));
+
+    let worker =
+        torcho_worker(&s, &["group", "send", "team", "--author", "verifier", "--body", "@bystander worker note"]);
+    assert!(worker.status.success(), "worker mention post allowed: {}", String::from_utf8_lossy(&worker.stderr));
+    let denied = torcho_worker(&s, &["group", "state", "team", "bystander", "stopped"]);
+    assert!(!denied.status.success());
+    let error: Value = serde_json::from_slice(&denied.stderr).unwrap();
+    assert_eq!(error["error"]["kind"], "role_denied", "{error}");
+}
+
+#[test]
+fn send_to_waiting_group_persists_history_without_wake() {
+    let s = session();
+    torcho_json(&s, &["group", "join", "team", "--name", "writer"]);
+    s.json(&["server", "stop"]);
+    wait_until("core stops before waiting mutation", || !s.connect_ok());
+    let swarm_path = s.root.join("state/herdr-core/test/orchestration/swarm.json");
+    let mut stored: Value = serde_json::from_slice(&std::fs::read(&swarm_path).unwrap()).unwrap();
+    stored["boards"]["team"]["group_state"] = json!("waiting");
+    std::fs::write(&swarm_path, serde_json::to_vec_pretty(&stored).unwrap()).unwrap();
+    start(&s);
+    let verifier_terminal = common::run(&s, &["cat"]);
+    torcho_json(&s, &["group", "join", "team", "--name", "verifier", "--terminal", &verifier_terminal]);
+    let waiting =
+        torcho_json(&s, &["group", "send", "team", "--author", "writer", "--body", "@all @verifier while waiting"]);
+    assert_eq!(waiting["persisted"], true);
+    assert_eq!(waiting["message"]["seq"], 1);
+    assert_eq!(waiting["message"]["mentions"], json!(["all", "verifier"]));
+    assert_eq!(waiting["targets"], json!([]));
+    assert_eq!(waiting["deliveries"], json!([]));
+    assert_eq!(waiting["needs_authority"], false);
+    let warnings = waiting["warnings"].as_array().unwrap();
+    assert!(warnings.iter().any(|warning| warning.as_str().is_some_and(|text| text.contains("Waiting"))), "{waiting}");
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(!read_text(&s, &verifier_terminal).contains("[swarm] board team"), "Waiting group must not wake terminals");
+}
+
+#[test]
 fn wait_blocks_on_commits_filters_mentions_and_restores_on_disconnect() {
     let s = session();
     torcho_json(&s, &["group", "join", "team", "--name", "verifier"]);

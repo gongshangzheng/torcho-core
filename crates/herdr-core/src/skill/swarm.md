@@ -25,24 +25,39 @@ torcho group state team writer-a killed
 
 `swarm.post` validates and appends the message to the board first, flushes it
 to disk, and only then attempts wakeups. Each `@name` or `@all` is parsed
-deterministically from the body: email addresses such as `user@example.com`
-are ignored, names are lowercase and bounded, duplicates keep
-first-appearance order, and a self-mention never wakes its author. `@all`
-expands to every non-killed member except the author, sorted by name. A wake
-notice is sent through `terminal.send` to the member terminal; the result
-always carries `persisted: true`, the message `seq`, each delivery's status
-and reason, and `needs_authority` (with its authority domain when escalated).
-An explicitly named target that is missing, stopped, killed, has no terminal,
-or whose terminal is gone or refuses the send is reported `undelivered` with
-its reason while the message remains on the board; only an undelivered
-explicit target sets `needs_authority: true`. A broadcast excludes the sender
-and includes stopped members as non-explicit undelivered deliveries without
-setting `needs_authority`. `--no-wake` persists only. Newly joined members
-receive only messages posted after they join; reading earlier history requires
-separate historical-read authorization.
+deterministically from the body: email addresses such as `user@example.com`,
+Markdown blockquote lines, fenced code blocks, inline code spans,
+double-quoted spans, and backslash-escaped `\@` tokens are ignored; names
+are lowercase and bounded, duplicates keep first-appearance order, and a
+self-mention never wakes its author. Mentions resolve only to unique member
+handles on the message's own board by exact match; `all` is reserved for
+`@all`, and no prefix or cross-board lookup occurs. One message may name
+several members and `@all` together: `@all` expands to every non-killed
+member except the author whose `joined_seq` is before the message, sorted by
+name, then explicit mentions follow in first-appearance order and deduplicate
+against the broadcast. A message with no valid mention persists with empty
+targets and deliveries. A `Waiting` group persists the message as history only
+with empty targets and deliveries, no delivery intents, no terminal wake, and a
+warning; `--no-wake` also persists only. A wake notice is sent through
+`terminal.send` to the member terminal; the result always carries
+`persisted: true`, the message `seq`, each delivery's status and reason, and
+`needs_authority` (with its authority domain when escalated). An explicitly
+named target that is missing, stopped, killed, has no terminal, or whose
+terminal is gone or refuses the send is reported `undelivered` with its
+reason while the message remains on the board; only an undelivered explicit
+target sets `needs_authority: true`. A broadcast excludes the sender and
+includes stopped members as non-explicit undelivered deliveries without setting
+`needs_authority`. Partial delivery failure keeps the message and reports each
+target independently; mentioning a member never grants administrative
+permissions or bypasses `role_denied`. Newly joined members receive only
+messages posted after they join; reading earlier history requires separate
+historical-read authorization.
 
 ```sh
 torcho group send team --author writer-a --kind report --body '@verifier review #1'
+torcho group send team --author writer-a --body '@verifier @reviewer please review'
+torcho group send team --author writer-a --body '@all sync status'
+torcho group send team --author writer-a --body '> @all quoted; plain status' --no-wake
 torcho group send team --author writer-a --file report.txt --no-wake
 ```
 

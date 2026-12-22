@@ -92,6 +92,11 @@ fn wake_human(result: &Value) -> String {
         }
         lines.push(line);
     }
+    for warning in result["warnings"].as_array().into_iter().flatten() {
+        if let Some(warning) = warning.as_str() {
+            lines.push(format!("  warning: {warning}"));
+        }
+    }
     if result["needs_authority"] == true {
         let domain = result["authority_domain"].as_str().unwrap_or("unspecified");
         lines.push(format!(

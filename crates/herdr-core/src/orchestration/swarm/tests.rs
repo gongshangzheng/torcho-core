@@ -63,6 +63,18 @@ fn mentions_ignore_email_glue_case_and_overlong_names_and_keep_order() {
 }
 
 #[test]
+fn mentions_ignore_quoted_and_code_text_and_escapes() {
+    assert_eq!(extract_mentions("> @all quoted\n@verifier please"), vec!["verifier"]);
+    assert_eq!(extract_mentions("  > @all\n> @verifier\n@writer"), vec!["writer"]);
+    assert_eq!(extract_mentions("```\n@all\n```\n@verifier"), vec!["verifier"]);
+    assert_eq!(extract_mentions("~~~text\n@all\n~~~\n@verifier"), vec!["verifier"]);
+    assert_eq!(extract_mentions("use `@all` then @verifier"), vec!["verifier"]);
+    assert_eq!(extract_mentions("say \"@all\" then @verifier"), vec!["verifier"]);
+    assert_eq!(extract_mentions("\\@all and @verifier"), vec!["verifier"]);
+    assert_eq!(extract_mentions("unmatched \" then @all"), vec!["all"]);
+}
+
+#[test]
 fn wake_targets_expand_all_without_author_or_killed_and_keep_explicit_flags() {
     let mut table = Table::default();
     join(&mut table, "b", "writer", Some("t1"), 1);
@@ -73,7 +85,7 @@ fn wake_targets_expand_all_without_author_or_killed_and_keep_explicit_flags() {
     table.set_state("b", "dead", MemberState::Killed, 6).unwrap();
     let members = &table.boards["b"].members;
 
-    let targets = resolve_wake_targets(&["all".into(), "verifier".into(), "ghost".into()], "writer", members);
+    let targets = resolve_wake_targets(&["all".into(), "verifier".into(), "ghost".into()], "writer", 10, members);
     assert!(targets.broadcast);
     let names: Vec<&str> = targets.targets.iter().map(|target| target.name.as_str()).collect();
     assert_eq!(names, vec!["stopped", "verifier", "ghost"]);
@@ -83,9 +95,19 @@ fn wake_targets_expand_all_without_author_or_killed_and_keep_explicit_flags() {
     assert!(!targets.targets.iter().find(|target| target.name == "stopped").unwrap().explicit);
     assert!(targets.targets.iter().find(|target| target.name == "ghost").unwrap().explicit);
 
-    let explicit = resolve_wake_targets(&["writer".into(), "ghost".into(), "ghost".into()], "writer", members);
+    let explicit = resolve_wake_targets(&["writer".into(), "ghost".into(), "ghost".into()], "writer", 10, members);
     assert!(!explicit.broadcast);
     assert_eq!(explicit.targets, vec![WakeTarget { name: "ghost".into(), explicit: true }]);
+
+    let mut members = members.clone();
+    for member in &mut members {
+        if member.name == "verifier" {
+            member.joined_seq = 2;
+        }
+    }
+    let late = resolve_wake_targets(&["all".into(), "verifier".into(), "ghost".into()], "writer", 2, &members);
+    assert_eq!(late.targets.iter().map(|target| target.name.as_str()).collect::<Vec<_>>(), vec!["stopped", "ghost"]);
+    assert!(!late.targets.iter().any(|target| target.name == "verifier"));
 }
 
 #[test]
@@ -399,6 +421,55 @@ fn group_waiting_is_history_only_and_owner_wake_with_non_sender_broadcast() {
     assert_eq!(rev_abandoned, 5);
     assert!(abandon_intents.is_empty());
     assert_eq!(table.board("g2").unwrap().unwrap().group_state, GroupState::Active);
+}
+
+#[test]
+fn group_fanout_uses_mentions_and_keeps_watermark() {
+    let mut table = Table::default();
+    table.create_group("g4", "owner", "Mentions", None, 1).unwrap();
+    join(&mut table, "g4", "owner", Some("t1"), 2);
+    join(&mut table, "g4", "alpha", Some("t2"), 3);
+    join(&mut table, "g4", "beta", Some("t3"), 4);
+
+    let (_, explicit) = table
+        .post_group_message(
+            "g4",
+            "alpha",
+            PostInput { author: "alpha".into(), body: "@beta @beta ping".into(), kind: None, worktree: None },
+            5,
+        )
+        .unwrap();
+    assert_eq!(explicit.iter().map(|i| i.recipient_agent_uuid.as_str()).collect::<Vec<_>>(), vec!["beta"]);
+
+    let (_, silent) = table
+        .post_group_message(
+            "g4",
+            "alpha",
+            PostInput { author: "alpha".into(), body: "plain note".into(), kind: None, worktree: None },
+            6,
+        )
+        .unwrap();
+    assert!(silent.is_empty());
+
+    let (_, quoted) = table
+        .post_group_message(
+            "g4",
+            "alpha",
+            PostInput { author: "alpha".into(), body: "> @all old\nplain".into(), kind: None, worktree: None },
+            7,
+        )
+        .unwrap();
+    assert!(quoted.is_empty());
+
+    let (_, broadcast) = table
+        .post_group_message(
+            "g4",
+            "alpha",
+            PostInput { author: "alpha".into(), body: "@all status".into(), kind: None, worktree: None },
+            8,
+        )
+        .unwrap();
+    assert_eq!(broadcast.iter().map(|i| i.recipient_agent_uuid.as_str()).collect::<Vec<_>>(), vec!["beta", "owner"]);
 }
 
 #[test]

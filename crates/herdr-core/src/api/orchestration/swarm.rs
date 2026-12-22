@@ -329,8 +329,18 @@ pub(in crate::api) async fn swarm_post(core: Ctx<'_>, p: SwarmPostParams) -> Res
     if p.no_wake {
         return Ok(wake_result(&p.board_id, true, broadcast, message, &[], Vec::new()));
     }
-    let members = core.lock().orchestration.swarm.boards[&p.board_id].members.clone();
-    let resolved = swarm::resolve_wake_targets(&mentions, &message.author, &members);
+    let (group_state, members) = {
+        let st = core.lock();
+        let board = &st.orchestration.swarm.boards[&p.board_id];
+        (board.group_state, board.members.clone())
+    };
+    if group_state != swarm::GroupState::Active {
+        let mut result = wake_result(&p.board_id, true, broadcast, message, &[], Vec::new());
+        result.warnings.push("group is Waiting; message persisted without wake".into());
+        return Ok(result);
+    }
+    let message_seq = message.seq;
+    let resolved = swarm::resolve_wake_targets(&mentions, &message.author, message_seq, &members);
     let deliveries = deliver_targets(core, &message, &resolved.targets).await;
     Ok(wake_result(&p.board_id, true, resolved.broadcast, message, &resolved.targets, deliveries))
 }

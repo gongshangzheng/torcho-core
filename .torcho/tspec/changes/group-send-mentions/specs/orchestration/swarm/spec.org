@@ -1,0 +1,113 @@
+#+TITLE: orchestration/swarm Spec Delta
+
+* ADDED Requirements
+
+** Requirement: Mention target resolution
+~torcho group send~ SHALL resolve mentions only against unique member handles on
+the same board by exact case-sensitive match, with ~all~ reserved for ~@all~;
+prefix, case-folded, and cross-board lookup MUST NOT occur. One body SHALL
+accept multiple handles and ~@all~ together, deduplicate targets per member,
+sort ~@all~ targets by name, keep explicit order, mark directly named members
+explicit, and exclude the author. A message with no valid mention SHALL persist
+without targets or deliveries.
+
+*** Scenario: Multiple explicit mentions and @all deduplicate targets
+- *WHEN* ~torcho group send team --author writer --body '@verifier @writer @verifier @all review'~ runs on a board with members ~writer~, ~verifier~, and ~idle~
+- *THEN* the message persists once, ~verifier~ appears once as an explicit target, ~writer~ is excluded as author, and any ~@all~-only members appear once as non-explicit targets in sorted order
+
+*** Scenario: Mentions never resolve across boards or by prefix
+- *WHEN* another board has a member named ~verifier~ but the message board does not, or a member is named ~verifier-two~ and the body writes ~@verifier~
+- *THEN* the other board is never read or woken, ~@verifier~ is reported ~undelivered/member_not_found~ with ~explicit: true~ and ~needs_authority: true~, and no prefix match is attempted
+
+*** Scenario: No valid mention persists without wake
+- *WHEN* ~torcho group send team --author writer --body 'plain status'~ runs
+- *THEN* the message is appended with empty mentions, targets, and deliveries, and no terminal is woken
+
+** Requirement: Mention failure and permission outcomes
+An unknown explicit handle SHALL be reported ~undelivered~ with
+~member_not_found~ and ~needs_authority: true~. ~group send~ SHALL remain a
+worker-tier operation; mentioning a member MUST NOT grant administrative
+permissions or bypass ~role_denied~ on administrative commands. Partial
+delivery failure SHALL report each target independently while keeping
+~persisted: true~ and the message ~seq~; only an explicit undelivered target
+SHALL set ~needs_authority~.
+
+*** Scenario: Mentioning does not expand permissions
+- *WHEN* a worker caller posts a message mentioning a coordinator-role member or an unknown handle, then attempts an administrative ~group join~ or ~group state~ command
+- *THEN* the post remains allowed with normal per-target delivery or ~needs_authority~ reporting, and the administrative command still fails with ~role_denied~ before any write
+
+*** Scenario: Partial delivery failure reports every target
+- *WHEN* one explicit target is reachable and another explicit target is missing, stopped, killed, or has no live terminal
+- *THEN* the reachable target receives its wake, every target has a delivery entry with its typed reason, the message stays persisted, and ~needs_authority~ is true because an explicit target was undelivered
+
+** Requirement: Mention wake gating
+A ~Waiting~ group SHALL persist a message as history only with empty targets,
+deliveries, and delivery intents, no terminal wake, and a warning; ~Archived~
+groups SHALL continue to reject writes. In an ~Active~ group, ~@all~ and
+explicit mentions SHALL skip the author, duplicates, and members whose
+~joined_seq~ is not less than the message ~seq~. Mentions MUST NOT bypass these
+wake rules or the existing permission gate.
+
+*** Scenario: Waiting group mention stays history only
+- *WHEN* a member posts ~@all~ or explicit mentions to a ~Waiting~ group
+- *THEN* the message persists with its parsed mentions, targets and deliveries are empty, no delivery intent or terminal wake is produced, and the group remains ~Waiting~
+
+*** Scenario: Watermark excludes members joined after the message
+- *WHEN* a member with ~joined_seq~ at or after the message ~seq~ is named explicitly or included in ~@all~
+- *THEN* that member is absent from targets and receives no delivery intent or wake
+
+* MODIFIED Requirements
+
+** Requirement: Message append and mention extraction
+~swarm.post~ SHALL validate author, non-blank body, kind, worktree, and mention
+rules, append one message with the next ~seq~, and compute mentions
+deterministically: ~@name~ and ~@all~ only at valid boundaries, ignoring
+email-local glue, uppercase, over-long tokens, duplicates, backslash escapes,
+and quoted or code text. Names keep first-appearance order and the body is
+never rewritten. A registered non-killed author SHALL record ~last_post_seq~.
+
+*** Scenario: Deterministic mentions and append-only seq
+- *WHEN* messages are posted with email addresses, uppercase names, duplicates, self mentions, or multiple mentions
+- *THEN* only valid lowercase mentions are recorded, every message keeps its ordered ~seq~, and the body is never rewritten
+
+*** Scenario: Quoted and code text never triggers mentions
+- *WHEN* a message body contains ~@all~ or ~@verifier~ inside a ~>~ blockquote line, a fenced code block, an inline code span, a double-quoted span, or after a backslash escape, alongside a real ~@writer~ mention
+- *THEN* only the real ~@writer~ token is recorded and none of the quoted, code, or escaped tokens wake or broadcast
+
+** Requirement: Persist before wake
+~swarm.post~ SHALL commit the appended message before sending terminal wakes.
+A failed commit SHALL return ~unavailable~ without a wake; automatic storage
+retry SHALL NOT replay delivery. ~--no-wake~ SHALL persist only. A wake notice
+SHALL be sent through the core's terminal send path to the member's terminal
+address.
+
+*** Scenario: Message lands before wake delivery
+- *WHEN* a post mentions a target whose terminal delivery fails or is unreachable
+- *THEN* the appended message is already persisted on disk when delivery is attempted
+
+*** Scenario: A failed write does not send
+- *WHEN* the writer fails to commit a post
+- *THEN* the caller receives ~unavailable~ and the target terminal receives no wakeup from that call or from an automatic write retry
+
+** Requirement: Unreachable wake targets are reported
+Missing, stopped, killed, terminal-less, or unreachable targets SHALL be
+reported as ~undelivered~ with a typed reason while the result keeps
+~persisted: true~ and the message ~seq~. Only an explicit target that is
+undelivered SHALL set ~needs_authority: true~; a broadcast target that is stopped
+is non-explicit and SHALL NOT set it.
+
+*** Scenario: Explicit unreachable target keeps the message
+- *WHEN* a post mentions a registered member with no reachable terminal or an unknown name
+- *THEN* the message is persisted, the unreachable target is ~undelivered~ with its reason and ~explicit: true~, and ~needs_authority~ is true
+
+*** Scenario: @all excludes author and does not force needs_authority
+- *WHEN* a post mentions ~@all~ with an author and a stopped member on the roster
+- *THEN* the author and killed members are absent from targets, the stopped member is undelivered with ~explicit: false~, and ~needs_authority~ is false
+
+*** Scenario: --no-wake persists only
+- *WHEN* ~swarm.post --no-wake~ is called
+- *THEN* the message is persisted with empty targets and deliveries and no terminal wake is attempted
+
+*** Scenario: CLI examples for targeted sends
+- *WHEN* a caller uses ~torcho group send team --author writer --body '@verifier @reviewer please review'~, ~torcho group send team --author writer --body '@all sync status'~, or ~torcho group send team --author writer --body '> @all quoted; plain status' --no-wake~
+- *THEN* the first wakes only ~verifier~ and ~reviewer~, the second expands ~@all~ to current eligible members, and the third ignores the quoted mention and persists without waking

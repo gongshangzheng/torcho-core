@@ -672,17 +672,14 @@ pub fn fanout_intents_for_message(
     if board.group_state != GroupState::Active {
         return Vec::new();
     }
-    let mut recipients: Vec<String> = board
-        .members
-        .iter()
-        .filter(|member| {
-            member.state != MemberState::Killed && member.name != sender_agent_uuid && member.name != message.author
-        })
-        .map(|member| member.name.clone())
-        .collect();
-    recipients.sort();
-    recipients
+    let mentions = mentions_of(message);
+    resolve_wake_targets(&mentions, &message.author, message.seq, &board.members)
+        .targets
         .into_iter()
+        .map(|target| target.name)
+        .filter(|name| {
+            name.as_str() != sender_agent_uuid && board.members.iter().any(|member| member.name == name.as_str())
+        })
         .map(|recipient_agent_uuid| DeliverMessageIntent {
             group_uuid: board.board_id.clone(),
             message_id: message.seq,
@@ -927,19 +924,70 @@ fn is_name_continuation(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'@')
 }
 
-/// Deterministic `@mention` extraction shared by post, wait, and monitor.
-/// `user@example.com` is never a mention; uppercase and over-long names are
-/// ignored; names keep first-appearance order and are deduplicated.
-pub fn extract_mentions(body: &str) -> Vec<String> {
-    let bytes = body.as_bytes();
-    let mut mentions: Vec<String> = Vec::new();
+fn fence_marker(trimmed: &str) -> Option<(u8, usize)> {
+    let bytes = trimmed.as_bytes();
+    let marker = *bytes.first()?;
+    if marker != b'`' && marker != b'~' {
+        return None;
+    }
+    let len = bytes.iter().take_while(|byte| **byte == marker).count();
+    (len >= 3).then_some((marker, len))
+}
+
+fn closes_fence(trimmed: &str, marker: u8, len: usize) -> bool {
+    let bytes = trimmed.as_bytes();
+    let run = bytes.iter().take_while(|byte| **byte == marker).count();
+    run >= len && trimmed[run..].trim().is_empty()
+}
+
+fn inline_code_end(line: &str, index: usize) -> Option<usize> {
+    let bytes = line.as_bytes();
+    let run = bytes[index..].iter().take_while(|byte| **byte == b'`').count();
+    let mut cursor = index + run;
+    while cursor < bytes.len() {
+        if bytes[cursor] == b'`' {
+            let close = bytes[cursor..].iter().take_while(|byte| **byte == b'`').count();
+            if close == run {
+                return Some(cursor + close);
+            }
+            cursor += close;
+        } else {
+            cursor += 1;
+        }
+    }
+    None
+}
+
+fn double_quote_end(line: &str, index: usize) -> Option<usize> {
+    line[index + 1..].find('"').map(|offset| index + 1 + offset + 1)
+}
+
+fn scan_line_mentions(line: &str, mentions: &mut Vec<String>) {
+    let bytes = line.as_bytes();
     let mut index = 0usize;
     while index < bytes.len() {
+        if bytes[index] == b'`' {
+            let run = bytes[index..].iter().take_while(|byte| **byte == b'`').count();
+            if let Some(end) = inline_code_end(line, index) {
+                index = end;
+            } else {
+                index += run;
+            }
+            continue;
+        }
+        if bytes[index] == b'"' {
+            if let Some(end) = double_quote_end(line, index) {
+                index = end;
+            } else {
+                index += 1;
+            }
+            continue;
+        }
         if bytes[index] != b'@' {
             index += 1;
             continue;
         }
-        if index > 0 && is_word_or_address_glue(bytes[index - 1]) {
+        if index > 0 && (is_word_or_address_glue(bytes[index - 1]) || bytes[index - 1] == b'\\') {
             index += 1;
             continue;
         }
@@ -947,7 +995,7 @@ pub fn extract_mentions(body: &str) -> Vec<String> {
         while end < bytes.len() && is_name_character(bytes[end]) {
             end += 1;
         }
-        let token = &body[index + 1..end];
+        let token = &line[index + 1..end];
         let next = bytes.get(end).copied();
         if (token != MENTION_ALL && !is_member_name(token)) || next.is_some_and(is_name_continuation) {
             index += 1;
@@ -957,6 +1005,33 @@ pub fn extract_mentions(body: &str) -> Vec<String> {
             mentions.push(token.to_string());
         }
         index = end;
+    }
+}
+
+/// Deterministic `@mention` extraction shared by post, wait, and monitor.
+/// `user@example.com` is never a mention; uppercase and over-long names are
+/// ignored; quoted and code text are skipped; names keep first-appearance
+/// order and are deduplicated.
+pub fn extract_mentions(body: &str) -> Vec<String> {
+    let mut mentions: Vec<String> = Vec::new();
+    let mut fence: Option<(u8, usize)> = None;
+    for raw_line in body.split('\n') {
+        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        let trimmed = line.trim_start();
+        if let Some((marker, len)) = fence {
+            if closes_fence(trimmed, marker, len) {
+                fence = None;
+            }
+            continue;
+        }
+        if let Some(marker) = fence_marker(trimmed) {
+            fence = Some(marker);
+            continue;
+        }
+        if trimmed.starts_with('>') {
+            continue;
+        }
+        scan_line_mentions(line, &mut mentions);
     }
     mentions
 }
@@ -978,14 +1053,18 @@ pub struct WakeTargets {
 }
 
 /// Deterministic wake target set: `@all` expands to every non-killed member
-/// except the author, sorted by name; explicit mentions follow in
-/// first-appearance order, skipping the author and duplicates. Unknown names
-/// stay in the set so delivery reports them instead of dropping them.
-pub fn resolve_wake_targets(mentions: &[String], author: &str, members: &[Member]) -> WakeTargets {
+/// except the author whose joined_seq is before the message, sorted by name;
+/// explicit mentions follow in first-appearance order, skipping the author,
+/// duplicates, and members whose joined_seq is not before the message. Unknown
+/// names stay in the set so delivery reports them instead of dropping them.
+pub fn resolve_wake_targets(mentions: &[String], author: &str, message_seq: u64, members: &[Member]) -> WakeTargets {
     let broadcast = mentions.iter().any(|mention| mention == MENTION_ALL);
+    let eligible = |name: &str| {
+        members.iter().find(|member| member.name == name).is_none_or(|member| member.joined_seq < message_seq)
+    };
     let mut explicit_names: Vec<String> = Vec::new();
     for mention in mentions {
-        if mention == MENTION_ALL || mention == author {
+        if mention == MENTION_ALL || mention == author || !eligible(mention) {
             continue;
         }
         if !explicit_names.iter().any(|name| name == mention) {
@@ -1001,7 +1080,9 @@ pub fn resolve_wake_targets(mentions: &[String], author: &str, members: &[Member
     if broadcast {
         let mut names: Vec<String> = members
             .iter()
-            .filter(|member| member.name != author && member.state != MemberState::Killed)
+            .filter(|member| {
+                member.name != author && member.state != MemberState::Killed && member.joined_seq < message_seq
+            })
             .map(|member| member.name.clone())
             .collect();
         names.sort();

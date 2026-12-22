@@ -1,0 +1,40 @@
+#+TITLE: Group send @ 提及定向与唤醒约束（group-send-mentions）
+#+LANGUAGE: zh-CN
+
+* Why
+
+~torcho group send~ 已能从正文提取 ~@name~ 与 ~@all~，但现有实现把引用文本中的提及也当作收件人，并在 ~Group~ 处于 ~Waiting~ 时仍直接发送终端唤醒，使提及绕过了既有的静默与水位规则。主人要求一次消息可安全地 ~@~ 多个当前组内的唯一成员短句柄或 ~@all~，方便群发，同时不能因引用文本、邮箱或跨组同名误唤醒，也不能扩大发信人的权限。
+
+* What Changes
+
+- ~group send~ 的正文提及解析继续确定性提取小写成员句柄与 ~@all~，新增忽略 Markdown 引用行（~>~ 开头）、围栏代码块、行内代码、双引号引用片段与反斜杠转义，保留邮箱局部粘连、大写、超长 token 与重复项的现有规则。
+- 提及只解析当前看板的唯一成员句柄，精确匹配、不跨组、不按前缀或大小写模糊匹配；~all~ 保留为广播名，不能作为成员句柄。
+- 一次消息可显式提及多个成员或使用 ~@all~；~@all~ 与显式提及重叠时每个成员只保留一个投递目标，显式提及按首次出现顺序追加，作者自身不投递。
+- ~Waiting~ 组收到新消息时只持久化历史，不解析出可投递目标、不生成投递意图、不发送终端唤醒；~Archived~ 组继续拒绝写入；~killed~ 成员、~joined_seq~ 水位与 ~--no-wake~ 继续约束投递。
+- 明确无匹配（持久化消息，显式未知句柄报 ~undelivered/member_not_found~ 并置 ~needs_authority~）、无权限（~group send~ 仍为 worker 档位操作，提及不授予管理权限）、部分投递失败（逐目标报告状态，其他目标继续）的行为。
+- 在 ~torcho group send~ 技能手册与规格中补充多人、全组、引用文本与 ~--no-wake~ 的 CLI 使用示例。
+
+* Non-Goals
+
+- 不新增独立的 ~--to~ 选择器或第二套收件人参数，沿用正文 ~@~ 提及与现有投递结果结构。
+- 不改变成员句柄命名规则、看板存储布局、角色权限表或终端发送路径。
+- 不改变 ~torcho group wait~、~monitor~ 的既有提及过滤与建议目标语义，只让它们共享同一解析器。
+- 不实现跨组提及、按前缀解析句柄或自动创建缺失成员。
+
+* Capabilities
+
+** New Capabilities
+
+无。
+
+** Modified Capabilities
+
+- ~orchestration/swarm~：修订“Message append and mention extraction”“Persist before wake”与“Unreachable wake targets are reported”，补充引用文本边界、多目标去重、~Waiting~ 静默、水位与权限不变量的场景。
+
+* Impact
+
+受影响代码位于 ~crates/herdr-core/src/orchestration/swarm.rs~、~crates/herdr-core/src/api/orchestration/swarm.rs~ 与对应单元/端到端测试，以及 ~crates/herdr-core/src/skill/swarm.md~ 的 CLI 示例。JSON 结果字段与 CLI 子命令保持兼容，仅新增 ~Waiting~ 时 ~warnings~ 说明且不产生投递。
+
+* Open Questions
+
+无；成员句柄在每个看板内唯一，因此精确匹配不存在歧义。
