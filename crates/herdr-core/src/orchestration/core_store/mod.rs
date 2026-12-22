@@ -312,6 +312,7 @@ impl CoreStore {
         if let Some(terminal) = terminal.as_deref() {
             if let Some(other) = self.state.runs.values().find(|other| {
                 other.run_id != run.run_id
+                    && self.is_current_attempt(other)
                     && self.run_state(other) != NodeState::Completed
                     && self.run_state(other) != NodeState::Failed
                     && self.run_state(other) != NodeState::Cancelled
@@ -346,10 +347,8 @@ impl CoreStore {
         };
         let now = crate::runtime::now_ms();
         let old_run_id = run.run_id.clone();
-        if let Some(old) = self.state.runs.get_mut(&old_run_id) {
-            old.terminal = None;
-            old.bound_pid = None;
-            old.bound_started_ms = None;
+        if old_attempt == 0 {
+            self.state.runs.remove(&old_run_id);
         }
         run.run_id = crate::platform::random_hex();
         run.attempt = node.attempt;
@@ -443,6 +442,7 @@ impl CoreStore {
                 ));
             }
             if !node.state.is_terminal()
+                && run.attempt == node.attempt
                 && let Some(terminal) = run.terminal.as_deref()
                 && !live_terminals.insert((run.machine.as_deref(), terminal))
             {

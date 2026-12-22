@@ -1516,7 +1516,7 @@ fn run_table_references_acceptance_immutability_and_retry_identity() {
     assert_eq!(retired.attempt, 2);
     assert_eq!(store.state().runs.len(), 2, "retry creates a second attempt record");
     let old = &store.state().runs[&old_id];
-    assert_eq!(old.attempt, 1, "the earlier attempt is not rewritten");
+    assert_eq!(old, &run, "the earlier attempt record is immutable");
     let new_run = store.state().runs.values().find(|run| run.run_id != old_id).expect("new attempt run");
     assert_ne!(new_run.run_id, old_id);
     assert_eq!(new_run.attempt, 2);

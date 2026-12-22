@@ -63,6 +63,7 @@ fn cmd_dispatch_creates_one_run_with_independent_identities_and_acceptance_evide
     let core = s.root.join("state/herdr-core/test/orchestration/core-state.json");
     let doc: Value = serde_json::from_slice(&std::fs::read(core).expect("core-state")).expect("core json");
     assert_eq!(doc["format_version"], 4);
+    assert_eq!(doc["runs"].as_object().map(|runs| runs.len()), Some(1), "one admitted candidate has one Run: {doc}");
     assert!(doc.get("executions").is_none(), "executions mirror is gone: {doc}");
     let run = doc["runs"].get(&run_uuid).unwrap_or_else(|| panic!("run row: {doc}"));
     assert_eq!(run["node_uuid"], node_uuid.as_str());

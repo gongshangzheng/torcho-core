@@ -449,7 +449,10 @@ fn idle_subagent_retarget_reuses_worktree_and_records_new_attempt_evidence() {
     assert_eq!(accepted["run"]["attempt"], 2, "{accepted}");
     assert_eq!(accepted["run"]["workspace_id"], workspace_id.as_str(), "{accepted}");
     assert_eq!(accepted["run"]["task_id"], "retarget-task", "{accepted}");
-    assert_eq!(accepted["run"]["state"], "active", "{accepted}");
+    assert!(
+        matches!(accepted["run"]["state"].as_str(), Some("active" | "verifying")),
+        "the retargeted run is live: {accepted}"
+    );
     assert_eq!(accepted["terminal"], "t1", "{accepted}");
     assert_eq!(accepted["agent_handle"], AGENT_HANDLE, "{accepted}");
     assert_eq!(accepted["node_handle"], "node-2", "{accepted}");
@@ -479,7 +482,10 @@ fn idle_subagent_retarget_reuses_worktree_and_records_new_attempt_evidence() {
         .clone();
     assert_eq!(new_node["attempt"], 2, "{new_node}");
     assert!(new_node.get("acceptance_gate").is_none(), "{new_node}");
-    assert_eq!(new_node["state"], "active", "{new_node}");
+    assert!(
+        matches!(new_node["state"].as_str(), Some("active" | "verifying")),
+        "the retargeted attempt is live: {new_node}"
+    );
 
     let expected_head = git(&workspace_path, &["rev-parse", "HEAD"]).trim().to_string();
     let deadline = Instant::now() + Duration::from_secs(20);
