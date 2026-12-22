@@ -1,11 +1,17 @@
 #+TITLE: orchestration/run-lifecycle Specification Delta
 
-* MODIFIED Requirements
+* REMOVED Requirements
 
 ** Requirement: The run file holds one record per attempt
-The daemon SHALL persist run attempt records in the ~runs~ table of ~core-state.json~ under the session state directory, one record per dispatch attempt, keyed by an independent ~run_uuid~ and carrying explicit ~node_uuid~ and ~agent_uuid~ references. The snapshot SHALL be written through the ordered writer pattern under the state lock so no disk IO happens while that lock is held, and no separate run file SHALL be written.
+Reason: ~core-state.json~ 是 ~Node~、~Agent~ 与 ~Run~ 的唯一持久化事实源，独立的 ~runs.json~ 文件被移除，改为 ~runs~ 表中的独立 ~run_uuid~ 记录。
+Migration: 旧 ~runs.json~ 与旧 ~core-state.json~ 形状按 fail-closed 拒绝，不迁移旧文件；运行记录重新准入后写入 ~runs~ 表。
 
-*** Scenario: The record lives in its own file
+* ADDED Requirements
+
+** Requirement: The run table holds one record per attempt
+The daemon SHALL persist each dispatch attempt as one record in the ~runs~ table of ~core-state.json~, keyed by an independent ~run_uuid~ and carrying explicit ~node_uuid~ and ~agent_uuid~ references plus its ~attempt~ number. The snapshot SHALL be written through the ordered writer pattern under the state lock, with no disk IO while that lock is held.
+
+*** Scenario: The record lives in the core-state snapshot
 - *WHEN* a run is admitted and the daemon saves
 - *THEN* ~core-state.json~ contains the record under ~runs~ and no separate run file is written
 

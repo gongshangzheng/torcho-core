@@ -76,12 +76,12 @@
 ~core_sm~ 的 ~Agent~ 状态机 SHALL 删除 ~Created~、~Retiring~、~Quarantined~ 状态与 ~ProvisionSucceeded~、~RetireDrained~、~Quarantine~、~ResolveQuarantine~、~DeliverMessage~、~ConsumeMessage~ 事件。创建 MUST 直接持久化 ~Ready~，结束 SHALL 通过 ~Retire~ 进入 ~Retired~。
 
 *** Scenario: Agent creation and retirement use live paths
-- *WHEN* dispatch 创建 ~Agent~，或 handoff 结束源 ~Agent~
+- *WHEN* dispatch 创建 ~Agent~，或 handoff 与 ~run_kill~ 结束源 ~Agent~
 - *THEN* 创建直接写入 ~Ready~，结束经 ~Retire~ 进入 ~Retired~，快照中不出现已删除状态或事件名
 
 ** Requirement: Dead Group states and events are removed
-~core_sm~ 的 ~Group~ 状态机 SHALL 只保留 ~Active~ 状态，删除 ~Waiting~、~Archived~ 状态与 ~Wait~、~Wake~、~AbandonWait~、~Archive~ 事件。调用方提交已删除事件 MUST 以 ~invalid_transition~ 拒绝。
+~core_sm~ 的 ~Group~ 状态机 SHALL 只保留 ~Active~ 状态，删除 ~Waiting~、~Archived~ 状态与 ~Wait~、~Wake~、~AbandonWait~、~Archive~ 事件，并 SHALL 退役 ~group.wake~ RPC 与对应的 CLI 命令。调用已移除的 RPC 或 CLI 命令 MUST 被直接拒绝为未知方法或未知命令。
 
-*** Scenario: Group has no unreachable states
-- *WHEN* 调用方对 ~Group~ 提交 ~Wait~、~Wake~、~AbandonWait~ 或 ~Archive~
-- *THEN* 请求以 ~invalid_transition~ 拒绝且 ~Group~ 保持 ~Active~
+*** Scenario: Removed Group commands are rejected as unknown methods
+- *WHEN* 调用方调用已移除的 ~group.wake~ RPC 或对应的 ~torcho group wake~ CLI 命令
+- *THEN* RPC 返回未知方法错误、CLI 返回未知命令错误，且不进入任何状态转换

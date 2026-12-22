@@ -37,6 +37,11 @@
 
 ~crates/herdr-core/src/orchestration/core_store/handoff.rs~ 在释放源 ~Agent~ 时不再直接赋值 ~Retired~，而是走 ~core_sm::transition_agent~ 的 ~Retire~ 转换并记录同一事务；~crates/herdr-core/src/orchestration/collab/mod.rs~ 删除对 ~Waiting~、~Archived~ 组状态的检查，改为只接受 ~Active~；~api/orchestration/core_sm_api.rs~ 的 ~group.wake~ 处理与 ~GroupWakeParams~ 一并退役，相关 RPC、CLI 与手册同步更新。
 
+直接写状态的迁移清单：
+
+- ~crates/herdr-core/src/api/orchestration/run.rs:267~ 的 ~run_kill~ 在取消非终态且非链式 ~Run~ 时直接把 ~agent.state~ 写成 ~AgentState::Retired~，同一代码块第 263 行直接把 ~node.state~ 写成 ~NodeState::Cancelled~，绕过 ~core_sm~ 状态机与 revision 规则；实现时必须改为经 ~core_sm::transition_agent~ 的 ~Retire~ 与 ~core_sm::transition_node~ 的 ~Cancel~ 转换，按转换结果写回并递增 revision，删除这两处直接赋值。
+- ~crates/herdr-core/src/orchestration/core_store/handoff.rs~ 的释放路径同样不得直接写 ~Retired~，必须复用同一 ~Retire~ 转换与 revision 递增路径。
+
 ** 对外契约与文档
 
 ~crates/herdr-core/src/api/types/orchestration.rs~、~api.rs~、~cli/orch.rs~ 与 ~schema/hc.openrpc.json~ 更新 ~get~、~wait~、~kill~ 参数与输出字段，以及移除的 ~group.wake~ 接口；~crates/herdr-core/src/skill/supervision.md~、~skills/torcho/SKILL.md~ 与边界文档同步说明独立 UUID、~run_uuid~ 寻址、~decision_pending~ 输出与删除的状态。

@@ -16,7 +16,7 @@
 把 ~runs~ 表迁入 ~core-state.json~，移除 ~executions~ 镜像，拆分独立 UUID 引用并升格式版本。
 
 *** Acceptance Criteria
-运行 ~core_store~ 加载与快照测试，覆盖 spec 场景 ~One transaction covers all three tables~、~Old format is refused~、~Missing reference is refused~、~Dispatch assigns distinct identities~ 与 ~Lookup never aliases identities~；确认快照中不再存在 ~executions~ 字段与 ~sync_executions~ 路径。
+运行 ~core_store~ 加载与快照测试，覆盖 spec 场景 ~One transaction covers all three tables~、~Old format is refused~、~Missing reference is refused~、~Dispatch assigns distinct identities~ 与 ~Lookup never aliases identities~。
 
 ** TODO Create Run records on dispatch
 :PROPERTIES:
@@ -36,7 +36,7 @@
 在 ~Node~ 进入 ~Verifying~ 时按 ~Run.acceptance~ 执行验收并写入该 ~Run~ 证据，删除 ~Node~ 上的重复字段。
 
 *** Acceptance Criteria
-运行验收与报告路径集成测试，覆盖 spec 场景 ~Dispatch with acceptance commands verifies~ 与 ~Acceptance has one owner~；确认 dispatch 创建的 ~Run~ 实际执行声明命令并记录结果。
+运行验收与报告路径集成测试，覆盖 spec 场景 ~Dispatch with acceptance commands verifies~ 与 ~Acceptance has one owner~。
 
 ** TODO Surface pending decisions in get and wait
 :PROPERTIES:
@@ -46,16 +46,16 @@
 让 ~get~ 与 ~wait~ 读取 ~Node~ 未决 ~decision_cursor~ 并输出待决问题与等待原因。
 
 *** Acceptance Criteria
-运行决策等待集成测试，覆盖 spec 场景 ~Get shows the pending question~ 与 ~Wait reports decision wait~；确认输出字段包含问题标识与 ~pending_hint~。
+运行决策等待集成测试，覆盖 spec 场景 ~Get shows the pending question~ 与 ~Wait reports decision wait~。
 
-** TODO Trim dead core_sm states and wire handoff retire
+** TODO Trim dead core_sm states and wire direct state writes
 :PROPERTIES:
 :ID: 461f6e4b-91ef-4a5b-ba70-571f477e59d2
 :END:
-删除 ~core_sm~ 中无生产调用者的状态、事件与转换，并让 handoff 释放经 ~Retire~ 进入 ~Retired~。
+删除 ~core_sm~ 中无生产调用者的状态、事件与转换，并把 handoff 与 ~run_kill~ 的直接状态写入迁移到状态机转换。
 
 *** Acceptance Criteria
-运行 ~core_sm~、~core_store~ 与 handoff 测试，覆盖 spec 场景 ~Removed Node transitions are rejected~、~Agent creation and retirement use live paths~ 与 ~Group has no unreachable states~；确认全状态机无不可达状态。
+运行 ~core_sm~、~core_store~、handoff 与 ~run_kill~ 测试，覆盖 spec 场景 ~Removed Node transitions are rejected~、~Agent creation and retirement use live paths~ 与 ~Removed Group commands are rejected as unknown methods~。
 
 ** TODO Regenerate schema, CLI, and skill documentation
 :PROPERTIES:
@@ -65,4 +65,14 @@
 同步更新 RPC schema、CLI 参数与输出、技能手册与相关测试断言。
 
 *** Acceptance Criteria
-运行 ~m0~ 与 ~cli_docs~ 测试检查 schema 与文档同步，并核对 spec 场景 ~Pending decisions are visible in get and wait~ 与 ~Dead Group states and events are removed~ 涉及的字段和命令变更。
+运行 ~m0~ 与 ~cli_docs~ 测试，覆盖 spec 场景 ~Get shows the pending question~、~Wait reports decision wait~ 与 ~Removed Group commands are rejected as unknown methods~。
+
+** TODO Independent verifier review
+:PROPERTIES:
+:ID: e9e27bfe-dc76-4405-b067-8abe51261349
+:DEPENDS_ON: c116f17d-015a-4f74-adc2-7958ed8d8e4d
+:END:
+由独立 verifier 复核实现与验证证据。
+
+*** Acceptance Criteria
+独立 verifier 检查实现 diff、验证证据与 spec 场景 ~One transaction covers all three tables~、~Admitted dispatch is visible and controllable~、~Dispatch with acceptance commands verifies~、~Get shows the pending question~、~Removed Node transitions are rejected~ 与 ~Removed Group commands are rejected as unknown methods~，并记录通过或拒绝结论。
