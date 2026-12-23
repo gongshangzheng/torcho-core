@@ -195,7 +195,8 @@ impl Tables {
             let snapshot = self.workspaces.snapshot();
             files.workspaces.save_deferred(move || serialize(serde_json::to_vec(&snapshot)));
         }
-        if let Some(dir) = &self.dir
+        if self.core_error.is_none()
+            && let Some(dir) = &self.dir
             && let Err(e) = self.core.save(dir)
         {
             eprintln!("core: cannot persist core-state.json: {}", e.message);

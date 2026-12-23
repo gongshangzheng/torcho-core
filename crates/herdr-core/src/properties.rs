@@ -188,6 +188,71 @@ fn legacy_runs_json_is_refused_and_never_overwritten() {
 }
 
 #[test]
+fn rejected_core_state_is_not_overwritten_by_dirty_save() {
+    let root = scratch("core-state-rejected");
+    let state = root.join("state");
+    let dir = state.join(crate::orchestration::DIR);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(crate::orchestration::core_store::CORE_STATE_FILE);
+    let original = br#"{"format_version":4,"executions":{"run-keep":{"run_id":"run-keep"}}}"#;
+    std::fs::write(&path, original).unwrap();
+
+    let tables = crate::orchestration::Tables::load(&state).expect("loads fail-closed");
+    let error = tables.core_error().expect("legacy executions is rejected");
+    assert_eq!(error.kind, crate::orchestration::core_store::KIND_FORMAT_VERSION_MISMATCH);
+    tables.save_dirty();
+    assert_eq!(
+        tables.core_error().map(|error| error.kind.as_str()),
+        Some(crate::orchestration::core_store::KIND_FORMAT_VERSION_MISMATCH)
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn missing_core_state_first_start_saves_empty_store() {
+    let root = scratch("first-start");
+    let state = root.join("state");
+    let dir = state.join(crate::orchestration::DIR);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(crate::orchestration::core_store::CORE_STATE_FILE);
+
+    let tables = crate::orchestration::Tables::load(&state).expect("loads");
+    assert!(tables.core_error().is_none(), "missing state is a normal empty store");
+    tables.save_dirty();
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("saved")).expect("valid json");
+    assert_eq!(saved["format_version"], crate::orchestration::core_store::FORMAT_VERSION);
+    assert_eq!(saved["nodes"], serde_json::json!({}));
+    assert!(saved.get("executions").is_none());
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn valid_core_state_can_save_without_dropping_records() {
+    let root = scratch("valid-state");
+    let state = root.join("state");
+    let dir = state.join(crate::orchestration::DIR);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(crate::orchestration::core_store::CORE_STATE_FILE);
+    std::fs::write(
+        &path,
+        br#"{"format_version":4,"nodes":{"node-keep":{"node_uuid":"node-keep","handle":"node-keep","revision":0,"state":"ready","attempt":0}}}"#,
+    )
+    .unwrap();
+
+    let tables = crate::orchestration::Tables::load(&state).expect("loads");
+    assert!(tables.core_error().is_none(), "valid state is readable");
+    tables.save_dirty();
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("saved")).expect("valid json");
+    assert_eq!(saved["nodes"]["node-keep"]["handle"], "node-keep");
+    assert!(saved.get("executions").is_none());
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn an_unsettled_machine_line_defers_runs_byte_identically() {
     let terminals = BTreeMap::new();
     let workspaces = crate::orchestration::workspace::Table::default();
