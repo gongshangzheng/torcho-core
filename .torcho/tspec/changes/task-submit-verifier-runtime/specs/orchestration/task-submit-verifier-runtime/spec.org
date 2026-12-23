@@ -1,0 +1,98 @@
+#+TITLE: 送验运行契约
+#+LANGUAGE: zh-CN
+
+* ADDED Requirements
+
+** Requirement: Only the current machine gate can release verifier dispatch
+
+Core SHALL 仅消费经认证且版本仍有效的 submit 快照。只有机器关通过且有待代理判断的 Criterion，Core 才能按授权请求复用现有 dispatch；不得 Fork。~execute~ 与 ~verify~ SHALL 共用 Node 类型并标记职责，verify Node 可处理多项，不在任务文件复制 Task。Core MUST NOT 仅凭退出或报告触发递归验收。
+
+执行 Node SHALL 以机器门通过且交付已转入有效验收或全数通过为完成条件。验收 Node SHALL 以所分配项全部获得有效裁决为完成条件；指派失效或执行退出不得补造裁决。
+
+*** Scenario: Execution handoff and verification settle independently
+- *WHEN* 认证提交通过机器门并转入有效验收，随后 Verifier 只裁决部分条目便停止生成
+- *THEN* 执行 Node 可结束，Task 仍处于 ~VERIFY~，验收 Node 不因本轮停止而成功；有效裁决覆盖全部指派后才完成验收工作，最终 Task 结论取决于裁决内容
+
+*** Scenario: Machine failure or missing prerequisites creates no verifier resources
+- *WHEN* 出现脚本 ~fail~（即使另有执行异常），或没有 ~fail~ 但脚本无法执行、超时或输出无效
+- *THEN* tspec 分别记录失败退回 ~DOING~ 或留在 ~VERIFY~ 给出阻塞；Core 不创建验收 Node、Run、预约、Worktree 或终端
+
+*** Scenario: All-machine success completes without dispatch
+- *WHEN* 非空 Criterion 集全部由脚本结算且全数 ~pass~
+- *THEN* tspec 自动结束为 ~DONE~；Core 不调用 dispatch，即使 submit 指名代理
+
+*** Scenario: Mixed criteria reuse dispatch with only pending agent judgments
+- *WHEN* 当前送验有脚本 ~review~ 和 ~intelligence~，无 ~fail~ 或执行异常，且有效授权要求创建或复用 Verifier
+- *THEN* 现有 dispatch 绑定一个 verify Node 与 Run；合并后的待判项按 ID 去重，只发送标题、ID 和一次查询入口；不含正文、Evidence、原始 JSON 或已通过项
+
+*** Scenario: Script verdicts retain their three distinct meanings
+- *WHEN* 受信服务分别执行返回 ~pass~、~fail~ 和 ~review~ 的有效脚本结果
+- *THEN* ~pass~ 结算该项；~fail~ 使任务退回 ~DOING~ 且不派发；~review~ 保留任务级 Evidence 并加入一次复核工作；结果服务生成关联，不要求材料专属归属
+
+*** Scenario: Invalid script output is not a verdict
+- *WHEN* 脚本非零退出、超时、返回多条 JSON 或字段/版本的输出不合协议
+- *THEN* 记录执行阻塞，留 ~VERIFY~ 且不创建 Verifier；若同次已有确认 ~fail~ 则退回 ~DOING~
+
+*** Scenario: Pending criterion IDs resolve the matching run material by authorization
+- *WHEN* Verifier 按待判 ID 查看某项的此次 ~review~ 输出，或查看直接 ~intelligence~ 项
+- *THEN* 仅返回当前 Run/快照的授权材料，包括相应输出及引用；Evidence 可在任务内共享或无专属关联；旧输出和无权材料均不作为本次结果返回
+
+*** Scenario: Verifier exit leaves unsigned criteria pending
+- *WHEN* verify Run 结束且仍有未签 Criterion
+- *THEN* 记录运行结束，tspec 保留未签项；无自动签核或递归派发
+
+** Requirement: Assignment reuses one reservation and rechecks on dequeue
+
+Core SHALL 以现有 Run 和送验快照绑定指派，经同一次提交预约已有 Agent 队列。忙碌须排队，不抢占。领取前重验版本、机器关、待判断项、资格、授权及沙箱约束。重放读取原结果，不重复预约或启动。仅授权上游可经 submit 补填或替换；旧 Run 签核资格与预约在替换时失效。失败显式返回，不自动重试或换人。
+
+*** Scenario: Busy agent queues once across replay and restart
+- *WHEN* 指定的合资格 Agent 忙碌，同一 submit 并发重放或守护进程重启
+- *THEN* 当前工作不受抢占；只有一个预约、一个 Run，重放返回同一绑定且不重复发送首条消息；启动观察不明时保留原意图并对账
+
+*** Scenario: Stale reservation cannot start or remove newer work
+- *WHEN* 排队期间修改提交版本、撤销权限或更换 Verifier，旧队列事件随后送达
+- *THEN* 出队重验拒绝旧工作并保留原因；旧 Run 不能签核、不能删除新预约；仍有效的机器结果保留
+
+*** Scenario: Declined dispatch never reroutes itself
+- *WHEN* 资格、授权或启动拒绝，或请求 Fork
+- *THEN* 返回一次可见拒绝/失败，重放同一结果；无替代 Agent 或自动重试
+
+** Requirement: Signoff uses authenticated independent authority on the current binding
+
+Core SHALL 对 accept/reject 复用现有独立验收授权、干净 Worktree 和非驱动者/写入者检查。凭据绑定当前快照与运行：指派 Verifier 用活动 verify Run，授权上游用当前执行 Run；作废 Run 不可签。仅认证会话决定 recorder，受信服务提交裁决。验收不增 attempt 字段、计数、公开送验 ID 或 ~task:verify~ 键。
+
+*** Scenario: Assigned verifier and authorized upstream sign only the current snapshot
+- *WHEN* 现任 Verifier 或独立获授权上游对当前待判项提交认证裁决
+- *THEN* 受信服务核对绑定与版本后记录该 Criterion 的裁决；本次输出 Evidence 在结果中以引用关联，材料仍归 Task。拒绝旧 Run，即使其旧会话仍可连接
+
+*** Scenario: Role changes and direct file writes cannot sign off
+- *WHEN* Executor、驱动者或实际写入者切换角色后签核，或调用者自报 recorder、直接编辑材料或代签现有授权契约要求的人类决定
+- *THEN* 不产生可信裁决，不完成 Task；独立性拒绝保留认证 principal 与判定原因
+
+*** Scenario: Changed submission invalidates old judgments and reuses only valid results
+- *WHEN* 标准、脚本内容或送验输入改变，或只有标题和排序改变
+- *THEN* 前者不复用已失效判定，后者保留稳定 ID 与有效结果；旧 Run 或本次关联输出不能签核当前已改变的输入；无专属 Evidence 的任务材料仍可读
+
+** Requirement: Consumer migration retains replay and stale-event protection
+
+新的送验绑定 SHALL 以不可变 Run UUID 与当前引用判定新旧，不删除既有 CAS 或租约保护。旧计入队列的迟到事件、报告提交和恢复观察 MUST 复核原绑定。无法证明旧事件属于当前 Run 时 SHALL 拒绝，不迁移到新指派；历史证据与已发布 RPC 的线契约保留。
+
+*** Scenario: Replay and late observations cannot affect a replacement Run
+- *WHEN* 原提交结果重放，或旧队列、完成、签核事件在换派后到达
+- *THEN* 重放返回同一绑定和结果；迟到事件只得到原 Run 的证据或拒绝，不改变新预约、新 Run 的签核资格或当前 Task 结论
+
+*** Scenario: Existing report stream and receipts stay attributable
+- *WHEN* 现行 ~run.report~ 校验原 Run/attempt，报告处置或批次完成收据用于回放
+- *THEN* 原授权和归属检查继续生效；新送验不借其写入签核，也不是新的验收 attempt 计数来源
+
+** Requirement: Verifier reads the submitted material with a constrained runtime
+
+Core SHALL 对 verify 职责强制只读材料权限，仅可写隔离临时目录及绑定 Change 的本人工作目录。Core、HC 文件入口与子进程沙箱共享约束。已有 Agent 若无法证明该限制已生效，则不得领取 Verify 工作。角色或 Org 引用不授予额外权限。受信服务 SHALL 按当前身份、任务和版本处理获授权的 Evidence、提交及裁决操作，MUST NOT 要求调用者拥有 ~tasks.org~ 的文件写权。
+
+*** Scenario: Submission and signoff do not require direct task file access
+- *WHEN* Executor 和独立 Verifier 均无 ~tasks.org~ 文件写权，前者记录材料并提交，后者保存个人笔记并按授权签核
+- *THEN* 受信操作可成功，直接修改任务文件、标准、脚本与证据库仍被拒绝；个人笔记不会成为验收证据，Executor 不能自签
+
+*** Scenario: Read-only verification is enforced through all entry points
+- *WHEN* Verifier 通过 Core、HC 或子进程读取获准材料，或尝试改交付树和 Evidence 文件
+- *THEN* 可读已授权版本并输出到隔离临时目录；不占用交付物写域，写交付物和证据文件被拒绝；沙箱不可验证时不启动

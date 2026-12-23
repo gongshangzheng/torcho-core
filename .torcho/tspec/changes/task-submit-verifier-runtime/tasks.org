@@ -1,0 +1,31 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* TODO Connect submit to guarded dispatch and queue
+:PROPERTIES:
+:ID: 501dbca2-bbd2-42e5-b883-94d65e715ab7
+:END:
+验证 tspec 提交与 Core 的授权快照配对；隔离会话记录准入、重启、换派与队列意图，不执行本轮产品验收。
+*** Criterion
+:PROPERTIES:
+:VERIFIER: intelligence
+:END:
+逐组比对快照、Run 和队列状态及派发副作用。
+对应 Scenario: Execution handoff and verification settle independently
+对应 Scenario: Machine failure or missing prerequisites creates no verifier resources、Script verdicts retain their three distinct meanings、Invalid script output is not a verdict、All-machine success completes without dispatch、Mixed criteria reuse dispatch with only pending agent judgments、Pending criterion IDs resolve the matching run material by authorization、Busy agent queues once across replay and restart、Stale reservation cannot start or remove newer work、Declined dispatch never reroutes itself
+
+* TODO Verify signoff and runtime isolation
+:PROPERTIES:
+:ID: c0f8ab03-0ef3-4b73-b1f7-3e32e0bcb7bf
+:DEPENDS_ON: 501dbca2-bbd2-42e5-b883-94d65e715ab7
+:END:
+对相同交付分别使用真实独立身份、写入者、失效 Run 和上游授权主体，在目标安装版验收。针对每个现有 attempt 消费方运行重放与迟到负例。
+*** Criterion
+:PROPERTIES:
+:VERIFIER: intelligence
+:END:
+逐项比较裁决、认证主体、沙箱实际权限、持久化证据和旧验收入口副作用。
+对应 Scenario: Submission and signoff do not require direct task file access
+对应 Scenario: Assigned verifier and authorized upstream sign only the current snapshot、Role changes and direct file writes cannot sign off、Changed submission invalidates old judgments and reuses only valid results、Actual delivery writers cannot evade independence through a role switch、Read-only verification is enforced through all entry points、Replay and late observations cannot affect a replacement Run、Existing report stream and receipts stay attributable、Verifier exit leaves unsigned criteria pending、Reporting cannot verify a settled run

@@ -37,7 +37,7 @@ Tests cover atomicity, stale intents, restarts and exclusive binding.
 :PROPERTIES:
 :ID: d8a88642-e647-4f94-8023-1fe260b827d3
 :DEPENDS_ON: 0b86f14b-18aa-4394-bf89-6da50987f0c5
-:FILES: crates/herdr-core/src/orchestration/mod.rs,crates/herdr-core/src/orchestration/run/**,crates/herdr-core/src/rpc/**,crates/herdr-core/src/skill/**,crates/herdr-core/src/bin/**,crates/herdr-core/tests/m0.rs
+:FILES: crates/herdr-core/src/orchestration/mod.rs,crates/herdr-core/src/orchestration/run/** ,crates/herdr-core/src/rpc/** ,crates/herdr-core/src/skill/** ,crates/herdr-core/src/bin/** ,crates/herdr-core/tests/m0.rs
 :END:
 Wire process stop and start, RPC and CLI, schema and manuals to the protocol.
 *** Acceptance Criteria

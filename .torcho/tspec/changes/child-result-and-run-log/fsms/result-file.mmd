@@ -1,0 +1,25 @@
+%% tspec-fsm: mode=full target=result-file
+stateDiagram-v2
+    direction TB
+    state "Result: Collecting" as F_Collecting
+    state "Result: Complete" as F_Complete
+    state "Result: Incomplete" as F_Incomplete
+    state "Result: Published" as F_Published
+    state "Result: Withdrawn" as F_Withdrawn
+    state "Result: Expired" as F_Expired
+    [*] --> F_Collecting : RunStarted [authorized run and private path]
+    F_Collecting --> F_Complete : RunSettled [observed terminal evidence]
+    F_Collecting --> F_Incomplete : RestartOrLoss [observed gap retained]
+    F_Incomplete --> F_Complete : GapRecovered [same attempt evidence]
+    F_Incomplete --> F_Published : LongResultPublished [with incomplete marker and parent authorized]
+    F_Complete --> F_Published : LongResultPublished [parent authorized]
+    F_Complete --> F_Withdrawn : AuthorityRevoked [visible link removed]
+    F_Published --> F_Withdrawn : AuthorityRevoked [read link removed first]
+    F_Incomplete --> F_Expired : RetentionElapsed [24 hours]
+    F_Complete --> F_Expired : RetentionElapsed [24 hours]
+    F_Published --> F_Expired : RetentionElapsed [visible and private cleanup]
+    F_Withdrawn --> F_Expired : RetentionElapsed [24 hours] / remove private file
+    F_Expired --> [*] : Terminal / audit reference retained
+    note right of F_Withdrawn
+        Withdrawal removes parent access; previously delivered facts remain recorded. Unlisted events are rejected.
+    end note

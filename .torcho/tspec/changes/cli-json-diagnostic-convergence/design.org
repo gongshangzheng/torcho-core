@@ -1,0 +1,32 @@
+#+TITLE: CLI JSON 诊断设计
+#+LANGUAGE: zh-CN
+
+* Context
+
+Machine 与 Human 使用同一业务语义，只允许投影形态不同。错误决策应先产生 typed error，再按模式渲染。
+
+* Decisions
+
+** Typed error model
+
+内部错误包含闭集 ~code~、人类消息、可选字段路径和下一步。CLI 渲染器只接受该类型。未知内部错误映射为 ~internal_error~，保留原始日志 ID；不把任意结构展开进 stdout。
+
+** Output channels
+
+该能力只处理客户端诊断；不修改 ~orchestration/host-bridge~ 方法、线字段或错误定义。显式 ~--json~ 时 CLI 可处理的用法、业务和系统错误均写 stdout 单对象，退出码稳定。普通模式拒绝写 stderr；~--help~ 只写 stdout 且由调用者显式请求。
+
+** Regression boundary
+
+每个登记错误码有一条真实 CLI 集成测试；断言 stdout/stderr、退出码、JSON 字段和普通文本行数。不用模拟进程，测试真实 parser 与 renderer。
+
+** Item 229 evidence boundary
+
+229 的未提交候选保留成功输出的 ~cli.json || piped~ 选择，但把错误输出改为显式 ~--json~ 才 JSON；普通 ~torcho~ 错误输出 ~error:~ 与可选 ~hint:~，stdout 为空，退出码不变。其报告观测了 dispatch 预检退出 12、非法 group mode 退出 6 和 core 不可用退出 5，但这些都还不是主分支构建或安装版验收。该候选与本包共用错误投影边界，整合时不得保留隐式“管道即 JSON”的错误路径。
+
+* Risks / Trade-offs
+
+限制 JSON 形状需要迁移旧多形状输出；按无兼容原则直接拒绝旧消费者，不做别名。
+
+* Open Questions
+
+229 与 231 的共享文件合并顺序待协调者安排；235 Core 对照本包普通模式的一句诊断与其候选可选 hint 行的呈现方式。报告处置与 guidance 预算不属于本包。

@@ -1,0 +1,25 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* TODO Implement embedded design principles output
+:PROPERTIES:
+:ID: wcb00001-0000-4000-8000-000000000001
+:FILES: crates/herdr-core/build.rs,crates/herdr-core/src,docs/design-principles.org
+:RESOURCES: shared-cargo
+:END:
+实现构建期嵌入、契约校验、离线只读输出和版本/摘要一致性；不新增 sidecar。
+*** Acceptance Criteria
+构建摘要一致；安装产物无 sidecar；离线输出正文、版本和摘要一致。
+* TODO Verify installed output and package surfaces
+:PROPERTIES:
+:ID: wcb00002-0000-4000-8000-000000000002
+:DEPENDS_ON: wcb00001-0000-4000-8000-000000000001
+:RESOURCES: shared-cargo
+:ACCEPTANCE: cargo test --locked -p herdr-core --test cli_docs -- --test-threads=1
+:END:
+隔离覆盖 Unix 独立二进制、macOS 应用包、Windows 更新分支、离线输出、版本不匹配和现有页面只读消费；最终验收用目标安装版实跑。
+*** Acceptance Criteria
+安装版记录实际二进制、命令、正文、版本、摘要和无 sidecar；页面可用性与 App 验收由 torcho-spec/App 作者分别交付。
+对应 Scenario: Build rejects a missing or changed source、Installed binary returns consistent facts offline、Unsupported output fails without a fallback

@@ -1,0 +1,27 @@
+#+TITLE: Batch terminal and identity binding
+#+LANGUAGE: zh-CN
+
+* ADDED Requirements
+
+** Requirement: Batch success is atomically observable
+
+批量项 SHALL 只在同一事务内提交真实终端地址、父端引用、独立 Node/Agent/Run 身份、能力摘要和观测入口。任一证据缺失时 MUST NOT 提交 ~bound~。
+
+*** Scenario: Bound item exposes its real facts
+
+- *WHEN* 启动观察到可用终端、可解析父端、三类唯一 UUID 和匹配能力摘要
+- *THEN* 事务提交五类事实，读取视图返回相同地址、引用、摘要和观测句柄
+
+*** Scenario: Unknown startup is not success
+
+- *WHEN* 启动超时或结果不可观察
+- *THEN* 项保持 ~unknown~，已分配身份保留，终端、父端和能力的未知字段显式为空，不生成占位成功视图
+
+** Requirement: Failed and unknown preserve evidence
+
+失败和未知项 SHALL 保留已有前置证据、闭集原因和观测状态。后续迟到结果 MAY 推进该项自身状态，MUST NOT 重写其他项或重发成功副作用。
+
+*** Scenario: Replayed batch returns committed truth
+
+- *WHEN* 同一 ~(repo_id, request_id)~ 重放
+- *THEN* 返回原批次逐项状态与证据，不创建新批次、新终端或新身份

@@ -1,0 +1,18 @@
+%% tspec-fsm: mode=full target=prompt-settlement
+stateDiagram-v2
+    [*] --> Ready : Dispatch [independent prompt admitted]
+    Ready --> Active : Activate [current head and authorized]
+    Ready --> Cancelled : Cancel [not started]
+    Active --> Waiting : Block [durable wait recorded]
+    Waiting --> Active : SignalReady [release condition revalidated] / retain head
+    Active --> Completed : NormalTurnEnd [current normal turn and final message captured and return recorded and no wait]
+    Active --> Failed : Fail [confirmed failure]
+    Waiting --> Failed : Fail [confirmed failure]
+    Active --> Cancelled : Cancel [stop confirmed]
+    Waiting --> Cancelled : Cancel [stop confirmed]
+    Completed --> [*] : Settle / retain return intent
+    Failed --> [*] : Settle / preserve failure
+    Cancelled --> [*] : Settle / preserve cancellation
+    note right of Waiting
+        Waiting retains the head. Idle, soft interruption and unlisted events do not advance the queue. A late turn cannot settle another binding.
+    end note

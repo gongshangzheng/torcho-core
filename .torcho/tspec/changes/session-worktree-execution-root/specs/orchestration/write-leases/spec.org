@@ -1,0 +1,50 @@
+#+TITLE: Write exclusion in a shared Worktree
+
+* REMOVED Requirements
+
+** Requirement: Write exclusion is owned by worktree binding and admission CAS
+Reason: 拒绝同树第二个 Agent 的规则会阻断写域不相交的子任务。保留准入条件提交和单快照约束，改由下列需求按任务写域仲裁。
+
+* ADDED Requirements
+
+** Requirement: Shared worktrees enforce exclusive task write domains at admission
+
+Core SHALL 在同一 Worktree 代际允许多个 Agent 绑定，按当前任务的实际写域默认互斥。子代理派发 MUST 继承派发者的 Worktree，不另建、不切换；新建、复用、fork 和批量入口遵守同一检查。Core SHALL 原子检查同批及存量占用、授权上限与资源冲突，禁止通过另建工作树绕过拒绝。缺失可确定写域不授予项目写权；非法声明 MUST 拒绝。仅下述显式并写许可可豁免写域互斥。
+
+派发声明 SHALL 在可委派权限内同时申请本任务的初始写授权和实际占用。Core MUST NOT 把父项的目录权限视为已占用目录，或要求子项为已生效范围再次申请权限。冲突判定 SHALL 包括父项真正持有的写域。
+
+*** Scenario: Dispatch grants a child immediate use of its admitted paths
+- *WHEN* 父项可委派 ~src/~ 且只占用 ~src/video.rs~，同树派发子项写 ~src/audio.rs~，未附加授权或强制标志
+- *THEN* 准入和沙箱确认后，子项首次及后续写入均成功，审批申请数为零；父项仍可读取该文件、修改原路径，但不能未经许可同时修改子项文件
+
+*** Scenario: An actual parent claim still conflicts at dispatch
+- *WHEN* 父任务已占用 ~src/~，普通派发子项写 ~src/audio.rs~，或拟派路径超出可委派权限
+- *THEN* 前者在派发时返回双方及文件交集，原占用不变；后者即使强制也拒绝。两者都不创建待批扩域请求或部分授权
+
+*** Scenario: Parallel children share one checkout with disjoint claims
+- *WHEN* 父项在当前树派发两个子项，分别写 ~src/a~ 与 ~src/ab~，随后 fork 只读子项
+- *THEN* 三者沿用父项检出，读可共享；直属 Agent 数增加三，工作树数不变；复用另一树的 Agent 被拒绝且不迁移绑定
+
+*** Scenario: Overlapping batch and existing claims fail before admission
+- *WHEN* 未获并写许可时同批路径相同、目录覆盖子路径、别名指向同一文件、模式不能证明互斥，或请求与父项及其他活跃写域重叠
+- *THEN* 整批在创建 Run、进程或绑定前拒绝，不产生部分占用；并发争用同一范围至多一个提交成功；空声明不授予整树写权
+
+*** Scenario: No lease table is required
+- *WHEN* 一个子项结束，另一个仍运行或停止结果未知
+- *THEN* 单一核心快照仅释放已确认停止的占用，其余绑定和回收门禁保留，不建立独立租约表
+
+** Requirement: Explicit overlap preserves both writers within the approved intersection
+
+Core SHALL 在提交前枚举并去重所有冲突对及其规范化交集。仅派发和扩域审批可显式强制；上游 MUST 对每对双方都有写域管理权。许可仅覆盖本次同树代际、双方任务和确定的交集，MUST NOT 转移原占用、跨任务继承、覆盖其他门禁或自动合并内容。
+
+*** Scenario: An upstream manager permits both agents to write the same file
+- *WHEN* 原任务持有 ~src/~，有权管理双方的上游强制派发另一任务写 ~src/audio.rs~
+- *THEN* 两者均可写该文件，原任务仍可写其余目录；新任务不获得其他路径，第三项进入仍需重新准入
+
+*** Scenario: Every conflicting pair must qualify before a batch commits
+- *WHEN* 同批冲突项只有一方声明强制、上游无权管理某一持有者、交集无法确认，或仍存在资源、路径、授权、沙箱、保护检出或只读验收限制
+- *THEN* 整批拒绝，无新增占用；所有冲突对均明确获准且其余条件满足时，整批才可提交
+
+*** Scenario: Both participants receive overlap and release facts once
+- *WHEN* 显式并写生效，随后一方释放交集，期间发生重复提交、拒绝或回滚
+- *THEN* 每次真实关系变化通过 ~MessageQueue~ 以 ~steer~ 分别向双方发送一次可见事实，含对方和路径；不因失败或重放重复通知，另一方写权保持

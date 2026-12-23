@@ -1,0 +1,22 @@
+%% tspec-fsm: mode=full target=automation-trigger
+stateDiagram-v2
+    direction TB
+    state "Trigger: Enabled" as T_Enabled
+    state "Trigger: Paused" as T_Paused
+    state "Trigger: Firing" as T_Firing
+    state "Trigger: Failed" as T_Failed
+    state "Trigger: Disabled" as T_Disabled
+    [*] --> T_Enabled : LoadDefinition [valid digest and cursor]
+    T_Enabled --> T_Firing : Fire [quota authority domain and dedup pass]
+    T_Enabled --> T_Failed : Fire [io or admission rejected] / preserve reason
+    T_Enabled --> T_Paused : Pause
+    T_Paused --> T_Enabled : Resume [definition digest unchanged]
+    T_Paused --> T_Disabled : Disable
+    T_Firing --> T_Enabled : RunCreated / persist run_uuid and cursor
+    T_Firing --> T_Failed : RunRejected / persist rejection
+    T_Failed --> T_Enabled : RetryApproved [authorized caller]
+    T_Failed --> T_Disabled : Disable
+    T_Disabled --> [*] : Terminal / definition retained
+    note right of T_Firing
+        Firing constructs the same dispatch request path; it never starts a terminal outside admission.
+    end note

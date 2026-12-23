@@ -1,0 +1,92 @@
+#+TITLE: Subagent auto return and batched wait
+#+LANGUAGE: zh-CN
+
+* ADDED Requirements
+
+** Requirement: Queued work uses follow-up without steering the active turn
+
+Core SHALL 在 Agent 的 ~TaskQueue~ 保存 Node 引用；上一项按契约结算并释放队头后才重验下一项并以 ~follow-up~ 交付。等待方处理关联审批时 SHALL 以 ~follow-up~ 恢复同一队头。Core MUST NOT 提前把队尾工作交给宿主、将工作改发为 ~steer~ 或以入队成功作为接收确认。
+
+*** Scenario: Harness idle cannot bypass the current node
+- *WHEN* 当前 Node 等待上游，宿主空闲，后续 Node 已就绪，随后等待恢复并收到旧预约的结束事件
+- *THEN* 只恢复原队头，迟到事件不出队；当前工作真正结束并安全释放后，下一项重验通过才交付一次
+
+*** Scenario: A busy agent receives a fact before queued work
+- *GIVEN* 一个 Agent 正在执行与审批无关的任务，当前轮次仍有可接收消息的时点
+- *WHEN* 直属 Agent 数发生变化，同时有新的验收工作和权限申请到达
+- *THEN* 当前轮次通过 ~steer~ 收到一条数量事实；两项工作均留在 ~TaskQueue~，各自前项结束并释放后按序以 ~follow-up~ 交付，消息不占任务位置
+
+** Requirement: An awaited agent can obtain an upstream decision during wait
+
+当上游正在等待申请者的同一未就绪轮次时，Core SHALL 优先唤醒有权裁决的上游领取审批任务，保留原等待集合、占用和截止时间。申请与等待的建立顺序不得影响判断。裁决或引用失效后 SHALL 重验原等待，MUST NOT 将审批当成子项结果或重开已关闭批次。
+
+*** Scenario: Waiting approver resumes the same batch
+- *WHEN* 上游等待两个直属轮次，其中一个在等待建立前或建立后申请扩域，另一个在审批期间完成
+- *THEN* 等待方保留原等待及队头，通过 ~follow-up~ 处理该关联申请一次，不启动其他 Node，裁决后继续等原申请者的结果；另一项仍只属于原批次。无关申请和旧轮次不打断等待
+
+*** Scenario: Approval cannot extend or reopen a wait
+- *WHEN* 普通审批遇到写域冲突，原等待先超时或取消，随后申请得到显式裁决并有子项迟到
+- *THEN* 不自动重试审批；超时或取消按原规则释放未完成项，迟到结果只逐条交付，不补写或重复提交批次
+
+** Requirement: Passive facts reach the model through steer
+
+Core SHALL 将可见提醒放入 ~MessageQueue~ 并通过 ~steer~ 发给模型。运行中在当前轮次下一个可接收点交付，空闲时保留至下次模型输入。不得要求回复、创建工作、影响等待或改投 ~follow-up~。发送前 SHALL 复核可见性，按投递键去重。权限立即按生效状态执行。审批工作、子项回传及 tspec 的活跃变更、叶任务、可启动叶任务统计 MUST NOT 作为此类提醒入队。
+
+*** Scenario: Direct agents and distinct worktrees use different scopes
+- *WHEN* 子代理在同一检出新增直属 Agent 与 CMD，随后一棵不同的可见 Worktree 进入该子树
+- *THEN* 只有该子代理收到直属 Agent 数加一；共享检出不增加树数，新增检出后本人和有权查看的祖先各自按身份去重计算树数，无需逐层转发
+
+*** Scenario: Counts coalesce without disclosing revoked visibility
+- *WHEN* 发出 ~steer~ 前，同一接收者的直属数从 1 到 2 再到 3，树数从 2 到 3 再到 2，期间有操作回滚或重放
+- *THEN* 只发送直属数从 1 到 3 的变化。若发送前权限变化使原统计无法安全比较，则省略该统计；重试同次输入不重复附加
+
+*** Scenario: Permission facts remain distinct from count updates
+- *WHEN* 角色切换并撤销写权，或两个 Agent 的并写范围先重叠后解除，期间尚无新输入
+- *THEN* 撤权立即执行；本人收到的 ~steer~ 消息包含角色及有效权限变化和 ~torcho role~ 入口；并写双方各收到重叠与解除两条事实，均不触发新轮次
+
+** Requirement: Direct children record one delivery intent per turn
+
+直属 Agent 的可信 Turn 结束或直属 CMD 终态 SHALL 使该轮次结果就绪。Core SHALL 去重并默认逐条提交投递。Core SHALL 生成并转义包装，~id~ 只取该轮已核实的真实终端地址；远端另附已核实机器。Child 和 Run 句柄各为独立字段。缺地址证据时 MUST NOT 生成占位标签。投递 MUST NOT 依赖公开 ~torcho report~ 或替代独立验收。
+
+*** Scenario: Turn end wraps the observed terminal address
+
+- *WHEN* 直属子代理的可信轮次结束事件重复到达，结果中含自报标签，已核实终端地址为 ~t123~
+- *THEN* Core 只提交一个该轮次投递记录；包装的 ~id~ 是 ~t123~，正文及属性被转义，Child/Run 句柄独立；远端记录附已核实机器
+
+*** Scenario: Unverified address does not become a wrapper ID
+
+- *WHEN* 有可信轮次结果但无该轮次的已核实终端地址
+- *THEN* 结果保留绑定未知事实，不生成标签或用 Child 句柄代替地址
+
+*** Scenario: No forged completion
+
+- *WHEN* 子代理输出完成文本且验收未运行
+- *THEN* 文本不触发终态回传；若可信轮次结束事件随后到达，Core 记录结果，但不显示任务完成
+
+** Requirement: Batched wait returns complete partitions
+
+wait SHALL 只快照并占用尚未提交且未被占用的直属当前轮次。全就绪时一次提交；超时按持久事件顺序在同一事务提交已就绪项，释放未就绪项，并冻结 ~completed~ 和 ~pending~ 两分区。释放项就绪后走逐条投递，不回填旧批次；提交前取消把未提交项交回逐条通道。完成分区不代表接收确认。
+
+*** Scenario: Timeout reports truthfully
+
+- *WHEN* 两个子代理完成、一个未完成且超时
+- *THEN* 同一批次提交两个已完成项，释放一个未完成项并据此返回两分区；该项随后就绪只生成逐条投递，既有批次不变
+
+*** Scenario: Cancellation releases unfinished delivery ownership
+
+- *WHEN* wait 取消且其批次尚未提交，其中有就绪和未就绪项
+- *THEN* 就绪项逐条提交，未就绪项释放后仅走逐条投递；不生成该次批次响应
+
+** Requirement: Delivery receipt requires trusted acknowledgement
+
+Core SHALL 持久保存投递意图、投递键和接收确认状态。重启恢复原结果及原键。只有接收端确认具备按键幂等能力时才可按同键重试，只有收到可信确认才认定接收完成；MUST NOT 根据终端写入推断接收或声称恰好一次。
+
+*** Scenario: Concurrent waits and restart do not duplicate a delivery
+
+- *WHEN* 两个 wait 竞争同一轮次，Core 在发送后、具备按键幂等能力的接收端确认之前重启
+- *THEN* 仅一个 wait 占用该轮次，原投递键恢复并幂等确认；父端只看到一条结果，未完成轮次不丢失
+
+*** Scenario: An ambiguous send remains unconfirmed
+
+- *WHEN* 仅观察到终端写入，重启后缺少可信确认且接收端幂等能力无法核实
+- *THEN* 保留同一未确认意图，不盲重发、不报告已接收，恰好一次验收保持阻塞

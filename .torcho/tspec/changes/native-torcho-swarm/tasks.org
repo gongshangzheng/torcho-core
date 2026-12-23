@@ -6,7 +6,7 @@
 * DONE Persist and govern swarm membership
 :PROPERTIES:
 :ID: 1f05eab7-ca8f-4d32-8c0a-d521a186e205
-:FILES: crates/herdr-core/src/orchestration/swarm.rs,crates/herdr-core/src/orchestration/swarm/**,crates/herdr-core/src/orchestration/roles.rs,crates/herdr-core/src/orchestration/roles/**,crates/herdr-core/src/api/orchestration/swarm.rs,crates/herdr-core/tests/orchestration_swarm.rs
+:FILES: crates/herdr-core/src/orchestration/swarm.rs,crates/herdr-core/src/orchestration/swarm/** ,crates/herdr-core/src/orchestration/roles.rs,crates/herdr-core/src/orchestration/roles/** ,crates/herdr-core/src/api/orchestration/swarm.rs,crates/herdr-core/tests/orchestration_swarm.rs
 :RESOURCES: shared-cargo
 :END:
 Implement member transitions and coordinator authorization in ~crates/herdr-core/src/orchestration/swarm.rs~, ~crates/herdr-core/src/orchestration/roles.rs~, and ~crates/herdr-core/src/api/orchestration/swarm.rs~.
@@ -50,7 +50,7 @@ Isolated CLI and terminal tests observe no write or send for read-only or health
 :PROPERTIES:
 :ID: bf462a6d-6017-42b5-b08d-4baf250b3e02
 :DEPENDS_ON: 16d00398-c52b-44dc-8014-40ce478583b1
-:FILES: crates/herdr-core/src/api.rs,crates/herdr-core/src/api/types/orchestration.rs,crates/herdr-core/src/cli/swarm.rs,crates/herdr-core/src/skill/**,crates/herdr-core/tests/**,schema/hc.openrpc.json,.torcho/tspec/**
+:FILES: crates/herdr-core/src/api.rs,crates/herdr-core/src/api/types/orchestration.rs,crates/herdr-core/src/cli/swarm.rs,crates/herdr-core/src/skill/** ,crates/herdr-core/tests/** ,schema/hc.openrpc.json,.torcho/tspec/**
 :RESOURCES: shared-cargo
 :END:
 Align CLI output, OpenRPC, the torcho skill reference, and OpenSpec; verify the release candidate and installed binaries.

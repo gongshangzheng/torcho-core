@@ -1,0 +1,33 @@
+#+TITLE: Task 送验与 Verifier 调度
+#+LANGUAGE: zh-CN
+
+* Why
+
+认证的逐项送验需要复用 Core 的准入、队列和签核，不应由 CLI 直接给代理发送任务，也不能把执行退出当成验收。
+
+* What Changes
+
+- 由受信服务按身份提交 Task、Evidence 和裁决，不以直接编辑 ~tasks.org~ 为前提。绑定 Change 时允许只读 Agent 保存个人笔记，受验材料仍只读。
+- tspec 冻结提交版本、标准和材料，负责 Task 阶段与逐项结算；Core 在机器门通过后，才通过现有 dispatch 服务准入需要代理判断的工作。
+- 复用同一 Node 类型（职责 ~execute~ 或 ~verify~）、Run 身份和 Agent 队列。忙碌可排队；出队前重验；不抢占、不 Fork、不自动改派。
+- Verifier 对送验材料只读，并复用 Core 独立签核授权；签核绑定真实身份、当前快照和实际工作 Run。报告、退出、普通文件写入均无签核效果。
+
+* Capabilities
+
+** New Capabilities
+
+- ~orchestration/task-submit-verifier-runtime~
+
+** Modified Capabilities
+
+- ~orchestration/run-lifecycle~、~orchestration/roles-and-reports~ 和 ~orchestration/verify-guard~：按验收来源分流，保留旧/直传命令验收，Criterion Task 不走旧自动扫描；签核独立性和实际写入者约束保持。
+
+* Impact
+
+Core 拥有运行绑定、预约、启动、恢复和签核门禁；torcho-spec ~task-criterion-evidence-contract~ 拥有材料、Task 阶段与 Evidence。两个 235 包拥有命令与指引的公开表面；本包不新增验收动词或授权键。
+
+当前基线没有 ~unified-run-node-agent-state~ capability；本包只修改实际存在的运行与签核契约，不假定未交付的独立 Node/Run 表增量。
+
+* Open Questions
+
+Core 与 tspec 现有受信连接的版本化/条件写入承接、旧状态映射和已发布机器字段的退役版本须在实施前确认；不得用文件旁路或无版本兼容代替。脚本在隔离环境中的真实身份、只读挂载与资源预算须在实现验收时验证；当前仅是设计协议。

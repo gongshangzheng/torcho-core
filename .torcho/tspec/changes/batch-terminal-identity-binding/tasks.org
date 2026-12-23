@@ -1,0 +1,25 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* TODO Implement atomic batch success binding
+:PROPERTIES:
+:ID: btb00001-0000-4000-8000-000000000001
+:FILES: crates/herdr-core/src/api/orchestration/batch_dispatch.rs,crates/herdr-core/src/orchestration/core_store
+:RESOURCES: shared-cargo
+:END:
+实现成功谓词、失败/未知闭包和 CoreStore 原子提交；不伪造缺失事实。
+*** Acceptance Criteria
+真实 PTY 集成证明成功五类事实一致；失败和未知不写入成功视图；同请求重放不新增副作用。
+* TODO Verify partial batches in isolation
+:PROPERTIES:
+:ID: btb00002-0000-4000-8000-000000000002
+:DEPENDS_ON: btb00001-0000-4000-8000-000000000001
+:RESOURCES: shared-cargo
+:ACCEPTANCE: cargo test --locked -p herdr-core --test orchestration_cli_convergence -- --test-threads=1
+:END:
+在隔离 ~HC_SESSION~ 与临时仓库覆盖成功、失败、unknown、迟到和并发重放；运行 tspec 严格校验。
+*** Acceptance Criteria
+测试记录逐项视图、持久化快照、迟到结果边界和 ~tspec change validate batch-terminal-identity-binding --strict --full~ 通过。
+对应 Scenario: Bound item exposes its real facts、Unknown startup is not success、Replayed batch returns committed truth

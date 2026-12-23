@@ -1,0 +1,32 @@
+#+TITLE: 自动化触发运行时设计
+#+LANGUAGE: zh-CN
+
+* Context
+
+tspec 拥有定义校验；Core 是运行时唯一写者。两者只通过显式定义快照连接，Core 不解析 Org 正文。
+
+* Decisions
+
+** Trigger FSM
+
+每个触发定义持久化 ~Enabled~、~Paused~、~Firing~、~Disabled~、~Failed~ 状态。时钟或声明的事件先进入纯决策函数，返回 ~fire~、~skip~ 或 ~reject~。~fire~ 只在并发名额、权限、写域和幂等键通过后创建 Run。所有 IO 错误进入 Failed 并保留输入摘要，不静默吞掉。
+
+** Execution
+
+触发不直接启动终端。它构造与人工 dispatch 同型的请求并调用既有准入路径，因此继承写域、权限、program 校验、验收和 Run 生命周期。触发记录保存 automation UUID、definition digest、trigger kind、dedup key、attempt 和结果 Run UUID。
+
+** Recovery
+
+启动时校验定义 digest、游标和未完成 Run。未完成 Run 走恢复分类；孤儿触发记录标记 Failed，不自动重放。持久 dedup key 防止同一事件重复触发。
+
+** Boundaries
+
+Core 不执行任意 shell 定时表达式；表达式来自声明契约并由受限解释器评估。新增触发类别须先在 ~automation-v1~ 批准后继 delta。
+
+* Risks / Trade-offs
+
+复用 dispatch 增加一层请求构造，但避免第二套权限、验收和恢复路径。不兼容旧 ~runs.json~。
+
+* Open Questions
+
+事件源的 identity 与最小载荷格式待 tspec automation-v1 冻结。

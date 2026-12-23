@@ -1,0 +1,59 @@
+#+TITLE: Run lifecycle report integration delta
+
+* MODIFIED Requirements
+
+** Requirement: The finish observation enters through one daemon call site
+
+The run side SHALL observe a terminal's end from ~Core::record_finish~, classifying bound leases and settling or parking the run from one observation. On ~Finish::Ignored~ or ~Finish::AlreadyObserved~, ~Core::observe_run_finish~ SHALL short-circuit with zero screen reads, zero result-file I/O, and zero ~docs::publish~ calls. For a bound Run, the finish path SHALL use the capture and disposition requirements in ~orchestration/roles-and-reports~; resolving a terminal address MUST NOT panic.
+
+*** Scenario: The exit fact and the lease classification come from one observation
+- *WHEN* a terminal finishes with an observed exit code
+- *THEN* the bound lease is classified from that observation and the run's exit fact is set from the same record
+
+*** Scenario: Holder loss reaches the run side
+- *WHEN* the holder dies and the daemon records the finish as ~holder_lost~
+- *THEN* the bound run parks in ~NeedsAuthority~ through the same call and no second observation path exists
+
+*** Scenario: Plain terminal finish short-circuits with zero orchestration I/O
+- *WHEN* a plain non-orchestration terminal finishes or is killed
+- *THEN* ~Core::observe_run_finish~ returns immediately after ~Finish::Ignored~, reads no screen, performs no result-file I/O, and triggers no ~docs::publish~
+
+*** Scenario: Bound run report body writes outside the state lock
+- *WHEN* a bound Run streams output and finishes
+- *THEN* result-file writes and finalization I/O occur outside ~Core.state~; disposition references that attempt's stored capture without a terminal reread
+
+** Requirement: An orphaned run converges only on the observed child exit
+
+After parent death, an ~ephemeral_parent~ Run SHALL converge only on observed child exit (~exit_code~ or ~signal~). ~observe_finish~ SHALL skip ~Settled~ and ~verify_loop~, use the report rules in ~orchestration/roles-and-reports~, park in ~Blocked(orphaned_observed)~, release the lease via the out-of-lock audited path, record ~handover~, and close ~Terminated(orphaned)~. Unproven exit SHALL park in ~NeedsAuthority~ holding the ~Blocked~ lease.
+
+*** Scenario: Orphaned closes after the observed exit
+- *WHEN* the parent of an executing ~ephemeral_parent~ child exits and the child terminal ends with an observed exit code or signal
+- *THEN* automatic acceptance is skipped, disposition is evaluated without rereading the screen, the write lease is released in audit order outside ~Core.state~, structured handover metadata is recorded, the worktree and branch stay intact, and the Run closes ~Terminated(orphaned)~
+
+*** Scenario: An unobserved child exit parks and holds the lease
+- *WHEN* parent death is observed and the child terminal ends with ~holder_lost~ or missing exit code and signal
+- *THEN* the Run parks in ~NeedsAuthority~ naming the missing observation and keeps its lease classified ~Blocked~
+
+*** Scenario: Proven orphan exit uses only the bound capture
+- *WHEN* a child converges on proven orphan exit, first with a qualifying stored result and separately with an unreadable capture
+- *THEN* disposition is ~preserved~ in the first case and ~unknown~ in the second before orphan closure; neither exit proof nor closure substitutes for report evidence
+
+** Requirement: The report disposition is recorded per attempt
+
+The reclaim gate SHALL use only the selected attempt's disposition as defined by ~Report disposition is a fact, never an inference~ in ~orchestration/roles-and-reports~. A superseded attempt's disposition MUST NOT satisfy the current attempt's gate.
+
+*** Scenario: A stale attempt does not count
+- *WHEN* the stored report belongs to attempt one and the Run is on attempt two
+- *THEN* the gate reports ~report_not_disposed~ for attempt two
+
+*** Scenario: An absent report needs both parts
+- *WHEN* the current attempt records ~absent-confirmed~ with a reason reference but no confirmation basis
+- *THEN* the report gate treats the disposition as unknown and blocks reclamation
+
+* REMOVED Requirements
+
+** Requirement: The report body is the trailing terminal output
+Reason: ~Report capture uses the private result stream of its Run attempt~ in ~orchestration/roles-and-reports~ is the only capture contract; finish and orphan integration remain in this capability.
+
+** Requirement: Run is not a verb and this child registers nothing
+Reason: The removed eleven-method/eleven-verb inventory no longer applies. Lifecycle does not register public commands; ~orchestration/host-bridge~ owns registration and CLI mapping, including the distinction between the Torcho Run group and HC terminal launch.

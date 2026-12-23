@@ -1,0 +1,27 @@
+#+TITLE: Item 233 Core index
+#+LANGUAGE: zh-CN
+
+* ADDED Requirements
+
+** Requirement: Every item maps to an owned Change
+
+索引 SHALL 为 32 个登记事项逐项给出归属仓、Change、路径或分支引用、可定位的 Requirement/Scenario 或明确待验记录、状态及下一门禁。Core 契约归 Core；App UI、通用 tspec 与 Research recorder 只用边界引用。
+
+*** Scenario: Core behavior stays in Core
+
+- *WHEN* 事项修改 Node、Agent、Run、终端或 Core CLI
+- *THEN* 索引指向 Core Change，跨仓只写消费边界
+
+*** Scenario: External owner stays external
+
+- *WHEN* Wiki 页面、App 侧边栏或 recorder 属于其他作者
+- *THEN* 索引写仓名与 Change 名；Core 只登记输入/输出边界
+
+** Requirement: Status and evidence remain separated
+
+索引 SHALL 区分已有、需改、新增和阻塞，并区分设计验收与安装版实跑。MUST NOT 将实现任务标完成，MUST NOT 把分支引用当作冻结基线。
+
+*** Scenario: Branch citation can expire
+
+- *WHEN* 分支 SHA 推进或工作树变脏
+- *THEN* 索引引用标记 stale，推进任务先重查事实

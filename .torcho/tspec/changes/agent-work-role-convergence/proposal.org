@@ -1,0 +1,26 @@
+#+TITLE: 面向 Agent 的工作角色收敛
+#+LANGUAGE: zh-CN
+
+* Why
+
+工作角色、内部权限档位和 Orca 模型命名分别服务不同入口；旧 Worker/Reviewer 展示与工作角色输入会模糊实施与独立验收的职责。
+
+* What Changes
+
+- 明确普通派发的默认工作角色为 ~executor~。项目写权限由角色上限和本次派发的有效写域共同限制；省略角色不授予整树写权。
+- 新准入的工作角色入口移除 ~worker~、~reviewer~；采用 ~executor~ 实施、~verifier~ 独立核验。其他既有工作角色和内部权限档位保留。
+- 角色预设、画像、准入、委派与当前发现列表共用角色集合。历史记录按原值读取，不静默改名或升级权限。Verifier 运行时权限和签核引用 ~task-submit-verifier-runtime~。
+
+* Capabilities
+
+** Modified Capabilities
+
+- ~orchestration/roles-and-reports~、~orchestration/role-profiles~
+
+* Impact
+
+Core 权威角色集合改变；235 Core 接入 CLI/Skill，App 使用既有标签边界。Orca 外部模型名保留。
+
+* Open Questions
+
+已发布机器入口的版本切换和活动历史角色的迁移时点由集成者确认；在此之前不把旧活动记录重写为新角色。

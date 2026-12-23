@@ -1,0 +1,32 @@
+#+TITLE: kill 归属设计
+#+LANGUAGE: zh-CN
+
+* Context
+
+取消任务和退役执行者是不同生命周期事件。终端停止只是资源清理，不能替代状态机终局。
+
+* Decisions
+
+** Target resolution
+
+~ResolvedTarget~ 声明 ~run~、~agent~ 或 ~terminal~。Run kill 发 ~Cancel~；Agent kill 发 ~Retire~；terminal stop 只释放资源并关联证据。三类错误码与输出不同。
+
+现行 ~run.kill~ 同时取消 Node 并退役 Agent；目标内部 RPC 保留名称、收敛到只取消指定尝试，不退役 Agent 或清空队列。235 Core 定义 ~torcho run cancel~、~torcho child interrupt~ 与只退役空闲 Child 的 ~torcho child kill~，移除裸 ~torcho kill~。系统按具有该资源操作权限的主体授权，包括受限协调者；仅有终端访问权不授予 Run 操作权。
+
+~hc kill/rm~ 保留资源动作与 ~--force~ 运维边界。无 ~--force~ 拒绝活动 Run 的终端；有 ~--force~ 也须通过认证及相应资源权限。Core 通过已有 finish observation 处理受影响 Run，终端处理器不直接写编排状态。
+
+** Cross-machine effects
+
+Core 先提交取消意图，进程组、PTY 和远端停止是 effect；观察到目标尝试停止后提交终态。未能观察时保留待确认意图及 ~unknown~，不影响其他尝试。每个事件有 revision guard。
+
+** Retention
+
+终止保留原因、caller、时间、进程观察、PTY 释放和后续输出截断。终态只接受查询；~RuntimeFailed~ 可按状态机规则触发新尝试，但不得复用已取消 Run。
+
+* Risks / Trade-offs
+
+显式目标要求调用方区分实体，但避免错误退役共享 Agent。
+
+* Open Questions
+
+队列未清空或活动状态不可确认时拒绝退役。是否另提供显式撤销排队项的运维流程，不属于本 Change。

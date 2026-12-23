@@ -1,0 +1,32 @@
+#+TITLE: Automation trigger runtime
+#+LANGUAGE: zh-CN
+
+* ADDED Requirements
+
+** Requirement: Triggers reuse dispatch authority
+
+自动化触发 SHALL 只消费 ~automation-v1~ 定义的 cron 和 event 并通过既有 dispatch 准入创建 Run。权限、写域、program、验收或资源失败 MUST NOT 创建执行实体，并 SHALL 返回稳定拒绝原因。
+
+*** Scenario: Unsupported trigger cannot fire
+
+- *WHEN* 定义提供未声明的 ~manual~ 或 ~file~ 触发器
+- *THEN* Core 拒绝该定义，不创建执行实体
+
+*** Scenario: Unauthorized schedule does not execute
+
+- *WHEN* 到达的计划时间属于调用者无权启动的写域
+- *THEN* 触发记录 ~failed~ 或 ~skip~，保留原因；无 Node、Agent、Run、终端或文件系统写域副作用
+
+*** Scenario: Duplicate event fires once
+
+- *WHEN* 同一持久 dedup key 重复到达
+- *THEN* 只保留首次触发记录和 Run，后续事件返回幂等结果
+
+** Requirement: Recovery preserves trigger truth
+
+重启 SHALL 恢复定义、触发游标和未完成 Run。定义 digest 或游标不一致时 SHALL fail closed；孤儿触发 MUST NOT 自动重放。
+
+*** Scenario: Restart does not duplicate firing
+
+- *WHEN* Core 在触发记录提交后、Run 提交前崩溃
+- *THEN* 重启报告孤儿触发 failed，保留事件证据，等待显式重试

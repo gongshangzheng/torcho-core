@@ -1,0 +1,27 @@
+#+TITLE: Core 自动化触发运行时
+#+LANGUAGE: zh-CN
+
+* Why
+
+tspec 的 automation-v1 只声明自动化目标与验收；Core 需要承担触发、节流、授权、执行尝试和崩溃恢复，不能由 tspec CLI 直接操作生产状态。
+
+* What Changes
+
+- Core 持久加载 automation 定义，工具生成 automation UUID；仅接受 tspec ~automation-v1~ 已声明的 ~cron <5 字段>~ 和 ~event <事件名>~，分别归为 schedule 和 event。
+- 每次触发创建独立 Run，经既有 dispatch 准入、权限和写域检查；未授权、节流、依赖失败或定义无效不创建执行实体。
+- 同一定义的多个触发按有限队列和并发上限串行或受控并发；事件去重键持久化。
+- 崩溃后恢复触发定义、游标和未完成 Run；重复触发不重复执行。
+
+* Capabilities
+
+** New Capabilities
+
+- ~orchestration/automation-runtime~
+
+* Impact
+
+实施影响 CoreStore 新表、FSM、计划/事件输入、dispatch 准入、RPC/CLI 和隔离集成测试。本轮不实现。
+
+* Open Questions
+
+自动化定义来源、事件载荷与默认并发上限待确认。~manual~ 与 ~file~ 需要 tspec 后继 delta，当前不接受。

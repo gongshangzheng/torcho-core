@@ -49,7 +49,7 @@ Evidence (backfilled from master): synced in ~2827e5f~ and ~4e21ce7~ (merge ~5ca
 :PROPERTIES:
 :ID: abddf407-e4e6-42d7-9a5b-07d56a33cd7c
 :DEPENDS_ON: 706370cc-df37-4c31-8f01-8d9aa3e80707
-:FILES: .torcho/tspec/changes/torcho-planner-dispatch/**,crates/herdr-core/**,schema/hc.openrpc.json,skills/torcho/SKILL.md
+:FILES: .torcho/tspec/changes/torcho-planner-dispatch/** ,crates/herdr-core/** ,schema/hc.openrpc.json,skills/torcho/SKILL.md
 :RESOURCES: shared-cargo
 :END:
 执行允许的静态检查并记录完整验证命令，不在本轮启动 Cargo/rustc、模型、生产 core 或安装。共享 Cargo 窗口获批后串行运行格式检查、定向单元测试、真实 core/PTY 集成测试、schema 重新生成与文档/skill 契约测试，并检查工作项 97/99 rebase 后的操作计数与合并顺序。

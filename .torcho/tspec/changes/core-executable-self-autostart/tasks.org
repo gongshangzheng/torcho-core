@@ -1,0 +1,25 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* TODO Implement verified executable resolution
+:PROPERTIES:
+:ID: esa00001-0000-4000-8000-000000000001
+:FILES: crates/herdr-core/src/platform,crates/herdr-core/src/cli/server.rs
+:RESOURCES: shared-cargo
+:END:
+实现平台目标解析、闭集错误和启动证据；不加 ~PATH~ 回退。
+*** Acceptance Criteria
+决策函数覆盖 bundle、绝对路径、权限和版本；错误目标零启动。
+* TODO Verify installed self-start scenarios
+:PROPERTIES:
+:ID: esa00002-0000-4000-8000-000000000002
+:DEPENDS_ON: esa00001-0000-4000-8000-000000000001
+:RESOURCES: shared-cargo
+:ACCEPTANCE: cargo test --locked -p herdr-core --test environment -- --test-threads=1
+:END:
+在隔离 ~HC_SESSION~ 与临时安装根覆盖正确、错误 bundle、权限和重启；最终验收用安装版实跑。
+*** Acceptance Criteria
+安装版记录解析来源、身份、命令和进程结果；~tspec change validate core-executable-self-autostart --strict --full~ 通过。
+对应 Scenario: Wrong nearby binary is rejected、Bundle identity must match

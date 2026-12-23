@@ -1,0 +1,34 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* TODO Integrate and test Item 224 candidate on master
+:PROPERTIES:
+:ID: hcr00001-0000-4000-8000-000000000001
+:FILES: crates/herdr-core/src/api.rs,crates/herdr-core/src/api/orchestration/batch_read.rs,crates/herdr-core/src/api/orchestration/batch_read/tests.rs,crates/herdr-core/src/api/orchestration/terminal_io.rs
+:RESOURCES: shared-cargo
+:END:
+独立复核未提交候选后，在实际 ~master~ 持全机 Cargo 锁整合并运行批量读相关测试；确认 live 原程序、ended terminal、被替换程序、恢复终端、remote 和缺失项边界。
+*** Acceptance Criteria
+对应 Scenario: Live original terminal is readable、Replaced or recovered terminal is not attributed、Remote run is not read through the local path、Rebinding during read fails closed
+* TODO Verify installed Item 224 read_batch behavior
+:PROPERTIES:
+:ID: hcr00002-0000-4000-8000-000000000002
+:DEPENDS_ON: hcr00001-0000-4000-8000-000000000001
+:RESOURCES: shared-cargo
+:ACCEPTANCE: cargo test --locked -p herdr-core --test machines -- --test-threads=1
+:END:
+批准合入并安装后，用隔离目标安装版实跑本地批量读、终端替换和绑定变化；先等待所有者裁决批量上限、逐项拒绝形状和远端授权，再扩展对应契约。
+*** Acceptance Criteria
+安装版记录版本/SHA、命令、终端操作、输出和错误；~tspec change validate hc-command-reuse-and-read-batch --strict --full~ 通过
+对应 Scenario: Live original terminal is readable、Replaced or recovered terminal is not attributed、Remote run is not read through the local path、Rebinding during read fails closed
+
+* TODO Verify approved per-target authorization and remote reads
+:PROPERTIES:
+:ID: hcr00003-0000-4000-8000-000000000003
+:DEPENDS_ON: hcr00001-0000-4000-8000-000000000001
+:END:
+以所有者批准的批量上限、拒绝投影和远端授权为执行前置；与当前本地候选分开验收。
+*** Acceptance Criteria
+对应 Scenario: Mixed-authority batch never returns unauthorized text、Remote binding is checked at the target

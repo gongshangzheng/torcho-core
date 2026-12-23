@@ -11,13 +11,15 @@ torcho 的 Node 状态机已经持久化状态、attempt、等待与验收，但
 
 * What Changes
 
+- Node 表示有机器可判定结束条件的独立工作。纯提示派发以单轮正常回传为契约，向已有 Agent 补充信息不产生 Node。结束条件由 ~run-recovery-acceptance-separation~ 定义。
 ** 守护进程维护运行时 Node 因果图
 
+- 图读取按已认证主体过滤：根视图只能从授权 Session 或 Worktree 解析；跨 Worktree 的关联边只有主体同时拥有两端或在授权投影内才返回。因果树与 ~parent_agent_uuid~ 组织树分开呈现，Worktree 图服务按授权范围按需打开并在读取结束后回收。
 - 在 CoreStore 中与 Node 同事务、append-only 地持久化类型化边。每条边有工具生成的 ~edge_uuid~、闭集 ~kind~、~from_node_uuid~、~to_node_uuid~、~created_ms~ 与来源记录；端点必须存在，不能悬空、自指或重复，读取时只读持久化记录，不从标题、摘要、提示词、日志或屏幕文本重建。
 - 守护进程在创建 Node 时自动建立 ~spawned~ 因果树边：从认证调用者上下文解析创建它的上游 Node，并以 ~spawned~ 边连接上游与新建 Node。每个由上游 Node 衍生的 Node 恰有一条入向 ~spawned~ 边；顶层入口创建树根；上游缺失且不属于顶层入口、或解析出多个上游时失败关闭，不创建孤立节点，不断链，不重挂父节点。
 - 闭合的类型化边集合表达运行时事实：~spawned~、~verifies~、~retry_of~、~supersedes~、~depends_on~、~handed_off_to~。每种边只有一条守护进程侧推导规则：~verifies~ 由验证 Node 对目标的验证关系产生，~retry_of~ 与 ~supersedes~ 由显式重试或替代操作产生，~depends_on~ 由已解析的依赖声明产生，~handed_off_to~ 由已提交的 handoff 及其接管 successor 产生。
 - Agent 与客户端不能提交边类型、边端点或任意图写入；请求只携带领域操作及其标识符，由守护进程解析端点、校验前置条件并决定唯一合法边类型。未知边类型、无法映射到规则的请求或试图由 Agent 猜测的边一律拒绝，不新增未声明类型。
-- 运行时图通过只读接口 ~node.graph~ 与 CLI ~torcho get <node_uuid> --graph~ 呈现，返回一致的节点与边快照；现有 ~torcho graph~ 仍只表示 OpenSpec 任务图。图输出包含节点轻量元数据和 command Node 的可观察执行结果。
+- 运行时图通过只读接口 ~node.graph~ 呈现，返回授权范围内一致的节点与边快照；现有 ~torcho graph~ 仍只表示 OpenSpec 任务图。图输出包含获准读取的节点元数据和 command 结果，CLI 暴露归 235 Core。
 
 ** Node 轻量字段与确定性兜底
 
@@ -29,7 +31,7 @@ torcho 的 Node 状态机已经持久化状态、attempt、等待与验收，但
 - ~torcho dispatch~ 的单任务 ~--cmd <shell>~ 与批量项的 ~cmd~ 字段创建 ~node_kind=command~ 的运行时 Node，不创建 Agent。提交在准入并启动后立即异步返回节点身份，不阻塞等待命令结束；参数非法、工作目录不可用、环境变量非法、超时非法或 worktree 绑定失败在创建任何记录前拒绝，启动失败则记录为已结束的失败结果。
 - 命令支持显式 ~cwd~ 或绑定已有 worktree（默认工作目录为绑定 worktree 根，显式 ~cwd~ 必须位于绑定 worktree 内）、仅对子进程生效的 ~env~ 覆盖、正数毫秒 ~timeout_ms~、以及 stdout/stderr 分离捕获。两路输出各自写入持久日志文件并暴露日志路径，同时生成有界且脱敏的摘要，摘要不包含协调者令牌、租约令牌或注入的环境变量值。
 - 每个命令记录实际观察到的退出码（仅在观察到数值退出码时存在）与闭集终止原因 ~succeeded~、~failed~、~timeout~、~canceled~，并持久化 ~ended~、耗时、日志路径与摘要。退出码为 ~0~ 时才记录非空确定性回执并应用既有 ~DeterministicCompleted~ 进入 ~Verifying~；非零退出或启动/执行器失败进入 ~Failed~，超时进入 ~Failed~ 并标记 ~timeout~，显式取消进入 ~Cancelled~ 并标记 ~canceled~，都不伪造成功或猜测退出码。
-- 协调者可以经新增的 ~node.cancel~ RPC 与 CLI ~torcho cancel <node_uuid>~ 主动取消或停止运行中的 command Node；既有 ~torcho kill <run_id>~ 仍只调用 ~run.kill~，不把无 Agent/Run 的 command Node 当作 run 处理。取消终止其进程组并等待观察终止，记录 ~canceled~；已结束节点保持第一个提交的终态结果，不被后续取消覆盖。命令 Node 的状态与结果在运行时图中持续可见，结束后仍保留日志路径、摘要、退出码与终止原因。
+- CMD 有单次 Run 尝试而无 Agent；取消走 ~kill-command-ownership~ 的授权 Run 取消入口，内部由 command Node 处理终止观察，不增加独立 CLI 同义入口。图只显示被授权且有界的执行事实，私有日志按 Run 日志契约读取。
 
 * Non-Goals
 

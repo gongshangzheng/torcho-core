@@ -1,0 +1,39 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* TODO Implement session and worktree ownership
+:PROPERTIES:
+:ID: swe00001-0000-4000-8000-000000000001
+:FILES: crates/herdr-core/src/orchestration,crates/herdr-core/src/api/orchestration
+:RESOURCES: shared-cargo
+:END:
+实现 Session 根、Worktree class、Git 首派识别、远端租约和迁移关联；不引入独立 Workspace。
+实现直属 Child 向下授权、绑定派生的向上权限和写域门禁；文件操作复用 HC API，命令发现由 235 Core 接入。
+按任务登记默认互斥的写域，接入同树派发、扩域审批、沙箱确认与作用域释放。按冲突对检查显式并写权限，记录交集、通知双方并处理解除和重放。先完成设计中所列旧契约的合成核对。
+*** Acceptance Criteria
+拒绝零写入；重放不重复登记；主检出保护；旧 Workspace 迁移保留身份且无双轨。
+* TODO Verify roots, remote leases and sandbox inheritance
+:PROPERTIES:
+:ID: swe00002-0000-4000-8000-000000000002
+:DEPENDS_ON: swe00001-0000-4000-8000-000000000001
+:RESOURCES: shared-cargo
+:ACCEPTANCE: cargo test --locked -p herdr-core --test orchestration_cli_convergence -- --test-threads=1
+:END:
+隔离临时 Git、远端、重启、断边、越权子项和无策略沙箱场景；最终验收用目标安装版实跑。
+*** Acceptance Criteria
+安装版记录 Git 身份、Worktree、Session 边、租约、拒绝和恢复；~tspec change validate session-worktree-execution-root --strict --full~ 通过。
+对应 Scenario: Restart rejects an orphan child、Association does not replace parenthood、Refused registration writes nothing、Replay returns the registered worktree、Explicit migration preserves identity and associations、Missing sandbox policy refuses execution
+对照 Session 根提交前后的授权图读，确认图投影不写根或绑定。迁移、原机器调用和主检出保护使用现有恢复门与预检入口。
+对应 Scenario: Record shape has no run field、Generation rises on change、Reused path is a new workspace、Swapped checkout blocks removal、Removal with no run records、Released machine methods resolve the same Worktree、Malformed workspace table stays on disk and blocks mutations、Missing workspace table starts empty、Malformed workspaces file stays on disk and blocks mutations、Missing workspaces file starts empty、Missing Worktree table with existing references blocks startup
+归档前在隔离目录按 ~design.org~ 合成基线与本包，核对损坏表只有一份最终文本、遗留格式拒绝不变、两条预检 Requirement 未被本包修改。
+本地与远端使用相同的安装版文件命令，记录授予、并发占用、移交、写入、撤权和重新绑定的观察结果。
+对应 Scenario: Downward grants distinguish read and write、An unsupported sandbox update does not report success、Parent reads uncommitted files and writes after lease transfer、Unrelated child and stale bindings grant no access、Linked paths cannot extend file authority
+对应 Scenario: Parallel children share one checkout with disjoint claims、Overlapping batch and existing claims fail before admission、No lease table is required
+在同一检出核对父项只有权限和真正占用目录两种情况，比较写入结果、占用记录及审批数量。隔离验证只读 Agent 的笔记路径和链接边界。
+对应 Scenario: Dispatch grants a child immediate use of its admitted paths、An actual parent claim still conflicts at dispatch、Read-only agents can retain notes without changing the submission
+对应 Scenario: Approved extension applies to the current task only、Approval cannot override a conflicting or stale claim、Hard denial cannot be escalated through a write request
+在隔离会话核对重放、重启、队列与直接裁决竞态、过期和撤权；对比申请、等待、任务队列及回执，检查人类和硬禁止分支不占 Agent 队列。
+对应 Scenario: Busy approver receives a single durable reference、An obsolete approval reference grants nothing
+对应 Scenario: An upstream manager permits both agents to write the same file、Every conflicting pair must qualify before a batch commits、Both participants receive overlap and release facts once、Forced approval follows a conflict on the same pending request

@@ -1,0 +1,25 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* TODO Implement single terminal label resolver
+:PROPERTIES:
+:ID: tlc00001-0000-4000-8000-000000000001
+:FILES: crates/herdr-core/src/terminals.rs,crates/herdr-core/src/api/orchestration
+:RESOURCES: shared-cargo
+:END:
+实现唯一校验、identity 解析和统一视图投影。
+*** Acceptance Criteria
+重复拒绝；删除后不解析；workspace/dispatch/read/kill 标签一致。
+* TODO Verify installed labels and placement
+:PROPERTIES:
+:ID: tlc00002-0000-4000-8000-000000000002
+:DEPENDS_ON: tlc00001-0000-4000-8000-000000000001
+:RESOURCES: shared-cargo
+:ACCEPTANCE: cargo test --locked -p herdr-core --test orchestration_cli_convergence label -- --test-threads=1
+:END:
+隔离覆盖同名跨空间、重复、删除和 GUI 落位；最终验收用安装版实跑。
+*** Acceptance Criteria
+安装版记录每条命令返回的 identity/label/空间；~tspec change validate terminal-label-convergence --strict --full~ 通过。
+对应 Scenario: Duplicate label is rejected、Identity is authoritative、Workspace and dispatch agree

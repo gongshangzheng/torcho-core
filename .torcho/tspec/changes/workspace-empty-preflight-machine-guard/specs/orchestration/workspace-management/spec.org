@@ -1,0 +1,51 @@
+#+TITLE: Canonical Worktree preflight delta
+
+* MODIFIED Requirements
+
+** Requirement: Preflight reads six facts and writes nothing
+
+~workspace.preflight~ SHALL read in order: dirty or hidden index state, ignored-entry whitelist, unmerged commits, Git locks, authoritative occupancy including leases and retention holds, and the recovery barrier. It SHALL preserve verified external links in ~preserved~. Optional process scans remain advisory. Each mandatory item reports ~pass~ or ~blocked~ and its fact without writes.
+
+*** Scenario: Clean workspace passes all six
+- *WHEN* the Worktree is clean, merged and unoccupied, its ignore entries are allowed, and there is no lease or recovery barrier
+- *THEN* six mandatory items pass, verified external link targets are listed in ~preserved~, and preflight reports removable subject to the operation's other guards
+
+*** Scenario: Each blocker names its fact
+- *WHEN* a mandatory item finds a known blocker and evaluation is not refused by the recovery gate
+- *THEN* the report names the item and its observed fact, and reports the remaining items
+
+*** Scenario: Undeclared ignored file or directory blocks preflight
+- *WHEN* the Worktree contains an ignored file or directory not allowed by its provisioning receipt
+- *THEN* the ignored-whitelist item blocks with ~undeclared_ignored_present~ and names the path
+
+*** Scenario: Hidden skip-worktree or assume-unchanged index flag blocks preflight
+- *WHEN* index inspection finds a disallowed hidden flag for a tracked path
+- *THEN* the uncommitted item blocks and names the flagged path
+
+*** Scenario: Managed link pointing inside the worktree blocks preflight
+- *WHEN* a declared managed link resolves inside the Worktree instead of to its verified external target
+- *THEN* the ignored-whitelist item blocks with ~managed_link_target_invalid~ and the link is not reported as preserved
+
+*** Scenario: No checks does not launch
+- *WHEN* the mandatory result set is empty or lacks a required item
+- *THEN* return ~missing_preflight_checks~; the result cannot authorize launch, removal or another gated action
+
+** Requirement: Preflight blocks on what it cannot evaluate
+
+An unknown mandatory fact SHALL project as ~blocked~ with its cause. A set or unreadable recovery barrier SHALL stop preflight before other probes. Cross-space preflight SHALL first verify machine identity, reachability, authority and space binding; missing evidence or mismatch MUST NOT authorize any gated action or fall back to another machine.
+
+*** Scenario: Unreadable status blocks
+- *WHEN* ~git status~ fails in the Worktree
+- *THEN* the uncommitted item is blocked with the observed Git error, and removal is refused
+
+*** Scenario: Barrier stops preflight
+- *WHEN* the recovery barrier exists or its absence cannot be established
+- *THEN* preflight refuses with the barrier reason before sampling or authorizing further actions
+
+*** Scenario: Unknown resource stays blocked
+- *WHEN* a mandatory lease or required launch resource is not observable
+- *THEN* the observation is unknown and the verdict is blocked with the reason; no gated action proceeds
+
+*** Scenario: Wrong machine is rejected
+- *WHEN* the verified machine binding does not match the requested space
+- *THEN* return ~space_mismatch~ before creating a Worktree or terminal; no default machine or alternate space is selected

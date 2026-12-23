@@ -1,0 +1,21 @@
+%% tspec-fsm: mode=full target=terminal-launch
+stateDiagram-v2
+    direction TB
+    state "Launch: Requested" as L_Requested
+    state "Launch: Launched" as L_Launched
+    state "Launch: Timeout" as L_Timeout
+    state "Launch: Failed" as L_Failed
+    state "Launch: Unknown" as L_Unknown
+    [*] --> L_Requested : Start [authorized target and parent]
+    L_Requested --> L_Launched : PlacementObserved [address label parent and snapshot match]
+    L_Requested --> L_Timeout : TimerExpired [no placement evidence]
+    L_Requested --> L_Failed : LaunchError / preserve reason
+    L_Requested --> L_Unknown : IOUnobservable / preserve request
+    L_Failed --> [*] : Terminal / evidence retained
+    L_Timeout --> [*] : Terminal / request and elapsed retained
+    L_Launched --> [*] : Terminal / address source retained
+    L_Unknown --> [*] : Terminal / explicit unknown retained
+    note right of L_Launched
+        Late observations append to separate history without changing any terminal outcome.
+        Other state-event pairs are rejected without mutation.
+    end note

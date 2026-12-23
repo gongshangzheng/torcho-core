@@ -1,0 +1,14 @@
+%% tspec-fsm: mode=full target=write-scope-request
+stateDiagram-v2
+    direction TB
+    [*] --> Pending : Request [authenticated and eligible upstream] / persist wait and route once to resolved owner
+    Pending --> Applying : Approve [valid and (disjoint or forced with all pairs authorized)] / reserve delta and pairs
+    Pending --> Closed : Refuse [rejected or revoked or expired or stale] / invalidate queued reference
+    Applying --> Applied : Confirm [sandbox confirmed and reservation and pairs current] / commit delta and notify new pairs
+    Applying --> Recovering : Interrupt [unconfirmed or invalidated] / block added scope
+    Recovering --> Closed : Reconcile [old policy restored or writer stopped] / release reservation
+    Applied --> [*] : Settled / retain audit
+    Closed --> [*] : Settled / no added scope
+    note right of Pending
+        Agent owners receive a task reference. Human owners use the human channel. Claiming does not approve. A conflict preserves this request without automatic retry. Only pending requests are claimable.
+    end note

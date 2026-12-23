@@ -1,0 +1,26 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* TODO Implement preflight predicate and machine guard
+:PROPERTIES:
+:ID: wpg00001-0000-4000-8000-000000000001
+:FILES: crates/herdr-core/src/orchestration/workspace.rs,crates/herdr-core/src/api/orchestration
+:RESOURCES: shared-cargo
+:END:
+实现既有预检的完整性校验、阻断事实投影和 machine 解析；纯预检不写状态。
+*** Acceptance Criteria
+空/unknown 不启动；跨空间错误零副作用；结果可回读。
+* TODO Verify installed preflight and remote guard
+:PROPERTIES:
+:ID: wpg00002-0000-4000-8000-000000000002
+:DEPENDS_ON: wpg00001-0000-4000-8000-000000000001
+:RESOURCES: shared-cargo
+:ACCEPTANCE: cargo test --locked -p herdr-core --test provisioning_engine -- --test-threads=1
+:END:
+隔离覆盖空结果、unknown、错误 machine 和成功 ready；最终验收用安装版实跑。
+*** Acceptance Criteria
+安装版记录命令、machine、六项及拒绝；不得以空、缺项或不可读取屏障结果通过。~tspec change validate workspace-empty-preflight-machine-guard --strict --full~ 通过。
+对应 Scenario: Clean workspace passes all six、Each blocker names its fact、No checks does not launch、Unreadable status blocks、Barrier stops preflight、Unknown resource stays blocked、Wrong machine is rejected
+对应 Scenario: Undeclared ignored file or directory blocks preflight、Hidden skip-worktree or assume-unchanged index flag blocks preflight、Managed link pointing inside the worktree blocks preflight

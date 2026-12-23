@@ -1,0 +1,18 @@
+#+TITLE: Core executable self autostart
+#+LANGUAGE: zh-CN
+
+* ADDED Requirements
+
+** Requirement: Autostart resolves the running executable
+
+自启动 SHALL 解析当前 Core 的真实可执行路径或显式授权安装根，并校验身份、权限和版本。MUST NOT 通过 ~$PATH~、shell 别名、当前目录或包装脚本猜测目标。
+
+*** Scenario: Wrong nearby binary is rejected
+
+- *WHEN* 当前目录存在另一个同名可执行文件
+- *THEN* 自启动选择运行中 Core 的已验证路径或显式失败，不启动错误文件
+
+*** Scenario: Bundle identity must match
+
+- *WHEN* macOS bundle identifier 或可执行身份不一致
+- *THEN* 返回 ~wrong_bundle~，记录两个身份证据，且不替换运行中的 Core

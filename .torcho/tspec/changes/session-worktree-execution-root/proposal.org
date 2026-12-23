@@ -1,0 +1,40 @@
+#+TITLE: Session、Worktree 与执行树根契约
+#+LANGUAGE: zh-CN
+
+* Why
+
+执行视图需要一个持久根；Git 检出需要受保护 Worktree 语义。把 Session、Worktree、Workspace 和组织父子混在一个字段会失去恢复、授权和迁移边界。
+
+* What Changes
+
+- 父代理在可委派范围内派发写域时，同次准入授予本任务直接写入的权限。仅权限范围重合不算占用冲突，已授范围无需重复申请。关联 Change 的 Agent 自动获得各自工作目录，不开放整个变更目录。
+- 下游请求扩域时，Core 将待批记录与上游 Agent 的决策 Node 引用或原等待关联一起提交，按 ~follow-up~ 交付。审批状态只在申请上维护。人类审批沿用现有入口，硬禁止不产生工作项。
+- 子代理沿用派发者的 Worktree。多个 Agent 可同时绑定一个检出；同树写域默认互斥。Core 一次列出可见的冲突双方与交集路径。新建、复用、fork 和批量派发采用同一规则。
+- 仅能管理双方写域的上游可在派发或审批扩域时显式允许本次重叠。双方保留写权，各自收到重叠与解除事实，自行协调文件修改。其他权限和资源限制保持不变。
+- 下游通过 ~authority~ 向上游申请本任务所需的额外路径。审批和实际取得写域分开，批准不抢占其他执行者的范围。
+- Session 是执行树根；Session 图区分主父边与关联边，非顶层派生节点必须有唯一主父边，禁止孤点。
+- Worktree 是 Core 拥有的 class；主检出是受保护 Worktree，无独立 Workspace 实体，迁移保留身份与关联且无永久双轨。
+- 首次 dispatch 从目标路径识别 Git 顶层、远端和身份；拒绝不写入，重放不重复登记。复用 HC 机器路由、终端和 Git 能力，并补远端权限、写域、租约和恢复。
+- 子项有效权限严格小于父项；受管 Shell 和受管 Agent 继承父级 OS 沙箱，可信策略缺失时拒绝。本包只做防御契约，不做生产探测或越权尝试。
+- 父 Agent 可向直属 Child 授予指定工作文件的读写权限；Core 自动向父 Agent 开放直属 Child 的受管 Worktree 工作文件。文件权限与独占写域分别判定。Core 235 的 ~torcho-cli-entity-discovery~ 独占命令暴露与发现契约。
+
+* Capabilities
+
+** New Capabilities
+
+- ~orchestration/session-worktree-root~
+
+** Modified Capabilities
+
+- ~orchestration/write-leases~：在 ~baseline-specs-sync~ 后以写域互斥替代唯一持有者约束，不恢复独立租约表。
+- ~orchestration/workspace-management~：Worktree 取代 Workspace 的持久实体；既有机器方法作用于新记录，无双写或运行时旧表回退。先应用 ~baseline-specs-sync~，再由本包提交损坏表 Requirement 的最终文本。预检 Requirement 只由 ~workspace-empty-preflight-machine-guard~ 修改。
+
+~torcho-authority-and-permissions~ 拥有通用委派和级联撤权；本包拥有 Session 根及 Worktree 绑定写入。~runtime-node-graph~ 拥有授权图快照及只读投影。
+
+* Impact
+
+实施影响 CoreStore 实体表、dispatch 前置识别、HC 远端能力接线、租约恢复和沙箱继承。所有实现保持 TODO。
+
+* Open Questions
+
+远端 Git 身份缓存的生命周期待所有者裁决。

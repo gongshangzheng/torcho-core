@@ -32,7 +32,7 @@ Evidence (backfilled from master): implemented in commit ~0a42f95~ (merged via ~
 :PROPERTIES:
 :ID: a714ce08-b4dd-4573-8e2b-3d612948de5f
 :DEPENDS_ON: 29561f30-9d11-4600-840b-c48abdf20240
-:FILES: crates/herdr-core/src/orchestration/role_config.rs,crates/herdr-core/src/orchestration/role_config/**,crates/herdr-core/src/orchestration/role_adapters.rs,crates/herdr-core/src/orchestration/role_adapters/**
+:FILES: crates/herdr-core/src/orchestration/role_config.rs,crates/herdr-core/src/orchestration/role_config/** ,crates/herdr-core/src/orchestration/role_adapters.rs,crates/herdr-core/src/orchestration/role_adapters/**
 :RESOURCES: shared-cargo
 :ACCEPTANCE: Roles compose multiple preset permission templates using strictest-tier folding (Deny > Ask > Allow); expansion strictly narrows against parent effective ceiling; agent-facing short prompts render strictly one-way from EffectivePermissionSnapshot and cannot serve as authorization input; existing role profile tests updated and pass.
 :END:
@@ -45,7 +45,7 @@ Evidence (backfilled from master): implemented in commit ~56424c1~ (merged via ~
 :PROPERTIES:
 :ID: 09214a94-2464-4f9c-ba87-bf0c781063a9
 :DEPENDS_ON: 29561f30-9d11-4600-840b-c48abdf20240
-:FILES: crates/herdr-core/src/orchestration/roles.rs,crates/herdr-core/src/orchestration/roles/**,crates/herdr-core/src/orchestration/run.rs,crates/herdr-core/src/orchestration/run/**
+:FILES: crates/herdr-core/src/orchestration/roles.rs,crates/herdr-core/src/orchestration/roles/** ,crates/herdr-core/src/orchestration/run.rs,crates/herdr-core/src/orchestration/run/**
 :RESOURCES: shared-cargo
 :ACCEPTANCE: Runtime gates in roles.rs and run/** check active PermissionGrant records only (never role names or human-only assumptions); Ask suspends Node to Waiting with waitReason=needs_authority, waitOwner=Principal, releaseEvent=SignalReady, returnPoint, and request digest; approved Ask issues single-use scoped temporary grant invalidated after one consumption; Deny returns permission_denied immediately without parking or waking any principal; cascade revocation blocks new actions while keeping uncertain in-flight effects observable.
 :END:

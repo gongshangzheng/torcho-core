@@ -8,10 +8,10 @@ shares the chain engine and preserves single direct task behavior.
 * ADDED Requirements
 
 ** Requirement: Direct chain steps each declare identity and write scope
-`run.delegate` with `direct: true` and `steps` SHALL require 2 to 16 ordered
-steps. Each step SHALL declare a valid unique `task_id`, exactly one write
-scope of proven `files` patterns or `whole_repo`, optional `title` and
-`resources`, non-empty `accept` commands, and optional `prompt`. Top-level
+~run.delegate~ with ~direct: true~ and ~steps~ SHALL require 2 to 16 ordered
+steps. Each step SHALL declare a valid unique ~task_id~, exactly one write
+scope of proven ~files~ patterns or ~whole_repo~, optional ~title~ and
+~resources~, non-empty ~accept~ commands, and optional ~prompt~. Top-level
 single-task direct fields SHALL be refused in chain mode. Direct chain task
 keys SHALL stay in the direct namespace.
 
@@ -21,7 +21,7 @@ keys SHALL stay in the direct namespace.
 
 *** Scenario: Invalid direct chain steps are refused before admission
 - *WHEN* a direct chain has duplicate task_id values, both files and whole_repo, an unprovable pattern, or empty acceptance
-- *THEN* delegation fails with `invalid_params` and writes no records
+- *THEN* delegation fails with ~invalid_params~ and writes no records
 
 ** Requirement: Direct chain claims serialize only across runs
 Resources and write scopes on direct chain steps SHALL use the same claim rules
@@ -31,9 +31,9 @@ provisioning and name the conflicting step and holder.
 
 *** Scenario: Direct chain step resource conflict
 - *WHEN* an active run holds a resource token declared by a direct chain's second step
-- *THEN* the chain is refused with `resource_conflict` naming the token, second step, and holder
+- *THEN* the chain is refused with ~resource_conflict~ naming the token, second step, and holder
 
 *** Scenario: Existing single direct delegation remains valid
-- *WHEN* a caller sends the existing direct form without `steps`
+- *WHEN* a caller sends the existing direct form without ~steps~
 - *THEN* it delegates one direct task with its original write-scope, resource, acceptance, and handover behavior
 

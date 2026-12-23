@@ -1,0 +1,36 @@
+#+TITLE: 运行边界设计
+#+LANGUAGE: zh-CN
+
+* Context
+
+底层拥有状态、进程、终端、Git 与机器资源；编排层拥有实体语义和准入。两类责任混在任何一层都会产生双真源或绕过门禁。
+
+* Decisions
+
+** Decision routing
+
+入口先把请求分成六类：事实查询只读底层快照；自主判断按已授权默认规则执行；复杂判断返回候选与证据；缺外部信息返回需要人类提供的字段；授权请求交给权限门；异常恢复调用底层恢复转换。决策函数不探测，也不把猜测升级为事实。
+
+~fsms/runtime-decision.mmd~ 根据本轮共同决策重建；未找到该六分流的原始 Mermaid 图。既有 ~torcho-decision-tree~ 的选择游标属于另一个运行契约，本图不替代它。
+
+** Authority surface
+
+权限输入是已认证 Principal、动作、资源、状态和有效权限，不是可执行文件名或调用路径。~hc~ 保持人类运维入口；Agent 结果、Help、Skill 和错误提示不推荐裸 ~hc~。Torcho 经进程内 HC API 复用终端、机器路由和 Git 能力，不经 CLI 子进程注入或解析输出。
+
+** Identity and discovery
+
+内部身份是 UUID；对外句柄在实体 scope 内原子占用，重排或改名不释放退役名。Task 以显式 ~--change~ 和语义 slug 定位；Research 在 Domain 内同理。发生冲突用 UUID 派生稳定词消歧；Agent、CMD、Node、Run 使用 UUID 派生词名，对模型省略内部 UUID。实际唯一性由原子占用保证。Skill 只列职责和入口，根 Help 列 scope，scope Help 列命令，叶 Help 给参数和短例；长说明用稳定语义键按需查询。
+
+普通查询只报告可观察事实；动态合法动作按需发现，执行时由状态属主重新检查。独立主题的 ~instructions~ 不要求 ~--change~，选取下一任务归 ~task next~。需求澄清及 ~change new~ 的写入门归 235 tspec；~--clarified~ 只确认需求已澄清。单独批准的持久数据切换是显式转换；不得借 Workspace→Worktree 的一次性身份迁移引入永久回退或默认解析旧输入。
+
+** Output budget
+
+默认结果给状态、必要事实和一条下一步；机器专用数据保留稳定 JSON。静态文档和动态列表在构建或响应边界测量预算，超长给 warning 或显式分区，不用 ~--full~ 隐藏截断。
+
+* Risks / Trade-offs
+
+统一门禁会拒绝未经编排的自动化捷径；这是防止权限旁路的代价。不镜像全部 HC 命令，避免复制终端运行时的职责。
+
+* Open Questions
+
+无。

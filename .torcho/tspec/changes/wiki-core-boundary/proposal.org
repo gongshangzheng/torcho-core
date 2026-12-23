@@ -1,0 +1,31 @@
+#+TITLE: Core 内嵌设计原则离线输出
+#+LANGUAGE: zh-CN
+
+* Why
+
+已冻结的 torcho-spec ~task-graph-design-wiki~ 设计规定：唯一内容源是 ~torcho-core/docs/design-principles.org~，torcho-core 在构建时编译嵌入发布二进制，并提供离线、无需联网和不连接守护进程的只读输出；页面由 torcho-spec 的 ~tspec graph~ 承载。本包是 Core 对该冻结契约的执行边界，不把 Core 缩小为引用存储。
+
+* What Changes
+
+- Core 以 ~docs/design-principles.org~ 为唯一源，构建期嵌入发布二进制；不新增 sidecar，不读取任意本地文件，不在运行态复制或缓存正文。
+- Core 通过 ~hc design-principles --json~ 提供离线只读输出，返回 ~schemaVersion~、~content~、~coreVersion~ 和完整 64 位小写十六进制 ~contentSha256~。
+- 输出不执行文档内 HTML、脚本或外部资源；旧版或输出无效时返回闭集不可用原因，不回退手写副本。
+- Core 不托管 tspec graph 页面、不拥有 App 页面路由，也不提供 Wiki 编辑、评论、搜索或历史版本。
+
+* Capabilities
+
+** New Capabilities
+
+- ~distribution/design-principles-output~
+
+** Modified Capabilities
+
+无。冻结契约位于 torcho-spec，Core 只补齐其明确要求的发布与输出能力。
+
+* Impact
+
+Core 实施涉及构建嵌入、离线输出、契约校验、版本/摘要和发布产物验收；tspec graph 页面归 torcho-spec，App active core 绑定归 App 作者。
+
+* Open Questions
+
+冻结契约以 torcho-spec ~task-graph-design-wiki@094182b160824bbe03ca05d6614ba14bb14ebc26~ 为准；行为调整必须另开后继 delta。

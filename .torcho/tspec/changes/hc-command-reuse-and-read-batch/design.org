@@ -1,0 +1,30 @@
+#+TITLE: read_batch 绑定与读取复用设计
+#+LANGUAGE: zh-CN
+
+* Context
+
+Item 224 的未提交候选已把批量读从直接读屏幕改为复用 ~terminal_io::read~，并在读取前和读取后校验原始程序绑定。候选没有扩大远端读取，也没有新增批量权限形状。
+
+* Decisions
+
+** Current candidate binding
+
+~readable_terminal~ 先拒绝 ~run.machine~ 非空的 Run，再要求 terminal 地址解析回同一 id 且注册表中地址一致。live 终端必须有 ~bound_pid~ 和 ~bound_started_ms~，并通过 ~is_original_program~ 校验 PID、创建时间、程序启动时间和零恢复延迟。已结束终端在 ~bound_started_ms~ 缺失或等于 terminal 创建时间时可读。
+
+** Read-time reuse and revalidation
+
+批量入口按请求 id 去重后调用 ~terminal_io::read~。读取回调在锁内再次解析最新 Run；若 Run 消失或不再绑定同一 id，调用返回 ~not_found~。这防止等待期间终端被替换或 PID 复用后仍返回旧绑定的内容。
+
+** Evidence boundary
+
+保存 diff 与 live tracked diff 一致，可作为当前实物摘要；它不是构建、合并或安装验收。候选测试覆盖历史尾部上限、full-screen 语义、被替换程序、恢复终端、远端和缺失终端，但这些测试仍须在 ~master~ 复跑。
+
+** Unresolved desired boundary
+
+更广义的 ~ResolvedTarget~ 会把地址解析、owner、machine scope、动作和逐项授权统一到多条命令。该边界需要所有者确认响应形状和远端授权；本设计不把它伪装成 224 候选已实现的事实。
+
+统一目标边界由 ~Scoped batch reads authorize every target before observing it~ 承接。本地候选与后继能力分别验收。逐项拒绝的外部形状、批量上限及远端授权接线是后继实施前置，由所有者裁决。
+
+* Risks / Trade-offs
+
+local-only 批量读避免了把远端终端误读成本地内容，但调用方必须用专门路径处理远端。读取后重校验可能把并发替换变成整个批量调用失败；这比返回不属于该 Run 的内容安全。

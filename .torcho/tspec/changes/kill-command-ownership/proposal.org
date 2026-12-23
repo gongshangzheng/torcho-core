@@ -1,0 +1,31 @@
+#+TITLE: kill 的实体归属与不可撤销终态
+#+LANGUAGE: zh-CN
+
+* Why
+
+~kill~ 可能作用于 Run、Agent 或终端；混淆对象会把仍可复用的 Agent 错误退役，或把孤儿进程伪装成已取消任务。
+
+* What Changes
+
+- ~kill~ 请求显式解析目标实体和动作：Run cancel、Agent retire、terminal stop；不按字符串前缀猜测。
+- 主体按动作、资源和状态授权；协调者可在授权范围取消非自有 Run。跨实体 effect 通过状态机事件触发，不旁路写状态。
+- 终止记录观察到的进程/PTY 结果；无法观察时记录 unknown，不声称进程已退出。
+- 终态不可复活；重试创建新尝试和新身份。
+
+* Capabilities
+
+** New Capabilities
+
+- ~runtime/kill-command-ownership~
+
+** Modified Capabilities
+
+- ~orchestration/host-bridge~
+
+* Impact
+
+实施影响 run kill、Agent 状态机、终端清理、远端命令、输出和集成测试。
+
+* Open Questions
+
+Agent 已有排队任务时的 kill 策略须所有者裁决。

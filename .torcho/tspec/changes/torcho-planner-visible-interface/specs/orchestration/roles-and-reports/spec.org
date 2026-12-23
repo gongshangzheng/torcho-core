@@ -3,7 +3,7 @@
 * REMOVED Requirements
 
 ** Requirement: Panel none is the default and means no viewer at the headless size
-Reason: The stored `panel` field never mounted a viewer or Desktop pane; the approved interface contract removes the field and its old values, and uses the caller's `herdr.space` terminal label for desktop visibility.
+Reason: The stored ~panel~ field never mounted a viewer or Desktop pane; the approved interface contract removes the field and its old values, and uses the caller's ~herdr.space~ terminal label for desktop visibility.
 
 * ADDED Requirements
 

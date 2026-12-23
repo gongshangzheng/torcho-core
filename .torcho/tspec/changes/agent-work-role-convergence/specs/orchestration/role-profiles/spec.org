@@ -1,0 +1,43 @@
+#+TITLE: Role profile successor
+
+* MODIFIED Requirements
+
+** Requirement: Role profile frontmatter validates three-tier permission ceilings and skills
+
+Role profiles SHALL accept only ~permission~ and ~skills~. Permission SHALL be planner, reviewer or worker, capped by the admitted work role defined by ~orchestration/roles-and-reports~. Unknown keys, invalid tier or raises, and invalid skill entries including traversal or control characters MUST return ~invalid_role_profile~ before admission. Profiles for retired work roles MUST NOT participate in current discovery or admission.
+
+*** Scenario: Lower permission is accepted
+- *WHEN* an architect profile requests the reviewer tier
+- *THEN* lawful admission preserves work role architect with reviewer tier
+
+*** Scenario: Raising a role above its ceiling is refused
+- *WHEN* an explorer profile requests planner or any profile requests coordinator tier
+- *THEN* ~invalid_role_profile~ is returned before provisioning
+
+*** Scenario: Invalid skill entry or path traversal is refused
+- *WHEN* a skill entry is invalid or escapes its allowed root
+- *THEN* admission returns ~invalid_role_profile~ naming the entry and starts no Run
+
+*** Scenario: Unknown frontmatter key is refused
+- *WHEN* a profile provides a key other than permission or skills
+- *THEN* admission returns ~invalid_role_profile~ naming the unknown and legal keys, and starts no Run
+
+** Requirement: Built-in role contracts are core-owned and profiles supplement them
+
+Core SHALL supply intrinsic responsibilities and restrictions for every current work role, and one shared report instruction with ~Conclusion:~、~Evidence:~ and ~Uncovered:~. Profile text SHALL only add a supplement. Executor implements; Verifier reads and signs independently under ~orchestration/task-submit-verifier-runtime~. Role text cannot grant signoff or change report capture.
+
+*** Scenario: Missing profile still provides the full contract
+- *WHEN* a current work role is admitted without either profile level
+- *THEN* Core writes the role description with duties, restrictions and the shared report instruction
+
+*** Scenario: Profile supplement is additive
+- *WHEN* a user or project supplies supplemental role text
+- *THEN* the profile retains all built-in restrictions and the single shared report instruction
+
+*** Scenario: Architect and planner boundaries remain distinct
+- *WHEN* the built-in architect and planner contracts are read
+- *THEN* architect retains repository read-only access except ~AGENTS.md~; planner owns planning and task orchestration; report text changes no verdict
+
+*** Scenario: Effective role discovery excludes retired work roles
+- *WHEN* a caller reads the available role descriptions or delegation targets
+- *THEN* only current work roles are offered; permission fields and Orca external model identifiers keep their existing meanings

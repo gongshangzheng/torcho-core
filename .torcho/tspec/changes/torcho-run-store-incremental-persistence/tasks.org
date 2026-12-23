@@ -50,7 +50,7 @@ production core, push, or merge was performed.
 :PROPERTIES:
 :ID: 5ccf920b-cc82-4557-b680-77808653dcad
 :DEPENDS_ON: 429bffd0-ee0c-45c8-b10f-76d5b479aae4
-:FILES: crates/herdr-core/**,schema/hc.openrpc.json,distribution/notices/**
+:FILES: crates/herdr-core/** ,schema/hc.openrpc.json,distribution/notices/**
 :RESOURCES: shared-cargo
 :END:
 After item 106 releases the shared Cargo target directory, run the herdr-core

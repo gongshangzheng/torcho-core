@@ -1,0 +1,17 @@
+%% tspec-fsm: mode=full target=verifier-assignment
+stateDiagram-v2
+    state "Reserved or queued" as V_Queued
+    state "Claimed and starting" as V_Claimed
+    state "Bound and running" as V_Running
+    state "Assignment ended" as V_Ended
+    [*] --> V_Queued : AdmissionCommitted [no fail or execution error and nonempty pending set]
+    V_Queued --> V_Claimed : DequeueEvaluated [current binding and all guards pass]
+    V_Queued --> V_Ended : ReservationClosed [dequeue refused or assignment invalidated] / record cause and remove matching reservation
+    V_Claimed --> V_Running : LaunchObserved [current Run and live bound verifier]
+    V_Claimed --> V_Ended : StartClosed [launch refused or assignment invalidated] / record cause and revoke signoff
+    V_Running --> V_Ended : AssignmentClosed [run ended or assignment invalidated] / revoke signoff without verdict
+    V_Ended --> [*] : AssignmentRecorded
+    note right of V_Claimed
+        Uncertain launch retains the existing durable intent for observation.
+        Replays read the committed result; unlisted transitions are refused.
+    end note

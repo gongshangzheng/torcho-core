@@ -1,0 +1,35 @@
+#+TITLE: CLI JSON 单一错误与普通文本收敛
+#+LANGUAGE: zh-CN
+
+* Why
+
+CLI 参数错误需要在脚本中稳定分类，也需要对人类保持一句话可读。当前不同入口可能输出嵌套 JSON、长帮助或多行诊断。
+
+* What Changes
+
+- 显式 ~--json~ 下用法、业务与系统错误在 stdout 返回单一 JSON 对象，含 ~code~、~message~ 与可选 ~field~、~next~。
+- 普通模式 stdout 只输出结果，stderr 只输出一句话诊断；业务拒绝、系统错误和用法错误使用稳定退出码。
+- 错误码闭集登记，帮助和技能列出常见修复；不输出堆栈、内部路径或环境细节，除非现有诊断已显式请求并授权。
+- 不删除无诊断需求的选项；已确认多余的 ~--full~ 由 CLI 瘦身 Change 处理。
+
+* Capabilities
+
+** New Capabilities
+
+- ~orchestration/cli-json-diagnostics~
+
+本包仅拥有面向 CLI 的错误投影。~orchestration/host-bridge~ 的方法注册、线字段、权限及命令绑定保持原契约，不由本包修改。
+
+* Impact
+
+实施影响 CLI 错误投影、现有 RPC 错误的客户端映射、帮助、技能、CLI 文档和回归；不改变已发布 RPC schema。设计阶段不改代码。
+
+* Item 229 boundary
+
+Item 229 的当前实物在同级未提交工作树 ~/Volumes/LEGION_PSSD/Developer/worktrees/torcho-core/torcho-core/torcho-output-budget~，其完整 Change 名为 ~torcho-report-auto-disposition~。该候选包含 report 命令删除、Core 自动报告处置、普通错误短文本和构建期默认指引长度告警。本包只承接通用 typed CLI 诊断投影；不重复持有 report 处置或 guidance 预算契约。
+
+229 候选与本包方向一致：普通错误写 stderr 短文本，只有显式 ~--json~ 输出单一结构化错误；~hc~ 行为和 ~config list~ 契约保持不变。它未提交、未合并，报告中的静态检查和安装版 0.1.23 基线探针不是主分支验收。
+
+* Open Questions
+
+229 与 231 共享 CLI/skill 文件；整合时必须以 229 的显式 ~--json~ 错误契约为准更新 231 现有按管道输出 JSON 的场景。

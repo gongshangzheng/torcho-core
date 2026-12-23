@@ -11,14 +11,14 @@
 :END:
 Add bounded chain/step persisted types, load validation, chain methods, role immutability coverage, run view/chain progress views, and document summaries.
 ** Acceptance Criteria
-Chain records round-trip with per-step claims/evidence, malformed chains make the table unreadable, legacy records omit chain, and `RunView`/docs expose minimal chain fields.
+Chain records round-trip with per-step claims/evidence, malformed chains make the table unreadable, legacy records omit chain, and ~RunView~/docs expose minimal chain fields.
 * DONE Implement chain admission, parsing, and CLI chain file input
 :PROPERTIES:
 :ID: 6b8c1f2d-3e5a-4b7f-ac9d-2e3f4a5b6c7d
 :FILES: crates/herdr-core/src/orchestration/admission/mod.rs,crates/herdr-core/src/api/orchestration/delegate.rs,crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/api/types/orchestration.rs
 :RESOURCES: shared-cargo
 :END:
-Implement OpenSpec/direct chain parsing, dependency and role-hint validation, chain-level claim union and active-key conflicts against existing runs/candidates, capacity checks, incomplete-workspace takeover refusal, and CLI `--chain` JSON loading.
+Implement OpenSpec/direct chain parsing, dependency and role-hint validation, chain-level claim union and active-key conflicts against existing runs/candidates, capacity checks, incomplete-workspace takeover refusal, and CLI ~--chain~ JSON loading.
 ** Acceptance Criteria
 Conflicts on any chain step are refused before writes with kind and step/holder detail; chain-internal overlap admits; both OpenSpec and direct chains resolve once; CLI tests can submit an ordered file.
 * DONE Implement chain driver, step acceptance, retry, and completion verification

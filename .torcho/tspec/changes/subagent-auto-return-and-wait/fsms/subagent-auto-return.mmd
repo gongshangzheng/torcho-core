@@ -1,0 +1,28 @@
+%% tspec-fsm: mode=full target=subagent-auto-return
+stateDiagram-v2
+    direction TB
+    state "Turn delivery: Pending" as D_Pending
+    state "Turn delivery: LockedAwaiting" as D_LockedAwaiting
+    state "Turn delivery: LockedReady" as D_LockedReady
+    state "Turn delivery: ReleasedAwaiting" as D_ReleasedAwaiting
+    state "Turn delivery: BatchCommitted" as D_BatchCommitted
+    state "Turn delivery: IndividualCommitted" as D_IndividualCommitted
+    state "Turn delivery: Acknowledged" as D_Acknowledged
+    [*] --> D_Pending : TurnStarted [direct child and authorized parent]
+    D_Pending --> D_LockedAwaiting : WaitLocked [eligible current turn and result pending]
+    D_Pending --> D_LockedReady : WaitLocked [eligible current turn and result ready]
+    D_Pending --> D_IndividualCommitted : IndividualCommit [result ready and not locked]
+    D_LockedAwaiting --> D_LockedReady : ResultReady [same turn]
+    D_LockedReady --> D_BatchCommitted : WaitClosed [same batch with close reason all-ready or deadline] / include completed item
+    D_LockedAwaiting --> D_ReleasedAwaiting : WaitClosed [same batch with close reason deadline or cancellation] / include pending item only on deadline and release
+    D_LockedReady --> D_IndividualCommitted : WaitClosed [same batch with close reason cancellation] / commit individual intent
+    D_ReleasedAwaiting --> D_IndividualCommitted : ResultReady [same turn] / commit individual intent only
+    D_BatchCommitted --> D_Acknowledged : RecipientAck [trusted acknowledgement for same delivery key]
+    D_IndividualCommitted --> D_Acknowledged : RecipientAck [trusted acknowledgement for same delivery key]
+    D_Acknowledged --> [*] : Terminal / acceptance state preserved
+    note right of D_LockedAwaiting
+        Per-turn transitions share the batch key. A WaitClosed transaction with reason deadline commits ready members and releases awaiting members, then freezes both partitions atomically. Close reasons are mutually exclusive.
+    end note
+    note right of D_IndividualCommitted
+        Recovery retains the original intent and key. No acknowledgement implies no known receipt. Unlisted state-event pairs preserve state.
+    end note

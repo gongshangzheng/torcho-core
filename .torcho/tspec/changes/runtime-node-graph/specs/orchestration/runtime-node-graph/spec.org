@@ -78,10 +78,10 @@
 - *THEN* 事务失败且不落盘该边，读取端只返回已定义枚举值
 
 ** Requirement: Runtime graph read returns one persisted snapshot of selected nodes and edges
-守护进程 SHALL 提供只读 ~node.graph~ 操作，CLI SHALL 通过 ~torcho get <node_uuid> --graph~ 单次调用该操作。省略 ~node_uuid~ 时 SHALL 返回全部持久化节点与所有边；提供 ~node_uuid~ 时 SHALL 返回该节点的 ~spawned~ 祖先链、该节点及其全部 ~spawned~ 后代，以及两端都在所选节点集合内的全部类型化边。响应 SHALL 以稳定顺序包含每个节点的 ~node_uuid~、~handle~、~node_kind~、~title~、~summary~、~state~、~attempt~ 与 command 节点的执行结果视图，以及每条边的 ~edge_uuid~、~kind~、端点和来源时间。读取 MUST NOT 修改状态、触发边推导或包含所选集合之外的悬空端点；既有 ~torcho graph~ SHALL 保持 OpenSpec 任务图语义。
+守护进程 SHALL 提供只读 ~node.graph~，在认证主体的 Session 或 Worktree 范围读取完整可见因果切片。指定节点时读取其可见主父链与可见后代；只返回两端可见的边。授权投影不得泄露隐藏端点、命令正文或私有结果路径。响应稳定排序；既有 ~torcho graph~ 保持 OpenSpec 任务图语义。Core 235 定义 CLI 暴露，读取 MUST NOT 修改状态或推导边。
 
 *** Scenario: Reading a node returns its complete causal slice
-- *WHEN* 调用方读取某个有上游链和下游子树的 Node 运行时图
+- *WHEN* 调用方有权读取一个 Node 的完整上游链及下游子树并请求该图
 - *THEN* 一次读取返回从树根经该节点到全部后代的节点、其元数据与内部全部类型化边，且没有指向集合外的边端点
 
 *** Scenario: Graph read is side-effect free and does not infer missing edges
@@ -90,4 +90,32 @@
 
 *** Scenario: Existing OpenSpec graph command keeps its contract
 - *WHEN* 用户运行 ~torcho graph <change...>~ 读取 OpenSpec 变更图
-- *THEN* 命令仍调用既有 OpenSpec 图读取并返回原字段，运行时 Node 图只通过 ~node.graph~ / ~torcho get --graph~ 暴露
+- *THEN* 命令仍读取 OpenSpec 图并返回相应字段；运行时图由独立 ~node.graph~ 提供
+
+** Requirement: Graph slices resolve an authorized Session or Worktree root
+
+运行时图读取 SHALL 先从已认证主体解析 Session 视图根或授权 Worktree 根，再返回该范围内的因果切片。无根、跨域目标或不可解析根 SHALL 返回闭集拒绝。Worktree 图服务 MAY 按需打开授权检出，读取事务结束后 MUST 释放临时服务资源；主检出 MUST 保持受保护只读。
+
+*** Scenario: Session root scopes the first view
+
+- *WHEN* 主体请求其 Session 的图根
+- *THEN* 响应从该 Session 的授权执行树开始，不返回其他 Session 的根或私有端点
+
+*** Scenario: Unauthorized cross-worktree edge is omitted
+
+- *WHEN* 关联边一端属于调用者无权读取的 Worktree
+- *THEN* 响应省略跨域边及其私有端点；服务端记录授权裁决，读取不创建、挂接或修复主父边
+
+** Requirement: Causal and organizational trees remain separate
+
+~spawned~ 主父边 SHALL 表达执行因果；~Agent.parent_agent_uuid~ SHALL 表达可复用 Agent 的组织父子。读取视图 MUST 分别标识两类关系，MUST NOT 用组织树补主父边，也 MUST NOT 用因果边改变 Agent 复用资格。重启后持久图 SHALL 通过加载校验恢复同一根和边集合。
+
+*** Scenario: Reused Agent keeps its causal edge
+
+- *WHEN* 同一 Agent 承接新的 Node 尝试
+- *THEN* 新 Node 获得自己的执行因果主父边；Agent 的组织父指针不变
+
+*** Scenario: Restart restores the same graph slice
+
+- *WHEN* Core 重启后授权主体读取同一 Session 或 Worktree 根
+- *THEN* 根解析、主父边、关联边和节点集合与重启前持久事实一致

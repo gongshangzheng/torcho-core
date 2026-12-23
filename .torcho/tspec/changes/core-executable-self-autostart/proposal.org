@@ -1,0 +1,26 @@
+#+TITLE: 修复 Core 自启动解析错误目标
+#+LANGUAGE: zh-CN
+
+* Why
+
+自启动若从当前 shell、包装脚本或临时工作目录推导目标，可能启动错误二进制，甚至把测试构建当作生产 Core。
+
+* What Changes
+
+- 自启动目标只能来自当前已运行 Core 可执行文件的真实平台路径、bundle 安装记录或显式授权安装根；不使用 ~$PATH~ 查找、shell 别名、相对路径或当前目录推断。
+- 启动前校验同一 inode/签名/bundle identifier 与版本；不一致、不可读或权限不足显式失败。
+- 自启动输出目标、来源和版本；不静默切换目标。
+
+* Capabilities
+
+** New Capabilities
+
+- ~distribution/core-executable-selection~
+
+* Impact
+
+实施影响平台可执行解析、macOS bundle 边界、重启脚本契约和隔离启动测试。本轮不改脚本。
+
+* Open Questions
+
+多安装根并存时的优先级须所有者裁决。

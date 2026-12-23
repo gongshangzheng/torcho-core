@@ -1,0 +1,119 @@
+#+TITLE: Session and worktree execution root
+#+LANGUAGE: zh-CN
+
+* ADDED Requirements
+
+** Requirement: Session roots and main edges are closed
+
+Session SHALL 是执行树根并区分主父边与关联边。每个派生 Node SHALL 恰有一条可达主父边；关联边只能由已提交领域操作产生。启动加载 MUST NOT 保留孤点、环、重复主父或悬空边。
+
+*** Scenario: Restart rejects an orphan child
+
+- *WHEN* 重启后某个派生 Node 没有可达主父边
+- *THEN* Session 进入显式 Recovering 并保留证据；未获所有者批准时 MUST NOT 自动删除或挂到其他父项
+
+*** Scenario: Association does not replace parenthood
+
+- *WHEN* 验证、重试或接管创建跨子树关联边
+- *THEN* 原主父边不变；图视图把两类边分开呈现
+
+** Requirement: Git worktrees are registered once and protected by identity
+
+首次 dispatch SHALL 识别 Git 顶层、远端身份和 HEAD 后创建 Worktree；拒绝不写入，重放返回同一身份。主检出 SHALL 标记受保护，Core MUST NOT 提供删除或重置路径。
+
+*** Scenario: Refused registration writes nothing
+
+- *WHEN* Git 身份校验或保护边界失败
+- *THEN* dispatch 返回稳定拒绝、零 CoreStore 写入、零终端副作用；重试必须重新完整校验
+
+*** Scenario: Replay returns the registered worktree
+
+- *WHEN* 同一 ~(repo_id, top_level, remote_identity)~ 再次 dispatch
+- *THEN* 返回原 Worktree 和关联事实，不创建第二个登记或迁移记录
+
+*** Scenario: Explicit migration preserves identity and associations
+
+- *WHEN* 获批的迁移将既有 Workspace 记录转换为 Worktree
+- *THEN* Worktree 保留原身份及 Run、Agent、保护状态和租约引用；迁移完成后不存在并行可写的 Workspace 记录；未知身份或映射冲突拒绝切换
+
+** Requirement: Children inherit a strict permission and sandbox subset
+
+子项有效权限 SHALL 严格小于父项；自行扩权或超过父项可委派范围的请求 MUST 失败。受管 Shell 和受管 Agent SHALL 继承父项 OS 沙箱；可信策略缺失、解析失败或平台不支持时 MUST NOT 降级启动。
+
+*** Scenario: Missing sandbox policy refuses execution
+
+- *WHEN* 父项有沙箱而子项无法解析可信策略
+- *THEN* 派发返回类型化拒绝；没有 Shell、Agent、Run 或终端被创建
+
+** Requirement: A bound change provides an isolated personal work directory
+
+Core SHALL 为关联 Change 的 Agent 提供仅本人可写的 ~workspace/<agent-handle>/~，包括项目只读角色。该目录 SHALL 按绑定身份隔离，不得授予项目、其他个人目录、脚本或受验材料的额外写权，也不得作为可信验收输入。
+
+*** Scenario: Read-only agents can retain notes without changing the submission
+- *WHEN* 两个项目只读 Agent 绑定同一 Change，分别保存同名笔记，随后尝试通过别名写对方目录或验收脚本
+- *THEN* 双方各自保存成功，越界写入被拒绝，交付版本与签核资格不因个人笔记改变。未绑定 Change 时不分配该目录
+
+** Requirement: Downstream agents request a task-scoped write extension upstream
+
+下游 SHALL 能通过 ~authority~ 申请当前任务额外路径，由 Core 认证并路由到有权裁决的上游。待批 MUST NOT 改变写域。批准只授权一次增量变更，Core SHALL 在范围空闲或已按 ~orchestration/write-leases~ 获准并写，且有效委派链、任务版本及沙箱确认均满足时才提交；MUST NOT 抢占、改写准入快照或授予后续任务。
+
+*** Scenario: Approved extension applies to the current task only
+- *WHEN* 下游已持有 ~src/a~，申请 ~tests/a~，授权上游批准且沙箱确认，随后重放批准
+- *THEN* 待批时新增路径不可写，生效后本任务持有两处且版本只增加一次；任务结束后复用 Agent 不继承增量
+
+*** Scenario: Approval cannot override a conflicting or stale claim
+- *WHEN* 普通审批时其他 Agent 取得新增路径，或任意审批遇到任务结束、改绑、撤权、请求过期、上游拒绝、沙箱更新失败
+- *THEN* 申请不新增任何可写范围，不影响其他持有者；仅保留仍有效的原范围，更新结果未知时阻断新增写入直至核对
+
+*** Scenario: Forced approval follows a conflict on the same pending request
+- *WHEN* 普通批准遇到重叠，随后有权管理双方的上游对同一待批请求显式强制批准
+- *THEN* 首次返回冲突且请求仍待批；确认并写范围和沙箱后整组生效，双方保留写权。若提交前新增冲突对，则拒绝旧检查结果，不产生部分授权
+
+*** Scenario: Hard denial cannot be escalated through a write request
+- *WHEN* 只读 Verifier 申请受验文件写权，或请求命中硬禁止、自批、越界路径或超出上游可委派权限
+- *THEN* 拒绝且不生效；硬禁止不创建待批项，不唤醒上游
+
+** Requirement: Authority requests queue one reference for the authorized agent
+
+Core SHALL 以匹配的有效授权确定 ~waitOwner~。受理时 SHALL 同时提交待批申请、下游等待及返回点。Agent 的独立审批经 ~TaskQueue~ 排入唯一决策 Node 引用；若原队头正在等待该申请者，则由原队头处理同一关联决策。两者均通过 ~follow-up~ 交付。申请是唯一审批状态来源。Core MUST NOT 另发审批消息、允许客户端选择审批者或以排队代替授权。领取和裁决前 SHALL 重验状态、身份、授权、任务及绑定。
+
+*** Scenario: Busy approver receives a single durable reference
+- *WHEN* 上游正在执行其他工作，下游申请扩域，提交后重放请求并重启 Core
+- *THEN* 原工作继续，队列中只有一条原申请引用，轮到时按 ~follow-up~ 交付，不发 ~steer~；下游仍等待且无新增写权。人类裁决的申请只走人类入口
+
+*** Scenario: An obsolete approval reference grants nothing
+- *WHEN* 领取前或裁决前申请已处理、撤销、过期，或审批权、任务或绑定失效
+- *THEN* 跳过失效引用，拒绝迟到裁决，不泄露申请内容，不重复扩域或重复交付结果；普通写域冲突仍保留原待批申请供显式裁决
+
+** Requirement: Downward worktree grants are scoped and enforced
+
+Core SHALL 在派发时或对已有直属 Child 接收文件或目录的读、写授权，并检查主体、机器、Worktree、路径、操作、可再委派性和严格权限子集。写授权 SHALL 同时受 Task 写域和独占规则约束。授权 SHALL 由 Core 记录并强制，MUST NOT 因收到消息或路径而生效。运行中权限变更 SHALL 在受管沙箱确认后生效；无法安全缩权时 SHALL 拒绝更新或受控重启，MUST NOT 将未落实的缩权报告为生效。
+
+*** Scenario: Downward grants distinguish read and write
+
+- *WHEN* 父项授予直属 Child 一个只读目录及另一条写路径
+- *THEN* Child 可读已授权内容，只能在写授权与可用写域的交集内写入；消息中出现的其他路径不授予能力
+
+*** Scenario: An unsupported sandbox update does not report success
+
+- *WHEN* 活跃沙箱无法确认新的权限范围
+- *THEN* Core 返回明确拒绝或要求受控重启；撤销后不允许旧范围继续访问
+
+** Requirement: Parents access direct child worktree files without an additional grant
+
+Core SHALL 随直属 Child 绑定自动派生父 Agent 对受管 Worktree 工作文件的读写权限，包括未提交文件；解除绑定或撤权 SHALL 结束该能力。读取无需 Child 让出写域。写入 SHALL 检查主检出保护、任务写域及有效并写许可，冲突时返回可见双方和交集路径，MUST NOT 自动抢占。授权 SHALL 限于工作文件；路径、链接及实际文件对象 MUST NOT 越出授权边界，也不得访问共享 Git 元数据、会话私有文件或凭据。
+
+*** Scenario: Parent reads uncommitted files and writes after lease transfer
+
+- *WHEN* 分别在本地、远端通过同一 Worktree 文件入口操作直属 Child 的未提交文件
+- *THEN* 父项无需另行授权即可读取；Child 或其他执行者持有同一写域且无有效并写许可时写入被拒绝，释放或移交后写入成功
+
+*** Scenario: Unrelated child and stale bindings grant no access
+
+- *WHEN* 父项访问非直属 Child、工作树外文件，或访问已撤权、已改绑的旧 Worktree
+- *THEN* Core 按新的绑定和实际目标拒绝；返回结果不包含越界内容，已交付内容按既有结果交付语义记录
+
+*** Scenario: Linked paths cannot extend file authority
+
+- *WHEN* 请求路径引用授权工作文件范围外的目标
+- *THEN* Core 在目标机器拒绝读取或写入，且操作不改动该目标

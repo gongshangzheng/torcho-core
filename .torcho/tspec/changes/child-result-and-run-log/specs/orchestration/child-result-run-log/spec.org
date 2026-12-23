@@ -1,0 +1,55 @@
+#+TITLE: Child result and run log
+#+LANGUAGE: zh-CN
+
+* ADDED Requirements
+
+** Requirement: Child is an authorized projection without persistent truth
+
+Child SHALL 只投影调用者有权看到的直属 Agent/CMD。Agent 视图 SHALL 包含当前角色、状态和绑定 Worktree HEAD 首行，显示宽 48 列；CMD 视图 SHALL 给出两行、总计 120 列的脱敏尾部。MUST NOT 建立第二份 Agent/CMD 持久真源。
+
+*** Scenario: Agent child shows bounded HEAD facts
+
+- *WHEN* 父端列出有权看到的直属 Agent
+- *THEN* 每行包含角色、状态和 Worktree HEAD 首行，宽度不超过 48 列；缺失字段显式为空
+
+*** Scenario: CMD child redacts its bounded tail
+
+- *WHEN* 父端列出直属 CMD
+- *THEN* 每项最多两行、总计 120 列，凭证和密钥脱敏；完整内容只能通过授权结果路径读取
+
+** Requirement: CMD delivers a result and preserves interactive shells
+
+每次 CMD SHALL 在终态或显式 unknown 后交付结果。交互 Shell SHALL 保持存活。原生事件优先；受管 Shell 局部集成 MAY 使用，Agent hook 默认不注入。软中断、取消当前 Run 和退役空闲 Child SHALL 分开授权与记录。
+
+*** Scenario: Shell survives a completed command
+
+- *WHEN* 受管 Shell 中的 CMD 提交终态结果
+- *THEN* 结果交付父端，Shell 进程保持可用；后续命令使用新轮次身份
+
+*** Scenario: Interrupt actions remain distinct
+
+- *WHEN* 调用者分别请求软中断、取消 Run 或退役空闲 Child
+- *THEN* Core 分别校验目标状态并写入三个不同动作记录；一个动作 MUST NOT 隐式执行另一个
+
+** Requirement: Run result files are private, bounded and revocable
+
+每个 Run 尝试 SHALL 拥有 ~orchestration/roles-and-reports~ 定义的私有流结果文件；不完整 MUST 显式标明，默认保留 24 小时。短结果直接交付；本地长结果 SHALL 发布到父 Agent 专属只读目录并使用原生 Read。撤权 SHALL 先移除可见文件；已读内容保留已交付事实。远程小文件自动发布；大文件只给摘要、总行数和 Run 引用。
+
+*** Scenario: Revoked parent loses future access
+
+- *WHEN* 父端授权撤销
+- *THEN* Core 移除专属只读文件和访问路径；已交付记录保留，后续读取返回授权拒绝
+
+*** Scenario: Remote large result returns a reference
+
+- *WHEN* 远端结果超过 large 阈值
+- *THEN* 交付摘要、总行数、machine 和 Run 引用；不向模型暴露裸 HC 命令或无界正文
+
+** Requirement: Run log is resolved and bounded
+
+~torcho run log <handle>~ SHALL 先解析授权、Run 身份、machine 和分段文件，再复用 HC 分段能力。默认有界尾部；显式支持头、尾和区间。MUST NOT 提供 ~--full~，MUST NOT 绕过 Run 门禁直接打开文件。
+
+*** Scenario: Run log stays within authorization
+
+- *WHEN* 请求区间超出授权 Run 的文件范围
+- *THEN* 返回稳定范围错误和可读区间；无文件句柄、裸 HC 提示或越权内容

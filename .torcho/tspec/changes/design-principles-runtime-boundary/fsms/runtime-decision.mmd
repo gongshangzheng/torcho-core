@@ -1,0 +1,29 @@
+%% tspec-fsm: mode=full target=runtime-decision
+stateDiagram-v2
+    direction TB
+    state "Request: Classified" as R_Classified
+    state "Response: Facts" as R_Facts
+    state "Response: Candidate" as R_Candidate
+    state "Response: Missing Input" as R_Missing
+    state "Response: Authorized Action" as R_Authorized
+    state "Response: Authority Decision" as R_Authority
+    state "Response: Recovery Plan" as R_Recovery
+    state "Response: Refused" as R_Refused
+    [*] --> R_Classified : Authenticated request [principal and resource resolved]
+    R_Classified --> R_Facts : FactQuery [read-only projection]
+    R_Classified --> R_Candidate : ComplexJudgment [return evidence and options]
+    R_Classified --> R_Missing : ExternalInfoRequired [name human input]
+    R_Classified --> R_Authorized : AuthorizedDefault [policy and guards pass]
+    R_Classified --> R_Authority : AuthorityRequested [authority owner evaluates scope and state]
+    R_Classified --> R_Recovery : Recovery [state owner owns transition]
+    R_Classified --> R_Refused : GateOrShapeFailed [stable reason and next step]
+    R_Facts --> [*] : Terminal / no mutation
+    R_Candidate --> [*] : Terminal / caller chooses
+    R_Missing --> [*] : Terminal / wait for human input
+    R_Authorized --> [*] : Terminal / state transition persisted
+    R_Authority --> [*] : Terminal / authority decision only
+    R_Recovery --> [*] : Terminal / evidence retained
+    R_Refused --> [*] : Terminal / zero side effects
+    note right of R_Classified
+        Unlisted state-event pairs are rejected without mutation.
+    end note

@@ -1,0 +1,123 @@
+#+TITLE: Legacy Run acceptance scope
+
+* MODIFIED Requirements
+
+** Requirement: The daemon verifies a settled run by executing its declared acceptance commands
+
+The daemon SHALL execute declared commands for an observed, settled Run using legacy command acceptance only. It SHALL check HEAD and tracked cleanliness before execution and before the evidence write, record the captured HEAD, and perform command and Git I/O outside the state lock. Criterion Task Runs and verify assignments SHALL use ~orchestration/task-submit-verifier-runtime~ and MUST NOT enter this path.
+
+*** Scenario: A settled run with passing acceptance is verified
+- *WHEN* a legacy Run settles with proven exit and all declared commands pass with unchanged HEAD
+- *THEN* its evidence names the captured HEAD and the Run advances to ~Verified~
+
+*** Scenario: A failing command is recorded and parked
+- *WHEN* a legacy acceptance command fails or cannot start
+- *THEN* unsuccessful evidence records completion; ~NeedsAuthority~ names the command failure and ~evidence_not_recorded~ until explicit retry
+
+*** Scenario: A decide retry clears the recorded failure and re-queues once
+- *WHEN* an authorized person requests ~decide retry~ with a reason on that legacy verification park
+- *THEN* the existing attempt transition clears verification evidence and permits one pass; notifications alone cannot clear it
+
+*** Scenario: An empty acceptance set is recorded, never skipped
+- *WHEN* a legacy Run settles with an empty acceptance list
+- *THEN* unsuccessful completion time is recorded and the Run parks at ~NeedsAuthority~ with ~evidence_not_recorded~; notifications and restart do not repeat the pass
+
+*** Scenario: The commands run outside the state lock
+- *WHEN* the daemon executes a command or reads HEAD
+- *THEN* terminal operations proceed; only the evidence write and transition take the state lock
+
+*** Scenario: A command that cannot run or times out is a failure
+- *WHEN* a declared legacy command cannot start or times out
+- *THEN* the failure names the command and the Run is not verified
+
+*** Scenario: A moved head between capture and write refuses verification
+- *WHEN* legacy verification observes a changed branch HEAD before writing evidence
+- *THEN* unsuccessful completion is recorded; ~NeedsAuthority~ names ~evidence_commit_matches_head~ and both heads; only explicit retry permits another pass
+
+*** Scenario: Uncommitted tracked changes refuse verification
+- *WHEN* tracked files are staged or dirty before or after a legacy pass
+- *THEN* unsuccessful completion is recorded and ~NeedsAuthority~ names ~evidence_dirty_worktree~; untracked files alone do not block this legacy check
+
+*** Scenario: A decide accept on a verification park is refused
+- *WHEN* an operator requests ~decide accept~ on a legacy verification failure parked from ~Settled~
+- *THEN* ~illegal_transition~ names ~decide retry~ and ~decide abort~; state and evidence are unchanged
+
+** Requirement: The verify trigger scans at startup and consumes notifications without polling
+
+At startup and on ~Core.changed~, the legacy consumer SHALL select only Runs eligible for the settled command-acceptance requirement above, never Criterion or verify-assignment Runs. It SHALL enable its waiter before rechecking, deduplicate in-flight Run/attempt work and use the existing exec limit without polling. An unfinished pass SHALL NOT block another eligible Run with available capacity.
+
+*** Scenario: A settled record existing at startup is verified
+- *WHEN* startup finds an eligible legacy record settled but unrecorded without a notification
+- *THEN* startup selects the record and runs the acceptance commands
+
+*** Scenario: A finish between scan and wait is not lost
+- *WHEN* an eligible legacy Run settles between scan and wait
+- *THEN* the enabled notification wakes the consumer and the next scan selects the record
+
+*** Scenario: Draining continues until no executable record remains
+- *WHEN* one wake makes several legacy passes eligible
+- *THEN* the consumer drains eligible work before waiting, with no duplicate pass per selectable state
+
+*** Scenario: Slot exhaustion parks with an explicit recovery condition
+- *WHEN* legacy acceptance exec has no slot
+- *THEN* unsuccessful completion is recorded with the capacity reason; explicit authorized retry after capacity is available permits one pass
+
+*** Scenario: An unfinished pass does not block another record
+- *WHEN* one legacy acceptance command keeps running and another Run is eligible
+- *THEN* the second executes within available capacity without waiting for the first
+
+*** Scenario: A pass that completes wakes no repeat
+- *WHEN* the completed pass persists its outcome
+- *THEN* the record ceases to be selectable and its own save does not repeat the pass
+
+*** Scenario: Daemon stop during acceptance abandons without parking
+- *WHEN* the daemon stops during a legacy pass
+- *THEN* no failure park is written; the record stays settled and startup may select the incomplete pass
+
+*** Scenario: A persistence failure suppresses repeated runs for the same revision
+- *WHEN* persisting a legacy verification transition fails while settled
+- *THEN* suppression is keyed by Run attempt and revision until the revision changes or the daemon restarts
+
+** Requirement: A verified run needs both the exit fact and passed acceptance
+
+For legacy command acceptance, verification SHALL require the confirmed exit fact and passed declared commands. The clean bound Worktree and independent signer guards apply to both paths. Criterion Tasks SHALL follow ~orchestration/task-submit-verifier-runtime~ and the current trusted submission; report disposition changes no Run state.
+
+*** Scenario: Zero exit with failing acceptance is not verified
+- *WHEN* a legacy worker exits zero and a declared acceptance command fails
+- *THEN* the Run is not verified and the failing command and code are reported
+
+*** Scenario: Passing acceptance with no confirmed exit is not verified
+- *WHEN* legacy acceptance commands pass with unconfirmed terminal exit
+- *THEN* the Run is not verified and the missing exit fact is named
+
+*** Scenario: Dirty worktree or self verification blocks the transition
+- *WHEN* a Run has dirty files or the same driver and verifier tries to verify
+- *THEN* ~worktree_dirty~ or ~self_verification_denied~ refuses the transition
+
+*** Scenario: Reporting cannot verify a settled run
+- *WHEN* preserved disposition exists without passing acceptance
+- *THEN* the Run stays outside ~Verified~ and the acceptance blocker remains
+
+** Requirement: Verification evidence is produced once per attempt and never reused across attempts or restarts
+
+Legacy evidence SHALL belong to its Run/attempt and stand until explicit retry. After the HEAD check, successful evidence and Verify SHALL persist together; failure SHALL persist completion and the park. Startup selects only incomplete passes. Criterion Task completion SHALL use the current trusted submission and Run binding, without an attempt count or reuse of legacy command results.
+
+*** Scenario: A recorded attempt is not run twice
+- *WHEN* a legacy executor finds recorded evidence
+- *THEN* it skips the command pass until an explicit decision invalidates it
+
+*** Scenario: A moved head refuses the verify edge
+- *WHEN* recorded legacy evidence has a different HEAD from the bound workspace
+- *THEN* the Run parks with the named precondition and unsuccessful completion; stale evidence verifies nothing and explicit retry is required
+
+*** Scenario: A restart neither reruns nor reuses
+- *WHEN* a legacy Run restarts with completed evidence
+- *THEN* completed commands are not rerun and the record remains unchanged
+
+*** Scenario: Completed success and failure snapshots survive restart
+- *WHEN* a daemon restarts during or after a legacy acceptance pass
+- *THEN* the stored result is either a selectable interrupted legacy pass, a completed Verified snapshot, or a completed failure; completed passes do not rerun
+
+*** Scenario: A parked run is never verified by a raced write
+- *WHEN* a legacy pass attempts to write while the record is no longer ~Settled~
+- *THEN* it writes nothing and does not verify

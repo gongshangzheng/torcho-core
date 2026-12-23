@@ -1,0 +1,23 @@
+#+TITLE: Signoff independence and actual writers
+
+* MODIFIED Requirements
+
+** Requirement: Verifier principal must differ from driver
+
+Verification and signoff SHALL require nonempty trimmed driver and verifier principals that differ; missing principals MUST return ~invalid_params~ and equal principals MUST return ~self_verification_denied~. Actual writers of the delivery MUST NOT sign off even after switching work roles. The guard SHALL apply to acceptance and rejection and to both assigned and upstream authorized signers. Role or display labels alone grant no authority.
+
+*** Scenario: Self verification is denied
+- *WHEN* principal ~agent-1~ signs a task driven by itself
+- *THEN* ~self_verification_denied~ is returned and the Task does not complete
+
+*** Scenario: Independent verifier passes when the worktree is clean
+- *WHEN* an independent principal with valid signoff authority signs a clean delivery
+- *THEN* the guard checks pass
+
+*** Scenario: Missing principal is rejected as invalid parameters
+- *WHEN* driver or verifier principal is empty or whitespace
+- *THEN* ~invalid_params~ is returned without writing a verdict
+
+*** Scenario: Actual delivery writers cannot evade independence through a role switch
+- *WHEN* an actual writer or Executor later presents a Verifier or upstream role label, or edits materials directly
+- *THEN* the authenticated signoff is refused and no verdict is written, regardless of which authorized signoff path is used

@@ -1,0 +1,32 @@
+#+TITLE: doctor/barrier 收敛设计
+#+LANGUAGE: zh-CN
+
+* Context
+
+诊断可容忍 unknown，屏障必须显式处理 unknown。两者都应以快照决策，不在决策函数内探测。
+
+* Decisions
+
+** Doctor
+
+检查器只产生 ~CheckFact~。汇总器输出整体 ~healthy~、~degraded~ 或 ~unknown~。~unknown~ 不算 healthy。无写权限；建议动作含命令与授权要求，由调用者决定执行。
+
+** Barrier
+
+条件由状态、事件、计数器或超时闭集组成。决策函数对快照返回 ~met~/~unmet~/~unknown~。定时器到期整体返回 timeout，并逐项保留最后事实。条件间不存在隐式顺序。
+
+同步等待由 Core ~barrier.wait~ 负责。等待身份、已解析条件、截止时间及最近观察归 Core；超时结果不可改成成功。继续等待是新一次有期限的等待，可引用原条件集合，不能清除恢复屏障。实验前需确认条件语法和重启保留时长。
+
+现行清除位于 ~crates/herdr-core/src/cli/orch.rs~ 的 doctor 处理器。目标 CLI ~torcho barrier clear --reason <reason>~ 单次调用 Core ~barrier.clear~；后者重验已认证且脱离 Run 的协调者主体、机器范围及非空理由，再更新既有恢复屏障和审计记录。读取诊断或等待均不会调用它；旧 flag 无兼容别名。235 Core 引用本边界。
+
+** Output
+
+两者共享观察语义。~doctor~ 保留既有 JSON 顶层字段并新增汇总与检查项；~barrier.wait~ 返回条件分区。普通模式给短结论，逐项细节按 ~cli-json-diagnostic-convergence~ 和 235 Core 发现策略显式读取。
+
+* Risks / Trade-offs
+
+unknown 不放行会降低自动化成功率，但避免假同步。不提供修复自动执行。
+
+* Open Questions
+
+同步条件的序列化语法、等待记录的保留上限待裁决；清除既有恢复屏障不依赖该选型。

@@ -1,0 +1,41 @@
+#+TITLE: Terminal launch timeout and placement
+#+LANGUAGE: zh-CN
+
+* ADDED Requirements
+
+** Requirement: Launch success requires placement evidence
+
+终端启动 SHALL 在观察到可寻址终端、目标空间/标签匹配、父端匹配和初始快照后提交 ~launched~。超时、失败和未知 MUST NOT 伪造落位或父端证据。
+
+*** Scenario: Timeout does not invent an address
+
+- *WHEN* 超时前未观察到终端可寻址
+- *THEN* 结果 ~timeout~，已分配请求与目标保留，地址未知字段为空
+
+*** Scenario: Late launch is deduplicated
+
+- *WHEN* 超时后同一请求落位
+- *THEN* 迟到证据按请求 UUID 和观察身份去重追加；原 timeout 保持不变；对已 failed 或 unknown 的请求同样保留原结算
+
+** Requirement: Placement facts are explicit
+
+终端记录 SHALL 包含目标空间、标签、父端引用和地址来源。MUST NOT 用默认空间、列表顺序或文本猜测替代观察。
+
+*** Scenario: Wrong label is not placed
+
+- *WHEN* 终端出现在其他标签
+- *THEN* 该观察不证明落位，记录预期与观察标签；按真实证据结算失败、超时或未知
+
+** Requirement: Launch observations are bound to the request and program generation
+
+Core SHALL 记录请求 UUID、机器、Core 实例、可观察的程序代次、目标、时间及错误来源。拒绝或可确认失败的证据 SHALL 产生 ~failed~；期限到期且无结论产生 ~timeout~；观察源明确无法确认启动或落位产生 ~unknown~。旧进程、重用地址和传输错误 MUST NOT 当成新请求的成功证据。
+
+*** Scenario: A previous process cannot prove a new launch
+
+- *WHEN* 旧 Core 或旧程序实例在同一地址产生落位事件
+- *THEN* 保留代次不匹配的观察，新请求没有由该事件导出的成功或地址
+
+*** Scenario: Interrupted external storage preserves the observed boundary
+
+- *WHEN* 在外部卷读取或写入落位所需事实时返回 ~EINTR~，且无独立启动结论
+- *THEN* 记录中断阶段与最后可核对事实；若观察中止则为 unknown，若等待先到期则为 timeout；不归因于已启动、已退出或自动重派

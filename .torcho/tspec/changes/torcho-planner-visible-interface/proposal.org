@@ -3,84 +3,84 @@
 * Why
 
 用户要求：“planner 还应该有界面，而不是无界面。”用户希望 planner 作为长驻运行，
-默认能在 Herdr Desktop 中被看到并交互；当前 `torcho delegate` 默认 `--panel none`，
-且 `--panel` 的观察与主控含义没有连接到任何查看器或桌面挂载路径。本提案先核查
+默认能在 Herdr Desktop 中被看到并交互；当前 ~torcho delegate~ 默认 ~--panel none~，
+且 ~--panel~ 的观察与主控含义没有连接到任何查看器或桌面挂载路径。本提案先核查
 现状，再给出满足该要求的界面定义、角色默认、旧字段处理、权限与生命周期边界，
 以及实现阶段需要验证的范围。
 
-** 当前 `panel` 字段的真实语义
+** 当前 ~panel~ 字段的真实语义
 
-`crates/herdr-core/src/orchestration/run.rs:181-190` 定义 `Panel` 三值枚举：
-`none`（缺省 `NoPanel`）、`observe`、`lead`；同一文件 `run.rs:500-510` 将
-`panel` 存进 `Run` 记录。`crates/herdr-core/src/api/types/orchestration.rs:339-342`
-定义 `DelegateParams.panel`，帮助文本写明 `none (default), observe, or lead`；
-`crates/herdr-core/src/api/orchestration/delegate.rs:234-239` 只做参数解析与校验，
-`:560` 把结果写入运行记录。`crates/herdr-core/src/api/types/orchestration.rs:236-247`
-的 `RunView`、`crates/herdr-core/src/api/orchestration/mod.rs:115` 的读取返回、
-`crates/herdr-core/src/orchestration/docs.rs:62` 的文档输出和
-`schema/hc.openrpc.json:2581,2670,8052` 都只是原样暴露这个字段。
+~crates/herdr-core/src/orchestration/run.rs:181-190~ 定义 ~Panel~ 三值枚举：
+~none~（缺省 ~NoPanel~）、~observe~、~lead~；同一文件 ~run.rs:500-510~ 将
+~panel~ 存进 ~Run~ 记录。~crates/herdr-core/src/api/types/orchestration.rs:339-342~
+定义 ~DelegateParams.panel~，帮助文本写明 ~none (default), observe, or lead~；
+~crates/herdr-core/src/api/orchestration/delegate.rs:234-239~ 只做参数解析与校验，
+~:560~ 把结果写入运行记录。~crates/herdr-core/src/api/types/orchestration.rs:236-247~
+的 ~RunView~、~crates/herdr-core/src/api/orchestration/mod.rs:115~ 的读取返回、
+~crates/herdr-core/src/orchestration/docs.rs:62~ 的文档输出和
+~schema/hc.openrpc.json:2581,2670,8052~ 都只是原样暴露这个字段。
 
-这个字段没有到达任何界面动作。`crates/herdr-core/src/orchestration/run/hooks.rs:18-27`
-的 `spawn_flags` 由 `survival` 计算 `die_with_parent`，由 `panel == NoPanel` 计算
-`outside_panel`；`crates/herdr-core/src/api/orchestration/delegate.rs:702-731,744-752`
-取得这组标志后只使用 `die_with_parent`，`outside_panel` 在非测试代码中没有读取者
-（只在 `run/hooks.rs:269-282` 与 `orchestration/roles/tests.rs:245-252` 的断言
-中出现）。`crates/herdr-core/src/api/run.rs:12-20,152-217` 的终端启动路径没有
-`panel` 参数，也不登记查看器；查看器只在 `crates/herdr-core/src/api.rs:623-652`
-的 `terminal.attach` 以及 `crates/herdr-core/src/attach.rs:167-214` 的 `hc attach`
-连接存在期间创建。`orchestration/roles/tests.rs:449-505` 只证明 `panel none` 的
-终端没有查看器，并证明之后手动 `core.attach` 只增加一个临时查看器而不改变记录；
-没有测试证明 `observe` 或 `lead` 会挂载任何东西。
+这个字段没有到达任何界面动作。~crates/herdr-core/src/orchestration/run/hooks.rs:18-27~
+的 ~spawn_flags~ 由 ~survival~ 计算 ~die_with_parent~，由 ~panel == NoPanel~ 计算
+~outside_panel~；~crates/herdr-core/src/api/orchestration/delegate.rs:702-731,744-752~
+取得这组标志后只使用 ~die_with_parent~，~outside_panel~ 在非测试代码中没有读取者
+（只在 ~run/hooks.rs:269-282~ 与 ~orchestration/roles/tests.rs:245-252~ 的断言
+中出现）。~crates/herdr-core/src/api/run.rs:12-20,152-217~ 的终端启动路径没有
+~panel~ 参数，也不登记查看器；查看器只在 ~crates/herdr-core/src/api.rs:623-652~
+的 ~terminal.attach~ 以及 ~crates/herdr-core/src/attach.rs:167-214~ 的 ~hc attach~
+连接存在期间创建。~orchestration/roles/tests.rs:449-505~ 只证明 ~panel none~ 的
+终端没有查看器，并证明之后手动 ~core.attach~ 只增加一个临时查看器而不改变记录；
+没有测试证明 ~observe~ 或 ~lead~ 会挂载任何东西。
 
-现行规格把这一现状固定为契约。`.torcho/tspec/specs/orchestration/run-lifecycle/spec.org:495-511`
+现行规格把这一现状固定为契约。~.torcho/tspec/specs/orchestration/run-lifecycle/spec.org:495-511~
 的 Requirement “Panel is a recorded property and never a dispatch default” 规定
-每个记录携带三值 `panel`，缺省 `none`，`delegate` 不提供以非 `none` 默认启动面板的
-选项，且字段不进入租约决定、退出裁定或闸门。`crates/herdr-core/src/skill/supervision.md:161-166`
-和 `:233` 也向代理声明面板默认 `none`、之后可以再附加。实现提案要求时，需要修改
+每个记录携带三值 ~panel~，缺省 ~none~，~delegate~ 不提供以非 ~none~ 默认启动面板的
+选项，且字段不进入租约决定、退出裁定或闸门。~crates/herdr-core/src/skill/supervision.md:161-166~
+和 ~:233~ 也向代理声明面板默认 ~none~、之后可以再附加。实现提案要求时，需要修改
 这条规格，并把“界面”从记录字段转成可观测的桌面挂载。
 
 ** Herdr Desktop、侧栏与其它查看路径
 
-Herdr Desktop 是独立的桌面应用，读写自己的配置目录 `~/.config/herdr-app` 并管理
+Herdr Desktop 是独立的桌面应用，读写自己的配置目录 ~$HOME/.config/herdr-app~ 并管理
 空间、标签页与窗格；核心运行终端，桌面应用通过标签决定是否把核心终端放进窗口。
-安装版桌面应用指南 `~/.config/herdr-app/AGENTS.md:145-158` 说明：桌面应用给
-自己启动的终端写 `herdr.space=<id>` 与 `herdr.tab=<id>` 标签；带有这些标签的
-核心终端会出现在窗口里，即使终端来自手工 `hc run`；`herdr.tab` 选择标签页，
-省略时应用在该空间新建标签页。同一文档 `:164-171` 说明子代理是父代理通过
-`hc run` 启动、没有窗格、默认显示在父代理行下的 helper 子行，`terminal.peek`
-打开临时查看，`terminal.keep` 才给它一个窗格。
+安装版桌面应用指南 ~$HOME/.config/herdr-app/AGENTS.md:145-158~ 说明：桌面应用给
+自己启动的终端写 ~herdr.space=<id>~ 与 ~herdr.tab=<id>~ 标签；带有这些标签的
+核心终端会出现在窗口里，即使终端来自手工 ~hc run~；~herdr.tab~ 选择标签页，
+省略时应用在该空间新建标签页。同一文档 ~:164-171~ 说明子代理是父代理通过
+~hc run~ 启动、没有窗格、默认显示在父代理行下的 helper 子行，~terminal.peek~
+打开临时查看，~terminal.keep~ 才给它一个窗格。
 
-torcho 侧边栏包只读取 `torcho.role`、`torcho.perm`、`torcho.title`、`torcho.run`
-与父终端关系，不读取 `Panel` 或任何 `panel` 字段。
-`packaging/herdr-sidebar/mods/sheet-side-roles/roles-model.js:40-42` 按
-`labels["torcho.role"]`、窗格名前缀、终端名前缀的次序解析角色；
-`agents.js:334-337,450-504` 从 `agents()` 与 `terminals()` 组装列表并读取
-`torcho.title`；`PROVENANCE.md` 明确记录标签契约。
-`packaging/herdr-sidebar/layouts/main-roles.json:60,102,144,353` 的 `panel` 键
-描述布局面板的背景、圆角和面板容器，与 torcho 的 `Panel` 枚举无关。侧边栏条目
-可以提供角色、标题和 `terminal.peek`，但不会创建独立窗格，因此只属于被动列表。
+torcho 侧边栏包只读取 ~torcho.role~、~torcho.perm~、~torcho.title~、~torcho.run~
+与父终端关系，不读取 ~Panel~ 或任何 ~panel~ 字段。
+~packaging/herdr-sidebar/mods/sheet-side-roles/roles-model.js:40-42~ 按
+~labels["torcho.role"]~、窗格名前缀、终端名前缀的次序解析角色；
+~agents.js:334-337,450-504~ 从 ~agents()~ 与 ~terminals()~ 组装列表并读取
+~torcho.title~；~PROVENANCE.md~ 明确记录标签契约。
+~packaging/herdr-sidebar/layouts/main-roles.json:60,102,144,353~ 的 ~panel~ 键
+描述布局面板的背景、圆角和面板容器，与 torcho 的 ~Panel~ 枚举无关。侧边栏条目
+可以提供角色、标题和 ~terminal.peek~，但不会创建独立窗格，因此只属于被动列表。
 
 当前已安装的 0.1.23 生产状态可以直接验证这一点。只读命令显示：
 
-- `torcho --version` 与 `hc --version` 都为 `0.1.23`；`torcho delegate --help`
-  仍将 `--panel` 缺省写为 `none`。
-- `torcho ls --json` 列出了两条处于 `executing` 的 planner 运行（终端 `t2cq`、
-  `t2cs`，记录中 `panel` 为 `lead`），以及多条 `panel` 为 `observe` 的 worker
+- ~torcho --version~ 与 ~hc --version~ 都为 ~0.1.23~；~torcho delegate --help~
+  仍将 ~--panel~ 缺省写为 ~none~。
+- ~torcho ls --json~ 列出了两条处于 ~executing~ 的 planner 运行（终端 ~t2cq~、
+  ~t2cs~，记录中 ~panel~ 为 ~lead~），以及多条 ~panel~ 为 ~observe~ 的 worker
   运行。
-- `hc get t2cs`、`hc get t2cq` 与 `hc get t2d1` 的终端标签包含 `torcho.*`、
-  `herdr.seen`、`where`，不包含 `herdr.space` 或 `herdr.tab`；父终端 `t27k`
-  的标签包含 `herdr.space` 与 `herdr.tab`。
-- `herdr-app ls` 将这些 planner 与 worker 终端列在父终端 `t27k` 的
-  `sub_agents` 下，没有各自的窗格；它们只出现在父代理的 helper 子行中。
+- ~hc get t2cs~、~hc get t2cq~ 与 ~hc get t2d1~ 的终端标签包含 ~torcho.*~、
+  ~herdr.seen~、~where~，不包含 ~herdr.space~ 或 ~herdr.tab~；父终端 ~t27k~
+  的标签包含 ~herdr.space~ 与 ~herdr.tab~。
+- ~herdr-app ls~ 将这些 planner 与 worker 终端列在父终端 ~t27k~ 的
+  ~sub_agents~ 下，没有各自的窗格；它们只出现在父代理的 helper 子行中。
 
-因此 `--panel observe` 与 `--panel lead` 在生产 0.1.23 中没有产生独立界面，
-`panel` 字段、侧栏 helper 行与可交互窗格三者不能混为一谈。
+因此 ~--panel observe~ 与 ~--panel lead~ 在生产 0.1.23 中没有产生独立界面，
+~panel~ 字段、侧栏 helper 行与可交互窗格三者不能混为一谈。
 
 ** 结论
 
-用户要求 planner 有长驻且可交互观察的界面，现有 `Panel` 字段无法满足。核心拥有
+用户要求 planner 有长驻且可交互观察的界面，现有 ~Panel~ 字段无法满足。核心拥有
 终端与标签，Herdr Desktop 拥有空间、标签页与窗格；可复用的实际挂载入口是桌面
-应用的 `herdr.space` 标签契约；`Panel` 字段不属于界面挂载入口。提案把不生效的 `panel`
+应用的 ~herdr.space~ 标签契约；~Panel~ 字段不属于界面挂载入口。提案把不生效的 ~panel~
 三值字段移除，改为按工作角色决定是否在启动运行终端时附加桌面挂载标签，并在
 实现阶段用隔离核心测试与真实/隔离桌面验证分别证明标签写入和窗格出现。
 
@@ -89,37 +89,37 @@ torcho 侧边栏包只读取 `torcho.role`、`torcho.perm`、`torcho.title`、`t
 ** “有界面”的判定标准
 
 本提案把“有界面”限定为：运行终端在 Herdr Desktop 中成为可见、可聚焦、可输入、
-可滚动的独立终端，即 `herdr-app ls` 中该终端带有自己的 `pane` 并位于某个空间
-标签页的 `terminals` 列表里。可观测判据是 `herdr-app ls`/桌面窗口显示独立
-窗格或标签页，且桌面焦点命令（如 `herdr-app do agent.focus --terminal <t>`）
-能定位到它；仅出现在 `hc ls`、`torcho ls`、侧栏 helper 子行、`hc read` 输出
-或 `panel` 记录中，都不算独立界面。`hc attach` 与 `hc attach --observe` 是
+可滚动的独立终端，即 ~herdr-app ls~ 中该终端带有自己的 ~pane~ 并位于某个空间
+标签页的 ~terminals~ 列表里。可观测判据是 ~herdr-app ls~/桌面窗口显示独立
+窗格或标签页，且桌面焦点命令（如 ~herdr-app do agent.focus --terminal <t>~）
+能定位到它；仅出现在 ~hc ls~、~torcho ls~、侧栏 helper 子行、~hc read~ 输出
+或 ~panel~ 记录中，都不算独立界面。~hc attach~ 与 ~hc attach --observe~ 是
 连接期间存在的终端查看器，分别提供交互接管与只读观察，可作为手动查看路径，
 但不作为本提案声称的默认常驻界面。
 
 为避免再次声称不存在的面板，实现只承诺核心控制的部分与桌面应用验证的部分。
-核心承诺在终端启动时写入正确的 `herdr.space` 标签，并可通过 `hc get <run终端>`
+核心承诺在终端启动时写入正确的 ~herdr.space~ 标签，并可通过 ~hc get <run终端>~
 读取确认；核心不声称自己创建了桌面窗格，因为窗格布局属于 Herdr Desktop。
-桌面应用承诺读取该标签并挂载窗格；验收需要单独检查 `herdr-app ls`、`status`
+桌面应用承诺读取该标签并挂载窗格；验收需要单独检查 ~herdr-app ls~、~status~
 或窗口画面。核心测试只能证明标签和角色默认，不能替代桌面挂载验证；如果没有
 可用的桌面应用会话，文档与测试结果必须明确区分“标签已请求”与“窗格已出现”。
 
 ** 默认界面角色
 
 建议沿用现有工作角色生命周期分类决定默认界面，与
-`crates/herdr-core/src/orchestration/run/policy.rs:10-19` 的长驻角色集合一致：
+~crates/herdr-core/src/orchestration/run/policy.rs:10-19~ 的长驻角色集合一致：
 
 | 工作角色（准入时） | 默认生命周期 | 建议默认界面 |
 |---|---|---|
-| `planner`、`architect`、`coordinator` | `never`、`independent` | 在调用者的 Herdr Desktop 空间新建标签页 |
-| `executor`、`reviewer`、`explorer`、`tester`、`writer`、`researcher`、`worker` | `when_done`、`ephemeral_parent` | 不挂桌面窗格，保留侧栏 helper 子行与手动 `terminal.peek`/`terminal.keep` |
+| ~planner~、~architect~、~coordinator~ | ~never~、~independent~ | 在调用者的 Herdr Desktop 空间新建标签页 |
+| ~executor~、~reviewer~、~explorer~、~tester~、~writer~、~researcher~、~worker~ | ~when_done~、~ephemeral_parent~ | 不挂桌面窗格，保留侧栏 helper 子行与手动 ~terminal.peek~/~terminal.keep~ |
 
-用户明确点到 `planner`；`architect` 与 `coordinator` 在现有生命周期表中同属长驻
+用户明确点到 ~planner~；~architect~ 与 ~coordinator~ 在现有生命周期表中同属长驻
 角色，建议一并默认有界面，使默认规则与长驻分类保持一致。若主人希望只对
-`planner` 和 `architect` 默认可见，实现可在角色表上将 `coordinator` 排除，不需要
+~planner~ 和 ~architect~ 默认可见，实现可在角色表上将 ~coordinator~ 排除，不需要
 改变其它机制。默认值依据准入时的工作角色，不随 profile 降低权限而改变，也不随
-显式 `--survival` 或 `--reclaim-policy` 改变；这一点与现有生命周期默认值的口径
-一致（`supervision.md:183-190`、`run/policy.rs:10-18`）。
+显式 ~--survival~ 或 ~--reclaim-policy~ 改变；这一点与现有生命周期默认值的口径
+一致（~supervision.md:183-190~、~run/policy.rs:10-18~）。
 
 一次性角色默认为无窗格，避免每次 worker 派发都在用户窗口增加并立即关闭标签页；
 调试或演示时可以用显式覆盖让一次性角色有窗格。任何角色都可用显式覆盖关闭或
@@ -127,96 +127,96 @@ torcho 侧边栏包只读取 `torcho.role`、`torcho.perm`、`torcho.title`、`t
 
 ** 桌面挂载机制与依赖
 
-核心在启动运行终端前，读取调用者终端（`Run.parent_terminal` 或 `p.caller` 对应
-的本地核心终端记录）的 `herdr.space` 标签。若默认规则或显式覆盖要求有界面，且
-调用者终端带有 `herdr.space`，则给新运行终端的标签追加
-`herdr.space=<调用者空间 id>`，不复制 `herdr.tab`。安装版桌面指南说明缺少
-`herdr.tab` 时桌面应用会在该空间新建标签页；这样 planner 获得自己的标签页与
-窗格，不会与调用者当前标签页中的窗格争用同一个 `herdr.tab` id。运行终端原先的
-`torcho.role`、`torcho.perm`、`torcho.title`、`torcho.run` 标签、
-`crates/herdr-core/src/api/orchestration/role_mount.rs:41-48` 的标签集合以及父终端
+核心在启动运行终端前，读取调用者终端（~Run.parent_terminal~ 或 ~p.caller~ 对应
+的本地核心终端记录）的 ~herdr.space~ 标签。若默认规则或显式覆盖要求有界面，且
+调用者终端带有 ~herdr.space~，则给新运行终端的标签追加
+~herdr.space=<调用者空间 id>~，不复制 ~herdr.tab~。安装版桌面指南说明缺少
+~herdr.tab~ 时桌面应用会在该空间新建标签页；这样 planner 获得自己的标签页与
+窗格，不会与调用者当前标签页中的窗格争用同一个 ~herdr.tab~ id。运行终端原先的
+~torcho.role~、~torcho.perm~、~torcho.title~、~torcho.run~ 标签、
+~crates/herdr-core/src/api/orchestration/role_mount.rs:41-48~ 的标签集合以及父终端
 关系保持原样。
 
-调用者没有 `herdr.space` 的情形包括普通 shell 终端、远程机器上的调用者或桌面
-应用未纳管的终端。建议规则如下：`--window auto`（缺省）遇到没有桌面空间的
+调用者没有 ~herdr.space~ 的情形包括普通 shell 终端、远程机器上的调用者或桌面
+应用未纳管的终端。建议规则如下：~--window auto~（缺省）遇到没有桌面空间的
 调用者时，不伪造空间 id，按无窗格 helper 启动，并在文档中说明启动位置不在
-桌面窗口内；显式要求 `--window tab` 而调用者没有桌面空间时，在写入运行记录、
+桌面窗口内；显式要求 ~--window tab~ 而调用者没有桌面空间时，在写入运行记录、
 创建工作区或启动终端之前以类型化拒绝返回，命名调用者终端与缺少的
-`herdr.space` 标签。另一种可选方案是核心生成新空间 id 让桌面应用创建新空间，
+~herdr.space~ 标签。另一种可选方案是核心生成新空间 id 让桌面应用创建新空间，
 但这会改变用户当前桌面布局并在没有桌面应用时留下未消费标签，建议不在首版
 引入；若主人希望无桌面调用者也自动获得新空间，需要单独确认空间命名、清理
 和布局影响。
 
-本提案不新增核心到 Herdr Desktop 的控制 API，也不从核心调用 `herdr-app do`。
-实现依赖桌面应用已有的 `herdr.space`/`herdr.tab` 标签契约；当前安装版指南与
+本提案不新增核心到 Herdr Desktop 的控制 API，也不从核心调用 ~herdr-app do~。
+实现依赖桌面应用已有的 ~herdr.space~/~herdr.tab~ 标签契约；当前安装版指南与
 生产 0.1.23 观察都证明应用支持该契约。若以后需要在已有标签页中拆分窗格、指定
 焦点或查询桌面布局，需要调用 Herdr Desktop 自己的命令/接口，这超出核心的终端
 标签职责，应另立变更并说明跨应用依赖。
 
-** 移除旧 `panel` 字段与显式覆盖
+** 移除旧 ~panel~ 字段与显式覆盖
 
-建议删除 `Panel` 枚举、`Run.panel` 字段、`DelegateParams.panel`、`RunView.panel`、
-`spawn_flags.outside_panel` 以及对应的文档和 Schema 字段，不保留
-`none`/`observe`/`lead` 的旧取值映射，也不为旧运行记录补写字段。依据现有代码，
-`Run` 没有 `deny_unknown_fields` 容器属性，旧 `runs.json` 记录中的 `panel` 键在
+建议删除 ~Panel~ 枚举、~Run.panel~ 字段、~DelegateParams.panel~、~RunView.panel~、
+~spawn_flags.outside_panel~ 以及对应的文档和 Schema 字段，不保留
+~none~/~observe~/~lead~ 的旧取值映射，也不为旧运行记录补写字段。依据现有代码，
+~Run~ 没有 ~deny_unknown_fields~ 容器属性，旧 ~runs.json~ 记录中的 ~panel~ 键在
 反序列化时会被忽略，记录下次写回时自然消失；旧记录原本对三种值执行相同行为，
-因此不迁移不会改变任何历史运行的生命周期。旧命令行调用传入 `--panel` 会由
-clap 以未知参数拒绝；旧 RPC 客户端继续在请求中附带 `panel` 字段的情况不提供
+因此不迁移不会改变任何历史运行的生命周期。旧命令行调用传入 ~--panel~ 会由
+clap 以未知参数拒绝；旧 RPC 客户端继续在请求中附带 ~panel~ 字段的情况不提供
 别名或翻译，已发布 Schema 移除该字段。实现阶段应在旧记录加载测试中放入携带
-`panel` 的旧格式快照，确认加载成功且运行行为与去字段后的记录相同。
+~panel~ 的旧格式快照，确认加载成功且运行行为与去字段后的记录相同。
 
-界面覆盖使用新的显式参数，建议命名为 `--window`，取值 `auto`（缺省，按工作
-角色默认）、`tab`（强制在调用者桌面空间新建标签页）、`none`（强制不挂桌面
-标签，保留 helper 行为）。该参数只影响是否向运行终端标签写入 `herdr.space`，
-不写入 `Run` 记录，也不进入租约、闸门、退出裁定或验收条件；实际桌面状态由
-终端标签与 Herdr Desktop 的 `herdr-app ls` 观察。若不希望新增选项，也可以仅
+界面覆盖使用新的显式参数，建议命名为 ~--window~，取值 ~auto~（缺省，按工作
+角色默认）、~tab~（强制在调用者桌面空间新建标签页）、~none~（强制不挂桌面
+标签，保留 helper 行为）。该参数只影响是否向运行终端标签写入 ~herdr.space~，
+不写入 ~Run~ 记录，也不进入租约、闸门、退出裁定或验收条件；实际桌面状态由
+终端标签与 Herdr Desktop 的 ~herdr-app ls~ 观察。若不希望新增选项，也可以仅
 依赖角色默认；建议保留显式覆盖，以便一次性角色调试与长驻角色无界面运行。
 命名与是否保留显式覆盖列入待确认项。
 
 ** 权限、准入、租约与生命周期的边界
 
 界面挂载只追加一个供 Herdr Desktop 读取的布局标签，不改变
-`run_delegate` 的准入计划、写域冲突检查、运行锁、工作区创建/复用、写租约铸造
+~run_delegate~ 的准入计划、写域冲突检查、运行锁、工作区创建/复用、写租约铸造
 与获取、命令执行、退出观察、证据记录、验收命令执行、报告处置、孤儿接管或
-`workspace.merge` 等任何权限判定。`herdr.space` 标签不携带能力令牌，
-`TORCHO_LEASE_TOKEN`、`TORCHO_LEASE_GENERATION`、`TORCHO_*` 环境变量与
-`crates/herdr-core/src/api/orchestration/delegate.rs:706-710` 的注入路径保持不变；
-`herdr.space` 也不替代角色权限，不改变 `roles.rs`、`gate` 或 `Operation` 表。
+~workspace.merge~ 等任何权限判定。~herdr.space~ 标签不携带能力令牌，
+~TORCHO_LEASE_TOKEN~、~TORCHO_LEASE_GENERATION~、~TORCHO_*~ 环境变量与
+~crates/herdr-core/src/api/orchestration/delegate.rs:706-710~ 的注入路径保持不变；
+~herdr.space~ 也不替代角色权限，不改变 ~roles.rs~、~gate~ 或 ~Operation~ 表。
 
-终端是否可见不改变 `Survival`、`ReclaimPolicy`、`die_with_parent` 或
-`run/policy.rs` 的默认值；planner/architect/coordinator 继续是
-`never`/`independent` 长驻运行，一次性角色继续 `when_done`/`ephemeral_parent`。
+终端是否可见不改变 ~Survival~、~ReclaimPolicy~、~die_with_parent~ 或
+~run/policy.rs~ 的默认值；planner/architect/coordinator 继续是
+~never~/~independent~ 长驻运行，一次性角色继续 ~when_done~/~ephemeral_parent~。
 侧栏和桌面窗格中的键入、滚动、复制、聚焦与查看只作用于终端字节流，不授予合并、
 删除工作区、裁定运行或释放他人租约的能力。窗口关闭或窗格关闭仍通过桌面应用与
 核心现有的终端结束路径终止终端并触发既有退出观察；这是当前核心对本地终端
 结束的既有信任边界，本提案不新增此路径。实现阶段需要补充测试确认：带
-`herdr.space` 标签的运行与无标签运行在记录字段（除标签与终端地址外）、租约
-分类、退出裁定和验收证据上保持一致，并确认显式 `none`、默认 `auto`、显式
-`tab` 都不改变这些判定。桌面窗格内的交互不能替代 `torcho run.kill` 等角色
+~herdr.space~ 标签的运行与无标签运行在记录字段（除标签与终端地址外）、租约
+分类、退出裁定和验收证据上保持一致，并确认显式 ~none~、默认 ~auto~、显式
+~tab~ 都不改变这些判定。桌面窗格内的交互不能替代 ~torcho run.kill~ 等角色
 操作，相关文档需要提醒用户关闭标签页会结束该终端运行。
 
 ** 规格与实现影响
 
-需要修改的规格包括：`orchestration/run-lifecycle` 的 `Panel` 记录型要求改为
+需要修改的规格包括：~orchestration/run-lifecycle~ 的 ~Panel~ 记录型要求改为
 “界面由 Herdr Desktop 标签挂载、默认角色可见、标签不进入生命周期判定”；
-`orchestration/host-bridge` 的 `DelegateParams`/`RunView` 字段、CLI 帮助、Schema
-与错误语义更新；`role-profiles` 或 `roles-and-reports` 若继续列出角色默认行为，
+~orchestration/host-bridge~ 的 ~DelegateParams~/~RunView~ 字段、CLI 帮助、Schema
+与错误语义更新；~role-profiles~ 或 ~roles-and-reports~ 若继续列出角色默认行为，
 需要与默认界面表保持一致。规格增量、设计文档与任务清单在主人批准本提案后再写。
 
 实现阶段预计触及的文件包括：
-`crates/herdr-core/src/orchestration/run.rs`（删除 `Panel`/`Run.panel`）、
-`crates/herdr-core/src/orchestration/run/hooks.rs`（删除 `outside_panel`）、
-`crates/herdr-core/src/orchestration/run/policy.rs`（沿用或抽出长驻角色分类）、
-`crates/herdr-core/src/api/types/orchestration.rs`（替换参数与移除 `RunView.panel`）、
-`crates/herdr-core/src/api/orchestration/delegate.rs`（解析 `--window`、读取调用者
-`herdr.space`、在标签中附加桌面空间）、
-`crates/herdr-core/src/api/orchestration/role_mount.rs`（标签构造边界）、
-`crates/herdr-core/src/api/orchestration/mod.rs` 与
-`crates/herdr-core/src/orchestration/docs.rs`（移除旧字段输出）、
+~crates/herdr-core/src/orchestration/run.rs~（删除 ~Panel~/~Run.panel~）、
+~crates/herdr-core/src/orchestration/run/hooks.rs~（删除 ~outside_panel~）、
+~crates/herdr-core/src/orchestration/run/policy.rs~（沿用或抽出长驻角色分类）、
+~crates/herdr-core/src/api/types/orchestration.rs~（替换参数与移除 ~RunView.panel~）、
+~crates/herdr-core/src/api/orchestration/delegate.rs~（解析 ~--window~、读取调用者
+~herdr.space~、在标签中附加桌面空间）、
+~crates/herdr-core/src/api/orchestration/role_mount.rs~（标签构造边界）、
+~crates/herdr-core/src/api/orchestration/mod.rs~ 与
+~crates/herdr-core/src/orchestration/docs.rs~（移除旧字段输出）、
 相关单元测试与真实终端集成测试，以及重新生成的
-`schema/hc.openrpc.json` 和 `crates/herdr-core/src/skill/supervision.md`。
-`packaging/herdr-sidebar` 不需要改动，因为侧边栏已经按 `torcho.role` 与
-`torcho.title` 展示独立窗格中的终端，也按父关系展示无窗格 helper。
+~schema/hc.openrpc.json~ 和 ~crates/herdr-core/src/skill/supervision.md~。
+~packaging/herdr-sidebar~ 不需要改动，因为侧边栏已经按 ~torcho.role~ 与
+~torcho.title~ 展示独立窗格中的终端，也按父关系展示无窗格 helper。
 
 ** 验证范围
 
@@ -224,95 +224,95 @@ clap 以未知参数拒绝；旧 RPC 客户端继续在请求中附带 `panel` �
 core、不推送。实现阶段在主人批准后按以下层次验证：
 
 1. 核心单元与集成测试：真实 core 与真实 PTY、隔离会话与临时 XDG/state，
-   覆盖角色默认表、profile 降权、`--window auto|tab|none`、无桌面空间调用者、
-   `herdr.space` 标签复制且不复制 `herdr.tab`、旧记录携带 `panel` 的加载、旧 CLI
-   `--panel` 拒绝、Schema 重新生成检查，以及带标签与无标签运行在准入、租约、
+   覆盖角色默认表、profile 降权、~--window auto|tab|none~、无桌面空间调用者、
+   ~herdr.space~ 标签复制且不复制 ~herdr.tab~、旧记录携带 ~panel~ 的加载、旧 CLI
+   ~--panel~ 拒绝、Schema 重新生成检查，以及带标签与无标签运行在准入、租约、
    生命周期、退出裁定和验收证据上的一致性。
 2. 真实桌面验证：使用隔离的 Herdr Desktop 配置与会话打开真实窗口，检查
    planner/architect/coordinator 默认出现独立标签页/窗格，一次性角色只出现在
-   侧栏 helper 子行，`--window none` 抑制长驻角色界面，`--window tab` 让一次性
-   角色出现，父终端无桌面空间时的拒绝或 helper 行为，并通过 `herdr-app ls`、
-   `herdr-app status` 与窗口截图确认。该验证依赖桌面应用已安装且可启动；
+   侧栏 helper 子行，~--window none~ 抑制长驻角色界面，~--window tab~ 让一次性
+   角色出现，父终端无桌面空间时的拒绝或 helper 行为，并通过 ~herdr-app ls~、
+   ~herdr-app status~ 与窗口截图确认。该验证依赖桌面应用已安装且可启动；
    仅核心测试不能证明窗格实际出现。
-3. 生产验收只在主人批准安装之后进行只读检查，例如 `torcho ls --json` 不再
-   暴露旧 `panel`、`hc get` 显示新运行终端的 `herdr.space` 标签、
-   `herdr-app ls` 显示独立窗格；本提案不执行这些安装或重启步骤。
+3. 生产验收只在主人批准安装之后进行只读检查，例如 ~torcho ls --json~ 不再
+   暴露旧 ~panel~、~hc get~ 显示新运行终端的 ~herdr.space~ 标签、
+   ~herdr-app ls~ 显示独立窗格；本提案不执行这些安装或重启步骤。
 
 ** 与在途工作项 97、99、104 的关系
 
 当前工作树中与本提案有交叉的在途项如下：
 
-- 工作项 97：分支 `gongshangzheng/feat-native-swarm`，工作树 `conger`，提交
-  `267be8d`，新增 swarm 操作与 `swarm` 规格，修改 `roles.rs`、
-  `cli/role.rs`、`cli_docs.rs`、`role_cli.rs`、`supervision.md` 与 skill 测试。
-- 工作项 99：分支 `gongshangzheng/openspec-torcho-read-send`，工作树 `wolffish`，
-  提交 `5e817da`，新增 `run.send` 终端 IO，修改 `api.rs`、
-  `api/types/orchestration.rs`、`cli/orch.rs`、`cli/role.rs`、`roles.rs`、
-  `supervision.md`、`boundaries.org`、`lifecycle-and-rounds.md`、Schema 文件与
+- 工作项 97：分支 ~gongshangzheng/feat-native-swarm~，工作树 ~conger~，提交
+  ~267be8d~，新增 swarm 操作与 ~swarm~ 规格，修改 ~roles.rs~、
+  ~cli/role.rs~、~cli_docs.rs~、~role_cli.rs~、~supervision.md~ 与 skill 测试。
+- 工作项 99：分支 ~gongshangzheng/openspec-torcho-read-send~，工作树 ~wolffish~，
+  提交 ~5e817da~，新增 ~run.send~ 终端 IO，修改 ~api.rs~、
+  ~api/types/orchestration.rs~、~cli/orch.rs~、~cli/role.rs~、~roles.rs~、
+  ~supervision.md~、~boundaries.org~、~lifecycle-and-rounds.md~、Schema 文件与
   规格。
-- 工作项 104：分支 `gongshangzheng/feat-planner-dispatch-openspec`，工作树
-  `milkfish`，提案提交 `25cb226`，计划修改 `delegate.rs`、`roles.rs` 权限与
-  调用身份、gate、`cli/orch.rs`、`cli/role.rs`、`role_cli.rs` 与监督手册。
+- 工作项 104：分支 ~gongshangzheng/feat-planner-dispatch-openspec~，工作树
+  ~milkfish~，提案提交 ~25cb226~，计划修改 ~delegate.rs~、~roles.rs~ 权限与
+  调用身份、gate、~cli/orch.rs~、~cli/role.rs~、~role_cli.rs~ 与监督手册。
 
-这些变更与 103 在 `api/types/orchestration.rs`、Schema、`delegate.rs`、
-`supervision.md`、skill/CLI 测试和角色说明文件上重叠。建议先让 103 的提案
-（仅本 `proposal.org` 与 `.openspec.yaml`）独立合入；代码实现顺序按 104 提案
+这些变更与 103 在 ~api/types/orchestration.rs~、Schema、~delegate.rs~、
+~supervision.md~、skill/CLI 测试和角色说明文件上重叠。建议先让 103 的提案
+（仅本 ~proposal.org~ 与 ~.openspec.yaml~）独立合入；代码实现顺序按 104 提案
 已记录的次序执行：先合入 99 与 97 的代码分支并保留双方新增操作与测试，再
 rebase 104 的实现并补全其角色/权限与子角色边界，最后把 103 的实现 rebase 到
-该基线。103 在实现时只叠加 `--window` 与桌面空间标签逻辑，保留 104 的角色
+该基线。103 在实现时只叠加 ~--window~ 与桌面空间标签逻辑，保留 104 的角色
 判定和 97/99 的新增操作，不修改操作权限表；Schema 在所有字段变更完成后统一
-重新生成，`supervision.md`/skill 测试冲突在最后一并合并。若主人决定先实现
+重新生成，~supervision.md~/skill 测试冲突在最后一并合并。若主人决定先实现
 103，则 104 需要在本提案实现后 rebase，并保留桌面标签字段与默认规则。
 
 * Capabilities
 
 ** Modified Capabilities
 
-- `orchestration/run-lifecycle`：将原“Panel is a recorded property and never a
+- ~orchestration/run-lifecycle~：将原“Panel is a recorded property and never a
   dispatch default”要求替换为界面挂载要求；默认界面按工作角色长驻分类决定，
-  挂载标签不进入准入、租约、退出裁定或验收判定；移除旧 `panel` 三值字段。
-- `orchestration/host-bridge`：`torcho delegate` 新增 `--window auto|tab|none`
-  与对应的桌面空间标签语义，`DelegateParams`/`RunView` 字段与 OpenRPC Schema
-  更新，移除旧 `--panel` 表面。
-- `orchestration/role-profiles`：在终端标签契约中补充可选 `herdr.space` 标签，
-  固定只复制调用者空间、不复制 `herdr.tab`，并保持原有 `torcho.*` 标签与父终端
+  挂载标签不进入准入、租约、退出裁定或验收判定；移除旧 ~panel~ 三值字段。
+- ~orchestration/host-bridge~：~torcho delegate~ 新增 ~--window auto|tab|none~
+  与对应的桌面空间标签语义，~DelegateParams~/~RunView~ 字段与 OpenRPC Schema
+  更新，移除旧 ~--panel~ 表面。
+- ~orchestration/role-profiles~：在终端标签契约中补充可选 ~herdr.space~ 标签，
+  固定只复制调用者空间、不复制 ~herdr.tab~，并保持原有 ~torcho.*~ 标签与父终端
   继承。
-- `orchestration/roles-and-reports`：移除重复的旧 `Panel` 要求，记录默认桌面可见性
+- ~orchestration/roles-and-reports~：移除重复的旧 ~Panel~ 要求，记录默认桌面可见性
   按工作角色长驻分类决定，profile 降权与生命周期显式覆盖不改变默认可见性。
 
 * Impact
 
 用户会看到 planner/architect/coordinator 的委托运行默认出现在调用者所在的
 Herdr Desktop 空间的新标签页中，可像普通终端一样聚焦、输入、滚动和关闭；一次性
-角色保持侧栏 helper 子行，直到用户显式要求界面。`torcho delegate --help` 与
-`torcho ls`/`torcho get` 输出移除旧的 `panel` 字段，Schema 随之更新。旧运行
-记录中的 `panel` 键被忽略并在下次写回时消失，不保留旧值映射；旧 `--panel`
+角色保持侧栏 helper 子行，直到用户显式要求界面。~torcho delegate --help~ 与
+~torcho ls~/~torcho get~ 输出移除旧的 ~panel~ 字段，Schema 随之更新。旧运行
+记录中的 ~panel~ 键被忽略并在下次写回时消失，不保留旧值映射；旧 ~--panel~
 命令行参数被拒绝。
 
 权限、准入、写租约、多代理隔离、工作区合并流程和验收证据保持原路径。核心只
-负责附加 `herdr.space` 标签，实际窗格由 Herdr Desktop 依据其标签契约创建，
+负责附加 ~herdr.space~ 标签，实际窗格由 Herdr Desktop 依据其标签契约创建，
 因此完整验收需要真实或隔离的桌面应用；无桌面窗口的调用者不会得到伪称的界面，
 默认规则按提案建议处理，显式请求在缺少桌面空间时拒绝。真实 GUI 验收和已安装
 0.1.23 桌面应用的行为核实不能在无界面的纯核心测试中完成。
 
 * Approval
 
-本阶段只建立 OpenSpec 变更提案，不写 `design.org`、规格增量、`tasks.org` 或
+本阶段只建立 OpenSpec 变更提案，不写 ~design.org~、规格增量、~tasks.org~ 或
 实现代码，不运行 Cargo，不修改已安装 CLI、skill、桌面应用或生产 core，不推送。
 进入设计前请主人确认以下取舍：
 
-1. 默认可见角色范围是否采用长驻角色集合 `planner`、`architect`、`coordinator`，
-   或收窄为 `planner` 与 `architect`（用户只点名 planner）。
+1. 默认可见角色范围是否采用长驻角色集合 ~planner~、~architect~、~coordinator~，
+   或收窄为 ~planner~ 与 ~architect~（用户只点名 planner）。
 2. “有界面”是否定义为 Herdr Desktop 中带独立窗格的可交互标签页，侧栏 helper
-   子行与 `hc attach --observe` 不单独算默认界面；是否接受不由核心创建窗格、
-   只通过 `herdr.space` 标签依赖桌面应用挂载。
-3. 是否同意删除旧 `Panel` 枚举、`Run.panel`、`--panel` 与 Schema 字段，不保留
-   `none`/`observe`/`lead` 兼容映射；新显式覆盖是否采用 `--window auto|tab|none`
+   子行与 ~hc attach --observe~ 不单独算默认界面；是否接受不由核心创建窗格、
+   只通过 ~herdr.space~ 标签依赖桌面应用挂载。
+3. 是否同意删除旧 ~Panel~ 枚举、~Run.panel~、~--panel~ 与 Schema 字段，不保留
+   ~none~/~observe~/~lead~ 兼容映射；新显式覆盖是否采用 ~--window auto|tab|none~
    及该命名，或仅保留角色默认。
-4. 调用者没有 `herdr.space` 时的行为：默认 `auto` 按无窗格启动、显式 `tab` 在
+4. 调用者没有 ~herdr.space~ 时的行为：默认 ~auto~ 按无窗格启动、显式 ~tab~ 在
    写入任何记录前拒绝；或采用生成新空间 id 让桌面应用创建空间（需额外确认
    布局与清理影响）。
 5. 是否接受桌面标签页关闭会沿既有终端结束路径结束长驻运行；若需要在关闭前
-   强制走 `run.kill` 角色权限或确认对话框，需要额外设计，不在本提案默认范围内。
+   强制走 ~run.kill~ 角色权限或确认对话框，需要额外设计，不在本提案默认范围内。
 6. 实现与验证顺序是否按 99、97、104、103 合并，并在隔离 Herdr Desktop 中进行
    真实窗格验证；真实 GUI 验证可能需要主人操作或另外批准隔离桌面测试环境。

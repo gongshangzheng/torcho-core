@@ -1,0 +1,27 @@
+#+TITLE: 批量成功原子绑定真实终端、父端与身份观测
+#+LANGUAGE: zh-CN
+
+* Why
+
+批量派发成功后，调用方需要同时知道真实终端地址、父代理、Run/Node/Agent 身份、能力摘要和只读观测入口。若批次部分成功，把失败项或启动结果未知项写成成功视图会制造不可核查的假终端与假父子关系。
+
+* What Changes
+
+- 批量项只有观察到真实终端可用、父端可解析、三类 UUID 唯一、能力摘要与授权一致后，才在同一个 CoreStore 事务中提交成功绑定与可观测记录。
+- 失败项提交失败原因与已完成的前置证据；启动结果未知项提交 ~unknown~，记录已分配身份但 MUST NOT 标记成功、伪造终端地址或补默认父端。
+- 同一请求重放返回原批次快照；不重写已提交终态，不重发成功副作用。
+- 批次视图按项返回 ~bound~、~failed~、~unknown~ 三类状态、真实地址和观测句柄；部分成功不升格为整批成功。
+
+* Capabilities
+
+** New Capabilities
+
+- ~orchestration/batch-terminal-binding~
+
+* Impact
+
+实施涉及 ~crates/herdr-core/src/api/orchestration/batch_dispatch.rs~、CoreStore 快照事务、批量读视图、RPC schema、CLI/技能输出和真实 PTY 集成测试。设计阶段不修改实现，不运行构建。
+
+* Open Questions
+
+未知终态进入失败的等待窗口、重试策略和上限须所有者在实现前裁决。

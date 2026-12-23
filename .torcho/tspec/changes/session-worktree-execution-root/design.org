@@ -1,0 +1,96 @@
+#+TITLE: Session 与 Worktree 设计
+#+LANGUAGE: zh-CN
+
+* Context
+
+Session 表达执行因果；Worktree 表达检出与保护边界；组织父子表达 Agent 可复用关系。三者可以引用同一 UUID，但不能互换状态语义。
+
+* Decisions
+
+** Session tree
+
+Session 持有树根和关联边索引。主父边由派发事务写入；关联边由验证、重试、接管、依赖或交接的领域操作写入。加载时每个派生节点必须有恰好一条可达主父边；缺失、环、重复主父或悬空边使启动 fail closed。
+
+Session 聚合执行主树；Node 拥有工作生命周期，Run 记录单次尝试，Agent 可复用。Turn 是可独立交付的 Agent 轮次，CMD 是一次受管命令，Shell 的寿命可长于 CMD。Group 只表达关联与授权作用域，不改变执行父边或工作树的所有关系。首次派发复用 ~dispatch-first-repo~ 的准入及校验；身份归 Worktree 的转换只在获批后一次性应用。
+
+** Worktree identity
+
+首次 dispatch 用 ~git rev-parse --show-toplevel~、remote URL、HEAD 和身份校验建立 Worktree。主检出标记 ~protected~，拒绝删除、重置或未授权写。已登记 ~(repo_id, top_level, remote_identity)~ 重放返回原 Worktree；拒绝不写占位记录。
+
+** Workspace replacement and operations
+
+~orchestration/workspace-management~ 的同名后继需求保留记录字段和 generation 的语义。显式获批迁移在一次切换中建立 ~workspace_id~ 对 Worktree 身份的一对一映射；保留 generation、记录路径及依赖关联，身份相同的引用随切换重绑。新状态只读写 Worktree；残留旧文件可留作恢复证据，不参与运行时查找。旧表不可读、关系悬空或映射歧义时保留原证据，保持恢复门禁，不用空表继续运行。
+
+规格按 ~baseline-specs-sync~ → ~session-worktree-execution-root~ 应用。前置同步 MODIFIES ~Corrupted workspace table fails closed~；本包对同名条目的完整 MODIFIED 是最终文本，反向应用会恢复过宽的缺表初始化条件。最终条目保留原位证据、无备份别名、具名 ~unavailable~、doctor 和恢复屏障，将空初始化限定于可证实的新状态。保留四个既有场景名，区分 Worktree 加载和遗留表迁移，并单列已有引用时的拒绝。~orchestration/single-core-daemon~ 的 ~Legacy table files and format mismatches fail closed~ 继续适用：遗留数据仅在显式获批切换中作为输入；常规启动遇到旧格式仍拒绝并停留在恢复屏障。
+
+保留机器 ~workspace.*~ 入口及其既有线字段，供兼容机器调用定位同一 Worktree，例如 ~workspace_id~ 是现有 RPC 的身份字段，不是另一实体。已释放接口不以双存储实现。授权主体仍可执行既有创建、读取、预检、合并和删除操作；合并与删除继续遵循原串行化、目标分支及预检门。主检出受保护。235 Core 维护模型命令；预检的事实集合、结果和恢复拒绝由 ~workspace-empty-preflight-machine-guard~ 单独定义。
+
+** Shared checkout and write domains
+
+根派发按 Git 身份确定检出。下游只继承派发者当前 Worktree 的身份和代际。fork 复制会话上下文，不复制检出；复用目标必须已绑定同树。第二个 Agent 加入不改变 Worktree 代际。绑定记录按 Agent 区分，任何存活绑定仍阻止回收。父节点统计自己和后代有权查看的 Worktree 时按身份去重；直属子代理数只看下一层。
+
+派发项用 ~claim.files~ 表示本次占用，单项命令用可重复的 ~--files~。关联 Task 的声明给出初始范围，显式传入的范围只能收窄。无声明且无可解析 Task 范围时项目只读；无效声明直接拒绝。整树声明与同树任一非空写域冲突。文件许可是可委派的上限，写域是本任务实际使用的范围；上游有权委派某目录，不代表它正在占用整个目录。未持有范围的直接写入也需先通过同一占用检查。
+
+Core 在目标机器按路径段规范化，比较实际文件对象及模式覆盖集合。相同文件、目录和后代、链接别名及相交模式默认冲突；~src/a~ 与 ~src/ab~ 可并行。一次准入比较同批及已有占用，包含父级、其他会话、受管 CMD 和结果未知的执行者。检查与登记使用同一 CoreStore 快照条件提交。代理退出或任务结束只释放已确认停止写入的那份占用，状态未知时保留至恢复核对。共享检出不改变独立验收和干净工作树要求。
+
+** 同树派发的初始授权
+
+父项提交 ~--files~、~claim.files~ 或选择带明确写域的 Task，就是对本任务初始写域的委派。Core 以父项当前可再委派权限、子项角色、显式授权上限及 Task 约束校验整个范围。越界时拒绝，不静默截短。没有单独的 ~--grant-write~ 时仍可授予这组路径；单独的文件授权不能替代写域。Core 在同一准入提交中登记授权与占用，排队时不提前放行，启动前复核，沙箱确认后即可写。域内写入不创建 ~needs_authority~、审批 Node 或重复的任务占用，不与自身冲突。重放不重复授权，撤权或更换任务后不可沿用。
+
+例如父项有权委派 ~src/~，但只占用 ~src/video.rs~。子项受派写 ~src/audio.rs~ 后可直接写，父项仍可读该文件，写该文件须等释放或已获并写许可。若父项已占用整个 ~src/~，则在派发时报告真实冲突；保留原占用，不自动移交，不将冲突转为子项二次申请。扩大到 ~tests/audio.rs~ 才需要申请增量。
+
+** Change 个人工作目录
+
+对已认证且绑定 Change 的 Agent，Core 按 Change 与 Agent 身份隔离 ~<change>/workspace/<agent-handle>/~，短名仅供展示和定位。即使项目只读也可在该目录保存个人材料。该能力由受管存储提供，受当前绑定与沙箱约束，不扩张项目写域；改名、同名复用或链接不得访问他人目录。无 Change 的 Prompt 不创建目录，也无需提交文件。
+
+个人目录与交付物、验收脚本、Evidence 及共享元数据隔离，不把个人笔记当成交付写入或验收依据。受管目录须与交付树的干净检查隔离，不能通过忽略任意项目路径放宽验收。只有获授权的 tspec 操作可经受信服务更新任务记录，无须给每个 Agent 整份 ~tasks.org~ 的直接写权。
+
+** Write conflicts and explicit overlap
+
+Core 先检查授权、绑定、路径、沙箱与独占资源，再枚举本次申请涉及的全部冲突对。以双方任务身份和规范化交集去重，对外按可见 Agent 句柄或尚未创建的派发项标识呈现。目录和文件相交取文件，目录相交取较小目录。拒绝及强制成功都返回可见冲突清单。无法确认对象、存量占用状态或交集时保守拒绝，报告可见声明与不确定性，不伪造具体文件。
+
+单项 ~dispatch --force~ 或扩域 ~authority approve <request_id> --force~ 仅豁免写域互斥。已有占用与新项相交时看新项的标志；同批两个新项相交时两项均须声明 ~force: true~。所有冲突对都须由有权管理双方写域的上游操作；缺一项则整个准入单元不提交。下游不能自批。原调用者的文件读写权本身不授予此管理权。
+
+在同一提交中记录 Worktree 身份和代际、双方当前任务、交集及批准主体，随有效占用核验。原持有者保留范围，双方均能写入获准交集，Core 不解决覆盖冲突。第三个任务、路径扩大或任务更替须重新检查。提交前若出现新持有者或交集扩大，返回更新的冲突清单，不沿用先前检查结果。准入前拒绝不写派发幂等记录，可用原键加 ~--force~ 重试；提交后 ~force~ 属于请求指纹，重放同一结果，不得变更已提交请求。
+
+重叠成立或解除后，按每对任务、交集和实际变更，经 ~MessageQueue~ 以 ~steer~ 分别向双方发送一次事实消息。示例：写域重叠：你与 amber-owl 均可写入 src/audio.rs。对方释放时：写域重叠解除：amber-owl 已释放 src/audio.rs。对释放方按其自身视角陈述；撤权时按实际原因陈述。投递前复核可见性；不泄露隐藏主体、路径或数量。无独立唤醒、操作建议或自动重派。拒绝、回滚、重放以及未改变重叠关系的写入不产生通知。
+
+** Upstream scope request
+
+下游申请新增相对路径，Core 从凭据确定申请者、活动任务和检出，沿父链定位有裁决权的上游。请求绑定原写域版本、权限代际和增量摘要；没有裁决者或命中 ~deny~ 时直接拒绝。沿用 ~needs_authority~，待批不改变原范围。批准只允许执行一次精确的扩域操作；原派发快照不改，当前任务的有效范围单独按版本更新。不能借上级审批跳过直属父项的委派上限。只读 Verifier 不得通过此入口获得受验文件写权。
+
+批准时重验上下游身份、活动任务、绑定、权限链、主检出保护与范围冲突。普通批准遇到冲突或强制者无权管理双方时拒绝本次操作，申请仍为 ~Pending~，可对同一申请显式裁决。显式驳回、过期或绑定失效才关闭待批申请。范围空闲或显式并写检查通过时先预留增量，保留已有写权；目标沙箱确认后复核版本、预留与重叠对并一次提交。确认前不允许使用新增范围。无法安全更新时停止或隔离目标；确认旧策略恢复前不释放不确定的占用。撤权优先，已失效授权不得恢复。处理结果按请求标识重放，不重复扩域。~fsms/write-scope-request.mmd~ 只描述一次申请，未列出的操作拒绝，终态保留审计。
+
+** 审批工作项
+
+Core 按 ~torcho-authority-and-permissions~ 的有效 ~PermissionGrant~ 解析 ~waitOwner~。命中 ~ask~ 时，在一次 CoreStore 提交中记录申请、下游 ~Waiting(needs_authority)~ 与返回点。Agent 裁决者的独立审批由 ~decision~ Node 引用申请，~TaskQueue~ 仅存 Node 引用。裁决者正等该申请者时，改由原队头承接关联决策，不重复排入独立工作。二者均按 ~follow-up~ 交付，不发 ~steer~ 副本。人类审批沿用人类入口。~deny~ 或无合格上游时，拒绝且不排队。
+
+按申请身份去重，重启恢复同一引用。领取前和裁决前均检查申请状态、当前授权、下游任务和绑定版本。失效引用不可领取；上游从列表先行裁决时，队列不得再次处理。普通冲突保留原申请供显式处理，不循环入队。批准后仅对原操作使用一次授权；~SignalReady~ 回到原门禁重验，申请处理结果按原身份交付一次，不能替代子项结果。上游等待的唤醒规则见 ~subagent-auto-return-and-wait~。
+
+** Contract order
+
+本包在 ~baseline-specs-sync~ 之后移除 ~Write exclusion is owned by worktree binding and admission CAS~，新增 ~Shared worktrees enforce exclusive task write domains at admission~。~global-fsm~ 的唯一持有者、~torcho-dispatch-scope~ 和 ~batch-parallel-task-dispatch~ 的并行分树、~torcho-worktree-provisioning~ 的第二绑定拒绝，以及 ~torcho-cli-convergence~ 和 ~torcho-delegation-and-reuse~ 的 fork 新建树规则均由本决定取代。原包归档前须逐项对齐并重放合成；不得把历史条款重新引入最终规格。保留独立终端、每个 Agent 的固定目标、Git 锁、容量和回收门禁。
+
+** Remote and lease
+
+远端执行复用 HC machine 路由和终端能力；Core 保存 machine、owner、授权范围、租约和恢复引用。不可观察远端结果保留 unknown，不把安装语法当作已实现功能。
+
+** Sandbox inheritance
+
+子项权限集合始终是父项有效权限的真子集。子项不能自行扩大权限；获批扩域仍须符合父项可委派上限。受管 Shell 和受管 Agent 继承父项 OS 沙箱 profile；缺少可信策略、解析失败或平台不支持时拒绝创建，不降级为无沙箱。
+
+** Worktree file authorization
+
+向下授予可随派发提交，也可对已有直属 Child 提交。Core 保存授予主体、目标、机器、Worktree、规范化路径与操作；只接受父项可再委派的能力。写入仍受 Task 写域限制，权限变更要重新核对严格收窄。缩权生效边界由 Core 与目标沙箱共同确认；不能安全更新时拒绝或受控停止并重启，Core 不允许已撤销范围继续使用。
+
+向上权限由直属绑定推导并随绑定撤销。父 Agent 可读取绑定 Worktree 的未提交文件；Core 写入时确认本任务占用。若其他执行者持有该范围，只有双方已有有效并写许可时可并写，否则等待释放或移交。直接写文件不能创建并写许可。保护主检出的规则继续生效。授权不会改变其他 Child 的绑定，也不包含共享 Git 元数据、会话私有文件、凭据或工作树外目标。
+
+Core 以相对于 Worktree 根的路径定位文件，在目标机器校验主体、路径解析及访问范围后调用 HC 文件 API；本地与远端采用相同能力判定及响应语义。路径链接和实际打开对象受同一边界约束；不能确认时拒绝。命令表由 Core 235 维护：统一 ~torcho file read/write --worktree <handle> <path>~，读可分段，写从标准输入获得内容；~torcho child show~ 发现 Worktree，无专用 ~child file~。~child-result-and-run-log~ 的父端只读结果目录是独立资源。
+
+* Risks / Trade-offs
+
+禁止无策略降级会阻止未配置平台上的执行；这是安全边界的代价。迁移以一次性关联映射表达，不保留双实体。
+
+* Open Questions
+
+远端 Git 身份缓存的寿命未定；无法重新确认机器及 Worktree 身份时拒绝文件操作。

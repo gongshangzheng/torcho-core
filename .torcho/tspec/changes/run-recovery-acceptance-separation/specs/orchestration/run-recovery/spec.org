@@ -1,0 +1,48 @@
+#+TITLE: Run recovery and acceptance separation
+#+LANGUAGE: zh-CN
+
+* ADDED Requirements
+
+** Requirement: Startup only revives resolvable activity
+
+启动恢复 SHALL 校验每条非终态 Node 的当前尝试、Run、执行主体绑定和可观察终端或持久等待；CMD 无 Agent 时检查命令绑定。合法活动 SHALL 恢复为原状态；无法归属执行器的活动 SHALL 转入恢复等待或失败，不保留无观测入口的 ~active~。
+
+*** Scenario: Durable wait survives restart
+
+- *WHEN* 重启后 Waiting Node 的等待记录、Run 与 Agent 引用完整
+- *THEN* Node 保持 Waiting，~get~ 输出等待原因，且不重发已提交副作用
+
+*** Scenario: Broken attempt fails closed
+
+- *WHEN* 当前 attempt 缺少对应 Run、Run 引用不存在或同 attempt 出现多条绑定 Run
+- *THEN* 启动报告不可读状态并退出，不删除、重写或自动迁移记录
+
+** Requirement: Exit and acceptance are separate evidence
+
+轮次结束、执行器退出和验收结果 SHALL 分别记录。轮次结束和执行退出 MUST NOT 写验收通过证据；验收通过 MUST NOT 仅由回传文本或退出码推导。
+
+*** Scenario: Executor exit is not completion
+
+- *WHEN* 执行器退出码为 0 且 Run 没有验收命令或验收未运行
+- *THEN* Run 保留执行退出事实，Node 不进入 Completed，输出说明缺少验收证据
+
+** Requirement: Only the bound work contract can settle the queue head
+
+Core SHALL 自动核对当前工作契约。纯提示 Node 只在绑定轮次正常结束、无待解除等待、最终消息已捕获且回传已持久登记时完成，不等待父项阅读。其他工作 SHALL 使用对应的交付、裁决或命令验收事实。Core MUST NOT 依据空闲、软中断、普通报告或执行器退出直接释放队头，亦不得提供手动宣告成功的入口。
+
+*** Scenario: A returned prompt settles without a file or read receipt
+- *WHEN* 普通 Prompt 的当前轮次正常结束，最终消息已捕获且登记在父项的待交付批次中，随后重启并重放结束事件
+- *THEN* 无需交付文件或父项阅读确认，Node 只完成一次，复用原投递键，匹配的队头只释放一次
+
+*** Scenario: Waiting and interrupted turns cannot complete the head
+- *WHEN* Agent 等待上游答复时停止生成，或只观察到软中断、缺失最终消息或迟到的旧轮次结果
+- *THEN* 不据此完成 Node 或启动后项；有效回复恢复原等待项，取消时只有确认停止才可释放执行占用
+
+** Requirement: Recovery consumes only the current acceptance conclusion
+
+采用 Criterion 的 Task SHALL 按 ~orchestration/task-submit-verifier-runtime~ 校验当前送验快照、Run 及可信判定。恢复 MUST NOT 代替受信服务写入证据、重新派发或复用已失效结论。普通 Run 的 attempt 防迟到校验不受影响。
+
+*** Scenario: A stale criterion verdict cannot settle a current submission
+
+- *WHEN* 恢复期间收到旧任务快照或已替换 Run 的结论
+- *THEN* Core 保留历史证据与原因，当前 Node 保持验收门未通过并等待有效重验

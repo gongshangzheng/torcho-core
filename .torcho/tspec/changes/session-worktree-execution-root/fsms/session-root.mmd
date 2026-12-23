@@ -1,0 +1,15 @@
+%% tspec-fsm: mode=full target=session-root
+stateDiagram-v2
+    direction TB
+    state "Session: Active" as S_Active
+    state "Session: Recovering" as S_Recovering
+    state "Session: Draining" as S_Draining
+    state "Session: Closed" as S_Closed
+    [*] --> S_Active : Create [authenticated root and worktree]
+    S_Active --> S_Recovering : Restart [unresolved child or edge]
+    S_Active --> S_Draining : CloseRequested [children observed terminal or explicitly released]
+    S_Recovering --> S_Active : EdgesResolved [no orphan and leases readable]
+    S_Recovering --> S_Closed : Unrecoverable [owner approval and evidence retained]
+    S_Draining --> S_Active : NewAuthorizedChild [close not committed]
+    S_Draining --> S_Closed : LastChildSettled [no orphan or unknown lease]
+    S_Closed --> [*] : Terminal / graph and worktree retained

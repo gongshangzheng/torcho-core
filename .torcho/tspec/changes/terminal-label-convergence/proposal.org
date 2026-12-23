@@ -1,0 +1,27 @@
+#+TITLE: 终端标签的唯一归属与显示收敛
+#+LANGUAGE: zh-CN
+
+* Why
+
+标签是选择和展示事实。若 CLI、workspace 和派发各自生成标签，会出现同名终端、错误父端或无法落位的目标。
+
+* What Changes
+
+- 终端标签由 Core 在启动时生成或校验；同空间内唯一，保存来源、目标终端 identity 和 owner。
+- CLI/Agent 只提交期望标签；重复、非法或越权期望显式拒绝，不自动追加随机后缀。
+- ~get~、~read~、~send~、wait/kill 视图返回同一标签解析；GUI 落位使用同一事实。
+- 标签不作为身份；identity 不可用时按 identity 错误处理，不按标签猜测。
+
+* Capabilities
+
+** New Capabilities
+
+- ~runtime/terminal-label~
+
+* Impact
+
+实施影响终端创建、workspace 启动、视图投影、schema、手册和落位测试。
+
+* Open Questions
+
+无。

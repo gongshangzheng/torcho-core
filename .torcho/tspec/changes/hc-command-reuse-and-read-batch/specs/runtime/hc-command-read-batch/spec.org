@@ -1,0 +1,50 @@
+#+TITLE: HC command reuse and read batch
+#+LANGUAGE: zh-CN
+
+* ADDED Requirements
+
+** Requirement: Batch reads reuse the terminal reader with original-program binding
+
+~run.read_batch~ SHALL 解析每个 id 的最新 attempt，并只从仍归属该 Run 的本地 terminal 读取。live terminal SHALL 匹配绑定 PID、开始时间、原程序身份和非恢复状态；ended terminal SHALL 满足绑定开始时间与 terminal 创建时间的一致性规则。
+
+*** Scenario: Live original terminal is readable
+
+- *WHEN* Run 绑定的 live terminal 仍由同一 PID、同一创建时间和同一程序启动实例持有
+- *THEN* 批量读复用 terminal 读路径返回文本、截断边界和 complete 状态
+
+*** Scenario: Replaced or recovered terminal is not attributed
+
+- *WHEN* terminal 的 PID、程序启动时间或恢复状态不再匹配原 Run 绑定
+- *THEN* 该项不返回成功快照；不存在把新程序输出写入旧 Run 的路径
+
+** Requirement: Local-only batch reads do not invent remote results
+
+~run.machine~ 非空、terminal 缺失、地址不可解析或注册地址不一致的项 SHALL NOT 返回成功文本。候选 MAY 省略无成功快照的项；后续逐项拒绝契约必须由所有者裁决后另行实现。
+
+*** Scenario: Remote run is not read through the local path
+
+- *WHEN* 批量请求包含 remote Run 和可读本地 Run
+- *THEN* 本地项使用 terminal 读路径返回；remote 项不产生本地地址下的成功内容
+
+** Requirement: Binding is revalidated around asynchronous reads
+
+批量读 SHALL 在读取前解析目标，并在异步读取完成前重新校验最新 Run 仍绑定同一 terminal。绑定变化时 SHALL 返回稳定失败，MUST NOT 把变化后的终端内容归给原 Run。
+
+*** Scenario: Rebinding during read fails closed
+
+- *WHEN* terminal 读等待期间 Run 消失或改绑其他 terminal
+- *THEN* 调用以 ~not_found~ 失败，不返回读到的替换内容
+
+** Requirement: Scoped batch reads authorize every target before observing it
+
+后继批量读取 SHALL 把 Run、attempt、目标机器、终端原程序绑定及请求操作解析为同一 ~ResolvedTarget~，在观察前按已认证主体和每项目标校验权限，在返回前复查仍有效。远端 SHALL 由 HC 路由到已认证目标机器并执行相同绑定检查；不允许本地地址回退。每个被拒绝的项 SHALL 有可判别的结果或批次拒绝，MUST NOT 把静默缺项当成成功。具体拒绝投影及上限获批前，本后继能力不得启用。
+
+*** Scenario: Mixed-authority batch never returns unauthorized text
+
+- *WHEN* 同一批含授权本地项、未授权项及无法确认机器身份的远端项
+- *THEN* 无后两项文本；返回已批准的稳定拒绝投影，且不向未获授权目标发出读取
+
+*** Scenario: Remote binding is checked at the target
+
+- *WHEN* 已授权远端 Run 的目标机器和原程序绑定均被目标端确认
+- *THEN* 通过 HC 路由读取该实例；绑定不匹配或远端不可用时无本地替代数据

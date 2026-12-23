@@ -1,0 +1,29 @@
+#+TITLE: Host bridge doctor and recovery barrier delta
+
+* MODIFIED Requirements
+
+** Requirement: doctor and id report observed facts
+
+~torcho doctor~ SHALL consume ~torcho_startup_reconciled~, ~torcho_startup_error~ and ~torcho_unreadable_tables~ from ~server.status~, preserve existing top-level keys and perform no writes. It MUST reject ~--clear-barrier~.
+
+*** Scenario: Doctor names the missing fact
+- *WHEN* a stale lease exists whose bound terminal has no proven exit
+- *THEN* doctor lists it as blocked and names the missing exit evidence
+
+*** Scenario: Doctor reports unreadable orchestration tables and pending startup reconciliation
+- *WHEN* an orchestration table is unreadable or startup reconciliation failed
+- *THEN* ~torcho doctor~ lists each unreadable table and reports ~startup_reconciled: false~ with the retained startup error reason
+
+*** Scenario: Doctor reads the renamed status fields
+- *WHEN* ~server.status~ returns ~torcho_startup_reconciled~ false, a startup error and an unreadable table
+- *THEN* doctor reports those observed values and preserves ~host~, ~session~, ~socket~, ~core_id~, ~version~, ~holder~, ~barrier~, ~startup_reconciled~, ~startup_error~, ~unreadable_tables~ and ~git_locks~; summary and check items may be added
+
+* ADDED Requirements
+
+** Requirement: Recovery barrier clearance is explicit and audited
+
+Only ~torcho barrier clear --reason <reason>~ may request clearance through ~barrier.clear~. Core SHALL authenticate a coordinator outside the Run context, check the target machine and a nonblank reason, and audit the clearance and its reason.
+
+*** Scenario: Recovery clearance requires a distinct authorized action
+- *WHEN* a caller uses the removed doctor flag, uses the new action without authority or a reason, or uses the new action with valid coordinator authority and a reason
+- *THEN* only the final request clears the targeted recovery barrier and writes its audit record

@@ -1,0 +1,33 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* TODO Implement recovery classification and acceptance gate
+:PROPERTIES:
+:ID: rra00001-0000-4000-8000-000000000001
+:FILES: crates/herdr-core/src/orchestration/core_sm,crates/herdr-core/src/orchestration/core_store,crates/herdr-core/src/orchestration/run
+:RESOURCES: shared-cargo
+:END:
+实现启动恢复分类、~turn_ended~/~executor_exited~ 分离和 Run 验收唯一属主。
+*** Criterion
+:PROPERTIES:
+:VERIFIER: intelligence
+:END:
+恢复决策用快照可测；无观测 active 被清理；验收证据只能由验收门写入。
+* TODO Add restart and exit integration tests
+:PROPERTIES:
+:ID: rra00002-0000-4000-8000-000000000002
+:DEPENDS_ON: rra00001-0000-4000-8000-000000000001
+:RESOURCES: shared-cargo
+:ACCEPTANCE: cargo test --locked -p herdr-core --test orchestration_cli_convergence recovery -- --test-threads=1
+:END:
+在临时状态和真实 PTY 下覆盖等待恢复、执行器丢失、退出零码、验收失败与损坏引用；运行 tspec 严格校验。
+*** Criterion
+:PROPERTIES:
+:VERIFIER: intelligence
+:END:
+隔离测试通过，损坏状态不被改写，~tspec change validate run-recovery-acceptance-separation --strict --full~ 通过。
+对应 Scenario: Durable wait survives restart、Broken attempt fails closed、Executor exit is not completion、A stale criterion verdict cannot settle a current submission
+对照纯提示与绑定任务，检查等待期间结束、批量回传、重复终态、软中断和取消。合成全局 FSM 时确认普通回合结束不再无条件送验。
+对应 Scenario: A returned prompt settles without a file or read receipt、Waiting and interrupted turns cannot complete the head

@@ -1,0 +1,32 @@
+#+TITLE: Kill command ownership
+#+LANGUAGE: zh-CN
+
+* ADDED Requirements
+
+** Requirement: Kill resolves an explicit owned entity
+
+kill SHALL 解析 Run、Agent 或 terminal 中的明确一类目标，并校验主体、动作、资源及状态。协调者在有效授权范围 SHALL 可取消非自有 Run。MUST NOT 按名称前缀猜实体或旁路写状态。~run.kill~ SHALL 只取消指定 Run 对应尝试，不退役 Agent 或清空队列；退役动作 SHALL 只接受已证实空闲且无待执行项的 Child。
+
+*** Scenario: Unauthorized agent is not retired
+
+- *WHEN* 缺少对应授权的调用者试图终止他人 Agent
+- *THEN* 返回授权错误，Agent 状态与队列不变，无进程信号
+
+*** Scenario: Confirmed Run cancellation is terminal
+
+- *WHEN* 授权调用者取消非终态 Run，Core 随后观察到目标尝试停止
+- *THEN* 状态机提交 Cancelled 并记录证据，Agent 与后续队列保留；后续取消返回已终态且无重复副作用
+
+*** Scenario: Authorized coordinator cancels without retiring the Agent
+
+- *WHEN* 协调者在有效授权范围取消他人的当前 Run
+- *THEN* 仅目标尝试收到取消意图；观察到停止后结束尝试，Agent 不退役；忙碌或状态未知的 Child 退役请求被拒绝
+
+** Requirement: Unobserved termination stays unknown
+
+无法观察到进程或 PTY 结束时，kill 记录 SHALL 保留 unknown 与下一步观察动作。MUST NOT 以状态终态直接断言进程已退出。
+
+*** Scenario: Remote stop is unobservable
+
+- *WHEN* 远端停止命令超时
+- *THEN* 实体状态保留取消意图或进入显式 unknown，记录 machine/address 和错误

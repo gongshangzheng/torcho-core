@@ -1,0 +1,32 @@
+#+TITLE: Preflight 空结果与空间守卫设计
+#+LANGUAGE: zh-CN
+
+* Context
+
+preflight 是启动前决策，不是可选报告。机器选择与资源检查都必须有显式证据。
+
+* Decisions
+
+** Predicate
+
+唯一判定沿用 ~workspace.preflight~。保留当前运行实现的六项顺序：未提交及隐藏 index 标记、忽略项白名单、未合、Git 锁、权威占用和恢复屏障；活跃写租约及保留意图纳入权威占用，外部进程扫描仅附诊断。内部观察区分通过、已知阻塞与不可观察；外部保持 ~pass|blocked~，RPC 的 ~blocked~ 布尔值保持原有语义。空或缺项不允许使用“所有已返回项皆通过”判定，返回 ~missing_preflight_checks~。
+
+本包的预检 delta 在 ~torcho-worktree-provisioning~ 的既有规范增量后应用；若一起归档，同名预检需求以本包的完整文本收敛。既有忽略项与保留清单验收保留，外部扫描失败仅在它属于非必需诊断时不阻断；权威占用或 Git 等必需事实不可观察时仍阻断。
+
+恢复屏障存在时在采样前返回 ~recovery_required~；屏障可见性缺失也不得进入检查或执行。合并、删除等操作各自保留既有门禁，删除以同一操作重查完整预检，状态变化时拒绝提交。
+
+** Machine boundary
+
+跨空间请求先解析目标 machine、主体授权、可达状态和空间归属。机器不可用、授权不足或已证实空间不匹配分别保留实际拒绝原因；无可确认结果时不推断匹配，不自动换机器或建立新空间。
+
+** Evidence
+
+预检只读返回已观察事实和原因；执行者可保存验收输出。Worktree 实体迁移由 ~session-worktree-execution-root~ 定义，不复制本包的检查集合、字段或恢复前置。
+
+* Risks / Trade-offs
+
+unknown 阻止启动可能增加人工复核，但比空结果放行安全。不添加默认机器回退。
+
+* Open Questions
+
+不可观察事实允许自动复核的次数待所有者裁决；目前无自动解锁条件。

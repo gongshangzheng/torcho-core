@@ -1,0 +1,32 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* TODO Implement durable auto-return and wait lock
+:PROPERTIES:
+:ID: sar00001-0000-4000-8000-000000000001
+:FILES: crates/herdr-core/src/api/orchestration,crates/herdr-core/src/orchestration
+:RESOURCES: shared-cargo
+:END:
+实现轮次终局自动回传、包装、锁定集合、游标和分区输出。
+通过 ~TaskQueue~ 的 ~follow-up~ 接入审批唤醒与原等待重验；~MessageQueue~ 在发送 ~steer~ 前按接收者聚合计数，保留角色、权限和写域事件，复用投递确认。
+*** Acceptance Criteria
+对应 Scenario: Turn end wraps the observed terminal address、Unverified address does not become a wrapper ID、No forged completion
+* TODO Verify concurrency and late results
+:PROPERTIES:
+:ID: sar00002-0000-4000-8000-000000000002
+:DEPENDS_ON: sar00001-0000-4000-8000-000000000001
+:RESOURCES: shared-cargo
+:ACCEPTANCE: cargo test --locked -p herdr-core --test orchestration_cli_convergence auto_return -- --test-threads=1
+:END:
+隔离覆盖两个 wait、超时、迟到、重复事件和权限拒绝；运行 tspec 严格校验。
+*** Acceptance Criteria
+同一批次内同时观察就绪项提交和未就绪项释放；记录可信接收确认或保持未确认。~tspec change validate subagent-auto-return-and-wait --strict --full~ 通过。
+对应 Scenario: Timeout reports truthfully、Concurrent waits and restart do not duplicate a delivery、An ambiguous send remains unconfirmed、Cancellation releases unfinished delivery ownership
+互换申请与等待的先后顺序，核对唤醒、锁、截止时间、迟到结果与关闭次数；检查空闲期间无额外模型调用、重启后无重复投递、权限收窄后无历史计数泄露。
+对应 Scenario: Waiting approver resumes the same batch、Approval cannot extend or reopen a wait
+对应 Scenario: A busy agent receives a fact before queued work
+对应 Scenario: Harness idle cannot bypass the current node
+核对目标宿主收到的投递方式、轮次和顺序：运行中收到 ~steer~，原队头结束并释放后才交付下一项；关联审批通过 ~follow-up~ 恢复原队头。不以队列中的记录代替实际接收证据。
+对应 Scenario: Direct agents and distinct worktrees use different scopes、Counts coalesce without disclosing revoked visibility、Permission facts remain distinct from count updates

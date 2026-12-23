@@ -18,7 +18,7 @@ Evidence (backfilled from master): implemented in commit ~9b1b265~ (merge ~e9953
 * DONE Replace needs_human with needs_authority domain semantics in run and roles
 :PROPERTIES:
 :ID: e734bce8-e574-4052-aa09-147ce1517ae9
-:FILES: crates/herdr-core/src/orchestration/run.rs,crates/herdr-core/src/orchestration/run/**,crates/herdr-core/src/orchestration/roles.rs,crates/herdr-core/src/orchestration/roles/**
+:FILES: crates/herdr-core/src/orchestration/run.rs,crates/herdr-core/src/orchestration/run/** ,crates/herdr-core/src/orchestration/roles.rs,crates/herdr-core/src/orchestration/roles/**
 :RESOURCES: shared-cargo
 :ACCEPTANCE: All super-authority suspensions use needs_authority with typed domain (deployment_admin, project_authority, scoped_grant) and fail closed on unknown domain; legacy needs_human, panel, survival, reclaim_policy, and lease.* authority fields are refused at boundary; role and run tests pass.
 :END:

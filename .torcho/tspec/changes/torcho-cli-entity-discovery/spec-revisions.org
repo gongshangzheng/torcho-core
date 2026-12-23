@@ -1,0 +1,244 @@
+#+TITLE: Spec revisions — 既有规范只引用并列修订清单
+#+LANGUAGE: zh-CN
+
+* 用途与原则
+
+本文件不重写任何既有 delta；它列出当前基线规格、全局 FSM、已合未归档活跃 Change、233 未跟踪包与外部未合候选中与本设计发生冲突的*精确 Requirement*、冲突证据、应做的修订动作、唯一归属 Change 和归档顺序。按事项 235 边界：“已有功能规范只引用并列修订清单”，避免本包与尚未归档或尚未合入的 Change 同时写同一 Requirement 的 MODIFIED/ADDED 块。
+
+归属原则：
+
+- 垂直能力仍归其原 Change（229 自动报告处置、232 自动回传与 wait、225 kill 所有权、231 harness 选项、224 读取复用、226 doctor/barrier、216 run ls 候选、211 角色徽章候选）。本包只在 CLI/发现链/权限边界的交叉点提出合并后的文本，不持有其内部状态机或报告字段细节。
+- 一个 Requirement 同一时刻只允许一个 Change 持有 MODIFIED 块。若多个 Change 都声明了同一 baseline Requirement（例如 ~host-bridge~ 的 ~The flat and grouped verb surface~ 同时出现在 ~torcho-cli-convergence~、~torcho-cli-output-slimming~、~baseline-specs-sync~），由协调者先选一个“合并持有者”，其余 Change 删除该 MODIFIED 块或降级为指向合并文本的引用，再按下列顺序执行。
+- 本包新增 ~orchestration/cli-entity-discovery~ 的 ADDED Requirements 不修改基线；对基线表面的必要修订在正式落地前按本清单并入唯一持有者（或由协调者在本包归档前的同步 delta 中合并），而不是在本包再写第二个 MODIFIED 块。
+- 冻结/已归档契约只能经后继 delta 修订；下列条目凡标“归档顺序中先由 X 归档”的，必须等 X 合入并同步基线后再改文字，不能逆向覆盖。
+
+* A. 当前基线规格冲突（按 Requirement 精确列出）
+
+** A1. host-bridge / The method table is the single source（第 16 行起）
+
+- 冲突证据：基线正文要求“每个方法在表里恰好一次”，但实际手抄的 ~cli/orch.rs:1957-1985~ 的 ~verb_methods()~ 漏掉了 ~get --batch~ → ~batch.get~ 分支（CLI 分发在 ~orch.rs:620-626~ 确实调用 ~batch.get~），而 ~api.rs:83-362~ 已有 94 个方法、~cli.rs:787-832~ 的 ~hc~ ~COMMANDS~ 只覆盖 40 个方法。测试 ~cli/tests.rs:153~ 与 ~orch.rs:2020-2035~ 都以前缀白名单或手抄表比较，无法抓到分支漏项。
+- 修订动作：把“单一来源”的判定机制写清为“命令树 + 每叶子元数据表（含条件 selector 映射）派生校验”，不要求第二份手抄动词表；明确机器 RPC 可以多于单动词映射（~invite~ 3 个、~server start/status~ 共享 ~server.status~ 的既有例外要如实记录），条件分支如 ~get --batch~ 必须有且仅有一条选择器记录；补一条 Scenario 覆盖“~batch.get~ 映射与元数据一致”。
+- 唯一归属：先由 ~torcho-cli-convergence~（197，已合代码未归档）在归档时把该 Requirement 修订为与新命令树/元数据一致的文本；若 197 先归档时尚未做机制化校验，则由本包在正式实现阶段的同步 delta 合并同一 Requirement（协调者择一，不能双方同时写）。~baseline-specs-sync~ 的 ~host-bridge~ REMOVED/ADDED 若涉及该段必须先让位给 197 的已合事实。
+- 顺序：master 已合 197/208/199 等未归档 Change 的归档同步 → 229 → 232 → 225 → 231 → 220（按主人错误流裁决）→ 本包 CLI 收敛 delta 合并（最后的表面文本）。
+
+** A2. host-bridge / The additive method inventory（第 27 行起）
+
+- 冲突证据：该 Requirement 列 ~lease.acquire/lease.list/lease.heartbeat/lease.release/lease.clear_barrier~、~run.reap/close/resume/decide~ 等已不存在方法（~api.rs~ 94 方法中无这些名字）；它声称的 ~run.wait~ 状态词与 ~run.rs:227~ 实际匹配的 ~Completed/Failed/Cancelled/Waiting~ 不符（见 A7）。~automatic late~ 等词也不出现在当前 API。
+- 修订动作：把“additive inventory”改为“当前已注册方法清单的指针”，不允许用一张手抄列表复述方法名；保留“新增方法必须发布 schema”的约束，删除不存在的方法名；若需列出保留的机器专用方法，引用本包 ~command-inventory.org~ 的保留表与 ~rpc-methods.json~ 校验。
+- 唯一归属：先由已合未归档的 197/199 归档同步（199 ~unify-run-node-agent-state~ 已声明“移除 dead Node transitions/Agent states/Group states”，其 ADDED 文本是本 Change 引用对象）；229 与 225 不改该方法清单正文。本包只在实现阶段补“机器契约保留”Scenario（R14 已有），不改旧清单正文。
+- 顺序：199 归档（先删死状态）→ 197/208 归档（命令表面事实）→ 229/232/225 → 本包。
+
+** A3. host-bridge / The torcho binary shares the hc client（第 55 行起；Scenario “Run is not a verb” 第 65 行）
+
+- 冲突证据：基线写“~hc~ SHALL gain no command”，与目标新增离线 ~hc instructions~ 直接冲突；Scenario “Run is not a verb” 说“~torcho run~ 不存在、列出 flat verbs”，而目标唯一树明确有 ~torcho run~ 实体域（~run list~、~run log~、~run cancel~）。当前代码也无顶层 ~run~ 动词（~cli/orch.rs:29-86~ 无 ~Run~ 变体），所以这条现在反而“成立”，但它的动机（避免与 ~hc run~ 混淆）被新的实体域设计有意取代。
+- 修订动作：把约束改成“~hc~ 不挂载 ~torcho~ 业务域命令（Run/Agent/Group/Workspace 等），只可保留既有底层命令与通用离线发现入口 ~instructions~”；删除 “Run is not a verb” 的绝对措辞，改为“~torcho run~ 仅以实体域 ~list/log/cancel~ 存在，不允许 ~run create/get/show/read/send/wait~ 同义动词；~hc run~ 启动终端语义不变”。保留“每命令一次 API 调用 / ~hc~ 不加 Torcho 业务包装”的原意。
+- 唯一归属：197 归档同步时修改该 Requirement 的 base 文本（它已合代码删除了旧 ~delegate~ 等）；本包的 ~instruction~ 新增并入同一 Requirement 或独立 ADDED（推荐独立 ADDED 在 ~cli-entity-discovery~ 的 R8 下，不重复改 A3 的 host-bridge 文本），最终由协调者合并为一段。
+- 顺序：197 归档 → 本包实现/归档时合并 ~instructions~ 豁免文字。
+
+** A4. host-bridge / The flat and grouped verb surface（第 69 行起）
+
+- 冲突证据：基线仍列 ~lease~ 组、~graph~、~id~、~skill install|check~，并要求 ~delegate~ 是唯一创建入口；实际代码（~cli/orch.rs:29-86~）是 17 个顶层项（含 ~dispatch~、~workspace/authority/decision/group/agent/handoff/config~，无 ~lease/graph/id/delegate~），Skill 安装真实路径是 ~torcho config skill install/check~（~config.rs:207-208~）。该 Requirement 同时被 ~torcho-cli-convergence~（其 MODIFIED 文本第 5 行已改为 ~dispatch~ 唯一、删除 ~delegate~/顶层 ~batch~）、~torcho-cli-output-slimming~（~cli-output-slimming/spec.org:7~ 起有 ADDED 但同时也 MODIFIED ~host-bridge~ 第 5 行）、~baseline-specs-sync~（REMOVED 旧 Requirement + ADDED 新 grouped surface，含已不存在的 ~graph~、~skill~ 顶层、仍写 ~report~）三方重叠。
+- 修订动作：合并为单一段落：~dispatch~ 为唯一跨实体派发；Run 域 ~run list/log/cancel~；~get/get --batch~；Child 投影域 ~child list/show/send/interrupt/kill~（不设模型 ~agent~ 域）；~wait~、~read~；顶层 ~file read/write~；Group/Worktree/Authority/Handoff/Decision/Config 为域，Doctor/Recover 为 operator；新增 ~instructions~ 与 ~node show~；无 ~lease/graph/delegate/顶层 batch/顶层 ls/kill/report~ 别名；~skill~ 安装真实路径是 ~config skill install/check~；~torcho --skill~ 与 ~hc --skill~ 的离线短入口行为和新手册契约一致；~instructions~ 为唯一通用长指引入口。
+- 唯一归属：推荐由 ~torcho-cli-convergence~（197）作为最终合并持有者（它已持有已合代码的 delta；208 的 ~host-bridge~ MODIFIED 若与其冲突应在归档前删除或转为指向 197 文本）。~baseline-specs-sync~ 的 REMOVED/ADDED 在 197 归档前不能先合；若已经先合，则由 197 的后续 delta 修正其 ~graph~/~skill~/~report~ 错误。本包提供最终文本候选，不在本包 ADDED 重复写同义 Requirement。
+- 顺序：197 归档（或 baseline-specs-sync 先归档但必须吸收 197 文本）→ 208 的 surface 部分删除/合并 → 229 删除 report 后再次同步 → 225（run kill 归属）→ 231（harness flags）→ 本包（child/run/file/worktree 的最终模型面与词组句柄）。
+
+** A5. host-bridge / Delegate runs the shipped steps in order（第 89 行起）
+
+- 冲突证据：Requirement 名和 Scenario（98–122 行）仍使用 ~=run.delegate=~ 与“唯一派发方法”；当前代码已改成 ~batch.dispatch~ 并新增 ~to/fork/cmd~ 目标（~api.rs:1069~、~orch.rs:646~），~batch/torcho-cli-convergence~ 的 ADDED ~Dispatch execution targets~ 已接管该行为。继续保留会让 ~delegate~ 作为命令/方法在模型手册复活。
+- 修订动作：把 Requirement 重命名为“Dispatch runs the shipped steps in order”，方法引用 ~batch.dispatch~，保留原“工作区根、锁外采样、原子准入、Admitted 先落盘、工作区/abstraction/终端/lease 顺序、fail-closed 角色配置”等业务约束；补 ~to/fork/cmd~ 与可选 Task 身份的分项引用（不复制子 Change 内部细节，用 ~dispatch-execution-targets~ 的 Requirement 指针）。
+- 唯一归属：197（已合代码的归档同步）持有该文本；本包不重写它，只在 DP-03 引用。
+- 顺序：197 归档 → 231（harness 并入 dispatch）→ 225（run cancel/kill 语义相关段）→ 本包。
+
+** A6. host-bridge / The kill and rm guard reads state and writes none（第 143 行起）
+
+- 冲突证据：~guard_run_bound~（~api.rs:549-572~）真正写的是 hint 字符串 ~use torcho ls <run_id>~ / ~torcho kill <run_id>~，而目标树这两个顶层命令都删除；该 Requirement 还声称 kill/rm handler 不写编排状态，这是正确的，但 hint 不再可执行。
+- 修订动作：保留“只读、无编排写入”的约束；hint 必须指向真实入口：Run 取消 ~torcho run cancel <run句柄>~，查询 ~torcho run list~ 或 ~torcho get <run句柄>~，Run-bound 终端另提示 ~torcho child show~ 或适用的 ~child kill~；新增 Scenario 断言 hint 中的命令在当前命令树解析成功且不出现已删除顶层名；~--force~ 后果说明保留。
+- 唯一归属：225 ~kill-command-ownership~（持有 Run cancel/Agent retire/terminal stop 三分文本）在归档时合并本 hint 事实；若 225 暂不归档，由 226/本包实现任务的同步 delta 合并，同一时刻只能一个持有者。本包 R14 的 Scenario 已写目标行为。
+- 顺序：225 归档 → 本包实现（或 226 的 barrier/doctor 归档只改 doctor，不改本段）。
+
+** A7. host-bridge / Run wait is event-driven（第 162 行起）
+
+- 冲突证据：Requirement 与 170–179 行 Scenario 使用 ~Verified/Reaped/Terminated/Blocked/NeedsAuthority~ 与 ~Executing/Settled~，而当前 ~run_wait~（~run.rs:212-253~）匹配 ~Completed|Failed|Cancelled|Waiting~ 或 chain_complete；~RunWaitResult~（~types~ 859-884~）的 ~ended/wait_reason~ 语义也不同。该文本会误导实现者去等待不存在的状态字符串。
+- 修订动作：改成当前 Node 状态词（~Completed/Failed/Cancelled/Waiting~，并说明穿过 ~Verifying~ 自动验收的等待语义）；补“先注册 ~core.changed.notified~ 再查状态、超时返回 ~ended:false~”的 current 行为；删除 ~Reaped/Blocked/NeedsAuthority~（这些旧状态已由 ~unify-run-node-agent-state~ 的 8 态替换）。若选择 232 的自动回传聚合，另在 ~subagent-auto-return-and-wait~ 的 ADDED 中表达无句柄集合等待，不改本 Requirement 的单 Run 语义。
+- 唯一归属：199 ~unify-run-node-agent-state~（已合代码的归档）拥有 Node 状态词与 dead-state 删除；232 拥有自动回传聚合；本包 C-05 只引用。若 199 归档已把该段改为 8 态，本包不再重复 MODIFIED。
+- 顺序：199 归档 → 232 → 本包（~wait~ CLI 入口与无参分支引用）。
+
+** A8. host-bridge / doctor and id report observed facts（第 230 行起）
+
+- 冲突证据：Requirement 含 ~id~ 概念与旧 doctor 字段引用（当前 ~doctor~ 实现 ~orch.rs:1758-1835~ 读 ~server.status~ 的 ~torcho_*~ 字段、本地 barrier/lock；没有独立 ~id~ 命令）；226 ~hc-doctor-barrier-convergence~ 要求 doctor 只读（pass/fail/unknown + evidence），而当前 ~doctor --clear-barrier~ 写 barrier。基线该段的 Scenario 也可能引用旧 ~orch_*~/~id~。
+- 修订动作：删除 ~id~ 或明确其归属（若还有机器要求，放入 App 只读接口而非模型命令）；doctor 统一只读并输出 observed facts（pass/fail/unknown + evidence）；barrier 清除独立为显式写入口并保留协调者凭证/审计；保留 ~torcho_*~ 状态字段名（232/229 状态发布）不改为旧 ~orch_*~。
+- 唯一归属：226（doctor/barrier 完整行为）；~host-bridge~ 的 doctor 字段部分由 199/197 归档同步；本包只引用。
+- 顺序：199/197 归档 → 226 归档（doctor 只读与 barrier 独立）→ 本包 CLI 渲染引用。
+
+** A9. host-bridge / The manual tracks agent-facing behaviour（第 245 行起）与 torcho skill install / check（第 324、354 行起）
+
+- 冲突证据：245 行起要求 ~torcho --skill~ 打印监督手册、Skill 与 terminal/agent 手册分工；而目标 ~--skill~ 为离线短入口页（或 ≤80 行索引），长说明走 ~instructions~。324/354 行写的 ~torcho skill install/check~ 命令不存在（实际为 ~torcho config skill install/check~），且其“逐字复制 ~supervision.md~ 全文”的托管模型与新极简 Skill 真源冲突；~supervision.md~ 本身含旧命令 ~torcho ls/kill/report~（见 ~design.org~）。
+- 修订动作：把 Skill/手册 Requirement 改为“Skill 仅含职责/开始入口/下钻；长说明按语义键按需查询；~<tool> --skill~ 输出与已安装极简 Skill 一致的短入口（或 ≤80 行索引，最终由主人选），不再打印 10.6 KB 全文”；把安装/检查路径统一为 ~torcho config skill install/check [--global]~，托管集合改为极简模板生成的 ~SKILL.md~ + 由指令注册表生成的 references（若有）+ manifest；安装器同时校验 ~herdr-core~ Skill 目录（~$HOME/.agents/skills/herdr-core~）或按主人裁决的产品方案；删除“verbatim copy of supervision.md”的绝对写法，保留“逐字节与 manifest SHA-256 一致、check 只读、篡改/缺失/孤儿均报漂移”的核心。
+- 唯一归属：229（持有 Skill/手册修改与 guidance 预算、report 删除的 CLI 文本）与基线的 manual/install Requirement；~241~ 已无独立 Change，故由 229 + 本包实现阶段的同步 delta 合并（推荐 229 先归档，本包只补“短 ~--skill~ + instructions 注册”差异）。~host-bridge~ 的 install/check Research 路径先由 197/208 归档同步路径名，再由 229 改托管内容。
+- 顺序：197/208 归档（路径名/手册事实）→ 229 归档（report 删除、Skill/手册预算与内容）→ 本包（极简 Skill、herdr-core 安装、instructions 短入口）。
+
+** A10. host-bridge / Run listing exposes the pending-handover view（第 288 行起）
+
+- 冲突证据：基线只写 ~withdraw/handover~ 的 Run 列表行为，未说明列表动词归属；实际目标把列表迁到 ~run list~（216 候选曾提议 ~run ls~，共享决定统一 ~list~ 拼写后改为 ~run list~），而 ~ls~ 当前仍带 ~--full~ 与 8 位 fallback。~orchestration_handover.rs:100~ 依赖 ~torcho ls --handover~ 的测试会因顶层删除失败。
+- 修订动作：把命令名改为 ~torcho run list --handover~（或保留同义读取 RPC ~run.list~ 语义）；明确 pending-handover 结构由服务端 ~RunView/RunListResult~ 提供；更新测试引用；不添加顶层 ~ls~ 别名。
+- 唯一归属：216（~torcho-run-ls-cli-convergence~）若先合入则拥有；否则 197/208 归档同步持有 surface 文本，本包实现阶段合并；同一 Requirement 只能一个 MODIFIED。
+- 顺序：197/208 归档 → 216（若采纳候选）或本包 → 229（输出精简不重复写 list 语义）。
+
+** A11. run-lifecycle / The surface is eleven methods and eleven flat verbs（第 470 行起）与 Run is not a verb（第 481 行起）
+
+- 冲突证据：基线列 ~run.delegate/run.reap/run.close/run.resume/run.decide~ 与 flat ~delegate/reap/close/resume/decide~ 等 11 对映射；~api.rs~ 94 方法中不存在这些名字，实际为 ~run.list/get/get_batch/read/read_batch/send/wait/kill/report/recover~ + ~batch.dispatch~；~run~ 实际在目标树以实体域存在。481 行还声称该 child 不注册任何命令，与现在 ~torcho run list~ 目标设计冲突。
+- 修订动作：删除 11 方法/11 flat 表，改为“Run 域 + 跨实体 dispatch/get/wait/read/send 的真实表指针（命令树元数据）”，并说明 ~run~ 现在只作为组名不是顶层业务动词；~run create~ 等仍不存在；child 归属改为“Run 域由本 Change 的 CLI 实体包与 197 的 batch/RPC 包共同拥有，命令注册在本仓 CLI crate”。
+- 唯一归属：199（已合代码的归档，运行层状态/记录与 dead methods 删除）+ 197（命令/方法事实）；229 只改 ~run.report~ 的 CLI 删除，不改 470/481 的方法表全量。本包后续同步 delta 合并 final 表。
+- 顺序：199 归档 → 197 归档 → 229（run.report CLI 删除，不动方法表）→ 本包。
+
+** A12. run-lifecycle / The report disposition is recorded per attempt（第 417 行起）与 The report body is the trailing terminal output（第 432 行起）
+
+- 冲突证据：417 要求 ~absent-confirmed~ 必带非空 reason reference 与 confirmation basis；432 要求 worker 不必调报告命令；基线 305/325/340（~roles-and-reports~）也要求 worker 尾部捕获与“~torcho report~ 记录处置”。229 候选改为 Core 自动处置：非空尾写 ~preserved~（256 KiB cap）、成功读取全空白才 ~absent-confirmed~、读取失败保持 ~unknown~，且删除模型 ~torcho report~ CLI；基线未表达自动 disposition 与“读取失败保持 unknown 且不做孤儿升级”。冲突还有 ~roles-and-reports~ 324 行“Silence after last turn -> unknown until absent-confirmed”与 229 的自动 absent-confirmed 方向。
+- 修订动作：以 229 的文本为唯一行为源：记录 ~preserved~（cap 与位置）、Core 生成依据的 ~absent-confirmed~（仅成功读取全空白）、~unknown~（读取失败/歧义/写失败）三态；孤儿不自动升级 unknown→preserved；删除对 ~torcho report~ CLI 的依赖（RPC/权限/门禁保留）；把“worker 不必调报告命令”与“模型命令已删除”写清；~absent-confirmed~ 的 reason reference 改为 Core 生成的确认依据引用（不是模型手填）。
+- 唯一归属：229 ~torcho-report-auto-disposition~（外部未合候选，工作树 ~torcho-output-budget~）；~run-lifecycle~ 的 417/432 与 ~roles-and-reports~ 的 305/325/340 由 229 归档时一并 MODIFIED/REMOVED，本包不重复持有这些字段。
+- 顺序：229 归档（先修 disposition/body 基线）→ 本包 R12（引用其文本）→ 232（自动回传 delivery 与 disposition 分开）。
+
+** A13. run-lifecycle / A verified run needs both the exit fact and passed acceptance（第 451 行起）
+
+- 冲突证据：该段本身正确（零退出+验收失败不验证、报告不能验证），但与 229/232 的自动回传/报告处置删除 CLI 后的提示需要一致；基线的“Reporting cannot verify”Scenario 与模型已无 ~report~ 命令的事实并存会造成文档自相矛盾。
+- 修订动作：保留“退出事实 + 该尝试验收通过”双条件；补一句“回传 delivery 与报告处置均非验收，模型不得以 delivery/exit code 0 声称 DONE”；把已删除的 CLI 动词引用改为“保留的 ~run.report~ RPC（脚本/协调者）”。
+- 唯一归属：229（报告处置）与 232（回传）在归档时各自补句；本包只在 R12 的 Scenario 中引用，不新增同义 Requirement。
+- 顺序：229/232 归档 → 本包验收/权限 Scenario 合并。
+
+** A14. roles-and-reports / Role is data stated at admission, never taken from the task hint（第 17 行起）
+
+- 冲突证据：17 行 Requirement 与 24 行 Scenario 仍然写“stated role 是 immutable、权限按它判定”，但 ~authority.role_switch~（~torcho-authority-and-permissions~ 第 135 行起）明确支持运行期切换并原子替换授权；~torcho-agent-ls~ 规格与 ~a825bbc~ 代码承认 ~role_switch~ 不写回 ~Run.work_role~，只做显示特判。29 行 Scenario 使用 ~tester~（已被 ~5927316~ 改为 ~verifier~；当前 ~WorkRole::parse~ 与 ~baseline-specs-sync~ 的八角色文本用 ~verifier~）。~roles.rs~ 的 ~Role::parse~ 也只收三档 ~planner/reviewer/worker~，没有 ~coordinator~ 同名权限层；基线 A13 里“~coordinator~ 与 omni 被拒绝”的文本要和 8 role 词的实际拒绝一致。
+- 修订动作：把“immutable”限定为“准入时记录的 ~work_role~/tier 是审计事实，不随后续请求变更”，但运行时权限（可执行动作）来自当前有效 ~PermissionGrant~（与本包 C-06 一致）；补 ~role_switch~ 后有效 role 视图与 ~gate~ 同源的 Scenario；把 ~tester~ 文本统一为 ~verifier~（保留历史映射说明而非两个词并行作为当前合法词）；明确 ~coordinator~ 不是工作角色词而由 ~coordinator.token~/匹配 grant 授予，~omni~ 拒绝；~roles.rs~ 三档 ~Role~ 是门禁内部 tier，不是合法工作角色词表。
+- 唯一归属：~torcho-authority-and-permissions~（角色切换/授权完整契约）归档时修改该 Requirement 与 Scenario；~torcho-role-calibration~（已活跃）如已合入 ~verifier~ 重命名，具体改名文本由二者中先合者持有，另一者不重复。~torcho-agent-ls~ 的 ROLE 投影条款只显示来源，不定义权限语义。
+- 顺序：~torcho-role-calibration~/authority 的 verifier 重命名先归档 → ~torcho-authority-and-permissions~（role switch + grant 源）→ ~torcho-agent-ls~（agent ls 显示）→ 本包（role-switch CLI 精简与 child show 同源投影）。
+
+** A15. roles-and-reports / The worker role may finish and report, and nothing else（第 59 行起）与 Coordinators hold the full surface / trust boundary（第 103/113 行起）
+
+- 冲突证据：基线把 report 写成 worker 可“finish and report”，而 229 删除模型 report CLI 后 worker 不再需要/不能通过该命令报告（RPC 保留 own-attempt capability 与 ~run_report~ 的协调者路径）；~coordinators hold full surface~ 的旧措辞与“coordinator 由 token/grant 授予、不是 Role 同名层”冲突（~roles.rs~ 三档没有 coordinator）。
+- 修订动作：把 worker 的“finish and report”改为“finish and（经 Core 自动）回传；不存在模型 report 命令；~run.report~ RPC 仅对 own attempt capability/协调者授权保留”；coordinators 改为“协调者凭证或匹配 grant 持有全 surface，不是工作角色档位”；trust boundary 的 Scenario 补“run capability 只能操作自身 attempt scope、不能因终端地址升级”。
+- 唯一归属：229（report CLI 删除与 worker 提示）+ ~torcho-authority-and-permissions~（trust boundary/credential）；两者先合者持文本。本包只引用其结论，不持有权限字段定义。
+- 顺序：229 归档 → ~torcho-authority-and-permissions~ 归档（若相反顺序，则 229 的 worker 文本以该 Change 的 credential 版本为准）→ 本包。
+
+** A16. roles-and-reports / The report is the worker's trailing output captured at settle（第 305 行起）与 Report disposition（第 325 行起）、Reporting changes no state（第 340 行起）
+
+- 冲突证据：305 要求 terminal ~read~ 语义与 256 KiB cap 外部报告文件；325 要求 ~absent-confirmed~ 双要素；340 最后一句仍写“~torcho report~ command SHALL record a disposition”。这些与 229 当前候选的“自动处置三态、worker 不用命令、CLI 删除但 RPC 保留”部分重叠、部分冲突（325 的“unknown until absent-confirmed”与 229 的自动 Core absent-confirmed 方向相反；340 的 CLI 命令已不能存在）。
+- 修订动作：统一采用 229 的最终文本；305 的捕获/上限细节按 229 的 256 KiB cap 与落盘位置更新；325 改为 Core 自动处置三态（preserved / absent-confirmed with Core 依据 / unknown 读失败），删“永久 unknown 等人确认”的旧措辞；340 改为“~run.report~ RPC 记录不改状态、不验证；模型 CLI ~report~ 不存在；Core 自动处置同样不改 NodeState”。
+- 唯一归属：229；~roles-and-reports~ 与 ~run-lifecycle~ 由它一次性 MODIFIED；本包不重写报告正文/字段。
+- 顺序：229 归档（唯一持有）→ 232（delivery 游标与回传）→ 本包（CLI 提示层）。
+
+** A17. roles-and-reports / A report is bound to a run and attempt（第 350 行起）
+
+- 冲突证据：措辞本身与 229 的 per-attempt 一致；但 Stale attempt Scenario 和报告 CLI 删除后需要补“自动 disposition 也按 attempt 绑定、延迟/重复 settle 不覆盖”的机器事实。
+- 修订动作：保留 per-attempt 绑定；补“Core 自动处置与 RPC 处置都只能作用于当前/指定 attempt，superseded attempt 不满足后续 attempt 的 ~report_disposed~ 门禁；重复 settle 幂等”。
+- 唯一归属：229。
+- 顺序：229 → 本包 R12 引用。
+
+** A18. swarm / Coordinator and worker swarm permissions（第 54 行起）、Message append and mention extraction（第 67 行起）、Event-driven wait / Wait filters（第 115/144 行起）
+
+- 冲突证据：54 行把 ~swarm.post~ 权限写成“协调者与 worker 都可”且“post 由已注册非 killed 作者记录 ~last_post_seq~”，但没要求“作者=调用者绑定身份”。~api/orchestration/swarm.rs:305-346~ 直接采用 ~p.author~；内部 ~swarm.rs:331-362~ 连非注册字符串作者也能 append，不存在看板时会自动建板（~swarm.rs:345~ 一带的 entry 创建）。67 行只校验作者格式/body；115/144 行按 ~--member~ 查成员并在 ~SwarmWaitParams~ 中接受 ~historical_read_grant~ 布尔（~types~ 1406）绕过 ~joined_seq~；~api/swarm.rs:384-401~ 直接信 bool。基线没有“成员身份由调用者推导”与“历史授权查 AuthorityStore”的约束。
+- 修订动作：把 54/67 补为“post/wait 的 author/member 由已验证调用者绑定的 Group 成员推导，不得冒名；管理操作（join/state/monitor --wake）保持协调者专属”；把 115/144 的 ~--member~ 与历史读取条件改为“服务端成员/真实 grant”并明确 ~historical_read_grant~ 不作为客户端授权；补 Scenario “注入 historical_read_grant=true 无 grant 仍拒绝”；把“不可达唤醒不重发已落盘消息”与 ~persisted~ 回执写进 ~Unreachable wake targets~（96 行）的提示行为。
+- 唯一归属：~native-torcho-swarm~（~swarm~ owner）+ ~group-send-mentions~（其 MODIFIED ~swarm~ 文本第 67 行起）；两者已有多处 ADDED/MODIFIED 重叠，需由协调者选 ~native-torcho-swarm~ 为最终 owner，~group-send-mentions~ 只保留提及解析细节。本包 C-08 提供最小接口意图，不写自己版本。
+- 顺序：~native-torcho-swarm~ 归档（含成员/看板/权限基础）→ ~group-send-mentions~ 归档（提及）→ 本包（Group 统一域/author/member/历史授权）→ 232（不涉及组看板 wait）。
+
+** A19. workspace-management / Merge conflicts are reported, never resolved（第 185 行起）与相关回收文本
+
+- 冲突证据：基线 ~workspace-management~ 只规定冲突报告；未写 ~merge --remove~ 的两 RPC 组合、模型默认面与 worktree 六门禁回收；AGENTS.md 要求 preflight 六门禁 + ~workspace remove~，当前 CLI ~merge --remove~ 是两次调用（~orch.rs:704-720~）。~workspace-empty-preflight-machine-guard~ 候选又要求空 preflight 不通过。
+- 修订动作：补“~merge~ 只合并；~remove~ 必须 preflight 六门禁（uncommitted/unmerged/git lock/occupancy/lease/barrier）全过且在同一次 Core 判定后才删 torcho 管理 worktree；模型不拿 ~merge --remove~ 组合，operator 可用单次组合接口或有显式两步说明”；保留冲突只报告不解决。
+- 唯一归属：~workspace-empty-preflight-machine-guard~ 与 ~workspace-management~ 的已归档/活跃 owner；~226~ 只改 doctor/barrier 报告，不改本条目。本包只在 DP-15/operator 面引用。
+- 顺序：~workspace-management~ 与空 preflight 守卫先归档 → 226 → 本包 DP-15。
+- 目标 CLI 拼写同步（本轮新增）：根 ~AGENTS.md~ 的 Worktree cleanup 段（~torcho workspace preflight <workspace_id> <target>~、~torcho workspace remove <workspace_id> <target>~）与 ~workspace-management~ 文本需同步为 ~torcho worktree preflight~ / ~torcho worktree remove~（若业主确认模型/文档统一 ~worktree~；AGENTS.md 修改本身归 Core 文档变更流程，本设计轮不改）。
+
+** A20. host-bridge / Local packaging, installation, and one-command rollback 与 Public/remote installs（第 299 行、397 行起）
+
+- 冲突证据：基线写安装/回滚，并提 ~skill~ 刷新（~scripts/install-local.sh:122-126~ 真实命令是 ~torcho config skill install/check --global~）；未写 ~herdr-core~ Skill 目录安装或旧 ~herdr~ 不触碰。其 Scenario “Install refreshes and checks the global skill with the installed binary”需与新极简 Skill/herdr-core 安装保持一致。
+- 修订动作：把 Skill 刷新路径改为 ~torcho config skill install/check --global~（或安装脚本调用），补两步产品包（torcho/herdr-core）安装/check 与旧 ~herdr~ 不触碰；保留回滚/隔离 home 行为；~HC_INSTALL_NO_SKILL~ 语义扩展到两个产品包；不新增下载网络依赖。
+- 唯一归属：~torcho-cli-convergence~（路径事实）与 229（Skill/手册内容）先归档；本包实现阶段补 herdr-core 安装与 sha 校验的同步 delta。若 owner 选 ~hc~ 独立子命令方案，再单独改此条。
+- 顺序：197/229 归档 → 本包 Skill 实现任务。
+
+** A21. host-bridge / The single delegate verb and existing read surfaces expose direct runs（第 417 行起）
+
+- 冲突证据：Requirement 标题与正文仍以“single delegate verb”作为派发；~torcho-cli-convergence~ 的 MODIFIED 同名 Requirement（第 24 行起）已改成 ~dispatch~ 单入口并保留 ~ls/get~ 读面，但正文里 ~torcho graph~ 仍写“保持 OpenSpec 专用”与 ~dispatch~ 示例，和 ~d93a85d~ 已删模型 ~graph~ 冲突；~ls~ 顶层路径也将迁移到 ~run list~。
+- 修订动作：把标题/正文改为 ~dispatch~ 单入口；~graph~ 的“模型命令保持”改为“~graph.list~ RPC 保留，模型无 graph 命令”；~run list~ 取代 ~ls~ 读面；批次审计唯一入口 ~get --batch~；手册示例只用当前名称。
+- 唯一归属：197（已合代码的归档）持有；208/216 后来只改输出/列表名字，需与 197 文本合并。本包不重复写该 Requirement。
+- 顺序：197 归档 → 208 输出 → 216（列表句柄字段候选；拼写由本包定 ~run list~）→ 本包。
+
+** A22. 报告合成后的实际后继 delta：host-bridge 的 Run 实体域与公开 report 退役（当前未落盘）
+
+- 冲突证据：Core 233 的隔离合成报告 ~/var/tmp/core-233-composition.7gOo6U/report.md~（快照已交付、未合、未实现）在 ~final/host-bridge.org:65~ 保留 “Run is not a verb”，在 ~:422~ 的 ~The converged flat and grouped verb surface without lease or delegate~ 仍列 ~ls~、~send~、~kill~、~report~、~graph~ 与顶层 ~skill~；同一合成后的 ~final/group-collaboration.org:90~ 仍把公开 ~report~ 列为三个提示面之一（~graph~、~report~、~decide~）。这些文本与 235 的目标实体域、公开 ~report~ 退役和统一 ~list~ 直接冲突，且只在新能力 ~cli-entity-discovery~ 中重述不足以消除既有 Requirement 的旧承诺。
+- 修订动作（待提交的实际后继 Requirement delta，不是本包新增能力的转述）：
+  1. 把 ~The torcho binary shares the hc client~ 下的 Scenario “Run is not a verb”（合成后 ~final/host-bridge.org:65~）改写为：~torcho run~ 仅作为实体域存在，只含 ~list~、~log~、~cancel~；~run create/get/show/read/send/wait~、~run ls/kill~ 等同义动词在本地拒绝且零 RPC；~hc run~ 的启动终端语义不变，~hc~ 不挂载 Torcho 业务域。保留该 Requirement 关于共享客户端与每命令一次 API 调用的约束。
+  2. 把 ~The converged flat and grouped verb surface without lease or delegate~（合成后 ~final/host-bridge.org:422~ 起）改为目标表面：顶层 ~dispatch/get/read/wait/instructions~ 与 operator 的 ~doctor/recover~；域 ~run/child/node/group/worktree/file/authority/handoff/decision/config~；删除公开 ~report~、顶层 ~ls/kill/send~、~graph~ 与 ~agent~ 域，模型集合动词统一 ~list~；Skill 安装路径为 ~config skill install/check~。该 Requirement 继续保留 ~run.report~ RPC 的发布线契约、协调者或 ~Operation::ReportOwnAttempt~ 权限与 attempt 检查（正文引用 ~roles-and-reports~ 的 ~Reporting changes no state~ 与 ~A report is bound to a run and attempt~，不复制其证据字段）。
+  3. 为同一 Requirement 新增/改写本地拒绝 Scenario：对 ~torcho report~、~torcho ls~、~torcho kill~、~torcho agent ls~、~torcho run ls~、~torcho run kill~ 与目标域的 ~ls~ 拼写，CLI 在 Clap 解析阶段退出 2、stdout 为空、零 RPC、零 Core 自启、零状态写入；断言 ~run.report~ RPC 在机器调用下仍可用。
+  4. 把 ~Collaboration selection hints are one line on three surfaces~（合成后 ~final/group-collaboration.org:90~）的表面集合改为指向实际保留、可被调用者发现的机器/操作路径：~graph~ 只作为机器/宿主读取结果，~decide~ 保留；公开 ~report~ 不作为提示面，改为指向 Torcho 自动交付/报告处置事实或删除该表面引用。提示仍为单行且不超过 120 字符，不改变执行模式，不替代权限门禁或验收。
+- 唯一归属：~host-bridge~ 与 ~group-collaboration~ 的既有 Requirement 由本包在归档同步阶段以唯一后继 delta 提交（不与 197/208/~baseline-specs-sync~ 同时写同一 MODIFIED 块）；在上游 197/199/208 与 233 合成文本合入前不能先落这份 delta。
+- 顺序：197/199/208 归档同步 → Core 233 ~child-result-and-run-log~/~session-worktree-execution-root~ 合成基线 → 本包 A22 delta 落盘并重放合成报告核验。当前状态：delta 尚未落盘、未独立合成、未重放，整体报告规格不得称已对齐或可归档。
+
+* B. 全局 FSM 冲突（.torcho/tspec/fsms/global-fsm.mmd）
+
+| 冲突 | 精确位置/证据 | 修订动作 | 唯一归属与顺序 |
+| Agent 旧状态 ~Created/Retiring/Quarantined~ | 第 16、20、23 行声明；44、72–103 行转换 | 删 ~A_Created/A_Retiring/A_Quarantined~ 及其转换，保留 ~Ready/Idle/Active/Failed/Retired~ 5 态；~Failed~ 非终态、~Retired~ 唯一终态；创建事件直接落 ~Ready~（或不引用不存在状态） | ~unify-run-node-agent-state~（199）与 ~global-fsm~ owner 先合；199 的 ADDED 已声明 dead Agent states 移除，需其归档时同步 ~global-fsm.mmd~；本包不改 FSM |
+| Group 旧状态 ~Waiting/Archived~ | 第 26、27 行声明；106–111 行转换 | ~core_sm::GroupState~ 代码只有 ~Active~（~GroupState::ALL.len()==1~，~core_sm/tests.rs:212~）；~swarm::GroupState~ 的 ~Waiting/Archived~ 无 RPC、~group_wait/group_wake~ 死转换。修订为 Group 仅 ~Active~，删除 ~Waiting/Archived~ 或明确它们是 legacy swarm 看板内部状态、不进业务 Group 模型与模型命令 | ~global-fsm~/~group-collaboration~ owner 同步；~native-torcho-swarm~ 负责 swarm 表；本包在修订清单请其删除死转换，不持有 FSM；不作为 Open Questions 项 |
+| Node 8 态与 ~Waiting~ | 第 4–12 行 + 转换（实际 ~core_sm/mod.rs:29-66~） | 基线 Node 8 态基本正确；需核对 ~Verifying~ 为自动验收中的非终态、~Waiting~ 非终态且带 wait/park cause；不新增第九状态。若 199 已归档，无需改 | 199/global-fsm；本包不新增 FSM |
+| 本包不新增 FSM 的理由 | ~design-principles.org~：root 只含核心状态机、每个扩展为 child Change；本包仅改命令入口/句柄/权限边界，无新的多状态生命周期 | 不创建 ~fsms/<name>.mmd~；等待/回传游标归 232、Run cancel/Agent retire 归 225、报告处置归 229、逐条验收归 tspec ~criterion-settlement~ | 无需归属；在 ~design.org~ 已说明 |
+
+* C. 活跃 Change 内部重叠与需先修的文本（未归档）
+
+写域冲突投影按本包 ~Write conflicts identify both participants and explicit overlap is scoped~ 执行。合成时由 ~cli-json-diagnostic-convergence~ 在 ~JSON mode has one typed error object~ 登记 ~write_domain_held~ 专用的 ~conflicts~ 数组，在 ~Plain mode separates result and diagnosis~ 将冲突清单与短诊断分开计量。其他错误维持闭集。重放前核对普通拒绝与强制成功都只返回一个 JSON 文档；并写权限与通知归 ~session-worktree-execution-root~。
+
+这些 Change 当前在 ~.torcho/tspec/changes/~ 但代码已合/部分合；它们内部的 Delta 与新事实冲突，必须先由协调者按下列方向修，再作为基线同步来源归档。
+
+| Change | 冲突位置 | 应修动作 | 顺序/持有者 |
+| ~baseline-specs-sync~ | ~specs/orchestration/host-bridge/spec.org~：REMOVED 第 3 行 + ADDED 第 8 行起仍含 ~graph~、顶层 ~skill~、~report~、~ls~；~roles-and-reports/spec.org~ 38–190 行用旧工作角色词；~swarm/spec.org~ 与 native swarm 重叠。Core 233 隔离合成报告 ~/var/tmp/core-233-composition.7gOo6U/report.md~ 证实合成后 ~final/host-bridge.org:65~、~:422~ 与 ~final/group-collaboration.org:90~ 仍保留公开 ~report~ 或旧 “Run is not a verb” 文本 | 删除旧表面词并改 ~config skill~、~dispatch~、~run list~、~run cancel~；~swarm~ 段落让位给 ~native-torcho-swarm~ 后按 C-08 收敛身份；由本包 A22 的后继 Requirement delta 实改 ~host-bridge~ 的 ~report~ 退役与 Run 实体域措辞，并同步 ~group-collaboration~ 公开提示面 | 在 197/199/208 归档前或同时修；~baseline-specs-sync~ 不得先落旧文本覆盖已合代码；A22 在合成后由本包提交并重放 |
+| ~torcho-cli-convergence~（197） | ~host-bridge~ MODIFIED 仍留顶层 ~skill~ 措辞；~direct-delegate~ 仍以 ~delegate~ 命名（需区分 RPC ~run.delegate~ 兼容名）；手册同步未做 | 归档前改 ~config skill~；明确 ~run.delegate~ 只是机器 RPC；手册与 Skill 修订与 229/本包同批按单一模板真源同步 | 197 先归档代码已合部分（修正文本），229 随后 |
+| ~torcho-cli-output-slimming~（208） | ~cli-output-slimming/spec.org~ 7 行起与 ~host-bridge~ MODIFIED 写顶层 ~ls~ 或与 197 重复 | 合并/删除重复 ~host-bridge~ MODIFIED；列表目标拼写定为 ~run list~；保留精简输出与 40/200 默认机制 | 208 归档只持自身输出细节，表面名词并入 197/本包最终树 |
+| ~unify-run-node-agent-state~（199） | ~run-lifecycle~ REMOVED 与 ~unified-run-node-agent-state~ 声明删 dead state，但 ~global-fsm.mmd~ 仍含旧 Agent 状态（B 表） | 归档时同步 ~global-fsm.mmd~ 与 ~run-lifecycle~；把已不存在的 ~run.reap/close~ 方法与保留的 ~run.delegate~ 机器 RPC 区分 | 199 与 ~global-fsm~ 先归档；197 后 |
+| ~torcho-semantic-handles~（在主线活跃目录与 233 树均见） | ~semantic-handles/spec.org~ 20–33 行强制 ~<role>-<seq>~/Node seq 句柄；53 行“歧义列出每个候选”、72/76 行 Scenario 用不存在的 ~torcho agent children~ 与 ~decision.submit~；79–82 行要求手册保留 UUID 示例与输出 ~short_id~ 并列 UUID；86 行“句柄不覆盖 Group/Worktree” | 按共享决定与 233 ~design-principles-runtime-boundary~ 后继修订：新分配改 UUID 派生词组（Agent/CMD 共享可寻址空间，覆盖 Run/Group/Worktree 模型句柄）；墓碑保留且退役名永不复用；已持久绑定的旧句柄不迁移重排；模型输出默认不并列 UUID、手册示例不给 UUID（operator/机器输入仍兼容 UUID）；歧义只在可见候选内列词组句柄；示例改 ~child list~ 与 ~decision.start/status~ | 233/owner 先修 ~torcho-semantic-handles~（或由其后继包覆盖）→ 本包 C-01 只持模型命令解析呈现，不与其同时写 MODIFIED |
+| ~torcho-agent-ls~ | ~agent-list/spec.org~ 9–14 行设专用 ~agent ls~ 并禁止 ~agent list~；69 行 ROLE 投影、110 行 manual/schema 同步；未覆盖 CMD Child 与 Worktree 句柄 | 最新共享决定把模型入口迁到 ~child list~（Child 投影归 233 ~child-result-and-run-log~ 数据语义，命令暴露归本包）。归档时需用后继 delta 取代 ~agent ls~ 专用模型入口条款（明确 ~agent.list~ RPC 保留机器消费者，模型 CLI 迁 ~child list~）；ROLE 投影统一读 ~AuthorityStore~ 有效权限；48 列 HEAD 首行与 2 行/120 列 CMD 尾部按 ~child-result-and-run-log~ | 233 ~child-result-and-run-log~ 与 ~torcho-agent-ls~ owner 先对齐归档关系 → 本包 CLI 迁移 |
+| ~global-fsm~ | delta ~global-fsm/spec.org~ 74–103 行 Group/ClaimBoard，FSM 文件仍旧 Agent/Group（B 表） | 归档前把 FSM 与 199 对齐；Group 只保留代码真实状态，claim 的权限/亲和服务端派生（C-07），不重复列命令参数 | ~global-fsm~/199 先归档；~group-collaboration~ 与本包 C-07 后合并 |
+| ~native-torcho-swarm~ 与 ~group-send-mentions~ | ~native-torcho-swarm~ ADDED 12–194 行；~group-send-mentions~ ADDED 与 MODIFIED 67 行起；合成后 ~group-collaboration~ 的 “Collaboration selection hints are one line on three surfaces”（~final/group-collaboration.org:90~）仍把公开 ~report~ 列为提示面 | 合并为一个看板规范 owner；补 C-08 的 author/member 服务端推导、历史读取查 AuthorityStore、唤醒失败不重发与 Group 1:1 绑定；删除或改写公开 ~report~ 提示面，使其不指向已退役 CLI | ~native-torcho-swarm~ → ~group-send-mentions~ → 本包 C-08 与 A22 引用 |
+
+* D. 233 未跟踪包与外部未合候选（只引用，不当作本仓已存在路径）
+
+233 只读树 ~design-233-core~ 在本轮复扫时有 *19 个未跟踪 Change 包*（另有其作者对 tracked ~runtime-node-graph~ 的未提交修改；~design-233-core~ 全程由本 worker 只读）。Plan 15 列出的 ~child-entity-projection~、~command-output-retention~、~execution-interrupt-cancel-retire~、~worktree-workspace-consolidation~、~child-sandbox-inheritance~、~stable-semantic-handles~ 等名称*未在 233 单独建目录*；233 ~design-233-core-master-index/proposal.org:86~ 将它们映射进下表现有包。下表引用已落盘 Change 与精确 Scenario 名；233 作者仍在并行修订，最终名称以 233 总索引定稿为准。
+
+| 归属 / 候选 | 已落盘位置与精确 Requirement/Scenario 引用 | 与本包关系与交叉对齐 | 顺序 |
+| ~design-principles-runtime-boundary~（233 未跟踪） | Requirement ~Every entry uses the same authority gate~（Scenario ~Direct API cannot bypass dispatch guards~、~Agent output does not recommend bare hc~）；~Handles remain stable within an entity scope~（~Retired handle is never reused~）；~Guidance is discovered without hidden context~（~Empty context finds the next surface~） | 与本包 R2 句柄、R10 统一门禁、R14 不推荐裸 ~hc~ 三条一致；权威持有“底层复用与授权门禁”“句柄墓碑不复用”“不推荐裸 hc”原则，本包不重复造平行状态机 | 233 原则包先合 → 本包归档引用 |
+| ~child-result-and-run-log~（233 未跟踪；作者快照已交付、未合、未实现，Core 233 仍在修订；proposal 明确“命令矩阵、Skill 样稿和 CLI 暴露策略归 ~torcho-cli-entity-discovery~”） | Requirement ~Child is an authorized projection without persistent truth~（~Agent child shows bounded HEAD facts~、~CMD child redacts its bounded tail~）；~CMD delivers a result and preserves interactive shells~（~Shell survives a completed command~、~Interrupt actions remain distinct~）；~Run result files are private, bounded and revocable~（~Revoked parent loses future access~、~Remote large result returns a reference~）；~Run log is resolved and bounded~（~Run log stays within authorization~）。作者快照位置：~child-result-and-run-log/specs/orchestration/child-result-run-log/spec.org:6~、~:20~、~:34~、~:48~ | 本包 R1 的 Child 投影命令、R3 的 ~run log~、R11 的中断/取消/退役分离、R12 的交付/处置分离只引用其语义；本包 C-11/C-12 的 ~child.*~、~run.log~ RPC 形状为接口提案，方法名与参数须与该包 owner 对齐；作者快照未合期间不作兼容或实现证明 | 233 先落底层语义 → 本包 CLI/RPC 暴露 |
+| ~kill-command-ownership~（233 未跟踪，225 关联） | Requirement ~Kill resolves an explicit owned entity~（~Unauthorized agent is not retired~、~Run cancel is terminal~）；~Unobserved termination stays unknown~（~Remote stop is unobservable~） | 支持 ~run cancel~（保留 ~run.kill~ RPC 名但内部只取消 Run）与 ~child kill~（空闲退役、忙碌拒绝、远端未观察报 unknown）。注意其标题用 ~kill~ 实体解析，本包 CLI 层按 Plan 12.1 统一 ~run cancel~ / ~child kill~，需在合并时写明 CLI 名与 RPC 名的映射 | 225/233 包先合 → 本包 C-04/C-11 |
+| ~hc-command-reuse-and-read-batch~（233 未跟踪；外部工作树 ~torcho-hc-reuse~ 224 候选补丁 SHA256 ~20983f57…a9b9a487~） | Requirement ~Batch reads reuse the terminal reader with original-program binding~（~Live original terminal is readable~、~Replaced or recovered terminal is not attributed~）；~Local-only batch reads do not invent remote results~（~Remote run is not read through the local path~）；~Binding is revalidated around asynchronous reads~（~Rebinding during read fails closed~） | 本包 R10 的 Scenario ~Batch and single terminal reads enforce binding and locality~ 与 C-03 引用其绑定与 local 语义，并在其上补调用者 scope 门禁；不重写其测试 | 224/233 读取包 → 本包 C-03 |
+| ~subagent-auto-return-and-wait~（233 未跟踪，232 关联；作者快照已交付、未合、未实现） | Requirement ~Direct children auto deliver once per turn~（~Turn end delivers a handle~、~No forged completion~）；~Batched wait returns complete partitions~（~Timeout reports truthfully~、~Concurrent waits and restart do not duplicate a delivery~、~Cancellation releases unfinished delivery ownership~）。作者快照位置：~subagent-auto-return-and-wait/specs/orchestration/subagent-auto-return/spec.org:6~、~:20~ | 本包 C-05 / ~return.wait~ 与无参 ~wait~ 引用其交付游标、调用时快照、超时释放、迟到逐条、CMD 交付与 ~t123~ 转义标签语义；该口径已在作者快照落盘，但未合、未实现，不能当作兼容或实现证明 | 232/233 合入后再由本包 C-05 引用；快照仅作后续对齐依据，不替代合入、实现或兼容证明 |
+| ~session-worktree-execution-root~（233 未跟踪；作者快照已交付、未合、未实现，Core 233 仍在修订） | Requirement ~Git worktrees are registered once and protected by identity~（~Refused registration writes nothing~、~Replay returns the registered worktree~）；~Children inherit a strict permission and sandbox subset~（~Missing sandbox policy refuses execution~）；~Downward worktree grants are scoped and enforced~（~Downward grants distinguish read and write~、~An unsupported sandbox update does not report success~）；~Parents access direct child worktree files without an additional grant~（~Parent reads uncommitted files and writes after lease transfer~、~Unrelated child and stale bindings grant no access~、~Linked paths cannot extend file authority~）。作者快照位置：~session-worktree-execution-root/specs/orchestration/session-worktree-root/spec.org:39~、~:48~、~:62~ | 支撑本包“首次 ~dispatch~ 自动登记 Worktree、模型无 ~worktree create~”、严格子集沙箱继承、父代理对直属 Child 工作文件的自动读写与向下授权；本包只持有 CLI 暴露、最小发现、参数与验收入口，授权记录、独占写域和沙箱生效的真实性归该包。本包 ~worktree list/show/...~ 复用 ~workspace.*~ RPC 收敛 | 233 Worktree/授权包先合 → 本包 C-10/C-11 引用；快照未合期间不作兼容证明 |
+| ~design-233-core-master-index~（233 未跟踪） | ~proposal.org:86-88~ 19 包清单及 229/231 共享文件冲突说明 | 233 Change 归属总索引；本包 ~spec-revisions.org~ 与其保持映射一致 | 随 233 持续更新 |
+
+** D1. 233 作者快照仍未收口的契约与上游阻塞（跨组待对齐，非已定文本）**
+
+父子文件权限、自动回传与 Run 日志/Child 投影已由 233 作者快照写入对应 Requirement（~session-worktree-execution-root~、~subagent-auto-return-and-wait~、~child-result-and-run-log~），状态是*作者快照已交付、未合、未实现*；Core 233 修订仍在途，文本随其作者继续变化，当前引用不构成兼容证明或已上线能力。以下事项在该快照中仍缺失或与共享定稿冲突，235 只在自身新能力 spec 中约束 CLI/发现面，不替 233 补写授权生命周期或沙箱强制：
+
+- *受管 Worktree 服务端门禁与宿主原生工具强制分开验收*：本包只验收经 Core 服务端的受管 Worktree 权限/路径门禁和受控 ~torcho file~ 入口（R6 的 ~Server-side worktree gate rejects unauthorized paths~）。受管 Agent 宿主内原生 Read/Write/Edit 与宿主外进程由哪一层强制仍是 233 上游阻塞（R6 的 ~Host native-tool enforcement remains an upstream blocking item~）；在 233 明确前，本包不把 opt-in 沙箱、受管 PTY 包裹或 CLI 不推荐原生工具写成覆盖宿主的保证。
+- *细粒度写域释放/移交的权威入口仍缺失*：当前代码、94 RPC 与 233 作者快照中均无单文件/目录写域释放或移交的具名 RPC/命令（~handoff.*~ 是整会话/Node 交接，不适用）。235 不编造 ~child release~、~file release~ 命令；写域冲突 hint 仅在 Core 233 定义并确认真实入口时引用该入口，否则只输出可见双方、交集路径和等待条件。该项是 C-11 和验收场景的执行前置。
+- *宿主/原生工具强制范围仍由 233 上游阻塞*：~torcho-os-sandbox~ 作者快照（~process-sandbox/spec.org:5~、~:6~、~:16~）仍是显式 opt-in，且 ~:31~、~:32~ 只包裹受管 PTY 子进程，不包裹 ~herdr-core~ 与 ~holder~。因此它不能证明受管 Agent 宿主内原生 Read/Write/Edit 或宿主外进程被拦截；该边界、以及裸 ~file.read/write/edit~ 对已登记受管 Worktree 的统一门禁，需 233 明确强制层后回填 235 场景。
+- *句柄旧文本冲突*：主线活跃 ~torcho-semantic-handles~ 仍是 seq 句柄与 UUID 并列输出（~semantic-handles/spec.org:20-23~、~:68-69~，见 C 表），与共享“UUID 派生词组句柄、输出默认不并列 UUID”不一致。235 的新分配规则按共享定稿，不据旧文本实现；该旧文本需 233 后继修订。
+- *报告合成后的 host-bridge/group-collaboration 缺口*：Core 233 隔离重放报告（已交付、未合、未实现）显示合成后的 ~final/host-bridge.org:65~ 仍写 “Run is not a verb”，~final/host-bridge.org:422~ 的公开表面仍列 ~report~，~final/group-collaboration.org:90~ 仍把 ~report~ 列为提示面。235 必须为 ~host-bridge~ 提交实际后继 Requirement delta（删除公开 ~report~、保留 ~run.report~ RPC/权限/attempt 契约、补无别名/无 RPC/无状态写入的本地拒绝场景、使 Run 实体域与旧承诺表述相容），并同步清理或改写 Group 提示；当前未落盘，整体报告规格不得称已对齐或可归档。
+
+** D2. 外部未合候选与机器接口关系**
+
+| 候选 | 来源与证据 | 与本包关系 | 顺序/归属 |
+| 229 ~torcho-report-auto-disposition~ | 外部工作树 ~torcho-output-budget~（16 tracked M + 新 ~guidance.rs~ 等） | 自动 disposition、CLI ~report~ 删除、预算检查；本包 R12 交付/处置分离与 R8 指引预算引用；229 若仍含旧命令名需按本包目标树更新 | 229 先合 → 本包 CLI/Skill 收口 |
+| 231 ~dispatch-harness-options~ | 工作树 ~dispatch-harness-options~（补丁 SHA256 ~ac25a8a7…eda17ee9~；233 亦有同名未跟踪包） | ~--harness/--model/--effort~ 转 program 覆盖；本包 ~dispatch~ 叶子参数与示例引用，初始权限 ~--grant-read/--grant-write~ 与其并列无冲突 | 231 → 本包 dispatch 文案合并 |
+| 220 错误输出收敛 | 233 ~cli-json-diagnostic-convergence~（stdout ~code~/~message~/~field~/~next~）与现行 ~fail()~ stderr ~kind~ 冲突 | 本包 R9 推荐采用 220 的 stdout 闭集 ~code~ 契约以与 tspec 对齐；最终待业主确认 | 业主裁决 + 220 先改基线 → 本包渲染 |
+| 226 ~hc-doctor-barrier-convergence~ | 233 未跟踪包 | ~doctor~ 只读、barrier 独立写入口；本包将 ~doctor --clear-barrier~ 移出模型面 | 226 → 本包 doctor 渲染 |
+| 216 分支 ~gongshangzheng/agent-list-cli@a12d407~（~torcho-run-ls-cli-convergence~） | 分支候选 ~ls~ → ~run ls~、~RunView.node_handle~、~--full~ 与 8 位 fallback | 本包采纳去假句柄方向，但列表拼写统一为 ~run list~，模型去 ~--full~，8 位 fallback 删除 | 216 字段候选合并 → 本包命令面 |
+| 211 ~torcho-role-badge-authority~ | 工作树 ~role-badge-authority~ | ~authority.roles_list/self~、宿主 IPC 能力可并入 ~authority list/snapshot~ 与 ~authority role-switch~；不采纳顶层 ~role catalog/self~ | 211 保留等待；本包不阻塞于它 |
+| 227/230/222/201/204 等 | 233 其他包 | 标签、启动超时、Core 自启、自动化、人决策交叉；本包只保证命令树与机器 RPC 不破坏其接口（94 RPC 保留） | 各 Change 先合；本包只引用 |
+
+* E. 跨仓引用（torcho-spec 侧，只读核对）
+
+torcho-spec 侧规划根是各自工作树的 ~tspec/~（非 ~.torcho/tspec~）。以下路径本轮已只读核实存在；姊妹组作者正在并行修订，状态以快照时间为准。
+
+| 仓 + Change | 只读来源 | 本包引用与对齐状态 |
+| ~torcho-spec~ ~task-criterion-evidence-contract~（上游仍在修订） | ~/Users/zhengxinyu/orca/workspaces/torcho-spec/design-233-spec/tspec/changes/task-criterion-evidence-contract/~ | 旧稿含 ~:CRITERIA_ID:/:CRITERIA_KIND:~、machine/verifier/hybrid 与逐条配对；最新业主决定改为 ~:VERIFIER: script:<path>|intelligence~、三态脚本、Task 级 Evidence 与无 Criterion 归属要求。本包 R12 按最新决定引用，不复制其旧 FSM；已装 ~tspec 0.1.0~ 与上游旧稿均待修订 |
+| ~torcho-spec~ ~task-verify-state~、~task-tree-and-cli-slimming~、~change-new-template-contract~、~cli-instruction-registry~（均在 ~design-233-spec/tspec/changes/~） | 同目录（233 侧正在修订） | ~VERIFY~ 状态、~task next~ 选任务与 ~task tree~ 层级、~change new~ 默认短提示零写盘与 ~--clarified~ 非授权、~Instruction~ 注册与预算。~cli-instruction-registry~ 已把命令面、~--list~ 与退役顺序归 235；其 proposal 仍以 30 英文词作候选起点并把中文/混排计量列为 Open Questions，剩余对齐是 CJK+英文预算公式与 warning 格式（见 ~design.org~ 第二层接口 4）。 |
+| ~torcho-spec~ ~tspec-cli-entity-discovery~ | ~/Users/zhengxinyu/orca/workspaces/torcho-spec/design-235-tspec-cli/tspec/changes/tspec-cli-entity-discovery/~（已落 proposal/design/specs/tasks/skill；~proposal.org~ 声明两个新能力 ~cli-discovery-and-help~、~cli-domain-boundary~） | 共同设计目标：按键只读描述，~--list~ 列下一层，~--content~ 读单页 Markdown 正文、无 ~--full~、稳定句柄不拼 UUID、显式 ~--change~、Agent 编排不推荐裸 ~hc~、Torcho 直接复用 HC API 不起子进程，以及其已定 ~child~ scope / 统一 ~list~（~proposal.org:47~）。唯一跨仓待裁决：其 Open Questions 第 2 项当前推荐 Option C（各 CLI 保留原生契约），而本包 R9 推荐统一到 stdout + ~code~（与 220 对齐），需业主一次裁决。shared Plan 已定的 ~child~ scope 与统一 ~list~ 已与共享决定一致，不作为跨仓待问项。 |
+| ~torcho-spec~ ~task-graph-design-wiki~ / ~change-quick~ 等 | ~design-235-tspec-cli/tspec/changes/~ | 冻结 Wiki 与 Quick 轻路径不在本包修改范围；本包演练只用 ~tspec task next --change <id>~、~task tree --change <id>~、~change new~ 目标契约 |
+
+以上所有 ~torcho-spec~ 侧条目均只作为跨仓引用，本 worker 未修改 ~torcho-spec~ 仓库任何文件。另说明：本设计阶段运行 ~tspec change validate ... --full~ 是因为本机已装 tspec 0.1.0 校验器支持该参数、用于全量校验设计稿；目标产品命令契约中 ~--full~ 一律删除，真实缓存绕过开关为 ~change validate --no-cache~（归 tspec 235），二者不混写进产品 Skill/Help。

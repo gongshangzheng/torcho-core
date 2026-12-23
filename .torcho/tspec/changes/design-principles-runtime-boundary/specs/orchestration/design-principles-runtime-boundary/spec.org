@@ -1,0 +1,55 @@
+#+TITLE: Design principles runtime boundary
+#+LANGUAGE: zh-CN
+
+* ADDED Requirements
+
+** Requirement: Decisions stay with their owning layer
+
+确定性推导、实体绑定、状态转换、授权判定和异常恢复 SHALL 由拥有状态或资源的底层执行。请求 SHALL 分流为事实查询、自主判断、复杂判断、缺外部信息、授权和异常恢复；上层 MUST NOT 用提示词或自报字段替代底层 guard。
+
+*** Scenario: Missing evidence cannot become a fact
+
+- *WHEN* 上层提交缺少绑定证据的转换请求
+- *THEN* 拥有状态的底层返回闭集拒绝和所需事实，不创建执行副作用
+
+*** Scenario: Recovery is owned by state
+
+- *WHEN* 重启发现非终态实体
+- *THEN* 状态属主按快照分类恢复，产出可回读证据；上层只能显式批准恢复计划
+
+** Requirement: Every entry uses the same authority gate
+
+所有入口 SHALL 按已认证 Principal、动作、资源和有效权限执行同一门禁。Agent 面向实体 scope 的编排入口；人类可继续使用 ~hc~。通过底层路径、CLI 子进程或自报 caller MUST NOT 获得额外权限或绕过编排前置条件。
+
+*** Scenario: Direct API cannot bypass dispatch guards
+
+- *WHEN* 调用者通过 HC API 直接触发与派发等价的资源操作
+- *THEN* Core 用同一主体门禁和编排前置条件判定；缺少授权时零副作用拒绝
+
+*** Scenario: Agent output does not recommend bare hc
+
+- *WHEN* Agent 需要编排动作
+- *THEN* 帮助、Skill、错误提示和结果只给实体 scope 的 Torcho 入口；~hc~ 只出现在人类运维文档
+
+** Requirement: Handles remain stable within an entity scope
+
+UUID SHALL 保持内部身份；短句柄 SHALL 持久绑定并在作用域内原子占用。重排或改名 MUST NOT 释放退役名。Task 使用显式 ~--change~ 和作用域内语义 slug；Research 在显式 Domain 内使用语义 slug，冲突用 UUID 派生稳定词消歧。Agent、CMD、Node、Run SHALL 使用 UUID 派生词名，对模型省略 UUID；HC 终端地址保持独立地址语义。
+
+*** Scenario: Retired handle is never reused
+
+- *WHEN* 同一 scope 内旧实体退役后创建新实体
+- *THEN* 新实体获得未占用句柄；解析旧句柄返回退役事实或稳定 not_found，不绑定新 UUID
+
+** Requirement: Guidance is discovered without hidden context
+
+Skill SHALL 只给职责和发现入口；根 Help 列 scope，scope Help 列命令，叶 Help 给必要参数和短例。长认知指引 SHALL 通过 ~instructions <key>~ 按需检索。构建和响应边界 SHALL 检查输出预算并发出超长 warning，MUST NOT 用静默截断或 ~--full~ 兜底。
+
+*** Scenario: Empty context finds the next surface
+
+- *WHEN* 新会话读取 Skill、根 Help 和 scope Help
+- *THEN* 能发现实体 scope、命令和叶 Help，看不到无权限或不存在动作的推荐
+
+*** Scenario: Discovered actions are revalidated
+
+- *WHEN* 主体按需读取合法动作、随后在状态或授权改变后执行
+- *THEN* Core 依据当前状态与授权判定，旧发现结果不授予执行权；普通查询只报告当前事实

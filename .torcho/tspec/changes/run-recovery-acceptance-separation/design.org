@@ -1,0 +1,42 @@
+#+TITLE: 恢复与验收分离设计
+#+LANGUAGE: zh-CN
+
+* Context
+
+持久状态已经有 Node、Agent、Run 独立身份。恢复决策需要判断哪条引用仍可执行，哪条只剩历史；验收决策需要独立于执行进程的终态。
+
+* Decisions
+
+** 恢复事件
+
+CoreStore 加载通过后，Core FSM 接收 ~StartupRecovered~。对每条非终态 Node 解析当前 Run、Agent 或无 Agent 的 CMD 绑定、可观察终端或持久等待。全部可解析时恢复原状态；缺少执行器观测时发 ~ExecutorLost~；等待记录合法时保持 Waiting。跨实体引用断裂、attempt 不一致或同 attempt 多 Run 使启动进入恢复门禁并保留证据。
+
+** 事件区分
+
+~turn_ended~ 保留报告和等待事实，不设置执行退出码。~executor_exited~ 记录退出码或终止原因，按执行器故障和恢复规则处理，不直接触发正常 ~HeadEnded~。验收结论只来自相应验收门。轮次、运行、验收证据分别保存在轮次报告、执行历史和验收记录中。
+
+** Node 结束与队头释放
+
+Core 按当前 Node、Run 与轮次绑定核对结束条件，不提供通用 ~node finish~。~fsms/prompt-settlement.mmd~ 描述纯提示路径，替代对全部 Node 无条件应用 ~NormalTurnEnd~ 进入 ~Verifying~ 的规则。归档前须将此分支与全局 Node FSM 合成，避免同一事件同时命中通用和提示路径。
+
+- 单轮 ~prompt~ 仅在当前轮次正常结束、无有效等待、已捕获最终消息并可靠登记回传时完成。登记可由批量等待持有，不要求父项已读。重启按同一轮次键恢复，不重复回传或释放。软中断、缺消息、异常退出、旧轮次、仅观察空闲均不足以成功。
+- 采用 Criterion 的执行及验收 Node 分别按 ~task-submit-verifier-runtime~ 的有效交付和所分配裁决结算；提交不成功不能释放为已完成。命令按 ~runtime-node-graph~ 的确定性回执和适用验收门结算。决策工作按有效结果结束，拒绝授权也可完成裁决工作，但不授予权限；失效的工作撤销，不推断批准。
+- 等待保留原队头，恢复信号重验后继续原 Node。软中断只停止当前生成；授权取消待确认执行已停止后结算。确认终态后按原预约提交 ~HeadEnded~，匹配才释放队头。若停止或占用不明，不启动后项；执行器故障与显式交接按各自恢复规则处理，不伪造成功。
+
+通用 tspec 拥有验收条目及结算，受信服务写机器证据。Criterion Task 的快照/Run 对应、授权、派发及失效规则归 ~task-submit-verifier-runtime~；本包仅消费通过该契约核验的结果，恢复不重放送验裁决。普通 Run 的恢复仍保留既有 attempt 校验。
+
+** 悬挂清理
+
+决策函数以快照为输入，输出一个恢复结果。~active~ 若没有可观测执行器且没有合法等待，转换为 Waiting 加 ~recovery_required~，或按配置转为 Failed；两条路径都保留执行历史和后续动作提示。禁止无 PTY、无等待记录且无验收活动的 ~active~。
+
+** 测试边界
+
+用真实临时 PTY 与 CoreStore 快照覆盖重启、执行器退出、轮次结束和验收命令；不修改生产状态。
+
+* Risks / Trade-offs
+
+fail closed 会拒绝半损坏状态并要求人工处置；这是防止复活孤儿活动的代价。不添加旧格式恢复回退。
+
+* Open Questions
+
+~recovery_required~ 自动复核的默认超时未定。

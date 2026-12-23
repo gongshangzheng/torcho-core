@@ -1,0 +1,39 @@
+#+TITLE: Item 231 — dispatch harness/model/effort 原生 argv 转换与缺 program 提示
+#+LANGUAGE: zh-CN
+
+* Why
+
+调用特定模型和推理档位目前只能手工拼接 ~--default-program~ 或 ~-- <command...>~。Codex 与 Pi 的原生参数不同，手写容易错；非 ~cmd~ 派发项缺少启动命令时也只有裸错误，没有可执行提示。
+
+* Current candidate evidence
+
+当前实物位于只读工作树 ~/Volumes/LEGION_PSSD/Developer/worktrees/torcho-core/torcho-core/dispatch-harness-options~，基线 ~adb14aa5497044d4b73e6a51c4034ce2686a27dc~。状态为未提交：7 个 tracked 修改、4 个未跟踪文件；tracked diff 为 246 行新增、10 行删除。保存 patch ~/var/tmp/torcho-231-harness-candidate.diff~ 的 SHA-256 是 ~ac25a8a7207b79acd4af0cd15dbac27b5978e61bf93c3281f48c040ceda17ee9~，其代码段与当前 live tracked diff 一致，设计文档部分对应当前未跟踪文件。历史报告 ~/var/tmp/torcho-231-harness-report.md~ 的 SHA-256 是 ~eef0f44c77af451163baa98ce64406c8de2c85490288e0759213c535a0ffed43~。两者都是证据摘要，未提交、未合并，也缺少主分支构建和安装版实跑。
+
+* What Changes
+
+- 单任务 ~torcho dispatch~ 新增 ~--harness <codex|pi>~、~--model <id>~ 和 ~--effort <level>~，在本地转换为 ~items[0].overrides.program~，复用既有派发路径；不新增 RPC 方法、字段或协议。
+- Codex 生成 ~codex [--model <id>] [-c model_reasoning_effort="<level>"]~，effort 闭集为 ~none|minimal|low|medium|high|xhigh|max|ultra|persistent~。
+- Pi 生成 ~pi [--model <id>] [--thinking <level>~]，effort 闭集为 ~off|minimal|low|medium|high|xhigh|max~。
+- 未知 harness、跨 harness effort、单独 model/effort、空白 model、显式 program/目标冲突和批量输入混用都在 RPC 前按 220 后继诊断契约拒绝；省略三旗标保持既有行为。
+- 非 ~cmd~ 项缺少非空 program 时保留原错误与退出码，新增单行可执行 hint。
+- dispatch help、supervision 与 torcho skill 写出单任务适用范围、批量 program 边界和不预置模型目录的约束。
+
+* Non-Goals
+
+- 不修改批量 JSON schema、content fingerprint、BatchDefaults、BatchItemOverride 或底层 HC/holder 协议。
+- 不改动既有 role/skill 注入、~--fork~ program 切分、~--to~、~--cmd~ 或输出瘦身语义。
+- 不预置或查询模型目录；模型级 effort 支持由 harness 自行校验。
+
+* Capabilities
+
+** New Capabilities
+
+- ~orchestration/dispatch-harness-options~
+
+* Impact
+
+候选涉及 ~crates/herdr-core/src/cli/orch.rs~、~role_adapters.rs~、~role_adapters/tests.rs~、~api/orchestration/batch_dispatch.rs~、~tests/batch_dispatch.rs~、~src/skill/supervision.md~ 和 ~skills/torcho/SKILL.md~。主分支测试必须持全机 Cargo 锁；安装版验收用隔离 HOME/session 和 argv 捕获 shim，不跑付费模型。
+
+* Open Questions
+
+与 Item 229 的候选整合顺序待协调者确定。目标输出以 ~cli-json-diagnostic-convergence~ 为准；历史候选测试里的管道即 JSON 行为需要更新。

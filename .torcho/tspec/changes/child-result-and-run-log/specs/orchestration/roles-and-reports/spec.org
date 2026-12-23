@@ -1,0 +1,50 @@
+#+TITLE: Run report capture and disposition delta
+
+* REMOVED Requirements
+
+** Requirement: Report body is captured from trailing output into the core state
+Reason: Replaced by "Report capture uses the private result stream of its Run attempt" after ~baseline-specs-sync~.
+
+* ADDED Requirements
+
+** Requirement: Report capture uses the private result stream of its Run attempt
+
+Core SHALL stream output to the bound Run attempt's private result file outside ~Core.state~. At settlement or proven orphan exit it SHALL derive the report from that stream through the observed boundary, without a screen reread or reporting call. Orchestration state SHALL carry the result reference and disposition evidence only. Core MUST NOT store a second report body.
+
+*** Scenario: Report is captured without a reporting command
+- *WHEN* a Run settles with a nonempty stored result bound to its attempt
+- *THEN* Core records the result reference and the report gate sees preserved without a worker call; the stored capture retains provenance and any truncation or incomplete marker
+
+*** Scenario: Report uses the stream through settlement
+- *WHEN* the Run settles after its last Turn
+- *THEN* Core takes its bounded report from the capture through the settlement boundary, with any capture gap visible; it reads neither a terminal screen nor a later attempt's output
+
+*** Scenario: Complete empty capture confirms absence
+- *WHEN* the attempt settles and the complete bound capture confirms empty output
+- *THEN* Core records absent-confirmed with its reason and confirmation basis; incomplete or unreadable capture is not evidence of absence
+
+* MODIFIED Requirements
+
+** Requirement: Report disposition is a fact, never an inference
+
+Core SHALL record ~preserved~ for a durably stored nonempty body attributable to the attempt, or ~absent-confirmed~ for confirmed empty capture with a nonempty reason reference and confirmation basis. Missing, ambiguous or unreadable capture with no qualifying body SHALL stay ~unknown~. Phase changes, child text and delivery acknowledgement MUST NOT establish disposition. Duplicate observations SHALL preserve the recorded evidence.
+
+*** Scenario: Settled is not preserved
+- *WHEN* a Run settles with no provable report body or confirmed empty capture
+- *THEN* disposition stays unknown and the report gate returns ~report_not_disposed~
+
+*** Scenario: Absent report needs both reasons
+- *WHEN* an absent-confirmed record has a reason reference but lacks a confirmation basis
+- *THEN* it counts as unknown and blocks reclamation
+
+** Requirement: Reporting changes no state
+
+Core SHALL determine disposition automatically for the attempt's report gate only. Disposition MUST NOT change Run state or bypass exit, settlement or independent acceptance. ~run.report~ SHALL retain its released wire contract, coordinator and own-attempt authorization (~Operation::ReportOwnAttempt~), and attempt checks. It SHALL use the same evidence rules. CLI exposure belongs to ~orchestration/host-bridge~.
+
+*** Scenario: Reporting cannot verify a settled run
+- *WHEN* disposition is established for a settled Run whose independent acceptance has not passed
+- *THEN* the Run stays out of Verified and the acceptance blocker remains
+
+*** Scenario: Report RPC cannot write another attempt
+- *WHEN* a caller uses ~run.report~ with foreign authorization or a superseded attempt
+- *THEN* the existing authorization and attempt gate refuses with no disposition change

@@ -1,0 +1,34 @@
+#+TITLE: 32 项总索引设计
+#+LANGUAGE: zh-CN
+
+* Context
+
+索引承担“事项→Change→状态→下一步”的收敛，不复制规格正文。跨仓引用用仓名与 Change 名；只有已查到实际路径时才写路径。
+
+* Decisions
+
+** Reuse first
+
+基线已有完整包直接引用原路径。分支内可复核包保留分支 SHA，待独立复核或合入后由协调者决定是否落盘，不覆盖其他作者文件。
+
+** Supplemental seams
+
+同树派发和下游写域申请由 ~session-worktree-execution-root~ 的 ~orchestration/write-leases~ 与 ~orchestration/session-worktree-root~ 承接。~torcho-cli-entity-discovery~ 负责 ~dispatch~ 和 ~authority~ 的命令契约。后继规则取消一树一代理，旧拓扑按前者的 Contract order 核对后才能归档。
+
+后继 Change 按恢复/验收、批量绑定、自动回传、自动化、Wiki/SpecViz、CLI 诊断和 HC 运行边界组织。仅替换既有需求时写对应 MODIFIED；新能力使用 ADDED。冻结契约经后继变更，不覆盖原文。
+
+** Status closure
+
+每个事项标记 reuse、new、supplement、merged-unverified、review-only、held、external 或 evidence-missing。产品结清必须安装版实跑。本轮落盘由协调主代理亲自审设计与跨包接口，不派产品 Verifier 审 Change。
+
+** Review lock
+
+主代理按索引锁定基线、新增包和相关分支。结构校验与设计审阅后由所有者单独决定是否冻结；锁定评审快照不改变设计状态。
+
+* Risks / Trade-offs
+
+分支引用可能过期。任务推进时重查 SHA 和工作树；过期索引标记 ~stale_reference~，不当作当前事实。
+
+* Open Questions
+
+无。

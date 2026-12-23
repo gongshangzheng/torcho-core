@@ -1,0 +1,27 @@
+#+TITLE: 终端启动超时与落位证据
+#+LANGUAGE: zh-CN
+
+* Why
+
+终端请求可能成功创建记录但进程未落位；调用方把超时当作成功会得到假地址，把落位错误写进正确记录也会污染父子观测。
+
+* What Changes
+
+- 终端启动有显式超时闭包：~launched~、~timeout~、~failed~、~unknown~；只有观察到目标终端可寻址且初始快照可读才提交 ~launched~。
+- 超时保留终端请求、目标空间/标签、父端和已分配地址；unknown 不伪造落位证据。
+- 迟到落位只按原请求 identity 提交一次；后续不可覆盖已观察终态。
+- 记录目标空间、标签、父端、machine/address 和初始快照摘要，供隔离验收逐项核对。
+
+* Capabilities
+
+** New Capabilities
+
+- ~runtime/terminal-launch-observation~
+
+* Impact
+
+实施影响终端启动器、超时决策、地址绑定、观测视图和真实 PTY/外盘测试。
+
+* Open Questions
+
+默认超时值与平台差异须实测后由所有者裁决。

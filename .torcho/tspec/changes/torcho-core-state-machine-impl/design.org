@@ -17,6 +17,8 @@
 
 ** ~Node~（8 态）
 
+~fsms/core-node-lifecycle.mmd~ 描述本变更的 Node 转换。同一条边上的 ~NormalTurnEnd~ 和 ~DeterministicCompleted~ 是两个独立事件，任一事件均只能进入 ~Verifying~。
+
 状态枚举固定为 ~Pending~、~Ready~、~Active~、~Waiting~、~Verifying~、~Completed~、~Failed~、~Cancelled~，终态为 ~Completed~、~Failed~、~Cancelled~。事件枚举固定为 ~DependenciesSatisfied~、~Activate~、~Block~、~SignalReady~、~NormalTurnEnd~、~DeterministicCompleted~、~VerificationPassed~、~VerificationFailed~、~Fail~、~Cancel~、~ExecutorLost~。
 
 关键字段包括：~node_uuid~、~revision~、~state~、~attempt~（单调递增，无 ~generation~ 字段，无 ~Retry~ 事件）、~queue_reservation~（仅由四个命名后端事务修改的 CAS 门栓）、~wait_reason~ / ~wait_owner~ / ~release_event~ / ~return_point~（仅 ~Waiting~ 态填写）、~acceptance_gate~（客观完成标准引用）与 ~code_writers~（禁自审校验集合）。~DeterministicCompleted~ 与 ~NormalTurnEnd~ 只将 ~Node~ 推入 ~Verifying~；只有非写入者签署的 ~VerificationPassed~（从 ~Verifying~）能完成 ~Node~。

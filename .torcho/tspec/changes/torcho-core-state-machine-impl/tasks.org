@@ -54,7 +54,7 @@ Wave 2（~core-engine~ 独立可合入检查点）：补齐引擎级一致性、
 :PROPERTIES:
 :ID: 22068c9c-d8c9-4868-9a9b-c1a7447cc613
 :DEPENDS_ON: d23da01f-505b-4eee-aa9c-0386c17dfb95
-:FILES: crates/herdr-core/src/api.rs,crates/herdr-core/src/api/orchestration/**,crates/herdr-core/src/api/types/orchestration.rs,crates/herdr-core/src/orchestration/leases/**,crates/herdr-core/src/orchestration/run.rs,crates/herdr-core/src/orchestration/run/**,crates/herdr-core/src/orchestration/roles.rs,crates/herdr-core/src/orchestration/roles/**
+:FILES: crates/herdr-core/src/api.rs,crates/herdr-core/src/api/orchestration/** ,crates/herdr-core/src/api/types/orchestration.rs,crates/herdr-core/src/orchestration/leases/** ,crates/herdr-core/src/orchestration/run.rs,crates/herdr-core/src/orchestration/run/** ,crates/herdr-core/src/orchestration/roles.rs,crates/herdr-core/src/orchestration/roles/**
 :RESOURCES: shared-cargo
 :ACCEPTANCE: Wires API handlers to Node/Agent/Group and Worktree 1:1 exclusivity, adds agent.children (--status filter, compact default) and agent.parent RPCs, adds Group mode/claim RPCs, wires Agent selector backend contract (no default/recommended or blocking/non-blocking split, built-in needs_authority option, mandatory --reason, invalid option auto-transitions to Waiting(needs_authority) without retry error loop), switches window.rs default to visible Subagents (--window none opt-in), removes legacy 9-state Run::State, NeedsHuman residue, hardcoded Coordinator role checks (keeping coordinator.token), Lease subsystem and 5 lease.* RPCs, legacy/compat shims, and role_mount.rs::append_derived_permission_summary dead_code; zero lib warnings.
 :END:
@@ -84,7 +84,7 @@ Wave 4（与 ~24d2db70~ 文件完全互斥并行）：切换 CLI 命令面、精
 :END:
 Wave 4（与 ~4163898c~ 文件完全互斥并行）：同步技能手册、边界文档与安全文档。
 ** Acceptance Criteria
-~cli_docs~ 与 ~skill~ 测试全部通过；~supervision.md~ 正文行数维持 `< 500`；不出现已删除的 ~lease~ / ~needs_human~ 权威命令说明。
+~cli_docs~ 与 ~skill~ 测试全部通过；~supervision.md~ 正文行数维持 ~< 500~；不出现已删除的 ~lease~ / ~needs_human~ 权威命令说明。
 
 * TODO Run isolated end-to-end acceptance and crash-recovery verification
 :PROPERTIES:

@@ -1,0 +1,28 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* TODO Implement child projection and result lifecycle
+:PROPERTIES:
+:ID: crr00001-0000-4000-8000-000000000001
+:FILES: crates/herdr-core/src/api/orchestration,crates/herdr-core/src/runtime
+:RESOURCES: shared-cargo
+:END:
+实现 Child 投影、CMD 交付、Run 私有文件、保留、发布、撤权与软中断分离；不注入默认 hook。
+*** Acceptance Criteria
+真实 Agent/Shell 场景证明投影宽度、脱敏、Shell 存活、不完整标记和撤权清理。
+* TODO Verify run logs and remote delivery
+:PROPERTIES:
+:ID: crr00002-0000-4000-8000-000000000002
+:DEPENDS_ON: crr00001-0000-4000-8000-000000000001
+:RESOURCES: shared-cargo
+:ACCEPTANCE: cargo test --locked -p herdr-core --test orchestration_cli_convergence -- --test-threads=1
+:END:
+待批准付费真实 Agent 冒烟后，使用目标安装版在隔离会话由真实 Worker 经 Torcho 派发 Agent。先验最小权限；再验证 Orca 双向联系与原生回传各自成立，二者不互相代替。覆盖 Child、CMD、wait、远端大小分流、区间日志、撤权和完整流程。
+*** Acceptance Criteria
+安装版记录版本/SHA、真实派发、原生回传、结果文件、分段日志和撤权；~tspec change validate child-result-and-run-log --strict --full~ 通过。
+对应 Scenario: Agent child shows bounded HEAD facts、CMD child redacts its bounded tail、Shell survives a completed command、Interrupt actions remain distinct、Revoked parent loses future access、Remote large result returns a reference、Run log stays within authorization
+对应 Scenario: Report is captured without a reporting command、Report uses the stream through settlement、Complete empty capture confirms absence、Settled is not preserved、Absent report needs both reasons、Reporting cannot verify a settled run、Report RPC cannot write another attempt
+对应 Scenario: The exit fact and the lease classification come from one observation、Holder loss reaches the run side、Plain terminal finish short-circuits with zero orchestration I/O、Bound run report body writes outside the state lock、Orphaned closes after the observed exit、An unobserved child exit parks and holds the lease、Proven orphan exit uses only the bound capture、A stale attempt does not count、An absent report needs both parts
+归档前按 ~design.org~ 合成基线与本包，并核对 235 实际 CLI delta：公开 ~torcho report~ 本地拒绝且不发 RPC，~rpc.discover~ 仍唯一列出 ~run.report~。独立验收保留退出、自验、脏 Worktree 与失败验收门禁。235 的后继 delta 未合成前，不能将整体归档标为就绪。

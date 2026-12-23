@@ -1,0 +1,81 @@
+#+TITLE: torcho 与 HC 的实体命令域、模型发现链与按需指引设计（torcho-cli-entity-discovery）
+#+LANGUAGE: zh-CN
+
+* Why
+
+本 Change 承接事项 235 中 ~torcho~ 与 ~hc~（herdr-core）的命令组织、模型发现链、受管 Agent 指引和 Core RPC 最小接口设计；~tspec~ 内部命令改造由 torcho-spec 侧作者负责，本设计只引用并列出跨仓接口需求。
+
+只读核查发现主线代码、已安装二进制、基线规格和手册之间存在多处已证实的分裂（行号证据见 ~design.org~、~command-inventory.org~ 与 ~spec-revisions.org~）：
+
+- 基线规格未随已合代码同步：主线 ~origin/master=adb14aa5497044d4b73e6a51c4034ce2686a27dc~ 与本机安装版 ~0.1.23~ 已删除 ~delegate~、顶层 ~batch~ 和 ~graph~ 命令，并已实现 ~dispatch~、~get --batch~、精简 ~ls~、~read --lines/--max-width~ 和 ~agent ls~；但 ~.torcho/tspec/specs/orchestration/host-bridge/spec.org~ 仍写着 ~delegate~ 是唯一创建入口、~torcho graph~ 保留和 ~torcho skill install~，~run-lifecycle/spec.org~ 仍列 ~reap/close/resume/decide~ 等 11 个平面动词，~.torcho/tspec/fsms/global-fsm.mmd~ 仍含代码中已删除的 ~AgentState~ 状态 ~Created/Retiring/Quarantined~。
+- 唯一入口与实体归属不清：顶层 ~torcho ls~ 与 ~agent ls~ 混用 Run 与 Agent 身份；~torcho kill <RUN_ID>~ 底层 ~run_kill~ 在取消 Run 后直接调用 ~AgentEvent::Retire~ 把可复用 Agent 退役；~group~ 同时挂载 ~core_sm Group~（~group.create/claim~）和独立的 ~swarm~ 看板两套模型；~ls~ 在无 Node 句柄时回退到 ~run_id~ 前 8 位而 ~get~ 只按精确键匹配。
+- Core 接口存在授权与自报字段缺口：~run.list~、~run.get_batch~、~batch.get~、~run.wait~、~run.read_batch~ 缺少按调用者范围收敛的读门禁，~run.read_batch~ 缺少 ~local(core)~ 检查；~file.read/write/edit~ RPC 完全没有权限门禁且底层 ~files::resolve~ 仅做路径拼接并跟随符号链接；~group.claim~ 接受客户端 ~permission_matches~；~swarm.post/wait~ 信任客户端 ~author~、~member~ 与 ~historical_read_grant~。
+- 工作文件访问缺少统一受控入口：受管父子代理跨本地/远端共享工作文件时，原生 Read/Write、裸 ~hc~ 与任意路径的 ~file.*~ RPC 都无法同时保证 Worktree 根定位、自动父子授权、独占写域和路径/符号链接边界。最新共享决定已收敛为顶层 ~torcho file read/write --worktree <handle> <path>~。
+- 权限、角色变化与回传/验收纠缠：~gate()~ 读取准入时冻结的 ~Run.role~，而 ~authority.role_switch~ 只替换 ~PermissionGrant~；部分 ~authority~ 子命令在 socket 缺失时直写本地 authority 文件。子代理回传、报告处置与任务验收职责重叠：229 未合候选删除 ~torcho report~，232 自动回传尚未落地。
+- 发现链与指引真源重复：~skills/torcho/SKILL.md~（2417 字节桩，测试禁止 ~torcho --help~）与实际安装的 ~supervision.md~（生成 10734 字节 Skill，description 含 ~delegate~）是两套真源。~hc --help~ 打印手抄静态 ~help.txt~；~orch.rs~ 的手抄 ~verb_methods()~ 漏掉 ~batch.get~。
+
+* What Changes
+
+- 普通派发默认 ~executor~。纯 Prompt 无项目写域时只读；派发写域同时授权，不重复申请。区分单轮委托和向现有 Agent 补充信息。个人工作目录不授予共享制品写权。
+- 区分申请方的命令结果、上游的审批工作项和下一条输入附带的普通提醒。审批复用已有权限命令，不增设收件或领取命令。
+- 子代理沿用父项 Worktree。~dispatch~ 通过单项 ~--files~ 或结构化输入 ~claim.files~ 声明写域，同树默认按路径互斥。下游用 ~authority request --write~ 申请本任务的额外路径，上游用 ~authority list~ 查看并用 ~approve~ 或 ~reject~ 裁决。
+- 写域冲突列明双方与文件或目录交集，JSON 返回 ~conflicts~。只有能管理双方写域的上游可在 ~dispatch~ 和 ~authority approve~ 使用 ~--force~；结构化派发逐项声明 ~force~。强制成功保留双方写权和冲突清单，双方收到重叠及解除提醒。
+- 实体域用单数，批量能力由动词显式声明。角色模板目录和详情收敛至 ~role list~、~role show <role...>~。~get~ 与 ~child kill~ 接收多个目标；~dispatch~ 的结构化入口统一为 ~--input~ 或 ~--input-file~。保留派发幂等、准入与逐项结果；旧模型拼写不留别名。
+
+- 在已有 ~torcho config enable tspec~ 和交互配置的同一选项下提供按需安装 Torcho Spec 的能力。Core 可单独安装，~config list~ 保持只读。侧边栏设置归 Torcho App。
+
+- 统一模型命令树：保留顶层 ~dispatch~（唯一准入派发）、~get~（Run/批次详情）、~read~（Run 绑定终端屏幕观测）、~wait~（唯一等待入口）、~instructions~ 与 operator 的 ~doctor~、~recover~；提供 ~run list/log/cancel~、~child list/show/send/interrupt/kill~、~node show~、~group list/show/create/claim/send/wait~（加 operator 子命令）、~worktree list/show/preflight/merge/remove~、~file read/write~、~authority~（含新增 ~grant~）、~handoff list/...~、~decision~、~config~。删除顶层 ~ls/kill/report/send~ 及模型 ~agent~、~workspace~ 拼写与 ~ls~ 拼写，全部本地拒绝不留别名。~torcho run log~ 保留且可发现。模型 CLI 面删除 ~report~，但既有 ~host-bridge~ 必须有实际后继 Requirement delta（不只在新能力重述）：删除公开 ~report~、保留且明确 ~run.report~ RPC/权限/attempt 契约，使 Run 实体子命令（~run list/log/cancel~）与旧 “Run is not a verb” 承诺表述相容，并清理或改写 ~group-collaboration~ 的公开 ~report~ 引导为机器路径或从目标 CLI 移除；该 delta 的候选文本已写入 ~spec-revisions.org~ A22，但当前尚未落盘、未独立合成、未重放，不得称整体已对齐或可归档。
+- 文件与日志职责分层：工作文件统一走 ~torcho file read/write --worktree <worktree-handle> <path>~（本地与远程同语法，替代已移除的 ~torcho child file~ 候选）；Run 私有结果日志走 ~torcho run log <run-handle>~（按 Run 定位鉴权、复用分段读取、不传路径、无 ~--full~）。已交付到父代理专属结果目录的只读日志仍可用原生 Read，属于独立结果资源。
+- 父子文件权限契约的 CLI 暴露：父代理对直属 Child 绑定 Worktree 自动获得工作文件读写（含未提交文件），写仍受独占写域约束、不自动抢占；向下授予用 ~authority grant --child <handle> --read/--write <path>~ 与派发初始权限声明，复用 ~authority.issue~ 契约和 ~authority revoke~ 撤销。运行中权限变化须目标沙箱确认后生效，不支持安全热更新则拒绝或受控重启。该授权与自动读写契约已写入 Core 233 作者快照 ~session-worktree-execution-root~ 的 ~Downward worktree grants are scoped and enforced~ 与 ~Parents access direct child worktree files without an additional grant~（快照已交付、未合、未实现；Core 233 仍在修订）；本包只拥有 CLI 暴露、最小发现与操作入口，不把作者快照当兼容或已实现证明。
+- 底层复用与统一权限分开：Torcho 直接调用 HC 模块/内部 API/客户端通道，不 fork ~hc~ 子进程、不机械镜像全部 HC 命令。Core 对 ~torcho~ CLI、~hc~ CLI、直连 RPC 统一按已认证 Principal、动作、资源、状态和有效权限鉴权，不按可执行文件名鉴权。人类运维可用裸 ~hc~；面向受管 Agent 的 Skill、Help、instructions、hint 和运行结果一律不推荐裸 ~hc~。服务端受管 Worktree 门禁由本包验收；受管 Agent 宿主内的原生工具及宿主外进程由哪一层强制仍属 233 上游问题（当前 ~torcho-os-sandbox~ 作者快照仍是 opt-in 且只包受管 PTY 子进程），本包不写成已覆盖保证。
+- 稳定句柄：UUID 保留为内部主键；Agent/CMD（共享 Child 名称空间）、Node、Run、Group、Worktree 模型句柄采用 UUID 派生词组（如 ~amber-fox~），Core 作用域内原子占用、持久绑定、墓碑保留且退役名不复用；句柄在 API 边界解析一次，歧义先按调用者范围过滤且不拼 UUID；删除 8 位前缀假句柄。HC 终端地址 ~t123~ 保持独立语义。
+- 三级发现链、按需指引与预算：Skill 只给职责/起点/下钻；Help、补全、hint、映射测试、Skill 校验共用单一命令定义源。~torcho instructions~ 与面向人类运维的 ~hc instructions~ 按语义键离线读取独立 Markdown 文档，默认只显示 YAML 的 ~description~，~--content~ 只读该页正文，~--list~ 只列下一层，无 ~--full~；整页中英文预算超阈值只告警不静默截断。
+- Core 最小接口差异（C-01..C-12）：补读侧 scope 门禁、终端读 local/绑定校验、统一有效权限来源与 authority RPC 门禁、Run 取消不退役 Agent、Child 投影/中断/空闲退役与统一安全文件读写接口、~run.log~、~group.list~、Group/看板服务端身份与存储绑定、守卫真实 hint 与机器 RPC 保留。最小差异均标注目标提案并列出需与 233 对齐的权威 Change。
+- 输出、自动回传与验收：文本错误 ~error:~ + 至多一行 ~hint:~，~--json~ 单对象；截断/不完整显式可见。模型侧 ~report~ 删除、~run.report~ RPC 与权限/attempt 契约保留；无参 ~wait~ 采用 233 ~subagent-auto-return-and-wait~ 的快照/超时释放/迟到交付口径（作者快照已交付、未合、未实现，仍在修订）；交付与处置均不替代 tspec Criterion、三态脚本和任务级 Evidence。
+- 提供 ~torcho~ 与 ~herdr-core~ 两份极简 Skill 样稿（只在本 Change ~skill-drafts/~，不改真实 Skill），给出单一模板真源、内嵌生成、安装校验路径、共享安装实机验收计划（真实 Executor 经 Torcho 派发 Agent 并与 Orca 双向联系但不替代原生回传，先验最小权限再扩大场景）以及两组共用演练。
+- 已有功能规范只引用不展开 MODIFIED delta：在 ~spec-revisions.org~ 逐条列出基线规格、全局 FSM、未归档已合 Change、233 未跟踪包和外部候选的冲突位置、修订动作、唯一归属与归档顺序。本包新增行为集中在唯一新能力 ~orchestration/cli-entity-discovery~ 的 ADDED Requirements。
+
+* Non-Goals
+
+- 不实现任何代码，不修改 ~skills/~、~crates/herdr-core/src/skill/~、~help.txt~、~AGENTS.md~ 或本机已安装 Skill，不启动产品 Core/服务，不执行 Cargo 构建或安装，不提交、不合并、不宣布冻结。
+- 不为 Node/Run/Agent/Group 机械补齐 CRUD；不新增 ~run create~、~child create~、~run get/show~、~child file~、~file edit~ 模型同义入口；不为任何已删命令保留兼容别名。
+- 不在本 Change 持有文件权限存储、独占写域租约状态机、Run 日志保留/发布状态机、OS 沙箱策略或自动回传游标状态机的持久真源；这些只引用 Core 233 权威 Change 并列接口需求。
+- 不修改 ~tspec~ 仓库代码或设计所有权；~tspec~ 侧 Change/任务/验收和指引注册只列接口契约与跨仓依赖。
+- 不削弱服务端权限底线，不按可执行文件名鉴权，不以隐藏命令代替授权，不替人类/业主在实机做越权探测。
+
+* Capabilities
+
+** New Capabilities
+
+- ~orchestration/cli-entity-discovery~：~torcho~ 实体命令域唯一入口、~run log~ 与统一 ~torcho file~ CLI 契约、父子文件授权与独占写域的 CLI 暴露及负例、UUID 派生词组句柄、三级发现与单一命令定义源、~instructions~ 按需指引与预算、分层输出、Core RPC 统一权限边界、Run/Child/角色边界、自动回传与报告退役、Group 服务端身份、HC 复用与机器契约保留、双 Skill 单一真源安装验收。
+
+** Modified Capabilities
+
+无（按本轮边界要求，既有功能规格只引用并在 ~spec-revisions.org~ 列修订清单；正式落地时按该清单顺序与唯一归属归档同步）。
+
+* Impact
+
+本阶段唯一写入为隔离工作树 ~design-235-torcho-cli~ 中的 ~.torcho/tspec/changes/torcho-cli-entity-discovery/~ 目录；本轮报告、校验日志、快照摘要与 SHA-256 清单写入临时目录 ~/var/tmp/torcho-cli-235-design/revision-4/~。原规划树 ~design-233-core~、其他组工作树和已安装 Skill 均只读（~design-233-core~ 的后续变动来自其自身作者）。
+
+后续获批实现时影响 ~crates/herdr-core/src/cli/orch.rs~、~agent.rs~、~swarm.rs~、~core_sm.rs~、~role.rs~、~output.rs~、~cli.rs~、~help.txt~、~cli/skill.rs~、~cli/config.rs~、~api.rs~、~files.rs~、~api/types/mod.rs~、~types/orchestration.rs~、~api/orchestration/{run,batch_read,terminal_io,agent_list,core_sm_api,swarm,handles,mod,workspace}.rs~、~orchestration/{roles,swarm,collab,core_sm,handles,authority,files}.rs~、~platform/fs_link.rs~、~skill/mod.rs~、~skill/{supervision,terminal}.md~、~build.rs~、~skills/{torcho,herdr-core}/SKILL.md~、安装脚本、根 ~AGENTS.md~（~workspace~→~worktree~ 命令名同步）与相关测试。所有实现任务保持 TODO；未来构建只在实际主分支持全机 Cargo 锁串行执行，结清产品事项须用隔离会话和目标安装版实跑。
+
+* Open Questions
+
+安装前置：Torcho Spec 的 ~torcho-spec-release-contract~ 提案负责各平台的可信发行来源、完整性校验与兼容版本依据。现有独立安装脚本仍默认指向上游 OpenSpec，不能用于本项目的自动安装。发行包和只读图接口尚待核验，独立于下列 CLI 设计问题。
+
+已定事项（UUID 派生词组句柄、~torcho file~ 取代 ~child file~、保留 ~run log~、统一 ~list~、Agent 指引不推裸 ~hc~、服务端统一权限）不再重问；父子授权、自动回传与 Run 日志/Child 投影的 Requirement 与场景已由 233 作者快照写入 ~session-worktree-execution-root~、~subagent-auto-return-and-wait~ 与 ~child-result-and-run-log~，状态是*已交付、未合、未实现*，Core 233 仍在修订，不再作为落盘位置开放项，也不作兼容证明。以下九项与 ~design.org~ Open Questions 编号一一对应，按真开放项与上游阻塞分列：
+
+真开放项：
+
+1. ~--json~ 错误通道与字段：本包推荐采纳 233 ~cli-json-diagnostic-convergence~ 与姊妹 tspec 现行 stdout 单对象 + 闭集 ~code~、~message~、可选 ~field~/~next~，替代现行 stderr ~kind~；但姊妹 tspec 235 Open Questions 第 2 项当前推荐 Option C（各 CLI 保留原生契约），仍待业主一次裁决后同步旧测试与 Skill 声明。
+4. Group 看板存储的原子实现方式：推荐 GroupRow 与看板记录在同一 CoreStore 持久事务/快照提交；233 ~native-torcho-swarm~ 作者快照仍是独立 ~swarm.json~ 有序单写者，若 owner 选保留独立文件，必须用事务日志 + 启动 reconcile 达到等价原子性并做崩溃注入验收。
+5. 目标 CLI ~worktree list/preflight/remove~ 与根 ~AGENTS.md~、基线 ~workspace-management~ 中 ~torcho workspace preflight/remove~ 拼写的同步：推荐统一改文档为 ~worktree~ 且不留双命令入口，需所有者确认后由归档同步执行。
+6. 日志、文件读写与远端传输的数值及前置：~run log~ 默认尾行数（候选 20）、~file read~ 默认行数/字节（候选 200 行/64 KiB）、单 Run 与全机日志磁盘配额、远端大小分流阈值、并发读取上限，以及未验证的远端传输/落盘前置。此项与第 7 项预算阈值分开。
+7. 指引预算阈值与 CI 处理：英文词与 CJK 字等效和的候选值、超限只作构建 warning 还是对未登记例外额外 CI 门禁、例外表存放位置。
+8. ~child send~ 面向 CMD Shell 的连续多条命令批语义待与 233 ~child-result-and-run-log~ 对齐；面向 Agent 补充信息已确定走 ~steer~。
+9. ~herdr-core~ Skill 是否默认随 Torcho 安装：推荐 ~torcho config skill install --global~ 默认安装两份并提供显式产品选择与 ~config skill check~ 校验；若安装脚本希望分开安装，则需第二个安装入口并保持单一模板真源与同一 manifest 校验。
+
+上游阻塞：
+
+2. 细粒度写域释放/移交的权威入口名称与 RPC：当前 94 个 RPC 与 233 作者快照均未定义具名单文件/目录写域释放或移交入口，~handoff~ 是整会话/Node 交接而非细粒度释放；本包拒绝编造 ~child release~ 或 ~file release~ 命令，需 Core 233 指定权威入口后写入冲突 hint 与验收，当前保持阻塞。
+3. 宿主/原生工具强制与裸 ~file.*~ 的统一门禁：C-11 只新增受控 ~worktree.file_*~，服务端受管 Worktree 门禁由本包验收；受管 Agent 宿主内原生工具与宿主外进程由哪一层强制，需 233 明确。233 ~torcho-os-sandbox~ 作者快照仍是 opt-in 且只包受管 PTY 子进程，不能据此写成宿主覆盖；本包保持上游阻塞。

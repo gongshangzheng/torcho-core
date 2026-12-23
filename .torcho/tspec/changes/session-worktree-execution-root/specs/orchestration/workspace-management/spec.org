@@ -1,0 +1,63 @@
+#+TITLE: Workspace identity and operation replacement delta
+
+* MODIFIED Requirements
+
+** Requirement: Workspace record fields
+
+The sole persisted checkout record SHALL be Worktree. It SHALL carry stable identity, ~generation~, ~repo_id~, ~path~, ~branch~, ~created_ms~, resolved Git common directory, machine identity and protection state, with no ~run_id~ field. An approved cutover SHALL map each legacy identity once and preserve its generation and associations. Legacy records MUST NOT remain writable or serve as a runtime fallback.
+
+*** Scenario: Record shape has no run field
+- *WHEN* a Worktree record is serialized after the cutover
+- *THEN* it has the checkout identity fields and no Run field; Run, Agent, and lease references still resolve to the same Worktree
+
+*** Scenario: Generation rises on change
+- *WHEN* an authorized operation updates the Worktree branch
+- *THEN* generation increases and the Worktree identity stays the same
+
+** Requirement: Identity never rests on a path
+
+Identity comparisons SHALL use stable Worktree identity and generation, scoped to the verified machine. A different Git common directory or ambiguous identity mapping SHALL block mutation. A reused path MUST NOT acquire the prior Worktree identity.
+
+*** Scenario: Reused path is a new workspace
+- *WHEN* a Worktree is removed and a new one is created at the same path
+- *THEN* the new record has a new Worktree identity
+
+*** Scenario: Swapped checkout blocks removal
+- *WHEN* the recorded path resolves to another Git common directory
+- *THEN* identity validation blocks the operation; the canonical preflight and removal gate do not grant removal
+
+** Requirement: Workspace operations need no run context
+
+Authorized ~workspace.*~ RPCs SHALL resolve one Worktree and preserve existing wire identity fields, without another Workspace record, Run context or path fallback. Creation, listing, merge and removal retain their resource guards. Preflight SHALL use the requirement owned by ~workspace-empty-preflight-machine-guard~; a protected main checkout MUST NOT be removed or reset.
+
+*** Scenario: Removal with no run records
+- *WHEN* an authorized operator removes an eligible Worktree after all Run records have been deleted
+- *THEN* removal uses Worktree, lease, barrier and canonical preflight facts without reconstructing a Run or requiring a caller-bound lease
+
+*** Scenario: Released machine methods resolve the same Worktree
+- *WHEN* an authorized client uses a released ~workspace.*~ method and preserved identity field after migration
+- *THEN* Core resolves the migrated Worktree and reuses the same operation and guards; a protected main checkout cannot be removed
+
+** Requirement: Corrupted workspace table fails closed
+
+Core SHALL retain corrupt Worktree state and corrupt, ambiguous or unresolved cutover inputs in place without rename or backup alias. The recovery barrier SHALL block mutations; ~workspace.create~ and dispatch SHALL return ~unavailable~ naming the table, and ~torcho doctor~ SHALL report the failure. Empty initialization requires verified fresh state. Legacy data requires explicit approved cutover; startup format refusal follows ~orchestration/single-core-daemon~.
+
+*** Scenario: Malformed workspace table stays on disk and blocks mutations
+- *WHEN* the daemon starts with unreadable or malformed Worktree state
+- *THEN* the original state stays in place with no backup alias, ~workspace.create~ and dispatch refuse with ~unavailable~ naming the table, and ~torcho doctor~ reports the unreadable state
+
+*** Scenario: Missing workspace table starts empty
+- *WHEN* startup has verified that state is fresh, with no Worktree table, legacy data or existing references
+- *THEN* the Worktree table starts empty and ready for repository registration
+
+*** Scenario: Malformed workspaces file stays on disk and blocks mutations
+- *WHEN* an approved cutover encounters a malformed legacy table, duplicate identity mappings or unresolved associations
+- *THEN* Core preserves the source at its original path with no backup alias or partial Worktree publication; ~workspace.create~ and dispatch refuse with ~unavailable~ naming the affected table, and ~torcho doctor~ reports the failure
+
+*** Scenario: Missing workspaces file starts empty
+- *WHEN* a verified fresh installation starts with no legacy table, Worktree table or existing references
+- *THEN* it initializes only the Worktree table; it neither creates a legacy file nor uses its absence alone to authorize initialization
+
+*** Scenario: Missing Worktree table with existing references blocks startup
+- *WHEN* the Worktree table is missing but existing records still reference a checkout
+- *THEN* no empty table is published and the recovery barrier remains closed with the unresolved references retained as evidence

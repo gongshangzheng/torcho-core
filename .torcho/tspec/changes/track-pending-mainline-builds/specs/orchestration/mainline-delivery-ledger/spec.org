@@ -1,0 +1,36 @@
+#+TITLE: Mainline delivery ledger
+#+LANGUAGE: zh-CN
+
+* ADDED Requirements
+
+** Requirement: Ledger records branch truth before builds
+
+台账 SHALL 按分支记录仓库、SHA、工作树、合并关系、脏状态和状态类别。状态 SHALL 区分未合、已合未验、review-only、暂缓、外部阻塞、旧关闭待重验和未提交。MUST NOT 用目录数替代待合数。
+
+*** Scenario: Merged candidate is not rebuilt
+
+- *WHEN* 候选 SHA 是目标主分支祖先
+- *THEN* 状态为 ~merged_unverified~，任务只排安装版验收，不重复合入或分支构建
+
+*** Scenario: Dirty source is not silently counted
+
+- *WHEN* 工作树有未提交文件
+- *THEN* 记录路径、文件数和归属；无授权前不构建、合并或覆盖改动
+
+** Requirement: Installed products require installed-version evidence
+
+安装类产品事项 SHALL 用目标安装版实跑关键路径并记录版本/SHA、命令或界面、结果和未验项。合并、安装、重启和 worker 完成 MUST NOT 替代验收。
+
+*** Scenario: Installed CLI verification
+
+- *WHEN* Core CLI 行为结清
+- *THEN* 证据来自安装版实跑和实际输出/退出码，不引用构建通过或分支设计
+
+** Requirement: Tree observations carry provenance
+
+每条工作树观察 SHALL 记录复查时间、仓库、分支、HEAD、相对目标基线的 ahead/behind、tracked/untracked 文件清单和核对命令。旧观察 MUST NOT 在新推进中当作现况。
+
+*** Scenario: Observation records its command and time
+
+- *WHEN* 台账记录一棵脏候选树
+- *THEN* 记录逐个 dirty 文件、归属、复查时间、~git status --short~ 与 ~git rev-list --left-right --count~ 命令

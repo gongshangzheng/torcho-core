@@ -24,7 +24,7 @@
 
 - GitHub API 返回 ~herdrdev/herdr-app~ 为公开仓库，描述为 “herdr desktop app”，主要语言 Rust，默认分支 ~master~，许可证 ~Apache-2.0~（SPDX 标识）。~git ls-remote~ 可读取其分支列表，HEAD 指向 ~11ca88ff7f968cf7bb6503b9707893ebb7b53bef~。
 - 本仓根目录 ~LICENSE~ 同为 Apache License 2.0，与上游在同一许可证下 fork 与再分发相容；~CHANGELOG.md~ 已以 ~herdr-app#1329~ 形式引用其 issue 编号。
-- 本机安装的 ~herdr-app 0.1.21~ 为 Mach-O arm64 可执行文件，随安装生成配置模板 ~/.config/herdr-app/herdr.d.ts~ 与 ~/.config/herdr-app/gpui-kit.d.ts~；模组通过 `import { ... } from "herdr"` 使用 ~openOverlay~、~layout~、~run~、~space~、~props~、~image~ 等 API，命令面包括 ~layout.switch~、~layout.clone~、~mod.open~、~mod.clone~、~app.theme~、~space.new~ 等（~herdr.d.ts~ 第 51-102 行）。
+- 本机安装的 ~herdr-app 0.1.21~ 为 Mach-O arm64 可执行文件，随安装生成配置模板 ~/.config/herdr-app/herdr.d.ts~ 与 ~/.config/herdr-app/gpui-kit.d.ts~；模组通过 ~import { ... } from "herdr"~ 使用 ~openOverlay~、~layout~、~run~、~space~、~props~、~image~ 等 API，命令面包括 ~layout.switch~、~layout.clone~、~mod.open~、~mod.clone~、~app.theme~、~space.new~ 等（~herdr.d.ts~ 第 51-102 行）。
 
 ** torcho-core 内现有锚点
 

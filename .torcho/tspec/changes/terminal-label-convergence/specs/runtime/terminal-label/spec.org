@@ -1,0 +1,27 @@
+#+TITLE: Terminal label convergence
+#+LANGUAGE: zh-CN
+
+* ADDED Requirements
+
+** Requirement: Labels are unique display names bound to identity
+
+终端 label SHALL 在同一空间唯一，保存生成来源、owner 与 terminal identity。label MUST NOT 替代身份，重复或越权设置 MUST 显式拒绝。
+
+*** Scenario: Duplicate label is rejected
+
+- *WHEN* 同空间已存在 label
+- *THEN* 创建失败并指向现有 identity；不自动改名或创建第二个终端
+
+*** Scenario: Identity is authoritative
+
+- *WHEN* identity 已删除而调用者使用旧 label
+- *THEN* 返回 not_found；不按历史 label 选择其他终端
+
+** Requirement: Every view resolves one label source
+
+CLI、RPC 和启动包 SHALL 从同一终端记录解析 label，并包含空间。MUST NOT 在不同视图各自生成或缓存冲突标签。
+
+*** Scenario: Workspace and dispatch agree
+
+- *WHEN* workspace 创建后 dispatch 引用该终端
+- *THEN* 两者视图返回相同 identity、label、空间和 owner

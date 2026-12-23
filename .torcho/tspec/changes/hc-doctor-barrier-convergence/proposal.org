@@ -1,0 +1,31 @@
+#+TITLE: doctor 与 barrier 的只读诊断/屏障契约
+#+LANGUAGE: zh-CN
+
+* Why
+
+doctor 是诊断，barrier 是同步屏障。两者若共用“全部正常”文本，会把不可复核的等待误报为通过，也可能让诊断写入状态。
+
+* What Changes
+
+- ~doctor~ 只读收集 Core、会话、终端、存储、权限和远端引用的闭集检查；每项 ~pass~、~fail~、~unknown~，附证据引用。修复动作只输出建议，不执行写入。
+- ~barrier~ 等待显式条件集合或超时；返回每个条件 ~met~、~unmet~、~unknown~ 与已观察时间，不把超时说成满足。
+- 以 ~orchestration/host-bridge~ 后继 delta 移除 ~doctor --clear-barrier~，清除恢复屏障的唯一写入口是运维 ~torcho barrier clear --reason <reason>~；保留 doctor 既有 JSON 顶层键。
+- 两者使用同一 ResolvedTarget 和 typed error；JSON 输出稳定，普通文本一句话总结加逐项详情。
+
+* Capabilities
+
+** New Capabilities
+
+- ~runtime/hc-doctor-barrier~
+
+** Modified Capabilities
+
+- ~orchestration/host-bridge~
+
+* Impact
+
+实施影响诊断收集器、屏障决策、CLI/RPC 输出、schema、手册和真实会话测试。
+
+* Open Questions
+
+barrier 条件表达式语法须与 Core 状态和事件闭集对齐后冻结。

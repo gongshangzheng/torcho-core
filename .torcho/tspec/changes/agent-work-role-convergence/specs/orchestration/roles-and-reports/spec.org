@@ -1,0 +1,90 @@
+#+TITLE: Work role admission successor
+
+* REMOVED Requirements
+
+** Requirement: Admission records one of eight work roles and one of three permission tiers
+Reason: Replaced by the current work role admission requirement below; internal permission tiers remain.
+
+* ADDED Requirements
+
+** Requirement: Ordinary dispatch resolves a default role without granting project writes
+
+普通 Agent 派发 SHALL 按单项角色、批次默认角色、~executor~ 的顺序解析。仅省略值使用默认值。角色解析 MUST NOT 自动扩张项目写域、改变复用主体的既有权限或替代独立签核检查。
+
+*** Scenario: Default executor does not imply project write access
+- *WHEN* 普通 Prompt 派发未给角色或写域，另一次只提供有效 Task 写域
+- *THEN* 两次职责均为 ~executor~；前者项目只读，后者只允许本次获准路径，均无独立签核权
+
+*** Scenario: Explicit roles override batch defaults without privilege escalation
+- *WHEN* 批次指定 ~explorer~，其中一项显式指定获准的 ~executor~，另试非法角色或向只读主体派发写入工作
+- *THEN* 指定项按 ~executor~ 检查，其余按 ~explorer~ 检查；非法值或权限不足时拒绝，不切换角色重试
+
+** Requirement: Admission records a current work role and a separate permission tier
+
+Core SHALL admit only ~architect~、~planner~、~executor~、~explorer~、~verifier~、~writer~、~researcher~ as work roles. It SHALL record the admitted ~work_role~ separately from the internal tier and enforce the existing ceiling. ~:ROLE:~ supplies no authority. For explicit retired role requests or retired Task hints, Core MUST reject before writes, list the valid roles and not alias or retry as another role. Historical roles SHALL remain readable as stored.
+
+*** Scenario: Task hint does not grant a role
+- *WHEN* a leaf suggests planner and lawful dispatch specifies executor
+- *THEN* the admitted work role is executor and planner operations are unavailable
+
+*** Scenario: A stated role is recorded and immutable
+- *WHEN* a verifier Run later supplies a different work role in a request
+- *THEN* the admitted work role stays verifier and the later request gains no authority
+
+*** Scenario: Work role words map to three permission tiers
+- *WHEN* a caller admits each current work role using its default profile
+- *THEN* architect and planner map to planner, executor/verifier/writer to worker, and explorer/researcher to reviewer
+
+*** Scenario: Coordinator and omni are rejected with the legal set
+- *WHEN* a request explicitly states coordinator, omni or an unknown work role
+- *THEN* the refusal lists current legal work roles and creates no Run
+
+*** Scenario: Unknown task hint is ignored
+- *WHEN* a leaf has an unknown hint other than a retired work role and the request names no role
+- *THEN* the hint grants no authority and the existing default applies
+
+*** Scenario: Profile permission raise is refused at admission
+- *WHEN* an admitted role's profile raises its tier above the existing ceiling
+- *THEN* Core rejects with ~invalid_role_profile~ before creating a Run, terminal or Worktree
+
+*** Scenario: Reviewer-class work roles keep existing provisioning lifecycle
+- *WHEN* explorer or researcher is admitted
+- *THEN* existing provisioning applies with the reviewer tier ceiling; reviewer tier grants no permission outside its existing scope
+
+*** Scenario: Retired work role spellings cannot start new work
+- *WHEN* a new admission or Task ~:ROLE:~ selects worker or reviewer as a work role
+- *THEN* the typed rejection names the spelling and valid roles with zero admission side effects; internal tier readers and external Orca model names stay unchanged
+
+* MODIFIED Requirements
+
+** Requirement: Planner permission tier may prepare but not write or judge
+
+The planner tier SHALL retain workspace creation and subordinate delegation, and MUST NOT merge, remove, decide, clear authority, obtain write ownership or reuse another workspace. Effective permissions and both delegation keys still apply. Planner targets are executor, explorer, verifier, writer and researcher. Architect may target any current work role within both keys and its effective ceiling.
+
+*** Scenario: Planner can create a workspace and delegate a subordinate
+- *WHEN* a planner-tier caller has valid authority to create a workspace or delegate a current subordinate
+- *THEN* the action follows existing admission without a coordinator token
+
+*** Scenario: Planner cannot merge or remove
+- *WHEN* a planner-tier caller requests ~workspace.merge~ or ~workspace.remove~
+- *THEN* the refusal names the tier, operation and ~coordinator.token~
+
+*** Scenario: Lowered planner profile loses delegation
+- *WHEN* an architect or planner lowered to reviewer or worker asks to delegate
+- *THEN* ~role_denied~ is returned without creating a Run, workspace or terminal
+
+*** Scenario: Delegation above the caller keys is refused
+- *WHEN* the target preset may delegate but the caller lacks ~can_grant_delegation~
+- *THEN* ~permission_denied~ names the missing key and creates no Run
+
+** Requirement: Coordinator capability holds the full surface
+
+A verified coordinator credential or matching grant SHALL authorize the existing scoped control operations without introducing a coordinator work role or tier. Admission SHALL use the current work role set and existing three tiers. A refusal SHALL name the tier, operation and required holder.
+
+*** Scenario: Refusal names the holder capability
+- *WHEN* a worker-tier caller tries merge, dispatch or Group administration without authority
+- *THEN* the refusal names its tier, the operation and the required credential or higher tier
+
+*** Scenario: No run is admitted as coordinator
+- *WHEN* a request selects coordinator as a work role
+- *THEN* a typed refusal lists current legal roles, without creating a Run

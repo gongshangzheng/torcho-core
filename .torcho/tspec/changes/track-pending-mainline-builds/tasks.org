@@ -1,0 +1,244 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
+
+* TODO 确定仅主分支构建的合入前验收流程
+:PROPERTIES:
+:ID: 120344b5-83fd-42d6-93fe-a79ccd5aed26
+:DRIVER: orca
+:END:
+明确只在 ~master~ 构建时如何复验未合入候选。先保留候选；候选的合入、生产安装和重启各遵守既有授权。不以未合入分支冒充主线或先合入绕过验收。
+** Acceptance Criteria
+记录所有者批准的流程、原提交与测试产物的对应方式、失败处理和待验证事项恢复条件。
+三仓流程分列；Core 记录全机 Cargo 锁；候选失败后能恢复为待合。
+* TODO Item 202：主分支验收 agy → pi 交接
+:PROPERTIES:
+:ID: ab5f0d24-387c-4a03-aab1-1a47d723f064
+:DEPENDS_ON: 120344b5-83fd-42d6-93fe-a79ccd5aed26
+:DRIVER: orca
+:END:
+Core ~gongshangzheng/handoff-research~（~f8e437d~）未合入 ~master~。最终 SHA 未执行测试，上一候选两套 managed E2E 未通过。按所有者决定保留，等主分支验收流程确定。
+** Acceptance Criteria
+通过两套 managed handoff E2E，记录最终 SHA、独立复核、批准的合入及安装版合成交接结果。
+* TODO Item 216：合入并验收 CLI 列表收敛
+:PROPERTIES:
+:ID: 987fb7e3-41c4-4565-8538-b7e7ee23f336
+:DEPENDS_ON: 120344b5-83fd-42d6-93fe-a79ccd5aed26
+:DRIVER: orca
+:END:
+Core ~gongshangzheng/agent-list-cli~（~a12d407~）未合入 ~master~。旧版 ~a825bbc~ 已安装；本候选删除顶层 ~torcho ls~，代理列表保留 ~torcho agent ls~，Run 列表与复用查询迁往 ~torcho run ls~。最后的文本和文档改动尚未复测。
+** Acceptance Criteria
+独立复核及主分支定向验证通过；安装版实测顶层 ls 不存在、agent ls 权限与直接子代理输出正确、run ls 保留 Run 查询合同。
+* TODO Items 210 / 213：验收侧边栏子代理状态与终端 ID
+:PROPERTIES:
+:ID: bec5cde7-b073-4960-8708-7f1fbfa9bb26
+:DRIVER: orca
+:END:
+App ~gongshangzheng/sidebar-subagents~（~57c019f~）未合入 ~master~，两个事项共用一次构建。隔离 GUI 已见父、活子与结束子代理的正确 ID；待修已结束父代理的菜单回归及运行计数，补真实剪贴板和无终端行验证。
+** Acceptance Criteria
+复核旁路回归修复，记录批准的 App 主分支构建与安装；在安装版验收父子归属、结束状态、无父不提级、无 ID 或有 ID 的复制行为。
+* TODO Item 201：验收 tspec automation-v1 候选
+:PROPERTIES:
+:ID: 27a37368-b757-48ca-9fd3-2c19b50284bc
+:DRIVER: orca
+:END:
+tspec ~gongshangzheng/tspec-automation-v1~（~6aaa5198~）未合入 ~main~。与 Core 运行时分开核对和验收。
+** Acceptance Criteria
+核对候选与当前主分支差异，验证 CLI 的 schema 与只读查询合同；记录获准合入后的正式构建及目标 CLI 实跑。
+* TODO Item 201：完成 Core automation-v1 运行时接管
+:PROPERTIES:
+:ID: 30d17fb1-53a7-46e1-9dd0-cf1438485437
+:DEPENDS_ON: 120344b5-83fd-42d6-93fe-a79ccd5aed26
+:DRIVER: orca
+:END:
+Core ~gongshangzheng/impl-automation-v1-runtime~ 的 ~734bebd~ 已是 ~master~ 祖先，主检出另有未提交实现。保护原改动；待接管 worker 提交并独立复核后再登记候选 SHA。
+** Acceptance Criteria
+候选写域清晰，按批准流程完成 Core 主分支验证及安装版调度和触发冒烟。
+* TODO Item 215：核验接续代理实现与独立结案设计
+:PROPERTIES:
+:ID: 3d5b2f27-e3bf-4ca1-b7bb-aad3a615af6b
+:DEPENDS_ON: 120344b5-83fd-42d6-93fe-a79ccd5aed26
+:DRIVER: orca
+:END:
+Core ~gongshangzheng/task-subagent-continuation~（~eb1a017~）未合入 ~master~，含 ~28fb226~ 的接续实现和单独的 live settle 草案。真实原生会话到候选排序验收待补；结案草案仍在独立复核，不授权实现。
+** Acceptance Criteria
+分别记录接续实现的分支差异、结构化读取、鉴权与真实会话测试，以及结案草案复核结果与所有者决定。两者独立验收。
+* TODO Item 209：等待任务图 WebView 上游裁决
+:PROPERTIES:
+:ID: 048dbcea-f7eb-45c5-9573-37fe8622f403
+:DRIVER: orca
+:END:
+App ~gongshangzheng/webview-react-flow~（~82ba530~）指向 ~master~，tspec ~gongshangzheng/spec-viz-webview-bundle~（~173f2f4e~）指向 ~main~。两者均未合入，当前为设计包。
+** Acceptance Criteria
+取得 Can 的上游裁决，复核两仓职责与 macOS/Windows 验收；批准实现前不排构建。
+* TODO Item 204：复核人类决策与唤醒实施计划
+:PROPERTIES:
+:ID: 2eac68c8-b645-41b6-a97c-480c89941d59
+:DRIVER: orca
+:END:
+Core ~gongshangzheng/docs-update-design-principles~（~b2abd96~）未合入 ~master~。设计冻结后形成实施计划；相关历史保留、过期和唤醒载荷仍待裁决。
+** Acceptance Criteria
+完成独立复核，明确仍待所有者裁决的任务与合入门槛；设计文档不排运行时构建。
+* TODO Item 214：复核会话检索设计
+:PROPERTIES:
+:ID: 6c0490ce-a5b3-4e5a-92ca-79b714f821a3
+:DRIVER: orca
+:END:
+Core ~gongshangzheng/conversation-search-change~（~da74b60~）未合入 ~master~。旧 Board 策略和取消隐式建板行为仍待裁决。
+** Acceptance Criteria
+独立复核权限、分页和 Board 关联契约；记录所有者裁决与设计冻结状态，批准实现前不排构建。
+* TODO Item 206：核对任务证据设计剩余变更
+:PROPERTIES:
+:ID: 9256002a-046a-49eb-b8f0-ace296102772
+:DRIVER: orca
+:END:
+tspec ~gongshangzheng/tspec-audit-proposal~（~7c12feb6~）未合入 ~main~。与已合入的模板和设计材料对照，只登记尚未交付的设计差异。
+** Acceptance Criteria
+独立确认已合入范围和剩余设计证据，再决定是否进入实现；本步不排构建。
+* TODO Item 211：确认角色徽章与权限候选
+:PROPERTIES:
+:ID: 8cbd612a-ceae-44d6-aaba-cab4dedba7f3
+:DEPENDS_ON: 120344b5-83fd-42d6-93fe-a79ccd5aed26
+:DRIVER: orca
+:END:
+Core ~gongshangzheng/role-badge-authority~ 的 ~734bebd~ 已是 ~master~ 祖先，另有未提交草稿。当前没有可排构建的候选。
+** Acceptance Criteria
+记录经独立复核的候选与角色拒绝路径；按批准流程验证，不重排旧的非主分支构建。
+* TODO Item 222：跟踪新终端代码阶段
+:PROPERTIES:
+:ID: 79bda23e-c0f1-4253-a9bf-c37d3c067e34
+:DRIVER: orca
+:END:
+配置和系统侧已单独验证，代码阶段由 ~ctx_0f7b20081e5a~ 处理；截至本次清点尚无确认的候选 SHA。系统恢复不替代代码验收。
+** Acceptance Criteria
+记录候选提交、批准的主分支验证路径，以及安装版在本机与远端场景下的新终端落位结果。
+* TODO Item 203：补安装版组消息验收
+:PROPERTIES:
+:ID: 423d116f-4900-4726-b224-c1f7bc1f6878
+:DRIVER: orca
+:END:
+Core ~3d879a5~ 已合入，不重复合入；Orca ~ctx_eac3853a090a~ 补实跑。
+** Acceptance Criteria
+用已安装版本验证多名成员寻址、群发、去重及拒绝路径，记录隔离环境和独立验收结果。
+* TODO Item 205：区分 Wiki 设计和功能验收
+:PROPERTIES:
+:ID: fa59175c-fa4e-4ac3-9daf-3cd5e9a5f6b5
+:DRIVER: orca
+:END:
+tspec ~094182b1~ 已合入冻结设计；Orca ~ctx_366e907c039e~ 核验真实 App 前端入口，设计已合入不等于页面已交付。
+** Acceptance Criteria
+记录实际页面是否存在。若缺实现则明确剩余工作；关闭前验证目标版本页面可达且内容与权威文档一致。
+* TODO Item 208：补安装版首次派发验收
+:PROPERTIES:
+:ID: 6bba371a-e81c-42b5-a14b-bd1efde8b347
+:DRIVER: orca
+:END:
+Core ~fc4cef2~ 已合入，不重复合入；Orca ~ctx_a4b8a263b6ff~ 使用隔离合成仓库验收。
+** Acceptance Criteria
+用已安装版本验证首次登记、重复派发、已登记仓库与失败路径，记录工作树结果和未验项。
+* TODO Item 217：验收本机 Core 与全局 skill
+:PROPERTIES:
+:ID: abd472fc-6105-4a9b-8a67-0470831cb391
+:DRIVER: orca
+:END:
+Core ~adb14aa~ 已合入并安装；Orca ~ctx_4e34896da851~ 核验安装来源、运行行为及两个 skill 真源。以 tspec 主线对照，不能只与旧检出对照。
+** Acceptance Criteria
+核对安装 SHA、运行 CLI、验证状态输出及全局 torcho/tspec skill 与批准来源一致，记录未通过的项目。
+* TODO Item 218：补已安装 tspec 模板验收
+:PROPERTIES:
+:ID: c47e54ab-7de1-408d-81d2-074dddc22538
+:DRIVER: orca
+:END:
+tspec ~10d63062~ 已合入 ~main~，Orca ~ctx_b3f76dc5dc70~ 检查实际使用的 CLI 与生成物。
+** Acceptance Criteria
+用实际 CLI 验证模板、instructions、skill 与 strict 校验；发现安装版本落后时保留事项并写明差距。
+* TODO Item 220：补安装版 JSON 诊断验收
+:PROPERTIES:
+:ID: a713fafa-7614-4ae6-9123-fde170df22e1
+:DRIVER: orca
+:END:
+Core ~20aef68~ 已合入，不重复合入；Orca ~ctx_03d2a4d46101~ 执行安装版 Pi 回归。
+** Acceptance Criteria
+验证显式 JSON 参数错误、退出码、普通文本和帮助输出，记录实际命令及结果。
+* TODO Items 187 / 194 / 196 / 197 / 199：补安装版 Core 回归
+:PROPERTIES:
+:ID: bc9de97b-fc11-4660-85f9-930ae7661186
+:DRIVER: orca
+:END:
+已合入的 Core 交付，分别保留原独立复核证据。共用隔离 Core，不重复构建，不用已退役入口冒充实跑。
+** Acceptance Criteria
+逐项记录现行委派权限与复用、when_done 回传、dispatch/get 批量合同、Run 持久化与重启核对结果；区分通过、被替代和未验。
+* TODO Item 188：补双仓已安装品牌核验
+:PROPERTIES:
+:ID: b571d971-1db6-406c-b867-228b5cc9b1d0
+:DRIVER: orca
+:END:
+已合入的展示层交付，保留 hc 和 herdr-core 协议；与 Item 217 复用本机安装路径和版本核对。
+** Acceptance Criteria
+记录实际安装的 Core 与 App 来源、用户可见品牌及 HC 协议入口；列出尚需 GUI 实测的场景。
+* TODO Items 192 / 200：补安装版 tspec 行为验收
+:PROPERTIES:
+:ID: 1261ef96-3623-46e5-a9b4-0e515fdd020b
+:DRIVER: orca
+:END:
+已合入的验收状态和 quick 合同；与 Item 218 复用隔离合成仓库，不重复构建。
+** Acceptance Criteria
+实跑 tspec 独立验收与 quick --apply 关键路径；分别记录 Core 门禁、拒绝后不写入及 JSON 诊断证据。
+* TODO Recheck Core branch candidates f8e437d and a12d407
+:PROPERTIES:
+:ID: tmb00002-0000-4000-8000-000000000002
+:DEPENDS_ON: 120344b5-83fd-42d6-93fe-a79ccd5aed26
+:END:
+2026-12-23 复核：~gongshangzheng/handoff-research@f8e437d~ 相对 Core ~adb14aa~ ahead 2/behind 0，工作树 clean；Item 202 暂缓。~gongshangzheng/agent-list-cli@a12d407~ 相对同基 ahead 1/behind 0，工作树 clean；Item 216 待独立复核与安装版复测。推进前用 ~git rev-list --left-right --count adb14aa...HEAD~ 和 ~git status --short~ 重查。
+** Acceptance Criteria
+记录最新 SHA、相对目标基线的 ahead/behind、脏状态、设计复核与安装版实跑；两者不共用通过结论。
+* TODO Recheck Core design branches 204, 214 and 215
+:PROPERTIES:
+:ID: tmb00003-0000-4000-8000-000000000003
+:DEPENDS_ON: 120344b5-83fd-42d6-93fe-a79ccd5aed26
+:END:
+2026-12-23 21:35 CST 复查，相对 Core ~origin/master=adb14aa~：~staghorn~ 的 ~docs-update-design-principles@b2abd96~ behind 15/ahead 8；~conversation-search-change@da74b60~ behind 15/ahead 5；~task-subagent-continuation@79a1ffa~ behind 15/ahead 3。~734bebd~ 是三者祖先。204/214 保持 review-only；215 分开核验接续实现与 ~settle-live-run-for-reuse~。~git rev-list --left-right --count adb14aa...HEAD~ 与 ~git status --short~ 核对三树；当时 clean。
+** Acceptance Criteria
+逐项记录相对 ~adb14aa~ 的计数、独立复核和设计冻结状态；批准实现前不排构建；215 不把接续与结案混为一项。
+* TODO Recheck App worktrees and design packages
+:PROPERTIES:
+:ID: tmb00004-0000-4000-8000-000000000004
+:DEPENDS_ON: 120344b5-83fd-42d6-93fe-a79ccd5aed26
+:END:
+2026-12-23 21:30 CST 复查 App ~origin/master=e80f974~。~sidebar-subagents@57c019f~ 相对此基线 ahead 1/behind 0 且 dirty：~bun.lock~ 修改，未跟踪 ~defaults/mods/sheet-side-roles/permission-roles.js~、~scripts/permission-roles.test.ts~ 和 ~tspec/changes/sidebar-permission-role-badge/~；三处未跟踪路径展开为 6 个文件。~webview-react-flow@82ba530~ ahead 5/behind 0 且 dirty：~bun.lock~、~src/extensions/webview.rs~ 修改，未跟踪 ~tspec/changes/task-graph-webview-host/~ 与 ~tspec/config.yaml~。~design-233-app@e80f974~ 有 54 个未跟踪文件，含 ~native-subagent-sidebar-visibility~、~sidebar-agent-terminal-id~、~sidebar-permission-role-badge~、~terminal-launch-app-acceptance~、~torcho-brand-surface-verification~、~torcho-session-execution-graph~、~torcho-viewer-wiki-entry~、~torcho-windows-install-lifecycle~ 和 ~torcho-workspace-task-graph~。使用 ~git status --porcelain=v1 -uall~ 展开计数；并行修订仍在继续。
+** Acceptance Criteria
+记录每树 SHA、相对基线计数、逐个脏文件、候选归属和修复复核；批准的 App 主分支构建、安装版父子/复制/无父/权限徽章验收分开交付。
+* TODO Recheck tspec main, design and research worktrees
+:PROPERTIES:
+:ID: tmb00005-0000-4000-8000-000000000005
+:DEPENDS_ON: 120344b5-83fd-42d6-93fe-a79ccd5aed26
+:END:
+2026-12-23 21:30 CST 复查：tspec 主检出 ~217fed0a~ 相对 ~origin/main=094182b~ behind 21，dirty 含 ~openspec/changes/fast-targeted-ci-verification/~ 与 ~openspec/changes/task-priority/~。~design-233-spec@094182b~ 有 25 个 tracked 修改、35 个未跟踪文件，含 ~task-criterion-evidence-contract~、~cli-instruction-registry~、~change-new-template-contract~ 和 ~automation-v1~ 修订。2026-12-23 22:07:34 CST，在 ~design-233-research@094182b~ 以 ~git status --porcelain=v1 -uall~ 复核 5 个 tracked 变更（4 修改、1 删除）及 57 个未跟踪文件，含 ~tspec/changes/torcho-research~ 根 Change 和九个 Research 包。201 Core runtime 是本树未跟踪设计；~734bebd~ 只是已合基线代码。206 只复核剩余设计证据与独立 recorder。推进时重复记录 ~git rev-parse HEAD~、~git rev-list --left-right --count origin/main...HEAD~ 和 ~git status --porcelain=v1 -uall~。
+** Acceptance Criteria
+分别记录主检出、通用树、Research 新根、CLI 候选、Core 已合基线、设计差异、未跟踪目录归属和目标 CLI 实跑；不合并 201/206 结论。
+* TODO Separate merged code from unimplemented design gaps
+:PROPERTIES:
+:ID: tmb00006-0000-4000-8000-000000000006
+:DEPENDS_ON: 120344b5-83fd-42d6-93fe-a79ccd5aed26
+:END:
+187/188/196/197/211/220 可按 ~origin/master=adb14aa~ 或祖先 ~fd88cfb~、~d094180~、~734bebd~、~fc4cef2~、~20aef68~、~3d879a5~ 排安装版补验，不重复合入。194/199 的独立身份与恢复/批次新契约仍由 ~unify-run-node-agent-state~、~batch-terminal-identity-binding~ 和未跟踪 ~run-recovery-acceptance-separation~ 承载，状态为 supplement/design-only，不得列为既有已合交付。201 的 ~734bebd~ 是已合 role/automation 基线，Core runtime 设计包与验收仍是缺口。
+** Acceptance Criteria
+逐项记录已合 SHA、缺设计、缺实现和缺验收；旧关闭项未补验不得保持关闭；设计包不得冒充代码交付。
+* TODO Reconcile uncommitted evidence for 222/224/229/231
+:PROPERTIES:
+:ID: tmb00007-0000-4000-8000-000000000007
+:DEPENDS_ON: 120344b5-83fd-42d6-93fe-a79ccd5aed26
+:END:
+2026-12-23 复核四棵只读候选树。~core-exe-autostart@adb14aa~ dirty 1：~crates/herdr-core/src/platform/macos_bundle.rs~。~torcho-hc-reuse@adb14aa~ dirty 4 tracked、0 untracked，保存 diff 与 live tracked diff 一致。~torcho-output-budget@adb14aa~ dirty 16 tracked、8 untracked，历史报告不是完整 diff 或验收；完整候选包和 ~guidance.rs~ 未提交。~dispatch-harness-options@adb14aa~ dirty 7 tracked、4 untracked，保存 patch 代码段与 live tracked diff 一致，历史报告待复核。四者都保持 uncommitted，不合并、不构建、不安装。
+** Acceptance Criteria
+台账逐项列出基准 SHA、工作树、tracked/untracked 文件数、保存证据与 live diff 的关系、历史报告地位和共享文件整合点；未提交候选不得标为已合入，主分支与安装版验收保持未完成。
+* TODO Lock the revision snapshot after author delivery
+:PROPERTIES:
+:ID: tmb00008-0000-4000-8000-000000000008
+:DEPENDS_ON: tmb00004-0000-4000-8000-000000000004, tmb00005-0000-4000-8000-000000000005, tmb00007-0000-4000-8000-000000000007
+:END:
+在四组作者落盘后重查工作树，生成包含未跟踪文件的排序 SHA-256 清单；只锁定评审快照，不冻结设计。
+** Acceptance Criteria
+清单含仓库、分支、HEAD、时间、路径、文件 SHA-256 和总摘要；复查时间与命令保留；不写共享检出。
+对应 Scenario: Merged candidate is not rebuilt、Dirty source is not silently counted、Observation records its command and time、Installed CLI verification

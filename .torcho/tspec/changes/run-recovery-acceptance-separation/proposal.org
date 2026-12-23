@@ -1,0 +1,28 @@
+#+TITLE: Run 恢复、轮次结束、执行退出与验收分离
+#+LANGUAGE: zh-CN
+
+* Why
+
+~unify-run-node-agent-state~ 已确定 Node 拥有生命周期、Run 是执行尝试、验收命令归属 Run。实施中仍须区分四个经常被混合的事实：守护进程重启后的持久恢复、一轮对话结束、被监督执行器退出、以及验收命令结果。把它们合并会让悬挂 ~active~ 看起来仍在工作，或把进程退出误判为任务完成。
+
+* What Changes
+
+- Core 按工作契约自动结算 Node。仅单轮 Prompt 的正常回传可据此完成；宿主空闲、软中断和等待不释放队头。无通用手动完成入口。
+- 启动恢复逐条校验 Node、Agent、Run 引用、attempt 和持久等待；合法活动恢复为可观察等待或执行状态，引用断裂或重复绑定 fail closed。
+- ~turn_ended~ 只表示一轮结束，可等待后续输入；~executor_exited~ 记录执行器退出、退出码或终止原因；两者均不自动判定验收通过。
+- 旧命令验收和 Criterion 送验沿各自契约产生证据。Criterion Task 由 ~task-submit-verifier-runtime~ 对接；恢复不以退出或回传代替验收。
+- 恢复把无法归属执行器的悬挂活动转为 ~waiting/recovery_required~ 或失败，不保留无观测入口的 ~active~。
+
+* Capabilities
+
+** New Capabilities
+
+- ~orchestration/run-recovery~
+
+* Impact
+
+实施影响 CoreStore 加载校验、Core FSM 恢复事件、报告与 finish 路径、Run 验收门、恢复集成测试和手册。本轮仅设计。
+
+* Open Questions
+
+无人工验收的旧空验收 Run 的后继策略仍待裁决；Criterion Task 按新送验契约。

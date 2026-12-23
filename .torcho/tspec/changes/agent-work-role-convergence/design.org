@@ -1,0 +1,24 @@
+#+TITLE: 工作角色、权限档位和展示
+#+LANGUAGE: zh-CN
+
+* Context
+
+~crates/herdr-core/src/orchestration/roles.rs~ 将 ~WorkRole~ 与 ~Role~ 分开。前者是工作职责，后者是内部授权档位；任务独立性另由 ~task-submit-verifier-runtime~ 复用现有签核权限判定。
+
+* Architecture & Module Breakdown
+
+准入解析、内置预设、画像与委派矩阵共用工作角色集合；保留 ~architect~、~planner~、~executor~、~explorer~、~verifier~、~writer~、~researcher~。~worker~/~reviewer~ 仍是 ~role~ 档位值；不能作新工作角色值或显示当前职责。Orca 外部模型如 ~group/worker~ 不经过 Core 工作角色解析。
+
+* Approach
+
+普通 Agent 派发逐项解析：单项 ~--role~ 或结构化项的 ~role~ 优先，其次为批次 ~--default-role~，均未提供才取 ~executor~。显式空值、非法值或委派无权时拒绝，不重试其他角色。Task 提示不授予权限。复用既有 Agent 时重验当前权限，缺省值不触发角色切换或提权。专用送验入口始终使用 ~verify~ 职责及对应的只读限制。
+
+角色与项目写域独立判定。Executor 无声明时对项目只读；带有效写域时限于获准路径。Explorer 与 Verifier 不接受项目写域。绑定 Change 的个人工作目录及受信操作按 ~session-worktree-execution-root~ 与 ~task-submit-verifier-runtime~ 判定。
+
+先应用 ~baseline-specs-sync~，再应用本包；同一 capability 下 ~child-result-and-run-log~ 修改不同 Requirement，两者可合成。明确旧输入拒绝且保留历史值；不把新角色作为旧拼写别名。现有委派双钥匙、角色档位封顶、运行身份及授权凭证原语不变。已有上游 ~torcho-planner-dispatch~ 的旧角色/旧标题 delta 不可在新契约后原样同步；集成时由其 owner 只保留不冲突条款。公开帮助和只读角色发现由 Core 235 对齐，不在本包再定义命令树。
+
+Core 继续区分 ~torcho.role~（工作角色）、~torcho.perm~（内部档位）与 ~torcho.permission_role~（权限目录角色名）。~torcho-app~ 的 ~sidebar-permission-role-badge~ 仅消费第三种标签，保留其宿主授权及等待条件；展示工作角色的侧栏/详情和该包旧标签示例需后继同步，禁止改从档位推断角色。历史记录可展示历史字面值，当前选择列表仅展示有效值。
+
+* Risks & Boundaries
+
+主动切换角色不变更驱动者、实际写入主体或既有签核拒绝。本包不改变 App 宿主、安全切换条件、Orca 模型名、历史报告数据、内部档位和未到批准时点的发布行为。

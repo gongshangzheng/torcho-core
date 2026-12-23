@@ -1,0 +1,43 @@
+#+TITLE: Torcho 三仓主分支候选与交付验收台账
+#+LANGUAGE: zh-CN
+
+* Why
+
+Core、App 和 tspec 的候选分布在分支、已合提交、设计包和外部裁决中。仅统计目录数或分支数会把已合未验、待复核、暂缓、旧关闭待重验和真正未合混成一类。
+
+本台账核对 2026-12-23 当前远端与本地引用：Core ~origin/master~ 是 ~adb14aa5497044d4b73e6a51c4034ce2686a27dc~；App ~origin/master~ 是 ~e80f974b98ce3b52df127b22cb9348af0205702a~；tspec ~origin/main~ 是 ~094182b160824bbe03ca05d6614ba14bb14ebc26~。引用只作为证据，不授予合并、安装或构建权限。
+
+* What Changes
+
+- ~tasks.org~ 按分支逐条登记候选、工作树、SHA、合并关系、脏状态、review-only、待验和暂缓；同一分支多事项仍分列验收证据。
+- 已合未验单独登记，不重复合入；暂缓、旧关闭待重验和外部阻塞分别保留。
+- Core 只允许实际检出 ~master~ 的工作树构建，并遵守全机 Cargo 窗口锁；其他工作树不触发 Cargo。App 与 tspec 分别只在其目标主分支构建。
+- 产品事项关闭前必须用目标安装版实跑关键路径，记录版本/SHA、命令或界面操作、结果和未验项。合并、安装成功、进程重启或 worker 完成均不替代验收。
+- 每次推进前重查分支、工作树、SHA、合并关系和脏状态；本提案中的观察值过期后须更新任务正文而不是把旧结论当现况。
+
+- 每次推进前重新核对候选提交、主分支和已有测试证据。同一分支的多个事项合并成一个构建任务；纯设计评审不排构建。
+- 每个 Orca Item 在关闭前均须核验实际交付物。涉及安装的功能，须用目标环境里的已安装版本实跑关键路径，记录版本或构建提交、命令或界面操作、结果及未验项。合入、安装成功、进程重启和 worker 完成都不能替代功能验收。缺少必要证据的已关闭 Item 重新打开；纯设计、审计和测试基础设施按各自交付物验收，无需为此重启生产服务。
+
+* Non-Goals
+
+不修改 Cargo 配置、业务代码、运行时协议或各子 Change 的验收约束；已被替代的提交和仅供复核的历史分支不纳入合入候选。
+
+* Capabilities
+
+** New Capabilities
+
+- ~orchestration/mainline-delivery-ledger~
+
+** Modified Capabilities
+
+无。各能力契约由对应 Change 维护。
+
+* Impact
+
+本 Change 只新增台账设计、规格和未完成任务；不实现、不构建、不合并、不安装、不推送。2026-12-23 的只读核对确认 Core ~222/224/229/231~ 四棵候选树都有未提交实物，基准都是 ~adb14aa5497044d4b73e6a51c4034ce2686a27dc~：~core-exe-autostart~ 有 1 个修改文件；~torcho-hc-reuse~ 有 4 个修改文件且无未跟踪文件；~torcho-output-budget~ 有 16 个修改文件和 8 个未跟踪文件，含完整 ~torcho-report-auto-disposition~ 设计包；~dispatch-harness-options~ 有 7 个修改文件和 4 个未跟踪文件。App ~sidebar-subagents~、~webview-react-flow~ 和 ~design-233-app~ 也都是脏树；tspec 主检出与通用/Research 设计树各有未提交内容。上述候选都未提交、未合并，也没有可接受的主分支构建或安装版实跑证据。
+
+* Open Questions
+
+224 的 live diff 与保存 diff 一致；229 只有历史报告而没有完整 diff 快照；231 的保存 patch 代码段与 live tracked diff 一致，文档部分存在于未跟踪文件。不得把历史报告、静态检查或安装版 0.1.23 基线探针当作主分支/安装版验收；四棵候选树的整合与最终构建流程仍待协调者安排。
+
+主分支构建限制下的合入前 E2E 流程尚未确定。Item 202 保留候选，等待该流程确定；其他候选遇到同类门槛时也暂停。

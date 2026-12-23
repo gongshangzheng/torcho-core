@@ -56,7 +56,7 @@
 - *WHEN* 一条消息显式提及无可达终端的已注册成员或未知成员名
 - *THEN* 消息保持 ~persisted: true~，不可达目标标记 ~undelivered~ 且 ~explicit: true~，结果设置 ~needs_authority: true~ 与权限域（~deployment_admin~、~project_authority~ 或 ~scoped_grant~），不包含 ~needs_human~
 
-*** Scenario: @all excludes author and does not force needs_human
+*** Scenario: @all excludes author and does not force needs_authority
 - *WHEN* ~Active~ 群广播面向全部非发信人成员（~@all~）且其中包含已停止成员
 - *THEN* 发信人与已退役/被移除成员不在目标列表，已停止成员标记 ~undelivered~ 且 ~explicit: false~，结果保持 ~needs_authority: false~ 且不包含 ~needs_human~
 

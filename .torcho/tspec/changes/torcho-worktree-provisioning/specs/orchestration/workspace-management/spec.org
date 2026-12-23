@@ -35,11 +35,11 @@ Worktree 创建 SHALL 在 ~Provisioning~ 阶段执行只读规划、检出裁剪
 * MODIFIED Requirements
 
 ** Requirement: One fixed worktree root
-Managed worktrees SHALL resolve the fixed worktree root from ~TORCHO_WORKTREE_ROOT~ before ~config.toml~ ~worktree_root~, and SHALL resolve the host shared root from ~TORCHO_SHARED_ROOT~ before ~config.toml~ ~shared_root~ when provisioning rules reference logical shared roots. Unconfigured required roots or outside paths SHALL fail closed, and host-local directory overrides SHALL be read only from host ~config.toml~ ~[provisioning.overrides]~.
+Managed worktrees SHALL prefer ~TORCHO_WORKTREE_ROOT~ to ~config.toml~ ~worktree_root~ and, when shared roots are needed, ~TORCHO_SHARED_ROOT~ to ~shared_root~. Missing required roots and outside paths SHALL fail closed. Only host ~config.toml~ ~[provisioning.overrides]~ may override directories. New workspaces SHALL use ~<worktree_root>/<repository slot name>/<workspace name>~; existing records SHALL keep their paths.
 
 *** Scenario: Creation lands under the root
 - *WHEN* ~worktree_root~ is configured as ~/worktrees~ and a workspace is created for repository ~torcho-core~ with name ~mussel~
-- *THEN* its path is ~/worktrees/torcho-core/torcho-core/mussel~ inside the configured root
+- *THEN* its path is ~/worktrees/torcho-core/mussel~ inside the configured root, with no repeated repository segment
 
 *** Scenario: Environment override takes precedence over config
 - *WHEN* ~config.toml~ sets ~worktree_root~ or ~shared_root~ and ~TORCHO_WORKTREE_ROOT~ or ~TORCHO_SHARED_ROOT~ is set to another absolute path
@@ -57,6 +57,10 @@ Managed worktrees SHALL resolve the fixed worktree root from ~TORCHO_WORKTREE_RO
 - *WHEN* a requested path or ~root~ parameter resolves outside the configured ~worktree_root~
 - *THEN* the refusal is typed, and neither directories nor a record are created
 
+*** Scenario: NUL in a path or name is refused
+- *WHEN* a repository slot name, workspace name, configured root, or requested root contains a NUL byte
+- *THEN* the operation refuses with a typed refusal and creates no directories or records
+
 *** Scenario: Isolated tests configure the same root without a bypass
 - *WHEN* an integration test sets ~TORCHO_WORKTREE_ROOT~ and ~TORCHO_SHARED_ROOT~ (or test ~config.toml~) to directories under its ~/var/tmp~ session root
 - *THEN* creation, provisioning, and containment checks execute through the exact production path without any production bypass switch
@@ -64,6 +68,10 @@ Managed worktrees SHALL resolve the fixed worktree root from ~TORCHO_WORKTREE_RO
 *** Scenario: The old worktree-root variable is not consulted
 - *WHEN* only ~HC_ORCH_WORKTREE_ROOT~ is set and no config root exists
 - *THEN* workspace creation refuses with ~worktree_root_unconfigured~ and no directory is created
+
+*** Scenario: Existing records keep their recorded paths
+- *WHEN* a workspace record written before the single-repository-slot layout stores a deeper path
+- *THEN* workspace list, handover, and removal operations use the recorded path unchanged, and no existing worktree is moved or deleted
 
 ** Requirement: Preflight reads six facts and writes nothing
 ~workspace.preflight~ SHALL evaluate without writing disk: uncommitted and hidden index flags (~git status --porcelain~ and ~git ls-files -v -z~), ignored-entry whitelist against managed links (listing verified external targets in ~preserved~), unmerged commits, shared ~.git/*.lock~ and Git lock holders, authoritative occupancy/holding facts, and the recovery barrier, plus optional advisory diagnostics.

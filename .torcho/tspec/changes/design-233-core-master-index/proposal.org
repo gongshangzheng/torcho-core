@@ -1,0 +1,73 @@
+#+TITLE: Item 233 Core 组总索引与 32 项映射
+#+LANGUAGE: zh-CN
+
+* Why
+
+Item 233 需要 Core 作者持有一份跨仓总索引，避免把目录清单当设计，也避免 App、通用 tspec、Research 作者重复持有 Core 契约。
+
+* What Changes
+
+以下 32 项以一个事项一行登记。本仓 Change 名相对于 ~.torcho/tspec/changes/~，本树基准为 ~origin/master=adb14aa~；App、通用 tspec 与 Research 路径均相对各自设计工作树。工作树、候选差异及主线关系见 ~track-pending-mainline-builds~ 的台账。已合基线与未提交设计分别取证。
+
+** Detailed item evidence
+
+| Item | Owner and location | Key contract or scenario | Status | Pending gate |
+|---+---+---+---+---|
+| 187 | torcho-core ~.torcho/tspec/changes/torcho-delegation-and-reuse~ | ~Delegation keys attenuate independently~ | reuse | installed-version acceptance |
+| 188 | torcho-core ~.torcho/tspec/changes/torcho-debrand-herdr~ | ~User-visible product brand is Torcho while technical identifiers stay unchanged~ | reuse | installed-version acceptance |
+| 192 | torcho-spec ~design-233-spec@094182b:tspec/changes/task-criterion-evidence-contract~；Core ~task-submit-verifier-runtime~ | ~Only the current machine gate can release verifier dispatch~ | supplement_design | tspec 持有三态脚本及任务材料；主代理审核接口与派发 |
+| 194 | torcho-core ~unify-run-node-agent-state~, ~batch-terminal-identity-binding~, ~run-recovery-acceptance-separation~ | ~Batch success is atomically observable~, ~Startup only revives resolvable activity~ | supplement_design | review, implementation, installed acceptance |
+| 196 | torcho-core ~.torcho/tspec/changes/reuse-and-retarget-subagent~ | ~Retarget boundaries keep existing delegation semantics~ | reuse | installed-version acceptance |
+| 197 | torcho-core ~.torcho/tspec/changes/torcho-cli-convergence~ | ~torcho dispatch is the sole dispatch verb and preserves idempotent batch semantics~ | reuse | installed-version acceptance |
+| 199 | torcho-core ~unify-run-node-agent-state~, ~run-recovery-acceptance-separation~ | ~Acceptance executes for dispatched Runs~, ~Exit and acceptance are separate evidence~ | supplement_design | review and implementation |
+| 201 | Core ~automation-trigger-runtime~；torcho-spec ~design-233-spec@094182b:tspec/changes/tspec-baseline-specs-and-fsm~ | ~Triggers reuse dispatch authority~，只接受 cron/event | supplement_design | 核对事件载荷与安装版恢复；~manual~/~file~ 暂无准入 |
+| 202 | Core ~handoff-research@f8e437d:torcho-handoff-portable~ | ~Managed source preserves exclusive writer and permission handoff~ | held | 维持暂缓；等所有者批准主线流程 |
+| 204 | Core ~staghorn@b2abd96:torcho-human-attention~、~torcho-human-attention-node-fsm~ | ~Facts and authorization are separate~、~Wake only on defined events and carry five payload fields~ | review_only | 独审与合并关系复查；默认不注入 Agent hook |
+| 205 | Core ~wiki-core-boundary~；torcho-spec 冻结 ~task-graph-design-wiki@094182b~；App ~design-233-app:tspec/changes/torcho-viewer-wiki-entry~ | ~Offline output is read-only and self-describing~；tspec 页面消费，App 固定 active core | supplement_frozen | 真实安装产物和页面验收分别执行 |
+| 206 | 同 192 的通用契约；Research ~reasoning-evidence-records~；Core ~task-submit-verifier-runtime~ | ~Pending criterion IDs resolve the matching run material by authorization~ | supplement_design | 任务 Evidence 按需查询；Research 内部依赖保留，正文引用不新增验收门 |
+| 208 | torcho-core ~.torcho/tspec/changes/dispatch-first-repo~ | ~First dispatch succeeds without workspace.create~ | reuse | installed-version acceptance |
+| 209 | Core ~task-graph-ui-package~、~gpui-native-diagram-panel~；App ~design-233-app:tspec/changes/torcho-workspace-task-graph~ | ~torcho-core consumes snapshot and overlay through a host bridge~、~torcho-viewer is the single name for host, directory and entry~ | external/supplement | Can 与外部批准保持等待；App WebView 另验 |
+| 210 | App ~design-233-app:tspec/changes/native-subagent-sidebar-visibility~；候选 ~sidebar-subagents@57c019f~ | ~Finished sub-agents render under their parent and are visually distinct~ | external_design | 脏候选整合、真实侧栏和结束态验收 |
+| 211 | Core ~torcho-authority-and-permissions~、~agent-work-role-convergence~；App ~design-233-app:tspec/changes/sidebar-permission-role-badge~ | ~Retired work role spellings cannot start new work~；保留权限目录角色标签语义 | held_supplement | 切换保留等待；App/235 后继核对工作角色展示和入口 |
+| 213 | App ~design-233-app:tspec/changes/sidebar-agent-terminal-id~；候选 ~sidebar-subagents@57c019f~ | ~Copy writes only the exact target ID and preserves the menu~ | external_design | 安装版剪贴板与无父行验收 |
+| 214 | Core ~conversation-search-change@da74b60:torcho-conversation-search~ | ~Authorized historical search matches the existing read grant boundary~ | review_only | 独审受权历史、撤权与分页 |
+| 215 | Core ~task-subagent-continuation@79a1ffa:settle-live-run-for-reuse~ | ~Settlement requires a passed live acceptance record~、~Reuse evidence remains read and Git based~ | review_only | 独立核验接续实现与 live settlement；复用只推荐 |
+| 216 | Core ~agent-list-cli@a12d407:torcho-run-ls-cli-convergence~ 与基线 ~torcho-agent-ls~；235 Core 最终入口 | ~Run compact handle comes from RunView node_handle not CLI disk load~ | review_only | 复核候选；按 235 的 ~list~ 收敛后复跑，旧 ~ls~ 不作目标别名 |
+| 219 | Core ~runtime-node-graph~、~session-worktree-execution-root~；App ~design-233-app:tspec/changes/torcho-session-execution-graph~ | ~Graph slices resolve an authorized Session or Worktree root~、~Restart restores the same graph slice~ | supplement_design | Core 投影与 App Session 根独审 |
+| 220 | torcho-core ~cli-json-diagnostic-convergence~ | ~Parameter rejection is machine stable~ | new_design | review and installed acceptance |
+| 222 | Core ~core-executable-self-autostart~、~workspace-empty-preflight-machine-guard~；~core-exe-autostart@adb14aa~ 脏候选 | ~Wrong nearby binary is rejected~、~No checks does not launch~ | supplement | 候选复核及安装冷启动，区分外盘/旧进程观察 |
+| 224 | Core ~hc-command-reuse-and-read-batch~；~torcho-hc-reuse@adb14aa~ 脏候选 | ~Scoped batch reads authorize every target before observing it~ | uncommitted_design | 区分本地候选与待裁决的逐项输出、远端准入 |
+| 225 | torcho-core ~kill-command-ownership~ | ~Kill resolves an explicit owned entity~ | new_design | HC compatibility review and installed acceptance |
+| 226 | Core ~hc-doctor-barrier-convergence~ | ~Recovery clearance requires a distinct authorized action~ | new_design | 独审 host-bridge delta；安装版验只读和授权写 |
+| 227 | torcho-core ~terminal-label-convergence~ | ~Identity is authoritative~ | new_design | review and installed acceptance |
+| 228 | Core ~task-graph-ui-package~、~gpui-native-diagram-panel~ | ~torcho-viewer is the single name for host, directory and entry~，~task_graph.*~ 无别名迁移 | supplement | 复核调用方迁移 |
+| 229 | Core ~torcho-output-budget@adb14aa:torcho-report-auto-disposition~ 未提交候选；~cli-json-diagnostic-convergence~、~subagent-auto-return-and-wait~ | ~Plain mode separates result and diagnosis~、~No forged completion~ | uncommitted_candidate | 补候选证据；235 移除公开 ~report~；独立验收保持 |
+| 230 | Core ~terminal-launch-timeout-placement~、~workspace-empty-preflight-machine-guard~ | ~A previous process cannot prove a new launch~、~Interrupted external storage preserves the observed boundary~、~Wrong machine is rejected~ | new_design | 隔离版、目标安装版取证；未观察到 EINTR 保持该场景未验 |
+| 231 | Core ~dispatch-harness-options~；同名 ~adb14aa~ 脏候选 | ~Unsupported or ambiguous harness combinations refuse before RPC~ | uncommitted_design | 检查 229/231 共享文件；安装版测试拒绝与原生 argv |
+| 232 | Core ~subagent-auto-return-and-wait~、~child-result-and-run-log~、~run-recovery-acceptance-separation~ | ~Timeout reports truthfully~、~Concurrent waits and restart do not duplicate a delivery~ | new_design | 幂等接收能力、真实 Worker 和安装版端到端验收 |
+
+Research 根标识是 ~torcho-spec/torcho-research~；观察到的设计路径为 ~design-233-research@094182b:tspec/changes/torcho-research~，并非仓根下同名目录。组合使用 Research ~reasoning-evidence-records~ 与通用树 ~task-criterion-evidence-contract~；跨仓复核记录各自清单摘要。Core 以认证的当前快照和 Run 绑定消费汇总结果；Evidence 归 Task，首条交接仅带待判标题和 ID，失效结果维持门禁。
+
+** Current Core package set
+
+既有 Core 后继集合：~automation-trigger-runtime~（201）、~batch-terminal-identity-binding~（194）、~child-result-and-run-log~（232/235 运行语义）、~cli-json-diagnostic-convergence~（220/229 边界）、~core-executable-self-autostart~（222）、~design-233-core-master-index~（233 总索引）、~design-principles-runtime-boundary~（共同决策后继）、~dispatch-harness-options~（231）、~hc-command-reuse-and-read-batch~（224）、~hc-doctor-barrier-convergence~（226）、~kill-command-ownership~（225）、~run-recovery-acceptance-separation~（194/199/232）、~session-worktree-execution-root~（Session/Worktree/沙箱）、~subagent-auto-return-and-wait~（232）、~terminal-label-convergence~（227）、~terminal-launch-timeout-placement~（230）、~track-pending-mainline-builds~（233 交付台账）、~wiki-core-boundary~（205 冻结对齐）、~workspace-empty-preflight-machine-guard~（222/224/230 补充边界）。2026-12-24 增加 ~task-submit-verifier-runtime~（192/199/206 运行接缝）与 ~agent-work-role-convergence~（工作角色；211 权限徽章等待不变）。
+
+229 与 231 的候选共享 ~crates/herdr-core/src/cli/orch.rs~、~crates/herdr-core/src/skill/supervision.md~ 和 ~skills/torcho/SKILL.md~；整合前必须核对 report 删除、dispatch 示例和普通错误输出契约。235 Core 唯一命令包是同级工作树的 ~torcho-cli-entity-discovery~；本组只持运行、安全与文件语义。
+
+** Evidence status
+
+已有可复用：基线包、分支内完整包和 ~runtime-node-graph~。需改：194/199 恢复与批次缺口、201 Core runtime、205 冻结对齐、209 宿主迁移、220/222/225–228/230/231/232。阻塞：202 等主分支流程，204/214/216 待独立复核，205 页面待外部验收，209 待上游裁决，211 保留等待，224/229/231 均为未提交候选且缺主分支/安装版验收，232 依赖 194/199 边界。
+
+* Capabilities
+
+** New Capabilities
+
+- ~orchestration/item-233-core-index~
+
+* Impact
+
+本 Change 只是索引和复核门禁。不改变任何子 Change 契约，不把索引当作实现授权，不冻结任何设计。
+
+* Open Questions
+
+其他作者仍在修订。跨仓引用须在六组交付后以各自清单重新固定。224/229/231 的实物保持未提交、未合并，待主分支与安装版验收。

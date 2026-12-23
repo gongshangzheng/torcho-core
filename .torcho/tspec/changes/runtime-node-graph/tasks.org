@@ -11,6 +11,8 @@
 ** Acceptance Criteria
 测试覆盖六种 ~node_kind~ 的创建与持久化、显式值保留、空白值触发各类默认兜底、command 默认说明等于命令文本、task 继承任务标题与摘要、未知类型/多行标题/超长或控制字符显式值被拒绝，以及重启后字段不重算。
 
+对比派发和补充信息的节点类型、图记录、队列身份及消息次数。对应 Scenario: Only an independent prompt creates a work node
+
 * TODO Implement append-only runtime Node graph, automatic spawned tree and typed fact edge derivation
 :PROPERTIES:
 :ID: 17f6edec-b8da-4eca-9591-76bff5b54e74
@@ -25,24 +27,25 @@
 :ID: 4e19e209-ca77-4f2b-98bf-fa0d4c6f555f
 :DEPENDS_ON: 17f6edec-b8da-4eca-9591-76bff5b54e74
 :END:
-在 ~crates/herdr-core/src/cli/orch.rs~、~api/types/orchestration.rs~、~api/orchestration/batch_dispatch.rs~、~api/orchestration/launch.rs~、~api/run.rs~、~orchestration/core_store/mod.rs~、~terminals.rs~、~runtime/holders.rs~ 接入 ~--cmd~ / 批量项 ~cmd~ 创建 ~node_kind=command~ Node：不创建 Agent，提交在准入并发出启动后立即异步返回。实现 ~cwd~ 与 ~worktree_uuid~ 解析（绑定 worktree 默认根目录、显式 cwd 必须在内、无绑定时要求有效 cwd）、~env~/~--env~ 仅作用于子进程且只记录键名、正整数 ~timeout_ms~ 计时与进程组终止。用独立 stdout/stderr 日志文件捕获两路输出并返回路径及有界脱敏摘要（固定截断上限、凭证与注入 env 值替换为 ~[redacted]~）。持久化 ~ended~、~duration_ms~、仅观察到的 ~exit_code~ 与闭集 ~termination_reason~（~succeeded~/~failed~/~timeout~/~canceled~），按既有 Node 生命周期映射：0 退出写确定性回执并进入 ~Verifying~，非零/启动失败/超时进入 ~Failed~，取消进入 ~Cancelled~。新增 ~node.cancel~ RPC（以 ~node_uuid~ 定位 command Node）与 ~torcho cancel <node_uuid>~ 单次调用路径主动取消/停止，既有 ~torcho kill <run_id>~ 保持映射 ~run.kill~ 且不作用于无 Agent/Run 的命令 Node；实现进程组终止与宽限期强杀，首个终态观察不可覆盖，取消已结束节点不重写。
+接入 ~--cmd~ 和批量 CMD 准入，建立 command Node 与单次 Run，无 Agent。实现 Worktree/cwd 约束、进程环境、超时、脱敏结果和私有捕获。由 Run 取消动作向 command Node 提交取消；观察结算并保留受管 Shell。
 ** Acceptance Criteria
-测试覆盖：长命令异步返回且可继续查询；参数或 cwd/env/worktree 非法时零副作用拒绝；不创建 Agent；绑定 worktree 与显式 cwd 规则；env 只影响子进程且结果无值；timeout 终止并记录 ~timeout~；stdout/stderr 日志路径独立、摘要截断且有界脱敏、凭证不出现；退出码 0/非零、启动失败、超时、取消分别得到正确 ~termination_reason~ 与 Node 终态，~exit_code~ 仅观察时存在；活动取消终止子进程组无孤儿，已结束重复取消不改结果，退出与取消竞态由首个提交获胜；~torcho cancel <node_uuid>~ 单次调用 ~node.cancel~，~torcho kill~ 不对 command Node 生效，未知或非 command Node 取消类型化拒绝且零副作用；旧日志与结果在重启后保留。
+测试覆盖异步提交、非法请求零副作用、Worktree/cwd、环境隐私、两路捕获、终止原因和首个终态提交。Run 取消只作用于指定命令尝试，Shell 无需重建；已结束命令重复取消不改结果。对应 Scenario: Cancel targets the command attempt、First terminal observation wins on race、Cancel before process start leaves no child
 
 * TODO Expose runtime graph, command view and cancel in RPC, CLI, manuals and schema
 :PROPERTIES:
 :ID: 2583492e-58c3-4f23-a3ae-756cf791ce54
 :DEPENDS_ON: 4e19e209-ca77-4f2b-98bf-fa0d4c6f555f
 :END:
-在 ~crates/herdr-core/src/api/types/orchestration.rs~ 增加 ~node.graph~ 与 ~node.cancel~ 参数与节点/边视图类型，实现只读 ~node.graph~ RPC：无参数返回全部节点与边，带 ~node_uuid~ 返回 ~spawned~ 祖先链、该节点及后代与内部全部类型化边，稳定顺序、无集合外悬空端点，并包含节点元数据、~node_kind~/~title~/~summary~ 与 command 结果字段（运行中缺失未观察项）。在 ~cli/orch.rs~ 增加 ~torcho get <node_uuid> --graph~ 与 ~torcho cancel <node_uuid>~ 单次调用及人类/JSON 输出，保持 ~torcho graph~ 只读 OpenSpec 任务图、~torcho kill <run_id>~ 仍调用 ~run.kill~。更新 ~crates/herdr-core/src/skill/supervision.md~、~skills/torcho/SKILL.md~、CLI 帮助与示例，说明图边类型、元数据兜底、~--cmd~ 异步/参数/日志摘要/终止原因、~node.cancel~/~torcho cancel~ 取消与图视图；按仓库约定用 ~HC_UPDATE_SCHEMA=1~ 更新 ~schema/hc.openrpc.json~。
+在 ~crates/herdr-core/src/api/types/orchestration.rs~ 增加 ~node.graph~ 参数及视图类型。图读取覆盖认证根、可见主父链、后代和两端均可见的关联边；输出稳定且无悬空端点。按 ~torcho-cli-entity-discovery~ 接入获准入口，保留 ~torcho graph~ 的 OpenSpec 语义，取消尝试遵循 ~kill-command-ownership~。实施时按仓库约定用 ~HC_UPDATE_SCHEMA=1~ 更新 RPC schema。
 ** Acceptance Criteria
-测试覆盖 ~node.graph~ 全量/子树/祖先链切片、边端点完整、稳定顺序与读取无常驻修改；节点详情与图返回一致元数据；运行中与结束后的 command 节点结果字段正确且缺项不预填；CLI 单次调用 ~node.graph~ / ~node.cancel~ 并输出一致视图，~torcho cancel <node_uuid>~ 单次调用 ~node.cancel~，~torcho graph~ 与 ~torcho kill~ 原契约不变；帮助、技能文档、CLI 文档测试与 schema 契约测试通过。
+测试覆盖授权图切片、完整端点、稳定排序、只读及未观察字段缺失；图和日志权限分别验收。帮助、技能文档及 schema 契约符合 235 Core 的唯一入口映射。
 
 * TODO Verify runtime graph, metadata and --cmd end to end in isolated sessions
 :PROPERTIES:
 :ID: 27bfb3bb-c792-4038-bbf9-657249efc418
 :DEPENDS_ON: 2583492e-58c3-4f23-a3ae-756cf791ce54
 :END:
-在隔离 ~HC_SESSION~ 与 ~/var/tmp~ 临时 XDG/state 下使用真实 Core、PTY 与 CLI 验证完整链路并清理 scratch，不触碰生产 Core、不在工作树生成 ~target~。覆盖：多级派生 Node 自动形成完整 ~spawned~ 链且根合法；六种 ~node_kind~ 与空描述兜底；经领域操作产生 ~verifies~、~retry_of~、~supersedes~、~depends_on~、~handed_off_to~ 且非法/客户端自报边被拒绝；~--cmd~ 异步返回、绑定 worktree 与 cwd、env、timeout、stdout/stderr 日志路径与脱敏摘要、退出码与四种终止原因、主动取消/停止及无孤儿进程；运行中与结束后 ~torcho get --graph~ 呈现节点元数据、边与命令结果，Core 重启后图与结果保留，旧状态格式被恢复门禁拒绝。
+在隔离 ~HC_SESSION~ 与 ~/var/tmp~ 临时 XDG/state 使用真实 Core、PTY 与已批准 CLI 验证链路并清理 scratch。覆盖六种 Node、合法主父链、关联边、伪造边拒绝、按需 Worktree 视图回收及命令可观察结果。运行中、结束后和重启后核查授权切片；私有结果路径不出现在图中，旧状态格式由恢复门禁拒绝。
 ** Acceptance Criteria
 隔离真实 Core/PTY 端到端测试全部通过并保留独立证据，清理临时目录且无遗留进程或工作树内 ~target~ 目录；图、元数据、命令结果与新手册/schema 校验一致，不依赖 mock 或文本猜测。
+对应 Scenario: Session root scopes the first view、Unauthorized cross-worktree edge is omitted、Reused Agent keeps its causal edge、Restart restores the same graph slice

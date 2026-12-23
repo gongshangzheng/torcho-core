@@ -14,7 +14,13 @@
 - *THEN* 请求在创建 Node、终端或边之前按非法参数拒绝，不写入部分字段
 
 ** Requirement: node_kind is assigned by the daemon from the creation path
-~node_kind~ MUST 由守护进程按实际创建路径写入，不得由调用方根据标题、摘要或提示词猜测：~root~ 表示无具体任务、提示、验证、命令或决策角色的顶层起源/协调 Node；~task~ 表示以 OpenSpec leaf 或 direct task 身份创建的 Node；~prompt~ 表示无任务身份的纯提示运行期 Node；~verify~ 表示独立验证/验收 Node；~command~ 表示 ~--cmd~ 确定性命令 Node；~decision~ 表示静态决策流程 Node。
+~node_kind~ MUST 由守护进程按实际创建路径写入，不得由调用方根据标题、摘要或提示词猜测：~root~ 表示无具体任务、提示、验证、命令或决策角色的顶层起源/协调 Node；~task~ 表示以 OpenSpec leaf 或 direct task 身份创建的 Node；~prompt~ 表示无任务身份的纯提示运行期 Node；~verify~ 表示独立验证/验收 Node；~command~ 表示 ~--cmd~ 确定性命令 Node；~decision~ 表示决策流程或独立权限审批 Node。
+
+独立委托 SHALL 按创建入口绑定可判定的工作契约。独立权限裁决复用 ~decision~ 并引用原申请。向 Agent 补充信息 MUST NOT 创建 Node 或因消息内容更换已有契约。
+
+*** Scenario: Only an independent prompt creates a work node
+- *WHEN* 同一段文字先作为纯提示派发，再作为补充消息发送给已有 Agent，最后作为绑定 Task 的说明
+- *THEN* 首次产生 ~prompt~，补充消息不增加队列项或因果图节点，绑定 Task 的委托仍按 ~task~ 执行
 
 *** Scenario: Valid node kinds and descriptions are persisted
 - *WHEN* 守护进程分别经顶层协调、任务选择器、自由提示、验证、~--cmd~ 与决策创建 Node

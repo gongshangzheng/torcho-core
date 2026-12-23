@@ -1,0 +1,30 @@
+#+TITLE: 自启动目标解析设计
+#+LANGUAGE: zh-CN
+
+* Context
+
+自启动是运行时恢复动作，必须绑定已验证二进制，而不是重新执行用户可能被劫持的命令名。
+
+* Decisions
+
+** Selection
+
+决策函数输入当前 Core 路径、平台元数据、显式安装根与授权，输出唯一目标。macOS 优先校验 bundle identifier 与可执行文件；非 bundle 校验绝对路径、inode、权限和版本。包装脚本不作为目标。
+
+** Failure
+
+~missing_executable~、~wrong_bundle~、~permission_denied~ 和 ~version_mismatch~ 是闭集。不回退到 ~PATH~，不创建第二个安装根。
+
+** Evidence
+
+启动结果记录目标路径、来源、版本、bundle identifier 和观察 PID。测试构造两个可执行文件与错误 bundle，断言不选错目标。
+
+222 实物是同级只读树 ~core-exe-autostart@adb14aa~ 中 ~crates/herdr-core/src/platform/macos_bundle.rs~ 的未提交修改，覆盖 macOS bundle 中由 ~torcho~ 解析相邻 ~herdr-core~ 的候选与测试。其他平台、安装脚本及已安装版本未验；完整选择规则仍待实现和验收。
+
+* Risks / Trade-offs
+
+严格绑定会让尚未授权的新安装根需人工确认；这防止测试产物接管生产。
+
+* Open Questions
+
+是否允许用户一次确认后持久信任新安装根。

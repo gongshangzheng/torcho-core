@@ -1,0 +1,25 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* TODO Implement typed kill targets and effects
+:PROPERTIES:
+:ID: kco00001-0000-4000-8000-000000000001
+:FILES: crates/herdr-core/src/api/orchestration/run.rs,crates/herdr-core/src/orchestration/core_sm
+:RESOURCES: shared-cargo
+:END:
+实现目标解析、状态机事件、终端 effect 与 unknown 证据。
+*** Acceptance Criteria
+三类目标不混淆；未授权零信号；终态幂等；远端不可观察不伪造退出。
+* TODO Verify installed kill paths
+:PROPERTIES:
+:ID: kco00002-0000-4000-8000-000000000002
+:DEPENDS_ON: kco00001-0000-4000-8000-000000000001
+:RESOURCES: shared-cargo
+:ACCEPTANCE: cargo test --locked -p herdr-core --test orchestration_cli_convergence kill -- --test-threads=1
+:END:
+隔离真实进程覆盖 Run、Agent、terminal、远端和重复 kill；最终验收用安装版实跑。
+*** Acceptance Criteria
+安装版记录 PID/PTY 观察、状态和错误；~tspec change validate kill-command-ownership --strict --full~ 通过。
+对应 Scenario: Unauthorized agent is not retired、Confirmed Run cancellation is terminal、Authorized coordinator cancels without retiring the Agent、Remote stop is unobservable、Kill refused while a run is active、Forced kill parks the run、Force does not expand authority、Plain terminals keep the released behaviour

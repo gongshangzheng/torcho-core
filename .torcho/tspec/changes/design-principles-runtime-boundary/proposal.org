@@ -1,0 +1,33 @@
+#+TITLE: 设计原则后继：运行边界与主体门禁
+#+LANGUAGE: zh-CN
+
+* Why
+
+~docs/design-principles.org~ 已确立实体、状态机与最小信息原则，但没有把确定性推导、自主判断、授权、缺失信息和异常恢复的归属写成可执行边界。并行 CLI 设计也不能让模型通过底层命令绕过编排权限。
+
+* What Changes
+
+- Torcho 在 ~docs/design-principles.org~ 维护运行设计与 Mermaid 图，Torcho Spec 在其仓内的 ~docs/design-principles-summary.org~ 维护规划与验收设计。规格与正式状态机由所属 Change 维护。
+- 请求按事实查询、自主判断、复杂判断、缺外部信息、授权和异常恢复分流；确定性推导、绑定、转换、授权和恢复由拥有状态或资源的底层执行。
+- Agent 只面向实体 scope 的 Torcho 编排入口；人类运维可继续使用 ~hc~。所有入口按已认证主体、动作、资源和有效权限走同一 Core 门禁，底层路径不获得额外权限。
+- Torcho 直接复用 HC API，不派生 CLI 子进程；不为所有 HC 命令做机械镜像，只在实体边界需要时收敛 ~list~。
+- UUID 保持内部身份；短句柄持久绑定并经作用域原子占用消歧。~Task~ 显式 ~--change~，Research 在 Domain 内同理；HC 终端地址独立保留。
+- Skill 与 Help 只给职责和发现入口；长指引由 ~instructions <key>~ 按需检索。构建期对静态与动态输出做超长 warning，实施任务保留预算验收和有意例外。
+
+* Capabilities
+
+** New Capabilities
+
+- ~orchestration/design-principles-runtime-boundary~
+
+** Modified Capabilities
+
+无。本包是设计原则后继契约，不重写既有 capability；235 Core 的命令矩阵归 ~torcho-cli-entity-discovery~。
+
+* Impact
+
+后续运行 Change 引用本包的主体、授权、身份与发现边界。本轮只写设计和 Mermaid 图，不实现、不构建、不修改现行 Skill。
+
+* Open Questions
+
+无新策略问题；具体命令归属由 235 Core 持有。

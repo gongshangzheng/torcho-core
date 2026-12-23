@@ -1,0 +1,39 @@
+#+TITLE: Command acceptance scope
+
+* MODIFIED Requirements
+
+** Requirement: Success is decided by exit facts and acceptance commands
+
+For legacy command acceptance, verified success SHALL require both observed terminal exit and passing declared commands. For Criterion Tasks, Core SHALL consume the authenticated submit outcome under ~orchestration/task-submit-verifier-runtime~. A report, exit code or prose MUST NOT substitute for acceptance evidence on either path.
+
+*** Scenario: Zero exit with failing acceptance is not success
+- *WHEN* a legacy executor exits zero and a declared acceptance command fails
+- *THEN* the Run is not verified and the failing command and exit code are reported
+
+*** Scenario: Passing acceptance with an unconfirmed exit is not success
+- *WHEN* legacy acceptance commands pass but terminal exit is unconfirmed
+- *THEN* the Run is not verified and the missing exit fact is named
+
+*** Scenario: Prose is not judged
+- *WHEN* final output claims success with failed or missing acceptance
+- *THEN* the claim changes no verdict
+
+** Requirement: Acceptance commands are declared per leaf and run in the workspace
+
+For legacy command acceptance, immutable ~Run.acceptance~ SHALL come from the admitted ~accept~ declaration. The set passes only if nonempty and all commands exit zero in order. Failures MUST name the command. Criterion Task scripts SHALL come from the trusted tspec snapshot; legacy ~accept~ MUST NOT override or substitute for Criterion settlement.
+
+*** Scenario: Acceptance is read from the leaf declaration
+- *WHEN* a legacy leaf carries accept commands and its Run settles
+- *THEN* only the immutable list admitted for that Run executes
+
+*** Scenario: Acceptance runs in the workspace outside the state lock
+- *WHEN* the legacy acceptance commands execute
+- *THEN* each uses one-shot exec in the bound workspace with a timeout, outside the state lock
+
+*** Scenario: A command that cannot run is a failure
+- *WHEN* a declared legacy acceptance command cannot start or times out
+- *THEN* the legacy verification fails naming the command
+
+*** Scenario: Every command must pass
+- *WHEN* the first of two legacy commands passes and the second exits nonzero
+- *THEN* the failure names the second command and its exit code

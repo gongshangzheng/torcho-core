@@ -1,0 +1,26 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* TODO Implement read-only doctor and barrier decisions
+:PROPERTIES:
+:ID: dbc00001-0000-4000-8000-000000000001
+:FILES: crates/herdr-core/src/cli,crates/herdr-core/src/api
+:RESOURCES: shared-cargo
+:END:
+实现检查事实、barrier 条件决策和统一输出；不执行修复。
+*** Acceptance Criteria
+unknown 不通过；barrier 超时保留事实；JSON/文本一致。
+* TODO Verify installed doctor and barrier
+:PROPERTIES:
+:ID: dbc00002-0000-4000-8000-000000000002
+:DEPENDS_ON: dbc00001-0000-4000-8000-000000000001
+:RESOURCES: shared-cargo
+:ACCEPTANCE: cargo test --locked -p herdr-core --test machines -- --test-threads=1
+:END:
+隔离覆盖健康、损坏、unknown、超时、续等和权限；最终验收用安装版实跑。
+*** Acceptance Criteria
+安装版记录检查项、条件和结果；~tspec change validate hc-doctor-barrier-convergence --strict --full~ 通过。
+对应 Scenario: Broken reference is degraded、Unobservable permission is unknown、Timeout preserves last facts
+另验 ~orchestration/host-bridge~ 的旧 JSON 键、只读诊断、旧 flag 拒绝及唯一授权写入口；对应 Scenario: Doctor reads the renamed status fields、Recovery clearance requires a distinct authorized action

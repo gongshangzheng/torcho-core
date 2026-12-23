@@ -1,0 +1,26 @@
+#+TITLE: 空结果 preflight 与 machine 空间守卫
+#+LANGUAGE: zh-CN
+
+* Why
+
+preflight 输出为空不等于检查通过；跨空间操作也需要先确认目标 machine。静默空结果会让无效目标看似可启动。
+
+* What Changes
+
+- 保留唯一 ~workspace.preflight~ 门禁及其外部 ~pass|blocked~ 语义。底层观察可区分 ~pass~、已知不通过和 ~unknown~；后两类均投影为 ~blocked~。空集合、缺项或无法确认恢复屏障均阻断。
+- 只有完整必需项全通过才允许受预检约束的动作。恢复屏障优先拒绝；跨空间先核对机器身份、可达性、授权及空间归属，失败零执行副作用。
+- 预检只读返回观察及拒绝原因；不新增可写台账或第二套预检结果。
+
+* Capabilities
+
+** Modified Capabilities
+
+- ~orchestration/workspace-management~：精确修改两条现行 preflight Requirement。实体、旧记录切换和 RPC 身份解析归 ~session-worktree-execution-root~，本包不覆盖这些 Requirement。
+
+* Impact
+
+实施影响 workspace preflight 纯决策、machine 解析、RPC/CLI 视图和集成测试。
+
+* Open Questions
+
+unknown 的自动复核次数未定。

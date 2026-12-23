@@ -75,11 +75,11 @@
 - *THEN* 先提交的终态观察决定 ~termination_reason~、~exit_code~ 与 Node 终态，后到的观察只读回已有结果，不覆盖已持久化字段
 
 ** Requirement: --cmd supports active cancel and stop without leaving children
-协调者 SHALL 通过新增 RPC ~node.cancel~（以 ~node_uuid~ 定位 command Node）与 CLI ~torcho cancel <node_uuid>~（单次调用 ~node.cancel~）主动取消或停止运行中的 command Node；既有 ~torcho kill <run_id>~ 保持映射 ~run.kill~，不作用于无 Agent/Run 的命令 Node。~node.cancel~ 对未知或非 command Node SHALL 类型化拒绝且零副作用；取消 SHALL 终止其子进程组，等待终止观察后记录 ~termination_reason=canceled~ 并应用既有取消转换进入 ~Cancelled~；对已结束命令 Node 重复取消 MUST NOT 改写既有结果。超时与取消先请求正常终止，超过守护进程固定宽限期后 SHALL 强制终止进程组；已准入但进程未启动时取消 SHALL 直接结束为 ~canceled~ 且不留孤儿进程。取消结果 SHALL 通过节点详情、终态查询与运行时图可见。
+CMD SHALL 绑定单次 Run 尝试而无 Agent。Run 取消通过 ~kill-command-ownership~ 校验主体和目标，将取消意图交给 command Node；观察终止后结算 ~canceled~ 和 ~Cancelled~。先请求正常终止，宽限期后终止目标进程组；受管 Shell 保持存活。启动前取消不创建进程；重复取消不改写既有结果。
 
-*** Scenario: Cancel uses node.cancel with node_uuid
-- *WHEN* 协调者运行 ~torcho cancel <node_uuid>~ 取消某 command Node
-- *THEN* CLI 仅发出一次携带该 ~node_uuid~ 的 ~node.cancel~ 请求；~torcho kill <run_id>~ 仍只映射 ~run.kill~，不把 command Node 当作 run_id 处理
+*** Scenario: Cancel targets the command attempt
+- *WHEN* 授权协调者请求取消某 command Node
+- *THEN* Core 唯一解析目标并执行一次取消；无 Agent 退役、队列清除或其它命令取消
 
 *** Scenario: Active command is stopped and recorded as canceled
 - *WHEN* 协调者对正在运行的 command Node 执行取消/停止
@@ -94,12 +94,12 @@
 - *THEN* 节点记录 ~canceled~ 终态且没有启动子进程或留下孤儿进程
 
 ** Requirement: Command Nodes and their results appear in the runtime graph
-每个 command Node SHALL 以 ~node_kind=command~、创建来源的 ~spawned~ 边及确定性标题/摘要进入运行时图。~node.graph~ 与 ~torcho get <node_uuid> --graph~ SHALL 在命令运行中与结束后返回该节点的 ~cmd~、~cwd~、可选 ~worktree_uuid~、~env_keys~、~timeout_ms~、~ended~、~termination_reason~、可选 ~exit_code~、~duration_ms~、~stdout_path~、~stderr_path~、~stdout_summary~ 与 ~stderr_summary~。运行中未结束的字段保持缺失，不预填结果；命令 Node 及其与创建者、验证、依赖、重试或交接目标的类型化边 SHALL 在同一张持久化图中可查询，且不包含任何 Agent 绑定。
+每个 command Node SHALL 以 ~node_kind=command~ 和其可见主父边进入授权运行时图。图按权限投影元数据与已观察的退出、时长、终止原因和有界脱敏摘要，MUST NOT 泄露命令正文、私有路径或环境值。未观察事实保持缺失。命令可有执行尝试，但不创建 Agent 绑定。
 
 *** Scenario: Running and finished command Nodes are visible in the graph
 - *WHEN* 调用方在命令运行中与结束后分别读取包含该命令的运行时图
-- *THEN* 两次读取都显示 ~node_kind=command~ 节点与创建来源的 ~spawned~ 边；运行中只返回已观察字段，结束后返回一致的终止原因、退出码、日志路径与摘要
+- *THEN* 两次读取都显示获准的 command 节点及可见边；运行中只返回已核实字段，结束后返回一致的终止原因、退出码和有界摘要，不包含私有路径
 
 *** Scenario: Command graph node has metadata and no Agent binding
 - *WHEN* 省略标题与说明提交 ~--cmd~ 后读取运行时图
-- *THEN* 节点呈现命令-derived 的 ~title~、等于命令的 ~summary~、空 Agent 绑定及命令结果字段，图视图中不出现为命令创建的 Agent
+- *THEN* 节点呈现获准的有界元数据和命令结果字段，图中无 Agent 绑定或未经授权的命令正文

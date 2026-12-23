@@ -1,0 +1,27 @@
+#+TITLE: CLI JSON diagnostics
+#+LANGUAGE: zh-CN
+
+* ADDED Requirements
+
+** Requirement: JSON mode has one typed error object
+
+显式 ~--json~ 的用法、业务和系统错误 SHALL 在 stdout 返回单个 JSON 对象，字段为闭集 ~code~、人类 ~message~、可选 ~field~ 与 ~next~。MUST NOT 输出多个 JSON 文档、嵌套帮助或未登记错误形状。
+
+*** Scenario: Parameter rejection is machine stable
+
+- *WHEN* ~--json~ 调用传入未知 harness
+- *THEN* stdout 恰有一个对象，~code=unknown_harness~，~field~ 指向参数；退出码稳定
+
+*** Scenario: System failure is not a second format
+
+- *WHEN* RPC 返回不可用
+- *THEN* JSON 对象 ~code=runtime_unavailable~；无第二个 JSON、帮助块或堆栈
+
+** Requirement: Plain mode separates result and diagnosis
+
+普通模式 SHALL 将结果写 stdout、一句话诊断写 stderr，并对成功、业务拒绝、用法错误和系统错误使用稳定退出码。帮助 MUST NOT 被自动追加。
+
+*** Scenario: Human rejection is actionable
+
+- *WHEN* 缺少 ~program~
+- *THEN* stdout 为空，stderr 一句指出缺失字段和修复动作，退出码为用法错误

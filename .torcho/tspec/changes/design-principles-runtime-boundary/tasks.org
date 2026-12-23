@@ -1,0 +1,25 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* TODO Integrate boundary decisions into successor changes
+:PROPERTIES:
+:ID: dpr00001-0000-4000-8000-000000000001
+:FILES: crates/herdr-core/src/orchestration,crates/herdr-core/src/api
+:RESOURCES: shared-cargo
+:END:
+把六类决策、统一门禁、稳定句柄与发现链接入运行 Change；命令矩阵唯一归属 235 Core。
+*** Acceptance Criteria
+每个后续入口声明决策类别和门禁输入；底层转换零旁路；Agent 不推荐裸 ~hc~。
+* TODO Verify guidance and authority surfaces
+:PROPERTIES:
+:ID: dpr00002-0000-4000-8000-000000000002
+:DEPENDS_ON: dpr00001-0000-4000-8000-000000000001
+:RESOURCES: shared-cargo
+:ACCEPTANCE: cargo test --locked -p herdr-core --test cli_docs -- --test-threads=1
+:END:
+用离线 Help、Skill 样稿、受限主体和底层 API 对照覆盖发现、授权、缺信息与恢复路径；最终验收用目标安装版实跑。
+*** Acceptance Criteria
+安装版输出预算、稳定错误、实体 scope 和同一门禁可回放；~tspec change validate design-principles-runtime-boundary --strict --full~ 通过。
+对应 Scenario: Missing evidence cannot become a fact、Recovery is owned by state、Direct API cannot bypass dispatch guards、Agent output does not recommend bare hc、Retired handle is never reused、Empty context finds the next surface、Discovered actions are revalidated

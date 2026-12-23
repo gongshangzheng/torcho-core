@@ -1,0 +1,36 @@
+#+TITLE: Child 投影、Run 结果文件与日志
+#+LANGUAGE: zh-CN
+
+* Why
+
+Child、CMD 结果和 Run 日志现在容易被屏幕抓取、模型自报或无界输出替代。需要一个权限化、有界且可撤权的运行事实面。
+
+* What Changes
+
+- Child 是直属 Agent/CMD 投影，不设持久真源。Agent 列表给出当前角色、状态和 Worktree HEAD 首行，显示宽 48 列；CMD 列表给出两行、总计 120 列的有界脱敏尾部。
+- 每次 CMD 交付结果；交互 Shell 保持存活。优先原生事件，只允许受管 Shell 的局部集成，默认不注入 Agent hook。
+- 软中断、取消当前 Run 和退役空闲 Child 是三个动作，不互相替代。
+- 每个 Run 拥有私有结果文件；流式捕获并标明不完整，保留 24 小时。短结果直接交付；本地长结果发布到父 Agent 专属只读目录，用原生 Read。撤权移除可见文件，已读内容按已交付处理。
+- 远端小文件自动本地发布；大文件只给摘要、总行数和 Run 引用，按需读取或分段交付。~torcho run log <handle>~ 从 Run 解析授权、身份和位置，复用 HC 分段文件能力，默认有界尾部，支持头/尾/区间，不加 ~--full~。
+- Core 从 Run 尝试的私有流结果自动记录处置；处置不能替代独立验收。目标 CLI 由 Core 235 退役公开 ~torcho report~。
+
+* Capabilities
+
+** New Capabilities
+
+- ~orchestration/child-result-run-log~
+
+** Modified Capabilities
+
+- ~orchestration/roles-and-reports~：替换 ~baseline-specs-sync~ 新增的尾屏捕获条目，统一报告证据和处置；保留 ~run.report~ 及按尝试绑定、授权、独立验收和回收门禁。
+- ~orchestration/run-lifecycle~：将正常结算、孤儿退出与回收指向同一报告契约，删除重复捕获和已废弃动词数的残留条目。
+
+本包直接继承 ~baseline-specs-sync~，不依赖 229 补交运行 delta。全套归档仍受 ~design.org~ 列出的 Core 235 CLI delta 和 229 候选去重约束。自动回传语义归 ~subagent-auto-return-and-wait~。
+
+* Impact
+
+实施影响 Child 投影、CMD 结果事件、Run 文件生命周期、父端只读目录、远端传输门禁、Run 日志解析和撤权清理。预算值与未验证的传输/落盘前置保持开放。
+
+* Open Questions
+
+本地长结果的目录配额、远端分段大小、并发读取上限和跨机临时文件生命周期须所有者裁决。

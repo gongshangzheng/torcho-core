@@ -1,0 +1,36 @@
+#+TITLE: 主线交付台账设计
+#+LANGUAGE: zh-CN
+
+* Context
+
+台账按仓库、分支、事项和证据四层组织。分支只承载可构建差异；设计包和跨仓引用不是构建候选本身。
+
+* Decisions
+
+** Candidate facts
+
+每个候选记录仓库、分支、当前 SHA、工作树、相对目标主分支 ahead/behind、合并关系、脏状态、事项、状态和下一步。~review-only~ 不排构建；~merged_unverified~ 不重复合入；~held~、~external~、~reopened_unverified~ 与 ~uncommitted~ 不共用一个计数。
+
+** Build rule
+
+Core 构建只在实际检出 ~master~ 的工作树执行，先取得全机 Cargo 窗口锁；不修改共享 target 配置。App 构建只在其 ~master~ 工作树；tspec 构建/安装验证只在其 ~main~ 工作树。未合候选等待所有者批准主分支验收流程。
+
+** Acceptance rule
+
+安装类产品事项用目标安装版实跑；设计项以独立只读复核与 tspec strict 校验交付；Research 项以可复核证据契约交付。每条验收记录必须包含版本/SHA、场景、结果和未验项。
+
+** Do not substitute counts
+
+目录数、分支数、worker 数或 worktree 数都不是待合数。只有逐分支核对 SHA、合并关系与脏状态后才能更新状态。
+
+** Current candidate evidence classes
+
+2026-12-23 的四棵 Core 工作树分别承载 Item 222、224、229 和 231 的未提交实物。~torcho-hc-reuse~ 的保存 diff 与当前 tracked diff 字节一致。~core-exe-autostart~ 只有未提交 bundle 旁路解析候选。~torcho-output-budget~ 没有保存完整 diff；其报告是历史证据，当前树中另有完整候选设计包和未跟踪 ~guidance.rs~。~dispatch-harness-options~ 的保存 patch 包含代码和设计文档；当前 tracked 代码 diff 与 patch 的代码段一致，文档存在于当前未跟踪文件中。报告中的静态检查、安装版 0.1.23 基线探针和待跑计划都不构成主分支构建或安装版验收。App 与 tspec 的并行设计树另行记录脏文件和归属。
+
+* Risks / Trade-offs
+
+分支快照会过期。因此任务每次推进重查事实，并保留旧观察与更新时间；不把本轮引用冻结为永久事实。
+
+* Open Questions
+
+229 与 231 共享 CLI/Skill 文件，目标普通错误输出以 ~cli-json-diagnostic-convergence~ 为准。四棵 Core 未提交候选的整合顺序、主分支构建和安装版验收流程待协调者安排。

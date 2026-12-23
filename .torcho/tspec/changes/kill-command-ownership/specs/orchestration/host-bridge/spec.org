@@ -1,0 +1,23 @@
+#+TITLE: Host bridge terminal stop guard delta
+
+* MODIFIED Requirements
+
+** Requirement: The kill and rm guard reads state and writes none
+
+~hc kill~ and ~hc rm~ SHALL refuse a terminal bound to an active Run without ~--force~, naming the permitted Torcho Run cancellation path for an authorized caller. ~--force~ SHALL require explicit operator authority at the target resource; it stops or removes the terminal and the bound Run parks through the orchestration module's own finish observation. The handlers MUST NOT write orchestration records or confer Run cancel or Agent retire authority.
+
+*** Scenario: Kill refused while a run is active
+- *WHEN* ~hc kill~ is called on a terminal bound to an active Run without ~--force~
+- *THEN* the call is refused and the terminal keeps running
+
+*** Scenario: Forced kill parks the run
+- *WHEN* an authorized operator calls ~hc kill --force~ on that terminal
+- *THEN* the terminal ends and the Run is parked through its finish observation with the observed exit facts
+
+*** Scenario: Force does not expand authority
+- *WHEN* a caller lacking operator authority uses ~--force~ on the bound terminal
+- *THEN* the request is refused without a terminal signal or orchestration write
+
+*** Scenario: Plain terminals keep the released behaviour
+- *WHEN* ~hc kill~ or ~hc rm~ targets an authorized terminal with no Run binding
+- *THEN* the terminal action retains its released behaviour

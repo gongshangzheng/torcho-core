@@ -1,0 +1,27 @@
+#+TITLE: Embedded design principles output
+#+LANGUAGE: zh-CN
+
+* ADDED Requirements
+
+** Requirement: The release binary carries one authoritative document
+
+Core SHALL 以 ~docs/design-principles.org~ 为唯一源，在构建期计算完整 64 位小写十六进制 ~contentSha256~ 并嵌入发布二进制。安装产物 MUST NOT 新增 sidecar；运行路径 MUST NOT 读取任意本地文件或复制内容副本。
+
+*** Scenario: Build rejects a missing or changed source
+
+- *WHEN* 文档缺失、无法解码或嵌入后的摘要与源不一致
+- *THEN* 构建失败且不发布二进制；安装产物中没有 sidecar 内容副本
+
+** Requirement: Offline output is read-only and self-describing
+
+已安装 Core SHALL 通过 ~hc design-principles --json~ 离线只读输出 UTF-8 JSON，成功退出码为 0。字段为 ~schemaVersion~ 整数 1、~content~ 原文字符串、与同一二进制 ~hc --version~ 一致的 ~coreVersion~，以及按 ~content~ UTF-8 字节计算的 ~contentSha256~。MUST NOT 发布开发机绝对路径、访问任意运行态文档或连接守护进程。
+
+*** Scenario: Installed binary returns consistent facts offline
+
+- *WHEN* 使用实际安装产物请求设计原则输出且无 Core 守护进程和网络
+- *THEN* 返回同一二进制嵌入的正文、版本和摘要；页面只能按只读结构展示
+
+*** Scenario: Unsupported output fails without a fallback
+
+- *WHEN* 契约版本不受支持、输出无效或摘要不一致
+- *THEN* tspec 消费方按冻结契约判为不可用或版本不匹配；Core 不生成替代正文，不探测任意文件

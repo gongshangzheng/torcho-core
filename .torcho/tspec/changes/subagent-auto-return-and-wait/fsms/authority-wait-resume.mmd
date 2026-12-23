@@ -1,0 +1,13 @@
+%% tspec-fsm: mode=full target=authority-wait-resume
+stateDiagram-v2
+    [*] --> Waiting : Observe [active wait]
+    Waiting --> Handling : Claim [authorized pending request from awaited turn] / resume same head via follow-up and preserve locks and deadline
+    Handling --> Rechecking : DecisionObserved [applied or rejected or invalidated] / read original batch
+    Rechecking --> Waiting : Resume [batch open and still waiting] / retain original deadline
+    Waiting --> Closed : Close [all ready or deadline or cancelled] / settle original batch
+    Handling --> Closed : Close [all ready or deadline or cancelled] / settle without waiting for approval
+    Rechecking --> Closed : ObserveClosure [batch closed] / reuse recorded outcome
+    Closed --> [*] : Finish / keep late results separate
+    note right of Handling
+        A conflict leaves the same request pending for explicit action. Approval does not complete a turn. Closing a wait never decides a request.
+    end note

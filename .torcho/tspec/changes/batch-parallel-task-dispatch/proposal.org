@@ -8,19 +8,19 @@
 
 * What Changes
 
-- **对齐 ~item 156~ 任务读取与状态批量接口，不重复造第二套格式**：~torcho~ 复用 ~tspec task show <task-id...> --change <id> [--full] [--sections <names>] [--json]~、~tspec task next --runnable --waves [--full] --json~ 与 ~tspec task batch --action start|done --task id:<org-id>~；不解析 Org 文本，不生成仓内 ~task-graph.json~ 或 ~graph.json~。
-- **修复图读取漏字段风险**：~crates/herdr-core/src/orchestration/graph.rs~ 调用 ~tspec task graph --change <c> --full --json~ 时必须显式传入 ~--full~，并解析 ~sourceSha256~；缺少关键准入字段（如 ~files~、~resources~、~entry~）时显式拒绝，避免 ~#[serde(default)]~ 静默置空引发写域冲突漏检。
-- **补齐 ~torcho~ 批量读取与批量控制入口**：新增或扩展 ~torcho get <id...> [--full]~（~run.get_batch~）、~torcho batch <request-id...>~（~batch.get~）、~torcho graph <change...> [--full]~（~graph.list~）、~torcho read <id...> [--tail <n>]~（~run.read_batch~）、~torcho workspace preflight <worktreeUUID...>~（~workspace.preflight_batch~），以及 ~kill~、~close~、~reap~ 的显式多 ID 批量控制和遵循 ~Group~ 约束的多目标 ~send~。旧单项入口保持兼容。
-- **对齐 ~item 168~ 统一批量派发（~batch.dispatch~）**：
+- *对齐 ~item 156~ 任务读取与状态批量接口，不重复造第二套格式*：~torcho~ 复用 ~tspec task show <task-id...> --change <id> [--full] [--sections <names>] [--json]~、~tspec task next --runnable --waves [--full] --json~ 与 ~tspec task batch --action start|done --task id:<org-id>~；不解析 Org 文本，不生成仓内 ~task-graph.json~ 或 ~graph.json~。
+- *修复图读取漏字段风险*：~crates/herdr-core/src/orchestration/graph.rs~ 调用 ~tspec task graph --change <c> --full --json~ 时必须显式传入 ~--full~，并解析 ~sourceSha256~；缺少关键准入字段（如 ~files~、~resources~、~entry~）时显式拒绝，避免 ~#[serde(default)]~ 静默置空引发写域冲突漏检。
+- *补齐 ~torcho~ 批量读取与批量控制入口*：新增或扩展 ~torcho get <id...> [--full]~（~run.get_batch~）、~torcho batch <request-id...>~（~batch.get~）、~torcho graph <change...> [--full]~（~graph.list~）、~torcho read <id...> [--tail <n>]~（~run.read_batch~）、~torcho workspace preflight <worktreeUUID...>~（~workspace.preflight_batch~），以及 ~kill~、~close~、~reap~ 的显式多 ID 批量控制和遵循 ~Group~ 约束的多目标 ~send~。旧单项入口保持兼容。
+- *对齐 ~item 168~ 统一批量派发（~batch.dispatch~）*：
   - 要求调用方提供持久化幂等标识 ~request_id~，支持批级默认配置与项级覆盖（覆盖后字段全部纳入服务端计算的 SHA-256 ~content_fingerprint~）；调用方不可提供或覆盖指纹。
   - 首版支持同仓跨 ~change~ 与 OpenSpec/direct 混合来源（对齐 ~item 128~），统一使用稳定身份（OpenSpec ~orgId~ 与 direct 任务键）；跨仓整批拒绝；重复、非法或缺失选择器整批提交前原子拒绝（退出码 ~12~）。
   - 严格执行提交前整批全有或全无（任一项依赖、写域、资源、权限、范围包含、容量或 ~Worktree~ 独占不满足时零保留、不写幂等记录、零副作用，允许同 ~request_id~ 重试）。
   - 严格执行 ~Worktree~ 与 ~Agent~ 双向一对一独占绑定：并行启动的每个新 ~Agent~ 必须绑定独立且全局唯一的 ~worktreeUUID~；先执行 ~Worktree.BindAgent~（或在 ~Leased~ 上验证同一已绑定 ~Agent~ 的 sole-holder 身份），再进入 ~core-engine~ 单快照事务提交 ~Admission~ 与批次审计记录（替代旧多文件异步 ~flush_saved~）。
   - 提交后逐项执行 ~DispatchStart~ 事务与外部启动，按 ~started~、~failed~、~unknown~ 如实报告；单项失败时保留已启动兄弟项、记录审计信息、不声称全批成功且不自动重派；节点完成必须经 ~Verifying~ 后由 ~VerificationPassed~ 进入 ~Completed~。
   - 幂等记录作用域为 ~(core_id, store_id, request_id)~，与批次审计记录同生命周期；存在任一非终态 ~Node~ 或未退出 ~Agent~ 绑定时禁止清理，清理时在同一次单快照提交中一并删除。
-- **统一退出码与 JSON 输出**：~0~ 表示全批 ~started~，~12~ 表示提交前整批拒绝，~13~ 表示提交后部分或单项启动失败（含 ~unknown~），~14~ 表示同 ~request_id~ 并发重复请求命中 ~in_progress~。JSON 无论成败均给出顶层状态与逐项原因。
-- **与 ~item 128~ 范围模型及 ~Group~ 契约对齐**：~scope~ 本身不构成批量派发授权；受限协调者发起批量派发时，批内每一项须通过 ~scope~ 包含检查，任一项越界整批拒绝（退出码 ~12~）；Planner 协调身份不占用执行任务键与实现写域，但其实际规划产物写域仍参与互斥仲裁；若绑定协作 ~Group~，须遵守唯一群主 ~ownerAgentUUID~、~Waiting~ 不自动唤醒及广播排除发信人约束。
-- **显式实施前置依赖**：本子 Change 的代码实施（Wave 1–5）排在 ~item 168~ 的 ~core-engine~ 与 ~core-wiring~ 合入主线之后；Wave 0 仅冻结契约与对齐 ~item 156~ 字段。
+- *统一退出码与 JSON 输出*：~0~ 表示全批 ~started~，~12~ 表示提交前整批拒绝，~13~ 表示提交后部分或单项启动失败（含 ~unknown~），~14~ 表示同 ~request_id~ 并发重复请求命中 ~in_progress~。JSON 无论成败均给出顶层状态与逐项原因。
+- *与 ~item 128~ 范围模型及 ~Group~ 契约对齐*：~scope~ 本身不构成批量派发授权；受限协调者发起批量派发时，批内每一项须通过 ~scope~ 包含检查，任一项越界整批拒绝（退出码 ~12~）；Planner 协调身份不占用执行任务键与实现写域，但其实际规划产物写域仍参与互斥仲裁；若绑定协作 ~Group~，须遵守唯一群主 ~ownerAgentUUID~、~Waiting~ 不自动唤醒及广播排除发信人约束。
+- *显式实施前置依赖*：本子 Change 的代码实施（Wave 1–5）排在 ~item 168~ 的 ~core-engine~ 与 ~core-wiring~ 合入主线之后；Wave 0 仅冻结契约与对齐 ~item 156~ 字段。
 
 * Non-Goals
 

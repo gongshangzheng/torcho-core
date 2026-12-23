@@ -1,0 +1,44 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
+
+* TODO Resolve Item 229 and Item 231 integration contract
+:PROPERTIES:
+:ID: dho00000-0000-4000-8000-000000000000
+:END:
+协调者确认 229 与 231 的整合顺序及三份共享文件合并策略；无论顺序，结构化断言都显式传 ~--json~，普通模式断言单行诊断。
+*** Acceptance Criteria
+记录共享文件 ~crates/herdr-core/src/cli/orch.rs~、~crates/herdr-core/src/skill/supervision.md~、~skills/torcho/SKILL.md~ 的合并顺序、report/dispatch 同行合并结果和错误输出契约；不实现、不构建、不安装。
+* TODO Integrate pure harness argv construction
+:PROPERTIES:
+:ID: dho00001-0000-4000-8000-000000000001
+:DEPENDS_ON: dho00000-0000-4000-8000-000000000000
+:FILES: crates/herdr-core/src/orchestration/role_adapters.rs,crates/herdr-core/src/orchestration/role_adapters/tests.rs
+:RESOURCES: shared-cargo
+:END:
+在实际 master 整合纯 argv 构造与 effort 词汇校验，保持 IO-free 和无模型目录。
+*** Acceptance Criteria
+对应 Scenario: Codex model and effort produce native argv、Model identifier passes through without a hardcoded catalog、Pi effort without model emits only thinking flag
+* TODO Integrate CLI flags refusals and missing-program hint
+:PROPERTIES:
+:ID: dho00002-0000-4000-8000-000000000002
+:DEPENDS_ON: dho00001-0000-4000-8000-000000000001
+:FILES: crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/api/orchestration/batch_dispatch.rs,crates/herdr-core/tests/batch_dispatch.rs
+:RESOURCES: shared-cargo
+:END:
+整合三旗标、RPC 前冲突拒绝、缺 program hint 和零副作用回归；输出断言遵循已裁决的 229/231 契约。
+*** Acceptance Criteria
+对应 Scenario: Unsupported harness and cross-harness effort are rejected locally、Explicit program and target flags conflict with harness flags、Empty model identifies the rejected field、Single-task missing program hint names harness and explicit program options
+* TODO Verify installed dispatch harness behavior
+:PROPERTIES:
+:ID: dho00003-0000-4000-8000-000000000003
+:DEPENDS_ON: dho00002-0000-4000-8000-000000000002
+:FILES: crates/herdr-core/src/skill/supervision.md,skills/torcho/SKILL.md
+:RESOURCES: shared-cargo
+:ACCEPTANCE: cargo test --locked -p herdr-core --test cli_docs -- --test-threads=1
+:END:
+安装后用隔离 HOME/session、argv 捕获 shim 和合成仓库验证 Codex/Pi 参数、拒绝矩阵、缺 program hint、help/skill 与既有入口回归；不调用付费模型。
+*** Acceptance Criteria
+安装版记录版本/SHA、命令、argv、错误和副作用；~tspec change validate dispatch-harness-options --strict --full~ 通过
+对应 Scenario: Dispatch help lists the three flags and scope

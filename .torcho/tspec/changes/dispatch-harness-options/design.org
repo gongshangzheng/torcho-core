@@ -1,0 +1,28 @@
+#+TITLE: dispatch harness options 设计
+#+LANGUAGE: zh-CN
+
+* Context
+
+候选把 harness 选择放在 CLI 输入层，把结果写成既有 ~overrides.program~ 字符串。这样派发、权限、启动、指纹和验收路径保持不变，也不扩大 RPC schema。
+
+* Decisions
+
+** Native argv compilation
+
+Codex 可选 model 映射为 ~--model <id>~，可选 effort 映射为 ~-c 'model_reasoning_effort="<level>"'~；Pi 可选 model 映射为 ~--model <id>~，可选 effort 映射为 ~--thinking <level>~。只校验 model 非空白，不维护模型目录。省略项不生成对应原生参数。
+
+** Pre-RPC refusal
+
+纯输入决策在调用 ~batch.dispatch~ 前拒绝未知 harness、未知 effort、未配 harness 的 model/effort、空白 model，以及与 ~--cmd~、~--to~、~--fork~、~--default-program~、~--~ 后 program、~--items~ 或 ~--items-file~ 的冲突。拒绝不创建批次、Node、Agent、工作区或终端。三个旗标只服务单任务 CLI；批量继续使用每项或默认 program。
+
+** Missing program hint
+
+服务端保留 ~invalid_params~、单行 message、退出码和无提交语义，新增单行 hint 说明单任务可用 ~--harness codex|pi~ 或 ~-- <command...>~，批量可用 ~--default-program~ 或每项 ~overrides.program~。
+
+** Evidence and integration
+
+保存 patch 的代码段与 live tracked diff 一致；文档在 live 未跟踪文件中。静态 argv 实测、supervision/skill 长度检查和主分支测试计划是历史证据，不是验收。Item 229 修改同一 dispatch/skill 呈现并把普通错误改为短文本；整合时必须先确定错误通道，再更新 231 的结构化拒绝场景，避免两套默认输出契约同时存在。
+
+* Risks / Trade-offs
+
+不扩展批量 JSON 避免了 schema、指纹和存储契约变更，但批量调用方仍需自行构造 program。~--fork~ 与 harness 互斥避免了空白切分破坏 quoted TOML 参数，也避免 fork 会话类型与新 harness 错配。

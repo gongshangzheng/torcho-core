@@ -1,0 +1,52 @@
+#+TITLE: Child 结果与日志设计
+#+LANGUAGE: zh-CN
+
+* Context
+
+Child 是父端看到的关系投影；Run 结果文件是权威输出；终端日志是观测历史。三者持久化位置、权限和保留期不同。
+
+* Decisions
+
+** Projection
+
+Agent Child 从当前授权、Agent 状态、绑定 Worktree HEAD 读取；CMD Child 从已完成 CMD 记录读取有界尾部。无权、缺失或不可读字段输出显式空，不截取 UUID 或进程文本。
+
+** Result lifecycle
+
+结果文件归 Core 私有目录，以 Run UUID 和 attempt 绑定。写入流式追加，读取端可看到 ~incomplete~。24 小时后过期清理；显式撤权先移除父端可见链接，再清理授权缓存。已读取的交付事实保留，不能通过撤权谎称未读。
+
+** Report disposition
+
+~roles-and-reports~ 定义唯一的捕获与处置规则。Core 从已绑定的私有 Run/attempt 流结果自动取证；缺捕获、归属冲突或不可证实的空输出保持 ~unknown~。~A report is bound to a run and attempt~ 继续适用。报告处置只影响回收中的报告门，不改变 Run 状态、验收证据或投递确认。文件过期不抹除历史结算证据，也不会重新开放已撤销的读权限。
+
+~run.report~ 的机器合同、原授权和尝试检查保留；沿用与自动处置相同的证据规则。~run-lifecycle~ 保留单一 finish 观察、状态锁外文件 I/O、孤儿退出与尝试门禁，仅引用该报告规则。沿用基线同步后的 ~A verified run needs both the exit fact and passed acceptance~，包括脏 Worktree 与自验拒绝。
+
+** Spec composition and CLI handoff
+
+先应用 ~baseline-specs-sync~，再应用本包。基线同步移除 ~The report is the worker's trailing output captured at settle~，本包移除其后继 ~Report body is captured from trailing output into the core state~ 并新增 ~Report capture uses the private result stream of its Run attempt~。~run-lifecycle~ 的 ~The report body is the trailing terminal output~ 随本包移除；~The surface is eleven methods and eleven flat verbs~ 已由基线同步移除，本包只移除残留的 ~Run is not a verb and this child registers nothing~，不注册命令或方法。
+
+232 本包独占最终报告运行 delta。229 未合候选若被采纳，须先剥离重叠捕获、处置和报告 CLI 规范，再整合其余不冲突内容。不得将旧尾屏捕获或旧上限应用在本包之前或之后；不以 229 补交 delta 作为运行契约前置，也不以候选说明替代实际 delta。
+
+Core 235 ~torcho-cli-entity-discovery~ 独占目标 CLI/发现链。基线同步后的 ~orchestration/host-bridge~ 仍含 ~The converged flat and grouped verb surface without lease or delegate~；235 须以最终命令树替换该条，补本地拒绝场景（~torcho report~ 无别名、无 RPC、无状态写入），并沿用 ~The additive method inventory~ 与 ~The method table is the single source~ 中 ~run.report~ 的唯一注册和兼容线契约。~The torcho binary shares the hc client~ 的 ~Run is not a verb~ 场景须同步改为 ~torcho run~ 仅作实体域，保留 ~hc run~ 终端语义。~group-collaboration~ 的 ~Collaboration selection hints are one line on three surfaces~ 若保留 ~report~ 能力引用，须明确指向机器路径或随目标 CLI 收敛移除，不得声明已退役的 CLI 入口。
+
+合成验收顺序：~baseline-specs-sync~ → 本包运行 delta → 235 的最终 CLI delta（须在同一集成批次补齐）。235 的场景声明不能替代对 post-sync ~host-bridge~ 的实际差量。未见该差量和合成检查前，整体报告归档保持阻塞；本包不修改 CLI 规格或 229 候选。
+
+** Long result and remote
+
+本地长结果发布受控只读文件到父 Agent 专属目录，原生 Read 可读，目录和正文访问均受父端沙箱约束。远端先按大小分流：小文件通过受控传输发布，大文件只返回摘要、总行数、机器与 Run 引用。后续读取逐段授权。文件发布不形成第二次轮次结果交付。
+
+** Run log
+
+~run log~ 先把 handle 解析为授权 Run，再解析实际 machine 与分段文件；头部、尾部或区间在同一事务中检查权限与范围。无 ~--full~；输出包含 incomplete、截断方向和下一区间引用。
+
+** Interrupt separation
+
+软中断向当前轮次发送协作停止；取消 Run 走状态机终局；退役只允许已观察为空闲且无待执行项的 Child。三种状态转换和授权由 ~kill-command-ownership~ 持有，Child 投影只展示结果。
+
+* Risks / Trade-offs
+
+24 小时保留限制历史取证窗口；撤权后只能依赖已交付记录。远端大文件默认摘要可减少暴露，但需要显式分段授权。
+
+* Open Questions
+
+无新策略；数值阈值列为实现前 owner 裁决。

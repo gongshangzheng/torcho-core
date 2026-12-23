@@ -1,0 +1,63 @@
+#+TITLE: Task 送验运行边界
+#+LANGUAGE: zh-CN
+
+* Context
+
+以业主 2026-12-24「精简验收与审阅模板」为准。旧自动验收扫描针对直接 Run/旧 ~acceptance~ 命令；采用 Criterion 的 Task 走唯一正常入口 ~tspec task submit~，同一结果不得再经旧 settle/verify-loop 推进。历史 Run 的已发布机器契约和报告流保持有效。
+
+* Architecture & Module Breakdown
+
+tspec 固定 Task 引用、提交内容、Criterion 判据和脚本版本、交付版本与材料引用，并记录每项受信结果；Core 不存第二份判据、Evidence 或 Task 状态。Core 保存现有执行 Node/Run、~verify~ Node/Run 与该快照的绑定。活动指派只解析到一个当前 verify Run；同一个验收 Node 可换 Run、处理多个 Criterion，不复制任务或建新公开送验 ID。验证 Node 的结束不回写 Task 通过，也不递归发起送验。
+
+既有 dispatch 服务仍负责目标资格、授权、资源及后端绑定。送验入口不直写队列或创建终端。Core 只消费通用 tspec 的认证汇总：任一脚本 ~fail~ 优先退回 ~DOING~；没有 ~fail~ 但有执行异常则留 ~VERIFY~；两者均禁止派发。非空标准全部通过且无待判项由 tspec 自动结束。否则将脚本 ~review~ 与 ~intelligence~ 以 Criterion 身份去重合为一份工作。无指定对象就待补填或授权上游签核；显式 ~to~ 或 ~create~ 走同一 dispatch。
+
+~:VERIFIER: script:<path>~ 由受信服务在 Change 的 ~Scripts/~ 下解析固定版本，在已有授权及隔离条件内单项执行，不读取 shell 命令或注册表。出口只接受通用契约的单对象 ~verdict~ 与 ~evidence~；退出/超时/解析错误是执行异常。Evidence 是 Task 材料；运行结果关联本次产物引用以便定向查阅，不要求 Evidence 挂在某一条 Criterion 下。
+
+* Approach
+
+** Admission, replay and replacement
+
+Core 消费认证提交的当前索引和机器门结论。业务拒绝或缺证据先由 tspec 记录；Core 不创建候选、Run、队列预约、Worktree 或终端。准入把既有 Node/Run 绑定、目标和快照条件检查与 Agent 队列预约同次 CoreStore 提交，后端启动沿现有持久意图路径。提交或交接重放读取已提交绑定/可见结果；同一送验快照和同一授权意图不再次派发。服务间不假设原子提交：Core 以 tspec 条件版本重验，无法证明是同一当前快照时不启动或施加签核；tspec 提交裁决时重新核对快照与 Core 有效授权，换派与签核按可线性化的条件写入顺序裁定，做不到则封闭写入口。
+
+同内容补材料授权或补填/换派须走获授权的同一 submit；内容、标准或脚本改变按 tspec 失效规则处理，保留仍符合当前版本的机器结果。换派用受信入口捕获的旧绑定作条件，撤销旧资格及队列预约后才接纳新 Run。持久派发意图随原观察绑定，重传不重新取当前绑定；若不能区分重放与新换派，拒绝变更并返回当前指派供上游重查。迟到消息不能删新队列项或取得签核资格。失败可见，不自动重试或换人；启动观察不完整时先对账，不盲发。明确失败后由有权限的上游显式重新指派。
+
+** Queue and input
+
+执行 Node 以认证提交已被接纳且机器门通过、交付已转入有效验收或全部通过为交付完成条件。提交失败、有效拒绝或执行错误均不能据此释放队头。执行交付完成不替代 Task 的 ~VERIFY~ 或 ~DONE~。Verifier 的工作以全部所分配项已获有效裁决为完成条件；若打回使剩余指派失效，按失效关闭，不能补造通过。绑定使用原提交身份，释放执行队头不能给其他 Run 签核权。
+
+受信服务校验任务、操作、认证主体、当前 Run 和版本后，代为条件写入。Executor 能记录获准的 Evidence、提交自己的工作；独立 Verifier 或符合授权及独立性检查的上游才能签核。CLI 成功不以调用者可直接编辑 ~tasks.org~ 为条件，也不向其开放共享文件。个人笔记和受信服务的记录操作均不作为修改受验交付物的证据。
+
+忙碌且合资格的现有 Agent 使用现有队列，不抢占；排队是成功回执，领取才启动。出队重验任务及交付版本、Criterion 和脚本有效性、机器门、待判断集合、Agent 资格/空闲、材料访问与当前授权，拒绝或无法观察均不启动。首条消息只列待判标题与可查询 ID，任务上下文提供一次查询入口。按 ID 和当前 Run/快照解析有权读取的原标准、此次脚本 ~review~ 输出及相关 Evidence；全量已授权 Task 材料也可按需查询。无正文、报告、原始 JSON、已通过项或强制证据配对。
+
+~fsms/verifier-assignment.mmd~ 描述一次指派对应的运行预约和领取，不另设持久状态机。状态来自已有 Run、队列和启动/完成事实；Task 的 ~VERIFY~ 等状态只由 tspec 转换。更换后创建新 Run，旧实例终止接收裁决；退出只释放运行侧预约并记录事实，未签项继续待处理。
+
+** Signoff and read-only boundary
+
+沿用 Core 的 ~VerificationPassed~ 独立签核授权与 scope、~guard_signoff~、实际写入主体检查，同一守卫覆盖 accept/reject。已指派 Verifier 以认证会话当前 Run 签其任务和未结算条目；上游主体须已持有效独立授权，即使未指派也须绑定当前提交的执行 Run。旧 verify Run 不得借上游路径绕过撤权。Executor、驱动者及实际写入主体始终被拒绝；身份不可证明也拒绝。业务的人类批准仍由现有授权契约记录。受信服务仅以认证身份条件写入裁决；原始 Org、CLI 声明、工作角色和显示标签不授予签核。
+
+验证职责的权限上限同时作用于 Core 文件/终端/委派入口和受管子进程 OS 沙箱。受验工作文件（包括未提交更改、Git 元数据和证据存储）禁止写。允许写隔离临时目录和 ~session-worktree-execution-root~ 定义的本人 Change 工作目录，不能以个人笔记替代 Evidence。重用已有 Agent 需可证明本轮有效限制能落实；仅队列中标记只读不够。无法安全切换或平台不可观察则拒绝，不自动改派；不把父 Agent 的普通 Worktree 写授权继承给本次 verify Run。
+
+** Run identity and consumer migration
+
+现有 Run UUID 已表示一次执行。送验用当前执行 Run、快照以及活动 verify Run 的绑定判定新旧；不读取或产生验收专用 attempt 序号。新执行或换派须生成不同 Run UUID，禁止以同一 UUID 增量改号代表新指派。CAS revision 仍区分同一记录的变化；admission/queue token、出站意图键、lease generation、终端/Turn 事实保持各自防重放作用。下列现行消费方不允许做全局机械删除：
+
+| 消费方（本树主线） | 现行用途 | 后继与约束 |
+|---+---+---|
+| ~orchestration/core_store/mod.rs:258~、~:278~、~:337~；~core_sm/mod.rs:312~ | attempt 比对当前 Node，首次激活/重试仍可能沿用旧 Run；验证延迟转换 token | 验收入口先有不可变 Run UUID 绑定、当前 Run 指针及版本 CAS；旧写法若未能证明一对一禁止迁移。启动拒绝断裂/重复，不能以最大序号猜当前 Run。 |
+| ~core_store/mod.rs:767~、~:800~、~:1173~、~:1258~、~:1326~；~orchestration/batch_finish.rs:200~ | 队列预约、队头、移除、finish/outbox 迟到和重复 | 对送验用预约 token + 当前 Run UUID + Node/Agent 绑定 CAS；同一 Run 的进展不换身份。普通队列旧事件/重启回放仍检查原绑定；旧动作若不能证实映射不得改新队列。 |
+| ~orchestration/report.rs:499~、~:676~；~run/verdict.rs:149~；~api/orchestration/run.rs:319~ | 验收候选去重/落写前比对、~run.report~ API 与本尝试处置 | 新送验结论用认证快照 + Run + Criterion 当前版本校验；原候选的 in-flight 去重和落写 CAS 不删除。结果正文仍属已合成私有流；发布的 ~run.report~ 尝试参数、授权与拒绝保持，不借用其写验收。 |
+| ~api/orchestration/batch_read.rs~、~terminal_io.rs~、~batch_dispatch.rs~；~orchestration/batch.rs~、~docs.rs~、~run/recover.rs~ | 批次重放收据、历史/终端选路、恢复/报告目录 | 保留 batch 请求幂等键与历史收据、终端及机器绑定、报告/恢复证据。改任何线字段前由对应包明确版本、兼容与消费方，普通 ~wait~/结果投递仍分辨现有 Run/Turn。 |
+| ~api/orchestration/handoff.rs~、~core_store/handoff.rs~、~cli/orch.rs:321~ | handoff CAS、~node_attempt~ 选择与保留回执 | 非验收契约保留；若后续转 Run 引用需单独等价验证同一 Node 的旧指令不能接管新 Run，不把 lease generation 或尝试号删除等同。 |
+| ~api/orchestration/delegate.rs:541~、~orchestration/run/policy.rs:37~ | 旧角色/生存周期缺省引用工作角色 | 非验收策略保留原规则；角色收敛后核对每个仍合法的角色，不把未知映射默认成新角色或改变既有保活约定。 |
+
+** Effective spec boundaries
+
+先保留已验证的 ~baseline-specs-sync → child-result-and-run-log + session-worktree-execution-root~ 合成；再应用本包。当前基线没有 ~unified-run-node-agent-state~ capability，不把它作为同步前置。旧 ~run-lifecycle~ 的 settle、启动扫描、显式 retry、空命令集和一次性证据仍适用于旧/直接命令验收；Criterion Task 须在这些入口排除，精确差量见本包。~run-recovery-acceptance-separation~ 保持普通 Run 恢复与轮次/退出分离，引用本包送验身份。~verify-guard~ 保持干净 Worktree 与独立主体，并由本包补充实际写入主体检查，不从报告、进程退出或权限档位推导签核。
+
+~runtime-node-graph~ 拥有 ~verifies~ 投影与提交边；其来源验证需消费这里的结构化职责，目标事实来自当前执行 Run 绑定，而非另建 verify Node 类型或验收 attempt。旧图边的历史来源和普通 handoff attempt 保留。图包的有效 delta 需由其 owner 对齐。
+
+备选是独立验收派发 CLI、任务账本或 attempt 计数；这些都复制现有准入、Task 状态或 Run 身份，故不采用。
+
+* Risks & Boundaries
+
+运行时检查点或授权不足时保持原证据与可见原因，禁止启动、证据写入或重复领取。底层权限切换、跨服务条件提交和真实重启恢复要在实现后按场景验证。本设计不改变既有自动报告、Worktree、wait 或外部批准和安装验收门槛。

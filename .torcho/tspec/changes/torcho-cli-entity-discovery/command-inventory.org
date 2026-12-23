@@ -1,0 +1,273 @@
+#+TITLE: Command inventory — torcho 50 paths and hc 48 paths
+#+LANGUAGE: zh-CN
+
+* Purpose
+
+本文件逐命令覆盖事项 235 要求核对的现行 ~torcho~ 与 ~hc~ 命令、帮助面、RPC 映射、内部函数和消费者，并给出处置（保留 / 迁移 / 下沉 / 删除）与唯一目标入口。行内证据以当前隔离树 ~adb14aa~ 源码行号为准；选项来自安装版 0.1.23 的静态 ~--help~ 探针（~torcho-leaf-help-probe.json~ 49 项、~hc-leaf-help-probe.json~ 47 项，均存于临时目录 ~validation/~），源码隐藏项与源码分支另行标注。目标示例一律是*设计目标（未经产品实跑）*。
+
+分类固定三档（只描述接口/代码改动方式，与“是否推荐 Agent 裸调”正交）：*A 直接复用现有底层实现/RPC 或模块*（含只改 CLI 路由与渲染）、*B 现有 RPC 足够但需 Torcho 业务语义与参数/呈现收敛*、*C 必须改 herdr-core RPC/内部接口*（最小差异与验收见 ~design.org~ C-01..C-12）。复用 HC 底层能力统一经过 Core 服务端权限门禁，不为模型指引推荐裸 ~hc~。
+
+* torcho 现行 50 条可执行路径
+
+计数口径：48 个可见 Clap 叶子（下表 T01–T48），加 T49 隐藏叶子 ~config apply-bundle~（~cli/config.rs:54~），加 T50 裸 ~torcho config~ 的非交互执行路径（~cli/config.rs:210-211,213-220~）。裸 ~torcho~ 本身不是可执行子路径（Clap 的 ~cmd~ 字段为必填，~cli/orch.rs:22-30~，无子命令时报 usage）；根 ~--skill~、~--help~、~--version~ 属根元入口，见下一节。现状 7 个域 help（~workspace/authority/decision/group/agent/handoff/config~）不是叶子，未计入 50，另在小表列出；目标模型 scope help 为 10 个（~run/child/node/group/worktree/file/authority/handoff/decision/config~）。
+
+** T01–T10 顶层运行与诊断叶子
+
+| 路径 | 现状选项 | 现状 RPC / 内部函数 | 消费者与出处 | 实体/状态 | 分类 | 处置 | 唯一目标 |
+| ~torcho ls~ | ~--state~ ~--run-id~ ~--handover~ ~--path~ ~--prompt~ ~--checkout~ ~--independent-acceptance~ ~--full~ ~--all~ | ~run.list~（~orch.rs:601-618~）；~select_ls_runs~（1241），~node_handles~ 直读 ~core-state.json~（1251），~ls_handle~ 8 位前缀回退（1258） | 父代理/协调者观察；~torcho-app~、测试 ~orchestration_handover.rs:100~ 的 ~--handover~；复用候选排序 | Run 列表（Node 8 态投影） | B/C（句柄投影需 C-01） | 迁移到 ~run list~ 并删除顶层 ~ls~，无别名；模型去 ~--full~，复用候选改定向视图 | ~torcho run list~（~--all~ 或 ~--state ...~） |
+| ~torcho get~ | ~--batch~ ~--store-id~ ~--full~；位置 ~[ID]...~ | ~batch.get~（~orch.rs:620-626~）或 ~run.get_batch~（628-634~）；~batch_read.rs:475-510~，~cli_items_payload~ | 协调者/reviewer 读 Run 状态；App/脚本；~get --batch~ 审计 | Run 尝试 / 批次审计记录 | B（调用者范围） / C-01、C-02 | 保留顶层 ~get~（含 ~--batch~）作为 Run 详情与批次审计唯一入口；模型去 ~--full~；不设 ~run get~ | ~torcho get <run-handle...>~ 或 ~torcho get --batch <batch_id>~ |
+| ~torcho read~ | ~--tail~ ~--lines~ ~--max-width~ | ~run.read_batch~（~orch.rs:636-644~）；~run_read_batch_from_core~（~batch_read.rs:668~），224 候选改共享 ~terminal_io::read~ | 父代理/协调者看子终端输出；集成测试 | Run 绑定终端 | B（CLI 裁剪） / C-03 | 保留顶层 ~read~ 专司 Run 绑定终端屏幕观测（与 Core 私有结果日志 ~run log~ 区分资源）；补 local/binding/scope 门禁 | ~torcho read <run-handle...>~（~--lines <n>~、~--max-width <n>~、~--tail <bytes>~） |
+| ~torcho dispatch~ | 25 个：~--store-id --batch-id --change --default-role --default-program --default-accept --default-worktree --default-prompt --task --to --fork --cmd --task-id --direct --title --files --whole-repo --resource --role --accept --items --items-file --full~（~--default-*~ 多项帮助文本为空） | ~batch.dispatch~（~orch.rs:646-665~）；~dispatch_request~；~batch_dispatch~（~api.rs:1069-1242~），~batch_gate(Operation::Delegate)~ | 协调者/executor 派单、App、集成测试（~orchestration_chain.rs:65~ 等仍用 ~run.delegate~ RPC 而非该命令） | 跨实体准入（Node/Run/Agent/Worktree/lease） | B（参数/呈现） / C-02（~with_caller~ 注入可靠化，参数类型补齐时） / 231 归属（harness） | 保留唯一派发入口；自动识别登记 Worktree；新增可重复 ~--grant-read~ / ~--grant-write~ 初始权限声明（复用 ~authority.issue~）；harness 参数归 231 | ~torcho dispatch <checkout> <request-id>~（单任务参数、~--input~ 或 ~--input-file~ 三选一） |
+| ~torcho send~ | ~--attempt~ ~--force~ ~--if~ ~--wait~ ~--timeout~ | ~run.send~（~orch.rs:667-670~）；~terminal_io::run_send~（77-105）有 ~local+gate(RunSend)+binding~；~binding~ 死 hint（~terminal_io.rs:27,62~） | 协调者纠偏子代理；集成测试 | Run 绑定终端 | B / C-03（hint） | 模型发送入口收敛到 ~child send~（面向直属 Child），删除顶层 ~send~ 同义入口；内部复用绑定发送并补真实 hint | ~torcho child send <child-handle> <text>~ |
+| ~torcho wait~ | ~--attempt~ ~--timeout~ | ~run.wait~（~orch.rs:672~ 用 ~one~，未走 ~with_caller~）；~run_wait~（~run.rs:212-253~）无 gate；~RunWaitParams~ 只有 3 字段 | 父代理等子代理；测试 ~orchestration_long_lived.rs:187-212~ | Run 尝试 / 最终自动回传集合 | C-02 / C-05 / 232 | 保留唯一等待入口；无参按 233 快照当时未交付直属当前轮次聚合，显式 Run 句柄等待指定 Run；~attempt~ 由句柄隐含 | ~torcho wait [<run-handle...>] [--timeout <s>]~ |
+| ~torcho kill~ | ~--attempt~ | ~run.kill~（~orch.rs:673~）；~run_kill~（~run.rs:255-317~）gate(RunKill) + 杀终端 + Cancel，但 306–315 直调 Agent Retire 并清队列 | 协调者取消运行；~orchestration_delegate.rs:308~ 断言 hint 含旧 ~torcho kill~（迁移后须改） | Run 尝试；副作用误触 Agent | C-04（225 归属） | 迁移到 ~run cancel~ 并删除顶层 ~kill~；保留 ~run.kill~ RPC 名但内部只取消 Run、不退役 Agent | ~torcho run cancel <run-handle>~ |
+| ~torcho report~ | ~--capability-token~ ~--generation~ ~--attempt~ ~--location~ ~--reason~ ~--basis~ ~--full~ | ~run.report~（~orch.rs:674-677~）；~run_report~（~run.rs:319-360~）；~ReportArgs~ | 角色/报告测试；229 候选删除本 CLI；脚本可改走 RPC | Run 尝试报告处置 | B / 229 归属 | 删除模型 CLI ~report~（无别名），保留 RPC ~run.report~、~Operation::ReportOwnAttempt~ 与 ~report_disposed~ 门禁 | 无模型命令；机器/脚本走 ~run.report~ RPC |
+| ~torcho recover~ | ~--apply~ ~--machine~ ~--full~ | ~run.recover~（~orch.rs:679-681~）；~run_recover~（~run.rs:363~）有 gate | 协调者/operator 恢复；测试 | Run 恢复与 barrier 前置 | B（operator 面） | 保留 operator 顶层；默认 plan，~--apply~ 显式；模型默认 ~next~ 不推荐 | ~torcho recover [--apply]~（operator） |
+| ~torcho doctor~ | ~--clear-barrier~ ~--full~ | ~server.status~ + ~workspace.list~（~orch.rs:1758,1798~）；本地 barrier/lock 读写；~--clear-barrier~ 直接本地清 barrier（1762-1791） | operator/协调者诊断；测试 ~orchestration_readiness.rs:201~ | 环境/启动/锁/barrier 事实 | B / C-10 / 226 归属 | 保留只读 ~doctor~；把清 barrier 移出该动词到唯一 operator 写入口（226 定拼写）；模型用 ~--json~ 替代 ~--full~ | ~torcho doctor~（只读） |
+
+** T11–T15 workspace 域（5 叶）
+
+| 路径 | 现状选项 | 现状 RPC / 内部函数 | 消费者与出处 | 实体/状态 | 分类 | 处置 | 唯一目标 |
+| ~workspace create~ | ~--root~ ~--checkout-mode~ ~--run-id~ ~--write-domain~ | ~workspace.create~（~orch.rs:684-686~）；~workspace_create~（~workspace.rs:68~ gate) | 协调者；可替代 ~torcho-cli-convergence~ 的直传编排；App | Workspace/Worktree 生命周期 | B（参数句柄化） | 从模型命令树删除（首次 ~dispatch~ 自动登记 Worktree）；~workspace.create~ RPC 保留机器/operator 契约 | 无模型创建命令；机器走 ~workspace.create~ RPC |
+| ~workspace ls~ | — | ~workspace.list~（687-688）；~workspace_list~（~workspace.rs:277~）无 gate | 任何本地消费者；doctor 内部调用（~orch.rs:1798~） | Workspace 只读列表 | A（本机只读）/ C-10（doctor 依赖） | 迁移到 ~worktree list~ 并删除模型 ~workspace ls~ 与 ~ls~ 拼写；RPC ~workspace.list~ 扩展过滤参数与 gate（C-10） | ~torcho worktree list~ |
+| ~workspace preflight~ | 位置 ~WORKTREE_UUID...~ | ~workspace.preflight_batch~（~orch.rs:689-698~）；~WorkspacePreflightBatchArgs~（417）；~workspace_preflight_batch~（~api.rs:230~ 注册） | 协调者/operator；AGENTS.md 回收门禁；~workspace-empty-preflight-machine-guard~ 关联 | Worktree 回收六门禁 | B / C-10 / 226 | 迁移到 ~worktree preflight~（接受 Worktree 句柄），同步 AGENTS.md 的 ~workspace preflight~ 文本（见 A19） | ~torcho worktree preflight <worktree-handle>...~ |
+| ~workspace merge~ | ~--target-branch~ ~--remove~ | ~workspace.merge~（~orch.rs:699-720~）；~--remove~ 串行再发 ~workspace.remove~（704-720） | 协调者/operator 合并；App 候选 | Worktree/Workspace 写 | B / C-10 / 拼写同步（Open Questions 第 5 项） | 迁移到 ~worktree merge~；模型面去掉隐式两次 RPC 的 ~--remove~ 组合 | ~torcho worktree merge <worktree-handle>~ |
+| ~workspace remove~ | 位置 ~WORKSPACE_ID~ ~TARGET~ | ~workspace.remove~（~orch.rs:722~）；~workspace_remove~（~workspace.rs:387~ gate） | 协调者；AGENTS.md 唯一删除方式 | Worktree 删除与分支 | B | 迁移到 ~worktree remove~ 并同步 AGENTS.md 删除门禁命令名（见 A19） | ~torcho worktree remove <worktree-handle> <target>~ |
+
+** T16–T21 authority 域（6 叶）
+
+| 路径 | 现状选项 | 现状 RPC / 内部函数 | 消费者与出处 | 实体/状态 | 分类 | 处置 | 唯一目标 |
+| ~authority roles~ | ~--checkout~ ~--role-file~ ~--role-json~ | 无 RPC：~cli/orch.rs:591-593~ 提前返回 ~role::run~，离线读角色目录 | 人/模型查角色目录；~role_cli.rs~ 测试断言离线 | 角色模板目录（非实体状态） | A（离线目录） | 复用离线查询，退役旧入口；目录标注内置或自定义 | ~torcho role list~、~torcho role show <role...>~ |
+| ~authority list~ | ~--principal~ ~--full~ | 现状 CLI 直读本地 authority 文件（~orch.rs:1400-1445~）；存在但 CLI 不用的 ~authority.list~ RPC（~mod.rs:785-790~, 470-479~ 无 gate） | 协调者审计；脚本/App 若用 RPC | 授权记录 | C-06 | CLI 改走 ~authority.list~ RPC + 凭证；RPC 补 gate/principal 规则；禁止本地直读 authority 文件 | ~torcho authority list [--principal <principal句柄>]~ |
+| ~authority revoke~ | ~--active-effect~ ~--full~；位置 ~GRANT_ID~ | 现状 CLI 直写本地文件（1446-1483），无 RPC；RPC ~authority.revoke~（~mod.rs:807~ gate）存在 | 协调者审计/撤销；安全工具 | 授权撤销与不确定在途 effect | C-06 | CLI 改走 ~authority.revoke~ RPC，删除本地直写；作为撤销向下授权的保留入口 | ~torcho authority revoke <grant_id>~ |
+| ~authority approve~ | ~--request-id~ ~--approver~ ~--approver-grant-id~ ~--expected-digest~ ~--new-grant-id~ ~--full~ | 现状 CLI 直写本地文件（1505-1544），RPC ~authority.approve~（~mod.rs:837-850~ gate）存在 | 协调者批准 needs_authority；Actor | 单次授权请求 → grant | C-06 | CLI 改走 RPC；approver/digest/new-grant-id 由 Core 从凭证与请求推导；模型只传 request ID | ~torcho authority approve <request_id>~ |
+| ~authority role-switch~ | 17 个：~--actor --target-agent --parent-grant-id --new-grant-id --role-name --role-file --role-json --scope --expires-at-ms --budget-limit --identity-prompt --worktree-uuid --node-attempt --checkout --full~ | ~authority.role_switch~（~orch.rs:1581~ 有 socket 时）；socket 缺失时本地直写文件（1594-1655）；~mod.rs:906~ RPC | 协调者/父级；测试 ~orchestration_authority.rs:764~ | Agent 活跃授权与通知 | C-06 / 211 归属 | CLI 简化为 ~role-switch <child-handle> <role_name>~ 并只走 RPC；删除 socket 缺失时的本地直写分支；同步有效权限单一源 | ~torcho authority role-switch <child-handle> <role_name>~ |
+| ~authority snapshot~ | ~--full~；位置 ~PRINCIPAL~ | 现状 CLI 本地读（1665+）；RPC ~authority.snapshot~（~mod.rs:945-950~）无 gate | 模型自查权限/提示渲染；App 候选 | 有效权限快照 | C-06 | principal 可选（默认调用者自身），查他人需权限；RPC 补凭证与 gate；不另设 ~role self~ | ~torcho authority snapshot~ |
+
+** T22–T27 decision 域（6 叶）
+
+| 路径 | 现状选项 | 现状 RPC / 内部函数 | 消费者与出处 | 实体/状态 | 分类 | 处置 | 唯一目标 |
+| ~decision tree-put~ | ~--file~ ~--verbose~ | ~decision.tree_put~（~core_sm.rs:219-225~）；~core_sm_api.rs:52~ require_coordinator | 协调者注册决策树；~torcho-decision-tree~ 测试 | DecisionTree 静态定义 | B（CLI 参数）、A（RPC 足够） | 保留 operator 决策树注册 | ~torcho decision tree-put --file <json>~ |
+| ~decision start~ | ~--node~ ~--tree~ ~--owner~ ~--ttl~ ~--decision-path~ ~--verbose~ | ~decision.start~；~core_sm_api.rs:64~ require_coordinator；内部直查 ~node_uuid~ | 协调者启动决策；App | Node + DecisionCursor | C-09（句柄解析） | 保留；~node~ 接受 Node 词组句柄并在 API 边界一次解析；~owner~ 默认调用者 | ~torcho decision start <node-handle> --tree <tree>~ |
+| ~decision answer~ | ~--node~ ~--slug~ ~--reason~ ~--verbose~ | ~decision.answer~；~core_sm_api.rs:94~ require_coordinator | 协调者/待定 owner（按 233 权限契约确认） | DecisionCursor | C-09 | 保留；~node~ 用 Node 句柄；权限保持，是否开放 wait_owner 按 233 权限契约 | ~torcho decision answer <node-handle> --slug <slug>~ |
+| ~decision escalate~ | ~--node~ ~--owner~ ~--reason~ ~--verbose~ | ~decision.escalate~；~core_sm_api.rs:116~ require_coordinator | 协调者 | DecisionCursor → Waiting(needs_authority) | C-09 | 保留；~node~ 用 Node 句柄 | ~torcho decision escalate <node-handle> --reason <text>~ |
+| ~decision tick~ | ~--now-ms~ ~--verbose~ | ~decision.tick~；~core_sm_api.rs:130~ require_coordinator | 协调者定时收敛；App | 超时 cursor 收敛 | B（operator 命令，无需句柄） | 保留 operator 超时收敛命令 | ~torcho decision tick~（operator） |
+| ~decision status~ | ~--node~ ~--verbose~ | ~decision.status~；~core_sm_api.rs:156-162~ 无 require_coordinator；直查 node_uuid | 协调者/父代理查看挂起提示 | DecisionCursor 只读 | C-09 | 保留；~node~ 用 Node 句柄并补 scope 鉴权（C-09） | ~torcho decision status <node-handle>~ |
+
+** T28–T35 group 域（8 叶，两套后端）
+
+| 路径 | 现状选项 | 现状 RPC / 内部函数 | 消费者与出处 | 实体/状态 | 分类 | 处置 | 唯一目标 |
+| ~group create~ | ~--group~ ~--mode~ ~--owner~ ~--member~ ~--acceptance-gate~ ~--history-ref~ | ~group.create~（~core_sm.rs:279-292~）；~core_sm_api.rs:165-183~ require_coordinator；~GroupCreateParams~（1587-1598）要求 ~group_uuid~ | 协调者建组；~group-collaboration~ 规格 | GroupRow（Active 单态） | C-07 | 保留；删除 ~--group~ UUID 参数（Core 生成 UUID 与词组句柄），建组与绑定看板同事务 1:1 建立 | ~torcho group create --mode <mode> --owner <child-handle>~ |
+| ~group claim~ | ~--group~ ~--node~ ~--expected-node-revision~ ~--claimant~ ~--expected-agent-revision~ ~--admission-id~ ~--worktree~ ~--has-dependency-link~ ~--shared-module-or-file-affinity~ ~--permission-matches~ | ~group.claim~（~core_sm.rs:293-306~）；~core_sm_api.rs:185-222~ require_coordinator；客户端布尔直接交给 ~check_claim_board_affinity~ | 成员 Agent 认领；~ClaimBoard~ 规格 | Group 成员 + Node Ready → admission CAS | C-07 | 保留；只收 ~node句柄~（~group~ 可选句柄）；模型路径删除 ~--permission-matches~ 等自报布尔与 revision 参数；服务端算 CAS/亲和 | ~torcho group claim <node-handle>~ |
+| ~group send~ | ~--body~ ~--file~ ~--author~ ~--kind~ ~--worktree~ ~--no-wake~；位置 ~BOARD_ID~ | ~swarm.post~（~core_sm.rs:307~ → ~cli/swarm.rs:Post~）；~api/orchestration/swarm.rs:305-346~；内部 post 不校验调用者身份 | 组内成员/协调者通告；~group-send-mentions~ 规格 | 看板消息/成员状态 | C-08 | 保留；位置参数改 ~group句柄~；服务端按已认证主体推导作者，模型路径删除 ~--author~；唤醒失败不提示重发 | ~torcho group send <group-handle> --body <text>~ |
+| ~group join~ | ~--name~ ~--driver~ ~--state~ ~--role~ ~--terminal~ ~--worktree~ ~--owner-agent-uuid~ ~--title~ ~--description~ | ~swarm.join~（~core_sm.rs:308~）；~cli/swarm.rs~；RPC ~mod.rs~ 注册 | 协调者管理成员；~native-torcho-swarm~ 规格 | 看板成员注册 | B / C-07（Agent 绑定） | 保留协调者管理面；位置参数改 Group 句柄；成员与 GroupRow 绑定 | ~torcho group join <group-handle>~（operator） |
+| ~group roster~ | ~--probe~ | ~swarm.roster~；~cli/swarm.rs~ | 成员/协调者查看成员；看板规格 | 成员与终端在线观测 | C-08（成员可见范围） | 保留为成员明细面（成员概览也可由 ~group show~ 给摘要）；补 Group 成员 scope 门禁 | ~torcho group roster <group-handle>~ |
+| ~group state~ | 无选项（位置 ~BOARD_ID~ ~NAME~ ~STATE~） | ~swarm.state~；~cli/swarm.rs~ | 协调者 | 成员状态转换（Killed 终态） | B | 保留协调者管理面；位置参数改 group 句柄 + child 句柄 | ~torcho group state <group-handle> <child-handle> <state>~（operator） |
+| ~group wait~ | ~--member~ ~--since~ ~--mentions-only~ ~--all-messages~ ~--timeout~；位置 ~BOARD_ID~ | ~swarm.wait~（~core_sm.rs:313~）；~api/swarm.rs:348-465~ 按客户端 member begin/finish | 成员等 @mention；~swarm~ 规格 | 成员等待状态 | C-08 | 保留；模型路径删除 ~--member~（服务端推导）；位置参数 group 句柄化；历史授权查 AuthorityStore | ~torcho group wait <group-handle> [--timeout <s>]~ |
+| ~group monitor~ | ~--idle-seconds~ ~--probe~ ~--wake~ ~--worktree~；位置 ~BOARD_ID~ | ~swarm.monitor~；~cli/swarm.rs~ | 协调者卡顿巡检 | 看板只读（--wake 除外的写） | C-08（读 scope） / B（管理面） | 保留 operator 面；~--wake~ 仅协调者；位置参数句柄化 | ~torcho group monitor <group-handle>~（operator） |
+
+** T36 agent 域（1 叶）
+
+| 路径 | 现状选项 | 现状 RPC / 内部函数 | 消费者与出处 | 实体/状态 | 分类 | 处置 | 唯一目标 |
+| ~agent ls~ | ~--children~ ~--all~ ~--workspace~ ~--parent~ ~--run~ | ~agent.list~（~cli/agent.rs:25~ → ~agent_list.rs:26-48,147+~）；~CallerScope~ 校验 run capability/coordinator；~a825bbc~ 角色特判 | 父代理/协调者/Supervisor UI；~torcho-agent-ls~ 规格；SKILL 与 ~tests/skill.rs~ | Agent 5 态 + Run/Node 关联 | B（去冗余 flag）/ C-06（统一角色投影 + ~agent show~ RPC 过滤） | 模型命令迁移到 ~child list~（统一投影直属 Agent 与 CMD，Agent 显示 HEAD 首行 48 列、CMD 显示 2 行 120 列脱敏尾部），删除模型 ~agent~ 域；~agent.list~ RPC 保留机器消费者 | ~torcho child list~ |
+
+** T37–T41 handoff 域（5 叶）
+
+| 路径 | 现状选项 | 现状 RPC / 内部函数 | 消费者与出处 | 实体/状态 | 分类 | 处置 | 唯一目标 |
+| ~handoff request~ | 21 个：位置 ~HANDOFF_ID SOURCE_AGENT_UUID TARGET_AGENT_UUID NODE_UUID WORKTREE_UUID~ 加 ~--expected-revision --summary --next-steps --reason --source-grant --target-grant --group-uuid --target-agent --mode --source-session --target-model --target-provider --target-account-home --target-arg --target-role --target-name --target-parent --target-state --target-window~ | ~handoff.request~（~orch.rs:724-725~）；~handoff_request_params~（96-190）；~handoff.rs:66-74~ require_coordinator；~HandoffRequestParams~（1634-1650） | 协调者交接 Agent；~orchestration_handoff.rs:329~ 测试 | HandoffTransaction（源码、目标、Node/Worktree） | C-09（派生参数） | 保留协调者/operator 面；参数收敛为源 child 句柄 + 业务说明，其余 Core 派生；不作为单文件写域释放命令宣传 | ~torcho handoff request <source句柄> --summary <text>~（operator） |
+| ~handoff get~ | 位置 ~HANDOFF_ID~ | ~handoff.get~（726）；~handoff_get~（~handoff.rs:266-270~）无门禁 | 协调者/脚本 | HandoffTransaction 只读 | C-09（补协调者门禁） | 保留 operator；补协调者/相关主体门禁 | ~torcho handoff get <handoff_id>~ |
+| ~handoff ls~ | — | ~handoff.list~（727）；~handoff_list~（271-274~）无门禁 | 协调者/App | Handoff 列表 | C-09 | 保留 operator 面并改拼写为 ~list~，补 RPC 门禁；明确它是整会话交接而非细粒度写域释放 | ~torcho handoff list~ |
+| ~handoff launch~ | 位置 ~HANDOFF_ID~ | ~handoff.launch~（728）；~handoff_launch~（287+~）require_coordinator | 协调者 | Handoff 目标启动 | B（operator） | 保留 operator | ~torcho handoff launch <handoff_id>~（operator） |
+| ~handoff cancel~ | 位置 ~HANDOFF_ID~ | ~handoff.cancel~（729）；~handoff_cancel~（276+~）require_coordinator | 协调者 | Handoff 取消 | B（operator） | 保留 operator | ~torcho handoff cancel <handoff_id>~（operator） |
+
+** T42–T48 config 域可见 7 叶
+
+| 路径 | 现状选项 | 现状 RPC / 内部函数 | 消费者与出处 | 实体/状态 | 分类 | 处置 | 唯一目标 |
+| ~config list~ | ~--full~ | 本地 ~list~（~config.rs:205-207~） | operator 组件观测；~config_cli.rs~ 大量测试；hook 命令 ~torcho config~ | 本地组件/策略状态（非 Core 实体） | A（离线本地） | 保留 operator；~ls~ 拼写不适用（已是 ~list~） | ~torcho config list~（operator） |
+| ~config skill install~ | ~--global~ ~--full~ | 本地 ~skill::run~→~install~（~config.rs:207~、~skill.rs:80+~）；~managed_files()~ 10 个托管文件 | 安装脚本 ~scripts/install-local.sh:122-126~；~skill.rs/config_cli.rs~ 测试 | 本地 Skill 安装树 + manifest | B（模板/安装扩展） | 保留命令名；两份极简 Skill 同一模板真源，默认安装 ~torcho~ 与 ~herdr-core~ 两份到 ~$HOME/.agents/skills/~ | ~torcho config skill install [--global]~ |
+| ~config skill check~ | ~--global~ ~--full~ | 本地只读校验（~skill.rs~ check）；断网测试 | 安装脚本、CI、用户 | 托管 Skill 完整性 | B | 保留；扩展校验两份 Skill、manifest SHA-256 与受管孤儿文件；~--full~ 仅 operator 保留 | ~torcho config skill check [--global]~ |
+| ~config enable~ | 组件位置参数 | 本地 ~apply(true)~，~enable_tspec~ 仅查 PATH（~config.rs:831~） | operator 组件安装 | 本地可选组件 | B（本地安装扩展） | ~tspec~ 缺失时按需安装；hooks 只读 | ~torcho config enable tspec~（同一组件入口） |
+| ~config disable~ | 组件位置参数 | 本地 ~apply(false)~（~config.rs:841~） | operator 组件卸载 | 本地可选组件 | A | 保留外部安装归属，不删除独立安装的 ~tspec~ | ~torcho config disable <component>...~（operator） |
+| ~config digest~ | ~--checkout~ | 本地 ~run_digest~（~config.rs:211~） | operator 策略摘要；peer 同步前置 | 本地策略文件摘要 | A | 保留 operator 离线策略摘要 | ~torcho config digest~（operator） |
+| ~config sync~ | ~--check~ ~--dry-run~ ~--checkout~ ~--remote-checkout~ | 本地 ~run_sync~（~config.rs:212~）；远端 peer 子进程调用 apply-bundle（~1329~） | operator 跨机策略同步 | 本地+peer 策略槽 | A（operator） | 保留 operator 跨机策略同步 | ~torcho config sync [--check]~（operator） |
+
+** T49–T50 隐藏执行路径与裸 config
+
+| 路径 | 现状 | RPC/内部函数 | 消费者 | 分类 | 处置 | 唯一目标 |
+| ~config apply-bundle~（隐藏） | ~cli/config.rs:54~ ~#[command(hide = true)]~；位置 ~--checkout~ | 本地 ~run_apply_bundle~（~config.rs:208~,1329~） | ~config sync~ 远端 peer 子进程（内部） | A（内部 operator） | 保持隐藏，仅内部/幂等接收；不进入模型 help/补全 | 内部 ~torcho config apply-bundle --checkout …~ |
+| 裸 ~config~（非交互路径） | ~cmd(action: Option)~；非 TTY / ~--json~ 时 ~list(full)~（~config.rs:210-220~）；TTY 交互 picker | ~list~ 本地 | 现有 Stop hook 里写的 ~torcho config~（~config_cli.rs:362~ 与 ~config.rs:308,387,678,687~）；旧文档 | A（operator） | 保留兼容输出，在元数据表标为 ~config list~ 等义执行路径，但根模型 help 不宣传；交互 picker 只 operator TTY | ~torcho config~（operator，不列入模型默认面） |
+
+** 7 个域 help（非叶子，不计入 50）
+
+#+BEGIN_EXAMPLE
+torcho workspace --help     torcho authority --help   torcho decision --help
+torcho group --help         torcho agent --help       torcho handoff --help
+torcho config --help
+#+END_EXAMPLE
+
+目标：域 help 只列子命令 + 一句话摘要 + 一行叶子帮助指路；根 help 模型可见面按域分组，operator 面单独小节。具体 RPC 数量不随域 help 变化。
+
+* torcho 已删除、候选与目标新增命令对照
+
+与上面 50 条现行路径分开统计（这些名字当前在主线不是可执行命令，或属于目标调整后的名字）。
+
+| 名称 | 来源/状态 | 现行证据 | 处置与归属 |
+| ~dispatch --files~ 与 ~claim.files~ | 现有字段，调整下游派发语义 | ~BatchDispatchItemParams.claim~ 和 ~ClaimSnapshot.files~ | 同树初始写域随派发授权，不要求重复 ~--grant-write~；实际占用默认互斥，跨树目标拒绝 |
+| ~dispatch --prompt~ 与结构化 ~prompt~ | 无任务身份的单轮委托 | ~batch.dispatch~ | 按单项角色、批次默认、~executor~ 解析；无项目写域则项目只读。补充信息用 ~child send~，不建 Node |
+| ~dispatch --force~ 与逐项 ~force~ | 目标新增 | ~batch.dispatch~ | 只允许有权管理双方写域的上游显式并写；默认拒绝和强制成功均返回 ~conflicts~ |
+| ~authority approve <request_id> --force~ | 目标新增 | ~authority.approve~ | 仅用于当前扩域申请；~authority request~ 和 ~file write~ 不接受该参数 |
+| ~authority request --write <path>~ | 下游申请扩域 | 现行 ~authority.approve~ 只处理已有申请 | C-06 新增 ~authority.request~；返回申请状态，上游独立审批排决策 Node，关联等待恢复原队头，~authority list~ 发现可见请求 |
+| ~authority reject <request_id>~ | 上游拒绝申请 | 现行授权撤销面向已签发记录 | C-06 新增 ~authority.reject~，与 ~authority approve~ 共用请求标识；~authority snapshot~ 查询生效范围 |
+| ~delegate~（顶层） | 已合代码删除，未归档 ~torcho-cli-convergence~（197）宣称唯一派发为 ~dispatch~ | ~cli/orch.rs~ 无 ~Delegate~ 变体；~api.rs:239~ 仍注册 ~run.delegate~ RPC | 模型命令删除且不留别名；RPC ~run.delegate~ 保留机器兼容；基线修订见 ~spec-revisions.org~ |
+| ~batch~、~graph~（顶层） | 已合删除；批次审计走 ~get --batch~ | ~cli/orch.rs~ 无对应变体；~batch.get~、~graph.list~ RPC 保留 | 不恢复；RPC 保留机器消费者 |
+| ~skill install~ / ~skill check~（顶层） | 基线旧文本；实际是 ~config skill install/check~ | ~config.rs:207-208~ | 只保留 ~torcho config skill install/check~ |
+| ~run list~ | 替代顶层 ~ls~ 与候选 ~run ls~ 的目标拼写（共享决定统一 ~list~） | 本树仅顶层 ~Ls~（~orch.rs:601~） | 目标命令；216 分支的 ~run ls --full~ 需改为 ~run list~ 且模型去 ~--full~（~spec-revisions.org~） |
+| ~run log <run-handle>~ | 业主确认保留（共享增量与 ~child-result-and-run-log~） | 当前无此命令；底层有文件/分段读取 | 目标新增；C-12 ~run.log~ RPC；日志存储/24h/发布/撤权归 233 |
+| ~run cancel~ | 替代顶层 ~kill~ 与草图 ~run kill~ 的目标拼写（233 ~kill-command-ownership~） | ~run.kill~ RPC 已存在但误退役 Agent | 目标命令；C-04 修正 ~run.kill~ 内部语义；不设 ~run kill~ 别名 |
+| ~child list/show/send/interrupt/kill~ | Plan 12.1 与共享增量确认；替代模型 ~agent ls~ 与顶层 ~send~ | 现有 ~agent.list~、~terminal.interrupt~、~run.send~ | 目标新增 scope；C-11 ~child.list/get/send/interrupt/retire~（名称待与 233 对齐）；模型无 ~child file~ |
+| ~node show <node-handle>~ | Plan 12.1 节点详情入口 | 94 RPC 中无 ~node.get~（有 ~graph.list~、~run.get~） | 目标新增；C-09 最小 ~node.get~ 只读 RPC 并补 scope gate |
+| ~group list~、~group show~ | Plan 12.1 与统一 ~list~ 要求 | 现有 ~swarm.roster~ 无 ~group.list~ | ~group list~ 走 C-07 新增 ~group.list~；~group show~ 走 C-07 扩展只读详情；Plan 草图 ~group read~ 由 ~group show~ 摘要与 ~group wait~ 消息流承接，不另造第二读口 |
+| ~worktree list/show/preflight/merge/remove~ | 综合 Plan 统一 Worktree（无独立 Workspace） | 现有 ~workspace.*~ RPC 与模型 ~workspace~ 域 | 模型面改 ~worktree~ 拼写；~worktree show~ 复用扩展后的 ~workspace.list~ 句柄过滤（C-10）；需同步 AGENTS.md（A19，待业主确认拼写切换） |
+| ~file read~、~file write~ | 业主最新定稿（替代 ~torcho child file~ 候选） | HC 有底层 ~file.read/write~，但 RPC 无 gate 且路径拼接不防越界 | 目标新增顶层 ~file~ scope；C-11 新增受控 ~worktree.file_read/file_write~（内部复用 HC 文件模块，不起 ~hc~ 子进程）；不设 ~file edit~ 模型命令 |
+| ~authority grant~ | 共享增量确认的向下授权入口 | ~authority.issue~ RPC 已存在（~api.rs:305~），CLI 未暴露 | 目标新增；~authority grant --child <句柄> --read <path>~ 或 ~--write <path>~ 复用 ~authority.issue~（C-06 扩路径约束与沙箱确认） |
+| ~instructions~（torcho/hc） | 共享决定确认 | 当前无；~host-bridge~ 有 hc 不增命令旧条款需修订 | 目标离线入口；按键默认只显示描述，~--list~ 列下一层，~--content~ 读单页，无 ~--full~；~hc instructions~ 面向人类运维 |
+| ~role catalog~ / ~role self~ / 顶层 ~role~ 域 | 211 候选与 Plan 12.1 草图项 | 现有 ~authority roles~ 与 ~authority snapshot~ | 角色模板用 ~role list/show~；有效权限自查与切换保留 ~authority snapshot/role-switch~，无重复入口 |
+
+* hc 现行 47 个 Clap 叶子
+
+计数口径：源码 ~cli.rs:39-146~ 的 Clap 树；33 可见 + 14 隐藏。根 ~--help~ 的静态 ~help.txt~ 不完整且可读性混乱，不作为计数依据；本轮用逐叶子 ~--help~ 探针（47 项 JSON 已存 ~validation/hc-leaf-help-probe.json~）加源码 hide 标记交叉核对。“裸 ~hc~”计为额外第 48 条可执行路径，见下一节。分类 A 表示 HC 原生底层能力可直接复用（供人类运维直接使用，以及供 Torcho/Core 内部经模块或 RPC 复用），*不代表模型指引推荐受管 Agent 裸调 ~hc~*。面向受管 Agent 的 Skill/Help/instructions/hint 不推荐裸 ~hc~；统一服务端权限门禁见 C-11 与 R10。
+
+** H01–H20 顶层终端与工具叶子
+
+| 路径 | 现状选项摘要 | 现状 RPC / 内部函数 | 消费者/出处 | 实体 | 分类 | 处置 |
+| ~run~ | 位置 ~ARGV...~ / ~--on --cwd --template --bg --stdin --wait …~ | ~terminal.run~（~cli.rs:787~；分发 ~cli.rs:407-440~）；~flags_after_task~→~ran~ | 模型/人启动普通或模板终端 | terminal | A | 保留 |
+| ~ls~ | ~--table~ ~--all --json …~ | ~terminal.list~；~table()~ / ~json~ 紧凑行 | 普通终端列表；~picker~ | terminal list | A | 保留 |
+| ~get~ | 位置 ~TERMINAL~ | ~terminal.get~ | 普通终端详情 | terminal | A | 保留 |
+| ~kill~ | ~--force~ | ~terminal.kill~；~guard_run_bound~（~api.rs:549-572~） | 普通终端结束；Run 绑定守卫 | terminal / Run guard | A + C-10（hint） | 人类命令保留；Run-bound 守卫 hint 改 ~torcho run cancel~ 等真实目标 |
+| ~rm~ | ~--force~ | ~terminal.rm~；~guard_run_bound~ | 清理已结束终端 | terminal / Run guard | A + C-10 | 人类命令保留；hint 改真实目标命令 |
+| ~label~ | ~--set --remove …~ | ~terminal.label~ | UI 标签 | terminal attr | A | 保留 |
+| ~keep~ | ~--off~ | ~terminal.keep~ | 保活/丢弃策略 | terminal policy | A | 保留 |
+| ~send~ | 位置 ~TEXT~ / ~--terminal --force --if --wait --timeout~ | ~terminal.send~ → 共享 ~send~ | 人/模型向终端打字 | terminal IO | A | 保留 |
+| ~wait~ | ~--children --terminal --timeout~ | ~terminal.wait~；~describe_wait~ | 父等待子终端/消息 | terminal wait | A | 保留 |
+| ~keys~ | 键名/组合 | ~terminal.keys~ | 特殊按键 | terminal IO | A | 保留 |
+| ~interrupt~ | 位置 ~TERMINAL~ | ~terminal.interrupt~ | 停止键 | terminal IO | A | 保留 |
+| ~attach~ | ~--observe --history~ | ~terminal.attach~（~attach.rs:214~ 直接 JSON-RPC） | 人接管终端 | terminal attach | A | 保留 |
+| ~read~ | ~--tail --lines --json …~ | ~terminal.read~；~describe_read~；管道非 ~--json~ 输出纯文本 | 屏幕/历史读取 | terminal read | A | 保留（注意 JSON 特例写入手册） |
+| ~put~ | 位置 ~FILE~ ~--terminal …~ | ~terminal.put~ | 文件送到终端旁 | terminal/file 传输 | A | 保留 |
+| ~exec~ | ~--on --cwd --stdin --json …~ | ~machine.exec~；~exec_out~（8 MB stdout/1 MB stderr 截断） | 无终端命令/远端执行 | exec | A | 保留 |
+| ~file read~ | ~--offset --limit …~ | ~file.read~ | 人类/运维文件读取；底层函数供 Core 文件与日志接口复用 | file | A（复用需加边界门禁，C-11） | 人类 HC 保留；模型受管文件走 ~torcho file read~ |
+| ~file write~ | 位置 ~PATH~ stdin | ~file.write~ | 人类/运维文件写；原子写函数供 Core 复用 | file | A（复用需加门禁，C-11） | 人类 HC 保留；模型受管文件走 ~torcho file write~ |
+| ~file edit~ | ~--old --new 重复~ | ~file.edit~ | 精确替换 | file | A | 保留 |
+| ~events~ | ~--json 全局~ | ~events.subscribe~ | 长流式事件/App | event stream | A | 保留 |
+| ~templates~ | — | ~templates.list~ | 模板目录 | templates | A | 保留 |
+
+** H21–H26 server 与 machine 叶子（可见 + 隐藏）
+
+| 路径 | 现状选项摘要 | 现状 RPC / 内部函数 | 消费者/出处 | 实体 | 分类 | 处置 |
+| ~server start~ | — | ~connect_or_start_explicit~ + ~server.status~（~cli.rs:575-588~）；可启动 Core | operator | Core process | A（但防代理误自启，见 Traps） | 保留；不进模型默认 |
+| ~server stop~ | — | ~server.stop~；~stop~（~cli/server.rs~） | operator | Core process | A | 保留 |
+| ~server status~ | — | ~status_may_start_core~→~require_existing~ 或 ~connect_or_start~ + ~server.status~ | operator/doctor | Core process | A | 保留 |
+| ~server restart~ | ~--fresh~ | ~server.restart~；~restart~（~cli/server.rs~） | operator | Core process/env | A | 保留 |
+| ~machine add~ | ~--target --via --install --session …~ | ~machine.add~；可触发 ~machines::login/install~ | operator/远端 | machine | A | 保留 |
+| ~machine ls~ | — | ~machine.list~ | operator/远端选择 | machine list | A | 保留 |
+| ~machine login~ | 位置 ~MACHINE~ | ~machine.list~ → ~machine.connect~；本机 SSH 交互 ~machines::login~ | operator（需 TTY） | machine auth | A | 保留 |
+| ~machine update~ | 位置 ~MACHINE~ | ~machine.list~ → 本地 ~machines::install~ | operator | remote binary | A | 保留 |
+| ~machine rename~ | ~--name~ | ~machine.rename~ | operator | machine attr | A | 保留 |
+| ~machine rm~ | ~--ssh~ | ~machine.rm~ | operator | machine | A | 保留 |
+| ~machine access~（隐藏） | 网络设备 scope/admin/ttl | ~machine.access~ | 网络 operator | network device | A | 保留隐藏 |
+| ~machine block~（隐藏） | ~--block/--unblock~ | ~machine.block~ | 网络 operator | network device | A | 保留隐藏 |
+
+** H27–H47 其余可见叶子与隐藏网络/内部入口
+
+| 路径 | 现状选项摘要 | 现状 RPC / 内部函数 | 消费者/出处 | 实体 | 分类 | 处置 |
+| ~update~ | ~--from --version --force~ | 本地二进制替换 + 重启（~cli/update.rs~），无 RPC | operator | binary install | A | 保留；网络下载禁用说明保留 |
+| ~schema~ | — | ~rpc.discover~ | App/SDK 构建 | RPC schema | A | 保留 |
+| ~connect~ | ~--session~ | protocol stdio 桥；~ssh box hc connect~ | 远端/App | transport | A | 保留 |
+| ~login~（隐藏） | ~--cloud --name~ | 本地网络登录编排（~network.rs~ ~login_hosted~），非单一 RPC | operator | network identity | A | 保留隐藏 |
+| ~invite~（隐藏） | ~--list --cancel --admin --ttl …~ | ~network.invite.create/list/cancel~（三条件分支） | operator | network invite | A | 保留隐藏 |
+| ~join~（隐藏，探针补测） | 位置 ~CODE~ ~--name~ | 本地 ~network::join_network~；~server.status~ 读取者可解锁 | operator | network membership | A | 保留隐藏 |
+| ~network login start/wait/cancel~（隐藏） | ~--cloud --name~ | ~network.login.start/wait/cancel~ | operator | network auth | A | 保留隐藏 |
+| ~network status~ | — | ~network.status~ | operator | network state | A | 保留隐藏 |
+| ~network leave~ | — | ~network.leave~ | operator | network dismember | A | 保留隐藏 |
+| ~network new~ | ~--relay --ca-sha256 --qad-port --claim --name~ | 本地自建网络（可能本地写 relay 配置）+ 提及 | operator | self-hosted network | A | 保留隐藏 |
+| ~network relays~ | ~--set --ca-sha256 --qad-port --claim …~ | ~network.relays~（list/update） | operator | relay config | A | 保留隐藏 |
+| ~serve~（隐藏） | — | 启动 Core serve（内部） | daemon 启动器 | Core daemon | A | 保留隐藏 |
+| ~hold~（隐藏） | ~--socket~ | 本地 holder 进程（Usage 显示 ~herdr-core hold~） | 内部 holder | terminal holder | A | 保留隐藏；Usage 名称问题记录待修 |
+
+** HC 裸入口与非 Clap 特殊入口（不纳入 47 叶子计数）
+
+| 入口 | 现状 | 行为 | 处置 |
+| 裸 ~hc~ | ~Cli.cmd = None~ → ~bare(paths, json)~（~cli.rs:374-375~） | TTY 打开 picker；空选择启动 shell 并 attach；~+machine~ 目标在远端起 shell；非 TTY 输出概览（~bare~） | 保留；文档按“交互 vs 脚本”分别说明 |
+| ~--help~ / ~-h~ / ~help~ | ~cli.rs:176-180~ 提前匹配，打印 ~help.txt~（3284 字节） | 静态手抄根帮助；~help <leaf>~ 走 Clap 子页（如 ~hc help run~ == ~hc run --help~ 实测 True） | 目标改为 Clap 生成或 parity 测试；~help.txt~ 废弃 |
+| ~--skill~ | 打印 ~src/skill/terminal.md~（6390 字节）离线 | 终端手册全文 | 目标改短入口页（与极简 Skill 一致），details 走 ~instructions~；见 ~design.org~ |
+| ~--licenses~ | 打印 ~THIRD-PARTY-NOTICES~ | 许可列表 | 保留 |
+| ~--version~ / ~-V~ | Clap 版本 | 版本号 | 保留 |
+| ~__resume <file> [--first]~ | ~cli.rs:182-185~ 内部 helper | 终端恢复内部入口 | 保持内部，不写入手册为模型命令 |
+
+* torcho 现 50 条路径的处置计数
+
+#+BEGIN_EXAMPLE
+visible leaves with a unique disposition              : 48  (T01..T48; report/workspace-create drop model CLI, keep RPCs)
+hidden internal preserved                             : 2  (T49 config apply-bundle, T50 bare config path)
+total executable paths                                : 50
+#+END_EXAMPLE
+
+本表按“能力有明确归属且不静默丢失”计：48 个可见叶子中，~report~ 与 ~workspace create~ 从模型 CLI 移除但完整保留机器 RPC 与自动派发路径，其余 46 个在目标树有唯一承接（顶层 ~ls→run list~、~kill→run cancel~、~agent ls→child list~、~send→child send~、~workspace ls→worktree list~、~handoff ls→handoff list~）；2 条隐藏执行路径保留为内部/operator。目标新增命令（~run log~、~child show/interrupt/kill~、~node show~、~group list/show~、~worktree show~、~file read/write~、~authority grant~、~instructions~）不计入 50，见上表。
+
+* 机器 RPC 与接口保留清单（94 个 methods! 逐类核对）
+
+计数来自 ~api.rs:83-362~ 的 ~methods!~（含 ~hello~）。下表按“模型 CLI 是否直接可见”分类；“保留原因”说明机器/App/内部消费者。94 个逐项名见 ~validation/rpc-methods.json~。
+
+** 模型 CLI 直接或经命令组消费的 RPC（保留，含参数/门禁增强）
+
+#+BEGIN_EXAMPLE
+server.status server.stop server.restart
+terminal.run terminal.list terminal.get terminal.kill terminal.rm terminal.keep terminal.label
+terminal.read terminal.attach terminal.send terminal.wait terminal.keys terminal.interrupt terminal.put
+machine.exec file.read file.write file.edit events.subscribe templates.list
+workspace.create workspace.list workspace.preflight workspace.preflight_batch workspace.merge workspace.remove
+batch.dispatch run.list agent.list run.get run.get_batch run.read run.read_batch run.send run.wait run.kill run.report run.recover
+batch.get swarm.join swarm.roster swarm.state swarm.post swarm.wait swarm.monitor
+authority.list authority.revoke authority.approve authority.role_switch authority.snapshot
+decision.tree_put decision.start decision.answer decision.escalate decision.tick decision.status
+group.create group.claim handoff.request handoff.get handoff.list handoff.launch handoff.cancel
+network.* machine.* login-related methods rpc.discover
+#+END_EXAMPLE
+
+（列表给出归类而非逐行 94 展开，逐方法参数/结果与行号见 JSON；上表已在 ~design.org~ C 类逐项写明需改方法的现状与目标。）
+
+** 无模型 CLI 动词但必须保留的机器 RPC
+
+| RPC | 现状注册 | 现有/潜在消费者 | 保留理由 | 本包处置 |
+| ~graph.list~ | ~api.rs:278~ | tspec 图谱/App/调度读取；~torcho graph~ 已删 | 机器面独立于模型动词；~host-bridge~ 条款保留 | 保留；不在模型 help 出现 |
+| ~run.delegate~ | ~api.rs:239~ | 集成测试 ~orchestration_chain.rs:65~ 等、旧 API 调用方 | 已发布兼容，删 CLI ~delegate~ 不等于删 RPC；197 已声明保留方法表 | 保留；新增字段不得破坏 |
+| ~run.get~（单） | ~api.rs:251~ | App/SDK 单 Run 读取；CLI 用 ~run.get_batch~ 但脚本可用单 | 独立返回形状更小；C-02 补鉴权后仍保留 | 保留 + 加 scope |
+| ~run.read~（单） | ~api.rs:257~ | API 消费者、测试 | batch CLI 之外的单读；C-03 补 local+scope 后保留 | 保留 + C-03 |
+| ~workspace.preflight~（单） | ~api.rs:227~ | 脚本单条预检、AGENTS 门的机器接口 | CLI 走 batch，但单条契约不可删 | 保留 |
+| ~authority.issue~ | ~api.rs:305~ | 内部签发/测试/脚本 | 无模型直接命令但授权内核必需 | 保留 |
+| ~authority.evaluate~ | ~api.rs:311~ | 内部门禁/tspec 机器验收授权查询 | 机器可判定权限的唯一公开查询 | 保留（可能补 C-06 鉴权字段） |
+| ~hello~ | ~api.rs:86~ | 握手/能力探测 | 协议必需 | 保留 |
+| ~doc.get~ / ~doc.set~ | ~api.rs:191,194~ | 文档/面板持久化 | API-only 文档存储 | 保留 |
+| ~terminal.put_begin/chunk/finish/abort~ | ~api.rs:167-176~ | 分块跨核文件传输 | ~hc put~ 内部实现，~API_ONLY~ | 保留 |
+| ~rpc.discover~ | ~api.rs:362~ | ~hc schema~、App/SDK、m0 schema 测试 | 机器契约发现入口 | 保留 |
+| ~network.login.start/wait/cancel~、~network.invite.create/list/cancel~ | ~api.rs:102-117~ | ~hc network/login/invite~ 内部；本机网络操作 | 已有 CLI 隐藏面；模型不需 Torcho 包装 | 保留 |
+
+* 核对计数与自检方法
+
+#+BEGIN_EXAMPLE
+torcho visible Clap leaves              : 48   (T01..T48)
+torcho hidden executable leaf           : 1    (T49 config apply-bundle)
+torcho bare-config execution path       : 1    (T50, non-interactive list)
+torcho total executable command paths   : 50
+torcho non-leaf domain --help nodes     : 7
+torcho root meta entries                : 3    (--skill, --help/help, --version)
+hc Clap leaves (33 visible + 14 hidden) : 47   (H01..H47, incl. join)
+hc bare invocation                      : 1    -> 48 executable paths
+hc non-Clap special entries              : 6    (--help/-h/help, help <leaf>, --skill, --licenses, --version/-V, __resume)
+RPC methods registered by methods!      : 94
+hc COMMANDS const rows / unique methods : 41 rows / 40 unique methods
+hc API_ONLY list                        : 7
+RPCs neither in COMMANDS nor API_ONLY   : 47   (torcho business methods; expected)
+#+END_EXAMPLE
+
+自检：用 Python 从本文件的表格行首列 ~| ~torcho …~ 与 ~| ~hc …~ 提取路径，分别去重计数并与 /var/tmp/torcho-cli-235-design/validation/ 的探针 JSON 对照；所有差异都在正文中解释（尤其 hc 原手写探针漏 ~join~ 已补测进 JSON）。校验脚本与输出存于临时目录 ~/var/tmp/torcho-cli-235-design/~，不写入仓库。

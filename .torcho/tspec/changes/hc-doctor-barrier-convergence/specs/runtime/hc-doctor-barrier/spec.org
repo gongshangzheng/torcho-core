@@ -1,0 +1,27 @@
+#+TITLE: HC doctor and barrier
+#+LANGUAGE: zh-CN
+
+* ADDED Requirements
+
+** Requirement: Doctor is read-only and treats unknown as degraded
+
+doctor SHALL 只读收集闭集检查项并逐项输出 ~pass~、~fail~ 或 ~unknown~。~unknown~ MUST NOT 计入 healthy；doctor MUST NOT 修改状态或执行修复。
+
+*** Scenario: Broken reference is degraded
+
+- *WHEN* 存储引用不可解析
+- *THEN* 该项 ~fail~，整体 ~degraded~，输出证据和建议；无写入
+
+*** Scenario: Unobservable permission is unknown
+
+- *WHEN* 权限表读取超时
+- *THEN* 该项 ~unknown~，整体不是 healthy，输出重试建议
+
+** Requirement: Barrier never equates timeout with satisfaction
+
+barrier SHALL 逐项评估显式条件并在超时时报告 timeout。每个条件返回 ~met~、~unmet~ 或 ~unknown~；超时 MUST NOT 写成功证据。
+
+*** Scenario: Timeout preserves last facts
+
+- *WHEN* 两个条件满足、一个超时
+- *THEN* 返回两个 ~met~、一个 ~unknown~ 与 timeout 原因；可按原条件发起新的有期限等待，既有结果不变

@@ -1,0 +1,18 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* TODO Align role admission profiles and discovery
+:PROPERTIES:
+:ID: 1ccfef32-aa98-4809-8201-bfbbc658ae53
+:END:
+在获准的后续实施中核验当前工作角色列表、历史记录、权限档位和旧输入拒绝；与 235 对齐 CLI/Skill，向 App 提交标签消费者定位。
+*** Criterion
+:PROPERTIES:
+:VERIFIER: intelligence
+:END:
+比较单项、结构化批次及复用场景的准入角色和实际文件权限，覆盖无声明、任务声明、只读角色和非法值。
+对应 Scenario: Default executor does not imply project write access、Explicit roles override batch defaults without privilege escalation
+比较每种请求的角色/权限、拒绝副作用及标签输出。确认切换角色不绕过独立签核，历史和 Orca 模型名仍可识别。
+对应 Scenario: Work role words map to three permission tiers、Retired work role spellings cannot start new work、Raising a role above its ceiling is refused、Effective role discovery excludes retired work roles

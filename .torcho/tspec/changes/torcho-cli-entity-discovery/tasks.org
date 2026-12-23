@@ -1,0 +1,353 @@
+#+TITLE: Tasks — torcho-cli-entity-discovery
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: leaf-v1
+#+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
+
+以下 Criterion 目标模板统一声明 ~:VERIFIER: intelligence~；~script:<path>~ 保留给未来确定性检查，本轮不创建脚本。
+
+* TODO Implement word-pair handles, read scopes, and one effective authority source
+:PROPERTIES:
+:ID: 112c0b0c-c411-40fe-9196-8df21840d99c
+:RESOURCES: shared-cargo
+:END:
+在 ~orchestration/handles.rs~、相关 CoreStore 记录、~api/orchestration/{handles,run,batch_read,terminal_io,agent_list,mod}.rs~、~api/types/orchestration.rs~ 与 ~orchestration/roles.rs~ 实现 C-01、C-02、C-03 的读侧与 C-06 的有效授权源部分，并按 233 ~design-principles-runtime-boundary~ 的句柄与统一门禁原则对齐，不为 233 旧 seq 文本另建第二套解析。先做纯分配/墓碑/解析存储测试，再接隔离 Core 读路径测试。
+** Criterion: Word-pair handles replace UUID transcription in model flows
+对应 Scenario: Word-pair handles replace UUID transcription in model flows
+Settlement: verifier；用存储/解析测试证明模型路径只接收返回词组句柄，不生成或并列 UUID。
+** Criterion: Handle binding survives rename reorder and role change
+对应 Scenario: Handle binding survives rename reorder and role change
+Settlement: machine；断言绑定在重排、改名和角色变化后不变。
+** Criterion: Retired handles are never reused
+对应 Scenario: Retired handles are never reused
+Settlement: machine；检查墓碑占用并拒绝新实体复用旧词组。
+** Criterion: Ambiguity resolves after caller scope filtering without UUID leakage
+对应 Scenario: Ambiguity resolves after caller scope filtering without UUID leakage
+Settlement: verifier；验证先按调用者范围过滤，再在可见候选内消歧。
+** Criterion: Cross-group reads and waits cannot observe another group
+对应 Scenario: Cross-group reads and waits cannot observe another group
+Settlement: machine；用认证凭证与 scope 门禁测试跨组读与等待。
+** Criterion: Batch and single terminal reads enforce binding and locality
+对应 Scenario: Batch and single terminal reads enforce binding and locality
+Settlement: machine；覆盖批次与单终端读取的 local、绑定和读取后重验。
+** Criterion: CLI credential injection and server rejection of self-asserted fields are tested
+对应 Scenario: CLI credential injection and server rejection of self-asserted fields are tested
+Settlement: verifier；检查统一注入凭证并拒绝自报 caller、author 或 member。
+** Criterion: Reused HC capability never bypasses orchestration gates
+对应 Scenario: Reused HC capability never bypasses orchestration gates
+Settlement: machine；证明模块复用路径仍进入同一服务端门禁。
+** Criterion: Role switch updates the single grant source without local file writes
+对应 Scenario: Role switch updates the single grant source without local file writes
+Settlement: verifier；验证 gate、Child 视图与 snapshot 同读 AuthorityStore，无本地直写。
+未来构建须在实际主分支、设置 ~CARGO_HOME=/Volumes/LEGION_PSSD/toolchain/cargo~、使用共享 target ~/Volumes/LEGION_PSSD/toolchain/target/shared~ 且持全机 Cargo 锁串行执行；测试与 smoke 只使用隔离 ~HC_SESSION~ 和 ~/var/tmp~ 临时 XDG 路径，结束清理 scratch，不生成工作树内 ~target~。
+
+* TODO Implement child lifecycle, run cancellation, group identity, and authority write paths
+:PROPERTIES:
+:ID: 7c97593b-2755-4459-8173-84dc6a0f1b04
+:DEPENDS_ON: 112c0b0c-c411-40fe-9196-8df21840d99c
+:RESOURCES: shared-cargo
+:END:
+在 ~api/orchestration/{run,core_sm_api,swarm,handoff,mod}.rs~、~api.rs~ 方法表、~api/types/orchestration.rs~ 与 ~orchestration/{swarm,authority}.rs~ 实现 C-04、C-07、C-08、C-09 与 C-06 的 authority RPC 加固，并按 233 ~kill-command-ownership~（Run cancel 终态、未观察 unknown）与 ~child-result-and-run-log~（中断/取消/退役三分）保持动作记录分离。233 ~child-result-and-run-log~ 作者快照已交付、未合、未实现，且 Core 233 仍在修订；方法名、参数与状态转换以 233 对应 Change 的最终文本为准，本任务只补 235 所需的最小字段与门禁，不把快照当兼容或实现证明。
+** Criterion: Dispatch files suffice without a second permission request
+对应 Scenario: Dispatch files suffice without a second permission request
+对照帮助、单项、批量与 Task 写域，检查文件可写范围及无新增审批记录。区分目录权限和父项实际占用。
+** Criterion: Dispatch and supplemental messages have different lifetimes
+对应 Scenario: Dispatch and supplemental messages have different lifetimes
+比较同文派发和补充消息的 Node 数、宿主投递方式及回传，不依赖交付文件。
+** Criterion: Single and structured dispatch share the parent checkout
+对应 Scenario: Single and structured dispatch share the parent checkout
+核对单项、批量、复用与 fork 的 Worktree 身份，断言相交路径不产生部分派发。
+** Criterion: A child requests additional paths without granting itself access
+对应 Scenario: A child requests additional paths without granting itself access
+核对申请、上游可见列表、审批和沙箱生效前后的实际写域，自批失败。
+** Criterion: Declined or conflicting scope changes never imply access
+对应 Scenario: Declined or conflicting scope changes never imply access
+核对拒绝及审批期间产生冲突时均无部分授权或自动抢占。
+** Criterion: Forced dispatch reports overlap and preserves idempotency
+对应 Scenario: Forced dispatch reports overlap and preserves idempotency
+核对默认拒绝、原键重试、双方可写、单次通知、提交后异载荷冲突及真实解除提醒。
+** Criterion: Structured force is explicit per conflicting item
+对应 Scenario: Structured force is explicit per conflicting item
+核对同批双方显式指定、存量冲突逐项处理、权限不足时整批拒绝与全局标志误用。
+** Criterion: Approval work exposes only actionable request fields
+对应 Scenario: Approval work exposes only actionable request fields
+核对申请结果、上游工作项四字段及命令发现。复用同一短名查找、审批或驳回，确认普通提醒和 tspec 统计不生成审批工作。
+** Criterion: Only upstream approval can force a pending extension
+对应 Scenario: Only upstream approval can force a pending extension
+核对原申请继续审批、沙箱确认前不可写、自批及绕过失败，叶子帮助说明覆盖风险。
+** Criterion: Run cancel never retires its child Agent
+对应 Scenario: Run cancel never retires its child Agent
+Settlement: machine；比较取消前后 Agent 状态与队列，证明只取消 Run。
+** Criterion: Child interrupt and idle-only kill are distinct and busy-safe
+对应 Scenario: Child interrupt and idle-only kill are distinct and busy-safe
+Settlement: machine；覆盖中断、空闲退役和忙碌/状态不明失败关闭。
+** Criterion: Unobserved remote stop reports unknown rather than assumed exit
+对应 Scenario: Unobserved remote stop reports unknown rather than assumed exit
+Settlement: machine；远端停止未观察到时保留取消意图或返回 unknown。
+** Criterion: Role switch updates the single grant source without local file writes
+对应 Scenario: Role switch updates the single grant source without local file writes
+Settlement: verifier；authority 写路径只走 RPC，Core 不可达时不得回退本地文件。
+** Criterion: Group list and show return only caller-visible groups
+对应 Scenario: Group list and show return only caller-visible groups
+Settlement: machine；过滤调用者不可见的 Group。
+** Criterion: Group creation and claim require no UUID or client-asserted guard booleans
+对应 Scenario: Group creation and claim require no UUID or client-asserted guard booleans
+Settlement: verifier；检查创建与 claim 不接受 UUID、guard 布尔或期望 revision。
+** Criterion: Claim checks real caller grant and affinity in one transaction
+对应 Scenario: Claim checks real caller grant and affinity in one transaction
+Settlement: machine；服务端在事务内计算权限、亲和、CAS 与 admission。
+** Criterion: Message author and wait member come from verified caller identity
+对应 Scenario: Message author and wait member come from verified caller identity
+Settlement: machine；post 与 wait 的作者/成员均由服务端解析。
+** Criterion: Historical read checks real grants and wake failure never suggests re-sending
+对应 Scenario: Historical read checks real grants and wake failure never suggests re-sending
+Settlement: verifier；历史读取查 AuthorityStore，唤醒失败只给观察事实。
+** Criterion: Verification submission is the only normal dispatch boundary
+对应 Scenario: Verification submission is the only normal dispatch boundary
+Settlement: verifier；Core 复用 dispatch 服务的前提是 tspec submit、机器关通过和 Verifier Criterion；拒绝 ~dispatch --verify~ 与公开 attempt 输入/输出。
+** Criterion: Busy verifier assignment queues without preemption
+对应 Scenario: Busy verifier assignment queues without preemption
+Settlement: verifier；目标 Agent 忙碌时验收 Node 入队，不抢占、不阻塞、不 Fork；失败可见且重放受身份和快照约束。
+** Criterion: Verification handoff sends only pending titles and IDs
+对应 Scenario: Verification handoff sends only pending titles and IDs
+Settlement: verifier；首条消息只含待判标题和可查询 ID，材料按权限查询，检查产物仅写隔离临时目录及本人 Change 工作目录。
+** Criterion: Script verifier emits pass fail review or an execution error
+对应 Scenario: Script verifier emits pass fail review or an execution error
+Settlement: verifier；覆盖三态脚本、非法 JSON、超时和非零退出，且执行错误不派发。
+** Criterion: Task evidence is shared without criterion ownership
+对应 Scenario: Task evidence is shared without criterion ownership
+Settlement: verifier；覆盖共享、无专属引用与运行关联 Evidence 的定向检索。
+新参数字段全部 ~#[serde(default)]~ 保持旧机器调用兼容；新方法或参数变更同步 OpenRPC schema 并以 ~HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0~ 校验；失败断言在副作用前拒绝且状态、队列、revision 均未改变。
+
+* TODO Expose run log and unified worktree file read/write through Core
+:PROPERTIES:
+:ID: bc23a9a8-4922-441a-a147-6c6bff5082f6
+:DEPENDS_ON: 7c97593b-2755-4459-8173-84dc6a0f1b04
+:RESOURCES: shared-cargo
+:END:
+在新增受控文件服务（候选 ~orchestration/worktree_files.rs~）、~api.rs~ 方法表、~api/types/orchestration.rs~、~orchestration/sandbox.rs~ 与 ~platform/fs_link.rs~ 现有边界工具上实现 C-11 的受控文件接口，并复用 233 ~child-result-and-run-log~ 的日志存储/24h/发布/撤权语义实现 C-12 ~run.log~（该包作者快照已交付、未合、未实现，Core 233 仍在修订，不作兼容证明）。文件与日志都必须复用 ~files.rs~ 的分段读取与 ~swap_in~ 原子写，不把用户参数直接转发给无门禁的旧 ~file.*~ RPC，不起 ~hc~ 子进程。后端 Child 投影与动作接口在本任务一并暴露（数据语义引用 233）。
+** Criterion: Run log resolves authorization before reading
+对应 Scenario: Run log resolves authorization before reading
+Settlement: machine；鉴权在定位并读取日志前完成。
+** Criterion: Run log is bounded sectionable and never full
+对应 Scenario: Run log is bounded sectionable and never full
+Settlement: machine；覆盖尾部、头部、区间、字节上限和无 ~--full~。
+** Criterion: Run log exposes incomplete and retention facts without paths
+对应 Scenario: Run log exposes incomplete and retention facts without paths
+Settlement: verifier；断言 incomplete、过期与私有位置边界。
+** Criterion: File read uses one syntax for local and remote worktrees
+对应 Scenario: File read uses one syntax for local and remote worktrees
+Settlement: machine；本地与远端同一语法、相对路径和偏移语义。
+** Criterion: File write uses stdin and one syntax across locations
+对应 Scenario: File write uses stdin and one syntax across locations
+Settlement: machine；stdin 写入在本地与远端使用同一错误与副作用契约。
+** Criterion: Candidate child file and location overrides are rejected
+对应 Scenario: Candidate child file and location overrides are rejected
+Settlement: machine；拒绝 ~child file~、~--on~、~--cwd~、绝对路径和路径外目标。
+** Criterion: Guidance routes worktree files only through torcho file
+对应 Scenario: Guidance routes worktree files only through torcho file
+Settlement: verifier；Help、instructions 和 Skill 不引导原生工具或裸 ~hc~ 写受管 Worktree。
+** Criterion: Parent accesses direct child worktree automatically
+对应 Scenario: Parent accesses direct child worktree automatically
+Settlement: machine；绑定后父代理无需额外 grant 即可读写工作文件。
+** Criterion: Busy write domain blocks parent write without preemption
+对应 Scenario: Busy write domain blocks parent write without preemption
+Settlement: machine；未获并写许可时文件与修改时间不变，输出冲突双方及路径；已获许可时只在批准交集内并写。
+** Criterion: Path and symlink escapes and protected paths are denied
+对应 Scenario: Path and symlink escapes and protected paths are denied
+Settlement: machine；覆盖 ~..~、符号链接、受保护元数据和凭据。
+** Criterion: Unbind and revocation end automatic worktree access
+对应 Scenario: Unbind and revocation end automatic worktree access
+Settlement: machine；解绑或撤权后新访问拒绝。
+** Criterion: Downward grant delegates bounded read or write scopes
+对应 Scenario: Downward grant delegates bounded read or write scopes
+Settlement: machine；验证严格真子集、委派资格和路径模式。
+** Criterion: Read-only downward grant never permits write
+对应 Scenario: Read-only downward grant never permits write
+Settlement: machine；只读授权在写路径零副作用拒绝。
+** Criterion: Sandbox hot-update failure never leaves stale permission effective
+对应 Scenario: Sandbox hot-update failure never leaves stale permission effective
+Settlement: verifier；目标沙箱未确认应用时不报生效，必要时要求受控重启。
+** Criterion: Server-side worktree gate rejects unauthorized paths
+对应 Scenario: Server-side worktree gate rejects unauthorized paths
+Settlement: machine；按同一 Principal 与路径边界验证受控入口和直连底层路径。
+** Criterion: Host native-tool enforcement remains an upstream blocking item
+对应 Scenario: Host native-tool enforcement remains an upstream blocking item
+Settlement: verifier；记录 233 上游阻塞，不把 opt-in 或受管 PTY 当宿主覆盖。
+** Criterion: Torcho reuses HC internals without spawning hc subprocesses
+对应 Scenario: Torcho reuses HC internals without spawning hc subprocesses
+Settlement: machine；进程审计证明无 ~hc~ 子进程且边界校验在目标端重跑。
+远端用例使用隔离机器会话与临时目录；负例保留原始命令、stderr 与退出码，断言目标文件字节和修改时间未变；上限测试断言写入前拒绝且原文件完好。父子授权、Run 日志与 Child 投影契约已由 233 作者快照交付但未合、未实现，Core 233 仍在修订，不能当作兼容证明；细粒度写域释放/移交入口在 94 个 RPC 与 233 作者快照中仍未定义具名入口，233 opt-in 沙箱也只包受管 PTY 子进程，因此服务端受管 Worktree 门禁由本任务验收，宿主原生工具强制与细粒度写域释放是本任务的上游阻塞，本任务保持 WAITING/TODO，不在本包模拟结清。
+
+* TODO Implement automatic return, aggregate wait, and report disposition
+:PROPERTIES:
+:ID: b852f27b-978b-4716-9639-00dcfbcac647
+:DEPENDS_ON: bc23a9a8-4922-441a-a147-6c6bff5082f6
+:RESOURCES: shared-cargo
+:END:
+接线 233 ~subagent-auto-return-and-wait~ 的交付状态机，新增 ~return.wait~ 最小 RPC，保持既有 ~run.wait~ 响应形状兼容；实现报告 settle 处置沿用 229 候选但模型侧删除 ~torcho report~。233 作者快照（~subagent-auto-return/spec.org:6~、~:20~）已写入 CMD 交付、调用时快照未交付集合、超时释放、迟到逐条、并发/重启幂等与 ~t123~ 标签，但快照已交付、未合、未实现；本任务保持 TODO/WAITING 到 232/233 合入后接线，不以快照代替兼容证明，也不在 CLI 伪造交付。
+** Criterion: Direct child turn or command end auto-delivers once without report command
+对应 Scenario: Direct child turn or command end auto-delivers once without report command
+Settlement: machine；覆盖空输出、失败退出与无重复交付。
+** Criterion: Wait snapshots undelivered direct items and handles timeout and late arrivals
+对应 Scenario: Wait snapshots undelivered direct items and handles timeout and late arrivals
+Settlement: machine；覆盖进入时快照、成批返回、超时释放与迟到逐条。
+** Criterion: Report disposition stays machine-internal and honest
+对应 Scenario: Report disposition stays machine-internal and honest
+Settlement: verifier；~run.report~ 与自动处置不改 NodeState，不伪造处置事实。
+** Criterion: Delivery and disposition never substitute for acceptance
+对应 Scenario: Delivery and disposition never substitute for acceptance
+Settlement: verifier；确认交付/处置后任务仍由 tspec Criterion 结算。
+测试使用真实隔离 Core/PTY 与临时路径，保留交付时间戳与回传文本，证明无重复、无漏送、超时分区真实；清理 scratch 与进程。
+
+* TODO Migrate the Torcho CLI to one scope per entity and one entry per action
+:PROPERTIES:
+:ID: c34392b4-5dcc-4690-a474-8ca7bcc615bd
+:DEPENDS_ON: b852f27b-978b-4716-9639-00dcfbcac647
+:RESOURCES: shared-cargo
+:END:
+在 ~crates/herdr-core/src/cli/{orch,agent,swarm,core_sm,skill,config}.rs~ 与新增 ~cli/{run,child,file,instructions}.rs~ 按 ~design.org~ 目标树迁移：~run list/log/cancel~、~child list/show/send/interrupt/kill~、~node show~、~file read/write --worktree~、~group list/show~、~worktree list/show/preflight/merge/remove~、~authority grant~、~instructions~；删除顶层 ~ls/kill/report/send~、本地 authority 直写和模型 ~--full~。~get~/~read~/~wait~ 保持顶层，~get --batch~ 与批次审计唯一。所有命令一次 CLI 调用至多一个服务端业务动作（必要的显示读取除外），不保留兼容别名。
+** Criteria
+*** 单数实体域和多目标结果
+验证 ~Scenario: Role templates and Run details preserve target order~ 和 ~Scenario: Child retirement reports independent outcomes~。核对离线模板来源、可见结果顺序、一次请求、部分失败与被拒目标零信号。
+*** 结构化派发与幂等
+验证 ~Scenario: Dispatch normalizes structured input once~ 和 ~Scenario: Invalid dispatch input never reaches Core~，比较各输入通道的批次身份和退出码，并核对旧调用方、手册及补全已迁移。
+*** Removed commands fail locally without RPC
+对应 Scenario: Removed commands fail locally without RPC
+Settlement: machine；stdout 为空、零 RPC、零 Core 自启。
+*** Run list log cancel and detail keep distinct entries
+对应 Scenario: Run list log cancel and detail keep distinct entries
+Settlement: machine；list/log/cancel/get/read 各持唯一入口。
+*** Child actions live only under child scope
+对应 Scenario: Child actions live only under child scope
+Settlement: machine；模型面无顶层 send 和 agent 域。
+*** Entity collections share the list spelling
+对应 Scenario: Entity collections share the list spelling
+Settlement: machine；本地拒绝 ~ls~ 且无别名。
+*** Worktree creation is not a model command
+对应 Scenario: Worktree creation is not a model command
+Settlement: machine；首次 dispatch 登记而非暴露 create。
+*** Candidate child file and location overrides are rejected
+对应 Scenario: Candidate child file and location overrides are rejected
+Settlement: machine；Clap 拒绝不带 ~--worktree~ 的文件路径候选。
+*** Script and App RPC consumers keep machine contracts
+对应 Scenario: Script and App RPC consumers keep machine contracts
+Settlement: machine；核对 94 个现有 RPC 与返回形状兼容。
+本地拒绝测试断言 stdout 为空、未连接或自启 Core、零 RPC；机器接口回归只检查方法名、参数与返回兼容，不要求同名模型 CLI 动词保留；顶层 ~get/~read/~wait~ 的保留理由在 Help 文本与测试中固定。
+
+* TODO Generate help, completion, hints, and guard text from one command definition
+:PROPERTIES:
+:ID: deef04ea-2ac5-4e73-a7ec-204743d4f4ce
+:DEPENDS_ON: c34392b4-5dcc-4690-a474-8ca7bcc615bd
+:RESOURCES: shared-cargo
+:END:
+在 ~crates/herdr-core/src/cli/{orch,cli}.rs~、取代 ~src/cli/help.txt~ 的生成路径、~api.rs~ 的 ~guard_run_bound~ 与测试辅助中建立统一 ~CommandSpec~ 元数据（含 audience 可见性、选择器映射和例子生成），让 help、completion、错误修复 hint、RPC 映射核对和 Skill 校验消费同一命令定义。删除手抄 ~verb_methods()~ 与静态 ~help.txt~，将多步/内部命令显式标为本地复合或内部守护，不伪装成单一 RPC。
+** Criterion: Root domain and leaf help match their content contracts
+对应 Scenario: Root domain and leaf help match their content contracts
+Settlement: verifier；三级 Help 内容、行数与字节上限一致。
+** Criterion: Help completion hints and mapping share one definition source
+对应 Scenario: Help completion hints and mapping share one definition source
+Settlement: machine；命令定义与映射表互为唯一真源。
+** Criterion: Static help never contacts Core or reveals restricted operations
+对应 Scenario: Static help never contacts Core or reveals restricted operations
+Settlement: machine；静态查询离线且不泄露受限对象。
+** Criterion: Run-bound guards name real target commands and never write state
+对应 Scenario: Run-bound guards name real target commands and never write state
+Settlement: machine；守卫前后 CoreStore 快照相同且 hint 可解析。
+** Criterion: Human HC commands keep native syntax and generated root help
+对应 Scenario: Human HC commands keep native syntax and generated root help
+Settlement: verifier；人类 HC 语法保留，根 Help 由生成器输出。
+help 行数与字节上限、scope 一句话摘要和叶子例子均成为测试断言；Run-bound 测试比较守卫前后 CoreStore 快照，证明守卫无写入；~hc --help~ 由同一生成器输出并覆盖隐藏叶子清单说明。
+
+* TODO Add offline instructions and single-source Skill templates
+:PROPERTIES:
+:ID: fe252b1a-7e3e-477b-b695-ff08f285f338
+:DEPENDS_ON: deef04ea-2ac5-4e73-a7ec-204743d4f4ce
+:RESOURCES: shared-cargo
+:END:
+在 ~crates/herdr-core/src/cli/{orch,cli,skill,config}.rs~、~src/skill/mod.rs~、~src/skill/templates/~、~skills/{torcho,herdr-core}/SKILL.md~ 与安装脚本中实现 ~torcho instructions~、~hc instructions~、语义键注册表、中英文整页预算告警和单一 Skill 模板生成/安装/检查。模板以本 Change ~skill-drafts/~ 为样稿；旧 ~supervision.md~ 长命令表迁移为 ~torcho instructions~ 键页，旧 ~terminal.md~ 细节迁移为 ~hc instructions~ 人类键页，~--skill~ 改为短索引。不把真实 Skill 先改成样稿；不跨仓共享运行时注册表，只对齐键与预算公式。按相对路径生成 Markdown 索引，检查 YAML 描述、正文和可见范围，区分默认摘要、逐层目录和显式正文。
+在 ~cli/config.rs~ 对接 Torcho Spec 的受信安装方式。使用隔离 HOME、PATH 与真实发行包检验交互配置及非交互入口。发行来源与兼容性依据未确定前，安装验收保持阻塞。
+** Criteria
+*** Missing tspec is discoverable without installation
+对应 Scenario: Missing tspec is discoverable without installation
+Settlement: machine；Core 独立安装及只读查询均不安装 ~tspec~，列表提供启用入口且不列旧侧边栏。
+*** Explicit selection installs and reuses a compatible tspec
+对应 Scenario: Explicit selection installs and reuses a compatible tspec
+Settlement: machine；两入口交替启用，验证版本、只读图接口、安装复用和项目目录不变。
+*** Unverified packages and incompatible installations are not substituted
+对应 Scenario: Unverified packages and incompatible installations are not substituted
+Settlement: machine；逐项验证来源、完整性、PATH 和版本错误；外部安装在启用失败和禁用后保持不变。
+*** Skill contains only responsibility start entry and drill-down
+对应 Scenario: Skill contains only responsibility start entry and drill-down
+Settlement: verifier；样稿不内嵌命令清单、flag 表或 UUID 示例。
+*** Instruction keys work offline without Change or Core
+对应 Scenario: Instruction keys work offline without Change or Core
+Settlement: machine；torcho 10 个与 hc 6 个键离线可查。
+*** 页面查询与引用隔离
+验证 ~Scenario: Instruction descriptions and content stay separate~、~Scenario: Reject invalid instruction sources and queries~。核对两端的正文、目录、引用与参数错误。
+*** Unknown key returns bounded hints without full fallback
+对应 Scenario: Unknown key returns bounded hints without full fallback
+Settlement: machine；未知键返回相近键与退出码，无 ~--full~。
+*** Guidance budget checks whole text in Chinese and English
+对应 Scenario: Guidance budget checks whole text in Chinese and English
+Settlement: machine；CJK 汉字 + 非汉字空白词只告警不截断。
+*** One Skill source installs verifies and cleans managed orphans
+对应 Scenario: One Skill source installs verifies and cleans managed orphans
+Settlement: machine；manifest SHA-256 检查缺、篡改与多出受管文件。
+*** Guidance routes worktree files only through torcho file
+对应 Scenario: Guidance routes worktree files only through torcho file
+Settlement: verifier；Agent 指引不推荐裸 ~hc~，hc 指引面向人类。
+~instructions~ 不得读取 ~.torcho/tspec~、连接 socket 或写配置；安装验收只写隔离 home/目录，逐文件比对 SHA-256，篡改、缺文件和多出的受管文件均须被检查拒绝；测试断言 Torcho 指引不推荐裸 ~hc~ 而 ~hc instructions~ 标注人类运维。
+
+* TODO Make plain, JSON, and truncated output non-misleading
+:PROPERTIES:
+:ID: 80b79cb2-61a7-4cb9-b3bc-46e28027928d
+:DEPENDS_ON: fe252b1a-7e3e-477b-b695-ff08f285f338
+:RESOURCES: shared-cargo
+:END:
+在 ~crates/herdr-core/src/cli/output.rs~、各 CLI 错误路径与读取结果类型中统一输出分层和错误包络，保留既有 dispatch 退出码、Clap 用法码和 RpcError 码分类；错误 hint 从 C-10 元数据构造器生成真实命令。截断与不完整必须显式标明边界、省略量和定向续读参数，不把部分历史呈现为完整成功。
+** Criterion: A conflict report lists every visible pair and precise intersection
+对应 Scenario: A conflict report lists every visible pair and precise intersection
+逐行对照文本表与 JSON，包含多持有者、目录交集、派发项标识、去重、权限过滤和强制成功的清单。
+** Criterion: Plain errors keep stdout clean and give one actionable fix or wait
+对应 Scenario: Plain errors keep stdout clean and give one actionable fix or wait
+Settlement: machine；文本错误 stdout 为空，stderr 一条修复或等待事实。
+** Criterion: JSON output emits one object and stable typed errors
+对应 Scenario: JSON output emits one object and stable typed errors
+Settlement: machine；成功与错误均是一个 JSON 对象，通道按裁决后的契约测试。
+** Criterion: Truncation incomplete and omitted counts stay visible
+对应 Scenario: Truncation incomplete and omitted counts stay visible
+Settlement: verifier；截断、不完整、省略量与续读入口不静默丢失。
+错误流归属与 kind/code 字段按 Open Questions 第 1 项裁决后落地；测试覆盖普通文本、--json、管道与退出码；任何截断或 complete=false 不得被测试辅助静默规范化。
+
+* TODO Run the shared drills and cross-agent installed acceptance
+:PROPERTIES:
+:ID: abd240ad-7d8e-46cc-9318-073e3837c970
+:DEPENDS_ON: 80b79cb2-61a7-4cb9-b3bc-46e28027928d
+:RESOURCES: shared-cargo
+:END:
+在隔离安装版执行 ~design.org~ 演练 1–9，覆盖真实模型 Executor 经 Torcho ~dispatch~ 派发 Agent（含本地与远端 Child、CMD），Orca 只作外部协调/故障报告、不替代 Torcho 原生回传；先验证跨组不可见、路径逃逸、写域冲突、撤权失效，再验证 Child 列表、CMD 结果、wait 超时/迟到、run log、结果文件和完整任务验收。安装两份 Skill 到隔离 home 并记录 SHA-256；只使用目标版本与隔离会话。
+** Criterion: End-to-end drill covers discovery dispatch auto-return and wait
+Settlement: verifier；执行 design.org 演练 1、3、4，逐场景保留原始命令、stdout、stderr 和退出码。
+** Criterion: End-to-end drill covers parent-child file access and write-domain conflicts
+Settlement: verifier；执行 design.org 演练 2，本地与远端使用同一 ~torcho file read/write~ 语法并验证独占写域负例。
+** Criterion: End-to-end drill covers unavailable actions authority and role changes
+Settlement: verifier；执行 design.org 演练 4、5，验证权限摘要、忙碌 fail-closed 和角色切换后的下一动作。
+** Criterion: End-to-end drill covers idempotency parameter rejection and guidance
+Settlement: verifier；执行 design.org 演练 6–8，检查重复派发、非法参数、未知指引和无 ~--full~。
+** Criterion: Installed acceptance runs a real executor with minimal permissions first
+Settlement: verifier；先过最小权限负例，再扩大到本地/远端 Child、CMD、wait、run log、结果文件和完整任务验收；Orca 不替代原生回传。
+全部演练使用隔离会话与临时路径，清理 scratch、进程和临时 home；逐条对照 Scenario 与实际输出，保留原始命令、stdout、stderr、退出码和时间戳；目标示例未实跑时明确标注，不得以静态单元测试替代产品链路；若真实模型成本需批准而未获批准，记录为待批而不伪造结果。
+
+* TODO Reconcile the revision list, independently review, and archive in order
+:PROPERTIES:
+:ID: 12b27b7a-3e97-44a4-8bc0-ac369a6ff219
+:DEPENDS_ON: abd240ad-7d8e-46cc-9318-073e3837c970
+:RESOURCES: shared-cargo
+:END:
+在实现与演练完成后执行归档同步：核对 ~baseline-specs-sync~、197、208、199、~torcho-semantic-handles~、~torcho-agent-ls~、~global-fsm~、~native-torcho-swarm~/~group-send-mentions~ 与 233 未跟踪包的交付顺序，确保每个 Requirement 同一时刻只有一个 Change 持有 MODIFIED/REMOVED 块；按 ~spec-revisions.org~ A4/A22 为 ~host-bridge~ 落实际后继 Requirement delta（删除公开 ~report~、保留 ~run.report~ RPC/权限/attempt 契约、补本地拒绝场景、修正 Run 实体域措辞）并同步改写 ~group-collaboration~ 的公开 ~report~ 提示，重放 Core 233 合成报告验证；当前 A22 仅记录候选文本，尚未落盘、未独立合成、未重放，作为本任务前置阻塞。同步 AGENTS.md ~workspace→worktree~ 拼写需先获业主确认。独立 Verifier 只读本 Change、实现 diff、隔离测试证据与目标安装版输出，逐条核验引用闭合与删除命令零回退。
+** Criterion: Revisions are reconciled in authority order before archive
+Settlement: verifier；按 A1–A22、B、C、D/E 核对唯一归属、前置与真实基线，A22 仍须独立合成与重放。
+** Criterion: Independent review records evidence and verdicts without freezing design
+Settlement: verifier；复核给出每个 must-fix 的 ~file:line~、实测命令、计数、通过/失败原文和可合/需改结论。
+** Criterion: Owner-decided open questions stay unresolved until approval
+Settlement: verifier；真开放项和上游阻塞分开保留，不得以校验通过、测试变绿或归档代替业主裁决与冻结。

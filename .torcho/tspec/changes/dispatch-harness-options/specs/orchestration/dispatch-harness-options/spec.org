@@ -1,0 +1,64 @@
+#+TITLE: orchestration/dispatch-harness-options Specification
+#+LANGUAGE: zh-CN
+
+* ADDED Requirements
+
+** Requirement: Codex harness options compile to native program argv
+
+单任务 ~torcho dispatch~ 的 ~--harness codex~ SHALL 在本地 RPC 前生成 ~items[0].overrides.program~。可选 model 映射为 ~--model <id>~；可选 effort 只接受 ~none|minimal|low|medium|high|xhigh|max|ultra|persistent~ 并映射为 ~-c model_reasoning_effort="<level>"~。
+
+*** Scenario: Codex model and effort produce native argv
+
+- *WHEN* 调用方运行 ~--harness codex --model gpt-5.5 --effort high~
+- *THEN* program 解析后的 argv 是 ~codex --model gpt-5.5 -c model_reasoning_effort="high"~
+
+*** Scenario: Model identifier passes through without a hardcoded catalog
+
+- *WHEN* 调用方传非空白自定义模型标识
+- *THEN* 转换原样传给 harness；不因模型不在本地目录而拒绝
+
+** Requirement: Pi harness options compile to native program argv
+
+~--harness pi~ SHALL 生成 Pi program。可选 model 映射为 ~--model <id>~；可选 effort 只接受 ~off|minimal|low|medium|high|xhigh|max~ 并映射为 ~--thinking <level>~。
+
+*** Scenario: Pi effort without model emits only thinking flag
+
+- *WHEN* 调用方传 ~--harness pi --effort low~
+- *THEN* program 解析后的 argv 是 ~pi --thinking low~
+
+** Requirement: Unsupported or ambiguous harness combinations refuse before RPC
+
+未知或空 harness、跨 harness effort、单独 model/effort、空字符串或纯空白 model，以及与 ~--default-program~、~--~ 后的显式 program、~--cmd~、~--to~、~--fork~ 或批量输入的组合 SHALL 在 RPC 前拒绝。未知 harness 使用 ~unknown_harness~ 与 ~field=harness~；空白 model 使用 ~invalid_params~ 与 ~field=model~；其余非法组合使用 ~invalid_params~。拒绝不创建批次、Node、Agent、Worktree 或终端。输出遵循 ~cli-json-diagnostic-convergence~。
+
+*** Scenario: Unsupported harness and cross-harness effort are rejected locally
+
+- *WHEN* 调用方传 ~--harness claude~、~--harness codex --effort off~ 或 ~--harness pi --effort none~
+- *THEN* 未知 harness 返回 ~unknown_harness~，跨 harness effort 返回 ~invalid_params~；~batch.dispatch~ 未发出，运行状态与终端数量不变
+
+*** Scenario: Explicit program and target flags conflict with harness flags
+
+- *WHEN* harness 旗标与 ~--cmd~、~--to~、~--fork~、~--default-program~、~--~ 后 program 或批量输入组合
+- *THEN* 命令在 RPC 前拒绝，并说明 program 或目标来源互斥
+
+*** Scenario: Empty model identifies the rejected field
+
+- *WHEN* harness 请求显式传入空或纯空白 model
+- *THEN* 显式 ~--json~ 的 stdout 恰有一条错误对象，含 ~code=invalid_params~ 和 ~field=model~；普通模式 stdout 为空且 stderr 只给一行诊断；无 RPC
+
+** Requirement: Missing program refusals carry a one-line actionable hint
+
+非 ~cmd~ 项缺少非空 program 时 SHALL 保留 ~invalid_params~、原 message、退出码和无提交语义。JSON 用 ~next~ 承载单行提示，普通模式将必要修复动作纳入同一句 stderr 诊断；提示区分单任务 harness/显式 program 和批量 default/per-item program 选项。
+
+*** Scenario: Single-task missing program hint names harness and explicit program options
+
+- *WHEN* 非 ~cmd~ 项既无 program 也无 harness
+- *THEN* hint 单行包含 ~--harness~ 和 ~overrides.program~；批次查询不到记录，也没有新终端
+
+** Requirement: Help and skill state harness scope and batch boundary concisely
+
+dispatch help、supervision 与 torcho skill SHALL 写出三旗标、Codex/Pi effort 差异、单任务适用范围、批量 ~overrides.program~ 边界和不预置模型目录的约束。
+
+*** Scenario: Dispatch help lists the three flags and scope
+
+- *WHEN* 调用方读取 dispatch help 或 torcho skill
+- *THEN* 输出包含三旗标示例，并区分单任务 harness 输入与批量 program 输入

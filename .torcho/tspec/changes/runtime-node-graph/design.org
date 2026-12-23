@@ -13,6 +13,12 @@
 
 * Architecture & Module Breakdown
 
+** 工作契约与队列身份
+
+Agent 是工作主体，Task 是可选的规格任务，Node 是有独立调度和结算条件的工作，Run 记录一次运行，Turn 是一次模型交互。Agent 的 ~node_queue~ 只保留 Node 引用及既有预约凭据，不复制 Task、消息正文或审批状态。创建入口决定结束条件，不能从自然语言推断任务是否完成。
+
+无 Task 身份的纯提示委托使用 ~prompt~，同一文字作为补充消息不建节点。任务执行与独立验收分别使用已有 ~task~ 和 ~verify~，引用同一 Task；独立权限审批使用 ~decision~ 引用申请，关联等待的审批延续原队头。~command~ 不创建 Agent，~root~ 只表示顶层协调来源。具体结算见 ~run-recovery-acceptance-separation~，待交付轮次和等待恢复见 ~subagent-auto-return-and-wait~。
+
 ** Node 轻量字段与闭集类型（~crates/herdr-core/src/orchestration/core_sm/mod.rs~）
 
 NodeRow 增加三个必填字段，缺少任一字段的持久化记录按损坏状态失败关闭：
@@ -63,9 +69,9 @@ Agent 与客户端只能提交领域操作（验证、重试、替代、依赖�
 
 ** 运行时图读取（~crates/herdr-core/src/api/orchestration/~、~crates/herdr-core/src/api/types/orchestration.rs~、~crates/herdr-core/src/cli/orch.rs~）
 
-新增只读 RPC ~node.graph~：无参数时返回全部持久化节点与边；带 ~node_uuid~ 时返回该节点的 ~spawned~ 祖先链、该节点及其全部 ~spawned~ 后代，以及两端都在所选集合内的所有类型化边。响应按稳定的 UUID 顺序输出节点、按创建时间与 ~edge_uuid~ 输出边，包含每个节点的 ~node_kind~、~title~、~summary~、~state~、~attempt~ 与 command 节点的执行结果视图；不返回所选集合外的悬空端点。读取不写状态、不触发推导、不访问终端屏幕。
+新增只读 RPC ~node.graph~。Core 先解析授权 Session 或 Worktree 根再读取；指定 Node 时在该范围选择祖先链及下游子树。ACL 过滤后不返回私有端点或悬空边；若隐藏的中间主父阻断可见树，只保留从授权视图根可达的部分，不补假边。Worktree 视图按需取得临时服务资源，读取结束回收，持久图和 Session 绑定保持不变。节点与边稳定排序，读取不写状态、不推导边、不读终端屏幕。
 
-CLI 通过 ~torcho get <node_uuid> --graph~ 调用一次 ~node.graph~ 并输出同一快照；现有 ~torcho graph <change...>~ 保持 OpenSpec 任务图专用，两者不互换字段。Command 节点在图中的视图暴露 ~cmd~、~cwd~、~worktree_uuid~（若有）、~env_keys~（仅键名）、~timeout_ms~、~ended~、~termination_reason~、~exit_code~（仅观察到时）、~duration_ms~、~stdout_path~、~stderr_path~、~stdout_summary~ 与 ~stderr_summary~。
+CLI 暴露归 Core 235；现有 ~torcho graph <change...>~ 保持 OpenSpec 任务图专用。Command 节点只投影调用者有权读取的执行事实；Run 私有文件通过 ~child-result-and-run-log~ 授权，普通图投影不泄露私有命令正文或日志路径。
 
 ** ~--cmd~ 命令 Node 执行模型（~api/orchestration/batch_dispatch.rs~、~launch.rs~、~api/run.rs~、~terminals.rs~、~runtime/holders.rs~）
 
@@ -90,7 +96,7 @@ CLI 通过 ~torcho get <node_uuid> --graph~ 调用一次 ~node.graph~ 并输出�
 
 摘要对 stdout/stderr 分流生成，各自截取有界尾部（默认每路最多 4096 字节，超出时标注截断），并把协调者令牌、holder/lease 令牌、认证头与注入的 ~env~ 值替换为 ~[redacted]~；摘要不得含上述凭证。原始日志只作为本机状态目录下的文件暴露路径，不进入 JSON 摘要，不自动发给外部。日志路径在进程运行中即可读取，结束后保留到节点记录清理为止。
 
-主动取消/停止由新 RPC ~node.cancel~（请求参数 ~node_uuid~，沿用协调者认证与既有调用者字段）提供；CLI ~torcho cancel <node_uuid>~ 单次调用该 RPC。既有 ~torcho kill <run_id>~ 仍只映射 ~run.kill~ 并用于有 Run/Agent 绑定的节点；command Node 没有 Agent 或 Run，不伪装成 ~run_id~ 走 ~run.kill~。~node.cancel~ 对未知或非 command Node SHALL 类型化拒绝且零副作用；对活动 command Node 终止其子进程组并等待终止观察，随后记录 ~canceled~ 并应用既有取消转换进入 ~Cancelled~；对已结束 command Node 读取既有结果且不重写。自然退出与取消竞态时，第一个提交终态观察的事务获胜，另一个观察只读回结果，不能覆盖 ~exit_code~、~termination_reason~ 或 Node 终态。超时或取消先请求正常终止，超过短暂宽限期后强制终止进程组，确保没有遗留子进程；终止发起原因（超时或取消）作为 ~termination_reason~ 保留。
+CMD 的 Run 绑定单次尝试并可无 Agent。经过 ~run.kill~ 授权后，命令状态属主处理取消：终止目标命令进程组、保留受管 Shell、以首个已提交终止观察结算。对不可观察的停止保留取消意图和已知事实；不声称进程已退出。软中断与空闲 Child 退役使用各自的动作。
 
 ** 模块职责与文件布局
 
@@ -101,8 +107,8 @@ CLI 通过 ~torcho get <node_uuid> --graph~ 调用一次 ~node.graph~ 并输出�
 | ~crates/herdr-core/src/api/orchestration/delegate.rs~、~batch_dispatch.rs~、~handoff.rs~、~core_sm_api.rs~ | 从认证调用者解析上游 Node 并写 ~spawned~；按领域操作推导其余类型化边；handoff successor Node 与 ~handed_off_to~ |
 | ~crates/herdr-core/src/orchestration/~（纯决策辅助）~ | 上游解析候选校验、边端点与状态前置条件、元数据兜底、~cmd~ 参数与 worktree 路径校验 |
 | ~crates/herdr-core/src/api/orchestration/launch.rs~、~api/run.rs~、~terminals.rs~、~runtime/holders.rs~ | 无 Agent 的 command Node 终端启动、stdout/stderr 日志重定向、退出码/信号观测、进程组终止与超时计时器 |
-| ~crates/herdr-core/src/api/types/orchestration.rs~ | ~node.graph~ 与 ~node.cancel~ 参数/结果、节点与边视图、command 结果字段与命令输入字段 |
-| ~crates/herdr-core/src/cli/orch.rs~ | ~--cmd~、~--cwd~、~--env~、~--timeout-ms~ 参数解析、~torcho get --graph~ 输出、~torcho cancel <node_uuid>~ 取消路径与拒绝码 |
+| ~crates/herdr-core/src/api/types/orchestration.rs~ | ~node.graph~ 参数/结果、节点与边视图、command 执行事实；Run 取消共用既有 RPC 边界 |
+| ~crates/herdr-core/src/cli/orch.rs~ | 命令参数解析与 235 Core 已定义的获准入口；不增加图或取消别名 |
 | ~crates/herdr-core/src/skill/supervision.md~、~skills/torcho/SKILL.md~、~schema/hc.openrpc.json~ | 手册与 API schema 同步；schema 按仓库约定用 ~HC_UPDATE_SCHEMA=1~ 重新生成 |
 
 ** 任务依赖与验证安排

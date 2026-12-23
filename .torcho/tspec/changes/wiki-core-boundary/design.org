@@ -1,0 +1,28 @@
+#+TITLE: 设计原则离线输出设计
+#+LANGUAGE: zh-CN
+
+* Context
+
+Core 是文档源和安装产物属主；torcho-spec 是页面属主。Core 只提供带版本与摘要的只读数据，不复制页面职责。
+
+* Decisions
+
+** Embedded source
+
+构建读取仓库内 ~docs/design-principles.org~，计算 content SHA-256，连同契约版本嵌入发布二进制。缺文件、非 UTF-8、摘要不一致或契约版本不支持时构建或读取 fail closed。
+
+** Offline output
+
+~hc design-principles --json~ 无需守护进程或网络；成功字段为 ~schemaVersion~、~content~、~coreVersion~、~contentSha256~。Core 输出原文；目录、展示状态和版本不匹配判定由冻结契约的 ~tspec graph~ 消费方派生。
+
+** Installation boundary
+
+Unix、macOS 应用包和 Windows 安装产物都必须携带同一嵌入输出；安装脚本不新增 sidecar。验收使用实际安装产物中的二进制，不用开发构建替代。
+
+* Risks / Trade-offs
+
+嵌入会增加二进制体积，但消除了内容副本和路径漂移。不解析 HTML，也不提供页面生命周期。
+
+* Open Questions
+
+无。
