@@ -33,6 +33,7 @@ pub struct DecisionEscalation {
     pub question_id: String,
     pub chosen_path: Vec<String>,
     pub return_point: String,
+    pub needs_you_id: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,11 +123,13 @@ impl CoreStore {
         let cursor = match &outcome {
             DecisionPathOutcome::Pending { cursor } | DecisionPathOutcome::Leaf { cursor, .. } => cursor.clone(),
         };
+        let needs_you_id = self.allocate_needs_you_id();
         let wait = NodeWaitInfo {
             wait_reason: pending_reason(&cursor.tree_id, &cursor.current_question_id),
             wait_owner: principal_label(wait_owner),
             release_event: "signal_ready".to_string(),
             return_point: "decision_tree".to_string(),
+            needs_you_id: Some(needs_you_id),
         };
         apply_node_event(
             &mut node,
@@ -218,12 +221,18 @@ impl CoreStore {
             )));
         }
         let return_point = decision_return_point(&cursor.tree_id, &cursor.chosen_path);
+        let needs_you_id = node
+            .wait
+            .as_ref()
+            .and_then(|w| w.needs_you_id.clone())
+            .unwrap_or_else(|| self.allocate_needs_you_id());
         node.decision_cursor = None;
         node.wait = Some(NodeWaitInfo {
             wait_reason: format!("needs_authority: {reason}"),
             wait_owner: principal_label(wait_owner),
             release_event: "signal_ready".to_string(),
             return_point: return_point.clone(),
+            needs_you_id: Some(needs_you_id.clone()),
         });
         node.revision = node.revision.saturating_add(1);
         self.state.nodes.insert(node.node_uuid.clone(), node);
@@ -232,6 +241,7 @@ impl CoreStore {
             question_id: cursor.current_question_id,
             chosen_path: cursor.chosen_path,
             return_point,
+            needs_you_id,
         })
     }
 
@@ -299,7 +309,7 @@ impl CoreStore {
     }
 
     fn apply_decision_exit(
-        &self,
+        &mut self,
         node: &mut NodeRow,
         cursor: &DecisionCursor,
         action: LeafAction,
@@ -335,12 +345,18 @@ impl CoreStore {
                     .as_ref()
                     .map(|w| w.wait_owner.clone())
                     .ok_or_else(|| decision_recovery(format!("node {} cursor has no recorded wait_owner", node.node_uuid)))?;
+                let needs_you_id = node
+                    .wait
+                    .as_ref()
+                    .and_then(|w| w.needs_you_id.clone())
+                    .unwrap_or_else(|| self.allocate_needs_you_id());
                 node.decision_cursor = None;
                 node.wait = Some(NodeWaitInfo {
                     wait_reason: format!("needs_authority: {reason}"),
                     wait_owner,
                     release_event: "signal_ready".to_string(),
                     return_point: decision_return_point(&cursor.tree_id, &cursor.chosen_path),
+                    needs_you_id: Some(needs_you_id),
                 });
                 node.revision = node.revision.saturating_add(1);
             }

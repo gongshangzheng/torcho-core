@@ -129,6 +129,8 @@ pub struct NodeWaitInfo {
     pub wait_owner: String,
     pub release_event: String,
     pub return_point: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs_you_id: Option<String>,
 }
 
 /// Typed cause recorded when a Node enters `Waiting`.

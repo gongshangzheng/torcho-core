@@ -569,6 +569,7 @@ impl CoreStore {
         }
         let store = Self { state };
         store.validate_decision_cursors()?;
+        store.validate_needs_you_links()?;
         store.validate_runs()?;
         Ok(store)
     }
@@ -602,6 +603,61 @@ impl CoreStore {
     pub fn allocate_node_handle(&mut self) -> String {
         let seq = self.next_handle_seq("node");
         format!("node-{seq}")
+    }
+
+    pub fn allocate_needs_you_id(&mut self) -> String {
+        let seq = self.next_handle_seq(crate::orchestration::handles::NEEDS_YOU_CATEGORY);
+        crate::orchestration::handles::needs_you_id(seq)
+    }
+
+    pub fn node_uuid_by_needs_you_id(&self, raw: &str) -> Result<Option<String>, RpcError> {
+        crate::orchestration::handles::parse_needs_you_id(raw)?;
+        // shortcut: linear scan is fine at current scale; add a secondary index if entity counts reach 10k+.
+        Ok(self
+            .state
+            .nodes
+            .values()
+            .find(|n| n.wait.as_ref().and_then(|w| w.needs_you_id.as_deref()) == Some(raw))
+            .map(|n| n.node_uuid.clone()))
+    }
+
+    pub(crate) fn validate_needs_you_links(&self) -> Result<(), RpcError> {
+        let current_seq = self
+            .state
+            .handle_seq
+            .get(crate::orchestration::handles::NEEDS_YOU_CATEGORY)
+            .copied()
+            .unwrap_or(0);
+        let mut seen: BTreeMap<&str, &str> = BTreeMap::new();
+        for node in self.state.nodes.values() {
+            let Some(id) = node.wait.as_ref().and_then(|w| w.needs_you_id.as_deref()) else { continue };
+            let seq = crate::orchestration::handles::parse_needs_you_id(id).map_err(|err| {
+                RpcError::new(
+                    KIND_RECOVERY_REQUIRED,
+                    format!("node {} has invalid needs_you_id: {}", node.node_uuid, err.message),
+                    "stop and inspect core-state.json; every wait.needs_you_id must match needs-you-<seq>",
+                )
+            })?;
+            if seq > current_seq {
+                return Err(RpcError::new(
+                    KIND_RECOVERY_REQUIRED,
+                    format!(
+                        "node {} links needs_you_id {id} above handle_seq[{}] = {current_seq}",
+                        node.node_uuid,
+                        crate::orchestration::handles::NEEDS_YOU_CATEGORY
+                    ),
+                    "stop and inspect core-state.json; handle_seq[\"needs_you\"] must be at least every live wait.needs_you_id sequence",
+                ));
+            }
+            if let Some(other) = seen.insert(id, node.node_uuid.as_str()) {
+                return Err(RpcError::new(
+                    KIND_RECOVERY_REQUIRED,
+                    format!("duplicate needs_you_id {id} linked by nodes {other} and {}", node.node_uuid),
+                    "stop and inspect core-state.json; each needs_you_id must link to at most one node wait item",
+                ));
+            }
+        }
+        Ok(())
     }
 
     pub fn agent_uuid_by_handle(&self, handle: &str) -> Vec<String> {

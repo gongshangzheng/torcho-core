@@ -137,12 +137,15 @@ fn get_and_wait_project_pending_decisions_and_reject_identity_aliases() {
     assert_eq!(result["decision_pending"]["node_uuid"], "node1");
     assert_eq!(result["decision_pending"]["tree_id"], "triage");
     assert_eq!(result["decision_pending"]["question_id"], "q1");
+    assert_eq!(result["decision_pending"]["needs_you_id"], "needs-you-1", "{result}");
+    assert_eq!(result["park_reason"]["needs_you_id"], "needs-you-1", "{result}");
     assert!(result["decision_pending"]["pending_hint"].as_str().unwrap().contains("decision pending: triage/q1"));
     let waited = conn.call(4, "run.wait", json!({"run_id": "run1", "attempt": 1, "timeout": 0.2}));
     let wait = waited.get("result").unwrap_or_else(|| panic!("run.wait failed: {waited}"));
     assert_eq!(wait["ended"], true, "{wait}");
     assert!(wait["wait_reason"].as_str().unwrap().contains("decision_pending"), "{wait}");
     assert_eq!(wait["decision_pending"]["question_id"], "q1", "{wait}");
+    assert_eq!(wait["decision_pending"]["needs_you_id"], "needs-you-1", "{wait}");
     let alias_node = conn.call(5, "run.get", json!({"run_id": "node1", "attempt": 1}));
     assert_eq!(alias_node["error"]["data"]["kind"], "not_found", "{alias_node}");
     let alias_agent =

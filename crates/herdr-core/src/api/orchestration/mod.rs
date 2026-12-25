@@ -174,6 +174,7 @@ pub(super) fn pending_decision(
         tree_id: cursor.tree_id.clone(),
         question_id: cursor.current_question_id.clone(),
         pending_hint: hint,
+        needs_you_id: node.wait.as_ref().and_then(|w| w.needs_you_id.clone()),
     })
 }
 
@@ -208,13 +209,17 @@ fn run_view_in_state(st: Option<&crate::runtime::State>, record: &Run) -> RunVie
         title: record.task.title.clone(),
         claim: record.claim.clone(),
         park_reason: wait.map(|w| {
-            serde_json::json!({
+            let mut value = serde_json::json!({
                 "wait_reason": w.wait_reason,
                 "wait_owner": w.wait_owner,
                 "release_event": w.release_event,
                 "return_point": w.return_point,
                 "cause": park_cause.map(|c| c.name()),
-            })
+            });
+            if let Some(id) = w.needs_you_id.as_deref() {
+                value["needs_you_id"] = serde_json::json!(id);
+            }
+            value
         }),
         report_status: wire(&record.report.status),
         report_location: record.report.location.clone(),

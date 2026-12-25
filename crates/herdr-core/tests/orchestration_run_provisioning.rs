@@ -112,6 +112,7 @@ fn admitted_run_in(runs: &mut CoreStore, run_id: &str, state: NodeState) {
                 wait_owner: "authority".into(),
                 release_event: "signal_ready".into(),
                 return_point: "test".into(),
+                needs_you_id: None,
             })
         } else {
             None

@@ -80,7 +80,9 @@ pub(in crate::api) async fn decision_start(
         p.ttl_seconds.saturating_mul(1000),
     )?;
     st.orchestration.save_core_state()?;
-    let node_state = st.orchestration.core.state().nodes[&node_uuid].state;
+    let node = &st.orchestration.core.state().nodes[&node_uuid];
+    let node_state = node.state;
+    let needs_you_id = node.wait.as_ref().and_then(|w| w.needs_you_id.clone());
     Ok(DecisionAnswerResult {
         node_uuid,
         node_state,
@@ -88,6 +90,7 @@ pub(in crate::api) async fn decision_start(
         leaf_action: receipt.leaf_action,
         cursor: receipt.cursor,
         pending_hint: receipt.pending_hint,
+        needs_you_id,
     })
 }
 
@@ -102,7 +105,9 @@ pub(in crate::api) async fn decision_answer(
     let receipt =
         st.orchestration.core.answer_decision(&node_uuid, &p.slug, p.reason.as_deref(), crate::runtime::now_ms())?;
     st.orchestration.save_core_state()?;
-    let node_state = st.orchestration.core.state().nodes[&node_uuid].state;
+    let node = &st.orchestration.core.state().nodes[&node_uuid];
+    let node_state = node.state;
+    let needs_you_id = node.wait.as_ref().and_then(|w| w.needs_you_id.clone());
     Ok(DecisionAnswerResult {
         node_uuid,
         node_state,
@@ -110,6 +115,7 @@ pub(in crate::api) async fn decision_answer(
         leaf_action: receipt.leaf_action,
         cursor: receipt.cursor,
         pending_hint: receipt.pending_hint,
+        needs_you_id,
     })
 }
 
@@ -149,8 +155,16 @@ pub(in crate::api) async fn decision_tick(
 fn decision_status_in(st: &crate::runtime::State, node_uuid: &str) -> Result<DecisionStatusResult, RpcError> {
     let node_uuid = resolve_node(&st.orchestration.core, node_uuid)?;
     let status = st.orchestration.core.decision_status(&node_uuid)?;
-    let node_state = st.orchestration.core.state().nodes[&node_uuid].state;
-    Ok(DecisionStatusResult { node_uuid, node_state, cursor: status.cursor, pending_hint: status.pending_hint })
+    let node = &st.orchestration.core.state().nodes[&node_uuid];
+    let node_state = node.state;
+    let needs_you_id = node.wait.as_ref().and_then(|w| w.needs_you_id.clone());
+    Ok(DecisionStatusResult {
+        node_uuid,
+        node_state,
+        cursor: status.cursor,
+        pending_hint: status.pending_hint,
+        needs_you_id,
+    })
 }
 
 pub(in crate::api) async fn decision_status(

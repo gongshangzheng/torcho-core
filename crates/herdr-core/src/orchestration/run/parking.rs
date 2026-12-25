@@ -97,6 +97,7 @@ pub fn park_for_authority(
         wait_owner: "authority".into(),
         release_event: "signal_ready".into(),
         return_point: stage.into(),
+        needs_you_id: None,
     };
     let observed = Observed::with_wait(now_ms, wait_info, ParkCause::Other);
     let waiting = crate::orchestration::run::transition::apply(store, run_id, attempt, NodeEvent::Block, &observed)?;
@@ -182,6 +183,7 @@ pub fn park_run(
         wait_owner: current.parent_terminal.clone().unwrap_or_else(|| "authority".into()),
         release_event: "signal_ready".into(),
         return_point: "execute".into(),
+        needs_you_id: None,
     };
     let observed = Observed::with_wait(now_ms, wait_info, cause);
     crate::orchestration::run::transition::apply(store, run_id, attempt, NodeEvent::Block, &observed)

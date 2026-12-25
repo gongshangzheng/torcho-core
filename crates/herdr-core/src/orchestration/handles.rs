@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub const NODE_CATEGORY: &str = "node";
+pub const NEEDS_YOU_CATEGORY: &str = "needs_you";
+pub const NEEDS_YOU_PREFIX: &str = "needs-you-";
 
 pub fn agent_category(role_token: &str) -> String {
     format!("agent:{role_token}")
@@ -83,10 +85,33 @@ pub fn node_handle(seq: u64) -> String {
     format!("node-{seq}")
 }
 
+pub fn needs_you_id(seq: u64) -> String {
+    assert!(seq >= 1, "needs_you_id sequence must be >= 1");
+    format!("{NEEDS_YOU_PREFIX}{seq}")
+}
+
+pub fn parse_needs_you_id(raw: &str) -> Result<u64, RpcError> {
+    let invalid = || {
+        RpcError::invalid_params(format!(
+            "needs_you_id {raw:?} must match {NEEDS_YOU_PREFIX}<seq> with positive integer seq and no leading zeros"
+        ))
+    };
+    let rest = raw.strip_prefix(NEEDS_YOU_PREFIX).ok_or_else(invalid)?;
+    if rest.is_empty() || rest.starts_with('0') || !rest.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(invalid());
+    }
+    rest.parse::<u64>().map_err(|_| invalid())
+}
+
+pub fn is_needs_you_id(raw: &str) -> bool {
+    parse_needs_you_id(raw).is_ok()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HandleRef {
     Agent(String),
     Node(String),
+    NeedsYou(String),
 }
 
 #[cfg(test)]

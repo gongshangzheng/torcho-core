@@ -124,6 +124,7 @@ fn park_next(core: &Core, st: &mut State, next: Run, detail: String, cause: Park
         wait_owner: next.parent_terminal.clone().unwrap_or_else(|| "authority".into()),
         release_event: "signal_ready".into(),
         return_point: "chain".into(),
+        needs_you_id: None,
     };
     let observed = Observed::with_wait(now_ms, wait_info, cause);
     if let Err(error) = st.orchestration.core.put(next) {

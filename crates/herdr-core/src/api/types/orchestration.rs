@@ -188,6 +188,8 @@ pub struct DecisionPendingView {
     pub tree_id: String,
     pub question_id: String,
     pub pending_hint: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs_you_id: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema, Clone, Debug)]
@@ -1559,6 +1561,8 @@ pub struct DecisionAnswerResult {
     pub cursor: Option<crate::orchestration::decision_tree::DecisionCursor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_hint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs_you_id: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
@@ -1581,6 +1585,8 @@ pub struct DecisionStatusResult {
     pub cursor: Option<crate::orchestration::decision_tree::DecisionCursor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_hint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs_you_id: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]

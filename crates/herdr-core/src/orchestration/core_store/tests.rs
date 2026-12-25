@@ -1,7 +1,8 @@
 use super::*;
 use crate::orchestration::authority::Principal;
 use crate::orchestration::core_sm::{
-    AgentWindowMode, KIND_DECISION_PENDING, KIND_PARENT_INTEGRITY, NodeTransitionContext, apply_node_event,
+    AgentWindowMode, KIND_DECISION_PENDING, KIND_PARENT_INTEGRITY, NodeTransitionContext, NodeWaitInfo,
+    apply_node_event,
 };
 use crate::orchestration::core_store::decision_tree::{DecisionStatus, DecisionTickOutcome};
 use crate::orchestration::decision_tree::{
@@ -1159,6 +1160,7 @@ fn escalate_decision_rewrites_wait_and_returns_the_recovery_payload() {
     assert_eq!(escalation.question_id, "q2");
     assert_eq!(escalation.chosen_path, vec!["go_deeper".to_string()]);
     assert_eq!(escalation.return_point, "decision_tree:triage:go_deeper");
+    assert_eq!(escalation.needs_you_id, "needs-you-1");
     let row = &store.state().nodes["n1"];
     assert_eq!(row.state, NodeState::Waiting);
     assert!(row.decision_cursor.is_none());
@@ -1166,6 +1168,10 @@ fn escalate_decision_rewrites_wait_and_returns_the_recovery_payload() {
     assert_eq!(wait.wait_reason, "needs_authority: needs approval");
     assert_eq!(wait.wait_owner, "human:boss");
     assert_eq!(wait.return_point, "decision_tree:triage:go_deeper");
+    assert_eq!(wait.needs_you_id.as_deref(), Some("needs-you-1"));
+    assert_eq!(store.node_uuid_by_needs_you_id("needs-you-1").unwrap().as_deref(), Some("n1"));
+    assert_eq!(store.node_uuid_by_needs_you_id("needs-you-99").unwrap(), None);
+    assert_eq!(store.node_uuid_by_needs_you_id("bad").unwrap_err().kind, "invalid_params");
     assert_eq!(
         store.escalate_decision("n1", &Principal::Human("boss".into()), "again").unwrap_err().kind,
         KIND_NOT_FOUND
@@ -1210,6 +1216,9 @@ fn tick_decision_converges_expired_cursors_in_node_order_and_is_idempotent() {
     assert_eq!(wait.wait_reason, "needs_authority: timeout");
     assert_eq!(wait.wait_owner, "human:owner-1");
     assert_eq!(wait.return_point, "decision_tree:triage:");
+    assert_eq!(wait.needs_you_id.as_deref(), Some("needs-you-1"));
+    assert_eq!(store.state().nodes["n2"].wait.as_ref().unwrap().needs_you_id.as_deref(), Some("needs-you-2"));
+    assert_eq!(store.state().nodes["n3"].wait.as_ref().unwrap().needs_you_id.as_deref(), Some("needs-you-3"));
     assert!(store.tick_decision(2_000).unwrap().is_empty());
 
     let outcomes = store.tick_decision(10_000).unwrap();
@@ -1316,6 +1325,76 @@ fn load_and_transactions_reject_invalid_persisted_trees_and_broken_cursors() {
         })
         .unwrap_err();
     assert_eq!(err.kind, KIND_RECOVERY_REQUIRED);
+}
+
+#[test]
+fn needs_you_id_persists_monotonically_and_load_rejects_invalid_or_duplicate_links() {
+    let dir = scratch("needs-you-links");
+    let (mut store, _) = store_with_started_decision();
+    assert_eq!(store.state().nodes["n1"].wait.as_ref().unwrap().needs_you_id.as_deref(), Some("needs-you-1"));
+    store.answer_decision("n1", "go_deeper", None, 2_000).unwrap();
+    assert_eq!(
+        store.state().nodes["n1"].wait.as_ref().unwrap().needs_you_id.as_deref(),
+        Some("needs-you-1"),
+        "advancing questions preserves the same needs_you_id"
+    );
+    store.save(&dir).unwrap();
+    let mut reloaded = CoreStore::load(&dir).unwrap();
+    assert_eq!(reloaded.node_uuid_by_needs_you_id("needs-you-1").unwrap().as_deref(), Some("n1"));
+    assert_eq!(reloaded.allocate_needs_you_id(), "needs-you-2");
+
+    let mut invalid_row = node("n1", NodeState::Waiting);
+    invalid_row.wait = Some(NodeWaitInfo {
+        wait_reason: "needs_authority: broken".into(),
+        wait_owner: "human:owner".into(),
+        release_event: "signal_ready".into(),
+        return_point: "test".into(),
+        needs_you_id: Some("ny-1".into()),
+    });
+    let invalid_state = CoreStateFile {
+        format_version: FORMAT_VERSION,
+        nodes: BTreeMap::from([("n1".into(), invalid_row)]),
+        ..Default::default()
+    };
+    std::fs::write(dir.join(CORE_STATE_FILE), serde_json::to_vec(&invalid_state).unwrap()).unwrap();
+    assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_RECOVERY_REQUIRED);
+
+    let make_waiting = |uuid: &str| {
+        let mut row = node(uuid, NodeState::Waiting);
+        row.wait = Some(NodeWaitInfo {
+            wait_reason: "needs_authority: dup".into(),
+            wait_owner: "human:owner".into(),
+            release_event: "signal_ready".into(),
+            return_point: "test".into(),
+            needs_you_id: Some("needs-you-7".into()),
+        });
+        row
+    };
+    let dup_state = CoreStateFile {
+        format_version: FORMAT_VERSION,
+        nodes: BTreeMap::from([("n1".into(), make_waiting("n1")), ("n2".into(), make_waiting("n2"))]),
+        handle_seq: BTreeMap::from([("needs_you".into(), 7)]),
+        ..Default::default()
+    };
+    std::fs::write(dir.join(CORE_STATE_FILE), serde_json::to_vec(&dup_state).unwrap()).unwrap();
+    let dup_err = CoreStore::load(&dir).unwrap_err();
+    assert_eq!(dup_err.kind, KIND_RECOVERY_REQUIRED);
+    assert!(dup_err.message.contains("duplicate needs_you_id"), "{}", dup_err.message);
+
+    for lagging_seq in [BTreeMap::new(), BTreeMap::from([("needs_you".into(), 6)])] {
+        let lagging_state = CoreStateFile {
+            format_version: FORMAT_VERSION,
+            nodes: BTreeMap::from([("n1".into(), make_waiting("n1"))]),
+            handle_seq: lagging_seq,
+            ..Default::default()
+        };
+        std::fs::write(dir.join(CORE_STATE_FILE), serde_json::to_vec(&lagging_state).unwrap()).unwrap();
+        let err = CoreStore::load(&dir).unwrap_err();
+        assert_eq!(err.kind, KIND_RECOVERY_REQUIRED);
+        assert!(err.message.contains("above handle_seq[needs_you]"), "{}", err.message);
+    }
+
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 fn launch_store() -> (CoreStore, BatchScopeKey, BatchTaskIdentity) {

@@ -183,6 +183,7 @@ fn wait_orphaned(runs: &mut CoreStore, record: &Run, detail: &str, now_ms: u64) 
         wait_owner: record.parent_terminal.clone().unwrap_or_else(|| "parent".into()),
         release_event: "cancel".into(),
         return_point: "orphan_converge".into(),
+        needs_you_id: None,
     };
     let observed = Observed::with_wait(now_ms, wait_info, ParkCause::OrphanedObserved);
     crate::orchestration::run::transition::apply(runs, &record.run_id, record.attempt, NodeEvent::Block, &observed)
@@ -200,6 +201,7 @@ fn wait_unknown(runs: &mut CoreStore, record: &Run, facts: &Facts<'_>, detail: &
         wait_owner: record.parent_terminal.clone().unwrap_or_else(|| "authority".into()),
         release_event: "signal_ready".into(),
         return_point: "recover".into(),
+        needs_you_id: None,
     };
     let observed = Observed::with_wait(facts.now_ms, wait_info, cause);
     crate::orchestration::run::transition::apply(runs, &record.run_id, record.attempt, NodeEvent::Block, &observed)?;
@@ -224,6 +226,7 @@ fn wait_unfinished_chain(runs: &mut CoreStore, record: &Run, facts: &Facts<'_>) 
         wait_owner: record.parent_terminal.clone().unwrap_or_else(|| "authority".into()),
         release_event: "signal_ready".into(),
         return_point: "chain".into(),
+        needs_you_id: None,
     };
     let observed = Observed::with_wait(facts.now_ms, wait_info, ParkCause::Other);
     crate::orchestration::run::transition::apply(runs, &record.run_id, record.attempt, NodeEvent::Block, &observed)?;
