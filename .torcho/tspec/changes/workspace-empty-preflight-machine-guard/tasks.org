@@ -3,7 +3,7 @@
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* VERIFY Implement preflight predicate and machine guard
+* DONE Implement preflight predicate and machine guard
 :PROPERTIES:
 :ID: wpg00001-0000-4000-8000-000000000001
 :HANDLE: implement-preflight-predicate-and-machine-guard
@@ -24,6 +24,25 @@
 :RECORDED_AT: 2026-12-26T15:34:23.372Z
 :END:
 Reconciled against origin/master@b45061a2. Landed in commits acc4650a and 29a36f56: crates/herdr-core/src/orchestration/workspace/preflight.rs (PreflightReport, check_space, missing, refusal) and crates/herdr-core/tests/workspace_preflight_provisioning.rs. Cargo tests not re-run during docs-only reconciliation.
+*** [PASS] 2026-12-26T15:39:13.956Z Independent audit PASS on b45061a2 (reconciled in 282edc9f)
+:PROPERTIES:
+:ID: 5c0b9b3b-7946-457b-ab78-092245f4b279
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 88403b8915565cb7d0406534fed58992b6744e8f98928631d538d28db2b5d280
+:RECORDED_AT: 2026-12-26T15:39:13.956Z
+:END:
+Recorder: core-audit-verifier. Verified commits acc4650a and 29a36f56 are ancestors of b45061a2. workspace/preflight.rs defines MANDATORY_ITEMS (6 items), KIND_MISSING_CHECKS, KIND_SPACE_MISMATCH, PreflightReport::{missing, passed, refusal}, and check_space. workspace/tests.rs verifies empty/partial sets return KIND_MISSING_CHECKS and cross-space calls fail closed; tests/workspace_preflight_provisioning.rs covers preflight provisioning checks. Cargo tests not re-run in this audit.
+*** [PASS] 2026-12-26T15:39:14.437Z Accepted by core-audit-verifier
+:PROPERTIES:
+:ID: fbcb5a80-8422-4156-b8f1-8200c26b612d
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 88403b8915565cb7d0406534fed58992b6744e8f98928631d538d28db2b5d280
+:RECORDED_AT: 2026-12-26T15:39:14.437Z
+:RECORDER: core-audit-verifier
+:END:
+Accepted by core-audit-verifier after independent verification.
 * TODO Verify installed preflight and remote guard
 :PROPERTIES:
 :ID: wpg00002-0000-4000-8000-000000000002

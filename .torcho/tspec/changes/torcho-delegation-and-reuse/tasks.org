@@ -3,7 +3,7 @@
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* VERIFY Split delegation authority into can_delegate and can_grant_delegation
+* DONE Split delegation authority into can_delegate and can_grant_delegation
 :PROPERTIES:
 :ID: 605d79a4-f3b7-4396-a6eb-1d16c53c07ba
 :HANDLE: split-delegation-authority-into-can-delegate-and-can-grant-delegation
@@ -25,8 +25,27 @@ Planner 派 Planner 返回 ~permission_denied~ 且无 Node 进入 ~Waiting~；Ar
 :RECORDED_AT: 2026-12-26T15:34:01.755Z
 :END:
 Reconciled against origin/master@b45061a2. Landed in commit 84878cb6: crates/herdr-core/src/orchestration/roles.rs (DelegationVerdict, ACTION_CAN_DELEGATE, ACTION_CAN_GRANT_DELEGATION), roles/tests.rs, role_config/templates.rs (refuses delegate:child, attenuates both keys), role_config/tests.rs, and cli/role.rs. Cargo tests not re-run during docs-only reconciliation.
+*** [PASS] 2026-12-26T15:39:03.920Z Independent audit PASS on b45061a2 (reconciled in 282edc9f)
+:PROPERTIES:
+:ID: 2e3d91d6-dca7-4bd1-b2b6-3b3d85d6be5f
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 4da0c7b913267c1aa7f047da191bd994a105cd29c555bb3523a83f0ae049c807
+:RECORDED_AT: 2026-12-26T15:39:03.920Z
+:END:
+Recorder: core-audit-verifier. Verified commit 84878cb6 is an ancestor of b45061a2. roles.rs defines DelegationVerdict with ACTION_CAN_DELEGATE and ACTION_CAN_GRANT_DELEGATION; role_config/templates.rs refuses delegate:child and independently attenuates both keys; cli/role.rs emits can_delegate, can_grant_delegation, targets, and delegation_targets. Unit tests in roles/tests.rs and role_config/templates.rs cover the two-key table, delegate:child refusal, and independent attenuation. Cargo tests not re-run in this audit.
+*** [PASS] 2026-12-26T15:39:04.568Z Accepted by core-audit-verifier
+:PROPERTIES:
+:ID: de5257b8-0630-4ba7-8054-00ddf2d3b7bc
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 4da0c7b913267c1aa7f047da191bd994a105cd29c555bb3523a83f0ae049c807
+:RECORDED_AT: 2026-12-26T15:39:04.568Z
+:RECORDER: core-audit-verifier
+:END:
+Accepted by core-audit-verifier after independent verification.
 
-* VERIFY Define agent write_scope and the pre-window containment check
+* DONE Define agent write_scope and the pre-window containment check
 :PROPERTIES:
 :ID: 5cb3732d-8c9a-4de5-b8d4-194a54b788f7
 :HANDLE: define-agent-write-scope-and-the-pre-window-containment-check
@@ -48,8 +67,27 @@ Reconciled against origin/master@b45061a2. Landed in commit 84878cb6: crates/her
 :RECORDED_AT: 2026-12-26T15:34:03.505Z
 :END:
 Reconciled against origin/master@b45061a2. Landed in commits f05c0eff and 9ea75656: crates/herdr-core/src/orchestration/authority.rs (WriteScope, write_scope), authority/tests.rs, dispatch_scope.rs (write_scope_covers, write_scope_out_of_scope), dispatch_scope/tests.rs, and graph/pattern.rs (Pattern::covers). Cargo tests not re-run during docs-only reconciliation.
+*** [PASS] 2026-12-26T15:39:05.032Z Independent audit PASS on b45061a2 (reconciled in 282edc9f)
+:PROPERTIES:
+:ID: 0c34add7-1b20-494a-8535-b4fa4f8fa761
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: e3c1d8e5723ac7563bbca7cde7d4e3e4f1b85d0c380892c171bfc81b1ed59bed
+:RECORDED_AT: 2026-12-26T15:39:05.032Z
+:END:
+Recorder: core-audit-verifier. Verified commits f05c0eff and 9ea75656 are ancestors of b45061a2. authority.rs defines WriteScope and write_scope; dispatch_scope.rs defines write_scope_covers (handling UnscopedTask, WholeRepository, Proven, Empty) and write_scope_out_of_scope; graph/pattern.rs defines Pattern::covers. Unit tests in authority/tests.rs and dispatch_scope/tests.rs cover these cases. Cargo tests not re-run in this audit.
+*** [PASS] 2026-12-26T15:39:05.719Z Accepted by core-audit-verifier
+:PROPERTIES:
+:ID: 95a5f9cc-d018-41aa-b15f-6b8f99d95507
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: e3c1d8e5723ac7563bbca7cde7d4e3e4f1b85d0c380892c171bfc81b1ed59bed
+:RECORDED_AT: 2026-12-26T15:39:05.719Z
+:RECORDER: core-audit-verifier
+:END:
+Accepted by core-audit-verifier after independent verification.
 
-* VERIFY Add fork launch-argument adapters per agent
+* DONE Add fork launch-argument adapters per agent
 :PROPERTIES:
 :ID: b82da272-b980-4f01-9d68-0adebb29690a
 :HANDLE: add-fork-launch-argument-adapters-per-agent
@@ -71,6 +109,25 @@ Reconciled against origin/master@b45061a2. Landed in commits f05c0eff and 9ea756
 :RECORDED_AT: 2026-12-26T15:34:05.215Z
 :END:
 Reconciled against origin/master@b45061a2. Landed in commit 1ebea576: crates/herdr-core/src/orchestration/role_adapters.rs (SessionRef, ForkLaunch, fork_args, KIND_FORK_UNSUPPORTED), role_adapters/pi.rs, role_adapters/tests.rs, core_sm/mod.rs (AgentRow.session), and core_sm/tests.rs. Cargo tests not re-run during docs-only reconciliation.
+*** [PASS] 2026-12-26T15:39:06.147Z Independent audit PASS on b45061a2 (reconciled in 282edc9f)
+:PROPERTIES:
+:ID: 4f060394-8b10-4f0c-9b53-04f2720fe912
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 130faef6e3a7ca3c97657ed7a3c8adfbbf684d8be54227650d919d4df414b3bb
+:RECORDED_AT: 2026-12-26T15:39:06.147Z
+:END:
+Recorder: core-audit-verifier. Verified commit 1ebea576 is an ancestor of b45061a2. role_adapters.rs defines SessionRef, ForkLaunch, fork_args (Claude --resume/--fork-session/[--resume-session-at], Pi --fork, KIND_FORK_UNSUPPORTED for unknown agents, no model/provider flags); core_sm/mod.rs adds optional AgentRow.session with blank-agent validation. Covered by role_adapters/tests.rs and core_sm/tests.rs. Cargo tests not re-run in this audit.
+*** [PASS] 2026-12-26T15:39:06.563Z Accepted by core-audit-verifier
+:PROPERTIES:
+:ID: 4ac066a4-095b-46b4-8c45-de3e2ad3fb4d
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 130faef6e3a7ca3c97657ed7a3c8adfbbf684d8be54227650d919d4df414b3bb
+:RECORDED_AT: 2026-12-26T15:39:06.563Z
+:RECORDER: core-audit-verifier
+:END:
+Accepted by core-audit-verifier after independent verification.
 
 * TODO Add the private compact_control helper and bounded offline fallback summary
 :PROPERTIES:

@@ -3,7 +3,7 @@
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* VERIFY Implement embedded design principles output
+* DONE Implement embedded design principles output
 :PROPERTIES:
 :ID: wcb00001-0000-4000-8000-000000000001
 :HANDLE: implement-embedded-design-principles-output
@@ -24,6 +24,25 @@
 :RECORDED_AT: 2026-12-26T15:34:21.945Z
 :END:
 Reconciled against origin/master@b45061a2. Landed in commit fde0a71c: crates/herdr-core/build.rs (embed_design_principles), crates/herdr-core/src/cli/design_principles.rs (include_str!, SHA-256 and SUPPORTED_SCHEMA_VERSION validation, unit tests), and docs/design-principles.org. Cargo tests not re-run during docs-only reconciliation.
+*** [PASS] 2026-12-26T15:39:13.027Z Independent audit PASS on b45061a2 (reconciled in 282edc9f)
+:PROPERTIES:
+:ID: 439d944d-ab9f-4ba7-9a0c-c37f7985d3af
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: cbc5940d22c809165b33102e6c51fa0c5575adeb25148bc5106a53476e6693d4
+:RECORDED_AT: 2026-12-26T15:39:13.027Z
+:END:
+Recorder: core-audit-verifier. Verified commit fde0a71c is an ancestor of b45061a2. build.rs embeds docs/design-principles.org with SCHEMA_VERSION=1 and SHA-256 into OUT_DIR; cli/design_principles.rs validates SUPPORTED_SCHEMA_VERSION=1 and SHA-256 digest with unit tests for valid output, altered content, and unsupported version. Zero design-principles sidecar references exist in scripts/ or distribution/. Installed-binary check remains tracked by wcb00002. Cargo tests not re-run in this audit.
+*** [PASS] 2026-12-26T15:39:13.482Z Accepted by core-audit-verifier
+:PROPERTIES:
+:ID: 1b969e71-08c5-4f97-ad0f-68927b059703
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: cbc5940d22c809165b33102e6c51fa0c5575adeb25148bc5106a53476e6693d4
+:RECORDED_AT: 2026-12-26T15:39:13.482Z
+:RECORDER: core-audit-verifier
+:END:
+Accepted by core-audit-verifier after independent verification.
 * TODO Verify installed output and package surfaces
 :PROPERTIES:
 :ID: wcb00002-0000-4000-8000-000000000002

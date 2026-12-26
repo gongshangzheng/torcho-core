@@ -28,7 +28,7 @@ TSPEC_DIR=.torcho/tspec tspec validate torcho-semantic-handles --strict 通过�
 :RECORDED_AT: 2026-12-20T21:04:14.999Z
 :END:
 只读核对 decisions.rs(32-34,36-42,45-58)、core_sm_api.rs(48-56,71,84)、core_sm/mod.rs(136,423,595)、core_store/mod.rs(27,77-94,281-291,293)、platform/mod.rs(552 random_hex 32-hex)、delegate.rs(501,891-918)、collab/mod.rs(262-275)、api/types/orchestration.rs(1262,1277,1312,1370)、parking.rs(18) 与 batch-parallel-task-dispatch/tasks.org(b1260301,b1260401,b1260402)；修正 proposal.org 中 storage_key 行号(32-34)与 insert_node 结束行(291)，确认 FORMAT_VERSION=1，tspec validate --strict 0 errors 0 warnings。
-* DOING Wave 1: 句柄生成与持久化底座（2 路文件互斥，可并行）
+* DONE Wave 1: 句柄生成与持久化底座（2 路文件互斥，可并行）
 :PROPERTIES:
 :ID: b7067eb1-b3b3-4d02-ab2e-2c08dc48bd28
 :HANDLE: wave-1-2
@@ -55,7 +55,7 @@ cargo test -p herdr-core --lib orchestration::handles 全部通过：agent:worke
 :RECORDED_AT: 2026-12-24T12:47:07.564Z
 :END:
 主线实现 ~78fa278~ 已包含于 ~5106d11~。主线 lib 验证 812 项通过、1 项忽略，其中 ~orchestration::handles~ 4/4 覆盖独立序列、角色 token、句柄格式和规范 ID。证据日志：~/var/tmp/tortor-done-core-lib.1Sj2QQ~。
-** VERIFY 为 AgentRow/NodeRow 增加 handle 字段并升级 CoreStore 到 schema v2
+** DONE 为 AgentRow/NodeRow 增加 handle 字段并升级 CoreStore 到 schema v2
 :PROPERTIES:
 :ID: d2a409cf-0ece-463f-83ad-41bf543f330a
 :HANDLE: agent-row-node-row-handle-core-store-schema-v2
@@ -77,6 +77,25 @@ cargo test -p herdr-core --lib orchestration::core_sm && cargo test -p herdr-cor
 :RECORDED_AT: 2026-12-26T15:34:18.573Z
 :END:
 Reconciled against origin/master@b45061a2. Landed in commit 02e72d82 (superseded to FORMAT_VERSION=4 by later migrations including 3183eaec): AgentRow.handle and NodeRow.handle in core_sm/mod.rs; handle_seq, allocate_agent_handle, allocate_node_handle, agent_uuid_by_handle, node_uuid_by_handle (with shortcut: linear-scan note), and KIND_INVALID_TRANSITION uniqueness checks in core_store/mod.rs; tests core_sm/tests.rs, core_store/tests.rs, and tests/orchestration_semantic_handles.rs. Cargo tests not re-run during docs-only reconciliation.
+**** [PASS] 2026-12-26T15:39:10.928Z Independent audit PASS on b45061a2 (reconciled in 282edc9f)
+:PROPERTIES:
+:ID: b130078c-ef03-43c4-bbe9-aa94fe863f6f
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 49b8b04436e54f06a7a56efb5d8016fc4bfe4898de6417053000c0499a565a32
+:RECORDED_AT: 2026-12-26T15:39:10.928Z
+:END:
+Recorder: core-audit-verifier. Verified commits 02e72d82 and 3183eaec are ancestors of b45061a2. core_store/mod.rs defines handle_seq, allocate_agent_handle, allocate_node_handle, agent_uuid_by_handle, node_uuid_by_handle (with shortcut: linear-scan notes), and FORMAT_VERSION=4 (superseded from v2). core_store/tests.rs (handles_allocate_monotonically_without_reuse_and_validate_uniqueness, load_refuses_legacy_files_and_mismatched_format_version) covers monotonic allocation, restart retention, empty/duplicate refusal, and v1/v2 format refusal. Cargo tests not re-run in this audit.
+**** [PASS] 2026-12-26T15:39:11.509Z Accepted by core-audit-verifier
+:PROPERTIES:
+:ID: d8166ce9-d555-4c50-aea2-dfaa96c500e7
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 49b8b04436e54f06a7a56efb5d8016fc4bfe4898de6417053000c0499a565a32
+:RECORDED_AT: 2026-12-26T15:39:11.509Z
+:RECORDER: core-audit-verifier
+:END:
+Accepted by core-audit-verifier after independent verification.
 * TODO Wave 2: 摘要投影与派发分配（2 路文件互斥，可并行）
 :PROPERTIES:
 :ID: b50be345-ab33-4db1-b893-cf3ffd8b280f

@@ -5,7 +5,7 @@
 
 # Scope: brand-display and user-visible documentation only. Keep crates/herdr-core, herdr-core package/lib/bin, hc, HC_*, Herdr Core.app (dev.herdr.core), ~/.config/herdr-core, HERDR_* technical env vars, and all internal protocol/label names unchanged. No crate rename, bundle rename, or TCC replacement task exists; do not edit .torcho/tspec/changes/** archives or LICENSE/THIRD-PARTY-NOTICES/licenses/vendor.
 
-* VERIFY Rewrite README as Torcho outer orchestration over herdr-core with fork acknowledgment
+* DONE Rewrite README as Torcho outer orchestration over herdr-core with fork acknowledgment
 :PROPERTIES:
 :ID: 1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d
 :HANDLE: rewrite-readme-as-torcho-outer-orchestration-over-herdr-core-with-fork-acknowledgment
@@ -27,6 +27,25 @@ README 首段说明 Torcho 与 herdr-core 的内外层关系；安装/构建命�
 :RECORDED_AT: 2026-12-26T15:33:48.626Z
 :END:
 Reconciled against origin/master@b45061a2. Landed in commits d2ee37bc, c74965e9, and 6161731b: README.md opens presenting Torcho wrapping herdr-core (hc) and retains the herdrdev/herdr fork acknowledgment (lines 250-252).
+*** [PASS] 2026-12-26T15:38:58.772Z Independent audit PASS on b45061a2 (reconciled in 282edc9f)
+:PROPERTIES:
+:ID: a77c4c7c-98d4-4f0b-9b34-c0a401c08ff9
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: d7f9d97762c7c2c3594b05b8932b33938966882644a315d62e9197f8cf34cc6d
+:RECORDED_AT: 2026-12-26T15:38:58.772Z
+:END:
+Recorder: core-audit-verifier. Verified commits d2ee37bc, c74965e9, and 6161731b are ancestors of b45061a2. README.md opens with Torcho wrapping herdr-core (hc), keeps herdr-core/hc technical names and install/build commands, and retains the herdrdev/herdr fork acknowledgment (lines 250-252). Later commit c74965e9 intentionally updated the app bundle name in README.md to Torcho Core.app to match scripts/install-local.sh.
+*** [PASS] 2026-12-26T15:38:59.664Z Accepted by core-audit-verifier
+:PROPERTIES:
+:ID: 1f5375a1-8734-44e9-ac27-7810e1e67888
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: d7f9d97762c7c2c3594b05b8932b33938966882644a315d62e9197f8cf34cc6d
+:RECORDED_AT: 2026-12-26T15:38:59.664Z
+:RECORDER: core-audit-verifier
+:END:
+Accepted by core-audit-verifier after independent verification.
 
 * TODO Rebrand outer docs and macOS permission copy to Torcho display branding
 :PROPERTIES:
@@ -40,7 +59,7 @@ Reconciled against origin/master@b45061a2. Landed in commits d2ee37bc, c74965e9,
 ** Criteria
 外层文档的通用品牌叙述为 Torcho，~Herdr Core.app~、~dev.herdr.core~、~herdr-core~ 与上游来源引用保留准确；~Info.plist~ 15 条用途说明改为 ~Torcho terminals~，bundle 名称、标识与可执行文件名不变。
 
-* VERIFY Rebrand skill stubs, help text, and embedded manuals to Torcho display branding
+* DONE Rebrand skill stubs, help text, and embedded manuals to Torcho display branding
 :PROPERTIES:
 :ID: 3c4d5e6f-7a8b-4c9d-8e1f-2a3b4c5d6e7f
 :HANDLE: rebrand-skill-stubs-help-text-and-embedded-manuals-to-torcho-display-branding
@@ -62,8 +81,27 @@ Reconciled against origin/master@b45061a2. Landed in commits d2ee37bc, c74965e9,
 :RECORDED_AT: 2026-12-26T15:33:54.872Z
 :END:
 Reconciled against origin/master@b45061a2. Landed in commits 0c8599ba and 4e72e044: zero 'Herdr ' matches remain in skills/herdr-core/SKILL.md, skills/torcho/SKILL.md, crates/herdr-core/src/help.txt, or crates/herdr-core/src/skill/.
+*** [PASS] 2026-12-26T15:39:00.592Z Independent audit PASS on b45061a2 (reconciled in 282edc9f)
+:PROPERTIES:
+:ID: dffadf70-d648-4220-91c1-26d4ddb9c585
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 3434536f5b4c9a8a2d035cb9d144d61e211ebb4c6d811038589aab556a2ebfba
+:RECORDED_AT: 2026-12-26T15:39:00.592Z
+:END:
+Recorder: core-audit-verifier. Verified commits 0c8599ba and 4e72e044 are ancestors of b45061a2. Zero 'Herdr ' matches and zero standalone 'tc' tokens remain in skills/herdr-core/SKILL.md, skills/torcho/SKILL.md, crates/herdr-core/src/help.txt, or crates/herdr-core/src/skill/.
+*** [PASS] 2026-12-26T15:39:01.558Z Accepted by core-audit-verifier
+:PROPERTIES:
+:ID: 70475f7f-56d8-498e-8d16-bd00f92d2747
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 3434536f5b4c9a8a2d035cb9d144d61e211ebb4c6d811038589aab556a2ebfba
+:RECORDED_AT: 2026-12-26T15:39:01.558Z
+:RECORDER: core-audit-verifier
+:END:
+Accepted by core-audit-verifier after independent verification.
 
-* VERIFY Replace product-brand Herdr copy in user-facing source prompts and titles
+* DONE Replace product-brand Herdr copy in user-facing source prompts and titles
 :PROPERTIES:
 :ID: 4d5e6f7a-8b9c-4d0e-9f2a-3b4c5d6e7f8a
 :HANDLE: replace-product-brand-herdr-copy-in-user-facing-source-prompts-and-titles
@@ -85,6 +123,25 @@ Reconciled against origin/master@b45061a2. Landed in commits 0c8599ba and 4e72e0
 :RECORDED_AT: 2026-12-26T15:33:59.259Z
 :END:
 Reconciled against origin/master@b45061a2. Landed in commit 6e4ba452: zero 'Herdr ' matches remain across all 12 listed files (api/orchestration/window.rs, cli.rs, cli/network.rs, cli/server.rs, config.rs, network/{chain,net,rpc}.rs, orchestration/config.rs, platform/{macos_session,windows,windows_session}.rs).
+*** [PASS] 2026-12-26T15:39:02.281Z Independent audit PASS on b45061a2 (reconciled in 282edc9f)
+:PROPERTIES:
+:ID: f656a120-bdd2-4884-9149-ed24e2e51029
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: b464d01757c4638365a84f24aea7cf8078dae8cc2928306ce3a79a960a6f3842
+:RECORDED_AT: 2026-12-26T15:39:02.281Z
+:END:
+Recorder: core-audit-verifier. Verified commit 6e4ba452 is an ancestor of b45061a2. Zero 'Herdr ' matches remain across all 12 listed files (api/orchestration/window.rs, cli.rs, cli/network.rs, cli/server.rs, config.rs, network/{chain,net,rpc}.rs, orchestration/config.rs, platform/{macos_session,windows,windows_session}.rs).
+*** [PASS] 2026-12-26T15:39:03.026Z Accepted by core-audit-verifier
+:PROPERTIES:
+:ID: 6a17805e-bd7c-4d76-a46b-a874b7b0588a
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: b464d01757c4638365a84f24aea7cf8078dae8cc2928306ce3a79a960a6f3842
+:RECORDED_AT: 2026-12-26T15:39:03.026Z
+:RECORDER: core-audit-verifier
+:END:
+Accepted by core-audit-verifier after independent verification.
 
 * TODO Align user-facing prompt test assertions with Torcho copy
 :PROPERTIES:

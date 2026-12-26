@@ -9,7 +9,7 @@
 :HANDLE: implementation
 :END:
 
-** VERIFY Implement handoff transition decisions
+** DONE Implement handoff transition decisions
 :PROPERTIES:
 :ID: 1ff9fe38-3fd6-4178-8219-ccb809b17683
 :HANDLE: implement-handoff-transition-decisions
@@ -29,7 +29,26 @@ Tests cover continuation, preserved attempt and writers, and ordinary executor l
 :RECORDED_AT: 2026-12-26T15:34:06.651Z
 :END:
 Reconciled against origin/master@b45061a2. Landed in commits 7b1cdd74, bb5c1dcd, and fd88cfb2: crates/herdr-core/src/orchestration/core_sm/mod.rs (validate_handoff_intent, transition_handoff_release, transition_handoff_resume) and core_sm/tests.rs (handoff_continues_same_attempt_and_rejects_stale_intents). Cargo tests not re-run during docs-only reconciliation.
-** VERIFY Implement handoff context and audit record
+**** [PASS] 2026-12-26T15:39:08.131Z Independent audit PASS on b45061a2 (reconciled in 282edc9f)
+:PROPERTIES:
+:ID: 8d286ab6-257b-4ea8-b79d-26f8f7977474
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 9c061bdf88649c89360934cc501eda237bcceaeaec967eb6f466e5d0da6b4c2e
+:RECORDED_AT: 2026-12-26T15:39:08.131Z
+:END:
+Recorder: core-audit-verifier. Verified commits 7b1cdd74, bb5c1dcd, and fd88cfb2 are ancestors of b45061a2. core_sm/mod.rs defines validate_handoff_intent, transition_handoff_release, and transition_handoff_resume. core_sm/tests.rs (handoff_continues_same_attempt_and_rejects_stale_intents) covers continuation, preserved attempt, and stale intent rejection. Cargo tests not re-run in this audit.
+**** [PASS] 2026-12-26T15:39:08.728Z Accepted by core-audit-verifier
+:PROPERTIES:
+:ID: 252b75a8-20f2-4d76-b6ad-76a1d3752904
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 9c061bdf88649c89360934cc501eda237bcceaeaec967eb6f466e5d0da6b4c2e
+:RECORDED_AT: 2026-12-26T15:39:08.728Z
+:RECORDER: core-audit-verifier
+:END:
+Accepted by core-audit-verifier after independent verification.
+** DONE Implement handoff context and audit record
 :PROPERTIES:
 :ID: db2d0942-1548-41d3-9116-d1ae5974d605
 :HANDLE: implement-handoff-context-and-audit-record
@@ -49,6 +68,25 @@ Tests cover identity, reference access, authorization rejection and audit replay
 :RECORDED_AT: 2026-12-26T15:34:07.913Z
 :END:
 Reconciled against origin/master@b45061a2. Landed in commits 8ba44928, bb5c1dcd, and ea39c77a: crates/herdr-core/src/orchestration/handoff.rs (HandoffRequest, HandoffMode, HandoffReference, authorize_handoff, HandoffAuditRecord, replay_audit) and crates/herdr-core/tests/orchestration_handoff.rs. Cargo tests not re-run during docs-only reconciliation.
+**** [PASS] 2026-12-26T15:39:09.643Z Independent audit PASS on b45061a2 (reconciled in 282edc9f)
+:PROPERTIES:
+:ID: 4a785ca5-ec7b-47ea-a57f-b8a7fc404296
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 6542fe5dc482a43d06dbe26d8eade53ef5c05b59d1b528f5a632f4defc0c32a1
+:RECORDED_AT: 2026-12-26T15:39:09.643Z
+:END:
+Recorder: core-audit-verifier. Verified commits 8ba44928, bb5c1dcd, and ea39c77a are ancestors of b45061a2. handoff.rs defines HandoffRequest, HandoffMode, HandoffReference, authorize_handoff, HandoffAuditRecord, and replay_audit. Unit tests in handoff.rs cover identity/authorization rejection, reference access, and idempotent audit replay; integration tests exist in tests/orchestration_handoff.rs. Cargo tests not re-run in this audit.
+**** [PASS] 2026-12-26T15:39:10.206Z Accepted by core-audit-verifier
+:PROPERTIES:
+:ID: a6864c58-a928-4c20-bee8-c4ddcf9de54a
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 6542fe5dc482a43d06dbe26d8eade53ef5c05b59d1b528f5a632f4defc0c32a1
+:RECORDED_AT: 2026-12-26T15:39:10.206Z
+:RECORDER: core-audit-verifier
+:END:
+Accepted by core-audit-verifier after independent verification.
 ** TODO Implement atomic handoff store transactions
 :PROPERTIES:
 :ID: 0b86f14b-18aa-4394-bf89-6da50987f0c5

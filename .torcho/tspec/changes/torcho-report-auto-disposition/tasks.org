@@ -31,6 +31,15 @@
 :RECORDED_AT: 2026-12-26T15:34:12.486Z
 :END:
 Reconciled against origin/master@b45061a2. Landed in commit d43cce3c: crates/herdr-core/src/orchestration/report.rs (capture_at_settle, record_preserved_report, record_absent_from_capture), report/tests.rs, run/orphan.rs, run/verdict.rs (record_report/report_disposed tests retained), runtime.rs, and runtime/tests_orchestration.rs. Cargo tests not re-run during docs-only reconciliation.
+**** [PARTIAL] 2026-12-26T15:39:15.793Z Kept in VERIFY: required Cargo test execution deferred while Cargo lock may be held
+:PROPERTIES:
+:ID: 67e5f3a9-e25c-4ba7-9eaf-f6ef321a7b74
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: 71b72c8faebd3257d79692f52b2320bd4d384b56f186ed78c896132bc1cb3973
+:RECORDED_AT: 2026-12-26T15:39:15.793Z
+:END:
+Recorder: core-audit-verifier. Reconciled in 282edc9f. Commit d43cce3c landed on b45061a2; report.rs (capture_at_settle, record_preserved_report, record_absent_from_capture) and verdict.rs (record_report/report_disposed strict tests) are present. Criteria explicitly require running 'cargo test -p herdr-core --lib report' plus orphan and runtime orchestration tests on master, which were not executed in this docs-only audit.
 
 ** VERIFY 主分支验证 torcho report 命令面移除与错误输出契约
 :PROPERTIES:
@@ -53,6 +62,15 @@ Reconciled against origin/master@b45061a2. Landed in commit d43cce3c: crates/her
 :RECORDED_AT: 2026-12-26T15:34:14.619Z
 :END:
 Reconciled against origin/master@b45061a2. Landed in commits d43cce3c and d93a85d6: Report( removed from crates/herdr-core/src/cli/orch.rs; tests crates/herdr-core/tests/cli_output_slimming.rs, cli_docs.rs, and skill.rs present. Runtime/Cargo checks not re-run during docs-only reconciliation.
+**** [PARTIAL] 2026-12-26T15:39:16.221Z Kept in VERIFY: required Cargo and isolated subprocess verification deferred
+:PROPERTIES:
+:ID: c7a82e54-0c9e-44f5-a723-14e079ecf641
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: 49f95f707279b953ad1b1905b1eb720ee56e39a8fe66d5138f693de19f9710f3
+:RECORDED_AT: 2026-12-26T15:39:16.221Z
+:END:
+Recorder: core-audit-verifier. Reconciled in 282edc9f. Commits d43cce3c and d93a85d6 landed on b45061a2; Report( is absent from cli/orch.rs and tests/cli_output_slimming.rs exists. Criteria explicitly require running cli_output_slimming, cli_docs, and skill Cargo targets plus isolated subprocess checks of stderr/exit codes (12/6/5, single-line JSON under --json, torcho report exit 2) and confirming schema/hc.openrpc.json and run.report RPC registration unchanged; not executed in this audit.
 
 ** VERIFY 主分支验证构建期默认指引告警与默认输出回归
 :PROPERTIES:
@@ -75,3 +93,12 @@ Reconciled against origin/master@b45061a2. Landed in commits d43cce3c and d93a85
 :RECORDED_AT: 2026-12-26T15:34:16.582Z
 :END:
 Reconciled against origin/master@b45061a2. Landed in commit 01b4889e: crates/herdr-core/build.rs emits cargo:warning for guidance::default_guidance_measurements() and crates/herdr-core/src/guidance.rs enforces DEFAULT_GUIDANCE_WORD_BUDGET=30 and per-source budgets. Cargo build/tests not re-run during docs-only reconciliation.
+**** [PARTIAL] 2026-12-26T15:39:16.660Z Kept in VERIFY: required Cargo build and cargo:warning observation deferred
+:PROPERTIES:
+:ID: ac9480a3-6eb7-4a0d-95b9-3253b3b24dff
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: 8a14d8175c2474b0927ec9e417de7552ea40cdfe5e88f8bd7127c75ac017000f
+:RECORDED_AT: 2026-12-26T15:39:16.660Z
+:END:
+Recorder: core-audit-verifier. Reconciled in 282edc9f. Commit 01b4889e landed on b45061a2; build.rs emits cargo:warning for guidance::default_guidance_measurements() and guidance.rs includes the 31-line/30-word/default-source tests. Criteria explicitly require running 'cargo test -p herdr-core --lib guidance' and verifying a Core build succeeds with formatted cargo:warning for an over-budget registered source; not executed in this audit.

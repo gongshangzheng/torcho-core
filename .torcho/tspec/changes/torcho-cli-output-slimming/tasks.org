@@ -11,7 +11,7 @@
 :END:
 四个叶子都修改 ~crates/herdr-core/src/cli/orch.rs~，按依赖串行执行。RPC、类型与 schema 不改动，不运行 schema 再生成。
 
-** VERIFY 删除 torcho graph 命令、CLI 渲染与帮助条目
+** DONE 删除 torcho graph 命令、CLI 渲染与帮助条目
 :PROPERTIES:
 :ID: 7fe7d016-9e53-4159-9b81-322cc1673e13
 :HANDLE: torcho-graph-cli
@@ -32,6 +32,25 @@
 :RECORDED_AT: 2026-12-26T15:33:38.816Z
 :END:
 Reconciled against origin/master@b45061a2. Landed in commit d93a85d6: Graph( removed from crates/herdr-core/src/cli/orch.rs, append_graph_hint and CLAIM_SCOPE_NEXT_HINT removed from crates/herdr-core/src/cli/core_sm.rs, HintSurface::Graph removed from crates/herdr-core/src/orchestration/collab/mod.rs; graph.list RPC retained. Tests: crates/herdr-core/tests/cli_output_slimming.rs and tests/orchestration_readiness.rs. Cargo tests not re-run during docs-only reconciliation.
+**** [PASS] 2026-12-26T15:38:47.880Z Independent audit PASS on b45061a2 (reconciled in 282edc9f)
+:PROPERTIES:
+:ID: 2cc09b15-d6c7-48bc-a7a8-af6b8485b1a7
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 7ec88823438eb67f0bf923413b12a90b24a69b24f5b4cb84c5ab6d795f365645
+:RECORDED_AT: 2026-12-26T15:38:47.880Z
+:END:
+Recorder: core-audit-verifier. Verified commit d93a85d6 is an ancestor of b45061a2. Zero matches remain for Graph( in cli/, append_graph_hint/CLAIM_SCOPE_NEXT_HINT in cli/, and HintSurface::Graph in orchestration/collab/. graph.list RPC remains registered and tested in tests/orchestration_readiness.rs and tests/cli_output_slimming.rs (torcho graph demo, torcho graph --help, and torcho --help assertions). Cargo tests not re-run in this audit.
+**** [PASS] 2026-12-26T15:38:49.668Z Accepted by core-audit-verifier
+:PROPERTIES:
+:ID: bda1a871-1228-4aa6-8fe7-f12f53ade8f9
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 7ec88823438eb67f0bf923413b12a90b24a69b24f5b4cb84c5ab6d795f365645
+:RECORDED_AT: 2026-12-26T15:38:49.668Z
+:RECORDER: core-audit-verifier
+:END:
+Accepted by core-audit-verifier after independent verification.
 
 ** TODO 实现 torcho ls 默认关注过滤、--all 与紧凑行
 :PROPERTIES:
@@ -69,14 +88,14 @@ Reconciled against origin/master@b45061a2. Landed in commit d93a85d6: Graph( rem
 *** Criteria
 健康 core 上 ~torcho doctor~ 仅一行摘要，存在屏障与未读表时默认列出两项，加 ~--full~ 输出完整 doctor 记录；~authority list~ 与 ~authority snapshot~ 默认只含异常项与摘要，~--full~ 恢复完整列表与字段；~authority revoke~ 默认显示未知在途效果；~config list~ 默认列出缺失推荐组件、不可读配置与 peers/policy 错误，~--full~ 恢复完整组件与 digest；~config sync~ 默认只列漂移或不可达 peer，~--full~ 给出逐 slot 比较；覆盖 doctor, authority and config print anomalies or one summary by default 的全部场景。
 
-* DOING Wave 2: 提示、手册与帮助用语清理（与 Wave 1 文件互斥，可在 Wave 1 期间并行）
+* DONE Wave 2: 提示、手册与帮助用语清理（与 Wave 1 文件互斥，可在 Wave 1 期间并行）
 :PROPERTIES:
 :ID: 6a400ee9-c518-4b0d-8810-a3016697b02f
 :HANDLE: wave-2-wave-1-wave-1
 :END:
 两个叶子分别负责服务端提示与面向模型的文档，写域不相交。两者都不改 RPC 字段与 schema。
 
-** VERIFY 移除服务端拒绝提示中的 torcho graph 指引
+** DONE 移除服务端拒绝提示中的 torcho graph 指引
 :PROPERTIES:
 :ID: 8b9bd315-172b-42a2-a877-d02fb7858b51
 :HANDLE: torcho-graph
@@ -97,8 +116,27 @@ Reconciled against origin/master@b45061a2. Landed in commit d93a85d6: Graph( rem
 :RECORDED_AT: 2026-12-26T15:33:40.295Z
 :END:
 Reconciled against origin/master@b45061a2. Landed in commit d93a85d6: zero occurrences of 'torcho graph' remain in crates/herdr-core/src/api/orchestration/ (delegate.rs, delegate/modes.rs, batch_dispatch.rs). Tests: crates/herdr-core/tests/orchestration_delegate.rs. Cargo tests not re-run during docs-only reconciliation.
+**** [PASS] 2026-12-26T15:38:51.456Z Independent audit PASS on b45061a2 (reconciled in 282edc9f)
+:PROPERTIES:
+:ID: a809495d-48a5-431d-b86e-743c3fe62e9f
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 8236427edf4eeaa071c90ebedb993f51683e1364150242eb3919e38fc10a4cf2
+:RECORDED_AT: 2026-12-26T15:38:51.456Z
+:END:
+Recorder: core-audit-verifier. Verified commit d93a85d6 is an ancestor of b45061a2. Zero matches for 'torcho graph' remain under crates/herdr-core/src/api/orchestration/. delegate/modes.rs hints name the leaf selector contract and tests/orchestration_delegate.rs asserts !hint.contains("torcho graph") and checks blocking fact hints. Cargo tests not re-run in this audit.
+**** [PASS] 2026-12-26T15:38:53.228Z Accepted by core-audit-verifier
+:PROPERTIES:
+:ID: 69103eb8-f8e3-43bd-8e6b-c6204afd0701
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 8236427edf4eeaa071c90ebedb993f51683e1364150242eb3919e38fc10a4cf2
+:RECORDED_AT: 2026-12-26T15:38:53.228Z
+:RECORDER: core-audit-verifier
+:END:
+Accepted by core-audit-verifier after independent verification.
 
-** VERIFY 更新监督手册、技能文档与边界示例
+** DONE 更新监督手册、技能文档与边界示例
 :PROPERTIES:
 :ID: e25b8374-3089-40f0-8cef-8906523ffcfe
 :HANDLE: e25b8374-3089-40f0-8cef-8906523ffcfe
@@ -119,6 +157,25 @@ Reconciled against origin/master@b45061a2. Landed in commit d93a85d6: zero occur
 :RECORDED_AT: 2026-12-26T15:33:43.117Z
 :END:
 Reconciled against origin/master@b45061a2. Landed in commits d93a85d6, 8dcba0eb, and 4e72e044: zero 'torcho graph' matches remain in crates/herdr-core/src/skill/ and skills/torcho/; --all, --lines, --max-width, --full, and graph.list consumer boundary are documented in crates/herdr-core/src/skill/supervision.md, admission-and-graph.md, and skills/torcho/SKILL.md. Cargo tests not re-run during docs-only reconciliation.
+**** [PASS] 2026-12-26T15:38:54.746Z Independent audit PASS on b45061a2 (reconciled in 282edc9f)
+:PROPERTIES:
+:ID: d06004a9-25e1-4396-9103-bd31ab61e57c
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 0e8278a27dc525531c44a47cd19f8b02da76bf96de720104d23db3516e964424
+:RECORDED_AT: 2026-12-26T15:38:54.746Z
+:END:
+Recorder: core-audit-verifier. Verified commits d93a85d6, 8dcba0eb, and 4e72e044 are ancestors of b45061a2. Zero matches for 'torcho graph' remain in crates/herdr-core/src/skill/ or skills/torcho/. supervision.md, admission-and-graph.md, boundaries.org, and skills/torcho/SKILL.md document ls --all, read --lines/--max-width, doctor/authority/config default summaries with --full, and the graph.list consumer boundary.
+**** [PASS] 2026-12-26T15:38:56.096Z Accepted by core-audit-verifier
+:PROPERTIES:
+:ID: bfb8c203-2672-4ac5-8469-f1864e67c178
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 0e8278a27dc525531c44a47cd19f8b02da76bf96de720104d23db3516e964424
+:RECORDED_AT: 2026-12-26T15:38:56.096Z
+:RECORDER: core-audit-verifier
+:END:
+Accepted by core-audit-verifier after independent verification.
 
 * TODO Wave 3: 帮助用语清理、文档测试与隔离端到端验证
 :PROPERTIES:

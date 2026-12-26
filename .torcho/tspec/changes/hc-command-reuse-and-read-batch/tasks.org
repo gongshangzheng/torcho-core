@@ -24,6 +24,15 @@
 :RECORDED_AT: 2026-12-26T15:33:33.082Z
 :END:
 Reconciled against origin/master@b45061a2. Landed in commit 8b3aa8b6: crates/herdr-core/src/api/orchestration/batch_read.rs (is_original_program check rejecting replaced/recovered/non-local terminals), crates/herdr-core/src/api/orchestration/batch_read/tests.rs, and crates/herdr-core/src/api/terminal_io.rs. Cargo tests not re-run during docs-only reconciliation.
+*** [PARTIAL] 2026-12-26T15:39:15.352Z Kept in VERIFY: missing test for rebinding-during-read scenario on b45061a2
+:PROPERTIES:
+:ID: 815b5abe-0872-4940-81de-d70ae7dddef0
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: 648805612212f31c1755fe3d5ef7325ecdf9668bc9ee83d7ff2b1e81b9ccb8ce
+:RECORDED_AT: 2026-12-26T15:39:15.352Z
+:END:
+Recorder: core-audit-verifier. Reconciled in 282edc9f. Commit 8b3aa8b6 landed on b45061a2. batch_read.rs:run_read_target wires check: Arc<TerminalCheck> into terminal_io::read, and batch_read/tests.rs covers live original, replaced/recovered, and remote scenarios. Gap: no test in batch_read/tests.rs or crates/herdr-core/tests/ exercises 'Scenario: Rebinding during read fails closed' (run disappearing or rebinding while the async terminal read awaits). Cargo tests not re-run in this audit.
 * TODO Verify installed Item 224 read_batch behavior
 :PROPERTIES:
 :ID: hcr00002-0000-4000-8000-000000000002

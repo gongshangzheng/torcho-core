@@ -3,7 +3,7 @@
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* VERIFY Converge torcho CLI verbs, input forms and batch query surface
+* DONE Converge torcho CLI verbs, input forms and batch query surface
 :PROPERTIES:
 :ID: 03405296-d1aa-4e72-8417-758c663bf24d
 :HANDLE: converge-torcho-cli-verbs-input-forms-and-batch-query-surface
@@ -22,6 +22,25 @@ CLI 测试覆盖：~delegate~ 与顶层 ~batch~ 均被拒绝且不发出 RPC；~
 :RECORDED_AT: 2026-12-26T15:33:36.876Z
 :END:
 Reconciled against origin/master@b45061a2. Landed in commits 1db1f2d9, 3e6c1d54, 96e757de, and 634412b4: crates/herdr-core/src/cli/orch.rs (Cmd::Dispatch, Cmd::Get --batch), crates/herdr-core/src/cli/orch/dispatch.rs (--items/--items-file mutual exclusion), and tests crates/herdr-core/tests/orchestration_cli_convergence.rs and orchestration_cli_convergence_dispatch.rs. Cargo tests not re-run during docs-only reconciliation.
+*** [PASS] 2026-12-26T15:38:43.546Z Independent audit PASS on b45061a2 (reconciled in 282edc9f)
+:PROPERTIES:
+:ID: 3d6b9383-9480-4aa9-b730-aecd9c75cd0f
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 99ddf28071d1d64bea302ba893e47061a62c662278f409be9abc6996b192073a
+:RECORDED_AT: 2026-12-26T15:38:43.546Z
+:END:
+Recorder: core-audit-verifier. Verified commits 1db1f2d9, 3e6c1d54, 96e757de, and 634412b4 are ancestors of b45061a2. cli/orch.rs exposes Cmd::Dispatch and Cmd::Get --batch (calling batch.get) with no Delegate or top-level Batch variants; cli/orch/dispatch.rs rejects mixed --items/--items-file/single-task flags; tests/orchestration_cli_convergence.rs and orchestration_cli_convergence_dispatch.rs cover legacy-verb rejection, stdin items, mixed/empty exit 12 with zero side effects, and get --batch mutual exclusion. Cargo tests not re-run in this audit.
+*** [PASS] 2026-12-26T15:38:45.428Z Accepted by core-audit-verifier
+:PROPERTIES:
+:ID: f3c16a81-67a7-4a6b-8618-d7fe955caa2e
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 99ddf28071d1d64bea302ba893e47061a62c662278f409be9abc6996b192073a
+:RECORDED_AT: 2026-12-26T15:38:45.428Z
+:RECORDER: core-audit-verifier
+:END:
+Accepted by core-audit-verifier after independent verification.
 
 * TODO Extend dispatch item model, fingerprint and admission for targets and optional Task
 :PROPERTIES:

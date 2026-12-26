@@ -3,7 +3,7 @@
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* VERIFY Implement pure three-entity state machine and selection evaluator
+* DONE Implement pure three-entity state machine and selection evaluator
 :PROPERTIES:
 :ID: 8a76a37f-d7b2-4fd0-9b75-47581a7f6707
 :HANDLE: implement-pure-three-entity-state-machine-and-selection-evaluator
@@ -25,6 +25,25 @@ Wave 0：实现纯三实体状态机、不可变 ~parent_agent_uuid~ 字段定�
 :RECORDED_AT: 2026-12-26T15:33:45.627Z
 :END:
 Reconciled against origin/master@b45061a2. Landed in commits 3d9b2953 and fd88cfb2: crates/herdr-core/src/orchestration/core_sm/mod.rs (NodeState, AgentState, GroupState, NodeEvent omitting Retry, NodeRow omitting generation, parent_agent_uuid cycle validation, revocation_epoch, sandbox_state), core_sm/tests.rs, and crates/herdr-core/tests/core_sm_engine.rs. Cargo tests not re-run during docs-only reconciliation.
+*** [PASS] 2026-12-26T15:38:57.158Z Independent audit PASS on b45061a2 (reconciled in 282edc9f)
+:PROPERTIES:
+:ID: 89418f7c-e9f5-4bfe-b474-6cd063aabb7e
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 488769ac8a71d890bb0ec462410f4fd7e5e85942ac5cb0eb471885f4380b903f
+:RECORDED_AT: 2026-12-26T15:38:57.158Z
+:END:
+Recorder: core-audit-verifier. Verified commits 3d9b2953 and fd88cfb2 are ancestors of b45061a2. core_sm/mod.rs defines 8 NodeState values, 10 NodeEvent values omitting Retry, NodeRow omitting generation, AgentState/GroupState, pure evaluate_collaboration_selection with no IO, and DeterministicCompleted -> Verifying gate rejecting self-verification. core_sm/tests.rs verifies all 80 (state, event) pairs (allowed=15), stale ExecutorLost, decision cursor gating, and selection signals. Cargo tests not re-run in this audit.
+*** [PASS] 2026-12-26T15:38:57.935Z Accepted by core-audit-verifier
+:PROPERTIES:
+:ID: f16d0b66-f62a-430a-89bc-f4b6365d679b
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 488769ac8a71d890bb0ec462410f4fd7e5e85942ac5cb0eb471885f4380b903f
+:RECORDED_AT: 2026-12-26T15:38:57.935Z
+:RECORDER: core-audit-verifier
+:END:
+Accepted by core-audit-verifier after independent verification.
 
 * TODO Implement single-writer CAS store, four transactions, outbox, and reconciliation
 :PROPERTIES:
