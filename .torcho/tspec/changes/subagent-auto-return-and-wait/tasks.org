@@ -92,7 +92,7 @@ Recorder: core-verify-16. Reviewed commit 27147ee1 (merged at 69c892cb) against 
 :RECORDER: core-verify-16
 :END:
 Accepted by core-verify-16 after independent verification.
-* VERIFY Add opt-in Pi result delivery
+* DONE Add opt-in Pi result delivery
 :PROPERTIES:
 :ID: sar00003-0000-4000-8000-000000000003
 :HANDLE: add-opt-in-pi-result-delivery
@@ -116,3 +116,22 @@ Accepted by core-verify-16 after independent verification.
 :RECORDED_AT: 2026-12-26T18:29:50.968Z
 :END:
 Base commit: 81acbd47 (origin/master). Audited existing ~sar00003~ implementation and confirmed all config enable/disable/ownership checks (~config.rs~, ~config_cli.rs~), managed Pi launch ~--extension~ selection and single fallback hint (~batch_dispatch/stage.rs~, ~role_adapters.rs~, ~batch_dispatch/tests.rs~), and extension contract (~pi-result-extension.mjs~, ~pi_result_extension.rs~) were already landed. Added unit test ~parent_target_accepts_valid_binding_and_rejects_unbound_stale_or_mismatched_parents~ in ~crates/herdr-core/src/api/orchestration/terminal_io.rs~ covering the valid direct parent binding acceptance and rejecting missing caller (~usage~), invalid capability (~denied~), unbound caller terminal (~binding_lost~), mismatched parent (~binding_lost~), and stale/superseded run (~run_not_executing~). Serial verification with ~CARGO_HOME=/Volumes/LEGION_PSSD/toolchain/cargo~ and ~RUSTUP_HOME=/Volumes/LEGION_PSSD/toolchain/rustup~: ~cargo check --locked -p herdr-core --tests~ (pass); ~api::orchestration::terminal_io~ (2/2); ~api::orchestration::batch_dispatch~ (10/10); ~pi_result_extension~ (1/1); ~config_cli pi_result~ (2/2); ~tspec change validate subagent-auto-return-and-wait --strict --no-cache~ (valid). Installed torcho-core current directory untouched.
+*** [PASS] 2026-12-26T18:32:40.814Z Independent verification PASS on 2f2f550a (4f73af82): parent_target binding guards, pi-result config, launch selection, and extension contract
+:PROPERTIES:
+:ID: cdf40646-5355-4dc4-9b2b-ef230828370f
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: fcacc4db1d9b740a2a88a483a3589a7939f4a8e3c4587a77b89c4fe2dab92e23
+:RECORDED_AT: 2026-12-26T18:32:40.814Z
+:END:
+Recorder: core-verify-17. Reviewed commit 4f73af82 (merged at 2f2f550a) against ~sar00003~ Criteria: ~parent_target_accepts_valid_binding_and_rejects_unbound_stale_or_mismatched_parents~ in ~crates/herdr-core/src/api/orchestration/terminal_io.rs~ verifies valid direct parent binding acceptance and re-check, plus rejections for missing caller (~usage~), invalid capability (~denied~), unbound caller terminal (~binding_lost~), mismatched parent (~binding_lost~), and stale/superseded run (~run_not_executing~); ~config_cli~ tests verify idempotent enable/disable/ownership and symlink refusal for ~pi-result~; ~api::orchestration::batch_dispatch~ tests verify explicit ~--extension~ selection without fallback hint when enabled and single fallback hint when missing/disabled; ~pi_result_extension~ verifies settled assistant delivery once. Executed serially with ~CARGO_HOME=/Volumes/LEGION_PSSD/toolchain/cargo~, ~RUSTUP_HOME=/Volumes/LEGION_PSSD/toolchain/rustup~, Zig 0.16.0: ~cargo check --locked -p herdr-core --tests~ (passed); ~api::orchestration::terminal_io~ (2/2); ~api::orchestration::batch_dispatch~ (10/10); ~pi_result_extension~ (1/1); ~config_cli pi_result~ (2/2); ~tspec change validate subagent-auto-return-and-wait --strict --no-cache~ (valid). ~~/.local/share/torcho-core/current~~ was not modified.
+*** [PASS] 2026-12-26T18:32:40.982Z Accepted by core-verify-17
+:PROPERTIES:
+:ID: e38c641c-1d09-465f-8686-3431978e0f3f
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: fcacc4db1d9b740a2a88a483a3589a7939f4a8e3c4587a77b89c4fe2dab92e23
+:RECORDED_AT: 2026-12-26T18:32:40.982Z
+:RECORDER: core-verify-17
+:END:
+Accepted by core-verify-17 after independent verification.
