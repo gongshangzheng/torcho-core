@@ -249,7 +249,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for contributor setup and checks.
 
 ## Fork acknowledgment
 
-Torcho's inner terminal runtime, `herdr-core` (`hc`), is forked from [herdrdev/herdr](https://github.com/herdrdev/herdr). We thank the original authors and keep the upstream source attribution together with [LICENSE](LICENSE) and the third-party notices. Torcho adds the outer orchestration layer described in this repository while retaining the `herdr-core` and `hc` technical names.
+Torcho's inner terminal runtime, `herdr-core` (`hc`), is forked from [herdrdev/herdr-core](https://github.com/herdrdev/herdr-core) (Apache-2.0). We thank the original authors and keep the upstream source attribution together with [LICENSE](LICENSE) and the third-party notices. Torcho adds the outer orchestration layer described in this repository while retaining the `herdr-core` and `hc` technical names.
 
 ## License
 

@@ -529,8 +529,7 @@ pub fn install(paths: &crate::paths::Paths, to: Reach, session: Option<&str>) ->
     let current = std::env::current_exe()
         .and_then(|path| path.canonicalize())
         .map_err(|e| RpcError::internal(format!("cannot find this hc: {e}")))?;
-    let in_bundle = current.ends_with("Torcho Core.app/Contents/MacOS/herdr-core")
-        || current.ends_with("Herdr Core.app/Contents/MacOS/herdr-core");
+    let in_bundle = current.ends_with("Torcho Core.app/Contents/MacOS/herdr-core");
     let bin = if there == here && (bundle || !in_bundle) {
         current
     } else {
@@ -594,14 +593,9 @@ pub fn install(paths: &crate::paths::Paths, to: Reach, session: Option<&str>) ->
 }
 
 fn install_payload(bin: &Path, scratch: &Path) -> Result<(Vec<u8>, bool, Vec<&'static str>), RpcError> {
-    let bundled = bin.ends_with("Torcho Core.app/Contents/MacOS/herdr-core")
-        || bin.ends_with("Herdr Core.app/Contents/MacOS/herdr-core");
+    let bundled = bin.ends_with("Torcho Core.app/Contents/MacOS/herdr-core");
     let (archive, files) = if bundled {
-        let bundle = if bin.ends_with("Torcho Core.app/Contents/MacOS/herdr-core") {
-            "Torcho Core.app"
-        } else {
-            "Herdr Core.app"
-        };
+        let bundle = "Torcho Core.app";
         let root = bin.parent().unwrap().parent().unwrap().parent().unwrap();
         let archive = scratch.join("core-bundle.tar");
         let status = std::process::Command::new("tar")
