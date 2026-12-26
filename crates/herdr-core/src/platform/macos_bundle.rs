@@ -388,6 +388,45 @@ pub fn install(source: &Path, dest: &Path, works: impl Fn(&Path) -> bool) -> io:
     result
 }
 
+pub fn select_core_candidate(exe: &Path) -> (PathBuf, super::core_exe::ExecutableSource) {
+    if is_torcho(exe)
+        && let Some(core) = exe.parent().map(|macos| macos.join("herdr-core"))
+        && core.is_file()
+    {
+        return (core, super::core_exe::ExecutableSource::SiblingCore);
+    }
+    if let Some(root) = bundle(exe) {
+        let base = base_directory(root);
+        let current = base.join("current").join(EXECUTABLE);
+        if current.exists() {
+            return (current, super::core_exe::ExecutableSource::BundleCurrent);
+        }
+    }
+    (exe.to_path_buf(), super::core_exe::ExecutableSource::RunningExe)
+}
+
+pub fn probe_bundle_identity(exe: &Path) -> (Option<String>, Option<String>, bool) {
+    let Some(root) = bundle(exe) else {
+        return (None, None, false);
+    };
+    let actual_bundle_id = Command::new("/usr/bin/codesign")
+        .arg("-dvv")
+        .arg(root)
+        .output()
+        .ok()
+        .and_then(|out| {
+            let text = String::from_utf8_lossy(&out.stderr);
+            signing_info(&text).identifier.map(str::to_string)
+        });
+    let verified = verify(root, true).is_ok();
+    let expected = if verified && actual_bundle_id.as_deref() == Some("dev.herdr.core.test") {
+        "dev.herdr.core.test".to_string()
+    } else {
+        BUNDLE_ID.to_string()
+    };
+    (Some(expected), actual_bundle_id, verified)
+}
+
 pub fn core_executable(exe: &Path) -> PathBuf {
     // `torcho` ships beside the core in the same bundle: a client that starts a
     // core must run `herdr-core`, or its `serve` and `--hc-launchd` are usage errors.

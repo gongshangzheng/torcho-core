@@ -199,6 +199,12 @@ pub(crate) fn core_environment(cmd: &mut std::process::Command, state: &std::pat
 
 #[cfg(target_os = "macos")]
 mod macos_appkit;
+pub mod core_exe;
+pub use core_exe::{
+    ExecutableEvidence, ExecutableProbe, ExecutableSource, ResolveExecutableError, decide_executable,
+    resolve_core_executable,
+};
+
 #[cfg(target_os = "macos")]
 mod macos_bundle;
 #[cfg(target_os = "macos")]

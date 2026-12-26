@@ -233,7 +233,26 @@ fn spawn_with_environment(paths: &Paths, args: &[&str], log: &str, explicit: boo
     let log = paths.state.join(log);
     let exe = EXE.get().cloned().map_or_else(std::env::current_exe, Ok)?;
     let core = args.first() == Some(&"serve");
-    let exe = if core { platform::core_executable(&exe) } else { exe };
+    let exe = if core {
+        let evidence = platform::resolve_core_executable(&exe, None, env!("CARGO_PKG_VERSION"))
+            .map_err(platform::ResolveExecutableError::into_io_error)?;
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&log) {
+            let _ = std::io::Write::write_fmt(
+                &mut file,
+                format_args!(
+                    "core: autostart target={} source={} version={} bundle_id={} inode={}\n",
+                    evidence.path.display(),
+                    evidence.source.name(),
+                    evidence.version,
+                    evidence.bundle_id.as_deref().unwrap_or("none"),
+                    evidence.inode.map(|i| i.to_string()).unwrap_or_else(|| "none".into()),
+                ),
+            );
+        }
+        evidence.path
+    } else {
+        exe
+    };
     let mut cmd = Command::new(exe);
     // Serve validates the handoff again under core.lock. Applying it before spawn keeps
     // the replacement process's initial environment free of caller/agent variables.
