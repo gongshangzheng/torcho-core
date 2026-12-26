@@ -319,32 +319,82 @@ help 行数与字节上限、scope 一句话摘要和叶子例子均成为测试
 在 ~cli/config.rs~ 对接 Torcho Spec 的受信安装方式。使用隔离 HOME、PATH 与真实发行包检验交互配置及非交互入口。发行来源与兼容性依据未确定前，安装验收保持阻塞。
 ** Criteria
 *** Missing tspec is discoverable without installation
+:PROPERTIES:
+:ID: 706b5987-eeb6-4925-b9b4-463b623baaaa
+:SLUG: missing-tspec-discoverable
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Missing tspec is discoverable without installation
 Settlement: machine；Core 独立安装及只读查询均不安装 ~tspec~，列表提供启用入口且不列旧侧边栏。
 *** Explicit selection installs and reuses a compatible tspec
+:PROPERTIES:
+:ID: 3ed20bcb-0e36-4e4f-9f67-5b366bac92af
+:SLUG: explicit-tspec-install-reuse
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Explicit selection installs and reuses a compatible tspec
 Settlement: machine；两入口交替启用，验证版本、只读图接口、安装复用和项目目录不变。
 *** Unverified packages and incompatible installations are not substituted
+:PROPERTIES:
+:ID: 15bddcc0-f134-4350-b7fd-3eac16b0d102
+:SLUG: reject-unverified-tspec
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Unverified packages and incompatible installations are not substituted
 Settlement: machine；逐项验证来源、完整性、PATH 和版本错误；外部安装在启用失败和禁用后保持不变。
 *** Skill contains only responsibility start entry and drill-down
+:PROPERTIES:
+:ID: fc440a92-ac30-4417-95df-40b78468db41
+:SLUG: skill-minimal-entry
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Skill contains only responsibility start entry and drill-down
 Settlement: verifier；样稿不内嵌命令清单、flag 表或 UUID 示例。
 *** Instruction keys work offline without Change or Core
+:PROPERTIES:
+:ID: 717e77d6-9f25-4517-b567-6061bd8262e9
+:SLUG: instruction-keys-offline
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Instruction keys work offline without Change or Core
 Settlement: machine；torcho 10 个与 hc 6 个键离线可查。
-*** 页面查询与引用隔离
-验证 ~Scenario: Instruction descriptions and content stay separate~、~Scenario: Reject invalid instruction sources and queries~。核对两端的正文、目录、引用与参数错误。
+*** Criterion
+:PROPERTIES:
+:ID: fed637c7-eab3-4d6f-a970-d1f8a0c7369f
+:SLUG: instruction-query-isolation
+:VERIFIER: intelligence
+:END:
+页面查询与引用隔离：验证 ~Scenario: Instruction descriptions and content stay separate~、~Scenario: Reject invalid instruction sources and queries~。核对两端的正文、目录、引用与参数错误。
 *** Unknown key returns bounded hints without full fallback
+:PROPERTIES:
+:ID: 7c3ec660-e084-4b56-84fd-31e3ca5bbd7b
+:SLUG: unknown-key-bounded-hints
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Unknown key returns bounded hints without full fallback
 Settlement: machine；未知键返回相近键与退出码，无 ~--full~。
 *** Guidance budget checks whole text in Chinese and English
+:PROPERTIES:
+:ID: c741fcda-05ad-46f4-88f1-2bd72329770d
+:SLUG: guidance-budget-bilingual
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Guidance budget checks whole text in Chinese and English
 Settlement: machine；CJK 汉字 + 非汉字空白词只告警不截断。
 *** One Skill source installs verifies and cleans managed orphans
+:PROPERTIES:
+:ID: ded845d6-cfa6-4d31-8e1f-bdcf5892bd96
+:SLUG: skill-single-source-install
+:VERIFIER: intelligence
+:END:
 对应 Scenario: One Skill source installs verifies and cleans managed orphans
 Settlement: machine；manifest SHA-256 检查缺、篡改与多出受管文件。
 *** Guidance routes worktree files only through torcho file
+:PROPERTIES:
+:ID: e67938bb-009d-40ae-b6b0-eed16112f1a4
+:SLUG: guidance-worktree-file-route
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Guidance routes worktree files only through torcho file
 Settlement: verifier；Agent 指引不推荐裸 ~hc~，hc 指引面向人类。
 ~instructions~ 不得读取 ~.torcho/tspec~、连接 socket 或写配置；安装验收只写隔离 home/目录，逐文件比对 SHA-256，篡改、缺文件和多出的受管文件均须被检查拒绝；测试断言 Torcho 指引不推荐裸 ~hc~ 而 ~hc instructions~ 标注人类运维。
