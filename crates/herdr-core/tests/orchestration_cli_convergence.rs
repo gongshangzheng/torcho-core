@@ -1166,3 +1166,117 @@ fn auto_return_wait_timeout_late_result_and_restart_do_not_duplicate() {
     let _ = s.json(&["kill", "--force", &terminal]);
 }
 
+#[test]
+fn launch_observation_rejects_old_generation_wrong_label_and_preserves_timeout_and_eintr() {
+    use herdr_core::terminals::{LaunchObservation, LaunchOutcome, LaunchRecord, LaunchTarget, Observed};
+    use std::collections::BTreeMap;
+
+    let s = session_stopped();
+    start(&s);
+
+    // Launch a real retained isolated terminal so we verify its live generation cannot
+    // satisfy a new request targeting a different holder/generation or label.
+    let old_term = s.json(&["run", "--bg", "--label", "space=ws-1", "--label", "label=old", "--", "sh", "-c", "sleep 60"]);
+    let old_addr = old_term["address"].as_str().expect("old address").to_string();
+    let old_pid = common::get(&s, &old_addr)["pid"].as_u64().map(|p| p as u32);
+    assert!(old_pid.is_some(), "retained terminal exposes observed pid");
+
+    let status = s.json(&["server", "status"]);
+    let core_id = status["core"]["id"].as_str().expect("core id").to_string();
+    let core_name = status["core"]["name"].as_str().expect("core name").to_string();
+    let holder_instance = status["holder"]["instance"].as_str().expect("holder instance").to_string();
+
+    let expected_labels = BTreeMap::from([("space".to_string(), "ws-1".to_string()), ("label".to_string(), "new".to_string())]);
+    let target = LaunchTarget {
+        request_id: "req-tlt-e2e".into(),
+        address: old_addr.clone(),
+        labels: expected_labels.clone(),
+        parent: None,
+        holder: "new-holder-gen".into(),
+    };
+    let mut record = LaunchRecord::new(target.clone());
+    record.machine = Some(core_name);
+    record.core_instance = Some(core_id);
+
+    // Scenario: A previous process / wrong label cannot prove a new launch.
+    let old_obs = LaunchObservation {
+        observation_id: "obs-old-gen".into(),
+        address: old_addr.clone(),
+        labels: BTreeMap::from([("space".to_string(), "ws-1".to_string()), ("label".to_string(), "old".to_string())]),
+        parent: None,
+        snapshot: true,
+        holder: holder_instance.clone(),
+        pid: old_pid,
+    };
+    assert_eq!(record.label_mismatch(&old_obs), vec![("label".into(), "new".into(), Some("old".into()))]);
+    assert_eq!(record.observe(old_obs), Observed::Unproven);
+    assert_eq!(record.outcome, None);
+    assert_eq!(record.observations.len(), 1);
+
+    // Scenario: Timeout does not invent an address; late launch appends to separate history once.
+    assert!(record.settle_with_evidence(
+        LaunchOutcome::Timeout,
+        Some("placement deadline expired".into()),
+        Some("timer".into()),
+        Some(1500),
+    ));
+    let late_obs = LaunchObservation {
+        observation_id: "obs-late-match".into(),
+        address: old_addr.clone(),
+        labels: expected_labels.clone(),
+        parent: None,
+        snapshot: true,
+        holder: "new-holder-gen".into(),
+        pid: old_pid,
+    };
+    assert_eq!(record.observe(late_obs.clone()), Observed::Late);
+    assert_eq!(record.observe(late_obs), Observed::Duplicate);
+    assert_eq!(record.outcome, Some(LaunchOutcome::Timeout));
+    assert_eq!(record.observations.len(), 1);
+    assert_eq!(record.late_observations.len(), 1);
+
+    // Scenario: Round-trip persisted record and verify EINTR boundary stays unknown/timeout.
+    let saved = serde_json::to_vec(&record).unwrap();
+    let reloaded: LaunchRecord = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(reloaded, record);
+
+    let mut eintr_unknown = LaunchRecord::new(target.clone());
+    assert!(eintr_unknown.settle_storage_interrupt("snapshot_write", false, 320));
+    assert_eq!(eintr_unknown.outcome, Some(LaunchOutcome::Unknown));
+    assert_eq!(eintr_unknown.error_source.as_deref(), Some("external_storage_eintr"));
+
+    let mut eintr_timeout = LaunchRecord::new(target);
+    assert!(eintr_timeout.settle_storage_interrupt("snapshot_read", true, 5000));
+    assert_eq!(eintr_timeout.outcome, Some(LaunchOutcome::Timeout));
+    assert_eq!(eintr_timeout.error_source.as_deref(), Some("external_storage_eintr"));
+
+    // Confirm real matching observation against a second terminal proves placement.
+    let new_term = s.json(&["run", "--bg", "--label", "space=ws-1", "--label", "label=placed", "--", "sh", "-c", "sleep 60"]);
+    let new_addr = new_term["address"].as_str().expect("new address").to_string();
+    let new_pid = common::get(&s, &new_addr)["pid"].as_u64().map(|p| p as u32);
+    let placed_labels = BTreeMap::from([("space".to_string(), "ws-1".to_string()), ("label".to_string(), "placed".to_string())]);
+    let mut live_record = LaunchRecord::new(LaunchTarget {
+        request_id: "req-tlt-placed".into(),
+        address: new_addr.clone(),
+        labels: placed_labels.clone(),
+        parent: None,
+        holder: holder_instance.clone(),
+    });
+    assert_eq!(
+        live_record.observe(LaunchObservation {
+            observation_id: "obs-placed".into(),
+            address: new_addr.clone(),
+            labels: placed_labels,
+            parent: None,
+            snapshot: true,
+            holder: holder_instance,
+            pid: new_pid,
+        }),
+        Observed::Placement
+    );
+    assert_eq!(live_record.outcome, Some(LaunchOutcome::Launched));
+
+    let _ = s.json(&["kill", "--force", &old_addr]);
+    let _ = s.json(&["kill", "--force", &new_addr]);
+}
+
