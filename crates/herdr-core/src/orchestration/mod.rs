@@ -37,11 +37,13 @@ pub mod roles;
 pub mod run;
 pub mod sandbox;
 pub mod session_ops;
+pub mod session_root;
 pub mod swarm;
 pub mod tspec_decision;
 pub mod types;
 pub mod verify_state;
 pub mod workspace;
+pub mod write_scope;
 
 use std::io;
 use std::path::Path;
