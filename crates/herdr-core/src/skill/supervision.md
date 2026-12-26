@@ -7,8 +7,10 @@ description: "Use torcho for supervised multi-agent state-machine actions: deleg
 
 Use `torcho <command> --help` for full CLI options. One command sends one API
 request; `--json` emits machine output (errors write one JSON line on stderr).
-Missing arguments exit `2` (`usage`); pre-RPC dispatch refusals exit `12`
-(`invalid_params`). `--help` and `--version` exit `0`; arguments after `--`
+Missing arguments and unknown `--harness` exit `2` (`usage` / `unknown_harness`,
+`field: "harness"`); other pre-RPC dispatch refusals exit `12` (`invalid_params`).
+Core unavailable exits `5` (`unavailable`); unknown internal errors map to
+`internal_error` (`1`). `--help` and `--version` exit `0`; arguments after `--`
 belong to the program. Use `hc --skill` for ordinary terminals and
 `torcho --skill` for this guide.
 

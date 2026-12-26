@@ -5,23 +5,23 @@
 
 ** Requirement: JSON mode has one typed error object
 
-显式 ~--json~ 的用法、业务和系统错误 SHALL 在 stdout 返回单个 JSON 对象，字段为闭集 ~code~、人类 ~message~、可选 ~field~ 与 ~next~。MUST NOT 输出多个 JSON 文档、嵌套帮助或未登记错误形状。
+~torcho~ 在显式 ~--json~ 下的用法、业务和系统错误 SHALL 在 stderr 返回单个 JSON 行，stdout 为空。普通错误形状为 ~{"error": {"kind", "message", "hint", "field"?}}~；~dispatch~ 拒绝保留 ~{"status": "refused", "request_id"?: ..., "error": {"kind", "message", "hint", "field"?}}~。~kind~ MUST 来自闭集 ~DiagnosticCode~；未知或 ~internal~ 错误映射为 ~internal_error~。MUST NOT 输出多个 JSON 文档、嵌套帮助或堆栈。
 
 *** Scenario: Parameter rejection is machine stable
 
 - *WHEN* ~--json~ 调用传入未知 harness
-- *THEN* stdout 恰有一个对象，~code=unknown_harness~，~field~ 指向参数；退出码稳定
+- *THEN* stdout 为空，stderr 恰有一个 JSON 行，~error.kind=unknown_harness~，~error.field=harness~，退出码为 ~2~
 
 *** Scenario: System failure is not a second format
 
-- *WHEN* RPC 返回不可用
-- *THEN* JSON 对象 ~code=runtime_unavailable~；无第二个 JSON、帮助块或堆栈
+- *WHEN* Core 不可用
+- *THEN* stdout 为空，stderr 恰有一个 JSON 行，~error.kind=unavailable~，退出码为 ~5~，无第二个 JSON、帮助块或堆栈
 
 ** Requirement: Plain mode separates result and diagnosis
 
-普通模式 SHALL 将结果写 stdout、一句话诊断写 stderr，并对成功、业务拒绝、用法错误和系统错误使用稳定退出码。帮助 MUST NOT 被自动追加。
+~torcho~ 普通模式 SHALL 将结果写 stdout、诊断写 stderr（~error:~ 加可选 ~hint:~，至多两行，单行压缩），并对成功、业务拒绝、用法错误和系统错误使用稳定退出码。帮助 MUST NOT 被自动追加。
 
 *** Scenario: Human rejection is actionable
 
-- *WHEN* 缺少 ~program~
-- *THEN* stdout 为空，stderr 一句指出缺失字段和修复动作，退出码为用法错误
+- *WHEN* 缺少 ~program~ 或传入非法参数
+- *THEN* stdout 为空，stderr 最多两行指出问题与修复动作，退出码稳定（缺少 ~program~ 等 pre-RPC dispatch 拒绝为 ~12~，用法或 ~unknown_harness~ 为 ~2~）

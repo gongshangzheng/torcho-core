@@ -333,6 +333,24 @@ fn report_cli_is_absent_and_plain_errors_differ_from_json_errors() {
     assert_eq!(dispatch_value["status"], "refused");
     assert_eq!(dispatch_value["error"]["kind"], "invalid_params");
 
+    let harness_args = ["dispatch", "/repo", "req-bad-harness", "--task", "direct:x", "--harness", "claude"];
+    assert_plain_error(&torcho(&s, &harness_args), 2, "unsupported harness");
+    let mut harness_json_args = vec!["--json"];
+    harness_json_args.extend_from_slice(&harness_args);
+    let harness_json = torcho(&s, &harness_json_args);
+    assert_eq!(harness_json.status.code(), Some(2), "stderr={}", String::from_utf8_lossy(&harness_json.stderr));
+    assert!(harness_json.stdout.is_empty(), "errors never write stdout");
+    let harness_text = std::str::from_utf8(&harness_json.stderr).expect("utf8 stderr");
+    assert_eq!(harness_text.lines().count(), 1, "single JSON stderr line: {harness_text:?}");
+    let harness_value: Value = serde_json::from_str(harness_text).expect("harness refusal JSON");
+    assert_eq!(harness_value["status"], "refused", "{harness_value}");
+    assert_eq!(harness_value["error"]["kind"], "unknown_harness", "{harness_value}");
+    assert_eq!(harness_value["error"]["field"], "harness", "{harness_value}");
+    assert!(harness_value["error"]["hint"].as_str().is_some_and(|h| h.contains("--harness codex")));
+
+    let usage_json = torcho(&s, &["--json", "group", "create"]);
+    assert_json_error(&usage_json, 2, "usage", "required");
+
     let group_args = ["group", "create", "--group", "g1", "--mode", "bogus", "--owner", "me"];
     assert_plain_error(&torcho(&s, &group_args), 6, "unknown group mode");
     let mut group_json_args = vec!["--json"];
@@ -343,6 +361,9 @@ fn report_cli_is_absent_and_plain_errors_differ_from_json_errors() {
     std::fs::create_dir_all(&state_dir).expect("state parent");
     std::fs::write(state_dir.join("test"), b"not a directory").expect("block state dir");
     assert_plain_error(&torcho(&s, &["ls"]), 5, "cannot start core");
-    assert_json_error(&torcho(&s, &["--json", "ls"]), 5, "unavailable", "cannot start core");
+    let unavailable = torcho(&s, &["--json", "ls"]);
+    assert_json_error(&unavailable, 5, "unavailable", "cannot start core");
+    let unavailable_stderr = String::from_utf8_lossy(&unavailable.stderr);
+    assert!(!unavailable_stderr.contains("Usage:") && !unavailable_stderr.contains("stack backtrace"));
     std::fs::remove_file(state_dir.join("test")).expect("clean block file");
 }

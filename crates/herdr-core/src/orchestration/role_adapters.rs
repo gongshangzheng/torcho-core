@@ -80,8 +80,11 @@ pub fn launch_argv(harness: &str, model: Option<&str>, effort: Option<&str>) -> 
         "codex" => ("codex", CODEX_EFFORTS),
         "pi" => ("pi", PI_EFFORTS),
         other => {
-            return Err(RpcError::invalid_params(format!("unsupported harness {other:?}"))
-                .with_hint("pass --harness codex or --harness pi"));
+            return Err(RpcError::new(
+                "unknown_harness",
+                format!("unsupported harness {other:?}"),
+                "pass --harness codex or --harness pi",
+            ));
         }
     };
     let mut argv = vec![program.to_string()];
