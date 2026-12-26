@@ -488,8 +488,9 @@ fn direct_delegate_runs_without_openspec_and_covers_lifecycle_handover_and_audit
     let repo_text = repo.display().to_string();
     let cli_args = [
         "--json",
-        "delegate",
+        "dispatch",
         &repo_text,
+        "check-readme",
         "--direct",
         "--task-id",
         "check-readme",
@@ -523,18 +524,11 @@ fn direct_delegate_runs_without_openspec_and_covers_lifecycle_handover_and_audit
         }
         std::thread::sleep(Duration::from_secs(2));
     };
-    let run1 = &created["run"];
-    let run1_id = run1["run_id"].as_str().expect("run id").to_string();
-    assert_eq!(run1["state"], "active", "{created}");
-    assert_eq!(run1["source"], "direct", "{run1}");
-    assert_eq!(run1["task_id"], "check-readme", "{run1}");
-    assert_eq!(run1["title"], "Check README", "{run1}");
-    assert_eq!(run1["change"], "");
-    assert_eq!(run1["leaf"], "check-readme");
-    assert_eq!(run1["claim"]["scope"], "proven", "{run1}");
-    assert_eq!(run1["claim"]["files"], json!(["README.md"]));
-    assert_eq!(run1["claim"]["resources"], json!(["docs"]));
-    assert!(run1["claim"].get("position").is_none(), "{run1}");
+    let item = &created["items"][0];
+    let run1_id = item["run_uuid"].as_str().expect("run uuid").to_string();
+    let workspace_id = item["worktree_uuid"].as_str().expect("worktree uuid").to_string();
+    assert_eq!(created["outcome"], "committed", "{created}");
+    assert_eq!(item["state"], "started", "{created}");
 
     let mut conn = s.connect();
     let workspaces = rpc(&mut conn, "workspace.list", json!({}));
@@ -542,14 +536,14 @@ fn direct_delegate_runs_without_openspec_and_covers_lifecycle_handover_and_audit
         .as_array()
         .unwrap()
         .iter()
-        .find(|w| w["workspace_id"] == created["workspace_id"])
+        .find(|w| w["workspace_id"] == workspace_id)
         .cloned()
         .expect("run workspace is recorded");
     let ws_path = PathBuf::from(ws["path"].as_str().expect("workspace path"));
     assert!(ws_path.is_dir(), "worktree exists: {}", ws_path.display());
     assert_ne!(ws_path, repo, "run uses a separate worktree");
     let ws_name = ws["name"].as_str().expect("workspace name");
-    assert!(ws_name.starts_with("run-"), "workspace keeps the short id name: {ws}");
+    assert!(ws_name.starts_with("new-"), "workspace keeps the short id name: {ws}");
     assert_eq!(
         ws_path.canonicalize().unwrap(),
         worktree_root.canonicalize().unwrap().join("repo").join(ws_name),
@@ -557,8 +551,7 @@ fn direct_delegate_runs_without_openspec_and_covers_lifecycle_handover_and_audit
         ws_path.display()
     );
     assert!(ws["branch"].as_str().is_some_and(|b| b.starts_with("torcho/")), "{ws}");
-    let run_now = run_state(&s, &run1_id);
-    assert!(run_now == "active" || run_now == "verifying", "first run executes: {run_now}");
+    assert_eq!(run_state(&s, &run1_id), "active", "first run executes");
 
     let got = torcho_json(&s, &["--json", "get", &run1_id, "--full"]);
     let got = &got["full"];
@@ -574,10 +567,9 @@ fn direct_delegate_runs_without_openspec_and_covers_lifecycle_handover_and_audit
         .find(|r| r["run_id"] == run1_id)
         .cloned()
         .unwrap_or_else(|| panic!("run is listed: {listed}"));
-    assert_eq!(listed_run["source"], "direct", "{listed_run}");
-    assert_eq!(listed_run["task_id"], "check-readme");
-    assert_eq!(listed_run["title"], "Check README");
-    assert_eq!(listed_run["claim"]["resources"], json!(["docs"]));
+    assert_eq!(listed_run["type"], "executor", "{listed_run}");
+    assert_eq!(listed_run["state"], "active", "{listed_run}");
+    assert_eq!(listed_run["title"], "Check README", "{listed_run}");
     assert!(worktree_root.is_dir(), "worktree root holds the created worktree");
 
     wait_state(&s, &run1_id, &["verifying", "completed"], Duration::from_secs(30));

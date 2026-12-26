@@ -96,13 +96,14 @@ fn kill_and_settle(conn: &mut Conn, run_id: &str) {
 }
 
 fn stored_run(s: &Session, run_id: &str) -> Value {
-    let file = std::fs::read(s.root.join("state/herdr-core/test/orchestration/runs.json")).expect("runs file");
+    let file =
+        std::fs::read(s.root.join("state/herdr-core/test/orchestration/core-state.json")).expect("core-state file");
     let doc: Value = serde_json::from_slice(&file).expect("runs json");
     doc["runs"]
-        .as_array()
-        .expect("runs array")
-        .iter()
-        .find(|run| run["run_id"] == run_id)
+        .as_object()
+        .expect("runs object")
+        .values()
+        .find(|run| run["run_uuid"] == run_id)
         .unwrap_or_else(|| panic!("run {run_id} missing from {doc}"))
         .clone()
 }
@@ -168,13 +169,12 @@ fn eight_legal_roles_admit_with_work_role_and_permission() {
             assert!(ls.status.success(), "torcho ls failed: {}", String::from_utf8_lossy(&ls.stderr));
             let listed: Value = serde_json::from_slice(&ls.stdout).expect("ls json");
             let row = listed["runs"].as_array().unwrap().iter().find(|run| run["run_id"] == run_id).unwrap();
-            assert_eq!(row["work_role"], role_word, "{listed}");
-            assert_eq!(row["role"], permission, "{listed}");
-            let get = torcho(&s, &["--json", "get", run_id]);
+            assert_eq!(row["type"], role_word, "{listed}");
+            let get = torcho(&s, &["--json", "get", run_id, "--full"]);
             assert!(get.status.success(), "torcho get failed: {}", String::from_utf8_lossy(&get.stderr));
             let got: Value = serde_json::from_slice(&get.stdout).expect("get json");
-            assert_eq!(got["work_role"], role_word, "{got}");
-            assert_eq!(got["role"], permission, "{got}");
+            assert_eq!(got["full"]["work_role"], role_word, "{got}");
+            assert_eq!(got["full"]["role"], permission, "{got}");
         }
         kill_and_settle(&mut conn, run_id);
     }
@@ -321,9 +321,10 @@ fn invalid_profiles_fail_closed_without_run_workspace_terminal_or_lease() {
 fn current_runs_json_reports_work_role_and_cli_exposes_fields() {
     let s = session();
     seed(&s, "executing", &[]);
-    let runs_file = s.root.join("state/herdr-core/test/orchestration/runs.json");
-    let before: Value = serde_json::from_slice(&std::fs::read(&runs_file).expect("runs file")).expect("json");
-    assert_eq!(before["runs"][0]["work_role"], "coordinator", "stored work_role: {}", before["runs"][0]);
+    let state_file = s.root.join("state/herdr-core/test/orchestration/core-state.json");
+    let before: Value = serde_json::from_slice(&std::fs::read(&state_file).expect("core-state file")).expect("json");
+    let before_row = before["runs"].as_object().expect("runs object").values().next().expect("run");
+    assert_eq!(before_row["work_role"], "coordinator", "stored work_role: {before_row}");
     let mut conn = long_conn(&s);
     let got = conn.call(400, "run.get", json!({"run_id": "run1", "attempt": 1}));
     assert_eq!(got["result"]["work_role"], "coordinator", "{got}");
@@ -334,13 +335,12 @@ fn current_runs_json_reports_work_role_and_cli_exposes_fields() {
     assert!(ls.status.success(), "torcho ls failed: {}", String::from_utf8_lossy(&ls.stderr));
     let listed: Value = serde_json::from_slice(&ls.stdout).expect("ls json");
     let row = listed["runs"].as_array().unwrap().iter().find(|run| run["run_id"] == "run1").unwrap();
-    assert_eq!(row["work_role"], "coordinator", "{listed}");
-    assert_eq!(row["role"], "coordinator", "{listed}");
-    let get = torcho(&s, &["--json", "get", "run1"]);
+    assert_eq!(row["type"], "coordinator", "{listed}");
+    let get = torcho(&s, &["--json", "get", "run1", "--full"]);
     assert!(get.status.success(), "torcho get failed: {}", String::from_utf8_lossy(&get.stderr));
     let view: Value = serde_json::from_slice(&get.stdout).expect("get json");
-    assert_eq!(view["work_role"], "coordinator", "{view}");
-    assert_eq!(view["role"], "coordinator", "{view}");
+    assert_eq!(view["full"]["work_role"], "coordinator", "{view}");
+    assert_eq!(view["full"]["role"], "coordinator", "{view}");
 }
 
 #[test]
@@ -348,15 +348,23 @@ fn runs_json_without_work_role_is_unreadable() {
     let s = session_stopped();
     seed(&s, "executing", &[]);
     let _ = s.json(&["server", "stop"]);
-    let runs_file = s.root.join("state/herdr-core/test/orchestration/runs.json");
-    let mut doc: Value = serde_json::from_slice(&std::fs::read(&runs_file).expect("runs file")).expect("json");
-    doc["runs"][0].as_object_mut().expect("run row").remove("work_role");
-    common::orchestration::write_runs(&runs_file, doc["runs"].as_array().unwrap()).unwrap();
+    let state_file = s.root.join("state/herdr-core/test/orchestration/core-state.json");
+    let mut doc: Value = serde_json::from_slice(&std::fs::read(&state_file).expect("core-state file")).expect("json");
+    doc["runs"]
+        .as_object_mut()
+        .expect("runs object")
+        .values_mut()
+        .next()
+        .expect("run")
+        .as_object_mut()
+        .expect("run row")
+        .remove("work_role");
+    std::fs::write(&state_file, serde_json::to_vec_pretty(&doc).expect("serialize core-state")).expect("write core-state");
     start(&s);
     let status = s.json(&["server", "status"]);
     let unreadable = status["torcho_unreadable_tables"].as_array().cloned().unwrap_or_default();
     assert!(
-        unreadable.iter().any(|why| why.as_str().is_some_and(|why| why.contains("no work_role"))),
+        unreadable.iter().any(|why| why.as_str().is_some_and(|why| why.contains("missing required work_role"))),
         "missing work_role must reject the file: {status}"
     );
 }
@@ -365,7 +373,13 @@ fn core_node(s: &Session, node_uuid: &str) -> Value {
     let bytes =
         std::fs::read(s.root.join("state/herdr-core/test/orchestration/core-state.json")).expect("core-state.json");
     let doc: Value = serde_json::from_slice(&bytes).expect("core-state json");
-    doc["nodes"][node_uuid].clone()
+    let run = doc["runs"]
+        .as_object()
+        .expect("runs object")
+        .values()
+        .find(|run| run["run_uuid"] == node_uuid)
+        .unwrap_or_else(|| panic!("run {node_uuid} missing from {doc}"));
+    doc["nodes"][run["node_uuid"].as_str().expect("node uuid")].clone()
 }
 
 #[test]
@@ -389,11 +403,12 @@ fn delegated_nodes_record_code_writers_and_refuse_self_signoff() {
         let result = delegate_ok(&mut conn, 700 + index as u64, &repo, &leaf, Some(role_word));
         let run_id = result["run"]["run_id"].as_str().expect("run id");
         let node = core_node(&s, run_id);
+        let agent_uuid = stored_run(&s, run_id)["agent_uuid"].as_str().expect("agent uuid").to_string();
         let writers: Vec<&str> = node["code_writers"]
             .as_array()
             .map(|set| set.iter().filter_map(Value::as_str).collect())
             .unwrap_or_default();
-        let expected: Vec<&str> = if writes_code { vec![run_id] } else { Vec::new() };
+        let expected: Vec<&str> = if writes_code { vec![agent_uuid.as_str()] } else { Vec::new() };
         assert_eq!(writers, expected, "role {role_word} code writers: {node}");
 
         let mut row: NodeRow = serde_json::from_value(node).expect("node row");
@@ -401,7 +416,7 @@ fn delegated_nodes_record_code_writers_and_refuse_self_signoff() {
         let signed = apply_node_event(
             &mut row,
             NodeEvent::VerificationPassed,
-            &NodeTransitionContext { actor_agent_uuid: Some(run_id.to_string()), ..Default::default() },
+            &NodeTransitionContext { actor_agent_uuid: Some(agent_uuid), ..Default::default() },
         );
         if writes_code {
             let denied = signed.expect_err("the recorded code writer cannot sign its own node");

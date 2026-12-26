@@ -80,6 +80,7 @@ fn digest(identifier: &str, cert: Option<&str>, data: &[u8]) -> String {
 }
 
 #[cfg(target_os = "macos")]
+#[allow(dead_code)]
 pub fn cache_digest(source: &Path, identifier: &str) -> String {
     let data = std::fs::read(source).unwrap();
     digest(identifier, signing_cert(&signing_identity()).as_deref(), &data)
@@ -109,6 +110,7 @@ pub fn lease_path(dir: &Path, pid: u32, (start_sec, start_usec): (u64, u64)) -> 
 }
 
 #[cfg(target_os = "macos")]
+#[allow(dead_code)]
 pub fn current_lease(dir: &Path) -> PathBuf {
     lease_path(dir, std::process::id(), current_process_start())
 }

@@ -1001,10 +1001,12 @@ fn validate_dispatch_items(items: Vec<Value>, label: &str) -> Result<Vec<Value>,
             task.normalize()
                 .map_err(|error| RpcError::invalid_params(format!("invalid dispatch task: {}", error.message)))?;
         }
-        parsed
-            .overrides
-            .normalize(&label_for_item)
-            .map_err(|error| RpcError::invalid_params(format!("invalid dispatch overrides: {}", error.message)))?;
+        parsed.overrides.normalize(&label_for_item).map_err(|mut error| {
+            let hint = error.hint;
+            error.message = format!("invalid dispatch overrides: {}", error.message);
+            error.hint = hint;
+            error
+        })?;
         if let Some(prompt) = parsed.prompt.as_deref()
             && prompt.trim().is_empty()
         {
