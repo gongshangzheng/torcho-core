@@ -8436,6 +8436,161 @@
       }
     },
     {
+      "description": "Assign a unique space-scoped terminal label bound to a canonical local terminal identity.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "label_taken"
+          },
+          "message": "label_taken"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "forbidden"
+          },
+          "message": "forbidden"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "denied"
+          },
+          "message": "denied"
+        }
+      ],
+      "name": "terminal.label_assign",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Desired label; omit to generate from the permanent terminal address.",
+          "name": "label",
+          "required": false,
+          "schema": {
+            "description": "Desired label; omit to generate from the permanent terminal address.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Optional owning principal required to update this label later.",
+          "name": "owner",
+          "required": false,
+          "schema": {
+            "description": "Optional owning principal required to update this label later.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Origin of this label assignment.",
+          "name": "source",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/LabelSource",
+            "description": "Origin of this label assignment."
+          }
+        },
+        {
+          "description": "Space scoping label uniqueness.",
+          "name": "space",
+          "required": true,
+          "schema": {
+            "description": "Space scoping label uniqueness.",
+            "type": "string"
+          }
+        },
+        {
+          "description": "Canonical local terminal identity (`t7`); labels are rejected.",
+          "name": "terminal",
+          "required": true,
+          "schema": {
+            "description": "Canonical local terminal identity (`t7`); labels are rejected.",
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/TerminalLabel"
+        }
+      }
+    },
+    {
+      "description": "Resolve a live terminal's bound label within a space; deleted or finished terminals return not_found.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "denied"
+          },
+          "message": "denied"
+        }
+      ],
+      "name": "terminal.label_resolve",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Bound label to resolve to a live terminal identity.",
+          "name": "label",
+          "required": true,
+          "schema": {
+            "description": "Bound label to resolve to a live terminal identity.",
+            "type": "string"
+          }
+        },
+        {
+          "description": "Space scoping label uniqueness.",
+          "name": "space",
+          "required": true,
+          "schema": {
+            "description": "Space scoping label uniqueness.",
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/TerminalLabel"
+        }
+      }
+    },
+    {
       "description": "The screen plus `lines` of history as text, live or finished.",
       "errors": [
         {

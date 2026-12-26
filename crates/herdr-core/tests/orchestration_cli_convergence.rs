@@ -894,3 +894,174 @@ fn partial_batch_exposes_bound_facts_and_replays_committed_truth() {
     let _ = s.json(&["kill", "--force", &holder_terminal]);
 }
 
+#[test]
+fn terminal_labels_enforce_uniqueness_spaces_deletion_and_unified_views() {
+    let s = session_stopped();
+    let repo = scratch_repo_with_tspec(&s.root);
+    start(&s);
+    let repo_s = repo.display().to_string();
+
+    let t1 = s.json(&["run", "--bg", "--", "sh", "-c", "sleep 60"])["address"]
+        .as_str()
+        .expect("t1 address")
+        .to_string();
+    let t2 = s.json(&["run", "--bg", "--", "sh", "-c", "sleep 60"])["address"]
+        .as_str()
+        .expect("t2 address")
+        .to_string();
+
+    let mut conn = s.connect();
+    let mut seq = 1u64;
+    let mut rpc = |method: &str, params: Value| {
+        let id = seq;
+        seq += 1;
+        conn.call(id, method, params)
+    };
+    let assigned = rpc(
+        "terminal.label_assign",
+        json!({
+            "terminal": t1,
+            "space": "ws-1",
+            "label": "planner-1",
+            "source": "workspace",
+            "owner": "owner-a"
+        }),
+    );
+    assert_eq!(assigned["result"]["terminal_id"], t1, "{assigned}");
+    assert_eq!(assigned["result"]["label"], "planner-1", "{assigned}");
+    assert_eq!(assigned["result"]["space"], "ws-1", "{assigned}");
+    assert_eq!(assigned["result"]["source"], "workspace", "{assigned}");
+    assert_eq!(assigned["result"]["owner"], "owner-a", "{assigned}");
+    let expected_t1 = assigned["result"].clone();
+
+    // Scenario: Duplicate label is rejected with existing identity and no suffixing.
+    let dup = rpc(
+        "terminal.label_assign",
+        json!({
+            "terminal": t2,
+            "space": "ws-1",
+            "label": "planner-1",
+            "source": "dispatch",
+            "owner": "owner-b"
+        }),
+    );
+    assert_eq!(dup["error"]["data"]["kind"], "label_taken", "{dup}");
+    assert!(dup["error"]["message"].as_str().is_some_and(|m| m.contains(&t1)), "{dup}");
+    assert!(s.json(&["get", &t2]).get("terminal_label").is_none(), "duplicate left t2 unlabeled");
+
+    // Wrong owner cannot overwrite an owned label.
+    let wrong_owner = rpc(
+        "terminal.label_assign",
+        json!({
+            "terminal": t1,
+            "space": "ws-1",
+            "label": "other-label",
+            "source": "caller",
+            "owner": "owner-b"
+        }),
+    );
+    assert_eq!(wrong_owner["error"]["data"]["kind"], "forbidden", "{wrong_owner}");
+
+    // Label is never accepted as a terminal identity.
+    let by_label = rpc(
+        "terminal.label_assign",
+        json!({
+            "terminal": "planner-1",
+            "space": "ws-1",
+            "label": "renamed",
+            "source": "caller"
+        }),
+    );
+    assert_eq!(by_label["error"]["data"]["kind"], "invalid_params", "{by_label}");
+
+    // Same label in another space is valid and preserves its own space and owner.
+    let other_space = rpc(
+        "terminal.label_assign",
+        json!({
+            "terminal": t2,
+            "space": "ws-2",
+            "label": "planner-1",
+            "source": "dispatch",
+            "owner": "owner-b"
+        }),
+    );
+    assert_eq!(other_space["result"]["terminal_id"], t2, "{other_space}");
+    assert_eq!(other_space["result"]["space"], "ws-2", "{other_space}");
+    assert_eq!(other_space["result"]["owner"], "owner-b", "{other_space}");
+
+    // Unified views agree on identity, label, space, source, and owner.
+    let resolved_t1 = rpc("terminal.label_resolve", json!({ "space": "ws-1", "label": "planner-1" }));
+    let resolved_t2 = rpc("terminal.label_resolve", json!({ "space": "ws-2", "label": "planner-1" }));
+    assert_eq!(resolved_t1["result"], expected_t1, "{resolved_t1}");
+    assert_eq!(resolved_t2["result"], other_space["result"], "{resolved_t2}");
+    assert_eq!(s.json(&["get", &t1])["terminal_label"], expected_t1);
+    let read_t1 = rpc("terminal.read", json!({ "terminal": t1, "lines": 5 }));
+    assert_eq!(read_t1["result"]["terminal_label"], expected_t1, "{read_t1}");
+
+    // Scenario: Identity is authoritative — deleting t1 releases its label and returns not_found.
+    let _ = s.json(&["kill", "--force", &t1]);
+    let _ = s.json(&["rm", &t1]);
+    let stale = rpc("terminal.label_resolve", json!({ "space": "ws-1", "label": "planner-1" }));
+    assert_eq!(stale["error"]["data"]["kind"], "not_found", "{stale}");
+    assert!(s.json(&["ls", "--all"])["terminals"].as_array().unwrap().iter().all(|t| t["address"] != t1));
+
+    let t3 = s.json(&["run", "--bg", "--", "sh", "-c", "sleep 60"])["address"]
+        .as_str()
+        .expect("t3 address")
+        .to_string();
+    let rebound = rpc(
+        "terminal.label_assign",
+        json!({
+            "terminal": t3,
+            "space": "ws-1",
+            "label": "planner-1",
+            "source": "dispatch",
+            "owner": "owner-c"
+        }),
+    );
+    assert_eq!(rebound["result"]["terminal_id"], t3, "{rebound}");
+    assert_eq!(
+        rpc("terminal.label_resolve", json!({ "space": "ws-1", "label": "planner-1" }))["result"],
+        rebound["result"]
+    );
+
+    // Scenario: Workspace and dispatch agree on the single bound terminal label.
+    let items = json!([{
+        "task": {"source": "direct", "task_key": "tlc-dispatch"},
+        "claim": {"scope": "proven", "files": ["label.txt"], "resources": []},
+        "overrides": {"program": "sh -c 'sleep 60'"}
+    }])
+    .to_string();
+    let dispatched = torcho(&s, &["--json", "dispatch", &repo_s, "req-tlc-label", "--items", &items]);
+    assert_eq!(
+        dispatched.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&dispatched.stdout),
+        String::from_utf8_lossy(&dispatched.stderr)
+    );
+    let dispatch_json: Value = serde_json::from_slice(&dispatched.stdout).expect("dispatch json");
+    let item = &dispatch_json["items"][0];
+    let dt = item["terminal"].as_str().expect("dispatched terminal");
+    let agent_uuid = item["agent_uuid"].as_str().expect("agent_uuid");
+    let worktree_uuid = item["worktree_uuid"].as_str().expect("worktree_uuid");
+    let run_uuid = item["run_uuid"].as_str().expect("run_uuid");
+    let d_label = &item["terminal_label"];
+    assert_eq!(d_label["terminal_id"], dt, "{item}");
+    assert_eq!(d_label["space"], worktree_uuid, "{item}");
+    assert_eq!(d_label["source"], "dispatch", "{item}");
+    assert_eq!(d_label["owner"], agent_uuid, "{item}");
+
+    let batch_view = torcho_ok(&s, &["--json", "get", "--batch", "req-tlc-label"]);
+    assert_eq!(batch_view["items"][0]["terminal_label"], *d_label, "{batch_view}");
+    let run_view = torcho_ok(&s, &["--json", "get", run_uuid, "--full"]);
+    assert_eq!(run_view["full"]["terminal_label"], *d_label, "{run_view}");
+    assert_eq!(s.json(&["get", dt])["terminal_label"], *d_label);
+    let d_read = rpc("terminal.read", json!({ "terminal": dt, "lines": 5 }));
+    assert_eq!(d_read["result"]["terminal_label"], *d_label, "{d_read}");
+
+    let _ = s.json(&["kill", "--force", dt]);
+    let _ = s.json(&["kill", "--force", &t2]);
+    let _ = s.json(&["kill", "--force", &t3]);
+}
+

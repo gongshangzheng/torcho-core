@@ -143,6 +143,12 @@ methods! { Ctx<'_>;
     "terminal.label" => terminal_label, LabelParams => Public,
         "Set or remove labels (free-form `key=value`, never interpreted).",
         errors ["not_found", "machine_unknown", "invalid_params", "unavailable", "denied"];
+    "terminal.label_assign" => terminal_label_assign, LabelAssignParams => crate::terminals::TerminalLabel,
+        "Assign a unique space-scoped terminal label bound to a canonical local terminal identity.",
+        errors ["not_found", "invalid_params", "label_taken", "forbidden", "unavailable", "denied"];
+    "terminal.label_resolve" => terminal_label_resolve, LabelResolveParams => crate::terminals::TerminalLabel,
+        "Resolve a live terminal's bound label within a space; deleted or finished terminals return not_found.",
+        errors ["not_found", "denied"];
     "terminal.read" => terminal_read, ReadParams => ReadResult,
         "The screen plus `lines` of history as text, live or finished.",
         errors ["not_found", "machine_unknown", "denied"];

@@ -183,6 +183,41 @@ pub(super) async fn terminal_label(core: Ctx<'_>, p: LabelParams) -> Result<Publ
     result
 }
 
+pub(super) async fn terminal_label_assign(
+    core: Ctx<'_>,
+    p: LabelAssignParams,
+) -> Result<crate::terminals::TerminalLabel, RpcError> {
+    let id = crate::terminals::parse_id(&p.terminal)
+        .filter(|&id| crate::terminals::address(id) == p.terminal)
+        .ok_or_else(|| {
+            RpcError::invalid_params(format!(
+                "terminal {:?} must be a canonical local terminal identity (e.g. t7)",
+                p.terminal
+            ))
+        })?;
+    let assigned = {
+        let mut st = core.lock();
+        let was = st.reg.terminals.get(&id).cloned();
+        let assigned =
+            st.reg.assign_terminal_label(id, &p.space, p.label.as_deref(), p.source, p.owner.as_deref())?;
+        core.save(&st);
+        let label = serde_json::to_value(&assigned).unwrap_or_default();
+        core.emit_from(&mut st, "labels", id, json!({"terminal_label": label}), was.as_ref());
+        assigned
+    };
+    core.flush_saved().await?;
+    Ok(assigned)
+}
+
+pub(super) async fn terminal_label_resolve(
+    core: Ctx<'_>,
+    p: LabelResolveParams,
+) -> Result<crate::terminals::TerminalLabel, RpcError> {
+    let st = core.lock();
+    let id = st.reg.resolve_by_label(&p.space, &p.label)?;
+    st.reg.resolve_terminal_label(id)
+}
+
 pub(super) async fn terminal_attach(core: Ctx<'_>, p: AttachParams) -> Result<AttachResult, RpcError> {
     let Some(conn) = core.conn else {
         return Err(RpcError::new(

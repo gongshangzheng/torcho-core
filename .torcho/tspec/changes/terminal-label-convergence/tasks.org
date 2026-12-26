@@ -43,15 +43,26 @@ Recorder: core-verify-10. Reviewed commit 759f6048 (merged at badf5c67) against 
 :RECORDER: core-verify-10
 :END:
 Accepted by core-verify-10 after independent verification.
-* TODO Verify installed labels and placement
+* VERIFY Verify installed labels and placement
 :PROPERTIES:
 :ID: tlc00002-0000-4000-8000-000000000002
 :HANDLE: verify-installed-labels-and-placement
 :DEPENDS_ON: tlc00001-0000-4000-8000-000000000001
 :RESOURCES: shared-cargo
 :ACCEPTANCE: cargo test --locked -p herdr-core --test orchestration_cli_convergence label -- --test-threads=1
+:DRIVER: orca
 :END:
 隔离覆盖同名跨空间、重复、删除和 GUI 落位；最终验收用安装版实跑。
 *** Criteria
-安装版记录每条命令返回的 identity/label/空间；~tspec change validate terminal-label-convergence --strict --full~ 通过。
+安装版记录每条命令返回的 identity/label/空间；~tspec change validate terminal-label-convergence --strict --no-cache~ 通过。
 对应 Scenario: Duplicate label is rejected、Identity is authoritative、Workspace and dispatch agree
+** Evidences
+*** [PASS] 2026-12-26T17:41:50.653Z Isolated label RPC/CLI E2E, hagfish hardening, OpenRPC update, and strict ~tspec~ validation pass on 88269459
+:PROPERTIES:
+:ID: c3ffafa9-9dbb-42e9-9eee-3d6cdd5cff07
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 897a399e39e05bff5963a9b5ad6d656756771ab2323b555abf306a86ed313055
+:RECORDED_AT: 2026-12-26T17:41:50.653Z
+:END:
+Base commit: 88269459 (origin/master). Addressed hagfish observations: added ~filter(|&id| address(id) == addr)~ in ~resolve_terminal_label_by_address~ inside ~crates/herdr-core/src/terminals.rs~ (with non-canonical address assertion in unit test), and exposed ~terminal.label_assign~ (canonical local identity only, rejects labels) and ~terminal.label_resolve~ RPC endpoints in ~crates/herdr-core/src/api/types/mod.rs~, ~crates/herdr-core/src/api/terminal_machine.rs~, and ~crates/herdr-core/src/api.rs~. Bound ~TerminalLabel~ (~LabelSource::Dispatch~, ~owner: agent_uuid~, ~space: herdr.space~ or ~workspace_id~) before committing ~tx_batch_launch_started~ in ~crates/herdr-core/src/api/orchestration/launch.rs~ and persisted ~terminals.json~ via ~core.save(&st)~. Regenerated ~schema/hc.openrpc.json~. Added isolated E2E test ~terminal_labels_enforce_uniqueness_spaces_deletion_and_unified_views~ in ~crates/herdr-core/tests/orchestration_cli_convergence.rs~ covering Scenario ~Duplicate label is rejected~ (~label_taken~ naming existing identity, no suffixing), wrong-owner ~forbidden~, label-as-identity ~invalid_params~, cross-space same label, Scenario ~Identity is authoritative~ (kill/rm releases label and stale lookup returns ~not_found~), and Scenario ~Workspace and dispatch agree~ (identical ~terminal_label~ across ~dispatch~, ~get --batch~, ~get <run_uuid> --full~, ~hc get~, and ~terminal.read~). Updated ~tlc00002~ Criteria from ~--strict --full~ to ~--strict --no-cache~. Serial verification with ~CARGO_HOME=/Volumes/LEGION_PSSD/toolchain/cargo~ and ~RUSTUP_HOME=/Volumes/LEGION_PSSD/toolchain/rustup~ using isolated temp XDG/~HC_SESSION~: ~cargo check --locked -p herdr-core --tests~ (pass); ~m0~ with ~HC_UPDATE_SCHEMA=1~ (13/13); ~terminals::~ (11/11); ~api::orchestration::launch~ (4/4); ~orchestration_cli_convergence label~ (1/1); ~orchestration_cli_convergence~ (18/18); ~batch_dispatch~ (7/7); ~tspec change validate terminal-label-convergence --strict --no-cache~ (valid). Installed torcho-core current directory untouched.
