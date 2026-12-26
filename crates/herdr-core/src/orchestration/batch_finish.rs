@@ -10,6 +10,24 @@ use crate::terminals::Terminal;
 use std::sync::Arc;
 
 pub const OUTPUT_SUMMARY_LIMIT: usize = 1024;
+pub const CMD_TAIL_MAX_LINES: usize = 2;
+pub const CMD_TAIL_MAX_COLS: usize = 120;
+
+/// Produces the CMD child projection tail: credential-redacted, at most two
+/// lines, and at most 120 total characters across those lines.
+pub fn bounded_redacted_cmd_tail(text: &str) -> String {
+    let redacted = crate::orchestration::handoff_portable::redact_credentials(text);
+    let cleaned = bounded_redacted_summary(&redacted);
+    let non_empty: Vec<&str> = cleaned.lines().filter(|line| !line.trim().is_empty()).collect();
+    let keep = non_empty.len().saturating_sub(CMD_TAIL_MAX_LINES);
+    let joined = non_empty[keep..].join("\n");
+    if joined.chars().count() <= CMD_TAIL_MAX_COLS {
+        return joined;
+    }
+    let mut kept: String = joined.chars().take(CMD_TAIL_MAX_COLS - 1).collect();
+    kept.push('…');
+    kept
+}
 
 pub fn bounded_redacted_summary(text: &str) -> String {
     let bytes = text.as_bytes();
@@ -327,5 +345,20 @@ pub async fn verify_node(core: Arc<crate::runtime::Core>, job: VerifyBatchNode) 
         for (scope, agent_uuid) in actions.promote {
             let _ = core.jobs.send(crate::notes::Job::PromoteQueuedBatchNode { scope, agent_uuid });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cmd_tail_keeps_at_most_two_lines_120_cols_and_redacts_secrets() {
+        let raw = "line-0\nline-1 api_key=sk-1234567890abcdefghijkl\nline-2 ".to_string() + &"z".repeat(150);
+        let tail = bounded_redacted_cmd_tail(&raw);
+        assert!(tail.lines().count() <= CMD_TAIL_MAX_LINES, "{tail}");
+        assert!(tail.chars().count() <= CMD_TAIL_MAX_COLS, "{tail}");
+        assert!(!tail.contains("sk-1234567890abcdefghijkl"), "secret leaked: {tail}");
+        assert!(tail.contains("[REDACTED") || tail.contains("[redacted]"), "{tail}");
     }
 }

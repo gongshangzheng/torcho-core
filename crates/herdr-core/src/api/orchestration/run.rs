@@ -352,6 +352,34 @@ fn resolve_local_id(
     st.reg.resolve(local)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)]
+pub(in crate::api) enum InterruptAction {
+    SoftInterrupt,
+    CancelRun,
+    RetireIdleChild,
+}
+
+/// Keeps soft interrupt, run cancellation, and idle child retirement distinct:
+/// none implicitly triggers another, and retiring requires an idle empty queue.
+#[allow(dead_code)]
+pub(in crate::api) fn interrupt_action_guard(
+    action: InterruptAction,
+    agent_state: Option<crate::orchestration::core_sm::AgentState>,
+    queue_len: usize,
+) -> Result<InterruptAction, RpcError> {
+    if action == InterruptAction::RetireIdleChild
+        && (agent_state != Some(crate::orchestration::core_sm::AgentState::Idle) || queue_len > 0)
+    {
+        return Err(RpcError::new(
+            "invalid_transition",
+            "only an idle child with an empty queue can be retired",
+            "use soft interrupt or run cancellation before retiring",
+        ));
+    }
+    Ok(action)
+}
+
 pub(in crate::api) async fn run_kill(core: Ctx<'_>, p: RunIdParams) -> Result<RunView, RpcError> {
     hydrate_run(core, &p.run_id, p.attempt)?;
     gate(
@@ -977,5 +1005,29 @@ mod kill_tests {
         drop(st);
         drop(core);
         remove_root(&root);
+    }
+
+    #[test]
+    fn interrupt_actions_remain_distinct_and_retire_requires_idle_empty_queue() {
+        assert_eq!(
+            interrupt_action_guard(InterruptAction::SoftInterrupt, Some(AgentState::Active), 2).unwrap(),
+            InterruptAction::SoftInterrupt
+        );
+        assert_eq!(
+            interrupt_action_guard(InterruptAction::CancelRun, Some(AgentState::Active), 1).unwrap(),
+            InterruptAction::CancelRun
+        );
+        assert_eq!(
+            interrupt_action_guard(InterruptAction::RetireIdleChild, Some(AgentState::Active), 0).unwrap_err().kind,
+            "invalid_transition"
+        );
+        assert_eq!(
+            interrupt_action_guard(InterruptAction::RetireIdleChild, Some(AgentState::Idle), 1).unwrap_err().kind,
+            "invalid_transition"
+        );
+        assert_eq!(
+            interrupt_action_guard(InterruptAction::RetireIdleChild, Some(AgentState::Idle), 0).unwrap(),
+            InterruptAction::RetireIdleChild
+        );
     }
 }
