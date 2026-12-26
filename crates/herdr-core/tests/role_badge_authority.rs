@@ -269,6 +269,100 @@ fn grantless_legacy_run_is_refused_by_unified_authority_gate() {
 }
 
 #[test]
+fn role_switch_updates_labels_emits_event_and_queues_reminder_for_next_send() {
+    let (s, agent_uuid) = prepare_self_session();
+    let mut conn = s.connect();
+    let started = conn.call(1, "terminal.run", json!({"argv": ["cat"], "bg": true, "keep": true}));
+    let target = started["result"]["address"].as_str().unwrap().to_string();
+
+    let mut sub = s.connect();
+    let subscribed = sub.call(10, "events.subscribe", json!({"terminal": target}));
+    assert!(subscribed.get("error").is_none(), "{subscribed}");
+
+    let repo = s.root.join("repo");
+    let switched = conn.call(
+        2,
+        "authority.role_switch",
+        json!({
+            "actor": {"kind": "agent", "id": "arch-1"},
+            "target_agent": {"kind": "agent", "id": target},
+            "parent_grant_id": "g-arch",
+            "new_grant_id": "g-live-label",
+            "role_name": "Verifier",
+            "role_json": r#"{"name":"Verifier","permissions":{"base":"Verifier"},"identity_prompt":"verify labels"}"#,
+            "scope": "crates/herdr-core",
+            "expires_at_ms": u64::MAX / 8,
+            "budget_limit": 20,
+            "checkout": repo.display().to_string(),
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    assert!(switched.get("result").is_some(), "{switched}");
+    let term = conn.call(3, "terminal.get", json!({"terminal": target}));
+    assert_eq!(term["result"]["labels"]["torcho.permission_role"], "Verifier");
+    assert_eq!(term["result"]["labels"]["torcho.role"], "verifier");
+    assert_eq!(term["result"]["labels"]["torcho.perm"], "worker");
+
+    let event = common::next_event(&mut sub, |ev| ev["params"]["type"] == "labels");
+    assert_eq!(event["params"]["data"]["labels"]["torcho.permission_role"], "Verifier");
+
+    // Unreachable target queues the reminder; attaching it to core-state and sending delivers it once.
+    let unreachable = "offline-agent-1";
+    let queued = conn.call(
+        4,
+        "authority.role_switch",
+        json!({
+            "actor": {"kind": "agent", "id": "arch-1"},
+            "target_agent": {"kind": "agent", "id": unreachable},
+            "parent_grant_id": "g-arch",
+            "new_grant_id": "g-queued-1",
+            "role_name": "Verifier",
+            "role_json": r#"{"name":"Verifier","permissions":{"base":"Verifier"},"identity_prompt":"queued check"}"#,
+            "scope": "crates/herdr-core",
+            "expires_at_ms": u64::MAX / 8,
+            "budget_limit": 20,
+            "checkout": repo.display().to_string(),
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    assert_eq!(queued["result"]["notification_delivered"], false, "{queued}");
+    let state_path = s.root.join("state/herdr-core/test/orchestration/core-state.json");
+    let state: Value = serde_json::from_slice(&fs::read(&state_path).unwrap()).unwrap();
+    let reminders = state["queued_notifications"][unreachable].as_array().expect("queued reminder persisted");
+    assert!(reminders.iter().any(|r| {
+        let text = r.as_str().unwrap_or_default();
+        text.contains("torcho role self") && text.contains("torcho role catalog")
+    }));
+
+    // Verify pending intent reconciled at startup blocks protected operations.
+    s.json(&["server", "stop"]);
+    let mut state: Value = serde_json::from_slice(&fs::read(&state_path).unwrap()).unwrap();
+    state["role_switch_intents"]["sw-crash"] = json!({
+        "intent_id": "sw-crash",
+        "agent_uuid": agent_uuid,
+        "role_name": "Verifier",
+        "status": "pending",
+        "recorded_ms": 1,
+    });
+    fs::write(&state_path, serde_json::to_vec(&state).unwrap()).unwrap();
+    start(&s);
+    let mut conn2 = s.connect();
+    let blocked = conn2.call(
+        5,
+        "workspace.create",
+        json!({
+            "checkout": repo.display().to_string(),
+            "name": "blocked-by-intent",
+            "branch": "blocked/intent",
+            "base": "HEAD",
+            "run_capability": TOKEN,
+            "run_generation": 1,
+        }),
+    );
+    assert_eq!(blocked["error"]["data"]["kind"], "recovery_required", "{blocked}");
+}
+
+#[test]
 fn role_self_runs_in_the_dispatched_terminal_and_reports_the_same_identity() {
     let (s, agent_uuid) = prepare_self_session();
     let token_file = s.root.join("lease-token");

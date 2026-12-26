@@ -182,6 +182,7 @@ impl CoreStore {
             failed_dead_holders.push(agent_uuid);
         }
         let outbox = self.apply_pending_outbox();
+        let _ = self.reconcile_role_switch_intents();
         Ok(ReconciliationReport { failed_dead_holders, outbox })
     }
 }

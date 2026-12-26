@@ -19,6 +19,9 @@ use std::path::Path;
 pub mod decision_tree;
 pub mod handoff;
 pub mod handoff_portable;
+pub mod role_switch;
+
+pub use role_switch::{RoleSwitchIntent, RoleSwitchIntentStatus};
 
 pub use handoff::{
     HandoffLaunchObservation, HandoffLaunchRecovery, HandoffLaunchState, HandoffTargetInit, HandoffTargetSpec,
@@ -114,6 +117,10 @@ pub struct CoreStateFile {
     pub handoff_audit: Vec<crate::orchestration::handoff::HandoffAuditIntent>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub decision_trees: BTreeMap<String, crate::orchestration::decision_tree::DecisionTree>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub role_switch_intents: BTreeMap<String, role_switch::RoleSwitchIntent>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub queued_notifications: BTreeMap<String, Vec<String>>,
 
     #[serde(default)]
     pub handle_seq: BTreeMap<String, u64>,
@@ -141,6 +148,8 @@ impl Default for CoreStateFile {
             handoffs: BTreeMap::new(),
             handoff_audit: Vec::new(),
             decision_trees: BTreeMap::new(),
+            role_switch_intents: BTreeMap::new(),
+            queued_notifications: BTreeMap::new(),
             handle_seq: BTreeMap::new(),
             batches: crate::orchestration::batch::BatchTable::default(),
             deterministic_results: BTreeMap::new(),

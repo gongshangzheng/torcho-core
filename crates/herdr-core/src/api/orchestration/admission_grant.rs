@@ -232,6 +232,16 @@ pub(in crate::api) fn check_effective_authority(
     operation: Operation,
 ) -> Result<Option<Role>, RpcError> {
     if let Some((agent_uuid, recorded_role)) = bound_run {
+        {
+            let st = core.lock();
+            if st.orchestration.core.has_incomplete_role_switch(&agent_uuid) {
+                return Err(RpcError::new(
+                    crate::orchestration::core_store::KIND_RECOVERY_REQUIRED,
+                    format!("agent {agent_uuid} has an incomplete role-switch intent; operations are paused"),
+                    "recover or reconcile the failed role switch before retrying",
+                ));
+            }
+        }
         let dir = orch_dir(core);
         let file = crate::orchestration::persistence::load_authority(&dir)?;
         let store = authority_store_from_file(&file)?;

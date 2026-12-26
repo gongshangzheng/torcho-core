@@ -331,8 +331,6 @@ mod handoff;
 pub(in crate::api) mod launch;
 mod role_mount;
 mod run;
-// Runtime executor for Slice 4/5 managed role-switch sandbox transitions.
-#[allow(dead_code)]
 mod sandbox_transition;
 mod swarm;
 mod terminal_io;

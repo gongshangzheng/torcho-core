@@ -199,7 +199,7 @@ pub fn role_switch_notification(
     self_check_command: &str,
 ) -> String {
     format!(
-        "[torcho] role switched to {role_name} (new grant {new_grant_id}, revoked {revoked_count} old grant(s)). Keep your existing context and follow the updated role prompt and permissions:\n{derived_prompt}\n\nRun self-check: {self_check_command}"
+        "[torcho] role switched to {role_name} (new grant {new_grant_id}, revoked {revoked_count} old grant(s)). Keep your existing context and follow the updated role prompt and permissions:\n{derived_prompt}\n\nRun self-check: {self_check_command}\nList roles: torcho role catalog"
     )
 }
 

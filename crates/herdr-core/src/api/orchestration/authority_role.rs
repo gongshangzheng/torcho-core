@@ -200,7 +200,109 @@ pub(in crate::api) async fn authority_role_switch(
     )?;
     let target_agent = p.target_agent.clone();
     let role_name = p.role_name.clone();
-    let mut res = authority_role_switch_at(&orch_dir(core), p)?;
+    let intent_agent = target_agent.agent_uuid().map(str::to_string).unwrap_or_else(|| principal_label(&target_agent));
+    let intent_id = format!("switch:{intent_agent}:{}", p.new_grant_id);
+    {
+        let mut st = core.lock();
+        st.orchestration.core.record_role_switch_intent(
+            crate::orchestration::core_store::RoleSwitchIntent {
+                intent_id: intent_id.clone(),
+                agent_uuid: intent_agent.clone(),
+                role_name: role_name.clone(),
+                status: crate::orchestration::core_store::RoleSwitchIntentStatus::Pending,
+                last_error: None,
+                recorded_ms: now_ms(),
+            },
+        )?;
+        st.orchestration.save_core_state()?;
+    }
+    let mut res = match authority_role_switch_at(&orch_dir(core), p) {
+        Ok(res) => res,
+        Err(err) => {
+            let mut st = core.lock();
+            st.orchestration.core.remove_role_switch_intent(&intent_id);
+            let _ = st.orchestration.save_core_state();
+            return Err(err);
+        }
+    };
+    let (target_term_id, sandbox_plan_to_apply) = {
+        let mut st = core.lock();
+        let resolved_id = target_agent.agent_uuid().and_then(|target_id| {
+            let run_terminal = st
+                .orchestration
+                .core
+                .runs()
+                .values()
+                .filter(|r| {
+                    (r.run_id == target_id || r.agent_uuid == target_id)
+                        && !st.orchestration.core.run_state(r).is_terminal()
+                })
+                .max_by_key(|r| r.attempt)
+                .and_then(|r| r.terminal.as_deref());
+            let addr_candidate = run_terminal.unwrap_or(target_id);
+            let id = crate::addr::local(addr_candidate, &core.info.id, &core.info.name)
+                .and_then(|local| st.reg.resolve(local))
+                .ok()?;
+            st.reg.terminals.get(&id).is_some_and(|t| t.is_live()).then_some(id)
+        });
+        if let Some(id) = resolved_id {
+            let was = st.reg.terminals.get(&id).cloned();
+            let updates = std::collections::BTreeMap::from([
+                ("torcho.permission_role".into(), res.role_name.clone()),
+                ("torcho.role".into(), res.work_role.clone()),
+                ("torcho.perm".into(), res.permission.clone()),
+            ]);
+            let _ = st.reg.label(id, &updates);
+            core.save(&st);
+            if let Some(term) = st.reg.terminals.get(&id) {
+                let labels = serde_json::to_value(&term.labels).unwrap_or_default();
+                core.emit_from(&mut st, "labels", id, json!({"labels": labels}), was.as_ref());
+            }
+        }
+        let next_sandbox = target_agent.agent_uuid().and_then(|agent_id| {
+            let agent = st.orchestration.core.state().agents.get(agent_id)?;
+            let crate::orchestration::sandbox::EnforcementState::Enforced { plan: Some(current_plan), .. } =
+                &agent.sandbox_state
+            else {
+                return None;
+            };
+            let mut next_plan = current_plan.clone();
+            next_plan.active_grant_ids = vec![res.new_grant_id.clone()];
+            next_plan.max_revocation_epoch = next_plan.max_revocation_epoch.saturating_add(1);
+            Some((agent_id.to_string(), next_plan))
+        });
+        (resolved_id, next_sandbox)
+    };
+    if let Some((agent_id, next_plan)) = sandbox_plan_to_apply {
+        let outcome = super::sandbox_transition::execute_sandbox_transition(
+            core,
+            &agent_id,
+            target_term_id,
+            &next_plan,
+            false,
+            None,
+        )
+        .await?;
+        if let super::sandbox_transition::SandboxTransitionOutcome::PausedFailedClosed { reason } = outcome {
+            {
+                let mut st = core.lock();
+                st.orchestration.core.fail_role_switch_intent(&intent_id, &reason);
+                let _ = st.orchestration.save_core_state();
+            }
+            res.notification_delivered = false;
+            res.notification_error = Some(reason.clone());
+            res.message = format!("Role switched to {role_name}, but sandbox transition failed closed: {reason}");
+            let _ = core.flush_saved().await;
+            return Ok(res);
+        }
+    }
+    let notice = crate::orchestration::admission::role_switch_notification(
+        &role_name,
+        &res.new_grant_id,
+        res.revoked_grants.len(),
+        &res.derived_prompt,
+        &res.self_check_command,
+    );
     let (delivered, error) = deliver_role_switch_notification(
         core,
         &target_agent,
@@ -211,6 +313,17 @@ pub(in crate::api) async fn authority_role_switch(
         &res.self_check_command,
     )
     .await;
+    {
+        let mut st = core.lock();
+        if !delivered {
+            st.orchestration.core.enqueue_role_switch_notification(&intent_agent, notice);
+        }
+        st.orchestration.core.complete_role_switch_intent(&intent_id);
+        let _ = st.orchestration.save_core_state();
+    }
+    if target_term_id.is_some() {
+        let _ = core.flush_saved().await;
+    }
     let target_label = principal_label(&target_agent);
     res.notification_delivered = delivered;
     res.notification_error = error.clone();

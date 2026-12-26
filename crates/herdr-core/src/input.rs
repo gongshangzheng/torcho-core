@@ -558,7 +558,32 @@ impl Core {
             t.check_program()?;
         }
         self.settle(id).await?;
-        let (status, turn, reported) = self
+        let queued = if first_task {
+            Vec::new()
+        } else {
+            let mut st = self.lock();
+            let addr = crate::terminals::address(id);
+            let mut keys = vec![addr.clone()];
+            for agent in st.orchestration.core.state().agents.values() {
+                if agent.terminal_address.as_deref() == Some(addr.as_str()) {
+                    keys.push(agent.agent_uuid.clone());
+                }
+            }
+            let taken = st.orchestration.core.take_queued_notifications(&keys);
+            if !taken.is_empty() {
+                let _ = st.orchestration.save_core_state();
+            }
+            taken
+        };
+        let combined;
+        let outgoing = if queued.is_empty() {
+            text
+        } else {
+            let suffix = queued.iter().map(|(_, notice)| notice.as_str()).collect::<Vec<_>>().join("\n\n");
+            combined = format!("{text}\n\n{suffix}");
+            combined.as_str()
+        };
+        let sent = self
             .type_in_guarded(id, quiet(), true, check, |st, t| {
                 let word = state_word(t);
                 if word.as_deref() == Some("blocked") && !force {
@@ -595,12 +620,23 @@ impl Core {
                     None => b"\r".to_vec(),
                 };
                 let gap = t.paste_gap_ms.map_or(PASTE_GAP, Duration::from_millis);
-                let bytes = paste(screen.dec_mode(2004), text);
+                let bytes = paste(screen.dec_mode(2004), outgoing);
                 let paste = if first_task { Step::FirstTask(bytes) } else { Step::Write(bytes) };
                 let steps = vec![paste, Step::Pause(gap), Step::Write(submit)];
                 Ok(((word, t.turn, t.reported), steps))
             })
-            .await?;
+            .await;
+        let (status, turn, reported) = match sent {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                if !queued.is_empty() {
+                    let mut st = self.lock();
+                    st.orchestration.core.restore_queued_notifications(queued);
+                    let _ = st.orchestration.save_core_state();
+                }
+                return Err(err);
+            }
+        };
         let started = if reported {
             let went = |st: &State| {
                 check.is_some_and(|check| check(st).is_err())
