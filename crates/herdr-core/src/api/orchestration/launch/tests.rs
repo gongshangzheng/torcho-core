@@ -23,3 +23,43 @@ fn observed_exit_takes_precedence_over_an_unsent_first_message() {
     );
     assert_eq!(first_message_outcome(&failed, true), (BatchItemState::Started, None));
 }
+
+#[test]
+fn parent_address_resolves_checks_known_machines_and_peers_only() {
+    let mut st = crate::runtime::State::default();
+    assert!(!parent_address_resolves(&st, "ghost/t1"));
+    assert!(!parent_address_resolves(&st, "a/b/c"));
+    assert!(!parent_address_resolves(&st, "ghost/"));
+    assert!(!parent_address_resolves(&st, "t99"));
+
+    st.machines.push(crate::machines::Machine {
+        name: "rohan".into(),
+        target: "rohan.invalid".into(),
+        via: false,
+        temporary: false,
+        session: None,
+        id: "m-rohan".into(),
+        host: "rohan".into(),
+        version: "test".into(),
+        keeps_running_after_logout: None,
+        logout_linger_user: None,
+    });
+    assert!(parent_address_resolves(&st, "rohan/t1"));
+    assert!(parent_address_resolves(&st, "m-rohan/t1"));
+    assert!(!parent_address_resolves(&st, "other/t1"));
+
+    let mut peer = crate::remote::Peer::default();
+    peer.name = "peer-box".into();
+    st.peers.insert("peer-id".into(), peer);
+    assert!(parent_address_resolves(&st, "peer-id/t2"));
+    assert!(parent_address_resolves(&st, "peer-box/t2"));
+}
+
+#[test]
+fn capability_digest_well_formed_accepts_none_or_64_hex() {
+    assert!(capability_digest_well_formed(None));
+    assert!(capability_digest_well_formed(Some(&"ab".repeat(32))));
+    assert!(!capability_digest_well_formed(Some("")));
+    assert!(!capability_digest_well_formed(Some("not-a-digest")));
+    assert!(!capability_digest_well_formed(Some(&"z".repeat(64))));
+}

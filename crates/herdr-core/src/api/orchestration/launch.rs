@@ -39,6 +39,24 @@ fn first_message_outcome(failed: &FirstMessage, terminal_finished: bool) -> (Bat
     }
 }
 
+fn parent_address_resolves(st: &crate::runtime::State, addr: &str) -> bool {
+    if let Some((prefix, rest)) = addr.split_once('/') {
+        if rest.is_empty() || rest.contains('/') {
+            return false;
+        }
+        return st.machines.iter().any(|m| m.id == prefix || m.name == prefix)
+            || st.peers.iter().any(|(id, p)| id == prefix || p.name == prefix);
+    }
+    st.reg.resolve(addr).is_ok()
+}
+
+fn capability_digest_well_formed(digest: Option<&str>) -> bool {
+    match digest {
+        None => true,
+        Some(value) => value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit()),
+    }
+}
+
 #[allow(dead_code)]
 pub(in crate::api) async fn launch_batch_item(core: Ctx<'_>, item: BatchLaunchItem) -> Result<BatchRecord, RpcError> {
     let reserved_id = reserve_terminal_id(core).await?;
@@ -71,10 +89,8 @@ pub(in crate::api) async fn launch_batch_item(core: Ctx<'_>, item: BatchLaunchIt
                 let terminal = st.reg.terminals.get(&reserved_id);
                 let initial_snapshot_observed = terminal.is_some_and(|t| t.address == address);
                 let parent_terminal = terminal.and_then(|t| t.parent.clone());
-                let parent_resolved = match parent_terminal.as_deref() {
-                    None => true,
-                    Some(addr) => st.reg.resolve(addr).is_ok() || addr.contains('/'),
-                };
+                let parent_resolved =
+                    parent_terminal.as_deref().is_none_or(|addr| parent_address_resolves(&st, addr));
                 let run = st
                     .orchestration
                     .core
@@ -82,6 +98,8 @@ pub(in crate::api) async fn launch_batch_item(core: Ctx<'_>, item: BatchLaunchIt
                     .runs
                     .values()
                     .find(|run| run.node_uuid == item.node_uuid && run.attempt == item.attempt);
+                let digest = run.and_then(|r| r.capability_digest.clone());
+                let capability_digest_matched = capability_digest_well_formed(digest.as_deref());
                 let facts = crate::orchestration::batch::ObservedBindingFacts {
                     run_uuid: run.map(|r| r.run_id.clone()),
                     node_uuid: Some(item.node_uuid.clone()),
@@ -90,8 +108,8 @@ pub(in crate::api) async fn launch_batch_item(core: Ctx<'_>, item: BatchLaunchIt
                     run_agent_uuid: run.map(|r| r.agent_uuid.clone()),
                     parent_declared: parent_terminal.is_some(),
                     parent_resolved,
-                    capability_digest: run.and_then(|r| r.capability_digest.clone()),
-                    capability_digest_matched: true,
+                    capability_digest: digest,
+                    capability_digest_matched,
                     launch: crate::orchestration::batch::ObservedLaunch::Confirmed {
                         terminal_address: address.clone(),
                         initial_snapshot_observed,
@@ -117,16 +135,26 @@ pub(in crate::api) async fn launch_batch_item(core: Ctx<'_>, item: BatchLaunchIt
                     }
                 }
             } else if outcome == BatchItemState::Started {
-                let parent_terminal = st.reg.terminals.get(&reserved_id).and_then(|terminal| terminal.parent.clone());
-                st.orchestration.core.tx_batch_launch_started(
-                    &item.scope,
-                    &item.node_uuid,
-                    item.attempt,
-                    &address,
-                    parent_terminal.as_deref(),
-                    item.now_ms,
-                )?;
-                (outcome, reason)
+                let terminal = st.reg.terminals.get(&reserved_id);
+                let initial_snapshot_observed = terminal.is_some_and(|t| t.address == address);
+                let parent_terminal = terminal.and_then(|t| t.parent.clone());
+                let parent_resolved =
+                    parent_terminal.as_deref().is_none_or(|addr| parent_address_resolves(&st, addr));
+                if !initial_snapshot_observed {
+                    (BatchItemState::Failed, Some("terminal address is missing or initial snapshot was not observed".into()))
+                } else if !parent_resolved {
+                    (BatchItemState::Failed, Some("declared parent could not be resolved".into()))
+                } else {
+                    st.orchestration.core.tx_batch_launch_started(
+                        &item.scope,
+                        &item.node_uuid,
+                        item.attempt,
+                        &address,
+                        parent_terminal.as_deref(),
+                        item.now_ms,
+                    )?;
+                    (outcome, reason)
+                }
             } else {
                 (outcome, reason)
             }

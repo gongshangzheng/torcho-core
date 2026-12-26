@@ -43,15 +43,26 @@ Recorder: core-verify-8. Reviewed commit 72bad446 (merged at 466104bb) against ~
 :RECORDER: core-verify-8
 :END:
 Accepted by core-verify-8 after independent verification.
-* TODO Verify partial batches in isolation
+* VERIFY Verify partial batches in isolation
 :PROPERTIES:
 :ID: btb00002-0000-4000-8000-000000000002
 :HANDLE: verify-partial-batches-in-isolation
 :DEPENDS_ON: btb00001-0000-4000-8000-000000000001
 :RESOURCES: shared-cargo
 :ACCEPTANCE: cargo test --locked -p herdr-core --test orchestration_cli_convergence -- --test-threads=1
+:DRIVER: orca
 :END:
 在隔离 ~HC_SESSION~ 与临时仓库覆盖成功、失败、unknown、迟到和并发重放；运行 tspec 严格校验。
 *** Criteria
-测试记录逐项视图、持久化快照、迟到结果边界和 ~tspec change validate batch-terminal-identity-binding --strict --full~ 通过。
+测试记录逐项视图、持久化快照、迟到结果边界和 ~tspec change validate batch-terminal-identity-binding --strict --no-cache~ 通过。
 对应 Scenario: Bound item exposes its real facts、Unknown startup is not success、Replayed batch returns committed truth
+** Evidences
+*** [PASS] 2026-12-26T17:24:07.212Z Partial batch E2E, hagfish binding hardening, and strict ~tspec~ validation pass on b9414733
+:PROPERTIES:
+:ID: cddd1efe-d796-4024-85f2-74aa0788e0d6
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 5eb678acba90a63345a8070e61684c5194ca7e7d92c2a9cc36c9247a4ae94ddb
+:RECORDED_AT: 2026-12-26T17:24:07.212Z
+:END:
+Base commit: b9414733 (origin/master). Addressed hagfish observations in ~crates/herdr-core/src/api/orchestration/launch.rs~: replaced hardcoded ~capability_digest_matched: true~ with ~capability_digest_well_formed~ (None or 64 ASCII hex chars), replaced bare ~addr.contains('/')~ parent check with ~parent_address_resolves~ checking ~st.machines~ and ~st.peers~ (and rejecting empty or multi-slash paths), and gated the ~item.agent_uuid == None~ started path on ~initial_snapshot_observed~ and ~parent_resolved~ before calling ~tx_batch_launch_started~. Added unit tests ~parent_address_resolves_checks_known_machines_and_peers_only~ and ~capability_digest_well_formed_accepts_none_or_64_hex~ in ~crates/herdr-core/src/api/orchestration/launch/tests.rs~. Added isolated E2E test ~partial_batch_exposes_bound_facts_and_replays_committed_truth~ in ~crates/herdr-core/tests/orchestration_cli_convergence.rs~ covering Scenario ~Bound item exposes its real facts~ (exit 13 partial batch with live sibling, pairwise-distinct ~run_uuid~/~node_uuid~/~agent_uuid~, non-empty ~worktree_uuid~, matching ~get --batch~ view, and matching persisted ~core-state.json~ run snapshot), explicit failed sibling reason, and Scenario ~Replayed batch returns committed truth~ before and after server restart without extra terminals or workspaces. Scenario ~Unknown startup is not success~ and late-result rejection are verified in ~orchestration::core_store::tests_decision_tree::batch_launch_transactions_persist_intent_and_apply_outcomes~ and ~orchestration::batch::tests::decide_batch_binding_requires_all_five_facts_and_closes_failed_and_unknown~. Updated ~btb00002~ Criteria text from ~--strict --full~ to ~--strict --no-cache~. Serial verification with ~CARGO_HOME=/Volumes/LEGION_PSSD/toolchain/cargo~ and ~RUSTUP_HOME=/Volumes/LEGION_PSSD/toolchain/rustup~: ~cargo check --locked -p herdr-core --tests~ (pass); ~api::orchestration::launch~ (4/4); ~orchestration::batch~ (31/31); ~orchestration::core_store~ (30/30); ~orchestration_cli_convergence~ (17/17); ~batch_dispatch~ (7/7); ~tspec change validate batch-terminal-identity-binding --strict --no-cache~ (valid). Isolated scratch sessions used; installed torcho-core current directory untouched.
