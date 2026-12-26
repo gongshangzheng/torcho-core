@@ -3,7 +3,7 @@
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* VERIFY Implement read-only doctor and barrier decisions
+* DONE Implement read-only doctor and barrier decisions
 :PROPERTIES:
 :ID: dbc00001-0000-4000-8000-000000000001
 :HANDLE: implement-read-only-doctor-and-barrier-decisions
@@ -24,6 +24,25 @@ unknown 不通过；barrier 超时保留事实；JSON/文本一致。
 :RECORDED_AT: 2026-12-26T17:52:23.826Z
 :END:
 Base commit: 949464f1 (origin/master). Added pure ~ConditionStatus~, ~BarrierConditionOutcome~, ~BarrierWaitStatus~, ~BarrierWaitDecision~, ~evaluate_barrier_conditions~ (timeout and unknown never become satisfied; last facts preserved), and ~BarrierClearReceipt~ in ~crates/herdr-core/src/orchestration/barrier.rs~; updated barrier hints in ~barrier.rs~, ~audit.rs~, and ~workspace/preflight.rs~ to ~torcho barrier clear --reason <reason>~. Added ~barrier.clear~ RPC (~BarrierClearParams~, ~BarrierClearResult~) in ~crates/herdr-core/src/api/types/orchestration.rs~, ~crates/herdr-core/src/api/orchestration/mod.rs~, and ~crates/herdr-core/src/api.rs~ enforcing local core/machine match, coordinator auth outside any Run context, non-blank reason, and audited clearing. Removed ~doctor --clear-barrier~ (zero legacy alias), added ~torcho barrier clear --reason <reason> [--machine <machine>]~ in ~crates/herdr-core/src/cli/orch.rs~, and made ~torcho doctor~ strictly read-only in ~crates/herdr-core/src/cli/orch/doctor.rs~ with ~CheckStatus~, ~DoctorHealth~, ~CheckFact~, ~summarize_doctor~ (unknown never healthy), closed check items, and preserved ~--full~ JSON keys. Updated ~schema/hc.openrpc.json~, ~crates/herdr-core/src/skill/capabilities-and-tokens.md~, ~crates/herdr-core/src/skill/boundaries.org~, and ~crates/herdr-core/tests/orchestration_identity.rs~. Added ~VERIFY~ to ~#+TODO:~ in ~tasks.org~. Serial verification with ~CARGO_HOME=/Volumes/LEGION_PSSD/toolchain/cargo~ and ~RUSTUP_HOME=/Volumes/LEGION_PSSD/toolchain/rustup~: ~cargo check --locked -p herdr-core --tests~ (pass); ~m0~ with ~HC_UPDATE_SCHEMA=1~ (13/13); ~orchestration::barrier~ (3/3); ~orchestration::audit~ (3/3); ~cli::orch::doctor~ (2/2); ~orchestration_identity~ (15/15); ~cli_output_slimming~ (5/5); ~orchestration_readiness~ (6/6); ~cli_docs~ (3/3); ~skill~ (25/25); ~tspec change validate hc-doctor-barrier-convergence --strict --no-cache~ (valid). Open questions in ~proposal.org~/~design.org~ (condition serialization syntax and wait-record retention cap for ~barrier.wait~) remain unguessed. Installed torcho-core current directory untouched.
+*** [PASS] 2026-12-26T17:56:20.626Z Independent verification PASS on bf9a6608 (2064573c): read-only doctor, barrier decisions, barrier.clear RPC/CLI, and additive OpenRPC diff
+:PROPERTIES:
+:ID: b60dae3e-76c2-485b-a8bd-e6817cf33280
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 037f32882f0293076f3fb4cfa94d8984bf1f2c8bf05d5c2f62a22e0ceb782c82
+:RECORDED_AT: 2026-12-26T17:56:20.626Z
+:END:
+Recorder: core-verify-12. Reviewed commit 2064573c (merged at bf9a6608) against ~dbc00001~ Criteria and ~hc-doctor-barrier~ / ~host-bridge~ specs: pure ~evaluate_barrier_conditions~ and ~BarrierClearReceipt~ in ~crates/herdr-core/src/orchestration/barrier.rs~ never equate timeout or unknown with satisfied and preserve all condition facts; ~barrier.clear~ RPC in ~crates/herdr-core/src/api/orchestration/mod.rs~ enforces local connection, machine match, coordinator credentials outside any Run context, non-blank reason, and audited removal; ~doctor --clear-barrier~ is removed with zero legacy alias in favor of ~torcho barrier clear --reason <reason> [--machine <machine>]~; ~torcho doctor~ is strictly read-only with ~CheckStatus~, ~DoctorHealth~, ~CheckFact~, and ~summarize_doctor~ (unknown never healthy); ~schema/hc.openrpc.json~ diff is strictly additive (135 inserted, 0 deleted). Non-blocking observations for ~dbc00002~: (1) ~doctor.rs:289~ has an unused ~checks.clear();~ after serializing ~checks~ into ~compact~; (2) ~dbc00002~ should cover ~barrier.clear~ RPC rejections (remote/unknown machine/blank reason/in-run caller) and ~doctor~ reporting ~unknown~ when ~workspace.list~ or ~torcho_startup_reconciled~ is unavailable. Executed serially with ~CARGO_HOME=/Volumes/LEGION_PSSD/toolchain/cargo~, ~RUSTUP_HOME=/Volumes/LEGION_PSSD/toolchain/rustup~, Zig 0.16.0: ~cargo check --locked -p herdr-core --tests~ (passed); ~m0~ (13/13); ~orchestration::barrier~ (3/3); ~orchestration::audit~ (3/3); ~cli::orch::doctor~ (2/2); ~orchestration_identity~ (15/15); ~cli_output_slimming~ (5/5); ~orchestration_readiness~ (6/6); ~cli_docs~ (3/3); ~skill~ (25/25); ~tspec change validate hc-doctor-barrier-convergence --strict --no-cache~ (valid). ~~/.local/share/torcho-core/current~~ was not modified.
+*** [PASS] 2026-12-26T17:56:20.775Z Accepted by core-verify-12
+:PROPERTIES:
+:ID: d4fe81a6-b13d-4e05-b95e-3385fdb1de50
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 037f32882f0293076f3fb4cfa94d8984bf1f2c8bf05d5c2f62a22e0ceb782c82
+:RECORDED_AT: 2026-12-26T17:56:20.775Z
+:RECORDER: core-verify-12
+:END:
+Accepted by core-verify-12 after independent verification.
 * TODO Verify installed doctor and barrier
 :PROPERTIES:
 :ID: dbc00002-0000-4000-8000-000000000002
