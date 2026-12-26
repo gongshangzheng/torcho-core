@@ -1,6 +1,6 @@
 #+TITLE: Tasks
 #+STARTUP: num
-#+TSPEC_TASK_MODEL: leaf-v1
+#+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 #+DESCRIPTION: item 184 实施任务清单（torcho-app-fork）。独立 torcho-app 仓库与 torcho-core 删除侧边栏注入层并行推进；torcho-app/ 前缀路径位于独立 torcho-app 仓库，不在本工作树内。
 * TODO Wave 0: 所有者确认与外部仓创建

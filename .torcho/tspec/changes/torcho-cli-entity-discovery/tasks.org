@@ -1,6 +1,6 @@
 #+TITLE: Tasks — torcho-cli-entity-discovery
 #+STARTUP: num
-#+TSPEC_TASK_MODEL: leaf-v1
+#+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
 以下 Criterion 目标模板统一声明 ~:VERIFIER: intelligence~；~script:<path>~ 保留给未来确定性检查，本轮不创建脚本。

@@ -1,6 +1,6 @@
 #+TITLE: Tasks
 #+STARTUP: num
-#+TSPEC_TASK_MODEL: leaf-v1
+#+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 #+DESCRIPTION: item 179 实施任务清单（torcho-semantic-handles）。仅规划文档，与 batch-parallel-task-dispatch（item 126）在 api.rs / core_store/mod.rs / api/orchestration/mod.rs / api/types/orchestration.rs / schema/hc.openrpc.json 上保持清晰边界。
 * DONE Wave 0: 契约核验与前置门禁

@@ -1,6 +1,6 @@
 #+TITLE: Tasks — torcho-debrand-herdr (item 188 brand-only)
 #+STARTUP: num
-#+TSPEC_TASK_MODEL: leaf-v1
+#+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 
 # Scope: brand-display and user-visible documentation only. Keep crates/herdr-core, herdr-core package/lib/bin, hc, HC_*, Herdr Core.app (dev.herdr.core), ~/.config/herdr-core, HERDR_* technical env vars, and all internal protocol/label names unchanged. No crate rename, bundle rename, or TCC replacement task exists; do not edit .torcho/tspec/changes/** archives or LICENSE/THIRD-PARTY-NOTICES/licenses/vendor.

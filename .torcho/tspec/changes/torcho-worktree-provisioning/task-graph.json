@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "taskModel": "leaf-v1",
+  "taskModel": "workflow-v1",
   "sourcePath": "tasks.org",
   "sourceSha256": "30f53469d647cb4fac7d51573a99cea19daf6b85969cb8f9912d664d9231f426",
   "nodes": [

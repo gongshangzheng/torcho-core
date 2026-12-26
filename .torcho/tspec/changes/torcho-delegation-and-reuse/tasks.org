@@ -1,6 +1,6 @@
 #+TITLE: Tasks — torcho-delegation-and-reuse (item 187)
 #+STARTUP: num
-#+TSPEC_TASK_MODEL: leaf-v1
+#+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 
 * TODO Split delegation authority into can_delegate and can_grant_delegation

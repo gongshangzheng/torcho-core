@@ -1,6 +1,6 @@
 #+TITLE: Tasks — task-graph-ui-package
 #+STARTUP: num
-#+TSPEC_TASK_MODEL: leaf-v1
+#+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 #+DESCRIPTION: item task-graph-ui-package 实施任务清单。torcho-spec/ 前缀路径位于独立 torcho-spec 仓库（不在本工作树内），其余路径相对 torcho-core 仓库根。spec-viz 为 torcho-spec 可选子包，不进入核心 CLI 依赖。
 

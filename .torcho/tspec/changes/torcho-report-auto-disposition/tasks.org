@@ -1,6 +1,6 @@
 #+TITLE: Tasks
 #+STARTUP: num
-#+TSPEC_TASK_MODEL: leaf-v1
+#+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 #+DESCRIPTION: torcho-report-auto-disposition 候选实现任务。候选 diff 已在独立工作树准备；受写域约束本工作树未运行任何 Cargo 命令，所有编译与测试任务须在实际 master 且持全机 Cargo 锁的环境执行。
 

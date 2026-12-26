@@ -1,6 +1,6 @@
 #+TITLE: Tasks — torcho-decision-tree
 #+STARTUP: num
-#+TSPEC_TASK_MODEL: leaf-v1
+#+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 
 * DONE Define pure DecisionTree model, validator, and pending hint
