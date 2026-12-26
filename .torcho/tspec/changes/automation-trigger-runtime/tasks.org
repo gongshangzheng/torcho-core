@@ -3,7 +3,7 @@
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* VERIFY Implement automation persistence and trigger FSM
+* DONE Implement automation persistence and trigger FSM
 :PROPERTIES:
 :ID: atr00001-0000-4000-8000-000000000001
 :HANDLE: implement-automation-persistence-and-trigger-fsm
@@ -33,6 +33,25 @@ Reconciled against origin/master@b45061a2. Landed in commits 616e49db and bf3089
 :RECORDED_AT: 2026-12-26T15:39:14.845Z
 :END:
 Recorder: core-audit-verifier. Reconciled in 282edc9f. Landed code in commits 616e49db and bf308924 is present, but Criteria and spec scenarios have real gaps: (1) tick() and emit() duplicate enabled/lock/is_running/execute logic rather than sharing one admission function; (2) execute_command() runs shell commands with no coordinator_token or write-scope authorization check, and agent authorization failure only records an issue in tick() or removes the dedup key and returns Err in emit() without recording a failed/skip run; (3) tests/automation_v1.rs lacks tests for unauthorized cron/event triggers, cron firing, and crash-before-Run orphan trigger recovery.
+*** [PASS] 2026-12-26T16:03:55.331Z Independent verification PASS on 86460904: unified admission, auth enforcement, orphan recovery, and tests
+:PROPERTIES:
+:ID: 6a7181fe-375f-4219-afab-62e1f9c18bd2
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 3dd26b46a16ccf7a15d5778e4af43afde8a4d0233e910ac4206effbde9928d7e
+:RECORDED_AT: 2026-12-26T16:03:55.331Z
+:END:
+Recorder: core-verify-2. Independently reviewed commit 86460904: tick() and emit() share admit_and_execute(); execute_nodes() validates nodes and calls resolve_coordinator_token() before running any node; execute_command() checks coordinator token digest; dispatch_agent() normalizes auth failures to KIND_PERMISSION_DENIED; record_failed() records failed runs with skip_reason=unauthorized while emit() preserves event dedup keys; record_placeholder()/observe_run() transition orphan running entries without run_uuid to failed. Executed cargo test --locked -p herdr-core --lib orchestration::automation (12 passed, 0 failed) and cargo test --locked -p herdr-core --test automation_v1 (13 passed, 0 failed, including cron firing, unauthorized event/cron/agent triggers, and orphan recovery).
+*** [PASS] 2026-12-26T16:03:55.532Z Accepted by core-verify-2
+:PROPERTIES:
+:ID: e843536d-b70a-4044-b6d0-ff7d1c4a772d
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: 3dd26b46a16ccf7a15d5778e4af43afde8a4d0233e910ac4206effbde9928d7e
+:RECORDED_AT: 2026-12-26T16:03:55.532Z
+:RECORDER: core-verify-2
+:END:
+Accepted by core-verify-2 after independent verification.
 * TODO Verify installed automation end to end
 :PROPERTIES:
 :ID: atr00002-0000-4000-8000-000000000002

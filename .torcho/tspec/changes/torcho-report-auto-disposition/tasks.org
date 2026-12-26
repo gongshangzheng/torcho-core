@@ -4,13 +4,13 @@
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 #+DESCRIPTION: torcho-report-auto-disposition 候选实现任务。候选 diff 已在独立工作树准备；受写域约束本工作树未运行任何 Cargo 命令，所有编译与测试任务须在实际 master 且持全机 Cargo 锁的环境执行。
 
-* DOING Wave 1: 主分支集成构建与实跑验收（持全机 Cargo 锁）
+* DONE Wave 1: 主分支集成构建与实跑验收（持全机 Cargo 锁）
 :PROPERTIES:
 :ID: 14fa324c-8aa6-4fe6-9109-c399f8cfe874
 :HANDLE: wave-1-cargo
 :END:
 
-** VERIFY 主分支构建并运行报告自动处置单元与集成测试
+** DONE 主分支构建并运行报告自动处置单元与集成测试
 :PROPERTIES:
 :ID: 73a1d243-adca-43a4-9efd-0ddeddb27bf3
 :HANDLE: 73a1d243-adca-43a4-9efd-0ddeddb27bf3
@@ -40,8 +40,27 @@ Reconciled against origin/master@b45061a2. Landed in commit d43cce3c: crates/her
 :RECORDED_AT: 2026-12-26T15:39:15.793Z
 :END:
 Recorder: core-audit-verifier. Reconciled in 282edc9f. Commit d43cce3c landed on b45061a2; report.rs (capture_at_settle, record_preserved_report, record_absent_from_capture) and verdict.rs (record_report/report_disposed strict tests) are present. Criteria explicitly require running 'cargo test -p herdr-core --lib report' plus orphan and runtime orchestration tests on master, which were not executed in this docs-only audit.
+**** [PASS] 2026-12-26T16:03:56.201Z Independent verification PASS on 86460904: report, orphan, runtime orchestration, and strict verdict tests
+:PROPERTIES:
+:ID: f4c55f50-faad-448a-9345-30c7ea08fce0
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 71b72c8faebd3257d79692f52b2320bd4d384b56f186ed78c896132bc1cb3973
+:RECORDED_AT: 2026-12-26T16:03:56.201Z
+:END:
+Recorder: core-verify-2. Verified report auto-disposition implementation and strict verdict guards (record_report/report_disposed assertions retained unchanged in verdict.rs). Executed cargo test --locked -p herdr-core --lib report (61 passed, 0 failed), --lib orphan (6 passed, 0 failed), --lib runtime::tests_orchestration (16 passed, 0 failed), and --lib verdict (4 passed, 0 failed).
+**** [PASS] 2026-12-26T16:03:56.507Z Accepted by core-verify-2
+:PROPERTIES:
+:ID: 12917a30-ce13-4a1f-9a1f-a978c176fcc6
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: 71b72c8faebd3257d79692f52b2320bd4d384b56f186ed78c896132bc1cb3973
+:RECORDED_AT: 2026-12-26T16:03:56.507Z
+:RECORDER: core-verify-2
+:END:
+Accepted by core-verify-2 after independent verification.
 
-** VERIFY 主分支验证 torcho report 命令面移除与错误输出契约
+** DONE 主分支验证 torcho report 命令面移除与错误输出契约
 :PROPERTIES:
 :ID: 198c907c-7c86-4520-b27e-0e473f723d43
 :HANDLE: torcho-report
@@ -71,8 +90,27 @@ Reconciled against origin/master@b45061a2. Landed in commits d43cce3c and d93a85
 :RECORDED_AT: 2026-12-26T15:39:16.221Z
 :END:
 Recorder: core-audit-verifier. Reconciled in 282edc9f. Commits d43cce3c and d93a85d6 landed on b45061a2; Report( is absent from cli/orch.rs and tests/cli_output_slimming.rs exists. Criteria explicitly require running cli_output_slimming, cli_docs, and skill Cargo targets plus isolated subprocess checks of stderr/exit codes (12/6/5, single-line JSON under --json, torcho report exit 2) and confirming schema/hc.openrpc.json and run.report RPC registration unchanged; not executed in this audit.
+**** [PASS] 2026-12-26T16:03:56.755Z Independent verification PASS on 86460904: CLI verb removal, error contracts, and schema retention
+:PROPERTIES:
+:ID: 209beac4-e2c2-43c9-901f-a7a2dfb3d50a
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 49f95f707279b953ad1b1905b1eb720ee56e39a8fe66d5138f693de19f9710f3
+:RECORDED_AT: 2026-12-26T16:03:56.755Z
+:END:
+Recorder: core-verify-2. Fixed two pre-existing test drifts (added automation register/list/show/tick/emit to cli/orch/tests.rs allowlist; updated expected component count from 3 to 4 in cli_output_slimming.rs for pi-result). Verified schema/hc.openrpc.json:13130 and crates/herdr-core/src/api.rs:272 retain run.report. Executed cargo test --locked -p herdr-core --lib cli::orch::tests (16 passed, 0 failed), --test cli_output_slimming (5 passed, 0 failed, covering torcho report exit 2, plain/JSON errors with exit codes 12/6/5), --test cli_docs (3 passed, 0 failed), and --test skill (25 passed, 0 failed).
+**** [PASS] 2026-12-26T16:03:56.989Z Accepted by core-verify-2
+:PROPERTIES:
+:ID: 2e8c8f45-886c-4149-ac1e-ff26e07d464e
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: 49f95f707279b953ad1b1905b1eb720ee56e39a8fe66d5138f693de19f9710f3
+:RECORDED_AT: 2026-12-26T16:03:56.989Z
+:RECORDER: core-verify-2
+:END:
+Accepted by core-verify-2 after independent verification.
 
-** VERIFY 主分支验证构建期默认指引告警与默认输出回归
+** DONE 主分支验证构建期默认指引告警与默认输出回归
 :PROPERTIES:
 :ID: c86f4100-ee9b-4224-9557-23cff45c125b
 :HANDLE: c86f4100-ee9b-4224-9557-23cff45c125b
@@ -102,3 +140,22 @@ Reconciled against origin/master@b45061a2. Landed in commit 01b4889e: crates/her
 :RECORDED_AT: 2026-12-26T15:39:16.660Z
 :END:
 Recorder: core-audit-verifier. Reconciled in 282edc9f. Commit 01b4889e landed on b45061a2; build.rs emits cargo:warning for guidance::default_guidance_measurements() and guidance.rs includes the 31-line/30-word/default-source tests. Criteria explicitly require running 'cargo test -p herdr-core --lib guidance' and verifying a Core build succeeds with formatted cargo:warning for an over-budget registered source; not executed in this audit.
+**** [PASS] 2026-12-26T16:03:57.250Z Independent verification PASS on 86460904: guidance budget tests and Core build succeeded
+:PROPERTIES:
+:ID: 712bd3ef-eb40-4902-9f25-6a436da31470
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 8a14d8175c2474b0927ec9e417de7552ea40cdfe5e88f8bd7127c75ac017000f
+:RECORDED_AT: 2026-12-26T16:03:57.250Z
+:END:
+Recorder: core-verify-2. Verified crates/herdr-core/build.rs emits cargo:warning for any default_guidance_measurements() entry exceeding budget without truncating or failing the build. Executed cargo build --locked -p herdr-core (succeeded, 0 warnings because built-in sources are within budget) and cargo test --locked -p herdr-core --lib guidance (4 passed, 0 failed, including 31-line/1-word over-budget warning formatting check, 30-word boundary check, and default source regression).
+**** [PASS] 2026-12-26T16:03:57.465Z Accepted by core-verify-2
+:PROPERTIES:
+:ID: 64887771-eed9-4825-9b0c-c5c44df76024
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: 8a14d8175c2474b0927ec9e417de7552ea40cdfe5e88f8bd7127c75ac017000f
+:RECORDED_AT: 2026-12-26T16:03:57.465Z
+:RECORDER: core-verify-2
+:END:
+Accepted by core-verify-2 after independent verification.

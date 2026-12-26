@@ -3,7 +3,7 @@
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* VERIFY Integrate and test Item 224 candidate on master
+* DONE Integrate and test Item 224 candidate on master
 :PROPERTIES:
 :ID: hcr00001-0000-4000-8000-000000000001
 :HANDLE: integrate-and-test-item-224-candidate-on-master
@@ -33,6 +33,25 @@ Reconciled against origin/master@b45061a2. Landed in commit 8b3aa8b6: crates/her
 :RECORDED_AT: 2026-12-26T15:39:15.352Z
 :END:
 Recorder: core-audit-verifier. Reconciled in 282edc9f. Commit 8b3aa8b6 landed on b45061a2. batch_read.rs:run_read_target wires check: Arc<TerminalCheck> into terminal_io::read, and batch_read/tests.rs covers live original, replaced/recovered, and remote scenarios. Gap: no test in batch_read/tests.rs or crates/herdr-core/tests/ exercises 'Scenario: Rebinding during read fails closed' (run disappearing or rebinding while the async terminal read awaits). Cargo tests not re-run in this audit.
+*** [PASS] 2026-12-26T16:03:55.730Z Independent verification PASS on 86460904: batch_read rebind/disappear fail-closed test verified
+:PROPERTIES:
+:ID: 4dac5bb2-9cc6-4882-ae63-edde5dba28d4
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 648805612212f31c1755fe3d5ef7325ecdf9668bc9ee83d7ff2b1e81b9ccb8ce
+:RECORDED_AT: 2026-12-26T16:03:55.730Z
+:END:
+Recorder: core-verify-2. Independently reviewed commit 86460904: batch_read_fails_closed_when_run_disappears_or_rebinds_during_read suspends inside stitch_guarded using an alternate-screen terminal with a held queue lock, rebinds or deletes the run before releasing the lock, and asserts not_found with no leaked terminal text. Executed cargo test --locked -p herdr-core --lib api::orchestration::batch_read (10 passed, 0 failed).
+*** [PASS] 2026-12-26T16:03:55.959Z Accepted by core-verify-2
+:PROPERTIES:
+:ID: 79db060f-3464-44f2-bfcb-41b6c978cca0
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: 648805612212f31c1755fe3d5ef7325ecdf9668bc9ee83d7ff2b1e81b9ccb8ce
+:RECORDED_AT: 2026-12-26T16:03:55.959Z
+:RECORDER: core-verify-2
+:END:
+Accepted by core-verify-2 after independent verification.
 * TODO Verify installed Item 224 read_batch behavior
 :PROPERTIES:
 :ID: hcr00002-0000-4000-8000-000000000002
