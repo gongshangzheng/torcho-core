@@ -6,6 +6,74 @@ pub(super) async fn terminal_read(core: Ctx<'_>, p: ReadParams) -> Result<ReadRe
     read(core, id, p.lines, p.caller.as_deref(), None).await
 }
 
+fn verify_bound_terminal(
+    st: &crate::runtime::State,
+    id: u32,
+    address: &str,
+    bound_pid: Option<u32>,
+    bound_started_ms: Option<u64>,
+) -> Result<(), RpcError> {
+    let lost = || {
+        RpcError::new(
+            "binding_lost",
+            format!("terminal {address} no longer matches the original program binding"),
+            "verify the run's terminal binding",
+        )
+    };
+    let terminal = st.reg.terminals.get(&id).ok_or_else(lost)?;
+    if terminal.address != address {
+        return Err(lost());
+    }
+    let matched = if !terminal.is_live() {
+        bound_started_ms.is_none_or(|started| terminal.created_ms == started)
+    } else {
+        let (Some(pid), Some(started)) = (bound_pid, bound_started_ms) else {
+            return Err(lost());
+        };
+        orchestration::terminal_io::is_original_program(terminal, pid, started)
+    };
+    if !matched {
+        return Err(lost());
+    }
+    Ok(())
+}
+
+pub(super) async fn terminal_read_bound(
+    core: Ctx<'_>,
+    p: TerminalReadBoundParams,
+) -> Result<TerminalReadBoundResult, RpcError> {
+    if p.max_bytes > orchestration::batch_read::MAX_READ_BATCH_BYTES {
+        return Err(RpcError::invalid_params(format!(
+            "terminal.read_bound max_bytes exceeds {} bytes",
+            orchestration::batch_read::MAX_READ_BATCH_BYTES
+        )));
+    }
+    let id = crate::terminals::parse_id(&p.terminal)
+        .filter(|id| crate::terminals::address(*id) == p.terminal)
+        .ok_or_else(|| {
+            RpcError::new(
+                "binding_lost",
+                format!("terminal {:?} is not a local terminal id", p.terminal),
+                "route directly to the target machine",
+            )
+        })?;
+    let address = p.terminal;
+    let bound_pid = p.bound_pid;
+    let bound_started_ms = p.bound_started_ms;
+    verify_bound_terminal(&core.lock(), id, &address, bound_pid, bound_started_ms)?;
+    let check_address = address.clone();
+    let check: Arc<TerminalCheck> = Arc::new(move |st: &crate::runtime::State| {
+        verify_bound_terminal(st, id, &check_address, bound_pid, bound_started_ms)
+    });
+    let result = read(core, id, usize::MAX, None, Some(check)).await?;
+    let (tail, truncated) = orchestration::batch_read::truncate_utf8_tail(&result.text, p.max_bytes);
+    Ok(TerminalReadBoundResult {
+        text: tail.to_string(),
+        complete: result.complete && !truncated,
+        truncated,
+    })
+}
+
 pub(super) async fn read(
     core: Ctx<'_>,
     id: u32,

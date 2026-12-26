@@ -30,4 +30,8 @@
 
 * Open Questions
 
-批量上限、逐项拒绝的响应形状和远端读取授权由所有者裁决；当前候选未解决这些开放问题。
+所有者已于 2026-12-27 批准后继契约（无遗留兼容、无回退、无备份）：
+
+- 批量上限：单次 ~run.read_batch~ 最多 64 项，响应体最多 1 MiB；超限直接 fail closed 返回结构化错误，不做静默截断。
+- 逐项拒绝形状：保持请求顺序，每项返回 ~{ id, ok: true, text, complete, truncated }~ 或 ~{ id, ok: false, error: { kind, message, hint } }~；未授权项不泄露任何终端文本。
+- 远端读取授权与 HC 路由：复用既有 HC machine 路由（~remote::forward~），在观测前按已认证主体与每项目标校验 ~operation:run_read~ 授权；缺失、未授权或绑定不匹配的远端目标显式拒绝，禁止本地回退。

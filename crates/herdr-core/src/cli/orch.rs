@@ -803,7 +803,7 @@ fn run(cmd: Cmd, json: bool, error_json: bool) -> Result<(Option<Out>, i32), Rpc
             let max_lines = parse_lines_limit(p.lines.as_deref())?;
             let max_width = p.max_width.unwrap_or(super::output::READ_DEFAULT_WIDTH);
             let requests: Vec<Value> = p.ids.into_iter().map(|id| json!({"id": id, "max_bytes": p.tail})).collect();
-            let r = call(&paths, "run.read_batch", json!({"requests": requests}))?;
+            let r = call(&paths, "run.read_batch", with_caller(&paths, add_auth_keys(json!({"requests": requests}))))?;
             let mut payload = cli_items_payload(&r, single);
             apply_read_bounds(&mut payload, max_lines, max_width);
             Out { human: describe_read_batch(&payload, single), json: payload }

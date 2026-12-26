@@ -46,12 +46,28 @@ pub(super) async fn run_get_batch(core: Ctx<'_>, p: RunGetBatchParams) -> Result
 }
 
 pub(super) async fn run_read_batch(core: Ctx<'_>, p: RunReadBatchParams) -> Result<RunReadBatchResult, RpcError> {
+    if core.peer.is_some() || from_afar(core) {
+        return Err(RpcError::new("denied", "run.read_batch requires a local control connection", ""));
+    }
+    let auth = {
+        let st = core.lock();
+        let bound_run = orchestration::bound_run_identity(&st, p.run_capability.as_deref(), p.run_generation)?;
+        let suppressed = bound_run.is_none()
+            && p.caller.as_deref().is_some_and(|caller| {
+                crate::orchestration::roles::active_run_for_terminal(&st.orchestration.core, caller).is_some()
+            });
+        drop(st);
+        let coordinator_authorized = bound_run.is_none()
+            && !suppressed
+            && crate::orchestration::identity::coordinator(core.core, p.coordinator_token.as_deref());
+        orchestration::batch_read::ReadCallerAuth { bound_run, coordinator_authorized }
+    };
     let requests: Vec<orchestration::batch_read::ReadRequest> = p
         .requests
         .into_iter()
         .map(|request| orchestration::batch_read::ReadRequest { id: request.id, max_bytes: request.max_bytes })
         .collect();
-    let result = orchestration::batch_read::run_read_batch_from_core(core, &requests).await?;
+    let result = orchestration::batch_read::run_read_batch_from_core(core, &requests, auth).await?;
     Ok(RunReadBatchResult { items: result.items })
 }
 

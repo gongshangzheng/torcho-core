@@ -333,7 +333,7 @@ mod role_mount;
 mod run;
 mod sandbox_transition;
 mod swarm;
-mod terminal_io;
+pub(in crate::api) mod terminal_io;
 mod window;
 mod workspace;
 

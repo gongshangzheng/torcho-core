@@ -5,7 +5,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub use crate::api::orchestration::batch_read::{
-    BatchItemView, BatchView, GraphItem, GraphLeaf, PreflightGate, RunItem, RunMinimal, TerminalItem, WorktreeSnapshot,
+    BatchItemView, BatchView, GraphItem, GraphLeaf, PreflightGate, RunItem, RunMinimal, TerminalItem,
+    TerminalReadError, WorktreeSnapshot,
 };
 
 fn parse_checkout_mode(raw: &str) -> Result<CheckoutMode, String> {
@@ -1104,6 +1105,14 @@ pub struct RunReadBatchRequestParams {
 pub struct RunReadBatchParams {
     #[arg(skip)]
     pub requests: Vec<RunReadBatchRequestParams>,
+    #[arg(skip)]
+    pub caller: Option<String>,
+    #[arg(skip)]
+    pub coordinator_token: Option<String>,
+    #[arg(skip)]
+    pub run_capability: Option<String>,
+    #[arg(skip)]
+    pub run_generation: Option<u64>,
 }
 
 #[derive(Serialize, JsonSchema)]

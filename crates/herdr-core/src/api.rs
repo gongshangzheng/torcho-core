@@ -47,7 +47,7 @@ mod waiting;
 pub use orchestration::agent_list::{AgentListParams, AgentListResult};
 use run::*;
 pub(crate) use run::{child_env, not_stopping, tail, terminal_env, terminal_identity};
-use terminal_io::{terminal_read, terminal_send};
+use terminal_io::{terminal_read, terminal_read_bound, terminal_send};
 pub use types::*;
 use waiting::*;
 
@@ -146,6 +146,9 @@ methods! { Ctx<'_>;
     "terminal.read" => terminal_read, ReadParams => ReadResult,
         "The screen plus `lines` of history as text, live or finished.",
         errors ["not_found", "machine_unknown", "denied"];
+    "terminal.read_bound" => terminal_read_bound, TerminalReadBoundParams => TerminalReadBoundResult,
+        "Read a local terminal tail only while its original program binding matches.",
+        errors ["not_found", "binding_lost", "invalid_params", "denied"];
     "terminal.attach" => terminal_attach, AttachParams => AttachResult,
         "Open a raw stream to a live terminal on this framed connection (see `hello` with `framed`). Loss ends the stream even when kept; reattach after the restarted event.",
         errors ["not_found", "machine_unknown", "finished", "unavailable", "needs_framed", "denied"];
@@ -258,8 +261,8 @@ methods! { Ctx<'_>;
         "Read the original live local terminal bound to a run attempt.",
         errors ["denied", "not_found", "run_unbound", "run_not_executing", "binding_lost", "invalid_params", "internal"];
     "run.read_batch" => run_read_batch, RunReadBatchParams => RunReadBatchResult,
-        "Read terminal tails for multiple run IDs in input order with an independent byte limit and truncation flag for each item.",
-        errors ["not_found", "invalid_params", "internal"];
+        "Read terminal tails for up to 64 run IDs (max 1 MiB response) in input order, authorizing each resolved target and returning `{id, ok, ...}` or `{id, ok: false, error}` per item.",
+        errors ["denied", "permission_denied", "not_found", "response_too_large", "invalid_params", "internal"];
     "run.send" => orchestration::run_send, RunSendParams => SendResult,
         "As coordinator, send text to the original live local terminal bound to a run attempt; with parent, send a current run's text to its direct parent.",
         errors ["denied", "role_denied", "not_found", "run_unbound", "run_not_executing", "binding_lost", "blocked", "status_mismatch", "cancelled", "unavailable", "invalid_params", "config", "internal"];
