@@ -148,7 +148,7 @@ pub fn observe_terminal_finish(
         return actions;
     }
     let observed_exit = terminal.state == "finished" && terminal.exit_code == Some(0) && terminal.signal.is_none();
-    if node.state == NodeState::Active {
+    if node.state == NodeState::Active && reason != "killed" {
         if observed_exit {
             let _ = st.orchestration.core.tx_node_event(
                 &node_uuid,

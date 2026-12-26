@@ -43,15 +43,26 @@ Recorder: core-verify-4. Reviewed commit ac96b5f5 (merged at 65387efa) against k
 :RECORDER: core-verify-4
 :END:
 Accepted by core-verify-4 after independent verification.
-* TODO Verify installed kill paths
+* VERIFY Verify installed kill paths
 :PROPERTIES:
 :ID: kco00002-0000-4000-8000-000000000002
 :HANDLE: verify-installed-kill-paths
 :DEPENDS_ON: kco00001-0000-4000-8000-000000000001
 :RESOURCES: shared-cargo
 :ACCEPTANCE: cargo test --locked -p herdr-core --test orchestration_cli_convergence kill -- --test-threads=1
+:DRIVER: orca
 :END:
-隔离真实进程覆盖 Run、Agent、terminal、远端和重复 kill；最终验收用安装版实跑。
+在隔离 Core 覆盖 Run、Agent、terminal、远端和重复 kill；按既有裁决使用基于 ~7c1558f5~ 新构建的隔离二进制实跑（不覆盖本机 ~~/.local/share/torcho-core/current~）。
 *** Criteria
-安装版记录 PID/PTY 观察、状态和错误；~tspec change validate kill-command-ownership --strict --full~ 通过。
+记录 PID/PTY 观察、状态和错误；~tspec change validate kill-command-ownership --strict --no-cache~ 通过。
 对应 Scenario: Unauthorized agent is not retired、Confirmed Run cancellation is terminal、Authorized coordinator cancels without retiring the Agent、Remote stop is unobservable、Kill refused while a run is active、Forced kill parks the run、Force does not expand authority、Plain terminals keep the released behaviour
+** Evidences
+*** [PASS] 2026-12-26T16:47:57.049Z Isolated freshly built 7c1558f5 binaries verify all kco00002 kill scenarios, hagfish fixes, and batch_finish killed race fix
+:PROPERTIES:
+:ID: 3c17e161-69c1-417b-97c4-1b1d941cf240
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: d98339adab8db450ace89879f21087142ca4e48bffa667d88118a095128e9660
+:RECORDED_AT: 2026-12-26T16:47:57.049Z
+:END:
+Base commit: 7c1558f5 (origin/master). Verified with freshly built herdr-core/torcho binaries in isolated HC_SESSION/XDG directories without modifying ~/.local/share/torcho-core/current. Fixes applied: (1) hagfish item 1: resolve_local_id rejects non-local record.machine even for unprefixed terminal addresses without touching local terminals (tested by run_kill_fails_closed_on_unprefixed_remote_terminal_without_touching_local); (2) hagfish item 2: added run_kill_returns_stop_unobserved_when_terminal_remains_live exercising stop_unobserved with an unresponsive holder; (3) added guard_force_authority in api/terminal_machine.rs refusing --force kill/rm on active-run-bound terminals from remote peers or active-run callers (Force does not expand authority); (4) fixed race caught by real E2E test in orchestration/batch_finish.rs where non-command batch nodes fired NodeEvent::Fail on reason==killed before run/hooks.rs::observe_finish_in could park the Run in Waiting and before run_kill could commit Cancelled; (5) added E2E test kill_paths_enforce_ownership_force_guard_and_terminal_semantics in tests/orchestration_cli_convergence.rs. Passed: cargo check --locked -p herdr-core --tests; api::orchestration::run (7/7); api::tests::kill_guard_reads_and_never_writes (1/1); orchestration_cli_convergence kill (1/1); batch_dispatch (7/7); tspec change validate --all --strict --no-cache (61/61).

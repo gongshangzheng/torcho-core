@@ -332,7 +332,22 @@ pub(in crate::api) async fn run_wait(core: Ctx<'_>, p: RunWaitParams) -> Result<
 
 /// Resolves a terminal address against this core's registry while the state
 /// lock is already held: the read half of `api::resolve`, which re-locks.
-fn resolve_local_id(core: &Core, st: &crate::runtime::State, address: &str) -> Result<u32, RpcError> {
+fn resolve_local_id(
+    core: &Core,
+    st: &crate::runtime::State,
+    machine: Option<&str>,
+    address: &str,
+) -> Result<u32, RpcError> {
+    if let Some(owner) = machine
+        && owner != core.info.id
+        && owner != core.info.name
+    {
+        return Err(RpcError::new(
+            "machine_unknown",
+            format!("unknown machine {owner:?}"),
+            "this core only runs local terminals; stop the run on its owning machine",
+        ));
+    }
     let local = crate::addr::local(address, &core.info.id, &core.info.name)?;
     st.reg.resolve(local)
 }
@@ -362,7 +377,7 @@ pub(in crate::api) async fn run_kill(core: Ctx<'_>, p: RunIdParams) -> Result<Ru
         let Some(address) = record.terminal.clone() else {
             return Err(RpcError::invalid_params(format!("run {} has no terminal bound", p.run_id)));
         };
-        let id = resolve_local_id(core, &st, &address).map_err(|error| {
+        let id = resolve_local_id(core, &st, record.machine.as_deref(), &address).map_err(|error| {
             let machine = record.machine.as_deref().unwrap_or_else(|| address.split('/').next().unwrap_or("unknown"));
             RpcError::new(
                 &error.kind,
@@ -869,6 +884,96 @@ mod kill_tests {
         assert_eq!(st.orchestration.core.state().agents[&agent].state, AgentState::Active);
         assert_eq!(st.orchestration.core.state().agents[&agent].node_queue.len(), 1);
         assert!(st.orchestration.core.get(run_id, 1).unwrap().stop_evidence.is_none());
+        drop(st);
+        drop(core);
+        remove_root(&root);
+    }
+
+    #[tokio::test]
+    async fn run_kill_fails_closed_on_unprefixed_remote_terminal_without_touching_local() {
+        let (core, root) = test_core();
+        let token = "66".repeat(32);
+        let core = coordinator(core, &token);
+        let local_address = {
+            let mut st = core.lock();
+            let id = st
+                .reg
+                .create(
+                    crate::terminals::NewTerminal { argv: vec!["sleep".into(), "30".into()], ..Default::default() },
+                    now_ms(),
+                )
+                .expect("local terminal");
+            let address = st.reg.terminals[&id].address.clone();
+            let mut run = sample_record(NodeState::Active);
+            run.run_id = "0123456789abcdef01234506".into();
+            run.node_uuid = "node-unprefixed-remote".into();
+            run.agent_uuid = "agent-unprefixed-remote".into();
+            run.terminal = Some(address.clone());
+            run.machine = Some("box".into());
+            run.workspace_id = None;
+            crate::orchestration::run::test_add_run(&mut st.orchestration.core, run, NodeState::Active);
+            address
+        };
+        let error = call(
+            &core,
+            "run.kill",
+            json!({"run_id": "0123456789abcdef01234506", "attempt": 1, "coordinator_token": token}),
+        )
+        .await
+        .expect_err("unprefixed remote terminal must fail closed");
+        assert_eq!(error.kind, "machine_unknown", "{error:?}");
+        assert!(error.message.contains("box") && error.message.contains(&local_address), "{error:?}");
+        let st = core.lock();
+        let id = st.reg.resolve(&local_address).expect("local terminal kept");
+        assert!(st.reg.terminals[&id].is_live(), "local terminal sharing the address must not be signalled");
+        let record = st.orchestration.core.get("0123456789abcdef01234506", 1).unwrap();
+        assert_eq!(st.orchestration.core.run_state(record), NodeState::Active);
+        assert!(record.stop_evidence.is_none());
+        drop(st);
+        drop(core);
+        remove_root(&root);
+    }
+
+    #[tokio::test]
+    async fn run_kill_returns_stop_unobserved_when_terminal_remains_live() {
+        let (core, root) = test_core();
+        let token = "77".repeat(32);
+        let core = coordinator(core, &token);
+        let run_id = "0123456789abcdef01234507";
+        let (_agent, node) = seed_active_run_on_dead_terminal(&core, run_id, AgentState::Idle, 0);
+        let address = {
+            let mut st = core.lock();
+            let id = st
+                .reg
+                .create(
+                    crate::terminals::NewTerminal { argv: vec!["sleep".into(), "30".into()], ..Default::default() },
+                    now_ms(),
+                )
+                .expect("live terminal");
+            let terminal = st.reg.terminals.get_mut(&id).unwrap();
+            terminal.holder = Some("unresponsive-holder".into());
+            terminal.pid = Some(999_999);
+            terminal.reason = None;
+            let address = terminal.address.clone();
+            let mut bound = st.orchestration.core.get(run_id, 1).unwrap().clone();
+            bound.terminal = Some(address.clone());
+            st.orchestration.core.put(bound).expect("rebind");
+            address
+        };
+        let error = call(&core, "run.kill", json!({"run_id": run_id, "attempt": 1, "coordinator_token": token}))
+            .await
+            .expect_err("live post-kill terminal must return stop_unobserved");
+        assert_eq!(error.kind, "stop_unobserved", "{error:?}");
+        assert!(error.message.contains(&address), "{error:?}");
+        let st = core.lock();
+        assert_eq!(st.orchestration.core.state().nodes[&node].state, NodeState::Active);
+        let record = st.orchestration.core.get(run_id, 1).unwrap();
+        let evidence = record.stop_evidence.as_ref().expect("unknown stop evidence persisted");
+        assert_eq!(evidence.effect, crate::orchestration::core_sm::StopEffect::CancelRun);
+        assert_eq!(evidence.stopped, None);
+        assert_eq!(evidence.observed_ms, None);
+        assert_eq!(evidence.address.as_deref(), Some(address.as_str()));
+        assert!(evidence.error.is_some());
         drop(st);
         drop(core);
         remove_root(&root);

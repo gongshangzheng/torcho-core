@@ -83,9 +83,40 @@ pub(super) fn guard_run_bound(core: &Core, id: u32, force: bool, action: &str) -
     ))
 }
 
+pub(super) fn guard_force_authority(
+    core: &Core,
+    id: u32,
+    caller: Option<&str>,
+    afar: bool,
+    force: bool,
+    action: &str,
+) -> Result<(), RpcError> {
+    if !force {
+        return Ok(());
+    }
+    let address = crate::terminals::address(id);
+    let st = core.lock();
+    let Some((run_id, attempt)) = crate::orchestration::roles::active_run_for_terminal(&st.orchestration.core, &address)
+    else {
+        return Ok(());
+    };
+    let caller_is_run = caller.is_some_and(|caller| {
+        crate::orchestration::roles::active_run_for_terminal(&st.orchestration.core, caller).is_some()
+    });
+    if afar || caller_is_run {
+        return Err(RpcError::new(
+            "denied",
+            format!("--force does not expand authority to {action} {address} bound to active run {run_id} attempt {attempt}"),
+            "run this from an authorized local operator session outside active runs",
+        ));
+    }
+    Ok(())
+}
+
 pub(super) async fn terminal_kill(core: Ctx<'_>, p: TerminalForceParams) -> Result<Public, RpcError> {
     let id = resolve(core, &p.terminal)?;
     guard_run_bound(core, id, p.force, "kill")?;
+    guard_force_authority(core, id, p.caller.as_deref(), from_afar(core), p.force, "kill")?;
     if core.lock().reg.terminals.get(&id).is_some_and(|t| t.is_live()) {
         core.lock().killing.insert(id);
         core.kill(&[id]).await;
@@ -99,6 +130,7 @@ pub(super) async fn terminal_kill(core: Ctx<'_>, p: TerminalForceParams) -> Resu
 pub(super) async fn terminal_rm(core: Ctx<'_>, p: TerminalForceParams) -> Result<RemoveResult, RpcError> {
     let id = resolve(core, &p.terminal)?;
     guard_run_bound(core, id, p.force, "rm")?;
+    guard_force_authority(core, id, p.caller.as_deref(), from_afar(core), p.force, "rm")?;
     {
         let mut st = core.lock();
         if st.reg.terminals.get(&id).is_some_and(|t| t.is_live()) {

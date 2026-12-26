@@ -50,6 +50,17 @@ fn kill_guard_reads_and_never_writes() {
     let rm_refused = guard_run_bound(&core, bound_id, false, "rm").expect_err("rm refused too");
     assert!(rm_refused.hint.contains("torcho ls"), "{}", rm_refused.hint);
     guard_run_bound(&core, bound_id, true, "kill").expect("forced proceeds");
+    assert_eq!(
+        guard_force_authority(&core, bound_id, Some(&address), false, true, "kill").unwrap_err().kind,
+        "denied",
+        "active run caller cannot force-kill bound terminal"
+    );
+    assert_eq!(
+        guard_force_authority(&core, bound_id, None, true, true, "kill").unwrap_err().kind,
+        "denied",
+        "remote peer cannot force-kill bound terminal"
+    );
+    guard_force_authority(&core, bound_id, None, false, true, "kill").expect("local operator proceeds");
     guard_run_bound(&core, free_id, false, "kill").expect("unbound proceeds");
     let after = snapshot();
     assert_eq!(before, after, "the guard wrote no orchestration record");
