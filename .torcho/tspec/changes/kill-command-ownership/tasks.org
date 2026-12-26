@@ -43,7 +43,7 @@ Recorder: core-verify-4. Reviewed commit ac96b5f5 (merged at 65387efa) against k
 :RECORDER: core-verify-4
 :END:
 Accepted by core-verify-4 after independent verification.
-* VERIFY Verify installed kill paths
+* DONE Verify installed kill paths
 :PROPERTIES:
 :ID: kco00002-0000-4000-8000-000000000002
 :HANDLE: verify-installed-kill-paths
@@ -66,3 +66,22 @@ Accepted by core-verify-4 after independent verification.
 :RECORDED_AT: 2026-12-26T16:47:57.049Z
 :END:
 Base commit: 7c1558f5 (origin/master). Verified with freshly built herdr-core/torcho binaries in isolated HC_SESSION/XDG directories without modifying ~/.local/share/torcho-core/current. Fixes applied: (1) hagfish item 1: resolve_local_id rejects non-local record.machine even for unprefixed terminal addresses without touching local terminals (tested by run_kill_fails_closed_on_unprefixed_remote_terminal_without_touching_local); (2) hagfish item 2: added run_kill_returns_stop_unobserved_when_terminal_remains_live exercising stop_unobserved with an unresponsive holder; (3) added guard_force_authority in api/terminal_machine.rs refusing --force kill/rm on active-run-bound terminals from remote peers or active-run callers (Force does not expand authority); (4) fixed race caught by real E2E test in orchestration/batch_finish.rs where non-command batch nodes fired NodeEvent::Fail on reason==killed before run/hooks.rs::observe_finish_in could park the Run in Waiting and before run_kill could commit Cancelled; (5) added E2E test kill_paths_enforce_ownership_force_guard_and_terminal_semantics in tests/orchestration_cli_convergence.rs. Passed: cargo check --locked -p herdr-core --tests; api::orchestration::run (7/7); api::tests::kill_guard_reads_and_never_writes (1/1); orchestration_cli_convergence kill (1/1); batch_dispatch (7/7); tspec change validate --all --strict --no-cache (61/61).
+*** [PASS] 2026-12-26T16:51:31.498Z Independent verification PASS on b5c941cc (37e96efe): unprefixed remote guard, stop_unobserved test, guard_force_authority, batch_finish killed fix, and E2E kill paths
+:PROPERTIES:
+:ID: 4919b3bc-90c0-45da-b808-86e9d2c6cf57
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: d98339adab8db450ace89879f21087142ca4e48bffa667d88118a095128e9660
+:RECORDED_AT: 2026-12-26T16:51:31.498Z
+:END:
+Recorder: core-verify-5. Reviewed commit 37e96efe (merged at b5c941cc) against kco00002 Criteria and both previous non-blocking observations from core-verify-4: (1) resolve_local_id rejects non-local record.machine even for unprefixed terminal addresses before calling addr::local (verified by run_kill_fails_closed_on_unprefixed_remote_terminal_without_touching_local); (2) run_kill_returns_stop_unobserved_when_terminal_remains_live exercises the stop_unobserved return path and unknown StopEvidence (stopped=None, observed_ms=None, error set, node stays Active); (3) guard_force_authority rejects --force kill/rm on active-run-bound terminals from remote peers or active-run callers with denied while permitting local operators outside active runs; (4) batch_finish.rs skips NodeEvent::Fail when reason==killed so forced kills park in Waiting and run_kill commits Cancelled without racing; (5) tests/orchestration_cli_convergence.rs verifies live PID/PTY refusal without --force, force authority denial, unauthorized torcho kill refusal, idempotent authorized cancel, forced-kill park in waiting, and plain terminal hc kill/rm behavior. Executed serially with CARGO_HOME=/Volumes/LEGION_PSSD/toolchain/cargo, RUSTUP_HOME=/Volumes/LEGION_PSSD/toolchain/rustup, Zig 0.16.0: cargo check --locked -p herdr-core --tests (passed); api::orchestration::run (7/7); api::tests::kill_guard_reads_and_never_writes (1/1); orchestration_cli_convergence kill (1/1); batch_dispatch (7/7); TSPEC_DIR=.torcho/tspec tspec change validate --all --strict --no-cache (61/61). ~/.local/share/torcho-core/current was not modified.
+*** [PASS] 2026-12-26T16:51:31.672Z Accepted by core-verify-5
+:PROPERTIES:
+:ID: ac5e0932-6de7-43b3-bb1c-b0fb49e12095
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: d98339adab8db450ace89879f21087142ca4e48bffa667d88118a095128e9660
+:RECORDED_AT: 2026-12-26T16:51:31.672Z
+:RECORDER: core-verify-5
+:END:
+Accepted by core-verify-5 after independent verification.
