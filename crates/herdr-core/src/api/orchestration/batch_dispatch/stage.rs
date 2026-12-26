@@ -756,7 +756,16 @@ pub(super) fn launch_for_item(
     let guard = super::super::role_mount::RoleFileGuard::new(mount.role_file.as_deref());
     let mut env = BTreeMap::new();
     mount.insert_env(&mut env, work_role, profile.permission, &agent_uuid, &profile);
-    let labels = mount.labels(work_role, profile.permission, &agent_uuid);
+    let labels = mount.labels(work_role, profile.permission, super::super::permission_role_name(work_role), &agent_uuid);
+    super::super::seed_admission_grant(
+        &core.paths.state.join(crate::orchestration::DIR),
+        &agent_uuid,
+        work_role,
+        profile.permission,
+        &profile.body,
+        None,
+        crate::runtime::now_ms(),
+    )?;
     let parent = request.caller_terminal.clone();
     let fork =
         request.forks.values().find(|fork| fork.agent_uuid == agent_uuid).map(|fork| {

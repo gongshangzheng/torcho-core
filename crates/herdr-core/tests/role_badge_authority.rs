@@ -68,7 +68,7 @@ fn prepare_self_session() -> (common::Session, String) {
             RoleGrant {
                 role_name: "Planner".into(),
                 work_role: "planner".into(),
-                permission: Role::Worker,
+                permission: Role::Planner,
                 scope: "crates/herdr-core".into(),
                 role_contract: herdr_core::orchestration::role_defaults::built_in_body(WorkRole::Planner),
             },
@@ -85,7 +85,7 @@ fn rewrite_run(s: &common::Session) -> String {
     let mut value: Value = serde_json::from_slice(&fs::read(&path).expect("core state")).expect("json");
     value["nodes"]["node-run2"]["state"] = json!("completed");
     let run = value["runs"]["run1"].as_object_mut().expect("run1");
-    run.insert("role".into(), json!("worker"));
+    run.insert("role".into(), json!("planner"));
     run.insert("work_role".into(), json!("planner"));
     let agent_uuid = run["agent_uuid"].as_str().expect("run1 agent_uuid").to_string();
     fs::write(path, serde_json::to_vec(&value).expect("serialize core state")).expect("write core state");
@@ -180,7 +180,7 @@ fn role_self_requires_capability_and_reflects_live_role_switch() {
     assert_eq!(self_view["run_id"], "run1");
     assert_eq!(self_view["role_name"], "Planner");
     assert_eq!(self_view["work_role"], "planner");
-    assert_eq!(self_view["permission"], "worker");
+    assert_eq!(self_view["permission"], "planner");
     assert_eq!(self_view["snapshot"]["active_grant_ids"], json!(["g-plan"]));
     assert!(self_view["role_contract"].as_str().unwrap().contains("## Role contract: planner"));
     assert!(self_view["derived_prompt"].as_str().unwrap().contains("仅作只读说明"));
@@ -227,6 +227,45 @@ fn role_self_requires_capability_and_reflects_live_role_switch() {
     assert_eq!(after["role_name"], "Verifier");
     assert_eq!(after["work_role"], "verifier");
     assert!(after["role_contract"].as_str().unwrap().contains("## Role contract: verifier"));
+
+    let denied = conn.call(
+        3,
+        "workspace.create",
+        json!({
+            "checkout": repo.display().to_string(),
+            "name": "blocked-after-switch",
+            "branch": "blocked/branch",
+            "base": "HEAD",
+            "run_capability": TOKEN,
+            "run_generation": 1,
+        }),
+    );
+    assert_eq!(denied["error"]["data"]["kind"], "permission_denied", "{denied}");
+}
+
+#[test]
+fn grantless_legacy_run_is_refused_by_unified_authority_gate() {
+    let s = session_stopped();
+    seed(&s, "active", &[]);
+    s.json(&["server", "stop"]);
+    rewrite_run(&s);
+    start(&s);
+
+    let mut conn = s.connect();
+    let refused = conn.call(
+        1,
+        "workspace.create",
+        json!({
+            "checkout": s.root.join("repo").display().to_string(),
+            "name": "legacy-ws",
+            "branch": "legacy/branch",
+            "base": "HEAD",
+            "run_capability": TOKEN,
+            "run_generation": 1,
+        }),
+    );
+    assert_eq!(refused["error"]["data"]["kind"], "permission_denied", "{refused}");
+    assert!(refused["error"]["message"].as_str().unwrap().contains("no active authority grant"), "{refused}");
 }
 
 #[test]

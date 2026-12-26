@@ -82,8 +82,9 @@ delegated child records the calling terminal as `parent_terminal` and reports
 with the shared `Conclusion:`/`Evidence:`/`Uncovered:` contract; the parent
 reads a one-shot child's captured report with `torcho get` or `torcho wait`.
 
-Each run terminal carries labels `torcho.role`, `torcho.perm`, `torcho.title`,
-and `torcho.run`, and never the retired `orch.role` or bare `run` label. The
+Each run terminal carries labels `torcho.role`, `torcho.permission_role`,
+`torcho.perm`, `torcho.title`, and `torcho.run`, and never the retired
+`orch.role` or bare `run` label. The
 terminal name is `<work-role>-<short>` using the first 12 characters of the run
 id. When `--window` selects a Desktop pane, the terminal also carries
 `herdr.space` copied from the calling terminal's `herdr.space`, and never the
