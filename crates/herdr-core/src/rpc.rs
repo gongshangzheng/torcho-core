@@ -56,6 +56,7 @@ impl RpcError {
         match self.kind.as_str() {
             "usage" => 2,
             "not_found" => 3,
+            "automation_script_path" => 3,
             "machine_unknown" => 4,
             "unavailable" => 5,
             "invalid_params" => 6,

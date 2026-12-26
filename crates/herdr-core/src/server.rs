@@ -103,6 +103,7 @@ pub fn serve() -> io::Result<()> {
         }
         tokio::spawn(crate::orchestration::report::verify_loop(core.clone()));
         tokio::spawn(crate::orchestration::chain::chain_loop(core.clone()));
+        tokio::spawn(crate::orchestration::automation::daemon_loop(core.paths.clone()));
         crate::remote::start_all(&core);
         if let Err(err) = crate::network::reload(&core) {
             eprintln!("core: network unavailable: {err}");
