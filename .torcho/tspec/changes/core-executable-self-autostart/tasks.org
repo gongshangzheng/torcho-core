@@ -1,18 +1,29 @@
 #+TITLE: Tasks
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
-#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+#+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* TODO Implement verified executable resolution
+* VERIFY Implement verified executable resolution
 :PROPERTIES:
 :ID: esa00001-0000-4000-8000-000000000001
 :HANDLE: implement-verified-executable-resolution
 :FILES: crates/herdr-core/src/platform,crates/herdr-core/src/cli/server.rs
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :END:
 实现平台目标解析、闭集错误和启动证据；不加 ~PATH~ 回退。
 *** Criteria
 决策函数覆盖 bundle、绝对路径、权限和版本；错误目标零启动。
+** Evidences
+*** [PASS] 2026-12-26T16:56:10.894Z Verified executable resolution with closed four-variant errors, bundle identity checks, and client autostart logging passes on df0cc744
+:PROPERTIES:
+:ID: 875eb56c-8695-4a24-8a14-2e7433a07bdc
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 836619e4936a4c24a4e8777fcb2d737256eabe0234c99e8cd1ead791319eb482
+:RECORDED_AT: 2026-12-26T16:56:10.894Z
+:END:
+Base commit: df0cc744 (origin/master). Added crates/herdr-core/src/platform/core_exe.rs defining ExecutableSource, ExecutableEvidence, ExecutableProbe, closed four-variant ResolveExecutableError (missing_executable, wrong_bundle, permission_denied, version_mismatch), pure decide_executable, and resolve_core_executable (no PATH, shell alias, CWD, relative-path, or wrapper-script fallback). Wired core_exe into platform/mod.rs, added select_core_candidate and probe_bundle_identity in platform/macos_bundle.rs (failing closed on bundle verification failure without silent fallback), and wired resolve_core_executable in client.rs spawn_with_environment (writing target/source/version/bundle_id/inode to core.log). Passed: cargo check --locked -p herdr-core --tests; platform::core_exe (2/2); platform::macos_bundle (11/11); m0 (13/13); environment (19/19); tspec change validate --all --strict --no-cache (61/61). ~/.local/share/torcho-core/current was not modified.
 * TODO Verify installed self-start scenarios
 :PROPERTIES:
 :ID: esa00002-0000-4000-8000-000000000002
