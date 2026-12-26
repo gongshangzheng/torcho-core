@@ -22,6 +22,7 @@ pub mod graph;
 pub mod handles;
 pub mod handoff;
 pub mod handoff_portable;
+pub mod host_ipc;
 pub mod identity;
 pub mod occupancy;
 pub mod persistence;

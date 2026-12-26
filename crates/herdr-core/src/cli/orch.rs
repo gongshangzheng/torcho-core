@@ -366,6 +366,15 @@ enum AuthorityCmd {
     RoleSwitch(AuthorityRoleSwitchArgs),
     /// Export a read-only EffectivePermissionSnapshot for prompt rendering or OS sandbox.
     Snapshot(AuthoritySnapshotArgs),
+    /// Issue initial effective authority grants for active legacy runs that lack one.
+    MigrateLegacy(AuthorityMigrateLegacyArgs),
+}
+
+#[derive(clap::Args)]
+struct AuthorityMigrateLegacyArgs {
+    /// Migrate only this agent UUID; omitted scans all active runs.
+    #[arg(long)]
+    pub agent: Option<String>,
 }
 
 #[derive(clap::Args)]

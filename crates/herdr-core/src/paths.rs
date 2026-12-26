@@ -20,6 +20,25 @@ fn xdg(var: &str, fallback: PathBuf) -> PathBuf {
 }
 
 impl Paths {
+    pub(crate) fn host_endpoint_paths(&self) -> io::Result<(PathBuf, PathBuf)> {
+        let session = self.state.file_name().and_then(std::ffi::OsStr::to_str).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "core state directory has no UTF-8 session name")
+        })?;
+        let (run, prefix) = crate::platform::endpoints(&self.state);
+        let suffix = crate::platform::HOST_ENDPOINT_SUFFIX;
+        let address = run.join(format!("{prefix}{session}{suffix}"));
+        let metadata =
+            crate::platform::host_metadata_dir(&self.state, &run).join(format!("{session}.host_endpoint.json"));
+        if address.as_os_str().len() > crate::platform::MAX_SOCKET_PATH
+            || [self.socket.as_path(), self.holder_socket.as_path()]
+                .iter()
+                .any(|path| *path == address || *path == metadata)
+        {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid or conflicting host endpoint path"));
+        }
+        Ok((address, metadata))
+    }
+
     pub fn from_env() -> Result<Paths, RpcError> {
         let session = session(std::env::var("HC_SESSION").ok())?;
         let (state_home, config_home) = crate::platform::data_dirs();

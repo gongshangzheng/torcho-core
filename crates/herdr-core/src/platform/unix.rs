@@ -110,6 +110,15 @@ pub fn endpoints(state: &Path) -> (PathBuf, String) {
     (run.map_or_else(|| state.to_path_buf(), |run| run.join("herdr-core")), String::new())
 }
 
+pub(crate) fn host_metadata_dir(_state: &Path, runtime: &Path) -> PathBuf {
+    runtime.to_path_buf()
+}
+
+pub(crate) const HOST_ENDPOINT_SUFFIX: &str = ".host.sock";
+
+pub(crate) const HOST_TRANSPORT: crate::orchestration::host_ipc::Transport =
+    crate::orchestration::host_ipc::Transport::UnixSocket;
+
 pub(crate) fn open_secret_temp(path: &Path) -> io::Result<File> {
     open_state_temp(path)
 }

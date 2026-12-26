@@ -274,6 +274,26 @@
         ],
         "type": "object"
       },
+      "AuthorityMigrateLegacyResult": {
+        "properties": {
+          "migrated": {
+            "items": {
+              "$ref": "#/components/schemas/MigratedLegacyGrant"
+            },
+            "type": "array"
+          },
+          "skipped": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "migrated",
+          "skipped"
+        ],
+        "type": "object"
+      },
       "AuthorityRevokeResult": {
         "properties": {
           "report": {
@@ -3450,6 +3470,33 @@
           "note"
         ],
         "type": "string"
+      },
+      "MigratedLegacyGrant": {
+        "properties": {
+          "agent_uuid": {
+            "type": "string"
+          },
+          "grant_id": {
+            "type": "string"
+          },
+          "permission": {
+            "type": "string"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "work_role": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "agent_uuid",
+          "grant_id",
+          "work_role",
+          "permission"
+        ],
+        "type": "object"
       },
       "MonitorMember": {
         "properties": {
@@ -15326,6 +15373,101 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/AuthoritySelfResult"
+        }
+      }
+    },
+    {
+      "description": "Issue initial effective authority grants for active legacy runs that lack one. Requires coordinator credentials.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "permission_denied"
+          },
+          "message": "permission_denied"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "authority.migrate_legacy",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "agent_uuid",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/AuthorityMigrateLegacyResult"
         }
       }
     },

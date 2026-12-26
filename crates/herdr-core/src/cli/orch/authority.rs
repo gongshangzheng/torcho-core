@@ -362,5 +362,16 @@ pub(super) fn run_authority(paths: &Paths, action: AuthorityCmd) -> Result<Out, 
             });
             Ok(Out { human: lines.join("\n"), json: value })
         }
+        AuthorityCmd::MigrateLegacy(args) => {
+            let value = call(
+                paths,
+                "authority.migrate_legacy",
+                with_caller(paths, json!({"agent_uuid": args.agent, "caller": super::super::caller()})),
+            )?;
+            let count = value["migrated"].as_array().map_or(0, Vec::len);
+            let skipped = value["skipped"].as_u64().unwrap_or(0);
+            let human = format!("migrated {count} legacy run grant(s), skipped {skipped}");
+            Ok(Out { human, json: value })
+        }
     }
 }

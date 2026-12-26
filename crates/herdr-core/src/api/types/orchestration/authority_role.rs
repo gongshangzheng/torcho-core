@@ -62,3 +62,32 @@ pub struct AuthoritySelfDelegationView {
     pub targets: Vec<String>,
     pub delegation_targets: Vec<String>,
 }
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct AuthorityMigrateLegacyParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_uuid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator_token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_capability: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_generation: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+pub struct MigratedLegacyGrant {
+    pub run_id: String,
+    pub agent_uuid: String,
+    pub grant_id: String,
+    pub work_role: String,
+    pub permission: String,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+pub struct AuthorityMigrateLegacyResult {
+    pub migrated: Vec<MigratedLegacyGrant>,
+    pub skipped: usize,
+}

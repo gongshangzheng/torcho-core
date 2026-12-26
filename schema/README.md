@@ -19,6 +19,10 @@ done by regenerating the schema on purpose.
 
 ## Connecting
 
+Host IPC contract types are published in `host-ipc.schema.json` (separate from
+the public OpenRPC table). Until a production signing identity is pinned, the
+host endpoint responds with `host_identity_unconfigured` and managed writes stay closed.
+
 On Unix, core listens on a Unix socket; on Windows, it uses a named pipe.
 See [endpoint rules](../docs/security.md#state-and-endpoints) for default paths,
 fallbacks, and overrides. `hc connect` speaks the same protocol over

@@ -145,6 +145,7 @@ fn every_verb_maps_to_exactly_one_registered_method() {
                 | "authority approve"
                 | "authority role-switch"
                 | "authority snapshot"
+                | "authority migrate-legacy"
                 | "config list"
                 | "config enable"
                 | "config disable"

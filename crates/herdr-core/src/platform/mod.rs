@@ -60,10 +60,22 @@ pub(crate) fn resume_executable() -> std::io::Result<std::path::PathBuf> {
     Err(std::io::ErrorKind::NotFound.into())
 }
 
+#[cfg(target_os = "macos")]
+mod macos_host;
 #[cfg(target_os = "linux")]
 pub mod systemd;
 #[cfg(unix)]
 mod unix_login;
+
+pub(crate) fn authenticate_host(read: &AsyncRead) -> Result<(), crate::orchestration::host_ipc::HostError> {
+    #[cfg(target_os = "macos")]
+    return macos_host::authenticate(read);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = read;
+        Err(crate::orchestration::host_ipc::HostError::identity_unconfigured())
+    }
+}
 
 const SESSION_PATHS: &[&str] = &[
     "HOME",

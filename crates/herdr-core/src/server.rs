@@ -57,6 +57,36 @@ pub(crate) async fn request_cancelled() {
 type Reader = BufReader<platform::AsyncRead>;
 type Writer = platform::AsyncWrite;
 
+struct HostEndpoint {
+    address: std::path::PathBuf,
+    metadata: std::path::PathBuf,
+}
+
+impl HostEndpoint {
+    fn start(paths: &Paths) -> io::Result<(Self, AsyncListener)> {
+        use crate::orchestration::host_ipc;
+
+        let (address, metadata) = paths.host_endpoint_paths()?;
+        let encoded = serde_json::to_vec(&host_ipc::HostEndpoint {
+            version: 1,
+            transport: platform::HOST_TRANSPORT,
+            address: address.to_str().ok_or_else(|| io::Error::other("host endpoint address is not UTF-8"))?.into(),
+        })?;
+        platform::private_dir(metadata.parent().expect("metadata has a parent"))?;
+        let listener = AsyncListener::serve(AsyncListener::bind_host(&address)?)?;
+        let endpoint = Self { address, metadata };
+        crate::paths::write_secret(&endpoint.metadata, &encoded)?;
+        Ok((endpoint, listener))
+    }
+}
+
+impl Drop for HostEndpoint {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.metadata);
+        platform::remove_endpoint(&self.address);
+    }
+}
+
 pub fn serve() -> io::Result<()> {
     platform::raise_nofile_limit();
     let paths = Paths::from_env().map_err(|e| io::Error::other(e.message))?;
@@ -88,6 +118,38 @@ pub fn serve() -> io::Result<()> {
 
     tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async {
         let mut listener = AsyncListener::serve(bound)?;
+        let host_endpoint = match HostEndpoint::start(&core.paths) {
+            Ok((endpoint, mut host_listener)) => {
+                let host_task = tokio::spawn(async move {
+                    loop {
+                        match host_listener.accept().await {
+                            Ok((read, mut write)) => {
+                                let error = platform::authenticate_host(&read).err().unwrap_or_else(|| {
+                                    crate::orchestration::host_ipc::HostError::new(
+                                        "role_switch_unavailable",
+                                        "Managed role switching is not enabled",
+                                    )
+                                });
+                                let mut refusal = serde_json::to_vec(&error).expect("host error serializes");
+                                refusal.push(b'\n');
+                                let _ =
+                                    tokio::time::timeout(std::time::Duration::from_secs(1), write.write_all(&refusal))
+                                        .await;
+                            }
+                            Err(error) => {
+                                eprintln!("core: host endpoint accept failed: {error}");
+                                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+                            }
+                        }
+                    }
+                });
+                Some((endpoint, host_task))
+            }
+            Err(err) => {
+                eprintln!("core: host endpoint unavailable: {err}");
+                None
+            }
+        };
         platform::start_logout_linger();
         crate::restart::discard(&core.paths);
         let kept = core.clone();
@@ -133,6 +195,11 @@ pub fn serve() -> io::Result<()> {
                     break;
                 }
             }
+        }
+        if let Some((endpoint, host_task)) = host_endpoint {
+            host_task.abort();
+            let _ = host_task.await;
+            drop(endpoint);
         }
         platform::remove_endpoint(&socket);
         finish(&core).await
