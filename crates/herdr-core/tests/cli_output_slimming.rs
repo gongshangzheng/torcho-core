@@ -283,7 +283,7 @@ fn doctor_authority_and_config_default_to_anomalies_or_one_summary() {
         "missing recommended component listed: {config}"
     );
     let config_full = torcho_json(&offline, &["--json", "config", "list", "--full"]);
-    assert_eq!(config_full["components"].as_array().unwrap().len(), 3, "{config_full}");
+    assert_eq!(config_full["components"].as_array().unwrap().len(), 4, "{config_full}");
     assert!(config_full["policy_digest"].is_string(), "{config_full}");
     let digest = torcho_json(&offline, &["--json", "config", "digest"]);
     assert!(digest["summary"].as_str().is_some_and(|line| line.contains("policy_digest:")), "{digest}");

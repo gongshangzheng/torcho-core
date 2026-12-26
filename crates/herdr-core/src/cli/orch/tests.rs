@@ -153,6 +153,11 @@ fn every_verb_maps_to_exactly_one_registered_method() {
                 | "config sync"
                 | "config skill install"
                 | "config skill check"
+                | "automation register"
+                | "automation list"
+                | "automation show"
+                | "automation tick"
+                | "automation emit"
         ) {
             continue;
         }
