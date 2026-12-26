@@ -18,6 +18,7 @@ use std::path::Path;
 
 pub mod decision_tree;
 pub mod handoff;
+pub mod handoff_portable;
 
 pub use handoff::{
     HandoffLaunchObservation, HandoffLaunchRecovery, HandoffLaunchState, HandoffTargetInit, HandoffTargetSpec,
@@ -1426,12 +1427,12 @@ impl CoreStore {
                 OutboxIntentKind::ExecutorLost { node_uuid, expected_attempt } => {
                     if self.state.handoffs.values().any(|h| {
                         h.record.phase != crate::orchestration::handoff::HandoffPhase::Failed
-                            && h.record.request.node_uuid == node_uuid
+                            && h.record.request.node_uuid.as_deref() == Some(node_uuid.as_str())
                             && (expected_attempt == h.attempt || expected_attempt.checked_add(1) == Some(h.attempt))
                             && key
                                 == format!(
                                     "executor_lost:{node_uuid}:{expected_attempt}:{}",
-                                    h.record.request.source_agent_uuid
+                                    h.record.request.source_agent_uuid.as_deref().unwrap_or("")
                                 )
                     }) {
                         self.mark_intent(&key, OutboxStatus::Stale, Some(KIND_STALE_INTENT.to_string()));

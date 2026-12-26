@@ -7,6 +7,10 @@ use crate::orchestration::core_sm::{
 use crate::orchestration::handoff::{
     HandoffAuditIntent, HandoffAuditRecord, HandoffMode, HandoffPhase, authorize_handoff, mode_a_compatible,
 };
+use crate::orchestration::handoff_portable::{
+    PortableHandoffState, PortableSnapshot, validate_pi_new_session_args, validate_pi_program,
+};
+use crate::orchestration::role_adapters::SessionRef;
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
 pub struct HandoffTargetSpec {
@@ -26,11 +30,9 @@ impl HandoffTargetSpec {
         if self.agent.trim().is_empty() {
             return Err(RpcError::invalid_params("handoff target_spec.agent must be non-blank"));
         }
-        for (label, value) in [
-            ("model", &self.model),
-            ("provider", &self.provider),
-            ("account_home", &self.account_home),
-        ] {
+        for (label, value) in
+            [("model", &self.model), ("provider", &self.provider), ("account_home", &self.account_home)]
+        {
             if value.as_deref().is_some_and(|text| text.trim().is_empty()) {
                 return Err(RpcError::invalid_params(format!(
                     "handoff target_spec.{label} must be non-blank when set"
@@ -95,13 +97,15 @@ pub struct HandoffTransaction {
     /// What compact_control observed for a compact-mode handoff.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compact_outcome: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portable: Option<PortableHandoffState>,
 }
 
 impl HandoffTransaction {
     pub(super) fn blocks_reconciliation(&self, agent: &str) -> bool {
         match self.record.phase {
             HandoffPhase::Requested | HandoffPhase::Compacting | HandoffPhase::SourceExited => {
-                self.record.request.source_agent_uuid == agent
+                self.record.request.source_agent_uuid.as_deref() == Some(agent)
             }
             HandoffPhase::Admitted => self.record.request.target_agent_uuid == agent,
             _ => false,
@@ -109,7 +113,12 @@ impl HandoffTransaction {
     }
 }
 
-fn admitted_target_valid(state: &CoreStateFile, h: &HandoffTransaction, node: &NodeRow, target: &AgentRow) -> bool {
+pub(super) fn admitted_target_valid(
+    state: &CoreStateFile,
+    h: &HandoffTransaction,
+    node: &NodeRow,
+    target: &AgentRow,
+) -> bool {
     let req = &h.record.request;
     h.record.phase == HandoffPhase::Admitted
         && h.record.actual_revision == Some(node.revision)
@@ -122,14 +131,24 @@ fn admitted_target_valid(state: &CoreStateFile, h: &HandoffTransaction, node: &N
                     .as_ref()
                     .is_some_and(|r| r.agent_uuid == target.agent_uuid && r.admission_id == e.admission_id)
         })
-        && state.worktree_bindings.get(&req.worktree_uuid) == Some(&target.agent_uuid)
+        && req
+            .worktree_uuid
+            .as_deref()
+            .is_some_and(|worktree| state.worktree_bindings.get(worktree) == Some(&target.agent_uuid))
+}
+
+pub(super) fn validate_portable_target_spec(spec: &HandoffTargetSpec) -> Result<(), RpcError> {
+    validate_pi_program(&spec.agent)?;
+    validate_pi_new_session_args(&spec.args)
 }
 
 impl CoreStore {
     pub(super) fn check_handoff_barrier(&self, node: &str, worktree: Option<&str>) -> Result<(), RpcError> {
         if self.state.handoffs.values().any(|h| {
+            let node_matches = h.record.request.node_uuid.as_deref() == Some(node);
+            let worktree_matches = worktree.is_some() && h.record.request.worktree_uuid.as_deref() == worktree;
             !matches!(h.record.phase, HandoffPhase::Completed | HandoffPhase::Failed)
-                && (h.record.request.node_uuid == node || worktree == Some(h.record.request.worktree_uuid.as_str()))
+                && (node_matches || worktree_matches)
         }) {
             return Err(RpcError::new(
                 KIND_RESERVATION_CONFLICT,
@@ -140,7 +159,7 @@ impl CoreStore {
         Ok(())
     }
 
-    fn update_handoff(&mut self, transaction: HandoffTransaction) {
+    pub(super) fn update_handoff(&mut self, transaction: HandoffTransaction) {
         self.state.handoff_audit.push(HandoffAuditIntent {
             sequence: self.state.handoff_audit.len() as u64,
             record: transaction.record.clone(),
@@ -154,7 +173,7 @@ impl CoreStore {
         authority: &AuthorityStore,
         now_ms: u64,
     ) -> Result<(), RpcError> {
-        self.tx_handoff_request_with_target(record, None, None, authority, now_ms)
+        self.tx_handoff_request_with_portable(record, None, None, None, authority, now_ms)
     }
 
     pub fn tx_handoff_request_with_target(
@@ -162,6 +181,18 @@ impl CoreStore {
         record: HandoffAuditRecord,
         target_spec: Option<HandoffTargetSpec>,
         target_init: Option<HandoffTargetInit>,
+        authority: &AuthorityStore,
+        now_ms: u64,
+    ) -> Result<(), RpcError> {
+        self.tx_handoff_request_with_portable(record, target_spec, target_init, None, authority, now_ms)
+    }
+
+    pub fn tx_handoff_request_with_portable(
+        &mut self,
+        record: HandoffAuditRecord,
+        target_spec: Option<HandoffTargetSpec>,
+        target_init: Option<HandoffTargetInit>,
+        portable_snapshot: Option<PortableSnapshot>,
         authority: &AuthorityStore,
         now_ms: u64,
     ) -> Result<(), RpcError> {
@@ -176,6 +207,39 @@ impl CoreStore {
         if record.phase != HandoffPhase::Requested || record.actual_revision.is_some() || record.result.is_some() {
             return Err(RpcError::invalid_params("handoff must start in requested phase"));
         }
+        let offline = record.request.is_offline_portable();
+        if record.request.mode == HandoffMode::Portable {
+            let spec = target_spec
+                .as_ref()
+                .ok_or_else(|| RpcError::invalid_params("portable handoff requires target_spec"))?;
+            validate_portable_target_spec(spec)?;
+            if portable_snapshot.is_none() {
+                return Err(RpcError::invalid_params("portable handoff requires a context snapshot"));
+            }
+            if offline {
+                if record.source_grant_id.is_some() || record.target_grant_id.is_some() {
+                    return Err(RpcError::invalid_params(
+                        "offline conversation handoff must not carry source or target grants",
+                    ));
+                }
+                if !record.references.is_empty() {
+                    return Err(RpcError::invalid_params(
+                        "offline conversation handoff must not carry authorization references",
+                    ));
+                }
+                if target_init.is_none() {
+                    return Err(RpcError::invalid_params(
+                        "offline conversation handoff requires target_init for a new target agent",
+                    ));
+                }
+                let cwd = record.request.target_cwd.as_deref().unwrap_or_default();
+                if !std::path::Path::new(cwd).is_dir() {
+                    return Err(RpcError::invalid_params("offline target_cwd must be an existing directory"));
+                }
+            }
+        } else if portable_snapshot.is_some() {
+            return Err(RpcError::invalid_params("portable snapshot is only valid for portable handoff"));
+        }
         if record.request.mode == HandoffMode::FullSession
             && let Some(spec) = &target_spec
         {
@@ -188,46 +252,73 @@ impl CoreStore {
         if self.state.handoffs.contains_key(&req.handoff_id) {
             return Err(RpcError::invalid_params("handoff ID already exists"));
         }
-        self.check_handoff_barrier(&req.node_uuid, Some(&req.worktree_uuid))?;
-        authorize_handoff(
-            req,
-            authority,
-            &record.source_grant_id,
-            &record.target_grant_id,
-            "code:write",
-            &req.worktree_uuid,
-            AuthorityDomain::ScopedGrant,
-            now_ms,
-        )?;
-        for reference in &record.references {
-            reference.authorize(authority, &req.target_agent_uuid, now_ms)?;
-        }
-        let node = self.state.nodes.get(&req.node_uuid).ok_or_else(|| not_found("node", &req.node_uuid))?;
-        if node.revision != req.expected_revision {
-            return Err(revision_conflict("node", &node.node_uuid, req.expected_revision, node.revision));
-        }
-        let source =
-            self.state.agents.get(&req.source_agent_uuid).ok_or_else(|| not_found("agent", &req.source_agent_uuid))?;
-        transition_handoff_release(node.state)?;
-        if source.state != AgentState::Active
-            || source.node_queue.len() != 1
-            || !source.node_queue.first().is_some_and(|e| {
-                e.node_uuid == node.node_uuid
-                    && node
-                        .queue_reservation
-                        .as_ref()
-                        .is_some_and(|r| r.agent_uuid == source.agent_uuid && r.admission_id == e.admission_id)
-            })
-            || source.worktree_uuid.as_deref() != Some(req.worktree_uuid.as_str())
-            || self.state.worktree_bindings.get(&req.worktree_uuid) != Some(&source.agent_uuid)
-        {
-            return Err(RpcError::new(
-                KIND_RESERVATION_CONFLICT,
-                "handoff source or target is not eligible",
-                "inspect reservations, agent state and worktree binding",
-            ));
-        }
-        let attempt = node.attempt;
+        let attempt = if offline {
+            0
+        } else {
+            let node_uuid = req
+                .node_uuid
+                .as_deref()
+                .ok_or_else(|| RpcError::invalid_params("managed handoff requires a non-blank node_uuid"))?;
+            let worktree_uuid = req
+                .worktree_uuid
+                .as_deref()
+                .ok_or_else(|| RpcError::invalid_params("managed handoff requires a non-blank worktree_uuid"))?;
+            let source_grant = record
+                .source_grant_id
+                .as_deref()
+                .ok_or_else(|| RpcError::invalid_params("managed handoff requires a non-blank source_grant_id"))?;
+            let target_grant = record
+                .target_grant_id
+                .as_deref()
+                .ok_or_else(|| RpcError::invalid_params("managed handoff requires a non-blank target_grant_id"))?;
+            self.check_handoff_barrier(node_uuid, Some(worktree_uuid))?;
+            authorize_handoff(
+                req,
+                authority,
+                source_grant,
+                target_grant,
+                "code:write",
+                worktree_uuid,
+                AuthorityDomain::ScopedGrant,
+                now_ms,
+            )?;
+            for reference in &record.references {
+                reference.authorize(authority, &req.target_agent_uuid, now_ms)?;
+            }
+            let node = self.state.nodes.get(node_uuid).ok_or_else(|| not_found("node", node_uuid))?;
+            let expected_revision = req
+                .expected_revision
+                .ok_or_else(|| RpcError::invalid_params("managed handoff requires expected_revision"))?;
+            if node.revision != expected_revision {
+                return Err(revision_conflict("node", &node.node_uuid, expected_revision, node.revision));
+            }
+            let source_agent_uuid = req
+                .source_agent_uuid
+                .as_deref()
+                .ok_or_else(|| RpcError::invalid_params("managed handoff requires a non-blank source_agent_uuid"))?;
+            let source =
+                self.state.agents.get(source_agent_uuid).ok_or_else(|| not_found("agent", source_agent_uuid))?;
+            transition_handoff_release(node.state)?;
+            if source.state != AgentState::Active
+                || source.node_queue.len() != 1
+                || !source.node_queue.first().is_some_and(|e| {
+                    e.node_uuid == node.node_uuid
+                        && node
+                            .queue_reservation
+                            .as_ref()
+                            .is_some_and(|r| r.agent_uuid == source.agent_uuid && r.admission_id == e.admission_id)
+                })
+                || source.worktree_uuid.as_deref() != Some(worktree_uuid)
+                || self.state.worktree_bindings.get(worktree_uuid) != Some(&source.agent_uuid)
+            {
+                return Err(RpcError::new(
+                    KIND_RESERVATION_CONFLICT,
+                    "handoff source or target is not eligible",
+                    "inspect reservations, agent state and worktree binding",
+                ));
+            }
+            node.attempt
+        };
         if let Some(init) = target_init {
             if self.state.agents.contains_key(&req.target_agent_uuid) {
                 return Err(RpcError::new(
@@ -277,7 +368,7 @@ impl CoreStore {
             if !matches!(target.state, AgentState::Ready | AgentState::Idle)
                 || !target.node_queue.is_empty()
                 || target.terminal_address.is_some()
-                || target.worktree_uuid.as_deref().is_some_and(|wt| wt != req.worktree_uuid)
+                || target.worktree_uuid.as_deref().is_some_and(|wt| Some(wt) != req.worktree_uuid.as_deref())
             {
                 return Err(RpcError::new(
                     KIND_RESERVATION_CONFLICT,
@@ -293,25 +384,40 @@ impl CoreStore {
             launch_state: None,
             reserved_terminal_id: None,
             compact_outcome: None,
+            portable: portable_snapshot.map(|snapshot| PortableHandoffState {
+                snapshot,
+                target_session: None,
+                delivery: None,
+            }),
         });
         Ok(())
     }
 
     pub fn tx_handoff_source_exited(&mut self, id: &str, node_uuid: &str, attempt: u32) -> Result<(), RpcError> {
         let mut h = self.state.handoffs.get(id).ok_or_else(|| not_found("handoff", id))?.clone();
+        let Some(request_node) = h.record.request.node_uuid.as_deref() else {
+            return Err(RpcError::new(
+                KIND_INVALID_TRANSITION,
+                "offline conversation handoff has no source node to observe exit",
+                "inspect the handoff",
+            ));
+        };
+        let expected_revision = h
+            .record
+            .request
+            .expected_revision
+            .ok_or_else(|| RpcError::invalid_params("managed handoff requires expected_revision"))?;
         let node = self.state.nodes.get(node_uuid).ok_or_else(|| not_found("node", node_uuid))?;
-        validate_handoff_intent(node, &h.record.request.node_uuid, attempt, id, &h.record.request.handoff_id)?;
-        if h.attempt != attempt
-            || !matches!(h.record.phase, HandoffPhase::Requested | HandoffPhase::Compacting)
-        {
+        validate_handoff_intent(node, request_node, attempt, id, &h.record.request.handoff_id)?;
+        if h.attempt != attempt || !matches!(h.record.phase, HandoffPhase::Requested | HandoffPhase::Compacting) {
             return Err(RpcError::new(
                 KIND_STALE_INTENT,
                 "stale handoff exit observation",
                 "inspect the current handoff",
             ));
         }
-        if node.revision != h.record.request.expected_revision {
-            return Err(revision_conflict("node", node_uuid, h.record.request.expected_revision, node.revision));
+        if node.revision != expected_revision {
+            return Err(revision_conflict("node", node_uuid, expected_revision, node.revision));
         }
         h.record.phase = HandoffPhase::SourceExited;
         self.update_handoff(h);
@@ -326,20 +432,40 @@ impl CoreStore {
     ) -> Result<(), RpcError> {
         let mut h = self.state.handoffs.get(id).ok_or_else(|| not_found("handoff", id))?.clone();
         let req = &h.record.request;
-        let mut node = self.state.nodes.get(&req.node_uuid).ok_or_else(|| not_found("node", &req.node_uuid))?.clone();
-        let mut source = self
-            .state
-            .agents
-            .get(&req.source_agent_uuid)
-            .ok_or_else(|| not_found("agent", &req.source_agent_uuid))?
-            .clone();
-        if node.revision != expected_node_revision || node.revision != req.expected_revision {
+        let node_uuid = req.node_uuid.as_deref().ok_or_else(|| {
+            RpcError::new(
+                KIND_INVALID_TRANSITION,
+                "offline conversation handoff has no node to release",
+                "inspect the handoff",
+            )
+        })?;
+        let source_agent_uuid = req.source_agent_uuid.as_deref().ok_or_else(|| {
+            RpcError::new(
+                KIND_INVALID_TRANSITION,
+                "offline conversation handoff has no source agent",
+                "inspect the handoff",
+            )
+        })?;
+        let worktree_uuid = req.worktree_uuid.as_deref().ok_or_else(|| {
+            RpcError::new(
+                KIND_INVALID_TRANSITION,
+                "offline conversation handoff has no worktree",
+                "inspect the handoff",
+            )
+        })?;
+        let expected_revision = req
+            .expected_revision
+            .ok_or_else(|| RpcError::invalid_params("managed handoff requires expected_revision"))?;
+        let mut node = self.state.nodes.get(node_uuid).ok_or_else(|| not_found("node", node_uuid))?.clone();
+        let mut source =
+            self.state.agents.get(source_agent_uuid).ok_or_else(|| not_found("agent", source_agent_uuid))?.clone();
+        if node.revision != expected_node_revision || node.revision != expected_revision {
             return Err(revision_conflict("node", &node.node_uuid, expected_node_revision, node.revision));
         }
         if source.revision != expected_agent_revision {
             return Err(revision_conflict("agent", &source.agent_uuid, expected_agent_revision, source.revision));
         }
-        validate_handoff_intent(&node, &req.node_uuid, h.attempt, id, &req.handoff_id)?;
+        validate_handoff_intent(&node, node_uuid, h.attempt, id, &req.handoff_id)?;
         if h.record.phase != HandoffPhase::SourceExited
             || source.state != AgentState::Active
             || source.node_queue.len() != 1
@@ -350,7 +476,7 @@ impl CoreStore {
                         .as_ref()
                         .is_some_and(|r| r.agent_uuid == source.agent_uuid && r.admission_id == e.admission_id)
             })
-            || self.state.worktree_bindings.get(&req.worktree_uuid) != Some(&source.agent_uuid)
+            || self.state.worktree_bindings.get(worktree_uuid) != Some(&source.agent_uuid)
         {
             return Err(RpcError::new(
                 KIND_RESERVATION_CONFLICT,
@@ -366,7 +492,7 @@ impl CoreStore {
         source.worktree_uuid = None;
         source.state = agent_transition.next_state;
         source.revision = source.revision.saturating_add(1);
-        self.state.worktree_bindings.remove(&req.worktree_uuid);
+        self.state.worktree_bindings.remove(worktree_uuid);
         h.record.phase = HandoffPhase::Released;
         h.record.actual_revision = Some(node.revision);
         self.state.nodes.insert(node.node_uuid.clone(), node);
@@ -433,6 +559,18 @@ impl CoreStore {
         reserved_terminal_id: &str,
         target_spec: Option<HandoffTargetSpec>,
     ) -> Result<(), RpcError> {
+        self.tx_handoff_begin_launch_with_session(id, node_uuid, attempt, reserved_terminal_id, target_spec, None)
+    }
+
+    pub fn tx_handoff_begin_launch_with_session(
+        &mut self,
+        id: &str,
+        node_uuid: &str,
+        attempt: u32,
+        reserved_terminal_id: &str,
+        target_spec: Option<HandoffTargetSpec>,
+        target_session: Option<SessionRef>,
+    ) -> Result<(), RpcError> {
         if reserved_terminal_id.trim().is_empty() {
             return Err(RpcError::invalid_params("reserved_terminal_id must be non-blank"));
         }
@@ -440,17 +578,35 @@ impl CoreStore {
             spec.validate()?;
         }
         let mut h = self.state.handoffs.get(id).ok_or_else(|| not_found("handoff", id))?.clone();
+        if h.record.request.is_offline_portable() {
+            return Err(RpcError::new(
+                KIND_INVALID_TRANSITION,
+                "offline conversation handoff uses its offline launch path",
+                "launch the offline handoff through the normal handoff launch API",
+            ));
+        }
+        if h.record.request.mode == HandoffMode::Portable {
+            let spec = target_spec
+                .as_ref()
+                .or(h.target_spec.as_ref())
+                .ok_or_else(|| RpcError::invalid_params("portable handoff has no target_spec to launch"))?;
+            validate_portable_target_spec(spec)?;
+            if target_session.is_none() {
+                return Err(RpcError::invalid_params("portable handoff requires a target session reference"));
+            }
+        } else if target_session.is_some() {
+            return Err(RpcError::invalid_params("target session reference is only valid for portable handoff"));
+        }
         let req = &h.record.request;
+        let request_node = req.node_uuid.as_deref().ok_or_else(|| {
+            RpcError::new(KIND_INVALID_TRANSITION, "managed handoff requires a node to launch", "inspect the handoff")
+        })?;
         let node = self.state.nodes.get(node_uuid).ok_or_else(|| not_found("node", node_uuid))?;
-        validate_handoff_intent(node, &req.node_uuid, attempt, id, &req.handoff_id)?;
+        validate_handoff_intent(node, request_node, attempt, id, &req.handoff_id)?;
         let target =
             self.state.agents.get(&req.target_agent_uuid).ok_or_else(|| not_found("agent", &req.target_agent_uuid))?;
         if h.attempt != attempt || !admitted_target_valid(&self.state, &h, node, target) {
-            return Err(RpcError::new(
-                KIND_STALE_INTENT,
-                "stale handoff launch intent",
-                "inspect the current handoff",
-            ));
+            return Err(RpcError::new(KIND_STALE_INTENT, "stale handoff launch intent", "inspect the current handoff"));
         }
         if matches!(
             h.launch_state,
@@ -474,6 +630,12 @@ impl CoreStore {
         if let Some(spec) = target_spec {
             h.target_spec = Some(spec);
         }
+        if let Some(session) = target_session {
+            h.portable
+                .as_mut()
+                .ok_or_else(|| RpcError::invalid_params("portable handoff has no portable state"))?
+                .target_session = Some(session);
+        }
         h.launch_state = Some(HandoffLaunchState::PendingStart);
         h.reserved_terminal_id = Some(reserved_terminal_id.to_owned());
         h.record.result = None;
@@ -484,29 +646,50 @@ impl CoreStore {
     pub fn tx_handoff_mark_launch_ambiguous(
         &mut self,
         id: &str,
-        node_uuid: &str,
+        node_uuid: Option<&str>,
         attempt: u32,
         reason: Option<String>,
     ) -> Result<(), RpcError> {
         let mut h = self.state.handoffs.get(id).ok_or_else(|| not_found("handoff", id))?.clone();
-        let req = &h.record.request;
-        let node = self.state.nodes.get(node_uuid).ok_or_else(|| not_found("node", node_uuid))?;
-        validate_handoff_intent(node, &req.node_uuid, attempt, id, &req.handoff_id)?;
-        let target =
-            self.state.agents.get(&req.target_agent_uuid).ok_or_else(|| not_found("agent", &req.target_agent_uuid))?;
-        if h.attempt != attempt || !admitted_target_valid(&self.state, &h, node, target) {
-            return Err(RpcError::new(
-                KIND_STALE_INTENT,
-                "stale handoff launch ambiguity update",
-                "inspect the current handoff",
-            ));
-        }
-        if h.launch_state != Some(HandoffLaunchState::PendingStart) {
-            return Err(RpcError::new(
-                KIND_INVALID_TRANSITION,
-                "handoff launch can only become ambiguous from pending_start",
-                "inspect the current launch state",
-            ));
+        let target = self
+            .state
+            .agents
+            .get(&h.record.request.target_agent_uuid)
+            .ok_or_else(|| not_found("agent", &h.record.request.target_agent_uuid))?
+            .clone();
+        if h.record.request.is_offline_portable() {
+            if h.record.phase != HandoffPhase::Admitted
+                || h.attempt != attempt
+                || h.launch_state != Some(HandoffLaunchState::PendingStart)
+            {
+                return Err(RpcError::new(
+                    KIND_STALE_INTENT,
+                    "stale offline handoff launch ambiguity update",
+                    "inspect the current handoff",
+                ));
+            }
+        } else {
+            let req = &h.record.request;
+            let request_node = req.node_uuid.as_deref().ok_or_else(|| {
+                RpcError::new(KIND_INVALID_TRANSITION, "managed handoff requires a node", "inspect the handoff")
+            })?;
+            let node_uuid = node_uuid.ok_or_else(|| RpcError::invalid_params("managed handoff requires node_uuid"))?;
+            let node = self.state.nodes.get(node_uuid).ok_or_else(|| not_found("node", node_uuid))?;
+            validate_handoff_intent(node, request_node, attempt, id, &req.handoff_id)?;
+            if h.attempt != attempt || !admitted_target_valid(&self.state, &h, node, &target) {
+                return Err(RpcError::new(
+                    KIND_STALE_INTENT,
+                    "stale handoff launch ambiguity update",
+                    "inspect the current handoff",
+                ));
+            }
+            if h.launch_state != Some(HandoffLaunchState::PendingStart) {
+                return Err(RpcError::new(
+                    KIND_INVALID_TRANSITION,
+                    "handoff launch can only become ambiguous from pending_start",
+                    "inspect the current launch state",
+                ));
+            }
         }
         h.launch_state = Some(HandoffLaunchState::LaunchAmbiguous);
         h.record.result = reason.or_else(|| Some("successor launch outcome ambiguous".into()));
@@ -520,6 +703,9 @@ impl CoreStore {
         observation: HandoffLaunchObservation,
     ) -> Result<HandoffLaunchRecovery, RpcError> {
         let mut h = self.state.handoffs.get(id).ok_or_else(|| not_found("handoff", id))?.clone();
+        if h.record.request.mode == HandoffMode::Portable {
+            return Ok(HandoffLaunchRecovery::NoAction);
+        }
         if h.record.phase != HandoffPhase::Admitted
             || !matches!(h.launch_state, Some(HandoffLaunchState::PendingStart | HandoffLaunchState::LaunchAmbiguous))
         {
@@ -575,9 +761,22 @@ impl CoreStore {
         started: bool,
     ) -> Result<(), RpcError> {
         let mut h = self.state.handoffs.get(id).ok_or_else(|| not_found("handoff", id))?.clone();
+        if h.record.request.mode == HandoffMode::Portable {
+            return Err(RpcError::new(
+                KIND_INVALID_TRANSITION,
+                "portable handoff must record a confirmed delivery outcome",
+                "inspect the current handoff",
+            ));
+        }
         let req = &h.record.request;
+        let request_node = req.node_uuid.as_deref().ok_or_else(|| {
+            RpcError::new(KIND_INVALID_TRANSITION, "managed handoff requires a node", "inspect the handoff")
+        })?;
+        let worktree_uuid = req.worktree_uuid.as_deref().ok_or_else(|| {
+            RpcError::new(KIND_INVALID_TRANSITION, "managed handoff requires a worktree", "inspect the handoff")
+        })?;
         let mut node = self.state.nodes.get(node_uuid).ok_or_else(|| not_found("node", node_uuid))?.clone();
-        validate_handoff_intent(&node, &req.node_uuid, attempt, id, &req.handoff_id)?;
+        validate_handoff_intent(&node, request_node, attempt, id, &req.handoff_id)?;
         let mut target = self
             .state
             .agents
@@ -620,6 +819,7 @@ impl CoreStore {
                     "verify runtime and holder registries before releasing",
                 ));
             }
+            h.launch_state = Some(HandoffLaunchState::Failed);
             node.state = transition_handoff_release(node.state)?.next_state;
             node.queue_reservation = None;
             node.revision = node.revision.saturating_add(1);
@@ -627,8 +827,7 @@ impl CoreStore {
             target.worktree_uuid = None;
             target.state = AgentState::Idle;
             target.revision = target.revision.saturating_add(1);
-            self.state.worktree_bindings.remove(&req.worktree_uuid);
-            h.launch_state = Some(HandoffLaunchState::Failed);
+            self.state.worktree_bindings.remove(worktree_uuid);
             h.record.phase = HandoffPhase::Released;
             h.record.actual_revision = Some(node.revision);
             h.record.result = Some("successor start failed".into());
@@ -650,7 +849,30 @@ impl CoreStore {
     ) -> Result<(), RpcError> {
         let mut h = self.state.handoffs.get(id).ok_or_else(|| not_found("handoff", id))?.clone();
         let req = &h.record.request;
-        let mut node = self.state.nodes.get(&req.node_uuid).ok_or_else(|| not_found("node", &req.node_uuid))?.clone();
+        if req.is_offline_portable() {
+            return Err(RpcError::new(
+                KIND_INVALID_TRANSITION,
+                "offline conversation handoff does not admit a node or worktree",
+                "inspect the handoff",
+            ));
+        }
+        let node_uuid = req.node_uuid.as_deref().ok_or_else(|| {
+            RpcError::new(KIND_INVALID_TRANSITION, "managed handoff requires a node", "inspect the handoff")
+        })?;
+        let worktree_uuid = req.worktree_uuid.as_deref().ok_or_else(|| {
+            RpcError::new(KIND_INVALID_TRANSITION, "managed handoff requires a worktree", "inspect the handoff")
+        })?;
+        let source_grant = h
+            .record
+            .source_grant_id
+            .as_deref()
+            .ok_or_else(|| RpcError::invalid_params("managed handoff requires source_grant_id"))?;
+        let target_grant = h
+            .record
+            .target_grant_id
+            .as_deref()
+            .ok_or_else(|| RpcError::invalid_params("managed handoff requires target_grant_id"))?;
+        let mut node = self.state.nodes.get(node_uuid).ok_or_else(|| not_found("node", node_uuid))?.clone();
         let mut target = self
             .state
             .agents
@@ -663,28 +885,27 @@ impl CoreStore {
         if target.revision != expected_agent_revision {
             return Err(revision_conflict("agent", &target.agent_uuid, expected_agent_revision, target.revision));
         }
-        validate_handoff_intent(&node, &req.node_uuid, h.attempt, id, &req.handoff_id)?;
+        validate_handoff_intent(&node, node_uuid, h.attempt, id, &req.handoff_id)?;
         authorize_handoff(
             req,
             authority,
-            &h.record.source_grant_id,
-            &h.record.target_grant_id,
+            source_grant,
+            target_grant,
             "code:write",
-            &req.worktree_uuid,
+            worktree_uuid,
             AuthorityDomain::ScopedGrant,
             now_ms,
         )?;
         for reference in &h.record.references {
             reference.authorize(authority, &req.target_agent_uuid, now_ms)?;
         }
-        if h.record.phase != HandoffPhase::Released
-            || h.record.actual_revision != Some(node.revision)
+        if node.state != NodeState::Ready
             || node.queue_reservation.is_some()
-            || self.state.worktree_bindings.contains_key(&req.worktree_uuid)
+            || self.state.worktree_bindings.contains_key(worktree_uuid)
             || !target.node_queue.is_empty()
             || !matches!(target.state, AgentState::Ready | AgentState::Idle)
             || target.terminal_address.is_some()
-            || target.worktree_uuid.as_deref().is_some_and(|wt| wt != req.worktree_uuid)
+            || target.worktree_uuid.as_deref().is_some_and(|wt| wt != worktree_uuid)
             || admission_id.trim().is_empty()
         {
             return Err(RpcError::new(
@@ -709,10 +930,10 @@ impl CoreStore {
             admission_id: admission_id.into(),
             expected_attempt: node.attempt,
         });
-        target.worktree_uuid = Some(req.worktree_uuid.clone());
+        target.worktree_uuid = Some(worktree_uuid.to_owned());
         target.state = AgentState::Active;
         target.revision = target.revision.saturating_add(1);
-        self.state.worktree_bindings.insert(req.worktree_uuid.clone(), target.agent_uuid.clone());
+        self.state.worktree_bindings.insert(worktree_uuid.to_owned(), target.agent_uuid.clone());
         h.record.phase = HandoffPhase::Admitted;
         h.record.result = None;
         h.record.actual_revision = Some(node.revision);

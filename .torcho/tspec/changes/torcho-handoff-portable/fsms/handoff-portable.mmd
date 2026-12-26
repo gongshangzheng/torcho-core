@@ -1,0 +1,39 @@
+%% tspec-fsm: mode=full target=handoff-portable
+%% Portable agy -> new pi session handoff transaction. States match the persisted HandoffPhase values used by the portable path; rejected requests never create a record.
+stateDiagram-v2
+    direction TB
+
+    state "Handoff: Requested" as H_Requested
+    state "Handoff: SourceExited" as H_SourceExited
+    state "Handoff: Released" as H_Released
+    state "Handoff: Admitted" as H_Admitted
+    state "Handoff: Completed" as H_Completed
+    state "Handoff: Failed" as H_Failed
+
+    [*] --> H_Requested : RequestPortable [source_kind managed or offline_conversation and source agy and target pi and context nonempty and within token/byte limits and next_steps and reason nonempty] / persist request and redacted snapshot metadata
+    [*] --> H_Failed : RejectRequest [source not agy or target not pi or context empty/invalid or forbidden session args or offline request carries managed fields or managed grants invalid] / return error without creating a record or snapshot
+
+    H_Requested --> H_SourceExited : SourceExited [source_kind managed and source terminal exit observed by host] / record source exit for same node attempt and handoff id
+    H_Requested --> H_Admitted : OfflineLaunch [source_kind offline_conversation and explicit target_cwd exists and fresh target session id prepared and reserved terminal id] / record launch pending_start without touching node worktree binding or grants
+    H_Requested --> H_Failed : Cancel [request still requested] / mark failed with cancelled result
+
+    H_SourceExited --> H_Released : ReleaseManaged [source agent active and node revision and agent revision CAS match and worktree binding held by source] / retire source and release node queue reservation and worktree binding
+    H_SourceExited --> H_Failed : ReleaseRejected [CAS or binding precondition changed] / keep record observable and reject release
+
+    H_Released --> H_Admitted : AdmitManaged [target eligible and source/target grants valid and not revoked or expired and attenuated] / bind node queue reservation and worktree binding to target and record launch pending_start
+    H_Released --> H_Failed : AdmitRejected [grant revoked expired or attenuated or target conflict or context snapshot missing] / no target writer and record failure
+
+    H_Admitted --> H_Admitted : LaunchPending | LaunchStarted [reserved terminal id recorded and launch_state pending_start or started and target session id prepared or live target terminal observed] / persist launch intent or started state without completing portable handoff
+    H_Admitted --> H_Released : LaunchFailedManaged [spawn failed and no live terminal observed for managed source] / clear target binding and keep worktree writerless
+    H_Admitted --> H_Failed : DeliveryFailed [portable first message not sent or target exited before ready or target started is not true] / stop target terminal and clear managed writer binding and persist delivery outcome failed or unconfirmed
+    H_Admitted --> H_Completed : DeliveryConfirmed | NativeStarted [portable first message sent true and started true and target session recorded for DeliveryConfirmed; existing full_session or compact launch started for NativeStarted] / persist delivered outcome and target session ref or preserve existing mode behavior
+
+    H_Completed --> [*] : Terminal / handoff and target session evidence preserved
+    H_Failed --> [*] : Terminal / failure reason and delivery evidence preserved
+
+    note right of H_Requested
+        Rejections are the unique result of RequestPortable when a guard fails; they create no HandoffTransaction and write no snapshot. Offline source records contain no source_agent_uuid, node_uuid, worktree_uuid or grant ids.
+    end note
+    note right of H_Admitted
+        Portable handoffs complete only through DeliveryConfirmed with first_message.sent true and started true. LaunchStarted and restart recovery never promote a portable handoff to completed; unconfirmed or failed delivery is recorded as failed.
+    end note
