@@ -43,7 +43,7 @@ Recorder: core-verify-6. Reviewed commit ddb1facd (merged at bbb83418) against e
 :RECORDER: core-verify-6
 :END:
 Accepted by core-verify-6 after independent verification.
-* VERIFY Verify installed self-start scenarios
+* DONE Verify installed self-start scenarios
 :PROPERTIES:
 :ID: esa00002-0000-4000-8000-000000000002
 :HANDLE: verify-installed-self-start-scenarios
@@ -66,3 +66,22 @@ Accepted by core-verify-6 after independent verification.
 :RECORDED_AT: 2026-12-26T17:06:24.347Z
 :END:
 Base commit: 6a5bbaff (origin/master). Verified using freshly built herdr-core binaries in isolated HC_SESSION and temporary directories without modifying ~/.local/share/torcho-core/current. Addressed both hagfish observations: (1) added probe_executable_version in platform/core_exe.rs called after structural/bundle checks pass so real herdr-core binaries enforce version_mismatch on disk; (2) logged observed core PID once in server.rs serve() across all launchers including macOS launchd. Added E2E test autostart_resolves_verified_executable_and_logs_evidence_and_pid in tests/environment.rs covering nearby/PATH decoy rejection across start and restart, core.log target/source/version/bundle_id/inode and spawned PID lines, version_mismatch on the real binary, permission_denied on non-executable files, and macOS wrong_bundle recording both expected and actual bundle IDs. Passed: cargo check --locked -p herdr-core --tests; platform::core_exe (2/2); platform::macos_bundle (11/11); environment (20/20); m0 (13/13). Global tspec CLI upgraded at 01:00 from 0.1.0-2b1ade04 to 0.1.0-c4a71853, which now flags pre-existing Org lint warnings across 18 of 61 changes (43 passed, 18 failed); core-executable-self-autostart has only 1 pre-existing warning on line 26 in esa00001 evidence (unmarked command), zero new warnings in esa00002.
+*** [PASS] 2026-12-26T17:09:47.235Z Independent verification PASS on db7d45e5 (9df7a12e): disk version probe, core.log spawned PID, and isolated E2E autostart scenarios
+:PROPERTIES:
+:ID: bcf68020-c6d5-49a9-8354-af600e5131c4
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 70e763115512cc2973490ff5eb1d422da36bace5d7ac59a16bb44a658ed4ec80
+:RECORDED_AT: 2026-12-26T17:09:47.235Z
+:END:
+Recorder: core-verify-7. Reviewed commit 9df7a12e (merged at db7d45e5) against esa00002 Criteria and both prior core-verify-6 non-blocking items: (1) ~probe_executable_version~ in ~platform/core_exe.rs~ executes ~--version~ only for ~herdr-core~ / ~herdr-core.exe~ after structural, permission, wrapper, and bundle checks pass, then re-runs ~decide_executable~ to enforce ~version_mismatch~ on disk; (2) ~server.rs~ emits ~core: autostart spawned pid=<pid>~ in ~core.log~ during ~serve()~; (3) ~autostart_resolves_verified_executable_and_logs_evidence_and_pid~ in ~tests/environment.rs~ verifies nearby/PATH decoy rejection across start and restart, ~core.log~ target/source/version/bundle_id/inode and numeric PID lines, real-binary ~version_mismatch~, non-executable ~permission_denied~, and macOS ~wrong_bundle~ carrying both expected and actual bundle IDs. Executed serially with ~CARGO_HOME=/Volumes/LEGION_PSSD/toolchain/cargo~, ~RUSTUP_HOME=/Volumes/LEGION_PSSD/toolchain/rustup~, Zig 0.16.0: ~cargo check --locked -p herdr-core --tests~ (passed); ~platform::core_exe~ (2/2); ~platform::macos_bundle~ (11/11); ~environment~ (20/20); ~m0~ (13/13). Validation of ~core-executable-self-autostart~ reported only the 1 pre-existing warning on line 26 inside ~esa00001~ evidence and 0 warnings in ~esa00002~. ~~/.local/share/torcho-core/current~~ was not modified.
+*** [PASS] 2026-12-26T17:09:47.566Z Accepted by core-verify-7
+:PROPERTIES:
+:ID: 2794106f-2770-4713-b82a-56764ea0f431
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 70e763115512cc2973490ff5eb1d422da36bace5d7ac59a16bb44a658ed4ec80
+:RECORDED_AT: 2026-12-26T17:09:47.566Z
+:RECORDER: core-verify-7
+:END:
+Accepted by core-verify-7 after independent verification.
