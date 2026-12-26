@@ -10,7 +10,7 @@
 :RESOURCES: shared-cargo
 :END:
 实现定义快照、触发 FSM、dedup、dispatch 请求构造和恢复校验；等 tspec automation-v1 契约冻结后启动。
-*** Acceptance Criteria
+*** Criteria
 cron 与 event 共用准入；未授权零执行副作用；重复事件一次执行；损坏或未支持定义拒绝。
 * TODO Verify installed automation end to end
 :PROPERTIES:
@@ -20,6 +20,6 @@ cron 与 event 共用准入；未授权零执行副作用；重复事件一次�
 :ACCEPTANCE: cargo test --locked -p herdr-core --test orchestration_cli_convergence automation -- --test-threads=1
 :END:
 在隔离 Core 覆盖计划、事件、未支持类别、重启与权限拒绝；最终验收用目标安装版实跑。
-*** Acceptance Criteria
+*** Criteria
 安装版记录版本/SHA、触发命令、实际 Run、重启行为和拒绝路径；~tspec change validate automation-trigger-runtime --strict --full~ 通过。
 对应 Scenario: Unsupported trigger cannot fire、Unauthorized schedule does not execute、Duplicate event fires once、Restart does not duplicate firing

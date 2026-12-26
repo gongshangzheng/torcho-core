@@ -10,7 +10,7 @@
 :RESOURCES: shared-cargo
 :END:
 实现 Child 投影、CMD 交付、Run 私有文件、保留、发布、撤权与软中断分离；不注入默认 hook。
-*** Acceptance Criteria
+*** Criteria
 真实 Agent/Shell 场景证明投影宽度、脱敏、Shell 存活、不完整标记和撤权清理。
 * TODO Verify run logs and remote delivery
 :PROPERTIES:
@@ -20,7 +20,7 @@
 :ACCEPTANCE: cargo test --locked -p herdr-core --test orchestration_cli_convergence -- --test-threads=1
 :END:
 待批准付费真实 Agent 冒烟后，使用目标安装版在隔离会话由真实 Worker 经 Torcho 派发 Agent。先验最小权限；再验证 Orca 双向联系与原生回传各自成立，二者不互相代替。覆盖 Child、CMD、wait、远端大小分流、区间日志、撤权和完整流程。
-*** Acceptance Criteria
+*** Criteria
 安装版记录版本/SHA、真实派发、原生回传、结果文件、分段日志和撤权；~tspec change validate child-result-and-run-log --strict --full~ 通过。
 对应 Scenario: Agent child shows bounded HEAD facts、CMD child redacts its bounded tail、Shell survives a completed command、Interrupt actions remain distinct、Revoked parent loses future access、Remote large result returns a reference、Run log stays within authorization
 对应 Scenario: Report is captured without a reporting command、Report uses the stream through settlement、Complete empty capture confirms absence、Settled is not preserved、Absent report needs both reasons、Reporting cannot verify a settled run、Report RPC cannot write another attempt

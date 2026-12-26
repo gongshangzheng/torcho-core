@@ -11,7 +11,7 @@
 :END:
 Implement member transitions and coordinator authorization in ~crates/herdr-core/src/orchestration/swarm.rs~, ~crates/herdr-core/src/orchestration/roles.rs~, and ~crates/herdr-core/src/api/orchestration/swarm.rs~.
 Evidence (backfilled from master): landed in master (~8c76a9f~, ~f144434~).
-** Acceptance Criteria
+** Criteria
 Isolated CLI tests preserve concurrent joins across core restart, refuse resurrection of a killed member, and return typed errors for invalid or unauthorized changes.
 * DONE Observe persisted messages from a sequence cursor
 :PROPERTIES:
@@ -22,7 +22,7 @@ Isolated CLI tests preserve concurrent joins across core restart, refuse resurre
 :END:
 Implement the ordered-writer commit cursor and wait in ~crates/herdr-core/src/runtime/persistence.rs~, ~crates/herdr-core/src/orchestration/{mod,persistence}.rs~, and ~crates/herdr-core/src/api/orchestration/swarm.rs~.
 Evidence (backfilled from master): landed in master (~8c76a9f~, ~b23bfc3~).
-** Acceptance Criteria
+** Criteria
 A wait returns committed messages that land during or after subscription, filters by since and mentions, and restores status on timeout or disconnect. Filesystem failure does not wake it; recovery and core restart preserve access to committed messages.
 * DONE Deliver notices only for committed posts
 :PROPERTIES:
@@ -33,7 +33,7 @@ A wait returns committed messages that land during or after subscription, filter
 :END:
 Apply the commit barrier to post and repeat wake in ~crates/herdr-core/src/api/orchestration/swarm.rs~.
 Evidence (backfilled from master): landed in master (~b23bfc3~, ~9fb778d~).
-** Acceptance Criteria
+** Criteria
 Real terminal tests show that failed writes do not deliver notices, directed failures retain the persisted message, broadcasts exclude the author, and repeat wake does not append.
 * DONE Inspect stalls and nudge a single target
 :PROPERTIES:
@@ -44,7 +44,7 @@ Real terminal tests show that failed writes do not deliver notices, directed fai
 :END:
 Implement monitor classification and optional nudge in ~crates/herdr-core/src/orchestration/swarm.rs~ and ~crates/herdr-core/src/api/orchestration/swarm.rs~.
 Evidence (backfilled from master): landed in master (~8c76a9f~, ~9fb778d~).
-** Acceptance Criteria
+** Criteria
 Isolated CLI and terminal tests observe no write or send for read-only or healthy inspection, and exactly one appended and delivered reminder for an authorized actionable nudge.
 * DONE Verify the native swarm command contract
 :PROPERTIES:
@@ -55,5 +55,5 @@ Isolated CLI and terminal tests observe no write or send for read-only or health
 :END:
 Align CLI output, OpenRPC, the torcho skill reference, and OpenSpec; verify the release candidate and installed binaries.
 Evidence (backfilled from master): schema/skill/contract synced in ~8c76a9f~ and ~f144434~.
-** Acceptance Criteria
+** Criteria
 CLI help, role, skill, text size, schema, strict OpenSpec, and isolated terminal tests pass. The installed binary passes doctor, global skill check, swarm help and an isolated board smoke.

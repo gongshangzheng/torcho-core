@@ -17,14 +17,16 @@ directory 并复用 ~register_repository_with_common_dir~。移除新建工作�
 登记后的工作区准备、写域准入或启动失败只回滚本次工作区，登记记录跨重启
 保持可复用；启动门禁在登记前拒绝。
 
-*** Acceptance Criteria
+*** Criteria
 首次普通 dispatch 在未登记仓库上提交成功；重放不增加工作区；手工登记后
 复用原记录；无效 checkout、缺 ~program~ 与显式跨仓/未知工作树仍在登记前
 拒绝且零新增；登记后的真实准入失败只清理本次创建的工作区，隔离重启后恰好
 保留一条登记并供重试复用。
-** Evidence
+** Evidences
 *** [PASS] 2026-12-24T12:18:56.010Z 主线交付回填
 :PROPERTIES:
+:ID: 64784aad-5574-4f08-b878-0a22e2c73375
+:SLUG: mainline-delivery-backfill
 :RESULT: pass
 :CRITERIA_SHA256: 6a0de2e4f03d5c5add13d92a9842e3b97f3380452bef7c9c6c34eef00e596e7b
 :RECORDED_AT: 2026-12-24T12:18:56.010Z
@@ -44,13 +46,15 @@ directory 并复用 ~register_repository_with_common_dir~。移除新建工作�
 工作树、new 混合与 fork 混合目标；断言工作区路径只含一个仓库段；运行 tspec
 严格校验。
 
-*** Acceptance Criteria
+*** Criteria
 隔离测试不读取生产 core、不生成工作树内 target；~tspec change validate
 dispatch-first-repo --strict --full~ 退出 0；bare 拒绝路径的 workspace、batch、
 terminal、仓库记录与 ~worktrees/~ 目录均零新增；~git diff --check~ 退出 0。
-** Evidence
+** Evidences
 *** [PASS] 2026-12-24T12:18:56.138Z 主线交付回填
 :PROPERTIES:
+:ID: a2dd96df-fed4-447c-ba62-d25bb35f9c14
+:SLUG: mainline-delivery-backfill
 :RESULT: pass
 :CRITERIA_SHA256: cac89722c654b37b9b22150c1fe6edcdd67c6ebab18be81ad2e8e936fb1e99a0
 :RECORDED_AT: 2026-12-24T12:18:56.138Z

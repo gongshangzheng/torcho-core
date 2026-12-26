@@ -8,11 +8,13 @@
 :ID: 5fe4279b-8097-4fe1-ac36-5b0eb95c9235
 :END:
 In crates/herdr-core/src/orchestration/swarm.rs, make extract_mentions skip Markdown blockquote lines, fenced code blocks, inline code spans, double-quoted spans, and backslash-escaped @ while preserving email, case, length, dedupe, and first-appearance rules. Add unit coverage in crates/herdr-core/src/orchestration/swarm/tests.rs.
-** Acceptance Criteria
+** Criteria
 cargo test -p herdr-core orchestration::swarm::tests::mentions covers quoted/code/escape cases and existing mention cases; spec scenarios Deterministic mentions and append-only seq and Quoted and code text never triggers mentions pass.
-** Evidence
+** Evidences
 *** [PASS] 2026-12-24T12:18:56.256Z 主线交付回填
 :PROPERTIES:
+:ID: 48996d8b-1085-4189-87b0-8674927f3920
+:SLUG: mainline-delivery-backfill
 :RESULT: pass
 :CRITERIA_SHA256: ccaf27499f54c13dbc6455dd32d7a65dfacf68dbe6499ae1f4bba22db7438084
 :RECORDED_AT: 2026-12-24T12:18:56.256Z
@@ -24,11 +26,13 @@ cargo test -p herdr-core orchestration::swarm::tests::mentions covers quoted/cod
 :DEPENDS_ON: 5fe4279b-8097-4fe1-ac36-5b0eb95c9235
 :END:
 In crates/herdr-core/src/api/orchestration/swarm.rs and crates/herdr-core/src/orchestration/swarm.rs, make Waiting groups persist mentions without targets, deliveries, intents, or wakes; filter eligible targets by joined_seq < message seq; apply mention targeting to fanout_intents_for_message; keep unknown mentions explicit undelivered and partial failures per target. Extend crates/herdr-core/tests/orchestration_swarm.rs with isolated CLI end-to-end coverage for multiple mentions, @all, duplicates, quoted text, unknown handle, Waiting silence, permissions, and partial delivery.
-** Acceptance Criteria
+** Criteria
 cargo test -p herdr-core --test orchestration_swarm and swarm unit tests pass with isolated scratch state; spec scenarios Multiple explicit mentions and @all deduplicate targets, Mentions never resolve across boards or by prefix, No valid mention persists without wake, Mentioning does not expand permissions, Partial delivery failure reports every target, Waiting group mention stays history only, and existing send scenarios pass.
-** Evidence
+** Evidences
 *** [PASS] 2026-12-24T12:18:56.372Z 主线交付回填
 :PROPERTIES:
+:ID: 43bde4ad-0cf4-4305-a3a1-f4214e7a482f
+:SLUG: mainline-delivery-backfill
 :RESULT: pass
 :CRITERIA_SHA256: 61311f78d533ac2495dc03f163959f59a566983a27b629200536592f1d2f4e06
 :RECORDED_AT: 2026-12-24T12:18:56.372Z
@@ -40,11 +44,13 @@ cargo test -p herdr-core --test orchestration_swarm and swarm unit tests pass wi
 :DEPENDS_ON: 6e9adf20-4f90-4293-a1ec-7b3c3954f5ef
 :END:
 Update crates/herdr-core/src/skill/swarm.md with CLI examples for multiple mentions, @all, quoted text ignored, and --no-wake, and keep skill docs tests aligned. Validate the change with tspec change validate group-send-mentions --strict.
-** Acceptance Criteria
+** Criteria
 cargo test -p herdr-core --test skill --test cli_docs passes; TSPEC_DIR=.torcho/tspec tspec change validate group-send-mentions --strict reports no errors; CLI examples in swarm.md match implemented behavior.
-** Evidence
+** Evidences
 *** [PASS] 2026-12-24T12:18:56.490Z 主线交付回填
 :PROPERTIES:
+:ID: 706faee9-17a5-4321-8f6f-b1b4328e2fab
+:SLUG: mainline-delivery-backfill
 :RESULT: pass
 :CRITERIA_SHA256: 610c47d8acae35aecf75bffb746eed1a82157b37680f7e3cb17443fa8aed4194
 :RECORDED_AT: 2026-12-24T12:18:56.490Z

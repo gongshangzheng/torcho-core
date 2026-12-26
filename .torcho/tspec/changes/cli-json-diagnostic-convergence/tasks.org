@@ -10,14 +10,14 @@
 :RESOURCES: shared-cargo
 :END:
 实现 typed error、退出码、JSON/文本渲染和闭集登记；同步帮助与技能。
-*** Acceptance Criteria
+*** Criteria
 每个登记错误码有真实 CLI 测试；JSON 单对象；文本分流清晰。
 * TODO Resolve Item 229 and Item 231 diagnostic overlap
 :PROPERTIES:
 :ID: cjd00000-0000-4000-8000-000000000000
 :END:
 等待 229 的 ~torcho-report-auto-disposition~ 与 231 的 ~dispatch-harness-options~ 落盘后，核对 ~crates/herdr-core/src/cli/orch.rs~、~crates/herdr-core/src/skill/supervision.md~ 和 ~skills/torcho/SKILL.md~ 的合并结果；结构化错误只允许显式 ~--json~。
-*** Acceptance Criteria
+*** Criteria
 记录 229/231 错误输出契约、共享文件 hunks、231 需要更新的测试场景和后续主分支验证命令；本任务不实现、不构建、不安装。
 * TODO Verify installed CLI diagnostics
 :PROPERTIES:
@@ -27,6 +27,6 @@
 :ACCEPTANCE: cargo test --locked -p herdr-core --test cli_docs -- --test-threads=1
 :END:
 隔离运行 JSON/文本回归；最终验收用安装版对每个错误码实跑一次代表场景。
-*** Acceptance Criteria
+*** Criteria
 安装版输出与退出码逐项记录；~tspec change validate cli-json-diagnostic-convergence --strict --full~ 通过。
 对应 Scenario: Parameter rejection is machine stable、System failure is not a second format、Human rejection is actionable
