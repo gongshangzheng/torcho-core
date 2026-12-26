@@ -245,6 +245,51 @@ fn sample_agent(id: &str, parent: Option<&str>) -> AgentRow {
 }
 
 #[test]
+fn kill_effect_keeps_the_three_targets_disjoint_and_fails_closed() {
+    assert_eq!(kill_effect(true, true), Some(StopEffect::CancelRun));
+    assert_eq!(kill_effect(true, false), Some(StopEffect::CancelRun));
+    assert_eq!(kill_effect(false, true), Some(StopEffect::StopTerminal));
+    assert_eq!(kill_effect(false, false), None, "terminal access alone never becomes the Run operation");
+}
+
+#[test]
+fn retire_refuses_every_state_without_proven_idle() {
+    for (state, queue, verdict) in [
+        (AgentState::Ready, 0, Ok(())),
+        (AgentState::Idle, 0, Ok(())),
+        (AgentState::Ready, 1, Err(KIND_INVALID_TRANSITION)),
+        (AgentState::Idle, 2, Err(KIND_INVALID_TRANSITION)),
+        (AgentState::Active, 0, Err(KIND_INVALID_TRANSITION)),
+        (AgentState::Failed, 0, Err(KIND_INVALID_TRANSITION)),
+        (AgentState::Retired, 0, Err(KIND_INVALID_TRANSITION)),
+    ] {
+        let result = retire_proven_idle(state, queue);
+        match verdict {
+            Ok(()) => assert!(result.is_ok(), "{state:?}/{queue}: {result:?}"),
+            Err(kind) => assert_eq!(result.unwrap_err().kind, kind, "{state:?}/{queue}"),
+        }
+    }
+}
+
+#[test]
+fn stop_evidence_keeps_unknown_when_the_stop_is_unobservable() {
+    let unknown = StopEvidence {
+        effect: StopEffect::StopTerminal,
+        stopped: None,
+        observed_ms: Some(1729),
+        machine: Some("box".into()),
+        address: Some("box/t7".into()),
+        error: Some("stop command timed out".into()),
+    };
+    assert_eq!(unknown.stopped, None, "unobservable stays unknown, never a claimed exit");
+    assert_eq!(unknown.machine.as_deref(), Some("box"));
+    let serde_value = serde_json::to_value(&unknown).expect("serializes");
+    assert_eq!(serde_value["effect"], "stop_terminal", "{serde_value}");
+    let seen = StopEvidence { stopped: Some(true), ..unknown.clone() };
+    assert_eq!(seen.stopped, Some(true));
+}
+
+#[test]
 fn parent_tree_validation_rejects_dangling_and_cyclic_pointers() {
     validate_parent_tree(&[sample_agent("root", None), sample_agent("child", Some("root"))]).unwrap();
     assert_eq!(

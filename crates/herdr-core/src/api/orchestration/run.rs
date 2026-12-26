@@ -254,6 +254,13 @@ pub(in crate::api) async fn run_wait(core: Ctx<'_>, p: RunWaitParams) -> Result<
     }
 }
 
+/// Resolves a terminal address against this core's registry while the state
+/// lock is already held: the read half of `api::resolve`, which re-locks.
+fn resolve_local_id(core: &Core, st: &crate::runtime::State, address: &str) -> Result<u32, RpcError> {
+    let local = crate::addr::local(address, &core.info.id, &core.info.name)?;
+    st.reg.resolve(local)
+}
+
 pub(in crate::api) async fn run_kill(core: Ctx<'_>, p: RunIdParams) -> Result<RunView, RpcError> {
     hydrate_run(core, &p.run_id, p.attempt)?;
     gate(
@@ -264,12 +271,29 @@ pub(in crate::api) async fn run_kill(core: Ctx<'_>, p: RunIdParams) -> Result<Ru
         p.caller.as_deref(),
         Operation::RunKill,
     )?;
-    let address = {
+    // A terminal run answers with its current view: the cancel is idempotent
+    // and repeats no signal and no state write.
+    {
         let st = core.lock();
         let record = get_run(&st, &p.run_id, p.attempt)?;
-        record.terminal.ok_or_else(|| RpcError::invalid_params(format!("run {} has no terminal bound", p.run_id)))?
+        if st.orchestration.core.run_state(&record).is_terminal() {
+            return Ok(run_view_in_state(Some(&st), &record));
+        }
+        if record.terminal.is_none() {
+            return Err(RpcError::invalid_params(format!("run {} has no terminal bound", p.run_id)));
+        }
+    }
+    let id = {
+        let st = core.lock();
+        let address = get_run(&st, &p.run_id, p.attempt)?.terminal.expect("checked above");
+        resolve_local_id(core, &st, &address)?
     };
-    let id = resolve(core, &address)?;
+    // The terminal effect runs first; the finish observation it triggers parks
+    // the attempt with the observed exit, and only then does the state machine
+    // commit the cancel. Chain runs keep the chain machinery as their owner and
+    // stay parked for it. A remote address fails closed in `resolve` before any
+    // intent: this core cannot observe that stop, so nothing is signalled or
+    // written and the machine and address come back in the error.
     {
         let mut st = core.lock();
         if st.reg.terminals.get(&id).is_some_and(|t| t.is_live()) {
@@ -286,7 +310,7 @@ pub(in crate::api) async fn run_kill(core: Ctx<'_>, p: RunIdParams) -> Result<Ru
             let observed = crate::orchestration::run::transition::Observed::cancel(
                 now_ms(),
                 crate::orchestration::run::Outcome::Aborted,
-                "cancelled by coordinator run.kill",
+                "cancelled by run.kill",
             );
             let _ = crate::orchestration::run::transition::apply(
                 &mut st.orchestration.core,
@@ -295,19 +319,6 @@ pub(in crate::api) async fn run_kill(core: Ctx<'_>, p: RunIdParams) -> Result<Ru
                 crate::orchestration::core_sm::NodeEvent::Cancel,
                 &observed,
             );
-            if let Some(agent) = st.orchestration.core.state_mut().agents.get_mut(&record.agent_uuid)
-                && let Ok(transition) = crate::orchestration::core_sm::transition_agent(
-                    agent.state,
-                    crate::orchestration::core_sm::AgentEvent::Retire,
-                    &crate::orchestration::core_sm::AgentTransitionContext::default(),
-                )
-            {
-                if transition.clear_queue {
-                    agent.node_queue.clear();
-                }
-                agent.state = transition.next_state;
-                agent.revision = agent.revision.saturating_add(1);
-            }
         }
     }
     save(core).await?;
@@ -447,4 +458,256 @@ pub(in crate::api) async fn run_recover(core: Ctx<'_>, p: RunRecoverParams) -> R
             })
             .collect(),
     })
+}
+
+#[cfg(test)]
+mod kill_tests {
+    use super::*;
+    use crate::api::{Call, CoreInfo};
+    use crate::orchestration::core_sm::{AgentRow, AgentState, NodeRow, NodeState};
+    use crate::orchestration::run::sample_record;
+    use crate::paths::Paths;
+    use crate::runtime::Core;
+    use serde_json::json;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    fn test_core() -> (Arc<Core>, PathBuf) {
+        let root = crate::test_tmp().join(format!("hc-run-kill-{}", crate::platform::random_hex()));
+        let paths = Paths {
+            coordinator_token_path: root.join("torcho/coordinator.token"),
+            state: root.join("state"),
+            config: root.join("config.toml"),
+            socket: root.join("run/core.sock"),
+            holder_socket: root.join("run/core.holder.sock"),
+        };
+        paths.create_dirs().unwrap();
+        let core = Core::start(paths, CoreInfo { id: "test".into(), name: "test".into() }).unwrap();
+        (core, root)
+    }
+
+    /// Holder threads can keep the core, and so its registry writer, alive a
+    /// moment after the test drops it: a last snapshot may still land.
+    fn remove_root(root: impl AsRef<std::path::Path>) {
+        loop {
+            match std::fs::remove_dir_all(root.as_ref()) {
+                Ok(()) => return,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(20)),
+            }
+        }
+    }
+
+    fn seed_active_run_on_dead_terminal(
+        core: &Arc<Core>,
+        run_id: &str,
+        agent_state: AgentState,
+        queue_len: usize,
+    ) -> (String, String) {
+        let mut st = core.lock();
+        let id = st
+            .reg
+            .create(crate::terminals::NewTerminal { argv: vec!["true".into()], ..Default::default() }, now_ms())
+            .expect("terminal");
+        st.reg.finish(id, Some(0), None, "exited", now_ms());
+        let address = st.reg.terminals[&id].address.clone();
+        let mut run = sample_record(NodeState::Active);
+        run.run_id = run_id.into();
+        run.node_uuid = format!("node-{run_id}");
+        run.agent_uuid = format!("agent-{run_id}");
+        run.terminal = Some(address.clone());
+        run.workspace_id = None;
+        crate::orchestration::run::test_add_run(&mut st.orchestration.core, run, NodeState::Active);
+        let agent_uuid = format!("agent-{run_id}");
+        let node_uuid = format!("node-{run_id}");
+        st.orchestration.core.state_mut().agents.insert(
+            agent_uuid.clone(),
+            AgentRow {
+                agent_uuid: agent_uuid.clone(),
+                handle: "worker".into(),
+                display_name: "worker".into(),
+                revision: 0,
+                state: agent_state,
+                parent_agent_uuid: None,
+                worktree_uuid: None,
+                node_queue: (0..queue_len)
+                    .map(|i| crate::orchestration::core_sm::QueueEntry {
+                        node_uuid: format!("queued-{i}"),
+                        admission_id: format!("adm-{i}"),
+                        expected_attempt: 1,
+                    })
+                    .collect(),
+                inbox: Vec::new(),
+                worktree_retention_intent_key: None,
+                revocation_epoch: 0,
+                sandbox_state: crate::orchestration::sandbox::EnforcementState::Disabled,
+                window_mode: crate::orchestration::core_sm::AgentWindowMode::Visible,
+                terminal_address: None,
+                session: None,
+            },
+        );
+        st.orchestration.core.state_mut().nodes.insert(
+            node_uuid.clone(),
+            NodeRow {
+                node_uuid: node_uuid.clone(),
+                handle: "worker".into(),
+                revision: 0,
+                state: NodeState::Active,
+                attempt: 1,
+                queue_reservation: None,
+                wait: None,
+                park_cause: None,
+                code_writers: Default::default(),
+                deterministic_receipt: None,
+                decision_cursor: None,
+            },
+        );
+        (agent_uuid, node_uuid)
+    }
+
+    async fn call(
+        core: &Arc<Core>,
+        method: &str,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value, crate::rpc::RpcError> {
+        let call = Call { core, conn: None, peer: None, plain: None, can_wait: true };
+        crate::api::dispatch(&call, method, params).await
+    }
+
+    fn coordinator(mut core: Arc<Core>, token: &str) -> Arc<Core> {
+        let digest = crate::orchestration::identity::digest(token).expect("digest");
+        Arc::get_mut(&mut core).expect("sole holder").coordinator_digest = Some(digest);
+        core
+    }
+
+    #[tokio::test]
+    async fn run_kill_cancels_without_retiring_and_refuses_a_busy_agent() {
+        let (core, root) = test_core();
+        let token = "11".repeat(32);
+        let core = coordinator(core, &token);
+        let (agent, _node) = seed_active_run_on_dead_terminal(&core, "0123456789abcdef01234501", AgentState::Active, 2);
+        let params = json!({"run_id": "0123456789abcdef01234501", "attempt": 1, "coordinator_token": token});
+        let view = call(&core, "run.kill", params.clone()).await.expect("kill");
+        assert_eq!(view["state"], "cancelled", "{view}");
+        let st = core.lock();
+        let row = &st.orchestration.core.state().agents[&agent];
+        assert_eq!(row.state, AgentState::Active, "the executor keeps its state");
+        assert_eq!(row.node_queue.len(), 2, "the queue keeps every entry");
+        assert_eq!(row.revision, 0, "no write touched the agent row");
+        assert_eq!(view["outcome"], "aborted", "{view}");
+        drop(st);
+
+        // The cancel is terminal: a repeat answers the same view with no
+        // signal and no new history edge.
+        let again = call(&core, "run.kill", params).await.expect("second kill");
+        assert_eq!(again["state"], "cancelled", "{again}");
+        let st = core.lock();
+        let record = st.orchestration.core.get("0123456789abcdef01234501", 1).unwrap();
+        assert_eq!(
+            record.history.iter().filter(|e| e.event == crate::orchestration::core_sm::NodeEvent::Cancel).count(),
+            1,
+            "one cancel edge, no repeated side effect",
+        );
+        drop(st);
+        drop(core);
+        remove_root(&root);
+    }
+
+    #[tokio::test]
+    async fn run_kill_leaves_an_idle_child_reusable() {
+        let (core, root) = test_core();
+        let token = "22".repeat(32);
+        let core = coordinator(core, &token);
+        let (agent, _node) = seed_active_run_on_dead_terminal(&core, "0123456789abcdef01234502", AgentState::Idle, 0);
+        let view = call(
+            &core,
+            "run.kill",
+            json!({"run_id": "0123456789abcdef01234502", "attempt": 1, "coordinator_token": token}),
+        )
+        .await
+        .expect("kill");
+        assert_eq!(view["state"], "cancelled", "{view}");
+        let st = core.lock();
+        let row = &st.orchestration.core.state().agents[&agent];
+        assert_eq!(row.state, AgentState::Idle, "an idle child stays reusable");
+        assert_eq!(row.revision, 0, "no write touched the agent row");
+        drop(st);
+        drop(core);
+        remove_root(&root);
+    }
+
+    #[tokio::test]
+    async fn run_kill_fails_closed_on_a_remote_terminal_without_signal_or_write() {
+        let (core, root) = test_core();
+        let token = "33".repeat(32);
+        let core = coordinator(core, &token);
+        {
+            let mut st = core.lock();
+            let mut run = sample_record(NodeState::Active);
+            run.run_id = "0123456789abcdef01234503".into();
+            run.node_uuid = "node-remote".into();
+            run.agent_uuid = "agent-remote".into();
+            run.terminal = Some("box/t7".into());
+            run.machine = Some("box".into());
+            run.workspace_id = None;
+            crate::orchestration::run::test_add_run(&mut st.orchestration.core, run, NodeState::Active);
+        }
+        let error = call(
+            &core,
+            "run.kill",
+            json!({"run_id": "0123456789abcdef01234503", "attempt": 1, "coordinator_token": token}),
+        )
+        .await
+        .expect_err("remote bound terminal fails closed");
+        assert_eq!(error.kind, "machine_unknown", "{error:?}");
+        assert!(error.message.contains("box"), "{error:?}");
+        let st = core.lock();
+        let record = st.orchestration.core.get("0123456789abcdef01234503", 1).unwrap();
+        assert_eq!(st.orchestration.core.run_state(record), NodeState::Active, "no state write");
+        assert!(record.last_exit.observed_ms.is_none(), "no exit fact was fabricated for the unobservable stop",);
+        drop(st);
+        drop(core);
+        remove_root(&root);
+    }
+
+    #[tokio::test]
+    async fn run_kill_on_a_live_terminal_signals_once_and_lands_cancelled() {
+        let (mut core, root) = test_core();
+        let token = "44".repeat(32);
+        Arc::get_mut(&mut core).unwrap().coordinator_digest =
+            Some(crate::orchestration::identity::digest(&token).expect("digest"));
+        let run_id = "0123456789abcdef01234504";
+        let (agent, node) = seed_active_run_on_dead_terminal(&core, run_id, AgentState::Idle, 0);
+        // Swap in a live terminal so the effect really signals a program.
+        let live = {
+            let mut st = core.lock();
+            let id = st
+                .reg
+                .create(
+                    crate::terminals::NewTerminal { argv: vec!["sleep".into(), "30".into()], ..Default::default() },
+                    now_ms(),
+                )
+                .expect("live terminal");
+            let address = st.reg.terminals[&id].address.clone();
+            let record = st.orchestration.core.get(run_id, 1).unwrap().clone();
+            let mut bound = record;
+            bound.terminal = Some(address.clone());
+            st.orchestration.core.put(bound).expect("rebind");
+            address
+        };
+        let view = call(&core, "run.kill", json!({"run_id": run_id, "attempt": 1, "coordinator_token": token}))
+            .await
+            .expect("kill");
+        assert_eq!(view["state"], "cancelled", "{view}");
+        let st = core.lock();
+        let id = st.reg.resolve(&live).expect("terminal kept");
+        assert!(!st.reg.terminals[&id].is_live(), "the program was signalled once");
+        let row = &st.orchestration.core.state().agents[&agent];
+        assert_eq!(row.state, AgentState::Idle, "the child was not retired");
+        let node = &st.orchestration.core.state().nodes[&node];
+        assert_eq!(node.state, NodeState::Cancelled);
+        drop(st);
+        drop(core);
+        remove_root(&root);
+    }
 }

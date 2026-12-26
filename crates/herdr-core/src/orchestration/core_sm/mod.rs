@@ -588,6 +588,63 @@ pub fn transition_agent(
     }
 }
 
+/// What a kill acts on: three disjoint entities with disjoint effects. A
+/// cancel ends a Run attempt, a retire ends an executor, a terminal stop only
+/// releases the resource; no request may blend them.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum StopEffect {
+    CancelRun,
+    RetireAgent,
+    StopTerminal,
+}
+
+/// What the stop effect observed about its target. `stopped` stays `None`
+/// when the end could not be observed; the record then carries machine,
+/// address and error instead of claiming the process exited.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+pub struct StopEvidence {
+    pub effect: StopEffect,
+    pub stopped: Option<bool>,
+    pub observed_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// Pure kill authorization shape: Run-operation authority yields the cancel;
+/// bare terminal access only ever yields the resource stop, never the Run
+/// operation; a caller with neither signals nothing.
+pub fn kill_effect(run_operation: bool, terminal_only: bool) -> Option<StopEffect> {
+    if run_operation {
+        Some(StopEffect::CancelRun)
+    } else if terminal_only {
+        Some(StopEffect::StopTerminal)
+    } else {
+        None
+    }
+}
+
+/// Retire refuses an executor that is not proven idle: an Active state or any
+/// queued node means unconfirmed work, and the refusal precedes every signal.
+pub fn retire_proven_idle(state: AgentState, queue_len: usize) -> Result<(), RpcError> {
+    if matches!(state, AgentState::Ready | AgentState::Idle) && queue_len == 0 {
+        Ok(())
+    } else {
+        Err(RpcError::new(
+            KIND_INVALID_TRANSITION,
+            format!(
+                "agent in state {} with {queue_len} queued nodes is not proven idle; retire refused before any signal",
+                state.name()
+            ),
+            "drain the queue and confirm the executor is idle, or cancel its runs first",
+        ))
+    }
+}
+
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum GroupState {
