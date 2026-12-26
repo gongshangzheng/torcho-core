@@ -1588,3 +1588,5 @@ impl CoreStore {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_decision_tree;
