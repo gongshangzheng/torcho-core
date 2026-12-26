@@ -17,6 +17,141 @@ use std::sync::Arc;
 /// huge final segment loses its beginning, but the cap is recorded and the
 /// terminal's own scrollback still holds the rest for a person.
 pub const REPORT_BODY_MAX_BYTES: usize = 256 * 1024;
+pub const RESULT_RETENTION_MS: u64 = 24 * 60 * 60 * 1000;
+
+#[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ResultFileState {
+    Collecting,
+    Complete,
+    Incomplete,
+    Published,
+    Withdrawn,
+    Expired,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResultFileEvent {
+    RunSettled,
+    RestartOrLoss,
+    GapRecovered,
+    LongResultPublished,
+    AuthorityRevoked,
+    RetentionElapsed,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq, Eq)]
+pub struct ResultFileRecord {
+    pub run_id: String,
+    pub attempt: u32,
+    pub state: ResultFileState,
+    pub path: String,
+    pub incomplete: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_link: Option<String>,
+    pub delivered_before_withdraw: bool,
+    pub created_ms: u64,
+    pub updated_ms: u64,
+    pub expires_ms: u64,
+}
+
+/// Closed transition table matching `fsms/result-file.mmd`.
+pub fn transition_result_file(
+    record: &ResultFileRecord,
+    event: ResultFileEvent,
+    parent_authorized: bool,
+    now_ms: u64,
+) -> Result<ResultFileRecord, RpcError> {
+    let mut next = record.clone();
+    match (record.state, event) {
+        (ResultFileState::Collecting, ResultFileEvent::RunSettled) => {
+            next.state = ResultFileState::Complete;
+            next.incomplete = false;
+        }
+        (ResultFileState::Collecting, ResultFileEvent::RestartOrLoss) => {
+            next.state = ResultFileState::Incomplete;
+            next.incomplete = true;
+        }
+        (ResultFileState::Incomplete, ResultFileEvent::GapRecovered) => {
+            next.state = ResultFileState::Complete;
+            next.incomplete = false;
+        }
+        (ResultFileState::Complete | ResultFileState::Incomplete, ResultFileEvent::LongResultPublished) => {
+            if !parent_authorized {
+                return Err(RpcError::new(
+                    "role_denied",
+                    "publishing a long result requires an authorized parent",
+                    "verify parent authorization before publishing",
+                ));
+            }
+            next.state = ResultFileState::Published;
+        }
+        (ResultFileState::Complete | ResultFileState::Published, ResultFileEvent::AuthorityRevoked) => {
+            next.state = ResultFileState::Withdrawn;
+            next.parent_link = None;
+        }
+        (
+            ResultFileState::Complete
+            | ResultFileState::Incomplete
+            | ResultFileState::Published
+            | ResultFileState::Withdrawn,
+            ResultFileEvent::RetentionElapsed,
+        ) => {
+            if now_ms < record.expires_ms {
+                return Err(RpcError::new(
+                    "invalid_transition",
+                    format!("result file for {} attempt {} has not expired yet", record.run_id, record.attempt),
+                    "wait until expires_ms before expiring the result file",
+                ));
+            }
+            next.state = ResultFileState::Expired;
+            next.parent_link = None;
+        }
+        (state, event) => {
+            return Err(RpcError::new(
+                "invalid_transition",
+                format!("result file event {event:?} is not allowed from state {state:?}"),
+                "follow the result-file lifecycle",
+            ));
+        }
+    }
+    next.updated_ms = now_ms;
+    Ok(next)
+}
+
+/// Removes the parent-visible link first, then marks the record `Withdrawn`
+/// while preserving `delivered_before_withdraw`.
+pub fn withdraw_parent_link(record: &mut ResultFileRecord, now_ms: u64) -> Result<(), RpcError> {
+    let next = transition_result_file(record, ResultFileEvent::AuthorityRevoked, false, now_ms)?;
+    if let Some(link) = record.parent_link.as_deref()
+        && let Err(error) = std::fs::remove_file(link)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(RpcError::internal(format!("cannot remove parent result link {link}: {error}")));
+    }
+    *record = next;
+    Ok(())
+}
+
+/// Removes any parent-visible link and the private result file once the
+/// 24-hour retention deadline has elapsed, retaining the metadata reference.
+pub fn expire_result_file(state_dir: &Path, record: &mut ResultFileRecord, now_ms: u64) -> Result<(), RpcError> {
+    let next = transition_result_file(record, ResultFileEvent::RetentionElapsed, false, now_ms)?;
+    if let Some(link) = record.parent_link.as_deref()
+        && let Err(error) = std::fs::remove_file(link)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(RpcError::internal(format!("cannot remove parent result link {link}: {error}")));
+    }
+    let private_path = state_dir.join(crate::orchestration::DIR).join(&record.path);
+    if let Err(error) = std::fs::remove_file(&private_path)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(RpcError::internal(format!("cannot remove expired result {}: {error}", private_path.display())));
+    }
+    *record = next;
+    Ok(())
+}
 
 /// The reason an empty trailing output records. Silence after the last turn is
 /// a legitimate disposition (absent-confirmed), never a failure.

@@ -1,6 +1,8 @@
 use super::orch::with_caller;
-use super::output::{clip_title, one_line};
+use super::output::{clip_chars, clip_title, one_line};
 use super::{Out, call, to};
+
+const AGENT_HEAD_MAX_WIDTH: usize = 48;
 use crate::api::AgentListParams;
 use crate::paths::Paths;
 use crate::rpc::RpcError;
@@ -67,7 +69,7 @@ fn describe(result: &Value, params: &AgentListParams) -> String {
 fn cell(value: Option<&Value>, key: &str) -> String {
     match value.and_then(Value::as_str).filter(|text| !text.is_empty()) {
         Some(text) if key == "title" => clip_title(text),
-        Some(text) if key == "handle" || key == "state" || key == "commit" => one_line(text),
+        Some(text) if key == "commit" => clip_chars(text.lines().next().unwrap_or(""), AGENT_HEAD_MAX_WIDTH),
         Some(text) => one_line(text),
         None => "-".to_string(),
     }
@@ -106,5 +108,10 @@ mod tests {
         );
         assert!(lines[1].contains("ws-one") && lines[1].contains("node-h"));
         assert_eq!(lines[2], "2 hidden (--all)");
+
+        let long_head = format!("abc1234 {}\nsecond line ignored", "x".repeat(80));
+        let bounded = cell(Some(&json!(long_head)), "commit");
+        assert!(bounded.chars().count() <= AGENT_HEAD_MAX_WIDTH, "{bounded}");
+        assert!(!bounded.contains("second line"), "{bounded}");
     }
 }

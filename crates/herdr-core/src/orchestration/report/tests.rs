@@ -357,6 +357,73 @@ mod cap_tests {
         assert!(kept.len() <= super::super::REPORT_BODY_MAX_BYTES);
         assert!(kept.ends_with('é'), "the kept tail is whole characters");
     }
+
+    #[test]
+    fn result_file_fsm_enforces_transitions_withdrawal_and_24h_expiry() {
+        use super::super::{
+            RESULT_RETENTION_MS, ResultFileEvent, ResultFileRecord, ResultFileState, expire_result_file,
+            transition_result_file, withdraw_parent_link,
+        };
+        let root = crate::test_tmp().join(format!("hc-result-fsm-{}", crate::platform::random_hex()));
+        let rel = super::super::body_file_name("run-1", 1);
+        let private = root.join(crate::orchestration::DIR).join(&rel);
+        let parent_link = root.join("parent-ro/run-1-1.txt");
+        std::fs::create_dir_all(private.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(parent_link.parent().unwrap()).unwrap();
+        std::fs::write(&private, b"result body").unwrap();
+        std::fs::write(&parent_link, b"result body").unwrap();
+
+        let base = ResultFileRecord {
+            run_id: "run-1".into(),
+            attempt: 1,
+            state: ResultFileState::Collecting,
+            path: rel,
+            incomplete: false,
+            parent_link: Some(parent_link.display().to_string()),
+            delivered_before_withdraw: true,
+            created_ms: 1000,
+            updated_ms: 1000,
+            expires_ms: 1000 + RESULT_RETENTION_MS,
+        };
+        assert_eq!(
+            transition_result_file(&base, ResultFileEvent::LongResultPublished, true, 1001).unwrap_err().kind,
+            "invalid_transition"
+        );
+        let incomplete = transition_result_file(&base, ResultFileEvent::RestartOrLoss, false, 1002).unwrap();
+        assert_eq!(incomplete.state, ResultFileState::Incomplete);
+        assert!(incomplete.incomplete);
+        assert_eq!(
+            transition_result_file(&incomplete, ResultFileEvent::LongResultPublished, false, 1003).unwrap_err().kind,
+            "role_denied"
+        );
+        let pub_incomplete = transition_result_file(&incomplete, ResultFileEvent::LongResultPublished, true, 1004).unwrap();
+        assert_eq!(pub_incomplete.state, ResultFileState::Published);
+        assert!(pub_incomplete.incomplete, "incomplete marker survives publish");
+
+        let recovered = transition_result_file(&incomplete, ResultFileEvent::GapRecovered, false, 1005).unwrap();
+        assert_eq!(recovered.state, ResultFileState::Complete);
+        assert!(!recovered.incomplete);
+
+        let mut published = transition_result_file(&recovered, ResultFileEvent::LongResultPublished, true, 1006).unwrap();
+        withdraw_parent_link(&mut published, 1007).unwrap();
+        assert_eq!(published.state, ResultFileState::Withdrawn);
+        assert!(published.parent_link.is_none());
+        assert!(published.delivered_before_withdraw, "prior delivery fact remains recorded");
+        assert!(!parent_link.exists(), "parent link removed on withdrawal");
+        assert!(private.exists(), "private file kept until retention elapses");
+        assert_eq!(
+            transition_result_file(&published, ResultFileEvent::LongResultPublished, true, 1008).unwrap_err().kind,
+            "invalid_transition"
+        );
+        assert_eq!(
+            expire_result_file(&root, &mut published, 1000 + RESULT_RETENTION_MS - 1).unwrap_err().kind,
+            "invalid_transition"
+        );
+        expire_result_file(&root, &mut published, 1000 + RESULT_RETENTION_MS).unwrap();
+        assert_eq!(published.state, ResultFileState::Expired);
+        assert!(!private.exists(), "private file removed on expiry");
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
 
 fn core_for(tag: &str) -> (std::sync::Arc<Core>, PathBuf) {
