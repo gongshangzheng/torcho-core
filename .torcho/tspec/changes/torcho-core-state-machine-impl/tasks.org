@@ -11,7 +11,7 @@
 :ACCEPTANCE: Pure module defines Node (8 states), Agent (with embedded nodeQueue, inbox, immutable parent_agent_uuid, revocation_epoch, sandbox_state), Group (3 states, mode, ownerAgentUUID, joined_seq, acceptance_gate), exhaustive transition matrices returning invalid_transition for all disallowed pairs, absence of Node.Retry/Node.generation/Group.Resume, and pure collaboration-selection signal evaluator; unit tests pass.
 :END:
 Wave 0：实现纯三实体状态机、不可变 ~parent_agent_uuid~ 字段定义与轻量协作选型评估器，不接生产调用方。
-** Acceptance Criteria
+** Criteria
 所有合法与非法 ~(state, event)~ 组合均覆盖；~DeterministicCompleted~ 进入 ~Verifying~ 且仅非写入者 ~VerificationPassed~ 可完成 ~Node~；选型评估器纯函数无 IO。
 
 * TODO Implement single-writer CAS store, four transactions, outbox, and reconciliation
@@ -23,7 +23,7 @@ Wave 0：实现纯三实体状态机、不可变 ~parent_agent_uuid~ 字段定�
 :ACCEPTANCE: Implements core-state.json (format_version=1), row-level revision CAS, the four named backend transactions (Admission, DispatchStart, QueueRemoval/HeadEnded, AgentExit), durable at-least-once idempotent outbox/intents with stale_intent rejection, hard refusal of legacy runs.json/leases.json formats, and startup reconciliation checking non-dangling acyclic parent_agent_uuid pointers and holder liveness.
 :END:
 Wave 1（与 ~e460c982~ 文件完全互斥并行）：实现单写者 CAS 存储、四个命名后端事务、outbox 幂等意图与启动对账器。
-** Acceptance Criteria
+** Criteria
 任一事务内 CAS 失败整事务回滚；检测到悬空或成环 ~parent_agent_uuid~ 与旧格式文件立即拒绝并进入恢复屏障；保留 ~authority~ 独立追加审计文件边界。
 
 * TODO Implement Group modes, atomic claim_board reservation, and short prompt renderer
@@ -35,7 +35,7 @@ Wave 1（与 ~e460c982~ 文件完全互斥并行）：实现单写者 CAS 存储
 :ACCEPTANCE: Implements hierarchical/claim_board/best_of_n mode invariants, mandatory objective acceptance gate check before creating claim_board/best_of_n Groups, owner-only Wake check, non-sender DeliverMessage planning with joined_seq watermark, compact default query/report projection, and single-line (<=120 chars) contextual CLI selection prompt formatter.
 :END:
 Wave 1（与 ~db38dc25~ 文件完全互斥并行）：实现 ~Group~ 三模式约束、~claim_board~ 原子认领与验收前置门禁、精简默认载荷投影及 CLI 单句短提示词渲染器。
-** Acceptance Criteria
+** Criteria
 缺失客观验收标准时拒绝创建 ~claim_board~ / ~best_of_n~；~Waiting~ 消息不触发唤醒；单句提示词不倾倒协作手册且不超过 120 字符。
 
 * TODO Verify core-engine conformance matrices, atomicity, and crash recovery
@@ -47,7 +47,7 @@ Wave 1（与 ~db38dc25~ 文件完全互斥并行）：实现 ~Group~ 三模式�
 :ACCEPTANCE: Integration test suite covers full Node/Agent/Group matrices, concurrent Admission/DispatchStart CAS rollback, AgentExit retention dedup and ExecutorLost delivery, stale_intent rejection, dangling/cyclic parent_agent_uuid refusal, legacy format refusal, revocation_epoch/sandbox_state CAS commits, and restart recovery replay; zero production callers changed yet.
 :END:
 Wave 2（~core-engine~ 独立可合入检查点）：补齐引擎级一致性、原子性、幂等重放与崩溃恢复集成测试。
-** Acceptance Criteria
+** Criteria
 所有正负向测试通过；本波结束时不修改既有 CLI、RPC、Schema 或旧状态层代码，可独立评审合入。
 
 * TODO Wire backend API onto core-engine and retire legacy state and lease layers
@@ -59,7 +59,7 @@ Wave 2（~core-engine~ 独立可合入检查点）：补齐引擎级一致性、
 :ACCEPTANCE: Wires API handlers to Node/Agent/Group and Worktree 1:1 exclusivity, adds agent.children (--status filter, compact default) and agent.parent RPCs, adds Group mode/claim RPCs, wires Agent selector backend contract (no default/recommended or blocking/non-blocking split, built-in needs_authority option, mandatory --reason, invalid option auto-transitions to Waiting(needs_authority) without retry error loop), switches window.rs default to visible Subagents (--window none opt-in), removes legacy 9-state Run::State, NeedsHuman residue, hardcoded Coordinator role checks (keeping coordinator.token), Lease subsystem and 5 lease.* RPCs, legacy/compat shims, and role_mount.rs::append_derived_permission_summary dead_code; zero lib warnings.
 :END:
 Wave 3（~core-wiring~ 后端切换与旧实现一次性删除）：将后端 API 与编排模块切换到 ~core-engine~，接线 Agent 选择器契约（无默认/无阻塞区分、内置 ~needs_authority~、全选项强制 ~--reason~、无效选项直接转 ~Waiting(needs_authority)~ 挂起），并删除全部已盘点冗余实现。
-** Acceptance Criteria
+** Criteria
 无新旧双写或兼容 shim；~herdr-core~ lib 编译零告警；~agent.children~ / ~agent.parent~、Agent 选择器契约与 ~Group~ 模式验收门禁全部经后端强制校验。
 
 * TODO Cut over CLI commands, compact payloads, short hints, and OpenRPC schema
@@ -71,7 +71,7 @@ Wave 3（~core-wiring~ 后端切换与旧实现一次性删除）：将后端 AP
 :ACCEPTANCE: Exposes torcho agent children [--status <state>] and torcho agent parent with compact default output (--verbose opt-in), appends contextual single-line selection hints on torcho graph/delegate/ls, updates torcho delegate default visibility (--window none opt-in), removes torcho lease verbs and legacy flags, and regenerates schema/hc.openrpc.json cleanly via HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0.
 :END:
 Wave 4（与 ~24d2db70~ 文件完全互斥并行）：切换 CLI 命令面、精简默认载荷、注入按时机短提示词并刷新 OpenRPC Schema。
-** Acceptance Criteria
+** Criteria
 ~m0~ OpenRPC 一致性检查通过；CLI 无遗留 ~lease~ 与 ~panel~ / ~needs_human~ 参数。
 
 * TODO Align skill manuals, boundaries, and security documentation
@@ -83,7 +83,7 @@ Wave 4（与 ~24d2db70~ 文件完全互斥并行）：切换 CLI 命令面、精
 :ACCEPTANCE: Updates supervision manual, boundaries.org, swarm/role references, SKILL.md, and docs/security.md to document Node/Agent/Group, immutable parent_agent_uuid, visible-by-default Subagents (--window none opt-in), low-token dispatch/report contracts, Group modes with acceptance gates, collaboration-selection short hints, retirement of lease.* and legacy Run::State, and HC lower-layer vs Torcho upper-layer boundary; cli_docs and skill tests pass.
 :END:
 Wave 4（与 ~4163898c~ 文件完全互斥并行）：同步技能手册、边界文档与安全文档。
-** Acceptance Criteria
+** Criteria
 ~cli_docs~ 与 ~skill~ 测试全部通过；~supervision.md~ 正文行数维持 ~< 500~；不出现已删除的 ~lease~ / ~needs_human~ 权威命令说明。
 
 * TODO Run isolated end-to-end acceptance and crash-recovery verification
@@ -95,5 +95,5 @@ Wave 4（与 ~4163898c~ 文件完全互斥并行）：同步技能手册、边�
 :ACCEPTANCE: Isolated HC_SESSION=test E2E suite verifies parent-child agent.children --status / agent.parent queries, visible-by-default Subagent launch and --window none override, low-token compact default payloads, Group claim_board/best_of_n acceptance gate refusal and owner-only Wake, contextual CLI selection hints on graph/delegate/ls, legacy runs.json/leases.json startup refusal, and crash-restart reconciliation with zero leaked processes or local target dirs.
 :END:
 Wave 5：新增隔离端到端验收测试并执行全套回归门禁。
-** Acceptance Criteria
+** Criteria
 全部 E2E 与既有回归（~m0~、~cli_docs~、~skill~、~orchestration_authority~、~orchestration_sandbox~）通过；无残留测试进程与本地 ~target/~；lib 零告警。

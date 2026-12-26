@@ -10,7 +10,7 @@
 :RESOURCES: shared-cargo
 :END:
 Add bounded chain/step persisted types, load validation, chain methods, role immutability coverage, run view/chain progress views, and document summaries.
-** Acceptance Criteria
+** Criteria
 Chain records round-trip with per-step claims/evidence, malformed chains make the table unreadable, legacy records omit chain, and ~RunView~/docs expose minimal chain fields.
 * DONE Implement chain admission, parsing, and CLI chain file input
 :PROPERTIES:
@@ -19,7 +19,7 @@ Chain records round-trip with per-step claims/evidence, malformed chains make th
 :RESOURCES: shared-cargo
 :END:
 Implement OpenSpec/direct chain parsing, dependency and role-hint validation, chain-level claim union and active-key conflicts against existing runs/candidates, capacity checks, incomplete-workspace takeover refusal, and CLI ~--chain~ JSON loading.
-** Acceptance Criteria
+** Criteria
 Conflicts on any chain step are refused before writes with kind and step/holder detail; chain-internal overlap admits; both OpenSpec and direct chains resolve once; CLI tests can submit an ordered file.
 * DONE Implement chain driver, step acceptance, retry, and completion verification
 :PROPERTIES:
@@ -28,7 +28,7 @@ Conflicts on any chain step are refused before writes with kind and step/holder 
 :RESOURCES: shared-cargo
 :END:
 Implement OSC 7501 turn-end capture into step verification, prompt sending and preflight checks, sequential acceptance/evidence, step retry, completion kill/exit verification, incomplete reap/close and workspace guards, startup recovery parking, and event-driven chain loop.
-** Acceptance Criteria
+** Criteria
 Every step executes acceptance in order and records evidence; any failure parks NeedsHuman and retry only reruns the current step; completed chains remain live until kill; incomplete chains never verify/reap/close; restart preserves evidence without replay.
 * DONE Add chain tests, manuals, and run the validation window
 :PROPERTIES:
@@ -37,5 +37,5 @@ Every step executes acceptance in order and records evidence; any failure parks 
 :RESOURCES: shared-cargo
 :END:
 Add unit and real-core/PTY chain tests, update supervision manuals and worked examples for chain behavior, and validate OpenSpec strict and static checks in this window. Run Cargo tests, rustfmt in place, schema regeneration, and installed smoke in the later authorized shared-Cargo window.
-** Acceptance Criteria
+** Criteria
 OpenSpec strict validation, static inspection, and git diff checks pass here; prepared tests document the exact later-window Cargo/schema commands and prove lifecycle, retry, admission, restart, and single-task regressions when run.

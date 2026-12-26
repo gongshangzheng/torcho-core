@@ -10,7 +10,7 @@
 :RESOURCES: shared-cargo
 :END:
 实现超时闭包、落位证据、迟到去重和显式 unknown。
-*** Acceptance Criteria
+*** Criteria
 无观察不成功；迟到不改终态；目标与父端事实可回读。
 * TODO Verify installed launch on local and remote
 :PROPERTIES:
@@ -20,6 +20,6 @@
 :ACCEPTANCE: cargo test --locked -p herdr-core --test exec -- --test-threads=1
 :END:
 在 ~/Users/zhengxinyu/code/test~ 建立专用临时检出，使用独立 ~HC_SESSION~ 与 scratch XDG，记录安装二进制版本、请求 UUID、事件时间、机器、Core/程序代次、旧地址与结果。保留旧隔离终端再发起请求，断言旧代次不能满足落位；在测试用外部卷的中断场景保留实际 I/O 错误与观察序列，未观察到 ~EINTR~ 则记录该场景未验；不操作真实服务。
-*** Acceptance Criteria
+*** Criteria
 安装版记录本地/远端落位、超时与迟到结果；~tspec change validate terminal-launch-timeout-placement --strict --full~ 通过。
 对应 Scenario: Timeout does not invent an address、Late launch is deduplicated、Wrong label is not placed、A previous process cannot prove a new launch、Interrupted external storage preserves the observed boundary

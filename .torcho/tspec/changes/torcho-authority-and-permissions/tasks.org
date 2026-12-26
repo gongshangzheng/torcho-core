@@ -12,7 +12,7 @@
 :END:
 在 ~crates/herdr-core/src/orchestration/authority.rs~（及其子模块）中实现纯判定权限核心模型（无 IO）并在 ~orchestration/mod.rs~ 导出 ~pub mod authority;~。完整覆盖统一 ~Principal~、三档档位偏序、授权派生链单调衰减校验、级联失效引擎、一次性临时授权摘要绑定与只读快照导出结构。
 Evidence (backfilled from master): implemented in commit ~314bab8~ (merged via ~955607b~).
-** Acceptance Criteria
+** Criteria
 子授权放宽作用域、权限域、期限、额度或三档档位均返回类型化拒绝；父授权撤销或代际变化立即级联失效所有后代长期与未消费临时授权；~Deny~ 返回 ~permission_denied~ 且不产出待批请求；~Ask~ 产出带精确摘要与 ~Principal~ ~waitOwner~ 的挂起结果；单元测试覆盖全部分支。
 
 * DONE Wire authority persistence, audit records, and sandbox snapshot types
@@ -25,7 +25,7 @@ Evidence (backfilled from master): implemented in commit ~314bab8~ (merged via ~
 :END:
 在 ~orchestration/persistence.rs~、~orchestration/audit.rs~ 与 ~orchestration/types.rs~ 中接入权限表持久化、全生命周期审计事件以及供后续 ~torcho-os-sandbox~（~item 84~）只读消费的快照类型。
 Evidence (backfilled from master): implemented in commit ~0a42f95~ (merged via ~955607b~).
-** Acceptance Criteria
+** Criteria
 重启后可完整恢复有效授权链、撤销代际、待批摘要与已消费状态；~Deny~ 与衰减拒绝均留下审计记录且不含凭据材料；下游快照接口为只读投影，无反向修改授权表入口。
 
 * DONE Refactor role config and adapters into template expansion and derived prompt
@@ -38,7 +38,7 @@ Evidence (backfilled from master): implemented in commit ~0a42f95~ (merged via ~
 :END:
 在 ~orchestration/role_config.rs~ 与 ~orchestration/role_adapters.rs~（及其子模块）中将角色重塑为预设权限模板组合层，实现最严格档位叠加、按父级上限收窄展开以及从有效授权快照单向生成短提示词。
 Evidence (backfilled from master): implemented in commit ~56424c1~ (merged via ~955607b~).
-** Acceptance Criteria
+** Criteria
 模板 A（~allow~）与模板 B（~deny~）组合结果为 ~deny~；展开受父级授权上限封顶；修改或伪造短提示词文本无法影响授权快照或门禁结果；相关单元测试通过。
 
 * DONE Enforce grant-only checks and needs_authority waitOwner in run and roles
@@ -51,7 +51,7 @@ Evidence (backfilled from master): implemented in commit ~56424c1~ (merged via ~
 :END:
 在 ~orchestration/roles.rs~ 与 ~orchestration/run.rs~（及其子模块）中清除硬编码角色名判定与“必须是人”假设，全面切换为权限表查验、三档决议接线、一次性临时授权单次消费核销与撤销安全边界处理。
 Evidence (backfilled from master): implemented in commit ~5e529ce~ (merged via ~955607b~).
-** Acceptance Criteria
+** Criteria
 被显式授权的 ~agent(agentUUID)~ 可合法担任审批者与 ~waitOwner~；~Ask~ 获批后临时授权仅能消费一次且不改写长期授权；~Deny~ 绝不挂起节点或产生唤醒事件；撤销在途动作后未知结果保持可观测。
 
 * DONE Wire admission monotonic attenuation and runtime role switching
@@ -64,7 +64,7 @@ Evidence (backfilled from master): implemented in commit ~5e529ce~ (merged via ~
 :END:
 在 ~orchestration/admission/~ 中接入准入单调衰减、面向 ~torcho-dispatch-scope~ 的只读权限消费边界以及原子运行时角色切换事务。
 Evidence (backfilled from master): implemented in commit ~9ce4117~ (merged via ~955607b~).
-** Acceptance Criteria
+** Criteria
 准入无法创建超父级上限的子授权；部分范围受阻时 ~Ask~ 与 ~Deny~ 互不干扰且不放宽其余成员范围；运行时切换角色失败保持原授权不变，成功则旧授权级联失效且 ~worktreeUUID~ 绑定不变。
 
 * DONE Expose authority grants, one-time approval, revocation, and role switch RPCs
@@ -77,7 +77,7 @@ Evidence (backfilled from master): implemented in commit ~9ce4117~ (merged via ~
 :END:
 在 ~api/types/orchestration.rs~ 与 ~api/orchestration/{mod,delegate,run,role_mount}.rs~ 中完成授权查询、衰减签发、级联撤销、一次性审批、运行时角色切换与只读沙箱快照导出的 API/RPC 接线。
 Evidence (backfilled from master): implemented in commit ~8470ee0~ (fix ~030d2fd~, merged via ~955607b~); all 7 async ~authority_*~ RPC wrappers in ~crates/herdr-core/src/api/orchestration/mod.rs~ are now mounted in ~crates/herdr-core/src/api.rs~ by commit ~80f19da~ (with coordinator-only ~gate(...)~ checks on the 5 mutating methods and ungated read-only ~authority.list~/~authority.snapshot~).
-** Acceptance Criteria
+** Criteria
 所有审批与签发入口仅校验调用方 ~Principal~ 的匹配授权记录；篡改请求摘要、自批与对 ~Deny~ 动作发起申请均在边界被类型化拒绝。
 
 * DONE Update CLI surfaces, OpenRPC schema, and skill documentation
@@ -90,7 +90,7 @@ Evidence (backfilled from master): implemented in commit ~8470ee0~ (fix ~030d2fd
 :END:
 同步更新 ~cli/orch.rs~、~cli/role.rs~、内置监督手册、~skills/torcho/SKILL.md~ 与 ~schema/hc.openrpc.json~。
 Evidence (backfilled from master): implemented in commits ~76bb1a2~ and ~955607b~.
-** Acceptance Criteria
+** Criteria
 CLI 帮助与输出语义对齐新契约；OpenRPC 快照经生成命令更新且无手改漂移；面向 Agent 的手册明确提示词仅作说明、不构成授权依据。
 
 * DONE Verify authority, attenuation, role switching, and three-tier gates end-to-end
@@ -103,5 +103,5 @@ CLI 帮助与输出语义对齐新契约；OpenRPC 快照经生成命令更新�
 :END:
 在隔离会话（~HC_SESSION~ 与 ~/var/tmp~ 临时 XDG 路径，无 mock）中编写并执行端到端集成测试以及文档/skill 契约测试，完整验收 ~torcho-authority-and-permissions~ 全部契约。
 Evidence (backfilled from master): verified and merged in commits ~ea88df0~ and ~955607b~.
-** Acceptance Criteria
+** Criteria
 新增端到端集成测试及既有 ~cli_docs~、~skill~ 测试在串行 Cargo 窗口全部通过，且 ~openspec validate torcho-authority-and-permissions --strict~ 与 ~git diff --check~ 无错误。

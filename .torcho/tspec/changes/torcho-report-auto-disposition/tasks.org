@@ -16,7 +16,7 @@
 :RESOURCES: shared-cargo
 :END:
 将候选 diff 合入实际 master 工作树并持全机 Cargo 锁，运行报告捕获、孤儿收敛与 runtime settle 相关测试；确认无子代理调用 ~run.report~ 或任何报告命令时非空尾部落盘为 ~preserved~、可靠空输出落为 ~absent-confirmed~、不可读或歧义保持 ~unknown~，重复 settle 与跨 attempt 隔离通过，且孤儿旧 ~Unknown + location~ 伪处置不再发生。
-*** Acceptance Criteria
+*** Criteria
 ~cargo test -p herdr-core --lib report~ 与孤儿、runtime orchestration 相关过滤测试全部通过；旧严格门禁测试（~verdict.rs~ 中 ~record_report~ / ~report_disposed~ 拒绝测试）原样保留并通过，未放宽任何断言。
 
 ** TODO 主分支验证 torcho report 命令面移除与错误输出契约
@@ -26,7 +26,7 @@
 :RESOURCES: shared-cargo
 :END:
 在 master 实跑 ~cli/orch.rs~ 单元测试、~cli_output_slimming~、~cli_docs~ 与 ~skill~ 集成测试；用隔离环境实测无 ~--json~ 的 dispatch 输入拒绝、非法 group mode 与 core 不可用输出短文本且退出码保持 12/6/5，~--json~ 输出单行 JSON 错误，~torcho report~ 与 ~torcho report --help~ 以退出码 2 失败。
-*** Acceptance Criteria
+*** Criteria
 上述 Cargo 测试目标在 master 通过；隔离子进程实测 stderr 与退出码满足 ~cli-error-and-guidance~ 和 ~host-bridge~ delta 全部场景，~schema/hc.openrpc.json~ 与 ~run.report~ RPC 注册未变。
 
 ** TODO 主分支验证构建期默认指引告警与默认输出回归
@@ -36,5 +36,5 @@
 :RESOURCES: shared-cargo
 :END:
 在 master 实跑 ~guidance~ 模块测试并观察常规构建 stderr/日志中的 ~cargo:warning~（或对超预算默认源修改前后的 warning 输出做受控核对后还原）；确认告警含稳定键、源码位置、实测词数/字节数与预算，超预算不截断文本也不导致构建失败。
-*** Acceptance Criteria
+*** Criteria
 ~cargo test -p herdr-core --lib guidance~ 通过（含 31 行各 1 词的超预算样例、30 词边界样例与默认源回归）；常规 Core 构建成功，且对实测超预算注册项输出格式完整的 ~cargo:warning~。

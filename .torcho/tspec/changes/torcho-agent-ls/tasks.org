@@ -10,11 +10,13 @@
 :DRIVER: orca
 :END:
 在 ~crates/herdr-core/tests/agent_ls.rs~ 编写基于真实隔离 core、临时 Git 仓库与真实 ~workspace.create~ 工作树、真实终端与 PTY 的端到端测试，覆盖直接子级过滤、无调用者身份拒绝、--all 边界、活跃与结束代理真实 HEAD 短哈希与 subject、无工作树/无提交缺失、默认表头与精简 JSON、--workspace/--parent/--run 组合、--full 本地移除、未改变复用准入与无写副作用。在实现前串行运行测试并保存旧行为失败日志到 ~/var/tmp~。
-** Acceptance Criteria
+** Criteria
 旧基线未实现时串行运行 ~cargo test --locked -p herdr-core --test agent_ls~ 得到非零退出且日志显示 ~torcho agent~ 未知子命令或 ~agent.list~ 方法未知（旧行为失败日志路径明确）；测试代码使用隔离 Session 与临时目录、不使用 mock，覆盖 spec 场景 direct children filter excludes grandchildren siblings and strangers、unresolved or unauthenticated caller fails closed instead of listing all、--all boundary keeps caller scope while including retired children、TTY table renders header short handles role state commit and subject、JSON default has exact keys and omits full records、workspace parent and run options compose without leaking UUIDs、active idle and retired children with worktrees show real HEAD commit and title、unbound non-git and unborn worktrees report explicit missing commit、--full is rejected locally without an RPC or core start、listing has zero write side effects and preserves reuse behavior。
-** Evidence
+** Evidences
 *** [PASS] 2026-12-24T12:18:56.603Z 主线交付回填
 :PROPERTIES:
+:ID: 8e9ae747-afca-4633-82a9-a5e9ad658f3b
+:SLUG: mainline-delivery-backfill
 :RESULT: pass
 :CRITERIA_SHA256: b8bc155097fea40c29a0ede697c9aad03ba55d03847369aa880c55c2c6c1862e
 :RECORDED_AT: 2026-12-24T12:18:56.603Z
@@ -28,11 +30,13 @@
 :DRIVER: orca
 :END:
 新增 ~crates/herdr-core/src/api/orchestration/agent_list.rs~，实现调用者身份解析（方案 A：仅接受经 identity::owns 校验的 run_capability 与经 identity::coordinator 校验的 coordinator_token，caller 仅作归属提示，其余 role_denied）、直接子级筛选与 ~--all~ 边界、默认字段与可选字段的精简 JSON 投影，以及锁外对绑定工作树执行的 ~git log -1 --format=%h%x00%s~（5 秒超时）观察。仅在 ~api/orchestration/mod.rs~ 和 ~api.rs~ 做最小注册与类型导出，并用 ~HC_UPDATE_SCHEMA=1~ 刷新 schema。不修改 ~run.list~、~retarget.rs~、角色授权或 ~core_sm~。
-** Acceptance Criteria
+** Criteria
 ~cargo test --locked -p herdr-core --lib~ 中新模块相关纯函数测试通过，且 ~HC_UPDATE_SCHEMA=1 cargo test --locked -p herdr-core --test m0~ 与复跑的不带更新变量的 m0 schema 测试通过；schema 中 ~agent.list~ 参数无 ~full~，覆盖 spec 场景 Coordinator lists root children and caller hint never overrides credential scope、Run capability resolves the owning agent even when run_id differs from agent_uuid、Run option never substitutes a truncated UUID。
-** Evidence
+** Evidences
 *** [PASS] 2026-12-24T12:18:56.733Z 主线交付回填
 :PROPERTIES:
+:ID: 5e73b47a-95e6-4527-890d-8b2af57efd06
+:SLUG: mainline-delivery-backfill
 :RESULT: pass
 :CRITERIA_SHA256: 024c86112c72c68bac63bd82e36601fb0bd103b8fbb6767450c4a00900f27b25
 :RECORDED_AT: 2026-12-24T12:18:56.733Z
@@ -46,11 +50,13 @@
 :DRIVER: orca
 :END:
 新增 crates/herdr-core/src/cli/agent.rs 与最小挂载（cli.rs、cli/orch.rs 的 Cmd::Agent 与 verb_methods），实现精简 JSON 与对齐 TTY 表格输出；更新 supervision.md、skills/torcho/SKILL.md，并运行 cli_docs 更新生成 docs/commands.md。
-** Acceptance Criteria
+** Criteria
 torcho agent ls 仅调用一次 agent.list；--full、agent list、--parent <uuid> 在客户端由 clap 拒绝；TTY 表头与可选列顺序固定，管道/--json 与 RPC 精简 JSON 一致；cli_docs、skill、brand_surface 测试通过，覆盖 Manual schema and generated docs describe the new surface。
-** Evidence
+** Evidences
 *** [PASS] 2026-12-24T12:18:56.869Z 主线交付回填
 :PROPERTIES:
+:ID: 474fb0d5-cf03-4271-9cf1-a8d392e031f9
+:SLUG: mainline-delivery-backfill
 :RESULT: pass
 :CRITERIA_SHA256: 4b7f81f484b38fcf28020dfd55d235023c203a2ab2e3b9980c9f591f2c1d0d88
 :RECORDED_AT: 2026-12-24T12:18:56.869Z
@@ -64,11 +70,13 @@ torcho agent ls 仅调用一次 agent.list；--full、agent list、--parent <uui
 :DRIVER: orca
 :END:
 按全机 Cargo 串行锁串行运行 agent_ls 集成测试、相关 lib 单元测试、skill/brand_surface/m0/cli_docs 快照测试与既有复用准入测试，核验未改动复用评分与角色授权边界，清理临时 vendor 软链和测试进程，整理 worker_done 报告。
-** Acceptance Criteria
+** Criteria
 agent_ls 集成测试与 m0、cli_docs、skill、brand_surface 全部通过（如有个别失败已用基线对照证明为既有失败并给出证据）；core-state.json 字节与 run.list 响应在调用前后不变；git status 只含预期文件且无 vendor/ghostty 软链残留；worker_done 报告 Change、文件清单、测试计数、旧行为失败日志与未决问题，注明设计尚未冻结。
-** Evidence
+** Evidences
 *** [PASS] 2026-12-24T12:23:31.817Z 主线交付回填
 :PROPERTIES:
+:ID: 7227d376-78e6-4719-8ad7-461521bb6654
+:SLUG: mainline-delivery-backfill
 :RESULT: pass
 :CRITERIA_SHA256: 11b1584c819dd62f6157d718778b652230c1956bc188bb60c65c5fb4e334ccc1
 :RECORDED_AT: 2026-12-24T12:23:31.817Z
@@ -83,11 +91,13 @@ agent_ls 集成测试与 m0、cli_docs、skill、brand_surface 全部通过（�
 :DRIVER: orca
 :END:
 按独立复核意见把 agent.list 的 ROLE 改为优先读取 Core 授权表中 Principal::Agent(agent_uuid) 的活跃角色授权：仅内建 source=builtin 的 Architect/Planner/Executor/Researcher 映射为对应小写工作角色，Verifier/自定义模板/缺 preset/多预设冲突/仅剩非活跃角色授权历史均返回 null 且不回退旧 Run、批次或 label；无角色授权时才回退 Run.work_role、批次 effective.role、终端 torcho.role 标签，移除 Run.role 权限层级回退。同步 spec、design、proposal、手册与 OpenRPC errors（recovery_required）。
-** Acceptance Criteria
+** Criteria
 新增集成与单元测试在 bbdb131 上以旧行为失败（旧 Run work_role=reviewer 在新 Executor 授权后仍显示 reviewer），修复后 --test agent_ls、--lib agent_list、cli_docs、skill、brand_surface、m0（含 HC_UPDATE_SCHEMA=1 与不带更新变量）全部通过；authorities.json 在 agent.list 前后字节不变；Failed 按 master 现行 AgentState::is_terminal（Quarantined 已由 master 移除）默认可见且不计 hidden；TSPEC_DIR=.torcho/tspec tspec change validate torcho-agent-ls --strict --full 零错误零警告；git diff --check 通过并提交报告 SHA，设计尚未冻结。
-** Evidence
+** Evidences
 *** [PASS] 2026-12-24T12:23:31.964Z 主线交付回填
 :PROPERTIES:
+:ID: 48210c5b-4959-490b-b0fb-28dd752b7543
+:SLUG: mainline-delivery-backfill
 :RESULT: pass
 :CRITERIA_SHA256: d59c96d8486a598f59a305333675579bb6fca12f6d95a85596cbffb92af16f6c
 :RECORDED_AT: 2026-12-24T12:23:31.964Z

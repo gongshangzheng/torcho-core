@@ -12,7 +12,7 @@
 :END:
 在 ~crates/herdr-core/src/orchestration/dispatch_scope.rs~ 中实现纯判定模型（无 IO）并在 ~orchestration/mod.rs~ 导出模块，覆盖 ~change~、~task~ 与 ~task_set~ 解析、去重校验、命名空间隔离与串行/并行拓扑分类。
 Evidence (backfilled from master): implemented in commit ~9b1b265~ (merge ~e99532f~).
-** Acceptance Criteria
+** Criteria
 单任务直传拒绝依赖字段；~task_set~ 保留成员归属与顺序边；空集合、重复成员与混用参数返回类型化 ~invalid_params~；模块测试覆盖全部变体与拒绝分支。
 
 * DONE Replace needs_human with needs_authority domain semantics in run and roles
@@ -24,7 +24,7 @@ Evidence (backfilled from master): implemented in commit ~9b1b265~ (merge ~e9953
 :END:
 在 ~orchestration/run.rs~ 与 ~orchestration/roles.rs~（及其子模块）中引入 ~needs_authority~ 与 C9 权限域枚举，建立有序授权交集校验边界并拒绝遗留 ~needs_human~、生命周期与写租约控制字段。
 Evidence (backfilled from master): implemented in commit ~642f41d~ (merge ~e99532f~).
-** Acceptance Criteria
+** Criteria
 缺失或未知权限域 fail closed；部署管理权不隐含项目内容权限；群成员与群主身份不授予执行或写域权；遗留字段拒绝测试覆盖 ~needs_human~、~panel~、~survival~、~reclaim_policy~ 与 ~lease.*~。
 
 * DONE Add Group owner wake, joined_seq watermark, and title/description metadata
@@ -36,7 +36,7 @@ Evidence (backfilled from master): implemented in commit ~642f41d~ (merge ~e9953
 :END:
 在 ~orchestration/swarm.rs~（及其子模块）中补齐 ~Group~ 的 ~ownerAgentUUID~、~title~、~description~、~Waiting~ 只落历史不自动唤醒、群主协调 ~Wake~、非发信人广播以及 ~GroupMember.joined_seq~ 入群水位校验。
 Evidence (backfilled from master): implemented in commit ~9fb778d~ (merge ~e99532f~).
-** Acceptance Criteria
+** Criteria
 覆盖无群主/空标题拒绝、非群主与入站消息 ~Wake~ 拒绝、发信人排除、~joined_seq~ 默认钳制、无授权历史读返回 ~historical_read_denied~、重入群水位重置、独立审计授权放行与 ~Archived~ 拒绝修改测试。
 
 * DONE Enforce Worktree one-to-one exclusivity and scope admission ordering
@@ -49,7 +49,7 @@ Evidence (backfilled from master): implemented in commit ~9fb778d~ (merge ~e9953
 :END:
 在 ~orchestration/admission/mod.rs~ 与 ~orchestration/graph.rs~ 中接入 ~DispatchScope~ 展开逻辑、Worktree 与 Agent 双向一对一独占准入顺序以及部分范围 ~needs_authority~ 隔离处理。
 Evidence (backfilled from master): implemented in commit ~d7a476a~ (merge ~e99532f~).
-** Acceptance Criteria
+** Criteria
 串行同 Agent 队列复用不重绑 Worktree；并行写成员各自要求独立 Worktree；~shared~ 写域不可穿透已 ~Leased~ Worktree；部分成员申请 ~whole_repo~ 挂起为 ~needs_authority~ 不影响其他获批成员范围。
 
 * DONE Wire dispatch scope, needs_authority, and Group rules into orchestration API
@@ -62,7 +62,7 @@ Evidence (backfilled from master): implemented in commit ~d7a476a~ (merge ~e9953
 :END:
 在 ~api/types/orchestration.rs~ 与 ~api/orchestration/{delegate,swarm}.rs~ 中完成 ~DispatchScope~、~needs_authority~、~Group~ 元数据、群主唤醒、非发信人广播与 ~joined_seq~ 拒绝码的 API/RPC 接线。
 Evidence (backfilled from master): implemented in commit ~55ebf9c~ (merge ~e99532f~).
-** Acceptance Criteria
+** Criteria
 新接口不再序列化 ~needs_human~；显式不可达目标返回 ~needs_authority: true~ 与权限域，广播停止目标保持 ~needs_authority: false~；遗留字段与无群主/空标题/越界历史读均在入口返回类型化错误。
 
 * DONE Update CLI surfaces, OpenRPC schema, and agent-facing skill docs
@@ -75,7 +75,7 @@ Evidence (backfilled from master): implemented in commit ~55ebf9c~ (merge ~e9953
 :END:
 同步更新 ~cli/orch.rs~、~cli/swarm.rs~、内置手册与 ~skills/torcho/SKILL.md~，并按项目流程重新生成 ~schema/hc.openrpc.json~。
 Evidence (backfilled from master): implemented in commit ~a31206f~ (merge ~e99532f~).
-** Acceptance Criteria
+** Criteria
 CLI 帮助与输出语义对齐新契约；OpenRPC 快照通过生成校验且无手改漂移；面向 Agent 的手册与提示词不含工程字段、内部状态枚举或入群前历史注入说明。
 
 * DONE Verify dispatch scope, exclusivity, authority, and Group invariants end-to-end
@@ -88,5 +88,5 @@ CLI 帮助与输出语义对齐新契约；OpenRPC 快照通过生成校验且�
 :END:
 在隔离会话（~HC_SESSION~ 与 ~/var/tmp~ 临时 XDG 路径）中编写并运行端到端集成测试与文档/skill 契约测试，核验 item 128 全部新增与对齐契约。
 Evidence (backfilled from master): verified and merged in commit ~40eb2a6~ (merge ~e99532f~).
-** Acceptance Criteria
+** Criteria
 全部新增与既有相关集成测试在串行 Cargo 窗口通过，且 ~openspec validate torcho-dispatch-scope --strict~ 与 ~git diff --check~ 无错误。

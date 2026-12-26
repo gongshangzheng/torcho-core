@@ -14,7 +14,7 @@
 :FILES: crates/herdr-core/src/orchestration/core_sm/mod.rs,crates/herdr-core/src/orchestration/core_sm/tests.rs
 :END:
 Define dedicated graceful Node transition and stale intent checks.
-*** Acceptance Criteria
+*** Criteria
 Tests cover continuation, preserved attempt and writers, and ordinary executor loss.
 ** TODO Implement handoff context and audit record
 :PROPERTIES:
@@ -22,7 +22,7 @@ Tests cover continuation, preserved attempt and writers, and ordinary executor l
 :FILES: crates/herdr-core/src/orchestration/handoff.rs
 :END:
 Define payload, authoritative references, authorization and durable audit.
-*** Acceptance Criteria
+*** Criteria
 Tests cover identity, reference access, authorization rejection and audit replay.
 ** TODO Implement atomic handoff store transactions
 :PROPERTIES:
@@ -31,7 +31,7 @@ Tests cover identity, reference access, authorization rejection and audit replay
 :FILES: crates/herdr-core/src/orchestration/core_store/**
 :END:
 Implement CAS release and admission, durable intent and recovery.
-*** Acceptance Criteria
+*** Criteria
 Tests cover atomicity, stale intents, restarts and exclusive binding.
 ** TODO Integrate process lifecycle and public interface
 :PROPERTIES:
@@ -40,7 +40,7 @@ Tests cover atomicity, stale intents, restarts and exclusive binding.
 :FILES: crates/herdr-core/src/orchestration/mod.rs,crates/herdr-core/src/orchestration/run/** ,crates/herdr-core/src/rpc/** ,crates/herdr-core/src/skill/** ,crates/herdr-core/src/bin/** ,crates/herdr-core/tests/m0.rs
 :END:
 Wire process stop and start, RPC and CLI, schema and manuals to the protocol.
-*** Acceptance Criteria
+*** Criteria
 Tests confirm observed exit before successor start, authorization and documented behavior.
 ** TODO Verify handoff end to end
 :PROPERTIES:
@@ -49,5 +49,5 @@ Tests confirm observed exit before successor start, authorization and documented
 :FILES: crates/herdr-core/tests/orchestration_handoff.rs
 :END:
 Add real process tests for rate limits, model switching and failure recovery.
-*** Acceptance Criteria
+*** Criteria
 Integration tests cover preserved workspace, exclusivity, conflicts, revocation and restart.

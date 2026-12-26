@@ -13,7 +13,7 @@
 :ACCEPTANCE: README.md opens by presenting Torcho as the outer orchestration system wrapping herdr-core (hc), distinguishes inner runtime from outer orchestration, keeps accurate install/command/path facts for herdr-core, hc, Herdr Core.app and dev.herdr.core, and keeps a clear fork acknowledgment/source note for herdrdev/herdr without deleted provenance.
 :END:
 重写 ~README.md~ 的开篇定位：Torcho 是包裹 ~herdr-core~（~hc~）的外层编排系统，保留安装、命令、~Herdr Core.app~ 与 ~dev.herdr.core~ 技术事实，并保留 fork 来源致谢；仅把产品品牌展示改为 Torcho。
-** Acceptance Criteria
+** Criteria
 README 首段说明 Torcho 与 herdr-core 的内外层关系；安装/构建命令与路径不变；存在 ~herdrdev/herdr~ fork 致谢；通用产品品牌词改为 ~Torcho~，保留的制品名与协议名不改。
 
 * TODO Rebrand outer docs and macOS permission copy to Torcho display branding
@@ -24,7 +24,7 @@ README 首段说明 Torcho 与 herdr-core 的内外层关系；安装/构建命�
 :ACCEPTANCE: AGENTS.md, CHANGELOG.md, docs/machines.md and distribution/macos-signing.md replace generic product-brand Herdr prose with Torcho while preserving upstream provenance/herdrdev links, Herdr Core.app/dev.herdr.core/herdr-core artifact names, hc/HC_* and technical paths; distribution/macos-Info.plist changes the 15 Herdr terminals privacy purpose strings to Torcho terminals while CFBundleName/CFBundleDisplayName remain Herdr Core, CFBundleIdentifier remains dev.herdr.core and CFBundleExecutable remains herdr-core.
 :END:
 更新外层文档与 macOS 权限用途说明中的产品品牌展示；保留制品名、历史来源与技术标识。
-** Acceptance Criteria
+** Criteria
 外层文档的通用品牌叙述为 Torcho，~Herdr Core.app~、~dev.herdr.core~、~herdr-core~ 与上游来源引用保留准确；~Info.plist~ 15 条用途说明改为 ~Torcho terminals~，bundle 名称、标识与可执行文件名不变。
 
 * TODO Rebrand skill stubs, help text, and embedded manuals to Torcho display branding
@@ -35,7 +35,7 @@ README 首段说明 Torcho 与 herdr-core 的内外层关系；安装/构建命�
 :ACCEPTANCE: skills/herdr-core/SKILL.md, skills/torcho/SKILL.md, crates/herdr-core/src/help.txt and the ten embedded manuals use Torcho for product-brand display prose (e.g. Torcho window, Torcho mods, Torcho desktop host, hc/torcho layer heading) while keeping herdr-core, herdr_core, hc, HC_*, herdr-app command, herdr.space/herdr.tab labels, paths, protocols and file/directory/skill names unchanged; help.txt technical path remains intact.
 :END:
 更新技能存根与内嵌手册的产品品牌文案，逐文件审计 ~help.txt~ 与全部 10 个手册；保留 ~herdr-core~、~hc~、~herdr-app~ 与内部标签命令。
-** Acceptance Criteria
+** Criteria
 产品品牌展示为 ~Torcho~；~herdr-core~、~herdr_core~、~hc~、~HC_*~~ 与 ~herdr-app~ 命令字面量保持正确；~herdr.space~/~herdr.tab~ 等标签与路径不变；无 ~tc~ 引入。
 
 * TODO Replace product-brand Herdr copy in user-facing source prompts and titles
@@ -46,7 +46,7 @@ README 首段说明 Torcho 与 herdr-core 的内外层关系；安装/构建命�
 :ACCEPTANCE: user-facing prompts, help doc comments, titles and error hints in the 12 listed source files change product-brand Herdr to Torcho (Torcho Cloud, Torcho Desktop, outside Torcho, needs a newer Torcho, Torcho requires TLS 1.3, Torcho/Orca) while preserving all RPC/error codes, parameters, herdr-core/hc/HC_* names, Herdr Core.app/dev.herdr.core strings, URLs/endpoints, protocol constants and control flow; macos_bundle.rs, platform/mod.rs, machines.rs and releases.rs artifact strings remain unchanged.
 :END:
 仅替换 12 个源文件中用户可见提示语、标题与 CLI 文档注释的产品品牌 ~Herdr~ 为 ~Torcho~，不改逻辑、错误码、参数、制品名、路径、URL 或协议常量。
-** Acceptance Criteria
+** Criteria
 列出的 12 个文件无通用产品品牌 ~Herdr~ 文案（保留的 ~Herdr Core.app~/~Herdr Core~ 制品名与 ~dev.herdr.core~ 除外）；~hc~、~HC_*~、~herdr-core~、协议常量、URL 与行为不变。
 
 * TODO Align user-facing prompt test assertions with Torcho copy
@@ -58,7 +58,7 @@ README 首段说明 Torcho 与 herdr-core 的内外层关系；安装/构建命�
 :ACCEPTANCE: crates/herdr-core/tests/environment.rs and crates/herdr-core/tests/windows.rs expect the new Torcho prompt copy while all assertions for herdr-core, hc, HC_* variables, Herdr Core.app/dev.herdr.core artifacts and protocol behavior remain intact; no test expects the retired generic product-brand Herdr prose outside allowed provenance/artifact references.
 :END:
 更新两处断言旧产品品牌提示文案的测试，使期望值与新 ~Torcho~ 文案一致，其他契约断言保持不变。
-** Acceptance Criteria
+** Criteria
 ~environment.rs~ 与 ~windows.rs~ 仅更新旧品牌提示语断言；制品名、命令、环境变量与平台行为断言不变。
 
 * TODO Regenerate schema and command docs; add brand surface and invariant regression gate
@@ -70,5 +70,5 @@ README 首段说明 Torcho 与 herdr-core 的内外层关系；安装/构建命�
 :ACCEPTANCE: HC_UPDATE_SCHEMA=1 cargo test --locked -p herdr-core --test m0 and HC_UPDATE_DOCS=1 cargo test --locked -p herdr-core --test cli_docs regenerate schema/hc.openrpc.json and docs/commands.md with no drift; new crates/herdr-core/tests/brand_surface.rs verifies user-visible docs/prompts/manuals use Torcho product branding while crates/herdr-core, herdr-core, herdr_core, hc, HC_*, Herdr Core.app, dev.herdr.core, ~/.config/herdr-core, HERDR_* names, internal protocols (herdr-invite/1:, herdr-invite/2:, herdr-local-tcp/1, herdr-core/1, herdr-net/1, herdr-api/1, herdr-mirror/1, x-herdr-*), herdr.space/herdr.tab labels, upstream provenance and bundle identity remain unchanged; cargo check --all-targets, brand_surface, m0, cli_docs, docs, skill, environment and windows tests pass.
 :END:
 重新生成 ~docs/commands.md~ 与 ~schema/hc.openrpc.json~，新增 ~brand_surface.rs~ 并运行品牌与内层不变式回归测试。
-** Acceptance Criteria
+** Criteria
 生成文件与源码一致且无漂移；新增品牌边界测试仅允许制品名、来源致谢与历史引用保留 ~Herdr~，其余用户可见品牌为 ~Torcho~；内层 crate/binary/hc/HC_*/路径/bundle/协议/标签字面量全部保持并通过受影响测试。

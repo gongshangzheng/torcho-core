@@ -11,7 +11,7 @@
 :END:
 实现轮次终局自动回传、包装、锁定集合、游标和分区输出。
 通过 ~TaskQueue~ 的 ~follow-up~ 接入审批唤醒与原等待重验；~MessageQueue~ 在发送 ~steer~ 前按接收者聚合计数，保留角色、权限和写域事件，复用投递确认。
-*** Acceptance Criteria
+*** Criteria
 对应 Scenario: Turn end wraps the observed terminal address、Unverified address does not become a wrapper ID、No forged completion
 * TODO Verify concurrency and late results
 :PROPERTIES:
@@ -21,7 +21,7 @@
 :ACCEPTANCE: cargo test --locked -p herdr-core --test orchestration_cli_convergence auto_return -- --test-threads=1
 :END:
 隔离覆盖两个 wait、超时、迟到、重复事件和权限拒绝；运行 tspec 严格校验。
-*** Acceptance Criteria
+*** Criteria
 同一批次内同时观察就绪项提交和未就绪项释放；记录可信接收确认或保持未确认。~tspec change validate subagent-auto-return-and-wait --strict --full~ 通过。
 对应 Scenario: Timeout reports truthfully、Concurrent waits and restart do not duplicate a delivery、An ambiguous send remains unconfirmed、Cancellation releases unfinished delivery ownership
 互换申请与等待的先后顺序，核对唤醒、锁、截止时间、迟到结果与关闭次数；检查空闲期间无额外模型调用、重启后无重复投递、权限收窄后无历史计数泄露。
@@ -38,7 +38,7 @@
 :RESOURCES: shared-cargo
 :END:
 实现 parent-only 回传、~pi-result~ 安装契约与 managed Pi launch 选择。
-*** Acceptance Criteria
+*** Criteria
 配置启用、重复启用、禁用与所有权核查在 fake HOME 中只管理两个托管文件；无关文件和修改文件保留。
 启用且兼容时 managed Pi launch 带 explicit ~--extension~ 且 prompt 无 hint；缺失或禁用时只附一次 hint；普通 ~run.send~ 和无关 Pi 启动不变。
 扩展只在成功 ~agent_settled~ 后交付最终 assistant 文本一次；等待、中断、重放和前一轮不交付，失败不重试。parent-only 回传接受正确父绑定，拒绝未绑定、过期或不匹配父绑定。

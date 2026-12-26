@@ -15,11 +15,13 @@ Backfill note (master): landed in commits ~5b8bf91~, ~1821348~, and ~692b67e~ (n
 :FILES: crates/herdr-core/src/api/orchestration/window.rs,crates/herdr-core/src/api/orchestration/window/** ,crates/herdr-core/src/api/orchestration/delegate.rs,crates/herdr-core/src/api/orchestration/mod.rs,crates/herdr-core/src/api/types/orchestration.rs,crates/herdr-core/src/api.rs,crates/herdr-core/src/orchestration/run.rs,crates/herdr-core/src/orchestration/run/hooks.rs,crates/herdr-core/src/orchestration/run/policy.rs,crates/herdr-core/src/orchestration/docs.rs,crates/herdr-core/src/orchestration/admission/tests.rs,crates/herdr-core/src/orchestration/roles/tests.rs,crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/skill/supervision.md,crates/herdr-core/src/skill/roles-and-profiles.md,crates/herdr-core/src/skill/lifecycle-and-rounds.md,crates/herdr-core/src/skill/capabilities-and-tokens.md,crates/herdr-core/tests/orchestration_window.rs,crates/herdr-core/tests/skill.rs,crates/herdr-core/tests/cli_docs.rs,crates/herdr-core/tests/common/orchestration.rs,crates/herdr-core/tests/orchestration_delegate.rs,crates/herdr-core/tests/orchestration_direct_delegate.rs,crates/herdr-core/tests/orchestration_handover.rs,.torcho/tspec/changes/torcho-planner-visible-interface/**
 :END:
 Implement the approved non-build changes: parse ~--window auto|tab|none~ on ~run.delegate~, derive long-lived role visibility from the resolved work role, copy only the calling terminal ~herdr.space~ label, refuse explicit ~tab~ without a calling space before any resource write, remove the legacy ~Panel~ record and ~outside_panel~ flag, and update CLI, skill manuals, fixtures, unit tests, and the real-core integration test ~crates/herdr-core/tests/orchestration_window.rs~. This leaf does not run Cargo, rustc, schema regeneration, or any Desktop GUI, and does not modify the role permission table, gate, role configuration contract, or role mount contract.
-*** Acceptance Criteria
+*** Criteria
 The window and label behavior is implemented in ~crates/herdr-core/src/api/orchestration/window.rs~ and ~delegate.rs~; ~run.rs~, ~run/hooks.rs~, ~RunView~, document output, and CLI expose no ~panel~ field or ~--panel~ flag; unit and integration tests cover role defaults, explicit overrides, missing calling space refusal before writes, label copying without ~herdr.tab~, and legacy ~panel~ record loading; manuals document the contract. Static verification passes: ~openspec validate torcho-planner-visible-interface --strict~, rustfmt check on changed Rust files, and ~git diff --check~.
-*** Evidence
+*** Evidences
 **** [PASS] 2026-12-16T13:14:36.163Z Non-build implementation and static checks pass
 :PROPERTIES:
+:ID: c1f9cd2b-ed99-4e1a-81c4-fe9e3e5e332f
+:SLUG: non-build-implementation-static-checks
 :RESULT: pass
 :CRITERIA_SHA256: dcd77be462b12667fe7ebb4b499c268a1d5046fcdaf44213bac66bc8ef883393
 :RECORDED_AT: 2026-12-16T13:14:36.163Z
@@ -34,11 +36,13 @@ Implemented the approved window option, caller herdr.space label copy, long-live
 :END:
 In a free shared Cargo target window, regenerate ~schema/hc.openrpc.json~ from the method table, verify the approved ~window~ and ~panel~ field changes, and run the full herdr-core test suite and project checks. Rebase over in-flight items 97, 99, and 104 first if needed, preserving their operations and role logic.
 Backfill note (master): landed in ~5b8bf91~ / ~1821348~ / ~692b67e~. Existing evidence remains ~[PARTIAL]~ solely because Windows cross clippy is blocked by missing ~zig~ on this machine.
-*** Acceptance Criteria
+*** Criteria
 ~HC_UPDATE_SCHEMA=1 cargo test --locked -p herdr-core --test m0~ exits zero and updates ~schema/hc.openrpc.json~; the schema declares ~window~ and ~desktop_space_unavailable~ for ~run.delegate~ and declares no ~panel~ parameter or result field; ~cargo test --locked -p herdr-core~ and ~just check~ exit zero in a free shared-target window; ~just notices~ is unnecessary because no dependency changed.
-*** Evidence
+*** Evidences
 **** [PARTIAL] 2026-12-19T14:24:39.351Z Schema and native gates pass; just check blocked by missing zig
 :PROPERTIES:
+:ID: 5eb3221a-4c9b-48b7-8a9d-c54f03dd99b8
+:SLUG: schema-native-gates-zig-blocked
 :RESULT: partial
 :CRITERIA_SHA256: 1b9c677553ef64f1e8c55d077dcfd2b67007cb98db7f3ae5513e416699066d04
 :RECORDED_AT: 2026-12-19T14:24:39.351Z
@@ -52,11 +56,13 @@ Rebased to local master 9c95cd7. cargo fmt check passed. Targeted lib, delegatio
 :END:
 Using the built binaries from task 1.2 and an isolated Herdr Desktop configuration and session, verify the caller-space label contract end to end without touching production core or the installed desktop application. Record observed pane facts, screenshots, and status output in the task evidence.
 Backfill note (master): ~[PASS]~ evidence already recorded and merged via ~692b67e~.
-*** Acceptance Criteria
+*** Criteria
 In an isolated Herdr Desktop session, ~planner~, ~architect~, and ~coordinator~ runs default to an independent pane in a new tab in the calling terminal space; one-shot roles stay as helper rows without panes by default; explicit ~--window tab~ gives a one-shot role a pane; explicit ~--window none~ suppresses a long-lived role pane; a caller without ~herdr.space~ yields headless ~auto~ and a typed ~desktop_space_unavailable~ refusal for explicit ~tab~; labels never copy ~herdr.tab~. Evidence names ~herdr-app ls~, ~herdr-app status~, and screenshots, and confirms no production binary or core was restarted.
-*** Evidence
+*** Evidences
 **** [PASS] 2026-12-19T14:24:39.621Z Isolated Herdr Desktop pane acceptance passed
 :PROPERTIES:
+:ID: 5b47c079-08c6-469e-bccb-8a092cfdf19c
+:SLUG: isolated-herdr-desktop-pane-acceptance
 :RESULT: pass
 :CRITERIA_SHA256: 7699617a9a6ccd110b27665ff731283cfdaddeab0f9ce533094ad567da38c237
 :RECORDED_AT: 2026-12-19T14:24:39.621Z
@@ -70,11 +76,13 @@ Isolated core session item103gui and isolated HERDR_APP_HOME under /var/tmp/item
 :END:
 Only after explicit owner authorization and a passing isolated validation, install the accepted binaries using the project install procedure and perform read-only production observation. Do not start a core from an agent shell with ambient environment variables or publish a release without owner action.
 Backfill note (master): ~[PASS]~ evidence already recorded and merged via ~692b67e~.
-*** Acceptance Criteria
+*** Criteria
 Owner approval is recorded before installation; the installed ~torcho~ and ~hc~ expose ~--window~ and no ~--panel~; production read-only checks show ~torcho ls --json~ without ~panel~ and new long-lived run terminals with the expected ~herdr.space~ label; ~herdr-app ls~ or window evidence confirms desktop panes as approved; no unrelated production session is altered.
-*** Evidence
+*** Evidences
 **** [PASS] 2026-12-19T14:30:42.615Z Production install and read-only verification passed
 :PROPERTIES:
+:ID: 7e746ea9-1519-4d5e-b6b5-c0b713d72f8b
+:SLUG: production-install-readonly-verification
 :RESULT: pass
 :CRITERIA_SHA256: bcb22096270e65b0c79652f4a7572a2d4709893c32b147607aa4f9dfdf7119ba
 :RECORDED_AT: 2026-12-19T14:30:42.615Z
