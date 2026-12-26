@@ -4,6 +4,7 @@
 
 pub mod admission;
 pub mod audit;
+pub mod auto_return;
 pub mod automation;
 pub mod authority;
 pub mod barrier;
