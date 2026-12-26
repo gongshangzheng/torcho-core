@@ -30,6 +30,7 @@ unsafe extern "C" {
     static kCFTypeDictionaryKeyCallBacks: c_void;
     static kCFTypeDictionaryValueCallBacks: c_void;
     fn CFRelease(value: CfRef);
+    fn CFGetTypeID(value: CfRef) -> usize;
     fn CFEqual(left: CfRef, right: CfRef) -> u8;
     fn CFStringCreateWithCString(allocator: CfRef, value: *const c_char, encoding: u32) -> CfRef;
     fn CFDataCreate(allocator: CfRef, bytes: *const u8, count: isize) -> CfRef;
@@ -43,8 +44,11 @@ unsafe extern "C" {
         key_callbacks: CfRef,
         value_callbacks: CfRef,
     ) -> CfRef;
+    fn CFDictionaryGetTypeID() -> usize;
     fn CFDictionaryGetCount(dictionary: CfRef) -> isize;
     fn CFDictionaryGetValue(dictionary: CfRef, key: CfRef) -> CfRef;
+    fn CFBooleanGetTypeID() -> usize;
+    fn CFBooleanGetValue(boolean: CfRef) -> u8;
     fn CFArrayGetCount(array: CfRef) -> isize;
     fn CFArrayGetValueAtIndex(array: CfRef, index: isize) -> CfRef;
     fn CFNumberGetValue(number: CfRef, kind: isize, value: *mut c_void) -> u8;
@@ -116,17 +120,23 @@ pub(super) fn authenticate(read: &AsyncRead) -> Result<(), HostError> {
 fn check_entitlements(entitlements: CfRef, allowed: &[&CStr]) -> Option<()> {
     unsafe {
         if allowed.is_empty() {
-            return (entitlements.is_null() || CFDictionaryGetCount(entitlements) == 0).then_some(());
+            return (entitlements.is_null()
+                || (CFGetTypeID(entitlements) == CFDictionaryGetTypeID() && CFDictionaryGetCount(entitlements) == 0))
+                .then_some(());
         }
-        if entitlements.is_null() {
+        if entitlements.is_null() || CFGetTypeID(entitlements) != CFDictionaryGetTypeID() {
             return None;
         }
         let mut matched = 0;
         for key in allowed {
             let key = OwnedCf::string(key)?;
-            matched += isize::from(!CFDictionaryGetValue(entitlements, key.0).is_null());
+            let value = CFDictionaryGetValue(entitlements, key.0);
+            if value.is_null() || CFGetTypeID(value) != CFBooleanGetTypeID() || CFBooleanGetValue(value) == 0 {
+                return None;
+            }
+            matched += 1;
         }
-        (CFDictionaryGetCount(entitlements) == matched && matched == allowed.len() as isize).then_some(())
+        (CFDictionaryGetCount(entitlements) == matched).then_some(())
     }
 }
 

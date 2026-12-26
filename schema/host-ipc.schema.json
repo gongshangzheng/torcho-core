@@ -70,6 +70,7 @@
           "type": "object"
         },
         "new_grant_id": {
+          "pattern": "\\S",
           "type": "string"
         },
         "notification_delivered": {
@@ -82,9 +83,11 @@
           ]
         },
         "role_name": {
+          "pattern": "\\S",
           "type": "string"
         },
         "work_role": {
+          "pattern": "\\S",
           "type": "string"
         }
       },

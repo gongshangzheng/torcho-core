@@ -474,7 +474,7 @@ pub(in crate::api) async fn authority_migrate_legacy(
     core: Ctx<'_>,
     p: AuthorityMigrateLegacyParams,
 ) -> Result<AuthorityMigrateLegacyResult, RpcError> {
-    gate(
+    let caller_role = gate(
         core,
         p.coordinator_token.as_deref(),
         p.run_capability.as_deref(),
@@ -482,6 +482,13 @@ pub(in crate::api) async fn authority_migrate_legacy(
         p.caller.as_deref(),
         Operation::AuthorityIssue,
     )?;
+    if caller_role.is_some() {
+        return Err(RpcError::new(
+            crate::orchestration::roles::KIND_ROLE_DENIED,
+            "authority.migrate_legacy requires coordinator credentials",
+            "call authority.migrate_legacy outside a run terminal with coordinator.token",
+        ));
+    }
     let candidates = {
         let mut st = core.lock();
         st.orchestration.hydrate_runs()?;
@@ -511,8 +518,8 @@ pub(in crate::api) async fn authority_migrate_legacy(
             continue;
         }
         let file = crate::orchestration::persistence::load_authority(&dir)?;
-        let store = authority_store_from_file(&file)?;
-        if !store.snapshot_for(&Principal::Agent(agent_uuid.clone()), now).active_grant_ids.is_empty() {
+        let principal = Principal::Agent(agent_uuid.clone());
+        if file.grants.values().any(|grant| !grant.one_time && grant.grantee == principal) {
             skipped += 1;
             continue;
         }

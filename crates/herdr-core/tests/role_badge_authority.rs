@@ -425,6 +425,64 @@ fn owner_can_migrate_legacy_grantless_run_idempotently() {
 }
 
 #[test]
+fn migrate_legacy_skips_revoked_and_expired_grants_and_rejects_granted_non_owner() {
+    let s = session_stopped();
+    seed(&s, "active", &[]);
+    s.json(&["server", "stop"]);
+    let agent_uuid = rewrite_run(&s);
+    let dir = s.root.join("state/herdr-core/test/orchestration");
+    let write_single = |grant: PermissionGrant| {
+        let persistence = AuthorityPersistence::new(&dir).expect("authority writer");
+        persistence.save_deferred(AuthorityFile {
+            grants: BTreeMap::from([(grant.grant_id.clone(), grant)]),
+            ..AuthorityFile::default()
+        });
+        persistence.flush_blocking().expect("authority flush");
+    };
+
+    for (grant_id, status, expires_at_ms) in [
+        ("g-old-revoked".to_string(), GrantStatus::Revoked, Some(u64::MAX / 4)),
+        ("g-old-expired".to_string(), GrantStatus::Active, Some(1)),
+        (format!("g-admit-{agent_uuid}"), GrantStatus::Revoked, Some(u64::MAX / 4)),
+        (format!("g-admit-{agent_uuid}"), GrantStatus::Active, Some(1)),
+    ] {
+        let mut grant = architect_grant(Principal::Agent(agent_uuid.clone()));
+        grant.grant_id = grant_id.clone();
+        grant.status = status;
+        grant.expires_at_ms = expires_at_ms;
+        write_single(grant);
+        start(&s);
+        let mut conn = s.connect();
+        let res = conn.call(
+            1,
+            "authority.migrate_legacy",
+            json!({"agent_uuid": agent_uuid, "coordinator_token": COORDINATOR}),
+        );
+        assert_eq!(res["result"]["migrated"], json!([]), "{grant_id} {status:?}: {res}");
+        assert_eq!(res["result"]["skipped"], json!(1), "{grant_id} {status:?}: {res}");
+        let file = herdr_core::orchestration::persistence::load_authority(&dir).unwrap();
+        assert_eq!(file.grants.len(), 1, "must not re-issue alongside {grant_id}: {:?}", file.grants.keys());
+        assert!(file.grants.contains_key(&grant_id));
+        s.json(&["server", "stop"]);
+    }
+
+    // Granted non-coordinator caller holding operation:authority_issue=Allow is still refused.
+    write_single(architect_grant(Principal::Agent(agent_uuid.clone())));
+    start(&s);
+    let mut conn = s.connect();
+    let refused = conn.call(
+        2,
+        "authority.migrate_legacy",
+        json!({
+            "agent_uuid": agent_uuid,
+            "run_capability": TOKEN,
+            "run_generation": 1,
+        }),
+    );
+    assert_eq!(refused["error"]["data"]["kind"], "role_denied", "{refused}");
+}
+
+#[test]
 fn role_self_runs_in_the_dispatched_terminal_and_reports_the_same_identity() {
     let (s, agent_uuid) = prepare_self_session();
     let token_file = s.root.join("lease-token");

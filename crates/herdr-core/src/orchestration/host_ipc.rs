@@ -52,8 +52,14 @@ pub struct RoleSwitchRequest {
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct RoleSwitchReceipt {
+    #[serde(deserialize_with = "nonblank")]
+    #[schemars(regex(pattern = r"\S"))]
     pub role_name: String,
+    #[serde(deserialize_with = "nonblank")]
+    #[schemars(regex(pattern = r"\S"))]
     pub work_role: String,
+    #[serde(deserialize_with = "nonblank")]
+    #[schemars(regex(pattern = r"\S"))]
     pub new_grant_id: String,
     pub notification_delivered: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]

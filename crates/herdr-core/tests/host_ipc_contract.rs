@@ -2,7 +2,7 @@
 mod common;
 
 use herdr_core::orchestration::host_ipc::{
-    AgentTarget, HostContract, HostEndpoint, RoleSwitchRequest, Target, Transport,
+    AgentTarget, HostContract, HostEndpoint, RoleSwitchReceipt, RoleSwitchRequest, Target, Transport,
 };
 use serde_json::json;
 
@@ -31,6 +31,25 @@ fn host_endpoint_metadata_round_trips_without_credentials() {
     assert_eq!(serde_json::from_value::<HostEndpoint>(value).unwrap(), endpoint);
     let unknown = json!({"version": 2, "transport": "unix_socket", "address": "/tmp/host.sock"});
     assert!(serde_json::from_value::<HostEndpoint>(unknown).is_err());
+}
+
+#[test]
+fn host_receipt_rejects_blank_identity_fields() {
+    let valid = json!({
+        "role_name": "Verifier",
+        "work_role": "verifier",
+        "new_grant_id": "g-1",
+        "notification_delivered": true,
+        "labels": {"torcho.permission_role": "Verifier"},
+    });
+    assert!(serde_json::from_value::<RoleSwitchReceipt>(valid).is_ok());
+    for invalid in [
+        json!({"role_name": " ", "work_role": "verifier", "new_grant_id": "g-1", "notification_delivered": true, "labels": {}}),
+        json!({"role_name": "Verifier", "work_role": "", "new_grant_id": "g-1", "notification_delivered": true, "labels": {}}),
+        json!({"role_name": "Verifier", "work_role": "verifier", "new_grant_id": "  ", "notification_delivered": true, "labels": {}}),
+    ] {
+        assert!(serde_json::from_value::<RoleSwitchReceipt>(invalid).is_err());
+    }
 }
 
 #[test]
