@@ -1,5 +1,7 @@
 # Shipped notices
 
+Torcho's inner terminal runtime, `herdr-core` (`hc`), is forked from [herdrdev/herdr-core](https://github.com/herdrdev/herdr-core) under the Apache-2.0 license in the repository root `LICENSE`.
+
 `just notices` combines these texts with every registry package in `Cargo.lock`, including target-specific and build dependencies. It reads LICENSE, COPYING, and NOTICE files from Cargo's downloaded sources. If a crate omits its license text, `registry/<name> <version>.txt` must provide the text and cite the source. Where a crate offers a choice, the registry notices may select one license. Regeneration needs Cargo, jq, and Unix tools. The result is embedded in `hc --licenses` and shipped in release archives.
 
 Generation stays a repository step rather than a `build.rs` step because a normal target build does not fetch license sources for targeted dependencies of every platform in `Cargo.lock`. A build script would either fail on those missing sources or require a full cross-target fetch in every build. The checked-in result is verified by the `m0` test, which checks every `Cargo.lock` registry package and every checked-in non-Cargo text against `hc --licenses`. The API schema follows the same model: `m0` with `HC_UPDATE_SCHEMA=1` regenerates the committed JSON from the runtime `openrpc()` document.
