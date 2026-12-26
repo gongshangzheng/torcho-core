@@ -155,6 +155,110 @@ impl Terminal {
     }
 }
 
+/// How a launch request ended. `Launched` needs placement evidence; the other
+/// three keep the request and everything observed about it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LaunchOutcome {
+    Launched,
+    Timeout,
+    Failed,
+    Unknown,
+}
+
+/// What a launch request fixed before it waited: the address, labels, parent
+/// and program generation that alone can prove its placement.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LaunchTarget {
+    pub request_id: String,
+    pub address: String,
+    pub labels: BTreeMap<String, String>,
+    pub parent: Option<String>,
+    pub holder: String,
+}
+
+/// What a holder reported about that address, under the event identity that
+/// deduplicates a repeat of the same observation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LaunchObservation {
+    pub observation_id: String,
+    pub address: String,
+    pub labels: BTreeMap<String, String>,
+    pub parent: Option<String>,
+    pub snapshot: bool,
+    pub holder: String,
+    pub pid: Option<u32>,
+}
+
+/// What an observation did to the request that kept it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Observed {
+    /// It proved placement: the request is launched.
+    Placement,
+    /// It proved no placement (another address, label, parent or program
+    /// generation, no readable snapshot); kept as evidence, request unsettled.
+    Unproven,
+    /// It arrived after the request settled: kept once, the settlement unchanged.
+    Late,
+    /// Its identity is already kept.
+    Duplicate,
+}
+
+/// A launch request: its target, its one settlement, and the observations kept.
+#[derive(Debug)]
+pub struct LaunchRecord {
+    pub target: LaunchTarget,
+    pub outcome: Option<LaunchOutcome>,
+    pub reason: Option<String>,
+    pub observations: Vec<LaunchObservation>,
+}
+
+impl LaunchRecord {
+    pub fn new(target: LaunchTarget) -> Self {
+        Self { target, outcome: None, reason: None, observations: Vec::new() }
+    }
+
+    /// Settles a request that no observation placed: timeout at the deadline,
+    /// failed on a confirmable error, unknown when the observation source lost
+    /// the ability to confirm. It never overwrites a settlement and never
+    /// proves placement; neither is decided from a clock this code does not own.
+    pub fn settle(&mut self, outcome: LaunchOutcome, reason: Option<String>) -> bool {
+        if self.outcome.is_some() || outcome == LaunchOutcome::Launched {
+            return false;
+        }
+        self.outcome = Some(outcome);
+        self.reason = reason;
+        true
+    }
+
+    pub fn observe(&mut self, observation: LaunchObservation) -> Observed {
+        if self.observations.iter().any(|kept| kept.observation_id == observation.observation_id) {
+            return Observed::Duplicate;
+        }
+        let settled = self.outcome.is_some();
+        let placed_now = !settled && placed(&self.target, &observation);
+        self.observations.push(observation);
+        if settled {
+            Observed::Late
+        } else if placed_now {
+            self.outcome = Some(LaunchOutcome::Launched);
+            Observed::Placement
+        } else {
+            Observed::Unproven
+        }
+    }
+}
+
+/// Only the facts the request asked for, all observed for this generation of
+/// the program, prove placement.
+fn placed(target: &LaunchTarget, observation: &LaunchObservation) -> bool {
+    observation.address == target.address
+        && observation.pid.is_some()
+        && observation.snapshot
+        && observation.holder == target.holder
+        && observation.parent == target.parent
+        && target.labels.iter().all(|(key, value)| observation.labels.get(key) == Some(value))
+}
+
 /// After `t` and a first digit 1-9, ids count in these 30: no vowels (no
 /// words), no `l` (reads as 1).
 const SYMBOLS: &[u8; 30] = b"0123456789bcdfghjkmnpqrstvwxyz";
@@ -641,5 +745,108 @@ mod tests {
         let old = r.expired(RETAIN_MS + 100);
         assert_eq!(old.len(), 100);
         assert!(!old.contains(&live));
+    }
+
+    fn launch_target() -> LaunchTarget {
+        LaunchTarget {
+            request_id: "req-1".into(),
+            address: address(7),
+            labels: [("space".to_string(), "ws-1".to_string()), ("label".to_string(), "233".to_string())]
+                .into_iter()
+                .collect(),
+            parent: Some(address(3)),
+            holder: "holder-a".into(),
+        }
+    }
+
+    fn placement(target: &LaunchTarget) -> LaunchObservation {
+        LaunchObservation {
+            observation_id: "event-1".into(),
+            address: target.address.clone(),
+            labels: target.labels.clone(),
+            parent: target.parent.clone(),
+            snapshot: true,
+            holder: target.holder.clone(),
+            pid: Some(4242),
+        }
+    }
+
+    fn observe_mutation(
+        target: &LaunchTarget,
+        mutate: impl Fn(&mut LaunchObservation),
+    ) -> (Option<LaunchOutcome>, usize, Observed) {
+        let mut record = LaunchRecord::new(target.clone());
+        let mut observation = placement(target);
+        mutate(&mut observation);
+        let observed = record.observe(observation);
+        (record.outcome, record.observations.len(), observed)
+    }
+
+    #[test]
+    fn placement_needs_the_requested_address_labels_parent_snapshot_and_program_generation() {
+        let target = launch_target();
+        let unproven = (None, 1, Observed::Unproven);
+        assert_eq!(observe_mutation(&target, |o| o.address = address(8)), unproven);
+        assert_eq!(
+            observe_mutation(&target, |o| {
+                o.labels.insert("label".into(), "235".into());
+            }),
+            unproven
+        );
+        assert_eq!(
+            observe_mutation(&target, |o| {
+                o.labels.remove("space");
+            }),
+            unproven
+        );
+        assert_eq!(observe_mutation(&target, |o| o.parent = Some(address(4))), unproven);
+        assert_eq!(observe_mutation(&target, |o| o.parent = None), unproven);
+        assert_eq!(observe_mutation(&target, |o| o.snapshot = false), unproven);
+        assert_eq!(observe_mutation(&target, |o| o.holder = "holder-b".into()), unproven);
+        assert_eq!(observe_mutation(&target, |o| o.pid = None), unproven);
+        let mut record = LaunchRecord::new(target.clone());
+        assert!(!record.settle(LaunchOutcome::Launched, None), "no settlement proves placement");
+        assert_eq!(record.outcome, None);
+        assert_eq!(record.observe(placement(&target)), Observed::Placement);
+        assert_eq!(record.outcome, Some(LaunchOutcome::Launched));
+        assert_eq!(record.target, target, "the requested target stays readable");
+    }
+
+    #[test]
+    fn a_settled_launch_keeps_its_outcome_and_deduplicates_late_evidence() {
+        for outcome in [LaunchOutcome::Timeout, LaunchOutcome::Failed, LaunchOutcome::Unknown] {
+            let target = launch_target();
+            let mut record = LaunchRecord::new(target.clone());
+            assert!(record.settle(outcome, Some("observed outcome".into())));
+            assert_eq!(record.outcome, Some(outcome));
+            assert!(record.observations.is_empty(), "a settlement invents no address evidence");
+            assert_eq!(record.observe(placement(&target)), Observed::Late);
+            assert_eq!(record.outcome, Some(outcome));
+            assert_eq!(record.observations.len(), 1);
+            assert_eq!(record.observe(placement(&target)), Observed::Duplicate);
+            assert_eq!(record.observations.len(), 1);
+            let mut second = placement(&target);
+            second.observation_id = "event-2".into();
+            assert_eq!(record.observe(second), Observed::Late);
+            assert_eq!(record.observations.len(), 2);
+            assert!(!record.settle(LaunchOutcome::Launched, None));
+            assert!(!record.settle(LaunchOutcome::Timeout, None));
+            assert_eq!(record.outcome, Some(outcome), "settlement is final");
+            assert_eq!(record.target, target);
+        }
+    }
+
+    #[test]
+    fn another_program_generation_is_kept_without_launching_the_request() {
+        let target = launch_target();
+        let mut record = LaunchRecord::new(target.clone());
+        let mut previous = placement(&target);
+        previous.observation_id = "old-event".into();
+        previous.holder = "holder-old".into();
+        assert_eq!(record.observe(previous), Observed::Unproven);
+        assert_eq!(record.outcome, None);
+        assert_eq!(record.observations.len(), 1, "the mismatch is retained");
+        assert_eq!(record.observe(placement(&target)), Observed::Placement);
+        assert_eq!(record.outcome, Some(LaunchOutcome::Launched));
     }
 }
