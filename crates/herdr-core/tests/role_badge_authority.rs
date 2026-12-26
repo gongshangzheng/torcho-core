@@ -6,7 +6,9 @@
 mod common;
 
 use common::orchestration::{COORDINATOR, TOKEN, seed, session_stopped, start, torcho_bin};
-use herdr_core::orchestration::authority::{AuthorityDomain, GrantStatus, PermissionGrant, PermissionRule, Principal};
+use herdr_core::orchestration::authority::{
+    AuthorityDomain, GrantStatus, PermissionGrant, PermissionRule, PermissionTier, Principal,
+};
 use herdr_core::orchestration::persistence::AuthorityPersistence;
 use herdr_core::orchestration::role_config::templates::{builtin_templates, expand_against_parent};
 use herdr_core::orchestration::roles::{Role, WorkRole};
@@ -467,7 +469,10 @@ fn migrate_legacy_skips_revoked_and_expired_grants_and_rejects_granted_non_owner
     }
 
     // Granted non-coordinator caller holding operation:authority_issue=Allow is still refused.
-    write_single(architect_grant(Principal::Agent(agent_uuid.clone())));
+    let mut granted = architect_grant(Principal::Agent(agent_uuid.clone()));
+    granted.rules.retain(|r| r.action != "operation:authority_issue");
+    granted.rules.push(PermissionRule::new("operation:authority_issue", "*", PermissionTier::Allow));
+    write_single(granted);
     start(&s);
     let mut conn = s.connect();
     let refused = conn.call(
@@ -480,6 +485,11 @@ fn migrate_legacy_skips_revoked_and_expired_grants_and_rejects_granted_non_owner
         }),
     );
     assert_eq!(refused["error"]["data"]["kind"], "role_denied", "{refused}");
+    assert_eq!(
+        refused["error"]["message"],
+        "authority.migrate_legacy requires coordinator credentials",
+        "{refused}"
+    );
 }
 
 #[test]

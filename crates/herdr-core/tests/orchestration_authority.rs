@@ -436,6 +436,7 @@ fn torcho_cli_authority_and_role_json_end_to_end() {
         "roles",
         "--role-json",
         r#"{"name":"Bad","permissions":{"rules":{}},"unknown":1}"#,
+        "--json",
     ]);
     assert!(!bad_field.status.success());
     assert!(String::from_utf8_lossy(&bad_field.stderr).contains("invalid_role_profile"));
@@ -445,6 +446,7 @@ fn torcho_cli_authority_and_role_json_end_to_end() {
         "roles",
         "--role-json",
         r#"{"name":"Bad","permissions":{"rules":{"secrets:read coordinator.token":"allow"}}}"#,
+        "--json",
     ]);
     assert!(!bad_redline.status.success());
     assert!(String::from_utf8_lossy(&bad_redline.stderr).contains(KIND_PERMISSION_DENIED));
@@ -468,6 +470,7 @@ fn torcho_cli_authority_and_role_json_end_to_end() {
         &wait.request_digest,
         "--new-grant-id",
         "g-tmp-bad",
+        "--json",
     ]);
     assert!(!self_approve.status.success());
     assert!(String::from_utf8_lossy(&self_approve.stderr).contains(KIND_PERMISSION_DENIED));

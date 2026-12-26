@@ -257,11 +257,32 @@ fn role_switch_grant_overrides_stale_run_batch_and_label_roles() {
         "custom template preset name is not a canonical work role"
     );
 
-    switch(
-        "g-role-bare",
-        "BareRole",
-        Some(r#"{"name":"BareRole","permissions":{"rules":{"repo:read":"allow"}}}"#),
+    // authority.role_switch requires templates to resolve to one built-in work role,
+    // so seed the base-less custom inline grant directly via authority.revoke + authority.issue.
+    rpc_ok(
+        &s,
+        "authority.revoke",
+        json!({"grant_id": "g-role-custom", "coordinator_token": COORDINATOR, "caller": null}),
     );
+    let bare_grant = PermissionGrant {
+        grant_id: "g-role-bare".into(),
+        parent_grant_id: Some("g-role-root".into()),
+        issuer: Principal::Agent(P_UUID.into()),
+        grantee: Principal::Agent(ROLE_CHILD_UUID.into()),
+        domain: AuthorityDomain::ProjectAuthority,
+        rules: vec![PermissionRule::new("repo:read", "crates/agent-switch", PermissionTier::Allow)],
+        expires_at_ms: Some(4_000_000_000_000_000u64),
+        budget_limit: Some(20),
+        revocation_epoch: 0,
+        one_time: false,
+        consumed: false,
+        status: GrantStatus::Active,
+        bound_params_digest: None,
+        preset: None,
+        source: Some("dispatch_inline_json".into()),
+        content_digest: None,
+    };
+    rpc_ok(&s, "authority.issue", json!({"child": bare_grant, "coordinator_token": COORDINATOR, "caller": null}));
     let listed = agent_list_children(&s, &env, &["--json"]);
     assert_eq!(
         role_row(&listed, "child-switch-role")["role"],

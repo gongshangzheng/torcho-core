@@ -421,11 +421,15 @@ fn pi_no_skills_deduplicates_skills_and_leaves_unknown_agents_unchanged() {
     wait_observed(&obs, "ARG=x");
     let observed = read_observed(&obs);
     let file_one = role_file(&s, &one_id);
+    let agent_one = stored_run(&s, &one_id)["agent_uuid"].as_str().expect("agent uuid").to_string();
+    let session_one = s.root.join("state/herdr-core/test/read-sessions").join(format!("{agent_one}.jsonl"));
     assert_eq!(
         observed.args,
         vec![
             "--append-system-prompt".to_string(),
             file_one.display().to_string(),
+            "--session".to_string(),
+            session_one.display().to_string(),
             "--no-skills".to_string(),
             "x".to_string(),
         ]
