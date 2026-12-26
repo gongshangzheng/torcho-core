@@ -672,3 +672,94 @@ fn first_dispatch_refusal_leaves_no_state_after_restart() {
     assert_eq!(torcho_ok(&s, &["--json", "workspace", "ls"])["workspaces"], json!([]));
 }
 
+#[test]
+fn kill_paths_enforce_ownership_force_guard_and_terminal_semantics() {
+    let s = session_stopped();
+    let repo = scratch_repo_with_tspec(&s.root);
+    start(&s);
+    let repo_s = repo.display().to_string();
+
+    let items = json!([
+        {
+            "task": {"source": "direct", "task_key": "kill-cancel-target"},
+            "claim": {"scope": "proven", "files": ["a.txt"], "resources": []},
+            "overrides": {"program": "sh -c 'sleep 30'"}
+        },
+        {
+            "task": {"source": "direct", "task_key": "kill-force-target"},
+            "claim": {"scope": "proven", "files": ["b.txt"], "resources": []},
+            "overrides": {"program": "sh -c 'sleep 30'"}
+        }
+    ])
+    .to_string();
+    let dispatched = torcho_ok(&s, &["--json", "dispatch", &repo_s, "req-kill-e2e", "--items", &items]);
+    let run_cancel = dispatched["items"][0]["run_uuid"].as_str().expect("cancel run").to_string();
+    let term_cancel = dispatched["items"][0]["terminal"].as_str().expect("cancel terminal").to_string();
+    let run_force = dispatched["items"][1]["run_uuid"].as_str().expect("force run").to_string();
+    let term_force = dispatched["items"][1]["terminal"].as_str().expect("force terminal").to_string();
+
+    common::wait_until("both bound terminals are live", || {
+        common::get(&s, &term_cancel)["state"] == "live" && common::get(&s, &term_force)["state"] == "live"
+    });
+
+    // Kill refused while a run is active.
+    let unforced = s.program(common::binary::test_bin()).args(["kill", &term_cancel]).output().unwrap();
+    assert!(!unforced.status.success(), "hc kill without --force must be refused");
+    assert!(
+        String::from_utf8_lossy(&unforced.stderr).contains("run_bound"),
+        "stderr={}",
+        String::from_utf8_lossy(&unforced.stderr)
+    );
+    assert_eq!(common::get(&s, &term_cancel)["state"], "live");
+
+    // Force does not expand authority for a caller inside an active Run terminal.
+    let mut conn = s.connect();
+    let forced_by_run = conn.call(
+        1,
+        "terminal.kill",
+        json!({"terminal": term_cancel, "force": true, "caller": term_force}),
+    );
+    assert_eq!(forced_by_run["error"]["data"]["kind"], "denied", "{forced_by_run}");
+    assert_eq!(common::get(&s, &term_cancel)["state"], "live");
+
+    // Unauthorized caller cannot cancel the Run or signal its terminal.
+    let unauth = s
+        .program(common::orchestration::torcho_bin())
+        .env("TORCHO_COORDINATOR_TOKEN", "ff".repeat(32))
+        .args(["--json", "kill", &run_cancel])
+        .output()
+        .unwrap();
+    assert!(!unauth.status.success(), "unauthorized torcho kill must fail");
+    assert!(
+        String::from_utf8_lossy(&unauth.stderr).contains("role_denied"),
+        "stderr={}",
+        String::from_utf8_lossy(&unauth.stderr)
+    );
+    assert_eq!(common::get(&s, &term_cancel)["state"], "live");
+
+    // Authorized coordinator cancels the Run cleanly; repeat kill is idempotent.
+    let cancelled = torcho_ok(&s, &["--json", "kill", &run_cancel]);
+    assert_eq!(cancelled["state"], "cancelled", "{cancelled}");
+    assert_ne!(common::get(&s, &term_cancel)["state"], "live");
+    let repeated = torcho_ok(&s, &["--json", "kill", &run_cancel]);
+    assert_eq!(repeated["state"], "cancelled", "{repeated}");
+
+    // Forced kill by local operator stops the bound terminal and parks its Run.
+    let forced_out = s.json(&["kill", "--force", &term_force]);
+    assert_ne!(forced_out["state"], "live", "{forced_out}");
+    common::wait_until("forced-kill run parks in waiting", || {
+        let view = torcho_ok(&s, &["--json", "get", &run_force]);
+        view["state"] == "waiting"
+    });
+
+    // Plain unbound terminals retain released hc kill and hc rm behaviour.
+    let plain = s.json(&["run", "--bg", "--", "sh", "-c", "sleep 30"])["address"]
+        .as_str()
+        .expect("plain terminal address")
+        .to_string();
+    let killed_plain = s.json(&["kill", &plain]);
+    assert_ne!(killed_plain["state"], "live", "{killed_plain}");
+    let removed_plain = s.json(&["rm", &plain]);
+    assert_eq!(removed_plain["removed"], plain, "{removed_plain}");
+}
+
