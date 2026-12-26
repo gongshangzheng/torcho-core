@@ -338,6 +338,36 @@ fn git_evidence_uses_net_branch_diff_and_matches_structured_files() {
         doc["runs"][DISPATCHER_RUN] = dispatcher;
     });
     let mut conn = long_conn(&s);
+    let grant = rpc(
+        &mut conn,
+        2,
+        "authority.issue",
+        json!({
+            "child": {
+                "grant_id": "dispatcher-delegate",
+                "parent_grant_id": null,
+                "issuer": {"kind": "human", "id": "owner"},
+                "grantee": {"kind": "agent", "id": "dispatcher"},
+                "domain": "scoped_grant",
+                "rules": [
+                    {"action": "operation:delegate", "scope": "*", "tier": "allow"},
+                    {"action": "code:write", "scope": "crates/a", "tier": "allow"},
+                ],
+                "expires_at_ms": now_ms() + 3_600_000,
+                "budget_limit": null,
+                "revocation_epoch": 0,
+                "one_time": false,
+                "consumed": false,
+                "status": "active",
+                "bound_params_digest": null,
+                "preset": null,
+                "source": null,
+                "content_digest": null,
+            },
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    assert!(grant.get("result").is_some(), "issue dispatcher grant: {grant}");
     start_live_terminal(&mut conn, &workspace);
     let reply = list_target(&mut conn, 10, &repo, json!({}));
     assert_eq!(reply["result"]["reuse_target"]["files_declared"], true, "{reply}");
