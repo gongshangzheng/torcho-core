@@ -336,3 +336,136 @@ fn torcho_cli_reads_persistent_token_file_without_environment() {
     let out = torcho(&env_session);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }
+
+#[test]
+fn doctor_is_read_only_and_barrier_clear_enforces_all_rpc_guards() {
+    let s = session();
+    let torcho = common::orchestration::torcho_bin();
+    let orch_dir = s.root.join("state/herdr-core/test/orchestration");
+    let barrier_path = orch_dir.join(".recovery-barrier.json");
+    let audit_path = orch_dir.join("recovery-audit.jsonl");
+
+    // Present barrier degrades doctor without writing anything, preserves all legacy keys,
+    // and legacy --clear-barrier fails.
+    let before_bytes = std::fs::read(&barrier_path).unwrap();
+    let degraded_out = s.program(torcho).args(["--json", "doctor", "--full"]).output().unwrap();
+    assert!(degraded_out.status.success(), "{}", String::from_utf8_lossy(&degraded_out.stderr));
+    let degraded: Value = serde_json::from_slice(&degraded_out.stdout).expect("degraded doctor json");
+    for key in [
+        "host",
+        "session",
+        "socket",
+        "core_id",
+        "version",
+        "holder",
+        "barrier",
+        "startup_reconciled",
+        "startup_error",
+        "unreadable_tables",
+        "git_locks",
+    ] {
+        assert!(degraded.get(key).is_some(), "missing legacy doctor key {key}: {degraded}");
+    }
+    assert_eq!(degraded["health"], "degraded", "{degraded}");
+    assert_eq!(degraded["barrier"]["present"], true, "{degraded}");
+    let barrier_check = degraded["checks"].as_array().unwrap().iter().find(|c| c["name"] == "barrier").unwrap();
+    assert_eq!(barrier_check["status"], "fail", "{barrier_check}");
+    assert!(
+        barrier_check["recommendation"]
+            .as_str()
+            .is_some_and(|r| r.contains("torcho barrier clear --reason")),
+        "{barrier_check}"
+    );
+    assert_eq!(std::fs::read(&barrier_path).unwrap(), before_bytes, "doctor must be read-only");
+
+    let legacy = s.program(torcho).args(["doctor", "--clear-barrier", "legacy"]).output().unwrap();
+    assert!(!legacy.status.success(), "doctor --clear-barrier must be rejected");
+    assert!(barrier_path.exists());
+
+    // barrier.clear RPC rejects wrong machine, run context, missing/wrong token, and blank reason.
+    let mut conn = s.connect();
+    let status = conn.call(1, "server.status", json!({}));
+    let core_name = status["result"]["core"]["name"].as_str().unwrap().to_string();
+
+    let bad_machine = conn.call(
+        2,
+        "barrier.clear",
+        json!({ "reason": "checked", "machine": "wrong-machine", "coordinator_token": COORDINATOR }),
+    );
+    assert_eq!(bad_machine["error"]["data"]["kind"], "machine_unknown", "{bad_machine}");
+
+    let in_run_caller = conn.call(
+        3,
+        "barrier.clear",
+        json!({ "reason": "checked", "caller": "t1", "coordinator_token": COORDINATOR }),
+    );
+    assert_eq!(in_run_caller["error"]["data"]["kind"], "role_denied", "{in_run_caller}");
+
+    let in_run_cap = conn.call(
+        4,
+        "barrier.clear",
+        json!({ "reason": "checked", "run_capability": "aa".repeat(32), "coordinator_token": COORDINATOR }),
+    );
+    assert_eq!(in_run_cap["error"]["data"]["kind"], "role_denied", "{in_run_cap}");
+
+    let missing_tok = conn.call(5, "barrier.clear", json!({ "reason": "checked" }));
+    assert_eq!(missing_tok["error"]["data"]["kind"], "role_denied", "{missing_tok}");
+
+    let wrong_tok = conn.call(
+        6,
+        "barrier.clear",
+        json!({ "reason": "checked", "coordinator_token": "bb".repeat(32) }),
+    );
+    assert_eq!(wrong_tok["error"]["data"]["kind"], "role_denied", "{wrong_tok}");
+
+    let blank_reason = conn.call(
+        7,
+        "barrier.clear",
+        json!({ "reason": "   ", "coordinator_token": COORDINATOR }),
+    );
+    assert_eq!(blank_reason["error"]["data"]["kind"], "invalid_params", "{blank_reason}");
+
+    assert!(barrier_path.exists(), "all rejected barrier.clear calls leave barrier intact");
+    assert!(!audit_path.exists(), "rejected barrier.clear calls append no audit event");
+
+    // Authorized coordinator outside any run clears the targeted barrier and writes the audit event.
+    let cleared = conn.call(
+        8,
+        "barrier.clear",
+        json!({ "reason": "inspected recovery log", "machine": core_name, "coordinator_token": COORDINATOR }),
+    );
+    assert_eq!(cleared["result"]["cleared"], true, "{cleared}");
+    assert_eq!(cleared["result"]["reason"], "inspected recovery log", "{cleared}");
+    let op_id = cleared["result"]["operation_id"].as_str().expect("operation_id");
+    assert!(!barrier_path.exists(), "barrier cleared");
+    let audit_text = std::fs::read_to_string(&audit_path).expect("recovery-audit.jsonl");
+    assert!(audit_text.contains(op_id) && audit_text.contains("inspected recovery log"), "{audit_text}");
+
+    // Now that the barrier is cleared, doctor --full reports healthy with all checks passing.
+    let healthy_out = s.program(torcho).args(["--json", "doctor", "--full"]).output().unwrap();
+    assert!(healthy_out.status.success(), "{}", String::from_utf8_lossy(&healthy_out.stderr));
+    let healthy: Value = serde_json::from_slice(&healthy_out.stdout).expect("healthy doctor json");
+    assert_eq!(healthy["health"], "healthy", "{healthy}");
+    assert!(healthy["checks"].as_array().unwrap().iter().all(|c| c["status"] == "pass"), "{healthy}");
+
+    // Restart with unreadable workspaces.json: doctor reports unknown workspace/lock checks
+    // plus failed startup reconciliation and unreadable tables without modifying the file.
+    assert!(s.hc(&["server", "stop"]).status.success());
+    let ws_path = orch_dir.join("workspaces.json");
+    std::fs::create_dir_all(&orch_dir).unwrap();
+    let corrupt = b"{not valid json\n";
+    std::fs::write(&ws_path, corrupt).unwrap();
+    common::orchestration::start(&s);
+    let unknown_out = s.program(torcho).args(["--json", "doctor", "--full"]).output().unwrap();
+    assert!(unknown_out.status.success(), "{}", String::from_utf8_lossy(&unknown_out.stderr));
+    let unknown: Value = serde_json::from_slice(&unknown_out.stdout).expect("unknown doctor json");
+    assert_eq!(unknown["health"], "degraded", "{unknown}");
+    assert_eq!(unknown["startup_reconciled"], false, "{unknown}");
+    assert!(unknown["startup_error"].as_str().is_some_and(|e| !e.is_empty()), "{unknown}");
+    let checks = unknown["checks"].as_array().unwrap();
+    assert_eq!(checks.iter().find(|c| c["name"] == "startup_reconciled").unwrap()["status"], "fail", "{unknown}");
+    assert_eq!(checks.iter().find(|c| c["name"] == "unreadable_tables").unwrap()["status"], "fail", "{unknown}");
+    assert_eq!(checks.iter().find(|c| c["name"] == "workspaces").unwrap()["status"], "unknown", "{unknown}");
+    assert_eq!(checks.iter().find(|c| c["name"] == "git_locks").unwrap()["status"], "unknown", "{unknown}");
+    assert_eq!(std::fs::read(&ws_path).unwrap(), corrupt, "doctor must not repair or rewrite corrupt state");
+}

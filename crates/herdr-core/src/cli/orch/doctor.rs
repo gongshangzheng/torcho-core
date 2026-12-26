@@ -90,13 +90,16 @@ pub(super) fn doctor(paths: &Paths, args: DoctorArgs) -> Result<Out, RpcError> {
     let startup_reconciled = startup_reconciled_opt.unwrap_or(false);
     let startup_error = status["torcho_startup_error"].clone();
     let unreadable_tables = status["torcho_unreadable_tables"].as_array().cloned().unwrap_or_default();
+    let workspaces_unreadable =
+        unreadable_tables.iter().any(|t| t.as_str().is_some_and(|s| s.contains("workspaces.json")));
+    let workspaces_unobserved = workspaces_error.is_some() || workspaces_unreadable;
     let host = std::env::var("HOSTNAME")
         .ok()
         .filter(|host| !host.is_empty())
         .or_else(|| status["core"]["name"].as_str().map(str::to_string))
         .unwrap_or_else(|| "localhost".to_string());
 
-    let mut checks = vec![
+    let checks = vec![
         CheckFact {
             name: "core".into(),
             status: if core_id.is_some() { CheckStatus::Pass } else { CheckStatus::Unknown },
@@ -169,6 +172,13 @@ pub(super) fn doctor(paths: &Paths, args: DoctorArgs) -> Result<Out, RpcError> {
                 evidence: format!("workspace.list failed: {err}"),
                 recommendation: Some("retry `torcho doctor` after verifying workspace state access".into()),
             }
+        } else if workspaces_unreadable {
+            CheckFact {
+                name: "workspaces".into(),
+                status: CheckStatus::Unknown,
+                evidence: "workspaces.json is unreadable".into(),
+                recommendation: Some("inspect or restore workspaces.json before trusting workspace state".into()),
+            }
         } else {
             CheckFact {
                 name: "workspaces".into(),
@@ -183,15 +193,16 @@ pub(super) fn doctor(paths: &Paths, args: DoctorArgs) -> Result<Out, RpcError> {
         if git_locks.is_empty() {
             CheckFact {
                 name: "git_locks".into(),
-                status: if workspaces_error.is_some() { CheckStatus::Unknown } else { CheckStatus::Pass },
+                status: if workspaces_unobserved { CheckStatus::Unknown } else { CheckStatus::Pass },
                 evidence: if workspaces_error.is_some() {
                     "workspace.list unavailable".into()
+                } else if workspaces_unreadable {
+                    "workspaces.json is unreadable".into()
                 } else {
                     "none".into()
                 },
-                recommendation: workspaces_error
-                    .as_ref()
-                    .map(|_| "retry `torcho doctor` once workspace.list is readable".into()),
+                recommendation: workspaces_unobserved
+                    .then(|| "retry `torcho doctor` once workspace state is readable".into()),
             }
         } else {
             CheckFact {
@@ -286,7 +297,6 @@ pub(super) fn doctor(paths: &Paths, args: DoctorArgs) -> Result<Out, RpcError> {
     if !git_locks.is_empty() {
         compact["git_locks"] = json!(git_locks);
     }
-    checks.clear();
     Ok(Out { human, json: compact })
 }
 
