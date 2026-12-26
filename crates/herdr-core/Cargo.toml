@@ -27,7 +27,7 @@ netwatch = "0.20"
 qrcode = { version = "0.15", default-features = false }
 rustls = { version = "=0.23.48", default-features = false, features = ["aws_lc_rs", "std"] }
 socket2 = "0.6"
-time = "0.3"
+time = { version = "0.3", features = ["formatting"] }
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws_lc_rs"] }
 webpki-roots = "1"
 clap = { version = "4", features = ["derive"] }
