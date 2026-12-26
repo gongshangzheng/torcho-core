@@ -554,6 +554,9 @@ impl CoreStore {
             return Err(revision_conflict("agent", &agent.agent_uuid, req.expected_agent_revision, agent.revision));
         }
         let agent_tr = transition_agent(agent.state, req.event, &AgentTransitionContext::default())?;
+        if req.event == AgentEvent::Retire {
+            crate::orchestration::core_sm::retire_proven_idle(agent.state, agent.node_queue.len())?;
+        }
         let head = agent.node_queue.first().cloned();
         let mut updated_nodes = Vec::new();
         let mut released_nodes = Vec::new();

@@ -697,6 +697,58 @@ fn four_transactions_enforce_cas_rollback_and_worktree_exclusivity() {
 }
 
 #[test]
+fn tx_agent_exit_retire_refuses_active_or_queued_and_allows_proven_idle() {
+    let mut store = CoreStore::empty();
+    store.insert_node(node("n1", NodeState::Active)).unwrap();
+    let mut busy = agent("busy", AgentState::Active, None, None);
+    busy.node_queue.push(QueueEntry {
+        node_uuid: "n1".into(),
+        expected_attempt: 1,
+        admission_id: "adm-busy".into(),
+    });
+    store.insert_agent(busy).unwrap();
+    let err = store
+        .tx_agent_exit(AgentExitTx {
+            agent_uuid: "busy".into(),
+            expected_agent_revision: 0,
+            event: AgentEvent::Retire,
+        })
+        .unwrap_err();
+    assert_eq!(err.kind, KIND_INVALID_TRANSITION);
+    assert_eq!(store.state().agents["busy"].state, AgentState::Active);
+    assert_eq!(store.state().agents["busy"].node_queue.len(), 1);
+    assert_eq!(store.state().agents["busy"].revision, 0);
+
+    let mut queued = agent("queued", AgentState::Idle, None, None);
+    queued.node_queue.push(QueueEntry {
+        node_uuid: "n1".into(),
+        expected_attempt: 1,
+        admission_id: "adm-q".into(),
+    });
+    store.insert_agent(queued).unwrap();
+    let err = store
+        .tx_agent_exit(AgentExitTx {
+            agent_uuid: "queued".into(),
+            expected_agent_revision: 0,
+            event: AgentEvent::Retire,
+        })
+        .unwrap_err();
+    assert_eq!(err.kind, KIND_INVALID_TRANSITION);
+    assert_eq!(store.state().agents["queued"].state, AgentState::Idle);
+    assert_eq!(store.state().agents["queued"].node_queue.len(), 1);
+
+    store.insert_agent(agent("idle", AgentState::Idle, None, None)).unwrap();
+    let receipt = store
+        .tx_agent_exit(AgentExitTx {
+            agent_uuid: "idle".into(),
+            expected_agent_revision: 0,
+            event: AgentEvent::Retire,
+        })
+        .unwrap();
+    assert_eq!(receipt.agent_state, AgentState::Retired);
+}
+
+#[test]
 fn legacy_admission_preserves_exclusive_binding_after_reload() {
     let dir = scratch("exclusive-admission-reload");
     let mut store = CoreStore::empty();

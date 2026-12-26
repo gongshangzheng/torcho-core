@@ -599,6 +599,24 @@ pub enum StopEffect {
     StopTerminal,
 }
 
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ResolvedKillTarget {
+    Run { run_id: String, attempt: u32 },
+    Agent { agent_uuid: String },
+    Terminal { address: String },
+}
+
+impl ResolvedKillTarget {
+    pub fn effect(&self) -> StopEffect {
+        match self {
+            Self::Run { .. } => StopEffect::CancelRun,
+            Self::Agent { .. } => StopEffect::RetireAgent,
+            Self::Terminal { .. } => StopEffect::StopTerminal,
+        }
+    }
+}
+
 /// What the stop effect observed about its target. `stopped` stays `None`
 /// when the end could not be observed; the record then carries machine,
 /// address and error instead of claiming the process exited.

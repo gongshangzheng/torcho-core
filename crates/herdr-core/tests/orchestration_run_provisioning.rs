@@ -169,6 +169,7 @@ fn admitted_run_in(runs: &mut CoreStore, run_id: &str, state: NodeState) {
         verify: None,
         report: Report::default(),
         last_exit: LastExit::default(),
+        stop_evidence: None,
         outcome: None,
         rounds: Vec::new(),
         chain: None,
