@@ -1,18 +1,29 @@
 #+TITLE: Tasks
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
-#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+#+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* TODO Implement atomic batch success binding
+* VERIFY Implement atomic batch success binding
 :PROPERTIES:
 :ID: btb00001-0000-4000-8000-000000000001
 :HANDLE: implement-atomic-batch-success-binding
 :FILES: crates/herdr-core/src/api/orchestration/batch_dispatch.rs,crates/herdr-core/src/orchestration/core_store
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :END:
 实现成功谓词、失败/未知闭包和 CoreStore 原子提交；不伪造缺失事实。
 *** Criteria
 真实 PTY 集成证明成功五类事实一致；失败和未知不写入成功视图；同请求重放不新增副作用。
+** Evidences
+*** [PASS] 2026-12-26T17:14:53.009Z Atomic batch binding predicate, CoreStore identity checks, launch wiring, and tests pass on 8f3e48d4
+:PROPERTIES:
+:ID: dc7d543f-49b8-4bed-8782-e6370ad5181c
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: bec088d71127417d714ee56d8baafbe73d6c54a049d80dbe9fe95452c56fc4ea
+:RECORDED_AT: 2026-12-26T17:14:53.009Z
+:END:
+Base commit: 8f3e48d4 (origin/master). Added BindingState, ObservedLaunch, ObservedBindingFacts, BindingDecision, pure decide_batch_binding, and BatchItem::binding_state in crates/herdr-core/src/orchestration/batch.rs. Enforced pairwise-distinct run_id, node_uuid, and agent_uuid, matching Run.agent_uuid, and matching Run.terminal against reserved_terminal_id inside tx_batch_launch_finish in crates/herdr-core/src/orchestration/core_store/transactions.rs. Wired decide_batch_binding into launch_batch_item in crates/herdr-core/src/api/orchestration/launch.rs so tx_batch_launch_started and Started commit only when all five binding facts hold. Added tests decide_batch_binding_requires_all_five_facts_and_closes_failed_and_unknown and tx_batch_launch_finish_rejects_identity_collision_or_terminal_mismatch. Passed: cargo check --locked -p herdr-core --tests; orchestration::batch filter (31/31); orchestration::core_store (30/30); api::orchestration::launch (2/2); api::orchestration::batch_dispatch (10/10); batch_dispatch (7/7); ~tspec change validate batch-terminal-identity-binding --strict --no-cache~ (valid).
 * TODO Verify partial batches in isolation
 :PROPERTIES:
 :ID: btb00002-0000-4000-8000-000000000002

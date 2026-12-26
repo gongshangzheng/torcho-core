@@ -355,6 +355,45 @@ impl CoreStore {
                         "inspect the batch record",
                     ));
                 };
+                if let Some(run) = self
+                    .state
+                    .runs
+                    .values()
+                    .find(|run| run.node_uuid == node_uuid && attempt.is_none_or(|a| run.attempt == a))
+                {
+                    if run.run_id == run.node_uuid
+                        || run.run_id == run.agent_uuid
+                        || run.node_uuid == run.agent_uuid
+                    {
+                        return Err(RpcError::new(
+                            KIND_RESERVATION_CONFLICT,
+                            format!("batch item {label} identities must be pairwise distinct"),
+                            "allocate unique run, node, and agent UUIDs",
+                        ));
+                    }
+                    if run.agent_uuid != agent_uuid {
+                        return Err(RpcError::new(
+                            KIND_RESERVATION_CONFLICT,
+                            format!(
+                                "run {} references agent {}, not batch item agent {agent_uuid}",
+                                run.run_id, run.agent_uuid
+                            ),
+                            "inspect batch and run identity bindings",
+                        ));
+                    }
+                    if let Some(bound_terminal) = run.terminal.as_deref()
+                        && bound_terminal != reserved.as_str()
+                    {
+                        return Err(RpcError::new(
+                            KIND_RESERVATION_CONFLICT,
+                            format!(
+                                "run {} is bound to terminal {bound_terminal}, not reserved {reserved}",
+                                run.run_id
+                            ),
+                            "inspect launch and terminal bindings",
+                        ));
+                    }
+                }
                 let existing = self.state.agents.get(agent_uuid).and_then(|agent| agent.terminal_address.clone());
                 if let Some(existing) = existing.as_deref()
                     && existing != reserved.as_str()
