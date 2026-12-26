@@ -92,16 +92,27 @@ Recorder: core-verify-16. Reviewed commit 27147ee1 (merged at 69c892cb) against 
 :RECORDER: core-verify-16
 :END:
 Accepted by core-verify-16 after independent verification.
-* TODO Add opt-in Pi result delivery
+* VERIFY Add opt-in Pi result delivery
 :PROPERTIES:
 :ID: sar00003-0000-4000-8000-000000000003
 :HANDLE: add-opt-in-pi-result-delivery
 :DEPENDS_ON: sar00001-0000-4000-8000-000000000001
 :FILES: crates/herdr-core/src/cli/config.rs,crates/herdr-core/src/cli/components,crates/herdr-core/src/api/orchestration/terminal_io.rs,crates/herdr-core/src/api/orchestration/batch_dispatch.rs
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :END:
 实现 parent-only 回传、~pi-result~ 安装契约与 managed Pi launch 选择。
 *** Criteria
 配置启用、重复启用、禁用与所有权核查在 fake HOME 中只管理两个托管文件；无关文件和修改文件保留。
 启用且兼容时 managed Pi launch 带 explicit ~--extension~ 且 prompt 无 hint；缺失或禁用时只附一次 hint；普通 ~run.send~ 和无关 Pi 启动不变。
 扩展只在成功 ~agent_settled~ 后交付最终 assistant 文本一次；等待、中断、重放和前一轮不交付，失败不重试。parent-only 回传接受正确父绑定，拒绝未绑定、过期或不匹配父绑定。
+** Evidences
+*** [PASS] 2026-12-26T18:29:50.968Z Opt-in pi-result config, launch selection, extension contract, parent_target guards, and strict ~tspec~ validation pass on 81acbd47
+:PROPERTIES:
+:ID: 0b28b0b4-8182-4521-8947-77438dfaf58a
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: fcacc4db1d9b740a2a88a483a3589a7939f4a8e3c4587a77b89c4fe2dab92e23
+:RECORDED_AT: 2026-12-26T18:29:50.968Z
+:END:
+Base commit: 81acbd47 (origin/master). Audited existing ~sar00003~ implementation and confirmed all config enable/disable/ownership checks (~config.rs~, ~config_cli.rs~), managed Pi launch ~--extension~ selection and single fallback hint (~batch_dispatch/stage.rs~, ~role_adapters.rs~, ~batch_dispatch/tests.rs~), and extension contract (~pi-result-extension.mjs~, ~pi_result_extension.rs~) were already landed. Added unit test ~parent_target_accepts_valid_binding_and_rejects_unbound_stale_or_mismatched_parents~ in ~crates/herdr-core/src/api/orchestration/terminal_io.rs~ covering the valid direct parent binding acceptance and rejecting missing caller (~usage~), invalid capability (~denied~), unbound caller terminal (~binding_lost~), mismatched parent (~binding_lost~), and stale/superseded run (~run_not_executing~). Serial verification with ~CARGO_HOME=/Volumes/LEGION_PSSD/toolchain/cargo~ and ~RUSTUP_HOME=/Volumes/LEGION_PSSD/toolchain/rustup~: ~cargo check --locked -p herdr-core --tests~ (pass); ~api::orchestration::terminal_io~ (2/2); ~api::orchestration::batch_dispatch~ (10/10); ~pi_result_extension~ (1/1); ~config_cli pi_result~ (2/2); ~tspec change validate subagent-auto-return-and-wait --strict --no-cache~ (valid). Installed torcho-core current directory untouched.
