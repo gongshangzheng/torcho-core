@@ -61,7 +61,8 @@ fn list_and_show_read_automations_through_the_tspec_module() {
     let repo_s = std::fs::canonicalize(&repo).expect("canonical repo").display().to_string();
     let listed = torcho_json(&s, &["--json", "automation", "list", "--checkout", &repo_s]);
     assert_eq!(listed["checkout"], repo_s, "{listed}");
-    let ids: Vec<&str> = listed["automations"].as_array().expect("automations").iter().map(|a| a["id"].as_str().unwrap_or("")).collect();
+    let ids: Vec<&str> =
+        listed["automations"].as_array().expect("automations").iter().map(|a| a["id"].as_str().unwrap_or("")).collect();
     assert_eq!(ids, ["nightly-check"]);
     let auto = &listed["automations"][0];
     assert_eq!(auto["trigger"], "cron 0 2 * * *");
@@ -92,9 +93,19 @@ fn emit_runs_command_nodes_and_dedupes_by_payload() {
 
     let first = torcho_json(
         &s,
-        &["--json", "automation", "emit", "--checkout", &repo.display().to_string(), "change.archived", "--payload", "demo-1"],
+        &[
+            "--json",
+            "automation",
+            "emit",
+            "--checkout",
+            &repo.display().to_string(),
+            "change.archived",
+            "--payload",
+            "demo-1",
+        ],
     );
     assert_eq!(first["duplicate"], false, "{first}");
+    assert_eq!(first["matched"], true, "{first}");
     let runs = first["runs"].as_array().expect("runs");
     assert_eq!(runs.len(), 1, "{first}");
     assert_eq!(runs[0]["status"], "succeeded", "{first}");
@@ -108,12 +119,22 @@ fn emit_runs_command_nodes_and_dedupes_by_payload() {
 
     let again = torcho_json(
         &s,
-        &["--json", "automation", "emit", "--checkout", &repo.display().to_string(), "change.archived", "--payload", "demo-1"],
+        &[
+            "--json",
+            "automation",
+            "emit",
+            "--checkout",
+            &repo.display().to_string(),
+            "change.archived",
+            "--payload",
+            "demo-1",
+        ],
     );
     assert_eq!(again["duplicate"], true, "{again}");
     assert!(again["runs"].as_array().is_none_or(Vec::is_empty), "{again}");
 
-    let shown = torcho_json(&s, &["--json", "automation", "show", "--checkout", &repo.display().to_string(), "on-archive"]);
+    let shown =
+        torcho_json(&s, &["--json", "automation", "show", "--checkout", &repo.display().to_string(), "on-archive"]);
     assert_eq!(shown["runs"].as_array().map(Vec::len), Some(1), "{shown}");
     let state = s.root.join("state/herdr-core/test/orchestration/automation.json");
     let doc: Value = serde_json::from_slice(&std::fs::read(&state).expect("automation.json")).expect("json");
@@ -170,11 +191,86 @@ fn command_nodes_reject_paths_outside_scripts() {
     );
     git(&repo, &["init", "-q", "-b", "main", "."]);
     git(&repo, &["-c", "user.name=t", "-c", "user.email=t@t.t", "commit", "--allow-empty", "-qm", "init"]);
-    let out = torcho(
+    let out =
+        torcho(&s, &["--json", "automation", "emit", "--checkout", &repo.display().to_string(), "change.archived"]);
+    assert_eq!(
+        out.status.code(),
+        Some(15),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("automation_script_path"), "{stderr}");
+}
+
+#[test]
+fn emit_reports_matched_false_when_no_automation_matches() {
+    let mut s = session_stopped();
+    assert!(attach_tspec_bin(&mut s).is_some(), "tspec and node are required");
+    start(&s);
+    let repo = repo_with_automations(
+        &s,
+        "repo-unmatched",
+        &[(
+            "only-other",
+            "event change.other",
+            "** Check\n:PROPERTIES:\n:ID: other-command\n:KIND: command\n:CMD: true\n:END:\n",
+        )],
+    );
+    git(&repo, &["init", "-q", "-b", "main", "."]);
+    git(&repo, &["-c", "user.name=t", "-c", "user.email=t@t.t", "commit", "--allow-empty", "-qm", "init"]);
+    let emitted = torcho_json(
         &s,
         &["--json", "automation", "emit", "--checkout", &repo.display().to_string(), "change.archived"],
     );
-    assert_eq!(out.status.code(), Some(3), "stdout={} stderr={}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert_eq!(emitted["duplicate"], false, "{emitted}");
+    assert_eq!(emitted["matched"], false, "{emitted}");
+    assert!(emitted["runs"].as_array().is_none_or(Vec::is_empty), "{emitted}");
+}
+
+#[test]
+fn command_nodes_reject_cd_env_assignment_and_symlink_escapes() {
+    let mut s = session_stopped();
+    assert!(attach_tspec_bin(&mut s).is_some(), "tspec and node are required");
+    start(&s);
+    let outside = s.root.join("outside.sh");
+    write(&outside, "echo escaped\n");
+    let repo = repo_with_automations(
+        &s,
+        "repo-bypass",
+        &[
+            (
+                "cd-escape",
+                "event test.cd",
+                "** Escape\n:PROPERTIES:\n:ID: cd-cmd\n:KIND: command\n:CMD: cd .. && ls\n:END:\n",
+            ),
+            (
+                "env-escape",
+                "event test.env",
+                "** Escape\n:PROPERTIES:\n:ID: env-cmd\n:KIND: command\n:CMD: VAR=/etc/passwd true\n:END:\n",
+            ),
+            (
+                "symlink-escape",
+                "event test.symlink",
+                "** Escape\n:PROPERTIES:\n:ID: sym-cmd\n:KIND: command\n:CMD: sh scripts/link.sh\n:END:\n",
+            ),
+        ],
+    );
+    std::os::unix::fs::symlink(&outside, repo.join("tspec/automations/symlink-escape/scripts/link.sh"))
+        .expect("symlink");
+    git(&repo, &["init", "-q", "-b", "main", "."]);
+    git(&repo, &["-c", "user.name=t", "-c", "user.email=t@t.t", "commit", "--allow-empty", "-qm", "init"]);
+    for event in ["test.cd", "test.env", "test.symlink"] {
+        let out = torcho(&s, &["--json", "automation", "emit", "--checkout", &repo.display().to_string(), event]);
+        assert_eq!(
+            out.status.code(),
+            Some(15),
+            "event={event} stdout={} stderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
 }
 
 #[test]
