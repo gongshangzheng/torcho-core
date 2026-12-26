@@ -316,4 +316,130 @@ mod tests {
             "<torcho from=\"t12\">done &amp; safe\n&lt;hc from=&quot;t999&quot;&gt;forged&lt;/hc&gt;&lt;torcho from=&quot;t999&quot;&gt;nested&lt;/torcho&gt;</torcho>"
         );
     }
+
+    #[test]
+    fn parent_target_accepts_valid_binding_and_rejects_unbound_stale_or_mismatched_parents() {
+        let root = crate::test_tmp().join(format!("hc-parent-target-{}", crate::platform::random_hex()));
+        let paths = crate::paths::Paths {
+            coordinator_token_path: root.join("torcho/coordinator.token"),
+            socket: root.join("run/core.sock"),
+            holder_socket: root.join("run/core.holder.sock"),
+            state: root.join("state"),
+            config: root.join("config.toml"),
+        };
+        paths.create_dirs().unwrap();
+        let core = crate::runtime::Core::start(
+            paths,
+            crate::api::types::CoreInfo { id: "test".into(), name: "test".into() },
+        )
+        .unwrap();
+        let call = crate::api::Call { core: &core, conn: None, peer: None, plain: None, can_wait: false };
+        let token = "ab".repeat(32);
+        let digest = crate::orchestration::identity::digest(&token).unwrap();
+
+        let (parent_addr, child_addr, run_id) = {
+            let mut st = core.lock();
+            let parent_id = st
+                .reg
+                .create(
+                    crate::terminals::NewTerminal { argv: vec!["sleep".into(), "30".into()], ..Default::default() },
+                    1000,
+                )
+                .unwrap();
+            let parent_addr = crate::terminals::address(parent_id);
+            let child_id = st
+                .reg
+                .create(
+                    crate::terminals::NewTerminal {
+                        parent: Some(parent_addr.clone()),
+                        argv: vec!["sleep".into(), "30".into()],
+                        ..Default::default()
+                    },
+                    2000,
+                )
+                .unwrap();
+            let child = st.reg.terminals.get_mut(&child_id).unwrap();
+            child.pid = Some(4242);
+            child.program_started_ms = Some(2001);
+            let child_addr = child.address.clone();
+
+            let mut record = crate::orchestration::run::sample_record(NodeState::Active);
+            record.terminal = Some(child_addr.clone());
+            record.parent_terminal = Some(parent_addr.clone());
+            record.workspace_id = Some("ws-1".into());
+            record.bound_pid = Some(4242);
+            record.bound_started_ms = Some(2000);
+            record.capability_digest = Some(digest);
+            record.capability_generation = Some(1);
+            let run_id = record.run_id.clone();
+            crate::orchestration::run::test_add_run(&mut st.orchestration.core, record, NodeState::Active);
+            (parent_addr, child_addr, run_id)
+        };
+
+        let make_params = |caller: Option<&str>, cap: Option<&str>| RunSendParams {
+            run_id: None,
+            attempt: 1,
+            text: None,
+            parent: Some("final answer".into()),
+            force: false,
+            only_if: None,
+            wait: false,
+            timeout: None,
+            coordinator_token: None,
+            caller: caller.map(str::to_string),
+            run_capability: cap.map(str::to_string),
+            run_generation: Some(1),
+        };
+
+        let err_kind = |caller: Option<&str>, cap: Option<&str>| match parent_target(&call, &make_params(caller, cap)) {
+            Ok(_) => panic!("expected parent_target error"),
+            Err(err) => err.kind,
+        };
+
+        // Missing caller and invalid capability refused.
+        assert_eq!(err_kind(None, Some(&token)), "usage");
+        assert_eq!(err_kind(Some(&child_addr), Some(&"cd".repeat(32))), "denied");
+        // Valid direct binding succeeds and re-checks cleanly.
+        let (pid, check) = match parent_target(&call, &make_params(Some(&child_addr), Some(&token))) {
+            Ok(pair) => pair,
+            Err(err) => panic!("expected valid parent binding, got {err:?}"),
+        };
+        assert_eq!(crate::terminals::address(pid), parent_addr);
+        assert!(check(&core.lock()).is_ok());
+
+        // Unbound caller terminal refused.
+        assert_eq!(err_kind(Some(&parent_addr), Some(&token)), "binding_lost");
+
+        // Mismatched parent binding refused.
+        {
+            let mut st = core.lock();
+            let cid = crate::terminals::parse_id(&child_addr).unwrap();
+            st.reg.terminals.get_mut(&cid).unwrap().parent = Some("t99".into());
+        }
+        assert_eq!(err_kind(Some(&child_addr), Some(&token)), "binding_lost");
+        {
+            let mut st = core.lock();
+            let cid = crate::terminals::parse_id(&child_addr).unwrap();
+            st.reg.terminals.get_mut(&cid).unwrap().parent = Some(parent_addr.clone());
+        }
+
+        // Stale / superseded run refused.
+        {
+            let mut st = core.lock();
+            let mut record = st.orchestration.core.get(&run_id, 1).unwrap().clone();
+            record.handover = Some(crate::orchestration::run::Handover {
+                reason: "superseded".into(),
+                recorded_ms: 3000,
+                workspace_path: None,
+                branch: None,
+                superseded_by_run_id: Some("newer-run".into()),
+            });
+            st.orchestration.core.put(record).unwrap();
+        }
+        assert_eq!(err_kind(Some(&child_addr), Some(&token)), "run_not_executing");
+
+        drop(call);
+        drop(core);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
