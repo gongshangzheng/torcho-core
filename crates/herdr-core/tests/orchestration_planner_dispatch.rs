@@ -131,7 +131,6 @@ fn planner_run_capability_delegates_subordinates_and_refuses_escalation_and_work
     let (planner_token, planner_generation) = wait_capability(&cap_file);
     assert_eq!(counts(&mut conn, 100), (1, 1));
 
-    let allowed_words = ["executor", "reviewer", "explorer", "verifier", "writer", "researcher"];
     let removed_coordinator = delegate_call(
         &mut conn,
         19,
@@ -164,13 +163,11 @@ fn planner_run_capability_delegates_subordinates_and_refuses_escalation_and_work
                 "coordinator_token": COORDINATOR,
             }),
         );
-        assert_eq!(reply["error"]["data"]["kind"], "role_denied", "{reply}");
+        assert_eq!(reply["error"]["data"]["kind"], "permission_denied", "{reply}");
         let message = reply["error"]["message"].as_str().expect("message");
-        assert!(message.contains("planner") && message.contains(forbidden), "{message}");
+        assert!(message.contains(forbidden), "{message}");
         assert!(message.contains("explicit --role"), "{message}");
-        for word in allowed_words {
-            assert!(message.contains(word), "message misses {word}: {message}");
-        }
+        assert!(message.contains("can_grant_delegation"), "{message}");
     }
     assert_eq!(counts(&mut conn, 110), (1, 1), "forbidden explicit roles create no state");
 
@@ -187,13 +184,11 @@ fn planner_run_capability_delegates_subordinates_and_refuses_escalation_and_work
             "run_generation": planner_generation,
         }),
     );
-    assert_eq!(reply["error"]["data"]["kind"], "role_denied", "{reply}");
+    assert_eq!(reply["error"]["data"]["kind"], "permission_denied", "{reply}");
     let message = reply["error"]["message"].as_str().expect("message");
-    assert!(message.contains("planner") && message.contains("architect"), "{message}");
+    assert!(message.contains("architect"), "{message}");
     assert!(message.contains(":ROLE: hint"), "{message}");
-    for word in allowed_words {
-        assert!(message.contains(word), "hint refusal misses {word}: {message}");
-    }
+    assert!(message.contains("can_grant_delegation"), "{message}");
     assert_eq!(counts(&mut conn, 120), (1, 1), "forbidden leaf hint creates no state");
 
     let reply = delegate_call(
@@ -587,9 +582,9 @@ fn run_context_cli_ignores_coordinator_token_file_and_submits_its_run_capability
     let cap_file = s.root.join("cli-planner-cap.txt");
     let done = s.root.join("cli-planner-done");
     let script = format!(
-        "( unset HC_TERMINAL_ID; TORCHO_LEASE_TOKEN='{wrong_token}' TORCHO_LEASE_GENERATION=1 '{torcho}' --json delegate '{repo_arg}' --direct --task-id tampered-child --files a.txt --role executor -- sleep 60 ) > '{to}' 2> '{te}'; printf '%s' $? > '{tc}';\n\
-         '{torcho}' --json delegate '{repo_arg}' --direct --task-id role-child --files b.txt --role architect -- sleep 60 > '{ro}' 2> '{re}'; printf '%s' $? > '{rc}';\n\
-         '{torcho}' --json delegate '{repo_arg}' --direct --task-id allowed-child --files c.txt --role executor -- sleep 60 > '{ao}' 2> '{ae}'; printf '%s' $? > '{ac}';\n\
+        "( unset HC_TERMINAL_ID; TORCHO_LEASE_TOKEN='{wrong_token}' TORCHO_LEASE_GENERATION=1 '{torcho}' --json dispatch '{repo_arg}' tampered-child --direct --task-id tampered-child --files a.txt --role executor -- sleep 60 ) > '{to}' 2> '{te}'; printf '%s' $? > '{tc}';\n\
+         '{torcho}' --json dispatch '{repo_arg}' role-child --direct --task-id role-child --files b.txt --role architect -- sleep 60 > '{ro}' 2> '{re}'; printf '%s' $? > '{rc}';\n\
+         '{torcho}' --json dispatch '{repo_arg}' allowed-child --direct --task-id allowed-child --files c.txt --role executor -- sleep 60 > '{ao}' 2> '{ae}'; printf '%s' $? > '{ac}';\n\
          printf '%s|%s' $TORCHO_LEASE_TOKEN $TORCHO_LEASE_GENERATION > '{cap}'; printf done > '{done}'; sleep 60",
         to = tampered_out.display(),
         te = tampered_err.display(),
@@ -616,17 +611,18 @@ fn run_context_cli_ignores_coordinator_token_file_and_submits_its_run_capability
     assert_ne!(std::fs::read_to_string(&role_code).expect("role code"), "0");
     let role_error: Value =
         serde_json::from_str(&std::fs::read_to_string(&role_err).expect("role error")).expect("role JSON error");
-    assert_eq!(role_error["error"]["kind"], "role_denied", "{role_error}");
+    assert_eq!(role_error["error"]["kind"], "permission_denied", "{role_error}");
     assert_eq!(std::fs::read_to_string(&allowed_code).expect("allowed code"), "0");
     let allowed_text = std::fs::read_to_string(&allowed_out).expect("allowed output");
     let allowed: Value = serde_json::from_str(&allowed_text).expect("allowed JSON");
-    let child = &allowed["run"];
-    let child_id = child["run_id"].as_str().expect("child id").to_string();
+    let child_id = allowed["items"][0]["run_uuid"].as_str().expect("child id").to_string();
+    let child_reply = conn.call(105, "run.get", json!({"run_id": &child_id}));
+    let child = child_reply.get("result").unwrap_or_else(|| panic!("child run.get failed: {child_reply}"));
     assert_eq!(child["state"], "active", "{allowed}");
     assert_eq!(child["work_role"], "executor", "{allowed}");
     assert_eq!(child["role"], "worker", "{allowed}");
     assert_eq!(child["parent_terminal"].as_str(), Some(planner_terminal.as_str()), "{allowed}");
-    assert_eq!(counts(&mut conn, 100), (2, 2));
+    assert_eq!(counts(&mut conn, 106), (2, 2));
     assert!(!allowed_text.contains(&planner_token), "CLI output leaked the run capability");
     assert!(!tampered.to_string().contains(&planner_token), "CLI error leaked the run capability");
     assert!(s.root.join("config/torcho/coordinator.token").exists());
