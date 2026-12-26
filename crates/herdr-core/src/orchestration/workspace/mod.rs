@@ -1010,7 +1010,10 @@ pub use cleanup::{
     cleanup_per_task_output_in_table, sign_discard_authorization, verify_discard_authorization,
 };
 pub use merge::{KIND_MERGE_CONFLICT, KIND_MERGE_TARGET, MergeLocks, MergeOutcome, merge_workspace};
-pub use preflight::{PreflightItem, PreflightReport, preflight, preflight_facts};
+pub use preflight::{
+    KIND_MISSING_CHECKS, KIND_SPACE_MISMATCH, MANDATORY_ITEMS, PreflightItem, PreflightReport, check_space, preflight,
+    preflight_facts,
+};
 
 /// Runs the six-item preflight using the workspace's stored
 /// `ProvisioningReceipt` (if any) and backend-authoritative occupancy facts.

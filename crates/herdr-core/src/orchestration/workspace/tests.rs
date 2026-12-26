@@ -519,6 +519,58 @@ async fn preflight_missing_worktree_blocks_rather_than_passes() {
     assert!(item(&report, "uncommitted").blocked, "an unevaluable item blocks: {:?}", item(&report, "uncommitted"));
 }
 
+#[test]
+fn preflight_without_the_mandatory_items_never_passes() {
+    let empty = PreflightReport {
+        workspace_id: "ws-empty".into(),
+        items: Vec::new(),
+        preserved: Vec::new(),
+        advisory_diagnostics: Vec::new(),
+    };
+    assert!(!empty.passed(), "an empty result set is not a pass");
+    let refusal = empty.refusal().expect("an empty result set refuses");
+    assert_eq!(refusal.kind, KIND_MISSING_CHECKS);
+    assert!(refusal.message.contains("ws-empty"), "names the workspace: {}", refusal.message);
+    assert!(refusal.message.contains("uncommitted"), "names the missing items: {}", refusal.message);
+
+    let partial = PreflightReport {
+        items: vec![PreflightItem {
+            name: "uncommitted",
+            kind: PreflightItem::KIND_WORKSPACE_DIRTY,
+            hint: String::new(),
+            blocked: false,
+            fact: "git status --porcelain and hidden index flags are clean".into(),
+        }],
+        ..empty
+    };
+    assert!(!partial.passed(), "one passing item is not the six-item set");
+    assert_eq!(partial.refusal().expect("missing items refuse").kind, KIND_MISSING_CHECKS);
+}
+
+#[tokio::test]
+async fn preflight_refuses_when_the_barrier_state_cannot_be_read() {
+    let s = scratch();
+    let (table, _main, record) = preflight_setup(&s).await;
+    let barrier_path = s.0.join(format!("unreadable-{}", crate::platform::random_hex()));
+    let unreadable = barrier_path.join("\0inside");
+    let err = preflight(&table, &unreadable, &record.workspace_id, "main", &[std::process::id()])
+        .await
+        .expect_err("an unreadable barrier state refuses before sampling");
+    assert_eq!(err.kind, PreflightItem::KIND_RECOVERY_REQUIRED, "{err:?}");
+    assert!(err.message.contains("cannot establish"), "names the failed observation: {}", err.message);
+}
+
+#[test]
+fn a_request_from_another_machine_is_a_space_mismatch() {
+    check_space(None, None).expect("a request from this core is its own space");
+    let credential = check_space(None, Some("laptop")).expect_err("a remote run's credential holds another space");
+    assert_eq!(credential.kind, KIND_SPACE_MISMATCH);
+    assert!(credential.message.contains("laptop"), "names the machine: {}", credential.message);
+    let caller = check_space(Some("desk"), None).expect_err("a foreign line carries no workspace binding");
+    assert_eq!(caller.kind, KIND_SPACE_MISMATCH);
+    assert!(caller.message.contains("desk"), "names the machine: {}", caller.message);
+}
+
 fn commit_in(dir: &Path, file: &str, content: &str, message: &str) {
     std::fs::write(dir.join(file), content).expect("write change");
     git(dir, &["add", file]);

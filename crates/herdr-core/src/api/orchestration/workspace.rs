@@ -7,6 +7,27 @@ use crate::orchestration::workspace::{
     create_worktree_git_with_checkout, prepare_create, rollback_worktree_git,
 };
 
+/// The machine this request arrived from, when the call is not this core's own.
+fn foreign_machine(core: Ctx<'_>) -> Option<String> {
+    if core.peer.is_none() && !from_afar(core) {
+        return None;
+    }
+    Some(core.peer.map_or_else(
+        || "an unidentified peer line on another machine".to_string(),
+        |peer| format!("machine {}", peer.remote_id()),
+    ))
+}
+
+/// Refuses before any probe or side effect when the authenticated machine
+/// cannot be matched to this core's workspace space.
+fn space_guard(core: Ctx<'_>, run_capability: Option<&str>, run_generation: Option<u64>) -> Result<(), RpcError> {
+    let credential_machine = {
+        let st = core.lock();
+        invoking_run(&st, run_capability, run_generation).and_then(|run| run.machine.clone())
+    };
+    crate::orchestration::workspace::check_space(foreign_machine(core).as_deref(), credential_machine.as_deref())
+}
+
 fn canonical_or_self(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
@@ -79,6 +100,7 @@ pub(in crate::api) async fn workspace_create(
         p.caller.as_deref(),
         Operation::WorkspaceCreate,
     )?;
+    space_guard(core, p.run_capability.as_deref(), p.run_generation)?;
     let configured_root = crate::config::resolve_worktree_root(&core.paths.config)?;
     let root = match &p.root {
         Some(root) => crate::orchestration::workspace::validate_root_containment(&configured_root, Path::new(root))?,
@@ -304,6 +326,7 @@ pub(in crate::api) async fn workspace_preflight(
         p.caller.as_deref(),
         Operation::WorkspacePreflight,
     )?;
+    space_guard(core, p.run_capability.as_deref(), p.run_generation)?;
     let barrier_path = barrier(core).path().to_path_buf();
     let (record, receipt, exclude_pids, authoritative) = {
         let st = core.lock();
@@ -396,6 +419,7 @@ pub(in crate::api) async fn workspace_remove(
         p.caller.as_deref(),
         Operation::WorkspaceRemove,
     )?;
+    space_guard(core, p.run_capability.as_deref(), p.run_generation)?;
     let barrier_path = barrier(core).path().to_path_buf();
     let (record, receipt, exclude_pids, authoritative, guard) = {
         let mut st = core.lock();

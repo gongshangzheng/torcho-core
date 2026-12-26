@@ -4,6 +4,16 @@ use crate::orchestration::occupancy::{AdvisoryDiagnostic, AdvisoryProbe, Authori
 use crate::orchestration::types::{ManagedLinkKind, ManagedLinkRecord, PreservedLink, ProvisioningReceipt};
 use crate::platform::fs_link::{self, EntryKind, FsLinkError, LinkKind};
 
+/// Every mandatory preflight item, in contract order. A report holding no
+/// observation for one of them read nothing about that item.
+pub const MANDATORY_ITEMS: [&str; 6] = ["uncommitted", "ignored", "unmerged", "git lock", "occupancy", "barrier"];
+
+/// The refusal when the mandatory result set is empty or incomplete.
+pub const KIND_MISSING_CHECKS: &str = "missing_preflight_checks";
+
+/// The refusal when the machine binding does not match the requested space.
+pub const KIND_SPACE_MISMATCH: &str = "space_mismatch";
+
 /// One preflight item: its name, whether it blocks, and the fact it read.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PreflightItem {
@@ -37,8 +47,14 @@ pub struct PreflightReport {
 }
 
 impl PreflightReport {
+    /// The mandatory items this report holds no observation for.
+    pub fn missing(&self) -> Vec<&'static str> {
+        MANDATORY_ITEMS.iter().copied().filter(|name| self.item(name).is_none()).collect()
+    }
+
+    /// Whether every mandatory item was read and every one of them passed.
     pub fn passed(&self) -> bool {
-        self.items.iter().all(|item| !item.blocked)
+        self.missing().is_empty() && self.items.iter().all(|item| !item.blocked)
     }
 
     pub fn first_blocked(&self) -> Option<&PreflightItem> {
@@ -49,8 +65,21 @@ impl PreflightReport {
         self.items.iter().find(|item| item.name == name)
     }
 
-    /// The typed refusal for the first blocked item, when there is one.
+    /// The typed refusal that stops a gated action: a mandatory item that
+    /// read nothing refuses first, then the first blocked item.
     pub fn refusal(&self) -> Option<RpcError> {
+        let missing = self.missing();
+        if !missing.is_empty() {
+            return Some(err(
+                KIND_MISSING_CHECKS,
+                format!(
+                    "workspace {} preflight read no result for {}; an empty or partial set never passes",
+                    self.workspace_id,
+                    missing.join(", ")
+                ),
+                "run `torcho workspace preflight` again and inspect each of the six items".into(),
+            ));
+        }
         self.first_blocked().map(|item| {
             err(
                 item.kind,
@@ -92,8 +121,16 @@ impl PreflightReport {
         target: &str,
         advisory: AdvisoryProbe<'_>,
     ) -> Result<PreflightReport, RpcError> {
-        if barrier_path.exists() {
-            return Err(crate::orchestration::barrier::barrier_error(barrier_path, "workspace preflight"));
+        match std::fs::symlink_metadata(barrier_path) {
+            Ok(_) => return Err(crate::orchestration::barrier::barrier_error(barrier_path, "workspace preflight")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(err(
+                    PreflightItem::KIND_RECOVERY_REQUIRED,
+                    format!("cannot establish the recovery barrier state at {}: {e}", barrier_path.display()),
+                    "inspect the directory that holds the barrier, then run `torcho workspace preflight` again".into(),
+                ));
+            }
         }
         let path = Path::new(&record.path);
 
@@ -151,6 +188,34 @@ pub async fn preflight(
     preflight_facts(record, barrier_path, target, exclude_pids).await
 }
 
+/// Refuses a request whose authenticated machine cannot be matched to this
+/// core's workspace space. `caller_machine` is the foreign machine the call
+/// arrived from, `credential_machine` the machine recorded for the run that
+/// presented the capability. Workspace records carry no machine binding, so a
+/// foreign machine is never inferred to match.
+pub fn check_space(caller_machine: Option<&str>, credential_machine: Option<&str>) -> Result<(), RpcError> {
+    let hint = "run the operation on the machine that owns the workspace";
+    if let Some(machine) = credential_machine {
+        return Err(err(
+            KIND_SPACE_MISMATCH,
+            format!(
+                "the presented credential belongs to a run bound to machine {machine}, whose space this core does not hold"
+            ),
+            hint.into(),
+        ));
+    }
+    if let Some(machine) = caller_machine {
+        return Err(err(
+            KIND_SPACE_MISMATCH,
+            format!(
+                "the request arrived from machine {machine}, and no workspace record here is bound to that machine"
+            ),
+            hint.into(),
+        ));
+    }
+    Ok(())
+}
+
 fn receipt_matches_record(receipt: &ProvisioningReceipt, record: &WorkspaceRecord) -> bool {
     receipt.worktree_uuid == record.workspace_id && receipt.generation == record.generation
 }
@@ -188,7 +253,18 @@ async fn check_uncommitted(
 
     let sparse_rules: Vec<String> =
         receipt.filter(|r| receipt_matches_record(r, record)).map(|r| r.sparse_rules.clone()).unwrap_or_default();
-    let active_hidden = filter_blocking_hidden_flags(path, hidden_entries, &sparse_rules).await;
+    let active_hidden = match filter_blocking_hidden_flags(path, hidden_entries, &sparse_rules).await {
+        Ok(entries) => entries,
+        Err(fact) => {
+            return PreflightItem {
+                name: "uncommitted",
+                kind: PreflightItem::KIND_WORKSPACE_DIRTY,
+                hint: dirty_hint,
+                blocked: true,
+                fact,
+            };
+        }
+    };
 
     let dirty_paths: Vec<&str> = status_text.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
     if dirty_paths.is_empty() && active_hidden.is_empty() {
@@ -231,9 +307,9 @@ async fn filter_blocking_hidden_flags(
     worktree_path: &Path,
     entries: Vec<HiddenIndexEntry>,
     sparse_rules: &[String],
-) -> Vec<HiddenIndexEntry> {
+) -> Result<Vec<HiddenIndexEntry>, String> {
     if entries.is_empty() || sparse_rules.is_empty() {
-        return entries;
+        return Ok(entries);
     }
     let worktree = worktree_path.to_path_buf();
     let rules = sparse_rules.to_vec();
@@ -255,7 +331,7 @@ async fn filter_blocking_hidden_flags(
             .collect()
     })
     .await
-    .unwrap_or_default()
+    .map_err(|e| format!("hidden index flag inspection task failed: {e}"))
 }
 
 /// Evaluates non-cone sparse-checkout rules in order (last match wins). Any
