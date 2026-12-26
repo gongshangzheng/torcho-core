@@ -4,7 +4,7 @@
 //! the next command, never a bare message.
 
 use super::role::RoleArgs;
-use super::{Out, call, fail, print, to, usage_message};
+use super::{Out, call, print, to, usage_message};
 use crate::api::{
     HandoffCancelParams, HandoffGetParams, HandoffLaunchParams, HandoffRequestParams, RunIdParams, RunListParams,
     RunRecoverParams, RunSendParams, RunWaitParams, WorkspaceCreateParams, WorkspaceMergeParams, WorkspaceRemoveParams,
@@ -832,7 +832,8 @@ fn run(cmd: Cmd, json: bool, error_json: bool) -> Result<(Option<Out>, i32), Rpc
                 Ok(params) => params,
                 Err(error) => {
                     report_dispatch_refusal(&error, None, error_json);
-                    return Ok((None, 12));
+                    let code = if error.kind == "unknown_harness" { error.exit_code() } else { 12 };
+                    return Ok((None, code));
                 }
             };
             let request_id = params["request_id"].as_str().map(str::to_string);
@@ -840,7 +841,8 @@ fn run(cmd: Cmd, json: bool, error_json: bool) -> Result<(Option<Out>, i32), Rpc
                 Ok(result) => result,
                 Err(error) => {
                     report_dispatch_refusal(&error, request_id.as_deref(), error_json);
-                    return Ok((None, 12));
+                    let code = if error.kind == "unknown_harness" { error.exit_code() } else { 12 };
+                    return Ok((None, code));
                 }
             };
             let code = batch_exit_code(&result);
@@ -1158,6 +1160,7 @@ mod authority;
 mod automation;
 mod dispatch;
 mod doctor;
+mod error;
 mod format;
 mod role_cmd;
 #[cfg(test)]
@@ -1166,5 +1169,6 @@ mod tests;
 use authority::*;
 use dispatch::*;
 use doctor::*;
+use error::{fail, report_dispatch_refusal};
 use format::*;
 use role_cmd::*;

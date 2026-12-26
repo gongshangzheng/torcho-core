@@ -101,6 +101,7 @@ fn verb_methods() -> Vec<(String, &'static str)> {
         ("handoff ls".into(), "handoff.list"),
         ("handoff launch".into(), "handoff.launch"),
         ("handoff cancel".into(), "handoff.cancel"),
+        ("barrier clear".into(), "barrier.clear"),
         ("role catalog".into(), "authority.roles_list"),
         ("role self".into(), "authority.self"),
     ]
@@ -718,11 +719,66 @@ fn dispatch_harness_options_build_native_program_and_refuse_ambiguous_inputs_loc
             args.extend_from_slice(extra);
         }
         let error = build(&args).expect_err("ambiguous harness input must fail before RPC");
-        assert_eq!(error.kind, "invalid_params", "{args:?}: {error:?}");
+        let expected_kind = if extra == ["--harness", "claude"] { "unknown_harness" } else { "invalid_params" };
+        assert_eq!(error.kind, expected_kind, "{args:?}: {error:?}");
         if !extra.contains(&"--items") {
             assert!(!error.hint.is_empty(), "{args:?} needs an actionable hint");
         }
     }
+}
+
+#[test]
+fn diagnostic_registry_covers_closed_codes_exit_parity_and_sanitization() {
+    let mut seen = std::collections::BTreeSet::new();
+    for &code in error::DiagnosticCode::ALL {
+        let name = code.as_str();
+        assert!(seen.insert(name), "duplicate diagnostic code {name}");
+        assert_eq!(error::DiagnosticCode::from_rpc_kind(name), code, "roundtrip {name}");
+        assert_eq!(code.exit_code(), RpcError::new(name, "", "").exit_code(), "exit code parity for {name}");
+    }
+
+    assert_eq!(error::DiagnosticCode::from_rpc_kind("runtime_unavailable"), error::DiagnosticCode::Unavailable);
+    assert_eq!(error::DiagnosticCode::from_rpc_kind("internal"), error::DiagnosticCode::InternalError);
+    assert_eq!(error::DiagnosticCode::from_rpc_kind("unregistered_vendor_boom"), error::DiagnosticCode::InternalError);
+
+    let unknown = error::CliDiagnostic::from_rpc(&RpcError::new(
+        "unregistered_vendor_boom",
+        "line 1\n  line 2\nbacktrace:\n  frame 0",
+        "retry\n  later",
+    ));
+    assert_eq!(unknown.code, error::DiagnosticCode::InternalError);
+    assert_eq!(unknown.code.exit_code(), 1);
+    assert_eq!(unknown.field, None);
+    let rendered_plain = unknown.render_stderr(false);
+    assert_eq!(rendered_plain.lines().count(), 2, "{rendered_plain:?}");
+    assert_eq!(rendered_plain, "error: line 1 line 2 backtrace: frame 0\nhint: retry later");
+    let rendered_json: Value = serde_json::from_str(&unknown.render_stderr(true)).expect("single json line");
+    assert_eq!(rendered_json, json!({"error": {"kind": "internal_error", "message": "line 1 line 2 backtrace: frame 0", "hint": "retry later"}}));
+
+    let harness = error::CliDiagnostic::from_rpc(&RpcError::new(
+        "unknown_harness",
+        "unsupported harness \"claude\"",
+        "pass --harness codex or --harness pi",
+    ));
+    assert_eq!(harness.code.exit_code(), 2);
+    assert_eq!(harness.field.as_deref(), Some("harness"));
+    let refusal: Value = serde_json::from_str(&harness.render_dispatch_refusal(None, true)).expect("refusal json");
+    assert_eq!(
+        refusal,
+        json!({
+            "status": "refused",
+            "error": {
+                "kind": "unknown_harness",
+                "message": "unsupported harness \"claude\"",
+                "field": "harness",
+                "hint": "pass --harness codex or --harness pi"
+            }
+        })
+    );
+
+    let no_hint = error::CliDiagnostic::from_rpc(&RpcError::new("not_found", "missing run", ""));
+    assert_eq!(no_hint.render_stderr(false), "error: missing run");
+    assert_eq!(no_hint.code.exit_code(), 3);
 }
 
 #[test]

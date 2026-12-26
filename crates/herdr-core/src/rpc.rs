@@ -54,7 +54,7 @@ impl RpcError {
     /// The CLI's exit code for this kind. Stable once announced.
     pub fn exit_code(&self) -> i32 {
         match self.kind.as_str() {
-            "usage" => 2,
+            "usage" | "unknown_harness" => 2,
             "not_found" => 3,
             // Keep script confinement failures distinct from not_found (3) and orch batch codes (12..=14).
             "automation_script_path" => 15,

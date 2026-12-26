@@ -7,9 +7,10 @@ CLI 参数错误需要在脚本中稳定分类，也需要对人类保持一句�
 
 * What Changes
 
-- 显式 ~--json~ 下用法、业务与系统错误在 stdout 返回单一 JSON 对象，含 ~code~、~message~ 与可选 ~field~、~next~。
-- 普通模式 stdout 只输出结果，stderr 只输出一句话诊断；业务拒绝、系统错误和用法错误使用稳定退出码。
-- 错误码闭集登记，帮助和技能列出常见修复；不输出堆栈、内部路径或环境细节，除非现有诊断已显式请求并授权。
+- 仅收敛 ~torcho~ CLI（保留 ~hc~ 的 ~cli.rs~、~help.txt~、管道即 JSON 与 ~config list~ 紧凑契约不变）。
+- 显式 ~--json~ 沿用已完成的 Item 229（~torcho-report-auto-disposition~）契约：stderr 输出单行 JSON ~{"error": {"kind", "message", "hint", "field"?}}~（~dispatch~ 保留 ~{"status": "refused", "request_id"?: ..., "error": ...}~），stdout 为空。
+- 内部通过闭集 ~DiagnosticCode~ 注册表规范错误码与退出码；~unknown_harness~ 映射到退出码 ~2~（~usage~）并附 ~field="harness"~，~unavailable~（及 ~runtime_unavailable~ 别名）映射到退出码 ~5~ 并保留 ~kind="unavailable"~，未登记或 ~internal~ 错误映射为 ~internal_error~（退出码 ~1~）。
+- 普通模式 stderr 输出单行 ~error:~ 与可选单行 ~hint:~（最多两行，压缩换行，不追加帮助或堆栈），stdout 为空。
 - 不删除无诊断需求的选项；已确认多余的 ~--full~ 由 CLI 瘦身 Change 处理。
 
 * Capabilities
@@ -30,6 +31,6 @@ Item 229 的当前实物在同级未提交工作树 ~/Volumes/LEGION_PSSD/Develo
 
 229 候选与本包方向一致：普通错误写 stderr 短文本，只有显式 ~--json~ 输出单一结构化错误；~hc~ 行为和 ~config list~ 契约保持不变。它未提交、未合并，报告中的静态检查和安装版 0.1.23 基线探针不是主分支验收。
 
-* Open Questions
+* Resolved Overlap
 
-229 与 231 共享 CLI/skill 文件；整合时必须以 229 的显式 ~--json~ 错误契约为准更新 231 现有按管道输出 JSON 的场景。
+协调者已裁决：保留已完成 Item 229 的 stderr ~{"error": {"kind", "message", "hint"}}~ 与 ~dispatch~ ~{"status": "refused", "error": ...}~ 契约、仅收敛 ~torcho~、普通模式保持 ~error:~ 加可选 ~hint:~（至多两行）、~unknown_harness~ 退出码为 ~2~。Item 229（~d43cce3c~）与 Item 231（~role_adapters::launch_argv~ 及 ~--harness/--model/--effort~）均已合入主分支。

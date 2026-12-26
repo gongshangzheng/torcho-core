@@ -297,7 +297,7 @@ fn launch_argv_builds_native_codex_and_pi_flags_and_validates_effort_vocabulary(
         assert!(!err.hint.is_empty());
     }
     for bad_harness in ["claude", "", "Codex"] {
-        assert_eq!(launch_argv(bad_harness, None, None).unwrap_err().kind, "invalid_params");
+        assert_eq!(launch_argv(bad_harness, None, None).unwrap_err().kind, "unknown_harness");
     }
     assert_eq!(launch_argv("pi", Some("  "), None).unwrap_err().kind, "invalid_params");
 }

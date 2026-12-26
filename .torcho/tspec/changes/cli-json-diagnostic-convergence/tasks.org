@@ -1,26 +1,48 @@
 #+TITLE: Tasks
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
-#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+#+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* TODO Implement typed CLI error renderer
+* VERIFY Implement typed CLI error renderer
 :PROPERTIES:
 :ID: cjd00001-0000-4000-8000-000000000001
 :HANDLE: implement-typed-cli-error-renderer
-:FILES: crates/herdr-core/src/cli,crates/herdr-core/src/help.txt
+:FILES: crates/herdr-core/src/cli/orch
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :END:
-实现 typed error、退出码、JSON/文本渲染和闭集登记；同步帮助与技能。
+实现 ~torcho~ 专属 typed error（~DiagnosticCode~ / ~CliDiagnostic~）、退出码（~unknown_harness~ 为 ~2~）、stderr JSON/短文本渲染和闭集登记；保留 Item 229 契约与 ~hc~ 行为不变；同步 ~supervision.md~。
 *** Criteria
-每个登记错误码有真实 CLI 测试；JSON 单对象；文本分流清晰。
-* TODO Resolve Item 229 and Item 231 diagnostic overlap
+闭集错误码有真实 CLI 测试与单测覆盖；~--json~ stderr 单行 JSON 且 stdout 为空；普通模式 ~error:~ 加可选 ~hint:~ 至多两行；~hc~ 与 ~config list~ 未改动。
+** Evidences
+*** [PASS] 2026-12-26T18:50:07.487Z Implemented typed ~torcho~ CLI error renderer with closed ~DiagnosticCode~ registry and verified 98/98 tests
+:PROPERTIES:
+:ID: 411339a9-aad1-40a4-8a85-56dd93c8e759
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 223416de784ad775d15415da268a9b52b11101dff1b14ed01c5931893986ff30
+:RECORDED_AT: 2026-12-26T18:50:07.487Z
+:END:
+Added ~crates/herdr-core/src/cli/orch/error.rs~ (~DiagnosticCode~ closed registry, ~CliDiagnostic~ sanitization, stderr JSON and <=2-line plain text renderers), routed ~cli/orch.rs~ and ~cli/orch/dispatch.rs~ through it, mapped ~unknown_harness~ to exit code ~2~ with ~field="harness"~ in ~rpc.rs~ and ~role_adapters.rs~, kept ~hc~ (~cli.rs~, ~help.txt~) untouched, and added missing ~barrier clear~ entry in ~cli/orch/tests.rs~. Verified serially: ~cargo test --locked -p herdr-core --lib orchestration::role_adapters::tests -- --test-threads=1~ (15 passed, 0 failed), ~cli::orch::tests~ (17 passed, 0 failed), ~cli_output_slimming~ (5 passed, 0 failed), ~cli_docs~ (3 passed, 0 failed), ~batch_dispatch~ (7 passed, 0 failed), ~skill~ (25 passed, 0 failed), ~orchestration_cli_convergence~ (20 passed, 0 failed), ~orchestration_cli_convergence_dispatch~ (6 passed, 0 failed).
+* VERIFY Resolve Item 229 and Item 231 diagnostic overlap
 :PROPERTIES:
 :ID: cjd00000-0000-4000-8000-000000000000
 :HANDLE: resolve-item-229-and-item-231-diagnostic-overlap
+:DRIVER: orca
 :END:
-等待 229 的 ~torcho-report-auto-disposition~ 与 231 的 ~dispatch-harness-options~ 落盘后，核对 ~crates/herdr-core/src/cli/orch.rs~、~crates/herdr-core/src/skill/supervision.md~ 和 ~skills/torcho/SKILL.md~ 的合并结果；结构化错误只允许显式 ~--json~。
+核对已合入主分支的 Item 229（~torcho-report-auto-disposition~，~d43cce3c~）与 Item 231（~role_adapters::launch_argv~ 及 ~--harness/--model/--effort~）在 ~crates/herdr-core/src/cli/orch.rs~、~crates/herdr-core/src/cli/orch/dispatch.rs~ 与 ~crates/herdr-core/src/skill/supervision.md~ 的契约；按协调者裁决记录保留 stderr ~{"error":{"kind","message","hint"}}~、仅作用于 ~torcho~、普通模式至多两行、~unknown_harness~ 退出码 ~2~。
 *** Criteria
-记录 229/231 错误输出契约、共享文件 hunks、231 需要更新的测试场景和后续主分支验证命令；本任务不实现、不构建、不安装。
+记录 229/231 错误输出契约、共享文件边界、测试调整（~unknown_harness~）与验证命令；本任务不改 ~hc~。
+** Evidences
+*** [PASS] 2026-12-26T18:50:07.214Z Recorded Item 229 and Item 231 diagnostic resolution per coordinator decision
+:PROPERTIES:
+:ID: 95b2ec9a-55f3-4e59-afe3-ce5e1d17884b
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: cc0a9065cb3e8776e0f3d83506c59a466986017cd53a4b72af0bb8e205d5148a
+:RECORDED_AT: 2026-12-26T18:50:07.214Z
+:END:
+Both Item 229 (~d43cce3c~) and Item 231 (~role_adapters::launch_argv~ and ~--harness/--model/--effort~) are already merged on ~origin/master~ (~6d87ab65~). Settled contract: retain stderr ~{"error":{"kind","message","hint"}}~ and ~dispatch~ ~{"status":"refused","error":...}~; scope strictly to ~torcho~ (leaving ~hc~ ~cli.rs~, ~help.txt~, piped JSON, and ~config list~ unchanged); plain stderr keeps ~error:~ plus optional ~hint:~ (at most 2 lines); ~unknown_harness~ maps to exit code ~2~ with ~field="harness"~. Updated ~proposal.org~, ~design.org~, ~spec.org~, ~tasks.org~, and ~supervision.md~; ~tspec change validate cli-json-diagnostic-convergence --strict --no-cache~ passed.
 * TODO Verify installed CLI diagnostics
 :PROPERTIES:
 :ID: cjd00002-0000-4000-8000-000000000002
@@ -31,5 +53,5 @@
 :END:
 隔离运行 JSON/文本回归；最终验收用安装版对每个错误码实跑一次代表场景。
 *** Criteria
-安装版输出与退出码逐项记录；~tspec change validate cli-json-diagnostic-convergence --strict --full~ 通过。
+安装版输出与退出码逐项记录；~tspec change validate cli-json-diagnostic-convergence --strict --no-cache~ 通过。
 对应 Scenario: Parameter rejection is machine stable、System failure is not a second format、Human rejection is actionable

@@ -200,21 +200,3 @@ pub(super) fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
     base = add_auth_keys(base);
     Ok(base)
 }
-
-pub(super) fn report_dispatch_refusal(error: &RpcError, request_id: Option<&str>, json: bool) {
-    if json {
-        let mut body = json!({
-            "status": "refused",
-            "error": {"kind": &error.kind, "message": &error.message, "hint": &error.hint},
-        });
-        if let Some(request_id) = request_id {
-            body["request_id"] = json!(request_id);
-        }
-        eprintln!("{body}");
-    } else {
-        eprintln!("error: {}", error.message);
-        if !error.hint.is_empty() {
-            eprintln!("hint: {}", error.hint);
-        }
-    }
-}
