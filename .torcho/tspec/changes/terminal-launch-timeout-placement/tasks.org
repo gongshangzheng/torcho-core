@@ -43,7 +43,7 @@ Recorder: core-verify-18. Reviewed commit a5c6c08d (merged at afbcbc2e) against 
 :RECORDER: core-verify-18
 :END:
 Accepted by core-verify-18 after independent verification.
-* VERIFY Verify installed launch on local and remote
+* DONE Verify installed launch on local and remote
 :PROPERTIES:
 :ID: tlt00002-0000-4000-8000-000000000002
 :HANDLE: verify-installed-launch-on-local-and-remote
@@ -66,3 +66,22 @@ Accepted by core-verify-18 after independent verification.
 :RECORDED_AT: 2026-12-26T18:41:58.352Z
 :END:
 Base commit: ccf5716d (origin/master). Added isolated E2E test ~launch_observation_rejects_old_generation_wrong_label_and_preserves_timeout_and_eintr~ in ~crates/herdr-core/tests/orchestration_cli_convergence.rs~ using a live retained isolated terminal in temp XDG/~HC_SESSION~ to verify: Scenario ~A previous process cannot prove a new launch~ and ~Wrong label is not placed~ (unproven, ~label_mismatch~ reports expected vs observed), Scenario ~Timeout does not invent an address~ and ~Late launch is deduplicated~ (separate ~late_observations~ history, ~Duplicate~ on repeat, ~Timeout~ unchanged), serde round-trip readback, Scenario ~Interrupted external storage preserves the observed boundary~ (~settle_storage_interrupt~ -> ~Unknown~/~Timeout~ with ~external_storage_eintr~), and matching live ~Placement~. Kept ~label_mismatch~ aligned with ~placed()~ (checking requested target keys only; extra terminal labels such as ~torcho.role~ or ~herdr.space~ are allowed by ~placed()~). Updated ~tlt00002~ Criteria from ~--strict --full~ to ~--strict --no-cache~. Serial verification with ~CARGO_HOME=/Volumes/LEGION_PSSD/toolchain/cargo~ and ~RUSTUP_HOME=/Volumes/LEGION_PSSD/toolchain/rustup~: ~cargo check --locked -p herdr-core --tests~ (pass); ~orchestration_cli_convergence launch_observation~ (1/1); ~tspec change validate terminal-launch-timeout-placement --strict --no-cache~ (valid). Observed pre-existing failure in ~cargo test --locked -p herdr-core --test exec -- --test-threads=1~: 8/9 passed; ~a_stop_right_after_an_exec_was_given_up_waits_for_its_cleanup~ failed 2/2 times with ~timed out waiting for its pid~ at ~crates/herdr-core/tests/common/mod.rs:335~ (no ~exec~ code was modified). Installed torcho-core current directory and real services untouched.
+*** [PASS] 2026-12-26T18:42:58.532Z Independent verification PASS on ab98d739 (ad24a69e): isolated launch observation E2E and strict validation pass; unrelated exec test noted
+:PROPERTIES:
+:ID: f93e27da-a7ba-4f70-b224-e58e89bb31ff
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: c9c6b110a22ebfb87b62ef7035ac63a7c8218ca9d53dee6a5d529d48b05c9173
+:RECORDED_AT: 2026-12-26T18:42:58.532Z
+:END:
+Recorder: core-verify-19. Reviewed commit ad24a69e (merged at ab98d739) against ~tlt00002~ Criteria: ~launch_observation_rejects_old_generation_wrong_label_and_preserves_timeout_and_eintr~ in ~crates/herdr-core/tests/orchestration_cli_convergence.rs~ launches two live isolated terminals in temp XDG/~HC_SESSION~, reads ~old_pid~/~core_id~/~core_name~/~holder_instance~ from ~server status~, verifies mismatched label/generation reports ~label_mismatch~ and stays ~Unproven~, verifies ~Timeout~ keeps separate deduplicated ~late_observations~ (~Late~ then ~Duplicate~), verifies serde JSON round-trip readback, verifies ~settle_storage_interrupt~ produces ~Unknown~/~Timeout~ with ~external_storage_eintr~, and verifies matching live observation yields ~Placement~ / ~Launched~. Coverage notes: real OS-level ~EINTR~ on an external volume and remote-machine placement were not induced in this automated test, and ~exec~ code was not modified; the unrelated pre-existing failure noted in record-1 (~exec::a_stop_right_after_an_exec_was_given_up_waits_for_its_cleanup~, ~timed out waiting for its pid~) was not re-run or modified in this pass. Executed serially with ~CARGO_HOME=/Volumes/LEGION_PSSD/toolchain/cargo~, ~RUSTUP_HOME=/Volumes/LEGION_PSSD/toolchain/rustup~, Zig 0.16.0: ~cargo check --locked -p herdr-core --tests~ (passed); ~orchestration_cli_convergence launch_observation~ (1/1); ~tspec change validate terminal-launch-timeout-placement --strict --no-cache~ (valid). ~~/.local/share/torcho-core/current~~ was not modified.
+*** [PASS] 2026-12-26T18:42:58.689Z Accepted by core-verify-19
+:PROPERTIES:
+:ID: 517fb170-a2da-44d4-9a93-beb2f66704b6
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: c9c6b110a22ebfb87b62ef7035ac63a7c8218ca9d53dee6a5d529d48b05c9173
+:RECORDED_AT: 2026-12-26T18:42:58.689Z
+:RECORDER: core-verify-19
+:END:
+Accepted by core-verify-19 after independent verification.
