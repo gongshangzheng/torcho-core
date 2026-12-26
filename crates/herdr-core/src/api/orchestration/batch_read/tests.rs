@@ -248,8 +248,8 @@ fn run_snapshots_come_from_latest_attempt_and_new_entity_rows() {
     assert_eq!(snapshot.revision, 7);
     assert_eq!(snapshot.summary.as_deref(), Some("second"));
     assert_eq!(snapshot.full.attempt, 2);
-    assert_eq!(run_terminal_id(&st, "run-new"), Some(7));
-    assert_eq!(run_terminal_id(&st, "missing"), None);
+    assert_eq!(latest_run(&st, "run-new").map(|run| run.attempt), Some(2));
+    assert!(latest_run(&st, "missing").is_none());
 }
 
 #[test]
@@ -336,4 +336,200 @@ fn okay_leaf(id: &str, position: &str) -> graph::Leaf {
         entry: graph::Entry { ready: true, blocked_by: Vec::new() },
         ..Default::default()
     }
+}
+
+fn read_core() -> (std::sync::Arc<crate::runtime::Core>, std::path::PathBuf) {
+    let root = crate::test_tmp().join(format!("hc-batch-read-{}", crate::platform::random_hex()));
+    let paths = crate::paths::Paths {
+        coordinator_token_path: root.join("torcho/coordinator.token"),
+        state: root.join("state"),
+        config: root.join("config.toml"),
+        socket: root.join("run/core.sock"),
+        holder_socket: root.join("run/core.holder.sock"),
+    };
+    paths.create_dirs().unwrap();
+    let (mut core, root) = (
+        crate::runtime::Core::start(paths, crate::api::CoreInfo { id: "test".into(), name: "test".into() }).unwrap(),
+        root,
+    );
+    std::fs::write(root.join("holder-blocked"), b"x").unwrap();
+    std::sync::Arc::get_mut(&mut core).unwrap().paths.holder_socket = root.join("holder-blocked/holder.sock");
+    (core, root)
+}
+
+fn terminal(st: &mut State, id: u32, created_ms: u64) -> &mut crate::terminals::Terminal {
+    st.reg
+        .create_with_id(
+            id,
+            crate::terminals::NewTerminal {
+                argv: vec!["sh".into()],
+                cwd: "/var/tmp".into(),
+                cols: 80,
+                rows: 24,
+                ..Default::default()
+            },
+            created_ms,
+        )
+        .unwrap();
+    st.reg.terminals.get_mut(&id).unwrap()
+}
+
+fn screen(st: &mut State, id: u32, text: &str) {
+    let mut screen = ghostty_vt::Terminal::new(80, 24, 10 << 20);
+    screen.write(text.as_bytes());
+    st.screens.insert(id, screen);
+}
+
+fn bound_run(id: &str, terminal: &str, pid: Option<u32>, started_ms: Option<u64>) -> Run {
+    let mut record = sample_record(NodeState::Active);
+    record.run_id = id.into();
+    record.node_uuid = format!("node-{id}");
+    record.agent_uuid = format!("agent-{id}");
+    record.terminal = Some(terminal.into());
+    record.bound_pid = pid;
+    record.bound_started_ms = started_ms;
+    record
+}
+
+#[tokio::test]
+async fn batch_read_reuses_terminal_read_bounds_and_full_screen_semantics() {
+    let (core, root) = read_core();
+    let call = crate::api::Call { core: &core, conn: None, peer: None, plain: None, can_wait: true };
+    {
+        let mut st = core.lock();
+        let finished = terminal(&mut st, 1, 1000);
+        finished.state = "finished".into();
+        finished.printed = 1500;
+        let history = (0..1500).map(|line| format!("history-{line}\r\n")).collect::<String>();
+        screen(&mut st, 1, &history);
+        st.orchestration.core.put_run(bound_run("finished", "t1", None, Some(1000))).unwrap();
+
+        let full_screen = terminal(&mut st, 2, 1000);
+        full_screen.pid = Some(4242);
+        full_screen.program_started_ms = Some(1000);
+        let mut alt = ghostty_vt::Terminal::new(80, 24, 10 << 20);
+        alt.write(b"\x1b[?1049h\x1b[2;3Hfull-screen-marker");
+        st.screens.insert(2, alt);
+        st.orchestration.core.put_run(bound_run("full-screen", "t2", Some(4242), Some(1000))).unwrap();
+    }
+
+    let read = run_read_batch_from_core(
+        &call,
+        &[
+            ReadRequest { id: "finished".into(), max_bytes: 1 << 20 },
+            ReadRequest { id: "full-screen".into(), max_bytes: 1 << 20 },
+        ],
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(read.items.len(), 2);
+    assert!(read.items[0].text.contains("history-1499"), "{read:?}");
+    assert!(!read.items[0].text.contains("history-1\n"), "history beyond the terminal read bound: {read:?}");
+    assert!(!read.items[0].complete, "dropped history must be reported: {read:?}");
+    assert!(read.items[1].text.contains("full-screen-marker"), "{read:?}");
+    assert!(!read.items[1].complete, "an unstitched full-screen read is incomplete: {read:?}");
+
+    drop(call);
+    drop(core);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn batch_read_skips_runs_bound_to_another_program_or_machine() {
+    let (core, root) = read_core();
+    let call = crate::api::Call { core: &core, conn: None, peer: None, plain: None, can_wait: true };
+    {
+        let mut st = core.lock();
+        let replaced = terminal(&mut st, 3, 5000);
+        replaced.pid = Some(4242);
+        replaced.program_started_ms = Some(5000);
+        screen(&mut st, 3, "replaced-program-secret\r\n");
+
+        let recovered = terminal(&mut st, 4, 5000);
+        recovered.pid = Some(4243);
+        recovered.program_started_ms = Some(5001);
+        recovered.restart_delay_ms = 1500;
+        screen(&mut st, 4, "recovered-program-secret\r\n");
+
+        let local = terminal(&mut st, 5, 5000);
+        local.pid = Some(4244);
+        local.program_started_ms = Some(5000);
+        screen(&mut st, 5, "local-terminal-secret\r\n");
+
+        st.orchestration.core.put_run(bound_run("replaced", "t3", Some(9999), Some(5000))).unwrap();
+        st.orchestration.core.put_run(bound_run("recovered", "t4", Some(4243), Some(5000))).unwrap();
+        let mut remote = bound_run("remote", "t5", Some(4244), Some(5000));
+        remote.machine = Some("rohan".into());
+        st.orchestration.core.put_run(remote).unwrap();
+        st.orchestration.core.put_run(bound_run("gone", "t99", Some(1), Some(1))).unwrap();
+    }
+
+    let error = run_read_batch_from_core(
+        &call,
+        &[
+            ReadRequest { id: "replaced".into(), max_bytes: 4096 },
+            ReadRequest { id: "recovered".into(), max_bytes: 4096 },
+            ReadRequest { id: "remote".into(), max_bytes: 4096 },
+            ReadRequest { id: "gone".into(), max_bytes: 4096 },
+        ],
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(error.kind, "not_found");
+    for id in ["replaced", "recovered", "remote", "gone"] {
+        assert!(error.message.contains(id), "{id} missing from {error:?}");
+    }
+    assert!(!format!("{error:?}").contains("secret"), "an unreadable run leaked terminal text: {error:?}");
+
+    drop(call);
+    drop(core);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn batch_read_returns_bound_terminals_in_request_order() {
+    let (core, root) = read_core();
+    let call = crate::api::Call { core: &core, conn: None, peer: None, plain: None, can_wait: true };
+    {
+        let mut st = core.lock();
+        let live = terminal(&mut st, 6, 1000);
+        live.pid = Some(4242);
+        live.program_started_ms = Some(1000);
+        live.printed = 40;
+        let history = (0..40).map(|line| format!("live-{line}\r\n")).collect::<String>();
+        screen(&mut st, 6, &history);
+
+        let finished = terminal(&mut st, 7, 2000);
+        finished.state = "finished".into();
+        finished.printed = 2;
+        screen(&mut st, 7, "final-screen\r\n");
+
+        st.orchestration.core.put_run(bound_run("live", "t6", Some(4242), Some(1000))).unwrap();
+        st.orchestration.core.put_run(bound_run("finished", "t7", Some(4243), Some(2000))).unwrap();
+    }
+
+    let read = run_read_batch_from_core(
+        &call,
+        &[
+            ReadRequest { id: "finished".into(), max_bytes: 4096 },
+            ReadRequest { id: "live".into(), max_bytes: 4096 },
+            ReadRequest { id: "live".into(), max_bytes: 4096 },
+        ],
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(read.items.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(), ["finished", "live", "live"]);
+    assert!(read.items[0].text.contains("final-screen") && read.items[0].complete, "{read:?}");
+    assert!(read.items[1].text.contains("live-39") && read.items[1].complete, "{read:?}");
+    assert_eq!(
+        (read.items[1].text.clone(), read.items[1].complete, read.items[1].truncated),
+        (read.items[2].text.clone(), read.items[2].complete, read.items[2].truncated)
+    );
+
+    drop(call);
+    drop(core);
+    std::fs::remove_dir_all(root).unwrap();
 }

@@ -9,6 +9,18 @@ fn local(core: Ctx<'_>) -> Result<(), RpcError> {
     Ok(())
 }
 
+pub(super) fn is_original_program(
+    terminal: &crate::terminals::Terminal,
+    bound_pid: u32,
+    bound_started_ms: u64,
+) -> bool {
+    terminal.pid == Some(bound_pid)
+        && terminal.created_ms == bound_started_ms
+        && terminal.program_started_ms.is_some()
+        // Kept recovery preserves created_ms even if the OS reuses the PID.
+        && terminal.restart_delay_ms == 0
+}
+
 fn binding(st: &State, run_id: &str, attempt: u32) -> Result<u32, RpcError> {
     let run = st
         .orchestration
@@ -40,11 +52,7 @@ fn binding(st: &State, run_id: &str, attempt: u32) -> Result<u32, RpcError> {
     let original = st.reg.terminals.get(&id).is_some_and(|t| {
         t.is_live()
             && t.address == address
-            && t.pid == Some(bound_pid)
-            && t.created_ms == bound_started_ms
-            && t.program_started_ms.is_some()
-            // Kept recovery preserves created_ms even if the OS reuses the PID.
-            && t.restart_delay_ms == 0
+            && is_original_program(t, bound_pid, bound_started_ms)
             && st.link(id).is_some()
     });
     if !original {

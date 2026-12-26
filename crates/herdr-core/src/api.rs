@@ -923,7 +923,7 @@ async fn run_read_batch(core: Ctx<'_>, p: RunReadBatchParams) -> Result<RunReadB
         .into_iter()
         .map(|request| orchestration::batch_read::ReadRequest { id: request.id, max_bytes: request.max_bytes })
         .collect();
-    let result = orchestration::batch_read::run_read_batch_from_core(core, &requests)?;
+    let result = orchestration::batch_read::run_read_batch_from_core(core, &requests).await?;
     Ok(RunReadBatchResult { items: result.items })
 }
 

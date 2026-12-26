@@ -11,6 +11,7 @@ use schemars::JsonSchema;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::Arc;
 
 #[derive(Serialize, JsonSchema, Clone, Debug)]
 pub struct Items<T> {
@@ -658,26 +659,67 @@ pub async fn graph_list_from_core(
     graph_list(&snapshots, changes, full)
 }
 
-fn run_terminal_id(st: &State, run_id: &str) -> Option<u32> {
-    let run = st.orchestration.core.runs().values().filter(|run| run.run_id == run_id).max_by_key(|run| run.attempt)?;
-    let address = run.terminal.as_deref()?;
-    crate::terminals::parse_id(address).filter(|id| crate::terminals::address(*id) == address)
+fn latest_run<'a>(st: &'a State, run_id: &str) -> Option<&'a Run> {
+    st.orchestration.core.runs().values().filter(|run| run.run_id == run_id).max_by_key(|run| run.attempt)
 }
 
-#[allow(dead_code)]
-pub fn run_read_batch_from_core(core: Ctx<'_>, requests: &[ReadRequest]) -> Result<Items<TerminalItem>, RpcError> {
-    let st = core.lock();
-    let core_ref: &crate::runtime::Core = core.core;
-    let mut snapshots = BTreeMap::new();
+/// The local terminal whose contents are still this run's own: the original
+/// program while it is live, or its final screen once it has finished. `None`
+/// for a run on another machine, a terminal that is gone, or a live terminal
+/// whose program was replaced.
+fn readable_terminal(st: &State, run: &Run) -> Option<u32> {
+    if run.machine.is_some() {
+        return None;
+    }
+    let address = run.terminal.as_deref()?;
+    let id = crate::terminals::parse_id(address).filter(|id| crate::terminals::address(*id) == address)?;
+    let terminal = st.reg.terminals.get(&id)?;
+    if terminal.address != address {
+        return None;
+    }
+    if !terminal.is_live() {
+        return run.bound_started_ms.is_none_or(|started| terminal.created_ms == started).then_some(id);
+    }
+    let (Some(bound_pid), Some(bound_started_ms)) = (run.bound_pid, run.bound_started_ms) else {
+        return None;
+    };
+    super::terminal_io::is_original_program(terminal, bound_pid, bound_started_ms).then_some(id)
+}
+
+fn run_read_target(st: &State, run_id: &str) -> Option<(u32, Arc<crate::runtime::TerminalCheck>)> {
+    let id = readable_terminal(st, latest_run(st, run_id)?)?;
+    let run_id = run_id.to_string();
+    let check = move |st: &State| {
+        if latest_run(st, &run_id).is_some_and(|run| readable_terminal(st, run) == Some(id)) {
+            return Ok(());
+        }
+        Err(RpcError::new(
+            "not_found",
+            format!("run {run_id} is no longer bound to a readable local terminal"),
+            "check all requested IDs",
+        ))
+    };
+    Some((id, Arc::new(check)))
+}
+
+pub async fn run_read_batch_from_core(
+    core: Ctx<'_>,
+    requests: &[ReadRequest],
+) -> Result<Items<TerminalItem>, RpcError> {
+    let mut targets = BTreeMap::new();
     for request in requests {
-        if snapshots.contains_key(&request.id) {
+        if targets.contains_key(&request.id) {
             continue;
         }
-        let Some(terminal_id) = run_terminal_id(&st, &request.id) else { continue };
-        let Some(terminal) = st.reg.terminals.get(&terminal_id) else { continue };
-        let text = core_ref.screen_text(&st, terminal_id);
-        let complete = terminal.screen == "exact" && text.is_some() && !(terminal.full_screen && !terminal.is_live());
-        snapshots.insert(request.id.clone(), TerminalSnapshot { text: text.unwrap_or_default(), complete });
+        if let Some(target) = run_read_target(&core.lock(), &request.id) {
+            targets.insert(request.id.clone(), target);
+        }
+    }
+    let mut snapshots = BTreeMap::new();
+    for (run_id, (terminal_id, check)) in targets {
+        // Each item's byte tail bounds the read; the terminal read keeps its own history limits.
+        let result = crate::api::terminal_io::read(core, terminal_id, usize::MAX, None, Some(check)).await?;
+        snapshots.insert(run_id, TerminalSnapshot { text: result.text, complete: result.complete });
     }
     run_read_batch(&snapshots, requests)
 }
