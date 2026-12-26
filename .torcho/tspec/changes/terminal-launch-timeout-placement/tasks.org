@@ -1,18 +1,29 @@
 #+TITLE: Tasks
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
-#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+#+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* TODO Implement launch observation closure
+* VERIFY Implement launch observation closure
 :PROPERTIES:
 :ID: tlt00001-0000-4000-8000-000000000001
 :HANDLE: implement-launch-observation-closure
 :FILES: crates/herdr-core/src/terminals.rs,crates/herdr-core/src/api/orchestration
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :END:
 实现超时闭包、落位证据、迟到去重和显式 unknown。
 *** Criteria
 无观察不成功；迟到不改终态；目标与父端事实可回读。
+** Evidences
+*** [PASS] 2026-12-26T18:35:41.331Z Launch observation closure, separate late history, label mismatch, EINTR boundary, serde round-trip, and strict ~tspec~ validation pass on 6570e0f8
+:PROPERTIES:
+:ID: 317ed557-d8f5-4cb2-b467-7f476501b573
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: f2cd0578a6350cc2ac9e6d8b1b3fc11594cd8c770d3bd6a10965b4ffa214984f
+:RECORDED_AT: 2026-12-26T18:35:41.331Z
+:END:
+Base commit: 6570e0f8 (origin/master). Audited existing ~LaunchOutcome~, ~LaunchTarget~, ~LaunchObservation~, ~Observed~, ~LaunchRecord~, and ~placed()~ in ~crates/herdr-core/src/terminals.rs~. Derived ~Serialize~, ~Deserialize~, and ~JsonSchema~ on all five launch types; added ~machine~, ~core_instance~, ~error_source~, ~elapsed_ms~, and separate ~late_observations~ history (deduplicating ~observation_id~ across both vectors so late evidence never mutates ~observations~ or terminal outcome); guarded ~placed()~ against blank ~target.address~; added ~settle_with_evidence~, ~settle_storage_interrupt~ (recording ~EINTR~ stage as ~Timeout~ or ~Unknown~ with ~external_storage_eintr~ source), and ~label_mismatch~; updated ~a_settled_launch_keeps_its_outcome_and_deduplicates_late_evidence~ and added ~launch_record_round_trips_records_label_mismatch_and_handles_eintr_interrupt~. Added ~observe_launch_placement~ in ~crates/herdr-core/src/api/orchestration/launch.rs~ with unit test in ~launch/tests.rs~. Added ~VERIFY~ to ~#+TODO:~ in ~tasks.org~. Serial verification with ~CARGO_HOME=/Volumes/LEGION_PSSD/toolchain/cargo~ and ~RUSTUP_HOME=/Volumes/LEGION_PSSD/toolchain/rustup~: ~cargo check --locked -p herdr-core --tests~ (pass); ~terminals::~ (12/12); ~api::orchestration::launch~ (5/5); ~tspec change validate terminal-launch-timeout-placement --strict --no-cache~ (valid). Open questions in ~proposal.org~/~design.org~ (default timeout, platform variance, ~EINTR~ retry policy) remain unguessed. Installed torcho-core current directory untouched.
 * TODO Verify installed launch on local and remote
 :PROPERTIES:
 :ID: tlt00002-0000-4000-8000-000000000002
