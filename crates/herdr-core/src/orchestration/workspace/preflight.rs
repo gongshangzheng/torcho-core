@@ -144,7 +144,7 @@ impl PreflightReport {
         let barrier = PreflightItem {
             name: "barrier",
             kind: PreflightItem::KIND_RECOVERY_REQUIRED,
-            hint: "a person must inspect the audit log beside it, then run `torcho doctor --clear-barrier ...`"
+            hint: "a person must inspect the audit log beside it, then run `torcho barrier clear --reason <reason>`"
                 .into(),
             blocked: false,
             fact: format!("no recovery barrier at {}", barrier_path.display()),

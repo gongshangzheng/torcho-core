@@ -1256,6 +1256,32 @@ pub struct BatchDispatchResult {
     pub batch: BatchView,
 }
 
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub struct BarrierClearParams {
+    /// Non-empty operator reason recorded in the recovery audit log.
+    pub reason: String,
+    /// Optional target machine name or core id; must name this core.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator_token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_capability: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_generation: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+pub struct BarrierClearResult {
+    pub cleared: bool,
+    pub barrier_path: String,
+    pub reason: String,
+    pub operation_id: String,
+    pub cleared_ms: u64,
+}
+
 mod authority_role;
 mod handoff_decision;
 mod swarm;

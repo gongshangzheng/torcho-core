@@ -245,6 +245,9 @@ methods! { Ctx<'_>;
     "workspace.remove" => orchestration::workspace_remove, WorkspaceRemoveParams => WorkspaceView,
         "Remove a workspace via `git worktree remove` after a passing preflight in the same call, preserving shared roots and external per-task outputs by default.",
         errors ["workspace_not_found", "workspace_dirty", "undeclared_ignored_present", "managed_link_target_invalid", "ignored_inspection_failed", "workspace_unmerged", "workspace_locked", "workspace_occupied", "recovery_required", "role_denied", "invalid_params", "unavailable", "internal"];
+    "barrier.clear" => orchestration::barrier_clear, BarrierClearParams => BarrierClearResult,
+        "Clear the recovery barrier as an authenticated coordinator outside any run, appending the reason to the audit log first.",
+        errors ["role_denied", "machine_unknown", "invalid_params", "internal"];
     "run.delegate" => orchestration::run_delegate, DelegateParams => DelegateResult,
         "Delegate one OpenSpec leaf or a direct task: input validation, admission, workspace, terminal start with its capability token in the environment, then Admitted to Provisioned to Executing.",
         errors ["role_denied", "invalid_params", "desktop_space_unavailable", "unavailable", "repo_not_registered", "leaf_held", "internal"];

@@ -603,6 +603,35 @@
         ],
         "type": "object"
       },
+      "BarrierClearResult": {
+        "properties": {
+          "barrier_path": {
+            "type": "string"
+          },
+          "cleared": {
+            "type": "boolean"
+          },
+          "cleared_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "operation_id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "cleared",
+          "barrier_path",
+          "reason",
+          "operation_id",
+          "cleared_ms"
+        ],
+        "type": "object"
+      },
       "BatchDefaults": {
         "additionalProperties": false,
         "properties": {
@@ -11778,6 +11807,112 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/WorkspaceView"
+        }
+      }
+    },
+    {
+      "description": "Clear the recovery barrier as an authenticated coordinator outside any run, appending the reason to the audit log first.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "machine_unknown"
+          },
+          "message": "machine_unknown"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "barrier.clear",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Optional target machine name or core id; must name this core.",
+          "name": "machine",
+          "required": false,
+          "schema": {
+            "description": "Optional target machine name or core id; must name this core.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Non-empty operator reason recorded in the recovery audit log.",
+          "name": "reason",
+          "required": true,
+          "schema": {
+            "description": "Non-empty operator reason recorded in the recovery audit log.",
+            "type": "string"
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/BarrierClearResult"
         }
       }
     },

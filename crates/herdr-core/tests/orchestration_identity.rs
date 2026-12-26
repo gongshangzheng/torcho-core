@@ -55,7 +55,9 @@ fn terminal_and_exec_filter_inherited_and_explicit_coordinator_credentials() {
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "unset|unset");
     }
     let torcho = common::orchestration::torcho_bin();
-    let out = s.program(torcho).args(["doctor", "--clear-barrier", "CLI credential regression"]).output().unwrap();
+    let legacy = s.program(torcho).args(["doctor", "--clear-barrier", "CLI credential regression"]).output().unwrap();
+    assert!(!legacy.status.success(), "doctor --clear-barrier must be rejected");
+    let out = s.program(torcho).args(["barrier", "clear", "--reason", "CLI credential regression"]).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }
 
@@ -289,7 +291,7 @@ fn empty_or_whitespace_override_never_falls_back_to_file() {
         let out = s
             .program(common::orchestration::torcho_bin())
             .env("TORCHO_COORDINATOR_TOKEN", value)
-            .args(["doctor", "--clear-barrier", "empty override regression"])
+            .args(["--json", "barrier", "clear", "--reason", "empty override regression"])
             .output()
             .unwrap();
         assert!(!out.status.success(), "empty override must not clear the barrier");
@@ -299,7 +301,7 @@ fn empty_or_whitespace_override_never_falls_back_to_file() {
     }
     let out = s
         .program(common::orchestration::torcho_bin())
-        .args(["doctor", "--clear-barrier", "file fallback regression"])
+        .args(["barrier", "clear", "--reason", "file fallback regression"])
         .output()
         .unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -309,7 +311,7 @@ fn empty_or_whitespace_override_never_falls_back_to_file() {
 fn torcho_cli_reads_persistent_token_file_without_environment() {
     let torcho = |s: &Session| {
         s.program(common::orchestration::torcho_bin())
-            .args(["doctor", "--clear-barrier", "cli token file regression"])
+            .args(["barrier", "clear", "--reason", "cli token file regression"])
             .output()
             .unwrap()
     };

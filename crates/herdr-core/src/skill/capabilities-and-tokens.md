@@ -48,7 +48,7 @@ printing the token or its digest. A missing capability or role grant returns
 
 ```sh
 torcho doctor
-torcho doctor --clear-barrier 'checked recovery state'
+torcho barrier clear --reason 'checked recovery state'
 ```
 
 Clearing the recovery barrier requires coordinator credentials outside a run

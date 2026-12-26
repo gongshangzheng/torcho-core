@@ -4,9 +4,63 @@
 
 use crate::orchestration::audit::{Audit, AuditEvent};
 use crate::rpc::RpcError;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::{Path, PathBuf};
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ConditionStatus {
+    Met,
+    Unmet,
+    Unknown,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+pub struct BarrierConditionOutcome {
+    pub id: String,
+    pub status: ConditionStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BarrierWaitStatus {
+    Satisfied,
+    Unmet,
+    Timeout,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+pub struct BarrierWaitDecision {
+    pub status: BarrierWaitStatus,
+    pub timed_out: bool,
+    pub conditions: Vec<BarrierConditionOutcome>,
+}
+
+/// Evaluates explicit barrier condition snapshots without rewriting unknown or
+/// timeout outcomes into satisfaction.
+pub fn evaluate_barrier_conditions(conditions: &[BarrierConditionOutcome], timed_out: bool) -> BarrierWaitDecision {
+    let all_met = !conditions.is_empty() && conditions.iter().all(|c| c.status == ConditionStatus::Met);
+    let status = if all_met {
+        BarrierWaitStatus::Satisfied
+    } else if timed_out {
+        BarrierWaitStatus::Timeout
+    } else {
+        BarrierWaitStatus::Unmet
+    };
+    BarrierWaitDecision { status, timed_out: timed_out && !all_met, conditions: conditions.to_vec() }
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+pub struct BarrierClearReceipt {
+    pub operation_id: String,
+    pub ms: u64,
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 struct BarrierEntry {
@@ -28,7 +82,7 @@ pub fn barrier_error(path: &Path, operation: &str) -> RpcError {
     RpcError::new(
         "recovery_required",
         format!("{} is blocked by the recovery barrier at {}", operation, path.display()),
-        "a person must inspect the audit log beside it, then run `torcho doctor --clear-barrier ...`",
+        "a person must inspect the audit log beside it, then run `torcho barrier clear --reason <reason>`",
     )
 }
 
@@ -80,20 +134,22 @@ impl Barrier {
 
     /// Clears the barrier for a person, appending the reason to the audit log
     /// first, so the act of clearing is itself auditable.
-    pub fn clear(&self, audit: &Audit, reason: &str) -> Result<(), RpcError> {
+    pub fn clear(&self, audit: &Audit, reason: &str) -> Result<BarrierClearReceipt, RpcError> {
         if reason.trim().is_empty() {
             return Err(RpcError::invalid_params("clearing the recovery barrier requires a non-empty reason"));
         }
         let operation_id = crate::platform::random_hex();
+        let ms = crate::runtime::now_ms();
         audit
             .append(&AuditEvent::BarrierCleared {
-                operation_id,
+                operation_id: operation_id.clone(),
                 reason: reason.to_string(),
-                ms: crate::runtime::now_ms(),
+                ms,
             })
             .map_err(|e| RpcError::internal(format!("cannot append the barrier clearing to the audit log: {e}")))?;
         std::fs::remove_file(&self.path)
-            .map_err(|e: io::Error| RpcError::internal(format!("cannot clear {}: {e}", self.path.display())))
+            .map_err(|e: io::Error| RpcError::internal(format!("cannot clear {}: {e}", self.path.display())))?;
+        Ok(BarrierClearReceipt { operation_id, ms })
     }
 }
 
@@ -124,7 +180,7 @@ mod tests {
         let err = barrier_error(barrier.path(), "workspace.remove");
         assert_eq!(err.kind, "recovery_required", "the refusal is typed");
         assert!(err.message.contains(FILE), "names the barrier file: {}", err.message);
-        assert!(err.hint.contains("--clear-barrier"), "names the next command: {}", err.hint);
+        assert!(err.hint.contains("barrier clear --reason"), "names the next command: {}", err.hint);
         assert!(
             barrier_error(barrier.path(), "workspace.preflight").message.contains("workspace.preflight"),
             "names the operation"
@@ -158,5 +214,49 @@ mod tests {
         std::fs::write(barrier.path(), b"plain text old barrier").expect("old raw");
         assert!(barrier.raise("fourth cause").is_err(), "a raw-text barrier is not migrated");
         std::fs::remove_dir_all(dir).expect("clean up");
+    }
+
+    #[test]
+    fn evaluate_barrier_conditions_never_equates_timeout_or_unknown_with_satisfied() {
+        let met = |id: &str| BarrierConditionOutcome {
+            id: id.into(),
+            status: ConditionStatus::Met,
+            observed_ms: Some(10),
+            detail: None,
+        };
+        let unmet = |id: &str| BarrierConditionOutcome {
+            id: id.into(),
+            status: ConditionStatus::Unmet,
+            observed_ms: Some(11),
+            detail: Some("pending".into()),
+        };
+        let unknown = |id: &str| BarrierConditionOutcome {
+            id: id.into(),
+            status: ConditionStatus::Unknown,
+            observed_ms: Some(12),
+            detail: Some("probe timed out".into()),
+        };
+
+        let timeout = evaluate_barrier_conditions(&[met("c1"), met("c2"), unknown("c3")], true);
+        assert_eq!(timeout.status, BarrierWaitStatus::Timeout);
+        assert!(timeout.timed_out);
+        assert_eq!(timeout.conditions.len(), 3);
+        assert_eq!(timeout.conditions[0].status, ConditionStatus::Met);
+        assert_eq!(timeout.conditions[1].status, ConditionStatus::Met);
+        assert_eq!(timeout.conditions[2].status, ConditionStatus::Unknown);
+        assert_eq!(timeout.conditions[2].detail.as_deref(), Some("probe timed out"));
+
+        let pending = evaluate_barrier_conditions(&[met("c1"), unmet("c2")], false);
+        assert_eq!(pending.status, BarrierWaitStatus::Unmet);
+        assert!(!pending.timed_out);
+
+        let empty_timeout = evaluate_barrier_conditions(&[], true);
+        assert_eq!(empty_timeout.status, BarrierWaitStatus::Timeout);
+        assert!(empty_timeout.timed_out);
+        assert_eq!(evaluate_barrier_conditions(&[], false).status, BarrierWaitStatus::Unmet);
+
+        let ok = evaluate_barrier_conditions(&[met("c1"), met("c2")], false);
+        assert_eq!(ok.status, BarrierWaitStatus::Satisfied);
+        assert!(!ok.timed_out);
     }
 }

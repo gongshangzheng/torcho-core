@@ -13,6 +13,54 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+pub(in crate::api) async fn barrier_clear(
+    core: Ctx<'_>,
+    p: BarrierClearParams,
+) -> Result<BarrierClearResult, RpcError> {
+    if core.peer.is_some() || from_afar(core) {
+        return Err(RpcError::new(
+            "role_denied",
+            "clearing the recovery barrier requires a local coordinator control connection",
+            "run `torcho barrier clear --reason <reason>` on the target machine",
+        ));
+    }
+    if let Some(machine) = p.machine.as_deref()
+        && machine != core.core.info.id
+        && machine != core.core.info.name
+    {
+        return Err(RpcError::new(
+            "machine_unknown",
+            format!("barrier target machine {machine:?} does not match this core ({})", core.core.info.name),
+            "target the machine that owns the recovery barrier",
+        ));
+    }
+    if p.caller.is_some() || p.run_capability.is_some() || p.run_generation.is_some() {
+        return Err(RpcError::new(
+            "role_denied",
+            "clearing the recovery barrier requires coordinator credentials outside a run terminal",
+            "run `torcho barrier clear --reason <reason>` from the operator shell",
+        ));
+    }
+    if !crate::orchestration::identity::coordinator(core.core, p.coordinator_token.as_deref()) {
+        return Err(RpcError::new(
+            "role_denied",
+            "clearing the recovery barrier requires valid coordinator.token credentials",
+            "configure TORCHO_COORDINATOR_TOKEN or coordinator.token before retrying",
+        ));
+    }
+    let dir = orch_dir(core.core);
+    let b = crate::orchestration::barrier::Barrier::new(&dir);
+    let audit = crate::orchestration::audit::Audit::new(&dir);
+    let receipt = b.clear(&audit, &p.reason)?;
+    Ok(BarrierClearResult {
+        cleared: true,
+        barrier_path: b.path().display().to_string(),
+        reason: p.reason,
+        operation_id: receipt.operation_id,
+        cleared_ms: receipt.ms,
+    })
+}
+
 fn orch_dir(core: &Core) -> PathBuf {
     core.paths.state.join(crate::orchestration::DIR)
 }
