@@ -12,13 +12,15 @@
 :END:
 在 ~crates/herdr-core/src/orchestration/decision_tree.rs~ 与 ~decision_tree/tests.rs~ 中实现纯判定模型（无 IO、无时钟、无进程），并在 ~orchestration/mod.rs~ 导出 ~pub mod decision_tree;~。精确类型、默认值（~max_depth = 3~、~timeout_action = Escalate~）、错误码与 1 行提示格式按 ~design.org~ 落盘；~validate()~ 只实现四条静态规则，~pending_hint~ 输出单行 ~decision pending: ...~ 文本。不引用旧 ~DecisionRecord~ 类型。
 
-** Acceptance Criteria
+** Criteria
 #+begin_src sh
 cargo test --locked -p herdr-core --lib orchestration::decision_tree
 #+end_src
-** Evidence
+** Evidences
 *** [PASS] 2026-12-24T12:23:32.092Z 主线交付回填
 :PROPERTIES:
+:ID: 9dba8e4a-9676-4691-9aed-1df13fca3cb2
+:SLUG: mainline-delivery-backfill
 :RESULT: pass
 :CRITERIA_SHA256: 14dbed636fefacec2670b3c966e94501ca0b06ad9e3690826910986d92c28b80
 :RECORDED_AT: 2026-12-24T12:23:32.092Z
@@ -34,13 +36,15 @@ cargo test --locked -p herdr-core --lib orchestration::decision_tree
 :END:
 把 ~crates/herdr-core/src/orchestration/tspec_decision.rs~ 剥离为纯外部 ~tspec~ CLI 边界解析模块，删除直接映射等待、改写 ~NodeRow~ 与生成 ~release_command~ 的旧路径；~TspecPendingDecision~ 保持严格校验（非空问题、合法 slug、无重复），~build_status_args~、~parse_status_output~、~validate_pending~、~build_decide_args~ 与 ~parse_decide_output~ 的行为测试保留并更新。此叶不引用 ~DecisionTree~（由 Wave 1 的 tspec 转换叶在其上增量实现）。
 
-** Acceptance Criteria
+** Criteria
 #+begin_src sh
 cargo test --locked -p herdr-core --lib orchestration::tspec_decision
 #+end_src
-** Evidence
+** Evidences
 *** [PASS] 2026-12-24T12:23:32.218Z 主线交付回填
 :PROPERTIES:
+:ID: 551222fe-4b56-4073-a3c3-a12ee0fe2bbf
+:SLUG: mainline-delivery-backfill
 :RESULT: pass
 :CRITERIA_SHA256: 8ec49b1b774947f9a8e8ce77752c6372634d43fd2d5e2281d321461e5c065c5b
 :RECORDED_AT: 2026-12-24T12:23:32.218Z
@@ -57,14 +61,16 @@ cargo test --locked -p herdr-core --lib orchestration::tspec_decision
 :END:
 在 ~core_store/mod.rs~ 增加 ~decision_trees~ 静态定义表、把 ~DecisionCursor~ 挂到 ~core_sm/mod.rs~ 的 ~NodeRow~ 上并把 ~FORMAT_VERSION~ 升为 3（旧状态显式拒绝，此叶暂保留旧 ~decisions~ 表与 API 以保持编译，最终删除由 Wave 2 收口叶完成）。新增 ~core_store/decision_tree.rs~ 实现 ~put_decision_tree~、~start_decision~、~answer_decision~、~escalate_decision~、~tick_decision~、~decision_status~ 的单快照事务与三个出口；在 ~core_sm/mod.rs~ 的节点转换入口拒绝游标未决时进入执行态的事件并返回 ~decision_pending~。同步更新所有 ~NodeRow~ 字面量测试与 ~tests/common/orchestration.rs~ 的格式版本夹具。
 
-** Acceptance Criteria
+** Criteria
 #+begin_src sh
 cargo test --locked -p herdr-core --lib orchestration::core
 cargo check --locked -p herdr-core --all-targets
 #+end_src
-** Evidence
+** Evidences
 *** [PASS] 2026-12-24T12:23:32.340Z 主线交付回填
 :PROPERTIES:
+:ID: 15e6230a-a36d-4705-9dff-ce7464ffb3a8
+:SLUG: mainline-delivery-backfill
 :RESULT: pass
 :CRITERIA_SHA256: 46f4c09371a9abc284cf5f2f312abcdb7d76b3c42c60f3500e52c09a4d8c6ff1
 :RECORDED_AT: 2026-12-24T12:23:32.340Z
@@ -81,13 +87,15 @@ cargo check --locked -p herdr-core --all-targets
 :END:
 在已剥离的 ~tspec_decision.rs~ 上加入 ~synthesize_decision_tree(&snapshot) -> Result<DecisionTree, RpcError>~：以 ~tree_id = "tspec:<change>"~、~root_id = "tspec_pending"~、~max_depth = 1~、~timeout_action = Escalate~ 合成单问题树，所有外部 slug 映射到 ~NextTarget::Leaf { action: LeafAction::Continue }~；无选项或非法 slug 按严格校验失败，不回退到自由文本。提供依据 ~DecisionCursor.chosen_path.last()~ 与回答 ~reason~ 构造 ~tspec decide~ 参数的纯函数并补充测试，不引入专用等待结构。
 
-** Acceptance Criteria
+** Criteria
 #+begin_src sh
 cargo test --locked -p herdr-core --lib orchestration::tspec_decision
 #+end_src
-** Evidence
+** Evidences
 *** [PASS] 2026-12-24T12:23:32.463Z 主线交付回填
 :PROPERTIES:
+:ID: 9a5bebf3-bfc7-4a42-9722-1713d6d9a1d6
+:SLUG: mainline-delivery-backfill
 :RESULT: pass
 :CRITERIA_SHA256: 8ec49b1b774947f9a8e8ce77752c6372634d43fd2d5e2281d321461e5c065c5b
 :RECORDED_AT: 2026-12-24T12:23:32.463Z
@@ -104,7 +112,7 @@ cargo test --locked -p herdr-core --lib orchestration::tspec_decision
 :END:
 完成一步替换收口：删除旧 ~decisions.rs~、~decision.*~ API/CLI 与 ~CoreStateFile~ 旧决策表及全部旧导出类型；按 ~design.org~ 接入 ~decision.tree_put~、~decision.start~、~decision.answer~、~decision.escalate~、~decision.tick~ 与 ~decision.status~ 及其 CLI 子命令（返回 ~pending_hint~，不保留 ~torcho decide~ 或旧参数别名）；同步更新内置技能手册、~skills/torcho/SKILL.md~ 与文档测试并再生 ~schema/hc.openrpc.json~、~docs/commands.md~。新增 ~tests/orchestration_decision_tree.rs~ 隔离端到端测试，覆盖四条静态校验、未到叶子节点不得推进、三个出口（含默认超时 escalate 转 ~needs_authority~）、打断后模型随时作答、1 行未决重提，以及 ~FORMAT_VERSION 2~ 与旧字段被显式拒绝。
 
-** Acceptance Criteria
+** Criteria
 #+begin_src sh
 cargo test --locked -p herdr-core --lib
 cargo check --locked -p herdr-core --all-targets
@@ -113,9 +121,11 @@ cargo test --locked -p herdr-core --test m0
 HC_UPDATE_DOCS=1 cargo test --locked -p herdr-core --test cli_docs
 cargo test --locked -p herdr-core --test cli_docs --test skill --test core_sm_engine --test orchestration_core_sm_e2e --test orchestration_semantic_handles --test orchestration_handoff --test orchestration_decision_tree
 #+end_src
-** Evidence
+** Evidences
 *** [PASS] 2026-12-24T12:23:32.583Z 主线交付回填
 :PROPERTIES:
+:ID: 819ca96e-3f22-4744-b2da-809a3f99178e
+:SLUG: mainline-delivery-backfill
 :RESULT: pass
 :CRITERIA_SHA256: a96bcba0ac0c61e3c076f751f547a21f3561ce803013a25a7abe0c5aa09e7957
 :RECORDED_AT: 2026-12-24T12:23:32.583Z

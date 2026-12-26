@@ -9,7 +9,13 @@
 :END:
 按 ~design.org~ 的文件映射拆分七台机器，迁移状态引用和 Viewer 消费契约。保留旧基线，发布前检查后继 Change 的状态与写域差异。
 ** Criteria
-*** 拆分无损
+*** Criterion
+:PROPERTIES:
+:ID: f0e0ff6e-aaa2-45a2-94fe-b3f4f05523fc
+:SLUG: split-lossless
+:VERIFIER: intelligence
+:END:
+拆分无损：对照 ~Scenario: Every declared machine is reachable and closed~ 和 ~Scenario: 按机器组合全局视图~，原有状态、转换和注释逐项一致，引用按本机短名和状态 ID 定位。
 对照 ~Scenario: Every declared machine is reachable and closed~ 和 ~Scenario: 按机器组合全局视图~，原有状态、转换和注释逐项一致，引用按本机短名和状态 ID 定位。
 * TODO 严格校验各机并复核发布边界
 :PROPERTIES:
@@ -18,5 +24,10 @@
 :END:
 使用支持生命周期的 ~tspec~ 在隔离副本检查完整模型与负例；主代理复核引用和后继合成顺序。未经授权不归档、不改基线。
 ** Criteria
-*** 独立校验与视图隔离
-核对 ~Scenario: 本机生命周期独立校验~ 和 ~Scenario: Active change delta does not appear as baseline~，持久循环通过，缺失终止出口、死锁、不可达或歧义均被拒绝，未发布模型不混入基线。
+*** Criterion
+:PROPERTIES:
+:ID: d8000cf1-61fd-48c5-b24c-49f32448a787
+:SLUG: independent-validation
+:VERIFIER: intelligence
+:END:
+独立校验与视图隔离：核对 ~Scenario: 本机生命周期独立校验~ 和 ~Scenario: Active change delta does not appear as baseline~，持久循环通过，缺失终止出口、死锁、不可达或歧义均被拒绝，未发布模型不混入基线。

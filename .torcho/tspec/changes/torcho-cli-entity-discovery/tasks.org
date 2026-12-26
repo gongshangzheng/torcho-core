@@ -213,29 +213,74 @@ Settlement: verifier；确认交付/处置后任务仍由 tspec Criterion 结算
 :END:
 在 ~crates/herdr-core/src/cli/{orch,agent,swarm,core_sm,skill,config}.rs~ 与新增 ~cli/{run,child,file,instructions}.rs~ 按 ~design.org~ 目标树迁移：~run list/log/cancel~、~child list/show/send/interrupt/kill~、~node show~、~file read/write --worktree~、~group list/show~、~worktree list/show/preflight/merge/remove~、~authority grant~、~instructions~；删除顶层 ~ls/kill/report/send~、本地 authority 直写和模型 ~--full~。~get~/~read~/~wait~ 保持顶层，~get --batch~ 与批次审计唯一。所有命令一次 CLI 调用至多一个服务端业务动作（必要的显示读取除外），不保留兼容别名。
 ** Criteria
-*** 单数实体域和多目标结果
-验证 ~Scenario: Role templates and Run details preserve target order~ 和 ~Scenario: Child retirement reports independent outcomes~。核对离线模板来源、可见结果顺序、一次请求、部分失败与被拒目标零信号。
-*** 结构化派发与幂等
-验证 ~Scenario: Dispatch normalizes structured input once~ 和 ~Scenario: Invalid dispatch input never reaches Core~，比较各输入通道的批次身份和退出码，并核对旧调用方、手册及补全已迁移。
+*** Criterion
+:PROPERTIES:
+:ID: 0c70c200-1ca8-46a4-997f-770543443f68
+:SLUG: singular-entity-targets
+:VERIFIER: intelligence
+:END:
+单数实体域和多目标结果：验证 ~Scenario: Role templates and Run details preserve target order~ 和 ~Scenario: Child retirement reports independent outcomes~。核对离线模板来源、可见结果顺序、一次请求、部分失败与被拒目标零信号。
+*** Criterion
+:PROPERTIES:
+:ID: 40ebe555-795b-44a2-998b-fb59545dbad6
+:SLUG: structured-dispatch-idempotency
+:VERIFIER: intelligence
+:END:
+结构化派发与幂等：验证 ~Scenario: Dispatch normalizes structured input once~ 和 ~Scenario: Invalid dispatch input never reaches Core~，比较各输入通道的批次身份和退出码，并核对旧调用方、手册及补全已迁移。
 *** Removed commands fail locally without RPC
+:PROPERTIES:
+:ID: 8ff5f464-097c-4f8d-99df-7f3a25908a51
+:SLUG: removed-commands-local
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Removed commands fail locally without RPC
 Settlement: machine；stdout 为空、零 RPC、零 Core 自启。
 *** Run list log cancel and detail keep distinct entries
+:PROPERTIES:
+:ID: 441762e5-eb74-4629-ab80-4b1a6c446e42
+:SLUG: run-command-entries
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Run list log cancel and detail keep distinct entries
 Settlement: machine；list/log/cancel/get/read 各持唯一入口。
 *** Child actions live only under child scope
+:PROPERTIES:
+:ID: f0093a16-4d42-47c5-9dfe-59be6d80698a
+:SLUG: child-actions-only
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Child actions live only under child scope
 Settlement: machine；模型面无顶层 send 和 agent 域。
 *** Entity collections share the list spelling
+:PROPERTIES:
+:ID: 9d171b8f-e14d-48a2-902c-a448e7774d9e
+:SLUG: entity-list-spelling
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Entity collections share the list spelling
 Settlement: machine；本地拒绝 ~ls~ 且无别名。
 *** Worktree creation is not a model command
+:PROPERTIES:
+:ID: d70415a9-d4d4-4471-8c83-32a77ed4bcad
+:SLUG: worktree-no-model-create
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Worktree creation is not a model command
 Settlement: machine；首次 dispatch 登记而非暴露 create。
 *** Candidate child file and location overrides are rejected
+:PROPERTIES:
+:ID: 11f89132-ef6b-423a-8446-ec6e1e717296
+:SLUG: candidate-overrides-rejected
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Candidate child file and location overrides are rejected
 Settlement: machine；Clap 拒绝不带 ~--worktree~ 的文件路径候选。
 *** Script and App RPC consumers keep machine contracts
+:PROPERTIES:
+:ID: db766865-a652-47d7-8911-4199fa03d977
+:SLUG: script-app-rpc-contracts
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Script and App RPC consumers keep machine contracts
 Settlement: machine；核对 94 个现有 RPC 与返回形状兼容。
 本地拒绝测试断言 stdout 为空、未连接或自启 Core、零 RPC；机器接口回归只检查方法名、参数与返回兼容，不要求同名模型 CLI 动词保留；顶层 ~get/~read/~wait~ 的保留理由在 Help 文本与测试中固定。

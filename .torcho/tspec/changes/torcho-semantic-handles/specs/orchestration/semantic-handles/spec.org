@@ -3,6 +3,7 @@
 * Purpose
 
 为 ~Agent~ 与 ~Node~ 提供作用域内唯一的短语义句柄，使模型与人可以用短句柄引用实体；内部主键保持不可变 UUID，句柄只是显示与输入的别名。句柄不是身份，不进入任何 guard、invariant 或 CAS 比较。
+边界：句柄不覆盖 ~Group~ 与 ~Worktree~；不提供句柄的列表、搜索或前缀匹配命令，句柄随实体输出一并出现；不为句柄建立跨机器或跨 core 的命名空间。
 
 * ADDED Requirements
 
@@ -82,9 +83,3 @@
 *** Scenario: Manual examples use handles
 - *WHEN* 运行 ~torcho --skill~
 - *THEN* 打印的监督手册示例使用 ~<role>-<seq>~ 与 ~node-<seq>~ 引用实体，并含一句说明 UUID 始终可用、句柄不跨 core
-
-* Boundaries
-
-- 句柄不覆盖 ~Group~ 与 ~Worktree~；二者继续只以 UUID 引用。
-- 不提供句柄的列表、搜索或前缀匹配命令；句柄随实体输出一并出现。
-- 不为句柄建立跨机器或跨 core 的命名空间。
