@@ -446,6 +446,30 @@ pub struct LabelParams {
     pub labels: Vec<Label>,
 }
 
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub struct LabelAssignParams {
+    /// Canonical local terminal identity (`t7`); labels are rejected.
+    pub terminal: String,
+    /// Space scoping label uniqueness.
+    pub space: String,
+    /// Desired label; omit to generate from the permanent terminal address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Origin of this label assignment.
+    pub source: crate::terminals::LabelSource,
+    /// Optional owning principal required to update this label later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub struct LabelResolveParams {
+    /// Space scoping label uniqueness.
+    pub space: String,
+    /// Bound label to resolve to a live terminal identity.
+    pub label: String,
+}
+
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
 pub struct KeepParams {
     /// The terminal: `t7`, a name, or `machine/t7`.

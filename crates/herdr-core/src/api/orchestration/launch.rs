@@ -117,15 +117,36 @@ pub(in crate::api) async fn launch_batch_item(core: Ctx<'_>, item: BatchLaunchIt
                 };
                 match crate::orchestration::batch::decide_batch_binding(&facts) {
                     crate::orchestration::batch::BindingDecision::Bound { .. } => {
-                        st.orchestration.core.tx_batch_launch_started(
-                            &item.scope,
-                            &item.node_uuid,
-                            item.attempt,
-                            &address,
-                            parent_terminal.as_deref(),
-                            item.now_ms,
-                        )?;
-                        (BatchItemState::Started, None)
+                        let label_space = terminal
+                            .and_then(|t| t.labels.get(crate::terminals::SPACE_LABEL).cloned())
+                            .or_else(|| run.and_then(|r| r.workspace_id.clone()));
+                        let desired_label = terminal.and_then(|t| t.name.clone());
+                        let terminal_live = terminal.is_some_and(|t| t.is_live());
+                        if terminal_live
+                            && let Some(space) = label_space
+                            && let Err(err) = st.reg.assign_terminal_label(
+                                reserved_id,
+                                &space,
+                                desired_label.as_deref(),
+                                crate::terminals::LabelSource::Dispatch,
+                                Some(expected_agent),
+                            )
+                        {
+                            (BatchItemState::Failed, Some(err.message))
+                        } else {
+                            if terminal_live {
+                                core.save(&st);
+                            }
+                            st.orchestration.core.tx_batch_launch_started(
+                                &item.scope,
+                                &item.node_uuid,
+                                item.attempt,
+                                &address,
+                                parent_terminal.as_deref(),
+                                item.now_ms,
+                            )?;
+                            (BatchItemState::Started, None)
+                        }
                     }
                     crate::orchestration::batch::BindingDecision::Failed { reason } => {
                         (BatchItemState::Failed, Some(reason))

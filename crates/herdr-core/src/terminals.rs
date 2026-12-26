@@ -601,7 +601,7 @@ impl Registry {
     }
 
     pub fn resolve_terminal_label_by_address(&self, addr: &str) -> Option<TerminalLabel> {
-        parse_id(addr).and_then(|id| self.terminal_label_view(id))
+        parse_id(addr).filter(|&id| address(id) == addr).and_then(|id| self.terminal_label_view(id))
     }
 
     pub fn finish(&mut self, id: u32, code: Option<i32>, signal: Option<i32>, reason: &str, now_ms: u64) {
@@ -1030,6 +1030,7 @@ mod tests {
         assert_eq!(reg.resolve_by_label("ws-1", "planner-1").unwrap(), t1);
         assert_eq!(reg.resolve_terminal_label_by_address(&address(t1)), Some(bound.clone()));
         assert_eq!(reg.resolve_terminal_label_by_address("planner-1"), None, "labels are not identities");
+        assert_eq!(reg.resolve_terminal_label_by_address("t01"), None, "non-canonical addresses rejected");
 
         // Duplicate in the same space fails and points to existing identity without renaming.
         let dup = reg
