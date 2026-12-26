@@ -88,6 +88,11 @@ enum Cmd {
     },
     /// Inspect optional components, check logical policy digests, or sync peers.
     Config(super::config::ConfigArgs),
+    /// Read, register, tick, or emit an automation-v1 definition.
+    Automation {
+        #[command(subcommand)]
+        action: automation::AutomationCmd,
+    },
 }
 
 #[derive(Subcommand)]
@@ -879,6 +884,7 @@ fn run(cmd: Cmd, json: bool, error_json: bool) -> Result<(Option<Out>, i32), Rpc
         Cmd::Group { action } => super::core_sm::run_group(&paths, action)?,
         Cmd::Agent { action } => super::agent::run(&paths, action)?,
         Cmd::Doctor(args) => doctor(&paths, args)?,
+        Cmd::Automation { action } => automation::run(&paths, action)?,
         Cmd::Authority { action } => run_authority(&paths, action)?,
         Cmd::Config(_) => unreachable!("config commands return before resolving paths"),
     };
@@ -1087,6 +1093,7 @@ fn shell_quote_word(arg: &str) -> String {
 }
 
 mod authority;
+mod automation;
 mod dispatch;
 mod doctor;
 mod format;

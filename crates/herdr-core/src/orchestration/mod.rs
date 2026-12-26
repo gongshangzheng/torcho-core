@@ -4,6 +4,7 @@
 
 pub mod admission;
 pub mod audit;
+pub mod automation;
 pub mod authority;
 pub mod barrier;
 pub mod batch;

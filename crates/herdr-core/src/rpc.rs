@@ -56,6 +56,8 @@ impl RpcError {
         match self.kind.as_str() {
             "usage" => 2,
             "not_found" => 3,
+            // Keep script confinement failures distinct from not_found (3) and orch batch codes (12..=14).
+            "automation_script_path" => 15,
             "machine_unknown" => 4,
             "unavailable" => 5,
             "invalid_params" => 6,
